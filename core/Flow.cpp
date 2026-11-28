@@ -146,7 +146,7 @@ class Analysis {
                   }
           }
         if (sinkExternal_) s.external = true;
-        if (markers_) collectNoEffect(out, in[g_.exit], ret);
+        if (markers_) collectNoEffect(out, outputs(in[g_.exit]), ret);
         return s;
       }
       ctl = std::move(nextCtl);
@@ -202,10 +202,11 @@ class Analysis {
 
   // Satser som når en utdata: returvärdet, utdataparametrarna vid utgången,
   // anrop av kod med verkan utanför (sink_), villkoren för ett kast.
-  void collectNoEffect(const std::vector<State>& out, const State& exit, const Deps& ret) {
+  void collectNoEffect(const std::vector<State>& out, const std::vector<std::pair<std::string, Deps>>& outs,
+                       const Deps& ret) {
     Deps effective = sink_;
     effective.insert(ret);
-    for (const auto& [p, d] : outputs(exit)) effective.insert(d);
+    for (const auto& o : outs) effective.insert(o.second);
     for (unsigned b = 0; b < g_.blocks.size(); ++b) {
       if (!out[b].reached) continue;
       const FlowBlock& blk = g_.blocks[b];
@@ -402,11 +403,10 @@ class Analysis {
       for (const std::string& p : exit.written) {
         if (rootOf(p) != g_.params[i]) continue;
         // Inuti en plats som alltid skrivs: den platsens rad säger allt.
-        if (std::ranges::any_of(exit.written, [&](const std::string& a) {
-              return a != p && within(p, a) && exit.always.contains(a);
-            }))
-          continue;
-        out.emplace_back(p, read(exit, p));
+        bool covered = false;
+        for (const std::string& a : exit.written)
+          if (a != p && within(p, a) && exit.always.contains(a)) covered = true;
+        if (!covered) out.emplace_back(p, read(exit, p));
       }
     }
     return out;
