@@ -905,7 +905,10 @@ Parameters and `*this` are assumed non-empty at entry, except in a constructor
 (STN-106) of the object may be empty, and each other field that holds one, as
 a whole) and a destructor (the object may have been moved from). After a
 user-provided constructor only those parts may be empty that its summary
-leaves empty. An element that a std function constructs in place from
+leaves empty. An implicit copy or move constructor carries each part's
+state from its source to the new object (a part of the source that may be
+empty may be empty in the copy, and moving an empty part is allowed), and
+after a move the source may be empty as a whole. An element that a std function constructs in place from
 arguments without a `std::unique_ptr` (`v.emplace_back(1)`) may be empty in
 the parts that any constructor of its class other than copy and move may leave
 empty, and as a whole when one of them has no summary. What a function relies on becomes part of its summary, and

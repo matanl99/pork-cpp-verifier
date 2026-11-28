@@ -3133,13 +3133,21 @@ class LoanChecker {
         ops.push_back({c->getArg(i), paramType(ctor, i), false});
       constructEmptiness(c, s);
       const Summary* own = ownSummary(ctor);
-      if (own != nullptr) ownRequirements(c, ctor, ops, *own, s);
+      // En implicit kopierings- eller flyttkonstruktor: constructEmptiness har
+      // fört över tillståndet fält för fält. Sammanfattningen är räknad under
+      // kravet att källans fält inte är tomma, så varken kravet eller
+      // utgångstillståndet gäller (en tom unique_ptr får flyttas); källan till
+      // en flytt kan vara tom efteråt.
+      bool transfer = ctor->isCopyOrMoveConstructor() && !ctor->isUserProvided() && !inStd(*ctor);
+      if (own != nullptr && !transfer) ownRequirements(c, ctor, ops, *own, s);
       // En flytt- eller implicit kopieringskonstruktor flyttar bara tillståndet
       // (constructEmptiness): den avrefererar inget.
       else if (!(ctor->isCopyOrMoveConstructor() && (inStd(*ctor) || !ctor->isUserProvided())))
         unknownRequirements(c, ctor, libraryRuleImpl(ctx_.lib, ctor), ops, s);
       callEffects(c, ctor, ops, s);
-      if (own != nullptr) ownExit(c, ops, *own, s);
+      if (own != nullptr && !transfer) ownExit(c, ops, *own, s);
+      if (transfer && ctor->isMoveConstructor() && c->getNumArgs() >= 1)
+        for (const Place& p : trackedPlaces(c->getArg(0), s)) setEmpty(p, s);
       return;
     }
     if (const auto* r = dyn_cast<ReturnStmt>(st)) {
@@ -3278,12 +3286,12 @@ class LoanChecker {
     else if (types_.loanBearing(f->getType()))
       refs = values(init.getInit(), s);
     escape(refs, init.getInit(), "stores");
-    // STN-89: fältet får sitt tillstånd av initieraren.
-    if (!f->getType()->isReferenceType() && containsUnique(f->getType())) {
-      if (const auto* c = dyn_cast<CXXConstructExpr>(creation(init.getInit()))) constructEmptiness(c, s);
-      if (const auto* il = dyn_cast<InitListExpr>(creation(init.getInit()))) listEmptiness(il, s);
+    // STN-89: fältet får sitt tillstånd av initieraren. Konstruktionen eller
+    // listan i den har redan besökts som en sats i CFG:n (före initieraren),
+    // med anropets effekter: att bygga den igen här skulle se källan till en
+    // flytt som redan tömd.
+    if (!f->getType()->isReferenceType() && containsUnique(f->getType()))
       initFrom({rootOf(&fd_, Root::self), {f}}, init.getInit(), s);
-    }
   }
 
   // STN-106: ett ägande fält tar sitt objekt (new: inte null), blir null, eller
