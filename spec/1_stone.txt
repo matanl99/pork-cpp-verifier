@@ -588,7 +588,8 @@ A class that is not a value type shall be an object type if it has no
 virtual bases, its bases are object (or value) types, its fields are value
 types, fixed scalar array fields (STN-75), port references (STN-51) or
 context references (STN-53), it has no mutable fields and no
-user-provided copy, move or destructor functions. A polymorphic class is at
+user-provided copy or move functions (a user-provided destructor is allowed,
+STN-68). A polymorphic class is at
 most an object type. An object type shall only be `*this` or behind a
 reference (`T&`, `const T&`): a copy would slice it, and its copy
 constructor is rejected (STN-8).
