@@ -136,3 +136,45 @@ int pass_empty_to_move_parameter() {
   Agg a;
   return move_parameter(std::move(a));
 }
+
+// Implicit flyttilldelning: samma överföring.
+// rules: STN-89
+// expect: stone: assuming
+int move_assign(int v) {
+  Agg s;
+  s.value = std::make_unique<int>(v);
+  Agg d;
+  bool was = static_cast<bool>(d.value);
+  d = std::move(s);
+  return *d.value + (was ? 1 : 0);
+}
+
+// rules: STN-89
+// expect: stone: assuming
+int move_assign_part(int v) {
+  Two s{v};
+  Two d{0};
+  bool was = static_cast<bool>(d.b);
+  d = std::move(s);
+  return *d.a + (was ? 1 : 0);
+}
+
+// rules: STN-89
+// expect: not-stone: loans: dereferences 'd.value', which may be empty
+int move_assign_empty() {
+  Agg s;
+  Agg d;
+  d.value = std::make_unique<int>(1);
+  d = std::move(s);
+  return *d.value;
+}
+
+// rules: STN-89
+// expect: not-stone: loans: dereferences 'd.b', which may be empty
+int move_assign_empty_part(int v) {
+  Two s{v};
+  Two d{0};
+  d.b = std::make_unique<int>(1);
+  d = std::move(s);
+  return *d.b;
+}

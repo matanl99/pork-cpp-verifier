@@ -3029,8 +3029,16 @@ class LoanChecker {
       const Summary* own = ownSummary(fd);
       if (lrule.nonEmpty && !ops.empty() && ops.front().object) requireFull(trackedPlaces(ops.front().e, s), st, s);
       const auto* assign = dyn_cast<CXXOperatorCallExpr>(c);
+      // En implicit kopierings- eller flyttilldelning av en klass med en
+      // unique_ptr: som för konstruktorn förs tillståndet över fält för fält,
+      // och sammanfattningen (räknad under kravet att källan är full) gäller inte.
+      const auto* amd = dyn_cast_or_null<CXXMethodDecl>(fd);
+      bool transfer = assign != nullptr && amd != nullptr &&
+                      (amd->isCopyAssignmentOperator() || amd->isMoveAssignmentOperator()) &&
+                      !amd->isUserProvided() && !inStd(*amd) && assign->getNumArgs() == 2 &&
+                      containsUnique(assign->getArg(0)->getType());
       if (assign != nullptr && (assign->getOperator() != OO_Equal || assign->getNumArgs() != 2 ||
-                                !isUniquePtr(assign->getArg(0)->getType())))
+                                !(isUniquePtr(assign->getArg(0)->getType()) || transfer)))
         assign = nullptr;
       // Källan sparas före anropet (som tömmer det den flyttas från).
       std::optional<Place> source;
@@ -3063,10 +3071,12 @@ class LoanChecker {
           swapped.push_back(key);
         }
       }
-      if (own != nullptr) ownRequirements(c, fd, ops, *own, s);
-      else unknownRequirements(c, fd, lrule, ops, s);
+      if (own != nullptr && !transfer) ownRequirements(c, fd, ops, *own, s);
+      else if (own == nullptr && !transfer) unknownRequirements(c, fd, lrule, ops, s);
       callEffects(c, fd, ops, s);
-      if (own != nullptr) ownExit(c, ops, *own, s);
+      if (own != nullptr && !transfer) ownExit(c, ops, *own, s);
+      if (transfer && amd->isMoveAssignmentOperator())
+        for (const Place& p : trackedPlaces(assign->getArg(1), s)) setEmpty(p, s);
       if (assign != nullptr) {
         std::vector<Place> target = trackedPlaces(assign->getArg(0), s);
         for (const Place& t : target) {
