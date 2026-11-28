@@ -1079,6 +1079,17 @@ class Translator {
             "  for (unsigned long i = o->size; i < n && i < " + bound() + "; ++i)\n    o->data[i] = x;\n  o->size = n <= " +
             bound() + " ? n : " + bound() + ";\n}\n");
     if (seq == "std::string") {
+      // replace(pos, count, x) med r = min(count, size - pos) uträknat vid
+      // anropet, och kontrollerna där (C++-raden). Looparna stannar vid N.
+      out_.decls.emplace_back(
+          h + "__replace", "static void " + h + "__replace(" + name + "* o, unsigned long p, unsigned long r, " + name +
+                               " x)\n{\n  if (p > o->size || r > o->size - p) return;\n  " + name + " t = *o;\n" +
+                               "  for (unsigned long i = 0; i < x.size && p + i < " + bound() + "; ++i)\n" +
+                               "    t.data[p + i] = x.data[i];\n" +
+                               "  for (unsigned long i = p + r; i < o->size && i - r + x.size < " + bound() + "; ++i)\n" +
+                               "    t.data[i - r + x.size] = o->data[i];\n" +
+                               "  unsigned long n = o->size - r + x.size;\n  t.size = n <= " + bound() + " ? n : " + bound() +
+                               ";\n  *o = t;\n}\n");
       // Lika: samma längd och samma tecken. append utan kontroll (den står
       // vid anropet, med C++-raden); loopen stannar vid N.
       out_.decls.emplace_back(
@@ -1147,6 +1158,27 @@ class Translator {
       if (member == "operator=") return "(" + o + " = " + x + ")";
       return stringAppend(spec, o, x);
     }
+    // SLV-47: replace(pos, count, str) ([string.replace]): out_of_range om
+    // pos > size() (ett kast, SLV-43), r = min(count, size() - pos) tecken byts
+    // mot str, längden ska rymmas.
+    if (member == "replace" && nargs == 3 && c.getArg(first)->getType()->isIntegerType() &&
+        c.getArg(first + 1)->getType()->isIntegerType()) {
+      if (!isPath(object)) return fail("std::string::replace on a temporary");
+      TRY(name, cType(ctx_.getCanonicalTagType(&spec)));
+      TRY(o, expr(object));
+      TRY(pos, expr(c.getArg(first)));
+      TRY(cnt, expr(c.getArg(first + 1)));
+      TRY(x, stringArg(spec, c.getArg(first + 2)));
+      std::string k = std::to_string(++loops_);
+      std::string p = "pork_rp" + k, n = "pork_rc" + k, v = "pork_rx" + k, r = "pork_rr" + k;
+      return "({ unsigned long " + p + " = (unsigned long)(" + pos + "); unsigned long " + n + " = (unsigned long)(" +
+             cnt + "); " + name + " " + v + " = " + x + "; __CPROVER_assert(" + p + " <= " + o + ".size, " +
+             quoted("std::string::replace throws std::out_of_range: pos > size()") + "); unsigned long " + r + " = " +
+             p + " <= " + o + ".size ? (" + n + " < " + o + ".size - " + p + " ? " + n + " : " + o + ".size - " + p +
+             ") : 0; __CPROVER_assert(" + o + ".size - " + r + " + " + v + ".size <= " + bound() + ", " +
+             quoted(vectorGrowMessage("std::string")) + "); " + optionalHelper(name) + "__replace(&" + o + ", " + p +
+             ", " + r + ", " + v + "); " + o + "; })";
+    }
     // s[s.size()] på en const sträng är definierat och ger '\0' ([string.access]).
     // Bara const-överlagringen: den ger const char&, så ingen skrivning når dit.
     if (member == "operator[]" && nargs == 1 && md.isConst() && isPath(object)) {
@@ -1159,6 +1191,36 @@ class Translator {
              ".size ? (const char*)&" + o + ".data[pork_si] : &pork_nul; }))";
     }
     return vectorCall(c, md, object, first, spec);
+  }
+
+  // SLV-47: (n, x) och (n) för std::vector/std::string; nullopt för andra
+  // konstruktorer.
+  std::optional<Text> countConstruct(const CXXConstructExpr& c, const ClassTemplateSpecializationDecl& spec) {
+    const CXXConstructorDecl* ctor = c.getConstructor();
+    unsigned given = 0;
+    for (unsigned i = 0; i < c.getNumArgs(); ++i)
+      if (!isa<CXXDefaultArgExpr>(c.getArg(i))) ++given;
+    if (given < 1 || given > 2 || ctor->getNumParams() < given) return std::nullopt;
+    if (!ctor->getParamDecl(0)->getType()->isIntegerType()) return std::nullopt;
+    bool isString = stringSpec(&spec) != nullptr;
+    if (given == 1 && isString) return std::nullopt;  // basic_string(n) finns inte
+    if (given == 2) {
+      QualType vt = ctor->getParamDecl(1)->getType().getNonReferenceType().getUnqualifiedType();
+      if (!ctx_.hasSameType(vt.getCanonicalType(), optionalValue(spec).getCanonicalType())) return std::nullopt;
+    }
+    auto name = cType(c.getType());
+    if (!name) return Text(std::unexpected(name.error()));
+    auto n = expr(c.getArg(0));
+    if (!n) return n;
+    Text x = given == 2 ? optionalPayload(c.getArg(1), optionalValue(spec)) : valueInit(optionalValue(spec));
+    if (!x) return x;
+    auto empty = zero(c.getType());
+    if (!empty) return empty;
+    std::string k = std::to_string(++loops_);
+    std::string t = "pork_nv" + k, count = "pork_nn" + k;
+    return Text("({ unsigned long " + count + " = (unsigned long)(" + *n + "); " + *name + " " + t + " = " + *empty +
+                "; __CPROVER_assert(" + count + " <= " + bound() + ", " + quoted(vectorGrowMessage(sequenceName(spec))) +
+                "); " + optionalHelper(*name) + "__assign(&" + t + ", " + count + ", " + *x + "); " + t + "; })");
   }
 
   // Fria funktioner på std::string: ==, != och +.
@@ -2705,6 +2767,9 @@ class Translator {
       if (stringSpec(spec) != nullptr && c.getNumArgs() >= 1 && viewSpec(c.getArg(0)->getType()) != nullptr &&
           (c.getNumArgs() == 1 || isa<CXXDefaultArgExpr>(c.getArg(1))))
         return stringFromView(c.getType(), c.getArg(0));
+      // SLV-47: basic_string(n, c) och vector(n, x): n kopior; vector(n): n
+      // värdeinitierade element. Allokatorn som standardargument.
+      if (std::optional<Text> filled = countConstruct(c, *spec)) return *filled;
       // std::string s = "abc" (och en temporär till const std::string&).
       if (stringSpec(spec) != nullptr && c.getNumArgs() >= 1 && ctor->getNumParams() >= 1)
         if (const StringLiteral* lit = stringLiteralArg(c.getArg(0), ctor->getParamDecl(0)->getType()))

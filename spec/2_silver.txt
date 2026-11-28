@@ -125,6 +125,15 @@ characters up to the first NUL (it reaches the string through a
 '\0' (a write needs pos < size()); == and != shall compare length and characters; +=, + and a
 literal longer than N shall be a finding (raise --vector-bound).
 
+SLV-47  Count constructors and std::string::replace
+`std::vector<T>(n, x)`, `std::vector<T>(n)` (value-initialized elements) and
+`std::basic_string(n, c)` shall be n copies, and n > N a finding (raise
+--vector-bound). `s.replace(pos, count, str)` on a std::string that is a path
+shall replace r = min(count, s.size() - pos) characters at pos with str
+([string.replace]); pos > s.size() throws std::out_of_range and shall be a
+finding as a throw (SLV-43), and a result longer than N a finding (raise
+--vector-bound). The other overloads of replace are not translated yet.
+
 SLV-25  std::variant model
 std::variant shall be `{index, union}`; get_if, holds_alternative, get and
 visit with lambdas modelled exactly.
