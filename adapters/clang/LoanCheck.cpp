@@ -433,11 +433,15 @@ namespace {
 
 // --- Liveness ----------------------------------------------------------------
 
-// Levande variabler efter varje uttryck (samma som LocalCheck:
-// killAtAssign = false, värdet efter satsen).
+// Levande variabler efter varje uttryck (värdet efter satsen). En
+// tilldelning `p = ...` dödar p (killAtAssign): det gamla värdets lån
+// används inte efter den (`v.push_back(1); p = &cv[0]; return *p;`).
+// Clang dödar inte referenser (tilldelningen skriver genom dem), och i en
+// sammansatt tilldelning läses vänsterledet. Lånebärande klasser tilldelas
+// med operator=, ett anrop: där dödas inget.
 std::map<const Stmt*, std::set<const VarDecl*>> liveAfter(AnalysisDeclContext& ac) {
   std::map<const Stmt*, std::set<const VarDecl*>> out;
-  std::unique_ptr<LiveVariables> lv = LiveVariables::computeLiveness(ac, false);
+  std::unique_ptr<LiveVariables> lv = LiveVariables::computeLiveness(ac, true);
   if (lv == nullptr) return out;
   struct Collect : LiveVariables::Observer {
     std::map<const Stmt*, std::set<const VarDecl*>>& out;

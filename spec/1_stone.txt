@@ -1231,6 +1231,11 @@ separately). The loan model shall reject a function
     the control-flow graph is neither handled nor known to have no effect on
     loans (allowlist, design decision: asm, new/delete, throw,
     reinterpret_cast and const_cast are rejected by the model on its own).
+A variable is live where its current value may be read later. A built-in
+assignment `p = ...` to a local variable replaces its value, so the loans
+of the old value end there (`v.push_back(1); p = &cv[0]; return *p;`); a
+path that does not assign keeps them. A reference is not replaced by an
+assignment (it writes through it), nor is a class assigned with operator=.
 A call to a std function uses the rule for it in summaries/std.txt (or a
 file given with --summaries, which adds or replaces rules), chosen by the
 gsl::Owner/gsl::Pointer category, the name and which parameters are
