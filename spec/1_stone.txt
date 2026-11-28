@@ -885,8 +885,14 @@ loan model (STN-62) follows, per place, whether it may be empty:
     `p.get() == nullptr`, also through `&&`, `||` and `?:`) on the branch
     where it holds, make it non-empty; `swap` exchanges the two states.
 Parameters and `*this` are assumed non-empty at entry, except in a constructor
-(the fields are not constructed yet) and a destructor (the object may have
-been moved from). What a function relies on becomes part of its summary, and
+(the fields are not constructed yet: each `std::unique_ptr` and owning field
+(STN-106) of the object may be empty, and each other field that holds one, as
+a whole) and a destructor (the object may have been moved from). After a
+user-provided constructor only those parts may be empty that its summary
+leaves empty. An element that a std function constructs in place from
+arguments without a `std::unique_ptr` (`v.emplace_back(1)`) may be empty in
+the parts that any constructor of its class other than copy and move may leave
+empty, and as a whole when one of them has no summary. What a function relies on becomes part of its summary, and
 the caller is checked against it, like the aliasing rule: passing a place that
 may be empty to a function in the same translation unit that dereferences it
 is rejected, and a place it leaves empty (`close(o)`) is empty in the caller

@@ -468,7 +468,12 @@ class LoanChecker {
     State entry = parameters();
     // STN-89: i en konstruktor är fälten inte konstruerade än, i en destruktor
     // kan objektet vara flyttat från: inget i *this antas inte tomt.
-    if (isa<CXXConstructorDecl, CXXDestructorDecl>(&fd_)) entry.empty.insert(selfPlace());
+    // En konstruktor: bara delarna som kan vara tomma (emptyParts), så att en
+    // sammanfattning inte säger att hela objektet kan vara tomt efteråt.
+    if (isa<CXXDestructorDecl>(&fd_)) entry.empty.insert(selfPlace());
+    if (const auto* ctor = dyn_cast<CXXConstructorDecl>(&fd_))
+      for (const Place& p : emptyParts(selfPlace(), fd_.getASTContext().getCanonicalTagType(ctor->getParent())))
+        entry.empty.insert(p);
     const auto* order = ac.getAnalysis<PostOrderCFGView>();
     std::map<const CFGBlock*, State> out;
     auto in = [&](const CFGBlock* b) {
@@ -1949,8 +1954,25 @@ class LoanChecker {
                        !fd_.getASTContext().hasSameUnqualifiedType(args[0]->e->getType().getNonReferenceType(), el) ||
                        valueMaybeEmpty(args[0]->e, s);
           }
+          // S15: ett element som std bygger med en egen konstruktor ur argument
+          // utan unique_ptr: bara de delar som någon konstruktor kan lämna tomma.
+          std::optional<std::vector<Path>> parts;
+          if (newEmpty && !args.empty() && !isUniquePtr(el) &&
+              std::ranges::none_of(args, [&](const Operand* a) { return containsUnique(a->e->getType()); }))
+            parts = constructorEmptyParts(el);
           if (newEmpty)
-            for (const PlaceRef& r : w.places) emptied.push_back(opened(norm(r.place)));
+            for (const PlaceRef& r : w.places) {
+              Place n = opened(norm(r.place));
+              if (!parts) {
+                emptied.push_back(n);
+                continue;
+              }
+              for (const Path& q : *parts) {
+                Place m = n;
+                m.path.insert(m.path.end(), q.begin(), q.end());
+                emptied.push_back(m);
+              }
+            }
           continue;
         }
         for (const PlaceRef& r : w.places) emptied.push_back(norm(r.place));
@@ -2481,6 +2503,45 @@ class LoanChecker {
     return out;
   }
 
+  // S15: delarna av ett objekt av typen `t` som någon av dess konstruktorer
+  // (utom kopiering och flytt) kan lämna tomma, enligt deras sammanfattningar;
+  // nullopt om någon saknar en sammanfattning eller når något utanför.
+  std::optional<std::vector<Path>> constructorEmptyParts(QualType t) {
+    const CXXRecordDecl* rd = t.getNonReferenceType()->getAsCXXRecordDecl();
+    if (rd == nullptr || !rd->hasDefinition() || inStd(*rd)) return std::nullopt;
+    std::set<Path> out;
+    bool any = false;
+    for (const CXXConstructorDecl* c : rd->getDefinition()->ctors()) {
+      if (c->isDeleted() || c->isCopyOrMoveConstructor()) continue;
+      const Summary* own = ownSummary(c);
+      if (own == nullptr || !own->known || own->exitOutsideEmpty || !own->exitEmptyAbs.empty()) return std::nullopt;
+      any = true;
+      for (const auto& [slot, path] : own->exitEmpty)
+        if (slot == 0) out.insert(path);
+    }
+    if (!any) return std::nullopt;
+    return std::vector<Path>(out.begin(), out.end());
+  }
+
+  // Delarna av ett objekt av typen `t` i `base` som kan vara tomma: varje
+  // unique_ptr och ägande fält (STN-106), och hela fält som håller sådana på
+  // annat sätt (behållare, std-typer). Hela objektet om typen inte går att dela.
+  std::vector<Place> emptyParts(const Place& base, QualType t, unsigned depth = 0) {
+    t = t.getNonReferenceType().getCanonicalType();
+    const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+    if (isUniquePtr(t) || depth > 4 || rd == nullptr || !rd->hasDefinition() || inStd(*rd)) return {base};
+    std::vector<Place> out;
+    for (const Subobject& o : subobjectsOf(*rd->getDefinition())) {
+      if (o.field == nullptr || o.field->getType()->isReferenceType()) continue;
+      Place f = base;
+      f.path.push_back(o.field);
+      if (types_.owning(o.field)) out.push_back(f);
+      else if (containsUnique(o.field->getType()))
+        for (const Place& q : emptyParts(f, o.field->getType(), depth + 1)) out.push_back(q);
+    }
+    return out;
+  }
+
   struct Subobject {
     const FieldDecl* field;
   };
@@ -2592,7 +2653,7 @@ class LoanChecker {
       if (c->getNumArgs() != 0) setEmpty(t, s);  // vector(n): värdeinitierade element
       return;
     }
-    setEmpty(t, s);
+    for (const Place& p : emptyParts(t, c->getType())) setEmpty(p, s);
     // Implicit standardkonstruktor: fält med make_unique som standardinitierare.
     if (ctor->isDefaultConstructor() && !ctor->isUserProvided())
       for (const FieldDecl* f : ctor->getParent()->fields())

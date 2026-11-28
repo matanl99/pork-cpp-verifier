@@ -708,6 +708,28 @@ class UseBetween {
   int last_;
 };
 
+// Efter en egen konstruktor är bara de delar tomma som konstruktorns
+// sammanfattning lämnar tomma (STN-89): ett Movable ur Movable(int) är fullt,
+// också i en vektor.
+// rules: STN-106, STN-89
+// expect: stone: assuming
+int movable_in_vector(int a, int b) {
+  std::vector<Movable> w;
+  w.push_back(Movable{a});
+  w.emplace_back(b);
+  return w[0].unchecked() + w[1].unchecked();
+}
+
+// Owner har en standardkonstruktor som lämnar fältet tomt: ett element som
+// std bygger av argument kan vara tomt (alla konstruktorer räknas).
+// rules: STN-106, STN-89
+// expect: not-stone: which assumes it is not
+int owner_in_vector_unchecked(int a) {
+  std::vector<Owner> w;
+  w.emplace_back(a);
+  return w[0].unchecked();
+}
+
 #ifdef PORK_RUN
 #include <pork/run.hpp>
 PORK_RUN_CASES(
@@ -748,5 +770,6 @@ PORK_RUN_CASES(
        return a.read() == 2 && v[0].read() == 3 ? 0 : 1; }},
     {"Movable::read", [] { Movable m{4}; return m.read() == 4 ? 0 : 1; }},
     {"Movable::unchecked", [] { Movable m{4}; return m.unchecked() == 4 ? 0 : 1; }},
-    {"move_assign", [] { return move_assign(1, 2) == 2 ? 0 : 1; }})
+    {"move_assign", [] { return move_assign(1, 2) == 2 ? 0 : 1; }},
+    {"movable_in_vector", [] { return movable_in_vector(1, 2) == 3 ? 0 : 1; }})
 #endif
