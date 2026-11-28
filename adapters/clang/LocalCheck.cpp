@@ -2753,7 +2753,9 @@ class Checker {
     // [unique.ptr.single.asgn]: u.get() == nullptr), och lånemodellen följer
     // tomheten (STN-89). Vilken väg som helst får flyttas och användas efteråt;
     // i samma fullständiga uttryck får ingen överlappande väg förekomma.
-    if (p && isUniquePtrType(arg->getType())) {
+    // STN-108: en klass med bara ägande fält, som en unique_ptr: lånemodellen
+    // följer tomheten genom klassens flyttkonstruktor och flyttilldelning.
+    if (p && (isUniquePtrType(arg->getType()) || types_.owning().ownerOnly(arg->getType()))) {
       noteWrite(*p);
       markWrite(arg);  // v[0], v.front(): skrivningen är flytten, som i `v[0] = x`
       if (auto r = sameExpression(call, *p, true)) return r;

@@ -483,6 +483,7 @@ class LoanChecker {
       for (const CFGBlock::AdjacentBlock& p : b->preds())
         if (const CFGBlock* pb = p.getReachableBlock())
           if (auto it = out.find(pb); it != out.end()) {
+            if (selfMoveEdge(*pb, *b)) continue;
             State e = it->second;
             refine(e, *pb, *b);
             for (const auto& [v, ids] : e) s[v].insert(ids.begin(), ids.end());
@@ -2931,6 +2932,18 @@ class LoanChecker {
     }
   }
 
+  // STN-108: falska kanten ur vakten `this != &o` i en godkänd flyttilldelning.
+  // Ingen analyserad anropare flyttar ett objekt till sig självt (STN-57: x får
+  // inte förekomma två gånger i uttrycket; G3: två referenser till samma
+  // objekt i samma anrop avvisas), så sammanfattningen gäller this != &o.
+  // std-kod som gör det (std::swap(x, x)) använder inte sammanfattningen.
+  bool selfMoveEdge(const CFGBlock& pred, const CFGBlock& b) {
+    if (pred.succ_size() != 2) return false;
+    const auto* cond = dyn_cast_or_null<Expr>(pred.getTerminatorCondition(false));
+    if (cond == nullptr || !types_.owningFields().sanctioned(cond->IgnoreParens())) return false;
+    return (pred.succ_begin() + 1)->getReachableBlock() == &b && pred.succ_begin()->getReachableBlock() != &b;
+  }
+
   // Kanten pred -> b: villkoret i pred är sant eller falskt.
   void refine(State& e, const CFGBlock& pred, const CFGBlock& b) {
     if (pred.succ_size() != 2) return;
@@ -3285,7 +3298,11 @@ class LoanChecker {
     if (const auto* call = dyn_cast<CallExpr>(c); call != nullptr && call->getNumArgs() == 2) {
       std::vector<Place> from = trackedPlaces(call->getArg(0), s);
       if (from.size() == 1) {
+        // Fältet självt är platsen (inga spårade fält under en pekare): fullt
+        // om källan inte kan vara tom.
+        bool full = !maybeEmpty(from.front(), s);
         copyStates(dst, from.front(), f.getType(), s);
+        if (full) setFull(dst, s);
         clearUnder(from.front(), s);
         return setEmpty(from.front(), s);
       }

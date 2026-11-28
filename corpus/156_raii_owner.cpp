@@ -78,12 +78,14 @@ int move_construct_owner(int value) {
   return destination.read();
 }
 
-// Källan används efter flytten (STN-57), också för en klass med ägande fält.
-// rules: STN-106, STN-57
-// expect: not-stone: 'source' is used after std::move(source)
+// Källan används efter flytten: Owner har bara ägande fält, så tillståndet
+// följs som för en unique_ptr (STN-108): en kontroll godtas.
+// rules: STN-106, STN-108
+// expect: stone: assuming
 bool use_after_move(int value) {
   Owner source{value};
   Owner destination{std::move(source)};
+  // analyzer: cplusplus.Move: the move constructor and move assignment set the owning field to null (STN-108)
   return !source.has_resource() && destination.read() == value;
 }
 
@@ -756,9 +758,9 @@ PORK_RUN_CASES(
     {"WrongBranch::~WrongBranch", [] { { WrongBranch w; } return 0; }},
     {"NullInBody::~NullInBody", [] { return 0; }},
     {"pair_sum", [] { return pair_sum(4) == 4 ? 0 : 1; }},
-    {"Movable::Movable@559", [] { Movable m{1}; return m.read() == 1 ? 0 : 1; }},
+    {"Movable::Movable@561", [] { Movable m{1}; return m.read() == 1 ? 0 : 1; }},
     {"Movable::~Movable", [] { { Movable m{1}; } return 0; }},
-    {"Movable::Movable@567", [] { Movable a{2}; Movable b{std::move(a)}; return b.read() == 2 && a.read() == 0 ? 0 : 1; }},
+    {"Movable::Movable@569", [] { Movable a{2}; Movable b{std::move(a)}; return b.read() == 2 && a.read() == 0 ? 0 : 1; }},
     {"Movable::operator=", [] {
        Movable a{1}, b{2};
        a = std::move(b);

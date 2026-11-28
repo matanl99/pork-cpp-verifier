@@ -928,6 +928,24 @@ assumes nothing about *this. Such a call is therefore not assumed to
 dereference a `std::unique_ptr` it reaches (`v.erase(v.begin())` after
 moving `v[0]` out).
 
+STN-108  Moving a class with only owning fields
+Where every field of a class C is an owning field (STN-106) and C has no
+bases, a path x of type C shall be treated as a `std::unique_ptr` in
+STN-90: `std::move(x)` is allowed for any path, x may be used afterwards,
+and x shall not occur anywhere else in the same full-expression. The state
+after the move is what C's move constructor or move assignment leaves (their
+summaries, STN-89): `x.f` is empty after `std::exchange(o.f, nullptr)`, so a
+test or a null-checked read is allowed and a dereference that requires f is
+rejected until x is assigned again. A class with any other field keeps
+STN-57. In the summary of a move assignment of the form in STN-106 (e), the
+branch where the guard `this != &o` is false is not followed: no analysed
+caller moves an object to itself (STN-57 rejects `x = std::move(x)`, the
+loan model rejects two arguments that may be the same object), and std code
+that does (`std::swap(x, x)`) does not use the summary. A source that may be
+empty is rejected by the move constructor and move assignment
+(`std::exchange` from it: the field takes its state, which a summary cannot
+relate to the source), so moving from x twice is rejected.
+
 STN-91  Borrows through owning elements
 A loan of what a `std::unique_ptr` element owns (`R& b = *v[0];`) shall stay
 valid across a std call whose row in summaries/std.txt says `keepsValues`

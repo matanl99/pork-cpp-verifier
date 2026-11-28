@@ -400,6 +400,15 @@ class OwningFields {
     return memo_[&f] = ownedFieldProblem(f, uses_);
   }
   bool owning(const clang::FieldDecl* f) { return f != nullptr && f->getType()->isPointerType() && !problem(*f); }
+  // STN-108: en klass (utan baser) vars alla fält är ägande fält. Tillståndet
+  // efter en flytt bestäms då helt av klassens egna flyttfunktioner.
+  bool ownerOnly(clang::QualType t) {
+    const clang::CXXRecordDecl* rd = t.getNonReferenceType()->getAsCXXRecordDecl();
+    if (rd == nullptr || !rd->hasDefinition()) return false;
+    rd = rd->getDefinition();
+    if (rd->getNumBases() != 0 || rd->field_empty()) return false;
+    return std::ranges::all_of(rd->fields(), [&](const clang::FieldDecl* f) { return owning(f); });
+  }
   // this->f där f är ägande.
   const clang::FieldDecl* owningMember(const clang::Expr* e) {
     const auto* m = clang::dyn_cast<clang::MemberExpr>(owning_detail::skipParens(e)->IgnoreParenImpCasts());

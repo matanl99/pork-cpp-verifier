@@ -1,0 +1,11 @@
+operator delete
+operator new
+std::exchange
+std::make_unique
+std::move
+std::unique_ptr::*
+std::vector::*
+type std::allocator
+type std::default_delete
+type std::unique_ptr
+type std::vector
