@@ -1,13 +1,47 @@
 #include "Flow.hpp"
 
 #include <algorithm>
+#include <cstdint>
 #include <deque>
 
 namespace pork {
 
 namespace {
 
-using Deps = std::set<std::string>;
+// Det ett värde beror på: platser (ingångsvärden, anropsresultat) och, för
+// BRZ-7, markörer för satser och villkor. Markörerna är en bitmängd: i en
+// funktion med tusentals satser bär varje värde många av dem, och som
+// strängar blev sammanslagningen kvadratisk i tid och minne.
+struct Deps {
+  std::set<std::string> names;
+  std::vector<std::uint64_t> marks;  // saknade ord är noll
+
+  void insert(const std::string& n) { names.insert(n); }
+  // Returnerar om något tillkom.
+  bool insert(const Deps& o) {
+    std::size_t before = names.size();
+    names.insert(o.names.begin(), o.names.end());
+    bool changed = names.size() != before;
+    if (marks.size() < o.marks.size()) marks.resize(o.marks.size(), 0);
+    for (std::size_t i = 0; i < o.marks.size(); ++i) {
+      std::uint64_t m = marks[i] | o.marks[i];
+      changed |= m != marks[i];
+      marks[i] = m;
+    }
+    return changed;
+  }
+  void mark(std::size_t id) {
+    if (marks.size() <= id / 64) marks.resize(id / 64 + 1, 0);
+    marks[id / 64] |= std::uint64_t{1} << (id % 64);
+  }
+  bool marked(std::size_t id) const { return id / 64 < marks.size() && (marks[id / 64] >> (id % 64) & 1); }
+  bool operator==(const Deps& o) const {
+    if (names != o.names) return false;
+    for (std::size_t i = 0; i < std::max(marks.size(), o.marks.size()); ++i)
+      if ((i < marks.size() ? marks[i] : 0) != (i < o.marks.size() ? o.marks[i] : 0)) return false;
+    return true;
+  }
+};
 
 bool within(const std::string& p, const std::string& a) {  // p ligger i a (eller är a)
   return p == a || (p.size() > a.size() && p.starts_with(a) && (p[a.size()] == '.' || p[a.size()] == '['));
@@ -42,7 +76,14 @@ struct State {
 class Analysis {
  public:
   Analysis(const FlowGraph& g, const std::map<std::string, FlowSummary>& callees, bool markers = false)
-      : g_(g), callees_(callees), inputs_(g.params.begin(), g.params.end()), markers_(markers) {}
+      : g_(g), callees_(callees), inputs_(g.params.begin(), g.params.end()), markers_(markers) {
+    // Markör-id: satserna block för block, sedan ett villkor per block.
+    for (const FlowBlock& b : g_.blocks) {
+      stmtBase_.push_back(markerCount_);
+      markerCount_ += b.stmts.size();
+    }
+    condBase_ = markerCount_;
+  }
 
   // BRZ-7: markörerna ("§b.i" för sats i i block b, "§cb" för villkoret i b)
   // som inte når någon utdata, som anteckningar. Körs med markers = true.
@@ -79,16 +120,14 @@ class Analysis {
       for (unsigned b = 0; b < n; ++b)
         if (out[b].reached) {
           nextCond[b] = resolve(out[b], g_.blocks[b].cond);
-          if (markers_ && g_.blocks[b].succs.size() > 1) nextCond[b].insert(condMarker(b));
+          if (markers_ && g_.blocks[b].succs.size() > 1) nextCond[b].mark(condMarker(b));
         }
       for (bool changed = true; changed;) {
         changed = false;
         for (unsigned b = 0; b < n; ++b)
           for (unsigned a : cd_[b]) {
-            std::size_t before = nextCtl[b].size();
-            nextCtl[b].insert(nextCond[a].begin(), nextCond[a].end());
-            nextCtl[b].insert(nextCtl[a].begin(), nextCtl[a].end());
-            changed |= nextCtl[b].size() != before;
+            changed |= nextCtl[b].insert(nextCond[a]);
+            if (a != b) changed |= nextCtl[b].insert(nextCtl[a]);
           }
       }
       if (nextCtl == ctl) {
@@ -97,18 +136,17 @@ class Analysis {
         for (unsigned b = 0; b < n; ++b)
           if (out[b].reached && b != g_.exit && g_.blocks[b].succs.empty()) {
             s.external = true;
-            sink_.insert(ctl[b].begin(), ctl[b].end());
+            sink_.insert(ctl[b]);
             // En anropare som fångar undantaget ser utdata som de är vid kastet.
             for (std::size_t i = 0; i < g_.params.size(); ++i)
               if (i < g_.outputs.size() && g_.outputs[i])
                 for (const std::string& p : out[b].written)
                   if (rootOf(p) == g_.params[i]) {
-                    Deps d = read(out[b], p);
-                    sink_.insert(d.begin(), d.end());
+                    sink_.insert(read(out[b], p));
                   }
           }
         if (sinkExternal_) s.external = true;
-        if (markers_) collectNoEffect(out, s, ret);
+        if (markers_) collectNoEffect(out, in[g_.exit], ret);
         return s;
       }
       ctl = std::move(nextCtl);
@@ -132,7 +170,7 @@ class Analysis {
     if (best != s.vals.end()) d = best->second;
     else if (inputs_.contains(rootOf(p))) d.insert(p);
     forEachWithin(s.vals, p, [&](auto it) {
-      if (it->first != p) d.insert(it->second.begin(), it->second.end());
+      if (it->first != p) d.insert(it->second);
     });
     return d;
   }
@@ -140,8 +178,7 @@ class Analysis {
   Deps resolve(const State& s, const FlowValues& vs) const {
     Deps d;
     for (const FlowValue& v : vs) {
-      Deps x = read(s, v.kind == FlowValue::Kind::place ? v.place : "#" + std::to_string(v.call));
-      d.insert(x.begin(), x.end());
+      d.insert(read(s, v.kind == FlowValue::Kind::place ? v.place : "#" + std::to_string(v.call)));
     }
     return d;
   }
@@ -150,8 +187,7 @@ class Analysis {
   // Ett element (v[*]) skrivs alltid svagt: de andra elementen finns kvar.
   void write(State& s, const std::string& p, Deps d, bool replace, bool sure) const {
     if (p.find("[*]") != std::string::npos) {
-      Deps old = read(s, p);
-      d.insert(old.begin(), old.end());
+      d.insert(read(s, p));
       replace = false;
       sure = false;
     }
@@ -161,25 +197,23 @@ class Analysis {
     if (sure) s.always.insert(p);
   }
 
-  static std::string stmtMarker(std::size_t b, std::size_t i) {
-    return "\xc2\xa7" + std::to_string(b) + "." + std::to_string(i);
-  }
-  static std::string condMarker(std::size_t b) { return "\xc2\xa7" "c" + std::to_string(b); }
+  std::size_t stmtMarker(std::size_t b, std::size_t i) const { return stmtBase_[b] + i; }
+  std::size_t condMarker(std::size_t b) const { return condBase_ + b; }
 
   // Satser som når en utdata: returvärdet, utdataparametrarna vid utgången,
   // anrop av kod med verkan utanför (sink_), villkoren för ett kast.
-  void collectNoEffect(const std::vector<State>& out, const FlowSummary& s, const Deps& ret) {
+  void collectNoEffect(const std::vector<State>& out, const State& exit, const Deps& ret) {
     Deps effective = sink_;
-    effective.insert(ret.begin(), ret.end());
-    for (const auto& [o, d] : s.deps) effective.insert(d.begin(), d.end());
+    effective.insert(ret);
+    for (const auto& [p, d] : outputs(exit)) effective.insert(d);
     for (unsigned b = 0; b < g_.blocks.size(); ++b) {
       if (!out[b].reached) continue;
       const FlowBlock& blk = g_.blocks[b];
       for (std::size_t i = 0; i < blk.stmts.size(); ++i)
         if (!blk.stmts[i].note.what.empty() && blk.stmts[i].kind != FlowStmt::Kind::ret &&
-            !effective.contains(stmtMarker(b, i)))
+            !effective.marked(stmtMarker(b, i)))
           noEffect_.push_back(blk.stmts[i].note);
-      if (!blk.condNote.what.empty() && blk.succs.size() > 1 && !effective.contains(condMarker(b)))
+      if (!blk.condNote.what.empty() && blk.succs.size() > 1 && !effective.marked(condMarker(b)))
         noEffect_.push_back(blk.condNote);
     }
   }
@@ -190,12 +224,12 @@ class Analysis {
     std::size_t index = 0;
     Deps ctl = ctl0;
     auto with = [&](Deps d) {
-      d.insert(ctl.begin(), ctl.end());
+      d.insert(ctl);
       return d;
     };
     for (const FlowStmt& st : b.stmts) {
       ctl = ctl0;
-      if (markers_) ctl.insert(stmtMarker(bi, index));
+      if (markers_) ctl.mark(stmtMarker(bi, index));
       ++index;
       switch (st.kind) {
         case FlowStmt::Kind::assign:
@@ -203,14 +237,12 @@ class Analysis {
           break;
         case FlowStmt::Kind::weak: {
           Deps d = with(resolve(s, st.values));
-          Deps old = read(s, st.target);
-          d.insert(old.begin(), old.end());
+          d.insert(read(s, st.target));
           write(s, st.target, std::move(d), false, false);
           break;
         }
         case FlowStmt::Kind::ret: {
-          Deps d = with(resolve(s, st.values));
-          ret.insert(d.begin(), d.end());
+          ret.insert(with(resolve(s, st.values)));
           break;
         }
         case FlowStmt::Kind::call:
@@ -230,8 +262,7 @@ class Analysis {
       if (i < c.refs.size() && !c.refs[i].empty()) {
         Deps d = read(s, c.refs[i] + sub);
         if (i < c.refIndex.size()) {
-          Deps x = resolve(s, c.refIndex[i]);
-          d.insert(x.begin(), x.end());
+          d.insert(resolve(s, c.refIndex[i]));
         }
         return d;
       }
@@ -240,27 +271,15 @@ class Analysis {
     // Kod med verkan utanför utdata (BRZ-7): det som når anropet har verkan.
     if (callee == nullptr || callee->params.size() != c.args.size() || callee->external) {
       sinkExternal_ = true;
-      sink_.insert(ctl.begin(), ctl.end());
-      for (std::size_t i = 0; i < c.args.size(); ++i) {
-        Deps d = argDeps(i, "");
-        sink_.insert(d.begin(), d.end());
-      }
-      for (const FlowValues& ix : c.refIndex) {
-        Deps x = resolve(s, ix);
-        sink_.insert(x.begin(), x.end());
-      }
+      sink_.insert(ctl);
+      for (std::size_t i = 0; i < c.args.size(); ++i) sink_.insert(argDeps(i, ""));
+      for (const FlowValues& ix : c.refIndex) sink_.insert(resolve(s, ix));
     }
     if (callee == nullptr || callee->params.size() != c.args.size()) {
       // Okänd kod: allt kan bero på allt, varje skrivbar referens kan skrivas.
       Deps all = ctl;
-      for (std::size_t i = 0; i < c.args.size(); ++i) {
-        Deps d = argDeps(i, "");
-        all.insert(d.begin(), d.end());
-      }
-      for (const FlowValues& ix : c.refIndex) {
-        Deps x = resolve(s, ix);
-        all.insert(x.begin(), x.end());
-      }
+      for (std::size_t i = 0; i < c.args.size(); ++i) all.insert(argDeps(i, ""));
+      for (const FlowValues& ix : c.refIndex) all.insert(resolve(s, ix));
       write(s, result, all, true, true);
       for (const std::string& r : c.refs)
         if (!r.empty()) write(s, r, all, true, false);
@@ -268,14 +287,13 @@ class Analysis {
     }
     // Sammanfattningen, översatt till anroparens argument. En utdata som
     // kanske skrivs bär redan sitt ingångsvärde (det gamla innehållet).
-    auto mapped = [&](const Deps& inputs) {
+    auto mapped = [&](const std::set<std::string>& inputs) {
       Deps d = ctl;
       for (const std::string& q : inputs) {
         std::string root = rootOf(q);
         auto pos = std::find(callee->params.begin(), callee->params.end(), root);
         if (pos == callee->params.end()) continue;
-        Deps x = argDeps(static_cast<std::size_t>(pos - callee->params.begin()), q.substr(root.size()));
-        d.insert(x.begin(), x.end());
+        d.insert(argDeps(static_cast<std::size_t>(pos - callee->params.begin()), q.substr(root.size())));
       }
       return d;
     };
@@ -298,7 +316,7 @@ class Analysis {
     for (auto& [p, d] : writes) {
       bool sure = p == result;
       for (std::size_t i = 0; i < c.refs.size() && i < index.size(); ++i)
-        if (!c.refs[i].empty() && within(p, c.refs[i])) d.insert(index[i].begin(), index[i].end());
+        if (!c.refs[i].empty() && within(p, c.refs[i])) d.insert(index[i]);
       if (!sure)
         for (const std::string& a : callee->always) {
           std::string root = rootOf(a);
@@ -322,8 +340,8 @@ class Analysis {
     for (const auto& kv : a.vals) keys.insert(kv.first);
     for (const auto& kv : b.vals) keys.insert(kv.first);
     for (const std::string& k : keys) {
-      Deps d = read(a, k), e = read(b, k);
-      d.insert(e.begin(), e.end());
+      Deps d = read(a, k);
+      d.insert(read(b, k));
       m.vals[k] = std::move(d);
     }
     std::set_union(a.written.begin(), a.written.end(), b.written.begin(), b.written.end(),
@@ -375,12 +393,10 @@ class Analysis {
     }
   }
 
-  FlowSummary summary(const State& exit, const Deps& ret) const {
-    FlowSummary s;
-    s.known = true;
-    s.params = g_.params;
-    if (g_.returnsValue) s.deps["return"] = ret;
-    if (!exit.reached) return s;
+  // Utdataplatserna vid utgången och vad de beror på.
+  std::vector<std::pair<std::string, Deps>> outputs(const State& exit) const {
+    std::vector<std::pair<std::string, Deps>> out;
+    if (!exit.reached) return out;
     for (std::size_t i = 0; i < g_.params.size(); ++i) {
       if (i >= g_.outputs.size() || !g_.outputs[i]) continue;
       for (const std::string& p : exit.written) {
@@ -390,10 +406,21 @@ class Analysis {
               return a != p && within(p, a) && exit.always.contains(a);
             }))
           continue;
-        s.deps[p] = read(exit, p);
-        if (std::ranges::any_of(exit.always, [&](const std::string& a) { return within(p, a); }))
-          s.always.insert(p);
+        out.emplace_back(p, read(exit, p));
       }
+    }
+    return out;
+  }
+
+  FlowSummary summary(const State& exit, const Deps& ret) const {
+    FlowSummary s;
+    s.known = true;
+    s.params = g_.params;
+    if (g_.returnsValue) s.deps["return"] = ret.names;
+    for (auto& [p, d] : outputs(exit)) {
+      s.deps[p] = std::move(d.names);
+      if (std::ranges::any_of(exit.always, [&](const std::string& a) { return within(p, a); }))
+        s.always.insert(p);
     }
     return s;
   }
@@ -403,6 +430,8 @@ class Analysis {
   std::set<std::string> inputs_;
   std::vector<std::set<unsigned>> cd_;
   bool markers_ = false;
+  std::vector<std::size_t> stmtBase_;
+  std::size_t markerCount_ = 0, condBase_ = 0;
   Deps sink_;                 // når kod med verkan utanför (anrop, kast)
   bool sinkExternal_ = false;  // ett sådant anrop finns
   std::vector<FlowNote> noEffect_;
