@@ -2125,9 +2125,35 @@ class Translator {
         TRY(x, expr(sub));
         return floatToInt(sub->getType(), c.getType(), x);
       }
+      case CK_DerivedToBase:
+      case CK_UncheckedDerivedToBase:
+        return baseCopy(c, *sub);
       default:
         return fail(std::string("cast ") + c.getCastKindName() + " is not supported");
     }
+  }
+
+  // SLV-46: en härledd klass som const-bas (`const Base&`-argument, objektet i
+  // en const-metod, slicing `Base b = d;`) är en kopia av basdelen, fält för
+  // fält ur den platta structen (allFields): `const T&` är redan ett värde i C.
+  // En icke-const bas skulle vara en pekare in i den härledda structen, en
+  // konvertering mellan olika structtyper som inte är exakt C (SLV-2).
+  Text baseCopy(const CastExpr& c, const Expr& sub) {
+    const CXXRecordDecl* base = c.getType()->getAsCXXRecordDecl();
+    if (base == nullptr || !base->hasDefinition()) return fail("conversion to an incomplete base class");
+    if (c.isGLValue() && !c.getType().isConstQualified())
+      return fail("conversion to the non-const base class " + recordName(*base) + " (not translated yet)");
+    TRY(bt, cType(c.getType().getUnqualifiedType()));
+    TRY(dt, cType(sub.getType().getUnqualifiedType()));
+    TRY(x, expr(&sub));
+    std::vector<const FieldDecl*> fields = allFields(*base->getDefinition());
+    if (fields.empty()) return "((void)(" + x + "), (" + bt + "){0})";
+    std::string t = "pork_db" + std::to_string(++loops_), init;
+    for (const FieldDecl* f : fields) {
+      if (!init.empty()) init += ", ";
+      init += "." + f->getNameAsString() + " = " + t + "." + f->getNameAsString();
+    }
+    return "({ " + dt + " " + t + " = " + x + "; (" + bt + "){" + init + "}; })";
   }
 
   // Heltalskonstant (t.ex. 1 i `x - 1` med unsigned long x) vars värde ryms i

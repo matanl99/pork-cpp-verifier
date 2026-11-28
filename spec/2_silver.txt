@@ -233,6 +233,18 @@ would be another program. `not silver: cannot translate to C: return type
 T & (a non-const reference, not translated yet)`. `return *this` as `C&`
 (STN-73) is translated.
 
+SLV-46  Conversion to a base class
+A conversion of a derived class to a const base class (an argument for a
+`const B&` or `B` parameter, the object of a const member function of B,
+`B b = d;`) shall be translated as a copy of the base part: a `struct B` with
+each field of B (its own bases' fields first, as in the flat struct of the
+derived class) taken from the derived value. `const T&` is a value in C
+already, so the copy has the same meaning. A conversion to a non-const base
+class (`B&` argument, a non-const member function of B on a derived object)
+would be a pointer into the derived struct, a conversion between different
+struct types, and shall not be translated yet: `not silver: cannot translate
+to C: conversion to the non-const base class B (not translated yet)`.
+
 SLV-40  User-provided copy and move  [rejects]
 A type with a user-provided copy or move function (STN-72), also as a field
 or element, shall not be translated yet: in C every copy is a bitwise copy.
