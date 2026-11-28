@@ -22,7 +22,9 @@ What each verdict promises, and how that promise is tested, is described in
 
 You need CMake 3.28 or later, Ninja for the commands below, a C++23 compiler,
 and LLVM/Clang 23 with development libraries and CMake package files. Put a
-matching `clang` on `PATH`. CMake also requires GoogleTest and Python 3
+matching `clang` on `PATH`. Configuring fails with another major version of
+Clang, since verdicts are only tested against this one; `pork --version`
+shows the Clang version it was built with. CMake also requires GoogleTest and Python 3
 because the build configures the test suite.
 
 ```sh

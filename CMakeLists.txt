@@ -38,6 +38,14 @@ target_compile_options(pork_text PRIVATE -Wall -Wextra -Wpedantic)
 
 # --- Inkommande adapter: clang/LibTooling ---
 find_package(Clang REQUIRED CONFIG)
+# Pork är skrivet och prövat mot en major-version av clang: AST:n och CFG:n kan
+# ändra form mellan versioner, och då måste korpusen och oraklen godkänna den
+# nya innan domarna gäller. Byt version medvetet, inte av en slump i PATH.
+set(PORK_CLANG_MAJOR 23)
+if(NOT LLVM_VERSION_MAJOR EQUAL PORK_CLANG_MAJOR)
+  message(FATAL_ERROR "Pork requires LLVM/Clang ${PORK_CLANG_MAJOR} (found ${LLVM_PACKAGE_VERSION} in ${Clang_DIR}). "
+                      "Set Clang_DIR and LLVM_DIR to a Clang ${PORK_CLANG_MAJOR} installation.")
+endif()
 
 # Verktyget måste hitta clangs inbyggda headers (stddef.h m.fl.) när det
 # analyserar kod som inkluderar standardbiblioteket.
@@ -46,6 +54,13 @@ execute_process(
   OUTPUT_VARIABLE PORK_CLANG_RESOURCE_DIR
   OUTPUT_STRIP_TRAILING_WHITESPACE
   COMMAND_ERROR_IS_FATAL ANY)
+# Den clang som står först i PATH måste vara samma major-version: annars
+# analyseras koden med en annan versions inbyggda headers.
+get_filename_component(PORK_RESOURCE_VERSION "${PORK_CLANG_RESOURCE_DIR}" NAME)
+if(NOT PORK_RESOURCE_VERSION MATCHES "^${PORK_CLANG_MAJOR}(\\.|$)")
+  message(FATAL_ERROR "clang on PATH has resource directory ${PORK_CLANG_RESOURCE_DIR}, "
+                      "not Clang ${PORK_CLANG_MAJOR}. Put Clang ${PORK_CLANG_MAJOR}'s clang first on PATH.")
+endif()
 
 add_library(pork_clang STATIC
   adapters/clang/LocalCheck.cpp

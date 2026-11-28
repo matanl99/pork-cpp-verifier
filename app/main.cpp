@@ -16,6 +16,7 @@
 #include "TextReport.hpp"
 #include "TrustFile.hpp"
 
+#include <clang/Basic/Version.h>
 #include <clang/Tooling/CommonOptionsParser.h>
 #include <llvm/Support/Program.h>
 #include <llvm/Support/CommandLine.h>
@@ -134,7 +135,7 @@ pork::OracleMode oracleMode() {
 
 int main(int argc, const char** argv) {
   llvm::cl::SetVersionPrinter([](llvm::raw_ostream& out) {
-    out << "Pork " << PORK_VERSION << '\n';
+    out << "Pork " << PORK_VERSION << '\n' << "built with " << clang::getClangFullVersion() << '\n';
   });
   auto parser = clang::tooling::CommonOptionsParser::create(argc, argv, category);
   if (!parser) {
