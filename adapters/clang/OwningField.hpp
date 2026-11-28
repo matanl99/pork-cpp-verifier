@@ -251,8 +251,31 @@ class UseScan {
     if (const auto* a = dyn_cast<MemberExpr>(p); a != nullptr && a->isArrow()) deref = a;
     if (const auto* u = dyn_cast<UnaryOperator>(p); u != nullptr && u->getOpcode() == UO_Deref) deref = u;
     if (deref == nullptr) return fail(other);
-    if (method_->isConst() && !readOnly(deref, 1))
+    if (method_->isConst() && !readOnly(deref, 1)) {
+      if (std::optional<std::string> how = handsOut(1))
+        return fail(where() + " " + *how + " what " + name() + " owns, which an owning field does not allow");
       return fail(where() + " is const but may change what " + name() + " owns");
+    }
+  }
+
+  // Det avrefererade objektet (på nivå `level`), eller ett fält i det, lämnas
+  // ut som ett lån i stället för att läsas: returneras, får sin adress tagen,
+  // binds till en referens eller skickas som referensargument.
+  std::optional<std::string> handsOut(std::size_t level) const {
+    for (std::size_t up = level + 1;; ++up) {
+      const Stmt* p = parent(up);
+      if (p == nullptr) return std::nullopt;
+      if (isa<ParenExpr>(p)) continue;
+      if (const auto* c = dyn_cast<ImplicitCastExpr>(p); c != nullptr && c->getCastKind() != CK_LValueToRValue) continue;
+      if (const auto* m = dyn_cast<MemberExpr>(p); m != nullptr && !m->isArrow() && isa<FieldDecl>(m->getMemberDecl()))
+        continue;
+      if (isa<ReturnStmt>(p)) return std::string("returns a reference into");
+      if (const auto* u = dyn_cast<UnaryOperator>(p); u != nullptr && u->getOpcode() == UO_AddrOf)
+        return std::string("takes the address of");
+      if (isa<DeclStmt>(p)) return std::string("binds a reference to");
+      if (isa<CallExpr, CXXConstructExpr>(p)) return std::string("passes a reference to");
+      return std::nullopt;
+    }
   }
 
   // Det avrefererade objektet (på nivå `level` i stacken) används bara läsande:

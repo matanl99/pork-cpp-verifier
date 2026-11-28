@@ -142,7 +142,10 @@ inside C:
      unevaluated operands, as: a test (`if (f)`, `!f`, `f ? a : b`), a
      comparison with a null pointer constant, or `*f` / `f->m`; in a const
      member function `*f` and `f->m` are only read (converted to a value, or
-     the object of a call to a const member function).
+     the object of a call to a const member function): returning a
+     reference to them, taking their address, binding a reference to them or
+     passing them by reference would hand out a loan of what f owns
+     (`'C::get' returns a reference into what 'f' owns`).
 The new-expression runs T's constructor (STN-67) and delete runs T's
 destructor (STN-68); operator new and operator delete are calls like any
 other (a trust file names them). The loan model (STN-62) treats f as a
