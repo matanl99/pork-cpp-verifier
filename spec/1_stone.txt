@@ -1031,7 +1031,10 @@ copy or move of the same type replaces the set. A member function of a std
 container does not write through the loans its elements or arguments hold
 when building, copying, moving and destroying the elements runs no user code:
 for the object and for an argument copied in as an element, the element type
-is built only of std types or is trivially copyable with a trivial destructor;
+is built only of std types, is trivially copyable with a trivial destructor,
+or is a class whose memberwise copy, move and destruction run no user code
+(the condition of STN-105; `struct Deep { std::vector<Deep> kids;
+std::string_view name; }`);
 for other arguments (given to an element's constructor, as in `emplace_back`)
 it is built only of std types. Otherwise such a call may write through them.
 

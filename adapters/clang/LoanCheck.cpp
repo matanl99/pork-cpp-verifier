@@ -239,15 +239,28 @@ class Types {
   }
 
   bool loanBearing(QualType t) {
+    std::set<const CXXRecordDecl*> active;
+    return loanBearing(t, active);
+  }
+
+  // `active`: typerna som håller på att avgöras i det här uppslaget. En typ
+  // som når sig själv (`struct Node { std::map<std::string, Node> kids;
+  // std::string_view tag; }`) räknas som false på vägen tillbaka till sig
+  // själv. Det är bara rätt för typen överst: ett false längre ner kan bero på
+  // en typ ovanför som inte är avgjord än (map<string, Node> avgörs före tag),
+  // och sparat gjorde det svaret beroende av i vilken ordning typerna frågades.
+  // Därför sparas false bara överst, där hela grafen under typen är
+  // genomgången; true är alltid slutgiltigt.
+  bool loanBearing(QualType t, std::set<const CXXRecordDecl*>& active) {
     t = t.getCanonicalType().getUnqualifiedType();
     if (t->isReferenceType()) return true;
     if (t->isPointerType() || t->isBlockPointerType()) return true;
-    if (const auto* a = t->getAsArrayTypeUnsafe()) return loanBearing(a->getElementType());
+    if (const auto* a = t->getAsArrayTypeUnsafe()) return loanBearing(a->getElementType(), active);
     const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
     if (rd == nullptr || !rd->hasDefinition()) return false;
     rd = rd->getDefinition();
     if (auto it = memo_.find(rd); it != memo_.end()) return it->second;
-    memo_[rd] = false;  // cykel: en struct kan inte innehålla sig själv
+    if (!active.insert(rd).second) return false;  // avgörs av typen ovanför
     bool result = false;
     if (isGslPointer(rd)) {
       result = true;
@@ -255,14 +268,16 @@ class Types {
       // En behållare äger sina element; den bär lån om elementen gör det.
       if (const auto* s = dyn_cast<ClassTemplateSpecializationDecl>(rd))
         for (const TemplateArgument& a : s->getTemplateArgs().asArray())
-          result = result || (a.getKind() == TemplateArgument::Type && loanBearing(a.getAsType()));
+          result = result || (a.getKind() == TemplateArgument::Type && loanBearing(a.getAsType(), active));
     } else {
-      for (const CXXBaseSpecifier& b : rd->bases()) result = result || loanBearing(b.getType());
+      for (const CXXBaseSpecifier& b : rd->bases()) result = result || loanBearing(b.getType(), active);
       // STN-106: ett ägande fält bär lån bara om det ägda gör det.
       for (const FieldDecl* f : rd->fields())
-        result = result || (owning(f) ? loanBearing(f->getType()->getPointeeType()) : loanBearing(f->getType()));
+        result = result ||
+                 (owning(f) ? loanBearing(f->getType()->getPointeeType(), active) : loanBearing(f->getType(), active));
     }
-    memo_[rd] = result;
+    active.erase(rd);
+    if (result || active.empty()) memo_[rd] = result;
     return result;
   }
 
@@ -509,7 +524,23 @@ class LoanChecker {
         State s = in(b);
         block(*b, s);
         if (round >= kJoinAfter)
-          if (auto it = out.find(b); it != out.end()) join(s, it->second);
+          if (auto it = out.find(b); it != out.end()) {
+#ifndef NDEBUG
+            // Överföringen ska vara monoton, och då ändrar sammanslagningen
+            // inget. Gör den det svänger fixpunkten: ett fel i en överföring
+            // (som en kontroll som avbröt den, korpus 168). Release-bygget
+            // slår ihop och blir klart; debug-bygget (och testsviten) stannar.
+            State before = s;
+            join(s, it->second);
+            if (s != before) {
+              llvm::errs() << "pork: internal error: the loan model's fixpoint oscillates in '"
+                           << fd_.getQualifiedNameAsString() << "'\n";
+              std::abort();
+            }
+#else
+            join(s, it->second);
+#endif
+          }
         if (out[b] != s) {
           out[b] = std::move(s);
           changed = true;
@@ -1860,6 +1891,13 @@ class LoanChecker {
         compared.push_back(range ? std::vector<PlaceRef>{} : held);
       }
     }
+    // Kontrollerna nedan (STN-74, STN-77, G3) ändrar inte tillståndet och görs
+    // bara i kontrollpasset. I fixpunkten gör fail ingenting, men `return
+    // fail(...)` avbröt ändå överföringen och hoppade över anropets effekter:
+    // fler lån in kunde ge färre ut, och fixpunkten svänga
+    // (`object.emplace(k, std::move(value)); value = Node(std::move(object));`
+    // när value lånar sig självt, korpus 168).
+    if (checking_) {
     // STN-74: ett argument av behållarens egen iteratortyp (insert, erase,
     // emplace_hint ...) ska peka in i objektet: allt det lånar ska kunna vara
     // objektet ([sequence.reqmts]: p är en iterator i a). Oberoende av
@@ -1963,6 +2001,7 @@ class LoanChecker {
                                     (fd ? fd->getQualifiedNameAsString() : std::string("?")) +
                                     "' may be the same object and one is changed");
       }
+    }
     // STN-89: det ett anrop utan egen sammanfattning kan ändra kan vara tomt
     // efteråt; nya element i en behållare kommer ur argumenten.
     if (own == nullptr && effect != Effect::identity) {
@@ -2332,8 +2371,14 @@ class LoanChecker {
     if (stdOnly(t)) return true;
     QualType c = t.getCanonicalType();
     const CXXRecordDecl* rd = c->getAsCXXRecordDecl();
-    return rd != nullptr && rd->hasDefinition() && c.isTriviallyCopyableType(fd_.getASTContext()) &&
-           rd->getDefinition()->hasTrivialDestructor();
+    if (rd != nullptr && rd->hasDefinition() && c.isTriviallyCopyableType(fd_.getASTContext()) &&
+        rd->getDefinition()->hasTrivialDestructor())
+      return true;
+    // Också en klass vars kopiering, flytt och destruktion fält för fält bara
+    // kör std-kod (`struct Deep { std::vector<Deep> kids; std::string_view
+    // name; }`), samma villkor som för medlemsvis tilldelning (STN-105).
+    std::set<const CXXRecordDecl*> seen;
+    return memberwiseRunsNoUserCode(t, seen);
   }
 
   // `value_type` i en behållare (std::map: pair<const K, V>).
