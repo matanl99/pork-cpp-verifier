@@ -297,9 +297,17 @@ class UserCodeScan {
 
   std::vector<const FunctionDecl*> from(const FunctionDecl& f) {
     out_.clear();
+    exprs_.clear();
     function(f);
     return out_;
   }
+
+  // Uttryck i användarkod som den granskade koden utvärderar efter senaste
+  // from(): standardargument till användarens funktioner och initierare av
+  // fält i användarens klasser (`std::vector<Agg> v(3)` med
+  // `struct Agg { unsigned v = current_setting; }`). De står i användarkod men
+  // utvärderas här, där inget annat granskar dem (STN-30).
+  const std::vector<const Expr*>& exprs() const { return exprs_; }
 
  private:
   void function(const FunctionDecl& f) {
@@ -354,8 +362,10 @@ class UserCodeScan {
     } else if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(s)) {
       if (const CXXDestructorDecl* d = b->getTemporary()->getDestructor()) function(*d);
     } else if (const auto* d = dyn_cast<CXXDefaultArgExpr>(s)) {
+      if (!sm_.isInSystemHeader(d->getParam()->getLocation())) exprs_.push_back(d->getExpr());
       walk(d->getExpr());
     } else if (const auto* d = dyn_cast<CXXDefaultInitExpr>(s)) {
+      if (!sm_.isInSystemHeader(d->getField()->getLocation())) exprs_.push_back(d->getExpr());
       walk(d->getExpr());
     } else if (const auto* l = dyn_cast<LambdaExpr>(s)) {
       walk(l->getBody());
@@ -369,6 +379,7 @@ class UserCodeScan {
   const SourceManager& sm_;
   std::set<const FunctionDecl*> seen_;
   std::vector<const FunctionDecl*> out_;
+  std::vector<const Expr*> exprs_;
 };
 
 class TypeRules {
@@ -2177,6 +2188,9 @@ class Checker {
           !ctor->getASTContext().getSourceManager().isInSystemHeader(ctor->getLocation())) {
         // STN-66/67: den implicita konstruktorn kör fältens och basernas egna
         // konstruktorer (`Outer o;` med ett fält vars standardkonstruktor är egen).
+        // recordUserCode granskar också standardargumenten som den
+        // implicita konstruktorn ger fältens och basernas konstruktorer
+        // (`Setting(unsigned = current_setting)`, STN-30).
         if (auto r = recordUserCode(*ctor)) return r;
         return defaultInit(*ctor->getParent());
       }
@@ -2624,6 +2638,12 @@ class Checker {
       if (u.empty()) return "calls '" + user->getNameAsString() + "' (no USR)";
       callees_.emplace(u, Callee{displayName(*user), trustName(*user), hasAnnotation(*user, "pork::trusted"), trustAlias(*user)});
     }
+    // Standardargument och fältinitierare i användarkod som den här koden
+    // utvärderar (`std::vector<Setting> v(3)` med `Setting(unsigned =
+    // current_setting)`): de granskas som om de stod här.
+    std::vector<const Expr*> evaluated = userCode_.exprs();
+    for (const Expr* e : evaluated)
+      if (auto r = e->getType()->isConstantArrayType() ? arrayElements(e) : expr(e)) return r;
     return std::nullopt;
   }
 
@@ -2751,6 +2771,11 @@ class Checker {
       const auto* c = llvm::cast<CallExpr>(e);
       const FunctionDecl* callee = c->getDirectCallee();
       if (callee == nullptr) return std::unexpected("indirect call");
+      // En statisk metod genom ett objekt (`Version{++counter}.format()`,
+      // `p->make()`): objektuttrycket utvärderas ändå ([expr.ref]) och
+      // granskas som en läsning.
+      if (const auto* me = dyn_cast<MemberExpr>(c->getCallee()->IgnoreParenImpCasts()))
+        return CallParts{callee, me->getBase(), me->isArrow(), Mode::constRef, argList(c->arguments())};
       return CallParts{callee, nullptr, false, Mode::value, argList(c->arguments())};
     }
     return std::unexpected(std::string("not a call: ") + e->getStmtClassName());

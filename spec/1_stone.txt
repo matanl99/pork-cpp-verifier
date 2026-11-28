@@ -332,7 +332,9 @@ dynamic_cast and other casts to or from pointers.
 STN-20  Side effects only at statement level
 `++`, `--`, `=` and compound assignment (including struct assignment) shall
 only appear as an expression statement, a for step, or a statement-level
-comma chain, never inside another expression. The comma operator itself
+comma chain, never inside another expression. The object expression of a
+call to a static member function is evaluated ([expr.ref]) and is analysed as
+part of the call (`Version{++counter}.format()`). The comma operator itself
 shall only appear as such a chain: inside another expression (`return (a,
 b);`, an initializer, a condition) the analysis shall reject it.
 
@@ -443,7 +445,13 @@ pointers, `nullptr` among them, are loan values (STN-39, STN-19).
 
 STN-30  Default arguments
 A default argument shall be analysed at the call site, as part of the
-caller.
+caller. That includes the calls an implicit or defaulted constructor makes
+(a field or base whose constructor has a default argument, `struct Snapshot
+{ Setting setting; }` with `Setting(unsigned = current_setting)`), and the
+default arguments and default member initializers of user code that a std
+function evaluates (`std::vector<Setting> v(3)`, `std::optional<Agg>::emplace()`
+with `struct Agg { unsigned v = current_setting; }`): they are analysed as part
+of the function that makes the call.
 
 == Local references and borrows ==
 
