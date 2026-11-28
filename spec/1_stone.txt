@@ -214,7 +214,8 @@ moves (STN-67, also through inherited constructors). The `T&&` source of
 `std::move` of a path into it is allowed (STN-57), and no path that
 overlaps the moved path (the source itself, the path or a path into it)
 shall occur after the move in evaluation order: the initialisers in the
-order they run (declaration order), then the body. A move from it inside a
+order they run (declaration order), then the body, also when both come from
+one macro expansion. A move from it inside a
 loop shall be rejected, and so shall an overlapping path anywhere else in the
 same full-expression as the move (the order inside it is unspecified, see
 STN-57); a path that does not overlap may occur there (`n = o.n +
@@ -447,11 +448,14 @@ STN-30  Default arguments
 A default argument shall be analysed at the call site, as part of the
 caller. That includes the calls an implicit or defaulted constructor makes
 (a field or base whose constructor has a default argument, `struct Snapshot
-{ Setting setting; }` with `Setting(unsigned = current_setting)`), and the
-default arguments and default member initializers of user code that a std
-function evaluates (`std::vector<Setting> v(3)`, `std::optional<Agg>::emplace()`
-with `struct Agg { unsigned v = current_setting; }`): they are analysed as part
-of the function that makes the call.
+{ Setting setting; }` with `Setting(unsigned = current_setting)`); a
+construction that has no expression of its own (a range-for loop variable or
+a lambda capture by copy, `for (Reading item : samples)` with
+`Reading(unsigned, unsigned = offset)`); and the default arguments and
+default member initializers of user code that a std function evaluates
+(`std::vector<Setting> v(3)`, `std::optional<Agg>::emplace()` with `struct
+Agg { unsigned v = current_setting; }`). They are analysed as part of the
+function that makes the call.
 
 == Local references and borrows ==
 

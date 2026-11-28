@@ -3,6 +3,7 @@
 // fältinitierare som en implicit konstruktor eller std-kod utvärderar (STN-30).
 
 #include <optional>
+#include <utility>
 #include <vector>
 
 struct Version {
@@ -108,3 +109,78 @@ int own_fields_in_vector() {
   std::vector<Pair> v(3);
   return v[0].b;
 }
+
+// Konstruktioner utan eget uttryck: loopvariabeln och fångsten.
+struct Reading {
+  unsigned value;
+  // rules: STN-30
+  // expect: stone
+  Reading(unsigned raw, unsigned bias = current_setting) : value(raw + bias) {}
+};
+
+struct Sample {
+  unsigned value;
+  // rules: STN-30
+  // expect: stone
+  explicit Sample(unsigned n) : value(n) {}
+  // rules: STN-30
+  // expect: stone
+  Sample(const Sample& other, unsigned bias = current_setting) : value(other.value + bias) {}
+};
+
+// rules: STN-30
+// expect: not-stone: uses variable 'current_setting' with static storage
+unsigned range_sum(const unsigned (&samples)[2]) {
+  unsigned sum = 0;
+  for (Reading item : samples) sum += item.value;
+  return sum;
+}
+
+// rules: STN-30
+// expect: not-stone: uses variable 'current_setting' with static storage
+unsigned capture_sample(const Sample& sample) {
+  auto read = [sample] { return sample.value; };
+  return read();
+}
+
+// Flytt och läsning i samma makro (STN-72): ordningen i makrot gäller.
+struct Mark {
+  unsigned value;
+  // rules: STN-72
+  // expect: stone
+  Mark& operator=(Mark&& other) {
+    value = other.value;
+    other.value = 0;
+    return *this;
+  }
+};
+
+#define MOVE_AND_OBSERVE(source)   \
+  mark = std::move(source.mark);   \
+  observed = source.mark.value
+
+#define OBSERVE_AND_MOVE(source)   \
+  observed = source.mark.value;    \
+  mark = std::move(source.mark)
+
+struct Record {
+  Mark mark;
+  unsigned observed;
+  // rules: STN-72
+  // expect: not-stone: 'other.mark.value' is used after std::move(other.mark)
+  Record& operator=(Record&& other) {
+    MOVE_AND_OBSERVE(other);
+    return *this;
+  }
+};
+
+struct ReadFirst {
+  Mark mark;
+  unsigned observed;
+  // rules: STN-72
+  // expect: stone
+  ReadFirst& operator=(ReadFirst&& other) {
+    OBSERVE_AND_MOVE(other);
+    return *this;
+  }
+};

@@ -4,3 +4,4 @@ type std::allocator
 std::allocator::*
 type std::optional
 std::optional::*
+std::move

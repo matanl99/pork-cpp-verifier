@@ -3216,15 +3216,19 @@ class Checker {
     }
     const auto* fn = cast<FunctionDecl>(source.getDeclContext());
     const SourceManager& sm = ctx.getSourceManager();
-    using Key = std::tuple<int, unsigned, unsigned>;  // (del, initierare, position)
+    // (del, initierare, position, ordning). Inne i ett makro har alla
+    // användningar samma position (där makrot står): ordningen i trädet
+    // (satserna i makrot i tur och ordning) avgör då.
+    using Key = std::tuple<int, unsigned, unsigned, unsigned>;
     struct Use { Key key; std::optional<Path> path; const DeclRefExpr* ref; };
     std::vector<Use> uses;
+    unsigned order = 0;
     std::function<void(const Stmt*, int, unsigned)> collect = [&](const Stmt* s, int part, unsigned init) {
       if (s == nullptr) return;
       if (const auto* dr = dyn_cast<DeclRefExpr>(s); dr != nullptr && dr->getDecl() == &source) {
         const Expr* top = largestPath(dr);
         unsigned offset = sm.getFileOffset(sm.getExpansionLoc(dr->getBeginLoc()));
-        uses.push_back({Key{part, init, offset}, pathOf(top), dr});
+        uses.push_back({Key{part, init, offset, order++}, pathOf(top), dr});
       }
       for (const Stmt* c : s->children()) collect(c, part, init);
     };
@@ -3996,6 +4000,12 @@ class Checker {
   Reason copiedBy(const Expr* init) {
     const auto* ce = init ? dyn_cast<CXXConstructExpr>(init->IgnoreImplicit()) : nullptr;
     if (ce == nullptr || ce->getConstructor()->isTrivial()) return std::nullopt;
+    // Standardargumenten utvärderas här, i den dolda konstruktionen
+    // (`for (Reading item : samples)`, `[sample]` med `Sample(const Sample&,
+    // unsigned bias = offset)`, STN-30).
+    for (const Expr* a : ce->arguments())
+      if (const auto* d = dyn_cast<CXXDefaultArgExpr>(a))
+        if (auto r = expr(d->getExpr())) return r;
     return recordUserCode(*ce->getConstructor());
   }
 
