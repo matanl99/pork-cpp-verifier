@@ -1544,7 +1544,41 @@ class Checker {
   // i p lever avgör lånemodellen (LoanCheck, G2).
   void noteWrite(const Path& p) const {
     if (const auto* vd = dyn_cast_or_null<VarDecl>(p.root)) written_.insert(vd);
+    if (effects_ != nullptr && !visibleWrite(p, 0)) effects_->writesHidden = true;
   }
+  // En skrivning vars mål inte är en väg: målet är okänt.
+  void noteUnknownWrite() const {
+    if (effects_ != nullptr) effects_->writesHidden = true;
+  }
+
+  // STN-109: syns skrivningen för anroparen som ett argument? Målet är en väg
+  // utan referens- och pekarfält, rotad i *this, en parameter eller en lokal
+  // (en lokal referens om det den binds till också är det). Annars kan den nå
+  // något genom en kontextreferens.
+  bool visibleWrite(const Path& p, int depth) const {
+    if (depth > 8) return false;
+    for (const FieldDecl* f : p.fields)
+      if (f->getType()->isReferenceType() || f->getType()->isPointerType()) return false;
+    if (p.root == nullptr) return true;  // *this
+    const auto* vd = dyn_cast<VarDecl>(p.root);
+    if (vd == nullptr) return false;
+    if (isa<ParmVarDecl>(vd)) return !vd->getType()->isPointerType();
+    if (!vd->hasLocalStorage() || vd->getType()->isPointerType()) return false;
+    if (!vd->getType()->isReferenceType()) return true;
+    const Expr* init = vd->getInit();
+    if (init == nullptr) return false;
+    std::optional<Path> q = pathOf(init);
+    return q && visibleWrite(*q, depth + 1);
+  }
+
+ public:
+  struct Effects {
+    bool writesHidden = false;
+    std::map<std::string, std::string> readOnlyCalls;  // usr -> skäl om den skriver dolt
+  };
+  void recordEffects(Effects* e) { effects_ = e; }
+
+ private:
 
   // Returvärdet i en funktion som returnerar `const T&`: en väg rotad i
   // *this eller i en const&-parameter (som överlever anropet), eller `c ? a : b`
@@ -1682,6 +1716,7 @@ class Checker {
         return std::string("pointer arithmetic or ordering: ") + (u->isIncrementOp() ? "++" : "--");
       if (auto r = written(u->getSubExpr())) return r;
       if (auto p = pathOf(u->getSubExpr())) noteWrite(*p);
+      else noteUnknownWrite();
       return std::nullopt;
     }
     if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(e); oc != nullptr && isMemberwiseAssign(oc)) {
@@ -1710,6 +1745,7 @@ class Checker {
   Reason assignment(const Expr* lhs, const Expr* rhs) {
     if (auto r = written(lhs)) return r;
     if (std::optional<Path> target = pathOf(lhs)) noteWrite(*target);
+    else noteUnknownWrite();
     markRead(rhs);  // a = v[i] för structar: rhs binds till const T&, ingen lvalue->rvalue
     Reason r = effectAllowed(rhs);
     return r;
@@ -3460,7 +3496,7 @@ class Checker {
     for (unsigned i = 0; i < c.args.size(); ++i)
       if (!literalArg(c, i))
         if (auto r = callArgument(c, i)) return r;
-    if (auto r = checkUses(uses, effectHere, "'" + displayName(callee) + "'")) return r;
+    if (auto r = checkUses(uses, effectHere, "'" + displayName(callee) + "'", c.dispatch ? nullptr : &callee)) return r;
     return portEffect(c, uses, effectHere);
   }
 
@@ -3741,7 +3777,8 @@ class Checker {
   std::optional<Path> pathOfUse(const Use& u) const { return u.path ? u.path : pathOf(u.e); }
 
   // Sidoeffekt- och aliasingreglerna för ett anrops referensargument.
-  Reason checkUses(const std::vector<Use>& uses, bool effectHere, const std::string& callee) {
+  Reason checkUses(const std::vector<Use>& uses, bool effectHere, const std::string& callee,
+                   const FunctionDecl* direct = nullptr) {
     for (const Use& u : uses) {
       if (u.mode == Mode::value || temporary(u)) continue;
       if (std::optional<Path> p = pathOfUse(u))
@@ -3751,7 +3788,7 @@ class Checker {
     for (const Use& u : uses) modifies = modifies || (u.mode == Mode::mutRef && !temporary(u));
     if (modifies && !effectHere)
       return "side effect inside expression: call to " + callee + " modifies its arguments";
-    if (auto r = hiddenAlias(uses, effectHere, callee)) return r;
+    if (auto r = hiddenAlias(uses, effectHere, callee, direct)) return r;
 
     for (std::size_t i = 0; i < uses.size(); ++i) {
       if (uses[i].mode != Mode::mutRef || temporary(uses[i])) continue;
@@ -3768,7 +3805,8 @@ class Checker {
   // referensargument som kan nå samma typ som en annan arguments dolda
   // referens kan vara samma objekt (utom när båda bara läser). Och en icke-const
   // dold referens kan skrivas genom, även av en const-metod: en sidoeffekt.
-  Reason hiddenAlias(const std::vector<Use>& uses, bool effectHere, const std::string& callee) {
+  Reason hiddenAlias(const std::vector<Use>& uses, bool effectHere, const std::string& callee,
+                     const FunctionDecl* direct) {
     auto text = [&](const Use& u) {
       if (std::optional<Path> p = pathOfUse(u)) return p->text;
       return std::string("argument");
@@ -3778,8 +3816,13 @@ class Checker {
       for (const TypeRules::HiddenRef& h : types_.hiddenRefs(uses[i].e->getType())) {
         std::string ref = "reference field '" + recordName(*cast<CXXRecordDecl>(h.field->getParent())) + "::" +
                           h.field->getNameAsString() + "' of '" + text(uses[i]) + "'";
-        if (!h.isConst && !effectHere)
-          return "side effect inside expression: call to " + callee + " may modify through " + ref;
+        if (!h.isConst && !effectHere) {
+          std::string why = "side effect inside expression: call to " + callee + " may modify through " + ref;
+          // STN-109: ett direkt anrop är ingen sidoeffekt om den anropade
+          // (transitivt) inte skriver genom dolda referenser; Classify avgör.
+          if (direct == nullptr || effects_ == nullptr) return why;
+          effects_->readOnlyCalls.emplace(usrOf(*direct), why);
+        }
         for (std::size_t j = 0; j < uses.size(); ++j) {
           if (j == i || uses[j].mode == Mode::value || uses[j].e == nullptr || temporary(uses[j])) continue;
           QualType other = uses[j].e->getType();
@@ -3957,6 +4000,7 @@ class Checker {
       if (!out.reason) out.reason = types_.paramReason(*p);
     if (!out.reason) {
       Checker inner(types_, callees_, out.written);
+      inner.recordEffects(effects_);
       out.reason = inner.body(op.getBody());
     }
     return lambdaBodies_.emplace(&op, std::move(out)).first->second;
@@ -4119,6 +4163,7 @@ class Checker {
   std::map<const CXXMethodDecl*, LambdaBody> lambdaBodies_;
   std::set<const VarDecl*> ownWritten_;
   std::set<const VarDecl*>& written_ = ownWritten_;  // rötter som skrivs (för lambdakroppar)
+  Effects* effects_ = nullptr;  // STN-109
 };
 
 
@@ -4329,7 +4374,8 @@ Reason cfgAccounting(const FunctionDecl& fd, const std::map<std::string, Callee>
 Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
                      std::map<std::string, Callee>& callees,
                      std::set<std::string>& assumedTypes,
-                     std::vector<DispatchCall>* dispatchCalls, const LoanSummaries* summaries) {
+                     std::vector<DispatchCall>* dispatchCalls, const LoanSummaries* summaries,
+                     bool* writesHidden, std::map<std::string, std::string>* readOnlyCalls) {
   // Mönstret (beroende kod) klassas inte; instanserna klassas var för sig.
   if (fd.isTemplated()) return "template pattern (classified per instantiation)";
   if (isInterfaceContract(fd)) {
@@ -4374,6 +4420,8 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
 
   Checker checker(types, callees);
   checker.recordDispatchCalls(dispatchCalls);
+  Checker::Effects effects;
+  checker.recordEffects(&effects);
   if (refReturn) checker.allowRefReturn();
   if (pointerReturn) checker.allowPointerReturn();
   if (thisReturn) checker.allowThisReturn();
@@ -4387,7 +4435,12 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
   if (const auto* dtor = dyn_cast<CXXDestructorDecl>(&fd))
     if (auto r = checker.destroyedMembers(*dtor->getParent())) return r;
   if (auto r = checker.body(fd.getBody(), &fd)) return r;
-  return cfgAccounting(fd, callees);
+  Reason r = cfgAccounting(fd, callees);
+  if (!r) {
+    if (writesHidden != nullptr) *writesHidden = effects.writesHidden;
+    if (readOnlyCalls != nullptr) *readOnlyCalls = std::move(effects.readOnlyCalls);
+  }
+  return r;
 }
 
 // Alternativen i en std::variant<A, B, ...>.

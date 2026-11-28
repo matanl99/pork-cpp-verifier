@@ -153,6 +153,12 @@ struct FunctionFacts {
   bool hasPorts = false;
   bool constMethod = false;
   std::vector<DispatchCall> dispatchCalls;  // dispatchande anrop med referensargument
+  // STN-109: kan funktionen själv skriva genom en dold referens (ett referens-
+  // eller pekarfält, ett okänt mål)? Sant tills reglerna har godkänt kroppen.
+  bool writesHidden = true;
+  // Anrop i ett uttryck på objekt/argument med icke-const kontextreferens:
+  // usr -> skälet, som gäller om den anropade (transitivt) skriver dolt.
+  std::map<std::string, std::string> readOnlyCalls;
   std::string contractFor;    // gränssnittskontrakt (PORK_INTERFACE_CONTRACT): metodens usr
   bool declContract = false;  // metod med egna PORK_PRE/PORK_POST i kroppen
   // --flow (Bronze steg 1): kroppen som flödesgraf. nullopt = inte begärd/betrodd.

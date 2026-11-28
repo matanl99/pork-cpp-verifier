@@ -107,7 +107,8 @@ class Visitor : public RecursiveASTVisitor<Visitor> {
       f.misplacedDepends = !f.misplacedAt.empty();
     }
     if (!f.trusted)  // betrodd: kroppen ignoreras
-      f.local = checkFunction(*fd, trust_, f.callees, f.assumedTypes, &f.dispatchCalls, &loans_.summaries);
+      f.local = checkFunction(*fd, trust_, f.callees, f.assumedTypes, &f.dispatchCalls, &loans_.summaries,
+                              &f.writesHidden, &f.readOnlyCalls);
     if (const auto* md = dyn_cast<CXXMethodDecl>(fd); md != nullptr && md->isInstance()) classShape(*md, trust_, f);
     if (!f.trusted) {
       // Stone kräver att både reglerna och modellen godkänner (docs/stone_model.md).

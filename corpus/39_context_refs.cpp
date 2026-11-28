@@ -116,8 +116,9 @@ int both_read(const Reader& r, const Context& c) { int a = r.get(); return a / 2
 // expect: silver
 int call_both_read(const Reader& r, const Context& c) { return both_read(r, c); }
 
-// rules: STN-53, STN-20
-// expect: not-stone: call to 'Mover::peek' may modify through reference field 'Mover::game_' of 'm'
+// peek skriver inte genom game_ (STN-109), men Mover har en port: anropet når den.
+// rules: STN-53, STN-54, STN-109
+// expect: not-stone: side effect inside expression: call to 'Mover::peek' reaches a port
 int peek_in_expression(const Mover& m) { return m.peek() + 1; }
 
 // rules: STN-53, SLV-36

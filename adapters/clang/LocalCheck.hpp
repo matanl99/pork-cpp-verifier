@@ -26,7 +26,9 @@ Reason checkFunction(const clang::FunctionDecl& fd, const TrustList& trust,
                      std::map<std::string, Callee>& callees,
                      std::set<std::string>& assumedTypes,
                      std::vector<DispatchCall>* dispatchCalls = nullptr,
-                     const LoanSummaries* summaries = nullptr);
+                     const LoanSummaries* summaries = nullptr,
+                     bool* writesHidden = nullptr,
+                     std::map<std::string, std::string>* readOnlyCalls = nullptr);
 
 // Klassens form för en metod (FunctionFacts::fieldReach m.fl., STN-55).
 void classShape(const clang::CXXMethodDecl& md, const TrustList& trust, FunctionFacts& f);

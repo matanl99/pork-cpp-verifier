@@ -67,6 +67,37 @@ Reason dispatchAlias(const FactsMap& facts, const Implementations& impl, const F
   return std::nullopt;
 }
 
+// STN-109: funktionerna som (transitivt) kan skriva genom en dold referens.
+// Minsta fixpunkt: en cykel utan egna skrivningar skriver inte. Ett
+// dispatchande anrop kan nå vad som helst; en betrodd funktion utan definition
+// skriver dolt utom i std (den skriver bara genom sina argument, och de
+// skrivningarna har anroparen sett).
+bool stdCallee(const Callee& c) {
+  return c.qualifiedName.starts_with("std::") || c.qualifiedName.starts_with("__gnu_cxx::");
+}
+std::set<std::string> hiddenWriters(const FactsMap& facts) {
+  std::set<std::string> out;
+  for (const auto& [usr, f] : facts)
+    if (f.writesHidden) out.insert(usr);
+  bool changed = true;
+  while (changed) {
+    changed = false;
+    for (const auto& [usr, f] : facts) {
+      if (out.contains(usr)) continue;
+      for (const auto& [calleeUsr, callee] : f.callees) {
+        bool writes = calleeUsr.starts_with(kDispatchPrefix) ||
+                      (facts.contains(calleeUsr) ? out.contains(calleeUsr) : !stdCallee(callee));
+        if (writes) {
+          out.insert(usr);
+          changed = true;
+          break;
+        }
+      }
+    }
+  }
+  return out;
+}
+
 // Steg 1: degradera Stone-funktioner som anropar något som inte håller. Ett
 // dispatchande anrop håller bara om varje känd implementation håller; okända
 // (utanför källorna) är ett antagande.
@@ -159,6 +190,18 @@ std::map<std::string, Verdict> classify(const FactsMap& facts, const TrustList& 
   for (const auto& [usr, f] : facts)
     if (v.at(usr).kind == Kind::stone)
       if (Reason r = dispatchAlias(facts, impl, f)) v[usr] = Verdict::notStone(*r);
+  std::set<std::string> writers = hiddenWriters(facts);
+  for (const auto& [usr, f] : facts) {
+    if (v.at(usr).kind != Kind::stone) continue;
+    for (const auto& [calleeUsr, why] : f.readOnlyCalls) {
+      auto c = f.callees.find(calleeUsr);
+      bool writes = facts.contains(calleeUsr) ? writers.contains(calleeUsr) : c == f.callees.end() || !stdCallee(c->second);
+      if (writes) {
+        v[usr] = Verdict::notStone(why);
+        break;
+      }
+    }
+  }
   demote(facts, trust, impl, v);
   collectAssumptions(facts, impl, v);
   return v;

@@ -609,7 +609,23 @@ unknown T object: it shall not be passed with another reference argument
 that reaches T (or has a context reference reaching T), unless both only
 read; two paths through the same reference are compared as paths.
 A call with an argument that has a non-const context reference may modify
-through it, also for a const member function: it is a side effect (STN-20).
+through it, also for a const member function: it is a side effect (STN-20),
+unless it is a direct call of a function that does not write through a
+hidden reference (STN-109).
+
+STN-109  Calls that do not write through hidden references
+A function writes through a hidden reference if its body writes to a target
+that the caller does not see as an argument: a path through a reference or
+pointer field, a pointer, a local reference bound to such a target, or a
+target that is not a path (`*it = x`); or if it calls a function that does,
+a dispatching call (STN-52), or a function without a definition outside
+namespace std (a std function writes only through its arguments, which the
+caller has seen). The set is the least fixpoint over the call graph of all
+translation units, so a recursion without such a write does not write. A
+direct call of a function that does not write through a hidden reference,
+with an argument that has a non-const context reference, shall not be a
+side effect: `m.peek() + 1` with `int peek() const { return c.n; }`. Until
+the rules accept a function's body, it writes through a hidden reference.
 
 STN-54  Calls that reach a port
 A call reaches a port if it is dispatching (STN-52) or an argument (or the

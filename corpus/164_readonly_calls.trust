@@ -1,0 +1,8 @@
+type std::vector
+std::vector::*
+type std::allocator
+std::allocator::*
+std::max
+type __gnu_cxx::__normal_iterator
+__gnu_cxx::__normal_iterator::*
+__gnu_cxx::operator==
