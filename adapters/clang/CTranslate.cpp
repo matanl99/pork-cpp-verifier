@@ -207,6 +207,31 @@ const ClassTemplateSpecializationDecl* sequenceSpec(const CXXRecordDecl* rd) {
 const ClassTemplateSpecializationDecl* sequenceSpec(QualType t) {
   return sequenceSpec(t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
 }
+// SLV-48: __gnu_cxx::__normal_iterator<T*, C> med C en sekvens: C, annars nullptr.
+const ClassTemplateSpecializationDecl* iterSpec(QualType t) {
+  const auto* spec =
+      dyn_cast_or_null<ClassTemplateSpecializationDecl>(t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
+  if (spec == nullptr || spec->getSpecializedTemplate()->getQualifiedNameAsString() != "__gnu_cxx::__normal_iterator" ||
+      spec->getTemplateArgs().size() != 2 || spec->getTemplateArgs()[1].getKind() != TemplateArgument::Type)
+    return nullptr;
+  return sequenceSpec(spec->getTemplateArgs()[1].getAsType());
+}
+// En väg utan index: variabel, fält, *this. Den betyder samma objekt vid varje
+// utvärdering, så en iterator kan peka in i den genom ett index.
+bool stablePath(const Expr* e) {
+  e = strip(e);
+  if (const auto* c = dyn_cast<ImplicitCastExpr>(e); c != nullptr && c->getCastKind() == CK_LValueToRValue)
+    e = strip(c->getSubExpr());
+  if (isa<DeclRefExpr, CXXThisExpr>(e)) return true;
+  if (const auto* u = dyn_cast<UnaryOperator>(e))
+    return u->getOpcode() == UO_Deref && isa<CXXThisExpr>(strip(u->getSubExpr()));
+  if (const auto* m = dyn_cast<MemberExpr>(e)) {
+    if (!isa<FieldDecl>(m->getMemberDecl())) return false;
+    if (m->isArrow()) return isa<CXXThisExpr>(strip(m->getBase()));
+    return stablePath(m->getBase());
+  }
+  return false;
+}
 // Namnet i meddelanden: "std::vector" eller "std::string".
 std::string sequenceName(const ClassTemplateSpecializationDecl& spec) {
   return stringSpec(&spec) != nullptr ? "std::string" : "std::vector";
@@ -1856,6 +1881,203 @@ class Translator {
     return expr(arg);
   }
 
+  // SLV-48: en iterator i en std::vector/std::string är ett index i
+  // behållaren, som är en stabil väg (stablePath). begin() är 0, end() är size;
+  // Stones lånemodell har visat att behållaren inte ändras så att iteratorn
+  // blir ogiltig medan den används.
+  struct Iter {
+    const Expr* container;
+    std::string index;
+  };
+  std::expected<Iter, std::string> iterOf(const Expr* e) {
+    for (;;) {
+      e = strip(e);
+      if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(e)) {
+        e = m->getSubExpr();
+      } else if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(e)) {
+        e = b->getSubExpr();
+      } else if (const auto* ic = dyn_cast<ImplicitCastExpr>(e);
+                 ic != nullptr && (ic->getCastKind() == CK_ConstructorConversion || ic->getCastKind() == CK_NoOp)) {
+        e = ic->getSubExpr();
+      } else if (const auto* ce = dyn_cast<CXXConstructExpr>(e);
+                 ce != nullptr && ce->getNumArgs() == 1 && iterSpec(ce->getArg(0)->getType()) != nullptr) {
+        e = ce->getArg(0);  // kopia, eller iterator -> const_iterator
+      } else {
+        break;
+      }
+    }
+    if (const auto* dr = dyn_cast<DeclRefExpr>(e)) {
+      const auto* vd = dyn_cast<VarDecl>(dr->getDecl());
+      if (vd != nullptr && iters_.contains(vd)) return Iter{iters_.at(vd), varName(*vd)};
+      return fail("iterator '" + dr->getDecl()->getNameAsString() + "' from outside the function (not translated yet)");
+    }
+    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(e)) {
+      const CXXMethodDecl* md = mc->getMethodDecl();
+      const Expr* object = mc->getImplicitObjectArgument();
+      if (md != nullptr && sequenceSpec(md->getParent()) != nullptr && mc->getNumArgs() == 0) {
+        std::string member = memberName(*md);
+        bool begin = member == "begin" || member == "cbegin";
+        if (begin || member == "end" || member == "cend") {
+          if (!stablePath(object))
+            return fail("iterator into a container that is not a variable or field (not translated yet)");
+          if (begin) return Iter{object, "0ul"};
+          TRY(o, expr(object));
+          return Iter{object, "(" + o + ").size"};
+        }
+      }
+    }
+    if (const auto* c = dyn_cast<CallExpr>(e))
+      if (std::optional<std::expected<Iter, std::string>> f = findLoop(*c)) return *f;
+    return fail("iterator expression (not translated yet)");
+  }
+
+  // *it: elementet, med kontrollen it < end() (sedan i gräns, så data aldrig
+  // läses utanför när kontrollen fallerar).
+  Text iterDeref(const Expr* e) {
+    auto it = iterOf(e);
+    if (!it) return std::unexpected(it.error());
+    TRY(o, expr(it->container));
+    std::string seq = sequenceName(*sequenceSpec(it->container->getType()));
+    std::string k = "pork_ii" + std::to_string(++loops_);
+    return "(*({ unsigned long " + k + " = " + it->index + "; __CPROVER_assert(" + k + " < " + o + ".size, " +
+           quoted("precondition of '" + seq + "::iterator::operator*': it != end()") + "); &" + o + ".data[" + k +
+           " < " + o + ".size ? " + k + " : 0]; }))";
+  }
+
+  // std::find/find_if (iteratorer i samma behållare) och std::ranges::find/
+  // find_if (en behållare, utan projektion): en loop som stannar vid första
+  // träffen eller slutet.
+  std::optional<std::expected<Iter, std::string>> findLoop(const CallExpr& c) {
+    const FunctionDecl* f = c.getDirectCallee();
+    if (f == nullptr) return std::nullopt;
+    const Expr* range = nullptr;
+    const Expr* what = nullptr;
+    bool pred = false;
+    std::string start, end, check;
+    const Expr* container = nullptr;
+    if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(&c); oc != nullptr && oc->getOperator() == OO_Call) {
+      const auto* md = dyn_cast<CXXMethodDecl>(f);
+      std::string n = md != nullptr ? md->getParent()->getQualifiedNameAsString() : "";
+      pred = n == "std::ranges::__find_if_fn";
+      if (!pred && n != "std::ranges::__find_fn") return std::nullopt;
+      if (c.getNumArgs() < 3 || iterSpec(c.getArg(1)->getType()) != nullptr)
+        return fail("std::ranges::" + std::string(pred ? "find_if" : "find") + " over iterators (not translated yet)");
+      for (unsigned i = 3; i < c.getNumArgs(); ++i)
+        if (!isa<CXXDefaultArgExpr>(c.getArg(i)))
+          return fail("std::ranges::" + std::string(pred ? "find_if" : "find") + " with a projection (not translated yet)");
+      range = c.getArg(1);
+      what = c.getArg(2);
+      if (sequenceSpec(range->getType()) == nullptr) return fail("std::ranges::find over a non-sequence");
+      if (!stablePath(range)) return fail("iterator into a container that is not a variable or field (not translated yet)");
+      container = range;
+      auto o = expr(range);
+      if (!o) return std::unexpected(o.error());
+      start = "0ul";
+      end = "(" + *o + ").size";
+    } else {
+      std::string n = f->getQualifiedNameAsString();
+      pred = n == "std::find_if";
+      if (!pred && n != "std::find") return std::nullopt;
+      if (c.getNumArgs() != 3) return fail(n + " with an execution policy (not translated yet)");
+      auto a = iterOf(c.getArg(0));
+      if (!a) return std::unexpected(a.error());
+      auto b = iterOf(c.getArg(1));
+      if (!b) return std::unexpected(b.error());
+      auto ca = expr(a->container);
+      if (!ca) return std::unexpected(ca.error());
+      auto cb = expr(b->container);
+      if (!cb) return std::unexpected(cb.error());
+      if (*ca != *cb) return fail(n + " over iterators into different containers");
+      container = a->container;
+      what = c.getArg(2);
+      start = a->index;
+      end = b->index;
+      check = "__CPROVER_assert(pork_fs <= pork_fe, " + quoted("precondition of '" + n + "': [first, last) is a valid range") + "); ";
+    }
+    const ClassTemplateSpecializationDecl* spec = sequenceSpec(container->getType());
+    QualType et = optionalValue(*spec);
+    auto o = expr(container);
+    if (!o) return std::unexpected(o.error());
+    std::string elem = *o + ".data[pork_fs]";
+    std::string match, setup;
+    if (pred) {
+      const Expr* p = what;
+      for (;;) {
+        p = p->IgnoreImplicit();
+        if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(p)) p = m->getSubExpr();
+        else if (const auto* ce = dyn_cast<CXXConstructExpr>(p); ce != nullptr && ce->getNumArgs() == 1)
+          p = ce->getArg(0);
+        else break;
+      }
+      const LambdaExpr* le = dyn_cast<LambdaExpr>(p);
+      const VarDecl* var = nullptr;
+      if (le == nullptr) {
+        const auto* dr = dyn_cast<DeclRefExpr>(p->IgnoreParenImpCasts());
+        var = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+        if (var == nullptr || !lambdaVars_.contains(var)) return fail("std::find_if needs a lambda");
+        le = lambdaVars_.at(var);
+      }
+      const CXXMethodDecl* op = callOperatorFor(*le, et);
+      if (op == nullptr || op->getNumParams() != 1) return fail("no lambda call operator for " + et.getAsString());
+      const auto* ref = op->getParamDecl(0)->getType()->getAs<ReferenceType>();
+      std::string arg = ref != nullptr && !ref->getPointeeType().isConstant(ctx_) ? "&" + elem : elem;
+      auto call = lambdaCall(*op, *le, var, {arg});
+      if (!call) return std::unexpected(call.error());
+      match = *call;
+    } else {
+      QualType ct = et.getCanonicalType();
+      if (!(ct->isIntegralOrEnumerationType() || ct->isRealFloatingType()) ||
+          !(what->getType()->isIntegralOrEnumerationType() || what->getType()->isRealFloatingType()))
+        return fail("std::find with a non-scalar element type (not translated yet)");
+      auto x = expr(what);
+      if (!x) return std::unexpected(x.error());
+      auto t = cType(what->getType());
+      if (!t) return std::unexpected(t.error());
+      setup = *t + " pork_fx = " + *x + "; ";
+      match = elem + " == pork_fx";
+    }
+    std::string k = std::to_string(++loops_);
+    std::string text = "({ unsigned long pork_fs = " + start + "; unsigned long pork_fe = " + end + "; " + check + setup +
+                       "while (pork_fs < pork_fe && pork_fs < " + bound() + " && !(" + match + ")) pork_fs = pork_fs + 1; pork_fs; })";
+    // Unika namn per loop (en loop kan stå i en annan).
+    for (const char* v : {"pork_fs", "pork_fe", "pork_fx"})
+      for (std::string::size_type at = 0; (at = text.find(v, at)) != std::string::npos;) {
+        text.insert(at + std::string(v).size(), k);
+        at += std::string(v).size() + k.size();
+      }
+    return Iter{container, text};
+  }
+
+  // Anrop på iteratorer: jämförelse (samma behållare), *it. Allt annat med en
+  // iterator översätts inte än.
+  std::optional<Text> iteratorCall(const CallExpr& c) {
+    bool involves = iterSpec(c.getType()) != nullptr;
+    for (const Expr* a : c.arguments()) involves = involves || iterSpec(a->getType()) != nullptr;
+    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(&c))
+      involves = involves || iterSpec(mc->getImplicitObjectArgument()->getType()) != nullptr;
+    if (!involves) return std::nullopt;
+    const auto* oc = dyn_cast<CXXOperatorCallExpr>(&c);
+    OverloadedOperatorKind op = oc != nullptr ? oc->getOperator() : OO_None;
+    if ((op == OO_EqualEqual || op == OO_ExclaimEqual) && c.getNumArgs() == 2 &&
+        iterSpec(c.getArg(0)->getType()) != nullptr && iterSpec(c.getArg(1)->getType()) != nullptr) {
+      auto a = iterOf(c.getArg(0));
+      if (!a) return Text(std::unexpected(a.error()));
+      auto b = iterOf(c.getArg(1));
+      if (!b) return Text(std::unexpected(b.error()));
+      auto ca = expr(a->container);
+      if (!ca) return ca;
+      auto cb = expr(b->container);
+      if (!cb) return cb;
+      if (*ca != *cb) return Text(fail("comparison of iterators into different containers"));
+      return Text("(" + a->index + (op == OO_EqualEqual ? " == " : " != ") + b->index + ")");
+    }
+    if (op == OO_Star && c.getNumArgs() == 1 && iterSpec(c.getArg(0)->getType()) != nullptr)
+      return iterDeref(c.getArg(0));
+    const FunctionDecl* f = c.getDirectCallee();
+    return Text(fail("iterator operation " + (f != nullptr ? f->getQualifiedNameAsString() : std::string("call")) +
+                     " (not translated yet)"));
+  }
+
   // std::visit(f, v) -> (v.index == 0 ? f0(..., v.u.a0) : f1(..., v.u.a1)).
   Text visit(const CallExpr& c) {
     if (c.getNumArgs() != 2) return fail("std::visit with more than one variant");
@@ -2347,6 +2569,7 @@ class Translator {
     if (const auto* ec = dyn_cast<EnumConstantDecl>(decl)) return intLiteral(ec->getInitVal(), d.getType());
     const auto* vd = dyn_cast<VarDecl>(decl);
     if (vd == nullptr) return fail("reference to " + decl->getNameAsString());
+    if (iters_.contains(vd)) return fail("iterator '" + vd->getNameAsString() + "' used as a value (not translated yet)");
     if (vd->hasLocalStorage()) {
       std::string n = varName(*vd);
       return pointers_.contains(vd) ? "(*" + n + ")" : n;
@@ -2392,6 +2615,10 @@ class Translator {
     }
     if (m.isArrow()) {  // o->f med std::optional::operator->: (*o).f
       const auto* oc = dyn_cast<CXXOperatorCallExpr>(strip(m.getBase()));
+      if (oc != nullptr && oc->getOperator() == OO_Arrow && iterSpec(oc->getArg(0)->getType()) != nullptr) {
+        TRY(d, iterDeref(oc->getArg(0)));
+        return d + "." + name;
+      }
       if (oc == nullptr || oc->getOperator() != OO_Arrow || !optionalSpec(oc->getArg(0)->getType()))
         return fail("member access through pointer");
       const Expr* object = oc->getArg(0);
@@ -2557,6 +2784,7 @@ class Translator {
   Text call(const CallExpr& c) {
     if (preCondition(&c) != nullptr) return fail("PORK_PRE inside the body");
     if (const Expr* a = moveArg(&c)) return expr(a);  // en kopia; x används inte igen (Stone)
+    if (auto r = iteratorCall(c)) return *r;
     if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(&c); oc != nullptr && isMemberwiseAssign(*oc)) {
       TRY(l, expr(oc->getArg(0)));
       TRY(r, expr(oc->getArg(1)));
@@ -3297,6 +3525,12 @@ class Translator {
       return out;
     }
     if (vd.getType()->isPointerType()) return getIf(vd);
+    if (iterSpec(vd.getType()) != nullptr) {  // SLV-48: ett index
+      auto it = iterOf(init);
+      if (!it) return std::unexpected(it.error());
+      iters_[&vd] = it->container;
+      return "unsigned long " + name + " = " + it->index + ";\n";
+    }
     if (const auto* ref = vd.getType()->getAs<ReferenceType>()) {
       QualType t = ref->getPointeeType();
       TRY(ct, cType(t));
@@ -3565,6 +3799,7 @@ class Translator {
   std::set<const VarDecl*> pointers_;  // T&-parametrar och lokala referenser: pekare i C
   std::set<const VarDecl*> nullables_;  // get_if-pekare: pekare i C, används som pekare
   std::map<const VarDecl*, const LambdaExpr*> lambdaVars_;
+  std::map<const VarDecl*, const Expr*> iters_;  // SLV-48: iteratorvariabel -> behållaren
   std::map<const CXXMethodDecl*, std::string> lambdaNames_;
   std::string lambdaDefs_;  // lambdornas C-funktioner, före definitionen
   std::map<const ValueDecl*, std::string> overrides_;  // namn som ersätts (PORK_POST)

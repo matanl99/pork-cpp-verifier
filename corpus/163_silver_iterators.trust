@@ -1,0 +1,10 @@
+type std::vector
+std::vector::*
+type std::allocator
+std::allocator::*
+type __gnu_cxx::__normal_iterator
+__gnu_cxx::__normal_iterator::*
+__gnu_cxx::operator==
+std::find_if
+std::ranges::__find_if_fn::operator()
+std::ranges::__find_fn::operator()

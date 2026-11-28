@@ -134,6 +134,22 @@ shall replace r = min(count, s.size() - pos) characters at pos with str
 finding as a throw (SLV-43), and a result longer than N a finding (raise
 --vector-bound). The other overloads of replace are not translated yet.
 
+SLV-48  Iterators into a std::vector or std::string
+An iterator of a std::vector or std::string (a trusted type) shall be an
+index into its container, which shall be a variable, a field or `*this` (an
+index would name another object if the container were `v[i]`): `begin()` is
+0, `end()` is size, `*it` and `it->f` are the element, with the finding
+`precondition of 'std::vector::iterator::operator*': it != end()` when the
+index is not below size. Comparing iterators into different containers is
+not translated. `std::find` and `std::find_if` over [first, last) of one
+container (first <= last is a precondition), and `std::ranges::find` and
+`std::ranges::find_if` over a container without a projection, shall be a
+loop to the first match or last; `find` only for a scalar element type, and
+`find_if` only with a lambda. Stone's loan model (STN-89) has rejected a
+change of the container while an iterator into it is used later, so the
+index stays valid. Other iterator operations (`++it`, arithmetic, an
+iterator parameter or return value) are not translated yet.
+
 SLV-25  std::variant model
 std::variant shall be `{index, union}`; get_if, holds_alternative, get and
 visit with lambdas modelled exactly.
