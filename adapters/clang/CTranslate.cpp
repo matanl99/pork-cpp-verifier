@@ -1926,8 +1926,10 @@ class Translator {
         }
       }
     }
-    if (const auto* c = dyn_cast<CallExpr>(e))
+    if (const auto* c = dyn_cast<CallExpr>(e)) {
       if (std::optional<std::expected<Iter, std::string>> f = findLoop(*c)) return *f;
+      if (std::optional<std::expected<Iter, std::string>> st = iterStep(*c)) return *st;
+    }
     return fail("iterator expression (not translated yet)");
   }
 
@@ -1937,70 +1939,175 @@ class Translator {
     auto it = iterOf(e);
     if (!it) return std::unexpected(it.error());
     TRY(o, expr(it->container));
-    std::string seq = sequenceName(*sequenceSpec(it->container->getType()));
     std::string k = "pork_ii" + std::to_string(++loops_);
     return "(*({ unsigned long " + k + " = " + it->index + "; __CPROVER_assert(" + k + " < " + o + ".size, " +
-           quoted("precondition of '" + seq + "::iterator::operator*': it != end()") + "); &" + o + ".data[" + k +
-           " < " + o + ".size ? " + k + " : 0]; }))";
+           quoted(iterMessage(*it, "operator*", "it != end()")) + "); &" + o + ".data[" + k + " < " + o + ".size ? " +
+           k + " : 0]; }))";
   }
 
-  // std::find/find_if (iteratorer i samma behållare) och std::ranges::find/
-  // find_if (en behållare, utan projektion): en loop som stannar vid första
-  // träffen eller slutet.
-  std::optional<std::expected<Iter, std::string>> findLoop(const CallExpr& c) {
+  std::string iterMessage(const Iter& it, const std::string& op, const std::string& cond) {
+    return "precondition of '" + sequenceName(*sequenceSpec(it.container->getType())) + "::iterator::" + op +
+           "': " + cond;
+  }
+
+  // Ett index flyttat n steg: resultatet ska ligga i [0, size()].
+  Text iterMove(const Iter& it, const std::string& n, const std::string& op) {
+    TRY(o, expr(it.container));
+    std::string k = "pork_ia" + std::to_string(++loops_);
+    return "({ long " + k + " = (long)(" + it.index + ") + (long)(" + n + "); __CPROVER_assert(" + k + " >= 0 && " + k +
+           " <= (long)" + o + ".size, " + quoted(iterMessage(it, op, "begin() <= result <= end()")) +
+           "); (unsigned long)" + k + "; })";
+  }
+
+  // Två iteratorer i samma behållare (C-texten för behållaren är densamma).
+  std::expected<std::pair<Iter, Iter>, std::string> iterPair(const Expr* x, const Expr* y) {
+    auto a = iterOf(x);
+    if (!a) return std::unexpected(a.error());
+    auto b = iterOf(y);
+    if (!b) return std::unexpected(b.error());
+    TRY(ca, expr(a->container));
+    TRY(cb, expr(b->container));
+    if (ca != cb) return fail("iterators into different containers");
+    return std::pair{*a, *b};
+  }
+
+  // Iteratorvariabeln som ett anrop ändrar (++it, it = x): bara en lokal.
+  const VarDecl* iterVar(const Expr* e) {
+    const auto* dr = dyn_cast<DeclRefExpr>(strip(e));
+    const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+    return vd != nullptr && iters_.contains(vd) ? vd : nullptr;
+  }
+
+  // Ett heltalsargument, eller standardvärdet 1 (std::next/prev).
+  Text countArg(const Expr* e) {
+    if (isa<CXXDefaultArgExpr>(e)) return std::string("1");
+    return expr(e);
+  }
+
+  // Iteratoroperationer som ger en iterator: ++/--, = , +=/-=, + och -, next/prev.
+  std::optional<std::expected<Iter, std::string>> iterStep(const CallExpr& c) {
+    const auto* oc = dyn_cast<CXXOperatorCallExpr>(&c);
+    OverloadedOperatorKind op = oc != nullptr ? oc->getOperator() : OO_None;
+    auto var = [&](const Expr* e) -> std::expected<std::pair<const VarDecl*, Iter>, std::string> {
+      const VarDecl* vd = iterVar(e);
+      if (vd == nullptr) return fail("change of an iterator that is not a local variable (not translated yet)");
+      return std::pair{vd, Iter{iters_.at(vd), varName(*vd)}};
+    };
+    if (op == OO_PlusPlus || op == OO_MinusMinus) {
+      auto v = var(c.getArg(0));
+      if (!v) return std::unexpected(v.error());
+      bool inc = op == OO_PlusPlus;
+      auto o = expr(v->second.container);
+      if (!o) return std::unexpected(o.error());
+      std::string n = v->second.index;
+      std::string check = "__CPROVER_assert(" + (inc ? n + " < " + *o + ".size" : n + " > 0") + ", " +
+                          quoted(iterMessage(v->second, inc ? "operator++" : "operator--",
+                                             inc ? "it != end()" : "it != begin()")) + "); ";
+      std::string next = n + " = " + n + (inc ? " + 1" : " - 1");
+      if (c.getNumArgs() == 2) {  // it++: det gamla värdet
+        std::string k = "pork_io" + std::to_string(++loops_);
+        return Iter{v->second.container, "({ unsigned long " + k + " = " + n + "; " + check + next + "; " + k + "; })"};
+      }
+      return Iter{v->second.container, "({ " + check + next + "; " + n + "; })"};
+    }
+    if (op == OO_Equal && c.getNumArgs() == 2) {
+      auto v = var(c.getArg(0));
+      if (!v) return std::unexpected(v.error());
+      auto p = iterPair(c.getArg(0), c.getArg(1));
+      if (!p) return fail("assignment of an iterator into another container");
+      return Iter{v->second.container, "(" + v->second.index + " = " + p->second.index + ")"};
+    }
+    if ((op == OO_PlusEqual || op == OO_MinusEqual) && c.getNumArgs() == 2) {
+      auto v = var(c.getArg(0));
+      if (!v) return std::unexpected(v.error());
+      auto n = expr(c.getArg(1));
+      if (!n) return std::unexpected(n.error());
+      std::string d = op == OO_PlusEqual ? *n : "-(long)(" + *n + ")";
+      auto m = iterMove(v->second, d, op == OO_PlusEqual ? "operator+=" : "operator-=");
+      if (!m) return std::unexpected(m.error());
+      return Iter{v->second.container, "(" + v->second.index + " = " + *m + ")"};
+    }
+    if ((op == OO_Plus || op == OO_Minus) && c.getNumArgs() == 2 && iterSpec(c.getType()) != nullptr) {
+      bool left = iterSpec(c.getArg(0)->getType()) != nullptr;  // it + n, n + it, it - n
+      if (!left && op == OO_Minus) return std::nullopt;
+      auto it = iterOf(c.getArg(left ? 0 : 1));
+      if (!it) return std::unexpected(it.error());
+      auto n = expr(c.getArg(left ? 1 : 0));
+      if (!n) return std::unexpected(n.error());
+      auto m = iterMove(*it, op == OO_Plus ? *n : "-(long)(" + *n + ")", op == OO_Plus ? "operator+" : "operator-");
+      if (!m) return std::unexpected(m.error());
+      return Iter{it->container, *m};
+    }
+    const FunctionDecl* f = c.getDirectCallee();
+    std::string name = f != nullptr && oc == nullptr ? f->getQualifiedNameAsString() : "";
+    if ((name == "std::next" || name == "std::prev") && c.getNumArgs() == 2) {
+      auto it = iterOf(c.getArg(0));
+      if (!it) return std::unexpected(it.error());
+      auto n = countArg(c.getArg(1));
+      if (!n) return std::unexpected(n.error());
+      auto m = iterMove(*it, name == "std::next" ? *n : "-(long)(" + *n + ")", name.substr(5));
+      if (!m) return std::unexpected(m.error());
+      return Iter{it->container, *m};
+    }
+    return std::nullopt;
+  }
+
+  // Genomsökning av [start, end) i en behållare: find, find_if, find_if_not,
+  // any_of, all_of, none_of, count, count_if; std:: med iteratorer i samma
+  // behållare (first <= last är ett förvillkor) och std::ranges:: över en
+  // behållare utan projektion.
+  struct Scan {
+    std::string algo;
+    const Expr* container;
+    std::string start, end, pre, match;
+  };
+  std::optional<std::expected<Scan, std::string>> scan(const CallExpr& c) {
+    static const std::set<std::string> algos{"find", "find_if", "find_if_not", "any_of",
+                                             "all_of", "none_of", "count", "count_if"};
     const FunctionDecl* f = c.getDirectCallee();
     if (f == nullptr) return std::nullopt;
-    const Expr* range = nullptr;
+    Scan out;
     const Expr* what = nullptr;
-    bool pred = false;
-    std::string start, end, check;
-    const Expr* container = nullptr;
     if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(&c); oc != nullptr && oc->getOperator() == OO_Call) {
       const auto* md = dyn_cast<CXXMethodDecl>(f);
       std::string n = md != nullptr ? md->getParent()->getQualifiedNameAsString() : "";
-      pred = n == "std::ranges::__find_if_fn";
-      if (!pred && n != "std::ranges::__find_fn") return std::nullopt;
+      if (!n.starts_with("std::ranges::__") || !n.ends_with("_fn")) return std::nullopt;
+      out.algo = n.substr(15, n.size() - 18);
+      if (!algos.contains(out.algo)) return std::nullopt;
+      std::string full = "std::ranges::" + out.algo;
       if (c.getNumArgs() < 3 || iterSpec(c.getArg(1)->getType()) != nullptr)
-        return fail("std::ranges::" + std::string(pred ? "find_if" : "find") + " over iterators (not translated yet)");
+        return fail(full + " over iterators (not translated yet)");
       for (unsigned i = 3; i < c.getNumArgs(); ++i)
-        if (!isa<CXXDefaultArgExpr>(c.getArg(i)))
-          return fail("std::ranges::" + std::string(pred ? "find_if" : "find") + " with a projection (not translated yet)");
-      range = c.getArg(1);
+        if (!isa<CXXDefaultArgExpr>(c.getArg(i))) return fail(full + " with a projection (not translated yet)");
+      const Expr* range = c.getArg(1);
       what = c.getArg(2);
-      if (sequenceSpec(range->getType()) == nullptr) return fail("std::ranges::find over a non-sequence");
+      if (sequenceSpec(range->getType()) == nullptr) return fail(full + " over a non-sequence");
       if (!stablePath(range)) return fail("iterator into a container that is not a variable or field (not translated yet)");
-      container = range;
+      out.container = range;
       auto o = expr(range);
       if (!o) return std::unexpected(o.error());
-      start = "0ul";
-      end = "(" + *o + ").size";
+      out.start = "0ul";
+      out.end = "(" + *o + ").size";
     } else {
       std::string n = f->getQualifiedNameAsString();
-      pred = n == "std::find_if";
-      if (!pred && n != "std::find") return std::nullopt;
+      if (!n.starts_with("std::") || !algos.contains(n.substr(5))) return std::nullopt;
+      out.algo = n.substr(5);
       if (c.getNumArgs() != 3) return fail(n + " with an execution policy (not translated yet)");
-      auto a = iterOf(c.getArg(0));
-      if (!a) return std::unexpected(a.error());
-      auto b = iterOf(c.getArg(1));
-      if (!b) return std::unexpected(b.error());
-      auto ca = expr(a->container);
-      if (!ca) return std::unexpected(ca.error());
-      auto cb = expr(b->container);
-      if (!cb) return std::unexpected(cb.error());
-      if (*ca != *cb) return fail(n + " over iterators into different containers");
-      container = a->container;
+      auto p = iterPair(c.getArg(0), c.getArg(1));
+      if (!p) return std::unexpected(n + ": " + p.error());
+      out.container = p->first.container;
       what = c.getArg(2);
-      start = a->index;
-      end = b->index;
-      check = "__CPROVER_assert(pork_fs <= pork_fe, " + quoted("precondition of '" + n + "': [first, last) is a valid range") + "); ";
+      out.start = p->first.index;
+      out.end = p->second.index;
+      out.pre = "__CPROVER_assert(pork_fs <= pork_fe, " +
+                quoted("precondition of '" + n + "': first <= last") + "); ";
     }
-    const ClassTemplateSpecializationDecl* spec = sequenceSpec(container->getType());
+    const ClassTemplateSpecializationDecl* spec = sequenceSpec(out.container->getType());
     QualType et = optionalValue(*spec);
-    auto o = expr(container);
+    auto o = expr(out.container);
     if (!o) return std::unexpected(o.error());
     std::string elem = *o + ".data[pork_fs]";
-    std::string match, setup;
-    if (pred) {
+    if (out.algo != "find" && out.algo != "count") {
       const Expr* p = what;
       for (;;) {
         p = p->IgnoreImplicit();
@@ -2014,7 +2121,7 @@ class Translator {
       if (le == nullptr) {
         const auto* dr = dyn_cast<DeclRefExpr>(p->IgnoreParenImpCasts());
         var = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
-        if (var == nullptr || !lambdaVars_.contains(var)) return fail("std::find_if needs a lambda");
+        if (var == nullptr || !lambdaVars_.contains(var)) return fail("std::" + out.algo + " needs a lambda");
         le = lambdaVars_.at(var);
       }
       const CXXMethodDecl* op = callOperatorFor(*le, et);
@@ -2023,34 +2130,74 @@ class Translator {
       std::string arg = ref != nullptr && !ref->getPointeeType().isConstant(ctx_) ? "&" + elem : elem;
       auto call = lambdaCall(*op, *le, var, {arg});
       if (!call) return std::unexpected(call.error());
-      match = *call;
+      out.match = "(" + *call + ")";
     } else {
       QualType ct = et.getCanonicalType();
       if (!(ct->isIntegralOrEnumerationType() || ct->isRealFloatingType()) ||
           !(what->getType()->isIntegralOrEnumerationType() || what->getType()->isRealFloatingType()))
-        return fail("std::find with a non-scalar element type (not translated yet)");
+        return fail("std::" + out.algo + " with a non-scalar element type (not translated yet)");
       auto x = expr(what);
       if (!x) return std::unexpected(x.error());
       auto t = cType(what->getType());
       if (!t) return std::unexpected(t.error());
-      setup = *t + " pork_fx = " + *x + "; ";
-      match = elem + " == pork_fx";
+      out.pre += *t + " pork_fx = " + *x + "; ";
+      out.match = "(" + elem + " == pork_fx)";
     }
+    return out;
+  }
+
+  // Unika namn per genomsökning (en kan stå i en annan).
+  std::string scanText(const Scan& sc, const std::string& body) {
     std::string k = std::to_string(++loops_);
-    std::string text = "({ unsigned long pork_fs = " + start + "; unsigned long pork_fe = " + end + "; " + check + setup +
-                       "while (pork_fs < pork_fe && pork_fs < " + bound() + " && !(" + match + ")) pork_fs = pork_fs + 1; pork_fs; })";
-    // Unika namn per loop (en loop kan stå i en annan).
-    for (const char* v : {"pork_fs", "pork_fe", "pork_fx"})
+    std::string text = "({ unsigned long pork_fs = " + sc.start + "; unsigned long pork_fe = " + sc.end + "; " + sc.pre +
+                       body + " })";
+    for (const char* v : {"pork_fs", "pork_fe", "pork_fx", "pork_fn"})
       for (std::string::size_type at = 0; (at = text.find(v, at)) != std::string::npos;) {
         text.insert(at + std::string(v).size(), k);
         at += std::string(v).size() + k.size();
       }
-    return Iter{container, text};
+    return text;
+  }
+  // Index för första elementet där `hit` gäller, annars slutet.
+  std::string scanFirst(const Scan& sc, const std::string& hit) {
+    return scanText(sc, "while (pork_fs < pork_fe && pork_fs < " + bound() + " && !" + hit +
+                            ") pork_fs = pork_fs + 1; pork_fs;");
   }
 
-  // Anrop på iteratorer: jämförelse (samma behållare), *it. Allt annat med en
+  std::optional<std::expected<Iter, std::string>> findLoop(const CallExpr& c) {
+    auto sc = scan(c);
+    if (!sc) return std::nullopt;
+    if (!*sc) return std::unexpected((*sc).error());
+    const std::string& a = (*sc)->algo;
+    if (a != "find" && a != "find_if" && a != "find_if_not") return std::nullopt;
+    return Iter{(*sc)->container, scanFirst(**sc, a == "find_if_not" ? "(!" + (*sc)->match + ")" : (*sc)->match)};
+  }
+
+  // any_of, all_of, none_of (bool) och count, count_if (antal).
+  std::optional<Text> scanCall(const CallExpr& c) {
+    auto sc = scan(c);
+    if (!sc) return std::nullopt;
+    if (!*sc) return Text(std::unexpected((*sc).error()));
+    const Scan& s = **sc;
+    if (s.algo == "count" || s.algo == "count_if")
+      return Text(scanText(s, "long pork_fn = 0; for (; pork_fs < pork_fe && pork_fs < " + bound() +
+                                  "; pork_fs = pork_fs + 1) if " + s.match + " pork_fn = pork_fn + 1; pork_fn;"));
+    std::string first = scanFirst(s, s.algo == "all_of" ? "(!" + s.match + ")" : s.match);
+    std::string end = "pork_fe" + std::to_string(loops_);  // samma nummer som scanText gav
+    // first slutar med `pork_fsK; })`: jämför i stället med slutet.
+    std::string k = std::to_string(loops_);
+    std::string tail = "pork_fs" + k + "; })";
+    if (!first.ends_with(tail)) return Text(fail("internal: scan text"));
+    first.resize(first.size() - tail.size());
+    std::string cmp = s.algo == "any_of" ? " < " : " >= ";
+    return Text(first + "pork_fs" + k + cmp + end + "; })");
+  }
+
+  // Anrop på iteratorer: jämförelse (samma behållare), *it, it[n], it - it,
+  // std::distance, och de som ger en iterator (iterStep). Allt annat med en
   // iterator översätts inte än.
   std::optional<Text> iteratorCall(const CallExpr& c) {
+    if (auto r = scanCall(c)) return *r;
     bool involves = iterSpec(c.getType()) != nullptr;
     for (const Expr* a : c.arguments()) involves = involves || iterSpec(a->getType()) != nullptr;
     if (const auto* mc = dyn_cast<CXXMemberCallExpr>(&c))
@@ -2058,24 +2205,55 @@ class Translator {
     if (!involves) return std::nullopt;
     const auto* oc = dyn_cast<CXXOperatorCallExpr>(&c);
     OverloadedOperatorKind op = oc != nullptr ? oc->getOperator() : OO_None;
-    if ((op == OO_EqualEqual || op == OO_ExclaimEqual) && c.getNumArgs() == 2 &&
-        iterSpec(c.getArg(0)->getType()) != nullptr && iterSpec(c.getArg(1)->getType()) != nullptr) {
-      auto a = iterOf(c.getArg(0));
-      if (!a) return Text(std::unexpected(a.error()));
-      auto b = iterOf(c.getArg(1));
-      if (!b) return Text(std::unexpected(b.error()));
-      auto ca = expr(a->container);
-      if (!ca) return ca;
-      auto cb = expr(b->container);
-      if (!cb) return cb;
-      if (*ca != *cb) return Text(fail("comparison of iterators into different containers"));
-      return Text("(" + a->index + (op == OO_EqualEqual ? " == " : " != ") + b->index + ")");
+    bool two = c.getNumArgs() == 2 && iterSpec(c.getArg(0)->getType()) != nullptr &&
+               iterSpec(c.getArg(1)->getType()) != nullptr;
+    if ((op == OO_EqualEqual || op == OO_ExclaimEqual) && two) {
+      auto p = iterPair(c.getArg(0), c.getArg(1));
+      if (!p) return Text(fail("comparison of " + p.error()));
+      return Text("(" + p->first.index + (op == OO_EqualEqual ? " == " : " != ") + p->second.index + ")");
+    }
+    if (op == OO_Minus && two) {  // it - it: difference_type
+      auto p = iterPair(c.getArg(0), c.getArg(1));
+      if (!p) return Text(fail("difference of " + p.error()));
+      return Text("((long)(" + p->first.index + ") - (long)(" + p->second.index + "))");
+    }
+    const FunctionDecl* f = c.getDirectCallee();
+    std::string name = f != nullptr && oc == nullptr ? f->getQualifiedNameAsString() : "";
+    if (name == "std::distance" && two) {
+      auto p = iterPair(c.getArg(0), c.getArg(1));
+      if (!p) return Text(fail("std::distance of " + p.error()));
+      return Text("((long)(" + p->second.index + ") - (long)(" + p->first.index + "))");
     }
     if (op == OO_Star && c.getNumArgs() == 1 && iterSpec(c.getArg(0)->getType()) != nullptr)
       return iterDeref(c.getArg(0));
-    const FunctionDecl* f = c.getDirectCallee();
+    if (op == OO_Subscript && c.getNumArgs() == 2 && iterSpec(c.getArg(0)->getType()) != nullptr) {  // it[n]
+      auto it = iterOf(c.getArg(0));
+      if (!it) return Text(std::unexpected(it.error()));
+      TRY(n, expr(c.getArg(1)));
+      TRY(o, expr(it->container));
+      TRY(m, iterMove(*it, n, "operator[]"));
+      std::string k = "pork_ii" + std::to_string(++loops_);
+      return Text("(*({ unsigned long " + k + " = " + m + "; __CPROVER_assert(" + k + " < " + o + ".size, " +
+                  quoted(iterMessage(*it, "operator[]", "it + n != end()")) + "); &" + o + ".data[" + k + " < " + o +
+                  ".size ? " + k + " : 0]; }))");
+    }
+    if (iterSpec(c.getType()) != nullptr)  // ett uttryckssteg: ++it; it = x; it += n;
+      if (auto st = iterStep(c)) {
+        if (!*st) return Text(std::unexpected((*st).error()));
+        return Text((*st)->index);
+      }
     return Text(fail("iterator operation " + (f != nullptr ? f->getQualifiedNameAsString() : std::string("call")) +
                      " (not translated yet)"));
+  }
+
+  // a < b med C++20-omskrivning (<=>) på iteratorer: indexen i samma behållare.
+  std::optional<Text> iterRelational(const CXXRewrittenBinaryOperator& rw) {
+    CXXRewrittenBinaryOperator::DecomposedForm d = rw.getDecomposedForm();
+    if (iterSpec(d.LHS->getType()) == nullptr || iterSpec(d.RHS->getType()) == nullptr) return std::nullopt;
+    auto p = iterPair(d.LHS, d.RHS);
+    if (!p) return Text(fail("comparison of " + p.error()));
+    return Text("(" + p->first.index + " " + BinaryOperator::getOpcodeStr(d.Opcode).str() + " " + p->second.index +
+                ")");
   }
 
   // std::visit(f, v) -> (v.index == 0 ? f0(..., v.u.a0) : f1(..., v.u.a1)).
@@ -2303,7 +2481,10 @@ class Translator {
       TRY(r, expr(x));
       return "(" + l + " = " + r + ")";
     }
-    if (const auto* rw = dyn_cast<CXXRewrittenBinaryOperator>(e)) return expr(rw->getSemanticForm());  // a != b -> !(a == b)
+    if (const auto* rw = dyn_cast<CXXRewrittenBinaryOperator>(e)) {
+      if (auto r = iterRelational(*rw)) return *r;  // SLV-48
+      return expr(rw->getSemanticForm());  // a != b -> !(a == b)
+    }  // a != b -> !(a == b)
     if (const auto* p = dyn_cast<ParenExpr>(e)) {
       TRY(x, expr(p->getSubExpr()));
       return "(" + x + ")";

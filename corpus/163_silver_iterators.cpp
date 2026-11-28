@@ -1,7 +1,8 @@
 // pork-args: --silver
 //
 // Iteratorer i std::vector i Silver (SLV-48): ett index i behållaren. find och
-// find_if blir en loop till första träffen; *it kontrollerar it != end().
+// find_if blir en loop till första träffen; *it kontrollerar it != end(), och
+// steg och aritmetik att resultatet ligger i [begin(), end()].
 
 #include <algorithm>
 #include <cassert>
@@ -104,14 +105,6 @@ void wrong_property(const std::vector<int>& xs) {
 // expect: not-stone: loans: compares 'a[*]' with 'b[*]'
 bool mixed(const std::vector<int>& a, const std::vector<int>& b) { return a.begin() == b.end(); }
 
-// rules: SLV-48
-// expect: stone: not silver: cannot translate to C: iterator operation
-int step(const std::vector<int>& xs) {
-  auto it = xs.begin();
-  ++it;
-  return it == xs.end() ? 0 : *it;
-}
-
 // Behållaren är ett element: ett index i `vs[0]` vore ett annat objekt om
 // indexet ändrades, så det översätts inte än.
 // rules: SLV-48
@@ -120,3 +113,121 @@ int nested(const std::vector<std::vector<int>>& vs) {
   PORK_PRE(vs.size() > 0);
   return *std::ranges::find(vs[0], 1);
 }
+
+// rules: SLV-48
+// expect: silver: assuming
+int count_positive(const std::vector<int>& xs) {
+  int s = 0;
+  for (auto it = xs.begin(); it != xs.end(); ++it) s += *it > 0 ? 1 : 0;
+  return s;
+}
+
+// rules: SLV-48
+// expect: silver: assuming
+void clear_values(std::vector<P>& ps) {
+  for (auto it = ps.begin(); it != ps.end(); it++) it->v = 0;
+}
+
+// rules: SLV-48
+// expect: silver: assuming
+void clear_values_property(std::vector<P> ps) {
+  clear_values(ps);
+  for (unsigned long i = 0; i < ps.size(); ++i) assert(ps[i].v == 0);
+}
+
+// rules: SLV-48
+// expect: silver: assuming
+int last_or_zero(const std::vector<int>& xs) {
+  auto it = xs.end();
+  if (it == xs.begin()) return 0;
+  --it;
+  assert(*it == xs.back());
+  return *it;
+}
+
+// rules: SLV-48
+// expect: silver: assuming
+long position(const std::vector<int>& xs) {
+  long d = std::ranges::find(xs, 3) - xs.begin();
+  assert(d >= 0 && d <= static_cast<long>(xs.size()));
+  assert(d == static_cast<long>(xs.size()) || xs[static_cast<unsigned long>(d)] == 3);
+  assert(std::distance(xs.begin(), xs.end()) == static_cast<long>(xs.size()));
+  return d;
+}
+
+// rules: SLV-48
+// expect: silver: assuming
+int arithmetic(const std::vector<int>& xs) {
+  PORK_PRE(xs.size() > 2);
+  auto it = xs.begin() + 2;
+  assert(*it == xs[2]);
+  assert(*std::next(xs.begin()) == xs[1]);
+  assert(*std::prev(xs.end()) == xs.back());
+  it -= 1;
+  return it[1];
+}
+
+// rules: SLV-48
+// expect: stone: not silver: precondition of 'std::vector::iterator::operator+': begin() <= result <= end()
+int plus_unchecked(const std::vector<int>& xs) {
+  auto it = xs.begin() + 2;
+  return it == xs.end() ? 0 : *it;
+}
+
+// rules: SLV-48
+// expect: stone: not silver: precondition of 'std::vector::iterator::operator++': it != end()
+void step_past_end(const std::vector<int>& xs) {
+  auto it = xs.end();
+  ++it;
+}
+
+// rules: SLV-48
+// expect: silver: assuming
+bool ordered(const std::vector<int>& xs) {
+  auto a = xs.begin();
+  auto b = xs.end();
+  assert((a < b) == !xs.empty());
+  return a <= b;
+}
+
+// Algoritmerna mot en loop.
+// rules: SLV-48
+// expect: silver: assuming
+void algorithms(const std::vector<int>& xs) {
+  auto pos = [](int x) { return x > 0; };
+  long n = 0;
+  long twos = 0;
+  for (unsigned long i = 0; i < xs.size(); ++i) {
+    n += xs[i] > 0 ? 1 : 0;
+    twos += xs[i] == 2 ? 1 : 0;
+  }
+  assert(std::ranges::count_if(xs, pos) == n);
+  assert(std::count(xs.begin(), xs.end(), 2) == twos);
+  assert(std::ranges::any_of(xs, pos) == (n > 0));
+  assert(std::all_of(xs.begin(), xs.end(), pos) == (n == static_cast<long>(xs.size())));
+  assert(std::ranges::none_of(xs, pos) == (n == 0));
+  assert((std::ranges::find_if_not(xs, pos) == xs.end()) == (n == static_cast<long>(xs.size())));
+}
+
+// Ett assert först i funktionen är ett förvillkor; här står det efter en sats.
+// rules: SLV-48
+// expect: stone: not silver: assertion 'c < static_cast<long>(xs.size())'
+long wrong_count(const std::vector<int>& xs) {
+  long c = std::ranges::count(xs, 1);
+  assert(c < static_cast<long>(xs.size()));
+  return c;
+}
+
+// rules: SLV-48
+// expect: silver: assuming
+bool reassign(const std::vector<int>& xs) {
+  auto it = xs.begin();
+  bool empty = it == xs.end();
+  it = xs.end();
+  assert(it == xs.end());
+  return empty;
+}
+
+// rules: SLV-48
+// expect: stone: not silver: precondition of 'std::find': first <= last
+bool reversed_range(const std::vector<int>& xs) { return std::find(xs.end(), xs.begin(), 1) != xs.end(); }

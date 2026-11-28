@@ -145,10 +145,17 @@ not translated. `std::find` and `std::find_if` over [first, last) of one
 container (first <= last is a precondition), and `std::ranges::find` and
 `std::ranges::find_if` over a container without a projection, shall be a
 loop to the first match or last; `find` only for a scalar element type, and
-`find_if` only with a lambda. Stone's loan model (STN-89) has rejected a
-change of the container while an iterator into it is used later, so the
-index stays valid. Other iterator operations (`++it`, arithmetic, an
-iterator parameter or return value) are not translated yet.
+`find_if` only with a lambda; likewise `find_if_not`, `any_of`, `all_of`,
+`none_of`, `count` and `count_if`. A local iterator may change: `++it` needs
+it != end(), `--it` needs it != begin(), and `it + n`, `it - n`, `it += n`,
+`it -= n`, `it[n]`, `std::next` and `std::prev` need a result in
+[begin(), end()] (and `it[n]` an element); `it = x` needs x in the same
+container. `it - jt` and `std::distance` are the difference of the indices,
+and `<`, `<=`, `>`, `>=` compare them. Stone's loan model (STN-89) has
+rejected a change of the container while an iterator into it is used later,
+so the index stays valid; Stone also rejects iterator parameters and return
+values, and projections given as member pointers. Other iterator operations
+are not translated yet.
 
 SLV-25  std::variant model
 std::variant shall be `{index, union}`; get_if, holds_alternative, get and
