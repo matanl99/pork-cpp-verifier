@@ -168,7 +168,7 @@ int arithmetic(const std::vector<int>& xs) {
 }
 
 // rules: SLV-48
-// expect: stone: not silver: precondition of 'std::vector::iterator::operator+': begin() <= result <= end()
+// expect: stone: not silver: precondition of 'std::vector::iterator::operator+': the result is in [begin(), end()]
 int plus_unchecked(const std::vector<int>& xs) {
   auto it = xs.begin() + 2;
   return it == xs.end() ? 0 : *it;
@@ -229,5 +229,5 @@ bool reassign(const std::vector<int>& xs) {
 }
 
 // rules: SLV-48
-// expect: stone: not silver: precondition of 'std::find': first <= last
+// expect: stone: not silver: precondition of 'std::find': [first, last) is a valid range
 bool reversed_range(const std::vector<int>& xs) { return std::find(xs.end(), xs.begin(), 1) != xs.end(); }

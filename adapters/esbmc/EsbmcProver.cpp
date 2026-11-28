@@ -122,10 +122,11 @@ ProofResult EsbmcProver::parseOutput(llvm::StringRef output, int exitCode, unsig
     auto [status, afterStatus] = body.split(" [");
     status = status.trim();
     auto [id, afterId] = afterStatus.split(']');
-    (void)id;
     llvm::StringRef rest = afterId.trim();
-    // Ibland följer villkoret: "... ieee_add [isinf(a.x) || ...]".
-    if (rest.ends_with("]"))
+    // Ibland följer villkoret på ESBMC:s egna kontroller: "... ieee_add
+    // [isinf(a.x) || ...]". Inte på ett assert (id "<fn>.assertion.<n>"): där
+    // är texten porks meddelande, som får innehålla hakparenteser.
+    if (!id.contains(".assertion.") && rest.ends_with("]"))
       if (std::size_t open = rest.find(" ["); open != llvm::StringRef::npos) rest = rest.take_front(open);
     unsigned lineNo = 0;
     if (rest.consume_front("line")) {

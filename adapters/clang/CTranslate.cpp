@@ -1955,7 +1955,7 @@ class Translator {
     TRY(o, expr(it.container));
     std::string k = "pork_ia" + std::to_string(++loops_);
     return "({ long " + k + " = (long)(" + it.index + ") + (long)(" + n + "); __CPROVER_assert(" + k + " >= 0 && " + k +
-           " <= (long)" + o + ".size, " + quoted(iterMessage(it, op, "begin() <= result <= end()")) +
+           " <= (long)" + o + ".size, " + quoted(iterMessage(it, op, "the result is in [begin(), end()]")) +
            "); (unsigned long)" + k + "; })";
   }
 
@@ -2100,7 +2100,7 @@ class Translator {
       out.start = p->first.index;
       out.end = p->second.index;
       out.pre = "__CPROVER_assert(pork_fs <= pork_fe, " +
-                quoted("precondition of '" + n + "': first <= last") + "); ";
+                quoted("precondition of '" + n + "': [first, last) is a valid range") + "); ";
     }
     const ClassTemplateSpecializationDecl* spec = sequenceSpec(out.container->getType());
     QualType et = optionalValue(*spec);

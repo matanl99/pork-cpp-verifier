@@ -52,6 +52,17 @@ TEST(EsbmcProver, TrailingConditionIsDropped) {
   EXPECT_EQ((*r)[0].description, "arithmetic overflow on floating-point addition");
 }
 
+// Ett assert bär porks meddelande, som får sluta med hakparenteser.
+TEST(EsbmcProver, AssertionKeepsItsBrackets) {
+  auto r = EsbmcProver::parseOutput(
+      "** Results:\nf.cpp, function g\n  FAILED  [g.assertion.1]  line 3  result in [begin(), end()]\n"
+      "\nVERIFICATION FAILED\n",
+      1, kUnwind, kMemory);
+  ASSERT_TRUE(r.has_value());
+  ASSERT_EQ(r->size(), 1u);
+  EXPECT_EQ((*r)[0].description, "result in [begin(), end()]");
+}
+
 TEST(EsbmcProver, PorkContractsComeBeforeEsbmcsOwnChecks) {
   auto r = EsbmcProver::parseOutput(
       "** Results:\nf.cpp, function g\n"
