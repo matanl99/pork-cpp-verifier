@@ -89,6 +89,67 @@ inline const MemberExpr* exchangeFrom(const Expr* e, const FieldDecl& f, const P
   return dr != nullptr && dr->getDecl() == self ? m : nullptr;
 }
 
+// `this != &o` eller `&o != this`.
+inline bool selfGuard(const Expr* c, const ParmVarDecl& o) {
+  const auto* b = dyn_cast<BinaryOperator>(skipParens(c));
+  if (b == nullptr || b->getOpcode() != BO_NE) return false;
+  auto isThis = [](const Expr* e) { return isa<CXXThisExpr>(e->IgnoreParenImpCasts()); };
+  auto isAddr = [&](const Expr* e) {
+    const auto* u = dyn_cast<UnaryOperator>(e->IgnoreParenImpCasts());
+    if (u == nullptr || u->getOpcode() != UO_AddrOf) return false;
+    const auto* dr = dyn_cast<DeclRefExpr>(u->getSubExpr()->IgnoreParenImpCasts());
+    return dr != nullptr && dr->getDecl() == &o;
+  };
+  return (isThis(b->getLHS()) && isAddr(b->getRHS())) || (isAddr(b->getLHS()) && isThis(b->getRHS()));
+}
+
+// STN-106 (e): flyttilldelningen har formen
+//   if (this != &o) { ...; delete f; f = std::exchange(o.f, nullptr); ... }
+//   return *this;
+// där paret står direkt efter varandra i if-satsens block. `uses` får paret.
+inline std::optional<std::string> moveAssignProblem(const CXXMethodDecl& m, const FieldDecl& f, OwningUses& uses) {
+  ASTContext& ctx = f.getASTContext();
+  std::string n = f.getNameAsString();
+  std::string form = "the move assignment operator is not 'if (this != &o) { delete " + n + "; " + n +
+                     " = std::exchange(o." + n + ", nullptr); } return *this;'";
+  const ParmVarDecl* o = m.getParamDecl(0);
+  const auto* body = dyn_cast_or_null<CompoundStmt>(m.getBody());
+  if (o == nullptr || body == nullptr || body->size() < 2) return form;
+  const auto* ret = dyn_cast<ReturnStmt>(body->body_back());
+  const auto* deref = ret != nullptr && ret->getRetValue() != nullptr
+                          ? dyn_cast<UnaryOperator>(ret->getRetValue()->IgnoreParenImpCasts()) : nullptr;
+  if (deref == nullptr || deref->getOpcode() != UO_Deref || !isa<CXXThisExpr>(deref->getSubExpr()->IgnoreParenImpCasts()))
+    return form;
+  for (const Stmt* st : body->body()) {
+    const auto* i = dyn_cast<IfStmt>(st);
+    if (i == nullptr || i->getInit() != nullptr || i->getConditionVariable() != nullptr || i->getElse() != nullptr ||
+        !selfGuard(i->getCond(), *o))
+      continue;
+    const auto* then = dyn_cast<CompoundStmt>(i->getThen());
+    if (then == nullptr) return form;
+    const Stmt* prev = nullptr;
+    for (const Stmt* x : then->body()) {
+      const auto* d = dyn_cast_or_null<CXXDeleteExpr>(prev);
+      const auto* a = isa<Expr>(x) ? dyn_cast<BinaryOperator>(skipParens(cast<Expr>(x))) : nullptr;
+      prev = x;
+      if (d == nullptr || a == nullptr || a->getOpcode() != BO_Assign) continue;
+      if (d->isArrayForm() || !globalAllocation(d->getOperatorDelete()) || !isThisField(d->getArgument()->IgnoreParenImpCasts(), f) ||
+          !isThisField(a->getLHS(), f))
+        continue;
+      const MemberExpr* from = exchangeFrom(a->getRHS(), f, o, ctx);
+      if (from == nullptr) continue;
+      uses.sanctioned.insert(d);
+      uses.sanctioned.insert(cast<MemberExpr>(d->getArgument()->IgnoreParenImpCasts()));
+      uses.sanctioned.insert(cast<MemberExpr>(skipParens(a->getLHS())));
+      uses.sanctioned.insert(from);
+      uses.sanctioned.insert(a);
+      uses.sanctioned.insert(cast<Expr>(skipParens(i->getCond())));  // vakten
+      return std::nullopt;
+    }
+  }
+  return form;
+}
+
 // Användningarna av f i en medlemsfunktions kropp, med föräldrar.
 class UseScan {
  public:
@@ -268,7 +329,8 @@ inline std::optional<std::string> ownedFieldProblem(const clang::FieldDecl& f, O
     if (m->isDeleted()) continue;
     std::string mn = "'" + m->getNameAsString() + "'";
     if (m->isCopyAssignmentOperator()) return "its class is copyable (copy assignment)";
-    if (m->isMoveAssignmentOperator()) return "its class has a move assignment operator (not supported yet)";
+    if (m->isMoveAssignmentOperator() && m->isUserProvided() && m->doesThisDeclarationHaveABody())
+      if (auto p = moveAssignProblem(*cast<CXXMethodDecl>(m), f, local)) return p;
     if (const auto* c = dyn_cast<CXXConstructorDecl>(m); c != nullptr && c->isCopyConstructor())
       return "its class is copyable (copy constructor)";
     if (!m->isUserProvided()) return "member function " + mn + " is not user-provided";

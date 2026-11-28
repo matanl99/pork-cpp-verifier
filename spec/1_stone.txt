@@ -131,7 +131,13 @@ inside C:
      f nowhere else;
   e. the copy constructor and copy assignment operator are deleted (declared
      `= delete`, or not declared while a move constructor or move assignment
-     operator is), and a move assignment operator, if declared, is deleted;
+     operator is); a move assignment operator is deleted, or user-provided
+     with the body `if (this != &o) { ... delete f; f = std::exchange(o.f,
+     nullptr); ... } return *this;` (the guard written `this != &o` or
+     `&o != this`, the two statements next to each other in its block):
+     without the guard `x = std::move(x)` deletes the object and keeps the
+     pointer; the aliasing rule stops that in Stone callers, the guard
+     makes the class safe for any caller;
   f. everywhere else f is used only through `this`, outside lambdas and
      unevaluated operands, as: a test (`if (f)`, `!f`, `f ? a : b`), a
      comparison with a null pointer constant, or `*f` / `f->m`; in a const
@@ -143,7 +149,8 @@ other (a trust file names them). The loan model (STN-62) treats f as a
 `std::unique_ptr<T>`: `*f` and `f->m` borrow what C owns (`this->f[*]`, part
 of the value), and STN-89 follows whether f may be null: `new` makes it
 non-null, a null pointer constant and `std::exchange(o.f, nullptr)` (for o.f)
-make it null, and `*this` is assumed non-null at entry except in a
+make it null, `delete f` makes it null until the move assignment gives it
+o.f's state, and `*this` is assumed non-null at entry except in a
 constructor and the destructor. Any other field of pointer type is not a
 value type. Silver does not translate an owning field.
 

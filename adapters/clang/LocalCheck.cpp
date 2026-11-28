@@ -2183,6 +2183,10 @@ class Checker {
       if ((b->getLHS()->getType()->isPointerType() || b->getRHS()->getType()->isPointerType()) &&
           !b->isEqualityOp())
         return "pointer arithmetic or ordering: " + b->getOpcodeStr().str();
+      // STN-106: `this != &o`, vakten i en godkänd flyttilldelning (formen
+      // prövades med klassens typ). Annars är this inget uttryck i Stone.
+      if (types_.owning().sanctioned(b))
+        return expr(isa<CXXThisExpr>(b->getLHS()->IgnoreParenImpCasts()) ? b->getRHS() : b->getLHS());
       return all(expr(b->getLHS()), expr(b->getRHS()));
     }
     if (const auto* co = dyn_cast<ConditionalOperator>(e))

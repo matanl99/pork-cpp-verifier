@@ -551,6 +551,163 @@ int empty_unchecked() {
   return o.unchecked();
 }
 
+// Flyttilldelning med vakt mot självflytt (x = std::move(x) från vilken anropare som helst).
+class Movable {
+ public:
+  // rules: STN-106
+  // expect: stone: assuming
+  explicit Movable(int value) : resource_(new Resource{value}) {}
+  // rules: STN-106
+  // expect: stone: assuming
+  ~Movable() { delete resource_; }
+  Movable(const Movable&) = delete;
+  Movable& operator=(const Movable&) = delete;
+  // rules: STN-106
+  // expect: stone: assuming
+  Movable(Movable&& other) noexcept : resource_(std::exchange(other.resource_, nullptr)) {}
+  // rules: STN-106
+  // expect: stone: assuming
+  Movable& operator=(Movable&& other) noexcept {
+    if (this != &other) {
+      delete resource_;
+      resource_ = std::exchange(other.resource_, nullptr);
+    }
+    return *this;
+  }
+  // rules: STN-106
+  // expect: stone
+  int read() const { return resource_ ? resource_->value : 0; }
+  // rules: STN-106
+  // expect: stone
+  int unchecked() const { return resource_->value; }
+
+ private:
+  Resource* resource_;
+};
+
+// rules: STN-106
+// expect: stone: assuming
+int move_assign(int initial, int replacement) {
+  Movable destination{initial};
+  Movable source{replacement};
+  destination = std::move(source);
+  return destination.read();
+}
+
+// Utan vakt: x = std::move(x) tar bort objektet och behåller pekaren (dubbel delete).
+class NoGuard {
+ public:
+  // rules: STN-106
+  // expect: not-stone: the move assignment operator is not
+  NoGuard() : p_(new Resource{1}) {}
+  // rules: STN-106
+  // expect: not-stone: the move assignment operator is not
+  ~NoGuard() { delete p_; }
+  // rules: STN-106
+  // expect: not-stone: the move assignment operator is not
+  NoGuard& operator=(NoGuard&& o) noexcept {
+    delete p_;
+    p_ = std::exchange(o.p_, nullptr);
+    return *this;
+  }
+
+ private:
+  Resource* p_;
+};
+
+// Fel ordning: o.p_ tas innan det gamla tas bort, sedan tas det nya bort.
+class WrongOrder {
+ public:
+  // rules: STN-106
+  // expect: not-stone: the move assignment operator is not
+  WrongOrder() : p_(new Resource{1}) {}
+  // rules: STN-106
+  // expect: not-stone: the move assignment operator is not
+  ~WrongOrder() { delete p_; }
+  // rules: STN-106
+  // expect: not-stone: the move assignment operator is not
+  WrongOrder& operator=(WrongOrder&& o) noexcept {
+    if (this != &o) {
+      p_ = std::exchange(o.p_, nullptr);
+      delete p_;
+    }
+    return *this;
+  }
+
+ private:
+  Resource* p_;
+};
+
+// En annan form av vakten (tidig retur): sund, men inte formen.
+class EarlyReturn {
+ public:
+  // rules: STN-106
+  // expect: not-stone: the move assignment operator is not
+  EarlyReturn() : p_(new Resource{1}) {}
+  // rules: STN-106
+  // expect: not-stone: the move assignment operator is not
+  ~EarlyReturn() { delete p_; }
+  // rules: STN-106
+  // expect: not-stone: the move assignment operator is not
+  EarlyReturn& operator=(EarlyReturn&& o) noexcept {
+    if (this == &o) return *this;
+    delete p_;
+    p_ = std::exchange(o.p_, nullptr);
+    return *this;
+  }
+
+ private:
+  Resource* p_;
+};
+
+// Nytt objekt i tilldelningen: `new` kan kasta efter delete (p_ dinglar).
+class ReplacesWithNew {
+ public:
+  // rules: STN-106
+  // expect: not-stone: the move assignment operator is not
+  ReplacesWithNew() : p_(new Resource{1}) {}
+  // rules: STN-106
+  // expect: not-stone: the move assignment operator is not
+  ~ReplacesWithNew() { delete p_; }
+  // rules: STN-106
+  // expect: not-stone: the move assignment operator is not
+  ReplacesWithNew& operator=(ReplacesWithNew&& o) noexcept {
+    if (this != &o) {
+      delete p_;
+      p_ = new Resource{o.p_ ? o.p_->value : 0};
+    }
+    return *this;
+  }
+
+ private:
+  Resource* p_;
+};
+
+// Avreferering mellan delete och tilldelning (dinglande).
+class UseBetween {
+ public:
+  // rules: STN-106
+  // expect: not-stone: the move assignment operator is not
+  UseBetween() : p_(new Resource{1}), last_(0) {}
+  // rules: STN-106
+  // expect: not-stone: the move assignment operator is not
+  ~UseBetween() { delete p_; }
+  // rules: STN-106
+  // expect: not-stone: the move assignment operator is not
+  UseBetween& operator=(UseBetween&& o) noexcept {
+    if (this != &o) {
+      delete p_;
+      last_ = p_->value;
+      p_ = std::exchange(o.p_, nullptr);
+    }
+    return *this;
+  }
+
+ private:
+  Resource* p_;
+  int last_;
+};
+
 #ifdef PORK_RUN
 #include <pork/run.hpp>
 PORK_RUN_CASES(
@@ -576,5 +733,20 @@ PORK_RUN_CASES(
     {"WrongBranch::WrongBranch", [] { WrongBranch w; return 0; }},
     {"WrongBranch::~WrongBranch", [] { { WrongBranch w; } return 0; }},
     {"NullInBody::~NullInBody", [] { return 0; }},
-    {"pair_sum", [] { return pair_sum(4) == 4 ? 0 : 1; }})
+    {"pair_sum", [] { return pair_sum(4) == 4 ? 0 : 1; }},
+    {"Movable::Movable@559", [] { Movable m{1}; return m.read() == 1 ? 0 : 1; }},
+    {"Movable::~Movable", [] { { Movable m{1}; } return 0; }},
+    {"Movable::Movable@567", [] { Movable a{2}; Movable b{std::move(a)}; return b.read() == 2 && a.read() == 0 ? 0 : 1; }},
+    {"Movable::operator=", [] {
+       Movable a{1}, b{2};
+       a = std::move(b);
+       Movable* self = &a;
+       a = std::move(*self);  // självflytt av ett fullt objekt
+       std::vector<Movable> v;
+       v.emplace_back(3);
+       std::swap(v[0], v[0]);
+       return a.read() == 2 && v[0].read() == 3 ? 0 : 1; }},
+    {"Movable::read", [] { Movable m{4}; return m.read() == 4 ? 0 : 1; }},
+    {"Movable::unchecked", [] { Movable m{4}; return m.unchecked() == 4 ? 0 : 1; }},
+    {"move_assign", [] { return move_assign(1, 2) == 2 ? 0 : 1; }})
 #endif

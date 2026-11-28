@@ -2906,6 +2906,15 @@ class LoanChecker {
       }
       return;
     }
+    // STN-106: f = std::exchange(o.f, nullptr) i en flyttilldelning: fältet tar
+    // över o.f (owningInit); efter `delete f` dinglar det inte längre.
+    if (const auto* b = dyn_cast<BinaryOperator>(st);
+        b != nullptr && b->getOpcode() == BO_Assign && types_.owningFields().sanctioned(b)) {
+      std::vector<PlaceRef> target = places(b->getLHS(), s);
+      change(target, st, s);
+      if (const FieldDecl* f = types_.owningFields().owningMember(b->getLHS())) owningInit(*f, b->getRHS(), s);
+      return;
+    }
     if (const auto* b = dyn_cast<BinaryOperator>(st); b != nullptr && b->isAssignmentOp()) {
       std::vector<PlaceRef> target = places(b->getLHS(), s);
       change(target, st, s);
