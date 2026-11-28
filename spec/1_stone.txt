@@ -409,7 +409,8 @@ function in a system header has the type of the instance (`U&&` with U = T&
 is T&) and may write (`std::ranges::sort(v)`, `std::invoke(f, x)`,
 `o.value_or(x)`). A line in summaries/std.txt says nothing about it: the
 argument is passed on to code that may be the user's. One exception: a
-constructor builds its object from the argument (a copy of an lvalue, or a
+constructor (and `std::make_unique<T>`, which constructs a T from its
+arguments, also through a parameter pack) builds its object from the argument (a copy of an lvalue, or a
 view the loan model follows, `std::span<const T>(v)`), so the argument
 counts as a read where no user code the constructor reaches can write it:
 no non-const member function of T (a conversion function) and no function

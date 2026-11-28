@@ -2676,8 +2676,15 @@ class Checker {
     if (!callee.getASTContext().getSourceManager().isInSystemHeader(callee.getLocation()))
       return false;
     const FunctionDecl* pattern = callee.getTemplateInstantiationPattern();
-    if (pattern == nullptr || i >= pattern->getNumParams()) return false;
-    const auto* rr = pattern->getParamDecl(i)->getType()->getAs<RValueReferenceType>();
+    if (pattern == nullptr || pattern->getNumParams() == 0) return false;
+    // Ett parameterpaket (Args&&... args) står för resten av argumenten.
+    const ParmVarDecl* last = pattern->getParamDecl(pattern->getNumParams() - 1);
+    bool pack = last->isParameterPack();
+    if (i >= pattern->getNumParams() - (pack ? 1 : 0) && !pack) return false;
+    const ParmVarDecl* p = i < pattern->getNumParams() - (pack ? 1 : 0) ? pattern->getParamDecl(i) : last;
+    QualType pt = p->getType();
+    if (const auto* pe = pt->getAs<PackExpansionType>()) pt = pe->getPattern();
+    const auto* rr = pt->getAs<RValueReferenceType>();
     return rr != nullptr && !rr->getPointeeType().hasQualifiers() &&
            rr->getPointeeType()->getAs<TemplateTypeParmType>() != nullptr;
   }
@@ -2696,7 +2703,9 @@ class Checker {
     // kopia, eller en vy som lånemodellen följer): bibliotekets egen effekt.
     // Användarkod som konstruktorn når (T(U&), U::operator T()) kan skriva
     // argumentet, och den avgör: då är det en skrivning.
-    if (isTrustedForwarding(callee, i) && isa<CXXConstructorDecl>(callee) &&
+    // std::make_unique<T>(args...) bygger T av argumenten på samma sätt (S17).
+    if (isTrustedForwarding(callee, i) &&
+        (isa<CXXConstructorDecl>(callee) || callee.getQualifiedNameAsString() == "std::make_unique") &&
         !userCodeMayWrite(callee, ref->getPointeeType()))
       return Mode::constRef;
     return Mode::mutRef;
