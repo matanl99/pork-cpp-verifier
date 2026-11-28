@@ -1255,3 +1255,21 @@ such, a class of the same kind, or a std template whose type arguments are of
 the same kind (std::reference_wrapper excluded). The fields that hold loans
 get new values; what they point to is not changed. Loans stored by the
 assignment are checked as before.
+
+STN-110  Moving an object that borrows from itself  [rejects]
+A local object that holds a loan of its own storage (`n.view = n.name;`, `b.s =
+b.v;`, an element `v[i].view = v[i].name`) shall not be moved: not by a move
+constructor or move assignment operator (implicit, defaulted, user-provided
+or std; `Named m{std::move(n)}`, `m = std::move(n)`, a by-value argument, a
+returned local), and not by passing it through a non-const reference to a
+std function or a function without a summary (`v.push_back(std::move(n))`,
+`std::swap(n, m)`, `std::optional<Named>{std::move(n)}`,
+`std::ranges::reverse(v)`). A copy holds the same loans, and the loans a moved
+object holds point into what the move changes: a std::string moves its
+characters ([string.require]: a reference to non-const basic_string passed to
+a library function may invalidate pointers into it), and a std::vector gives
+its buffer to the destination, which the loan model does not follow (a later
+`c.v.push_back(x)` would free what `c.s` points to). A copy is allowed (the
+copy borrows the source, which is checked as any loan), and so is a move of an
+object whose loans point elsewhere. A function with a summary is checked
+against what its summary changes, as before.

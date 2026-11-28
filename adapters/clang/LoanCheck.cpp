@@ -1698,6 +1698,42 @@ class LoanChecker {
       ~Reset() { v = nullptr; }
     } reset{consumed_};
     consumed_ = consumed;
+    // En flytt av ett objekt som lånar ur sig självt (`n.view = n.name;
+    // Named m{std::move(n)};`): kopian får källans lån, men flytten ändrar det
+    // lånet pekar in i (en std::string flyttar sina tecken; en std::vector ger
+    // bort sin buffert till målet, som modellen inte vet att lånet nu gäller).
+    // Detsamma när en std-funktion eller en funktion utan sammanfattning får
+    // objektet genom en icke-const referens (`v.push_back(std::move(n))`,
+    // `std::swap(n, m)`, `std::optional<Named>{std::move(n)}`): den kan flytta
+    // det och ge lånet till något anroparen behåller. En egen funktion med
+    // sammanfattning ändrar bara det sammanfattningen säger, och den ändringen
+    // kontrolleras mot lånen som vanligt.
+    if (checking_ && !error_ && fd != nullptr) {
+      const auto* mm = dyn_cast<CXXMethodDecl>(fd);
+      const auto* mc = dyn_cast_or_null<CXXConstructorDecl>(mm);
+      bool move = (mc != nullptr && mc->isMoveConstructor()) || (mm != nullptr && mm->isMoveAssignmentOperator());
+      bool opaque = inStd(*fd) || sm_.isInSystemHeader(fd->getLocation()) || ownSummary(fd) == nullptr;
+      for (std::size_t k = 0; k < ops.size(); ++k) {
+        const Operand& src = ops[k];
+        if (src.object || !types_.loanBearing(src.e->getType())) continue;
+        bool moved = move && k + 1 == ops.size();
+        bool byRef = !src.param.isNull() && src.param->isReferenceType() &&
+                     !src.param->getPointeeType().isConstQualified();
+        if (!moved && !(opaque && byRef && src.e->getType()->isRecordType())) continue;
+        for (const PlaceRef& from : places(src.e, s))
+          for (const PlaceRef& r : heldBy(src.e, s))
+            // Bara ett lån in i samma lokala objekt: det en referensparameter
+            // håller (`std::ostream& os`) är okänt, inte ett lån av den själv.
+            if (from.place.root.kind == Root::object && r.place.root == from.place.root &&
+                mayInvalidate(from.place, r.place)) {
+              if (moved)
+                return fail(call, "moves '" + text(from.place) + "' while it borrows its own '" + text(r.place) +
+                                      "' (the move changes what the loan points into)");
+              return fail(call, "passes '" + text(from.place) + "', which borrows its own '" + text(r.place) +
+                                    "', to '" + fd->getQualifiedNameAsString() + "', which may move it");
+            }
+      }
+    }
     // Egen funktion med sammanfattning: exakt vad den ändrar, per operand.
     const Summary* own = isa<CallExpr>(call) ? ownSummary(fd) : nullptr;
     std::vector<std::vector<PlaceRef>> ownChanges(ops.size());
