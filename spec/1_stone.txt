@@ -90,6 +90,13 @@ inside std functions (STN-67). An implicit or std destructor is followed to
 the user-provided destructors it runs. Silver does not translate destructors
 yet: a function that runs one is `stone: not silver`.
 
+STN-107  Explicit destructor calls  [rejects]
+A call of a destructor by name (`o.~T()`, `p->~T()`) shall be rejected: it
+ends the lifetime of an object whose destructor runs again where the object
+is destroyed implicitly (undefined behaviour, [class.dtor]), and nothing
+in Stone gives the object a new lifetime in between. A pseudo-destructor
+call (`x.~I()` for a scalar type) is an indirect call (STN-23).
+
 STN-69  Owning smart pointers
 `std::unique_ptr<T>` (trusted as `type std::unique_ptr`) shall be a value
 type when T is (STN-4), also recursively (STN-63). A raw pointer in Stone is

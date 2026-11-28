@@ -2009,6 +2009,10 @@ class Checker {
     // vilken kod som körs syns inte (G1).
     if (const auto* mc = dyn_cast<CXXMemberCallExpr>(e); mc != nullptr && mc->getMethodDecl() == nullptr)
       return std::string("call through a pointer to member");
+    // STN-107: o.~T() avslutar objektets livstid, och destruktorn körs igen
+    // där objektet förstörs implicit.
+    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(e); mc != nullptr && isa<CXXDestructorDecl>(mc->getMethodDecl()))
+      return std::string("explicit destructor call (the destructor runs again where the object is destroyed)");
     if (lambdaArgs_.contains(e)) return std::nullopt;  // STN-79, se lambdaArguments
     if (const auto* dr = dyn_cast<DeclRefExpr>(e)) {
       if (const auto* vd = dyn_cast<VarDecl>(dr->getDecl()); vd != nullptr && lambdas_.contains(vd))
