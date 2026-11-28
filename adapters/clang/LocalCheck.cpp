@@ -1846,7 +1846,14 @@ class Checker {
 
   Reason declStmt(const DeclStmt* ds) {
     for (const Decl* d : ds->decls()) {
-      if (isa<TypedefNameDecl>(d)) continue;  // typedef/using-alias: ofarligt
+      // typedef/using-alias: bara ett namn, utom när typen har en VLA-gräns.
+      // Gränsen utvärderas när körningen når deklarationen (C17 6.7.8p3,
+      // GNU C++), även om typen aldrig används (STN-14).
+      if (const auto* td = dyn_cast<TypedefNameDecl>(d)) {
+        if (td->getUnderlyingType()->isVariablyModifiedType())
+          return "local type alias '" + td->getNameAsString() + "' has a variable length array bound";
+        continue;
+      }
       if (isa<StaticAssertDecl>(d)) continue;  // STN-64: bara kompileringstid
       // STN-81: `using std::swap;`, `using namespace std;`: bara namnuppslagning;
       // anropen granskas med den funktion clang valde.

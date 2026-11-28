@@ -291,6 +291,10 @@ A local variable shall be of a value type (or a reference, STN-31..36, a
 get_if pointer, STN-39, a lambda, STN-40, or an owned array, STN-75) and
 not static or thread_local (except a constant, STN-75),
 and shall not have a cleanup function (`__attribute__((cleanup(f)))`).
+A local typedef or using-alias shall be allowed unless its type has a
+variable length array bound (also behind a pointer): the bound is evaluated
+when execution reaches the declaration (C17 6.7.8p3; a GNU extension in
+C++), also if the type is never used (`typedef unsigned Row[++visits];`).
 
 STN-15  Initialisation of structs
 A struct local shall be fully initialised in its declaration (`Vec2 v{}`,
