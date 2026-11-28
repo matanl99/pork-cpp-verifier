@@ -1,0 +1,370 @@
+#pragma once
+
+// RAII med ett ägande pekarfält (STN-106). Delas av LocalCheck (typregeln och
+// new/delete) och LoanCheck (fältet som en std::unique_ptr<T>).
+//
+// Ett fält `T* f` i en klass C är ägande när C tar objektet i konstruktorerna,
+// släpper det i destruktorn och gör allt annat med det inuti C. Kontrollen är
+// syntaktisk och stannar inom C: f är private, C har inga vänner, inga
+// nästlade eller lokala klasser, och alla medlemsfunktioner är definierade i
+// klassdefinitionen. Då kommer ingen annan kod åt f (åtkomstkontrollen), och
+// alla användningar syns i varje TU som ser klassen.
+//
+// `ownedFieldProblem(f)`: nullopt = formen stämmer (T:s värdetyp prövas av
+// typregeln). `OwningUses::sanctioned`: new- och delete-uttrycken som formen
+// godtar, och `o.f` i std::exchange(o.f, nullptr).
+
+#include <clang/AST/ASTContext.h>
+#include <clang/AST/DeclCXX.h>
+#include <clang/AST/DeclFriend.h>
+#include <clang/AST/DeclTemplate.h>
+#include <clang/AST/Expr.h>
+#include <clang/AST/ExprCXX.h>
+#include <clang/AST/StmtCXX.h>
+
+#include <map>
+#include <optional>
+#include <set>
+#include <string>
+#include <vector>
+
+namespace pork {
+
+struct OwningUses {
+  std::set<const clang::Expr*> sanctioned;  // new, delete, o.f i std::exchange
+};
+
+namespace owning_detail {
+
+using namespace clang;
+
+inline const Expr* skipParens(const Expr* e) {
+  for (;;) {
+    e = e->IgnoreParens();
+    if (const auto* w = dyn_cast<ExprWithCleanups>(e)) {
+      e = w->getSubExpr();
+      continue;
+    }
+    return e;
+  }
+}
+
+// this->f (implicit eller explicit this).
+inline bool isThisField(const Expr* e, const FieldDecl& f) {
+  const auto* m = dyn_cast<MemberExpr>(skipParens(e));
+  return m != nullptr && m->getMemberDecl() == &f && m->isArrow() &&
+         isa<CXXThisExpr>(m->getBase()->IgnoreParenImpCasts());
+}
+
+inline bool nullConstant(const Expr* e, ASTContext& ctx) {
+  return e->IgnoreParenImpCasts()->isNullPointerConstant(ctx, Expr::NPC_ValueDependentIsNotNull) != Expr::NPCK_NotNull;
+}
+
+inline bool globalAllocation(const FunctionDecl* fn) {
+  return fn != nullptr && fn->isReplaceableGlobalAllocationFunction() &&
+         fn->getDeclContext()->getRedeclContext()->isTranslationUnit();  // <new>: extern "C++"
+}
+
+// `new T(...)` / `new T{...}`: ingen array, ingen placering, globala operator new.
+inline const CXXNewExpr* plainNew(const Expr* e, QualType pointee, ASTContext& ctx) {
+  const auto* n = dyn_cast<CXXNewExpr>(skipParens(e)->IgnoreImpCasts());
+  if (n == nullptr || n->isArray() || n->getNumPlacementArgs() != 0) return nullptr;
+  if (!globalAllocation(n->getOperatorNew())) return nullptr;
+  // operator delete finns bara när initieringen kan kasta.
+  if (n->getOperatorDelete() != nullptr && !globalAllocation(n->getOperatorDelete())) return nullptr;
+  if (!ctx.hasSameUnqualifiedType(n->getAllocatedType(), pointee)) return nullptr;
+  return n;
+}
+
+// std::exchange(o.f, nullptr) med o = parametern `self` (C&&): o.f, annars nullptr.
+inline const MemberExpr* exchangeFrom(const Expr* e, const FieldDecl& f, const ParmVarDecl* self, ASTContext& ctx) {
+  if (self == nullptr) return nullptr;
+  const auto* c = dyn_cast<CallExpr>(skipParens(e)->IgnoreImpCasts());
+  const FunctionDecl* fn = c != nullptr ? c->getDirectCallee() : nullptr;
+  if (fn == nullptr || fn->getQualifiedNameAsString() != "std::exchange" || c->getNumArgs() != 2) return nullptr;
+  if (!nullConstant(c->getArg(1)->IgnoreImplicit(), ctx)) return nullptr;
+  const auto* m = dyn_cast<MemberExpr>(skipParens(c->getArg(0)));
+  if (m == nullptr || m->getMemberDecl() != &f || m->isArrow()) return nullptr;
+  const auto* dr = dyn_cast<DeclRefExpr>(m->getBase()->IgnoreParenImpCasts());
+  return dr != nullptr && dr->getDecl() == self ? m : nullptr;
+}
+
+// Användningarna av f i en medlemsfunktions kropp, med föräldrar.
+class UseScan {
+ public:
+  UseScan(const FieldDecl& f, ASTContext& ctx, OwningUses& uses) : f_(f), ctx_(ctx), uses_(uses) {}
+
+  // nullopt = alla användningar godtas.
+  std::optional<std::string> body(const CXXMethodDecl& m, const Stmt* s) {
+    method_ = &m;
+    stack_.clear();
+    walk(s, false, false);
+    return problem_;
+  }
+
+  unsigned deletes = 0;  // `delete f;` som sats i destruktorns kropp
+
+ private:
+  void fail(const std::string& why) {
+    if (!problem_) problem_ = why;
+  }
+
+  std::string where() const { return "'" + method_->getQualifiedNameAsString() + "'"; }
+  std::string name() const { return "'" + f_.getNameAsString() + "'"; }
+
+  const Stmt* parent(std::size_t up) const {
+    std::size_t k = stack_.size();
+    std::size_t seen = 0;
+    while (k > 0) {
+      const Stmt* p = stack_[--k];
+      if (isa<ParenExpr, ExprWithCleanups>(p)) continue;
+      if (seen++ == up) return p;
+    }
+    return nullptr;
+  }
+
+  void walk(const Stmt* s, bool lambda, bool unevaluated) {
+    if (s == nullptr || problem_) return;
+    if (const auto* d = dyn_cast<DeclStmt>(s))
+      for (const Decl* x : d->decls())
+        if (isa<TagDecl>(x)) return fail(where() + " declares a local class");
+    if (const auto* l = dyn_cast<LambdaExpr>(s)) {
+      stack_.push_back(s);
+      for (const Stmt* c : s->children()) walk(c, lambda, unevaluated);
+      walk(l->getBody(), true, unevaluated);
+      stack_.pop_back();
+      return;
+    }
+    if (const auto* d = dyn_cast<CXXDefaultInitExpr>(s)) {
+      stack_.push_back(s);
+      walk(d->getExpr(), lambda, unevaluated);
+      stack_.pop_back();
+      return;
+    }
+    if (const auto* d = dyn_cast<CXXDefaultArgExpr>(s)) {
+      stack_.push_back(s);
+      walk(d->getExpr(), lambda, unevaluated);
+      stack_.pop_back();
+      return;
+    }
+    bool uneval = unevaluated || isa<UnaryExprOrTypeTraitExpr, CXXTypeidExpr, CXXNoexceptExpr>(s);
+    if (const auto* m = dyn_cast<MemberExpr>(s); m != nullptr && m->getMemberDecl() == &f_) use(m, lambda, uneval);
+    if (const auto* r = dyn_cast<DeclRefExpr>(s); r != nullptr && r->getDecl() == &f_)
+      fail(name() + " is named as a member pointer in " + where());
+    stack_.push_back(s);
+    for (const Stmt* c : s->children()) walk(c, lambda, uneval);
+    stack_.pop_back();
+  }
+
+  void use(const MemberExpr* m, bool lambda, bool unevaluated) {
+    if (uses_.sanctioned.contains(m)) return;
+    std::string other = name() + " is used in " + where() + " other than as a test, a comparison with nullptr, *" +
+                        f_.getNameAsString() + " or " + f_.getNameAsString() + "->";
+    if (lambda) return fail(name() + " is used in a lambda in " + where());
+    if (unevaluated) return fail(name() + " is used in an unevaluated operand in " + where());
+    if (!isThisField(m, f_)) return fail(name() + " is used through another object than this in " + where());
+    const auto* read = dyn_cast_or_null<ImplicitCastExpr>(parent(0));
+    if (read == nullptr || read->getCastKind() != CK_LValueToRValue) return fail(other);
+    const Stmt* p = parent(1);
+    if (p == nullptr) return fail(other);
+    if (const auto* d = dyn_cast<CXXDeleteExpr>(p)) {
+      if (!isa<CXXDestructorDecl>(method_))
+        return fail("'delete " + f_.getNameAsString() + "' outside the destructor, in " + where());
+      if (d->isArrayForm() || !globalAllocation(d->getOperatorDelete()))
+        return fail(where() + " deletes " + name() + " other than with the global operator delete");
+      if (stack_.size() < 3 || !isa<CompoundStmt>(stack_[stack_.size() - 3]) ||
+          stack_[stack_.size() - 3] != method_->getBody() || stack_[stack_.size() - 2] != d)
+        return fail("'delete " + f_.getNameAsString() + "' is nested in another statement in " + where());
+      uses_.sanctioned.insert(d);
+      ++deletes;
+      return;
+    }
+    if (isa<CXXDestructorDecl>(method_)) return fail(name() + " is used in " + where() + " other than by delete");
+    if (const auto* c = dyn_cast<ImplicitCastExpr>(p); c != nullptr && c->getCastKind() == CK_PointerToBoolean) return;
+    if (const auto* b = dyn_cast<BinaryOperator>(p); b != nullptr && b->isEqualityOp()) {
+      const Expr* o = skipParens(b->getLHS()) == read ? b->getRHS() : b->getLHS();
+      if (nullConstant(o, ctx_)) return;
+      return fail(other);
+    }
+    const Expr* deref = nullptr;
+    if (const auto* a = dyn_cast<MemberExpr>(p); a != nullptr && a->isArrow()) deref = a;
+    if (const auto* u = dyn_cast<UnaryOperator>(p); u != nullptr && u->getOpcode() == UO_Deref) deref = u;
+    if (deref == nullptr) return fail(other);
+    if (method_->isConst() && !readOnly(deref, 1))
+      return fail(where() + " is const but may change what " + name() + " owns");
+  }
+
+  // Det avrefererade objektet (på nivå `level` i stacken) används bara läsande:
+  // fält för fält, sedan ett värde eller ett anrop av en const-metod.
+  bool readOnly(const Expr* x, std::size_t level) const {
+    if (const auto* a = dyn_cast<MemberExpr>(x); a != nullptr && isa<CXXMethodDecl>(a->getMemberDecl()))
+      return cast<CXXMethodDecl>(a->getMemberDecl())->isConst() && isa_and_nonnull<CXXMemberCallExpr>(parent(level + 1));
+    for (std::size_t up = level + 1;; ++up) {
+      const Stmt* p = parent(up);
+      if (p == nullptr) return false;
+      if (const auto* m = dyn_cast<MemberExpr>(p); m != nullptr && !m->isArrow()) {
+        if (isa<FieldDecl>(m->getMemberDecl())) continue;
+        if (const auto* md = dyn_cast<CXXMethodDecl>(m->getMemberDecl()))
+          return md->isConst() && isa_and_nonnull<CXXMemberCallExpr>(parent(up + 1));
+        return false;
+      }
+      if (const auto* c = dyn_cast<ImplicitCastExpr>(p)) return c->getCastKind() == CK_LValueToRValue;
+      return false;
+    }
+  }
+
+  const FieldDecl& f_;
+  ASTContext& ctx_;
+  OwningUses& uses_;
+  const CXXMethodDecl* method_ = nullptr;
+  std::vector<const Stmt*> stack_;
+  std::optional<std::string> problem_;
+};
+
+}  // namespace owning_detail
+
+// Varför f inte är ett ägande fält (STN-106 a-f utom T:s värdetyp), eller nullopt.
+// `uses` får de godtagna new/delete-uttrycken.
+inline std::optional<std::string> ownedFieldProblem(const clang::FieldDecl& f, OwningUses& uses) {
+  using namespace clang;
+  using namespace owning_detail;
+  ASTContext& ctx = f.getASTContext();
+  const auto* pt = f.getType().getCanonicalType()->getAs<PointerType>();
+  if (pt == nullptr) return "not a pointer";
+  QualType pointee = pt->getPointeeType();
+  if (pointee->isArrayType() || pointee->isFunctionType() || pointee->isVoidType() || pointee->isPointerType())
+    return "it points to " + pointee.getAsString();
+  const auto* rd = dyn_cast<CXXRecordDecl>(f.getParent());
+  if (rd == nullptr || !rd->hasDefinition()) return "its class is incomplete";
+  rd = rd->getDefinition();
+  std::string n = "'" + f.getNameAsString() + "'";
+  if (f.getAccess() != AS_private) return n + " is not private";
+  if (f.isMutable()) return n + " is mutable";
+  if (rd->isUnion()) return "its class is a union";
+  if (f.getType().isVolatileQualified()) return n + " is volatile";
+  if (isa<ClassTemplateSpecializationDecl>(rd) || rd->isDependentContext() || rd->isLocalClass())
+    return "its class is a template specialization or a local class";
+  if (!rd->friends().empty()) return "its class has friends";
+  if (const Expr* init = f.getInClassInitializer(); init != nullptr && !nullConstant(init, ctx))
+    return n + " has a default member initializer other than nullptr";
+
+  for (const Decl* d : rd->decls()) {
+    if (const auto* nested = dyn_cast<CXXRecordDecl>(d); nested != nullptr && !nested->isInjectedClassName())
+      return "its class has a nested class";
+    if (isa<FunctionTemplateDecl, ClassTemplateDecl>(d)) return "its class has a member template";
+  }
+
+  // Specialmedlemmar (e).
+  bool moveDeclared = rd->hasUserDeclaredMoveConstructor() || rd->hasUserDeclaredMoveAssignment();
+  if (rd->needsImplicitCopyConstructor() && !moveDeclared) return "its class is copyable (copy constructor)";
+  if (rd->needsImplicitCopyAssignment() && !moveDeclared) return "its class is copyable (copy assignment)";
+  if (rd->needsImplicitDefaultConstructor()) return "its class has an implicit default constructor";
+  const CXXDestructorDecl* dtor = rd->getDestructor();
+  if (dtor == nullptr || !dtor->isUserProvided()) return "no user-provided destructor deletes " + n;
+
+  OwningUses local;
+  const ParmVarDecl* moveSelf = nullptr;
+  for (const CXXMethodDecl* m : rd->methods()) {
+    if (m->isDeleted()) continue;
+    std::string mn = "'" + m->getNameAsString() + "'";
+    if (m->isCopyAssignmentOperator()) return "its class is copyable (copy assignment)";
+    if (m->isMoveAssignmentOperator()) return "its class has a move assignment operator (not supported yet)";
+    if (const auto* c = dyn_cast<CXXConstructorDecl>(m); c != nullptr && c->isCopyConstructor())
+      return "its class is copyable (copy constructor)";
+    if (!m->isUserProvided()) return "member function " + mn + " is not user-provided";
+    if (!m->doesThisDeclarationHaveABody()) return "member function " + mn + " is not defined in the class";
+  }
+
+  for (const CXXMethodDecl* m : rd->methods()) {
+    if (m->isDeleted()) continue;
+    const auto* c = dyn_cast<CXXConstructorDecl>(m);
+    if (c == nullptr || c->isDelegatingConstructor()) continue;
+    moveSelf = c->isMoveConstructor() ? c->getParamDecl(0) : nullptr;
+    const CXXCtorInitializer* mine = nullptr;
+    for (const CXXCtorInitializer* i : c->inits())
+      if (i->getMember() == &f) mine = i;
+    std::string cn = "constructor '" + c->getQualifiedNameAsString() + "'";
+    if (mine == nullptr || mine->getInit() == nullptr) {
+      if (f.getInClassInitializer() == nullptr) return cn + " does not initialize " + n;
+      continue;
+    }
+    const Expr* init = mine->getInit();
+    if (!mine->isWritten()) {
+      if (f.getInClassInitializer() == nullptr) return cn + " does not initialize " + n;
+      continue;  // standardinitieraren nullptr
+    }
+    if (const CXXNewExpr* ne = plainNew(init, pointee, ctx)) {
+      local.sanctioned.insert(ne);
+      continue;
+    }
+    if (nullConstant(skipParens(init), ctx)) continue;
+    if (const MemberExpr* from = exchangeFrom(init, f, moveSelf, ctx)) {
+      local.sanctioned.insert(from);
+      continue;
+    }
+    return cn + " initializes " + n + " with something other than new " + pointee.getAsString() +
+           ", nullptr or std::exchange(o." + f.getNameAsString() + ", nullptr)";
+  }
+
+  // Användningar (f, d): initierarna och kropparna.
+  unsigned deletes = 0;
+  for (const CXXMethodDecl* m : rd->methods()) {
+    if (m->isDeleted()) continue;
+    UseScan scan(f, ctx, local);
+    if (const auto* c = dyn_cast<CXXConstructorDecl>(m))
+      for (const CXXCtorInitializer* i : c->inits())
+        if (i->getInit() != nullptr && i->isWritten())
+          if (auto p = scan.body(*m, i->getInit())) return p;
+    if (auto p = scan.body(*m, m->getBody())) return p;
+    if (isa<CXXDestructorDecl>(m)) deletes = scan.deletes;
+  }
+  // Standardinitierare i andra fält ser this->f.
+  for (const FieldDecl* other : rd->fields())
+    if (other != &f && other->getInClassInitializer() != nullptr) {
+      UseScan scan(f, ctx, local);
+      if (auto p = scan.body(*dtor, other->getInClassInitializer()))
+        return n + " is used in a default member initializer";
+    }
+  if (deletes != 1) return "the destructor does not have 'delete " + f.getNameAsString() + ";' once as a statement of its body";
+  uses.sanctioned.insert(local.sanctioned.begin(), local.sanctioned.end());
+  return std::nullopt;
+}
+
+// Minne per instans (LocalCheck/LoanCheck skapas per funktion).
+class OwningFields {
+ public:
+  std::optional<std::string> problem(const clang::FieldDecl& f) {
+    if (auto it = memo_.find(&f); it != memo_.end()) return it->second;
+    return memo_[&f] = ownedFieldProblem(f, uses_);
+  }
+  bool owning(const clang::FieldDecl* f) { return f != nullptr && f->getType()->isPointerType() && !problem(*f); }
+  // this->f där f är ägande.
+  const clang::FieldDecl* owningMember(const clang::Expr* e) {
+    const auto* m = clang::dyn_cast<clang::MemberExpr>(owning_detail::skipParens(e)->IgnoreParenImpCasts());
+    if (m == nullptr) return nullptr;
+    const auto* f = clang::dyn_cast<clang::FieldDecl>(m->getMemberDecl());
+    return owning(f) ? f : nullptr;
+  }
+  // Godtagna new/delete-uttryck (kräver att fältet redan prövats).
+  bool sanctioned(const clang::Expr* e) const { return uses_.sanctioned.contains(e); }
+  // Ett new-uttryck i en konstruktors initierare för ett ägande fält.
+  bool sanctionedNew(const clang::CXXNewExpr* n, const clang::CXXConstructorDecl* in) {
+    if (in == nullptr) return false;
+    for (const clang::CXXCtorInitializer* i : in->inits())
+      if (const clang::FieldDecl* f = i->getMember(); f != nullptr && f->getType()->isPointerType() && owning(f))
+        if (sanctioned(n)) return true;
+    return false;
+  }
+  bool sanctionedDelete(const clang::CXXDeleteExpr* d, const clang::CXXDestructorDecl* in) {
+    if (in == nullptr) return false;
+    for (const clang::FieldDecl* f : in->getParent()->fields())
+      if (f->getType()->isPointerType() && owning(f) && sanctioned(d)) return true;
+    return false;
+  }
+
+ private:
+  std::map<const clang::FieldDecl*, std::optional<std::string>> memo_;
+  OwningUses uses_;
+};
+
+}  // namespace pork

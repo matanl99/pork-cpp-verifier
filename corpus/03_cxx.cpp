@@ -32,8 +32,8 @@ int by_value_struct(Point p) { return p.x; }
 // loans: ok
 int throws(int a) { if (a < 0) throw 1; return a; }
 
-// rules: STN-18
-// expect: not-stone: unsupported expression: CXXDeleteExpr
+// rules: STN-18, STN-106
+// expect: not-stone: delete-expression outside the destructor of an owning field
 // loans: rejected: cannot follow the loans of
 void allocates() { delete new int(1); }
 

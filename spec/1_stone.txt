@@ -103,6 +103,43 @@ object as a T ([expr.delete]/3). `std::make_unique` runs T's constructor (STN-67
 runs T's destructor (STN-68), and `*p`, `p->` and `get()` borrow the owned
 object (STN-62).
 
+STN-106  RAII: an owning pointer field
+A field `T* f` (or `const T* f`) of a class C shall be an owning field, and
+C a value type with it (STN-4), when C acquires the object in its
+constructors, releases it in its destructor and does everything else with it
+inside C:
+  a. T is a value type (STN-4) and not an array;
+  b. f is private, not mutable, and has no default member initializer other
+     than `nullptr`; C is not a template specialization and has no friends
+     and no nested or local classes; every member function of C that is not
+     deleted is user-provided and defined in the class definition;
+  c. every constructor that does not delegate initializes f with
+     `new T(...)` or `new T{...}` (no array, no placement, the global
+     operator new) or a null pointer constant, in its member initializer list
+     or through the default member initializer; a move constructor may also
+     initialize it with `std::exchange(o.f, nullptr)`, where o is its `C&&`
+     parameter;
+  d. the destructor has `delete f;` (the global operator delete) once, as a
+     statement of its body that is not nested in another statement, and uses
+     f nowhere else;
+  e. the copy constructor and copy assignment operator are deleted (declared
+     `= delete`, or not declared while a move constructor or move assignment
+     operator is), and a move assignment operator, if declared, is deleted;
+  f. everywhere else f is used only through `this`, outside lambdas and
+     unevaluated operands, as: a test (`if (f)`, `!f`, `f ? a : b`), a
+     comparison with a null pointer constant, or `*f` / `f->m`; in a const
+     member function `*f` and `f->m` are only read (converted to a value, or
+     the object of a call to a const member function).
+The new-expression runs T's constructor (STN-67) and delete runs T's
+destructor (STN-68); operator new and operator delete are calls like any
+other (a trust file names them). The loan model (STN-62) treats f as a
+`std::unique_ptr<T>`: `*f` and `f->m` borrow what C owns (`this->f[*]`, part
+of the value), and STN-89 follows whether f may be null: `new` makes it
+non-null, a null pointer constant and `std::exchange(o.f, nullptr)` (for o.f)
+make it null, and `*this` is assumed non-null at entry except in a
+constructor and the destructor. Any other field of pointer type is not a
+value type. Silver does not translate an owning field.
+
 STN-70  Shallow const
 Where a const member function of a std type returns a non-const `T&` or
 `T*` (`std::unique_ptr::operator*`, `operator->`, `get`), const does not

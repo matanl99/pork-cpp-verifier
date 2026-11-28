@@ -6,6 +6,7 @@
 #include "EnumSwitch.hpp"
 #include "LoanCheck.hpp"
 #include "Move.hpp"
+#include "OwningField.hpp"
 
 #include "Span.hpp"
 #include "StringLiteralArg.hpp"
@@ -586,6 +587,12 @@ class TypeRules {
       if (f->isMutable()) return field + " is mutable";
       if (isPortReference(f->getType())) continue;
       if (isContextReference(f->getType())) continue;
+      // STN-106: ett ägande fält bara i en värdetyp (då godtogs klassen ovan),
+      // inte i en objekttyp som inte är en värdetyp (en polymorf klass).
+      if (f->getType()->isPointerType()) {
+        if (auto w = whyNotOwningField(*f, *rd)) return field + " has type " + typeName(f->getType()) + *w;
+        return valueReason;  // klassen är ingen värdetyp av ett annat skäl
+      }
       if (auto w = whyNotFieldType(f->getType())) return field + " has type " + typeName(f->getType()) + *w;
     }
     // Två referensfält som kan peka på samma sak: skrivningar genom det ena
@@ -778,6 +785,11 @@ class TypeRules {
       }
       std::string field = "field '" + o.field->getNameAsString() + "' of " + name;
       if (o.field->isMutable()) return field + " is mutable";
+      // STN-106: ett ägande pekarfält (RAII) är en del av värdet.
+      if (o.type()->isPointerType()) {
+        if (auto w = whyNotOwningField(*o.field, *rd)) return field + " has type " + typeName(o.type()) + *w;
+        continue;
+      }
       if (auto w = whyNotFieldType(o.type())) return field + " has type " + typeName(o.type()) + *w;
     }
     // STN-72: egna kopierings-/flyttfunktioner gör inte typen till en
@@ -786,6 +798,22 @@ class TypeRules {
     // anrop (STN-23, STN-67).
     return std::nullopt;
   }
+
+  // STN-106: varför fältet inte är ett ägande fält med en värdetyp. Formen
+  // förklaras bara för klasser med egen destruktor (ett försök till RAII);
+  // annars är skälet bara pekartypen.
+  std::optional<std::string> whyNotOwningField(const FieldDecl& f, const CXXRecordDecl& rd) {
+    if (auto p = owning_.problem(f)) {
+      const CXXDestructorDecl* d = rd.getDestructor();
+      if (d != nullptr && d->isUserProvided()) return " (not an owning field, STN-106: " + *p + ")";
+      return "";
+    }
+    QualType pointee = f.getType()->getPointeeType();
+    if (auto w = whyNotValue(pointee.getUnqualifiedType())) return " (owns " + typeName(pointee) + *w + ")";
+    return std::nullopt;
+  }
+
+  OwningFields& owning() { return owning_; }
 
   // Parametrar: värdetyp, const T& (läsparameter) eller T& (in out) där T är
   // en värdetyp. Aliasing mellan referensparametrar stoppas hos anroparen.
@@ -879,6 +907,7 @@ class TypeRules {
   std::set<std::string>& assumed_;
   const LoanSummaries* summaries_;
   std::set<const CXXRecordDecl*> inProgress_;  // recordReason på väg ner (STN-63)
+  OwningFields owning_;                         // STN-106
 };
 
 // ---------------------------------------------------------------------------
@@ -2180,6 +2209,25 @@ class Checker {
       auto parts = callParts(e);
       if (!parts) return parts.error();
       return callWith(*parts, effectHere);
+    }
+
+    // STN-106: new och delete bara där ett ägande fält tar och släpper sitt
+    // objekt (formen prövades med klassens typ). T:s konstruktor och
+    // destruktor körs; operator new/delete är anrop som andra.
+    if (const auto* n = dyn_cast<CXXNewExpr>(e)) {
+      if (!types_.owning().sanctioned(n)) return std::string("new-expression outside the initializer of an owning field (STN-106)");
+      if (n->getInitializer() == nullptr)
+        return "new " + types_.typeName(n->getAllocatedType()) + " without an initializer (fields not initialized)";
+      if (auto r = recordCallee(*n->getOperatorNew())) return r;
+      if (const FunctionDecl* d = n->getOperatorDelete())
+        if (auto r = recordCallee(*d)) return r;
+      return expr(n->getInitializer());
+    }
+    if (const auto* d = dyn_cast<CXXDeleteExpr>(e)) {
+      if (!types_.owning().sanctioned(d)) return std::string("delete-expression outside the destructor of an owning field (STN-106)");
+      if (auto r = recordCallee(*d->getOperatorDelete())) return r;
+      if (auto r = destroyed(d->getDestroyedType())) return r;
+      return expr(d->getArgument());
     }
 
     return std::string("unsupported expression: ") + e->getStmtClassName();

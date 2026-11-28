@@ -28,6 +28,7 @@
 #include "EnumSwitch.hpp"
 #include "HintAttributes.hpp"
 #include "LocalCheck.hpp"
+#include "OwningField.hpp"
 
 #include <clang/AST/ASTContext.h>
 #include <clang/AST/Attr.h>
@@ -224,7 +225,8 @@ class Types {
         result = result || (a.getKind() == TemplateArgument::Type && reaches(a.getAsType(), inner));
     for (const CXXBaseSpecifier& b : rd->bases()) result = result || reaches(b.getType(), inner);
     for (const FieldDecl* f : rd->fields())
-      result = result || (!f->getType()->isReferenceType() && reaches(f->getType(), inner));
+      result = result || (!f->getType()->isReferenceType() && reaches(f->getType(), inner)) ||
+               (owning(f) && reaches(f->getType()->getPointeeType(), inner));  // STN-106
     reach_[key] = result;
     return result;
   }
@@ -255,15 +257,22 @@ class Types {
           result = result || (a.getKind() == TemplateArgument::Type && loanBearing(a.getAsType()));
     } else {
       for (const CXXBaseSpecifier& b : rd->bases()) result = result || loanBearing(b.getType());
-      for (const FieldDecl* f : rd->fields()) result = result || loanBearing(f->getType());
+      // STN-106: ett ägande fält bär lån bara om det ägda gör det.
+      for (const FieldDecl* f : rd->fields())
+        result = result || (owning(f) ? loanBearing(f->getType()->getPointeeType()) : loanBearing(f->getType()));
     }
     memo_[rd] = result;
     return result;
   }
 
+  // STN-106: ett ägande pekarfält (RAII), som en std::unique_ptr.
+  bool owning(const FieldDecl* f) { return owning_.owning(f); }
+  OwningFields& owningFields() { return owning_; }
+
  private:
   std::map<const CXXRecordDecl*, bool> memo_;
   std::map<std::pair<const CXXRecordDecl*, const void*>, bool> reach_;
+  OwningFields owning_;
 };
 
 // --- Sammanfattningar av std (data: summaries/std.txt) ---------------------
@@ -735,7 +744,9 @@ class LoanChecker {
       if (f == nullptr) continue;
       QualType t = f->getType();
       const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
-      if (t->isPointerType() || (rd != nullptr && (isGslPointer(rd) || rd->isLambda()))) return true;
+      // STN-106: ett ägande fält pekar på lagring som objektet äger.
+      if ((t->isPointerType() && !types_.owning(f)) || (rd != nullptr && (isGslPointer(rd) || rd->isLambda())))
+        return true;
     }
     return false;
   }
@@ -1047,6 +1058,11 @@ class LoanChecker {
         bool other = false;
         std::vector<PlaceRef> fields;
         const FieldDecl* last = p.place.path.empty() ? nullptr : p.place.path.back();
+        if (t->isPointerType() && last != nullptr && types_.owning(last)) {
+          // STN-106: ett ägande fält pekar på lagring som objektet äger.
+          out.push_back({opened(p.place), p.exclusive, -1});
+          continue;
+        }
         if (t->isPointerType() && last != nullptr) {
           // Ett pekarfält: pekar på sin egen rot (som en referensmedlem).
           fields.push_back({{rootOf(last, Root::referent), {}}, p.exclusive, -1});
@@ -2184,7 +2200,7 @@ class LoanChecker {
     if (!inStd(*rd)) {
       for (const CXXBaseSpecifier& b : rd->bases()) r = r || containsUnique(b.getType());
       for (const FieldDecl* f : rd->fields())
-        r = r || (!f->getType()->isReferenceType() && containsUnique(f->getType()));
+        r = r || types_.owning(f) || (!f->getType()->isReferenceType() && containsUnique(f->getType()));
     }
     return uniqueMemo_[rd] = r;
   }
@@ -2452,6 +2468,10 @@ class LoanChecker {
     const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
     if (depth > 4 || rd == nullptr || !rd->hasDefinition() || inStd(*rd)) return out;
     for (const Subobject& o : subobjectsOf(*rd->getDefinition())) {
+      if (o.field != nullptr && types_.owning(o.field)) {  // STN-106: som en unique_ptr
+        out.push_back({o.field});
+        continue;
+      }
       if (o.field == nullptr || o.field->getType()->isReferenceType() || !containsUnique(o.field->getType())) continue;
       for (Path q : trackedFields(o.field->getType(), depth + 1)) {
         q.insert(q.begin(), o.field);
@@ -2770,6 +2790,7 @@ class LoanChecker {
     if (const VarDecl* v = localPointer(x))
       if (maybeEmpty({rootOf(v, Root::object), {}}, s))
         fail(at, "dereferences " + name(v) + ", which may be null");
+    if (types_.owningFields().owningMember(x) != nullptr) requireFull(trackedPlaces(x, s), at, s);  // STN-106
   }
 
   // Villkor: `p`, `!p`, `p != nullptr`, `p.get() == nullptr`, `b` (pekare).
@@ -2816,6 +2837,7 @@ class LoanChecker {
       if (libraryRuleImpl(ctx_.lib, mc->getMethodDecl()).resultNullIfEmpty)
         return trackedPlaces(mc->getImplicitObjectArgument(), s);
     if (const VarDecl* v = localPointer(x)) return {{rootOf(v, Root::object), {}}};
+    if (types_.owningFields().owningMember(x) != nullptr && x->isGLValue()) return trackedPlaces(x, s);  // STN-106
     return {};
   }
 
@@ -2910,6 +2932,14 @@ class LoanChecker {
     if (const auto* c = dyn_cast<CallExpr>(st)) {
       const FunctionDecl* fd = c->getDirectCallee();
       std::vector<Operand> ops = operands(c, fd);
+      // STN-106: std::exchange(o.f, nullptr) i en flyttkonstruktor. Ägandet går
+      // över (owningInit); nullptr är inget lån. Anropet skriver bara o.f.
+      if (const auto* m = c->getNumArgs() == 2 ? dyn_cast<MemberExpr>(strip(c->getArg(0))) : nullptr;
+          m != nullptr && types_.owningFields().sanctioned(m) && ops.size() == 2) {
+        ops.pop_back();
+        callEffects(c, fd, ops, s);
+        return;
+      }
       // STN-89: förvillkor (inte tom), krav i sammanfattningen, flytt mellan
       // unique_ptr, resultatets tillstånd.
       const LoanRule lrule = libraryRuleImpl(ctx_.lib, fd);
@@ -3066,6 +3096,15 @@ class LoanChecker {
           }
       return;
     }
+    // STN-106: new i ett ägande fälts initierare (owningInit tar resten),
+    // delete av ett ägande fält i destruktorn (fältet dinglar: som tomt).
+    if (const auto* n = dyn_cast<CXXNewExpr>(st); n != nullptr && types_.owningFields().sanctioned(n)) return;
+    if (const auto* d = dyn_cast<CXXDeleteExpr>(st)) {
+      if (types_.owningFields().owningMember(d->getArgument()) != nullptr && types_.owningFields().sanctioned(d)) {
+        for (const Place& p : trackedPlaces(d->getArgument()->IgnoreParenImpCasts(), s)) setEmpty(p, s);
+        return;
+      }
+    }
     // Tillåtelselista (designbeslut): ett element som ingen gren
     // ovan hanterar måste vara känt för att sakna låneeffekt, annars nej.
     if (!withoutLoanEffect(st))
@@ -3149,6 +3188,7 @@ class LoanChecker {
   void initializer(const CXXCtorInitializer& init, State& s) {
     const FieldDecl* f = init.getMember();
     if (f == nullptr || init.getInit() == nullptr) return;
+    if (types_.owning(f)) return owningInit(*f, init.getInit(), s);
     std::vector<PlaceRef> refs;
     if (f->getType()->isReferenceType())
       refs = places(init.getInit(), s);
@@ -3161,6 +3201,26 @@ class LoanChecker {
       if (const auto* il = dyn_cast<InitListExpr>(creation(init.getInit()))) listEmptiness(il, s);
       initFrom({rootOf(&fd_, Root::self), {f}}, init.getInit(), s);
     }
+  }
+
+  // STN-106: ett ägande fält tar sitt objekt (new: inte null), blir null, eller
+  // tar över o.f i en flyttkonstruktor (std::exchange(o.f, nullptr): o.f blir
+  // null). Inga lån lagras: det ägda flyttar med.
+  void owningInit(const FieldDecl& f, const Expr* init, State& s) {
+    Place dst{rootOf(&fd_, Root::self), {&f}};
+    const Expr* c = init->IgnoreParenImpCasts();
+    if (const auto* w = dyn_cast<ExprWithCleanups>(c)) c = w->getSubExpr()->IgnoreParenImpCasts();
+    clearUnder(dst, s);
+    if (isa<CXXNewExpr>(c)) return setFull(dst, s);
+    if (const auto* call = dyn_cast<CallExpr>(c); call != nullptr && call->getNumArgs() == 2) {
+      std::vector<Place> from = trackedPlaces(call->getArg(0), s);
+      if (from.size() == 1) {
+        copyStates(dst, from.front(), f.getType(), s);
+        clearUnder(from.front(), s);
+        return setEmpty(from.front(), s);
+      }
+    }
+    setEmpty(dst, s);
   }
 
   void block(const CFGBlock& b, State& s) {
@@ -3199,7 +3259,7 @@ class LoanChecker {
   LoanContext::Impl& ctx_;
   Summary& record_;
   const VarDecl* consumed_ = nullptr;  // under ett `consumes`-anrop
-  Types types_;
+  mutable Types types_;  // minne (mutable: används i const-metoder)
   std::vector<Loan> loans_;
   unsigned callDepth_ = 0;  // callResult
   std::map<std::pair<const CallExpr*, const State*>, std::vector<PlaceRef>> callMemo_;
