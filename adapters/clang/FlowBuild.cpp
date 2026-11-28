@@ -3,6 +3,7 @@
 #include "Dispatch.hpp"
 #include "EnumSwitch.hpp"
 #include "LocalCheck.hpp"
+#include "Lookup.hpp"
 
 #include <clang/AST/ExprCXX.h>
 #include <clang/AST/ParentMap.h>
@@ -37,7 +38,7 @@ bool refLike(QualType t) {
            !spec->getTemplateArgs()[0].getAsType().isConstQualified();
   }
   // Iteratorer: const_iterator pekar på const (operator* ger const T&).
-  if (!rd->lookup(&rd->getASTContext().Idents.get("iterator_category")).empty()) {
+  if (!lookupName(*rd, "iterator_category").empty()) {
     for (const NamedDecl* d : rd->lookup(rd->getASTContext().DeclarationNames.getCXXOperatorName(OO_Star)))
       if (const auto* m = dyn_cast<CXXMethodDecl>(d->getUnderlyingDecl()))
         return !m->getReturnType().getNonReferenceType().isConstQualified();

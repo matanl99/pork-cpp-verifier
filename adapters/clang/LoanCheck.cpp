@@ -28,6 +28,7 @@
 #include "EnumSwitch.hpp"
 #include "HintAttributes.hpp"
 #include "LocalCheck.hpp"
+#include "Lookup.hpp"
 #include "OwningField.hpp"
 
 #include <clang/AST/ASTContext.h>
@@ -321,10 +322,9 @@ bool rangeType(QualType t) {
   const CXXRecordDecl* rd = n->getAsCXXRecordDecl();
   if (rd == nullptr || !rd->hasDefinition()) return false;
   rd = rd->getDefinition();
-  const IdentifierInfo& begin = rd->getASTContext().Idents.get("begin");
-  bool found = !rd->lookup(&begin).empty();
+  bool found = !lookupName(*rd, "begin").empty();
   rd->forallBases([&](const CXXRecordDecl* b) {
-    found = found || !b->lookup(&begin).empty();
+    found = found || !lookupName(*b, "begin").empty();
     return true;
   });
   return found;
@@ -1677,7 +1677,7 @@ class LoanChecker {
     const ASTContext& ast = owner.getASTContext();
     for (const char* n : {"iterator", "const_iterator", "local_iterator", "const_local_iterator",
                           "reverse_iterator", "const_reverse_iterator"}) {
-      auto found = owner.lookup(&ast.Idents.get(n));
+      auto found = lookupName(owner, n);
       for (const NamedDecl* d : found)
         if (const auto* td = dyn_cast<TypedefNameDecl>(d))
           if (ast.hasSameType(td->getUnderlyingType().getCanonicalType().getUnqualifiedType(), p)) return true;
@@ -1820,7 +1820,7 @@ class LoanChecker {
         // pekare). En vy (string_view, span) är själv ett intervall, med
         // begin(): `==` jämför innehållet (pork_examples_2/10).
         bool range = rd != nullptr && rd->hasDefinition() &&
-                     !rd->getDefinition()->lookup(&rd->getASTContext().Idents.get("begin")).empty();
+                     !lookupName(*rd->getDefinition(), "begin").empty();
         compared.push_back(range ? std::vector<PlaceRef>{} : held);
       }
     }
@@ -2304,7 +2304,7 @@ class LoanChecker {
   static QualType valueType(QualType t) {
     const CXXRecordDecl* rd = t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl();
     if (rd == nullptr || !rd->hasDefinition()) return {};
-    for (const NamedDecl* d : rd->getDefinition()->lookup(&rd->getASTContext().Idents.get("value_type")))
+    for (const NamedDecl* d : lookupName(*rd->getDefinition(), "value_type"))
       if (const auto* td = dyn_cast<TypedefNameDecl>(d)) return td->getUnderlyingType();
     return {};
   }

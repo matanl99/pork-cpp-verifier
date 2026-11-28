@@ -5,6 +5,7 @@
 #include "HintAttributes.hpp"
 #include "EnumSwitch.hpp"
 #include "LoanCheck.hpp"
+#include "Lookup.hpp"
 #include "Move.hpp"
 #include "OwningField.hpp"
 
@@ -231,7 +232,7 @@ static bool reexportedByStd(const FunctionDecl& fd) {
   if (!fd.getDeclContext()->getRedeclContext()->isTranslationUnit() || fd.getDeclName().isEmpty()) return false;
   ASTContext& ctx = fd.getASTContext();
   if (!ctx.getSourceManager().isInSystemHeader(fd.getLocation())) return false;
-  for (const NamedDecl* d : ctx.getTranslationUnitDecl()->lookup(&ctx.Idents.get("std"))) {
+  for (const NamedDecl* d : lookupName(*ctx.getTranslationUnitDecl(), "std")) {
     const auto* ns = dyn_cast<NamespaceDecl>(d);
     if (ns == nullptr) continue;
     for (const NamedDecl* m : ns->getPrimaryContext()->lookup(fd.getDeclName()))
