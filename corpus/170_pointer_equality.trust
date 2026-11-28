@@ -1,0 +1,8 @@
+type std::allocator
+type std::vector
+std::vector::data
+std::vector::begin
+type std::default_delete
+type std::unique_ptr
+std::make_unique
+std::unique_ptr::get

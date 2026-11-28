@@ -1218,9 +1218,12 @@ separately). The loan model shall reject a function
   - when two operands of a call may reach the same object and one of them is
     changed, counting the loans held by lambdas and classes with reference
     members (G3); two iterators or views may overlap;
-  - when it compares iterators that point into different objects (positions:
-    iterators and pointers; a view with begin(), such as std::string_view,
-    is a range, and `==` on it compares the contents);
+  - when it compares iterators that point into different objects
+    ([iterator.requirements]: `==` is defined only within one sequence); a
+    view with begin(), such as std::string_view, is a range, and `==` on it
+    compares the contents. Raw pointers are not positions here: `==` and `!=`
+    between pointers to different objects are defined ([expr.eq]) and
+    allowed (STN-39), as in `this != &o`;
   - when a call reaches a polymorphic object while a live variable borrows
     owned storage in an object outside the function;
   - when an expression that carries loans is not understood, or a node in
