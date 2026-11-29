@@ -116,6 +116,20 @@ induction proof.
 A function with two loops pays for both in one formula. Split it so that each
 proof contains one loop.
 
+### The same one level up: a long loop in chunks
+
+Extracting the body is not enough when every call returns a large state. Each
+contract call gives a new arbitrary value for everything the callee may change,
+and checks and assumes the type invariants of all of it. In the rugby game a
+turn is 120 ticks, and each `advance(world)` returns a whole new `World` (up to
+16 players in the model, the ball, the referee's whistle). With 120 calls in one proof the
+checker ran out of memory, with or without a constant loop bound.
+
+Running the turn in chunks fixes it: a function `run_ticks` with the same
+contract as `advance` does 12 ticks, and the turn calls it 10 times. Each proof
+then carries 10 or 12 calls instead of 120, and simulating the turn becomes
+Silver (recording the players' paths on the way does not yet, see below).
+
 ## 3. Postconditions that can actually be proved
 
 Every call of a contracted function gives a new, arbitrary result that only
@@ -202,12 +216,75 @@ fact in the middle of a computation that you expect to hold. If the proof
 fails there, the counterexample is local, which is easier to read than a failed
 postcondition at the end.
 
+## 9. Say in the contract what stays the same
+
+When a call is replaced by its contract, the caller knows only what the
+postcondition says. Everything else about the objects the callee may change is
+forgotten, also facts that obviously hold, such as "the number of players is the
+same". [Corpus 178](../corpus/178_silver_unchanged.cpp):
+
+```cpp
+void tire(Team& t) {
+  PORK_PRE(t.stamina.size() <= 8);
+  PORK_POST(void, t.stamina.size() <= 8);   // a bound, not "unchanged"
+  for (int& s : t.stamina) s = s > 0 ? s - 1 : 0;
+}
+
+int last_player_stamina(Team& t) {
+  PORK_PRE(t.stamina.size() >= 1 && t.stamina.size() <= 8);
+  const std::size_t n = t.stamina.size();
+  tire(t);
+  return t.stamina[n - 1];   // not silver: index < size()
+}
+```
+
+`tire` never changes the size, and it is Silver. But the prover checks the
+caller with `tire` replaced by its contract: after the call `t.stamina` is any
+vector with at most 8 elements, possibly shorter than before, so `n - 1` may be
+out of range. The finding is correct for the contract as written.
+
+The postcondition has to say that the size is unchanged, and for a `T&`
+parameter `PORK_POST` sees only the value at the end. A value parameter, on the
+other hand, is its value on entry. Pass the size along:
+
+```cpp
+void tire_keeping(Team& t, std::size_t n) {
+  PORK_PRE(n <= 8 && t.stamina.size() == n);
+  PORK_POST(void, t.stamina.size() == n);   // n is the size on entry
+  ...
+}
+```
+
+With `tire_keeping(t, n)` the caller is Silver. The same applies to every fact
+a caller relies on after the call: sizes, counts, identifiers, which element is
+active. If it is not in the postcondition, it does not hold for the caller.
+
+## 10. Type invariants are checked at every call
+
+A `PORK_INVARIANT` is assumed and checked like a precondition and a
+postcondition at every call of a function that takes the type. An invariant
+that loops over a container (`World::sane()` checks every player) adds that
+loop to the formula once per call. Keep invariants to what every caller needs,
+and put expensive properties in the contracts of the few functions that rely
+on them. Fewer, larger calls (chunks, section 2) also mean fewer copies.
+
+## 11. Find first, prove later
+
+A failed proof is often much faster than a successful one: the checker stops at
+the first counterexample, but a proof has to rule out every input. On the rugby
+turn, a version with an index error failed after 56 s; the corrected version
+did not finish in 600 s. A first pass with a short `--silver-timeout` finds most
+errors cheaply; the cache keeps the results, and a second pass with a higher
+limit retries only the functions that timed out.
+
 ## What does not help yet
 
-- A loop whose body is cheap per iteration but runs many times and grows a
-  container (`push_back` in a loop of 120) still unrolls completely. Contracts
-  on the callees do not help, because the cost is the loop itself. Pork has no
-  loop invariants yet.
+- A loop that grows several containers on every iteration still unrolls
+  completely. In the rugby turn, recording each player's path (15 samples for
+  up to 16 players) did not finish in 600 s, also in chunks. Pork has no loop
+  invariants yet, and a postcondition cannot refer to a `T&` parameter's value
+  on entry (the workaround in section 9 covers single values, not "grew by at
+  most one").
 - `--unwind` and `--silver-timeout` are global. Raising them for one function
   makes every proof more expensive. A slow but provable function can be proved
   once with a higher `--silver-timeout`: the time limit is not part of the
@@ -235,3 +312,11 @@ Pork to prove:
 7. Run Silver after each function, not after the whole file. A timeout means
    the function is too large for the prover, not that it is wrong. Split it
    before raising the limits.
+8. A postcondition states everything a caller relies on afterwards, including
+   what stays the same. For a size or count of a `T&` parameter, pass the value
+   on entry as a value parameter and state `size() == n`.
+9. A loop that calls a function returning a large state many times runs in
+   chunks: a function with a contract does a fixed number of calls, and the
+   loop calls that function.
+10. Type invariants are cheap: no loops over containers unless every caller
+    needs them.
