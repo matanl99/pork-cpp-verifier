@@ -8,7 +8,15 @@ written, not just on what it computes. Two functions that do the same thing can
 differ by minutes in proof time, or one can run out of memory.
 
 This page lists what has worked on real code, most effective first. The
-example is [corpus/175_silver_loop_bodies.cpp](../corpus/175_silver_loop_bodies.cpp).
+advice comes from making the loops in the simulation core of a rugby game
+provable (an unpublished project, see
+[Mätning mot riktig kod](reference.sv.md#mätning-mot-riktig-kod-rugby-srccorecpp)):
+the game moves its players and the ball forward one tick at a time.
+
+The measurements on this page are made on a small example written in the same
+shape, [corpus/175_silver_loop_bodies.cpp](../corpus/175_silver_loop_bodies.cpp):
+a ball with a position `x` on the field and a speed `v`. `tick` advances it one
+tick; `run` plays 60 ticks.
 
 ## 1. Put a contract on every function that is called
 
@@ -166,12 +174,13 @@ limit). In order of preference:
    time, but it is not free: it adds instructions on the critical path.
 
 What such a guard cost on `tick` (`-O2`, the same loop with and without a clamp
-on `v` that never fires):
+on `v` that never fires), in the two ways a game runs a step function: one
+object followed through its ticks, and many objects moved one tick at a time:
 
 | | clang | gcc |
 |---|---|---|
-| one ball, each iteration waits for the previous (per iteration) | 5.64 → 6.04 ns (+7 %) | 5.48 → 6.36 ns (+16 %) |
-| 4096 independent balls, vectorized (per ball and iteration) | 0.85 → 1.00 ns (+18 %) | 0.47 → 0.69 ns (+47 %) |
+| one object, 60 ticks in a row: each tick waits for the previous (per tick) | 5.64 → 6.04 ns (+7 %) | 5.48 → 6.36 ns (+16 %) |
+| 4096 objects moved together, each tick independent and vectorized (per object and tick) | 0.85 → 1.00 ns (+18 %) | 0.47 → 0.69 ns (+47 %) |
 
 Both compilers generate the clamp without branches (`minss`/`maxss`, or
 compare and blend), so the cost is a few instructions, not mispredictions. In
