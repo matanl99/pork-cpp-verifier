@@ -2936,7 +2936,7 @@ class Translator {
       case UO_PostInc: return "(" + x + "++)";
       case UO_PostDec: return "(" + x + "--)";
       case UO_Deref: {  // get_if-pekare och observerande pekare (Stone har kontrollerat null)
-        const auto* dr = dyn_cast<DeclRefExpr>(strip(u.getSubExpr()));
+        const auto* dr = dyn_cast<DeclRefExpr>(u.getSubExpr()->IgnoreParenImpCasts());
         const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
         if (vd == nullptr || (!nullables_.contains(vd) && !observing_.contains(vd)))
           return fail("dereference of this pointer");

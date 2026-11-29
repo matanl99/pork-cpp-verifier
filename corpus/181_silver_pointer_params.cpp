@@ -119,3 +119,17 @@ int through(const Node& a) {
   const Node* p = pass_through(&a);
   return p != nullptr ? p->value - a.value : 0;
 }
+
+// `*n` som värde, som referensargument och bundet till en lokal referens.
+// rules: SLV-50
+// expect: silver
+int by_reference(const Node& n) { return n.value; }
+
+// rules: SLV-50
+// expect: silver
+int star_forms(const Node* n) {
+  if (!n) return 0;
+  const Node& r = *n;
+  Node copy = *n;
+  return by_reference(*n) - r.value + copy.value - (*n).value;
+}
