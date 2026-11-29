@@ -538,7 +538,7 @@ class Translator {
         c += h;
       }
       if (!fd_.getReturnType()->isVoidType()) {
-        c += "  " + ret + " pork_result;\n";
+        c += "  " + ret + " pork_result = " + nondet(ret) + ";\n";  // aldrig oinitierat (nondet)
         if (!fd_.getReturnType()->isPointerType())
           c += assumeValid(fd_.getReturnType().getNonReferenceType(), "pork_result");
       }

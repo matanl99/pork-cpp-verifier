@@ -51,7 +51,8 @@ void pork_harness(void) {
 Indata kommer från funktioner utan kropp med prefixet `__VERIFIER_nondet_`. CBMC och
 ESBMC ger ett eget godtyckligt värde per anrop, fast mellan läsningar, utan varningen
 "no body", och programmet är väldefinierat C. Samma gäller objekten bakom
-kontextreferenser och de nya värdena efter ett anrop.
+kontextreferenser, de nya värdena efter ett anrop och resultatet av ett anrop som
+ersätts av sitt kontrakt.
 
 Exempel (`corpus/20_silver.cpp`, `#line` borttagna):
 

@@ -524,7 +524,9 @@ cache-format 2 räknades ERROR som bevisat; gamla cachefiler läses därför int
 Testramen (`pork_harness`) får godtyckliga indata från funktioner utan kropp
 (`T x = __VERIFIER_nondet_pork_T();`). CBMC och ESBMC ger ett eget godtyckligt värde
 per anrop, fast mellan läsningar, utan varningen "no body". Samma gäller objekten
-bakom kontextreferenser och de nya värdena efter ett anrop. Indata deklareras aldrig
+bakom kontextreferenser, de nya värdena efter ett anrop och resultatet av ett anrop
+som ersätts av sitt kontrakt (`pork_result`, `corpus/176_silver_contract_union.cpp`).
+Indata deklareras aldrig
 oinitierade: att läsa en oinitierad lokal variabel är odefinierat beteende i C
 (C11 6.3.2.1p2), och när en unionmedlem i sådana indata kopieras kan cbmc 6.11.0 ge
 ett motexempel som inte stämmer med antagandena (`--no-simplify` och ESBMC godkänner
