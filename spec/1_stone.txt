@@ -1405,3 +1405,13 @@ implementations are not known here), what is done with the object is not
 known, and the constructor or destructor is not Stone (`passes the object
 under construction or destruction to 'read', whose body is not in this
 translation unit`, `... to the dispatching call 'Observer::notify'`).
+STN-116  Loans stored by a call of a lambda  [rejects]
+A call of a lambda that captures by reference (a local lambda, a lambda
+called at once, also inside another lambda) may store loans in what it
+captures by reference and in its non-const reference arguments (`[&w, &v] {
+w.s = v; }`, `[&v](View& out) { out.s = v; }`). After the call each such
+loan-bearing capture or argument shall be treated as borrowing what the call
+reaches: the other reference captures and arguments (their storage, opened)
+and the loans held by them and by the captures by value. The use of the
+borrower after the lender changes or goes out of scope is then rejected as
+for any loan (STN-62).

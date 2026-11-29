@@ -2125,6 +2125,10 @@ class LoanChecker {
       // kan hålla lån ur argumenten.
       if (effect == Effect::standard || effect == Effect::insert) storedByCall(ops, md, call, s);
     }
+    if (md != nullptr && md->getParent()->isLambda() && !ops.empty() && ops.front().object) {
+      storedByLambda(*md, ops, call, s);
+      if (error_) return;
+    }
     if (port && effect == Effect::standard) changeOutside(call, s, fd ? fd->getQualifiedNameAsString() : "?");
     // insert(p, x): skrivningen genom positionen flyttar också bara elementen.
     bool keepsThrough = own == nullptr && fd != nullptr && (inStd(*fd) || sm_.isInSystemHeader(fd->getLocation())) &&
@@ -2198,25 +2202,116 @@ class LoanChecker {
           }
       }
       if (incoming.empty()) continue;
-      for (const PlaceRef& w : where) {
-        const auto* vd = dyn_cast_or_null<VarDecl>(w.place.root.decl);
-        if ((w.place.root.kind == Root::object && w.place.path.empty() && vd != nullptr && vd->hasLocalStorage() &&
-             !vd->getType()->isReferenceType()) ||
-            localHolder(w.place) != nullptr) {
-          vd = localHolder(w.place) != nullptr ? localHolder(w.place) : vd;
-          growLocal(vd, incoming, call, s, false);
-        } else if (w.place.root.kind == Root::referent || w.place.root.kind == Root::self) {
-          if (checking_) record_.known = false;
-          escape(incoming, call, "may store");
-          if (!error_)
-            for (int id : bind(incoming)) s.heldOutside[id] = w.place;  // STN-92
-        } else {
-          return fail(call, "cannot follow the loans the call may store in '" + text(w.place) + "'");
-        }
-        if (error_) return;
-      }
+      storeIn(where, incoming, call, s);
+      if (error_) return;
     }
   }
+
+  // Lånen `incoming` kan ha lagrats i `where`: en lokal variabel får dem, en
+  // parameter eller *this får inga lån av något som inte överlever funktionen.
+  void storeIn(const std::vector<PlaceRef>& where, const std::vector<PlaceRef>& incoming, const Expr* call,
+               State& s) {
+    for (const PlaceRef& w : where) {
+      const auto* vd = dyn_cast_or_null<VarDecl>(w.place.root.decl);
+      if ((w.place.root.kind == Root::object && w.place.path.empty() && vd != nullptr && vd->hasLocalStorage() &&
+           !vd->getType()->isReferenceType()) ||
+          localHolder(w.place) != nullptr) {
+        vd = localHolder(w.place) != nullptr ? localHolder(w.place) : vd;
+        growLocal(vd, incoming, call, s, false);
+      } else if (w.place.root.kind == Root::referent || w.place.root.kind == Root::self) {
+        if (checking_) record_.known = false;
+        escape(incoming, call, "may store");
+        if (!error_)
+          for (int id : bind(incoming)) s.heldOutside[id] = w.place;  // STN-92
+      } else {
+        fail(call, "cannot follow the loans the call may store in '" + text(w.place) + "'");
+      }
+      if (error_) return;
+    }
+  }
+
+  static const LambdaExpr* lambdaOf(const Expr* e) {
+    for (int depth = 0; e != nullptr && depth < 16; ++depth) {
+      e = e->IgnoreParenImpCasts();
+      if (const auto* l = dyn_cast<LambdaExpr>(e)) return l;
+      if (const auto* w = dyn_cast<ExprWithCleanups>(e)) e = w->getSubExpr();
+      else if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(e)) e = m->getSubExpr();
+      else if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(e)) e = b->getSubExpr();
+      else if (const auto* c = dyn_cast<CXXConstructExpr>(e); c != nullptr && c->getNumArgs() == 1) e = c->getArg(0);
+      else if (const auto* dr = dyn_cast<DeclRefExpr>(e)) {
+        const auto* vd = dyn_cast<VarDecl>(dr->getDecl());
+        if (vd == nullptr || vd->getType()->isReferenceType() || !vd->hasLocalStorage()) return nullptr;
+        e = vd->getInit();
+      } else {
+        return nullptr;
+      }
+    }
+    return nullptr;
+  }
+
+  // STN-116: en lambda som anropas kan lagra lån i det den fångar med
+  // referens (`[&w, &v] { w.s = v; }`): efter anropet kan varje sådan
+  // lånebärande fångst låna det lambdan når (de andra fångsterna, och det de
+  // håller). Lambdans egen sammanfattning ser bara sina referensfält.
+  void storedByLambda(const CXXMethodDecl& op, const std::vector<Operand>& ops, const Expr* call, State& s) {
+    const Operand& closure = ops.front();
+    const CXXRecordDecl* cls = op.getParent();
+    bool refCapture = false;
+    for (const LambdaCapture& c : cls->captures())
+      refCapture = refCapture || c.getCaptureKind() == LCK_ByRef;
+    if (!refCapture) return;
+    const LambdaExpr* le = lambdaOf(closure.e);
+    if (le == nullptr) {
+      fail(call, "cannot follow the loans the lambda may store in what it captures by reference");
+      return;
+    }
+    // Källor: det referensfångsterna och argumenten pekar på (öppnat) och det
+    // de, och värdefångsterna, håller. Mål: lånebärande icke-const
+    // referensfångster och T&-argument.
+    std::vector<PlaceRef> sources = heldBy(closure.e, s);
+    std::vector<std::vector<PlaceRef>> targets;
+    auto addSource = [&](const Expr* e, bool reference) {
+      if (reference)
+        for (PlaceRef r : places(e, s)) {
+          r.place = opened(r.place);
+          sources.push_back(r);
+        }
+      if (types_.loanBearing(e->getType().getNonReferenceType())) {
+        auto h = e->isGLValue() ? heldBy(e, s) : values(e, s);
+        sources.insert(sources.end(), h.begin(), h.end());
+      }
+    };
+    auto init = le->capture_init_begin();
+    for (const LambdaCapture& c : le->captures()) {
+      const Expr* e = init != le->capture_init_end() ? *init : nullptr;
+      ++init;
+      if (e == nullptr || c.getCaptureKind() != LCK_ByRef) continue;
+      addSource(e, true);
+      QualType t = e->getType();
+      if (!t.isConstQualified() && types_.loanBearing(t)) targets.push_back(places(e, s));
+    }
+    for (std::size_t j = 1; j < ops.size(); ++j) {
+      const Operand& a = ops[j];
+      addSource(a.e, byReference(a));
+      if (!a.param.isNull() && a.param->isLValueReferenceType() && !a.param->getPointeeType().isConstQualified() &&
+          types_.loanBearing(a.param->getPointeeType()))
+        targets.push_back(operandPlaces(a, s));
+    }
+    for (const std::vector<PlaceRef>& where : targets) {
+      std::vector<PlaceRef> incoming;
+      for (PlaceRef r : sources) {
+        bool same = false;
+        for (const PlaceRef& w : where) same = same || (r.place.root.decl != nullptr && r.place.root.decl == w.place.root.decl);
+        if (same) continue;
+        r.loan = -1;
+        incoming.push_back(r);
+      }
+      if (incoming.empty()) continue;
+      storeIn(where, incoming, call, s);
+      if (error_) return;
+    }
+  }
+
 
   // --- Satser och element ----------------------------------------------------
 
