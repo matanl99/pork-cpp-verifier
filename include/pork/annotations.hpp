@@ -21,6 +21,15 @@
 // Kontrakten står först i kroppen. I PORK_POST är en parameter som tas som
 // värde eller const& ingångsvärdet, en T&-parameter slutvärdet.
 //
+//   void tire(Team& t) {
+//     PORK_UNCHANGED(t.stamina.size());    // samma värde vid return som vid ingången
+//     ...
+//   }
+//
+// PORK_UNCHANGED(e) (heltal, bool eller enum) säger det som PORK_POST inte kan
+// säga om en T&-parameter: att e inte ändras. Silver bevisar det vid varje
+// return, och en anropare vet efter anropet att e har samma värde som före.
+//
 // Båda kompileras normalt bort (villkoren typkontrolleras men körs inte).
 // När pork analyserar (PORK_ANALYSIS definierat) blir de anrop till
 // pork::pre/pork::post. Silver antar förvillkoret och bevisar eftervillkoret
@@ -70,6 +79,8 @@ namespace pork {
 [[clang::annotate("pork::pre")]] constexpr void pre(bool) noexcept {}
 template <typename F>
 [[clang::annotate("pork::post")]] constexpr void post(const F&) noexcept {}
+template <typename T>
+[[clang::annotate("pork::unchanged")]] constexpr void unchanged(const T&) noexcept {}
 template <typename... T>
 [[clang::annotate("pork::depends")]] constexpr void depends(const T&...) noexcept {}
 template <typename... T>
@@ -80,6 +91,7 @@ template <typename... T>
 #define PORK_DEPENDS(output, ...) ::pork::depends(output __VA_OPT__(, ) __VA_ARGS__)
 #define PORK_DEPENDS_RESULT(...) ::pork::depends_result(__VA_ARGS__)
 #define PORK_POST(result, ...) ::pork::post([&](result) -> bool { return (__VA_ARGS__); })
+#define PORK_UNCHANGED(...) ::pork::unchanged(__VA_ARGS__)
 #define PORK_INVARIANT(...)                                                              \
   [[clang::annotate("pork::invariant")]] bool pork_invariant() const { return (__VA_ARGS__); } \
   static_assert(true)
@@ -92,6 +104,7 @@ int names(const T&...);  // bara i sizeof: kompilatorn kontrollerar namnen, inge
 #define PORK_DEPENDS(output, ...) static_cast<void>(sizeof(::pork::detail::names(output __VA_OPT__(, ) __VA_ARGS__)))
 #define PORK_DEPENDS_RESULT(...) static_cast<void>(sizeof(::pork::detail::names(__VA_ARGS__)))
 #define PORK_POST(result, ...) static_cast<void>([&](result) -> bool { return (__VA_ARGS__); })
+#define PORK_UNCHANGED(...) static_cast<void>(sizeof(__VA_ARGS__))
 #define PORK_INVARIANT(...)                                     \
   bool pork_invariant() const { return (__VA_ARGS__); } \
   static_assert(true)

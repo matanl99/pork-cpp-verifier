@@ -86,6 +86,8 @@ const clang::Expr* preCondition(const clang::Stmt* s);
 // PORK_POST(r, c) i analysläge: lambdan, annars nullptr. Villkoret c är
 // lambdans enda return-uttryck (nullptr om kroppen ser annorlunda ut).
 const clang::LambdaExpr* postCondition(const clang::Stmt* s);
+// Uttrycket i en PORK_UNCHANGED-sats (anrop till pork::unchanged), annars nullptr.
+const clang::Expr* unchangedValue(const clang::Stmt* s);
 const clang::Expr* postConditionExpr(const clang::LambdaExpr& le);
 
 // Alternativen i en std::variant<A, B, ...>.

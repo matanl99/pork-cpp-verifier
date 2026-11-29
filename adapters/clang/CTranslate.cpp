@@ -20,6 +20,7 @@
 #include <clang/AST/Stmt.h>
 #include <clang/AST/StmtCXX.h>
 #include <clang/Basic/SourceManager.h>
+#include <clang/Lex/Lexer.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -400,6 +401,7 @@ class Translator {
     const std::string shownName = contractOf_ ? displayName(*contractOf_) : displayName(fd_);
     const std::string precondition = "precondition of '" + shownName + "'";
     std::vector<const LambdaExpr*> posts;
+    std::vector<const Expr*> unchanged;  // PORK_UNCHANGED (SLV-49)
     std::string rest;
     const auto* body = dyn_cast_or_null<CompoundStmt>(fd_.getBody());
     if (body == nullptr) return fail("function body is not a block");
@@ -421,6 +423,8 @@ class Translator {
         // assert med NDEBUG: inget förvillkor, men inledningen fortsätter.
       } else if (const LambdaExpr* post = postCondition(*it)) {
         posts.push_back(post);
+      } else if (const Expr* value = unchangedValue(*it)) {
+        unchanged.push_back(value);
       } else if (flowRequirement(*it) != nullptr) {
         // Bronze-krav (BRZ-1): inget att översätta.
       } else {
@@ -492,6 +496,28 @@ class Translator {
       postCheck_ = "__CPROVER_assert(" + check + ", " + quoted("postcondition of '" + displayName(fd_) + "'") + ");";
       overrides_.clear();
     }
+    // PORK_UNCHANGED (SLV-49): värdet sparas när förvillkoren antagits och
+    // jämförs vid varje return. Kontraktsversionen sparar det före de nya
+    // värdena och antar likheten efter.
+    struct Kept {
+      std::string type, name, text, what;
+    };
+    std::vector<Kept> kept;
+    for (const Expr* e : unchanged) {
+      TRY(ct, cType(e->getType()));
+      inContract_ = true;
+      auto v = expr(e);
+      inContract_ = false;
+      if (!v) return std::unexpected(v.error());
+      std::string name = "pork_unchanged" + std::to_string(kept.size());
+      kept.push_back({ct, name, *v, "unchanged value of '" + displayName(fd_) + "': " + sourceText(*e)});
+      old += ct + " " + name + " = " + *v + ";\n";
+    }
+    std::string keptChecks;
+    for (const Kept& k : kept)
+      keptChecks += (keptChecks.empty() ? "" : "\n") + std::string("__CPROVER_assert((") + k.text + ") == " + k.name +
+                    ", " + quoted(k.what) + ");";
+    if (!keptChecks.empty()) postCheck_ = keptChecks + (postCheck_.empty() ? "" : "\n" + postCheck_);
     std::string invChecks;
     for (const Cond& c : invPost)
       invChecks += (invChecks.empty() ? "" : "\n") + std::string("__CPROVER_assert(") + c.text + ", " + quoted(c.what) + ");";
@@ -524,9 +550,10 @@ class Translator {
     // godtyckliga nya värden för T&-parametrar och *this, och ett godtyckligt
     // resultat; allt antas giltigt (Silver-funktioner ger giltiga värden) och
     // uppfylla eftervillkoret.
-    if (!posts.empty() || contractOf_ != nullptr) {
+    if (!posts.empty() || !kept.empty() || contractOf_ != nullptr) {
       std::string c = where + ret + " " + out_.name + "(" + params + ")\n{\n";
       for (const Cond& p : pre) c += p.line + "__CPROVER_assert(" + p.text + ", " + quoted(p.what) + ");\n";
+      for (const Kept& k : kept) c += "  " + k.type + " " + k.name + " = " + k.text + ";\n";
       // *this och T&: nya värden; const& till en objekttyp: det dess
       // kontextreferenser pekar på (även en const-metod kan skriva genom dem).
       if (self_ != Self::none) {
@@ -548,6 +575,7 @@ class Translator {
           c += assumeValid(fd_.getReturnType().getNonReferenceType(), "pork_result");
       }
       for (const Cond& p : invPost) c += "  __CPROVER_assume(" + p.text + ");\n";
+      for (const Kept& k : kept) c += "  __CPROVER_assume((" + k.text + ") == " + k.name + ");\n";
       if (!posts.empty()) {
         TRY(post, postText(posts, "pork_result"));
         c += "  __CPROVER_assume(" + post + ");\n";
@@ -3280,6 +3308,13 @@ class Translator {
   }
 
   // --- Satser ---------------------------------------------------------------
+
+  // Uttryckets text i källan (för meddelanden), också inne i ett makroargument.
+  std::string sourceText(const Expr& e) {
+    CharSourceRange r = clang::Lexer::makeFileCharRange(CharSourceRange::getTokenRange(e.getSourceRange()), sm_,
+                                                        ctx_.getLangOpts());
+    return clang::Lexer::getSourceText(r, sm_, ctx_.getLangOpts()).str();
+  }
 
   std::string lineOf(SourceLocation loc) {
     PresumedLoc p = sm_.getPresumedLoc(sm_.getExpansionLoc(loc));

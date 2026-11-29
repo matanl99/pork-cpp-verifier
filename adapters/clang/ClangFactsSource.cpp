@@ -105,7 +105,7 @@ class Visitor : public RecursiveASTVisitor<Visitor> {
             assertMacro(st, ctx_.getSourceManager(), ctx_.getLangOpts()) ||
             disabledAssert(st, ctx_.getSourceManager(), ctx_.getLangOpts()))
           continue;
-        if (preCondition(st) == nullptr && postCondition(st) == nullptr) break;
+        if (preCondition(st) == nullptr && postCondition(st) == nullptr && unchangedValue(st) == nullptr) break;
         f.declContract = true;
         break;
       }

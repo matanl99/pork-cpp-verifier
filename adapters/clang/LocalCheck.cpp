@@ -71,7 +71,7 @@ bool hasAnnotation(const FunctionDecl& fd, std::string_view annotation) {
 
 bool isContractHelper(const FunctionDecl& fd) {
   const FunctionDecl* p = fd.getPrimaryTemplate() != nullptr ? fd.getPrimaryTemplate()->getTemplatedDecl() : &fd;
-  for (const char* a : {"pork::pre", "pork::post", "pork::depends", "pork::depends_result"})
+  for (const char* a : {"pork::pre", "pork::post", "pork::unchanged", "pork::depends", "pork::depends_result"})
     if (hasAnnotation(*p, a) || hasAnnotation(fd, a)) return true;
   return false;
 }
@@ -148,7 +148,7 @@ std::vector<const CallExpr*> leadingRequirements(const FunctionDecl& fd) {
       out.push_back(c);
       continue;
     }
-    if ((c != nullptr && calls(*c, {"pork::pre", "pork::post"})) ||
+    if ((c != nullptr && calls(*c, {"pork::pre", "pork::post", "pork::unchanged"})) ||
         assertMacro(s, ctx.getSourceManager(), ctx.getLangOpts()) ||
         disabledAssert(s, ctx.getSourceManager(), ctx.getLangOpts()) ||
         (fd.isTemplated() && wholeAssertExpansion(s, ctx.getSourceManager(), ctx.getLangOpts())))
@@ -214,6 +214,21 @@ const LambdaExpr* postCondition(const Stmt* s) {
   const Expr* arg = c->getArg(0)->IgnoreImplicit();
   if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(arg)) arg = m->getSubExpr()->IgnoreImplicit();
   return dyn_cast<LambdaExpr>(arg);
+}
+
+// PORK_UNCHANGED(e) när pork analyserar: pork::unchanged(e).
+const Expr* unchangedValue(const Stmt* s) {
+  const auto* e = dyn_cast_or_null<Expr>(s);
+  if (e == nullptr) return nullptr;
+  e = e->IgnoreParens();
+  if (const auto* w = dyn_cast<ExprWithCleanups>(e)) e = w->getSubExpr()->IgnoreParens();
+  const auto* c = dyn_cast<CallExpr>(e);
+  if (c == nullptr || c->getNumArgs() != 1) return nullptr;
+  const FunctionDecl* callee = c->getDirectCallee();
+  if (callee == nullptr || !hasAnnotation(*callee, "pork::unchanged")) return nullptr;
+  const Expr* arg = c->getArg(0)->IgnoreImplicit();
+  if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(arg)) arg = m->getSubExpr()->IgnoreImplicit();
+  return arg;
 }
 
 const Expr* postConditionExpr(const LambdaExpr& le) {
@@ -1179,6 +1194,15 @@ class Checker {
       } else if (const LambdaExpr* post = postCondition(*it)) {
         if (fd == nullptr) return std::string("PORK_POST in a lambda");
         if (auto r = postReason(*fd, *post)) return r;
+      } else if (const Expr* value = unchangedValue(*it)) {
+        // SLV-49: ett heltal, bool eller enum, ett rent uttryck över
+        // parametrarna och *this (inga lokala finns ännu: inledningen).
+        if (fd == nullptr) return std::string("PORK_UNCHANGED in a lambda");
+        if (isa<CXXConstructorDecl>(fd) || isa<CXXDestructorDecl>(fd))
+          return std::string("PORK_UNCHANGED in a constructor or destructor");
+        if (!value->getType()->isIntegralOrEnumerationType())
+          return std::string("PORK_UNCHANGED needs an integer, bool or enum value");
+        if (auto r = expr(value)) return r;
       } else if (flowRequirement(*it) != nullptr) {
         // BRZ-1: platserna granskas mot flödet (FlowBuild), inget körs.
         if (fd == nullptr) return std::string("PORK_DEPENDS in a lambda");
@@ -2263,6 +2287,7 @@ class Checker {
 
     if (preCondition(e) != nullptr) return "PORK_PRE must come before all other statements";
     if (postCondition(e) != nullptr) return "PORK_POST must come before all other statements";
+    if (unchangedValue(e) != nullptr) return "PORK_UNCHANGED must come before all other statements";
     if (flowRequirement(e) != nullptr) return "PORK_DEPENDS must come before all other statements";
     if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(e); oc != nullptr && oc->getOperator() == OO_Call) {
       if (const VarDecl* f = lambdaVar(oc->getArg(0))) {

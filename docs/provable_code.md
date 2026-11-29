@@ -243,21 +243,32 @@ caller with `tire` replaced by its contract: after the call `t.stamina` is any
 vector with at most 8 elements, possibly shorter than before, so `n - 1` may be
 out of range. The finding is correct for the contract as written.
 
-The postcondition has to say that the size is unchanged, and for a `T&`
-parameter `PORK_POST` sees only the value at the end. A value parameter, on the
-other hand, is its value on entry. Pass the size along:
+The contract has to say that the size is unchanged. For a `T&` parameter
+`PORK_POST` sees only the value at the end, so it cannot say that.
+`PORK_UNCHANGED` can ([corpus 179](../corpus/179_silver_pork_unchanged.cpp)):
 
 ```cpp
-void tire_keeping(Team& t, std::size_t n) {
-  PORK_PRE(n <= 8 && t.stamina.size() == n);
-  PORK_POST(void, t.stamina.size() == n);   // n is the size on entry
-  ...
+void tire(Team& t) {
+  PORK_PRE(t.stamina.size() <= 8);
+  PORK_UNCHANGED(t.stamina.size());   // the same value at every return
+  for (int& s : t.stamina) s = s > 0 ? s - 1 : 0;
 }
 ```
 
-With `tire_keeping(t, n)` the caller is Silver. The same applies to every fact
-a caller relies on after the call: sizes, counts, identifiers, which element is
-active. If it is not in the postcondition, it does not hold for the caller.
+Silver proves in `tire` that the size is the same at every return as on entry,
+and the caller knows it after the call, so `t.stamina[n - 1]` is Silver. The
+value is an integer, a bool or an enum. If the function breaks the promise on
+some path, the function is not Silver (`unchanged value of 'f'`), and its
+callers are not either.
+
+Without `PORK_UNCHANGED`, a value parameter does the same job, since in
+`PORK_POST` it is its value on entry: `tire_keeping(Team& t, std::size_t n)`
+with `PORK_PRE(t.stamina.size() == n)` and `PORK_POST(void, t.stamina.size() == n)`
+(corpus 178).
+
+The same applies to every fact a caller relies on after the call: sizes,
+counts, identifiers, which element is active. If the contract does not say it,
+it does not hold for the caller.
 
 ## 10. Type invariants are checked at every call
 
@@ -283,7 +294,7 @@ limit retries only the functions that timed out.
   completely. In the rugby turn, recording each player's path (15 samples for
   up to 16 players) did not finish in 600 s, also in chunks. Pork has no loop
   invariants yet, and a postcondition cannot refer to a `T&` parameter's value
-  on entry (the workaround in section 9 covers single values, not "grew by at
+  on entry (`PORK_UNCHANGED` in section 9 covers "the same", not "grew by at
   most one").
 - `--unwind` and `--silver-timeout` are global. Raising them for one function
   makes every proof more expensive. A slow but provable function can be proved
@@ -312,9 +323,9 @@ Pork to prove:
 7. Run Silver after each function, not after the whole file. A timeout means
    the function is too large for the prover, not that it is wrong. Split it
    before raising the limits.
-8. A postcondition states everything a caller relies on afterwards, including
-   what stays the same. For a size or count of a `T&` parameter, pass the value
-   on entry as a value parameter and state `size() == n`.
+8. A contract states everything a caller relies on afterwards, including what
+   stays the same: `PORK_UNCHANGED(t.items.size())` for a size or count of a
+   `T&` parameter or `*this`.
 9. A loop that calls a function returning a large state many times runs in
    chunks: a function with a contract does a fixed number of calls, and the
    loop calls that function.

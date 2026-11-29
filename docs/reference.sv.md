@@ -453,6 +453,26 @@ void bump(int& x) {
   `not silver: relies on the unproven postcondition of 'f'`.
 - Se `corpus/26_silver_post.cpp`.
 
+## Oförändrade värden: `PORK_UNCHANGED`
+
+```cpp
+void tire(Team& t) {
+  PORK_PRE(t.stamina.size() <= 8);
+  PORK_UNCHANGED(t.stamina.size());  // samma värde vid varje return som vid ingången
+  for (int& s : t.stamina) s = s > 0 ? s - 1 : 0;
+}
+```
+
+- Säger det som `PORK_POST` inte kan säga om en `T&`-parameter eller `*this`: att ett
+  värde inte ändras. Som `e == e'Old` i SPARK, men bara likhet.
+- `e` är ett heltal, en bool eller en enum, ett rent uttryck över parametrarna och `*this`.
+  Står först i kroppen med `PORK_PRE`/`PORK_POST`; inte i konstruktorer och destruktorer.
+- **Silver i funktionen:** värdet sparas när förvillkoren antagits och jämförs vid varje
+  `return` (`not silver: unchanged value of 'f': e`).
+- **Hos anroparen:** funktionen används genom sitt kontrakt (som med `PORK_POST`), och
+  efter anropet har `e` samma värde som före.
+- Se `corpus/179_silver_pork_unchanged.cpp`, och 178 för samma sak med en värdeparameter.
+
 ## Typinvarianter: `PORK_INVARIANT`
 
 ```cpp

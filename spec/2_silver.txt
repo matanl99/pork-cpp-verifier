@@ -77,6 +77,17 @@ itself (`f` and `g` with PORK_POST that call each other, also through the
 implementations behind a dispatching call) shall not be Silver: the proofs
 show that the recursion is consistent, not that it ends.
 
+SLV-49  Unchanged values
+PORK_UNCHANGED(e) shall state that e has the same value at every return as on
+entry. e shall be an integer, bool or enum expression that is pure and refers
+only to the parameters and *this, and the statement shall stand first in the
+body with PORK_PRE and PORK_POST, outside constructors and destructors (else
+not Stone). The value shall be taken after the preconditions are assumed and
+compared at every return (`not silver: unchanged value of 'f': e`). A caller
+shall know after the call that e has its value from before the call; like a
+postcondition, the function is then used through its contract, and a caller
+relying on an unproven PORK_UNCHANGED shall not be Silver.
+
 SLV-19  Type invariants
 A PORK_INVARIANT shall be assumed and checked like a precondition and a
 postcondition, according to the parameter types (value / const& in, T& and
