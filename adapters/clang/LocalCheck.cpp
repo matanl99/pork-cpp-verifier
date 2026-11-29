@@ -338,9 +338,14 @@ class UserCodeScan {
   std::vector<const FunctionDecl*> from(const FunctionDecl& f) {
     out_.clear();
     exprs_.clear();
+    implicitCtors_.clear();
     function(f);
     return out_;
   }
+
+  // Implicita standardkonstruktorer i användarens klasser som koden kör
+  // efter senaste from() (STN-122).
+  const std::vector<const CXXConstructorDecl*>& implicitCtors() const { return implicitCtors_; }
 
   // Uttryck i användarkod som den granskade koden utvärderar efter senaste
   // from(): standardargument till användarens funktioner och initierare av
@@ -362,6 +367,8 @@ class UserCodeScan {
       return;
     }
     const FunctionDecl* def = f.getDefinition();
+    if (const auto* ctor = dyn_cast<CXXConstructorDecl>(&f); ctor != nullptr && !system && ctor->isDefaultConstructor())
+      implicitCtors_.push_back(ctor);
     if (const auto* ctor = dyn_cast<CXXConstructorDecl>(def != nullptr ? def : &f))
       for (const CXXCtorInitializer* init : ctor->inits()) walk(init->getInit());
     if (const auto* dtor = dyn_cast<CXXDestructorDecl>(&f)) members(*dtor->getParent());
@@ -420,6 +427,7 @@ class UserCodeScan {
   std::set<const FunctionDecl*> seen_;
   std::vector<const FunctionDecl*> out_;
   std::vector<const Expr*> exprs_;
+  std::vector<const CXXConstructorDecl*> implicitCtors_;
 };
 
 class TypeRules {
@@ -2422,7 +2430,9 @@ class Checker {
 
   // En implicit standardkonstruktor: varje delobjekt (baser och fält, F1 i
   // den adversariella granskningen) ska få ett värde.
-  Reason defaultInit(const CXXRecordDecl& rd) {
+  // `zeroed`: objektet värdeinitieras ([dcl.init.general]: nollställs före den
+  // implicita konstruktorn), så ett fält utan initierare har ett värde.
+  Reason defaultInit(const CXXRecordDecl& rd, bool zeroed = false) {
     for (const Subobject& o : subobjects(rd)) {
       std::string what = o.field != nullptr ? "field '" + o.field->getNameAsString() + "'"
                                              : "base " + types_.typeName(o.type());
@@ -2444,10 +2454,11 @@ class Checker {
       if (sub != nullptr && sub->getASTContext().getSourceManager().isInSystemHeader(sub->getLocation()))
         continue;
       if (sub != nullptr && sub->hasDefinition() && !sub->hasTrivialDefaultConstructor()) {
-        if (auto r = defaultInit(*sub->getDefinition())) return r;
+        if (auto r = defaultInit(*sub->getDefinition(), zeroed)) return r;
         continue;
       }
       if (sub != nullptr && !hasFields(o.type())) continue;  // tom: inget att initiera
+      if (zeroed) continue;
       return what + " of " + recordName(rd) + " is not initialized";
     }
     return std::nullopt;
@@ -2706,6 +2717,14 @@ class Checker {
       if (u.empty()) return "calls '" + user->getNameAsString() + "' (no USR)";
       callees_.emplace(u, Callee{displayName(*user), trustName(*user), hasAnnotation(*user, "pork::trusted"), trustAlias(*user)});
     }
+    // STN-122: en implicit standardkonstruktor som std-koden kör granskas som
+    // i egen kod (STN-66/104): varje fält får ett värde, och en fältinitierare
+    // läser inget senare fält.
+    std::vector<const CXXConstructorDecl*> ctors = userCode_.implicitCtors();
+    for (const CXXConstructorDecl* ctor : ctors)
+      if (auto r = defaultInit(*ctor->getParent(), true))
+        return "in the implicit default constructor of " + recordName(*ctor->getParent()) + ", run by '" +
+               f.getQualifiedNameAsString() + "': " + *r;
     // Standardargument och fältinitierare i användarkod som den här koden
     // utvärderar (`std::vector<Setting> v(3)` med `Setting(unsigned =
     // current_setting)`): de granskas som om de stod här.

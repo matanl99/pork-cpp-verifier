@@ -1,0 +1,18 @@
+type std::unique_ptr
+std::unique_ptr::*
+std::make_unique
+type std::vector
+std::vector::*
+std::allocator::*
+type std::optional
+std::optional::*
+type std::map
+std::map::*
+type std::array
+std::array::*
+type std::deque
+std::deque::*
+type std::list
+std::list::*
+type std::pair
+std::pair::*

@@ -1466,3 +1466,14 @@ p;`, `std::tuple<P> t;`, `std::variant<P> v;`, also inside `map::try_emplace(k)`
 value-initializes its parts: a std::unique_ptr in it is empty (STN-89). A
 default-constructed container has no elements, so its elements are not
 marked.
+
+STN-122  Implicit default constructors run by std code  [rejects]
+When std code constructs an object of a user class with an implicit default
+constructor (`std::vector<G> v(1)`, `resize`, `emplace_back()`,
+`optional::emplace()`, `std::make_unique<G>()`, `map::try_emplace(k)`, the
+constructors of pair, optional, deque and list), the default member
+initializers shall be checked as when user code constructs it (STN-104): an
+initializer shall not use *this, such as a field declared later (`not-stone:
+in the implicit default constructor of G, run by 'std::vector<G>::vector':
+initializer of field 'k' uses *this`). The std code value-initializes, so a
+field without an initializer is zero and not rejected on this path.
