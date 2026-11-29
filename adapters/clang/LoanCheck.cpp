@@ -2165,20 +2165,71 @@ class LoanChecker {
       } else if (o.param.isNull() && o.e->isGLValue()) {  // variadiskt/okänt
         target = o.e->getType();
         where = places(o.e, s);
+      } else if (QualType r = writableReferent(o.e->getType()); !r.isNull()) {
+        // STN-117: en iterator eller pekare som värde (std::fill(first, last, w),
+        // utdata till std::copy): det den pekar på kan få lånen.
+        target = r;
+        where = values(o.e, s);
       } else {
         continue;
       }
       if (!types_.loanBearing(target)) continue;
+      // STN-117: en algoritm som bara kopierar element av målets typ (fill,
+      // copy, move, swap_ranges; inga anropsbara argument): målet får det
+      // källan håller, inte ett lån av källan själv.
+      bool elementCopy = false;
+      if (!o.object && !writableReferent(o.e->getType()).isNull() && md == nullptr) {
+        auto sameType = [&](QualType t) {
+          return !t.isNull() && fd_.getASTContext().hasSameUnqualifiedType(t.getCanonicalType(),
+                                                                           target.getCanonicalType());
+        };
+        elementCopy = true;
+        for (std::size_t j = 0; j < ops.size(); ++j) {
+          if (j == k) continue;
+          QualType t = ops[j].e->getType().getNonReferenceType();
+          bool ok = (iteratorType(t) && sameType(iteratorReferent(t))) || sameType(t) || t->isIntegralOrEnumerationType();
+          elementCopy = elementCopy && ok;
+        }
+      }
       std::vector<PlaceRef> incoming;
       for (std::size_t j = 0; j < ops.size(); ++j) {
         if (j == k) continue;
         const Operand& other = ops[j];
+        bool copied = elementCopy && iteratorType(other.e->getType());
+        if (elementCopy && !copied) {
+          // Ett värde av målets typ (fill): det det håller, inte det självt.
+          if (operandLoanBearing(other)) {
+            auto held = other.e->isGLValue() ? heldBy(other.e, s) : values(other.e, s);
+            incoming.insert(incoming.end(), held.begin(), held.end());
+          }
+          continue;
+        }
+        if (copied) {
+          if (QualType r = iteratorReferent(other.e->getType()); !r.isNull()) {
+            auto inner = heldIn(values(other.e, s), r, other.e, s);
+            incoming.insert(incoming.end(), inner.begin(), inner.end());
+          }
+          continue;
+        }
         if (operandLoanBearing(other)) {
           auto held = other.object && other.e->getType()->isPointerType()
                           ? heldIn(values(other.e, s), other.e->getType()->getPointeeType(), other.e, s)
                       : other.e->isGLValue() ? heldBy(other.e, s)
                                              : values(other.e, s);
           incoming.insert(incoming.end(), held.begin(), held.end());
+          // En lambda kan ge en vy in i det den fångar med referens
+          // (`[&v] { return View{v}; }`): också det under fångsten.
+          if (const CXXRecordDecl* lrd = other.e->getType().getNonReferenceType()->getAsCXXRecordDecl();
+              lrd != nullptr && lrd->isLambda())
+            for (PlaceRef r : held) {
+              r.place = opened(r.place);
+              incoming.push_back(r);
+            }
+          // STN-117: det elementen en iterator pekar på håller (källan till std::copy).
+          if (QualType r = iteratorReferent(other.e->getType()); !r.isNull() && types_.loanBearing(r)) {
+            auto inner = heldIn(values(other.e, s), r, other.e, s);
+            incoming.insert(incoming.end(), inner.begin(), inner.end());
+          }
         }
         // Ett argument av behållarens elementtyp kopieras in (push_back(x),
         // insert({k, v})): elementet håller det argumentet håller, inte ett
@@ -2487,6 +2538,29 @@ class LoanChecker {
     // name; }`), samma villkor som för medlemsvis tilldelning (STN-105).
     std::set<const CXXRecordDecl*> seen;
     return memberwiseRunsNoUserCode(t, seen);
+  }
+
+  // Det en iterator eller pekare pekar på (pekarens mål, iteratorns
+  // `reference` utan referens), eller null.
+  static QualType iteratorReferent(QualType t) {
+    t = t.getNonReferenceType().getCanonicalType();
+    if (t->isPointerType()) return t->getPointeeType();
+    const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+    if (rd == nullptr || !rd->hasDefinition() || !isGslPointer(rd)) return {};
+    for (const NamedDecl* d : lookupName(*rd->getDefinition(), "reference"))
+      if (const auto* td = dyn_cast<TypedefNameDecl>(d)) {
+        QualType r = td->getUnderlyingType().getCanonicalType();
+        return r->isReferenceType() ? r.getNonReferenceType() : QualType{};
+      }
+    return {};
+  }
+
+  // Som iteratorReferent, men bara ett lånebärande mål som kan skrivas.
+  QualType writableReferent(QualType t) {
+    if (!iteratorType(t)) return {};
+    QualType r = iteratorReferent(t);
+    if (r.isNull() || r.isConstQualified() || !types_.loanBearing(r)) return {};
+    return r;
   }
 
   // `value_type` i en behållare (std::map: pair<const K, V>).

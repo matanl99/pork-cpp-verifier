@@ -1,0 +1,25 @@
+type std::vector
+std::vector::*
+type std::span
+std::span::*
+std::allocator::*
+std::fill
+std::fill_n
+std::copy
+std::transform
+std::swap_ranges
+std::ranges::__fill_fn::operator()
+std::copy_if
+std::copy_n
+std::move
+std::copy_backward
+std::move_backward
+std::iter_swap
+std::ranges::copy
+std::ranges::copy_n
+std::ranges::move
+std::ranges::transform
+std::ranges::__copy_fn::operator()
+std::ranges::__copy_n_fn::operator()
+std::ranges::__move_fn::operator()
+std::ranges::__transform_fn::operator()

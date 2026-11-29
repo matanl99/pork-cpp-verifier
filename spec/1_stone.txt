@@ -1415,3 +1415,14 @@ reaches: the other reference captures and arguments (their storage, opened)
 and the loans held by them and by the captures by value. The use of the
 borrower after the lender changes or goes out of scope is then rejected as
 for any loan (STN-62).
+
+STN-117  Loans stored through iterators by std functions  [rejects]
+A std function without a summary of its own that gets an iterator or pointer
+by value whose referent can be written and can hold loans (`std::fill(first,
+last, w)`, the output of `std::copy`, `std::transform`, `std::swap_ranges`,
+`std::iter_swap`) may store loans in what the iterator points to: after the
+call that object borrows what the other arguments hold, and when the function
+only copies elements of the referent's type (iterators to it, values of it,
+integers; no callable), what the source elements hold instead of the source
+itself. The use of the elements after the lender changes is then rejected as
+for any loan (STN-62).
