@@ -61,7 +61,9 @@ SLV-16  A loop or recursion that needs more than --unwind iterations
 SLV-44  Owned array access out of range (STN-75; see below)
 Each of SLV-5..16 and SLV-44 shall be a check: if some input satisfying the
 preconditions can reach it, the function shall not be Silver, with the
-finding and its source line.
+finding and its source line. SLV-16 holds also for a loop without statements
+(`while (k != 0) {}`), which the provers would otherwise turn into an
+assumption that the loop ends.
 
 == Contracts ==
 

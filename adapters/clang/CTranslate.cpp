@@ -3478,12 +3478,12 @@ class Translator {
       if (w->getConditionVariable() != nullptr) return fail("while with a condition variable");
       TRY(c, loopCondition(w->getCond()));
       TRY(b, stmt(w->getBody()));
-      return at + "while (" + c + ")\n" + b;
+      return at + "while (" + c + ")\n" + loopBody(b);
     }
     if (const auto* d = dyn_cast<DoStmt>(s)) {
       TRY(b, stmt(d->getBody()));
       TRY(c, expr(d->getCond()));
-      return at + "do\n" + b + "while (" + c + ");\n";
+      return at + "do\n" + loopBody(b) + "while (" + c + ");\n";
     }
     if (const auto* f = dyn_cast<ForStmt>(s)) {
       if (f->getConditionVariable() != nullptr) return fail("for with a condition variable");
@@ -3498,7 +3498,7 @@ class Translator {
         inc = x;
       }
       TRY(b, stmt(f->getBody()));
-      return "{\n" + init + at + "for (; " + c + "; " + inc + ")\n" + b + "}\n";
+      return "{\n" + init + at + "for (; " + c + "; " + inc + ")\n" + loopBody(b) + "}\n";
     }
     if (const auto* sw = dyn_cast<SwitchStmt>(s)) {
       if (sw->getConditionVariable() != nullptr) return fail("switch with a condition variable");
@@ -3522,6 +3522,13 @@ class Translator {
     }
     if (const auto* rf = dyn_cast<CXXForRangeStmt>(s)) return rangeFor(*rf, at);
     return fail(std::string("statement ") + s->getStmtClassName() + " is not supported");
+  }
+
+  // SLV-16: cbmc och ESBMC gör en loop utan satser (`while (k != 0) {}`) till
+  // ett antagande (cbmc: self-loops-to-assumptions), så att en loop som aldrig
+  // slutar blev Silver. En deklaration i kroppen gör den till en vanlig loop.
+  static std::string loopBody(const std::string& body) {
+    return "{\n_Bool pork_loop = 1;\n(void)pork_loop;\n" + body + "}\n";
   }
 
   // for (T& x : v) -> indexloop till v.size. Stone garanterar att v är en väg
