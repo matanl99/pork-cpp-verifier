@@ -1414,7 +1414,10 @@ loan-bearing capture or argument shall be treated as borrowing what the call
 reaches: the other reference captures and arguments (their storage, opened)
 and the loans held by them and by the captures by value. The use of the
 borrower after the lender changes or goes out of scope is then rejected as
-for any loan (STN-62).
+for any loan (STN-62). Such a call may also empty what it captures by
+reference (`[&p] { p.reset(); }`, `[&o] { o = Owner{}; }`): after the call a
+non-const reference capture that contains a std::unique_ptr may be empty
+(STN-89).
 
 STN-117  Loans stored through iterators by std functions  [rejects]
 A std function without a summary of its own that gets an iterator or pointer
@@ -1426,3 +1429,23 @@ only copies elements of the referent's type (iterators to it, values of it,
 integers; no callable), what the source elements hold instead of the source
 itself. The use of the elements after the lender changes is then rejected as
 for any loan (STN-62).
+
+STN-118  make_unique_for_overwrite  [rejects]
+std::make_unique_for_overwrite and std::make_shared_for_overwrite
+default-initialize the object ([unique.ptr.create]: `new T`, not `new T()`).
+A call shall be rejected when that leaves a value indeterminate: a scalar
+(`std::make_unique_for_overwrite<unsigned>()`), a class with a trivial default
+constructor and fields, or a class whose implicit default constructor leaves
+a field without a value (`not-stone: std::make_unique_for_overwrite leaves
+Item indeterminate`). A class with its own default constructor is checked
+where the constructor is written (STN-66).
+
+STN-119  Template argument packs  [rejects]
+The rules that look at the type arguments of a std class template (loans an
+object can hold, unique_ptr it can contain, user code its copy or
+destruction can run, what an object can reach) shall see each type in a pack:
+std::variant<A, B> has a single template argument, the pack {A, B}. A
+std::variant holds the loans of its alternatives (`std::variant<unsigned,
+std::string_view> v{std::string_view{s}}` borrows s), at construction,
+assignment, copy and as a field, also though libstdc++ keeps the alternatives
+in raw storage that its fields do not show.

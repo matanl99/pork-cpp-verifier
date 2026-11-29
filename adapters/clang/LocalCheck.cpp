@@ -4,6 +4,7 @@
 #include "Dispatch.hpp"
 #include "HintAttributes.hpp"
 #include "EnumSwitch.hpp"
+#include "TemplateArgs.hpp"
 #include "LoanCheck.hpp"
 #include "Lookup.hpp"
 #include "Move.hpp"
@@ -543,10 +544,9 @@ class TypeRules {
     bool trusted = trust_.types.contains(tmpl);
     if (!trusted && !rd->getDefinition()->hasTrivialDestructor()) return false;
     bool loan = false;
-    for (const TemplateArgument& a : spec->getTemplateArgs().asArray()) {
-      if (a.getKind() != TemplateArgument::Type) continue;
-      if (isValueType(a.getAsType())) continue;
-      if (!isLoanValue(a.getAsType())) return false;
+    for (QualType a : typeArguments(*spec)) {
+      if (isValueType(a)) continue;
+      if (!isLoanValue(a)) return false;
       loan = true;
     }
     if (loan && trusted) assumed_.insert("type " + tmpl);
@@ -691,8 +691,7 @@ class TypeRules {
     for (const FieldDecl* f : rd->fields())
       if (!f->getType()->isReferenceType()) reachSet(f->getType(), out);
     if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd))
-      for (const TemplateArgument& arg : spec->getTemplateArgs().asArray())
-        if (arg.getKind() == TemplateArgument::Type) reachSet(arg.getAsType(), out);
+      for (QualType arg : typeArguments(*spec)) reachSet(arg, out);
   }
 
   // Kontextreferens: ett fält T& eller const T& där T är en värdetyp
@@ -744,8 +743,8 @@ class TypeRules {
     for (const FieldDecl* f : rd->fields())
       if (!f->getType()->isReferenceType() && reaches(f->getType(), target, seen)) return true;
     if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd))
-      for (const TemplateArgument& arg : spec->getTemplateArgs().asArray())
-        if (arg.getKind() == TemplateArgument::Type && reaches(arg.getAsType(), target, seen)) return true;
+      for (QualType arg : typeArguments(*spec))
+        if (reaches(arg, target, seen)) return true;
     return false;
   }
 
@@ -3576,7 +3575,35 @@ class Checker {
     }
   }
 
+  // STN-118: make_unique_for_overwrite/make_shared_for_overwrite
+  // standardinitierar (`new T`, [unique.ptr.create]): en skalär eller ett fält
+  // utan initierare får ett obestämt värde.
+  Reason forOverwrite(const FunctionDecl& callee) {
+    std::string name = callee.getQualifiedNameAsString();
+    if (name != "std::make_unique_for_overwrite" && name != "std::make_shared_for_overwrite") return std::nullopt;
+    const TemplateArgumentList* targs = callee.getTemplateSpecializationArgs();
+    if (targs == nullptr || targs->size() == 0 || targs->get(0).getKind() != TemplateArgument::Type)
+      return name + " of an unknown type";
+    QualType t = targs->get(0).getAsType().getCanonicalType();
+    if (const ArrayType* a = t->getAsArrayTypeUnsafe()) t = a->getElementType().getCanonicalType();
+    std::string why = name + " leaves " + types_.typeName(t);
+    const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+    if (rd == nullptr || !rd->hasDefinition()) return why + " indeterminate";
+    rd = rd->getDefinition();
+    if (rd->hasTrivialDefaultConstructor()) {
+      if (!hasFields(t)) return std::nullopt;
+      return why + " indeterminate (trivial default constructor)";
+    }
+    // En egen standardkonstruktor granskas där den skrivs (STN-66); en implicit
+    // ska ge varje fält ett värde.
+    for (const CXXConstructorDecl* ctor : rd->ctors())
+      if (ctor->isDefaultConstructor() && ctor->isUserProvided()) return std::nullopt;
+    if (auto r = defaultInit(*rd)) return why + " partly indeterminate: " + *r;
+    return std::nullopt;
+  }
+
   Reason callWith(const CallParts& c, bool effectHere) {
+    if (auto r = forOverwrite(*c.callee)) return r;
     std::size_t before = handedOver_.size();
     if (auto r = ownershipTransfer(c)) return r;
     // Överlämningen är en del av den nya ägarens sidoeffekt (som en flytt).

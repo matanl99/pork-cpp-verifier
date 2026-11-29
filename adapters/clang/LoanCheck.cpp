@@ -24,6 +24,7 @@
 // kommer från sammanfattningar, inte från fler regler här.
 
 #include "LoanCheck.hpp"
+#include "TemplateArgs.hpp"
 
 #include "EnumSwitch.hpp"
 #include "HintAttributes.hpp"
@@ -222,8 +223,7 @@ class Types {
     reach_[key] = false;
     bool result = false;
     if (const auto* sp = dyn_cast<ClassTemplateSpecializationDecl>(rd); sp != nullptr && isGslOwner(rd))
-      for (const TemplateArgument& a : sp->getTemplateArgs().asArray())
-        result = result || (a.getKind() == TemplateArgument::Type && reaches(a.getAsType(), inner));
+      for (QualType a : typeArguments(*sp)) result = result || reaches(a, inner);
     for (const CXXBaseSpecifier& b : rd->bases()) result = result || reaches(b.getType(), inner);
     for (const FieldDecl* f : rd->fields())
       result = result || (!f->getType()->isReferenceType() && reaches(f->getType(), inner)) ||
@@ -236,6 +236,13 @@ class Types {
     const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
         t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
     return spec != nullptr && spec->getSpecializedTemplate()->getQualifiedNameAsString() == "std::initializer_list";
+  }
+
+  // std::variant lagrar alternativen i en rå buffert (libstdc++:
+  // __aligned_membuf), som fälten inte visar: den bär lån om ett alternativ gör det.
+  static bool storesAlternatives(const CXXRecordDecl* rd) {
+    const auto* s = dyn_cast<ClassTemplateSpecializationDecl>(rd);
+    return s != nullptr && s->getSpecializedTemplate()->getQualifiedNameAsString() == "std::variant";
   }
 
   bool loanBearing(QualType t) {
@@ -264,11 +271,10 @@ class Types {
     bool result = false;
     if (isGslPointer(rd)) {
       result = true;
-    } else if (isGslOwner(rd)) {
+    } else if (isGslOwner(rd) || storesAlternatives(rd)) {
       // En behållare äger sina element; den bär lån om elementen gör det.
       if (const auto* s = dyn_cast<ClassTemplateSpecializationDecl>(rd))
-        for (const TemplateArgument& a : s->getTemplateArgs().asArray())
-          result = result || (a.getKind() == TemplateArgument::Type && loanBearing(a.getAsType(), active));
+        for (QualType a : typeArguments(*s)) result = result || loanBearing(a, active);
     } else {
       for (const CXXBaseSpecifier& b : rd->bases()) result = result || loanBearing(b.getType(), active);
       // STN-106: ett ägande fält bär lån bara om det ägda gör det.
@@ -2337,6 +2343,10 @@ class LoanChecker {
       const Expr* e = init != le->capture_init_end() ? *init : nullptr;
       ++init;
       if (e == nullptr || c.getCaptureKind() != LCK_ByRef) continue;
+      // STN-116: lambdan kan också tömma det den fångar med referens
+      // (`[&p] { p.reset(); }`), som ett anrop med T&-argument.
+      if (!e->getType().isConstQualified() && containsUnique(e->getType()))
+        for (const PlaceRef& r : places(e, s)) setEmpty(norm(r.place), s);
       addSource(e, true);
       QualType t = e->getType();
       if (!t.isConstQualified() && types_.loanBearing(t)) targets.push_back(places(e, s));
@@ -2451,9 +2461,7 @@ class LoanChecker {
     uniqueMemo_[rd] = false;  // rekursiva typer: antagandet
     bool r = isUniquePtr(t);
     if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd); spec != nullptr && inStd(*rd))
-      for (const TemplateArgument& a : spec->getTemplateArgs().asArray())
-        r = r || (a.getKind() == TemplateArgument::Type && !a.getAsType()->isPointerType() &&
-                  containsUnique(a.getAsType()));
+      for (QualType a : typeArguments(*spec)) r = r || (!a->isPointerType() && containsUnique(a));
     if (!inStd(*rd)) {
       for (const CXXBaseSpecifier& b : rd->bases()) r = r || containsUnique(b.getType());
       for (const FieldDecl* f : rd->fields())
@@ -2475,8 +2483,8 @@ class LoanChecker {
     if (spec == nullptr || !inStd(*spec)) return false;
     // reference_wrapper<T> byggs av ett lvärde T& genom att spara adressen.
     if (spec->getSpecializedTemplate()->getQualifiedNameAsString() == "std::reference_wrapper") return false;
-    for (const TemplateArgument& a : spec->getTemplateArgs().asArray())
-      if (a.getKind() == TemplateArgument::Type && !stdOnly(a.getAsType())) return false;
+    for (QualType a : typeArguments(*spec))
+      if (!stdOnly(a)) return false;
     return true;
   }
 
@@ -2508,8 +2516,8 @@ class LoanChecker {
     if (!seen.insert(rd).second) return true;
     if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd); spec != nullptr && inStd(*spec)) {
       if (spec->getSpecializedTemplate()->getQualifiedNameAsString() == "std::reference_wrapper") return false;
-      for (const TemplateArgument& a : spec->getTemplateArgs().asArray())
-        if (a.getKind() == TemplateArgument::Type && !memberwiseRunsNoUserCode(a.getAsType(), seen)) return false;
+      for (QualType a : typeArguments(*spec))
+        if (!memberwiseRunsNoUserCode(a, seen)) return false;
       return true;
     }
     if (inStd(*rd)) return false;  // annan std-klass: okänt
@@ -3040,8 +3048,8 @@ class LoanChecker {
     if (rd == nullptr) return false;
     if (depth > 6 || !inStd(*rd)) return true;
     if (const auto* sp = dyn_cast<ClassTemplateSpecializationDecl>(rd))
-      for (const TemplateArgument& a : sp->getTemplateArgs().asArray())
-        if (a.getKind() == TemplateArgument::Type && userCodeIn(a.getAsType(), depth + 1)) return true;
+      for (QualType a : typeArguments(*sp))
+        if (userCodeIn(a, depth + 1)) return true;
     return false;
   }
 
