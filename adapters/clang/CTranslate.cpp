@@ -429,8 +429,11 @@ class Translator {
     }
 
     // Typinvarianter: förvillkor för parametrar och *this, eftervillkor för
-    // T&-parametrar, *this i en icke-const-metod och resultatet.
+    // T&-parametrar, *this i en icke-const-metod och resultatet. De antas och
+    // kontrolleras före PORK_PRE/PORK_POST: ett kontrakt som anropar en metod på
+    // objektet förutsätter invarianten, och metoden kontrollerar den vid inträdet.
     std::vector<Cond> invPost;
+    std::size_t invariantsAt = 0;  // invarianterna först i `pre`, i parameterordning
     auto invariant = [&](QualType t, const std::string& value, bool before, bool after) {
       const CXXMethodDecl* inv = invariantOf(t);
       if (inv == nullptr || invariantHelper(*inv, fd_)) return;
@@ -438,8 +441,8 @@ class Translator {
       std::string call = cFunctionName(*inv) + "(" + value + ")";
       std::string type = inv->getParent()->getQualifiedNameAsString();
       if (before)
-        pre.push_back({lineOf(fd_.getLocation()), call,
-                       "invariant of '" + type + "' on entry to '" + displayName(fd_) + "'"});
+        pre.insert(pre.begin() + static_cast<std::ptrdiff_t>(invariantsAt++),
+                   {lineOf(fd_.getLocation()), call, "invariant of '" + type + "' on entry to '" + displayName(fd_) + "'"});
       if (after) invPost.push_back({"", call, "invariant of '" + type + "' on exit from '" + displayName(fd_) + "'"});
     };
     if (const auto* md = dyn_cast<CXXMethodDecl>(&fd_); md != nullptr && md->isInstance())
@@ -489,8 +492,10 @@ class Translator {
       postCheck_ = "__CPROVER_assert(" + check + ", " + quoted("postcondition of '" + displayName(fd_) + "'") + ");";
       overrides_.clear();
     }
+    std::string invChecks;
     for (const Cond& c : invPost)
-      postCheck_ += (postCheck_.empty() ? "" : "\n") + std::string("__CPROVER_assert(") + c.text + ", " + quoted(c.what) + ");";
+      invChecks += (invChecks.empty() ? "" : "\n") + std::string("__CPROVER_assert(") + c.text + ", " + quoted(c.what) + ");";
+    if (!invChecks.empty()) postCheck_ = invChecks + (postCheck_.empty() ? "" : "\n" + postCheck_);
     if (ctor != nullptr) {
       TRY(inits, ctorInits(*ctor));
       rest += inits;

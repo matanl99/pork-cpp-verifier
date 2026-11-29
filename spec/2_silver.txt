@@ -80,7 +80,9 @@ show that the recursion is consistent, not that it ends.
 SLV-19  Type invariants
 A PORK_INVARIANT shall be assumed and checked like a precondition and a
 postcondition, according to the parameter types (value / const& in, T& and
-*this in and out, return value out).
+*this in and out, return value out). The invariants shall be assumed before
+PORK_PRE and checked before PORK_POST, so that a contract may call a method
+on the object.
 
 SLV-20  Satisfiable preconditions
 If no input satisfies the preconditions and invariants together, the
