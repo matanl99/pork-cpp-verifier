@@ -53,6 +53,57 @@ When the postcondition repeats the precondition, as above, the next iteration
 can call the function again: the contract is a loop invariant written as a
 function.
 
+### Why the difference is so large
+
+The checker unrolls the loop and turns the program into one formula over bits.
+Each floating-point `*`, `/` and `+` becomes a circuit, and each check
+(overflow, NaN, division by zero, a precondition) becomes a question: is there
+an input that makes it false?
+
+With the body inline, the overflow check in iteration 30 depends on the value
+computed in iteration 29, which depends on 28, and so on back to the input. The
+clamps keep every value small, but the solver has no notion of ranges: it has
+to rule out counterexamples through the whole chain of circuits. Each extra
+iteration makes every later check harder, which is why the time grows faster
+than the number of iterations.
+
+With the contract, the call is replaced by: check the precondition, take an
+arbitrary result, assume the postcondition. The generated C for the call is,
+in essence:
+
+```c
+struct Ball f_tick(struct Ball b) {
+  __CPROVER_assert(b.x >= -1000 && b.x <= 1000 && b.v >= -10 && b.v <= 10, "precondition of 'tick'");
+  struct Ball pork_result = __VERIFIER_nondet_pork_struct_Ball();   // any value
+  __CPROVER_assume(pork_result.x >= -1000 && pork_result.x <= 1000 && ...);
+  return pork_result;
+}
+```
+
+`run` then contains no floating-point arithmetic, only comparisons with
+constants, and the precondition check in iteration 30 follows from what was
+assumed one step back. `tick` itself is proved once, as a single body with
+bounded inputs. CBMC's own statistics for the three proofs:
+
+| proof | checks | variables | clauses | solver time |
+|---|---|---|---|---|
+| body inline, 16 iterations | 128 | 153,212 | 659,629 | 28.5 s |
+| `run` with contract, 60 iterations | 60 | 36,295 | 119,453 | 0.15 s |
+| `tick` alone | 9 | 10,595 | 43,086 | 0.04 s |
+
+The formula per iteration is about 20 times smaller (2,000 clauses per call
+against 41,000 per inline iteration), but most of the difference in time comes
+from how far back each check has to reason.
+
+This is sound: `tick` is proved for every input that satisfies its
+precondition, so each real result is one of the values `pork_result` can take,
+and the proof of `run` covers the real program (SLV-18). The cost is
+information: `run` knows only that the result is within the ranges. That is
+enough to rule out runtime errors here, but a claim such as "x increases on
+every iteration" could not be proved, because the contract does not say it.
+The loop is still unrolled: 600 iterations would be 600 cheap steps, not an
+induction proof.
+
 A function with two loops pays for both in one formula. Split it so that each
 proof contains one loop.
 
