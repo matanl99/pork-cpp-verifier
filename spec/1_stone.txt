@@ -1373,3 +1373,13 @@ function may return`). Returning from it is undefined ([dcl.attr.noreturn]),
 and callers rely on it: after `if (!p) die();` p is not null (STN-112), and
 the loan model does not follow the path past the call. A trusted [[noreturn]]
 function (std::abort, std::unreachable) is an assumption in the verdict.
+
+STN-114  Reaching the end of a function that returns a value  [rejects]
+A function that does not return void (except main, constructors, destructors
+and interface contracts) shall not be able to reach the end of its body
+without a return statement (`not-stone: the end of the function can be reached
+without a return`): flowing off the end is undefined ([stmt.return]). A
+switch without default may take no case (STN-13), also when every enumerator
+has a case, so `switch (c) { case red: return 1; case green: return 2; }` as
+the last statement is rejected. Paths that end in a [[noreturn]] call or a
+throw do not reach the end.

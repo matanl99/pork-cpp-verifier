@@ -4520,29 +4520,41 @@ Reason cfgAccounting(const FunctionDecl& fd, const std::map<std::string, Callee>
   return std::nullopt;
 }
 
-// STN-113: en [[noreturn]]-funktion som når sitt slut är odefinierat beteende
-// ([dcl.attr.noreturn]), och anroparna litar på att den inte gör det (null,
-// tomhet, flöde). Vägar som slutar i ett anrop av en annan noreturn-funktion
-// eller i en throw räknas inte.
-static bool noReturnMayReturn(const FunctionDecl& fd) {
+// Hur funktionen kan nå sitt slut, ur CFG:n. Vägar som slutar i ett anrop av
+// en noreturn-funktion eller i en throw räknas inte. En switch utan default
+// kan gå förbi alla case (STN-13), också när varje uppräknare har ett.
+struct EndReach {
+  bool exit = false;     // utgången nås (return eller slutet)
+  bool fallsOff = false; // slutet av kroppen nås utan return
+};
+static EndReach endReach(const FunctionDecl& fd) {
   CFG::BuildOptions opts;
   std::unique_ptr<CFG> cfg = CFG::buildCFG(&fd, fd.getBody(), &fd.getASTContext(), opts);
-  if (cfg == nullptr) return true;
+  if (cfg == nullptr) return {true, true};
+  restoreCoveredSwitchDefaults(*cfg);
+  EndReach out;
   std::set<const CFGBlock*> seen;
   std::vector<const CFGBlock*> todo{&cfg->getEntry()};
   while (!todo.empty()) {
     const CFGBlock* b = todo.back();
     todo.pop_back();
     if (b == nullptr || !seen.insert(b).second) continue;
-    if (b == &cfg->getExit()) return true;
+    if (b == &cfg->getExit()) {
+      out.exit = true;
+      continue;
+    }
     if (b->hasNoReturnElement()) continue;
-    bool throws = false;
+    const Stmt* last = nullptr;
     for (const CFGElement& e : *b)
-      if (auto st = e.getAs<CFGStmt>(); st && isa<CXXThrowExpr>(st->getStmt())) throws = true;
-    if (throws) continue;
-    for (const CFGBlock::AdjacentBlock& succ : b->succs()) todo.push_back(succ.getReachableBlock());
+      if (auto st = e.getAs<CFGStmt>()) last = st->getStmt();
+    if (last != nullptr && isa<CXXThrowExpr>(last)) continue;
+    for (const CFGBlock::AdjacentBlock& succ : b->succs()) {
+      const CFGBlock* t = succ.getReachableBlock();
+      if (t == &cfg->getExit() && (last == nullptr || !isa<ReturnStmt>(last))) out.fallsOff = true;
+      todo.push_back(t);
+    }
   }
-  return false;
+  return out;
 }
 
 Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
@@ -4562,7 +4574,15 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
         return std::string("an interface contract may only contain PORK_PRE and PORK_POST");
   }
   if (fd.isVariadic()) return "variadic function";
-  if (fd.isNoReturn() && fd.hasBody() && noReturnMayReturn(fd)) return std::string("[[noreturn]] function may return");
+  // STN-113: [[noreturn]] som når sitt slut; STN-114: en funktion med
+  // returvärde som når slutet av kroppen utan return ([stmt.return]: odefinierat).
+  if (fd.hasBody() && !fd.isMain() && !isInterfaceContract(fd) && !isa<CXXConstructorDecl, CXXDestructorDecl>(fd) &&
+      (fd.isNoReturn() || !fd.getReturnType()->isVoidType())) {
+    EndReach end = endReach(fd);
+    if (fd.isNoReturn() && end.exit) return std::string("[[noreturn]] function may return");
+    if (!fd.getReturnType()->isVoidType() && end.fallsOff)
+      return std::string("the end of the function can be reached without a return");
+  }
 
   TypeRules types(fd.getASTContext(), trust, assumedTypes, summaries);
   if (const auto* md = dyn_cast<CXXMethodDecl>(&fd))
