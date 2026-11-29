@@ -1449,3 +1449,20 @@ std::variant holds the loans of its alternatives (`std::variant<unsigned,
 std::string_view> v{std::string_view{s}}` borrows s), at construction,
 assignment, copy and as a field, also though libstdc++ keeps the alternatives
 in raw storage that its fields do not show.
+
+STN-120  Null through pointer fields  [rejects]
+A pointer reached as a field (`pr.first` of a `std::pair<const Item*,
+unsigned>`, a pointer field reached through `this` or another pointer) shall
+count as possibly null when it is dereferenced (`not-stone: loans:
+dereferences a pointer, which may be null`), unless the loan model knows it
+is not null. Pointer fields of own types are rejected by the type rules (S3);
+pointers inside std types are loan values (STN-39) whose null state the model
+does not follow through construction, assignment and swap, so every
+dereference of one is rejected.
+
+STN-121  Default construction of std types that own  [rejects]
+A std object constructed by its default constructor (`std::pair<P, unsigned>
+p;`, `std::tuple<P> t;`, `std::variant<P> v;`, also inside `map::try_emplace(k)`)
+value-initializes its parts: a std::unique_ptr in it is empty (STN-89). A
+default-constructed container has no elements, so its elements are not
+marked.

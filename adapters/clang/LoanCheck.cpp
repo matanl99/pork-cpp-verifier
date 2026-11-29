@@ -2036,7 +2036,9 @@ class LoanChecker {
                                                                   : o.e->getType().getNonReferenceType();
         if (!containsUnique(t)) continue;
         if (o.object && (rule.keepsElements || rule.insertsArguments)) {
-          QualType el = elementType(t);
+          // value_type (std::map: pair<const K, V>), inte första mallargumentet (K).
+          QualType el = valueType(t);
+          if (el.isNull()) el = elementType(t);
           if (!rule.insertsArguments || el.isNull() || !containsUnique(el)) continue;
           std::vector<const Operand*> args;
           for (const Operand& a : ops)
@@ -2922,7 +2924,12 @@ class LoanChecker {
     if (ctor->isCopyOrMoveConstructor() && c->getNumArgs() >= 1 && (!ctor->isUserProvided() || inStd(*ctor)))
       return initFrom(t, c->getArg(0), s);
     if (inStd(*ctor)) {
-      if (c->getNumArgs() != 0) setEmpty(t, s);  // vector(n): värdeinitierade element
+      // vector(n): värdeinitierade element; standardkonstruktion av pair,
+      // tuple, variant värdeinitierar unique_ptr-delarna (tomma). En tom
+      // behållare har inga element att avreferera (STN-121).
+      const CXXRecordDecl* crd = c->getType()->getAsCXXRecordDecl();
+      bool container = crd != nullptr && isGslOwner(crd) && !valueType(c->getType()).isNull();
+      if (c->getNumArgs() != 0 || !container) setEmpty(t, s);
       return;
     }
     for (const Place& p : emptyParts(t, c->getType())) setEmpty(p, s);
@@ -3146,6 +3153,26 @@ class LoanChecker {
       }
       return out;
     }
+    // STN-120: ett pekarfält (i en std-typ: `pr.first`, ett tupelelement via
+    // ett fält). Bara känt icke-null efter ett test eller en tilldelning av
+    // ett känt värde; i en parameter ett krav vid ingången; annars kanske null.
+    if (const auto* m = dyn_cast<MemberExpr>(e); m != nullptr && !m->isArrow() && e->isGLValue()) {
+      Null out = Null::no;
+      std::vector<PlaceRef> at = places(e, s);
+      if (at.empty()) return Null::maybe;
+      for (const PlaceRef& r : at) {
+        Place p = norm(r.place);
+        if (s.full.contains(p)) continue;
+        if (maybeEmpty(p, s)) return Null::maybe;
+        if (p.root.kind != Root::referent && p.root.kind != Root::self) {
+          const auto* pv = dyn_cast_or_null<ParmVarDecl>(p.root.decl);
+          if (pv == nullptr) return Null::maybe;
+        }
+        out = Null::assumed;
+        if (assumed != nullptr) assumed->push_back(p);
+      }
+      return out;
+    }
     // Ett anrop: egna funktioner som returnerar en pekare (STN-11) och fria
     // std-funktioner kan ge null (std::get_if, strchr). std::addressof ger
     // aldrig null; std::to_address och std::launder ger argumentet
@@ -3254,7 +3281,7 @@ class LoanChecker {
       if (!b->isAdditiveOp()) break;
       x = (b->getLHS()->getType()->isPointerType() ? b->getLHS() : b->getRHS())->IgnoreParenImpCasts();
     }
-    if (!x->getType()->isPointerType() || isa<MemberExpr>(x)) return;
+    if (!x->getType()->isPointerType()) return;
     std::vector<Place> assumed;
     if (pointerNull(x, s, &assumed) == Null::maybe) {
       const VarDecl* v = localPointer(x);

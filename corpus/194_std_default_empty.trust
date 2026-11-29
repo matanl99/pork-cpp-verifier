@@ -1,0 +1,15 @@
+type std::unique_ptr
+std::unique_ptr::*
+type std::pair
+std::pair::*
+type std::tuple
+std::tuple::*
+std::get
+type std::variant
+std::variant::*
+type std::map
+std::map::*
+std::allocator::*
+type std::array
+std::array::*
+std::swap
