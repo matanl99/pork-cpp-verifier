@@ -1364,3 +1364,12 @@ its buffer to the destination, which the loan model does not follow (a later
 copy borrows the source, which is checked as any loan), and so is a move of an
 object whose loans point elsewhere. A function with a summary is checked
 against what its summary changes, as before.
+
+STN-113  [[noreturn]] functions that may return  [rejects]
+A function with a body declared [[noreturn]] (also `__attribute__((noreturn))`
+and `_Noreturn`) shall not be able to reach its end: every path shall end in a
+call of another [[noreturn]] function or in a throw (`not-stone: [[noreturn]]
+function may return`). Returning from it is undefined ([dcl.attr.noreturn]),
+and callers rely on it: after `if (!p) die();` p is not null (STN-112), and
+the loan model does not follow the path past the call. A trusted [[noreturn]]
+function (std::abort, std::unreachable) is an assumption in the verdict.

@@ -4520,6 +4520,31 @@ Reason cfgAccounting(const FunctionDecl& fd, const std::map<std::string, Callee>
   return std::nullopt;
 }
 
+// STN-113: en [[noreturn]]-funktion som når sitt slut är odefinierat beteende
+// ([dcl.attr.noreturn]), och anroparna litar på att den inte gör det (null,
+// tomhet, flöde). Vägar som slutar i ett anrop av en annan noreturn-funktion
+// eller i en throw räknas inte.
+static bool noReturnMayReturn(const FunctionDecl& fd) {
+  CFG::BuildOptions opts;
+  std::unique_ptr<CFG> cfg = CFG::buildCFG(&fd, fd.getBody(), &fd.getASTContext(), opts);
+  if (cfg == nullptr) return true;
+  std::set<const CFGBlock*> seen;
+  std::vector<const CFGBlock*> todo{&cfg->getEntry()};
+  while (!todo.empty()) {
+    const CFGBlock* b = todo.back();
+    todo.pop_back();
+    if (b == nullptr || !seen.insert(b).second) continue;
+    if (b == &cfg->getExit()) return true;
+    if (b->hasNoReturnElement()) continue;
+    bool throws = false;
+    for (const CFGElement& e : *b)
+      if (auto st = e.getAs<CFGStmt>(); st && isa<CXXThrowExpr>(st->getStmt())) throws = true;
+    if (throws) continue;
+    for (const CFGBlock::AdjacentBlock& succ : b->succs()) todo.push_back(succ.getReachableBlock());
+  }
+  return false;
+}
+
 Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
                      std::map<std::string, Callee>& callees,
                      std::set<std::string>& assumedTypes,
@@ -4537,6 +4562,7 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
         return std::string("an interface contract may only contain PORK_PRE and PORK_POST");
   }
   if (fd.isVariadic()) return "variadic function";
+  if (fd.isNoReturn() && fd.hasBody() && noReturnMayReturn(fd)) return std::string("[[noreturn]] function may return");
 
   TypeRules types(fd.getASTContext(), trust, assumedTypes, summaries);
   if (const auto* md = dyn_cast<CXXMethodDecl>(&fd))
