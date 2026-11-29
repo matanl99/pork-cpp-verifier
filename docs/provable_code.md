@@ -266,6 +266,20 @@ Without `PORK_UNCHANGED`, a value parameter does the same job, since in
 with `PORK_PRE(t.stamina.size() == n)` and `PORK_POST(void, t.stamina.size() == n)`
 (corpus 178).
 
+When the value does change, but in a known way, `PORK_OLD(e)` in a
+`PORK_POST` is its value on entry ([corpus 182](../corpus/182_silver_pork_old.cpp)):
+
+```cpp
+void record(std::vector<int>& path, int x) {
+  PORK_POST(void, path.size() <= PORK_OLD(path.size()) + 1);   // grew by at most one
+  if (path.size() < 8) path.push_back(x);
+}
+```
+
+After three calls on an empty vector the caller knows the size is at most 3.
+`PORK_UNCHANGED(e)` is the special case `e == PORK_OLD(e)`; use it when it is
+enough, since it is harder to get wrong.
+
 The same applies to every fact a caller relies on after the call: sizes,
 counts, identifiers, which element is active. If the contract does not say it,
 it does not hold for the caller.
@@ -293,9 +307,8 @@ limit retries only the functions that timed out.
 - A loop that grows several containers on every iteration still unrolls
   completely. In the rugby turn, recording each player's path (15 samples for
   up to 16 players) did not finish in 600 s, also in chunks. Pork has no loop
-  invariants yet, and a postcondition cannot refer to a `T&` parameter's value
-  on entry (`PORK_UNCHANGED` in section 9 covers "the same", not "grew by at
-  most one").
+  invariants yet. `PORK_OLD` (section 9) lets a per-sample function say "grew
+  by at most one", but the loop around it still unrolls.
 - `--unwind` and `--silver-timeout` are global. Raising them for one function
   makes every proof more expensive. A slow but provable function can be proved
   once with a higher `--silver-timeout`: the time limit is not part of the
@@ -325,7 +338,8 @@ Pork to prove:
    before raising the limits.
 8. A contract states everything a caller relies on afterwards, including what
    stays the same: `PORK_UNCHANGED(t.items.size())` for a size or count of a
-   `T&` parameter or `*this`.
+   `T&` parameter or `*this`, and `PORK_OLD(e)` in `PORK_POST` for how it
+   changed.
 9. A loop that calls a function returning a large state many times runs in
    chunks: a function with a contract does a fixed number of calls, and the
    loop calls that function.

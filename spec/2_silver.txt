@@ -88,6 +88,18 @@ shall know after the call that e has its value from before the call; like a
 postcondition, the function is then used through its contract, and a caller
 relying on an unproven PORK_UNCHANGED shall not be Silver.
 
+SLV-51  Entry values in postconditions
+PORK_OLD(e) inside a PORK_POST shall stand for the value e had on entry, so
+that a postcondition can relate the final value to it (`PORK_POST(void,
+path.size() <= PORK_OLD(path.size()) + 1)`). e shall be an integer, bool or
+enum expression that is pure and refers only to the parameters and *this,
+not to the result; PORK_OLD outside a PORK_POST, inside another PORK_OLD, or
+in a constructor or destructor is not Stone. The value shall be taken as for
+PORK_UNCHANGED (SLV-49): after the preconditions are assumed in the function,
+before the new values in its contract. PORK_UNCHANGED(e) means the same as
+PORK_POST(e == PORK_OLD(e)). PORK_OLD in an interface contract is not
+translated yet.
+
 SLV-19  Type invariants
 A PORK_INVARIANT shall be assumed and checked like a precondition and a
 postcondition, according to the parameter types (value / const& in, T& and

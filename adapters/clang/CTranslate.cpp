@@ -496,9 +496,38 @@ class Translator {
       }
     }
 
+    // PORK_OLD(e) i eftervillkoren (SLV-51): e sparas när förvillkoren
+    // antagits, som PORK_UNCHANGED; i eftervillkoret står kopian. I
+    // kontraktsversionen sparas e före de nya värdena.
+    std::string old;
+    std::string savedOlds;
+    {
+      std::vector<const CallExpr*> found;
+      std::function<void(const Stmt*)> walk = [&](const Stmt* s) {
+        if (s == nullptr) return;
+        if (const auto* c = dyn_cast<CallExpr>(s); c != nullptr && oldValue(c) != nullptr) {
+          found.push_back(c);
+          return;
+        }
+        for (const Stmt* k : s->children()) walk(k);
+      };
+      for (const LambdaExpr* le : posts) walk(postConditionExpr(*le));
+      if (!found.empty() && contractOf_ != nullptr) return fail("PORK_OLD in an interface contract (not translated yet)");
+      for (const CallExpr* c : found) {
+        const Expr* e = oldValue(c);
+        TRY(ct, cType(e->getType()));
+        inContract_ = true;
+        auto v = expr(e);
+        inContract_ = false;
+        if (!v) return std::unexpected(v.error());
+        std::string name = "pork_oldv" + std::to_string(olds_.size());
+        olds_[c] = name;
+        savedOlds += ct + " " + name + " = " + *v + ";\n";
+      }
+      old += savedOlds;
+    }
     // Eftervillkoret i funktionen: värdeparametrar är ingångsvärdena (kopior
     // tas först), T& och *this slutvärdena; kontrolleras vid varje return.
-    std::string old;
     if (!posts.empty()) {
       for (unsigned i = 0; i < fd_.getNumParams(); ++i) {
         const ParmVarDecl* p = fd_.getParamDecl(i);
@@ -579,6 +608,7 @@ class Translator {
         c += "  __CPROVER_assert(" + varName(*fd_.getParamDecl(i), i) + " != 0, " +
              quoted("non-null '" + fd_.getParamDecl(i)->getNameAsString() + "' of '" + displayName(fd_) + "'") + ");\n";
       for (const Kept& k : kept) c += "  " + k.type + " " + k.name + " = " + k.text + ";\n";
+      c += savedOlds;
       // *this och T&: nya värden; const& till en objekttyp: det dess
       // kontextreferenser pekar på (även en const-metod kan skriva genom dem).
       if (self_ != Self::none) {
@@ -3040,6 +3070,11 @@ class Translator {
   }
 
   Text call(const CallExpr& c) {
+    if (oldValue(&c) != nullptr) {  // SLV-51: kopian från ingången
+      auto it = olds_.find(&c);
+      if (it == olds_.end()) return fail("PORK_OLD outside PORK_POST");
+      return it->second;
+    }
     if (preCondition(&c) != nullptr) return fail("PORK_PRE inside the body");
     if (const Expr* a = moveArg(&c)) return expr(a);  // en kopia; x används inte igen (Stone)
     if (auto r = iteratorCall(c)) return *r;
@@ -4080,6 +4115,7 @@ class Translator {
   std::set<const VarDecl*> nullables_;  // get_if-pekare: pekare i C, används som pekare
   std::set<const VarDecl*> observing_;  // SLV-50: pekarparametrar och lokala pekare, pekare i C
   std::set<unsigned> nonNullParams_;    // STN-112: pekarparametrar som inte är null
+  std::map<const CallExpr*, std::string> olds_;  // SLV-51: PORK_OLD -> kopian från ingången
   std::map<const VarDecl*, const LambdaExpr*> lambdaVars_;
   std::map<const VarDecl*, const Expr*> iters_;  // SLV-48: iteratorvariabel -> behållaren
   std::map<const CXXMethodDecl*, std::string> lambdaNames_;

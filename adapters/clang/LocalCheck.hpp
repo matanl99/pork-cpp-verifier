@@ -88,6 +88,8 @@ const clang::Expr* preCondition(const clang::Stmt* s);
 const clang::LambdaExpr* postCondition(const clang::Stmt* s);
 // Uttrycket i en PORK_UNCHANGED-sats (anrop till pork::unchanged), annars nullptr.
 const clang::Expr* unchangedValue(const clang::Stmt* s);
+// Argumentet i PORK_OLD(e) (anrop till pork::old), annars nullptr.
+const clang::Expr* oldValue(const clang::Expr* e);
 const clang::Expr* postConditionExpr(const clang::LambdaExpr& le);
 
 // Alternativen i en std::variant<A, B, ...>.

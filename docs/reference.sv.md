@@ -510,6 +510,25 @@ void tire(Team& t) {
   efter anropet har `e` samma värde som före.
 - Se `corpus/179_silver_pork_unchanged.cpp`, och 178 för samma sak med en värdeparameter.
 
+## Ingångsvärden i eftervillkor: `PORK_OLD`
+
+```cpp
+void record(std::vector<int>& path, int x) {
+  PORK_POST(void, path.size() <= PORK_OLD(path.size()) + 1);  // växte med högst ett
+  if (path.size() < 8) path.push_back(x);
+}
+```
+
+- `PORK_OLD(e)` i ett `PORK_POST` är värdet `e` hade vid ingången (som `e'Old` i SPARK).
+  Det allmänna fallet av `PORK_UNCHANGED`: `PORK_UNCHANGED(e)` betyder
+  `PORK_POST(void, e == PORK_OLD(e))`. Välj `PORK_UNCHANGED` när det räcker, eftersom det är
+  svårare att skriva fel.
+- `e` är ett heltal, en bool eller en enum, ett rent uttryck över parametrarna och `*this`,
+  inte resultatet. Avvisas utanför `PORK_POST`, nästlat, och i konstruktorer och destruktorer.
+- Värdet sparas som för `PORK_UNCHANGED`: i funktionen när förvillkoren antagits, i
+  kontraktsversionen före de nya värdena. Inte i gränssnittskontrakt än.
+- Se `corpus/182_silver_pork_old.cpp`.
+
 ## Typinvarianter: `PORK_INVARIANT`
 
 ```cpp

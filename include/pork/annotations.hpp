@@ -30,6 +30,14 @@
 // säga om en T&-parameter: att e inte ändras. Silver bevisar det vid varje
 // return, och en anropare vet efter anropet att e har samma värde som före.
 //
+//   void record(Path& p, Vec2 v) {
+//     PORK_POST(void, p.size() <= PORK_OLD(p.size()) + 1);  // växte med högst ett
+//     ...
+//   }
+//
+// PORK_OLD(e) (heltal, bool eller enum, bara i PORK_POST) är e:s värde vid
+// ingången. PORK_UNCHANGED(e) betyder PORK_POST(void, e == PORK_OLD(e)).
+//
 // Båda kompileras normalt bort (villkoren typkontrolleras men körs inte).
 // När pork analyserar (PORK_ANALYSIS definierat) blir de anrop till
 // pork::pre/pork::post. Silver antar förvillkoret och bevisar eftervillkoret
@@ -81,6 +89,8 @@ template <typename F>
 [[clang::annotate("pork::post")]] constexpr void post(const F&) noexcept {}
 template <typename T>
 [[clang::annotate("pork::unchanged")]] constexpr void unchanged(const T&) noexcept {}
+template <typename T>
+[[clang::annotate("pork::old")]] constexpr T old(const T& v) noexcept { return v; }
 template <typename... T>
 [[clang::annotate("pork::depends")]] constexpr void depends(const T&...) noexcept {}
 template <typename... T>
@@ -92,6 +102,7 @@ template <typename... T>
 #define PORK_DEPENDS_RESULT(...) ::pork::depends_result(__VA_ARGS__)
 #define PORK_POST(result, ...) ::pork::post([&](result) -> bool { return (__VA_ARGS__); })
 #define PORK_UNCHANGED(...) ::pork::unchanged(__VA_ARGS__)
+#define PORK_OLD(...) ::pork::old(__VA_ARGS__)
 #define PORK_INVARIANT(...)                                                              \
   [[clang::annotate("pork::invariant")]] bool pork_invariant() const { return (__VA_ARGS__); } \
   static_assert(true)
@@ -105,6 +116,7 @@ int names(const T&...);  // bara i sizeof: kompilatorn kontrollerar namnen, inge
 #define PORK_DEPENDS_RESULT(...) static_cast<void>(sizeof(::pork::detail::names(__VA_ARGS__)))
 #define PORK_POST(result, ...) static_cast<void>([&](result) -> bool { return (__VA_ARGS__); })
 #define PORK_UNCHANGED(...) static_cast<void>(sizeof(__VA_ARGS__))
+#define PORK_OLD(...) (__VA_ARGS__)
 #define PORK_INVARIANT(...)                                     \
   bool pork_invariant() const { return (__VA_ARGS__); } \
   static_assert(true)

@@ -71,7 +71,7 @@ bool hasAnnotation(const FunctionDecl& fd, std::string_view annotation) {
 
 bool isContractHelper(const FunctionDecl& fd) {
   const FunctionDecl* p = fd.getPrimaryTemplate() != nullptr ? fd.getPrimaryTemplate()->getTemplatedDecl() : &fd;
-  for (const char* a : {"pork::pre", "pork::post", "pork::unchanged", "pork::depends", "pork::depends_result"})
+  for (const char* a : {"pork::pre", "pork::post", "pork::unchanged", "pork::old", "pork::depends", "pork::depends_result"})
     if (hasAnnotation(*p, a) || hasAnnotation(fd, a)) return true;
   return false;
 }
@@ -226,6 +226,19 @@ const Expr* unchangedValue(const Stmt* s) {
   if (c == nullptr || c->getNumArgs() != 1) return nullptr;
   const FunctionDecl* callee = c->getDirectCallee();
   if (callee == nullptr || !hasAnnotation(*callee, "pork::unchanged")) return nullptr;
+  const Expr* arg = c->getArg(0)->IgnoreImplicit();
+  if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(arg)) arg = m->getSubExpr()->IgnoreImplicit();
+  return arg;
+}
+
+// PORK_OLD(e) när pork analyserar: pork::old(e), ett anrop som ger e:s värde.
+const Expr* oldValue(const Expr* e) {
+  const auto* c = e != nullptr ? dyn_cast<CallExpr>(e->IgnoreParenImpCasts()) : nullptr;
+  if (c == nullptr || c->getNumArgs() != 1) return nullptr;
+  const FunctionDecl* callee = c->getDirectCallee();
+  if (callee == nullptr) return nullptr;
+  const FunctionDecl* p = callee->getPrimaryTemplate() != nullptr ? callee->getPrimaryTemplate()->getTemplatedDecl() : callee;
+  if (!hasAnnotation(*p, "pork::old") && !hasAnnotation(*callee, "pork::old")) return nullptr;
   const Expr* arg = c->getArg(0)->IgnoreImplicit();
   if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(arg)) arg = m->getSubExpr()->IgnoreImplicit();
   return arg;
@@ -2116,6 +2129,7 @@ class Checker {
     if (const auto* mc = dyn_cast<CXXMemberCallExpr>(e); mc != nullptr && isa<CXXDestructorDecl>(mc->getMethodDecl()))
       return std::string("explicit destructor call (the destructor runs again where the object is destroyed)");
     if (lambdaArgs_.contains(e)) return std::nullopt;  // STN-79, se lambdaArguments
+    if (const Expr* value = oldValue(e)) return oldReason(value);  // SLV-51
     if (const auto* dr = dyn_cast<DeclRefExpr>(e)) {
       if (const auto* vd = dyn_cast<VarDecl>(dr->getDecl()); vd != nullptr && lambdas_.contains(vd))
         return "lambda '" + vd->getNameAsString() + "' can only be called";
@@ -4016,7 +4030,39 @@ class Checker {
         return std::string("PORK_POST can only refer to the result, the parameters and *this");
     const Expr* cond = postConditionExpr(le);
     if (cond == nullptr) return std::string("unsupported PORK_POST");
-    return expr(cond);
+    // SLV-51: PORK_OLD i eftervillkoret; inte i en konstruktor (inget objekt
+    // vid ingången) eller en destruktor.
+    postFunction_ = &fd;
+    postResult_ = op->getNumParams() == 1 ? op->getParamDecl(0) : nullptr;
+    Reason r = expr(cond);
+    postFunction_ = nullptr;
+    postResult_ = nullptr;
+    return r;
+  }
+
+  // PORK_OLD(e): ett heltal, bool eller enum, ett rent uttryck över
+  // parametrarna och *this, bara i PORK_POST och inte nästlat.
+  Reason oldReason(const Expr* value) {
+    if (postFunction_ == nullptr) return std::string("PORK_OLD outside PORK_POST");
+    if (isa<CXXConstructorDecl>(postFunction_) || isa<CXXDestructorDecl>(postFunction_))
+      return std::string("PORK_OLD in a constructor or destructor");
+    if (inOld_) return std::string("PORK_OLD inside PORK_OLD");
+    if (!value->getType()->isIntegralOrEnumerationType())
+      return std::string("PORK_OLD needs an integer, bool or enum value");
+    if (postResult_ != nullptr && mentions(value, postResult_))
+      return std::string("PORK_OLD of the result");
+    inOld_ = true;
+    Reason r = expr(value);
+    inOld_ = false;
+    return r;
+  }
+
+  static bool mentions(const Stmt* s, const ValueDecl* d) {
+    if (s == nullptr) return false;
+    if (const auto* dr = dyn_cast<DeclRefExpr>(s); dr != nullptr && dr->getDecl() == d) return true;
+    for (const Stmt* c : s->children())
+      if (mentions(c, d)) return true;
+    return false;
   }
 
   // --- Iteratorlån ----------------------------------------------------------
@@ -4242,6 +4288,9 @@ class Checker {
   UserCodeScan userCode_{types_.context().getSourceManager()};  // STN-67
   const VarDecl* initializing_ = nullptr;  // variabeln vars initierare granskas just nu
   bool effectOk_ = false;                  // se expr()/effectAllowed()
+  const FunctionDecl* postFunction_ = nullptr;  // granskar PORK_POST i den här funktionen
+  const ParmVarDecl* postResult_ = nullptr;     // PORK_POST:s resultat
+  bool inOld_ = false;                          // inuti PORK_OLD
   std::set<const Expr*> effectGranted_;    // STN-85: inre anrop som får ha sidoeffekt (eraseRemove)
   std::map<const VarDecl*, Path> refs_;    // lokala referenser -> vad de är bundna till
   std::map<const BindingDecl*, Path> bindingPaths_;
