@@ -2,9 +2,9 @@
 //
 // Resultatet av ett kontraktsanrop är ett godtyckligt värde som uppfyller
 // eftervillkoret. I C kommer det från en nondet-funktion, aldrig från en
-// oinitierad variabel: att läsa en sådan är odefinierat beteende i C. Med ett
-// oinitierat resultat gav kopian av det andra unionalternativet (std::variant
-// blir en union) ett fynd i anroparen som inget C++-beteende motsvarar.
+// oinitierad variabel: att läsa en sådan är odefinierat beteende i C, och en
+// kopia av det andra unionalternativet (std::variant blir en union) kan då ge
+// ett fynd i anroparen som inget C++-beteende motsvarar.
 
 #include <pork/annotations.hpp>
 
