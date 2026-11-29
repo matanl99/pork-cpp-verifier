@@ -5,6 +5,7 @@
 #include <clang/AST/Decl.h>
 
 #include <expected>
+#include <set>
 #include <string>
 
 namespace pork {
@@ -35,7 +36,10 @@ struct TranslateOptions {
   bool counterexample = false;
 };
 
+// nonNullParams: pekarparametrar (index) som funktionen kräver inte är null
+// (STN-112, ur lånemodellen); de andra får vara null i beviset (SLV-50).
 std::expected<CFunction, std::string> translateToC(const clang::FunctionDecl& fd,
-                                                   const TranslateOptions& options = {});
+                                                   const TranslateOptions& options = {},
+                                                   const std::set<unsigned>& nonNullParams = {});
 
 }  // namespace pork

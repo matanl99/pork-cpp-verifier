@@ -6,6 +6,7 @@
 #include <clang/AST/Decl.h>
 
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -56,6 +57,8 @@ class LoanContext {
   // "non-null 'p'", "non-empty 'o.p'". Tomt om inget krav (eller ingen
   // sammanfattning). Efter check().
   std::vector<std::string> requirements(const clang::FunctionDecl& fd) const;
+  // Pekarparametrarna (index) som funktionen kräver inte är null (STN-112).
+  std::set<unsigned> nonNullParams(const clang::FunctionDecl& fd) const;
 
   struct Impl;
 

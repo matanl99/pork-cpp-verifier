@@ -3592,6 +3592,16 @@ Reason LoanContext::check(const FunctionDecl& fd) {
   return impl_->run(fd);
 }
 
+std::set<unsigned> LoanContext::nonNullParams(const FunctionDecl& fd) const {
+  std::set<unsigned> out;
+  auto it = impl_->summaries.find(&fd);
+  if (it == impl_->summaries.end() || !it->second) return out;
+  for (const auto& [slot, path] : it->second->requiresFull)
+    if (slot >= 1 && slot <= fd.getNumParams() && path.empty() && fd.getParamDecl(slot - 1)->getType()->isPointerType())
+      out.insert(slot - 1);
+  return out;
+}
+
 std::vector<std::string> LoanContext::requirements(const FunctionDecl& fd) const {
   auto it = impl_->summaries.find(&fd);
   if (it == impl_->summaries.end() || !it->second) return {};

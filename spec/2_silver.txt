@@ -201,6 +201,30 @@ path shall run size() times. std::string(v) shall copy the characters
 (longer than N is a finding). Other members (find, starts_with, data, ...)
 are not translated yet.
 
+SLV-50  Observing pointers
+A pointer parameter (STN-112) and a local pointer variable shall be
+translated to a C pointer to the translated type; `&x`, `nullptr`, `*p`,
+`p->m`, assignment and `p == nullptr` / `p != nullptr` (also `if (p)`, `!p`)
+as in C. A comparison of two pointers where neither is a null pointer
+constant is not translated yet (`not silver: cannot translate to C: pointer
+comparison`), so a proof does not depend on whether two objects are the
+same. Therefore `&x` of a const& parameter, of *this in a const method or of
+a local const reference, which are values in C, may point at the C copy: the
+loan model keeps x unchanged while the pointer lives (STN-62), so every read
+gives the same value.
+In the proof of a function, each pointer parameter shall point to a new
+object of its own with arbitrary valid contents (SLV-22, its type invariant
+assumed, SLV-19), or be null where the function has no non-null requirement
+(STN-112); with the requirement it is assumed non-null, as Stone checks the
+callers. A null dereference that Silver still finds is a finding
+(`dereference failure: NULL pointer`), and since Stone rules it out, a hole
+in Stone. When a call is replaced by its contract, the object behind a `T*`
+argument that is not null gets arbitrary new valid contents, as a `T&`
+argument does; behind a `const T*` it keeps its contents. In PORK_POST a
+pointer parameter is its value on entry (a value parameter), and `p->m` the
+object's value at the end. A `const T*` return of a pointer variable shall
+be `{has, v}` (SLV-27) with has = `p != nullptr` and v = `*p` when has.
+
 SLV-27  Reference and nullable returns
 A `const T&` return (STN-10) shall be returned as a value, a `const T*`
 return (STN-11) as `{has, v}`; the caller's dereference is checked (SLV-12).

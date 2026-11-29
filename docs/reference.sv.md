@@ -311,8 +311,8 @@ exempel sätta `errno`, en global, och är bara ren under `-fno-math-errno`.
 
 **Strängliteraler** får skickas direkt som argument till en `const char*`-parameter:
 `print_line("klart")` (loggning, utskrift). Literalen är oföränderlig och lever hela
-programmet. En Stone-funktion kan inte själv ha en pekarparameter, så mottagaren är alltid
-betrodd. Pekaren tillåts bara där: inte i en variabel, i aritmetik, i en jämförelse eller i
+programmet. En egen funktion med en `const char*`-parameter är en observerande pekare till
+ett tecken (STN-112, se nedan) och läser bara `*s`. Pekaren tillåts bara där: inte i en variabel, i aritmetik, i en jämförelse eller i
 `?:`. I Silver blir den en C-literal, och kontraktets parameter heter `const_char_ptr`:
 `void print_line__const_char_ptr(const char *s)`. Se `corpus/32_string_literal.cpp`. Juliet
 (CWE-190/369 `_01`, `printLine` och `abs`/`fabs`/`imaxabs` betrodda): `good` gick från 92
@@ -452,6 +452,43 @@ void bump(int& x) {
 - En anropare är bara Silver om eftervillkoren den bygger på är bevisade, annars
   `not silver: relies on the unproven postcondition of 'f'`.
 - Se `corpus/26_silver_post.cpp`.
+
+## Observerande pekare: `T*` och `const T*` som parameter
+
+```cpp
+int read(const Node* n) { return n->value; }      // stone: requires non-null 'n'
+
+int value_or_zero(const Node* n) {                // stone (kontrollerar själv)
+  if (n == nullptr) return 0;
+  return n->value;
+}
+
+void caller(Node& a, const Node* maybe) {
+  read(&a);                 // ok: &a är aldrig null
+  read(nullptr);            // not-stone: passes nullptr, which may be null, to 'read', ...
+  if (maybe) read(maybe);   // ok: kontrollerad
+}
+```
+
+- En parameter `T*` eller `const T*` till en värdetyp eller en icke-polymorf objekttyp är ett
+  lån (STN-112). Inte `void*`, `T**`, funktions- eller medlemspekare. Aritmetik, index,
+  ordning och `delete p` avvisas som förut.
+- **Lån och alias** som för en referens med samma const: `copy(&a, &a)` med `Node* dst,
+  const Node* src` avvisas som `copy(a, a)`. Två läsande pekare till samma objekt går bra.
+- **Null** följs av lånemodellen (STN-89): `&x`, `this` och en strängliteral är aldrig null;
+  `nullptr`, `std::get_if` och en egen funktion som returnerar en pekare kan vara null; en
+  kontroll (`if (p)`, `p != nullptr`, `&&`, `?:`) gör den icke-null på grenen.
+- **Krav i domen:** en funktion som avrefererar, skickar vidare eller kopierar en
+  pekarparameter innan den kontrollerat den förutsätter att den inte är null:
+  `stone: requires non-null 'n'`. Anroparna kontrolleras mot det; egen kod utan
+  sammanfattning (annan TU, `pork::trusted`, dispatch) antas kräva varje pekarargument. Samma
+  sak syns nu för `std::unique_ptr` och ägande fält: `requires non-empty 'this->p_'`.
+- **Silver (SLV-50):** C-pekare. I beviset pekar en pekarparameter på ett eget objekt med
+  godtyckligt giltigt innehåll, eller är null om funktionen inte har kravet. Två pekare
+  jämförs inte (`not silver: cannot translate to C: pointer comparison`), så beviset beror
+  aldrig på om två objekt är samma. Ett kontraktsanrop ger objektet bakom en `T*` nya värden;
+  i `PORK_POST` är pekaren ingångsvärdet och `n->value` slutvärdet.
+- Se `corpus/180_pointer_params.cpp` (Stone) och `corpus/181_silver_pointer_params.cpp`.
 
 ## Oförändrade värden: `PORK_UNCHANGED`
 

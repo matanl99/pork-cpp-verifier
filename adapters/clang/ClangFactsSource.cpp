@@ -131,7 +131,7 @@ class Visitor : public RecursiveASTVisitor<Visitor> {
       if (!f.local && model) f.local = "loans: " + *model;
       if (!f.local) f.requirements = loanContext_.requirements(*fd);
     }
-    if (translate_ && !f.trusted && !f.local) f.c = translateToC(*fd, *translate_);
+    if (translate_ && !f.trusted && !f.local) f.c = translateToC(*fd, *translate_, loanContext_.nonNullParams(*fd));
     // Flödet behövs för Bronze-kraven (BRZ-5) också utan --flow.
     if (!f.trusted) f.flow = buildFlowGraph(*fd);
     facts_.emplace(usr, std::move(f));

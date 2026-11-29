@@ -38,13 +38,13 @@ void twice_ok(int n) { print_twice("tick", n < 0 ? 0 : n); }
 void via_untrusted() { untrusted_print("hello"); }
 
 // En egen funktion med `const char*`-parameter: en observerande pekare till
-// char (STN-112). Silver översätter den inte än.
-// rules: STN-12, STN-112
-// expect: stone: not silver: cannot translate to C: type const char * is not supported
+// char (STN-112, SLV-50); inget index, så inget om resten av strängen.
+// rules: STN-12, STN-112, SLV-50
+// expect: silver
 void own_print(const char* s) { (void)s; }
 
-// rules: STN-23, STN-112
-// expect: stone: not silver: cannot translate 'own_print' to C
+// rules: STN-23, STN-112, SLV-50
+// expect: silver
 // expect-warning: the call of 'own_print' has no effect
 void via_own() { own_print("hello"); }
 

@@ -302,8 +302,9 @@ bool isPath(const Expr* e) {
 
 class Translator {
  public:
-  Translator(const FunctionDecl& fd, const TranslateOptions& options)
-      : fd_(fd), ctx_(fd.getASTContext()), sm_(ctx_.getSourceManager()), options_(options) {}
+  Translator(const FunctionDecl& fd, const TranslateOptions& options, const std::set<unsigned>& nonNullParams)
+      : fd_(fd), ctx_(fd.getASTContext()), sm_(ctx_.getSourceManager()), options_(options),
+        nonNullParams_(nonNullParams) {}
 
   std::expected<CFunction, std::string> run() {
     out_.name = cFunctionName(fd_);
@@ -339,6 +340,21 @@ class Translator {
       const ParmVarDecl* p = fd_.getParamDecl(i);
       std::string name = varName(*p, i);
       QualType t = p->getType();
+      // SLV-50: en observerande pekare pekar på ett eget objekt med godtyckligt
+      // giltigt innehåll, eller är null om funktionen inte kräver annat.
+      if (t->isPointerType()) {
+        TRY(pt, pointerCType(t));
+        QualType pointee = t->getPointeeType();
+        TRY(ot, cType(pointee.getUnqualifiedType()));
+        add(pt + name);
+        observing_.insert(p);
+        std::string h = "pork_a" + std::to_string(i);
+        harness += "  " + ot + " " + h + "__obj = " + nondet(ot) + ";\n" + assumeValid(pointee, h + "__obj") + "  " +
+                   pt + h + " = &" + h + "__obj;\n";
+        if (!nonNullParams_.contains(i)) harness += "  if (" + nondet("_Bool") + ") " + h + " = 0;\n";
+        harnessArgs.push_back(h);
+        continue;
+      }
       bool pointer = false;
       if (const auto* ref = t->getAs<ReferenceType>()) {
         if (!isa<LValueReferenceType>(ref)) return fail("rvalue reference parameter");
@@ -487,8 +503,14 @@ class Translator {
       for (unsigned i = 0; i < fd_.getNumParams(); ++i) {
         const ParmVarDecl* p = fd_.getParamDecl(i);
         if (pointers_.contains(p) || p->getName().empty()) continue;
-        TRY(ct, cType(p->getType().getNonReferenceType()));
         std::string copy = "pork_old_" + varName(*p, i);
+        if (p->getType()->isPointerType()) {  // SLV-50: pekarvärdet vid ingången
+          TRY(pt, pointerCType(p->getType()));
+          old += pt + copy + " = " + varName(*p, i) + ";\n";
+          overrides_[p] = copy;
+          continue;
+        }
+        TRY(ct, cType(p->getType().getNonReferenceType()));
         old += ct + " " + copy + " = " + varName(*p, i) + ";\n";
         overrides_[p] = copy;
       }
@@ -553,6 +575,9 @@ class Translator {
     if (!posts.empty() || !kept.empty() || contractOf_ != nullptr) {
       std::string c = where + ret + " " + out_.name + "(" + params + ")\n{\n";
       for (const Cond& p : pre) c += p.line + "__CPROVER_assert(" + p.text + ", " + quoted(p.what) + ");\n";
+      for (unsigned i : nonNullParams_)
+        c += "  __CPROVER_assert(" + varName(*fd_.getParamDecl(i), i) + " != 0, " +
+             quoted("non-null '" + fd_.getParamDecl(i)->getNameAsString() + "' of '" + displayName(fd_) + "'") + ");\n";
       for (const Kept& k : kept) c += "  " + k.type + " " + k.name + " = " + k.text + ";\n";
       // *this och T&: nya värden; const& till en objekttyp: det dess
       // kontextreferenser pekar på (även en const-metod kan skriva genom dem).
@@ -563,6 +588,15 @@ class Translator {
       }
       for (unsigned i = 0; i < fd_.getNumParams(); ++i) {
         const ParmVarDecl* p = fd_.getParamDecl(i);
+        // SLV-50: objektet bakom en T* som inte är null får nya värden.
+        if (p->getType()->isPointerType()) {
+          QualType pointee = p->getType()->getPointeeType();
+          if (pointee.isConstQualified()) continue;
+          std::string n = varName(*p, i);
+          TRY(h, havocInto(pointee, "(*" + n + ")", true));
+          if (!h.empty()) c += "  if (" + n + " != 0) {\n" + h + "  }\n";
+          continue;
+        }
         if (!p->getType()->isReferenceType()) continue;
         bool pointer = pointers_.contains(p);
         TRY(h, havocInto(p->getType().getNonReferenceType(), pointer ? "(*" + varName(*p, i) + ")" : varName(*p, i),
@@ -2552,8 +2586,16 @@ class Translator {
         return fail(std::string("operator ") + b->getOpcodeStr().str());
       // Stone godtar att en pekare (lånevärde) flyttas; i C är get_if-pekaren
       // bunden till sin dolda lokal, så det översätts inte (än).
-      if (b->isAssignmentOp() && b->getLHS()->getType()->isPointerType())
-        return fail("assignment to a pointer");
+      if (b->isAssignmentOp() && b->getLHS()->getType()->isPointerType()) {
+        const auto* dr = dyn_cast<DeclRefExpr>(strip(b->getLHS()));
+        const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+        if (vd == nullptr || !observing_.contains(vd)) return fail("assignment to a pointer");
+      }
+      // SLV-50: bara jämförelse med null; två objekt är aldrig samma i beviset.
+      if (b->isEqualityOp() && b->getLHS()->getType()->isPointerType() &&
+          b->getLHS()->isNullPointerConstant(ctx_, Expr::NPC_ValueDependentIsNotNull) == Expr::NPCK_NotNull &&
+          b->getRHS()->isNullPointerConstant(ctx_, Expr::NPC_ValueDependentIsNotNull) == Expr::NPCK_NotNull)
+        return fail("pointer comparison");
       TRY(l, expr(b->getLHS()));
       TRY(r, expr(b->getRHS()));
       if (auto shifted = signedShiftLeft(*b, l, r)) return *shifted;
@@ -2845,6 +2887,7 @@ class Translator {
   }
 
   Text unary(const UnaryOperator& u) {
+    if (u.getOpcode() == UO_AddrOf) return address(u.getSubExpr());  // SLV-50
     if (u.getOpcode() == UO_Deref && isThis(u.getSubExpr())) return selfValue();
     if (u.getOpcode() == UO_Deref && isa<CXXThisExpr>(strip(u.getSubExpr()))) return selfValue();
     TRY(x, expr(u.getSubExpr()));
@@ -2862,10 +2905,11 @@ class Translator {
       case UO_PreDec: return "(--" + x + ")";
       case UO_PostInc: return "(" + x + "++)";
       case UO_PostDec: return "(" + x + "--)";
-      case UO_Deref: {  // get_if-pekare (Stone har kontrollerat)
+      case UO_Deref: {  // get_if-pekare och observerande pekare (Stone har kontrollerat null)
         const auto* dr = dyn_cast<DeclRefExpr>(strip(u.getSubExpr()));
         const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
-        if (vd == nullptr || !nullables_.contains(vd)) return fail("dereference of this pointer");
+        if (vd == nullptr || (!nullables_.contains(vd) && !observing_.contains(vd)))
+          return fail("dereference of this pointer");
         return "(*" + x + ")";
       }
       default: return fail(std::string("operator ") + UnaryOperator::getOpcodeStr(u.getOpcode()).str());
@@ -3917,6 +3961,13 @@ class Translator {
                            ctx.getCanonicalTagType(md->getParent()));
   }
 
+  // SLV-50: C-typen för en observerande pekare, "const struct T *".
+  Text pointerCType(QualType t) {
+    QualType pointee = t->getPointeeType();
+    TRY(ct, cType(pointee.getUnqualifiedType()));
+    return std::string(pointee.isConstQualified() ? "const " : "") + ct + " *";
+  }
+
   Text returnCType() {
     QualType rt = fd_.getReturnType();
     if (rt->isPointerType()) return nullableStruct(rt->getPointeeType());
@@ -3949,7 +4000,8 @@ class Translator {
     if (const auto* w = dyn_cast<ExprWithCleanups>(x)) x = w->getSubExpr()->IgnoreParenImpCasts();
     if (const auto* dr = dyn_cast<DeclRefExpr>(x)) {
       const auto* vd = dyn_cast<VarDecl>(dr->getDecl());
-      if (vd == nullptr || !nullables_.contains(vd)) return fail("returned pointer is not a get_if pointer");
+      if (vd == nullptr || (!nullables_.contains(vd) && !observing_.contains(vd)))
+        return fail("returned pointer is not a get_if pointer");
       std::string n = varName(*vd);
       return "(" + n + " ? ((" + st + "){1, *" + n + "}) : " + none + ")";
     }
@@ -3994,6 +4046,13 @@ class Translator {
              ".v : 0;\n";
     }
     const auto* c = dyn_cast<CallExpr>(vd.getInit()->IgnoreImplicit());
+    // SLV-50: en observerande lokal pekare (&x, nullptr, en annan pekare, ?:).
+    if (c == nullptr) {
+      TRY(pt, pointerCType(vd.getType()));
+      TRY(x, expr(vd.getInit()));
+      observing_.insert(&vd);
+      return pt + varName(vd) + " = " + x + ";\n";
+    }
     const auto* u = c && c->getNumArgs() == 1 ? dyn_cast<UnaryOperator>(c->getArg(0)->IgnoreParenImpCasts()) : nullptr;
     if (u == nullptr || u->getOpcode() != UO_AddrOf) return fail("pointer variable '" + varName(vd) + "'");
     const Expr* object = u->getSubExpr();
@@ -4019,6 +4078,8 @@ class Translator {
   Self self_ = Self::none;
   std::set<const VarDecl*> pointers_;  // T&-parametrar och lokala referenser: pekare i C
   std::set<const VarDecl*> nullables_;  // get_if-pekare: pekare i C, används som pekare
+  std::set<const VarDecl*> observing_;  // SLV-50: pekarparametrar och lokala pekare, pekare i C
+  std::set<unsigned> nonNullParams_;    // STN-112: pekarparametrar som inte är null
   std::map<const VarDecl*, const LambdaExpr*> lambdaVars_;
   std::map<const VarDecl*, const Expr*> iters_;  // SLV-48: iteratorvariabel -> behållaren
   std::map<const CXXMethodDecl*, std::string> lambdaNames_;
@@ -4035,9 +4096,9 @@ class Translator {
 
 }  // namespace
 
-std::expected<CFunction, std::string> translateToC(const FunctionDecl& fd,
-                                                   const TranslateOptions& options) {
-  return Translator(fd, options).run();
+std::expected<CFunction, std::string> translateToC(const FunctionDecl& fd, const TranslateOptions& options,
+                                                   const std::set<unsigned>& nonNullParams) {
+  return Translator(fd, options, nonNullParams).run();
 }
 
 }  // namespace pork
