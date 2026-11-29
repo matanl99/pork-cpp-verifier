@@ -101,8 +101,9 @@ int pointer_inside(std::initializer_list<int> xs) {
 const int* first_pointer(std::initializer_list<int> xs) { return xs.size() > 0 ? xs.begin() : nullptr; }
 
 // Pekaren används i samma fullständiga uttryck som arrayen.
-// rules: STN-71, STN-62
-// expect: stone: assuming
+// En egen funktion som returnerar en pekare kan ge null (STN-112).
+// rules: STN-71, STN-62, STN-112
+// expect: not-stone: loans: dereferences a pointer, which may be null
 int use_pointer_at_once() { return *first_pointer({1, 2}); }
 
 // --- avvisas ----------------------------------------------------------------

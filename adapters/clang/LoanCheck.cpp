@@ -2986,6 +2986,24 @@ class LoanChecker {
     return v;
   }
 
+  // Lokala pekarvariabler som ett lvalue kan beteckna: `p`, `(c ? p : q)`,
+  // `(x, p)`, `(p = q)`.
+  std::vector<const VarDecl*> assignedPointers(const Expr* e) const {
+    e = e->IgnoreParens();
+    if (const auto* c = dyn_cast<ConditionalOperator>(e)) {
+      auto a = assignedPointers(c->getTrueExpr());
+      auto b = assignedPointers(c->getFalseExpr());
+      a.insert(a.end(), b.begin(), b.end());
+      return a;
+    }
+    if (const auto* b = dyn_cast<BinaryOperator>(e)) {
+      if (b->getOpcode() == BO_Comma) return assignedPointers(b->getRHS());
+      if (b->isAssignmentOp()) return assignedPointers(b->getLHS());
+    }
+    if (const VarDecl* v = localPointer(e)) return {v};
+    return {};
+  }
+
   void assignPointer(const VarDecl* v, const Expr* value, State& s) {
     Place p{rootOf(v, Root::object), {}};
     std::vector<Place> assumed;
@@ -3010,12 +3028,25 @@ class LoanChecker {
         requireFull(trackedPlaces(mc->getImplicitObjectArgument(), s), at, s);
       return;
     }
-    if (const VarDecl* v = localPointer(x)) {
-      std::vector<Place> assumed;
-      if (pointerNull(x, s, &assumed) == Null::maybe) return fail(at, "dereferences " + name(v) + ", which may be null");
-      for (const Place& p : assumed) recordRequire(p, false);  // STN-112: krav vid ingången
+    if (types_.owningFields().owningMember(x) != nullptr) {
+      requireFull(trackedPlaces(x, s), at, s);  // STN-106
+      return;
     }
-    if (types_.owningFields().owningMember(x) != nullptr) requireFull(trackedPlaces(x, s), at, s);  // STN-106
+    // STN-89/112: varje pekaruttryck, inte bara en variabel (`*(c ? nullptr : &x)`,
+    // `f()->v` med en egen funktion som kan ge null).
+    // Pekarfält (S3) och pekararitmetik avvisar typreglerna; aritmetiken
+    // följs till sin pekare.
+    while (const auto* b = dyn_cast<BinaryOperator>(x)) {
+      if (!b->isAdditiveOp()) break;
+      x = (b->getLHS()->getType()->isPointerType() ? b->getLHS() : b->getRHS())->IgnoreParenImpCasts();
+    }
+    if (!x->getType()->isPointerType() || isa<MemberExpr>(x)) return;
+    std::vector<Place> assumed;
+    if (pointerNull(x, s, &assumed) == Null::maybe) {
+      const VarDecl* v = localPointer(x);
+      return fail(at, "dereferences " + (v != nullptr ? name(v) : std::string("a pointer")) + ", which may be null");
+    }
+    for (const Place& p : assumed) recordRequire(p, false);  // STN-112: krav vid ingången
   }
 
   // Villkor: `p`, `!p`, `p != nullptr`, `p.get() == nullptr`, `b` (pekare).
@@ -3160,6 +3191,19 @@ class LoanChecker {
       const auto* vd = dr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
       bool origin = vd != nullptr && vd->hasLocalStorage() && !vd->getType()->isReferenceType();
       if (origin && b->getOpcode() == BO_Assign && vd->getType()->isPointerType()) assignPointer(vd, b->getRHS(), s);
+      // `(c ? p : q) = v`: vilken som ändras är okänt, så en pekare som kan
+      // bli null kan vara null efteråt (svag uppdatering).
+      if (vd == nullptr && b->getOpcode() == BO_Assign && b->getLHS()->getType()->isPointerType())
+        for (const VarDecl* w : assignedPointers(b->getLHS())) {
+          std::vector<Place> assumed;
+          Null null = pointerNull(b->getRHS(), s, &assumed);
+          Place p{rootOf(w, Root::object), {}};
+          if (null == Null::maybe) {
+            s.full.erase(p);
+            s.empty.insert(p);
+          }
+          for (const Place& a : assumed) recordRequire(a, false);
+        }
       if (origin && b->getOpcode() == BO_Assign && types_.loanBearing(vd->getType())) {
         growLocal(vd, values(b->getRHS(), s), st, s, true);
       } else if (b->getOpcode() == BO_Assign && types_.loanBearing(b->getLHS()->getType())) {

@@ -166,3 +166,43 @@ int next_value(const int* p) { return *(p + 1); }
 // rules: STN-112, STN-62
 // expect: not-stone: delete-expression outside the destructor of an owning field (STN-106)
 void drop(Node* p) { delete p; }
+
+// Null i andra pekaruttryck än variabler (från testsamlingen).
+// rules: STN-112, STN-89
+// expect: not-stone: loans: dereferences a pointer, which may be null
+int dereference_choice(Node& a, bool clear) { return *(clear ? static_cast<const int*>(nullptr) : &a.value); }
+
+// rules: STN-112, STN-89
+// expect: not-stone: loans: dereferences a pointer, which may be null
+int reversed_guard(const Node* n) { return (n ? static_cast<const Node*>(nullptr) : n)->value; }
+
+// Vilken av p och q som blir null är okänt.
+// rules: STN-112, STN-89
+// expect: not-stone: loans: dereferences 'p', which may be null
+int selected_slot(Node& a, bool clear) {
+  const Node* p = &a;
+  const Node* q = &a;
+  (clear ? p : q) = nullptr;
+  return p->value;
+}
+
+// rules: STN-112, STN-11
+// expect: stone
+const Node* maybe_node(const Node* n, bool clear) {
+  if (clear) return nullptr;
+  return n;
+}
+
+// rules: STN-112, STN-89
+// expect: not-stone: loans: dereferences a pointer, which may be null
+int chained(Node& a) { return maybe_node(&a, true)->value; }
+
+#ifdef PORK_RUN
+#include <pork/run.hpp>
+int external(const Node* n) { return n->value; }
+PORK_RUN_CASES(
+    {"dereference_choice", [] { Node a{1}; return dereference_choice(a, true); }},
+    {"reversed_guard", [] { Node a{1}; return reversed_guard(&a); }},
+    {"selected_slot", [] { Node a{1}; return selected_slot(a, true); }},
+    {"chained", [] { Node a{1}; return chained(a); }})
+#endif

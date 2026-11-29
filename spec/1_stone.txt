@@ -294,7 +294,9 @@ call of an own function returning a pointer (STN-11) may be null; another
 std function returning a pointer gives an iterator (`xs.begin()` on a
 std::initializer_list), whose validity is a range question for Silver, as
 for std iterators. A check makes a pointer non-null on its branch, and a
-dereference (`*p`, `p->m`) of a place that may be null is rejected. At entry
+dereference (`*e`, `e->m`) of any pointer expression that may be null is
+rejected: a variable, `?:`, a cast, or a call (`f()->m`). An assignment to
+`(c ? p : q)` may make either of them null. At entry
 a pointer parameter may be null, except where the function relies on it: a
 parameter whose entry value the function dereferences on some path before
 checking it there, passes to a function that requires it, or copies into
