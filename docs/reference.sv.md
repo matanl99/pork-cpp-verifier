@@ -777,8 +777,10 @@ Exit-koder: 0 = inga brutna krav, 1 = minst ett brutet krav, 2 = analysen kunde 
   skapade vid anrop, `first`/`subspan`) är lånevärden som lånemodellen följer, även
   aliasing mot ett ändrat argument. I Silver bara som parameter, skapad från en
   `std::vector<T>` eller en annan span-parameter, med `s[i]`, `size`, `empty`, `front`,
-  `back` och range-for. Trust-filen behöver `std::span::*` (inte `type std::span`:
-  en span är ingen värdetyp). I Silver: `{size, const T* data}`, från en vektor pekar `data`
+  `back` och range-for. Trust-filen behöver `std::span::*` för metoderna, och
+  `type std::span` för en span som fält i en struct (STN-93). Raden gör inte spanen till en
+  värdetyp: den förblir ett lånevärde, och lånemodellen följer vad den pekar in i (som
+  `string_view`-fält, korpus 125). I Silver: `{size, const T* data}`, från en vektor pekar `data`
   in i vektorns array; i harnessen en egen array med N element. Se `corpus/17_span.cpp`,
   `corpus/29_silver_span.cpp` och `adapters/clang/Span.hpp`.
 - `(void)f(x)` som sats är samma som `f(x)`.
