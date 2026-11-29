@@ -46,7 +46,7 @@ and CaDiCaL:
 
 | iterations | 2 | 4 | 8 | 16 | 32 | 60 |
 |---|---|---|---|---|---|---|
-| body inline | 1.1 s | 2.9 s | 10 s | 30 s | 171 s | > 300 s |
+| body inline | 1.2 s | 2.7 s | 10 s | 24 s | 166 s | > 300 s |
 | body as `tick` with contract | | | | | | 0.9 s |
 
 When the postcondition repeats the precondition, as above, the next iteration
@@ -61,8 +61,9 @@ Each floating-point `*`, `/` and `+` becomes a circuit, and each check
 an input that makes it false?
 
 With the body inline, the overflow check in iteration 30 depends on the value
-computed in iteration 29, which depends on 28, and so on back to the input. The
-clamps keep every value small, but the solver has no notion of ranges: it has
+computed in iteration 29, which depends on 28, and so on back to the input. Every
+value stays small (the clamp on `x`, the damping of `v`), but the solver has no
+notion of ranges: it has
 to rule out counterexamples through the whole chain of circuits. Each extra
 iteration makes every later check harder, which is why the time grows faster
 than the number of iterations.
@@ -87,9 +88,9 @@ bounded inputs. CBMC's own statistics for the three proofs:
 
 | proof | checks | variables | clauses | solver time |
 |---|---|---|---|---|
-| body inline, 16 iterations | 128 | 153,212 | 659,629 | 28.5 s |
-| `run` with contract, 60 iterations | 60 | 36,295 | 119,453 | 0.15 s |
-| `tick` alone | 9 | 10,595 | 43,086 | 0.04 s |
+| body inline, 16 iterations | 128 | 150,412 | 649,965 | 30.3 s |
+| `run` with contract, 60 iterations | 60 | 47,623 | 119,453 | 0.15 s |
+| `tick` alone | 9 | 10,420 | 42,482 | 0.05 s |
 
 The formula per iteration is about 20 times smaller (2,000 clauses per call
 against 41,000 per inline iteration), but most of the difference in time comes
@@ -141,13 +142,41 @@ A precondition that bounds the input, for example
 `PORK_PRE(commands.size() <= 16)`, keeps the unrolling small and also states
 the limit the caller has to respect.
 
-## 6. Guards that never fire
+## 6. Bounds the prover cannot see: contract first, guard last
 
-A check that is never true at run time can still give the prover the bound it
-needs: `std::clamp` on an intermediate value whose contract has no useful upper
-limit, or `if (!q.valid()) return std::nullopt;` after a rounding step. It costs
-one comparison at run time and can remove a nonlinear sub-formula from the
-proof.
+Sometimes a proof fails because a bound that holds is not visible to the
+prover. The usual reason is a contract: a callee's postcondition that says
+less than the caller needs (a `length` whose contract has no useful upper
+limit). In order of preference:
+
+1. **Try without anything first.** If the bound follows from the
+   preconditions, the prover derives it. In
+   [corpus 175](../corpus/175_silver_loop_bodies.cpp), `|v| <= 9.9` follows
+   from the bounds on `b`, and `tick` proves just as fast with and without a
+   `std::clamp` on `v` (0.9 s either way).
+2. **Strengthen the contract that lost the bound.** Put the bound in the
+   postcondition of the function that computes the value. It costs only proof
+   time, nothing at run time, and every caller gets it.
+3. **`assert` when the bound should follow but you want it stated.** Silver
+   proves it, and with `NDEBUG` it is gone at run time. It does not help when
+   the prover cannot derive the bound: then the assert itself fails.
+4. **A guard, as a last resort.** `std::clamp` on the value, or
+   `if (!q.valid()) return std::nullopt;` after a rounding step, gives the
+   prover a bound it has no way to derive. It never changes a value at run
+   time, but it is not free: it adds instructions on the critical path.
+
+What such a guard cost on `tick` (`-O2`, the same loop with and without a clamp
+on `v` that never fires):
+
+| | clang | gcc |
+|---|---|---|
+| one ball, each iteration waits for the previous (per iteration) | 5.64 → 6.04 ns (+7 %) | 5.48 → 6.36 ns (+16 %) |
+| 4096 independent balls, vectorized (per ball and iteration) | 0.85 → 1.00 ns (+18 %) | 0.47 → 0.69 ns (+47 %) |
+
+Both compilers generate the clamp without branches (`minss`/`maxss`, or
+compare and blend), so the cost is a few instructions, not mispredictions. In
+most code that is negligible; in a hot loop it is measurable, and it is paid
+on every run for the sake of the proof. Prefer 2 when the code is hot.
 
 ## 7. Cheap and expensive comparisons
 
@@ -189,8 +218,10 @@ Pork to prove:
 3. Loop bounds are `constexpr` constants or bounded by a precondition, never
    the result of a function call.
 4. Values that are compared with each other are computed in the same function.
-5. Clamp intermediate values whose range the prover cannot see, even if the
-   clamp never changes them at run time.
+5. When a proof needs a bound it cannot see, add it to the postcondition of
+   the function that computes the value. Add a clamp that never fires only if
+   no contract can carry the bound, and say in a comment that it is there for
+   the proof, since it costs run time.
 6. Contracts compare values with constants, not sums with sums.
 7. Run Silver after each function, not after the whole file. A timeout means
    the function is too large for the prover, not that it is wrong. Split it
