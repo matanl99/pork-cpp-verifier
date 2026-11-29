@@ -674,7 +674,12 @@ read; two paths through the same reference are compared as paths.
 A call with an argument that has a non-const context reference may modify
 through it, also for a const member function: it is a side effect (STN-20),
 unless it is a direct call of a function that does not write through a
-hidden reference (STN-109).
+hidden reference (STN-109). A reference argument that may lie in what the
+call writes through a context reference (a loan from a getter,
+`use(s, s.first())`, or a parameter that may be the same object) shall be
+rejected, whatever argument it was obtained through (`loans: operand
+'game_.players[*]' of the call to 'use' may be changed by the call through a
+reference field ('game_.players')`).
 
 STN-109  Calls that do not write through hidden references
 A function writes through a hidden reference if its body writes to a target

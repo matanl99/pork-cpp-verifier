@@ -1784,6 +1784,7 @@ class LoanChecker {
       bool loanSet;  // ett lånebärande värde (iterator, span, lambda)
       std::size_t operand;
       bool invalidates = true;  // skrivningen ogiltigförklarar ägd lagring (inte `insert`)
+      bool direct = false;      // det operanden betecknar (inte det den håller)
     };
     // Argumentets nummer (utan objektet), för `position`/`range`.
     const std::size_t firstArg = !ops.empty() && ops.front().object ? 1 : 0;
@@ -1843,7 +1844,7 @@ class LoanChecker {
                     !o.param->getPointeeType().isConstQualified();
       }
       if (byReference(o))
-        refs.push_back({operandPlaces(o, s), written, false, k, !(o.object && effect == Effect::insert)});
+        refs.push_back({operandPlaces(o, s), written, false, k, !(o.object && effect == Effect::insert), true});
       if (loanBearing) {
         // En lambda (operator() const), proxy eller ett okänt anrop kan skriva
         // genom de exklusiva lånen; sammanfattningar säger när det inte händer.
@@ -1956,6 +1957,19 @@ class LoanChecker {
             return fail(call, "the range (first, last) of '" + fd->getQualifiedNameAsString() + "' is '" + d->first +
                                   "' to '" + d->second + "', which are not known to be the same object");
         }
+    // G3 genom referensfält: anropet skriver det ett referensfält når
+    // (absoluta platser, Spawner::game_). En referensoperand in i samma plats
+    // ändras under anropet (`use(s, s.first())` där use gör s.clear()).
+    if (own != nullptr)
+      for (const Reach& r : refs) {
+        if (!r.direct) continue;
+        for (const Place& w : own->absoluteWrites)
+          for (const PlaceRef& a : r.places)
+            if (mayInvalidate(w, a.place) || overlap(w, a.place))
+              return fail(call, "operand '" + text(a.place) + "' of the call to '" +
+                                    (fd ? fd->getQualifiedNameAsString() : std::string("?")) +
+                                    "' may be changed by the call through a reference field ('" + text(w) + "')");
+      }
     // G3: två operander som kan nå samma objekt, där en skrivs. Två
     // lånebärande värden får överlappa (ett iteratorpar är ett intervall).
     for (std::size_t i = 0; i < refs.size(); ++i)
