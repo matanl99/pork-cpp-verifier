@@ -286,6 +286,27 @@ TEST(Analyse, FunctionShownInSeveralPlacesIsInScopeIfAnyIs) {
   EXPECT_TRUE(rep.functions.empty());
 }
 
+// En relativ fil (kompileringskommando med relativ sökväg) jämförs med
+// --only via den absoluta sökvägen; utskriften behåller den relativa.
+TEST(Analyse, OnlyComparesTheAbsolutePath) {
+  auto f = at("h", "a.cpp", 2);
+  f.path = "/work/a.cpp";
+  f.required = true;
+  f.local = "uses global";
+  FakeSource src;
+  src.result = factsOf({f});
+  src.stray = {{"a.cpp", 5, 1, "the initializer of field 'S::v'", "is outside a function body", false, "@a.cpp:40",
+                "/work/a.cpp"}};
+  FakeReport rep;
+  EXPECT_EQ(pork::analyse(src, {}, rep, nullptr, 1, {"/work"}), pork::requirementViolated);
+  EXPECT_EQ(rep.violations, (std::vector<std::string>{"h"}));
+  EXPECT_EQ(rep.sites, (std::vector<std::string>{"a.cpp:2"}));
+  EXPECT_EQ(rep.strays.size(), 1U);
+  FakeReport outside;
+  EXPECT_EQ(pork::analyse(src, {}, outside, nullptr, 1, {"/elsewhere"}), pork::ok);
+  EXPECT_TRUE(outside.functions.empty());
+}
+
 TEST(Analyse, RequiredFunctionThatIsOnlyTrustedIsViolation) {
   auto f = at("t", "x.cpp", 1);
   f.required = true;

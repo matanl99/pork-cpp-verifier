@@ -19,6 +19,11 @@ bool underAny(const std::string& file, const std::vector<std::string>& dirs) {
   });
 }
 
+// Det --only jämförs med: den absoluta sökvägen om adaptern gav en.
+bool underAny(const std::string& file, const std::string& path, const std::vector<std::string>& dirs) {
+  return underAny(path.empty() ? file : path, dirs);
+}
+
 int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProver* prover,
             unsigned jobs, const std::vector<std::string>& only, OracleMode oracle, bool showFlow, bool warnings) {
   auto facts = source.collect();
@@ -33,17 +38,19 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
   std::map<std::string, std::string> notesFile;
   if (!only.empty())
     for (auto& [usr, f] : *facts) {
-      if (underAny(f.file, only)) continue;
-      auto in = std::ranges::find_if(f.otherSites, [&](const FunctionFacts::Site& s) { return underAny(s.file, only); });
+      if (underAny(f.file, f.path, only)) continue;
+      auto in = std::ranges::find_if(f.otherSites,
+                                     [&](const FunctionFacts::Site& s) { return underAny(s.file, s.path, only); });
       if (in == f.otherSites.end()) continue;
       notesFile.emplace(usr, f.file);
       std::swap(f.file, in->file);
       std::swap(f.line, in->line);
       std::swap(f.column, in->column);
+      std::swap(f.path, in->path);
     }
 
   auto verdict = classify(*facts, trust);
-  auto inScope = [&](const FunctionFacts& f) { return only.empty() || underAny(f.file, only); };
+  auto inScope = [&](const FunctionFacts& f) { return only.empty() || underAny(f.file, f.path, only); };
 
   // --flow: flödet för Stone-funktioner (docs/bronze.md, steg 1). Bara Stone:
   // analysen bygger på att det inte finns dolda alias (G3) eller globaler.
@@ -167,7 +174,7 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
   // sordning: mönstret "Tmpl::v" före instanserna "Tmpl<int>::v").
   std::set<std::string> printed;
   for (const StrayRequirement& s : source.strayRequirements())
-    if ((only.empty() || underAny(s.file, only)) && !(s.inTemplate && reported.contains(s.occurrence)) &&
+    if ((only.empty() || underAny(s.file, s.path, only)) && !(s.inTemplate && reported.contains(s.occurrence)) &&
         printed.insert(s.occurrence).second) {
       report.strayRequirement(s);
       rc = requirementViolated;

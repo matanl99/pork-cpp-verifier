@@ -126,15 +126,19 @@ struct FunctionFacts {
   // (en inline-funktion i en header) ska ha samma definition i varje TU.
   unsigned definitionHash = 0;
   std::string name;  // kvalificerat namn med templateargument, för utskrift
-  std::string file;
+  std::string file;  // visningsläget, som clang skriver det (kan vara relativt)
   unsigned line = 0;
   unsigned column = 0;
+  // `file` gjord absolut mot kompileringskommandots katalog: det --only
+  // jämförs med (tomt = `file`). Utskriften använder `file`.
+  std::string path;
   // Samma definition med andra visningslägen i andra TU:er (en header bakom
   // en villkorlig #line). Analyse väljer det som ligger inom --only.
   struct Site {
     std::string file;
     unsigned line = 0;
     unsigned column = 0;
+    std::string path;
     bool operator==(const Site&) const = default;
   };
   std::vector<Site> otherSites;
@@ -206,6 +210,7 @@ struct StrayRequirement {
   // filen och byteoffseten, inte visningsläget (#line kan ge två förekomster
   // samma fil, rad och kolumn).
   std::string occurrence{};
+  std::string path{};  // `file` absolut, för --only (som FunctionFacts::path)
   auto operator<=>(const StrayRequirement&) const = default;
 };
 

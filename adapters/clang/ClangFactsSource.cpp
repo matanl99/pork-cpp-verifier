@@ -14,6 +14,7 @@
 #include <clang/Tooling/ArgumentsAdjusters.h>
 #include <clang/Tooling/Tooling.h>
 #include <llvm/Support/FileSystem.h>
+#include <llvm/Support/Path.h>
 #include <llvm/Support/VirtualFileSystem.h>
 
 #include <algorithm>
@@ -26,6 +27,15 @@ using namespace clang::tooling;
 
 namespace pork {
 namespace {
+
+// Visningslägets fil absolut mot kommandots katalog (ClangTool sätter
+// filsystemets arbetskatalog till den), på samma form som --only i main.cpp.
+std::string scopePath(const SourceManager& sm, const char* presumed) {
+  llvm::SmallString<256> abs(presumed);
+  sm.getFileManager().makeAbsolutePath(abs);
+  llvm::sys::path::remove_dots(abs, /*remove_dot_dot=*/true);
+  return std::string(abs);
+}
 
 class Visitor : public RecursiveASTVisitor<Visitor> {
  public:
@@ -73,6 +83,7 @@ class Visitor : public RecursiveASTVisitor<Visitor> {
     f.file = p.getFilename();
     f.line = p.getLine();
     f.column = p.getColumn();
+    f.path = scopePath(sm, p.getFilename());
     f.required = hasAnnotation(*fd, "pork::stone");
     f.trusted = hasAnnotation(*fd, "pork::trusted");
     if (const auto* md = dyn_cast<CXXMethodDecl>(fd)) {
@@ -141,7 +152,7 @@ class Visitor : public RecursiveASTVisitor<Visitor> {
       if (sm.isInSystemHeader(loc)) continue;
       PresumedLoc p = sm.getPresumedLoc(loc);
       stray_.push_back({p.getFilename(), p.getLine(), p.getColumn(), placeOf(*c), "is outside a function body", false,
-                        occurrenceOf(c, "")});
+                        occurrenceOf(c, ""), scopePath(sm, p.getFilename())});
     }
   }
 
@@ -173,7 +184,8 @@ class Visitor : public RecursiveASTVisitor<Visitor> {
       if (sm.isInSystemHeader(loc)) continue;
       PresumedLoc p = sm.getPresumedLoc(loc);
       stray_.push_back({p.getFilename(), p.getLine(), p.getColumn(), "the body of '" + displayName(fd) + "'",
-                        "must come before all other statements", true, occurrenceOf(c, usrOf(fd))});
+                        "must come before all other statements", true, occurrenceOf(c, usrOf(fd)),
+                        scopePath(sm, p.getFilename())});
     }
   }
 
@@ -316,8 +328,9 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
       // vilken som körs avgör länkaren, så ingen av dem får ge domen.
       FunctionFacts& kept = it->second;
       // Ett annat visningsläge (#line) för samma definition: Analyse väljer efter --only.
-      if (FunctionFacts::Site site{f.file, f.line, f.column};
-          site != FunctionFacts::Site{kept.file, kept.line, kept.column} && !std::ranges::contains(kept.otherSites, site))
+      if (FunctionFacts::Site site{f.file, f.line, f.column, f.path};
+          site != FunctionFacts::Site{kept.file, kept.line, kept.column, kept.path} &&
+          !std::ranges::contains(kept.otherSites, site))
         kept.otherSites.push_back(std::move(site));
       if (kept.definitionHash != f.definitionHash && !kept.trusted && !f.trusted)
         kept.local = "defined differently in the translation units " + files_[firstFile[usr]] + " and " + files_[i] +
