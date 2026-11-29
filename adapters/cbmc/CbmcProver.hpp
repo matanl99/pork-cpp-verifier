@@ -6,6 +6,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace pork {
@@ -42,6 +43,12 @@ class CbmcProver : public IProver {
 
   // cbmc-flaggorna för en lösare.
   static std::vector<std::string> solverFlags(const std::string& solver);
+
+  // cbmc:s JSON utan "trace"-arrayerna. Ett motexempel i ett stort program kan
+  // ha tiotusentals steg per underkänd egenskap (över 100 MB text), och som
+  // JSON-träd tar det mångdubbelt mer minne. Spåren behövs bara för
+  // `counterexample`. Texten i strängar lämnas orörd.
+  static std::string withoutTraces(std::string_view json);
 
   ProofResult prove(const std::string& program) override;
   std::string configuration() const override;

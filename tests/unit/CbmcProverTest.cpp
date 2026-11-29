@@ -32,3 +32,16 @@ TEST(CbmcProver, TimeoutIsNotPartOfTheConfiguration) {
   EXPECT_EQ(CbmcProver(a).configuration(), CbmcProver(b).configuration());
   EXPECT_EQ(CbmcProver(b).timeoutSeconds(), 600u);
 }
+
+// Spåren tas bort ur cbmc:s JSON (ett motexempel kan vara över 100 MB), och
+// bara de: andra fält, strängar som innehåller ordet och hakparenteser, och
+// spår som innehåller strängar med hakparenteser hanteras.
+TEST(CbmcProver, WithoutTracesDropsOnlyTheTraceArrays) {
+  const std::string in =
+      R"([{"result": [{"description": "a \"trace\": [x", "status": "FAILURE", "trace": [{"stepType": "input",)"
+      R"( "values": [{"data": "]\"}"}]}, {"x": [1, [2]]}]}, {"status": "SUCCESS", "trace" : [ ]}]}])";
+  const std::string want =
+      R"([{"result": [{"description": "a \"trace\": [x", "status": "FAILURE", "trace": []}, {"status": "SUCCESS", "trace": []}]}])";
+  EXPECT_EQ(CbmcProver::withoutTraces(in), want);
+  EXPECT_EQ(CbmcProver::withoutTraces(R"({"traces": [1], "t": "trace"})"), R"({"traces": [1], "t": "trace"})");
+}

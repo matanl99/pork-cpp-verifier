@@ -8,6 +8,8 @@
 #include <llvm/Support/MemoryBuffer.h>
 #include <llvm/Support/Program.h>
 
+#include <algorithm>
+#include <cctype>
 #include <optional>
 
 namespace pork {
@@ -78,6 +80,50 @@ CbmcProver::CbmcProver(Options options)
     : options_(std::move(options)), solverFlags_(solverFlags(options_.solver)) {}
 
 // cbmc-versionen, flaggorna, minnesgränsen och kontraktsfilernas innehåll (inte tidsgränsen).
+std::string CbmcProver::withoutTraces(std::string_view json) {
+  static constexpr std::string_view kKey = "\"trace\"";
+  std::string out;
+  out.reserve(json.size());
+  std::size_t i = 0;
+  while (i < json.size()) {
+    char c = json[i];
+    if (c == '"') {
+      // En sträng: nyckeln "trace" följd av ':' och '[' hoppas över med sitt värde.
+      std::size_t end = i + 1;
+      while (end < json.size() && json[end] != '"') end += json[end] == '\\' ? 2 : 1;
+      end = std::min(end + 1, json.size());
+      std::size_t colon = end;
+      while (colon < json.size() && std::isspace(static_cast<unsigned char>(json[colon]))) ++colon;
+      std::size_t open = colon + 1;
+      while (open < json.size() && std::isspace(static_cast<unsigned char>(json[open]))) ++open;
+      if (json.substr(i, end - i) == kKey && colon < json.size() && json[colon] == ':' && open < json.size() &&
+          json[open] == '[') {
+        // Hoppa till hakparentesen som stänger arrayen (strängar inräknade).
+        std::size_t depth = 0, j = open;
+        for (; j < json.size(); ++j) {
+          if (json[j] == '"') {
+            for (++j; j < json.size() && json[j] != '"'; j += json[j] == '\\' ? 2 : 1) {
+            }
+          } else if (json[j] == '[' || json[j] == '{') {
+            ++depth;
+          } else if ((json[j] == ']' || json[j] == '}') && --depth == 0) {
+            break;
+          }
+        }
+        out += "\"trace\": []";
+        i = std::min(j + 1, json.size());
+        continue;
+      }
+      out.append(json.substr(i, end - i));
+      i = end;
+      continue;
+    }
+    out += c;
+    ++i;
+  }
+  return out;
+}
+
 std::string CbmcProver::configuration() const {
   std::call_once(configured_, [&] {
     std::string out = "cbmc " + versionOf(options_.cbmc);
@@ -130,7 +176,9 @@ ProofResult CbmcProver::prove(const std::string& program) {
 
   auto buf = llvm::MemoryBuffer::getFile(output.path);
   if (!buf) return std::unexpected(ProverError{"cannot read cbmc output"});
-  auto json = llvm::json::parse((*buf)->getBuffer());
+  std::string text = options_.counterexample ? (*buf)->getBuffer().str() : withoutTraces((*buf)->getBuffer());
+  buf->reset();
+  auto json = llvm::json::parse(text);
   if (!json) {
     std::string e = llvm::toString(json.takeError());
     if (options_.memoryLimitMB != 0 && rc != 0 && rc != 10)
