@@ -2963,16 +2963,25 @@ class LoanChecker {
       }
       return out;
     }
-    // Ett anrop: std::get_if och egna funktioner som returnerar en pekare
-    // (STN-11) kan ge null. Andra std-pekare är iteratorer (begin() på en
-    // initializer_list, data()): om de är giltiga är en intervallfråga
-    // (Silver), som för std-iteratorer.
+    // Ett anrop: egna funktioner som returnerar en pekare (STN-11) och fria
+    // std-funktioner kan ge null (std::get_if, strchr). std::addressof ger
+    // aldrig null; std::to_address och std::launder ger argumentet
+    // ([pointer.conversion], [ptr.launder]), null eller inte. En std-metod som
+    // ger en pekare (begin() på en initializer_list, data()) är en iterator: om
+    // den är giltig är en intervallfråga (Silver), som för std-iteratorer.
     if (const auto* call = dyn_cast<CallExpr>(e)) {
       const FunctionDecl* callee = call->getDirectCallee();
       if (callee == nullptr) return Null::maybe;
       bool stdCallee = inStd(*callee) || sm_.isInSystemHeader(callee->getLocation());
-      if (!stdCallee || callee->getQualifiedNameAsString() == "std::get_if") return Null::maybe;
-      return Null::no;
+      if (!stdCallee) return Null::maybe;
+      // Också operatorer (unique_ptr::operator->: tomheten följs för sig, STN-89).
+      if (isa<CXXMethodDecl>(callee)) return Null::no;
+      std::string name = callee->getQualifiedNameAsString();
+      if (name == "std::addressof") return Null::no;
+      if ((name == "std::to_address" || name == "std::launder") && call->getNumArgs() == 1 &&
+          call->getArg(0)->getType()->isPointerType())
+        return pointerNull(call->getArg(0)->IgnoreParenImpCasts(), s, assumed);
+      return Null::maybe;
     }
     return Null::maybe;
   }

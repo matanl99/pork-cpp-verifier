@@ -5,6 +5,8 @@
 
 #include <pork/annotations.hpp>
 
+#include <memory>
+#include <new>
 #include <variant>
 
 struct Node {
@@ -197,6 +199,31 @@ const Node* maybe_node(const Node* n, bool clear) {
 // expect: not-stone: loans: dereferences a pointer, which may be null
 int chained(Node& a) { return maybe_node(&a, true)->value; }
 
+// Fria std-funktioner som returnerar sitt argument: null följer med (från
+// testsamlingen, false_stone_pointer_passthrough).
+// rules: STN-112, STN-89
+// expect: not-stone: loans: dereferences a pointer, which may be null
+int to_address_null(const Node* n) {
+  if (n) return 0;
+  return std::to_address(n)->value;
+}
+
+// rules: STN-112, STN-89
+// expect: not-stone: loans: dereferences a pointer, which may be null
+int launder_null(const Node* n) {
+  if (n) return 0;
+  return std::launder(n)->value;
+}
+
+// rules: STN-112
+// expect: stone: assuming std::to_address
+int to_address_of(Node& a) { return std::to_address(&a)->value; }
+
+// Kravet följer med genom to_address.
+// rules: STN-112
+// expect: stone: assuming std::to_address; requires non-null 'n'
+int to_address_param(const Node* n) { return std::to_address(n)->value; }
+
 #ifdef PORK_RUN
 #include <pork/run.hpp>
 int external(const Node* n) { return n->value; }
@@ -204,5 +231,9 @@ PORK_RUN_CASES(
     {"dereference_choice", [] { Node a{1}; return dereference_choice(a, true); }},
     {"reversed_guard", [] { Node a{1}; return reversed_guard(&a); }},
     {"selected_slot", [] { Node a{1}; return selected_slot(a, true); }},
-    {"chained", [] { Node a{1}; return chained(a); }})
+    {"chained", [] { Node a{1}; return chained(a); }},
+    {"to_address_null", [] { return to_address_null(nullptr); }},
+    {"launder_null", [] { return launder_null(nullptr); }},
+    {"to_address_of", [] { Node a{0}; return to_address_of(a); }},
+    {"to_address_param", [] { Node a{0}; return to_address_param(&a); }})
 #endif

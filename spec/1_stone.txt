@@ -289,11 +289,13 @@ call, the aliasing rule at calls (G3: `copy(&a, &a)` with `T* dst` and
 a local returned; an assignment to the parameter inside the function
 replaces its value as for a local pointer.
 Null shall be followed by STN-89 as for a local pointer: `&x`, `this`, a
-string literal and an array are non-null; `nullptr`, `std::get_if` and a
-call of an own function returning a pointer (STN-11) may be null; another
-std function returning a pointer gives an iterator (`xs.begin()` on a
-std::initializer_list), whose validity is a range question for Silver, as
-for std iterators. A check makes a pointer non-null on its branch, and a
+string literal, an array and `std::addressof(x)` are non-null; `nullptr`, a
+call of an own function returning a pointer (STN-11) and a free std function
+returning a pointer (`std::get_if`, `std::strchr`) may be null;
+`std::to_address(p)` and `std::launder(p)` are null when p may be ([pointer.
+conversion], [ptr.launder]). A std member function returning a pointer gives
+an iterator (`xs.begin()` on a std::initializer_list, `v.data()`), whose
+validity is a range question for Silver, as for std iterators. A check makes a pointer non-null on its branch, and a
 dereference (`*e`, `e->m`) of any pointer expression that may be null is
 rejected: a variable, `?:`, a cast, or a call (`f()->m`). An assignment to
 `(c ? p : q)` may make either of them null. At entry
