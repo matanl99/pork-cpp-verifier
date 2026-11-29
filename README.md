@@ -192,6 +192,8 @@ Use a fresh output directory to retain files from multiple runs.
   what no level covers.
 - [How Pork checks rules from the Clang AST](docs/verification-confidence.md#how-pork-checks-rules-from-the-clang-ast),
   with examples for Stone, Bronze, and Silver.
+- [Writing code that Silver can prove](docs/provable_code.md): contracts,
+  loops and bounds that keep proofs fast, also as rules for a code generator.
 - [Stone's loan model](docs/stone_model.md), [Bronze data flow](docs/bronze.md),
   and [the Silver implementation](docs/silver.md) (in Swedish).
 - [Svensk dokumentation och mätresultat](docs/reference.sv.md).
