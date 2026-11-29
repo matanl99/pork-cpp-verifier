@@ -1962,7 +1962,12 @@ class LoanChecker {
       for (std::size_t j = i + 1; j < refs.size(); ++j) {
         if (!refs[i].written && !refs[j].written) continue;
         if (refs[i].operand == refs[j].operand) continue;  // samma operand
-        if (refs[i].loanSet && refs[j].loanSet) {
+        // STN-112: två pekare till en egen funktion är som två referenser
+        // (copy(&a, &a)); bara std-iteratorer och -vyer bildar intervall.
+        bool pointerPair = ops[refs[i].operand].e->getType()->isPointerType() &&
+                           ops[refs[j].operand].e->getType()->isPointerType() && fd != nullptr && !inStd(*fd) &&
+                           !sm_.isInSystemHeader(fd->getLocation());
+        if (refs[i].loanSet && refs[j].loanSet && !pointerPair) {
           // STN-77: en std-funktion utan sammanfattning som kan skriva genom
           // iteratorerna: överlappande iteratorer måste vara ett intervall
           // (first, last). std::copy(b, e, d) med d i [b, e) är UB.
@@ -2813,8 +2818,15 @@ class LoanChecker {
       }
       if (all || !s.full.contains(m)) recordRequire(m, all);
     };
-    for (const auto& [slot, path] : own.requiresFull)
+    for (const auto& [slot, path] : own.requiresFull) {
+      // STN-112: kravet gäller pekarvärdet, inte det pekaren pekar på.
+      if (slot >= 1 && slot <= fd->getNumParams() && path.empty() &&
+          fd->getParamDecl(slot - 1)->getType()->isPointerType()) {
+        if (const Operand* o = operandFor(ops, slot)) requireNonNull(o->e, call, name, s);
+        continue;
+      }
       for (const Place& m : targetsFor(call, ops, slot, path, s)) check(m, false);
+    }
     for (const auto& [slot, path] : own.requiresAll)
       for (const Place& m : targetsFor(call, ops, slot, path, s)) check(m, true);
     for (const Place& m : own.requiresFullAbs) check(m, false);
@@ -2857,6 +2869,14 @@ class LoanChecker {
   void unknownRequirements(const Expr* call, const FunctionDecl* fd, const LoanRule& rule,
                            const std::vector<Operand>& ops, const State& s) {
     if (rule.effect == Effect::identity) return;
+    // STN-112: egen kod utan sammanfattning (en annan TU, betrodd egen kod,
+    // ett dispatchande anrop) antas avreferera varje pekarargument. std-kodens
+    // regler för pekare står i summaries/std.txt (reset(nullptr) är giltigt).
+    if (fd == nullptr || (!inStd(*fd) && !sm_.isInSystemHeader(fd->getLocation()))) {
+      std::string callee = fd != nullptr ? fd->getQualifiedNameAsString() : std::string("?");
+      for (const Operand& o : ops)
+        if (!o.object && o.e->getType()->isPointerType()) requireNonNull(o.e, call, callee, s);
+    }
     bool stdCallee = fd != nullptr && (inStd(*fd) || sm_.isInSystemHeader(fd->getLocation()));
     bool observer = isa_and_nonnull<CXXMethodDecl>(fd) &&
                     (rule.effect == Effect::reads || rule.effect == Effect::access) && !rule.origin.empty();
@@ -2885,20 +2905,78 @@ class LoanChecker {
     }
   }
 
-  // Lokala pekare från get() (eller nullptr) kan vara null.
-  bool pointerMaybeNull(const Expr* e, const State& s) {
+  // Ett pekarvärde (STN-89, STN-112): inte null, en pekarparameter som
+  // antas inte vara null vid ingången (ett krav om funktionen förlitar sig
+  // på det), eller kanske null. Okända pekarvärden (std::get_if, ett anrop som
+  // returnerar en pekare) kan vara null.
+  enum class Null { no, assumed, maybe };
+  Null pointerNull(const Expr* e, const State& s, std::vector<Place>* assumed = nullptr) {
     e = e->IgnoreParenImpCasts();
-    if (e->isNullPointerConstant(fd_.getASTContext(), Expr::NPC_ValueDependentIsNotNull)) return true;
-    if (const auto* c = dyn_cast<AbstractConditionalOperator>(e))
-      return pointerMaybeNull(c->getTrueExpr(), s) || pointerMaybeNull(c->getFalseExpr(), s);
-    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(e)) {
-      if (libraryRuleImpl(ctx_.lib, mc->getMethodDecl()).resultNullIfEmpty)
-        for (const Place& p : trackedPlaces(mc->getImplicitObjectArgument(), s))
-          if (maybeEmpty(p, s)) return true;
-      return false;
+    if (e->isNullPointerConstant(fd_.getASTContext(), Expr::NPC_ValueDependentIsNotNull)) return Null::maybe;
+    if (const auto* c = dyn_cast<AbstractConditionalOperator>(e)) {
+      Null a = pointerNull(c->getTrueExpr(), s, assumed), b = pointerNull(c->getFalseExpr(), s, assumed);
+      return std::max(a, b);
     }
-    if (const VarDecl* v = localPointer(e)) return maybeEmpty({rootOf(v, Root::object), {}}, s);
-    return false;
+    if (isa<CXXThisExpr>(e) || isa<StringLiteral>(e)) return Null::no;
+    if (const auto* dr = dyn_cast<DeclRefExpr>(e); dr != nullptr && dr->getType()->isArrayType()) return Null::no;
+    if (const auto* u = dyn_cast<UnaryOperator>(e); u != nullptr && u->getOpcode() == UO_AddrOf) return Null::no;
+    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(e)) {
+      if (libraryRuleImpl(ctx_.lib, mc->getMethodDecl()).resultNullIfEmpty) {
+        Null out = Null::no;
+        for (const Place& p : trackedPlaces(mc->getImplicitObjectArgument(), s))
+          if (maybeEmpty(p, s)) out = Null::maybe;
+        return out;
+      }
+    }
+    if (const VarDecl* v = localPointer(e)) {
+      // Range-for över en array eller initializer_list: kompilatorns egna
+      // pekare in i den (__begin, __end), aldrig null.
+      if (v->isImplicit() || v->getName().starts_with("__")) return Null::no;
+      Place p{rootOf(v, Root::object), {}};
+      if (s.full.contains(p)) return Null::no;
+      if (maybeEmpty(p, s)) return Null::maybe;
+      if (!isa<ParmVarDecl>(v)) return Null::no;
+      if (assumed != nullptr) assumed->push_back(p);
+      return Null::assumed;
+    }
+    if (types_.owningFields().owningMember(e) != nullptr && e->isGLValue()) {  // STN-106
+      Null out = Null::no;
+      for (const Place& p : trackedPlaces(e, s)) {
+        if (s.full.contains(p)) continue;
+        if (maybeEmpty(p, s)) return Null::maybe;
+        if (assumed != nullptr) assumed->push_back(p);
+        out = Null::assumed;
+      }
+      return out;
+    }
+    // Ett anrop: std::get_if och egna funktioner som returnerar en pekare
+    // (STN-11) kan ge null. Andra std-pekare är iteratorer (begin() på en
+    // initializer_list, data()): om de är giltiga är en intervallfråga
+    // (Silver), som för std-iteratorer.
+    if (const auto* call = dyn_cast<CallExpr>(e)) {
+      const FunctionDecl* callee = call->getDirectCallee();
+      if (callee == nullptr) return Null::maybe;
+      bool stdCallee = inStd(*callee) || sm_.isInSystemHeader(callee->getLocation());
+      if (!stdCallee || callee->getQualifiedNameAsString() == "std::get_if") return Null::maybe;
+      return Null::no;
+    }
+    return Null::maybe;
+  }
+
+  bool pointerMaybeNull(const Expr* e, const State& s) { return pointerNull(e, s) == Null::maybe; }
+
+  // Ett pekarargument till en funktion som avrefererar det (STN-112): kanske
+  // null avvisas, en pekarparameter som antas inte vara null blir ett krav.
+  void requireNonNull(const Expr* arg, const Expr* call, const std::string& callee, const State& s) {
+    std::vector<Place> assumed;
+    if (pointerNull(arg, s, &assumed) == Null::maybe) {
+      std::string what = "the argument";
+      const Expr* x = arg->IgnoreParenImpCasts();
+      if (x->isNullPointerConstant(fd_.getASTContext(), Expr::NPC_ValueDependentIsNotNull)) what = "nullptr";
+      else if (const VarDecl* v = localPointer(x)) what = name(v);
+      return fail(call, "passes " + what + ", which may be null, to '" + callee + "', which dereferences it");
+    }
+    for (const Place& p : assumed) recordRequire(p, false);
   }
 
   const VarDecl* localPointer(const Expr* e) const {
@@ -2910,10 +2988,18 @@ class LoanChecker {
 
   void assignPointer(const VarDecl* v, const Expr* value, State& s) {
     Place p{rootOf(v, Root::object), {}};
-    bool null = pointerMaybeNull(value, s);
+    std::vector<Place> assumed;
+    Null null = pointerNull(value, s, &assumed);
     s.empty.erase(p);
     s.full.erase(p);
-    if (null) s.empty.insert(p);
+    if (null == Null::maybe) s.empty.insert(p);
+    if (null == Null::no) s.full.insert(p);
+    // STN-112: en okontrollerad pekarparameter som kopieras: kravet gäller
+    // källan (försiktigt: också om kopian aldrig avrefereras).
+    if (null == Null::assumed) {
+      for (const Place& a : assumed) recordRequire(a, false);
+      s.full.insert(p);
+    }
   }
 
   // *b, b->x: en lokal pekare som kan vara null; p.get()->x: p kan vara tom.
@@ -2924,9 +3010,11 @@ class LoanChecker {
         requireFull(trackedPlaces(mc->getImplicitObjectArgument(), s), at, s);
       return;
     }
-    if (const VarDecl* v = localPointer(x))
-      if (maybeEmpty({rootOf(v, Root::object), {}}, s))
-        fail(at, "dereferences " + name(v) + ", which may be null");
+    if (const VarDecl* v = localPointer(x)) {
+      std::vector<Place> assumed;
+      if (pointerNull(x, s, &assumed) == Null::maybe) return fail(at, "dereferences " + name(v) + ", which may be null");
+      for (const Place& p : assumed) recordRequire(p, false);  // STN-112: krav vid ingången
+    }
     if (types_.owningFields().owningMember(x) != nullptr) requireFull(trackedPlaces(x, s), at, s);  // STN-106
   }
 
@@ -3502,6 +3590,62 @@ LoanContext::~LoanContext() = default;
 Reason LoanContext::check(const FunctionDecl& fd) {
   if (auto it = impl_->verdicts.find(&fd); it != impl_->verdicts.end()) return it->second;
   return impl_->run(fd);
+}
+
+std::vector<std::string> LoanContext::requirements(const FunctionDecl& fd) const {
+  auto it = impl_->summaries.find(&fd);
+  if (it == impl_->summaries.end() || !it->second) return {};
+  const Summary& sum = *it->second;
+  const auto* md = dyn_cast<CXXMethodDecl>(&fd);
+  auto render = [&](unsigned slot, const Path& path, bool all) -> std::pair<bool, std::string> {
+    std::string text;
+    QualType t;
+    if (slot == 0) {
+      if (md == nullptr) return {false, ""};
+      text = "this";
+      t = fd.getASTContext().getCanonicalTagType(md->getParent());
+    } else {
+      if (slot > fd.getNumParams()) return {false, ""};
+      const ParmVarDecl* p = fd.getParamDecl(slot - 1);
+      text = p->getName().empty() ? "parameter " + std::to_string(slot) : p->getNameAsString();
+      t = p->getType().getNonReferenceType();
+    }
+    bool first = true;
+    for (const FieldDecl* f : path) {
+      if (f == nullptr) {
+        text += "[*]";
+        t = QualType();
+      } else {
+        text += (slot == 0 && first ? "->" : ".") + f->getNameAsString();
+        t = f->getType();
+      }
+      first = false;
+    }
+    // En observerande pekarparameter (STN-112) är null eller inte; ett
+    // pekarfält i en väg är ett ägande fält (STN-106), tomt eller inte.
+    bool pointer = !t.isNull() && t.getCanonicalType()->isPointerType() && slot != 0 && path.empty() && !all;
+    return {pointer, "'" + text + "'" + (all ? " (and all it holds)" : "")};
+  };
+  // Per slag: "non-null 'a', 'b'", "non-empty 'p'".
+  std::vector<std::string> nonNull, nonEmpty;
+  auto add = [&](std::pair<bool, std::string> r) {
+    std::vector<std::string>& to = r.first ? nonNull : nonEmpty;
+    if (!r.second.empty() && std::ranges::find(to, r.second) == to.end()) to.push_back(std::move(r.second));
+  };
+  for (const auto& [slot, path] : sum.requiresFull) add(render(slot, path, false));
+  for (const auto& [slot, path] : sum.requiresAll) add(render(slot, path, true));
+  if (!sum.requiresFullAbs.empty() || !sum.requiresAllAbs.empty())
+    add({false, "places reached through reference fields"});
+  std::vector<std::string> out;
+  auto join = [&](const char* kind, const std::vector<std::string>& v) {
+    if (v.empty()) return;
+    std::string t = kind;
+    for (std::size_t i = 0; i < v.size(); ++i) t += (i == 0 ? " " : ", ") + v[i];
+    out.push_back(t);
+  };
+  join("non-null", nonNull);
+  join("non-empty", nonEmpty);
+  return out;
 }
 
 Reason checkLoans(const FunctionDecl& fd) {

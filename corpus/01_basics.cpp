@@ -19,8 +19,9 @@ void write_global(int a) { g = a; }
 // expect: stone
 int use_constexpr(int a) { return a < limit ? a : limit; }
 
-// rules: STN-12
-// expect: not-stone: parameter 'p' has type int *
+// En observerande pekare; avrefererad utan kontroll blir det ett krav.
+// rules: STN-12, STN-112
+// expect: stone: requires non-null 'p'
 void out(int* p) { *p = 1; }
 
 // rules: STN-12

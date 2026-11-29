@@ -41,10 +41,10 @@ class Owner {
     if (resource_) resource_->value = value;
   }
   // rules: STN-106
-  // expect: stone
+  // expect: stone: requires non-empty 'this->resource_'
   int unchecked() const { return resource_->value; }
   // rules: STN-106
-  // expect: stone
+  // expect: stone: requires non-empty 'this->resource_'
   void bump() { (*resource_).value = (*resource_).value + 1; }
   // rules: STN-106
   // expect: stone
@@ -90,7 +90,7 @@ bool use_after_move(int value) {
 }
 
 // rules: STN-106, STN-89
-// expect: stone
+// expect: stone: requires non-empty 'owner.resource_'
 int unchecked_parameter(const Owner& owner) { return owner.unchecked(); }
 
 // Elementet konstrueras i vektorn och förstörs med den.
@@ -492,7 +492,7 @@ class NoInit {
   ~NoInit() { delete p_; }
   NoInit(NoInit&&) = delete;
   // rules: STN-106
-  // expect: stone
+  // expect: stone: requires non-empty 'this->p_'
   int read() const { return p_->value; }
 
  private:
@@ -580,7 +580,7 @@ class Movable {
   // expect: stone
   int read() const { return resource_ ? resource_->value : 0; }
   // rules: STN-106
-  // expect: stone
+  // expect: stone: requires non-empty 'this->resource_'
   int unchecked() const { return resource_->value; }
 
  private:

@@ -31,7 +31,7 @@ class Owner {
     return *this;
   }
   // rules: STN-106
-  // expect: stone
+  // expect: stone: requires non-empty 'this->r_'
   int unchecked() const { return r_->value; }
   // rules: STN-106
   // expect: stone

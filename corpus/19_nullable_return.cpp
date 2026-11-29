@@ -74,9 +74,10 @@ int wrong() { PORK_POST(int r, r == 8); std::vector<Planned> v{}; v.push_back(Pl
 // expect: silver: assuming
 int missing() { PORK_POST(int r, r == 5); std::vector<Planned> v{}; v.push_back(Planned{0, Pass{3, 7}}); return holder(v, 5); }
 
-// Deref utan test: null är möjligt.
-// rules: STN-39, SLV-12
-// expect: stone: not silver: dereference failure: pointer NULL
+// Deref utan test: null är möjligt. Stone följer pekare från en egen
+// funktion med pekarretur (STN-89, STN-112).
+// rules: STN-39, STN-89
+// expect: not-stone: loans: dereferences 'pass', which may be null
 int unchecked(const Planned& p) { const Pass* pass = as_pass(p); return pass->to; }
 
 // Lånet gäller medan pekaren används.

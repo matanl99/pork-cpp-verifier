@@ -8,7 +8,7 @@ void where(std::ostream& os, const FunctionFacts& f) {
   os << f.file << ':' << f.line << ':' << f.column << ": ";
 }
 
-void verdictText(std::ostream& os, const Verdict& v) {
+void verdictText(std::ostream& os, const Verdict& v, const std::vector<std::string>& requirements = {}) {
   switch (v.kind) {
     case Verdict::Kind::silver:
     case Verdict::Kind::stone: {
@@ -29,6 +29,13 @@ void verdictText(std::ostream& os, const Verdict& v) {
       for (const auto& a : v.assumptions) {
         os << sep << a;
         sep = ", ";
+        said = true;
+      }
+      // STN-89/STN-112: vad funktionen förutsätter vid ingången.
+      sep = said ? "; requires " : ": requires ";
+      for (const auto& r : requirements) {
+        os << sep << r;
+        sep = ", ";
       }
       break;
     }
@@ -46,7 +53,7 @@ void verdictText(std::ostream& os, const Verdict& v) {
 void TextReport::function(const FunctionFacts& f, const Verdict& v) {
   where(out_, f);
   out_ << f.name << ": ";
-  verdictText(out_, v);
+  verdictText(out_, v, f.requirements);
   out_ << '\n';
   if (f.loans) {
     out_ << "  loans: ";
@@ -72,7 +79,7 @@ void TextReport::violation(const FunctionFacts& f, const Verdict& v) {
   if (!f.required || v.isStone()) return;  // annars bara PORK_DEPENDS-kravet
   where(err_, f);
   err_ << "error: '" << f.name << "' is marked pork::stone but is ";
-  verdictText(err_, v);
+  verdictText(err_, v, f.requirements);
   if (v.kind == Verdict::Kind::trusted) err_ << " (body not analysed)";
   err_ << '\n';
 }

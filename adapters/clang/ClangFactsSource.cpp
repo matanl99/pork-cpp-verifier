@@ -129,6 +129,7 @@ class Visitor : public RecursiveASTVisitor<Visitor> {
         f.rulesRejected = f.local.has_value();
       }
       if (!f.local && model) f.local = "loans: " + *model;
+      if (!f.local) f.requirements = loanContext_.requirements(*fd);
     }
     if (translate_ && !f.trusted && !f.local) f.c = translateToC(*fd, *translate_);
     // Flödet behövs för Bronze-kraven (BRZ-5) också utan --flow.

@@ -885,6 +885,18 @@ class TypeRules {
       if (auto w = whyNotValue(t.getNonReferenceType())) return head + *w;
       return std::nullopt;
     }
+    // STN-112: en observerande pekare till en värde- eller (icke-polymorf)
+    // objekttyp; lånen och null följer lånemodellen.
+    if (t->isPointerType()) {
+      QualType pointee = t->getPointeeType();
+      if (const CXXRecordDecl* rd = pointee->getAsCXXRecordDecl();
+          rd != nullptr && rd->hasDefinition() && rd->getDefinition()->isPolymorphic())
+        return head + " (pointer to a polymorphic type)";
+      if (isLoanValue(t)) return std::nullopt;
+      if (pointee->isVoidType() || pointee->isFunctionType()) return head;
+      if (auto w = whyNotObject(pointee)) return head + *w;
+      return head;
+    }
     if (auto w = whyNotValue(t)) return head + *w;
     return std::nullopt;
   }

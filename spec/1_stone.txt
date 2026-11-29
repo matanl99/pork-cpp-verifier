@@ -270,10 +270,42 @@ function. That the pointee outlives the call is checked by the loan model
 returned).
 STN-12  Parameters
 Every parameter shall be a value type, a `const T&` (in) or a `T&` (in out)
-to a value type, an object type (STN-50) or an owned array (STN-75), or a
-`std::span<const T>` (STN-41). The analysis shall
-reject `T&&` and pointer parameters, except the `T&&` source of a move
-constructor or move assignment (STN-72).
+to a value type, an object type (STN-50) or an owned array (STN-75), a
+`std::span<const T>` (STN-41), or an observing pointer (STN-112). The
+analysis shall reject `T&&` and other pointer parameters, except the `T&&`
+source of a move constructor or move assignment (STN-72).
+
+STN-112  Observing pointer parameters  [allows]
+A parameter of type `T*` or `const T*` (also with a top-level const), where T
+is a value type or a non-polymorphic object type (STN-50), shall be allowed
+as an observing pointer: a loan value (STN-39) that may be null. Not allowed:
+`void*`, a pointer to a pointer, to a function, to a member, to an owned
+array or to a type that is neither a value type nor an object type.
+Arithmetic, indexing and ordering stay rejected (STN-39), and so does
+`delete p` (STN-62). The loan model (STN-62) follows its loans as those of a
+reference parameter of the same constness: what the argument borrows at the
+call, the aliasing rule at calls (G3: `copy(&a, &a)` with `T* dst` and
+`const T* src` is rejected as `copy(a, a)` with references), and no loan of
+a local returned; an assignment to the parameter inside the function
+replaces its value as for a local pointer.
+Null shall be followed by STN-89 as for a local pointer: `&x`, `this`, a
+string literal and an array are non-null; `nullptr`, `std::get_if` and a
+call of an own function returning a pointer (STN-11) may be null; another
+std function returning a pointer gives an iterator (`xs.begin()` on a
+std::initializer_list), whose validity is a range question for Silver, as
+for std iterators. A check makes a pointer non-null on its branch, and a
+dereference (`*p`, `p->m`) of a place that may be null is rejected. At entry
+a pointer parameter may be null, except where the function relies on it: a
+parameter whose entry value the function dereferences on some path before
+checking it there, passes to a function that requires it, or copies into
+another pointer (`a = b`), gets the requirement "non-null at entry", and is
+non-null from entry on. The requirement is part of the function's summary
+and the callers are checked against it (STN-89): an argument that may be
+null is rejected (`loans: passes 'q', which may be null, to 'read', which
+dereferences it`), and a call of own code without a summary (another
+translation unit, a pork::trusted function, a dispatching call) is assumed to
+require every pointer argument non-null. What std functions do with a
+pointer argument is in summaries/std.txt (`reset(nullptr)` is allowed).
 
 == Statements and locals ==
 
@@ -952,8 +984,15 @@ elements of a container are one place (`v[*]`): a check of one element says
 nothing about another, so an element is made non-empty only through a
 reference bound to it (`auto& p = v[i]; if (p) ...`). The library facts are
 data in summaries/std.txt (`nonEmpty`, `resultNonEmpty`, `resultNullIfEmpty`,
-`keepsElements`, `insertsArguments`, `swaps`). Raw pointer parameters are not
-checked (a pointer in Stone is a loan, and Silver checks null dereferences).
+`keepsElements`, `insertsArguments`, `swaps`). Observing pointer parameters
+(STN-112) are followed the same way, as "may be null".
+A function that relies on a parameter, or a part of *this, being non-empty or
+non-null at entry shall report it at the end of its verdict, after the
+assumptions: `stone: requires non-null 'p'`, `stone: assuming X; requires
+non-null 'a', 'b', non-empty 'owner.p'` ("non-null" for an observing pointer
+parameter, "non-empty" for a std::unique_ptr and an owning field, STN-106).
+Callers in the analysed sources are checked against it; the verdict tells
+callers outside them what it assumes.
 
 STN-90  Moving std::unique_ptr
 A `std::unique_ptr` is empty after it has been moved from

@@ -147,6 +147,9 @@ struct FunctionFacts {
   // reglerna (LocalCheck) avvisade, var för sig. nullopt = inte rapporterat.
   // Stone-domen (`local`) innehåller alltid båda.
   std::optional<Reason> loans;
+  // STN-89/STN-112: vad funktionen förutsätter vid ingången ("non-null 'p'"),
+  // visas i domen för en Stone-funktion.
+  std::vector<std::string> requirements;
   bool rulesRejected = false;
   std::map<std::string, Callee> callees;  // usr -> anropad funktion, direkta anrop
   bool trusted = false;                  // märkt pork::trusted: kroppen analyseras inte

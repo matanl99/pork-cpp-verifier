@@ -50,8 +50,9 @@ int passer(const Planned& p) {
   return -1;
 }
 
-// rules: SLV-12
-// expect: stone: not silver: dereference failure: pointer NULL
+// std::get_if kan ge null; Stone följer pekaren (STN-89, STN-112).
+// rules: STN-89
+// expect: not-stone: loans: dereferences 'pass', which may be null
 int passer_unchecked(const Planned& p) {
   const auto* pass = std::get_if<PassTo>(&p.command);
   return pass->player;

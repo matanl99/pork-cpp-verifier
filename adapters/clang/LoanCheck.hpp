@@ -7,6 +7,7 @@
 
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace pork {
 
@@ -50,6 +51,11 @@ class LoanContext {
   LoanContext& operator=(const LoanContext&) = delete;
 
   Reason check(const clang::FunctionDecl& fd);
+
+  // Det funktionen förlitar sig på vid ingången (STN-89, STN-112), för domen:
+  // "non-null 'p'", "non-empty 'o.p'". Tomt om inget krav (eller ingen
+  // sammanfattning). Efter check().
+  std::vector<std::string> requirements(const clang::FunctionDecl& fd) const;
 
   struct Impl;
 
