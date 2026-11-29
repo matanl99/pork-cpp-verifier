@@ -4583,36 +4583,59 @@ static std::optional<std::string> pureCallOnSelf(const Stmt* s, const CXXRecordD
                                                  SelfSeen& seen);
 static std::optional<std::string> pureCallIn(const FunctionDecl* fn, const CXXRecordDecl& cls, const VarDecl* self,
                                              SelfSeen& seen) {
-  const FunctionDecl* def = fn == nullptr ? nullptr : fn->getDefinition();
-  if (def == nullptr || !seen.insert({def, self}).second) return std::nullopt;
+  if (fn == nullptr) return std::nullopt;
+  const FunctionDecl* def = fn->getDefinition();
+  // Kroppen i en annan TU (eller ingen): vad den gör med objektet syns inte.
+  if (def == nullptr)
+    return "passes the object under construction or destruction to '" + fn->getQualifiedNameAsString() +
+           "', whose body is not in this translation unit";
+  if (!seen.insert({def, self}).second) return std::nullopt;
   return pureCallOnSelf(def->getBody(), cls, self, seen);
 }
 static std::optional<std::string> pureCallOnSelf(const Stmt* s, const CXXRecordDecl& cls, const VarDecl* self,
                                                  SelfSeen& seen) {
   if (s == nullptr) return std::nullopt;
-  if (const auto* mc = dyn_cast<CXXMemberCallExpr>(s)) {
-    const CXXMethodDecl* md = mc->getMethodDecl();
-    if (md != nullptr && isSelf(mc->getImplicitObjectArgument(), self)) {
-      const auto* me = dyn_cast<MemberExpr>(mc->getCallee()->IgnoreParens());
-      bool qualified = me != nullptr && me->hasQualifier();
-      if (md->isVirtual() && !qualified) {
-        const CXXMethodDecl* final = md->getCorrespondingMethodInClass(&cls);
-        if (final == nullptr || final->isPureVirtual())
-          return "calls pure virtual '" + md->getQualifiedNameAsString() +
-                 "' on the object under construction or destruction";
-      } else if (auto r = pureCallIn(md, cls, nullptr, seen)) {
-        return r;
-      }
-    }
-  }
   if (const auto* call = dyn_cast<CallExpr>(s)) {
     const FunctionDecl* callee = call->getDirectCallee();
     const auto* md = dyn_cast_or_null<CXXMethodDecl>(callee);
-    if (callee != nullptr && (md == nullptr || !md->isVirtual())) {
-      unsigned skip = isa<CXXOperatorCallExpr>(call) && md != nullptr && md->isInstance() ? 1 : 0;
-      for (unsigned a = skip; a < call->getNumArgs() && a - skip < callee->getNumParams(); ++a)
+    // Objektet och de uttryckliga argumenten (en operator som är metod har objektet först).
+    const Expr* object = nullptr;
+    unsigned first = 0;
+    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(call)) {
+      object = mc->getImplicitObjectArgument();
+    } else if (isa<CXXOperatorCallExpr>(call) && md != nullptr && md->isInstance() && call->getNumArgs() > 0) {
+      object = call->getArg(0);
+      first = 1;
+    }
+    bool qualified = false;
+    if (const auto* me = dyn_cast<MemberExpr>(call->getCallee()->IgnoreParens())) qualified = me->hasQualifier();
+    bool dispatch = md != nullptr && md->isVirtual() && !qualified && object != nullptr;
+    bool onSelf = isSelf(object, self);
+    auto passesSelf = [&] {
+      for (unsigned a = first; a < call->getNumArgs(); ++a)
+        if (isSelf(call->getArg(a), self)) return true;
+      return false;
+    };
+    const FunctionDecl* target = callee;
+    if (dispatch && onSelf) {
+      // Under konstruktionen når anropet den slutliga överskuggningen i C.
+      const CXXMethodDecl* final = md->getCorrespondingMethodInClass(&cls);
+      if (final == nullptr || final->isPureVirtual())
+        return "calls pure virtual '" + md->getQualifiedNameAsString() +
+               "' on the object under construction or destruction";
+      target = final;
+    } else if (dispatch && passesSelf()) {
+      return "passes the object under construction or destruction to the dispatching call '" +
+             md->getQualifiedNameAsString() + "'";
+    } else if (dispatch) {
+      target = nullptr;  // når inte objektet
+    }
+    if (target != nullptr) {
+      if (onSelf)
+        if (auto r = pureCallIn(target, cls, nullptr, seen)) return r;
+      for (unsigned a = first; a < call->getNumArgs() && a - first < target->getNumParams(); ++a)
         if (isSelf(call->getArg(a), self))
-          if (auto r = pureCallIn(callee, cls, callee->getParamDecl(a - skip), seen)) return r;
+          if (auto r = pureCallIn(target, cls, target->getParamDecl(a - first), seen)) return r;
     }
   }
   if (const auto* ce = dyn_cast<CXXConstructExpr>(s)) {

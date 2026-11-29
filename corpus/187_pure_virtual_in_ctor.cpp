@@ -74,6 +74,38 @@ struct ViaConditional : Port {
   explicit ViaConditional(const Port& other) : cached(0) { cached = pick(*this, other, true); }
 };
 
+// Objektet som argument till ett dispatchande anrop: implementationerna är
+// inte kända här.
+struct Observer {
+  // rules: STN-52
+  // expect: stone
+  virtual ~Observer() = default;
+  virtual unsigned notify(const Port& p) = 0;
+};
+struct Reader final : Observer {
+  // rules: STN-52
+  // expect: stone: assuming dispatch Port::get
+  unsigned notify(const Port& p) override { return p.get(); }
+};
+struct ViaDispatch : Port {
+  unsigned cached;
+  // rules: STN-115
+  // expect: not-stone: passes the object under construction or destruction to the dispatching call 'Observer::notify'
+  explicit ViaDispatch(Observer& o) : cached(0) { cached = o.notify(*this); }
+};
+
+// En definierad överskuggning i klassen följs: den anropar en ren virtuell.
+struct ViaOverrider : Port {
+  unsigned cached;
+  // rules: STN-115
+  // expect: not-stone: calls pure virtual 'ViaOverrider::raw' on the object under construction or destruction
+  ViaOverrider() : cached(0) { cached = get(); }
+  // rules: STN-52
+  // expect: stone: assuming dispatch ViaOverrider::raw
+  unsigned get() const override { return raw(); }
+  virtual unsigned raw() const = 0;
+};
+
 // En definierad virtuell funktion i klassen själv: definierat.
 struct WithDefault {
   unsigned cached;
@@ -126,6 +158,19 @@ struct ViaConditionalImpl final : ViaConditional {
   // expect: stone
   unsigned get() const override { return 7; }
 };
+struct ViaDispatchImpl final : ViaDispatch {
+  // rules: STN-115
+  // expect: not-stone: calls non-stone 'ViaDispatch::ViaDispatch'
+  explicit ViaDispatchImpl(Observer& o) : ViaDispatch(o) {}
+  // rules: STN-52
+  // expect: stone
+  unsigned get() const override { return 7; }
+};
+struct ViaOverriderImpl final : ViaOverrider {
+  // rules: STN-52
+  // expect: stone
+  unsigned raw() const override { return 7; }
+};
 struct WithDefaultImpl final : WithDefault {
   // rules: STN-52
   // expect: stone
@@ -145,5 +190,7 @@ PORK_RUN_CASES(
     {"ViaFree::ViaFree", [] { ViaFreeImpl d; return d.cached == 7 ? 0 : 1; }},
     {"ViaFreeCast::ViaFreeCast", [] { ViaFreeCastImpl d; return d.cached == 7 ? 0 : 1; }},
     {"ViaConditional::ViaConditional", [] { Fixed o; ViaConditionalImpl d(o); return d.cached == 7 ? 0 : 1; }},
+    {"ViaDispatch::ViaDispatch", [] { Reader r; ViaDispatchImpl d(r); return d.cached == 7 ? 0 : 1; }},
+    {"ViaOverrider::ViaOverrider", [] { ViaOverriderImpl d; return d.cached == 7 ? 0 : 1; }},
     {"WithDefault::WithDefault", [] { WithDefaultImpl d; return d.cached == 1 ? 0 : 1; }})
 #endif

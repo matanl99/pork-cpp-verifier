@@ -1397,4 +1397,11 @@ not one of the implementations a dispatch assumes. When that overrider is pure
 virtual the call is undefined ([class.abstract]/6) and the constructor or
 destructor is not Stone (`calls pure virtual 'Port::get' on the object under
 construction or destruction`). A call that reaches a defined virtual function
-in C is allowed (it is accounted as a dispatch, which includes it).
+in C is allowed (it is accounted as a dispatch, which includes it), and its
+body is followed like a non-virtual member function. When the object goes to
+a function whose body is not in the translation unit (another TU, or none),
+or as an argument to a dispatching call (`o.notify(*this)`: the
+implementations are not known here), what is done with the object is not
+known, and the constructor or destructor is not Stone (`passes the object
+under construction or destruction to 'read', whose body is not in this
+translation unit`, `... to the dispatching call 'Observer::notify'`).
