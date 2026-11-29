@@ -4558,17 +4558,41 @@ static EndReach endReach(const FunctionDecl& fd) {
 }
 
 // STN-115: under C:s konstruktor och destruktor är objektets dynamiska typ C
-// ([class.cdtor]/4); ett virtuellt anrop på *this når den slutliga
+// ([class.cdtor]/4); ett virtuellt anrop på objektet når den slutliga
 // överskuggningen i C, och är den ren virtuell är anropet odefinierat
-// ([class.abstract]/6). Följer *this genom icke-virtuella metoder.
-static std::optional<std::string> pureCallOnThis(const Stmt* s, const CXXRecordDecl& cls,
-                                                 std::set<const FunctionDecl*>& seen) {
+// ([class.abstract]/6). Objektet följs genom icke-virtuella metoder på det och
+// som argument (`read(*this)`, `use(this)`) till funktioner med definition.
+// `self` = parametern som är objektet, nullptr = `this`.
+using SelfSeen = std::set<std::pair<const FunctionDecl*, const VarDecl*>>;
+// Kan uttrycket vara objektet? Casts (`static_cast<const Port&>(*this)`), `*`
+// och `&` är samma objekt; `c ? a : b` kan vara vilken gren som helst, `x, a` är a.
+static bool isSelf(const Expr* e, const VarDecl* self) {
+  if (e == nullptr) return false;
+  e = e->IgnoreParenCasts();
+  if (const auto* u = dyn_cast<UnaryOperator>(e); u != nullptr && (u->getOpcode() == UO_Deref || u->getOpcode() == UO_AddrOf))
+    return isSelf(u->getSubExpr(), self);
+  if (const auto* c = dyn_cast<AbstractConditionalOperator>(e))
+    return isSelf(c->getTrueExpr(), self) || isSelf(c->getFalseExpr(), self);
+  if (const auto* b = dyn_cast<BinaryOperator>(e); b != nullptr && b->getOpcode() == BO_Comma)
+    return isSelf(b->getRHS(), self);
+  if (self == nullptr) return isa<CXXThisExpr>(e);
+  const auto* dr = dyn_cast<DeclRefExpr>(e);
+  return dr != nullptr && dr->getDecl() == self;
+}
+static std::optional<std::string> pureCallOnSelf(const Stmt* s, const CXXRecordDecl& cls, const VarDecl* self,
+                                                 SelfSeen& seen);
+static std::optional<std::string> pureCallIn(const FunctionDecl* fn, const CXXRecordDecl& cls, const VarDecl* self,
+                                             SelfSeen& seen) {
+  const FunctionDecl* def = fn == nullptr ? nullptr : fn->getDefinition();
+  if (def == nullptr || !seen.insert({def, self}).second) return std::nullopt;
+  return pureCallOnSelf(def->getBody(), cls, self, seen);
+}
+static std::optional<std::string> pureCallOnSelf(const Stmt* s, const CXXRecordDecl& cls, const VarDecl* self,
+                                                 SelfSeen& seen) {
   if (s == nullptr) return std::nullopt;
   if (const auto* mc = dyn_cast<CXXMemberCallExpr>(s)) {
     const CXXMethodDecl* md = mc->getMethodDecl();
-    const Expr* obj = mc->getImplicitObjectArgument();
-    bool onThis = obj != nullptr && isa<CXXThisExpr>(obj->IgnoreParenImpCasts());
-    if (md != nullptr && onThis) {
+    if (md != nullptr && isSelf(mc->getImplicitObjectArgument(), self)) {
       const auto* me = dyn_cast<MemberExpr>(mc->getCallee()->IgnoreParens());
       bool qualified = me != nullptr && me->hasQualifier();
       if (md->isVirtual() && !qualified) {
@@ -4576,14 +4600,55 @@ static std::optional<std::string> pureCallOnThis(const Stmt* s, const CXXRecordD
         if (final == nullptr || final->isPureVirtual())
           return "calls pure virtual '" + md->getQualifiedNameAsString() +
                  "' on the object under construction or destruction";
-      } else if (const FunctionDecl* def = md->getDefinition(); def != nullptr && seen.insert(def).second) {
-        if (auto r = pureCallOnThis(def->getBody(), cls, seen)) return r;
+      } else if (auto r = pureCallIn(md, cls, nullptr, seen)) {
+        return r;
       }
     }
   }
+  if (const auto* call = dyn_cast<CallExpr>(s)) {
+    const FunctionDecl* callee = call->getDirectCallee();
+    const auto* md = dyn_cast_or_null<CXXMethodDecl>(callee);
+    if (callee != nullptr && (md == nullptr || !md->isVirtual())) {
+      unsigned skip = isa<CXXOperatorCallExpr>(call) && md != nullptr && md->isInstance() ? 1 : 0;
+      for (unsigned a = skip; a < call->getNumArgs() && a - skip < callee->getNumParams(); ++a)
+        if (isSelf(call->getArg(a), self))
+          if (auto r = pureCallIn(callee, cls, callee->getParamDecl(a - skip), seen)) return r;
+    }
+  }
+  if (const auto* ce = dyn_cast<CXXConstructExpr>(s)) {
+    const CXXConstructorDecl* ctor = ce->getConstructor();
+    for (unsigned a = 0; ctor != nullptr && a < ce->getNumArgs() && a < ctor->getNumParams(); ++a)
+      if (isSelf(ce->getArg(a), self))
+        if (auto r = pureCallIn(ctor, cls, ctor->getParamDecl(a), seen)) return r;
+  }
   for (const Stmt* c : s->children())
-    if (auto r = pureCallOnThis(c, cls, seen)) return r;
+    if (auto r = pureCallOnSelf(c, cls, self, seen)) return r;
   return std::nullopt;
+}
+
+// STN-114 för lambdor i kroppen: varje lambdas operator() (och instanserna av
+// en generisk lambda) får inte nå slutet utan return.
+static bool lambdaFallsOff(const Stmt* s);
+
+static bool lambdaFallsOff(const Stmt* s) {
+  if (s == nullptr) return false;
+  if (const auto* l = dyn_cast<LambdaExpr>(s)) {
+    std::vector<const FunctionDecl*> ops;
+    if (const CXXMethodDecl* op = l->getCallOperator()) {
+      if (const FunctionTemplateDecl* t = op->getDescribedFunctionTemplate())
+        for (const FunctionDecl* inst : t->specializations()) ops.push_back(inst);
+      else
+        ops.push_back(op);
+    }
+    for (const FunctionDecl* op : ops) {
+      if (op->getReturnType()->isVoidType() || !op->hasBody()) continue;
+      if (endReach(*op).fallsOff || lambdaFallsOff(op->getBody())) return true;
+    }
+    return false;  // kroppen är redan granskad via operator()
+  }
+  for (const Stmt* c : s->children())
+    if (lambdaFallsOff(c)) return true;
+  return false;
 }
 
 Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
@@ -4605,11 +4670,11 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
   if (fd.isVariadic()) return "variadic function";
   if (const auto* md = dyn_cast<CXXMethodDecl>(&fd);
       md != nullptr && isa<CXXConstructorDecl, CXXDestructorDecl>(md) && md->getParent()->isPolymorphic()) {
-    std::set<const FunctionDecl*> seen{&fd};
+    SelfSeen seen{{&fd, nullptr}};
     if (const auto* ctor = dyn_cast<CXXConstructorDecl>(md))
       for (const CXXCtorInitializer* init : ctor->inits())
-        if (auto r = pureCallOnThis(init->getInit(), *md->getParent(), seen)) return r;
-    if (auto r = pureCallOnThis(fd.getBody(), *md->getParent(), seen)) return r;
+        if (auto r = pureCallOnSelf(init->getInit(), *md->getParent(), nullptr, seen)) return r;
+    if (auto r = pureCallOnSelf(fd.getBody(), *md->getParent(), nullptr, seen)) return r;
   }
   // STN-113: [[noreturn]] som når sitt slut; STN-114: en funktion med
   // returvärde som når slutet av kroppen utan return ([stmt.return]: odefinierat).
@@ -4620,6 +4685,8 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
     if (!fd.getReturnType()->isVoidType() && end.fallsOff)
       return std::string("the end of the function can be reached without a return");
   }
+  if (fd.hasBody() && lambdaFallsOff(fd.getBody()))
+    return std::string("the end of a lambda can be reached without a return");
 
   TypeRules types(fd.getASTContext(), trust, assumedTypes, summaries);
   if (const auto* md = dyn_cast<CXXMethodDecl>(&fd))
