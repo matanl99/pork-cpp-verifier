@@ -27,7 +27,8 @@ struct Callee {
                               // redovisas som antagande: "std::clamp", "std::optional::reset"
   bool trusted = false;       // deklarationen är märkt pork::trusted
   std::string alias;          // ett annat namn som trust-listan också kan betro:
-                              // "sqrt" för "std::sqrt" (glibc:s ::sqrt via using i std)
+                              // "sqrt" för "std::sqrt" (glibc:s ::sqrt via using i std),
+                              // "std::ranges::__find_if_fn::operator()" för "std::ranges::find_if"
 };
 
 // Aliasfrågor mellan en port och dess implementationer (STN-55), som inte går

@@ -6,6 +6,7 @@
 #include <clang/AST/Decl.h>
 
 #include <memory>
+#include <string>
 
 namespace pork {
 
@@ -29,9 +30,10 @@ struct LoanOptions {
 Reason checkLoans(const clang::FunctionDecl& fd);
 
 // En niebloid i std::ranges (`std::ranges::sort` är ett objekt vars
-// operator() är algoritmen): ett anrop av den är ett anrop av en fri
-// funktion, för både LoanCheck och LocalCheck.
-bool isNiebloid(const clang::FunctionDecl& fd);
+// operator() är algoritmen, av typen `__sort_fn`): algoritmens namn ("sort"),
+// annars tomt. Ett anrop av den är ett anrop av en fri funktion, för både
+// LoanCheck och LocalCheck, och trust-namnet är `std::ranges::sort` (STN-24).
+std::string niebloid(const clang::FunctionDecl& fd);
 
 // Regeln i std-sammanfattningarna för ett anrop av fd (ingen regel: standarden).
 // Samma uppslagning används av LocalCheck (vad en referens från std lånar).

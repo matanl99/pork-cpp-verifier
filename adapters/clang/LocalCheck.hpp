@@ -44,9 +44,10 @@ std::string usrOf(const clang::Decl& d);
 std::string displayName(const clang::FunctionDecl& fd);
 
 // Kvalificerat namn utan templateargument, som matchas mot trust-listan:
-// "std::clamp", "std::optional::reset".
+// "std::clamp", "std::optional::reset", "std::ranges::find_if" (niebloid).
 std::string trustName(const clang::FunctionDecl& fd);
-// Det andra namnet trust-listan godtar ("sqrt" för std::sqrt), annars tomt.
+// Det andra namnet trust-listan godtar ("sqrt" för std::sqrt,
+// "std::ranges::__find_if_fn::operator()" för std::ranges::find_if), annars tomt.
 std::string trustAlias(const clang::FunctionDecl& fd);
 
 // Kvalificerat namn med templateargument, t.ex. "Box<Holder>".

@@ -308,16 +308,6 @@ bool comparison(OverloadedOperatorKind k) {
   }
 }
 
-// En niebloid i std::ranges (`std::ranges::find_if` är ett objekt av typen
-// `__find_if_fn`): algoritmens namn, annars tomt.
-std::string niebloid(const FunctionDecl& fd) {
-  const auto* md = dyn_cast<CXXMethodDecl>(&fd);
-  if (md == nullptr || md->getOverloadedOperator() != OO_Call || !inStd(*md)) return {};
-  llvm::StringRef name = md->getParent()->getName();
-  if (!name.consume_front("__") || !name.consume_back("_fn")) return {};
-  return name.str();
-}
-
 // En iterator: en std-typ märkt [[gsl::Pointer]], eller en pekare
 // (std::array::iterator, int*). Väljer överlagring: move(first, last, d).
 bool iteratorType(QualType t) {
@@ -3463,7 +3453,13 @@ class LoanChecker {
 
 LoanRule libraryRule(const LoanSummaries& lib, const FunctionDecl* fd) { return libraryRuleImpl(lib, fd); }
 
-bool isNiebloid(const FunctionDecl& fd) { return !niebloid(fd).empty(); }
+std::string niebloid(const FunctionDecl& fd) {
+  const auto* md = dyn_cast<CXXMethodDecl>(&fd);
+  if (md == nullptr || md->getOverloadedOperator() != OO_Call || !inStd(*md)) return {};
+  llvm::StringRef name = md->getParent()->getName();
+  if (!name.consume_front("__") || !name.consume_back("_fn")) return {};
+  return name.str();
+}
 
 Reason LoanContext::Impl::run(const FunctionDecl& fd) {
   Summary summary;

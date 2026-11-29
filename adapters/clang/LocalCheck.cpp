@@ -243,11 +243,22 @@ static bool reexportedByStd(const FunctionDecl& fd) {
   return false;
 }
 
+// En std::ranges-algoritm heter som objektet, i typens namnrymd:
+// `std::ranges::__find_if_fn::operator()` -> "std::ranges::find_if".
+static std::string niebloidName(const FunctionDecl& fd) {
+  std::string algorithm = niebloid(fd);
+  if (algorithm.empty()) return {};
+  const auto* ns = dyn_cast<NamespaceDecl>(cast<CXXMethodDecl>(fd).getParent()->getDeclContext()->getRedeclContext());
+  return ns != nullptr ? ns->getQualifiedNameAsString() + "::" + algorithm : std::string();
+}
+
 std::string trustAlias(const FunctionDecl& fd) {
+  if (!niebloidName(fd).empty()) return fd.getQualifiedNameAsString();
   return reexportedByStd(fd) ? fd.getQualifiedNameAsString() : std::string();
 }
 
 std::string trustName(const FunctionDecl& fd) {
+  if (std::string n = niebloidName(fd); !n.empty()) return n;
   if (reexportedByStd(fd)) return "std::" + fd.getNameAsString();
   if (const auto* md = dyn_cast<CXXMethodDecl>(&fd)) {
     if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(md->getParent())) {
@@ -3608,7 +3619,7 @@ class Checker {
     // (std::ranges::sort) är samma sak som en fri funktion.
     bool freeFunction = c.object == nullptr && c.callee->getOverloadedOperator() == OO_None &&
                         !isa<CXXMethodDecl>(c.callee);
-    if (effectHere && inSystemHeader(*c.callee) && (freeFunction || isNiebloid(*c.callee))) {
+    if (effectHere && inSystemHeader(*c.callee) && (freeFunction || !niebloid(*c.callee).empty())) {
       for (const Expr* a : c.args)
         if (const Expr* call = iteratorSource(a)) readCalls_.insert(call);
       return;

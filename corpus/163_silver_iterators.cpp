@@ -16,7 +16,8 @@ struct P {
 };
 
 // Samma form som en planering: ersätt en post med samma nyckel, annars lägg till.
-// rules: SLV-48
+// Trust-filen betror std::ranges::find_if med algoritmens namn.
+// rules: SLV-48, STN-24
 // expect: silver: assuming
 void upsert(std::vector<P>& ps, int k, int v) {
   PORK_PRE(ps.size() < 16);
@@ -47,7 +48,8 @@ void set_value(std::vector<P>& ps, int k, int v) {
   if (it != ps.end()) it->v = v;
 }
 
-// rules: SLV-48
+// Trust-filen betror std::ranges::find med anropsoperatorns namn.
+// rules: SLV-48, STN-24
 // expect: silver: assuming
 bool has(const std::vector<int>& xs, int x) { return std::ranges::find(xs, x) != xs.end(); }
 

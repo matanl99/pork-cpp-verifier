@@ -6,7 +6,8 @@ type __gnu_cxx::__normal_iterator
 __gnu_cxx::__normal_iterator::*
 __gnu_cxx::operator==
 std::find_if
-std::ranges::__find_if_fn::operator()
+std::ranges::find_if
+# Det gamla namnet (anropsoperatorn) gäller också (STN-24).
 std::ranges::__find_fn::operator()
 __gnu_cxx::operator<=>
 __gnu_cxx::operator-
@@ -18,9 +19,9 @@ std::prev
 std::distance
 std::all_of
 std::count
-std::ranges::__any_of_fn::operator()
-std::ranges::__none_of_fn::operator()
-std::ranges::__count_fn::operator()
-std::ranges::__count_if_fn::operator()
-std::ranges::__find_if_not_fn::operator()
+std::ranges::any_of
+std::ranges::none_of
+std::ranges::count
+std::ranges::count_if
+std::ranges::find_if_not
 std::find
