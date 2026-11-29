@@ -4557,6 +4557,35 @@ static EndReach endReach(const FunctionDecl& fd) {
   return out;
 }
 
+// STN-115: under C:s konstruktor och destruktor är objektets dynamiska typ C
+// ([class.cdtor]/4); ett virtuellt anrop på *this når den slutliga
+// överskuggningen i C, och är den ren virtuell är anropet odefinierat
+// ([class.abstract]/6). Följer *this genom icke-virtuella metoder.
+static std::optional<std::string> pureCallOnThis(const Stmt* s, const CXXRecordDecl& cls,
+                                                 std::set<const FunctionDecl*>& seen) {
+  if (s == nullptr) return std::nullopt;
+  if (const auto* mc = dyn_cast<CXXMemberCallExpr>(s)) {
+    const CXXMethodDecl* md = mc->getMethodDecl();
+    const Expr* obj = mc->getImplicitObjectArgument();
+    bool onThis = obj != nullptr && isa<CXXThisExpr>(obj->IgnoreParenImpCasts());
+    if (md != nullptr && onThis) {
+      const auto* me = dyn_cast<MemberExpr>(mc->getCallee()->IgnoreParens());
+      bool qualified = me != nullptr && me->hasQualifier();
+      if (md->isVirtual() && !qualified) {
+        const CXXMethodDecl* final = md->getCorrespondingMethodInClass(&cls);
+        if (final == nullptr || final->isPureVirtual())
+          return "calls pure virtual '" + md->getQualifiedNameAsString() +
+                 "' on the object under construction or destruction";
+      } else if (const FunctionDecl* def = md->getDefinition(); def != nullptr && seen.insert(def).second) {
+        if (auto r = pureCallOnThis(def->getBody(), cls, seen)) return r;
+      }
+    }
+  }
+  for (const Stmt* c : s->children())
+    if (auto r = pureCallOnThis(c, cls, seen)) return r;
+  return std::nullopt;
+}
+
 Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
                      std::map<std::string, Callee>& callees,
                      std::set<std::string>& assumedTypes,
@@ -4574,6 +4603,14 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
         return std::string("an interface contract may only contain PORK_PRE and PORK_POST");
   }
   if (fd.isVariadic()) return "variadic function";
+  if (const auto* md = dyn_cast<CXXMethodDecl>(&fd);
+      md != nullptr && isa<CXXConstructorDecl, CXXDestructorDecl>(md) && md->getParent()->isPolymorphic()) {
+    std::set<const FunctionDecl*> seen{&fd};
+    if (const auto* ctor = dyn_cast<CXXConstructorDecl>(md))
+      for (const CXXCtorInitializer* init : ctor->inits())
+        if (auto r = pureCallOnThis(init->getInit(), *md->getParent(), seen)) return r;
+    if (auto r = pureCallOnThis(fd.getBody(), *md->getParent(), seen)) return r;
+  }
   // STN-113: [[noreturn]] som når sitt slut; STN-114: en funktion med
   // returvärde som når slutet av kroppen utan return ([stmt.return]: odefinierat).
   if (fd.hasBody() && !fd.isMain() && !isInterfaceContract(fd) && !isa<CXXConstructorDecl, CXXDestructorDecl>(fd) &&

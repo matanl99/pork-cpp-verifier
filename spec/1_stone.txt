@@ -1383,3 +1383,13 @@ switch without default may take no case (STN-13), also when every enumerator
 has a case, so `switch (c) { case red: return 1; case green: return 2; }` as
 the last statement is rejected. Paths that end in a [[noreturn]] call or a
 throw do not reach the end.
+
+STN-115  Pure virtual calls during construction and destruction  [rejects]
+In a constructor or destructor of a polymorphic class C, a virtual call on
+*this (directly, in the member initializers, or through non-virtual member
+functions called on *this) reaches the final overrider in C ([class.cdtor]/4),
+not one of the implementations a dispatch assumes. When that overrider is pure
+virtual the call is undefined ([class.abstract]/6) and the constructor or
+destructor is not Stone (`calls pure virtual 'Port::get' on the object under
+construction or destruction`). A call that reaches a defined virtual function
+in C is allowed (it is accounted as a dispatch, which includes it).
