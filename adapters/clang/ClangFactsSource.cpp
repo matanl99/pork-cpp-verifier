@@ -315,6 +315,10 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
       // STN-94: en annan definition i en annan TU (ODR, [basic.def.odr]):
       // vilken som körs avgör länkaren, så ingen av dem får ge domen.
       FunctionFacts& kept = it->second;
+      // Ett annat visningsläge (#line) för samma definition: Analyse väljer efter --only.
+      if (FunctionFacts::Site site{f.file, f.line, f.column};
+          site != FunctionFacts::Site{kept.file, kept.line, kept.column} && !std::ranges::contains(kept.otherSites, site))
+        kept.otherSites.push_back(std::move(site));
       if (kept.definitionHash != f.definitionHash && !kept.trusted && !f.trusted)
         kept.local = "defined differently in the translation units " + files_[firstFile[usr]] + " and " + files_[i] +
                      " (one definition rule)";

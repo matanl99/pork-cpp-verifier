@@ -27,6 +27,21 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
     return analysisFailed;
   }
 
+  // En funktion som visas på flera ställen (#line i olika TU:er) är inom
+  // --only om något visningsläge är det, och skrivs ut där. Varningarnas rader
+  // hör till den TU som gav fakta: de skrivs ut med dess fil.
+  std::map<std::string, std::string> notesFile;
+  if (!only.empty())
+    for (auto& [usr, f] : *facts) {
+      if (underAny(f.file, only)) continue;
+      auto in = std::ranges::find_if(f.otherSites, [&](const FunctionFacts::Site& s) { return underAny(s.file, only); });
+      if (in == f.otherSites.end()) continue;
+      notesFile.emplace(usr, f.file);
+      std::swap(f.file, in->file);
+      std::swap(f.line, in->line);
+      std::swap(f.column, in->column);
+    }
+
   auto verdict = classify(*facts, trust);
   auto inScope = [&](const FunctionFacts& f) { return only.empty() || underAny(f.file, only); };
 
@@ -126,7 +141,8 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
       auto s = flows.find(f->usr);
       if (s == flows.end() || !s->second.known || !verdict.at(f->usr).isStone()) continue;
       for (const FlowNote& n : s->second.noEffect)
-        found.insert({f->file, n.line, n.column, n.what + " has no effect"});
+        found.insert({notesFile.contains(f->usr) ? notesFile.at(f->usr) : f->file, n.line, n.column,
+                      n.what + " has no effect"});
     }
     for (const Warning& w : found) report.warning(w);
   }

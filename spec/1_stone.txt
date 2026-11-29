@@ -580,10 +580,13 @@ Pork shall analyse with each file's compile command, except that warnings
 shall not be errors (-Werror) and GCC's flags for module dependency scanning
 (-fmodules-ts, -fmodule-mapper=, -fdeps-*) shall be dropped.
 
-STN-48  Reported scope  [test: Analyse.OnlyReportsFunctionsUnderTheGivenDirectories, Analyse.OnlyStillClassifiesThroughCalleesOutside, Analyse.OnlyChecksRequirementsInScope, Silver.WantedLimitsTheRootsButNotTheCallees]
+STN-48  Reported scope  [test: Analyse.OnlyReportsFunctionsUnderTheGivenDirectories, Analyse.OnlyStillClassifiesThroughCalleesOutside, Analyse.OnlyChecksRequirementsInScope, Analyse.FunctionShownInSeveralPlacesIsInScopeIfAnyIs, Silver.WantedLimitsTheRootsButNotTheCallees]
 Where --only <dir> is given, pork shall report, prove (Silver) and check
 (STN-45) only functions in files under one of the directories. Functions
-outside shall still be analysed, so that callers see their verdicts.
+outside shall still be analysed, so that callers see their verdicts. A
+function that translation units show in different files (a header behind a
+conditional #line) shall be in scope if any of them is under a directory, and
+shall be reported there, whatever the order of the translation units.
 
 STN-49  assert
 `assert(c)` from <assert.h>/<cassert> as a statement shall be allowed where c

@@ -129,6 +129,15 @@ struct FunctionFacts {
   std::string file;
   unsigned line = 0;
   unsigned column = 0;
+  // Samma definition med andra visningslägen i andra TU:er (en header bakom
+  // en villkorlig #line). Analyse väljer det som ligger inom --only.
+  struct Site {
+    std::string file;
+    unsigned line = 0;
+    unsigned column = 0;
+    bool operator==(const Site&) const = default;
+  };
+  std::vector<Site> otherSites;
   Reason local;                          // brott mot delmängden i själva funktionen
   // --loans=report: lånemodellens dom (Reason: tom = godkänd) och om
   // reglerna (LocalCheck) avvisade, var för sig. nullopt = inte rapporterat.

@@ -20,8 +20,10 @@ class FakeReport : public pork::IReport {
   std::vector<std::string> violations;
   std::vector<std::string> errors;
   std::vector<std::string> strays;
+  std::vector<std::string> sites;
   void function(const pork::FunctionFacts& f, const pork::Verdict&) override {
     functions.push_back(f.name);
+    sites.push_back(f.file + ":" + std::to_string(f.line));
   }
   void violation(const pork::FunctionFacts& f, const pork::Verdict&) override {
     violations.push_back(f.name);
@@ -253,6 +255,35 @@ TEST(Analyse, StrayOccurrenceDeduplicatedAfterOnly) {
   FakeReport rep;
   pork::analyse(src, {}, rep);
   EXPECT_EQ(rep.strays.size(), 1U);  // två visningslägen inom --only: en gång
+}
+
+// En inline-funktion i en header med olika visningslägen i olika TU:er
+// (villkorlig #line): den är inom --only om något av dem är det, och skrivs
+// ut där, oavsett vilken TU som lästes först. Annars försvann domen och
+// kravbrottet, och utgångsstatusen berodde på filordningen.
+TEST(Analyse, FunctionShownInSeveralPlacesIsInScopeIfAnyIs) {
+  for (bool insideFirst : {true, false}) {
+    auto f = at("h", insideFirst ? "in/h.hpp" : "out/h.hpp", insideFirst ? 3 : 40);
+    f.otherSites = {{insideFirst ? "out/h.hpp" : "in/h.hpp", insideFirst ? 40U : 3U, 1}};
+    f.required = true;
+    f.local = "uses global";
+    FakeSource src;
+    src.result = factsOf({f});
+    FakeReport rep;
+    EXPECT_EQ(pork::analyse(src, {}, rep, nullptr, 1, {"in"}), pork::requirementViolated);
+    EXPECT_EQ(rep.violations, (std::vector<std::string>{"h"}));
+    ASSERT_EQ(rep.sites.size(), 1U);
+    EXPECT_EQ(rep.sites[0], "in/h.hpp:3");
+  }
+  auto f = at("h", "out/h.hpp", 40);
+  f.otherSites = {{"elsewhere/h.hpp", 3, 1}};
+  f.required = true;
+  f.local = "uses global";
+  FakeSource src;
+  src.result = factsOf({f});
+  FakeReport rep;
+  EXPECT_EQ(pork::analyse(src, {}, rep, nullptr, 1, {"in"}), pork::ok);  // inget visningsläge inom --only
+  EXPECT_TRUE(rep.functions.empty());
 }
 
 TEST(Analyse, RequiredFunctionThatIsOnlyTrustedIsViolation) {
