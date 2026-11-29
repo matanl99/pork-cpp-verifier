@@ -6,6 +6,9 @@
 #include <pork/annotations.hpp>
 
 #include <memory>
+#include <span>
+#include <string>
+#include <string_view>
 #include <new>
 #include <variant>
 
@@ -224,6 +227,53 @@ int to_address_of(Node& a) { return std::to_address(&a)->value; }
 // expect: stone: assuming std::to_address; requires non-null 'n'
 int to_address_param(const Node* n) { return std::to_address(n)->value; }
 
+// Std-medlemmar (från testsamlingen, false_stone_std_member_null).
+// get() kopierad till en lokal ger samma krav som u.get()->value.
+// rules: STN-112, STN-89
+// expect: stone: assuming std::unique_ptr::get, type std::unique_ptr; requires non-empty 'u'
+int copied_get(const std::unique_ptr<Node>& u) {
+  const Node* p = u.get();
+  return p->value;
+}
+
+// rules: STN-112, STN-89
+// expect: not-stone: loans: passes 'empty', which may be empty, to 'copied_get', which assumes it is not
+int copied_get_empty() {
+  const std::unique_ptr<Node> empty;
+  return copied_get(empty);
+}
+
+// En statisk medlemsfunktion är en fri funktion: find ger null när tecknet saknas.
+// rules: STN-112, STN-89
+// expect: not-stone: loans: dereferences 'p', which may be null
+int traits_find_missing() {
+  const char* p = std::char_traits<char>::find("abc", 3, 'x');
+  return *p;
+}
+
+// rules: STN-112, STN-89
+// expect: stone: assuming std::char_traits::find
+int traits_find_checked() {
+  const char* p = std::char_traits<char>::find("abc", 3, 'b');
+  return p ? *p : 0;
+}
+
+// data() på en tom vy eller span är nullptr.
+// rules: STN-112, STN-89
+// expect: not-stone: loans: dereferences a pointer, which may be null
+int empty_view() {
+  const std::string_view sv;
+  return *sv.data();
+}
+
+// rules: STN-112, STN-89
+// expect: not-stone: loans: dereferences 'p', which may be null
+int empty_span() {
+  const std::span<const int> s;
+  const int* p = s.data();
+  return *p;
+}
+
 #ifdef PORK_RUN
 #include <pork/run.hpp>
 int external(const Node* n) { return n->value; }
@@ -235,5 +285,10 @@ PORK_RUN_CASES(
     {"to_address_null", [] { return to_address_null(nullptr); }},
     {"launder_null", [] { return launder_null(nullptr); }},
     {"to_address_of", [] { Node a{0}; return to_address_of(a); }},
-    {"to_address_param", [] { Node a{0}; return to_address_param(&a); }})
+    {"to_address_param", [] { Node a{0}; return to_address_param(&a); }},
+    {"copied_get_empty", [] { return copied_get_empty(); }},
+    {"traits_find_missing", [] { return traits_find_missing(); }},
+    {"traits_find_checked", [] { return traits_find_checked() == 'b' ? 0 : 1; }},
+    {"empty_view", [] { return empty_view(); }},
+    {"empty_span", [] { return empty_span(); }})
 #endif

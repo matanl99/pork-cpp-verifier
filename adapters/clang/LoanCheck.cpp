@@ -2936,9 +2936,15 @@ class LoanChecker {
     if (const auto* u = dyn_cast<UnaryOperator>(e); u != nullptr && u->getOpcode() == UO_AddrOf) return Null::no;
     if (const auto* mc = dyn_cast<CXXMemberCallExpr>(e)) {
       if (libraryRuleImpl(ctx_.lib, mc->getMethodDecl()).resultNullIfEmpty) {
+        // Som requireFull: kanske tom = kanske null; varken känd full eller
+        // tom (en parameter) = antas inte tom vid ingången, ett krav.
         Null out = Null::no;
-        for (const Place& p : trackedPlaces(mc->getImplicitObjectArgument(), s))
-          if (maybeEmpty(p, s)) out = Null::maybe;
+        for (const Place& p : trackedPlaces(mc->getImplicitObjectArgument(), s)) {
+          if (s.full.contains(p)) continue;
+          if (maybeEmpty(p, s)) return Null::maybe;
+          out = Null::assumed;
+          if (assumed != nullptr) assumed->push_back(p);
+        }
         return out;
       }
     }
@@ -2974,8 +2980,16 @@ class LoanChecker {
       if (callee == nullptr) return Null::maybe;
       bool stdCallee = inStd(*callee) || sm_.isInSystemHeader(callee->getLocation());
       if (!stdCallee) return Null::maybe;
-      // Också operatorer (unique_ptr::operator->: tomheten följs för sig, STN-89).
-      if (isa<CXXMethodDecl>(callee)) return Null::no;
+      // Också operatorer (unique_ptr::operator->: tomheten följs för sig,
+      // STN-89). En statisk medlemsfunktion är en fri funktion
+      // (char_traits::find ger null när tecknet saknas).
+      if (const auto* m = dyn_cast<CXXMethodDecl>(callee); m != nullptr && m->isInstance()) {
+        // data() är null för en tom vektor, vy eller span ([vector.data],
+        // [string.view.cons], [span.cons]); en sträng har alltid sin NUL
+        // ([string.accessors]).
+        if (m->getNameAsString() == "data" && m->getParent()->getName() != "basic_string") return Null::maybe;
+        return Null::no;
+      }
       std::string name = callee->getQualifiedNameAsString();
       if (name == "std::addressof") return Null::no;
       if ((name == "std::to_address" || name == "std::launder") && call->getNumArgs() == 1 &&
@@ -3046,9 +3060,9 @@ class LoanChecker {
   // *b, b->x: en lokal pekare som kan vara null; p.get()->x: p kan vara tom.
   void derefPointer(const Expr* e, const Stmt* at, const State& s) {
     const Expr* x = e->IgnoreParenImpCasts();
-    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(x)) {
-      if (libraryRuleImpl(ctx_.lib, mc->getMethodDecl()).resultNullIfEmpty)
-        requireFull(trackedPlaces(mc->getImplicitObjectArgument(), s), at, s);
+    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(x);
+        mc != nullptr && libraryRuleImpl(ctx_.lib, mc->getMethodDecl()).resultNullIfEmpty) {
+      requireFull(trackedPlaces(mc->getImplicitObjectArgument(), s), at, s);
       return;
     }
     if (types_.owningFields().owningMember(x) != nullptr) {

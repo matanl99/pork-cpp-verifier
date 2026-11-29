@@ -293,9 +293,13 @@ string literal, an array and `std::addressof(x)` are non-null; `nullptr`, a
 call of an own function returning a pointer (STN-11) and a free std function
 returning a pointer (`std::get_if`, `std::strchr`) may be null;
 `std::to_address(p)` and `std::launder(p)` are null when p may be ([pointer.
-conversion], [ptr.launder]). A std member function returning a pointer gives
-an iterator (`xs.begin()` on a std::initializer_list, `v.data()`), whose
-validity is a range question for Silver, as for std iterators. A check makes a pointer non-null on its branch, and a
+conversion], [ptr.launder]); a static member function (`std::char_traits::
+find`) is a free function. `data()` may be null, except on a std::string
+([vector.data], [string.view.cons], [span.cons], [string.accessors]), and
+`u.get()` is null when u may be empty, so a copy of it requires u non-empty
+like `u.get()->m` (STN-89). Another std member function returning a pointer
+gives an iterator (`xs.begin()` on a std::initializer_list), whose validity
+is a range question for Silver, as for std iterators. A check makes a pointer non-null on its branch, and a
 dereference (`*e`, `e->m`) of any pointer expression that may be null is
 rejected: a variable, `?:`, a cast, or a call (`f()->m`). An assignment to
 `(c ? p : q)` may make either of them null. At entry

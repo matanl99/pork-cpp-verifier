@@ -2,3 +2,10 @@ type std::variant
 std::get_if
 std::to_address
 std::launder
+type std::unique_ptr
+std::unique_ptr::get
+std::unique_ptr::unique_ptr
+std::unique_ptr::~unique_ptr
+std::char_traits::find
+type std::basic_string_view
+type std::span
