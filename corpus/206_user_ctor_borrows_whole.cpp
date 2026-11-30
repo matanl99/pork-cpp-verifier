@@ -22,7 +22,7 @@ class Holder {
 using H = Holder<int>;
 
 // rules: STN-62, STN-127
-// expect: not-stone: loans: changes 'v' while 'r' borrows 'v[*]' and is used later
+// expect: not-stone: local variable 'h' has type H (field 'p_' of Holder<int> has type std::vector<int> *)
 int self_grow(std::vector<int>& v) {
   H h{v};
   const int& r = v[0];
@@ -31,7 +31,7 @@ int self_grow(std::vector<int>& v) {
 }
 
 // rules: STN-62, STN-127
-// expect: not-stone: loans: changes 'v' while 'it' borrows 'v[*]' and is used later
+// expect: not-stone: local variable 'h' has type H (field 'p_' of Holder<int> has type std::vector<int> *)
 int self_grow_iter(std::vector<int>& v) {
   H h{v};
   const auto it = v.begin();
@@ -40,7 +40,7 @@ int self_grow_iter(std::vector<int>& v) {
 }
 
 // rules: STN-62, STN-127
-// expect: not-stone: loans:
+// expect: not-stone: local variable 'h' has type const H (field 'p_' of Holder<int> has type std::vector<int> *)
 int direct_grow(std::vector<int>& v) {
   const H h{v};
   v.push_back(1);
@@ -51,7 +51,7 @@ int direct_grow(std::vector<int>& v) {
 // --- Godkänns ---
 
 // rules: STN-62, STN-127, STN-128
-// expect: not-stone: calls 'Holder<int>::Holder', declared in the project, while code is hidden from the analysis with PORK_ANALYSIS
+// expect: not-stone: local variable 'h' has type H (field 'p_' of Holder<int> has type std::vector<int> *)
 int grow_then_read(std::vector<int>& v) {
   H h{v};
   h.grow();

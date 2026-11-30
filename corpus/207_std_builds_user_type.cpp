@@ -21,7 +21,7 @@ class Holder {
 using H = Holder<int>;
 
 // rules: STN-62, STN-127
-// expect: not-stone: loans: changes 'v' while 'r' borrows 'v[*]' and is used later
+// expect: not-stone: local variable 'hs' has type std::vector<H> (template argument Holder<int> of std::vector<Holder<int>> is not a value type (field 'p_' of Holder<int> has type std::vector<int> *))
 int vec_emplace(std::vector<int>& v) {
   std::vector<H> hs;
   hs.emplace_back(v);
@@ -31,7 +31,7 @@ int vec_emplace(std::vector<int>& v) {
 }
 
 // rules: STN-62, STN-127
-// expect: not-stone: loans: changes 'v' while 'r' borrows 'v[*]' and is used later
+// expect: not-stone: local variable 'o' has type std::optional<H> (template argument Holder<int> of std::optional<Holder<int>> is not a value type (field 'p_' of Holder<int> has type std::vector<int> *))
 int opt_emplace(std::vector<int>& v) {
   std::optional<H> o;
   o.emplace(v);
@@ -41,7 +41,7 @@ int opt_emplace(std::vector<int>& v) {
 }
 
 // rules: STN-62, STN-127
-// expect: not-stone: loans: changes 'v' while 'r' borrows 'v[*]' and is used later
+// expect: not-stone: local variable 'o' has type std::optional<H> (template argument Holder<int> of std::optional<Holder<int>> is not a value type (field 'p_' of Holder<int> has type std::vector<int> *))
 int opt_in_place(std::vector<int>& v) {
   std::optional<H> o{std::in_place, v};
   const int& r = v[0];
@@ -50,7 +50,7 @@ int opt_in_place(std::vector<int>& v) {
 }
 
 // rules: STN-62, STN-127
-// expect: not-stone: loans: changes 'v' while 'r' borrows 'v[*]' and is used later
+// expect: not-stone: local variable 'u' has type __detail::__unique_ptr_t<Holder<int>> (template argument Holder<int> of std::unique_ptr<Holder<int>> is not a value type (field 'p_' of Holder<int> has type std::vector<int> *))
 int make_unique_holder(std::vector<int>& v) {
   auto u = std::make_unique<H>(v);
   const int& r = v[0];
@@ -61,7 +61,7 @@ int make_unique_holder(std::vector<int>& v) {
 // --- Godkänns ---
 
 // rules: STN-62, STN-127, STN-128
-// expect: not-stone: calls 'Holder<int>::Holder', declared in the project, while code is hidden from the analysis with PORK_ANALYSIS
+// expect: not-stone: local variable 'hs' has type std::vector<H> (template argument Holder<int> of std::vector<Holder<int>> is not a value type (field 'p_' of Holder<int> has type std::vector<int> *))
 int vec_emplace_unused(std::vector<int>& v) {
   std::vector<H> hs;
   hs.emplace_back(v);

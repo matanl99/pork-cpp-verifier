@@ -46,7 +46,10 @@ value types. Owned arrays (STN-75) are storage, not values.
 STN-4  Trusted types
 Where the trust file contains `type X`, an instance of class template X
 whose type arguments are all value types shall be a value type, reported as
-the assumption `type X`.
+the assumption `type X`. This applies to library types only, declared in a
+system header: a class template in the project is a value type only by its
+own fields and bases, whatever the trust file says (`type Holder` does not
+make a class with a field `std::vector<int>* p_` a value type).
 
 STN-63  Recursive types
 A struct that contains itself through the type arguments of a trusted type

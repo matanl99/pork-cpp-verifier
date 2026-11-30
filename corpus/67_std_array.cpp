@@ -222,7 +222,8 @@ int c_array_field() {
   return w.a[0];
 }
 
-// En betrodd egen mall med ett arrayfält av pekare: typen litas på, men
+// En egen mall med ett arrayfält av pekare och `type Holder` i trust-filen:
+// trust-filen gäller bara bibliotekstyper (STN-4), så fälten prövas och
 // elementen får inte vara lån.
 template <class T>
 struct Holder {
@@ -230,7 +231,7 @@ struct Holder {
 };
 
 // rules: STN-75, STN-4
-// expect: not-stone: array field of Holder<int> with elements of type int *
+// expect: not-stone: local variable 'h' has type Holder<int> (field 'slots' of Holder<int> has type int *[2] (element type int *))
 int trusted_pointer_array(int x) {
   Holder<int> h{{&x, &x}};
   return x;
@@ -301,8 +302,8 @@ void two_cells(FixedBuffer& b) { change_chars(b.data[0], b.data[7]); }
 #include <pork/run.hpp>
 PORK_RUN_CASES(
     // Initiering (G4, MSan): alla element är satta efter konstruktionen.
-    {"FixedBuffer::FixedBuffer@250", [] { FixedBuffer b; int s = 0; for (char c : b.data) s += c; return s; }},
-    {"FixedBuffer::FixedBuffer@253", [] { FixedBuffer b('a'); return b.data[0] == 'a' && b.data[7] == 0 ? 0 : 1; }},
+    {"FixedBuffer::FixedBuffer@251", [] { FixedBuffer b; int s = 0; for (char c : b.data) s += c; return s; }},
+    {"FixedBuffer::FixedBuffer@254", [] { FixedBuffer b('a'); return b.data[0] == 'a' && b.data[7] == 0 ? 0 : 1; }},
     {"literal_buffer", [] { return literal_buffer() == 'o' ? 0 : 1; }},
     {"default_buffer", [] { return default_buffer() == 0 ? 0 : 1; }},
     // Skrivning genom indexering ändrar bara elementet.

@@ -597,12 +597,12 @@ class TypeRules {
     rd = rd->getDefinition();
     if (!seen.insert(c.getTypePtr()).second) return false;
     bool system = ctx_.getSourceManager().isInSystemHeader(rd->getLocation());
-    // En betrodd egen typ (`type X`, STN-4) är en värdetyp: som std-typerna
-    // räknas bara dess publika gränssnitt, inte privata pekarfält.
+    // En biblioteksklass: bara dess publika gränssnitt räknas, inte privata
+    // pekarfält. En klass i projektet granskas på sina fält (STN-4).
     std::string name = rd->getQualifiedNameAsString();
     if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd))
       name = spec->getSpecializedTemplate()->getQualifiedNameAsString();
-    if (system || trust_.types.contains(name)) {
+    if (system) {
       // Bara det publika gränssnittet: libstdc++:s interna fält och metoder
       // (`_M_data()` i basic_string) är inte åtkomliga för användaren.
       for (const CXXMethodDecl* m : rd->methods()) {
@@ -901,7 +901,11 @@ class TypeRules {
       // STN-88: delat ägande, aldrig en värdetyp (inte heller med `type
       // std::shared_ptr` i trust-filen): två olika vägar kan vara samma objekt.
       if (sharedOwnership(tmpl)) return name + " shares ownership (two values may be the same object)";
-      if (trust_.types.contains(tmpl)) {
+      // STN-4: `type X` gäller bibliotekstyper (i en systemheader), vars
+      // fält pork inte ska tolka. En typ i projektet prövas på sina fält som
+      // vilken typ som helst: trust-filen kan inte göra ett handtag
+      // (`std::vector<int>* p_`) till en värdetyp.
+      if (trust_.types.contains(tmpl) && decl.getASTContext().getSourceManager().isInSystemHeader(decl.getLocation())) {
         for (const TemplateArgument& a : spec->getTemplateArgs().asArray())
           if (auto r = templateArgReason(a, name)) return r;
         assumed_.insert("type " + tmpl);
