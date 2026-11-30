@@ -1545,6 +1545,9 @@ rejected: `changes 'v' while 'r' borrows 'v[*]' and is used later`).
 borrows both `v` and what `v` owns: it may keep `&v` and change `v` through
 it later (a non-const member function changes `v`), or keep `v.data()`. A std
 constructor (`std::span`, `std::string_view`) borrows what `v` owns only.
+The same holds when std code builds a user type from `v` (`hs.emplace_back(v)`,
+`o.emplace(v)`, `std::optional<H>{std::in_place, v}`, `std::make_unique<H>(v)`):
+a std type with a user type among its template arguments counts as one.
 
 STN-124  Destruction uses loans  [rejects]
 An object whose destruction runs user code (a user-provided destructor in its

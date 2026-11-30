@@ -1,0 +1,12 @@
+type Holder
+Holder::*
+type std::vector
+std::vector::*
+type std::allocator
+std::allocator::*
+type std::optional
+std::optional::*
+type std::unique_ptr
+std::unique_ptr::*
+std::make_unique
+std::ranges::find_if
