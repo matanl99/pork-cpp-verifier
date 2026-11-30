@@ -164,7 +164,8 @@ protect what it refers to. Called on a const object, its result shall only
 be used for reading: converted to a value, compared, tested as bool, bound
 to a `const T&` or `const T*`, copied, passed to a by-value or `const T&`
 parameter, used to call a const member function, or returned. Any other use
-shall be rejected.
+shall be rejected. For views whose const is shallow (`std::span<T>`,
+iterators), copies and iterators are covered by STN-123.
 
 STN-66  Constructors
 A user-provided constructor of a value type or object type (STN-50) shall be
@@ -1477,3 +1478,36 @@ initializer shall not use *this, such as a field declared later (`not-stone:
 in the implicit default constructor of G, run by 'std::vector<G>::vector':
 initializer of field 'k' uses *this`). The std code value-initializes, so a
 field without an initializer is zero and not rejected on this path.
+
+STN-123  Const views  [rejects]
+A writable view is a type whose const does not protect what it refers to: a
+pointer to a non-const object; a std type with a public const member function
+that returns a non-const `T&` or `T*`, or a writable view by value
+(`std::span<T>`, the iterators of a container of non-const T; not
+`std::span<const T>` or `std::string_view`), or with a public field that is
+one; a user class with a field or base that is one (reference fields are
+context references, STN-53). An object of such a type that is const (a const
+reference parameter, a field read through const `*this` or a const
+reference, a const local) shall only be used for reading, as in STN-70, also
+through iterators and copies:
+(a) the result of a const member function of a std type that returns a
+writable view by value (`begin`, `end`, `rbegin`, `first`, `subspan`) shall
+be bound to a const local, compared, converted to a type that is not a
+writable view (`std::span<const T>`), used to call a const member function
+that does not give write access, or passed to a user function that takes it
+as const; otherwise `not-stone: writable view through a const
+std::span<unsigned int> (its const is shallow; only reads are allowed)`;
+(b) a range-for over it shall have a const reference as loop variable, or a
+copy that is not itself a writable view (`range-for variable 'x' gives write
+access through a const std::span<unsigned int>`);
+(c) it shall not be copied into an object that is not const: a non-const
+local, a structured binding, a by-value parameter, a field, a return value,
+an assignment (`copy of a const std::span<unsigned int> gives write access`);
+a const local or a const by-value parameter keeps the rule for the copy;
+(d) it shall not be passed by reference to a std function or an implicit
+member function, which may copy it or write through it (`passes a const
+std::span<unsigned int> to 'std::ranges::fill', which may copy it or write
+through it`); comparison operators only read.
+A user function that takes it by const reference is analysed under the same
+rule. A by-value `std::span<T>` parameter, or a struct with one, is not const:
+writes through it are visible in the signature.

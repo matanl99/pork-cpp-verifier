@@ -1,0 +1,16 @@
+type std::span
+std::span::*
+type std::unique_ptr
+std::unique_ptr::*
+type std::vector
+std::vector::*
+type std::allocator
+std::allocator::*
+type __gnu_cxx::__normal_iterator
+__gnu_cxx::__normal_iterator::*
+__gnu_cxx::operator==
+__gnu_cxx::operator!=
+type std::reverse_iterator
+std::reverse_iterator::*
+std::fill
+std::ranges::fill

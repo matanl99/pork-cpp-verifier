@@ -564,6 +564,71 @@ class TypeRules {
   // Värde eller lånevärde.
   bool isValueOrLoan(QualType t) { return isValueType(t) || isLoanValue(t); }
 
+  // STN-123: en skrivbar vy, en typ vars const är grunt. En pekare till ett
+  // icke-const objekt; en std-typ med en publik const-metod som ger icke-const
+  // T&/T* eller en skrivbar vy som värde (std::span<T>, iteratorer över
+  // icke-const element; inte span<const T> eller string_view), eller ett
+  // publikt fält som är en; en egen klass med ett fält eller en bas som är en.
+  // Referensfält räknas inte: de är kontextreferenser (STN-53).
+  bool writableView(QualType t) {
+    if (t.isNull()) return false;
+    const Type* key = t.getCanonicalType().getUnqualifiedType().getTypePtr();
+    if (auto it = writableViews_.find(key); it != writableViews_.end()) return it->second;
+    std::set<const Type*> seen;
+    bool w = writableView(t, seen);
+    writableViews_[key] = w;
+    return w;
+  }
+
+ private:
+  bool writableView(QualType t, std::set<const Type*>& seen) {
+    if (t.isNull()) return false;
+    QualType c = t.getCanonicalType().getUnqualifiedType();
+    if (c->isReferenceType()) return false;
+    if (c->isPointerType()) {
+      QualType p = c->getPointeeType();
+      return !p.isConstQualified() && !p->isFunctionType();
+    }
+    if (const ArrayType* a = ctx_.getAsArrayType(c)) return writableView(a->getElementType(), seen);
+    const CXXRecordDecl* rd = c->getAsCXXRecordDecl();
+    if (rd == nullptr || !rd->hasDefinition()) return false;
+    rd = rd->getDefinition();
+    if (!seen.insert(c.getTypePtr()).second) return false;
+    bool system = ctx_.getSourceManager().isInSystemHeader(rd->getLocation());
+    if (system) {
+      // Bara det publika gränssnittet: libstdc++:s interna fält och metoder
+      // (`_M_data()` i basic_string) är inte åtkomliga för användaren.
+      for (const CXXMethodDecl* m : rd->methods()) {
+        if (m->isStatic() || !m->isConst() || m->getAccess() != AS_public) continue;
+        // Reserverade namn är implementationens (`_M_const_cast()` i
+        // libstdc++:s const_iterator för map/set ger en icke-const iterator).
+        if (const IdentifierInfo* id = m->getIdentifier(); id != nullptr && id->getName().starts_with("_")) continue;
+        QualType r = m->getReturnType();
+        if (r->isReferenceType() || r->isPointerType()) {
+          QualType p = r->getPointeeType();
+          if (p->isFunctionType()) continue;
+          if (!p.isConstQualified()) return true;
+          if (writableView(p, seen)) return true;
+        } else if (writableView(r, seen)) {
+          return true;
+        }
+      }
+      for (const FieldDecl* f : rd->fields())
+        if (f->getAccess() == AS_public && !f->getName().starts_with("_") && !f->getType()->isReferenceType() &&
+            writableView(f->getType(), seen))
+          return true;
+      return false;
+    }
+    for (const FieldDecl* f : rd->fields())
+      if (!f->getType()->isReferenceType() && writableView(f->getType(), seen)) return true;
+    for (const CXXBaseSpecifier& b : rd->bases())
+      if (writableView(b.getType(), seen)) return true;
+    return false;
+  }
+  std::map<const Type*, bool> writableViews_;
+
+ public:
+
   // STN-71: elementet i en initializer_list-parameter: en värdetyp, eller en
   // initializer_list av sådana (nästlade listor).
   std::optional<std::string> whyNotListElement(QualType t) {
@@ -1422,6 +1487,15 @@ class Checker {
     QualType vt = var->getType();
     const auto* ref = vt->getAs<LValueReferenceType>();
     if (vt->isRValueReferenceType()) return "range-for variable '" + var->getNameAsString() + "' is T&&";
+    // STN-123: över en const vy med skrivbara element bara läsande: const T&
+    // eller en kopia som inte själv är en skrivbar vy.
+    if (std::optional<QualType> t = span ? constView(range) : std::nullopt) {
+      bool reads = ref != nullptr ? ref->getPointeeType().isConstQualified()
+                                  : vt.isConstQualified() || !types_.writableView(vt);
+      if (!reads)
+        return "range-for variable '" + var->getNameAsString() + "' gives write access through a const " +
+               types_.typeName(*t) + " (its const is shallow; only reads are allowed)";
+    }
     // STN-72: en loopvariabel som kopia kopieras varje varv.
     if (auto r = copiedBy(var->getInit())) return r;
     // STN-71: över nästlade listor är elementet en inre lista, en vy som
@@ -1822,6 +1896,11 @@ class Checker {
   // `lhs = rhs` (även op=): rhs får vara ett anrop med sidoeffekt, men dess
   // T&-argument får inte överlappa tilldelningsmålet.
   Reason assignment(const Expr* lhs, const Expr* rhs) {
+    // STN-123: tilldelning är en kopia; målet är aldrig const.
+    if (types_.writableView(lhs->getType()))
+      if (std::optional<QualType> t = constView(rhs))
+        return "copy of a const " + types_.typeName(*t) +
+               " gives write access (its const is shallow; only reads are allowed)";
     if (auto r = written(lhs)) return r;
     if (std::optional<Path> target = pathOf(lhs)) noteWrite(*target);
     else noteUnknownWrite();
@@ -2246,6 +2325,7 @@ class Checker {
     }
     if (const auto* ce = dyn_cast<CXXConstructExpr>(e)) {
       const CXXConstructorDecl* ctor = ce->getConstructor();
+      if (auto r = viewCopy(*ce)) return r;  // STN-123
       if (isUninitializedConstruct(ce))
         return "default-initialized " + recordName(*ctor->getParent()) +
                " (fields not initialized)";
@@ -2419,6 +2499,7 @@ class Checker {
   // Inte via expr(): uttrycket har basens typ, som kan vara en objekttyp.
   Reason constructorCall(const CXXConstructExpr& ce) {
     const CXXConstructorDecl* ctor = ce.getConstructor();
+    if (auto r = viewCopy(ce)) return r;  // STN-123
     if (ctor->isTrivial()) return args(ce.arguments());
     if (ctor->isDefaultConstructor() && !ctor->isUserProvided() &&
         !ctor->getASTContext().getSourceManager().isInSystemHeader(ctor->getLocation())) {
@@ -3508,8 +3589,11 @@ class Checker {
     if (md == nullptr || !md->isConst() || c.object == nullptr || c.call == nullptr) return std::nullopt;
     if (!md->getASTContext().getSourceManager().isInSystemHeader(md->getLocation())) return std::nullopt;
     QualType rt = md->getReturnType();
-    if (!rt->isLValueReferenceType() && !rt->isPointerType()) return std::nullopt;
-    if (rt->getPointeeType().isConstQualified()) return std::nullopt;
+    bool access = rt->isLValueReferenceType() || rt->isPointerType();
+    if (access && rt->getPointeeType().isConstQualified()) return std::nullopt;
+    // STN-123: en skrivbar vy som värde (begin(), first()) ur ett const-objekt.
+    bool view = !access && types_.writableView(rt);
+    if (!access && !view) return std::nullopt;
     // Objektet före clangs implicita const-konvertering för const-metoden.
     const Expr* obj = c.object->IgnoreParens();
     for (const auto* ic = dyn_cast<ImplicitCastExpr>(obj); ic != nullptr && ic->getCastKind() == CK_NoOp;
@@ -3518,9 +3602,163 @@ class Checker {
     QualType ot = obj->getType();
     if (c.arrow && ot->isPointerType()) ot = ot->getPointeeType();
     if (!ot.isConstQualified()) return std::nullopt;
+    // En vy ur något som självt inte är en skrivbar vy (const vector,
+    // niebloid-objektet i std::ranges) ger inte skrivåtkomst via const.
+    if (view && !types_.writableView(ot)) return std::nullopt;
+    if (view) {
+      if (readOnlyViewUse(c.call)) return std::nullopt;
+      return "writable view through a const " + types_.typeName(ot.getUnqualifiedType()) +
+             " (its const is shallow; only reads are allowed)";
+    }
     if (readOnlyUse(c.call)) return std::nullopt;
     return "writable access through a const " + types_.typeName(ot.getUnqualifiedType()) +
            " (its const is shallow; only reads are allowed)";
+  }
+
+  // STN-123: e är ett const-objekt (inte en temporär) av en skrivbar vytyp:
+  // en const-referensparameter, ett fält genom const *this, en const lokal.
+  // Typen för meddelandet, annars nullopt.
+  std::optional<QualType> constView(const Expr* e) {
+    if (e == nullptr) return std::nullopt;
+    const Expr* x = e->IgnoreParens();
+    while (const auto* ic = dyn_cast<ImplicitCastExpr>(x)) {
+      CastKind k = ic->getCastKind();
+      if (k != CK_NoOp && k != CK_DerivedToBase && k != CK_UncheckedDerivedToBase) break;
+      x = ic->getSubExpr()->IgnoreParens();
+    }
+    if (isa<MaterializeTemporaryExpr>(x) || !x->isGLValue()) return std::nullopt;
+    QualType t = x->getType();
+    if (!t.isConstQualified() || !types_.writableView(t)) return std::nullopt;
+    return t.getUnqualifiedType();
+  }
+
+  // STN-123: en skrivbar vy (värde) ur ett const-objekt används bara läsande:
+  // bunden till en const lokal, jämförd, konverterad till en typ som inte är
+  // en skrivbar vy (span<const T>), objekt för en const-metod som inte ger
+  // skrivåtkomst, eller argument till en egen funktion som tar den som const.
+  bool readOnlyViewUse(const Expr* e) {
+    auto& ctx = const_cast<ASTContext&>(types_.context());
+    const Stmt* cur = e;
+    for (;;) {
+      auto parents = ctx.getParents(*cur);
+      if (parents.size() != 1) return false;
+      if (const auto* vd = parents[0].get<VarDecl>()) {
+        QualType t = vd->getType();
+        return t->isReferenceType() ? t->getPointeeType().isConstQualified() : t.isConstQualified();
+      }
+      const Stmt* up = parents[0].get<Stmt>();
+      if (up == nullptr) return false;
+      if (const auto* ic = dyn_cast<ImplicitCastExpr>(up)) {
+        if (ic->getCastKind() != CK_NoOp) return false;
+        cur = up;
+        continue;
+      }
+      if (isa<ParenExpr, MaterializeTemporaryExpr, ExprWithCleanups, CXXBindTemporaryExpr>(up)) {
+        cur = up;
+        continue;
+      }
+      if (const auto* ce = dyn_cast<CXXConstructExpr>(up)) return !types_.writableView(ce->getType());
+      if (const auto* b = dyn_cast<BinaryOperator>(up)) return b->isComparisonOp();
+      if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(up))
+        if (oc->isComparisonOp()) return true;
+      if (const auto* m = dyn_cast<MemberExpr>(up)) {
+        const auto* method = dyn_cast<CXXMethodDecl>(m->getMemberDecl());
+        if (method == nullptr || !method->isConst()) return false;
+        QualType r = method->getReturnType();
+        if (r->isReferenceType() || r->isPointerType())
+          return r->getPointeeType().isConstQualified() && !types_.writableView(r->getPointeeType());
+        return !types_.writableView(r);
+      }
+      if (const auto* call = dyn_cast<CallExpr>(up)) {
+        const FunctionDecl* f = call->getDirectCallee();
+        if (f == nullptr || inSystemHeader(*f) || isa<CXXOperatorCallExpr>(call)) return false;
+        for (unsigned i = 0; i < call->getNumArgs() && i < f->getNumParams(); ++i) {
+          if (call->getArg(i) != cur) continue;
+          QualType p = f->getParamDecl(i)->getType();
+          return p->isReferenceType() ? p->getPointeeType().isConstQualified() : p.isConstQualified();
+        }
+        return false;
+      }
+      return false;
+    }
+  }
+
+  // STN-123: hamnar kopian e i ett const-objekt? En const lokal (också en
+  // structured binding), en const&-bindning, en const värdeparameter eller
+  // en fångst i en lambda som inte är mutable.
+  bool constDestination(const Expr* e) {
+    auto& ctx = const_cast<ASTContext&>(types_.context());
+    const Stmt* cur = e;
+    for (;;) {
+      auto parents = ctx.getParents(*cur);
+      if (parents.size() != 1) return false;
+      if (const auto* vd = parents[0].get<VarDecl>()) {
+        QualType t = vd->getType();
+        return t->isReferenceType() ? t->getPointeeType().isConstQualified() : t.isConstQualified();
+      }
+      const Stmt* up = parents[0].get<Stmt>();
+      if (up == nullptr) return false;
+      if (const auto* ic = dyn_cast<ImplicitCastExpr>(up)) {
+        if (ic->getCastKind() != CK_NoOp) return false;
+        cur = up;
+        continue;
+      }
+      if (isa<ParenExpr, MaterializeTemporaryExpr, ExprWithCleanups, CXXBindTemporaryExpr, InitListExpr,
+              CXXParenListInitExpr>(up)) {
+        cur = up;
+        continue;
+      }
+      if (const auto* lambda = dyn_cast<LambdaExpr>(up)) return !lambda->isMutable();
+      if (const auto* call = dyn_cast<CallExpr>(up)) {
+        const FunctionDecl* f = call->getDirectCallee();
+        if (f == nullptr) return false;
+        unsigned first = isa<CXXOperatorCallExpr>(call) && isa<CXXMethodDecl>(f) ? 1 : 0;
+        for (unsigned i = first; i < call->getNumArgs(); ++i)
+          if (call->getArg(i) == cur)
+            return i - first < f->getNumParams() && f->getParamDecl(i - first)->getType().isConstQualified();
+        return false;
+      }
+      return false;
+    }
+  }
+
+  // STN-123: en kopia av ett const-objekt av en skrivbar vytyp till något som
+  // inte är const ger skrivåtkomst till det vyn pekar på. Egna konstruktorer
+  // granskas i sin kropp (parametern är const där).
+  Reason viewCopy(const CXXConstructExpr& ce) {
+    const CXXConstructorDecl* ctor = ce.getConstructor();
+    if (ctor->isUserProvided() && !inSystemHeader(*ctor)) return std::nullopt;
+    if (!types_.writableView(ce.getType())) return std::nullopt;
+    for (const Expr* a : ce.arguments())
+      if (std::optional<QualType> t = constView(a); t && !constDestination(&ce))
+        return "copy of a const " + types_.typeName(*t) +
+               " gives write access (its const is shallow; only reads are allowed)";
+    return std::nullopt;
+  }
+
+  // STN-123: ett const-objekt av en skrivbar vytyp som referensargument till
+  // std eller en implicit medlemsfunktion (kopieringstilldelning), som kan
+  // kopiera det eller skriva genom det. Jämförelser läser.
+  Reason viewArgument(const CallParts& c) {
+    const FunctionDecl& f = *c.callee;
+    const auto* md = dyn_cast<CXXMethodDecl>(&f);
+    bool implicit = md != nullptr && !md->isUserProvided();
+    if (!inSystemHeader(f) && !implicit) return std::nullopt;
+    switch (f.getOverloadedOperator()) {
+      case OO_EqualEqual: case OO_ExclaimEqual: case OO_Less: case OO_Greater: case OO_LessEqual:
+      case OO_GreaterEqual: case OO_Spaceship:
+        return std::nullopt;
+      default:
+        break;
+    }
+    if (isa<CXXConstructorDecl>(f)) return std::nullopt;  // viewCopy
+    for (unsigned i = 0; i < c.args.size(); ++i) {
+      if (i < f.getNumParams() && !f.getParamDecl(i)->getType()->isReferenceType()) continue;  // kopia: viewCopy
+      if (std::optional<QualType> t = constView(c.args[i]))
+        return "passes a const " + types_.typeName(*t) + " to '" + (niebloidName(f).empty() ? displayName(f) : niebloidName(f)) +
+               "', which may copy it or write through it (its const is shallow; only reads are allowed)";
+    }
+    return std::nullopt;
   }
 
   static bool constTarget(QualType t) {
@@ -3631,6 +3869,7 @@ class Checker {
         if (const auto* md = dyn_cast<CXXMethodDecl>(c.callee))
           if (const CXXMemberCallExpr* rc = a != nullptr ? handedOver(*md, a) : nullptr) effectGranted_.insert(rc);
     if (auto r = shallowConst(c)) return r;
+    if (auto r = viewArgument(c)) return r;  // STN-123
     if (effectHere)
       if (const CallExpr* algorithm = eraseRemove(c)) effectGranted_.insert(algorithm);
     positionReads(c, effectHere);
