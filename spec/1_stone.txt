@@ -1541,6 +1541,10 @@ STN-127  Writes through references and borrowing constructors  [rejects]
 binding of `auto& [a, b] = e`, writes through it: the loan it carries is used
 there, so it shall be valid (`int& r = v[0]; v.push_back(1); r = 3;` is
 rejected: `changes 'v' while 'r' borrows 'v[*]' and is used later`).
+(b) An object built by a user constructor that takes a non-const `T& v`
+borrows both `v` and what `v` owns: it may keep `&v` and change `v` through
+it later (a non-const member function changes `v`), or keep `v.data()`. A std
+constructor (`std::span`, `std::string_view`) borrows what `v` owns only.
 
 STN-124  Destruction uses loans  [rejects]
 An object whose destruction runs user code (a user-provided destructor in its

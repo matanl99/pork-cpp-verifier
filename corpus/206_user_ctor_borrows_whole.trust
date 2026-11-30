@@ -1,0 +1,7 @@
+type Holder
+Holder::*
+type std::vector
+std::vector::*
+type std::allocator
+std::allocator::*
+std::__normal_iterator::*

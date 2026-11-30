@@ -1780,8 +1780,19 @@ class LoanChecker {
         got = a->isGLValue() ? heldBy(a, s) : values(a, s);
       else if (inStd(*ctor) && scalarCopiedInto(a->getType(), c->getType()))
         continue;  // `std::pair<const int, std::string_view>{1, s}`: en kopia av talet
-      else if (!param.isNull() && param->isReferenceType())
-        for (PlaceRef& r : (got = places(a, s))) r.place = opened(r.place), r.loan = -1;
+      else if (!param.isNull() && param->isReferenceType()) {
+        // En std-konstruktor (span, string_view) lånar lagringen under
+        // argumentet. En egen konstruktor med icke-const T& kan spara `&v` och
+        // sedan ändra hela objektet (`p_->push_back`), eller spara lagringen
+        // (`v.data()`): den lånar både v och det under v (F-10).
+        bool whole = !inStd(*ctor) && !sm_.isInSystemHeader(ctor->getLocation()) &&
+                     !param->getPointeeType().isConstQualified();
+        for (PlaceRef& r : (got = places(a, s))) {
+          r.loan = -1;
+          if (whole) out.push_back(r);
+          r.place = opened(r.place);
+        }
+      }
       out.insert(out.end(), got.begin(), got.end());
     }
     return out;
