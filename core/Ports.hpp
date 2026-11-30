@@ -18,6 +18,10 @@ class IFactsSource {
   // Efter collect(): krav utanför funktionskroppar (BRZ-6), sorterade. Samma
   // förekomst (occurrence) kan stå flera gånger med olika visningsläge.
   virtual std::vector<StrayRequirement> strayRequirements() const { return {}; }
+  // Efter collect(): platser ("fil:rad") där projektkod döljs för analysen med
+  // PORK_ANALYSIS (STN-128), sorterade. Då gäller trust-filen inte för
+  // funktioner som deklareras i projektet.
+  virtual std::vector<std::string> hiddenCode() const { return {}; }
 };
 
 // Ett körtidsfel (eller saknat kontrakt) som bevisaren hittade.

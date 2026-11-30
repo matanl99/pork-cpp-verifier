@@ -1549,6 +1549,17 @@ The same holds when std code builds a user type from `v` (`hs.emplace_back(v)`,
 `o.emplace(v)`, `std::optional<H>{std::in_place, v}`, `std::make_unique<H>(v)`):
 a std type with a user type among its template arguments counts as one.
 
+STN-128  Code hidden from the analysis  [rejects]
+pork defines `PORK_ANALYSIS`, so code that a conditional on it skips is seen
+by the compiler but not by the analysis. Where a project file (not a system
+header, not `pork/annotations.hpp`) in an analysed translation unit has such
+skipped code, the trust file shall not apply to functions declared in the
+project: a call to one is rejected (`calls 'ext', declared in the project,
+while code is hidden from the analysis with PORK_ANALYSIS (file:line); the
+trust file does not cover it then`). `pork::trusted` and functions declared
+in system headers are unaffected; skipped code that nothing trusted stands in
+for (a `main` for the build) changes no verdict.
+
 STN-124  Destruction uses loans  [rejects]
 An object whose destruction runs user code (a user-provided destructor in its
 type, a field, a base, or a type argument of a std template such as

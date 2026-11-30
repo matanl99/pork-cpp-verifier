@@ -26,9 +26,11 @@ class ClangFactsSource : public IFactsSource {
 
   std::expected<FactsMap, std::string> collect() override;
   std::vector<StrayRequirement> strayRequirements() const override { return stray_; }
+  std::vector<std::string> hiddenCode() const override { return hidden_; }
 
  private:
-  bool runOne(const std::string& file, FactsMap& facts, std::vector<StrayRequirement>& stray) const;
+  bool runOne(const std::string& file, FactsMap& facts, std::vector<StrayRequirement>& stray,
+              std::vector<std::string>& hidden) const;
 
   const clang::tooling::CompilationDatabase& db_;
   std::vector<std::string> files_;
@@ -39,6 +41,7 @@ class ClangFactsSource : public IFactsSource {
   unsigned jobs_;  // översättningsenheter som analyseras samtidigt
   bool flow_;      // --flow: bygg flödesgrafer
   std::vector<StrayRequirement> stray_;  // collect(): krav utanför funktionskroppar
+  std::vector<std::string> hidden_;      // collect(): dold projektkod (STN-128)
 };
 
 }  // namespace pork

@@ -60,8 +60,8 @@ int make_unique_holder(std::vector<int>& v) {
 
 // --- Godkänns ---
 
-// rules: STN-62, STN-127
-// expect: stone: assuming
+// rules: STN-62, STN-127, STN-128
+// expect: not-stone: calls 'Holder<int>::Holder', declared in the project, while code is hidden from the analysis with PORK_ANALYSIS
 int vec_emplace_unused(std::vector<int>& v) {
   std::vector<H> hs;
   hs.emplace_back(v);

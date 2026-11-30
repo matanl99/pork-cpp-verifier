@@ -102,7 +102,7 @@ std::set<std::string> hiddenWriters(const FactsMap& facts) {
 // dispatchande anrop håller bara om varje känd implementation håller; okända
 // (utanför källorna) är ett antagande.
 void demote(const FactsMap& facts, const TrustList& trust, const Implementations& impl,
-            std::map<std::string, Verdict>& v) {
+            const std::vector<std::string>& hiddenCode, std::map<std::string, Verdict>& v) {
   bool changed = true;
   while (changed) {
     changed = false;
@@ -116,7 +116,13 @@ void demote(const FactsMap& facts, const TrustList& trust, const Implementations
             break;
           }
         auto it = v.find(calleeUsr);
-        if (!why && it == v.end() && !isTrustedWithoutDefinition(callee, trust))
+        // STN-128: döljs projektkod för analysen (PORK_ANALYSIS) kan en
+        // deklaration i projektet ha en definition som pork inte ser.
+        if (!why && it == v.end() && !hiddenCode.empty() && callee.inProject && !callee.trusted &&
+            isTrustedWithoutDefinition(callee, trust))
+          why = "calls '" + callee.name + "', declared in the project, while code is hidden from the analysis with "
+                "PORK_ANALYSIS (" + hiddenCode.front() + "); the trust file does not cover it then";
+        else if (!why && it == v.end() && !isTrustedWithoutDefinition(callee, trust))
           why = "calls '" + callee.name + "' with no definition in the analysed sources" +
                 (callee.qualifiedName.empty() ? std::string()
                                               : " (trust it with '" + callee.qualifiedName + "' in a trust file)");
@@ -165,7 +171,8 @@ void collectAssumptions(const FactsMap& facts, const Implementations& impl, std:
 
 }  // namespace
 
-std::map<std::string, Verdict> classify(const FactsMap& facts, const TrustList& trust) {
+std::map<std::string, Verdict> classify(const FactsMap& facts, const TrustList& trust,
+                                         const std::vector<std::string>& hiddenCode) {
   std::map<std::string, Verdict> v;
   for (const auto& [usr, f] : facts) {
     if (f.trusted)
@@ -202,7 +209,7 @@ std::map<std::string, Verdict> classify(const FactsMap& facts, const TrustList& 
       }
     }
   }
-  demote(facts, trust, impl, v);
+  demote(facts, trust, impl, hiddenCode, v);
   collectAssumptions(facts, impl, v);
   return v;
 }

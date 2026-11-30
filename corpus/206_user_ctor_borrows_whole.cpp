@@ -50,8 +50,8 @@ int direct_grow(std::vector<int>& v) {
 
 // --- Godkänns ---
 
-// rules: STN-62, STN-127
-// expect: stone: assuming
+// rules: STN-62, STN-127, STN-128
+// expect: not-stone: calls 'Holder<int>::Holder', declared in the project, while code is hidden from the analysis with PORK_ANALYSIS
 int grow_then_read(std::vector<int>& v) {
   H h{v};
   h.grow();

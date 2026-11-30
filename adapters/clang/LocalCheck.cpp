@@ -2841,6 +2841,14 @@ class Checker {
   // override som helst, även utanför de analyserade källorna. Det registreras
   // under en egen nyckel ("dispatch:" + usr) som aldrig har en definition, och
   // betros: anroparen får antagandet "dispatch I::f".
+  // STN-128: deklarerad i projektet, inte i en systemheader.
+  // Implicita deklarationer (den globala `operator delete`) har ingen plats.
+  bool inProject(const FunctionDecl& f) const {
+    SourceLocation at = f.getCanonicalDecl()->getLocation();
+    if (at.isInvalid() || f.isImplicit()) return false;
+    return !types_.context().getSourceManager().isInSystemHeader(at);
+  }
+
   Reason recordCallee(const FunctionDecl& callee, bool dispatch = false) {
     // Operationer på std-iteratorer och -vyer ([[gsl::Pointer]]: *, ->, ++,
     // ==, ...) registreras inte, som i range-for: deras låneeffekter står i
@@ -2852,8 +2860,8 @@ class Checker {
       callees_.emplace(std::string(kDispatchPrefix) + usr, Callee{displayName(callee), "dispatch " + trustName(callee), true, ""});
       return std::nullopt;
     }
-    callees_.emplace(usr, Callee{displayName(callee), trustName(callee),
-                                 hasAnnotation(callee, "pork::trusted"), trustAlias(callee)});
+    callees_.emplace(usr, Callee{displayName(callee), trustName(callee), hasAnnotation(callee, "pork::trusted"),
+                                 trustAlias(callee), inProject(callee)});
     // STN-67: egen kod som std-funktionen kör är också anrop.
     if (types_.context().getSourceManager().isInSystemHeader(callee.getLocation())) return recordUserCode(callee);
     return std::nullopt;
@@ -2866,7 +2874,8 @@ class Checker {
     for (const FunctionDecl* user : userCode_.from(f)) {
       std::string u = usrOf(*user);
       if (u.empty()) return "calls '" + user->getNameAsString() + "' (no USR)";
-      callees_.emplace(u, Callee{displayName(*user), trustName(*user), hasAnnotation(*user, "pork::trusted"), trustAlias(*user)});
+      callees_.emplace(u, Callee{displayName(*user), trustName(*user), hasAnnotation(*user, "pork::trusted"),
+                                 trustAlias(*user), inProject(*user)});
     }
     // STN-122: en implicit standardkonstruktor som std-koden kör granskas som
     // i egen kod (STN-66/104): varje fält får ett värde, och en fältinitierare

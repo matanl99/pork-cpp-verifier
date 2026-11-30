@@ -11,6 +11,8 @@
 #include <clang/AST/RecursiveASTVisitor.h>
 #include <clang/Frontend/CompilerInstance.h>
 #include <clang/Frontend/FrontendAction.h>
+#include <clang/Lex/PPCallbacks.h>
+#include <clang/Lex/Preprocessor.h>
 #include <clang/Tooling/ArgumentsAdjusters.h>
 #include <clang/Tooling/Tooling.h>
 #include <llvm/Support/FileSystem.h>
@@ -244,11 +246,66 @@ class Consumer : public ASTConsumer {
   bool flow_;
 };
 
+// STN-128: projektkod som analysen inte ser för att ett villkor på
+// PORK_ANALYSIS (som pork definierar) hoppar över den. Annoteringsheadern
+// (`pork/annotations.hpp`) och systemheaders räknas inte.
+class HiddenCode : public PPCallbacks {
+ public:
+  HiddenCode(const SourceManager& sm, std::vector<std::string>& out) : sm_(sm), out_(out) {}
+  void Ifdef(SourceLocation, const Token& name, const MacroDefinition&) override { open_.push_back(mine(name)); }
+  void Ifndef(SourceLocation, const Token& name, const MacroDefinition&) override { open_.push_back(mine(name)); }
+  void Defined(const Token& name, const MacroDefinition&, SourceRange) override { pending_ = pending_ || mine(name); }
+  void If(SourceLocation, SourceRange, ConditionValueKind) override {
+    open_.push_back(pending_);
+    pending_ = false;
+  }
+  void Elif(SourceLocation, SourceRange, ConditionValueKind, SourceLocation) override {
+    if (!open_.empty()) last_ = open_.back() = open_.back() || pending_;
+    pending_ = false;
+  }
+  void Else(SourceLocation, SourceLocation) override {
+    if (!open_.empty()) last_ = open_.back();
+  }
+  // clang anropar Else/Elif/Endif för direktivet som avslutar ett överhoppat
+  // block innan SourceRangeSkipped: `last_` är det villkoret.
+  void Endif(SourceLocation, SourceLocation) override {
+    if (open_.empty()) return;
+    last_ = open_.back();
+    open_.pop_back();
+  }
+  void SourceRangeSkipped(SourceRange range, SourceLocation) override {
+    if (!last_) return;
+    SourceLocation at = range.getBegin();
+    if (at.isInvalid() || sm_.isInSystemHeader(at)) return;
+    PresumedLoc p = sm_.getPresumedLoc(sm_.getExpansionLoc(at));
+    if (p.isInvalid()) return;
+    std::string file = p.getFilename();
+    if (llvm::StringRef(file).ends_with("pork/annotations.hpp")) return;
+    out_.push_back(file + ":" + std::to_string(p.getLine()));
+  }
+
+ private:
+  static bool mine(const Token& name) {
+    const IdentifierInfo* id = name.getIdentifierInfo();
+    return id != nullptr && id->getName() == "PORK_ANALYSIS";
+  }
+  const SourceManager& sm_;
+  std::vector<std::string>& out_;
+  std::vector<bool> open_;  // per öppet villkor: nämner det PORK_ANALYSIS?
+  bool pending_ = false;    // `defined(PORK_ANALYSIS)` i villkoret som utvärderas
+  bool last_ = false;       // villkoret som senast nåddes av ett direktiv
+};
+
 class Action : public ASTFrontendAction {
  public:
   Action(const TrustList& trust, std::optional<TranslateOptions> translate, const LoanOptions& loans, FactsMap& facts,
-         std::vector<StrayRequirement>& stray, bool flow)
-      : trust_(trust), translate_(translate), loans_(loans), facts_(facts), stray_(stray), flow_(flow) {}
+         std::vector<StrayRequirement>& stray, std::vector<std::string>& hidden, bool flow)
+      : trust_(trust), translate_(translate), loans_(loans), facts_(facts), stray_(stray), hidden_(hidden),
+        flow_(flow) {}
+  bool BeginSourceFileAction(CompilerInstance& ci) override {
+    ci.getPreprocessor().addPPCallbacks(std::make_unique<HiddenCode>(ci.getSourceManager(), hidden_));
+    return true;
+  }
   std::unique_ptr<ASTConsumer> CreateASTConsumer(CompilerInstance&, StringRef) override {
     return std::make_unique<Consumer>(trust_, translate_, loans_, facts_, stray_, flow_);
   }
@@ -259,16 +316,18 @@ class Action : public ASTFrontendAction {
   const LoanOptions& loans_;
   FactsMap& facts_;
   std::vector<StrayRequirement>& stray_;
+  std::vector<std::string>& hidden_;
   bool flow_;
 };
 
 class Factory : public FrontendActionFactory {
  public:
   Factory(const TrustList& trust, std::optional<TranslateOptions> translate, const LoanOptions& loans, FactsMap& facts,
-          std::vector<StrayRequirement>& stray, bool flow)
-      : trust_(trust), translate_(translate), loans_(loans), facts_(facts), stray_(stray), flow_(flow) {}
+          std::vector<StrayRequirement>& stray, std::vector<std::string>& hidden, bool flow)
+      : trust_(trust), translate_(translate), loans_(loans), facts_(facts), stray_(stray), hidden_(hidden),
+        flow_(flow) {}
   std::unique_ptr<FrontendAction> create() override {
-    return std::make_unique<Action>(trust_, translate_, loans_, facts_, stray_, flow_);
+    return std::make_unique<Action>(trust_, translate_, loans_, facts_, stray_, hidden_, flow_);
   }
 
  private:
@@ -277,6 +336,7 @@ class Factory : public FrontendActionFactory {
   const LoanOptions& loans_;
   FactsMap& facts_;
   std::vector<StrayRequirement>& stray_;
+  std::vector<std::string>& hidden_;
   bool flow_;
 };
 
@@ -298,11 +358,12 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
   // hela processen (som clangs AllTUsToolExecutor).
   std::vector<FactsMap> perFile(files_.size());
   std::vector<std::vector<StrayRequirement>> strayPerFile(files_.size());
+  std::vector<std::vector<std::string>> hiddenPerFile(files_.size());
   std::vector<char> failed(files_.size(), 0);
   std::atomic<std::size_t> next{0};
   auto work = [&] {
     for (std::size_t i; (i = next.fetch_add(1)) < files_.size();)
-      failed[i] = runOne(files_[i], perFile[i], strayPerFile[i]) ? 0 : 1;
+      failed[i] = runOne(files_[i], perFile[i], strayPerFile[i], hiddenPerFile[i]) ? 0 : 1;
   };
   unsigned n = static_cast<unsigned>(std::min<std::size_t>(std::max(jobs_, 1u), files_.size()));
   if (n <= 1) {
@@ -345,10 +406,14 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
   // sätt (#line i olika TU:er, mönstret och instanserna): vilken som skrivs
   // ut avgör Analyse efter --only.
   stray_.assign(stray.begin(), stray.end());
+  std::set<std::string> hidden;
+  for (auto& v : hiddenPerFile) hidden.insert(v.begin(), v.end());
+  hidden_.assign(hidden.begin(), hidden.end());
   return facts;
 }
 
-bool ClangFactsSource::runOne(const std::string& file, FactsMap& facts, std::vector<StrayRequirement>& stray) const {
+bool ClangFactsSource::runOne(const std::string& file, FactsMap& facts, std::vector<StrayRequirement>& stray,
+                              std::vector<std::string>& hidden) const {
   ClangTool tool(db_, {file}, std::make_shared<PCHContainerOperations>(), llvm::vfs::createPhysicalFileSystem());
   // Utan detta letar LibTooling efter clangs inbyggda headers relativt
   // pork-binären och hittar inte t.ex. stddef.h.
@@ -379,7 +444,7 @@ bool ClangFactsSource::runOne(const std::string& file, FactsMap& facts, std::vec
   tool.appendArgumentsAdjuster(
       getInsertArgumentAdjuster("-DPORK_ANALYSIS", ArgumentInsertPosition::END));
 
-  Factory factory(trust_, translate_, loans_, facts, stray, flow_);
+  Factory factory(trust_, translate_, loans_, facts, stray, hidden, flow_);
   return tool.run(&factory) == 0;
 }
 

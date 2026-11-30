@@ -4,6 +4,7 @@
 
 #include <map>
 #include <string>
+#include <vector>
 
 namespace pork {
 
@@ -25,6 +26,7 @@ namespace pork {
 // funktioner den vilar på, direkt eller via andra Stone-funktioner. En
 // betrodd funktion utan definition redovisas med sitt trust-namn (utan
 // templateargument), en betrodd definition med sitt fulla namn.
-std::map<std::string, Verdict> classify(const FactsMap& facts, const TrustList& trust);
+std::map<std::string, Verdict> classify(const FactsMap& facts, const TrustList& trust,
+                                         const std::vector<std::string>& hiddenCode = {});
 
 }  // namespace pork

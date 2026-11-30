@@ -49,7 +49,7 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
       std::swap(f.path, in->path);
     }
 
-  auto verdict = classify(*facts, trust);
+  auto verdict = classify(*facts, trust, source.hiddenCode());
   auto inScope = [&](const FunctionFacts& f) { return only.empty() || underAny(f.file, f.path, only); };
 
   // --flow: flödet för Stone-funktioner (docs/bronze.md, steg 1). Bara Stone:
