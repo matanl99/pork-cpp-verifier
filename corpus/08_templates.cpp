@@ -65,3 +65,13 @@ int use_box(Box<int> b) { return b.get(); }
 int use_box_set(Box<int> b) { b.set(1); return b.value; }
 
 template struct Box<Holder>;
+
+// Två mallparametrar: namnet i förväntningen innehåller mellanslag
+// (`first_of<int, Vec2>`), och instanserna på samma rad har olika domar.
+// rules: STN-6
+// expect: first_of<int, Vec2>: stone
+// expect: first_of<Holder, int>: not-stone: return type Holder (field 'p' of Holder has type int *)
+template <typename A, typename B> A first_of(A a, B) { return a; }
+
+template int first_of<int, Vec2>(int, Vec2);
+template Holder first_of<Holder, int>(Holder, int);

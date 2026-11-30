@@ -28,6 +28,7 @@ void used_after_branch(Team& t, bool b) { ... }
 
 - `// expect: <dom>[: <delsträng av orsaken>]` på raden ovanför funktionen.
   Staplade `// expect: namn<T>: ...` för flera template-instanser på samma rad.
+  Namnet får innehålla mellanslag (`first_of<int, Vec2>`) så länge det inte börjar med ett domord.
   `// expect[esbmc]: ...` när esbmc formulerar fyndet annorlunda.
 - `// rules: STN-n, SLV-n` i samma kommentarsblock: reglerna som fallet testar.
   Varje fall måste ha en; omärkta fall och okända eller borttagna ID:n ger fel

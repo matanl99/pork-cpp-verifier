@@ -70,7 +70,7 @@ import sys
 from pathlib import Path
 
 EXPECT = re.compile(
-    r"//\s*expect(?:\[(\w+)\])?:\s*(?:(\S+?):\s+)?(silver|bronze|stone|not-stone|trusted)(?::\s*(.+?))?\s*$")
+    r"//\s*expect(?:\[(\w+)\])?:\s*(?:(?!(?:silver|bronze|stone|not-stone|trusted)\b)(.+?):\s+)?(silver|bronze|stone|not-stone|trusted)(?::\s*(.+?))?\s*$")
 EXPECT_VIOLATION = re.compile(r"//\s*expect-violation(?::\s*(\S+))?\s*$")
 EXPECT_WARNING = re.compile(r"//\s*expect-warning:\s*(.+?)\s*$")
 WARNING = re.compile(r"^(.*):(\d+):(\d+): warning: (.+? has no effect)$")
