@@ -1466,7 +1466,8 @@ A std object constructed by its default constructor (`std::pair<P, unsigned>
 p;`, `std::tuple<P> t;`, `std::variant<P> v;`, also inside `map::try_emplace(k)`)
 value-initializes its parts: a std::unique_ptr in it is empty (STN-89). A
 default-constructed container has no elements, so its elements are not
-marked.
+marked, unless its size is fixed by its type: `std::array<P, 2> a;` has two
+default-initialized elements (`dereferences 'a[*]', which may be empty`).
 
 STN-122  Implicit default constructors run by std code  [rejects]
 When std code constructs an object of a user class with an implicit default

@@ -2904,6 +2904,12 @@ class LoanChecker {
     return Place{rootOf(mc, Root::temporary), {}};
   }
 
+  // std::array<T, N>: antalet element står i typen.
+  static bool fixedSize(const CXXRecordDecl& rd) {
+    const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(&rd);
+    return spec != nullptr && spec->getSpecializedTemplate()->getName() == "array" && rd.isInStdNamespace();
+  }
+
   void constructEmptiness(const CXXConstructExpr* c, State& s) {
     if (!containsUnique(c->getType())) return;
     Place t = tempPlace(c);
@@ -2926,9 +2932,12 @@ class LoanChecker {
     if (inStd(*ctor)) {
       // vector(n): värdeinitierade element; standardkonstruktion av pair,
       // tuple, variant värdeinitierar unique_ptr-delarna (tomma). En tom
-      // behållare har inga element att avreferera (STN-121).
+      // behållare har inga element att avreferera (STN-121), men bara om
+      // storleken inte är fast i typen: std::array<T, N> har alltid N
+      // element, som standardinitieras.
       const CXXRecordDecl* crd = c->getType()->getAsCXXRecordDecl();
-      bool container = crd != nullptr && isGslOwner(crd) && !valueType(c->getType()).isNull();
+      bool container = crd != nullptr && isGslOwner(crd) && !valueType(c->getType()).isNull() &&
+                       !fixedSize(*crd);
       if (c->getNumArgs() != 0 || !container) setEmpty(t, s);
       return;
     }
