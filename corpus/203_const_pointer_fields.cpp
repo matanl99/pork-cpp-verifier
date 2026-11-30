@@ -34,7 +34,47 @@ int pass_on(const Box<int>& b) {
   return 0;
 }
 
+// En betrodd typ (STN-4) är en värdetyp: bara dess publika gränssnitt
+// avgör om const är grunt. En const-getter som ger `int*` gör det.
+template <class T>
+class GBox {
+ public:
+  int* data() const { return storage_; }
+
+ private:
+  int* storage_;
+};
+
+// rules: STN-4, STN-123
+// expect: not-stone: copy of a const GBox<int> gives write access
+GBox<int> getter_copy(const GBox<int>& b) {
+  return b;
+}
+
+// rules: STN-4, STN-123
+// expect: not-stone: copy of a const Box<int> gives write access
+Box<int> public_copy(const Box<int>& b) {
+  return b;
+}
+
 // --- Godkänns ---
+
+// Privat pekare, bara läsande gränssnitt: en kopia är en kopia.
+template <class T>
+class PBox {
+ public:
+  int get() const { return storage_ != nullptr ? *storage_ : 0; }
+
+ private:
+  int* storage_;
+};
+
+// rules: STN-4, STN-123
+// expect: stone: assuming type PBox
+PBox<int> private_copy(const PBox<int>& b) {
+  return b;
+}
+
 
 // rules: STN-4, STN-123
 // expect: stone: assuming type Box; requires non-empty 'b.storage'

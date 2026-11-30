@@ -1,2 +1,4 @@
 type Box
 sink
+type GBox
+type PBox

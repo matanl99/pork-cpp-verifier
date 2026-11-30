@@ -1493,7 +1493,9 @@ that returns a non-const `T&` or `T*`, or a writable view by value
 (`std::span<T>`, the iterators of a container of non-const T; not
 `std::span<const T>` or `std::string_view`), or with a public field that is
 one; a user class with a field or base that is one (reference fields are
-context references, STN-53). An object of such a type that is const (a const
+context references, STN-53), except a trusted type (`type X`, STN-4), which
+is a value type and, like a std type, is a writable view only through its
+public interface (a private pointer field is not). An object of such a type that is const (a const
 reference parameter, a field read through const `*this` or a const
 reference, a const local) shall only be used for reading, as in STN-70, also
 through iterators and copies:

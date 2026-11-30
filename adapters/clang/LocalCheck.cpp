@@ -597,7 +597,12 @@ class TypeRules {
     rd = rd->getDefinition();
     if (!seen.insert(c.getTypePtr()).second) return false;
     bool system = ctx_.getSourceManager().isInSystemHeader(rd->getLocation());
-    if (system) {
+    // En betrodd egen typ (`type X`, STN-4) är en värdetyp: som std-typerna
+    // räknas bara dess publika gränssnitt, inte privata pekarfält.
+    std::string name = rd->getQualifiedNameAsString();
+    if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd))
+      name = spec->getSpecializedTemplate()->getQualifiedNameAsString();
+    if (system || trust_.types.contains(name)) {
       // Bara det publika gränssnittet: libstdc++:s interna fält och metoder
       // (`_M_data()` i basic_string) är inte åtkomliga för användaren.
       for (const CXXMethodDecl* m : rd->methods()) {
