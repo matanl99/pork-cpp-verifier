@@ -1544,3 +1544,13 @@ A reference that extends the lifetime of a temporary also holds the loans of
 that temporary: `const std::span<const T>& r = std::span<const T>(f());`
 borrows the vector that f returns, which dies at the end of the
 full-expression.
+
+STN-125  Lambda bodies in the loan model  [rejects]
+The code of a function includes the body of every lambda written in it: the
+loan model (G2, STN-89, returned loans) shall check the call operator of each
+such lambda, every instance of a generic lambda, and the lambdas nested in
+it, and the function shall not be Stone if one of them is rejected
+(`loans: lambda at line N: ...`). In the call operator a captured variable is
+a field of the closure object: a capture by reference points out of it (like
+a reference member), a capture by value is part of `*this`, so a loan of it
+lives no longer than the closure object.

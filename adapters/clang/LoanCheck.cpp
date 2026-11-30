@@ -39,6 +39,7 @@
 #include <clang/AST/Expr.h>
 #include <clang/AST/ExprCXX.h>
 #include <clang/AST/ParentMapContext.h>
+#include <clang/AST/RecursiveASTVisitor.h>
 #include <clang/AST/StmtCXX.h>
 #include <clang/Analysis/Analyses/LiveVariables.h>
 #include <clang/Analysis/Analyses/PostOrderCFGView.h>
@@ -637,6 +638,20 @@ class LoanChecker {
     return "'" + v->getNameAsString() + "'";
   }
 
+  // Ett fält i ett closure-objekt saknar namn: den fångade variabelns namn.
+  static std::string fieldName(const FieldDecl& f) {
+    const auto* rd = dyn_cast<CXXRecordDecl>(f.getParent());
+    if (f.getDeclName().isEmpty() && rd != nullptr && rd->isLambda()) {
+      llvm::DenseMap<const ValueDecl*, FieldDecl*> fields;
+      FieldDecl* thisField = nullptr;
+      rd->getCaptureFields(fields, thisField);
+      if (&f == thisField) return "this";
+      for (const auto& [v, fd] : fields)
+        if (fd == &f) return v->getNameAsString();
+    }
+    return f.getNameAsString();
+  }
+
   std::string text(const Place& p) const {
     std::string s;
     switch (p.root.kind) {
@@ -647,6 +662,8 @@ class LoanChecker {
           s = "an object outside the function";
         else if (p.root.held)
           s = std::string("what ") + (p.root.decl == &fd_ ? "*this" : "'" + cast<NamedDecl>(p.root.decl)->getNameAsString() + "'") + " holds";
+        else if (const auto* f = dyn_cast_or_null<FieldDecl>(p.root.decl))
+          s = fieldName(*f);
         else if (const auto* nd = dyn_cast_or_null<NamedDecl>(p.root.decl))
           s = declName(*nd);
         else
@@ -656,7 +673,7 @@ class LoanChecker {
       case Root::temporary:
       case Root::extended: s = "a temporary"; break;
     }
-    for (const FieldDecl* f : p.path) s += f ? "." + f->getNameAsString() : "[*]";
+    for (const FieldDecl* f : p.path) s += f ? "." + fieldName(*f) : "[*]";
     for (unsigned i = 0; i < p.extra; ++i) s += "[*]";
     return s;
   }
@@ -1104,6 +1121,15 @@ class LoanChecker {
       const auto* vd = dyn_cast<VarDecl>(dr->getDecl());
       if (vd == nullptr) return {};  // funktion, enumkonstant: inget minne
       if (!vd->hasLocalStorage() && !isa<ParmVarDecl>(vd)) return {{{rootOf(vd, Root::staticStorage), {}}, exclusive}};
+      // STN-125: i en lambdas anropsoperator är en fångad variabel ett fält i
+      // closure-objektet: en referensfångst pekar ut ur det (fältets mål), en
+      // värdefångst är en del av *this.
+      if (const FieldDecl* f = dr->refersToEnclosingVariableOrCapture() ? captureField(*vd) : nullptr) {
+        if (f->getType()->isReferenceType()) return {{{rootOf(f, Root::referent), {}}, exclusive}};
+        Place p = selfPlace();
+        p.path.push_back(f);
+        return {{p, exclusive}};
+      }
       if (vd->getType()->isReferenceType()) {
         if (auto it = s.find(vd); it != s.end()) return held(it->second, exclusive);
         if (const Expr* init = vd->getInit()) return places(init, s);  // t.ex. bindningarnas hållare
@@ -2738,6 +2764,18 @@ class LoanChecker {
 
   Place selfPlace() const { return {rootOf(&fd_, Root::self), {}}; }
 
+  // Fältet i closure-objektet som fångar vd, när fd_ är en lambdas
+  // anropsoperator och vd hör till en omslutande funktion.
+  const FieldDecl* captureField(const VarDecl& vd) const {
+    const auto* md = dyn_cast<CXXMethodDecl>(&fd_);
+    if (md == nullptr || !md->getParent()->isLambda()) return nullptr;
+    llvm::DenseMap<const ValueDecl*, FieldDecl*> fields;
+    FieldDecl* thisField = nullptr;
+    md->getParent()->getCaptureFields(fields, thisField);
+    auto it = fields.find(&vd);
+    return it != fields.end() ? it->second : nullptr;
+  }
+
   // Det ett lånebärande värde (pekare, iterator, vy, lambda) når kan innehålla
   // en unique_ptr: pekarens mål, operator* i en iterator, elementtypen i en vy,
   // det en lambda fångar.
@@ -3982,6 +4020,33 @@ std::string niebloid(const FunctionDecl& fd) {
   return name.str();
 }
 
+namespace {
+
+// STN-125: lambdorna som skrivs i en funktionskropp (inte i nästlade lambdor,
+// de prövas med sin egen omslutande lambda). Varje instans av en generisk
+// lambdas anropsoperator.
+struct LambdaOperators : RecursiveASTVisitor<LambdaOperators> {
+  std::vector<std::pair<const LambdaExpr*, const CXXMethodDecl*>> found;
+  bool shouldVisitTemplateInstantiations() const { return true; }
+  bool TraverseLambdaExpr(LambdaExpr* le) {
+    const CXXMethodDecl* op = le->getCallOperator();
+    if (const FunctionTemplateDecl* t = op->getDescribedFunctionTemplate()) {
+      for (const FunctionDecl* spec : t->specializations())
+        if (const auto* m = dyn_cast<CXXMethodDecl>(spec)) found.emplace_back(le, m);
+    } else {
+      found.emplace_back(le, op);
+    }
+    // Fångsternas initierare hör till den omslutande funktionen.
+    for (Expr* init : le->capture_inits())
+      if (init != nullptr && !TraverseStmt(init)) return false;
+    return true;
+  }
+  // Lokala klasser är egna funktioner (VisitFunctionDecl).
+  bool TraverseCXXRecordDecl(CXXRecordDecl*) { return true; }
+};
+
+}  // namespace
+
 Reason LoanContext::Impl::run(const FunctionDecl& fd) {
   Summary summary;
   Reason verdict;
@@ -4005,6 +4070,21 @@ Reason LoanContext::Impl::run(const FunctionDecl& fd) {
   }
   summaries[&fd] = summary;
   verdicts[&fd] = verdict;
+  // STN-125: funktionens kod omfattar kropparna i lambdorna den skriver.
+  if (!verdict && fd.hasBody() && !fd.isTemplated()) {
+    LambdaOperators lambdas;
+    lambdas.TraverseStmt(fd.getBody());
+    const SourceManager& sm = fd.getASTContext().getSourceManager();
+    for (const auto& [le, op] : lambdas.found) {
+      Reason r;
+      if (auto it = verdicts.find(op); it != verdicts.end()) r = it->second;
+      else r = run(*op);
+      if (!r) continue;
+      verdict = "lambda at line " + std::to_string(sm.getExpansionLineNumber(le->getBeginLoc())) + ": " + *r;
+      break;
+    }
+    verdicts[&fd] = verdict;
+  }
   return verdict;
 }
 
