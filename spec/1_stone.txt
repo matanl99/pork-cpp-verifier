@@ -1514,7 +1514,12 @@ a const local or a const by-value parameter keeps the rule for the copy;
 (d) it shall not be passed by reference to a std function or an implicit
 member function, which may copy it or write through it (`passes a const
 std::span<unsigned int> to 'std::ranges::fill', which may copy it or write
-through it`); comparison operators only read.
+through it`); comparison operators only read;
+(e) a pointer field to a non-const object read from a const object
+(`b.storage` with `const Box& b`, type `int* const`) shall only be
+dereferenced for reading, compared, tested, or converted, bound or passed as
+`const T*`; also a trusted type's public pointer field (`write access through
+pointer field 'storage' of a const object`).
 A user function that takes it by const reference is analysed under the same
 rule. A by-value `std::span<T>` parameter, or a struct with one, is not const:
 writes through it are visible in the signature.

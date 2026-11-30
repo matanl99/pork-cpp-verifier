@@ -2310,6 +2310,7 @@ class Checker {
       // (`m.emplace(k, v).second`) läses efter att anropet körts en gång.
       if (effectHere && !m->isArrow() && isa<FieldDecl>(m->getMemberDecl()) && isTemporary(m->getBase()))
         return pass(m->getBase());
+      if (auto r = constPointerField(*m)) return r;  // STN-123
       return member(m);
     }
     if (const auto* subscript = dyn_cast<ArraySubscriptExpr>(e))
@@ -3729,6 +3730,62 @@ class Checker {
           QualType p = f->getParamDecl(i)->getType();
           return p->isReferenceType() ? p->getPointeeType().isConstQualified() : p.isConstQualified();
         }
+        return false;
+      }
+      return false;
+    }
+  }
+
+  // STN-123: ett pekarfält (till icke-const) läst ur ett const-objekt
+  // (`b.storage` med `const Box& b`, `r_` i en const-metod) är `T* const`:
+  // pekaren är const, inte det den pekar på. Den får bara användas läsande.
+  Reason constPointerField(const MemberExpr& m) {
+    const auto* f = dyn_cast<FieldDecl>(m.getMemberDecl());
+    QualType t = m.getType();
+    if (f == nullptr || f->getType().isConstQualified() || !t.isConstQualified() || !t->isPointerType()) return std::nullopt;
+    QualType pointee = t->getPointeeType();
+    if (pointee.isConstQualified() || pointee->isVoidType() || pointee->isFunctionType()) return std::nullopt;
+    if (readOnlyPointerUse(&m)) return std::nullopt;
+    return "write access through pointer field '" + f->getNameAsString() + "' of a const object (its const is " +
+           "shallow; only reads are allowed)";
+  }
+
+  // Används pekarvärdet i fältet e bara läsande? Avrefererat och läst, fält
+  // via -> lästa, jämfört, testat, konverterat till `const T*`, eller bundet
+  // till/skickat som `const T*`.
+  bool readOnlyPointerUse(const Expr* e) {
+    auto& ctx = const_cast<ASTContext&>(types_.context());
+    const Stmt* cur = e;
+    for (;;) {
+      auto parents = ctx.getParents(*cur);
+      if (parents.size() != 1) return false;
+      if (const auto* vd = parents[0].get<VarDecl>()) return constTarget(vd->getType());
+      const Stmt* up = parents[0].get<Stmt>();
+      if (up == nullptr) return false;
+      if (const auto* c = dyn_cast<ImplicitCastExpr>(up)) {
+        switch (c->getCastKind()) {
+          case CK_LValueToRValue: case CK_NoOp: case CK_DerivedToBase: case CK_UncheckedDerivedToBase:
+            if (constTarget(c->getType())) return true;
+            cur = up;
+            continue;
+          case CK_PointerToBoolean: return true;
+          default: return false;
+        }
+      }
+      if (isa<ParenExpr>(up)) {
+        cur = up;
+        continue;
+      }
+      if (const auto* u = dyn_cast<UnaryOperator>(up)) return u->getOpcode() == UO_Deref && readOnlyUse(u);
+      if (const auto* m = dyn_cast<MemberExpr>(up)) return m->isArrow() && m->getBase() == cur && readOnlyUse(m);
+      if (const auto* b = dyn_cast<BinaryOperator>(up)) return b->isComparisonOp();
+      if (const auto* call = dyn_cast<CallExpr>(up)) {
+        const FunctionDecl* f = call->getDirectCallee();
+        if (f == nullptr) return false;
+        unsigned first = isa<CXXOperatorCallExpr>(call) && isa<CXXMethodDecl>(f) ? 1 : 0;
+        for (unsigned i = first; i < call->getNumArgs(); ++i)
+          if (call->getArg(i) == cur)
+            return i - first < f->getNumParams() && constTarget(f->getParamDecl(i - first)->getType());
         return false;
       }
       return false;

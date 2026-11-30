@@ -48,8 +48,8 @@ void bad_table_write(int x) { table_ref[0] = x; }
 // expect: not-stone: uses variable 'Holder::ref' with static storage
 int bad_member_ref() { return Holder::ref; }
 
-// rules: STN-22
-// expect: not-stone: expression of type const WithPointer (DeclRefExpr)
+// rules: STN-22, STN-123
+// expect: not-stone: write access through pointer field 'p' of a const object
 void bad_field_pointer(int x) { *with_pointer.p = x; }
 
 // rules: STN-22
