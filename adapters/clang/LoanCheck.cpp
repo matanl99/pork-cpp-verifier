@@ -390,6 +390,10 @@ struct Summary {
   // skrivning. Anroparen ändrar platsen på samma sätt (STN-91, STN-95).
   std::map<std::pair<unsigned, Path>, unsigned char> keeps;
   std::set<Place> absoluteWrites;
+  // Skrivningar genom det plats `slot` håller (ett pekarfält i en parameter
+  // eller *this): vägen börjar med [*], som Ret::held. Anroparen ändrar det
+  // operanden håller, och aliasregeln (G3) ser skrivningen (F-8).
+  std::set<std::pair<unsigned, Path>> heldWrites;
   struct Ret {
     int slot;     // -1: `place` är absolut
     Place place;  // slot >= 0: bara vägen används
@@ -934,6 +938,11 @@ class LoanChecker {
   }
 
   void recordWrite(const Place& p, unsigned char keeps) {
+    if (p.root.held && p.root.decl != nullptr) {
+      if (std::optional<int> held = holderSlot(p.root)) record_.heldWrites.insert({static_cast<unsigned>(*held), relPath(p)});
+      else record_.known = false;
+      return;
+    }
     std::optional<int> slot = slotOf(p.root);
     if (!slot) return;
     if (throughPointerField(p.path)) {
@@ -1255,8 +1264,15 @@ class LoanChecker {
           continue;
         }
         if (t->isPointerType() && last != nullptr) {
-          // Ett pekarfält: pekar på sin egen rot (som en referensmedlem).
-          fields.push_back({{rootOf(last, Root::referent), {}}, p.exclusive, -1});
+          // Ett pekarfält i en parameter eller *this pekar på det den håller
+          // (som för en värdeparameter): en skrivning genom det är en skrivning
+          // genom parametern, och aliasregeln vid anropet ser den (G3, F-8).
+          // Annars: sin egen rot (som en referensmedlem).
+          bool writable = !t->getPointeeType().isConstQualified();
+          if (Root h = holderRoot(p.place); !(h == kOutside))
+            fields.push_back({{h, {nullptr}}, p.exclusive && writable, -1});
+          else
+            fields.push_back({{rootOf(last, Root::referent), {}}, p.exclusive, -1});
         } else {
           fields = referenceMembers(t, other);
         }
@@ -1934,6 +1950,19 @@ class LoanChecker {
           ownChanges[k].insert(ownChanges[k].end(), m.begin(), m.end());
           auto kp = own->keeps.find({slot, path});
           ownKeeps[k].insert(ownKeeps[k].end(), m.size(), kp == own->keeps.end() ? 0 : kp->second);
+        }
+      for (const auto& [slot, path] : own->heldWrites)
+        if (const Operand* o = operandFor(ops, slot)) {
+          std::vector<PlaceRef> m = heldByOperand(*o, s);
+          for (PlaceRef& b : m) {
+            b.loan = -1;
+            if (!path.empty()) b.place.path.insert(b.place.path.end(), path.begin() + 1, path.end());
+            widen(b.place);
+          }
+          std::size_t k = static_cast<std::size_t>(o - ops.data());
+          ownThrough[k] = 1;
+          ownChanges[k].insert(ownChanges[k].end(), m.begin(), m.end());
+          ownKeeps[k].insert(ownKeeps[k].end(), m.size(), 0);
         }
     }
     // Operanderna som kan nå samma objekt: referensoperander (det de betecknar)

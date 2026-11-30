@@ -293,7 +293,7 @@ int via_pointer_member(Holder& h, std::vector<P>& v) {
 // parameter (inte lagring som h äger).
 // rules: STN-62
 // expect: not-stone
-// loans: rejected: changes 'list' while 'p' borrows 'v[*]'
+// loans: rejected: changes 'what 'h' holds[*]' while 'p' borrows 'v[*]'
 int pointer_member_direct(Holder& h, std::vector<P>& v) {
   P& p = v[0];
   h.list->push_back(P{0});

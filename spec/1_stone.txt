@@ -1526,6 +1526,16 @@ A user function that takes it by const reference is analysed under the same
 rule. A by-value `std::span<T>` parameter, or a struct with one, is not const:
 writes through it are visible in the signature.
 
+STN-126  Writes through what an operand holds  [rejects]
+A write through a pointer field of a parameter or of `*this` (`*x.storage =
+1` with `B& x`) is a write through what that operand holds, also when the
+parameter is a reference: the function's summary says so, and at a call the
+aliasing rule (G3) applies to what the operands hold: two operands that may
+hold the same object, one of them written through, are rejected (`two_refs(b,
+b)`, `two_refs(b, c)` with `c` a copy of `b`, two parameters). A context
+reference (STN-53) in a field that is an object (`struct HW { View w; }`) is
+hidden in the enclosing type as well.
+
 STN-124  Destruction uses loans  [rejects]
 An object whose destruction runs user code (a user-provided destructor in its
 type, a field, a base, or a type argument of a std template such as

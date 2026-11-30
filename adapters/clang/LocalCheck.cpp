@@ -789,20 +789,32 @@ class TypeRules {
     bool isConst;
   };
 
-  // Kontextreferenserna i en objekttyp, även i baserna.
+  // Kontextreferenserna i en objekttyp, även i baserna och i fält som är
+  // objekt (`struct HW { View w; }` med `int& r_` i View, F-8).
   std::vector<HiddenRef> hiddenRefs(QualType t) {
+    std::set<const Type*> seen;
+    return hiddenRefs(t, seen);
+  }
+  std::vector<HiddenRef> hiddenRefs(QualType t, std::set<const Type*>& seen) {
     std::vector<HiddenRef> out;
     t = t.getNonReferenceType();
     if (t->isPointerType()) t = t->getPointeeType();  // this
     const CXXRecordDecl* rd = t.getCanonicalType()->getAsCXXRecordDecl();
     if (rd == nullptr || (rd = rd->getDefinition()) == nullptr) return out;
+    if (!seen.insert(t.getCanonicalType().getUnqualifiedType().getTypePtr()).second) return out;
     for (const CXXBaseSpecifier& b : rd->bases())
-      for (const HiddenRef& h : hiddenRefs(b.getType())) out.push_back(h);
-    for (const FieldDecl* f : rd->fields())
-      if (isContextReference(f->getType())) {
-        QualType p = f->getType()->getPointeeType();
+      for (const HiddenRef& h : hiddenRefs(b.getType(), seen)) out.push_back(h);
+    for (const FieldDecl* f : rd->fields()) {
+      QualType ft = f->getType();
+      if (isContextReference(ft)) {
+        QualType p = ft->getPointeeType();
         out.push_back({f, p.getCanonicalType().getUnqualifiedType(), p.isConstQualified()});
+      } else if (!ft->isReferenceType()) {
+        if (const ArrayType* a = ctx_.getAsArrayType(ft)) ft = a->getElementType();
+        if (ft->getAsCXXRecordDecl() != nullptr)
+          for (const HiddenRef& h : hiddenRefs(ft, seen)) out.push_back(h);
       }
+    }
     return out;
   }
 

@@ -63,8 +63,10 @@ struct Writes {
   }
 };
 
-// rules: STN-62
-// expect: stone: assuming
+// Writes::operator= skriver genom det *this håller, och w.data kan peka på
+// samma ints som t (G3, STN-126): avvisas som copy(a, a).
+// rules: STN-62, STN-126
+// expect: not-stone: loans: operands 'what 'w' holds[*]' and 't[*]' of the call to 'Writes::operator=' may be the same object
 void own_assign(Writes& w, std::span<int> t) { w = Writes{t}; }
 
 // En std-mall utan egen sammanfattning som kör användarkod (optional<Writes>
