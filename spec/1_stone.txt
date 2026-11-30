@@ -1481,7 +1481,8 @@ field without an initializer is zero and not rejected on this path.
 
 STN-123  Const views  [rejects]
 A writable view is a type whose const does not protect what it refers to: a
-pointer to a non-const object; a std type with a public const member function
+pointer to a non-const object (not `void*`, which gives no access without a
+cast); a std type with a public const member function
 that returns a non-const `T&` or `T*`, or a writable view by value
 (`std::span<T>`, the iterators of a container of non-const T; not
 `std::span<const T>` or `std::string_view`), or with a public field that is

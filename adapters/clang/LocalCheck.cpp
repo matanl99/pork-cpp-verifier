@@ -565,7 +565,7 @@ class TypeRules {
   bool isValueOrLoan(QualType t) { return isValueType(t) || isLoanValue(t); }
 
   // STN-123: en skrivbar vy, en typ vars const är grunt. En pekare till ett
-  // icke-const objekt; en std-typ med en publik const-metod som ger icke-const
+  // icke-const objekt (inte void); en std-typ med en publik const-metod som ger icke-const
   // T&/T* eller en skrivbar vy som värde (std::span<T>, iteratorer över
   // icke-const element; inte span<const T> eller string_view), eller ett
   // publikt fält som är en; en egen klass med ett fält eller en bas som är en.
@@ -585,9 +585,11 @@ class TypeRules {
     if (t.isNull()) return false;
     QualType c = t.getCanonicalType().getUnqualifiedType();
     if (c->isReferenceType()) return false;
+    // void* ger ingen skrivåtkomst utan en cast (som Stone avvisar):
+    // `QualType::getAsOpaquePtr() const`.
     if (c->isPointerType()) {
       QualType p = c->getPointeeType();
-      return !p.isConstQualified() && !p->isFunctionType();
+      return !p.isConstQualified() && !p->isFunctionType() && !p->isVoidType();
     }
     if (const ArrayType* a = ctx_.getAsArrayType(c)) return writableView(a->getElementType(), seen);
     const CXXRecordDecl* rd = c->getAsCXXRecordDecl();
@@ -604,11 +606,12 @@ class TypeRules {
         // libstdc++:s const_iterator för map/set ger en icke-const iterator).
         if (const IdentifierInfo* id = m->getIdentifier(); id != nullptr && id->getName().starts_with("_")) continue;
         QualType r = m->getReturnType();
+        // Genom const T&/const T* nås ett const-objekt, som reglerna granskar
+        // där det används; bara ett värde är ett nytt, icke-const objekt.
         if (r->isReferenceType() || r->isPointerType()) {
           QualType p = r->getPointeeType();
-          if (p->isFunctionType()) continue;
+          if (p->isFunctionType() || p->isVoidType()) continue;
           if (!p.isConstQualified()) return true;
-          if (writableView(p, seen)) return true;
         } else if (writableView(r, seen)) {
           return true;
         }
