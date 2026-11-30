@@ -1,0 +1,8 @@
+type std::unique_ptr
+std::unique_ptr::*
+std::make_unique
+type std::vector
+std::vector::*
+type std::allocator
+std::allocator::*
+std::count_if

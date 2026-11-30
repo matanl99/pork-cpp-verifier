@@ -126,7 +126,7 @@ int bump_inside(int n) {
 }
 
 // rules: STN-40, STN-62
-// expect: not-stone: may be the same object
+// expect: not-stone: may be changed by the call through what the lambda captures by reference
 void overlap(Vec2& v) {
   auto set_x = [&](Vec2& other) { v.x = other.y; other.y = 0.0F; };
   set_x(v);

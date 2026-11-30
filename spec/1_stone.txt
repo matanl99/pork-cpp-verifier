@@ -1553,4 +1553,8 @@ it, and the function shall not be Stone if one of them is rejected
 (`loans: lambda at line N: ...`). In the call operator a captured variable is
 a field of the closure object: a capture by reference points out of it (like
 a reference member), a capture by value is part of `*this`, so a loan of it
-lives no longer than the closure object.
+lives no longer than the closure object. At a call of the lambda, what its
+summary says about the target of a capture by reference (a requirement that
+it is not empty, a write, a returned or stored loan, emptiness at exit) holds
+for what the capture's initializer denotes at the caller (`[&p]` -> `p`); a
+call whose lambda expression is not known is rejected.

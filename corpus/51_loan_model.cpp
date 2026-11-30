@@ -111,7 +111,7 @@ bool wrong_end(const std::set<int>& a, const std::set<int>& b, int key) {
 // En lambda som fångar v och får v som argument: G3.
 // rules: STN-62
 // expect: not-stone
-// loans: rejected: may be the same object and one is changed
+// loans: rejected: may be changed by the call through what the lambda captures by reference
 void lambda_alias(P& v) {
   auto set_x = [&](P& other) { v.x = other.x + 1; other.x = 0; };
   set_x(v);

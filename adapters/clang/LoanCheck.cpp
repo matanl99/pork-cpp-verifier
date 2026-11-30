@@ -1631,7 +1631,7 @@ class LoanChecker {
       std::vector<PlaceRef> out;
       for (const Summary::Ret& r : own->returns) {
         if (r.slot < 0) {
-          out.push_back({r.place, r.exclusive, -1});
+          for (const PlaceRef& m : atCaller(r.place, r.exclusive, fd, ops, c, s)) out.push_back(m);
           continue;
         }
         for (PlaceRef& m : mapRet(ops, r, s)) {
@@ -2123,12 +2123,14 @@ class LoanChecker {
     if (own != nullptr)
       for (const Reach& r : refs) {
         if (!r.direct) continue;
-        for (const Place& w : own->absoluteWrites)
-          for (const PlaceRef& a : r.places)
-            if (mayInvalidate(w, a.place) || overlap(w, a.place))
-              return fail(call, "operand '" + text(a.place) + "' of the call to '" +
-                                    (fd ? fd->getQualifiedNameAsString() : std::string("?")) +
-                                    "' may be changed by the call through a reference field ('" + text(w) + "')");
+        for (const Place& aw : own->absoluteWrites)
+          for (const Place& w : atCaller(aw, fd, ops, call, s))
+            for (const PlaceRef& a : r.places)
+              if (mayInvalidate(w, a.place) || overlap(w, a.place))
+                return fail(call, "operand '" + text(a.place) + "' of the call to '" +
+                                      (fd ? fd->getQualifiedNameAsString() : std::string("?")) + "' may be changed by the call " +
+                                      (w == aw ? "through a reference field" : "through what the lambda captures by reference") +
+                                      " ('" + text(w) + "')");
       }
     // G3: två operander som kan nå samma objekt, där en skrivs. Två
     // lånebärande värden får överlappa (ett iteratorpar är ett intervall).
@@ -2244,13 +2246,14 @@ class LoanChecker {
         for (std::size_t i = 0; i < ownChanges[k].size(); ++i)
           change(ownChanges[k][i].place, call, s, (ownKeeps[k][i] & kKeepsPointees) != 0,
                  (ownKeeps[k][i] & kKeepsAddresses) != 0);
-      for (const Place& p : own->absoluteWrites) change(p, call, s);
+      for (const Place& aw : own->absoluteWrites)
+        for (const Place& p : atCaller(aw, fd, ops, call, s)) change(p, call, s);
       // STN-93: lånen den anropade lagrar i sina operander.
       for (const Summary::Store& st : own->stores) {
         if (error_) return;
         std::vector<PlaceRef> where = mapSlot(ops, st.slot, st.path, s);
         std::vector<PlaceRef> incoming;
-        if (st.src.slot < 0) incoming.push_back({st.src.place, st.src.exclusive, -1});
+        if (st.src.slot < 0) incoming = atCaller(st.src.place, st.src.exclusive, fd, ops, call, s);
         else incoming = mapRet(ops, st.src, s);
         for (PlaceRef& r : incoming) r.loan = -1;
         if (incoming.empty()) continue;
@@ -2441,6 +2444,54 @@ class LoanChecker {
       }
       if (error_) return;
     }
+  }
+
+  // STN-125: en absolut plats i en lambdas sammanfattning kan vara rotad i
+  // målet för ett av dess fångstfält. Vid anropet är det det fångstens
+  // initierare betecknar hos anroparen (`[&p]` -> p). Andra absoluta platser
+  // gäller som de är.
+  std::vector<PlaceRef> atCaller(const Place& m, bool exclusive, const FunctionDecl* fd,
+                                 const std::vector<Operand>& ops, const Expr* call, const State& s) {
+    const auto* f = dyn_cast_or_null<FieldDecl>(m.root.decl);
+    const auto* md = dyn_cast_or_null<CXXMethodDecl>(fd);
+    if (m.root.kind != Root::referent || m.root.held || f == nullptr || md == nullptr ||
+        !md->getParent()->isLambda() || f->getParent() != md->getParent())
+      return {{m, exclusive, -1}};
+    const LambdaExpr* le = !ops.empty() && ops.front().object ? lambdaOf(ops.front().e) : nullptr;
+    const Expr* init = nullptr;
+    if (le != nullptr) {
+      llvm::DenseMap<const ValueDecl*, FieldDecl*> fields;
+      FieldDecl* thisField = nullptr;
+      md->getParent()->getCaptureFields(fields, thisField);
+      auto it = le->capture_init_begin();
+      for (const LambdaCapture& c : le->captures()) {
+        const Expr* e = it != le->capture_init_end() ? *it : nullptr;
+        ++it;
+        if (c.capturesVariable() && fields.lookup(c.getCapturedVar()) == f) init = e;
+      }
+    }
+    if (init == nullptr) {
+      fail(call, "cannot follow what the lambda captures by reference");
+      return {};
+    }
+    std::vector<PlaceRef> out;
+    for (PlaceRef r : places(init, s)) {
+      for (unsigned i = 0; i < r.place.extra; ++i) r.place.path.push_back(nullptr);
+      r.place.extra = 0;
+      r.place.path.insert(r.place.path.end(), m.path.begin(), m.path.end());
+      r.place.extra = m.extra;
+      r.exclusive = r.exclusive && exclusive;
+      r.loan = -1;
+      out.push_back(r);
+    }
+    return out;
+  }
+
+  std::vector<Place> atCaller(const Place& m, const FunctionDecl* fd, const std::vector<Operand>& ops,
+                              const Expr* call, const State& s) {
+    std::vector<Place> out;
+    for (const PlaceRef& r : atCaller(m, true, fd, ops, call, s)) out.push_back(norm(r.place));
+    return out;
   }
 
   static const LambdaExpr* lambdaOf(const Expr* e) {
@@ -3211,18 +3262,21 @@ class LoanChecker {
     }
     for (const auto& [slot, path] : own.requiresAll)
       for (const Place& m : targetsFor(call, ops, slot, path, s)) check(m, true);
-    for (const Place& m : own.requiresFullAbs) check(m, false);
-    for (const Place& m : own.requiresAllAbs) check(m, true);
+    for (const Place& a : own.requiresFullAbs)
+      for (const Place& m : atCaller(a, fd, ops, call, s)) check(m, false);
+    for (const Place& a : own.requiresAllAbs)
+      for (const Place& m : atCaller(a, fd, ops, call, s)) check(m, true);
   }
 
-  void ownExit(const Expr* call, const std::vector<Operand>& ops, const Summary& own, State& s) {
+  void ownExit(const Expr* call, const FunctionDecl* fd, const std::vector<Operand>& ops, const Summary& own, State& s) {
     for (const auto& [slot, path] : own.exitEmpty)
       for (const Place& m : targetsFor(call, ops, slot, path, s)) setEmpty(m, s);
     for (const auto& [slot, path] : own.exitFull) {
       std::vector<Place> ms = targetsFor(call, ops, slot, path, s);
       if (ms.size() == 1) setFull(ms.front(), s);
     }
-    for (const Place& m : own.exitEmptyAbs) setEmpty(m, s);
+    for (const Place& a : own.exitEmptyAbs)
+      for (const Place& m : atCaller(a, fd, ops, call, s)) setEmpty(m, s);
     if (own.exitOutsideEmpty) s.outsideEmpty = true;
   }
 
@@ -3706,7 +3760,7 @@ class LoanChecker {
       if (own != nullptr && !transfer) ownRequirements(c, fd, ops, *own, s);
       else if (own == nullptr && !transfer) unknownRequirements(c, fd, lrule, ops, s);
       callEffects(c, fd, ops, s);
-      if (own != nullptr && !transfer) ownExit(c, ops, *own, s);
+      if (own != nullptr && !transfer) ownExit(c, fd, ops, *own, s);
       if (transfer && amd->isMoveAssignmentOperator())
         for (const Place& p : trackedPlaces(assign->getArg(1), s)) setEmpty(p, s);
       if (assign != nullptr) {
@@ -3787,7 +3841,7 @@ class LoanChecker {
       else if (!(ctor->isCopyOrMoveConstructor() && (inStd(*ctor) || !ctor->isUserProvided())))
         unknownRequirements(c, ctor, libraryRuleImpl(ctx_.lib, ctor), ops, s);
       callEffects(c, ctor, ops, s);
-      if (own != nullptr && !transfer) ownExit(c, ops, *own, s);
+      if (own != nullptr && !transfer) ownExit(c, ctor, ops, *own, s);
       if (transfer && ctor->isMoveConstructor() && c->getNumArgs() >= 1)
         for (const Place& p : trackedPlaces(c->getArg(0), s)) setEmpty(p, s);
       return;
