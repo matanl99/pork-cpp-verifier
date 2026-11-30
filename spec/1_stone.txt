@@ -1518,3 +1518,29 @@ through it`); comparison operators only read.
 A user function that takes it by const reference is analysed under the same
 rule. A by-value `std::span<T>` parameter, or a struct with one, is not const:
 writes through it are visible in the signature.
+
+STN-124  Destruction uses loans  [rejects]
+An object whose destruction runs user code (a user-provided destructor in its
+type, a field, a base, or a type argument of a std template such as
+`std::optional<W>` or `std::vector<W>`) uses its loans when it is destroyed,
+not only at its last explicit use (STN-62). What it borrows shall live until
+it is destroyed:
+(a) a local is live until it goes out of scope, a by-value parameter until
+after the function's locals, a reference that extends a temporary's lifetime
+until the reference goes out of scope (`loans: 'w' borrows 'd[*]', which goes
+out of scope while it is used later`);
+(b) an object that borrows from itself: fields are destroyed in reverse
+declaration order and bases last, so a field declared before the borrowed
+one, or a base, whose destruction runs user code may use it after it died;
+the holder is not known, so this holds at every level of the borrowed path,
+and through an element, optional or unique_ptr (`[*]`) the element type
+shall not run user code at destruction (`'m' borrows its own 'm.data[*]',
+which may be destroyed before 'w', whose destructor may use it`);
+(c) a throw leaves the function: the locals in scope are destroyed in reverse
+declaration order and the by-value parameters after them (`'w' borrows
+'d[*]', which is destroyed before it when the exception leaves the
+function`).
+A reference that extends the lifetime of a temporary also holds the loans of
+that temporary: `const std::span<const T>& r = std::span<const T>(f());`
+borrows the vector that f returns, which dies at the end of the
+full-expression.

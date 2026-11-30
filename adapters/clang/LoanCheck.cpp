@@ -554,6 +554,12 @@ class LoanChecker {
       block(*b, s);
       if (error_) break;
     }
+    if (!error_) {
+      // Värdeparametrar förstörs efter funktionen: självlån kontrolleras här.
+      State exit = in(&cfg.getExit());
+      for (const ParmVarDecl* p : fd_.parameters())
+        if (!error_) selfLoanOrder(*p, fd_.getBody(), exit);
+    }
     if (!error_) recordExit(in(&cfg.getExit()));
     if (error_) record_.known = false;  // efter första felet saknas effekter
     return error_;
@@ -665,6 +671,12 @@ class LoanChecker {
       return live;
     }
     live = it->second;
+    // Ett objekt vars förstörelse kör egen kod använder sina lån när det
+    // förstörs (en destruktor kan läsa dem): det lever tills det går ur
+    // räckvidd (tas bort ur s vid CFGLifetimeEnds), en värdeparameter till
+    // efter funktionens lokaler.
+    for (const auto& [v, ids] : s)
+      if (!ids.empty() && destroyedByUserCode(*v)) live.insert(v);
     for (bool grew = true; grew;) {
       grew = false;
       for (const VarDecl* v : std::set<const VarDecl*>(live))
@@ -673,6 +685,122 @@ class LoanChecker {
             if (const VarDecl* r = rootVar(loans_[id].place)) grew = live.insert(r).second || grew;
     }
     return live;
+  }
+
+  // STN-68: vd lånar ur sig självt. Vem i vd som håller lånet är okänt, så
+  // längs lånets väg räknas varje del som förstörs efter den lånade som en
+  // möjlig läsare: på varje nivå fälten före steget (fält förstörs i omvänd
+  // deklarationsordning) och baserna (sist). Vid ett [*]-steg (element,
+  // optional, unique_ptr) är ordningen okänd: elementtypen får inte köra egen
+  // kod vid förstörelse. Klassens egen destruktor körs före fälten.
+  void selfLoanOrder(const VarDecl& vd, const Stmt* at, const State& s) {
+    auto st = s.find(&vd);
+    if (st == s.end() || vd.getType()->isReferenceType()) return;
+    for (int id : st->second) {
+      const Place& p = loans_[id].place;
+      if (rootVar(p) != &vd || p.root.kind != Root::object) continue;
+      QualType t = vd.getType();
+      std::string by;
+      for (const FieldDecl* step : p.path) {
+        std::set<const Type*> seen;
+        if (step == nullptr) {
+          QualType e = elementType(t);
+          if (e.isNull() ? userDestruction(t, seen) : userDestruction(e, seen)) by = "other parts of the element";
+          if (!by.empty() || e.isNull()) break;
+          t = e;
+          continue;
+        }
+        const CXXRecordDecl* rd = t.getNonReferenceType()->getAsCXXRecordDecl();
+        if (rd == nullptr || !rd->hasDefinition()) break;
+        rd = rd->getDefinition();
+        for (const CXXBaseSpecifier& b : rd->bases())
+          if (by.empty() && userDestruction(b.getType(), seen)) by = "a base of " + rd->getNameAsString();
+        for (const FieldDecl* f : rd->fields()) {
+          if (f == step || !by.empty()) break;
+          if (!f->getType()->isReferenceType() && userDestruction(f->getType(), seen))
+            by = "'" + f->getNameAsString() + "'";
+        }
+        if (!by.empty()) break;
+        t = step->getType();
+      }
+      if (!by.empty())
+        return fail(at, name(&vd) + " borrows its own '" + text(p) + "', which may be destroyed before " + by +
+                            ", whose destructor may use it");
+    }
+  }
+
+  // STN-68/83: ett kast lämnar funktionen. CFG:n har inga livstidsslut på den
+  // vägen; lokalerna i räckvidd förstörs i omvänd deklarationsordning och
+  // värdeparametrarna efter dem. Ett objekt vars förstörelse kör egen kod får
+  // inte låna något som förstörs före det.
+  void unwinding(const Stmt* at, const State& s) {
+    const SourceManager& sm = fd_.getASTContext().getSourceManager();
+    for (const auto& [v, ids] : s) {
+      if (ids.empty() || !destroyedByUserCode(*v)) continue;
+      bool param = isa<ParmVarDecl>(v);
+      for (int id : ids) {
+        const VarDecl* x = rootVar(loans_[id].place);
+        if (x == nullptr || x == v || !x->hasLocalStorage()) continue;
+        bool before = param || (!isa<ParmVarDecl>(x) && sm.isBeforeInTranslationUnit(v->getLocation(), x->getLocation()));
+        if (before)
+          return fail(at, name(v) + " borrows '" + text(loans_[id].place) +
+                              "', which is destroyed before it when the exception leaves the function");
+      }
+      selfLoanOrder(*v, at, s);
+      if (error_) return;
+    }
+  }
+
+  // Temporären som referensen v förlänger livstiden för, eller nullptr.
+  static const MaterializeTemporaryExpr* extendedBy(const VarDecl& v) {
+    const Expr* e = v.getInit();
+    while (e != nullptr) {
+      e = e->IgnoreParens();
+      if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(e)) return m->getExtendingDecl() == &v ? m : nullptr;
+      if (const auto* w = dyn_cast<ExprWithCleanups>(e)) e = w->getSubExpr();
+      else if (const auto* c = dyn_cast<ImplicitCastExpr>(e); c != nullptr && c->getCastKind() == CK_NoOp) e = c->getSubExpr();
+      else return nullptr;
+    }
+    return nullptr;
+  }
+
+  // STN-68: kör förstörelsen av v egen kod? v är ett objekt (också en
+  // värdeparameter) eller en referens som förlänger en temporärs livstid.
+  bool destroyedByUserCode(const VarDecl& v) const {
+    QualType t = v.getType();
+    if (t->isReferenceType()) {
+      if (extendedBy(v) == nullptr) return false;
+      t = t.getNonReferenceType();
+    }
+    std::set<const Type*> seen;
+    return userDestruction(t, seen);
+  }
+
+  // Egen destruktor i typen, i ett fält eller en bas, eller i ett typargument
+  // till en std-mall (optional<W>, vector<W>, unique_ptr<W>).
+  bool userDestruction(QualType t, std::set<const Type*>& seen) const {
+    t = t.getCanonicalType();
+    if (const ArrayType* a = t->getAsArrayTypeUnsafe()) return userDestruction(a->getElementType(), seen);
+    const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+    if (rd == nullptr || !rd->hasDefinition() || !seen.insert(t.getTypePtr()).second) return false;
+    rd = rd->getDefinition();
+    if (rd->hasTrivialDestructor()) return false;
+    if (inStd(*rd)) {
+      if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd))
+        for (const TemplateArgument& a : spec->getTemplateArgs().asArray()) {
+          if (a.getKind() == TemplateArgument::Type && userDestruction(a.getAsType(), seen)) return true;
+          if (a.getKind() == TemplateArgument::Pack)
+            for (const TemplateArgument& p : a.pack_elements())
+              if (p.getKind() == TemplateArgument::Type && userDestruction(p.getAsType(), seen)) return true;
+        }
+      return false;
+    }
+    if (const CXXDestructorDecl* d = rd->getDestructor(); d != nullptr && d->isUserProvided()) return true;
+    for (const CXXBaseSpecifier& b : rd->bases())
+      if (userDestruction(b.getType(), seen)) return true;
+    for (const FieldDecl* f : rd->fields())
+      if (!f->getType()->isReferenceType() && userDestruction(f->getType(), seen)) return true;
+    return false;
   }
 
   // --- Yttre objekt som kan vara samma ----------------------------------------
@@ -2394,6 +2522,15 @@ class LoanChecker {
         r.place.viaExtra = r.place.extra;
         r.loan = -1;
       }
+      // En temporär som referensen förlänger livstiden för lever lika länge
+      // som referensen, och lånen den bär med den: `const std::span<const T>& r
+      // = std::span<const T>(make_vector());` lånar vektorn, som dör vid slutet
+      // av det fullständiga uttrycket.
+      if (const MaterializeTemporaryExpr* m = extendedBy(*vd);
+          m != nullptr && types_.loanBearing(m->getType())) {
+        std::vector<PlaceRef> held = values(m->getSubExpr(), s);
+        refs.insert(refs.end(), held.begin(), held.end());
+      }
     } else if (types_.loanBearing(t)) {
       refs = init->isGLValue() ? heldBy(init, s) : values(init, s);
     } else {
@@ -3652,6 +3789,7 @@ class LoanChecker {
             fail(st, "throws an object that borrows '" + text(r.place) + "'");
             return;
           }
+      if (checking_ && !error_) unwinding(st, s);
       return;
     }
     // STN-106: new i ett ägande fälts initierare (owningInit tar resten),
@@ -3809,6 +3947,7 @@ class LoanChecker {
                   fail(le->getTriggerStmt(), name(v) + " borrows '" + text(loans_[id].place) +
                                                  "', which goes out of scope while it is used later");
           }
+          selfLoanOrder(*vd, le->getTriggerStmt(), s);
         }
         s.erase(vd);
       }
