@@ -1539,18 +1539,11 @@ b)`, `two_refs(b, c)` with `c` a copy of `b`, two parameters). A context
 reference (STN-53) in a field that is an object (`struct HW { View w; }`) is
 hidden in the enclosing type as well.
 
-STN-127  Writes through references and borrowing constructors  [rejects]
-(a) An assignment to a reference variable (`r = 3` with `int& r`), or to a
+STN-127  Writes through references  [rejects]
+An assignment to a reference variable (`r = 3` with `int& r`), or to a
 binding of `auto& [a, b] = e`, writes through it: the loan it carries is used
 there, so it shall be valid (`int& r = v[0]; v.push_back(1); r = 3;` is
 rejected: `changes 'v' while 'r' borrows 'v[*]' and is used later`).
-(b) An object built by a user constructor that takes a non-const `T& v`
-borrows both `v` and what `v` owns: it may keep `&v` and change `v` through
-it later (a non-const member function changes `v`), or keep `v.data()`. A std
-constructor (`std::span`, `std::string_view`) borrows what `v` owns only.
-The same holds when std code builds a user type from `v` (`hs.emplace_back(v)`,
-`o.emplace(v)`, `std::optional<H>{std::in_place, v}`, `std::make_unique<H>(v)`):
-a std type with a user type among its template arguments counts as one.
 
 STN-128  Code hidden from the analysis  [rejects]
 pork defines `PORK_ANALYSIS`, so code that a conditional on it skips is seen

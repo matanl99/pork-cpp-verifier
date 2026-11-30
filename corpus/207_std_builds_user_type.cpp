@@ -1,9 +1,10 @@
-// Std-kod som bygger en egen typ av ett argument (`hs.emplace_back(v)`,
+// Samma Holder som i 206, byggd på plats av std-kod (`hs.emplace_back(v)`,
 // `o.emplace(v)`, `std::optional<H>{std::in_place, v}`,
-// `std::make_unique<H>(v)`): den egna konstruktorn kan ta `T& v` och spara
-// `&v`, så resultatet lånar både v och det under v, som efter en egen
-// konstruktor direkt (STN-127 b). Tidigare lånade behållaren bara `v[*]`.
+// `std::make_unique<H>(v)`). Holder är ingen värdetyp (STN-4), så std-typer
+// med den som typargument är det inte heller.
 // Hittat i en granskning (testsamlingen, false_stone_trusted_emplace_borrow).
+// `replace_found` (rugbys `TurnController::plan`) visar att en iterator över
+// en vector av en egen värdetyp bara lånar elementen.
 #include <algorithm>
 #include <memory>
 #include <optional>
@@ -20,7 +21,7 @@ class Holder {
 };
 using H = Holder<int>;
 
-// rules: STN-62, STN-127
+// rules: STN-4
 // expect: not-stone: local variable 'hs' has type std::vector<H> (template argument Holder<int> of std::vector<Holder<int>> is not a value type (field 'p_' of Holder<int> has type std::vector<int> *))
 int vec_emplace(std::vector<int>& v) {
   std::vector<H> hs;
@@ -30,7 +31,7 @@ int vec_emplace(std::vector<int>& v) {
   return r;
 }
 
-// rules: STN-62, STN-127
+// rules: STN-4
 // expect: not-stone: local variable 'o' has type std::optional<H> (template argument Holder<int> of std::optional<Holder<int>> is not a value type (field 'p_' of Holder<int> has type std::vector<int> *))
 int opt_emplace(std::vector<int>& v) {
   std::optional<H> o;
@@ -40,7 +41,7 @@ int opt_emplace(std::vector<int>& v) {
   return r;
 }
 
-// rules: STN-62, STN-127
+// rules: STN-4
 // expect: not-stone: local variable 'o' has type std::optional<H> (template argument Holder<int> of std::optional<Holder<int>> is not a value type (field 'p_' of Holder<int> has type std::vector<int> *))
 int opt_in_place(std::vector<int>& v) {
   std::optional<H> o{std::in_place, v};
@@ -49,7 +50,7 @@ int opt_in_place(std::vector<int>& v) {
   return r;
 }
 
-// rules: STN-62, STN-127
+// rules: STN-4
 // expect: not-stone: local variable 'u' has type __detail::__unique_ptr_t<Holder<int>> (template argument Holder<int> of std::unique_ptr<Holder<int>> is not a value type (field 'p_' of Holder<int> has type std::vector<int> *))
 int make_unique_holder(std::vector<int>& v) {
   auto u = std::make_unique<H>(v);
@@ -60,7 +61,7 @@ int make_unique_holder(std::vector<int>& v) {
 
 // --- Godkänns ---
 
-// rules: STN-62, STN-127, STN-128
+// rules: STN-4, STN-128
 // expect: not-stone: local variable 'hs' has type std::vector<H> (template argument Holder<int> of std::vector<Holder<int>> is not a value type (field 'p_' of Holder<int> has type std::vector<int> *))
 int vec_emplace_unused(std::vector<int>& v) {
   std::vector<H> hs;
@@ -74,9 +75,9 @@ struct Planned {
   int value;
 };
 
-// En iterator in i en vector av en egen typ bygger inget: den lånar bara
+// En iterator in i en vector av en egen värdetyp lånar bara
 // elementen (som `TurnController::plan` i rugby).
-// rules: STN-62, STN-127
+// rules: STN-62
 // expect: stone: assuming
 int replace_found(std::vector<Planned>& ps, const Planned p) {
   auto same = [&](const Planned& q) { return q.tick == p.tick; };

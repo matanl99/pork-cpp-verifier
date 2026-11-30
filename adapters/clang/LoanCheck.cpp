@@ -1749,21 +1749,11 @@ class LoanChecker {
       // En skalär har ingen ägd lagring: resultatet kan bara vara den själv
       // (std::max(a, b) ger a eller b), som en referens bunden till a.
       bool scalar = byReference(o) && !pointerLike && operandType(o)->isScalarType();
-      // STN-127: en std-funktion som bygger en egen typ av argumentet
-      // (`std::make_unique<H>(v)`, `std::make_optional<H>(v)`): resultatet
-      // kan låna v självt, som efter en egen konstruktor med T&.
-      bool whole = !o.object && !pointerLike && byReference(o) && !rt->isReferenceType() && buildsUserType(rt) &&
-                   o.e->isGLValue() && !o.e->getType().isConstQualified();
       for (PlaceRef& r : got) {
         if (scalar) {
           r.exclusive = r.exclusive && !constResult;
           out.push_back(r);
           continue;
-        }
-        if (whole) {
-          PlaceRef w = r;
-          w.loan = -1;
-          out.push_back(w);
         }
         Place o = opened(r.place, nested);
         widen(o);
@@ -1775,28 +1765,6 @@ class LoanChecker {
       if (onlyFirst) break;
     }
     return out;
-  }
-
-  // STN-127: kan ett objekt av typen t byggas av en egen konstruktor? En egen
-  // typ, eller en std-mall med en egen typ som typargument (optional<H>,
-  // unique_ptr<H>, vector<H>, map<K, H>): std-koden bygger den av argumenten.
-  bool buildsUserType(QualType t) const {
-    std::set<const Type*> seen;
-    return buildsUserType(t, seen);
-  }
-  bool buildsUserType(QualType t, std::set<const Type*>& seen) const {
-    t = t.getNonReferenceType().getCanonicalType();
-    if (const ArrayType* a = t->getAsArrayTypeUnsafe()) return buildsUserType(a->getElementType(), seen);
-    const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
-    if (rd == nullptr || !seen.insert(t.getTypePtr()).second) return false;
-    // En iterator eller vy (`find_if(v, f)` över vector<H>) bygger inget: den
-    // pekar på element som redan finns.
-    if (isGslPointer(rd) || !iteratorReferent(t).isNull()) return false;
-    if (!inStd(*rd) && !sm_.isInSystemHeader(rd->getLocation())) return true;
-    if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd))
-      for (const TemplateArgument& a : spec->getTemplateArgs().asArray())
-        if (a.getKind() == TemplateArgument::Type && buildsUserType(a.getAsType(), seen)) return true;
-    return false;
   }
 
   std::vector<PlaceRef> constructResult(const CXXConstructExpr* c, const State& s) {
@@ -1812,21 +1780,8 @@ class LoanChecker {
         got = a->isGLValue() ? heldBy(a, s) : values(a, s);
       else if (inStd(*ctor) && scalarCopiedInto(a->getType(), c->getType()))
         continue;  // `std::pair<const int, std::string_view>{1, s}`: en kopia av talet
-      else if (!param.isNull() && param->isReferenceType()) {
-        // En std-konstruktor (span, string_view) lånar lagringen under
-        // argumentet. En egen konstruktor med icke-const T& kan spara `&v` och
-        // sedan ändra hela objektet (`p_->push_back`), eller spara lagringen
-        // (`v.data()`): den lånar både v och det under v (F-10).
-        // Också en std-konstruktor som bygger en egen typ av argumentet
-        // (`std::optional<H>{std::in_place, v}`).
-        bool whole = !param->getPointeeType().isConstQualified() &&
-                     ((!inStd(*ctor) && !sm_.isInSystemHeader(ctor->getLocation())) || buildsUserType(c->getType()));
-        for (PlaceRef& r : (got = places(a, s))) {
-          r.loan = -1;
-          if (whole) out.push_back(r);
-          r.place = opened(r.place);
-        }
-      }
+      else if (!param.isNull() && param->isReferenceType())
+        for (PlaceRef& r : (got = places(a, s))) r.place = opened(r.place), r.loan = -1;
       out.insert(out.end(), got.begin(), got.end());
     }
     return out;
@@ -2543,19 +2498,12 @@ class LoanChecker {
         // Ett tal eller en enum som kopieras in i element av bara inbyggda och
         // std-typer (`m.emplace(1, s)`): inget i elementet kan referera till det.
         if (o.object && scalarCopiedInto(other.e->getType(), valueType(target))) continue;
-        if (byReference(other)) {
-          // STN-127: ett element av en egen typ byggs på plats av argumentet
-          // (`hs.emplace_back(v)`): dess konstruktor kan ta `T& v` och spara
-          // `&v`, så elementet lånar också v självt (F-11), som i F-10.
-          bool whole = o.object && buildsUserType(target) && other.e->isGLValue() &&
-                       !other.e->getType().isConstQualified();
+        if (byReference(other))
           for (PlaceRef r : operandPlaces(other, s)) {
-            r.loan = -1;
-            if (whole) incoming.push_back(r);
             r.place = opened(r.place);
+            r.loan = -1;
             incoming.push_back(r);
           }
-        }
       }
       if (incoming.empty()) continue;
       storeIn(where, incoming, call, s);

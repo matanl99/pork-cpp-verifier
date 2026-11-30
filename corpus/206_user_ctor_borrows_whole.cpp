@@ -1,12 +1,11 @@
-// En egen konstruktor med en icke-const T&-parameter kan spara `&v` och
-// sedan ändra hela objektet genom det (`p_->push_back`), eller spara
-// lagringen (`v.data()`): objektet lånar både v och det under v (STN-62,
-// STN-127). En std-konstruktor (span, string_view) lånar bara lagringen.
-// Tidigare lånade objektet bara `v[*]`, så `h.grow()` sågs inte som en
-// ändring av v medan en referens in i v levde.
+// En egen klass som håller en pekare till en vektor (`std::vector<int>* p_`)
+// och ändrar den genom en metod. Med `type Holder` i trust-filen och
+// kropparna dolda med `#ifndef PORK_ANALYSIS` var `H h{v}; const int& r =
+// v[0]; h.grow(); return r;` Stone och läste frigjort minne. Nu fälls det
+// två gånger om: `type X` gäller bara bibliotekstyper, så Holder prövas på
+// sitt pekarfält (STN-4), och dold kod tar bort tilliten för projektets
+// funktioner (STN-128).
 // Hittat i en granskning (testsamlingen, false_stone_trusted_holder_mutation).
-// Implementationen ligger utanför analysen (#ifndef PORK_ANALYSIS): pork ser
-// bara deklarationerna, som betros; körningen ser hela klassen.
 #include <vector>
 
 template <class T>
@@ -21,7 +20,7 @@ class Holder {
 };
 using H = Holder<int>;
 
-// rules: STN-62, STN-127
+// rules: STN-4
 // expect: not-stone: local variable 'h' has type H (field 'p_' of Holder<int> has type std::vector<int> *)
 int self_grow(std::vector<int>& v) {
   H h{v};
@@ -30,7 +29,7 @@ int self_grow(std::vector<int>& v) {
   return r;
 }
 
-// rules: STN-62, STN-127
+// rules: STN-4
 // expect: not-stone: local variable 'h' has type H (field 'p_' of Holder<int> has type std::vector<int> *)
 int self_grow_iter(std::vector<int>& v) {
   H h{v};
@@ -39,7 +38,7 @@ int self_grow_iter(std::vector<int>& v) {
   return *it;
 }
 
-// rules: STN-62, STN-127
+// rules: STN-4
 // expect: not-stone: local variable 'h' has type const H (field 'p_' of Holder<int> has type std::vector<int> *)
 int direct_grow(std::vector<int>& v) {
   const H h{v};
@@ -50,7 +49,7 @@ int direct_grow(std::vector<int>& v) {
 
 // --- Godkänns ---
 
-// rules: STN-62, STN-127, STN-128
+// rules: STN-4, STN-128
 // expect: not-stone: local variable 'h' has type H (field 'p_' of Holder<int> has type std::vector<int> *)
 int grow_then_read(std::vector<int>& v) {
   H h{v};
