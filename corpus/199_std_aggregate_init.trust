@@ -1,0 +1,13 @@
+type std::array
+std::array::*
+type std::basic_string
+std::basic_string::*
+type std::char_traits
+type std::allocator
+std::allocator::*
+type std::vector
+std::vector::*
+type std::pair
+std::pair::*
+type std::div_t
+type timespec

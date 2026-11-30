@@ -343,7 +343,12 @@ C++), also if the type is never used (`typedef unsigned Row[++visits];`).
 STN-15  Initialisation of structs
 A struct local shall be fully initialised in its declaration (`Vec2 v{}`,
 `Vec2 v = f()`); `Vec2 v;` with a trivial default constructor shall be
-rejected. Default member initialisers count.
+rejected. Default member initialisers count. A type from a system header
+initialises itself only if it has a user-provided default constructor
+(`std::vector`, `std::string`, `std::pair`); an aggregate from a system
+header (`std::array`, `std::div_t`, `std::timespec`) is checked part by
+part like a user struct, also as a field and as the element type of a
+`std::array` (`field 'a' of T1 is not initialized`).
 
 STN-16  No read in its own initialiser  [rejects]
 The analysis shall reject a variable that is read in its own initialiser.

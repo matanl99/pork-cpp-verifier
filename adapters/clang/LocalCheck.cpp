@@ -2340,6 +2340,12 @@ class Checker {
         for (const Expr* a : ce->arguments()) markRead(a);
         return args(ce->arguments());
       }
+      // STN-17: en implicit standardkonstruktor i en systemheader (std::array
+      // av en egen typ) standardinitierar delarna; obestämda skalärer i dem
+      // underkänns som i egen kod.
+      if (ctor->isDefaultConstructor() && !ctor->isUserProvided() && !ce->requiresZeroInitialization() &&
+          ctor->getASTContext().getSourceManager().isInSystemHeader(ctor->getLocation()))
+        if (auto r = systemUninitialized(*ctor->getParent())) return r;
       // Implicit standardkonstruktor i egen kod: fältinitierarna granskas.
       // I en systemheader (std::vector<T>{}) är den betrodd som andra medlemmar.
       if (ctor->isDefaultConstructor() && !ctor->isUserProvided() &&
@@ -2512,6 +2518,44 @@ class Checker {
     return callWith(CallParts{ctor, nullptr, false, Mode::value, argList(ce.arguments()), &ce}, true);
   }
 
+  // STN-17: lämnar standardinitiering av en typ från en systemheader något
+  // obestämt? Inte med en egen standardkonstruktor (betrodd std-kod: vector,
+  // string, pair). Ett aggregat (std::array, std::div_t, std::timespec)
+  // granskas del för del: en standardinitierare räknas, en egen typ som del
+  // granskas som egen kod (defaultInit), en skalär utan initierare är obestämd.
+  Reason systemUninitialized(const CXXRecordDecl& rd) {
+    for (const CXXConstructorDecl* ctor : rd.ctors())
+      if (ctor->isDefaultConstructor() && ctor->isUserProvided()) return std::nullopt;
+    std::string name = types_.typeName(rd.getASTContext().getCanonicalTagType(&rd));
+    if (rd.isUnion()) return "default-initialized " + name + " (a union)";
+    for (const CXXBaseSpecifier& b : rd.bases()) {
+      const CXXRecordDecl* brd = b.getType()->getAsCXXRecordDecl();
+      if (brd == nullptr) return "default-initialized " + name + " (fields not initialized)";
+      if (auto r = partUninitialized(*brd)) return r;
+    }
+    for (const FieldDecl* f : rd.fields()) {
+      if (f->hasInClassInitializer()) continue;
+      const CXXRecordDecl* frd = f->getType()->getBaseElementTypeUnsafe()->getAsCXXRecordDecl();
+      if (frd == nullptr || f->getType()->isReferenceType())
+        return "default-initialized " + name + " (fields not initialized)";
+      if (auto r = partUninitialized(*frd)) return r;
+    }
+    return std::nullopt;
+  }
+
+  Reason partUninitialized(const CXXRecordDecl& part) {
+    if (!part.hasDefinition()) return "default-initialized " + recordName(part) + " (no definition)";
+    const CXXRecordDecl& d = *part.getDefinition();
+    if (d.getASTContext().getSourceManager().isInSystemHeader(d.getLocation())) return systemUninitialized(d);
+    for (const CXXConstructorDecl* ctor : d.ctors())
+      if (ctor->isDefaultConstructor() && ctor->isUserProvided()) return std::nullopt;  // granskas i sin kropp
+    if (d.hasTrivialDefaultConstructor()) {
+      if (!hasFields(d.getASTContext().getCanonicalTagType(&d))) return std::nullopt;
+      return "default-initialized " + recordName(d) + " (fields not initialized)";
+    }
+    return defaultInit(d);
+  }
+
   // En implicit standardkonstruktor: varje delobjekt (baser och fält, F1 i
   // den adversariella granskningen) ska få ett värde.
   // `zeroed`: objektet värdeinitieras ([dcl.init.general]: nollställs före den
@@ -2535,8 +2579,13 @@ class Checker {
       // STN-75: ett arrayfält utan initierare initieras element för element,
       // som ett fält av elementtypen.
       const CXXRecordDecl* sub = o.type()->getBaseElementTypeUnsafe()->getAsCXXRecordDecl();
-      if (sub != nullptr && sub->getASTContext().getSourceManager().isInSystemHeader(sub->getLocation()))
+      if (sub != nullptr && sub->getASTContext().getSourceManager().isInSystemHeader(sub->getLocation())) {
+        // En std-typ initierar sig själv bara med en egen standardkonstruktor
+        // (vector, string, pair). Aggregat (std::array, std::div_t) granskas
+        // genom sina delar.
+        if (!zeroed && partUninitialized(*sub)) return what + " of " + recordName(rd) + " is not initialized";
         continue;
+      }
       if (sub != nullptr && sub->hasDefinition() && !sub->hasTrivialDefaultConstructor()) {
         if (auto r = defaultInit(*sub->getDefinition(), zeroed)) return r;
         continue;
