@@ -44,8 +44,18 @@ bool refLike(QualType t) {
         return !m->getReturnType().getNonReferenceType().isConstQualified();
     return true;
   }
-  for (const FieldDecl* f : rd->fields())
-    if (f->getType()->isReferenceType() || f->getType()->isPointerType()) return true;
+  // En egen klass är det också om ett fält eller en bas är det (en struct med
+  // ett std::span<T>-fält). I std är fälten intern representation (vector
+  // har pekare): där räknas bara typerna ovan.
+  bool system = rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation());
+  for (const FieldDecl* f : rd->fields()) {
+    QualType ft = f->getType();
+    if (ft->isReferenceType() || ft->isPointerType()) return true;
+    if (!system && refLike(QualType(ft->getBaseElementTypeUnsafe(), 0))) return true;
+  }
+  if (!system)
+    for (const CXXBaseSpecifier& b : rd->bases())
+      if (refLike(b.getType())) return true;
   return false;
 }
 
