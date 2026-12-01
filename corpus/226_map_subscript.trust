@@ -1,0 +1,15 @@
+type std::map
+std::map::*
+type std::unordered_map
+std::unordered_map::*
+type std::less
+type std::hash
+type std::equal_to
+type std::pair
+type std::allocator
+std::allocator::*
+type std::basic_string
+std::basic_string::*
+type std::char_traits
+type std::vector
+std::vector::*

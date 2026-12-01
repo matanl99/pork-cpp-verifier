@@ -20,15 +20,17 @@ struct Planned { int tick{0}; Cmd cmd; };
 
 // 8. Elementet från map::operator[] som objekt i ett muterande anrop:
 // insättningen sker före push_back, så ordningen är väldefinierad.
-// rules: STN-59
-// expect: not-stone: side effect inside expression
+// Täcks av STN-133 (corpus/226_map_subscript.cpp).
+// rules: STN-133
+// expect: stone: assuming
 void index_append(std::map<int, std::vector<int>>& index, int key) {
   index[key].push_back(key);
 }
 
 // 9. Tilldelning till map::operator[] (insättning, sedan tilldelning av elementet).
-// rules: STN-59
-// expect: not-stone: side effect inside expression
+// Täcks av STN-133.
+// rules: STN-133
+// expect: stone: assuming
 void index_assign(std::map<int, int>& index, int key) {
   index[key] = 1;
 }

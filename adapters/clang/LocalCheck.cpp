@@ -480,6 +480,18 @@ class TypeRules {
     return !rule.origin.empty() && (rule.effect == LoanEffect::reads || rule.effect == LoanEffect::access);
   }
 
+  // STN-133: `m[k]` på std::map/unordered_map: en icke-const std-metod som
+  // ger T& in i objektet och som std.txt säger sätter in (insert).
+  bool libraryInsertingAccessor(const FunctionDecl& fd) const {
+    const auto* md = dyn_cast<CXXMethodDecl>(&fd);
+    if (summaries_ == nullptr || md == nullptr || !md->isInstance() || md->isConst() ||
+        !md->getReturnType()->isLValueReferenceType() ||
+        !md->getASTContext().getSourceManager().isInSystemHeader(md->getLocation()))
+      return false;
+    LoanRule rule = libraryRule(*summaries_, &fd);
+    return !rule.origin.empty() && rule.effect == LoanEffect::insert;
+  }
+
   // STN-101: std.txt säger att anropet ger objektet ett bestämt värde (clear).
   bool libraryResets(const FunctionDecl& fd) const {
     if (summaries_ == nullptr) return false;
@@ -1667,6 +1679,14 @@ class Checker {
       // STN-76: s[1] med en egen int& operator[]: en väg till hela objektet.
       if (f != nullptr && object != nullptr && (returnsThisChecked(*f) || returnsMemberRefChecked(*f)))
         return pathOf(object);
+      // STN-133: m[k] = en okänd del av m (öppen väg), som v[i].
+      if (f != nullptr && object != nullptr && types_.libraryInsertingAccessor(*f)) {
+        std::optional<Path> p = pathOf(object);
+        if (!p) return std::nullopt;
+        p->open = true;
+        p->text = exprText(e, p->text);
+        return p;
+      }
     }
     if (const auto* u = dyn_cast<UnaryOperator>(e);  // *this
         u != nullptr && u->getOpcode() == UO_Deref && isa<CXXThisExpr>(stripNoOp(u->getSubExpr())))
@@ -1950,6 +1970,9 @@ class Checker {
       if (!pathOf(lhs)) return "assignment through a method needs a variable or field as object";
       return std::nullopt;
     }
+    // STN-133: m[k] = v, ++m[w], m[k].f = v: insättningen och skrivningen
+    // ändrar båda m, som ska vara en väg. Nyckeln granskas som argument.
+    if (const CallExpr* ins = insertingRoot(lhs)) effectGranted_.insert(ins);
     if (accessorRoot(lhs) != nullptr) {
       markWrite(lhs);
       if (auto r = expr(lhs)) return r;
@@ -1957,6 +1980,31 @@ class Checker {
       return std::nullopt;
     }
     return expr(lhs);
+  }
+
+  // Anropet m[k] längst in i m[k], m[k].f, m[k][i] (fält och accessorer,
+  // inte ->), annars nullptr.
+  const CallExpr* insertingRoot(const Expr* e) const {
+    e = stripNoOp(e);
+    while (true) {
+      if (const auto* m = dyn_cast<MemberExpr>(e)) {
+        if (m->isArrow() || !isa<FieldDecl>(m->getMemberDecl())) return nullptr;
+        e = stripNoOp(m->getBase());
+        continue;
+      }
+      if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(e);
+          oc != nullptr && oc->getOperator() == OO_Arrow)
+        return nullptr;
+      if (const Expr* object = accessorObject(e)) {
+        e = stripNoOp(object);
+        continue;
+      }
+      break;
+    }
+    const auto* call = dyn_cast<CallExpr>(e);
+    if (call == nullptr || call->getDirectCallee() == nullptr || !types_.libraryInsertingAccessor(*call->getDirectCallee()))
+      return nullptr;
+    return call;
   }
 
   // Som effectAllowed, men i `c ? a : b` gäller det varje gren för sig: bara en
@@ -4089,6 +4137,10 @@ class Checker {
       else markRead(u.e);
     }
     uses.insert(uses.end(), captured.begin(), captured.end());  // u.e == nullptr, bara vägen
+    // STN-133: m[k].push_back(x) som hel sats: insättningen sker före
+    // anropet ([expr.call]/8, objektet före argumenten) och ändrar samma m.
+    if (effectHere && c.object != nullptr && !c.arrow)
+      if (const CallExpr* ins = insertingRoot(c.object)) effectGranted_.insert(ins);
     if (c.object != nullptr)
       if (auto r = object(c.object, c.arrow)) return r;
     for (unsigned i = 0; i < c.args.size(); ++i)

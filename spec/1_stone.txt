@@ -1679,3 +1679,16 @@ container (`os.view()` borrows `os[*]`), in addition to what the object
 holds. A change of the object or its end then ends the result's loan
 (STN-62): `const std::string_view v = os.view(); os << "..."; v[0]` is
 rejected.
+
+STN-133  Inserting accessors as write targets
+A non-const std method that returns `T&` into its object and that
+summaries/std.txt marks `insert` (`std::map::operator[]`,
+`std::unordered_map::operator[]`) shall be allowed to change its object when
+it is the innermost call of a write target built from fields and accessors
+(`m[k] = v`, `++m[w]`, `m[k].f = v`, `m[k][i] = v`) or of the object of a
+call that may have a side effect (`m[k].push_back(x)`). The insertion and
+the write both change the object, which shall be a path; the target is an
+unknown part of it (an open path, like `v[i]`). The key and any index are
+checked as arguments, so `m[m[1]] = 2` stays rejected, and so does the call
+anywhere else in an expression (`m[1] + m[2]`). Loans into the object are
+the loan model's: std.txt says existing elements stay where they are.
