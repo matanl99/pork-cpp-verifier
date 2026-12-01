@@ -1,0 +1,6 @@
+type std::vector
+std::vector::*
+type std::deque
+std::deque::*
+type std::allocator
+std::allocator::*

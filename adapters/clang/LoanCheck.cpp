@@ -2364,6 +2364,12 @@ class LoanChecker {
         if (auto d = differentObjects(compared[0], compared[1]))
           return fail(call, "compares '" + d->first + "' with '" + d->second + "', which are not known to be the same object");
     }
+    // STN-136 (F-20): j - i för två iteratorer kräver samma sekvens
+    // ([iterator.requirements.general]); it - n har bara en lånebärande operand.
+    if (fd != nullptr && fd->getOverloadedOperator() == OO_Minus && compared.size() == 2 && ops.size() == 2 &&
+        !compared[0].empty() && !compared[1].empty())
+      if (auto d = differentObjects(compared[0], compared[1]))
+        return fail(call, "subtracts '" + d->second + "' from '" + d->first + "', which are not known to be the same object");
     // STN-77: argumentrollerna står i summaries/std.txt (interval(i,j)). Utan
     // rad och med två eller fler iteratorer är rollerna okända: avvisas.
     if (freeStdFunction(fd)) {
@@ -3986,6 +3992,15 @@ class LoanChecker {
   }
 
   void stmt(const Stmt* st, State& s) {
+    // STN-136: p - q för två pekare kräver element i samma array ([expr.add]/5).
+    if (const auto* b = dyn_cast<BinaryOperator>(st);
+        checking_ && b != nullptr && b->getOpcode() == BO_Sub && b->getLHS()->getType()->isPointerType() &&
+        b->getRHS()->getType()->isPointerType()) {
+      std::vector<PlaceRef> l = values(b->getLHS(), s), r = values(b->getRHS(), s);
+      if (!l.empty() && !r.empty())
+        if (auto d = differentObjects(l, r))
+          fail(st, "subtracts '" + d->second + "' from '" + d->first + "', which are not known to be the same object");
+    }
     // STN-89: avreferering av en lokal pekare som kan vara null, och
     // aggregatinitiering av en typ med en unique_ptr.
     if (const auto* u = dyn_cast<UnaryOperator>(st); u != nullptr && u->getOpcode() == UO_Deref)

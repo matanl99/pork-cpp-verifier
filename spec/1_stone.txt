@@ -1714,3 +1714,11 @@ row as `free` with the qualified constructor name. Building such a view or
 iterator pair only reads what the iterators come from, also inside an
 expression: `std::ranges::subrange{v.begin(), v.end()}` reads a non-const v
 like `v.begin()` as an argument to a std algorithm (STN-78).
+
+STN-136  Iterator and pointer differences
+`j - i` for two iterators shall require that both point into the same
+object, as a comparison does (STN-74, [iterator.requirements.general]: the
+difference is defined only within one sequence), and so shall `p - q` for
+two pointers ([expr.add]/5: elements of the same array).
+`b.end() - a.begin()` with two containers is rejected; `it - n` (one
+iterator) is not affected.
