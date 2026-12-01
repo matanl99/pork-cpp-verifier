@@ -1,0 +1,10 @@
+type std::list
+std::list::*
+type std::forward_list
+std::forward_list::*
+type std::vector
+std::vector::*
+type std::unique_ptr
+std::unique_ptr::*
+type std::allocator
+std::allocator::*

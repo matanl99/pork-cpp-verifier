@@ -63,6 +63,11 @@ owner std::set::insert(iterator,...) std::set::emplace_hint(iterator,...) : inse
 owner std::multiset::insert(iterator,...) std::multiset::emplace_hint(iterator,...) : insert position insertsArguments
 owner std::list::push_back std::list::push_front std::list::emplace_back std::list::emplace_front : insert insertsArguments
 owner std::list::insert(iterator,...) std::list::emplace(iterator,...) : insert position insertsArguments
+# [list.ops], [forward.list.ops]: sort och reverse länkar om noderna och
+# påverkar inte giltigheten hos iteratorer och referenser; inga element
+# skapas eller förstörs.
+owner std::list::sort std::list::reverse : insert keepsElements
+owner std::forward_list::sort std::forward_list::reverse : insert keepsElements
 
 # STN-95. [deque.modifiers]: insättning i någon av ändarna ogiltigförklarar
 # alla iteratorer men inga referenser till element (insättning mitt i, resize
