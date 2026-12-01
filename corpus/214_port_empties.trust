@@ -1,0 +1,4 @@
+type std::unique_ptr
+std::unique_ptr::*
+std::move
+std::make_unique

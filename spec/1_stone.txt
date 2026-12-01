@@ -721,7 +721,10 @@ constructor) and call back (re-entry). Such a call shall be a side effect
 (STN-20), also for a const member function: `call to 'f' reaches a port`.
 No loan into owned storage outside the function shall be live across it;
 the loan model decides (STN-62: `calls 'f', which reaches a polymorphic
-object and may change ...`).
+object and may change ...`). In the same way, what was checked not to be
+empty or null outside the function (a `std::unique_ptr&` parameter, a field
+of `*this`) may be empty after such a call, until it is checked again
+(STN-89): the implementation may empty it through a context reference.
 
 STN-55  Arguments of dispatching calls
 A reference argument of a dispatching call that is not a local variable, a

@@ -535,6 +535,9 @@ struct State : std::map<const VarDecl*, std::set<int>> {
   std::set<Place> empty;
   std::set<Place> full;
   bool outsideEmpty = false;
+  // STN-54/F-14: ett anrop som når en port kan tömma allt utanför funktionen
+  // (parametrarnas mål, *this) tills det kontrolleras igen.
+  bool externalEmpty = false;
   bool operator==(const State&) const = default;
 };
 
@@ -581,6 +584,7 @@ class LoanChecker {
             for (const auto& [v, ids] : e) s[v].insert(ids.begin(), ids.end());
             s.empty.insert(e.empty.begin(), e.empty.end());
             s.outsideEmpty = s.outsideEmpty || e.outsideEmpty;
+            s.externalEmpty = s.externalEmpty || e.externalEmpty;
             s.heldOutside.insert(e.heldOutside.begin(), e.heldOutside.end());
             if (first) s.full = e.full;
             else std::erase_if(s.full, [&](const Place& f) { return !e.full.contains(f); });
@@ -656,6 +660,7 @@ class LoanChecker {
     s.empty.insert(old.empty.begin(), old.empty.end());
     std::erase_if(s.full, [&](const Place& f) { return !old.full.contains(f); });
     s.outsideEmpty = s.outsideEmpty || old.outsideEmpty;
+    s.externalEmpty = s.externalEmpty || old.externalEmpty;
   }
 
   int issue(Place p, bool exclusive) {
@@ -2466,7 +2471,13 @@ class LoanChecker {
       storedByLambda(*md, ops, call, s);
       if (error_) return;
     }
-    if (port && effect == Effect::standard) changeOutside(call, s, fd ? fd->getQualifiedNameAsString() : "?");
+    if (port && effect == Effect::standard) {
+      changeOutside(call, s, fd ? fd->getQualifiedNameAsString() : "?");
+      // F-14: implementationen kan också tömma det (`u_.reset()` genom en
+      // kontextreferens); en vakt före anropet gäller inte efter det.
+      std::erase_if(s.full, [](const Place& f) { return external(f.root); });
+      s.externalEmpty = true;
+    }
     // insert(p, x): skrivningen genom positionen flyttar också bara elementen.
     bool keepsThrough = own == nullptr && fd != nullptr && (inStd(*fd) || sm_.isInSystemHeader(fd->getLocation())) &&
                         rule.keepsValues && !ops.empty() && ops.front().object &&
@@ -3074,7 +3085,7 @@ class LoanChecker {
     if (s.full.contains(p)) return false;
     for (const Place& e : s.empty)
       if (covers(e, p)) return true;
-    return s.outsideEmpty && outsideRoot(p);
+    return (s.outsideEmpty && outsideRoot(p)) || (s.externalEmpty && external(p.root));
   }
 
   // Något i platsen (eller platsen) kan vara tomt.
@@ -3082,7 +3093,7 @@ class LoanChecker {
     if (s.full.contains(p)) return std::ranges::any_of(s.empty, [&](const Place& e) { return covers(p, e) && e != p; });
     for (const Place& e : s.empty)
       if (overlap(e, p)) return true;
-    return s.outsideEmpty && outsideRoot(p);
+    return (s.outsideEmpty && outsideRoot(p)) || (s.externalEmpty && external(p.root));
   }
 
   static void setEmpty(const Place& p, State& s) {
