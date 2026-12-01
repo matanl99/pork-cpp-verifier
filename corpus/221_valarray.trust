@@ -1,0 +1,9 @@
+type std::valarray
+std::valarray::*
+type std::slice
+std::slice::*
+type std::slice_array
+std::slice_array::*
+type std::mask_array
+std::mask_array::*
+std::begin

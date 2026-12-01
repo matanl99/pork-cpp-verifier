@@ -2708,10 +2708,29 @@ class Checker {
     return object;
   }
 
+  // `*it`/`it->` (iteratorklass eller pekare) där it är ett anrop som
+  // iteratorSource godtar: anropet, annars nullptr.
+  const Expr* dereferencedIteratorSource(const Expr* e) const {
+    const Expr* operand = nullptr;
+    if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(e);
+        oc != nullptr && (oc->getOperator() == OO_Star || oc->getOperator() == OO_Arrow) && oc->getNumArgs() == 1 &&
+        oc->getDirectCallee() != nullptr && inSystemHeader(*oc->getDirectCallee()))
+      operand = oc->getArg(0);
+    else if (const auto* u = dyn_cast<UnaryOperator>(e); u != nullptr && u->getOpcode() == UO_Deref)
+      operand = u->getSubExpr();
+    if (operand == nullptr) return nullptr;
+    const Expr* source = iteratorSource(operand);
+    return source != nullptr && isa<CXXMemberCallExpr>(source) ? source : nullptr;
+  }
+
   // Roten i a.b[i].c / o->f / *o: accessor-anropet, eller nullptr.
   const Expr* accessorRoot(const Expr* e) const {
     while (true) {
       e = stripNoOp(e);
+      // `*c.begin()`, `c.find(k)->second`: avreferering av en iterator direkt
+      // ur ett icke-const std-anrop som std.txt säger bara läser (access).
+      // Anropet ändrar inte c; att iteratorn är giltig avgör lånemodellen.
+      if (const Expr* source = dereferencedIteratorSource(e)) return source;
       if (accessorObject(e) != nullptr) return e;
       if (const auto* m = dyn_cast<MemberExpr>(e)) {
         e = m->getBase();
