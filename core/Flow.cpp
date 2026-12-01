@@ -146,6 +146,7 @@ class Analysis {
                   }
           }
         if (sinkExternal_) s.external = true;
+        s.port = port_;
         if (markers_) collectNoEffect(out, outputs(in[g_.exit]), ret);
         return s;
       }
@@ -269,6 +270,26 @@ class Analysis {
       }
       return i < c.args.size() ? resolve(s, c.args[i]) : Deps{};
     };
+    // BRZ-2: ett anrop som når en port kan skriva allt utanför funktionen
+    // (implementationen håller referenser dit). Efter anropet beror det på
+    // det anropet läser, också porten; det gamla värdet kan finnas kvar.
+    const bool port = c.port || (callee != nullptr && callee->port);
+    if (port) port_ = true;
+    Deps portDeps;
+    if (port) {
+      portDeps = ctl;
+      for (std::size_t i = 0; i < c.args.size(); ++i) portDeps.insert(argDeps(i, ""));
+      for (const FlowValues& ix : c.refIndex) portDeps.insert(resolve(s, ix));
+    }
+    auto outsideWrites = [&] {
+      if (!port) return;
+      for (std::size_t i = 0; i < g_.params.size() && i < g_.outside.size(); ++i) {
+        if (!g_.outside[i]) continue;
+        Deps d = portDeps;
+        d.insert(read(s, g_.params[i]));
+        write(s, g_.params[i], std::move(d), false, false);
+      }
+    };
     // Kod med verkan utanför utdata (BRZ-7): det som når anropet har verkan.
     if (callee == nullptr || callee->params.size() != c.args.size() || callee->external) {
       sinkExternal_ = true;
@@ -284,6 +305,7 @@ class Analysis {
       write(s, result, all, true, true);
       for (const std::string& r : c.refs)
         if (!r.empty()) write(s, r, all, true, false);
+      outsideWrites();
       return;
     }
     // Sammanfattningen, översatt till anroparens argument. En utdata som
@@ -330,6 +352,7 @@ class Analysis {
       write(s, p, std::move(d), true, sure);
     }
     if (!callee->deps.contains("return")) write(s, result, ctl, true, true);
+    outsideWrites();
   }
 
   State merge(const State& a, const State& b) const {
@@ -434,6 +457,7 @@ class Analysis {
   std::size_t markerCount_ = 0, condBase_ = 0;
   Deps sink_;                 // når kod med verkan utanför (anrop, kast)
   bool sinkExternal_ = false;  // ett sådant anrop finns
+  bool port_ = false;          // BRZ-2: ett anrop som når en port finns
   std::vector<FlowNote> noEffect_;
 };
 

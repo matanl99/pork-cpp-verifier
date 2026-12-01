@@ -44,7 +44,12 @@ as a dependency: pork cannot tell it from a real one. A call through a
 port or interface reference (STN-51, STN-52) depends on the reference; an
 allowed port covers everything it can reach, also through the references its
 implementations hold (an implementation of `k` that refers to the argument
-`c`: the output may then change with `c` through `k`).
+`c`: the output may then change with `c` through `k`). Such a call may also
+write everything outside the function (reference parameters, also const
+ones, and `*this`), since an implementation may hold a reference to it:
+after the call, each of those depends on what the call reads, the port
+included, and may keep its old value. A call of a function that (perhaps
+through others) calls through a port counts the same.
 
 BRZ-3  No flow, no Bronze  [rejects]
 When the flow of the function is not computed (docs/bronze.md, `not

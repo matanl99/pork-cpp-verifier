@@ -40,6 +40,9 @@ struct FlowCall {
   std::vector<FlowValues> args;   // argumentets värde (för en referens: platsens innehåll)
   std::vector<std::string> refs;  // platsen en skrivbar referens binds till, "" annars
   std::vector<FlowValues> refIndex;  // per referens: indexet när platsen är ett element (v[i])
+  // BRZ-2: anropet når en port (dispatch). Implementationen kan hålla
+  // referenser till allt utanför funktionen och skriva det.
+  bool port = false;
   bool operator==(const FlowCall&) const = default;
 };
 
@@ -87,6 +90,9 @@ struct FlowGraph {
   // utdata: icke-const referenser, `this` i en icke-const metod.
   std::vector<std::string> params;
   std::vector<bool> outputs;
+  // Parametrar utanför funktionen (referenser, också const, och `this`): det
+  // en port kan nå (BRZ-2).
+  std::vector<bool> outside;
   bool returnsValue = false;
   std::string unsupported;  // inte tom: flödet räknas inte ut, och varför
   std::vector<FlowRequirement> requirements;
@@ -104,6 +110,9 @@ struct FlowSummary {
   // Verkan utanför utdata: anrop av okänd kod (eller av en funktion med sådan
   // verkan), eller ett kast. Ett sådant anrop har alltid verkan (BRZ-7).
   bool external = false;
+  // BRZ-2: funktionen anropar (kanske genom andra) en port; ett anrop av den
+  // kan skriva allt utanför anroparen.
+  bool port = false;
   // BRZ-7: satser och villkor vars värde inte når någon utdata. Räknas efter
   // fixpunkten (inte en del av den).
   std::vector<FlowNote> noEffect;

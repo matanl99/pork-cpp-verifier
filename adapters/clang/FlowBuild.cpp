@@ -186,6 +186,7 @@ class Builder {
     if (const auto* md = dyn_cast<CXXMethodDecl>(&fd_); md != nullptr && md->isInstance()) {
       g_.params.push_back("this");
       g_.outputs.push_back(isa<CXXConstructorDecl>(md) || writesThis(*md));
+      g_.outside.push_back(!isa<CXXConstructorDecl>(md));
     }
     for (unsigned i = 0; i < fd_.getNumParams(); ++i) {
       const ParmVarDecl* p = fd_.getParamDecl(i);
@@ -194,6 +195,7 @@ class Builder {
       if (refLike(t)) fail("parameter '" + name + "' can write elsewhere (pointer, iterator or view)");
       g_.params.push_back(name);
       g_.outputs.push_back(t->isReferenceType() && !t->getPointeeType().isConstQualified());
+      g_.outside.push_back(t->isReferenceType());
     }
     g_.returnsValue = !fd_.getReturnType()->isVoidType() && !isa<CXXConstructorDecl>(fd_);
   }
@@ -640,7 +642,10 @@ class Builder {
       }
       // Ett dispatchande anrop kan nå vilken override som helst: okänd kod
       // (konservativt), inte den statiskt valda metodens flöde.
-      if (isDispatch(*c, *md, object)) fc.usr.clear();
+      if (isDispatch(*c, *md, object)) {
+        fc.usr.clear();
+        fc.port = true;
+      }
       bool writes = writesThis(*md);
       if (writes && !p) {
         fail("call of '" + fc.name + "' changes an object that is not a known place");
