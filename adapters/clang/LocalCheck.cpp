@@ -18,6 +18,7 @@
 #include <clang/AST/ParentMapContext.h>
 #include <clang/AST/RecursiveASTVisitor.h>
 #include <clang/Analysis/Analyses/LiveVariables.h>
+#include <clang/Analysis/Analyses/PostOrderCFGView.h>
 #include <clang/Analysis/Analyses/UninitializedValues.h>
 #include <clang/Analysis/AnalysisDeclContext.h>
 #include <clang/Analysis/CFG.h>
@@ -1207,9 +1208,11 @@ class Checker {
 
   // Skalärer i `fd` som får deklareras utan initierare: clangs analys av
   // oinitierade värden har körts, och `maybe` är de som kan läsas otilldelade.
-  void allowUnassigned(const FunctionDecl& fd, std::set<const VarDecl*> maybe) {
+  void allowUnassigned(const FunctionDecl& fd, std::set<const VarDecl*> maybe,
+                       std::set<const UnaryOperator*> early) {
     analysed_ = &fd;
     maybeUnassigned_ = std::move(maybe);
+    addressBeforeAssigned_ = std::move(early);
   }
   // Funktionen returnerar `const T&` (se checkFunction och refReturnSource).
   void allowRefReturn() { refReturn_ = true; }
@@ -2394,6 +2397,12 @@ class Checker {
           if (types_.isLoanValue(u->getSubExpr()->getType())) return expr(u->getSubExpr());
           return "unsupported unary operator: *";
         case UO_AddrOf:
+          // STN-17: adressen till en lokal utan initierare innan den säkert är tilldelad.
+          if (addressBeforeAssigned_.contains(u))
+            if (const auto* dr = dyn_cast<DeclRefExpr>(u->getSubExpr()->IgnoreParens()))
+              if (const auto* vd = dyn_cast<VarDecl>(dr->getDecl()); vd != nullptr && unassigned_.contains(vd))
+                return "takes the address of local variable '" + vd->getNameAsString() +
+                       "' without initializer before it is assigned";
           // &x: ett lån av x (lånemodellen). Inte av en temporär eller funktion.
           if (u->getSubExpr()->isGLValue() && types_.isLoanValue(u->getType())) return expr(u->getSubExpr());
           return "unsupported unary operator: &";
@@ -4729,6 +4738,7 @@ class Checker {
   const FunctionDecl* analysed_ = nullptr;          // allowUnassigned
   std::set<const VarDecl*> maybeUnassigned_;        // kan läsas otilldelade (clang)
   std::set<const VarDecl*> unassigned_;             // deklarerade utan initierare
+  std::set<const UnaryOperator*> addressBeforeAssigned_;  // &x innan x säkert tilldelats (STN-17)
   std::set<const VarDecl*> constantStatics_;        // STN-99: statiska lokala konstanter
   std::set<const Expr*> readCalls_;        // icke-const anrop vars resultat bara läses (objectMode)
   std::map<const VarDecl*, const LambdaExpr*> lambdas_;  // lokala lambdor
@@ -4767,6 +4777,73 @@ std::optional<std::set<const VarDecl*>> maybeUnassignedLocals(const FunctionDecl
   UninitVariablesAnalysisStats stats{};
   runUninitializedVariablesAnalysis(fd, *cfg, *ac, handler, stats);
   return std::move(handler.vars);
+}
+
+// STN-17: `&x` för en lokal utan initierare där x inte säkert är tilldelad på
+// varje väg dit. clangs analys räknar `&x` (och `&x` till en `T*`-parameter)
+// som en möjlig initiering och slutar sedan följa x; det gör en pekare
+// till ett oinitierat värde (MSan) möjlig. Framåt i CFG:n: tilldelade = snittet
+// över föregångarna, `x = ...` tilldelar. nullopt om CFG:n inte kunde byggas.
+std::optional<std::set<const UnaryOperator*>> addressBeforeAssigned(const FunctionDecl& fd) {
+  if (!fd.hasBody()) return std::nullopt;
+  AnalysisDeclContextManager mgr(fd.getASTContext());
+  mgr.getCFGBuildOptions().setAllAlwaysAdd();
+  AnalysisDeclContext* ac = mgr.getContext(&fd);
+  CFG* cfg = ac != nullptr ? ac->getCFG() : nullptr;
+  if (cfg == nullptr) return std::nullopt;
+  restoreCoveredSwitchDefaults(*cfg);
+  auto local = [&](const Expr* e) -> const VarDecl* {
+    const auto* dr = dyn_cast<DeclRefExpr>(e->IgnoreParens());
+    const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+    if (vd == nullptr || !vd->hasLocalStorage() || isa<ParmVarDecl>(vd) || vd->getInit() != nullptr) return nullptr;
+    return vd;
+  };
+  using Set = std::set<const VarDecl*>;
+  std::map<const CFGBlock*, Set> out;  // saknas = alla (topp)
+  std::set<const UnaryOperator*> found;
+  auto transfer = [&](const CFGBlock& b, Set s, bool record) {
+    for (const CFGElement& el : b) {
+      auto cs = el.getAs<CFGStmt>();
+      if (!cs) continue;
+      const Stmt* st = cs->getStmt();
+      if (const auto* bo = dyn_cast<BinaryOperator>(st); bo != nullptr && bo->getOpcode() == BO_Assign)
+        if (const VarDecl* vd = local(bo->getLHS())) s.insert(vd);
+      if (const auto* u = dyn_cast<UnaryOperator>(st); record && u != nullptr && u->getOpcode() == UO_AddrOf)
+        if (const VarDecl* vd = local(u->getSubExpr()); vd != nullptr && !s.contains(vd)) found.insert(u);
+    }
+    return s;
+  };
+  auto in = [&](const CFGBlock& b) -> std::optional<Set> {
+    if (&b == &cfg->getEntry()) return Set{};
+    std::optional<Set> s;
+    for (const CFGBlock::AdjacentBlock& p : b.preds()) {
+      const CFGBlock* pb = p.getReachableBlock();
+      if (pb == nullptr) continue;
+      auto it = out.find(pb);
+      if (it == out.end()) continue;  // topp
+      if (!s) s = it->second;
+      else std::erase_if(*s, [&](const VarDecl* v) { return !it->second.contains(v); });
+    }
+    return s;  // nullopt = ingen föregångare sedd än (topp)
+  };
+  const auto* order = ac->getAnalysis<PostOrderCFGView>();
+  if (order == nullptr) return std::nullopt;
+  for (bool changed = true; changed;) {
+    changed = false;
+    for (const CFGBlock* b : *order) {
+      std::optional<Set> s = in(*b);
+      if (!s) continue;
+      Set o = transfer(*b, std::move(*s), false);
+      auto it = out.find(b);
+      if (it == out.end() || it->second != o) {
+        out[b] = std::move(o);
+        changed = true;
+      }
+    }
+  }
+  for (const CFGBlock* b : *order)
+    if (std::optional<Set> s = in(*b)) transfer(*b, std::move(*s), true);
+  return found;
 }
 
 // Levande variabler efter varje uttryck i fd:s CFG. killAtAssign = false: en
@@ -5172,7 +5249,11 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
   if (pointerReturn) checker.allowPointerReturn();
   if (thisReturn) checker.allowThisReturn();
   if (memberRef) checker.allowMemberRef();
-  if (auto maybe = maybeUnassignedLocals(fd)) checker.allowUnassigned(fd, std::move(*maybe));
+  if (auto maybe = maybeUnassignedLocals(fd)) {
+    std::optional<std::set<const UnaryOperator*>> early = addressBeforeAssigned(fd);
+    if (!early) return std::string("cannot decide where locals without initializer are assigned");
+    checker.allowUnassigned(fd, std::move(*maybe), std::move(*early));
+  }
   checker.setLiveness(fd, liveAfterStatements(fd));
   if (const auto* ctor = dyn_cast<CXXConstructorDecl>(&fd))
     if (auto r = checker.ctorInits(*ctor)) return r;

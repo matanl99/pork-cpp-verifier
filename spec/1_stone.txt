@@ -359,7 +359,10 @@ The analysis shall reject a variable that is read in its own initialiser.
 STN-17  Scalars assigned before use
 A scalar local may be declared without initialiser if it is assigned with
 `=` before every read on every path (clang's uninitialised-values analysis).
-It shall never be bound to a reference or captured by a lambda.
+It shall never be bound to a reference or captured by a lambda. Its address
+(`&x`, also as an argument) shall be taken only where it is assigned on
+every path there: clang's analysis counts `&x` as a possible initialisation
+and stops following x, so a pointer to it could read an indeterminate value.
 
 STN-64  Local static_assert  [allows]
 A static_assert declaration in a function body shall be allowed and ignored:
