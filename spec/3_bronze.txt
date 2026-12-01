@@ -113,3 +113,13 @@ warnings off. The search is SPARK's ineffective statements; a requirement only
 bounds what an output may depend on, so without this rule a function that
 depends on too little (a condition that guards nothing, a discarded check)
 would meet every requirement.
+The rule is about the derived flow, not about values: a statement whose
+value cannot change an output (`x = x * 1;`, `if (b) x = 1; else x = 1;`)
+reaches it in the flow and is not reported. An overestimate in the flow
+hides a statement without effect, so the flow is kept precise where that
+is cheap: a constant index in a local variable (not a parameter) is its own
+place (`u[1]`), read together with every element it may be (`u[*]`); a
+copy of a whole place goes part by part (`u = t`: u.y has t.y's
+dependencies); a call reads the parts of an argument its flow reads (`m.get()`
+with `return <- this.x` reads m.x); and `return;` in a void function has
+no effect of its own (later statements it skips depend on its condition).

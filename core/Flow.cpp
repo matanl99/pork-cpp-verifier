@@ -173,7 +173,39 @@ class Analysis {
     forEachWithin(s.vals, p, [&](auto it) {
       if (it->first != p) d.insert(it->second);
     });
+    // F-16: konstanta index (u[1]) och okända (u[*]) kan vara samma element.
+    if (p.find('[') != std::string::npos) {
+      const std::string root = rootOf(p);
+      for (auto it = s.vals.lower_bound(root); it != s.vals.end() && it->first.starts_with(root); ++it)
+        if (rootOf(it->first) == root && sameElementMaybe(it->first, p)) d.insert(it->second);
+    }
     return d;
+  }
+
+  // Två vägar som kan överlappa när ett konstant index och [*] kan vara samma
+  // element: lika delar, eller [k] mot [*]; den ena får vara ett prefix.
+  static bool sameElementMaybe(const std::string& a, const std::string& b) {
+    auto parts = [](const std::string& p) {
+      std::vector<std::string> out;
+      std::size_t start = 0;
+      for (std::size_t i = 1; i <= p.size(); ++i)
+        if (i == p.size() || p[i] == '.' || p[i] == '[') {
+          out.push_back(p.substr(start, i - start));
+          start = i;
+        }
+      return out;
+    };
+    std::vector<std::string> x = parts(a), y = parts(b);
+    bool indexed = false;
+    for (std::size_t i = 0; i < std::min(x.size(), y.size()); ++i) {
+      if (x[i] == y[i]) continue;
+      if (x[i].starts_with("[") && y[i].starts_with("[") && (x[i] == "[*]" || y[i] == "[*]")) {
+        indexed = true;
+        continue;
+      }
+      return false;
+    }
+    return indexed || x.size() != y.size() || a == b;
   }
 
   Deps resolve(const State& s, const FlowValues& vs) const {
@@ -196,6 +228,38 @@ class Analysis {
     s.vals[p] = std::move(d);
     s.written.insert(p);
     if (sure) s.always.insert(p);
+  }
+
+  // F-16: `u = t` med en hel plats som högerled kopierar del för del: u.y
+  // får t.y:s beroenden, inte allt i t. Annars når en skrivning till t.y
+  // u.x när bara u.x läses (BRZ-7 ser verkan där ingen finns).
+  template <class With>
+  bool copyPlace(State& s, const FlowStmt& st, With& with) const {
+    if (!st.partwise || st.values.size() != 1 || st.values[0].kind != FlowValue::Kind::place) return false;
+    const std::string& from = st.values[0].place;
+    const std::string& to = st.target;
+    if (from == to || from.find('[') != std::string::npos || to.find('[') != std::string::npos) return false;
+    if (within(from, to) || within(to, from)) return false;
+    // Det omslutande värdet (delar utan egen post) och delarnas egna poster.
+    Deps base;
+    if (auto it = s.vals.find(from); it != s.vals.end()) base = it->second;
+    else {
+      Deps whole = read(s, from);
+      std::vector<std::pair<std::string, Deps>> parts;
+      forEachWithin(s.vals, from, [&](auto it) { parts.emplace_back(it->first, it->second); });
+      if (!parts.empty()) return false;  // ingen egen post men delar: som förut
+      base = std::move(whole);
+    }
+    std::vector<std::pair<std::string, Deps>> parts;
+    bool element = false;
+    forEachWithin(s.vals, from, [&](auto it) {
+      if (it->first != from) parts.emplace_back(to + it->first.substr(from.size()), it->second);
+      element = element || it->first.find('[', from.size()) != std::string::npos;
+    });
+    if (element) return false;  // element (u[1]) bara i lokala platser
+    write(s, to, with(std::move(base)), true, true);
+    for (auto& [p, d] : parts) write(s, p, with(std::move(d)), false, true);
+    return true;
   }
 
   std::size_t stmtMarker(std::size_t b, std::size_t i) const { return stmtBase_[b] + i; }
@@ -235,7 +299,7 @@ class Analysis {
       ++index;
       switch (st.kind) {
         case FlowStmt::Kind::assign:
-          write(s, st.target, with(resolve(s, st.values)), true, true);
+          if (!copyPlace(s, st, with)) write(s, st.target, with(resolve(s, st.values)), true, true);
           break;
         case FlowStmt::Kind::weak: {
           Deps d = with(resolve(s, st.values));
@@ -244,7 +308,9 @@ class Analysis {
           break;
         }
         case FlowStmt::Kind::ret: {
-          ret.insert(with(resolve(s, st.values)));
+          // `return;` har ingen verkan själv (F-16): hoppar det över senare
+          // skrivningar är de styrberoende av samma villkor.
+          if (g_.returnsValue) ret.insert(with(resolve(s, st.values)));
           break;
         }
         case FlowStmt::Kind::call:
@@ -268,6 +334,12 @@ class Analysis {
         }
         return d;
       }
+      // F-16: ett argument som är en hel plats (objektet i en const-metod,
+      // en värdeparameter) läses del för del: `m.get()` med return <- this.x
+      // läser m.x, inte allt i m.
+      if (i < c.args.size() && !sub.empty() && c.partwise.contains(static_cast<unsigned>(i)) && c.args[i].size() == 1 &&
+          c.args[i][0].kind == FlowValue::Kind::place && c.args[i][0].place.find("[*]") == std::string::npos)
+        return read(s, c.args[i][0].place + sub);
       return i < c.args.size() ? resolve(s, c.args[i]) : Deps{};
     };
     // BRZ-2: ett anrop som når en port kan skriva allt utanför funktionen

@@ -132,8 +132,8 @@ int alias_direct(IntBox& box, int x) {
   return alias;
 }
 // Ett värderesultat bundet till const&: en temporär, alltså en kopia (const-
-// metoden läser hela objektet).
-// flow: return <- box
+// metoden läser box.value, enligt sitt flöde).
+// flow: return <- box.value
 // flow: box.value <- x (always written)
 int bound_copy(IntBox& box, int x) {
   const int& c = box.copy();

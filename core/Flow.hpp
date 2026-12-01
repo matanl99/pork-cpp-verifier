@@ -43,6 +43,9 @@ struct FlowCall {
   // BRZ-2: anropet når en port (dispatch). Implementationen kan hålla
   // referenser till allt utanför funktionen och skriva det.
   bool port = false;
+  // F-16: argumenten som är platsen själv (objektet, en referens) eller en
+  // trivial kopia av den: den anropades flöde får läsas del för del i dem.
+  std::set<unsigned> partwise;
   bool operator==(const FlowCall&) const = default;
 };
 
@@ -61,6 +64,9 @@ struct FlowStmt {
   FlowValues values;   // assign, weak, ret
   FlowCall call;       // call
   FlowNote note;       // BRZ-7
+  // assign: en kopia av en trivialt kopierbar typ (F-16), som flödet får
+  // kopiera del för del. Annars kan en egen kopieringskonstruktor blanda delarna.
+  bool partwise = false;
   bool operator==(const FlowStmt&) const = default;
 };
 

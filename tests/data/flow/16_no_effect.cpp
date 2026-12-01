@@ -35,7 +35,7 @@ bool discarded_check(const Answer& answer) {
   return answer.correct;
 }
 
-// flow: return <- answer, answer.correct
+// flow: return <- answer.correct, answer.round_open
 bool both_checks(const Answer& answer) {
   if (!round_is_open(answer)) return false;
   return answer.correct;

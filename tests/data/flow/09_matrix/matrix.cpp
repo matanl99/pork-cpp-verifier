@@ -81,7 +81,7 @@ int r_nested(const Outer& s) { return s.a.b; }
 // flow: return <- in.b
 // flow oracle: ok
 int read_inner(const Inner& in) { return in.b; }
-// flow: return <- s.a
+// flow: return <- s.a.b
 // flow oracle: ok
 int r_nested_helper(const Outer& s) { return read_inner(s.a); }
 // Range-for: varje element och antalet.

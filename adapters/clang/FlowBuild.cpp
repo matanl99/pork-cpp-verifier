@@ -243,6 +243,19 @@ class Builder {
     return d != nullptr && isa<DecompositionDecl>(d->getDecl()) ? d : nullptr;
   }
 
+  // F-16: ett konstant index i en lokal variabel (inte en parameter eller
+  // *this) är en egen plats, `u[1]`; flödet läser den tillsammans med allt
+  // som kan vara samma element (u[*]). Annars u[*] för alla element.
+  std::optional<std::string> localConstantIndex(const std::string& base, const Expr* index) {
+    if (base.find('[') != std::string::npos || base.find('.') != std::string::npos) return std::nullopt;
+    if (base == "this" || std::find(g_.params.begin(), g_.params.end(), base) != g_.params.end()) return std::nullopt;
+    Expr::EvalResult r;
+    if (index->isValueDependent() || !index->EvaluateAsInt(r, fd_.getASTContext())) return std::nullopt;
+    const llvm::APSInt& v = r.Val.getInt();
+    if (v.isNegative() || v.getActiveBits() > 31) return std::nullopt;
+    return std::to_string(v.getZExtValue());
+  }
+
   std::optional<std::string> place(const Expr* e, bool& weak) {
     e = e->IgnoreParenImpCasts();
     if (const auto* d = dyn_cast<DeclRefExpr>(e); d != nullptr && bindingExpr(d) != nullptr)
@@ -282,6 +295,7 @@ class Builder {
     if (const auto* a = dyn_cast<ArraySubscriptExpr>(e)) {
       auto base = place(a->getBase(), weak);
       if (!base) return std::nullopt;
+      if (auto k = localConstantIndex(*base, a->getIdx())) return *base + "[" + *k + "]";
       weak = true;
       return *base + "[*]";
     }
@@ -289,6 +303,7 @@ class Builder {
         op != nullptr && op->getOperator() == OO_Subscript && op->getNumArgs() == 2) {
       auto base = place(op->getArg(0), weak);
       if (!base) return std::nullopt;
+      if (auto k = localConstantIndex(*base, op->getArg(1))) return *base + "[" + *k + "]";
       weak = true;
       return *base + "[*]";
     }
@@ -651,6 +666,7 @@ class Builder {
         fail("call of '" + fc.name + "' changes an object that is not a known place");
         return {};
       }
+      fc.partwise.insert(static_cast<unsigned>(fc.args.size()));
       fc.args.push_back(eval(object));
       fc.refs.push_back(writes ? *p : "");
       // v[i].set(x): indexet avgör vilket element metoden ändrar.
@@ -698,6 +714,7 @@ class Builder {
           fc.refIndex.back() = std::move(ix);
         }
       } else {
+        if (!t.isNull() && (t->isReferenceType() || partwise(t))) fc.partwise.insert(static_cast<unsigned>(fc.args.size()));
         fc.args.push_back(eval(args[i]));
         fc.refs.push_back("");
       }
@@ -718,7 +735,14 @@ class Builder {
     append(values, indexOf(lhs));
     if (readOld) values.push_back(FlowValue::read(*p));
     block_->stmts.push_back({weak ? FlowStmt::Kind::weak : FlowStmt::Kind::assign, *p, std::move(values), {},
-                             noteAt("the assignment to '" + display(*p) + "'", lhs)});
+                             noteAt("the assignment to '" + display(*p) + "'", lhs), partwise(lhs->getType())});
+  }
+
+  // F-16: en kopia som flödet får ta del för del (inga egna kopierings-
+  // eller flyttfunktioner någonstans i typen).
+  bool partwise(QualType t) const {
+    t = t.getNonReferenceType();
+    return !t.isNull() && t.isTriviallyCopyableType(fd_.getASTContext());
   }
 
   // Platsen för elementen i range-for: behållaren är en känd plats och en typ
@@ -979,7 +1003,7 @@ class Builder {
     }
     if (init == nullptr) return;  // oinitierad (Stone avvisar läsning före tilldelning)
     FlowValues v = eval(init);
-    block_->stmts.push_back({FlowStmt::Kind::assign, localName(vd), std::move(v), {}, initNote(*vd)});
+    block_->stmts.push_back({FlowStmt::Kind::assign, localName(vd), std::move(v), {}, initNote(*vd), partwise(vd->getType())});
   }
 
   // En loopvariabel i range-for behöver inte användas (`for (auto x : v) ++n;`).
