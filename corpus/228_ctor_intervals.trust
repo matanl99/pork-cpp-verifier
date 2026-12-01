@@ -1,0 +1,15 @@
+type std::vector
+std::vector::*
+type std::allocator
+std::allocator::*
+type std::span
+std::span::*
+type std::ranges::subrange
+std::ranges::subrange::*
+type std::basic_string
+std::basic_string::*
+type std::char_traits
+type std::basic_string_view
+std::basic_string_view::*
+type std::pair
+std::pair::*

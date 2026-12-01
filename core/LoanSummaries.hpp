@@ -79,6 +79,9 @@ namespace pork {
 //                       anropet har inget förvillkor på det (clear: a.empty()
 //                       efteråt; assign: argumentens innehåll). Ett flyttat
 //                       objekt får användas igen (STN-101).
+//             holdsWhole  resultatet håller referensargumenten själva, inte ägd
+//                       lagring i dem: att skriva genom det kan ändra hela
+//                       argumentet (back_inserter: push_back, STN-134)
 //             interval(i,j)  parameter i och j (räknat från 0, utan objektet)
 //                       är ett intervall [first, last): båda pekar in i
 //                       samma objekt och får överlappa. Andra iterator-
@@ -118,6 +121,7 @@ struct LoanRule {
   bool keepsValues = false;  // befintliga element behåller sina värden (kan flyttas till ny lagring)
   bool invalidatesIterators = false;  // med insert: bara referenser och pekare till element överlever (STN-95)
   bool resets = false;  // objektet får ett bestämt värde utan förvillkor (clear, STN-101)
+  bool holdsWhole = false;  // resultatet håller referensargumenten själva (back_inserter, STN-134)
 };
 
 class LoanSummaries {

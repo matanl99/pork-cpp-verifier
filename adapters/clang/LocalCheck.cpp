@@ -492,6 +492,13 @@ class TypeRules {
     return !rule.origin.empty() && rule.effect == LoanEffect::insert;
   }
 
+  // STN-134: resultatet håller argumenten själva (back_inserter).
+  bool libraryHoldsWhole(const FunctionDecl& fd) const {
+    if (summaries_ == nullptr) return false;
+    LoanRule rule = libraryRule(*summaries_, &fd);
+    return !rule.origin.empty() && rule.holdsWhole;
+  }
+
   // STN-101: std.txt säger att anropet ger objektet ett bestämt värde (clear).
   bool libraryResets(const FunctionDecl& fd) const {
     if (summaries_ == nullptr) return false;
@@ -4207,6 +4214,16 @@ class Checker {
   // är const, men skrivrätten försvinner i konverteringen. Att iteratorn
   // pekar in i objektet kontrollerar lånemodellen.
   void positionReads(const CallParts& c, bool effectHere) {
+    // `std::ranges::subrange{v.begin(), v.end()}`, `std::span(v.begin(), n)`:
+    // en std-konstruktor av ett lånevärde (vy, iteratorpar) ändrar inget;
+    // iteratorerna läser v, och lånemodellen följer lånen.
+    if (const auto* ce = dyn_cast_or_null<CXXConstructExpr>(c.call);
+        ce != nullptr && inSystemHeader(*c.callee) && !types_.isValueType(ce->getType()) &&
+        types_.isLoanValue(ce->getType())) {
+      for (const Expr* a : c.args)
+        if (const Expr* call = iteratorSource(a)) readCalls_.insert(call);
+      return;
+    }
     // STN-78: std::sort(v.begin(), v.end()) som sats: anropet, inte begin(),
     // ändrar v genom iteratorerna (lånemodellen, STN-77). En niebloid
     // (std::ranges::sort) är samma sak som en fri funktion.
@@ -4333,6 +4350,9 @@ class Checker {
       QualType frt = fd->getReturnType();
       const CXXRecordDecl* fres = frt->getAsCXXRecordDecl();
       bool fiter = frt->isPointerType() || (fres != nullptr && TypeRules::isGslPointerRecord(*fres));
+      // STN-134: std::back_inserter(c) läser c; skrivningarna genom
+      // iteratorn ändrar c, och det följer lånemodellen (holdsWhole).
+      fiter = fiter || (fres != nullptr && types_.libraryHoldsWhole(*fd));
       return fiter && types_.libraryReads(*fd) ? fc : nullptr;
     }
     const auto* mc = dyn_cast<CXXMemberCallExpr>(e);

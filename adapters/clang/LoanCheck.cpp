@@ -359,7 +359,9 @@ LoanRule libraryRuleImpl(const LoanSummaries& lib, const FunctionDecl* fd) {
     const CXXRecordDecl* rd = md->getParent();
     if (isGslPointer(rd)) q.category = LoanSummaries::Category::pointer;
     else if (isGslOwner(rd)) q.category = LoanSummaries::Category::owner;
-    else return {};
+    // STN-135: konstruktorn till en annan std-klass (std::ranges::subrange)
+    // har en fri rad med kvalificerat namn.
+    else if (!isa<CXXConstructorDecl>(md)) return {};
     q.name = isa<CXXConversionDecl>(md) ? "conversion" : md->getNameAsString();
     q.qualified = trustName(*md);
     q.isConst = md->isConst();
@@ -1868,6 +1870,9 @@ class LoanChecker {
       // En skalär har ingen ägd lagring: resultatet kan bara vara den själv
       // (std::max(a, b) ger a eller b), som en referens bunden till a.
       bool scalar = byReference(o) && !pointerLike && operandType(o)->isScalarType();
+      // STN-134 (holdsWhole): back_inserter(c) håller c självt; att skriva
+      // genom resultatet gör push_back, som kan flytta allt c äger.
+      scalar = scalar || (rule.holdsWhole && byReference(o) && !pointerLike);
       for (PlaceRef& r : got) {
         if (scalar) {
           r.exclusive = r.exclusive && !constResult;
@@ -2369,8 +2374,11 @@ class LoanChecker {
                               "' have no roles in summaries/std.txt (interval(i,j))");
     }
     // Ett intervall (first, last) pekar in i samma objekt; std::sort(v.begin(),
-    // w.end()) är inget intervall.
-    if (freeStdFunction(fd))
+    // w.end()) är inget intervall. STN-135: också en std-konstruktor med
+    // interval(i,j) i sin rad (subrange{first, last}, span(first, last),
+    // vector(first, last)).
+    if (freeStdFunction(fd) ||
+        (fd != nullptr && isa<CXXConstructorDecl>(fd) && sm_.isInSystemHeader(fd->getLocation()) && !rule.intervals.empty()))
       for (std::size_t i = 0; i < refs.size(); ++i)
         for (std::size_t j = i + 1; j < refs.size(); ++j) {
           if (!refs[i].loanSet || !refs[j].loanSet || !inInterval(rule, refs[i].operand, refs[j].operand, firstArg))

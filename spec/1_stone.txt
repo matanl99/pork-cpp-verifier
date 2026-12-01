@@ -1692,3 +1692,25 @@ unknown part of it (an open path, like `v[i]`). The key and any index are
 checked as arguments, so `m[m[1]] = 2` stays rejected, and so does the call
 anywhere else in an expression (`m[1] + m[2]`). Loans into the object are
 the loan model's: std.txt says existing elements stay where they are.
+
+STN-134  Insert iterators hold the whole container
+The result of `std::back_inserter(c)`, `std::front_inserter(c)` and
+`std::inserter(c, i)` shall hold c itself, not a loan into what c owns
+(`holdsWhole` in summaries/std.txt): a write through it is a push_back,
+push_front or insert, which may move everything c owns, so it shall end
+every loan into c ([back.insert.iter.ops]). The call itself only reads c,
+also as an argument inside an expression
+(`std::transform(v.begin(), v.end(), std::back_inserter(out), f)`), and an
+interval into c beside it stays rejected (`std::copy(v.begin(), v.end(),
+std::back_inserter(v))`).
+
+STN-135  Iterator pairs in std constructors
+A std constructor whose row in summaries/std.txt has `interval(i,j)`
+(`std::ranges::subrange{first, last}`, `std::span(first, last)`,
+`std::basic_string_view(first, last)`, a container's `X(first, last, ...)`)
+shall get the same check as a free std function (STN-77): first and last
+shall point into the same object. A non-gsl std class (subrange) gets its
+row as `free` with the qualified constructor name. Building such a view or
+iterator pair only reads what the iterators come from, also inside an
+expression: `std::ranges::subrange{v.begin(), v.end()}` reads a non-const v
+like `v.begin()` as an argument to a std algorithm (STN-78).
