@@ -2,6 +2,7 @@
 
 #include "Assert.hpp"
 #include "Dispatch.hpp"
+#include "StdIterator.hpp"
 #include "HintAttributes.hpp"
 #include "EnumSwitch.hpp"
 #include "TemplateArgs.hpp"
@@ -1887,12 +1888,14 @@ class Checker {
       if (b->getOpcode() == BO_Comma)  // sekvenserad: varje led är en "sats"
         return all(exprStmt(b->getLHS()), exprStmt(b->getRHS()));
       // STN-39: p += n och p -= n är pekararitmetik, som p + n.
-      if (b->isCompoundAssignmentOp() && b->getLHS()->getType()->isPointerType())
+      if (b->isCompoundAssignmentOp() && b->getLHS()->getType()->isPointerType() &&
+          !iteratorStep(b->getLHS(), b->getRHS()))
         return "pointer arithmetic or ordering: " + b->getOpcodeStr().str();
       if (b->isAssignmentOp()) return assignment(b->getLHS(), b->getRHS());
     }
     if (const auto* u = dyn_cast<UnaryOperator>(e); u != nullptr && u->isIncrementDecrementOp()) {
-      if (u->getSubExpr()->getType()->isPointerType())  // STN-39: ++p är pekararitmetik
+      if (u->getSubExpr()->getType()->isPointerType() &&  // STN-39: ++p är pekararitmetik
+          !isStdIteratorPointer(u->getSubExpr()->getType()))
         return std::string("pointer arithmetic or ordering: ") + (u->isIncrementOp() ? "++" : "--");
       if (auto r = written(u->getSubExpr())) return r;
       if (auto p = pathOf(u->getSubExpr())) noteWrite(*p);
@@ -2427,7 +2430,10 @@ class Checker {
       // Pekare: bara == och != (nullptr eller samma objekt). Aritmetik och
       // ordning (<, >) är inte lån utan adresser.
       if ((b->getLHS()->getType()->isPointerType() || b->getRHS()->getType()->isPointerType()) &&
-          !b->isEqualityOp())
+          !b->isEqualityOp() &&
+          !(b->isAdditiveOp() && b->getType()->isPointerType() &&
+            iteratorStep(b->getLHS()->getType()->isPointerType() ? b->getLHS() : b->getRHS(),
+                         b->getLHS()->getType()->isPointerType() ? b->getRHS() : b->getLHS())))
         return "pointer arithmetic or ordering: " + b->getOpcodeStr().str();
       // STN-106: `this != &o`, vakten i en godkänd flyttilldelning (formen
       // prövades med klassens typ). Annars är this inget uttryck i Stone.
@@ -4508,6 +4514,13 @@ class Checker {
   }
 
   // --- Iteratorlån ----------------------------------------------------------
+
+  // STN-39: `it + n`, `it += n` på en std-behållares iterator som är en
+  // pekare (std::array): som för en iteratorklass. Annars pekararitmetik.
+  bool iteratorStep(const Expr* pointer, const Expr* offset) const {
+    return isStdIteratorPointer(pointer->getType()) &&
+           offset->getType()->isIntegerType();
+  }
 
   static bool inSystemHeader(const FunctionDecl& fd) {
     return fd.getASTContext().getSourceManager().isInSystemHeader(fd.getLocation());

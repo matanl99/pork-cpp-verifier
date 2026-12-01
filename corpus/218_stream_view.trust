@@ -1,0 +1,25 @@
+type std::allocator
+std::allocator::*
+type std::basic_string
+std::basic_string::*
+type std::basic_string_view
+std::basic_string_view::*
+type std::char_traits
+type std::basic_ostringstream
+std::basic_ostringstream::*
+type std::basic_stringstream
+std::basic_stringstream::*
+type std::basic_stringbuf
+std::basic_stringbuf::*
+type std::basic_streambuf
+std::basic_streambuf::*
+type std::basic_ostream
+std::basic_ostream::*
+type std::basic_istream
+std::basic_istream::*
+type std::basic_ios
+std::basic_ios::*
+type std::ios_base
+std::ios_base::*
+std::operator<<
+std::operator+

@@ -26,6 +26,7 @@
 #include "LoanCheck.hpp"
 #include "TemplateArgs.hpp"
 #include "Assert.hpp"
+#include "StdIterator.hpp"
 
 #include "EnumSwitch.hpp"
 #include "HintAttributes.hpp"
@@ -1523,6 +1524,9 @@ class LoanChecker {
         dr = dyn_cast<DeclRefExpr>(strip(c->getSubExpr()));
       const auto* vd = dr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
       if (vd != nullptr && vd->isImplicit() && offset->getType()->isIntegerType()) return values(pointer, s);
+      // STN-39: `it + n` på en std-behållares iterator som är en pekare
+      // (std::array): samma lån som it, som operator+ på en iteratorklass.
+      if (isStdIteratorPointer(pointer->getType()) && offset->getType()->isIntegerType()) return values(pointer, s);
     }
     if (isa<CXXNullPtrLiteralExpr, IntegerLiteral, GNUNullExpr>(e)) return {};
     // T() / {} för en pekare: en nollpekare (`reset(pointer p = pointer())`).
@@ -1672,6 +1676,23 @@ class LoanChecker {
   }
 
   bool operandLoanBearing(const Operand& o) { return types_.loanBearing(operandType(o)); }
+
+  // F-17: en std-klass som varken är [[gsl::Owner]] eller [[gsl::Pointer]]
+  // och bär lån bara genom sina egna fält, inte genom mallargumenten
+  // (std::basic_ostringstream<char>, std::basic_stringbuf<char>) och har en
+  // egen destruktor: fälten pekar in i lagring som objektet äger.
+  bool internalStorage(QualType t) {
+    const CXXRecordDecl* rd = t.getNonReferenceType()->getAsCXXRecordDecl();
+    if (rd == nullptr || !rd->isInStdNamespace() || isGslPointer(rd) || isGslOwner(rd)) return false;
+    // En ägare frigör lagringen i sin destruktor; en vy (std::initializer_list,
+    // STN-71) har en trivial destruktor och äger inget.
+    if (!rd->hasDefinition() || rd->getDefinition()->hasTrivialDestructor()) return false;
+    if (!types_.loanBearing(t.getNonReferenceType())) return false;
+    if (const auto* sp = dyn_cast<ClassTemplateSpecializationDecl>(rd))
+      for (QualType a : typeArguments(*sp))
+        if (types_.loanBearing(a)) return false;
+    return true;
+  }
 
   // Objektet i anropet är en behållare eller annan ägare (gsl::Owner).
   static bool ownerOperand(const Operand& o) {
@@ -1826,6 +1847,18 @@ class LoanChecker {
       if (pointerLike) {
         // En iterator e.d.: resultatet pekar dit operanden pekar.
         got = o.object && !o.e->getType()->isPointerType() ? heldBy(o.e, s) : values(o.e, s);
+        // F-17: en std-klass som bär lån bara genom sina egna fält (en
+        // strängström: pekare in i sin egen buffert) äger också lagring;
+        // `os.view()` lånar den, som en behållare.
+        if (o.object && internalStorage(operandType(o)))
+          for (PlaceRef& r : operandPlaces(o, s)) {
+            Place p = opened(r.place, true);
+            widen(p);
+            if (p != r.place) r.loan = -1;
+            r.place = std::move(p);
+            r.exclusive = r.exclusive && !constResult;
+            out.push_back(r);
+          }
       } else if (byReference(o)) {
         got = operandPlaces(o, s);
       }
@@ -3602,6 +3635,13 @@ class LoanChecker {
       return std::max(a, b);
     }
     if (isa<CXXThisExpr>(e) || isa<StringLiteral>(e)) return Null::no;
+    // STN-39: `it + n` på en std-iterator som är en pekare: null som it.
+    if (const auto* b = dyn_cast<BinaryOperator>(e); b != nullptr && b->isAdditiveOp() && b->getType()->isPointerType()) {
+      const Expr* pointer = b->getLHS()->getType()->isPointerType() ? b->getLHS() : b->getRHS();
+      const Expr* offset = pointer == b->getLHS() ? b->getRHS() : b->getLHS();
+      if (isStdIteratorPointer(pointer->getType()) && offset->getType()->isIntegerType())
+        return pointerNull(pointer->IgnoreParenImpCasts(), s, assumed);
+    }
     if (const auto* dr = dyn_cast<DeclRefExpr>(e); dr != nullptr && dr->getType()->isArrayType()) return Null::no;
     if (const auto* u = dyn_cast<UnaryOperator>(e); u != nullptr && u->getOpcode() == UO_AddrOf) return Null::no;
     if (const auto* mc = dyn_cast<CXXMemberCallExpr>(e)) {

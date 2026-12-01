@@ -597,7 +597,13 @@ A local variable, an expression and a discarded call result may be a loan
 value; what it borrows is followed by the loan model (STN-62), including
 reseating, comparison and dereference. `&x` shall take a loan of a glvalue;
 pointers may only be compared with == and !=; the analysis shall reject
-pointer arithmetic and ordering. Operations of [[gsl::Pointer]] std types
+pointer arithmetic and ordering. Exception: a pointer whose type is a std
+container's own `iterator` or `const_iterator` (std::array<T, N>::iterator
+is `T*`) may be stepped as an iterator class is: `++it`, `--it`, `it += n`,
+`it -= n`, `it + n`, `it - n` with an integer n. The result borrows what it
+borrows and is null only if it is; whether the position exists is a range
+question for Silver. Other pointers (parameters, `&x`, `data()`) keep the
+rule. Operations of [[gsl::Pointer]] std types
 are not recorded as callees; their effects are summaries (STN-62).
 STN-40  Lambdas
 A lambda shall be allowed if it is not mutable, captures only locals of
@@ -1656,3 +1662,14 @@ variable, type) written in one (`another compiler may see other code than the
 analysis`). Callers follow from the call graph. Conditions on the language,
 the platform or the build's own macros are decided by the compile command and
 are the same in the analysis and the build.
+
+STN-132  Std classes that own through their own pointers
+Where a std class is neither [[gsl::Owner]] nor [[gsl::Pointer]], has a
+non-trivial destructor and carries loans only through its own fields, not
+through its template arguments (`std::ostringstream`, `std::stringbuf`:
+pointers into their own buffer; not `std::initializer_list`, STN-71), a
+loan-bearing result of a call on it shall borrow its owned storage, as for a
+container (`os.view()` borrows `os[*]`), in addition to what the object
+holds. A change of the object or its end then ends the result's loan
+(STN-62): `const std::string_view v = os.view(); os << "..."; v[0]` is
+rejected.
