@@ -1595,3 +1595,17 @@ summary says about the target of a capture by reference (a requirement that
 it is not empty, a write, a returned or stored loan, emptiness at exit) holds
 for what the capture's initializer denotes at the caller (`[&p]` -> `p`); a
 call whose lambda expression is not known is rejected.
+
+STN-129  Elements stored in the object  [allows]
+The elements of a std::array<T, N> or a built-in array T[N] live as long as
+the array ([array.overview], [dcl.array]): no operation on the array ends
+their lifetime. A change of such an array (`a.fill(x)`, `a = b`,
+`std::swap(a, b)`, `a.swap(b)`) shall be a change of its elements, as
+`a[0] = x` is: a loan of an element (`int& r = a[0];`, `a.begin()`,
+`a.data()`, a span) stays valid, a loan of what an element owns
+(`a[0][0]` in a `std::array<std::vector<int>, 2>`) ends. The same holds for
+such an array in a field of a class without bases that is not a union, at
+any depth (`s = t` with `struct S { int a[2]; }`), and for nested arrays.
+A union, or a class with bases, is changed as a whole. Emptiness of the
+elements (STN-89) is unchanged by this rule: after `=` or swap an element
+has the emptiness of the other operand.

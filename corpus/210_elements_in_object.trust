@@ -1,0 +1,12 @@
+type std::array
+std::array::*
+std::swap
+type std::span
+std::span::*
+type std::vector
+std::vector::*
+type std::allocator
+std::allocator::*
+type std::unique_ptr
+std::unique_ptr::*
+std::make_unique

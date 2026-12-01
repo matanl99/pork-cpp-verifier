@@ -1133,6 +1133,73 @@ class LoanChecker {
     for (const PlaceRef& r : refs) change(r.place, at, s);
   }
 
+  // STN-129: elementen i en std::array<T, N> eller T[N] lever lika länge som
+  // arrayen, så en ändring av arrayen är en ändring av elementen (som
+  // `a[0] = x`). Ändringen av `p` (av typen t) delas upp i det som faktiskt
+  // kan ändras: elementen i arrayer, fälten i en klass utan baser som inte är
+  // en union, ner till allt annat (ägare, skalärer, okänt), som ändras helt.
+  // Bara där en array finns; annars, och när extra redan slagit ihop nivåer,
+  // är det p själv.
+  static bool fixedArray(QualType t) {
+    t = t.getNonReferenceType().getCanonicalType();
+    if (isa<ConstantArrayType>(t.getTypePtr())) return true;
+    const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+    return rd != nullptr && fixedSize(*rd);
+  }
+
+  static bool splitsByFields(const CXXRecordDecl* rd) {
+    return rd != nullptr && rd->hasDefinition() && !rd->isUnion() && !rd->isLambda() && rd->getNumBases() == 0 &&
+           rd->getNumVBases() == 0 && !rd->isInStdNamespace();
+  }
+
+  static bool holdsFixedArray(QualType t, unsigned depth = 0) {
+    t = t.getNonReferenceType().getCanonicalType();
+    if (fixedArray(t)) return true;
+    const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+    if (depth > 8 || !splitsByFields(rd)) return false;
+    for (const FieldDecl* f : rd->getDefinition()->fields())
+      if (holdsFixedArray(f->getType(), depth + 1)) return true;
+    return false;
+  }
+
+  QualType arrayElement(QualType t) const {
+    t = t.getNonReferenceType().getCanonicalType();
+    if (const auto* a = fd_.getASTContext().getAsConstantArrayType(t)) return a->getElementType();
+    return elementType(t);
+  }
+
+  void changedParts(const Place& p, QualType t, std::vector<Place>& out, unsigned depth = 0) const {
+    t = t.getNonReferenceType();
+    if (t.isNull() || p.extra != 0 || depth > 8 || !holdsFixedArray(t)) {
+      out.push_back(p);
+      return;
+    }
+    if (fixedArray(t)) {
+      QualType el = arrayElement(t);
+      if (el.isNull()) {
+        out.push_back(p);
+        return;
+      }
+      changedParts(opened(p), el, out, depth + 1);
+      return;
+    }
+    for (const FieldDecl* f : t.getCanonicalType()->getAsCXXRecordDecl()->getDefinition()->fields()) {
+      Place q = p;
+      q.path.push_back(f);
+      changedParts(q, f->getType(), out, depth + 1);
+    }
+  }
+
+  // Ändringen av ett uttryck av typen t (STN-129).
+  void changeParts(const Place& p, QualType t, const Stmt* at, const State& s) {
+    std::vector<Place> parts;
+    changedParts(p, t, parts);
+    for (const Place& q : parts) {
+      change(q, at, s);
+      if (error_) return;
+    }
+  }
+
   // --- Uttryck ---------------------------------------------------------------
 
   static const Expr* strip(const Expr* e) {
@@ -2372,7 +2439,10 @@ class LoanChecker {
         QualType t = o.object && o.e->getType()->isPointerType() ? o.e->getType()->getPointeeType()
                                                                   : o.e->getType().getNonReferenceType();
         bool keeps = fd != nullptr && (inStd(*fd) || sm_.isInSystemHeader(fd->getLocation())) && o.object && rule.keepsValues && isUniquePtr(elementType(t));
-        for (const PlaceRef& r : w.places) change(r.place, call, s, keeps);
+        for (const PlaceRef& r : w.places) {
+          if (keeps) change(r.place, call, s, keeps);
+          else changeParts(r.place, t, call, s);  // STN-129
+        }
       }
       // Också insättning (std::deque, std::list, std::map): de nya elementen
       // kan hålla lån ur argumenten.
@@ -3752,7 +3822,7 @@ class LoanChecker {
     }
     if (const auto* b = dyn_cast<BinaryOperator>(st); b != nullptr && b->isAssignmentOp()) {
       std::vector<PlaceRef> target = places(b->getLHS(), s);
-      change(target, st, s);
+      for (const PlaceRef& r : target) changeParts(r.place, b->getLHS()->getType(), st, s);  // STN-129
       const Expr* lhs = strip(b->getLHS());
       const auto* dr = dyn_cast<DeclRefExpr>(lhs);
       const auto* vd = dr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
