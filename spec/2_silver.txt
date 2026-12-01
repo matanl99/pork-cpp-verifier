@@ -397,3 +397,15 @@ more than the model's bounds (--vector-bound, --unwind) or is dead code`
 (`if (v.size() > 16) return v[100];` with the default bound). Dead code
 counts the same, since nothing about it was proved. Only the function's
 own statements are checked, not those of the functions it calls.
+
+SLV-53  List constructors, emplace_back and reserve
+`std::vector<T>{a, b, c}` and `std::string{'a', 'b'}` (the
+std::initializer_list constructor) shall be the elements in order, and more
+than N a finding (raise --vector-bound). `v.emplace_back()` shall append a
+value-initialized element, `v.emplace_back(x)` with x of the element type
+x, and `v.emplace_back("abc")` on a vector of std::string the literal
+(longer than N a finding); the result is the new element, and a full
+vector a finding as for push_back. Other arguments to emplace_back are not
+translated yet (a C cast is not the C++ conversion). `v.reserve(n)` shall
+change neither size nor elements; length_error for n > max_size() is not
+modelled, like bad_alloc.

@@ -1317,6 +1317,35 @@ class Translator {
 
   // SLV-47: (n, x) och (n) för std::vector/std::string; nullopt för andra
   // konstruktorer.
+  // Sekvens ur en klammerlista (std::initializer_list<T> som första argument,
+  // resten standardargument): elementen i tur och ordning. Fler än
+  // --vector-bound element är ett fynd, som för push_back.
+  std::optional<Text> listConstruct(const CXXConstructExpr& c, const ClassTemplateSpecializationDecl& spec) {
+    if (c.getNumArgs() < 1) return std::nullopt;
+    for (unsigned i = 1; i < c.getNumArgs(); ++i)
+      if (!isa<CXXDefaultArgExpr>(c.getArg(i))) return std::nullopt;
+    const auto* sl = dyn_cast<CXXStdInitializerListExpr>(c.getArg(0)->IgnoreImplicit());
+    if (sl == nullptr) return std::nullopt;
+    const auto* il = dyn_cast<InitListExpr>(sl->getSubExpr()->IgnoreImplicit());
+    if (il == nullptr) return Text(fail("constructor of " + recordName(spec) + " from a list that is not a literal list"));
+    auto name = cType(c.getType());
+    if (!name) return Text(std::unexpected(name.error()));
+    auto empty = zero(c.getType());
+    if (!empty) return empty;
+    std::string t = "pork_lv" + std::to_string(++loops_);
+    std::string body = "({ " + *name + " " + t + " = " + *empty + "; ";
+    unsigned n = il->getNumInits();
+    if (n > options_.vectorBound)
+      body += "__CPROVER_assert(0, " + quoted(vectorGrowMessage(sequenceName(spec))) + "); ";
+    for (unsigned k = 0; k < n; ++k) {
+      auto x = optionalPayload(il->getInit(k), optionalValue(spec));
+      if (!x) return x;
+      if (k < options_.vectorBound) body += t + ".data[" + std::to_string(k) + "] = " + *x + "; ";
+    }
+    unsigned kept = std::min<unsigned>(n, options_.vectorBound);
+    return Text(body + t + ".size = " + std::to_string(kept) + "ul; " + t + "; })");
+  }
+
   std::optional<Text> countConstruct(const CXXConstructExpr& c, const ClassTemplateSpecializationDecl& spec) {
     const CXXConstructorDecl* ctor = c.getConstructor();
     unsigned given = 0;
@@ -1719,6 +1748,41 @@ class Translator {
       std::string count = "(unsigned long)(" + n + ")";
       return "(__CPROVER_assert(" + count + " <= " + bound() + ", " + quoted(vectorGrowMessage(seq)) + "), " + h +
              "__resize(&" + o + ", " + count + ", " + x + "))";
+    }
+    // emplace_back: elementet byggs ur argumenten. Inga argument (värde-
+    // initierat), ett av elementets egen typ, eller en strängliteral till ett
+    // std::string-element; annat avböjs (en C-cast vore inte C++-konverteringen).
+    // Resultatet är referensen till det nya elementet.
+    if (member == "emplace_back" && nargs <= 1) {
+      QualType vt = optionalValue(spec);
+      std::string x;
+      if (nargs == 0) {
+        TRY(v, valueInit(vt));
+        x = v;
+      } else {
+        const Expr* arg = c.getArg(first);
+        const auto* lit = dyn_cast<StringLiteral>(arg->IgnoreParenImpCasts());
+        const ClassTemplateSpecializationDecl* str = stringSpec(vt);
+        if (lit != nullptr && lit->isOrdinary() && str != nullptr) {
+          TRY(v, stringLiteral(*str, *lit));
+          x = v;
+        } else if (ctx_.hasSameType(arg->getType().getNonReferenceType().getUnqualifiedType().getCanonicalType(),
+                                    vt.getCanonicalType())) {
+          TRY(v, optionalPayload(arg, vt));
+          x = v;
+        } else {
+          return fail(seq + "::emplace_back with an argument of type " + arg->getType().getAsString());
+        }
+      }
+      return "(*(__CPROVER_assert(" + o + ".size < " + bound() + ", " + quoted(vectorGrowMessage(seq)) + "), " + o +
+             ".data[" + o + ".size] = " + x + ", " + o + ".size = " + o + ".size + 1, &" + o + ".data[" + o +
+             ".size - 1]))";
+    }
+    // reserve(n) ändrar varken storlek eller element; bara n utvärderas.
+    // (length_error för n > max_size() modelleras inte, som bad_alloc.)
+    if (member == "reserve" && nargs == 1) {
+      TRY(n, expr(c.getArg(first)));
+      return "((void)(" + n + "))";
     }
     if (member == "pop_back" && nargs == 0)
       return "(__CPROVER_assert(" + o + ".size > 0, " + quoted("precondition of '" + seq + "::pop_back': !empty()") + "), " +
@@ -3291,6 +3355,8 @@ class Translator {
       // SLV-47: basic_string(n, c) och vector(n, x): n kopior; vector(n): n
       // värdeinitierade element. Allokatorn som standardargument.
       if (std::optional<Text> filled = countConstruct(c, *spec)) return *filled;
+      // vector{a, b, c} och string{'a', 'b'}: initializer_list-konstruktorn.
+      if (std::optional<Text> listed = listConstruct(c, *spec)) return *listed;
       // std::string s = "abc" (och en temporär till const std::string&).
       if (stringSpec(spec) != nullptr && c.getNumArgs() >= 1 && ctor->getNumParams() >= 1)
         if (const StringLiteral* lit = stringLiteralArg(c.getArg(0), ctor->getParamDecl(0)->getType()))
