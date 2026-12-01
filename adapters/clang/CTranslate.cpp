@@ -579,7 +579,7 @@ class Translator {
     }
     for (; it != body->body_end(); ++it) {
       TRY(s, stmt(*it));
-      rest += s;
+      rest += reached(*it) + s;
     }
     if (!postCheck_.empty() && fd_.getReturnType()->isVoidType())
       rest += lineOf(body->getRBracLoc()) + postCheck_ + "\n";  // slutet av en void-funktion
@@ -3401,6 +3401,36 @@ class Translator {
     return "#line " + std::to_string(p.getLine()) + " " + quoted(p.getFilename()) + "\n";
   }
 
+  // SLV (F-18): självtestet att varje sats nås inom modellens gränser
+  // (--vector-bound). En markör före satsen, bara i självtestets program
+  // (PORK_REACH_<namn>): en markör som inte nås fäller Silver. Inte före
+  // block, etiketter, assert eller throw (beviset ska visa att de senare
+  // inte nås).
+  std::string reached(const Stmt* s) {
+    s = withoutHints(s);
+    if (s == nullptr || isa<CompoundStmt, NullStmt, SwitchCase>(s)) return "";
+    if (assertMacro(s, sm_, ctx_.getLangOpts())) return "";
+    if (const auto* e = dyn_cast<Expr>(s)) {
+      const Expr* inner = e;
+      if (const auto* fe = dyn_cast<FullExpr>(inner)) inner = fe->getSubExpr();
+      if (isa<CXXThrowExpr>(inner->IgnoreParens())) return "";
+    }
+    PresumedLoc p = sm_.getPresumedLoc(sm_.getExpansionLoc(s->getBeginLoc()));
+    if (p.isInvalid()) return "";
+    unsigned id = static_cast<unsigned>(out_.reach.size());
+    out_.reach.push_back({p.getLine()});
+    return "#ifdef " + reachMacro(out_.name) + "\n" + lineOf(s->getBeginLoc()) + "__CPROVER_assert(0, " +
+           quoted(std::string(kReachMarker) + " " + out_.name + " " + std::to_string(id)) + ");\n#endif\n";
+  }
+
+  // En gren eller loopkropp: en ensam sats får block, så att markören hör till grenen.
+  Text branch(const Stmt* s) {
+    if (s == nullptr) return std::string();
+    TRY(b, stmt(s));
+    std::string mark = reached(s);
+    return mark.empty() ? b : "{\n" + mark + b + "}\n";
+  }
+
   Text stmt(const Stmt* s) {
     s = withoutHints(s);
     if (s == nullptr) return std::string();
@@ -3419,7 +3449,8 @@ class Translator {
         std::string type = "an exception";
         if (const Expr* op = te->getSubExpr())
           if (const CXXRecordDecl* rd = op->getType()->getAsCXXRecordDecl()) type = rd->getQualifiedNameAsString();
-        return at + "__CPROVER_assert(0, " + quoted("throw " + type + " is reachable") + ");\n__CPROVER_assume(0);\n";
+        // Ett block: som ensam gren i en if gäller antagandet bara där.
+        return "{\n" + at + "__CPROVER_assert(0, " + quoted("throw " + type + " is reachable") + ");\n__CPROVER_assume(0);\n}\n";
       }
       TRY(x, expr(e));
       return at + x + ";\n";
@@ -3428,7 +3459,7 @@ class Translator {
       std::string out = "{\n";
       for (const Stmt* child : cs->body()) {
         TRY(c, stmt(child));
-        out += c;
+        out += reached(child) + c;
       }
       return out + "}\n";
     }
@@ -3469,19 +3500,19 @@ class Translator {
         init += x;
       }
       TRY(c, expr(i->getCond()));
-      TRY(t, stmt(i->getThen()));
-      TRY(e, stmt(i->getElse()));
+      TRY(t, branch(i->getThen()));
+      TRY(e, branch(i->getElse()));
       std::string out = at + "if (" + c + ")\n" + t + (i->getElse() ? "else\n" + e : "");
       return init.empty() ? out : "{\n" + init + out + "}\n";
     }
     if (const auto* w = dyn_cast<WhileStmt>(s)) {
       if (w->getConditionVariable() != nullptr) return fail("while with a condition variable");
       TRY(c, loopCondition(w->getCond()));
-      TRY(b, stmt(w->getBody()));
+      TRY(b, branch(w->getBody()));
       return at + "while (" + c + ")\n" + loopBody(b);
     }
     if (const auto* d = dyn_cast<DoStmt>(s)) {
-      TRY(b, stmt(d->getBody()));
+      TRY(b, branch(d->getBody()));
       TRY(c, expr(d->getCond()));
       return at + "do\n" + loopBody(b) + "while (" + c + ");\n";
     }
@@ -3497,7 +3528,7 @@ class Translator {
         TRY(x, expr(f->getInc()));
         inc = x;
       }
-      TRY(b, stmt(f->getBody()));
+      TRY(b, branch(f->getBody()));
       return "{\n" + init + at + "for (; " + c + "; " + inc + ")\n" + loopBody(b) + "}\n";
     }
     if (const auto* sw = dyn_cast<SwitchStmt>(s)) {
@@ -3514,11 +3545,11 @@ class Translator {
       if (!c->getLHS()->EvaluateAsInt(r, ctx_)) return fail("non-constant case label");
       TRY(k, intLiteral(r.Val.getInt(), c->getLHS()->getType()));
       TRY(b, stmt(c->getSubStmt()));
-      return at + "case " + k + ":\n" + b;
+      return at + "case " + k + ":\n" + reached(c->getSubStmt()) + b;
     }
     if (const auto* d = dyn_cast<DefaultStmt>(s)) {
       TRY(b, stmt(d->getSubStmt()));
-      return at + "default:\n" + b;
+      return at + "default:\n" + reached(d->getSubStmt()) + b;
     }
     if (const auto* rf = dyn_cast<CXXForRangeStmt>(s)) return rangeFor(*rf, at);
     return fail(std::string("statement ") + s->getStmtClassName() + " is not supported");
@@ -3554,7 +3585,7 @@ class Translator {
         TRY(ct, cType(var.getType()));
         decl = ct + " " + x + " = " + element + ";\n";
       }
-      TRY(b, stmt(rf.getBody()));
+      TRY(b, branch(rf.getBody()));
       std::string n = llvm::toString(arr->getSize(), 10, false) + "ul";
       return "{\n" + at + "unsigned long " + i + ";\n" + at + "for (" + i + " = 0; " + i + " < " + n + "; " + i +
              "++)\n{\n" + decl + b + "}\n}\n";
@@ -3576,7 +3607,7 @@ class Translator {
       TRY(ct, cType(var.getType()));
       decl = ct + " " + x + " = " + element + ";\n";
     }
-    TRY(b, stmt(rf.getBody()));
+    TRY(b, branch(rf.getBody()));
     return "{\n" + at + "unsigned long " + i + ";\n" + at + "for (" + i + " = 0; " + i + " < " + v + ".size && " + i +
            " < " + bound() + "; " + i + "++)\n{\n" + decl + b + "}\n}\n";
   }

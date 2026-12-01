@@ -131,6 +131,7 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
     // är bevisade (sin kod och kontraktet). Par (implementation, metod).
     std::vector<std::pair<const FunctionFacts*, std::string>> implementations;
     const FunctionFacts* root;  // funktionen som bevisas
+    std::optional<std::size_t> reachTest = {};  // F-18: självtestet av räckvidden
   };
   std::vector<Job> work;
   std::vector<std::string> programs;
@@ -251,9 +252,14 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
       selfTest = programs.size();
       programs.push_back(program + parts.front()->satisfiable);
     }
+    std::optional<std::size_t> reachTest;
+    if (!parts.front()->reach.empty()) {
+      reachTest = programs.size();
+      programs.push_back("#define " + reachMacro(parts.front()->name) + " 1\n" + program + parts.front()->entry);
+    }
     program += parts.front()->entry;
     work.push_back({&v, std::move(parts), std::move(contracts), std::move(relies), programs.size(), selfTest,
-                    std::move(lsp), std::move(impls), &f});
+                    std::move(lsp), std::move(impls), &f, reachTest});
     programs.push_back(std::move(program));
   }
 
@@ -284,6 +290,34 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
       v.modelInputs = failures->front().modelInputs;
     }
     if (v.kind != Verdict::Kind::silver) continue;
+    // F-18: varje sats ska nås inom modellens gränser; annars är beviset tomt
+    // för den delen (en gren som bara nås med fler än --vector-bound element).
+    if (work[i].reachTest) {
+      const CFunction& root = *work[i].parts.front();
+      const ProofResult& r = results[*work[i].reachTest];
+      std::string why;
+      if (!r) {
+        why = "prover failed (reachability self-test): " + r.error().message;
+      } else {
+        std::set<std::size_t> hit;
+        const std::string prefix = std::string(kReachMarker) + " " + root.name + " ";
+        for (const ProofFailure& f : *r)
+          if (f.description.starts_with(prefix)) hit.insert(std::stoul(f.description.substr(prefix.size())));
+        std::optional<unsigned> line;
+        for (std::size_t k = 0; k < root.reach.size(); ++k)
+          if (!hit.contains(k) && (!line || root.reach[k].line < *line)) line = root.reach[k].line;
+        if (line)
+          why = "line " + std::to_string(*line) +
+                " is never reached in the proof: it needs more than the model's bounds (--vector-bound, --unwind) "
+                "or is dead code";
+      }
+      if (!why.empty()) {
+        v.kind = Verdict::Kind::stone;
+        v.reason = why;
+        v.assumptions.clear();
+        continue;
+      }
+    }
     for (const Lsp& l : work[i].lsp) {
       const ProofResult& r = results[l.proof];
       std::string why;

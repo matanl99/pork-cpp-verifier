@@ -19,6 +19,16 @@ int unreachable(int x) {
   return x + 1;
 }
 
+// Efter en kastande gren prövas resten: tidigare gjorde antagandet efter
+// kastet hela resten av funktionen tom (assume(0) hamnade utanför if-satsen).
+// rules: SLV-43
+// expect: stone: not silver: division by zero
+int after_throw(int x) {
+  PORK_PRE(x >= 0);
+  if (x < 0) throw std::length_error("negative");
+  return 100 / x;
+}
+
 // rules: SLV-43
 // expect: silver
 int caller_ok(int x) {

@@ -355,7 +355,9 @@ SLV-43  throw is a run-time error
 A `throw` statement (STN-83) shall be translated as a check that it cannot
 be reached under the preconditions (like `raise` in SPARK): a reachable
 throw makes the function stone but not silver, with the throw as the
-reason. A silver function shall not carry the assumption `throws E`.
+reason. A silver function shall not carry the assumption `throws E`. The
+path ends at the throw and nowhere else: what follows `if (c) throw ...;`
+is checked as usual.
 
 SLV-44  Owned arrays
 An owned array `T[N]` (STN-75) shall be translated as a C struct holding a
@@ -383,3 +385,15 @@ trust file, as for std::vector. Not translated yet: elements built by a
 user-provided constructor, `std::array<T, 0>`, iterators and `data()`, and
 free functions on `std::array` (`==`, `std::get`, `std::swap`): `not silver:
 cannot translate to C: ...` or `no contract for ...`.
+
+SLV-52  Every statement is reached in the proof
+A proof holds only for the inputs the model allows (`--vector-bound`,
+`--unwind`, the preconditions); code reached only outside them is never
+checked. pork shall therefore check, in a program of its own, that every
+statement of the function (not blocks, labels, `assert` or `throw`) can be
+reached under the model. A statement that cannot shall make the function
+stone but not silver: `line <n> is never reached in the proof: it needs
+more than the model's bounds (--vector-bound, --unwind) or is dead code`
+(`if (v.size() > 16) return v[100];` with the default bound). Dead code
+counts the same, since nothing about it was proved. Only the function's
+own statements are checked, not those of the functions it calls.

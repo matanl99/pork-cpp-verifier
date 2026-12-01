@@ -65,6 +65,16 @@ struct DispatchCall {
 // Eget program: i samma program som beviset gjorde den cbmc mångdubbelt långsammare.
 inline constexpr const char* kSatisfiableMarker = "pork: preconditions are satisfiable";
 
+// Självtest av räckvidden (F-18): ett eget program med PORK_REACH_<namn>
+// definierat, där varje sats i funktionen har __CPROVER_assert(0, "<markör>
+// <namn> <id>"). En markör som inte misslyckas nås aldrig inom modellens
+// gränser (--vector-bound, --unwind), och då är beviset tomt för den delen.
+inline constexpr const char* kReachMarker = "pork: reached";
+inline std::string reachMacro(const std::string& cname) { return "PORK_REACH_" + cname; }
+struct ReachPoint {
+  unsigned line = 0;  // i C++-källan
+};
+
 // Beroendeoraklet (--flow-oracle, docs/bronze.md steg 3): ett löv är en del av
 // en indata eller utdata som platsmodellen i --flow namnger ("t.total@Totals",
 // "v[*]", "return"). assume/compare: C-villkor för att körning a och b har lika
@@ -90,6 +100,7 @@ struct CFunction {
   std::string definition;  // PORK_PRE kontrolleras (så anropas funktionen)
   std::string entry;       // PORK_PRE antas, plus pork_harness() som anropar med godtyckliga indata
   std::string satisfiable;  // självtest (eget program): förvillkoren antas, sedan kSatisfiableMarker; tomt = inga förvillkor
+  std::vector<ReachPoint> reach;  // F-18: markörerna i definitionen, i id-ordning
   std::map<std::string, std::string> contracts;  // C-namn på anropade kontrakt -> C++-namn
   std::set<std::string> assumptions;  // modellens gränser, t.ex. "std::vector size <= 16"
   // Anrop till egna funktioner som inte är definierade i den här TU:n: C-namn
