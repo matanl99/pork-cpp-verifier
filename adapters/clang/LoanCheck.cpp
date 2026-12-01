@@ -3313,6 +3313,14 @@ class LoanChecker {
     return Place{rootOf(mc, Root::temporary), {}};
   }
 
+  // std::array<T, N> med N > 0.
+  static bool nonEmptyStdArray(const CXXRecordDecl& rd) {
+    if (!fixedSize(rd)) return false;
+    const auto* spec = cast<ClassTemplateSpecializationDecl>(&rd);
+    const TemplateArgumentList& args = spec->getTemplateArgs();
+    return args.size() >= 2 && args[1].getKind() == TemplateArgument::Integral && args[1].getAsIntegral() > 0;
+  }
+
   // std::array<T, N>: antalet element står i typen.
   static bool fixedSize(const CXXRecordDecl& rd) {
     const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(&rd);
@@ -3612,7 +3620,11 @@ class LoanChecker {
         // data() är null för en tom vektor, vy eller span ([vector.data],
         // [string.view.cons], [span.cons]); en sträng har alltid sin NUL
         // ([string.accessors]).
-        if (m->getNameAsString() == "data" && m->getParent()->getName() != "basic_string") return Null::maybe;
+        // En std::array<T, N> med N > 0 har sina element i objektet: data() är
+        // deras adress ([array.overview], [array.members]), initierade eller inte.
+        if (m->getNameAsString() == "data" && m->getParent()->getName() != "basic_string" &&
+            !nonEmptyStdArray(*m->getParent()))
+          return Null::maybe;
         return Null::no;
       }
       std::string name = callee->getQualifiedNameAsString();
