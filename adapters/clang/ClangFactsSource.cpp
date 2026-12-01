@@ -11,6 +11,8 @@
 #include <clang/AST/RecursiveASTVisitor.h>
 #include <clang/Frontend/CompilerInstance.h>
 #include <clang/Frontend/FrontendAction.h>
+#include <clang/Lex/Lexer.h>
+#include <clang/Lex/MacroInfo.h>
 #include <clang/Lex/PPCallbacks.h>
 #include <clang/Lex/Preprocessor.h>
 #include <clang/Tooling/ArgumentsAdjusters.h>
@@ -39,10 +41,206 @@ std::string scopePath(const SourceManager& sm, const char* presumed) {
   return std::string(abs);
 }
 
+// STN-131: kod som väljs med kompilatorns egna makron. pork förbehandlar som
+// clang (`__clang__`, `__GNUC__` == 4), också med kommandon från ett bygge med en
+// annan kompilator, så en sådan grupp (#if ... #endif) kan vara en annan i bygget
+// än i analysen. Grupperna i projektfiler, och makron som definieras i dem.
+struct CompilerCode {
+  struct Group {
+    FileID file;
+    unsigned begin = 0, end = 0;
+    std::string where;  // fil:rad för #if
+    std::string macro;  // makrot som villkoret nämner
+  };
+  std::vector<Group> groups;
+  struct Use {
+    SourceLocation at;  // expansionsplatsen
+    std::string where, macro, name;
+  };
+  std::vector<Use> uses;  // makron definierade i en grupp, där de används
+
+  const Group* groupAt(const SourceManager& sm, SourceLocation loc) const {
+    if (loc.isInvalid()) return nullptr;
+    loc = sm.getExpansionLoc(loc);
+    FileID f = sm.getFileID(loc);
+    unsigned off = sm.getFileOffset(loc);
+    for (const Group& g : groups)
+      if (g.file == f && g.begin <= off && off <= g.end) return &g;
+    return nullptr;
+  }
+};
+
+class CompilerMacros : public PPCallbacks {
+ public:
+  CompilerMacros(const SourceManager& sm, CompilerCode& out) : sm_(sm), out_(out) {}
+  void If(SourceLocation loc, SourceRange, ConditionValueKind) override { open(loc, inText(loc)); }
+  void Ifdef(SourceLocation loc, const Token& name, const MacroDefinition&) override { open(loc, named(name)); }
+  void Ifndef(SourceLocation loc, const Token& name, const MacroDefinition&) override { open(loc, named(name)); }
+  void Elif(SourceLocation loc, SourceRange, ConditionValueKind, SourceLocation) override { mark(inText(loc)); }
+  void Elifdef(SourceLocation, const Token& name, const MacroDefinition&) override { mark(named(name)); }
+  void Elifndef(SourceLocation, const Token& name, const MacroDefinition&) override { mark(named(name)); }
+  void Elifdef(SourceLocation, SourceRange, SourceLocation) override {}
+  void Elifndef(SourceLocation, SourceRange, SourceLocation) override {}
+  void Endif(SourceLocation loc, SourceLocation) override {
+    if (open_.empty()) return;
+    Open o = open_.back();
+    open_.pop_back();
+    if (o.macro.empty() || !project(o.at)) return;
+    SourceLocation b = sm_.getExpansionLoc(o.at), e = sm_.getExpansionLoc(loc);
+    if (sm_.getFileID(b) != sm_.getFileID(e)) return;
+    PresumedLoc p = sm_.getPresumedLoc(b);
+    out_.groups.push_back({sm_.getFileID(b), sm_.getFileOffset(b), sm_.getFileOffset(e),
+                           std::string(p.getFilename()) + ":" + std::to_string(p.getLine()), o.macro});
+  }
+  void MacroDefined(const Token& name, const MacroDirective* md) override {
+    for (const Open& o : open_)
+      if (!o.macro.empty() && md != nullptr && project(o.at)) {
+        PresumedLoc p = sm_.getPresumedLoc(sm_.getExpansionLoc(o.at));
+        defined_[md->getMacroInfo()] = {std::string(p.getFilename()) + ":" + std::to_string(p.getLine()), o.macro,
+                                        name.getIdentifierInfo() ? name.getIdentifierInfo()->getName().str() : ""};
+        return;
+      }
+  }
+  void MacroExpands(const Token&, const MacroDefinition& md, SourceRange range, const MacroArgs*) override {
+    auto it = defined_.find(md.getMacroInfo());
+    if (it == defined_.end()) return;
+    out_.uses.push_back({sm_.getExpansionLoc(range.getBegin()), it->second.where, it->second.macro, it->second.name});
+  }
+
+  // Kompilatorns identitet och förmågor; språk och plattform styrs av
+  // kompileringskommandot och är desamma i analysen och bygget.
+  static bool compilerMacro(llvm::StringRef n) {
+    static const std::set<std::string, std::less<>> names{
+        "__clang__", "__clang_major__", "__clang_minor__", "__clang_patchlevel__", "__clang_version__",
+        "__GNUC__", "__GNUC_MINOR__", "__GNUC_PATCHLEVEL__", "__GNUG__", "__VERSION__", "_MSC_VER",
+        "_MSC_FULL_VER", "__INTEL_COMPILER", "__INTEL_LLVM_COMPILER", "__apple_build_version__",
+        "__has_builtin", "__has_feature", "__has_extension", "__has_attribute", "__has_cpp_attribute",
+        "__has_declspec_attribute", "__is_identifier"};
+    return names.contains(n);
+  }
+
+ private:
+  struct Open {
+    SourceLocation at;
+    std::string macro;
+  };
+  struct Def {
+    std::string where, macro, name;
+  };
+  bool project(SourceLocation at) const {
+    if (at.isInvalid() || sm_.isInSystemHeader(at)) return false;
+    PresumedLoc p = sm_.getPresumedLoc(sm_.getExpansionLoc(at));
+    return p.isValid() && !llvm::StringRef(p.getFilename()).ends_with("pork/annotations.hpp");
+  }
+  static std::string named(const Token& t) {
+    const IdentifierInfo* id = t.getIdentifierInfo();
+    return id != nullptr && compilerMacro(id->getName()) ? id->getName().str() : std::string();
+  }
+  // Direktivets rad (med fortsättningsrader) från platsen för `if`/`elif`.
+  std::string inText(SourceLocation at) const {
+    if (at.isInvalid() || at.isMacroID()) return {};
+    bool bad = false;
+    const char* p = sm_.getCharacterData(at, &bad);
+    if (bad || p == nullptr) return {};
+    std::string text;
+    for (; *p != '\0'; ++p) {
+      if (*p == '\\' && (p[1] == '\n' || (p[1] == '\r' && p[2] == '\n'))) {
+        p += p[1] == '\r' ? 2 : 1;
+        continue;
+      }
+      if (*p == '\n') break;
+      text += *p;
+    }
+    std::string word;
+    auto flush = [&]() -> std::string {
+      std::string w;
+      if (compilerMacro(word)) w = word;
+      word.clear();
+      return w;
+    };
+    for (char c : text) {
+      if (std::isalnum(static_cast<unsigned char>(c)) || c == '_') {
+        word += c;
+        continue;
+      }
+      if (std::string w = flush(); !w.empty()) return w;
+    }
+    return flush();
+  }
+  void open(SourceLocation at, std::string macro) { open_.push_back({at, std::move(macro)}); }
+  void mark(std::string macro) {
+    if (!open_.empty() && open_.back().macro.empty()) open_.back().macro = std::move(macro);
+  }
+  const SourceManager& sm_;
+  CompilerCode& out_;
+  std::vector<Open> open_;
+  std::map<const MacroInfo*, Def> defined_;
+};
+
+// STN-131: funktionen innehåller kod som beror på kompilatorn, använder ett
+// makro som definieras sådan kod, eller nämner en deklaration som står där.
+class CompilerDependence : public RecursiveASTVisitor<CompilerDependence> {
+ public:
+  CompilerDependence(const SourceManager& sm, const CompilerCode& code) : sm_(sm), code_(code) {}
+  std::optional<std::string> of(const FunctionDecl& fd) {
+    if (code_.groups.empty()) return std::nullopt;
+    SourceRange r = fd.getSourceRange();
+    SourceLocation b = sm_.getExpansionLoc(r.getBegin()), e = sm_.getExpansionLoc(r.getEnd());
+    if (sm_.getFileID(b) == sm_.getFileID(e)) {
+      FileID f = sm_.getFileID(b);
+      unsigned lo = sm_.getFileOffset(b), hi = sm_.getFileOffset(e);
+      for (const CompilerCode::Group& g : code_.groups)
+        if (g.file == f && g.begin <= hi && lo <= g.end) return said(g, "is written in");
+      for (const CompilerCode::Use& u : code_.uses)
+        if (sm_.getFileID(u.at) == f && lo <= sm_.getFileOffset(u.at) && sm_.getFileOffset(u.at) <= hi)
+          return "uses macro '" + u.name + "', defined under a condition on " + u.macro + " (" + u.where +
+                 "): another compiler may see other code than the analysis";
+    } else if (code_.groupAt(sm_, b) != nullptr) {
+      return said(*code_.groupAt(sm_, b), "is written in");
+    }
+    found_.reset();
+    const_cast<FunctionDecl&>(fd).getBody() ? TraverseStmt(const_cast<FunctionDecl&>(fd).getBody()) : true;
+    for (const ParmVarDecl* p : fd.parameters()) note(declOfType(p->getType()));
+    note(declOfType(fd.getReturnType()));
+    return found_;
+  }
+  bool VisitDeclRefExpr(DeclRefExpr* e) { note(e->getDecl()); return true; }
+  bool VisitMemberExpr(MemberExpr* e) { note(e->getMemberDecl()); return true; }
+  bool VisitCXXConstructExpr(CXXConstructExpr* e) { note(e->getConstructor()); return true; }
+  bool VisitVarDecl(VarDecl* v) { note(declOfType(v->getType())); return true; }
+
+ private:
+  static const Decl* declOfType(QualType t) {
+    if (t.isNull()) return nullptr;
+    t = t.getNonReferenceType();
+    while (t->isPointerType()) t = t->getPointeeType();
+    if (const auto* td = t->getAs<TypedefType>()) return td->getDecl();
+    return t->getAsTagDecl();
+  }
+  void note(const Decl* d) {
+    if (found_ || d == nullptr) return;
+    if (const auto* fd = dyn_cast<FunctionDecl>(d))  // det anropade har egen dom
+      if (fd->getDefinition() != nullptr) d = fd->getDefinition();
+    if (const CompilerCode::Group* g = code_.groupAt(sm_, d->getLocation())) {
+      std::string what = "'" + (isa<NamedDecl>(d) ? cast<NamedDecl>(d)->getQualifiedNameAsString() : std::string("?")) + "'";
+      found_ = "uses " + what + ", declared under a condition on " + g->macro + " (" + g->where +
+               "): another compiler may see other code than the analysis";
+    }
+  }
+  static std::string said(const CompilerCode::Group& g, const char* how) {
+    return std::string(how) + " code under a condition on " + g.macro + " (" + g.where +
+           "): another compiler may see other code than the analysis";
+  }
+  const SourceManager& sm_;
+  const CompilerCode& code_;
+  std::optional<std::string> found_;
+};
+
 class Visitor : public RecursiveASTVisitor<Visitor> {
  public:
-  Visitor(ASTContext& ctx, const TrustList& trust, std::optional<TranslateOptions> translate, const LoanOptions& loans, FactsMap& facts, std::vector<StrayRequirement>& stray, bool flow)
-      : ctx_(ctx), trust_(trust), translate_(translate), loans_(loans), facts_(facts), stray_(stray), flow_(flow) {}
+  Visitor(ASTContext& ctx, const TrustList& trust, std::optional<TranslateOptions> translate, const LoanOptions& loans, FactsMap& facts, std::vector<StrayRequirement>& stray, bool flow, const CompilerCode& compiler)
+      : ctx_(ctx), trust_(trust), translate_(translate), loans_(loans), facts_(facts), stray_(stray), flow_(flow),
+        compiler_(compiler) {}
 
   // Templates klassas per instans (som generics i SPARK): identity<int> och
   // identity<Vec2> är olika funktioner med egna besked.
@@ -119,7 +317,9 @@ class Visitor : public RecursiveASTVisitor<Visitor> {
         f.misplacedAt.insert(occurrenceOf(c, pattern != nullptr ? usrOf(*pattern) : std::string()));
       f.misplacedDepends = !f.misplacedAt.empty();
     }
-    if (!f.trusted)  // betrodd: kroppen ignoreras
+    // STN-131: kod som en annan kompilator ser annorlunda.
+    if (!f.trusted) f.local = CompilerDependence(ctx_.getSourceManager(), compiler_).of(*fd);
+    if (!f.trusted && !f.local)  // betrodd: kroppen ignoreras
       f.local = checkFunction(*fd, trust_, f.callees, f.assumedTypes, &f.dispatchCalls, &loans_.summaries,
                               &f.writesHidden, &f.readOnlyCalls);
     if (const auto* md = dyn_cast<CXXMethodDecl>(fd); md != nullptr && md->isInstance()) classShape(*md, trust_, f);
@@ -218,6 +418,7 @@ class Visitor : public RecursiveASTVisitor<Visitor> {
   FactsMap& facts_;
   std::vector<StrayRequirement>& stray_;
   bool flow_;
+  const CompilerCode& compiler_;
   std::vector<const CallExpr*> everyRequirement_;
   std::set<const CallExpr*> owned_;
   LoanContext loanContext_{loans_.summaries};  // sammanfattningar inom TU:n
@@ -226,13 +427,14 @@ class Visitor : public RecursiveASTVisitor<Visitor> {
 class Consumer : public ASTConsumer {
  public:
   Consumer(const TrustList& trust, std::optional<TranslateOptions> translate, const LoanOptions& loans, FactsMap& facts,
-           std::vector<StrayRequirement>& stray, bool flow)
-      : trust_(trust), translate_(translate), loans_(loans), facts_(facts), stray_(stray), flow_(flow) {}
+           std::vector<StrayRequirement>& stray, bool flow, const CompilerCode& compiler)
+      : trust_(trust), translate_(translate), loans_(loans), facts_(facts), stray_(stray), flow_(flow),
+        compiler_(compiler) {}
   void HandleTranslationUnit(ASTContext& ctx) override {
     // Efter ett kompileringsfel är AST:n ofullständig (typer saknas): den
     // analyseras inte, och körningen slutar med "compilation failed".
     if (ctx.getDiagnostics().hasErrorOccurred()) return;
-    Visitor v(ctx, trust_, translate_, loans_, facts_, stray_, flow_);
+    Visitor v(ctx, trust_, translate_, loans_, facts_, stray_, flow_, compiler_);
     v.TraverseDecl(ctx.getTranslationUnitDecl());
     v.finish();
   }
@@ -244,6 +446,7 @@ class Consumer : public ASTConsumer {
   FactsMap& facts_;
   std::vector<StrayRequirement>& stray_;
   bool flow_;
+  const CompilerCode& compiler_;
 };
 
 // STN-128: projektkod som analysen inte ser för att ett villkor på
@@ -304,10 +507,11 @@ class Action : public ASTFrontendAction {
         flow_(flow) {}
   bool BeginSourceFileAction(CompilerInstance& ci) override {
     ci.getPreprocessor().addPPCallbacks(std::make_unique<HiddenCode>(ci.getSourceManager(), hidden_));
+    ci.getPreprocessor().addPPCallbacks(std::make_unique<CompilerMacros>(ci.getSourceManager(), compiler_));
     return true;
   }
   std::unique_ptr<ASTConsumer> CreateASTConsumer(CompilerInstance&, StringRef) override {
-    return std::make_unique<Consumer>(trust_, translate_, loans_, facts_, stray_, flow_);
+    return std::make_unique<Consumer>(trust_, translate_, loans_, facts_, stray_, flow_, compiler_);
   }
 
  private:
@@ -318,6 +522,7 @@ class Action : public ASTFrontendAction {
   std::vector<StrayRequirement>& stray_;
   std::vector<std::string>& hidden_;
   bool flow_;
+  CompilerCode compiler_;  // STN-131, per översättningsenhet
 };
 
 class Factory : public FrontendActionFactory {

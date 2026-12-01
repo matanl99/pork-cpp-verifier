@@ -1623,3 +1623,17 @@ claims to be non-empty or non-null and that the function then uses is
 therefore a requirement on the caller (`requires non-null 'p'`), or a
 rejection for a local, as with NDEBUG. In Silver a leading assert stays a
 precondition and every other assert a check (SLV-32, SLV-33).
+
+STN-131  Code chosen by the compiler  [rejects]
+pork preprocesses as clang (`__clang__` defined, `__GNUC__` == 4), also with
+compile commands from a build with another compiler (STN-47). A conditional
+group (`#if` ... `#endif`) in a project file whose condition names a macro
+that tells the compiler apart (`__clang__`, `__GNUC__`, `__GNUC_MINOR__`,
+`_MSC_VER`, `__INTEL_COMPILER`, `__has_builtin`, `__has_feature`,
+`__has_attribute` and the like) may be other code in the build than in the
+analysis. A function shall not be Stone when it is written in such a group or
+contains one, uses a macro defined in one, or names a declaration (function,
+variable, type) written in one (`another compiler may see other code than the
+analysis`). Callers follow from the call graph. Conditions on the language,
+the platform or the build's own macros are decided by the compile command and
+are the same in the analysis and the build.
