@@ -3071,6 +3071,26 @@ class Checker {
     return std::unexpected(std::string("not a call: ") + e->getStmtClassName());
   }
 
+  // emplace/emplace_back/emplace_front i std::vector, deque, list eller
+  // forward_list med std::string (basic_string<char>) som element.
+  static bool emplacesString(const CallParts& c) {
+    const auto* md = dyn_cast<CXXMethodDecl>(c.callee);
+    if (md == nullptr || !inSystemHeader(*md) || md->getIdentifier() == nullptr) return false;
+    std::string name = md->getName().str();
+    if (name != "emplace" && name != "emplace_back" && name != "emplace_front") return false;
+    const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(md->getParent());
+    if (spec == nullptr || spec->getTemplateArgs().size() == 0) return false;
+    std::string container = spec->getSpecializedTemplate()->getQualifiedNameAsString();
+    if (container != "std::vector" && container != "std::deque" && container != "std::list" &&
+        container != "std::forward_list")
+      return false;
+    const TemplateArgument& a = spec->getTemplateArgs()[0];
+    if (a.getKind() != TemplateArgument::Type) return false;
+    const auto* str = dyn_cast_or_null<ClassTemplateSpecializationDecl>(a.getAsType()->getAsCXXRecordDecl());
+    return str != nullptr && str->getSpecializedTemplate()->getQualifiedNameAsString() == "std::basic_string" &&
+           str->getTemplateArgs()[0].getAsType()->isCharType();
+  }
+
   // Argument i är en strängliteral till en `const char*`-parameter
   // (StringLiteralArg.hpp): konstant data, ingen användning av något.
   static bool literalArg(const CallParts& c, unsigned i) {
@@ -3079,6 +3099,9 @@ class Checker {
     // std::pair vidarebefordrar ofta literalen som const char(&)[N].
     // Godta det för en ägd std::string, med parkonstruktorn som antagande.
     const auto* literal = dyn_cast<StringLiteral>(c.args[i]->IgnoreParenImpCasts());
+    // Samma sak för emplace i en sekvensbehållare av std::string
+    // (`v.emplace_back("abc")`): elementet blir en egen kopia av texten.
+    if (literal != nullptr && literal->isOrdinary() && emplacesString(c)) return true;
     const auto* ctor = dyn_cast<CXXConstructorDecl>(c.callee);
     if (literal == nullptr || !literal->isOrdinary() || ctor == nullptr || i >= 2 ||
         trustName(*ctor) != "std::pair::pair" || !inSystemHeader(*ctor))

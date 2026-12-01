@@ -508,7 +508,11 @@ as a side effect.
 
 STN-29  String literal arguments
 A string literal passed directly to a `const char*` parameter shall be
-allowed; no other use of the array a literal denotes (`&"abc"[0]`). Other
+allowed; no other use of the array a literal denotes (`&"abc"[0]`). The
+same holds for an ordinary literal as the argument of `emplace`,
+`emplace_back` or `emplace_front` of a std::vector, deque, list or
+forward_list of std::string (`v.emplace_back("abc")`): the element is a
+string of its own, built from the text. Other
 pointers, `nullptr` among them, are loan values (STN-39, STN-19).
 
 STN-30  Default arguments
