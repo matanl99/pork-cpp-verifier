@@ -25,6 +25,7 @@
 
 #include "LoanCheck.hpp"
 #include "TemplateArgs.hpp"
+#include "Assert.hpp"
 
 #include "EnumSwitch.hpp"
 #include "HintAttributes.hpp"
@@ -559,12 +560,24 @@ class LoanChecker {
       if (b == &cfg.getEntry()) return entry;
       State s;
       bool first = true;
+      std::optional<unsigned> kb = assertKey(*b);
+      std::optional<AssertEntry> entering;
       for (const CFGBlock::AdjacentBlock& p : b->preds())
         if (const CFGBlock* pb = p.getReachableBlock())
           if (auto it = out.find(pb); it != out.end()) {
             if (selfMoveEdge(*pb, *b)) continue;
             State e = it->second;
             refine(e, *pb, *b);
+            // STN-130: ut ur ett assert, eller in i ett.
+            std::optional<unsigned> kp = assertKey(*pb);
+            if (kp && kp != kb) leaveAssert(e, *kp);
+            if (kb && !touchesAssert(*pb, *kb)) {
+              if (!entering) entering = AssertEntry{e.full, e.empty};
+              else {
+                std::erase_if(entering->full, [&](const Place& f) { return !e.full.contains(f); });
+                entering->empty.insert(e.empty.begin(), e.empty.end());
+              }
+            }
             for (const auto& [v, ids] : e) s[v].insert(ids.begin(), ids.end());
             s.empty.insert(e.empty.begin(), e.empty.end());
             s.outsideEmpty = s.outsideEmpty || e.outsideEmpty;
@@ -573,6 +586,7 @@ class LoanChecker {
             else std::erase_if(s.full, [&](const Place& f) { return !e.full.contains(f); });
             first = false;
           }
+      if (kb && entering) assertEntry_[*kb] = std::move(*entering);
       return s;
     };
     // Överföringen är inte monoton (en flytt tömmer en variabel som en
@@ -3775,6 +3789,52 @@ class LoanChecker {
     return (pred.succ_begin() + 1)->getReachableBlock() == &b && pred.succ_begin()->getReachableBlock() != &b;
   }
 
+  // STN-130: ett assert(c) ger ingen kunskap efter sig. assert kontrolleras
+  // bara utan NDEBUG, och bara på de vägar som körs, så det är ett påstående,
+  // inte `if (c)`. Inuti villkoret gäller grenarna som vanligt (`assert(p &&
+  // p->n > 0)`), men vid utgången ur assert:en återställs tomhet och fullhet
+  // till vad de var vid ingången. Villkoret är rent (LocalCheck), så inget
+  // annat ändras inuti. Nyckeln är makroanropets plats.
+  std::optional<unsigned> assertKey(SourceLocation loc) const {
+    if (!loc.isValid() || !loc.isMacroID()) return std::nullopt;
+    const LangOptions& lang = fd_.getASTContext().getLangOpts();
+    for (SourceLocation l = loc; l.isMacroID(); l = sm_.getImmediateMacroCallerLoc(l))
+      if (Lexer::getImmediateMacroName(l, sm_, lang) == "assert")
+        return sm_.getExpansionLoc(l).getRawEncoding();
+    return std::nullopt;
+  }
+
+  std::optional<unsigned> assertKey(const CFGBlock& b) const {
+    for (const CFGElement& el : b)
+      if (auto cs = el.getAs<CFGStmt>()) return assertKey(cs->getStmt()->getBeginLoc());
+    if (const Stmt* t = b.getTerminatorStmt()) return assertKey(t->getBeginLoc());
+    return std::nullopt;
+  }
+
+  // Blocket kör något ur assert:en med nyckeln key (ett element eller villkoret).
+  bool touchesAssert(const CFGBlock& b, unsigned key) const {
+    for (const CFGElement& el : b)
+      if (auto cs = el.getAs<CFGStmt>(); cs && assertKey(cs->getStmt()->getBeginLoc()) == key) return true;
+    const Stmt* t = b.getTerminatorStmt();
+    return t != nullptr && assertKey(t->getBeginLoc()) == key;
+  }
+
+  struct AssertEntry {
+    std::set<Place> full;
+    std::set<Place> empty;
+  };
+  std::map<unsigned, AssertEntry> assertEntry_;
+
+  void leaveAssert(State& e, unsigned key) const {
+    auto it = assertEntry_.find(key);
+    if (it == assertEntry_.end()) {
+      e.full.clear();  // ingången inte sedd än (första varvet): inget säkert
+      return;
+    }
+    std::erase_if(e.full, [&](const Place& f) { return !it->second.full.contains(f); });
+    e.empty.insert(it->second.empty.begin(), it->second.empty.end());
+  }
+
   // Kanten pred -> b: villkoret i pred är sant eller falskt.
   void refine(State& e, const CFGBlock& pred, const CFGBlock& b) {
     if (pred.succ_size() != 2) return;
@@ -4177,7 +4237,12 @@ class LoanChecker {
     const Stmt* last = nullptr;
     for (const CFGElement& e : b) {
       if (auto cs = e.getAs<CFGStmt>()) {
+        // STN-130: in i ett assert mitt i blocket, och ut ur det vid det
+        // yttersta uttrycket (det som innehåller __assert_fail).
+        std::optional<unsigned> k = assertKey(cs->getStmt()->getBeginLoc());
+        if (k && last != nullptr && assertKey(last->getBeginLoc()) != k) assertEntry_[*k] = AssertEntry{s.full, s.empty};
         stmt(cs->getStmt(), s);
+        if (k && detail::findAssertFail(cs->getStmt()) != nullptr) leaveAssert(s, *k);
         last = cs->getStmt();
       } else if (auto ci = e.getAs<CFGInitializer>()) {
         initializer(*ci->getInitializer(), s);

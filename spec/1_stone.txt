@@ -1609,3 +1609,14 @@ any depth (`s = t` with `struct S { int a[2]; }`), and for nested arrays.
 A union, or a class with bases, is changed as a whole. Emptiness of the
 elements (STN-89) is unchanged by this rule: after `=` or swap an element
 has the emptiness of the other operand.
+
+STN-130  assert is not a check  [rejects]
+`assert(c)` is checked only without NDEBUG, and only on the paths that run,
+so it is a claim, not `if (c)`. The loan model shall learn nothing from it:
+after an assert, emptiness and nullness (STN-89) are what they were before
+it, in every build. Inside c the branches count as usual (`assert(p &&
+p->n > 0)` dereferences p only where it is not null). A value the assert
+claims to be non-empty or non-null and that the function then uses is
+therefore a requirement on the caller (`requires non-null 'p'`), or a
+rejection for a local, as with NDEBUG. In Silver a leading assert stays a
+precondition and every other assert a check (SLV-32, SLV-33).
