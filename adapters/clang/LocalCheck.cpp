@@ -2433,6 +2433,11 @@ class Checker {
       // prövades med klassens typ). Annars är this inget uttryck i Stone.
       if (types_.owning().sanctioned(b))
         return expr(isa<CXXThisExpr>(b->getLHS()->IgnoreParenImpCasts()) ? b->getRHS() : b->getLHS());
+      // STN-74: `it != v.end()` där iteratorn är en pekare (std::array): som
+      // jämförelsen av iteratorklasser läser den bara v.
+      if (b->isEqualityOp() && b->getLHS()->getType()->isPointerType() && b->getRHS()->getType()->isPointerType())
+        for (const Expr* side : {b->getLHS(), b->getRHS()})
+          if (const Expr* call = iteratorSource(side)) readCalls_.insert(call);
       return all(expr(b->getLHS()), expr(b->getRHS()));
     }
     if (const auto* co = dyn_cast<ConditionalOperator>(e))
@@ -3694,6 +3699,10 @@ class Checker {
     QualType ot = obj->getType();
     if (c.arrow && ot->isPointerType()) ot = ot->getPointeeType();
     if (!ot.isConstQualified()) return std::nullopt;
+    // Ett tomt objekt (niebloiden std::ranges::sort, vars resultat för en
+    // std::array är en pekare) har inget som resultatet kan peka in i.
+    if (const CXXRecordDecl* ord = ot->getAsCXXRecordDecl(); ord != nullptr && ord->hasDefinition() && ord->isEmpty())
+      return std::nullopt;
     // En vy ur något som självt inte är en skrivbar vy (const vector,
     // niebloid-objektet i std::ranges) ger inte skrivåtkomst via const.
     if (view && !types_.writableView(ot)) return std::nullopt;

@@ -168,7 +168,10 @@ be used for reading: converted to a value, compared, tested as bool, bound
 to a `const T&` or `const T*`, copied, passed to a by-value or `const T&`
 parameter, used to call a const member function, or returned. Any other use
 shall be rejected. For views whose const is shallow (`std::span<T>`,
-iterators), copies and iterators are covered by STN-123.
+iterators), copies and iterators are covered by STN-123. An object of an
+empty class (the function object `std::ranges::sort`, whose result on a
+std::array is an `int*`) has nothing the result can refer into; its const
+member functions are not covered.
 
 STN-66  Constructors
 A user-provided constructor of a value type or object type (STN-50) shall be
@@ -846,7 +849,9 @@ another container are rejected ([sequence.reqmts]: p is an iterator into a,
 point into v (the loan model, STN-62). An iterator from `v.begin()`/`v.end()` (and `+ n`,
 `- n` on it) on a non-const v may be written directly as such an argument
 where the parameter is a const_iterator: the call only reads v
-(`v.insert(v.end(), x)`, `v.erase(v.begin() + i)`).
+(`v.insert(v.end(), x)`, `v.erase(v.begin() + i)`). The same holds for a
+comparison of iterators, also where the iterator is a pointer (std::array):
+`it != v.end()` only reads v.
 
 STN-75  Owned arrays
 An owned array is a built-in array of positive constant length whose
@@ -909,7 +914,16 @@ may write through one, are rejected: `std::copy(b, e, d)` with d in [b, e)
 violates [alg.copy] ("result is not in the range [first, last)"). A std
 free function with two or more iterator or pointer arguments and no line in
 summaries/std.txt is rejected (its roles are unknown), so a missing line
-makes the analysis stricter, never unsound.
+makes the analysis stricter, never unsound. `sameAs(i,j)` says that
+parameter j may be the same iterator as parameter i, and no other position
+in that object ([alg.transform]: "result may be equal to first1 or
+first2"); it holds only where both arguments are the same expression whose
+calls are std calls (`std::transform(v.begin(), v.end(), v.begin(), f)`),
+and then j is i also in pairs with the other end of i's range.
+`std::transform(v.begin(), v.end() - 1, v.begin() + 1, f)` stays rejected.
+`resultIn(i)` says that the result is a position in what parameter i
+points into: where that is a pointer, the result is null only if the
+argument may be (STN-112: `std::find` on a std::array).
 
 STN-78  Iterators to std algorithms
 An iterator from `v.begin()`/`v.end()` (and `+ n`, `- n` on it) on a

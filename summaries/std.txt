@@ -142,11 +142,12 @@ free swap : default swaps
 # [forward], [utility.as.const]: resultatet är argumentet.
 free move forward as_const : identity
 # [alg.find], [alg.search], [alg.binary.search] m.fl.: resultatet är en
-# position i det första intervallet.
-free find find_if find_if_not adjacent_find search_n : access interval(0,1)
-free find_end find_first_of search mismatch : access interval(0,1) interval(2,3)
-free lower_bound upper_bound partition_point min_element max_element : access interval(0,1)
-free is_sorted_until is_heap_until : access interval(0,1)
+# position i det första intervallet (resultIn(0); mismatch ger ett par).
+free find find_if find_if_not adjacent_find search_n : access interval(0,1) resultIn(0)
+free find_end find_first_of search : access interval(0,1) interval(2,3) resultIn(0)
+free mismatch : access interval(0,1) interval(2,3)
+free lower_bound upper_bound partition_point min_element max_element : access interval(0,1) resultIn(0)
+free is_sorted_until is_heap_until : access interval(0,1) resultIn(0)
 
 # --- Intervallformer av std::ranges-algoritmerna (STN-87) ------------------
 # [algorithms.requirements]: en överlagring med intervallargument gör som den
@@ -188,7 +189,11 @@ free iota all_of any_of none_of is_sorted accumulate distance : default interval
 # [first, last]. Storleken på behållaren ändras inte (STN-85, erase-remove).
 free remove remove_if unique : default interval(0,1) resultIn(0)
 # [alg.copy], [alg.move], [alg.transform]: result ligger inte i [first, last).
-free copy copy_if copy_backward move_backward transform : default interval(0,1)
+free copy copy_if copy_backward move_backward : default interval(0,1)
+# [alg.transform] p8 (Remarks): "result may be equal to first1 or first2", men
+# inte någon annan position i dem.
+free transform : default interval(0,1) sameAs(0,2)
+free transform(iterator,iterator,iterator,iterator,...) : default interval(0,1) sameAs(0,3) sameAs(2,3)
 # [alg.transform] ranges::transform(first1, last1, first2, last2, result, op):
 # två intervall. std::transform(first1, last1, first2, result, op) har fyra
 # iteratorparametrar, first2 är där ensam (raden ovan).
@@ -198,7 +203,9 @@ free move(iterator,...) : default interval(0,1)
 # [alg.equal], [alg.swap]: två intervall (swap_ranges: first2 ensam).
 free equal swap_ranges : default interval(0,1) interval(2,3)
 # [alg.rotate], [alg.nth.element], [partial.sort], [alg.merge]: (first, middle, last).
-free rotate nth_element partial_sort inplace_merge : default interval(0,1) interval(1,2) interval(0,2)
+free nth_element partial_sort inplace_merge : default interval(0,1) interval(1,2) interval(0,2)
+# [alg.rotate]: "Returns: first + (last - middle)", en position i [first, last].
+free rotate : default interval(0,1) interval(1,2) interval(0,2) resultIn(0)
 # [alg.copy] copy_n(first, n, result), [alg.fill] fill_n, [alg.swap] iter_swap(a, b):
 # inga intervall, varje iterator är en egen position.
 free copy_n fill_n iter_swap : default

@@ -55,6 +55,10 @@ namespace pork {
 //                       objektet (v.push_back(v[0]), [res.on.arguments] och
 //                       LWG 526; inte assign(n, t), som har förvillkoret att t
 //                       inte refererar in i a)
+//             sameAs(i,j)  parameter j får vara samma iterator som parameter i
+//                       (inte en annan position i samma objekt); godtas bara
+//                       när pork ser samma uttryck ([alg.transform]: result
+//                       får vara lika med first1 eller first2)
 //             resultIn(i)  resultatet är en position i det parameter i pekar
 //                       in i, och lånar inget annat ([alg.remove], [alg.unique]:
 //                       slutet på det nya intervallet). Bara för iteratorer.
@@ -99,6 +103,9 @@ struct LoanRule {
   std::vector<std::pair<unsigned, unsigned>> intervals;
   bool copies = false;
   std::optional<unsigned> resultIn;  // resultIn(i): resultatet pekar dit parameter i pekar
+  // sameAs(i,j): parametern j får vara samma position som parametern i (inte
+  // en annan i samma objekt): [alg.transform] result == first1.
+  std::vector<std::pair<unsigned, unsigned>> sameAs;
   // Tomhet (STN-89): objektet får inte vara tomt (`*p`), resultatet är inte tomt
   // (make_unique), resultatet är null om objektet är tomt (get), befintliga
   // element behålls (erase), nya element kommer ur argumenten (push_back).

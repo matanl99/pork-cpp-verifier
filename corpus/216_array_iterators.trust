@@ -1,0 +1,14 @@
+type std::array
+std::array::*
+type std::vector
+std::vector::*
+type std::allocator
+std::allocator::*
+std::find
+std::remove
+std::transform
+std::ranges::__sort_fn::*
+std::operator-
+std::operator+
+std::_V2::rotate
+std::next

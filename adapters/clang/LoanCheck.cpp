@@ -2012,6 +2012,62 @@ class LoanChecker {
     return false;
   }
 
+  // sameAs(i,j) och argumenten är samma uttryck: samma värde, eftersom inget
+  // i dem har sidoeffekt (STN-20) och anropen i dem är std-anrop.
+  bool samePosition(const LoanRule& rule, std::size_t a, std::size_t b, std::size_t firstArg,
+                    const std::vector<Operand>& ops) const {
+    if (a < firstArg || b < firstArg) return false;
+    // Parametern y är då samma iterator som x: också i par med det x bildar
+    // ett intervall med (result och last1).
+    for (const auto& [x, y] : rule.sameAs) {
+      std::size_t ax = x + firstArg, ay = y + firstArg;
+      if (ay >= ops.size() || !sameExpression(ops[ax].e, ops[ay].e)) continue;
+      if ((a == ax && b == ay) || (a == ay && b == ax)) return true;
+      if (a == ay && inInterval(rule, ax, b, firstArg)) return true;
+      if (b == ay && inInterval(rule, a, ax, firstArg)) return true;
+    }
+    return false;
+  }
+
+  bool sameExpression(const Expr* a, const Expr* b) const {
+    const Expr* x = iteratorValue(a);
+    const Expr* y = iteratorValue(b);
+    if (!onlyStdCalls(x) || !onlyStdCalls(y)) return false;
+    llvm::FoldingSetNodeID fx, fy;
+    x->Profile(fx, fd_.getASTContext(), true);
+    y->Profile(fy, fd_.getASTContext(), true);
+    return fx == fy;
+  }
+
+  // Genom kopior och konverteringar av iteratorn (std-konstruktorer).
+  const Expr* iteratorValue(const Expr* e) const {
+    for (;;) {
+      e = e->IgnoreParenImpCasts();
+      if (const auto* w = dyn_cast<ExprWithCleanups>(e)) e = w->getSubExpr();
+      else if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(e)) e = m->getSubExpr();
+      else if (const auto* t = dyn_cast<CXXBindTemporaryExpr>(e)) e = t->getSubExpr();
+      else if (const auto* ce = dyn_cast<CXXConstructExpr>(e);
+               ce != nullptr && ce->getNumArgs() == 1 && sm_.isInSystemHeader(ce->getConstructor()->getLocation()))
+        e = ce->getArg(0);
+      else
+        return e;
+    }
+  }
+
+  bool onlyStdCalls(const Stmt* s) const {
+    if (s == nullptr) return true;
+    if (const auto* c = dyn_cast<CallExpr>(s)) {
+      const FunctionDecl* f = c->getDirectCallee();
+      if (f == nullptr || !(inStd(*f) || sm_.isInSystemHeader(f->getLocation()))) return false;
+    } else if (isa<CXXConstructExpr>(s) || isa<LambdaExpr>(s)) {
+      const auto* ce = dyn_cast<CXXConstructExpr>(s);
+      if (ce == nullptr || !sm_.isInSystemHeader(ce->getConstructor()->getLocation())) return false;
+    }
+    for (const Stmt* c : s->children())
+      if (!onlyStdCalls(c)) return false;
+    return true;
+  }
+
   // En metod i en std-behållare ([[gsl::Owner]]).
   bool isOwnerMethod(const CXXMethodDecl& md) const {
     return sm_.isInSystemHeader(md.getLocation()) && isGslOwner(md.getParent());
@@ -2322,7 +2378,8 @@ class LoanChecker {
           // iteratorerna: överlappande iteratorer måste vara ett intervall
           // (first, last). std::copy(b, e, d) med d i [b, e) är UB.
           if (own == nullptr && effect == Effect::standard && freeStdFunction(fd) &&
-              !inInterval(rule, refs[i].operand, refs[j].operand, firstArg))
+              !inInterval(rule, refs[i].operand, refs[j].operand, firstArg) &&
+              !samePosition(rule, refs[i].operand, refs[j].operand, firstArg, ops))
             for (const PlaceRef& a : refs[i].places)
               for (const PlaceRef& b : refs[j].places)
                 if (mayOverlap(a.place, b.place))
@@ -3632,6 +3689,16 @@ class LoanChecker {
       if ((name == "std::to_address" || name == "std::launder") && call->getNumArgs() == 1 &&
           call->getArg(0)->getType()->isPointerType())
         return pointerNull(call->getArg(0)->IgnoreParenImpCasts(), s, assumed);
+      // resultIn(i) (std::find, std::remove på pekare): en position i
+      // [first, last], null bara om first är det. Bara när (first, last) är
+      // ett intervall av två pekare: std::char_traits::find(p, n, c) (en
+      // statisk medlem, alltså fri) ger null när tecknet saknas.
+      if (!isa<CXXMethodDecl>(callee))
+        if (const LoanRule rule = libraryRuleImpl(ctx_.lib, callee); rule.resultIn)
+          for (const auto& [i, j] : rule.intervals)
+            if (i == *rule.resultIn && j < call->getNumArgs() && call->getArg(i)->getType()->isPointerType() &&
+                call->getArg(j)->getType()->isPointerType())
+              return pointerNull(call->getArg(i)->IgnoreParenImpCasts(), s, assumed);
       return Null::maybe;
     }
     return Null::maybe;
