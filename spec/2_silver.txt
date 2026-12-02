@@ -216,8 +216,8 @@ SLV-43) and give at most n characters from pos; remove_prefix and
 remove_suffix shall check `n <= size()`. A range-for over a view that is a
 path shall run size() times. std::string(v) shall copy the characters
 (longer than N is a finding). find, rfind, contains, starts_with,
-ends_with and <, <=, >, >= are SLV-54. Other members (data, compare, ...)
-are not translated yet.
+ends_with, <, <=, >, >= and compare are SLV-54, <=> is SLV-60. Other
+members (data, copy, ...) are not translated yet.
 
 SLV-50  Observing pointers
 A pointer parameter (STN-112) and a local pointer variable shall be
@@ -527,6 +527,11 @@ order functions are C functions shared by both types (contracts/
 pork_string.h), checked against the C++ standard library for every string
 up to length 5 over an alphabet with a character above 127 (unit test
 PorkString).
+`a.compare(x)` and `a.compare(pos, n, x)` (x a string, a view or a
+literal) shall give an int with the sign of that order between x and
+substr(pos, n) of a, and an arbitrary magnitude ([string.compare] leaves
+it unspecified); pos > size() throws std::out_of_range (SLV-43:
+`std::string::compare throws std::out_of_range: pos > size()`).
 
 SLV-59  Pointers for const references to strings
 When a function is translated, a `const T&` parameter where T holds a
@@ -545,3 +550,17 @@ parameter new values. After a dispatching call (SLV-37) the parameter or
 *this shall point at a copy of its own with arbitrary valid contents (as
 when it was a value in C): the caller's object is not changed, and no view
 into it lives across the call (STN-54).
+
+SLV-60  Three-way comparison
+std::strong_ordering and std::weak_ordering shall be translated as signed
+char with the values of libstdc++ (less -1, equal and equivalent 0,
+greater 1), and an input of such a type shall be one of them. `a <=> b` on
+integral or enumeration operands, and on two strings or two views (the
+sign of SLV-54's order: [string.cmp] defines it through compare() <=> 0),
+shall give that value; comparing an ordering with the literal 0 (`o < 0`,
+`0 > o`, also `!=` through the C++20 rewrite) and two orderings with ==
+and != shall be exact. A defaulted operator<=> is translated from the body
+that clang synthesizes. std::partial_ordering (floating-point <=>, and
+std::is_lt and the like, which take one) and conversions between the
+categories are not translated: a partial ordering has a fourth value,
+unordered.

@@ -322,6 +322,20 @@ std::string memberName(const CXXMethodDecl& md) {
 QualType optionalValue(const ClassTemplateSpecializationDecl& spec) {
   return spec.getTemplateArgs()[0].getAsType();
 }
+// std::strong_ordering och std::weak_ordering (SLV-60): signed char i C, med
+// libstdc++:s värden -1, 0, 1. Inte std::partial_ordering (unordered).
+bool isOrdering(QualType t) {
+  const CXXRecordDecl* rd = t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl();
+  if (rd == nullptr) return false;
+  std::string n = rd->getQualifiedNameAsString();
+  return n == "std::strong_ordering" || n == "std::weak_ordering";
+}
+
+bool isLiteralZero(QualType t) {
+  const CXXRecordDecl* rd = t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl();
+  return rd != nullptr && rd->getQualifiedNameAsString() == "std::__cmp_cat::__literal_zero";
+}
+
 bool isNullopt(QualType t) {
   const CXXRecordDecl* rd = t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl();
   return rd != nullptr && rd->getQualifiedNameAsString() == "std::nullopt_t";
@@ -996,6 +1010,7 @@ class Translator {
     if (stdArraySpec(t) != nullptr) return fail("type " + t.getAsString() + " is not supported");  // N == 0
     const TagDecl* tag = t->getAsTagDecl();
     if (const auto* ed = dyn_cast_or_null<EnumDecl>(tag)) return cType(ed->getIntegerType());
+    if (isOrdering(t)) return std::string("signed char");  // SLV-60
     if (const auto* rd = dyn_cast_or_null<CXXRecordDecl>(tag)) return record(*rd);
     return fail("type " + t.getAsString() + " is not supported");
   }
@@ -2109,6 +2124,47 @@ class Translator {
     return ct + " " + var + " = " + x + "; ";
   }
 
+  // compare(x) och compare(pos, n, x) på en sträng eller en vy ([string.compare],
+  // [string.view.ops]), x en sträng, en vy eller en literal: ett int med samma
+  // tecken som den lexikografiska ordningen; beloppet är ospecificerat och därför
+  // godtyckligt. compare(pos, n, x) jämför substr(pos, n) och kastar
+  // std::out_of_range om pos > size() (SLV-43). nullopt för andra överlagringar.
+  std::optional<Text> compareCall(const CallExpr& c, const Expr* object, unsigned first,
+                                  const ClassTemplateSpecializationDecl* spec) {
+    unsigned nargs = c.getNumArgs() - first;
+    if (nargs != 1 && nargs != 3) return std::nullopt;
+    QualType ot = object->getType().getNonReferenceType().getUnqualifiedType();
+    QualType viewType = viewSpec(ot) != nullptr ? ot : QualType();
+    std::string type = viewType.isNull() ? "std::string" : "std::string_view";
+    auto ct = cType(ot);
+    if (!ct) return Text(std::unexpected(ct.error()));
+    auto o = expr(object);
+    if (!o) return o;
+    std::string k = std::to_string(++loops_);
+    std::string w = "pork_co" + k, x = "pork_cx" + k, p = "pork_cp" + k, n = "pork_cn" + k, sign = "pork_cs" + k,
+                r = "pork_cr" + k;
+    auto d = seqDecl(c.getArg(first + nargs - 1), viewType.isNull() ? spec : nullptr, viewType, x);
+    if (!d) return d;
+    std::string sub = w + ".data, " + w + ".size";
+    std::string range;
+    if (nargs == 3) {
+      auto pos = expr(c.getArg(first));
+      if (!pos) return pos;
+      auto cnt = expr(c.getArg(first + 1));
+      if (!cnt) return cnt;
+      range = "unsigned long " + p + " = (unsigned long)(" + *pos + "); unsigned long " + n + " = (unsigned long)(" +
+              *cnt + "); __CPROVER_assert(" + p + " <= " + w + ".size, " +
+              quoted(type + "::compare throws std::out_of_range: pos > size()") + "); if (" + p + " > " + w +
+              ".size) " + p + " = " + w + ".size; if (" + n + " > " + w + ".size - " + p + ") " + n + " = " + w +
+              ".size - " + p + "; ";
+      sub = w + ".data + " + p + ", " + n;
+    }
+    needStringHelpers();
+    return Text("({ " + *ct + " " + w + " = " + *o + "; " + *d + range + "int " + sign + " = pork_s_compare(" + sub +
+                ", " + x + ".data, " + x + ".size); int " + r + " = " + nondet("int") + "; __CPROVER_assume(" + sign +
+                " < 0 ? " + r + " < 0 : " + sign + " > 0 ? " + r + " > 0 : " + r + " == 0); " + r + "; })");
+  }
+
   // find, rfind, contains, starts_with, ends_with på en sträng eller en vy
   // ([string.find], [string.view.find], [string.starts.with] ...): ett tecken
   // eller en teckenföljd, och en position (standard 0, för rfind npos). Inga
@@ -2116,6 +2172,7 @@ class Translator {
   std::optional<Text> searchCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first,
                                  const ClassTemplateSpecializationDecl* spec) {
     std::string member = memberName(md);
+    if (member == "compare") return compareCall(c, object, first, spec);
     static const std::set<std::string> members = {"find", "rfind", "contains", "starts_with", "ends_with"};
     if (!members.contains(member)) return std::nullopt;
     unsigned nargs = c.getNumArgs() - first;
@@ -2197,11 +2254,14 @@ class Translator {
   // tecken som unsigned char).
   Text seqOrder(OverloadedOperatorKind op, const std::string& ct, const std::string& x, const std::string& y) {
     needStringHelpers();
-    const char* rel = op == OO_Less ? " < 0" : op == OO_LessEqual ? " <= 0" : op == OO_Greater ? " > 0" : " >= 0";
+    const char* rel = op == OO_Less ? " < 0" : op == OO_LessEqual ? " <= 0" : op == OO_Greater ? " > 0"
+                      : op == OO_GreaterEqual ? " >= 0" : "";
     std::string k = std::to_string(++loops_);
     std::string a = "pork_oa" + k, b = "pork_ob" + k;
-    return "({ " + ct + " " + a + " = " + x + "; " + ct + " " + b + " = " + y + "; (pork_s_compare(" + a + ".data, " +
-           a + ".size, " + b + ".data, " + b + ".size)" + rel + "); })";
+    // <=> (SLV-60): libstdc++ ger compare() <=> 0, alltså tecknet, som strong_ordering.
+    std::string cast = op == OO_Spaceship ? "(signed char)" : "";
+    return "({ " + ct + " " + a + " = " + x + "; " + ct + " " + b + " = " + y + "; " + cast + "(pork_s_compare(" + a +
+           ".data, " + a + ".size, " + b + ".data, " + b + ".size)" + rel + "); })";
   }
 
   // SLV-47/55: r = min(cnt, size - pos) tecken vid pos byts mot x; pos > size
@@ -2354,6 +2414,29 @@ class Translator {
                 "); " + optionalHelper(*name) + "__assign(&" + t + ", " + count + ", " + *x + "); " + t + "; })");
   }
 
+  // Jämförelser på std::strong_ordering/weak_ordering (SLV-60): mot literalen 0
+  // (`o < 0`, `0 > o`) eller två ordningar (`o == std::strong_ordering::less`).
+  std::optional<Text> orderingFunction(const CallExpr& c) {
+    const auto* oc = dyn_cast<CXXOperatorCallExpr>(&c);
+    if (oc == nullptr || c.getNumArgs() != 2) return std::nullopt;
+    QualType a = c.getArg(0)->getType(), b = c.getArg(1)->getType();
+    if (!(isOrdering(a) && (isOrdering(b) || isLiteralZero(b))) && !(isLiteralZero(a) && isOrdering(b)))
+      return std::nullopt;
+    OverloadedOperatorKind op = oc->getOperator();
+    const char* sym = op == OO_EqualEqual ? "==" : op == OO_ExclaimEqual ? "!=" : op == OO_Less ? "<"
+                      : op == OO_LessEqual ? "<=" : op == OO_Greater ? ">" : op == OO_GreaterEqual ? ">=" : nullptr;
+    if (sym == nullptr) return std::nullopt;
+    auto side = [&](const Expr* e) -> Text {
+      if (isLiteralZero(e->getType())) return std::string("0");
+      return expr(e);
+    };
+    auto x = side(c.getArg(0));
+    if (!x) return x;
+    auto y = side(c.getArg(1));
+    if (!y) return y;
+    return Text("(" + *x + " " + sym + " " + *y + ")");
+  }
+
   // Fria funktioner på std::string: ==, != och +.
   std::optional<Text> stringFunction(const CallExpr& c) {
     const auto* oc = dyn_cast<CXXOperatorCallExpr>(&c);
@@ -2364,7 +2447,7 @@ class Translator {
     if (spec == nullptr) spec = stringSpec(b->getType());
     if (spec == nullptr) return std::nullopt;
     OverloadedOperatorKind op = oc->getOperator();
-    bool order = op == OO_Less || op == OO_LessEqual || op == OO_Greater || op == OO_GreaterEqual;
+    bool order = op == OO_Less || op == OO_LessEqual || op == OO_Greater || op == OO_GreaterEqual || op == OO_Spaceship;
     if (op != OO_EqualEqual && op != OO_ExclaimEqual && op != OO_Plus && !order) return std::nullopt;
     auto name = cType(ctx_.getCanonicalTagType(spec));
     if (!name) return Text(std::unexpected(name.error()));
@@ -2661,7 +2744,7 @@ class Translator {
     if (oc == nullptr || c.getNumArgs() != 2) return std::nullopt;
     if (viewSpec(c.getArg(0)->getType()) == nullptr || viewSpec(c.getArg(1)->getType()) == nullptr) return std::nullopt;
     OverloadedOperatorKind op = oc->getOperator();
-    bool order = op == OO_Less || op == OO_LessEqual || op == OO_Greater || op == OO_GreaterEqual;
+    bool order = op == OO_Less || op == OO_LessEqual || op == OO_Greater || op == OO_GreaterEqual || op == OO_Spaceship;
     if (op != OO_EqualEqual && op != OO_ExclaimEqual && !order) return std::nullopt;
     auto name = cType(c.getArg(0)->getType().getNonReferenceType().getUnqualifiedType());
     if (!name) return Text(std::unexpected(name.error()));
@@ -3696,6 +3779,7 @@ class Translator {
   // Antaganden om godtyckliga indata: flyttal ändliga, enums inom sitt intervall.
   std::string assumeValid(QualType t, const std::string& path) {
     t = t.getCanonicalType();
+    if (isOrdering(t)) return "  __CPROVER_assume(" + path + " >= -1 && " + path + " <= 1);\n";
     if (const auto* at = ownedArray(t)) {
       std::string k = "pork_k" + std::to_string(++loops_);
       std::string inner = assumeValid(at->getElementType(), path + ".v[" + k + "]");
@@ -3845,6 +3929,11 @@ class Translator {
       }
       return "(" + ct + "){{" + parts + "}}";
     }
+    if (v.isStruct() && isOrdering(t)) {  // std::strong_ordering::less m.fl. (SLV-60)
+      if (v.getStructNumFields() != 1 || !v.getStructField(0).isInt())
+        return fail("constant of type " + t.getAsString() + " is not supported");
+      return "((signed char)" + llvm::toString(v.getStructField(0).getInt(), 10) + ")";
+    }
     if (v.isStruct() && stdArraySpec(t) != nullptr) {
       const ConstantArrayType* at = ownedArray(t);
       if (at == nullptr || v.getStructNumFields() != 1) return fail("constant of type " + t.getAsString() + " is not supported");
@@ -3929,6 +4018,16 @@ class Translator {
     if (const auto* a = dyn_cast<ArraySubscriptExpr>(e)) return subscript(*a);
     if (const auto* u = dyn_cast<UnaryOperator>(e)) return unary(*u);
     if (const auto* b = dyn_cast<BinaryOperator>(e)) {
+      if (b->getOpcode() == BO_Cmp && isOrdering(b->getType()) && b->getLHS()->getType()->isIntegralOrEnumerationType() &&
+          b->getRHS()->getType()->isIntegralOrEnumerationType()) {  // SLV-60
+        TRY(ct, cType(b->getLHS()->getType()));
+        TRY(x, expr(b->getLHS()));
+        TRY(y, expr(b->getRHS()));
+        std::string k = std::to_string(++loops_);
+        std::string l = "pork_ql" + k, r = "pork_qr" + k;
+        return "({ " + ct + " " + l + " = " + x + "; " + ct + " " + r + " = " + y + "; (signed char)(" + l + " < " + r +
+               " ? -1 : " + l + " > " + r + " ? 1 : 0); })";
+      }
       if (b->getOpcode() == BO_Cmp || b->isPtrMemOp())
         return fail(std::string("operator ") + b->getOpcodeStr().str());
       // Stone godtar att en pekare (lånevärde) flyttas; i C är get_if-pekaren
@@ -4497,6 +4596,7 @@ class Translator {
     if (sm_.isInSystemHeader(callee->getLocation())) {
       if (auto r = variantFunction(c, *callee)) return *r;
       if (auto r = optionalCompare(c, *callee)) return *r;
+      if (auto r = orderingFunction(c)) return *r;
       if (auto r = stringFunction(c)) return *r;
       if (auto r = viewFunction(c)) return *r;
       if (auto r = arrayFunction(c, *callee)) return *r;
