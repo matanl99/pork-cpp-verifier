@@ -398,11 +398,11 @@ class Translator {
     std::string traceInputs;
     if (const auto* md = dyn_cast<CXXMethodDecl>(&fd_); md != nullptr && md->isInstance()) {
       TRY(t, cType(ctx_.getCanonicalTagType(md->getParent())));
-      self_ = md->isConst() ? Self::value : Self::pointer;
-      add(t + (self_ == Self::pointer ? " *self" : " self"));
+      self_ = !md->isConst() ? Self::pointer : constSelfPointer(*md) ? Self::constPointer : Self::value;
+      add(t + (selfIsPointer() ? " *self" : " self"));
       harness += "  " + t + " self = " + nondet(t) + ";\n" +
                  (ctor ? "" : assumeValid(ctx_.getCanonicalTagType(md->getParent()), "self"));
-      harnessArgs.push_back(self_ == Self::pointer ? "&self" : "self");
+      harnessArgs.push_back(selfIsPointer() ? "&self" : "self");
     }
     for (unsigned i = 0; i < fd_.getNumParams(); ++i) {
       const ParmVarDecl* p = fd_.getParamDecl(i);
@@ -426,8 +426,8 @@ class Translator {
       bool pointer = false;
       if (const auto* ref = t->getAs<ReferenceType>()) {
         if (!isa<LValueReferenceType>(ref)) return fail("rvalue reference parameter");
+        pointer = viaPointer(t, &fd_);  // const T& blir ett värde, utom const std::string& (SLV-59)
         t = ref->getPointeeType();
-        pointer = !t.isConstant(ctx_);  // const T& blir ett värde
       }
       TRY(ct, cType(t));
       if (pointer) pointers_.insert(p);
@@ -526,7 +526,7 @@ class Translator {
       const CXXMethodDecl* inv = invariantOf(t);
       if (inv == nullptr || invariantHelper(*inv, fd_)) return;
       out_.contractCallees.insert(usrOf(*inv));
-      std::string call = cFunctionName(*inv) + "(" + value + ")";
+      std::string call = cFunctionName(*inv) + "(" + (constSelfPointer(*inv) ? "&(" + value + ")" : value) + ")";
       std::string type = inv->getParent()->getQualifiedNameAsString();
       if (before)
         pre.insert(pre.begin() + static_cast<std::ptrdiff_t>(invariantsAt++),
@@ -534,12 +534,13 @@ class Translator {
       if (after) invPost.push_back({"", call, "invariant of '" + type + "' on exit from '" + displayName(fd_) + "'"});
     };
     if (const auto* md = dyn_cast<CXXMethodDecl>(&fd_); md != nullptr && md->isInstance())
-      invariant(ctx_.getCanonicalTagType(md->getParent()), self_ == Self::pointer ? "*self" : "self", ctor == nullptr,
+      invariant(ctx_.getCanonicalTagType(md->getParent()), selfIsPointer() ? "*self" : "self", ctor == nullptr,
                 self_ == Self::pointer);
     for (unsigned i = 0; i < fd_.getNumParams(); ++i) {
       const ParmVarDecl* p = fd_.getParamDecl(i);
       bool pointer = pointers_.contains(p);
-      invariant(p->getType(), (pointer ? "*" : "") + varName(*p, i), true, pointer);
+      invariant(p->getType(), (pointer ? "*" : "") + varName(*p, i), true,
+                pointer && !p->getType()->getPointeeType().isConstant(ctx_));
     }
     if (!fd_.getReturnType()->isVoidType() && !fd_.getReturnType()->isReferenceType() &&
         !fd_.getReturnType()->isPointerType())
@@ -660,6 +661,7 @@ class Translator {
       for (const Cond& c : pre)
         text += c.line + (assume ? "__CPROVER_assume(" + c.text + ");\n"
                                  : "__CPROVER_assert(" + c.text + ", " + quoted(c.what) + ");\n");
+      for (const auto& [name, decl] : shadows_) text += decl;
       return text + rest + "}\n";
     };
     out_.prototype = ret + " " + out_.name + "(" + params + ");\n";
@@ -681,7 +683,7 @@ class Translator {
       // kontextreferenser pekar på (även en const-metod kan skriva genom dem).
       if (self_ != Self::none) {
         TRY(h, havocInto(ctx_.getCanonicalTagType(llvm::cast<CXXMethodDecl>(fd_).getParent()),
-                         self_ == Self::pointer ? "(*self)" : "self", self_ == Self::pointer));
+                         selfIsPointer() ? "(*self)" : "self", self_ == Self::pointer));
         c += h;
       }
       for (unsigned i = 0; i < fd_.getNumParams(); ++i) {
@@ -697,8 +699,9 @@ class Translator {
         }
         if (!p->getType()->isReferenceType()) continue;
         bool pointer = pointers_.contains(p);
+        bool writable = !p->getType()->getPointeeType().isConstant(ctx_);  // const std::string& är en pekare (SLV-59)
         TRY(h, havocInto(p->getType().getNonReferenceType(), pointer ? "(*" + varName(*p, i) + ")" : varName(*p, i),
-                         pointer));
+                         writable));
         c += h;
       }
       if (!fd_.getReturnType()->isVoidType()) {
@@ -781,7 +784,10 @@ class Translator {
   }
 
  private:
-  enum class Self { none, value, pointer };
+  // constPointer: *this i en const-metod på en klass som innehåller en
+  // std::string (SLV-59), en pekare som inte skriver.
+  enum class Self { none, value, pointer, constPointer };
+  bool selfIsPointer() const { return self_ == Self::pointer || self_ == Self::constPointer; }
 
   // --- Beroendeoraklet (--flow-oracle) -----------------------------------------
   // Två körningar av samma funktion i ett program: körning b:s indata heter
@@ -2526,7 +2532,7 @@ class Translator {
         return std::nullopt;
       }
       if (isa<CXXThisExpr>(e)) {
-        if (self_ == Self::pointer) return std::nullopt;
+        if (selfIsPointer()) return std::nullopt;
         return "std::string_view into *this of a const method";
       }
       if (const auto* u = dyn_cast<UnaryOperator>(e); u != nullptr && u->getOpcode() == UO_Deref) {
@@ -2969,11 +2975,8 @@ class Translator {
       for (unsigned i = 0; i < op.getNumParams(); ++i) {
         const ParmVarDecl* p = op.getParamDecl(i);
         QualType t = p->getType();
-        bool pointer = false;
-        if (const auto* ref = t->getAs<ReferenceType>()) {
-          t = ref->getPointeeType();
-          pointer = !t.isConstant(ctx_);
-        }
+        bool pointer = viaPointer(t, &op);
+        if (const auto* ref = t->getAs<ReferenceType>()) t = ref->getPointeeType();
         TRY(ct, cType(t));
         if (pointer) pointers_.insert(p);
         add(ct + (pointer ? " *" : " ") + varName(*p, i));
@@ -3026,8 +3029,8 @@ class Translator {
 
   // Ett argument till en lambda/funktion: adress för T&, annars värdet.
   Text argument(const FunctionDecl& callee, unsigned i, const Expr* arg) {
-    const auto* ref = i < callee.getNumParams() ? callee.getParamDecl(i)->getType()->getAs<ReferenceType>() : nullptr;
-    if (ref != nullptr && !ref->getPointeeType().isConstant(ctx_)) return address(arg);
+    if (i < callee.getNumParams() && viaPointer(callee.getParamDecl(i)->getType(), &callee))
+      return pointerArgument(callee.getParamDecl(i)->getType(), arg);
     return expr(arg);
   }
 
@@ -3871,8 +3874,8 @@ class Translator {
     return n;
   }
 
-  std::string selfValue() const { return self_ == Self::pointer ? "(*self)" : "self"; }
-  std::string selfPointer() const { return self_ == Self::pointer ? "self" : "&self"; }
+  std::string selfValue() const { return selfIsPointer() ? "(*self)" : "self"; }
+  std::string selfPointer() const { return selfIsPointer() ? "self" : "&self"; }
 
   static bool isThis(const Expr* e) {
     e = strip(e);
@@ -4209,7 +4212,7 @@ class Translator {
     if (f->getType()->isReferenceType()) {  // kontextreferens: pekaren i structen
       if (isThis(base)) {
         if (self_ == Self::none) return fail("'this' outside a method");
-        return std::string("(*") + (self_ == Self::pointer ? "self->" : "self.") + name + ")";
+        return std::string("(*") + (selfIsPointer() ? "self->" : "self.") + name + ")";
       }
       if (m.isArrow()) return fail("reference field '" + name + "' through a pointer");
       TRY(b, expr(base));
@@ -4217,7 +4220,7 @@ class Translator {
     }
     if (isThis(base)) {
       if (self_ == Self::none) return fail("'this' outside a method");
-      return self_ == Self::pointer ? "self->" + name : "self." + name;
+      return selfIsPointer() ? "self->" + name : "self." + name;
     }
     if (m.isArrow() && !isThis(m.getBase()) && isa<DeclRefExpr>(m.getBase()->IgnoreParenImpCasts())) {  // x->f, get_if
       TRY(b, expr(m.getBase()));
@@ -4360,6 +4363,65 @@ class Translator {
     return "&" + x;
   }
 
+  // SLV-59: en referensparameter är en pekare i C om den är T& (som förut)
+  // eller const std::string& i en funktion som översätts (inte ett kontrakt):
+  // en std::string_view in i den pekar då på anroparens sträng, som i C++.
+  bool viaPointer(QualType param, const FunctionDecl* callee) const {
+    const auto* ref = param->getAs<ReferenceType>();
+    if (ref == nullptr) return false;
+    QualType t = ref->getPointeeType();
+    if (!t.isConstant(ctx_)) return true;
+    std::set<const CXXRecordDecl*> seen;
+    return callee != nullptr && !isTrustedCallee(*callee, sm_) && holdsString(t, seen);
+  }
+
+  // *this i en const-metod: en pekare om klassen innehåller en std::string och
+  // metoden översätts (SLV-59), annars ett värde.
+  bool constSelfPointer(const CXXMethodDecl& md) const {
+    if (!md.isConst() || !md.isInstance() || isTrustedCallee(md, sm_)) return false;
+    std::set<const CXXRecordDecl*> seen;
+    return holdsString(ctx_.getCanonicalTagType(md.getParent()), seen);
+  }
+
+  // Innehåller ett T en std::string (fält, baser, arrayelement, typargument
+  // till std-typer), som en vy kan peka in i?
+  bool holdsString(QualType t, std::set<const CXXRecordDecl*>& seen) const {
+    t = t.getCanonicalType().getNonReferenceType();
+    while (const auto* at = ctx_.getAsArrayType(t)) t = at->getElementType().getCanonicalType();
+    if (stringSpec(t) != nullptr) return true;
+    const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+    if (rd == nullptr || !rd->hasDefinition()) return false;
+    rd = rd->getDefinition();
+    if (!seen.insert(rd).second) return false;
+    if (sm_.isInSystemHeader(rd->getLocation())) {
+      if (viewSpec(t) != nullptr) return false;
+      if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd))
+        for (const TemplateArgument& a : spec->getTemplateArgs().asArray()) {
+          if (a.getKind() == TemplateArgument::Type && holdsString(a.getAsType(), seen)) return true;
+          if (a.getKind() == TemplateArgument::Pack)
+            for (const TemplateArgument& b : a.pack_elements())
+              if (b.getKind() == TemplateArgument::Type && holdsString(b.getAsType(), seen)) return true;
+        }
+      return false;
+    }
+    for (const CXXBaseSpecifier& b : rd->bases())
+      if (holdsString(b.getType(), seen)) return true;
+    for (const FieldDecl* f : rd->fields())
+      if (!f->getType()->isReferenceType() && holdsString(f->getType(), seen)) return true;
+    return false;
+  }
+
+  // Argumentet till en sådan parameter: adressen till en väg, annars till en
+  // kopia som lever i anroparens block (en C++-temporär lever till slutet av
+  // det fullständiga uttrycket; Stone har underkänt lån som lever längre).
+  Text pointerArgument(QualType param, const Expr* arg) {
+    QualType t = param->getPointeeType();
+    if (!t.isConstant(ctx_) || isPath(arg)) return address(arg);
+    TRY(ct, cType(t.getUnqualifiedType()));
+    TRY(x, expr(arg));
+    return "&((" + ct + "[1]){ " + x + " })[0]";
+  }
+
   // Alltid kontrakt: pork::trusted och systemheaders. (Egna funktioner utan
   // definition här avgörs av Silver, se CFunction::externals.)
   static bool isTrustedCallee(const FunctionDecl& callee, const SourceManager& sm) {
@@ -4374,11 +4436,8 @@ class Translator {
     std::string params;
     for (const ParmVarDecl* p : callee.parameters()) {
       QualType t = p->getType();
-      bool pointer = false;
-      if (const auto* ref = t->getAs<ReferenceType>()) {
-        t = ref->getPointeeType();
-        pointer = !t.isConstant(ctx_);
-      }
+      bool pointer = viaPointer(t, &callee);  // samma C-signatur som en översättning (SLV-59)
+      if (const auto* ref = t->getAs<ReferenceType>()) t = ref->getPointeeType();
       if (isConstCharPointer(t)) {  // bara för strängliteraler (StringLiteralArg.hpp)
         name += "__const_char_ptr";
         params += (params.empty() ? "" : ", ") + std::string("const char *");
@@ -4501,7 +4560,15 @@ class Translator {
     auto add = [&](const std::string& a) { args += (args.empty() ? "" : ", ") + a; };
     if (object != nullptr) {
       const auto* md = llvm::cast<CXXMethodDecl>(callee);
-      if (md->isConst()) {
+      if (constSelfPointer(*md)) {  // SLV-59
+        if (isThis(object)) {
+          if (self_ == Self::none) return fail("'this' outside a method");
+          add(selfPointer());
+        } else {
+          TRY(o, pointerArgument(ctx_.getLValueReferenceType(object->getType().withConst()), object));
+          add(o);
+        }
+      } else if (md->isConst()) {
         if (isThis(object)) {
           if (self_ == Self::none) return fail("'this' outside a method");
           add(selfValue());
@@ -4517,11 +4584,11 @@ class Translator {
     for (unsigned i = first; i < c.getNumArgs(); ++i) {
       unsigned pi = i - first;
       if (pi >= callee->getNumParams()) return fail("variadic call");
-      const auto* ref = callee->getParamDecl(pi)->getType()->getAs<ReferenceType>();
-      if (const StringLiteral* lit = stringLiteralArg(c.getArg(i), callee->getParamDecl(pi)->getType())) {
+      QualType pt = callee->getParamDecl(pi)->getType();
+      if (const StringLiteral* lit = stringLiteralArg(c.getArg(i), pt)) {
         add(cStringLiteral(*lit));
-      } else if (ref != nullptr && !ref->getPointeeType().isConstant(ctx_)) {
-        TRY(a, address(c.getArg(i)));
+      } else if (viaPointer(pt, callee)) {
+        TRY(a, pointerArgument(pt, c.getArg(i)));
         add(a);
       } else {
         TRY(a, expr(c.getArg(i)));
@@ -4556,11 +4623,11 @@ class Translator {
     std::string args = self;
     for (unsigned i = 0; i < c.getNumArgs(); ++i) {
       if (i >= ctor.getNumParams()) return fail("variadic constructor call");
-      const auto* ref = ctor.getParamDecl(i)->getType()->getAs<ReferenceType>();
-      if (const StringLiteral* lit = stringLiteralArg(c.getArg(i), ctor.getParamDecl(i)->getType())) {
+      QualType pt = ctor.getParamDecl(i)->getType();
+      if (const StringLiteral* lit = stringLiteralArg(c.getArg(i), pt)) {
         args += ", " + cStringLiteral(*lit);
-      } else if (ref != nullptr && !ref->getPointeeType().isConstant(ctx_)) {
-        TRY(a, address(c.getArg(i)));
+      } else if (viaPointer(pt, &ctor)) {
+        TRY(a, pointerArgument(pt, c.getArg(i)));
         args += ", " + a;
       } else {
         TRY(a, expr(c.getArg(i)));
@@ -5395,11 +5462,8 @@ class Translator {
     std::string plist = md.isConst() ? it : it + "*";
     for (const ParmVarDecl* p : md.parameters()) {
       QualType t = p->getType();
-      bool pointer = false;
-      if (const auto* ref = t->getAs<LValueReferenceType>()) {
-        t = ref->getPointeeType();
-        pointer = !t.isConstant(ctx_);
-      }
+      bool pointer = viaPointer(t, &md);
+      if (const auto* ref = t->getAs<LValueReferenceType>()) t = ref->getPointeeType();
       TRY(ct, cType(t));
       plist += ", " + ct + (pointer ? "*" : "");
     }
@@ -5411,11 +5475,11 @@ class Translator {
     for (unsigned i = first; i < c.getNumArgs(); ++i) {
       unsigned pi = i - first;
       if (pi >= md.getNumParams()) return fail("variadic call");
-      const auto* ref = md.getParamDecl(pi)->getType()->getAs<ReferenceType>();
-      if (const StringLiteral* lit = stringLiteralArg(c.getArg(i), md.getParamDecl(pi)->getType())) {
+      QualType pt = md.getParamDecl(pi)->getType();
+      if (const StringLiteral* lit = stringLiteralArg(c.getArg(i), pt)) {
         args += ", " + cStringLiteral(*lit);
-      } else if (ref != nullptr && !ref->getPointeeType().isConstant(ctx_)) {
-        TRY(a, address(c.getArg(i)));
+      } else if (viaPointer(pt, &md)) {
+        TRY(a, pointerArgument(pt, c.getArg(i)));
         args += ", " + a;
       } else {
         TRY(a, expr(c.getArg(i)));
@@ -5423,7 +5487,13 @@ class Translator {
       }
     }
     std::string havoc;
-    if (self_ != Self::none) {
+    if (self_ == Self::constPointer) {  // som const std::string& nedan (SLV-59)
+      QualType st = ctx_.getCanonicalTagType(llvm::cast<CXXMethodDecl>(fd_).getParent());
+      TRY(ct, cType(st));
+      shadows_.emplace("pork_sh_self", "  " + ct + " pork_sh_self = *self;\n");
+      TRY(h, havocInto(st, "pork_sh_self", true));
+      havoc += h + "  self = &pork_sh_self;\n";
+    } else if (self_ != Self::none) {
       TRY(h, havocInto(ctx_.getCanonicalTagType(llvm::cast<CXXMethodDecl>(fd_).getParent()),
                        self_ == Self::pointer ? "(*self)" : "self", true));
       havoc += h;
@@ -5432,7 +5502,19 @@ class Translator {
       const ParmVarDecl* p = fd_.getParamDecl(i);
       if (!p->getType()->isReferenceType()) continue;
       bool pointer = pointers_.contains(p);
-      TRY(h, havocInto(p->getType().getNonReferenceType(), pointer ? "(*" + varName(*p, i) + ")" : varName(*p, i), true));
+      QualType pt = p->getType().getNonReferenceType();
+      if (pointer && pt.isConstant(ctx_)) {
+        // const std::string& (SLV-59): anroparens objekt ändras inte, som när
+        // parametern var en kopia; parametern pekar efteråt på en egen
+        // godtycklig kopia. Ingen vy in i den lever över anropet (Stone, STN-54).
+        std::string n = varName(*p, i), sh = "pork_sh_" + n;
+        TRY(ct, cType(pt.getUnqualifiedType()));
+        shadows_.emplace(sh, "  " + ct + " " + sh + " = *" + n + ";\n");
+        TRY(h, havocInto(pt, sh, true));
+        havoc += h + "  " + n + " = &" + sh + ";\n";
+        continue;
+      }
+      TRY(h, havocInto(pt, pointer ? "(*" + varName(*p, i) + ")" : varName(*p, i), true));
       havoc += h;
     }
     std::string pre = md.isConst() ? "" : it + " pork_if" + k + " = {0}; ";
@@ -5574,6 +5656,7 @@ class Translator {
   CFunction out_;
   Self self_ = Self::none;
   std::set<const VarDecl*> pointers_;  // T&-parametrar och lokala referenser: pekare i C
+  std::map<std::string, std::string> shadows_;  // pork_sh_<param>: kopior efter gränssnittsanrop (SLV-59)
   std::set<const VarDecl*> nullables_;  // get_if-pekare: pekare i C, används som pekare
   std::set<const VarDecl*> observing_;  // SLV-50: pekarparametrar och lokala pekare, pekare i C
   std::set<unsigned> nonNullParams_;    // STN-112: pekarparametrar som inte är null

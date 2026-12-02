@@ -115,18 +115,18 @@ bool edit_seen() {
 // expect: silver: assuming
 std::string_view borrow_mutable(std::string& s) { return s; }
 
-// rules: SLV-45
-// expect: stone: not silver: cannot translate to C: std::string_view into a const std::string& parameter
+// rules: SLV-45, SLV-59
+// expect: silver: assuming
 std::string_view borrow(const std::string& s) { return s; }
 
-// rules: SLV-45
-// expect: stone: not silver: cannot translate to C: std::string_view into a const std::string& parameter
+// rules: SLV-45, SLV-59
+// expect: silver: assuming
 unsigned long view_of_const_ref(const std::string& s) { return length_of(s); }
 
 struct Doc {
   std::string text;
-  // rules: SLV-45
-  // expect: stone: not silver: cannot translate to C: std::string_view into *this of a const method
+  // rules: SLV-45, SLV-59
+  // expect: silver: assuming
   std::string_view view() const { return text; }
   // rules: SLV-45
   // expect: silver: assuming

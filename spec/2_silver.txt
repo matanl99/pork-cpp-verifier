@@ -204,9 +204,10 @@ another view, or a std::string that is a path rooted in a local variable,
 a value parameter, a non-const reference parameter, a context reference or
 *this of a non-const method. A `const std::string&` parameter, *this of a
 const method and a local const reference are values in C, so a view into
-them would point at the copy: `not silver: cannot translate to C:
-std::string_view into a const std::string& parameter` (or `... into *this
-of a const method`, `... into a local const reference`). size, length,
+them would point at the copy. Since SLV-59 a `const T&` parameter and *this
+of a const method are pointers when T holds a std::string; what is left is
+a local const reference bound to a call result: `not silver: cannot
+translate to C: std::string_view into a local const reference`. size, length,
 empty, ==, !=, copy and assignment shall be modelled exactly; operator[],
 front and back shall check `index < size()` or `!empty()`
 (`precondition of 'std::string_view::operator[]': index < size()`);
@@ -526,3 +527,21 @@ order functions are C functions shared by both types (contracts/
 pork_string.h), checked against the C++ standard library for every string
 up to length 5 over an alphabet with a character above 127 (unit test
 PorkString).
+
+SLV-59  Pointers for const references to strings
+When a function is translated, a `const T&` parameter where T holds a
+std::string (T is std::string, or has one as a field, base or array
+element, or as a type argument of a std type other than
+std::string_view), and *this of a const method of such a class, shall be
+a pointer in C, as a T& parameter is (SLV-45). The caller shall pass the
+address of its object when the argument is a path, and otherwise the
+address of a copy that lives in the caller's block (a C++ temporary lives
+to the end of the full expression; Stone rejects loans that outlive it).
+Calls to a function without a definition in the translation unit shall use
+the same signature, also for the contract of a function trusted through
+the trust file; std functions and pork::trusted functions keep `const T&`
+as a value. The contract version of a function shall not give such a
+parameter new values. After a dispatching call (SLV-37) the parameter or
+*this shall point at a copy of its own with arbitrary valid contents (as
+when it was a value in C): the caller's object is not changed, and no view
+into it lives across the call (STN-54).
