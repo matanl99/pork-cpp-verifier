@@ -49,6 +49,10 @@ owner operator== operator!= operator< operator> operator<= operator>= operator<=
 # ([sequence.reqmts] a.insert(p, t), a.emplace(p, args)). Bara första
 # argumentet: i a.insert(p, i, j) får i och j inte peka in i a.
 owner insert(iterator,...) emplace(iterator,...) : default position copies insertsArguments keepsValues
+# STN-137, [sequence.reqmts] a.insert(p, i, j): [i, j) är ett intervall
+# (och får inte peka in i a, vilket den försiktiga regeln för övriga
+# argument redan kräver).
+owner insert(iterator,iterator,iterator) : default position copies insertsArguments keepsValues interval(1,2)
 
 # Värdet som kopieras in får vara ett element i behållaren: [sequence.reqmts]
 # har inget sådant förvillkor för push_back(t), insert(p, t), insert(p, n, t)
@@ -68,8 +72,13 @@ owner std::map::insert(iterator,...) std::map::emplace_hint(iterator,...) std::m
 owner std::multimap::insert(iterator,...) std::multimap::emplace_hint(iterator,...) : insert position insertsArguments
 owner std::set::insert(iterator,...) std::set::emplace_hint(iterator,...) : insert position insertsArguments
 owner std::multiset::insert(iterator,...) std::multiset::emplace_hint(iterator,...) : insert position insertsArguments
+# STN-137, [associative.reqmts] a.insert(i, j): [i, j) är ett intervall som
+# inte pekar in i a (ingen position).
+owner std::map::insert(iterator,iterator) std::multimap::insert(iterator,iterator) : insert insertsArguments interval(0,1)
+owner std::set::insert(iterator,iterator) std::multiset::insert(iterator,iterator) : insert insertsArguments interval(0,1)
 owner std::list::push_back std::list::push_front std::list::emplace_back std::list::emplace_front : insert insertsArguments
 owner std::list::insert(iterator,...) std::list::emplace(iterator,...) : insert position insertsArguments
+owner std::list::insert(iterator,iterator,iterator) : insert position insertsArguments interval(1,2)
 # [list.ops], [forward.list.ops]: sort och reverse länkar om noderna och
 # påverkar inte giltigheten hos iteratorer och referenser; inga element
 # skapas eller förstörs.
@@ -93,6 +102,9 @@ owner std::unordered_set::insert std::unordered_set::emplace : insert insertsArg
 owner std::unordered_set::insert(iterator,...) std::unordered_set::emplace_hint(iterator,...) : insert position insertsArguments invalidatesIterators
 owner std::unordered_multiset::insert std::unordered_multiset::emplace : insert insertsArguments invalidatesIterators
 owner std::unordered_multiset::insert(iterator,...) std::unordered_multiset::emplace_hint(iterator,...) : insert position insertsArguments invalidatesIterators
+# STN-137, [unord.req] a.insert(i, j): som för de ordnade.
+owner std::unordered_map::insert(iterator,iterator) std::unordered_multimap::insert(iterator,iterator) : insert insertsArguments invalidatesIterators interval(0,1)
+owner std::unordered_set::insert(iterator,iterator) std::unordered_multiset::insert(iterator,iterator) : insert insertsArguments invalidatesIterators interval(0,1)
 owner std::unordered_map::reserve std::unordered_map::rehash std::unordered_multimap::reserve std::unordered_multimap::rehash : insert invalidatesIterators
 owner std::unordered_set::reserve std::unordered_set::rehash std::unordered_multiset::reserve std::unordered_multiset::rehash : insert invalidatesIterators
 
@@ -130,6 +142,10 @@ owner clear : default keepsElements resets
 # a.assign(il): ersätter hela innehållet. Förvillkoren (i, j och t pekar inte
 # in i a) gäller argumenten, som granskas som ett högerled (STN-101).
 owner assign : default resets
+# STN-137, [sequence.reqmts] a.assign(i, j), [string.modifiers] assign/append
+# (InputIterator first, last): [i, j) är ett intervall.
+owner assign(iterator,iterator) : default resets interval(0,1)
+owner append(iterator,iterator) : default interval(0,1)
 owner reserve shrink_to_fit : default keepsElements keepsValues
 
 # --- Fria funktioner (även std::ranges-algoritmer) -------------------------

@@ -2382,9 +2382,10 @@ class LoanChecker {
     // Ett intervall (first, last) pekar in i samma objekt; std::sort(v.begin(),
     // w.end()) är inget intervall. STN-135: också en std-konstruktor med
     // interval(i,j) i sin rad (subrange{first, last}, span(first, last),
-    // vector(first, last)).
+    // vector(first, last)). STN-137: också en std-medlemsfunktion med en sådan
+    // rad (x.assign(first, last), x.insert(p, first, last)).
     if (freeStdFunction(fd) ||
-        (fd != nullptr && isa<CXXConstructorDecl>(fd) && sm_.isInSystemHeader(fd->getLocation()) && !rule.intervals.empty()))
+        (fd != nullptr && sm_.isInSystemHeader(fd->getLocation()) && !rule.intervals.empty()))
       for (std::size_t i = 0; i < refs.size(); ++i)
         for (std::size_t j = i + 1; j < refs.size(); ++j) {
           if (!refs[i].loanSet || !refs[j].loanSet || !inInterval(rule, refs[i].operand, refs[j].operand, firstArg))

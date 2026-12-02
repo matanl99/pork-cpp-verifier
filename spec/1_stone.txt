@@ -1722,3 +1722,14 @@ difference is defined only within one sequence), and so shall `p - q` for
 two pointers ([expr.add]/5: elements of the same array).
 `b.end() - a.begin()` with two containers is rejected; `it - n` (one
 iterator) is not affected.
+
+STN-137  Iterator pairs in std member functions
+A std member function whose row in summaries/std.txt has `interval(i,j)`
+shall get the same check as a std constructor (STN-135): first and last
+shall point into the same object. The rows cover the members that take
+an iterator pair ([sequence.reqmts], [associative.reqmts], [unord.req],
+[string.modifiers]): `a.assign(i, j)`, `a.insert(p, i, j)`,
+`a.insert(i, j)` on associative and unordered containers and
+`s.append(i, j)`. `x.assign(v.begin(), w.end())` with two
+containers is rejected; it was Stone, and the container read past the end
+of v.
