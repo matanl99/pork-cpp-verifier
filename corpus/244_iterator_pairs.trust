@@ -1,0 +1,29 @@
+type std::vector
+std::vector::*
+type std::deque
+std::deque::*
+type std::list
+std::list::*
+type std::set
+std::set::*
+type std::map
+std::map::*
+type std::unordered_set
+std::unordered_set::*
+type std::hash
+type std::equal_to
+type std::less
+type std::pair
+std::pair::*
+type std::allocator
+std::allocator::*
+type std::basic_string
+std::basic_string::*
+type std::char_traits
+type std::forward_list
+std::forward_list::*
+type std::back_insert_iterator
+std::back_insert_iterator::*
+std::back_inserter
+type std::basic_string_view
+std::basic_string_view::*

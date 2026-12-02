@@ -362,7 +362,13 @@ LoanRule libraryRuleImpl(const LoanSummaries& lib, const FunctionDecl* fd) {
     else if (isGslOwner(rd)) q.category = LoanSummaries::Category::owner;
     // STN-135: konstruktorn till en annan std-klass (std::ranges::subrange)
     // har en fri rad med kvalificerat namn.
-    else if (!isa<CXXConstructorDecl>(md)) return {};
+    else if (!isa<CXXConstructorDecl>(md)) {
+      // STN-142: en metod i en annan std-klass (std::back_insert_iterator::
+      // operator*): bara en pointer-rad med kvalificerat namn.
+      q.category = LoanSummaries::Category::pointer;
+      q.qualified = trustName(*md);
+      return q.qualified.empty() ? LoanRule{} : lib.find(q).value_or(LoanRule{});
+    }
     q.name = isa<CXXConversionDecl>(md) ? "conversion" : md->getNameAsString();
     q.qualified = trustName(*md);
     q.isConst = md->isConst();
@@ -2350,6 +2356,13 @@ class LoanChecker {
         unsigned param = static_cast<unsigned>(k - firstArg);
         if (param >= md->getNumParams() || !ownIterator(*md->getParent(), md->getParamDecl(param)->getType()))
           continue;
+        // STN-142: ett intervall som inte börjar i första parametern är
+        // indata (s.replace(i1, i2, j1, j2): [j1, j2) var som helst,
+        // [string.replace]); att det är ett intervall kontrolleras för sig.
+        if (std::ranges::any_of(rule.intervals, [&](const auto& iv) {
+              return iv.first >= 1 && (param == iv.first || param == iv.second);
+            }))
+          continue;
         // En mallparameter (insert(p, InputIt i, InputIt j)) som deducerats
         // till behållarens iteratortyp är ett intervall någon annanstans ifrån.
         if (md->getPrimaryTemplate() != nullptr)
@@ -2591,7 +2604,7 @@ class LoanChecker {
       }
       // Också insättning (std::deque, std::list, std::map): de nya elementen
       // kan hålla lån ur argumenten.
-      if (effect == Effect::standard || effect == Effect::insert) storedByCall(ops, md, rule.exchanges, call, s);
+      if (effect == Effect::standard || effect == Effect::insert) storedByCall(ops, md, rule.exchanges || rule.copiesIn, call, s);
     }
     if (md != nullptr && md->getParent()->isLambda() && !ops.empty() && ops.front().object) {
       storedByLambda(*md, ops, call, s);
@@ -2720,8 +2733,8 @@ class LoanChecker {
         // Ett tal eller en enum som kopieras in i element av bara inbyggda och
         // std-typer (`m.emplace(1, s)`): inget i elementet kan referera till det.
         if (o.object && scalarCopiedInto(other.e->getType(), valueType(target))) continue;
-        // STN-141: exchange(obj, v) kopierar eller flyttar v in i obj: obj
-        // håller det v håller (ovan), inte v självt.
+        // STN-141/142: exchange(obj, v) och *bi = v kopierar eller flyttar v
+        // in: målet håller det v håller (ovan), inte v självt.
         if (exchanges) continue;
         if (byReference(other))
           for (PlaceRef r : operandPlaces(other, s)) {
@@ -4256,7 +4269,9 @@ class LoanChecker {
         std::vector<PlaceRef> rhs;
         if (types_.loanBearing(rhsExpr->getType()))
           rhs = rhsExpr->isGLValue() ? heldBy(rhsExpr, s) : values(rhsExpr, s);
-        if (!sameType && !types_.loanBearing(rhsExpr->getType()) && rhsExpr->isGLValue())
+        // STN-142: copiesIn (*bi = x) kopierar in högerledet, lånar det inte.
+        bool copiesIn = libraryRuleImpl(ctx_.lib, oc->getDirectCallee()).copiesIn;
+        if (!sameType && !copiesIn && !types_.loanBearing(rhsExpr->getType()) && rhsExpr->isGLValue())
           for (PlaceRef r : places(rhsExpr, s)) {
             r.place = opened(r.place);
             r.loan = -1;

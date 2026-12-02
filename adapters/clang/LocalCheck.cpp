@@ -477,7 +477,12 @@ class TypeRules {
   bool libraryReads(const FunctionDecl& fd) const {
     if (summaries_ == nullptr) return false;
     LoanRule rule = libraryRule(*summaries_, &fd);
-    return !rule.origin.empty() && (rule.effect == LoanEffect::reads || rule.effect == LoanEffect::access);
+    if (rule.origin.empty()) return false;
+    if (rule.effect == LoanEffect::reads || rule.effect == LoanEffect::access) return true;
+    // STN-142: en metod som ger *this (std::back_insert_iterator::operator*)
+    // ändrar inget; std::move och std::forward (fria) följer STN-57.
+    const auto* md = dyn_cast<CXXMethodDecl>(&fd);
+    return rule.effect == LoanEffect::identity && md != nullptr && md->isInstance();
   }
 
   // STN-133: `m[k]` på std::map/unordered_map: en icke-const std-metod som

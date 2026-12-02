@@ -121,6 +121,7 @@ std::expected<void, std::string> LoanSummaries::parse(std::string_view text, con
       else if (*m == "insertsArguments") rule.insertsArguments = true;
       else if (*m == "swaps") rule.swaps = true;
       else if (*m == "exchanges") rule.exchanges = true;
+      else if (*m == "copiesIn") rule.copiesIn = true;
       else if (*m == "keepsValues") rule.keepsValues = true;
       else if (*m == "invalidatesIterators") rule.invalidatesIterators = true;
       else if (*m == "resets") rule.resets = true;
@@ -136,7 +137,7 @@ std::expected<void, std::string> LoanSummaries::parse(std::string_view text, con
         rule.resultIn = i;
       else return fail("unknown modifier '" + *m +
                        "' (position, range, consumes, forwards, copies, interval(i,j) with i < j, sameAs(i,j) with i < j, resultIn(i), "
-                       "nonEmpty, resultNonEmpty, resultNullIfEmpty, keepsElements, insertsArguments, swaps, exchanges, keepsValues, invalidatesIterators, resets, holdsWhole)");
+                       "nonEmpty, resultNonEmpty, resultNullIfEmpty, keepsElements, insertsArguments, swaps, exchanges, copiesIn, keepsValues, invalidatesIterators, resets, holdsWhole)");
     }
     if (rule.invalidatesIterators && rule.effect != LoanEffect::insert)
       return fail("invalidatesIterators needs the effect insert");

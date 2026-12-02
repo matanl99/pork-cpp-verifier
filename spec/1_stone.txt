@@ -1772,3 +1772,17 @@ what obj held before the call, not a loan of new_val (a temporary such as
 the call, and obj is null exactly when new_val was (STN-112). A std call
 without such a rule that may write a pointer through a reference leaves the
 pointer possibly null (`std::ranges::swap(p, z)`).
+
+STN-142  More iterator pairs and insert iterators  [accepts]
+summaries/std.txt shall describe std::basic_string::replace(i1, i2, j1,
+j2) ([string.replace]) with (i1, i2) a range in the string and (j1, j2) a
+range anywhere, also in the string: STN-74 does not require a parameter that
+starts an interval other than the first to point into the object, while
+STN-137 still requires each interval to lie in one object.
+std::forward_list::insert_after(p, i, j) shall be treated as insert, and
+before_begin() as an access. A method of a std class that is neither
+[[gsl::Owner]] nor [[gsl::Pointer]] shall be summarised only by a row with
+its qualified name: the insert iterators' operator* returns *this
+(identity, no side effect), and their assignment copies the value in, so
+the container holds what the value holds, not a loan of the value
+(copiesIn).
