@@ -21,6 +21,10 @@ summaries, pork-args):
               fäller aldrig testet, `--list` visar dem)
     ok        pork: stone/silver, körningen är tyst
 
+I ett fall med `// pork-args: --silver` godkänns bara `silver`: en funktion som
+är "stone: not silver" (t.ex. för ett indexfel) och vars körning larmar är
+caught, inte HOLE. Stone-hål prövas i filerna utan `--silver`.
+
 Ett namn som pork inte rapporterar fäller också testet (felstavat fall), liksom
 ett program som inte går att lista (kraschar) eller inte har några körningar.
 
@@ -53,12 +57,14 @@ ENV = dict(os.environ, ASAN_OPTIONS="detect_leaks=0", UBSAN_OPTIONS="print_stack
 
 def verdicts(pork, case, files, summaries):
     sm = ["--summaries", summaries] if summaries else summaries_file(case)
-    proc = subprocess.run([pork, *extra_args(files), *trust_file(case), *sm, *map(str, files), "--",
+    args = extra_args(files)
+    passing = ("silver",) if "--silver" in args else ("stone", "silver")
+    proc = subprocess.run([pork, *args, *trust_file(case), *sm, *map(str, files), "--",
                            "-std=c++23", f"-I{INCLUDE}"], capture_output=True, text=True)
     out = {}  # namn -> [(rad, stone)]
     for line in proc.stdout.splitlines():
         if m := OUTPUT.match(line):
-            out.setdefault(m.group(4), []).append((int(m.group(2)), m.group(5) in ("stone", "silver")))
+            out.setdefault(m.group(4), []).append((int(m.group(2)), m.group(5) in passing))
     return out
 
 
