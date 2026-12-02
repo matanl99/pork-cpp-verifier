@@ -26,9 +26,9 @@ int own_swap() {
   return 10 * first.number + second.number;
 }
 
-// För int väljs std::swap (betrodd, utan definition i analysen).
-// rules: STN-81, STN-24
-// expect: stone: not silver: no contract for 'std::swap'
+// För int väljs std::swap (betrodd; Silver byter värdena, SLV-44).
+// rules: STN-81, STN-24, SLV-44
+// expect: silver: assuming std::swap
 int std_swap(int a, int b) {
   using std::swap;
   swap(a, b);

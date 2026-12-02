@@ -382,10 +382,19 @@ reference to an element is a pointer to it, checked like the subscript.
 precondition of 'std::array::operator[]': index < size()`; `at` throws,
 SLV-43), and `front`, `back`, `size`, `max_size`, `empty` and `fill` are
 modelled. The model is reported as the assumptions on `std::array` from the
-trust file, as for std::vector. Not translated yet: elements built by a
-user-provided constructor, `std::array<T, 0>`, iterators and `data()`, and
-free functions on `std::array` (`==`, `std::get`, `std::swap`): `not silver:
-cannot translate to C: ...` or `no contract for ...`.
+trust file, as for std::vector. Elements of a class type with a
+user-provided default constructor (in `T[N]` and in a default-initialized
+`std::array<T, N>`) shall be built by that constructor, one element at a
+time from index 0. On `std::array<T, N>`, `a == b` and `a != b` (T a
+number, an enumeration or bool) shall compare the elements, `a < b`, `<=`,
+`>`, `>=` (T an integer, an enumeration or bool; also through the C++20
+rewrite to <=>) shall be the lexicographic order, `std::get<I>(a)` shall be
+element I (also as a target of assignment), and `std::swap(a, b)` and
+`a.swap(b)` shall exchange the values; `std::swap` of two other variables of
+the same type likewise. Not translated yet: elements built by a constructor
+with arguments, `std::array<T, 0>`, iterators and `data()`, comparison of
+elements of a class type, and ordering of floating-point elements (NaN is
+unordered): `not silver: cannot translate to C: ...`.
 
 SLV-52  Every statement is reached in the proof
 A proof holds only for the inputs the model allows (`--vector-bound`,

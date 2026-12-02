@@ -250,7 +250,7 @@ int default_elements() {
   return cs[2].value;
 }
 
-// En egen konstruktor per element översätts inte än.
+// En egen konstruktor per element: anropas för varje element i tur och ordning.
 struct Counted {
   int n;
   // rules: SLV-39
@@ -259,7 +259,7 @@ struct Counted {
 };
 
 // rules: SLV-44
-// expect: stone: not silver: cannot translate to C: array of Counted built by a constructor (not translated yet)
+// expect: silver
 int constructed_elements() {
   Counted cs[2];
   return cs[1].n;

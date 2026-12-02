@@ -977,7 +977,82 @@ class Translator {
       return "({ " + et + " pork_fx = " + x + "; for (unsigned long pork_fk = 0; pork_fk < " + n +
              "ul; ++pork_fk) " + o + ".v[pork_fk] = pork_fx; })";
     }
+    if (member == "swap" && nargs == 1) return swapPaths(object, c.getArg(first), "std::array::swap");
     return fail("std::array::" + member + " (not translated yet)");
+  }
+
+  // swap av två vägar av samma typ: C-värdena byter plats (modellen av
+  // std::array, std::string, std::vector ... är ett värde).
+  Text swapPaths(const Expr* a, const Expr* b, const std::string& what) {
+    if (!isPath(a) || !isPath(b)) return fail(what + " on a temporary");
+    QualType t = a->getType().getNonReferenceType().getUnqualifiedType();
+    if (!ctx_.hasSameType(t, b->getType().getNonReferenceType().getUnqualifiedType()))
+      return fail(what + " of two different types");
+    TRY(ct, cType(t));
+    TRY(x, expr(a));
+    TRY(y, expr(b));
+    std::string k = "pork_sw" + std::to_string(++loops_);
+    return "({ " + ct + " " + k + " = " + x + "; " + x + " = " + y + "; " + y + " = " + k + "; })";
+  }
+
+  // Fria funktioner på std::array<T, N> (N > 0): ==, != (elementvis, T ett
+  // tal, en enum eller bool), std::get<I> (elementet, I < N enligt
+  // kompilatorn) och std::swap (även för andra typer, två vägar).
+  std::optional<Text> arrayFunction(const CallExpr& c, const FunctionDecl& callee) {
+    std::string name = callee.getNameAsString();
+    if (name == "get" && c.getNumArgs() == 1 && ownedArray(c.getArg(0)->getType()) != nullptr &&
+        stdArraySpec(c.getArg(0)->getType()) != nullptr) {
+      const TemplateArgumentList* targs = callee.getTemplateSpecializationArgs();
+      if (targs == nullptr || targs->size() == 0 || targs->get(0).getKind() != TemplateArgument::Integral)
+        return std::nullopt;
+      auto o = expr(c.getArg(0));
+      if (!o) return o;
+      return Text(*o + ".v[" + std::to_string(targs->get(0).getAsIntegral().getZExtValue()) + "ul]");
+    }
+    if (name == "swap" && c.getNumArgs() == 2) return swapPaths(c.getArg(0), c.getArg(1), "std::swap");
+    const auto* oc = dyn_cast<CXXOperatorCallExpr>(&c);
+    if (oc == nullptr || c.getNumArgs() != 2) return std::nullopt;
+    OverloadedOperatorKind op = oc->getOperator();
+    if (op != OO_EqualEqual && op != OO_ExclaimEqual) return std::nullopt;
+    const ConstantArrayType* at = ownedArray(c.getArg(0)->getType());
+    if (at == nullptr || stdArraySpec(c.getArg(0)->getType()) == nullptr ||
+        stdArraySpec(c.getArg(1)->getType()) == nullptr)
+      return std::nullopt;
+    if (!at->getElementType()->isArithmeticType() && !at->getElementType()->isEnumeralType())
+      return Text(fail("== on std::array of " + at->getElementType().getAsString()));
+    auto r = arrayCompare(c.getArg(0), c.getArg(1), *at, false);
+    if (!r) return r;
+    return Text("(" + *r + (op == OO_EqualEqual ? " == 0)" : " != 0)"));
+  }
+
+  // Jämförelse av två std::array<T, N>: 0 om lika; med `order` -1/1 efter
+  // första olika element (lexikografiskt), annars 1.
+  Text arrayCompare(const Expr* a, const Expr* b, const ConstantArrayType& at, bool order) {
+    TRY(ct, cType(a->getType().getNonReferenceType().getUnqualifiedType()));
+    TRY(x, expr(a));
+    TRY(y, expr(b));
+    std::string k = std::to_string(++loops_);
+    std::string l = "pork_al" + k, r = "pork_ar" + k, i = "pork_ai" + k, res = "pork_ac" + k;
+    std::string n = llvm::toString(at.getSize(), 10, false) + "ul";
+    std::string diff = order ? l + ".v[" + i + "] < " + r + ".v[" + i + "] ? -1 : 1" : "1";
+    return "({ " + ct + " " + l + " = " + x + "; " + ct + " " + r + " = " + y + "; int " + res +
+           " = 0; for (unsigned long " + i + " = 0; " + i + " < " + n + " && " + res + " == 0; ++" + i + ") if (" +
+           l + ".v[" + i + "] != " + r + ".v[" + i + "]) " + res + " = " + diff + "; " + res + "; })";
+  }
+
+  // a < b ... med C++20-omskrivning (<=>) på std::array<T, N> med T ett
+  // heltal, en enum eller bool (flyttal: NaN är oordnat, inte översatt).
+  std::optional<Text> arrayRelational(const CXXRewrittenBinaryOperator& rw) {
+    CXXRewrittenBinaryOperator::DecomposedForm d = rw.getDecomposedForm();
+    if (!BinaryOperator::isRelationalOp(d.Opcode)) return std::nullopt;
+    if (stdArraySpec(d.LHS->getType()) == nullptr || stdArraySpec(d.RHS->getType()) == nullptr) return std::nullopt;
+    const ConstantArrayType* at = ownedArray(d.LHS->getType());
+    if (at == nullptr) return std::nullopt;
+    if (!at->getElementType()->isIntegralOrEnumerationType())
+      return Text(fail("ordering of std::array of " + at->getElementType().getAsString()));
+    auto r = arrayCompare(d.LHS, d.RHS, *at, true);
+    if (!r) return r;
+    return Text("(" + *r + " " + BinaryOperator::getOpcodeStr(d.Opcode).str() + " 0)");
   }
 
   // SLV-44: en ägd array T[N] (STN-75) blir `struct pork_arr_<T>_<N> { T v[N]; }`,
@@ -2808,6 +2883,7 @@ class Translator {
     if (const auto* rw = dyn_cast<CXXRewrittenBinaryOperator>(e)) {
       if (auto r = iterRelational(*rw)) return *r;  // SLV-48
       if (auto r = seqRelational(*rw)) return *r;
+      if (auto r = arrayRelational(*rw)) return *r;
       return expr(rw->getSemanticForm());  // a != b -> !(a == b)
     }  // a != b -> !(a == b)
     if (const auto* p = dyn_cast<ParenExpr>(e)) {
@@ -3331,6 +3407,7 @@ class Translator {
       if (auto r = optionalCompare(c, *callee)) return *r;
       if (auto r = stringFunction(c)) return *r;
       if (auto r = viewFunction(c)) return *r;
+      if (auto r = arrayFunction(c, *callee)) return *r;
     }
 
     const Expr* object = nullptr;
@@ -3416,6 +3493,20 @@ class Translator {
   }
 
   // Anrop till en egen konstruktor med objektet `self` (en pekare) först.
+  // Ett element i taget med en egen standardkonstruktor ([dcl.init.general]:
+  // elementen initieras i ordning från index 0).
+  Text constructEach(const CXXConstructExpr& c, const ConstantArrayType& at, const CXXConstructorDecl& ctor) {
+    if (ctor.getMinRequiredArguments() != 0 || c.getNumArgs() != 0)
+      return fail("array of " + recordName(*ctor.getParent()) + " built by a constructor with arguments");
+    TRY(ct, cType(c.getType()));
+    std::string k = std::to_string(++loops_);
+    std::string t = "pork_ea" + k, i = "pork_ei" + k;
+    std::string n = llvm::toString(at.getSize(), 10, false) + "ul";
+    TRY(call, constructorCall(ctor, c, "&" + t + ".v[" + i + "]"));
+    return "({ " + ct + " " + t + "; for (unsigned long " + i + " = 0; " + i + " < " + n + "; ++" + i + ") " + call +
+           "; " + t + "; })";
+  }
+
   Text constructorCall(const CXXConstructorDecl& ctor, const CXXConstructExpr& c, const std::string& self) {
     std::string name = cFunctionName(ctor);
     if (inContract_) out_.contractCallees.insert(usrOf(ctor));
@@ -3480,7 +3571,9 @@ class Translator {
     const CXXConstructorDecl* ctor = c.getConstructor();
     if (const ConstantArrayType* at = ctx_.getAsConstantArrayType(c.getType())) {
       // `D d[3];` med implicit standardkonstruktor: fältinitierarna i varje
-      // element. En egen konstruktor per element översätts inte än.
+      // element; med en egen: konstruktorn för varje element i tur och ordning.
+      if (ctor->isUserProvided() && ctor->isDefaultConstructor() && !sm_.isInSystemHeader(ctor->getLocation()))
+        return constructEach(c, *at, *ctor);
       if (ctor->isUserProvided() || !ctor->isDefaultConstructor() || sm_.isInSystemHeader(ctor->getLocation()))
         return fail("array of " + recordName(*ctor->getParent()) + " built by a constructor (not translated yet)");
       std::uint64_t n = at->getSize().getZExtValue();
@@ -3493,6 +3586,23 @@ class Translator {
     }
     if (const auto* spec = optionalSpec(ctor->getParent()); spec != nullptr && !ctor->isCopyOrMoveConstructor())
       return optionalConstruct(c, *spec);
+    // std::array<P, N> a; med P en klass: P:s standardkonstruktor för varje
+    // element (den egna i tur och ordning, annars fältinitierarna).
+    if (const ConstantArrayType* at = ownedArray(c.getType());
+        at != nullptr && stdArraySpec(c.getType()) != nullptr && c.getNumArgs() == 0 && ctor->isDefaultConstructor() &&
+        !ctor->isUserProvided()) {
+      const CXXRecordDecl* el = at->getElementType()->getAsCXXRecordDecl();
+      if (el != nullptr && el->hasDefinition() && !sm_.isInSystemHeader(el->getLocation())) {
+        for (const CXXConstructorDecl* ec : el->getDefinition()->ctors())
+          if (ec->isDefaultConstructor() && ec->isUserProvided()) return constructEach(c, *at, *ec);
+        TRY(ct, cType(c.getType()));
+        TRY(one, defaultValue(*el->getDefinition()));
+        std::string parts;
+        for (std::uint64_t k = 0; k < at->getSize().getZExtValue() && k < 4096; ++k)
+          parts += (k == 0 ? "" : ", ") + one;
+        return "(" + ct + "){{" + parts + "}}";
+      }
+    }
     if (const auto* spec = variantSpec(ctor->getParent())) {
       if (ctor->isCopyOrMoveConstructor() && c.getNumArgs() == 1) return expr(c.getArg(0));
       if (c.getNumArgs() == 0) return variantDefault(*spec);
