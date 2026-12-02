@@ -1833,6 +1833,13 @@ class LoanChecker {
       return out;
     }
     if (effect == Effect::identity) return ops.empty() ? std::vector<PlaceRef>{} : places(ops.front().e, s);
+    // STN-141: exchange(obj, v) ger obj:s gamla värde, det obj höll. Efter
+    // anropet håller obj också v:s lån (storeIn lägger till), så också när
+    // resultatet räknas efter effekterna är det en övermängd.
+    if (rule.exchanges && ownSummary(fd) == nullptr) {
+      if (ops.empty() || !operandLoanBearing(ops.front())) return {};
+      return ops.front().e->isGLValue() ? heldBy(ops.front().e, s) : values(ops.front().e, s);
+    }
     // resultIn(i): en position i det parameter i pekar in i (std::remove ger
     // slutet på det nya intervallet), inget annat.
     if (rule.resultIn && ownSummary(fd) == nullptr) {
@@ -2472,10 +2479,17 @@ class LoanChecker {
       for (const Reach& w : refs) {
         if (!w.written) continue;
         anyWritten = true;
-        if (w.loanSet) continue;
         const Operand& o = ops[w.operand];
         QualType t = o.object && o.e->getType()->isPointerType() ? o.e->getType()->getPointeeType()
                                                                   : o.e->getType().getNonReferenceType();
+        // STN-112: en pekare som anropet skriver kan vara null efteråt
+        // (std::ranges::swap(p, z) med z == nullptr). swap och exchange
+        // sätter sedan det exakta tillståndet (swaps, exchanges).
+        if (!w.loanSet && t->isPointerType()) {
+          for (const PlaceRef& r : w.places) emptied.push_back(norm(r.place));
+          continue;
+        }
+        if (w.loanSet) continue;
         if (!containsUnique(t)) continue;
         if (o.object && (rule.keepsElements || rule.insertsArguments)) {
           // value_type (std::map: pair<const K, V>), inte första mallargumentet (K).
@@ -2577,7 +2591,7 @@ class LoanChecker {
       }
       // Också insättning (std::deque, std::list, std::map): de nya elementen
       // kan hålla lån ur argumenten.
-      if (effect == Effect::standard || effect == Effect::insert) storedByCall(ops, md, call, s);
+      if (effect == Effect::standard || effect == Effect::insert) storedByCall(ops, md, rule.exchanges, call, s);
     }
     if (md != nullptr && md->getParent()->isLambda() && !ops.empty() && ops.front().object) {
       storedByLambda(*md, ops, call, s);
@@ -2605,7 +2619,8 @@ class LoanChecker {
   // lokal variabel får lånen; en parameter eller *this får inga lån av något som
   // inte överlever funktionen, och sammanfattningen blir okänd (anroparna ser då
   // samma effekt); annat kan modellen inte följa.
-  void storedByCall(const std::vector<Operand>& ops, const CXXMethodDecl* md, const Expr* call, State& s) {
+  void storedByCall(const std::vector<Operand>& ops, const CXXMethodDecl* md, bool exchanges, const Expr* call,
+                    State& s) {
     for (std::size_t k = 0; k < ops.size(); ++k) {
       const Operand& o = ops[k];
       QualType target;
@@ -2705,6 +2720,9 @@ class LoanChecker {
         // Ett tal eller en enum som kopieras in i element av bara inbyggda och
         // std-typer (`m.emplace(1, s)`): inget i elementet kan referera till det.
         if (o.object && scalarCopiedInto(other.e->getType(), valueType(target))) continue;
+        // STN-141: exchange(obj, v) kopierar eller flyttar v in i obj: obj
+        // håller det v håller (ovan), inte v självt.
+        if (exchanges) continue;
         if (byReference(other))
           for (PlaceRef r : operandPlaces(other, s)) {
             r.place = opened(r.place);
@@ -3662,6 +3680,12 @@ class LoanChecker {
   // på det), eller kanske null. Okända pekarvärden (std::get_if, ett anrop som
   // returnerar en pekare) kan vara null.
   enum class Null { no, assumed, maybe };
+  // STN-141: p:s null-tillstånd före exchange(p, v), per anrop.
+  struct OldNull {
+    Null null = Null::maybe;
+    std::vector<Place> assumed;
+  };
+  std::map<const CallExpr*, OldNull> exchangedOld_;
   Null pointerNull(const Expr* e, const State& s, std::vector<Place>* assumed = nullptr) {
     e = e->IgnoreParenImpCasts();
     if (e->isNullPointerConstant(fd_.getASTContext(), Expr::NPC_ValueDependentIsNotNull)) return Null::maybe;
@@ -3770,6 +3794,15 @@ class LoanChecker {
       if ((name == "std::to_address" || name == "std::launder") && call->getNumArgs() == 1 &&
           call->getArg(0)->getType()->isPointerType())
         return pointerNull(call->getArg(0)->IgnoreParenImpCasts(), s, assumed);
+      // STN-141: exchange(p, v) ger p:s gamla värde, null som p före anropet
+      // (sparat vid anropet; inte sett än = kanske null).
+      if (const LoanRule rule = libraryRuleImpl(ctx_.lib, callee);
+          rule.exchanges && call->getNumArgs() == 2 && call->getArg(0)->getType()->isPointerType()) {
+        auto it = exchangedOld_.find(call);
+        if (it == exchangedOld_.end()) return Null::maybe;
+        if (assumed != nullptr) assumed->insert(assumed->end(), it->second.assumed.begin(), it->second.assumed.end());
+        return it->second.null;
+      }
       // resultIn(i) (std::find, std::remove på pekare): en position i
       // [first, last], null bara om first är det. Bara när (first, last) är
       // ett intervall av två pekare: std::char_traits::find(p, n, c) (en
@@ -4104,6 +4137,7 @@ class LoanChecker {
       if (const auto* m = c->getNumArgs() == 2 ? dyn_cast<MemberExpr>(strip(c->getArg(0))) : nullptr;
           m != nullptr && types_.owningFields().sanctioned(m) && ops.size() == 2) {
         ops.pop_back();
+        if (fd != nullptr && libraryRuleImpl(ctx_.lib, fd).exchanges && ownSummary(fd) == nullptr) exchangeResult(c, s);
         callEffects(c, fd, ops, s);
         return;
       }
@@ -4155,6 +4189,17 @@ class LoanChecker {
           swapped.push_back(key);
         }
       }
+      // STN-141: exchange(p, v) med en pekare: p är null som v efter anropet.
+      std::optional<Null> exchangedNull;
+      std::vector<Place> exchangedAssumed;
+      if (lrule.exchanges && own == nullptr && c->getNumArgs() == 2 && c->getArg(0)->getType()->isPointerType()) {
+        exchangedNull = pointerNull(c->getArg(1)->IgnoreParenImpCasts(), s, &exchangedAssumed);
+        // Resultatet (p:s gamla värde) räknas efter effekterna: spara det nu.
+        OldNull& old = exchangedOld_[c];
+        old.assumed.clear();
+        old.null = pointerNull(c->getArg(0)->IgnoreParenImpCasts(), s, &old.assumed);
+      }
+      if (lrule.exchanges && own == nullptr) exchangeResult(c, s);
       if (own != nullptr && !transfer) ownRequirements(c, fd, ops, *own, s);
       else if (own == nullptr && !transfer) unknownRequirements(c, fd, lrule, ops, s);
       callEffects(c, fd, ops, s);
@@ -4184,6 +4229,12 @@ class LoanChecker {
           else if (anyEmpty(*handed, s)) setEmpty(t, s);
         }
         clearUnder(*handed, s);
+      }
+      if (exchangedNull && *exchangedNull != Null::maybe) {
+        std::vector<Place> to = trackedPlaces(c->getArg(0), s);
+        if (to.size() == 1) setFull(to.front(), s);
+        if (*exchangedNull == Null::assumed)
+          for (const Place& a : exchangedAssumed) recordRequire(a, false);
       }
       resultEmptiness(c, lrule, own, s);
       // Tilldelning till en lånebärande lokal variabel: it = m.find(k). Till
@@ -4405,6 +4456,19 @@ class LoanChecker {
   // STN-106: ett ägande fält tar sitt objekt (new: inte null), blir null, eller
   // tar över o.f i en flyttkonstruktor (std::exchange(o.f, nullptr): o.f blir
   // null). Inga lån lagras: det ägda flyttar med.
+  // STN-141: resultatet av exchange(obj, v) bär obj:s tillstånd från före
+  // anropet (tom/full), som swap: obj ändras av anropet, temporären inte. Inte
+  // känd full (en parameter): ett krav vid ingången.
+  void exchangeResult(const CallExpr* c, State& s) {
+    if (c->getNumArgs() != 2 || c->isGLValue()) return;
+    std::vector<Place> from = trackedPlaces(c->getArg(0), s);
+    Place t = tempPlace(c);
+    clearUnder(t, s);
+    if (from.size() != 1 || maybeEmpty(from.front(), s)) return setEmpty(t, s);
+    if (!s.full.contains(from.front())) recordRequire(from.front(), false);
+    setFull(t, s);
+  }
+
   void owningInit(const FieldDecl& f, const Expr* init, State& s) {
     Place dst{rootOf(&fd_, Root::self), {&f}};
     const Expr* c = init->IgnoreParenImpCasts();
@@ -4412,6 +4476,16 @@ class LoanChecker {
     clearUnder(dst, s);
     if (isa<CXXNewExpr>(c)) return setFull(dst, s);
     if (const auto* call = dyn_cast<CallExpr>(c); call != nullptr && call->getNumArgs() == 2) {
+      // STN-141: std::exchange har redan tömt källan; resultatets temporär
+      // bär källans tillstånd från före anropet.
+      if (const FunctionDecl* callee = call->getDirectCallee();
+          callee != nullptr && libraryRuleImpl(ctx_.lib, callee).exchanges && ownSummary(callee) == nullptr) {
+        Place t = tempPlace(call);
+        bool full = !maybeEmpty(t, s);
+        copyStates(dst, t, f.getType(), s);
+        if (full) setFull(dst, s);
+        return clearUnder(t, s);
+      }
       std::vector<Place> from = trackedPlaces(call->getArg(0), s);
       if (from.size() == 1) {
         // Fältet självt är platsen (inga spårade fält under en pekare): fullt

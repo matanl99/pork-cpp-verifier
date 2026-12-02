@@ -195,6 +195,27 @@ int mixed(int v) {
   return a.n() + b.n();
 }
 
+// En flytt ur en redan flyttad källa ger ett tomt mål: kravet på källan i
+// flyttkonstruktorn och flyttilldelningen följer std::exchange (STN-141).
+// rules: STN-141, STN-106, STN-108
+// expect: not-stone: loans: passes 'a.r_', which may be empty, to 'Owner::Owner', which assumes it is not
+int twice_unchecked(int v) {
+  Owner a{v};
+  Owner b{std::move(a)};
+  Owner c{std::move(a)};
+  return b.unchecked() + c.unchecked();
+}
+
+// rules: STN-141, STN-106, STN-108
+// expect: not-stone: loans: passes 'a.r_', which may be empty, to 'Owner::operator=', which assumes it is not
+int assign_empty(int v) {
+  Owner a{v};
+  Owner b{std::move(a)};
+  Owner c{v};
+  c = std::move(a);
+  return b.unchecked() + c.unchecked();
+}
+
 #ifdef PORK_RUN
 #include <pork/run.hpp>
 PORK_RUN_CASES(
@@ -225,5 +246,7 @@ PORK_RUN_CASES(
     {"Mixed::~Mixed", [] { { Mixed m{1}; } return 0; }},
     {"Mixed::Mixed@179", [] { Mixed a{1}; Mixed b{std::move(a)}; return b.n() == 1 ? 0 : 1; }},
     {"Mixed::n", [] { Mixed m{2}; return m.n() == 2 ? 0 : 1; }},
-    {"mixed", [] { return mixed(1) == 2 ? 0 : 1; }})
+    {"mixed", [] { return mixed(1) == 2 ? 0 : 1; }},
+    {"twice_unchecked", [] { return twice_unchecked(1) == 2 ? 0 : 1; }},
+    {"assign_empty", [] { return assign_empty(1) == 2 ? 0 : 1; }})
 #endif

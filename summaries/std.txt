@@ -168,6 +168,10 @@ free back_inserter front_inserter inserter : reads holdsWhole
 # (new kastar i stället för att ge null).
 free make_unique make_unique_for_overwrite : default resultNonEmpty
 free swap : default swaps
+# [utility.exchange]: exchange(obj, new_val) flyttar new_val in i obj och ger
+# obj:s gamla värde. Resultatet är det obj höll, inte new_val; obj får det
+# new_val håller, som vid en tilldelning (STN-141).
+free exchange : default exchanges
 # [forward], [utility.as.const]: resultatet är argumentet.
 free move forward as_const : identity
 # [alg.find], [alg.search], [alg.binary.search] m.fl.: resultatet är en

@@ -69,6 +69,8 @@ namespace pork {
 //             insertsArguments  nya element konstrueras ur argumenten, befintliga
 //                       behålls (push_back); utan argument är det nya elementet tomt
 //             swaps     de två operanderna byter innehåll (swap)
+//             exchanges exchange(obj, v): v kopieras eller flyttas in i obj (obj får
+//                       det v håller, inte ett lån av v), resultatet är det obj höll
 //             keepsValues  befintliga element behåller sina värden; de kan
 //                       flyttas till ny lagring men förstörs inte
 //             invalidatesIterators  (med insert) iteratorer och andra lånebärande
@@ -118,6 +120,7 @@ struct LoanRule {
   bool keepsElements = false;
   bool insertsArguments = false;
   bool swaps = false;
+  bool exchanges = false;
   bool keepsValues = false;  // befintliga element behåller sina värden (kan flyttas till ny lagring)
   bool invalidatesIterators = false;  // med insert: bara referenser och pekare till element överlever (STN-95)
   bool resets = false;  // objektet får ett bestämt värde utan förvillkor (clear, STN-101)

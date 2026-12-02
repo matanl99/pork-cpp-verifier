@@ -1762,3 +1762,13 @@ A return that may be null, a pointer parameter returned as it is, a virtual
 function, a function without a definition in the translation unit and a
 call inside the recursion that computes the summary keep STN-112: the
 result may be null.
+
+STN-141  std::exchange  [accepts]
+std::exchange(obj, new_val) ([utility.exchange]) shall be summarised as
+moving new_val into obj and returning obj's old value: the result holds
+what obj held before the call, not a loan of new_val (a temporary such as
+`nullptr`), and obj holds what new_val holds, as after an assignment
+(STN-93). For a pointer obj the result is null exactly when obj was before
+the call, and obj is null exactly when new_val was (STN-112). A std call
+without such a rule that may write a pointer through a reference leaves the
+pointer possibly null (`std::ranges::swap(p, z)`).
