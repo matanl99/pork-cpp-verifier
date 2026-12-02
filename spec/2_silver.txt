@@ -181,8 +181,10 @@ container. `it - jt` and `std::distance` are the difference of the indices,
 and `<`, `<=`, `>`, `>=` compare them. Stone's loan model (STN-89) has
 rejected a change of the container while an iterator into it is used later,
 so the index stays valid; Stone also rejects iterator parameters and return
-values, and projections given as member pointers. Other iterator operations
-are not translated yet.
+values, and projections given as member pointers. Erasing and inserting
+through iterators, std::erase, std::erase_if, std::min_element and
+std::max_element are SLV-55. Other iterator operations are not translated
+yet.
 
 SLV-25  std::variant model
 std::variant shall be `{index, union}`; get_if, holds_alternative, get and
@@ -419,6 +421,27 @@ vector a finding as for push_back. Other arguments to emplace_back are not
 translated yet (a C cast is not the C++ conversion). `v.reserve(n)` shall
 change neither size nor elements; length_error for n > max_size() is not
 modelled, like bad_alloc.
+
+SLV-55  Erasing and inserting in std::vector and std::string
+On a std::vector or std::string that is a variable or field:
+`a.erase(p)` shall check `p != end()` (`precondition of
+'std::vector::erase': pos != end()`), `a.erase(i, j)` that [i, j) is a
+valid range, and both shall move the following elements forward in order
+and give the iterator to the element after the removed ones;
+`a.insert(p, x)` (x of the element type) shall check that p is in
+[begin(), end()] and that the size stays within N (`std::vector may grow
+beyond N elements`), read x before the move (x may be an element of a), and
+give the iterator to the new element. `std::erase(c, x)` (scalar
+elements) and `std::erase_if(c, pred)` with a lambda shall keep the other
+elements in order, call pred once per element in order and give the number
+removed. `std::min_element(i, j)` and `std::max_element(i, j)` without a
+comparator, for numbers and enumerations, shall give the first smallest or
+largest element, and j when the range is empty. On a std::string,
+`s.erase(pos, n)` (also `s.erase(pos)` and `s.erase()`) and
+`s.insert(pos, str)` (a string or a literal) shall be `s.replace(pos, n, "")`
+and `s.replace(pos, 0, str)` (SLV-47) with the member's name in the
+message (`std::string::erase throws std::out_of_range: pos > size()`). Not
+translated yet: insert(p, n, x), insert(p, i, j), emplace, and comparators.
 
 SLV-54  Search, order and substr on strings and views
 On a std::string or a std::string_view, find and rfind (a character, or a

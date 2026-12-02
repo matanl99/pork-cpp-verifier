@@ -1459,6 +1459,23 @@ class Translator {
            a + ".size, " + b + ".data, " + b + ".size)" + rel + "); })";
   }
 
+  // SLV-47/55: r = min(cnt, size - pos) tecken vid pos byts mot x; pos > size
+  // kastar std::out_of_range (SLV-43), resultatet ska rymmas. Värdet är strängen.
+  Text stringReplace(const ClassTemplateSpecializationDecl& spec, const Expr* object, const std::string& pos,
+                     const std::string& cnt, const std::string& x, const std::string& member) {
+    TRY(name, cType(ctx_.getCanonicalTagType(&spec)));
+    TRY(o, expr(object));
+    std::string k = std::to_string(++loops_);
+    std::string p = "pork_rp" + k, n = "pork_rc" + k, v = "pork_rx" + k, r = "pork_rr" + k;
+    return "({ unsigned long " + p + " = (unsigned long)(" + pos + "); unsigned long " + n + " = (unsigned long)(" +
+           cnt + "); " + name + " " + v + " = " + x + "; __CPROVER_assert(" + p + " <= " + o + ".size, " +
+           quoted("std::string::" + member + " throws std::out_of_range: pos > size()") + "); unsigned long " + r +
+           " = " + p + " <= " + o + ".size ? (" + n + " < " + o + ".size - " + p + " ? " + n + " : " + o + ".size - " +
+           p + ") : 0; __CPROVER_assert(" + o + ".size - " + r + " + " + v + ".size <= " + bound() + ", " +
+           quoted(vectorGrowMessage("std::string")) + "); " + optionalHelper(name) + "__replace(&" + o + ", " + p +
+           ", " + r + ", " + v + "); " + o + "; })";
+  }
+
   Text stringCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first,
                   const ClassTemplateSpecializationDecl& spec) {
     std::string member = memberName(md);
@@ -1490,20 +1507,34 @@ class Translator {
     if (member == "replace" && nargs == 3 && c.getArg(first)->getType()->isIntegerType() &&
         c.getArg(first + 1)->getType()->isIntegerType()) {
       if (!isPath(object)) return fail("std::string::replace on a temporary");
-      TRY(name, cType(ctx_.getCanonicalTagType(&spec)));
-      TRY(o, expr(object));
       TRY(pos, expr(c.getArg(first)));
       TRY(cnt, expr(c.getArg(first + 1)));
       TRY(x, stringArg(spec, c.getArg(first + 2)));
-      std::string k = std::to_string(++loops_);
-      std::string p = "pork_rp" + k, n = "pork_rc" + k, v = "pork_rx" + k, r = "pork_rr" + k;
-      return "({ unsigned long " + p + " = (unsigned long)(" + pos + "); unsigned long " + n + " = (unsigned long)(" +
-             cnt + "); " + name + " " + v + " = " + x + "; __CPROVER_assert(" + p + " <= " + o + ".size, " +
-             quoted("std::string::replace throws std::out_of_range: pos > size()") + "); unsigned long " + r + " = " +
-             p + " <= " + o + ".size ? (" + n + " < " + o + ".size - " + p + " ? " + n + " : " + o + ".size - " + p +
-             ") : 0; __CPROVER_assert(" + o + ".size - " + r + " + " + v + ".size <= " + bound() + ", " +
-             quoted(vectorGrowMessage("std::string")) + "); " + optionalHelper(name) + "__replace(&" + o + ", " + p +
-             ", " + r + ", " + v + "); " + o + "; })";
+      return stringReplace(spec, object, pos, cnt, x, "replace");
+    }
+    // SLV-55: erase(pos, n) är replace(pos, n, "") och insert(pos, str) är
+    // replace(pos, 0, str) ([string.erase], [string.insert]): samma kontroller.
+    auto given = [&](unsigned i) { return i < nargs && !isa<CXXDefaultArgExpr>(c.getArg(first + i)); };
+    if (member == "erase" && nargs <= 2 && (!given(0) || c.getArg(first)->getType()->isIntegerType())) {
+      if (!isPath(object)) return fail("std::string::erase on a temporary");
+      std::string pos = "0ul", cnt = "(unsigned long)-1";
+      if (given(0)) {
+        TRY(x, expr(c.getArg(first)));
+        pos = x;
+      }
+      if (given(1)) {
+        TRY(x, expr(c.getArg(first + 1)));
+        cnt = x;
+      }
+      TRY(empty, zero(ctx_.getCanonicalTagType(&spec)));
+      return stringReplace(spec, object, pos, cnt, empty, "erase");
+    }
+    if (member == "insert" && nargs == 2 && c.getArg(first)->getType()->isIntegerType() &&
+        !c.getArg(first + 1)->getType()->isIntegerType()) {
+      if (!isPath(object)) return fail("std::string::insert on a temporary");
+      TRY(pos, expr(c.getArg(first)));
+      TRY(x, stringArg(spec, c.getArg(first + 1)));
+      return stringReplace(spec, object, pos, "0ul", x, "insert");
     }
     // s[s.size()] på en const sträng är definierat och ger '\0' ([string.access]).
     // Bara const-överlagringen: den ger const char&, så ingen skrivning når dit.
@@ -2295,12 +2326,116 @@ class Translator {
           return Iter{object, "(" + o + ").size"};
         }
       }
+      if (md != nullptr && sequenceSpec(md->getParent()) != nullptr && mc->getNumArgs() >= 1 &&
+          iterSpec(mc->getArg(0)->getType()) != nullptr) {
+        std::string member = memberName(*md);
+        if (member == "erase" || member == "insert") return seqEdit(*mc, *md, object);
+      }
     }
     if (const auto* c = dyn_cast<CallExpr>(e)) {
+      if (std::optional<std::expected<Iter, std::string>> f = extremeLoop(*c)) return *f;
       if (std::optional<std::expected<Iter, std::string>> f = findLoop(*c)) return *f;
       if (std::optional<std::expected<Iter, std::string>> st = iterStep(*c)) return *st;
     }
     return fail("iterator expression (not translated yet)");
+  }
+
+  // SLV-55: v.erase(pos), v.erase(first, last), v.insert(pos, x) på en
+  // std::vector/std::string som är en stabil väg ([sequence.reqmts]). Resultatet
+  // är iteratorn som standarden ger: index för elementet efter de borttagna,
+  // eller för det insatta. Elementen flyttas i en loop som stannar vid N.
+  std::expected<Iter, std::string> seqEdit(const CXXMemberCallExpr& mc, const CXXMethodDecl& md, const Expr* object) {
+    std::string member = memberName(md);
+    const ClassTemplateSpecializationDecl* spec = sequenceSpec(md.getParent());
+    std::string seq = sequenceName(*spec);
+    if (!stablePath(object)) return fail(seq + "::" + member + " on a container that is not a variable or field");
+    TRY(o, expr(object));
+    auto inThis = [&](const Expr* it) -> std::expected<Iter, std::string> {
+      auto r = iterOf(it);
+      if (!r) return r;
+      TRY(c, expr(r->container));
+      if (c != o) return fail(seq + "::" + member + " with an iterator into another container");
+      return r;
+    };
+    std::string k = std::to_string(++loops_);
+    std::string f = "pork_ef" + k, l = "pork_el" + k, i = "pork_ei" + k, x = "pork_ex" + k;
+    unsigned nargs = mc.getNumArgs();
+    if (member == "erase" && (nargs == 1 || nargs == 2)) {
+      auto ax = inThis(mc.getArg(0));
+      if (!ax) return std::unexpected(ax.error());
+      const Iter& a = *ax;
+      std::string last, cond, msg;
+      if (nargs == 2) {
+        auto bx = inThis(mc.getArg(1));
+      if (!bx) return std::unexpected(bx.error());
+      const Iter& b = *bx;
+        last = b.index;
+        cond = f + " <= " + l + " && " + l + " <= " + o + ".size";
+        msg = "precondition of '" + seq + "::erase': [first, last) is a valid range";
+      } else {
+        last = f + " + 1";
+        cond = f + " < " + o + ".size";
+        msg = "precondition of '" + seq + "::erase': pos != end()";
+      }
+      return Iter{object, "({ unsigned long " + f + " = " + a.index + "; unsigned long " + l + " = " + last +
+                              "; __CPROVER_assert(" + cond + ", " + quoted(msg) + "); if (" + cond +
+                              ") { for (unsigned long " + i + " = " + f + "; " + i + " + (" + l + " - " + f +
+                              ") < " + o + ".size; ++" + i + ") " + o + ".data[" + i + "] = " + o + ".data[" + i +
+                              " + (" + l + " - " + f + ")]; " + o + ".size = " + o + ".size - (" + l + " - " + f +
+                              "); } " + f + "; })"};
+    }
+    if (member == "insert" && nargs == 2 && iterSpec(mc.getArg(1)->getType()) == nullptr &&
+        md.getNumParams() == 2 && !md.getParamDecl(1)->getType()->isIntegerType()) {
+      QualType et = optionalValue(*spec);
+      const Expr* arg = mc.getArg(1);
+      QualType at = arg->getType().getNonReferenceType().getUnqualifiedType();
+      if (!ctx_.hasSameType(at.getCanonicalType(), et.getCanonicalType()) && !isa<StringLiteral>(arg->IgnoreParenImpCasts()) &&
+          !(et->isArithmeticType() && at->isArithmeticType()))
+        return fail(seq + "::insert of a " + arg->getType().getAsString() + " (not translated yet)");
+      auto ax = inThis(mc.getArg(0));
+      if (!ax) return std::unexpected(ax.error());
+      const Iter& a = *ax;
+      TRY(ct, cType(et));
+      TRY(v, optionalPayload(arg, et));
+      std::string cond = f + " <= " + o + ".size";
+      // Värdet först: x kan vara ett element i behållaren ([sequence.reqmts]).
+      return Iter{object, "({ " + ct + " " + x + " = " + v + "; unsigned long " + f + " = " + a.index +
+                              "; __CPROVER_assert(" + cond + ", " +
+                              quoted("precondition of '" + seq + "::insert': pos in [begin(), end()]") +
+                              "); __CPROVER_assert(" + o + ".size < " + bound() + ", " +
+                              quoted(vectorGrowMessage(seq)) + "); if (" + cond + " && " + o + ".size < " + bound() +
+                              ") { for (unsigned long " + i + " = " + o + ".size; " + i + " > " + f + "; --" + i +
+                              ") " + o + ".data[" + i + "] = " + o + ".data[" + i + " - 1]; " + o + ".data[" + f +
+                              "] = " + x + "; " + o + ".size = " + o + ".size + 1; } " + f + "; })"};
+    }
+    return fail(seq + "::" + member + " with these arguments (not translated yet)");
+  }
+
+  // std::max_element / std::min_element(first, last) utan jämförare, för
+  // tal och enum: första största (minsta) elementet, last om intervallet är tomt.
+  std::optional<std::expected<Iter, std::string>> extremeLoop(const CallExpr& c) {
+    const FunctionDecl* fd = c.getDirectCallee();
+    if (fd == nullptr || isa<CXXOperatorCallExpr>(c)) return std::nullopt;
+    std::string n = fd->getQualifiedNameAsString();
+    if (n != "std::max_element" && n != "std::min_element") return std::nullopt;
+    if (c.getNumArgs() != 2) return fail(n + " with a comparator (not translated yet)");
+    auto p = iterPair(c.getArg(0), c.getArg(1));
+    if (!p) return std::unexpected(n + ": " + p.error());
+    QualType et = optionalValue(*sequenceSpec(p->first.container->getType())).getCanonicalType();
+    if (!et->isIntegralOrEnumerationType() && !et->isRealFloatingType())
+      return fail(n + " with a non-scalar element type (not translated yet)");
+    TRY(o, expr(p->first.container));
+    std::string k = std::to_string(++loops_);
+    std::string f = "pork_mf" + k, l = "pork_ml" + k, b = "pork_mb" + k, i = "pork_mi" + k;
+    std::string better = n == "std::max_element" ? o + ".data[" + b + "] < " + o + ".data[" + i + "]"
+                                                 : o + ".data[" + i + "] < " + o + ".data[" + b + "]";
+    return Iter{p->first.container,
+                "({ unsigned long " + f + " = " + p->first.index + "; unsigned long " + l + " = " + p->second.index +
+                    "; __CPROVER_assert(" + f + " <= " + l + ", " +
+                    quoted("precondition of '" + n + "': [first, last) is a valid range") + "); unsigned long " + b +
+                    " = " + f + " < " + l + " ? " + f + " : " + l + "; for (unsigned long " + i + " = " + f +
+                    " + 1; " + i + " < " + l + " && " + i + " < " + o + ".size; ++" + i + ") if (" + better + ") " +
+                    b + " = " + i + "; " + b + "; })"};
   }
 
   // *it: elementet, med kontrollen it < end() (sedan i gräns, så data aldrig
@@ -2458,6 +2593,19 @@ class Translator {
       if (!o) return std::unexpected(o.error());
       out.start = "0ul";
       out.end = "(" + *o + ").size";
+    } else if (std::string en = f->getQualifiedNameAsString();
+               (en == "std::erase" || en == "std::erase_if") && c.getNumArgs() == 2 &&
+               sequenceSpec(c.getArg(0)->getType()) != nullptr) {
+      // SLV-55: std::erase(c, x), std::erase_if(c, pred) ([vector.erasure],
+      // [string.erasure]) över hela behållaren.
+      out.algo = en.substr(5);
+      if (!stablePath(c.getArg(0))) return fail(en + " on a container that is not a variable or field");
+      out.container = c.getArg(0);
+      what = c.getArg(1);
+      auto o = expr(out.container);
+      if (!o) return std::unexpected(o.error());
+      out.start = "0ul";
+      out.end = "(" + *o + ").size";
     } else {
       std::string n = f->getQualifiedNameAsString();
       if (!n.starts_with("std::") || !algos.contains(n.substr(5))) return std::nullopt;
@@ -2477,7 +2625,7 @@ class Translator {
     auto o = expr(out.container);
     if (!o) return std::unexpected(o.error());
     std::string elem = *o + ".data[pork_fs]";
-    if (out.algo != "find" && out.algo != "count") {
+    if (out.algo != "find" && out.algo != "count" && out.algo != "erase") {
       const Expr* p = what;
       for (;;) {
         p = p->IgnoreImplicit();
@@ -2521,7 +2669,7 @@ class Translator {
     std::string k = std::to_string(++loops_);
     std::string text = "({ unsigned long pork_fs = " + sc.start + "; unsigned long pork_fe = " + sc.end + "; " + sc.pre +
                        body + " })";
-    for (const char* v : {"pork_fs", "pork_fe", "pork_fx", "pork_fn"})
+    for (const char* v : {"pork_fs", "pork_fe", "pork_fx", "pork_fn", "pork_fw"})
       for (std::string::size_type at = 0; (at = text.find(v, at)) != std::string::npos;) {
         text.insert(at + std::string(v).size(), k);
         at += std::string(v).size() + k.size();
@@ -2549,6 +2697,14 @@ class Translator {
     if (!sc) return std::nullopt;
     if (!*sc) return Text(std::unexpected((*sc).error()));
     const Scan& s = **sc;
+    if (s.algo == "erase" || s.algo == "erase_if") {
+      // De som inte matchar flyttas fram i ordning; resultatet är antalet borttagna.
+      TRY(o, expr(s.container));
+      return Text(scanText(s, "unsigned long pork_fw = 0; for (; pork_fs < pork_fe && pork_fs < " + bound() +
+                                  "; pork_fs = pork_fs + 1) if (!" + s.match + ") { " + o + ".data[pork_fw] = " + o +
+                                  ".data[pork_fs]; pork_fw = pork_fw + 1; } unsigned long pork_fn = " + o +
+                                  ".size - pork_fw; " + o + ".size = pork_fw; pork_fn;"));
+    }
     if (s.algo == "count" || s.algo == "count_if")
       return Text(scanText(s, "long pork_fn = 0; for (; pork_fs < pork_fe && pork_fs < " + bound() +
                                   "; pork_fs = pork_fs + 1) if " + s.match + " pork_fn = pork_fn + 1; pork_fn;"));
@@ -2606,6 +2762,16 @@ class Translator {
       return Text("(*({ unsigned long " + k + " = " + m + "; __CPROVER_assert(" + k + " < " + o + ".size, " +
                   quoted(iterMessage(*it, "operator[]", "it + n != end()")) + "); &" + o + ".data[" + k + " < " + o +
                   ".size ? " + k + " : 0]; }))");
+    }
+    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(&c); mc != nullptr && mc->getMethodDecl() != nullptr &&
+                                                          sequenceSpec(mc->getMethodDecl()->getParent()) != nullptr &&
+                                                          iterSpec(c.getType()) != nullptr) {
+      std::string member = memberName(*mc->getMethodDecl());
+      if (member == "erase" || member == "insert") {
+        auto it = iterOf(&c);
+        if (!it) return Text(std::unexpected(it.error()));
+        return Text(it->index);
+      }
     }
     if (iterSpec(c.getType()) != nullptr)  // ett uttryckssteg: ++it; it = x; it += n;
       if (auto st = iterStep(c)) {

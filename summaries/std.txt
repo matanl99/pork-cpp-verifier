@@ -47,12 +47,14 @@ owner operator== operator!= operator< operator> operator<= operator>= operator<=
 
 # Insättning med en position: positionen pekar in i behållaren per definition
 # ([sequence.reqmts] a.insert(p, t), a.emplace(p, args)). Bara första
-# argumentet: i a.insert(p, i, j) får i och j inte peka in i a.
-owner insert(iterator,...) emplace(iterator,...) : default position copies insertsArguments keepsValues
+# argumentet: i a.insert(p, i, j) får i och j inte peka in i a. Resultatet
+# är en iterator till det (första) insatta elementet i a, alltså dit p pekar
+# in (resultIn(0)), och lånar inte argumenten (STN-138).
+owner insert(iterator,...) emplace(iterator,...) : default position copies insertsArguments keepsValues resultIn(0)
 # STN-137, [sequence.reqmts] a.insert(p, i, j): [i, j) är ett intervall
 # (och får inte peka in i a, vilket den försiktiga regeln för övriga
 # argument redan kräver).
-owner insert(iterator,iterator,iterator) : default position copies insertsArguments keepsValues interval(1,2)
+owner insert(iterator,iterator,iterator) : default position copies insertsArguments keepsValues interval(1,2) resultIn(0)
 
 # Värdet som kopieras in får vara ett element i behållaren: [sequence.reqmts]
 # har inget sådant förvillkor för push_back(t), insert(p, t), insert(p, n, t)

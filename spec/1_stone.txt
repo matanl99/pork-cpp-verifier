@@ -1736,3 +1736,10 @@ an iterator pair ([sequence.reqmts], [associative.reqmts], [unord.req],
 `s.append(i, j)`. `x.assign(v.begin(), w.end())` with two
 containers is rejected; it was Stone, and the container read past the end
 of v.
+
+STN-138  The iterator from a positioned insert
+`a.insert(p, ...)` and `a.emplace(p, ...)` on a sequence container
+([sequence.reqmts]) give an iterator to the (first) inserted element of a:
+the result borrows a's elements, as p does, and not the arguments. `auto it =
+v.insert(v.begin(), 7);` is accepted (the temporary 7 is copied into v);
+changing v while it is used later is still rejected.

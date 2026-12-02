@@ -1,0 +1,16 @@
+type std::vector
+std::vector::*
+type std::allocator
+std::allocator::*
+type std::basic_string
+std::basic_string::*
+type std::char_traits
+std::max_element
+std::min_element
+std::erase_if
+std::erase
+type std::__normal_iterator
+std::__normal_iterator::*
+std::operator==
+std::operator+
+std::operator-
