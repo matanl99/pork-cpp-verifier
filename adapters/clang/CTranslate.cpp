@@ -243,7 +243,35 @@ const ClassTemplateSpecializationDecl* sequenceSpec(QualType t) {
   return sequenceSpec(t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
 }
 // SLV-48: __gnu_cxx::__normal_iterator<T*, C> med C en sekvens: C, annars nullptr.
+// std::map, std::set, std::unordered_map, std::unordered_set (SLV-58), med
+// standardjämförelse, -hash och -allokator.
+const ClassTemplateSpecializationDecl* assocSpec(QualType t) {
+  if (t.isNull()) return nullptr;
+  const auto* spec =
+      dyn_cast_or_null<ClassTemplateSpecializationDecl>(t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
+  if (spec == nullptr) return nullptr;
+  std::string n = spec->getSpecializedTemplate()->getQualifiedNameAsString();
+  if (n != "std::map" && n != "std::set" && n != "std::unordered_map" && n != "std::unordered_set") return nullptr;
+  return spec;
+}
+bool assocOrdered(const ClassTemplateSpecializationDecl& spec) {
+  return spec.getName() == "map" || spec.getName() == "set";
+}
+bool assocIsMap(const ClassTemplateSpecializationDecl& spec) {
+  return spec.getName() == "map" || spec.getName() == "unordered_map";
+}
+// Iteratorer i map/set (rött-svart träd) och unordered_map/set (noder).
+bool assocIterType(QualType t) {
+  const auto* spec =
+      dyn_cast_or_null<ClassTemplateSpecializationDecl>(t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
+  if (spec == nullptr) return false;
+  std::string n = spec->getSpecializedTemplate()->getQualifiedNameAsString();
+  return n == "std::_Rb_tree_iterator" || n == "std::_Rb_tree_const_iterator" ||
+         n == "std::__detail::_Node_iterator" || n == "std::__detail::_Node_const_iterator";
+}
 const ClassTemplateSpecializationDecl* iterSpec(QualType t) {
+  if (assocIterType(t))
+    return dyn_cast<ClassTemplateSpecializationDecl>(t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
   const auto* spec =
       dyn_cast_or_null<ClassTemplateSpecializationDecl>(t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
   if (spec == nullptr || spec->getSpecializedTemplate()->getQualifiedNameAsString() != "__gnu_cxx::__normal_iterator" ||
@@ -1118,6 +1146,255 @@ class Translator {
     return a + ".v[" + k + "]";
   }
 
+  // --- std::map, std::set, std::unordered_map, std::unordered_set (SLV-58) ---
+  //
+  // {size, used[N], data[N]}: element i finns om used[i]. Elementen flyttas
+  // aldrig (insättning tar en ledig plats, borttagning släpper platsen), så
+  // referenser och iteratorer förblir giltiga som i C++ ([associative.reqmts],
+  // [unord.req]). En iterator är platsens index, end() är N. Ordningen i
+  // map/set är nyckelordningen: begin() är minsta nyckeln, ++ nästa större.
+
+  QualType assocValue(const ClassTemplateSpecializationDecl& spec) {
+    for (const NamedDecl* d : spec.lookup(&ctx_.Idents.get("value_type")))
+      if (const auto* td = dyn_cast<TypedefNameDecl>(d)) return td->getUnderlyingType().getCanonicalType();
+    return QualType();
+  }
+  QualType assocKey(const ClassTemplateSpecializationDecl& spec) { return spec.getTemplateArgs()[0].getAsType(); }
+  std::string assocName(const ClassTemplateSpecializationDecl& spec) { return "std::" + spec.getName().str(); }
+
+  // Nyckeln i plats i av o (C-text).
+  std::string assocKeyAt(const ClassTemplateSpecializationDecl& spec, const std::string& slot) {
+    return slot + (assocIsMap(spec) ? ".first" : "");
+  }
+
+  // Jämförelse av nycklar: heltal, enum och std::string.
+  Text keyLess(QualType k, const std::string& a, const std::string& b) {
+    k = k.getCanonicalType().getUnqualifiedType();
+    if (k->isIntegralOrEnumerationType()) return "(" + a + " < " + b + ")";
+    if (stringSpec(k) != nullptr) {
+      needStringHelpers();
+      return "(pork_s_compare(" + a + ".data, " + a + ".size, " + b + ".data, " + b + ".size) < 0)";
+    }
+    return fail("key type " + k.getAsString() + " (not translated yet)");
+  }
+  Text keyEq(QualType k, const std::string& a, const std::string& b) {
+    k = k.getCanonicalType().getUnqualifiedType();
+    if (k->isIntegralOrEnumerationType()) return "(" + a + " == " + b + ")";
+    if (stringSpec(k) != nullptr) return elementEq(k, a, b);
+    return fail("key type " + k.getAsString() + " (not translated yet)");
+  }
+
+  Text assocStruct(const ClassTemplateSpecializationDecl& spec) {
+    const TemplateArgumentList& args = spec.getTemplateArgs();
+    std::string n = assocName(spec);
+    QualType k = assocKey(spec);
+    auto isStd = [&](unsigned i, const char* name) {
+      if (i >= args.size() || args[i].getKind() != TemplateArgument::Type) return false;
+      const auto* s = dyn_cast_or_null<ClassTemplateSpecializationDecl>(args[i].getAsType()->getAsCXXRecordDecl());
+      return s != nullptr && s->getSpecializedTemplate()->getQualifiedNameAsString() == name;
+    };
+    unsigned extra = assocIsMap(spec) ? 2 : 1;
+    if (assocOrdered(spec) ? !isStd(extra, "std::less") : (!isStd(extra, "std::hash") || !isStd(extra + 1, "std::equal_to")))
+      return fail(n + " with a custom comparison or hash (not translated yet)");
+    std::string name = "struct a_" + ident(recordName(spec)) + "_" + hash8(usrOf(spec));
+    if (types_.contains(name)) return name;
+    QualType vt = assocValue(spec);
+    if (vt.isNull()) return fail("value type of " + n);
+    TRY(et, cType(vt));
+    TRY(lt, keyLess(k, "a", "b"));
+    TRY(eq, keyEq(k, "a", "b"));
+    TRY(kt, cType(k));
+    types_.insert(name);
+    std::string N = std::to_string(options_.vectorBound);
+    out_.assumptions.insert(n + " size <= " + N);
+    out_.decls.emplace_back(name, name + " {\n  unsigned long size;\n  _Bool used[" + N + "];\n  " + et + " data[" + N +
+                                      "];\n};\n");
+    std::string h = optionalHelper(name);
+    std::string key = assocKeyAt(spec, "o.data[i]");
+    // find: platsen med nyckeln k, annars N.
+    out_.decls.emplace_back(h + "__find", "static unsigned long " + h + "__find(" + name + " o, " + kt + " b)\n{\n" +
+                                              "  for (unsigned long i = 0; i < " + bound() + "; ++i) {\n    " + kt +
+                                              " a = " + key + ";\n    if (o.used[i] && " + eq +
+                                              ") return i;\n  }\n  return " + bound() + ";\n}\n");
+    // free: första lediga platsen, annars N.
+    out_.decls.emplace_back(h + "__free", "static unsigned long " + h + "__free(" + name + " o)\n{\n" +
+                                              "  for (unsigned long i = 0; i < " + bound() +
+                                              "; ++i)\n    if (!o.used[i]) return i;\n  return " + bound() + ";\n}\n");
+    if (assocOrdered(spec)) {
+      // after(o, i): platsen med minsta nyckel större än nyckeln i plats i
+      // (i == N: minsta nyckeln över huvud taget); before: största mindre
+      // (i == N: största). N om ingen finns.
+      for (bool up : {true, false}) {
+        std::string fn = h + (up ? "__after" : "__before");
+        // x på rätt sida om pivoten p, och bättre än nuvarande y.
+        TRY(side, up ? keyLess(k, "p", "x") : keyLess(k, "x", "p"));
+        TRY(better, up ? keyLess(k, "x", "y") : keyLess(k, "y", "x"));
+        out_.decls.emplace_back(
+            fn, "static unsigned long " + fn + "(" + name + " o, unsigned long c)\n{\n  unsigned long r = " + bound() +
+                    ";\n  for (unsigned long i = 0; i < " + bound() + "; ++i) {\n    if (!o.used[i]) continue;\n    " +
+                    kt + " x = " + key + ";\n    if (c < " + bound() + ") {\n      " + kt + " p = " +
+                    assocKeyAt(spec, "o.data[c]") + ";\n      if (!" + side + ") continue;\n    }\n    if (r < " +
+                    bound() + ") {\n      " + kt + " y = " + assocKeyAt(spec, "o.data[r]") + ";\n      if (!" +
+                    better + ") continue;\n    }\n    r = i;\n  }\n  return r;\n}\n");
+      }
+    }
+    return name;
+  }
+
+  // Indata: size <= N, size är antalet använda platser, nycklarna olika och
+  // elementen giltiga.
+  std::string assocValid(const ClassTemplateSpecializationDecl& spec, const std::string& path) {
+    auto name = cType(ctx_.getCanonicalTagType(&spec));
+    if (!name) return "";
+    QualType k = assocKey(spec);
+    std::string i = "pork_ai" + std::to_string(++loops_), j = "pork_aj" + std::to_string(loops_),
+                n = "pork_an" + std::to_string(loops_);
+    auto eq = keyEq(k, assocKeyAt(spec, path + ".data[" + i + "]"), assocKeyAt(spec, path + ".data[" + j + "]"));
+    if (!eq) return "";
+    std::string inner = assumeValid(assocValue(spec), path + ".data[" + i + "]");
+    return "  __CPROVER_assume(" + path + ".size <= " + bound() + ");\n  { unsigned long " + n + " = 0;\n" +
+           "  for (unsigned long " + i + " = 0; " + i + " < " + bound() + "; ++" + i + ") if (" + path + ".used[" + i +
+           "]) { ++" + n + ";\n" + inner + "  for (unsigned long " + j + " = " + i + " + 1; " + j + " < " + bound() +
+           "; ++" + j + ") if (" + path + ".used[" + j + "]) __CPROVER_assume(!" + *eq + "); }\n" +
+           "  __CPROVER_assume(" + n + " == " + path + ".size); }\n";
+  }
+
+  std::string assocGrowMessage(const ClassTemplateSpecializationDecl& spec) const {
+    return "std::" + spec.getName().str() + " may grow beyond " + std::to_string(options_.vectorBound) +
+           " elements (raise --vector-bound)";
+  }
+
+  // Sätt in ett nytt element med nyckeln k (C-text) om nyckeln saknas.
+  // `init(slot)` ger satserna som fyller elementet; platsen är fri. Värdet är
+  // platsen (befintlig eller ny). Fullt: ett fynd.
+  Text assocPlace(const ClassTemplateSpecializationDecl& spec, const std::string& o, const std::string& key,
+                  const std::function<Text(const std::string&)>& init, const std::string& insertedVar) {
+    TRY(name, cType(ctx_.getCanonicalTagType(&spec)));
+    TRY(kt, cType(assocKey(spec)));
+    std::string h = optionalHelper(name);
+    std::string k = std::to_string(++loops_);
+    std::string kv = "pork_ak" + k, sv = "pork_as" + k;
+    TRY(fill, init(o + ".data[" + sv + "]"));
+    return "({ " + kt + " " + kv + " = " + key + "; unsigned long " + sv + " = " + h + "__find(" + o + ", " + kv +
+           "); " + (insertedVar.empty() ? "" : insertedVar + " = " + sv + " == " + bound() + "; ") + "if (" + sv +
+           " == " + bound() + ") { __CPROVER_assert(" + o + ".size < " + bound() + ", " +
+           quoted(assocGrowMessage(spec)) + "); " + sv + " = " + h + "__free(" + o + "); if (" + sv + " < " + bound() +
+           ") { " + fill + o + ".used[" + sv + "] = 1; " + o + ".size = " + o + ".size + 1; } } " + sv + "; })";
+  }
+
+  // Elementet för (nyckel, värde) i plats `slot`: satser.
+  Text assocFill(const ClassTemplateSpecializationDecl& spec, const std::string& slot, const std::string& key,
+                 const std::string& mapped) {
+    if (!assocIsMap(spec)) return slot + " = " + key + "; ";
+    return slot + ".first = " + key + "; " + slot + ".second = " + mapped + "; ";
+  }
+
+  // Värdet ur ett argument till insert/emplace (nyckel eller mappat värde).
+  Text assocArg(const Expr* e, QualType t) {
+    if (const auto* lit = dyn_cast<StringLiteral>(e->IgnoreParenImpCasts()); lit != nullptr && stringSpec(t))
+      return stringLiteral(*stringSpec(t), *lit);
+    QualType at = e->getType().getNonReferenceType().getUnqualifiedType();
+    if (t->getAsCXXRecordDecl() != nullptr && !ctx_.hasSameType(at.getCanonicalType(), t.getCanonicalType().getUnqualifiedType()))
+      return fail("element of a std::map or std::set built from " + e->getType().getAsString());
+    return optionalPayload(e, t.getUnqualifiedType());
+  }
+
+  Text assocCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first,
+                 const ClassTemplateSpecializationDecl& spec) {
+    std::string member = memberName(md);
+    std::string n = assocName(spec);
+    std::vector<const Expr*> args;
+    for (unsigned i = first; i < c.getNumArgs(); ++i)
+      if (!isa<CXXDefaultArgExpr>(c.getArg(i))) args.push_back(c.getArg(i));
+    TRY(name, cType(ctx_.getCanonicalTagType(&spec)));
+    std::string h = optionalHelper(name);
+    QualType k = assocKey(spec);
+    TRY(o, expr(object));
+    std::string N = bound();
+    if (member == "size" && args.empty()) return "(" + o + ").size";
+    if (member == "empty" && args.empty()) return "((" + o + ").size == 0)";
+    if ((member == "contains" || member == "count") && args.size() == 1) {
+      TRY(x, assocArg(args[0], k));
+      std::string r = "(" + h + "__find(" + o + ", " + x + ") < " + N + ")";
+      return member == "count" ? "((unsigned long)" + r + ")" : r;
+    }
+    if (member == "at" && args.size() == 1 && assocIsMap(spec)) {
+      if (!isPath(object)) return fail(n + "::at on a temporary");
+      TRY(x, assocArg(args[0], k));
+      std::string sv = "pork_at" + std::to_string(++loops_);
+      return "(*({ unsigned long " + sv + " = " + h + "__find(" + o + ", " + x + "); __CPROVER_assert(" + sv + " < " +
+             N + ", " + quoted(n + "::at throws std::out_of_range: no such key") + "); &" + o + ".data[" + sv + " < " +
+             N + " ? " + sv + " : 0].second; }))";
+    }
+    if (!isPath(object)) return fail(n + "::" + member + " on a temporary");
+    if (member == "clear" && args.empty()) {
+      std::string i = "pork_ac" + std::to_string(++loops_);
+      return "({ for (unsigned long " + i + " = 0; " + i + " < " + N + "; ++" + i + ") " + o + ".used[" + i +
+             "] = 0; " + o + ".size = 0; })";
+    }
+    if (member == "operator[]" && args.size() == 1 && assocIsMap(spec)) {
+      TRY(x, assocArg(args[0], k));
+      TRY(v, valueInit(spec.getTemplateArgs()[1].getAsType()));
+      TRY(place, assocPlace(spec, o, x, [&](const std::string& slot) -> Text {
+        return assocFill(spec, slot, "pork_ak" + std::to_string(loops_), v);
+      }, ""));
+      std::string sv = "pork_ap" + std::to_string(++loops_);
+      return "(*({ unsigned long " + sv + " = " + place + "; &" + o + ".data[" + sv + " < " + N + " ? " + sv +
+             " : 0].second; }))";
+    }
+    bool emplace = member == "emplace" || member == "try_emplace";
+    if ((member == "insert" || emplace || member == "insert_or_assign") && !args.empty() &&
+        !assocIterType(args[0]->getType())) {
+      std::string key, mapped;
+      std::vector<QualType> els;
+      if (assocIsMap(spec)) els = tupleElements(*tupleSpec(assocValue(spec)));
+      if (assocIsMap(spec) && args.size() == 2) {
+        TRY(x, assocArg(args[0], k));
+        TRY(y, assocArg(args[1], els[1]));
+        key = x;
+        mapped = y;
+      } else if (assocIsMap(spec) && args.size() == 1 && member == "insert") {
+        const Expr* a = args[0];
+        if (tupleSpec(a->getType()) == nullptr) return fail(n + "::insert of a " + a->getType().getAsString());
+        TRY(pv, expr(a));
+        TRY(pt, cType(a->getType().getNonReferenceType().getUnqualifiedType()));
+        std::string t = "pork_ai" + std::to_string(++loops_);
+        key = "({ " + pt + " " + t + " = " + pv + "; " + t + ".first; })";
+        mapped = "({ " + pt + " " + t + "b = " + pv + "; " + t + "b.second; })";
+      } else if (!assocIsMap(spec) && args.size() == 1 && member != "insert_or_assign") {
+        TRY(x, assocArg(args[0], k));
+        key = x;
+      } else {
+        return fail(n + "::" + member + " with these arguments (not translated yet)");
+      }
+      if (!assocIsMap(spec) || member != "insert_or_assign") {
+        std::string ins = "pork_ain" + std::to_string(++loops_);
+        TRY(place, assocPlace(spec, o, key, [&](const std::string& slot) -> Text {
+          return assocFill(spec, slot, "pork_ak" + std::to_string(loops_), mapped);
+        }, ins));
+        // Värdet är `inserted` (pair<iterator, bool>::second); .first översätts inte.
+        return "({ _Bool " + ins + "; (void)" + place + "; " + ins + "; })";
+      }
+      std::string ins = "pork_ain" + std::to_string(++loops_), sv = "pork_aio" + std::to_string(loops_);
+      TRY(mt, cType(els[1]));
+      std::string mv = "pork_aim" + std::to_string(loops_);
+      TRY(place, assocPlace(spec, o, key, [&](const std::string& slot) -> Text {
+        return assocFill(spec, slot, "pork_ak" + std::to_string(loops_), mv);
+      }, ins));
+      return "({ " + mt + " " + mv + " = " + mapped + "; _Bool " + ins + "; unsigned long " + sv + " = " + place +
+             "; if (!" + ins + " && " + sv + " < " + N + ") " + o + ".data[" + sv + "].second = " + mv + "; " + ins +
+             "; })";
+    }
+    if (member == "erase" && args.size() == 1 && !assocIterType(args[0]->getType())) {
+      TRY(x, assocArg(args[0], k));
+      std::string sv = "pork_ae" + std::to_string(++loops_);
+      return "({ unsigned long " + sv + " = " + h + "__find(" + o + ", " + x + "); if (" + sv + " < " + N + ") { " +
+             o + ".used[" + sv + "] = 0; " + o + ".size = " + o + ".size - 1; } (unsigned long)(" + sv + " < " + N +
+             "); })";
+    }
+    return fail(n + "::" + member + " (not translated yet)");
+  }
+
   // --- std::unique_ptr (SLV-57) ---------------------------------------------
 
   // Kör en egen destruktor någonstans när ett T förstörs? (fält, baser,
@@ -1546,6 +1823,7 @@ class Translator {
     if (const auto* spec = variantSpec(rd)) return variantStruct(*spec);
     if (const auto* spec = tupleSpec(rd)) return tupleStruct(*spec);
     if (const auto* spec = uniqueSpec(ctx_.getCanonicalTagType(rd))) return uniqueStruct(*spec);
+    if (const auto* spec = assocSpec(ctx_.getCanonicalTagType(rd))) return assocStruct(*spec);
     if (const auto* spec = constSpanSpec(ctx_.getCanonicalTagType(rd))) return spanStruct(*spec);
     if (const auto* spec = viewSpec(ctx_.getCanonicalTagType(rd))) return viewStruct(*spec);
     if (sm_.isInSystemHeader(rd->getLocation()))
@@ -2100,7 +2378,7 @@ class Translator {
   // Värdeinitiering T{} (resize(n)): fältinitierare, annars värdeinitierade fält.
   Text valueInit(QualType t) {
     t = t.getCanonicalType().getUnqualifiedType();
-    if (optionalSpec(t) || sequenceSpec(t) || uniqueSpec(t)) return zero(t);
+    if (optionalSpec(t) || sequenceSpec(t) || uniqueSpec(t) || assocSpec(t)) return zero(t);
     if (const auto* spec = variantSpec(t)) return variantDefault(*spec);
     if (const auto* spec = tupleSpec(t)) {
       TRY(ct, cType(t));
@@ -2797,6 +3075,8 @@ class Translator {
           return Iter{object, "(" + o + ").size"};
         }
       }
+      if (md != nullptr)
+        if (auto a = assocIter(*mc, *md, object)) return *a;
       if (md != nullptr && sequenceSpec(md->getParent()) != nullptr && mc->getNumArgs() >= 1 &&
           iterSpec(mc->getArg(0)->getType()) != nullptr) {
         std::string member = memberName(*md);
@@ -2892,6 +3172,7 @@ class Translator {
     if (c.getNumArgs() != 2) return fail(n + " with a comparator (not translated yet)");
     auto p = iterPair(c.getArg(0), c.getArg(1));
     if (!p) return std::unexpected(n + ": " + p.error());
+    if (sequenceSpec(p->first.container->getType()) == nullptr) return fail(n + " over this container (not translated yet)");
     QualType et = optionalValue(*sequenceSpec(p->first.container->getType())).getCanonicalType();
     if (!et->isIntegralOrEnumerationType() && !et->isRealFloatingType())
       return fail(n + " with a non-scalar element type (not translated yet)");
@@ -2909,6 +3190,47 @@ class Translator {
                     b + " = " + i + "; " + b + "; })"};
   }
 
+  // begin/end/find/erase(it) som iteratorer (SLV-58).
+  std::optional<std::expected<Iter, std::string>> assocIter(const CXXMemberCallExpr& mc, const CXXMethodDecl& md,
+                                                            const Expr* object) {
+    const auto* spec = assocSpec(ctx_.getCanonicalTagType(md.getParent()));
+    if (spec == nullptr) return std::nullopt;
+    std::string member = memberName(md);
+    std::string n = assocName(*spec);
+    if (!stablePath(object)) return fail("iterator into a container that is not a variable or field (not translated yet)");
+    auto name = cType(ctx_.getCanonicalTagType(spec));
+    if (!name) return std::unexpected(name.error());
+    std::string h = optionalHelper(*name);
+    auto o = expr(object);
+    if (!o) return std::unexpected(o.error());
+    if ((member == "end" || member == "cend") && mc.getNumArgs() == 0) return Iter{object, bound()};
+    if ((member == "begin" || member == "cbegin") && mc.getNumArgs() == 0) {
+      if (!assocOrdered(*spec)) return fail("iteration over " + n + " (its order is unspecified; not translated yet)");
+      return Iter{object, h + "__after(" + *o + ", " + bound() + ")"};
+    }
+    if (member == "find" && mc.getNumArgs() == 1) {
+      auto x = assocArg(mc.getArg(0), assocKey(*spec));
+      if (!x) return std::unexpected(x.error());
+      return Iter{object, h + "__find(" + *o + ", " + *x + ")"};
+    }
+    if (member == "erase" && mc.getNumArgs() == 1 && assocIterType(mc.getArg(0)->getType())) {
+      if (!assocOrdered(*spec)) return fail(n + "::erase(iterator) (the next element is unspecified; not translated yet)");
+      auto it = iterOf(mc.getArg(0));
+      if (!it) return it;
+      auto c = expr(it->container);
+      if (!c) return std::unexpected(c.error());
+      if (*c != *o) return fail(n + "::erase with an iterator into another container");
+      std::string k = std::to_string(++loops_);
+      std::string sv = "pork_eb" + k, nx = "pork_en" + k;
+      return Iter{object, "({ unsigned long " + sv + " = " + it->index + "; __CPROVER_assert(" + sv + " < " +
+                              bound() + ", " + quoted("precondition of '" + n + "::erase': pos != end()") +
+                              "); unsigned long " + nx + " = " + h + "__after(" + *o + ", " + sv + "); if (" + sv +
+                              " < " + bound() + ") { " + *o + ".used[" + sv + "] = 0; " + *o + ".size = " + *o +
+                              ".size - 1; } " + nx + "; })"};
+    }
+    return fail(n + "::" + member + " as an iterator (not translated yet)");
+  }
+
   // *it: elementet, med kontrollen it < end() (sedan i gräns, så data aldrig
   // läses utanför när kontrollen fallerar).
   Text iterDeref(const Expr* e) {
@@ -2916,18 +3238,27 @@ class Translator {
     if (!it) return std::unexpected(it.error());
     TRY(o, expr(it->container));
     std::string k = "pork_ii" + std::to_string(++loops_);
+    if (assocSpec(it->container->getType()) != nullptr)  // SLV-58: platsen, end() är N
+      return "(*({ unsigned long " + k + " = " + it->index + "; __CPROVER_assert(" + k + " < " + bound() + ", " +
+             quoted(iterMessage(*it, "operator*", "it != end()")) + "); &" + o + ".data[" + k + " < " + bound() +
+             " ? " + k + " : 0]; }))";
     return "(*({ unsigned long " + k + " = " + it->index + "; __CPROVER_assert(" + k + " < " + o + ".size, " +
            quoted(iterMessage(*it, "operator*", "it != end()")) + "); &" + o + ".data[" + k + " < " + o + ".size ? " +
            k + " : 0]; }))";
   }
 
   std::string iterMessage(const Iter& it, const std::string& op, const std::string& cond) {
-    return "precondition of '" + sequenceName(*sequenceSpec(it.container->getType())) + "::iterator::" + op +
+    const auto* as = assocSpec(it.container->getType());
+    std::string cn = as != nullptr ? assocName(*as) : sequenceName(*sequenceSpec(it.container->getType()));
+    return "precondition of '" + cn + "::iterator::" + op +
            "': " + cond;
   }
 
   // Ett index flyttat n steg: resultatet ska ligga i [0, size()].
   Text iterMove(const Iter& it, const std::string& n, const std::string& op) {
+    if (assocSpec(it.container->getType()) != nullptr) return fail(op + " on an iterator into " +
+                                                                    assocName(*assocSpec(it.container->getType())) +
+                                                                    " (not translated yet)");
     TRY(o, expr(it.container));
     std::string k = "pork_ia" + std::to_string(++loops_);
     return "({ long " + k + " = (long)(" + it.index + ") + (long)(" + n + "); __CPROVER_assert(" + k + " >= 0 && " + k +
@@ -2976,6 +3307,24 @@ class Translator {
       auto o = expr(v->second.container);
       if (!o) return std::unexpected(o.error());
       std::string n = v->second.index;
+      if (const auto* as = assocSpec(v->second.container->getType())) {  // SLV-58: nästa nyckel
+        if (!assocOrdered(*as)) return fail("iteration over " + assocName(*as) + " (not translated yet)");
+        auto name = cType(ctx_.getCanonicalTagType(as));
+        if (!name) return std::unexpected(name.error());
+        std::string h = optionalHelper(*name);
+        std::string check = "__CPROVER_assert(" + n + (inc ? " < " : " != ") + bound() + (inc ? "" : " || 1") + ", " +
+                            quoted(iterMessage(v->second, inc ? "operator++" : "operator--",
+                                               inc ? "it != end()" : "it != begin()")) + "); ";
+        if (!inc)  // --it: en föregående nyckel ska finnas
+          check = "__CPROVER_assert(" + h + "__before(" + *o + ", " + n + ") < " + bound() + ", " +
+                  quoted(iterMessage(v->second, "operator--", "it != begin()")) + "); ";
+        std::string next = n + " = " + h + (inc ? "__after(" : "__before(") + *o + ", " + n + ")";
+        if (c.getNumArgs() == 2) {
+          std::string k = "pork_io" + std::to_string(++loops_);
+          return Iter{v->second.container, "({ unsigned long " + k + " = " + n + "; " + check + next + "; " + k + "; })"};
+        }
+        return Iter{v->second.container, "({ " + check + next + "; " + n + "; })"};
+      }
       std::string check = "__CPROVER_assert(" + (inc ? n + " < " + *o + ".size" : n + " > 0") + ", " +
                           quoted(iterMessage(v->second, inc ? "operator++" : "operator--",
                                              inc ? "it != end()" : "it != begin()")) + "); ";
@@ -3092,6 +3441,7 @@ class Translator {
                 quoted("precondition of '" + n + "': [first, last) is a valid range") + "); ";
     }
     const ClassTemplateSpecializationDecl* spec = sequenceSpec(out.container->getType());
+    if (spec == nullptr) return fail("std::" + out.algo + " over this container (not translated yet)");
     QualType et = optionalValue(*spec);
     auto o = expr(out.container);
     if (!o) return std::unexpected(o.error());
@@ -3212,6 +3562,7 @@ class Translator {
     if (op == OO_Minus && two) {  // it - it: difference_type
       auto p = iterPair(c.getArg(0), c.getArg(1));
       if (!p) return Text(fail("difference of " + p.error()));
+      if (assocSpec(p->first.container->getType()) != nullptr) return Text(fail("difference of map iterators"));
       return Text("((long)(" + p->first.index + ") - (long)(" + p->second.index + "))");
     }
     const FunctionDecl* f = c.getDirectCallee();
@@ -3219,6 +3570,8 @@ class Translator {
     if (name == "std::distance" && two) {
       auto p = iterPair(c.getArg(0), c.getArg(1));
       if (!p) return Text(fail("std::distance of " + p.error()));
+      if (assocSpec(p->first.container->getType()) != nullptr)
+        return Text(fail("std::distance over a std::map or std::set (not translated yet)"));
       return Text("((long)(" + p->second.index + ") - (long)(" + p->first.index + "))");
     }
     if (op == OO_Star && c.getNumArgs() == 1 && iterSpec(c.getArg(0)->getType()) != nullptr)
@@ -3233,6 +3586,13 @@ class Translator {
       return Text("(*({ unsigned long " + k + " = " + m + "; __CPROVER_assert(" + k + " < " + o + ".size, " +
                   quoted(iterMessage(*it, "operator[]", "it + n != end()")) + "); &" + o + ".data[" + k + " < " + o +
                   ".size ? " + k + " : 0]; }))");
+    }
+    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(&c);
+        mc != nullptr && mc->getMethodDecl() != nullptr &&
+        assocSpec(ctx_.getCanonicalTagType(mc->getMethodDecl()->getParent())) != nullptr && iterSpec(c.getType()) != nullptr) {
+      auto it = iterOf(&c);
+      if (!it) return Text(std::unexpected(it.error()));
+      return Text(it->index);
     }
     if (const auto* mc = dyn_cast<CXXMemberCallExpr>(&c); mc != nullptr && mc->getMethodDecl() != nullptr &&
                                                           sequenceSpec(mc->getMethodDecl()->getParent()) != nullptr &&
@@ -3363,6 +3723,7 @@ class Translator {
     }
     if (const auto* spec = optionalSpec(dyn_cast_or_null<CXXRecordDecl>(tag)))
       return assumeValid(optionalValue(*spec), path + ".v");
+    if (const auto* spec = assocSpec(t)) return assocValid(*spec, path);
     if (const auto* spec = uniqueSpec(t)) {
       std::string inner = assumeValid(spec->getTemplateArgs()[0].getAsType(), path + ".v");
       if (inner.empty()) return "";
@@ -3880,6 +4241,14 @@ class Translator {
       if (!isPath(object)) return fail("std::optional::operator-> on a temporary");
       return optionalDeref(o, "operator->") + "." + name;
     }
+    // SLV-58: m.insert(x).second: assocCall ger `inserted` direkt.
+    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(strip(m.getBase()->IgnoreImplicit()));
+        mc != nullptr && mc->getMethodDecl() != nullptr &&
+        assocSpec(ctx_.getCanonicalTagType(mc->getMethodDecl()->getParent())) != nullptr) {
+      if (name != "second") return fail("the iterator in the result of " + displayName(*mc->getMethodDecl()) +
+                                        " (not translated yet)");
+      return expr(mc);
+    }
     TRY(b, expr(m.getBase()));
     return b + "." + name;
   }
@@ -4096,6 +4465,8 @@ class Translator {
         return optionalCall(c, *md, object, first, *spec);
       if (tupleSpec(md->getParent()) != nullptr) return tupleCall(c, *md, object, first);
       if (uniqueSpec(ctx_.getCanonicalTagType(md->getParent())) != nullptr) return uniqueCall(c, *md, object, first);
+      if (const auto* spec = assocSpec(ctx_.getCanonicalTagType(md->getParent())))
+        return assocCall(c, *md, object, first, *spec);
       if (const auto* conv = dyn_cast<CXXConversionDecl>(md);
           conv != nullptr && stringSpec(md->getParent()) != nullptr && viewSpec(conv->getConversionType()) != nullptr)
         return viewFromString(conv->getConversionType(), object);
@@ -4600,6 +4971,34 @@ class Translator {
       return "{\n" + at + "unsigned long " + i + ";\n" + at + "for (" + i + " = 0; " + i + " < " + n + "; " + i +
              "++)\n{\n" + decl + b + "}\n}\n";
     }
+    if (const auto* as = assocSpec(range->getType())) {  // SLV-58: i nyckelordning
+      if (!assocOrdered(*as)) return fail("range-for over " + assocName(*as) + " (its order is unspecified; not translated yet)");
+      if (!stablePath(range)) return fail("range-for over this expression");
+      TRY(v, expr(range));
+      TRY(name, cType(range->getType().getNonReferenceType().getUnqualifiedType()));
+      std::string h = optionalHelper(name);
+      const VarDecl& var = *rf.getLoopVariable();
+      std::string x = varName(var);
+      std::string i = x + "__i";
+      std::string element = v + ".data[" + i + "]";
+      std::string decl;
+      if (const auto* ref = var.getType()->getAs<ReferenceType>()) {
+        TRY(ct, cType(ref->getPointeeType()));
+        decl = std::string(ref->getPointeeType().isConstant(ctx_) ? "const " : "") + ct + " *" + x + " = &" +
+               element + ";\n";
+        pointers_.insert(&var);
+      } else {
+        TRY(ct, cType(var.getType()));
+        decl = ct + " " + x + " = " + element + ";\n";
+      }
+      TRY(b, branch(rf.getBody()));
+      // Varvräknaren ändrar inget (nycklarna växer strikt, högst size <= N
+      // varv) men låter cbmc se gränsen.
+      std::string cnt = x + "__n";
+      return "{\n" + at + "unsigned long " + i + ", " + cnt + ";\n" + at + "for (" + i + " = " + h + "__after(" + v +
+             ", " + bound() + "), " + cnt + " = 0; " + i + " < " + bound() + " && " + cnt + " < " + bound() + "; " + i +
+             " = " + h + "__after(" + v + ", " + i + "), ++" + cnt + ")\n{\n" + decl + b + "}\n}\n";
+    }
     if ((!sequenceSpec(range->getType()) || !isPath(range)) && spanParam(range) == nullptr &&
         (viewSpec(range->getType()) == nullptr || !isPath(range)))
       return fail("range-for over this expression");
@@ -4682,6 +5081,12 @@ class Translator {
     if (stdArraySpec(ctx_.getCanonicalTagType(md->getParent())) != nullptr &&
         (member == "operator[]" || member == "at" || member == "front" || member == "back")) {
       TRY(x, arrayCall(*c, *md, object, first));
+      return std::pair{std::string(), "&" + x};
+    }
+    // SLV-58: m[k], m.at(k): platsen flyttas aldrig, så adressen är stabil.
+    if (const auto* as = assocSpec(ctx_.getCanonicalTagType(md->getParent()));
+        as != nullptr && (member == "operator[]" || member == "at") && nargs == 1) {
+      TRY(x, assocCall(*c, *md, object, first, *as));
       return std::pair{std::string(), "&" + x};
     }
     if (const auto* seqSpec = sequenceSpec(md->getParent())) {

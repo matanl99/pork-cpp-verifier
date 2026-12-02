@@ -1,0 +1,25 @@
+type std::map
+std::map::*
+type std::set
+std::set::*
+type std::unordered_map
+std::unordered_map::*
+type std::less
+std::less::*
+type std::pair
+std::pair::*
+type std::allocator
+std::allocator::*
+type std::_Rb_tree_iterator
+std::_Rb_tree_iterator::*
+type std::_Rb_tree_const_iterator
+std::_Rb_tree_const_iterator::*
+std::operator==
+type std::hash
+std::hash::*
+type std::equal_to
+type std::basic_string
+std::basic_string::*
+type std::char_traits
+type std::__detail::_Node_iterator
+type std::__detail::_Node_const_iterator

@@ -486,6 +486,30 @@ translated yet: release, make_unique with constructor arguments, comparison
 of two std::unique_ptr, custom deleters and owning raw pointer fields
 (STN-106).
 
+SLV-58  std::map, std::set, std::unordered_map, std::unordered_set
+These containers (with the default comparison, hash and allocator, and keys
+that are integers, enumerations or std::string) shall be `{size, used[N],
+data[N]}`: element i exists when used[i], with value_type (pair<const K, V>
+for a map, K for a set) in data[i]. An insertion takes a free slot and an
+erasure frees one; no element moves, so references and iterators stay
+valid as [associative.reqmts] and [unord.req] say (`int& r = m[1]; m[2] =
+5;` leaves r on key 1). An iterator is the slot, end() is N. For std::map
+and std::set, begin() is the slot with the smallest key and ++/-- move to
+the next larger or smaller key, so a range-for and an iterator loop visit
+the keys in ascending order; for the unordered containers the order is
+unspecified and iteration (begin, ++, range-for, erase(iterator)) is not
+translated. find, contains, count, size, empty, clear, erase(key),
+operator[] (inserts a value-initialized element), at (a missing key
+throws std::out_of_range, SLV-43: `std::map::at throws
+std::out_of_range: no such key`), insert of a pair or a key, emplace(k, v),
+try_emplace(k, v) and insert_or_assign(k, v) shall be modelled exactly; the
+`.second` of an insert's result is whether it inserted, and its iterator
+is not translated yet. `*it` and `it->` shall check `it != end()`; more
+than N elements is a finding (`std::map may grow beyond N elements (raise
+--vector-bound)`). Input containers have at most N elements, distinct keys
+and valid elements. Iteration costs N steps per ++ in the proof; raise
+--silver-timeout or lower --vector-bound for loops over large maps.
+
 SLV-54  Search, order and substr on strings and views
 On a std::string or a std::string_view, find and rfind (a character, or a
 string, view or literal, with an optional position; rfind's default is
