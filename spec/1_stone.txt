@@ -1463,7 +1463,8 @@ borrower after the lender changes or goes out of scope is then rejected as
 for any loan (STN-62). Such a call may also empty what it captures by
 reference (`[&p] { p.reset(); }`, `[&o] { o = Owner{}; }`): after the call a
 non-const reference capture that contains a std::unique_ptr may be empty
-(STN-89).
+(STN-89). A lambda that only reads what it captures stores no loans there
+(STN-139).
 
 STN-117  Loans stored through iterators by std functions  [rejects]
 A std function without a summary of its own that gets an iterator or pointer
@@ -1743,3 +1744,12 @@ STN-138  The iterator from a positioned insert
 the result borrows a's elements, as p does, and not the arguments. `auto it =
 v.insert(v.begin(), 7);` is accepted (the temporary 7 is copied into v);
 changing v while it is used later is still rejected.
+
+STN-139  A lambda that only reads its captures  [accepts]
+When the loan summary of a lambda's call operator is known and records no
+write through a reference field or through what something holds, and no
+write or stored loan in the closure object, the call shall not make what
+the lambda captures by reference borrow anything (`[&w, &v] { return
+w.s.size() + v.size(); }`). A write to a captured variable makes the summary
+unknown (its root belongs to another function), and then STN-116 applies;
+non-const reference arguments are targets as before.

@@ -2827,6 +2827,18 @@ class LoanChecker {
     // referensfångster och T&-argument.
     std::vector<PlaceRef> sources = heldBy(closure.e, s);
     std::vector<std::vector<PlaceRef>> targets;
+    // STN-139: en känd sammanfattning utan skrivningar genom referensfält
+    // (absoluta platser), genom det något håller eller i closure-objektet
+    // betyder att kroppen inte skriver det den fångar: en skrivning till en
+    // fångad variabel gör sammanfattningen okänd (rot i en annan funktion).
+    // Då lagras inget i fångsterna; argumenten är mål som förut.
+    bool capturesWritten = true;
+    if (const Summary* own = ownSummary(&op)) {
+      bool selfWritten = false;
+      for (const auto& [slot, path] : own->writes) selfWritten = selfWritten || slot == 0;
+      for (const Summary::Store& st : own->stores) selfWritten = selfWritten || st.slot == 0;
+      capturesWritten = selfWritten || !own->absoluteWrites.empty() || !own->heldWrites.empty();
+    }
     auto addSource = [&](const Expr* e, bool reference) {
       if (reference)
         for (PlaceRef r : places(e, s)) {
@@ -2849,7 +2861,7 @@ class LoanChecker {
         for (const PlaceRef& r : places(e, s)) setEmpty(norm(r.place), s);
       addSource(e, true);
       QualType t = e->getType();
-      if (!t.isConstQualified() && types_.loanBearing(t)) targets.push_back(places(e, s));
+      if (capturesWritten && !t.isConstQualified() && types_.loanBearing(t)) targets.push_back(places(e, s));
     }
     for (std::size_t j = 1; j < ops.size(); ++j) {
       const Operand& a = ops[j];
