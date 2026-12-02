@@ -49,6 +49,10 @@ struct Limits {
 // avslutats, hur det än gick (klar, timeout, slut på minne), dödas hela
 // gruppen: annars kan en lösare bli föräldralös och fortsätta räkna.
 //
+// Processen får en egen tom katalog som TMPDIR (och TMP, TEMP). Katalogen
+// tas bort med allt innehåll när run returnerar, efter att gruppen dödats:
+// lösarfiler blir inte kvar i /tmp när en körning når tidsgränsen.
+//
 // `name` används i felmeddelanden ("cbmc timed out after ...").
 std::expected<int, ProverError> run(llvm::StringRef name, llvm::StringRef program,
                                     llvm::ArrayRef<llvm::StringRef> args,

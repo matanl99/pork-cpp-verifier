@@ -12,6 +12,8 @@
 
 #include <signal.h>
 
+extern char** environ;
+
 namespace pork::process {
 
 TempFile::~TempFile() {
@@ -57,6 +59,30 @@ std::string versionOf(const std::string& program) {
 std::expected<int, ProverError> run(llvm::StringRef name, llvm::StringRef program,
                                     llvm::ArrayRef<llvm::StringRef> args,
                                     llvm::ArrayRef<std::optional<llvm::StringRef>> redirects, Limits limits) {
+  // En egen katalog för bevisarens och lösarnas temporärfiler (TMPDIR), som
+  // tas bort när run lämnas, hur körningen än slutade. cbmc tar annars inte
+  // bort lösarfilerna (external-sat*.cnf, smt2_dec_problem_*) när den dödas
+  // vid tidsgränsen, och de kan vara flera GB styck.
+  struct TempDir {
+    llvm::SmallString<128> path;
+    ~TempDir() {
+      if (!path.empty()) llvm::sys::fs::remove_directories(path);
+    }
+  } tmp;
+  llvm::SmallString<128> model;
+  llvm::sys::path::system_temp_directory(true, model);
+  llvm::sys::path::append(model, "pork-" + name);
+  if (auto ec = llvm::sys::fs::createUniqueDirectory(model, tmp.path))
+    return std::unexpected(ProverError{"cannot create a temporary directory for " + name.str() + ": " + ec.message()});
+  std::vector<std::string> envStore;
+  for (char** e = environ; e != nullptr && *e != nullptr; ++e) {
+    llvm::StringRef kv(*e);
+    if (kv.starts_with("TMPDIR=") || kv.starts_with("TMP=") || kv.starts_with("TEMP=")) continue;
+    envStore.emplace_back(kv);
+  }
+  for (const char* key : {"TMPDIR=", "TMP=", "TEMP="}) envStore.push_back(key + tmp.path.str().str());
+  std::vector<llvm::StringRef> env(envStore.begin(), envStore.end());
+
   static const llvm::ErrorOr<std::string> setsid = llvm::sys::findProgramByName("setsid");
   std::vector<llvm::StringRef> argv;
   llvm::StringRef exe = program;
@@ -69,7 +95,8 @@ std::expected<int, ProverError> run(llvm::StringRef name, llvm::StringRef progra
   std::string err;
   bool failed = false;
   llvm::sys::ProcessInfo pi =
-      llvm::sys::ExecuteNoWait(exe, argv, std::nullopt, redirects, limits.memoryLimitMB, &err, &failed);
+      llvm::sys::ExecuteNoWait(exe, argv, llvm::ArrayRef<llvm::StringRef>(env), redirects, limits.memoryLimitMB, &err,
+                               &failed);
   if (failed || pi.Pid == llvm::sys::ProcessInfo::InvalidPid)
     return std::unexpected(ProverError{"cannot run " + name.str() + ": " + err});
   // setsid execar bevisaren i samma process (den är inte gruppledare), så pid = grupp.

@@ -145,8 +145,9 @@ add_executable(pork_unit_tests
   tests/unit/SilverTest.cpp
   tests/unit/TextReportTest.cpp
   tests/unit/TrustFileTest.cpp
-  tests/unit/PorkStringTest.cpp)
-target_link_libraries(pork_unit_tests PRIVATE pork_core pork_text pork_cache pork_cbmc pork_esbmc LLVM GTest::gtest_main)
+  tests/unit/PorkStringTest.cpp
+  tests/unit/ProverProcessTest.cpp)
+target_link_libraries(pork_unit_tests PRIVATE pork_core pork_text pork_cache pork_cbmc pork_esbmc pork_process LLVM GTest::gtest_main)
 target_include_directories(pork_unit_tests SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
 include(GoogleTest)
 gtest_discover_tests(pork_unit_tests)
