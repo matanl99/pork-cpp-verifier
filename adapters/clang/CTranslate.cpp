@@ -161,6 +161,14 @@ const ClassTemplateSpecializationDecl* optionalSpec(const CXXRecordDecl* rd) {
 const ClassTemplateSpecializationDecl* optionalSpec(QualType t) {
   return optionalSpec(t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
 }
+// std::unique_ptr<T> med std::default_delete<T> (SLV-57), inte T[].
+const ClassTemplateSpecializationDecl* uniqueSpec(QualType t) {
+  if (t.isNull()) return nullptr;
+  const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
+      t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
+  if (spec == nullptr || spec->getSpecializedTemplate()->getQualifiedNameAsString() != "std::unique_ptr") return nullptr;
+  return spec;
+}
 // std::pair<A, B> och std::tuple<T...> (V19, SLV-56): en C-struct med ett fält
 // per element.
 const ClassTemplateSpecializationDecl* tupleSpec(const CXXRecordDecl* rd) {
@@ -313,12 +321,18 @@ bool isPath(const Expr* e) {
   }
   if (const auto* c = dyn_cast<CallExpr>(e)) {  // element via accessor
     const auto* md = dyn_cast_or_null<CXXMethodDecl>(c->getDirectCallee());
-    if (md == nullptr || !md->isInstance() || !(optionalSpec(md->getParent()) || sequenceSpec(md->getParent())))
+    const auto* ps = md != nullptr ? dyn_cast<ClassTemplateSpecializationDecl>(md->getParent()) : nullptr;
+    bool unique = ps != nullptr && ps->getSpecializedTemplate()->getQualifiedNameAsString() == "std::unique_ptr";
+    if (md == nullptr || !md->isInstance() ||
+        !(optionalSpec(md->getParent()) || sequenceSpec(md->getParent()) || unique))
       return false;
     std::string member = memberName(*md);
-    if (member != "operator*" && member != "value" && member != "operator[]" && member != "at" &&
-        member != "front" && member != "back")
+    if (unique) {  // *p, p-> (SLV-57)
+      if (member != "operator*" && member != "operator->") return false;
+    } else if (member != "operator*" && member != "value" && member != "operator[]" && member != "at" &&
+               member != "front" && member != "back") {
       return false;
+    }
     const Expr* object = isa<CXXMemberCallExpr>(c) ? llvm::cast<CXXMemberCallExpr>(c)->getImplicitObjectArgument()
                                                      : c->getArg(0);
     return isPath(object);
@@ -1104,6 +1118,236 @@ class Translator {
     return a + ".v[" + k + "]";
   }
 
+  // --- std::unique_ptr (SLV-57) ---------------------------------------------
+
+  // Kör en egen destruktor någonstans när ett T förstörs? (fält, baser,
+  // arrayelement och typargument till std-typer, rekursivt.)
+  bool runsUserDestructor(QualType t, std::set<const CXXRecordDecl*>& seen) {
+    t = t.getCanonicalType().getNonReferenceType();
+    while (const auto* at = ctx_.getAsArrayType(t)) t = at->getElementType().getCanonicalType();
+    const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+    if (rd == nullptr) return false;
+    rd = rd->getDefinition();
+    if (rd == nullptr || !seen.insert(rd).second) return false;
+    if (sm_.isInSystemHeader(rd->getLocation())) {
+      if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd))
+        for (const TemplateArgument& a : spec->getTemplateArgs().asArray()) {
+          if (a.getKind() == TemplateArgument::Type && runsUserDestructor(a.getAsType(), seen)) return true;
+          if (a.getKind() == TemplateArgument::Pack)
+            for (const TemplateArgument& b : a.pack_elements())
+              if (b.getKind() == TemplateArgument::Type && runsUserDestructor(b.getAsType(), seen)) return true;
+        }
+      return false;
+    }
+    if (const CXXDestructorDecl* d = rd->getDestructor(); d != nullptr && d->isUserProvided()) return true;
+    for (const CXXBaseSpecifier& b : rd->bases())
+      if (runsUserDestructor(b.getType(), seen)) return true;
+    for (const FieldDecl* f : rd->fields())
+      if (runsUserDestructor(f->getType(), seen)) return true;
+    return false;
+  }
+
+  Text uniqueStruct(const ClassTemplateSpecializationDecl& spec) {
+    const TemplateArgumentList& args = spec.getTemplateArgs();
+    if (args.size() != 2 || args[0].getKind() != TemplateArgument::Type) return fail("type " + recordName(spec));
+    QualType t = args[0].getAsType();
+    if (t->isArrayType()) return fail("std::unique_ptr<T[]> (not translated yet)");
+    const auto* del = dyn_cast_or_null<ClassTemplateSpecializationDecl>(args[1].getAsType()->getAsCXXRecordDecl());
+    if (del == nullptr || del->getSpecializedTemplate()->getQualifiedNameAsString() != "std::default_delete")
+      return fail("std::unique_ptr with a custom deleter (not translated yet)");
+    if (const CXXRecordDecl* rd = t->getAsCXXRecordDecl(); rd != nullptr && rd->hasDefinition() &&
+                                                         rd->getDefinition()->isPolymorphic())
+      return fail("std::unique_ptr to a polymorphic type (not translated yet)");
+    std::set<const CXXRecordDecl*> seen;
+    if (runsUserDestructor(t, seen))
+      return fail("std::unique_ptr to " + t.getAsString() + ", whose destruction runs a user-provided destructor");
+    std::string name = "struct u_" + ident(recordName(spec)) + "_" + hash8(usrOf(spec));
+    if (types_.contains(name)) return name;
+    TRY(vt, cType(t));
+    types_.insert(name);
+    out_.decls.emplace_back(name, name + " {\n  _Bool has;\n  " + vt + " v;\n};\n");
+    return name;
+  }
+
+  // Har en flyttad T delar med ett bestämt värde efteråt? En flyttad
+  // std::unique_ptr är tom ([unique.ptr.single.ctor], [unique.ptr.single.asgn]),
+  // också som fält i en klass med implicit flytt, i en pair/tuple eller i en
+  // optional.
+  bool hasUniqueParts(QualType t, int depth = 0) {
+    t = t.getCanonicalType().getNonReferenceType().getUnqualifiedType();
+    if (depth > 16) return false;
+    if (uniqueSpec(t) != nullptr) return true;
+    if (const auto* at = ownedArray(t); at != nullptr && stdArraySpec(t) == nullptr)
+      return hasUniqueParts(at->getElementType(), depth + 1);
+    if (const auto* at = ownedArray(t)) return hasUniqueParts(at->getElementType(), depth + 1);
+    if (const auto* spec = optionalSpec(t)) return hasUniqueParts(optionalValue(*spec), depth + 1);
+    if (const auto* spec = tupleSpec(t)) {
+      for (QualType e : tupleElements(*spec))
+        if (hasUniqueParts(e, depth + 1)) return true;
+      return false;
+    }
+    const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+    if (rd == nullptr || !rd->hasDefinition()) return false;
+    rd = rd->getDefinition();
+    if (sm_.isInSystemHeader(rd->getLocation())) {
+      // Andra std-typer (vector<unique_ptr<T>> ...): flyttade har ospecificerat
+      // innehåll, som Stone inte låter läsas; inga delar att tömma här.
+      return false;
+    }
+    for (const FieldDecl* f : allFields(*rd))
+      if (!f->getType()->isReferenceType() && hasUniqueParts(f->getType(), depth + 1)) return true;
+    return false;
+  }
+
+  // C-satser som tömmer unique_ptr-delarna i den flyttade vägen `path`.
+  Text clearMoved(QualType t, const std::string& path, int depth = 0) {
+    t = t.getCanonicalType().getNonReferenceType().getUnqualifiedType();
+    if (depth > 16) return fail("move of a deeply nested type");
+    if (uniqueSpec(t) != nullptr) return path + ".has = 0; ";
+    if (const auto* at = ownedArray(t)) {
+      if (!hasUniqueParts(at->getElementType())) return std::string();
+      std::string k = "pork_mk" + std::to_string(++loops_);
+      TRY(inner, clearMoved(at->getElementType(), path + ".v[" + k + "]", depth + 1));
+      return "for (unsigned long " + k + " = 0; " + k + " < " + llvm::toString(at->getSize(), 10, false) + "ul; ++" +
+             k + ") { " + inner + "} ";
+    }
+    if (const auto* spec = optionalSpec(t)) return clearMoved(optionalValue(*spec), path + ".v", depth + 1);
+    std::string out;
+    if (const auto* spec = tupleSpec(t)) {
+      std::vector<QualType> els = tupleElements(*spec);
+      for (std::size_t i = 0; i < els.size(); ++i) {
+        TRY(x, clearMoved(els[i], path + "." + tupleField(*spec, i), depth + 1));
+        out += x;
+      }
+      return out;
+    }
+    const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+    if (rd == nullptr || !rd->hasDefinition() || sm_.isInSystemHeader(rd->getDefinition()->getLocation())) return out;
+    for (const FieldDecl* f : allFields(*rd->getDefinition()))
+      if (!f->getType()->isReferenceType()) {
+        TRY(x, clearMoved(f->getType(), path + "." + f->getNameAsString(), depth + 1));
+        out += x;
+      }
+    return out;
+  }
+
+  // Källan till en flytt (std::move(x) eller static_cast<T&&>(x)), om den är
+  // en väg; annars nullptr.
+  const Expr* movedPath(const Expr* arg) {
+    const Expr* e = arg->IgnoreImplicit();
+    if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(e)) e = m->getSubExpr()->IgnoreImplicit();
+    if (const auto* c = dyn_cast<CallExpr>(e)) {
+      const FunctionDecl* f = c->getDirectCallee();
+      if (f != nullptr && f->getQualifiedNameAsString() == "std::move" && c->getNumArgs() == 1)
+        return isPath(c->getArg(0)) ? c->getArg(0) : nullptr;
+    }
+    if (const auto* sc = dyn_cast<CXXStaticCastExpr>(e); sc != nullptr && sc->getType()->isRValueReferenceType())
+      return isPath(sc->getSubExpr()) ? sc->getSubExpr() : nullptr;
+    return nullptr;
+  }
+
+  // Värdet av en flytt ur arg (konstruktor eller tilldelning, T&&): har T
+  // unique_ptr-delar töms de i källan efter kopian.
+  Text movedValue(const Expr* arg) {
+    QualType t = arg->getType().getNonReferenceType().getUnqualifiedType();
+    if (!arg->isXValue() || !hasUniqueParts(t)) return expr(arg);
+    const Expr* src = movedPath(arg);
+    if (src == nullptr) return fail("move of " + t.getAsString() + " from this expression (not translated yet)");
+    TRY(ct, cType(t));
+    TRY(q, expr(src));
+    TRY(clear, clearMoved(t, q));
+    std::string tmp = "pork_um" + std::to_string(++loops_);
+    return "({ " + ct + " " + tmp + " = " + q + "; " + clear + tmp + "; })";
+  }
+
+  static std::string uniqueDeref(const std::string& o, const std::string& member) {
+    return "(*(__CPROVER_assert(" + o + ".has, " +
+           quoted("precondition of 'std::unique_ptr::" + member + "': get() != nullptr") + "), &" + o + ".v))";
+  }
+
+  // Ett nytt unique_ptr-värde ur x: en flytt ur en väg (std::move(q)) tömmer q
+  // ([unique.ptr.single.ctor]: u.get() == nullptr efteråt).
+  Text uniqueFrom(const Expr* x) {
+    if (uniqueSpec(x->getType()) == nullptr) return fail("std::unique_ptr from " + x->getType().getAsString());
+    if (x->isLValue()) return fail("std::unique_ptr from an lvalue");
+    return movedValue(x);
+  }
+
+  Text uniqueConstruct(const CXXConstructExpr& c) {
+    std::vector<const Expr*> args;
+    for (const Expr* a : c.arguments())
+      if (!isa<CXXDefaultArgExpr>(a)) args.push_back(a);
+    TRY(ct, cType(c.getType()));
+    if (args.empty() || (args.size() == 1 && args[0]->getType()->isNullPtrType())) return "((" + ct + "){0})";
+    if (args.size() == 1 && uniqueSpec(args[0]->getType()) == uniqueSpec(c.getType())) return uniqueFrom(args[0]);
+    return fail("constructor of " + recordName(*uniqueSpec(c.getType())) + " (not translated yet)");
+  }
+
+  Text uniqueCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first) {
+    std::string member = memberName(md);
+    unsigned nargs = c.getNumArgs() - first;
+    TRY(o, expr(object));
+    if (member == "operator bool" && nargs == 0) return "(" + o + ").has";
+    if (!isPath(object)) return fail("std::unique_ptr::" + member + " on a temporary");
+    if (member == "operator*" && nargs == 0) return uniqueDeref(o, member);
+    // p->f(): objektet för f är *p (ett lvalue i C, med kontrollen).
+    if (member == "operator->" && nargs == 0) return uniqueDeref(o, member);
+    if (member == "get" && nargs == 0) {
+      QualType t = uniqueSpec(object->getType())->getTemplateArgs()[0].getAsType();
+      TRY(vt, cType(t));
+      return "(" + o + ".has ? &" + o + ".v : (" + vt + "*)0)";
+    }
+    if (member == "reset" && (nargs == 0 || (nargs == 1 && (isa<CXXDefaultArgExpr>(c.getArg(first)) ||
+                                                           c.getArg(first)->getType()->isNullPtrType()))))
+      return "(" + o + ".has = 0, (void)0)";
+    if (member == "operator=" && nargs == 1) {
+      const Expr* a = c.getArg(first);
+      if (a->getType()->isNullPtrType()) return "(" + o + ".has = 0, " + o + ")";
+      TRY(x, uniqueFrom(a));
+      return "(" + o + " = " + x + ")";
+    }
+    if (member == "swap" && nargs == 1) return swapPaths(object, c.getArg(first), "std::unique_ptr::swap");
+    return fail("std::unique_ptr::" + member + " (not translated yet)");
+  }
+
+  // make_unique<T>(): värdeinitierat T; make_unique<T>(x) med x av typen T
+  // (eller ett tal): en kopia. ==/!= mot nullptr.
+  std::optional<Text> uniqueFunction(const CallExpr& c, const FunctionDecl& callee) {
+    std::string n = callee.getQualifiedNameAsString();
+    if (n == "std::make_unique" && uniqueSpec(c.getType()) != nullptr) {
+      QualType t = uniqueSpec(c.getType())->getTemplateArgs()[0].getAsType();
+      auto ct = cType(c.getType());
+      if (!ct) return Text(std::unexpected(ct.error()));
+      if (c.getNumArgs() == 0) {
+        auto v = valueInit(t);
+        if (!v) return v;
+        return Text("((" + *ct + "){1, " + *v + "})");
+      }
+      if (c.getNumArgs() == 1) {
+        QualType at = c.getArg(0)->getType().getNonReferenceType().getUnqualifiedType();
+        if (ctx_.hasSameType(at.getCanonicalType(), t.getCanonicalType()) ||
+            (t->isArithmeticType() && at->isArithmeticType())) {
+          auto v = optionalPayload(c.getArg(0), t);
+          if (!v) return v;
+          return Text("((" + *ct + "){1, " + *v + "})");
+        }
+      }
+      return Text(fail("std::make_unique with these arguments (not translated yet)"));
+    }
+    const auto* oc = dyn_cast<CXXOperatorCallExpr>(&c);
+    if (oc == nullptr || c.getNumArgs() != 2) return std::nullopt;
+    OverloadedOperatorKind op = oc->getOperator();
+    if (op != OO_EqualEqual && op != OO_ExclaimEqual) return std::nullopt;
+    const Expr* a = c.getArg(0);
+    const Expr* b = c.getArg(1);
+    if (uniqueSpec(a->getType()) == nullptr) std::swap(a, b);
+    if (uniqueSpec(a->getType()) == nullptr) return std::nullopt;
+    if (!b->getType()->isNullPtrType()) return Text(fail("comparison of two std::unique_ptr (not translated yet)"));
+    auto o = expr(a);
+    if (!o) return o;
+    return Text(std::string(op == OO_EqualEqual ? "!" : "") + "(" + *o + ").has");
+  }
+
   // --- std::pair och std::tuple (SLV-56) -------------------------------------
 
   Text tupleStruct(const ClassTemplateSpecializationDecl& spec) {
@@ -1153,7 +1397,7 @@ class Translator {
     std::vector<const Expr*> args;
     for (const Expr* a : c.arguments())
       if (!isa<CXXDefaultArgExpr>(a)) args.push_back(a);
-    if (args.size() == 1 && tupleSpec(args[0]->getType()) == &spec) return expr(args[0]);  // kopia, flytt
+    if (args.size() == 1 && tupleSpec(args[0]->getType()) == &spec) return movedValue(args[0]);  // kopia, flytt
     if (args.empty()) {  // pair(), tuple(): värdeinitierade element
       TRY(ct, cType(c.getType()));
       std::string parts;
@@ -1287,7 +1531,7 @@ class Translator {
     if (member == "operator=" && nargs == 1 && tupleSpec(c.getArg(first)->getType()) == tupleSpec(object->getType())) {
       if (!isPath(object)) return fail(recordName(*tupleSpec(object->getType())) + "::operator= on a temporary");
       TRY(o, expr(object));
-      TRY(x, expr(c.getArg(first)));
+      TRY(x, movedValue(c.getArg(first)));
       return "(" + o + " = " + x + ")";
     }
     if (member == "swap" && nargs == 1) return swapPaths(object, c.getArg(first), recordName(*md.getParent()) + "::swap");
@@ -1301,6 +1545,7 @@ class Translator {
     if (const auto* spec = sequenceSpec(rd)) return vectorStruct(*spec);
     if (const auto* spec = variantSpec(rd)) return variantStruct(*spec);
     if (const auto* spec = tupleSpec(rd)) return tupleStruct(*spec);
+    if (const auto* spec = uniqueSpec(ctx_.getCanonicalTagType(rd))) return uniqueStruct(*spec);
     if (const auto* spec = constSpanSpec(ctx_.getCanonicalTagType(rd))) return spanStruct(*spec);
     if (const auto* spec = viewSpec(ctx_.getCanonicalTagType(rd))) return viewStruct(*spec);
     if (sm_.isInSystemHeader(rd->getLocation()))
@@ -1855,7 +2100,7 @@ class Translator {
   // Värdeinitiering T{} (resize(n)): fältinitierare, annars värdeinitierade fält.
   Text valueInit(QualType t) {
     t = t.getCanonicalType().getUnqualifiedType();
-    if (optionalSpec(t) || sequenceSpec(t)) return zero(t);
+    if (optionalSpec(t) || sequenceSpec(t) || uniqueSpec(t)) return zero(t);
     if (const auto* spec = variantSpec(t)) return variantDefault(*spec);
     if (const auto* spec = tupleSpec(t)) {
       TRY(ct, cType(t));
@@ -3118,6 +3363,11 @@ class Translator {
     }
     if (const auto* spec = optionalSpec(dyn_cast_or_null<CXXRecordDecl>(tag)))
       return assumeValid(optionalValue(*spec), path + ".v");
+    if (const auto* spec = uniqueSpec(t)) {
+      std::string inner = assumeValid(spec->getTemplateArgs()[0].getAsType(), path + ".v");
+      if (inner.empty()) return "";
+      return "  if (" + path + ".has) {\n" + inner + "  }\n";
+    }
     if (const auto* spec = tupleSpec(dyn_cast_or_null<CXXRecordDecl>(tag))) {
       std::string out;
       std::vector<QualType> els = tupleElements(*spec);
@@ -3618,6 +3868,11 @@ class Translator {
         TRY(d, iterDeref(oc->getArg(0)));
         return d + "." + name;
       }
+      if (oc != nullptr && oc->getOperator() == OO_Arrow && uniqueSpec(oc->getArg(0)->getType()) != nullptr) {
+        if (!isPath(oc->getArg(0))) return fail("std::unique_ptr::operator-> on a temporary");
+        TRY(o, expr(oc->getArg(0)));
+        return uniqueDeref(o, "operator->") + "." + name;
+      }
       if (oc == nullptr || oc->getOperator() != OO_Arrow || !optionalSpec(oc->getArg(0)->getType()))
         return fail("member access through pointer");
       const Expr* object = oc->getArg(0);
@@ -3793,7 +4048,7 @@ class Translator {
     if (auto r = iteratorCall(c)) return *r;
     if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(&c); oc != nullptr && isMemberwiseAssign(*oc)) {
       TRY(l, expr(oc->getArg(0)));
-      TRY(r, expr(oc->getArg(1)));
+      TRY(r, movedValue(oc->getArg(1)));
       return "(" + l + " = " + r + ")";
     }
     const FunctionDecl* callee = c.getDirectCallee();
@@ -3818,6 +4073,7 @@ class Translator {
       if (auto r = viewFunction(c)) return *r;
       if (auto r = arrayFunction(c, *callee)) return *r;
       if (auto r = tupleFunction(c, *callee)) return *r;
+      if (auto r = uniqueFunction(c, *callee)) return *r;
     }
 
     const Expr* object = nullptr;
@@ -3839,6 +4095,7 @@ class Translator {
       if (const auto* spec = optionalSpec(md->getParent()))
         return optionalCall(c, *md, object, first, *spec);
       if (tupleSpec(md->getParent()) != nullptr) return tupleCall(c, *md, object, first);
+      if (uniqueSpec(ctx_.getCanonicalTagType(md->getParent())) != nullptr) return uniqueCall(c, *md, object, first);
       if (const auto* conv = dyn_cast<CXXConversionDecl>(md);
           conv != nullptr && stringSpec(md->getParent()) != nullptr && viewSpec(conv->getConversionType()) != nullptr)
         return viewFromString(conv->getConversionType(), object);
@@ -3998,6 +4255,7 @@ class Translator {
     if (const auto* spec = optionalSpec(ctor->getParent()); spec != nullptr && !ctor->isCopyOrMoveConstructor())
       return optionalConstruct(c, *spec);
     if (const auto* spec = tupleSpec(ctor->getParent())) return tupleConstruct(c, *spec);
+    if (uniqueSpec(c.getType()) != nullptr) return uniqueConstruct(c);
     // std::array<P, N> a; med P en klass: P:s standardkonstruktor för varje
     // element (den egna i tur och ordning, annars fältinitierarna).
     if (const ConstantArrayType* at = ownedArray(c.getType());
@@ -4051,7 +4309,7 @@ class Translator {
     }
     if (ctor->isCopyOrMoveConstructor() && (ctor->isTrivial() || !ctor->isUserProvided()) &&
         c.getNumArgs() == 1)
-      return expr(c.getArg(0));
+      return movedValue(c.getArg(0));
     // SLV-39: egen konstruktor -> en temporär som konstruktorn fyller i.
     if (ctor->isUserProvided() && !ctor->isCopyOrMoveConstructor() && !sm_.isInSystemHeader(ctor->getLocation())) {
       TRY(ct, cType(c.getType()));
@@ -4858,6 +5116,15 @@ class Translator {
   Text getIf(const VarDecl& vd) {
     // `const T* x = f(...)`, f returnerar const T* (nullableStruct): värdet i
     // en dold lokal, x pekar in i den (eller är null), som en get_if-pekare.
+    const auto* uget = dyn_cast<CXXMemberCallExpr>(vd.getInit()->IgnoreParenImpCasts());
+    if (uget != nullptr && uget->getMethodDecl() != nullptr &&
+        uniqueSpec(ctx_.getCanonicalTagType(uget->getMethodDecl()->getParent())) != nullptr) {
+      // SLV-57: p.get() är en observerande pekare in i p (eller null).
+      TRY(pt, pointerCType(vd.getType()));
+      TRY(x, expr(vd.getInit()));
+      observing_.insert(&vd);
+      return pt + varName(vd) + " = " + x + ";\n";
+    }
     if (const auto* call = dyn_cast<CallExpr>(vd.getInit()->IgnoreParenImpCasts());
         call != nullptr && call->getDirectCallee() != nullptr &&
         call->getDirectCallee()->getQualifiedNameAsString() != "std::get_if") {

@@ -463,6 +463,29 @@ copy changes the copy and a binding of `auto&` the bound object. Not
 translated yet: construction from another pair or tuple of other types,
 std::tie and std::forward_as_tuple.
 
+SLV-57  std::unique_ptr
+std::unique_ptr<T> (with std::default_delete, T not an array and not
+polymorphic) shall be `{has, v}`, as std::optional: ownership is not
+visible in C, and Stone has shown the lifetimes. T shall not run a
+user-provided destructor when destroyed (its own, or one of a field, a base
+or an element, also inside std types): the deletion inside std would run it
+and the model would not (`not silver: cannot translate to C: std::unique_ptr
+to T, whose destruction runs a user-provided destructor`). `*p` and `p->`
+shall check `get() != nullptr` (`precondition of
+'std::unique_ptr::operator*': get() != nullptr`); `p.get()` shall be a
+pointer into p or null, `p` in a condition, `p == nullptr` and
+`p != nullptr` whether it holds a value, `p.reset()` and `p = nullptr` make
+it empty, and `a.swap(b)` / `std::swap(a, b)` exchange. `std::make_unique<T>()`
+shall hold a value-initialized T and `std::make_unique<T>(x)` (x a T, or a
+number for a number type) a copy of x. A move out of a variable or field
+(the move constructor or move assignment, also a defaulted one of a class,
+a pair or a tuple with std::unique_ptr parts) shall leave the
+std::unique_ptr parts of the source empty ([unique.ptr.single.ctor],
+[unique.ptr.single.asgn]). Input std::unique_ptr may be empty. Not
+translated yet: release, make_unique with constructor arguments, comparison
+of two std::unique_ptr, custom deleters and owning raw pointer fields
+(STN-106).
+
 SLV-54  Search, order and substr on strings and views
 On a std::string or a std::string_view, find and rfind (a character, or a
 string, view or literal, with an optional position; rfind's default is
