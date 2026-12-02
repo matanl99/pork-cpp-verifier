@@ -487,8 +487,11 @@ no non-const member function of T (a conversion function) and no function
 with a non-const reference parameter to T (`Bump(int&)` in
 `std::optional<Bump>(a)`). The loan model (STN-62) counts it as a read where
 T is an arithmetic or enumeration type and the constructed class holds no
-loans (`std::pair<int, int> p{n, n};`, not `std::reference_wrapper<int>`);
-other arguments count as possibly written there.
+loans (`std::pair<int, int> p{n, n};`, not `std::reference_wrapper<int>`),
+and where T is a loan value and both T and the constructed class consist of
+std types only (`std::pair<std::string_view, int> p{sv, 1};`): the
+constructor copies the view, and the result holds what it holds; other
+arguments count as possibly written there.
 
 STN-26  Reference arguments are paths
 An argument for a `T&` parameter, or the object of a non-const method, shall

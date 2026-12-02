@@ -44,6 +44,7 @@
 #include <clang/AST/RecursiveASTVisitor.h>
 #include <clang/AST/StmtCXX.h>
 #include <clang/Analysis/Analyses/LiveVariables.h>
+#include <clang/Lex/Lexer.h>
 #include <clang/Analysis/Analyses/PostOrderCFGView.h>
 #include <clang/Analysis/AnalysisDeclContext.h>
 #include <clang/Analysis/CFG.h>
@@ -1612,18 +1613,22 @@ class LoanChecker {
   // (U&&) i en std-konstruktor som instansierats som `T&` med T aritmetisk
   // eller enum, i en klass som inte håller lån (pair<int, int>, inte
   // reference_wrapper<int>): konstruktorn kopierar bara värdet och når ingen
-  // användarkod, så det är en läsning (`const T&`, STN-25).
+  // användarkod, så det är en läsning (`const T&`, STN-25). Likaså när T är ett
+  // lånevärde av bara std-typer (string_view, en iterator) och klassen består av
+  // bara std-typer (pair<string_view, int>): konstruktorn kopierar vyn, och
+  // det vyn lånar följer med i resultatet (`constructResult`, S39).
   QualType paramType(const FunctionDecl* fd, unsigned i) {
     if (fd == nullptr || i >= fd->getNumParams()) return {};
     QualType t = fd->getParamDecl(i)->getType();
     const auto* ref = t->getAs<LValueReferenceType>();
     const auto* ctor = dyn_cast<CXXConstructorDecl>(fd);
     if (ref == nullptr || ctor == nullptr || !inStd(*fd)) return t;
-    if (types_.loanBearing(fd->getASTContext().getCanonicalTagType(ctor->getParent()))) return t;
+    QualType built = fd->getASTContext().getCanonicalTagType(ctor->getParent());
     QualType pointee = ref->getPointeeType();
-    if (pointee.isConstQualified() || pointee.isVolatileQualified() ||
-        !(pointee->isArithmeticType() || pointee->isEnumeralType()))
-      return t;
+    if (pointee.isConstQualified() || pointee.isVolatileQualified()) return t;
+    bool scalar = (pointee->isArithmeticType() || pointee->isEnumeralType()) && !types_.loanBearing(built);
+    bool view = types_.loanBearing(pointee) && stdOnly(pointee) && stdOnly(built);
+    if (!scalar && !view) return t;
     const FunctionDecl* pattern = fd->getTemplateInstantiationPattern();
     if (pattern == nullptr || pattern->getNumParams() == 0) return t;
     // Ett parameterpaket (`tuple(UTypes&&...)`) är mönstrets sista parameter.
@@ -2907,7 +2912,8 @@ class LoanChecker {
     if (!live.contains(vd)) return;
     for (int id : s[vd])
       if (loans_[id].place.root.kind == Root::temporary)
-        return fail(at, name(vd) + " borrows a temporary that is destroyed at the end of the full-expression");
+        return fail(at, name(vd) + " borrows a temporary that is destroyed at the end of the full-expression" +
+                            temporaryText(loans_[id].place));
   }
 
   // Referensen `vd` binds på nytt (nästa varv i en loop): lån som togs
@@ -4298,6 +4304,17 @@ class LoanChecker {
            (isa<AttributedStmt>(st) && isHintOnly(*llvm::cast<AttributedStmt>(st)));
   }
 
+  // Källtexten för en temporär i ett meddelande (`: '1'`), när den är kort och
+  // på en rad; annars inget.
+  std::string temporaryText(const Place& p) const {
+    const auto* e = dyn_cast_or_null<Expr>(p.root.stmt);
+    if (e == nullptr) return "";
+    CharSourceRange range = CharSourceRange::getTokenRange(sm_.getExpansionRange(e->getSourceRange()).getAsRange());
+    StringRef text = Lexer::getSourceText(range, sm_, fd_.getASTContext().getLangOpts());
+    if (text.empty() || text.size() > 40 || text.contains('\n')) return "";
+    return ": '" + text.str() + "'";
+  }
+
   // Ett lån lagras i något annat än en lokal variabel (ett fält, ett element):
   // modellen kan inte följa det. Lån av parametrar och *this är tillåtna
   // (de lever längre än funktionen), lokala inte.
@@ -4311,7 +4328,8 @@ class LoanChecker {
     if (!checking_ || error_ || !liveAt(at, s).contains(vd)) return;
     for (int id : more)
       if (loans_[id].place.root.kind == Root::temporary)
-        return fail(at, name(vd) + " borrows a temporary that is destroyed at the end of the full-expression");
+        return fail(at, name(vd) + " borrows a temporary that is destroyed at the end of the full-expression" +
+                            temporaryText(loans_[id].place));
   }
 
   // STN-93: en lagring i ett fält i en egen lokal variabel (`c.text = t`):
