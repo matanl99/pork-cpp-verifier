@@ -161,6 +161,31 @@ const ClassTemplateSpecializationDecl* optionalSpec(const CXXRecordDecl* rd) {
 const ClassTemplateSpecializationDecl* optionalSpec(QualType t) {
   return optionalSpec(t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
 }
+// std::pair<A, B> och std::tuple<T...> (V19, SLV-56): en C-struct med ett fält
+// per element.
+const ClassTemplateSpecializationDecl* tupleSpec(const CXXRecordDecl* rd) {
+  const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(rd);
+  if (spec == nullptr) return nullptr;
+  std::string n = spec->getSpecializedTemplate()->getQualifiedNameAsString();
+  return n == "std::pair" || n == "std::tuple" ? spec : nullptr;
+}
+const ClassTemplateSpecializationDecl* tupleSpec(QualType t) {
+  if (t.isNull()) return nullptr;
+  return tupleSpec(t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
+}
+std::vector<QualType> tupleElements(const ClassTemplateSpecializationDecl& spec) {
+  std::vector<QualType> out;
+  for (const TemplateArgument& a : spec.getTemplateArgs().asArray()) {
+    if (a.getKind() == TemplateArgument::Type) out.push_back(a.getAsType());
+    if (a.getKind() == TemplateArgument::Pack)
+      for (const TemplateArgument& b : a.pack_elements()) out.push_back(b.getAsType());
+  }
+  return out;
+}
+std::string tupleField(const ClassTemplateSpecializationDecl& spec, std::size_t i) {
+  if (spec.getName() == "pair") return i == 0 ? "first" : "second";
+  return "e" + std::to_string(i);
+}
 const ClassTemplateSpecializationDecl* vectorSpec(const CXXRecordDecl* rd) {
   const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(rd);
   if (spec == nullptr || spec->getSpecializedTemplate()->getQualifiedNameAsString() != "std::vector")
@@ -1079,12 +1104,203 @@ class Translator {
     return a + ".v[" + k + "]";
   }
 
+  // --- std::pair och std::tuple (SLV-56) -------------------------------------
+
+  Text tupleStruct(const ClassTemplateSpecializationDecl& spec) {
+    std::string name = "struct t_" + ident(recordName(spec)) + "_" + hash8(usrOf(spec));
+    if (types_.contains(name)) return name;
+    std::string fields;
+    std::vector<QualType> els = tupleElements(spec);
+    for (std::size_t i = 0; i < els.size(); ++i) {
+      if (els[i]->isReferenceType()) return fail(recordName(spec) + " with a reference element (not translated yet)");
+      TRY(t, cType(els[i]));
+      fields += "  " + t + " " + tupleField(spec, i) + ";\n";
+    }
+    if (fields.empty()) fields = "  char pork_empty;\n";
+    types_.insert(name);
+    out_.decls.emplace_back(name, name + " {\n" + fields + "};\n");
+    return name;
+  }
+
+  // (T){x0, x1, ...} ur argumenten, var och en konverterad till elementets typ.
+  Text tupleOf(QualType t, const std::vector<const Expr*>& args) {
+    const auto* spec = tupleSpec(t);
+    std::vector<QualType> els = tupleElements(*spec);
+    if (args.size() != els.size()) return fail("constructor of " + recordName(*spec) + " with " +
+                                               std::to_string(args.size()) + " arguments");
+    TRY(ct, cType(t.getNonReferenceType().getUnqualifiedType()));
+    std::string parts;
+    for (std::size_t i = 0; i < els.size(); ++i) {
+      const Expr* a = args[i];
+      if (const auto* lit = dyn_cast<StringLiteral>(a->IgnoreParenImpCasts()); lit != nullptr && stringSpec(els[i])) {
+        TRY(x, stringLiteral(*stringSpec(els[i]), *lit));
+        parts += (i ? ", " : "") + x;
+        continue;
+      }
+      if (els[i]->getAsCXXRecordDecl() != nullptr &&
+          !ctx_.hasSameType(a->getType().getNonReferenceType().getUnqualifiedType().getCanonicalType(),
+                            els[i].getCanonicalType()) &&
+          !isa<CXXConstructExpr>(a->IgnoreImplicit()))
+        return fail("element of " + recordName(*spec) + " converted from " + a->getType().getAsString());
+      TRY(x, optionalPayload(a, els[i]));
+      parts += (i ? ", " : "") + x;
+    }
+    return "((" + ct + "){" + parts + "})";
+  }
+
+  Text tupleConstruct(const CXXConstructExpr& c, const ClassTemplateSpecializationDecl& spec) {
+    const CXXConstructorDecl* ctor = c.getConstructor();
+    std::vector<const Expr*> args;
+    for (const Expr* a : c.arguments())
+      if (!isa<CXXDefaultArgExpr>(a)) args.push_back(a);
+    if (args.size() == 1 && tupleSpec(args[0]->getType()) == &spec) return expr(args[0]);  // kopia, flytt
+    if (args.empty()) {  // pair(), tuple(): värdeinitierade element
+      TRY(ct, cType(c.getType()));
+      std::string parts;
+      std::vector<QualType> els = tupleElements(spec);
+      for (std::size_t i = 0; i < els.size(); ++i) {
+        TRY(x, valueInit(els[i]));
+        parts += (i ? ", " : "") + x;
+      }
+      return "((" + ct + "){" + (parts.empty() ? "0" : parts) + "})";
+    }
+    (void)ctor;
+    for (const Expr* a : args)
+      if (tupleSpec(a->getType()) != nullptr) return fail("constructor of " + recordName(spec) + " from another tuple");
+    return tupleOf(c.getType(), args);
+  }
+
+  // Index för std::get<I> eller std::get<T> på en pair/tuple.
+  std::optional<std::size_t> tupleIndex(const FunctionDecl& callee, const ClassTemplateSpecializationDecl& spec) {
+    const TemplateArgumentList* targs = callee.getTemplateSpecializationArgs();
+    if (targs == nullptr || targs->size() == 0) return std::nullopt;
+    const TemplateArgument& a = targs->get(0);
+    if (a.getKind() == TemplateArgument::Integral) return a.getAsIntegral().getZExtValue();
+    if (a.getKind() != TemplateArgument::Type) return std::nullopt;
+    std::vector<QualType> els = tupleElements(spec);
+    std::optional<std::size_t> hit;
+    for (std::size_t i = 0; i < els.size(); ++i)
+      if (ctx_.hasSameType(els[i].getCanonicalType(), a.getAsType().getCanonicalType())) {
+        if (hit) return std::nullopt;
+        hit = i;
+      }
+    return hit;
+  }
+
+  // a == b elementvis: tal, enum, std::string och nästlade par/tupler.
+  Text elementEq(QualType t, const std::string& a, const std::string& b) {
+    t = t.getCanonicalType().getUnqualifiedType();
+    if (t->isArithmeticType() || t->isEnumeralType()) return "(" + a + " == " + b + ")";
+    if (const auto* spec = stringSpec(t)) {
+      TRY(name, cType(ctx_.getCanonicalTagType(spec)));
+      return optionalHelper(name) + "__eq(" + a + ", " + b + ")";
+    }
+    if (const auto* spec = tupleSpec(t)) {
+      std::vector<QualType> els = tupleElements(*spec);
+      std::string out = "1";
+      for (std::size_t i = 0; i < els.size(); ++i) {
+        std::string f = "." + tupleField(*spec, i);
+        TRY(e, elementEq(els[i], a + f, b + f));
+        out += " && " + e;
+      }
+      return "(" + out + ")";
+    }
+    return fail("comparison of " + t.getAsString() + " (not translated yet)");
+  }
+
+  // Lexikografisk ordning för heltal, enum och nästlade par/tupler: -1, 0, 1.
+  Text elementOrder(QualType t, const std::string& a, const std::string& b) {
+    t = t.getCanonicalType().getUnqualifiedType();
+    if (t->isIntegralOrEnumerationType())
+      return "(" + a + " < " + b + " ? -1 : " + b + " < " + a + " ? 1 : 0)";
+    if (const auto* spec = tupleSpec(t)) {
+      std::vector<QualType> els = tupleElements(*spec);
+      std::string out = "0";
+      for (std::size_t i = els.size(); i-- > 0;) {
+        std::string f = "." + tupleField(*spec, i);
+        TRY(e, elementOrder(els[i], a + f, b + f));
+        out = "(" + e + " != 0 ? " + e + " : " + out + ")";
+      }
+      return out;
+    }
+    return fail("ordering of " + t.getAsString() + " (not translated yet)");
+  }
+
+  // Fria funktioner: make_pair, make_tuple, get, ==, !=.
+  std::optional<Text> tupleFunction(const CallExpr& c, const FunctionDecl& callee) {
+    std::string n = callee.getQualifiedNameAsString();
+    if ((n == "std::make_pair" || n == "std::make_tuple") && tupleSpec(c.getType()) != nullptr) {
+      std::vector<const Expr*> args(c.arg_begin(), c.arg_end());
+      return tupleOf(c.getType(), args);
+    }
+    if (n == "std::get" && c.getNumArgs() == 1) {
+      const auto* spec = tupleSpec(c.getArg(0)->getType());
+      if (spec == nullptr) return std::nullopt;
+      auto i = tupleIndex(callee, *spec);
+      if (!i) return Text(fail("std::get on " + recordName(*spec)));
+      auto o = expr(c.getArg(0));
+      if (!o) return o;
+      return Text(*o + "." + tupleField(*spec, *i));
+    }
+    const auto* oc = dyn_cast<CXXOperatorCallExpr>(&c);
+    if (oc == nullptr || c.getNumArgs() != 2) return std::nullopt;
+    OverloadedOperatorKind op = oc->getOperator();
+    if (op != OO_EqualEqual && op != OO_ExclaimEqual) return std::nullopt;
+    const auto* spec = tupleSpec(c.getArg(0)->getType());
+    if (spec == nullptr || tupleSpec(c.getArg(1)->getType()) != spec) return std::nullopt;
+    auto ct = cType(ctx_.getCanonicalTagType(spec));
+    if (!ct) return Text(std::unexpected(ct.error()));
+    auto x = expr(c.getArg(0));
+    if (!x) return x;
+    auto y = expr(c.getArg(1));
+    if (!y) return y;
+    std::string k = std::to_string(++loops_);
+    std::string a = "pork_ta" + k, b = "pork_tb" + k;
+    auto eq = elementEq(ctx_.getCanonicalTagType(spec), a, b);
+    if (!eq) return eq;
+    return Text("({ " + *ct + " " + a + " = " + *x + "; " + *ct + " " + b + " = " + *y + "; " +
+                (op == OO_ExclaimEqual ? "!" : "") + *eq + "; })");
+  }
+
+  std::optional<Text> tupleRelational(const CXXRewrittenBinaryOperator& rw) {
+    CXXRewrittenBinaryOperator::DecomposedForm d = rw.getDecomposedForm();
+    if (!BinaryOperator::isRelationalOp(d.Opcode)) return std::nullopt;
+    const auto* spec = tupleSpec(d.LHS->getType());
+    if (spec == nullptr || tupleSpec(d.RHS->getType()) != spec) return std::nullopt;
+    auto ct = cType(ctx_.getCanonicalTagType(spec));
+    if (!ct) return Text(std::unexpected(ct.error()));
+    auto x = expr(d.LHS);
+    if (!x) return x;
+    auto y = expr(d.RHS);
+    if (!y) return y;
+    std::string k = std::to_string(++loops_);
+    std::string a = "pork_ta" + k, b = "pork_tb" + k;
+    auto ord = elementOrder(ctx_.getCanonicalTagType(spec), a, b);
+    if (!ord) return ord;
+    return Text("({ " + *ct + " " + a + " = " + *x + "; " + *ct + " " + b + " = " + *y + "; (" + *ord + " " +
+                BinaryOperator::getOpcodeStr(d.Opcode).str() + " 0); })");
+  }
+
+  Text tupleCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first) {
+    std::string member = memberName(md);
+    unsigned nargs = c.getNumArgs() - first;
+    if (member == "operator=" && nargs == 1 && tupleSpec(c.getArg(first)->getType()) == tupleSpec(object->getType())) {
+      if (!isPath(object)) return fail(recordName(*tupleSpec(object->getType())) + "::operator= on a temporary");
+      TRY(o, expr(object));
+      TRY(x, expr(c.getArg(first)));
+      return "(" + o + " = " + x + ")";
+    }
+    if (member == "swap" && nargs == 1) return swapPaths(object, c.getArg(first), recordName(*md.getParent()) + "::swap");
+    return fail(recordName(*md.getParent()) + "::" + member + " (not translated yet)");
+  }
+
   Text record(const CXXRecordDecl& decl) {
     const CXXRecordDecl* rd = decl.getDefinition();
     if (rd == nullptr) return fail("incomplete type " + recordName(decl));
     if (const auto* spec = optionalSpec(rd)) return optionalStruct(*spec);
     if (const auto* spec = sequenceSpec(rd)) return vectorStruct(*spec);
     if (const auto* spec = variantSpec(rd)) return variantStruct(*spec);
+    if (const auto* spec = tupleSpec(rd)) return tupleStruct(*spec);
     if (const auto* spec = constSpanSpec(ctx_.getCanonicalTagType(rd))) return spanStruct(*spec);
     if (const auto* spec = viewSpec(ctx_.getCanonicalTagType(rd))) return viewStruct(*spec);
     if (sm_.isInSystemHeader(rd->getLocation()))
@@ -1641,6 +1857,16 @@ class Translator {
     t = t.getCanonicalType().getUnqualifiedType();
     if (optionalSpec(t) || sequenceSpec(t)) return zero(t);
     if (const auto* spec = variantSpec(t)) return variantDefault(*spec);
+    if (const auto* spec = tupleSpec(t)) {
+      TRY(ct, cType(t));
+      std::string parts;
+      std::vector<QualType> els = tupleElements(*spec);
+      for (std::size_t i = 0; i < els.size(); ++i) {
+        TRY(x, valueInit(els[i]));
+        parts += (i ? ", " : "") + x;
+      }
+      return "((" + ct + "){" + (parts.empty() ? "0" : parts) + "})";
+    }
     const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
     if (rd == nullptr) return zero(t);
     rd = rd->getDefinition();
@@ -2892,6 +3118,12 @@ class Translator {
     }
     if (const auto* spec = optionalSpec(dyn_cast_or_null<CXXRecordDecl>(tag)))
       return assumeValid(optionalValue(*spec), path + ".v");
+    if (const auto* spec = tupleSpec(dyn_cast_or_null<CXXRecordDecl>(tag))) {
+      std::string out;
+      std::vector<QualType> els = tupleElements(*spec);
+      for (std::size_t i = 0; i < els.size(); ++i) out += assumeValid(els[i], path + "." + tupleField(*spec, i));
+      return out;
+    }
     if (const auto* spec = variantSpec(dyn_cast_or_null<CXXRecordDecl>(tag))) {
       std::vector<QualType> alts = variantAlternatives(*spec);
       std::string out = "  __CPROVER_assume(" + path + ".index < " + std::to_string(alts.size()) + "ul);\n";
@@ -3050,6 +3282,7 @@ class Translator {
       if (auto r = iterRelational(*rw)) return *r;  // SLV-48
       if (auto r = seqRelational(*rw)) return *r;
       if (auto r = arrayRelational(*rw)) return *r;
+      if (auto r = tupleRelational(*rw)) return *r;
       return expr(rw->getSemanticForm());  // a != b -> !(a == b)
     }  // a != b -> !(a == b)
     if (const auto* p = dyn_cast<ParenExpr>(e)) {
@@ -3323,6 +3556,16 @@ class Translator {
     const ValueDecl* decl = d.getDecl();
     if (auto it = overrides_.find(decl); it != overrides_.end()) return it->second;
     if (const auto* ec = dyn_cast<EnumConstantDecl>(decl)) return intLiteral(ec->getInitVal(), d.getType());
+    // STN-84: en bindning är sitt bindningsuttryck; för en tuple-lik typ
+    // std::get<i> på den dolda variabeln (hållarvariabelns initierare).
+    if (const auto* bd = dyn_cast<BindingDecl>(decl)) {
+      if (const VarDecl* holding = bd->getHoldingVar()) {
+        if (holding->getInit() == nullptr) return fail("structured binding '" + bd->getNameAsString() + "'");
+        return expr(holding->getInit());
+      }
+      if (bd->getBinding() == nullptr) return fail("structured binding '" + bd->getNameAsString() + "'");
+      return expr(bd->getBinding());
+    }
     const auto* vd = dyn_cast<VarDecl>(decl);
     if (vd == nullptr) return fail("reference to " + decl->getNameAsString());
     if (iters_.contains(vd)) return fail("iterator '" + vd->getNameAsString() + "' used as a value (not translated yet)");
@@ -3574,6 +3817,7 @@ class Translator {
       if (auto r = stringFunction(c)) return *r;
       if (auto r = viewFunction(c)) return *r;
       if (auto r = arrayFunction(c, *callee)) return *r;
+      if (auto r = tupleFunction(c, *callee)) return *r;
     }
 
     const Expr* object = nullptr;
@@ -3594,6 +3838,7 @@ class Translator {
     if (const auto* md = dyn_cast<CXXMethodDecl>(callee); md != nullptr && md->isInstance()) {
       if (const auto* spec = optionalSpec(md->getParent()))
         return optionalCall(c, *md, object, first, *spec);
+      if (tupleSpec(md->getParent()) != nullptr) return tupleCall(c, *md, object, first);
       if (const auto* conv = dyn_cast<CXXConversionDecl>(md);
           conv != nullptr && stringSpec(md->getParent()) != nullptr && viewSpec(conv->getConversionType()) != nullptr)
         return viewFromString(conv->getConversionType(), object);
@@ -3752,6 +3997,7 @@ class Translator {
     }
     if (const auto* spec = optionalSpec(ctor->getParent()); spec != nullptr && !ctor->isCopyOrMoveConstructor())
       return optionalConstruct(c, *spec);
+    if (const auto* spec = tupleSpec(ctor->getParent())) return tupleConstruct(c, *spec);
     // std::array<P, N> a; med P en klass: P:s standardkonstruktor för varje
     // element (den egna i tur och ordning, annars fältinitierarna).
     if (const ConstantArrayType* at = ownedArray(c.getType());

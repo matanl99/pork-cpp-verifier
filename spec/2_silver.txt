@@ -443,6 +443,26 @@ and `s.replace(pos, 0, str)` (SLV-47) with the member's name in the
 message (`std::string::erase throws std::out_of_range: pos > size()`). Not
 translated yet: insert(p, n, x), insert(p, i, j), emplace, and comparators.
 
+SLV-56  std::pair, std::tuple and structured bindings
+std::pair<A, B> shall be a C struct with the fields `first` and `second`,
+std::tuple<T...> a C struct with one field per element; elements of a
+reference type are not translated yet. Construction from one value per
+element (converted to the element's type), std::make_pair, std::make_tuple,
+copy, move and assignment shall be exact, and pair() and tuple()
+value-initialize the elements. `std::get<I>(t)` and `std::get<T>(t)` (T
+the type of exactly one element) shall be the element, also as a target of
+assignment. `a == b` and `a != b` shall compare the elements (numbers,
+enumerations, std::string and nested pairs and tuples); `a < b`, `<=`, `>`,
+`>=` (also through the C++20 rewrite to <=>) shall be the lexicographic
+order for elements that are integers, enumerations or nested pairs and
+tuples of them. `a.swap(b)` and `std::swap(a, b)` exchange the values.
+Input pairs and tuples are valid element by element. A structured binding
+(STN-84) shall be its binding expression: the field of the hidden variable,
+or for a tuple-like type the element std::get gives, so that a binding of a
+copy changes the copy and a binding of `auto&` the bound object. Not
+translated yet: construction from another pair or tuple of other types,
+std::tie and std::forward_as_tuple.
+
 SLV-54  Search, order and substr on strings and views
 On a std::string or a std::string_view, find and rfind (a character, or a
 string, view or literal, with an optional position; rfind's default is
