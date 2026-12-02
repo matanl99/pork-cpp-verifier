@@ -212,7 +212,8 @@ substr(pos, n) shall check `pos <= size()` (it throws std::out_of_range,
 SLV-43) and give at most n characters from pos; remove_prefix and
 remove_suffix shall check `n <= size()`. A range-for over a view that is a
 path shall run size() times. std::string(v) shall copy the characters
-(longer than N is a finding). Other members (find, starts_with, data, ...)
+(longer than N is a finding). find, rfind, contains, starts_with,
+ends_with and <, <=, >, >= are SLV-54. Other members (data, compare, ...)
 are not translated yet.
 
 SLV-50  Observing pointers
@@ -409,3 +410,20 @@ vector a finding as for push_back. Other arguments to emplace_back are not
 translated yet (a C cast is not the C++ conversion). `v.reserve(n)` shall
 change neither size nor elements; length_error for n > max_size() is not
 modelled, like bad_alloc.
+
+SLV-54  Search, order and substr on strings and views
+On a std::string or a std::string_view, find and rfind (a character, or a
+string, view or literal, with an optional position; rfind's default is
+npos), contains, starts_with and ends_with shall give the result of
+[string.find] / [string.view.find] exactly, and a < b, a <= b, a > b,
+a >= b (two strings, two views, or one of them and a literal, also through
+the C++20 rewrite to <=>) the lexicographic order with characters compared
+as unsigned char ([char.traits.specializations.char]). None has a
+precondition. `s.substr(pos, n)` on a std::string shall check
+`pos <= size()` (it throws std::out_of_range, SLV-43:
+`std::string::substr throws std::out_of_range: pos > size()`) and give a
+new string of the min(n, size() - pos) characters from pos. The search and
+order functions are C functions shared by both types (contracts/
+pork_string.h), checked against the C++ standard library for every string
+up to length 5 over an alphabet with a character above 127 (unit test
+PorkString).

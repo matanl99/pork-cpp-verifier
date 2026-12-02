@@ -1,0 +1,2 @@
+// Genererad av CMake ur contracts/pork_string.h. Ändra inte här.
+inline constexpr const char* kPorkStringC = R"pork_string(@PORK_STRING_H@)pork_string";

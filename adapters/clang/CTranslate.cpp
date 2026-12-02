@@ -1,4 +1,5 @@
 #include "CTranslate.hpp"
+#include "PorkStringText.inc"
 
 #include "Assert.hpp"
 #include "Dispatch.hpp"
@@ -1257,10 +1258,138 @@ class Translator {
            ", " + quoted(vectorGrowMessage("std::string")) + "); " + h + "__append(&" + o + ", pork_sx); })";
   }
 
+  // contracts/pork_string.h (kPorkStringC) en gång i programmet: sökning och
+  // ordning för std::string och std::string_view, testade mot libstdc++
+  // (tests/unit/PorkStringTest.cpp).
+  void needStringHelpers() {
+    const std::string key = "pork_string_h";
+    if (std::ranges::none_of(out_.decls, [&](const auto& d) { return d.first == key; }))
+      out_.decls.emplace_back(key, std::string(kPorkStringC) + "\n");
+  }
+
+  // `CT var = x; ` för en teckenföljd som operand: en std::string, en
+  // std::string_view eller en strängliteral (som sträng när objektet är en
+  // sträng, `spec`, annars som en vy av typen `viewType`).
+  Text seqDecl(const Expr* e, const ClassTemplateSpecializationDecl* spec, QualType viewType, const std::string& var) {
+    if (const auto* lit = dyn_cast<StringLiteral>(e->IgnoreParenImpCasts())) {
+      if (spec != nullptr) {
+        TRY(t, cType(ctx_.getCanonicalTagType(spec)));
+        TRY(x, stringLiteral(*spec, *lit));
+        return t + " " + var + " = " + x + "; ";
+      }
+      TRY(t, cType(viewType));
+      TRY(x, viewLiteral(viewType, *lit));
+      return t + " " + var + " = " + x + "; ";
+    }
+    QualType t = e->getType().getNonReferenceType().getUnqualifiedType();
+    if (stringSpec(t) == nullptr && viewSpec(t) == nullptr)
+      return fail("operand of type " + e->getType().getAsString() + " (expected a string, a string_view or a literal)");
+    TRY(ct, cType(t));
+    TRY(x, expr(e));
+    return ct + " " + var + " = " + x + "; ";
+  }
+
+  // find, rfind, contains, starts_with, ends_with på en sträng eller en vy
+  // ([string.find], [string.view.find], [string.starts.with] ...): ett tecken
+  // eller en teckenföljd, och en position (standard 0, för rfind npos). Inga
+  // förvillkor. nullopt för andra medlemmar och överlagringar.
+  std::optional<Text> searchCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first,
+                                 const ClassTemplateSpecializationDecl* spec) {
+    std::string member = memberName(md);
+    static const std::set<std::string> members = {"find", "rfind", "contains", "starts_with", "ends_with"};
+    if (!members.contains(member)) return std::nullopt;
+    unsigned nargs = c.getNumArgs() - first;
+    auto given = [&](unsigned i) { return i < nargs && !isa<CXXDefaultArgExpr>(c.getArg(first + i)); };
+    bool takesPos = member == "find" || member == "rfind";
+    if (nargs < 1 || nargs > (takesPos ? 2u : 1u)) return std::nullopt;
+    QualType ot = object->getType().getNonReferenceType().getUnqualifiedType();
+    QualType viewType = viewSpec(ot) != nullptr ? ot : QualType();
+    auto ct = cType(ot);
+    if (!ct) return Text(std::unexpected(ct.error()));
+    auto o = expr(object);
+    if (!o) return o;
+    std::string k = std::to_string(++loops_);
+    std::string w = "pork_so" + k, x = "pork_sx" + k, pv = "pork_sp" + k;
+    const Expr* arg = c.getArg(first);
+    bool isChar = arg->getType()->isAnyCharacterType();
+    std::string decl;
+    if (isChar) {
+      auto v = expr(arg);
+      if (!v) return v;
+      decl = "char " + x + " = (char)(" + *v + "); ";
+    } else {
+      auto d = seqDecl(arg, viewType.isNull() ? spec : nullptr, viewType, x);
+      if (!d) return d;
+      decl = *d;
+    }
+    std::string pos = member == "rfind" ? "PORK_NPOS" : "0ul";
+    if (given(1)) {
+      auto v = expr(c.getArg(first + 1));
+      if (!v) return v;
+      pos = "(unsigned long)(" + *v + ")";
+    }
+    needStringHelpers();
+    std::string hay = w + ".data, " + w + ".size, ";
+    std::string needle = isChar ? x : x + ".data, " + x + ".size";
+    std::string call;
+    if (member == "starts_with" || member == "ends_with") {
+      call = isChar ? "(" + w + ".size > 0 && " + w + ".data[" + (member == "starts_with" ? "0" : w + ".size - 1") +
+                          "] == " + x + ")"
+                    : "(_Bool)pork_s_" + member + "(" + hay + needle + ")";
+    } else {
+      std::string fn = std::string("pork_s_") + (member == "rfind" ? "rfind" : "find") + (isChar ? "_char" : "");
+      call = fn + "(" + hay + needle + ", " + pv + ")";
+      if (member == "contains") call = "(" + call + " != PORK_NPOS)";
+    }
+    return Text("({ " + *ct + " " + w + " = " + *o + "; " + decl + "unsigned long " + pv + " = " + pos + "; " + call +
+                "; })");
+  }
+
+  // substr(pos, count) på en sträng ([string.substr]): out_of_range om pos >
+  // size() (ett kast, SLV-43), annars de min(count, size() - pos) tecknen från
+  // pos i en ny sträng.
+  Text stringSubstr(const CallExpr& c, const Expr* object, unsigned first, const ClassTemplateSpecializationDecl& spec) {
+    unsigned nargs = c.getNumArgs() - first;
+    auto given = [&](unsigned i) { return i < nargs && !isa<CXXDefaultArgExpr>(c.getArg(first + i)); };
+    TRY(name, cType(ctx_.getCanonicalTagType(&spec)));
+    TRY(o, expr(object));
+    TRY(z, zero(ctx_.getCanonicalTagType(&spec)));
+    std::string pos = "0ul", count = "(unsigned long)-1";
+    if (given(0)) {
+      TRY(x, expr(c.getArg(first)));
+      pos = "(unsigned long)(" + x + ")";
+    }
+    if (given(1)) {
+      TRY(x, expr(c.getArg(first + 1)));
+      count = "(unsigned long)(" + x + ")";
+    }
+    std::string k = std::to_string(++loops_);
+    std::string w = "pork_bw" + k, p = "pork_bp" + k, r = "pork_br" + k, t = "pork_bt" + k, i = "pork_bi" + k;
+    return "({ " + name + " " + w + " = " + o + "; unsigned long " + p + " = " + pos + "; __CPROVER_assert(" + p +
+           " <= " + w + ".size, " + quoted("std::string::substr throws std::out_of_range: pos > size()") + "); if (" +
+           p + " > " + w + ".size) " + p + " = " + w + ".size; unsigned long " + r + " = " + w + ".size - " + p +
+           "; if (" + count + " < " + r + ") " + r + " = " + count + "; " + name + " " + t + " = " + z +
+           "; for (unsigned long " + i + " = 0; " + i + " < " + r + "; ++" + i + ") " + t + ".data[" + i + "] = " +
+           w + ".data[" + p + " + " + i + "]; " + t + ".size = " + r + "; " + t + "; })";
+  }
+
+  // a < b, a <= b, a > b, a >= b för två strängar eller två vyer (lexikografiskt,
+  // tecken som unsigned char).
+  Text seqOrder(OverloadedOperatorKind op, const std::string& ct, const std::string& x, const std::string& y) {
+    needStringHelpers();
+    const char* rel = op == OO_Less ? " < 0" : op == OO_LessEqual ? " <= 0" : op == OO_Greater ? " > 0" : " >= 0";
+    std::string k = std::to_string(++loops_);
+    std::string a = "pork_oa" + k, b = "pork_ob" + k;
+    return "({ " + ct + " " + a + " = " + x + "; " + ct + " " + b + " = " + y + "; (pork_s_compare(" + a + ".data, " +
+           a + ".size, " + b + ".data, " + b + ".size)" + rel + "); })";
+  }
+
   Text stringCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first,
                   const ClassTemplateSpecializationDecl& spec) {
     std::string member = memberName(md);
     unsigned nargs = c.getNumArgs() - first;
+    if (auto r = searchCall(c, md, object, first, &spec)) return *r;
+    if (member == "substr" && nargs <= 2) return stringSubstr(c, object, first, spec);
     if (member == "length" && nargs == 0) {
       TRY(o, expr(object));
       return o + ".size";
@@ -1384,13 +1513,15 @@ class Translator {
     if (spec == nullptr) spec = stringSpec(b->getType());
     if (spec == nullptr) return std::nullopt;
     OverloadedOperatorKind op = oc->getOperator();
-    if (op != OO_EqualEqual && op != OO_ExclaimEqual && op != OO_Plus) return std::nullopt;
+    bool order = op == OO_Less || op == OO_LessEqual || op == OO_Greater || op == OO_GreaterEqual;
+    if (op != OO_EqualEqual && op != OO_ExclaimEqual && op != OO_Plus && !order) return std::nullopt;
     auto name = cType(ctx_.getCanonicalTagType(spec));
     if (!name) return Text(std::unexpected(name.error()));
     auto x = stringArg(*spec, a);
     if (!x) return x;
     auto y = stringArg(*spec, b);
     if (!y) return y;
+    if (order) return seqOrder(op, *name, *x, *y);
     if (op == OO_Plus) {
       auto app = stringAppend(*spec, "pork_sa", *y);
       if (!app) return app;
@@ -1605,6 +1736,7 @@ class Translator {
   // Metoder på en vy. Objektet utvärderas en gång (en temporär), utom där
   // metoden ändrar vyn (remove_prefix/suffix, =): där är det en väg.
   Text viewCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first) {
+    if (auto r = searchCall(c, md, object, first, nullptr)) return *r;
     std::string member = memberName(md);
     unsigned nargs = c.getNumArgs() - first;
     auto given = [&](unsigned i) { return i < nargs && !isa<CXXDefaultArgExpr>(c.getArg(first + i)); };
@@ -1668,13 +1800,15 @@ class Translator {
     if (oc == nullptr || c.getNumArgs() != 2) return std::nullopt;
     if (viewSpec(c.getArg(0)->getType()) == nullptr || viewSpec(c.getArg(1)->getType()) == nullptr) return std::nullopt;
     OverloadedOperatorKind op = oc->getOperator();
-    if (op != OO_EqualEqual && op != OO_ExclaimEqual) return std::nullopt;
+    bool order = op == OO_Less || op == OO_LessEqual || op == OO_Greater || op == OO_GreaterEqual;
+    if (op != OO_EqualEqual && op != OO_ExclaimEqual && !order) return std::nullopt;
     auto name = cType(c.getArg(0)->getType().getNonReferenceType().getUnqualifiedType());
     if (!name) return Text(std::unexpected(name.error()));
     auto x = expr(c.getArg(0));
     if (!x) return x;
     auto y = expr(c.getArg(1));
     if (!y) return y;
+    if (order) return seqOrder(op, *name, *x, *y);
     return Text(std::string(op == OO_ExclaimEqual ? "!" : "") + optionalHelper(*name) + "__eq(" + *x + ", " + *y + ")");
   }
 
@@ -2417,6 +2551,35 @@ class Translator {
                 ")");
   }
 
+  // a < b med C++20-omskrivning ((a <=> b) < 0) på strängar och vyer: tecknet
+  // av pork_s_compare. Operanderna är strängar, vyer eller literaler.
+  std::optional<Text> seqRelational(const CXXRewrittenBinaryOperator& rw) {
+    CXXRewrittenBinaryOperator::DecomposedForm d = rw.getDecomposedForm();
+    if (!BinaryOperator::isRelationalOp(d.Opcode)) return std::nullopt;
+    auto kind = [](const Expr* e) {
+      QualType t = e->getType().getNonReferenceType();
+      if (stringSpec(t) != nullptr) return 1;
+      if (viewSpec(t) != nullptr) return 2;
+      if (isa<StringLiteral>(e->IgnoreParenImpCasts())) return 3;
+      return 0;
+    };
+    int l = kind(d.LHS), r = kind(d.RHS);
+    if (l == 0 || r == 0 || (l == 3 && r == 3)) return std::nullopt;
+    const Expr* str = l == 1 ? d.LHS : r == 1 ? d.RHS : nullptr;
+    const Expr* view = l == 2 ? d.LHS : r == 2 ? d.RHS : nullptr;
+    const ClassTemplateSpecializationDecl* spec = str != nullptr ? stringSpec(str->getType()) : nullptr;
+    QualType viewType = view != nullptr ? view->getType().getNonReferenceType().getUnqualifiedType() : QualType();
+    std::string k = std::to_string(++loops_);
+    std::string a = "pork_oa" + k, b = "pork_ob" + k;
+    auto da = seqDecl(d.LHS, spec, viewType, a);
+    if (!da) return da;
+    auto db = seqDecl(d.RHS, spec, viewType, b);
+    if (!db) return db;
+    needStringHelpers();
+    return Text("({ " + *da + *db + "(pork_s_compare(" + a + ".data, " + a + ".size, " + b + ".data, " + b +
+                ".size) " + BinaryOperator::getOpcodeStr(d.Opcode).str() + " 0); })");
+  }
+
   // std::visit(f, v) -> (v.index == 0 ? f0(..., v.u.a0) : f1(..., v.u.a1)).
   Text visit(const CallExpr& c) {
     if (c.getNumArgs() != 2) return fail("std::visit with more than one variant");
@@ -2644,6 +2807,7 @@ class Translator {
     }
     if (const auto* rw = dyn_cast<CXXRewrittenBinaryOperator>(e)) {
       if (auto r = iterRelational(*rw)) return *r;  // SLV-48
+      if (auto r = seqRelational(*rw)) return *r;
       return expr(rw->getSemanticForm());  // a != b -> !(a == b)
     }  // a != b -> !(a == b)
     if (const auto* p = dyn_cast<ParenExpr>(e)) {

@@ -69,6 +69,12 @@ add_library(pork_clang STATIC
   adapters/clang/FlowBuild.cpp
   adapters/clang/ClangFactsSource.cpp)
 target_include_directories(pork_clang PUBLIC adapters/clang)
+# contracts/pork_string.h ordagrant i pork (CTranslate, kPorkStringC): texten
+# hamnar i C-programmet och därmed i cachenyckeln.
+file(READ ${CMAKE_CURRENT_SOURCE_DIR}/contracts/pork_string.h PORK_STRING_H)
+configure_file(adapters/clang/PorkStringText.inc.in ${CMAKE_CURRENT_BINARY_DIR}/generated/PorkStringText.inc @ONLY)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS contracts/pork_string.h)
+target_include_directories(pork_clang PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
 target_include_directories(pork_clang SYSTEM PUBLIC ${CLANG_INCLUDE_DIRS} ${LLVM_INCLUDE_DIRS})
 target_link_libraries(pork_clang PUBLIC pork_core clang-cpp LLVM)
 target_compile_options(pork_clang PRIVATE -Wall -Wextra -Wpedantic)
@@ -138,7 +144,8 @@ add_executable(pork_unit_tests
   tests/unit/EsbmcProverTest.cpp
   tests/unit/SilverTest.cpp
   tests/unit/TextReportTest.cpp
-  tests/unit/TrustFileTest.cpp)
+  tests/unit/TrustFileTest.cpp
+  tests/unit/PorkStringTest.cpp)
 target_link_libraries(pork_unit_tests PRIVATE pork_core pork_text pork_cache pork_cbmc pork_esbmc LLVM GTest::gtest_main)
 target_include_directories(pork_unit_tests SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
 include(GoogleTest)
