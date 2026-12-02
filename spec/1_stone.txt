@@ -297,8 +297,8 @@ a local returned; an assignment to the parameter inside the function
 replaces its value as for a local pointer.
 Null shall be followed by STN-89 as for a local pointer: `&x`, `this`, a
 string literal, an array and `std::addressof(x)` are non-null; `nullptr`, a
-call of an own function returning a pointer (STN-11) and a free std function
-returning a pointer (`std::get_if`, `std::strchr`) may be null;
+call of an own function returning a pointer (STN-11, unless STN-140) and a free
+std function returning a pointer (`std::get_if`, `std::strchr`) may be null;
 `std::to_address(p)` and `std::launder(p)` are null when p may be ([pointer.
 conversion], [ptr.launder]); a static member function (`std::char_traits::
 find`) is a free function. `data()` may be null, except on a std::string
@@ -1753,3 +1753,12 @@ the lambda captures by reference borrow anything (`[&w, &v] { return
 w.s.size() + v.size(); }`). A write to a captured variable makes the summary
 unknown (its root belongs to another function), and then STN-116 applies;
 non-const reference arguments are targets as before.
+
+STN-140  Own functions that never return null  [accepts]
+A call of an own function returning a pointer shall be non-null when the
+function's loan summary is known and every return value in it is non-null
+by STN-112 (`&x`, `cond ? &a : &b`, the result of another such function).
+A return that may be null, a pointer parameter returned as it is, a virtual
+function, a function without a definition in the translation unit and a
+call inside the recursion that computes the summary keep STN-112: the
+result may be null.

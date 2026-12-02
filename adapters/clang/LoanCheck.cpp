@@ -423,6 +423,8 @@ struct Summary {
   std::set<Place> requiresFullAbs, requiresAllAbs, exitEmptyAbs;
   bool exitOutsideEmpty = false;
   bool returnsMaybeEmpty = false;
+  // STN-140: varje retur av en pekare är känd icke-null (`&x`, ...).
+  bool returnsNonNull = true;
 };
 
 }  // namespace
@@ -3742,7 +3744,13 @@ class LoanChecker {
       const FunctionDecl* callee = call->getDirectCallee();
       if (callee == nullptr) return Null::maybe;
       bool stdCallee = inStd(*callee) || sm_.isInSystemHeader(callee->getLocation());
-      if (!stdCallee) return Null::maybe;
+      if (!stdCallee) {
+        // STN-140: en egen funktion vars alla returer är kända icke-null
+        // (sammanfattningen; okänd, virtuell, utan definition, rekursion pågår:
+        // kanske null).
+        const Summary* own = ownSummary(callee);
+        return own != nullptr && own->returnsNonNull ? Null::no : Null::maybe;
+      }
       // Också operatorer (unique_ptr::operator->: tomheten följs för sig,
       // STN-89). En statisk medlemsfunktion är en fri funktion
       // (char_traits::find ger null när tecknet saknas).
@@ -4248,6 +4256,7 @@ class LoanChecker {
       escape(refs, st, "returns");
       if (checking_) recordReturns(refs);
       if (!rt->isReferenceType() && containsUnique(rt) && valueMaybeEmpty(v, s)) record_.returnsMaybeEmpty = true;
+      if (rt->isPointerType() && pointerNull(v, s) != Null::no) record_.returnsNonNull = false;
       return;
     }
     // STN-83: ett kast avslutar funktionen (ingen användning efteråt). Det
