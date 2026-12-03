@@ -654,3 +654,11 @@ SLV-72  Converting pairs and tuples
 A std::pair or std::tuple constructed from another pair or tuple with the
 same number of elements (none of class type) shall be translated element by
 element, the source evaluated once, each element converted as in SLV-71.
+
+SLV-73  More std::string insert and replace forms
+std::string::insert(pos, n, c) and replace(pos, count, n, c) shall be
+translated as insert/replace with a string of n copies of c, and
+replace(pos, count, str, pos2, count2) as replace with str.substr(pos2,
+count2) ([string.insert], [string.replace]), with the checks of SLV-47 and
+SLV-55: pos > size() and pos2 > str.size() throw std::out_of_range, and the
+length must stay within --vector-bound.

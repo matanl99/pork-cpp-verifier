@@ -2335,10 +2335,16 @@ class Translator {
       TRY(x, expr(c.getArg(first + 1)));
       count = "(unsigned long)(" + x + ")";
     }
+    return substrValue(name, z, o, pos, count, "std::string::substr throws std::out_of_range: pos > size()");
+  }
+
+  // Delsträngen [pos, pos + min(count, size - pos)) av o; pos > size är ett kast.
+  Text substrValue(const std::string& name, const std::string& z, const std::string& o, const std::string& pos,
+                   const std::string& count, const std::string& message) {
     std::string k = std::to_string(++loops_);
     std::string w = "pork_bw" + k, p = "pork_bp" + k, r = "pork_br" + k, t = "pork_bt" + k, i = "pork_bi" + k;
     return "({ " + name + " " + w + " = " + o + "; unsigned long " + p + " = " + pos + "; __CPROVER_assert(" + p +
-           " <= " + w + ".size, " + quoted("std::string::substr throws std::out_of_range: pos > size()") + "); if (" +
+           " <= " + w + ".size, " + quoted(message) + "); if (" +
            p + " > " + w + ".size) " + p + " = " + w + ".size; unsigned long " + r + " = " + w + ".size - " + p +
            "; if (" + count + " < " + r + ") " + r + " = " + count + "; " + name + " " + t + " = " + z +
            "; for (unsigned long " + i + " = 0; " + i + " < " + r + "; ++" + i + ") " + t + ".data[" + i + "] = " +
@@ -2428,6 +2434,58 @@ class Translator {
       }
       TRY(empty, zero(ctx_.getCanonicalTagType(&spec)));
       return stringReplace(spec, object, pos, cnt, empty, "erase");
+    }
+    // SLV-73: insert(pos, n, c) och replace(pos, count, n, c) med n kopior av c
+    // ([string.insert]/[string.replace]: som replace(pos, count, basic_string(n, c))),
+    // och replace(pos, count, str, pos2, count2) med str.substr(pos2, count2)
+    // (out_of_range om pos2 > str.size()).
+    auto filled = [&](const Expr* n, const Expr* ch) -> Text {
+      TRY(name, cType(ctx_.getCanonicalTagType(&spec)));
+      TRY(z, zero(ctx_.getCanonicalTagType(&spec)));
+      TRY(nx, expr(n));
+      TRY(cx, expr(ch));
+      std::string k = std::to_string(++loops_), t = "pork_ft" + k, m = "pork_fn" + k;
+      return "({ unsigned long " + m + " = (unsigned long)(" + nx + "); __CPROVER_assert(" + m + " <= " + bound() +
+             ", " + quoted(vectorGrowMessage("std::string")) + "); " + name + " " + t + " = " + z + "; " +
+             optionalHelper(name) + "__assign(&" + t + ", " + m + ", " + cx + "); " + t + "; })";
+    };
+    auto isInt = [&](unsigned i) { return c.getArg(first + i)->getType()->isIntegerType(); };
+    auto isChar = [&](unsigned i) { return c.getArg(first + i)->getType()->isAnyCharacterType(); };
+    if (member == "insert" && nargs == 3 && isInt(0) && isInt(1) && !isChar(1) && isChar(2)) {
+      if (!isPath(object)) return fail("std::string::insert on a temporary");
+      TRY(pos, expr(c.getArg(first)));
+      TRY(x, filled(c.getArg(first + 1), c.getArg(first + 2)));
+      return stringReplace(spec, object, pos, "0ul", x, "insert");
+    }
+    if (member == "replace" && nargs == 4 && isInt(0) && isInt(1) && isInt(2) && !isChar(2) && isChar(3)) {
+      if (!isPath(object)) return fail("std::string::replace on a temporary");
+      TRY(pos, expr(c.getArg(first)));
+      TRY(cnt, expr(c.getArg(first + 1)));
+      TRY(x, filled(c.getArg(first + 2), c.getArg(first + 3)));
+      return stringReplace(spec, object, pos, cnt, x, "replace");
+    }
+    if (member == "replace" && (nargs == 4 || nargs == 5) && isInt(0) && isInt(1) &&
+        stringSpec(c.getArg(first + 2)->getType()) != nullptr && isInt(3)) {
+      if (!isPath(object)) return fail("std::string::replace on a temporary");
+      TRY(name, cType(ctx_.getCanonicalTagType(&spec)));
+      TRY(z, zero(ctx_.getCanonicalTagType(&spec)));
+      TRY(pos, expr(c.getArg(first)));
+      TRY(cnt, expr(c.getArg(first + 1)));
+      TRY(str, expr(c.getArg(first + 2)));
+      TRY(pos2, expr(c.getArg(first + 3)));
+      std::string cnt2 = "(unsigned long)-1";
+      if (given(4)) {
+        TRY(x, expr(c.getArg(first + 4)));
+        cnt2 = "(unsigned long)(" + x + ")";
+      }
+      // [string.replace]: pos > size() kastar före pos2 > str.size().
+      TRY(o, expr(object));
+      std::string k = std::to_string(++loops_), q = "pork_rq" + k;
+      TRY(sub, substrValue(name, z, str, "(unsigned long)(" + pos2 + ")", cnt2,
+                           "std::string::replace throws std::out_of_range: pos2 > str.size()"));
+      TRY(rep, stringReplace(spec, object, q, cnt, sub, "replace"));
+      return "({ unsigned long " + q + " = (unsigned long)(" + pos + "); __CPROVER_assert(" + q + " <= " + o +
+             ".size, " + quoted("std::string::replace throws std::out_of_range: pos > size()") + "); " + rep + "; })";
     }
     if (member == "insert" && nargs == 2 && c.getArg(first)->getType()->isIntegerType() &&
         !c.getArg(first + 1)->getType()->isIntegerType()) {
