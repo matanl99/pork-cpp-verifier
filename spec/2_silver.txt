@@ -730,3 +730,10 @@ std::array<T, 0> shall be translated like other std::array<T, N>: size() is
 back() and every index are findings ([array.zero]: front and back are
 undefined). Its C struct has a one-element array that is never used, since
 C has no arrays of zero elements; `{}` initializes nothing.
+
+SLV-80  std::string::replace with an iterator range
+s.replace(i1, i2, str), s.replace(i1, i2, "literal") and
+s.replace(i1, i2, n, c) shall be translated as
+s.replace(i1 - begin(), i2 - i1, ...) ([string.replace]), with the
+precondition that [i1, i2) is a valid range (i1 <= i2) as a finding.
+Other replacements (a pointer, an initializer list) are not translated.

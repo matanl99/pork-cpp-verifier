@@ -63,6 +63,11 @@ owner before_begin cbefore_begin : access
 # basic_string(j1, j2)). (i1, i2) är ett intervall i strängen, (j1, j2) ett
 # intervall var som helst (också i strängen: kopian görs först).
 owner replace(iterator,iterator,iterator,iterator) : default range interval(0,1) interval(2,3)
+# STN-150, [string.replace]: replace(i1, i2, str), (i1, i2, s, n), (i1, i2, s),
+# (i1, i2, n, c) och (i1, i2, il): [i1, i2) är ett intervall i strängen. Övriga
+# argument (också en pekare s) får inte referera in i strängen: det säger
+# standarden inget uttryckligt om, så regeln är den försiktiga.
+owner replace(iterator,iterator,...) : default position interval(0,1)
 
 # Värdet som kopieras in får vara ett element i behållaren: [sequence.reqmts]
 # har inget sådant förvillkor för push_back(t), insert(p, t), insert(p, n, t)

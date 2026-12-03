@@ -42,7 +42,8 @@ namespace pork {
 //                          förblir giltiga (nodbaserade behållare); resultatet
 //                          lånar ägd lagring i objektet
 //   modifierare
-//             position  första argumentet (en iterator) får peka in i objektet
+//             position  första argumentet (en iterator) får peka in i objektet;
+//                       med interval(0,j) också slutet j (STN-150)
 //             range     alla iteratorargument får peka in i objektet
 //             consumes  iteratorn i första argumentet blir ogiltig; tillåtet
 //                       bara som `it = c.f(it)` (den skrivs över direkt)

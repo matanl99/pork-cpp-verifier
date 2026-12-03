@@ -1828,3 +1828,12 @@ unsigned>{nullptr, 1u}`) shall be treated like a number: the constructor's
 forwarding parameter binds the temporary, but the field only receives its
 value, and the value carries no loan. Elements of reference type are
 rejected as before (STN-4).
+
+STN-150  std::string::replace with an iterator range and a replacement
+When s.replace(i1, i2, ...) is called with a replacement that is not an
+iterator pair (str, s, (s, n), (n, c), il; [string.replace]), the loan
+model shall require i1 and i2 to point into s and to be a range there, and
+shall keep the cautious rule for the other arguments: they shall not refer
+into s. In summaries/std.txt this is `position interval(0,1)`: with
+`position`, the end of an interval that starts at the first argument is a
+position in the object too.

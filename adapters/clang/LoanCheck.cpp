@@ -2244,7 +2244,12 @@ class LoanChecker {
     auto mayPointIntoObject = [&](std::size_t k) {
       if (k < firstArg) return false;
       if (copiedIn(k)) return true;
-      return (rule.position && k == firstArg) || (rule.range && operandLoanBearing(ops[k]));
+      // STN-150: med `position` och interval(0,j) är j slutet på samma intervall,
+      // alltså också en position i objektet (samma objekt kontrolleras för intervallet).
+      bool intervalEnd = rule.position && std::ranges::any_of(rule.intervals, [&](const auto& iv) {
+                           return iv.first == 0 && k == firstArg + iv.second;
+                         });
+      return (rule.position && k == firstArg) || intervalEnd || (rule.range && operandLoanBearing(ops[k]));
     };
     std::vector<Reach> refs;
     std::vector<PlaceRef> through;  // skrivs genom lån som operanderna håller

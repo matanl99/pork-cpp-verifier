@@ -2729,6 +2729,48 @@ class Translator {
            ", " + r + ", " + v + "); " + o + "; })";
   }
 
+  // basic_string(n, c) som värde (SLV-73).
+  Text stringFilled(const ClassTemplateSpecializationDecl& spec, const Expr* n, const Expr* ch) {
+    TRY(name, cType(ctx_.getCanonicalTagType(&spec)));
+    TRY(z, zero(ctx_.getCanonicalTagType(&spec)));
+    TRY(nx, expr(n));
+    TRY(cx, expr(ch));
+    std::string k = std::to_string(++loops_), t = "pork_ft" + k, m = "pork_fn" + k;
+    return "({ unsigned long " + m + " = (unsigned long)(" + nx + "); __CPROVER_assert(" + m + " <= " + bound() +
+           ", " + quoted(vectorGrowMessage("std::string")) + "); " + name + " " + t + " = " + z + "; " +
+           optionalHelper(name) + "__assign(&" + t + ", " + m + ", " + cx + "); " + t + "; })";
+  }
+
+  // SLV-80, [string.replace]: replace(i1, i2, str), (i1, i2, "literal") och
+  // (i1, i2, n, c) är replace(i1 - begin(), i2 - i1, ...); förvillkoret är att
+  // [begin(), i1) och [i1, i2) är giltiga intervall. Att i1 och i2 pekar in i
+  // strängen har Stone visat (STN-150); här kontrolleras att C-texten är densamma.
+  Text stringIterReplace(const CallExpr& c, const Expr* object, const ClassTemplateSpecializationDecl& spec) {
+    unsigned nargs = c.getNumArgs();
+    if (nargs < 3 || iterSpec(c.getArg(0)->getType()) == nullptr || iterSpec(c.getArg(1)->getType()) == nullptr)
+      return fail("std::string::replace with these arguments (not translated yet)");
+    if (!isPath(object)) return fail("std::string::replace on a temporary");
+    auto ij = iterPair(c.getArg(0), c.getArg(1));
+    if (!ij) return fail("std::string::replace: " + ij.error());
+    TRY(o, expr(object));
+    TRY(ci, expr(ij->first.container));
+    if (ci != o) return fail("std::string::replace with iterators into another container");
+    Text x = fail("std::string::replace with these arguments (not translated yet)");
+    const Expr* a2 = c.getArg(2);
+    if (nargs == 3 && (isa<StringLiteral>(a2->IgnoreParenImpCasts()) || stringSpec(a2->getType()) != nullptr))
+      x = stringArg(spec, a2);
+    else if (nargs == 4 && a2->getType()->isIntegerType() && !a2->getType()->isAnyCharacterType() &&
+             c.getArg(3)->getType()->isAnyCharacterType())
+      x = stringFilled(spec, a2, c.getArg(3));
+    if (!x) return x;
+    std::string k = std::to_string(++loops_), b = "pork_rb" + k, e = "pork_re" + k;
+    std::string cnt = "({ unsigned long " + b + " = " + ij->first.index + "; unsigned long " + e + " = " +
+                      ij->second.index + "; __CPROVER_assert(" + b + " <= " + e + ", " +
+                      quoted("precondition of 'std::string::replace': [i1, i2) is a valid range") + "); " + e + " - " +
+                      b + "; })";
+    return stringReplace(spec, object, ij->first.index, cnt, *x, "replace");
+  }
+
   Text stringCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first,
                   const ClassTemplateSpecializationDecl& spec) {
     std::string member = memberName(md);
@@ -2786,16 +2828,7 @@ class Translator {
     // ([string.insert]/[string.replace]: som replace(pos, count, basic_string(n, c))),
     // och replace(pos, count, str, pos2, count2) med str.substr(pos2, count2)
     // (out_of_range om pos2 > str.size()).
-    auto filled = [&](const Expr* n, const Expr* ch) -> Text {
-      TRY(name, cType(ctx_.getCanonicalTagType(&spec)));
-      TRY(z, zero(ctx_.getCanonicalTagType(&spec)));
-      TRY(nx, expr(n));
-      TRY(cx, expr(ch));
-      std::string k = std::to_string(++loops_), t = "pork_ft" + k, m = "pork_fn" + k;
-      return "({ unsigned long " + m + " = (unsigned long)(" + nx + "); __CPROVER_assert(" + m + " <= " + bound() +
-             ", " + quoted(vectorGrowMessage("std::string")) + "); " + name + " " + t + " = " + z + "; " +
-             optionalHelper(name) + "__assign(&" + t + ", " + m + ", " + cx + "); " + t + "; })";
-    };
+    auto filled = [&](const Expr* n, const Expr* ch) { return stringFilled(spec, n, ch); };
     auto isInt = [&](unsigned i) { return c.getArg(first + i)->getType()->isIntegerType(); };
     auto isChar = [&](unsigned i) { return c.getArg(first + i)->getType()->isAnyCharacterType(); };
     if (member == "insert" && nargs == 3 && isInt(0) && isInt(1) && !isChar(1) && isChar(2)) {
@@ -4202,6 +4235,10 @@ class Translator {
         return Text(it->index);
       }
     }
+    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(&c);
+        mc != nullptr && mc->getMethodDecl() != nullptr && memberName(*mc->getMethodDecl()) == "replace")
+      if (const auto* spec = stringSpec(ctx_.getCanonicalTagType(mc->getMethodDecl()->getParent())))
+        return stringIterReplace(c, mc->getImplicitObjectArgument(), *spec);
     if (iterSpec(c.getType()) != nullptr)  // ett uttryckssteg: ++it; it = x; it += n;
       if (auto st = iterStep(c)) {
         if (!*st) return Text(std::unexpected((*st).error()));
