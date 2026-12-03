@@ -286,6 +286,7 @@ class Visitor : public RecursiveASTVisitor<Visitor> {
     f.path = scopePath(sm, p.getFilename());
     f.required = hasAnnotation(*fd, "pork::stone");
     f.trusted = hasAnnotation(*fd, "pork::trusted");
+    f.isConsteval = fd->isConsteval();
     if (const auto* md = dyn_cast<CXXMethodDecl>(fd)) {
       std::vector<const CXXMethodDecl*> todo(md->begin_overridden_methods(), md->end_overridden_methods());
       while (!todo.empty()) {
@@ -333,7 +334,7 @@ class Visitor : public RecursiveASTVisitor<Visitor> {
       if (!f.local && model) f.local = "loans: " + *model;
       if (!f.local) f.requirements = loanContext_.requirements(*fd);
     }
-    if (translate_ && !f.trusted && !f.local) f.c = translateToC(*fd, *translate_, loanContext_.nonNullParams(*fd));
+    if (translate_ && !f.trusted && !f.local && !f.isConsteval) f.c = translateToC(*fd, *translate_, loanContext_.nonNullParams(*fd));
     // Flödet behövs för Bronze-kraven (BRZ-5) också utan --flow.
     if (!f.trusted) f.flow = buildFlowGraph(*fd, &loans_.summaries);
     facts_.emplace(usr, std::move(f));

@@ -571,3 +571,10 @@ and for `if !consteval` only the then branch: the branch that runs outside
 constant evaluation. The other branch runs only while the compiler
 evaluates a constant expression, where undefined behaviour is a compile
 error ([expr.const]), so it is not proved.
+
+SLV-62  consteval functions get no Silver verdict
+A consteval function shall not be translated or proved, and its verdict
+shall be its Stone verdict alone: it runs only while the compiler evaluates
+a constant expression, where undefined behaviour is a compile error
+([expr.const]). A call of it is a constant (STN-80), so its callers are
+proved as usual.

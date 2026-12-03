@@ -141,7 +141,10 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
   // och implementationer ett bevis bygger på läggs till i listan när beviset
   // byggs, så att en vald funktion får samma dom som i hela programmet.
   auto candidate = [&](const FunctionFacts& f) {
-    return verdicts.at(f.usr).kind == Verdict::Kind::stone && f.contractFor.empty();  // kontraktet själv bevisas inte
+    // SLV-62: en consteval-funktion körs bara av kompilatorn, där UB är ett
+    // kompileringsfel ([expr.const]): ingen Silver-dom, Stone-domen står kvar.
+    return verdicts.at(f.usr).kind == Verdict::Kind::stone && f.contractFor.empty() &&  // kontraktet själv bevisas inte
+           !f.isConsteval;
   };
   std::vector<const FunctionFacts*> todo;
   std::set<const FunctionFacts*> queued;
