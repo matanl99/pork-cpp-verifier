@@ -226,6 +226,22 @@ Standardlösaren är bitwuzla. Korpusen körs med båda bevisarna. Mätningar oc
 [den svenska referensen](reference.sv.md#bevisare---silver-proveresbmc). ESBMC:s C++-frontend används dessutom i ekvivalensprototypen
 ([equivalence.md](equivalence.md)).
 
+## Eva, slumpkörning och nivåer (SLV-87, SLV-88, SLV-89)
+
+Tre tillval, alla av som förval:
+
+- `--silver-eva`: Frama-C/Eva (abstrakt tolkning) prövar program utan loopar
+  först. Eva kan bara säga ja; larm blir aldrig fynd, det som inte bevisas går
+  till cbmc/ESBMC. `--silver-eva-order=first|after|race` (förval first),
+  `--silver-eva-timeout`, `--silver-eva-precision`. Kräver `frama-c` på PATH.
+- `--silver-fuzz-reach`: nåbarhetsprogrammen (SLV-52) kompileras med `cc` och
+  körs med slumpindata (fast frö). Når körningarna alla markörer är det svaret,
+  annars går programmet till bevisaren. Kan aldrig visa att något inte nås.
+- `--silver-effort=quick|normal|thorough`: tidsgräns 10, 30 eller 120 s, Eva
+  först (5 s) och slumpkörning när verktygen finns. En flagga som anges
+  uttryckligen vinner. Ändrar aldrig `--unwind` eller vektorgränserna, och
+  cachen delas mellan nivåerna.
+
 ## Åtkomst via accessorer, range-for, standardkonstruktor
 
 | C++ | C |

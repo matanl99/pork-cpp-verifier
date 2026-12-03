@@ -801,3 +801,33 @@ and the finding's text stay --unwind. A recursion has no counter: a chain of
 calls deeper than the prover's rounds is the finding `loop may need more
 than --unwind iterations`, so recursion may go up to max(--unwind, N + G)
 calls deep before that finding (SLV-16).
+
+SLV-87  Frama-C/Eva as a first pass (--silver-eva)
+With --silver-eva, a Silver program without loops (SLV-16) that is not a
+reachability program (SLV-52) shall first be given to Frama-C/Eva. When Eva
+reports no alarm the program shall be proved; otherwise the prover's answer
+holds, and Eva's alarms shall never be findings. The harness's assumptions
+are Eva's hypotheses: finite floats (SLV-22) as `admit`, and bool inputs 0
+or 1 (SLV-64) by -no-warn-invalid-bool. With --silver-eva-order=first
+(default) the prover runs only when Eva does not prove; with after, Eva
+runs only when the prover gives no answer (time limit, memory, error);
+with race both run at once and the first answer cancels the other, and a
+prover's answer holds over Eva's. Eva is a trusted component like the
+prover, and it is named in the configuration that keys the answer cache.
+
+SLV-88  Random runs for reachability (--silver-fuzz-reach)
+With --silver-fuzz-reach, a reachability program (SLV-52) shall first be
+compiled with a C compiler and run with random inputs, with a fixed seed
+and number of runs. An input that breaks an assumption shall be discarded
+where the assumption stands. When the runs reach every marker, that shall
+be the answer; otherwise the program goes to the prover, whose answer
+holds. Random runs shall never show that a statement is unreachable.
+
+SLV-89  Effort levels (--silver-effort)
+--silver-effort=quick, normal or thorough shall set the prover's time limit
+to 10, 30 or 120 seconds, and shall run Eva first (SLV-87, 5 seconds) and
+random reachability runs (SLV-88) when frama-c and a C compiler are found,
+and otherwise run without them and say so. An option given explicitly
+shall win over the level. A level shall not change --unwind, --vector-bound
+or --vector-growth, and every level shall use the same prover chain, so
+that the answer cache is shared between levels.
