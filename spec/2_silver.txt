@@ -598,3 +598,11 @@ type with the same width and signedness on the target ([basic.fundamental]),
 so that integral promotion ([conv.prom]) and the overflow checks follow the
 C++ rules: char8_t and char16_t promote to int, char32_t to unsigned int,
 and wchar_t is int where it is a signed 32-bit type.
+
+SLV-66  Bit-fields
+A bit-field of integer or bool type whose width is at most the width of int
+shall be translated to a C bit-field of type int, unsigned int or _Bool with
+the same width and signedness: integral promotion is then the same in C
+(6.3.1.1) as in C++ ([conv.prom]/5), to int when int can represent all
+values. An unnamed bit-field is padding and is left out. A bit-field of
+enumeration type or wider than int is not translated.

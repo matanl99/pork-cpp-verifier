@@ -1890,7 +1890,29 @@ class Translator {
     std::string fields;
     std::set<std::string> names;
     for (const FieldDecl* f : allFields(*rd)) {
-      if (f->isBitField()) return fail("bit-field '" + f->getNameAsString() + "'");
+      // SLV-66: ett bitfält med bredd w <= int:s bredd blir `int`/`unsigned
+      // int`/`_Bool` med samma bredd och tecken: befordran är densamma i C
+      // (6.3.1.1) som i C++ ([conv.prom]/5): till int om int rymmer alla
+      // värden, annars unsigned int. Ett namnlöst bitfält är bara utfyllnad.
+      if (f->isBitField()) {
+        if (f->isUnnamedBitField()) continue;
+        QualType ft = f->getType().getCanonicalType();
+        unsigned width = f->getBitWidthValue();
+        uint64_t intBits = ctx_.getTypeSize(ctx_.IntTy);
+        if (ft->isBooleanType()) {
+          fields += "  _Bool " + f->getNameAsString() + " : " + std::to_string(width) + ";\n";
+        } else if (ft->isIntegerType() && !ft->isEnumeralType() && width >= 1 && width <= intBits &&
+                   width <= ctx_.getTypeSize(ft)) {
+          fields += std::string("  ") + (ft->isSignedIntegerType() ? "int " : "unsigned int ") + f->getNameAsString() +
+                    " : " + std::to_string(width) + ";\n";
+        } else {
+          return fail("bit-field '" + f->getNameAsString() + "' of type " + f->getType().getAsString() + " and width " +
+                      std::to_string(width));
+        }
+        if (!names.insert(f->getNameAsString()).second)
+          return fail("field '" + f->getNameAsString() + "' of " + recordName(*rd) + " hides a base class field");
+        continue;
+      }
       if (!names.insert(f->getNameAsString()).second)
         return fail("field '" + f->getNameAsString() + "' of " + recordName(*rd) + " hides a base class field");
       std::string ft;
