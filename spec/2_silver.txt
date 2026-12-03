@@ -772,3 +772,12 @@ When a std::span<const T> is made at a call from a temporary std::vector<T>
 compound literal `(V[1]){ e }` that holds the temporary. A compound literal
 lives to the end of its enclosing block, at least as long as the temporary,
 which C++ destroys at the end of the full-expression.
+
+SLV-84  std::vector::insert with a range or a list
+`v.insert(pos, i, j)` and `v.insert(pos, {a, b, ...})` ([sequence.reqmts])
+shall be translated as: the elements from pos move n places towards the
+end, then the n source elements are copied in, and the result is the index
+pos. The translation shall check that pos is in [begin(), end()], that
+[i, j) is a valid range, and that the new size is at most N (as push_back).
+i and j point into another container of the same element type (Stone,
+STN-137); a list is a temporary sequence.

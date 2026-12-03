@@ -3872,8 +3872,13 @@ class Translator {
                               " + (" + l + " - " + f + ")]; " + o + ".size = " + o + ".size - (" + l + " - " + f +
                               "); } " + f + "; })"};
     }
+    auto isList = [](const Expr* e) {
+      e = e->IgnoreImplicit();
+      if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(e)) e = m->getSubExpr()->IgnoreImplicit();
+      return isa<CXXStdInitializerListExpr>(e);
+    };
     if (member == "insert" && nargs == 2 && iterSpec(mc.getArg(1)->getType()) == nullptr &&
-        md.getNumParams() == 2 && !md.getParamDecl(1)->getType()->isIntegerType()) {
+        md.getNumParams() == 2 && !md.getParamDecl(1)->getType()->isIntegerType() && !isList(mc.getArg(1))) {
       QualType et = optionalValue(*spec);
       const Expr* arg = mc.getArg(1);
       QualType at = arg->getType().getNonReferenceType().getUnqualifiedType();
@@ -3895,6 +3900,61 @@ class Translator {
                               ") { for (unsigned long " + i + " = " + o + ".size; " + i + " > " + f + "; --" + i +
                               ") " + o + ".data[" + i + "] = " + o + ".data[" + i + " - 1]; " + o + ".data[" + f +
                               "] = " + x + "; " + o + ".size = " + o + ".size + 1; } " + f + "; })"};
+    }
+    // SLV-84: insert(pos, i, j) och insert(pos, {a, b}) ([sequence.reqmts]):
+    // elementen från pos flyttas n steg, sedan kopieras källan in. i och j
+    // pekar inte in i behållaren (Stone, STN-137); en lista är en temporär.
+    if (member == "insert" && (nargs == 3 || nargs == 2)) {
+      auto px = inThis(mc.getArg(0));
+      if (!px) return std::unexpected(px.error());
+      const std::string pos = px->index;
+      std::string src = "pork_es" + k, from, to, decl, range;
+      if (nargs == 3) {
+        if (iterSpec(mc.getArg(1)->getType()) == nullptr || iterSpec(mc.getArg(2)->getType()) == nullptr)
+          return fail(seq + "::" + member + " with these arguments (not translated yet)");
+        auto ix = iterOf(mc.getArg(1));
+        if (!ix) return std::unexpected(ix.error());
+        auto jx = iterOf(mc.getArg(2));
+        if (!jx) return std::unexpected(jx.error());
+        const ClassTemplateSpecializationDecl* from_spec = sequenceSpec(ix->container->getType());
+        if (from_spec == nullptr || !ctx_.hasSameType(optionalValue(*from_spec).getCanonicalType(),
+                                                       optionalValue(*spec).getCanonicalType()))
+          return fail(seq + "::insert from another element type");
+        TRY(ci, expr(ix->container));
+        TRY(cj, expr(jx->container));
+        if (ci != cj) return fail(seq + "::insert with iterators into different containers");
+        if (ci == o) return fail(seq + "::insert of a range in the same container");
+        TRY(st, cType(ix->container->getType().getNonReferenceType().getUnqualifiedType()));
+        decl = "const " + st + " *" + src + " = &" + ci + "; ";
+        from = ix->index;
+        to = jx->index;
+        range = "__CPROVER_assert(" + l + " <= " + x + " && " + x + " <= " + src + "->size, " +
+                quoted("precondition of '" + seq + "::insert': [i, j) is a valid range") + "); ";
+      } else {
+        const Expr* a = mc.getArg(1)->IgnoreImplicit();
+        if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(a)) a = m->getSubExpr()->IgnoreImplicit();
+        const auto* il = isList(mc.getArg(1)) ? dyn_cast<CXXStdInitializerListExpr>(a) : nullptr;
+        const auto* lst = il != nullptr ? dyn_cast<InitListExpr>(il->getSubExpr()->IgnoreImplicit()) : nullptr;
+        if (lst == nullptr) return fail(seq + "::" + member + " with these arguments (not translated yet)");
+        QualType vt = ctx_.getCanonicalTagType(spec);
+        TRY(st, cType(vt));
+        TRY(list, listSequence(*lst, vt, *spec));
+        decl = st + " pork_esv" + k + " = " + list + "; const " + st + " *" + src + " = &pork_esv" + k + "; ";
+        from = "0ul";
+        to = src + "->size";
+      }
+      std::string n = "(" + x + " - " + l + ")";
+      std::string ok = f + " <= " + o + ".size && " + l + " <= " + x + " && " + x + " <= " + src + "->size && " + o +
+                       ".size + " + n + " <= " + bound();
+      return Iter{object, "({ " + decl + "unsigned long " + f + " = " + pos + "; unsigned long " + l +
+                              " = " + from + "; unsigned long " + x + " = " + to + "; __CPROVER_assert(" + f + " <= " + o +
+                              ".size, " + quoted("precondition of '" + seq + "::insert': pos in [begin(), end()]") +
+                              "); " + range + "__CPROVER_assert(" + l + " > " + x + " || " + o + ".size + " + n + " <= " +
+                              bound() + ", " + quoted(vectorGrowMessage(seq)) + "); if (" + ok + ") { for (unsigned long " +
+                              i + " = " + o + ".size; " + i + " > " + f + "; --" + i + ") " + o + ".data[" + i + " - 1 + " +
+                              n + "] = " + o + ".data[" + i + " - 1]; for (unsigned long " + i + " = 0; " + i + " < " + n +
+                              "; ++" + i + ") " + o + ".data[" + f + " + " + i + "] = " + src + "->data[" + l + " + " + i +
+                              "]; " + o + ".size = " + o + ".size + " + n + "; } " + f + "; })"};
     }
     return fail(seq + "::" + member + " with these arguments (not translated yet)");
   }

@@ -1,0 +1,11 @@
+type std::vector
+std::vector::*
+type std::allocator
+std::allocator::*
+type std::__normal_iterator
+std::__normal_iterator::*
+std::operator==
+std::operator+
+std::operator-
+type std::initializer_list
+std::initializer_list::*
