@@ -30,7 +30,7 @@ fel men beskriver det olika:
     // expect: stone: not silver: <...>  Stone, men inte bevisat Silver
     // expect-violation[: namn]          pork::stone- eller PORK_DEPENDS-krav som bryts (error, exit 1);
                                       för ett krav utanför en funktionskropp: raden före kravet
-    // expect-warning: <meddelande>      varning på raden under (BRZ-7, t.ex. "the condition has no effect");
+    // expect-warning: <meddelande>      varning på raden under (BRZ-7, t.ex. "the condition has no effect"; SLV-70);
                                       också inuti en funktionskropp
 
 Kontrakt för betrodda funktioner (Silver): `NN_namn.contracts.c` bredvid fallet
@@ -73,7 +73,9 @@ EXPECT = re.compile(
     r"//\s*expect(?:\[(\w+)\])?:\s*(?:(?!(?:silver|bronze|stone|not-stone|trusted)\b)(.+?):\s+)?(silver|bronze|stone|not-stone|trusted)(?::\s*(.+?))?\s*$")
 EXPECT_VIOLATION = re.compile(r"//\s*expect-violation(?::\s*(\S+))?\s*$")
 EXPECT_WARNING = re.compile(r"//\s*expect-warning:\s*(.+?)\s*$")
-WARNING = re.compile(r"^(.*):(\d+):(\d+): warning: (.+? has no effect)$")
+# porks egna varningar (BRZ-7, SLV-70); clangs slutar med [-W...] och räknas inte.
+WARNING = re.compile(r"^(.*):(\d+):(\d+): warning: (.+?)$")
+CLANG_WARNING = re.compile(r"\[-W[^\]]*\]$")
 OUTPUT = re.compile(r"^(.*):(\d+):(\d+): (.+?): (silver|bronze|stone|not-stone|trusted)(?:: (.*))?$")
 PORK_ARGS = re.compile(r"//\s*pork-args:\s*(.+?)\s*$")
 RULES = re.compile(r"//\s*rules:\s*(.+?)\s*$")
@@ -346,7 +348,7 @@ def run_case(pork, case, files, extra, prover):
 
     got_w = set()
     for line in proc.stderr.splitlines():
-        if m := WARNING.match(line):
+        if (m := WARNING.match(line)) and not CLANG_WARNING.search(line):
             key = (Path(m.group(1)).resolve(), int(m.group(2)), m.group(4))
             got_w.add(key)
             if key not in warnings:

@@ -470,9 +470,11 @@ class Translator {
                    h + ".size " + (extent ? "== " + std::to_string(*extent) + "ul" : "<= " + bound()) + ");\n";
         // SLV-67: en span med fast storlek har exakt N element (inget antagande);
         // en dynamisk span redovisas som span, inte vektor.
-        if (!extent)
+        if (!extent) {
           out_.assumptions.insert(std::string(view != nullptr ? "std::string_view" : "std::span") + " size <= " +
                                   std::to_string(options_.vectorBound));
+          out_.bounded = true;
+        }
         harnessArgs.push_back(h);
         continue;
       }
@@ -1252,6 +1254,7 @@ class Translator {
     types_.insert(name);
     std::string N = std::to_string(options_.vectorBound);
     out_.assumptions.insert(n + " size <= " + N);
+    out_.bounded = true;
     out_.decls.emplace_back(name, name + " {\n  unsigned long size;\n  _Bool used[" + N + "];\n  " + et + " data[" + N +
                                       "];\n};\n");
     std::string h = optionalHelper(name);
@@ -2053,6 +2056,7 @@ class Translator {
     types_.insert(name);
     const std::string seq = sequenceName(spec);
     out_.assumptions.insert(seq + " size <= " + std::to_string(options_.vectorBound));
+    out_.bounded = true;
     out_.decls.emplace_back(name, name + " {\n  unsigned long size;\n  " + et + " data[" +
                                       std::to_string(options_.vectorBound) + "];\n};\n");
     // Hjälpare för objekt som inte är en väg (t.ex. ett returvärde).
@@ -5035,9 +5039,25 @@ class Translator {
     PresumedLoc p = sm_.getPresumedLoc(sm_.getExpansionLoc(s->getBeginLoc()));
     if (p.isInvalid()) return "";
     unsigned id = static_cast<unsigned>(out_.reach.size());
-    out_.reach.push_back({p.getLine()});
+    out_.reach.push_back({p.getLine(), p.getColumn(), harmless(s)});
     return "#ifdef " + reachMacro(out_.name) + "\n" + lineOf(s->getBeginLoc()) + "__CPROVER_assert(0, " +
            quoted(std::string(kReachMarker) + " " + out_.name + " " + std::to_string(id)) + ");\n#endif\n";
+  }
+
+  // SLV-70: en sats som inte kan ge ett körtidsfel: `return;` eller `return`
+  // av en konstant utan sidoeffekter, vars värde ryms i returtypen.
+  bool harmless(const Stmt* s) const {
+    const auto* r = dyn_cast<ReturnStmt>(s);
+    if (r == nullptr) return false;
+    const Expr* v = r->getRetValue();
+    if (v == nullptr) return true;
+    if (v->HasSideEffects(ctx_)) return false;
+    Expr::EvalResult outer;
+    if (!v->EvaluateAsRValue(outer, ctx_) || outer.HasSideEffects || outer.HasUndefinedBehavior) return false;
+    if (!outer.Val.isInt()) return outer.Val.isFloat();
+    Expr::EvalResult inner;
+    if (!v->IgnoreParenImpCasts()->EvaluateAsRValue(inner, ctx_) || !inner.Val.isInt()) return false;
+    return llvm::APSInt::isSameValue(inner.Val.getInt(), outer.Val.getInt());
   }
 
   // En gren eller loopkropp: en ensam sats får block, så att markören hör till grenen.

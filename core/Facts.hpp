@@ -73,6 +73,11 @@ inline constexpr const char* kReachMarker = "pork: reached";
 inline std::string reachMacro(const std::string& cname) { return "PORK_REACH_" + cname; }
 struct ReachPoint {
   unsigned line = 0;  // i C++-källan
+  unsigned column = 0;
+  // SLV-70: satsen kan inte ge ett körtidsfel (`return;`, `return` av en
+  // konstant utan sidoeffekter som ryms i returtypen).
+  bool harmless = false;
+  bool operator==(const ReachPoint&) const = default;
 };
 
 // Beroendeoraklet (--flow-oracle, docs/bronze.md steg 3): ett löv är en del av
@@ -103,6 +108,9 @@ struct CFunction {
   std::vector<ReachPoint> reach;  // F-18: markörerna i definitionen, i id-ordning
   std::map<std::string, std::string> contracts;  // C-namn på anropade kontrakt -> C++-namn
   std::set<std::string> assumptions;  // modellens gränser, t.ex. "std::vector size <= 16"
+  // SLV-70: modellen begränsar indata eller tillstånd (en storlek <= --vector-bound).
+  // Utan det täcker modellen alla indata, och en sats som aldrig nås är död.
+  bool bounded = false;
   // Anrop till egna funktioner som inte är definierade i den här TU:n: C-namn
   // -> kontraktets C-namn (tomt om inget kan finnas, t.ex. för metoder).
   // Silver tar med översättningen från en annan TU om den finns, annars kontraktet.
@@ -258,6 +266,7 @@ struct Verdict {
   std::set<std::string> assumptions;  // stone/silver: betrodda funktioner den vilar på (transitivt)
 
   std::string modelInputs{};
+  std::vector<ReachPoint> deadCode{};  // SLV-70: död kod som inte kan ge ett körtidsfel (varning)
   std::vector<std::string> flow{};  // --flow: härlett flöde för en Stone-funktion (ingen dom)
   std::vector<std::string> flowOracle{};  // --flow-oracle: beroendeoraklets utfall
   // Bronze (spec/3_bronze.txt): nullopt = inga flödeskrav, "" = kraven håller,

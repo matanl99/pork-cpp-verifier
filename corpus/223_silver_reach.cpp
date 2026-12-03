@@ -10,11 +10,21 @@ int beyond_bound(const std::vector<int>& v) {
   return v[100];
 }
 
-// rules: SLV-52
-// expect: stone: not silver: line 17 is never reached in the proof
+// Död kod som inte kan ge ett fel: en varning (SLV-70, avstängd här).
+// rules: SLV-52, SLV-70
+// expect: silver
 int dead_branch(int x) {
   const int y = x * 0;
   if (y != 0) return 1;
+  return 0;
+}
+
+// Död kod som kunde ge ett fel.
+// rules: SLV-52, SLV-70
+// expect: stone: not silver: line 27 is never reached in the proof
+int dead_failing_branch(int x, int z) {
+  const int y = x * 0;
+  if (y != 0) return x / z;
   return 0;
 }
 

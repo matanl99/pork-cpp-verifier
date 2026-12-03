@@ -306,9 +306,24 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
         const std::string prefix = std::string(kReachMarker) + " " + root.name + " ";
         for (const ProofFailure& f : *r)
           if (f.description.starts_with(prefix)) hit.insert(std::stoul(f.description.substr(prefix.size())));
+        // SLV-70: utan gränser i modellen (ingen del har en storlek <= --vector-bound;
+        // loopar fäller beviset via unwinding assertions) täcker beviset alla indata
+        // som förvillkoren tillåter, så en sats som aldrig nås är död. Kan ingen av
+        // de döda satserna ge ett körtidsfel blir det en varning, inte not silver.
+        bool bounded = std::ranges::any_of(work[i].parts, [](const CFunction* c) { return c->bounded; });
         std::optional<unsigned> line;
-        for (std::size_t k = 0; k < root.reach.size(); ++k)
-          if (!hit.contains(k) && (!line || root.reach[k].line < *line)) line = root.reach[k].line;
+        std::vector<ReachPoint> dead;
+        bool allHarmless = true;
+        for (std::size_t k = 0; k < root.reach.size(); ++k) {
+          if (hit.contains(k)) continue;
+          dead.push_back(root.reach[k]);
+          allHarmless = allHarmless && root.reach[k].harmless;
+          if (!line || root.reach[k].line < *line) line = root.reach[k].line;
+        }
+        if (line && !bounded && allHarmless) {
+          v.deadCode = std::move(dead);
+          line.reset();
+        }
         if (line)
           why = "line " + std::to_string(*line) +
                 " is never reached in the proof: it needs more than the model's bounds (--vector-bound, --unwind) "

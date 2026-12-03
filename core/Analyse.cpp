@@ -151,6 +151,10 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
         found.insert({notesFile.contains(f->usr) ? notesFile.at(f->usr) : f->file, n.line, n.column,
                       n.what + " has no effect"});
     }
+    // SLV-70: död kod som inte kan ge ett körtidsfel (en Silver-funktion).
+    for (const FunctionFacts* f : order)
+      for (const ReachPoint& r : verdict.at(f->usr).deadCode)
+        found.insert({f->file, r.line, r.column, "this statement is never reached (dead code)"});
     for (const Warning& w : found) report.warning(w);
   }
 

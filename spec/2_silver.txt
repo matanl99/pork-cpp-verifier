@@ -408,7 +408,7 @@ reached under the model. A statement that cannot shall make the function
 stone but not silver: `line <n> is never reached in the proof: it needs
 more than the model's bounds (--vector-bound, --unwind) or is dead code`
 (`if (v.size() > 16) return v[100];` with the default bound). Dead code
-counts the same, since nothing about it was proved. Only the function's
+counts the same, since nothing about it was proved, except as SLV-70 allows. Only the function's
 own statements are checked, not those of the functions it calls.
 
 SLV-53  List constructors, emplace_back and reserve
@@ -629,3 +629,14 @@ Every contract for a <cmath> function shall be checked against libm by a
 unit test over signed zeros, subnormals, limits, integers and halves at the
 precision boundaries and random finite bit patterns (plus NaN and infinities
 for exact contracts).
+
+SLV-70  Dead code that cannot fail
+When no part of the proved program bounds the model (no size assumed at most
+--vector-bound; loops are covered by the unwinding assertions), the proof
+covers every input the preconditions allow, so a statement it never reaches
+is dead. When every such statement is `return;` or a return of a constant
+without side effects whose value fits the return type, pork shall report a
+warning `this statement is never reached (dead code)` for each instead of
+the SLV-52 verdict, and the function stays silver. Otherwise SLV-52 applies
+unchanged: dead code that could fail, and code reached only beyond the
+model's bounds, is not silver.
