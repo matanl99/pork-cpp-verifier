@@ -1,0 +1,15 @@
+type std::basic_string
+std::basic_string::*
+type std::char_traits
+type std::allocator
+std::allocator::*
+std::operator==
+type std::basic_string_view
+std::basic_string_view::*
+type std::vector
+std::vector::*
+type std::map
+std::map::*
+type std::pair
+type std::less
+std::get

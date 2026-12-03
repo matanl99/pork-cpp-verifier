@@ -1841,3 +1841,15 @@ shall keep the cautious rule for the other arguments: they shall not refer
 into s. In summaries/std.txt this is `position interval(0,1)`: with
 `position`, the end of an interval that starts at the first argument is a
 position in the object too.
+
+STN-151  Range-for over a temporary
+The range of a range-based for may be a temporary: a prvalue (a call that
+returns by value, a functional cast, a braced list) or a field of one
+(`load().keys`), which the hidden __range reference extends to the end of
+the loop ([stmt.ranged], [class.temporary]). In C++23 the temporaries inside
+the range expression live as long ([class.temporary]/6, P2718); before
+C++23 they are destroyed at the end of the full-expression. The loan model
+decides from the lifetimes the compiler gives: a loan of a temporary that
+does not live through the loop shall be rejected. The compiler's own
+`__begin != __end` compares iterators from the same __range, so they point
+into the same object also when __range may be one of several (STN-136).

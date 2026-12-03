@@ -83,8 +83,9 @@ int count_targets(const World& w) { int n = 0; for (Player p : w.players) if (p.
 // expect: not-stone: loans: changes 'w.players' while the range-for iterator borrows 'w.players[*]'
 void grow_in_loop(World& w) { for (Player& p : w.players) w.players.push_back(p); }
 
-// rules: STN-35
-// expect: not-stone: range-for over
+// En temporär lever loopen ut (STN-151).
+// rules: STN-35, STN-151
+// expect: stone: assuming
 int over_temporary(const World& w) { int n = 0; for (const Player& p : std::vector<Player>{w.players}) n += p.speed > 0.0F; return n; }
 
 // rules: STN-15

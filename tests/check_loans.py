@@ -30,7 +30,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from check_corpus import LOANS, OUTPUT, case_files, extra_args, summaries_file, trust_file  # noqa: E402
+from check_corpus import LOANS, OUTPUT, case_files, extra_args, std_flag, summaries_file, trust_file  # noqa: E402
 
 LOANS_OUT = re.compile(r"^  loans: (ok|rejected: (.*)); local: (ok|rejected)$")
 
@@ -70,7 +70,7 @@ def main():
                 skip = True
             elif not a.startswith("--silver") and not a.startswith("--vector-bound"):
                 extra.append(a)
-        std = "-std=c17" if all(f.suffix == ".c" for f in files) else "-std=c++23"
+        std = std_flag(files)
         runs.append((case, files, [pork, "--loans=report", *extra, *trust_file(case), *summaries_file(case),
                                    *map(str, files), "--", std, f"-I{include}"]))
     with ThreadPoolExecutor(max(1, (os.cpu_count() or 2) // 2)) as pool:

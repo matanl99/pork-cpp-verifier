@@ -36,6 +36,9 @@ fel men beskriver det olika:
 Kontrakt för betrodda funktioner (Silver): `NN_namn.contracts.c` bredvid fallet
 (`contracts.c` i en katalog), skickas som `--contracts`.
 
+Standard: C++23 (C: c17), eller `// std: c++20` någonstans i filen (för regler
+som beror på språkläget, t.ex. P2718).
+
 Extra argument till pork: `// pork-args: --silver` någonstans i filen. Fall
 med --silver hoppas över (SKIP) om bevisaren inte finns på PATH.
 
@@ -78,6 +81,7 @@ WARNING = re.compile(r"^(.*):(\d+):(\d+): warning: (.+?)$")
 CLANG_WARNING = re.compile(r"\[-W[^\]]*\]$")
 OUTPUT = re.compile(r"^(.*):(\d+):(\d+): (.+?): (silver|bronze|stone|not-stone|trusted)(?:: (.*))?$")
 PORK_ARGS = re.compile(r"//\s*pork-args:\s*(.+?)\s*$")
+STD = re.compile(r"//\s*std:\s*(c\+\+\d\d)\s*$")
 RULES = re.compile(r"//\s*rules:\s*(.+?)\s*$")
 LOANS = re.compile(r"//\s*loans:\s*(ok|rejected)(?::\s*(.+?))?\s*$")  # tests/check_loans.py
 RULE_ID = re.compile(r"^((?:STN|SLV|BRZ)-\d+)\s+(.*)$")
@@ -260,6 +264,17 @@ def extra_args(files):
     return args
 
 
+def std_flag(files):
+    """-std för fallet: c17 för C, annars `// std: ...` eller c++23."""
+    if all(f.suffix == ".c" for f in files):
+        return "-std=c17"
+    for f in files:
+        for line in f.read_text().splitlines():
+            if m := STD.search(line):
+                return f"-std={m.group(1)}"
+    return "-std=c++23"
+
+
 def is_case_file(f):
     """Ett fall i C++ (.cpp) eller C (.c, men inte NN.contracts.c)."""
     return f.suffix == ".cpp" or (f.suffix == ".c" and not f.name.endswith(".contracts.c"))
@@ -291,7 +306,7 @@ def memory_cap():
 
 def run_case(pork, case, files, extra, prover):
     include = Path(__file__).resolve().parent.parent / "include"
-    std = "-std=c17" if all(f.suffix == ".c" for f in files) else "-std=c++23"
+    std = std_flag(files)
     cmd = [pork, *extra, *trust_file(case), *summaries_file(case), *contracts_file(case), *map(str, files), "--", std,
            f"-I{include}"]
     if "--silver" in extra:

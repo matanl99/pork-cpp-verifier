@@ -1498,6 +1498,22 @@ class Checker {
     return ref != nullptr && ref->getPointeeType().isConstQualified();
   }
 
+  // Ett intervall som är en temporär: ett prvalue, eller ett fält (.) i en.
+  static bool temporaryRange(const Expr* e) {
+    for (;;) {
+      e = e->IgnoreParens();
+      if (const auto* w = dyn_cast<ExprWithCleanups>(e)) e = w->getSubExpr();
+      else if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(e)) e = m->getSubExpr();
+      else if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(e)) e = b->getSubExpr();
+      else if (const auto* c = dyn_cast<ImplicitCastExpr>(e); c != nullptr && c->getCastKind() == CK_NoOp)
+        e = c->getSubExpr();
+      else break;
+    }
+    if (e->isPRValue()) return true;
+    const auto* m = dyn_cast<MemberExpr>(e);
+    return m != nullptr && !m->isArrow() && isa<FieldDecl>(m->getMemberDecl()) && temporaryRange(m->getBase());
+  }
+
   Reason rangeFor(const CXXForRangeStmt& rf) {
     if (rf.getInit() != nullptr) return "range-for with an init statement";
     if (auto r = destroyed(rf.getLoopVariable()->getType())) return r;  // STN-68: varje varv
@@ -1526,7 +1542,12 @@ class Checker {
     // STN-98: ett anrop som returnerar const T& är ingen temporär. Det lånade
     // (och i C++23 temporärer i intervallet, P2718) håller lånemodellen levande.
     bool returned = !container && !table && returnsConstRef(range);
-    if (!container && !table && !returned) return "range-for over a temporary (needs a variable or field)";
+    // STN-151: en temporär (ett värde, eller ett fält i ett), som __range
+    // förlänger till loopens slut; temporärer inuti förlänger C++23 (P2718).
+    // Om något dinglar avgör lånemodellen, som ser vilka clang förlänger.
+    bool temporary = !container && !table && !returned && temporaryRange(range);
+    if (!container && !table && !returned && !temporary)
+      return "range-for over a temporary (needs a variable or field)";
     if (auto r = expr(range)) return r;
     if (!span && !array)
       if (auto w = types_.whyNotValue(range->getType())) return "range-for over a non-value type" + *w;
@@ -1608,9 +1629,9 @@ class Checker {
       element.open = true;
       refs_[var] = element;
     }
-    if (bindings != nullptr)
+    if (bindings != nullptr)  // över en temporär: en okänd del av loopvariabeln
       for (const BindingDecl* binding : bindings->bindings())
-        bindingPaths_.emplace(binding, refs_.at(var));
+        bindingPaths_.emplace(binding, refs_.contains(var) ? refs_.at(var) : Path{var, {}, "", true});
     Reason r = stmt(rf.getBody());
     if (bindings != nullptr)
       for (const BindingDecl* binding : bindings->bindings()) bindingPaths_.erase(binding);

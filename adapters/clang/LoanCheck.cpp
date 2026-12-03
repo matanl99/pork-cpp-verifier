@@ -2042,6 +2042,19 @@ class LoanChecker {
     return x && y && *x == *y;
   }
 
+  // Villkoret i en range-for (`__begin != __end`): kompilatorns egna
+  // variabler, satta från samma __range och aldrig ändrade av användarkod,
+  // pekar in i samma objekt också när __range kan vara ett av flera.
+  static bool rangeForBounds(const Expr* a, const Expr* b) {
+    auto implicitVar = [](const Expr* e, llvm::StringRef prefix) {
+      const auto* dr = dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts());
+      const auto* v = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+      return v != nullptr && v->isImplicit() && v->getName().starts_with(prefix);
+    };
+    return (implicitVar(a, "__begin") && implicitVar(b, "__end")) ||
+           (implicitVar(a, "__end") && implicitVar(b, "__begin"));
+  }
+
   // nullopt = alla samma; annars ett par som kan vara olika objekt.
   std::optional<std::pair<std::string, std::string>> differentObjects(const std::vector<PlaceRef>& a,
                                                                        const std::vector<PlaceRef>& b) {
@@ -2390,7 +2403,8 @@ class LoanChecker {
       }
     }
     // Jämförelse av två iteratorer: de måste peka in i samma objekt (annars UB).
-    if (fd != nullptr && comparison(fd->getOverloadedOperator()) && compared.size() == 2 && ops.size() == 2) {
+    if (fd != nullptr && comparison(fd->getOverloadedOperator()) && compared.size() == 2 && ops.size() == 2 &&
+        !rangeForBounds(ops[0].e, ops[1].e)) {
       // Varje möjligt ursprung ska vara samma objekt (it = c ? v.begin() : w.begin()).
       if (!compared[0].empty() && !compared[1].empty())
         if (auto d = differentObjects(compared[0], compared[1]))
