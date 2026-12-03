@@ -48,6 +48,10 @@ llvm::cl::opt<unsigned> unwind(
 llvm::cl::opt<unsigned> vectorBound(
     "vector-bound", llvm::cl::desc("Largest std::vector size Silver considers (default 16)"),
     llvm::cl::init(16), llvm::cl::cat(category));
+llvm::cl::opt<unsigned> vectorGrowth(
+    "vector-growth",
+    llvm::cl::desc("Elements a std::vector may grow beyond the largest input size (default 8)"),
+    llvm::cl::init(8), llvm::cl::cat(category));
 llvm::cl::opt<unsigned> proverTimeout(
     "silver-timeout", llvm::cl::desc("Seconds per function for cbmc (default 120)"),
     llvm::cl::init(120), llvm::cl::cat(category));
@@ -175,7 +179,7 @@ int main(int argc, const char** argv) {
 
   pork::ClangFactsSource source(parser->getCompilations(), parser->getSourcePathList(),
                                 PORK_CLANG_RESOURCE_DIR, trust,
-                                silverOpt ? std::optional(pork::TranslateOptions{vectorBound, silverStrict, silverCounterexample, unwind})
+                                silverOpt ? std::optional(pork::TranslateOptions{vectorBound, vectorGrowth, silverStrict, silverCounterexample, unwind})
                                           : std::nullopt,
                                 std::move(loans), analysisJobs(), flowOpt);
   std::vector<std::string> only;

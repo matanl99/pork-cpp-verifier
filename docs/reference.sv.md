@@ -739,8 +739,10 @@ och samma C-modell, med samma kontrakt och gränser, kan då skickas till både 
 
 Översättningen klarar Stones delmängd, `std::optional`, `std::vector` och `std::variant`,
 men inte andra betrodda typer (`std::string`). De ger `cannot translate to C: ...`.
-`std::vector<T>` modelleras med högst `--vector-bound` element (standard 16); ett bevis
-gäller bara så stora vektorer och redovisas som `assuming std::vector size <= 16`.
+`std::vector<T>` modelleras med plats för `--vector-bound` + `--vector-growth` element
+(standard 16 + 8). Indata har högst `--vector-bound` element, så ett bevis gäller bara
+så stora vektorer och redovisas som `assuming std::vector size <= 16`; funktionen får
+växa en vektor med `--vector-growth` element till (SLV-85).
 Hur översättningen går till, och ESBMC som alternativ till CBMC: [docs/silver.md](silver.md).
 
 ## Krav (opt-in)

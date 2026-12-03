@@ -50,7 +50,7 @@ void replace_past_end() {
 }
 
 // rules: SLV-47
-// expect: stone: not silver: std::string may grow beyond 16 elements
+// expect: stone: not silver: std::string may grow beyond 24 elements
 void replace_grows(std::string& s, const std::string& x) {
   PORK_PRE(s.size() <= 16);
   s.replace(0, 0, x);
@@ -90,7 +90,7 @@ void string_fill_n(unsigned long n) {
 }
 
 // rules: SLV-47
-// expect: stone: not silver: std::string may grow beyond 16 elements
+// expect: stone: not silver: std::string may grow beyond 24 elements
 std::string string_fill_unbounded(unsigned long n) { return std::string(n, '-'); }
 
 // rules: SLV-47
@@ -103,5 +103,5 @@ void vector_fill() {
 }
 
 // rules: SLV-47
-// expect: stone: not silver: std::vector may grow beyond 16 elements
+// expect: stone: not silver: std::vector may grow beyond 24 elements
 std::vector<int> vector_fill_unbounded(unsigned long n) { return std::vector<int>(n, 1); }

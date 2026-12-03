@@ -1,4 +1,5 @@
-// pork-args: --silver --vector-bound 8
+// pork-args: --silver --vector-bound 8 --vector-growth=0
+// (--vector-growth=0: fallen prövar själva gränsen --vector-bound, SLV-85)
 //
 // std::vector<T> i Silver: en begränsad modell { size, data[N] } med
 // N = --vector-bound. Beviset gäller vektorer med högst N element; det

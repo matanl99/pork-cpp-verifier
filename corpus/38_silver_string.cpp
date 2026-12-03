@@ -1,4 +1,5 @@
-// pork-args: --silver --vector-bound 8
+// pork-args: --silver --vector-bound 8 --vector-growth=0
+// (--vector-growth=0: fallen prövar själva gränsen --vector-bound, SLV-85)
 //
 // std::string (std::basic_string<char>) som betrodd värdetyp (trust-filen:
 // `type std::basic_string`). Silver: samma modell som std::vector,

@@ -2,7 +2,8 @@
 // som en lokal lambda som anropas en gång: fångsterna (STN-146 för kopior av
 // referenser), kroppen och anropet med fångsterna som argument (läsning
 // eller skrivning). Lånemodellen ser lambdan genom temporären.
-// pork-args: --silver
+// pork-args: --silver --vector-growth=0
+// (--vector-growth=0: fallen prövar själva gränsen --vector-bound, SLV-85)
 #include <cassert>
 #include <vector>
 #include <pork/annotations.hpp>

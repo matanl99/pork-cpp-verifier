@@ -25,12 +25,15 @@ namespace pork {
 //  - `entry` innehåller också pork_harness(): godtyckliga argument (flyttal
 //    ändliga, enums uppräknade värden) och ett anrop.
 //
-// `std::vector<T>` blir { size, data[vectorBound] }: beviset gäller bara vektorer
-// med högst så många element, vilket redovisas som ett antagande.
+// `std::vector<T>` blir { size, data[vectorBound + vectorGrowth] }: indata har
+// högst vectorBound element, vilket redovisas som ett antagande, och funktionen
+// får växa vektorer med vectorGrowth till (SLV-85).
 //
 // Det som inte stöds ger ett fel med orsak, aldrig en tyst approximation.
 struct TranslateOptions {
   unsigned vectorBound = 16;
+  // --vector-growth (SLV-85): plats för så många element till än indata.
+  unsigned vectorGrowth = 8;
   // --silver-strict: heltalskonverteringar där värdet inte ryms blir en assert.
   bool strict = false;
   bool counterexample = false;

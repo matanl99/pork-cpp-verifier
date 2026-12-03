@@ -1,4 +1,5 @@
-// pork-args: --silver --vector-bound 4
+// pork-args: --silver --vector-bound 4 --vector-growth=0
+// (--vector-growth=0: fallen prövar själva gränsen --vector-bound, SLV-85)
 //
 // SLV-58: std::map, std::set och std::unordered_map med fasta platser.
 // Funktionerna ger 1 om modellen stämmer och delar annars med noll.

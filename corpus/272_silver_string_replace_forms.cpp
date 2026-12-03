@@ -3,7 +3,8 @@
 // klammerlista och ett iteratorpar (j1, j2), efter (i1, i2) eller (pos, count).
 // Ersättningen beräknas före bytet; Stone har visat att den inte refererar in
 // i strängen (STN-150).
-// pork-args: --silver
+// pork-args: --silver --vector-growth=0
+// (--vector-growth=0: fallen prövar själva gränsen --vector-bound, SLV-85)
 #include <cassert>
 #include <string>
 #include <string_view>
@@ -110,7 +111,7 @@ unsigned iters_reversed(const std::string& t) {
 }
 
 // rules: STN-150, SLV-82
-// expect: stone: not silver: std::string may grow beyond 16 elements (raise --vector-bound)
+// expect: stone: not silver: std::string may grow beyond 16 elements (raise --vector-growth)
 unsigned view_too_long(std::string_view v) {
   std::string s = "ab";
   s.replace(s.begin(), s.begin() + 1, v);

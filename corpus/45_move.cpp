@@ -1,4 +1,5 @@
-// pork-args: --silver --vector-bound 4
+// pork-args: --silver --vector-bound 4 --vector-growth=0
+// (--vector-growth=0: fallen prövar själva gränsen --vector-bound, SLV-85)
 //
 // std::move(x) (STN-57): efter en move är x giltigt men ospecificerat. x ska
 // vara (en väg i) en lokal variabel eller värdeparameter, och får inte

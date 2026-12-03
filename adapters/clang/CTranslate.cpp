@@ -492,7 +492,7 @@ class Translator {
           harness += "  for (unsigned long " + k + " = 0; " + k + " < " + bound() + "; ++" + k + ") {\n" + inner + "  }\n";
         std::optional<uint64_t> extent = spanSpec != nullptr ? spanExtent(*spanSpec) : std::nullopt;
         harness += "  " + ct + " " + h + " = " + nondet(ct) + ";\n  " + h + ".data = " + d + ".v;\n  __CPROVER_assume(" +
-                   h + ".size " + (extent ? "== " + std::to_string(*extent) + "ul" : "<= " + bound()) + ");\n";
+                   h + ".size " + (extent ? "== " + std::to_string(*extent) + "ul" : "<= " + inputBound()) + ");\n";
         // SLV-67: en span med fast storlek har exakt N element (inget antagande);
         // en dynamisk span redovisas som span, inte vektor.
         if (!extent) {
@@ -1305,8 +1305,8 @@ class Translator {
     TRY(eq, keyEq(k, "a", "b"));
     TRY(kt, cType(k));
     types_.insert(name);
-    std::string N = std::to_string(options_.vectorBound);
-    out_.assumptions.insert(n + " size <= " + N);
+    std::string N = std::to_string(capacity());
+    out_.assumptions.insert(n + " size <= " + std::to_string(options_.vectorBound));
     out_.bounded = true;
     out_.decls.emplace_back(name, name + " {\n  unsigned long size;\n  _Bool used[" + N + "];\n  " + et + " data[" + N +
                                       "];\n};\n");
@@ -1353,7 +1353,7 @@ class Translator {
     auto eq = keyEq(k, assocKeyAt(spec, path + ".data[" + i + "]"), assocKeyAt(spec, path + ".data[" + j + "]"));
     if (!eq) return "";
     std::string inner = assumeValid(assocValue(spec), path + ".data[" + i + "]");
-    return "  __CPROVER_assume(" + path + ".size <= " + bound() + ");\n  { unsigned long " + n + " = 0;\n" +
+    return "  __CPROVER_assume(" + path + ".size <= " + inputBound() + ");\n  { unsigned long " + n + " = 0;\n" +
            "  for (unsigned long " + i + " = 0; " + i + " < " + bound() + "; ++" + i + ") if (" + path + ".used[" + i +
            "]) { ++" + n + ";\n" + inner + "  for (unsigned long " + j + " = " + i + " + 1; " + j + " < " + bound() +
            "; ++" + j + ") if (" + path + ".used[" + j + "]) __CPROVER_assume(!" + *eq + "); }\n" +
@@ -1361,8 +1361,8 @@ class Translator {
   }
 
   std::string assocGrowMessage(const ClassTemplateSpecializationDecl& spec) const {
-    return "std::" + spec.getName().str() + " may grow beyond " + std::to_string(options_.vectorBound) +
-           " elements (raise --vector-bound)";
+    return "std::" + spec.getName().str() + " may grow beyond " + std::to_string(capacity()) +
+           " elements (raise --vector-growth)";
   }
 
   // Sätt in ett nytt element med nyckeln k (C-text) om nyckeln saknas.
@@ -2450,7 +2450,10 @@ class Translator {
 
   // --- std::vector<T> ---------------------------------------------------------
 
-  std::string bound() const { return std::to_string(options_.vectorBound) + "ul"; }
+  // SLV-85: kapaciteten (plats i modellen) och största storleken för indata.
+  unsigned capacity() const { return options_.vectorBound + options_.vectorGrowth; }
+  std::string bound() const { return std::to_string(capacity()) + "ul"; }
+  std::string inputBound() const { return std::to_string(options_.vectorBound) + "ul"; }
 
   Text vectorStruct(const ClassTemplateSpecializationDecl& spec) {
     std::string name = "struct v_" + ident(recordName(spec)) + "_" + hash8(usrOf(spec));
@@ -2461,7 +2464,7 @@ class Translator {
     out_.assumptions.insert(seq + " size <= " + std::to_string(options_.vectorBound));
     out_.bounded = true;
     out_.decls.emplace_back(name, name + " {\n  unsigned long size;\n  " + et + " data[" +
-                                      std::to_string(options_.vectorBound) + "];\n};\n");
+                                      std::to_string(capacity()) + "];\n};\n");
     // Hjälpare för objekt som inte är en väg (t.ex. ett returvärde).
     std::string h = optionalHelper(name);
     auto helper = [&](const std::string& op, const std::string& params, const std::string& cond,
@@ -2522,12 +2525,12 @@ class Translator {
     TRY(name, cType(ctx_.getCanonicalTagType(&spec)));
     llvm::StringRef bytes = lit.getBytes();
     bytes = bytes.take_until([](char ch) { return ch == '\0'; });
-    std::size_t n = std::min<std::size_t>(bytes.size(), options_.vectorBound);
+    std::size_t n = std::min<std::size_t>(bytes.size(), capacity());
     std::string data;
     for (std::size_t i = 0; i < n; ++i)
       data += (i ? ", " : "") + std::to_string(static_cast<int>(static_cast<signed char>(bytes[i])));
     std::string value = "((" + name + "){" + std::to_string(n) + "ul, {" + (data.empty() ? "0" : data) + "}})";
-    if (bytes.size() <= options_.vectorBound) return value;
+    if (bytes.size() <= capacity()) return value;
     return "(__CPROVER_assert(0, " + quoted(vectorGrowMessage("std::string")) + "), " + value + ")";
   }
 
@@ -3004,14 +3007,14 @@ class Translator {
     std::string t = "pork_lv" + std::to_string(++loops_);
     std::string body = "({ " + *name + " " + t + " = " + *empty + "; ";
     unsigned n = il->getNumInits();
-    if (n > options_.vectorBound)
+    if (n > capacity())
       body += "__CPROVER_assert(0, " + quoted(vectorGrowMessage(sequenceName(spec))) + "); ";
     for (unsigned k = 0; k < n; ++k) {
       auto x = optionalPayload(il->getInit(k), optionalValue(spec));
       if (!x) return x;
-      if (k < options_.vectorBound) body += t + ".data[" + std::to_string(k) + "] = " + *x + "; ";
+      if (k < capacity()) body += t + ".data[" + std::to_string(k) + "] = " + *x + "; ";
     }
-    unsigned kept = std::min<unsigned>(n, options_.vectorBound);
+    unsigned kept = std::min<unsigned>(n, capacity());
     return Text(body + t + ".size = " + std::to_string(kept) + "ul; " + t + "; })");
   }
 
@@ -3138,8 +3141,8 @@ class Translator {
     if (types_.contains(name)) return name;
     // SLV-67: en fast storlek N ska rymmas inom gränsen: loopar och index
     // över spans begränsas till --vector-bound.
-    if (std::optional<uint64_t> n = spanExtent(spec); n && *n > options_.vectorBound)
-      return fail(recordName(spec) + " with extent " + std::to_string(*n) + " above --vector-bound");
+    if (std::optional<uint64_t> n = spanExtent(spec); n && *n > capacity())
+      return fail(recordName(spec) + " with extent " + std::to_string(*n) + " above --vector-bound + --vector-growth");
     TRY(et, cType(spanElement(spec)));
     types_.insert(name);
     out_.decls.emplace_back(name, name + " {\n  unsigned long size;\n  const " + et + " *data;\n};\n");
@@ -3221,16 +3224,16 @@ class Translator {
     TRY(name, cType(viewType));
     llvm::StringRef bytes = lit.getBytes();
     bytes = bytes.take_until([](char ch) { return ch == '\0'; });
-    std::size_t n = std::min<std::size_t>(bytes.size(), options_.vectorBound);
+    std::size_t n = std::min<std::size_t>(bytes.size(), capacity());
     std::string data;
     for (std::size_t i = 0; i < n; ++i) data += std::to_string(static_cast<int>(static_cast<signed char>(bytes[i]))) + ", ";
     std::string array = "pork_lit_" + hash8(bytes.take_front(n).str()) + "_" + std::to_string(n);
     out_.decls.emplace_back(array, "static const char " + array + "[] = {" + data + "0};\n");
     std::string value = "((" + name + "){" + std::to_string(n) + "ul, " + array + "})";
-    if (bytes.size() <= options_.vectorBound) return value;
+    if (bytes.size() <= capacity()) return value;
     return "(__CPROVER_assert(0, " +
-           quoted("std::string_view longer than " + std::to_string(options_.vectorBound) +
-                  " characters (raise --vector-bound)") +
+           quoted("std::string_view longer than " + std::to_string(capacity()) +
+                  " characters (raise --vector-growth)") +
            "), " + value + ")";
   }
 
@@ -3400,7 +3403,7 @@ class Translator {
   }
 
   std::string vectorGrowMessage(const std::string& seq = "std::vector") const {
-    return seq + " may grow beyond " + std::to_string(options_.vectorBound) + " elements (raise --vector-bound)";
+    return seq + " may grow beyond " + std::to_string(capacity()) + " elements (raise --vector-growth)";
   }
 
   static std::string vectorMessage(const std::string& seq, const std::string& op) {
@@ -4552,7 +4555,7 @@ class Translator {
     if (const auto* spec = sequenceSpec(dyn_cast_or_null<CXXRecordDecl>(tag))) {
       std::string k = "pork_k" + std::to_string(++loops_);
       std::string inner = assumeValid(optionalValue(*spec), path + ".data[" + k + "]");
-      std::string out = "  __CPROVER_assume(" + path + ".size <= " + bound() + ");\n";
+      std::string out = "  __CPROVER_assume(" + path + ".size <= " + inputBound() + ");\n";
       if (!inner.empty())
         out += "  for (unsigned long " + k + " = 0; " + k + " < " + bound() + "; ++" + k + ") {\n" + inner + "  }\n";
       return out;
@@ -5661,8 +5664,8 @@ class Translator {
             at != nullptr && isPath(src) &&
             ctx_.hasSameUnqualifiedType(at->getElementType(), spanElement(*silverSpanSpec(c.getType())))) {
           uint64_t n = at->getSize().getZExtValue();
-          if (n > options_.vectorBound)
-            return fail("std::span from an array of " + std::to_string(n) + " elements above --vector-bound");
+          if (n > capacity())
+            return fail("std::span from an array of " + std::to_string(n) + " elements above --vector-bound + --vector-growth");
           TRY(t, cType(c.getType()));
           TRY(a, expr(src));
           return "((" + t + "){" + std::to_string(n) + "ul, (" + a + ").v})";

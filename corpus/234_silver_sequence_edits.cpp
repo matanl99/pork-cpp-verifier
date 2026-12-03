@@ -1,4 +1,5 @@
-// pork-args: --silver
+// pork-args: --silver --vector-growth=0
+// (--vector-growth=0: fallen prövar själva gränsen --vector-bound, SLV-85)
 //
 // SLV-55: erase och insert med iteratorer, std::erase, std::erase_if,
 // min_element, max_element, och std::string::erase/insert med positioner.

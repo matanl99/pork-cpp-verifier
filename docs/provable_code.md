@@ -158,8 +158,9 @@ Use a `constexpr` constant instead. The loop then runs exactly 84 times, and
 
 ## 5. Bound the inputs
 
-A loop over a `std::vector` parameter runs up to `--vector-bound` times (pork
-adds `i < N` to the loop). Over other inputs it is unrolled up to `--unwind`.
+A loop over a `std::vector` parameter runs up to `--vector-bound` +
+`--vector-growth` times (pork adds `i < N + G` to the loop; inputs have at most
+N elements, and a function may grow a vector by G more). Over other inputs it is unrolled up to `--unwind`.
 A precondition that bounds the input, for example
 `PORK_PRE(commands.size() <= 16)`, keeps the unrolling small and also states
 the limit the caller has to respect.

@@ -1,4 +1,5 @@
-// pork-args: --silver --vector-bound 4
+// pork-args: --silver --vector-bound 4 --vector-growth=0
+// (--vector-growth=0: fallen prövar själva gränsen --vector-bound, SLV-85)
 //
 // std::string_view i Silver (SLV-45): `{size, const char* data}` som pekar in
 // i källan, som std::span<const T> (SLV-26). En vy skapas från en

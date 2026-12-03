@@ -101,9 +101,12 @@ det som är betrott och redovisas som `assuming std::optional::...`:
 ## `std::vector<T>`
 
 Betrodd typ (`type std::vector`, `type std::allocator`, `std::vector::*`). Modellen är
-begränsad: `struct { unsigned long size; T data[N]; }` med N = `--vector-bound`
-(standard 16). Harnessen antar `size <= N`, och ett bevis redovisas som
-`assuming std::vector size <= N`. Det är samma slags gräns som `--unwind`.
+begränsad: `struct { unsigned long size; T data[N + G]; }` med N = `--vector-bound`
+(standard 16) och G = `--vector-growth` (standard 8, SLV-85). Harnessen antar
+`size <= N` för indata, och ett bevis redovisas som `assuming std::vector size <= N`.
+Funktionen får växa en vektor till N + G element; mer är ett fynd. Det är samma
+slags gräns som `--unwind`, som bör vara minst N + G när loopar går över en vektor
+som har vuxit.
 
 | C++ | C |
 |---|---|

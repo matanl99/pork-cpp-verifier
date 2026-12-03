@@ -2,7 +2,8 @@
 // läser målet när lambdan skapas (lånemodellen ser läsningen), och lambdan
 // håller sedan ett eget värde, oberoende av vad som händer med målet. Med
 // referens (`[&r]`) avvisas den fortfarande.
-// pork-args: --silver
+// pork-args: --silver --vector-growth=0
+// (--vector-growth=0: fallen prövar själva gränsen --vector-bound, SLV-85)
 #include <cassert>
 #include <string>
 #include <vector>

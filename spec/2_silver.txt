@@ -781,3 +781,13 @@ pos. The translation shall check that pos is in [begin(), end()], that
 [i, j) is a valid range, and that the new size is at most N (as push_back).
 i and j point into another container of the same element type (Stone,
 STN-137); a list is a temporary sequence.
+
+SLV-85  Room to grow
+A sequence (std::vector, std::string) and an associative container shall be
+translated with room for N + G elements, where N is --vector-bound and G is
+--vector-growth (default 8). An input (a parameter in the harness, an object
+after unknown code, the result of a contract) shall have at most N elements,
+which is reported as the assumption `size <= N`. Growing past N + G shall be
+a finding (`may grow beyond N + G elements`). So a function that appends at
+most G elements to an input (`Append32` with four push_back) can be proved;
+one that appends more cannot.

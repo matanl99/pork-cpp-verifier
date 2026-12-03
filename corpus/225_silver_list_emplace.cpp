@@ -1,5 +1,6 @@
 // SLV-53: klammerlista, emplace_back och reserve i Silver.
-// pork-args: --silver --no-warnings
+// pork-args: --silver --no-warnings --vector-growth=0
+// (--vector-growth=0: fallen prövar själva gränsen --vector-bound, SLV-85)
 #include <pork/annotations.hpp>
 #include <string>
 #include <vector>
