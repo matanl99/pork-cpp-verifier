@@ -3175,12 +3175,22 @@ class Translator {
 
   // span<const T> skapad vid ett anrop: från en vektor (som är en väg) pekar
   // den in i vektorns data, från en annan span-parameter är den en kopia.
+  // SLV-83: från en temporär vektor (`f(make_bytes())`) pekar spannet in i en
+  // sammansatt literal `(V[1]){ e }`, som i C lever till det omslutande
+  // blockets slut, minst lika länge som temporären i C++ (satsens slut).
   Text spanFrom(QualType spanType, const Expr* src) {
     if (silverSpanParam(src) != nullptr) return expr(src);
-    if (!isPath(src)) return fail("std::span from a temporary std::vector");
     TRY(t, cType(spanType));
     TRY(v, expr(src));
-    return "((" + t + "){" + v + ".size, " + v + ".data})";
+    if (isPath(src)) return "((" + t + "){" + v + ".size, " + v + ".data})";
+    TRY(vt, cType(src->getType().getUnqualifiedType()));
+    std::string h = optionalHelper(t) + "__from_temporary";
+    if (!types_.contains(h)) {
+      types_.insert(h);
+      out_.decls.emplace_back(h, "static " + t + " " + h + "(const " + vt + " *v)\n{\n  return (" + t +
+                                     "){v->size, v->data};\n}\n");
+    }
+    return h + "((" + vt + "[1]){" + v + "})";
   }
 
   // --- std::string_view (SLV-45) -----------------------------------------------

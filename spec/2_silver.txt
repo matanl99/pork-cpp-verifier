@@ -765,3 +765,10 @@ range (n <= length + 1) as a finding; (j1, j2) has the precondition that
 [j1, j2) is a valid range (j1 <= j2) as a finding. A replacement longer than
 N is a finding (raise --vector-bound). A pointer that is not a literal is
 not translated.
+
+SLV-83  A span from a temporary vector
+When a std::span<const T> is made at a call from a temporary std::vector<T>
+(`write(bytes(r))`), the translation shall make the span point into a C
+compound literal `(V[1]){ e }` that holds the temporary. A compound literal
+lives to the end of its enclosing block, at least as long as the temporary,
+which C++ destroys at the end of the full-expression.
