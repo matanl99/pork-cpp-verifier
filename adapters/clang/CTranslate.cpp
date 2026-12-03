@@ -1990,10 +1990,29 @@ class Translator {
   // Värde av typen T i en optional<T>: skalärer castas (int -> long), structar inte.
   Text optionalPayload(const Expr* arg, QualType valueType) {
     if (optionalSpec(arg->getType())) return fail("std::optional converted from another std::optional");
+    return convertedTo(arg, valueType);
+  }
+
+  // SLV-71: ett argument som std-koden konverterar till T (pair/tuple/optional-
+  // konstruktorer: `std::pair<int, int> p(d, 0)`). Konverteringen sker inne i
+  // std utan en ImplicitCastExpr hos anroparen, men har samma regler: flyttal
+  // -> heltal utanför intervallet och ett smalare flyttal som svämmar över är
+  // odefinierat, och --silver-strict kontrollerar heltal som tappar värdet.
+  Text convertedTo(const Expr* arg, QualType to) {
     TRY(x, expr(arg));
-    if (valueType.getCanonicalType()->getAsCXXRecordDecl() != nullptr) return x;
-    TRY(vt, cType(valueType));
-    return "((" + vt + ")" + x + ")";
+    to = to.getNonReferenceType().getUnqualifiedType().getCanonicalType();
+    if (to->getAsCXXRecordDecl() != nullptr) return x;
+    QualType from = arg->getType().getNonReferenceType().getUnqualifiedType().getCanonicalType();
+    if (ctx_.hasSameType(from, to)) return x;
+    if (from->isRealFloatingType() && to->isIntegralOrEnumerationType() && !to->isBooleanType())
+      return floatToInt(from, to, x);
+    if (from->isRealFloatingType() && to->isRealFloatingType() && ctx_.getFloatingTypeOrder(to, from) < 0)
+      return narrowFloat(from, to, x);
+    if (options_.strict && from->isIntegralOrEnumerationType() && to->isIntegralOrEnumerationType() &&
+        !to->isBooleanType() && !fits(from, to) && !constantFits(*arg, to))
+      return intToInt(from, to, x);
+    TRY(t, cType(to));
+    return "((" + t + ")" + x + ")";
   }
 
   Text optionalConstruct(const CXXConstructExpr& c, const ClassTemplateSpecializationDecl& spec) {

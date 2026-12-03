@@ -640,3 +640,12 @@ warning `this statement is never reached (dead code)` for each instead of
 the SLV-52 verdict, and the function stays silver. Otherwise SLV-52 applies
 unchanged: dead code that could fail, and code reached only beyond the
 model's bounds, is not silver.
+
+SLV-71  Conversions inside std constructors
+When std code converts an argument to an element or value type (the
+converting constructors of std::pair, std::tuple and std::optional,
+std::optional::operator= and value_or), the translation shall check the
+conversion as for an implicit conversion at the call: a floating value
+outside the target integer's range ([conv.fpint]) and a narrower floating
+type that overflows ([conv.double]) are findings, and --silver-strict checks
+integer conversions that lose the value.

@@ -1,0 +1,7 @@
+type std::pair
+std::pair::*
+type std::optional
+std::optional::*
+type std::tuple
+std::tuple::*
+std::get
