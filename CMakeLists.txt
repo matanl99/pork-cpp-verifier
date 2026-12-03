@@ -112,6 +112,16 @@ if(NOT LLVM_ENABLE_RTTI)
   target_compile_options(pork_esbmc PRIVATE -fno-rtti)
 endif()
 
+# --- Utgående adapter: nåbarhet genom slumpkörning (Silver, före cbmc/esbmc), cc + egen körmiljö ---
+add_library(pork_fuzz STATIC adapters/fuzz/FuzzReachProver.cpp)
+target_include_directories(pork_fuzz PUBLIC adapters/fuzz)
+target_include_directories(pork_fuzz SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
+target_link_libraries(pork_fuzz PUBLIC pork_core PRIVATE pork_process LLVM)
+target_compile_options(pork_fuzz PRIVATE -Wall -Wextra -Wpedantic)
+if(NOT LLVM_ENABLE_RTTI)
+  target_compile_options(pork_fuzz PRIVATE -fno-rtti)
+endif()
+
 # --- Utgående adapter: Frama-C/Eva (Silver, första pass före cbmc/esbmc), extern process ---
 add_library(pork_eva STATIC adapters/eva/EvaProver.cpp adapters/eva/WithEvaProver.cpp)
 target_include_directories(pork_eva PUBLIC adapters/eva)
@@ -134,7 +144,7 @@ endif()
 
 # --- Kompositionsrot ---
 add_executable(pork app/main.cpp)
-target_link_libraries(pork PRIVATE pork_clang pork_cbmc pork_esbmc pork_eva pork_cache pork_text)
+target_link_libraries(pork PRIVATE pork_clang pork_cbmc pork_esbmc pork_eva pork_fuzz pork_cache pork_text)
 target_compile_definitions(pork PRIVATE PORK_CLANG_RESOURCE_DIR="${PORK_CLANG_RESOURCE_DIR}"
   PORK_VERSION="${PROJECT_VERSION}"
   PORK_CONTRACTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/contracts")
@@ -153,13 +163,15 @@ add_executable(pork_unit_tests
   tests/unit/CbmcProverTest.cpp
   tests/unit/EsbmcProverTest.cpp
   tests/unit/EvaProverTest.cpp
+  tests/unit/FuzzReachProverTest.cpp
   tests/unit/SilverTest.cpp
   tests/unit/TextReportTest.cpp
   tests/unit/TrustFileTest.cpp
   tests/unit/PorkStringTest.cpp
   tests/unit/MathContractsTest.cpp
   tests/unit/ProverProcessTest.cpp)
-target_link_libraries(pork_unit_tests PRIVATE pork_core pork_text pork_cache pork_cbmc pork_esbmc pork_eva pork_process LLVM GTest::gtest_main)
+target_link_libraries(pork_unit_tests PRIVATE pork_core pork_text pork_cache pork_cbmc pork_esbmc pork_eva pork_fuzz pork_process LLVM GTest::gtest_main)
+target_compile_definitions(pork_unit_tests PRIVATE PORK_CONTRACTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/contracts")
 target_include_directories(pork_unit_tests SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
 include(GoogleTest)
 gtest_discover_tests(pork_unit_tests)

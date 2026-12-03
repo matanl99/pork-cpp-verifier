@@ -13,6 +13,7 @@
 #include "CachingProver.hpp"
 #include "CbmcProver.hpp"
 #include "EsbmcProver.hpp"
+#include "FuzzReachProver.hpp"
 #include "WithEvaProver.hpp"
 #include "EvaProver.hpp"
 #include "ClangFactsSource.hpp"
@@ -102,6 +103,11 @@ llvm::cl::opt<std::string> silverEvaOrder(
     llvm::cl::desc("With --silver-eva: first (Eva, then the prover; default), after (the prover, then Eva when it "
                    "gave no answer) or race (both at once)"),
     llvm::cl::init("first"), llvm::cl::cat(category));
+llvm::cl::opt<bool> silverFuzzReach(
+    "silver-fuzz-reach",
+    llvm::cl::desc("Run the reachability self-test (SLV-52) as a C program with random inputs first; markers it "
+                   "does not reach go to the prover (experimental)"),
+    llvm::cl::cat(category));
 llvm::cl::opt<unsigned> silverEvaTimeout(
     "silver-eva-timeout",
     llvm::cl::desc("Seconds Eva may take per program before it goes to the other prover (default 10)"),
@@ -293,12 +299,31 @@ int main(int argc, const char** argv) {
     }
     evaFirstPtr = std::make_unique<pork::WithEvaProver>(*evaPtr, *proverPtr, order);
   }
-  pork::IProver& prover = evaFirstPtr ? static_cast<pork::IProver&>(*evaFirstPtr) : *proverPtr;
+  pork::IProver* inner = evaFirstPtr ? static_cast<pork::IProver*>(evaFirstPtr.get()) : proverPtr.get();
+  std::unique_ptr<pork::FuzzReachProver> fuzzPtr;
+  if (silverFuzzReach) {
+    pork::FuzzReachProver::Options options;
+    options.runtimeDir = PORK_CONTRACTS_DIR;
+    options.contracts = contracts;
+    options.includeDirs = {PORK_CONTRACTS_DIR};
+    options.memoryLimitMB = silverMemory;
+    if (!keepC.empty()) options.keepDir = keepC + "/fuzz";
+    if (!llvm::sys::findProgramByName(options.cc)) {
+      llvm::errs() << "pork: --silver-fuzz-reach: cc not found\n";
+      return pork::analysisFailed;
+    }
+    fuzzPtr = std::make_unique<pork::FuzzReachProver>(std::move(options), *inner);
+    inner = fuzzPtr.get();
+  }
+  pork::IProver& prover = *inner;
   auto evaSummary = [&] {
     if (evaFirstPtr && evaFirstPtr->programs() > 0)
       llvm::errs() << "pork: silver: eva (" << silverEvaOrder << ") ran on " << evaFirstPtr->evaRuns() << " of "
                    << evaFirstPtr->programs() << " proof programs; its proof was the answer for "
                    << evaFirstPtr->provedByEva() << "\n";
+    if (fuzzPtr && fuzzPtr->tried() > 0)
+      llvm::errs() << "pork: silver: random runs reached every marker in " << fuzzPtr->allReached() << " of "
+                   << fuzzPtr->tried() << " reachability programs (the rest went to " << silverProver << ")\n";
   };
   unsigned jobs = silverJobs;
   if (jobs == 0) {
