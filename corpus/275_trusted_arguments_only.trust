@@ -1,0 +1,15 @@
+type std::vector
+std::vector::*
+type std::allocator
+std::allocator::*
+type std::set
+std::set::*
+std::sort
+type __gnu_cxx::__normal_iterator
+__gnu_cxx::__normal_iterator::*
+__gnu_cxx::operator==
+__gnu_cxx::operator-
+arguments lib::lookup
+arguments lib::pure_less
+lib::bump
+lib::less

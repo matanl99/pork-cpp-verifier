@@ -248,13 +248,18 @@ struct StrayRequirement {
 struct TrustList {
   std::set<std::string> names;
   std::set<std::string> types;
+  // STN-152: `arguments f`: f är betrodd och skriver bara genom sina argument,
+  // som en std-funktion (STN-109). Också i `names`.
+  std::set<std::string> argumentsOnly;
 
-  bool trustsFunction(const std::string& qualifiedName) const {
-    if (names.contains(qualifiedName)) return true;
-    for (const auto& n : names)
+  static bool matches(const std::set<std::string>& set, const std::string& qualifiedName) {
+    if (set.contains(qualifiedName)) return true;
+    for (const auto& n : set)
       if (n.ends_with("::*") && qualifiedName.starts_with(n.substr(0, n.size() - 1))) return true;
     return false;
   }
+  bool trustsFunction(const std::string& qualifiedName) const { return matches(names, qualifiedName); }
+  bool writesOnlyArguments(const std::string& qualifiedName) const { return matches(argumentsOnly, qualifiedName); }
 };
 
 // Slutligt besked för en funktion.

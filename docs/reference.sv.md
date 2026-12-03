@@ -292,7 +292,11 @@ på funktionen utan att analysera den och redovisar det som ett **antagande**.
   - `std::fabs`, `hypot`, `std::clamp`: en funktion (kvalificerat namn utan templateargument;
     medlemmar i klasstemplates heter som mallen, t.ex. `std::optional::reset`),
   - `std::optional::*`: alla medlemmar i `std::optional` (konstruktorer, operatorer, ...),
-  - `type std::optional`: betrodd värdetyp (se ovan).
+  - `type std::optional`: betrodd värdetyp (se ovan),
+  - `arguments lib::lookup` (också `arguments lib::Table::*`): betrodd funktion som bara skriver
+    genom sina argument, som en std-funktion (STN-152). Utan det antas en betrodd funktion
+    utanför std kunna skriva genom en dold referens, så ett anrop av en metod som når den är en
+    sidoeffekt i ett uttryck (STN-109). Antagandet redovisas som `arguments lib::lookup`.
 
   Funktionsposter gäller **bara funktioner utan definition** i de analyserade källorna. Har
   funktionen en definition analyseras den ändå.

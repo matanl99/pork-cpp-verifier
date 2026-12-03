@@ -1853,3 +1853,12 @@ decides from the lifetimes the compiler gives: a loan of a temporary that
 does not live through the loop shall be rejected. The compiler's own
 `__begin != __end` compares iterators from the same __range, so they point
 into the same object also when __range may be one of several (STN-136).
+
+STN-152  Trusted functions that write only through their arguments
+A line `arguments f` in the trust file shall trust f like a line `f`, and
+shall state that f writes only through its arguments, like a function in
+namespace std (STN-109): a call of f does not write through a hidden
+reference. `arguments N::*` states it for all members of N. The assumption
+shall be reported as `arguments f`. Code that a std function runs, such as
+a comparator or a hash, is a call of the function that runs it (STN-67), so
+STN-109 follows it.

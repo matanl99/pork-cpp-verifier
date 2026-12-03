@@ -16,6 +16,12 @@ TrustList parseTrustList(std::istream& in) {
     if (entry.starts_with("type ")) {
       auto name = entry.find_first_not_of(" \t", 5);
       if (name != std::string::npos) list.types.insert(entry.substr(name));
+    } else if (entry.starts_with("arguments ")) {
+      auto name = entry.find_first_not_of(" \t", 10);
+      if (name != std::string::npos) {
+        list.names.insert(entry.substr(name));
+        list.argumentsOnly.insert(entry.substr(name));
+      }
     } else {
       list.names.insert(entry);
     }

@@ -75,7 +75,15 @@ Reason dispatchAlias(const FactsMap& facts, const Implementations& impl, const F
 bool stdCallee(const Callee& c) {
   return c.qualifiedName.starts_with("std::") || c.qualifiedName.starts_with("__gnu_cxx::");
 }
-std::set<std::string> hiddenWriters(const FactsMap& facts) {
+// STN-152: en betrodd funktion som trust-filen säger skriver bara genom sina argument.
+bool argumentsOnly(const Callee& c, const TrustList& trust) {
+  return trust.writesOnlyArguments(c.qualifiedName) || (!c.alias.empty() && trust.writesOnlyArguments(c.alias));
+}
+// Skriver en funktion utan definition genom en dold referens?
+bool writesHiddenWithoutDefinition(const Callee& c, const TrustList& trust) {
+  return !stdCallee(c) && !argumentsOnly(c, trust);
+}
+std::set<std::string> hiddenWriters(const FactsMap& facts, const TrustList& trust) {
   std::set<std::string> out;
   for (const auto& [usr, f] : facts)
     if (f.writesHidden) out.insert(usr);
@@ -86,7 +94,7 @@ std::set<std::string> hiddenWriters(const FactsMap& facts) {
       if (out.contains(usr)) continue;
       for (const auto& [calleeUsr, callee] : f.callees) {
         bool writes = calleeUsr.starts_with(kDispatchPrefix) ||
-                      (facts.contains(calleeUsr) ? out.contains(calleeUsr) : !stdCallee(callee));
+                      (facts.contains(calleeUsr) ? out.contains(calleeUsr) : writesHiddenWithoutDefinition(callee, trust));
         if (writes) {
           out.insert(usr);
           changed = true;
@@ -140,7 +148,8 @@ void demote(const FactsMap& facts, const TrustList& trust, const Implementations
 
 // Steg 2: samla antaganden. Mängderna växer bara, så fixpunkten nås. Ett
 // dispatchande anrop ger "dispatch I::f" och de kända implementationernas antaganden.
-void collectAssumptions(const FactsMap& facts, const Implementations& impl, std::map<std::string, Verdict>& v) {
+void collectAssumptions(const FactsMap& facts, const TrustList& trust, const Implementations& impl,
+                        std::map<std::string, Verdict>& v) {
   bool changed = true;
   while (changed) {
     changed = false;
@@ -155,7 +164,8 @@ void collectAssumptions(const FactsMap& facts, const Implementations& impl, std:
         }
         auto it = v.find(calleeUsr);
         if (it == v.end())
-          found.insert(callee.qualifiedName);  // betrodd utan definition: namnet som betros
+          // betrodd utan definition: namnet som betros (STN-152: med "arguments")
+          found.insert(argumentsOnly(callee, trust) ? "arguments " + callee.qualifiedName : callee.qualifiedName);
         else if (it->second.kind == Kind::trusted)
           found.insert(callee.name);  // betrodd definition (pork::trusted)
         else
@@ -197,12 +207,13 @@ std::map<std::string, Verdict> classify(const FactsMap& facts, const TrustList& 
   for (const auto& [usr, f] : facts)
     if (v.at(usr).kind == Kind::stone)
       if (Reason r = dispatchAlias(facts, impl, f)) v[usr] = Verdict::notStone(*r);
-  std::set<std::string> writers = hiddenWriters(facts);
+  std::set<std::string> writers = hiddenWriters(facts, trust);
   for (const auto& [usr, f] : facts) {
     if (v.at(usr).kind != Kind::stone) continue;
     for (const auto& [calleeUsr, why] : f.readOnlyCalls) {
       auto c = f.callees.find(calleeUsr);
-      bool writes = facts.contains(calleeUsr) ? writers.contains(calleeUsr) : c == f.callees.end() || !stdCallee(c->second);
+      bool writes = facts.contains(calleeUsr) ? writers.contains(calleeUsr)
+                                              : c == f.callees.end() || writesHiddenWithoutDefinition(c->second, trust);
       if (writes) {
         v[usr] = Verdict::notStone(why);
         break;
@@ -210,7 +221,7 @@ std::map<std::string, Verdict> classify(const FactsMap& facts, const TrustList& 
     }
   }
   demote(facts, trust, impl, hiddenCode, v);
-  collectAssumptions(facts, impl, v);
+  collectAssumptions(facts, trust, impl, v);
   return v;
 }
 

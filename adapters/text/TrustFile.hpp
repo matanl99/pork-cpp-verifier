@@ -15,6 +15,8 @@ namespace pork {
 //   std::fabs              funktion
 //   std::optional::*       alla medlemmar i std::optional
 //   type std::optional     std::optional<T> är en värdetyp när T är det
+//   arguments lib::lookup  betrodd, och skriver bara genom sina argument
+//                          (STN-152): antagandet heter `arguments lib::lookup`
 TrustList parseTrustList(std::istream& in);
 
 std::expected<TrustList, std::string> loadTrustList(const std::string& path);
