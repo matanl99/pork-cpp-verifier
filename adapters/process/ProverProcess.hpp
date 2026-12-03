@@ -54,8 +54,26 @@ struct Limits {
 // lösarfiler blir inte kvar i /tmp när en körning når tidsgränsen.
 //
 // `name` används i felmeddelanden ("cbmc timed out after ...").
+//
+// Avbrott: finns en CancelScope i den anropande tråden och sätts dess flagga
+// (av en annan tråd), dödas gruppen inom en pollningsperiod och run returnerar
+// ett fel "<name> cancelled" (inte timedOut, så det sparas inte i cachen).
 std::expected<int, ProverError> run(llvm::StringRef name, llvm::StringRef program,
                                     llvm::ArrayRef<llvm::StringRef> args,
                                     llvm::ArrayRef<std::optional<llvm::StringRef>> redirects, Limits limits);
+
+// Gör `flag` till avbrottsflagga för process::run i den här tråden så länge
+// objektet finns (för bevisare som körs samtidigt, där den ena avbryter den
+// andra: --silver-eva-order=race).
+class CancelScope {
+ public:
+  explicit CancelScope(const std::atomic<bool>& flag);
+  ~CancelScope();
+  CancelScope(const CancelScope&) = delete;
+  CancelScope& operator=(const CancelScope&) = delete;
+
+ private:
+  const std::atomic<bool>* previous_;
+};
 
 }  // namespace pork::process

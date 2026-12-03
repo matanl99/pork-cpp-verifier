@@ -5,6 +5,7 @@
 //   pork --trust trusted.txt ...        (betrodda funktioner, se TrustFile.hpp)
 //   pork --silver ...                   (pröva Stone-funktioner för Silver med CBMC)
 //   pork --silver --silver-prover=esbmc (samma med ESBMC, bitwuzla som standard)
+//   pork --silver --silver-eva          (Frama-C/Eva först, cbmc/esbmc för resten)
 //
 // Exit: 0 ok, 1 pork::stone-krav brutet, 2 analysen kunde inte köras.
 
@@ -12,6 +13,8 @@
 #include "CachingProver.hpp"
 #include "CbmcProver.hpp"
 #include "EsbmcProver.hpp"
+#include "WithEvaProver.hpp"
+#include "EvaProver.hpp"
 #include "ClangFactsSource.hpp"
 #include "TextReport.hpp"
 #include "TrustFile.hpp"
@@ -86,6 +89,23 @@ llvm::cl::opt<bool> silverStrict(
     "silver-strict",
     llvm::cl::desc("Silver also rejects unsigned wraparound and integer conversions that lose the value"),
     llvm::cl::cat(category));
+llvm::cl::opt<bool> silverEva(
+    "silver-eva",
+    llvm::cl::desc("Try Frama-C/Eva (abstract interpretation) first; what Eva cannot prove goes to the prover "
+                   "(experimental)"),
+    llvm::cl::cat(category));
+llvm::cl::opt<unsigned> silverEvaPrecision(
+    "silver-eva-precision", llvm::cl::desc("Eva's -eva-precision (0-11, default 1)"), llvm::cl::init(1),
+    llvm::cl::cat(category));
+llvm::cl::opt<std::string> silverEvaOrder(
+    "silver-eva-order",
+    llvm::cl::desc("With --silver-eva: first (Eva, then the prover; default), after (the prover, then Eva when it "
+                   "gave no answer) or race (both at once)"),
+    llvm::cl::init("first"), llvm::cl::cat(category));
+llvm::cl::opt<unsigned> silverEvaTimeout(
+    "silver-eva-timeout",
+    llvm::cl::desc("Seconds Eva may take per program before it goes to the other prover (default 10)"),
+    llvm::cl::init(10), llvm::cl::cat(category));
 llvm::cl::opt<bool> silverCounterexample(
     "silver-counterexample", llvm::cl::desc("Show scalar model inputs for Silver findings (CBMC)"),
     llvm::cl::cat(category));
@@ -243,7 +263,43 @@ int main(int argc, const char** argv) {
     llvm::errs() << "pork: unknown prover '" << silverProver << "' (cbmc or esbmc)\n";
     return pork::analysisFailed;
   }
-  pork::IProver& prover = *proverPtr;
+  std::unique_ptr<pork::EvaProver> evaPtr;
+  std::unique_ptr<pork::WithEvaProver> evaFirstPtr;
+  if (silverEva) {
+    pork::EvaProver::Options options;
+    options.contracts = contracts;
+    options.includeDirs = {PORK_CONTRACTS_DIR};
+    options.header = PORK_CONTRACTS_DIR "/pork_eva.h";
+    options.precision = silverEvaPrecision;
+    options.strict = silverStrict;
+    options.timeoutSeconds = silverEvaTimeout;
+    options.memoryLimitMB = silverMemory;
+    if (!keepC.empty()) options.keepDir = keepC + "/eva";
+    if (!llvm::sys::findProgramByName(options.framac)) {
+      llvm::errs() << "pork: --silver-eva: frama-c not found\n";
+      return pork::analysisFailed;
+    }
+    evaPtr = std::make_unique<pork::EvaProver>(std::move(options));
+    pork::EvaOrder order;
+    if (silverEvaOrder == "first")
+      order = pork::EvaOrder::First;
+    else if (silverEvaOrder == "after")
+      order = pork::EvaOrder::After;
+    else if (silverEvaOrder == "race")
+      order = pork::EvaOrder::Race;
+    else {
+      llvm::errs() << "pork: --silver-eva-order must be first, after or race\n";
+      return pork::analysisFailed;
+    }
+    evaFirstPtr = std::make_unique<pork::WithEvaProver>(*evaPtr, *proverPtr, order);
+  }
+  pork::IProver& prover = evaFirstPtr ? static_cast<pork::IProver&>(*evaFirstPtr) : *proverPtr;
+  auto evaSummary = [&] {
+    if (evaFirstPtr && evaFirstPtr->programs() > 0)
+      llvm::errs() << "pork: silver: eva (" << silverEvaOrder << ") ran on " << evaFirstPtr->evaRuns() << " of "
+                   << evaFirstPtr->programs() << " proof programs; its proof was the answer for "
+                   << evaFirstPtr->provedByEva() << "\n";
+  };
   unsigned jobs = silverJobs;
   if (jobs == 0) {
     jobs = std::max(1u, std::thread::hardware_concurrency());
@@ -255,6 +311,7 @@ int main(int argc, const char** argv) {
   }
   if (noSilverCache || !keepC.empty()) {  // --keep-c: programmen ska faktiskt skrivas
     int rc = pork::analyse(source, trust, report, &prover, jobs, only, oracleMode(), flowOpt, !noWarnings);
+    evaSummary();
     return rc;
   }
 
@@ -270,6 +327,7 @@ int main(int argc, const char** argv) {
   }
   pork::CachingProver cached(prover, {dir, silverSlow});
   int rc = pork::analyse(source, trust, report, &cached, jobs, only, oracleMode(), flowOpt, !noWarnings);
+  evaSummary();
   if (cached.hits() + cached.misses() > 0)
     llvm::errs() << "pork: silver: " << cached.hits() << " of " << cached.hits() + cached.misses()
                  << " from cache (" << dir << ")\n";

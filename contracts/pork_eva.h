@@ -1,0 +1,32 @@
+/* pork: CBMC:s inbyggda funktioner mappade till Frama-C/Eva (EvaProver).
+ *
+ * __CPROVER_assert(c, m) blir ett anrop till en funktion utan kropp med
+ * förvillkoret c != 0: Eva kontrollerar förvillkoret vid varje anrop, så
+ * varje assert blir en egen egenskap med egen status. __CPROVER_assume(c)
+ * avbryter körningen när c är falskt: Eva fortsätter bara med de tillstånd
+ * där c håller. Nondet-funktionerna får sin spec av EvaProver (godtyckligt
+ * värde av typen). */
+#include <math.h>
+#include <stdlib.h>
+/*@ requires pork_check: c != 0;
+    assigns \nothing; */
+void pork_eva_check(int c);
+#define __CPROVER_assert(c, msg) pork_eva_check(!!(c))
+#define __CPROVER_assume(c) \
+  do {                      \
+    if (!(c)) abort();      \
+  } while (0)
+#define __CPROVER_isnanf(x) isnan(x)
+#define __CPROVER_isinff(x) isinf(x)
+#define __CPROVER_isnand(x) isnan(x)
+#define __CPROVER_isinfd(x) isinf(x)
+#define __CPROVER_isnanld(x) isnan(x)
+#define __CPROVER_isinfld(x) isinf(x)
+
+/* Kontraktens nondet-funktioner (pork_contracts.h): godtyckligt värde. Saknas
+ * en spec ger Eva en egen och varnar; EvaProver räknar det som en saknad kropp. */
+/*@ assigns \result \from \nothing; */ float nondet_float(void);
+/*@ assigns \result \from \nothing; */ double nondet_double(void);
+/*@ assigns \result \from \nothing; */ int nondet_int(void);
+/*@ assigns \result \from \nothing; */ long nondet_long(void);
+/*@ assigns \result \from \nothing; */ unsigned long nondet_ulong(void);

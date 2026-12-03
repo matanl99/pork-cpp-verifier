@@ -37,6 +37,11 @@ float std__hypot__float__float(float x, float y) {
   return r;
 }
 
+// Frama-C 33.0 (Eva) avbryter på long double var som helst i programmet
+// ("Builtins for long double type"), även i en funktion som inte anropas.
+// För Eva saknas därför kontraktet; ett anrop ger en saknad kropp, och
+// EvaProver lämnar då funktionen till nästa bevisare.
+#ifndef __FRAMAC__
 double std__hypot__double__double(double x, double y) {
   long double ax = x < 0.0 ? -(long double)x : (long double)x;
   long double ay = y < 0.0 ? -(long double)y : (long double)y;
@@ -47,6 +52,7 @@ double std__hypot__double__double(double x, double y) {
   __CPROVER_assume(ax == 0.0L && ay == 0.0L ? r == 0.0 : r > 0.0);
   return r;
 }
+#endif
 
 // --- sqrt ------------------------------------------------------------------
 
