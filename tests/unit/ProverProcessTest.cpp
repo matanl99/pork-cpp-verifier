@@ -52,3 +52,21 @@ TEST(ProverProcess, TempDirIsRemovedAfterTimeout) {
   ASSERT_TRUE(llvm::StringRef(dir).contains("pork-test-sh-")) << dir;
   EXPECT_FALSE(llvm::sys::fs::exists(dir)) << dir;
 }
+
+// En bevisare (och dess lösare) får ingen core-fil: cadical avbryter med
+// SIGABRT när den når minnesgränsen, och en core blir hundratals MB.
+TEST(ProverProcess, NoCoreFiles) {
+  auto sh = llvm::sys::findProgramByName("sh");
+  ASSERT_TRUE(static_cast<bool>(sh));
+  if (!llvm::sys::findProgramByName("prlimit")) GTEST_SKIP() << "prlimit saknas";
+  llvm::SmallString<128> out;
+  ASSERT_FALSE(llvm::sys::fs::createTemporaryFile("pork-test", "txt", out));
+  llvm::StringRef args[] = {*sh, "-c", "ulimit -c"};
+  std::optional<llvm::StringRef> redirects[] = {std::nullopt, llvm::StringRef(out), std::nullopt};
+  auto r = pork::process::run("test-sh", *sh, args, redirects, {10, 0});
+  ASSERT_TRUE(r.has_value());
+  auto buf = llvm::MemoryBuffer::getFile(out);
+  llvm::sys::fs::remove(out);
+  ASSERT_TRUE(static_cast<bool>(buf));
+  EXPECT_EQ((*buf)->getBuffer().trim(), "0");
+}

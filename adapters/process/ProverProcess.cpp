@@ -93,11 +93,21 @@ std::expected<int, ProverError> run(llvm::StringRef name, llvm::StringRef progra
   for (const char* key : {"TMPDIR=", "TMP=", "TEMP="}) envStore.push_back(key + tmp.path.str().str());
   std::vector<llvm::StringRef> env(envStore.begin(), envStore.end());
 
+  // Inga core-filer: en lösare som når minnesgränsen (cadical: bad_alloc ->
+  // SIGABRT) lämnar annars en core på hundratals MB per gång. prlimit och
+  // setsid (båda util-linux) execar nästa program i samma process, så pid är
+  // fortfarande bevisarens och gruppen dess.
+  static const llvm::ErrorOr<std::string> prlimit = llvm::sys::findProgramByName("prlimit");
   static const llvm::ErrorOr<std::string> setsid = llvm::sys::findProgramByName("setsid");
   std::vector<llvm::StringRef> argv;
   llvm::StringRef exe = program;
+  if (prlimit) {
+    exe = *prlimit;
+    argv.push_back(*prlimit);
+    argv.push_back("--core=0");
+  }
   if (setsid) {
-    exe = *setsid;
+    if (!prlimit) exe = *setsid;
     argv.push_back(*setsid);
   }
   argv.insert(argv.end(), args.begin(), args.end());
