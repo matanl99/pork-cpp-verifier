@@ -1887,3 +1887,13 @@ non-const reference argument of the call (`T&`): the aliasing rules (G3)
 and the loan model see it as written by the call, so a range, an iterator
 or a view into the variable in the same call is rejected. A by-reference
 capture that is written and does not meet this is still rejected.
+
+STN-155  Distinct by-reference captures
+In a lambda's call operator, the loan model shall treat two variables the
+lambda captures by reference as different objects when both are variables
+that are not references and are different variables, or when one is a
+reference parameter of a function and the other is a local or value
+parameter declared in that function (or in a lambda within it): a
+reference parameter cannot name an object created after the call. Such a
+captured variable is also not part of the closure object. Any other pair of
+by-reference captures may be the same object, as before.

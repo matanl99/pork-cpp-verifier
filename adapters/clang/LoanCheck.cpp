@@ -946,9 +946,47 @@ class LoanChecker {
     return r.kind == Root::referent && (outsideUnknown(r) || isa_and_nonnull<FieldDecl>(r.decl));
   }
 
+  // S32/STN-155: variabeln som ett referensfält i den här lambdans closure
+  // fångar med referens (fältets mål är den variabeln, eller det den är en
+  // referens till, i den ram där lambdan skapades).
+  const VarDecl* capturedVar(const Root& r) const {
+    if (r.kind != Root::referent || r.held) return nullptr;
+    const auto* f = dyn_cast_or_null<FieldDecl>(r.decl);
+    const auto* md = dyn_cast<CXXMethodDecl>(&fd_);
+    if (f == nullptr || md == nullptr || !md->getParent()->isLambda() || f->getParent() != md->getParent())
+      return nullptr;
+    llvm::DenseMap<const ValueDecl*, FieldDecl*> fields;
+    FieldDecl* thisField = nullptr;
+    md->getParent()->getCaptureFields(fields, thisField);
+    for (const auto& [decl, field] : fields)
+      if (field == f) return dyn_cast<VarDecl>(decl);
+    return nullptr;
+  }
+
+  // Är två fångade variabler säkert olika objekt? Två variabler som inte är
+  // referenser är olika om de är olika. En referensparameter kan inte vara en
+  // variabel som skapas i dess funktion (eller i en lambda inuti den) efter
+  // anropet: en lokal eller värdeparameter där.
+  static bool distinctCaptures(const VarDecl& a, const VarDecl& b) {
+    bool ra = a.getType()->isReferenceType(), rb = b.getType()->isReferenceType();
+    if (!ra && !rb) return &a != &b;
+    if (ra && rb) return false;
+    const VarDecl& ref = ra ? a : b;
+    const VarDecl& own = ra ? b : a;
+    return isa<ParmVarDecl>(ref) && own.hasLocalStorage() && ref.getDeclContext()->Encloses(own.getDeclContext());
+  }
+
   bool mayAlias(const Root& a, const Root& b) {
     if (a == b) return true;
     if (!external(a) || !external(b) || (!memberTarget(a) && !memberTarget(b))) return false;
+    // Två referensfångster av variabler som säkert är olika objekt; en
+    // fångad variabel (inte en referens) ligger inte i closure-objektet (*this).
+    const VarDecl* ca = capturedVar(a);
+    const VarDecl* cb = capturedVar(b);
+    if (ca != nullptr && cb != nullptr && distinctCaptures(*ca, *cb)) return false;
+    if ((ca != nullptr && !ca->getType()->isReferenceType() && b.kind == Root::self) ||
+        (cb != nullptr && !cb->getType()->isReferenceType() && a.kind == Root::self))
+      return false;
     QualType ta = rootType(a), tb = rootType(b);
     if (ta.isNull() || tb.isNull()) return true;
     return types_.reaches(ta, tb) || types_.reaches(tb, ta);
