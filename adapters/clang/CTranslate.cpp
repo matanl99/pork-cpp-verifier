@@ -397,9 +397,16 @@ class Translator {
       out_.contracts.emplace(out_.name, displayName(*contractOf_));  // metodens namn i meddelanden
     }
 
-    // STN-68: destruktorer översätts inte än (och därmed inte heller det som kör dem).
+    // SLV-74: en egen destruktor översätts som en metod, om inga fält eller
+    // baser kör egna destruktorer efter kroppen (det översätts inte än).
     if (const auto* d = dyn_cast<CXXDestructorDecl>(&fd_); d != nullptr && d->isUserProvided())
-      return fail("destructor (not translated yet)");
+      if (directDestructor(ctx_.getCanonicalTagType(d->getParent())) == nullptr)
+        return fail("destructor of a class whose members or bases run user-provided destructors (not translated yet)");
+    // SLV-74: allt som förstör ett objekt med egen destruktor (STN-68) ska
+    // anropa den i C. Lokaler i ett block gör det (stmt); temporärer och
+    // uttryckliga destruktoranrop översätts inte.
+    if (fd_.hasBody())
+      if (std::optional<std::string> why = unsupportedDestruction(fd_.getBody())) return fail(*why);
 
     // SLV-39: en konstruktor är en metod på ett objekt som inte är giltigt än.
     const auto* ctor = dyn_cast<CXXConstructorDecl>(&fd_);
@@ -422,6 +429,9 @@ class Translator {
       const ParmVarDecl* p = fd_.getParamDecl(i);
       std::string name = varName(*p, i);
       QualType t = p->getType();
+      if (!t->isReferenceType() && destroys(t))
+        return fail("parameter '" + name + "' of type " + t.getAsString() +
+                    " by value, whose destruction runs a user-provided destructor (not translated yet)");
       // SLV-50: en observerande pekare pekar på ett eget objekt med godtyckligt
       // giltigt innehåll, eller är null om funktionen inte kräver annat.
       if (t->isPointerType()) {
@@ -666,10 +676,14 @@ class Translator {
       TRY(inits, ctorInits(*ctor));
       rest += inits;
     }
+    scopes_.emplace_back();  // SLV-74: funktionskroppens lokaler
     for (; it != body->body_end(); ++it) {
+      directChild_ = withoutHints(*it);
       TRY(s, stmt(*it));
       rest += reached(*it) + s;
     }
+    rest += destroyFrom(0);  // slutet av en void-funktion (efter return: död C)
+    scopes_.pop_back();
     if (!postCheck_.empty() && fd_.getReturnType()->isVoidType())
       rest += lineOf(body->getRBracLoc()) + postCheck_ + "\n";  // slutet av en void-funktion
     rest = old + rest;
@@ -1469,6 +1483,104 @@ class Translator {
       if (runsUserDestructor(b.getType(), seen)) return true;
     for (const FieldDecl* f : rd->fields())
       if (runsUserDestructor(f->getType(), seen)) return true;
+    return false;
+  }
+
+  bool destroys(QualType t) {
+    std::set<const CXXRecordDecl*> seen;
+    return runsUserDestructor(t, seen);
+  }
+
+  // SLV-74: en egen klass med egen destruktor vars baser och fält inte kör
+  // egna destruktorer: destruktionen är ett anrop av den. Annars nullptr.
+  const CXXDestructorDecl* directDestructor(QualType t) {
+    const CXXRecordDecl* rd = t.getCanonicalType().getNonReferenceType()->getAsCXXRecordDecl();
+    if (rd == nullptr || (rd = rd->getDefinition()) == nullptr || sm_.isInSystemHeader(rd->getLocation()))
+      return nullptr;
+    const CXXDestructorDecl* d = rd->getDestructor();
+    if (d == nullptr || !d->isUserProvided() || d->isVirtual()) return nullptr;
+    for (const CXXBaseSpecifier& b : rd->bases())
+      if (destroys(b.getType())) return nullptr;
+    for (const FieldDecl* f : rd->fields())
+      if (destroys(f->getType())) return nullptr;
+    return d;
+  }
+
+  // Temporärer och uttryckliga destruktoranrop som skulle köra en egen
+  // destruktor: förhandsgenomgång av kroppen (översättningen skalar på många
+  // ställen bort CXXBindTemporaryExpr, så kontrollen kan inte ligga i expr()).
+  std::optional<std::string> unsupportedDestruction(const Stmt* s) {
+    if (s == nullptr) return std::nullopt;
+    if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(s); b != nullptr && destroys(b->getType()))
+      return "temporary of type " + b->getType().getAsString() +
+             ", whose destruction runs a user-provided destructor (not translated yet)";
+    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(s); mc != nullptr && isa_and_nonnull<CXXDestructorDecl>(mc->getMethodDecl()))
+      return std::string("explicit destructor call");
+    if (isa<CXXPseudoDestructorExpr>(s)) return std::string("explicit destructor call");
+    for (const Stmt* c : s->children())
+      if (auto r = unsupportedDestruction(c)) return r;
+    return std::nullopt;
+  }
+
+  std::string destructorCall(const CXXDestructorDecl& d, const std::string& self) {
+    std::string name = cFunctionName(d);
+    if (!d.isDefined()) {  // i en annan TU: Silver kopplar ihop via USR
+      out_.externals[name] = std::string();
+      out_.contracts.emplace(name, trustName(d));
+    }
+    return name + "(" + self + ");\n";
+  }
+
+  // Destruktoranropen för lokalerna i omfången från `depth` och inåt, i omvänd ordning.
+  std::string destroyFrom(std::size_t depth) const {
+    std::string out;
+    for (std::size_t i = scopes_.size(); i-- > depth;)
+      for (auto it = scopes_[i].rbegin(); it != scopes_[i].rend(); ++it) out += *it;
+    return out;
+  }
+
+  // Std-kod som kan förstöra ett objekt med egen destruktor (optional::operator=,
+  // reset, vector::clear/pop_back/push_back, swap ...): ett icke-const anrop på
+  // ett sådant std-objekt, eller ett sådant argument som inte binds till const&.
+  std::optional<std::string> destroysInStd(const CallExpr& c, const FunctionDecl& callee) {
+    const Expr* object = nullptr;
+    unsigned first = 0;
+    const auto* md = dyn_cast<CXXMethodDecl>(&callee);
+    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(&c)) object = mc->getImplicitObjectArgument();
+    else if (md != nullptr && md->isInstance() && isa<CXXOperatorCallExpr>(&c)) {
+      object = c.getArg(0);
+      first = 1;
+    }
+    auto why = [&](QualType t) {
+      return "std::" + callee.getNameAsString() + " on " + t.getNonReferenceType().getAsString() +
+             ", which may run a user-provided destructor (not translated yet)";
+    };
+    if (object != nullptr && md != nullptr && !md->isConst()) {
+      QualType ot = object->getType();
+      if (ot->isPointerType()) ot = ot->getPointeeType();  // o->reset()
+      if (destroys(ot)) return why(ot);
+    }
+    for (unsigned i = first; i < c.getNumArgs(); ++i) {
+      QualType at = c.getArg(i)->getType();
+      if (!destroys(at)) continue;
+      unsigned pi = i - first;
+      QualType pt = pi < callee.getNumParams() ? callee.getParamDecl(pi)->getType() : QualType();
+      bool constRef = !pt.isNull() && pt->isLValueReferenceType() && pt->getPointeeType().isConstQualified();
+      if (!constRef) return why(at);
+    }
+    return std::nullopt;
+  }
+
+  // En medlemsvis tilldelning som kör std-kod som kan förstöra (ett fält
+  // std::optional<T> där T har egen destruktor).
+  bool destroysOnAssign(QualType t) {
+    const CXXRecordDecl* rd = t.getCanonicalType().getNonReferenceType()->getAsCXXRecordDecl();
+    if (rd == nullptr || (rd = rd->getDefinition()) == nullptr) return false;
+    if (sm_.isInSystemHeader(rd->getLocation())) return destroys(t);
+    for (const CXXBaseSpecifier& b : rd->bases())
+      if (destroysOnAssign(b.getType())) return true;
+    for (const FieldDecl* f : rd->fields())
+      if (destroysOnAssign(f->getType())) return true;
     return false;
   }
 
@@ -3192,6 +3304,11 @@ class Translator {
     auto savedNullables = nullables_;
     Self savedSelf = self_;
     std::string savedPost = std::exchange(postCheck_, std::string());
+    // SLV-74: lambdakroppen är en egen funktion: dess return förstör inte den
+    // omgivande funktionens lokaler.
+    auto savedScopes = std::exchange(scopes_, {});
+    auto savedBreak = std::exchange(breakDepth_, {});
+    auto savedContinue = std::exchange(continueDepth_, {});
     pointers_.clear();
     nullables_.clear();
     self_ = Self::none;
@@ -3200,6 +3317,9 @@ class Translator {
       nullables_ = savedNullables;
       self_ = savedSelf;
       postCheck_ = savedPost;
+      scopes_ = std::move(savedScopes);
+      breakDepth_ = std::move(savedBreak);
+      continueDepth_ = std::move(savedContinue);
     };
 
     auto build = [&]() -> Text {
@@ -4734,6 +4854,9 @@ class Translator {
     if (const Expr* a = moveArg(&c)) return expr(a);  // en kopia; x används inte igen (Stone)
     if (auto r = iteratorCall(c)) return *r;
     if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(&c); oc != nullptr && isMemberwiseAssign(*oc)) {
+      if (destroysOnAssign(oc->getArg(0)->getType()))
+        return fail("assignment of " + oc->getArg(0)->getType().getAsString() +
+                    ", which may run a user-provided destructor in a std member (not translated yet)");
       TRY(l, expr(oc->getArg(0)));
       TRY(r, movedValue(oc->getArg(1)));
       return "(" + l + " = " + r + ")";
@@ -4753,6 +4876,8 @@ class Translator {
         return lambdaCall(op, *lambdaVars_.at(var), var, args);
       }
     }
+    if (sm_.isInSystemHeader(callee->getLocation()))
+      if (std::optional<std::string> why = destroysInStd(c, *callee)) return fail(*why);  // SLV-74
     if (sm_.isInSystemHeader(callee->getLocation())) {
       if (auto r = variantFunction(c, *callee)) return *r;
       if (auto r = optionalCompare(c, *callee)) return *r;
@@ -5174,6 +5299,24 @@ class Translator {
   Text stmt(const Stmt* s) {
     s = withoutHints(s);
     if (s == nullptr) return std::string();
+    // SLV-74: break och continue lämnar omfången innanför loopen/switchen.
+    bool loop = isa<WhileStmt, DoStmt, ForStmt, CXXForRangeStmt>(s), sw = isa<SwitchStmt>(s);
+    struct Depths {
+      std::vector<std::size_t>* b = nullptr;
+      std::vector<std::size_t>* c = nullptr;
+      ~Depths() {
+        if (b != nullptr) b->pop_back();
+        if (c != nullptr) c->pop_back();
+      }
+    } depths;
+    if (loop || sw) {
+      breakDepth_.push_back(scopes_.size());
+      depths.b = &breakDepth_;
+    }
+    if (loop) {
+      continueDepth_.push_back(scopes_.size());
+      depths.c = &continueDepth_;
+    }
     std::string at = lineOf(s->getBeginLoc());
     if (auto a = assertMacro(s, sm_, ctx_.getLangOpts())) {  // som SPARK:s pragma Assert
       TRY(c, expr(a->condition));
@@ -5197,15 +5340,47 @@ class Translator {
     }
     if (const auto* cs = dyn_cast<CompoundStmt>(s)) {
       std::string out = "{\n";
+      scopes_.emplace_back();
+      struct Leave {
+        std::vector<std::vector<std::string>>& s;
+        ~Leave() { s.pop_back(); }
+      } leave{scopes_};
       for (const Stmt* child : cs->body()) {
+        directChild_ = withoutHints(child);
         TRY(c, stmt(child));
         out += reached(child) + c;
       }
-      return out + "}\n";
+      return out + destroyFrom(scopes_.size() - 1) + "}\n";  // SLV-74: blockets slut
     }
     if (isa<NullStmt>(s)) return at + ";\n";
-    if (isa<BreakStmt>(s)) return at + "break;\n";
-    if (isa<ContinueStmt>(s)) return at + "continue;\n";
+    if (isa<BreakStmt>(s)) {
+      std::string d = breakDepth_.empty() ? "" : destroyFrom(breakDepth_.back());
+      return d.empty() ? at + "break;\n" : "{\n" + d + at + "break;\n}\n";
+    }
+    if (isa<ContinueStmt>(s)) {
+      std::string d = continueDepth_.empty() ? "" : destroyFrom(continueDepth_.back());
+      return d.empty() ? at + "continue;\n" : "{\n" + d + at + "continue;\n}\n";
+    }
+    if (const auto* r = dyn_cast<ReturnStmt>(s); r != nullptr && !destroyFrom(0).empty()) {
+      // SLV-74: värdet räknas ut, sedan förstörs lokalerna, sedan eftervillkoret.
+      // En lokal med egen destruktor som returneras kan vara elided (NRVO) eller
+      // kopierad och förstörd: översätts inte.
+      if (const Expr* v = r->getRetValue()) {
+        const Expr* e = v->IgnoreImplicit();
+        if (const auto* ce = dyn_cast<CXXConstructExpr>(e); ce != nullptr && ce->getNumArgs() == 1)
+          e = ce->getArg(0)->IgnoreImplicit();  // kopia eller flytt av en lokal
+        const auto* dr = dyn_cast<DeclRefExpr>(e);
+        const VarDecl* nrvo = r->getNRVOCandidate();
+        if ((nrvo != nullptr && destroys(nrvo->getType())) ||
+            (dr != nullptr && isa<VarDecl>(dr->getDecl()) && destroys(dr->getType())))
+          return fail("return of a local whose destruction runs a user-provided destructor (not translated yet)");
+      }
+      std::string d = destroyFrom(0);
+      if (r->getRetValue() == nullptr) return "{\n" + d + at + postCheck_ + "\nreturn;\n}\n";
+      TRY(rt, returnCType());
+      TRY(x, returnValue(r->getRetValue()));
+      return "{\n" + at + rt + " pork_result = " + x + ";\n" + d + at + postCheck_ + "\nreturn pork_result;\n}\n";
+    }
     if (const auto* r = dyn_cast<ReturnStmt>(s)) {
       if (postCheck_.empty()) {
         if (r->getRetValue() == nullptr) return at + "return;\n";
@@ -5226,6 +5401,16 @@ class Translator {
         if (vd == nullptr) return fail("local declaration");
         TRY(v, local(*vd));
         out += at + v;
+        // SLV-74: en lokal med egen destruktor förstörs vid blockets slut.
+        if (!vd->getType()->isReferenceType() && destroys(vd->getType())) {
+          std::string n = varName(*vd);
+          const CXXDestructorDecl* dd = directDestructor(vd->getType());
+          if (dd == nullptr)
+            return fail("local '" + n + "' whose destruction runs a user-provided destructor of a member or base (not translated yet)");
+          if (vd->isStaticLocal() || scopes_.empty() || s != directChild_)
+            return fail("local '" + n + "' with a user-provided destructor outside a block (not translated yet)");
+          scopes_.back().push_back(destructorCall(*dd, "&" + n));
+        }
       }
       return out;
     }
@@ -5330,6 +5515,8 @@ class Translator {
   // som inte ändras i loopen; x är en pekare till elementet eller en kopia.
   Text rangeFor(const CXXForRangeStmt& rf, const std::string& at) {
     const Expr* range = rf.getRangeInit();
+    if (QualType lt = rf.getLoopVariable()->getType(); !lt->isReferenceType() && destroys(lt))  // SLV-74
+      return fail("range-for variable whose destruction runs a user-provided destructor (not translated yet)");
     // SLV-44: en ägd array (variabel, parameter, fält, konstant tabell, rad i
     // en nästlad array). Antalet varv är N ur typen.
     if (const ConstantArrayType* arr = ownedArray(range->getType())) {
@@ -5985,6 +6172,11 @@ class Translator {
   std::string postCheck_;   // assert av eftervillkoret vid return (tomt = inget)
   bool inContract_ = false;  // översätter PRE/POST: anrop noteras i contractCallees
   std::set<std::string> types_;        // deklarerade structar och hjälpfunktioner
+  // SLV-74: destruktoranrop för lokaler med egen destruktor, ett omfång per
+  // block; break/continue förstör omfången innanför loopen/switchen.
+  std::vector<std::vector<std::string>> scopes_;
+  std::vector<std::size_t> breakDepth_, continueDepth_;
+  const Stmt* directChild_ = nullptr;  // satsen som står direkt i det innersta blocket
   std::set<std::string> recordsInProgress_;  // record() på väg ner (rekursiva typer, STN-63)
   unsigned loops_ = 0;                 // unika loopvariabler i harnessen
 };

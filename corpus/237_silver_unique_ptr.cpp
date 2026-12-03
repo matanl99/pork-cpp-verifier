@@ -84,8 +84,8 @@ void push_through(std::unique_ptr<std::vector<int>>& p) {
 
 struct Logged {
   int v;
-  // rules: SLV-57
-  // expect: stone: not silver: cannot translate to C: destructor (not translated yet)
+  // rules: SLV-57, SLV-74
+  // expect: silver
   ~Logged() {}
 };
 

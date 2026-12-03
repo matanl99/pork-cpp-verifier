@@ -662,3 +662,19 @@ replace(pos, count, str, pos2, count2) as replace with str.substr(pos2,
 count2) ([string.insert], [string.replace]), with the checks of SLV-47 and
 SLV-55: pos > size() and pos2 > str.size() throw std::out_of_range, and the
 length must stay within --vector-bound.
+
+SLV-74  User-provided destructors
+A user-provided destructor whose class has no bases or members that run
+user-provided destructors shall be translated as a method. A local variable
+of such a class declared directly in a block shall be destroyed by a call of
+it at the end of the block, at a return (after the returned value is
+computed and before the postcondition is checked) and at a break or
+continue that leaves the block, in reverse declaration order; a lambda body
+does not destroy the enclosing function's locals. Everything else that runs
+a user-provided destructor shall not be translated yet: temporaries,
+parameters passed by value, returning such a local (elision makes the
+destruction depend on the compiler), locals whose members or bases run one,
+declarations outside a block, range-for variables, explicit destructor
+calls, non-const std operations on objects (or arguments not bound to a
+const reference) whose type runs one, and memberwise assignment of a class
+with such a std member.

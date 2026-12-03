@@ -160,17 +160,16 @@ struct Derived : Base {
   Derived() : Base(3) {}
 };
 
-// Destruktorer översätts inte än (STN-68): det som kör en egen destruktor är
-// inte Silver, i stället för att destruktorn tyst faller bort.
+// En egen destruktor översätts och anropas vid blockets slut (SLV-74).
 struct Guard {
   int v = 0;
-  // rules: STN-68
-  // expect: stone: not silver: cannot translate to C: destructor (not translated yet)
+  // rules: STN-68, SLV-74
+  // expect: silver
   ~Guard() { v = 1; }
 };
 
-// rules: STN-68
-// expect: stone: not silver: cannot translate 'Guard::~Guard' to C: destructor (not translated yet)
+// rules: STN-68, SLV-74
+// expect: silver
 int guarded() {
   Guard g;
   return g.v;
