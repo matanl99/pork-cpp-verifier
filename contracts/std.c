@@ -84,6 +84,64 @@ double std__ceil__double(double x) {
   return r;
 }
 
+// --- floor, trunc, round ---------------------------------------------------
+// Relationer som för ceil (inget krav på att r är ett heltal: svagare, alltså
+// sunt). r + 1 och r - 1 är exakta där r inte redan är x (|r| < 2^23 / 2^52).
+// tests/unit/MathContractsTest.cpp prövar dem mot libm.
+
+float std__floor__float(float x) {
+  float r = nondet_float();
+  __CPROVER_assume(PORK_FINITE_F(r) && r <= x && (r == x || r + 1.0f > x));
+  return r;
+}
+
+double std__floor__double(double x) {
+  double r = nondet_double();
+  __CPROVER_assume(PORK_FINITE_D(r) && r <= x && (r == x || r + 1.0 > x));
+  return r;
+}
+
+// Mot noll: floor för x >= 0, ceil för x < 0.
+float std__trunc__float(float x) {
+  float r = nondet_float();
+  __CPROVER_assume(PORK_FINITE_F(r));
+  __CPROVER_assume(x >= 0.0f ? r >= 0.0f && r <= x && (r == x || r + 1.0f > x)
+                             : r <= 0.0f && r >= x && (r == x || r - 1.0f < x));
+  return r;
+}
+
+double std__trunc__double(double x) {
+  double r = nondet_double();
+  __CPROVER_assume(PORK_FINITE_D(r));
+  __CPROVER_assume(x >= 0.0 ? r >= 0.0 && r <= x && (r == x || r + 1.0 > x)
+                            : r <= 0.0 && r >= x && (r == x || r - 1.0 < x));
+  return r;
+}
+
+// Närmaste heltal, halvvägs bort från noll: |r - x| <= 0.5, samma tecken.
+float std__round__float(float x) {
+  float r = nondet_float();
+  __CPROVER_assume(PORK_FINITE_F(r) && r - x <= 0.5f && x - r <= 0.5f);
+  __CPROVER_assume(x >= 0.0f ? r >= 0.0f : r <= 0.0f);
+  return r;
+}
+
+double std__round__double(double x) {
+  double r = nondet_double();
+  __CPROVER_assume(PORK_FINITE_D(r) && r - x <= 0.5 && x - r <= 0.5);
+  __CPROVER_assume(x >= 0.0 ? r >= 0.0 : r <= 0.0);
+  return r;
+}
+
+// --- isfinite, isnan, isinf (exakta) -------------------------------------------
+
+_Bool std__isfinite__float(float x) { return PORK_FINITE_F(x); }
+_Bool std__isfinite__double(double x) { return PORK_FINITE_D(x); }
+_Bool std__isnan__float(float x) { return __CPROVER_isnanf(x); }
+_Bool std__isnan__double(double x) { return __CPROVER_isnand(x); }
+_Bool std__isinf__float(float x) { return __CPROVER_isinff(x); }
+_Bool std__isinf__double(double x) { return __CPROVER_isinfd(x); }
+
 // --- clamp, min, max (exakta) ------------------------------------------------
 
 #define PORK_CLAMP(T, N)                                                          \

@@ -620,3 +620,12 @@ an owned array (T[N] or std::array<T, N>) that is a path, the translation
 shall point the span into the array with size N. An array with N above
 --vector-bound shall not be translated, since the called function's proof
 assumes a size within the bound.
+
+SLV-69  Contracts for <cmath> classification and rounding
+contracts/std.c shall give std::floor, std::trunc and std::round (float and
+double) contracts that are relations holding for every finite input and its
+libm result, and std::isfinite, std::isnan and std::isinf exact contracts.
+Every contract for a <cmath> function shall be checked against libm by a
+unit test over signed zeros, subnormals, limits, integers and halves at the
+precision boundaries and random finite bit patterns (plus NaN and infinities
+for exact contracts).

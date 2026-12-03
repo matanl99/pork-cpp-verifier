@@ -1,0 +1,199 @@
+// contracts/std.c mot libm: kontrakten för <cmath> är antaganden som Silver
+// gör om resultatet, så de får aldrig utesluta vad libm faktiskt ger. Varje
+// kontrakt körs här som vanlig kod: nondet_float()/nondet_double() ger libm:s
+// svar, __CPROVER_assume blir en kontroll och __CPROVER_assert (förvillkoret)
+// avgör om indata alls räknas. Exakta kontrakt jämförs med libm direkt.
+//
+// Indata: ändliga värden (testramen antar ändliga flyttal, och overflow och
+// NaN är fynd) – noll med båda tecknen, subnormala, gränsvärden, heltal och
+// halvor kring 2^23/2^52 och slumpade bitmönster. De exakta isnan/isinf/
+// isfinite prövas också med NaN och ±∞.
+#include <gtest/gtest.h>
+
+#include <bit>
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <limits>
+#include <random>
+#include <vector>
+
+namespace pork_math_test {
+bool preconditionHolds = true;
+bool assumptionsHold = true;
+float nextFloat = 0.0f;
+double nextDouble = 0.0;
+}  // namespace pork_math_test
+
+#define __CPROVER_assume(c) (pork_math_test::assumptionsHold = pork_math_test::assumptionsHold && (c))
+#define __CPROVER_assert(c, m) (pork_math_test::preconditionHolds = pork_math_test::preconditionHolds && (c))
+#define __CPROVER_isnanf(x) std::isnan(x)
+#define __CPROVER_isinff(x) std::isinf(x)
+#define __CPROVER_isnand(x) std::isnan(x)
+#define __CPROVER_isinfd(x) std::isinf(x)
+#define _Bool bool
+
+float nondet_float(void) { return pork_math_test::nextFloat; }
+double nondet_double(void) { return pork_math_test::nextDouble; }
+int nondet_int(void) { return 0; }
+long nondet_long(void) { return 0; }
+unsigned long nondet_ulong(void) { return 0; }
+
+#include "../../contracts/std.c"
+
+#undef __CPROVER_assume
+#undef __CPROVER_assert
+#undef _Bool
+
+namespace {
+
+using pork_math_test::assumptionsHold;
+using pork_math_test::preconditionHolds;
+
+template <typename T>
+std::vector<T> finiteInputs() {
+  using L = std::numeric_limits<T>;
+  std::vector<T> out = {T(0), -T(0), L::denorm_min(), L::min(), L::max(), L::epsilon(), T(0.25), T(0.5),
+                        T(0.75), T(1), T(1.5), T(2), T(2.5), T(3.5), T(1e10), T(3.14159)};
+  for (T edge : {T(1ull << (L::digits - 1)), T(1ull << L::digits)})
+    for (T x : {edge, std::nextafter(edge, T(0)), std::nextafter(edge, L::max()), edge + T(0.5), edge - T(0.5)})
+      out.push_back(x);
+  for (int k = -10; k <= 10; ++k) {
+    out.push_back(T(k));
+    out.push_back(T(k) + T(0.5));
+    out.push_back(std::nextafter(T(k) + T(0.5), T(0)));
+    out.push_back(std::nextafter(T(k) + T(0.5), T(100)));
+    out.push_back(std::nextafter(T(k), T(-100)));
+    out.push_back(std::nextafter(T(k), T(100)));
+  }
+  using U = std::conditional_t<sizeof(T) == 4, std::uint32_t, std::uint64_t>;
+  std::mt19937_64 random(20260);
+  while (out.size() < 200000) {
+    T x = std::bit_cast<T>(static_cast<U>(random()));
+    if (std::isfinite(x)) out.push_back(x);
+  }
+  std::size_t n = out.size();
+  for (std::size_t i = 0; i < n; ++i) out.push_back(-out[i]);
+  return out;
+}
+
+// Ett relationskontrakt: med libm:s svar som nondet ska förvillkoret avgöra
+// och, när det håller, alla antaganden gälla.
+template <typename T, typename Contract, typename Libm>
+void checkRelation(const char* name, Contract contract, Libm libm) {
+  int checked = 0;
+  for (T x : finiteInputs<T>()) {
+    T expected = libm(x);
+    if constexpr (sizeof(T) == 4) pork_math_test::nextFloat = expected;
+    else pork_math_test::nextDouble = expected;
+    preconditionHolds = true;
+    assumptionsHold = true;
+    T r = contract(x);
+    if (!preconditionHolds) continue;
+    ++checked;
+    ASSERT_TRUE(assumptionsHold) << name << "(" << x << ") = " << expected << " is excluded by the contract";
+    ASSERT_EQ(std::bit_cast<std::uint64_t>(double(r)), std::bit_cast<std::uint64_t>(double(expected))) << name;
+  }
+  EXPECT_GT(checked, 100000) << name;
+}
+
+TEST(MathContracts, Floor) {
+  checkRelation<float>("floor", std__floor__float, [](float x) { return std::floor(x); });
+  checkRelation<double>("floor", std__floor__double, [](double x) { return std::floor(x); });
+}
+
+TEST(MathContracts, Ceil) {
+  checkRelation<float>("ceil", std__ceil__float, [](float x) { return std::ceil(x); });
+  checkRelation<double>("ceil", std__ceil__double, [](double x) { return std::ceil(x); });
+}
+
+TEST(MathContracts, Trunc) {
+  checkRelation<float>("trunc", std__trunc__float, [](float x) { return std::trunc(x); });
+  checkRelation<double>("trunc", std__trunc__double, [](double x) { return std::trunc(x); });
+}
+
+TEST(MathContracts, Round) {
+  checkRelation<float>("round", std__round__float, [](float x) { return std::round(x); });
+  checkRelation<double>("round", std__round__double, [](double x) { return std::round(x); });
+}
+
+TEST(MathContracts, Sqrt) {
+  checkRelation<float>("sqrt", std__sqrt__float, [](float x) { return std::sqrt(x); });
+  checkRelation<double>("sqrt", std__sqrt__double, [](double x) { return std::sqrt(x); });
+}
+
+TEST(MathContracts, SqrtPreconditionRejectsNegatives) {
+  preconditionHolds = true;
+  pork_math_test::nextDouble = 0.0;
+  std__sqrt__double(-1.0);
+  EXPECT_FALSE(preconditionHolds);
+}
+
+TEST(MathContracts, Hypot) {
+  for (bool isFloat : {true, false}) {
+    std::vector<double> xs;
+    if (isFloat)
+      for (float x : finiteInputs<float>()) xs.push_back(x);
+    else
+      xs = finiteInputs<double>();
+    std::mt19937_64 random(7);
+    int checked = 0;
+    for (int i = 0; i < 400000; ++i) {
+      double x = xs[random() % xs.size()], y = xs[random() % xs.size()];
+      preconditionHolds = true;
+      assumptionsHold = true;
+      if (isFloat) {
+        float expected = std::hypot(float(x), float(y));
+        pork_math_test::nextFloat = expected;
+        std__hypot__float__float(float(x), float(y));
+        if (!preconditionHolds) continue;
+        ASSERT_TRUE(assumptionsHold) << "hypot(" << float(x) << ", " << float(y) << ") = " << expected;
+      } else {
+        double expected = std::hypot(x, y);
+        pork_math_test::nextDouble = expected;
+        std__hypot__double__double(x, y);
+        if (!preconditionHolds) continue;
+        ASSERT_TRUE(assumptionsHold) << "hypot(" << x << ", " << y << ") = " << expected;
+      }
+      ++checked;
+    }
+    EXPECT_GT(checked, 100000);
+  }
+}
+
+// Exakta kontrakt: samma svar som libm för alla indata, också NaN och ±∞.
+template <typename T>
+std::vector<T> allInputs() {
+  std::vector<T> out = finiteInputs<T>();
+  using L = std::numeric_limits<T>;
+  for (T x : {L::infinity(), -L::infinity(), L::quiet_NaN(), -L::quiet_NaN(), L::signaling_NaN()}) out.push_back(x);
+  return out;
+}
+
+TEST(MathContracts, Classification) {
+  for (float x : allInputs<float>()) {
+    ASSERT_EQ(std__isfinite__float(x), std::isfinite(x)) << x;
+    ASSERT_EQ(std__isnan__float(x), std::isnan(x)) << x;
+    ASSERT_EQ(std__isinf__float(x), std::isinf(x)) << x;
+  }
+  for (double x : allInputs<double>()) {
+    ASSERT_EQ(std__isfinite__double(x), std::isfinite(x)) << x;
+    ASSERT_EQ(std__isnan__double(x), std::isnan(x)) << x;
+    ASSERT_EQ(std__isinf__double(x), std::isinf(x)) << x;
+  }
+}
+
+TEST(MathContracts, Abs) {
+  for (float x : allInputs<float>())
+    if (!std::isnan(x)) {
+      ASSERT_EQ(std__fabs__float(x), std::fabs(x)) << x;
+      ASSERT_EQ(std__abs__float(x), std::abs(x)) << x;
+    }
+  for (double x : allInputs<double>())
+    if (!std::isnan(x)) {
+      ASSERT_EQ(std__fabs__double(x), std::fabs(x)) << x;
+      ASSERT_EQ(std__abs__double(x), std::abs(x)) << x;
+    }
+}
+
+}  // namespace
