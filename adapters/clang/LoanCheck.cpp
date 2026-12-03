@@ -4644,6 +4644,8 @@ namespace {
 struct LambdaOperators : RecursiveASTVisitor<LambdaOperators> {
   std::vector<std::pair<const LambdaExpr*, const CXXMethodDecl*>> found;
   bool shouldVisitTemplateInstantiations() const { return true; }
+  // F-21: en initieringslistas semantiska form (där CXXDefaultInitExpr står).
+  bool shouldVisitImplicitCode() const { return true; }
   bool TraverseLambdaExpr(LambdaExpr* le) {
     const CXXMethodDecl* op = le->getCallOperator();
     if (const FunctionTemplateDecl* t = op->getDescribedFunctionTemplate()) {
@@ -4655,6 +4657,32 @@ struct LambdaOperators : RecursiveASTVisitor<LambdaOperators> {
     // Fångsternas initierare hör till den omslutande funktionen.
     for (Expr* init : le->capture_inits())
       if (init != nullptr && !TraverseStmt(init)) return false;
+    return true;
+  }
+  // F-21: en standardmedlemsinitierare eller ett standardargument körs där
+  // det används; uttrycket är inget barn i AST:n. En gång per deklaration
+  // (ett standardargument kan anropa sin egen funktion).
+  std::set<const Decl*> defaults;
+  bool TraverseCXXDefaultInitExpr(CXXDefaultInitExpr* e) {
+    if (defaults.insert(e->getField()).second && e->getExpr() != nullptr) return TraverseStmt(e->getExpr());
+    return true;
+  }
+  bool TraverseCXXDefaultArgExpr(CXXDefaultArgExpr* e) {
+    if (defaults.insert(e->getParam()).second && e->getExpr() != nullptr) return TraverseStmt(e->getExpr());
+    return true;
+  }
+  // F-21: en standardkonstruktor som inte är skriven av användaren, i egen
+  // kod, granskas i anroparen (LocalCheck defaultInit): dess initierare
+  // (fältens standardinitierare) körs där objektet byggs.
+  bool VisitCXXConstructExpr(CXXConstructExpr* ce) {
+    const CXXConstructorDecl* ctor = ce->getConstructor();
+    if (ctor == nullptr || !ctor->isDefaultConstructor() || ctor->isUserProvided() ||
+        ctor->getASTContext().getSourceManager().isInSystemHeader(ctor->getLocation()))
+      return true;
+    if (const FunctionDecl* def = nullptr; ctor->isDefined(def)) ctor = cast<CXXConstructorDecl>(def);
+    if (!defaults.insert(ctor).second) return true;
+    for (const CXXCtorInitializer* init : ctor->inits())
+      if (init->getInit() != nullptr && !TraverseStmt(init->getInit())) return false;
     return true;
   }
   // Lokala klasser är egna funktioner (VisitFunctionDecl).
@@ -4689,6 +4717,10 @@ Reason LoanContext::Impl::run(const FunctionDecl& fd) {
   // STN-125: funktionens kod omfattar kropparna i lambdorna den skriver.
   if (!verdict && fd.hasBody() && !fd.isTemplated()) {
     LambdaOperators lambdas;
+    // F-21: konstruktorns initieringslista hör till dess kod.
+    if (const auto* ctor = dyn_cast<CXXConstructorDecl>(&fd))
+      for (const CXXCtorInitializer* init : ctor->inits())
+        if (init->getInit() != nullptr) lambdas.TraverseStmt(init->getInit());
     lambdas.TraverseStmt(fd.getBody());
     const SourceManager& sm = fd.getASTContext().getSourceManager();
     for (const auto& [le, op] : lambdas.found) {

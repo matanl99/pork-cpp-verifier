@@ -1823,7 +1823,12 @@ A call of a lambda expression where it is created (`[&v] { ... }()`) shall
 be checked like a call of a local lambda: its captures as for a local
 lambda variable, its body, and the call with the captures as arguments
 (read or written by the body). The loan model sees the lambda through the
-temporary that holds it. A mutable lambda is rejected as before.
+temporary that holds it. A mutable lambda is rejected as before. This
+holds wherever the lambda runs: in a function body, in a constructor's
+initializer list, and in a default member initializer or a default argument,
+which are checked where they are used (where the object is built, also
+through a default constructor that is not user-provided, and where the
+function is called).
 
 STN-148  nullptr copied into a std type
 A null pointer constant of type std::nullptr_t as an argument to a std
