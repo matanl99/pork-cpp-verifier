@@ -1351,6 +1351,7 @@ class Checker {
           return std::string("PORK_UNCHANGED in a constructor or destructor");
         if (!value->getType()->isIntegralOrEnumerationType())
           return std::string("PORK_UNCHANGED needs an integer, bool or enum value");
+        markRead(value);  // STN-144: som PORK_OLD
         if (auto r = expr(value)) return r;
       } else if (flowRequirement(*it) != nullptr) {
         // BRZ-1: platserna granskas mot flödet (FlowBuild), inget körs.
@@ -4621,6 +4622,7 @@ class Checker {
     if (postResult_ != nullptr && mentions(value, postResult_))
       return std::string("PORK_OLD of the result");
     inOld_ = true;
+    markRead(value);  // STN-144: binds till const T& i pork::old, en läsning (v[0] är en accessor)
     Reason r = expr(value);
     inOld_ = false;
     return r;

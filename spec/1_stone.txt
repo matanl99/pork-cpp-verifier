@@ -1791,3 +1791,9 @@ STN-143  if consteval  [accepts]
 An `if consteval` or `if !consteval` statement ([stmt.if]) shall be allowed;
 both branches are checked like other statements, also the one that only
 runs during constant evaluation.
+
+STN-144  Contract operands are reads
+The expression in PORK_OLD(e) and PORK_UNCHANGED(e) is bound to a const
+reference, so it shall count as a read: an accessor in it (`s.v[0]` on a
+non-const vector, `access` in std.txt) is a const read, as in `s.v[0] == a`.
+Other side effects in the expression are rejected as before.
