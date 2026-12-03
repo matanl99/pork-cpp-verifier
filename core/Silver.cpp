@@ -76,9 +76,20 @@ std::vector<const FunctionFacts*> closure(const FactsMap& facts, const ContractM
   return order;
 }
 
-std::string reasonFor(const std::vector<ProofFailure>& failures,
+std::string reasonFor(const std::vector<ProofFailure>& all,
                       const std::map<std::string, std::string>& contracts) {
-  const ProofFailure& f = failures.front();
+  // SLV-81: varvräknaren och bevisarens unwinding assertion kan ge samma fynd
+  // om loopgränsen (samma rad): ett fynd. Ett körtidsfel redovisas före
+  // loopgränsen (räknaren står först i kroppen, unwinding assertion efter loopen).
+  std::vector<ProofFailure> failures;
+  for (const ProofFailure& f : all)
+    if (!f.description.starts_with(kLoopBoundFailure) || std::ranges::none_of(failures, [&](const ProofFailure& g) {
+          return g.description == f.description && g.file == f.file && g.line == f.line;
+        }))
+      failures.push_back(f);
+  auto first = std::ranges::find_if(
+      failures, [](const ProofFailure& f) { return !f.description.starts_with(kLoopBoundFailure); });
+  const ProofFailure& f = first != failures.end() ? *first : failures.front();
   std::string r;
   if (!f.missingFunction.empty()) {
     auto it = contracts.find(f.missingFunction);

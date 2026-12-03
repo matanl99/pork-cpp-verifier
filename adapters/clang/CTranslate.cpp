@@ -1,5 +1,6 @@
 #include "CTranslate.hpp"
 #include "PorkStringText.inc"
+#include "Ports.hpp"
 
 #include "Assert.hpp"
 #include "Dispatch.hpp"
@@ -5851,12 +5852,15 @@ class Translator {
       if (w->getConditionVariable() != nullptr) return fail("while with a condition variable");
       TRY(c, loopCondition(w->getCond()));
       TRY(b, branch(w->getBody()));
-      return at + "while (" + c + ")\n" + loopBody(b);
+      LoopCounter n = loopCounter(at, false);
+      return "{\n" + n.decl + at + "while (" + c + ")\n" + loopBody(n.check + b) + "}\n";
     }
     if (const auto* d = dyn_cast<DoStmt>(s)) {
       TRY(b, branch(d->getBody()));
       TRY(c, expr(d->getCond()));
-      return at + "do\n" + loopBody(b) + "while (" + c + ");\n";
+      std::string condAt = lineOf(d->getCond()->getBeginLoc());  // villkoret står efter kroppen
+      LoopCounter n = loopCounter(condAt, true);
+      return "{\n" + n.decl + at + "do\n" + loopBody(n.check + b) + condAt + "while (" + c + ");\n}\n";
     }
     if (const auto* f = dyn_cast<ForStmt>(s)) {
       if (f->getConditionVariable() != nullptr) return fail("for with a condition variable");
@@ -5871,7 +5875,9 @@ class Translator {
         inc = x;
       }
       TRY(b, branch(f->getBody()));
-      return "{\n" + init + at + "for (; " + c + "; " + inc + ")\n" + loopBody(b) + "}\n";
+      LoopCounter n = loopCounter(at, false);
+      std::string hint = constantTrips(*f) ? unrollHint(*constantTrips(*f)) : std::string();
+      return "{\n" + init + n.decl + hint + at + "for (; " + c + "; " + inc + ")\n" + loopBody(n.check + b) + "}\n";
     }
     if (const auto* sw = dyn_cast<SwitchStmt>(s)) {
       if (sw->getConditionVariable() != nullptr) return fail("switch with a condition variable");
@@ -5895,6 +5901,79 @@ class Translator {
     }
     if (const auto* rf = dyn_cast<CXXForRangeStmt>(s)) return rangeFor(*rf, at);
     return fail(std::string("statement ") + s->getStmtClassName() + " is not supported");
+  }
+
+  // SLV-81: varvräknare i while, do, for och range-for: kroppen får köras lika
+  // många gånger som cbmc tillåter med --unwinding-assertions (K - 1 varv för
+  // while/for, K för do). Kontrollen står först
+  // i kroppen, på loopens rad (#line; för do villkorets rad, där bevisarnas
+  // unwinding assertion står), med cbmc:s text för samma fynd. Bevisarens egen
+  // unwinding assertion kan ge samma fynd en gång till; reasonFor räknar dem
+  // som ett. Mätt på korpus 163 med ESBMC: kontrollen i villkoret
+  // (`c && ({...})`) gjorde räknaren symbolisk vid varje sammanslagning
+  // (2,4 gånger minnet), och ett assume efter kontrollen kostade 1,7 gånger
+  // (ESBMC lägger det i vakten för allt som följer); utan assume samma som före.
+  // Räknaren gör gränsen till en vanlig kontroll som varje bevisare ser: en
+  // analysator som inte visar terminering (Frama-C Eva, granskarens S-6 m)
+  // får därmed med SLV-16. Porks egna loopar (testramen, jämförelser, fill)
+  // har ingen räknare: gränsen står i villkoret och indexet rörs inte.
+  // Önskemål i granskarens beställning (S-6 g): när antalet varv är känt får
+  // Frama-C en anvisning att rulla ut loopen (`loop unroll`). Den påverkar
+  // bara Evas precision och tid, inte vad som kontrolleras (räknaren gör
+  // det), och syns inte för cbmc/ESBMC. Bara under --unwind: annars är
+  // loopen ett fynd ändå.
+  std::string unrollHint(std::uint64_t trips) const {
+    if (trips == 0 || trips >= options_.unwind) return std::string();
+    return "#ifdef __FRAMAC__\n/*@ loop unroll " + std::to_string(trips) + "; */\n#endif\n";
+  }
+
+  // for (v = C1; v < C2 / v <= C2; ++v / v++) med heltalskonstanter: antalet
+  // varv om kroppen inte skriver v. Används bara för unrollHint, så en kropp
+  // som skriver v gör bara anvisningen fel, inte beviset.
+  std::optional<std::uint64_t> constantTrips(const ForStmt& f) const {
+    const VarDecl* v = nullptr;
+    llvm::APSInt from;
+    if (const auto* ds = dyn_cast_or_null<DeclStmt>(f.getInit()); ds != nullptr && ds->isSingleDecl()) {
+      v = dyn_cast<VarDecl>(ds->getSingleDecl());
+      if (v == nullptr || v->getInit() == nullptr) return std::nullopt;
+      auto c = v->getInit()->getIntegerConstantExpr(ctx_);
+      if (!c) return std::nullopt;
+      from = *c;
+    } else {
+      return std::nullopt;
+    }
+    const auto* cond = dyn_cast_or_null<BinaryOperator>(f.getCond() != nullptr ? f.getCond()->IgnoreParenImpCasts() : nullptr);
+    if (cond == nullptr || (cond->getOpcode() != BO_LT && cond->getOpcode() != BO_LE)) return std::nullopt;
+    const auto* lhs = dyn_cast<DeclRefExpr>(cond->getLHS()->IgnoreParenImpCasts());
+    if (lhs == nullptr || lhs->getDecl() != v) return std::nullopt;
+    auto to = cond->getRHS()->getIntegerConstantExpr(ctx_);
+    if (!to) return std::nullopt;
+    const auto* inc = dyn_cast_or_null<UnaryOperator>(f.getInc());
+    if (inc == nullptr || !inc->isIncrementOp()) return std::nullopt;
+    const auto* iv = dyn_cast<DeclRefExpr>(inc->getSubExpr()->IgnoreParenImpCasts());
+    if (iv == nullptr || iv->getDecl() != v) return std::nullopt;
+    __int128 a = from.isSigned() ? __int128(from.getExtValue()) : __int128(from.getZExtValue());
+    __int128 b = to->isSigned() ? __int128(to->getExtValue()) : __int128(to->getZExtValue());
+    __int128 n = b - a + (cond->getOpcode() == BO_LE ? 1 : 0);
+    if (n <= 0 || n > 1'000'000) return std::nullopt;
+    return static_cast<std::uint64_t>(n);
+  }
+
+  struct LoopCounter {
+    std::string decl;
+    std::string check;
+  };
+  // `check` står först i kroppen (continue hoppar inte över den), med
+  // loopens #line. Gränsen är kroppens antal varv hos cbmc: --unwind - 1
+  // för while, for och range-for, --unwind för do.
+  LoopCounter loopCounter(const std::string& at, bool doLoop) {
+    std::string n = "pork_ln" + std::to_string(++loops_);
+    unsigned k = options_.unwind;
+    std::string limit = std::to_string(doLoop ? k : (k == 0 ? 0 : k - 1)) + "ul";
+    std::string cond = n + " < " + limit;
+    std::string msg = loopBoundFailure(options_.unwind);
+    return {"unsigned long " + n + " = 0;\n",
+            at + "__CPROVER_assert(" + cond + ", " + quoted(msg) + "); " + n + " = " + n + " + 1;\n"};
   }
 
   // SLV-16: cbmc och ESBMC gör en loop utan satser (`while (k != 0) {}`) till
@@ -5931,8 +6010,9 @@ class Translator {
       }
       TRY(b, branch(rf.getBody()));
       std::string n = llvm::toString(arr->getSize(), 10, false) + "ul";
-      return "{\n" + at + "unsigned long " + i + ";\n" + at + "for (" + i + " = 0; " + i + " < " + n + "; " + i +
-             "++)\n{\n" + decl + b + "}\n}\n";
+      LoopCounter c = loopCounter(at, false);
+      return "{\n" + at + "unsigned long " + i + ";\n" + c.decl + unrollHint(arr->getSize().getZExtValue()) + at +
+             "for (" + i + " = 0; " + i + " < " + n + "; " + i + "++)\n{\n" + c.check + decl + b + "}\n}\n";
     }
     if (const auto* as = assocSpec(range->getType())) {  // SLV-58: i nyckelordning
       if (!assocOrdered(*as)) return fail("range-for over " + assocName(*as) + " (its order is unspecified; not translated yet)");
@@ -5958,9 +6038,10 @@ class Translator {
       // Varvräknaren ändrar inget (nycklarna växer strikt, högst size <= N
       // varv) men låter cbmc se gränsen.
       std::string cnt = x + "__n";
-      return "{\n" + at + "unsigned long " + i + ", " + cnt + ";\n" + at + "for (" + i + " = " + h + "__after(" + v +
+      LoopCounter c = loopCounter(at, false);
+      return "{\n" + at + "unsigned long " + i + ", " + cnt + ";\n" + c.decl + at + "for (" + i + " = " + h + "__after(" + v +
              ", " + bound() + "), " + cnt + " = 0; " + i + " < " + bound() + " && " + cnt + " < " + bound() + "; " + i +
-             " = " + h + "__after(" + v + ", " + i + "), ++" + cnt + ")\n{\n" + decl + b + "}\n}\n";
+             " = " + h + "__after(" + v + ", " + i + "), ++" + cnt + ")\n{\n" + c.check + decl + b + "}\n}\n";
     }
     if ((!sequenceSpec(range->getType()) || !isPath(range)) && silverSpanParam(range) == nullptr &&
         (viewSpec(range->getType()) == nullptr || !isPath(range)))
@@ -5980,8 +6061,9 @@ class Translator {
       decl = ct + " " + x + " = " + element + ";\n";
     }
     TRY(b, branch(rf.getBody()));
-    return "{\n" + at + "unsigned long " + i + ";\n" + at + "for (" + i + " = 0; " + i + " < " + v + ".size && " + i +
-           " < " + bound() + "; " + i + "++)\n{\n" + decl + b + "}\n}\n";
+    LoopCounter c = loopCounter(at, false);
+    return "{\n" + at + "unsigned long " + i + ";\n" + c.decl + at + "for (" + i + " = 0; " + i + " < " + v + ".size && " + i +
+           " < " + bound() + "; " + i + "++)\n{\n" + c.check + decl + b + "}\n}\n";
   }
 
   // Loopvillkor. `i < v.size()` (i size_t) får tillägget `&& i < N`

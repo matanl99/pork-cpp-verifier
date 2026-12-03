@@ -737,3 +737,18 @@ s.replace(i1, i2, n, c) shall be translated as
 s.replace(i1 - begin(), i2 - i1, ...) ([string.replace]), with the
 precondition that [i1, i2) is a valid range (i1 <= i2) as a finding.
 Other replacements (a pointer, an initializer list) are not translated.
+
+SLV-81  Iteration counter in every loop
+Every loop from the source (while, do, for, range-for) shall be translated
+with its own iteration counter, reset each time the loop is entered and
+checked first in the body, so that continue does not skip it. The body may
+run as many times as cbmc allows with --unwinding-assertions and --unwind=K:
+K - 1 times for while, for and range-for, K times for do. Exceeding it is the
+finding "loop may need more than K iterations (raise --unwind)" at the line
+of the loop (of the condition for do), the same verdict as the provers'
+unwinding assertions, which remain. The bound is thereby a check in the
+program, visible to a prover that does not show termination (SLV-16).
+Loops that pork writes itself (the harness, comparisons, fill) have their
+bound in the condition and an index nothing else writes, and get no counter.
+A finding about the loop bound is reported after other findings, and the
+counter and an unwinding assertion at the same line count as one.

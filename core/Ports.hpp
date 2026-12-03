@@ -4,6 +4,7 @@
 
 #include <expected>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace pork {
@@ -25,6 +26,14 @@ class IFactsSource {
 };
 
 // Ett körtidsfel (eller saknat kontrakt) som bevisaren hittade.
+// Början på texten för ett fynd om loopgränsen (--unwind): bevisarnas unwinding
+// assertions och varvräknaren i C (SLV-81). Sådana fynd redovisas efter de
+// andra (reasonFor), som när de bara kom från bevisarens kontroll efter loopen.
+inline constexpr std::string_view kLoopBoundFailure = "loop may need more than ";
+inline std::string loopBoundFailure(unsigned unwind) {
+  return std::string(kLoopBoundFailure) + std::to_string(unwind) + " iterations (raise --unwind)";
+}
+
 struct ProofFailure {
   std::string description;      // "arithmetic overflow on signed + in a + b"
   std::string file;             // i C++-källan (översättningen bär #line)

@@ -77,7 +77,7 @@ std::string EsbmcProver::normalize(llvm::StringRef d, unsigned unwind, bool stri
   } else if (d == "dereference failure: NULL pointer") {
     return "dereference failure: pointer NULL";
   } else if (d.starts_with("unwinding assertion loop")) {
-    return "loop may need more than " + std::to_string(unwind) + " iterations (raise --unwind)";
+    return loopBoundFailure(unwind);
   }
   return d.str();
 }

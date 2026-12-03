@@ -34,6 +34,8 @@ struct TranslateOptions {
   // --silver-strict: heltalskonverteringar där värdet inte ryms blir en assert.
   bool strict = false;
   bool counterexample = false;
+  // --unwind: varvräknaren i varje loop (SLV-81) tillåter samma antal varv som cbmc.
+  unsigned unwind = 64;
 };
 
 // nonNullParams: pekarparametrar (index) som funktionen kräver inte är null

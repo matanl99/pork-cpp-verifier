@@ -224,7 +224,7 @@ ProofResult CbmcProver::prove(const std::string& program) {
       if (d.consume_front("no body for callee ")) {
         f.missingFunction = d.str();
       } else if (d.contains("unwinding assertion")) {
-        f.description = "loop may need more than " + unwind + " iterations (raise --unwind)";
+        f.description = std::string(kLoopBoundFailure) + unwind + " iterations (raise --unwind)";
       } else if (options_.counterexample) {
         f.modelInputs = modelInputs(*prop);
       }
