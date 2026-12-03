@@ -4156,6 +4156,14 @@ class Checker {
     // anropet ([expr.call]/8, objektet före argumenten) och ändrar samma m.
     if (effectHere && c.object != nullptr && !c.arrow)
       if (const CallExpr* ins = insertingRoot(c.object)) effectGranted_.insert(ins);
+    // STN-145: c.add(1).add(2): objektet är resultatet av ett anrop som
+    // returnerar *this (STN-73, en väg till samma objekt). Det körs före det
+    // yttre anropets argument och kropp ([expr.call]/8): ändringarna av
+    // objektet sker en i taget i bestämd ordning, som i separata satser.
+    if (effectHere && c.object != nullptr && !c.arrow)
+      if (const auto* inner = dyn_cast<CallExpr>(stripNoOp(c.object)))
+        if (const FunctionDecl* f = inner->getDirectCallee(); f != nullptr && returnsThisChecked(*f))
+          effectGranted_.insert(inner);
     if (c.object != nullptr)
       if (auto r = object(c.object, c.arrow)) return r;
     for (unsigned i = 0; i < c.args.size(); ++i)

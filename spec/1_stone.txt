@@ -1797,3 +1797,12 @@ The expression in PORK_OLD(e) and PORK_UNCHANGED(e) is bound to a const
 reference, so it shall count as a read: an accessor in it (`s.v[0]` on a
 non-const vector, `access` in std.txt) is a const read, as in `s.v[0] == a`.
 Other side effects in the expression are rejected as before.
+
+STN-145  Chained calls that return *this
+When a call that may have a side effect has as its object (not through ->)
+the result of a call to a method that returns *this (STN-73), the inner call
+shall also be allowed a side effect: it runs before the outer call's
+arguments and body ([expr.call]/8) and changes the same object, so the
+changes happen one at a time in a fixed order, as in separate statements
+(`c.add(1).add(2);`). The inner call's arguments and the aliasing rules are
+checked as before.
