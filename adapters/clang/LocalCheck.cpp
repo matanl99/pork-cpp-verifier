@@ -683,7 +683,7 @@ class TypeRules {
   }
 
   static bool isGslPointerRecord(const CXXRecordDecl& rd) {
-    if (rd.hasAttr<PointerAttr>()) return true;
+    if (rd.hasAttr<PointerAttr>() || isStdIteratorWrapper(rd)) return true;
     const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(&rd);
     return spec != nullptr && spec->getSpecializedTemplate()->getTemplatedDecl()->hasAttr<PointerAttr>();
   }

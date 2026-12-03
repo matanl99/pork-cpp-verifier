@@ -199,7 +199,7 @@ const CXXRecordDecl* patternOf(const CXXRecordDecl* rd) {
 
 bool isGslOwner(const CXXRecordDecl* rd) { return rd->hasAttr<OwnerAttr>() || patternOf(rd)->hasAttr<OwnerAttr>(); }
 bool isGslPointer(const CXXRecordDecl* rd) {
-  return rd->hasAttr<PointerAttr>() || patternOf(rd)->hasAttr<PointerAttr>();
+  return rd->hasAttr<PointerAttr>() || patternOf(rd)->hasAttr<PointerAttr>() || isStdIteratorWrapper(*rd);
 }
 
 bool inStd(const Decl& d) {
@@ -4652,6 +4652,14 @@ class LoanChecker {
 }  // namespace
 
 LoanRule libraryRule(const LoanSummaries& lib, const FunctionDecl* fd) { return libraryRuleImpl(lib, fd); }
+
+// S28: libstdc++:s iteratoromslag (vector, string, span) får gsl::Pointer av
+// clang först när en behållarheader är inkluderad; samma typ ska inte bero på
+// vilka headers som finns.
+bool isStdIteratorWrapper(const CXXRecordDecl& rd) {
+  const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(&rd);
+  return spec != nullptr && spec->getSpecializedTemplate()->getQualifiedNameAsString() == "__gnu_cxx::__normal_iterator";
+}
 
 std::string niebloid(const FunctionDecl& fd) {
   const auto* md = dyn_cast<CXXMethodDecl>(&fd);

@@ -37,6 +37,9 @@ Reason checkLoans(const clang::FunctionDecl& fd);
 // LoanCheck och LocalCheck, och trust-namnet är `std::ranges::sort` (STN-24).
 std::string niebloid(const clang::FunctionDecl& fd);
 
+// __gnu_cxx::__normal_iterator<...>: en iterator (gsl::Pointer) oavsett headers.
+bool isStdIteratorWrapper(const clang::CXXRecordDecl& rd);
+
 // Regeln i std-sammanfattningarna för ett anrop av fd (ingen regel: standarden).
 // Samma uppslagning används av LocalCheck (vad en referens från std lånar).
 LoanRule libraryRule(const LoanSummaries& lib, const clang::FunctionDecl* fd);
