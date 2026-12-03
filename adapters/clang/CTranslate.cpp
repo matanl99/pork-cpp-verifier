@@ -1545,8 +1545,46 @@ class Translator {
   // Temporärer och uttryckliga destruktoranrop som skulle köra en egen
   // destruktor: förhandsgenomgång av kroppen (översättningen skalar på många
   // ställen bort CXXBindTemporaryExpr, så kontrollen kan inte ligga i expr()).
+  // En prvalue som direkt initierar en variabel (eller är returvärdet) är
+  // variabeln (returobjektet) själv ([class.temporary]/2, C++17); clang
+  // binder den ändå som temporär i AST:n.
+  const Expr* elidedTemporary(const Expr* init, QualType target) {
+    if (init == nullptr || target->isReferenceType()) return nullptr;
+    const Expr* e = init;
+    if (const auto* w = dyn_cast<ExprWithCleanups>(e)) e = w->getSubExpr();
+    const auto* b = dyn_cast<CXXBindTemporaryExpr>(e);
+    if (b == nullptr || !ctx_.hasSameUnqualifiedType(b->getType(), target)) return nullptr;
+    return b->getSubExpr();
+  }
+
   std::optional<std::string> unsupportedDestruction(const Stmt* s) {
     if (s == nullptr) return std::nullopt;
+    if (const auto* ds = dyn_cast<DeclStmt>(s)) {
+      for (const Decl* d : ds->decls())
+        if (const auto* vd = dyn_cast<VarDecl>(d)) {
+          const Expr* init = vd->getInit();
+          if (const Expr* inner = elidedTemporary(init, vd->getType())) init = inner;
+          if (auto r = unsupportedDestruction(init)) return r;
+        }
+      return std::nullopt;
+    }
+    if (const auto* r = dyn_cast<ReturnStmt>(s); r != nullptr && r->getRetValue() != nullptr) {
+      const Expr* v = r->getRetValue();
+      if (const Expr* inner = elidedTemporary(v, fd_.getReturnType())) v = inner;
+      return unsupportedDestruction(v);
+    }
+    // p = std::make_unique<T>(...): temporären är tom efter flyttilldelningen
+    // ([unique.ptr.single.asgn]), så dess förstörelse gör inget.
+    if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(s);
+        oc != nullptr && oc->getOperator() == OO_Equal && oc->getNumArgs() == 2 &&
+        uniqueSpec(oc->getArg(0)->getType()) != nullptr) {
+      const Expr* a = oc->getArg(1)->IgnoreParenImpCasts();
+      if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(a)) a = m->getSubExpr();
+      if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(a); b != nullptr && uniqueSpec(b->getType()) != nullptr)
+        a = b->getSubExpr();
+      if (auto r = unsupportedDestruction(oc->getArg(0))) return r;
+      return unsupportedDestruction(a);
+    }
     if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(s); b != nullptr && destroys(b->getType()))
       return "temporary of type " + b->getType().getAsString() +
              ", whose destruction runs a user-provided destructor (not translated yet)";
@@ -1565,6 +1603,20 @@ class Translator {
       out_.contracts.emplace(name, trustName(d));
     }
     return name + "(" + self + ");\n";
+  }
+
+  // SLV-77: förstörelsen av det en unique_ptr/ett ägande fält `o` (`{has, v}`)
+  // äger: T:s destruktor om T har en egen (directDestructor), annars inget.
+  // Fel om T kör egna destruktorer på annat sätt (fält, baser).
+  Text ownedDestruction(QualType t, const std::string& o) {
+    if (!destroys(t)) return std::string();
+    const CXXDestructorDecl* d = directDestructor(t);
+    if (d == nullptr)
+      return fail("destruction of " + t.getAsString() + ", whose members or bases run user-provided destructors (not translated yet)");
+    std::string call = destructorCall(*d, "&" + o + ".v");
+    call.pop_back();  // ";\n"
+    call.pop_back();
+    return "(" + o + ".has ? (void)" + call + " : (void)0)";
   }
 
   // Destruktoranropen för lokalerna i omfången från `depth` och inåt, i omvänd ordning.
@@ -1586,6 +1638,11 @@ class Translator {
     else if (md != nullptr && md->isInstance() && isa<CXXOperatorCallExpr>(&c)) {
       object = c.getArg(0);
       first = 1;
+    }
+    // SLV-77: reset, = och swap på en unique_ptr modelleras med förstörelsen.
+    if (md != nullptr && uniqueSpec(ctx_.getCanonicalTagType(md->getParent())) != nullptr) {
+      std::string n = memberName(*md);
+      if (n == "reset" || n == "operator=" || n == "swap") return std::nullopt;
     }
     auto why = [&](QualType t) {
       return "std::" + callee.getNameAsString() + " on " + t.getNonReferenceType().getAsString() +
@@ -1642,9 +1699,9 @@ class Translator {
     if (const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
         rd != nullptr && rd->hasDefinition() && rd->getDefinition()->isPolymorphic())
       return fail("owning field '" + f.getNameAsString() + "' to a polymorphic type (not translated yet)");
-    if (destroys(t))
+    if (destroys(t) && directDestructor(t) == nullptr)  // SLV-77
       return fail("owning field '" + f.getNameAsString() + "' to " + t.getAsString() +
-                  ", whose destruction runs a user-provided destructor (not translated yet)");
+                  ", whose members or bases run user-provided destructors (not translated yet)");
     TRY(vt, cType(t));
     std::string name = "struct o_" + ident(t.getCanonicalType().getAsString()) + "_" + hash8(vt);
     if (types_.insert(name).second) out_.decls.emplace_back(name, name + " {\n  _Bool has;\n  " + vt + " v;\n};\n");
@@ -1725,9 +1782,9 @@ class Translator {
     if (const CXXRecordDecl* rd = t->getAsCXXRecordDecl(); rd != nullptr && rd->hasDefinition() &&
                                                          rd->getDefinition()->isPolymorphic())
       return fail("std::unique_ptr to a polymorphic type (not translated yet)");
-    std::set<const CXXRecordDecl*> seen;
-    if (runsUserDestructor(t, seen))
-      return fail("std::unique_ptr to " + t.getAsString() + ", whose destruction runs a user-provided destructor");
+    if (destroys(t) && directDestructor(t) == nullptr)  // SLV-77
+      return fail("std::unique_ptr to " + t.getAsString() +
+                  ", whose members or bases run user-provided destructors (not translated yet)");
     std::string name = "struct u_" + ident(recordName(spec)) + "_" + hash8(usrOf(spec));
     if (types_.contains(name)) return name;
     TRY(vt, cType(t));
@@ -1818,6 +1875,9 @@ class Translator {
   Text movedValue(const Expr* arg) {
     QualType t = arg->getType().getNonReferenceType().getUnqualifiedType();
     if (!arg->isXValue() || !hasUniqueParts(t)) return expr(arg);
+    // En temporär läses aldrig efter flytten (förstörelsen av en sådan med egen
+    // destruktor avvisas, utom en tom unique_ptr): inget att tömma.
+    if (isa<MaterializeTemporaryExpr>(arg->IgnoreParenNoopCasts(ctx_))) return expr(arg);
     const Expr* src = movedPath(arg);
     if (src == nullptr) return fail("move of " + t.getAsString() + " from this expression (not translated yet)");
     TRY(ct, cType(t));
@@ -1864,14 +1924,23 @@ class Translator {
       TRY(vt, cType(t));
       return "(" + o + ".has ? &" + o + ".v : (" + vt + "*)0)";
     }
+    QualType pointee = uniqueSpec(object->getType())->getTemplateArgs()[0].getAsType();
     if (member == "reset" && (nargs == 0 || (nargs == 1 && (isa<CXXDefaultArgExpr>(c.getArg(first)) ||
-                                                           c.getArg(first)->getType()->isNullPtrType()))))
-      return "(" + o + ".has = 0, (void)0)";
+                                                           c.getArg(first)->getType()->isNullPtrType())))) {
+      TRY(destroy, ownedDestruction(pointee, o));  // SLV-77
+      return "(" + (destroy.empty() ? "" : destroy + ", ") + o + ".has = 0, (void)0)";
+    }
     if (member == "operator=" && nargs == 1) {
       const Expr* a = c.getArg(first);
-      if (a->getType()->isNullPtrType()) return "(" + o + ".has = 0, " + o + ")";
+      TRY(destroy, ownedDestruction(pointee, o));  // SLV-77: det gamla objektet
+      if (a->getType()->isNullPtrType())
+        return "(" + (destroy.empty() ? "" : destroy + ", ") + o + ".has = 0, " + o + ")";
       TRY(x, uniqueFrom(a));
-      return "(" + o + " = " + x + ")";
+      if (destroy.empty()) return "(" + o + " = " + x + ")";
+      // [unique.ptr.single.asgn]: reset(u.release()): det nya värdet tas först, sedan förstörs det gamla.
+      TRY(ct, cType(object->getType().getNonReferenceType().getUnqualifiedType()));
+      std::string tmp = "pork_ua" + std::to_string(++loops_);
+      return "({ " + ct + " " + tmp + " = " + x + "; " + destroy + "; " + o + " = " + tmp + "; " + o + "; })";
     }
     if (member == "swap" && nargs == 1) return swapPaths(object, c.getArg(first), "std::unique_ptr::swap");
     return fail("std::unique_ptr::" + member + " (not translated yet)");
@@ -1885,6 +1954,17 @@ class Translator {
       QualType t = uniqueSpec(c.getType())->getTemplateArgs()[0].getAsType();
       auto ct = cType(c.getType());
       if (!ct) return Text(std::unexpected(ct.error()));
+      // SLV-77: en egen konstruktor av T med argumenten.
+      if (const auto* ce = makeUniqueConstruct(callee); ce != nullptr && ce->getConstructor()->isUserProvided() &&
+                                                       !ce->getConstructor()->isCopyOrMoveConstructor() &&
+                                                       !sm_.isInSystemHeader(ce->getConstructor()->getLocation())) {
+        auto vt = cType(t);
+        if (!vt) return Text(std::unexpected(vt.error()));
+        std::string tmp = "pork_mu" + std::to_string(++loops_);
+        auto call = makeUniqueCall(*ce->getConstructor(), c, "&" + tmp);
+        if (!call) return call;
+        return Text("({ " + *vt + " " + tmp + "; " + *call + "; ((" + *ct + "){1, " + tmp + "}); })");
+      }
       if (c.getNumArgs() == 0) {
         auto v = valueInit(t);
         if (!v) return v;
@@ -4422,7 +4502,8 @@ class Translator {
       const FieldDecl* f = owningField(d->getArgument());
       if (f == nullptr || d->isArrayForm()) return fail("delete-expression");
       TRY(x, expr(d->getArgument()));
-      return "(" + x + ".has = 0, (void)0)";
+      TRY(destroy, ownedDestruction(f->getType()->getPointeeType().getUnqualifiedType(), x));  // SLV-77
+      return "(" + (destroy.empty() ? "" : destroy + ", ") + x + ".has = 0, (void)0)";
     }
     if (const auto* w = dyn_cast<ExprWithCleanups>(e)) return expr(w->getSubExpr());
     if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(e)) return expr(m->getSubExpr());
@@ -5030,6 +5111,10 @@ class Translator {
     if (preCondition(&c) != nullptr) return fail("PORK_PRE inside the body");
     if (const Expr* a = moveArg(&c)) return expr(a);  // en kopia; x används inte igen (Stone)
     if (auto r = iteratorCall(c)) return *r;
+    if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(&c); oc != nullptr && isMemberwiseAssign(*oc) &&
+                                                          uniqueSpec(oc->getArg(0)->getType()) != nullptr)
+      if (const auto* md = dyn_cast_or_null<CXXMethodDecl>(c.getDirectCallee()))  // SLV-77: förstör det gamla
+        return uniqueCall(c, *md, oc->getArg(0), 1);
     if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(&c); oc != nullptr && isMemberwiseAssign(*oc)) {
       if (userMove(oc->getArg(0)->getType()))  // SLV-76
         return fail("assignment of " + oc->getArg(0)->getType().getAsString() +
@@ -5197,6 +5282,54 @@ class Translator {
       } else {
         TRY(a, expr(c.getArg(i)));
         args += ", " + a;
+      }
+    }
+    return name + "(" + args + ")";
+  }
+
+  // SLV-77: konstruktorn som std::make_unique<T>(args...) kör: new T(...) i
+  // den instansierade kroppen.
+  const CXXConstructExpr* makeUniqueConstruct(const FunctionDecl& callee) {
+    struct Find : RecursiveASTVisitor<Find> {
+      const CXXConstructExpr* found = nullptr;
+      bool VisitCXXNewExpr(CXXNewExpr* n) {
+        if (found == nullptr) found = n->getConstructExpr();
+        return true;
+      }
+    } find;
+    if (const FunctionDecl* def = callee.getDefinition(); def != nullptr && def->hasBody())
+      find.TraverseStmt(const_cast<Stmt*>(def->getBody()));
+    return find.found;
+  }
+
+  // Anropet av T:s konstruktor med make_unique:s argument (de vidarebefordras
+  // i ordning): värdeparametrar med kontrollerad konvertering, referenser som
+  // i ett vanligt anrop men bara till samma typ.
+  Text makeUniqueCall(const CXXConstructorDecl& ctor, const CallExpr& c, const std::string& self) {
+    if (c.getNumArgs() != ctor.getNumParams()) return fail("std::make_unique with default arguments (not translated yet)");
+    std::string name = cFunctionName(ctor);
+    if (inContract_) out_.contractCallees.insert(usrOf(ctor));
+    if (!ctor.isDefined()) {
+      out_.externals[name] = std::string();
+      out_.contracts.emplace(name, trustName(ctor));
+    }
+    std::string args = self;
+    for (unsigned i = 0; i < c.getNumArgs(); ++i) {
+      QualType pt = ctor.getParamDecl(i)->getType();
+      const Expr* a = c.getArg(i);
+      if (pt->isReferenceType()) {
+        if (!ctx_.hasSameUnqualifiedType(pt.getNonReferenceType(), a->getType().getNonReferenceType()))
+          return fail("std::make_unique with an argument converted to a reference (not translated yet)");
+        if (viaPointer(pt, &ctor)) {
+          TRY(x, pointerArgument(pt, a));
+          args += ", " + x;
+        } else {
+          TRY(x, expr(a));
+          args += ", " + x;
+        }
+      } else {
+        TRY(x, convertedTo(a, pt));
+        args += ", " + x;
       }
     }
     return name + "(" + args + ")";
@@ -5595,11 +5728,17 @@ class Translator {
         if (!vd->getType()->isReferenceType() && destroys(vd->getType())) {
           std::string n = varName(*vd);
           const CXXDestructorDecl* dd = directDestructor(vd->getType());
-          if (dd == nullptr)
+          const auto* uspec = uniqueSpec(vd->getType());
+          if (dd == nullptr && uspec == nullptr)
             return fail("local '" + n + "' whose destruction runs a user-provided destructor of a member or base (not translated yet)");
           if (vd->isStaticLocal() || scopes_.empty() || s != directChild_)
             return fail("local '" + n + "' with a user-provided destructor outside a block (not translated yet)");
-          scopes_.back().push_back(destructorCall(*dd, "&" + n));
+          if (dd != nullptr) {
+            scopes_.back().push_back(destructorCall(*dd, "&" + n));
+          } else {  // SLV-77: en unique_ptr förstör det den äger
+            TRY(destroy, ownedDestruction(uspec->getTemplateArgs()[0].getAsType(), n));
+            scopes_.back().push_back(destroy + ";\n");
+          }
         }
       }
       return out;

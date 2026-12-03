@@ -89,8 +89,9 @@ struct Logged {
   ~Logged() {}
 };
 
-// rules: SLV-57
-// expect: stone: not silver: cannot translate to C: std::unique_ptr to struct Logged, whose destruction runs a user-provided destructor
+// T med egen destruktor: förstörelsen översätts (SLV-77, korpus 264).
+// rules: SLV-57, SLV-77
+// expect: silver: assuming
 bool owns_logged(const std::unique_ptr<Logged>& p) { return p != nullptr; }
 
 #ifdef PORK_RUN

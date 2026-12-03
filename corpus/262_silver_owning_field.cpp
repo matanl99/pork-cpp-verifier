@@ -2,8 +2,8 @@
 // `{_Bool has; T v;}`: new T(...) = {1, värdet}, en nollpekare = {0},
 // delete f = has 0, `if (f)`/`f == nullptr` läser has, och *f och f->m
 // kräver has. Allokeringen antas lyckas (operator new betros).
-// Klasser med egna flyttfunktioner (SLV-40) och T med egen destruktor
-// översätts inte än.
+// Egna flyttkonstruktorer: SLV-76 (korpus 263); T med egen destruktor:
+// SLV-77 (korpus 264).
 // pork-args: --silver
 #include <cassert>
 
@@ -120,8 +120,7 @@ void wrong_state() {
   assert(a.get() == 1);
 }
 
-// --- Översätts inte än ------------------------------------------------------------
-
+// T med egen destruktor: delete f anropar den (SLV-77, korpus 264).
 struct Noisy {
   int v;
   // rules: SLV-75
@@ -131,11 +130,11 @@ struct Noisy {
 
 class OwnsNoisy {
  public:
-  // rules: SLV-75
-  // expect: stone: not silver: cannot translate to C: owning field 'p_' to Noisy, whose destruction runs a user-provided destructor
+  // rules: SLV-75, SLV-77
+  // expect: silver: assuming
   OwnsNoisy() : p_(new Noisy{1}) {}
-  // rules: SLV-75
-  // expect: stone: not silver: cannot translate to C: owning field 'p_' to Noisy
+  // rules: SLV-75, SLV-77
+  // expect: silver: assuming
   ~OwnsNoisy() { delete p_; }
   OwnsNoisy(OwnsNoisy&&) = delete;
 

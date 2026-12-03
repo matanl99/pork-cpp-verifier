@@ -702,3 +702,17 @@ run implicitly (an implicit copy or move of an enclosing object, memberwise
 assignment of one, std types over such a class), and at a return of a
 local of such a type (whether the move runs is up to the compiler), the
 translation shall be refused.
+
+SLV-77  Destruction of what a std::unique_ptr or an owning field owns
+A `std::unique_ptr<T>` or an owning field (SLV-75) to a T with a
+user-provided destructor (SLV-74) shall destroy the object it owns by a call
+of the destructor when it is not empty: a local `std::unique_ptr` at the end
+of its block (SLV-74), `reset()` and assignment of a null pointer, move
+assignment (after the new value is taken, [unique.ptr.single.asgn]) and
+`delete f`. `std::make_unique<T>(args...)` with a user-provided constructor
+of T shall call it with the arguments (value parameters with checked
+conversions, reference parameters only of the same type). A prvalue that
+directly initializes a variable or is the returned value is not a temporary
+(it is that object). The temporary in `p = std::make_unique<T>(...)` is
+empty after the assignment, so its destruction does nothing. T whose
+members or bases run user-provided destructors shall not be translated yet.
