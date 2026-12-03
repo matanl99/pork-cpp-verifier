@@ -123,3 +123,15 @@ copy of a whole place goes part by part (`u = t`: u.y has t.y's
 dependencies); a call reads the parts of an argument its flow reads (`m.get()`
 with `return <- this.x` reads m.x); and `return;` in a void function has
 no effect of its own (later statements it skips depend on its condition).
+
+BRZ-8  Whole overwrites by std calls
+A call of a non-const std method that gives the object a value independent
+of the old one shall be a whole assignment in the derived flow: the object
+then depends only on the arguments (and is always written). Such calls are
+those summarised with `resets` in summaries/std.txt (`clear`, `assign`) and
+the copy and move assignment of a std class (`out = a`, `out =
+std::vector<int>{}`). This holds only when no argument is a place the call
+changes itself (`out = std::move(x)` keeps the cautious rule) and no type
+involved can run user code on copy, move, assignment or destruction (a
+std::vector reuses its old elements through their operator=, which may keep
+part of the old value).

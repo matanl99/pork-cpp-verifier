@@ -74,6 +74,7 @@ void fill_any(std::vector<int>& v, unsigned long n, int x) { v.assign(n, x); }
 // Eftervillkoret kontrollerar att elementen faktiskt fylls.
 // rules: SLV-24, SLV-18
 // expect: silver: assuming
+// expect-warning: the initialisation of 'v' has no effect
 int fill_then_read(unsigned long n, int x) { PORK_PRE(n > 0 && n <= 8); PORK_POST(int r, r == x); std::vector<int> v{}; v.assign(n, x); return v[n - 1]; }
 
 // Som rugbys TurnController::commit: done_.assign(planned_.size(), false).

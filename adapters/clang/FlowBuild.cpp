@@ -3,6 +3,7 @@
 #include "Dispatch.hpp"
 #include "EnumSwitch.hpp"
 #include "LocalCheck.hpp"
+#include "LoanCheck.hpp"
 #include "Lookup.hpp"
 
 #include <clang/AST/ExprCXX.h>
@@ -68,7 +69,7 @@ bool writesThis(const CXXMethodDecl& md) {
 
 class Builder {
  public:
-  explicit Builder(const FunctionDecl& fd) : fd_(fd) {}
+  Builder(const FunctionDecl& fd, const LoanSummaries* lib) : fd_(fd), lib_(lib) {}
 
   FlowGraph run() {
     if (!fd_.hasBody()) return fail("no body");
@@ -607,6 +608,77 @@ class Builder {
     return it == closures_.end() ? nullptr : &it->second;
   }
 
+  // BRZ-8: ett std-anrop som ger objektet ett värde oberoende av det gamla
+  // (`resets` i std.txt: clear, assign) eller en std-kopiering/flytt till ett
+  // objekt av samma typ (`out = a`, `out = std::vector<int>{}`) är en hel
+  // tilldelning: objektet beror bara på argumenten. Inte när ett argument är
+  // en plats som anropet själv kan ändra (`out = std::move(x)`): då som förut.
+  // Kan ett värde av typen köra egen kod vid kopiering, flytt, tilldelning
+  // eller destruktion? En std-typ via sina mallargument, en egen klass via
+  // sina specialmedlemmar, baser och fält. (vector::operator= återanvänder
+  // befintliga element med elementets operator=: en egen som bara kopierar
+  // vissa fält lämnar kvar beroenden på det gamla värdet.)
+  bool userCopyCode(QualType t, unsigned depth = 0) const {
+    t = t.getNonReferenceType().getCanonicalType();
+    if (depth > 8) return true;
+    if (t->isScalarType()) return false;
+    if (const auto* at = dyn_cast<ConstantArrayType>(t.getTypePtr())) return userCopyCode(at->getElementType(), depth + 1);
+    const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+    if (rd == nullptr || !rd->hasDefinition()) return true;
+    rd = rd->getDefinition();
+    if (rd->isInStdNamespace()) {
+      if (const auto* sp = dyn_cast<ClassTemplateSpecializationDecl>(rd))
+        for (const TemplateArgument& a : sp->getTemplateArgs().asArray())
+          if (a.getKind() == TemplateArgument::Type && userCopyCode(a.getAsType(), depth + 1)) return true;
+      return false;
+    }
+    for (const CXXMethodDecl* m : rd->methods())
+      if (m->isUserProvided() && (m->isCopyAssignmentOperator() || m->isMoveAssignmentOperator() ||
+                                  isa<CXXDestructorDecl>(m) ||
+                                  (isa<CXXConstructorDecl>(m) && cast<CXXConstructorDecl>(m)->isCopyOrMoveConstructor())))
+        return true;
+    for (const CXXBaseSpecifier& b : rd->bases())
+      if (userCopyCode(b.getType(), depth + 1)) return true;
+    for (const FieldDecl* f : rd->fields())
+      if (userCopyCode(f->getType(), depth + 1)) return true;
+    return false;
+  }
+
+  std::optional<FlowValues> resettingCall(const CallExpr* c, const FunctionDecl& callee) {
+    const auto* md = dyn_cast<CXXMethodDecl>(&callee);
+    if (lib_ == nullptr || md == nullptr || !md->isInstance() || md->isConst()) return std::nullopt;
+    const LoanRule rule = libraryRule(*lib_, &callee);
+    bool assignment = (md->isCopyAssignmentOperator() || md->isMoveAssignmentOperator()) &&
+                      md->getParent()->isInStdNamespace();
+    if (!(rule.resets && !rule.origin.empty()) && !assignment) return std::nullopt;
+    if (userCopyCode(fd_.getASTContext().getCanonicalTagType(md->getParent()))) return std::nullopt;
+    const Expr* object = nullptr;
+    std::vector<const Expr*> args(c->arg_begin(), c->arg_end());
+    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(c)) {
+      object = mc->getImplicitObjectArgument();
+      if (const auto* me = dyn_cast<MemberExpr>(mc->getCallee()->IgnoreParens()); me != nullptr && me->isArrow())
+        return std::nullopt;
+    } else if (isa<CXXOperatorCallExpr>(c) && !args.empty()) {
+      object = args.front();
+      args.erase(args.begin());
+    }
+    if (object == nullptr || !place(object)) return std::nullopt;
+    FlowValues v;
+    for (unsigned i = 0; i < args.size(); ++i) {
+      const ParmVarDecl* param = i < md->getNumParams() ? md->getParamDecl(i) : nullptr;
+      if (param == nullptr) return std::nullopt;
+      QualType t = param->getType();
+      bool writable = t->isReferenceType() && !t->getPointeeType().isConstQualified();
+      if (writable && args[i]->IgnoreParenImpCasts()->isGLValue()) return std::nullopt;
+      if (refLike(t) || lambdaArgument(args[i]) != nullptr || closureOf(args[i]) != nullptr) return std::nullopt;
+      FlowValues a = eval(args[i]);
+      v.insert(v.end(), a.begin(), a.end());
+    }
+    assign(object, std::move(v), false);
+    if (md->getReturnType()->isVoidType()) return FlowValues{};
+    return eval(object);
+  }
+
   FlowValues call(const CallExpr* c) {
     const FunctionDecl* callee = c->getDirectCallee();
     if (callee == nullptr) {
@@ -619,6 +691,7 @@ class Builder {
       assign(op->getArg(0), eval(op->getArg(1)), false);
       return {};
     }
+    if (std::optional<FlowValues> r = resettingCall(c, *callee)) return *r;
     FlowCall fc;
     fc.id = nextCall_++;
     fc.usr = usrOf(*callee);
@@ -1057,6 +1130,7 @@ class Builder {
   }
 
   const FunctionDecl& fd_;
+  const LoanSummaries* lib_ = nullptr;
   FlowGraph g_;
   std::unique_ptr<ParentMap> pm_;
   FlowBlock* block_ = nullptr;
@@ -1070,6 +1144,6 @@ class Builder {
 
 }  // namespace
 
-FlowGraph buildFlowGraph(const FunctionDecl& fd) { return Builder(fd).run(); }
+FlowGraph buildFlowGraph(const FunctionDecl& fd, const LoanSummaries* lib) { return Builder(fd, lib).run(); }
 
 }  // namespace pork

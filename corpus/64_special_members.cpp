@@ -59,6 +59,7 @@ int move_label() {
 // expect: stone: assuming
 int assign_label() {
   Label a{{1}};
+  // expect-warning: the initialisation of 'b' has no effect
   Label b{{2, 3}};
   b = a;
   return static_cast<int>(b.text.size());

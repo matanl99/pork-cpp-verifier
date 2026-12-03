@@ -103,4 +103,5 @@ int count_done(std::vector<bool>& done) { int n = 0; for (unsigned long i = 0; i
 // Eftervillkoret kontrollerar att skrivningen når elementet.
 // rules: SLV-24, SLV-18
 // expect: silver: assuming
+// expect-warning: the initialisation of 'v' has no effect
 bool set_then_get(unsigned long n) { PORK_PRE(n > 0 && n <= 4); PORK_POST(bool r, r); std::vector<bool> v{}; v.assign(n, false); v[n - 1] = true; return v[n - 1]; }

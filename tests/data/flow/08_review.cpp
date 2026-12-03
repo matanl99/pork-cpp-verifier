@@ -165,7 +165,7 @@ int sum_span(std::span<const int> v) {
 
 // 8. (Beroendeoraklet i rugby) En sats med temporärer ligger i en
 // ExprWithCleanups och föll bort ur flödet.
-// flow: v <- k, v (maybe written)
+// flow: v <- k (always written)
 void assign_count(std::vector<int>& v, int k) { v.assign(k, 0); }
 // flow: out <- x (always written)
 void assign_from_temp(int x, int& out) { out = read_ref(x + 1); }
