@@ -1085,10 +1085,20 @@ class Translator {
   }
 
   // Index i i en ägd array med N element: `({ T pork_ix = i; assert(0 <= pork_ix < N); pork_ix; })`.
+  // Är i en variabel eller en konstant skrivs kontrollen på i själv,
+  // `(assert((unsigned long long)(i) < N), (i))`: en analysator som snävar in
+  // värdet efter kontrollen (Frama-C Eva) snävar då in variabeln, inte en
+  // temporär (granskarens S-6 f). Samma villkor: ett negativt i blir stort.
   Text checkedIndex(const Expr* idx, const llvm::APInt& size, const std::string& message) {
     TRY(i, expr(idx));
     TRY(it, cType(idx->getType()));
     std::string n = llvm::toString(size, 10, false);
+    const Expr* bare = idx->IgnoreParenImpCasts();
+    const auto* dr = dyn_cast<DeclRefExpr>(bare);
+    const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+    bool pure = (vd != nullptr && !vd->getType().isVolatileQualified()) || bare->isIntegerConstantExpr(ctx_);
+    if (pure)
+      return "(__CPROVER_assert((unsigned long long)(" + i + ") < " + n + "ULL, " + quoted(message) + "), (" + i + "))";
     std::string cond = idx->getType()->isSignedIntegerOrEnumerationType()
                            ? "(long long)pork_ix >= 0LL && (long long)pork_ix < " + n + "LL"
                            : "(unsigned long long)pork_ix < " + n + "ULL";
