@@ -460,7 +460,10 @@ class Translator {
       }
       bool pointer = false;
       if (const auto* ref = t->getAs<ReferenceType>()) {
-        if (!isa<LValueReferenceType>(ref)) return fail("rvalue reference parameter");
+        // SLV-76: källan i en egen flyttkonstruktor är en pekare, som T&.
+        const auto* mc = dyn_cast<CXXConstructorDecl>(&fd_);
+        if (!isa<LValueReferenceType>(ref) && !(mc != nullptr && mc->isMoveConstructor() && i == 0))
+          return fail("rvalue reference parameter");
         pointer = viaPointer(t, &fd_);  // const T& blir ett värde, utom const std::string& (SLV-59)
         t = ref->getPointeeType();
       }
@@ -1502,6 +1505,28 @@ class Translator {
     return runsUserDestructor(t, seen);
   }
 
+  // SLV-76: kör en flytt av T en egen flyttkonstruktor (i T, en bas, ett fält,
+  // ett arrayelement)?
+  bool userMove(QualType t, int depth = 0) {
+    t = t.getCanonicalType().getNonReferenceType();
+    while (const auto* at = ctx_.getAsArrayType(t)) t = at->getElementType().getCanonicalType();
+    const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+    if (rd == nullptr || (rd = rd->getDefinition()) == nullptr || depth > 16) return false;
+    if (sm_.isInSystemHeader(rd->getLocation())) {
+      if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd))
+        for (const TemplateArgument& a : spec->getTemplateArgs().asArray())
+          if (a.getKind() == TemplateArgument::Type && userMove(a.getAsType(), depth + 1)) return true;
+      return false;
+    }
+    for (const CXXConstructorDecl* c : rd->ctors())
+      if (c->isMoveConstructor() && c->isUserProvided()) return true;
+    for (const CXXBaseSpecifier& b : rd->bases())
+      if (userMove(b.getType(), depth + 1)) return true;
+    for (const FieldDecl* f : rd->fields())
+      if (!f->getType()->isReferenceType() && userMove(f->getType(), depth + 1)) return true;
+    return false;
+  }
+
   // SLV-74: en egen klass med egen destruktor vars baser och fält inte kör
   // egna destruktorer: destruktionen är ett anrop av den. Annars nullptr.
   const CXXDestructorDecl* directDestructor(QualType t) {
@@ -1638,6 +1663,18 @@ class Translator {
     if (const auto* d = dyn_cast<CXXDefaultInitExpr>(e->IgnoreImplicit())) e = d->getExpr();
     if (e->isNullPointerConstant(ctx_, Expr::NPC_ValueDependentIsNotNull) != Expr::NPCK_NotNull)
       return "((" + ct + "){0})";
+    // SLV-76: std::exchange(o.f, nullptr) i flyttkonstruktorn: värdet, o.f blir tomt.
+    if (const auto* call = dyn_cast<CallExpr>(e->IgnoreImplicit());
+        call != nullptr && call->getDirectCallee() != nullptr &&
+        call->getDirectCallee()->getQualifiedNameAsString() == "std::exchange" && call->getNumArgs() == 2) {
+      const FieldDecl* src = owningField(call->getArg(0));
+      if (src == nullptr || !isPath(call->getArg(0)) ||
+          call->getArg(1)->isNullPointerConstant(ctx_, Expr::NPC_ValueDependentIsNotNull) == Expr::NPCK_NotNull)
+        return fail("std::exchange into the owning field '" + f.getNameAsString() + "' (not translated yet)");
+      TRY(q, expr(call->getArg(0)));
+      std::string tmp = "pork_ox" + std::to_string(++loops_);
+      return "({ " + ct + " " + tmp + " = " + q + "; " + q + ".has = 0; " + tmp + "; })";
+    }
     const auto* n = dyn_cast<CXXNewExpr>(e->IgnoreImplicit());
     if (n == nullptr) return fail("this value of the owning field '" + f.getNameAsString() + "' (not translated yet)");
     if (n->isArray() || n->getNumPlacementArgs() != 0) return fail("this new-expression");
@@ -2092,6 +2129,12 @@ class Translator {
   Text record(const CXXRecordDecl& decl) {
     const CXXRecordDecl* rd = decl.getDefinition();
     if (rd == nullptr) return fail("incomplete type " + recordName(decl));
+    if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd);
+        spec != nullptr && sm_.isInSystemHeader(rd->getLocation()))  // SLV-76
+      for (const TemplateArgument& a : spec->getTemplateArgs().asArray())
+        if (a.getKind() == TemplateArgument::Type && userMove(a.getAsType()))
+          return fail("type " + recordName(*rd) + " over " + a.getAsType().getAsString() +
+                      ", whose move runs a user-provided move constructor (not translated yet)");
     if (const auto* spec = optionalSpec(rd)) return optionalStruct(*spec);
     if (const auto* spec = sequenceSpec(rd)) return vectorStruct(*spec);
     if (const auto* spec = variantSpec(rd)) return variantStruct(*spec);
@@ -2104,9 +2147,11 @@ class Translator {
       return fail("type " + recordName(*rd) + " (trusted type) is not supported yet");
     // SLV-40: i C är en kopia alltid bitvis. En egen kopierings-/flyttfunktion
     // (STN-72) körs i C++ vid varje kopia, också i ett yttre objekts implicita
-    // kopiering; översättningen vore inte exakt (SLV-2).
+    // kopiering; översättningen vore inte exakt (SLV-2). SLV-76: en egen
+    // flyttkonstruktor anropas där den körs (construct); en implicit flytt som
+    // skulle köra den, och std-typer över klassen, översätts inte.
     for (const CXXConstructorDecl* c : rd->ctors())
-      if (c->isCopyOrMoveConstructor() && c->isUserProvided())
+      if (c->isCopyConstructor() && c->isUserProvided())
         return fail("type " + recordName(*rd) + " with a user-provided copy or move (not translated yet)");
     for (const CXXMethodDecl* m : rd->methods())
       if ((m->isCopyAssignmentOperator() || m->isMoveAssignmentOperator()) && m->isUserProvided())
@@ -4924,6 +4969,9 @@ class Translator {
   // det fullständiga uttrycket; Stone har underkänt lån som lever längre).
   Text pointerArgument(QualType param, const Expr* arg) {
     QualType t = param->getPointeeType();
+    // SLV-76: T&& från std::move(x): x själv (flyttkonstruktorn ändrar källan).
+    if (param->isRValueReferenceType())
+      if (const Expr* src = movedPath(arg)) return address(src);
     if (!t.isConstant(ctx_) || isPath(arg)) return address(arg);
     TRY(ct, cType(t.getUnqualifiedType()));
     TRY(x, expr(arg));
@@ -4983,6 +5031,9 @@ class Translator {
     if (const Expr* a = moveArg(&c)) return expr(a);  // en kopia; x används inte igen (Stone)
     if (auto r = iteratorCall(c)) return *r;
     if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(&c); oc != nullptr && isMemberwiseAssign(*oc)) {
+      if (userMove(oc->getArg(0)->getType()))  // SLV-76
+        return fail("assignment of " + oc->getArg(0)->getType().getAsString() +
+                    ", which contains a type with a user-provided move constructor (not translated yet)");
       if (destroysOnAssign(oc->getArg(0)->getType()))
         return fail("assignment of " + oc->getArg(0)->getType().getAsString() +
                     ", which may run a user-provided destructor in a std member (not translated yet)");
@@ -5276,10 +5327,16 @@ class Translator {
       return fail("constructor of " + recordName(*ctor->getParent()));
     }
     if (ctor->isCopyOrMoveConstructor() && (ctor->isTrivial() || !ctor->isUserProvided()) &&
-        c.getNumArgs() == 1)
+        c.getNumArgs() == 1) {
+      if (userMove(c.getType()))  // SLV-76: den implicita flytten kör en egen
+        return fail("implicit copy or move of " + c.getType().getAsString() +
+                    ", which runs a user-provided move constructor (not translated yet)");
       return movedValue(c.getArg(0));
-    // SLV-39: egen konstruktor -> en temporär som konstruktorn fyller i.
-    if (ctor->isUserProvided() && !ctor->isCopyOrMoveConstructor() && !sm_.isInSystemHeader(ctor->getLocation())) {
+    }
+    // SLV-39: egen konstruktor -> en temporär som konstruktorn fyller i
+    // (SLV-76: också en egen flyttkonstruktor; källan skickas som pekare).
+    if (ctor->isUserProvided() && (!ctor->isCopyOrMoveConstructor() || ctor->isMoveConstructor()) &&
+        !sm_.isInSystemHeader(ctor->getLocation())) {
       TRY(ct, cType(c.getType()));
       std::string tmp = "pork_c" + std::to_string(++loops_);
       TRY(call, constructorCall(*ctor, c, "&" + tmp));
@@ -5490,6 +5547,10 @@ class Translator {
       std::string d = continueDepth_.empty() ? "" : destroyFrom(continueDepth_.back());
       return d.empty() ? at + "continue;\n" : "{\n" + d + at + "continue;\n}\n";
     }
+    // SLV-76: med NRVO kan kompilatorn hoppa över flyttkonstruktorn eller köra den.
+    if (const auto* r = dyn_cast<ReturnStmt>(s);
+        r != nullptr && r->getNRVOCandidate() != nullptr && userMove(r->getNRVOCandidate()->getType()))
+      return fail("return of a local whose type has a user-provided move constructor (elision is optional)");
     if (const auto* r = dyn_cast<ReturnStmt>(s); r != nullptr && !destroyFrom(0).empty()) {
       // SLV-74: värdet räknas ut, sedan förstörs lokalerna, sedan eftervillkoret.
       // En lokal med egen destruktor som returneras kan vara elided (NRVO) eller
