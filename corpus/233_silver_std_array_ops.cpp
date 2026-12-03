@@ -86,8 +86,9 @@ int built_each_bad() {
   return 10 / (a[2].n - 1);
 }
 
-// rules: SLV-44
-// expect: stone: not silver: cannot translate to C: ordering of std::array of double
+// Flyttal: partial_ordering (SLV-78, korpus 268).
+// rules: SLV-44, SLV-78
+// expect: silver: assuming
 bool order_double(const std::array<double, 2>& a, const std::array<double, 2>& b) { return a < b; }
 
 #ifdef PORK_RUN

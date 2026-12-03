@@ -1168,7 +1168,8 @@ class Translator {
   }
 
   // Jämförelse av två std::array<T, N>: 0 om lika; med `order` -1/1 efter
-  // första olika element (lexikografiskt), annars 1.
+  // första olika element (lexikografiskt), och 2 om det är oordnat (flyttal
+  // med NaN, SLV-78); annars 1.
   Text arrayCompare(const Expr* a, const Expr* b, const ConstantArrayType& at, bool order) {
     TRY(ct, cType(a->getType().getNonReferenceType().getUnqualifiedType()));
     TRY(x, expr(a));
@@ -1176,25 +1177,32 @@ class Translator {
     std::string k = std::to_string(++loops_);
     std::string l = "pork_al" + k, r = "pork_ar" + k, i = "pork_ai" + k, res = "pork_ac" + k;
     std::string n = llvm::toString(at.getSize(), 10, false) + "ul";
-    std::string diff = order ? l + ".v[" + i + "] < " + r + ".v[" + i + "] ? -1 : 1" : "1";
+    std::string li = l + ".v[" + i + "]", ri = r + ".v[" + i + "]";
+    std::string diff = !order                                   ? "1"
+                       : at.getElementType()->isRealFloatingType() ? li + " < " + ri + " ? -1 : " + li + " > " + ri + " ? 1 : 2"
+                                                                   : li + " < " + ri + " ? -1 : 1";
     return "({ " + ct + " " + l + " = " + x + "; " + ct + " " + r + " = " + y + "; int " + res +
            " = 0; for (unsigned long " + i + " = 0; " + i + " < " + n + " && " + res + " == 0; ++" + i + ") if (" +
            l + ".v[" + i + "] != " + r + ".v[" + i + "]) " + res + " = " + diff + "; " + res + "; })";
   }
 
   // a < b ... med C++20-omskrivning (<=>) på std::array<T, N> med T ett
-  // heltal, en enum eller bool (flyttal: NaN är oordnat, inte översatt).
+  // heltal, en enum, bool eller ett flyttal (SLV-78: <=> är en
+  // partial_ordering; oordnat gör alla fyra falska).
   std::optional<Text> arrayRelational(const CXXRewrittenBinaryOperator& rw) {
     CXXRewrittenBinaryOperator::DecomposedForm d = rw.getDecomposedForm();
     if (!BinaryOperator::isRelationalOp(d.Opcode)) return std::nullopt;
     if (stdArraySpec(d.LHS->getType()) == nullptr || stdArraySpec(d.RHS->getType()) == nullptr) return std::nullopt;
     const ConstantArrayType* at = ownedArray(d.LHS->getType());
     if (at == nullptr) return std::nullopt;
-    if (!at->getElementType()->isIntegralOrEnumerationType())
+    if (!at->getElementType()->isIntegralOrEnumerationType() && !at->getElementType()->isRealFloatingType())
       return Text(fail("ordering of std::array of " + at->getElementType().getAsString()));
     auto r = arrayCompare(d.LHS, d.RHS, *at, true);
     if (!r) return r;
-    return Text("(" + *r + " " + BinaryOperator::getOpcodeStr(d.Opcode).str() + " 0)");
+    std::string op = BinaryOperator::getOpcodeStr(d.Opcode).str();
+    if (!at->getElementType()->isRealFloatingType()) return Text("(" + *r + " " + op + " 0)");
+    std::string t = "pork_ao" + std::to_string(++loops_);
+    return Text("({ int " + t + " = " + *r + "; " + t + " != 2 && " + t + " " + op + " 0; })");
   }
 
   // SLV-44: en ägd array T[N] (STN-75) blir `struct pork_arr_<T>_<N> { T v[N]; }`,

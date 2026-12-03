@@ -716,3 +716,10 @@ directly initializes a variable or is the returned value is not a temporary
 (it is that object). The temporary in `p = std::make_unique<T>(...)` is
 empty after the assignment, so its destruction does nothing. T whose
 members or bases run user-provided destructors shall not be translated yet.
+
+SLV-78  Ordering of std::array of floating-point numbers
+A relational comparison (<, <=, >, >=) of two std::array<T, N> with T a
+floating-point type shall be translated as the C++20 rewrite (a <=> b) OP 0,
+where <=> is a partial_ordering ([array.syn]): the first element where
+a[i] <=> b[i] is not equivalent decides, and when it is unordered (a NaN)
+all four comparisons are false. -0.0 and 0.0 are equivalent.
