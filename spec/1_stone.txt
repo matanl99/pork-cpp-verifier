@@ -1889,8 +1889,9 @@ captures by reference if that variable is a local or a value parameter of
 the function (not a reference, not static) that no other argument of the
 call, and not the object of the call, names. The capture then counts as a
 non-const reference argument of the call (`T&`): the aliasing rules (G3)
-and the loan model see it as written by the call, so a range, an iterator
-or a view into the variable in the same call is rejected. A by-reference
+and the loan model see it as written by the call, also when the std
+function itself only reads (`std::find_if`), so a range, an iterator or a
+view into the variable in the same call is rejected. A by-reference
 capture that is written and does not meet this is still rejected.
 
 STN-155  Distinct by-reference captures

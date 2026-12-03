@@ -82,6 +82,32 @@ void view(std::string s) {
   std::for_each(sv.begin(), sv.end(), [&s](char c) { s += c; });
 }
 
+// find_if bara läser intervallet, men kör lambdan, som skriver v genom sitt
+// lån: iteratorerna b och e pekar in i v.
+// rules: STN-154, STN-62
+// expect: not-stone: loans: operands 'v[*]' and 'v' of the call to 'std::find_if' may be the same object
+int find_grow(std::vector<int> v) {
+  auto b = v.begin();
+  auto e = v.end();
+  auto it = std::find_if(b, e, [&v](int x) {
+    v.push_back(x);
+    return x == 0;
+  });
+  return it == e ? 0 : 1;
+}
+
+// En räknare i ett predikat till find_if.
+// rules: STN-154
+// expect: stone: assuming
+int find_count(const std::vector<int>& v) {
+  int n = 0;
+  auto it = std::find_if(v.begin(), v.end(), [&n](int x) {
+    ++n;
+    return x == 0;
+  });
+  return it == v.end() ? n : 0;
+}
+
 // En referensparameter är inte en egen lokal.
 // rules: STN-154
 // expect: not-stone: lambda argument writes 'out', captured by reference
@@ -99,5 +125,7 @@ PORK_RUN_CASES({"sum", [] { return sum({1, 2, 3}) == 6 ? 0 : 1; }},
                {"via_ref", [] { via_ref({}); return 0; }},
                {"iterators", [] { iterators({}); return 0; }},
                {"view", [] { view(""); return 0; }},
+               {"find_grow", [] { return find_grow({1}) == 0 ? 0 : 1; }},
+               {"find_count", [] { return find_count({1, 0}) == 0 ? 0 : 1; }},
                {"out_param", [] { int o = 0; out_param({1}, o); return o == 1 ? 0 : 1; }})
 #endif

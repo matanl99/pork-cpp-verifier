@@ -14,3 +14,4 @@ std::basic_string_view::*
 type std::array
 std::array::*
 std::swap
+std::find_if

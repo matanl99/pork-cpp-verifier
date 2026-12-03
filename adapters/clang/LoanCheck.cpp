@@ -1754,6 +1754,25 @@ class LoanChecker {
     return rd != nullptr && isGslOwner(rd);
   }
 
+  // STN-154: skriver lambdans anropsoperator (varje instans) något utanför
+  // closure-objektet, alltså det den fångar med referens? Utan sammanfattning: ja.
+  bool lambdaWritesCaptures(const CXXRecordDecl& rd) {
+    std::vector<const FunctionDecl*> ops;
+    if (const FunctionTemplateDecl* t = rd.getDependentLambdaCallOperator()) {
+      for (const FunctionDecl* spec : t->specializations()) ops.push_back(spec);
+    } else if (const CXXMethodDecl* op = rd.getLambdaCallOperator()) {
+      ops.push_back(op);
+    }
+    if (ops.empty()) return true;
+    for (const FunctionDecl* op : ops) {
+      const Summary* sum = ownSummary(op);
+      if (sum == nullptr || !sum->absoluteWrites.empty() || !sum->heldWrites.empty()) return true;
+      for (const auto& [slot, path] : sum->writes)
+        if (slot == 0) return true;
+    }
+    return false;
+  }
+
   // Sammanfattningen av en egen anropad funktion, eller nullptr (std, virtuell,
   // ingen kropp i TU:n, rekursion, eller modellen avvisar den).
   const Summary* ownSummary(const FunctionDecl* fd) {
@@ -2373,6 +2392,12 @@ class LoanChecker {
           std::set<const CXXRecordDecl*> seen;
           if (memberwiseRunsNoUserCode(fd_.getASTContext().getCanonicalTagType(md->getParent()), seen)) writesThrough = false;
         }
+        // STN-154: en lambda som skriver det den fångar med referens skriver
+        // genom sina lån också i en std-funktion som själv bara läser
+        // (`find_if` är `access`): anropet kör lambdan.
+        if (own == nullptr && !writesThrough)
+          if (const CXXRecordDecl* lrd = type->getAsCXXRecordDecl(); lrd != nullptr && lrd->isLambda())
+            writesThrough = lambdaWritesCaptures(*lrd);
         std::vector<PlaceRef> excl;
         for (const PlaceRef& r : held)
           if (r.exclusive) excl.push_back(r);
