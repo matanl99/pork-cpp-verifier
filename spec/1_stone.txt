@@ -1813,3 +1813,10 @@ capture copies the referred-to value when the lambda is created, which the
 loan model sees as a read of r at that point, and the closure holds its own
 value from then on, independent of later changes to the target. Capturing a
 local reference by reference (`[&r]`) is rejected as before.
+
+STN-147  Immediately invoked lambdas
+A call of a lambda expression where it is created (`[&v] { ... }()`) shall
+be checked like a call of a local lambda: its captures as for a local
+lambda variable, its body, and the call with the captures as arguments
+(read or written by the body). The loan model sees the lambda through the
+temporary that holds it. A mutable lambda is rejected as before.

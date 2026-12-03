@@ -5131,6 +5131,18 @@ class Translator {
     if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(&c); oc != nullptr && oc->getOperator() == OO_Call) {
       const auto* dr = dyn_cast<DeclRefExpr>(oc->getArg(0)->IgnoreParenImpCasts());
       const auto* var = dr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+      // STN-147: [...] { ... }(args): fångsterna med värdena nu.
+      const Expr* obj = oc->getArg(0)->IgnoreImplicit();
+      if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(obj)) obj = m->getSubExpr()->IgnoreImplicit();
+      if (const auto* le = dyn_cast<LambdaExpr>(obj->IgnoreParens())) {
+        const auto& op = llvm::cast<CXXMethodDecl>(*callee);
+        std::vector<std::string> args;
+        for (unsigned i = 1; i < oc->getNumArgs(); ++i) {
+          TRY(a, argument(op, i - 1, oc->getArg(i)));
+          args.push_back(a);
+        }
+        return lambdaCall(op, *le, nullptr, args);
+      }
       if (var != nullptr && lambdaVars_.contains(var)) {
         const auto& op = llvm::cast<CXXMethodDecl>(*callee);
         std::vector<std::string> args;

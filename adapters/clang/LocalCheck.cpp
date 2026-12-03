@@ -2524,6 +2524,16 @@ class Checker {
         rest.erase(rest.begin());
         return lambdaCall(*op, *lambdas_.at(f), rest, effectHere, "lambda '" + f->getNameAsString() + "'");
       }
+      // STN-147: en lambda som anropas där den skapas (`[&v] { ... }()`):
+      // fångsterna som för en lokal lambda, anropet som ett anrop av den.
+      if (const LambdaExpr* le = immediateLambda(oc->getArg(0))) {
+        const auto* op = dyn_cast_or_null<CXXMethodDecl>(oc->getDirectCallee());
+        if (op == nullptr) return "indirect lambda call";
+        if (auto r = captures(*le)) return r;
+        std::vector<const Expr*> rest = argList(oc->arguments());
+        rest.erase(rest.begin());
+        return lambdaCall(*op, *le, rest, effectHere, "the immediately invoked lambda");
+      }
     }
     if (const auto* c = dyn_cast<CallExpr>(e); c != nullptr && e->getStmtClass() == Stmt::CallExprClass &&
                                                 c->getDirectCallee() != nullptr &&
@@ -4710,6 +4720,13 @@ class Checker {
     if (auto r = captures(*le)) return r;
     lambdas_[&vd] = le;
     return std::nullopt;
+  }
+
+  // Objektet i `[...] { ... }(args)`: lambdauttrycket som temporär.
+  static const LambdaExpr* immediateLambda(const Expr* e) {
+    e = e->IgnoreImplicit();
+    if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(e)) e = m->getSubExpr()->IgnoreImplicit();
+    return dyn_cast<LambdaExpr>(e->IgnoreParens());
   }
 
   const VarDecl* lambdaVar(const Expr* e) const {
