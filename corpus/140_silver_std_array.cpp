@@ -140,8 +140,9 @@ int table(unsigned long i) {
 // expect: stone: not silver: cannot translate to C: std::array::begin (not translated yet)
 int iterator(const A4& a) { return *a.begin(); }
 
-// rules: SLV-44
-// expect: stone: not silver: cannot translate to C: type struct std::array<int, 0> is not supported
+// N == 0 (SLV-79, korpus 269).
+// rules: SLV-44, SLV-79
+// expect: silver: assuming
 int empty_array(const std::array<int, 0>& a) { return a.empty() ? 1 : 0; }
 
 #ifdef PORK_RUN

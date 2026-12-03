@@ -1,0 +1,6 @@
+type std::array
+std::array::*
+std::operator==
+std::operator<=>
+std::operator<
+std::operator<=

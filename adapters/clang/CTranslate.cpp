@@ -1076,7 +1076,7 @@ class Translator {
     const auto* spec = stdArraySpec(t);
     if (spec == nullptr || spec->getTemplateArgs().size() != 2) return nullptr;
     const TemplateArgument& n = spec->getTemplateArgs()[1];
-    if (n.getKind() != TemplateArgument::Integral || n.getAsIntegral() == 0) return nullptr;
+    if (n.getKind() != TemplateArgument::Integral) return nullptr;  // N == 0: SLV-79
     QualType arr = ctx_.getConstantArrayType(spec->getTemplateArgs()[0].getAsType(),
                                              llvm::APInt(64, n.getAsIntegral().getZExtValue()), nullptr,
                                              ArraySizeModifier::Normal, 0);
@@ -1104,7 +1104,10 @@ class Translator {
     unsigned nargs = c.getNumArgs() - first;
     TRY(o, expr(object));
     if ((member == "size" || member == "max_size") && nargs == 0) return n + "ul";
-    if (member == "empty" && nargs == 0) return std::string("0");
+    if (member == "empty" && nargs == 0) return std::string(at->getSize() == 0 ? "1" : "0");
+    if ((member == "front" || member == "back") && nargs == 0 && at->getSize() == 0)  // SLV-79
+      return "(*(__CPROVER_assert(0, " + quoted("precondition of 'std::array::" + member + "': !empty()") + "), &" + o +
+             ".v[0]))";
     if (member == "front" && nargs == 0) return o + ".v[0]";
     if (member == "back" && nargs == 0) return o + ".v[" + n + "ul - 1]";
     if ((member == "operator[]" || member == "at") && nargs == 1) {
@@ -1212,7 +1215,10 @@ class Translator {
     TRY(et, cType(at.getElementType()));
     std::string n = llvm::toString(at.getSize(), 10, false) + "ul";
     std::string name = "struct pork_arr_" + mangled(et) + "_" + n;
-    out_.decls.emplace_back(name, name + " {\n  " + et + " v[" + n + "];\n};\n");
+    // SLV-79: C har inga arrayer med 0 element; v[0] används aldrig (index och
+    // front/back på en tom array är fynd, looparna går N varv).
+    std::string dim = at.getSize() == 0 ? "1ul" : n;
+    out_.decls.emplace_back(name, name + " {\n  " + et + " v[" + dim + "];\n};\n");
     return name;
   }
 
@@ -5535,7 +5541,8 @@ class Translator {
     QualType t = il.getType();
     // std::array<T, N>{...}: listan för det enda fältet (T[N]) är structen.
     if (stdArraySpec(t) != nullptr && ownedArray(t) != nullptr) {
-      if (il.getNumInits() == 0) return zero(t);
+      // SLV-79: std::array<T, 0>{}: fältet är en tom struct i libstdc++ (inga element att initiera).
+      if (il.getNumInits() == 0 || ownedArray(t)->getSize() == 0) return zero(t);
       if (il.getNumInits() != 1) return fail("initializer list of " + t.getAsString());
       return expr(il.getInit(0));
     }
