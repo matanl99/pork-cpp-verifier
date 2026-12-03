@@ -13,6 +13,8 @@
 #include <clang/AST/Expr.h>
 #include <clang/AST/ExprCXX.h>
 
+#include <optional>
+
 namespace pork {
 
 // std::span<const T, dynamic_extent>, annars nullptr.
@@ -28,6 +30,39 @@ inline const clang::ClassTemplateSpecializationDecl* constSpanSpec(clang::QualTy
   if (!args[0].getAsType().isConstQualified()) return nullptr;
   if (!args[1].getAsIntegral().isMaxValue()) return nullptr;  // dynamic_extent = size_t(-1)
   return spec;
+}
+
+// SLV-67: std::span<const T, N> med vilken storlek som helst (bara Silver;
+// Stone och constSpanSpec gäller den dynamiska), annars nullptr.
+inline const clang::ClassTemplateSpecializationDecl* silverSpanSpec(clang::QualType t) {
+  using namespace clang;
+  if (t.isNull()) return nullptr;
+  const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
+      t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
+  if (spec == nullptr || spec->getSpecializedTemplate()->getQualifiedNameAsString() != "std::span") return nullptr;
+  const TemplateArgumentList& args = spec->getTemplateArgs();
+  if (args.size() != 2 || args[0].getKind() != TemplateArgument::Type || args[1].getKind() != TemplateArgument::Integral)
+    return nullptr;
+  if (!args[0].getAsType().isConstQualified()) return nullptr;
+  return spec;
+}
+
+// Den fasta storleken N, eller nullopt för dynamic_extent.
+inline std::optional<uint64_t> spanExtent(const clang::ClassTemplateSpecializationDecl& spec) {
+  const llvm::APSInt& n = spec.getTemplateArgs()[1].getAsIntegral();
+  if (n.isMaxValue()) return std::nullopt;
+  return n.getZExtValue();
+}
+
+// En span-parameter av vilken storlek som helst (Silver).
+inline const clang::ParmVarDecl* silverSpanParam(const clang::Expr* e) {
+  using namespace clang;
+  e = e->IgnoreParens();
+  if (const auto* c = dyn_cast<ImplicitCastExpr>(e); c != nullptr && c->getCastKind() == CK_NoOp)
+    e = c->getSubExpr()->IgnoreParens();
+  const auto* dr = dyn_cast<DeclRefExpr>(e);
+  const auto* p = dr ? dyn_cast<ParmVarDecl>(dr->getDecl()) : nullptr;
+  return p != nullptr && silverSpanSpec(p->getType()) != nullptr ? p : nullptr;
 }
 
 // Elementtypen T (utan const).

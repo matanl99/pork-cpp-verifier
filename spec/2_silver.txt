@@ -606,3 +606,10 @@ the same width and signedness: integral promotion is then the same in C
 (6.3.1.1) as in C++ ([conv.prom]/5), to int when int can represent all
 values. An unnamed bit-field is padding and is left out. A bit-field of
 enumeration type or wider than int is not translated.
+
+SLV-67  Fixed-extent spans
+A std::span<const T, N> parameter shall be translated like a dynamic one,
+with the harness giving it exactly N elements and no size assumption
+([span.overview]: its size is N). An extent above --vector-bound shall not
+be translated, since loops over spans are bounded by it. The assumption for
+a dynamic span parameter shall name std::span.

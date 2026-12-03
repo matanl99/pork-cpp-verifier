@@ -447,7 +447,7 @@ class Translator {
       if (pointer) pointers_.insert(p);
       add(ct + (pointer ? " *" : " ") + name);
       std::string h = "pork_a" + std::to_string(i);
-      const auto* spanSpec = constSpanSpec(t);
+      const auto* spanSpec = silverSpanSpec(t);
       const auto* view = viewSpec(t);
       if (spanSpec != nullptr || view != nullptr) {
         // En egen array med N element; size <= N eftersom spanen alltid kommer
@@ -465,10 +465,14 @@ class Translator {
         harness += "  " + wrap + " " + d + " = " + nondet(wrap) + ";\n";
         if (!inner.empty())
           harness += "  for (unsigned long " + k + " = 0; " + k + " < " + bound() + "; ++" + k + ") {\n" + inner + "  }\n";
+        std::optional<uint64_t> extent = spanSpec != nullptr ? spanExtent(*spanSpec) : std::nullopt;
         harness += "  " + ct + " " + h + " = " + nondet(ct) + ";\n  " + h + ".data = " + d + ".v;\n  __CPROVER_assume(" +
-                   h + ".size <= " + bound() + ");\n";
-        out_.assumptions.insert(std::string(view != nullptr ? "std::string_view" : "std::vector") + " size <= " +
-                                std::to_string(options_.vectorBound));
+                   h + ".size " + (extent ? "== " + std::to_string(*extent) + "ul" : "<= " + bound()) + ");\n";
+        // SLV-67: en span med fast storlek har exakt N element (inget antagande);
+        // en dynamisk span redovisas som span, inte vektor.
+        if (!extent)
+          out_.assumptions.insert(std::string(view != nullptr ? "std::string_view" : "std::span") + " size <= " +
+                                  std::to_string(options_.vectorBound));
         harnessArgs.push_back(h);
         continue;
       }
@@ -939,7 +943,7 @@ class Translator {
       QualType t = p->getType();
       bool output = t->isReferenceType() && !t->getPointeeType().isConstant(ctx_);
       std::string a = "pork_a" + std::to_string(i), b = "pork_b" + std::to_string(i);
-      const auto* oracleSpan = constSpanSpec(t.getNonReferenceType());
+      const auto* oracleSpan = silverSpanSpec(t.getNonReferenceType());
       if (oracleSpan != nullptr || viewSpec(t) != nullptr) {
         std::string k = "pork_q" + std::to_string(++loops_);
         auto v = sameValue(oracleSpan != nullptr ? spanElement(*oracleSpan) : ctx_.CharTy, a + ".data[" + k + "]",
@@ -1865,7 +1869,7 @@ class Translator {
     if (const auto* spec = tupleSpec(rd)) return tupleStruct(*spec);
     if (const auto* spec = uniqueSpec(ctx_.getCanonicalTagType(rd))) return uniqueStruct(*spec);
     if (const auto* spec = assocSpec(ctx_.getCanonicalTagType(rd))) return assocStruct(*spec);
-    if (const auto* spec = constSpanSpec(ctx_.getCanonicalTagType(rd))) return spanStruct(*spec);
+    if (const auto* spec = silverSpanSpec(ctx_.getCanonicalTagType(rd))) return spanStruct(*spec);
     if (const auto* spec = viewSpec(ctx_.getCanonicalTagType(rd))) return viewStruct(*spec);
     if (sm_.isInSystemHeader(rd->getLocation()))
       return fail("type " + recordName(*rd) + " (trusted type) is not supported yet");
@@ -2549,6 +2553,10 @@ class Translator {
   Text spanStruct(const ClassTemplateSpecializationDecl& spec) {
     std::string name = "struct p_" + ident(recordName(spec)) + "_" + hash8(usrOf(spec));
     if (types_.contains(name)) return name;
+    // SLV-67: en fast storlek N ska rymmas inom gränsen: loopar och index
+    // över spans begränsas till --vector-bound.
+    if (std::optional<uint64_t> n = spanExtent(spec); n && *n > options_.vectorBound)
+      return fail(recordName(spec) + " with extent " + std::to_string(*n) + " above --vector-bound");
     TRY(et, cType(spanElement(spec)));
     types_.insert(name);
     out_.decls.emplace_back(name, name + " {\n  unsigned long size;\n  const " + et + " *data;\n};\n");
@@ -2563,7 +2571,7 @@ class Translator {
   // Metoder på en span-parameter (alltid en väg).
   Text spanCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first) {
     std::string member = memberName(md);
-    if (spanParam(object) == nullptr) return fail("std::span::" + member + " on something else than a parameter");
+    if (silverSpanParam(object) == nullptr) return fail("std::span::" + member + " on something else than a parameter");
     TRY(o, expr(object));
     unsigned nargs = c.getNumArgs() - first;
     if (member == "size" && nargs == 0) return o + ".size";
@@ -2585,7 +2593,7 @@ class Translator {
   // span<const T> skapad vid ett anrop: från en vektor (som är en väg) pekar
   // den in i vektorns data, från en annan span-parameter är den en kopia.
   Text spanFrom(QualType spanType, const Expr* src) {
-    if (spanParam(src) != nullptr) return expr(src);
+    if (silverSpanParam(src) != nullptr) return expr(src);
     if (!isPath(src)) return fail("std::span from a temporary std::vector");
     TRY(t, cType(spanType));
     TRY(v, expr(src));
@@ -4678,7 +4686,7 @@ class Translator {
         return stringCall(c, *md, object, first, *spec);
       if (const auto* spec = vectorSpec(md->getParent()))
         return vectorCall(c, *md, object, first, *spec);
-      if (constSpanSpec(ctx_.getCanonicalTagType(md->getParent())) != nullptr)
+      if (silverSpanSpec(ctx_.getCanonicalTagType(md->getParent())) != nullptr)
         return spanCall(c, *md, object, first);
       if (viewSpec(ctx_.getCanonicalTagType(md->getParent())) != nullptr) return viewCall(c, *md, object, first);
       if (const auto* spec = variantSpec(md->getParent()))
@@ -4868,7 +4876,7 @@ class Translator {
       return fail("constructor of " + recordName(*spec));
     }
     if (viewSpec(c.getType()) != nullptr) return viewConstruct(c);
-    if (constSpanSpec(c.getType()) != nullptr) {
+    if (silverSpanSpec(c.getType()) != nullptr) {
       if (const Expr* src = spanSource(&c, ctx_)) return spanFrom(c.getType(), src);
       return fail("constructor of " + recordName(*ctor->getParent()));
     }
@@ -5235,7 +5243,7 @@ class Translator {
              ", " + bound() + "), " + cnt + " = 0; " + i + " < " + bound() + " && " + cnt + " < " + bound() + "; " + i +
              " = " + h + "__after(" + v + ", " + i + "), ++" + cnt + ")\n{\n" + decl + b + "}\n}\n";
     }
-    if ((!sequenceSpec(range->getType()) || !isPath(range)) && spanParam(range) == nullptr &&
+    if ((!sequenceSpec(range->getType()) || !isPath(range)) && silverSpanParam(range) == nullptr &&
         (viewSpec(range->getType()) == nullptr || !isPath(range)))
       return fail("range-for over this expression");
     TRY(v, expr(range));
@@ -5281,7 +5289,7 @@ class Translator {
     if (mc == nullptr || mc->getNumArgs() != 0) return false;
     const CXXMethodDecl* md = mc->getMethodDecl();
     QualType t = mc->getImplicitObjectArgument()->getType();
-    return md != nullptr && md->getName() == "size" && (vectorSpec(t) || constSpanSpec(t) || viewSpec(t));
+    return md != nullptr && md->getName() == "size" && (vectorSpec(t) || silverSpanSpec(t) || viewSpec(t));
   }
 
   // Referens till ett element: (kontrollsats, adress). v[i], v.at(i), front,
