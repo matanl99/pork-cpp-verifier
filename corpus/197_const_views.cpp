@@ -42,14 +42,14 @@ void empty_all(const HP& h) {
   for (P& p : h.s) p.reset();
 }
 
-// rules: STN-123
-// expect: not-stone: writable view through a const std::span<unsigned int> (its const is shallow; only reads are allowed)
+// rules: STN-123, STN-153
+// expect: not-stone: writable access through a view read from a const object (only reads are allowed)
 void iterator_loop(const HS& h) {
   for (auto it = h.s.begin(); it != h.s.end(); ++it) *it = 0;
 }
 
-// rules: STN-123
-// expect: not-stone: writable view through a const std::span<unsigned int>
+// rules: STN-123, STN-153
+// expect: not-stone: writable access through a view read from a const object (only reads are allowed)
 void reverse_begin(const HS& h) {
   if (h.s.empty()) return;
   auto it = h.s.rbegin();
@@ -79,15 +79,15 @@ struct Cells {
 
 // --- Kopior till en icke-const vy ---
 
-// rules: STN-123
-// expect: not-stone: copy of a const std::span<unsigned int> gives write access (its const is shallow; only reads are allowed)
+// rules: STN-123, STN-153
+// expect: not-stone: writable access through a view read from a const object (only reads are allowed)
 void copy_to_mutable(const HS& h) {
   std::span<unsigned> t = h.s;
   if (!t.empty()) t[0] = 1;
 }
 
-// rules: STN-123
-// expect: not-stone: writable view through a const std::span<unsigned int>
+// rules: STN-123, STN-153
+// expect: not-stone: writable access through a view read from a const object (only reads are allowed)
 void first(const HS& h) {
   if (h.s.empty()) return;
   auto t = h.s.first(1);
@@ -130,8 +130,8 @@ void assign(const HS& h) {
   if (!t.empty()) t[0] = 1;
 }
 
-// rules: STN-123
-// expect: not-stone: copy of a const std::span<unsigned int> gives write access
+// rules: STN-123, STN-153
+// expect: not-stone: writable access through a view read from a const object (only reads are allowed)
 void copy_param(const std::span<unsigned>& s) {
   std::span<unsigned> t = s;
   if (!t.empty()) t[0] = 1;

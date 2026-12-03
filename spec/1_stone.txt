@@ -1862,3 +1862,18 @@ reference. `arguments N::*` states it for all members of N. The assumption
 shall be reported as `arguments f`. Code that a std function runs, such as
 a comparator or a hash, is a call of the function that runs it (STN-67), so
 STN-109 follows it.
+
+STN-153  Reading a const view through iterators and std functions
+Under STN-123, a non-const local (not a reference, not a structured binding)
+of a writable view type that is initialized or assigned from a view read
+through a const object (`auto it = h.s.begin();` with `const H& h`) shall be
+a read view: it may be stepped, compared and assigned again, and every other
+use of it follows STN-123 as for a const object (`*it` only read, `it + 1`
+only used as a read view, copies only into const objects or read views). A
+read view shall not be passed by non-const reference, or captured by
+reference by a lambda. A std function that summaries/std.txt says only
+reads (`reads`, `access`: `std::find`, `std::ranges::find`), with no
+argument that can run code (a lambda, a function object or a function
+pointer; a default argument such as std::identity is std's own), may take a
+const view or a read view; its result, if it is a writable view, follows
+the same rule.

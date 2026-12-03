@@ -1988,7 +1988,7 @@ class Checker {
   // T&-argument får inte överlappa tilldelningsmålet.
   Reason assignment(const Expr* lhs, const Expr* rhs) {
     // STN-123: tilldelning är en kopia; målet är aldrig const.
-    if (types_.writableView(lhs->getType()))
+    if (types_.writableView(lhs->getType()) && !readView(lhs))
       if (std::optional<QualType> t = constView(rhs))
         return "copy of a const " + types_.typeName(*t) +
                " gives write access (its const is shallow; only reads are allowed)";
@@ -3863,7 +3863,7 @@ class Checker {
       obj = ic->getSubExpr()->IgnoreParens();
     QualType ot = obj->getType();
     if (c.arrow && ot->isPointerType()) ot = ot->getPointeeType();
-    if (!ot.isConstQualified()) return std::nullopt;
+    if (!ot.isConstQualified() && !readView(obj)) return std::nullopt;
     // Ett tomt objekt (niebloiden std::ranges::sort, vars resultat för en
     // std::array är en pekare) har inget som resultatet kan peka in i.
     if (const CXXRecordDecl* ord = ot->getAsCXXRecordDecl(); ord != nullptr && ord->hasDefinition() && ord->isEmpty())
@@ -3877,6 +3877,8 @@ class Checker {
              " (its const is shallow; only reads are allowed)";
     }
     if (readOnlyUse(c.call)) return std::nullopt;
+    if (!ot.isConstQualified())
+      return "writable access through a view read from a const object (only reads are allowed)";
     return "writable access through a const " + types_.typeName(ot.getUnqualifiedType()) +
            " (its const is shallow; only reads are allowed)";
   }
@@ -3894,8 +3896,73 @@ class Checker {
     }
     if (isa<MaterializeTemporaryExpr>(x) || !x->isGLValue()) return std::nullopt;
     QualType t = x->getType();
+    if (readView(x)) return t.getUnqualifiedType();
     if (!t.isConstQualified() || !types_.writableView(t)) return std::nullopt;
     return t.getUnqualifiedType();
+  }
+
+  // STN-153: en lokal läsvy (`auto it = h.s.begin();` med const h), eller
+  // `++it`, `--it`, `it = x`, `it += n` på en, som ger tillbaka den.
+  bool readView(const Expr* e) const {
+    e = stripNoOp(e);
+    if (const auto* dr = dyn_cast<DeclRefExpr>(e)) {
+      const auto* vd = dyn_cast<VarDecl>(dr->getDecl());
+      return vd != nullptr && readViews_.contains(vd);
+    }
+    if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(e); oc != nullptr && oc->getNumArgs() >= 1 && e->isGLValue()) {
+      switch (oc->getOperator()) {
+        case OO_PlusPlus: case OO_MinusMinus: case OO_Equal: case OO_PlusEqual: case OO_MinusEqual:
+          return readView(oc->getArg(0));
+        default:
+          return false;
+      }
+    }
+    return false;
+  }
+
+  // STN-153: blir v en lokal läsvy? En lokal (inte static, inte referens, inte
+  // en structured binding) av skrivbar vytyp, som inte är const.
+  bool becomesReadView(const VarDecl& v) {
+    if (isa<ParmVarDecl, DecompositionDecl>(v) || !v.hasLocalStorage() || v.getType()->isReferenceType() ||
+        v.getType().isConstQualified() || !types_.writableView(v.getType()))
+      return false;
+    // Bara en std-klass utan publika fält (iterator, span): allt genom den är
+    // anrop, som granskas. Ett fält i en egen struct (`c.s[0] = 1`) vore det inte.
+    const CXXRecordDecl* rd = v.getType()->getAsCXXRecordDecl();
+    if (rd == nullptr || !rd->hasDefinition() || !rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation()))
+      return false;
+    for (const FieldDecl* f : rd->fields())
+      if (f->getAccess() == AS_public) return false;
+    readViews_.insert(&v);
+    return true;
+  }
+
+  // STN-153: ett argument som kan köra kod: en klass med anropsoperator
+  // (lambda, funktionsobjekt) eller en pekare/referens till funktion.
+  static bool callable(const Expr* a) {
+    QualType t = a->getType().getNonReferenceType();
+    if (t->isFunctionPointerType() || t->isFunctionType() || t->isMemberFunctionPointerType()) return true;
+    const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+    if (rd == nullptr || !rd->hasDefinition()) return false;
+    if (rd->isLambda()) return true;
+    DeclarationName call = rd->getASTContext().DeclarationNames.getCXXOperatorName(OO_Call);
+    return !rd->lookup(call).empty();
+  }
+
+  // STN-153: en std-funktion som enligt std.txt bara läser (reads, access) och
+  // inte får något argument som kan köra kod (std::find, std::ranges::find).
+  bool readingStdCall(const CallExpr& call, const FunctionDecl& f) const {
+    if (!inSystemHeader(f) || !types_.libraryReads(f)) return false;
+    unsigned first = isa<CXXOperatorCallExpr>(call) && isa<CXXMethodDecl>(f) ? 1 : 0;
+    for (unsigned i = first; i < call.getNumArgs(); ++i)  // ett standardargument är std:s eget (std::identity)
+      if (!isa<CXXDefaultArgExpr>(call.getArg(i)->IgnoreImplicit()) && callable(call.getArg(i))) return false;
+    return true;
+  }
+
+  // STN-153: resultatet av en läsande std-funktion som fått en const vy (eller
+  // en iterator ur en): en skrivbar vy ska användas som en, annat är läst.
+  bool readingResultOk(const CallExpr& call) {
+    return !types_.writableView(call.getType()) || readOnlyViewUse(&call);
   }
 
   // STN-123: en skrivbar vy (värde) ur ett const-objekt används bara läsande:
@@ -3910,7 +3977,8 @@ class Checker {
       if (parents.size() != 1) return false;
       if (const auto* vd = parents[0].get<VarDecl>()) {
         QualType t = vd->getType();
-        return t->isReferenceType() ? t->getPointeeType().isConstQualified() : t.isConstQualified();
+        return t->isReferenceType() ? t->getPointeeType().isConstQualified()
+                                    : t.isConstQualified() || becomesReadView(*vd);
       }
       const Stmt* up = parents[0].get<Stmt>();
       if (up == nullptr) return false;
@@ -3923,7 +3991,16 @@ class Checker {
         cur = up;
         continue;
       }
-      if (const auto* ce = dyn_cast<CXXConstructExpr>(up)) return !types_.writableView(ce->getType());
+      if (const auto* ce = dyn_cast<CXXConstructExpr>(up)) {
+        if (!types_.writableView(ce->getType())) return true;
+        if (ce->getNumArgs() != 1) return false;
+        cur = up;  // en kopia (som argument by value): dit kopian tar vägen
+        continue;
+      }
+      // STN-153: `it = h.s.begin()` med it en lokal läsvy.
+      if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(up);
+          oc != nullptr && oc->getOperator() == OO_Equal && oc->getNumArgs() == 2 && oc->getArg(1) == cur)
+        return readView(oc->getArg(0));
       if (const auto* b = dyn_cast<BinaryOperator>(up)) return b->isComparisonOp();
       if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(up))
         if (oc->isComparisonOp()) return true;
@@ -3937,6 +4014,7 @@ class Checker {
       }
       if (const auto* call = dyn_cast<CallExpr>(up)) {
         const FunctionDecl* f = call->getDirectCallee();
+        if (f != nullptr && readingStdCall(*call, *f)) return readingResultOk(*call);  // STN-153
         if (f == nullptr || inSystemHeader(*f) || isa<CXXOperatorCallExpr>(call)) return false;
         for (unsigned i = 0; i < call->getNumArgs() && i < f->getNumParams(); ++i) {
           if (call->getArg(i) != cur) continue;
@@ -4016,7 +4094,8 @@ class Checker {
       if (parents.size() != 1) return false;
       if (const auto* vd = parents[0].get<VarDecl>()) {
         QualType t = vd->getType();
-        return t->isReferenceType() ? t->getPointeeType().isConstQualified() : t.isConstQualified();
+        return t->isReferenceType() ? t->getPointeeType().isConstQualified()
+                                    : t.isConstQualified() || becomesReadView(*vd);
       }
       const Stmt* up = parents[0].get<Stmt>();
       if (up == nullptr) return false;
@@ -4034,6 +4113,7 @@ class Checker {
       if (const auto* call = dyn_cast<CallExpr>(up)) {
         const FunctionDecl* f = call->getDirectCallee();
         if (f == nullptr) return false;
+        if (readingStdCall(*call, *f)) return readingResultOk(*call);  // STN-153
         unsigned first = isa<CXXOperatorCallExpr>(call) && isa<CXXMethodDecl>(f) ? 1 : 0;
         for (unsigned i = first; i < call->getNumArgs(); ++i)
           if (call->getArg(i) == cur)
@@ -4065,6 +4145,13 @@ class Checker {
     const FunctionDecl& f = *c.callee;
     const auto* md = dyn_cast<CXXMethodDecl>(&f);
     bool implicit = md != nullptr && !md->isUserProvided();
+    // STN-153: en lokal läsvy som icke-const referens till egen kod, som kan skriva genom den.
+    for (unsigned i = 0; i < c.args.size() && i < f.getNumParams(); ++i) {
+      QualType p = f.getParamDecl(i)->getType();
+      if (p->isReferenceType() && !p->getPointeeType().isConstQualified() && readView(c.args[i]))
+        return "passes a view read through a const object to '" + displayName(f) +
+               "' by non-const reference (only reads are allowed)";
+    }
     if (!inSystemHeader(f) && !implicit) return std::nullopt;
     switch (f.getOverloadedOperator()) {
       case OO_EqualEqual: case OO_ExclaimEqual: case OO_Less: case OO_Greater: case OO_LessEqual:
@@ -4074,6 +4161,17 @@ class Checker {
         break;
     }
     if (isa<CXXConstructorDecl>(f)) return std::nullopt;  // viewCopy
+    // STN-153: `it = x` med it en lokal läsvy håller fortfarande bara läsning.
+    if (f.getOverloadedOperator() == OO_Equal && c.object != nullptr && readView(c.object)) return std::nullopt;
+    // STN-153: en std-funktion som bara läser; resultatet följs.
+    if (const auto* call = dyn_cast_or_null<CallExpr>(c.call); call != nullptr && readingStdCall(*call, f)) {
+      std::optional<QualType> t;
+      for (const Expr* a : c.args)
+        if (!t) t = constView(a);
+      if (!t) return std::nullopt;
+      if (readingResultOk(*call)) return std::nullopt;
+      return "writable view through a const " + types_.typeName(*t) + " (its const is shallow; only reads are allowed)";
+    }
     for (unsigned i = 0; i < c.args.size(); ++i) {
       if (i < f.getNumParams() && !f.getParamDecl(i)->getType()->isReferenceType()) continue;  // kopia: viewCopy
       if (std::optional<QualType> t = constView(c.args[i]))
@@ -4728,6 +4826,9 @@ class Checker {
       // (lånemodellen ser läsningen i capture_inits); lambdan håller ett värde.
       if ((refs_.contains(vd) && c.getCaptureKind() != LCK_ByCopy) || lambdas_.contains(vd))
         return "lambda captures local reference '" + name + "'";
+      // STN-153: lambdakroppen granskas för sig och vet inte att vyn bara får läsas.
+      if (readViews_.contains(vd) && c.getCaptureKind() != LCK_ByCopy)
+        return "lambda captures '" + name + "', a view read through a const object, by reference";
       QualType t = vd->getType().getNonReferenceType();
       if (auto w = types_.whyNotValue(t))
         return "lambda captures '" + name + "' of type " + types_.typeName(vd->getType()) + *w;
@@ -4956,6 +5057,7 @@ class Checker {
   std::set<const VarDecl*> unassigned_;             // deklarerade utan initierare
   std::set<const UnaryOperator*> addressBeforeAssigned_;  // &x innan x säkert tilldelats (STN-17)
   std::set<const VarDecl*> constantStatics_;        // STN-99: statiska lokala konstanter
+  std::set<const VarDecl*> readViews_;              // STN-153: lokal vy ur en const vy, bara läsning
   std::set<const Expr*> readCalls_;        // icke-const anrop vars resultat bara läses (objectMode)
   std::map<const VarDecl*, const LambdaExpr*> lambdas_;  // lokala lambdor
   std::set<const Expr*> lambdaArgs_;       // STN-79: granskade lambdaargument

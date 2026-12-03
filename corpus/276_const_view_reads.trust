@@ -1,0 +1,18 @@
+type std::span
+std::span::*
+std::find
+std::count
+std::ranges::find
+std::ranges::size
+std::ranges::__find_fn::*
+std::ranges::__access::_Size::*
+type __gnu_cxx::__normal_iterator
+__gnu_cxx::__normal_iterator::*
+__gnu_cxx::operator==
+__gnu_cxx::operator!=
+type std::basic_const_iterator
+std::basic_const_iterator::*
+std::operator==
+touch
+read_it
+std::find_if
