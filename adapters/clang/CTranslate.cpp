@@ -5046,6 +5046,22 @@ class Translator {
         TRY(b, branch(run));
         return at + "{\n" + b + "}\n";
       }
+      // SLV-63: i `if constexpr` finns bara den valda grenen ([stmt.if]); den
+      // bortvalda är ingen kod vid körning och räknas inte som död (SLV-52).
+      // Init-satsen och villkorsvariabeln körs ändå.
+      if (std::optional<const Stmt*> kept = i->getNondiscardedCase(ctx_);
+          kept && i->getConditionVariableDeclStmt() == nullptr) {
+        std::string out;
+        if (i->getInit() != nullptr) {
+          TRY(x, stmt(i->getInit()));
+          out += x;
+        }
+        if (*kept != nullptr) {
+          TRY(b, branch(*kept));
+          out += b;
+        }
+        return at + "{\n" + out + "}\n";
+      }
       std::string init;
       if (i->getInit() != nullptr) {
         TRY(x, stmt(i->getInit()));

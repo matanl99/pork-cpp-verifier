@@ -578,3 +578,9 @@ shall be its Stone verdict alone: it runs only while the compiler evaluates
 a constant expression, where undefined behaviour is a compile error
 ([expr.const]). A call of it is a constant (STN-80), so its callers are
 proved as usual.
+
+SLV-63  The discarded branch of if constexpr is not code
+For `if constexpr` the translation to C shall contain the init-statement and
+only the branch the condition selects ([stmt.if]): the discarded branch is
+not code at run time, so it is neither proved nor counted as code that is
+never reached (SLV-52). A plain `if` with a constant condition keeps SLV-52.
