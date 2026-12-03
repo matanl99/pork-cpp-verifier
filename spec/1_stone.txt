@@ -1786,3 +1786,8 @@ its qualified name: the insert iterators' operator* returns *this
 (identity, no side effect), and their assignment copies the value in, so
 the container holds what the value holds, not a loan of the value
 (copiesIn).
+
+STN-143  if consteval  [accepts]
+An `if consteval` or `if !consteval` statement ([stmt.if]) shall be allowed;
+both branches are checked like other statements, also the one that only
+runs during constant evaluation.

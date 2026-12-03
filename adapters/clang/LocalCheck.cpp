@@ -1410,7 +1410,9 @@ class Checker {
     // I källordning: villkorsvariabler och init-satser deklarerar lån och
     // get_if-pekare som villkor och kropp använder.
     if (const auto* is = dyn_cast<IfStmt>(s)) {
-      if (is->isConsteval()) return "unsupported statement: if consteval";
+      // STN-143: `if consteval` har inget villkor; båda grenarna granskas.
+      if (is->isConsteval())
+        return inOrder([&] { return stmt(is->getThen()); }, [&] { return stmt(is->getElse()); });
       return inOrder([&] { return decls(is->getInit()); },
                      [&] { return decls(is->getConditionVariableDeclStmt()); },
                      // Hela villkoret får vara ett anrop med sidoeffekt: det

@@ -564,3 +564,10 @@ that clang synthesizes. std::partial_ordering (floating-point <=>, and
 std::is_lt and the like, which take one) and conversions between the
 categories are not translated: a partial ordering has a fourth value,
 unordered.
+
+SLV-61  if consteval runs its runtime branch
+For `if consteval` the translation to C shall contain only the else branch,
+and for `if !consteval` only the then branch: the branch that runs outside
+constant evaluation. The other branch runs only while the compiler
+evaluates a constant expression, where undefined behaviour is a compile
+error ([expr.const]), so it is not proved.

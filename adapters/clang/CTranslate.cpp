@@ -5038,6 +5038,14 @@ class Translator {
       return out;
     }
     if (const auto* i = dyn_cast<IfStmt>(s)) {
+      // SLV-61: vid körning tas else-grenen i `if consteval` och then-grenen i
+      // `if !consteval` ([stmt.if]); bara den översätts och bevisas.
+      if (i->isConsteval()) {
+        const Stmt* run = i->isNegatedConsteval() ? i->getThen() : i->getElse();
+        if (run == nullptr) return std::string();
+        TRY(b, branch(run));
+        return at + "{\n" + b + "}\n";
+      }
       std::string init;
       if (i->getInit() != nullptr) {
         TRY(x, stmt(i->getInit()));
