@@ -1706,6 +1706,7 @@ class Checker {
     if (const auto* u = dyn_cast<UnaryOperator>(e);  // *this
         u != nullptr && u->getOpcode() == UO_Deref && isa<CXXThisExpr>(stripNoOp(u->getSubExpr())))
       return Path{nullptr, {}, "*this"};
+    if (std::optional<Path> owned = owningObjectPath(e, false)) return owned;  // *f (STN-106)
     if (const auto* subscript = dyn_cast<ArraySubscriptExpr>(e)) {
       if (const Expr* base = ownedArrayBase(*subscript)) {
         auto p = pathOf(base);
@@ -1737,6 +1738,9 @@ class Checker {
       std::optional<Path> p;
       if (isa<CXXThisExpr>(base)) {
         p = Path{nullptr, {}, ""};
+      } else if (std::optional<Path> owned = m->isArrow() ? owningObjectPath(base, true) : std::nullopt) {
+        p = owned;  // f->m för ett ägande fält (STN-106): det f äger
+        p->text = p->text.substr(1) + "->";
       } else if (m->isArrow()) {  // o->f: bara genom en accessor (operator->)
         const Expr* object = accessorObject(base);
         if (object == nullptr) return std::nullopt;
@@ -1773,8 +1777,9 @@ class Checker {
   // något genom en kontextreferens.
   bool visibleWrite(const Path& p, int depth) const {
     if (depth > 8) return false;
-    for (const FieldDecl* f : p.fields)
-      if (f->getType()->isReferenceType() || f->getType()->isPointerType()) return false;
+    for (const FieldDecl* f : p.fields)  // ett ägande fält (STN-106) är en del av värdet
+      if (f->getType()->isReferenceType() || (f->getType()->isPointerType() && !types_.owning().owning(f)))
+        return false;
     if (p.root == nullptr) return true;  // *this
     const auto* vd = dyn_cast<VarDecl>(p.root);
     if (vd == nullptr) return false;
@@ -3187,9 +3192,27 @@ class Checker {
            str->getTemplateArgs()[0].getAsType()->isCharType();
   }
 
+  // STN-106 f: objektet i f->m(...) eller (*f).m(...), där f är ett ägande
+  // fält i *this: det f äger, en okänd del av *this (som *o för en unique_ptr).
+  std::optional<Path> owningObjectPath(const Expr* e, bool arrow) const {
+    e = stripNoOp(e);
+    if (!arrow) {
+      const auto* u = dyn_cast<UnaryOperator>(e);
+      if (u == nullptr || u->getOpcode() != UO_Deref) return std::nullopt;
+      e = stripNoOp(u->getSubExpr());
+    }
+    const auto* read = dyn_cast<ImplicitCastExpr>(e);
+    if (read == nullptr || read->getCastKind() != CK_LValueToRValue) return std::nullopt;
+    const auto* m = dyn_cast<MemberExpr>(stripNoOp(read->getSubExpr()));
+    const auto* f = m != nullptr ? dyn_cast<FieldDecl>(m->getMemberDecl()) : nullptr;
+    if (f == nullptr || !isa<CXXThisExpr>(m->getBase()->IgnoreParenImpCasts()) || !types_.owning().owning(f))
+      return std::nullopt;
+    return Path{nullptr, {f}, "*" + f->getNameAsString(), true};
+  }
+
   std::vector<Use> usesOf(const CallParts& c) const {
     std::vector<Use> uses;
-    if (c.object != nullptr) uses.push_back({c.object, c.objectMode});
+    if (c.object != nullptr) uses.push_back({c.object, c.objectMode, owningObjectPath(c.object, c.arrow)});
     for (unsigned i = 0; i < c.args.size(); ++i) {
       if (literalArg(c, i)) continue;
       // std::begin(v) som v.begin() (STN-78): det fria anropets behållare läses.

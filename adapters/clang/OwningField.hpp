@@ -179,6 +179,9 @@ class UseScan {
     while (k > 0) {
       const Stmt* p = stack_[--k];
       if (isa<ParenExpr, ExprWithCleanups>(p)) continue;
+      // const läggs till (Node* -> const Node*, objektet i ett anrop av en
+      // const-metod): samma objekt.
+      if (const auto* c = dyn_cast<ImplicitCastExpr>(p); c != nullptr && c->getCastKind() == CK_NoOp) continue;
       if (seen++ == up) return p;
     }
     return nullptr;
@@ -251,8 +254,9 @@ class UseScan {
     if (const auto* a = dyn_cast<MemberExpr>(p); a != nullptr && a->isArrow()) deref = a;
     if (const auto* u = dyn_cast<UnaryOperator>(p); u != nullptr && u->getOpcode() == UO_Deref) deref = u;
     if (deref == nullptr) return fail(other);
+    escapeAt_ = 1;
     if (method_->isConst() && !readOnly(deref, 1)) {
-      if (std::optional<std::string> how = handsOut(1))
+      if (std::optional<std::string> how = handsOut(escapeAt_))
         return fail(where() + " " + *how + " what " + name() + " owns, which an owning field does not allow");
       return fail(where() + " is const but may change what " + name() + " owns");
     }
@@ -278,18 +282,30 @@ class UseScan {
     }
   }
 
+  // Ett anrop (på nivå `level`) av const-metoden md på det ägda objektet: en
+  // läsning, så länge resultatet inte kan vara ett lån av det ägda (en
+  // referens, en pekare eller en klass) som lämnas ut (handsOut). Tal, enum
+  // och void är alltid värden.
+  bool constCall(const CXXMethodDecl& md, std::size_t level) const {
+    if (!md.isConst() || !isa_and_nonnull<CXXMemberCallExpr>(parent(level))) return false;
+    QualType rt = md.getReturnType();
+    if (rt->isVoidType() || rt->isArithmeticType() || rt->isEnumeralType()) return true;
+    if (!handsOut(level)) return true;
+    escapeAt_ = level;  // resultatet lämnas ut, inte objektet
+    return false;
+  }
+
   // Det avrefererade objektet (på nivå `level` i stacken) används bara läsande:
   // fält för fält, sedan ett värde eller ett anrop av en const-metod.
   bool readOnly(const Expr* x, std::size_t level) const {
     if (const auto* a = dyn_cast<MemberExpr>(x); a != nullptr && isa<CXXMethodDecl>(a->getMemberDecl()))
-      return cast<CXXMethodDecl>(a->getMemberDecl())->isConst() && isa_and_nonnull<CXXMemberCallExpr>(parent(level + 1));
+      return constCall(*cast<CXXMethodDecl>(a->getMemberDecl()), level + 1);
     for (std::size_t up = level + 1;; ++up) {
       const Stmt* p = parent(up);
       if (p == nullptr) return false;
       if (const auto* m = dyn_cast<MemberExpr>(p); m != nullptr && !m->isArrow()) {
         if (isa<FieldDecl>(m->getMemberDecl())) continue;
-        if (const auto* md = dyn_cast<CXXMethodDecl>(m->getMemberDecl()))
-          return md->isConst() && isa_and_nonnull<CXXMemberCallExpr>(parent(up + 1));
+        if (const auto* md = dyn_cast<CXXMethodDecl>(m->getMemberDecl())) return constCall(*md, up + 1);
         return false;
       }
       if (const auto* c = dyn_cast<ImplicitCastExpr>(p)) return c->getCastKind() == CK_LValueToRValue;
@@ -297,6 +313,7 @@ class UseScan {
     }
   }
 
+  mutable std::size_t escapeAt_ = 1;  // nivån vars användning lämnar ut ett lån (handsOut)
   const FieldDecl& f_;
   ASTContext& ctx_;
   OwningUses& uses_;

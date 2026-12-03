@@ -145,7 +145,9 @@ inside C:
      unevaluated operands, as: a test (`if (f)`, `!f`, `f ? a : b`), a
      comparison with a null pointer constant, or `*f` / `f->m`; in a const
      member function `*f` and `f->m` are only read (converted to a value, or
-     the object of a call to a const member function): returning a
+     the object of a call to a const member function, `f->size()` or
+     `(*f).size()`, whose result is a number, an enumeration or void, or is
+     not handed out as below): returning a
      reference to them, taking their address, binding a reference to them or
      passing them by reference would hand out a loan of what f owns
      (`'C::get' returns a reference into what 'f' owns`).
@@ -153,7 +155,9 @@ The new-expression runs T's constructor (STN-67) and delete runs T's
 destructor (STN-68); operator new and operator delete are calls like any
 other (a trust file names them). The loan model (STN-62) treats f as a
 `std::unique_ptr<T>`: `*f` and `f->m` borrow what C owns (`this->f[*]`, part
-of the value), and STN-89 follows whether f may be null: `new` makes it
+of the value), and are paths into it like `*o` for a unique_ptr: the object
+of a call (`f->clear()`, `(*f).clear()`) and an argument for a non-const
+reference (`g(*f)`, `f->v.push_back(x)`), and STN-89 follows whether f may be null: `new` makes it
 non-null, a null pointer constant and `std::exchange(o.f, nullptr)` (for o.f)
 make it null, `delete f` makes it null until the move assignment gives it
 o.f's state, and `*this` is assumed non-null at entry except in a

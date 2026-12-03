@@ -131,6 +131,115 @@ int pair_sum(int a) {
   return p.sum();
 }
 
+// f: metoder på det ägda objektet anropas genom fältet. En const-metod i en
+// const-metod läser (n_->sum(), (*n_).sum()); en icke-const metod skriver
+// genom fältet i en icke-const metod.
+struct Counter {
+  int a;
+  int b;
+  // rules: STN-106
+  // expect: stone
+  int sum() const { return a + b; }
+  // rules: STN-106
+  // expect: stone
+  void clear() {
+    a = 0;
+    b = 0;
+  }
+};
+
+class Calls {
+ public:
+  // rules: STN-106
+  // expect: stone: assuming
+  Calls(int a, int b) : c_(new Counter{a, b}) {}
+  // rules: STN-106
+  // expect: stone: assuming
+  ~Calls() { delete c_; }
+  Calls(Calls&&) = delete;
+  // rules: STN-106
+  // expect: stone
+  int total() const { return c_ ? c_->sum() : 0; }
+  // rules: STN-106
+  // expect: stone
+  int total_deref() const { return c_ ? (*c_).sum() : 0; }
+  // rules: STN-106, STN-89
+  // expect: stone: requires non-empty 'this->c_'
+  int unchecked() const { return c_->sum(); }
+  // rules: STN-106
+  // expect: stone
+  void reset() {
+    if (c_) c_->clear();
+  }
+
+ private:
+  Counter* c_;
+};
+
+// f: fält i det ägda objektet som vägar (f->v, *f): lånemodellen följer
+// lånen in i det, som för en unique_ptr.
+struct Bag {
+  std::vector<int> v;
+  // rules: STN-106
+  // expect: stone: assuming
+  void grow() { v.push_back(1); }
+};
+
+void with_bag(Bag& b, int x);
+
+class OwnsBag {
+ public:
+  // rules: STN-106
+  // expect: stone: assuming
+  OwnsBag() : b_(new Bag{}) {}
+  // rules: STN-106
+  // expect: stone: assuming
+  ~OwnsBag() { delete b_; }
+  OwnsBag(OwnsBag&&) = delete;
+  // rules: STN-106
+  // expect: stone: assuming
+  void push(int x) {
+    if (b_) b_->v.push_back(x);
+  }
+  // rules: STN-106
+  // expect: stone: assuming
+  int set_first(int x) {
+    if (!b_ || b_->v.empty()) return 0;
+    int& r = b_->v[0];
+    r = x;
+    return r;
+  }
+  // rules: STN-106
+  // expect: stone: assuming
+  void pass(int x) {
+    if (b_) with_bag(*b_, x);
+  }
+  // rules: STN-106, STN-62
+  // expect: not-stone: loans: changes '*this.b_[*].v' while 'r' borrows '*this.b_[*].v[*]' and is used later
+  int dangle() {
+    if (!b_ || b_->v.empty()) return 0;
+    int& r = b_->v[0];
+    b_->grow();
+    return r;
+  }
+
+ private:
+  Bag* b_;
+};
+
+// rules: STN-106
+// expect: stone: assuming
+void with_bag(Bag& b, int x) { b.v.push_back(x); }
+
+// rules: STN-106
+// expect: stone: assuming
+int calls_total(int a, int b) {
+  Calls c{a, b};
+  int before = c.total() + c.total_deref();
+  c.reset();
+  return before + c.total();
+}
+
 // --- Underkänns --------------------------------------------------------------
 
 // a: det ägda är ingen värdetyp.
@@ -440,6 +549,32 @@ class ConstWrites {
 
  private:
   Resource* p_;
+};
+
+// f: en const-metod lämnar ut resultatet av en const-metod på det ägda, en
+// referens in i det.
+struct Cell {
+  int v;
+  // rules: STN-106
+  // expect: stone
+  const int& ref() const { return v; }
+};
+
+class LeaksCall {
+ public:
+  // rules: STN-106
+  // expect: not-stone: 'LeaksCall::get' returns a reference into what 'p_' owns, which an owning field does not allow
+  LeaksCall() : p_(new Cell{1}) {}
+  // rules: STN-106
+  // expect: not-stone: 'LeaksCall::get' returns a reference into what 'p_' owns, which an owning field does not allow
+  ~LeaksCall() { delete p_; }
+  LeaksCall(LeaksCall&&) = delete;
+  // rules: STN-106
+  // expect: not-stone: 'LeaksCall::get' returns a reference into what 'p_' owns, which an owning field does not allow
+  const int& get() const { return p_->ref(); }
+
+ private:
+  Cell* p_;
 };
 
 // f: ett annat objekts fält.
@@ -758,9 +893,23 @@ PORK_RUN_CASES(
     {"WrongBranch::~WrongBranch", [] { { WrongBranch w; } return 0; }},
     {"NullInBody::~NullInBody", [] { return 0; }},
     {"pair_sum", [] { return pair_sum(4) == 4 ? 0 : 1; }},
-    {"Movable::Movable@561", [] { Movable m{1}; return m.read() == 1 ? 0 : 1; }},
+    {"Calls::Calls", [] { Calls c{1, 2}; return c.total() == 3 ? 0 : 1; }},
+    {"Calls::~Calls", [] { { Calls c{1, 2}; } return 0; }},
+    {"Calls::total", [] { Calls c{1, 2}; return c.total() == 3 ? 0 : 1; }},
+    {"Calls::total_deref", [] { Calls c{1, 2}; return c.total_deref() == 3 ? 0 : 1; }},
+    {"Calls::unchecked", [] { Calls c{1, 2}; return c.unchecked() == 3 ? 0 : 1; }},
+    {"Calls::reset", [] { Calls c{1, 2}; c.reset(); return c.total() == 0 ? 0 : 1; }},
+    {"calls_total", [] { return calls_total(1, 2) == 6 ? 0 : 1; }},
+    {"Bag::grow", [] { Bag b; b.grow(); return b.v.size() == 1 ? 0 : 1; }},
+    {"OwnsBag::OwnsBag", [] { OwnsBag o; return o.set_first(1) == 0 ? 0 : 1; }},
+    {"OwnsBag::~OwnsBag", [] { { OwnsBag o; o.push(1); } return 0; }},
+    {"OwnsBag::push", [] { OwnsBag o; o.push(4); return o.set_first(5) == 5 ? 0 : 1; }},
+    {"OwnsBag::set_first", [] { OwnsBag o; o.push(1); return o.set_first(7) == 7 ? 0 : 1; }},
+    {"OwnsBag::pass", [] { OwnsBag o; o.pass(3); return o.set_first(3) == 3 ? 0 : 1; }},
+    {"with_bag", [] { Bag b; with_bag(b, 2); return b.v.size() == 1 ? 0 : 1; }},
+    {"Movable::Movable@696", [] { Movable m{1}; return m.read() == 1 ? 0 : 1; }},
     {"Movable::~Movable", [] { { Movable m{1}; } return 0; }},
-    {"Movable::Movable@569", [] { Movable a{2}; Movable b{std::move(a)}; return b.read() == 2 && a.read() == 0 ? 0 : 1; }},
+    {"Movable::Movable@704", [] { Movable a{2}; Movable b{std::move(a)}; return b.read() == 2 && a.read() == 0 ? 0 : 1; }},
     {"Movable::operator=", [] {
        Movable a{1}, b{2};
        a = std::move(b);
