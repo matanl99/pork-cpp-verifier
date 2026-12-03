@@ -1,0 +1,7 @@
+type std::allocator
+type std::vector
+std::vector::*
+type std::basic_string
+std::basic_string::*
+std::allocator::*
+std::char_traits::*

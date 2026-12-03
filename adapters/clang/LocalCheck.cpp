@@ -4670,7 +4670,9 @@ class Checker {
       if (vd == nullptr || vd->isInitCapture()) return std::string("lambda init capture");
       std::string name = vd->getNameAsString();
       if (unassigned_.contains(vd)) return "local variable '" + name + "' without initializer is captured by a lambda";
-      if (refs_.contains(vd) || lambdas_.contains(vd))
+      // STN-146: en kopia av en lokal referens läser målet när lambdan skapas
+      // (lånemodellen ser läsningen i capture_inits); lambdan håller ett värde.
+      if ((refs_.contains(vd) && c.getCaptureKind() != LCK_ByCopy) || lambdas_.contains(vd))
         return "lambda captures local reference '" + name + "'";
       QualType t = vd->getType().getNonReferenceType();
       if (auto w = types_.whyNotValue(t))

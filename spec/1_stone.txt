@@ -1806,3 +1806,10 @@ arguments and body ([expr.call]/8) and changes the same object, so the
 changes happen one at a time in a fixed order, as in separate statements
 (`c.add(1).add(2);`). The inner call's arguments and the aliasing rules are
 checked as before.
+
+STN-146  Copy capture of a local reference
+A lambda shall be allowed to capture a local reference by copy (`[r]`): the
+capture copies the referred-to value when the lambda is created, which the
+loan model sees as a read of r at that point, and the closure holds its own
+value from then on, independent of later changes to the target. Capturing a
+local reference by reference (`[&r]`) is rejected as before.
