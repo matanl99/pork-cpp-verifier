@@ -1,0 +1,14 @@
+type std::span
+std::span::*
+type std::allocator
+std::allocator::*
+type std::vector
+std::vector::*
+std::count
+std::count_if
+std::all_of
+std::distance
+std::accumulate
+std::ranges::*
+std::binary_search
+type std::span

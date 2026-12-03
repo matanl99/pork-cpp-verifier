@@ -280,6 +280,9 @@ static std::string niebloidName(const FunctionDecl& fd) {
   std::string algorithm = niebloid(fd);
   if (algorithm.empty()) return {};
   const auto* ns = dyn_cast<NamespaceDecl>(cast<CXXMethodDecl>(fd).getParent()->getDeclContext()->getRedeclContext());
+  // En CPO (std::ranges::__access::_Size) heter som objektet i std::ranges.
+  if (ns != nullptr && ns->getName().starts_with("__"))
+    ns = dyn_cast<NamespaceDecl>(ns->getDeclContext()->getRedeclContext());
   return ns != nullptr ? ns->getQualifiedNameAsString() + "::" + algorithm : std::string();
 }
 
@@ -3949,13 +3952,41 @@ class Checker {
     return !rd->lookup(call).empty();
   }
 
+  // STN-156: en lambda som inte kan skriva det den får: varje parameter i varje
+  // instans av anropsoperatorn tas som värde eller const&, och dess typ är
+  // ingen skrivbar vy (STN-123). Kroppen granskas för sig (STN-79).
+  bool readingLambda(const Expr* a) const {
+    const CXXRecordDecl* rd = a->getType().getNonReferenceType()->getAsCXXRecordDecl();
+    if (rd == nullptr || !rd->isLambda()) return false;
+    std::vector<const FunctionDecl*> ops;
+    if (const FunctionTemplateDecl* t = rd->getDependentLambdaCallOperator()) {
+      for (const FunctionDecl* spec : t->specializations()) ops.push_back(spec);
+    } else if (const CXXMethodDecl* op = rd->getLambdaCallOperator()) {
+      ops.push_back(op);
+    }
+    if (ops.empty()) return false;
+    for (const FunctionDecl* op : ops)
+      for (const ParmVarDecl* p : op->parameters()) {
+        QualType t = p->getType();
+        if (t->isReferenceType()) {
+          if (!t->isLValueReferenceType() || !t.getNonReferenceType().isConstQualified()) return false;
+          t = t.getNonReferenceType();
+        }
+        if (types_.writableView(t)) return false;
+      }
+    return true;
+  }
+
   // STN-153: en std-funktion som enligt std.txt bara läser (reads, access) och
-  // inte får något argument som kan köra kod (std::find, std::ranges::find).
+  // inte får något argument som kan köra kod (std::find, std::ranges::find),
+  // utom en lambda som bara får läsa (STN-156).
   bool readingStdCall(const CallExpr& call, const FunctionDecl& f) const {
     if (!inSystemHeader(f) || !types_.libraryReads(f)) return false;
     unsigned first = isa<CXXOperatorCallExpr>(call) && isa<CXXMethodDecl>(f) ? 1 : 0;
     for (unsigned i = first; i < call.getNumArgs(); ++i)  // ett standardargument är std:s eget (std::identity)
-      if (!isa<CXXDefaultArgExpr>(call.getArg(i)->IgnoreImplicit()) && callable(call.getArg(i))) return false;
+      if (!isa<CXXDefaultArgExpr>(call.getArg(i)->IgnoreImplicit()) && callable(call.getArg(i)) &&
+          !readingLambda(call.getArg(i)))
+        return false;
     return true;
   }
 

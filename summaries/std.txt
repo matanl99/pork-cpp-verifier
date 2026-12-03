@@ -222,8 +222,16 @@ free remove(range,...) remove_if(range,...) unique(range,...) : default resultIn
 # [alg.is.sorted], [alg.binary.search], [alg.copy], [alg.move], [alg.transform],
 # [alg.equal].
 free sort(range,...) stable_sort(range,...) fill(range,...) reverse(range,...) for_each(range,...) : default
-free count(range,...) count_if(range,...) replace(range,...) replace_if(range,...) : default
-free all_of(range,...) any_of(range,...) none_of(range,...) is_sorted(range,...) binary_search(range,...) : default
+free replace(range,...) replace_if(range,...) : default
+# [alg.count], [alg.all.of], [alg.any.of], [alg.none.of], [alg.is.sorted],
+# [binary.search]: läser intervallet och ger ett tal eller en bool; skriver
+# inget. Kod de kör (predikat, jämförelse) är anrop som granskas för sig
+# (STN-67, en skrivande lambda: STN-154).
+free count(range,...) count_if(range,...) all_of(range,...) any_of(range,...) none_of(range,...) : reads
+free is_sorted(range,...) binary_search(range,...) : reads
+# [range.prim.size], [range.prim.ssize], [range.prim.empty]: ranges::size,
+# ranges::ssize och ranges::empty läser intervallet och ger ett tal eller en bool.
+free size(range,...) ssize(range,...) empty(range,...) : reads
 free copy(range,...) copy_if(range,...) copy_backward(range,...) move(range,...) move_backward(range,...) : default
 free transform(range,...) transform(range,range,...) equal(range,range,...) : default
 
@@ -235,8 +243,14 @@ free transform(range,...) transform(range,range,...) equal(range,range,...) : de
 # [alg.sort], [alg.fill], [alg.reverse], [alg.foreach], [alg.count],
 # [alg.replace], [alg.remove], [alg.unique], [alg.all.of], [alg.is.sorted],
 # [numeric.iota], [accumulate], [iterator.operations] (distance).
-free sort stable_sort fill reverse for_each count count_if replace replace_if : default interval(0,1)
-free iota all_of any_of none_of is_sorted accumulate distance : default interval(0,1)
+free sort stable_sort fill reverse for_each replace replace_if : default interval(0,1)
+# [alg.count], [alg.all.of], [alg.is.sorted], [binary.search],
+# [iterator.operations] (distance): läser [first, last), skriver inget,
+# resultatet är ett tal eller en bool.
+free count count_if all_of any_of none_of is_sorted binary_search distance : reads interval(0,1)
+# [accumulate]: resultatet byggs ur init och elementen (init + *i) och kan
+# bära lån, så raden ger bara roller.
+free iota accumulate : default interval(0,1)
 # [alg.remove], [alg.unique]: "Returns: The end of the resulting range", en position i
 # [first, last]. Storleken på behållaren ändras inte (STN-85, erase-remove).
 free remove remove_if unique : default interval(0,1) resultIn(0)

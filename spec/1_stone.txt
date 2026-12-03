@@ -1903,3 +1903,13 @@ parameter declared in that function (or in a lambda within it): a
 reference parameter cannot name an object created after the call. Such a
 captured variable is also not part of the closure object. Any other pair of
 by-reference captures may be the same object, as before.
+
+STN-156  Read-only lambdas in reading std calls
+Under STN-153, a std function that only reads may also take a lambda
+argument (`std::count_if(h.s.begin(), h.s.end(), [](int v) { ... })`)
+when every parameter of every instance of the lambda's call operator is
+taken by value or by const lvalue reference and its type is not a writable
+view: the lambda cannot write what the std function gives it. Its body and
+captures are checked as for any lambda argument (STN-79, STN-154). Any
+other code-running argument (a function pointer, a function object, a
+lambda taking `T&`) still makes the call writing.

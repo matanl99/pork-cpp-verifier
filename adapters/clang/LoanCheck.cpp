@@ -4657,6 +4657,12 @@ std::string niebloid(const FunctionDecl& fd) {
   const auto* md = dyn_cast<CXXMethodDecl>(&fd);
   if (md == nullptr || md->getOverloadedOperator() != OO_Call || !inStd(*md)) return {};
   llvm::StringRef name = md->getParent()->getName();
+  // S28: libstdc++:s anpassningspunkter (CPO) i std::ranges, som
+  // `std::ranges::__access::_Size` för std::ranges::size.
+  if (const auto* ns = dyn_cast<NamespaceDecl>(md->getParent()->getDeclContext()->getRedeclContext());
+      ns != nullptr && (ns->getName() == "__access" || ns->getName() == "__cust_access") && name.consume_front("_") &&
+      !name.empty() && !name.starts_with("_"))
+    return name.lower();
   if (!name.consume_front("__") || !name.consume_back("_fn")) return {};
   return name.str();
 }
