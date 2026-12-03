@@ -204,6 +204,7 @@ int main(int argc, const char** argv) {
     options.contracts = contracts;
     options.includeDirs = {PORK_CONTRACTS_DIR};
     options.unwind = unwind;
+    options.rounds = std::max<unsigned>(unwind, vectorBound + vectorGrowth) + 1;  // SLV-86
     options.timeoutSeconds = proverTimeout;
     options.keepDir = keepC;
     options.memoryLimitMB = silverMemory;
@@ -227,6 +228,7 @@ int main(int argc, const char** argv) {
     options.contracts = contracts;
     options.includeDirs = {PORK_CONTRACTS_DIR};
     options.unwind = unwind;
+    options.rounds = std::max<unsigned>(unwind, vectorBound + vectorGrowth) + 1;  // SLV-86
     options.timeoutSeconds = proverTimeout;
     options.keepDir = keepC;
     options.memoryLimitMB = silverMemory;

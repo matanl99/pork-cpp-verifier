@@ -173,7 +173,8 @@ std::string EsbmcProver::configuration() const {
   std::call_once(configured_, [&] {
     std::string out = "esbmc " + process::versionOf(options_.esbmc);
     for (const char* f : kFlags) out += std::string(" ") + f;
-    out += " " + std::to_string(options_.unwind) + " --" + options_.solver;
+    out += " " + std::to_string(options_.proverUnwind()) + " --" + options_.solver;
+    if (options_.proverUnwind() != options_.unwind) out += " (pork " + std::to_string(options_.unwind) + ")";
     if (options_.strict) out += " --unsigned-overflow-check";
     out += "\nmemory " + std::to_string(options_.memoryLimitMB) + "\n";  // tidsgränsen ingår inte
     out += kCompat;
@@ -205,7 +206,7 @@ ProofResult EsbmcProver::prove(const std::string& program) {
     os << kCompat;
   }
 
-  std::string unwind = std::to_string(options_.unwind);
+  std::string unwind = std::to_string(options_.proverUnwind());
   std::string solver = "--" + options_.solver;
   std::vector<llvm::StringRef> args{*esbmc, "--include-file", compat.path, source.path};
   for (const auto& c : options_.contracts) args.push_back(c);

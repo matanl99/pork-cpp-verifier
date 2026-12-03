@@ -128,7 +128,8 @@ std::string CbmcProver::configuration() const {
   std::call_once(configured_, [&] {
     std::string out = "cbmc " + versionOf(options_.cbmc);
     for (const char* f : kFlags) out += std::string(" ") + f;
-    out += " " + std::to_string(options_.unwind);
+    out += " " + std::to_string(options_.proverUnwind());
+    if (options_.proverUnwind() != options_.unwind) out += " (pork " + std::to_string(options_.unwind) + ")";
     if (options_.strict) out += " --unsigned-overflow-check";
     if (options_.counterexample) out += " --trace";
     for (const std::string& f : solverFlags_) out += " " + f;
@@ -156,6 +157,7 @@ ProofResult CbmcProver::prove(const std::string& program) {
   if (auto r = process::makeTemp(output, "json"); !r) return std::unexpected(ProverError{r.error()});
 
   std::string unwind = std::to_string(options_.unwind);
+  std::string rounds = std::to_string(options_.proverUnwind());
   std::vector<llvm::StringRef> args{*cbmc, source.path};
   for (const auto& c : options_.contracts) args.push_back(c);
   for (const auto& d : options_.includeDirs) {
@@ -163,7 +165,7 @@ ProofResult CbmcProver::prove(const std::string& program) {
     args.push_back(d);
   }
   for (const char* a : kFlags) args.push_back(a);
-  args.push_back(unwind);
+  args.push_back(rounds);
   if (options_.strict) args.push_back("--unsigned-overflow-check");
   if (options_.counterexample) args.push_back("--trace");
   for (const std::string& f : solverFlags_) args.push_back(f);

@@ -32,7 +32,12 @@ class EsbmcProver : public IProver {
     std::string esbmc = "esbmc";          // programnamn eller sökväg
     std::vector<std::string> contracts;   // C-filer med kontrakt för betrodda funktioner
     std::vector<std::string> includeDirs;  // -I för kontrakten (pork_contracts.h)
-    unsigned unwind = 64;
+    unsigned unwind = 64;                 // porks --unwind: gränsen i fyndets text
+    // SLV-86: varv som bevisaren rullar ut, 0 = unwind. pork ger max(--unwind,
+    // N + G) + 1, så att porks egna loopar (högst N + G varv) rullas ut helt;
+    // källkodens loopar har egna räknare (SLV-81).
+    unsigned rounds = 0;
+    unsigned proverUnwind() const { return rounds != 0 ? rounds : unwind; }
     bool strict = false;                  // --silver-strict: även unsigned-omslag
     unsigned timeoutSeconds = 120;
     unsigned memoryLimitMB = 4096;        // per esbmc-process, 0 = ingen gräns

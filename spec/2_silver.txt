@@ -791,3 +791,13 @@ which is reported as the assumption `size <= N`. Growing past N + G shall be
 a finding (`may grow beyond N + G elements`). So a function that appends at
 most G elements to an input (`Append32` with four push_back) can be proved;
 one that appends more cannot.
+
+SLV-86  Rounds for the prover
+The prover (cbmc, ESBMC) shall unroll max(--unwind, N + G) + 1 rounds, where
+N + G is the room of a sequence (SLV-85). The loops pork adds itself (copies,
+comparisons, fills of sequences) run at most N + G times and are unrolled in
+full. Loops from the source keep their own counters (SLV-81), so their limit
+and the finding's text stay --unwind. A recursion has no counter: a chain of
+calls deeper than the prover's rounds is the finding `loop may need more
+than --unwind iterations`, so recursion may go up to max(--unwind, N + G)
+calls deep before that finding (SLV-16).
