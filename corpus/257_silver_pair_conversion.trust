@@ -1,0 +1,6 @@
+type std::pair
+std::pair::*
+type std::tuple
+std::tuple::*
+std::get
+std::tie

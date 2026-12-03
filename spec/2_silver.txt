@@ -649,3 +649,8 @@ conversion as for an implicit conversion at the call: a floating value
 outside the target integer's range ([conv.fpint]) and a narrower floating
 type that overflows ([conv.double]) are findings, and --silver-strict checks
 integer conversions that lose the value.
+
+SLV-72  Converting pairs and tuples
+A std::pair or std::tuple constructed from another pair or tuple with the
+same number of elements (none of class type) shall be translated element by
+element, the source evaluated once, each element converted as in SLV-71.

@@ -1734,6 +1734,27 @@ class Translator {
       return "((" + ct + "){" + (parts.empty() ? "0" : parts) + "})";
     }
     (void)ctor;
+    // SLV-72: från en annan pair/tuple med lika många element (pair<long, long>
+    // ur pair<int, int>, tuple ur pair): element för element, konverterat som
+    // en implicit konvertering (SLV-71). Källan räknas ut en gång.
+    if (args.size() == 1) {
+      if (const ClassTemplateSpecializationDecl* from = tupleSpec(args[0]->getType())) {
+        std::vector<QualType> to = tupleElements(spec), els = tupleElements(*from);
+        if (to.size() != els.size())
+          return fail("constructor of " + recordName(spec) + " from " + recordName(*from));
+        for (QualType e : to)
+          if (e->getAsCXXRecordDecl() != nullptr) return fail("constructor of " + recordName(spec) + " from another tuple");
+        TRY(ft, cType(args[0]->getType().getNonReferenceType().getUnqualifiedType()));
+        TRY(ct, cType(c.getType()));
+        TRY(x, expr(args[0]));
+        std::string v = "pork_tc" + std::to_string(++loops_), parts;
+        for (std::size_t i = 0; i < to.size(); ++i) {
+          TRY(e, convertedValue(els[i], to[i], v + "." + tupleField(*from, i)));
+          parts += (i ? ", " : "") + e;
+        }
+        return "({ " + ft + " " + v + " = " + x + "; (" + ct + "){" + parts + "}; })";
+      }
+    }
     for (const Expr* a : args)
       if (tupleSpec(a->getType()) != nullptr) return fail("constructor of " + recordName(spec) + " from another tuple");
     return tupleOf(c.getType(), args);
@@ -2000,16 +2021,21 @@ class Translator {
   // odefinierat, och --silver-strict kontrollerar heltal som tappar värdet.
   Text convertedTo(const Expr* arg, QualType to) {
     TRY(x, expr(arg));
+    return convertedValue(arg->getType(), to, x, arg);
+  }
+
+  // Samma för ett värde i C (`constant` = uttrycket, om det kan vara en konstant).
+  Text convertedValue(QualType from, QualType to, const std::string& x, const Expr* constant = nullptr) {
     to = to.getNonReferenceType().getUnqualifiedType().getCanonicalType();
     if (to->getAsCXXRecordDecl() != nullptr) return x;
-    QualType from = arg->getType().getNonReferenceType().getUnqualifiedType().getCanonicalType();
+    from = from.getNonReferenceType().getUnqualifiedType().getCanonicalType();
     if (ctx_.hasSameType(from, to)) return x;
     if (from->isRealFloatingType() && to->isIntegralOrEnumerationType() && !to->isBooleanType())
       return floatToInt(from, to, x);
     if (from->isRealFloatingType() && to->isRealFloatingType() && ctx_.getFloatingTypeOrder(to, from) < 0)
       return narrowFloat(from, to, x);
     if (options_.strict && from->isIntegralOrEnumerationType() && to->isIntegralOrEnumerationType() &&
-        !to->isBooleanType() && !fits(from, to) && !constantFits(*arg, to))
+        !to->isBooleanType() && !fits(from, to) && (constant == nullptr || !constantFits(*constant, to)))
       return intToInt(from, to, x);
     TRY(t, cType(to));
     return "((" + t + ")" + x + ")";
