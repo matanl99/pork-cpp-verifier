@@ -112,6 +112,12 @@ llvm::cl::opt<unsigned> silverEvaTimeout(
     "silver-eva-timeout",
     llvm::cl::desc("Seconds Eva may take per program before it goes to the other prover (default 10)"),
     llvm::cl::init(10), llvm::cl::cat(category));
+llvm::cl::opt<std::string> silverEffort(
+    "silver-effort",
+    llvm::cl::desc("How hard Silver tries: quick, normal or thorough. Sets --silver-timeout, Eva (first) with "
+                   "--silver-eva-timeout, and the random reachability runs; an option given explicitly wins. "
+                   "Never changes --unwind or --vector-bound (experimental)"),
+    llvm::cl::value_desc("level"), llvm::cl::cat(category));
 llvm::cl::opt<bool> silverCounterexample(
     "silver-counterexample", llvm::cl::desc("Show scalar model inputs for Silver findings (CBMC)"),
     llvm::cl::cat(category));
@@ -171,6 +177,41 @@ int main(int argc, const char** argv) {
   if (!parser) {
     llvm::errs() << parser.takeError();
     return pork::analysisFailed;
+  }
+
+  // --silver-effort: bara tidsgränser och bevisarkedja, samma kedja i alla
+  // nivåer så att cachen delas (en högre nivå kör bara om timeouts).
+  if (!silverEffort.empty()) {
+    struct Effort {
+      const char* name;
+      unsigned prover, eva;
+    };
+    static constexpr Effort efforts[] = {{"quick", 10, 5}, {"normal", 30, 5}, {"thorough", 120, 5}};
+    const Effort* e = nullptr;
+    for (const auto& x : efforts)
+      if (silverEffort == x.name) e = &x;
+    if (!e) {
+      llvm::errs() << "pork: --silver-effort must be quick, normal or thorough\n";
+      return pork::analysisFailed;
+    }
+    if (proverTimeout.getNumOccurrences() == 0) proverTimeout = e->prover;
+    if (silverEvaTimeout.getNumOccurrences() == 0) silverEvaTimeout = e->eva;
+    if (silverEvaOrder.getNumOccurrences() == 0) silverEvaOrder = std::string("first");
+    // Från nivån, inte uttryckligen begärda: saknas verktyget körs Silver
+    // utan det (en rad om det), i stället för att hela körningen stoppas.
+    if (silverEva.getNumOccurrences() == 0) {
+      silverEva = static_cast<bool>(llvm::sys::findProgramByName("frama-c"));
+      if (!silverEva && silverOpt) llvm::errs() << "pork: silver: frama-c not found, running without Eva\n";
+    }
+    if (silverFuzzReach.getNumOccurrences() == 0) {
+      silverFuzzReach = static_cast<bool>(llvm::sys::findProgramByName("cc"));
+      if (!silverFuzzReach && silverOpt) llvm::errs() << "pork: silver: cc not found, running without random reachability runs\n";
+    }
+    if (silverOpt)
+      llvm::errs() << "pork: silver: effort " << e->name << " (" << silverProver << " " << proverTimeout << " s"
+                   << (silverEva ? ", eva " + std::string(silverEvaOrder) + " " + std::to_string(silverEvaTimeout) + " s"
+                                 : std::string())
+                   << (silverFuzzReach ? ", random reachability runs" : "") << ")\n";
   }
 
   if (silverCounterexample && (!silverOpt || silverProver != "cbmc")) {

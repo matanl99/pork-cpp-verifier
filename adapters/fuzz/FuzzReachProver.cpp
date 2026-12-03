@@ -114,9 +114,11 @@ ProofResult FuzzReachProver::prove(const std::string& program) {
 
 std::string FuzzReachProver::configuration() const {
   std::call_once(configured_, [&] {
+    // Tidsbudget och antal hängningar ingår inte: ett svar härifrån (alla
+    // markörer nådda) är ett riktigt svar oavsett budget, annars är svaret
+    // den andra bevisarens. Så delar --silver-effort-nivåerna cache.
     std::string out = "fuzz-reach " + process::versionOf(options_.cc) + " runs " + std::to_string(options_.runs) +
-                      " seed " + std::to_string(options_.seed) + " seconds " + std::to_string(options_.seconds) +
-                      " hangs " + std::to_string(options_.hangs) + "\n";
+                      " seed " + std::to_string(options_.seed) + "\n";
     for (const char* f : {"/pork_fuzz.h", "/pork_fuzz_rt.c"}) {
       out += std::string("runtime ") + f + "\n";
       if (auto buf = llvm::MemoryBuffer::getFile(options_.runtimeDir + f)) out += (*buf)->getBuffer().str();
