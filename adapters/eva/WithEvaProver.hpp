@@ -39,6 +39,7 @@ class WithEvaProver : public IProver {
   ProofResult prove(const std::string& program) override;
   std::string configuration() const override;
   unsigned timeoutSeconds() const override { return other_.timeoutSeconds(); }
+  unsigned conflictLimit() const override { return other_.conflictLimit(); }
 
   unsigned evaRuns() const { return evaRuns_; }          // program som Eva fick
   unsigned provedByEva() const { return provedByEva_; }  // där Evas bevis blev svaret

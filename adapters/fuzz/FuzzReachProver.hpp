@@ -50,6 +50,7 @@ class FuzzReachProver : public IProver {
   ProofResult prove(const std::string& program) override;
   std::string configuration() const override;
   unsigned timeoutSeconds() const override { return other_.timeoutSeconds(); }
+  unsigned conflictLimit() const override { return other_.conflictLimit(); }
 
   // Rotfunktionen i ett nåbarhetsprogram, eller "" om det inte är ett.
   static std::string reachRoot(llvm::StringRef program);

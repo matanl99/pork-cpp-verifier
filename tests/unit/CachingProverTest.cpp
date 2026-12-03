@@ -15,6 +15,7 @@ class CountingProver : public pork::IProver {
   ProofResult answer = std::vector<ProofFailure>{};
   std::string config = "v1";
   unsigned timeout = 30;
+  unsigned conflicts = 0;
   int calls = 0;
   ProofResult prove(const std::string&) override {
     ++calls;
@@ -22,6 +23,7 @@ class CountingProver : public pork::IProver {
   }
   std::string configuration() const override { return config; }
   unsigned timeoutSeconds() const override { return timeout; }
+  unsigned conflictLimit() const override { return conflicts; }
 };
 
 // En tom katalog per test, borttagen efteråt.
@@ -168,4 +170,50 @@ TEST_F(CachingProverTest, NewTimeoutsAreCounted) {
   (void)c.prove("a");
   (void)c.prove("b");
   EXPECT_EQ(c.timeouts(), 2u);
+}
+
+// SLV-90: "gav upp vid konfliktgränsen" sparas med gränsen, som en timeout.
+TEST_F(CachingProverTest, GaveUpIsReusedWhenTheNewConflictLimitIsNotHigher) {
+  inner.conflicts = 1000;
+  inner.answer = std::unexpected(ProverError{"solver gave up after 1000 conflicts", false, 1000});
+  (void)make().prove("hard");
+  inner.conflicts = 500;
+  auto c = make();
+  auto r = c.prove("hard");
+  EXPECT_EQ(inner.calls, 1);
+  ASSERT_FALSE(r.has_value());
+  EXPECT_EQ(r.error().gaveUpAt, 1000u);
+  EXPECT_FALSE(r.error().timedOut);
+  EXPECT_EQ(c.timeouts(), 0u);
+}
+
+TEST_F(CachingProverTest, GaveUpIsProvedAgainWithAHigherOrNoConflictLimit) {
+  inner.conflicts = 1000;
+  inner.answer = std::unexpected(ProverError{"solver gave up after 1000 conflicts", false, 1000});
+  (void)make().prove("hard");
+  inner.conflicts = 5000;
+  (void)make().prove("hard");
+  EXPECT_EQ(inner.calls, 2);
+  inner.conflicts = 0;
+  inner.answer = std::vector<ProofFailure>{};
+  EXPECT_TRUE(make().prove("hard").has_value());
+  EXPECT_EQ(inner.calls, 3);
+  inner.conflicts = 1000;  // svaret är sparat och gäller för alla gränser
+  EXPECT_TRUE(make().prove("hard").has_value());
+  EXPECT_EQ(inner.calls, 3);
+}
+
+TEST_F(CachingProverTest, RetryTimeoutsDoesNotRetryGaveUp) {
+  inner.conflicts = 1000;
+  inner.answer = std::unexpected(ProverError{"solver gave up after 1000 conflicts", false, 1000});
+  (void)make().prove("hard");
+  (void)make(/*retryTimeouts=*/true).prove("hard");
+  EXPECT_EQ(inner.calls, 1);
+}
+
+TEST_F(CachingProverTest, ConflictLimitIsNotPartOfTheKey) {
+  auto c = make();
+  std::string a = c.key("p");
+  inner.conflicts = 77;
+  EXPECT_EQ(c.key("p"), a);
 }

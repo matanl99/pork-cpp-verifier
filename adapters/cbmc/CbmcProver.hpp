@@ -42,6 +42,9 @@ class CbmcProver : public IProver {
     // eller en extern SAT-lösare som läser DIMACS (cadical, programnamn/sökväg).
     std::string solver = "minisat";
     bool counterexample = false;
+    // SLV-90: --silver-conflicts, högst så många konflikter per anrop till
+    // cadical (`cadical -c N` via ett skript som --external-sat-solver). 0 = ingen.
+    unsigned conflicts = 0;
   };
 
   explicit CbmcProver(Options options);
@@ -58,6 +61,12 @@ class CbmcProver : public IProver {
   ProofResult prove(const std::string& program) override;
   std::string configuration() const override;
   unsigned timeoutSeconds() const override { return options_.timeoutSeconds; }
+  unsigned conflictLimit() const override { return options_.conflicts; }
+
+  // cbmc:s JSON-svar (utan spår om inte counterexample) och slutkod. `reach`:
+  // ett nåbarhetsprogram (SLV-52), där ett svar som slutar vid
+  // konfliktgränsen aldrig räknas (en markör som inte nåtts är okänd).
+  static ProofResult interpret(const std::string& json, int rc, const Options& options, bool reach);
 
  private:
   Options options_;

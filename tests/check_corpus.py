@@ -40,7 +40,8 @@ Standard: C++23 (C: c17), eller `// std: c++20` någonstans i filen (för regler
 som beror på språkläget, t.ex. P2718).
 
 Extra argument till pork: `// pork-args: --silver` någonstans i filen. Fall
-med --silver hoppas över (SKIP) om bevisaren inte finns på PATH.
+med --silver hoppas över (SKIP) om bevisaren inte finns på PATH, fall med
+--silver-conflicts om bevisaren inte är cbmc eller cadical saknas.
 
 Argument efter korpuskatalogen läggs till i Silver-fallen, t.ex.
 `--silver-prover=esbmc` för att köra samma spec med ESBMC. Då körs bara
@@ -392,6 +393,9 @@ def main():
             continue  # bara Silver beror på bevisaren; resten körs redan utan silver_args
         if "--silver" in extra and shutil.which(prover) is None:
             print(f"SKIP {case.name} ({prover} not on PATH)")
+            continue
+        if any(a.startswith("--silver-conflicts") for a in extra) and (prover != "cbmc" or shutil.which("cadical") is None):
+            print(f"SKIP {case.name} (--silver-conflicts needs cbmc with cadical)")
             continue
         if "--silver" in extra:
             # specen gäller bevisaren, inte cachen

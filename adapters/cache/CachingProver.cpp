@@ -17,13 +17,17 @@ namespace {
 
 // Höj om filformatet eller tolkningen ändras: gamla filer läses då inte.
 // 2: status ERROR räknades som bevisat. 3: tidsgränsen ur nyckeln, sparas med timeouten.
-constexpr int kFormat = 3;
+// 4: lösaren gav upp vid konfliktgränsen (SLV-90), sparas med gränsen.
+constexpr int kFormat = 4;
 
 struct Entry {
   ProofResult result;
   double seconds = 0;
   unsigned timeoutLimit = 0;  // för en timeout: gränsen den slog i
 };
+
+// Gav lösaren upp vid konfliktgränsen (SLV-90)?
+bool gaveUp(const ProofResult& r) { return !r && r.error().gaveUpAt != 0; }
 
 llvm::json::Value toJson(const ProofResult& r, double seconds, unsigned timeoutLimit) {
   llvm::json::Object o{{"format", kFormat}, {"seconds", seconds}};
@@ -36,6 +40,9 @@ llvm::json::Value toJson(const ProofResult& r, double seconds, unsigned timeoutL
                                             {"missingFunction", f.missingFunction},
                                             {"modelInputs", f.modelInputs}});
     o["failures"] = std::move(failures);
+  } else if (gaveUp(r)) {
+    o["gaveUp"] = r.error().message;
+    o["conflictLimit"] = static_cast<int64_t>(r.error().gaveUpAt);
   } else {
     o["timeout"] = r.error().message;
     o["timeoutLimit"] = static_cast<int64_t>(timeoutLimit);
@@ -56,6 +63,12 @@ std::optional<Entry> fromJson(llvm::StringRef text) {
   if (auto t = o->getString("timeout")) {
     e.result = std::unexpected(ProverError{t->str(), true});
     e.timeoutLimit = static_cast<unsigned>(o->getInteger("timeoutLimit").value_or(0));
+    return e;
+  }
+  if (auto t = o->getString("gaveUp")) {
+    unsigned limit = static_cast<unsigned>(o->getInteger("conflictLimit").value_or(0));
+    if (limit == 0) return std::nullopt;
+    e.result = std::unexpected(ProverError{t->str(), false, limit});
     return e;
   }
   const llvm::json::Array* failures = o->getArray("failures");
@@ -82,6 +95,12 @@ bool timeoutStillApplies(unsigned saved, unsigned current) {
   return saved != 0 && current != 0 && current <= saved;
 }
 
+// Täcker ett sparat "gav upp" (gränsen `saved`) en körning med konfliktgränsen
+// `current`? Samma regel som för timeouts.
+bool conflictLimitStillApplies(unsigned saved, unsigned current) {
+  return saved != 0 && current != 0 && current <= saved;
+}
+
 }  // namespace
 
 std::string CachingProver::key(const std::string& program) const {
@@ -101,10 +120,17 @@ ProofResult CachingProver::prove(const std::string& program) {
 
   if (auto buf = llvm::MemoryBuffer::getFile(path)) {
     auto e = fromJson((*buf)->getBuffer());
-    bool reuse = e && (e->result || (!options_.retryTimeouts &&
-                                     timeoutStillApplies(e->timeoutLimit, inner_.timeoutSeconds())));
+    bool reuse = e && (e->result ||
+                       (gaveUp(e->result) ? conflictLimitStillApplies(e->result.error().gaveUpAt, inner_.conflictLimit())
+                                          : !options_.retryTimeouts &&
+                                                timeoutStillApplies(e->timeoutLimit, inner_.timeoutSeconds())));
     if (reuse) {
       ++hits_;
+      if (gaveUp(e->result)) {
+        ProverError err = e->result.error();
+        err.message += " (cached)";
+        return std::unexpected(err);
+      }
       if (!e->result) {
         ++timeouts_;
         return std::unexpected(ProverError{e->result.error().message + " (cached)", true});
@@ -117,8 +143,8 @@ ProofResult CachingProver::prove(const std::string& program) {
   auto start = std::chrono::steady_clock::now();
   ProofResult r = inner_.prove(program);
   double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-  if (!r && !r.error().timedOut) return r;  // körningsfel sparas inte
-  if (!r) ++timeouts_;
+  if (!r && !r.error().timedOut && !gaveUp(r)) return r;  // körningsfel sparas inte
+  if (!r && r.error().timedOut) ++timeouts_;
 
   // Skriv till en temporärfil i samma katalog och flytta den på plats.
   // Misslyckas det är svaret ändå rätt; det sparas bara inte.

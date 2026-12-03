@@ -51,6 +51,9 @@ struct ProofFailure {
 struct ProverError {
   std::string message;
   bool timedOut = false;
+  // SLV-90: lösaren gav upp vid så många konflikter per anrop (0 = inte det).
+  // Sparas i cachen med gränsen, som en timeout.
+  unsigned gaveUpAt = 0;
 
   bool operator==(const ProverError&) const = default;
 };
@@ -74,6 +77,11 @@ class IProver {
   // Tidsgränsen per bevis i sekunder, 0 = ingen. CachingProver återanvänder en
   // sparad timeout bara om den nya gränsen inte är större.
   virtual unsigned timeoutSeconds() const { return 0; }
+
+  // SLV-90: högst så många konflikter per anrop till lösaren, 0 = ingen gräns.
+  // Ingår inte i configuration(); CachingProver återanvänder ett sparat "gav
+  // upp" bara om den nya gränsen inte är större.
+  virtual unsigned conflictLimit() const { return 0; }
 };
 
 // Utgående port: vart beskeden tar vägen.

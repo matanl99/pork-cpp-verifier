@@ -75,6 +75,11 @@ llvm::cl::opt<std::string> silverCache(
 llvm::cl::opt<bool> noSilverCache(
     "no-silver-cache", llvm::cl::desc("Prove everything again, do not read or save results"),
     llvm::cl::cat(category));
+llvm::cl::opt<unsigned> silverConflicts(
+    "silver-conflicts",
+    llvm::cl::desc("At most this many conflicts per solver call (cbmc with cadical only; 0 = no limit, default). "
+                   "Findings before the limit are reported; otherwise the solver gave up"),
+    llvm::cl::value_desc("n"), llvm::cl::init(0), llvm::cl::cat(category));
 llvm::cl::opt<bool> silverSlow(
     "silver-slow", llvm::cl::desc("Retry functions whose saved result is a timeout"),
     llvm::cl::cat(category));
@@ -289,8 +294,20 @@ int main(int argc, const char** argv) {
       llvm::errs() << "pork: solver '" << solver << "' not found\n";
       return pork::analysisFailed;
     }
+    // SLV-90: konfliktgränsen bara med cadical (-c N).
+    if (silverConflicts != 0) {
+      if (llvm::sys::path::stem(solver) != "cadical") {
+        llvm::errs() << "pork: --silver-conflicts needs --silver-solver=cadical (solver is '" << solver << "')\n";
+        return pork::analysisFailed;
+      }
+      options.conflicts = silverConflicts;
+    }
     proverPtr = std::make_unique<pork::CbmcProver>(std::move(options));
   } else if (silverProver == "esbmc") {
+    if (silverConflicts != 0) {
+      llvm::errs() << "pork: --silver-conflicts needs --silver-prover=cbmc with cadical\n";
+      return pork::analysisFailed;
+    }
     pork::EsbmcProver::Options options;
     options.contracts = contracts;
     options.includeDirs = {PORK_CONTRACTS_DIR};

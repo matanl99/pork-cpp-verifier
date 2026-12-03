@@ -34,6 +34,7 @@ class CachingProver : public IProver {
   ProofResult prove(const std::string& program) override;
   std::string configuration() const override { return inner_.configuration(); }
   unsigned timeoutSeconds() const override { return inner_.timeoutSeconds(); }
+  unsigned conflictLimit() const override { return inner_.conflictLimit(); }
 
   unsigned hits() const { return hits_; }
   unsigned misses() const { return misses_; }

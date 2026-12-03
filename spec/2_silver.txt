@@ -831,3 +831,14 @@ and otherwise run without them and say so. An option given explicitly
 shall win over the level. A level shall not change --unwind, --vector-bound
 or --vector-growth, and every level shall use the same prover chain, so
 that the answer cache is shared between levels.
+
+SLV-90  Conflict limit (--silver-conflicts)
+With --silver-conflicts=N, cbmc shall run cadical with at most N conflicts
+per solver call. The option shall be refused with a clear message for any
+other prover or solver. When the solver stops at the limit, findings cbmc
+reported before it shall be reported as usual; otherwise, and always for a
+reachability program (SLV-52), the program shall have no answer: "solver
+gave up after N conflicts (raise --silver-conflicts)". The limit shall not
+be part of the cache key; an answer that the solver gave up shall be saved
+with its limit and reused only when the new limit is not higher. The time
+limit (--silver-timeout) still applies.

@@ -4,9 +4,11 @@
 
 #include <llvm/ADT/APFloat.h>
 #include <llvm/ADT/SmallString.h>
+#include <llvm/Support/FileSystem.h>
 #include <llvm/Support/JSON.h>
 #include <llvm/Support/MemoryBuffer.h>
 #include <llvm/Support/Program.h>
+#include <llvm/Support/raw_ostream.h>
 
 #include <algorithm>
 #include <cctype>
@@ -156,7 +158,23 @@ ProofResult CbmcProver::prove(const std::string& program) {
   if (auto r = process::writeProgram(source, program, options_.keepDir, count_); !r) return std::unexpected(r.error());
   if (auto r = process::makeTemp(output, "json"); !r) return std::unexpected(ProverError{r.error()});
 
-  std::string unwind = std::to_string(options_.unwind);
+  // SLV-90: cadical med -c N som extern lösare, via ett skript.
+  TempFile script;
+  std::string solverPath;
+  if (options_.conflicts != 0) {
+    auto cadical = llvm::sys::findProgramByName(options_.solver);
+    if (!cadical) return std::unexpected(ProverError{"solver not found (" + options_.solver + ")"});
+    if (auto r = process::makeTemp(script, "sh"); !r) return std::unexpected(ProverError{r.error()});
+    {
+      std::error_code ec;
+      llvm::raw_fd_ostream os(script.path, ec);
+      if (ec) return std::unexpected(ProverError{"cannot write solver script: " + ec.message()});
+      os << "#!/bin/sh\nexec '" << *cadical << "' -c " << options_.conflicts << " \"$@\"\n";
+    }
+    llvm::sys::fs::setPermissions(script.path, llvm::sys::fs::owner_all);
+    solverPath = script.path.str().str();
+  }
+
   std::string rounds = std::to_string(options_.proverUnwind());
   std::vector<llvm::StringRef> args{*cbmc, source.path};
   for (const auto& c : options_.contracts) args.push_back(c);
@@ -168,7 +186,12 @@ ProofResult CbmcProver::prove(const std::string& program) {
   args.push_back(rounds);
   if (options_.strict) args.push_back("--unsigned-overflow-check");
   if (options_.counterexample) args.push_back("--trace");
-  for (const std::string& f : solverFlags_) args.push_back(f);
+  if (options_.conflicts != 0) {
+    args.push_back("--external-sat-solver");
+    args.push_back(solverPath);
+  } else {
+    for (const std::string& f : solverFlags_) args.push_back(f);
+  }
 
   std::optional<llvm::StringRef> redirects[] = {std::nullopt, llvm::StringRef(output.path),
                                                 llvm::StringRef(output.path)};
@@ -180,12 +203,17 @@ ProofResult CbmcProver::prove(const std::string& program) {
   if (!buf) return std::unexpected(ProverError{"cannot read cbmc output"});
   std::string text = options_.counterexample ? (*buf)->getBuffer().str() : withoutTraces((*buf)->getBuffer());
   buf->reset();
+  return interpret(text, rc, options_, llvm::StringRef(program).starts_with("#define PORK_REACH_"));
+}
+
+ProofResult CbmcProver::interpret(const std::string& text, int rc, const Options& options, bool reach) {
+  std::string unwind = std::to_string(options.unwind);
   auto json = llvm::json::parse(text);
   if (!json) {
     std::string e = llvm::toString(json.takeError());
-    if (options_.memoryLimitMB != 0 && rc != 0 && rc != 10)
+    if (options.memoryLimitMB != 0 && rc != 0 && rc != 10)
       return std::unexpected(ProverError{"cbmc failed (exit " + std::to_string(rc) + "), probably out of memory (limit " +
-                             std::to_string(options_.memoryLimitMB) + " MB, raise --silver-memory)"});
+                             std::to_string(options.memoryLimitMB) + " MB, raise --silver-memory)"});
     return std::unexpected(ProverError{"cannot parse cbmc output (exit " + std::to_string(rc) + "): " + e});
   }
   const llvm::json::Array* messages = json->getAsArray();
@@ -193,12 +221,19 @@ ProofResult CbmcProver::prove(const std::string& program) {
 
   std::vector<ProofFailure> failures;
   bool haveResult = false;
+  bool gaveUp = false;    // SLV-90: cadical stannade vid konfliktgränsen
   std::string undecided;  // första egenskap som varken är SUCCESS eller FAILURE
   for (const llvm::json::Value& m : *messages) {
     const llvm::json::Object* o = m.getAsObject();
     if (o == nullptr) continue;
-    if (str(*o, "messageType") == "ERROR")
-      return std::unexpected(ProverError{"cbmc: " + str(*o, "messageText")});
+    if (str(*o, "messageType") == "ERROR") {
+      std::string text = str(*o, "messageText");
+      if (options.conflicts != 0 && llvm::StringRef(text).contains("external SAT solver has provided an unexpected response")) {
+        gaveUp = true;
+        continue;
+      }
+      return std::unexpected(ProverError{"cbmc: " + text});
+    }
     const llvm::json::Array* result = o->getArray("result");
     if (result == nullptr) continue;
     haveResult = true;
@@ -227,13 +262,19 @@ ProofResult CbmcProver::prove(const std::string& program) {
         f.missingFunction = d.str();
       } else if (d.contains("unwinding assertion")) {
         f.description = std::string(kLoopBoundFailure) + unwind + " iterations (raise --unwind)";
-      } else if (options_.counterexample) {
+      } else if (options.counterexample) {
         f.modelInputs = modelInputs(*prop);
       }
       failures.push_back(std::move(f));
     }
   }
   if (!haveResult) return std::unexpected(ProverError{"cbmc gave no result (exit " + std::to_string(rc) + ")"});
+  // SLV-90: fynd före gränsen är riktiga fynd (med motexempel) och redovisas;
+  // utan fynd, eller i ett nåbarhetsprogram, finns inget svar.
+  if (gaveUp && (failures.empty() || reach))
+    return std::unexpected(ProverError{"solver gave up after " + std::to_string(options.conflicts) +
+                                           " conflicts (raise --silver-conflicts)",
+                                       false, options.conflicts});
   if (failures.empty() && !undecided.empty())
     return std::unexpected(ProverError{"cbmc could not decide " + undecided + "; solver error?"});
   return failures;

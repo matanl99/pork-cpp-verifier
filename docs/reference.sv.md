@@ -724,6 +724,14 @@ och samma C-modell, med samma kontrakt och gränser, kan då skickas till både 
   så en högre `--silver-timeout` prövar bara de som inte hann klart. `--silver-slow`
   prövar sparade timeouts igen även med samma gräns. `--no-silver-cache` stänger av
   cachen (korpusen använder det). Rugby: 3 s med varm cache.
+- **Konfliktgräns (SLV-90).** `--silver-conflicts=N` ger cadical högst N konflikter per
+  anrop (`cadical -c N`, bara cbmc med cadical). Till skillnad från tidsgränsen beror
+  utfallet inte på maskinens last: samma program och gräns ger samma svar. Fynd som
+  lösaren hittat före gränsen redovisas (med motexempel); annars "solver gave up after
+  N conflicts (raise --silver-conflicts)". Ett nåbarhetsprogram (SLV-52) som når
+  gränsen ger inget svar. Cachen sparar "gav upp" med gränsen och återanvänder det
+  bara när den nya gränsen inte är större, som en timeout; `--silver-slow` påverkar
+  det inte. Tidsgränsen gäller fortfarande, som nödbroms.
 - **Snabbt pass, sedan långsamt pass.** Vardagskörningen med kort tidsgräns, de tunga
   bevisen separat (natt, CI). pork skriver hur många som slog i gränsen:
 
