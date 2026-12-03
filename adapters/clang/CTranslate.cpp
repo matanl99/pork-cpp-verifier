@@ -1002,6 +1002,26 @@ class Translator {
         case BuiltinType::Float: return "float";
         case BuiltinType::Double: return "double";
         case BuiltinType::LongDouble: return "long double";
+        // SLV-65: teckentyperna är heltalstyper med målets bredd och tecken
+        // ([basic.fundamental]); i C den heltalstyp som har samma. Befordran
+        // ([conv.prom]) blir då densamma som i C.
+        case BuiltinType::Char8:
+        case BuiltinType::Char16:
+        case BuiltinType::Char32:
+        case BuiltinType::WChar_S:
+        case BuiltinType::WChar_U: {
+          uint64_t bits = ctx_.getTypeSize(t);
+          bool isSigned = t->isSignedIntegerType();
+          for (const auto& [name, width, sign] :
+               {std::tuple{"unsigned char", ctx_.getTypeSize(ctx_.UnsignedCharTy), false},
+                std::tuple{"signed char", ctx_.getTypeSize(ctx_.SignedCharTy), true},
+                std::tuple{"unsigned short", ctx_.getTypeSize(ctx_.UnsignedShortTy), false},
+                std::tuple{"short", ctx_.getTypeSize(ctx_.ShortTy), true},
+                std::tuple{"unsigned int", ctx_.getTypeSize(ctx_.UnsignedIntTy), false},
+                std::tuple{"int", ctx_.getTypeSize(ctx_.IntTy), true}})
+            if (width == bits && sign == isSigned) return std::string(name);
+          break;
+        }
         default: break;
       }
       return fail("type " + t.getAsString() + " is not supported");

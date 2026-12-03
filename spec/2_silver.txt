@@ -591,3 +591,10 @@ parameters and of *this, elements of owned arrays, values in std types) is 0
 or 1, as a bool parameter is: creating a bool with another representation is
 undefined behaviour, so a nondeterministic struct must not give a bool field
 other bits.
+
+SLV-65  Character types
+char8_t, char16_t, char32_t and wchar_t shall be translated to the C integer
+type with the same width and signedness on the target ([basic.fundamental]),
+so that integral promotion ([conv.prom]) and the overflow checks follow the
+C++ rules: char8_t and char16_t promote to int, char32_t to unsigned int,
+and wchar_t is int where it is a signed 32-bit type.
