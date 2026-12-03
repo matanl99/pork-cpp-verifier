@@ -584,3 +584,10 @@ For `if constexpr` the translation to C shall contain the init-statement and
 only the branch the condition selects ([stmt.if]): the discarded branch is
 not code at run time, so it is neither proved nor counted as code that is
 never reached (SLV-52). A plain `if` with a constant condition keeps SLV-52.
+
+SLV-64  bool inputs are 0 or 1
+The test harness shall assume that every bool in the inputs (fields of
+parameters and of *this, elements of owned arrays, values in std types) is 0
+or 1, as a bool parameter is: creating a bool with another representation is
+undefined behaviour, so a nondeterministic struct must not give a bool field
+other bits.

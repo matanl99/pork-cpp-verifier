@@ -3788,6 +3788,9 @@ class Translator {
       return "  for (unsigned long " + k + " = 0; " + k + " < " + n + "; ++" + k + ") {\n" + inner + "  }\n";
     }
     if (const auto* bt = t->getAs<BuiltinType>()) {
+      // SLV-64: en bool i indata är 0 eller 1 (en annan representation är UB
+      // att skapa); testramens godtyckliga struct ger annars fältet andra bitar.
+      if (bt->getKind() == BuiltinType::Bool) return "  __CPROVER_assume(" + path + " == 0 || " + path + " == 1);\n";
       const char* sfx = bt->getKind() == BuiltinType::Float    ? "f"
                         : bt->getKind() == BuiltinType::Double ? "d"
                         : bt->getKind() == BuiltinType::LongDouble ? "ld"
