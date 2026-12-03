@@ -1820,3 +1820,11 @@ be checked like a call of a local lambda: its captures as for a local
 lambda variable, its body, and the call with the captures as arguments
 (read or written by the body). The loan model sees the lambda through the
 temporary that holds it. A mutable lambda is rejected as before.
+
+STN-148  nullptr copied into a std type
+A null pointer constant of type std::nullptr_t as an argument to a std
+constructor that builds a std type of value types (`std::pair<const Item*,
+unsigned>{nullptr, 1u}`) shall be treated like a number: the constructor's
+forwarding parameter binds the temporary, but the field only receives its
+value, and the value carries no loan. Elements of reference type are
+rejected as before (STN-4).

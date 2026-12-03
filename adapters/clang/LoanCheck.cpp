@@ -3043,13 +3043,13 @@ class LoanChecker {
     return true;
   }
 
-  // Ett tal, en enum eller en tom std-klass (std::allocator som
-  // defaultargument) som argument till något som bygger `built`: en kopia.
+  // Ett tal, en enum, nullptr (STN-148) eller en tom std-klass (std::allocator
+  // som defaultargument) som argument till något som bygger `built`: en kopia.
   static bool scalarCopiedInto(QualType arg, QualType built) {
     QualType a = arg.getNonReferenceType();
     const CXXRecordDecl* rd = a->getAsCXXRecordDecl();
     bool emptyStd = rd != nullptr && rd->hasDefinition() && rd->getDefinition()->isEmpty() && inStd(*rd);
-    return (a->isArithmeticType() || a->isEnumeralType() || emptyStd) && stdOnly(built);
+    return (a->isArithmeticType() || a->isEnumeralType() || a->isNullPtrType() || emptyStd) && stdOnly(built);
   }
 
   // Kopiering, flytt och destruktion av typen kör ingen användarkod: en
