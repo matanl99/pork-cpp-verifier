@@ -2766,20 +2766,90 @@ class Translator {
     TRY(o, expr(object));
     TRY(ci, expr(ij->first.container));
     if (ci != o) return fail("std::string::replace with iterators into another container");
-    Text x = fail("std::string::replace with these arguments (not translated yet)");
-    const Expr* a2 = c.getArg(2);
-    if (nargs == 3 && (isa<StringLiteral>(a2->IgnoreParenImpCasts()) || stringSpec(a2->getType()) != nullptr))
-      x = stringArg(spec, a2);
-    else if (nargs == 4 && a2->getType()->isIntegerType() && !a2->getType()->isAnyCharacterType() &&
-             c.getArg(3)->getType()->isAnyCharacterType())
-      x = stringFilled(spec, a2, c.getArg(3));
-    if (!x) return x;
+    TRY(x, replacement(spec, c, 2, nargs));
     std::string k = std::to_string(++loops_), b = "pork_rb" + k, e = "pork_re" + k;
     std::string cnt = "({ unsigned long " + b + " = " + ij->first.index + "; unsigned long " + e + " = " +
                       ij->second.index + "; __CPROVER_assert(" + b + " <= " + e + ", " +
                       quoted("precondition of 'std::string::replace': [i1, i2) is a valid range") + "); " + e + " - " +
                       b + "; })";
-    return stringReplace(spec, object, ij->first.index, cnt, *x, "replace");
+    return stringReplace(spec, object, ij->first.index, cnt, x, "replace");
+  }
+
+  // SLV-80, SLV-82: ersättningen i replace, argumenten [from, to) efter
+  // positionen eller iteratorerna ([string.replace]), som ett strängvärde som
+  // beräknas före bytet: str, "literal", en string_view, en klammerlista,
+  // ("literal", n), (n, c) och ett iteratorpar (j1, j2). Stone har visat att
+  // ersättningen inte refererar in i strängen (STN-150).
+  Text replacement(const ClassTemplateSpecializationDecl& spec, const CallExpr& c, unsigned from, unsigned to) {
+    Text no = fail("std::string::replace with these arguments (not translated yet)");
+    unsigned m = to - from;
+    const Expr* a = c.getArg(from);
+    if (m == 1) {
+      if (isa<StringLiteral>(a->IgnoreParenImpCasts()) || stringSpec(a->getType()) != nullptr)
+        return stringArg(spec, a);
+      if (viewSpec(a->getType()) != nullptr) return stringFromView(ctx_.getCanonicalTagType(&spec), a);
+      if (const auto* sl = dyn_cast<CXXStdInitializerListExpr>(a->IgnoreImplicit())) {
+        const auto* il = dyn_cast<InitListExpr>(sl->getSubExpr()->IgnoreImplicit());
+        if (il == nullptr) return no;
+        return listSequence(*il, ctx_.getCanonicalTagType(&spec), spec);
+      }
+      return no;
+    }
+    if (m != 2) return no;
+    const Expr* b = c.getArg(from + 1);
+    if (a->getType()->isIntegerType() && !a->getType()->isAnyCharacterType() && b->getType()->isAnyCharacterType())
+      return stringFilled(spec, a, b);
+    if (const auto* lit = dyn_cast<StringLiteral>(a->IgnoreParenImpCasts());
+        lit != nullptr && b->getType()->isIntegerType() && !b->getType()->isAnyCharacterType())
+      return literalPrefix(spec, *lit, b);
+    if (iterSpec(a->getType()) != nullptr && iterSpec(b->getType()) != nullptr) return iterString(spec, a, b);
+    return no;
+  }
+
+  // ("literal", n): de första n tecknen i literalens array, som slutar med
+  // NUL, så [s, s + n) är ett giltigt intervall när n <= längden + 1
+  // (förvillkor). NUL inuti literalen räknas, till skillnad från "literal".
+  Text literalPrefix(const ClassTemplateSpecializationDecl& spec, const StringLiteral& lit, const Expr* n) {
+    TRY(name, cType(ctx_.getCanonicalTagType(&spec)));
+    TRY(z, zero(ctx_.getCanonicalTagType(&spec)));
+    TRY(nx, expr(n));
+    llvm::StringRef bytes = lit.getBytes();
+    std::string len = std::to_string(bytes.size() + 1) + "ul";
+    std::string data;
+    for (char ch : bytes) data += std::to_string(static_cast<int>(static_cast<signed char>(ch))) + ", ";
+    data += "0";
+    std::string k = std::to_string(++loops_);
+    std::string m = "pork_pn" + k, a = "pork_pa" + k, t = "pork_pt" + k, i = "pork_pi" + k;
+    return "({ unsigned long " + m + " = (unsigned long)(" + nx + "); __CPROVER_assert(" + m + " <= " + len + ", " +
+           quoted("precondition of 'std::string::replace': [s, s + n) is a valid range") + "); __CPROVER_assert(" +
+           m + " <= " + bound() + ", " + quoted(vectorGrowMessage("std::string")) + "); static const char " + a +
+           "[] = {" + data + "}; " + name + " " + t + " = " + z + "; for (unsigned long " + i + " = 0; " + i + " < " +
+           m + " && " + i + " < " + len + " && " + i + " < " + bound() + "; ++" + i + ") " + t + ".data[" + i +
+           "] = " + a + "[" + i + "]; " + t + ".size = " + m + " <= " + len + " && " + m + " <= " + bound() + " ? " +
+           m + " : 0ul; " + t + "; })";
+  }
+
+  // (j1, j2): tecknen i [j1, j2) i en sträng eller vector<char>, som
+  // basic_string(j1, j2); förvillkoret är att [j1, j2) är ett giltigt intervall.
+  Text iterString(const ClassTemplateSpecializationDecl& spec, const Expr* j1, const Expr* j2) {
+    auto p = iterPair(j1, j2);
+    if (!p) return fail("std::string::replace: " + p.error());
+    const ClassTemplateSpecializationDecl* src = sequenceSpec(p->first.container->getType());
+    if (src == nullptr || optionalValue(*src).getCanonicalType() != optionalValue(spec).getCanonicalType())
+      return fail("std::string::replace with iterators over this container (not translated yet)");
+    TRY(name, cType(ctx_.getCanonicalTagType(&spec)));
+    TRY(z, zero(ctx_.getCanonicalTagType(&spec)));
+    TRY(o, expr(p->first.container));
+    std::string k = std::to_string(++loops_);
+    std::string b = "pork_jb" + k, e = "pork_je" + k, n = "pork_jn" + k, t = "pork_jt" + k, i = "pork_ji" + k;
+    return "({ unsigned long " + b + " = " + p->first.index + "; unsigned long " + e + " = " + p->second.index +
+           "; __CPROVER_assert(" + b + " <= " + e + ", " +
+           quoted("precondition of 'std::string::replace': [j1, j2) is a valid range") + "); unsigned long " + n +
+           " = " + b + " <= " + e + " ? " + e + " - " + b + " : 0ul; __CPROVER_assert(" + n + " <= " + bound() +
+           ", " + quoted(vectorGrowMessage("std::string")) + "); " + name + " " + t + " = " + z +
+           "; for (unsigned long " + i + " = 0; " + i + " < " + n + " && " + i + " < " + bound() + "; ++" + i + ") " +
+           t + ".data[" + i + "] = " + o + ".data[" + b + " + " + i + "]; " + t + ".size = " + n + " <= " + bound() +
+           " ? " + n + " : " + bound() + "; " + t + "; })";
   }
 
   Text stringCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first,
@@ -2815,7 +2885,7 @@ class Translator {
       if (!isPath(object)) return fail("std::string::replace on a temporary");
       TRY(pos, expr(c.getArg(first)));
       TRY(cnt, expr(c.getArg(first + 1)));
-      TRY(x, stringArg(spec, c.getArg(first + 2)));
+      TRY(x, replacement(spec, c, first + 2, first + 3));
       return stringReplace(spec, object, pos, cnt, x, "replace");
     }
     // SLV-55: erase(pos, n) är replace(pos, n, "") och insert(pos, str) är
@@ -2878,6 +2948,15 @@ class Translator {
       return "({ unsigned long " + q + " = (unsigned long)(" + pos + "); __CPROVER_assert(" + q + " <= " + o +
              ".size, " + quoted("std::string::replace throws std::out_of_range: pos > size()") + "); " + rep + "; })";
     }
+    // SLV-82: replace(pos, count, "literal", n).
+    if (member == "replace" && nargs == 4 && isInt(0) && isInt(1) &&
+        isa<StringLiteral>(c.getArg(first + 2)->IgnoreParenImpCasts()) && isInt(3) && !isChar(3)) {
+      if (!isPath(object)) return fail("std::string::replace on a temporary");
+      TRY(pos, expr(c.getArg(first)));
+      TRY(cnt, expr(c.getArg(first + 1)));
+      TRY(x, replacement(spec, c, first + 2, first + 4));
+      return stringReplace(spec, object, pos, cnt, x, "replace");
+    }
     if (member == "insert" && nargs == 2 && c.getArg(first)->getType()->isIntegerType() &&
         !c.getArg(first + 1)->getType()->isIntegerType()) {
       if (!isPath(object)) return fail("std::string::insert on a temporary");
@@ -2912,9 +2991,15 @@ class Translator {
     if (sl == nullptr) return std::nullopt;
     const auto* il = dyn_cast<InitListExpr>(sl->getSubExpr()->IgnoreImplicit());
     if (il == nullptr) return Text(fail("constructor of " + recordName(spec) + " from a list that is not a literal list"));
-    auto name = cType(c.getType());
+    return listSequence(*il, c.getType(), spec);
+  }
+
+  // Sekvensen (typ `type`) med elementen i listan, i tur och ordning.
+  Text listSequence(const InitListExpr& lst, QualType type, const ClassTemplateSpecializationDecl& spec) {
+    const InitListExpr* il = &lst;
+    auto name = cType(type);
     if (!name) return Text(std::unexpected(name.error()));
-    auto empty = zero(c.getType());
+    auto empty = zero(type);
     if (!empty) return empty;
     std::string t = "pork_lv" + std::to_string(++loops_);
     std::string body = "({ " + *name + " " + t + " = " + *empty + "; ";

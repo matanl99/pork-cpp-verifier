@@ -736,7 +736,7 @@ s.replace(i1, i2, str), s.replace(i1, i2, "literal") and
 s.replace(i1, i2, n, c) shall be translated as
 s.replace(i1 - begin(), i2 - i1, ...) ([string.replace]), with the
 precondition that [i1, i2) is a valid range (i1 <= i2) as a finding.
-Other replacements (a pointer, an initializer list) are not translated.
+The other replacements are in SLV-82.
 
 SLV-81  Iteration counter in every loop
 Every loop from the source (while, do, for, range-for) shall be translated
@@ -752,3 +752,16 @@ Loops that pork writes itself (the harness, comparisons, fill) have their
 bound in the condition and an index nothing else writes, and get no counter.
 A finding about the loop bound is reported after other findings, and the
 counter and an unwinding assertion at the same line count as one.
+
+SLV-82  The remaining std::string::replace replacements
+After (i1, i2) (SLV-80) or (pos, count) (SLV-47), the replacement may also
+be a std::string_view, ("literal", n), and after (i1, i2) an initializer
+list of characters or an iterator range (j1, j2) in a std::string or a
+std::vector<char> ([string.replace]). The replacement shall be computed as a
+string before the replacement, with the checks of SLV-47. ("literal", n)
+is the first n characters of the literal's array including its terminating
+NUL, also NULs inside it, with the precondition that [s, s + n) is a valid
+range (n <= length + 1) as a finding; (j1, j2) has the precondition that
+[j1, j2) is a valid range (j1 <= j2) as a finding. A replacement longer than
+N is a finding (raise --vector-bound). A pointer that is not a literal is
+not translated.
