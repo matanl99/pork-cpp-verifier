@@ -78,8 +78,9 @@ int count_with_variable(const std::vector<int>& v, int k) {
   return static_cast<int>(n);
 }
 
-// rules: STN-79
-// expect: not-stone: writes 'sum', captured by reference
+// En skriven fångst av en egen lokal är ett T&-argument till anropet.
+// rules: STN-79, STN-154
+// expect: stone: assuming
 int sum_with_variable(const std::vector<int>& v) {
   int sum = 0;
   auto add = [&](int x) { sum = sum + x; };
@@ -121,9 +122,9 @@ int count_ref(const std::vector<int>& v, int k) {
   return static_cast<int>(n);
 }
 
-// Skrivningen till sum syns inte i anropet.
-// rules: STN-79
-// expect: not-stone: writes 'sum', captured by reference
+// Skrivningen till sum är ett T&-argument till anropet (STN-154).
+// rules: STN-79, STN-154
+// expect: stone: assuming
 int sum_ref(const std::vector<int>& v) {
   int sum = 0;
   std::for_each(v.begin(), v.end(), [&](int x) { sum = sum + x; });

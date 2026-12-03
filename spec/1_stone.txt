@@ -1877,3 +1877,13 @@ argument that can run code (a lambda, a function object or a function
 pointer; a default argument such as std::identity is std's own), may take a
 const view or a read view; its result, if it is a writable view, follows
 the same rule.
+
+STN-154  Lambda arguments that write what they capture by reference
+Under STN-79, a lambda argument of a std function may write a variable it
+captures by reference if that variable is a local or a value parameter of
+the function (not a reference, not static) that no other argument of the
+call, and not the object of the call, names. The capture then counts as a
+non-const reference argument of the call (`T&`): the aliasing rules (G3)
+and the loan model see it as written by the call, so a range, an iterator
+or a view into the variable in the same call is rejected. A by-reference
+capture that is written and does not meet this is still rejected.

@@ -109,9 +109,9 @@ int loan_after(std::vector<int>& v) {
 // expect: not-stone
 void value_from_range(std::vector<int>& v) { v.erase(std::remove(v.begin(), v.end(), v[0]), v.end()); }
 
-// Predikatet får inte skriva det det fångar (STN-79).
-// rules: STN-85, STN-79
-// expect: not-stone
+// Predikatet skriver en egen lokal som det fångar: ett T&-argument (STN-154).
+// rules: STN-85, STN-79, STN-154
+// expect: stone: assuming
 int counting_predicate(std::vector<int>& v) {
   int n = 0;
   v.erase(std::remove_if(v.begin(), v.end(), [&n](int x) { n = n + 1; return x == 0; }), v.end());

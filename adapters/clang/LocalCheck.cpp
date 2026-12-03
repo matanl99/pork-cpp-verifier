@@ -4967,14 +4967,22 @@ class Checker {
         if (body.reason) return "in lambda argument: " + *body.reason;
         written.insert(body.written.begin(), body.written.end());
       }
-      // Referensfångster får bara läsas (en skrivning syns inte i anropet);
-      // de räknas som const&-argument till anropet, som i lambdaCall.
+      // Referensfångster räknas som argument till anropet, som i lambdaCall:
+      // const& om kroppen bara läser dem. STN-154: en skriven fångst är ett
+      // T&-argument, om den är en lokal eller värdeparameter (inte en
+      // referens eller static) som inget annat argument nämner.
       for (const LambdaCapture& cap : le->captures()) {
         if (cap.getCaptureKind() != LCK_ByRef) continue;
         const auto* vd = llvm::cast<VarDecl>(cap.getCapturedVar());
-        if (written.contains(vd))
-          return "lambda argument writes '" + vd->getNameAsString() + "', captured by reference";
-        captured.push_back({nullptr, Mode::constRef, Path{vd, {}, vd->getNameAsString()}});
+        bool write = written.contains(vd);
+        if (write) {
+          bool own = vd->hasLocalStorage() && !vd->getType()->isReferenceType() && !refs_.contains(vd);
+          for (const Expr* other : c.args)
+            if (other != a && mentions(other, vd)) own = false;
+          if (c.object != nullptr && mentions(c.object, vd)) own = false;
+          if (!own) return "lambda argument writes '" + vd->getNameAsString() + "', captured by reference";
+        }
+        captured.push_back({nullptr, write ? Mode::mutRef : Mode::constRef, Path{vd, {}, vd->getNameAsString()}});
       }
       lambdaArgs_.insert(a);
     }
