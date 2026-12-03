@@ -543,7 +543,11 @@ is written through it is a write of that path (STN-26, G4).
 
 STN-32  Reference to a temporary  [allows]
 A local `const T&` bound to a temporary shall be allowed (the lifetime is
-extended).
+extended). The temporary, and every temporary in the initializer whose
+lifetime the reference extends, lives until the reference goes out of
+scope ([class.temporary]/6); the loan model shall end loans into them there,
+so a view or reference into such a temporary that is used after the scope
+of the reference (or after the range-for whose range it is) is rejected.
 
 STN-33  (removed)
 A local reference bound to an element (`t.players[i]`, a `const T&` getter)

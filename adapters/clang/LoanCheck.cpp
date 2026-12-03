@@ -863,6 +863,27 @@ class LoanChecker {
   }
 
   // Temporären som referensen v förlänger livstiden för, eller nullptr.
+  // Alla temporärer i v:s initierare som v förlänger livstiden för (också
+  // inuti, `std::string_view(make_string())` i en range-for i C++23).
+  static std::vector<Place> extendedTemporaries(const VarDecl& v) {
+    std::vector<Place> out;
+    if (v.getInit() == nullptr) return out;
+    struct Find : RecursiveASTVisitor<Find> {
+      const VarDecl* v;
+      std::vector<Place>* out;
+      bool shouldVisitImplicitCode() const { return true; }
+      bool VisitMaterializeTemporaryExpr(MaterializeTemporaryExpr* m) {
+        if (m->getExtendingDecl() == v) out->push_back(Place{rootOf(m, Root::extended), {}});
+        return true;
+      }
+      bool TraverseLambdaExpr(LambdaExpr*) { return true; }
+    } find;
+    find.v = &v;
+    find.out = &out;
+    find.TraverseStmt(const_cast<Expr*>(v.getInit()));
+    return out;
+  }
+
   static const MaterializeTemporaryExpr* extendedBy(const VarDecl& v) {
     const Expr* e = v.getInit();
     while (e != nullptr) {
@@ -4614,6 +4635,9 @@ class LoanChecker {
         const VarDecl* vd = le->getVarDecl();
         if (vd == nullptr) continue;
         Place dead{rootOf(vd, Root::object), {}};
+        // Temporärer som vd förlänger livstiden för dör med vd (en referens
+        // bunden till en temporär, range-for:s __range).
+        std::vector<Place> deadTemporaries = extendedTemporaries(*vd);
         if (checking_ && !error_) {
           std::set<const VarDecl*> live = last ? liveAt(last, s) : std::set<const VarDecl*>{};
           if (last == nullptr)
@@ -4621,10 +4645,17 @@ class LoanChecker {
           for (const VarDecl* v : live) {
             if (v == vd) continue;
             if (auto st = s.find(v); st != s.end())
-              for (int id : st->second)
+              for (int id : st->second) {
                 if (ends(dead, loans_[id].place))
                   fail(le->getTriggerStmt(), name(v) + " borrows '" + text(loans_[id].place) +
                                                  "', which goes out of scope while it is used later");
+                // Range-for:s egna __begin/__end dör med __range.
+                for (const Place& t : deadTemporaries)
+                  if (!(v->isImplicit() && vd->isImplicit()) && ends(t, loans_[id].place))
+                    fail(le->getTriggerStmt(), name(v) + " borrows " + text(loans_[id].place) + temporaryText(t) +
+                                                   ", which " + name(vd) + " keeps alive only until it goes out of scope, "
+                                                   "while it is used later");
+              }
           }
           selfLoanOrder(*vd, le->getTriggerStmt(), s);
         }
