@@ -613,3 +613,10 @@ with the harness giving it exactly N elements and no size assumption
 ([span.overview]: its size is N). An extent above --vector-bound shall not
 be translated, since loops over spans are bounded by it. The assumption for
 a dynamic span parameter shall name std::span.
+
+SLV-68  Spans from owned arrays
+When a std::span<const T> or std::span<const T, N> is created at a call from
+an owned array (T[N] or std::array<T, N>) that is a path, the translation
+shall point the span into the array with size N. An array with N above
+--vector-bound shall not be translated, since the called function's proof
+assumes a size within the bound.

@@ -4878,6 +4878,22 @@ class Translator {
     if (viewSpec(c.getType()) != nullptr) return viewConstruct(c);
     if (silverSpanSpec(c.getType()) != nullptr) {
       if (const Expr* src = spanSource(&c, ctx_)) return spanFrom(c.getType(), src);
+      if (c.getNumArgs() == 1) {
+        // SLV-68: från en ägd array (T[N] eller std::array<T, N>, en väg) pekar
+        // spanen in i arrayens struct. N > --vector-bound avvisas: den anropade
+        // funktionens bevis antar size <= gränsen.
+        const Expr* src = c.getArg(0)->IgnoreParenImpCasts();
+        if (const ConstantArrayType* at = ownedArray(src->getType());
+            at != nullptr && isPath(src) &&
+            ctx_.hasSameUnqualifiedType(at->getElementType(), spanElement(*silverSpanSpec(c.getType())))) {
+          uint64_t n = at->getSize().getZExtValue();
+          if (n > options_.vectorBound)
+            return fail("std::span from an array of " + std::to_string(n) + " elements above --vector-bound");
+          TRY(t, cType(c.getType()));
+          TRY(a, expr(src));
+          return "((" + t + "){" + std::to_string(n) + "ul, (" + a + ").v})";
+        }
+      }
       return fail("constructor of " + recordName(*ctor->getParent()));
     }
     if (const auto* spec = sequenceSpec(ctor->getParent())) {
