@@ -5,6 +5,7 @@
 #include "Dispatch.hpp"
 #include "HintAttributes.hpp"
 #include "Move.hpp"
+#include "OwningField.hpp"
 #include "LocalCheck.hpp"
 #include "Span.hpp"
 #include "StringLiteralArg.hpp"
@@ -342,6 +343,15 @@ bool isNullopt(QualType t) {
 }
 
 // Ett uttryck som är en väg (variabel, fält, *this, eller ett element via
+// this->f med f ett pekarfält (i Stone ett ägande fält, STN-106).
+bool thisPointerField(const Expr* e) {
+  e = strip(e);
+  if (const auto* c = dyn_cast<ImplicitCastExpr>(e); c != nullptr && c->getCastKind() == CK_LValueToRValue)
+    e = strip(c->getSubExpr());
+  const auto* m = dyn_cast<MemberExpr>(e);
+  return m != nullptr && m->isArrow() && isa<CXXThisExpr>(strip(m->getBase())) && isa<FieldDecl>(m->getMemberDecl()) &&
+         m->getType()->isPointerType();
+}
 // v[i] / *o / o-> på en väg): ett lvalue utan sidoeffekter, som kan
 // utvärderas två gånger. (Stone har redan underkänt sidoeffekter i index.)
 bool isPath(const Expr* e) {
@@ -350,11 +360,12 @@ bool isPath(const Expr* e) {
     e = strip(c->getSubExpr());
   if (isa<DeclRefExpr, CXXThisExpr>(e)) return true;
   if (const auto* u = dyn_cast<UnaryOperator>(e))
-    return u->getOpcode() == UO_Deref && isa<CXXThisExpr>(strip(u->getSubExpr()));
+    return u->getOpcode() == UO_Deref && (isa<CXXThisExpr>(strip(u->getSubExpr())) || thisPointerField(u->getSubExpr()));
   if (const auto* m = dyn_cast<MemberExpr>(e)) {
     if (!m->isArrow()) return isPath(m->getBase());
     const Expr* base = strip(m->getBase());
     if (isa<CXXThisExpr>(base)) return true;
+    if (thisPointerField(base)) return true;  // this->f->m, f ägande (SLV-75)
     if (const auto* c = dyn_cast<ImplicitCastExpr>(base); c != nullptr && c->getCastKind() == CK_LValueToRValue &&
                                                           isa<DeclRefExpr>(strip(c->getSubExpr())))
       return true;  // x->f, get_if-pekare
@@ -1584,6 +1595,88 @@ class Translator {
     return false;
   }
 
+  // --- Ägande pekarfält (SLV-75, STN-106) ----------------------------------
+  // Fältet `T* f` blir `{_Bool has; T v;}` som std::unique_ptr: new T(...) =
+  // {1, värdet}, en nollpekare = {0}, delete f = has = 0, *f och f->m kräver has.
+  // Stone garanterar att f bara används så, och bara genom this (utom i
+  // flyttfunktionerna).
+
+  const FieldDecl* owningField(const Expr* e) {
+    if (e == nullptr) return nullptr;
+    e = strip(e);
+    if (const auto* c = dyn_cast<ImplicitCastExpr>(e); c != nullptr && c->getCastKind() == CK_LValueToRValue)
+      e = strip(c->getSubExpr());
+    const auto* m = dyn_cast<MemberExpr>(e);
+    const FieldDecl* f = m != nullptr ? dyn_cast<FieldDecl>(m->getMemberDecl()) : nullptr;
+    return owning_.owning(f) ? f : nullptr;
+  }
+
+  Text ownedStruct(const FieldDecl& f) {
+    QualType t = f.getType()->getPointeeType().getUnqualifiedType();
+    if (t->isArrayType()) return fail("owning field '" + f.getNameAsString() + "' to an array");
+    if (const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+        rd != nullptr && rd->hasDefinition() && rd->getDefinition()->isPolymorphic())
+      return fail("owning field '" + f.getNameAsString() + "' to a polymorphic type (not translated yet)");
+    if (destroys(t))
+      return fail("owning field '" + f.getNameAsString() + "' to " + t.getAsString() +
+                  ", whose destruction runs a user-provided destructor (not translated yet)");
+    TRY(vt, cType(t));
+    std::string name = "struct o_" + ident(t.getCanonicalType().getAsString()) + "_" + hash8(vt);
+    if (types_.insert(name).second) out_.decls.emplace_back(name, name + " {\n  _Bool has;\n  " + vt + " v;\n};\n");
+    return name;
+  }
+
+  std::string ownedDeref(const std::string& o, const FieldDecl& f) {
+    return "(*(__CPROVER_assert(" + o + ".has, " + quoted("owning field '" + f.getNameAsString() + "' is not null") +
+           "), &" + o + ".v))";
+  }
+
+  // Värdet som ett ägande fält får: new T(...), en nollpekare.
+  Text ownedValue(const FieldDecl& f, const Expr* e) {
+    TRY(ct, ownedStruct(f));
+    QualType t = f.getType()->getPointeeType().getUnqualifiedType();
+    if (const auto* d = dyn_cast<CXXDefaultInitExpr>(e->IgnoreImplicit())) e = d->getExpr();
+    if (e->isNullPointerConstant(ctx_, Expr::NPC_ValueDependentIsNotNull) != Expr::NPCK_NotNull)
+      return "((" + ct + "){0})";
+    const auto* n = dyn_cast<CXXNewExpr>(e->IgnoreImplicit());
+    if (n == nullptr) return fail("this value of the owning field '" + f.getNameAsString() + "' (not translated yet)");
+    if (n->isArray() || n->getNumPlacementArgs() != 0) return fail("this new-expression");
+    const Expr* init = n->getInitializer();
+    if (init == nullptr) return fail("new-expression without an initializer (not translated yet)");
+    std::string v;
+    if (const auto* pl = dyn_cast<ParenListExpr>(init)) {
+      if (pl->getNumExprs() != 1) return fail("new-expression with these arguments (not translated yet)");
+      init = pl->getExpr(0);
+    }
+    if (const auto* il = dyn_cast<InitListExpr>(init); il != nullptr && !t->isRecordType()) {
+      if (il->getNumInits() == 0) {
+        TRY(z, valueInit(t));
+        v = z;
+      } else if (il->getNumInits() == 1) {
+        TRY(x, convertedTo(il->getInit(0), t));
+        v = x;
+      } else {
+        return fail("new-expression with these arguments");
+      }
+    } else if (t->isRecordType()) {
+      TRY(x, expr(init));
+      v = x;
+    } else if (isa<CXXScalarValueInitExpr, ImplicitValueInitExpr>(init)) {
+      TRY(z, valueInit(t));
+      v = z;
+    } else {
+      TRY(x, convertedTo(init, t));
+      v = x;
+    }
+    return "((" + ct + "){1, " + v + "})";
+  }
+
+  // Initieraren för ett fält (standardinitierare, initieringslistan).
+  Text fieldInit(const FieldDecl& f, const Expr* e) {
+    if (owning_.owning(&f)) return ownedValue(f, e);
+    return expr(e);
+  }
+
   Text uniqueStruct(const ClassTemplateSpecializationDecl& spec) {
     const TemplateArgumentList& args = spec.getTemplateArgs();
     if (args.size() != 2 || args[0].getKind() != TemplateArgument::Type) return fail("type " + recordName(spec));
@@ -2067,6 +2160,9 @@ class Translator {
           TRY(pt, cType(ref->getPointeeType().getUnqualifiedType()));
           ft = pt + "*";
         }
+      } else if (owning_.owning(f)) {
+        TRY(t, ownedStruct(*f));
+        ft = t;
       } else {
         TRY(t, cType(f->getType()));
         ft = t;
@@ -2755,7 +2851,7 @@ class Translator {
     for (const FieldDecl* f : rd->fields()) {
       std::string v;
       if (f->hasInClassInitializer()) {
-        TRY(x, expr(f->getInClassInitializer()));
+        TRY(x, fieldInit(*f, f->getInClassInitializer()));
         v = x;
       } else {
         TRY(x, valueInit(f->getType()));
@@ -4136,6 +4232,11 @@ class Translator {
                  ";\n";
           continue;
         }
+        if (owning_.owning(f)) {
+          std::string inner = assumeValid(f->getType()->getPointeeType(), field + ".v");
+          if (!inner.empty()) out += "  if (" + field + ".has) {\n" + inner + "  }\n";
+          continue;
+        }
         out += assumeValid(f->getType(), field);
       }
     return out;
@@ -4272,6 +4373,12 @@ class Translator {
       TRY(x, expr(p->getSubExpr()));
       return "(" + x + ")";
     }
+    if (const auto* d = dyn_cast<CXXDeleteExpr>(e)) {  // SLV-75: delete f (T utan egen destruktor)
+      const FieldDecl* f = owningField(d->getArgument());
+      if (f == nullptr || d->isArrayForm()) return fail("delete-expression");
+      TRY(x, expr(d->getArgument()));
+      return "(" + x + ".has = 0, (void)0)";
+    }
     if (const auto* w = dyn_cast<ExprWithCleanups>(e)) return expr(w->getSubExpr());
     if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(e)) return expr(m->getSubExpr());
     if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(e)) return expr(b->getSubExpr());
@@ -4316,6 +4423,22 @@ class Translator {
         const auto* dr = dyn_cast<DeclRefExpr>(strip(b->getLHS()));
         const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
         if (vd == nullptr || !observing_.contains(vd)) return fail("assignment to a pointer");
+      }
+      // SLV-75: ett ägande fält jämfört med null, eller tilldelat.
+      if (b->isEqualityOp() && (owningField(b->getLHS()) != nullptr || owningField(b->getRHS()) != nullptr)) {
+        const Expr* f = owningField(b->getLHS()) != nullptr ? b->getLHS() : b->getRHS();
+        const Expr* other = f == b->getLHS() ? b->getRHS() : b->getLHS();
+        if (other->isNullPointerConstant(ctx_, Expr::NPC_ValueDependentIsNotNull) == Expr::NPCK_NotNull)
+          return fail("comparison of an owning field with a pointer");
+        TRY(x, expr(f));
+        return std::string(b->getOpcode() == BO_EQ ? "!" : "") + "(" + x + ").has";
+      }
+      if (b->getOpcode() == BO_Assign) {
+        if (const FieldDecl* f = owningField(b->getLHS())) {
+          TRY(l, expr(b->getLHS()));
+          TRY(r, ownedValue(*f, b->getRHS()));
+          return "(" + l + " = " + r + ")";
+        }
       }
       // SLV-50: bara jämförelse med null; två objekt är aldrig samma i beviset.
       if (b->isEqualityOp() && b->getLHS()->getType()->isPointerType() &&
@@ -4379,6 +4502,7 @@ class Translator {
       }
       case CK_PointerToBoolean: {
         TRY(x, expr(sub));
+        if (owningField(sub) != nullptr) return "(" + x + ").has";
         return "(" + x + " != 0)";
       }
       case CK_NullToPointer:
@@ -4601,6 +4725,10 @@ class Translator {
       if (self_ == Self::none) return fail("'this' outside a method");
       return selfIsPointer() ? "self->" + name : "self." + name;
     }
+    if (const FieldDecl* of = m.isArrow() ? owningField(base) : nullptr) {  // this->f->m (SLV-75)
+      TRY(b, expr(base));
+      return ownedDeref(b, *of) + "." + name;
+    }
     if (m.isArrow() && !isThis(m.getBase()) && isa<DeclRefExpr>(m.getBase()->IgnoreParenImpCasts())) {  // x->f, get_if
       TRY(b, expr(m.getBase()));
       return b + "->" + name;
@@ -4655,6 +4783,7 @@ class Translator {
       case UO_PostInc: return "(" + x + "++)";
       case UO_PostDec: return "(" + x + "--)";
       case UO_Deref: {  // get_if-pekare och observerande pekare (Stone har kontrollerat null)
+        if (const FieldDecl* f = owningField(u.getSubExpr())) return ownedDeref(x, *f);
         const auto* dr = dyn_cast<DeclRefExpr>(u.getSubExpr()->IgnoreParenImpCasts());
         const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
         if (vd == nullptr || (!nullables_.contains(vd) && !observing_.contains(vd)))
@@ -5052,7 +5181,7 @@ class Translator {
         out += at + field + " = " + varName(*p, p->getFunctionScopeIndex()) + ";\n";
         continue;
       }
-      TRY(x, expr(e));
+      TRY(x, fieldInit(*f, e));
       out += at + field + " = " + x + ";\n";
     }
     return out;
@@ -5171,7 +5300,7 @@ class Translator {
     for (const FieldDecl* f : rd.fields()) {
       std::string v;
       if (f->hasInClassInitializer()) {
-        TRY(x, expr(f->getInClassInitializer()));
+        TRY(x, fieldInit(*f, f->getInClassInitializer()));
         v = x;
       } else if (optionalSpec(f->getType()) || sequenceSpec(f->getType())) {
         TRY(z, zero(f->getType()));
@@ -6172,6 +6301,7 @@ class Translator {
   std::string postCheck_;   // assert av eftervillkoret vid return (tomt = inget)
   bool inContract_ = false;  // översätter PRE/POST: anrop noteras i contractCallees
   std::set<std::string> types_;        // deklarerade structar och hjälpfunktioner
+  OwningFields owning_;                // SLV-75: ägande pekarfält (STN-106)
   // SLV-74: destruktoranrop för lokaler med egen destruktor, ett omfång per
   // block; break/continue förstör omfången innanför loopen/switchen.
   std::vector<std::vector<std::string>> scopes_;

@@ -63,7 +63,7 @@ STONE = re.compile(r"has been deleted|outside its lifetime|lifetime has ended|un
                    r"temporary|union with active member|delete of")
 RUNTIME = re.compile(r"outside the range of representable|division by zero|remainder by zero|"
                      r"one-past-the-end|cannot refer to element|null pointer|shift|out of bounds|"
-                     r"__glibcxx_assert_fail|outside the valid range")
+                     r"__glibcxx_assert_fail|outside the valid range|assertion failed during evaluation")
 CANNOT = re.compile(r"non-constexpr|non-const variable|not allowed in a constant expression|non-literal|"
                     r"cannot be used in a constant expression|maximum|undefined function|virtual base|"
                     r"reinterpret_cast|volatile|inline assembly|visible outside that expression|"

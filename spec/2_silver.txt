@@ -678,3 +678,15 @@ declarations outside a block, range-for variables, explicit destructor
 calls, non-const std operations on objects (or arguments not bound to a
 const reference) whose type runs one, and memberwise assignment of a class
 with such a std member.
+
+SLV-75  Owning pointer fields
+An owning field `T* f` (STN-106) shall be translated like a
+`std::unique_ptr<T>`, as `{_Bool has; T v;}`: `new T(...)` and `new T{...}`
+as a non-empty value constructed from the initializer (the allocation is
+assumed to succeed: operator new is trusted), a null pointer constant as an
+empty value, `delete f` as making it empty, a test of f or a comparison of f
+with a null pointer constant as a test of has, and `*f` and `f->m` with a
+check that it is not empty. An owning field to an array, to a polymorphic
+type or to a type whose destruction runs a user-provided destructor, and a
+class with user-provided copy or move functions (SLV-40), shall not be
+translated yet.
