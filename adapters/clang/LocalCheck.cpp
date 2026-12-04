@@ -594,6 +594,14 @@ class TypeRules {
   // Värde eller lånevärde.
   bool isValueOrLoan(QualType t) { return isValueType(t) || isLoanValue(t); }
 
+  // STN-160: en observerande pekare (STN-112) till en icke-polymorf typ, som
+  // element i en betrodd std-mall eller som range-for-variabel över en sådan.
+  bool observingPointer(QualType t) {
+    if (t.isNull() || !t->isPointerType() || !isLoanValue(t)) return false;
+    const CXXRecordDecl* rd = t->getPointeeType()->getAsCXXRecordDecl();
+    return rd == nullptr || !rd->hasDefinition() || !rd->getDefinition()->isPolymorphic();
+  }
+
   // STN-123: en skrivbar vy, en typ vars const är grunt. En pekare till ett
   // icke-const objekt (inte void); en std-typ med en publik const-metod som ger icke-const
   // T&/T* eller en skrivbar vy som värde (std::span<T>, iteratorer över
@@ -1086,6 +1094,10 @@ class TypeRules {
       return std::nullopt;
     }
     if (a.getKind() != TemplateArgument::Type) return std::nullopt;  // heltal o.d.
+    // STN-160: en observerande pekare (lånevärde, STN-39/112) som element i
+    // en betrodd std-mall (`std::vector<const Pass*>`): lånen och null följer
+    // lånemodellen, som för en behållare av vyer (STN-93).
+    if (observingPointer(a.getAsType())) return std::nullopt;
     if (auto w = whyNotValue(a.getAsType()))
       return "template argument " + typeName(a.getAsType()) + " of " + owner +
              " is not a value type" + *w;
@@ -1603,6 +1615,8 @@ class Checker {
     if (innerList) {
       if (auto w = types_.whyNotListElement(ref->getPointeeType()))
         return "range-for variable '" + var->getNameAsString() + "' has type " + types_.typeName(vt) + *w;
+    } else if (types_.observingPointer(ref ? ref->getPointeeType() : vt)) {
+      // STN-160: elementet är en pekare (`for (const Pass* p : positive)`).
     } else if (auto w = ref != nullptr && ref->getPointeeType()->isConstantArrayType()
                             ? types_.whyNotOwnedArray(ref->getPointeeType())  // en rad i m[N][M]
                             : types_.whyNotValue(ref ? ref->getPointeeType() : vt)) {

@@ -41,9 +41,9 @@ void index_assign(std::map<int, int>& index, int key) {
 // corpus/147_call_results.cpp.
 
 // 12. Vektor av pekare till const-element i en const&-parameter, som lever
-// kortare än parametern (en lista av lån).
-// rules: STN-14
-// expect: not-stone: is not a value type
+// kortare än parametern (en lista av lån). Godtas (STN-160, korpus 294).
+// rules: STN-14, STN-160
+// expect: stone: assuming
 int count_positive(const std::vector<Pass>& passes) {
   std::vector<const Pass*> positive;
   for (const Pass& p : passes)

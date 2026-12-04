@@ -1962,3 +1962,14 @@ object shall be replaced by the loans of the assigned value instead of
 growing (STN-93): `Cursor c{a, 0}; c.text = b;` then borrows only b. A
 conditional assignment still joins both sets, and an object with two
 loan-bearing fields still grows.
+
+STN-160  Containers of observing pointers
+An observing pointer (STN-112: `T*` or `const T*` to a value type or a
+non-polymorphic object type) shall be allowed as a type argument of a
+trusted std template (`std::vector<const Pass*>`) and as a range-for
+variable over such a container. The loan model follows the loans of the
+elements as for a container of views (STN-93): an insertion adds what the
+inserted pointer borrows. An element is a pointer that may be null: a call
+that gives a reference to a stored pointer (`v[0]`, `*it`) may be null
+unless that place is known to be non-null, so a dereference needs a test
+first (`for (const Pass* p : positive) if (p != nullptr) ...`).

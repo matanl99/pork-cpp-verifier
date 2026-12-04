@@ -3994,6 +3994,19 @@ class LoanChecker {
     // ([pointer.conversion], [ptr.launder]), null eller inte. En std-metod som
     // ger en pekare (begin() på en initializer_list, data()) är en iterator: om
     // den är giltig är en intervallfråga (Silver), som för std-iteratorer.
+    // STN-160: ett anrop som ger en referens till en lagrad pekare (`v[0]`,
+    // `*it` på en behållare av pekare): ett element, null som elementen
+    // (känt icke-null efter insättning av icke-null, annars kanske null).
+    if (const auto* call = dyn_cast<CallExpr>(e); call != nullptr && call->isGLValue()) {
+      std::vector<PlaceRef> at = places(e, s);
+      if (at.empty()) return Null::maybe;
+      for (const PlaceRef& r : at) {
+        Place p = norm(r.place);
+        if (s.full.contains(p)) continue;
+        return Null::maybe;
+      }
+      return Null::no;
+    }
     if (const auto* call = dyn_cast<CallExpr>(e)) {
       const FunctionDecl* callee = call->getDirectCallee();
       if (callee == nullptr) return Null::maybe;
