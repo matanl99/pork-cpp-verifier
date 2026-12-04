@@ -871,3 +871,16 @@ A return statement in a lambda body shall be translated with the return
 type of the lambda's call operator, not that of the enclosing function. A
 lambda that returns a pointer shall not be translated ("not translated
 yet").
+
+SLV-95  Algorithms over iterator ranges
+std::copy(first, last, d_first), std::fill(first, last, v),
+std::reverse(first, last), std::sort(first, last) without a comparator,
+std::ranges::sort(c) without comparator or projection, and
+std::accumulate(first, last, init) without an operation, over a
+std::vector or std::string with scalar elements (copy and fill: any scalar),
+shall be translated as loops, with their preconditions checked as
+findings: [first, last) a valid range in one container, the destination
+holds last - first elements from d_first and d_first is not in [first,
+last) ([alg.copy]), and for floating-point elements of sort no NaN
+([alg.sorting]). accumulate computes init + each element in order, so its
+overflow is a finding of the call.

@@ -3897,6 +3897,7 @@ class Translator {
     if (const auto* c = dyn_cast<CallExpr>(e)) {
       if (std::optional<std::expected<Iter, std::string>> f = extremeLoop(*c)) return *f;
       if (std::optional<std::expected<Iter, std::string>> f = findLoop(*c)) return *f;
+      if (std::optional<std::expected<Iter, std::string>> f = copyLoop(*c)) return *f;
       if (std::optional<std::expected<Iter, std::string>> st = iterStep(*c)) return *st;
     }
     return fail("iterator expression (not translated yet)");
@@ -4044,6 +4045,144 @@ class Translator {
                               "]; " + o + ".size = " + o + ".size + " + n + "; } " + f + "; })"};
     }
     return fail(seq + "::" + member + " with these arguments (not translated yet)");
+  }
+
+  // P-29 (testsamlingen 2026-12-04): algoritmer som skriver eller tar ett
+  // delintervall, över std::vector/std::string med skalära element. Förvillkoren
+  // ([alg.copy], [alg.fill], [alg.reverse], [alg.sort], [accumulate]): [first,
+  // last) ett giltigt intervall, målet rymmer det, och för copy att d_first
+  // inte ligger i [first, last).
+  struct AlgoRange {
+    Iter first, last;
+    std::string o, f, l, et;
+    const ClassTemplateSpecializationDecl* spec;
+  };
+  std::expected<AlgoRange, std::string> algoRange(const std::string& n, const Expr* x, const Expr* y, bool scalar) {
+    auto p = iterPair(x, y);
+    if (!p) return std::unexpected(n + ": " + p.error());
+    const auto* spec = sequenceSpec(p->first.container->getType());
+    if (spec == nullptr) return fail(n + " over this container (not translated yet)");
+    QualType et = optionalValue(*spec).getCanonicalType();
+    if (scalar && !et->isIntegralOrEnumerationType() && !et->isRealFloatingType())
+      return fail(n + " with a non-scalar element type (not translated yet)");
+    if (!et->isScalarType()) return fail(n + " with a non-scalar element type (not translated yet)");
+    TRY(o, expr(p->first.container));
+    TRY(ct, cType(et));
+    std::string k = std::to_string(++loops_);
+    return AlgoRange{p->first, p->second, o, "pork_af" + k, "pork_al" + k, ct, spec};
+  }
+  std::string rangeHead(const AlgoRange& r, const std::string& n) const {
+    return "unsigned long " + r.f + " = " + r.first.index + "; unsigned long " + r.l + " = " + r.last.index +
+           "; __CPROVER_assert(" + r.f + " <= " + r.l + " && " + r.l + " <= " + r.o + ".size, " +
+           quoted("precondition of '" + n + "': [first, last) is a valid range") + "); ";
+  }
+  // Loopvillkoret: inom intervallet och modellens storlek.
+  std::string inRange(const AlgoRange& r, const std::string& i) const {
+    return i + " < " + r.l + " && " + i + " < " + r.o + ".size && " + i + " < " + bound();
+  }
+
+  // std::copy(first, last, d_first): resultatet är d_first + (last - first).
+  std::optional<std::expected<Iter, std::string>> copyLoop(const CallExpr& c) {
+    const FunctionDecl* fd = c.getDirectCallee();
+    if (fd == nullptr || isa<CXXOperatorCallExpr>(c) || fd->getQualifiedNameAsString() != "std::copy") return std::nullopt;
+    const std::string n = "std::copy";
+    if (c.getNumArgs() != 3) return fail(n + " with these arguments (not translated yet)");
+    auto r = algoRange(n, c.getArg(0), c.getArg(1), false);
+    if (!r) return std::unexpected(r.error());
+    auto d = iterOf(c.getArg(2));
+    if (!d) return std::unexpected(n + ": " + d.error());
+    const auto* dspec = sequenceSpec(d->container->getType());
+    if (dspec == nullptr || !ctx_.hasSameType(optionalValue(*dspec).getCanonicalType(), optionalValue(*r->spec).getCanonicalType()))
+      return fail(n + " into another element type (not translated yet)");
+    TRY(dobj, expr(d->container));
+    std::string k = std::to_string(loops_);
+    std::string dd = "pork_ad" + k, i = "pork_ai" + k;
+    std::string overlap = dobj == r->o ? "__CPROVER_assert(!(" + r->f + " <= " + dd + " && " + dd + " < " + r->l + "), " +
+                                             quoted("precondition of 'std::copy': d_first is not in [first, last)") + "); "
+                                       : "";
+    return Iter{d->container,
+                "({ " + rangeHead(*r, n) + "unsigned long " + dd + " = " + d->index + "; __CPROVER_assert(" + dd +
+                    " <= " + dobj + ".size && " + r->l + " - " + r->f + " <= " + dobj + ".size - " + dd + ", " +
+                    quoted("precondition of 'std::copy': the destination holds [first, last)") + "); " + overlap +
+                    "for (unsigned long " + i + " = " + r->f + "; " + inRange(*r, i) + " && " + dd + " + (" + i +
+                    " - " + r->f + ") < " + dobj + ".size; ++" + i + ") " + dobj + ".data[" + dd + " + (" + i + " - " +
+                    r->f + ")] = " + r->o + ".data[" + i + "]; " + dd + " + (" + r->l + " - " + r->f + "); })"};
+  }
+
+  // std::fill, std::reverse, std::sort (operator<), std::ranges::sort(c),
+  // std::accumulate(first, last, init).
+  std::optional<Text> algoCall(const CallExpr& c) {
+    const FunctionDecl* fd = c.getDirectCallee();
+    if (fd == nullptr) return std::nullopt;
+    std::string n = fd->getQualifiedNameAsString();
+    const Expr* first = nullptr;
+    const Expr* last = nullptr;
+    const Expr* whole = nullptr;  // ranges::sort(c)
+    if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(&c)) {
+      if (oc->getOperator() != OO_Call || n != "std::ranges::__sort_fn::operator()") return std::nullopt;
+      n = "std::ranges::sort";
+      bool defaults = true;  // jämförare och projektion som standardargument (less, identity)
+      for (unsigned i = 2; i < c.getNumArgs(); ++i) defaults = defaults && isa<CXXDefaultArgExpr>(c.getArg(i));
+      if (c.getNumArgs() < 2 || !defaults || sequenceSpec(c.getArg(1)->getType()) == nullptr || !stablePath(c.getArg(1)))
+        return Text(fail(n + " with these arguments (not translated yet)"));
+      whole = c.getArg(1);
+    } else if (n == "std::fill" || n == "std::reverse" || n == "std::sort" || n == "std::accumulate") {
+      unsigned want = n == "std::reverse" || n == "std::sort" ? 2 : 3;
+      if (c.getNumArgs() != want) return Text(fail(n + " with these arguments (not translated yet)"));
+      first = c.getArg(0);
+      last = c.getArg(1);
+    } else {
+      return std::nullopt;
+    }
+    AlgoRange r;
+    if (whole != nullptr) {
+      const auto* spec = sequenceSpec(whole->getType());
+      QualType et = optionalValue(*spec).getCanonicalType();
+      if (!et->isIntegralOrEnumerationType() && !et->isRealFloatingType())
+        return Text(fail(n + " with a non-scalar element type (not translated yet)"));
+      TRY(o, expr(whole));
+      TRY(ct, cType(et));
+      std::string k = std::to_string(++loops_);
+      r = AlgoRange{{whole, "0ul"}, {whole, "(" + o + ").size"}, o, "pork_af" + k, "pork_al" + k, ct, spec};
+    } else {
+      auto ar = algoRange(n, first, last, n != "std::fill");
+      if (!ar) return Text(std::unexpected(ar.error()));
+      r = *ar;
+    }
+    std::string k = std::to_string(loops_);
+    std::string i = "pork_ai" + k, j = "pork_aj" + k, t = "pork_at" + k;
+    std::string head = rangeHead(r, n);
+    if (n == "std::fill") {
+      TRY(v, expr(c.getArg(2)));
+      return Text("({ " + head + r.et + " " + t + " = " + v + "; for (unsigned long " + i + " = " + r.f + "; " +
+                  inRange(r, i) + "; ++" + i + ") " + r.o + ".data[" + i + "] = " + t + "; })");
+    }
+    if (n == "std::accumulate") {
+      QualType rt = c.getType().getCanonicalType();
+      if (!rt->isIntegralOrEnumerationType() && !rt->isRealFloatingType())
+        return Text(fail(n + " with a non-scalar result (not translated yet)"));
+      TRY(rct, cType(rt));
+      TRY(init, expr(c.getArg(2)));
+      return Text("({ " + head + rct + " " + t + " = " + init + "; for (unsigned long " + i + " = " + r.f + "; " +
+                  inRange(r, i) + "; ++" + i + ") " + t + " = " + t + " + " + r.o + ".data[" + i + "]; " + t + "; })");
+    }
+    if (n == "std::reverse")
+      return Text("({ " + head + "for (unsigned long " + i + " = 0; " + i + " < (" + r.l + " - " + r.f + ") / 2 && " +
+                  r.l + " <= " + r.o + ".size && " + i + " < " + bound() + "; ++" + i + ") { " + r.et + " " + t +
+                  " = " + r.o + ".data[" + r.f + " + " + i + "]; " + r.o + ".data[" + r.f + " + " + i + "] = " + r.o +
+                  ".data[" + r.l + " - 1 - " + i + "]; " + r.o + ".data[" + r.l + " - 1 - " + i + "] = " + t + "; } })");
+    // sort: insättningssortering. För flyttal är < en strikt svag ordning
+    // bara utan NaN ([alg.sorting]).
+    std::string nan;
+    if (optionalValue(*r.spec)->isRealFloatingType())
+      nan = "for (unsigned long " + i + " = " + r.f + "; " + inRange(r, i) + "; ++" + i + ") __CPROVER_assert(" + r.o +
+            ".data[" + i + "] == " + r.o + ".data[" + i + "], " +
+            quoted("precondition of '" + n + "': operator< is a strict weak ordering (no NaN)") + "); ";
+    return Text("({ " + head + nan + "for (unsigned long " + i + " = " + r.f + " + 1; " + inRange(r, i) + "; ++" + i +
+                ") { " + r.et + " " + t + " = " + r.o + ".data[" + i + "]; unsigned long " + j + " = " + i +
+                "; while (" + j + " > " + r.f + " && " + t + " < " + r.o + ".data[" + j + " - 1]) { " + r.o +
+                ".data[" + j + "] = " + r.o + ".data[" + j + " - 1]; " + j + " = " + j + " - 1; } " + r.o + ".data[" +
+                j + "] = " + t + "; } })");
   }
 
   // std::max_element / std::min_element(first, last) utan jämförare, för
@@ -4497,6 +4636,11 @@ class Translator {
         if (!*st) return Text(std::unexpected((*st).error()));
         return Text((*st)->index);
       }
+    if (auto r = copyLoop(c)) {
+      if (!*r) return Text(std::unexpected((*r).error()));
+      return Text((*r)->index);
+    }
+    if (auto r = algoCall(c)) return *r;
     return Text(fail("iterator operation " + (f != nullptr ? f->getQualifiedNameAsString() : std::string("call")) +
                      " (not translated yet)"));
   }
