@@ -231,3 +231,32 @@ TEST_F(CachingProverTest, FindingsUnderAConflictLimitAreNotSaved) {
   ASSERT_TRUE(r.has_value());
   EXPECT_EQ(r->size(), 2u);
 }
+
+// Fynd 4 (granskning av cache/process 2026-12-04): en timeout skriver inte
+// över ett bevis som en samtidig körning sparade under tiden.
+namespace {
+class RacingProver : public CountingProver {
+ public:
+  std::string dir;
+  ProofResult prove(const std::string& program) override {
+    ++calls;
+    CountingProver other;  // samma konfiguration, bevisar på en gång
+    other.config = config;
+    other.timeout = 30;
+    (void)CachingProver(other, {dir, false}).prove(program);
+    return std::unexpected(ProverError{"timed out after 3 s", true});
+  }
+};
+}  // namespace
+
+TEST_F(CachingProverTest, TimeoutDoesNotOverwriteAnAnswerSavedMeanwhile) {
+  RacingProver racing;
+  racing.dir = dir;
+  racing.timeout = 3;
+  auto r = CachingProver(racing, {dir, false}).prove("p");
+  EXPECT_FALSE(r.has_value());  // den egna körningen slog i gränsen
+  inner.timeout = 3;
+  auto again = make().prove("p");  // det sparade beviset står kvar
+  EXPECT_TRUE(again.has_value());
+  EXPECT_EQ(inner.calls, 0);
+}

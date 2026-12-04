@@ -150,6 +150,19 @@ ProofResult CachingProver::prove(const std::string& program) {
   if (r && !r->empty() && inner_.conflictLimit() != 0) return r;
   if (!r && r.error().timedOut) ++timeouts_;
 
+  // Fynd 4 (granskning av cache/process 2026-12-04): en samtidig körning kan
+  // ha sparat något bättre under tiden. Ett svar (bevisat eller fynd) vinner
+  // över timeout och "gav upp", och en högre gräns över en lägre.
+  if (auto buf = llvm::MemoryBuffer::getFile(path))
+    if (auto old = fromJson((*buf)->getBuffer())) {
+      if (old->result && !r) return r;
+      if (!old->result && !r) {
+        if (gaveUp(old->result) && gaveUp(r) && old->result.error().gaveUpAt >= r.error().gaveUpAt) return r;
+        if (!gaveUp(old->result) && !gaveUp(r) && (old->timeoutLimit == 0 || old->timeoutLimit >= inner_.timeoutSeconds()))
+          return r;
+      }
+    }
+
   // Skriv till en temporärfil i samma katalog och flytta den på plats.
   // Misslyckas det är svaret ändå rätt; det sparas bara inte.
   if (llvm::sys::fs::create_directories(llvm::sys::path::parent_path(path))) return r;

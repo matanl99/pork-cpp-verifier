@@ -4,6 +4,7 @@
 #include <llvm/Support/MemoryBuffer.h>
 #include <llvm/Support/Path.h>
 #include <llvm/Support/Program.h>
+#include <llvm/Support/Signals.h>
 #include <llvm/Support/raw_ostream.h>
 
 #include <set>
@@ -14,6 +15,9 @@
 #include <vector>
 
 #include <signal.h>
+#include <cstring>
+#include <sys/syscall.h>
+#include <fcntl.h>
 #include <unistd.h>
 
 extern char** environ;
@@ -21,12 +25,16 @@ extern char** environ;
 namespace pork::process {
 
 TempFile::~TempFile() {
-  if (!path.empty() && !keep) llvm::sys::fs::remove(path);
+  if (path.empty() || keep) return;
+  llvm::sys::DontRemoveFileOnSignal(path);
+  llvm::sys::fs::remove(path);
 }
 
 std::expected<void, std::string> makeTemp(TempFile& t, const char* suffix) {
   if (auto ec = llvm::sys::fs::createTemporaryFile("pork-silver", suffix, t.path))
     return std::unexpected("cannot create temporary file: " + ec.message());
+  // Fynd 1: också vid Ctrl-C/SIGTERM (LLVM:s signalhanterare).
+  llvm::sys::RemoveFileOnSignal(t.path);
   return {};
 }
 
@@ -135,6 +143,90 @@ bool cancelled() { return cancelFlag != nullptr && cancelFlag->load(); }
 CancelScope::CancelScope(const std::atomic<bool>& flag) : previous_(cancelFlag) { cancelFlag = &flag; }
 CancelScope::~CancelScope() { cancelFlag = previous_; }
 
+namespace {
+
+// Fynd 1 (granskning av cache/process 2026-12-04): bevisarna körs i en egen
+// session (setsid) och får inte terminalens SIGINT. Dör pork (Ctrl-C,
+// SIGTERM, SIGHUP) ska grupperna dödas och deras TMPDIR tömmas, annars räknar
+// en lösare vidare med upp till --silver-memory och lämnar CNF-filer kvar.
+// Hanteraren använder bara asynkront signalsäkra anrop: kill, open,
+// getdents64, unlinkat, rmdir.
+constexpr std::size_t kSlots = 256;
+struct Slot {
+  std::atomic<pid_t> group{0};
+  char dir[512] = {};
+};
+Slot slots[kSlots];
+
+void emptyDirectory(const char* dir) {
+  int fd = ::open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  if (fd < 0) return;
+  alignas(8) char buf[4096];
+  for (;;) {
+    long n = ::syscall(SYS_getdents64, fd, buf, sizeof buf);
+    if (n <= 0) break;
+    for (long off = 0; off < n;) {
+      const char* rec = buf + off;
+      unsigned short reclen;
+      std::memcpy(&reclen, rec + 16, sizeof reclen);
+      const char* entry = rec + 19;
+      if (std::strcmp(entry, ".") != 0 && std::strcmp(entry, "..") != 0) ::unlinkat(fd, entry, 0);
+      off += reclen;
+    }
+  }
+  ::close(fd);
+  ::rmdir(dir);
+}
+
+struct sigaction previousActions[3];
+constexpr int kSignals[3] = {SIGINT, SIGTERM, SIGHUP};
+
+void onTerminate(int sig) {
+  for (Slot& s : slots)
+    if (pid_t g = s.group.load(); g > 0) ::kill(-g, SIGKILL);
+  for (Slot& s : slots)
+    if (s.group.load() != 0 && s.dir[0] != 0) emptyDirectory(s.dir);
+  for (std::size_t k = 0; k < 3; ++k)
+    if (kSignals[k] == sig) ::sigaction(sig, &previousActions[k], nullptr);
+  ::raise(sig);  // den tidigare hanteringen (LLVM:s städning, eller avslut)
+}
+
+void installTerminateHandler() {
+  static std::once_flag once;
+  std::call_once(once, [] {
+    for (std::size_t k = 0; k < 3; ++k) {
+      struct sigaction sa = {};
+      sa.sa_handler = onTerminate;
+      sigemptyset(&sa.sa_mask);
+      ::sigaction(kSignals[k], &sa, &previousActions[k]);
+    }
+  });
+}
+
+// En plats i registret så länge en bevisare körs.
+struct Registered {
+  Slot* slot = nullptr;
+  Registered(pid_t group, llvm::StringRef dir) {
+    if (group <= 0) return;  // utan egen grupp (inget setsid) finns inget att döda som grupp
+    for (Slot& s : slots) {
+      pid_t expected = 0;
+      // Reservera med -1 (hanteraren dödar bara > 0) tills katalogen är skriven.
+      if (!s.group.compare_exchange_strong(expected, -1)) continue;
+      std::size_t n = std::min(dir.size(), sizeof s.dir - 1);
+      std::memcpy(s.dir, dir.data(), n);
+      s.dir[n] = 0;
+      s.group.store(group);
+      slot = &s;
+      return;
+    }
+  }
+  ~Registered() {
+    if (slot != nullptr) slot->group.store(0);
+  }
+};
+
+}  // namespace
+
 std::expected<int, ProverError> run(llvm::StringRef name, llvm::StringRef program,
                                     llvm::ArrayRef<llvm::StringRef> args,
                                     llvm::ArrayRef<std::optional<llvm::StringRef>> redirects, Limits limits) {
@@ -173,6 +265,13 @@ std::expected<int, ProverError> run(llvm::StringRef name, llvm::StringRef progra
   // fortfarande bevisarens och gruppen dess.
   static const llvm::ErrorOr<std::string> prlimit = llvm::sys::findProgramByName("prlimit");
   static const llvm::ErrorOr<std::string> setsid = llvm::sys::findProgramByName("setsid");
+  // Fynd 5: utan setsid dödas bara bevisaren vid tidsgränsen, inte lösaren.
+  static std::once_flag noSetsid;
+  if (!setsid)
+    std::call_once(noSetsid, [] {
+      llvm::errs() << "pork: setsid (util-linux) not found: a solver started by the prover may outlive a timeout\n";
+    });
+  installTerminateHandler();
   std::vector<llvm::StringRef> argv;
   llvm::StringRef exe = program;
   if (prlimit) {
@@ -194,8 +293,14 @@ std::expected<int, ProverError> run(llvm::StringRef name, llvm::StringRef progra
   if (failed || pi.Pid == llvm::sys::ProcessInfo::InvalidPid)
     return std::unexpected(ProverError{"cannot run " + name.str() + ": " + err});
   // setsid execar bevisaren i samma process (den är inte gruppledare), så pid = grupp.
+  Registered registered(setsid ? pi.Pid : 0, tmp.path);
+  // Bevisaren är redan skördad när den här körs (Wait nedan).
   auto killGroup = [&] {
-    if (setsid) ::kill(-pi.Pid, SIGKILL);
+    if (!setsid) return;
+    ::kill(-pi.Pid, SIGKILL);
+    // Fynd 9: vänta (högst 2 s) tills gruppen är tom, så att ingen lösare
+    // skriver i TMPDIR medan den tas bort.
+    for (int k = 0; k < 200 && ::kill(-pi.Pid, 0) == 0; ++k) std::this_thread::sleep_for(std::chrono::milliseconds(10));
   };
   auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(limits.timeoutSeconds);
   while (true) {
@@ -206,15 +311,15 @@ std::expected<int, ProverError> run(llvm::StringRef name, llvm::StringRef progra
       return done.ReturnCode;
     }
     if (cancelled()) {
-      killGroup();
       ::kill(pi.Pid, SIGKILL);
       llvm::sys::Wait(pi, std::nullopt, &err);
+      killGroup();
       return std::unexpected(ProverError{name.str() + " cancelled"});
     }
     if (limits.timeoutSeconds != 0 && std::chrono::steady_clock::now() >= deadline) {
-      killGroup();
       ::kill(pi.Pid, SIGKILL);
       llvm::sys::Wait(pi, std::nullopt, &err);
+      killGroup();
       return std::unexpected(ProverError{name.str() + " timed out after " + std::to_string(limits.timeoutSeconds) +
                                              " s (raise --silver-timeout)",
                                          true});
