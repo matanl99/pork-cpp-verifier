@@ -38,7 +38,14 @@ class WithEvaProver : public IProver {
 
   ProofResult prove(const std::string& program) override;
   std::string configuration() const override;
-  unsigned timeoutSeconds() const override { return other_.timeoutSeconds(); }
+  // Provers fynd 3 (granskning 2026-12-04): en sparad timeout gäller bara om
+  // ingen av gränserna har höjts. Cachen jämför ett tal; summan växer när
+  // någon av dem höjs (sänks den ena och höjs den andra lika mycket körs inget
+  // om: färre bevis, aldrig fler).
+  unsigned timeoutSeconds() const override {
+    unsigned a = other_.timeoutSeconds(), b = eva_.timeoutSeconds();
+    return a == 0 || b == 0 ? 0 : a + b;
+  }
   unsigned conflictLimit() const override { return other_.conflictLimit(); }
 
   unsigned evaRuns() const { return evaRuns_; }          // program som Eva fick

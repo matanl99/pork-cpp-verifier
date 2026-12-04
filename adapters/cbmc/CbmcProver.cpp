@@ -152,7 +152,7 @@ ProofResult CbmcProver::prove(const std::string& program) {
   if (auto r = process::makeTemp(output, "json"); !r) return std::unexpected(ProverError{r.error()});
 
   // SLV-90: cadical med -c N som extern lösare, via ett skript.
-  TempFile script;
+  TempFile script, failedMarker;
   std::string solverPath;
   if (options_.conflicts != 0) {
     auto cadical = llvm::sys::findProgramByName(options_.solver);
@@ -162,7 +162,14 @@ ProofResult CbmcProver::prove(const std::string& program) {
       std::error_code ec;
       llvm::raw_fd_ostream os(script.path, ec);
       if (ec) return std::unexpected(ProverError{"cannot write solver script: " + ec.message()});
-      os << "#!/bin/sh\nexec '" << *cadical << "' -c " << options_.conflicts << " \"$@\"\n";
+      // Provers fynd 5 (granskning 2026-12-04): cadical avslutar med 0 när den
+      // stannar vid gränsen (s UNKNOWN), 10/20 med ett svar. Allt annat (dödad,
+      // krasch) är ett körfel, inte "gav upp": skriptet lämnar slutkoden i en
+      // fil, och felet sparas inte i cachen.
+      failedMarker.path = script.path;
+      failedMarker.path += ".failed";
+      os << "#!/bin/sh\n'" << *cadical << "' -c " << options_.conflicts << " \"$@\"\nrc=$?\n"
+         << "case $rc in 0|10|20) ;; *) echo $rc > '" << failedMarker.path << "' ;; esac\nexit $rc\n";
     }
     llvm::sys::fs::setPermissions(script.path, llvm::sys::fs::owner_all);
     solverPath = script.path.str().str();
@@ -191,6 +198,9 @@ ProofResult CbmcProver::prove(const std::string& program) {
   auto run = process::run("cbmc", *cbmc, args, redirects, {options_.timeoutSeconds, options_.memoryLimitMB});
   if (!run) return std::unexpected(run.error());
   int rc = *run;
+  if (!failedMarker.path.empty())
+    if (auto m = llvm::MemoryBuffer::getFile(failedMarker.path))
+      return std::unexpected(ProverError{"the SAT solver failed (exit " + (*m)->getBuffer().trim().str() + ")"});
 
   auto buf = llvm::MemoryBuffer::getFile(output.path);
   if (!buf) return std::unexpected(ProverError{"cannot read cbmc output"});
@@ -204,6 +214,15 @@ ProofResult CbmcProver::interpret(const std::string& text, int rc, const Options
   auto json = llvm::json::parse(text);
   if (!json) {
     std::string e = llvm::toString(json.takeError());
+    // Provers fynd 9 (granskning 2026-12-04): gissa minne bara när utdatan
+    // inte säger något annat (en dödad process skriver inget).
+    llvm::SmallVector<llvm::StringRef> lines;
+    llvm::StringRef(text).split(lines, '\n');
+    for (llvm::StringRef l : lines) {
+      l = l.trim();
+      if (rc != 0 && rc != 10 && !l.contains("\"") && (l.contains_insensitive("error") || l.contains_insensitive("unknown option")))
+        return std::unexpected(ProverError{"cbmc failed (exit " + std::to_string(rc) + "): " + l.take_front(200).str()});
+    }
     if (options.memoryLimitMB != 0 && rc != 0 && rc != 10)
       return std::unexpected(ProverError{"cbmc failed (exit " + std::to_string(rc) + "), probably out of memory (limit " +
                              std::to_string(options.memoryLimitMB) + " MB, raise --silver-memory)"});
@@ -217,6 +236,7 @@ ProofResult CbmcProver::interpret(const std::string& text, int rc, const Options
   bool gaveUp = false;    // SLV-90: cadical stannade vid konfliktgränsen
   std::string undecided;  // första egenskap som varken är SUCCESS eller FAILURE
   std::string undecidedMarker;  // samma, för en pork-markör (PR4)
+  std::string cproverStatus;    // om cbmc skrev den
   for (const llvm::json::Value& m : *messages) {
     const llvm::json::Object* o = m.getAsObject();
     if (o == nullptr) continue;
@@ -228,6 +248,7 @@ ProofResult CbmcProver::interpret(const std::string& text, int rc, const Options
       }
       return std::unexpected(ProverError{"cbmc: " + text});
     }
+    if (auto st = o->getString("cProverStatus")) cproverStatus = st->str();
     const llvm::json::Array* result = o->getArray("result");
     if (result == nullptr) continue;
     haveResult = true;
@@ -277,6 +298,11 @@ ProofResult CbmcProver::interpret(const std::string& text, int rc, const Options
     return std::unexpected(ProverError{"cbmc could not decide " + undecidedMarker + "; solver error?"});
   if (failures.empty() && !undecided.empty())
     return std::unexpected(ProverError{"cbmc could not decide " + undecided + "; solver error?"});
+  // Provers fynd 6 (granskning 2026-12-04): ett bevis kräver också att cbmc
+  // själv säger det, med slutkod 0 och (om den finns) cProverStatus "success".
+  if (failures.empty() && (rc != 0 || (!cproverStatus.empty() && cproverStatus != "success")))
+    return std::unexpected(ProverError{"cbmc reported no failed property but exit " + std::to_string(rc) +
+                                       (cproverStatus.empty() ? "" : " and status '" + cproverStatus + "'")});
   return failures;
 }
 

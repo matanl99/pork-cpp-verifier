@@ -73,6 +73,19 @@ TEST(EvaProverParse, FunctionWithoutBodyOrSpecIsMissing) {
   EXPECT_EQ((*r)[0].missingFunction, "std__hypot__double__double");
 }
 
+// Provers fynd 8: Frama-C 33 bryter raden efter "for function" när namnet är
+// långt (verklig utdata från granskningen).
+TEST(EvaProverParse, LongMissingNameOnTheNextLine) {
+  std::string out = std::string("[kernel:annot:missing-spec] src/b.cpp:5: Warning: \n  Neither code nor specification "
+                                "for function\n  some_library__detail__interpolate__double__double,\n  generating "
+                                "default assigns. See -generated-spec-* options for more info.\n") + kDone;
+  std::string csv = std::string(kHead) + row("precondition of pork_eva_check", "Valid");
+  auto r = EvaProver::parseOutput(out, 0, csv, 4096);
+  ASSERT_TRUE(r);
+  ASSERT_EQ(r->size(), 1u);
+  EXPECT_EQ((*r)[0].missingFunction, "some_library__detail__interpolate__double__double");
+}
+
 TEST(EvaProverParse, AbortIsAnError) {
   std::string out = "[kernel] a.c:21: Frama-C aborted: unimplemented feature.\n";
   auto r = EvaProver::parseOutput(out, 1, "", 4096);
@@ -278,7 +291,8 @@ TEST(WithEvaProver, ConfigurationCoversBothAndOrder) {
   EXPECT_NE(p.configuration().find("EVA"), std::string::npos);
   EXPECT_NE(p.configuration().find("CBMC"), std::string::npos);
   EXPECT_NE(p.configuration().find("race"), std::string::npos);
-  EXPECT_EQ(p.timeoutSeconds(), 33u);
+  // Provers fynd 3: båda gränserna (en höjd Eva-gräns kör om en sparad timeout).
+  EXPECT_EQ(p.timeoutSeconds(), 66u);
 }
 
 }  // namespace

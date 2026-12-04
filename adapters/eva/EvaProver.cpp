@@ -83,10 +83,14 @@ ProofResult EvaProver::parseOutput(llvm::StringRef output, int exitCode, llvm::S
   bool generated = false;
   llvm::SmallVector<llvm::StringRef> lines;
   output.split(lines, '\n');
-  for (llvm::StringRef raw : lines) {
-    llvm::StringRef line = raw.trim();
-    if (std::size_t at = line.find("Neither code nor specification for function "); at != llvm::StringRef::npos) {
-      llvm::StringRef name = line.substr(at).drop_front(llvm::StringRef("Neither code nor specification for function ").size());
+  for (std::size_t li = 0; li < lines.size(); ++li) {
+    llvm::StringRef line = lines[li].trim();
+    // Provers fynd 8 (granskning 2026-12-04): Frama-C bryter raden efter
+    // "for function" när namnet är långt; namnet står då först på nästa rad.
+    constexpr llvm::StringLiteral kMissing = "Neither code nor specification for function";
+    if (std::size_t at = line.find(kMissing); at != llvm::StringRef::npos) {
+      llvm::StringRef name = line.substr(at + kMissing.size()).ltrim();
+      if (name.empty() && li + 1 < lines.size()) name = lines[li + 1].trim();
       name = name.take_while([](char c) { return llvm::isAlnum(c) || c == '_'; });
       if (missing.insert(name.str()).second)
         failures.push_back(ProofFailure{"no body for callee " + name.str(), "", 0, name.str()});

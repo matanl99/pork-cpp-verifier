@@ -124,3 +124,23 @@ TEST(CbmcProver, UndecidedOrdinaryPropertyBesideAFailureIsStillAFinding) {
   ASSERT_TRUE(r.has_value());
   EXPECT_EQ(r->size(), 1u);
 }
+
+// Provers fynd 9: en felrad i utdatan säger mer än en gissning om minnet.
+TEST(CbmcProverInterpret, UsageErrorIsNotBlamedOnMemory) {
+  CbmcProver::Options o;
+  o.memoryLimitMB = 4096;
+  auto r = CbmcProver::interpret("Usage error!\n\n* *   CBMC 6.11.0 ...", 1, o, false);
+  ASSERT_FALSE(r);
+  EXPECT_NE(r.error().message.find("Usage error!"), std::string::npos);
+  EXPECT_EQ(r.error().message.find("memory"), std::string::npos);
+}
+
+// Provers fynd 6: ett tomt svar kräver slutkod 0 och cProverStatus "success".
+TEST(CbmcProverInterpret, ProvedNeedsExitZeroAndSuccess) {
+  CbmcProver::Options o;
+  std::string ok = R"([{"result": [{"status": "SUCCESS", "description": "x"}]}, {"cProverStatus": "success"}])";
+  EXPECT_TRUE(CbmcProver::interpret(ok, 0, o, false));
+  EXPECT_FALSE(CbmcProver::interpret(ok, 6, o, false));
+  std::string bad = R"([{"result": [{"status": "SUCCESS", "description": "x"}]}, {"cProverStatus": "failure"}])";
+  EXPECT_FALSE(CbmcProver::interpret(bad, 0, o, false));
+}
