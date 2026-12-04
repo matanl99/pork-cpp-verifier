@@ -1,0 +1,7 @@
+read_sensor
+std::ceil
+std::round
+std::sqrt
+std::isinf
+std::isnan
+std::clamp

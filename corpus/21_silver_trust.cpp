@@ -18,7 +18,7 @@ float external(float x);  // betrodd i 21_silver_trust.trust, men inget kontrakt
 float length(float x, float y) { PORK_PRE(x > -1e6F && x < 1e6F && y > -1e6F && y < 1e6F); return std::hypot(x, y); }
 
 // rules: SLV-21
-// expect: stone: not silver: std::hypot overflows
+// expect: stone: not silver: precondition of 'std::hypot': |x| + |y| does not overflow
 float length_any(float x, float y) { return std::hypot(x, y); }
 
 // rules: SLV-21

@@ -12,10 +12,11 @@
 
 // --- Absolutbelopp ---------------------------------------------------------
 
-float std__fabs__float(float x) { return x < 0.0f ? -x : x; }
-double std__fabs__double(double x) { return x < 0.0 ? -x : x; }
-float std__abs__float(float x) { return x < 0.0f ? -x : x; }
-double std__abs__double(double x) { return x < 0.0 ? -x : x; }
+// 0 - x: fabs(-0.0) är +0.0.
+float std__fabs__float(float x) { return x <= 0.0f ? 0.0f - x : x; }
+double std__fabs__double(double x) { return x <= 0.0 ? 0.0 - x : x; }
+float std__abs__float(float x) { return x <= 0.0f ? 0.0f - x : x; }
+double std__abs__double(double x) { return x <= 0.0 ? 0.0 - x : x; }
 
 int std__abs__int(int x) {
   __CPROVER_assert(x != -2147483647 - 1, "precondition of 'std::abs': x != INT_MIN");
@@ -25,11 +26,13 @@ int std__abs__int(int x) {
 // --- hypot -----------------------------------------------------------------
 // max(|x|, |y|) <= r <= |x| + |y|; r = 0 bara för (0, 0). Om |x| + |y| inte
 // ryms kan resultatet svämma över: det räknas som ett fel, som för +.
+// Ett antagande om libm (glibc, IEC 60559): varken C++ eller Annex F kräver
+// en hypot utan falskt överflöde; `sqrt(x*x + y*y)` ger +inf för 1e200.
 
 float std__hypot__float__float(float x, float y) {
   double ax = x < 0.0f ? -(double)x : (double)x;
   double ay = y < 0.0f ? -(double)y : (double)y;
-  __CPROVER_assert(ax + ay <= 3.4028234663852886e38, "std::hypot overflows");
+  __CPROVER_assert(ax + ay <= 0x1.fffffep127, "precondition of 'std::hypot': |x| + |y| does not overflow");
   float r = nondet_float();
   __CPROVER_assume(PORK_FINITE_F(r));
   __CPROVER_assume((double)r >= ax && (double)r >= ay && (double)r <= ax + ay);
@@ -37,15 +40,14 @@ float std__hypot__float__float(float x, float y) {
   return r;
 }
 
-// Frama-C 33.0 (Eva) avbryter på long double var som helst i programmet
-// ("Builtins for long double type"), även i en funktion som inte anropas.
-// För Eva saknas därför kontraktet; ett anrop ger en saknad kropp, och
-// EvaProver lämnar då funktionen till nästa bevisare.
+// Kontraktet använder long double, som Eva-passet inte hanterar (inte ens i
+// en funktion som inte anropas). För Eva saknas det därför; ett anrop ger en
+// saknad kropp, och EvaProver lämnar funktionen till nästa bevisare.
 #ifndef __FRAMAC__
 double std__hypot__double__double(double x, double y) {
   long double ax = x < 0.0 ? -(long double)x : (long double)x;
   long double ay = y < 0.0 ? -(long double)y : (long double)y;
-  __CPROVER_assert(ax + ay <= 1.7976931348623157e308L, "std::hypot overflows");
+  __CPROVER_assert(ax + ay <= 0x1.fffffffffffffp1023L, "precondition of 'std::hypot': |x| + |y| does not overflow");
   double r = nondet_double();
   __CPROVER_assume(PORK_FINITE_D(r));
   __CPROVER_assume((long double)r >= ax && (long double)r >= ay && (long double)r <= ax + ay);
@@ -58,6 +60,7 @@ double std__hypot__double__double(double x, double y) {
 
 float std__sqrt__float(float x) {
   __CPROVER_assert(x >= 0.0f, "precondition of 'std::sqrt': x >= 0");
+  if (!PORK_FINITE_F(x)) return x;  // Annex F: sqrt(+inf) = +inf
   float r = nondet_float();
   __CPROVER_assume(PORK_FINITE_F(r) && r >= 0.0f);
   __CPROVER_assume(x == 0.0f ? r == 0.0f : r > 0.0f);
@@ -67,6 +70,7 @@ float std__sqrt__float(float x) {
 
 double std__sqrt__double(double x) {
   __CPROVER_assert(x >= 0.0, "precondition of 'std::sqrt': x >= 0");
+  if (!PORK_FINITE_D(x)) return x;  // Annex F: sqrt(+inf) = +inf
   double r = nondet_double();
   __CPROVER_assume(PORK_FINITE_D(r) && r >= 0.0);
   __CPROVER_assume(x == 0.0 ? r == 0.0 : r > 0.0);
@@ -79,12 +83,14 @@ double std__sqrt__double(double x) {
 // flyttal heltal och ceil(x) == x; där är r - 1 == r, så r == x krävs.
 
 float std__ceil__float(float x) {
+  if (!PORK_FINITE_F(x)) return x;  // Annex F: NaN och ±inf ger x
   float r = nondet_float();
   __CPROVER_assume(PORK_FINITE_F(r) && r >= x && (r == x || r - 1.0f < x));
   return r;
 }
 
 double std__ceil__double(double x) {
+  if (!PORK_FINITE_D(x)) return x;  // Annex F: NaN och ±inf ger x
   double r = nondet_double();
   __CPROVER_assume(PORK_FINITE_D(r) && r >= x && (r == x || r - 1.0 < x));
   return r;
@@ -96,12 +102,14 @@ double std__ceil__double(double x) {
 // tests/unit/MathContractsTest.cpp prövar dem mot libm.
 
 float std__floor__float(float x) {
+  if (!PORK_FINITE_F(x)) return x;  // Annex F: NaN och ±inf ger x
   float r = nondet_float();
   __CPROVER_assume(PORK_FINITE_F(r) && r <= x && (r == x || r + 1.0f > x));
   return r;
 }
 
 double std__floor__double(double x) {
+  if (!PORK_FINITE_D(x)) return x;  // Annex F: NaN och ±inf ger x
   double r = nondet_double();
   __CPROVER_assume(PORK_FINITE_D(r) && r <= x && (r == x || r + 1.0 > x));
   return r;
@@ -109,6 +117,7 @@ double std__floor__double(double x) {
 
 // Mot noll: floor för x >= 0, ceil för x < 0.
 float std__trunc__float(float x) {
+  if (!PORK_FINITE_F(x)) return x;  // Annex F: NaN och ±inf ger x
   float r = nondet_float();
   __CPROVER_assume(PORK_FINITE_F(r));
   __CPROVER_assume(x >= 0.0f ? r >= 0.0f && r <= x && (r == x || r + 1.0f > x)
@@ -117,6 +126,7 @@ float std__trunc__float(float x) {
 }
 
 double std__trunc__double(double x) {
+  if (!PORK_FINITE_D(x)) return x;  // Annex F: NaN och ±inf ger x
   double r = nondet_double();
   __CPROVER_assume(PORK_FINITE_D(r));
   __CPROVER_assume(x >= 0.0 ? r >= 0.0 && r <= x && (r == x || r + 1.0 > x)
@@ -126,16 +136,22 @@ double std__trunc__double(double x) {
 
 // Närmaste heltal, halvvägs bort från noll: |r - x| <= 0.5, samma tecken.
 float std__round__float(float x) {
+  if (!PORK_FINITE_F(x)) return x;  // Annex F: NaN och ±inf ger x
   float r = nondet_float();
-  __CPROVER_assume(PORK_FINITE_F(r) && r - x <= 0.5f && x - r <= 0.5f);
+  // Tecknet först: med samma tecken kan r - x inte svämma över.
+  __CPROVER_assume(PORK_FINITE_F(r));
   __CPROVER_assume(x >= 0.0f ? r >= 0.0f : r <= 0.0f);
+  __CPROVER_assume(r - x <= 0.5f && x - r <= 0.5f);
   return r;
 }
 
 double std__round__double(double x) {
+  if (!PORK_FINITE_D(x)) return x;  // Annex F: NaN och ±inf ger x
   double r = nondet_double();
-  __CPROVER_assume(PORK_FINITE_D(r) && r - x <= 0.5 && x - r <= 0.5);
+  // Tecknet först: med samma tecken kan r - x inte svämma över.
+  __CPROVER_assume(PORK_FINITE_D(r));
   __CPROVER_assume(x >= 0.0 ? r >= 0.0 : r <= 0.0);
+  __CPROVER_assume(r - x <= 0.5 && x - r <= 0.5);
   return r;
 }
 
@@ -148,7 +164,7 @@ _Bool std__isnan__double(double x) { return __CPROVER_isnand(x); }
 _Bool std__isinf__float(float x) { return __CPROVER_isinff(x); }
 _Bool std__isinf__double(double x) { return __CPROVER_isinfd(x); }
 
-// --- clamp, min, max (exakta) ------------------------------------------------
+// --- clamp, min, max (exakta; flyttal utan NaN) ------------------------------------------------
 
 #define PORK_CLAMP(T, N)                                                          \
   T std__clamp__##N##__##N##__##N(T v, T lo, T hi) {                              \
@@ -158,8 +174,24 @@ _Bool std__isinf__double(double x) { return __CPROVER_isinfd(x); }
   T std__min__##N##__##N(T a, T b) { return b < a ? b : a; }                      \
   T std__max__##N##__##N(T a, T b) { return a < b ? b : a; }
 
-PORK_CLAMP(float, float)
-PORK_CLAMP(double, double)
+// Flyttal: NaN är ingen strikt svag ordning ([alg.sorting]): odefinierat.
+#define PORK_CLAMP_FLOAT(T, N)                                                            \
+  T std__clamp__##N##__##N##__##N(T v, T lo, T hi) {                                      \
+    __CPROVER_assert(v == v && lo == lo && hi == hi, "precondition of 'std::clamp': no NaN"); \
+    __CPROVER_assert(!(hi < lo), "precondition of 'std::clamp': !(hi < lo)");             \
+    return v < lo ? lo : hi < v ? hi : v;                                                 \
+  }                                                                                       \
+  T std__min__##N##__##N(T a, T b) {                                                      \
+    __CPROVER_assert(a == a && b == b, "precondition of 'std::min': no NaN");             \
+    return b < a ? b : a;                                                                 \
+  }                                                                                       \
+  T std__max__##N##__##N(T a, T b) {                                                      \
+    __CPROVER_assert(a == a && b == b, "precondition of 'std::max': no NaN");             \
+    return a < b ? b : a;                                                                 \
+  }
+
+PORK_CLAMP_FLOAT(float, float)
+PORK_CLAMP_FLOAT(double, double)
 PORK_CLAMP(int, int)
 PORK_CLAMP(long, long)
 PORK_CLAMP(unsigned long, unsigned_long)

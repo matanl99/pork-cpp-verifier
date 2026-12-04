@@ -188,11 +188,13 @@ TEST(MathContracts, Abs) {
     if (!std::isnan(x)) {
       ASSERT_EQ(std__fabs__float(x), std::fabs(x)) << x;
       ASSERT_EQ(std__abs__float(x), std::abs(x)) << x;
+      ASSERT_EQ(std::signbit(std__fabs__float(x)), std::signbit(std::fabs(x))) << x;  // -0.0
     }
   for (double x : allInputs<double>())
     if (!std::isnan(x)) {
       ASSERT_EQ(std__fabs__double(x), std::fabs(x)) << x;
       ASSERT_EQ(std__abs__double(x), std::abs(x)) << x;
+      ASSERT_EQ(std::signbit(std__fabs__double(x)), std::signbit(std::fabs(x))) << x;  // -0.0
     }
 }
 
