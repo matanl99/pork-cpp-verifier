@@ -460,6 +460,10 @@ struct LoanContext::Impl {
   const LoanSummaries& lib;
   std::map<const FunctionDecl*, std::optional<Summary>> summaries;  // nullopt: pågår
   std::map<const FunctionDecl*, Reason> verdicts;
+  // openedIn: har klassen fält eller baser. field_empty() går igenom alla
+  // klassens deklarationer fram till första fältet (nlohmann::basic_json har
+  // hundratals medlemmar före fälten), och frågan ställs för varje anrop.
+  std::map<const CXXRecordDecl*, bool> hasParts;
   const Summary* summary(const FunctionDecl& fd);
   Reason run(const FunctionDecl& fd);
 };
@@ -2075,18 +2079,23 @@ class LoanChecker {
   // vilket fält som helst på vilket djup som helst, så att en ändring av
   // `h.names` dödar det. Bara som tillägg: en skrivning genom en mättad plats
   // ogiltigförklarar mindre (invalidates), så den vanliga finns kvar.
-  static std::vector<Place> openedIn(const Place& p, QualType t, bool nested) {
+  std::vector<Place> openedIn(const Place& p, QualType t, bool nested) {
     std::vector<Place> out{opened(p, nested)};
     widen(out.front());
     const CXXRecordDecl* rd = t.getNonReferenceType()->getAsCXXRecordDecl();
-    if (rd != nullptr && !inStd(*rd) && rd->hasDefinition() &&
-        (!rd->getDefinition()->field_empty() || rd->getDefinition()->getNumBases() > 0) &&
-        out.front().extra < kMaxExtra) {
+    if (rd != nullptr && out.front().extra < kMaxExtra && rd->hasDefinition() && hasParts(rd->getDefinition()) &&
+        !inStd(*rd)) {
       Place deep = out.front();
       deep.extra = kMaxExtra;
       out.push_back(std::move(deep));
     }
     return out;
+  }
+
+  bool hasParts(const CXXRecordDecl* rd) {
+    auto [it, fresh] = ctx_.hasParts.try_emplace(rd, false);
+    if (fresh) it->second = !rd->field_empty() || rd->getNumBases() > 0;
+    return it->second;
   }
 
   // Objektet i anropet är en behållare eller annan ägare (gsl::Owner).
