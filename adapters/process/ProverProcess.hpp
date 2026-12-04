@@ -20,6 +20,7 @@ namespace pork::process {
 struct TempFile {
   llvm::SmallString<128> path;
   bool keep = false;
+  int slot = -1;  // i registret som tas bort vid Ctrl-C/SIGTERM (makeTemp)
   TempFile() = default;
   TempFile(const TempFile&) = delete;
   TempFile& operator=(const TempFile&) = delete;

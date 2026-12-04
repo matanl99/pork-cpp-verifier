@@ -4,7 +4,6 @@
 #include <llvm/Support/MemoryBuffer.h>
 #include <llvm/Support/Path.h>
 #include <llvm/Support/Program.h>
-#include <llvm/Support/Signals.h>
 #include <llvm/Support/raw_ostream.h>
 
 #include <set>
@@ -24,17 +23,24 @@ extern char** environ;
 
 namespace pork::process {
 
+namespace {
+int registerFile(llvm::StringRef path);
+void unregisterFile(int slot);
+}  // namespace
+
 TempFile::~TempFile() {
+  unregisterFile(slot);
   if (path.empty() || keep) return;
-  llvm::sys::DontRemoveFileOnSignal(path);
   llvm::sys::fs::remove(path);
 }
 
 std::expected<void, std::string> makeTemp(TempFile& t, const char* suffix) {
   if (auto ec = llvm::sys::fs::createTemporaryFile("pork-silver", suffix, t.path))
     return std::unexpected("cannot create temporary file: " + ec.message());
-  // Fynd 1: också vid Ctrl-C/SIGTERM (LLVM:s signalhanterare).
-  llvm::sys::RemoveFileOnSignal(t.path);
+  // Fynd 1: också vid Ctrl-C/SIGTERM. Inte llvm::sys::RemoveFileOnSignal: den
+  // lägger en egen signalstack i varje tråd som anropar, och ASan försöker
+  // frigöra den som sin egen när bevisartråden avslutas.
+  t.slot = registerFile(t.path);
   return {};
 }
 
@@ -178,6 +184,13 @@ void emptyDirectory(const char* dir) {
   ::rmdir(dir);
 }
 
+// porks egna temporärfiler (programmet till bevisaren, utdata).
+struct FileSlot {
+  std::atomic<int> used{0};  // 0 ledig, -1 reserverad, 1 sökväg skriven
+  char path[512] = {};
+};
+FileSlot fileSlots[kSlots * 4];
+
 struct sigaction previousActions[3];
 constexpr int kSignals[3] = {SIGINT, SIGTERM, SIGHUP};
 
@@ -186,6 +199,8 @@ void onTerminate(int sig) {
     if (pid_t g = s.group.load(); g > 0) ::kill(-g, SIGKILL);
   for (Slot& s : slots)
     if (s.group.load() != 0 && s.dir[0] != 0) emptyDirectory(s.dir);
+  for (FileSlot& f : fileSlots)
+    if (f.used.load() == 1) ::unlink(f.path);
   for (std::size_t k = 0; k < 3; ++k)
     if (kSignals[k] == sig) ::sigaction(sig, &previousActions[k], nullptr);
   ::raise(sig);  // den tidigare hanteringen (LLVM:s städning, eller avslut)
@@ -201,6 +216,25 @@ void installTerminateHandler() {
       ::sigaction(kSignals[k], &sa, &previousActions[k]);
     }
   });
+}
+
+int registerFile(llvm::StringRef path) {
+  installTerminateHandler();
+  for (std::size_t i = 0; i < std::size(fileSlots); ++i) {
+    FileSlot& f = fileSlots[i];
+    int expected = 0;
+    if (!f.used.compare_exchange_strong(expected, -1)) continue;
+    std::size_t n = std::min(path.size(), sizeof f.path - 1);
+    std::memcpy(f.path, path.data(), n);
+    f.path[n] = 0;
+    f.used.store(1);
+    return static_cast<int>(i);
+  }
+  return -1;  // fullt: filen tas bara bort på vanligt sätt
+}
+
+void unregisterFile(int slot) {
+  if (slot >= 0) fileSlots[slot].used.store(0);
 }
 
 // En plats i registret så länge en bevisare körs.
