@@ -3813,6 +3813,43 @@ class Translator {
     const Expr* container;
     std::string index;
   };
+
+  // P-28: samma typ, eller heltal till ett unsigned heltal (definierad
+  // konvertering, [conv.integral]: char till std::uint8_t).
+  bool convertible(QualType from, QualType to) const {
+    from = from.getCanonicalType().getUnqualifiedType();
+    to = to.getCanonicalType().getUnqualifiedType();
+    if (ctx_.hasSameType(from, to)) return true;
+    return from->isIntegerType() && !from->isBooleanType() && to->isUnsignedIntegerType() && !to->isBooleanType();
+  }
+
+  // `s.begin(), s.end()` på samma span (en stabil väg): spannet, annars nullptr.
+  const Expr* wholeSpan(const Expr* first, const Expr* last) const {
+    auto call = [&](const Expr* e, llvm::StringRef name) -> const Expr* {
+      for (;;) {
+        e = strip(e);
+        if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(e)) e = m->getSubExpr();
+        else if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(e)) e = b->getSubExpr();
+        else if (const auto* ce = dyn_cast<CXXConstructExpr>(e); ce != nullptr && ce->getNumArgs() == 1) e = ce->getArg(0);
+        else if (const auto* ic = dyn_cast<ImplicitCastExpr>(e); ic != nullptr && ic->getCastKind() == CK_NoOp) e = ic->getSubExpr();
+        else break;
+      }
+      const auto* mc = dyn_cast<CXXMemberCallExpr>(e);
+      if (mc == nullptr || mc->getNumArgs() != 0 || mc->getMethodDecl() == nullptr ||
+          memberName(*mc->getMethodDecl()) != name)
+        return nullptr;
+      const Expr* object = mc->getImplicitObjectArgument();
+      if (silverSpanSpec(object->getType().getNonReferenceType()) == nullptr || !stablePath(object)) return nullptr;
+      return object;
+    };
+    const Expr* a = call(first, "begin");
+    const Expr* b = call(last, "end");
+    if (a == nullptr || b == nullptr) return nullptr;
+    const auto* da = dyn_cast<DeclRefExpr>(strip(a));
+    const auto* db = dyn_cast<DeclRefExpr>(strip(b));
+    if (da == nullptr || db == nullptr || da->getDecl() != db->getDecl()) return nullptr;  // samma span-variabel
+    return a;
+  }
   std::expected<Iter, std::string> iterOf(const Expr* e) {
     for (;;) {
       e = strip(e);
@@ -3946,7 +3983,20 @@ class Translator {
       if (!px) return std::unexpected(px.error());
       const std::string pos = px->index;
       std::string src = "pork_es" + k, from, to, decl, range;
-      if (nargs == 3) {
+      // P-27 (testsamlingen): hela en span, insert(pos, s.begin(), s.end()).
+      // Spannet har {size, data} i modellen; det pekar inte in i behållaren
+      // (Stone, STN-137).
+      const Expr* spanObject = nargs == 3 ? wholeSpan(mc.getArg(1), mc.getArg(2)) : nullptr;
+      if (spanObject != nullptr) {
+        const auto* sspec = silverSpanSpec(spanObject->getType().getNonReferenceType());
+        if (sspec == nullptr || !convertible(spanElement(*sspec), optionalValue(*spec)))
+          return fail(seq + "::insert from another element type");
+        TRY(cs, expr(spanObject));
+        TRY(st, cType(spanObject->getType().getNonReferenceType().getUnqualifiedType()));
+        decl = "const " + st + " *" + src + " = &" + cs + "; ";
+        from = "0ul";
+        to = src + "->size";
+      } else if (nargs == 3) {
         if (iterSpec(mc.getArg(1)->getType()) == nullptr || iterSpec(mc.getArg(2)->getType()) == nullptr)
           return fail(seq + "::" + member + " with these arguments (not translated yet)");
         auto ix = iterOf(mc.getArg(1));
@@ -3954,8 +4004,7 @@ class Translator {
         auto jx = iterOf(mc.getArg(2));
         if (!jx) return std::unexpected(jx.error());
         const ClassTemplateSpecializationDecl* from_spec = sequenceSpec(ix->container->getType());
-        if (from_spec == nullptr || !ctx_.hasSameType(optionalValue(*from_spec).getCanonicalType(),
-                                                       optionalValue(*spec).getCanonicalType()))
+        if (from_spec == nullptr || !convertible(optionalValue(*from_spec), optionalValue(*spec)))
           return fail(seq + "::insert from another element type");
         TRY(ci, expr(ix->container));
         TRY(cj, expr(jx->container));
@@ -3980,6 +4029,7 @@ class Translator {
         from = "0ul";
         to = src + "->size";
       }
+      TRY(et, cType(optionalValue(*spec)));
       std::string n = "(" + x + " - " + l + ")";
       std::string ok = f + " <= " + o + ".size && " + l + " <= " + x + " && " + x + " <= " + src + "->size && " + o +
                        ".size + " + n + " <= " + bound();
@@ -3990,7 +4040,7 @@ class Translator {
                               bound() + ", " + quoted(vectorGrowMessage(seq)) + "); if (" + ok + ") { for (unsigned long " +
                               i + " = " + o + ".size; " + i + " > " + f + "; --" + i + ") " + o + ".data[" + i + " - 1 + " +
                               n + "] = " + o + ".data[" + i + " - 1]; for (unsigned long " + i + " = 0; " + i + " < " + n +
-                              "; ++" + i + ") " + o + ".data[" + f + " + " + i + "] = " + src + "->data[" + l + " + " + i +
+                              "; ++" + i + ") " + o + ".data[" + f + " + " + i + "] = (" + et + ")" + src + "->data[" + l + " + " + i +
                               "]; " + o + ".size = " + o + ".size + " + n + "; } " + f + "; })"};
     }
     return fail(seq + "::" + member + " with these arguments (not translated yet)");
