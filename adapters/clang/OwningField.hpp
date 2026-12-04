@@ -22,6 +22,7 @@
 #include <clang/AST/ExprCXX.h>
 #include <clang/AST/StmtCXX.h>
 
+#include <algorithm>
 #include <map>
 #include <optional>
 #include <set>
@@ -35,6 +36,17 @@ struct OwningUses {
 };
 
 namespace owning_detail {
+
+// Uttrycket namnger fältet (som medlem eller som medlemspekare `&C::f`).
+inline bool mentionsField(const clang::Stmt* s, const clang::FieldDecl& f) {
+  using namespace clang;
+  if (s == nullptr) return false;
+  if (const auto* m = dyn_cast<MemberExpr>(s); m != nullptr && m->getMemberDecl() == &f) return true;
+  if (const auto* r = dyn_cast<DeclRefExpr>(s); r != nullptr && r->getDecl() == &f) return true;
+  for (const Stmt* c : s->children())
+    if (mentionsField(c, f)) return true;
+  return false;
+}
 
 using namespace clang;
 
@@ -191,10 +203,18 @@ class UseScan {
     if (s == nullptr || problem_) return;
     if (const auto* d = dyn_cast<DeclStmt>(s))
       for (const Decl* x : d->decls())
-        if (isa<TagDecl>(x)) return fail(where() + " declares a local class");
+        if (isa<RecordDecl>(x)) return fail(where() + " declares a local class");  // en enum når inte f
+        // 6 (granskning 2026-12-04): en uppdelning av klassen namnger f utan
+        // MemberExpr i kroppen (`auto& [p] = *this;`).
+        else if (const auto* dd = dyn_cast<DecompositionDecl>(x)) {
+          const CXXRecordDecl* of = dd->getType().getNonReferenceType()->getAsCXXRecordDecl();
+          if (of != nullptr && of->getCanonicalDecl() == cast<CXXRecordDecl>(f_.getParent())->getCanonicalDecl())
+            return fail(where() + " decomposes the class of " + name());
+        }
     if (const auto* l = dyn_cast<LambdaExpr>(s)) {
       stack_.push_back(s);
-      for (const Stmt* c : s->children()) walk(c, lambda, unevaluated);
+      // 8: fångstinitierarna här, kroppen en gång och som lambda.
+      for (const Expr* c : l->capture_inits()) walk(c, lambda, unevaluated);
       walk(l->getBody(), true, unevaluated);
       stack_.pop_back();
       return;
@@ -236,8 +256,10 @@ class UseScan {
         return fail("'delete " + f_.getNameAsString() + "' outside the destructor, in " + where());
       if (d->isArrayForm() || !globalAllocation(d->getOperatorDelete()))
         return fail(where() + " deletes " + name() + " other than with the global operator delete");
-      if (stack_.size() < 3 || !isa<CompoundStmt>(stack_[stack_.size() - 3]) ||
-          stack_[stack_.size() - 3] != method_->getBody() || stack_[stack_.size() - 2] != d)
+      // 3: deletes egen förälder, förbi parenteser runt operanden.
+      std::size_t at = stack_.size();
+      while (at > 0 && stack_[at - 1] != d) --at;
+      if (at < 2 || stack_[at - 2] != method_->getBody())
         return fail("'delete " + f_.getNameAsString() + "' is nested in another statement in " + where());
       uses_.sanctioned.insert(d);
       ++deletes;
@@ -256,7 +278,7 @@ class UseScan {
     if (deref == nullptr) return fail(other);
     escapeAt_ = 1;
     if (method_->isConst() && !readOnly(deref, 1)) {
-      if (std::optional<std::string> how = handsOut(escapeAt_))
+      if (std::optional<std::string> how = handsOut(escapeAt_); how && !how->starts_with("writes"))
         return fail(where() + " " + *how + " what " + name() + " owns, which an owning field does not allow");
       return fail(where() + " is const but may change what " + name() + " owns");
     }
@@ -273,6 +295,13 @@ class UseScan {
       if (const auto* c = dyn_cast<ImplicitCastExpr>(p); c != nullptr && c->getCastKind() != CK_LValueToRValue) continue;
       if (const auto* m = dyn_cast<MemberExpr>(p); m != nullptr && !m->isArrow() && isa<FieldDecl>(m->getMemberDecl()))
         continue;
+      // 5 (granskning 2026-12-04): ?: och komma lämnar vidare samma lån.
+      if (isa<AbstractConditionalOperator>(p)) continue;
+      if (const auto* b = dyn_cast<BinaryOperator>(p); b != nullptr && b->getOpcode() == BO_Comma) continue;
+      if (const auto* b = dyn_cast<BinaryOperator>(p); b != nullptr && b->isAssignmentOp())
+        return std::string("writes through a reference into");
+      if (const auto* u = dyn_cast<UnaryOperator>(p); u != nullptr && u->isIncrementDecrementOp())
+        return std::string("writes through a reference into");
       if (isa<ReturnStmt>(p)) return std::string("returns a reference into");
       if (const auto* u = dyn_cast<UnaryOperator>(p); u != nullptr && u->getOpcode() == UO_AddrOf)
         return std::string("takes the address of");
@@ -352,8 +381,16 @@ inline std::optional<std::string> ownedFieldProblem(const clang::FieldDecl& f, O
   for (const Decl* d : rd->decls()) {
     if (const auto* nested = dyn_cast<CXXRecordDecl>(d); nested != nullptr && !nested->isInjectedClassName())
       return "its class has a nested class";
-    if (isa<FunctionTemplateDecl, ClassTemplateDecl>(d)) return "its class has a member template";
+    if (isa<FunctionTemplateDecl, ClassTemplateDecl, VarTemplateDecl>(d)) return "its class has a member template";
+    // 7 (granskning 2026-12-04): en statisk medlem kan publicera &C::f.
+    if (const auto* v = dyn_cast<VarDecl>(d); v != nullptr && mentionsField(v->getInit(), f))
+      return n + " is named in the initializer of the static member '" + v->getNameAsString() + "'";
   }
+  for (const CXXMethodDecl* m : rd->methods())
+    for (const ParmVarDecl* p : m->parameters())
+      if (p->hasDefaultArg() && !p->hasUninstantiatedDefaultArg() && !p->hasUnparsedDefaultArg() &&
+          mentionsField(p->getDefaultArg(), f))
+        return n + " is named in a default argument of '" + m->getNameAsString() + "'";
 
   // Specialmedlemmar (e).
   bool moveDeclared = rd->hasUserDeclaredMoveConstructor() || rd->hasUserDeclaredMoveAssignment();
