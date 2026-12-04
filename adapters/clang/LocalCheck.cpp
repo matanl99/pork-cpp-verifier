@@ -554,8 +554,10 @@ class TypeRules {
   //  - klassmallar i std som inte äger ([[gsl::Owner]]) och är betrodda eller
   //    har trivial destruktor (std::pair), med värden eller lånevärden som
   //    typargument och minst ett lånevärde.
-  // Inte en behållare av lånevärden (vector<int*>): modellen följer inte lån
-  // som lagras via anrop (push_back(&x)), så typregeln behövs där.
+  // En behållare av lånevärden (vector<int*>) är inget lånevärde här; som
+  // argument till en betrodd std-mall godtas observerande pekare ändå
+  // (STN-160, templateArgReason), och lånemodellen följer lån som lagras
+  // genom anrop (push_back(&x), insertsArguments i summaries/std.txt).
   bool isLoanValue(QualType t) {
     if (t.isNull()) return false;
     QualType c = t.getCanonicalType();
@@ -1209,7 +1211,8 @@ std::vector<Subobject> subobjects(const CXXRecordDecl& decl) {
   const CXXRecordDecl* rd = decl.getDefinition();
   if (rd == nullptr) return out;
   for (const CXXBaseSpecifier& b : rd->bases()) out.push_back({&b, nullptr});
-  for (const FieldDecl* f : rd->fields()) out.push_back({nullptr, f});
+  for (const FieldDecl* f : rd->fields())
+    if (!f->isUnnamedBitField()) out.push_back({nullptr, f});  // LocalCheck 6: `int : 5;` kan inte initieras
   return out;
 }
 
@@ -1320,8 +1323,10 @@ class Checker {
                    " is not initialized by the constructor";
           bases.insert(init->getBaseClass()->getCanonicalTypeUnqualified().getTypePtr());
         }
-        if (usesThis(ce)) return "initializer of base " + types_.typeName(QualType(init->getBaseClass(), 0)) +
-                                 " uses *this";
+        if (usesThis(ce))  // LocalCheck 7: en delegerande initierare har ingen bas
+          return init->isDelegatingInitializer()
+                     ? std::string("delegating initializer uses *this")
+                     : "initializer of base " + types_.typeName(QualType(init->getBaseClass(), 0)) + " uses *this";
         if (auto r = constructorCall(*ce)) return r;
         if (init->isDelegatingInitializer()) return std::nullopt;  // målet initierar alla fält
         continue;
@@ -2116,8 +2121,9 @@ class Checker {
   // oinitierade (`Vec2 v;`). Värdeinitiering (`Vec2 v{}`, `Vec2()`) nollar.
   static bool isUninitializedConstruct(const Expr* e) {
     const auto* ce = dyn_cast<CXXConstructExpr>(e);
+    // LocalCheck 8 (granskning 2026-12-04): en tom klass har inget att initiera.
     return ce != nullptr && ce->getConstructor()->isDefaultConstructor() &&
-           ce->getConstructor()->isTrivial() && !ce->requiresZeroInitialization();
+           ce->getConstructor()->isTrivial() && !ce->requiresZeroInitialization() && hasFields(ce->getType());
   }
 
   // En skalär utan initierare i den analyserade funktionen (inte i en lambda:
@@ -2521,7 +2527,7 @@ class Checker {
         // implicita konstruktorn ger fältens och basernas konstruktorer
         // (`Setting(unsigned = current_setting)`, STN-30).
         if (auto r = recordUserCode(*ctor)) return r;
-        return defaultInit(*ctor->getParent());
+        return defaultInit(*ctor->getParent(), ce->requiresZeroInitialization());  // LocalCheck 5: A()
       }
       return callWith(CallParts{ctor, nullptr, false, Mode::value, argList(ce->arguments()), ce},
                       effectHere);
@@ -2702,7 +2708,7 @@ class Checker {
     if (ctor->isDefaultConstructor() && !ctor->isUserProvided() &&
         !ctor->getASTContext().getSourceManager().isInSystemHeader(ctor->getLocation())) {
       if (auto r = recordUserCode(*ctor)) return r;  // STN-66/67, som ovan
-      return defaultInit(*ctor->getParent());
+      return defaultInit(*ctor->getParent(), ce.requiresZeroInitialization());  // LocalCheck 5: A()
     }
     return callWith(CallParts{ctor, nullptr, false, Mode::value, argList(ce.arguments()), &ce}, true);
   }
@@ -2776,7 +2782,13 @@ class Checker {
         continue;
       }
       if (sub != nullptr && sub->hasDefinition() && !sub->hasTrivialDefaultConstructor()) {
-        if (auto r = defaultInit(*sub->getDefinition(), zeroed)) return r;
+        // LocalCheck 4 (granskning 2026-12-04): en egen standardkonstruktor
+        // granskas i sin kropp (STN-66), anropet registreras (recordUserCode).
+        bool own = std::ranges::any_of(sub->getDefinition()->ctors(), [](const CXXConstructorDecl* c) {
+          return c->isDefaultConstructor() && c->isUserProvided();
+        });
+        if (!own)
+          if (auto r = defaultInit(*sub->getDefinition(), zeroed)) return r;
         continue;
       }
       if (sub != nullptr && !hasFields(o.type())) continue;  // tom: inget att initiera
@@ -2908,6 +2920,21 @@ class Checker {
   // anropet räknas inte som en egen sidoeffekt.
   void markWrite(const Expr* e) { markRead(e); }
 
+  static bool removesConst(const CastExpr& c) {
+    QualType from = c.getSubExpr()->getType(), to = c.getType();
+    if (c.getSubExpr()->isGLValue() && c.isGLValue())  // (int&)x: objektets egen typ
+      return from.isConstQualified() && !to.isConstQualified();
+    for (int depth = 0; depth < 4; ++depth) {
+      const auto* fp = from->getAs<PointerType>();
+      const auto* tp = to->getAs<PointerType>();
+      if (fp == nullptr || tp == nullptr) return false;
+      from = fp->getPointeeType();
+      to = tp->getPointeeType();
+      if (from.isConstQualified() && !to.isConstQualified()) return true;
+    }
+    return false;
+  }
+
   template <typename Pass>
   Reason castExpr(const CastExpr* c, Pass pass) {
     // STN-163: en explicit kast till T&& flyttar utan STN-57-kontrollerna
@@ -2920,6 +2947,10 @@ class Checker {
     if (isa<ExplicitCastExpr>(c) && c->isXValue() && written)
       return std::string("cast to an rvalue reference (use std::move, STN-57)");
     if (c->getCastKind() == CK_LValueToRValue) markRead(c->getSubExpr());
+    // LocalCheck 9 (granskning 2026-12-04): en explicit kast som tar bort
+    // const (`(int&)x`, `const_cast`, `(T*)p` på en const-pekare) står inte
+    // på tillåtelselistan; den stoppades bara av lånemodellen.
+    if (isa<ExplicitCastExpr>(c) && removesConst(*c)) return std::string("cast removes const");
     switch (c->getCastKind()) {
       case CK_LValueToRValue: case CK_NoOp:
       case CK_IntegralCast: case CK_IntegralToBoolean: case CK_IntegralToFloating:
