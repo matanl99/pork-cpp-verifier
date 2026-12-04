@@ -54,6 +54,16 @@ Reason dispatchAlias(const FactsMap& facts, const Implementations& impl, const F
             return "argument '" + a.text + "' may refer to the same object as reference field '" + r.field +
                    "' of the implementation '" + g.name + "'";
         }
+        // STN-166: genom sina portar kan implementationen nå varje
+        // kontextreferens i programmet (DocSink::doc_ bakom Fwd::sink_).
+        if (g.hasPorts)
+          for (const RefShape* r : programRefs) {
+            bool inside = a.known ? a.containers.contains(r->type) : r->reach.contains(a.type);
+            bool overlap = inside || a.reach.contains(r->type);
+            if (overlap && !(a.isConst && r->isConst))
+              return "argument '" + a.text + "' may refer to the same object as reference field '" + r->field +
+                     "', reachable through the ports of the implementation '" + g.name + "'";
+          }
         if (!g.fieldReach.contains(a.type)) continue;
         bool reachable = g.hasPorts;
         for (const RefShape* r : programRefs)
@@ -210,10 +220,18 @@ std::map<std::string, Verdict> classify(const FactsMap& facts, const TrustList& 
   std::set<std::string> writers = hiddenWriters(facts, trust);
   for (const auto& [usr, f] : facts) {
     if (v.at(usr).kind != Kind::stone) continue;
+    // STN-165: egen kod som en std-funktion kör (STN-67) står bland f:s
+    // callees, men inte vilket std-anrop som kör den (`std::invoke(p, 1)`,
+    // `std::count_if(..., std::cref(p))`). Ett läsande std-anrop räknas som
+    // skrivande när någon egen kod som f kör skriver dolt.
+    bool userCodeWrites = false;
+    for (const auto& [calleeUsr, callee] : f.callees)
+      userCodeWrites = userCodeWrites || (facts.contains(calleeUsr) && writers.contains(calleeUsr));
     for (const auto& [calleeUsr, why] : f.readOnlyCalls) {
       auto c = f.callees.find(calleeUsr);
       bool writes = facts.contains(calleeUsr) ? writers.contains(calleeUsr)
-                                              : c == f.callees.end() || writesHiddenWithoutDefinition(c->second, trust);
+                                              : c == f.callees.end() || writesHiddenWithoutDefinition(c->second, trust) ||
+                                                    (stdCallee(c->second) && userCodeWrites);
       if (writes) {
         v[usr] = Verdict::notStone(why);
         break;

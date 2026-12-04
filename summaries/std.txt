@@ -13,6 +13,14 @@ pointer operator* operator-> operator[] : access
 pointer operator++ operator-- operator+= operator-= operator= : self
 pointer operator== operator!= operator< operator> operator<= operator>= operator<=> : reads
 pointer <const> : reads
+# C1 (granskning 2026-12-04), [refwrap.access], [refwrap.invoke]: get(), operator
+# T&() och operator() är const men ger (eller anropar) hela det omslutna objektet,
+# som anroparen sedan kan ändra: den försiktiga standarden, inte <const>.
+pointer std::reference_wrapper::get std::reference_wrapper::conversion std::reference_wrapper::operator() : default
+# [refwrap.helpers], [refwrap.const]: ref(t), cref(t) och reference_wrapper(t)
+# sparar adressen till t: omslaget håller t självt, inte ägd lagring i det.
+free std::ref std::cref : reads holdsWhole
+pointer std::reference_wrapper::reference_wrapper : reads holdsWhole
 # [container.reqmts]: iterator kan konverteras till const_iterator; den nya
 # iteratorn pekar dit argumentet pekar.
 pointer <ctor>(iterator) : identity

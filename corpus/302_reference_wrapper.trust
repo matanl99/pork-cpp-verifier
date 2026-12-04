@@ -1,0 +1,8 @@
+type std::vector
+std::vector::*
+type std::allocator
+std::allocator::*
+type std::reference_wrapper
+std::reference_wrapper::*
+std::ref
+std::cref

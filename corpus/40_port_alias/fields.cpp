@@ -50,6 +50,6 @@ struct Echo final : IEcho {
 };
 
 // Implementationerna av ISink (DocSink) når Text via doc_, och Echo har en port.
-// rules: STN-55
-// expect: not-stone: argument 't' may refer to a field of the implementation 'Echo::echo' (it has ports and may call back)
+// rules: STN-55, STN-166
+// expect: not-stone: argument 't' may refer to the same object as reference field 'DocSink::doc_', reachable through the ports of the implementation 'Echo::echo'
 void echo_it(IEcho& e, const Text& t) { e.echo(t); }

@@ -2011,3 +2011,19 @@ When a call uses a static member operator (C++23 `static operator()` or
 `static operator[]`), the object expression shall be checked as a read and
 shall not be taken as an argument: the arguments shall be matched with the
 parameters from the first argument after the object.
+
+STN-165  Hidden writes through std code
+When a call to a std function stands where a side effect is not allowed and
+an argument has a non-const context reference (STN-109), the call shall be
+taken as a side effect if any user code that the function runs (STN-67)
+writes through a hidden reference: which std call runs which user code is
+not tracked, so all user code the function runs counts (`std::invoke(p, 1)`,
+`std::count_if(..., std::cref(p))`).
+
+STN-166  Dispatch arguments and ports of the implementation
+When a reference argument of a dispatching call (STN-55) goes to an
+implementation that has ports, the argument shall be rejected if it may
+refer to the same object as any non-const context reference in the program
+(or the argument is non-const): through its ports the implementation may
+reach any of them (`Fwd::echo` calling `ISink::put`, implemented by a class
+holding `Doc&`).
