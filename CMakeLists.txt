@@ -226,6 +226,9 @@ add_test(NAME corpus_analyzer_selftest
           $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/analyzer)
 set_tests_properties(corpus_analyzer_selftest PROPERTIES PASS_REGULAR_EXPRESSION "HOLE 1, explained 0, runtime 0, false 1,")
 # --flow (Bronze steg 1, docs/bronze.md): härlett flöde mot `// flow:`-rader.
+add_test(NAME two_commands
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_two_commands.py
+          $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/two_commands)
 add_test(NAME flow
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_flow.py
           $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/flow)

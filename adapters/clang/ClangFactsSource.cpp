@@ -23,6 +23,8 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cctype>
+#include <cstring>
 #include <set>
 #include <thread>
 
@@ -59,13 +61,18 @@ struct CompilerCode {
   };
   std::vector<Use> uses;  // makron definierade i en grupp, där de används
 
+  // CF4 (granskning 2026-12-04): också en plats i en fil som inkluderas
+  // inne i en grupp (uppåt genom inkluderingskedjan).
   const Group* groupAt(const SourceManager& sm, SourceLocation loc) const {
     if (loc.isInvalid()) return nullptr;
     loc = sm.getExpansionLoc(loc);
-    FileID f = sm.getFileID(loc);
-    unsigned off = sm.getFileOffset(loc);
-    for (const Group& g : groups)
-      if (g.file == f && g.begin <= off && off <= g.end) return &g;
+    while (loc.isValid()) {
+      FileID f = sm.getFileID(loc);
+      unsigned off = sm.getFileOffset(loc);
+      for (const Group& g : groups)
+        if (g.file == f && g.begin <= off && off <= g.end) return &g;
+      loc = sm.getIncludeLoc(f);
+    }
     return nullptr;
   }
 };
@@ -84,6 +91,8 @@ class CompilerMacros : public PPCallbacks {
   void Endif(SourceLocation loc, SourceLocation) override {
     if (open_.empty()) return;
     Open o = open_.back();
+    // clang anropar Endif före SourceRangeSkipped för blocket det avslutar.
+    justClosed_ = !o.macro.empty() && project(o.at);
     open_.pop_back();
     if (o.macro.empty() || !project(o.at)) return;
     SourceLocation b = sm_.getExpansionLoc(o.at), e = sm_.getExpansionLoc(loc);
@@ -93,6 +102,8 @@ class CompilerMacros : public PPCallbacks {
                            std::string(p.getFilename()) + ":" + std::to_string(p.getLine()), o.macro});
   }
   void MacroDefined(const Token& name, const MacroDirective* md) override {
+    if (innerCompilerGroup() != nullptr && name.getIdentifierInfo() != nullptr)
+      config_.insert(name.getIdentifierInfo()->getName().str());
     for (const Open& o : open_)
       if (!o.macro.empty() && md != nullptr && project(o.at)) {
         PresumedLoc p = sm_.getPresumedLoc(sm_.getExpansionLoc(o.at));
@@ -101,15 +112,58 @@ class CompilerMacros : public PPCallbacks {
         return;
       }
   }
-  void MacroExpands(const Token&, const MacroDefinition& md, SourceRange range, const MacroArgs*) override {
+  void MacroExpands(const Token& name, const MacroDefinition& md, SourceRange range, const MacroArgs*) override {
+    SourceLocation at = sm_.getExpansionLoc(range.getBegin());
+    // CF8 (granskning 2026-12-04): ett kompilatormakro direkt i koden
+    // (`x + __GNUC__`).
+    if (const IdentifierInfo* id = name.getIdentifierInfo(); id != nullptr && compilerMacro(id->getName()) && project(at)) {
+      PresumedLoc p = sm_.getPresumedLoc(at);
+      out_.uses.push_back({at, std::string(p.getFilename()) + ":" + std::to_string(p.getLine()), id->getName().str(),
+                           id->getName().str()});
+      return;
+    }
     auto it = defined_.find(md.getMacroInfo());
     if (it == defined_.end()) return;
-    out_.uses.push_back({sm_.getExpansionLoc(range.getBegin()), it->second.where, it->second.macro, it->second.name});
+    out_.uses.push_back({at, it->second.where, it->second.macro, it->second.name});
+  }
+  // CF3: ett namn som definieras eller tas bort i en kompilatorgrupp, tagen
+  // eller överhoppad, är självt kompilatorberoende: villkor på det är
+  // kompilatorgrupper (transitivt, eftersom grupper på det också räknas).
+  void MacroUndefined(const Token& name, const MacroDefinition&, const MacroDirective*) override {
+    if (const Open* o = innerCompilerGroup(); o != nullptr && name.getIdentifierInfo() != nullptr)
+      config_.insert(name.getIdentifierInfo()->getName().str());
+  }
+  void SourceRangeSkipped(SourceRange range, SourceLocation) override {
+    bool closed = justClosed_;
+    justClosed_ = false;
+    if ((innerCompilerGroup() == nullptr && !closed) || !project(range.getBegin())) return;
+    bool bad = false;
+    llvm::StringRef text = Lexer::getSourceText(CharSourceRange::getCharRange(range), sm_, LangOptions(), &bad);
+    if (bad) return;
+    // `#define NAME` och `#undef NAME` i det överhoppade blocket.
+    std::size_t i = 0;
+    while (i < text.size()) {
+      std::size_t eol = text.find('\n', i);
+      llvm::StringRef line = text.slice(i, eol == llvm::StringRef::npos ? text.size() : eol).ltrim();
+      if (line.consume_front("#")) {
+        line = line.ltrim();
+        if (line.consume_front("define") || line.consume_front("undef")) {
+          line = line.ltrim();
+          std::size_t n = 0;
+          while (n < line.size() && (std::isalnum(static_cast<unsigned char>(line[n])) || line[n] == '_')) ++n;
+          if (n > 0) config_.insert(line.take_front(n).str());
+        }
+      }
+      if (eol == llvm::StringRef::npos) break;
+      i = eol + 1;
+    }
   }
 
   // Kompilatorns identitet och förmågor; språk och plattform styrs av
   // kompileringskommandot och är desamma i analysen och bygget.
+  // `__cpp_*` (språkfunktioner) varierar med kompilatorns version (CF8).
   static bool compilerMacro(llvm::StringRef n) {
+    if (n.starts_with("__cpp_")) return true;
     static const std::set<std::string, std::less<>> names{
         "__clang__", "__clang_major__", "__clang_minor__", "__clang_patchlevel__", "__clang_version__",
         "__GNUC__", "__GNUC_MINOR__", "__GNUC_PATCHLEVEL__", "__GNUG__", "__VERSION__", "_MSC_VER",
@@ -132,9 +186,17 @@ class CompilerMacros : public PPCallbacks {
     PresumedLoc p = sm_.getPresumedLoc(sm_.getExpansionLoc(at));
     return p.isValid() && !llvm::StringRef(p.getFilename()).ends_with("pork/annotations.hpp");
   }
-  static std::string named(const Token& t) {
+  bool dependent(llvm::StringRef n) const { return compilerMacro(n) || config_.contains(n.str()); }
+  std::string named(const Token& t) const {
     const IdentifierInfo* id = t.getIdentifierInfo();
-    return id != nullptr && compilerMacro(id->getName()) ? id->getName().str() : std::string();
+    return id != nullptr && dependent(id->getName()) ? id->getName().str() : std::string();
+  }
+  // Den innersta öppna gruppen, om den eller någon omslutande är en
+  // kompilatorgrupp i en projektfil.
+  const Open* innerCompilerGroup() const {
+    for (auto it = open_.rbegin(); it != open_.rend(); ++it)
+      if (!it->macro.empty() && project(it->at)) return &*it;
+    return nullptr;
   }
   // Direktivets rad (med fortsättningsrader) från platsen för `if`/`elif`.
   std::string inText(SourceLocation at) const {
@@ -154,7 +216,7 @@ class CompilerMacros : public PPCallbacks {
     std::string word;
     auto flush = [&]() -> std::string {
       std::string w;
-      if (compilerMacro(word)) w = word;
+      if (dependent(word)) w = word;
       word.clear();
       return w;
     };
@@ -175,6 +237,8 @@ class CompilerMacros : public PPCallbacks {
   CompilerCode& out_;
   std::vector<Open> open_;
   std::map<const MacroInfo*, Def> defined_;
+  std::set<std::string> config_;  // CF3: namn som kompilatorgrupper definierar
+  bool justClosed_ = false;       // Endif stängde nyss en kompilatorgrupp
 };
 
 // STN-131: funktionen innehåller kod som beror på kompilatorn, använder ett
@@ -186,6 +250,7 @@ class CompilerDependence : public RecursiveASTVisitor<CompilerDependence> {
     if (code_.groups.empty()) return std::nullopt;
     SourceRange r = fd.getSourceRange();
     SourceLocation b = sm_.getExpansionLoc(r.getBegin()), e = sm_.getExpansionLoc(r.getEnd());
+    if (const CompilerCode::Group* g = code_.groupAt(sm_, b)) return said(*g, "is written in");
     if (sm_.getFileID(b) == sm_.getFileID(e)) {
       FileID f = sm_.getFileID(b);
       unsigned lo = sm_.getFileOffset(b), hi = sm_.getFileOffset(e);
@@ -193,13 +258,21 @@ class CompilerDependence : public RecursiveASTVisitor<CompilerDependence> {
         if (g.file == f && g.begin <= hi && lo <= g.end) return said(g, "is written in");
       for (const CompilerCode::Use& u : code_.uses)
         if (sm_.getFileID(u.at) == f && lo <= sm_.getFileOffset(u.at) && sm_.getFileOffset(u.at) <= hi)
-          return "uses macro '" + u.name + "', defined under a condition on " + u.macro + " (" + u.where +
-                 "): another compiler may see other code than the analysis";
+          return u.name == u.macro
+                     ? "uses the compiler macro '" + u.name + "' (" + u.where +
+                           "): another compiler may see another value than the analysis"
+                     : "uses macro '" + u.name + "', defined under a condition on " + u.macro + " (" + u.where +
+                           "): another compiler may see other code than the analysis";
     } else if (code_.groupAt(sm_, b) != nullptr) {
       return said(*code_.groupAt(sm_, b), "is written in");
     }
     found_.reset();
+    seen_.clear();
     const_cast<FunctionDecl&>(fd).getBody() ? TraverseStmt(const_cast<FunctionDecl&>(fd).getBody()) : true;
+    // CF5 (granskning 2026-12-04): konstruktorns medlemsinitierare.
+    if (const auto* ctor = dyn_cast<CXXConstructorDecl>(&fd))
+      for (const CXXCtorInitializer* init : ctor->inits())
+        if (init->getInit() != nullptr) TraverseStmt(init->getInit());
     for (const ParmVarDecl* p : fd.parameters()) note(declOfType(p->getType()));
     note(declOfType(fd.getReturnType()));
     return found_;
@@ -208,12 +281,18 @@ class CompilerDependence : public RecursiveASTVisitor<CompilerDependence> {
   bool VisitMemberExpr(MemberExpr* e) { note(e->getMemberDecl()); return true; }
   bool VisitCXXConstructExpr(CXXConstructExpr* e) { note(e->getConstructor()); return true; }
   bool VisitVarDecl(VarDecl* v) { note(declOfType(v->getType())); return true; }
+  // CF6: varje typ som skrivs i koden (kast, sizeof, new, mallargument).
+  bool VisitTypeLoc(TypeLoc tl) { note(declOfType(tl.getType())); return true; }
 
  private:
   static const Decl* declOfType(QualType t) {
     if (t.isNull()) return nullptr;
     t = t.getNonReferenceType();
-    while (t->isPointerType()) t = t->getPointeeType();
+    for (;;) {
+      if (t->isPointerType()) t = t->getPointeeType();
+      else if (const ArrayType* at = t->getAsArrayTypeUnsafe()) t = at->getElementType();
+      else break;
+    }
     if (const auto* td = t->getAs<TypedefType>()) return td->getDecl();
     return t->getAsTagDecl();
   }
@@ -221,6 +300,25 @@ class CompilerDependence : public RecursiveASTVisitor<CompilerDependence> {
     if (found_ || d == nullptr) return;
     if (const auto* fd = dyn_cast<FunctionDecl>(d))  // det anropade har egen dom
       if (fd->getDefinition() != nullptr) d = fd->getDefinition();
+    // CF6: en egen post: fältens typer, arraygränser och initierare, baser
+    // och mallargument (en gång per post).
+    if (const auto* rd = dyn_cast<CXXRecordDecl>(d); rd != nullptr && rd->hasDefinition() &&
+                                                     !sm_.isInSystemHeader(rd->getLocation()) &&
+                                                     seen_.insert(rd->getDefinition()).second) {
+      const CXXRecordDecl* def = rd->getDefinition();
+      for (const FieldDecl* f : def->fields()) {
+        if (const TypeSourceInfo* ts = f->getTypeSourceInfo()) TraverseTypeLoc(ts->getTypeLoc());
+        if (f->hasInClassInitializer() && f->getInClassInitializer() != nullptr)
+          TraverseStmt(f->getInClassInitializer());
+        if (found_) return;
+      }
+      for (const CXXBaseSpecifier& b : def->bases()) note(declOfType(b.getType()));
+      if (found_) return;
+    }
+    if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(d))
+      for (const TemplateArgument& a : spec->getTemplateArgs().asArray())
+        if (a.getKind() == TemplateArgument::Type) note(declOfType(a.getAsType()));
+    if (found_) return;
     if (const CompilerCode::Group* g = code_.groupAt(sm_, d->getLocation())) {
       std::string what = "'" + (isa<NamedDecl>(d) ? cast<NamedDecl>(d)->getQualifiedNameAsString() : std::string("?")) + "'";
       found_ = "uses " + what + ", declared under a condition on " + g->macro + " (" + g->where +
@@ -234,6 +332,7 @@ class CompilerDependence : public RecursiveASTVisitor<CompilerDependence> {
   const SourceManager& sm_;
   const CompilerCode& code_;
   std::optional<std::string> found_;
+  std::set<const Decl*> seen_;
 };
 
 class Visitor : public RecursiveASTVisitor<Visitor> {
@@ -269,7 +368,17 @@ class Visitor : public RecursiveASTVisitor<Visitor> {
     if (sm.isInSystemHeader(loc)) return true;
 
     std::string usr = usrOf(*fd);
-    if (usr.empty() || facts_.contains(usr)) return true;  // inline i header: redan sedd
+    if (usr.empty()) return true;
+    if (auto seen = facts_.find(usr); seen != facts_.end()) {  // inline i header: redan sedd
+      // CF7 (granskning 2026-12-04): samma fil med ett annat
+      // kompileringskommando (-D) kan ge en annan definition (STN-94).
+      ODRHash h;
+      h.AddFunctionDecl(fd);
+      if (h.CalculateHash() != seen->second.definitionHash && !seen->second.trusted &&
+          !hasAnnotation(*fd, "pork::trusted"))
+        seen->second.local = "defined differently by two compile commands for the same file (one definition rule)";
+      return true;
+    }
 
     PresumedLoc p = sm.getPresumedLoc(loc);
     FunctionFacts f;
@@ -459,14 +568,26 @@ class HiddenCode : public PPCallbacks {
   void Ifdef(SourceLocation, const Token& name, const MacroDefinition&) override { open_.push_back(mine(name)); }
   void Ifndef(SourceLocation, const Token& name, const MacroDefinition&) override { open_.push_back(mine(name)); }
   void Defined(const Token& name, const MacroDefinition&, SourceRange) override { pending_ = pending_ || mine(name); }
-  void If(SourceLocation, SourceRange, ConditionValueKind) override {
-    open_.push_back(pending_);
+  // CF1 (granskning 2026-12-04): också `#if !PORK_ANALYSIS` och
+  // `#if PORK_ANALYSIS == 0` (makrot expanderat i villkoret).
+  void If(SourceLocation, SourceRange cond, ConditionValueKind) override {
+    open_.push_back(pending_ || mentions(cond));
     pending_ = false;
   }
-  void Elif(SourceLocation, SourceRange, ConditionValueKind, SourceLocation) override {
-    if (!open_.empty()) last_ = open_.back() = open_.back() || pending_;
+  // Ett överhoppat block före #elif hör till villkoren före det (`#if 0`
+  // nämner inte makrot), så last_ sätts innan villkoret läggs till.
+  void Elif(SourceLocation, SourceRange cond, ConditionValueKind, SourceLocation) override {
+    if (!open_.empty()) {
+      last_ = open_.back();
+      open_.back() = open_.back() || pending_ || mentions(cond);
+    }
     pending_ = false;
   }
+  // CF2: #elifdef/#elifndef, utvärderade (token) och överhoppade (intervall).
+  void Elifdef(SourceLocation, const Token& name, const MacroDefinition&) override { elif(mine(name)); }
+  void Elifndef(SourceLocation, const Token& name, const MacroDefinition&) override { elif(mine(name)); }
+  void Elifdef(SourceLocation, SourceRange cond, SourceLocation) override { elif(mentions(cond)); }
+  void Elifndef(SourceLocation, SourceRange cond, SourceLocation) override { elif(mentions(cond)); }
   void Else(SourceLocation, SourceLocation) override {
     if (!open_.empty()) last_ = open_.back();
   }
@@ -489,6 +610,23 @@ class HiddenCode : public PPCallbacks {
   }
 
  private:
+  void elif(bool m) {
+    if (open_.empty()) return;
+    last_ = open_.back();
+    open_.back() = open_.back() || m;
+  }
+  // Nämner villkorets text PORK_ANALYSIS som ett eget ord?
+  bool mentions(SourceRange cond) const {
+    if (cond.isInvalid()) return false;
+    llvm::StringRef text = Lexer::getSourceText(CharSourceRange::getTokenRange(cond), sm_, LangOptions());
+    for (std::size_t at = text.find("PORK_ANALYSIS"); at != llvm::StringRef::npos;
+         at = text.find("PORK_ANALYSIS", at + 1)) {
+      auto word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
+      std::size_t end = at + std::strlen("PORK_ANALYSIS");
+      if ((at == 0 || !word(text[at - 1])) && (end >= text.size() || !word(text[end]))) return true;
+    }
+    return false;
+  }
   static bool mine(const Token& name) {
     const IdentifierInfo* id = name.getIdentifierInfo();
     return id != nullptr && id->getName() == "PORK_ANALYSIS";
@@ -643,7 +781,14 @@ bool ClangFactsSource::runOne(const std::string& file, FactsMap& facts, std::vec
     return out;
   });
   // Varningar är inte analysfel: projektets -Werror (och varningsflaggor som
-  // bara GCC har) ska inte stoppa analysen.
+  // bara GCC har) ska inte stoppa analysen. -Werror=<grupp> och
+  // -pedantic-errors befordrar per grupp, oberoende av -Wno-error (CF10).
+  tool.appendArgumentsAdjuster([](const CommandLineArguments& args, llvm::StringRef) {
+    CommandLineArguments out;
+    for (const std::string& a : args)
+      if (!llvm::StringRef(a).starts_with("-Werror=") && a != "-pedantic-errors") out.push_back(a);
+    return out;
+  });
   tool.appendArgumentsAdjuster(getInsertArgumentAdjuster(
       CommandLineArguments{"-Wno-error", "-Wno-unknown-warning-option"}, ArgumentInsertPosition::END));
   // PORK_PRE blir ett anrop som pork ser (se include/pork/annotations.hpp).
