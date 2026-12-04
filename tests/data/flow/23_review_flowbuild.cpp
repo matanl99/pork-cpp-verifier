@@ -62,7 +62,6 @@ struct Holder2 {
   // flow: return <- a, port, this
   // flow: this <- a, port, this (maybe written)
   // flow: this.x <- a, port, this (always written)
-  // flow: no effect: the initialisation of 't' at line 68
   int ctor_port(const I& port, int a) {
     x = a;
     Notifier t(port, 1);

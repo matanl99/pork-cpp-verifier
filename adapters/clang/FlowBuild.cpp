@@ -792,6 +792,8 @@ class Builder {
     fc.id = nextCall_++;
     fc.usr = usrOf(*callee);
     fc.name = callee->getQualifiedNameAsString();
+    fc.library = callee->isInStdNamespace() ||
+                 (callee->getDeclContext()->isRecord() && cast<Decl>(callee->getDeclContext())->isInStdNamespace());
     std::vector<const Expr*> args(c->arg_begin(), c->arg_end());
     const auto* md = dyn_cast<CXXMethodDecl>(callee);
     if (md != nullptr && md->isInstance()) {

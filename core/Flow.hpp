@@ -46,6 +46,9 @@ struct FlowCall {
   // F-16: argumenten som är platsen själv (objektet, en referens) eller en
   // trivial kopia av den: den anropades flöde får läsas del för del i dem.
   std::set<unsigned> partwise;
+  // Standardbiblioteket (BRZ-7, F4): okänd kod, men ingen verkan utanför
+  // programmets egna objekt som gör en oanvänd initiering meningsfull.
+  bool library = false;
   bool operator==(const FlowCall&) const = default;
 };
 
@@ -119,6 +122,10 @@ struct FlowSummary {
   // BRZ-2: funktionen anropar (kanske genom andra) en port; ett anrop av den
   // kan skriva allt utanför anroparen.
   bool port = false;
+  // BRZ-7, F4: funktionen kan (kanske genom andra) nå egen kod utan kropp
+  // (betrodd), en port eller ett kast: verkan utanför programmets objekt.
+  // Ett anrop av den gör en oanvänd initiering av resultatet meningsfull.
+  bool outside = false;
   // BRZ-7: satser och villkor vars värde inte når någon utdata. Räknas efter
   // fixpunkten (inte en del av den).
   std::vector<FlowNote> noEffect;

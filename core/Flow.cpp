@@ -136,6 +136,7 @@ class Analysis {
         for (unsigned b = 0; b < n; ++b)
           if (out[b].reached && b != g_.exit && g_.blocks[b].succs.empty()) {
             s.external = true;
+            s.outside = true;
             sink_.insert(ctl[b]);
             // En anropare som fångar undantaget ser utdata som de är vid kastet.
             for (std::size_t i = 0; i < g_.params.size(); ++i)
@@ -146,6 +147,7 @@ class Analysis {
                   }
           }
         if (sinkExternal_) s.external = true;
+        if (outside_) s.outside = true;
         s.port = port_;
         if (markers_) collectNoEffect(out, outputs(in[g_.exit]), ret);
         return s;
@@ -277,11 +279,23 @@ class Analysis {
       const FlowBlock& blk = g_.blocks[b];
       for (std::size_t i = 0; i < blk.stmts.size(); ++i)
         if (!blk.stmts[i].note.what.empty() && blk.stmts[i].kind != FlowStmt::Kind::ret &&
-            !effective.marked(stmtMarker(b, i)))
+            !effective.marked(stmtMarker(b, i)) && !fromEffectfulCall(blk.stmts[i]))
           noEffect_.push_back(blk.stmts[i].note);
       if (!blk.condNote.what.empty() && blk.succs.size() > 1 && !effective.marked(condMarker(b)))
         noEffect_.push_back(blk.condNote);
     }
+  }
+
+  // BRZ-7, F4 (beslut 2026-12-04): en initiering av ett anrops resultat
+  // (`Loud l(a);`, `int y = ext(a);`) där anropet har verkan utanför (extern
+  // kod, port, okänd kod) är ingen sats utan verkan: bara variabeln är
+  // oanvänd. Utan verkan utanför (en konstruktor som bara sätter fält) står
+  // varningen kvar.
+  bool fromEffectfulCall(const FlowStmt& st) const {
+    if (st.kind != FlowStmt::Kind::assign) return false;
+    return std::ranges::any_of(st.values, [&](const FlowValue& v) {
+      return v.kind == FlowValue::Kind::call && effectful_.contains(v.call);
+    });
   }
 
   void transfer(State& s, const FlowBlock& b, const Deps& ctl0, Deps& ret) {
@@ -368,6 +382,13 @@ class Analysis {
         write(s, g_.params[i], std::move(d), false, false);
       }
     };
+    // BRZ-7, F4: verkan utanför programmets objekt (betrodd egen kod, port, kast).
+    const bool outside =
+        port || (callee == nullptr ? !c.library : callee->params.size() != c.args.size() || callee->outside);
+    if (outside) {
+      outside_ = true;
+      effectful_.insert(c.id);
+    }
     // Kod med verkan utanför utdata (BRZ-7): det som når anropet har verkan.
     if (callee == nullptr || callee->params.size() != c.args.size() || callee->external) {
       sinkExternal_ = true;
@@ -534,7 +555,9 @@ class Analysis {
   std::vector<std::size_t> stmtBase_;
   std::size_t markerCount_ = 0, condBase_ = 0;
   Deps sink_;                 // når kod med verkan utanför (anrop, kast)
+  std::set<unsigned> effectful_;  // anrop (FlowCall::id) med verkan utanför
   bool sinkExternal_ = false;  // ett sådant anrop finns
+  bool outside_ = false;       // BRZ-7, F4: ett anrop med verkan utanför programmets objekt
   bool port_ = false;          // BRZ-2: ett anrop som når en port finns
   std::vector<FlowNote> noEffect_;
 };

@@ -104,7 +104,11 @@ that is the whole statement (its result discarded, also with a cast to void
 or as a for step), and the condition of an if, while, for, do or switch
 (`if (valid);`). The branches inside `a && b` and `c ? x : y` are part of a
 value and are not reported on their own. Code that is never reached is not
-reported. Also without a requirement and without --flow, pork shall print
+reported. The initialisation of a local whose initialiser calls trusted code
+outside the standard library, a port, or a function that may (also through
+others) do so or throw is not reported: the call has effect and only the
+variable is unused (`Lock l(port);`); a call that only computes a value
+(standard library, own code without such calls) is. Also without a requirement and without --flow, pork shall print
 `<file>:<line>:<col>: warning: <what> has no effect` on stderr at the
 statement or condition, for every reported Stone function, once per place
 (the instances of a template share it), after the verdict lines; the
