@@ -413,11 +413,36 @@ class Builder {
   // Posten vars standardinitierare evalueras under en initieringslista (B1).
   const RecordDecl* listRecord_ = nullptr;
 
+  // `*p`, `p->f` eller `p[i]` där p är en pekare (inte this, inte en
+  // namngiven array som omvandlats till pekare, inte kompilatorns egna
+  // range-for-pekare).
+  bool readsThroughPointer(const Expr* e) const {
+    const Expr* base = nullptr;
+    if (const auto* u = dyn_cast<UnaryOperator>(e); u != nullptr && u->getOpcode() == UO_Deref) base = u->getSubExpr();
+    else if (const auto* m = dyn_cast<MemberExpr>(e); m != nullptr && m->isArrow()) base = m->getBase();
+    else if (const auto* a = dyn_cast<ArraySubscriptExpr>(e)) base = a->getBase();
+    if (base == nullptr) return false;
+    if (const auto* c = dyn_cast<ImplicitCastExpr>(base->IgnoreParens());
+        c != nullptr && c->getCastKind() == CK_ArrayToPointerDecay)
+      return false;
+    base = base->IgnoreParenImpCasts();
+    if (isa<CXXThisExpr>(base)) return false;
+    if (const auto* dr = dyn_cast<DeclRefExpr>(base))
+      if (const auto* vd = dyn_cast<VarDecl>(dr->getDecl()); vd != nullptr && rangeIterator(vd)) return false;
+    return base->getType()->isPointerType();
+  }
+
   FlowValues eval(const Expr* e) {
     if (e == nullptr) return {};
     e = e->IgnoreParens();
     if (holdsReference(e->getType()) && !e->getType()->isReferenceType()) {
       fail("object with a reference field");
+      return {};
+    }
+    // En läsning genom en pekare (`*p`, `p->f`) läser det pekaren pekar på
+    // nu, inte värdet som pekaren byggdes av: flödet följer inte det.
+    if (readsThroughPointer(e)) {
+      fail("read through a pointer");
       return {};
     }
     if (isa<LambdaExpr>(e)) {
