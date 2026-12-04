@@ -76,6 +76,13 @@ std::vector<const FunctionFacts*> closure(const FactsMap& facts, const ContractM
   return order;
 }
 
+// Fyndet som redovisas: det första som inte är en loopgräns (SLV-81).
+// reasonFor och motexemplet (SA4, granskning 2026-12-04) tar samma.
+const ProofFailure& reportedFailure(const std::vector<ProofFailure>& all) {
+  auto first = std::ranges::find_if(all, [](const ProofFailure& f) { return !f.description.starts_with(kLoopBoundFailure); });
+  return first != all.end() ? *first : all.front();
+}
+
 std::string reasonFor(const std::vector<ProofFailure>& all,
                       const std::map<std::string, std::string>& contracts) {
   // SLV-81: varvräknaren och bevisarens unwinding assertion kan ge samma fynd
@@ -201,8 +208,10 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
         if (calleeUsr.starts_with(kDispatchPrefix)) {
           std::string m = calleeUsr.substr(kDispatchPrefix.size());
           if (!interfaceContracts.contains(m)) continue;
+          // SA1 (granskning 2026-12-04): också f själv, så att SLV-18 ser
+          // självcykeln (`int Wrap::now() { return inner.now(); }`).
           for (const FunctionFacts* i : implementations(facts, m))
-            if (i != &f) impls.emplace_back(i, contractedName(*interfaceContracts.at(m)));
+            impls.emplace_back(i, contractedName(*interfaceContracts.at(m)));
         }
     }
     if (!v.reason.empty()) continue;
@@ -248,7 +257,17 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
     std::vector<Lsp> lsp;
     for (const auto& [method, entry] : parts.front()->lsp) {
       auto it = interfaceContracts.find(method);
-      if (it == interfaceContracts.end() || !it->second->c || !*it->second->c) continue;
+      if (it == interfaceContracts.end() || !it->second->c || !*it->second->c) {
+        // SA6 (granskning 2026-12-04): metoden har ett kontrakt som inte är
+        // Stone eller inte översattes: implementationen är inte prövad mot det.
+        for (const auto& [usr, g] : facts)
+          if (g.contractFor == method && v.reason.empty()) {
+            v.kind = Verdict::Kind::stone;
+            v.reason = "the interface contract '" + g.name +
+                       "' is not stone or not translated: the implementation is not proved to keep it";
+          }
+        continue;
+      }
       const CFunction& ic = **it->second->c;
       std::string p = program;
       std::set<std::string> more = declared;
@@ -259,6 +278,7 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
       programs.push_back(p + entry);
     }
 
+    if (!v.reason.empty()) continue;
     std::optional<std::size_t> selfTest;
     bool anyInherited = false;
     for (const auto& [macro, method] : parts.front()->inherits) anyInherited = anyInherited || interfaceContracts.contains(method);
@@ -278,6 +298,10 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
   }
 
   auto results = proveAll(programs, prover, jobs);
+  // SA3/SA7 (granskning 2026-12-04): Stone-domens antaganden före beviset.
+  // Tas Silver-domen tillbaka gäller de igen, utan modellens gränser.
+  std::map<const Verdict*, std::set<std::string>> stoneAssumed;
+  for (const Job& job : work) stoneAssumed.emplace(job.verdict, job.verdict->assumptions);
   for (std::size_t i = 0; i < work.size(); ++i) {
     Verdict& v = *work[i].verdict;
     if (work[i].selfTest) {
@@ -301,7 +325,7 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
     }
     else {
       v.reason = reasonFor(*failures, work[i].contracts);
-      v.modelInputs = failures->front().modelInputs;
+      v.modelInputs = reportedFailure(*failures).modelInputs;
     }
     if (v.kind != Verdict::Kind::silver) continue;
     // F-18: varje sats ska nås inom modellens gränser; annars är beviset tomt
@@ -343,7 +367,6 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
       if (!why.empty()) {
         v.kind = Verdict::Kind::stone;
         v.reason = why;
-        v.assumptions.clear();
         continue;
       }
     }
@@ -433,6 +456,16 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
         break;
       }
     }
+  }
+
+  // En Silver-dom som togs tillbaka (Liskov, SLV-18, fixpunkten, SLV-52):
+  // Stone-antagandena gäller igen, modellens gränser och döda satser inte
+  // (SA2, SA3, SA7). Ett brutet flödeskrav (runtimeProved) behåller beviset.
+  for (const Job& job : work) {
+    Verdict& v = *job.verdict;
+    if (v.kind == Verdict::Kind::silver || v.runtimeProved) continue;
+    v.assumptions = stoneAssumed.at(job.verdict);
+    v.deadCode.clear();
   }
 
   // SLV-43: beviset visar att inget kast nås (också i anropade funktioner,
@@ -573,11 +606,13 @@ void flowOracle(const FactsMap& facts, std::map<std::string, Verdict>& verdicts,
 
   auto results = proveAll(programs, prover, jobs);
   std::map<Verdict*, std::pair<unsigned, unsigned>> counts;  // (prövade, hål)
+  std::map<Verdict*, unsigned> untested;
   for (const Probe& p : probes) {
     const ProofResult& r = results[p.program];
     auto& [tested, holes] = counts[p.verdict];
     if (!r) {
       p.verdict->flowOracle.push_back("untested " + plain(p.leaf) + ": prover failed: " + r.error().message);
+      ++untested[p.verdict];
       continue;
     }
     ++tested;
@@ -588,8 +623,15 @@ void flowOracle(const FactsMap& facts, std::map<std::string, Verdict>& verdicts,
       p.verdict->flowOracle.push_back("HOLE " + plain(p.leaf) + " depends on more than {" + d + "}");
     }
   }
-  for (auto& [v, c] : counts)
-    if (c.second == 0 && c.first > 0) v->flowOracle.push_back("ok (" + std::to_string(c.first) + " parts)");
+  // SA8 (granskning 2026-12-04): `ok` bara när varje prov besvarades; annars
+  // står noten om ett flöde som oraklet inte prövade kvar (Analyse).
+  for (auto& [v, c] : counts) {
+    if (c.second != 0 || c.first == 0) continue;
+    unsigned missing = untested.contains(v) ? untested.at(v) : 0;
+    v->flowOracle.push_back(missing == 0 ? "ok (" + std::to_string(c.first) + " parts)"
+                                         : "partly checked (" + std::to_string(c.first) + " of " +
+                                               std::to_string(c.first + missing) + " parts)");
+  }
 }
 
 }  // namespace pork
