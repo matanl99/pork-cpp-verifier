@@ -883,11 +883,15 @@ class LoanChecker {
     if (slot.empty() || at == nullptr || !fieldVars_.contains(v)) return false;
     auto it = fieldLiveAfter_.find(at);
     if (it == fieldLiveAfter_.end() || it->second.contains({v, slot.front()})) return false;
+    // LC10 (granskning 2026-12-04): också v självt: ett annat fält i v kan
+    // peka in i v (`s.sp = span(&s.sv, 1)`) och läsa det döda fältet.
     for (const VarDecl* w : live)
-      if (w != v)
-        if (auto st = s.find(w); st != s.end())
-          for (int other : st->second)
-            if (rootVar(loans_[other].place) == v) return false;
+      if (auto st = s.find(w); st != s.end())
+        for (int other : st->second)
+          if (rootVar(loans_[other].place) == v) return false;
+    if (auto st = s.find(v); st != s.end())
+      for (int other : st->second)
+        if (rootVar(loans_[other].place) == v) return false;
     return true;
   }
 
@@ -1270,7 +1274,14 @@ class LoanChecker {
     // flera nivåer ägd lagring, och behållaren är okänd (STN-77).
     Place rel{{}, r.place.path};
     for (unsigned i = 0; i < r.place.extra; ++i) rel.path.push_back(nullptr);
-    return Summary::Ret{*slot, *slot == -1 ? r.place : rel, r.exclusive};
+    // LC12 (granskning 2026-12-04): en bindning genom den anropades lokala
+    // referens (`auto& r = game_.rows[i_]`) betyder inget hos anroparen: två
+    // anrop är inte samma bindning.
+    Place whole = r.place;
+    whole.via = nullptr;
+    whole.viaDepth = 0;
+    whole.viaExtra = 0;
+    return Summary::Ret{*slot, *slot == -1 ? whole : rel, r.exclusive};
   }
 
   // Platsen för objektet som håller lånen i en held-rot.
@@ -2912,9 +2923,10 @@ class LoanChecker {
         if (refs[i].operand == refs[j].operand) continue;  // samma operand
         // STN-112: två pekare till en egen funktion är som två referenser
         // (copy(&a, &a)); bara std-iteratorer och -vyer bildar intervall.
-        bool pointerPair = ops[refs[i].operand].e->getType()->isPointerType() &&
-                           ops[refs[j].operand].e->getType()->isPointerType() && fd != nullptr && !inStd(*fd) &&
-                           !sm_.isInSystemHeader(fd->getLocation());
+        // LC11 (granskning 2026-12-04): likaså två vyer eller iteratorer
+        // (two_spans(m, m)): den egna funktionen räknar två parametrars
+        // referenter som olika objekt (mayAlias).
+        bool pointerPair = fd != nullptr && !inStd(*fd) && !sm_.isInSystemHeader(fd->getLocation());
         if (refs[i].loanSet && refs[j].loanSet && !pointerPair) {
           // STN-77: en std-funktion utan sammanfattning som kan skriva genom
           // iteratorerna: överlappande iteratorer måste vara ett intervall
@@ -3901,6 +3913,9 @@ class LoanChecker {
     for (const Place& f : s.full)
       if (covers(src, f)) fulls.push_back(rebase(f));
     if (s.outsideEmpty && outsideRoot(src)) empties.push_back(dst);
+    // LC13 (granskning 2026-12-04): efter ett portanrop kan det som når
+    // utanför vara tomt (`port_.poke(); auto q = std::move(u_); *q`).
+    if (s.externalEmpty && external(src.root)) empties.push_back(dst);
     for (const Path& q : trackedFields(t)) {
       Place sq = src;
       sq.path.insert(sq.path.end(), q.begin(), q.end());
@@ -4976,8 +4991,10 @@ class LoanChecker {
                                                       assigned.getNonReferenceType().getCanonicalType());
   }
 
+  // `initializing`: en medlemsinitierare. Objektet finns inte före
+  // konstruktorn, så bara lån rotade i *this kan vara självreferens.
   void storeOutside(const std::vector<PlaceRef>& target, const std::vector<PlaceRef>& refs, const Stmt* at,
-                    State& s) {
+                    State& s, bool initializing = false) {
     // Det sparade lånet är en del av sammanfattningen (STN-93).
     if (checking_ && !refs.empty()) recordStores(target, refs);
     std::string to = target.empty() ? std::string("?") : text(target.front().place);
@@ -4988,7 +5005,7 @@ class LoanChecker {
       // STN-92: självreferens. En kopia av objektet skulle låna originalet,
       // och en flytt eller ändring av objektet gör lånet ogiltigt.
       for (const PlaceRef& t : target)
-        if (t.place.root == r.place.root || mayAlias(t.place.root, r.place.root))
+        if (t.place.root == r.place.root || (!initializing && mayAlias(t.place.root, r.place.root)))
           return fail(at, "stores a loan of '" + text(r.place) + "' in '" + text(t.place) +
                               "', which may be the same object (a copy would borrow the original)");
     }
@@ -5006,6 +5023,13 @@ class LoanChecker {
     else if (types_.loanBearing(f->getType()))
       refs = values(init.getInit(), s);
     escape(refs, init.getInit(), "stores");
+    // LC7 (granskning 2026-12-04): lånet lever i *this.f efter konstruktorn,
+    // som vid tilldelning i kroppen (STN-92: självreferens, senare ändring).
+    if (!error_ && !refs.empty()) {
+      PlaceRef target;
+      target.place = Place{rootOf(&fd_, Root::self), {f}};
+      storeOutside({target}, refs, init.getInit(), s, true);
+    }
     // STN-89: fältet får sitt tillstånd av initieraren. Konstruktionen eller
     // listan i den har redan besökts som en sats i CFG:n (före initieraren),
     // med anropets effekter: att bygga den igen här skulle se källan till en
