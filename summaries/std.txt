@@ -255,7 +255,14 @@ free iota accumulate : default interval(0,1)
 # [first, last]. Storleken på behållaren ändras inte (STN-85, erase-remove).
 free remove remove_if unique : default interval(0,1) resultIn(0)
 # [alg.copy], [alg.move], [alg.transform]: result ligger inte i [first, last).
-free copy copy_if copy_backward move_backward : default interval(0,1)
+# copy_if: intervallen får inte överlappa alls.
+free copy_if : default interval(0,1)
+# [alg.copy] p3, [alg.move] p3: "result is not in the range [first, last)":
+# result får ligga före first i samma objekt (STN-157).
+free copy : default interval(0,1) before(0,2)
+# [alg.copy] p17, [alg.move] p18: "result is not in the range (first, last]":
+# result får ligga efter last i samma objekt (STN-157).
+free copy_backward move_backward : default interval(0,1) after(1,2)
 # [alg.transform] p8 (Remarks): "result may be equal to first1 or first2", men
 # inte någon annan position i dem.
 free transform : default interval(0,1) sameAs(0,2)
@@ -265,7 +272,7 @@ free transform(iterator,iterator,iterator,iterator,...) : default interval(0,1) 
 # iteratorparametrar, first2 är där ensam (raden ovan).
 free transform(iterator,iterator,iterator,iterator,iterator,...) : default interval(0,1) interval(2,3)
 # Algoritmen std::move(first, last, result), inte std::move(x) ([forward]).
-free move(iterator,...) : default interval(0,1)
+free move(iterator,...) : default interval(0,1) before(0,2)
 # [alg.equal], [alg.swap]: två intervall (swap_ranges: first2 ensam).
 free equal swap_ranges : default interval(0,1) interval(2,3)
 # [alg.rotate], [alg.nth.element], [partial.sort], [alg.merge]: (first, middle, last).

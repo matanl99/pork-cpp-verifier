@@ -2183,6 +2183,47 @@ class LoanChecker {
     return false;
   }
 
+  // STN-157: before(x,y)/after(x,y) och argumentet x är argumentet y plus
+  // (minus) en konstant k > 0, i samma uttryck (`v.begin() + 1` och
+  // `v.begin()`): y ligger före (efter) x i samma objekt. Då får y överlappa
+  // x och det x bildar ett intervall med.
+  bool offsetPosition(const LoanRule& rule, std::size_t a, std::size_t b, std::size_t firstArg,
+                      const std::vector<Operand>& ops) const {
+    if (a < firstArg || b < firstArg) return false;
+    auto check = [&](const std::vector<std::pair<unsigned, unsigned>>& pairs, bool plus) {
+      for (const auto& [x, y] : pairs) {
+        std::size_t ax = x + firstArg, ay = y + firstArg;
+        if (ax >= ops.size() || ay >= ops.size() || !offsetOf(ops[ax].e, ops[ay].e, plus)) continue;
+        if ((a == ax && b == ay) || (a == ay && b == ax)) return true;
+        if (a == ay && inInterval(rule, ax, b, firstArg)) return true;
+        if (b == ay && inInterval(rule, a, ax, firstArg)) return true;
+      }
+      return false;
+    };
+    return check(rule.before, true) || check(rule.after, false);
+  }
+
+  // e är base + k (plus) eller base - k (!plus) med k en heltalskonstant > 0.
+  bool offsetOf(const Expr* e, const Expr* base, bool plus) const {
+    e = iteratorValue(e);
+    const Expr* lhs = nullptr;
+    const Expr* rhs = nullptr;
+    if (const auto* op = dyn_cast<CXXOperatorCallExpr>(e); op != nullptr && op->getNumArgs() == 2 &&
+                                                          op->getOperator() == (plus ? OO_Plus : OO_Minus)) {
+      const FunctionDecl* f = op->getDirectCallee();
+      if (f == nullptr || !(inStd(*f) || sm_.isInSystemHeader(f->getLocation()))) return false;
+      lhs = op->getArg(0), rhs = op->getArg(1);
+    } else if (const auto* bo = dyn_cast<BinaryOperator>(e);
+               bo != nullptr && bo->getOpcode() == (plus ? BO_Add : BO_Sub) && bo->getType()->isPointerType()) {
+      lhs = bo->getLHS(), rhs = bo->getRHS();
+    } else {
+      return false;
+    }
+    if (!rhs->getType()->isIntegerType()) return false;
+    std::optional<llvm::APSInt> k = rhs->getIntegerConstantExpr(fd_.getASTContext());
+    return k && k->isStrictlyPositive() && sameExpression(lhs, base);
+  }
+
   bool sameExpression(const Expr* a, const Expr* b) const {
     const Expr* x = iteratorValue(a);
     const Expr* y = iteratorValue(b);
@@ -2562,7 +2603,8 @@ class LoanChecker {
           // (first, last). std::copy(b, e, d) med d i [b, e) är UB.
           if (own == nullptr && effect == Effect::standard && freeStdFunction(fd) &&
               !inInterval(rule, refs[i].operand, refs[j].operand, firstArg) &&
-              !samePosition(rule, refs[i].operand, refs[j].operand, firstArg, ops))
+              !samePosition(rule, refs[i].operand, refs[j].operand, firstArg, ops) &&
+              !offsetPosition(rule, refs[i].operand, refs[j].operand, firstArg, ops))
             for (const PlaceRef& a : refs[i].places)
               for (const PlaceRef& b : refs[j].places)
                 if (mayOverlap(a.place, b.place))

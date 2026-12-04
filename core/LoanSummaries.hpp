@@ -114,6 +114,12 @@ struct LoanRule {
   // sameAs(i,j): parametern j får vara samma position som parametern i (inte
   // en annan i samma objekt): [alg.transform] result == first1.
   std::vector<std::pair<unsigned, unsigned>> sameAs;
+  // before(i,j): parametern j får peka in i samma objekt som parametern i om
+  // den är en position före i (i = j + k, k > 0): [alg.copy] result inte i
+  // [first, last). after(i,j): j efter i (i = j - k): [alg.copy]
+  // copy_backward, result inte i (first, last].
+  std::vector<std::pair<unsigned, unsigned>> before;
+  std::vector<std::pair<unsigned, unsigned>> after;
   // Tomhet (STN-89): objektet får inte vara tomt (`*p`), resultatet är inte tomt
   // (make_unique), resultatet är null om objektet är tomt (get), befintliga
   // element behålls (erase), nya element kommer ur argumenten (push_back).

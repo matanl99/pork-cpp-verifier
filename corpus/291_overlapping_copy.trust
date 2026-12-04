@@ -1,0 +1,9 @@
+type std::allocator
+std::allocator::*
+type std::vector
+std::vector::*
+std::copy
+std::copy_backward
+std::move
+std::move_backward
+std::copy_if

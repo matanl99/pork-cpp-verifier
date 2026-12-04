@@ -1922,3 +1922,16 @@ view: the lambda cannot write what the std function gives it. Its body and
 captures are checked as for any lambda argument (STN-79, STN-154). Any
 other code-running argument (a function pointer, a function object, a
 lambda taking `T&`) still makes the call writing.
+
+STN-157  Overlapping copy with the result before or after the source
+When std::copy or std::move (the algorithm) is called with a result that
+may point into the same object as [first, last), the loan model shall
+accept the call if first is the result plus an integer constant greater
+than zero, written as the same expression (`std::copy(v.begin() + 1,
+v.end(), v.begin())`): the result then lies before first, which [alg.copy]
+and [alg.move] allow. Likewise std::copy_backward and std::move_backward
+with last equal to the result minus such a constant (`std::copy_backward(
+v.begin(), v.end() - 1, v.end())`). In summaries/std.txt this is
+`before(i,j)` and `after(i,j)`. Any other overlap is rejected as before
+(STN-77), and std::copy_if, whose ranges shall not overlap at all, has no
+such role.
