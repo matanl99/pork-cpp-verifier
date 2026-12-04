@@ -1455,7 +1455,10 @@ class LoanChecker {
           for (const PlaceRef& r : held(it->second, true)) out.push_back(r);
         continue;
       }
-      if ((p.place.root.kind == Root::temporary || p.place.root.kind == Root::extended) && p.place.path.empty()) {
+      // En temporär, eller något i den (ett element, det en förlängd sträng
+      // äger): det temporären håller, för hela objektet som för en lokal
+      // (S22: `std::string_view(make_string())` i en range-for, C++23).
+      if (p.place.root.kind == Root::temporary || p.place.root.kind == Root::extended) {
         const auto* t = cast<MaterializeTemporaryExpr>(p.place.root.stmt);  // en temporär: dess värde
         for (const PlaceRef& r : values(t->getSubExpr(), s)) out.push_back(r);
         continue;

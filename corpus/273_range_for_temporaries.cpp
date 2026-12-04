@@ -99,17 +99,16 @@ int range_pick_lvalues(const std::string& a, const std::string& b) {
   return n;
 }
 
-// --- avvisas -----------------------------------------------------------------
-
-// Sunt med P2718, men lånemodellen följer inte en förlängd vy över en
-// förlängd sträng.
+// P2718: en förlängd vy över en förlängd sträng (korpus 288).
 // rules: STN-151
-// expect: not-stone: loans: cannot follow the loans of a stored loan-bearing value
+// expect: stone: assuming
 int range_view_of_temp() {
   int n = 0;
   for (char c : std::string_view(make_string())) n += c;
   return n;
 }
+
+// --- avvisas -----------------------------------------------------------------
 
 // Ingen range-for: elementet i en temporär dör med satsen.
 // rules: STN-151
