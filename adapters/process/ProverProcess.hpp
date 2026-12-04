@@ -33,7 +33,9 @@ std::expected<void, std::string> makeTemp(TempFile& t, const char* suffix);
 std::expected<void, ProverError> writeProgram(TempFile& source, const std::string& program,
                                               const std::string& keepDir, std::atomic<unsigned>& counter);
 
-// Första raden av `program --version`, eller "" om det inte går.
+// Första raden av `program --version` (slutkod 0, stdin /dev/null, högst 10 s).
+// Annars en text som är unik för körningen, så att cachen inte delar svar
+// mellan okända versioner.
 std::string versionOf(const std::string& program);
 
 // Kontraktsfilerna och allt de inkluderar (rekursivt, `#include "x"` och
@@ -44,7 +46,9 @@ std::string contractSources(const std::vector<std::string>& contracts, const std
 
 struct Limits {
   unsigned timeoutSeconds = 120;  // 0 = ingen
-  unsigned memoryLimitMB = 4096;  // RLIMIT_AS per process, 0 = ingen
+  // Mjuk RLIMIT_DATA per process (LLVM:s ExecuteNoWait), 0 = ingen. Gäller var
+  // för sig: cbmc och en extern lösare kan ta var sin gräns (fynd 7).
+  unsigned memoryLimitMB = 4096;
 };
 
 // Kör `program` med argv `args` (args[0] = programnamnet) och väntar med

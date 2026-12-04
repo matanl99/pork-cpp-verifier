@@ -217,3 +217,17 @@ TEST_F(CachingProverTest, ConflictLimitIsNotPartOfTheKey) {
   inner.conflicts = 77;
   EXPECT_EQ(c.key("p"), a);
 }
+
+// Fynd 2 (granskning av cache/process 2026-12-04): fynd under en konfliktgräns
+// kan vara en ofullständig lista (lösaren gav upp efter dem): sparas inte.
+TEST_F(CachingProverTest, FindingsUnderAConflictLimitAreNotSaved) {
+  inner.conflicts = 5;
+  inner.answer = std::vector<ProofFailure>{{"overflow", "x.cpp", 3, ""}};
+  (void)make().prove("p");
+  inner.conflicts = 0;
+  inner.answer = std::vector<ProofFailure>{{"overflow", "x.cpp", 3, ""}, {"division by zero", "x.cpp", 4, ""}};
+  auto r = make().prove("p");
+  EXPECT_EQ(inner.calls, 2);
+  ASSERT_TRUE(r.has_value());
+  EXPECT_EQ(r->size(), 2u);
+}

@@ -144,6 +144,10 @@ ProofResult CachingProver::prove(const std::string& program) {
   ProofResult r = inner_.prove(program);
   double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
   if (!r && !r.error().timedOut && !gaveUp(r)) return r;  // körningsfel sparas inte
+  // Fynd 2 (granskning av cache/process 2026-12-04): under en konfliktgräns
+  // kan lösaren ha gett upp efter fynden (SLV-90), så listan kan vara
+  // ofullständig: sparas inte. Bevisat (tom lista) och "gav upp" sparas.
+  if (r && !r->empty() && inner_.conflictLimit() != 0) return r;
   if (!r && r.error().timedOut) ++timeouts_;
 
   // Skriv till en temporärfil i samma katalog och flytta den på plats.
@@ -152,11 +156,15 @@ ProofResult CachingProver::prove(const std::string& program) {
   llvm::SmallString<256> temp;
   int fd = -1;
   if (llvm::sys::fs::createUniqueFile(path + ".tmp-%%%%%%%%", fd, temp)) return r;
+  bool written;
   {
     llvm::raw_fd_ostream os(fd, /*shouldClose=*/true);
     os << toJson(r, seconds, inner_.timeoutSeconds());
+    os.flush();
+    written = !os.has_error();
+    os.clear_error();  // fynd 3: aldrig report_fatal_error i destruktorn
   }
-  if (llvm::sys::fs::rename(temp, path)) (void)llvm::sys::fs::remove(temp);
+  if (!written || llvm::sys::fs::rename(temp, path)) (void)llvm::sys::fs::remove(temp);
   return r;
 }
 

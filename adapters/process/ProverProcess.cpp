@@ -9,10 +9,12 @@
 #include <set>
 #include <llvm/ADT/SmallString.h>
 #include <chrono>
+#include <mutex>
 #include <thread>
 #include <vector>
 
 #include <signal.h>
+#include <unistd.h>
 
 extern char** environ;
 
@@ -42,6 +44,14 @@ std::expected<void, ProverError> writeProgram(TempFile& source, const std::strin
   llvm::raw_fd_ostream os(source.path, ec);
   if (ec) return std::unexpected(ProverError{"cannot write " + source.path.str().str() + ": " + ec.message()});
   os << program;
+  // Fynd 3 (granskning av cache/process 2026-12-04): ett skrivfel (full disk)
+  // är ett bevisarfel, inte report_fatal_error i strömmens destruktor.
+  os.flush();
+  if (os.has_error()) {
+    std::string why = os.error().message();
+    os.clear_error();
+    return std::unexpected(ProverError{"cannot write " + source.path.str().str() + ": " + why});
+  }
   return {};
 }
 
@@ -95,15 +105,24 @@ std::string contractSources(const std::vector<std::string>& contracts, const std
 }
 
 std::string versionOf(const std::string& program) {
+  // Fynd 8 (granskning av cache/process 2026-12-04): en okänd version får
+  // aldrig ge samma nyckel som en annan version. Då en nyckel som bara gäller
+  // den här körningen: inget svar återanvänds mellan körningar.
+  auto unknown = [&] {
+    static const std::string run = std::to_string(::getpid()) + "-" +
+                                   std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+    return "unknown version of " + program + " (not cached between runs: " + run + ")";
+  };
   auto path = llvm::sys::findProgramByName(program);
-  if (!path) return "";
+  if (!path) return unknown();
   llvm::SmallString<128> out;
-  if (llvm::sys::fs::createTemporaryFile("pork-version", "txt", out)) return "";
-  std::optional<llvm::StringRef> redirects[] = {std::nullopt, llvm::StringRef(out), llvm::StringRef(out)};
-  llvm::sys::ExecuteAndWait(*path, {*path, "--version"}, std::nullopt, redirects);
+  if (llvm::sys::fs::createTemporaryFile("pork-version", "txt", out)) return unknown();
+  std::optional<llvm::StringRef> redirects[] = {llvm::StringRef(""), llvm::StringRef(out), llvm::StringRef(out)};
+  int rc = llvm::sys::ExecuteAndWait(*path, {*path, "--version"}, std::nullopt, redirects, /*SecondsToWait=*/10);
   std::string v;
   if (auto buf = llvm::MemoryBuffer::getFile(out)) v = (*buf)->getBuffer().trim().split('\n').first.trim().str();
   llvm::sys::fs::remove(out);
+  if (rc != 0 || v.empty()) return unknown();
   return v;
 }
 
@@ -120,6 +139,10 @@ std::expected<int, ProverError> run(llvm::StringRef name, llvm::StringRef progra
                                     llvm::ArrayRef<llvm::StringRef> args,
                                     llvm::ArrayRef<std::optional<llvm::StringRef>> redirects, Limits limits) {
   if (cancelled()) return std::unexpected(ProverError{name.str() + " cancelled"});
+  // Fynd 6: en ärvd ignorerad SIGCHLD låter kärnan skörda barnen, och varje
+  // körning ser ut som en krasch (ECHILD). Standardhanteringen, en gång.
+  static std::once_flag sigchld;
+  std::call_once(sigchld, [] { ::signal(SIGCHLD, SIG_DFL); });
   // En egen katalog för bevisarens och lösarnas temporärfiler (TMPDIR), som
   // tas bort när run lämnas, hur körningen än slutade. cbmc tar annars inte
   // bort lösarfilerna (external-sat*.cnf, smt2_dec_problem_*) när den dödas
