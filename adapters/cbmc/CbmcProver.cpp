@@ -137,14 +137,7 @@ std::string CbmcProver::configuration() const {
     for (const std::string& f : solverFlags_) out += " " + f;
     if (!solverFlags_.empty()) out += "\nsolver " + versionOf(options_.solver);
     out += "\nmemory " + std::to_string(options_.memoryLimitMB) + "\n";  // tidsgränsen ingår inte
-    for (const auto& c : options_.contracts) {
-      out += "contract " + c + "\n";
-      if (auto buf = llvm::MemoryBuffer::getFile(c)) out += (*buf)->getBuffer().str();
-    }
-    for (const auto& d : options_.includeDirs) {  // headrarna påverkar svaret
-      out += "include " + d + "\n";
-      if (auto buf = llvm::MemoryBuffer::getFile(d + "/pork_contracts.h")) out += (*buf)->getBuffer().str();
-    }
+    out += process::contractSources(options_.contracts, options_.includeDirs);  // PR1
     configuration_ = out;
   });
   return configuration_;
@@ -223,6 +216,7 @@ ProofResult CbmcProver::interpret(const std::string& text, int rc, const Options
   bool haveResult = false;
   bool gaveUp = false;    // SLV-90: cadical stannade vid konfliktgränsen
   std::string undecided;  // första egenskap som varken är SUCCESS eller FAILURE
+  std::string undecidedMarker;  // samma, för en pork-markör (PR4)
   for (const llvm::json::Value& m : *messages) {
     const llvm::json::Object* o = m.getAsObject();
     if (o == nullptr) continue;
@@ -247,6 +241,10 @@ ProofResult CbmcProver::interpret(const std::string& text, int rc, const Options
       // redan hittat ett motexempel; det är bara ett fel om inget FAILURE finns.
       if (status != "FAILURE") {
         if (undecided.empty()) undecided = "'" + str(*prop, "description") + "' (status " + status + ")";
+        // PR4 (granskning 2026-12-04): en pork-markör (nåbarhet, självtest,
+        // orakel) läses som besked när den saknas: oavgjord = inget svar.
+        if (std::string d = str(*prop, "description"); undecidedMarker.empty() && (d.starts_with("pork: ") || d.starts_with("pork flow oracle")))
+          undecidedMarker = "'" + d + "' (status " + status + ")";
         continue;
       }
       ProofFailure f;
@@ -275,6 +273,8 @@ ProofResult CbmcProver::interpret(const std::string& text, int rc, const Options
     return std::unexpected(ProverError{"solver gave up after " + std::to_string(options.conflicts) +
                                            " conflicts (raise --silver-conflicts)",
                                        false, options.conflicts});
+  if (!undecidedMarker.empty())
+    return std::unexpected(ProverError{"cbmc could not decide " + undecidedMarker + "; solver error?"});
   if (failures.empty() && !undecided.empty())
     return std::unexpected(ProverError{"cbmc could not decide " + undecided + "; solver error?"});
   return failures;

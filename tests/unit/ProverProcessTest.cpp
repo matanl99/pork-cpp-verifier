@@ -7,6 +7,8 @@
 #include <llvm/Support/FileSystem.h>
 #include <llvm/Support/MemoryBuffer.h>
 #include <llvm/Support/Program.h>
+#include <llvm/Support/raw_ostream.h>
+#include <llvm/ADT/SmallString.h>
 
 #include <string>
 
@@ -69,4 +71,28 @@ TEST(ProverProcess, NoCoreFiles) {
   llvm::sys::fs::remove(out);
   ASSERT_TRUE(static_cast<bool>(buf));
   EXPECT_EQ((*buf)->getBuffer().trim(), "0");
+}
+
+// PR1 (granskning 2026-12-04): en header som kontraktet inkluderar ingår i
+// konfigurationen, så att cachen inte återanvänder ett svar efter en ändring.
+TEST(ProverProcess, ContractSourcesFollowIncludes) {
+  llvm::SmallString<128> dir;
+  ASSERT_FALSE(llvm::sys::fs::createUniqueDirectory("pork-contracts", dir));
+  std::string d(dir.str());
+  auto write = [&](const std::string& name, const std::string& text) {
+    std::error_code ec;
+    llvm::raw_fd_ostream os(d + "/" + name, ec);
+    ASSERT_FALSE(ec);
+    os << text;
+  };
+  write("s.contracts.c", "#include \"bound.h\"\nint f(void) { return LIMIT; }\n");
+  write("bound.h", "#define LIMIT 1000\n");
+  std::string before = pork::process::contractSources({d + "/s.contracts.c"}, {});
+  write("bound.h", "#define LIMIT 100000000\n");
+  std::string after = pork::process::contractSources({d + "/s.contracts.c"}, {});
+  EXPECT_NE(before, after);
+  EXPECT_NE(after.find("100000000"), std::string::npos);
+  llvm::sys::fs::remove(d + "/s.contracts.c");
+  llvm::sys::fs::remove(d + "/bound.h");
+  llvm::sys::fs::remove(d);
 }

@@ -140,14 +140,7 @@ std::string EvaProver::configuration() const {
       out += "header " + f + "\n";
       if (auto buf = llvm::MemoryBuffer::getFile(f)) out += (*buf)->getBuffer().str();
     }
-    for (const auto& c : options_.contracts) {
-      out += "contract " + c + "\n";
-      if (auto buf = llvm::MemoryBuffer::getFile(c)) out += (*buf)->getBuffer().str();
-    }
-    for (const auto& d : options_.includeDirs) {
-      out += "include " + d + "\n";
-      if (auto buf = llvm::MemoryBuffer::getFile(d + "/pork_contracts.h")) out += (*buf)->getBuffer().str();
-    }
+    out += process::contractSources(options_.contracts, options_.includeDirs);  // PR1
     configuration_ = out;
   });
   return configuration_;

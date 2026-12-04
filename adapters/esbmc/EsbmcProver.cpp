@@ -138,6 +138,9 @@ ProofResult EsbmcProver::parseOutput(llvm::StringRef output, int exitCode, unsig
     if (status == "PASSED") continue;
     if (status != "FAILED") {
       if (undecided.empty()) undecided = "'" + rest.str() + "' (status " + status.str() + ")";
+      // PR4 (granskning 2026-12-04): en oavgjord pork-markör är inget besked.
+      if (rest.starts_with("pork: ") || rest.starts_with("pork flow oracle"))
+        return std::unexpected(ProverError{"esbmc could not decide '" + rest.str() + "' (status " + status.str() + ")"});
       continue;
     }
     failures.push_back(ProofFailure{normalize(rest, unwind, strict), file, lineNo, ""});
@@ -152,14 +155,16 @@ ProofResult EsbmcProver::parseOutput(llvm::StringRef output, int exitCode, unsig
            d.starts_with("invariant of ") || d.starts_with("relies on ") || d.starts_with("pork: ");
   });
 
-  if (successful && exitCode == 0) {
-    if (!undecided.empty()) return std::unexpected(ProverError{"esbmc could not decide " + undecided});
-    return failures;  // bara saknade kroppar, eller tomt = bevisat
-  }
+  // Fynd 7 (granskning av bevisarna 2026-12-04): FAILED först; ett bevis
+  // kräver att ingen felrad står i utdatan.
   if (failed) {
     if (failures.empty())
       return std::unexpected(ProverError{"esbmc reported VERIFICATION FAILED but no failed property"});
     return failures;
+  }
+  if (successful && exitCode == 0 && errorLine.empty()) {
+    if (!undecided.empty()) return std::unexpected(ProverError{"esbmc could not decide " + undecided});
+    return failures;  // bara saknade kroppar, eller tomt = bevisat
   }
   if (memoryLimitMB != 0 && exitCode != 0 && exitCode != 1 && errorLine.empty())
     return std::unexpected(ProverError{"esbmc failed (exit " + std::to_string(exitCode) +
@@ -178,14 +183,7 @@ std::string EsbmcProver::configuration() const {
     if (options_.strict) out += " --unsigned-overflow-check";
     out += "\nmemory " + std::to_string(options_.memoryLimitMB) + "\n";  // tidsgränsen ingår inte
     out += kCompat;
-    for (const auto& c : options_.contracts) {
-      out += "contract " + c + "\n";
-      if (auto buf = llvm::MemoryBuffer::getFile(c)) out += (*buf)->getBuffer().str();
-    }
-    for (const auto& d : options_.includeDirs) {  // headrarna påverkar svaret
-      out += "include " + d + "\n";
-      if (auto buf = llvm::MemoryBuffer::getFile(d + "/pork_contracts.h")) out += (*buf)->getBuffer().str();
-    }
+    out += process::contractSources(options_.contracts, options_.includeDirs);  // PR1
     configuration_ = out;
   });
   return configuration_;

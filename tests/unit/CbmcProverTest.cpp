@@ -106,3 +106,21 @@ TEST(CbmcProver, ConflictLimitIsNotPartOfTheConfiguration) {
   EXPECT_EQ(CbmcProver(limited(0)).configuration(), CbmcProver(limited(1000)).configuration());
   EXPECT_EQ(CbmcProver(limited(1000)).conflictLimit(), 1000u);
 }
+
+// PR4 (granskning 2026-12-04): en oavgjord pork-markör är inget svar, också
+// när en annan egenskap är FAILURE och utan konfliktgräns.
+TEST(CbmcProver, UndecidedMarkerBesideAFailureGivesNoAnswer) {
+  std::string json = R"([{"program": "CBMC"}, {"result": [)" + prop("pork: reached f 1", "FAILURE") + "," +
+                     prop("pork: reached f 2", "ERROR") + "]}]";
+  auto r = CbmcProver::interpret(json, 10, CbmcProver::Options{}, false);
+  ASSERT_FALSE(r.has_value());
+  EXPECT_NE(r.error().message.find("could not decide 'pork: reached f 2'"), std::string::npos);
+}
+
+TEST(CbmcProver, UndecidedOrdinaryPropertyBesideAFailureIsStillAFinding) {
+  std::string json = R"([{"program": "CBMC"}, {"result": [)" + prop("overflow", "FAILURE") + "," +
+                     prop("other", "UNKNOWN") + "]}]";
+  auto r = CbmcProver::interpret(json, 10, CbmcProver::Options{}, false);
+  ASSERT_TRUE(r.has_value());
+  EXPECT_EQ(r->size(), 1u);
+}

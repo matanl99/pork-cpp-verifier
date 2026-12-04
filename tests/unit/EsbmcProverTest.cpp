@@ -143,3 +143,14 @@ TEST(EsbmcProver, TimeoutIsNotPartOfTheConfiguration) {
   EXPECT_EQ(EsbmcProver(a).configuration(), EsbmcProver(b).configuration());
   EXPECT_EQ(EsbmcProver(b).timeoutSeconds(), 600u);
 }
+
+// PR4 (granskning 2026-12-04): en oavgjord pork-markör är inget svar, också
+// när en annan egenskap är FAILED.
+TEST(EsbmcProver, UndecidedMarkerBesideAFailureIsAnError) {
+  auto r = EsbmcProver::parseOutput(
+      "** Results:\nf.c, function g\n  FAILED       [g.assertion.1]  line 3  pork: reached g 1\n"
+      "  UNKNOWN      [g.assertion.2]  line 4  pork: reached g 2\n\nVERIFICATION FAILED\n",
+      1, kUnwind, kMemory);
+  ASSERT_FALSE(r.has_value());
+  EXPECT_NE(r.error().message.find("could not decide 'pork: reached g 2'"), std::string::npos);
+}

@@ -701,7 +701,9 @@ och samma C-modell, med samma kontrakt och gränser, kan då skickas till både 
   `contracts/std.c` (`std::hypot`, `std::fabs`, `std::abs`, `std::sqrt`, `std::clamp`,
   `std::min`, `std::max`) eller egna filer med `--contracts fil.c`. Kontraktets namn är
   det kvalificerade namnet med `::` → `__` och parametertyperna utan `const`/`&`:
-  `std::hypot(float, float)` → `std__hypot__float__float`. Ett kontrakt kan ha förvillkor
+  `std::hypot(float, float)` → `std__hypot__float__float`; utan parametrar `__void`
+  (`read_sensor()` → `read_sensor__void`), så att namnet aldrig är en libc-funktions som
+  bevisaren har en egen modell för (`rand`). Ett kontrakt kan ha förvillkor
   (`std::clamp`: `!(hi < lo)`). Saknas kontrakt: `not silver: no contract for 'f'`.
 - **Utdata:** `silver[: assuming ...]` eller `stone: not silver: <fynd> at fil:rad[; assuming ...]`.
 - `--silver-counterexample` visar skalära ingångsvärden för det första rapporterade

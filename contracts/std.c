@@ -2,6 +2,7 @@
 //
 // Namn: det kvalificerade namnet med :: -> __, följt av parametertyperna utan
 // const/& (mellanslag -> _): std::hypot(float, float) -> std__hypot__float__float.
+// Utan parametrar: __void (read_sensor() -> read_sensor__void).
 //
 // Ett kontrakt säger vad anroparen får anta om resultatet (__CPROVER_assume)
 // och vad anroparen måste uppfylla (__CPROVER_assert med "precondition of").

@@ -5345,6 +5345,10 @@ class Translator {
       name += "__" + ident(ct);
       params += (params.empty() ? "" : ", ") + ct + (pointer ? " *" : "");
     }
+    // PR2 (granskning 2026-12-04): utan parametrar `name__void`, aldrig det
+    // nakna namnet: bevisarna har egna modeller för libc-namn (`rand`), som
+    // annars ersätter ett saknat kontrakt.
+    if (callee.parameters().empty()) name += "__void";
     QualType rt = callee.getReturnType();
     std::string ret = "void";
     if (!rt->isVoidType()) {

@@ -10,6 +10,7 @@
 #include <expected>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace pork::process {
 
@@ -34,6 +35,12 @@ std::expected<void, ProverError> writeProgram(TempFile& source, const std::strin
 
 // Första raden av `program --version`, eller "" om det inte går.
 std::string versionOf(const std::string& program);
+
+// Kontraktsfilerna och allt de inkluderar (rekursivt, `#include "x"` och
+// `<x>` som finns i filens katalog eller i includeDirs), som text för
+// `IProver::configuration()`: en ändrad header ger en ny nyckel (PR1,
+// granskning 2026-12-04). En fil som inte går att läsa står som "unreadable".
+std::string contractSources(const std::vector<std::string>& contracts, const std::vector<std::string>& includeDirs);
 
 struct Limits {
   unsigned timeoutSeconds = 120;  // 0 = ingen

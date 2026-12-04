@@ -6,6 +6,8 @@
 #include <llvm/Support/Program.h>
 #include <llvm/Support/raw_ostream.h>
 
+#include <set>
+#include <llvm/ADT/SmallString.h>
 #include <chrono>
 #include <thread>
 #include <vector>
@@ -41,6 +43,55 @@ std::expected<void, ProverError> writeProgram(TempFile& source, const std::strin
   if (ec) return std::unexpected(ProverError{"cannot write " + source.path.str().str() + ": " + ec.message()});
   os << program;
   return {};
+}
+
+std::string contractSources(const std::vector<std::string>& contracts, const std::vector<std::string>& includeDirs) {
+  std::string out;
+  std::set<std::string> seen;
+  std::vector<std::string> todo = contracts;
+  for (const auto& d : includeDirs) {
+    out += "include " + d + "\n";
+    std::string h = d + "/pork_contracts.h";
+    if (llvm::sys::fs::exists(h)) todo.push_back(h);
+  }
+  for (std::size_t k = 0; k < todo.size(); ++k) {
+    const std::string file = todo[k];
+    if (!seen.insert(file).second) continue;
+    auto buf = llvm::MemoryBuffer::getFile(file);
+    if (!buf) {
+      out += "unreadable " + file + "\n";
+      continue;
+    }
+    std::string text = (*buf)->getBuffer().str();
+    out += "file " + file + "\n" + text + "\n";
+    llvm::SmallString<256> dir(file);
+    llvm::sys::path::remove_filename(dir);
+    std::size_t pos = 0;
+    while (pos < text.size()) {
+      std::size_t end = text.find('\n', pos);
+      if (end == std::string::npos) end = text.size();
+      llvm::StringRef line = llvm::StringRef(text).slice(pos, end).trim();
+      pos = end + 1;
+      if (!line.consume_front("#")) continue;
+      line = line.ltrim();
+      if (!line.consume_front("include")) continue;
+      line = line.ltrim();
+      if (line.empty() || (line[0] != '"' && line[0] != '<')) continue;
+      char close = line[0] == '"' ? '"' : '>';
+      std::size_t stop = line.find(close, 1);
+      if (stop == llvm::StringRef::npos) continue;
+      std::string name = line.slice(1, stop).str();
+      std::vector<std::string> places;
+      if (close == '"') places.push_back(std::string(dir.empty() ? "." : dir.str()) + "/" + name);
+      for (const auto& d : includeDirs) places.push_back(d + "/" + name);
+      for (const auto& c : places)
+        if (llvm::sys::fs::exists(c)) {
+          todo.push_back(c);
+          break;
+        }
+    }
+  }
+  return out;
 }
 
 std::string versionOf(const std::string& program) {

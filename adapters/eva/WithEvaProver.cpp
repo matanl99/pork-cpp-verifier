@@ -59,6 +59,17 @@ ProofResult WithEvaProver::race(const std::string& program) {
     if (proved(r)) stopOther = true;
     e = std::move(r);
   });
+  // Fynd 10 (granskning av bevisarna 2026-12-04): kastar den andra, stoppa
+  // och vänta in Eva-tråden innan undantaget går vidare (annars terminate).
+  struct JoinEva {
+    std::atomic<bool>& stop;
+    std::thread& thread;
+    ~JoinEva() {
+      if (!thread.joinable()) return;
+      stop = true;
+      thread.join();
+    }
+  } joinEva{stopEva, evaThread};
   ProofResult o = [&] {
     process::CancelScope scope(stopOther);
     return other_.prove(program);
