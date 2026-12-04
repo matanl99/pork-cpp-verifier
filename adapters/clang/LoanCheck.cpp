@@ -777,7 +777,10 @@ class LoanChecker {
       case Root::extended: s = "a temporary"; break;
     }
     for (const FieldDecl* f : p.path) s += f ? "." + fieldName(*f) : "[*]";
-    for (unsigned i = 0; i < p.extra; ++i) s += "[*]";
+    // Mättat: okänt hur många nivåer till.
+    if (p.extra >= kMaxExtra) s += "[*]...";
+    else
+      for (unsigned i = 0; i < p.extra; ++i) s += "[*]";
     return s;
   }
 
@@ -2009,6 +2012,43 @@ class LoanChecker {
     return true;
   }
 
+  // En typ som själv är en vy (pekare, gsl::Pointer): det den lånar är det den
+  // håller. Annat lånebärande (en behållare av vyer, en egen klass med ett
+  // vyfält) har också egen lagring som ett resultat kan peka in i.
+  static bool viewLike(QualType t) {
+    t = t.getNonReferenceType().getCanonicalType();
+    if (t->isPointerType()) return true;
+    const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+    return rd != nullptr && isGslPointer(rd);
+  }
+
+  // Har typen egen lagring som ett resultat kan peka in i: en ägare
+  // (gsl::Owner) eller en egen klass. Vyer (pekare, gsl::Pointer,
+  // initializer_list) och std-klasser som pair lånar bara det de håller.
+  static bool ownsStorage(QualType t) {
+    const CXXRecordDecl* rd = t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl();
+    return rd != nullptr && (isGslOwner(rd) || !inStd(*rd));
+  }
+
+  // Platserna ett resultat utan sammanfattning lånar i p: opened(p). LC6
+  // (granskning 2026-12-04): i en egen klass med fält också ett mättat lån,
+  // vilket fält som helst på vilket djup som helst, så att en ändring av
+  // `h.names` dödar det. Bara som tillägg: en skrivning genom en mättad plats
+  // ogiltigförklarar mindre (invalidates), så den vanliga finns kvar.
+  static std::vector<Place> openedIn(const Place& p, QualType t, bool nested) {
+    std::vector<Place> out{opened(p, nested)};
+    widen(out.front());
+    const CXXRecordDecl* rd = t.getNonReferenceType()->getAsCXXRecordDecl();
+    if (rd != nullptr && !inStd(*rd) && rd->hasDefinition() &&
+        (!rd->getDefinition()->field_empty() || rd->getDefinition()->getNumBases() > 0) &&
+        out.front().extra < kMaxExtra) {
+      Place deep = out.front();
+      deep.extra = kMaxExtra;
+      out.push_back(std::move(deep));
+    }
+    return out;
+  }
+
   // Objektet i anropet är en behållare eller annan ägare (gsl::Owner).
   static bool ownerOperand(const Operand& o) {
     if (!o.object) return false;
@@ -2200,6 +2240,18 @@ class LoanChecker {
             r.exclusive = r.exclusive && !constResult;
             out.push_back(r);
           }
+        // LC5 (granskning 2026-12-04): en referensoperand som inte själv är
+        // en vy (std::begin(names) med names en vector<string_view>, en egen
+        // struct med en sådan) har egen lagring som resultatet kan peka in i.
+        if (byReference(o) && ownsStorage(operandType(o)) && !internalStorage(operandType(o)))
+          for (const PlaceRef& r : operandPlaces(o, s))
+            for (Place& p : openedIn(r.place, operandType(o), true)) {
+              PlaceRef q = r;
+              if (p != q.place) q.loan = -1;
+              q.place = std::move(p);
+              q.exclusive = q.exclusive && !constResult;
+              out.push_back(q);
+            }
       } else if (byReference(o)) {
         got = operandPlaces(o, s);
       }
@@ -2218,12 +2270,13 @@ class LoanChecker {
           out.push_back(r);
           continue;
         }
-        Place o = opened(r.place, nested);
-        widen(o);
-        if (o != r.place) r.loan = -1;
-        r.place = std::move(o);
-        r.exclusive = r.exclusive && !constResult;
-        out.push_back(r);
+        for (Place& p : openedIn(r.place, operandType(o), nested)) {
+          PlaceRef q = r;
+          if (p != q.place) q.loan = -1;
+          q.place = std::move(p);
+          q.exclusive = q.exclusive && !constResult;
+          out.push_back(q);
+        }
       }
       if (onlyFirst) break;
     }
@@ -2232,21 +2285,44 @@ class LoanChecker {
 
   std::vector<PlaceRef> constructResult(const CXXConstructExpr* c, const State& s) {
     const CXXConstructorDecl* ctor = c->getConstructor();
-    if ((ctor->isCopyConstructor() || ctor->isMoveConstructor()) && c->getNumArgs() >= 1)
-      return heldBy(c->getArg(0), s);  // en kopia håller samma lån
+    // En kopia håller samma lån; inte en egen kopierings- eller
+    // flyttkonstruktor, som kan låna källans egen lagring (LC8, granskning
+    // 2026-12-04: `Snap(const Snap& o) : v(o.own)`).
+    if ((ctor->isCopyConstructor() || ctor->isMoveConstructor()) && c->getNumArgs() >= 1 &&
+        (!ctor->isUserProvided() || inStd(*ctor)))
+      return heldBy(c->getArg(0), s);
     std::vector<PlaceRef> out;
     for (unsigned i = 0; i < c->getNumArgs(); ++i) {
       const Expr* a = c->getArg(i);
       QualType param = i < ctor->getNumParams() ? ctor->getParamDecl(i)->getType() : QualType();
       std::vector<PlaceRef> got;
-      if (types_.loanBearing(a->getType()))
+      if (types_.loanBearing(a->getType())) {
         got = a->isGLValue() ? heldBy(a, s) : values(a, s);
-      else if (inStd(*ctor) && scalarCopiedInto(a->getType(), c->getType()))
+        // LC5: span(names) lånar också names egen lagring, inte bara det
+        // elementen håller.
+        // Bara när det som byggs är en vy eller en egen klass: std::pair och
+        // std::optional kopierar eller flyttar argumentet.
+        if (a->isGLValue() && !param.isNull() && param->isReferenceType() && ownsStorage(a->getType()) &&
+            !internalStorage(a->getType()) && (viewLike(c->getType()) || !inStd(*ctor)))
+          for (const PlaceRef& r : places(a, s))
+            for (Place& p : openedIn(r.place, a->getType(), true)) {
+              PlaceRef q = r;
+              q.place = std::move(p);
+              q.loan = -1;
+              got.push_back(q);
+            }
+      } else if (inStd(*ctor) && scalarCopiedInto(a->getType(), c->getType()))
         continue;  // `std::pair<const int, std::string_view>{1, s}`: en kopia av talet
       else if (inStd(*ctor) && (emptyStdClass(a->getType()) || scalarCopiedInto(a->getType(), elementFor(c, i))))
         continue;  // S39: en allokator kopieras; pair/tuple: argument i bygger element i
       else if (!param.isNull() && param->isReferenceType())
-        for (PlaceRef& r : (got = places(a, s))) r.place = opened(r.place), r.loan = -1;
+        for (const PlaceRef& r : places(a, s))
+          for (Place& p : openedIn(r.place, a->getType(), true)) {
+            PlaceRef q = r;
+            q.place = std::move(p);
+            q.loan = -1;
+            got.push_back(q);
+          }
       out.insert(out.end(), got.begin(), got.end());
     }
     return out;
@@ -4695,6 +4771,11 @@ class LoanChecker {
         bool sameType = fd_.getASTContext().hasSameUnqualifiedType(
             oc->getArg(0)->getType().getNonReferenceType().getCanonicalType(),
             rhsExpr->getType().getNonReferenceType().getCanonicalType());
+        // LC9 (granskning 2026-12-04): en egen operator= (också i ett fält
+        // eller element) kan lämna lånebärande delar orörda: målet behåller
+        // då sina gamla lån, och högerledets läggs till.
+        std::set<const CXXRecordDecl*> seenAssign;
+        bool replaces = sameType && memberwiseRunsNoUserCode(oc->getArg(0)->getType().getNonReferenceType(), seenAssign);
         std::vector<PlaceRef> rhs;
         if (types_.loanBearing(rhsExpr->getType()))
           rhs = rhsExpr->isGLValue() ? heldBy(rhsExpr, s) : values(rhsExpr, s);
@@ -4707,9 +4788,9 @@ class LoanChecker {
             rhs.push_back(r);
           }
         if (vd != nullptr && vd->hasLocalStorage() && !vd->getType()->isReferenceType()) {
-          growLocal(vd, rhs, st, s, sameType);
+          growLocal(vd, rhs, st, s, replaces);
         } else if (std::vector<PlaceRef> target = places(oc->getArg(0), s);
-                   !storeInLocal(target, rhs, st, s, sameType && !copiesIn, oc->getArg(0)->getType())) {
+                   !storeInLocal(target, rhs, st, s, replaces && !copiesIn, oc->getArg(0)->getType())) {
           escape(rhs, st, "stores");
           if (!error_) storeOutside(target, rhs, st, s);
         }
