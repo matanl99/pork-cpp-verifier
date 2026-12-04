@@ -842,3 +842,32 @@ gave up after N conflicts (raise --silver-conflicts)". The limit shall not
 be part of the cache key; an answer that the solver gave up shall be saved
 with its limit and reused only when the new limit is not higher. The time
 limit (--silver-timeout) still applies.
+
+SLV-91  Value initialization and default construction follow C++
+When a class object is value-initialized (`S()`) or default-constructed by
+an implicit constructor, the C value shall run the default member
+initializers of all fields, base class fields first in the order of the C
+struct, and shall be all zeros only when the constructor is trivial; fields
+without an initializer are zero in value initialization. An unnamed
+bit-field has no value in C. A class whose implicit constructor would run a
+user-provided default constructor of a base, or that has a virtual base,
+shall not be translated ("not translated yet").
+
+SLV-92  Constructors of bases without fields
+When a constructor initializes a base class that has no fields, the
+translation shall skip the base's constructor only when it is trivial, or
+implicit and default with no user-provided default constructor in its own
+bases; otherwise the constructor shall not be translated ("not translated
+yet"), so that a precondition or code in the base's constructor is never
+dropped.
+
+SLV-93  Destructors and type invariants
+A type invariant (SLV-19) shall hold on entry to a user-provided destructor
+(SLV-74); the destructor shall not be required to re-establish it on exit,
+since the object's lifetime ends there.
+
+SLV-94  Returns inside lambdas
+A return statement in a lambda body shall be translated with the return
+type of the lambda's call operator, not that of the enclosing function. A
+lambda that returns a pointer shall not be translated ("not translated
+yet").

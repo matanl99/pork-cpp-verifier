@@ -7,7 +7,9 @@
 // pork-args: --silver
 #include <cassert>
 #include <optional>
+#include <tuple>
 #include <utility>
+#include <variant>
 #include <pork/annotations.hpp>
 
 class Owner {
@@ -105,6 +107,24 @@ int outer_move(int x) {
 // expect: stone: not silver: cannot translate to C: type std::optional<Counted> over struct Counted, whose move runs a user-provided move constructor
 bool in_optional(const std::optional<Counted>& o) { return o.has_value(); }
 
+// Elementtyperna i ett pack (granskning 2026-12-04, G3).
+// rules: SLV-76
+// expect: stone: not silver: cannot translate to C: type std::tuple<Counted> over
+bool in_tuple(const std::tuple<Counted>& t) { return std::get<0>(t).v > 0; }
+
+// rules: SLV-76
+// expect: stone: not silver: cannot translate to C: type std::variant<Counted, int> over
+bool in_variant(const std::variant<Counted, int>& v) { return v.index() == 0; }
+
+// rules: SLV-76
+// expect: stone: not silver: cannot translate to C: type std::tuple<Counted> over
+int moved_tuple(int x) {
+  PORK_PRE(x < 100);
+  std::tuple<Counted> a{Counted{x}};
+  std::tuple<Counted> b(std::move(a));
+  return std::get<0>(b).v;
+}
+
 // Kompilerat hoppar clang över flytten (v == 3); i en konstant utvärdering
 // körs den (v == 4).
 // rules: SLV-76
@@ -120,7 +140,7 @@ Counted make(int x) {
 PORK_RUN_CASES(
     {"moved_states", [] { moved_states(3); return 0; }},
     {"source_still_full", [] { source_still_full(3); return 0; }},
-    {"Counted::Counted@64", [] { Counted a{2147483647}; Counted b{std::move(a)}; return b.v == 0 ? 0 : 1; }},
+    {"Counted::Counted@66", [] { Counted a{2147483647}; Counted b{std::move(a)}; return b.v == 0 ? 0 : 1; }},
     {"move_counted", [] { return move_counted(2147483647) == 0 ? 0 : 1; }},
     {"move_small", [] { return move_small(3) == 4 ? 0 : 1; }},
     {"outer_move", [] { return outer_move(3) == 4 ? 0 : 1; }},

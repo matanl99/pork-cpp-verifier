@@ -1,0 +1,38 @@
+std::allocator::*
+std::any_of
+std::basic_string::*
+std::basic_string_view::*
+std::char_traits::*
+std::count_if
+std::deque::*
+std::get
+std::get_if
+std::holds_alternative
+std::initializer_list::*
+std::less::*
+std::list::*
+std::map::*
+std::optional::*
+std::pair::*
+std::reference_wrapper::*
+std::span::*
+std::unique_ptr::*
+std::variant::*
+std::vector::*
+std::visit
+type std::allocator
+type std::basic_string
+type std::basic_string_view
+type std::char_traits
+type std::deque
+type std::initializer_list
+type std::less
+type std::list
+type std::map
+type std::optional
+type std::pair
+type std::reference_wrapper
+type std::span
+type std::unique_ptr
+type std::variant
+type std::vector

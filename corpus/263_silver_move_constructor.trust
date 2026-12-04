@@ -4,3 +4,8 @@ std::exchange
 std::move
 type std::optional
 std::optional::*
+type std::tuple
+std::tuple::*
+std::get
+type std::variant
+std::variant::*

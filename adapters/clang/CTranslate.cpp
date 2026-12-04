@@ -579,8 +579,10 @@ class Translator {
       if (after) invPost.push_back({"", call, "invariant of '" + type + "' on exit from '" + displayName(fd_) + "'"});
     };
     if (const auto* md = dyn_cast<CXXMethodDecl>(&fd_); md != nullptr && md->isInstance())
+      // SLV-93: en destruktor avslutar objektets livstid: invarianten gäller
+      // vid ingången men behöver inte återställas.
       invariant(ctx_.getCanonicalTagType(md->getParent()), selfIsPointer() ? "*self" : "self", ctor == nullptr,
-                self_ == Self::pointer);
+                self_ == Self::pointer && !isa<CXXDestructorDecl>(fd_));
     for (unsigned i = 0; i < fd_.getNumParams(); ++i) {
       const ParmVarDecl* p = fd_.getParamDecl(i);
       bool pointer = pointers_.contains(p);
@@ -1538,9 +1540,10 @@ class Translator {
     const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
     if (rd == nullptr || (rd = rd->getDefinition()) == nullptr || depth > 16) return false;
     if (sm_.isInSystemHeader(rd->getLocation())) {
+      // SLV-76: också elementen i ett pack (std::tuple<M>, std::variant<M, int>).
       if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd))
-        for (const TemplateArgument& a : spec->getTemplateArgs().asArray())
-          if (a.getKind() == TemplateArgument::Type && userMove(a.getAsType(), depth + 1)) return true;
+        for (QualType a : tupleElements(*spec))
+          if (userMove(a, depth + 1)) return true;
       return false;
     }
     for (const CXXConstructorDecl* c : rd->ctors())
@@ -1826,8 +1829,6 @@ class Translator {
     t = t.getCanonicalType().getNonReferenceType().getUnqualifiedType();
     if (depth > 16) return false;
     if (uniqueSpec(t) != nullptr) return true;
-    if (const auto* at = ownedArray(t); at != nullptr && stdArraySpec(t) == nullptr)
-      return hasUniqueParts(at->getElementType(), depth + 1);
     if (const auto* at = ownedArray(t)) return hasUniqueParts(at->getElementType(), depth + 1);
     if (const auto* spec = optionalSpec(t)) return hasUniqueParts(optionalValue(*spec), depth + 1);
     if (const auto* spec = tupleSpec(t)) {
@@ -1988,7 +1989,10 @@ class Translator {
         std::string tmp = "pork_mu" + std::to_string(++loops_);
         auto call = makeUniqueCall(*ce->getConstructor(), c, "&" + tmp);
         if (!call) return call;
-        return Text("({ " + *vt + " " + tmp + "; " + *call + "; ((" + *ct + "){1, " + tmp + "}); })");
+        // Konstruktorn fyller i temporären; före den har den ett godtyckligt
+        // värde, aldrig ett oinitierat (cbmc 6.11.0, unionkopior).
+        return Text("({ " + *vt + " " + tmp + " = " + nondet(*vt) + "; " + *call + "; ((" + *ct + "){1, " + tmp +
+                    "}); })");
       }
       if (c.getNumArgs() == 0) {
         auto v = valueInit(t);
@@ -2236,9 +2240,9 @@ class Translator {
     if (rd == nullptr) return fail("incomplete type " + recordName(decl));
     if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd);
         spec != nullptr && sm_.isInSystemHeader(rd->getLocation()))  // SLV-76
-      for (const TemplateArgument& a : spec->getTemplateArgs().asArray())
-        if (a.getKind() == TemplateArgument::Type && userMove(a.getAsType()))
-          return fail("type " + recordName(*rd) + " over " + a.getAsType().getAsString() +
+      for (QualType a : tupleElements(*spec))  // också ett pack (tuple, variant)
+        if (userMove(a))
+          return fail("type " + recordName(*rd) + " over " + a.getAsString() +
                       ", whose move runs a user-provided move constructor (not translated yet)");
     if (const auto* spec = optionalSpec(rd)) return optionalStruct(*spec);
     if (const auto* spec = sequenceSpec(rd)) return vectorStruct(*spec);
@@ -2325,14 +2329,32 @@ class Translator {
   }
 
   // Fälten i en klass med baserna först (C-structen är platt: en metod i den
-  // härledda klassen når basens fält som self->f).
+  // härledda klassen når basens fält som self->f). Ett namnlöst bitfält är
+  // bara utfyllnad och finns inte i C-structen (record()); SLV-87: varje
+  // uppräkning av structens fält går härigenom.
   static std::vector<const FieldDecl*> allFields(const CXXRecordDecl& rd) {
     std::vector<const FieldDecl*> out;
     for (const CXXBaseSpecifier& b : rd.bases())
       if (const CXXRecordDecl* base = b.getType()->getAsCXXRecordDecl(); base != nullptr && base->hasDefinition())
         for (const FieldDecl* f : allFields(*base->getDefinition())) out.push_back(f);
-    for (const FieldDecl* f : rd.fields()) out.push_back(f);
+    for (const FieldDecl* f : rd.fields())
+      if (!f->isUnnamedBitField()) out.push_back(f);
     return out;
+  }
+
+  // SLV-87: den implicita standardkonstruktorn kör basernas: en virtuell bas
+  // eller en bas med egen standardkonstruktor översätts inte (än).
+  std::optional<std::string> baseConstructorProblem(const CXXRecordDecl& rd) {
+    for (const CXXBaseSpecifier& b : rd.bases()) {
+      if (b.isVirtual()) return "virtual base class of " + recordName(rd) + " (not translated yet)";
+      const CXXRecordDecl* base = b.getType()->getAsCXXRecordDecl();
+      if (base == nullptr || (base = base->getDefinition()) == nullptr)
+        return "incomplete base class of " + recordName(rd);
+      if (base->hasUserProvidedDefaultConstructor())
+        return "user-provided constructor of " + recordName(*base) + " (not translated yet)";
+      if (auto p = baseConstructorProblem(*base)) return p;
+    }
+    return std::nullopt;
   }
 
   // std::optional<T> -> struct { _Bool has; T v; } plus value_or-hjälpare.
@@ -2438,8 +2460,13 @@ class Translator {
     if (member == "operator=" && c.getNumArgs() == first + 1 && isPath(object)) {
       TRY(o, objectValue());
       if (isNullopt(c.getArg(first)->getType())) return "(" + o + " = (" + name + "){0})";
-      if (optionalSpec(c.getArg(first)->getType())) {  // optional = optional (samma typ)
-        TRY(x, expr(c.getArg(first)));
+      if (optionalSpec(c.getArg(first)->getType())) {  // optional = optional
+        QualType from = c.getArg(first)->getType().getNonReferenceType().getCanonicalType().getUnqualifiedType();
+        QualType to = object->getType().getNonReferenceType().getCanonicalType().getUnqualifiedType();
+        if (from != to)
+          return fail("assignment from " + recordName(*from->getAsCXXRecordDecl()) + " to " +
+                      recordName(*to->getAsCXXRecordDecl()) + " (not translated yet)");
+        TRY(x, movedValue(c.getArg(first)));
         return "(" + o + " = " + x + ")";
       }
       TRY(v, optionalPayload(c.getArg(first), optionalValue(spec)));
@@ -3117,9 +3144,11 @@ class Translator {
     if (rd == nullptr) return fail("incomplete type " + t.getAsString());
     if (sm_.isInSystemHeader(rd->getLocation())) return fail("value of " + recordName(*rd));
     if (rd->hasUserProvidedDefaultConstructor()) return fail("user-provided constructor of " + recordName(*rd));
+    if (auto p = baseConstructorProblem(*rd)) return fail(*p);
     TRY(ct, cType(t));
+    // SLV-87: designerat, i structens ordning (basernas fält först).
     std::string parts;
-    for (const FieldDecl* f : rd->fields()) {
+    for (const FieldDecl* f : allFields(*rd)) {
       std::string v;
       if (f->hasInClassInitializer()) {
         TRY(x, fieldInit(*f, f->getInClassInitializer()));
@@ -3128,7 +3157,7 @@ class Translator {
         TRY(x, valueInit(f->getType()));
         v = x;
       }
-      parts += (parts.empty() ? "" : ", ") + v;
+      parts += (parts.empty() ? "." : ", .") + f->getNameAsString() + " = " + v;
     }
     if (parts.empty()) return "(" + ct + "){0}";
     return "(" + ct + "){" + parts + "}";
@@ -3680,6 +3709,7 @@ class Translator {
     auto savedPointers = pointers_;
     auto savedNullables = nullables_;
     Self savedSelf = self_;
+    const FunctionDecl* savedReturnOf = std::exchange(returnOf_, &op);
     std::string savedPost = std::exchange(postCheck_, std::string());
     // SLV-74: lambdakroppen är en egen funktion: dess return förstör inte den
     // omgivande funktionens lokaler.
@@ -3693,6 +3723,7 @@ class Translator {
       pointers_ = savedPointers;
       nullables_ = savedNullables;
       self_ = savedSelf;
+      returnOf_ = savedReturnOf;
       postCheck_ = savedPost;
       scopes_ = std::move(savedScopes);
       breakDepth_ = std::move(savedBreak);
@@ -4265,8 +4296,8 @@ class Translator {
       }
       const CXXMethodDecl* op = callOperatorFor(*le, et);
       if (op == nullptr || op->getNumParams() != 1) return fail("no lambda call operator for " + et.getAsString());
-      const auto* ref = op->getParamDecl(0)->getType()->getAs<ReferenceType>();
-      std::string arg = ref != nullptr && !ref->getPointeeType().isConstant(ctx_) ? "&" + elem : elem;
+      // Som parametern i lambdaFunction (SLV-59: också const T& med en sträng).
+      std::string arg = viaPointer(op->getParamDecl(0)->getType(), op) ? "&" + elem : elem;
       auto call = lambdaCall(*op, *le, var, {arg});
       if (!call) return std::unexpected(call.error());
       out.match = "(" + *call + ")";
@@ -4479,9 +4510,9 @@ class Translator {
     for (std::size_t k = alts.size(); k-- > 0;) {
       const CXXMethodDecl* op = callOperatorFor(*le, alts[k]);
       if (op == nullptr) return fail("no lambda call operator for " + alts[k].getAsString());
-      const auto* ref = op->getParamDecl(0)->getType()->getAs<ReferenceType>();
       std::string slot = v + ".u.a" + std::to_string(k);
-      std::string arg = ref != nullptr && !ref->getPointeeType().isConstant(ctx_) ? "&" + slot : slot;
+      // Som parametern i lambdaFunction (SLV-59: också const T& med en sträng).
+      std::string arg = viaPointer(op->getParamDecl(0)->getType(), op) ? "&" + slot : slot;
       TRY(call, lambdaCall(*op, *le, var, {arg}));
       out = out.empty() ? call : "(" + v + ".index == " + std::to_string(k) + "ul ? " + call + " : " + out + ")";
     }
@@ -4673,6 +4704,10 @@ class Translator {
       std::string parts;
       unsigned k = 0;
       for (const FieldDecl* f : rd->getDefinition()->fields()) {
+        if (f->isUnnamedBitField()) {  // SLV-87: finns inte i C-structen
+          ++k;
+          continue;
+        }
         TRY(x, constant(v.getStructField(k++), f->getType()));
         parts += (parts.empty() ? "" : ", ") + x;
       }
@@ -5097,10 +5132,13 @@ class Translator {
       if (!isPath(object)) return fail("std::optional::operator-> on a temporary");
       return optionalDeref(o, "operator->") + "." + name;
     }
-    // SLV-58: m.insert(x).second: assocCall ger `inserted` direkt.
+    // SLV-58: m.insert(x).second: assocCall ger `inserted` direkt. Bara de
+    // anrop som ger pair<iterator, bool> (inte m.at(k).second, ett fält).
     if (const auto* mc = dyn_cast<CXXMemberCallExpr>(strip(m.getBase()->IgnoreImplicit()));
         mc != nullptr && mc->getMethodDecl() != nullptr &&
-        assocSpec(ctx_.getCanonicalTagType(mc->getMethodDecl()->getParent())) != nullptr) {
+        assocSpec(ctx_.getCanonicalTagType(mc->getMethodDecl()->getParent())) != nullptr &&
+        llvm::is_contained(std::initializer_list<llvm::StringRef>{"insert", "emplace", "try_emplace", "insert_or_assign"},
+                           mc->getMethodDecl()->getName())) {
       if (name != "second") return fail("the iterator in the result of " + displayName(*mc->getMethodDecl()) +
                                         " (not translated yet)");
       return expr(mc);
@@ -5491,8 +5529,9 @@ class Translator {
     std::string t = "pork_ea" + k, i = "pork_ei" + k;
     std::string n = llvm::toString(at.getSize(), 10, false) + "ul";
     TRY(call, constructorCall(ctor, c, "&" + t + ".v[" + i + "]"));
-    return "({ " + ct + " " + t + "; for (unsigned long " + i + " = 0; " + i + " < " + n + "; ++" + i + ") " + call +
-           "; " + t + "; })";
+    // Godtyckligt värde före konstruktorerna, aldrig oinitierat (cbmc 6.11.0).
+    return "({ " + ct + " " + t + " = " + nondet(ct) + "; for (unsigned long " + i + " = 0; " + i + " < " + n + "; ++" +
+           i + ") " + call + "; " + t + "; })";
   }
 
   Text constructorCall(const CXXConstructorDecl& ctor, const CXXConstructExpr& c, const std::string& self) {
@@ -5581,8 +5620,18 @@ class Translator {
         continue;
       }
       if (init->isBaseInitializer()) {
+        // En bas utan fält bidrar inget till C-structen, men dess konstruktor
+        // kan ha förvillkor och kod (SLV-92): bara en trivial eller implicit
+        // standardkonstruktor utan egna baskonstruktorer hoppas över.
         const CXXRecordDecl* base = init->getBaseClass()->getAsCXXRecordDecl();
-        if (base != nullptr && base->hasDefinition() && allFields(*base->getDefinition()).empty()) continue;
+        if (base != nullptr && base->hasDefinition() && allFields(*base->getDefinition()).empty()) {
+          const auto* ce = dyn_cast<CXXConstructExpr>(e->IgnoreImplicit());
+          const CXXConstructorDecl* bc = ce == nullptr ? nullptr : ce->getConstructor();
+          if (bc != nullptr && (bc->isTrivial() || (!bc->isUserProvided() && bc->isDefaultConstructor() &&
+                                                    !baseConstructorProblem(*base->getDefinition()))))
+            continue;
+          return fail("constructor of the base class " + recordName(*base) + " (not translated yet)");
+        }
         return fail("base initializer (not translated yet)");
       }
       const FieldDecl* f = init->getMember();
@@ -5705,9 +5754,13 @@ class Translator {
       TRY(ct, cType(c.getType()));
       std::string tmp = "pork_c" + std::to_string(++loops_);
       TRY(call, constructorCall(*ctor, c, "&" + tmp));
-      return "({ " + ct + " " + tmp + "; " + call + "; " + tmp + "; })";
+      // Godtyckligt värde före konstruktorn, aldrig oinitierat (cbmc 6.11.0).
+      return "({ " + ct + " " + tmp + " = " + nondet(ct) + "; " + call + "; " + tmp + "; })";
     }
-    if (c.getNumArgs() == 0 && c.requiresZeroInitialization()) return zero(c.getType());
+    // SLV-87: värdeinitiering nollställer och kör sedan den implicita
+    // konstruktorn (standardinitierarna): nollor bara när den är trivial.
+    if (c.getNumArgs() == 0 && c.requiresZeroInitialization())
+      return ctor->isTrivial() ? zero(c.getType()) : valueInit(c.getType());
     if (ctor->isDefaultConstructor() && !ctor->isUserProvided() && !sm_.isInSystemHeader(ctor->getLocation()))
       return defaultValue(*ctor->getParent());
     return fail("constructor of " + recordName(*ctor->getParent()));
@@ -5717,9 +5770,11 @@ class Translator {
   // att varje fält har en, är en sådan klass, eller en betrodd typ som
   // optional/vector, vars standardvärde är tomt).
   Text defaultValue(const CXXRecordDecl& rd) {
+    if (auto p = baseConstructorProblem(rd)) return fail(*p);
     TRY(ct, cType(ctx_.getCanonicalTagType(&rd)));
+    // SLV-87: designerat, i structens ordning (basernas fält först).
     std::string parts;
-    for (const FieldDecl* f : rd.fields()) {
+    for (const FieldDecl* f : allFields(rd)) {
       std::string v;
       if (f->hasInClassInitializer()) {
         TRY(x, fieldInit(*f, f->getInClassInitializer()));
@@ -5736,7 +5791,7 @@ class Translator {
       } else {
         return fail("field '" + f->getNameAsString() + "' of " + recordName(rd) + " has no initializer");
       }
-      parts += (parts.empty() ? "" : ", ") + v;
+      parts += (parts.empty() ? "." : ", .") + f->getNameAsString() + " = " + v;
     }
     if (parts.empty()) return "(" + ct + "){0}";
     return "(" + ct + "){" + parts + "}";
@@ -6565,12 +6620,26 @@ class Translator {
     return out;
   }
 
+  // Har en egen klass ett referensfält, direkt eller i ett fält som är en egen
+  // klass? En referens byter aldrig mål: ett nytt värde för hela objektet
+  // (och assumeValid, som pekar referensen på ett eget objekt i blocket)
+  // vore fel och dinglar efter blocket.
+  bool hasRefFields(const CXXRecordDecl* rd, int depth = 0) {
+    if (rd == nullptr || !rd->hasDefinition() || depth > 16 || sequenceSpec(rd) || optionalSpec(rd) || variantSpec(rd))
+      return false;
+    // Ett fält av std-typ: dess C-struct är porks modell, inte fälten i libstdc++.
+    if (depth > 0 && sm_.isInSystemHeader(rd->getDefinition()->getLocation())) return false;
+    for (const FieldDecl* f : allFields(*rd->getDefinition()))
+      if (f->getType()->isReferenceType() ||
+          hasRefFields(f->getType().getCanonicalType()->getAsCXXRecordDecl(), depth + 1))
+        return true;
+    return false;
+  }
+
   Text havocInto(QualType t, const std::string& target, bool writable) {
     t = t.getCanonicalType().getUnqualifiedType();
     const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
-    bool hasRefs = false;
-    if (rd != nullptr && rd->hasDefinition() && !sequenceSpec(rd) && !optionalSpec(rd) && !variantSpec(rd))
-      for (const FieldDecl* f : allFields(*rd->getDefinition())) hasRefs = hasRefs || f->getType()->isReferenceType();
+    bool hasRefs = hasRefFields(rd);
     if (!hasRefs) {
       if (!writable) return std::string();
       TRY(ct, cType(t));
@@ -6690,13 +6759,13 @@ class Translator {
   }
 
   Text returnCType() {
-    QualType rt = fd_.getReturnType();
+    QualType rt = returnOf_->getReturnType();
     if (rt->isPointerType()) return nullableStruct(rt->getPointeeType());
     // SLV-41: T& in i *this (STN-76) är en väg som anroparen skriver genom;
     // ett returnerat värde vore inte samma program. (`return *this` som C&,
     // STN-73, översätts redan.)
     if (const auto* ref = rt->getAs<LValueReferenceType>(); ref != nullptr && !ref->getPointeeType().isConstant(ctx_) &&
-        !returnsOwnClass(fd_))
+        !returnsOwnClass(*returnOf_))
       return fail("return type " + rt.getAsString() + " (a non-const reference, not translated yet)");
     return cType(rt.getNonReferenceType());
   }
@@ -6713,8 +6782,10 @@ class Translator {
   }
 
   Text returnValue(const Expr* e) {
-    if (!fd_.getReturnType()->isPointerType()) return expr(e);
-    TRY(st, nullableStruct(fd_.getReturnType()->getPointeeType()));
+    QualType rt = returnOf_->getReturnType();
+    if (!rt->isPointerType()) return expr(e);
+    if (returnOf_ != &fd_) return fail("pointer returned from a lambda (not translated yet)");
+    TRY(st, nullableStruct(rt->getPointeeType()));
     std::string none = "((" + st + "){0})";
     if (e->isNullPointerConstant(ctx_, Expr::NPC_ValueDependentIsNotNull) != Expr::NPCK_NotNull) return none;
     const Expr* x = e->IgnoreParenImpCasts();
@@ -6728,7 +6799,7 @@ class Translator {
     }
     if (const auto* c = dyn_cast<CallExpr>(x); c != nullptr && c->getDirectCallee() != nullptr) {
       if (c->getDirectCallee()->getQualifiedNameAsString() == "std::get_if") {
-        auto slot = getIfSlot(*c, fd_.getReturnType()->getPointeeType());
+        auto slot = getIfSlot(*c, rt->getPointeeType());
         if (!slot) return std::unexpected(slot.error());
         return "(" + slot->first + " ? ((" + st + "){1, " + slot->second + "}) : " + none + ")";
       }
@@ -6800,6 +6871,9 @@ class Translator {
   }
 
   const FunctionDecl& fd_;
+  // SLV-94: funktionen vars return översätts just nu: fd_, eller operator()
+  // i en lambda (lambdaFunction).
+  const FunctionDecl* returnOf_ = &fd_;
   const CXXMethodDecl* contractOf_ = nullptr;  // fd_ är gränssnittskontraktet för den här metoden
   ASTContext& ctx_;
   const SourceManager& sm_;
