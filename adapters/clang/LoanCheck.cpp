@@ -177,9 +177,13 @@ void widen(Place& p) {
   p.extra = kMaxExtra;
 }
 
+// S3:1: `slot` är fältvägen i hållaren (den lokala variabeln) där lånet
+// ligger, satt bara där den är känd (en klammerlista för variabelns egen typ,
+// en lagring i ett fält). Tom = hela objektet, som för allt annat.
 struct Loan {
   Place place;
   bool exclusive = false;
+  std::vector<const FieldDecl*> slot;
 };
 
 // Ett ställe som ett uttryck betecknar eller pekar på. `loan` >= 0 när det
@@ -188,6 +192,7 @@ struct PlaceRef {
   Place place;
   bool exclusive = false;
   int loan = -1;
+  std::vector<const FieldDecl*> slot;  // S3:1, se Loan
 };
 
 // --- Typer -------------------------------------------------------------------
@@ -561,6 +566,7 @@ class LoanChecker {
       : fd_(fd), sm_(fd.getASTContext().getSourceManager()), live_(std::move(live)), ctx_(ctx), record_(record) {}
 
   Reason run(const CFG& cfg, AnalysisDeclContext& ac) {
+    fieldLiveness(cfg);
     State entry = parameters();
     // STN-89: i en konstruktor är fälten inte konstruerade än, i en destruktor
     // kan objektet vara flyttat från: inget i *this antas inte tomt.
@@ -676,18 +682,20 @@ class LoanChecker {
     s.externalEmpty = s.externalEmpty || old.externalEmpty;
   }
 
-  int issue(Place p, bool exclusive) {
+  int issue(Place p, bool exclusive, const std::vector<const FieldDecl*>& slot = {}) {
     widen(p);
-    auto key = std::make_pair(p, exclusive);
+    auto key = std::make_tuple(p, exclusive, slot);
     if (auto it = loanIds_.find(key); it != loanIds_.end()) return it->second;
-    loans_.push_back({p, exclusive});
+    loans_.push_back({p, exclusive, slot});
     return loanIds_[key] = static_cast<int>(loans_.size()) - 1;
   }
 
   std::set<int> bind(const std::vector<PlaceRef>& refs) {
     std::set<int> ids;
     for (const PlaceRef& r : refs)
-      ids.insert(r.loan >= 0 && loans_[r.loan].place == r.place ? r.loan : issue(r.place, r.exclusive));
+      ids.insert(r.loan >= 0 && loans_[r.loan].place == r.place && loans_[r.loan].slot == r.slot
+                     ? r.loan
+                     : issue(r.place, r.exclusive, r.slot));
     return ids;
   }
 
@@ -771,6 +779,113 @@ class LoanChecker {
     for (const FieldDecl* f : p.path) s += f ? "." + fieldName(*f) : "[*]";
     for (unsigned i = 0; i < p.extra; ++i) s += "[*]";
     return s;
+  }
+
+  // --- S3:1: liveness per fält -----------------------------------------------
+
+  // Lokaler (inte referenser) som bara nämns som `v.f` (fält direkt i v, inte
+  // genom en bas eller `->`), aldrig fångas av en lambda och vars varje sådan
+  // användning är ett element i CFG:n: för dem följs livenessen per (v, f).
+  // Allt annat (en kopia av v, ett anrop med v, `&v`, en metod på v) gör v
+  // olämplig: dess lån lever då som hela objektets.
+  void fieldLiveness(const CFG& cfg) {
+    struct Uses : RecursiveASTVisitor<Uses> {
+      const FunctionDecl* fd;
+      std::map<const DeclRefExpr*, std::pair<const VarDecl*, const FieldDecl*>> viaField;
+      std::map<const MemberExpr*, std::pair<const VarDecl*, const FieldDecl*>> members;
+      std::vector<const DeclRefExpr*> refs;
+      std::set<const VarDecl*> captured;
+      bool shouldVisitImplicitCode() const { return true; }
+      bool VisitMemberExpr(MemberExpr* m) {
+        const auto* f = dyn_cast<FieldDecl>(m->getMemberDecl());
+        const auto* d = dyn_cast<DeclRefExpr>(m->getBase()->IgnoreParens());
+        if (f == nullptr || d == nullptr || m->isArrow()) return true;
+        if (const auto* v = dyn_cast<VarDecl>(d->getDecl())) {
+          viaField[d] = {v, f};
+          members[m] = {v, f};
+        }
+        return true;
+      }
+      bool VisitDeclRefExpr(DeclRefExpr* d) {
+        refs.push_back(d);
+        return true;
+      }
+      bool VisitLambdaExpr(LambdaExpr* l) {
+        for (const LambdaCapture& c : l->captures())
+          if (c.capturesVariable())
+            if (const auto* v = dyn_cast<VarDecl>(c.getCapturedVar())) captured.insert(v);
+        return true;
+      }
+    } uses;
+    uses.fd = &fd_;
+    if (fd_.getBody() == nullptr) return;
+    uses.TraverseStmt(fd_.getBody());
+    std::set<const VarDecl*> bad = uses.captured;
+    std::set<const VarDecl*> seen;
+    for (const DeclRefExpr* d : uses.refs) {
+      const auto* v = dyn_cast<VarDecl>(d->getDecl());
+      if (v == nullptr) continue;
+      seen.insert(v);
+      if (!uses.viaField.contains(d) || d->refersToEnclosingVariableOrCapture()) bad.insert(v);
+    }
+    // Användningarna som CFG:n har som element.
+    std::map<const Stmt*, std::pair<const VarDecl*, const FieldDecl*>> gen;
+    for (const CFGBlock* b : cfg)
+      for (const CFGElement& e : *b)
+        if (auto cs = e.getAs<CFGStmt>())
+          if (const auto* m = dyn_cast<MemberExpr>(cs->getStmt()))
+            if (auto it = uses.members.find(m); it != uses.members.end()) gen[m] = it->second;
+    for (const auto& [m, vf] : uses.members)
+      if (!gen.contains(m)) bad.insert(vf.first);
+    for (const VarDecl* v : seen)
+      if (!bad.contains(v) && !v->isImplicit() && !isa<DecompositionDecl>(v) && !isa<ParmVarDecl>(v) &&
+          !v->getType()->isReferenceType() && v->hasLocalStorage() && v->getParentFunctionOrMethod() == &fd_ &&
+          !destroyedByUserCode(*v))
+        fieldVars_.insert(v);
+    if (fieldVars_.empty()) return;
+    // Bakåt till fixpunkt: (v, f) lever efter ett element om v.f används på
+    // någon väg efter det. Inget dödar (en tilldelning v.f = ... räknas som
+    // användning): bara fler levande, aldrig färre.
+    using Set = std::set<std::pair<const VarDecl*, const FieldDecl*>>;
+    std::map<const CFGBlock*, Set> in;
+    for (bool changed = true; changed;) {
+      changed = false;
+      for (const CFGBlock* b : cfg) {
+        Set cur;
+        for (const CFGBlock::AdjacentBlock& sb : b->succs())
+          if (const CFGBlock* succ = sb.getReachableBlock())
+            if (auto it = in.find(succ); it != in.end()) cur.insert(it->second.begin(), it->second.end());
+        for (auto e = b->rbegin(); e != b->rend(); ++e) {
+          auto cs = e->getAs<CFGStmt>();
+          if (!cs) continue;
+          Set& after = fieldLiveAfter_[cs->getStmt()];
+          after.insert(cur.begin(), cur.end());
+          if (auto g = gen.find(cs->getStmt()); g != gen.end() && fieldVars_.contains(g->second.first))
+            cur.insert(g->second);
+        }
+        Set& old = in[b];
+        if (!std::includes(old.begin(), old.end(), cur.begin(), cur.end())) {
+          old.insert(cur.begin(), cur.end());
+          changed = true;
+        }
+      }
+    }
+  }
+
+  // S3:1: lånet `id` som `v` håller ligger i ett fält som inte används efter
+  // `at`, och inget annat levande håller v (en referens, en pekare in i v).
+  bool deadSlot(const VarDecl* v, int id, const Stmt* at, const State& s,
+                const std::set<const VarDecl*>& live) const {
+    const std::vector<const FieldDecl*>& slot = loans_[id].slot;
+    if (slot.empty() || at == nullptr || !fieldVars_.contains(v)) return false;
+    auto it = fieldLiveAfter_.find(at);
+    if (it == fieldLiveAfter_.end() || it->second.contains({v, slot.front()})) return false;
+    for (const VarDecl* w : live)
+      if (w != v)
+        if (auto st = s.find(w); st != s.end())
+          for (int other : st->second)
+            if (rootVar(loans_[other].place) == v) return false;
+    return true;
   }
 
   // Variabler som lever efter `at`, inklusive variabler som lånas av en
@@ -1234,13 +1349,14 @@ class LoanChecker {
           !(keepsPointees && loans_[id].place.root == p.root && belowElement(p, loans_[id].place)))
         return fail(at, "changes '" + text(p) + "' while '" + text(holder) + "' holds a loan of '" +
                             text(loans_[id].place) + "', which outlives the function");
-    for (const VarDecl* v : liveAt(at, s)) {
+    std::set<const VarDecl*> live = liveAt(at, s);
+    for (const VarDecl* v : live) {
       if (v == consumed_) continue;  // skrivs över av anropets resultat
       if (keepsAddresses && holdsAddress(v)) continue;
       auto st = s.find(v);
       if (st == s.end()) continue;
       for (int id : st->second)
-        if (mayInvalidate(p, loans_[id].place) &&
+        if (mayInvalidate(p, loans_[id].place) && !deadSlot(v, id, at, s, live) &&
             !(keepsPointees && loans_[id].place.root == p.root && belowElement(p, loans_[id].place)))
           return fail(at, "changes '" + text(p) + "' while " + name(v) + " borrows '" +
                               text(loans_[id].place) + "' and is used later");
@@ -1485,6 +1601,17 @@ class LoanChecker {
     return vd;
   }
 
+  // S3:1: kan ett lån i fältvägen `slot` ligga i (eller under) delobjektet
+  // `path` (båda från samma lokal)? Tomt slot: okänt fält, alltid. Ett element
+  // ([*]) i vägen: allt under det.
+  static bool slotMayHold(const std::vector<const FieldDecl*>& slot, const std::vector<const FieldDecl*>& path) {
+    for (std::size_t i = 0; i < std::min(slot.size(), path.size()); ++i) {
+      if (path[i] == nullptr) return true;
+      if (slot[i] != path[i]) return false;
+    }
+    return true;
+  }
+
   // STN-158: ett referensfält i ett rent dataaggregat, ett lånefält som
   // lånemodellen följer (inte en kontextreferens, STN-53).
   static bool loanField(const FieldDecl* f) {
@@ -1514,8 +1641,11 @@ class LoanChecker {
     for (const PlaceRef& p : objects) {
       const VarDecl* vd = p.place.path.empty() ? rootVar(p.place) : localHolder(p.place);
       if (vd != nullptr) {
+        // S3:1: ett fält i lokalen håller bara lånen som ligger i fältet (eller
+        // vars fält är okänt).
         if (auto it = s.find(vd); it != s.end())
-          for (const PlaceRef& r : held(it->second, true)) out.push_back(r);
+          for (const PlaceRef& r : held(it->second, true))
+            if (slotMayHold(loans_[r.loan].slot, p.place.path)) out.push_back(r);
         continue;
       }
       // En temporär, eller något i den (ett element, det en förlängd sträng
@@ -1690,6 +1820,35 @@ class LoanChecker {
 
   // Initierare av ett fält/en fångst: referens = lån av platsen, lånebärande
   // värde = dess lån, annars inget.
+  // S3:1: lånen i klammerlistan för en lokal av listans egen typ, som
+  // values() ger dem, märkta med fältet (fältvägen i nästlade listor) där de
+  // hamnar. Bara en vanlig klass utan baser där listan har ett element per
+  // fält; annars omärkta (hela objektet).
+  std::vector<PlaceRef> slottedList(const InitListExpr* l, const State& s) {
+    const auto* rd = l->getType()->getAsCXXRecordDecl();
+    if (rd == nullptr || !rd->hasDefinition() || rd->isUnion() || rd->getNumBases() != 0 || l->hasArrayFiller() ||
+        static_cast<std::size_t>(std::distance(rd->field_begin(), rd->field_end())) != l->getNumInits())
+      return values(l, s);
+    std::vector<PlaceRef> out;
+    unsigned i = 0;
+    for (const FieldDecl* f : rd->fields()) {
+      const Expr* init = l->getInit(i++);
+      std::vector<PlaceRef> got;
+      const auto* inner = dyn_cast<InitListExpr>(init->IgnoreParens());
+      if (inner != nullptr && !f->getType()->isReferenceType() &&
+          fd_.getASTContext().hasSameUnqualifiedType(inner->getType(), f->getType())) {
+        got = slottedList(inner, s);
+      } else if (init->isGLValue()) {  // som i values(): ett referensfält
+        got = places(init, s);
+      } else {
+        collectInit(init, got, s);
+      }
+      for (PlaceRef& r : got) r.slot.insert(r.slot.begin(), f);
+      out.insert(out.end(), got.begin(), got.end());
+    }
+    return out;
+  }
+
   void collectInit(const Expr* i, std::vector<PlaceRef>& out, const State& s) {
     std::vector<PlaceRef> got;
     if (i->isGLValue() && !types_.loanBearing(i->getType()))
@@ -1966,10 +2125,10 @@ class LoanChecker {
     --callDepth_;
     // Samma ställe kan nås genom flera operander (objektet och ett argument
     // som pekar in i det): en gång räcker, annars växer svaret i varje led.
-    std::set<std::tuple<Place, bool, int>> seen;
+    std::set<std::tuple<Place, bool, int, std::vector<const FieldDecl*>>> seen;
     std::vector<PlaceRef> unique;
     for (const PlaceRef& r : out)
-      if (seen.emplace(r.place, r.exclusive, r.loan).second) unique.push_back(r);
+      if (seen.emplace(r.place, r.exclusive, r.loan, r.slot).second) unique.push_back(r);
     out = std::move(unique);
     callMemo_.emplace(key, out);
     return out;
@@ -3176,7 +3335,12 @@ class LoanChecker {
         refs.insert(refs.end(), held.begin(), held.end());
       }
     } else if (types_.loanBearing(t)) {
-      refs = init->isGLValue() ? heldBy(init, s) : values(init, s);
+      const auto* list = dyn_cast<InitListExpr>(strip(init));
+      if (list != nullptr && !init->isGLValue() &&
+          fd_.getASTContext().hasSameUnqualifiedType(list->getType(), t))
+        refs = slottedList(list, s);
+      else
+        refs = init->isGLValue() ? heldBy(init, s) : values(init, s);
     } else {
       return;
     }
@@ -4691,7 +4855,16 @@ class LoanChecker {
     if (target.size() != 1) return false;
     const VarDecl* vd = localHolder(target.front().place);
     if (vd == nullptr || target.front().place.path.empty()) return false;
-    growLocal(vd, refs, at, s, whole && soleLoanPath(vd->getType(), target.front().place, assigned));
+    // S3:1: lånen ligger i fältet som lagringen går till (fälten fram till
+    // första elementet).
+    std::vector<const FieldDecl*> slot;
+    for (const FieldDecl* f : target.front().place.path) {
+      if (f == nullptr) break;
+      slot.push_back(f);
+    }
+    std::vector<PlaceRef> tagged = refs;
+    for (PlaceRef& r : tagged) r.slot = slot;
+    growLocal(vd, tagged, at, s, whole && soleLoanPath(vd->getType(), target.front().place, assigned));
     return true;
   }
 
@@ -4831,7 +5004,7 @@ class LoanChecker {
             if (v == vd) continue;
             if (auto st = s.find(v); st != s.end())
               for (int id : st->second) {
-                if (ends(dead, loans_[id].place))
+                if (ends(dead, loans_[id].place) && !deadSlot(v, id, last, s, live))
                   fail(le->getTriggerStmt(), name(v) + " borrows '" + text(loans_[id].place) +
                                                  "', which goes out of scope while it is used later");
                 // Range-for:s egna __begin/__end dör med __range.
@@ -4852,6 +5025,9 @@ class LoanChecker {
   const FunctionDecl& fd_;
   const SourceManager& sm_;
   std::map<const Stmt*, std::set<const VarDecl*>> live_;
+  // S3:1: fieldLiveness.
+  std::set<const VarDecl*> fieldVars_;
+  std::map<const Stmt*, std::set<std::pair<const VarDecl*, const FieldDecl*>>> fieldLiveAfter_;
   LoanContext::Impl& ctx_;
   Summary& record_;
   const VarDecl* consumed_ = nullptr;  // under ett `consumes`-anrop
@@ -4859,7 +5035,7 @@ class LoanChecker {
   std::vector<Loan> loans_;
   unsigned callDepth_ = 0;  // callResult
   std::map<std::pair<const CallExpr*, const State*>, std::vector<PlaceRef>> callMemo_;
-  std::map<std::pair<Place, bool>, int> loanIds_;
+  std::map<std::tuple<Place, bool, std::vector<const FieldDecl*>>, int> loanIds_;
   bool checking_ = false;
   Reason error_;
   std::map<const CXXRecordDecl*, bool> uniqueMemo_;

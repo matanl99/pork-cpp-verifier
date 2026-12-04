@@ -165,8 +165,9 @@ char temporary_into_field() {
   return use(c);
 }
 
-// rules: STN-93
-// expect: not-stone: loans: changes 't' while 'w' borrows 't[*]' and is used later
+// Bara w.b används efter ändringen; lånet ligger i w.a (STN-162).
+// rules: STN-93, STN-162
+// expect: stone: assuming
 char nested_field_changed(std::string& t) {
   Two w{};
   w.a.text = t;

@@ -1986,3 +1986,16 @@ inside that type (`Player&` when Game holds players) may be an element of
 the referenced object and is not assumed distinct; a call that changes the
 referenced object through the reference field shall not get such an
 operand.
+
+STN-162  Loans of a local object per field
+When a local object is initialized with a brace list of its own type, or a
+loan is stored into one of its fields (`p.b = y`), the loans shall be kept
+with the field they lie in (the field path, for nested lists), and reading
+a field of the object shall give only the loans of that field. A change of
+what a field borrows shall be allowed when that field of the object is not
+used later (`Two p{x, y}; y.push_back(1); return p.a[0];`). This holds
+only when every use of the object in the function names a field of it
+directly (`p.a`, not through a base or `->`), the object is not captured by
+a lambda, nothing else that is used later refers into the object, and its
+destruction runs no user code; otherwise the object holds its loans as a
+whole (STN-93). Copies of the object hold their loans as a whole.

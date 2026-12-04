@@ -1,0 +1,19 @@
+type std::basic_string
+std::basic_string::*
+type std::allocator
+std::allocator::*
+type std::vector
+std::vector::*
+type std::span
+std::span::*
+type std::basic_string_view
+std::basic_string_view::*
+std::char_traits::*
+type std::optional
+std::optional::*
+type std::pair
+std::pair::*
+type std::initializer_list
+std::initializer_list::*
+type std::vector
+std::vector::*
