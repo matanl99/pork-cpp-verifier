@@ -1999,3 +1999,15 @@ directly (`p.a`, not through a base or `->`), the object is not captured by
 a lambda, nothing else that is used later refers into the object, and its
 destruction runs no user code; otherwise the object holds its loans as a
 whole (STN-93). Copies of the object hold their loans as a whole.
+
+STN-163  Explicit casts to an rvalue reference
+An explicit cast whose result is an xvalue (`static_cast<T&&>(x)`, `(T&&)x`)
+shall make the function not Stone: "cast to an rvalue reference (use
+std::move, STN-57)". A move is only recognized as std::move, where the
+rules for use after a move apply.
+
+STN-164  Static call operators
+When a call uses a static member operator (C++23 `static operator()` or
+`static operator[]`), the object expression shall be checked as a read and
+shall not be taken as an argument: the arguments shall be matched with the
+parameters from the first argument after the object.

@@ -2475,9 +2475,15 @@ class Checker {
       if (const Expr* base = ownedArrayBase(*subscript)) return all(expr(base), expr(subscript->getIdx()));
 
     if (const auto* il = dyn_cast<InitListExpr>(e)) {
-      for (const Expr* init : il->inits())
-        if (auto r = arrayFieldInit(il, init)) return *r;
-        else if (auto r2 = expr(init)) return r2;
+      // Ett godkänt arrayfält (tomt skäl) avslutar inte granskningen av
+      // resten av listan (granskning 2026-12-04, L1).
+      for (const Expr* init : il->inits()) {
+        if (auto r = arrayFieldInit(il, init)) {
+          if (*r) return *r;
+          continue;
+        }
+        if (auto r2 = expr(init)) return r2;
+      }
       return std::nullopt;
     }
     if (const auto* pl = dyn_cast<CXXParenListInitExpr>(e)) {
@@ -2904,6 +2910,15 @@ class Checker {
 
   template <typename Pass>
   Reason castExpr(const CastExpr* c, Pass pass) {
+    // STN-163: en explicit kast till T&& flyttar utan STN-57-kontrollerna
+    // (bara std::move känns igen, moveArg). Granskning 2026-12-04, L2.
+    // Kompilatorns egna kast i en defaulted flytt (clang CastForMoving) har en
+    // punkt som källintervall (en skriven static_cast<T&&>(x) sträcker sig över
+    // uttrycket); de är memberwise-flytten (STN-72), inte koden.
+    const auto* named = dyn_cast<CXXNamedCastExpr>(c);
+    bool written = named == nullptr || named->getBeginLoc() != named->getEndLoc();
+    if (isa<ExplicitCastExpr>(c) && c->isXValue() && written)
+      return std::string("cast to an rvalue reference (use std::move, STN-57)");
     if (c->getCastKind() == CK_LValueToRValue) markRead(c->getSubExpr());
     switch (c->getCastKind()) {
       case CK_LValueToRValue: case CK_NoOp:
@@ -3195,6 +3210,14 @@ class Checker {
         CallParts parts{md, object, false, objectMode(*md, e), all};
         parts.dispatch = isDispatch(*oc, *md, object);
         return parts;
+      }
+      // STN-164: C++23 `static operator()`/`operator[]`: argument 0 är ändå
+      // objektet. Det utvärderas och granskas som en läsning, som en statisk
+      // metod genom ett objekt; parametrarna börjar efter det (granskning 2026-12-04, L3).
+      if (const auto* md = dyn_cast<CXXMethodDecl>(callee); md != nullptr && md->isStatic() && !all.empty()) {
+        const Expr* object = all.front();
+        all.erase(all.begin());
+        return CallParts{callee, object, false, Mode::constRef, all};
       }
       return CallParts{callee, nullptr, false, Mode::value, all};
     }

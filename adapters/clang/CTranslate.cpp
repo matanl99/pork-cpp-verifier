@@ -1667,6 +1667,8 @@ class Translator {
       object = c.getArg(0);
       first = 1;
     }
+    else if (md != nullptr && md->isStatic() && isa<CXXOperatorCallExpr>(&c))
+      first = 1;  // STN-164: static operator(): argument 0 är objektet, ingen parameter
     // SLV-77: reset, = och swap på en unique_ptr modelleras med förstörelsen.
     if (md != nullptr && uniqueSpec(ctx_.getCanonicalTagType(md->getParent())) != nullptr) {
       std::string n = memberName(*md);
@@ -5432,6 +5434,9 @@ class Translator {
                md != nullptr && md->isInstance() && isa<CXXOperatorCallExpr>(&c)) {
       object = c.getArg(0);
       first = 1;
+    } else if (const auto* sm = dyn_cast<CXXMethodDecl>(callee);
+               sm != nullptr && sm->isStatic() && isa<CXXOperatorCallExpr>(&c)) {
+      first = 1;  // STN-164: static operator(): argument 0 är objektet, ingen parameter
     }
 
     // Ett dispatchande anrop får aldrig bindas till en av implementationerna

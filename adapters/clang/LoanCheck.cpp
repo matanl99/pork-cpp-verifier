@@ -1962,6 +1962,10 @@ class LoanChecker {
       // En niebloid är en fri funktion: objektet saknar tillstånd.
       if (niebloid(*fd).empty()) out.push_back({oc->getArg(0), {}, true});
       first = 1;
+    } else if (oc != nullptr && isa_and_nonnull<CXXMethodDecl>(fd) && cast<CXXMethodDecl>(fd)->isStatic()) {
+      // STN-164: C++23 `static operator()`: argument 0 är objektet, som inte
+      // är en parameter (det utvärderas som en egen CFG-nod).
+      first = 1;
     }
     for (unsigned i = first; i < c->getNumArgs(); ++i) {
       unsigned p = i - first;
