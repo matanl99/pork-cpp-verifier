@@ -106,9 +106,9 @@ char field_then_change(std::string& s) {
   return use(c);
 }
 
-// Ursprunget växer: c lånar också b efter tilldelningen (för försiktigt men sunt).
-// rules: STN-93
-// expect: not-stone: loans: changes 'b' while 'c' borrows 'b[*]' and is used later
+// Hela det enda lånefältet byts: c lånar bara a efteråt (STN-159, korpus 293).
+// rules: STN-93, STN-159
+// expect: stone: assuming
 char origin_grows(const std::string& a, std::string& b) {
   Cursor c{b, 0};
   c.text = a;

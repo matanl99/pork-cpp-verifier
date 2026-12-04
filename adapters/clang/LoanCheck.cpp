@@ -4348,7 +4348,7 @@ class LoanChecker {
         growLocal(vd, values(b->getRHS(), s), st, s, true);
       } else if (b->getOpcode() == BO_Assign && types_.loanBearing(b->getLHS()->getType())) {
         std::vector<PlaceRef> rhs = values(b->getRHS(), s);
-        if (!origin && !storeInLocal(target, rhs, st, s)) {
+        if (!origin && !storeInLocal(target, rhs, st, s, b->getOpcode() == BO_Assign, b->getLHS()->getType())) {
           escape(rhs, st, "stores");
           if (!error_) storeOutside(target, rhs, st, s);
         }
@@ -4496,7 +4496,8 @@ class LoanChecker {
           }
         if (vd != nullptr && vd->hasLocalStorage() && !vd->getType()->isReferenceType()) {
           growLocal(vd, rhs, st, s, sameType);
-        } else if (std::vector<PlaceRef> target = places(oc->getArg(0), s); !storeInLocal(target, rhs, st, s)) {
+        } else if (std::vector<PlaceRef> target = places(oc->getArg(0), s);
+                   !storeInLocal(target, rhs, st, s, sameType && !copiesIn, oc->getArg(0)->getType())) {
           escape(rhs, st, "stores");
           if (!error_) storeOutside(target, rhs, st, s);
         }
@@ -4637,14 +4638,40 @@ class LoanChecker {
   }
 
   // STN-93: en lagring i ett fält i en egen lokal variabel (`c.text = t`):
-  // variabeln lånar dessutom det lagrade (ursprunget växer, krymper aldrig).
+  // variabeln lånar dessutom det lagrade (ursprunget växer). STN-159: ersätter
+  // lagringen hela fältet (`whole`: inbyggd `=`, eller kopia/flytt av samma typ)
+  // och är fältet objektets enda lånebärande del, så är fältets lån alla lån
+  // objektet håller: de ersätts (stark uppdatering).
   bool storeInLocal(const std::vector<PlaceRef>& target, const std::vector<PlaceRef>& refs, const Stmt* at,
-                    State& s) {
+                    State& s, bool whole = false, QualType assigned = {}) {
     if (target.size() != 1) return false;
     const VarDecl* vd = localHolder(target.front().place);
     if (vd == nullptr || target.front().place.path.empty()) return false;
-    growLocal(vd, refs, at, s, false);
+    growLocal(vd, refs, at, s, whole && soleLoanPath(vd->getType(), target.front().place, assigned));
     return true;
+  }
+
+  // STN-159: vägen från t är fält för fält (inga element, ingen förkortning),
+  // slutar i typen `assigned`, och på varje nivå är inget annat fält eller
+  // någon bas lånebärande.
+  bool soleLoanPath(QualType t, const Place& p, QualType assigned) {
+    if (assigned.isNull() || p.extra != 0) return false;
+    for (const FieldDecl* f : p.path) {
+      if (f == nullptr || f->getType()->isReferenceType()) return false;
+      const CXXRecordDecl* rd = t.getCanonicalType()->getAsCXXRecordDecl();
+      if (rd == nullptr || !rd->hasDefinition() || rd->getDefinition() != f->getParent()) return false;
+      rd = rd->getDefinition();
+      if (rd->isUnion()) return false;
+      for (const CXXBaseSpecifier& b : rd->bases())
+        if (types_.loanBearing(b.getType())) return false;
+      for (const FieldDecl* g : rd->fields())
+        if (g != f && (types_.owning(g) ? types_.loanBearing(g->getType()->getPointeeType())
+                                         : types_.loanBearing(g->getType())))
+          return false;
+      t = f->getType();
+    }
+    return fd_.getASTContext().hasSameUnqualifiedType(t.getCanonicalType(),
+                                                      assigned.getNonReferenceType().getCanonicalType());
   }
 
   void storeOutside(const std::vector<PlaceRef>& target, const std::vector<PlaceRef>& refs, const Stmt* at,

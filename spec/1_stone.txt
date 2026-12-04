@@ -1952,3 +1952,13 @@ with member functions and reference fields is a context reference (STN-53)
 as before. Bronze does not follow such fields: a function with an object
 that has one is not computed. Silver does not translate the braced
 initialization yet.
+
+STN-159  Strong update of the only loan-bearing field
+When a field of a local object is assigned as a whole (built-in `=`, or a
+copy or move assignment of the field's own type) and that field is the only
+loan-bearing part of the object (at every level of the path no other field
+and no base bears loans, and the path has no elements), the loans of the
+object shall be replaced by the loans of the assigned value instead of
+growing (STN-93): `Cursor c{a, 0}; c.text = b;` then borrows only b. A
+conditional assignment still joins both sets, and an object with two
+loan-bearing fields still grows.
