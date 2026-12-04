@@ -328,6 +328,9 @@ bool comparison(OverloadedOperatorKind k) {
 // (std::array::iterator, int*). Väljer överlagring: move(first, last, d).
 bool iteratorType(QualType t) {
   QualType n = t.getNonReferenceType();
+  // C8 (granskning 2026-12-04): en funktionspekare (transform(..., fnptr))
+  // är ingen iterator och får inte välja överlagringsrad.
+  if (n->isFunctionPointerType()) return false;
   if (n->isPointerType()) return true;
   const CXXRecordDecl* rd = n->getAsCXXRecordDecl();
   return rd != nullptr && isGslPointer(rd);
@@ -356,8 +359,20 @@ LoanRule libraryRuleImpl(const LoanSummaries& lib, const FunctionDecl* fd) {
   LoanSummaries::Query q{LoanSummaries::Category::free, {}, {}, {}, false};
   const std::string algorithm = niebloid(*fd);
   using Param = LoanSummaries::Param;
+  // C7 (granskning 2026-12-04): i en behållares metod är en parameter av
+  // behållarens value_type ett element, inte en iterator, också när elementet
+  // är en pekare eller vy (`std::set<const int*>::insert(hint, k)`).
+  QualType valueType;
+  if (const auto* md = dyn_cast<CXXMethodDecl>(fd); md != nullptr && isGslOwner(md->getParent()))
+    for (const NamedDecl* d : lookupName(*md->getParent(), "value_type"))
+      if (const auto* td = dyn_cast<TypedefNameDecl>(d)) valueType = td->getUnderlyingType().getCanonicalType();
+  auto element = [&](QualType t) {
+    return !valueType.isNull() &&
+           t.getNonReferenceType().getCanonicalType().getUnqualifiedType() == valueType.getUnqualifiedType();
+  };
   for (const ParmVarDecl* p : fd->parameters())
     q.params.push_back(!algorithm.empty() && rangeType(p->getType()) ? Param::range
+                       : element(p->getType())                         ? Param::other
                        : iteratorType(p->getType())                    ? Param::iterator
                                                                        : Param::other);
   if (!algorithm.empty()) {

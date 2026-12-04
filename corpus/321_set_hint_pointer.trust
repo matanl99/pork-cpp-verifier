@@ -1,0 +1,14 @@
+type std::set
+std::set::*
+type std::unordered_set
+std::unordered_set::*
+type std::vector
+std::vector::*
+type std::allocator
+std::allocator::*
+type std::less
+std::less::*
+type std::hash
+std::hash::*
+type std::equal_to
+std::equal_to::*
