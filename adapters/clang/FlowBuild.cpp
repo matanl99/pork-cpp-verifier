@@ -2,6 +2,7 @@
 
 #include "Dispatch.hpp"
 #include "EnumSwitch.hpp"
+#include "FieldId.hpp"
 #include "LocalCheck.hpp"
 #include "LoanCheck.hpp"
 #include "Lookup.hpp"
@@ -328,8 +329,7 @@ class Builder {
       weak = true;
       return *base + "[*]";
     }
-    if (const auto* op = dyn_cast<CXXOperatorCallExpr>(e);
-        op != nullptr && op->getOperator() == OO_Subscript && op->getNumArgs() == 2) {
+    if (const auto* op = dyn_cast<CXXOperatorCallExpr>(e); elementAccess(op)) {
       auto base = place(op->getArg(0), weak);
       if (!base) return std::nullopt;
       if (auto k = localConstantIndex(*base, op->getArg(1))) return *base + "[" + *k + "]";
@@ -377,9 +377,7 @@ class Builder {
   // Ett fält som platssteg: namnet för utskrift och klassen för identiteten
   // (Base::value och Derived::value är olika fält). core/Flow.cpp skriver
   // bara namnet, utom när två olika fält då skulle se likadana ut.
-  static std::string fieldId(const FieldDecl& f) {
-    return f.getNameAsString() + "@" + f.getParent()->getQualifiedNameAsString();
-  }
+  static std::string fieldId(const FieldDecl& f) { return flowFieldId(f); }
 
   // Indexen som väljer platsen (v[i], v[i].f, en lokal referens bunden till
   // v[i]): de avgör vilket element som läses eller skrivs, så de är beroenden
@@ -398,14 +396,25 @@ class Builder {
       append(v, eval(a->getIdx()));
       return v;
     }
-    if (const auto* op = dyn_cast<CXXOperatorCallExpr>(e);
-        op != nullptr && op->getOperator() == OO_Subscript && op->getNumArgs() == 2) {
+    if (const auto* op = dyn_cast<CXXOperatorCallExpr>(e); elementAccess(op)) {
       FlowValues v = indexOf(op->getArg(0));
       append(v, eval(op->getArg(1)));
       return v;
     }
     if (const auto* m = dyn_cast<MemberExpr>(e); m != nullptr && !m->isArrow()) return indexOf(m->getBase());
     return {};
+  }
+
+  // `b[i]` som plats (element i b): bara en std-operator[] som std.txt säger
+  // bara läser eller ger åtkomst (vector, array, span, string). En egen
+  // operator[] (STN-76) och map::operator[] (sätter in) är vanliga anrop
+  // (F3, F6, granskning 2026-12-04).
+  bool elementAccess(const CXXOperatorCallExpr* op) const {
+    if (op == nullptr || op->getOperator() != OO_Subscript || op->getNumArgs() != 2) return false;
+    const auto* md = dyn_cast_or_null<CXXMethodDecl>(op->getDirectCallee());
+    if (md == nullptr || !md->getParent()->isInStdNamespace() || lib_ == nullptr) return false;
+    LoanEffect effect = libraryRule(*lib_, md).effect;
+    return effect == LoanEffect::access || effect == LoanEffect::reads;
   }
 
   static void append(FlowValues& to, const FlowValues& from) { to.insert(to.end(), from.begin(), from.end()); }
@@ -485,7 +494,7 @@ class Builder {
       return v;
     }
     if (const auto* d = dyn_cast<CXXDefaultInitExpr>(e)) return eval(d->getExpr());
-    if (const auto* op = dyn_cast<CXXOperatorCallExpr>(e); op != nullptr && op->getOperator() == OO_Subscript) {
+    if (const auto* op = dyn_cast<CXXOperatorCallExpr>(e); elementAccess(op)) {
       if (auto p = place(op)) {
         FlowValues v = indexOf(op);
         v.push_back(FlowValue::read(*p));
@@ -526,6 +535,7 @@ class Builder {
     if (const auto* c = dyn_cast<CallExpr>(e)) return call(c);
     if (const auto* c = dyn_cast<CXXConstructExpr>(e)) {
       FlowValues v;
+      std::vector<FlowValues> each;
       for (unsigned i = 0; i < c->getNumArgs(); ++i) {
         const ParmVarDecl* p = i < c->getConstructor()->getNumParams() ? c->getConstructor()->getParamDecl(i) : nullptr;
         if (p != nullptr && p->getType()->isReferenceType() && !p->getType()->getPointeeType().isConstQualified() &&
@@ -533,7 +543,27 @@ class Builder {
           fail("constructor writes its argument");
           return {};
         }
-        append(v, eval(c->getArg(i)));
+        each.push_back(eval(c->getArg(i)));
+        append(v, each.back());
+      }
+      // F4 (granskning 2026-12-04): en egen konstruktor är också ett anrop,
+      // så att det den gör utanför objektet (port, extern kod, kast) syns.
+      // Objektets värde: alla argument (sund överskattning).
+      const CXXConstructorDecl* ctor = c->getConstructor();
+      if (ctor->isUserProvided() && !ctor->getParent()->isInStdNamespace()) {
+        FlowCall fc;
+        fc.id = nextCall_++;
+        fc.usr = usrOf(*ctor);
+        fc.name = ctor->getQualifiedNameAsString();
+        fc.args.push_back({});
+        fc.refs.push_back("");
+        for (FlowValues& a : each) {
+          fc.args.push_back(std::move(a));
+          fc.refs.push_back("");
+        }
+        unsigned id = fc.id;
+        block_->stmts.push_back({FlowStmt::Kind::call, {}, {}, std::move(fc), FlowNote{}});
+        v.push_back(FlowValue::result(id));
       }
       return v;
     }
@@ -720,7 +750,9 @@ class Builder {
       args.erase(args.begin());
     }
     if (object == nullptr || !place(object)) return std::nullopt;
-    FlowValues v;
+    // Alla kontroller före första eval: eval lägger ut anrop i blocket, och
+    // avböjer vi efter det evaluerar call() argumenten en gång till (F9,
+    // granskning 2026-12-04).
     for (unsigned i = 0; i < args.size(); ++i) {
       const ParmVarDecl* param = i < md->getNumParams() ? md->getParamDecl(i) : nullptr;
       if (param == nullptr) return std::nullopt;
@@ -728,7 +760,10 @@ class Builder {
       bool writable = t->isReferenceType() && !t->getPointeeType().isConstQualified();
       if (writable && args[i]->IgnoreParenImpCasts()->isGLValue()) return std::nullopt;
       if (refLike(t) || lambdaArgument(args[i]) != nullptr || closureOf(args[i]) != nullptr) return std::nullopt;
-      FlowValues a = eval(args[i]);
+    }
+    FlowValues v;
+    for (const Expr* arg : args) {
+      FlowValues a = eval(arg);
       v.insert(v.end(), a.begin(), a.end());
     }
     assign(object, std::move(v), false);
@@ -742,11 +777,15 @@ class Builder {
       fail("call through a pointer or a lambda");
       return {};
     }
-    // Tilldelning av en klass med standardoperator=: en vanlig tilldelning.
-    if (const auto* op = dyn_cast<CXXOperatorCallExpr>(c); op != nullptr && op->getOperator() == OO_Equal &&
-                                                           (callee->isDefaulted() || callee->isTrivial())) {
+    // Tilldelning av en klass med standardoperator=: en vanlig tilldelning,
+    // bara om ingen medlem har egen kopierings- eller flyttkod (F2, granskning
+    // 2026-12-04: en egen operator= i ett fält kan lämna delar orörda).
+    // Värdet är objektet efter tilldelningen (F8).
+    if (const auto* op = dyn_cast<CXXOperatorCallExpr>(c);
+        op != nullptr && op->getOperator() == OO_Equal && (callee->isDefaulted() || callee->isTrivial()) &&
+        !userCopyCode(op->getArg(0)->getType())) {
       assign(op->getArg(0), eval(op->getArg(1)), false);
-      return {};
+      return eval(op->getArg(0));
     }
     if (std::optional<FlowValues> r = resettingCall(c, *callee)) return *r;
     FlowCall fc;
@@ -844,7 +883,8 @@ class Builder {
           fc.refIndex.back() = std::move(ix);
         }
       } else {
-        if (!t.isNull() && (t->isReferenceType() || partwise(t))) fc.partwise.insert(static_cast<unsigned>(fc.args.size()));
+        if (!t.isNull() && (t->isReferenceType() || partwise(t)) && isPlaceOfType(args[i], t))
+          fc.partwise.insert(static_cast<unsigned>(fc.args.size()));
         fc.args.push_back(eval(args[i]));
         fc.refs.push_back("");
       }
@@ -866,6 +906,24 @@ class Builder {
     if (readOld) values.push_back(FlowValue::read(*p));
     block_->stmts.push_back({weak ? FlowStmt::Kind::weak : FlowStmt::Kind::assign, *p, std::move(values), {},
                              noteAt("the assignment to '" + display(*p) + "'", lhs), partwise(lhs->getType())});
+  }
+
+  // F5 (granskning 2026-12-04): ett argument läses del för del bara när det
+  // är en plats av parameterns typ (lvärde eller trivial kopia av ett), inte
+  // ett omslag (`Box{in}`) eller en konvertering ur en annan typ.
+  bool isPlaceOfType(const Expr* arg, QualType param) {
+    const Expr* a = arg->IgnoreParenImpCasts();
+    if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(a)) a = m->getSubExpr()->IgnoreParenImpCasts();
+    if (const auto* c = dyn_cast<CXXConstructExpr>(a);
+        c != nullptr && c->getNumArgs() == 1 && c->getConstructor()->isCopyOrMoveConstructor())
+      a = c->getArg(0)->IgnoreParenImpCasts();
+    QualType want = param.getNonReferenceType().getCanonicalType().getUnqualifiedType();
+    if (a->getType().getCanonicalType().getUnqualifiedType() != want) return false;
+    if (isa<CXXThisExpr>(a)) return true;
+    if (const auto* u = dyn_cast<UnaryOperator>(a); u != nullptr && u->getOpcode() == UO_Deref &&
+                                                     isa<CXXThisExpr>(u->getSubExpr()->IgnoreParenImpCasts()))
+      return true;
+    return place(a).has_value();
   }
 
   // F-16: en kopia som flödet får ta del för del (inga egna kopierings-

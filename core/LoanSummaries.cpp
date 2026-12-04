@@ -42,6 +42,9 @@ std::expected<std::pair<std::string, LoanSummaries::Shape>, std::string> splitSh
     return std::pair{w, LoanSummaries::Shape{}};
   LoanSummaries::Shape shape{{}, false};
   std::string items = w.substr(open + 1, w.size() - open - 2);
+  // C10 (granskning 2026-12-04): getline släpper ett avslutande tomt fält.
+  if (items.empty() || items.ends_with(','))
+    return std::unexpected("unknown parameter shape in '" + w + "' (empty parameter)");
   std::istringstream in(items);
   std::vector<std::string> parts;
   for (std::string part; std::getline(in, part, ',');) parts.push_back(part);
@@ -148,9 +151,28 @@ std::expected<void, std::string> LoanSummaries::parse(std::string_view text, con
     }
     if (rule.invalidatesIterators && rule.effect != LoanEffect::insert)
       return fail("invalidatesIterators needs the effect insert");
+    // C9 (granskning 2026-12-04): en modifierare som ändrar eller flyttar
+    // något betyder inget för en effekt som inte skriver.
+    bool writes = rule.effect != LoanEffect::reads && rule.effect != LoanEffect::access &&
+                  rule.effect != LoanEffect::identity && rule.effect != LoanEffect::self;
+    if (!writes)
+      for (auto m = colon + 2; m != w.end(); ++m)
+        if (*m == "position" || *m == "range" || *m == "consumes" || *m == "resets" || *m == "copies" ||
+            *m == "insertsArguments" || *m == "keepsElements" || *m == "keepsValues" || *m == "swaps" ||
+            *m == "exchanges" || *m == "copiesIn")
+          return fail(*m + " needs an effect that writes (default, writeAccess, insert)");
+    // Största parameterindex som en modifierare nämner.
+    std::optional<unsigned> highest = rule.resultIn;
+    auto note = [&](unsigned j) { highest = std::max(highest.value_or(0), j); };
+    for (const auto& v : {rule.intervals, rule.sameAs, rule.before, rule.after})
+      for (const auto& [i, j] : v) note(j);
     for (auto n = w.begin() + 1; n != colon; ++n) {
       auto split = splitShape(*n);
       if (!split) return fail(split.error());
+      const Shape& shape = split->second;
+      if (highest && !shape.more && !shape.params.empty() && *highest >= shape.params.size())
+        return fail("parameter " + std::to_string(*highest) + " is beyond the " +
+                    std::to_string(shape.params.size()) + " parameters of '" + *n + "'");
       Key key{cat->second, split->first, split->second};
       if (!seen.insert(key).second) return fail("'" + *n + "' is listed twice for " + w[0]);
       rules_[key] = rule;

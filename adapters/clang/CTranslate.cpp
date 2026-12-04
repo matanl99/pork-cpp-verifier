@@ -1,5 +1,6 @@
 #include "CTranslate.hpp"
 #include "PorkStringText.inc"
+#include "FieldId.hpp"
 #include "Ports.hpp"
 
 #include "Assert.hpp"
@@ -932,7 +933,7 @@ class Translator {
       for (const FieldDecl* f : allFields(*rd->getDefinition())) {
         if (f->getType()->isReferenceType()) return false;
         std::string name = f->getNameAsString();
-        if (!oracleLeaves(f->getType(), path + "." + name + "@" + f->getParent()->getQualifiedNameAsString(),
+        if (!oracleLeaves(f->getType(), path + "." + flowFieldId(*f),
                           a + "." + name, b + "." + name, output, out))
           return false;
       }

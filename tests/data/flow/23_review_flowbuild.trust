@@ -1,0 +1,8 @@
+type std::map
+std::map::*
+type std::allocator
+std::allocator::*
+type std::less
+std::less::*
+type std::pair
+std::pair::*

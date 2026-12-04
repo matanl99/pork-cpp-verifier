@@ -359,6 +359,12 @@ class Analysis {
         if (!g_.outside[i]) continue;
         Deps d = portDeps;
         d.insert(read(s, g_.params[i]));
+        // F1 (granskning 2026-12-04): en egen post inuti parametern (this.x
+        // skrivet före anropet) läses före den omslutande, så porten ska
+        // finnas med också där, liksom allt den kan läsa.
+        forEachWithin(s.vals, g_.params[i], [&](auto it) {
+          if (it->first != g_.params[i]) it->second.insert(d);
+        });
         write(s, g_.params[i], std::move(d), false, false);
       }
     };

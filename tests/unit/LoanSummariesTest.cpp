@@ -242,6 +242,18 @@ TEST(LoanSummariesTest, Errors) {
             "f:1: unknown parameter shape in 'erase(key)' (iterator, range, any, ..., ending with '...')");
   EXPECT_FALSE(s.parse("free f(...,iterator) : reads\n", "f"));
   EXPECT_TRUE(s.parse("free operator() : reads\n", "f"));
+  // Granskning 2026-12-04, C9 och C10.
+  EXPECT_EQ(s.parse("free foo(iterator,) : default\n", "f").error(),
+            "f:1: unknown parameter shape in 'foo(iterator,)' (empty parameter)");
+  EXPECT_EQ(s.parse("free bar : reads position\n", "f").error(),
+            "f:1: position needs an effect that writes (default, writeAccess, insert)");
+  EXPECT_EQ(s.parse("free bar : access consumes\n", "f").error(),
+            "f:1: consumes needs an effect that writes (default, writeAccess, insert)");
+  EXPECT_EQ(s.parse("free zip(iterator) : self resultIn(1)\n", "f").error(),
+            "f:1: parameter 1 is beyond the 1 parameters of 'zip(iterator)'");
+  EXPECT_EQ(s.parse("free cp(iterator,iterator) : default interval(1,2)\n", "f").error(),
+            "f:1: parameter 2 is beyond the 2 parameters of 'cp(iterator,iterator)'");
+  EXPECT_TRUE(s.parse("free cp2(iterator,...) : default interval(1,2)\n", "f"));
 }
 
 }  // namespace
