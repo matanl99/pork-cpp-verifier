@@ -1971,14 +1971,18 @@ class LoanChecker {
     unsigned first = 0;
     if (const auto* mc = dyn_cast<CXXMemberCallExpr>(c)) {
       out.push_back({mc->getImplicitObjectArgument(), {}, true});
+    } else if (isa_and_nonnull<CXXMethodDecl>(fd) && cast<CXXMethodDecl>(fd)->isExplicitObjectMemberFunction()) {
+      // LC1 (granskning 2026-12-04): `this E& self` är parameter 0 och
+      // objektet argument 0: argument och parametrar i samma ordning.
     } else if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(c);
                oc != nullptr && isa_and_nonnull<CXXMethodDecl>(fd) && cast<CXXMethodDecl>(fd)->isInstance()) {
       // En niebloid är en fri funktion: objektet saknar tillstånd.
       if (niebloid(*fd).empty()) out.push_back({oc->getArg(0), {}, true});
       first = 1;
     } else if (oc != nullptr && isa_and_nonnull<CXXMethodDecl>(fd) && cast<CXXMethodDecl>(fd)->isStatic()) {
-      // STN-164: C++23 `static operator()`: argument 0 är objektet, som inte
-      // är en parameter (det utvärderas som en egen CFG-nod).
+      // STN-164: C++23 statisk medlemsoperator (`static operator()`,
+      // `static operator[]`): argument 0 är objektet, som inte är en parameter
+      // (det utvärderas som en egen CFG-nod).
       first = 1;
     }
     for (unsigned i = first; i < c->getNumArgs(); ++i) {
@@ -2478,6 +2482,9 @@ class LoanChecker {
     if (fd == nullptr || !sm_.isInSystemHeader(fd->getLocation()) || !inStd(*fd)) return false;
     if (!niebloid(*fd).empty()) return true;
     const auto* md = dyn_cast<CXXMethodDecl>(fd);
+    // LC2 (granskning 2026-12-04): en statisk std `operator()` (std::ranges::
+    // equal_to, less, compare_three_way) anropas som en fri funktion.
+    if (md != nullptr && md->isStatic() && fd->getOverloadedOperator() == OO_Call) return true;
     return (md == nullptr || md->isStatic()) && fd->getOverloadedOperator() == OO_None;
   }
 
