@@ -189,7 +189,8 @@ std::vector<QualType> tupleElements(const ClassTemplateSpecializationDecl& spec)
   for (const TemplateArgument& a : spec.getTemplateArgs().asArray()) {
     if (a.getKind() == TemplateArgument::Type) out.push_back(a.getAsType());
     if (a.getKind() == TemplateArgument::Pack)
-      for (const TemplateArgument& b : a.pack_elements()) out.push_back(b.getAsType());
+      for (const TemplateArgument& b : a.pack_elements())  // ett pack kan hålla värden (integer_sequence)
+        if (b.getKind() == TemplateArgument::Type) out.push_back(b.getAsType());
   }
   return out;
 }

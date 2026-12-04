@@ -1680,9 +1680,19 @@ class LoanChecker {
       // En temporär, eller något i den (ett element, det en förlängd sträng
       // äger): det temporären håller, för hela objektet som för en lokal
       // (S22: `std::string_view(make_string())` i en range-for, C++23).
-      if (p.place.root.kind == Root::temporary || p.place.root.kind == Root::extended) {
-        const auto* t = cast<MaterializeTemporaryExpr>(p.place.root.stmt);  // en temporär: dess värde
-        for (const PlaceRef& r : values(t->getSubExpr(), s)) out.push_back(r);
+      // Något inuti bara för en livstidsförlängd temporär (det S22 gällde), och
+      // inte när den redan räknas ut: en operand kan peka in i anropets eget
+      // resultat, och frågan gick då runt utan slut (stacköverflöd i
+      // nlohmann/json med doctest, 015cdc8, hittat 2026-12-04). Där gäller det
+      // som gällde före S22.
+      const auto* tmp = p.place.root.kind == Root::temporary || p.place.root.kind == Root::extended
+                            ? cast<MaterializeTemporaryExpr>(p.place.root.stmt)
+                            : nullptr;
+      if (tmp != nullptr && (p.place.path.empty() ||
+                             (p.place.root.kind == Root::extended && !tmpsInProgress_.contains(tmp)))) {
+        tmpsInProgress_.insert(tmp);
+        for (const PlaceRef& r : values(tmp->getSubExpr(), s)) out.push_back(r);
+        tmpsInProgress_.erase(tmp);
         continue;
       }
       if (p.place.root.kind == Root::referent || p.place.root.kind == Root::self) {
@@ -2194,9 +2204,17 @@ class LoanChecker {
     if (callDepth_ == 0) callMemo_.clear();
     auto key = std::pair(c, &s);
     if (auto it = callMemo_.find(key); it != callMemo_.end()) return it->second;
+    // Skydd mot samma slags cykel som i heldIn (json, 2026-12-04): ett anrop
+    // som frågar efter sitt eget resultat. Okänt = inte godtaget, aldrig en
+    // gissning.
+    if (!callsInProgress_.insert(key).second) {
+      unsupported(c, "a call whose result depends on itself");
+      return {};
+    }
     ++callDepth_;
     std::vector<PlaceRef> out = callResultUncached(c, s);
     --callDepth_;
+    callsInProgress_.erase(key);
     // Samma ställe kan nås genom flera operander (objektet och ett argument
     // som pekar in i det): en gång räcker, annars växer svaret i varje led.
     std::set<std::tuple<Place, bool, int, std::vector<const FieldDecl*>>> seen;
@@ -5166,6 +5184,8 @@ class LoanChecker {
   std::vector<Loan> loans_;
   unsigned callDepth_ = 0;  // callResult
   std::map<std::pair<const CallExpr*, const State*>, std::vector<PlaceRef>> callMemo_;
+  std::set<std::pair<const CallExpr*, const State*>> callsInProgress_;
+  std::set<const MaterializeTemporaryExpr*> tmpsInProgress_;  // heldIn, S22
   std::map<std::tuple<Place, bool, std::vector<const FieldDecl*>>, int> loanIds_;
   bool checking_ = false;
   Reason error_;

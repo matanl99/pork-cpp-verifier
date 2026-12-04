@@ -1,0 +1,2 @@
+type std::integer_sequence
+std::integer_sequence::*
