@@ -1,0 +1,14 @@
+type std::basic_string
+std::basic_string::*
+type std::allocator
+std::allocator::*
+type std::vector
+std::vector::*
+type std::optional
+std::optional::*
+type std::pair
+std::pair::*
+type std::basic_string_view
+std::basic_string_view::*
+type std::initializer_list
+std::initializer_list::*

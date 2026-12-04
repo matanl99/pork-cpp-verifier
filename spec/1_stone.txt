@@ -1935,3 +1935,20 @@ v.begin(), v.end() - 1, v.end())`). In summaries/std.txt this is
 `before(i,j)` and `after(i,j)`. Any other overlap is rejected as before
 (STN-77), and std::copy_if, whose ranges shall not overlap at all, has no
 such role.
+
+STN-158  Reference fields in plain data aggregates
+A field `T&` or `const T&`, where T is a value type, in a plain data
+aggregate (an aggregate with no base classes and no member functions of
+its own, `struct R { const std::string& s; }`) shall be a loan field: the
+aggregate is a value type that bears loans (STN-39), and the loan model
+shall treat the field as a pointer that is never null and never rebound.
+Braced initialization binds the field to the object it names (a loan of
+that object); a copy of the aggregate holds the same loans; the field of a
+local object or temporary is what that object holds (STN-93), and the field
+of a parameter or `*this` is what the holder holds, so at the caller it is
+what the operand holds. A reference returned through such a field is checked
+by the loan model, not by the rule for returned references (STN-26). A class
+with member functions and reference fields is a context reference (STN-53)
+as before. Bronze does not follow such fields: a function with an object
+that has one is not computed. Silver does not translate the braced
+initialization yet.

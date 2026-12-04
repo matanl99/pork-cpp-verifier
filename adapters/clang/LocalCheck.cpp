@@ -10,6 +10,7 @@
 #include "Lookup.hpp"
 #include "Move.hpp"
 #include "OwningField.hpp"
+#include "PlainAggregate.hpp"
 
 #include "Span.hpp"
 #include "StringLiteralArg.hpp"
@@ -966,12 +967,30 @@ class TypeRules {
         if (auto w = whyNotOwningField(*o.field, *rd)) return field + " has type " + typeName(o.type()) + *w;
         continue;
       }
+      // S3: ett referensfält i ett aggregat är ett lånefält som aldrig är
+      // null och aldrig byts (`struct R { const std::string& s; }`), som en
+      // pekare som lånemodellen följer (STN-158).
+      if (o.type()->isLValueReferenceType()) {
+        if (auto w = whyNotReferenceField(o.type(), *rd)) return field + " has type " + typeName(o.type()) + *w;
+        continue;
+      }
       if (auto w = whyNotFieldType(o.type())) return field + " has type " + typeName(o.type()) + *w;
     }
     // STN-72: egna kopierings-/flyttfunktioner gör inte typen till en
     // icke-värdetyp (fälten är värden, så en kopia kan inte dela minne). De
     // är funktioner som granskas, och varje implicit anrop av dem är ett
     // anrop (STN-23, STN-67).
+    return std::nullopt;
+  }
+
+  // STN-158: ett referensfält godtas i ett rent dataaggregat (inga egna
+  // medlemsfunktioner, inga baser) när målet är en värdetyp. Klasser med
+  // metoder och referensfält är kontextreferenser (STN-53).
+  std::optional<std::string> whyNotReferenceField(QualType t, const CXXRecordDecl& rd) {
+    if (!plainAggregate(rd)) return "";
+    QualType pointee = t->getPointeeType();
+    if (pointee.isVolatileQualified()) return "";
+    if (auto w = whyNotValue(pointee.getUnqualifiedType())) return *w;
     return std::nullopt;
   }
 
@@ -1858,6 +1877,12 @@ class Checker {
         vd != nullptr && !isa<ParmVarDecl>(vd) && vd->hasLocalStorage() && !vd->getType()->isReferenceType() &&
         types_.isLoanValue(vd->getType()) && !vd->getType()->isPointerType())
       return std::nullopt;
+    // STN-158: genom ett lånefält (`h.s` med h ett rent dataaggregat): vad
+    // fältet lånar, och om det lever efter anropet, avgör lånemodellen.
+    for (const FieldDecl* f : p->fields)
+      if (f != nullptr && f->getType()->isLValueReferenceType())
+        if (const auto* rd = dyn_cast<CXXRecordDecl>(f->getParent()); rd != nullptr && plainAggregate(*rd))
+          return std::nullopt;
     return outlivesCall(*p, "a reference");
   }
 

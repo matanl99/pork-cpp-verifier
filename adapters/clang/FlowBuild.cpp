@@ -60,6 +60,34 @@ bool refLike(QualType t) {
   return false;
 }
 
+// STN-158: håller ett objekt av typen ett referensfält (också i ett fält,
+// en bas eller ett element)? Flödet följer inte vad fältet når: en läsning
+// genom det är en läsning av något annat än objektet.
+bool holdsReference(QualType t, std::set<const CXXRecordDecl*>& seen) {
+  t = t.getNonReferenceType().getCanonicalType();
+  while (const ArrayType* at = t->getAsArrayTypeUnsafe()) t = at->getElementType().getCanonicalType();
+  const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+  if (rd == nullptr || !rd->hasDefinition()) return false;
+  rd = rd->getDefinition();
+  if (!seen.insert(rd).second || rd->isLambda()) return false;  // lambdor: egen hantering
+  if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd);
+      spec != nullptr && rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation())) {
+    for (const TemplateArgument& a : spec->getTemplateArgs().asArray())
+      if (a.getKind() == TemplateArgument::Type && holdsReference(a.getAsType(), seen)) return true;
+    return false;
+  }
+  for (const FieldDecl* f : rd->fields())
+    if (f->getType()->isReferenceType() || holdsReference(f->getType(), seen)) return true;
+  for (const CXXBaseSpecifier& b : rd->bases())
+    if (holdsReference(b.getType(), seen)) return true;
+  return false;
+}
+
+bool holdsReference(QualType t) {
+  std::set<const CXXRecordDecl*> seen;
+  return holdsReference(t, seen);
+}
+
 // Kan metoden ändra något genom *this? En const-metod kan skriva genom ett
 // referens- eller pekarfält (`game_.x = 1`): *this är då en utdata som för en
 // icke-const metod, och anroparen ser skrivningen på objektets väg.
@@ -388,6 +416,10 @@ class Builder {
   FlowValues eval(const Expr* e) {
     if (e == nullptr) return {};
     e = e->IgnoreParens();
+    if (holdsReference(e->getType()) && !e->getType()->isReferenceType()) {
+      fail("object with a reference field");
+      return {};
+    }
     if (isa<LambdaExpr>(e)) {
       fail("lambda");
       return {};
@@ -1003,6 +1035,10 @@ class Builder {
   void declare(const Decl* d) {
     const auto* vd = dyn_cast<VarDecl>(d);
     if (vd == nullptr) return;
+    if (holdsReference(vd->getType())) {
+      fail("object with a reference field");
+      return;
+    }
     if (!vd->hasLocalStorage()) {
       // STN-75: en statisk lokal konstant (constexpr, eller const med
       // konstant initiering) är en tabell som aldrig skrivs; läsningar av den

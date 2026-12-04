@@ -5779,6 +5779,11 @@ class Translator {
     // basen som ett eget element: positionerna skulle inte stämma (SLV-2).
     if (t.getCanonicalType()->getAsCXXRecordDecl()->getNumBases() != 0)
       return fail("initializer list of a class with base classes (not translated yet)");
+    // STN-158: ett referensfält är en pekare i C-structen, och listan binder
+    // det till ett objekt (inte ett värde). Inte översatt än.
+    for (const FieldDecl* f : t.getCanonicalType()->getAsCXXRecordDecl()->fields())
+      if (f->getType()->isReferenceType())
+        return fail("initializer list of a class with a reference field (not translated yet)");
     std::string parts;
     for (const Expr* i : il.inits()) {
       TRY(x, expr(i));

@@ -33,6 +33,7 @@
 #include "LocalCheck.hpp"
 #include "Lookup.hpp"
 #include "OwningField.hpp"
+#include "PlainAggregate.hpp"
 
 #include <clang/AST/ASTContext.h>
 #include <clang/AST/Attr.h>
@@ -1369,7 +1370,29 @@ class LoanChecker {
       if (f == nullptr) return {};
       // En referensmedlem pekar ut ur objektet: dess mål är en egen rot (ett
       // abstrakt objekt per fält, gemensamt för alla instanser: försiktigt).
-      if (f->getType()->isReferenceType()) return {{{rootOf(f, Root::referent), {}}, exclusive}};
+      if (f->getType()->isReferenceType()) {
+        // STN-158: ett referensfält i en lokal eller temporär är ett lån som
+        // objektet håller.
+        if (!m->isArrow() && !e->getType().isVolatileQualified())
+          if (std::vector<PlaceRef> base = places(m->getBase(), s);
+              !base.empty() && std::ranges::all_of(base, [&](const PlaceRef& r) { return localPlace(r.place); })) {
+            for (PlaceRef& r : base) r.place.path.push_back(f), r.loan = -1;
+            std::vector<PlaceRef> out = heldIn(base, f->getType(), e, s);
+            for (PlaceRef& r : out) r.exclusive = r.exclusive && exclusive;
+            return out;
+          }
+        // STN-158: i en parameter eller *this pekar lånefältet på det objektet
+        // håller (som ett pekarfält): hos anroparen det operanden håller.
+        if (loanField(f)) {
+          std::vector<PlaceRef> base = m->isArrow() ? values(m->getBase(), s) : places(m->getBase(), s);
+          if (!base.empty() && std::ranges::none_of(base, [&](const PlaceRef& r) { return holderRoot(r.place) == kOutside; })) {
+            std::vector<PlaceRef> out;
+            for (const PlaceRef& r : base) out.push_back({{holderRoot(r.place), {nullptr}}, r.exclusive && exclusive, -1});
+            return out;
+          }
+        }
+        return {{{rootOf(f, Root::referent), {}}, exclusive}};
+      }
       std::vector<PlaceRef> base = m->isArrow() ? values(m->getBase(), s) : places(m->getBase(), s);
       const FieldDecl* step = f->getParent()->isUnion() ? nullptr : f;
       for (PlaceRef& r : base) {
@@ -1433,6 +1456,19 @@ class LoanChecker {
         vd->getParentFunctionOrMethod() != &fd_ || p.via != nullptr)
       return nullptr;
     return vd;
+  }
+
+  // STN-158: ett referensfält i ett rent dataaggregat, ett lånefält som
+  // lånemodellen följer (inte en kontextreferens, STN-53).
+  static bool loanField(const FieldDecl* f) {
+    if (f == nullptr || !f->getType()->isLValueReferenceType()) return false;
+    const auto* rd = dyn_cast<CXXRecordDecl>(f->getParent());
+    return rd != nullptr && plainAggregate(*rd);
+  }
+
+  // En plats i en egen lokal (localHolder) eller i en temporär.
+  bool localPlace(const Place& p) const {
+    return localHolder(p) != nullptr || p.root.kind == Root::temporary || p.root.kind == Root::extended;
   }
 
   // Det ett yttre objekt håller i sina lånefält: parametern eller *this,
@@ -1523,7 +1559,9 @@ class LoanChecker {
     }
     for (const FieldDecl* f : rd->fields()) {
       QualType ft = f->getType();
-      if (ft->isReferenceType()) {
+      if (loanField(f)) {
+        other = true;  // STN-158: det objektet håller
+      } else if (ft->isReferenceType()) {
         out.push_back({{rootOf(f, Root::referent), {}}, !ft->getPointeeType().isConstQualified(), -1});
       } else if (ft->isPointerType()) {
         out.push_back({{rootOf(f, Root::referent), {}}, !ft->getPointeeType().isConstQualified(), -1});
@@ -1571,7 +1609,17 @@ class LoanChecker {
     if (const auto* c = dyn_cast<CXXConstructExpr>(e)) return constructResult(c, s);
     if (const auto* l = dyn_cast<InitListExpr>(e)) {
       std::vector<PlaceRef> out;
-      for (const Expr* i : l->inits()) collectInit(i, out, s);
+      for (const Expr* i : l->inits()) {
+        // STN-158: ett glvalue i listan binds till ett referensfält (ett fält
+        // som är ett värde initieras av ett prvalue: kopia, lvalue-till-rvalue),
+        // också när det refererade bär lån.
+        if (i->isGLValue()) {
+          std::vector<PlaceRef> got = places(i, s);
+          out.insert(out.end(), got.begin(), got.end());
+          continue;
+        }
+        collectInit(i, out, s);
+      }
       return out;
     }
     if (const auto* l = dyn_cast<LambdaExpr>(e)) {
