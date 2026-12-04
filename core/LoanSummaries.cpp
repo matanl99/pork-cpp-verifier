@@ -24,7 +24,8 @@ bool hasRange(const std::vector<Param>& ps) { return std::ranges::find(ps, Param
 bool matches(const LoanSummaries::Shape& shape, const std::vector<Param>& ps) {
   if (hasRange(ps) && !hasRange(shape.params)) return false;
   if (ps.size() < shape.params.size() || (!shape.more && ps.size() != shape.params.size())) return false;
-  return std::equal(shape.params.begin(), shape.params.end(), ps.begin());
+  return std::equal(shape.params.begin(), shape.params.end(), ps.begin(),
+                    [](Param s, Param p) { return s == Param::any || s == p; });
 }
 
 // Mer specifik först: exakt form före öppen, sedan fler parametrar.
@@ -45,12 +46,12 @@ std::expected<std::pair<std::string, LoanSummaries::Shape>, std::string> splitSh
   std::vector<std::string> parts;
   for (std::string part; std::getline(in, part, ',');) parts.push_back(part);
   for (std::size_t k = 0; k < parts.size(); ++k) {
-    if ((parts[k] == "iterator" || parts[k] == "range") && !shape.more) {
-      shape.params.push_back(parts[k] == "range" ? Param::range : Param::iterator);
+    if ((parts[k] == "iterator" || parts[k] == "range" || parts[k] == "any") && !shape.more) {
+      shape.params.push_back(parts[k] == "range" ? Param::range : parts[k] == "any" ? Param::any : Param::iterator);
     } else if (parts[k] == "..." && k + 1 == parts.size() && !shape.params.empty()) {
       shape.more = true;
     } else {
-      return std::unexpected("unknown parameter shape in '" + w + "' (iterator, range, ..., ending with '...')");
+      return std::unexpected("unknown parameter shape in '" + w + "' (iterator, range, any, ..., ending with '...')");
     }
   }
   if (shape.params.empty()) return std::unexpected("unknown parameter shape in '" + w + "'");

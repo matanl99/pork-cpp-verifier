@@ -101,6 +101,19 @@ TEST(LoanSummariesTest, ShapeSelectsOverload) {
   EXPECT_TRUE(mapHint->position);
 }
 
+// Granskning 2026-12-04: C4 positionsrader bara för sekvensbehållare, C5
+// identity bara för std::move(x) med en parameter (`any`).
+TEST(LoanSummariesTest, PositionAndIdentityOnlyForTheirOverloads) {
+  LoanSummaries s = builtin();
+  EXPECT_FALSE(find(s, Cat::owner, "std::optional::emplace", "emplace", {true, true}));
+  EXPECT_TRUE(find(s, Cat::owner, "std::vector::emplace", "emplace", {true, false})->position);
+  EXPECT_TRUE(find(s, Cat::owner, "std::basic_string::insert", "insert", {true, false})->position);
+  EXPECT_EQ(find(s, Cat::free, "std::move", "move", {false})->effect, LoanEffect::identity);
+  EXPECT_EQ(find(s, Cat::free, "std::move", "move", {true})->effect, LoanEffect::identity);
+  EXPECT_FALSE(find(s, Cat::free, "std::move", "move", {false, false, true}));
+  EXPECT_EQ(find(s, Cat::free, "std::move", "move", {true, true, true})->effect, LoanEffect::standard);
+}
+
 // Binär ranges::transform har två intervall; std::transform med fyra
 // iteratorer (first2 ensam) och den unära har ett (pork_examples_2/05).
 TEST(LoanSummariesTest, LongerShapeIsMoreSpecific) {
@@ -226,7 +239,7 @@ TEST(LoanSummariesTest, Errors) {
             "f:1: unknown modifier 'interval(0,1)x' (position, range, consumes, forwards, copies, interval(i,j) with i < j, sameAs(i,j) with i < j, before(i,j) and after(i,j) with i < j, resultIn(i), nonEmpty, resultNonEmpty, resultNullIfEmpty, keepsElements, insertsArguments, swaps, exchanges, copiesIn, keepsValues, invalidatesIterators, resets, holdsWhole)");
   EXPECT_EQ(s.parse("# c\nowner size size : reads\n", "f").error(), "f:2: 'size' is listed twice for owner");
   EXPECT_EQ(s.parse("owner erase(key) : reads\n", "f").error(),
-            "f:1: unknown parameter shape in 'erase(key)' (iterator, range, ..., ending with '...')");
+            "f:1: unknown parameter shape in 'erase(key)' (iterator, range, any, ..., ending with '...')");
   EXPECT_FALSE(s.parse("free f(...,iterator) : reads\n", "f"));
   EXPECT_TRUE(s.parse("free operator() : reads\n", "f"));
 }

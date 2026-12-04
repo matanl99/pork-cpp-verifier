@@ -58,11 +58,16 @@ owner operator== operator!= operator< operator> operator<= operator>= operator<=
 # argumentet: i a.insert(p, i, j) får i och j inte peka in i a. Resultatet
 # är en iterator till det (första) insatta elementet i a, alltså dit p pekar
 # in (resultIn(0)), och lånar inte argumenten (STN-138).
-owner insert(iterator,...) emplace(iterator,...) : default position copies insertsArguments keepsValues resultIn(0)
+# C4 (granskning 2026-12-04): kvalificerat per sekvensbehållare. Okvalificerat
+# träffade raden också optional/variant/any::emplace(first, last), som inte
+# tar en position.
+owner std::vector::insert(iterator,...) std::vector::emplace(iterator,...) : default position copies insertsArguments keepsValues resultIn(0)
+owner std::deque::insert(iterator,...) std::deque::emplace(iterator,...) : default position copies insertsArguments keepsValues resultIn(0)
+owner std::basic_string::insert(iterator,...) : default position copies insertsArguments keepsValues resultIn(0)
 # STN-137, [sequence.reqmts] a.insert(p, i, j): [i, j) är ett intervall
 # (och får inte peka in i a, vilket den försiktiga regeln för övriga
 # argument redan kräver).
-owner insert(iterator,iterator,iterator) : default position copies insertsArguments keepsValues interval(1,2) resultIn(0)
+owner std::vector::insert(iterator,iterator,iterator) std::deque::insert(iterator,iterator,iterator) std::basic_string::insert(iterator,iterator,iterator) : default position copies insertsArguments keepsValues interval(1,2) resultIn(0)
 # STN-142, [forward.list.modifiers]: insert_after(p, i, j) som insert;
 # before_begin() är en position i listan (ändrar inget).
 owner insert_after(iterator,iterator,iterator) : default position copies insertsArguments keepsValues interval(1,2) resultIn(0)
@@ -200,7 +205,10 @@ free swap : default swaps
 # new_val håller, som vid en tilldelning (STN-141).
 free exchange : default exchanges
 # [forward], [utility.as.const]: resultatet är argumentet.
-free move forward as_const : identity
+# C5 (granskning 2026-12-04): bara enargumentsformen std::move(x); algoritmen
+# std::move(first, last, out) med en iteratortyp som inte räknas som iterator
+# (move_iterator, egna) får den försiktiga standarden.
+free move(any) forward(any) as_const(any) : identity
 # [alg.find], [alg.search], [alg.binary.search] m.fl.: resultatet är en
 # position i det första intervallet (resultIn(0); mismatch ger ett par).
 free find find_if find_if_not adjacent_find search_n : access interval(0,1) resultIn(0)

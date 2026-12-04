@@ -1,0 +1,17 @@
+type std::vector
+std::vector::*
+type std::allocator
+std::allocator::*
+type std::optional
+std::optional::*
+type std::basic_string
+std::basic_string::*
+type std::unique_ptr
+std::unique_ptr::*
+type std::default_delete
+std::default_delete::*
+type std::move_iterator
+std::move_iterator::*
+std::make_move_iterator
+std::move
+std::copy
