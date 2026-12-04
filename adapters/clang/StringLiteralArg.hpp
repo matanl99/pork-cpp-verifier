@@ -5,9 +5,8 @@
 //
 // Literalen är oföränderlig och lever hela programmet, så att skicka den
 // läser bara konstant data. Pekaren tillåts bara här, direkt som argument:
-// inte i variabler, aritmetik, jämförelser eller ?:. En Stone-funktion kan
-// inte själv ha en `const char*`-parameter, så mottagaren är betrodd (eller
-// inte Stone).
+// inte i variabler, aritmetik, jämförelser eller ?:. Mottagaren är betrodd,
+// eller en Stone-funktion med en observerande pekarparameter (STN-112).
 
 #include <clang/AST/Expr.h>
 #include <clang/AST/Type.h>

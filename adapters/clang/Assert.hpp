@@ -108,8 +108,16 @@ inline std::optional<AssertMacro> assertMacro(const clang::Stmt* s, const clang:
   const auto* e = dyn_cast_or_null<Expr>(s);
   if (e == nullptr || !e->getBeginLoc().isMacroID()) return std::nullopt;
   if (Lexer::getImmediateMacroName(e->getBeginLoc(), sm, lang) != "assert") return std::nullopt;
+  // HJ1 (granskning 2026-12-04): hela satsen är expansionen; i
+  // `assert(c), n = 0;` slutar satsen utanför den, och resten granskas då
+  // som vanligt uttryck.
+  if (!e->getEndLoc().isMacroID() || sm.getExpansionLoc(e->getBeginLoc()) != sm.getExpansionLoc(e->getEndLoc()))
+    return std::nullopt;
   const CallExpr* fail = detail::findAssertFail(e);
   if (fail == nullptr) return std::nullopt;
+  // HJ4: felfunktionen anropas från libc:s makro (skrivet i en systemheader),
+  // inte från ett eget makro med samma namn som kan göra mer.
+  if (!sm.isInSystemHeader(sm.getSpellingLoc(fail->getBeginLoc()))) return std::nullopt;
   const Expr* cond = detail::firstArgumentExpr(e, sm, fail);
   if (cond == nullptr) return std::nullopt;
   return AssertMacro{cond, *detail::assertFailText(*fail)};

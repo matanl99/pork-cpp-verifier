@@ -2027,3 +2027,11 @@ refer to the same object as any non-const context reference in the program
 (or the argument is non-const): through its ports the implementation may
 reach any of them (`Fwd::echo` calling `ISink::put`, implemented by a class
 holding `Doc&`).
+
+STN-167  Origin of iterator pointers
+When an object whose type is a std container's iterator typedef that is a
+pointer (`std::array<int, 4>::iterator`, STN-39) gets a value (initializer,
+assignment, argument, return), the value shall itself have such a type
+(begin()/end(), another iterator, `it + n`) or be a null pointer: spelling
+`&x` or `a.data()` as an iterator does not make it a position in a
+container, and arithmetic on it is pointer arithmetic.

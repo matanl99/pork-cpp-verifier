@@ -5355,6 +5355,65 @@ void classShape(const CXXMethodDecl& md, const TrustList& trust, FunctionFacts& 
   f.constMethod = md.isConst();
 }
 
+// STN-167 (HJ3, granskning 2026-12-04): en pekare med en std-behållares
+// iteratortyp får aritmetik (STN-39), så den får bara sitt värde från ett
+// uttryck med samma slags typ (begin()/end(), en annan iterator, it + n),
+// aldrig från `&x` eller data(): stavningen ensam gör inte en pekare till en
+// position i en behållare.
+bool iteratorOrigin(const Expr* e, ASTContext& ctx) {
+  e = e->IgnoreParens();
+  while (const auto* c = dyn_cast<ImplicitCastExpr>(e)) {
+    if (c->getCastKind() != CK_NoOp && c->getCastKind() != CK_LValueToRValue) break;
+    e = c->getSubExpr()->IgnoreParens();
+  }
+  if (e->isNullPointerConstant(ctx, Expr::NPC_ValueDependentIsNotNull)) return true;
+  if (const auto* c = dyn_cast<AbstractConditionalOperator>(e))
+    return iteratorOrigin(c->getTrueExpr(), ctx) && iteratorOrigin(c->getFalseExpr(), ctx);
+  return isStdIteratorPointer(e->getType());
+}
+
+class IteratorOrigins : public RecursiveASTVisitor<IteratorOrigins> {
+ public:
+  IteratorOrigins(ASTContext& ctx, QualType ret) : ctx_(ctx), ret_(ret) {}
+  Reason reason;
+  bool shouldVisitImplicitCode() const { return true; }
+  bool VisitVarDecl(VarDecl* v) {
+    if (v->hasInit() && isStdIteratorPointer(v->getType()) && !isa<ParmVarDecl>(v)) check(v->getInit());
+    return true;
+  }
+  bool VisitBinaryOperator(BinaryOperator* b) {
+    if (b->getOpcode() == BO_Assign && isStdIteratorPointer(b->getLHS()->getType())) check(b->getRHS());
+    return true;
+  }
+  bool VisitReturnStmt(ReturnStmt* r) {
+    if (r->getRetValue() != nullptr && isStdIteratorPointer(ret_)) check(r->getRetValue());
+    return true;
+  }
+  bool VisitCallExpr(CallExpr* c) {
+    const FunctionDecl* f = c->getDirectCallee();
+    if (f == nullptr) return true;
+    unsigned shift = isa<CXXOperatorCallExpr>(c) && isa<CXXMethodDecl>(f) ? 1 : 0;
+    for (unsigned i = 0; i + shift < c->getNumArgs() && i < f->getNumParams(); ++i)
+      if (isStdIteratorPointer(f->getParamDecl(i)->getType())) check(c->getArg(i + shift));
+    return true;
+  }
+  bool VisitCXXConstructExpr(CXXConstructExpr* c) {
+    const CXXConstructorDecl* f = c->getConstructor();
+    for (unsigned i = 0; i < c->getNumArgs() && i < f->getNumParams(); ++i)
+      if (isStdIteratorPointer(f->getParamDecl(i)->getType())) check(c->getArg(i));
+    return true;
+  }
+
+ private:
+  void check(const Expr* e) {
+    if (reason || iteratorOrigin(e, ctx_)) return;
+    reason = "a pointer that is not a container's iterator becomes one (pointer arithmetic): " +
+             e->getType().getAsString();
+  }
+  ASTContext& ctx_;
+  QualType ret_;
+};
+
 // P-b i docs/stone_model.md: G1 ur CFG:n. Varje element i funktionens CFG som
 // kör kod (anrop, konstruktion, implicit och temporär destruktor,
 // initierare) når viss användarkod (UserCodeScan, STN-67). Den ska finnas
@@ -5681,6 +5740,11 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
   if (const auto* dtor = dyn_cast<CXXDestructorDecl>(&fd))
     if (auto r = checker.destroyedMembers(*dtor->getParent())) return r;
   if (auto r = checker.body(fd.getBody(), &fd)) return r;
+  {
+    IteratorOrigins origins(fd.getASTContext(), fd.getReturnType());
+    origins.TraverseStmt(fd.getBody());
+    if (origins.reason) return origins.reason;
+  }
   Reason r = cfgAccounting(fd, callees);
   if (!r) {
     if (writesHidden != nullptr) *writesHidden = effects.writesHidden;

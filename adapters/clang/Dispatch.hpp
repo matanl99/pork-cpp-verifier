@@ -19,7 +19,11 @@ inline bool isDispatch(const clang::CallExpr& call, const clang::CXXMethodDecl& 
   if (const auto* mc = dyn_cast<CXXMemberCallExpr>(&call))
     if (const auto* me = dyn_cast<MemberExpr>(mc->getCallee()->IgnoreParens()); me != nullptr && me->hasQualifier())
       return false;
-  return md.getDevirtualizedMethod(object, /*IsAppleKext=*/false) == nullptr;
+  // HJ2 (granskning 2026-12-04): clang kan avvirtualisera till en annan
+  // override än den namngivna (`static_cast<const B&>(d).get()` med D final).
+  // Då körs inte `md`: behandla anropet som dispatch.
+  const CXXMethodDecl* target = md.getDevirtualizedMethod(object, /*IsAppleKext=*/false);
+  return target == nullptr || target->getCanonicalDecl() != md.getCanonicalDecl();
 }
 
 }  // namespace pork
