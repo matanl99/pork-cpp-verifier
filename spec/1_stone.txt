@@ -1840,7 +1840,12 @@ constructor that builds a std type of value types (`std::pair<const Item*,
 unsigned>{nullptr, 1u}`) shall be treated like a number: the constructor's
 forwarding parameter binds the temporary, but the field only receives its
 value, and the value carries no loan. Elements of reference type are
-rejected as before (STN-4).
+rejected as before (STN-4). The same holds per element in a std::pair or
+std::tuple built from one argument per element ([pairs.pair],
+[tuple.cnstr]): a number, enumerator or nullptr for an element of such a
+type (`std::pair<Peek, int>{Peek{}, 1}`) is a copy even when another
+element is a user type. An argument of an empty std class (an allocator)
+to a std constructor is a copy.
 
 STN-150  std::string::replace with an iterator range and a replacement
 When s.replace(i1, i2, ...) is called with a replacement that is not an

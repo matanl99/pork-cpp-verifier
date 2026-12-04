@@ -2005,6 +2005,8 @@ class LoanChecker {
         got = a->isGLValue() ? heldBy(a, s) : values(a, s);
       else if (inStd(*ctor) && scalarCopiedInto(a->getType(), c->getType()))
         continue;  // `std::pair<const int, std::string_view>{1, s}`: en kopia av talet
+      else if (inStd(*ctor) && (emptyStdClass(a->getType()) || scalarCopiedInto(a->getType(), elementFor(c, i))))
+        continue;  // S39: en allokator kopieras; pair/tuple: argument i bygger element i
       else if (!param.isNull() && param->isReferenceType())
         for (PlaceRef& r : (got = places(a, s))) r.place = opened(r.place), r.loan = -1;
       out.insert(out.end(), got.begin(), got.end());
@@ -3147,6 +3149,25 @@ class LoanChecker {
     for (QualType a : typeArguments(*spec))
       if (!stdOnly(a)) return false;
     return true;
+  }
+
+  // S39: en tom std-klass (std::allocator) har inget tillstånd att låna; en
+  // std-konstruktor tar den som kopia.
+  static bool emptyStdClass(QualType t) {
+    const CXXRecordDecl* rd = t.getNonReferenceType()->getAsCXXRecordDecl();
+    return rd != nullptr && rd->hasDefinition() && rd->getDefinition()->isEmpty() && inStd(*rd);
+  }
+
+  // S39: elementet som argument i bygger i en std::pair eller std::tuple med
+  // lika många argument som element ([pairs.pair], [tuple.cnstr]); annars null.
+  static QualType elementFor(const CXXConstructExpr* c, unsigned i) {
+    const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(c->getType()->getAsCXXRecordDecl());
+    if (spec == nullptr) return {};
+    std::string name = spec->getSpecializedTemplate()->getQualifiedNameAsString();
+    if (name != "std::pair" && name != "std::tuple") return {};
+    std::vector<QualType> elements = typeArguments(*spec);
+    if (elements.size() != c->getNumArgs() || i >= elements.size()) return {};
+    return elements[i];
   }
 
   // Ett tal, en enum, nullptr (STN-148) eller en tom std-klass (std::allocator
