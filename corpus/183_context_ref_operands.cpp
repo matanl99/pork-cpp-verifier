@@ -66,9 +66,10 @@ char title_via_getter(Spawner& s) { return use_after_rename(s, s.title()); }
 // expect: not-stone: arguments 's.game_.players[...]' (through reference field 'Spawner::game_') and 's' may refer to the same object
 char via_field(Spawner& s) { return use_after_clear(s, s.game_.players[0]); }
 
-// Ett element i en parameter som kan vara samma spel.
-// rules: STN-53, STN-62
-// expect: not-stone: loans: operand 'g.players[*]' of the call to 'use_after_clear' may be changed by the call through a reference field ('game_.players')
+// En egen parameter vars typ når Game är inte s.game_: anroparen får inte ge
+// båda (STN-53), så g är ett annat spel (STN-161, korpus 296).
+// rules: STN-53, STN-62, STN-161
+// expect: stone: assuming
 char other_game(Game& g, Spawner& s) { return use_after_clear(s, g.players[0]); }
 
 // En kopia är oberoende.

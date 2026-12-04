@@ -88,9 +88,11 @@ void drive_checked(Mover& m) { PORK_PRE(m.game_.dx == 1 && m.game_.x < 100); m.s
 // expect: silver
 int distinct(Mover& m, Context& c) { PORK_POST(int r, r == 7); c.x = 7; m.bump(); return c.x; }
 
-// rules: STN-53
+// Inne i distinct är c och m.game_ olika (STN-161); det är anroparregeln
+// som avvisar.
+// rules: STN-53, STN-161
 // expect: not-stone: argument 'c' may refer to the same object as reference field 'Mover::game_' of 'm'
-// loans: rejected: may be the same object
+// loans: ok
 int call_distinct(Mover& m, Context& c) { return distinct(m, c); }
 
 // Ett objekt som innehåller en Context.

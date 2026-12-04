@@ -1973,3 +1973,16 @@ inserted pointer borrows. An element is a pointer that may be null: a call
 that gives a reference to a stored pointer (`v[0]`, `*it`) may be null
 unless that place is known to be non-null, so a dereference needs a test
 first (`for (const Pass* p : positive) if (p != nullptr) ...`).
+
+STN-161  Context references are distinct from own reference parameters
+Inside a function, the object a context reference (STN-53) refers to
+shall be taken to be distinct from the object of one of the function's
+own reference or pointer parameters, and from `*this`, when the type of
+that parameter (or of `*this`) reaches the type of the context reference:
+a caller may not pass such an argument together with an object whose
+context reference reaches that type (STN-53), so they are different
+objects, as two reference parameters are. A parameter whose type lies
+inside that type (`Player&` when Game holds players) may be an element of
+the referenced object and is not assumed distinct; a call that changes the
+referenced object through the reference field shall not get such an
+operand.

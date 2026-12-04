@@ -56,9 +56,11 @@ struct User {
   // expect: stone
   void bump(int& y) { c_.x = 1; y = 2; }
 };
-// rules: STN-53
-// expect: not-stone
-void bad_context_alias(User& u, Ctx& c) { u.bump(c.x); }  // c may be u.c_
+// c är inte u.c_: anroparen får inte ge båda (STN-53), så c är ett annat
+// objekt (STN-161).
+// rules: STN-53, STN-161
+// expect: stone
+void bad_context_alias(User& u, Ctx& c) { u.bump(c.x); }
 
 // ---- lambdas ----
 // rules: STN-40

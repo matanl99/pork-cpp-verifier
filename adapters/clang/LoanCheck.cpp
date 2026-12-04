@@ -1009,9 +1009,36 @@ class LoanChecker {
     if ((ca != nullptr && !ca->getType()->isReferenceType() && b.kind == Root::self) ||
         (cb != nullptr && !cb->getType()->isReferenceType() && a.kind == Root::self))
       return false;
+    // STN-161: en kontextreferens (STN-53) och en egen parameter eller *this.
+    // Anroparen får inte ge ett argument som når T tillsammans med ett objekt
+    // vars kontextreferens når T (utom när båda bara läser, hiddenAlias): de
+    // är olika objekt, som två referensparametrar.
+    // Bara när parameterns typ når T: ett argument inuti ett T (`Player&` när
+    // Game innehåller Player) fångar anroparens regel inte.
     QualType ta = rootType(a), tb = rootType(b);
     if (ta.isNull() || tb.isNull()) return true;
+    if ((contextReferent(a) && ownParameterOrSelf(b) && types_.reaches(tb, ta)) ||
+        (contextReferent(b) && ownParameterOrSelf(a) && types_.reaches(ta, tb)))
+      return false;
     return types_.reaches(ta, tb) || types_.reaches(tb, ta);
+  }
+
+  // Målet för en kontextreferens: ett referensfält i en klass (inte ett
+  // lånefält, STN-158, och inte en lambdas fångst).
+  static bool contextReferent(const Root& r) {
+    if (r.kind != Root::referent || r.held) return false;
+    const auto* f = dyn_cast_or_null<FieldDecl>(r.decl);
+    if (f == nullptr || !f->getType()->isLValueReferenceType() || loanField(f)) return false;
+    const auto* rd = dyn_cast<CXXRecordDecl>(f->getParent());
+    return rd != nullptr && !rd->isLambda();
+  }
+
+  // *this eller målet för en av den här funktionens parametrar.
+  bool ownParameterOrSelf(const Root& r) const {
+    if (r.kind == Root::self) return true;
+    if (r.kind != Root::referent || r.held) return false;
+    const auto* p = dyn_cast_or_null<ParmVarDecl>(r.decl);
+    return p != nullptr && p->getDeclContext() == &fd_;
   }
 
   bool mayOverlap(const Place& a, const Place& b) {
