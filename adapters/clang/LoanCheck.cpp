@@ -2628,7 +2628,11 @@ class LoanChecker {
         for (const Place& aw : own->absoluteWrites)
           for (const Place& w : atCaller(aw, fd, ops, call, s))
             for (const PlaceRef& a : r.places)
-              if (mayInvalidate(w, a.place) || overlap(w, a.place))
+              // Ett objekt utanför funktionen (en parameter) kan självt ligga i
+              // det referensfältet når (`other(s, q)` med q ett element i
+              // s.game_.players): inte bara lån i ägd lagring.
+              if (mayInvalidate(w, a.place) || overlap(w, a.place) ||
+                  (external(a.place.root) && !(a.place.root == w.root) && mayAlias(w.root, a.place.root)))
                 return fail(call, "operand '" + text(a.place) + "' of the call to '" +
                                       (fd ? fd->getQualifiedNameAsString() : std::string("?")) + "' may be changed by the call " +
                                       (w == aw ? "through a reference field" : "through what the lambda captures by reference") +
