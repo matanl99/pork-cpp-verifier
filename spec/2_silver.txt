@@ -416,12 +416,13 @@ SLV-53  List constructors, emplace_back and reserve
 std::initializer_list constructor) shall be the elements in order, and more
 than N a finding (raise --vector-bound). `v.emplace_back()` shall append a
 value-initialized element, `v.emplace_back(x)` with x of the element type
-x, and `v.emplace_back("abc")` on a vector of std::string the literal
-(longer than N a finding); the result is the new element, and a full
-vector a finding as for push_back. Other arguments to emplace_back are not
-translated yet (a C cast is not the C++ conversion). `v.reserve(n)` shall
-change neither size nor elements; length_error for n > max_size() is not
-modelled, like bad_alloc.
+x, with x of an arithmetic type and an arithmetic (not enumeration) element
+type x converted as in SLV-71, and `v.emplace_back("abc")` on a vector of
+std::string the literal (longer than N a finding); the result is the new
+element, and a full vector a finding as for push_back. Other arguments to
+emplace_back (more than one, or of another class type) are not translated
+yet. `v.reserve(n)` shall change neither size nor elements; length_error
+for n > max_size() is not modelled, like bad_alloc.
 
 SLV-55  Erasing and inserting in std::vector and std::string
 On a std::vector or std::string that is a variable or field:
@@ -644,11 +645,11 @@ model's bounds, is not silver.
 SLV-71  Conversions inside std constructors
 When std code converts an argument to an element or value type (the
 converting constructors of std::pair, std::tuple and std::optional,
-std::optional::operator= and value_or), the translation shall check the
-conversion as for an implicit conversion at the call: a floating value
-outside the target integer's range ([conv.fpint]) and a narrower floating
-type that overflows ([conv.double]) are findings, and --silver-strict checks
-integer conversions that lose the value.
+std::optional::operator= and value_or, std::vector::emplace_back), the
+translation shall check the conversion as for an implicit conversion at the
+call: a floating value outside the target integer's range ([conv.fpint])
+and a narrower floating type that overflows ([conv.double]) are findings,
+and --silver-strict checks integer conversions that lose the value.
 
 SLV-72  Converting pairs and tuples
 A std::pair or std::tuple constructed from another pair or tuple with the

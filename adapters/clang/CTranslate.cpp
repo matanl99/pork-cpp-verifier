@@ -3595,8 +3595,9 @@ class Translator {
              "__resize(&" + o + ", " + count + ", " + x + "))";
     }
     // emplace_back: elementet byggs ur argumenten. Inga argument (värde-
-    // initierat), ett av elementets egen typ, eller en strängliteral till ett
-    // std::string-element; annat avböjs (en C-cast vore inte C++-konverteringen).
+    // initierat), ett av elementets egen typ, ett aritmetiskt argument till ett
+    // aritmetiskt element (konverteringen sker inne i std, kontrolleras som
+    // SLV-71), eller en strängliteral till ett std::string-element; annat avböjs.
     // Resultatet är referensen till det nya elementet.
     if (member == "emplace_back" && nargs <= 1) {
       QualType vt = optionalValue(spec);
@@ -3611,8 +3612,9 @@ class Translator {
         if (lit != nullptr && lit->isOrdinary() && str != nullptr) {
           TRY(v, stringLiteral(*str, *lit));
           x = v;
-        } else if (ctx_.hasSameType(arg->getType().getNonReferenceType().getUnqualifiedType().getCanonicalType(),
-                                    vt.getCanonicalType())) {
+        } else if (QualType at = arg->getType().getNonReferenceType().getUnqualifiedType().getCanonicalType();
+                   ctx_.hasSameType(at, vt.getCanonicalType()) ||
+                   (at->isArithmeticType() && vt->isArithmeticType() && !vt->isEnumeralType())) {
           TRY(v, optionalPayload(arg, vt));
           x = v;
         } else {
