@@ -219,6 +219,15 @@ bool inStd(const Decl& d) {
   return false;
 }
 
+// Namnet på en anropad funktion i ett meddelande: en niebloid i std::ranges
+// med algoritmens namn (`std::ranges::copy`, inte
+// `std::ranges::__copy_fn::operator()`), som i trust-listan (STN-24).
+std::string calleeName(const FunctionDecl* fd) {
+  if (fd == nullptr) return "?";
+  if (std::string n = niebloid(*fd); !n.empty()) return "std::ranges::" + n;
+  return fd->getQualifiedNameAsString();
+}
+
 class Types {
  public:
   // Bär ett värde av typen lån? Referenser hanteras för sig (bindning).
@@ -669,7 +678,7 @@ class LoanChecker {
             join(s, it->second);
             if (s != before) {
               llvm::errs() << "pork: internal error: the loan model's fixpoint oscillates in '"
-                           << fd_.getQualifiedNameAsString() << "'\n";
+                           << calleeName(&fd_) << "'\n";
               std::abort();
             }
 #else
@@ -2716,7 +2725,7 @@ class LoanChecker {
                 return fail(call, "moves '" + text(from.place) + "' while it borrows its own '" + text(r.place) +
                                       "' (the move changes what the loan points into)");
               return fail(call, "passes '" + text(from.place) + "', which borrows its own '" + text(r.place) +
-                                    "', to '" + fd->getQualifiedNameAsString() + "', which may move it");
+                                    "', to '" + calleeName(fd) + "', which may move it");
             }
       }
     }
@@ -2909,7 +2918,7 @@ class LoanChecker {
             continue;
         const Operand& o = ops[k];
         std::vector<PlaceRef> held = o.e->isGLValue() ? heldBy(o.e, s) : values(o.e, s);
-        std::string name = fd ? fd->getQualifiedNameAsString() : std::string("?");
+        std::string name = calleeName(fd);
         if (held.empty() || object.empty())
           return fail(call, "the iterator argument of '" + name + "' must point into its object");
         for (const PlaceRef& h : held) {
@@ -2941,7 +2950,7 @@ class LoanChecker {
       std::size_t iterators = 0;
       for (const Reach& r : refs) iterators += r.loanSet ? 1 : 0;
       if (iterators >= 2 && rule.origin.empty())
-        return fail(call, "the iterator arguments of '" + fd->getQualifiedNameAsString() +
+        return fail(call, "the iterator arguments of '" + calleeName(fd) +
                               "' have no roles in summaries/std.txt (interval(i,j))");
     }
     // Ett intervall (first, last) pekar in i samma objekt; std::sort(v.begin(),
@@ -2957,7 +2966,7 @@ class LoanChecker {
             continue;
           if (refs[i].places.empty() || refs[j].places.empty()) continue;
           if (auto d = differentObjects(refs[i].places, refs[j].places))
-            return fail(call, "the range (first, last) of '" + fd->getQualifiedNameAsString() + "' is '" + d->first +
+            return fail(call, "the range (first, last) of '" + calleeName(fd) + "' is '" + d->first +
                                   "' to '" + d->second + "', which are not known to be the same object");
         }
     // G3 genom referensfält: anropet skriver det ett referensfält når
@@ -2975,7 +2984,7 @@ class LoanChecker {
               if (mayInvalidate(w, a.place) || overlap(w, a.place) ||
                   (external(a.place.root) && !(a.place.root == w.root) && mayAlias(w.root, a.place.root)))
                 return fail(call, "operand '" + text(a.place) + "' of the call to '" +
-                                      (fd ? fd->getQualifiedNameAsString() : std::string("?")) + "' may be changed by the call " +
+                                      (calleeName(fd)) + "' may be changed by the call " +
                                       (w == aw ? "through a reference field" : "through what the lambda captures by reference") +
                                       " ('" + text(w) + "')");
       }
@@ -3003,7 +3012,7 @@ class LoanChecker {
               for (const PlaceRef& b : refs[j].places)
                 if (mayOverlap(a.place, b.place))
                   return fail(call, "iterator arguments " + std::to_string(refs[i].operand + 1) + " and " +
-                                        std::to_string(refs[j].operand + 1) + " of '" + fd->getQualifiedNameAsString() +
+                                        std::to_string(refs[j].operand + 1) + " of '" + calleeName(fd) +
                                         "' may point into the same object ('" + text(a.place) +
                                         "') and are not a range (first, last)");
           continue;
@@ -3023,7 +3032,7 @@ class LoanChecker {
           for (const PlaceRef& b : refs[j].places)
             if (mayOverlap(a.place, b.place))
               return fail(call, "operands '" + text(a.place) + "' and '" + text(b.place) + "' of the call to '" +
-                                    (fd ? fd->getQualifiedNameAsString() : std::string("?")) +
+                                    (calleeName(fd)) +
                                     "' may be the same object and one is changed");
       }
     }
@@ -3156,7 +3165,7 @@ class LoanChecker {
       if (error_) return;
     }
     if (port && effect == Effect::standard) {
-      changeOutside(call, s, fd ? fd->getQualifiedNameAsString() : "?");
+      changeOutside(call, s, calleeName(fd));
       // F-14: implementationen kan också tömma det (`u_.reset()` genom en
       // kontextreferens); en vakt före anropet gäller inte efter det.
       std::erase_if(s.full, [](const Place& f) { return external(f.root); });
@@ -4209,7 +4218,7 @@ class LoanChecker {
   // Kraven i en egen anropad funktions sammanfattning.
   void ownRequirements(const Expr* call, const FunctionDecl* fd, const std::vector<Operand>& ops, const Summary& own,
                        const State& s) {
-    std::string name = fd->getQualifiedNameAsString();
+    std::string name = calleeName(fd);
     auto check = [&](const Place& m, bool all) {
       if (all ? anyEmpty(m, s) : maybeEmpty(m, s)) {
         fail(call, "passes '" + text(m) + "', which may be empty, to '" + name + "', which assumes it is not");
@@ -4275,14 +4284,14 @@ class LoanChecker {
     // ett dispatchande anrop) antas avreferera varje pekarargument. std-kodens
     // regler för pekare står i summaries/std.txt (reset(nullptr) är giltigt).
     if (fd == nullptr || (!inStd(*fd) && !sm_.isInSystemHeader(fd->getLocation()))) {
-      std::string callee = fd != nullptr ? fd->getQualifiedNameAsString() : std::string("?");
+      std::string callee = calleeName(fd);
       for (const Operand& o : ops)
         if (!o.object && o.e->getType()->isPointerType()) requireNonNull(o.e, call, callee, s);
     }
     bool stdCallee = fd != nullptr && (inStd(*fd) || sm_.isInSystemHeader(fd->getLocation()));
     bool observer = isa_and_nonnull<CXXMethodDecl>(fd) &&
                     (rule.effect == Effect::reads || rule.effect == Effect::access) && !rule.origin.empty();
-    std::string name = fd != nullptr ? fd->getQualifiedNameAsString() : std::string("?");
+    std::string name = calleeName(fd);
     for (const Operand& o : ops) {
       bool objectPointer = o.object && o.e->getType()->isPointerType();
       QualType t = objectPointer ? o.e->getType()->getPointeeType() : o.e->getType().getNonReferenceType();

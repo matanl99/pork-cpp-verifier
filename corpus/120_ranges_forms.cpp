@@ -60,21 +60,21 @@ void move_into_itself(std::vector<int>& v) { std::ranges::move(v, v.begin() + 1)
 
 // [alg.copy]: (s, s.begin() + 1) är inte (first, last).
 // rules: STN-87
-// expect: not-stone: loans: iterator arguments 1 and 2 of 'std::ranges::__copy_fn::operator()' may point into the same object
+// expect: not-stone: loans: iterator arguments 1 and 2 of 'std::ranges::copy' may point into the same object
 void copy_into_itself(std::vector<int>& v) {
   std::span<int> s(v);
   std::ranges::copy(s, s.begin() + 1);
 }
 
 // rules: STN-87
-// expect: not-stone: loans: iterator arguments 1 and 2 of 'std::ranges::__copy_backward_fn::operator()'
+// expect: not-stone: loans: iterator arguments 1 and 2 of 'std::ranges::copy_backward'
 void copy_backward_into_itself(std::vector<int>& v) {
   std::span<int> s(v);
   std::ranges::copy_backward(s, s.end() - 1);
 }
 
 // rules: STN-87
-// expect: not-stone: loans: iterator arguments 1 and 2 of 'std::ranges::__transform_fn::operator()'
+// expect: not-stone: loans: iterator arguments 1 and 2 of 'std::ranges::transform'
 void transform_into_itself(std::vector<int>& v) {
   std::span<int> s(v);
   std::ranges::transform(s, s.begin() + 1, [](int x) { return x + 1; });
@@ -82,7 +82,7 @@ void transform_into_itself(std::vector<int>& v) {
 
 // Ingen rad för intervallformen av rotate: rollerna är okända.
 // rules: STN-87, STN-77
-// expect: not-stone: loans: the iterator arguments of 'std::ranges::__rotate_fn::operator()' have no roles
+// expect: not-stone: loans: the iterator arguments of 'std::ranges::rotate' have no roles
 void rotate_span(std::vector<int>& v) {
   std::span<int> s(v);
   std::ranges::rotate(s, s.begin() + 1);
