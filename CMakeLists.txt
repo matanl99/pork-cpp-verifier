@@ -286,6 +286,14 @@ set_tests_properties(summaries_bad_file PROPERTIES
 # --print-std-trust skriver ut den inbyggda std-trust utan källfiler.
 add_test(NAME print_std_trust COMMAND pork --print-std-trust)
 set_tests_properties(print_std_trust PROPERTIES PASS_REGULAR_EXPRESSION "\ntype std::vector\nstd::vector::\\*\n")
+# pork på sin egen kärna: koden måste gå att kompilera med clang, inte bara med
+# kompilatorn som bygger pork (gcc godtog std::pair med en ofullständig typ i
+# FlowGraph, clang inte, och självanalysen gav bara "compilation failed").
+add_test(NAME self_analysis
+  COMMAND pork -p ${CMAKE_BINARY_DIR} --only=${CMAKE_CURRENT_SOURCE_DIR}/core
+          ${CMAKE_CURRENT_SOURCE_DIR}/core/Flow.cpp ${CMAKE_CURRENT_SOURCE_DIR}/core/Classify.cpp)
+set_tests_properties(self_analysis PROPERTIES
+  PASS_REGULAR_EXPRESSION ": (stone|not-stone)" FAIL_REGULAR_EXPRESSION "compilation failed")
 add_test(NAME compile_error
   COMMAND pork --no-std-trust ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/compile_error.cpp -- -std=c++23)
 set_tests_properties(compile_error PROPERTIES

@@ -100,6 +100,19 @@ struct FlowRequirement {
   bool operator==(const FlowRequirement&) const = default;
 };
 
+struct FlowGraph;
+
+// P-46: en lokal lambdas kropp under anropsoperatorns USR. `body` har alltid
+// ett element: std::vector får ha en ofullständig elementtyp (FlowGraph är
+// inte färdig här), std::pair får inte. clang avvisar
+// `std::vector<std::pair<std::string, FlowGraph>>` i FlowGraph, och då går
+// pork inte att analysera med pork.
+struct FlowClosure {
+  std::string usr;
+  std::vector<FlowGraph> body;
+  bool operator==(const FlowClosure&) const;
+};
+
 struct FlowGraph {
   std::vector<FlowBlock> blocks;
   unsigned entry = 0;
@@ -117,9 +130,11 @@ struct FlowGraph {
   // P-46: lokala lambdors kroppar, under anropsoperatorns USR. Fångster per
   // referens är utdataparametrar, fångster per värde och lambdans egna
   // parametrar indata. Ett anrop med den USR:en använder kroppens sammanfattning.
-  std::vector<std::pair<std::string, FlowGraph>> closures;
+  std::vector<FlowClosure> closures;
   bool operator==(const FlowGraph&) const = default;
 };
+
+inline bool FlowClosure::operator==(const FlowClosure&) const = default;
 
 // Det härledda flödet för en funktion, uttryckt i dess parametrar.
 struct FlowSummary {

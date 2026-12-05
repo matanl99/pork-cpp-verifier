@@ -577,7 +577,7 @@ const std::map<std::string, FlowSummary>& withClosures(const FlowGraph& g,
                                                        std::map<std::string, FlowSummary>& storage) {
   if (g.closures.empty()) return callees;
   storage = callees;
-  for (const auto& [usr, c] : g.closures) storage[usr] = summarize(c, callees);
+  for (const auto& c : g.closures) storage[c.usr] = summarize(c.body.front(), callees);
   return storage;
 }
 }  // namespace

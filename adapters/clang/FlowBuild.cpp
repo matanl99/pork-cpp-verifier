@@ -1127,7 +1127,9 @@ class Builder {
     c.capArgs = std::move(args);
     c.capRefs = std::move(refs);
     c.capPlaces = std::move(places);
-    g_.closures.emplace_back(c.usr, std::move(body));
+    FlowClosure closure{c.usr, {}};
+    closure.body.push_back(std::move(body));
+    g_.closures.push_back(std::move(closure));
   }
 
   static bool within(const std::string& a, const std::string& b) {
