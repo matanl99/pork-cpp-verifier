@@ -1,0 +1,11 @@
+type std::optional
+std::optional::*
+type std::vector
+std::vector::*
+type std::allocator
+std::allocator::*
+type std::basic_string
+std::basic_string::*
+type std::char_traits
+type std::array
+std::array::*

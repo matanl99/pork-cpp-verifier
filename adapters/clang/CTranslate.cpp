@@ -1113,11 +1113,13 @@ class Translator {
   // size/max_size/empty och fill. Objektet är structen med v[N].
   Text arrayCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first) {
     std::string member = memberName(md);
-    const ConstantArrayType* at = ownedArray(object->getType());
+    QualType objectType = object->getType();
+    if (objectType->isPointerType()) objectType = objectType->getPointeeType();  // a->size()
+    const ConstantArrayType* at = ownedArray(objectType);
     if (at == nullptr) return fail("std::array::" + member + " on an empty array");
     std::string n = llvm::toString(at->getSize(), 10, false);
     unsigned nargs = c.getNumArgs() - first;
-    TRY(o, expr(object));
+    TRY(o, objectExpr(object));
     if ((member == "size" || member == "max_size") && nargs == 0) return n + "ul";
     if (member == "empty" && nargs == 0) return std::string(at->getSize() == 0 ? "1" : "0");
     if ((member == "front" || member == "back") && nargs == 0 && at->getSize() == 0)  // SLV-79
@@ -1414,7 +1416,7 @@ class Translator {
     TRY(name, cType(ctx_.getCanonicalTagType(&spec)));
     std::string h = optionalHelper(name);
     QualType k = assocKey(spec);
-    TRY(o, expr(object));
+    TRY(o, objectExpr(object));
     std::string N = bound();
     if (member == "size" && args.empty()) return "(" + o + ").size";
     if (member == "empty" && args.empty()) return "((" + o + ").size == 0)";
@@ -1943,7 +1945,7 @@ class Translator {
   Text uniqueCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first) {
     std::string member = memberName(md);
     unsigned nargs = c.getNumArgs() - first;
-    TRY(o, expr(object));
+    TRY(o, objectExpr(object));
     if (member == "operator bool" && nargs == 0) return "(" + o + ").has";
     if (!isPath(object)) return fail("std::unique_ptr::" + member + " on a temporary");
     if (member == "operator*" && nargs == 0) return uniqueDeref(o, member);
@@ -2231,7 +2233,7 @@ class Translator {
     unsigned nargs = c.getNumArgs() - first;
     if (member == "operator=" && nargs == 1 && tupleSpec(c.getArg(first)->getType()) == tupleSpec(object->getType())) {
       if (!isPath(object)) return fail(recordName(*tupleSpec(object->getType())) + "::operator= on a temporary");
-      TRY(o, expr(object));
+      TRY(o, objectExpr(object));
       TRY(x, movedValue(c.getArg(first)));
       return "(" + o + " = " + x + ")";
     }
@@ -2433,6 +2435,17 @@ class Translator {
     return "(" + name + "){1, " + v + "}";
   }
 
+  // Objektet i ett anrop till en modellerad std-typ. Genom en pekare
+  // (`p->size()`, `p->has_value()`) är objektet pekarens mål.
+  // `u->push_back(x)` med en unique_ptr: operator-> översätts redan till målet.
+  Text objectExpr(const Expr* object) {
+    TRY(o, expr(object));
+    const auto* arrow = dyn_cast<CXXOperatorCallExpr>(strip(object));
+    if (object->getType()->isPointerType() && (arrow == nullptr || arrow->getOperator() != OO_Arrow))
+      return "(*" + o + ")";
+    return o;
+  }
+
   // Anrop till en medlem i std::optional, modellerat direkt.
   Text optionalCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first,
                     const ClassTemplateSpecializationDecl& spec) {
@@ -2440,7 +2453,7 @@ class Translator {
     std::string helper = optionalHelper(name);
     auto objectValue = [&]() -> Text {
       if (isThis(object)) return fail("std::optional as 'this'");
-      return expr(object);
+      return objectExpr(object);
     };
     std::string member = memberName(md);
     if (member == "operator bool" || member == "has_value") {
@@ -2449,7 +2462,12 @@ class Translator {
     }
     if (member == "operator*" || member == "value") {
       TRY(o, objectValue());
-      if (!isPath(object)) return helper + "__" + ident(member) + "(" + o + ")";
+      if (!isPath(object)) {
+        // Kontrollen vid anropet (inte i en hjälpfunktion), så att fyndet får källraden.
+        std::string t = "pork_opt" + std::to_string(++loops_);
+        return "({ " + name + " " + t + " = " + o + "; __CPROVER_assert(" + t + ".has, " +
+               quoted("precondition of 'std::optional::" + member + "': has_value()") + "); " + t + ".v; })";
+      }
       return optionalDeref(o, member);
     }
     if (member == "value_or" && c.getNumArgs() == first + 1) {
@@ -2625,7 +2643,7 @@ class Translator {
     std::string type = viewType.isNull() ? "std::string" : "std::string_view";
     auto ct = cType(ot);
     if (!ct) return Text(std::unexpected(ct.error()));
-    auto o = expr(object);
+    auto o = objectExpr(object);
     if (!o) return o;
     std::string k = std::to_string(++loops_);
     std::string w = "pork_co" + k, x = "pork_cx" + k, p = "pork_cp" + k, n = "pork_cn" + k, sign = "pork_cs" + k,
@@ -2670,7 +2688,7 @@ class Translator {
     QualType viewType = viewSpec(ot) != nullptr ? ot : QualType();
     auto ct = cType(ot);
     if (!ct) return Text(std::unexpected(ct.error()));
-    auto o = expr(object);
+    auto o = objectExpr(object);
     if (!o) return o;
     std::string k = std::to_string(++loops_);
     std::string w = "pork_so" + k, x = "pork_sx" + k, pv = "pork_sp" + k;
@@ -2716,7 +2734,7 @@ class Translator {
     unsigned nargs = c.getNumArgs() - first;
     auto given = [&](unsigned i) { return i < nargs && !isa<CXXDefaultArgExpr>(c.getArg(first + i)); };
     TRY(name, cType(ctx_.getCanonicalTagType(&spec)));
-    TRY(o, expr(object));
+    TRY(o, objectExpr(object));
     TRY(z, zero(ctx_.getCanonicalTagType(&spec)));
     std::string pos = "0ul", count = "(unsigned long)-1";
     if (given(0)) {
@@ -2762,7 +2780,7 @@ class Translator {
   Text stringReplace(const ClassTemplateSpecializationDecl& spec, const Expr* object, const std::string& pos,
                      const std::string& cnt, const std::string& x, const std::string& member) {
     TRY(name, cType(ctx_.getCanonicalTagType(&spec)));
-    TRY(o, expr(object));
+    TRY(o, objectExpr(object));
     std::string k = std::to_string(++loops_);
     std::string p = "pork_rp" + k, n = "pork_rc" + k, v = "pork_rx" + k, r = "pork_rr" + k;
     return "({ unsigned long " + p + " = (unsigned long)(" + pos + "); unsigned long " + n + " = (unsigned long)(" +
@@ -2797,7 +2815,7 @@ class Translator {
     if (!isPath(object)) return fail("std::string::replace on a temporary");
     auto ij = iterPair(c.getArg(0), c.getArg(1));
     if (!ij) return fail("std::string::replace: " + ij.error());
-    TRY(o, expr(object));
+    TRY(o, objectExpr(object));
     TRY(ci, expr(ij->first.container));
     if (ci != o) return fail("std::string::replace with iterators into another container");
     TRY(x, replacement(spec, c, 2, nargs));
@@ -2893,7 +2911,7 @@ class Translator {
     if (auto r = searchCall(c, md, object, first, &spec)) return *r;
     if (member == "substr" && nargs <= 2) return stringSubstr(c, object, first, spec);
     if (member == "length" && nargs == 0) {
-      TRY(o, expr(object));
+      TRY(o, objectExpr(object));
       return o + ".size";
     }
     if ((member == "operator=" || member == "operator+=") && nargs == 1) {
@@ -2901,7 +2919,7 @@ class Translator {
       bool isString = stringSpec(a->getType()) != nullptr;
       if (member == "operator=" && isString) return vectorCall(c, md, object, first, spec);
       if (!isPath(object)) return fail("std::string::" + member + " on a temporary");
-      TRY(o, expr(object));
+      TRY(o, objectExpr(object));
       if (member == "operator+=" && a->getType()->isAnyCharacterType()) {  // s += 'c': push_back
         TRY(x, expr(a));
         return "(__CPROVER_assert(" + o + ".size < " + bound() + ", " + quoted(vectorGrowMessage("std::string")) +
@@ -2974,7 +2992,7 @@ class Translator {
         cnt2 = "(unsigned long)(" + x + ")";
       }
       // [string.replace]: pos > size() kastar före pos2 > str.size().
-      TRY(o, expr(object));
+      TRY(o, objectExpr(object));
       std::string k = std::to_string(++loops_), q = "pork_rq" + k;
       TRY(sub, substrValue(name, z, str, "(unsigned long)(" + pos2 + ")", cnt2,
                            "std::string::replace throws std::out_of_range: pos2 > str.size()"));
@@ -3001,7 +3019,7 @@ class Translator {
     // s[s.size()] på en const sträng är definierat och ger '\0' ([string.access]).
     // Bara const-överlagringen: den ger const char&, så ingen skrivning når dit.
     if (member == "operator[]" && nargs == 1 && md.isConst() && isPath(object)) {
-      TRY(o, expr(object));
+      TRY(o, objectExpr(object));
       TRY(i, expr(c.getArg(first)));
       if (std::string key = "pork_nul"; std::ranges::none_of(out_.decls, [&](const auto& d) { return d.first == key; }))
         out_.decls.emplace_back(key, "static const char pork_nul = 0;\n");
@@ -3191,7 +3209,7 @@ class Translator {
   Text spanCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first) {
     std::string member = memberName(md);
     if (silverSpanParam(object) == nullptr) return fail("std::span::" + member + " on something else than a parameter");
-    TRY(o, expr(object));
+    TRY(o, objectExpr(object));
     unsigned nargs = c.getNumArgs() - first;
     if (member == "size" && nargs == 0) return o + ".size";
     if (member == "empty" && nargs == 0) return "(" + o + ".size == 0)";
@@ -3364,7 +3382,7 @@ class Translator {
     unsigned nargs = c.getNumArgs() - first;
     auto given = [&](unsigned i) { return i < nargs && !isa<CXXDefaultArgExpr>(c.getArg(first + i)); };
     TRY(vt, cType(object->getType().getNonReferenceType().getUnqualifiedType()));
-    TRY(o, expr(object));
+    TRY(o, objectExpr(object));
     std::string k = std::to_string(++loops_);
     std::string w = "pork_vw" + k;
     if ((member == "size" || member == "length") && nargs == 0) return "(" + o + ").size";
@@ -3456,7 +3474,23 @@ class Translator {
       cond = index + " < " + o + ".size";
       slot = index;
     }
-    if (!path) return helper + "__" + ident(member) + "(" + o + (index.empty() ? "" : ", " + index) + ")";
+    if (!path) {
+      // Ett värde (t.ex. ett returvärde): en kopia, och kontrollen vid anropet
+      // (inte i en hjälpfunktion), så att fyndet får källraden.
+      std::string t = "pork_seq" + std::to_string(++loops_);
+      std::string ix = "pork_seqi" + std::to_string(loops_);
+      std::string decl = "struct " + helper + " " + t + " = " + o + "; ";
+      if (member == "front" || member == "back") {
+        cond = t + ".size > 0";
+        slot = member == "front" ? "0" : t + ".size - 1";
+      } else {
+        decl += "unsigned long " + ix + " = " + index + "; ";
+        cond = ix + " < " + t + ".size";
+        slot = ix;
+      }
+      return "({ " + decl + "__CPROVER_assert(" + cond + ", " + quoted(vectorMessage(seq, member)) + "); " + t +
+             ".data[" + slot + "]; })";
+    }
     return "(*(__CPROVER_assert(" + cond + ", " + quoted(vectorMessage(seq, member)) + "), &" + o + ".data[" + slot + "]))";
   }
 
@@ -3467,7 +3501,7 @@ class Translator {
     std::string member = memberName(md);
     const std::string seq = sequenceName(spec);
     if (isThis(object)) return fail(seq + " as 'this'");
-    TRY(o, expr(object));
+    TRY(o, objectExpr(object));
     bool path = isPath(object);
     unsigned nargs = c.getNumArgs() - first;
     if (member == "size" && nargs == 0) return o + ".size";
@@ -3655,7 +3689,7 @@ class Translator {
                    const ClassTemplateSpecializationDecl& spec) {
     std::string member = memberName(md);
     if (isThis(object)) return fail("std::variant as 'this'");
-    TRY(o, expr(object));
+    TRY(o, objectExpr(object));
     unsigned nargs = c.getNumArgs() - first;
     if (member == "index" && nargs == 0) return o + ".index";
     if (member == "operator=" && nargs == 1 && isPath(object)) {
