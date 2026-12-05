@@ -2174,6 +2174,7 @@ class Checker {
       // STN-81: `using std::swap;`, `using namespace std;`: bara namnuppslagning;
       // anropen granskas med den funktion clang valde.
       if (isa<UsingDecl, UsingDirectiveDecl>(d)) continue;
+      if (localDataStruct(*d)) continue;  // STN-14: en lokal struct som bara är data
       const auto* vd = dyn_cast<VarDecl>(d);
       if (vd == nullptr)
         return std::string("unsupported local declaration: ") + d->getDeclKindName();

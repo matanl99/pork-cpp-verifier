@@ -19,4 +19,20 @@ inline bool plainAggregate(const clang::CXXRecordDecl& decl) {
   return true;
 }
 
+// STN-14: en lokal klassdefinition (`int f() { struct Q { P p; int z; }; ... }`)
+// som bara är data: ett rent dataaggregat (STN-158) som inte är en union, där
+// varje medlem är ett fält utan standardinitierare (de implicita medlemmarna
+// räknas inte). Deklarationen är då bara en typ; variablerna av typen granskas
+// som andra lokaler (värdetyp, STN-14). Delas av LocalCheck och CTranslate.
+inline bool localDataStruct(const clang::Decl& d) {
+  const auto* rd = clang::dyn_cast<clang::CXXRecordDecl>(&d);
+  if (rd == nullptr || !rd->isThisDeclarationADefinition() || rd->isUnion() || !plainAggregate(*rd)) return false;
+  for (const clang::Decl* m : rd->decls()) {
+    if (m->isImplicit()) continue;
+    const auto* f = clang::dyn_cast<clang::FieldDecl>(m);
+    if (f == nullptr || f->hasInClassInitializer()) return false;
+  }
+  return true;
+}
+
 }  // namespace pork

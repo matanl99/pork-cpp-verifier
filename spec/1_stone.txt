@@ -351,6 +351,13 @@ A local typedef or using-alias shall be allowed unless its type has a
 variable length array bound (also behind a pointer): the bound is evaluated
 when execution reaches the declaration (C17 6.7.8p3; a GNU extension in
 C++), also if the type is never used (`typedef unsigned Row[++visits];`).
+A local class definition shall be allowed when it is only data: a plain
+data aggregate (STN-158) that is not a union, whose members are fields
+without default member initialisers (`struct Q { P p; int z; };`). It is
+only a type: locals of it are checked as any other (value type, STN-15,
+loans through its reference fields as for STN-158). Other local class
+declarations (member functions, bases, default member initialisers, a
+union, a declaration without definition) shall be rejected.
 
 STN-15  Initialisation of structs
 A struct local shall be fully initialised in its declaration (`Vec2 v{}`,

@@ -8,6 +8,7 @@
 #include "HintAttributes.hpp"
 #include "Move.hpp"
 #include "OwningField.hpp"
+#include "PlainAggregate.hpp"
 #include "LocalCheck.hpp"
 #include "Span.hpp"
 #include "StringLiteralArg.hpp"
@@ -6328,6 +6329,7 @@ class Translator {
       for (const Decl* decl : d->decls()) {
         if (isa<StaticAssertDecl>(decl)) continue;  // STN-64
         if (isa<UsingDecl, UsingDirectiveDecl>(decl)) continue;  // STN-81: bara namnuppslagning
+        if (localDataStruct(*decl)) continue;  // STN-14: typen skrivs av cType som andra structar
         const auto* vd = dyn_cast<VarDecl>(decl);
         if (vd == nullptr) return fail("local declaration");
         TRY(v, local(*vd));
