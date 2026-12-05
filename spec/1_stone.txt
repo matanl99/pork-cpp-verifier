@@ -713,6 +713,9 @@ or type arguments). In a call, a reference argument whose type reaches T (or
 that has its own context reference reaching T) shall not be passed together
 with an argument that has a context reference to T, unless both only read:
 `argument 'c' may refer to the same object as reference field 'X::f' of 'x'`.
+A pointer argument (`&g`, `&s.f`, a pointer parameter or local) counts as
+the reference argument `*p` (STN-161 relies on this): `argument '&g' may
+refer to the same object as ...`. A null pointer constant and `this` do not.
 An argument whose path goes through a context reference (`h.ref_`) is in an
 unknown T object: it shall not be passed with another reference argument
 that reaches T (or has a context reference reaching T), unless both only
@@ -756,7 +759,7 @@ of `*this`) may be empty after such a call, until it is checked again
 
 STN-55  Arguments of dispatching calls
 A reference argument of a dispatching call that is not a local variable, a
-value parameter or a temporary shall not possibly be the same object as
+value parameter or a temporary, or a pointer argument (as `*p`, STN-53), shall not possibly be the same object as
 something a known implementation (STN-52, in any translation unit) reaches:
 - an object a context reference of the implementation's class refers to,
   if one type reaches the other (unless both are const): `argument 't' may
@@ -2021,7 +2024,7 @@ not tracked, so all user code the function runs counts (`std::invoke(p, 1)`,
 `std::count_if(..., std::cref(p))`).
 
 STN-166  Dispatch arguments and ports of the implementation
-When a reference argument of a dispatching call (STN-55) goes to an
+When a reference or pointer argument of a dispatching call (STN-55) goes to an
 implementation that has ports, the argument shall be rejected if it may
 refer to the same object as any non-const context reference in the program
 (or the argument is non-const): through its ports the implementation may

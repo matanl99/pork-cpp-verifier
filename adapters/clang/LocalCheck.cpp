@@ -1698,6 +1698,9 @@ class Checker {
     const Expr* e;  // nullptr för en fångst (då är path satt)
     Mode mode;
     std::optional<Path> path = std::nullopt;
+    // F-22/F-27: ett pekarargument som aliasreglerna ser som `*e`: typen är
+    // det pekaren pekar på, vägen är path (`&x`) eller okänd.
+    bool pointer = false;
   };
 
   // STN-75: arrayen i a[i], när a är en ägd array som namnges direkt: ett
@@ -4457,10 +4460,10 @@ class Checker {
   // annat än en lokal variabel får leva över anropet.
   // Dispatchande anrop: referensargumenten som inte är lokala, för STN-55
   // (implementationerna kan ligga i andra TU:er, Classify avgör).
-  void recordDispatch(const CallParts& c, const std::vector<Use>& uses) {
+  void recordDispatch(const CallParts& c, const std::vector<Use>& given) {
     if (dispatchCalls_ == nullptr) return;
     DispatchCall d{usrOf(*c.callee), {}};
-    for (const Use& u : uses) {
+    for (const Use& u : withPointerArguments(given)) {
       if (u.e == nullptr || u.e == c.object || u.mode == Mode::value || temporary(u)) continue;
       std::optional<Path> p = pathOfUse(u);
       if (p) {
@@ -4470,8 +4473,9 @@ class Checker {
       }
       ArgShape a;
       a.text = p ? p->text : std::string("argument");
-      a.type = TypeRules::typeKey(u.e->getType());
-      types_.reachSet(u.e->getType(), a.reach);
+      if (!p && u.pointer) a.text = pointerText(u);
+      a.type = TypeRules::typeKey(useType(u));
+      types_.reachSet(useType(u), a.reach);
       a.isConst = u.mode == Mode::constRef;
       if (p && p->root == nullptr && !p->open && !p->fields.empty()) {
         a.known = true;
@@ -4736,7 +4740,53 @@ class Checker {
 
   // En temporär, eller std::move(x) (förbrukas; movedFrom har kontrollerat x).
   bool temporary(const Use& u) const { return u.e != nullptr && (isTemporary(u.e) || moveArg(u.e) != nullptr); }
-  std::optional<Path> pathOfUse(const Use& u) const { return u.path ? u.path : pathOf(u.e); }
+  std::optional<Path> pathOfUse(const Use& u) const {
+    if (u.path) return u.path;
+    if (u.pointer) return std::nullopt;
+    return pathOf(u.e);
+  }
+  // Texten för ett pekarargument utan väg: pekarens namn eller uttrycket
+  // (`c ? &a : &s.game_`).
+  std::string pointerText(const Use& u) const {
+    if (std::optional<Path> q = pathOf(u.e)) return q->text;
+    std::string out;
+    llvm::raw_string_ostream os(out);
+    LangOptions lo;
+    lo.CPlusPlus = true;
+    u.e->IgnoreImpCasts()->printPretty(os, nullptr, PrintingPolicy(lo));
+    return out;
+  }
+  static QualType useType(const Use& u) {
+    QualType t = u.e->getType();
+    return u.pointer ? t->getPointeeType() : t;
+  }
+
+  // F-22/F-27 (STN-53, STN-55, STN-166): ett pekarargument kan peka på samma
+  // objekt som en kontextreferens, precis som referensargumentet `*p`. För
+  // aliasreglerna blir det en referensanvändning: const om det utpekade är
+  // const, med vägen till x för `&x` (texten `&x`), annars okänd väg.
+  std::vector<Use> withPointerArguments(const std::vector<Use>& uses) const {
+    std::vector<Use> out = uses;
+    for (Use& u : out) {
+      if (u.mode != Mode::value || u.e == nullptr || u.path || temporary(u)) continue;
+      QualType t = u.e->getType();
+      if (!t->isPointerType() || t->getPointeeType()->isFunctionType()) continue;
+      // Ett standardargument (`reset(pointer p = pointer())`) kommer inte från
+      // anroparen; en nollpekare och `this` är inget annat objekt.
+      if (isa<CXXDefaultArgExpr>(stripNoOp(u.e))) continue;
+      const Expr* bare = u.e->IgnoreParenImpCasts();
+      if (isa<CXXThisExpr, CXXNullPtrLiteralExpr, GNUNullExpr, CXXScalarValueInitExpr>(bare)) continue;
+      if (const auto* lit = dyn_cast<IntegerLiteral>(bare); lit != nullptr && lit->getValue() == 0) continue;
+      u.pointer = true;
+      u.mode = t->getPointeeType().isConstQualified() ? Mode::constRef : Mode::mutRef;
+      if (const auto* a = dyn_cast<UnaryOperator>(bare); a != nullptr && a->getOpcode() == UO_AddrOf)
+        if (std::optional<Path> p = pathOf(a->getSubExpr())) {
+          p->text = "&" + p->text;
+          u.path = std::move(p);
+        }
+    }
+    return out;
+  }
 
   // Sidoeffekt- och aliasingreglerna för ett anrops referensargument.
   Reason checkUses(const std::vector<Use>& uses, bool effectHere, const std::string& callee,
@@ -4767,15 +4817,17 @@ class Checker {
   // referensargument som kan nå samma typ som en annan arguments dolda
   // referens kan vara samma objekt (utom när båda bara läser). Och en icke-const
   // dold referens kan skrivas genom, även av en const-metod: en sidoeffekt.
-  Reason hiddenAlias(const std::vector<Use>& uses, bool effectHere, const std::string& callee,
+  Reason hiddenAlias(const std::vector<Use>& given, bool effectHere, const std::string& callee,
                      const FunctionDecl* direct) {
+    const std::vector<Use> uses = withPointerArguments(given);
     auto text = [&](const Use& u) {
       if (std::optional<Path> p = pathOfUse(u)) return p->text;
+      if (u.pointer && u.e != nullptr) return pointerText(u);
       return std::string("argument");
     };
     for (std::size_t i = 0; i < uses.size(); ++i) {
       if (uses[i].mode == Mode::value || uses[i].e == nullptr || temporary(uses[i])) continue;
-      for (const TypeRules::HiddenRef& h : types_.hiddenRefs(uses[i].e->getType())) {
+      for (const TypeRules::HiddenRef& h : types_.hiddenRefs(useType(uses[i]))) {
         std::string ref = "reference field '" + recordName(*cast<CXXRecordDecl>(h.field->getParent())) + "::" +
                           h.field->getNameAsString() + "' of '" + text(uses[i]) + "'";
         if (!h.isConst && !effectHere) {

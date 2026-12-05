@@ -1,0 +1,14 @@
+type std::vector
+type std::allocator
+std::vector::*
+type std::basic_string
+std::basic_string::*
+std::allocator::*
+type std::variant
+std::variant::*
+std::visit
+std::for_each
+std::sort
+std::find_if
+std::operator==
+std::operator!=
