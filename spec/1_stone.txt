@@ -425,6 +425,12 @@ and the bound N (`<`) or N - 1 (`<=`), a is named nowhere else in the loop,
 and the body has no jump at all. Element writes outside such a loop do not
 count: `local variable 'a' is not initialized: the function writes single
 elements of 'a' (only a loop that fills it counts)`.
+A call that summaries/std.txt marks `fills` (it assigns every element of its
+range without reading one, [alg.fill]) writes the whole array a when its
+range is all of a: `std::fill(std::begin(a), std::end(a), v)` (the interval
+interval(0,1)) or `std::ranges::fill(a, v)` (a range form). The other
+arguments shall not read a. `std::memset` is not part of this: Stone does
+not allow it at all (its `void*` result and arguments, STN-18).
 
 STN-64  Local static_assert  [allows]
 A static_assert declaration in a function body shall be allowed and ignored:
@@ -1011,7 +1017,7 @@ array (`int m[2][3]`, `P p[4]`). An owned array is owned storage. It may be:
     or a default construction whose constructor initializes every element
     (`Q q[2];` with a user constructor; `P p[2];` with a trivial one shall
     be rejected), or, for an array of scalars without initialiser, filled
-    before any read under STN-17 (a loop that fills it, a `T (&)[N]`
+    before any read under STN-17 (a loop or a `fills` call that fills it, a `T (&)[N]`
     argument),
   - a parameter `const T (&a)[N]` or `T (&a)[N]` (STN-12), or a local
     reference to an owned array or a row of one (`auto& row = m[i];`),

@@ -1,0 +1,3 @@
+# ctest summaries_runtime_init_selftest: sort påstås fylla sitt intervall utan att läsa det
+# (fel: sort läser elementen). MSan-provet init.sort.whole ska då bli UNSOUND.
+free sort : default interval(0,1) fills

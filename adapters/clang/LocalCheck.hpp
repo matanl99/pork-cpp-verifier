@@ -34,7 +34,8 @@ Reason checkFunction(const clang::FunctionDecl& fd, const TrustList& trust,
 // P-30 (STN-17): för varje T&-parameter av en skalär eller en struct med
 // skalära fält: "" om funktionen skriver hela på varje normal väg innan den
 // läser den, annars varför inte.
-std::map<unsigned, std::string> parameterInitialization(const clang::FunctionDecl& fd);
+std::map<unsigned, std::string> parameterInitialization(const clang::FunctionDecl& fd,
+                                                        const pork::LoanSummaries* lib);
 
 // Klassens form för en metod (FunctionFacts::fieldReach m.fl., STN-55).
 void classShape(const clang::CXXMethodDecl& md, const TrustList& trust, FunctionFacts& f);

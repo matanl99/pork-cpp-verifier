@@ -258,7 +258,10 @@ free remove(range,...) remove_if(range,...) unique(range,...) : default resultIn
 # [alg.reverse], [alg.foreach], [alg.count], [alg.replace], [alg.all.of],
 # [alg.is.sorted], [alg.binary.search], [alg.copy], [alg.move], [alg.transform],
 # [alg.equal].
-free sort(range,...) stable_sort(range,...) fill(range,...) reverse(range,...) for_each(range,...) : default
+free sort(range,...) stable_sort(range,...) reverse(range,...) for_each(range,...) : default
+# P-30 c, [alg.fill]: "Assigns value through all the iterators in the range
+# [first, last)": varje element skrivs, inget läses (STN-17).
+free fill(range,...) : default fills
 free replace(range,...) replace_if(range,...) : default
 # [alg.count], [alg.all.of], [alg.any.of], [alg.none.of], [alg.is.sorted],
 # [binary.search]: läser intervallet och ger ett tal eller en bool; skriver
@@ -280,7 +283,10 @@ free transform(range,...) transform(range,range,...) equal(range,range,...) : de
 # [alg.sort], [alg.fill], [alg.reverse], [alg.foreach], [alg.count],
 # [alg.replace], [alg.remove], [alg.unique], [alg.all.of], [alg.is.sorted],
 # [numeric.iota], [accumulate], [iterator.operations] (distance).
-free sort stable_sort fill reverse for_each replace replace_if : default interval(0,1)
+free sort stable_sort reverse for_each replace replace_if : default interval(0,1)
+# P-30 c, [alg.fill]: fill(first, last, value) tilldelar varje element i
+# [first, last) utan att läsa det (STN-17).
+free fill : default interval(0,1) fills
 # [alg.count], [alg.all.of], [alg.is.sorted], [binary.search],
 # [iterator.operations] (distance): läser [first, last), skriver inget,
 # resultatet är ett tal eller en bool.

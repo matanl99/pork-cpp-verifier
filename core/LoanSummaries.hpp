@@ -94,6 +94,11 @@ namespace pork {
 //             holdsWhole  resultatet håller referensargumenten själva, inte ägd
 //                       lagring i dem: att skriva genom det kan ändra hela
 //                       argumentet (back_inserter: push_back, STN-134)
+//             fills     anropet tilldelar varje element i sitt intervall
+//                       (interval(0,1), eller intervallet i första argumentet
+//                       i en (range,...)-form) utan att läsa något av dem
+//                       ([alg.fill]): en array som intervallet täcker helt
+//                       är skriven efteråt (STN-17, P-30)
 //             interval(i,j)  parameter i och j (räknat från 0, utan objektet)
 //                       är ett intervall [first, last): båda pekar in i
 //                       samma objekt och får överlappa. Andra iterator-
@@ -149,6 +154,7 @@ struct LoanRule {
   bool invalidatesIterators = false;  // med insert: bara referenser och pekare till element överlever (STN-95)
   bool resets = false;  // objektet får ett bestämt värde utan förvillkor (clear, STN-101)
   bool holdsWhole = false;  // resultatet håller referensargumenten själva (back_inserter, STN-134)
+  bool fills = false;  // tilldelar varje element i intervallet utan att läsa det (std::fill, P-30)
 };
 
 class LoanSummaries {

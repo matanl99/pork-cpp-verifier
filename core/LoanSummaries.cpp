@@ -141,6 +141,7 @@ std::expected<void, std::string> LoanSummaries::parse(std::string_view text, con
       else if (*m == "invalidatesIterators") rule.invalidatesIterators = true;
       else if (*m == "resets") rule.resets = true;
       else if (*m == "holdsWhole") rule.holdsWhole = true;
+      else if (*m == "fills") rule.fills = true;
       else if (unsigned i = 0, j = 0; std::sscanf(m->c_str(), "interval(%u,%u)", &i, &j) == 2 &&
                                       *m == "interval(" + std::to_string(i) + "," + std::to_string(j) + ")" && i < j)
         rule.intervals.emplace_back(i, j);
@@ -158,7 +159,7 @@ std::expected<void, std::string> LoanSummaries::parse(std::string_view text, con
         rule.resultIn = i;
       else return fail("unknown modifier '" + *m +
                        "' (position, range, consumes, forwards, copies, interval(i,j) with i < j, sameAs(i,j) with i < j, before(i,j) and after(i,j) with i < j, resultIn(i), "
-                       "nonEmpty, resultNonEmpty, resultNullIfEmpty, keepsElements, insertsArguments, pairArguments, swaps, exchanges, copiesIn, keepsValues, invalidatesIterators, resets, holdsWhole)");
+                       "nonEmpty, resultNonEmpty, resultNullIfEmpty, keepsElements, insertsArguments, pairArguments, swaps, exchanges, copiesIn, keepsValues, invalidatesIterators, resets, holdsWhole, fills)");
     }
     if (rule.pairArguments && !rule.insertsArguments) return fail("pairArguments needs insertsArguments");
     if (rule.invalidatesIterators && rule.effect != LoanEffect::insert)

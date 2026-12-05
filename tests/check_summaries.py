@@ -203,6 +203,44 @@ int main() {{
 """
 
 
+# P-30 c (STN-17): rader med `fills` säger att anropet skriver varje element i
+# intervallet utan att läsa dem. Provet: en lokal array utan initierare som
+# fylls och sedan läses helt, under MSan (libstdc++:s algoritmer är mallar och
+# instansieras i provet, så MSan ser dem). Motproven läser före eller fyller
+# bara på en väg; där ska pork avvisa och MSan larma. Domen här är reglernas
+# och lånemodellens (`local:` och `loans:`), inte trust-listans.
+INITS = [
+    ("fill.whole", "std::fill(std::begin(a), std::end(a), v);"),
+    ("fill.ranges_whole", "std::ranges::fill(a, v);"),
+    ("fill.read_first", "s = a[7];\n  std::fill(std::begin(a), std::end(a), v);"),
+    ("fill.one_path", "if (v > 1) std::fill(std::begin(a), std::end(a), v);"),
+    ("fill.ranges_one_path", "if (v > 1) std::ranges::fill(a, v);"),
+    # sort läser elementen: utan `fills` avvisas den. Med en felaktig
+    # `fills`-rad ska skriptet säga UNSOUND (prövat med --summaries).
+    ("sort.whole", "std::sort(std::begin(a), std::end(a));"),
+]
+
+INIT_PROBE = """\
+#include <algorithm>
+#include <iterator>
+
+int {fn}(int v) {{
+  int a[8];
+  int s = 0;
+  {body}
+  for (int i = 0; i < 8; ++i) s += a[i];
+  return s;
+}}
+
+int main(int argc, char**) {{
+  return {fn}(argc) == 12345 ? 1 : 0;  // villkoret läser s: MSan larmar här
+}}
+"""
+
+MSAN_FLAGS = ["-std=c++23", "-O0", "-g", "-fsanitize=memory", "-fsanitize-memory-track-origins",
+              "-fno-omit-frame-pointer"]
+
+
 def probe_name(name: str) -> str:
     # Unikt per program: pork slår ihop funktioner med samma USR över TU:er.
     return "probe_" + re.sub(r"\W", "_", name)
@@ -234,20 +272,24 @@ def programs():
             body = code.format(val=c["val"], emplace=c.get("emplace", c["val"]))
             src = POSITION_PROBE.format(fn=probe_name(f"{cname}.{pname}"), inc=c["inc"], type=c["type"], init=c["init"], body=body)
             yield f"{cname}.{pname}", src
+    for iname, body in INITS:
+        yield f"init.{iname}", INIT_PROBE.format(fn=probe_name(f"init.{iname}"), body=body)
 
 
 def build_and_run(path: Path):
     exe = path.with_suffix("")
-    r = subprocess.run([CXX, *RUN_FLAGS, str(path), "-o", str(exe)], capture_output=True, text=True)
+    flags = MSAN_FLAGS if path.name.startswith("init.") else RUN_FLAGS
+    r = subprocess.run([CXX, *flags, str(path), "-o", str(exe)], capture_output=True, text=True)
     if r.returncode != 0:
         return "skip", r.stderr
     env = dict(os.environ, ASAN_OPTIONS="detect_leaks=0:exitcode=99",
-               UBSAN_OPTIONS="print_stacktrace=0:halt_on_error=1:exitcode=99")
+               UBSAN_OPTIONS="print_stacktrace=0:halt_on_error=1:exitcode=99", MSAN_OPTIONS="exitcode=99")
     r = subprocess.run([str(exe)], capture_output=True, text=True, env=env, timeout=300)  # gott om marginal: ctest -j4 belastar maskinen hårt
     if r.returncode == 0:  # main returnerar alltid 0; ASan/UBSan/debugläget avslutar annorlunda
         return "clean", ""
     first = next((l for l in r.stderr.splitlines()
-                  if "Error:" in l or "ERROR:" in l or "runtime error" in l or "attempt to" in l), "")
+                  if "Error:" in l or "ERROR:" in l or "WARNING: MemorySanitizer" in l or "runtime error" in l
+                  or "attempt to" in l), "")
     return "alarm", first.strip() or f"exit {r.returncode}"
 
 
@@ -267,7 +309,11 @@ def pork_verdicts(pork: str, work: Path, files, extra):
             current = Path(m.group(1)).name
             continue
         if current and line.startswith("  loans: "):
-            verdicts[current] = line[len("  loans: "):].split("; local:")[0]
+            loans, _, local = line[len("  loans: "):].partition("; local: ")
+            verdicts[current] = loans
+            # init.*: också reglernas dom (STN-17 sitter i reglerna, inte i lånemodellen).
+            if current.startswith("init.") and loans == "ok" and local.strip() != "ok":
+                verdicts[current] = "rules: " + local.strip()
             current = None
     return verdicts
 

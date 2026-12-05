@@ -6074,7 +6074,44 @@ std::set<const VarDecl*> loopWrites(const ForStmt& f, const std::map<const VarDe
   return out;
 }
 
-InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*, InitTarget>& targets) {
+// P-30 c: ett anrop som std.txt säger fyller sitt intervall (`fills`) över
+// hela arrayen a: `std::fill(std::begin(a), std::end(a), v)` eller
+// `std::ranges::fill(a, v)`. Ger a och namnen på a i intervallet.
+std::optional<std::pair<const VarDecl*, std::vector<const DeclRefExpr*>>> fillsWhole(
+    const CallExpr& c, const std::map<const VarDecl*, InitTarget>& targets, const LoanSummaries* lib) {
+  const FunctionDecl* fd = c.getDirectCallee();
+  if (lib == nullptr || fd == nullptr || !fd->getASTContext().getSourceManager().isInSystemHeader(fd->getLocation()))
+    return std::nullopt;
+  LoanRule rule = libraryRule(*lib, fd);
+  if (rule.origin.empty() || !rule.fills) return std::nullopt;
+  unsigned off = 0;  // niebloid: operator() på objektet std::ranges::fill
+  if (const auto* md = dyn_cast<CXXMethodDecl>(fd); md != nullptr && md->isInstance() && isa<CXXOperatorCallExpr>(c)) off = 1;
+  auto array = [&](const Expr* e) -> const DeclRefExpr* {
+    const auto* d = dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts());
+    const auto* v = d != nullptr ? dyn_cast<VarDecl>(d->getDecl()) : nullptr;
+    return v != nullptr && targets.contains(v) && v->getType().getNonReferenceType()->isConstantArrayType() ? d : nullptr;
+  };
+  auto ends = [&](const Expr* e, const char* name) -> const DeclRefExpr* {
+    const auto* call = dyn_cast<CallExpr>(e->IgnoreParenImpCasts());
+    const FunctionDecl* f = call != nullptr ? call->getDirectCallee() : nullptr;
+    if (f == nullptr || call->getNumArgs() != 1 || f->getQualifiedNameAsString() != name) return nullptr;
+    return array(call->getArg(0));
+  };
+  if (c.getNumArgs() < off + 1) return std::nullopt;
+  // Intervallformen (range,...): första argumentet är arrayen själv.
+  if (const DeclRefExpr* d = array(c.getArg(off)))
+    return std::pair{cast<VarDecl>(d->getDecl()), std::vector<const DeclRefExpr*>{d}};
+  // Iteratorformen: interval(0,1) är [std::begin(a), std::end(a)).
+  if (c.getNumArgs() < off + 2 || std::ranges::find(rule.intervals, std::pair<unsigned, unsigned>{0, 1}) == rule.intervals.end())
+    return std::nullopt;
+  const DeclRefExpr* b = ends(c.getArg(off), "std::begin");
+  const DeclRefExpr* e = ends(c.getArg(off + 1), "std::end");
+  if (b == nullptr || e == nullptr || b->getDecl() != e->getDecl()) return std::nullopt;
+  return std::pair{cast<VarDecl>(b->getDecl()), std::vector<const DeclRefExpr*>{b, e}};
+}
+
+InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*, InitTarget>& targets,
+                          const LoanSummaries* lib) {
   InitResult res;
   if (targets.empty()) return res;
   AnalysisDeclContextManager mgr(fd.getASTContext());
@@ -6089,8 +6126,15 @@ InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*,
   restoreCoveredSwitchDefaults(*cfg);
   ParentMap& pm = ac->getParentMap();
   std::map<const DeclStmt*, std::set<const VarDecl*>> loopInit;  // P-30 b
+  std::map<const CallExpr*, const VarDecl*> fillCalls;            // P-30 c
+  std::set<const DeclRefExpr*> fillRefs;
   std::function<void(const Stmt*)> loops = [&](const Stmt* st) {
     if (st == nullptr || isa<LambdaExpr>(st)) return;
+    if (const auto* c = dyn_cast<CallExpr>(st))
+      if (auto w = fillsWhole(*c, targets, lib)) {
+        fillCalls[c] = w->first;
+        fillRefs.insert(w->second.begin(), w->second.end());
+      }
     if (const auto* f = dyn_cast<ForStmt>(st))
       if (auto w = loopWrites(*f, targets, fd.getASTContext()); !w.empty()) {
         loopInit[cast<DeclStmt>(f->getInit())] = w;
@@ -6146,6 +6190,8 @@ InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*,
           if (const VarDecl* v = target(m->getBase()))
             s.insert({v, m->getMemberDecl()->getNameAsString()});
       }
+      if (const auto* call = dyn_cast<CallExpr>(st); call != nullptr && fillCalls.contains(call))
+        all(s, fillCalls.at(call));
       if (const auto* call = dyn_cast<CallExpr>(st))
         for (const Expr* a : call->arguments())
           if (const VarDecl* v = target(a); v != nullptr && targets.at(v).local)
@@ -6157,7 +6203,7 @@ InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*,
             }
       const auto* d = dyn_cast<DeclRefExpr>(st);
       const VarDecl* v = d != nullptr ? target(d) : nullptr;
-      if (v == nullptr) continue;
+      if (v == nullptr || fillRefs.contains(d)) continue;  // P-30 c: intervallet i en fill läses inte
       auto [child, parent] = up(d);
       // Skrivningar och utargument hanteras vid sin förälder ovan.
       if (const auto* bo = dyn_cast_or_null<BinaryOperator>(parent);
@@ -6240,7 +6286,7 @@ struct LocalInit {
   bool cfg = true;
 };
 
-LocalInit localInitialization(const FunctionDecl& fd) {
+LocalInit localInitialization(const FunctionDecl& fd, const LoanSummaries* lib) {
   LocalInit li;
   if (!fd.hasBody()) return li;
   std::map<const VarDecl*, InitTarget> targets;
@@ -6264,7 +6310,7 @@ LocalInit localInitialization(const FunctionDecl& fd) {
   };
   walk(fd.getBody());
   if (targets.empty()) return li;
-  InitResult r = initialization(fd, targets);
+  InitResult r = initialization(fd, targets, lib);
   li.cfg = r.cfg;
   for (const auto& [v, t] : targets) {
     bool scalar = v->getType()->isIntegralOrEnumerationType() || v->getType()->isRealFloatingType();
@@ -6285,7 +6331,7 @@ LocalInit localInitialization(const FunctionDecl& fd) {
 
 }  // namespace
 
-std::map<unsigned, std::string> parameterInitialization(const FunctionDecl& fd) {
+std::map<unsigned, std::string> parameterInitialization(const FunctionDecl& fd, const LoanSummaries* lib) {
   std::map<unsigned, std::string> out;
   if (!fd.hasBody() || fd.isTemplated()) return out;
   std::map<const VarDecl*, InitTarget> targets;
@@ -6300,7 +6346,7 @@ std::map<unsigned, std::string> parameterInitialization(const FunctionDecl& fd) 
     }
   }
   if (targets.empty()) return out;
-  InitResult r = initialization(fd, targets);
+  InitResult r = initialization(fd, targets, lib);
   for (const auto& [v, i] : index) {
     std::string name = "'" + v->getNameAsString() + "'";
     if (!r.cfg) out[i] = "cannot be followed (no CFG)";
@@ -6782,7 +6828,7 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
   if (streamReturn != nullptr) checker.allowStreamReturn(streamReturn);
   if (thisReturn) checker.allowThisReturn();
   if (memberRef) checker.allowMemberRef();
-  LocalInit init = localInitialization(fd);
+  LocalInit init = localInitialization(fd, summaries);
   if (auto maybe = maybeUnassignedLocals(fd)) {
     // P-30 b: clangs analys ser inte att en loop med konstanta gränser går
     // minst ett varv; localInitialization har visat att den skriver först.
