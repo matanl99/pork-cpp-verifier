@@ -2,10 +2,11 @@
 // inte värdet när pekaren togs (annars en falsk "no effect" för `a = 5`).
 // Sedan P-38 (2026-12-05): målen följs per pekarvariabel (`&plats`, nullptr,
 // `?:`, en pekarparameter som aldrig tilldelas), och läsningen beror på
-// målens värden då plus pekarens eget värde. Pekarens värde bär med sig målet
-// när den togs, en sund överskattning: här `a` fast a skrivits om till 5.
+// målens värden då plus pekarens eget värde. Sedan P-45 är pekarens värde bara
+// vilket objekt (index, villkor), inte målets värde när adressen togs: här
+// läses 5, inte a.
 
-// flow: return <- a
+// flow: return <- nothing
 int after_change(int a) {
   const int* p = &a;
   a = 5;
@@ -23,7 +24,7 @@ int field_after_change(S s) {
   return p->x;
 }
 
-// flow: return <- a, b, c
+// flow: return <- b, c
 int either(int a, int b, bool c) {
   const int* p = c ? &a : &b;
   a = 1;
@@ -50,7 +51,7 @@ struct G {
   // flow: return <- this.v
   int get() const { return v; }
 };
-// flow: return <- a, b
+// flow: return <- b
 int method_after_change(int a, int b) {
   G x{a};
   const G* q = &x;
@@ -74,4 +75,19 @@ int copied_pointer(int a) {
   const int* q = &a;
   const int* r = q;
   return *r;
+}
+
+// P-45: pekarens värde lämnas vidare till ett anrop: målets värde vid anropet
+// följer med (före P-45 ett hål, x = b räknades som utan verkan).
+// flow: return <- p
+int read_via(const int* p) {
+  return p != nullptr ? *p : 0;
+}
+// flow: return <- b
+// flow: no effect: the initialisation of 'x' at line 89
+int passed_on(int a, int b) {
+  int x = a;
+  const int* q = &x;
+  x = b;
+  return read_via(q);
 }

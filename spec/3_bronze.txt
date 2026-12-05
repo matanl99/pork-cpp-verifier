@@ -44,7 +44,12 @@ its fields is (recursively, the fields of its base classes included), so
 `out.x = a; out.y = a;` on every normal return leaves no dependency on the
 entry value of `out`; this does not hold for a union, a struct with a
 reference field or an unnamed member, or a virtual base, and an array field
-is one part. An overestimate in the derived flow counts
+is one part. A read through a local `const T*` whose targets are known
+(`*q`, `q->f`) depends on which object the pointer holds (what chose it: an
+index, a condition) and on the targets' values when the read happens, not
+on a target's value when its address was taken; where the pointer's value is
+passed on (an argument, a copy, a return) it carries the targets' values at
+that moment. An overestimate in the derived flow counts
 as a dependency: pork cannot tell it from a real one. A call through a
 port or interface reference (STN-51, STN-52) depends on the reference; an
 allowed port covers everything it can reach, also through the references its

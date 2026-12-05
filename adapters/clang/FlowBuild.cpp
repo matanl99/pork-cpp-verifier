@@ -712,6 +712,57 @@ class Builder {
     return false;
   }
 
+  // P-45: en lokal const T*-variabel med kända mål (inte en parameter).
+  const VarDecl* trackedPointer(const Expr* e) {
+    const auto* dr = dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts());
+    const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+    if (vd == nullptr || isa<ParmVarDecl>(vd) || !vd->getType()->isPointerType()) return nullptr;
+    return pointerTargets(vd) ? vd : nullptr;
+  }
+
+  // P-45: `&plats` som (en gren av) initieraren eller det tilldelade värdet
+  // för en sådan pekare. Pekarens värde är då bara vilket objekt: det som
+  // väljer platsen (index, villkor), inte platsens värde; läsningen genom
+  // pekaren tar målens värden när den sker.
+  bool storedInTrackedPointer(const Expr* e) {
+    const Stmt* child = e;
+    const Stmt* up = pm_->getParent(e);
+    for (;;) {
+      if (isa_and_nonnull<ParenExpr>(up)) {
+      } else if (const auto* c = dyn_cast_or_null<ImplicitCastExpr>(up); c != nullptr && c->getCastKind() == CK_NoOp) {
+      } else if (const auto* co = dyn_cast_or_null<ConditionalOperator>(up); co != nullptr && co->getCond() != child) {
+      } else {
+        break;
+      }
+      child = up;
+      up = pm_->getParent(up);
+    }
+    if (const auto* ds = dyn_cast_or_null<DeclStmt>(up))
+      for (const Decl* d : ds->decls())
+        if (const auto* vd = dyn_cast<VarDecl>(d); vd != nullptr && vd->getInit() == child)
+          return !isa<ParmVarDecl>(vd) && vd->getType()->isPointerType() && pointerTargets(vd).has_value();
+    if (const auto* b = dyn_cast_or_null<BinaryOperator>(up); b != nullptr && b->getOpcode() == BO_Assign && b->getRHS() == child)
+      return trackedPointer(b->getLHS()) != nullptr;
+    return false;
+  }
+
+  // P-45: pekarens värde används bara som adress: läsningen genom den
+  // (`*q`, `q->f`), en jämförelse eller ett sanningsvärde. Annars (ett
+  // argument, en kopia, en retur) når det som tar emot värdet målen senare:
+  // det beror på målens värden nu.
+  bool addressOnly(const Expr* e) {
+    const Stmt* up = pm_->getParent(e);
+    while (isa_and_nonnull<ParenExpr, ImplicitCastExpr>(up)) {
+      if (const auto* c = dyn_cast<ImplicitCastExpr>(up); c != nullptr && c->getCastKind() == CK_PointerToBoolean) return true;
+      up = pm_->getParent(up);
+    }
+    if (const auto* u = dyn_cast_or_null<UnaryOperator>(up))
+      return u->getOpcode() == UO_Deref || u->getOpcode() == UO_LNot;
+    if (const auto* m = dyn_cast_or_null<MemberExpr>(up)) return m->isArrow();
+    if (const auto* b = dyn_cast_or_null<BinaryOperator>(up)) return b->isComparisonOp() || b->isLogicalOp();
+    return false;
+  }
+
   // `*p` eller `p->f` med kända mål: pekarens värde (vilket objekt, null) och
   // målens värden när läsningen sker.
   std::optional<FlowValues> pointerRead(const Expr* e) {
@@ -830,6 +881,13 @@ class Builder {
       append(v, eval(a->getBase()));
       return v;
     }
+    if (const auto* d = dyn_cast<DeclRefExpr>(e))
+      if (const VarDecl* vd = trackedPointer(d)) {  // P-45
+        FlowValues v{FlowValue::read(localName(vd))};
+        if (!addressOnly(d))
+          for (const std::string& t : *pointerTargets(vd)) v.push_back(FlowValue::read(t));
+        return v;
+      }
     if (isa<DeclRefExpr, MemberExpr>(e) || (isa<UnaryOperator>(e) && cast<UnaryOperator>(e)->getOpcode() == UO_Deref)) {
       if (auto p = place(e)) {
         FlowValues v = indexOf(e);
@@ -883,6 +941,8 @@ class Builder {
       }
       return v;
     }
+    if (const auto* u = dyn_cast<UnaryOperator>(e); u != nullptr && u->getOpcode() == UO_AddrOf && storedInTrackedPointer(u))
+      if (place(u->getSubExpr())) return indexOf(u->getSubExpr());  // P-45: adressen, inte värdet
     if (const auto* b = dyn_cast<BinaryOperator>(e); b != nullptr && b->isAssignmentOp()) {
       fail("assignment inside an expression");
       return {};

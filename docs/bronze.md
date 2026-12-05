@@ -127,7 +127,12 @@ delar av ett värde. Kod som aldrig nås rapporteras inte.
    värde och på det den kan peka på när läsningen sker: en pekarparameter
    som aldrig tilldelas pekar på parametern själv (som en referensparameter),
    en lokal på unionen av det den tilldelas (`&plats`, nullptr, `c ? x : y`,
-   en sådan parameter). En pekare med annat mål (ett anrop, en annan lokal
+   en sådan parameter). Pekarens eget värde är bara vilket objekt (det som
+   valde det: index i `&a[i]`, villkor i `c ? &x : &y`), inte målets värde
+   när adressen togs (P-45): `int x = a; const int* q = &x; x = b; return
+   *q;` beror på `b`. Där pekarens värde lämnas vidare (argument, kopia,
+   retur) följer målens värden just då med, så `rd(q)` efter `x = b` beror på
+   `b`. En pekare med annat mål (ett anrop, en annan lokal
    pekare, `p[i]`) eller som används på annat sätt än läsning och tilldelning
    ger "not computed: read through a pointer" (`tests/data/flow/22_pointer_reads.cpp`). Oraklet prövar
    inte lambdor (Silvers C har dem inte). Svartlådetest:
