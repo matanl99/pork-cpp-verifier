@@ -3101,6 +3101,13 @@ class Checker {
     // ==, ...) registreras inte, som i range-for: deras låneeffekter står i
     // std-sammanfattningarna och kontrolleras av lånemodellen.
     if (stdLoanOperation(callee)) return std::nullopt;
+    // STN-5 (F-29): ett anrop av en C-variadisk funktion (`...`), också en
+    // betrodd. En trust-post gäller argument av de deklarerade typerna; för
+    // `...` finns inga (printf läser dem ur formatsträngen). Variadiska mallar
+    // är inte variadiska här: varje instans har sina parametertyper.
+    if (callee.isVariadic())
+      return "calls the variadic function '" + callee.getQualifiedNameAsString() +
+             "' (the arguments for '...' have no declared types)";
     std::string usr = usrOf(callee);
     if (usr.empty()) return "calls '" + callee.getNameAsString() + "' (no USR)";
     if (dispatch) {

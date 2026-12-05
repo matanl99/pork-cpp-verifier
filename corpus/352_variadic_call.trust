@@ -1,0 +1,4 @@
+std::printf
+my_log
+std::puts
+std::strlen

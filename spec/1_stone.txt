@@ -65,7 +65,13 @@ translate recursive types yet.
 == Function signature ==
 
 STN-5  Variadic functions  [rejects]
-The analysis shall reject variadic functions.
+The analysis shall reject variadic functions, and every call of a C
+variadic function (one declared with `...`), also of one that the trust
+file trusts (`std::printf("%s", n)`): a trust line states that a function
+is correct for arguments of the types it declares, and the arguments for
+`...` have none; what binds them is a format string that the analysis does
+not read. A variadic template (`std::print`, `std::format`) is not a
+variadic function here: each instance declares its parameter types.
 
 STN-6  Templates per instantiation
 A template shall be classified per instantiation; the pattern itself shall
