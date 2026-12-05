@@ -811,6 +811,11 @@ class Builder {
         return {};
       }
       if (md->getParent()->isLambda()) {  // f(...) för en lokal lambda
+        // [a] { ... }(): fångsterna direkt, som för en lambda som argument.
+        if (const LambdaExpr* le = lambdaArgument(object)) {
+          if (!lambda(*le, fc)) return {};
+          goto arguments;
+        }
         const Closure* cl = closureOf(object);
         if (cl == nullptr) {
           fail("call of a lambda that is not a local lambda");
@@ -1074,8 +1079,12 @@ class Builder {
     }
     // Initieraren av en lokal lambda är ett eget element under sin DeclStmt:
     // declare() tar hand om fångsterna.
+    // `const auto f = [...]` har en ImplicitCastExpr (NoOp, till const) mellan.
     if (const LambdaExpr* le = lambdaArgument(ex)) {
-      if (const auto* ds = dyn_cast_or_null<DeclStmt>(pm_->getParent(le)); ds != nullptr) return;
+      const Stmt* up = pm_->getParent(le);
+      while (up != nullptr && isa<ImplicitCastExpr, MaterializeTemporaryExpr, CXXBindTemporaryExpr, FullExpr, ParenExpr>(up))
+        up = pm_->getParent(up);
+      if (isa_and_nonnull<DeclStmt>(up)) return;
     }
     eval(ex);  // anrop som sats
   }

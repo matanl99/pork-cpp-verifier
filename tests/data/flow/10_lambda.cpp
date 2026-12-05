@@ -64,3 +64,37 @@ void sort_local(std::vector<int>& v, int limit) {
   auto less = [limit](int p, int q) { return (p > limit) < (q > limit); };
   std::ranges::sort(v, less);
 }
+// En const-lokal lambda (P-37): samma flöde som utan const.
+// flow: return <- a
+int const_by_value(int a, int b) {
+  static_cast<void>(b);
+  const auto f = [a](int x) { return x + a; };
+  return f(1);
+}
+// const-lambda med referensfångst som skriver: operator() är const, out kan ändå skrivas.
+// flow: out <- out, x (maybe written)
+void const_writer(int& out, int x) {
+  const auto add = [&out](int y) { out += y; };
+  add(x);
+}
+// Referensfångsten läses när lambdan anropas: x har då värdet av b.
+// flow: return <- b
+// flow: no effect: the initialisation of 'x' at line 84
+int const_by_reference_late(int a, int b) {
+  int x = a;
+  const auto f = [&x] { return x; };
+  x = b;
+  return f();
+}
+// Ett direkt anrop (P-41): fångsterna som för en lambda som argument.
+// flow: return <- a
+int direct_call(int a, int b) {
+  static_cast<void>(b);
+  return [a] { return a + 3; }();
+}
+// Ett direkt anrop i ett villkor styr grenen.
+// flow: return <- a, b
+int direct_call_condition(int a, int b) {
+  if ([&a] { return a > 0; }()) return b;
+  return 0;
+}
