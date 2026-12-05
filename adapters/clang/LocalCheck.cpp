@@ -5277,13 +5277,18 @@ class Checker {
     if (auto it = lambdaBodies_.find(&op); it != lambdaBodies_.end()) return it->second;
     LambdaBody out;
     QualType ret = op.getReturnType();
-    if (!ret->isVoidType())
+    // P-33 (STN-40): `[](const auto& x) -> const auto& { return x; }`: en
+    // const-referens till en värdetyp, som en funktions (refReturnSource).
+    bool refReturn = ret->isLValueReferenceType() && ret->getPointeeType().isConstQualified() &&
+                     !types_.whyNotValue(ret->getPointeeType().getUnqualifiedType());
+    if (!ret->isVoidType() && !refReturn)
       if (auto w = types_.whyNotValue(ret)) out.reason = "lambda returns " + types_.typeName(ret) + *w;
     for (const ParmVarDecl* p : op.parameters())
       if (!out.reason) out.reason = types_.paramReason(*p);
     if (!out.reason) {
       Checker inner(types_, callees_, out.written);
       inner.recordEffects(effects_);
+      if (refReturn) inner.allowRefReturn();
       out.reason = inner.body(op.getBody());
     }
     return lambdaBodies_.emplace(&op, std::move(out)).first->second;

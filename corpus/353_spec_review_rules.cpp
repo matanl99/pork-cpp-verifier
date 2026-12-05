@@ -24,7 +24,7 @@ int lambda_pointer(const Item& it) {
 }
 
 // rules: STN-40
-// expect: not-stone: in lambda 'f': lambda returns const Item &
+// expect: not-stone: in lambda 'f': returns a reference to 'i'
 int lambda_reference() {
   const Item i{1};
   const auto f = [&i]() -> const Item& { return i; };

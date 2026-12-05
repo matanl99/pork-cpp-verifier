@@ -668,9 +668,13 @@ A lambda shall be allowed if it is not mutable, captures only local
 variables and parameters of value type (not this, unassigned scalars, init
 captures; of references only a reference parameter, STN-155, and a local
 reference captured by copy, STN-146), returns void or a value type, and is
-only called. A lambda that returns a reference or a pointer shall be
-rejected (`lambda returns const Item *`). A call counts by-reference
-captures as reference arguments.
+only called. A lambda may also return a `const T&`, T a value type, under
+the rule for functions (STN-10): the reference shall point into a `const&`
+parameter of the lambda (`[](const auto& x) -> const auto& { return x; }`),
+not into a value parameter, a capture or a local, and the loan model
+follows the result as a loan of the argument. A lambda that returns another
+reference or a pointer shall be rejected (`lambda returns const Item *`). A
+call counts by-reference captures as reference arguments.
 
 STN-41  std::span parameters
 A parameter may be a `std::span<const T>` (dynamic extent) of value type T
