@@ -277,10 +277,15 @@ class Analysis {
     for (unsigned b = 0; b < g_.blocks.size(); ++b) {
       if (!out[b].reached) continue;
       const FlowBlock& blk = g_.blocks[b];
-      for (std::size_t i = 0; i < blk.stmts.size(); ++i)
-        if (!blk.stmts[i].note.what.empty() && blk.stmts[i].kind != FlowStmt::Kind::ret &&
-            !effective.marked(stmtMarker(b, i)) && !fromEffectfulCall(blk.stmts[i]))
+      for (std::size_t i = 0; i < blk.stmts.size(); ++i) {
+        if (blk.stmts[i].part) continue;  // P-47: räknas med satsen den hör till
+        bool marked = effective.marked(stmtMarker(b, i));
+        for (std::size_t j = i + 1; j < blk.stmts.size() && blk.stmts[j].part; ++j)
+          marked = marked || effective.marked(stmtMarker(b, j));
+        if (!blk.stmts[i].note.what.empty() && blk.stmts[i].kind != FlowStmt::Kind::ret && !marked &&
+            !fromEffectfulCall(blk.stmts[i]))
           noEffect_.push_back(blk.stmts[i].note);
+      }
       if (!blk.condNote.what.empty() && blk.succs.size() > 1 && !effective.marked(condMarker(b)))
         noEffect_.push_back(blk.condNote);
     }

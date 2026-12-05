@@ -244,6 +244,116 @@ class Builder {
     return true;
   }
 
+  // P-47: en klammerinitiering av ett aggregat (`S s{a, b}`, `s = S{a, b}`)
+  // skriver varje fält för sig: först hela platsen utan beroenden (alla fält
+  // skrivs strax), sedan fält i <- element i, nästlade aggregat rekursivt och
+  // basernas fält under samma plats. Satserna efter den första är delar av
+  // den (FlowStmt::part, BRZ-7). false: inte en sådan lista, som förut
+  // (unionen av elementen i eval).
+  //
+  // Elementen beräknas först (anrop i dem blir satser före skrivningarna).
+  // Läser något element målet (`s = S{s.y, s.x}`) skulle fältsatserna läsa
+  // redan skrivna fält: då som förut.
+  bool fieldwiseList(const std::string& target, const Expr* init, const FlowNote& note) {
+    const InitListExpr* list = recordList(init);
+    if (list == nullptr || !listFields(*list)) return false;
+    std::vector<FlowStmt> parts;
+    collectFields(target, *list, parts);
+    auto overlaps = [&](const std::string& q) {
+      auto in = [](const std::string& a, const std::string& b) {
+        return a == b || (a.size() > b.size() && a.starts_with(b) && (a[b.size()] == '.' || a[b.size()] == '['));
+      };
+      return in(q, target) || in(target, q);
+    };
+    for (const FlowStmt& st : parts)
+      for (const FlowValue& v : st.values)
+        if (v.kind == FlowValue::Kind::place && overlaps(v.place)) {
+          // Som förut: hela listan som ett värde (anropen i elementen finns redan som satser).
+          FlowValues all;
+          for (const FlowStmt& q : parts) append(all, q.values);
+          block_->stmts.push_back({FlowStmt::Kind::assign, target, std::move(all), {}, note, false});
+          return true;
+        }
+    block_->stmts.push_back({FlowStmt::Kind::assign, target, {}, {}, note, false});
+    for (FlowStmt& st : parts) block_->stmts.push_back(std::move(st));
+    return true;
+  }
+
+  // Listan, om init är en klammerlista som initierar ett aggregat (inte en
+  // kopia genom en genomskinlig lista, `S s{t}`).
+  static const InitListExpr* recordList(const Expr* init) {
+    if (init == nullptr) return nullptr;
+    const Expr* e = init;
+    while (true) {
+      e = e->IgnoreParenImpCasts();
+      if (const auto* fe = dyn_cast<FullExpr>(e)) e = fe->getSubExpr();
+      else if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(e)) e = m->getSubExpr();
+      else if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(e)) e = b->getSubExpr();
+      else if (const auto* f = dyn_cast<CXXFunctionalCastExpr>(e)) e = f->getSubExpr();
+      else break;
+    }
+    const auto* list = dyn_cast<InitListExpr>(e);
+    if (list == nullptr || list->isTransparent() || list->getType()->getAsRecordDecl() == nullptr) return nullptr;
+    return list;
+  }
+
+  // Baserna (icke-virtuella, i ordning) och de namngivna fälten, ett element
+  // var, och varje del går att skriva för sig: inte en union, inga
+  // referensfält, inga namnlösa medlemmar, ingen standardinitierare som läser
+  // objektet (`int y = x + 1;`, STN-104). Nästlade listor av samma slag.
+  bool listFields(const InitListExpr& list) {
+    const auto* rd = dyn_cast_or_null<CXXRecordDecl>(list.getType()->getAsRecordDecl());
+    if (rd == nullptr || rd->isUnion() || !rd->isAggregate()) return false;
+    // En std-typ (`std::array<int, 2>{a, s}`): fälten är interna (`_M_elems`)
+    // och läses genom sina metoder (`arr[1]`, platsen `arr[*]`), inte som
+    // fält. Listan är ett värde, som förut.
+    if (rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation())) return false;
+    std::vector<const FieldDecl*> fields;
+    for (const FieldDecl* f : rd->fields()) {
+      if (f->isUnnamedBitField()) continue;
+      if (f->isAnonymousStructOrUnion() || f->getName().empty() || f->getType()->isReferenceType()) return false;
+      fields.push_back(f);
+    }
+    if (list.getNumInits() != rd->getNumBases() + fields.size()) return false;
+    unsigned i = 0;
+    for (const CXXBaseSpecifier& b : rd->bases()) {
+      const InitListExpr* sub = b.isVirtual() ? nullptr : recordList(list.getInit(i++));
+      if (sub == nullptr || !listFields(*sub)) return false;
+    }
+    for (std::size_t k = 0; k < fields.size(); ++k, ++i) {
+      const Expr* e = list.getInit(i);
+      if (const auto* d = dyn_cast<CXXDefaultInitExpr>(e); d != nullptr && readsThis(d->getExpr())) return false;
+      if (const InitListExpr* sub = recordList(e); sub != nullptr && !listFields(*sub)) return false;
+    }
+    return true;
+  }
+
+  static bool readsThis(const Stmt* s) {
+    if (s == nullptr) return false;
+    if (isa<CXXThisExpr>(s)) return true;
+    for (const Stmt* c : s->children())
+      if (readsThis(c)) return true;
+    return false;
+  }
+
+  void collectFields(const std::string& target, const InitListExpr& list, std::vector<FlowStmt>& out) {
+    const auto* rd = cast<CXXRecordDecl>(list.getType()->getAsRecordDecl());
+    unsigned i = 0;
+    for ([[maybe_unused]] const CXXBaseSpecifier& b : rd->bases())
+      collectFields(target, *recordList(list.getInit(i++)), out);
+    for (const FieldDecl* f : rd->fields()) {
+      if (f->isUnnamedBitField()) continue;
+      const Expr* e = list.getInit(i++);
+      std::string place = target + "." + fieldId(*f);
+      if (const InitListExpr* sub = recordList(e)) {
+        out.push_back({FlowStmt::Kind::assign, place, {}, {}, {}, false, true});
+        collectFields(place, *sub, out);
+        continue;
+      }
+      out.push_back({FlowStmt::Kind::assign, place, eval(e), {}, {}, partwise(f->getType()), true});
+    }
+  }
+
   FlowGraph fail(std::string why) {
     if (g_.unsupported.empty()) g_.unsupported = std::move(why);
     return g_;
@@ -638,6 +748,26 @@ class Builder {
       if (const auto* t = dyn_cast<CXXThisExpr>(m->getBase()->IgnoreParenImpCasts()); t != nullptr && t->isImplicit())
         if (const auto* f = dyn_cast<FieldDecl>(m->getMemberDecl()); f != nullptr && f->getParent() == listRecord_)
           return {};
+    // P-47: ett fält i en klammerinitierad temporär (`S{a, b}.y`) är sitt
+    // element. De andra elementen beräknas ändå (anrop i dem är satser).
+    if (const auto* m = dyn_cast<MemberExpr>(e); m != nullptr && !m->isArrow())
+      if (const InitListExpr* list = recordList(m->getBase()); list != nullptr && listFields(*list))
+        if (const auto* f = dyn_cast<FieldDecl>(m->getMemberDecl());
+            f != nullptr && f->getParent() == list->getType()->getAsRecordDecl()) {
+          const auto* rd = cast<CXXRecordDecl>(f->getParent());
+          unsigned i = rd->getNumBases(), mine = 0;
+          for (const FieldDecl* g : rd->fields()) {
+            if (g->isUnnamedBitField()) continue;
+            if (g == f) mine = i;
+            ++i;
+          }
+          FlowValues v;
+          for (unsigned k = 0; k < list->getNumInits(); ++k) {
+            FlowValues x = eval(list->getInit(k));
+            if (k == mine) v = std::move(x);
+          }
+          return v;
+        }
     if (const auto* list = dyn_cast<InitListExpr>(e)) {
       FlowValues v;
       for (const Expr* init : list->inits()) {
@@ -945,7 +1075,11 @@ class Builder {
     if (const auto* op = dyn_cast<CXXOperatorCallExpr>(c);
         op != nullptr && op->getOperator() == OO_Equal && (callee->isDefaulted() || callee->isTrivial()) &&
         !userCopyCode(op->getArg(0)->getType())) {
-      assign(op->getArg(0), eval(op->getArg(1)), false);
+      bool weak = false;
+      auto p = place(op->getArg(0), weak);
+      if (!p || weak ||
+          !fieldwiseList(*p, op->getArg(1), noteAt("the assignment to '" + display(*p) + "'", op->getArg(0))))
+        assign(op->getArg(0), eval(op->getArg(1)), false);
       return eval(op->getArg(0));
     }
     if (std::optional<FlowValues> r = resettingCall(c, *callee)) return *r;
@@ -1379,6 +1513,7 @@ class Builder {
       return;
     }
     if (init == nullptr) return;  // oinitierad (Stone avvisar läsning före tilldelning)
+    if (fieldwiseList(localName(vd), init, initNote(*vd))) return;  // P-47
     FlowValues v = eval(init);
     block_->stmts.push_back({FlowStmt::Kind::assign, localName(vd), std::move(v), {}, initNote(*vd), partwise(vd->getType())});
   }

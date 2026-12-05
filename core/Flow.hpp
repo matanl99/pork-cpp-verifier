@@ -70,6 +70,10 @@ struct FlowStmt {
   // assign: en kopia av en trivialt kopierbar typ (F-16), som flödet får
   // kopiera del för del. Annars kan en egen kopieringskonstruktor blanda delarna.
   bool partwise = false;
+  // P-47: en del av närmast föregående sats utan part (ett fält i en
+  // klammerinitiering). BRZ-7 ser satsen och dess delar som en: den har
+  // verkan om någon av dem har det, och bara den första rapporteras.
+  bool part = false;
   bool operator==(const FlowStmt&) const = default;
 };
 

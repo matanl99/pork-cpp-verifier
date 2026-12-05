@@ -129,7 +129,12 @@ hides a statement without effect, so the flow is kept precise where that
 is cheap: a constant index in a local variable (not a parameter) is its own
 place (`u[1]`), read together with every element it may be (`u[*]`); a
 copy of a whole place goes part by part (`u = t`: u.y has t.y's
-dependencies); a call reads the parts of an argument its flow reads (`m.get()`
+dependencies); a brace initialisation of an aggregate gives each field its
+own element (`S s{a, b}`, `s = S{a, b}`, `S{a, b}.y`: s.y has b's
+dependencies; nested aggregates and the bases of an aggregate the same way),
+except for a union, a reference field, an unnamed member, a default member
+initialiser that reads the object, or an element that reads the target
+(`s = S{s.y, s.x}`), where the whole list is one value; a call reads the parts of an argument its flow reads (`m.get()`
 with `return <- this.x` reads m.x); and `return;` in a void function has
 no effect of its own (later statements it skips depend on its condition).
 
