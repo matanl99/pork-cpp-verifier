@@ -597,6 +597,11 @@ struct State : std::map<const VarDecl*, std::set<int>> {
   std::map<int, Place> heldOutside;
   std::set<Place> empty;
   std::set<Place> full;
+  // P-31: platser som funktionen själv kan ha tömt (en flytt, reset, en
+  // tilldelning, ett anrop, konstruktorns okonstruerade fält), till skillnad
+  // från en kontroll (`if (p)`) som bara säger att platsen redan var tom.
+  // Växer bara. Sammanfattningens exitEmpty tar bara med dessa.
+  std::set<Place> emptied;
   bool outsideEmpty = false;
   // STN-54/F-14: ett anrop som når en port kan tömma allt utanför funktionen
   // (parametrarnas mål, *this) tills det kontrolleras igen.
@@ -630,9 +635,10 @@ class LoanChecker {
     // En konstruktor: bara delarna som kan vara tomma (emptyParts), så att en
     // sammanfattning inte säger att hela objektet kan vara tomt efteråt.
     if (isa<CXXDestructorDecl>(&fd_)) entry.empty.insert(selfPlace());
+    if (isa<CXXDestructorDecl>(&fd_)) entry.emptied.insert(selfPlace());
     if (const auto* ctor = dyn_cast<CXXConstructorDecl>(&fd_))
       for (const Place& p : emptyParts(selfPlace(), fd_.getASTContext().getCanonicalTagType(ctor->getParent())))
-        entry.empty.insert(p);
+        entry.empty.insert(p), entry.emptied.insert(p);
     const auto* order = ac.getAnalysis<PostOrderCFGView>();
     std::map<const CFGBlock*, State> out;
     auto in = [&](const CFGBlock* b) {
@@ -660,6 +666,7 @@ class LoanChecker {
             }
             for (const auto& [v, ids] : e) s[v].insert(ids.begin(), ids.end());
             s.empty.insert(e.empty.begin(), e.empty.end());
+            s.emptied.insert(e.emptied.begin(), e.emptied.end());
             s.outsideEmpty = s.outsideEmpty || e.outsideEmpty;
             s.externalEmpty = s.externalEmpty || e.externalEmpty;
             s.heldOutside.insert(e.heldOutside.begin(), e.heldOutside.end());
@@ -737,6 +744,7 @@ class LoanChecker {
     for (const auto& [v, ids] : old) s[v].insert(ids.begin(), ids.end());
     s.heldOutside.insert(old.heldOutside.begin(), old.heldOutside.end());
     s.empty.insert(old.empty.begin(), old.empty.end());
+    s.emptied.insert(old.emptied.begin(), old.emptied.end());
     std::erase_if(s.full, [&](const Place& f) { return !old.full.contains(f); });
     std::erase_if(s.nonEmpty, [&](const Place& f) { return !old.nonEmpty.contains(f); });
     s.outsideEmpty = s.outsideEmpty || old.outsideEmpty;
@@ -3921,6 +3929,14 @@ class LoanChecker {
   static void setEmpty(const Place& p, State& s) {
     std::erase_if(s.full, [&](const Place& f) { return covers(p, f); });
     s.empty.insert(p);
+    s.emptied.insert(p);
+  }
+
+  // P-31: en kontroll säger att platsen är tom på grenen, men funktionen har
+  // inte tömt den.
+  static void testedEmpty(const Place& p, State& s) {
+    std::erase_if(s.full, [&](const Place& f) { return covers(p, f); });
+    s.empty.insert(p);
   }
 
   static void setFull(const Place& p, State& s) {
@@ -3965,6 +3981,8 @@ class LoanChecker {
     for (const Place& e : x.empty) {
       std::optional<int> slot = emptySlot(e.root);
       if (!slot || e.root.kind == Root::object) continue;
+      // P-31: bara kontrollerad, inte tömd: platsen är som vid ingången.
+      if (std::ranges::none_of(x.emptied, [&](const Place& d) { return overlap(d, e); })) continue;
       if (*slot >= 0) record_.exitEmpty.insert({static_cast<unsigned>(*slot), relPath(e)});
       else if (*slot == -1) record_.exitEmptyAbs.insert(absolute(e));
       else record_.known = false;
@@ -4085,7 +4103,7 @@ class LoanChecker {
     }
     bool assumed = empties.empty();
     clearUnder(dst, s);
-    for (const Place& e : empties) s.empty.insert(e);
+    for (const Place& e : empties) s.empty.insert(e), s.emptied.insert(e);
     if (strong(dst))
       for (const Place& f : fulls) setFull(f, s);
     if (assumed) recordRequire(src, true);
@@ -4570,7 +4588,7 @@ class LoanChecker {
     Null null = pointerNull(value, s, &assumed);
     s.empty.erase(p);
     s.full.erase(p);
-    if (null == Null::maybe) s.empty.insert(p);
+    if (null == Null::maybe) s.empty.insert(p), s.emptied.insert(p);
     if (null == Null::no) s.full.insert(p);
     // STN-112: en okontrollerad pekarparameter som kopieras: kravet gäller
     // källan (försiktigt: också om kopian aldrig avrefereras).
@@ -4832,7 +4850,7 @@ class LoanChecker {
     bool nonEmpty = truth == test->positive;
     for (const Place& p : testedPlaces(test->e, e)) {
       if (nonEmpty) setFull(p, e);
-      else setEmpty(p, e);
+      else testedEmpty(p, e);
     }
   }
 
@@ -4969,6 +4987,7 @@ class LoanChecker {
           if (null == Null::maybe) {
             s.full.erase(p);
             s.empty.insert(p);
+            s.emptied.insert(p);
           }
           for (const Place& a : assumed) recordRequire(a, false);
         }

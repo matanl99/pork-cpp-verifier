@@ -500,6 +500,12 @@ void caller(Node& a, const Node* maybe) {
   `stone: requires non-null 'n'`. Anroparna kontrolleras mot det; egen kod utan
   sammanfattning (annan TU, `pork::trusted`, dispatch) antas kräva varje pekarargument. Samma
   sak syns nu för `std::unique_ptr` och ägande fält: `requires non-empty 'this->p_'`.
+- **Tömd eller bara kontrollerad** (P-31): en egen funktion i samma översättningsenhet som tar
+  `std::unique_ptr<T>&` (eller ett objekt med en) och bara kontrollerar den (`if (p) *p = 2;`)
+  tömmer den inte. Efter anropet har anroparens ägare samma tillstånd som före. En flytt,
+  `reset`, en tilldelning eller ett anrop som kan tömma räknas som tömning, också på en enda
+  väg. Mellan översättningsenheter finns ingen sammanfattning, så där räknas varje
+  `unique_ptr&`-argument fortfarande som möjligen tömt.
 - **Silver (SLV-50):** C-pekare. I beviset pekar en pekarparameter på ett eget objekt med
   godtyckligt giltigt innehåll, eller är null om funktionen inte har kravet. Två pekare
   jämförs inte (`not silver: cannot translate to C: pointer comparison`), så beviset beror

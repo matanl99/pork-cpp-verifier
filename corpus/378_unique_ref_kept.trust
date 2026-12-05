@@ -1,0 +1,5 @@
+type std::unique_ptr
+std::unique_ptr::*
+type std::default_delete
+std::default_delete::*
+std::make_unique
