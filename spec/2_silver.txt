@@ -893,7 +893,10 @@ findings: [first, last) a valid range in one container, the destination
 holds last - first elements from d_first and d_first is not in [first,
 last) ([alg.copy]), and for floating-point elements of sort no NaN
 ([alg.sorting]). accumulate computes init + each element in order, so its
-overflow is a finding of the call.
+overflow is a finding of the call. The conversions inside std are checked
+as in SLV-71, at each assignment: fill converts v to the element type for
+each element, accumulate converts each sum init + *it (of the common
+arithmetic type) to the type of init; an empty range converts nothing.
 
 SLV-96  Local spans
 size(), empty(), front(), back(), operator[] and range-for on a local

@@ -2415,6 +2415,30 @@ class Translator {
     return convertedValue(arg->getType(), to, x, arg);
   }
 
+  // [expr.arith.conv]: typen för `a + b` med aritmetiska a och b (enum som
+  // sin underliggande typ).
+  QualType arithmeticCommon(QualType a, QualType b) const {
+    a = a.getCanonicalType().getUnqualifiedType();
+    b = b.getCanonicalType().getUnqualifiedType();
+    if (const auto* e = a->getAs<EnumType>()) a = e->getDecl()->getIntegerType().getCanonicalType();
+    if (const auto* e = b->getAs<EnumType>()) b = e->getDecl()->getIntegerType().getCanonicalType();
+    if (a->isRealFloatingType() || b->isRealFloatingType()) {
+      if (!b->isRealFloatingType()) return a;
+      if (!a->isRealFloatingType()) return b;
+      return ctx_.getFloatingTypeOrder(a, b) >= 0 ? a : b;
+    }
+    if (ctx_.isPromotableIntegerType(a)) a = ctx_.getPromotedIntegerType(a);
+    if (ctx_.isPromotableIntegerType(b)) b = ctx_.getPromotedIntegerType(b);
+    if (ctx_.hasSameType(a, b)) return a;
+    bool ua = a->isUnsignedIntegerType(), ub = b->isUnsignedIntegerType();
+    int order = ctx_.getIntegerTypeOrder(a, b);
+    if (ua == ub) return order >= 0 ? a : b;
+    QualType u = ua ? a : b, sgn = ua ? b : a;
+    if ((ua ? order : -order) >= 0) return u;  // unsigned med rang >= den signerade
+    if (ctx_.getTypeSize(sgn) > ctx_.getTypeSize(u)) return sgn;
+    return ctx_.getCorrespondingUnsignedType(sgn);
+  }
+
   // Samma för ett värde i C (`constant` = uttrycket, om det kan vara en konstant).
   Text convertedValue(QualType from, QualType to, const std::string& x, const Expr* constant = nullptr) {
     to = to.getNonReferenceType().getUnqualifiedType().getCanonicalType();
@@ -4252,19 +4276,33 @@ class Translator {
     std::string k = std::to_string(loops_);
     std::string i = "pork_ai" + k, j = "pork_aj" + k, t = "pork_at" + k;
     std::string head = rangeHead(r, n);
+    // F-25 (SLV-71): fill konverterar värdet till elementtypen vid varje
+    // tilldelning (`*first = value`), accumulate summan till startvärdets typ
+    // (`init = init + *first`). Kontrollen ligger i loopen: ett tomt
+    // intervall konverterar inget.
     if (n == "std::fill") {
-      TRY(v, expr(c.getArg(2)));
-      return Text("({ " + head + r.et + " " + t + " = " + v + "; for (unsigned long " + i + " = " + r.f + "; " +
-                  inRange(r, i) + "; ++" + i + ") " + r.o + ".data[" + i + "] = " + t + "; })");
+      const Expr* value = c.getArg(2);
+      QualType vt = value->getType().getNonReferenceType().getUnqualifiedType().getCanonicalType();
+      TRY(vct, cType(vt));
+      TRY(v, expr(value));
+      TRY(conv, convertedValue(vt, optionalValue(*r.spec), t));
+      return Text("({ " + head + vct + " " + t + " = " + v + "; for (unsigned long " + i + " = " + r.f + "; " +
+                  inRange(r, i) + "; ++" + i + ") " + r.o + ".data[" + i + "] = " + conv + "; })");
     }
     if (n == "std::accumulate") {
       QualType rt = c.getType().getCanonicalType();
       if (!rt->isIntegralOrEnumerationType() && !rt->isRealFloatingType())
         return Text(fail(n + " with a non-scalar result (not translated yet)"));
+      QualType et = optionalValue(*r.spec).getCanonicalType();
+      if (!et->isIntegralOrEnumerationType() && !et->isRealFloatingType())
+        return Text(fail(n + " over non-scalar elements (not translated yet)"));
       TRY(rct, cType(rt));
       TRY(init, expr(c.getArg(2)));
+      TRY(sct, cType(arithmeticCommon(rt, et)));
+      TRY(sum, convertedValue(arithmeticCommon(rt, et), rt,
+                              "((" + sct + ")" + t + " + (" + sct + ")" + r.o + ".data[" + i + "])"));
       return Text("({ " + head + rct + " " + t + " = " + init + "; for (unsigned long " + i + " = " + r.f + "; " +
-                  inRange(r, i) + "; ++" + i + ") " + t + " = " + t + " + " + r.o + ".data[" + i + "]; " + t + "; })");
+                  inRange(r, i) + "; ++" + i + ") " + t + " = " + sum + "; " + t + "; })");
     }
     if (n == "std::reverse")
       return Text("({ " + head + "for (unsigned long " + i + " = 0; " + i + " < (" + r.l + " - " + r.f + ") / 2 && " +
