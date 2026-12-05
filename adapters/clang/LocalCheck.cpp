@@ -2443,6 +2443,10 @@ class Checker {
     // eller tom klass: en pekare eller ett fält kunde peka in i statisk lagring.
     if (const auto* c = dyn_cast<ConstantExpr>(e)) {
       if (c->isImmediateInvocation() && c->isPRValue() && constantValue(c->getType())) return std::nullopt;
+      // P-49 (STN-29): `std::format("n = {}", n)`. Formatsträngen är ett
+      // consteval-anrop med literalen som enda argument; lånemodellen ser
+      // literalens statiska lagring (formatStringFromLiteral).
+      if (c->isImmediateInvocation() && formatStringFromLiteral(c)) return std::nullopt;
       return pass(c->getSubExpr());
     }
     // STN-65: mallparameter i en instans = det insatta värdet.

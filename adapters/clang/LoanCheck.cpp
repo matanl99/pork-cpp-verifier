@@ -24,6 +24,7 @@
 // kommer från sammanfattningar, inte från fler regler här.
 
 #include "LoanCheck.hpp"
+#include "StringLiteralArg.hpp"
 #include "TemplateArgs.hpp"
 #include "Assert.hpp"
 #include "StdIterator.hpp"
@@ -1880,6 +1881,9 @@ class LoanChecker {
     if (isa<CXXScalarValueInitExpr>(e) && e->getType()->isPointerType()) return {};
     if (isa<ImplicitValueInitExpr>(e)) return {};
     if (isa<SourceLocExpr, StringLiteral, PredefinedExpr>(e)) return {{{rootOf(e, Root::staticStorage), {}}, false}};
+    // P-49 (STN-29): `std::format("n = {}", n)`. Formatsträngen är en
+    // konstant std::format_string från en literal; den lånar bara literalen.
+    if (formatStringFromLiteral(e)) return {{{rootOf(e, Root::staticStorage), {}}, false}};
     if (!types_.loanBearing(e->getType())) return {};
     unsupported(e, "a loan-bearing value");
     return {};

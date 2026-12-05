@@ -541,13 +541,23 @@ A temporary passed to a reference parameter shall not count as aliasing or
 as a side effect.
 
 STN-29  String literal arguments
-A string literal passed directly to a `const char*` parameter shall be
-allowed; no other use of the array a literal denotes (`&"abc"[0]`). The
-same holds for an ordinary literal as the argument of `emplace`,
-`emplace_back` or `emplace_front` of a std::vector, deque, list or
-forward_list of std::string (`v.emplace_back("abc")`): the element is a
-string of its own, built from the text. Other
-pointers, `nullptr` among them, are loan values (STN-39, STN-19).
+A string literal shall be allowed only where it is constant text that the
+callee reads or copies:
+(a) passed directly to a `const char*` parameter. This covers the
+    conversions that end in one: a std::string or std::string_view built
+    from the literal, `s == "abc"` and `"x: " + s`;
+(b) an ordinary literal as an argument of a std::pair constructor whose
+    element is a std::string, or of `emplace`, `emplace_back` or
+    `emplace_front` of a std::vector, deque, list or forward_list of
+    std::string (`v.emplace_back("abc")`): the element is a string of its
+    own, built from the text;
+(c) an ordinary literal as the format string of std::format and its kin
+    (`std::format("n = {}", n)`): the only argument of the consteval
+    constructor of std::basic_format_string in a system header. The
+    compiler checks it, nothing runs, and the format string refers only to
+    the literal's static storage.
+No other use of the array a literal denotes (`&"abc"[0]`). Other pointers,
+`nullptr` among them, are loan values (STN-39, STN-19).
 
 STN-30  Default arguments
 A default argument shall be analysed at the call site, as part of the

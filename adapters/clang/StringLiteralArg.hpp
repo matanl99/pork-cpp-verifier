@@ -8,7 +8,10 @@
 // inte i variabler, aritmetik, jämförelser eller ?:. Mottagaren är betrodd,
 // eller en Stone-funktion med en observerande pekarparameter (STN-112).
 
+#include <clang/AST/DeclTemplate.h>
 #include <clang/AST/Expr.h>
+#include <clang/AST/ExprCXX.h>
+#include <clang/Basic/SourceManager.h>
 #include <clang/AST/Type.h>
 
 #include <string>
@@ -40,6 +43,24 @@ inline const clang::StringLiteral* stringLiteralArg(const clang::Expr* arg, clan
   const auto* lit = dyn_cast<StringLiteral>(decay->getSubExpr()->IgnoreParens());
   if (lit == nullptr || !lit->isOrdinary()) return nullptr;
   return lit;
+}
+
+// P-49 (STN-29): formatsträngen i `std::format("n = {}", n)`. Ett
+// consteval-anrop (ConstantExpr) av konstruktorn för std::basic_format_string
+// i en systemheader, med en vanlig strängliteral som enda argument. Det körs
+// vid kompileringen, och värdet lånar bara literalens statiska lagring.
+inline bool formatStringFromLiteral(const clang::Expr* e) {
+  using namespace clang;
+  const auto* k = dyn_cast<ConstantExpr>(e);
+  if (k == nullptr || !k->isImmediateInvocation()) return false;
+  const auto* ce = dyn_cast<CXXConstructExpr>(k->getSubExpr()->IgnoreImplicit());
+  if (ce == nullptr || ce->getNumArgs() != 1 || !ce->getConstructor()->isConsteval()) return false;
+  const CXXConstructorDecl* ctor = ce->getConstructor();
+  const auto* lit = dyn_cast<StringLiteral>(ce->getArg(0)->IgnoreParenImpCasts());
+  const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(ctor->getParent());
+  return lit != nullptr && lit->isOrdinary() && spec != nullptr &&
+         spec->getSpecializedTemplate()->getQualifiedNameAsString() == "std::basic_format_string" &&
+         ctor->getASTContext().getSourceManager().isInSystemHeader(ctor->getLocation());
 }
 
 // Literalens innehåll som C-literal; allt utom skrivbar ASCII som oktalt
