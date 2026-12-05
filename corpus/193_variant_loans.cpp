@@ -1,6 +1,6 @@
 // Lån i std::variant (STN-119): mallargumenten är ett pack, som typreglerna
 // inte packade upp, så varianten bar aldrig lån. Hittat i en granskning
-// (testsamlingen, false_stone_variant_loan).
+// (stödmatrisen, false_stone_variant_loan).
 #include <optional>
 #include <span>
 #include <string>

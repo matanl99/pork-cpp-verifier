@@ -1,7 +1,7 @@
 // BRZ-8: ett std-anrop som ger objektet ett värde oberoende av det gamla
 // (`resets` i summaries/std.txt: clear, assign) eller en std-kopiering/flytt
 // (`out = a`, `out = std::vector<int>{}`) är en hel tilldelning: objektet
-// beror bara på argumenten. P-23 (testsamlingen).
+// beror bara på argumenten. P-23 (stödmatrisen).
 #include <string>
 #include <utility>
 #include <vector>

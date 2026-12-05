@@ -1,7 +1,7 @@
 // STN-115 över TU-gränsen: när objektet under konstruktion går till en
 // funktion vars kropp inte finns i TU:n syns inte vad den gör med det, och
 // read anropar get() (ren virtuell under konstruktionen). Hittat i en
-// granskning (testsamlingen, tu/pure_virtual).
+// granskning (stödmatrisen, tu/pure_virtual).
 #include "port.hpp"
 
 struct ViaOtherTu : Port {

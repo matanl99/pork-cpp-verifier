@@ -2,7 +2,7 @@
 // fångsterna betecknar hos anroparen: ett krav på att `p` inte är tom, en
 // skrivning genom `[&v]`, ett lån in i `v` som lambdan returnerar, en
 // `reset()` som tömmer `p`. Kravet på fångstfältets mål prövas mot `p`.
-// Hittat i en granskning (testsamlingen, false_stone_lambda_captured_empty).
+// Hittat i en granskning (stödmatrisen, false_stone_lambda_captured_empty).
 #include <memory>
 #include <vector>
 

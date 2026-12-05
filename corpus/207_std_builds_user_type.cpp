@@ -2,7 +2,7 @@
 // `o.emplace(v)`, `std::optional<H>{std::in_place, v}`,
 // `std::make_unique<H>(v)`). Holder är ingen värdetyp (STN-4), så std-typer
 // med den som typargument är det inte heller.
-// Hittat i en granskning (testsamlingen, false_stone_trusted_emplace_borrow).
+// Hittat i en granskning (stödmatrisen, false_stone_trusted_emplace_borrow).
 // `replace_found` (rugbys `TurnController::plan`) visar att en iterator över
 // en vector av en egen värdetyp bara lånar elementen.
 #include <algorithm>

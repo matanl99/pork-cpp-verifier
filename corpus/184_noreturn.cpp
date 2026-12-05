@@ -1,7 +1,7 @@
 // [[noreturn]] (STN-113): en funktion med attributet som når sitt slut är
 // odefinierat beteende ([dcl.attr.noreturn]), och anroparna litar på att den
 // inte gör det: efter `if (!p) die();` är p inte null. Hittat i en granskning
-// (testsamlingen, false_stone_noreturn).
+// (stödmatrisen, false_stone_noreturn).
 
 #include <cstdlib>
 #include <stdexcept>

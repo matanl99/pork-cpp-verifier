@@ -1,5 +1,5 @@
 // make_unique_for_overwrite standardinitierar (STN-118). Hittat i en granskning
-// (testsamlingen, false_stone_for_overwrite).
+// (stödmatrisen, false_stone_for_overwrite).
 #include <memory>
 
 // Stone utesluter läsning av obestämda värden: en lokal utan initierare och en

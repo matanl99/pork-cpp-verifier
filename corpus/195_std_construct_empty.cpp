@@ -1,5 +1,5 @@
 // Tomhet och null i std-objekt som byggs eller skrivs (STN-121, STN-120).
-// Hittat i en granskning (testsamlingen, false_stone_std_construct_empty).
+// Hittat i en granskning (stödmatrisen, false_stone_std_construct_empty).
 #include <map>
 #include <memory>
 #include <tuple>

@@ -2,7 +2,7 @@
 //
 // Slutet av en funktion med returvärde utan return (STN-114): odefinierat
 // ([stmt.return]). Var Stone och Silver; hittat i en granskning
-// (testsamlingen, false_stone_missing_return).
+// (stödmatrisen, false_stone_missing_return).
 
 #include <cstdlib>
 

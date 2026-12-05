@@ -4108,7 +4108,7 @@ class Translator {
       if (!px) return std::unexpected(px.error());
       const std::string pos = px->index;
       std::string src = "pork_es" + k, from, to, decl, range;
-      // P-27 (testsamlingen): hela en span, insert(pos, s.begin(), s.end()).
+      // P-27 (stödmatrisen): hela en span, insert(pos, s.begin(), s.end()).
       // Spannet har {size, data} i modellen; det pekar inte in i behållaren
       // (Stone, STN-137).
       const Expr* spanObject = nargs == 3 ? wholeSpan(mc.getArg(1), mc.getArg(2)) : nullptr;
@@ -4171,7 +4171,7 @@ class Translator {
     return fail(seq + "::" + member + " with these arguments (not translated yet)");
   }
 
-  // P-29 (testsamlingen 2026-12-04): algoritmer som skriver eller tar ett
+  // P-29 (stödmatrisen 2026-12-04): algoritmer som skriver eller tar ett
   // delintervall, över std::vector/std::string med skalära element. Förvillkoren
   // ([alg.copy], [alg.fill], [alg.reverse], [alg.sort], [accumulate]): [first,
   // last) ett giltigt intervall, målet rymmer det, och för copy att d_first

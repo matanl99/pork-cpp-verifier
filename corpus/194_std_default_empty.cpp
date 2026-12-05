@@ -1,5 +1,5 @@
 // Standardkonstruerade std-typer och pekare i std::pair (STN-121, STN-120).
-// Hittat i en granskning (testsamlingen, false_stone_std_default_empty).
+// Hittat i en granskning (stödmatrisen, false_stone_std_default_empty).
 #include <array>
 #include <map>
 #include <memory>

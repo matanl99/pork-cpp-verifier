@@ -2,7 +2,7 @@
 // typen är klassen som byggs, så ett anrop till en ren virtuell funktion når
 // ingen implementation ([class.abstract]/6). Objekten byggs utanför Stone
 // (i kompositionsroten), men konstruktorn som körs var Stone. Hittat i en
-// granskning (testsamlingen, false_stone_pure_virtual_ctor).
+// granskning (stödmatrisen, false_stone_pure_virtual_ctor).
 
 struct Port {
   // rules: STN-52

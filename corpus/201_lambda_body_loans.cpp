@@ -3,7 +3,7 @@
 // lambdor till std-algoritmer. Tidigare prövade LocalCheck kroppen men inte
 // lånemodellen: use-after-free, tom unique_ptr och returnerade vyer av
 // lambdans egna lokaler blev Stone.
-// Hittat i en granskning (testsamlingen, false_stone_lambda_body).
+// Hittat i en granskning (stödmatrisen, false_stone_lambda_body).
 #include <algorithm>
 #include <memory>
 #include <span>

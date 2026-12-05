@@ -4,7 +4,7 @@
 // den själv. Gäller inte en union, en struct med referensfält eller
 // namnlösa medlemmar, och ett arrayfält är en del för sig: där krävs en
 // skrivning av helheten. Från
-// testsamlingen, P-36 (`matrix/ref.cpp`: `set2`).
+// stödmatrisen, P-36 (`matrix/ref.cpp`: `set2`).
 // pork-args: --no-warnings
 #include <pork/annotations.hpp>
 

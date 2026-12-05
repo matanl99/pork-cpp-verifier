@@ -2,7 +2,7 @@
 // initierar sig själv bara om den har en egen standardkonstruktor (vector,
 // string, pair). std::array, std::div_t och std::timespec är aggregat: utan
 // initierare får deras skalärer obestämda värden, som i en egen struct.
-// Hittat i en granskning (testsamlingen, false_stone_std_array_uninit).
+// Hittat i en granskning (stödmatrisen, false_stone_std_array_uninit).
 #include <array>
 #include <cstdlib>
 #include <ctime>

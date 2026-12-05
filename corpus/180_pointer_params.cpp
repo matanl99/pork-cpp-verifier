@@ -172,7 +172,7 @@ int next_value(const int* p) { return *(p + 1); }
 // expect: not-stone: delete-expression outside the destructor of an owning field (STN-106)
 void drop(Node* p) { delete p; }
 
-// Null i andra pekaruttryck än variabler (från testsamlingen).
+// Null i andra pekaruttryck än variabler (från stödmatrisen).
 // rules: STN-112, STN-89
 // expect: not-stone: loans: dereferences a pointer, which may be null
 int dereference_choice(Node& a, bool clear) { return *(clear ? static_cast<const int*>(nullptr) : &a.value); }
@@ -203,7 +203,7 @@ const Node* maybe_node(const Node* n, bool clear) {
 int chained(Node& a) { return maybe_node(&a, true)->value; }
 
 // Fria std-funktioner som returnerar sitt argument: null följer med (från
-// testsamlingen, false_stone_pointer_passthrough).
+// stödmatrisen, false_stone_pointer_passthrough).
 // rules: STN-112, STN-89
 // expect: not-stone: loans: dereferences a pointer, which may be null
 int to_address_null(const Node* n) {
@@ -227,7 +227,7 @@ int to_address_of(Node& a) { return std::to_address(&a)->value; }
 // expect: stone: assuming std::to_address; requires non-null 'n'
 int to_address_param(const Node* n) { return std::to_address(n)->value; }
 
-// Std-medlemmar (från testsamlingen, false_stone_std_member_null).
+// Std-medlemmar (från stödmatrisen, false_stone_std_member_null).
 // get() kopierad till en lokal ger samma krav som u.get()->value.
 // rules: STN-112, STN-89
 // expect: stone: assuming std::unique_ptr::get, type std::unique_ptr; requires non-empty 'u'

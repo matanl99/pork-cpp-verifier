@@ -1,6 +1,6 @@
 // Lån som en lambda lagrar i det den fångar med referens (STN-116). Lånet
 // syntes inte efter anropet; ASan: heap-use-after-free. Hittat i en
-// granskning (testsamlingen, false_stone_lambda_stored_loan).
+// granskning (stödmatrisen, false_stone_lambda_stored_loan).
 
 #include <span>
 #include <string>

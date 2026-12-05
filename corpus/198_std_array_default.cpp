@@ -3,7 +3,7 @@
 // tom, en egen RAII-ägare får sin standardkonstruktors tillstånd. Undantaget
 // "en standardkonstruerad behållare har inga element" gäller bara behållare
 // vars storlek inte är fast i typen.
-// Hittat i en granskning (testsamlingen, false_stone_std_array_default).
+// Hittat i en granskning (stödmatrisen, false_stone_std_array_default).
 #include <array>
 #include <memory>
 #include <utility>

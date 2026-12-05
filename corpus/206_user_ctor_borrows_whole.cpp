@@ -5,7 +5,7 @@
 // två gånger om: `type X` gäller bara bibliotekstyper, så Holder prövas på
 // sitt pekarfält (STN-4), och dold kod tar bort tilliten för projektets
 // funktioner (STN-128).
-// Hittat i en granskning (testsamlingen, false_stone_trusted_holder_mutation).
+// Hittat i en granskning (stödmatrisen, false_stone_trusted_holder_mutation).
 #include <vector>
 
 template <class T>

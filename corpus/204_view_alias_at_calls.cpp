@@ -3,7 +3,7 @@
 // skrivning genom det parametern håller (STN-126). Två operander som kan
 // hålla samma lagring avvisas, också en kopia som delar den och två
 // parametrar som anroparen inte vet något om.
-// Hittat i en granskning (testsamlingen, false_stone_trusted_view_alias).
+// Hittat i en granskning (stödmatrisen, false_stone_trusted_view_alias).
 #include <span>
 #include <vector>
 

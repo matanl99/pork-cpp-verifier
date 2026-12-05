@@ -4,7 +4,7 @@
 // jämfört, testat eller som `const T*`. (Ett ägande fält som en const-metod
 // skriver genom är inget ägande fält, STN-106.) Inga körningar: en skrivning
 // genom const bryter G4, inget sanitizern ser.
-// Hittat vid en genomgång av en äldre granskning (testsamlingen, stn_4).
+// Hittat vid en genomgång av en äldre granskning (stödmatrisen, stn_4).
 // Sedan STN-4 bara gäller bibliotekstyper är Box en vanlig typ i projektet,
 // som fälls på pekarfältet redan innan const-regeln prövas: fallen visar nu
 // att `type Box` i trust-filen inte gör en klass med pekarfält till en

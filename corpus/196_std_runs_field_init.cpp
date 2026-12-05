@@ -1,5 +1,5 @@
 // Fältinitierare som std-kod kör (STN-122). Hittat i en granskning
-// (testsamlingen, false_stone_std_runs_field_init).
+// (stödmatrisen, false_stone_std_runs_field_init).
 #include <array>
 #include <deque>
 #include <list>

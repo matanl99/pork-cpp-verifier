@@ -1,6 +1,6 @@
 // Lån som std-algoritmer lagrar genom en utdataiterator (STN-117). Lånet
 // syntes inte; ASan: heap-use-after-free. Hittat i en granskning
-// (testsamlingen, false_stone_algorithm_stored_loan).
+// (stödmatrisen, false_stone_algorithm_stored_loan).
 
 #include <algorithm>
 #include <span>

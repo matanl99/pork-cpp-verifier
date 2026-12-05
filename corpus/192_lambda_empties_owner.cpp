@@ -1,5 +1,5 @@
 // En lambda som tömmer en unique_ptr den fångar med referens (STN-116). Hittat
-// i en granskning (testsamlingen, false_stone_lambda_empties_owner).
+// i en granskning (stödmatrisen, false_stone_lambda_empties_owner).
 #include <memory>
 #include <utility>
 

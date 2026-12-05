@@ -3,7 +3,7 @@
 // vid sista uttryckliga användningen. Det lånade måste leva lika länge som
 // objektet. Lokaler och fält förstörs i omvänd ordning, värdeparametrar efter
 // funktionens lokaler.
-// Hittat i en granskning (testsamlingen, false_stone_borrowing_destructor).
+// Hittat i en granskning (stödmatrisen, false_stone_borrowing_destructor).
 #include <memory>
 #include <optional>
 #include <span>

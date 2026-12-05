@@ -3,7 +3,7 @@
 // LiveVariables räknar den som en definition av r, så lånet dog för tidigt
 // och skrivningen gick till frigjort minne. Samma för en bindning i
 // `auto& [a, b] = e`.
-// Hittat i en granskning (testsamlingen, false_stone_write_through_dead_ref).
+// Hittat i en granskning (stödmatrisen, false_stone_write_through_dead_ref).
 #include <memory>
 #include <vector>
 
