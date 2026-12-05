@@ -4345,16 +4345,22 @@ class LoanChecker {
       return out;
     }
     // STN-120: ett pekarfält (i en std-typ: `pr.first`, ett tupelelement via
-    // ett fält). Bara känt icke-null efter ett test eller en tilldelning av
-    // ett känt värde; i en parameter ett krav vid ingången; annars kanske null.
+    // ett fält) är kanske null, också i en parameter: inget krav vid ingången,
+    // eftersom anroparen inte kontrolleras mot ett sådant (F-23:
+    // `b_second(PP{&a, nullptr})` och `p.first = nullptr` efter ett test gav
+    // förut ett krav på anroparen). Ett test räknas inte: modellen följer inte
+    // fältets värde genom tilldelning av fältet eller hela objektet.
+    // Ett pekarfält i en egen typ avvisar typreglerna redan (S3); där gäller
+    // det gamla (krav vid ingången), så att lånemodellens egna skäl syns.
     if (const auto* m = dyn_cast<MemberExpr>(e); m != nullptr && !m->isArrow() && e->isGLValue()) {
-      Null out = Null::no;
       std::vector<PlaceRef> at = places(e, s);
       if (at.empty()) return Null::maybe;
+      bool stdField = sm_.isInSystemHeader(m->getMemberDecl()->getLocation());
+      Null out = Null::no;
       for (const PlaceRef& r : at) {
         Place p = norm(r.place);
         if (s.full.contains(p)) continue;
-        if (maybeEmpty(p, s)) return Null::maybe;
+        if (stdField || maybeEmpty(p, s)) return Null::maybe;
         if (p.root.kind != Root::referent && p.root.kind != Root::self) {
           const auto* pv = dyn_cast_or_null<ParmVarDecl>(p.root.decl);
           if (pv == nullptr) return Null::maybe;

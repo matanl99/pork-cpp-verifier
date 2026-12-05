@@ -234,7 +234,10 @@ In the proof of a function, each pointer parameter shall point to a new
 object of its own with arbitrary valid contents (SLV-22, its type invariant
 assumed, SLV-19), or be null where the function has no non-null requirement
 (STN-112); with the requirement it is assumed non-null, as Stone checks the
-callers. A null dereference that Silver still finds is a finding
+callers. A pointer that is a part of a parameter (a field of a std::pair
+or std::tuple) carries no requirement (STN-120): it is translated as the
+rest of the part, and Stone rejects every dereference of it.
+A null dereference that Silver still finds is a finding
 (`dereference failure: NULL pointer`), and since Stone rules it out, a hole
 in Stone. When a call is replaced by its contract, the object behind a `T*`
 argument that is not null gets arbitrary new valid contents, as a `T&`

@@ -1523,7 +1523,11 @@ dereferences a pointer, which may be null`), unless the loan model knows it
 is not null. Pointer fields of own types are rejected by the type rules (S3);
 pointers inside std types are loan values (STN-39) whose null state the model
 does not follow through construction, assignment and swap, so every
-dereference of one is rejected.
+dereference of one is rejected, also in a parameter (`p.second->n` with
+`const std::pair<const Item*, const Item*>& p`): no requirement on entry is
+made for it, since no rule checks callers against one. A test before the
+dereference does not help (`p.first = nullptr` or `p = P{nullptr, 2}` after
+it is not followed).
 
 STN-121  Default construction of std types that own  [rejects]
 A std object constructed by its default constructor (`std::pair<P, unsigned>
