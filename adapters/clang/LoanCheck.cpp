@@ -2054,7 +2054,12 @@ class LoanChecker {
       if (i == 0 && isa<CXXOperatorCallExpr>(c) && !insertionStream(c).empty()) continue;
       // STN-170: `std::println(stderr, ...)`: strömmen är ingen plats i
       // programmets data (LocalCheck har prövat att den är stdout/stderr).
-      if (i == 0 && fd != nullptr && standardFile(c->getArg(0)) && sm_.isInSystemHeader(fd->getLocation()) &&
+      // P-53: `std::println(std::cout, ...)`, `std::print(os, ...)` med en
+      // std::ostream&-parameter: strömmen är ingen plats heller (som för `<<`).
+      if (i == 0 && fd != nullptr &&
+          (standardFile(c->getArg(0)) || !standardStream(c->getArg(0)).empty() ||
+           !streamParameter(c->getArg(0)).empty()) &&
+          sm_.isInSystemHeader(fd->getLocation()) &&
           (fd->getQualifiedNameAsString() == "std::print" || fd->getQualifiedNameAsString() == "std::println" ||
            fd->getQualifiedNameAsString() == "fmt::print" || fd->getQualifiedNameAsString() == "fmt::println"))
         continue;

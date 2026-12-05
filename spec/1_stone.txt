@@ -2197,8 +2197,11 @@ reason that names STN-170:
     std::formatter among them;
 (c) std::print and std::println write to stdout, or to the stream named by
     the first argument, which shall be one of the names `stdout` and
-    `stderr` (<cstdio>), nothing else of type FILE*. That argument is no
-    place in the program's data.
+    `stderr` (<cstdio>), nothing else of type FILE*, or one of the streams
+    std::cout, std::cerr and std::clog, or a `std::ostream&` parameter, as
+    for `<<` below ([ostream.formatted.print]). That argument is no place in
+    the program's data; a stream carries its own assumption (`output
+    std::cout`, `output std::ostream&`) next to `output std::println`.
 The arguments are read, and the loan rules apply to them as to any read.
 The same holds for fmt::format, fmt::print and fmt::println of the fmt
 library (fmtlib) when a trust file names them: the format string shall be
@@ -2252,5 +2255,6 @@ any expression: an overflow or a division by zero in an argument is a
 run-time error. That writing succeeds and throws nothing is part of the
 assumption (`output ...`): pork cannot know
 whether std throws, as with std::bad_alloc. Silver does not translate a
-`std::ostream&` parameter or a user inserter yet, nor std::format as a
+`std::ostream&` parameter (with `<<` or as the stream of std::println) or a
+user inserter yet, nor std::format as a
 value.

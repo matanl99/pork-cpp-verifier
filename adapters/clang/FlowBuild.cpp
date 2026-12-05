@@ -1340,8 +1340,10 @@ class Builder {
     }
   arguments:
     for (unsigned i = 0; i < args.size(); ++i) {
-      // STN-170: `std::println(stderr, ...)`: strömmen är ingen plats.
-      if (i == 0 && standardFile(args[i])) continue;
+      // STN-170: `std::println(stderr, ...)`: strömmen är ingen plats, inte
+      // heller std::cout eller en std::ostream&-parameter (P-53), som för `<<`.
+      if (i == 0 && (standardFile(args[i]) || !standardStream(args[i]).empty() || !streamParameter(args[i]).empty()))
+        continue;
       // P-49: formatsträngen är en konstant som bara lånar en literal.
       if (formatStringFromLiteral(withoutConversions(args[i]))) continue;
       if (const LambdaExpr* le = lambdaArgument(args[i])) {

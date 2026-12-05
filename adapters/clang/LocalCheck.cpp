@@ -3712,7 +3712,10 @@ class Checker {
     // STN-170: `stdout`/`stderr` och literaler till std::format och dess
     // syskon (formatArguments har prövat dem).
     if (formatOutput(*c.callee) && i < c.args.size() &&
-        (standardFile(c.args[i]) || (isa<StringLiteral>(c.args[i]->IgnoreParenImpCasts()) &&
+        (standardFile(c.args[i]) ||
+         (i == 0 && c.callee->getNumParams() > 0 && isOutputStreamRef(c.callee->getParamDecl(0)->getType()) &&
+          (!standardStream(c.args[i]).empty() || !streamParameter(c.args[i]).empty())) ||
+         (isa<StringLiteral>(c.args[i]->IgnoreParenImpCasts()) &&
                                      cast<StringLiteral>(c.args[i]->IgnoreParenImpCasts())->isOrdinary())))
       return true;
     if (i >= c.callee->getNumParams()) return false;
@@ -4869,6 +4872,16 @@ class Checker {
     if (i < c.args.size() && c.args[i]->getType()->isPointerType()) {
       if (!standardFile(c.args[i]))
         return "'" + name + "' to a FILE* other than stdout and stderr (STN-170)";
+      ++i;
+    } else if (i < c.args.size() && isOutputStreamRef(c.callee->getParamDecl(0)->getType())) {
+      // P-53: std::print(os, ...) och std::println(os, ...) ([ostream.formatted.print])
+      // till std::cout, std::cerr, std::clog eller en std::ostream&-parameter,
+      // som för `<<` (STN-170); strömmen redovisas som `output std::cout`.
+      std::string stream = standardStream(c.args[i]);
+      if (stream.empty()) stream = streamParameter(c.args[i]);
+      if (stream.empty())
+        return "'" + name + "' to a stream other than std::cout, std::cerr, std::clog or a std::ostream& parameter (STN-170)";
+      callees_.emplace("output:" + stream, Callee{stream, "output " + stream, true, ""});
       ++i;
     }
     if (i >= c.args.size() || !formatStringFromLiteral(withoutConversions(c.args[i])))

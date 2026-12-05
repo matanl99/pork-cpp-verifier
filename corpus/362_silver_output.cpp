@@ -59,3 +59,20 @@ std::ostream& operator<<(std::ostream& out, const Age& g) { return out << g.valu
 // rules: STN-170
 // expect: stone: not silver: cannot translate to C: a user inserter
 void print_age(const Age& g) { std::cout << g << '\n'; }
+
+// P-53: std::println till std::cout blir argumentens utvärdering, som till
+// stdout; till en std::ostream&-parameter översätts den inte än (som `<<`).
+// rules: STN-170
+// expect: stone: not silver: arithmetic overflow on signed * in w * h
+// expect[esbmc]: stone: not silver: arithmetic overflow on signed *
+void area_to_cout(int w, int h) { std::println(std::cout, "{}", w * h); }
+
+// rules: STN-170
+// expect: silver: assuming output std::cerr, output std::println
+void ratio_to_cerr(int x) {
+  if (x != 0) std::println(std::cerr, "ratio {}", 100 / x);
+}
+
+// rules: STN-170
+// expect: stone: not silver: cannot translate to C: type std::basic_ostream<char> (trusted type) is not supported yet
+void area_to_os(std::ostream& out, int w, int h) { std::println(out, "{}", w * h); }

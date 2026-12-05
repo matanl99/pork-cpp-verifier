@@ -6306,8 +6306,11 @@ class Translator {
       if (fd == nullptr || !sm_.isInSystemHeader(fd->getLocation())) return std::nullopt;
       std::string n = fd->getQualifiedNameAsString();
       if (n != "std::print" && n != "std::println" && n != "fmt::print" && n != "fmt::println") return std::nullopt;
+      if (call->getNumArgs() > 0 && !streamParameter(call->getArg(0)).empty())
+        return Text(fail("output to a std::ostream& parameter is not translated yet (STN-170)"));
       for (const Expr* a : call->arguments()) {
-        if (standardFile(a) || formatStringFromLiteral(withoutConversions(a))) continue;
+        // P-53: std::println(std::cout, ...): strömmen är ingenting i programmets data.
+        if (standardFile(a) || !standardStream(a).empty() || formatStringFromLiteral(withoutConversions(a))) continue;
         values.push_back(a);
       }
     } else {
