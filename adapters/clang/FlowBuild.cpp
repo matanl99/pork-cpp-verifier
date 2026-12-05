@@ -1746,6 +1746,13 @@ class Builder {
       return;
     }
     if (init == nullptr) return;  // oinitierad (Stone avvisar läsning före tilldelning)
+    // P-30: `P p;` med trivial standardkonstruktor initierar inget, som `int x;`
+    // (Stone kräver att varje fält skrivs innan det läses).
+    if (const auto* ce = dyn_cast<CXXConstructExpr>(init->IgnoreImplicit());
+        ce != nullptr && ce->getConstructor()->isDefaultConstructor() && ce->getConstructor()->isTrivial() &&
+        !ce->requiresZeroInitialization() && ce->getType()->getAsCXXRecordDecl() != nullptr &&
+        !ce->getType()->getAsCXXRecordDecl()->field_empty())
+      return;
     if (fieldwiseList(localName(vd), init, initNote(*vd))) return;  // P-47
     FlowValues v = eval(init);
     block_->stmts.push_back({FlowStmt::Kind::assign, localName(vd), std::move(v), {}, initNote(*vd), partwise(vd->getType())});

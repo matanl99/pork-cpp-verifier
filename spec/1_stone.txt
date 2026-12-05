@@ -382,7 +382,9 @@ initialises itself only if it has a user-provided default constructor
 (`std::vector`, `std::string`, `std::pair`); an aggregate from a system
 header (`std::array`, `std::div_t`, `std::timespec`) is checked part by
 part like a user struct, also as a field and as the element type of a
-`std::array` (`field 'a' of T1 is not initialized`).
+`std::array` (`field 'a' of T1 is not initialized`). Exception: a struct
+whose fields are all scalars, declared `P p;`, is allowed under STN-17
+(each field written before it is read).
 
 STN-16  No read in its own initialiser  [rejects]
 The analysis shall reject a variable that is read in its own initialiser.
@@ -394,6 +396,22 @@ It shall never be bound to a reference or captured by a lambda. Its address
 (`&x`, also as an argument) shall be taken only where it is assigned on
 every path there: clang's analysis counts `&x` as a possible initialisation
 and stops following x, so a pointer to it could read an indeterminate value.
+A local without initialiser may also get its value as a `T&` argument
+(T the local's type, not const) to a non-virtual function in the project
+whose body is analysed and which writes the whole parameter on every normal
+return path before any read of it, a read without effect (`int t = out;`)
+included. Writes are `out = e` and, for a struct, `out.f = e` for each
+field; anything else that names the parameter (passing it on, `++`, a
+method call, a copy) counts as a read. After the call the local counts as
+assigned. This holds for a scalar and for a struct whose fields are all
+scalars (no bases, no union, no const field), declared `P p;` with a trivial
+default constructor, which shall have each field written (`p.f = e` or the
+call) before that field is read and the whole before any other use. The
+fact crosses translation units with the other facts; a callee without an
+analysed body, a call through a port, and a callee that does not write the
+whole are rejected: `local variable 'x' without initializer is passed to
+'f', which reads 'out' before writing it` (or `which may return without
+writing all of 'out'`, `which is not analysed`).
 
 STN-64  Local static_assert  [allows]
 A static_assert declaration in a function body shall be allowed and ignored:

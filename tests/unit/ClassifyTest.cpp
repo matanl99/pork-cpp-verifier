@@ -160,3 +160,41 @@ TEST(Classify, AssumedTypesDoNotRescueNonStone) {
   f.assumedTypes = {"type std::optional"};
   EXPECT_EQ(run({f}).at("usr:f"), Verdict::notStone("uses global"));
 }
+
+// P-30 (STN-17): en lokal utan initierare som T&-argument. Den anropades
+// faktum om parametern avgör; utan faktum underkänns anroparen.
+namespace {
+FunctionFacts passesUnassigned(const std::string& name, const std::string& callee, unsigned index) {
+  FunctionFacts f = fn(name, {callee});
+  f.outCalls.push_back({"usr:" + callee, index, "local variable 'x' without initializer is passed to '" + callee + "', which"});
+  return f;
+}
+FunctionFacts writesParam(const std::string& name, unsigned index, std::string why) {
+  FunctionFacts f = fn(name);
+  f.paramInit[index] = std::move(why);
+  return f;
+}
+}  // namespace
+
+TEST(Classify, OutArgumentToCalleeThatWritesItIsStone) {
+  EXPECT_EQ(run({passesUnassigned("a", "set", 0), writesParam("set", 0, "")}).at("usr:a"), Verdict::stone());
+}
+
+TEST(Classify, OutArgumentToCalleeThatReadsFirstIsNotStone) {
+  EXPECT_EQ(run({passesUnassigned("a", "set", 0), writesParam("set", 0, "reads 'out' before writing it")}).at("usr:a"),
+            Verdict::notStone("local variable 'x' without initializer is passed to 'set', which reads 'out' before "
+                              "writing it"));
+}
+
+TEST(Classify, OutArgumentChecksTheRightParameter) {
+  FunctionFacts set = writesParam("set", 0, "");
+  set.paramInit[1] = "may return without writing all of 'b'";
+  EXPECT_EQ(run({passesUnassigned("a", "set", 1), set}).at("usr:a"),
+            Verdict::notStone("local variable 'x' without initializer is passed to 'set', which may return without "
+                              "writing all of 'b'"));
+}
+
+TEST(Classify, OutArgumentWithoutFactIsNotStone) {
+  EXPECT_EQ(run({passesUnassigned("a", "set", 0), fn("set")}).at("usr:a"),
+            Verdict::notStone("local variable 'x' without initializer is passed to 'set', which does not write it"));
+}

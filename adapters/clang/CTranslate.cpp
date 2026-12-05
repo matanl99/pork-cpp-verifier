@@ -6132,6 +6132,14 @@ class Translator {
     // konstruktorn (standardinitierarna): nollor bara när den är trivial.
     if (c.getNumArgs() == 0 && c.requiresZeroInitialization())
       return ctor->isTrivial() ? zero(c.getType()) : valueInit(c.getType());
+    // P-30 (STN-17): `P p;` med trivial standardkonstruktor är obestämd; Stone
+    // har krävt att varje fält skrivs innan det läses. Godtyckligt värde, aldrig
+    // ett oinitierat objekt i C (cbmc: falska motexempel vid unionkopior).
+    if (ctor->isDefaultConstructor() && ctor->isTrivial() && !ctor->getParent()->field_empty() &&
+        !sm_.isInSystemHeader(ctor->getLocation())) {
+      TRY(ct, cType(ctx_.getCanonicalTagType(ctor->getParent())));
+      return nondet(ct);
+    }
     if (ctor->isDefaultConstructor() && !ctor->isUserProvided() && !sm_.isInSystemHeader(ctor->getLocation()))
       return defaultValue(*ctor->getParent());
     return fail("constructor of " + recordName(*ctor->getParent()));

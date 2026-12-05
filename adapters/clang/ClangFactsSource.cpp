@@ -431,7 +431,8 @@ class Visitor : public RecursiveASTVisitor<Visitor> {
     if (!f.trusted) f.local = CompilerDependence(ctx_.getSourceManager(), compiler_).of(*fd);
     if (!f.trusted && !f.local)  // betrodd: kroppen ignoreras
       f.local = checkFunction(*fd, trust_, f.callees, f.assumedTypes, &f.dispatchCalls, &loans_.summaries,
-                              &f.writesHidden, &f.readOnlyCalls);
+                              &f.writesHidden, &f.readOnlyCalls, &f.outCalls);
+    if (!f.trusted) f.paramInit = parameterInitialization(*fd);  // P-30
     if (const auto* md = dyn_cast<CXXMethodDecl>(fd); md != nullptr && md->isInstance()) classShape(*md, trust_, f);
     if (!f.trusted) {
       // Stone kräver att både reglerna och modellen godkänner (docs/stone_model.md).

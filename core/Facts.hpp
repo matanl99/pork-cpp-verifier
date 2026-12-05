@@ -203,6 +203,21 @@ struct FunctionFacts {
   // Anrop i ett uttryck på objekt/argument med icke-const kontextreferens:
   // usr -> skälet, som gäller om den anropade (transitivt) skriver dolt.
   std::map<std::string, std::string> readOnlyCalls;
+  // P-30 (STN-17): T&-parametrar (index, utan this) och om funktionen skriver
+  // hela parametern på varje normal väg innan den läser den: "" = ja, annars
+  // varför inte ("reads 'out' before writing it"). Saknas: inte en sådan parameter.
+  std::map<unsigned, std::string> paramInit;
+  // Anrop där en lokal utan initierare skickas som T&-argument: den anropades
+  // usr, parameterns index och anroparens meddelande (inleds med "local
+  // variable 'x' without initializer is passed to 'f', which"). Godkänt bara om
+  // den anropade har paramInit[index] == "".
+  struct OutCall {
+    std::string usr;
+    unsigned index = 0;
+    std::string what;
+    bool operator==(const OutCall&) const = default;
+  };
+  std::vector<OutCall> outCalls;
   std::string contractFor;    // gränssnittskontrakt (PORK_INTERFACE_CONTRACT): metodens usr
   bool declContract = false;  // metod med egna PORK_PRE/PORK_POST i kroppen
   // --flow (Bronze steg 1): kroppen som flödesgraf. nullopt = inte begärd/betrodd.

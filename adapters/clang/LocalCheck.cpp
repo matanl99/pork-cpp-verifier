@@ -18,6 +18,7 @@
 #include "VectorBool.hpp"
 
 #include <clang/AST/Attr.h>
+#include <clang/AST/ParentMap.h>
 #include <clang/AST/ParentMapContext.h>
 #include <clang/AST/RecursiveASTVisitor.h>
 #include <clang/Analysis/Analyses/LiveVariables.h>
@@ -1294,6 +1295,11 @@ class Checker {
   void allowMemberRef() { memberRef_ = true; }
 
   // Levande variabler efter varje uttryck i funktionens CFG (STN-57, std::move).
+  void allowOutInit(std::set<const VarDecl*> structs, std::set<const Expr*> outArgs) {
+    outInitStructs_ = std::move(structs);
+    outArgs_ = std::move(outArgs);
+  }
+
   void setLiveness(const FunctionDecl& fd, std::map<const Stmt*, std::set<const VarDecl*>> live) {
     liveAfter_ = std::move(live);
     moveFunction_ = &fd;
@@ -2621,6 +2627,7 @@ class Checker {
         return "local variable '" + localName(*vd) + "' has type " +
                types_.typeName(vd->getType()) + *w;
       if (!isInitialized(*vd)) {
+        if (outInitStructs_.contains(vd)) continue;  // P-30: skrivs före varje läsning (localInitialization)
         if (!mayBeUnassigned(*vd)) return "local variable '" + localName(*vd) + "' is not initialized";
         if (maybeUnassigned_.contains(vd))
           return "local variable '" + localName(*vd) + "' may be read before it is assigned";
@@ -5283,6 +5290,8 @@ class Checker {
                    const FunctionDecl* direct = nullptr) {
     for (const Use& u : uses) {
       if (u.mode == Mode::value || temporary(u)) continue;
+      // P-30: ett T&-argument till egen kod; den anropades paramInit avgör (kärnan).
+      if (u.e != nullptr && outArgs_.contains(u.e->IgnoreParens())) continue;
       if (std::optional<Path> p = pathOfUse(u))
         if (auto r = boundUnassigned(*p)) return r;
     }
@@ -5738,6 +5747,8 @@ class Checker {
   UserCodeScan userCode_{types_.context().getSourceManager()};  // STN-67
   const VarDecl* initializing_ = nullptr;  // variabeln vars initierare granskas just nu
   bool effectOk_ = false;                  // se expr()/effectAllowed()
+  std::set<const VarDecl*> outInitStructs_;  // P-30: structar utan initierare som skrivs före läsning
+  std::set<const Expr*> outArgs_;            // P-30: T&-argument som initierar en lokal
   std::string oneCallWhy_;                 // P-40: varför inget enskilt anrop fick rätten
   std::string oneCallSuffix() const { return oneCallWhy_.empty() ? std::string() : " (" + oneCallWhy_ + ")"; }
   const FunctionDecl* postFunction_ = nullptr;  // granskar PORK_POST i den här funktionen
@@ -5866,6 +5877,279 @@ std::optional<std::set<const UnaryOperator*>> addressBeforeAssigned(const Functi
     if (std::optional<Set> s = in(*b)) transfer(*b, std::move(*s), true);
   return found;
 }
+
+// P-30 (STN-17): skrivs varje del av en variabel innan den läses?
+// Delarna: "" för en skalär, fälten för en struct med bara skalära fält (inga
+// baser, ingen union). Andra typer följs inte (nullopt).
+std::optional<std::set<std::string>> initParts(QualType t) {
+  t = t.getCanonicalType().getUnqualifiedType();
+  if (t->isIntegralOrEnumerationType() || t->isRealFloatingType()) return std::set<std::string>{""};
+  const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+  if (rd == nullptr || !rd->hasDefinition()) return std::nullopt;
+  rd = rd->getDefinition();
+  if (rd->isUnion() || rd->getNumBases() != 0 || rd->isPolymorphic() || !rd->isTriviallyCopyable() || rd->field_empty())
+    return std::nullopt;
+  std::set<std::string> out;
+  for (const FieldDecl* f : rd->fields()) {
+    QualType ft = f->getType();
+    if (!(ft->isIntegralOrEnumerationType() || ft->isRealFloatingType()) || ft.isConstQualified()) return std::nullopt;
+    out.insert(f->getNameAsString());
+  }
+  return out;
+}
+
+// Ett anrop av egen kod där argumentet arg binds direkt till en parameter
+// `T&` (T utan const, samma typ som variabeln): parameterns index, annars nullopt.
+std::optional<unsigned> outArgument(const CallExpr& c, const Expr* arg, QualType varType) {
+  if (isa<CXXOperatorCallExpr>(c)) return std::nullopt;
+  const FunctionDecl* fd = c.getDirectCallee();
+  if (fd == nullptr || fd->getASTContext().getSourceManager().isInSystemHeader(fd->getLocation())) return std::nullopt;
+  if (const auto* md = dyn_cast<CXXMethodDecl>(fd); md != nullptr && md->isVirtual()) return std::nullopt;
+  for (unsigned i = 0; i < c.getNumArgs() && i < fd->getNumParams(); ++i) {
+    if (c.getArg(i) != arg) continue;
+    QualType pt = fd->getParamDecl(i)->getType();
+    const auto* ref = pt->getAs<LValueReferenceType>();
+    if (ref == nullptr || ref->getPointeeType().isConstQualified()) return std::nullopt;
+    ASTContext& ctx = fd->getASTContext();
+    if (!ctx.hasSameUnqualifiedType(ref->getPointeeType(), varType.getNonReferenceType())) return std::nullopt;
+    return i;
+  }
+  return std::nullopt;
+}
+
+struct InitTarget {
+  std::set<std::string> parts;
+  bool local = false;  // lokal utan initierare (anroparen); annars en parameter
+};
+
+struct OutArg {
+  const DeclRefExpr* ref;
+  const CallExpr* call;
+  unsigned index;
+  bool written;  // variabeln var redan helt skriven: inget krav på den anropade
+};
+
+struct InitResult {
+  std::map<const VarDecl*, std::string> violation;  // första användningen före skrivning
+  std::set<const VarDecl*> unwrittenAtExit;          // någon del oskriven vid utgången
+  std::vector<OutArg> outArgs;                       // lokal som T&-argument där den inte är skriven
+  bool cfg = true;
+};
+
+// Framåt i CFG:n: skrivna delar = snittet över föregångarna. En skrivning är
+// `v = e` (hela, skalär), `v.f = e` (fältet) och, för en lokal, ett T&-argument
+// till egen kod (outArgument; om det håller avgör den anropades paramInit).
+// Allt annat som nämner v (en läsning, `v += 1`, `++v`, ett annat argument, en
+// lambdafångst) kräver att det det når är skrivet. En lokals deklaration nollar.
+InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*, InitTarget>& targets) {
+  InitResult res;
+  if (targets.empty()) return res;
+  AnalysisDeclContextManager mgr(fd.getASTContext());
+  mgr.getCFGBuildOptions().setAllAlwaysAdd();
+  AnalysisDeclContext* ac = mgr.getContext(&fd);
+  CFG* cfg = ac != nullptr ? ac->getCFG() : nullptr;
+  const auto* order = ac != nullptr ? ac->getAnalysis<PostOrderCFGView>() : nullptr;
+  if (cfg == nullptr || order == nullptr) {
+    res.cfg = false;
+    return res;
+  }
+  restoreCoveredSwitchDefaults(*cfg);
+  ParentMap& pm = ac->getParentMap();
+  auto up = [&](const Stmt* s) {
+    const Stmt* p = pm.getParent(s);
+    while (p != nullptr && (isa<ParenExpr>(p) || (isa<ImplicitCastExpr>(p) && cast<ImplicitCastExpr>(p)->getCastKind() == CK_NoOp))) {
+      s = p;
+      p = pm.getParent(p);
+    }
+    return std::pair{s, p};
+  };
+  auto target = [&](const Expr* e) -> const VarDecl* {
+    const auto* d = dyn_cast<DeclRefExpr>(e->IgnoreParens());
+    const auto* v = d != nullptr ? dyn_cast<VarDecl>(d->getDecl()) : nullptr;
+    return v != nullptr && targets.contains(v) ? v : nullptr;
+  };
+  using Part = std::pair<const VarDecl*, std::string>;
+  using Set = std::set<Part>;
+  auto all = [&](Set& s, const VarDecl* v) {
+    for (const std::string& p : targets.at(v).parts) s.insert({v, p});
+  };
+  auto has = [&](const Set& s, const VarDecl* v) {
+    return std::ranges::all_of(targets.at(v).parts, [&](const std::string& p) { return s.contains({v, p}); });
+  };
+  std::map<const CFGBlock*, Set> out;
+  auto transfer = [&](const CFGBlock& b, Set s, bool record) {
+    for (const CFGElement& el : b) {
+      auto cs = el.getAs<CFGStmt>();
+      if (!cs) continue;
+      const Stmt* st = cs->getStmt();
+      if (const auto* ds = dyn_cast<DeclStmt>(st))
+        for (const Decl* d : ds->decls())
+          if (const auto* v = dyn_cast<VarDecl>(d); v != nullptr && targets.contains(v))
+            std::erase_if(s, [&](const Part& p) { return p.first == v; });
+      if (const auto* le = dyn_cast<LambdaExpr>(st))
+        for (const LambdaCapture& c : le->captures())
+          if (c.capturesVariable())
+            if (const auto* v = dyn_cast<VarDecl>(c.getCapturedVar()); v != nullptr && targets.contains(v) && record &&
+                                                                     !res.violation.contains(v))
+              res.violation[v] = "is captured by a lambda";
+      if (const auto* bo = dyn_cast<BinaryOperator>(st); bo != nullptr && bo->getOpcode() == BO_Assign) {
+        const Expr* lhs = bo->getLHS()->IgnoreParens();
+        if (const VarDecl* v = target(lhs); v != nullptr && targets.at(v).parts.contains("")) all(s, v);
+        if (const auto* m = dyn_cast<MemberExpr>(lhs); m != nullptr && !m->isArrow())
+          if (const VarDecl* v = target(m->getBase()))
+            s.insert({v, m->getMemberDecl()->getNameAsString()});
+      }
+      if (const auto* call = dyn_cast<CallExpr>(st))
+        for (const Expr* a : call->arguments())
+          if (const VarDecl* v = target(a); v != nullptr && targets.at(v).local)
+            if (outArgument(*call, a, v->getType())) {
+              if (record)
+                res.outArgs.push_back(
+                    {cast<DeclRefExpr>(a->IgnoreParens()), call, *outArgument(*call, a, v->getType()), has(s, v)});
+              all(s, v);
+            }
+      const auto* d = dyn_cast<DeclRefExpr>(st);
+      const VarDecl* v = d != nullptr ? target(d) : nullptr;
+      if (v == nullptr) continue;
+      auto [child, parent] = up(d);
+      // Skrivningar och utargument hanteras vid sin förälder ovan.
+      if (const auto* bo = dyn_cast_or_null<BinaryOperator>(parent);
+          bo != nullptr && bo->getOpcode() == BO_Assign && bo->getLHS()->IgnoreParens() == child &&
+          targets.at(v).parts.contains(""))
+        continue;
+      if (const auto* call = dyn_cast_or_null<CallExpr>(parent); call != nullptr && targets.at(v).local)
+        if (std::ranges::any_of(call->arguments(), [&](const Expr* a) { return a == child; }) &&
+            outArgument(*call, cast<Expr>(child), v->getType()))
+          continue;
+      std::set<std::string> needed = targets.at(v).parts;
+      if (const auto* m = dyn_cast_or_null<MemberExpr>(parent); m != nullptr && !m->isArrow()) {
+        auto [mchild, mparent] = up(m);
+        std::string field = m->getMemberDecl()->getNameAsString();
+        if (const auto* bo = dyn_cast_or_null<BinaryOperator>(mparent);
+            bo != nullptr && bo->getOpcode() == BO_Assign && bo->getLHS()->IgnoreParens() == mchild)
+          continue;  // v.f = e
+        if (const auto* c = dyn_cast_or_null<ImplicitCastExpr>(mparent); c != nullptr && c->getCastKind() == CK_LValueToRValue)
+          needed = {field};
+      }
+      bool ok = std::ranges::all_of(needed, [&](const std::string& p) { return s.contains({v, p}); });
+      if (!ok && record && !res.violation.contains(v)) {
+        std::string what = needed.size() == 1 && !needed.begin()->empty() ? "'" + v->getNameAsString() + "." + *needed.begin() + "'"
+                                                                          : "'" + v->getNameAsString() + "'";
+        res.violation[v] = "reads " + what + " before writing it";
+      }
+    }
+    return s;
+  };
+  auto in = [&](const CFGBlock& b) -> std::optional<Set> {
+    if (&b == &cfg->getEntry()) return Set{};
+    std::optional<Set> s;
+    for (const CFGBlock::AdjacentBlock& p : b.preds()) {
+      const CFGBlock* pb = p.getReachableBlock();
+      if (pb == nullptr) continue;
+      auto it = out.find(pb);
+      if (it == out.end()) continue;
+      if (!s) s = it->second;
+      else std::erase_if(*s, [&](const Part& x) { return !it->second.contains(x); });
+    }
+    return s;
+  };
+  for (bool changed = true; changed;) {
+    changed = false;
+    for (const CFGBlock* b : *order) {
+      std::optional<Set> s = in(*b);
+      if (!s) continue;
+      Set o = transfer(*b, std::move(*s), false);
+      auto it = out.find(b);
+      if (it == out.end() || it->second != o) {
+        out[b] = std::move(o);
+        changed = true;
+      }
+    }
+  }
+  for (const CFGBlock* b : *order)
+    if (std::optional<Set> s = in(*b)) transfer(*b, std::move(*s), true);
+  if (std::optional<Set> exit = in(cfg->getExit()))
+    for (const auto& [v, t] : targets)
+      if (!has(*exit, v)) res.unwrittenAtExit.insert(v);
+  return res;
+}
+
+// P-30 (STN-17), anroparen: lokala utan initierare (skalärer, och structar
+// med trivial standardkonstruktor) som får sitt värde genom ett T&-argument.
+struct LocalInit {
+  std::set<const VarDecl*> structs;     // structar som aldrig läses före en skrivning
+  std::set<const Expr*> outArgs;        // T&-argumenten (DeclRefExpr) till egen kod
+  std::vector<FunctionFacts::OutCall> conditions;
+  bool cfg = true;
+};
+
+LocalInit localInitialization(const FunctionDecl& fd) {
+  LocalInit li;
+  if (!fd.hasBody()) return li;
+  std::map<const VarDecl*, InitTarget> targets;
+  std::function<void(const Stmt*)> walk = [&](const Stmt* st) {
+    if (st == nullptr || isa<LambdaExpr>(st)) return;
+    if (const auto* ds = dyn_cast<DeclStmt>(st))
+      for (const Decl* d : ds->decls())
+        if (const auto* v = dyn_cast<VarDecl>(d);
+            v != nullptr && v->hasLocalStorage() && !isa<ParmVarDecl, DecompositionDecl>(v) && v->getDeclContext() == &fd &&
+            !v->getType()->isReferenceType()) {
+          QualType t = v->getType();
+          bool scalar = t->isIntegralOrEnumerationType() || t->isRealFloatingType();
+          const auto* ce = v->getInit() != nullptr ? dyn_cast<CXXConstructExpr>(v->getInit()->IgnoreImplicit()) : nullptr;
+          bool trivialStruct = ce != nullptr && ce->getConstructor()->isDefaultConstructor() &&
+                               ce->getConstructor()->isTrivial() && !ce->requiresZeroInitialization();
+          if ((scalar && v->getInit() == nullptr) || (!scalar && trivialStruct))
+            if (auto parts = initParts(t)) targets[v] = {*parts, true};
+        }
+    for (const Stmt* k : st->children()) walk(k);
+  };
+  walk(fd.getBody());
+  if (targets.empty()) return li;
+  InitResult r = initialization(fd, targets);
+  li.cfg = r.cfg;
+  for (const auto& [v, t] : targets)
+    if (!t.parts.contains("") && !r.violation.contains(v)) li.structs.insert(v);
+  for (const OutArg& a : r.outArgs) {
+    li.outArgs.insert(a.ref);
+    if (a.written) continue;
+    const FunctionDecl* callee = a.call->getDirectCallee();
+    li.conditions.push_back({usrOf(*callee), a.index,
+                             "local variable '" + a.ref->getDecl()->getNameAsString() +
+                                 "' without initializer is passed to '" + displayName(*callee) + "', which"});
+  }
+  return li;
+}
+
+}  // namespace
+
+std::map<unsigned, std::string> parameterInitialization(const FunctionDecl& fd) {
+  std::map<unsigned, std::string> out;
+  if (!fd.hasBody() || fd.isTemplated()) return out;
+  std::map<const VarDecl*, InitTarget> targets;
+  std::map<const VarDecl*, unsigned> index;
+  for (unsigned i = 0; i < fd.getNumParams(); ++i) {
+    const ParmVarDecl* p = fd.getParamDecl(i);
+    const auto* ref = p->getType()->getAs<LValueReferenceType>();
+    if (ref == nullptr || ref->getPointeeType().isConstQualified()) continue;
+    if (auto parts = initParts(ref->getPointeeType())) {
+      targets[p] = {*parts, false};
+      index[p] = i;
+    }
+  }
+  if (targets.empty()) return out;
+  InitResult r = initialization(fd, targets);
+  for (const auto& [v, i] : index) {
+    std::string name = "'" + v->getNameAsString() + "'";
+    if (!r.cfg) out[i] = "cannot be followed (no CFG)";
+    else if (auto it = r.violation.find(v); it != r.violation.end()) out[i] = it->second;
+    else if (r.unwrittenAtExit.contains(v)) out[i] = "may return without writing all of " + name;
+    else out[i] = "";
+  }
+  return out;
+}
+
+namespace {
 
 // Levande variabler efter varje uttryck i fd:s CFG. killAtAssign = false: en
 // tilldelning `p = x` till en referens är en användning, ingen ny bindning,
@@ -6259,7 +6543,8 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
                      std::map<std::string, Callee>& callees,
                      std::set<std::string>& assumedTypes,
                      std::vector<DispatchCall>* dispatchCalls, const LoanSummaries* summaries,
-                     bool* writesHidden, std::map<std::string, std::string>* readOnlyCalls) {
+                     bool* writesHidden, std::map<std::string, std::string>* readOnlyCalls,
+                     std::vector<FunctionFacts::OutCall>* outCalls) {
   // Mönstret (beroende kod) klassas inte; instanserna klassas var för sig.
   if (fd.isTemplated()) return "template pattern (classified per instantiation)";
   if (isInterfaceContract(fd)) {
@@ -6340,6 +6625,8 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
     if (!early) return std::string("cannot decide where locals without initializer are assigned");
     checker.allowUnassigned(fd, std::move(*maybe), std::move(*early));
   }
+  LocalInit init = localInitialization(fd);
+  if (init.cfg) checker.allowOutInit(init.structs, init.outArgs);
   checker.setLiveness(fd, liveAfterStatements(fd));
   if (const auto* ctor = dyn_cast<CXXConstructorDecl>(&fd))
     if (auto r = checker.ctorInits(*ctor)) return r;
@@ -6357,6 +6644,7 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
   if (!r) {
     if (writesHidden != nullptr) *writesHidden = effects.writesHidden;
     if (readOnlyCalls != nullptr) *readOnlyCalls = std::move(effects.readOnlyCalls);
+    if (outCalls != nullptr && init.cfg) *outCalls = std::move(init.conditions);
   }
   return r;
 }

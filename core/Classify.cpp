@@ -244,6 +244,24 @@ std::map<std::string, Verdict> classify(const FactsMap& facts, const TrustList& 
         break;
       }
     }
+    // P-30 (STN-17): en lokal utan initierare som T&-argument kräver att den
+    // anropade skriver hela parametern innan den läser den.
+    if (v.at(usr).kind == Kind::stone)
+      for (const FunctionFacts::OutCall& oc : f.outCalls) {
+        auto it = facts.find(oc.usr);
+        std::string why;
+        if (it == facts.end()) {
+          why = oc.what + " is not analysed";
+        } else if (auto p = it->second.paramInit.find(oc.index); p == it->second.paramInit.end()) {
+          why = oc.what + " does not write it";
+        } else if (!p->second.empty()) {
+          why = oc.what + " " + p->second;
+        }
+        if (!why.empty()) {
+          v[usr] = Verdict::notStone(why);
+          break;
+        }
+      }
   }
   demote(facts, trust, impl, hiddenCode, v);
   collectAssumptions(facts, trust, impl, v);
