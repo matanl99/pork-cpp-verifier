@@ -30,6 +30,9 @@ pointer std::span::span : access interval(0,1)
 # STN-135, [range.subrange.ctor], [string.view.cons]: (first, last) är ett
 # intervall i samma objekt; konstruktorn ändrar inget.
 free std::ranges::subrange::subrange : reads interval(0,1)
+# P-7, [range.subrange.access]: begin() och end() ger kopior av de lagrade
+# iteratorerna och ändrar inget; resultatet pekar dit subranget pekar.
+pointer std::ranges::subrange::begin std::ranges::subrange::end : access
 pointer std::basic_string_view::basic_string_view(iterator,iterator) : access interval(0,1)
 # [sequence.reqmts], [associative.reqmts], [unord.req]: X(i, j) och X(i, j, ...)
 # bygger elementen ur intervallet [i, j).

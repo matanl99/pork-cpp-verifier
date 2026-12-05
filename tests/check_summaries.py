@@ -106,11 +106,16 @@ OPS = [
 BORROWS = {
     "iterator": ("auto it = c.begin();", "{it}"),
     "reference": ("auto& r = *c.begin();", "{ref}"),
+    # P-7: subrange::begin (std.txt: access) pekar dit subranget pekar.
+    "subrange": ("auto s = std::ranges::subrange{c.begin(), c.end()};\n  auto it = s.begin();", "{it}"),
 }
+# Lån som bara prövas på några behållare (körtiden).
+BORROW_CONTAINERS = {"subrange": {"vector", "string", "map"}}
 
 PROBE = """\
 #include <{inc}>
 #include <iterator>
+#include <ranges>
 
 int {fn}({type}& c) {{
   int n = 0;
@@ -217,6 +222,8 @@ def programs():
                 stmt = code.format(val=c["val"])
             body = (f"  for (int i = 0; i < {LOOP}; ++i) {stmt}" if loop else f"  {stmt}")
             for bname, (decl, read) in BORROWS.items():
+                if cname not in BORROW_CONTAINERS.get(bname, {cname}):
+                    continue
                 src = PROBE.format(fn=probe_name(f"{cname}.{opname}.{bname}"), inc=c["inc"], type=c["type"], init=c["init"], borrow=decl, body=body,
                                    read=read.format(it=c["it"], ref=c["ref"]))
                 yield f"{cname}.{opname}.{bname}", src

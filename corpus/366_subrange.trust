@@ -1,0 +1,11 @@
+type std::vector
+std::vector::*
+type std::allocator
+std::allocator::*
+type std::ranges::subrange
+std::ranges::subrange::*
+type std::__normal_iterator
+std::__normal_iterator::*
+__gnu_cxx::__normal_iterator::*
+__gnu_cxx::operator==
+__gnu_cxx::operator!=

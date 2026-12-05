@@ -50,6 +50,10 @@ type std::expected
 std::expected::*
 type std::span
 std::span::*
+# P-7: en vy (gsl::Pointer, lånevärde) över ett intervall, som span.
+# Raderna i std.txt säger vad konstruktorn och begin/end gör.
+type std::ranges::subrange
+std::ranges::subrange::*
 type std::initializer_list
 std::initializer_list::*
 
