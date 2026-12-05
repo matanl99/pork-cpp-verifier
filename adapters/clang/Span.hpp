@@ -65,6 +65,21 @@ inline const clang::ParmVarDecl* silverSpanParam(const clang::Expr* e) {
   return p != nullptr && silverSpanSpec(p->getType()) != nullptr ? p : nullptr;
 }
 
+// SLV-96: en lokal variabel av typen span<const T> (inte en parameter). Den skapas
+// bara från en vektor, en span-parameter eller en ägd array, så size <= gränsen.
+inline const clang::VarDecl* silverSpanLocal(const clang::Expr* e) {
+  using namespace clang;
+  e = e->IgnoreParens();
+  if (const auto* c = dyn_cast<ImplicitCastExpr>(e); c != nullptr && c->getCastKind() == CK_NoOp)
+    e = c->getSubExpr()->IgnoreParens();
+  const auto* dr = dyn_cast<DeclRefExpr>(e);
+  const auto* v = dr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+  return v != nullptr && !isa<ParmVarDecl>(v) && v->hasLocalStorage() && !v->getType()->isReferenceType() &&
+                 silverSpanSpec(v->getType()) != nullptr
+             ? v
+             : nullptr;
+}
+
 // Elementtypen T (utan const).
 inline clang::QualType spanElement(const clang::ClassTemplateSpecializationDecl& spec) {
   return spec.getTemplateArgs()[0].getAsType().getUnqualifiedType();

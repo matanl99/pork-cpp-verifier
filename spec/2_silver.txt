@@ -884,3 +884,17 @@ holds last - first elements from d_first and d_first is not in [first,
 last) ([alg.copy]), and for floating-point elements of sort no NaN
 ([alg.sorting]). accumulate computes init + each element in order, so its
 overflow is a finding of the call.
+
+SLV-96  Local spans
+size(), empty(), front(), back(), operator[] and range-for on a local
+std::span<const T> variable shall be translated as on a span parameter, with
+the same checks (SLV-15). A local span is created only from a std::vector, a
+span parameter or an owned array (SLV-68), so its size is within
+--vector-bound + --vector-growth and its data is the source's storage in C;
+Stone's loan model keeps the source alive and unchanged while the span is
+used. Other constructors (pointer and length, default) are not translated.
+subspan(offset), subspan(offset, count), first(count) and last(count) on any
+span of const elements shall give a new span into the same data, with the
+preconditions of [span.sub] as findings (offset <= size(), count <= size() -
+offset, count <= size()); the calls above on such a result (a span that is
+not a variable, `s.subspan(1)[0]`) shall be translated on a copy.

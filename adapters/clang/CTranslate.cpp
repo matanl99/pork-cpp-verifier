@@ -3205,25 +3205,79 @@ class Translator {
     return "precondition of 'std::span::" + op + "': index < size()";
   }
 
-  // Metoder på en span-parameter (alltid en väg).
+  // Metoder på en span (SLV-96): en parameter eller lokal är en väg; annars (ett
+  // anropsresultat, `s.subspan(1)[0]`) en kopia i en statement expression.
+  // subspan/first/last ger en ny {size, data} med förvillkoren i [span.sub].
   Text spanCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first) {
     std::string member = memberName(md);
-    if (silverSpanParam(object) == nullptr) return fail("std::span::" + member + " on something else than a parameter");
-    TRY(o, objectExpr(object));
-    unsigned nargs = c.getNumArgs() - first;
-    if (member == "size" && nargs == 0) return o + ".size";
-    if (member == "empty" && nargs == 0) return "(" + o + ".size == 0)";
+    bool named = silverSpanParam(object) != nullptr || silverSpanLocal(object) != nullptr;
+    if (!named && silverSpanSpec(object->getType()) == nullptr)
+      return fail("std::span::" + member + " on something else than a span of const elements");
+    TRY(value, objectExpr(object));
+    std::string o = value, pre;
+    if (!named) {
+      TRY(st, cType(object->getType().getNonReferenceType().getUnqualifiedType()));
+      o = "pork_sp" + std::to_string(++loops_);
+      pre = st + " " + o + " = " + value + "; ";
+    }
+    // Argument i, utan ett standardargument (subspan(off) = subspan(off, dynamic_extent)).
+    std::vector<const Expr*> args;
+    for (unsigned i = first; i < c.getNumArgs(); ++i)
+      if (!isa<CXXDefaultArgExpr>(c.getArg(i))) args.push_back(c.getArg(i));
+    std::size_t nargs = args.size();
+    auto result = [&](const std::string& body) { return pre.empty() ? body : "({ " + pre + body + "; })"; };
+    if (member == "size" && nargs == 0) return result(o + ".size");
+    if (member == "empty" && nargs == 0) return result("(" + o + ".size == 0)");
+    if ((member == "subspan" && (nargs == 1 || nargs == 2)) || ((member == "first" || member == "last") && nargs == 1)) {
+      TRY(rt, cType(c.getType()));
+      std::string k = "pork_sk" + std::to_string(++loops_);
+      std::string decl = pre, cond, size, data;
+      TRY(a, expr(args[0]));
+      decl += "unsigned long " + k + " = " + a + "; ";
+      if (member == "subspan") {
+        cond = k + " <= " + o + ".size";
+        std::string message = "precondition of 'std::span::subspan': offset <= size()";
+        if (nargs == 2) {
+          std::string n = "pork_sn" + std::to_string(loops_);
+          TRY(b, expr(args[1]));
+          decl += "unsigned long " + n + " = " + b + "; ";
+          cond += " && " + n + " <= " + o + ".size - " + k;
+          message = "precondition of 'std::span::subspan': offset <= size() && count <= size() - offset";
+          size = n;
+        } else {
+          size = o + ".size - " + k;
+        }
+        data = o + ".data + " + k;
+        return "({ " + decl + "__CPROVER_assert(" + cond + ", " + quoted(message) + "); (" + rt + "){" + size + ", " +
+               data + "}; })";
+      }
+      cond = k + " <= " + o + ".size";
+      data = member == "first" ? o + ".data" : o + ".data + (" + o + ".size - " + k + ")";
+      return "({ " + decl + "__CPROVER_assert(" + cond + ", " +
+             quoted("precondition of 'std::span::" + member + "': count <= size()") + "); (" + rt + "){" + k + ", " + data +
+             "}; })";
+    }
     std::string cond, slot;
     if ((member == "front" || member == "back") && nargs == 0) {
       cond = o + ".size > 0";
       slot = member == "front" ? "0" : o + ".size - 1";
     } else if (member == "operator[]" && nargs == 1) {
-      TRY(i, expr(c.getArg(first)));
-      cond = "(" + i + ") < " + o + ".size";
-      slot = "(" + i + ")";
+      TRY(i, expr(args[0]));
+      if (named) {
+        cond = "(" + i + ") < " + o + ".size";
+        slot = "(" + i + ")";
+      } else {
+        std::string ix = "pork_si" + std::to_string(++loops_);
+        pre += "unsigned long " + ix + " = " + i + "; ";
+        cond = ix + " < " + o + ".size";
+        slot = ix;
+      }
     } else {
       return fail("std::span::" + member + " is not supported");
     }
+    if (!named)
+      return "({ " + pre + "__CPROVER_assert(" + cond + ", " + quoted(spanMessage(member)) + "); " + o + ".data[" +
+             slot + "]; })";
     return "(*(__CPROVER_assert(" + cond + ", " + quoted(spanMessage(member)) + "), &" + o + ".data[" + slot + "]))";
   }
 
@@ -6511,6 +6565,7 @@ class Translator {
              " = " + h + "__after(" + v + ", " + i + "), ++" + cnt + ")\n{\n" + c.check + decl + b + "}\n}\n";
     }
     if ((!sequenceSpec(range->getType()) || !isPath(range)) && silverSpanParam(range) == nullptr &&
+        silverSpanLocal(range) == nullptr &&
         (viewSpec(range->getType()) == nullptr || !isPath(range)))
       return fail("range-for over this expression");
     TRY(v, expr(range));
