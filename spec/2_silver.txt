@@ -57,7 +57,7 @@ SLV-13  std::vector access out of range (operator[], at, front, back on an
         empty vector, pop_back on an empty vector)
 SLV-14  std::optional access without a value (operator*, ->, value)
 SLV-15  std::span access out of range
-SLV-16  A loop or recursion that needs more than --unwind iterations
+SLV-16  Loops beyond --unwind, recursion beyond the prover's rounds (SLV-86)
 Each of SLV-5..16 shall be a check, and so shall the index check on owned
 arrays (STN-75, SLV-44 below): if some input satisfying the
 preconditions can reach it, the function shall not be Silver, with the
@@ -134,32 +134,36 @@ Inputs shall be arbitrary, except: floats are finite, an enum without a
 fixed underlying type is within its range of values ([dcl.enum]/8; an enum
 with a fixed type can hold any value of that type, also one that is not an
 enumerator), and a std::vector has at most --vector-bound elements
-(reported as the assumption `std::vector size <= N`).
+(reported as the assumption `std::vector size <= N`). Other rules add to
+this list: pointers (SLV-50), orderings (SLV-60), bools (SLV-64),
+fixed-extent spans (SLV-67) and the size of every sequence and container
+(SLV-85).
 
 SLV-23  std::optional model  [allows]
 std::optional<T> shall be `{has, v}`, its operations modelled exactly.
 
 SLV-24  std::vector model
-std::vector<T> shall be `{size, data[N]}`, N = --vector-bound; an operation
-that would grow it beyond N shall be a finding (raise --vector-bound).
+std::vector<T> shall be `{size, data[N + G]}`, N = --vector-bound and G =
+--vector-growth (SLV-85); an operation that would grow it beyond N + G shall
+be a finding (raise --vector-growth).
 
 SLV-35  std::string model
 std::string (std::basic_string<char>, a trusted type, STN-4) shall be a
-std::vector of char (SLV-24): `{size, data[N]}` with the assumption
-`std::string size <= N`. A string literal shall be a string of its
+std::vector of char (SLV-24): `{size, data[N + G]}` with the assumption
+`std::string size <= N` on inputs. A string literal shall be a string of its
 characters up to the first NUL (it reaches the string through a
 `const char*` parameter); s[s.size()] through the const operator[] shall be
 '\0' (a write needs pos < size()); == and != shall compare length and characters; +=, + and a
-literal longer than N shall be a finding (raise --vector-bound).
+literal longer than N + G shall be a finding (raise --vector-growth).
 
 SLV-47  Count constructors and std::string::replace
 `std::vector<T>(n, x)`, `std::vector<T>(n)` (value-initialized elements) and
-`std::basic_string(n, c)` shall be n copies, and n > N a finding (raise
---vector-bound). `s.replace(pos, count, str)` on a std::string that is a path
+`std::basic_string(n, c)` shall be n copies, and n > N + G a finding (raise
+--vector-growth). `s.replace(pos, count, str)` on a std::string that is a path
 shall replace r = min(count, s.size() - pos) characters at pos with str
 ([string.replace]); pos > s.size() throws std::out_of_range and shall be a
-finding as a throw (SLV-43), and a result longer than N a finding (raise
---vector-bound). The other overloads of replace are not translated yet.
+finding as a throw (SLV-43), and a result longer than N + G a finding (raise
+--vector-growth). The other overloads of replace are not translated yet.
 
 SLV-48  Iterators into a std::vector or std::string
 An iterator of a std::vector or std::string (a trusted type) shall be an
@@ -199,7 +203,7 @@ std::string_view (std::basic_string_view<char>, a trusted type) shall be
 (SLV-26), with the assumption `std::string_view size <= N` for a view from
 the harness. A view shall be created only where the source has the same
 storage in C as in C++: a string literal (a static array of its characters
-up to the first NUL; longer than N is a finding, raise --vector-bound),
+up to the first NUL; longer than N + G is a finding, raise --vector-growth),
 another view, or a std::string that is a path rooted in a local variable,
 a value parameter, a non-const reference parameter, a context reference or
 *this of a non-const method. A `const std::string&` parameter, *this of a
@@ -215,7 +219,7 @@ substr(pos, n) shall check `pos <= size()` (it throws std::out_of_range,
 SLV-43) and give at most n characters from pos; remove_prefix and
 remove_suffix shall check `n <= size()`. A range-for over a view that is a
 path shall run size() times. std::string(v) shall copy the characters
-(longer than N is a finding). find, rfind, contains, starts_with,
+(longer than N + G is a finding). find, rfind, contains, starts_with,
 ends_with, <, <=, >, >= and compare are SLV-54, <=> is SLV-60. Other
 members (data, copy, ...) are not translated yet.
 
@@ -336,8 +340,10 @@ struct types, and shall not be translated yet: `not silver: cannot translate
 to C: conversion to the non-const base class B (not translated yet)`.
 
 SLV-40  User-provided copy and move  [rejects]
-A type with a user-provided copy or move function (STN-72), also as a field
-or element, shall not be translated yet: in C every copy is a bitwise copy.
+A type with a user-provided copy constructor, copy assignment operator or
+move assignment operator (STN-72), also as a field or element, shall not be
+translated yet: in C every copy is a bitwise copy. A user-provided move
+constructor is translated as SLV-76 says.
 `not silver: cannot translate to C: type T with a user-provided copy or move
 (not translated yet)`.
 
@@ -423,11 +429,11 @@ called function that is not reached is not reached from this caller.
 SLV-53  List constructors, emplace_back and reserve
 `std::vector<T>{a, b, c}` and `std::string{'a', 'b'}` (the
 std::initializer_list constructor) shall be the elements in order, and more
-than N a finding (raise --vector-bound). `v.emplace_back()` shall append a
+than N + G a finding (raise --vector-growth). `v.emplace_back()` shall append a
 value-initialized element, `v.emplace_back(x)` with x of the element type
 x, with x of an arithmetic type and an arithmetic (not enumeration) element
 type x converted as in SLV-71, and `v.emplace_back("abc")` on a vector of
-std::string the literal (longer than N a finding); the result is the new
+std::string the literal (longer than N + G a finding); the result is the new
 element, and a full vector a finding as for push_back. Other arguments to
 emplace_back (more than one, or of another class type) are not translated
 yet. `v.reserve(n)` shall change neither size nor elements; length_error
@@ -440,8 +446,8 @@ On a std::vector or std::string that is a variable or field:
 valid range, and both shall move the following elements forward in order
 and give the iterator to the element after the removed ones;
 `a.insert(p, x)` (x of the element type) shall check that p is in
-[begin(), end()] and that the size stays within N (`std::vector may grow
-beyond N elements`), read x before the move (x may be an element of a), and
+[begin(), end()] and that the size stays within N + G (`std::vector may grow
+beyond N + G elements`), read x before the move (x may be an element of a), and
 give the iterator to the new element. `std::erase(c, x)` (scalar
 elements) and `std::erase_if(c, pred)` with a lambda shall keep the other
 elements in order, call pred once per element in order and give the number
@@ -499,8 +505,8 @@ of two std::unique_ptr, custom deleters and owning raw pointer fields
 
 SLV-58  std::map, std::set, std::unordered_map, std::unordered_set
 These containers (with the default comparison, hash and allocator, and keys
-that are integers, enumerations or std::string) shall be `{size, used[N],
-data[N]}`: element i exists when used[i], with value_type (pair<const K, V>
+that are integers, enumerations or std::string) shall be `{size, used[N + G],
+data[N + G]}`: element i exists when used[i], with value_type (pair<const K, V>
 for a map, K for a set) in data[i]. An insertion takes a free slot and an
 erasure frees one; no element moves, so references and iterators stay
 valid as [associative.reqmts] and [unord.req] say (`int& r = m[1]; m[2] =
@@ -516,8 +522,8 @@ std::out_of_range: no such key`), insert of a pair or a key, emplace(k, v),
 try_emplace(k, v) and insert_or_assign(k, v) shall be modelled exactly; the
 `.second` of an insert's result is whether it inserted, and its iterator
 is not translated yet. `*it` and `it->` shall check `it != end()`; more
-than N elements is a finding (`std::map may grow beyond N elements (raise
---vector-bound)`). Input containers have at most N elements, distinct keys
+than N + G elements is a finding (`std::map may grow beyond N + G elements
+(raise --vector-growth)`). Input containers have at most N elements, distinct keys
 and valid elements. Iteration costs N steps per ++ in the proof; raise
 --silver-timeout or lower --vector-bound for loops over large maps.
 
@@ -773,7 +779,7 @@ is the first n characters of the literal's array including its terminating
 NUL, also NULs inside it, with the precondition that [s, s + n) is a valid
 range (n <= length + 1) as a finding; (j1, j2) has the precondition that
 [j1, j2) is a valid range (j1 <= j2) as a finding. A replacement longer than
-N is a finding (raise --vector-bound). A pointer that is not a literal is
+N + G is a finding (raise --vector-growth). A pointer that is not a literal is
 not translated.
 
 SLV-83  A span from a temporary vector
@@ -878,9 +884,9 @@ since the object's lifetime ends there.
 
 SLV-94  Returns inside lambdas
 A return statement in a lambda body shall be translated with the return
-type of the lambda's call operator, not that of the enclosing function. A
-lambda that returns a pointer shall not be translated ("not translated
-yet").
+type of the lambda's call operator, not that of the enclosing function.
+A lambda that returns a pointer or a reference is not Stone (STN-40), so it
+never reaches Silver.
 
 SLV-95  Algorithms over iterator ranges
 std::copy(first, last, d_first), std::fill(first, last, v),

@@ -100,8 +100,9 @@ of a local variable (also a range-for variable, a lambda and its captures),
 a parameter passed by value, a temporary, the fields and bases after a
 destructor's body, an implicit assignment that replaces an owned value, and
 inside std functions (STN-67). An implicit or std destructor is followed to
-the user-provided destructors it runs. Silver does not translate destructors
-yet: a function that runs one is `stone: not silver`.
+the user-provided destructors it runs. Silver translates the destructors
+that SLV-74 names; a function that runs one anywhere else is `stone: not
+silver`.
 
 STN-107  Explicit destructor calls  [rejects]
 A call of a destructor by name (`o.~T()`, `p->~T()`) shall be rejected: it
@@ -172,7 +173,7 @@ non-null, a null pointer constant and `std::exchange(o.f, nullptr)` (for o.f)
 make it null, `delete f` makes it null until the move assignment gives it
 o.f's state, and `*this` is assumed non-null at entry except in a
 constructor and the destructor. Any other field of pointer type is not a
-value type. Silver does not translate an owning field.
+value type. Silver translates an owning field as SLV-75 says.
 
 STN-70  Shallow const
 Where a const member function of a std type returns a non-const `T&` or
@@ -292,7 +293,7 @@ returned).
 STN-12  Parameters
 Every parameter shall be a value type, a `const T&` (in) or a `T&` (in out)
 to a value type, an object type (STN-50) or an owned array (STN-75), a
-`std::span<const T>` (STN-41), or an observing pointer (STN-112). The
+`std::span` (STN-41), or an observing pointer (STN-112). The
 analysis shall reject `T&&` and other pointer parameters, except the `T&&`
 source of a move constructor or move assignment (STN-72).
 
@@ -354,7 +355,7 @@ every analysis (STN-17, STN-62, BRZ-2) shall include that path.
 
 STN-14  Local variables
 A local variable shall be of a value type (or a reference, STN-31..36, a
-get_if pointer, STN-39, a lambda, STN-40, or an owned array, STN-75) and
+loan value, STN-39, a lambda, STN-40, or an owned array, STN-75) and
 not static or thread_local (except a constant, STN-75),
 and shall not have a cleanup function (`__attribute__((cleanup(f)))`).
 A local typedef or using-alias shall be allowed unless its type has a
@@ -586,10 +587,13 @@ That a loan lives until the last use of the reference or an alias of it is
 part of the loan model (STN-62).
 
 STN-35  Range-for borrows
-A range-for shall be over a path to a std::vector, std::string, std::map,
-std::set, a std::span parameter or a view (a loan value, also a
-std::string_view that the trust file makes a value type); what the loop body may change while the
-iteration lives is decided by the loan model (STN-62). Iteration over std::map and std::set shall use copies
+A range-for shall be over a std::vector, std::array, std::string, std::map,
+std::set, a view (a loan value such as std::span or std::initializer_list,
+STN-71, also a std::string_view that the trust file makes a value type) or
+an owned array (STN-75). The range shall be a path, a constant table
+(STN-75), the result of a call that returns a const reference (STN-98) or a
+temporary (STN-151). What the loop body may change while the iteration
+lives is decided by the loan model (STN-62). Iteration over std::map and std::set shall use copies
 or const element references. Const reference structured bindings over
 std::map are permitted when they use std::get.
 
@@ -649,15 +653,24 @@ question for Silver. Other pointers (parameters, `&x`, `data()`) keep the
 rule. Operations of [[gsl::Pointer]] std types
 are not recorded as callees; their effects are summaries (STN-62).
 STN-40  Lambdas
-A lambda shall be allowed if it is not mutable, captures only locals of
-value type (not this, references, unassigned scalars, init captures) and is
-only called. A call counts by-reference captures as reference arguments.
+A lambda shall be allowed if it is not mutable, captures only local
+variables and parameters of value type (not this, unassigned scalars, init
+captures; of references only a reference parameter, STN-155, and a local
+reference captured by copy, STN-146), returns void or a value type, and is
+only called. A lambda that returns a reference or a pointer shall be
+rejected (`lambda returns const Item *`). A call counts by-reference
+captures as reference arguments.
 
-STN-41  std::span<const T> parameters
+STN-41  std::span parameters
 A parameter may be a `std::span<const T>` (dynamic extent) of value type T
-(STN-12). Other spans are loan values (STN-39): a local span, a span created
-at a call and range-for over a span are followed by the loan model (STN-62),
-which also rejects a span argument that overlaps a changed operand.
+(STN-12). Another span as a parameter (`std::span<const T, N>`, which Silver
+gives exactly N elements, SLV-67, or `std::span<T>`) is allowed as a trusted
+type (STN-4) that is a loan value (STN-39): what it borrows comes from the
+caller, and a write through a `std::span<T>` parameter is visible in the
+signature (STN-123). Other spans are loan values too: a local span, a span
+created at a call and range-for over a span are followed by the loan model
+(STN-62), which also rejects a span argument that overlaps a changed
+operand.
 == Contracts ==
 
 STN-42  Preconditions
@@ -935,7 +948,8 @@ element: `v[k].data[i] = c` is a write to v, like `v[k].n = c` (STN-37).
 Stone does not check the index. As for `v[i]`, an index out of bounds is a
 run-time error that only Silver can rule out, and the loan model and the
 derived flow assume that the index is in bounds (an out-of-bounds write
-would reach neighbouring storage). Silver does not translate arrays yet.
+would reach neighbouring storage). Silver translates owned arrays and
+checks each index (SLV-44).
 Array fields in an aggregate of a trusted value type (such as std::array)
 may also be initialized by a list or value initialization. Their element
 type shall be a value type, and the elements and fill are checked.
@@ -1590,8 +1604,10 @@ cast); a std type with a public const member function
 that returns a non-const `T&` or `T*`, or a writable view by value
 (`std::span<T>`, the iterators of a container of non-const T; not
 `std::span<const T>` or `std::string_view`), or with a public field that is
-one; a user class with a field or base that is one (reference fields are
-context references, STN-53), except a trusted type (`type X`, STN-4), which
+one; a user class with a field or base that is one (a reference field is
+not: in a class with member functions it is a context reference, STN-53, and
+in a plain data aggregate a loan field, STN-158, through which a write is a
+write through what the operand holds, STN-126), except a trusted type (`type X`, STN-4), which
 is a value type and, like a std type, is a writable view only through its
 public interface (a private pointer field is not). An object of such a type that is const (a const
 reference parameter, a field read through const `*this` or a const
@@ -1615,11 +1631,13 @@ a const local or a const by-value parameter keeps the rule for the copy;
 member function, which may copy it or write through it (`passes a const
 std::span<unsigned int> to 'std::ranges::fill', which may copy it or write
 through it`); comparison operators only read;
-(e) a pointer field to a non-const object read from a const object
-(`b.storage` with `const Box& b`, type `int* const`) shall only be
-dereferenced for reading, compared, tested, or converted, bound or passed as
-`const T*`; also a trusted type's public pointer field (`write access through
-pointer field 'storage' of a const object`).
+(e) a pointer field to a non-const object read from a const object (type
+`int* const`) shall only be dereferenced for reading, compared, tested, or
+converted, bound or passed as `const T*` (`write access through pointer
+field 'p' of a const object`). A user class with a pointer field is not a
+value type (STN-4), so this is reached through a constant at static storage
+(`*with_pointer.p = x`, STN-22) and through a public pointer field of a
+trusted library type.
 A user function that takes it by const reference is analysed under the same
 rule. A by-value `std::span<T>` parameter, or a struct with one, is not const:
 writes through it are visible in the signature.
@@ -1999,7 +2017,7 @@ that object); a copy of the aggregate holds the same loans; the field of a
 local object or temporary is what that object holds (STN-93), and the field
 of a parameter or `*this` is what the holder holds, so at the caller it is
 what the operand holds. A reference returned through such a field is checked
-by the loan model, not by the rule for returned references (STN-26). A class
+by the loan model, not by the rule for returned references (STN-10). A class
 with member functions and reference fields is a context reference (STN-53)
 as before. Bronze does not follow such fields: a function with an object
 that has one is not computed. Silver does not translate the braced
