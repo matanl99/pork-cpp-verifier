@@ -39,7 +39,12 @@ A requirement shall hold when every dependency in the derived flow of the
 output and of every part of it lies within an allowed place. A place covers
 its parts (`world.pitch` covers `world.pitch.length`). An output that may
 keep its value on some normal return depends on its own entry value, which
-must then be allowed explicitly. An overestimate in the derived flow counts
+must then be allowed explicitly. A struct is written as a whole when each of
+its fields is (recursively, the fields of its base classes included), so
+`out.x = a; out.y = a;` on every normal return leaves no dependency on the
+entry value of `out`; this does not hold for a union, a struct with a
+reference field or an unnamed member, or a virtual base, and an array field
+is one part. An overestimate in the derived flow counts
 as a dependency: pork cannot tell it from a real one. A call through a
 port or interface reference (STN-51, STN-52) depends on the reference; an
 allowed port covers everything it can reach, also through the references its

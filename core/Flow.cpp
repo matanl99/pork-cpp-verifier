@@ -663,6 +663,14 @@ std::string checkRequirement(const FlowSummary& s, const FlowRequirement& r) {
       deps.insert(d.begin(), d.end());
       if (inside(r.output, o) && s.always.contains(o)) whole = true;
     }
+  // P-36: eller så skrivs varje fält (rekursivt) på varje normal returväg.
+  auto covered = [&](auto& self, const std::string& p) -> bool {
+    if (s.always.contains(p)) return true;
+    auto it = r.parts.find(p);
+    return it != r.parts.end() && !it->second.empty() &&
+           std::ranges::all_of(it->second, [&](const std::string& f) { return self(self, f); });
+  };
+  if (!whole && r.output != "return") whole = covered(covered, r.output);
   if (!whole && r.output != "return") deps.insert(r.output);
   const std::string who = r.output == "return" ? "the result" : shown(r.output, false);
   std::vector<std::string> bad;

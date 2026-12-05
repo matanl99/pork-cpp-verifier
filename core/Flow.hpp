@@ -88,6 +88,11 @@ struct FlowRequirement {
   std::string output;
   std::vector<std::string> allowed;
   std::string error;
+  // P-36: utdatan och de av dess fält som är structar, med sina fält (platser
+  // i flödets namn). En plats vars fält alla skrivs på varje normal returväg
+  // är skriven i sin helhet. Tom: typen delas inte upp (union, referensfält,
+  // namnlösa medlemmar, inga fält).
+  std::map<std::string, std::vector<std::string>> parts;
   bool operator==(const FlowRequirement&) const = default;
 };
 

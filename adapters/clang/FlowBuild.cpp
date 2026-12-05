@@ -188,6 +188,7 @@ class Builder {
           r.error = "PORK_DEPENDS: argument 1 is not a parameter, a field path or a field of *this";
         } else {
           r.output = *p;
+          outputParts(*p, c->getArg(0)->getType(), r.parts);
           std::string root = p->substr(0, std::min(p->find('.'), p->find('[')));
           auto it = std::ranges::find(g_.params, root);
           if (it == g_.params.end() || !g_.outputs[static_cast<std::size_t>(it - g_.params.begin())])
@@ -206,6 +207,41 @@ class Builder {
       }
       g_.requirements.push_back(std::move(r));
     }
+  }
+
+  // P-36: fälten i en utdata som är en struct, rekursivt för fält som själva
+  // är structar (platserna som place() ger dem). Bara när structens värde är
+  // just dess fält: inte en union, inga referensfält (en skrivning genom ett
+  // sådant skriver något annat), inga namnlösa medlemmar, inga virtuella baser.
+  // Basklassernas fält räknas med. Annars inga delar (helheten krävs).
+  void outputParts(const std::string& place, QualType t, std::map<std::string, std::vector<std::string>>& parts) {
+    t = t.getNonReferenceType().getCanonicalType();
+    const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+    if (rd == nullptr || !rd->hasDefinition()) return;
+    rd = rd->getDefinition();
+    std::vector<const FieldDecl*> fields;
+    if (!recordFields(*rd, fields) || fields.empty()) return;
+    std::vector<std::string>& mine = parts[place];
+    for (const FieldDecl* f : fields) {
+      std::string child = place + "." + fieldId(*f);
+      mine.push_back(child);
+      outputParts(child, f->getType(), parts);
+    }
+  }
+
+  static bool recordFields(const CXXRecordDecl& rd, std::vector<const FieldDecl*>& out) {
+    if (rd.isUnion()) return false;
+    for (const CXXBaseSpecifier& b : rd.bases()) {
+      if (b.isVirtual()) return false;
+      const CXXRecordDecl* base = b.getType()->getAsCXXRecordDecl();
+      if (base == nullptr || !base->hasDefinition() || !recordFields(*base->getDefinition(), out)) return false;
+    }
+    for (const FieldDecl* f : rd.fields()) {
+      if (f->isUnnamedBitField()) continue;  // inget värde
+      if (f->isAnonymousStructOrUnion() || f->getName().empty() || f->getType()->isReferenceType()) return false;
+      out.push_back(f);
+    }
+    return true;
   }
 
   FlowGraph fail(std::string why) {
