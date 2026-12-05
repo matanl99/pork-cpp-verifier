@@ -1793,6 +1793,15 @@ class Checker {
         return p;
       }
     }
+    // P-7: *c.begin(), *c.find(k): avrefererad iterator direkt ur ett std-anrop
+    // som bara läser (access): en okänd del av c, som c.front() och v[i].
+    if (const Expr* source = dereferencedIteratorSource(e)) {
+      std::optional<Path> p = pathOf(cast<CXXMemberCallExpr>(source)->getImplicitObjectArgument());
+      if (!p) return std::nullopt;
+      p->open = true;
+      p->text = "*" + p->text + "." + cast<CXXMemberCallExpr>(source)->getMethodDecl()->getNameAsString() + "(...)";
+      return p;
+    }
     // v[i], *o, o.value(): en okänd del av behållaren (öppen väg).
     if (const Expr* object = accessorObject(e)) {
       std::optional<Path> p = pathOf(object);
@@ -1818,7 +1827,14 @@ class Checker {
         p = owned;  // f->m för ett ägande fält (STN-106): det f äger
         p->text = p->text.substr(1) + "->";
       } else if (m->isArrow()) {  // o->f: bara genom en accessor (operator->)
-        const Expr* object = accessorObject(base);
+        // P-7: c.find(k)->f: iteratorn direkt ur ett std-anrop som bara läser;
+        // vägen går till c (iteratorns operator-> är annars accessorn, med
+        // iteratortemporären som objekt, som ingen väg har).
+        const Expr* object = nullptr;
+        if (const Expr* source = dereferencedIteratorSource(base))
+          object = cast<CXXMemberCallExpr>(source)->getImplicitObjectArgument();
+        else
+          object = accessorObject(base);
         if (object == nullptr) return std::nullopt;
         p = pathOf(object);
         if (!p) return std::nullopt;
@@ -2615,7 +2631,9 @@ class Checker {
     if (const auto* w = dyn_cast<ExprWithCleanups>(init)) init = w->getSubExpr();
     init = stripNoOp(init);
     if (isa<MaterializeTemporaryExpr>(init)) return std::nullopt;
-    if (auto p = pathOf(init); p && accessorObject(init) == nullptr) {
+    // P-7: `*c.begin()` har operator* som accessor (på iteratortemporären),
+    // men vägen går till c (pathOf).
+    if (auto p = pathOf(init); p && (accessorObject(init) == nullptr || dereferencedIteratorSource(init) != nullptr)) {
       if (auto r = boundUnassigned(*p)) return r;
       refs_[&vd] = *p;
       return std::nullopt;

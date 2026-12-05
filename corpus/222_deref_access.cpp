@@ -15,16 +15,17 @@ int deref_begin(std::vector<int>& c) { return c.empty() ? 0 : *c.begin(); }
 // expect: stone: assuming
 int find_second(std::map<int, int>& m) { return m.contains(1) ? m.find(1)->second : 0; }
 
-// --- avvisas ------------------------------------------------------------------
-
-// Skrivning genom iteratorn: inte en läsning.
+// Skrivning genom iteratorn: en skrivning till c genom en öppen väg, som
+// c.front() = 3 (P-7).
 // rules: STN-37
-// expect: not-stone: assignment through an accessor needs a variable or field as object
+// expect: stone: assuming
 int write_begin(std::vector<int>& c) {
   if (c.empty()) return 0;
   *c.begin() = 3;
   return c[0];
 }
+
+// --- avvisas ------------------------------------------------------------------
 
 // rules: STN-37, STN-20
 // expect: not-stone: side effect inside expression: call to 'std::vector<int>::push_back'
@@ -37,5 +38,6 @@ int order(std::vector<int>& c) {
 #include <pork/run.hpp>
 PORK_RUN_CASES(
     {"deref_begin", [] { std::vector<int> c{4}; return deref_begin(c) == 4 ? 0 : 1; }},
-    {"find_second", [] { std::map<int, int> m{{1, 5}}; return find_second(m) == 5 ? 0 : 1; }})
+    {"find_second", [] { std::map<int, int> m{{1, 5}}; return find_second(m) == 5 ? 0 : 1; }},
+    {"write_begin", [] { std::vector<int> c{4}; return write_begin(c) == 3 ? 0 : 1; }})
 #endif

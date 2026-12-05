@@ -653,7 +653,10 @@ an accessor only where summaries/std.txt says it does not write (`reads`,
 call whose iterator is dereferenced and only read (`*c.begin()`,
 `m.find(k)->second`), also when a const local reference is bound to it
 (`const auto& e = *c.begin();`, P-7; the loan model keeps c unchanged while
-e is used); a write through it stays rejected. A free std
+e is used). A non-const local reference bound to it (`auto& e =
+*c.begin(); e = 5;`) and an assignment to it (`*c.begin() = 5;`,
+`m.find(k)->second = 5;`) are a write to c through an open path, as for
+`c.front()` (P-7); the loan model keeps the reference valid. A free std
 function with one argument that returns `T&` into it and has `access` in
 summaries/std.txt is an accessor of that argument (`std::get<0>(p) = x`);
 for Bronze, std::get<0>/<1> on a std::pair is the field first/second.
