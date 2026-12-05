@@ -1,8 +1,11 @@
 // En läsning genom en pekare läser det pekaren pekar på när läsningen sker,
-// inte värdet när pekaren togs: flödet följer inte det och räknar inte
-// funktionen (annars en falsk "no effect" för `a = 5`).
+// inte värdet när pekaren togs (annars en falsk "no effect" för `a = 5`).
+// Sedan P-38 (2026-12-05): målen följs per pekarvariabel (`&plats`, nullptr,
+// `?:`, en pekarparameter som aldrig tilldelas), och läsningen beror på
+// målens värden då plus pekarens eget värde. Pekarens värde bär med sig målet
+// när den togs, en sund överskattning: här `a` fast a skrivits om till 5.
 
-// flow: not computed: read through a pointer
+// flow: return <- a
 int after_change(int a) {
   const int* p = &a;
   a = 5;
@@ -13,14 +16,14 @@ struct S {
   int x;
 };
 
-// flow: not computed: read through a pointer
+// flow: return <- s
 int field_after_change(S s) {
   const S* p = &s;
   s.x = 5;
   return p->x;
 }
 
-// flow: not computed: read through a pointer
+// flow: return <- a, b, c
 int either(int a, int b, bool c) {
   const int* p = c ? &a : &b;
   a = 1;
@@ -32,4 +35,43 @@ int either(int a, int b, bool c) {
 int from_array(int i) {
   int t[3] = {1, 2, 3};
   return t[i];
+}
+
+// En pekarparameter som aldrig tilldelas: platsen är parametern (BRZ-2).
+// flow: return <- p
+int from_param(const int* p) {
+  if (p == nullptr) return 0;
+  return *p;
+}
+
+// Ett metodanrop genom en pekare läser målet nu (hål före 2026-12-05: bara q).
+struct G {
+  int v;
+  // flow: return <- this.v
+  int get() const { return v; }
+};
+// flow: return <- a, b
+int method_after_change(int a, int b) {
+  G x{a};
+  const G* q = &x;
+  x.v = b;
+  return q->get();
+}
+
+// En referens bunden till *q skulle ta värdet nu: inte följt.
+// flow: not computed: read through a pointer
+int reference_to_target(int a, int b) {
+  int x = a;
+  const int* q = &x;
+  const int& r = *q;
+  x = b;
+  return r;
+}
+
+// En pekare kopierad från en annan lokal pekare: målet följs inte.
+// flow: not computed: read through a pointer
+int copied_pointer(int a) {
+  const int* q = &a;
+  const int* r = q;
+  return *r;
 }

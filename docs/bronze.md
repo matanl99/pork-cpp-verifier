@@ -114,7 +114,15 @@ delar av ett värde. Kod som aldrig nås rapporteras inte.
    `std::ranges::sort`) eller en lokal lambda (`auto f = [..]{..}; f(x)`)
    når omvärlden bara genom sina fångster: per värde läses (för en lokal
    lambda värdet när den skapades), per referens kan skrivas, och anropet
-   är okänd kod (`tests/data/flow/10_lambda.cpp`). Oraklet prövar
+   är okänd kod (`tests/data/flow/10_lambda.cpp`). Samma gäller en
+   `const`-lokal lambda och en lambda som anropas direkt (`[a] { .. }()`).
+   En läsning genom en `const T*` (`*p`, `p->f`, `p->g()`) beror på pekarens
+   värde och på det den kan peka på när läsningen sker: en pekarparameter
+   som aldrig tilldelas pekar på parametern själv (som en referensparameter),
+   en lokal på unionen av det den tilldelas (`&plats`, nullptr, `c ? x : y`,
+   en sådan parameter). En pekare med annat mål (ett anrop, en annan lokal
+   pekare, `p[i]`) eller som används på annat sätt än läsning och tilldelning
+   ger "not computed: read through a pointer" (`tests/data/flow/22_pointer_reads.cpp`). Oraklet prövar
    inte lambdor (Silvers C har dem inte). Svartlådetest:
    `tests/data/flow/` (de 16 exemplen + sundhetsfall), `tests/check_flow.py`.
    Rugby: 49 av 58 Stone-funktioner får flöde. En väg som slutar i `throw`

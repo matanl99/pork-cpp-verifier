@@ -13,6 +13,7 @@
 #include <clang/Analysis/AnalysisDeclContext.h>
 #include <clang/Analysis/CFG.h>
 
+#include <functional>
 #include <map>
 #include <set>
 #include <optional>
@@ -441,6 +442,129 @@ class Builder {
     return base->getType()->isPointerType();
   }
 
+  // P-38: platserna en const T*-variabel kan peka på, eller nullopt (okänt).
+  // En parameter som aldrig tilldelas pekar på det anroparen gav: platsen är
+  // parametern själv (som en referensparameter, BRZ-2). En lokal: unionen av
+  // allt den initieras och tilldelas med (`&plats`, nullptr, `c ? x : y`, en
+  // sådan parameter), när varje annan användning bara läser dess värde.
+  std::optional<std::vector<std::string>> pointerTargets(const VarDecl* vd) {
+    if (auto it = targets_.find(vd); it != targets_.end()) return it->second;
+    targets_[vd] = std::nullopt;  // under beräkning: en cykel är okänd
+    auto t = computeTargets(vd);
+    targets_[vd] = t;
+    return t;
+  }
+
+  std::optional<std::vector<std::string>> computeTargets(const VarDecl* vd) {
+    QualType t = vd->getType();
+    if (!t->isPointerType() || !t->getPointeeType().isConstQualified() || !vd->hasLocalStorage()) return std::nullopt;
+    std::vector<const Expr*> assigned;
+    bool known = true;
+    std::function<void(const Stmt*)> uses = [&](const Stmt* st) {
+      if (st == nullptr || !known) return;
+      // PORK_DEPENDS/PORK_PRE (kontrakt, inget dataflöde) och sizeof läser inget.
+      if (const auto* c = dyn_cast<CallExpr>(st))
+        if (const FunctionDecl* callee = c->getDirectCallee(); callee != nullptr && isContractHelper(*callee)) return;
+      if (isa<UnaryExprOrTypeTraitExpr>(st)) return;
+      if (const auto* dr = dyn_cast<DeclRefExpr>(st); dr != nullptr && dr->getDecl() == vd) {
+        const Stmt* child = dr;
+        const Stmt* up = pm_->getParent(dr);
+        // `c ? p : q` med två lvalues är ett lvalue: läsningen står utanför.
+        while (isa_and_nonnull<ParenExpr>(up) ||
+               (isa_and_nonnull<ConditionalOperator>(up) && cast<ConditionalOperator>(up)->getCond() != child)) {
+          child = up;
+          up = pm_->getParent(up);
+        }
+        if (const auto* c = dyn_cast_or_null<ImplicitCastExpr>(up); c != nullptr && c->getCastKind() == CK_LValueToRValue)
+          return;
+        if (const auto* c = dyn_cast_or_null<CastExpr>(up); c != nullptr && c->getCastKind() == CK_ToVoid) return;
+        if (const auto* b = dyn_cast_or_null<BinaryOperator>(up);
+            b != nullptr && b->getOpcode() == BO_Assign && b->getLHS() == child) {
+          assigned.push_back(b->getRHS());
+          return;
+        }
+        known = false;
+        return;
+      }
+      for (const Stmt* c : st->children()) uses(c);
+    };
+    uses(fd_.getBody());
+    if (!known) return std::nullopt;
+    if (isa<ParmVarDecl>(vd)) {
+      if (!assigned.empty()) return std::nullopt;
+      return std::vector<std::string>{localName(vd)};
+    }
+    if (const Expr* init = vd->getInit()) assigned.push_back(init);
+    std::vector<std::string> out;
+    for (const Expr* a : assigned)
+      if (!addTargets(a, out)) return std::nullopt;
+    return out;
+  }
+
+  // Ett lvalue som läses: en pekarparameter, eller `c ? p : q` av sådana.
+  bool addParamTargets(const Expr* e, std::vector<std::string>& out) {
+    e = e->IgnoreParens();
+    if (const auto* co = dyn_cast<ConditionalOperator>(e))
+      return addParamTargets(co->getTrueExpr(), out) && addParamTargets(co->getFalseExpr(), out);
+    const auto* dr = dyn_cast<DeclRefExpr>(e);
+    const auto* param = dr != nullptr ? dyn_cast<ParmVarDecl>(dr->getDecl()) : nullptr;
+    if (param == nullptr) return false;
+    auto t = pointerTargets(param);
+    if (!t) return false;
+    out.insert(out.end(), t->begin(), t->end());
+    return true;
+  }
+
+  bool addTargets(const Expr* e, std::vector<std::string>& out) {
+    e = e->IgnoreParens();
+    if (const auto* c = dyn_cast<ImplicitCastExpr>(e)) {
+      if (c->getCastKind() == CK_NullToPointer) return true;
+      if (c->getCastKind() == CK_NoOp) return addTargets(c->getSubExpr(), out);
+      if (c->getCastKind() == CK_LValueToRValue) return addParamTargets(c->getSubExpr(), out);
+      return false;
+    }
+    if (isa<CXXNullPtrLiteralExpr>(e)) return true;
+    if (const auto* co = dyn_cast<ConditionalOperator>(e))
+      return addTargets(co->getTrueExpr(), out) && addTargets(co->getFalseExpr(), out);
+    if (const auto* u = dyn_cast<UnaryOperator>(e); u != nullptr && u->getOpcode() == UO_AddrOf) {
+      const Expr* sub = u->getSubExpr()->IgnoreParens();
+      // En lokal referens binds en gång, men aliaset beror på när: inte här.
+      if (const auto* dr = dyn_cast<DeclRefExpr>(sub))
+        if (const auto* v = dyn_cast<VarDecl>(dr->getDecl());
+            v != nullptr && v->getType()->isReferenceType() && !isa<ParmVarDecl>(v))
+          return false;
+      auto p = place(sub);
+      if (!p) return false;
+      out.push_back(*p);
+      return true;
+    }
+    return false;
+  }
+
+  // `*p` eller `p->f` med kända mål: pekarens värde (vilket objekt, null) och
+  // målens värden när läsningen sker.
+  std::optional<FlowValues> pointerRead(const Expr* e) {
+    const Expr* base = nullptr;
+    if (const auto* u = dyn_cast<UnaryOperator>(e); u != nullptr && u->getOpcode() == UO_Deref) base = u->getSubExpr();
+    else if (const auto* m = dyn_cast<MemberExpr>(e); m != nullptr && m->isArrow()) base = m->getBase();
+    if (base == nullptr) return std::nullopt;
+    // Bara en läsning av värdet (`*p`, `p->f`, `p->f.g`): en referens bunden
+    // till `*p` skulle annars ta värdet nu, inte när den läses.
+    const Stmt* up = pm_->getParent(e);
+    while (up != nullptr && (isa<ParenExpr>(up) || (isa<MemberExpr>(up) && !cast<MemberExpr>(up)->isArrow())))
+      up = pm_->getParent(up);
+    if (const auto* c = dyn_cast_or_null<ImplicitCastExpr>(up); c == nullptr || c->getCastKind() != CK_LValueToRValue)
+      return std::nullopt;
+    const auto* dr = dyn_cast<DeclRefExpr>(base->IgnoreParenImpCasts());
+    const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+    if (vd == nullptr) return std::nullopt;
+    auto targets = pointerTargets(vd);
+    if (!targets) return std::nullopt;
+    FlowValues v = eval(base);
+    for (const std::string& t : *targets) v.push_back(FlowValue::read(t));
+    return v;
+  }
+
   FlowValues eval(const Expr* e) {
     if (e == nullptr) return {};
     e = e->IgnoreParens();
@@ -451,6 +575,7 @@ class Builder {
     // En läsning genom en pekare (`*p`, `p->f`) läser det pekaren pekar på
     // nu, inte värdet som pekaren byggdes av: flödet följer inte det.
     if (readsThroughPointer(e)) {
+      if (auto v = pointerRead(e)) return *v;
       fail("read through a pointer");
       return {};
     }
@@ -843,7 +968,20 @@ class Builder {
         return {};
       }
       fc.partwise.insert(static_cast<unsigned>(fc.args.size()));
-      fc.args.push_back(eval(object));
+      FlowValues self = eval(object);
+      // q->get(): metoden läser objektet q pekar på nu, inte bara pekaren
+      // (hål före 2026-12-05: `x.v = b; return q->get();` räknades bara som q).
+      if (arrow && !isa<CXXThisExpr>(object->IgnoreParenImpCasts())) {
+        const auto* dr = dyn_cast<DeclRefExpr>(object->IgnoreParenImpCasts());
+        const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+        auto targets = vd != nullptr ? pointerTargets(vd) : std::nullopt;
+        if (!targets) {
+          fail("read through a pointer");
+          return {};
+        }
+        for (const std::string& t : *targets) self.push_back(FlowValue::read(t));
+      }
+      fc.args.push_back(std::move(self));
       fc.refs.push_back(writes ? *p : "");
       // v[i].set(x): indexet avgör vilket element metoden ändrar.
       if (writes)
@@ -1267,6 +1405,7 @@ class Builder {
   std::map<const VarDecl*, std::string> locals_;
   std::map<const VarDecl*, std::string> aliases_;
   std::map<const VarDecl*, FlowValues> aliasIndex_;
+  std::map<const VarDecl*, std::optional<std::vector<std::string>>> targets_;  // P-38: pekarmål
   std::map<const VarDecl*, Closure> closures_;  // lokala lambdor  // indexet som valde aliasets element
   unsigned nextCall_ = 1;
   bool throws_ = false;  // blocket slutar i ett kast
