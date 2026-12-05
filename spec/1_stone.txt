@@ -629,7 +629,9 @@ an accessor only where summaries/std.txt says it does not write (`reads`,
 `access`), never because a const overload exists. The same holds for
 `v.begin()`/`v.end()` read as iterators (STN-74, STN-78), and for such a
 call whose iterator is dereferenced and only read (`*c.begin()`,
-`m.find(k)->second`); a write through it stays rejected. A free std
+`m.find(k)->second`), also when a const local reference is bound to it
+(`const auto& e = *c.begin();`, P-7; the loan model keeps c unchanged while
+e is used); a write through it stays rejected. A free std
 function with one argument that returns `T&` into it and has `access` in
 summaries/std.txt is an accessor of that argument (`std::get<0>(p) = x`);
 for Bronze, std::get<0>/<1> on a std::pair is the field first/second.

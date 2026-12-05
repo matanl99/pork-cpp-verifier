@@ -2384,6 +2384,15 @@ class Checker {
         init = stripNoOp(init);
         if (accessorObject(init) == nullptr && accessorRoot(init) != nullptr && pathOf(init)) markWrite(init);
       }
+      // P-7: `const auto& e = *c.begin();`, `const auto& e = c.find(k)->second;`:
+      // en const-referens läser bara genom åtkomsten (std.txt: access), som
+      // `int e = *c.begin();`. Anropet ändrar inte c; att referensen förblir
+      // giltig avgör lånemodellen (bindReference).
+      if (ref != nullptr && value.isConstQualified()) {
+        const Expr* init = vd->getInit();
+        if (const auto* w = dyn_cast<ExprWithCleanups>(init)) init = w->getSubExpr();
+        markRead(stripNoOp(init));
+      }
       initializing_ = vd;
       Reason r = effectAllowed(vd->getInit());
       initializing_ = nullptr;

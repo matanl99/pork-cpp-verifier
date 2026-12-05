@@ -1,0 +1,14 @@
+type std::vector
+std::vector::*
+type std::allocator
+std::allocator::*
+type std::map
+std::map::*
+type std::less
+std::less::*
+type std::pair
+std::pair::*
+type std::basic_string
+std::basic_string::*
+std::char_traits::*
+type std::char_traits
