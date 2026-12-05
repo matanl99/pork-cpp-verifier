@@ -889,11 +889,13 @@ overflow is a finding of the call.
 SLV-96  Local spans
 size(), empty(), front(), back(), operator[] and range-for on a local
 std::span<const T> variable shall be translated as on a span parameter, with
-the same checks (SLV-15). A local span is created only from a std::vector, a
-span parameter or an owned array (SLV-68), so its size is within
+the same checks (SLV-15). A local span is created only from a std::vector,
+a span parameter, an owned array (SLV-68) or another local span (a copy of
+the same type, or to dynamic extent), so its size is within
 --vector-bound + --vector-growth and its data is the source's storage in C;
 Stone's loan model keeps the source alive and unchanged while the span is
-used. Other constructors (pointer and length, default) are not translated.
+used. A default-constructed span of dynamic extent is empty ([span.cons]).
+Other constructors (pointer and length) are not translated.
 subspan(offset), subspan(offset, count), first(count) and last(count) on any
 span of const elements shall give a new span into the same data, with the
 preconditions of [span.sub] as findings (offset <= size(), count <= size() -

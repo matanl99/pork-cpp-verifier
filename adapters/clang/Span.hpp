@@ -66,7 +66,8 @@ inline const clang::ParmVarDecl* silverSpanParam(const clang::Expr* e) {
 }
 
 // SLV-96: en lokal variabel av typen span<const T> (inte en parameter). Den skapas
-// bara från en vektor, en span-parameter eller en ägd array, så size <= gränsen.
+// bara från en vektor, en span-parameter, en ägd array eller en annan lokal
+// span (eller standardkonstrueras tom), så size <= gränsen.
 inline const clang::VarDecl* silverSpanLocal(const clang::Expr* e) {
   using namespace clang;
   e = e->IgnoreParens();

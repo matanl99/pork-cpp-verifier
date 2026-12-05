@@ -5999,6 +5999,26 @@ class Translator {
     if (viewSpec(c.getType()) != nullptr) return viewConstruct(c);
     if (silverSpanSpec(c.getType()) != nullptr) {
       if (const Expr* src = spanSource(&c, ctx_)) return spanFrom(c.getType(), src);
+      // SLV-96: kopia av en annan lokal span (`u = t`), till samma typ eller
+      // till dynamisk storlek. Källan skapades bara på sätten i SLV-96, så
+      // size <= gränsen gäller också för kopian, och Stone håller det den
+      // pekar in i vid liv.
+      if (c.getNumArgs() == 1 && silverSpanLocal(c.getArg(0)) != nullptr) {
+        const Expr* src = c.getArg(0);
+        const auto* from = silverSpanSpec(src->getType());
+        const auto* to = silverSpanSpec(c.getType());
+        if (ctx_.hasSameUnqualifiedType(src->getType(), c.getType())) return expr(src);
+        if (!spanExtent(*to) && ctx_.hasSameUnqualifiedType(spanElement(*from), spanElement(*to))) {
+          TRY(t, cType(c.getType()));
+          TRY(v, expr(src));
+          return "((" + t + "){" + v + ".size, " + v + ".data})";
+        }
+      }
+      // En standardkonstruerad span med dynamisk storlek är tom ([span.cons]/2).
+      if (c.getNumArgs() == 0 && !spanExtent(*silverSpanSpec(c.getType()))) {
+        TRY(t, cType(c.getType()));
+        return "((" + t + "){0ul, 0})";
+      }
       if (c.getNumArgs() == 1) {
         // SLV-68: från en ägd array (T[N] eller std::array<T, N>, en väg) pekar
         // spanen in i arrayens struct. N > --vector-bound avvisas: den anropade
