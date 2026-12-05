@@ -225,24 +225,35 @@ class Types {
   // Kan ett objekt av typen `outer` innehålla ett objekt av typen `inner`
   // (samma typ, fält, baser, element i en ägande behållare)?
   bool reaches(QualType outer, QualType inner) {
+    std::set<const CXXRecordDecl*> active;
+    return reaches(outer, inner.getCanonicalType().getUnqualifiedType(), active);
+  }
+
+  // `active`: som i loanBearing. En typ som når sig själv (`struct A { B b;
+  // X x; }` med `struct B { std::vector<A> as; }`) räknas som false på vägen
+  // tillbaka till sig själv, och ett false längre ner (B) kan bero på en typ
+  // ovanför (A) som inte är avgjord än. Sparat gav det fel svar på en senare
+  // fråga om B (eller en typ som når B) i samma funktion: en falsk Stone i
+  // mayAlias. Därför sparas false bara överst; true är alltid slutgiltigt.
+  bool reaches(QualType outer, QualType inner, std::set<const CXXRecordDecl*>& active) {
     outer = outer.getCanonicalType().getUnqualifiedType();
-    inner = inner.getCanonicalType().getUnqualifiedType();
     if (outer == inner) return true;
     const CXXRecordDecl* rd = outer->getAsCXXRecordDecl();
-    if (const auto* a = outer->getAsArrayTypeUnsafe()) return reaches(a->getElementType(), inner);
+    if (const auto* a = outer->getAsArrayTypeUnsafe()) return reaches(a->getElementType(), inner, active);
     if (rd == nullptr || !rd->hasDefinition()) return false;
     rd = rd->getDefinition();
     auto key = std::make_pair(rd, inner.getAsOpaquePtr());
     if (auto it = reach_.find(key); it != reach_.end()) return it->second;
-    reach_[key] = false;
+    if (!active.insert(rd).second) return false;  // avgörs av typen ovanför
     bool result = false;
     if (const auto* sp = dyn_cast<ClassTemplateSpecializationDecl>(rd); sp != nullptr && isGslOwner(rd))
-      for (QualType a : typeArguments(*sp)) result = result || reaches(a, inner);
-    for (const CXXBaseSpecifier& b : rd->bases()) result = result || reaches(b.getType(), inner);
+      for (QualType a : typeArguments(*sp)) result = result || reaches(a, inner, active);
+    for (const CXXBaseSpecifier& b : rd->bases()) result = result || reaches(b.getType(), inner, active);
     for (const FieldDecl* f : rd->fields())
-      result = result || (!f->getType()->isReferenceType() && reaches(f->getType(), inner)) ||
-               (owning(f) && reaches(f->getType()->getPointeeType(), inner));  // STN-106
-    reach_[key] = result;
+      result = result || (!f->getType()->isReferenceType() && reaches(f->getType(), inner, active)) ||
+               (owning(f) && reaches(f->getType()->getPointeeType(), inner, active));  // STN-106
+    active.erase(rd);
+    if (result || active.empty()) reach_[key] = result;
     return result;
   }
 
