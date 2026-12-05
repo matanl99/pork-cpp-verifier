@@ -182,9 +182,16 @@ include(GoogleTest)
 gtest_discover_tests(pork_unit_tests)
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
+# Korpusen i två delar: utan Silver (sekunder, parallellt) och Silver-fallen
+# (cbmc, ett i taget, nästan all tid). `ctest -LE silver` hoppar över allt som
+# kör en bevisare: räcker när varken Silver, översättningen till C, Bronzes
+# beroendeorakel eller bevisarna är berörda.
 add_test(NAME corpus
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_corpus.py
-          $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR}/corpus)
+          $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR}/corpus --part=plain)
+add_test(NAME corpus_silver
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_corpus.py
+          $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR}/corpus --part=silver)
 # Regelkatalogen (spec/): korpusens `// rules:` får bara nämna regler som finns.
 add_test(NAME corpus_rules
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_corpus.py
@@ -250,6 +257,8 @@ add_test(NAME flow_oracle_selftest
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_flow.py
           $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/flow --oracle --selftest)
 set_tests_properties(flow_oracle_selftest PROPERTIES FAIL_REGULAR_EXPRESSION "HOLE 0$")
+set_tests_properties(corpus_silver corpus_esbmc flow_oracle flow_oracle_esbmc flow_oracle_selftest
+  PROPERTIES LABELS silver)
 # Constexpr-orakel: korpusens körningar (och PORK_CONSTEXPR_CASE) utvärderas av
 # kompilatorn i en kopia där funktionerna är constexpr. Stone + UB = hål.
 add_test(NAME corpus_constexpr

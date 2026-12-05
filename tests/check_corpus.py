@@ -47,6 +47,10 @@ Argument efter korpuskatalogen läggs till i Silver-fallen, t.ex.
 `--silver-prover=esbmc` för att köra samma spec med ESBMC. Då körs bara
 Silver-fallen.
 
+`--part=plain` kör bara fallen utan --silver, `--part=silver` bara fallen med
+(ctest `corpus` och `corpus_silver`). Silver-fallen körs ett i taget och tar
+nästan all tid; `ctest -LE silver` hoppar över dem när Silver inte är berört.
+
 Trust-fil: `<fall>.trust` bredvid en fil, eller `trust.txt` i en katalog.
 Sammanfattningar (lånemodellen): `<fall>.summaries` bredvid en fil, eller
 `summaries.txt` i en katalog, skickas som `--summaries` (ersätter rader i std.txt).
@@ -397,6 +401,13 @@ def main():
     if sys.argv[1] == "--rules":  # check_corpus.py --rules <korpus> <spec>
         return check_rules(Path(sys.argv[2]), Path(sys.argv[3]))
     pork, corpus, silver_args = sys.argv[1], Path(sys.argv[2]), sys.argv[3:]
+    part = "all"
+    for a in silver_args:
+        if a.startswith("--part="):
+            part = a.split("=", 1)[1]
+            if part not in ("plain", "silver"):
+                sys.exit(f"--part must be plain or silver, not {part}")
+    silver_args = [a for a in silver_args if not a.startswith("--part=")]
     prover = "cbmc"
     for a in silver_args:
         if a.startswith("--silver-prover="):
@@ -410,6 +421,8 @@ def main():
         extra = extra_args(files)
         if silver_args and "--silver" not in extra:
             continue  # bara Silver beror på bevisaren; resten körs redan utan silver_args
+        if (part == "plain") == ("--silver" in extra) and part != "all":
+            continue  # --part: den andra halvan är ett eget ctest
         if "--silver" in extra and shutil.which(prover) is None:
             print(f"SKIP {case.name} ({prover} not on PATH)")
             continue
