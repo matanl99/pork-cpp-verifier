@@ -569,13 +569,27 @@ class Analysis {
 
 }  // namespace
 
+namespace {
+// P-46: de anropade funktionerna och funktionens egna lambdor (som bara den
+// anropar). Lambdorna räknas om varje varv, med samma anropade funktioner.
+const std::map<std::string, FlowSummary>& withClosures(const FlowGraph& g,
+                                                       const std::map<std::string, FlowSummary>& callees,
+                                                       std::map<std::string, FlowSummary>& storage) {
+  if (g.closures.empty()) return callees;
+  storage = callees;
+  for (const auto& [usr, c] : g.closures) storage[usr] = summarize(c, callees);
+  return storage;
+}
+}  // namespace
+
 FlowSummary summarize(const FlowGraph& g, const std::map<std::string, FlowSummary>& callees) {
   if (!g.unsupported.empty()) {
     FlowSummary s;
     s.why = g.unsupported;
     return s;
   }
-  return Analysis(g, callees).run();
+  std::map<std::string, FlowSummary> storage;
+  return Analysis(g, withClosures(g, callees, storage)).run();
 }
 
 std::map<std::string, FlowSummary> computeFlows(const std::map<std::string, FlowGraph>& graphs) {
@@ -624,7 +638,8 @@ void findNoEffect(const std::map<std::string, FlowGraph>& graphs, std::map<std::
   for (const auto& [usr, g] : graphs) {
     auto it = flows.find(usr);
     if (it == flows.end() || !it->second.known || !g.unsupported.empty()) continue;
-    Analysis a(g, flows, true);
+    std::map<std::string, FlowSummary> storage;
+    Analysis a(g, withClosures(g, flows, storage), true);
     a.run();
     it->second.noEffect = a.noEffect();
   }

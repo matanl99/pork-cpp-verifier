@@ -42,8 +42,8 @@ int local_lambda(int x) {
   auto f = [](int y) { return y + 1; };
   return f(x);
 }
-// En lokal lambda som fångar per referens och skriver: anropet kan ändra out.
-// flow: out <- out, x (maybe written)
+// En lokal lambda som fångar per referens och skriver: out skrivs alltid (P-46).
+// flow: out <- out, x (always written)
 void local_writer(int& out, int x) {
   auto add = [&out](int y) { out += y; };
   add(x);
@@ -72,7 +72,7 @@ int const_by_value(int a, int b) {
   return f(1);
 }
 // const-lambda med referensfångst som skriver: operator() är const, out kan ändå skrivas.
-// flow: out <- out, x (maybe written)
+// flow: out <- out, x (always written)
 void const_writer(int& out, int x) {
   const auto add = [&out](int y) { out += y; };
   add(x);

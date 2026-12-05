@@ -97,9 +97,22 @@ bool writesThis(const CXXMethodDecl& md) {
   return !md.isConst() || refLike(md.getASTContext().getCanonicalTagType(md.getParent()));
 }
 
+// P-46: en fångad variabel som parameter i lambdakroppens graf.
+struct CaptureParam {
+  const VarDecl* var;
+  std::string name;
+  bool byRef;
+};
+
 class Builder {
  public:
   Builder(const FunctionDecl& fd, const LoanSummaries* lib) : fd_(fd), lib_(lib) {}
+  // P-46: kroppen i en lokal lambda (anropsoperatorn) med fångsterna som
+  // parametrar före lambdans egna (inget this: closure-objektet syns inte).
+  Builder(const FunctionDecl& fd, const LoanSummaries* lib, std::vector<CaptureParam> caps)
+      : fd_(fd), lib_(lib), lambdaBody_(true), caps_(std::move(caps)) {
+    for (const CaptureParam& c : caps_) capNames_[c.var] = c.name;
+  }
 
   FlowGraph run() {
     if (!fd_.hasBody()) return fail("no body");
@@ -360,7 +373,13 @@ class Builder {
   }
 
   void params() {
-    if (const auto* md = dyn_cast<CXXMethodDecl>(&fd_); md != nullptr && md->isInstance()) {
+    if (lambdaBody_) {
+      for (const CaptureParam& c : caps_) {
+        g_.params.push_back(c.name);
+        g_.outputs.push_back(c.byRef && !c.var->getType().getNonReferenceType().isConstQualified());
+        g_.outside.push_back(c.byRef);
+      }
+    } else if (const auto* md = dyn_cast<CXXMethodDecl>(&fd_); md != nullptr && md->isInstance()) {
       g_.params.push_back("this");
       g_.outputs.push_back(isa<CXXConstructorDecl>(md) || writesThis(*md));
       g_.outside.push_back(!isa<CXXConstructorDecl>(md));
@@ -379,6 +398,12 @@ class Builder {
 
   // Lokaler får unika namn: två lokaler som heter x i olika block är olika platser.
   std::string localName(const VarDecl* vd) {
+    if (lambdaBody_) {
+      if (auto it = capNames_.find(vd); it != capNames_.end()) return it->second;
+      // P-46: en variabel utanför kroppen som inte är fångad (inte odr-använd,
+      // en konstant): inte en lokal här. Hellre inget flöde än ett fel.
+      if (vd->getParentFunctionOrMethod() != &fd_) fail("lambda body uses a variable it does not capture");
+    }
     if (const auto* p = dyn_cast<ParmVarDecl>(vd)) {
       for (unsigned i = 0; i < fd_.getNumParams(); ++i)
         if (fd_.getParamDecl(i) == p) return g_.params[i + (g_.params.size() - fd_.getNumParams())];
@@ -890,6 +915,13 @@ class Builder {
   struct Closure {
     FlowValues reads;
     std::vector<std::string> writes;
+    // P-46: kroppens graf finns (g_.closures under usr): anropet tar
+    // fångsterna som argument i parametrarnas ordning (capArgs, capRefs:
+    // platsen för en fångst per referens, annars "").
+    std::string usr;
+    std::vector<FlowValues> capArgs;
+    std::vector<std::string> capRefs;
+    std::vector<std::string> capPlaces;  // platserna för alla fångster per referens, också const
   };
 
   // Lambdans fångster som läsningar och skrivningar. hidden: fångster per
@@ -984,6 +1016,76 @@ class Builder {
     if (d == nullptr) return nullptr;
     auto it = closures_.find(dyn_cast<VarDecl>(d->getDecl()));
     return it == closures_.end() ? nullptr : &it->second;
+  }
+
+  // P-46: kroppens graf för en lokal lambda, med fångsterna som parametrar.
+  // Bara det enkla fallet: inte mutable, inget this, inga init-fångster,
+  // fångade variabler som inte är referenser, och olika platser för
+  // fångsterna per referens. Annars, eller om kroppen inte går att följa:
+  // som förut (anropet är okänd kod med fångsterna som in- och utdata).
+  void closureBody(const LambdaExpr& le, const std::string& hidden, Closure& c) {
+    if (le.isMutable()) return;
+    const CXXMethodDecl* op = le.getCallOperator();
+    if (op == nullptr || !op->hasBody() || op->isTemplated()) return;
+    std::vector<CaptureParam> caps;
+    std::vector<FlowValues> args;
+    std::vector<std::string> refs, places;
+    std::vector<std::pair<std::string, FlowValues>> copies;
+    auto init = le.capture_init_begin();
+    for (const LambdaCapture& cap : le.captures()) {
+      const Expr* e = init != le.capture_init_end() ? *init++ : nullptr;
+      if (!cap.capturesVariable() || e == nullptr) return;
+      const auto* vd = dyn_cast<VarDecl>(cap.getCapturedVar());
+      // En lokal referens är ett alias (aliases_), som kroppen inte ser; en
+      // referensparameter är sin egen plats.
+      if (vd == nullptr || vd->isInitCapture() || (vd->getType()->isReferenceType() && !isa<ParmVarDecl>(vd)) ||
+          refLike(vd->getType()))
+        return;
+      bool byRef = cap.getCaptureKind() == LCK_ByRef;
+      std::string name = vd->getNameAsString() + "~cap";
+      caps.push_back({vd, name, byRef});
+      if (byRef) {
+        auto p = place(e);
+        if (!p) return;
+        for (const std::string& q : places)
+          if (within(*p, q) || within(q, *p)) return;  // samma plats två gånger
+        places.push_back(*p);
+        args.push_back({FlowValue::read(*p)});
+        refs.push_back(vd->getType().getNonReferenceType().isConstQualified() ? "" : *p);
+      } else {
+        // Värdet från när lambdan skapades: en egen del av den dolda lokalen
+        // per kopia (sparas nedan, bara om kroppen går att följa).
+        copies.emplace_back(hidden + "." + name, eval(e));
+        args.push_back({FlowValue::read(hidden + "." + name)});
+        refs.push_back("");
+      }
+    }
+    FlowGraph body = Builder(*op, lib_, std::move(caps)).run();
+    if (!body.unsupported.empty()) return;
+    for (auto& [place, v] : copies) block_->stmts.push_back({FlowStmt::Kind::assign, place, std::move(v), {}, {}});
+    c.usr = usrOf(*op);
+    c.capArgs = std::move(args);
+    c.capRefs = std::move(refs);
+    c.capPlaces = std::move(places);
+    g_.closures.emplace_back(c.usr, std::move(body));
+  }
+
+  static bool within(const std::string& a, const std::string& b) {
+    return a == b || (a.size() > b.size() && a.starts_with(b) && (a[b.size()] == '.' || a[b.size()] == '['));
+  }
+
+  // P-46: ett argument som är eller rymmer en plats lambdan fångar per
+  // referens: kroppens sammanfattning antar att parametrarna är skilda.
+  bool argumentAliasesCapture(const std::vector<const Expr*>& args, const Closure& c) {
+    for (const Expr* a : args) {
+      if (lambdaArgument(a) != nullptr || closureOf(a) != nullptr) return true;
+      bool weak = false;
+      auto p = place(a, weak);
+      if (!p) continue;
+      for (const std::string& q : c.capPlaces)
+        if (within(*p, q) || within(q, *p)) return true;
+    }
+    return false;
   }
 
   // BRZ-8: ett std-anrop som ger objektet ett värde oberoende av det gamla
@@ -1115,6 +1217,17 @@ class Builder {
         if (cl == nullptr) {
           fail("call of a lambda that is not a local lambda");
           return {};
+        }
+        // P-46: kroppens sammanfattning, om den finns och inget argument är
+        // en plats lambdan fångar per referens.
+        if (!cl->usr.empty() && !argumentAliasesCapture(args, *cl)) {
+          fc.usr = cl->usr;
+          fc.library = false;
+          for (std::size_t i = 0; i < cl->capArgs.size(); ++i) {
+            fc.args.push_back(cl->capArgs[i]);
+            fc.refs.push_back(cl->capRefs[i]);
+          }
+          goto arguments;
         }
         addClosure(*cl, fc);
         goto arguments;
@@ -1454,8 +1567,12 @@ class Builder {
     }
     const Expr* init = vd->getInit();
     if (const LambdaExpr* le = init != nullptr ? lambdaArgument(init) : nullptr) {
-      auto c = captures(*le, localName(vd) + ".captures");
-      if (c) closures_[vd] = std::move(*c);
+      std::string hidden = localName(vd) + ".captures";
+      auto c = captures(*le, hidden);
+      if (c) {
+        closureBody(*le, hidden, *c);
+        closures_[vd] = std::move(*c);
+      }
       return;
     }
     if (vd->getType()->isReferenceType()) {
@@ -1577,6 +1694,9 @@ class Builder {
   std::map<const VarDecl*, std::string> aliases_;
   std::map<const VarDecl*, FlowValues> aliasIndex_;
   std::map<const VarDecl*, std::optional<std::vector<std::string>>> targets_;  // P-38: pekarmål
+  bool lambdaBody_ = false;                           // P-46
+  std::vector<CaptureParam> caps_;                    // P-46: fångsterna som parametrar
+  std::map<const VarDecl*, std::string> capNames_;    // P-46: fångad variabel -> parameter
   std::map<const VarDecl*, Closure> closures_;  // lokala lambdor  // indexet som valde aliasets element
   unsigned nextCall_ = 1;
   bool throws_ = false;  // blocket slutar i ett kast

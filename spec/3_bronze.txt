@@ -134,7 +134,14 @@ own element (`S s{a, b}`, `s = S{a, b}`, `S{a, b}.y`: s.y has b's
 dependencies; nested aggregates and the bases of an aggregate the same way),
 except for a union, a reference field, an unnamed member, a default member
 initialiser that reads the object, or an element that reads the target
-(`s = S{s.y, s.x}`), where the whole list is one value; a call reads the parts of an argument its flow reads (`m.get()`
+(`s = S{s.y, s.x}`), where the whole list is one value; a call of a
+local lambda whose body can be followed uses the body's own flow, with the
+captures by reference as outputs and the captures by value and the
+lambda's parameters as inputs (`[&r, b] { r = b; }` overwrites r), except
+for a mutable lambda, a capture of this, an init-capture, a captured local
+reference, two captures of one place or an argument that is a captured
+place, where the call is unknown code with the captures as inputs and
+outputs; a call reads the parts of an argument its flow reads (`m.get()`
 with `return <- this.x` reads m.x); and `return;` in a void function has
 no effect of its own (later statements it skips depend on its condition).
 

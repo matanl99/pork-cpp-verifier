@@ -116,6 +116,13 @@ delar av ett värde. Kod som aldrig nås rapporteras inte.
    lambda värdet när den skapades), per referens kan skrivas, och anropet
    är okänd kod (`tests/data/flow/10_lambda.cpp`). Samma gäller en
    `const`-lokal lambda och en lambda som anropas direkt (`[a] { .. }()`).
+   Ett anrop av en lokal lambda vars kropp går att följa använder i stället
+   kroppens eget flöde (P-46, `tests/data/flow/25_lambda_body.cpp`): fångster
+   per referens är utdataparametrar, per värde och lambdans parametrar
+   indata, så det kroppen skriver på alla vägar skrivs helt och resultatet
+   beror bara på det kroppen läser. Inte för `mutable`, `[this]`,
+   init-fångster, en fångad lokal referens, två fångster av samma plats
+   eller ett argument som är en fångad plats: då som ovan.
    En läsning genom en `const T*` (`*p`, `p->f`, `p->g()`) beror på pekarens
    värde och på det den kan peka på när läsningen sker: en pekarparameter
    som aldrig tilldelas pekar på parametern själv (som en referensparameter),

@@ -114,6 +114,10 @@ struct FlowGraph {
   bool returnsValue = false;
   std::string unsupported;  // inte tom: flödet räknas inte ut, och varför
   std::vector<FlowRequirement> requirements;
+  // P-46: lokala lambdors kroppar, under anropsoperatorns USR. Fångster per
+  // referens är utdataparametrar, fångster per värde och lambdans egna
+  // parametrar indata. Ett anrop med den USR:en använder kroppens sammanfattning.
+  std::vector<std::pair<std::string, FlowGraph>> closures;
   bool operator==(const FlowGraph&) const = default;
 };
 
