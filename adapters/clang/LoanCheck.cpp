@@ -210,7 +210,11 @@ bool isGslPointer(const CXXRecordDecl* rd) {
 
 bool inStd(const Decl& d) {
   for (const DeclContext* dc = d.getDeclContext(); dc != nullptr; dc = dc->getParent())
-    if (const auto* ns = dyn_cast<NamespaceDecl>(dc); ns != nullptr && ns->getParent()->isTranslationUnit())
+    // P-48: `extern "C++" { namespace std {` (libstdc++:s <cmath>/<math.h>
+    // öppnar namnrymden så först) är också på toppnivå: länkspecifikationen
+    // är transparent.
+    if (const auto* ns = dyn_cast<NamespaceDecl>(dc);
+        ns != nullptr && ns->getParent()->getRedeclContext()->isTranslationUnit())
       return ns->getName() == "std" || ns->getName() == "__gnu_cxx";
   return false;
 }
