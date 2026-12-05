@@ -454,7 +454,9 @@ that it may reach, every order gives the same result: `return s.scale(x) +
 1;`, `if (!consume(d, c))` and `return twice(s.scale(x));` are allowed;
 `s.scale(x) + s.scale(y)`, `bump(n) + n`, `s.scale(x) + limit` with `const
 int& limit`, `scale_.scale(x) + score_` and `v[0] + grow(v)` are rejected,
-and the message names the second call or what is also used.
+and the message says why: what the call may change and the expression also
+reads, a second side effect (`++`, `--`, an assignment), the second call, or
+an operand the rule does not allow (`*p`, a field, a temporary).
 
 STN-97  Fields of a call result
 Where a call that modifies its arguments may appear (STN-21), a field of the
@@ -2203,7 +2205,12 @@ library (fmtlib) when a trust file names them: the format string shall be
 a literal (fmt::fstring, checked at compile time; `fmt::runtime(...)` is
 rejected), with the same arguments and FILE* names.
 std::print and std::println may throw std::system_error when writing fails
-([print.fun]); the trust covers that, as it covers std::bad_alloc.
+([print.fun]); the trust covers that, as it covers std::bad_alloc. A call of
+std::print, std::println, fmt::print or fmt::println is reported as the
+assumption `output std::println` (and so on), like `output std::cout`, so
+that every output can be found by "output"; the trust list still names the
+function (`std::println`). std::format and fmt::format print nothing and are
+reported by their own names.
 
 A chain of insertions `s << a << b ...;` into std::cout, std::cerr or
 std::clog is allowed as a whole expression statement (STN-20, STN-21; the
@@ -2243,7 +2250,7 @@ effect), and a PORK_DEPENDS requirement is not affected by what is printed.
 Silver translates it as the evaluation of its arguments, which are proved as
 any expression: an overflow or a division by zero in an argument is a
 run-time error. That writing succeeds and throws nothing is part of the
-assumption (`output ...`, or the trust in std::println): pork cannot know
+assumption (`output ...`): pork cannot know
 whether std throws, as with std::bad_alloc. Silver does not translate a
 `std::ostream&` parameter or a user inserter yet, nor std::format as a
 value.

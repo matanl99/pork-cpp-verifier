@@ -2348,27 +2348,106 @@ class Checker {
       for (const Stmt* k : s->children()) names(k);
     };
     names(call);
+    // Skälet (BESTALLNING-meddelanden): (1) anropet når operanden, (2) en andra
+    // sidoeffekt, (3) en operand som regeln inte tillåter. "may change" bara i (1).
+    const std::string callee = callName(call);
+    auto text = [](const Expr* x) {
+      // Ett fält med implicit this heter som i källan (`score_`).
+      if (const auto* m = dyn_cast<MemberExpr>(x->IgnoreParenImpCasts()))
+        if (const auto* t = dyn_cast<CXXThisExpr>(m->getBase()->IgnoreParenImpCasts()); t != nullptr && t->isImplicit())
+          return m->getMemberDecl()->getNameAsString();
+      std::string out;
+      llvm::raw_string_ostream os(out);
+      LangOptions lo;
+      lo.CPlusPlus = true;
+      x->IgnoreImpCasts()->printPretty(os, nullptr, PrintingPolicy(lo));
+      return out;
+    };
+    auto reaches = [&](const std::string& what) {
+      return "the expression also reads '" + what + "', which " + callee + " may change";
+    };
+    auto notAllowed = [&](const std::string& what) {
+      return "next to a call with a side effect only locals and value parameters may be used; " + what;
+    };
+    // Roten i en kedja av fält: variabeln, this eller annat (nullptr).
+    auto memberRoot = [](const Expr* x) -> const Expr* {
+      for (;;) {
+        x = x->IgnoreParenImpCasts();
+        if (const auto* m = dyn_cast<MemberExpr>(x)) x = m->getBase();
+        else return x;
+      }
+    };
+    // Anropet är en metod på samma objekt (`s.g() + s.f`, `g() + f`).
+    auto callOnThis = [&]() {
+      const auto* mc = dyn_cast<CXXMemberCallExpr>(call);
+      return mc != nullptr && isa<CXXThisExpr>(memberRoot(mc->getImplicitObjectArgument()));
+    };
     std::string why;
     std::function<void(const Stmt*)> rest = [&](const Stmt* s) {
       if (s == nullptr || s == call || !why.empty()) return;
-      if (isa<CXXThisExpr>(s)) why = "'this'";
-      else if (const auto* m = dyn_cast<MemberExpr>(s)) why = "'" + m->getMemberDecl()->getNameAsString() + "'";
-      else if (const auto* u = dyn_cast<UnaryOperator>(s);
-               u != nullptr && (u->getOpcode() == UO_AddrOf || u->getOpcode() == UO_Deref || u->isIncrementDecrementOp()))
-        why = "'" + std::string(UnaryOperator::getOpcodeStr(u->getOpcode())) + "'";
-      else if (const auto* b = dyn_cast<BinaryOperator>(s); b != nullptr && b->isAssignmentOp())
-        why = "'" + b->getOpcodeStr().str() + "'";
-      else if (isa<CXXConstructExpr, CXXBindTemporaryExpr, ArraySubscriptExpr, CXXMemberCallExpr>(s))
-        why = "an object";
-      else if (const auto* d = dyn_cast<DeclRefExpr>(s)) {
-        if (const auto* v = dyn_cast<VarDecl>(d->getDecl()); v != nullptr && !unreachedBy(*v, named))
-          why = "'" + v->getNameAsString() + "'";
+      if (const auto* u = dyn_cast<UnaryOperator>(s); u != nullptr && u->isIncrementDecrementOp()) {
+        why = "the expression has a second side effect ('" + std::string(UnaryOperator::getOpcodeStr(u->getOpcode())) +
+              "' on '" + text(u->getSubExpr()) + "')";
+        return;
+      }
+      if (const auto* b = dyn_cast<BinaryOperator>(s); b != nullptr && b->isAssignmentOp()) {
+        why = b->getOpcode() == BO_Assign
+                  ? "the expression has a second side effect (assignment to '" + text(b->getLHS()) + "')"
+                  : "the expression has a second side effect ('" + b->getOpcodeStr().str() + "' on '" +
+                        text(b->getLHS()) + "')";
+        return;
+      }
+      if (const auto* u = dyn_cast<UnaryOperator>(s); u != nullptr && u->getOpcode() == UO_Deref) {
+        why = notAllowed("'" + text(u) + "' reads through a pointer");
+        return;
+      }
+      if (const auto* u = dyn_cast<UnaryOperator>(s); u != nullptr && u->getOpcode() == UO_AddrOf) {
+        why = notAllowed("'" + text(u) + "' takes an address");
+        return;
+      }
+      if (isa<CXXThisExpr>(s)) {
+        why = callOnThis() ? reaches("this") : notAllowed("'this' is the object");
+        return;
+      }
+      if (const auto* m = dyn_cast<MemberExpr>(s)) {
+        const Expr* root = memberRoot(m);
+        const std::string t = text(m);
+        if (const auto* d = dyn_cast<DeclRefExpr>(root)) {
+          const auto* v = dyn_cast<VarDecl>(d->getDecl());
+          if (v != nullptr && named.contains(v)) why = reaches(t);
+          else if (v != nullptr && v->getType()->isReferenceType())
+            why = notAllowed("'" + t + "' is a field of a reference" + (isa<ParmVarDecl>(v) ? " parameter" : ""));
+          else why = notAllowed("'" + t + "' is a field");
+        } else if (isa<CXXThisExpr>(root)) {
+          why = callOnThis() ? reaches(t) : notAllowed("'" + t + "' is a field of *this");
+        } else if (isa<MaterializeTemporaryExpr, CXXTemporaryObjectExpr, CXXFunctionalCastExpr, InitListExpr,
+                       CXXBindTemporaryExpr, CXXConstructExpr, CompoundLiteralExpr>(root)) {
+          why = notAllowed("'" + text(root) + "' is a temporary object");
+        } else {
+          why = notAllowed("'" + t + "' is a field of an object that is not a local or value parameter");
+        }
+        return;
+      }
+      if (isa<CXXConstructExpr, CXXBindTemporaryExpr, ArraySubscriptExpr, CXXMemberCallExpr>(s)) {
+        why = notAllowed("'" + text(cast<Expr>(s)) + "' is an object");
+        return;
+      }
+      if (const auto* d = dyn_cast<DeclRefExpr>(s)) {
+        if (const auto* v = dyn_cast<VarDecl>(d->getDecl()); v != nullptr && !unreachedBy(*v, named)) {
+          const std::string n = v->getNameAsString();
+          if (named.contains(v) || v->getType()->isReferenceType() || !v->hasLocalStorage())
+            why = reaches(n);
+          else if (!(v->getType()->isIntegralOrEnumerationType() || v->getType()->isRealFloatingType()))
+            why = notAllowed("'" + n + "' is not a number");
+          else
+            why = reaches(n);  // lånad (referens eller fångst i funktionen)
+        }
+        return;
       }
       for (const Stmt* k : s->children()) rest(k);
     };
     rest(e);
-    if (!why.empty())
-      return {nullptr, "the expression also uses " + why + ", which " + callName(call) + " may reach"};
+    if (!why.empty()) return {nullptr, why};
     return {call, ""};
   }
 
@@ -3422,6 +3501,14 @@ class Checker {
     if (dispatch) {
       callees_.emplace(std::string(kDispatchPrefix) + usr, Callee{displayName(callee), "dispatch " + trustName(callee), true, ""});
       return std::nullopt;
+    }
+    // STN-170: utskrifter redovisas som `output std::println` (som `output
+    // std::cout`), så att allt som skriver ut går att söka fram; trust-listan
+    // matchar fortfarande det vanliga namnet (alias). format skriver inget.
+    if (printsOutput(callee)) {
+      callees_.emplace(usr, Callee{displayName(callee), "output " + trustName(callee),
+                                   hasAnnotation(callee, "pork::trusted"), trustName(callee), inProject(callee)});
+      return recordUserCode(callee);
     }
     callees_.emplace(usr, Callee{displayName(callee), trustName(callee), hasAnnotation(callee, "pork::trusted"),
                                  trustAlias(callee), inProject(callee)});
@@ -4752,6 +4839,13 @@ class Checker {
     std::string n = trustName(fd);
     return n == "std::format" || n == "std::print" || n == "std::println" || n == "fmt::format" ||
            n == "fmt::print" || n == "fmt::println";
+  }
+
+  // std::print, std::println, fmt::print och fmt::println: skriver ut.
+  static bool printsOutput(const FunctionDecl& fd) {
+    if (!formatOutput(fd)) return false;
+    std::string n = trustName(fd);
+    return n != "std::format" && n != "fmt::format";
   }
 
   // Ett formaterat argument som std::formatter för char klarar själv.

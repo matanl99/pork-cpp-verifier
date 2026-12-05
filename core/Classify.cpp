@@ -146,7 +146,11 @@ void demote(const FactsMap& facts, const TrustList& trust, const Implementations
         else if (!why && it == v.end() && !isTrustedWithoutDefinition(callee, trust))
           why = "calls '" + callee.name + "' with no definition in the analysed sources" +
                 (callee.qualifiedName.empty() ? std::string()
-                                              : " (trust it with '" + callee.qualifiedName + "' in a trust file)");
+                                              : " (trust it with '" +
+                                                    (callee.qualifiedName.starts_with("output ") && !callee.alias.empty()
+                                                         ? callee.alias
+                                                         : callee.qualifiedName) +
+                                                    "' in a trust file)");
         else if (!why && it != v.end() && it->second.kind == Kind::notStone)
           why = "calls non-stone '" + callee.name + "'";
         if (why) {

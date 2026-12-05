@@ -10,7 +10,7 @@
 #include <vector>
 
 // rules: STN-170
-// expect: stone: assuming fmt::print
+// expect: stone: assuming output fmt::print
 int area(int w, int h) {
   fmt::print("area {}x{}\n", w, h);
   return w * h;
@@ -21,7 +21,7 @@ int area(int w, int h) {
 std::string describe(const std::string& n, int a) { return fmt::format("{} ({})", n, a); }
 
 // rules: STN-170
-// expect: stone: assuming fmt::println
+// expect: stone: assuming output fmt::println
 void warn(const std::string& what) { fmt::println(stderr, "warning: {}", what); }
 
 // --- underkänns ---

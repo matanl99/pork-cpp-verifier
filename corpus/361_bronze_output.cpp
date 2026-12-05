@@ -16,7 +16,7 @@ int logged(int a, int b) {
 }
 
 // rules: STN-170, BRZ-7
-// expect: bronze: assuming std::println
+// expect: bronze: assuming output std::println
 int logged_println(int a, int b) {
   PORK_DEPENDS_RESULT(a);
   std::println(stderr, "b = {}", b);

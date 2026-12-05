@@ -19,22 +19,22 @@ struct Person {
 std::string describe(const Person& p) { return std::format("{} ({})", p.name, p.age); }
 
 // rules: STN-170
-// expect: stone: assuming std::println
+// expect: stone: assuming output std::println
 int area(int w, int h) {
   std::println("area {}x{}", w, h);
   return w * h;
 }
 
 // rules: STN-170
-// expect: stone: assuming std::println
+// expect: stone: assuming output std::println
 void warn(std::string_view what) { std::println(stderr, "warning: {}", what); }
 
 // rules: STN-170
-// expect: stone: assuming std::print
+// expect: stone: assuming output std::print
 void scalars(double d, char c, bool b, unsigned u) { std::print(stdout, "{} {} {} {} {}\n", d, c, b, u, "lit"); }
 
 // rules: STN-170
-// expect: stone: assuming std::basic_string::size, std::format, std::println
+// expect: stone: assuming output std::println, std::basic_string::size, std::format
 int caller(const Person& p) { return static_cast<int>(describe(p).size()) + area(2, 3); }
 
 // --- underkänns ---

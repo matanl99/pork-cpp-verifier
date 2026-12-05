@@ -102,7 +102,7 @@ int two_port_calls(IScale& s, int x, int y) { return s.scale(x) + s.scale(y); }
 
 // Anropet ändrar n, och n läses i samma uttryck.
 // rules: STN-21
-// expect: not-stone: the expression also uses 'n', which 'bump' may reach
+// expect: not-stone: the expression also reads 'n', which 'bump' may change
 int ref_and_read(int start) {
   int n = start;
   return bump(n) + n;
@@ -110,7 +110,7 @@ int ref_and_read(int start) {
 
 // En referens till n: anropet ändrar n genom r.
 // rules: STN-21
-// expect: not-stone: the expression also uses 'n', which 'bump' may reach
+// expect: not-stone: the expression also reads 'n', which 'bump' may change
 int alias_and_read(int start) {
   int n = start;
   int& r = n;
@@ -119,7 +119,7 @@ int alias_and_read(int start) {
 
 // Porten kan hålla en referens till det limit refererar till.
 // rules: STN-21, STN-54
-// expect: not-stone: the expression also uses 'limit', which 'IScale::scale' may reach
+// expect: not-stone: the expression also reads 'limit', which 'IScale::scale' may change
 int port_and_ref_param(IScale& s, int x, const int& limit) { return s.scale(x) + limit; }
 
 // Den yttre funktionen har också en sidoeffekt.
@@ -132,7 +132,7 @@ struct Game {
   IScale& scale_;
   int score_ = 0;
   // rules: STN-21, STN-54
-  // expect: not-stone: the expression also uses 'score_', which 'IScale::scale' may reach
+  // expect: not-stone: the expression also reads 'score_', which 'IScale::scale' may change
   int next(int x) { return scale_.scale(x) + score_; }
 };
 

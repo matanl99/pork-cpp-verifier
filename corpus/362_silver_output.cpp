@@ -24,7 +24,7 @@ int area_logged(int w, int h) {
 void print_hex(unsigned v) { std::cout << std::hex << std::setw(8) << std::setfill('0') << v << std::dec << '\n'; }
 
 // rules: STN-170
-// expect: silver: assuming std::println
+// expect: silver: assuming output std::println
 void ratio(int x) {
   if (x != 0) std::println(stderr, "ratio {}", 100 / x);
 }
