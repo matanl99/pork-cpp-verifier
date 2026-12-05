@@ -30,6 +30,8 @@ ett program som inte går att lista (kraschar) eller inte har några körningar.
 
     check_runtime.py PORK CORPUS [--jobs N] [--summaries FIL] [--list]
 
+--jobs: fall parallellt (standard: halva antalet kärnor).
+
 --summaries ersätter fallens sammanfattningar (självtestet: en felaktig rad
 ska ge HOLE).
 """
@@ -106,9 +108,46 @@ def run(exe, name):
     return alarm, first.strip()
 
 
+def judge(pork, case, summaries, tmp, listing):
+    """Ett fall: domar, bygge och körningar. Ger (rader, antal, fel); main
+    skriver ut raderna i fallens ordning, så utdatan beror inte på --jobs."""
+    lines, counts, errors = [], {"HOLE": 0, "caught": 0, "quiet": 0, "ok": 0}, 0
+    files = case_files(case)
+    ver = verdicts(pork, case, files, summaries)
+    modes = ["asan"] + ([] if uses_std(files) else ["msan"])
+    for mode in modes:
+        exe = str(Path(tmp) / f"{case.stem}.{mode}")
+        ok, err = build(files, mode, exe)
+        if not ok:
+            lines.append(f"ERROR {case.name} [{mode}]: does not compile\n{err[:2000]}")
+            errors += 1
+            continue
+        listing_proc = subprocess.run([exe], capture_output=True, text=True, env=ENV)
+        names = listing_proc.stdout.split()
+        if listing_proc.returncode != 0 or not names:
+            lines.append(f"ERROR {case.name} [{mode}]: listing the runs failed (exit {listing_proc.returncode}, "
+                         f"{len(names)} runs)\n{listing_proc.stderr[:2000]}")
+            errors += 1
+            continue
+        for name in names:
+            alarm, what = run(exe, name)
+            stone, err = resolve(ver, name)
+            if err:
+                lines.append(f"ERROR {case.name} [{mode}] {name}: {err}")
+                errors += 1
+                continue
+            kind = ("HOLE" if alarm else "ok") if stone else ("caught" if alarm else "quiet")
+            counts[kind] += 1
+            if kind == "HOLE" or listing:
+                lines.append(f"{kind} {case.name} [{mode}] {name}" + (f": {what}" if alarm else ""))
+    return lines, counts, errors
+
+
 def main():
     args = sys.argv[1:]
-    jobs, summaries, listing = 4, None, "--list" in args
+    # Fallen körs parallellt (domar, bygge med ASan/MSan, körningar); inget av
+    # det kör en bevisare, och en process tar som mest ett par hundra MB.
+    jobs, summaries, listing = max(1, (os.cpu_count() or 2) // 2), None, "--list" in args
     args = [a for a in args if a != "--list"]
     if "--jobs" in args:
         i = args.index("--jobs"); jobs = int(args[i + 1]); del args[i:i + 2]
@@ -120,35 +159,12 @@ def main():
     counts = {"HOLE": 0, "caught": 0, "quiet": 0, "ok": 0}
     errors = 0
     with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(jobs) as pool:
-        for case in cases:
-            files = case_files(case)
-            ver = verdicts(pork, case, files, summaries)
-            modes = ["asan"] + ([] if uses_std(files) else ["msan"])
-            for mode in modes:
-                exe = str(Path(tmp) / f"{case.stem}.{mode}")
-                ok, err = build(files, mode, exe)
-                if not ok:
-                    print(f"ERROR {case.name} [{mode}]: does not compile\n{err[:2000]}")
-                    errors += 1
-                    continue
-                listing_proc = subprocess.run([exe], capture_output=True, text=True, env=ENV)
-                names = listing_proc.stdout.split()
-                if listing_proc.returncode != 0 or not names:
-                    print(f"ERROR {case.name} [{mode}]: listing the runs failed (exit {listing_proc.returncode}, "
-                          f"{len(names)} runs)\n{listing_proc.stderr[:2000]}")
-                    errors += 1
-                    continue
-                results = list(pool.map(lambda n: (n, *run(exe, n)), names))
-                for name, alarm, what in results:
-                    stone, err = resolve(ver, name)
-                    if err:
-                        print(f"ERROR {case.name} [{mode}] {name}: {err}")
-                        errors += 1
-                        continue
-                    kind = ("HOLE" if alarm else "ok") if stone else ("caught" if alarm else "quiet")
-                    counts[kind] += 1
-                    if kind == "HOLE" or listing:
-                        print(f"{kind} {case.name} [{mode}] {name}" + (f": {what}" if alarm else ""))
+        for lines, c, e in pool.map(lambda case: judge(pork, case, summaries, tmp, listing), cases):
+            for line in lines:
+                print(line)
+            for k, v in c.items():
+                counts[k] += v
+            errors += e
     print(f"runtime oracle: {len(cases)} cases, " + ", ".join(f"{k} {v}" for k, v in counts.items()))
     return 1 if counts["HOLE"] or errors else 0
 

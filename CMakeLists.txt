@@ -214,7 +214,7 @@ add_test(NAME corpus_esbmc
 # ASan/UBSan/_GLIBCXX_DEBUG och MSan. Stone + larm = hål.
 add_test(NAME corpus_runtime
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_runtime.py
-          $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR}/corpus --jobs 4)
+          $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR}/corpus)
 # Självtest: med en felaktig rad (push_back ogiltigförklarar inte) ska ett hål hittas.
 add_test(NAME corpus_runtime_selftest
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_runtime.py
