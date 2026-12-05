@@ -123,6 +123,7 @@ std::expected<void, std::string> LoanSummaries::parse(std::string_view text, con
       else if (*m == "resultNullIfEmpty") rule.resultNullIfEmpty = true;
       else if (*m == "keepsElements") rule.keepsElements = true;
       else if (*m == "insertsArguments") rule.insertsArguments = true;
+      else if (*m == "pairArguments") rule.pairArguments = true;
       else if (*m == "swaps") rule.swaps = true;
       else if (*m == "exchanges") rule.exchanges = true;
       else if (*m == "copiesIn") rule.copiesIn = true;
@@ -147,8 +148,9 @@ std::expected<void, std::string> LoanSummaries::parse(std::string_view text, con
         rule.resultIn = i;
       else return fail("unknown modifier '" + *m +
                        "' (position, range, consumes, forwards, copies, interval(i,j) with i < j, sameAs(i,j) with i < j, before(i,j) and after(i,j) with i < j, resultIn(i), "
-                       "nonEmpty, resultNonEmpty, resultNullIfEmpty, keepsElements, insertsArguments, swaps, exchanges, copiesIn, keepsValues, invalidatesIterators, resets, holdsWhole)");
+                       "nonEmpty, resultNonEmpty, resultNullIfEmpty, keepsElements, insertsArguments, pairArguments, swaps, exchanges, copiesIn, keepsValues, invalidatesIterators, resets, holdsWhole)");
     }
+    if (rule.pairArguments && !rule.insertsArguments) return fail("pairArguments needs insertsArguments");
     if (rule.invalidatesIterators && rule.effect != LoanEffect::insert)
       return fail("invalidatesIterators needs the effect insert");
     // C9 (granskning 2026-12-04): en modifierare som ändrar eller flyttar

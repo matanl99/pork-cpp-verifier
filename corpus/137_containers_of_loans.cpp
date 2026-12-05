@@ -204,8 +204,8 @@ int reference_wrapper_element() {
   return v[0].get();
 }
 
-// rules: STN-93
-// expect: not-stone: loans: 'm' borrows a temporary
+// rules: STN-93, STN-168
+// expect: not-stone: loans: 'm' borrows 'k[*]', which goes out of scope
 int reference_wrapper_in_map() {
   std::map<int, std::reference_wrapper<const int>> m;
   {

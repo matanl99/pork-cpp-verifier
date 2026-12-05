@@ -2035,3 +2035,12 @@ assignment, argument, return), the value shall itself have such a type
 (begin()/end(), another iterator, `it + n`) or be a null pointer: spelling
 `&x` or `a.data()` as an iterator does not make it a position in a
 container, and arithmetic on it is pointer arithmetic.
+
+STN-168  Keys copied into a map
+When a std map (map, multimap, unordered_map, unordered_multimap) gets a new
+element from emplace, emplace_hint or try_emplace with exactly two arguments
+after the position, the first not std::piecewise_construct, the element is
+constructed as pair(a0, a1) ([pairs.pair]): a0 shall be taken to initialize the
+key and a1 the mapped value, and an argument that initializes a part whose type
+holds no loans (std::string) shall store no loan in the container. Other forms
+stay as STN-93: every argument may be stored in the element.

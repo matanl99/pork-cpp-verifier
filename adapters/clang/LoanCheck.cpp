@@ -3133,7 +3133,8 @@ class LoanChecker {
       }
       // Också insättning (std::deque, std::list, std::map): de nya elementen
       // kan hålla lån ur argumenten.
-      if (effect == Effect::standard || effect == Effect::insert) storedByCall(ops, md, rule.exchanges || rule.copiesIn, call, s);
+      if (effect == Effect::standard || effect == Effect::insert)
+        storedByCall(ops, md, rule.exchanges || rule.copiesIn, call, s, pairParts(ops, rule));
     }
     if (md != nullptr && md->getParent()->isLambda() && !ops.empty() && ops.front().object) {
       storedByLambda(*md, ops, call, s);
@@ -3161,8 +3162,34 @@ class LoanChecker {
   // lokal variabel får lånen; en parameter eller *this får inga lån av något som
   // inte överlever funktionen, och sammanfattningen blir okänd (anroparna ser då
   // samma effekt); annat kan modellen inte följa.
+  // STN-168: emplace(k, v) i en map (`pairArguments` i std.txt) med exakt två
+  // argument efter en eventuell position, och inte piecewise_construct:
+  // elementet är pair(k, v) ([pairs.pair]). Svaret: argumentet -> den del av
+  // value_type det initierar. Tomt = okänt, hela elementet (som förut).
+  std::map<const Expr*, QualType> pairParts(const std::vector<Operand>& ops, const LoanRule& rule) const {
+    if (!rule.pairArguments || ops.empty() || !ops.front().object) return {};
+    std::vector<const Expr*> args;
+    for (const Operand& o : ops)
+      if (!o.object) args.push_back(o.e);
+    if (rule.position && !args.empty()) args.erase(args.begin());
+    if (args.size() != 2) return {};
+    QualType first = args[0]->getType().getNonReferenceType().getCanonicalType().getUnqualifiedType();
+    if (const CXXRecordDecl* rd = first->getAsCXXRecordDecl();
+        rd != nullptr && inStd(*rd) && rd->getName() == "piecewise_construct_t")
+      return {};
+    QualType target = ops.front().e->getType();
+    if (target->isPointerType()) target = target->getPointeeType();
+    const auto* pair = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
+        valueType(target).isNull() ? nullptr : valueType(target).getCanonicalType()->getAsCXXRecordDecl());
+    if (pair == nullptr || !inStd(*pair) || pair->getName() != "pair" || pair->getTemplateArgs().size() != 2 ||
+        pair->getTemplateArgs()[0].getKind() != TemplateArgument::Type ||
+        pair->getTemplateArgs()[1].getKind() != TemplateArgument::Type)
+      return {};
+    return {{args[0], pair->getTemplateArgs()[0].getAsType()}, {args[1], pair->getTemplateArgs()[1].getAsType()}};
+  }
+
   void storedByCall(const std::vector<Operand>& ops, const CXXMethodDecl* md, bool exchanges, const Expr* call,
-                    State& s) {
+                    State& s, const std::map<const Expr*, QualType>& parts = {}) {
     for (std::size_t k = 0; k < ops.size(); ++k) {
       const Operand& o = ops[k];
       QualType target;
@@ -3212,6 +3239,10 @@ class LoanChecker {
       for (std::size_t j = 0; j < ops.size(); ++j) {
         if (j == k) continue;
         const Operand& other = ops[j];
+        // STN-168: en del av elementet vars typ inte bär lån kan inte referera
+        // till något (`m.emplace(std::string_view(s), v)` i map<std::string, V>).
+        if (o.object)
+          if (auto part = parts.find(other.e); part != parts.end() && !types_.loanBearing(part->second)) continue;
         bool copied = elementCopy && iteratorType(other.e->getType());
         if (elementCopy && !copied) {
           // Ett värde av målets typ (fill): det det håller, inte det självt.
@@ -3252,6 +3283,12 @@ class LoanChecker {
         // insert({k, v})): elementet håller det argumentet håller, inte ett
         // lån av argumentet självt (som kan vara en temporär).
         if (o.object && operandLoanBearing(other) && copiesElement(target, other.e->getType())) continue;
+        // STN-168: ett argument av samma typ som delen det initierar kopieras in.
+        if (auto part = parts.find(other.e);
+            part != parts.end() && operandLoanBearing(other) &&
+            fd_.getASTContext().hasSameUnqualifiedType(part->second.getCanonicalType(),
+                                                       other.e->getType().getNonReferenceType().getCanonicalType()))
+          continue;
         // En implicit eller std-tilldelning av ett lånebärande objekt
         // (`cs[0] = Cursor{t, 0}`): en medlemsvis kopia av det argumentet håller.
         if (o.object && md != nullptr && (md->isCopyAssignmentOperator() || md->isMoveAssignmentOperator()) &&

@@ -70,6 +70,11 @@ namespace pork {
 //             keepsElements  inga nya element och inga befintliga töms (erase, clear)
 //             insertsArguments  nya element konstrueras ur argumenten, befintliga
 //                       behålls (push_back); utan argument är det nya elementet tomt
+//             pairArguments  (med insertsArguments) med exakt två argument efter
+//                       en position, och inte piecewise_construct, konstrueras
+//                       elementet som pair(a0, a1): a0 initierar first (nyckeln),
+//                       a1 second. Ett argument lagrar inget lån i en del vars
+//                       typ inte bär lån (STN-168, [pairs.pair])
 //             swaps     de två operanderna byter innehåll (swap)
 //             exchanges exchange(obj, v): v kopieras eller flyttas in i obj (obj får
 //                       det v håller, inte ett lån av v), resultatet är det obj höll
@@ -129,6 +134,7 @@ struct LoanRule {
   bool resultNullIfEmpty = false;
   bool keepsElements = false;
   bool insertsArguments = false;
+  bool pairArguments = false;
   bool swaps = false;
   bool exchanges = false;
   bool copiesIn = false;

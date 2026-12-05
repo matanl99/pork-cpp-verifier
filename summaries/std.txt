@@ -92,12 +92,20 @@ owner resize : default copies
 
 # [associative.reqmts.general]/[list.modifiers]: insättning ogiltigförklarar
 # inga iteratorer eller referenser (noder flyttas inte).
-owner std::map::insert std::map::emplace std::map::try_emplace : insert insertsArguments
-owner std::multimap::insert std::multimap::emplace : insert insertsArguments
+# STN-168, [pairs.pair], [map.modifiers]: emplace(k, v) och try_emplace(k, v)
+# med två argument konstruerar elementet som pair(k, v): k blir nyckeln, v
+# värdet (pairArguments). Andra antal argument och piecewise_construct: som
+# insertsArguments.
+owner std::map::insert : insert insertsArguments
+owner std::map::emplace std::map::try_emplace : insert insertsArguments pairArguments
+owner std::multimap::insert : insert insertsArguments
+owner std::multimap::emplace : insert insertsArguments pairArguments
 owner std::set::insert std::set::emplace : insert insertsArguments
 owner std::multiset::insert std::multiset::emplace : insert insertsArguments
-owner std::map::insert(iterator,...) std::map::emplace_hint(iterator,...) std::map::try_emplace(iterator,...) : insert position insertsArguments
-owner std::multimap::insert(iterator,...) std::multimap::emplace_hint(iterator,...) : insert position insertsArguments
+owner std::map::insert(iterator,...) : insert position insertsArguments
+owner std::map::emplace_hint(iterator,...) std::map::try_emplace(iterator,...) : insert position insertsArguments pairArguments
+owner std::multimap::insert(iterator,...) : insert position insertsArguments
+owner std::multimap::emplace_hint(iterator,...) : insert position insertsArguments pairArguments
 owner std::set::insert(iterator,...) std::set::emplace_hint(iterator,...) : insert position insertsArguments
 owner std::multiset::insert(iterator,...) std::multiset::emplace_hint(iterator,...) : insert position insertsArguments
 # STN-137, [associative.reqmts] a.insert(i, j): [i, j) är ett intervall som
@@ -122,10 +130,14 @@ owner std::forward_list::sort std::forward_list::reverse : insert keepsElements
 # ett befintligt element och får ingen rad.
 owner std::deque::push_back std::deque::push_front : insert copies insertsArguments keepsValues invalidatesIterators
 owner std::deque::emplace_back std::deque::emplace_front : insert insertsArguments keepsValues invalidatesIterators
-owner std::unordered_map::insert std::unordered_map::emplace std::unordered_map::try_emplace : insert insertsArguments invalidatesIterators
-owner std::unordered_map::insert(iterator,...) std::unordered_map::emplace_hint(iterator,...) std::unordered_map::try_emplace(iterator,...) : insert position insertsArguments invalidatesIterators
-owner std::unordered_multimap::insert std::unordered_multimap::emplace : insert insertsArguments invalidatesIterators
-owner std::unordered_multimap::insert(iterator,...) std::unordered_multimap::emplace_hint(iterator,...) : insert position insertsArguments invalidatesIterators
+owner std::unordered_map::insert : insert insertsArguments invalidatesIterators
+owner std::unordered_map::emplace std::unordered_map::try_emplace : insert insertsArguments pairArguments invalidatesIterators
+owner std::unordered_map::insert(iterator,...) : insert position insertsArguments invalidatesIterators
+owner std::unordered_map::emplace_hint(iterator,...) std::unordered_map::try_emplace(iterator,...) : insert position insertsArguments pairArguments invalidatesIterators
+owner std::unordered_multimap::insert : insert insertsArguments invalidatesIterators
+owner std::unordered_multimap::emplace : insert insertsArguments pairArguments invalidatesIterators
+owner std::unordered_multimap::insert(iterator,...) : insert position insertsArguments invalidatesIterators
+owner std::unordered_multimap::emplace_hint(iterator,...) : insert position insertsArguments pairArguments invalidatesIterators
 owner std::unordered_set::insert std::unordered_set::emplace : insert insertsArguments invalidatesIterators
 owner std::unordered_set::insert(iterator,...) std::unordered_set::emplace_hint(iterator,...) : insert position insertsArguments invalidatesIterators
 owner std::unordered_multiset::insert std::unordered_multiset::emplace : insert insertsArguments invalidatesIterators

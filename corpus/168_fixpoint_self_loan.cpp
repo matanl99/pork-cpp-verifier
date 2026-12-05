@@ -21,14 +21,30 @@ struct Node {
   std::string_view tag;
 };
 
-// rules: STN-62, STN-110
-// expect: not-stone: loans: passes 'value', which borrows its own 'value[*]', to 'std::map<std::basic_string<char>, Node>::emplace', which may move it
+// Sedan STN-168 håller elementet det `value` håller (inget), inte ett lån av
+// `value`: tag sätts aldrig, så inget lånar ur sig självt.
+// rules: STN-62, STN-168
+// expect: stone: assuming
 std::size_t make_deep(int depth) {
   Node value{};
   for (int i = depth; i > 0; --i) {
     std::map<std::string, Node> object;
     object.emplace(std::string("k"), std::move(value));
     value = Node(std::move(object));
+  }
+  return value.kids.size();
+}
+
+// Samma loop där tag pekar in i de egna barnen: nu lånar value ur sig självt.
+// rules: STN-62, STN-110
+// expect: not-stone: loans: passes 'value', which borrows its own 'value.kids[*].first[*]', to 'std::map<std::basic_string<char>, Node>::emplace', which may move it
+std::size_t make_deep_tagged(int depth) {
+  Node value{};
+  for (int i = depth; i > 0; --i) {
+    std::map<std::string, Node> object;
+    object.emplace(std::string("k"), std::move(value));
+    value = Node(std::move(object));
+    value.tag = value.kids.begin()->first;
   }
   return value.kids.size();
 }
