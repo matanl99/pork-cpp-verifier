@@ -58,8 +58,8 @@ SLV-13  std::vector access out of range (operator[], at, front, back on an
 SLV-14  std::optional access without a value (operator*, ->, value)
 SLV-15  std::span access out of range
 SLV-16  A loop or recursion that needs more than --unwind iterations
-SLV-44  Owned array access out of range (STN-75; see below)
-Each of SLV-5..16 and SLV-44 shall be a check: if some input satisfying the
+Each of SLV-5..16 shall be a check, and so shall the index check on owned
+arrays (STN-75, SLV-44 below): if some input satisfying the
 preconditions can reach it, the function shall not be Silver, with the
 finding and its source line. SLV-16 holds also for a loop without statements
 (`while (k != 0) {}`), which the provers would otherwise turn into an

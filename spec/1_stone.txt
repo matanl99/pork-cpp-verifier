@@ -1227,7 +1227,7 @@ before it returns, in the calling thread and one call at a time (`calls`;
 `std::sort(b, e, [](const T& a, const T& b) { ... })`), or a local lambda
 variable copied there (`std::ranges::find_if(r, same_kind)`), if it
 satisfies STN-40 and writes nothing it captures by reference (except as
-STN-154 allows): the std function keeps and calls a copy, and such a write
+allowed by STN-154): the std function keeps and calls a copy, and such a write
 would not show in the call. An overload whose first parameter is an
 execution policy (`std::execution::par`, also `seq`) is never marked. A std
 function that stores the callable and calls it later (a view adaptor, the
@@ -1458,7 +1458,13 @@ copy borrows the source, which is checked as any loan), and so is a move of an
 object whose loans point elsewhere. A function with a summary is checked
 against what its summary changes, as before.
 
-STN-113  [[noreturn]] functions that may return  [rejects]
+STN-111  (removed)
+A draft that made a class with `[[gsl::Pointer]]` (or a line `view C` in
+the trust file) a loan value and trusted all its methods with a default
+summary. Never in force: the attribute is the author's claim, the summary
+a guess, and it would trust the whole class at once.
+
+STN-113  Functions declared noreturn that may return  [rejects]
 A function with a body declared [[noreturn]] (also `__attribute__((noreturn))`
 and `_Noreturn`) shall not be able to reach its end: every path shall end in a
 call of another [[noreturn]] function or in a throw (`not-stone: [[noreturn]]
@@ -1796,7 +1802,7 @@ the result borrows a's elements, as p does, and not the arguments. `auto it =
 v.insert(v.begin(), 7);` is accepted (the temporary 7 is copied into v);
 changing v while it is used later is still rejected.
 
-STN-139  A lambda that only reads its captures  [accepts]
+STN-139  A lambda that only reads its captures
 When the loan summary of a lambda's call operator is known and records no
 write through a reference field or through what something holds, and no
 write or stored loan in the closure object, the call shall not make what
@@ -1805,7 +1811,7 @@ w.s.size() + v.size(); }`). A write to a captured variable makes the summary
 unknown (its root belongs to another function), and then STN-116 applies;
 non-const reference arguments are targets as before.
 
-STN-140  Own functions that never return null  [accepts]
+STN-140  Own functions that never return null
 A call of an own function returning a pointer shall be non-null when the
 function's loan summary is known and every return value in it is non-null
 by STN-112 (`&x`, `cond ? &a : &b`, the result of another such function).
@@ -1814,7 +1820,7 @@ function, a function without a definition in the translation unit and a
 call inside the recursion that computes the summary keep STN-112: the
 result may be null.
 
-STN-141  std::exchange  [accepts]
+STN-141  std::exchange
 std::exchange(obj, new_val) ([utility.exchange]) shall be summarised as
 moving new_val into obj and returning obj's old value: the result holds
 what obj held before the call, not a loan of new_val (a temporary such as
@@ -1824,12 +1830,12 @@ the call, and obj is null exactly when new_val was (STN-112). A std call
 without such a rule that may write a pointer through a reference leaves the
 pointer possibly null (`std::ranges::swap(p, z)`).
 
-STN-142  More iterator pairs and insert iterators  [accepts]
+STN-142  More iterator pairs and insert iterators
 summaries/std.txt shall describe std::basic_string::replace(i1, i2, j1,
 j2) ([string.replace]) with (i1, i2) a range in the string and (j1, j2) a
 range anywhere, also in the string: STN-74 does not require a parameter that
-starts an interval other than the first to point into the object, while
-STN-137 still requires each interval to lie in one object.
+starts an interval other than the first to point into the object, while each
+interval must still lie in one object (STN-137).
 std::forward_list::insert_after(p, i, j) shall be treated as insert, and
 before_begin() as an access. A method of a std class that is neither
 [[gsl::Owner]] nor [[gsl::Pointer]] shall be summarised only by a row with
@@ -1838,7 +1844,7 @@ its qualified name: the insert iterators' operator* returns *this
 the container holds what the value holds, not a loan of the value
 (copiesIn).
 
-STN-143  if consteval  [accepts]
+STN-143  if consteval
 An `if consteval` or `if !consteval` statement ([stmt.if]) shall be allowed;
 both branches are checked like other statements, also the one that only
 runs during constant evaluation.
@@ -1890,6 +1896,9 @@ type (`std::pair<Peek, int>{Peek{}, 1}`) is a copy even when another
 element is a user type. An argument of an empty std class (an allocator)
 to a std constructor is a copy.
 
+STN-149  (removed)
+Number skipped: no requirement was written under it.
+
 STN-150  std::string::replace with an iterator range and a replacement
 When s.replace(i1, i2, ...) is called with a replacement that is not an
 iterator pair (str, s, (s, n), (n, c), il; [string.replace]), the loan
@@ -1918,7 +1927,7 @@ namespace std (STN-109): a call of f does not write through a hidden
 reference. `arguments N::*` states it for all members of N. The assumption
 shall be reported as `arguments f`. Code that a std function runs, such as
 a comparator or a hash, is a call of the function that runs it (STN-67), so
-STN-109 follows it.
+the rule in STN-109 follows it.
 
 STN-153  Reading a const view through iterators and std functions
 Under STN-123, a non-const local (not a reference, not a structured binding)

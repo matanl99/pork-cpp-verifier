@@ -85,7 +85,9 @@ PORK_ARGS = re.compile(r"//\s*pork-args:\s*(.+?)\s*$")
 STD = re.compile(r"//\s*std:\s*(c\+\+\d\d)\s*$")
 RULES = re.compile(r"//\s*rules:\s*(.+?)\s*$")
 LOANS = re.compile(r"//\s*loans:\s*(ok|rejected)(?::\s*(.+?))?\s*$")  # tests/check_loans.py
-RULE_ID = re.compile(r"^((?:STN|SLV|BRZ)-\d+)\s+(.*)$")
+# En rubrik har två blanksteg efter id:t; en brödtextrad som börjar med ett id
+# (radbrytning mitt i en mening) är ingen rubrik.
+RULE_ID = re.compile(r"^((?:STN|SLV|BRZ)-\d+)\s{2,}(\S.*)$")
 VIOLATION = re.compile(r"^(.*):(\d+):(\d+): error: (?:'(.+?)' (?:is marked pork::stone|does not meet PORK_DEPENDS)"
                        r"|PORK_DEPENDS in .+ (?:is outside a function body|must come before all other statements))")
 
@@ -137,19 +139,24 @@ class Rule:
 def load_rules(spec):
     """Regelkatalogen i spec/*.txt: ID -> Rule. Rubrikraden kan sluta med
     `[allows]`/`[rejects]` och `[test: A.B, ctest_namn]`. Borttagna regler har
-    rubriken "(removed)"."""
-    rules = {}
+    rubriken "(removed)". Returnerar (regler, fel): samma id två gånger och en
+    okänd tagg sist i rubriken (`[accepts]`) är fel."""
+    rules, errors = {}, []
     for f in sorted(spec.glob("*.txt")):
-        for line in f.read_text().splitlines():
+        for n, line in enumerate(f.read_text().splitlines(), start=1):
             if m := RULE_ID.match(line):
+                if m.group(1) in rules:
+                    errors.append(f"{f.name}:{n}: {m.group(1)} has a second heading")
                 rule = Rule(MARK.sub("", m.group(2)).strip())
+                if tag := re.search(r"\[[^\]]*\]$", rule.title):
+                    errors.append(f"{f.name}:{n}: {m.group(1)}: unknown tag {tag.group(0)}")
                 for mark in MARK.findall(m.group(2)):
                     if mark.startswith("test:"):
                         rule.tests += [t.strip() for t in mark[5:].split(",") if t.strip()]
                     else:
                         rule.polarity = mark
                 rules[m.group(1)] = rule
-    return rules
+    return rules, errors
 
 
 def known_tests(repo):
@@ -186,8 +193,8 @@ def rule_tags(files):
 
 def check_rules(corpus, spec):
     """--rules: omärkta fall och okända/borttagna regel-ID:n är fel; skriver täckningen."""
-    rules = load_rules(spec)
-    errors, untagged = [], 0
+    rules, errors = load_rules(spec)
+    untagged = 0
     cover = {r: [0, 0, set()] for r in rules}  # godtas, underkänns, filer
     for case in sorted(corpus.iterdir()):
         files = case_files(case)
