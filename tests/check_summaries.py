@@ -241,6 +241,42 @@ MSAN_FLAGS = ["-std=c++23", "-O0", "-g", "-fsanitize=memory", "-fsanitize-memory
               "-fno-omit-frame-pointer"]
 
 
+# P-32 (STN-112): rader med `resultNullIfEmpty` på vector, span och
+# string_view säger att data() är null bara när objektet är tomt. Proven körs
+# med en tom vektor (inga argument): utan kontroll avrefererar de null och
+# ASan larmar, så pork måste avvisa; med kontroll ska pork godta och
+# körningen vara ren.
+DATAS = [
+    ("vector.checked", "if (!v.empty()) s = *v.data();"),
+    ("vector.size_checked", "if (v.size() > 0) s = *v.data();"),
+    ("vector.unchecked", "s = *v.data();"),
+    ("span.checked", "std::span<int> sp{v};\n  if (sp.size() != 0) s = *sp.data();"),
+    ("span.from_checked", "if (v.empty()) return 0;\n  std::span<int> sp{v};\n  s = *sp.data();"),
+    ("span.unchecked", "std::span<int> sp{v};\n  s = *sp.data();"),
+    ("view.checked", "std::string_view sv;\n  if (!sv.empty()) s = *sv.data();"),
+    ("view.unchecked", "std::string_view sv;\n  s = *sv.data();"),
+]
+
+DATA_PROBE = """\
+#include <span>
+#include <string_view>
+#include <vector>
+
+int {fn}(std::vector<int>& v) {{
+  int s = 0;
+  {body}
+  return s;
+}}
+
+int main(int argc, char**) {{
+  std::vector<int> v(static_cast<std::size_t>(argc - 1));  // tom utan argument
+  volatile int sink = {fn}(v);
+  (void)sink;
+  return 0;
+}}
+"""
+
+
 def probe_name(name: str) -> str:
     # Unikt per program: pork slår ihop funktioner med samma USR över TU:er.
     return "probe_" + re.sub(r"\W", "_", name)
@@ -274,6 +310,8 @@ def programs():
             yield f"{cname}.{pname}", src
     for iname, body in INITS:
         yield f"init.{iname}", INIT_PROBE.format(fn=probe_name(f"init.{iname}"), body=body)
+    for dname, body in DATAS:
+        yield f"data.{dname}", DATA_PROBE.format(fn=probe_name(f"data.{dname}"), body=body)
 
 
 def build_and_run(path: Path):

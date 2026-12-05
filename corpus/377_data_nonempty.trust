@@ -1,0 +1,12 @@
+type std::vector
+std::vector::*
+type std::allocator
+std::allocator::*
+type std::span
+std::span::*
+type std::array
+std::array::*
+type std::basic_string_view
+std::basic_string_view::*
+type std::char_traits
+std::char_traits::*

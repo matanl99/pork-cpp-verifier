@@ -42,6 +42,12 @@ owner <ctor>(iterator,iterator,...) : default interval(0,1)
 # Åtkomst lånar element (ägd lagring) utan att ändra behållaren.
 owner begin end cbegin cend rbegin rend crbegin crend : access
 owner front back data at find lower_bound upper_bound equal_range value : access
+# P-32 (STN-112), [vector.data], [span.obs], [string.view.access]: data() kan
+# vara null bara när objektet är tomt; lånemodellen följer tomheten
+# (kontroller, span/vy ur ett icke-tomt objekt). [string.accessors]: en
+# std::string har alltid sin NUL, så dess data() är aldrig null (ingen rad).
+owner std::vector::data : access resultNullIfEmpty
+pointer std::span::data std::basic_string_view::data : access resultNullIfEmpty
 owner operator[] operator* operator-> : access
 # [map.access], [unord.map.elem]: operator[] sätter in om nyckeln saknas.
 # I map flyttas inga noder ([associative.reqmts.general]); unordered_map kan

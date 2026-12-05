@@ -488,6 +488,13 @@ void caller(Node& a, const Node* maybe) {
 - **Null** följs av lånemodellen (STN-89): `&x`, `this` och en strängliteral är aldrig null;
   `nullptr`, `std::get_if` och en egen funktion som returnerar en pekare kan vara null; en
   kontroll (`if (p)`, `p != nullptr`, `&&`, `?:`) gör den icke-null på grenen.
+- **`data()`** (P-32) på `std::vector`, `std::span` och `std::string_view` är null bara när
+  objektet är tomt. Det är icke-null efter en kontroll (`!v.empty()`, `v.size() != 0`,
+  `v.size() > 0`) eller när storleken står i typen (`std::array<T, N>`, `std::span<T, N>`,
+  N > 0). En span eller vy som byggs ur ett icke-tomt objekt är också icke-tom. En parameter
+  får vara tom vid ingången, så det blir inget krav på anroparen. Varje ändring av objektet,
+  och varje anrop som får ändra det, glömmer kontrollen. En funktion med en lambda som fångar
+  med referens eller fångar `this` följer inte tomheten alls.
 - **Krav i domen:** en funktion som avrefererar, skickar vidare eller kopierar en
   pekarparameter innan den kontrollerat den förutsätter att den inte är null:
   `stone: requires non-null 'n'`. Anroparna kontrolleras mot det; egen kod utan
