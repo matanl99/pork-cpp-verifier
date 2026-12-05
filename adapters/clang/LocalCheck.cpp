@@ -4584,18 +4584,6 @@ class Checker {
     return ch.getKind() == TemplateArgument::Type && ch.getAsType()->isSpecificBuiltinType(BuiltinType::Char_S);
   }
 
-  // Under konverteringar och temporärer, men inte under ett ConstantExpr
-  // (IgnoreImplicit tar bort det också).
-  static const Expr* withoutConversions(const Expr* e) {
-    for (;;) {
-      e = e->IgnoreParens();
-      if (const auto* x = dyn_cast<ImplicitCastExpr>(e)) e = x->getSubExpr();
-      else if (const auto* x = dyn_cast<MaterializeTemporaryExpr>(e)) e = x->getSubExpr();
-      else if (const auto* x = dyn_cast<CXXBindTemporaryExpr>(e)) e = x->getSubExpr();
-      else return e;
-    }
-  }
-
   Reason formatArguments(const CallParts& c) {
     if (!formatOutput(*c.callee)) return std::nullopt;
     std::string name = trustName(*c.callee);

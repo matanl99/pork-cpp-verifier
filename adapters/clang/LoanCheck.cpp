@@ -759,17 +759,6 @@ class LoanChecker {
     return s;
   }
 
-  // Under konverteringar och temporärer, men inte under ett ConstantExpr.
-  static const Expr* withoutConversions(const Expr* e) {
-    for (;;) {
-      e = e->IgnoreParens();
-      if (const auto* x = dyn_cast<ImplicitCastExpr>(e)) e = x->getSubExpr();
-      else if (const auto* x = dyn_cast<MaterializeTemporaryExpr>(e)) e = x->getSubExpr();
-      else if (const auto* x = dyn_cast<CXXBindTemporaryExpr>(e)) e = x->getSubExpr();
-      else return e;
-    }
-  }
-
   void fail(const Stmt* at, std::string why) {
     if (!checking_ || error_) return;
     // Implicita noder (en arrayfyllare i `{}`) saknar plats: då ingen rad.

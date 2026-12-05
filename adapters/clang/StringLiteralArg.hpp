@@ -45,6 +45,19 @@ inline const clang::StringLiteral* stringLiteralArg(const clang::Expr* arg, clan
   return lit;
 }
 
+// Under konverteringar och temporärer, men inte under ett ConstantExpr
+// (IgnoreImplicit tar bort det också).
+inline const clang::Expr* withoutConversions(const clang::Expr* e) {
+  using namespace clang;
+  for (;;) {
+    e = e->IgnoreParens();
+    if (const auto* x = dyn_cast<ImplicitCastExpr>(e)) e = x->getSubExpr();
+    else if (const auto* x = dyn_cast<MaterializeTemporaryExpr>(e)) e = x->getSubExpr();
+    else if (const auto* x = dyn_cast<CXXBindTemporaryExpr>(e)) e = x->getSubExpr();
+    else return e;
+  }
+}
+
 // P-49 (STN-29): formatsträngen i `std::format("n = {}", n)`. Ett
 // consteval-anrop (ConstantExpr) av konstruktorn för std::basic_format_string
 // (eller fmt:s motsvarighet, STN-170) i en systemheader, med en vanlig strängliteral som enda argument. Det körs

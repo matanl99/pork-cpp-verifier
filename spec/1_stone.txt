@@ -2206,5 +2206,17 @@ program's data, as for the standard streams above. A user inserter
 or by const reference, may be a step of a chain; it is a call like any
 other, so the chain is Stone only if the inserter is. The inserter may
 return only `out`, itself or as the leftmost operand of a chain
-(`return out << x.value;`). Bronze does not compute the flow of a function
-with an output statement, and Silver does not translate it.
+(`return out << x.value;`).
+
+An output statement (a chain as above, or a call of std::print, std::println,
+fmt::print or fmt::println as a statement) reads its arguments and writes
+none of the function's places. Bronze counts it as a call with an effect
+outside the program's objects (BRZ-7: it is not a statement without
+effect), and a PORK_DEPENDS requirement is not affected by what is printed.
+Silver translates it as the evaluation of its arguments, which are proved as
+any expression: an overflow or a division by zero in an argument is a
+run-time error. That writing succeeds and throws nothing is part of the
+assumption (`output ...`, or the trust in std::println): pork cannot know
+whether std throws, as with std::bad_alloc. Silver does not translate a
+`std::ostream&` parameter or a user inserter yet, nor std::format as a
+value.

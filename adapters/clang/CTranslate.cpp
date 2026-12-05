@@ -11,6 +11,7 @@
 #include "PlainAggregate.hpp"
 #include "LocalCheck.hpp"
 #include "Span.hpp"
+#include "StdOutput.hpp"
 #include "StringLiteralArg.hpp"
 #include "VectorBool.hpp"
 
@@ -6270,6 +6271,56 @@ class Translator {
     return mark.empty() ? b : "{\n" + mark + b + "}\n";
   }
 
+  // STN-170 (Silver): en utskriftssats har inget eget körtidsfel. Det som
+  // skrivs är ingenting i programmets data; argumenten utvärderas och bevisas
+  // som andra uttryck (`(void)(w * h);`). Att skrivningen lyckas och inte
+  // kastar (std::println: std::system_error) ingår i antagandet `output ...`
+  // och i betron på std::println. Inte en std::ostream&-parameter eller en
+  // egen inserterare än. nullopt: ingen utskriftssats.
+  std::optional<Text> outputStatement(const Expr* e) {
+    e = e->IgnoreParenImpCasts();
+    std::vector<const Expr*> values;
+    if (insertionStep(e) != nullptr) {
+      std::string stream = insertionStream(e);
+      if (stream.empty()) return std::nullopt;
+      if (stream == "std::ostream&")
+        return Text(fail("output to a std::ostream& parameter is not translated yet (STN-170)"));
+      for (const Expr* x = e; const CXXOperatorCallExpr* oc = insertionStep(x->IgnoreParenImpCasts());
+           x = oc->getArg(0)) {
+        const FunctionDecl* fd = oc->getDirectCallee();
+        if (!sm_.isInSystemHeader(fd->getLocation()))
+          return Text(fail("a user inserter '" + displayName(*fd) + "' is not translated yet (STN-170)"));
+        values.push_back(oc->getArg(1));
+      }
+      std::reverse(values.begin(), values.end());
+    } else if (const auto* call = dyn_cast<CallExpr>(e)) {
+      const FunctionDecl* fd = call->getDirectCallee();
+      if (fd == nullptr || !sm_.isInSystemHeader(fd->getLocation())) return std::nullopt;
+      std::string n = fd->getQualifiedNameAsString();
+      if (n != "std::print" && n != "std::println" && n != "fmt::print" && n != "fmt::println") return std::nullopt;
+      for (const Expr* a : call->arguments()) {
+        if (standardFile(a) || formatStringFromLiteral(withoutConversions(a))) continue;
+        values.push_back(a);
+      }
+    } else {
+      return std::nullopt;
+    }
+    std::string out;
+    for (const Expr* v : values) {
+      const Expr* x = v->IgnoreParenImpCasts();
+      if (const auto* dr = dyn_cast<DeclRefExpr>(x); dr != nullptr && isa<FunctionDecl>(dr->getDecl())) continue;
+      if (isa<StringLiteral, CharacterLiteral>(x)) continue;
+      if (const auto* m = dyn_cast<CallExpr>(v->IgnoreImplicit()); m != nullptr && m->getNumArgs() == 1)
+        if (const FunctionDecl* fd = m->getDirectCallee(); fd != nullptr && sm_.isInSystemHeader(fd->getLocation())) {
+          std::string mn = fd->getQualifiedNameAsString();
+          if (mn == "std::setw" || mn == "std::setfill" || mn == "std::setprecision") x = m->getArg(0);
+        }
+      TRY(t, expr(x));
+      out += "(void)(" + t + ");\n";
+    }
+    return Text(out.empty() ? std::string(";\n") : out);
+  }
+
   Text stmt(const Stmt* s) {
     s = withoutHints(s);
     if (s == nullptr) return std::string();
@@ -6308,6 +6359,10 @@ class Translator {
           if (const CXXRecordDecl* rd = op->getType()->getAsCXXRecordDecl()) type = rd->getQualifiedNameAsString();
         // Ett block: som ensam gren i en if gäller antagandet bara där.
         return "{\n" + at + "__CPROVER_assert(0, " + quoted("throw " + type + " is reachable") + ");\n__CPROVER_assume(0);\n}\n";
+      }
+      if (auto out = outputStatement(inner)) {
+        if (!*out) return *out;
+        return at + **out;
       }
       TRY(x, expr(e));
       return at + x + ";\n";

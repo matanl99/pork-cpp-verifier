@@ -1,4 +1,6 @@
 #include "FlowBuild.hpp"
+#include "StdOutput.hpp"
+#include "StringLiteralArg.hpp"
 
 #include "Dispatch.hpp"
 #include "EnumSwitch.hpp"
@@ -1338,6 +1340,10 @@ class Builder {
     }
   arguments:
     for (unsigned i = 0; i < args.size(); ++i) {
+      // STN-170: `std::println(stderr, ...)`: strömmen är ingen plats.
+      if (i == 0 && standardFile(args[i])) continue;
+      // P-49: formatsträngen är en konstant som bara lånar en literal.
+      if (formatStringFromLiteral(withoutConversions(args[i]))) continue;
       if (const LambdaExpr* le = lambdaArgument(args[i])) {
         if (!lambda(*le, fc)) return {};
         continue;
@@ -1531,6 +1537,16 @@ class Builder {
           callee != nullptr && isContractHelper(*callee))
         return;
     if (const auto* r = dyn_cast<ReturnStmt>(s)) {
+      // STN-170: en inserterare returnerar sin ström (`return out << x;`):
+      // utskriften, och ett resultat som inte är något av programmets värden.
+      if (const Expr* rv = r->getRetValue(); rv != nullptr && isOutputStreamRef(fd_.getReturnType())) {
+        const Expr* inner = rv->IgnoreParens();
+        if (const auto* fe = dyn_cast<FullExpr>(inner)) inner = fe->getSubExpr();
+        if (!streamParameter(inner).empty() || outputStatement(inner)) {
+          block_->stmts.push_back({FlowStmt::Kind::ret, {}, {}, {}, {}});
+          return;
+        }
+      }
       FlowValues v = eval(r->getRetValue());
       block_->stmts.push_back({FlowStmt::Kind::ret, {}, std::move(v), {}, {}});
       return;
@@ -1569,7 +1585,43 @@ class Builder {
         up = pm_->getParent(up);
       if (isa_and_nonnull<DeclStmt>(up)) return;
     }
+    if (outputStatement(ex)) return;  // STN-170
     eval(ex);  // anrop som sats
+  }
+
+  // STN-170 (Bronze): `s << a << b;` skriver till en ström utanför
+  // programmets data. Det blir ett anrop av extern kod som läser de insatta
+  // värdena och inte skriver någon av funktionens platser: verkan utanför
+  // (BRZ-7), men inget PORK_DEPENDS-krav påverkas. En egen inserterare
+  // (Stone) skriver bara strömmen och läser sitt argument, som std:s.
+  bool outputStatement(const Expr* ex) {
+    ex = ex->IgnoreParenImpCasts();
+    if (insertionStep(ex) == nullptr) return false;
+    std::string stream = insertionStream(ex);
+    if (stream.empty()) return false;
+    FlowCall fc;
+    fc.id = nextCall_++;
+    fc.name = "output " + stream;
+    std::vector<const Expr*> inserted;
+    for (const Expr* e = ex; const CXXOperatorCallExpr* oc = insertionStep(e->IgnoreParenImpCasts());
+         e = oc->getArg(0))
+      inserted.push_back(oc->getArg(1));
+    std::reverse(inserted.begin(), inserted.end());
+    for (const Expr* a : inserted) {
+      const Expr* v = a;
+      if (const auto* call = dyn_cast<CallExpr>(a->IgnoreImplicit()); call != nullptr && call->getNumArgs() == 1)
+        if (const FunctionDecl* fd = call->getDirectCallee();
+            fd != nullptr && fd->getASTContext().getSourceManager().isInSystemHeader(fd->getLocation()))
+          v = call->getArg(0);  // std::setw(n): manipulatorn läser n
+      if (isa<DeclRefExpr>(v->IgnoreParenImpCasts()) && isa<FunctionDecl>(cast<DeclRefExpr>(v->IgnoreParenImpCasts())->getDecl()))
+        continue;  // std::endl, std::hex: inget värde
+      fc.args.push_back(eval(v));
+      fc.refs.push_back("");
+    }
+    unsigned id = fc.id;
+    (void)id;
+    block_->stmts.push_back({FlowStmt::Kind::call, {}, {}, std::move(fc), noteAt("the output to " + stream, ex)});
+    return true;
   }
 
   // BRZ-7: platsen (där makron används) för anteckningarna.
