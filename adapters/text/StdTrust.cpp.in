@@ -1,0 +1,10 @@
+// Genererad av CMake från summaries/std.trust. Ändra inte här.
+#include "TrustFile.hpp"
+
+namespace pork {
+
+std::string_view builtinStdTrustText() {
+  return R"pork_trust(@PORK_STD_TRUST@)pork_trust";
+}
+
+}  // namespace pork

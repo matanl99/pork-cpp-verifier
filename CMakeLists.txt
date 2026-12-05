@@ -31,7 +31,12 @@ target_include_directories(pork_core PUBLIC core)
 target_compile_options(pork_core PRIVATE -Wall -Wextra -Wpedantic)
 
 # --- Utgående adapter: textrapport ---
-add_library(pork_text STATIC adapters/text/TextReport.cpp adapters/text/TrustFile.cpp)
+# summaries/std.trust byggs in i binären (inbyggd std-trust, --no-std-trust).
+configure_file(summaries/std.trust ${CMAKE_CURRENT_BINARY_DIR}/generated/std.trust COPYONLY)
+file(READ ${CMAKE_CURRENT_SOURCE_DIR}/summaries/std.trust PORK_STD_TRUST)
+configure_file(adapters/text/StdTrust.cpp.in ${CMAKE_CURRENT_BINARY_DIR}/generated/StdTrust.cpp @ONLY)
+add_library(pork_text STATIC adapters/text/TextReport.cpp adapters/text/TrustFile.cpp
+  ${CMAKE_CURRENT_BINARY_DIR}/generated/StdTrust.cpp)
 target_include_directories(pork_text PUBLIC adapters/text)
 target_link_libraries(pork_text PUBLIC pork_core)
 target_compile_options(pork_text PRIVATE -Wall -Wextra -Wpedantic)
@@ -273,17 +278,20 @@ set_tests_properties(corpus_runtime_listing PROPERTIES PASS_REGULAR_EXPRESSION "
 # --summaries: en felaktig fil stoppar körningen med rad och orsak, en
 # giltig fil ersätter inbyggda regler.
 add_test(NAME summaries_bad_file
-  COMMAND pork --loans=report --summaries=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/bad.summaries
+  COMMAND pork --no-std-trust --loans=report --summaries=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/bad.summaries
           -p ${CMAKE_CURRENT_SOURCE_DIR}/corpus ${CMAKE_CURRENT_SOURCE_DIR}/corpus/51_loan_model.cpp)
 set_tests_properties(summaries_bad_file PROPERTIES
   PASS_REGULAR_EXPRESSION "bad.summaries:2: unknown effect 'read'")
 # Ett kompileringsfel: ingen analys av den ofullständiga AST:n, status 2.
+# --print-std-trust skriver ut den inbyggda std-trust utan källfiler.
+add_test(NAME print_std_trust COMMAND pork --print-std-trust)
+set_tests_properties(print_std_trust PROPERTIES PASS_REGULAR_EXPRESSION "\ntype std::vector\nstd::vector::\\*\n")
 add_test(NAME compile_error
-  COMMAND pork ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/compile_error.cpp -- -std=c++23)
+  COMMAND pork --no-std-trust ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/compile_error.cpp -- -std=c++23)
 set_tests_properties(compile_error PROPERTIES
   PASS_REGULAR_EXPRESSION "pork: compilation failed" FAIL_REGULAR_EXPRESSION "Assertion")
 add_test(NAME summaries_override
-  COMMAND pork --loans=report --summaries=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/override.summaries
+  COMMAND pork --no-std-trust --loans=report --summaries=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/override.summaries
           -p ${CMAKE_CURRENT_SOURCE_DIR}/corpus ${CMAKE_CURRENT_SOURCE_DIR}/corpus/51_loan_model.cpp)
 set_tests_properties(summaries_override PROPERTIES
   PASS_REGULAR_EXPRESSION "vector_push_breaks[^\n]*\n  loans: ok")

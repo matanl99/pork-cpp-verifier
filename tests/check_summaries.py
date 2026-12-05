@@ -247,7 +247,7 @@ def build_and_run(path: Path):
 def pork_verdicts(pork: str, work: Path, files, extra):
     db = [{"directory": str(work), "file": str(f), "command": f"clang++ -std=c++23 -c {f}"} for f in files]
     (work / "compile_commands.json").write_text(json.dumps(db))
-    r = subprocess.run([pork, "-p", str(work), "--loans=report", *extra, *map(str, files)],
+    r = subprocess.run([pork, "--no-std-trust", "-p", str(work), "--loans=report", *extra, *map(str, files)],
                        capture_output=True, text=True)
     crash = next((l for l in r.stderr.splitlines() if "ERROR: AddressSanitizer" in l or "runtime error" in l), None)
     if r.returncode not in (0, 1) or crash:

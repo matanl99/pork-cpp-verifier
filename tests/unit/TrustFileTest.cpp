@@ -42,3 +42,32 @@ TEST(TrustFile, MissingFileIsError) {
   ASSERT_FALSE(r.has_value());
   EXPECT_EQ(r.error(), "cannot read trust file '/nonexistent/pork-trust.txt'");
 }
+
+TEST(TrustFile, MergeAddsEveryKind) {
+  std::istringstream a("std::fabs\ntype std::optional\n"), b("arguments lib::lookup\nstd::clamp\n");
+  auto list = pork::parseTrustList(a);
+  pork::mergeTrustList(list, pork::parseTrustList(b));
+  EXPECT_EQ(list.names, (std::set<std::string>{"std::fabs", "std::clamp", "lib::lookup"}));
+  EXPECT_EQ(list.types, (std::set<std::string>{"std::optional"}));
+  EXPECT_EQ(list.argumentsOnly, (std::set<std::string>{"lib::lookup"}));
+}
+
+// Spärr: den inbyggda std-trust får inte betro lagrade lambdor, trådar eller
+// exekveringspolicyer (STN-169, std::function). De ska fortsätta underkännas;
+// läggs de till av bekvämlighet faller det här testet.
+TEST(BuiltinStdTrust, LeavesOutFunctionThreadsAndPolicies) {
+  const pork::TrustList list = pork::builtinStdTrust();
+  ASSERT_TRUE(list.types.contains("std::vector"));
+  ASSERT_TRUE(list.names.contains("std::vector::*"));
+  for (const auto* set : {&list.names, &list.types, &list.argumentsOnly})
+    for (const std::string& entry : *set) {
+      for (const char* banned : {"std::function", "std::thread", "std::async", "std::jthread"})
+        EXPECT_FALSE(entry == banned || entry.starts_with(std::string(banned) + "::")) << entry;
+      EXPECT_FALSE(entry.starts_with("std::execution")) << entry;
+      EXPECT_FALSE(entry == "std::*") << entry;
+    }
+  // Funktionerna i spärren betros inte heller genom en joker.
+  for (const char* f : {"std::function::operator()", "std::thread::thread", "std::async", "std::jthread::jthread",
+                        "std::execution::par"})
+    EXPECT_FALSE(list.trustsFunction(f)) << f;
+}

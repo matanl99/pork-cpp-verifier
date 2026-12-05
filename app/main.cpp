@@ -2,7 +2,8 @@
 //
 //   pork a.cpp b.cpp -- -std=c++23
 //   pork -p build/ src/*.cpp            (med compile_commands.json)
-//   pork --trust trusted.txt ...        (betrodda funktioner, se TrustFile.hpp)
+//   pork --trust trusted.txt ...        (betrodda funktioner utöver den inbyggda std-trust,
+//                                        se TrustFile.hpp; --no-std-trust, --print-std-trust)
 //   pork --silver ...                   (pröva Stone-funktioner för Silver med CBMC)
 //   pork --silver --silver-prover=esbmc (samma med ESBMC, bitwuzla som standard)
 //   pork --silver --silver-eva          (Frama-C/Eva först, cbmc/esbmc för resten)
@@ -37,9 +38,15 @@
 
 namespace {
 llvm::cl::OptionCategory category("pork options");
-llvm::cl::opt<std::string> trustFile(
-    "trust", llvm::cl::desc("File with trusted function names, one per line"),
+llvm::cl::list<std::string> trustFiles(
+    "trust", llvm::cl::desc("File with trusted function names, one per line (repeatable; added to the built-in std trust)"),
     llvm::cl::value_desc("file"), llvm::cl::cat(category));
+llvm::cl::opt<bool> noStdTrust(
+    "no-std-trust", llvm::cl::desc("Do not use the built-in std trust list (only the --trust files apply)"),
+    llvm::cl::cat(category));
+llvm::cl::opt<bool> printStdTrust(
+    "print-std-trust", llvm::cl::desc("Print the built-in std trust list and exit"),
+    llvm::cl::cat(category));
 llvm::cl::opt<bool> silverOpt(
     "silver", llvm::cl::desc("Prove absence of run-time errors in Stone functions (needs cbmc)"),
     llvm::cl::cat(category));
@@ -178,6 +185,12 @@ int main(int argc, const char** argv) {
   llvm::cl::SetVersionPrinter([](llvm::raw_ostream& out) {
     out << "Pork " << PORK_VERSION << '\n' << "built with " << clang::getClangFullVersion() << '\n';
   });
+  // --print-std-trust behöver inga källfiler: före parsern, som kräver dem.
+  for (int i = 1; i < argc; ++i)
+    if (std::string_view(argv[i]) == "--print-std-trust" || std::string_view(argv[i]) == "-print-std-trust") {
+      std::cout << pork::builtinStdTrustText();
+      return 0;
+    }
   auto parser = clang::tooling::CommonOptionsParser::create(argc, argv, category);
   if (!parser) {
     llvm::errs() << parser.takeError();
@@ -240,13 +253,14 @@ int main(int argc, const char** argv) {
   }
 
   pork::TrustList trust;
-  if (!trustFile.empty()) {
-    auto loaded = pork::loadTrustList(trustFile);
+  if (!noStdTrust) trust = pork::builtinStdTrust();
+  for (const std::string& file : trustFiles) {
+    auto loaded = pork::loadTrustList(file);
     if (!loaded) {
       llvm::errs() << "pork: " << loaded.error() << '\n';
       return pork::analysisFailed;
     }
-    trust = std::move(*loaded);
+    pork::mergeTrustList(trust, *loaded);
   }
 
   pork::ClangFactsSource source(parser->getCompilations(), parser->getSourcePathList(),

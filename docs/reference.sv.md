@@ -288,7 +288,13 @@ ASan; pork ok men körningen larmar är ett fel i en rad.
 Som i SPARK, där en specifikation kan vara i SPARK medan kroppen inte är det: pork litar
 på funktionen utan att analysera den och redovisar det som ett **antagande**.
 
-- `--trust fil`, med en post per rad och `#`-kommentarer tillåtna:
+- Den inbyggda std-trust (`summaries/std.trust`, inbyggd i binären) gäller utan flagga:
+  std-behållare, `std::string`, `std::optional`, `std::expected`, iteratorer, vanliga algoritmer
+  m.m. `--print-std-trust` skriver ut den, `--no-std-trust` stänger av den. Medvetet utelämnat:
+  `std::function`, trådar och exekveringspolicyer (STN-169), `std::shared_ptr`, `std::format`,
+  strömmar. Posterna redovisas i antagandena som alla andra.
+- `--trust fil` (kan upprepas; läggs till ovanpå den inbyggda std-trust), med en post per rad
+  och `#`-kommentarer tillåtna:
   - `std::fabs`, `hypot`, `std::clamp`: en funktion (kvalificerat namn utan templateargument;
     medlemmar i klasstemplates heter som mallen, t.ex. `std::optional::reset`),
   - `std::optional::*`: alla medlemmar i `std::optional` (konstruktorer, operatorer, ...),
@@ -862,7 +868,9 @@ Varje funktion i `corpus/` har en kommentar på raden ovanför:
 // expect[esbmc]: ...                  // ersätter raden ovan med --silver-prover=esbmc
 ```
 
-En trust-fil för ett fall heter `<fall>.trust` (eller `trust.txt` i en katalog).
+En trust-fil för ett fall heter `<fall>.trust` (eller `trust.txt` i en katalog). Korpusfallen
+körs med `--no-std-trust`, så att ett fall bara beror på sig självt; en fil med raden
+`// std-trust: builtin` körs med den inbyggda std-trust (korpus 350).
 
 Flera besked på samma rad (template-instanser) anges med staplade förväntningar som
 namnger funktionen:

@@ -5,6 +5,7 @@
 #include <expected>
 #include <istream>
 #include <string>
+#include <string_view>
 
 namespace pork {
 
@@ -20,5 +21,13 @@ namespace pork {
 TrustList parseTrustList(std::istream& in);
 
 std::expected<TrustList, std::string> loadTrustList(const std::string& path);
+
+// Lägger posterna i `more` till `into` (flera --trust-filer, inbyggd std-trust).
+void mergeTrustList(TrustList& into, const TrustList& more);
+
+// Den inbyggda std-trust-filen (summaries/std.trust, inbyggd vid bygget).
+// Gäller utan flagga; `--no-std-trust` stänger av den.
+std::string_view builtinStdTrustText();
+TrustList builtinStdTrust();
 
 }  // namespace pork

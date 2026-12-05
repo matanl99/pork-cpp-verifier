@@ -1,6 +1,7 @@
 #include "TrustFile.hpp"
 
 #include <fstream>
+#include <sstream>
 
 namespace pork {
 
@@ -32,6 +33,17 @@ TrustList parseTrustList(std::istream& in) {
 std::expected<TrustList, std::string> loadTrustList(const std::string& path) {
   std::ifstream in(path);
   if (!in) return std::unexpected("cannot read trust file '" + path + "'");
+  return parseTrustList(in);
+}
+
+void mergeTrustList(TrustList& into, const TrustList& more) {
+  into.names.insert(more.names.begin(), more.names.end());
+  into.types.insert(more.types.begin(), more.types.end());
+  into.argumentsOnly.insert(more.argumentsOnly.begin(), more.argumentsOnly.end());
+}
+
+TrustList builtinStdTrust() {
+  std::istringstream in{std::string(builtinStdTrustText())};
   return parseTrustList(in);
 }
 

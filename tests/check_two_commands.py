@@ -20,7 +20,7 @@ def main() -> int:
         commands = [{"directory": str(work), "command": f"clang++ -std=c++23 {extra}-c two.cpp", "file": file}
                     for extra in ("", "-DBAD ")]
         (db / "compile_commands.json").write_text(json.dumps(commands))
-        out = subprocess.run([pork, "-p", str(db), file], capture_output=True, text=True)
+        out = subprocess.run([pork, "--no-std-trust", "-p", str(db), file], capture_output=True, text=True)
     text = out.stdout + out.stderr
     want = "f: not-stone: defined differently by two compile commands for the same file"
     if want not in text:

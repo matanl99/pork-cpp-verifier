@@ -8,7 +8,7 @@ pork, corpus = sys.argv[1], pathlib.Path(sys.argv[2])
 files = sorted(str(p) for p in corpus.rglob("*.cpp"))
 def run(jobs):
     args = ["--", "-std=c++23", f"-I{corpus.parent / 'include'}"]
-    r = subprocess.run([pork, f"--jobs={jobs}", *files, *args], capture_output=True, text=True)
+    r = subprocess.run([pork, f"--jobs={jobs}", "--no-std-trust", *files, *args], capture_output=True, text=True)
     return r.returncode, r.stdout
 # De tre körningarna samtidigt: testet jämför utdata, inte tider.
 with ThreadPoolExecutor(3) as pool:

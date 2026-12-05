@@ -12,7 +12,8 @@ sidoeffekter, std::vector i Silver, ...) har många fall, både sådana som ska
 godtas och gränsfall som ska underkännas. En regel kan testas i flera filer.
 
 - `NN_namn.cpp`: fallen. `04_multi/` är en katalog när fallen behöver flera TU:er.
-- `NN_namn.trust`: trust-fil för fallet (`--trust`).
+- `NN_namn.trust`: trust-fil för fallet (`--trust`). Fallen körs med `--no-std-trust`;
+  raden `// std-trust: builtin` i en fil ger den inbyggda std-trust i stället (korpus 350).
 - `NN_namn.contracts.c`: kontrakt för betrodda funktioner (`--contracts`).
 - `// pork-args: ...` någonstans i filen: flaggor för hela filen (t.ex. `--silver`).
 - `30_gaps.cpp`: kända luckor med dagens dom. När en lucka stängs

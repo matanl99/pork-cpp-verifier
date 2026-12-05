@@ -299,7 +299,7 @@ def main():
         cdir = work / src.stem / "c"
         shutil.rmtree(cdir, ignore_errors=True)
         cdir.mkdir(parents=True)
-        cmd = [opts.pork, "--silver", "--no-silver-cache", "--vector-bound", str(opts.vector_bound),
+        cmd = [opts.pork, "--silver", "--no-silver-cache", "--no-std-trust", "--vector-bound", str(opts.vector_bound),
                "--keep-c", str(cdir)]
         for extra in (src.with_suffix(".trust"),):
             if extra.exists():

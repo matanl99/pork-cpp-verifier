@@ -241,9 +241,21 @@ def check_rules(corpus, spec):
     return 1 if errors else 0
 
 
+STD_TRUST = re.compile(r"//\s*std-trust:\s*builtin\s*$", re.M)
+
+
+def builtin_std_trust(case):
+    """Fallet använder den inbyggda std-trust (`// std-trust: builtin` i en fil)."""
+    files = sorted(case.glob("*.cpp")) if case.is_dir() else [case]
+    return any(STD_TRUST.search(f.read_text(errors="replace")) for f in files if f.is_file())
+
+
 def trust_file(case):
+    """Fallet prövar bara det det självt säger: utan den inbyggda std-trust,
+    med `<fall>.trust` (eller `trust.txt`) om den finns."""
     t = case / "trust.txt" if case.is_dir() else case.with_suffix(".trust")
-    return ["--trust", str(t)] if t.exists() else []
+    std = [] if builtin_std_trust(case) else ["--no-std-trust"]
+    return [*std, *(["--trust", str(t)] if t.exists() else [])]
 
 
 def summaries_file(case):

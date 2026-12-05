@@ -85,7 +85,7 @@ def main():
             continue
         cases += 1
         trust = case / "trust.txt" if case.is_dir() else case.with_suffix(".trust")
-        args = [pork, "--flow", *extra, *(["--trust", str(trust)] if trust.exists() else []), *map(str, files),
+        args = [pork, "--flow", "--no-std-trust", *extra, *(["--trust", str(trust)] if trust.exists() else []), *map(str, files),
                 "--", "-std=c++23", f"-I{case if case.is_dir() else case.parent}", f"-I{INCLUDE}"]
         proc = subprocess.run(args, capture_output=True, text=True)
         got, current = {}, None  # (fil, rad) -> rader

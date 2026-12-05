@@ -50,6 +50,10 @@ the assumption `type X`. This applies to library types only, declared in a
 system header: a class template in the project is a value type only by its
 own fields and bases, whatever the trust file says (`type Holder` does not
 make a class with a field `std::vector<int>* p_` a value type).
+Pork has a built-in trust list of std functions and std types
+(`summaries/std.trust`, printed by `--print-std-trust`). It applies without
+any flag, `--trust` files add to it, and `--no-std-trust` turns it off. Its
+entries are reported in the assumptions like any other trust entry.
 
 STN-63  Recursive types
 A struct that contains itself through the type arguments of a trusted type

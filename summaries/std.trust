@@ -1,0 +1,121 @@
+# pork:s inbyggda std-trust (STN-4, STN-23). Gäller utan flagga; `--trust fil`
+# lägger till poster, `--no-std-trust` stänger av den här filen och
+# `--print-std-trust` skriver ut den. Varje post redovisas som vanligt i
+# "assuming ...". Vad std-funktionerna gör med sina argument står i std.txt,
+# inte här. Varje ändring i en egen commit med skäl.
+#
+# Medvetet utelämnat (testet BuiltinStdTrust spärrar de första):
+#   std::function, std::thread, std::jthread, std::async, std::execution:
+#     lagrade lambdor och trådar (STN-169) ska fortsätta underkännas.
+#   std::shared_ptr, std::make_shared: delat ägande, inte prövat i lånemodellen.
+#   std::ranges::* som joker: också vyadaptrar; niebloider läggs till en i taget.
+#   std::format: kan anropa användarens formatter (STN-67 följer den inte än).
+#   strömmar, std::filesystem::path, operator new/delete.
+# Namnen är libstdc++:s (det pork ser med GCC:s standardbibliotek).
+
+# --- Värdetyper (STN-4: bara klassmallar) ---------------------------------
+type std::vector
+std::vector::*
+type std::array
+std::array::*
+type std::optional
+std::optional::*
+type std::variant
+std::variant::*
+type std::pair
+std::pair::*
+type std::tuple
+std::tuple::*
+type std::map
+std::map::*
+type std::set
+std::set::*
+type std::list
+std::list::*
+type std::less
+std::less::*
+type std::allocator
+std::allocator::*
+type std::unique_ptr
+std::unique_ptr::*
+type std::default_delete
+std::default_delete::*
+std::make_unique
+type std::basic_string
+std::basic_string::*
+type std::basic_string_view
+std::basic_string_view::*
+type std::char_traits
+std::char_traits::*
+type std::expected
+std::expected::*
+type std::span
+std::span::*
+type std::initializer_list
+std::initializer_list::*
+
+# --- Iteratorer (libstdc++-namn) -----------------------------------------
+type std::__normal_iterator
+std::__normal_iterator::*
+__gnu_cxx::__normal_iterator::*
+__gnu_cxx::operator==
+__gnu_cxx::operator!=
+__gnu_cxx::operator-
+type std::_Rb_tree_const_iterator
+std::_Rb_tree_iterator::*
+std::_Rb_tree_const_iterator::*
+std::_List_iterator::*
+
+# --- Fria operatorer och hjälpfunktioner ---------------------------------
+std::operator==
+std::operator!=
+std::operator<
+std::operator<=>
+std::operator+
+std::operator-
+std::move
+std::swap
+std::exchange
+std::get
+std::get_if
+std::holds_alternative
+std::visit
+std::addressof
+std::to_string
+std::string_literals::*
+
+# --- Algoritmer (lambdor: bara överlagringar med `calls` i std.txt) -------
+std::sort
+std::copy
+std::fill
+std::reverse
+std::find
+std::count
+std::count_if
+std::any_of
+std::for_each
+std::transform
+std::accumulate
+std::lower_bound
+std::max_element
+std::min
+std::max
+std::clamp
+std::ranges::__find_if_fn::operator()
+
+# --- Matematik och tecken -------------------------------------------------
+std::abs
+std::__abs
+std::fabs
+std::hypot
+std::ceil
+tolower
+std::tolower
+
+# --- Undantag (STN-83) ----------------------------------------------------
+type std::exception
+type std::logic_error
+type std::runtime_error
+std::runtime_error::*
+type std::out_of_range
+type std::bad_optional_access
