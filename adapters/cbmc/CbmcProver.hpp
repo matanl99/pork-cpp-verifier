@@ -3,6 +3,7 @@
 #include "Ports.hpp"
 
 #include <atomic>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -62,6 +63,7 @@ class CbmcProver : public IProver {
   std::string configuration() const override;
   unsigned timeoutSeconds() const override { return options_.timeoutSeconds; }
   unsigned conflictLimit() const override { return options_.conflicts; }
+  std::string noteFor(const std::string& program) const override;
 
   // cbmc:s JSON-svar (utan spår om inte counterexample) och slutkod. `reach`:
   // ett nåbarhetsprogram (SLV-52), där ett svar som slutar vid
@@ -69,7 +71,20 @@ class CbmcProver : public IProver {
   static ProofResult interpret(const std::string& json, int rc, const Options& options, bool reach);
 
  private:
+  // Ett försök med lösaren (solver) eller cbmc:s inbyggda minisat. crash:
+  // varför försöket inte gav något svar som gäller (lösaren eller cbmc
+  // kraschade); tomt om svaret gäller (P-54).
+  struct Attempt {
+    ProofResult result;
+    std::string crash;
+    std::string detail{};  // de sista raderna på stderr, för felmeddelanden
+  };
+  Attempt attempt(const std::string& program, const std::string& sourcePath, bool solver);
+  bool externalSolver() const;
+
   Options options_;
+  mutable std::mutex notesMutex_;
+  std::map<std::string, std::string> notes_;  // P-54: program -> anmärkning
   std::vector<std::string> solverFlags_;
   std::atomic<unsigned> count_ = 0;  // --keep-c-filer; prove() körs från flera trådar
   mutable std::once_flag configured_;

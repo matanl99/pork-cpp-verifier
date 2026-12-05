@@ -154,10 +154,11 @@ ProofResult EvaProver::prove(const std::string& program) {
   auto framac = llvm::sys::findProgramByName(options_.framac);
   if (!framac) return std::unexpected(ProverError{"frama-c not found (" + options_.framac + ")"});
 
-  TempFile source, output, report;
+  TempFile source, output, errors, report;
   if (auto r = process::writeProgram(source, withNondetSpecs(finiteAsAdmit(program)), options_.keepDir, count_); !r)
     return std::unexpected(r.error());
   if (auto r = process::makeTemp(output, "txt"); !r) return std::unexpected(ProverError{r.error()});
+  if (auto r = process::makeTemp(errors, "stderr"); !r) return std::unexpected(ProverError{r.error()});
   if (auto r = process::makeTemp(report, "csv"); !r) return std::unexpected(ProverError{r.error()});
 
   std::string cpp = "-cpp-extra-args=-include " + options_.header;
@@ -175,14 +176,14 @@ ProofResult EvaProver::prove(const std::string& program) {
   args.push_back(report.path);
 
   std::optional<llvm::StringRef> redirects[] = {std::nullopt, llvm::StringRef(output.path),
-                                                llvm::StringRef(output.path)};
+                                                llvm::StringRef(errors.path)};
   auto run = process::run("frama-c", *framac, args, redirects, {options_.timeoutSeconds, options_.memoryLimitMB});
   if (!run) return std::unexpected(run.error());
 
-  auto out = llvm::MemoryBuffer::getFile(output.path);
+  auto out = process::readOutputs(output, errors);
   if (!out) return std::unexpected(ProverError{"cannot read frama-c output"});
   auto csv = llvm::MemoryBuffer::getFile(report.path);
-  return parseOutput((*out)->getBuffer(), *run, csv ? (*csv)->getBuffer() : llvm::StringRef(), options_.memoryLimitMB);
+  return parseOutput(*out, *run, csv ? (*csv)->getBuffer() : llvm::StringRef(), options_.memoryLimitMB);
 }
 
 }  // namespace pork

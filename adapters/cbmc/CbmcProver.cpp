@@ -7,11 +7,13 @@
 #include <llvm/Support/FileSystem.h>
 #include <llvm/Support/JSON.h>
 #include <llvm/Support/MemoryBuffer.h>
+#include <llvm/Support/Path.h>
 #include <llvm/Support/Program.h>
 #include <llvm/Support/raw_ostream.h>
 
 #include <algorithm>
 #include <cctype>
+#include <cstring>
 #include <optional>
 
 namespace pork {
@@ -143,32 +145,105 @@ std::string CbmcProver::configuration() const {
   return configuration_;
 }
 
+namespace {
+
+// De sista raderna på stderr, för ett felmeddelande (P-54).
+std::string stderrTail(const llvm::Twine& path) {
+  auto buf = llvm::MemoryBuffer::getFile(path);
+  if (!buf) return {};
+  llvm::SmallVector<llvm::StringRef> lines;
+  (*buf)->getBuffer().split(lines, '\n', -1, false);
+  std::string out;
+  std::size_t from = lines.size() > 3 ? lines.size() - 3 : 0;
+  for (std::size_t i = from; i < lines.size(); ++i) {
+    llvm::StringRef l = lines[i].trim();
+    if (l.empty()) continue;
+    if (!out.empty()) out += " | ";
+    out += l.take_front(200).str();
+  }
+  return out;
+}
+
+// En slutkod från skalet: 128 + signal blir signalens namn.
+std::string exitText(llvm::StringRef code) {
+  int rc = 0;
+  if (code.trim().getAsInteger(10, rc)) return "exit " + code.trim().str();
+  if (rc > 128 && rc < 128 + 65)
+    if (const char* n = sigabbrev_np(rc - 128)) return std::string("SIG") + n;
+  return "exit " + std::to_string(rc);
+}
+
+}  // namespace
+
+bool CbmcProver::externalSolver() const {
+  return options_.conflicts != 0 || (!solverFlags_.empty() && solverFlags_.front() == "--external-sat-solver");
+}
+
+std::string CbmcProver::noteFor(const std::string& program) const {
+  std::lock_guard lock(notesMutex_);
+  auto it = notes_.find(program);
+  return it != notes_.end() ? it->second : std::string();
+}
+
 ProofResult CbmcProver::prove(const std::string& program) {
-  auto cbmc = llvm::sys::findProgramByName(options_.cbmc);
-  if (!cbmc) return std::unexpected(ProverError{"cbmc not found (" + options_.cbmc + ")"});
-
-  TempFile source, output;
+  if (!llvm::sys::findProgramByName(options_.cbmc))
+    return std::unexpected(ProverError{"cbmc not found (" + options_.cbmc + ")"});
+  TempFile source;
   if (auto r = process::writeProgram(source, program, options_.keepDir, count_); !r) return std::unexpected(r.error());
-  if (auto r = process::makeTemp(output, "json"); !r) return std::unexpected(ProverError{r.error()});
+  {
+    std::lock_guard lock(notesMutex_);
+    notes_.erase(program);
+  }
+  bool solver = options_.solver != "minisat" && !options_.solver.empty();
+  Attempt first = attempt(program, source.path.str().str(), solver);
+  if (first.crash.empty()) return std::move(first.result);
+  // P-54: lösaren (eller cbmc) kraschade. Svaret gäller inte; med en annan
+  // lösare än minisat prövas samma program med cbmc:s inbyggda minisat.
+  if (!solver) return std::unexpected(ProverError{first.crash + (first.detail.empty() ? "" : ": " + first.detail)});
+  Attempt second = attempt(program, source.path.str().str(), false);
+  if (!second.crash.empty() || !second.result)
+    return std::unexpected(ProverError{first.crash + (first.detail.empty() ? "" : ": " + first.detail) +
+                                           "; with minisat: " +
+                                           (second.crash.empty() ? second.result.error().message
+                                                                 : second.crash + (second.detail.empty() ? "" : ": " + second.detail)),
+                                       second.crash.empty() && second.result.error().timedOut});
+  std::string note = first.crash + ", " + (second.result->empty() ? "proved" : "checked") + " with minisat";
+  {
+    std::lock_guard lock(notesMutex_);
+    notes_[program] = note;
+  }
+  return std::move(second.result);
+}
 
-  // SLV-90: cadical med -c N som extern lösare, via ett skript.
+CbmcProver::Attempt CbmcProver::attempt(const std::string& program, const std::string& sourcePath, bool solver) {
+  auto cbmc = llvm::sys::findProgramByName(options_.cbmc);
+  if (!cbmc) return {std::unexpected(ProverError{"cbmc not found (" + options_.cbmc + ")"}), ""};
+  TempFile output, errors;
+  if (auto r = process::makeTemp(output, "json"); !r) return {std::unexpected(ProverError{r.error()}), ""};
+  if (auto r = process::makeTemp(errors, "stderr"); !r) return {std::unexpected(ProverError{r.error()}), ""};
+  std::string solverName = llvm::sys::path::filename(options_.solver).str();
+
+  // En extern lösare körs genom ett skal som lämnar en onormal slutkod i en
+  // fil: cbmc läser bara svaret och ser inte en krasch efter det (P-54,
+  // cadical 3.0.1 kraschar i sin statistik efter "s UNSATISFIABLE"). cadical
+  // avslutar med 0 när den stannar vid konfliktgränsen (SLV-90, s UNKNOWN),
+  // 10/20 med ett svar; allt annat är ett körfel, inte ett svar.
   TempFile script, failedMarker;
   std::string solverPath;
-  if (options_.conflicts != 0) {
-    auto cadical = llvm::sys::findProgramByName(options_.solver);
-    if (!cadical) return std::unexpected(ProverError{"solver not found (" + options_.solver + ")"});
-    if (auto r = process::makeTemp(script, "sh"); !r) return std::unexpected(ProverError{r.error()});
+  bool wrapped = solver && externalSolver();
+  if (wrapped) {
+    auto path = llvm::sys::findProgramByName(options_.solver);
+    if (!path) return {std::unexpected(ProverError{"solver not found (" + options_.solver + ")"}), ""};
+    if (auto r = process::makeTemp(script, "sh"); !r) return {std::unexpected(ProverError{r.error()}), ""};
     {
       std::error_code ec;
       llvm::raw_fd_ostream os(script.path, ec);
-      if (ec) return std::unexpected(ProverError{"cannot write solver script: " + ec.message()});
-      // Provers fynd 5 (granskning 2026-12-04): cadical avslutar med 0 när den
-      // stannar vid gränsen (s UNKNOWN), 10/20 med ett svar. Allt annat (dödad,
-      // krasch) är ett körfel, inte "gav upp": skriptet lämnar slutkoden i en
-      // fil, och felet sparas inte i cachen.
+      if (ec) return {std::unexpected(ProverError{"cannot write solver script: " + ec.message()}), ""};
       failedMarker.path = script.path;
       failedMarker.path += ".failed";
-      os << "#!/bin/sh\n'" << *cadical << "' -c " << options_.conflicts << " \"$@\"\nrc=$?\n"
+      os << "#!/bin/sh\n'" << *path << "'";
+      if (options_.conflicts != 0) os << " -c " << options_.conflicts;
+      os << " \"$@\"\nrc=$?\n"
          << "case $rc in 0|10|20) ;; *) echo $rc > '" << failedMarker.path << "' ;; esac\nexit $rc\n";
     }
     llvm::sys::fs::setPermissions(script.path, llvm::sys::fs::owner_all);
@@ -176,7 +251,7 @@ ProofResult CbmcProver::prove(const std::string& program) {
   }
 
   std::string rounds = std::to_string(options_.proverUnwind());
-  std::vector<llvm::StringRef> args{*cbmc, source.path};
+  std::vector<llvm::StringRef> args{*cbmc, sourcePath};
   for (const auto& c : options_.contracts) args.push_back(c);
   for (const auto& d : options_.includeDirs) {
     args.push_back("-I");
@@ -186,27 +261,44 @@ ProofResult CbmcProver::prove(const std::string& program) {
   args.push_back(rounds);
   if (options_.strict) args.push_back("--unsigned-overflow-check");
   if (options_.counterexample) args.push_back("--trace");
-  if (options_.conflicts != 0) {
+  if (wrapped) {
     args.push_back("--external-sat-solver");
     args.push_back(solverPath);
-  } else {
+  } else if (solver) {
     for (const std::string& f : solverFlags_) args.push_back(f);
   }
 
+  // P-54: JSON läses bara från stdout. Lösaren ärver cbmc:s stderr, och det
+  // den skriver där hamnade annars mitt i JSON-strömmen.
   std::optional<llvm::StringRef> redirects[] = {std::nullopt, llvm::StringRef(output.path),
-                                                llvm::StringRef(output.path)};
+                                                llvm::StringRef(errors.path)};
   auto run = process::run("cbmc", *cbmc, args, redirects, {options_.timeoutSeconds, options_.memoryLimitMB});
-  if (!run) return std::unexpected(run.error());
-  int rc = *run;
   if (!failedMarker.path.empty())
-    if (auto m = llvm::MemoryBuffer::getFile(failedMarker.path))
-      return std::unexpected(ProverError{"the SAT solver failed (exit " + (*m)->getBuffer().trim().str() + ")"});
+    if (auto m = llvm::MemoryBuffer::getFile(failedMarker.path)) {
+      std::string tail = stderrTail(errors.path);
+      return {std::unexpected(ProverError{"the SAT solver crashed"}),
+              solverName + " crashed (" + exitText((*m)->getBuffer()) + ")", tail};
+    }
+  if (!run) {
+    // cbmc kraschade (inte tidsgräns, avbrott eller SIGKILL, som minnesgränsen
+    // ger): inget svar som gäller.
+    llvm::StringRef m(run.error().message);
+    if (!run.error().timedOut && m.starts_with("cbmc crashed") && !m.contains("Killed")) {
+      std::string tail = stderrTail(errors.path);
+      return {std::unexpected(run.error()), run.error().message, tail};
+    }
+    return {std::unexpected(run.error()), ""};
+  }
+  int rc = *run;
 
   auto buf = llvm::MemoryBuffer::getFile(output.path);
-  if (!buf) return std::unexpected(ProverError{"cannot read cbmc output"});
+  if (!buf) return {std::unexpected(ProverError{"cannot read cbmc output"}), ""};
   std::string text = options_.counterexample ? (*buf)->getBuffer().str() : withoutTraces((*buf)->getBuffer());
   buf->reset();
-  return interpret(text, rc, options_, llvm::StringRef(program).starts_with("#define PORK_REACH_"));
+  ProofResult r = interpret(text, rc, options_, llvm::StringRef(program).starts_with("#define PORK_REACH_"));
+  if (!r && !r.error().timedOut && r.error().gaveUpAt == 0)
+    if (std::string tail = stderrTail(errors.path); !tail.empty()) r.error().message += " (stderr: " + tail + ")";
+  return {std::move(r), ""};
 }
 
 ProofResult CbmcProver::interpret(const std::string& text, int rc, const Options& options, bool reach) {

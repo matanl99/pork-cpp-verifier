@@ -193,10 +193,11 @@ ProofResult EsbmcProver::prove(const std::string& program) {
   auto esbmc = llvm::sys::findProgramByName(options_.esbmc);
   if (!esbmc) return std::unexpected(ProverError{"esbmc not found (" + options_.esbmc + ")"});
 
-  TempFile source, compat, output;
+  TempFile source, compat, output, errors;
   if (auto r = process::writeProgram(source, program, options_.keepDir, count_); !r) return std::unexpected(r.error());
   if (auto r = process::makeTemp(compat, "h"); !r) return std::unexpected(ProverError{r.error()});
   if (auto r = process::makeTemp(output, "txt"); !r) return std::unexpected(ProverError{r.error()});
+  if (auto r = process::makeTemp(errors, "stderr"); !r) return std::unexpected(ProverError{r.error()});
   {
     std::error_code ec;
     llvm::raw_fd_ostream os(compat.path, ec);
@@ -218,13 +219,13 @@ ProofResult EsbmcProver::prove(const std::string& program) {
   if (options_.strict) args.push_back("--unsigned-overflow-check");
 
   std::optional<llvm::StringRef> redirects[] = {std::nullopt, llvm::StringRef(output.path),
-                                                llvm::StringRef(output.path)};
+                                                llvm::StringRef(errors.path)};
   auto run = process::run("esbmc", *esbmc, args, redirects, {options_.timeoutSeconds, options_.memoryLimitMB});
   if (!run) return std::unexpected(run.error());
 
-  auto buf = llvm::MemoryBuffer::getFile(output.path);
-  if (!buf) return std::unexpected(ProverError{"cannot read esbmc output"});
-  return parseOutput((*buf)->getBuffer(), *run, options_.unwind, options_.memoryLimitMB, options_.strict);
+  auto text = process::readOutputs(output, errors);
+  if (!text) return std::unexpected(ProverError{"cannot read esbmc output"});
+  return parseOutput(*text, *run, options_.unwind, options_.memoryLimitMB, options_.strict);
 }
 
 }  // namespace pork

@@ -82,6 +82,15 @@ class IProver {
   // Ingår inte i configuration(); CachingProver återanvänder ett sparat "gav
   // upp" bara om den nya gränsen inte är större.
   virtual unsigned conflictLimit() const { return 0; }
+
+  // P-54: en anmärkning om hur svaret för programmet kom till, när det inte
+  // kom som vanligt ("cadical crashed (SIGABRT), proved with minisat"); tom
+  // annars. Gäller den senaste prove() för programmet. Ett svar med en
+  // anmärkning sparas inte i cachen.
+  virtual std::string noteFor(const std::string& program) const {
+    (void)program;
+    return {};
+  }
 };
 
 // Utgående port: vart beskeden tar vägen.

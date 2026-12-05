@@ -300,6 +300,7 @@ struct Verdict {
   Kind kind = Kind::stone;
   std::string reason;                 // notStone: varför; stone: varför inte silver ("" = ej prövad)
   std::set<std::string> assumptions;  // stone/silver: betrodda funktioner den vilar på (transitivt)
+  std::string proverNote{};           // silver: hur beviset kom till, om inte som vanligt (P-54)
 
   std::string modelInputs{};
   std::vector<ReachPoint> deadCode{};  // SLV-70: död kod som inte kan ge ett körtidsfel (varning)

@@ -76,9 +76,10 @@ ProofResult FuzzReachProver::prove(const std::string& program) {
 
   auto cc = llvm::sys::findProgramByName(options_.cc);
   if (!cc) return other_.prove(program);
-  TempFile source, exe, ccLog, output;
+  TempFile source, exe, ccLog, output, errors;
   if (!process::writeProgram(source, program + "\n" + nondetDefinitions(program), options_.keepDir, count_) ||
-      !process::makeTemp(exe, "bin") || !process::makeTemp(ccLog, "txt") || !process::makeTemp(output, "txt"))
+      !process::makeTemp(exe, "bin") || !process::makeTemp(ccLog, "txt") || !process::makeTemp(output, "txt") ||
+      !process::makeTemp(errors, "stderr"))
     return other_.prove(program);
 
   std::string header = options_.runtimeDir + "/pork_fuzz.h", runtime = options_.runtimeDir + "/pork_fuzz_rt.c";
@@ -97,12 +98,12 @@ ProofResult FuzzReachProver::prove(const std::string& program) {
                                        std::to_string(options_.seed), std::to_string(markers.size()),
                                        std::to_string(options_.seconds), std::to_string(options_.hangs)};
   std::vector<llvm::StringRef> runArgs(runStore.begin(), runStore.end());
-  std::optional<llvm::StringRef> redirects[] = {std::nullopt, llvm::StringRef(output.path), llvm::StringRef(output.path)};
+  std::optional<llvm::StringRef> redirects[] = {std::nullopt, llvm::StringRef(output.path), llvm::StringRef(errors.path)};
   auto ran = process::run("pork-fuzz", exe.path, runArgs, redirects, {options_.seconds + 10, options_.memoryLimitMB});
   if (!ran || *ran != 0) return other_.prove(program);
-  auto buf = llvm::MemoryBuffer::getFile(output.path);
-  if (!buf) return other_.prove(program);
-  std::set<std::string> reached = parseReached((*buf)->getBuffer());
+  auto text = process::readOutputs(output, errors);
+  if (!text) return other_.prove(program);
+  std::set<std::string> reached = parseReached(*text);
   for (const auto& m : markers)
     if (!reached.contains(m)) return other_.prove(program);
 

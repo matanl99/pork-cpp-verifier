@@ -16,6 +16,7 @@ void verdictText(std::ostream& os, const Verdict& v, const std::vector<std::stri
       bool notBronze = v.bronze && !v.bronze->empty();
       // BRZ-4: bronze = Stone med flödeskrav som håller.
       os << (silver ? "silver" : v.bronze && !notBronze ? "bronze" : "stone");
+      if (silver && !v.proverNote.empty()) os << " (" << v.proverNote << ")";  // P-54
       bool said = false;
       if (notBronze) {
         os << ": not bronze: " << *v.bronze;

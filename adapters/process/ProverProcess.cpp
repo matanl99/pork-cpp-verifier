@@ -118,6 +118,17 @@ std::string contractSources(const std::vector<std::string>& contracts, const std
   return out;
 }
 
+std::optional<std::string> readOutputs(const TempFile& out, const TempFile& err) {
+  auto o = llvm::MemoryBuffer::getFile(out.path);
+  if (!o) return std::nullopt;
+  std::string text = (*o)->getBuffer().str();
+  if (auto e = llvm::MemoryBuffer::getFile(err.path); e && !(*e)->getBuffer().empty()) {
+    if (!text.empty() && text.back() != '\n') text += '\n';
+    text += (*e)->getBuffer().str();
+  }
+  return text;
+}
+
 std::string versionOf(const std::string& program) {
   // Fynd 8 (granskning av cache/process 2026-12-04): en okänd version får
   // aldrig ge samma nyckel som en annan version. Då en nyckel som bara gäller

@@ -39,6 +39,11 @@ std::expected<void, ProverError> writeProgram(TempFile& source, const std::strin
 // mellan okända versioner.
 std::string versionOf(const std::string& program);
 
+// P-54: stdout och stderr i egna filer, stderr efter stdout. En lösare eller
+// ett barn som skriver på stderr hamnar då inte mitt i en rad som tolkas.
+// nullopt om stdout inte gick att läsa.
+std::optional<std::string> readOutputs(const TempFile& out, const TempFile& err);
+
 // Kontraktsfilerna och allt de inkluderar (rekursivt, `#include "x"` och
 // `<x>` som finns i filens katalog eller i includeDirs), som text för
 // `IProver::configuration()`: en ändrad header ger en ny nyckel (PR1,

@@ -24,6 +24,8 @@ class CountingProver : public pork::IProver {
   std::string configuration() const override { return config; }
   unsigned timeoutSeconds() const override { return timeout; }
   unsigned conflictLimit() const override { return conflicts; }
+  std::string note;
+  std::string noteFor(const std::string&) const override { return note; }
 };
 
 // En tom katalog per test, borttagen efteråt.
@@ -259,4 +261,17 @@ TEST_F(CachingProverTest, TimeoutDoesNotOverwriteAnAnswerSavedMeanwhile) {
   auto again = make().prove("p");  // det sparade beviset står kvar
   EXPECT_TRUE(again.has_value());
   EXPECT_EQ(inner.calls, 0);
+}
+
+// P-54: ett svar med en anmärkning (lösaren kraschade, minisat svarade)
+// gäller körningen och sparas inte; anmärkningen går igenom cachen.
+TEST_F(CachingProverTest, AnswerWithANoteIsNotSaved) {
+  inner.note = "cadical crashed (SIGABRT), proved with minisat";
+  auto cache = make();
+  auto first = cache.prove("int f(void);");
+  ASSERT_TRUE(first.has_value());
+  EXPECT_EQ(cache.noteFor("int f(void);"), inner.note);
+  inner.note.clear();
+  (void)make().prove("int f(void);");
+  EXPECT_EQ(inner.calls, 2);
 }

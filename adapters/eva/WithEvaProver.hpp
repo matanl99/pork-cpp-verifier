@@ -47,6 +47,7 @@ class WithEvaProver : public IProver {
     return a == 0 || b == 0 ? 0 : a + b;
   }
   unsigned conflictLimit() const override { return other_.conflictLimit(); }
+  std::string noteFor(const std::string& program) const override { return other_.noteFor(program); }
 
   unsigned evaRuns() const { return evaRuns_; }          // program som Eva fick
   unsigned provedByEva() const { return provedByEva_; }  // där Evas bevis blev svaret

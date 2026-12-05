@@ -328,14 +328,18 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
       }
     }
     const ProofResult& failures = results[work[i].proof];
+    // P-54: bevisaren svarade på annat sätt än vanligt (lösaren kraschade).
+    std::string note = prover.noteFor(programs[work[i].proof]);
     if (!failures)
       v.reason = "prover failed: " + failures.error().message;
     else if (failures->empty()) {
       v.kind = Verdict::Kind::silver;
+      v.proverNote = note;
       for (const CFunction* c : work[i].parts) v.assumptions.insert(c->assumptions.begin(), c->assumptions.end());
     }
     else {
       v.reason = reasonFor(*failures, work[i].contracts);
+      if (!note.empty()) v.reason += " (" + note + ")";
       v.modelInputs = reportedFailure(*failures).modelInputs;
     }
     if (v.kind != Verdict::Kind::silver) continue;

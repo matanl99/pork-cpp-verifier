@@ -570,6 +570,14 @@ SMT-lösare som cbmc känner: `z3`, `cvc5`, `bitwuzla`. Lösaren och dess versio
 cache-nyckeln. cbmc startas i en egen processgrupp (`setsid`) som dödas när cbmc avslutats,
 så en lösare (egen process) blir aldrig kvar, inte heller när cbmc dör av minnesgränsen.
 
+En lösare som kraschar ger inget bevis. cbmc läser bara lösarens svar (`s UNSATISFIABLE`) och
+ser inte om lösaren avslutas onormalt efteråt. pork kör därför en extern lösare genom ett litet skal som noterar en annan slutkod än 0, 10 och 20. Om
+lösaren eller cbmc kraschar prövas samma program om med cbmc:s inbyggda minisat, och domen
+säger det: `silver (cadical crashed (SIGABRT), proved with minisat)`, eller `(..., checked
+with minisat)` efter ett fynd. Ett sådant svar sparas inte i cachen. Kraschar också minisat
+blir det `prover failed: ...` med de sista raderna från stderr. cbmc:s, esbmc:s och Frama-C:s
+stderr läses ur en egen fil, aldrig mitt i den utdata som tolkas.
+
 Mätt på rugby (eget, opublicerat spel, se [Mätning mot riktig kod](#mätning-mot-riktig-kod-rugby-srccorecpp); `--unwind 130`, summan av alla bevis, var lösare i egen tom cache):
 
 | Lösare | Silver | Summa | Utan timeouts | Timeouts |

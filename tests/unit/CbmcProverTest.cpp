@@ -1,6 +1,10 @@
 #include "CbmcProver.hpp"
 
 #include <gtest/gtest.h>
+#include <llvm/ADT/SmallString.h>
+#include <llvm/Support/FileSystem.h>
+#include <llvm/Support/Program.h>
+#include <llvm/Support/raw_ostream.h>
 
 using pork::CbmcProver;
 
@@ -143,4 +147,97 @@ TEST(CbmcProverInterpret, ProvedNeedsExitZeroAndSuccess) {
   EXPECT_FALSE(CbmcProver::interpret(ok, 6, o, false));
   std::string bad = R"([{"result": [{"status": "SUCCESS", "description": "x"}]}, {"cProverStatus": "failure"}])";
   EXPECT_FALSE(CbmcProver::interpret(bad, 0, o, false));
+}
+
+// P-54: en lösare eller cbmc som kraschar ger inget svar som gäller. Skripten
+// kraschar med en slutkod eller SIGTERM, aldrig med en signal som ger en
+// kärndump (systemd-coredump visar då en kraschnotis för varje testkörning). Med en
+// annan lösare än minisat prövas programmet om med cbmc:s inbyggda minisat,
+// och svaret bär en anmärkning. Kräver cbmc; skripten står i stället för
+// lösaren och för cbmc.
+namespace {
+
+constexpr const char* kProvable = "int __VERIFIER_nondet_int(void);\nvoid pork_harness(void) { int a = __VERIFIER_nondet_int() % 100; (void)(a + 1); }\n";
+constexpr const char* kOverflow = "int __VERIFIER_nondet_int(void);\nvoid pork_harness(void) { int a = __VERIFIER_nondet_int(); (void)(a + 1); }\n";
+
+struct Script {
+  llvm::SmallString<128> path;
+  explicit Script(const std::string& body) {
+    int fd = -1;
+    if (llvm::sys::fs::createTemporaryFile("pork-fake", "sh", fd, path)) return;
+    llvm::raw_fd_ostream os(fd, true);
+    os << "#!/bin/sh\n" << body;
+    os.close();
+    llvm::sys::fs::setPermissions(path, llvm::sys::fs::owner_all);
+  }
+  ~Script() { llvm::sys::fs::remove(path); }
+  std::string str() const { return path.str().str(); }
+};
+
+bool haveCbmc() { return static_cast<bool>(llvm::sys::findProgramByName("cbmc")); }
+
+// Svarar "obevisbart" (UNSAT = bevisat) och kraschar sedan, som cadical 3.0.1.
+const char* kCrashingSolver =
+    "echo 's UNSATISFIABLE'\necho \"Assertion '__n < this->size()' failed.\" >&2\nexit 134\n";
+
+}  // namespace
+
+TEST(CbmcProverCrash, CrashedSolverIsNotAProofAndMinisatAnswers) {
+  if (!haveCbmc()) GTEST_SKIP() << "cbmc saknas";
+  Script solver(kCrashingSolver);
+  CbmcProver::Options o;
+  o.solver = solver.str();
+  CbmcProver p(o);
+  // Lösaren sa UNSAT (bevisat) för ett program med overflow: minisat hittar det.
+  auto bad = p.prove(kOverflow);
+  ASSERT_TRUE(bad.has_value()) << bad.error().message;
+  EXPECT_EQ(bad->size(), 1u);
+  EXPECT_NE(p.noteFor(kOverflow).find("crashed (SIGABRT), checked with minisat"), std::string::npos)
+      << p.noteFor(kOverflow);
+  auto good = p.prove(kProvable);
+  ASSERT_TRUE(good.has_value()) << good.error().message;
+  EXPECT_TRUE(good->empty());
+  EXPECT_NE(p.noteFor(kProvable).find("crashed (SIGABRT), proved with minisat"), std::string::npos)
+      << p.noteFor(kProvable);
+}
+
+TEST(CbmcProverCrash, SolverTextOnStderrDoesNotDisturbTheAnswer) {
+  if (!haveCbmc()) GTEST_SKIP() << "cbmc saknas";
+  auto cadical = llvm::sys::findProgramByName("cadical");
+  if (!cadical) GTEST_SKIP() << "cadical saknas";
+  Script solver("echo 'chatter {\"x\": [' >&2\nexec '" + *cadical + "' \"$@\"\n");
+  CbmcProver::Options o;
+  o.solver = solver.str();
+  CbmcProver p(o);
+  auto good = p.prove(kProvable);
+  ASSERT_TRUE(good.has_value()) << good.error().message;
+  EXPECT_TRUE(good->empty());
+  EXPECT_EQ(p.noteFor(kProvable), "");
+}
+
+TEST(CbmcProverCrash, CrashedCbmcWithASolverIsProvedAgainWithMinisat) {
+  if (!haveCbmc()) GTEST_SKIP() << "cbmc saknas";
+  Script solver(kCrashingSolver);
+  Script cbmc("for a in \"$@\"; do [ \"$a\" = --external-sat-solver ] && kill -TERM $$; done\nexec cbmc \"$@\"\n");
+  CbmcProver::Options o;
+  o.cbmc = cbmc.str();
+  o.solver = solver.str();
+  CbmcProver p(o);
+  auto bad = p.prove(kOverflow);
+  ASSERT_TRUE(bad.has_value()) << bad.error().message;
+  EXPECT_EQ(bad->size(), 1u);
+  EXPECT_NE(p.noteFor(kOverflow).find("cbmc crashed"), std::string::npos) << p.noteFor(kOverflow);
+}
+
+TEST(CbmcProverCrash, CrashedCbmcWithMinisatIsAnError) {
+  if (!haveCbmc()) GTEST_SKIP() << "cbmc saknas";
+  Script cbmc("for a in \"$@\"; do [ \"$a\" = --json-ui ] && { echo 'build_goto_trace.cpp:327 invariant' >&2; kill -TERM $$; }; done\nexec cbmc \"$@\"\n");
+  CbmcProver::Options o;
+  o.cbmc = cbmc.str();
+  CbmcProver p(o);
+  auto r = p.prove(kProvable);
+  ASSERT_FALSE(r.has_value());
+  EXPECT_NE(r.error().message.find("cbmc crashed"), std::string::npos) << r.error().message;
+  EXPECT_NE(r.error().message.find("build_goto_trace"), std::string::npos) << r.error().message;
+  EXPECT_FALSE(r.error().timedOut);
 }

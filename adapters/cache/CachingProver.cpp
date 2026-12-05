@@ -142,6 +142,9 @@ ProofResult CachingProver::prove(const std::string& program) {
   ++misses_;
   auto start = std::chrono::steady_clock::now();
   ProofResult r = inner_.prove(program);
+  // P-54: ett svar med en anmärkning (lösaren kraschade, minisat svarade)
+  // gäller körningen och sparas inte.
+  if (!inner_.noteFor(program).empty()) return r;
   double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
   if (!r && !r.error().timedOut && !gaveUp(r)) return r;  // körningsfel sparas inte
   // Fynd 2 (granskning av cache/process 2026-12-04): under en konfliktgräns
