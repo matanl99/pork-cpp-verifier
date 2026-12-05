@@ -51,6 +51,12 @@ owner compare c_str starts_with ends_with get_allocator key_comp value_comp : re
 # vidare till en konvertering T(U) som kan vara användarkod (P-d i
 # docs/stone_model.md, STN-25).
 owner value_or : reads
+# P-7, P-50, [expected.object.obs]: std::expected är ingen [[gsl::Owner]] för
+# clang, så raderna ovan gäller inte. value(), error(), operator* och
+# operator-> ger en referens in i objektet (värdet eller felet lagras i det)
+# och ändrar ingenting, inte heller i en icke-const överlagring. value()
+# kastar bad_expected_access om värdet saknas, som optional::value.
+pointer std::expected::value std::expected::error std::expected::operator* std::expected::operator-> : access
 owner operator== operator!= operator< operator> operator<= operator>= operator<=> conversion : reads
 
 # Insättning med en position: positionen pekar in i behållaren per definition
