@@ -417,7 +417,11 @@ b);`, an initializer, a condition) the analysis shall reject it.
 STN-21  Calls that modify their arguments
 A call with a `T&` argument or a non-const object shall only appear as an
 expression statement, the whole right-hand side of an assignment, the whole
-initialiser, the whole return value, or the whole condition of an if.
+initialiser, the whole return value, or the whole condition of an if. In
+the whole initialiser and the whole return value, a copy of the call's
+result (`return r.error();`, `std::string s = b.get();`: a copy constructor
+taking `const T&`) is still the whole: the call runs to completion before
+the copy, which only reads the result.
 
 STN-97  Fields of a call result
 Where a call that modifies its arguments may appear (STN-21), a field of the

@@ -2510,6 +2510,12 @@ class Checker {
     }
     if (const auto* ce = dyn_cast<CXXConstructExpr>(e)) {
       const CXXConstructorDecl* ctor = ce->getConstructor();
+      // P-50 (STN-21): `return r.error();`, `std::string s = c.get();`: en
+      // kopia (T(const T&)) av hela uttrycket är ingen del av ett större
+      // uttryck. Anropet körs klart först, kopieringen läser bara resultatet.
+      if (effectHere && ce->getNumArgs() == 1 && ctor->isCopyConstructor() &&
+          ctor->getParamDecl(0)->getType()->getPointeeType().isConstQualified())
+        effectGranted_.insert(ce->getArg(0));
       if (auto r = viewCopy(*ce)) return r;  // STN-123
       if (isUninitializedConstruct(ce))
         return "default-initialized " + recordName(*ctor->getParent()) +
