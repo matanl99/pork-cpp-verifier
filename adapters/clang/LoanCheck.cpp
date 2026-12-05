@@ -759,6 +759,17 @@ class LoanChecker {
     return s;
   }
 
+  // Under konverteringar och temporärer, men inte under ett ConstantExpr.
+  static const Expr* withoutConversions(const Expr* e) {
+    for (;;) {
+      e = e->IgnoreParens();
+      if (const auto* x = dyn_cast<ImplicitCastExpr>(e)) e = x->getSubExpr();
+      else if (const auto* x = dyn_cast<MaterializeTemporaryExpr>(e)) e = x->getSubExpr();
+      else if (const auto* x = dyn_cast<CXXBindTemporaryExpr>(e)) e = x->getSubExpr();
+      else return e;
+    }
+  }
+
   void fail(const Stmt* at, std::string why) {
     if (!checking_ || error_) return;
     // Implicita noder (en arrayfyllare i `{}`) saknar plats: då ingen rad.
@@ -2046,13 +2057,17 @@ class LoanChecker {
     }
     for (unsigned i = first; i < c->getNumArgs(); ++i) {
       unsigned p = i - first;
+      // P-49/STN-170: formatsträngen är en konstant som bara lånar en literal:
+      // inga lån av programmets data, inget som kan vara tomt.
+      if (formatStringFromLiteral(withoutConversions(c->getArg(i)))) continue;
       // STN-170: `std::cout << a`: strömmen (eller kedjan till vänster) är
       // ingen plats i programmets data; LocalCheck har prövat hela satsen.
       if (i == 0 && isa<CXXOperatorCallExpr>(c) && !insertionStream(c).empty()) continue;
       // STN-170: `std::println(stderr, ...)`: strömmen är ingen plats i
       // programmets data (LocalCheck har prövat att den är stdout/stderr).
       if (i == 0 && fd != nullptr && standardFile(c->getArg(0)) && sm_.isInSystemHeader(fd->getLocation()) &&
-          (fd->getQualifiedNameAsString() == "std::print" || fd->getQualifiedNameAsString() == "std::println"))
+          (fd->getQualifiedNameAsString() == "std::print" || fd->getQualifiedNameAsString() == "std::println" ||
+           fd->getQualifiedNameAsString() == "fmt::print" || fd->getQualifiedNameAsString() == "fmt::println"))
         continue;
       out.push_back({c->getArg(i), paramType(fd, p), false});
     }

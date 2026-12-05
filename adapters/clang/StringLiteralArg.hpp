@@ -47,7 +47,7 @@ inline const clang::StringLiteral* stringLiteralArg(const clang::Expr* arg, clan
 
 // P-49 (STN-29): formatsträngen i `std::format("n = {}", n)`. Ett
 // consteval-anrop (ConstantExpr) av konstruktorn för std::basic_format_string
-// i en systemheader, med en vanlig strängliteral som enda argument. Det körs
+// (eller fmt:s motsvarighet, STN-170) i en systemheader, med en vanlig strängliteral som enda argument. Det körs
 // vid kompileringen, och värdet lånar bara literalens statiska lagring.
 inline bool formatStringFromLiteral(const clang::Expr* e) {
   using namespace clang;
@@ -58,9 +58,13 @@ inline bool formatStringFromLiteral(const clang::Expr* e) {
   const CXXConstructorDecl* ctor = ce->getConstructor();
   const auto* lit = dyn_cast<StringLiteral>(ce->getArg(0)->IgnoreParenImpCasts());
   const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(ctor->getParent());
-  return lit != nullptr && lit->isOrdinary() && spec != nullptr &&
-         spec->getSpecializedTemplate()->getQualifiedNameAsString() == "std::basic_format_string" &&
-         ctor->getASTContext().getSourceManager().isInSystemHeader(ctor->getLocation());
+  if (lit == nullptr || !lit->isOrdinary() || spec == nullptr ||
+      !ctor->getASTContext().getSourceManager().isInSystemHeader(ctor->getLocation()))
+    return false;
+  // fmt (fmtlib) har samma kontroll vid kompileringen: fmt::fstring (fmt 12),
+  // tidigare fmt::basic_format_string.
+  std::string name = spec->getSpecializedTemplate()->getQualifiedNameAsString();
+  return name == "std::basic_format_string" || name == "fmt::fstring" || name == "fmt::basic_format_string";
 }
 
 // STN-170: `stdout` eller `stderr` (<cstdio>) som utström till std::print

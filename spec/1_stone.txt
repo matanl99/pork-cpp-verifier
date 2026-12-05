@@ -2167,6 +2167,10 @@ reason that names STN-170:
     `stderr` (<cstdio>), nothing else of type FILE*. That argument is no
     place in the program's data.
 The arguments are read, and the loan rules apply to them as to any read.
+The same holds for fmt::format, fmt::print and fmt::println of the fmt
+library (fmtlib) when a trust file names them: the format string shall be
+a literal (fmt::fstring, checked at compile time; `fmt::runtime(...)` is
+rejected), with the same arguments and FILE* names.
 std::print and std::println may throw std::system_error when writing fails
 ([print.fun]); the trust covers that, as it covers std::bad_alloc.
 

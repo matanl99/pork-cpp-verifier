@@ -2528,6 +2528,9 @@ class Checker {
       markRead(el);
       return expr(el);
     }
+    // P-49/STN-170: formatsträngen, också med konverteringen runt sig (fmt:s
+    // fstring är ingen värdetyp, men konstanten lånar bara literalen).
+    if (formatStringFromLiteral(withoutConversions(e))) return std::nullopt;
     // Ett glvalue av objekttyp (en port, *this, en parameter T&) får användas
     // som objekt eller referensargument; en kopia av det är en konstruktor och
     // underkänns där.
@@ -4556,13 +4559,15 @@ class Checker {
   }
 
   // STN-170: std::format, std::print och std::println är betrodda (std.trust),
+  // och fmt::format, fmt::print och fmt::println när trust-filen nämner dem,
   // men bara för argument som std formaterar utan användarens kod: en egen
   // std::formatter kan göra vad som helst, och en pekare (`const char*`)
   // måste peka på en avslutad sträng ([format.formatter.spec]).
   static bool formatOutput(const FunctionDecl& fd) {
     if (!inSystemHeader(fd)) return false;
     std::string n = trustName(fd);
-    return n == "std::format" || n == "std::print" || n == "std::println";
+    return n == "std::format" || n == "std::print" || n == "std::println" || n == "fmt::format" ||
+           n == "fmt::print" || n == "fmt::println";
   }
 
   // Ett formaterat argument som std::formatter för char klarar själv.
