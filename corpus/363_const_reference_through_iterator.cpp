@@ -57,7 +57,7 @@ int read_before(std::vector<int>& c) {
 
 // Att skriva genom iteratorn underkänns fortfarande.
 // rules: STN-37
-// expect: not-stone: side effect inside expression: call to 'std::vector<int>::begin' modifies its arguments
+// expect: not-stone: local reference 'e' may dangle (bound through a temporary)
 int written(std::vector<int>& c) {
   auto& e = *c.begin();
   e = 2;

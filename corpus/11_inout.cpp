@@ -127,12 +127,14 @@ int effect_in_condition(int x) { if (step_one(x)) return 1; return x; }
 // expect: stone
 int effect_in_condition_else(int x) { if (step_one(x)) return x; else return 0; }
 
-// Bara det yttersta ledet: inte i &&, !, jämförelser eller loopvillkor.
+// Bara det yttersta ledet: inte i && med något som anropet når, eller i
+// loopvillkor. Inne i ett större uttryck bara som enda anrop med sidoeffekt,
+// när resten inte når det det ändrar (P-40): `!step_one(x)` godtas.
 // rules: STN-21
-// expect: not-stone: side effect inside expression: call to 'step_one' modifies its arguments
+// expect: not-stone: side effect inside expression: call to 'step_one' modifies its arguments (the expression also uses 'x'
 int effect_in_and(int x) { if (step_one(x) && x > 5) return 1; return x; }
 // rules: STN-21
-// expect: not-stone: side effect inside expression: call to 'step_one' modifies its arguments
+// expect: stone
 int effect_in_not(int x) { if (!step_one(x)) return 1; return x; }
 // rules: STN-21
 // expect: not-stone: side effect inside expression: call to 'step_one' modifies its arguments

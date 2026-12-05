@@ -53,9 +53,10 @@ struct Counting {
   }
 };
 
-// Den implicita konverteringen är ett anrop som ändrar v inuti ett uttryck.
+// Den implicita konverteringen är ett anrop som ändrar v inuti ett uttryck,
+// men enda sidoeffekten, och resten är en literal (STN-21, P-40).
 // rules: STN-8, STN-21
-// expect: not-stone: side effect inside expression
+// expect: stone
 int hidden_write(Counting& v) { return v + 1; }
 
 // rules: STN-8

@@ -197,8 +197,9 @@ int next(int& x) {
   return x;
 }
 
+// next(x) är enda sidoeffekten i initieraren, och resten är en literal (P-40).
 // rules: STN-75, STN-21
-// expect: not-stone: side effect inside expression
+// expect: stone: assuming
 int element_effect(int x) {
   std::array<int, 2> a{next(x), 2};
   return a[0];
@@ -302,8 +303,8 @@ void two_cells(FixedBuffer& b) { change_chars(b.data[0], b.data[7]); }
 #include <pork/run.hpp>
 PORK_RUN_CASES(
     // Initiering (G4, MSan): alla element är satta efter konstruktionen.
-    {"FixedBuffer::FixedBuffer@251", [] { FixedBuffer b; int s = 0; for (char c : b.data) s += c; return s; }},
-    {"FixedBuffer::FixedBuffer@254", [] { FixedBuffer b('a'); return b.data[0] == 'a' && b.data[7] == 0 ? 0 : 1; }},
+    {"FixedBuffer::FixedBuffer@252", [] { FixedBuffer b; int s = 0; for (char c : b.data) s += c; return s; }},
+    {"FixedBuffer::FixedBuffer@255", [] { FixedBuffer b('a'); return b.data[0] == 'a' && b.data[7] == 0 ? 0 : 1; }},
     {"literal_buffer", [] { return literal_buffer() == 'o' ? 0 : 1; }},
     {"default_buffer", [] { return default_buffer() == 0 ? 0 : 1; }},
     // Skrivning genom indexering ändrar bara elementet.

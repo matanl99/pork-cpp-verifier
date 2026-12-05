@@ -7166,8 +7166,11 @@ class Translator {
     }
     std::string pre = md.isConst() ? "" : it + " pork_if" + k + " = {0}; ";
     std::string call = name + "(" + args + ")";
+    // P-40: på en rad, så att resten av uttrycket (`s.scale(x) + 1`) behåller
+    // sin #line (havoc har inga #line-rader).
+    std::ranges::replace(havoc, '\n', ' ');
     if (ret == "void") return "({ " + pre + call + "; " + havoc + " })";
-    return "({ " + pre + ret + " pork_dr" + k + " = " + call + ";\n" + havoc + " pork_dr" + k + "; })";
+    return "({ " + pre + ret + " pork_dr" + k + " = " + call + "; " + havoc + " pork_dr" + k + "; })";
   }
 
   static bool returnsOwnClass(const FunctionDecl& fd) {

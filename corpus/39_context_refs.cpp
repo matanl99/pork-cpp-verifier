@@ -183,9 +183,10 @@ void local_board(ISink& s) { Board b; b.cells.push_back(Cell{0}); Cell& c = b.ce
 // expect: stone: assuming
 void field_alias(Board& b, ISink& s) { Cell& c = b.spare; s.flush(); c.v = 1; }
 
-// Även en const-metod på en port.
-// rules: STN-54, STN-20
-// expect: not-stone: side effect inside expression: call to 'ISink::level' reaches a port
+// Även en const-metod på en port: enda sidoeffekten, och resten är en
+// literal (STN-21, P-40). Utan kontrakt för level inte Silver.
+// rules: STN-54, STN-20, STN-21
+// expect: stone: not silver:
 int level_in_expression(const ISink& s) { return s.level() + 1; }
 
 // rules: STN-54

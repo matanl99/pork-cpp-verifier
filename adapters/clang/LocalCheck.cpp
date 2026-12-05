@@ -2239,10 +2239,167 @@ class Checker {
   // Granska e där den yttersta noden (genom genomskinliga omslag som
   // implicita casts och temporärer) får vara ett anrop med sidoeffekt.
   Reason effectAllowed(const Expr* e) {
+    // STN-21 (P-40): ett enda anrop med sidoeffekt någon annanstans i det
+    // fullständiga uttrycket får den rätt som yttersta noden har. Övriga anrop
+    // granskas som förut (utan rätten), så ett andra anrop med sidoeffekt
+    // underkänns där. Annars: skälet, som meddelandet får med sig.
+    std::string savedWhy = std::move(oneCallWhy_);
+    oneCallWhy_.clear();
+    const Expr* granted = nullptr;
+    if (e != nullptr) {
+      OneCall one = oneEffectCall(e);
+      if (one.call != nullptr) effectGranted_.insert(granted = one.call);
+      else oneCallWhy_ = std::move(one.why);
+    }
     effectOk_ = true;
     Reason r = expr(e);
     effectOk_ = false;
+    if (granted != nullptr) effectGranted_.erase(granted);
+    oneCallWhy_ = std::move(savedWhy);
     return r;
+  }
+
+  // STN-21 (P-40): kan anropet ändra något eller nå en port? Syntaktiskt och
+  // försiktigt: en icke-const eller virtuell metod, en parameter T&, T&& eller
+  // pekare till icke-const, variadiskt, eller ingen känd funktion.
+  static bool mayHaveEffect(const FunctionDecl* fd) {
+    if (fd == nullptr || fd->isVariadic()) return true;
+    if (const auto* md = dyn_cast<CXXMethodDecl>(fd); md != nullptr && md->isInstance() &&
+                                                       (!md->isConst() || md->isVirtual()))
+      return true;
+    for (const ParmVarDecl* p : fd->parameters()) {
+      QualType t = p->getType();
+      if (t->isRValueReferenceType()) return true;
+      if (t->isLValueReferenceType() && !t.getNonReferenceType().isConstQualified()) return true;
+      if (t->isPointerType() && !t->getPointeeType().isConstQualified()) return true;
+    }
+    return false;
+  }
+
+  static std::string callName(const Expr* c) {
+    if (const auto* ce = dyn_cast<CallExpr>(c))
+      if (const FunctionDecl* fd = ce->getDirectCallee()) return "'" + displayName(*fd) + "'";
+    if (const auto* ce = dyn_cast<CXXConstructExpr>(c)) return "'" + displayName(*ce->getConstructor()) + "'";
+    return "a call";
+  }
+
+  struct OneCall {
+    const Expr* call = nullptr;  // anropet som får rätten
+    std::string why;             // varför inget får den (tomt: inget att säga)
+  };
+
+  // Det fullständiga uttrycket e: exakt ett anrop som kan ha sidoeffekt, inte
+  // e självt (genom genomskinliga omslag), och resten läser bara sådant som
+  // anropet inte kan nå: literaler, konstanter, uppräkningsvärden, och lokala
+  // skalärer och värdeparametrar som anropet inte nämner och som ingen
+  // referens eller fångst i funktionen lånar (STN-62).
+  OneCall oneEffectCall(const Expr* e) {
+    std::vector<const Expr*> calls;
+    bool opaque = false;
+    std::function<void(const Stmt*)> find = [&](const Stmt* s) {
+      if (s == nullptr) return;
+      if (isa<LambdaExpr, StmtExpr, BlockExpr, CXXNewExpr, CXXDeleteExpr, CXXThrowExpr>(s)) {
+        opaque = true;
+        return;
+      }
+      if (const auto* c = dyn_cast<CallExpr>(s); c != nullptr && mayHaveEffect(c->getDirectCallee()))
+        calls.push_back(c);
+      if (const auto* c = dyn_cast<CXXConstructExpr>(s); c != nullptr && mayHaveEffect(c->getConstructor()))
+        calls.push_back(c);
+      for (const Stmt* k : s->children()) find(k);
+    };
+    find(e);
+    if (opaque || calls.empty()) return {};
+    if (calls.size() > 1)
+      return {nullptr, "two calls with side effects in one expression: " + callName(calls[0]) + " and " +
+                           callName(calls[1])};
+    const Expr* call = calls.front();
+    // Yttersta noden: redan tillåten, inget nytt.
+    const Expr* top = e;
+    for (;;) {
+      top = stripNoOp(top);
+      if (const auto* w = dyn_cast<ExprWithCleanups>(top)) top = w->getSubExpr();
+      else if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(top)) top = m->getSubExpr();
+      else if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(top)) top = b->getSubExpr();
+      else break;
+    }
+    if (top == call) return {};
+    std::set<const VarDecl*> named;  // variablerna anropet nämner
+    std::function<void(const Stmt*)> names = [&](const Stmt* s) {
+      if (s == nullptr) return;
+      if (const auto* d = dyn_cast<DeclRefExpr>(s))
+        if (const auto* v = dyn_cast<VarDecl>(d->getDecl())) named.insert(v);
+      for (const Stmt* k : s->children()) names(k);
+    };
+    names(call);
+    std::string why;
+    std::function<void(const Stmt*)> rest = [&](const Stmt* s) {
+      if (s == nullptr || s == call || !why.empty()) return;
+      if (isa<CXXThisExpr>(s)) why = "'this'";
+      else if (const auto* m = dyn_cast<MemberExpr>(s)) why = "'" + m->getMemberDecl()->getNameAsString() + "'";
+      else if (const auto* u = dyn_cast<UnaryOperator>(s);
+               u != nullptr && (u->getOpcode() == UO_AddrOf || u->getOpcode() == UO_Deref || u->isIncrementDecrementOp()))
+        why = "'" + std::string(UnaryOperator::getOpcodeStr(u->getOpcode())) + "'";
+      else if (const auto* b = dyn_cast<BinaryOperator>(s); b != nullptr && b->isAssignmentOp())
+        why = "'" + b->getOpcodeStr().str() + "'";
+      else if (isa<CXXConstructExpr, CXXBindTemporaryExpr, ArraySubscriptExpr, CXXMemberCallExpr>(s))
+        why = "an object";
+      else if (const auto* d = dyn_cast<DeclRefExpr>(s)) {
+        if (const auto* v = dyn_cast<VarDecl>(d->getDecl()); v != nullptr && !unreachedBy(*v, named))
+          why = "'" + v->getNameAsString() + "'";
+      }
+      for (const Stmt* k : s->children()) rest(k);
+    };
+    rest(e);
+    if (!why.empty())
+      return {nullptr, "the expression also uses " + why + ", which " + callName(call) + " may reach"};
+    return {call, ""};
+  }
+
+  // P-40: kan inget anrop i uttrycket nå v? En konstant, eller en lokal
+  // skalär (eller värdeparameter) som anropet inte nämner och som inget i
+  // funktionen lånar: varje förekomst läses, skrivs med =, op= eller ++/--,
+  // och ingen lambda fångar den med referens.
+  bool unreachedBy(const VarDecl& v, const std::set<const VarDecl*>& named) const {
+    const VarDecl* init = nullptr;
+    if (v.isConstexpr() ||
+        (v.getType().isConstQualified() && !v.getType()->isReferenceType() && v.getAnyInitializer(init) != nullptr &&
+         init->hasConstantInitialization() && v.getType()->isScalarType()))
+      return !named.contains(&v);
+    if (!v.hasLocalStorage() || isa<DecompositionDecl>(v) || v.getType()->isReferenceType()) return false;
+    QualType t = v.getType();
+    if (!(t->isIntegralOrEnumerationType() || t->isRealFloatingType())) return false;
+    if (named.contains(&v)) return false;
+    if (moveFunction_ == nullptr || !moveFunction_->hasBody()) return false;
+    bool borrowed = false;
+    ParentMapContext& pm = v.getASTContext().getParentMapContext();
+    std::function<void(const Stmt*)> scan = [&](const Stmt* s) {
+      if (s == nullptr || borrowed) return;
+      if (const auto* l = dyn_cast<LambdaExpr>(s))
+        for (const LambdaCapture& c : l->captures())
+          if (c.capturesVariable() && c.getCaptureKind() == LCK_ByRef && c.getCapturedVar() == &v) borrowed = true;
+      if (const auto* d = dyn_cast<DeclRefExpr>(s); d != nullptr && d->getDecl() == &v) {
+        const Stmt* child = d;
+        DynTypedNodeList ps = pm.getParents(*d);
+        const Stmt* up = ps.empty() ? nullptr : ps[0].get<Stmt>();
+        while (up != nullptr && isa<ParenExpr>(up)) {
+          child = up;
+          DynTypedNodeList q = pm.getParents(*up);
+          up = q.empty() ? nullptr : q[0].get<Stmt>();
+        }
+        bool ok = false;
+        if (const auto* c = dyn_cast_or_null<ImplicitCastExpr>(up); c != nullptr && c->getCastKind() == CK_LValueToRValue)
+          ok = true;
+        else if (const auto* b = dyn_cast_or_null<BinaryOperator>(up); b != nullptr && b->isAssignmentOp() && b->getLHS() == child)
+          ok = true;
+        else if (const auto* u = dyn_cast_or_null<UnaryOperator>(up); u != nullptr && u->isIncrementDecrementOp())
+          ok = true;
+        if (!ok) borrowed = true;
+      }
+      for (const Stmt* k : s->children()) scan(k);
+    };
+    scan(moveFunction_->getBody());
+    return !borrowed;
   }
 
   // Default-initiering med den triviala standardkonstruktorn lämnar fälten
@@ -4708,7 +4865,7 @@ class Checker {
       reaches = reaches || (u.e != nullptr && !temporary(u) && types_.reachesPort(u.e->getType(), u.e == c.object));
     if (!reaches) return std::nullopt;
     std::string callee = "'" + displayName(*c.callee) + "'";
-    if (!effectHere) return "side effect inside expression: call to " + callee + " reaches a port";
+    if (!effectHere) return "side effect inside expression: call to " + callee + " reaches a port" + oneCallSuffix();
     return std::nullopt;  // ett lån som porten kan döda: lånemodellen (changeOutside)
   }
 
@@ -5007,7 +5164,7 @@ class Checker {
     bool modifies = false;
     for (const Use& u : uses) modifies = modifies || (u.mode == Mode::mutRef && !temporary(u));
     if (modifies && !effectHere)
-      return "side effect inside expression: call to " + callee + " modifies its arguments";
+      return "side effect inside expression: call to " + callee + " modifies its arguments" + oneCallSuffix();
     if (auto r = hiddenAlias(uses, effectHere, callee, direct)) return r;
 
     for (std::size_t i = 0; i < uses.size(); ++i) {
@@ -5456,6 +5613,8 @@ class Checker {
   UserCodeScan userCode_{types_.context().getSourceManager()};  // STN-67
   const VarDecl* initializing_ = nullptr;  // variabeln vars initierare granskas just nu
   bool effectOk_ = false;                  // se expr()/effectAllowed()
+  std::string oneCallWhy_;                 // P-40: varför inget enskilt anrop fick rätten
+  std::string oneCallSuffix() const { return oneCallWhy_.empty() ? std::string() : " (" + oneCallWhy_ + ")"; }
   const FunctionDecl* postFunction_ = nullptr;  // granskar PORK_POST i den här funktionen
   const ParmVarDecl* postResult_ = nullptr;     // PORK_POST:s resultat
   bool inOld_ = false;                          // inuti PORK_OLD

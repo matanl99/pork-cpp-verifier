@@ -38,9 +38,10 @@ void forward(IPort& port, int v) { port.send(v); }
 // expect: stone: assuming dispatch IPort::peek
 int read_port(const IPort& port) { int v = port.peek(); return v + 1; }
 
-// Inuti ett uttryck: implementationen kan ändra det som resten läser.
-// rules: STN-54, STN-20
-// expect: not-stone: side effect inside expression: call to 'IPort::peek' reaches a port
+// Inuti ett uttryck: resten är en literal, som implementationen inte kan
+// ändra (STN-21, P-40).
+// rules: STN-54, STN-20, STN-21
+// expect: stone: assuming dispatch IPort::peek
 int read_port_inside(const IPort& port) { return port.peek() + 1; }
 
 // Ett dispatchande anrop som ändrar porten: samma sidoeffektsregel som andra anrop.
