@@ -1749,12 +1749,15 @@ compile commands from a build with another compiler (STN-47). A conditional
 group (`#if` ... `#endif`) in a project file whose condition names a macro
 that tells the compiler apart (`__clang__`, `__GNUC__`, `__GNUC_MINOR__`,
 `_MSC_VER`, `__INTEL_COMPILER`, `__has_builtin`, `__has_feature`,
-`__has_attribute` and the like) may be other code in the build than in the
-analysis. A function shall not be Stone when it is written in such a group or
-contains one, uses a macro defined in one, or names a declaration (function,
-variable, type) written in one (`another compiler may see other code than the
-analysis`). Callers follow from the call graph. Conditions on the language,
-the platform or the build's own macros are decided by the compile command and
+`__has_attribute` and the like, and the feature-test macros `__cpp_*`,
+which follow the compiler's version: `__cpp_consteval`) may be other code in
+the build than in the analysis. So may a macro defined inside such a group
+(`#define USE_REFLECTION 1` under `#if __cpp_consteval`). A function shall not be Stone when it is written in such a group or
+contains one, uses a macro defined in one or such a macro directly (`x +
+__GNUC__`), or names a declaration (function, variable, type) written in one
+(`another compiler may see other code than the analysis`). Callers follow
+from the call graph. Other conditions on the language (`__cplusplus`), the
+platform or the build's own macros are decided by the compile command and
 are the same in the analysis and the build.
 
 STN-132  Std classes that own through their own pointers
