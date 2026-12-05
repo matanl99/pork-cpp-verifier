@@ -202,9 +202,15 @@ add_test(NAME corpus_loans
           $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR}/corpus)
 
 # --jobs: TU:er analyseras parallellt, domarna ska vara desamma som i en tråd.
+# Ett urval (fallen med flera TU:er och var åttonde fil, sekunder); hela
+# korpusen tar minuter och har etiketten slow (`ctest -LE slow` hoppar över).
 add_test(NAME jobs_same_verdicts
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_jobs.py
           $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR}/corpus)
+add_test(NAME jobs_same_verdicts_all
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_jobs.py
+          $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR}/corpus --all)
+set_tests_properties(jobs_same_verdicts_all PROPERTIES LABELS slow)
 
 add_test(NAME corpus_esbmc
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_corpus.py
