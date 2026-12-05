@@ -21,7 +21,7 @@ std::string no_arguments() { return std::format("klart"); }
 // expect: stone: assuming std::format, std::operator+
 std::string caller(int n) { return number(n) + no_arguments(); }
 
-// En bred literal är inte vanlig (STN-29 c gäller bara vanliga literaler).
-// rules: STN-29
-// expect: not-stone: expression of type const wchar_t[7] (StringLiteral)
+// En bred literal är inte vanlig (STN-29 c och STN-170 gäller bara vanliga literaler).
+// rules: STN-29, STN-170
+// expect: not-stone: 'std::format' without a literal format string (STN-170)
 std::wstring wide(int n) { return std::format(L"n = {}", n); }

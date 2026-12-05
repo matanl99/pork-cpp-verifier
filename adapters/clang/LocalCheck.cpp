@@ -3317,6 +3317,12 @@ class Checker {
   // Argument i är en strängliteral till en `const char*`-parameter
   // (StringLiteralArg.hpp): konstant data, ingen användning av något.
   static bool literalArg(const CallParts& c, unsigned i) {
+    // STN-170: `stdout`/`stderr` och literaler till std::format och dess
+    // syskon (formatArguments har prövat dem).
+    if (formatOutput(*c.callee) && i < c.args.size() &&
+        (standardFile(c.args[i]) || (isa<StringLiteral>(c.args[i]->IgnoreParenImpCasts()) &&
+                                     cast<StringLiteral>(c.args[i]->IgnoreParenImpCasts())->isOrdinary())))
+      return true;
     if (i >= c.callee->getNumParams()) return false;
     if (stringLiteralArg(c.args[i], c.callee->getParamDecl(i)->getType()) != nullptr) return true;
     // std::pair vidarebefordrar ofta literalen som const char(&)[N].
@@ -4431,8 +4437,65 @@ class Checker {
     return std::nullopt;
   }
 
+  // STN-170: std::format, std::print och std::println är betrodda (std.trust),
+  // men bara för argument som std formaterar utan användarens kod: en egen
+  // std::formatter kan göra vad som helst, och en pekare (`const char*`)
+  // måste peka på en avslutad sträng ([format.formatter.spec]).
+  static bool formatOutput(const FunctionDecl& fd) {
+    if (!inSystemHeader(fd)) return false;
+    std::string n = trustName(fd);
+    return n == "std::format" || n == "std::print" || n == "std::println";
+  }
+
+  // Ett formaterat argument som std::formatter för char klarar själv.
+  static bool formattable(const Expr* arg) {
+    if (const auto* lit = dyn_cast<StringLiteral>(arg->IgnoreParenImpCasts())) return lit->isOrdinary();
+    QualType t = arg->getType().getNonReferenceType().getCanonicalType().getUnqualifiedType();
+    if (t->isBooleanType() || t->isIntegerType()) return !t->isEnumeralType();
+    if (t->isRealFloatingType()) return true;
+    const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(t->getAsCXXRecordDecl());
+    if (spec == nullptr || spec->getTemplateArgs().size() == 0) return false;
+    std::string name = spec->getSpecializedTemplate()->getQualifiedNameAsString();
+    if (name != "std::basic_string" && name != "std::basic_string_view") return false;
+    const TemplateArgument& ch = spec->getTemplateArgs()[0];
+    return ch.getKind() == TemplateArgument::Type && ch.getAsType()->isSpecificBuiltinType(BuiltinType::Char_S);
+  }
+
+  // Under konverteringar och temporärer, men inte under ett ConstantExpr
+  // (IgnoreImplicit tar bort det också).
+  static const Expr* withoutConversions(const Expr* e) {
+    for (;;) {
+      e = e->IgnoreParens();
+      if (const auto* x = dyn_cast<ImplicitCastExpr>(e)) e = x->getSubExpr();
+      else if (const auto* x = dyn_cast<MaterializeTemporaryExpr>(e)) e = x->getSubExpr();
+      else if (const auto* x = dyn_cast<CXXBindTemporaryExpr>(e)) e = x->getSubExpr();
+      else return e;
+    }
+  }
+
+  Reason formatArguments(const CallParts& c) {
+    if (!formatOutput(*c.callee)) return std::nullopt;
+    std::string name = trustName(*c.callee);
+    unsigned i = 0;
+    if (i < c.args.size() && c.args[i]->getType()->isPointerType()) {
+      if (!standardFile(c.args[i]))
+        return "'" + name + "' to a FILE* other than stdout and stderr (STN-170)";
+      ++i;
+    }
+    if (i >= c.args.size() || !formatStringFromLiteral(withoutConversions(c.args[i])))
+      return "'" + name + "' without a literal format string (STN-170)";
+    ++i;
+    for (; i < c.args.size(); ++i)
+      if (!formattable(c.args[i]))
+        return "argument " + std::to_string(i + 1) + " of '" + name + "' has type " +
+               c.args[i]->getType().getNonReferenceType().getAsString() +
+               " (STN-170: only scalars, std::string, std::string_view and literals)";
+    return std::nullopt;
+  }
+
   Reason callWith(const CallParts& c, bool effectHere) {
     if (auto r = forOverwrite(*c.callee)) return r;
+    if (auto r = formatArguments(c)) return r;
     std::size_t before = handedOver_.size();
     if (auto r = ownershipTransfer(c)) return r;
     // Överlämningen är en del av den nya ägarens sidoeffekt (som en flytt).

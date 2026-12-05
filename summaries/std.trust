@@ -9,7 +9,6 @@
 #     lagrade lambdor och trådar (STN-169) ska fortsätta underkännas.
 #   std::shared_ptr, std::make_shared: delat ägande, inte prövat i lånemodellen.
 #   std::ranges::* som joker: också vyadaptrar; niebloider läggs till en i taget.
-#   std::format: kan anropa användarens formatter (STN-67 följer den inte än).
 #   strömmar, std::filesystem::path, operator new/delete.
 # Namnen är libstdc++:s (det pork ser med GCC:s standardbibliotek).
 
@@ -123,3 +122,12 @@ type std::runtime_error
 std::runtime_error::*
 type std::out_of_range
 type std::bad_optional_access
+
+# --- Formaterad utskrift (STN-170, P-51; beslut 2026-12-05) ---------------
+# Betrodda, men bara för argument som std formaterar utan användarens kod
+# (skalärer utom pekare, std::string, std::string_view, literaler), med en
+# literal som formatsträng och stdout/stderr som enda FILE*. Det prövar
+# LocalCheck; en egen std::formatter underkänns.
+std::format
+std::print
+std::println

@@ -63,6 +63,18 @@ inline bool formatStringFromLiteral(const clang::Expr* e) {
          ctor->getASTContext().getSourceManager().isInSystemHeader(ctor->getLocation());
 }
 
+// STN-170: `stdout` eller `stderr` (<cstdio>) som utström till std::print
+// och std::println. Ett namn ur systemheadern, inget annat av typen FILE*.
+inline bool standardFile(const clang::Expr* e) {
+  using namespace clang;
+  const auto* dr = dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts());
+  const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+  if (vd == nullptr || !vd->hasExternalStorage() || vd->getIdentifier() == nullptr ||
+      !vd->getASTContext().getSourceManager().isInSystemHeader(vd->getLocation()))
+    return false;
+  return vd->getName() == "stdout" || vd->getName() == "stderr";
+}
+
 // Literalens innehåll som C-literal; allt utom skrivbar ASCII som oktalt
 // escape, så att resultatet alltid är giltig C.
 inline std::string cStringLiteral(const clang::StringLiteral& lit) {

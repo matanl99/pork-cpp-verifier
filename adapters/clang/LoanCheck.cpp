@@ -2044,6 +2044,11 @@ class LoanChecker {
     }
     for (unsigned i = first; i < c->getNumArgs(); ++i) {
       unsigned p = i - first;
+      // STN-170: `std::println(stderr, ...)`: strömmen är ingen plats i
+      // programmets data (LocalCheck har prövat att den är stdout/stderr).
+      if (i == 0 && fd != nullptr && standardFile(c->getArg(0)) && sm_.isInSystemHeader(fd->getLocation()) &&
+          (fd->getQualifiedNameAsString() == "std::print" || fd->getQualifiedNameAsString() == "std::println"))
+        continue;
       out.push_back({c->getArg(i), paramType(fd, p), false});
     }
     return out;
