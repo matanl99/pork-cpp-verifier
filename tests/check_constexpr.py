@@ -34,6 +34,8 @@ rapporterar fäller testet, liksom en kopia som inte kompilerar av andra skäl.
 
     check_constexpr.py PORK CORPUS [--jobs N] [--summaries FIL] [--list]
 
+--jobs: fall parallellt (standard: halva antalet kärnor).
+
 Clang 23 kan hänga på ett prov (string_view till en temporär std::string,
 korpus 61): en kompilering som inte blir klar på 30 s görs om med ett prov i
 taget, och ett prov som hänger är `untested` (en körning) eller ett fel
@@ -288,7 +290,8 @@ def judge(pork, case, summaries, tmp):
 
 def main():
     args = sys.argv[1:]
-    jobs, summaries, listing = 4, None, "--list" in args
+    # Fallen parallellt; ingen bevisare, en process tar som mest några hundra MB.
+    jobs, summaries, listing = max(1, (os.cpu_count() or 2) // 2), None, "--list" in args
     args = [a for a in args if a != "--list"]
     if "--jobs" in args:
         i = args.index("--jobs"); jobs = int(args[i + 1]); del args[i:i + 2]
@@ -299,8 +302,13 @@ def main():
              any("PORK_CONSTEXPR" in (t := f.read_text()) or "PORK_RUN_CASES" in t for f in fs)]
     counts = {"HOLE": 0, "caught": 0, "runtime": 0, "quiet": 0, "ok": 0, "untested": 0}
     errors = 0
+    # Största fallen först: de långsamma (korpus 61, där clang hänger och proven
+    # görs om ett i taget, över en minut) blir annars svansen. Utskriften
+    # följer ändå fallens ordning.
+    size = lambda case: sum(f.stat().st_size for f in case_files(case))
     with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(jobs) as pool:
-        for out, c, e in pool.map(lambda case: judge(pork, case, summaries, tmp), cases):
+        futures = {case: pool.submit(judge, pork, case, summaries, tmp) for case in sorted(cases, key=size, reverse=True)}
+        for out, c, e in (futures[case].result() for case in cases):
             for always, line in out:
                 if always or listing:
                     print(line)

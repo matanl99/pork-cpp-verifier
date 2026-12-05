@@ -23,6 +23,8 @@ kontrollerar namnet för själva varningen).
     check_analyzer.py PORK DIR... [--list] [--jobs N] [-- KOMPILATORFLAGGOR]
     check_analyzer.py PORK --db BUILD/compile_commands.json [--trust FIL] [--list] [--jobs N]
 
+--jobs: filer parallellt (standard: halva antalet kärnor).
+
 Första formen: varje .cpp under DIR analyseras för sig med fallets egna
 argument (NN.trust, NN.summaries, pork-args). Andra formen: ett repo som det
 byggs. pork körs en gång över alla översättningsenheter (`-p`), CSA per post
@@ -215,7 +217,7 @@ def main():
         i = args.index("--"); flags = args[i + 1:]; args = args[:i]
     listing = "--list" in args
     args = [a for a in args if a != "--list"]
-    jobs = 4
+    jobs = max(1, (os.cpu_count() or 2) // 2)  # filer parallellt; ingen bevisare
     if "--jobs" in args:
         i = args.index("--jobs"); jobs = int(args[i + 1]); del args[i:i + 2]
     db = trust = None

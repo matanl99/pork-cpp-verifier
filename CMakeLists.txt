@@ -231,7 +231,7 @@ set_tests_properties(corpus_runtime_ambiguous PROPERTIES PASS_REGULAR_EXPRESSION
 # godkända funktioner är ett kandidathål (tests/check_analyzer.py).
 add_test(NAME corpus_analyzer
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_analyzer.py
-          $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR}/corpus --jobs 4)
+          $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR}/corpus)
 # Självtest: ett känt falsklarm utan markering ger HOLE, med markering false.
 add_test(NAME corpus_analyzer_selftest
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_analyzer.py
@@ -263,7 +263,7 @@ set_tests_properties(corpus_silver corpus_esbmc flow_oracle flow_oracle_esbmc fl
 # kompilatorn i en kopia där funktionerna är constexpr. Stone + UB = hål.
 add_test(NAME corpus_constexpr
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_constexpr.py
-          $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR}/corpus --jobs 4)
+          $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR}/corpus)
 add_test(NAME corpus_constexpr_selftest
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_constexpr.py
           $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/constexpr
