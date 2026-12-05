@@ -649,8 +649,9 @@ container's own `iterator` or `const_iterator` (std::array<T, N>::iterator
 is `T*`) may be stepped as an iterator class is: `++it`, `--it`, `it += n`,
 `it -= n`, `it + n`, `it - n` with an integer n. The result borrows what it
 borrows and is null only if it is; whether the position exists is a range
-question for Silver. Other pointers (parameters, `&x`, `data()`) keep the
-rule. Operations of [[gsl::Pointer]] std types
+question for Silver. This holds also for a parameter of such a type, an
+observing pointer (STN-112) whose argument STN-167 restricts. Other pointers
+(a parameter of another pointer type, `&x`, `data()`) keep the rule. Operations of [[gsl::Pointer]] std types
 are not recorded as callees; their effects are summaries (STN-62).
 STN-40  Lambdas
 A lambda shall be allowed if it is not mutable, captures only local
@@ -917,6 +918,13 @@ where the parameter is a const_iterator: the call only reads v
 (`v.insert(v.end(), x)`, `v.erase(v.begin() + i)`). The same holds for a
 comparison of iterators, also where the iterator is a pointer (std::array):
 `it != v.end()` only reads v.
+A std member function with no line in summaries/std.txt is a call without a
+summary (STN-62): it changes its object, so an argument that borrows the
+object, such as a position from it, overlaps a changed operand and the call
+is rejected. splice and splice_after have no line, so every call of them is
+rejected (`operands 'a' and 'a[*]' of the call to 'std::list<int>::splice'
+may be the same object and one is changed`); the exception for their later
+arguments above applies once they have one.
 
 STN-75  Owned arrays
 An owned array is a built-in array of positive constant length whose
@@ -1396,9 +1404,10 @@ separately). The loan model shall reject a function
   - when it compares iterators that point into different objects
     ([iterator.requirements]: `==` is defined only within one sequence); a
     view with begin(), such as std::string_view, is a range, and `==` on it
-    compares the contents. Raw pointers are not positions here: `==` and `!=`
-    between pointers to different objects are defined ([expr.eq]) and
-    allowed (STN-39), as in `this != &o`;
+    compares the contents. Raw pointers are not positions here, also where
+    the pointer is an iterator of std::array (`a.begin() == b.begin()`,
+    STN-167): `==` and `!=` between pointers to different objects are
+    defined ([expr.eq]) and allowed (STN-39), as in `this != &o`;
   - when a call reaches a polymorphic object while a live variable borrows
     owned storage in an object outside the function;
   - when an expression that carries loans is not understood, or a node in

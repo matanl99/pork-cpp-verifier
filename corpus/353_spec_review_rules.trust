@@ -1,0 +1,10 @@
+type std::array
+std::array::*
+type std::list
+std::list::*
+type std::vector
+std::vector::*
+type std::allocator
+std::allocator::*
+type std::span
+std::span::*

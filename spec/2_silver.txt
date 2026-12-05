@@ -184,8 +184,10 @@ it != end(), `--it` needs it != begin(), and `it + n`, `it - n`, `it += n`,
 container. `it - jt` and `std::distance` are the difference of the indices,
 and `<`, `<=`, `>`, `>=` compare them. Stone's loan model (STN-89) has
 rejected a change of the container while an iterator into it is used later,
-so the index stays valid; Stone also rejects iterator parameters and return
-values, and projections given as member pointers. Erasing and inserting
+so the index stays valid; Stone also rejects parameters and return values
+of these iterator types (class types), and projections given as member
+pointers. An iterator of std::array is a pointer: as a parameter it is an
+observing pointer (STN-112, STN-167), not an index. Erasing and inserting
 through iterators, std::erase, std::erase_if, std::min_element and
 std::max_element are SLV-55. Other iterator operations are not translated
 yet.

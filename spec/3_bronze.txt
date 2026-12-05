@@ -63,13 +63,20 @@ through others) calls through a port counts the same.
 
 BRZ-3  No flow, no Bronze  [rejects]
 When the flow of the function is not computed (docs/bronze.md, `not
-computed: ...`), its requirements shall not hold.
+computed: ...`), its requirements shall not hold. Among the reasons: a read
+or write through a pointer whose target is not one known local, such as an
+element of a container of pointers (STN-160: `*v[0]`, `for (const int* p :
+v) s += *p;`, `not computed: read through a pointer`), a write through an
+iterator or view, and an object with a reference field (STN-158).
 
 BRZ-4  Bronze is between Stone and Silver
 A Stone function whose requirements hold shall be reported as `bronze`
 (or `silver` when proved). A function with a requirement that does not hold
 shall be reported as `stone: not bronze: ...` and shall not be Silver. A
-function without requirements keeps the Stone and Silver verdicts.
+function without requirements keeps the Stone and Silver verdicts. A
+requirement that does not hold concerns that function only: a caller's flow
+uses what the callee does (its derived summary), not the callee's
+requirement, so the caller may be Bronze and Silver.
 
 BRZ-5  Flow is derived without --flow  [allows]
 Requirements shall be checked without --flow; --flow only adds the derived
