@@ -3,6 +3,7 @@
 #include <expected>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -101,6 +102,12 @@ namespace pork {
 //                       std-funktion utan rad, med två eller fler iterator-
 //                       eller pekarargument, avvisas (rollerna okända).
 //
+// En rad `calls <kvalificerat namn>...` (utan kolon och effekt) markerar
+// std-funktioner som anropar sina anropbara argument innan de returnerar, i
+// anroparens tråd och ett anrop i taget (STN-79). Bara de får en lambda som
+// argument. En överlagring vars första parameter är en körpolicy är aldrig
+// markerad (koden kontrollerar det, inte filen).
+//
 // Tomma rader och `#`-kommentarer ignoreras. Samma regel två gånger i en fil
 // är ett fel; en senare fil ersätter en tidigare.
 enum class LoanEffect { standard, reads, access, self, writeAccess, identity, insert };
@@ -184,7 +191,11 @@ class LoanSummaries {
 
   std::size_t size() const { return rules_.size(); }
 
+  // STN-79: funktionen (trustName) anropar sina anropbara argument nu.
+  bool callsNow(const std::string& qualified) const { return calls_.contains(qualified); }
+
  private:
+  std::set<std::string> calls_;
   using Key = std::tuple<Category, std::string, Shape>;
   std::map<Key, LoanRule> rules_;
 };

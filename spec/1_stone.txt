@@ -1203,11 +1203,21 @@ says so per changed place, as for STN-91).
 
 STN-79  Lambdas as arguments to std
 A lambda shall also be allowed directly as an argument of a call to a std
-function (`std::sort(b, e, [](const T& a, const T& b) { ... })`), or a local
-lambda variable copied there (`std::ranges::find_if(r, same_kind)`), if it
-satisfies STN-40 and writes nothing it captures by reference: the std
-function keeps and calls a copy, and such a write would not show in the
-call. A by-reference capture counts as a `const&` argument of the call (the
+function that summaries/std.txt marks as calling its callable arguments
+before it returns, in the calling thread and one call at a time (`calls`;
+`std::sort(b, e, [](const T& a, const T& b) { ... })`), or a local lambda
+variable copied there (`std::ranges::find_if(r, same_kind)`), if it
+satisfies STN-40 and writes nothing it captures by reference (except as
+STN-154 allows): the std function keeps and calls a copy, and such a write
+would not show in the call. An overload whose first parameter is an
+execution policy (`std::execution::par`, also `seq`) is never marked. A std
+function that stores the callable and calls it later (a view adaptor, the
+comparator of std::set, std::function) is not marked: such a lambda is
+rejected, and its type, as a template argument of the stored object, is not
+a value type (STN-4). A lambda as an argument of an unmarked std function is
+rejected whatever the trust file says (`lambda argument of
+'std::thread::thread', which may call it after it returns or in another
+thread (STN-79)`). A by-reference capture counts as a `const&` argument of the call (the
 aliasing rules see it), and the loan model follows the lambda's loans
 (STN-62). Every instance of its call operator (a generic lambda has one per type
 the std function uses) is checked as a lambda body. A lambda as an argument
@@ -2058,3 +2068,16 @@ constructed as pair(a0, a1) ([pairs.pair]): a0 shall be taken to initialize the
 key and a1 the mapped value, and an argument that initializes a part whose type
 holds no loans (std::string) shall store no loan in the container. Other forms
 stay as STN-93: every argument may be stored in the element.
+
+STN-169  One thread
+Stone assumes that a program runs Stone code in one thread: while a Stone
+function runs, no other thread reads or writes what it reaches. pork does
+not check code outside the analysis that calls Stone functions from several
+threads, or from a signal handler. A trusted function (STN-24) is trusted
+to be safe to call, not to run user code after it returns or in another
+thread (STN-79). A call to, or a type from, std::thread, std::jthread,
+std::async or std::future that the trust file does not cover is rejected
+with `threads are not supported (STN-169)`, not with a hint to trust it;
+this reason comes before STN-79 for the same call. An OpenMP directive is
+rejected (STN-13; with `-fopenmp` it is a statement of its own, without it
+the pragma is ignored and the code is sequential).

@@ -438,6 +438,11 @@ class UserCodeScan {
 
 class TypeRules {
  public:
+  bool trustsFunction(const std::string& qualified) const { return trust_.trustsFunction(qualified); }
+  // STN-79: summaries/std.txt markerar funktionen med `calls` (K6).
+  bool callsNow(const std::string& qualified) const {
+    return summaries_ != nullptr && summaries_->callsNow(qualified);
+  }
   TypeRules(const ASTContext& ctx, const TrustList& trust, std::set<std::string>& assumed,
             const LoanSummaries* summaries = nullptr)
       : ctx_(ctx), policy_(ctx.getPrintingPolicy()), trust_(trust), assumed_(assumed), summaries_(summaries) {
@@ -907,8 +912,10 @@ class TypeRules {
     if (!why) return why;
     // En obetrodd std-mall: dess interna fält (`_M_t`) säger inget för
     // användaren. Domen är densamma, bara skälet pekar på trust-filen.
-    if (std::optional<std::string> tmpl = untrustedStdTemplate(decl))
+    if (std::optional<std::string> tmpl = untrustedStdTemplate(decl)) {
+      if (threadName(*tmpl)) return std::string(threadsNotSupported);
       return recordName(decl) + " is not a trusted type (add 'type " + *tmpl + "' to a trust file)";
+    }
     return why;
   }
 
@@ -5112,6 +5119,26 @@ class Checker {
     return dyn_cast<LambdaExpr>(e);
   }
 
+  // STN-79 (K6, K6c): bara en std-funktion som summaries/std.txt markerar
+  // (`calls`) anropar lambdan innan den returnerar, i anroparens tråd och ett
+  // anrop i taget. Aldrig en överlagring med körpolicy (std::execution::par
+  // kör lambdan i flera trådar samtidigt), och aldrig utan sammanfattningar.
+  static bool executionPolicy(QualType t) {
+    const CXXRecordDecl* rd = t.getNonReferenceType()->getAsCXXRecordDecl();
+    if (rd == nullptr) return false;
+    std::string q = rd->getQualifiedNameAsString();
+    return q.find("execution::") != std::string::npos && rd->getName().ends_with("_policy");
+  }
+
+  Reason callsNow(const FunctionDecl& callee) const {
+    std::string name = trustName(callee);
+    // STN-169 före STN-79: utan trust-post är skälet att trådar inte stöds.
+    if (threadName(name) && !types_.trustsFunction(name)) return std::string(threadsNotSupported);
+    bool policy = callee.getNumParams() > 0 && executionPolicy(callee.getParamDecl(0)->getType());
+    if (!policy && types_.callsNow(name)) return std::nullopt;
+    return "lambda argument of '" + name + "', which may call it after it returns or in another thread (STN-79)";
+  }
+
   Reason lambdaArguments(const CallParts& c, std::vector<Use>& captured) {
     for (const Expr* a : c.args) {
       const LambdaExpr* le = lambdaArgument(a);
@@ -5127,6 +5154,7 @@ class Checker {
         variable = true;
       }
       if (!inSystemHeader(*c.callee)) return std::string("lambda as an argument of a user function");
+      if (auto r = callsNow(*c.callee)) return r;
       if (!variable)
         if (auto r = captures(*le)) return r;
       std::vector<const CXXMethodDecl*> ops;

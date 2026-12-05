@@ -268,6 +268,16 @@ struct TrustList {
   bool writesOnlyArguments(const std::string& qualifiedName) const { return matches(argumentsOnly, qualifiedName); }
 };
 
+// STN-169: trådar stöds inte. Ett anrop till eller en typ ur std::thread,
+// std::jthread, std::async eller std::future som inte är betrodd ger det
+// skälet, inte en hint om trust-filen (som bara skulle leda till STN-79).
+inline bool threadName(const std::string& qualifiedName) {
+  for (const char* p : {"std::thread", "std::jthread", "std::future", "std::async"})
+    if (qualifiedName == p || qualifiedName.starts_with(std::string(p) + "::")) return true;
+  return false;
+}
+inline constexpr const char* threadsNotSupported = "threads are not supported (STN-169)";
+
 // Slutligt besked för en funktion.
 struct Verdict {
   enum class Kind { silver, stone, trusted, notStone };

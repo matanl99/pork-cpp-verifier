@@ -93,6 +93,7 @@ std::expected<void, std::string> LoanSummaries::parse(std::string_view text, con
       {"self", LoanEffect::self},        {"writeAccess", LoanEffect::writeAccess},
       {"identity", LoanEffect::identity}, {"insert", LoanEffect::insert}};
   std::set<Key> seen;
+  std::set<std::string> seenCalls;
   std::istringstream in{std::string(text)};
   unsigned lineNo = 0;
   for (std::string line; std::getline(in, line);) {
@@ -103,8 +104,17 @@ std::expected<void, std::string> LoanSummaries::parse(std::string_view text, con
     std::string where = source + ":" + std::to_string(lineNo);
     auto fail = [&](const std::string& why) { return std::unexpected(where + ": " + why); };
 
+    if (w[0] == "calls") {  // STN-79
+      if (w.size() == 1) return fail("no names after 'calls'");
+      for (auto n = w.begin() + 1; n != w.end(); ++n) {
+        if (*n == ":" || n->find('(') != std::string::npos) return fail("'calls' takes only qualified names");
+        if (!seenCalls.insert(*n).second) return fail("'" + *n + "' is listed twice for calls");
+        calls_.insert(*n);
+      }
+      continue;
+    }
     auto cat = categories.find(w[0]);
-    if (cat == categories.end()) return fail("unknown category '" + w[0] + "' (owner, pointer, free)");
+    if (cat == categories.end()) return fail("unknown category '" + w[0] + "' (owner, pointer, free, calls)");
     auto colon = std::find(w.begin(), w.end(), ":");
     if (colon == w.end()) return fail("missing ':' before the effect");
     if (colon == w.begin() + 1) return fail("no names before ':'");

@@ -1,0 +1,19 @@
+type std::vector
+type std::allocator
+std::vector::*
+std::allocator::*
+std::for_each
+std::for_each_n
+std::any_of
+std::find_if
+std::ranges::sort
+type std::optional
+std::optional::*
+type std::variant
+std::variant::*
+std::visit
+type std::thread
+std::thread::*
+std::async
+type std::future
+std::future::*

@@ -140,6 +140,9 @@ void demote(const FactsMap& facts, const TrustList& trust, const Implementations
             isTrustedWithoutDefinition(callee, trust))
           why = "calls '" + callee.name + "', declared in the project, while code is hidden from the analysis with "
                 "PORK_ANALYSIS (" + hiddenCode.front() + "); the trust file does not cover it then";
+        else if (!why && it == v.end() && !isTrustedWithoutDefinition(callee, trust) &&
+                 threadName(callee.qualifiedName))
+          why = threadsNotSupported;
         else if (!why && it == v.end() && !isTrustedWithoutDefinition(callee, trust))
           why = "calls '" + callee.name + "' with no definition in the analysed sources" +
                 (callee.qualifiedName.empty() ? std::string()
