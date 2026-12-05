@@ -1295,9 +1295,18 @@ class Checker {
   void allowMemberRef() { memberRef_ = true; }
 
   // Levande variabler efter varje uttryck i funktionens CFG (STN-57, std::move).
-  void allowOutInit(std::set<const VarDecl*> structs, std::set<const Expr*> outArgs) {
+  void allowOutInit(std::set<const VarDecl*> structs, std::set<const Expr*> outArgs,
+                    std::map<const VarDecl*, std::string> why) {
     outInitStructs_ = std::move(structs);
     outArgs_ = std::move(outArgs);
+    outInitWhy_ = std::move(why);
+  }
+
+  // "local variable 'a' is not initialized", med var analysen såg en läsning.
+  std::string notInitialized(const VarDecl& vd) const {
+    std::string out = "local variable '" + localName(vd) + "' is not initialized";
+    if (auto it = outInitWhy_.find(&vd); it != outInitWhy_.end()) out += ": the function " + it->second;
+    return out;
   }
 
   void setLiveness(const FunctionDecl& fd, std::map<const Stmt*, std::set<const VarDecl*>> live) {
@@ -2610,7 +2619,10 @@ class Checker {
       if (vd->getType()->isConstantArrayType()) {
         if (auto w = types_.whyNotOwnedArray(vd->getType()))
           return "local variable '" + localName(*vd) + "' has type " + types_.typeName(vd->getType()) + *w;
-        if (vd->getInit() == nullptr) return "local variable '" + localName(*vd) + "' is not initialized";
+        if (vd->getInit() == nullptr) {
+          if (outInitStructs_.contains(vd)) continue;  // P-30 b: skrivs helt före varje läsning
+          return notInitialized(*vd);
+        }
         initializing_ = vd;
         Reason r = arrayElements(vd->getInit());
         initializing_ = nullptr;
@@ -2628,7 +2640,7 @@ class Checker {
                types_.typeName(vd->getType()) + *w;
       if (!isInitialized(*vd)) {
         if (outInitStructs_.contains(vd)) continue;  // P-30: skrivs före varje läsning (localInitialization)
-        if (!mayBeUnassigned(*vd)) return "local variable '" + localName(*vd) + "' is not initialized";
+        if (!mayBeUnassigned(*vd)) return notInitialized(*vd);
         if (maybeUnassigned_.contains(vd))
           return "local variable '" + localName(*vd) + "' may be read before it is assigned";
         unassigned_.insert(vd);
@@ -5749,6 +5761,7 @@ class Checker {
   bool effectOk_ = false;                  // se expr()/effectAllowed()
   std::set<const VarDecl*> outInitStructs_;  // P-30: structar utan initierare som skrivs före läsning
   std::set<const Expr*> outArgs_;            // P-30: T&-argument som initierar en lokal
+  std::map<const VarDecl*, std::string> outInitWhy_;  // P-30: varför en struct eller array inte godtas
   std::string oneCallWhy_;                 // P-40: varför inget enskilt anrop fick rätten
   std::string oneCallSuffix() const { return oneCallWhy_.empty() ? std::string() : " (" + oneCallWhy_ + ")"; }
   const FunctionDecl* postFunction_ = nullptr;  // granskar PORK_POST i den här funktionen
@@ -5884,6 +5897,14 @@ std::optional<std::set<const UnaryOperator*>> addressBeforeAssigned(const Functi
 std::optional<std::set<std::string>> initParts(QualType t) {
   t = t.getCanonicalType().getUnqualifiedType();
   if (t->isIntegralOrEnumerationType() || t->isRealFloatingType()) return std::set<std::string>{""};
+  // P-30 b: en array av skalärer är en del; bara en loop som fyller den (eller
+  // ett T&-argument) skriver den.
+  if (const auto* at = dyn_cast<ConstantArrayType>(t.getTypePtr())) {
+    QualType e = at->getElementType();
+    if (!e.isConstQualified() && (e->isIntegralOrEnumerationType() || e->isRealFloatingType()))
+      return std::set<std::string>{""};
+    return std::nullopt;
+  }
   const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
   if (rd == nullptr || !rd->hasDefinition()) return std::nullopt;
   rd = rd->getDefinition();
@@ -5933,6 +5954,7 @@ struct InitResult {
   std::map<const VarDecl*, std::string> violation;  // första användningen före skrivning
   std::set<const VarDecl*> unwrittenAtExit;          // någon del oskriven vid utgången
   std::vector<OutArg> outArgs;                       // lokal som T&-argument där den inte är skriven
+  std::set<const VarDecl*> byLoop;                   // P-30 b: skrivs av en loop som alltid går
   bool cfg = true;
 };
 
@@ -5941,6 +5963,117 @@ struct InitResult {
 // till egen kod (outArgument; om det håller avgör den anropades paramInit).
 // Allt annat som nämner v (en läsning, `v += 1`, `++v`, ett annat argument, en
 // lambdafångst) kräver att det det når är skrivet. En lokals deklaration nollar.
+// P-30 b: nämner s variabeln v (också i en lambda)?
+bool mentions(const Stmt* s, const VarDecl* v) {
+  if (s == nullptr) return false;
+  if (const auto* d = dyn_cast<DeclRefExpr>(s); d != nullptr && d->getDecl() == v) return true;
+  if (const auto* le = dyn_cast<LambdaExpr>(s)) {
+    for (const LambdaCapture& c : le->captures())
+      if (c.capturesVariable() && c.getCapturedVar() == v) return true;
+    return mentions(le->getBody(), v);
+  }
+  return std::ranges::any_of(s->children(), [&](const Stmt* k) { return mentions(k, v); });
+}
+
+// Kan s lämna loopvarvet eller loopen (break, continue, return, goto, throw)?
+bool mayJump(const Stmt* s) {
+  if (s == nullptr || isa<LambdaExpr>(s)) return false;
+  if (isa<BreakStmt, ContinueStmt, ReturnStmt, GotoStmt, IndirectGotoStmt, CXXThrowExpr, CoreturnStmt>(s)) return true;
+  return std::ranges::any_of(s->children(), [](const Stmt* k) { return mayJump(k); });
+}
+
+// i förekommer i s bara som en läsning (lvalue-till-rvalue).
+bool onlyRead(const Stmt* s, const VarDecl* i) {
+  if (s == nullptr) return true;
+  if (const auto* c = dyn_cast<ImplicitCastExpr>(s); c != nullptr && c->getCastKind() == CK_LValueToRValue)
+    if (const auto* d = dyn_cast<DeclRefExpr>(c->getSubExpr()->IgnoreParens()); d != nullptr && d->getDecl() == i)
+      return true;
+  if (const auto* d = dyn_cast<DeclRefExpr>(s); d != nullptr && d->getDecl() == i) return false;
+  if (const auto* le = dyn_cast<LambdaExpr>(s)) {
+    for (const LambdaCapture& c : le->captures())
+      if (c.capturesVariable() && c.getCapturedVar() == i && c.getCaptureKind() == LCK_ByRef) return false;
+    return onlyRead(le->getBody(), i);
+  }
+  return std::ranges::all_of(s->children(), [&](const Stmt* k) { return onlyRead(k, i); });
+}
+
+// P-30 b: `for (int i = c0; i < c1; ++i)` (eller `<=`, `i++`) med heltals-
+// konstanter c0 < c1 (c0 <= c1 för `<=`) och i bara läst i kroppen går minst
+// ett varv. Står en tilldelning `x = e` (x en skalär) eller `a[i] = e` (a en
+// array med N element, c0 == 0, gränsen N) överst i kroppen, utan hopp och
+// utan att x eller a nämns före den eller i e (a inte alls i loopen utom
+// där, och inget hopp alls i kroppen), är variabeln skriven efter loopen. Den räknas då som skriven redan
+// vid loopens initiering: inget läser den i loopen före tilldelningen.
+std::set<const VarDecl*> loopWrites(const ForStmt& f, const std::map<const VarDecl*, InitTarget>& targets,
+                                    ASTContext& ctx) {
+  std::set<const VarDecl*> out;
+  const auto* ds = dyn_cast_or_null<DeclStmt>(f.getInit());
+  const auto* i = ds != nullptr && ds->isSingleDecl() ? dyn_cast<VarDecl>(ds->getSingleDecl()) : nullptr;
+  if (i == nullptr || !i->getType()->isIntegerType() || i->getInit() == nullptr || f.getConditionVariable() != nullptr)
+    return out;
+  std::optional<llvm::APSInt> c0 = i->getInit()->getIntegerConstantExpr(ctx);
+  const auto* cond = dyn_cast_or_null<BinaryOperator>(f.getCond() != nullptr ? f.getCond()->IgnoreParenImpCasts() : nullptr);
+  if (!c0 || cond == nullptr || (cond->getOpcode() != BO_LT && cond->getOpcode() != BO_LE)) return out;
+  const auto* lhs = dyn_cast<DeclRefExpr>(cond->getLHS()->IgnoreParenImpCasts());
+  std::optional<llvm::APSInt> c1 = cond->getRHS()->getIntegerConstantExpr(ctx);
+  if (lhs == nullptr || lhs->getDecl() != i || !c1) return out;
+  int64_t lo = c0->getExtValue(), hi = c1->getExtValue();
+  bool lessThan = cond->getOpcode() == BO_LT;
+  if (lessThan ? !(lo < hi) : !(lo <= hi)) return out;
+  const auto* inc = dyn_cast_or_null<UnaryOperator>(f.getInc() != nullptr ? f.getInc()->IgnoreParens() : nullptr);
+  const auto* incVar = inc != nullptr && inc->isIncrementOp() ? dyn_cast<DeclRefExpr>(inc->getSubExpr()->IgnoreParens()) : nullptr;
+  if (incVar == nullptr || incVar->getDecl() != i || !onlyRead(f.getBody(), i)) return out;
+  std::vector<const Stmt*> body;
+  if (const auto* cs = dyn_cast_or_null<CompoundStmt>(f.getBody())) body.assign(cs->body_begin(), cs->body_end());
+  else if (f.getBody() != nullptr) body.push_back(f.getBody());
+  for (std::size_t k = 0; k < body.size(); ++k) {
+    const auto* e = dyn_cast<Expr>(body[k]);
+    const auto* bo = e != nullptr ? dyn_cast<BinaryOperator>(e->IgnoreParens()) : nullptr;
+    if (bo != nullptr && bo->getOpcode() == BO_Assign) {
+      const Expr* l = bo->getLHS()->IgnoreParens();
+      const VarDecl* v = nullptr;
+      bool ok = false;
+      if (const auto* d = dyn_cast<DeclRefExpr>(l)) {
+        v = dyn_cast<VarDecl>(d->getDecl());
+        ok = v != nullptr && targets.contains(v) && !v->getType()->getAsArrayTypeUnsafe() &&
+             targets.at(v).parts == std::set<std::string>{""};
+      } else if (const auto* as = dyn_cast<ArraySubscriptExpr>(l)) {
+        const auto* base = dyn_cast<DeclRefExpr>(as->getBase()->IgnoreParenImpCasts());
+        const auto* idx = dyn_cast<DeclRefExpr>(as->getIdx()->IgnoreParenImpCasts());
+        v = base != nullptr ? dyn_cast<VarDecl>(base->getDecl()) : nullptr;
+        const auto* at = v != nullptr ? ctx.getAsConstantArrayType(v->getType().getNonReferenceType()) : nullptr;
+        if (at != nullptr && targets.contains(v) && idx != nullptr && idx->getDecl() == i) {
+          int64_t n = static_cast<int64_t>(at->getSize().getZExtValue());
+          ok = lo == 0 && (lessThan ? hi == n : hi == n - 1);
+          // a nämns bara här i loopen.
+          int count = 0;
+          std::function<void(const Stmt*)> c = [&](const Stmt* x) {
+            if (x == nullptr) return;
+            if (const auto* d = dyn_cast<DeclRefExpr>(x); d != nullptr && d->getDecl() == v) ++count;
+            if (const auto* le = dyn_cast<LambdaExpr>(x)) {
+              for (const LambdaCapture& cap : le->captures())
+                if (cap.capturesVariable() && cap.getCapturedVar() == v) count += 2;
+              c(le->getBody());
+              return;
+            }
+            for (const Stmt* y : x->children()) c(y);
+          };
+          c(&f);
+          // Varje varv ska nå tilldelningen och loopen gå till slutet: inget
+          // hopp någonstans i kroppen (ett break efter tilldelningen lämnar resten).
+          ok = ok && count == 1 && !mayJump(f.getBody());
+        }
+      }
+      if (ok && !mentions(bo->getRHS(), v) && !mentions(f.getCond(), v) && !mentions(f.getInc(), v) &&
+          std::ranges::none_of(body.begin(), body.begin() + static_cast<std::ptrdiff_t>(k),
+                               [&](const Stmt* p) { return mentions(p, v); }))
+        out.insert(v);
+    }
+    if (mayJump(body[k])) break;  // efter ett möjligt hopp: inte säkert varje varv
+  }
+  return out;
+}
+
 InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*, InitTarget>& targets) {
   InitResult res;
   if (targets.empty()) return res;
@@ -5955,6 +6088,17 @@ InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*,
   }
   restoreCoveredSwitchDefaults(*cfg);
   ParentMap& pm = ac->getParentMap();
+  std::map<const DeclStmt*, std::set<const VarDecl*>> loopInit;  // P-30 b
+  std::function<void(const Stmt*)> loops = [&](const Stmt* st) {
+    if (st == nullptr || isa<LambdaExpr>(st)) return;
+    if (const auto* f = dyn_cast<ForStmt>(st))
+      if (auto w = loopWrites(*f, targets, fd.getASTContext()); !w.empty()) {
+        loopInit[cast<DeclStmt>(f->getInit())] = w;
+        res.byLoop.insert(w.begin(), w.end());
+      }
+    for (const Stmt* k : st->children()) loops(k);
+  };
+  loops(fd.getBody());
   auto up = [&](const Stmt* s) {
     const Stmt* p = pm.getParent(s);
     while (p != nullptr && (isa<ParenExpr>(p) || (isa<ImplicitCastExpr>(p) && cast<ImplicitCastExpr>(p)->getCastKind() == CK_NoOp))) {
@@ -5986,6 +6130,9 @@ InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*,
         for (const Decl* d : ds->decls())
           if (const auto* v = dyn_cast<VarDecl>(d); v != nullptr && targets.contains(v))
             std::erase_if(s, [&](const Part& p) { return p.first == v; });
+      if (const auto* ds = dyn_cast<DeclStmt>(st))
+        if (auto it = loopInit.find(ds); it != loopInit.end())
+          for (const VarDecl* v : it->second) all(s, v);
       if (const auto* le = dyn_cast<LambdaExpr>(st))
         for (const LambdaCapture& c : le->captures())
           if (c.capturesVariable())
@@ -6032,6 +6179,14 @@ InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*,
           needed = {field};
       }
       bool ok = std::ranges::all_of(needed, [&](const std::string& p) { return s.contains({v, p}); });
+      // P-30 b: `a[k] = e` utanför en loop som fyller a skriver ett element.
+      if (const auto* c = dyn_cast_or_null<ImplicitCastExpr>(parent);
+          !ok && record && !res.violation.contains(v) && c != nullptr && c->getCastKind() == CK_ArrayToPointerDecay)
+        if (const auto* as = dyn_cast_or_null<ArraySubscriptExpr>(up(c).second))
+          if (const auto* bo = dyn_cast_or_null<BinaryOperator>(up(as).second);
+              bo != nullptr && bo->getOpcode() == BO_Assign && bo->getLHS()->IgnoreParens() == up(as).first)
+            res.violation[v] = "writes single elements of '" + v->getNameAsString() +
+                               "' (only a loop that fills it counts)";
       if (!ok && record && !res.violation.contains(v)) {
         std::string what = needed.size() == 1 && !needed.begin()->empty() ? "'" + v->getNameAsString() + "." + *needed.begin() + "'"
                                                                           : "'" + v->getNameAsString() + "'";
@@ -6077,7 +6232,9 @@ InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*,
 // P-30 (STN-17), anroparen: lokala utan initierare (skalärer, och structar
 // med trivial standardkonstruktor) som får sitt värde genom ett T&-argument.
 struct LocalInit {
-  std::set<const VarDecl*> structs;     // structar som aldrig läses före en skrivning
+  std::set<const VarDecl*> structs;     // structar och arrayer som aldrig läses före en skrivning
+  std::set<const VarDecl*> loopScalars;  // P-30 b: skalärer som en loop skriver före varje läsning
+  std::map<const VarDecl*, std::string> why;  // struct eller array som läses före skrivning: var
   std::set<const Expr*> outArgs;        // T&-argumenten (DeclRefExpr) till egen kod
   std::vector<FunctionFacts::OutCall> conditions;
   bool cfg = true;
@@ -6099,7 +6256,8 @@ LocalInit localInitialization(const FunctionDecl& fd) {
           const auto* ce = v->getInit() != nullptr ? dyn_cast<CXXConstructExpr>(v->getInit()->IgnoreImplicit()) : nullptr;
           bool trivialStruct = ce != nullptr && ce->getConstructor()->isDefaultConstructor() &&
                                ce->getConstructor()->isTrivial() && !ce->requiresZeroInitialization();
-          if ((scalar && v->getInit() == nullptr) || (!scalar && trivialStruct))
+          bool array = v->getType()->isConstantArrayType() && v->getInit() == nullptr;
+          if ((scalar && v->getInit() == nullptr) || (!scalar && trivialStruct) || array)
             if (auto parts = initParts(t)) targets[v] = {*parts, true};
         }
     for (const Stmt* k : st->children()) walk(k);
@@ -6108,8 +6266,12 @@ LocalInit localInitialization(const FunctionDecl& fd) {
   if (targets.empty()) return li;
   InitResult r = initialization(fd, targets);
   li.cfg = r.cfg;
-  for (const auto& [v, t] : targets)
-    if (!t.parts.contains("") && !r.violation.contains(v)) li.structs.insert(v);
+  for (const auto& [v, t] : targets) {
+    bool scalar = v->getType()->isIntegralOrEnumerationType() || v->getType()->isRealFloatingType();
+    if (!scalar && !r.violation.contains(v)) li.structs.insert(v);
+    if (!scalar && r.violation.contains(v)) li.why[v] = r.violation.at(v);
+    if (scalar && r.byLoop.contains(v) && !r.violation.contains(v)) li.loopScalars.insert(v);
+  }
   for (const OutArg& a : r.outArgs) {
     li.outArgs.insert(a.ref);
     if (a.written) continue;
@@ -6620,13 +6782,17 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
   if (streamReturn != nullptr) checker.allowStreamReturn(streamReturn);
   if (thisReturn) checker.allowThisReturn();
   if (memberRef) checker.allowMemberRef();
+  LocalInit init = localInitialization(fd);
   if (auto maybe = maybeUnassignedLocals(fd)) {
+    // P-30 b: clangs analys ser inte att en loop med konstanta gränser går
+    // minst ett varv; localInitialization har visat att den skriver först.
+    if (init.cfg)
+      for (const VarDecl* v : init.loopScalars) maybe->erase(v);
     std::optional<std::set<const UnaryOperator*>> early = addressBeforeAssigned(fd);
     if (!early) return std::string("cannot decide where locals without initializer are assigned");
     checker.allowUnassigned(fd, std::move(*maybe), std::move(*early));
   }
-  LocalInit init = localInitialization(fd);
-  if (init.cfg) checker.allowOutInit(init.structs, init.outArgs);
+  if (init.cfg) checker.allowOutInit(init.structs, init.outArgs, init.why);
   checker.setLiveness(fd, liveAfterStatements(fd));
   if (const auto* ctor = dyn_cast<CXXConstructorDecl>(&fd))
     if (auto r = checker.ctorInits(*ctor)) return r;

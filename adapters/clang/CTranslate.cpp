@@ -6969,6 +6969,14 @@ class Translator {
       // Skalär utan initierare: Stone har visat att den tilldelas före varje
       // läsning (clangs analys), så värdet i C (godtyckligt för cbmc) läses aldrig.
       QualType t = vd.getType();
+      // P-30 b (SLV-97): en array av skalärer som Stone har visat skrivs helt
+      // före varje läsning (en loop som fyller den, en utparameter) börjar med
+      // ett godtyckligt värde, aldrig ett oinitierat C-objekt.
+      if (const auto* at = ctx_.getAsConstantArrayType(t);
+          at != nullptr && (at->getElementType()->isIntegralOrEnumerationType() || at->getElementType()->isRealFloatingType())) {
+        TRY(ct, cType(t));
+        return ct + " " + name + " = " + nondet(ct) + ";\n";
+      }
       if (t->isReferenceType() || t->isPointerType() || !(t->isIntegralOrEnumerationType() || t->isRealFloatingType()))
         return fail("uninitialized local '" + name + "'");
       TRY(ct, cType(t));

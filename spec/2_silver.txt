@@ -323,9 +323,10 @@ parameter (a `const T&` parameter is a copy in C) and a base initialiser of
 a base with fields shall not be translated yet.
 
 SLV-97  Structs without initialiser
-A local `P p;` with a trivial default constructor (allowed by STN-17 only
-where each field is written before it is read) shall start with an
-arbitrary value of the C struct, never an uninitialized C object: Stone
+A local `P p;` with a trivial default constructor, and a local array of
+scalars without initialiser (allowed by STN-17 only where each part is
+written before it is read) shall start with an arbitrary value of the C
+type, never an uninitialized C object: Stone
 has excluded every read before a write, and the prover does not see the
 indeterminate value.
 

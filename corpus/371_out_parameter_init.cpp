@@ -212,6 +212,21 @@ int filled_in_first_round(int v) {
   return s + v;
 }
 
+#ifdef PORK_CONSTEXPR
+#include <pork/constexpr.hpp>
+PORK_CONSTEXPR_CASE("out_scalar", return out_scalar(4) == 4;)
+PORK_CONSTEXPR_CASE("out_switch", return out_switch(0) == 1;)
+PORK_CONSTEXPR_CASE("out_struct", return out_struct(4) == 1;)
+PORK_CONSTEXPR_CASE("fields_by_hand", return fields_by_hand(4) == 6;)
+PORK_CONSTEXPR_CASE("out_twice", return out_twice(3) == 3;)
+PORK_CONSTEXPR_CASE("out_in_loop", return out_in_loop(1) == 4;)
+PORK_CONSTEXPR_CASE("out_one_path", return out_one_path(-1) == 0;)
+PORK_CONSTEXPR_CASE("out_read_first", return out_read_first(1) == 1;)
+PORK_CONSTEXPR_CASE("out_dead_read", return out_dead_read(1) == 1;)
+PORK_CONSTEXPR_CASE("out_half", return out_half(1) == 1;)
+PORK_CONSTEXPR_CASE("one_field_read", return one_field_read(1) == 0;)
+#endif
+
 #ifdef PORK_RUN
 #include <pork/run.hpp>
 PORK_RUN_CASES(
