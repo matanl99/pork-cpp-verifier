@@ -3831,8 +3831,18 @@ class LoanChecker {
   }
 
   // Platsen själv kan vara tom.
+  // F-26 (STN-99, STN-22): en const variabel med statisk lagring och konstant
+  // initiering. En ägare i den (unique_ptr, vector, string) kan inte ha fått
+  // lagring vid konstant initiering och kan inte ändras: den är tom, alltid.
+  static bool constantStatic(const Root& r) {
+    const auto* vd = dyn_cast_or_null<VarDecl>(r.decl);
+    return r.kind == Root::staticStorage && vd != nullptr && !vd->hasLocalStorage() &&
+           vd->getType().isConstQualified() && vd->hasConstantInitialization();
+  }
+
   bool maybeEmpty(const Place& p, const State& s) const {
     if (s.full.contains(p)) return false;
+    if (constantStatic(p.root)) return true;
     for (const Place& e : s.empty)
       if (covers(e, p)) return true;
     return (s.outsideEmpty && outsideRoot(p)) || (s.externalEmpty && external(p.root));
@@ -3841,6 +3851,7 @@ class LoanChecker {
   // Något i platsen (eller platsen) kan vara tomt.
   bool anyEmpty(const Place& p, const State& s) const {
     if (s.full.contains(p)) return std::ranges::any_of(s.empty, [&](const Place& e) { return covers(p, e) && e != p; });
+    if (constantStatic(p.root)) return true;
     for (const Place& e : s.empty)
       if (overlap(e, p)) return true;
     return (s.outsideEmpty && outsideRoot(p)) || (s.externalEmpty && external(p.root));

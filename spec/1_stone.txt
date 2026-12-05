@@ -442,6 +442,11 @@ at the first call and the value never changes. Its destructor runs at program
 exit and is accounted for as at the end of a block (STN-68). A const T&
 returned by the function may refer to it (it lives until the end of the
 program). Any other variable with static storage is rejected.
+Since its initialization is constant and it is const, a std owner in it
+(std::unique_ptr, std::vector, std::string) never holds storage: the loan
+model takes it as empty, so `*e` with `static const std::unique_ptr<int> e;`
+is rejected (`may be empty`) unless a test shows otherwise. Its emptiness is
+never a requirement on the caller, which cannot reach it.
 
 == Calls ==
 
