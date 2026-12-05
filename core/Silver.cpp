@@ -150,6 +150,8 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
     std::vector<std::pair<const FunctionFacts*, std::string>> implementations;
     const FunctionFacts* root;  // funktionen som bevisas
     std::optional<std::size_t> reachTest = {};  // F-18: självtestet av räckvidden
+    // F-24: anropade funktioner vars kropp ingår i beviset (inte som kontrakt).
+    std::vector<std::pair<const CFunction*, std::string>> inlined = {};  // med C++-namnet
   };
   std::vector<Job> work;
   std::vector<std::string> programs;
@@ -184,6 +186,7 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
     std::vector<const FunctionFacts*> relies;
     std::vector<std::pair<const FunctionFacts*, std::string>> impls;
     std::set<const CFunction*> asContract;
+    std::map<const CFunction*, std::string> names;
     for (const FunctionFacts* g : closure(facts, interfaceContracts, f)) {
       std::string who = g == &f ? "" : " '" + g->name + "'";
       if (!g->c) {
@@ -195,6 +198,7 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
         break;
       }
       parts.push_back(&**g->c);
+      names.emplace(&**g->c, g->name);
       if (!g->contractFor.empty()) {
         asContract.insert(&**g->c);
         continue;
@@ -286,14 +290,21 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
       selfTest = programs.size();
       programs.push_back(program + parts.front()->satisfiable);
     }
+    // F-18/F-24: rotens satser och satserna i varje anropad funktion vars
+    // kropp ingår i beviset ska nås (markörerna slås på per funktion).
+    std::vector<std::pair<const CFunction*, std::string>> inlined;
+    for (std::size_t j = 1; j < parts.size(); ++j)
+      if (!asContract.contains(parts[j]) && !parts[j]->reach.empty()) inlined.emplace_back(parts[j], names[parts[j]]);
     std::optional<std::size_t> reachTest;
-    if (!parts.front()->reach.empty()) {
+    if (!parts.front()->reach.empty() || !inlined.empty()) {
       reachTest = programs.size();
-      programs.push_back("#define " + reachMacro(parts.front()->name) + " 1\n" + program + parts.front()->entry);
+      std::string macros = "#define " + reachMacro(parts.front()->name) + " 1\n";
+      for (const auto& [c, n] : inlined) macros += "#define " + reachMacro(c->name) + " 1\n";
+      programs.push_back(macros + program + parts.front()->entry);
     }
     program += parts.front()->entry;
     work.push_back({&v, std::move(parts), std::move(contracts), std::move(relies), programs.size(), selfTest,
-                    std::move(lsp), std::move(impls), &f, reachTest});
+                    std::move(lsp), std::move(impls), &f, reachTest, std::move(inlined)});
     programs.push_back(std::move(program));
   }
 
@@ -363,6 +374,25 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
           why = "line " + std::to_string(*line) +
                 " is never reached in the proof: it needs more than the model's bounds (--vector-bound, --unwind) "
                 "or is dead code";
+        // F-24: en sats i en anropad funktion som beviset inte når. Utan
+        // gränser i modellen täcker beviset alla indata, så den nås aldrig
+        // från den här funktionen; med gränser kan den nås vid körning.
+        bool inputsBounded = root.harnessBounded ||
+                             std::ranges::any_of(work[i].parts, [](const CFunction* c) { return c->bodyBounded; });
+        if (why.empty() && inputsBounded)
+          for (const auto& [c, cname] : work[i].inlined) {
+            const std::string pre = std::string(kReachMarker) + " " + c->name + " ";
+            std::set<std::size_t> got;
+            for (const ProofFailure& f : *r)
+              if (f.description.starts_with(pre)) got.insert(std::stoul(f.description.substr(pre.size())));
+            std::optional<unsigned> at;
+            for (std::size_t k = 0; k < c->reach.size(); ++k)
+              if (!got.contains(k) && (!at || c->reach[k].line < *at)) at = c->reach[k].line;
+            if (!at) continue;
+            why = "line " + std::to_string(*at) + " of '" + cname + "' is never reached in the proof of this caller: " +
+                  "it needs more than the model's bounds (--vector-bound, --unwind)";
+            break;
+          }
       }
       if (!why.empty()) {
         v.kind = Verdict::Kind::stone;

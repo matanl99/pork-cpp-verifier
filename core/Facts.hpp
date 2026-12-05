@@ -111,6 +111,12 @@ struct CFunction {
   // SLV-70: modellen begränsar indata eller tillstånd (en storlek <= --vector-bound).
   // Utan det täcker modellen alla indata, och en sats som aldrig nås är död.
   bool bounded = false;
+  // F-24: testramens indata har en storleksgräns (roten i ett bevis), och
+  // godtyckligt tillstånd i kroppen eller kontraktet (havoc efter ett kontrakt
+  // eller en dispatch) har det. En inlinad funktions egen testram är inte med
+  // i anroparens bevis.
+  bool harnessBounded = false;
+  bool bodyBounded = false;
   // Anrop till egna funktioner som inte är definierade i den här TU:n: C-namn
   // -> kontraktets C-namn (tomt om inget kan finnas, t.ex. för metoder).
   // Silver tar med översättningen från en annan TU om den finns, annars kontraktet.

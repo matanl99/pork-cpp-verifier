@@ -411,8 +411,14 @@ reached under the model. A statement that cannot shall make the function
 stone but not silver: `line <n> is never reached in the proof: it needs
 more than the model's bounds (--vector-bound, --unwind) or is dead code`
 (`if (v.size() > 16) return v[100];` with the default bound). Dead code
-counts the same, since nothing about it was proved, except as SLV-70 allows. Only the function's
-own statements are checked, not those of the functions it calls.
+counts the same, since nothing about it was proved, except as SLV-70 allows.
+The statements of a called function whose body is part of the proof (not
+replaced by its contract) shall be checked the same way when the model
+bounds the function's inputs, or arbitrary state in the proof: `line <n> of
+'helper' is never reached in the proof of this caller: ...`
+(`return 100 / helper(s);` where helper returns 0 only for s.size() > 20).
+Without such bounds the proof covers every input, and a statement of the
+called function that is not reached is not reached from this caller.
 
 SLV-53  List constructors, emplace_back and reserve
 `std::vector<T>{a, b, c}` and `std::string{'a', 'b'}` (the

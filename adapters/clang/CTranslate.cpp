@@ -535,6 +535,9 @@ class Translator {
     std::vector<const LambdaExpr*> posts;
     std::vector<const Expr*> unchanged;  // PORK_UNCHANGED (SLV-49)
     std::string rest;
+    // F-24: testramen är klar; gränser efter det gäller kropp och kontrakt.
+    out_.harnessBounded = inputBounds_ > 0;
+    const unsigned harnessBounds = inputBounds_;
     const auto* body = dyn_cast_or_null<CompoundStmt>(fd_.getBody());
     if (body == nullptr) return fail("function body is not a block");
     auto it = body->body_begin();
@@ -822,6 +825,7 @@ class Translator {
         out_.lsp[usrOf(*u)] = text;
       }
     }
+    out_.bodyBounded = inputBounds_ > harnessBounds;
     out_.entry = define(out_.name + "__entry", true) + "void pork_harness(void)\n{\n" + harness +
                  traceInputs + "  " + out_.name + "__entry(" + args + ");\n}\n";
     buildOracle(harness, harnessArgs, ret);
@@ -2503,7 +2507,11 @@ class Translator {
   // SLV-85: kapaciteten (plats i modellen) och största storleken för indata.
   unsigned capacity() const { return options_.vectorBound + options_.vectorGrowth; }
   std::string bound() const { return std::to_string(capacity()) + "ul"; }
-  std::string inputBound() const { return std::to_string(options_.vectorBound) + "ul"; }
+  // F-24: varje användning är en gräns på indata eller godtyckligt tillstånd.
+  std::string inputBound() {
+    ++inputBounds_;
+    return std::to_string(options_.vectorBound) + "ul";
+  }
 
   Text vectorStruct(const ClassTemplateSpecializationDecl& spec) {
     std::string name = "struct v_" + ident(recordName(spec)) + "_" + hash8(usrOf(spec));
@@ -7220,6 +7228,7 @@ class Translator {
   const Stmt* directChild_ = nullptr;  // satsen som står direkt i det innersta blocket
   std::set<std::string> recordsInProgress_;  // record() på väg ner (rekursiva typer, STN-63)
   unsigned loops_ = 0;                 // unika loopvariabler i harnessen
+  unsigned inputBounds_ = 0;           // F-24: användningar av inputBound()
 };
 
 #undef TRY
