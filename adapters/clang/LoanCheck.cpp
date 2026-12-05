@@ -5227,6 +5227,18 @@ class LoanChecker {
         return setEmpty(from.front(), s);
       }
     }
+    // P-35: `f(o.f)` med `o.f = nullptr;` först i kroppen (STN-106): fältet
+    // tar över o.f:s tillstånd, och o.f är tom (inget når o.f mellan stegen).
+    if (types_.owningFields().sanctioned(c)) {
+      std::vector<Place> from = trackedPlaces(c, s);
+      if (from.size() == 1) {
+        bool full = !maybeEmpty(from.front(), s);
+        copyStates(dst, from.front(), f.getType(), s);
+        if (full) setFull(dst, s);
+        clearUnder(from.front(), s);
+        return setEmpty(from.front(), s);
+      }
+    }
     setEmpty(dst, s);
   }
 

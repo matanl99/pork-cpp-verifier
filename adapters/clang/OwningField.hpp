@@ -101,6 +101,36 @@ inline const MemberExpr* exchangeFrom(const Expr* e, const FieldDecl& f, const P
   return dr != nullptr && dr->getDecl() == self ? m : nullptr;
 }
 
+// P-35: flyttkonstruktorns handskrivna form av std::exchange(o.f, nullptr):
+//   C(C&& o) : f(o.f) { o.f = nullptr; ... }
+// där nollningen är kroppens första sats. Mellan stegen körs bara de andra
+// fältens initierare, som inte når o.f (f används bara genom this, f); kastar
+// en av dem körs inte C:s destruktor, och o äger fortfarande objektet.
+// Ger läsningen o.f i initieraren och o.f i tilldelningen, annars tomt.
+// Tilldelningen själv sanktioneras inte: den är en vanlig nollning av o.f
+// (lånemodellen: o.f tom), inte `f = std::exchange(...)` i en flyttilldelning.
+inline std::vector<const Expr*> nulledByHand(const CXXConstructorDecl& c, const Expr* init, const FieldDecl& f,
+                                             const ParmVarDecl* self, ASTContext& ctx) {
+  auto fromSelf = [&](const Expr* e) -> const MemberExpr* {
+    const auto* m = dyn_cast<MemberExpr>(skipParens(e));
+    if (m == nullptr || m->getMemberDecl() != &f || m->isArrow()) return nullptr;
+    const auto* dr = dyn_cast<DeclRefExpr>(m->getBase()->IgnoreParenImpCasts());
+    return dr != nullptr && dr->getDecl() == self ? m : nullptr;
+  };
+  if (self == nullptr) return {};
+  const auto* read = dyn_cast<ImplicitCastExpr>(skipParens(init));
+  if (read == nullptr || read->getCastKind() != CK_LValueToRValue) return {};
+  const MemberExpr* from = fromSelf(read->getSubExpr());
+  if (from == nullptr) return {};
+  const auto* body = dyn_cast_or_null<CompoundStmt>(c.getBody());
+  if (body == nullptr || body->body_empty()) return {};
+  const auto* a = dyn_cast<BinaryOperator>(*body->body_begin());
+  if (a == nullptr || a->getOpcode() != BO_Assign || !nullConstant(a->getRHS(), ctx)) return {};
+  const MemberExpr* cleared = fromSelf(a->getLHS());
+  if (cleared == nullptr) return {};
+  return {from, cleared};
+}
+
 // `this != &o` eller `&o != this`.
 inline bool selfGuard(const Expr* c, const ParmVarDecl& o) {
   const auto* b = dyn_cast<BinaryOperator>(skipParens(c));
@@ -441,8 +471,13 @@ inline std::optional<std::string> ownedFieldProblem(const clang::FieldDecl& f, O
       local.sanctioned.insert(from);
       continue;
     }
+    if (auto byHand = nulledByHand(*c, init, f, moveSelf, ctx); !byHand.empty()) {
+      local.sanctioned.insert(byHand.begin(), byHand.end());
+      continue;
+    }
     return cn + " initializes " + n + " with something other than new " + pointee.getAsString() +
-           ", nullptr or std::exchange(o." + f.getNameAsString() + ", nullptr)";
+           ", nullptr or std::exchange(o." + f.getNameAsString() + ", nullptr) (or o." + f.getNameAsString() +
+           " with 'o." + f.getNameAsString() + " = nullptr;' first in the body)";
   }
 
   // Användningar (f, d): initierarna och kropparna.

@@ -1772,6 +1772,13 @@ class Translator {
       std::string tmp = "pork_ox" + std::to_string(++loops_);
       return "({ " + ct + " " + tmp + " = " + q + "; " + q + ".has = 0; " + tmp + "; })";
     }
+    // P-35: f(o.f) med `o.f = nullptr;` först i kroppen (STN-106): som
+    // std::exchange ovan. Inget mellan stegen når o.f, så o.f töms redan här.
+    if (const Expr* src = e->IgnoreParenImpCasts(); owning_.sanctioned(src) && owningField(src) != nullptr && isPath(src)) {
+      TRY(q, expr(src));
+      std::string tmp = "pork_ox" + std::to_string(++loops_);
+      return "({ " + ct + " " + tmp + " = " + q + "; " + q + ".has = 0; " + tmp + "; })";
+    }
     const auto* n = dyn_cast<CXXNewExpr>(e->IgnoreImplicit());
     if (n == nullptr) return fail("this value of the owning field '" + f.getNameAsString() + "' (not translated yet)");
     if (n->isArray() || n->getNumPlacementArgs() != 0) return fail("this new-expression");
@@ -5136,7 +5143,8 @@ class Translator {
         return fail(std::string("operator ") + b->getOpcodeStr().str());
       // Stone godtar att en pekare (lånevärde) flyttas; i C är get_if-pekaren
       // bunden till sin dolda lokal, så det översätts inte (än).
-      if (b->isAssignmentOp() && b->getLHS()->getType()->isPointerType()) {
+      if (b->isAssignmentOp() && b->getLHS()->getType()->isPointerType() &&
+          !(b->getOpcode() == BO_Assign && owningField(b->getLHS()) != nullptr)) {  // SLV-75 nedan
         const auto* dr = dyn_cast<DeclRefExpr>(strip(b->getLHS()));
         const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
         if (vd == nullptr || !observing_.contains(vd)) return fail("assignment to a pointer");

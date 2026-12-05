@@ -715,7 +715,8 @@ constructor) shall be translated; the move constructor shall be translated
 with its source as a pointer and called wherever it runs, with the moved
 path itself as the source (`T&&` from `std::move(x)` is x, not a copy).
 In it, `std::exchange(o.f, nullptr)` for an owning field (SLV-75) shall be
-o.f's value, after which o.f is empty. Where such a move constructor would
+o.f's value, after which o.f is empty; so shall `f(o.f)` with `o.f =
+nullptr;` first in the body (STN-106 c). Where such a move constructor would
 run implicitly (an implicit copy or move of an enclosing object, memberwise
 assignment of one, std types over such a class), and at a return of a
 local of such a type (whether the move runs is up to the compiler), the

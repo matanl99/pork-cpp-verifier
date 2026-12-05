@@ -139,7 +139,10 @@ inside C:
      operator new) or a null pointer constant, in its member initializer list
      or through the default member initializer; a move constructor may also
      initialize it with `std::exchange(o.f, nullptr)`, where o is its `C&&`
-     parameter;
+     parameter, or with `o.f` when `o.f = nullptr;` is the first statement
+     of its body (P-35): the same as std::exchange, since only the other
+     fields' initializers run in between, and they do not reach o.f (f) and
+     if one throws, C's destructor does not run and o still owns the object;
   d. the destructor has `delete f;` (the global operator delete) once, as a
      statement of its body that is not nested in another statement, and uses
      f nowhere else;
@@ -170,7 +173,8 @@ of the value), and are paths into it like `*o` for a unique_ptr: the object
 of a call (`f->clear()`, `(*f).clear()`) and an argument for a non-const
 reference (`g(*f)`, `f->v.push_back(x)`), and STN-89 follows whether f may be null: `new` makes it
 non-null, a null pointer constant and `std::exchange(o.f, nullptr)` (for o.f)
-make it null, `delete f` makes it null until the move assignment gives it
+make it null (`f(o.f)` in the hand-written form gives f o.f's state and
+makes o.f null), `delete f` makes it null until the move assignment gives it
 o.f's state, and `*this` is assumed non-null at entry except in a
 constructor and the destructor. Any other field of pointer type is not a
 value type. Silver translates an owning field as SLV-75 says.

@@ -1,0 +1,3 @@
+operator delete
+operator new
+std::move
