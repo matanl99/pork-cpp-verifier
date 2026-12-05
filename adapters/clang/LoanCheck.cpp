@@ -24,6 +24,7 @@
 // kommer från sammanfattningar, inte från fler regler här.
 
 #include "LoanCheck.hpp"
+#include "StdOutput.hpp"
 #include "StringLiteralArg.hpp"
 #include "TemplateArgs.hpp"
 #include "Assert.hpp"
@@ -2033,8 +2034,9 @@ class LoanChecker {
       // objektet argument 0: argument och parametrar i samma ordning.
     } else if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(c);
                oc != nullptr && isa_and_nonnull<CXXMethodDecl>(fd) && cast<CXXMethodDecl>(fd)->isInstance()) {
-      // En niebloid är en fri funktion: objektet saknar tillstånd.
-      if (niebloid(*fd).empty()) out.push_back({oc->getArg(0), {}, true});
+      // En niebloid är en fri funktion: objektet saknar tillstånd. STN-170:
+      // strömmen i `std::cout << 1` är ingen plats i programmets data.
+      if (niebloid(*fd).empty() && insertionStream(oc).empty()) out.push_back({oc->getArg(0), {}, true});
       first = 1;
     } else if (oc != nullptr && isa_and_nonnull<CXXMethodDecl>(fd) && cast<CXXMethodDecl>(fd)->isStatic()) {
       // STN-164: C++23 statisk medlemsoperator (`static operator()`,
@@ -2044,6 +2046,9 @@ class LoanChecker {
     }
     for (unsigned i = first; i < c->getNumArgs(); ++i) {
       unsigned p = i - first;
+      // STN-170: `std::cout << a`: strömmen (eller kedjan till vänster) är
+      // ingen plats i programmets data; LocalCheck har prövat hela satsen.
+      if (i == 0 && isa<CXXOperatorCallExpr>(c) && !insertionStream(c).empty()) continue;
       // STN-170: `std::println(stderr, ...)`: strömmen är ingen plats i
       // programmets data (LocalCheck har prövat att den är stdout/stderr).
       if (i == 0 && fd != nullptr && standardFile(c->getArg(0)) && sm_.isInSystemHeader(fd->getLocation()) &&

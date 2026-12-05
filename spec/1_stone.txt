@@ -2168,5 +2168,25 @@ reason that names STN-170:
     place in the program's data.
 The arguments are read, and the loan rules apply to them as to any read.
 std::print and std::println may throw std::system_error when writing fails
-([print.fun]); the trust covers that, as it covers std::bad_alloc. The
-output streams of <iostream> (`<<`) are not covered yet.
+([print.fun]); the trust covers that, as it covers std::bad_alloc.
+
+A chain of insertions `s << a << b ...;` into std::cout, std::cerr or
+std::clog is allowed as a whole expression statement (STN-20, STN-21; the
+names are excepted from STN-22 here), when each operator<< is std's and
+each inserted value is a scalar other than a pointer or an enumeration, an
+ordinary string or character literal, a std::string or std::string_view of
+char, one of the manipulators std::endl, std::flush, std::ends, std::hex,
+std::dec, std::oct, std::boolalpha, std::noboolalpha, std::fixed,
+std::scientific, or a call of std::setw, std::setfill or std::setprecision.
+Each step returns its left operand ([ostream.formatted.reqmts]); the chain
+changes only the stream, which is no place in the program's data, and reads
+the inserted values (the loan rules apply). The verdict carries the
+assumption `output std::cout` (or std::cerr, std::clog): the stream has its
+standard buffer and is synchronised with stdio, that is, no code has given
+it another buffer (rdbuf, which Stone rejects) or turned off
+sync_with_stdio, so writing runs no user code. Anything else on
+the streams is rejected as before: a chain inside another expression, the
+stream as an argument, other members, input, wide streams. A
+`std::ostream&` parameter and user inserters are not covered yet; Bronze
+does not compute the flow of a function with an output statement, and
+Silver does not translate it.

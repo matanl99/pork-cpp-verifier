@@ -1998,10 +1998,99 @@ class Checker {
   // här får den yttersta noden vara en sidoeffekt (++, --, =, op=, eller ett
   // anrop som ändrar sina argument); operanderna får inte ha egna
   // sidoeffekter. Samma regel som SPARK: inga sidoeffekter inuti uttryck.
+  // STN-170: `std::cout << a << b ...;` som hel sats. Strömmen (std::cout,
+  // std::cerr eller std::clog) och de insatta värdena, vänster till höger.
+  struct OutputChain {
+    std::string stream;
+    std::vector<const Expr*> inserted;
+  };
+
+  static std::optional<OutputChain> outputChain(const Expr* e) {
+    std::vector<const Expr*> inserted;
+    for (;;) {
+      e = e->IgnoreParens();
+      if (const auto* x = dyn_cast<ImplicitCastExpr>(e)) {
+        e = x->getSubExpr();
+        continue;
+      }
+      const auto* oc = dyn_cast<CXXOperatorCallExpr>(e);
+      if (oc == nullptr) break;
+      const FunctionDecl* fd = oc->getDirectCallee();
+      if (oc->getOperator() != OO_LessLess || oc->getNumArgs() != 2 || fd == nullptr || !inSystemHeader(*fd))
+        return std::nullopt;
+      inserted.push_back(oc->getArg(1));
+      e = oc->getArg(0);
+    }
+    const auto* dr = dyn_cast<DeclRefExpr>(e);
+    const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+    if (vd == nullptr || inserted.empty()) return std::nullopt;
+    std::string name = vd->getQualifiedNameAsString();
+    if (name != "std::cout" && name != "std::cerr" && name != "std::clog") return std::nullopt;
+    if (!vd->getASTContext().getSourceManager().isInSystemHeader(vd->getLocation())) return std::nullopt;
+    std::reverse(inserted.begin(), inserted.end());
+    return OutputChain{name, inserted};
+  }
+
+  // En manipulator utan argument (`std::endl`, `std::hex`): en funktion i std.
+  static bool manipulator(const Expr* e) {
+    const auto* dr = dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts());
+    const auto* fd = dr != nullptr ? dyn_cast<FunctionDecl>(dr->getDecl()) : nullptr;
+    if (fd == nullptr || !inSystemHeader(*fd)) return false;
+    static const std::set<std::string> names = {"std::endl", "std::flush", "std::ends", "std::hex", "std::dec",
+                                                "std::oct", "std::boolalpha", "std::noboolalpha", "std::fixed",
+                                                "std::scientific"};
+    return names.contains(fd->getQualifiedNameAsString());
+  }
+
+  // `std::setw(n)`, `std::setfill(c)`, `std::setprecision(n)`: argumentet läses.
+  static const CallExpr* manipulatorCall(const Expr* e) {
+    const auto* call = dyn_cast<CallExpr>(e->IgnoreImplicit());
+    const FunctionDecl* fd = call != nullptr ? call->getDirectCallee() : nullptr;
+    if (fd == nullptr || !inSystemHeader(*fd) || call->getNumArgs() != 1) return nullptr;
+    std::string n = fd->getQualifiedNameAsString();
+    return n == "std::setw" || n == "std::setfill" || n == "std::setprecision" ? call : nullptr;
+  }
+
+  // Ett insatt värde som strömmen skriver med sin egen kod (STN-170).
+  static bool insertable(const Expr* arg) {
+    const Expr* a = arg->IgnoreParenImpCasts();
+    if (const auto* lit = dyn_cast<StringLiteral>(a)) return lit->isOrdinary();
+    if (const auto* ch = dyn_cast<CharacterLiteral>(a)) return ch->getKind() == CharacterLiteralKind::Ascii;
+    QualType t = arg->getType().getNonReferenceType().getCanonicalType().getUnqualifiedType();
+    if (t->isBooleanType() || t->isIntegerType()) return !t->isEnumeralType();
+    if (t->isRealFloatingType()) return true;
+    const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(t->getAsCXXRecordDecl());
+    if (spec == nullptr || spec->getTemplateArgs().size() == 0) return false;
+    std::string name = spec->getSpecializedTemplate()->getQualifiedNameAsString();
+    if (name != "std::basic_string" && name != "std::basic_string_view") return false;
+    const TemplateArgument& ch = spec->getTemplateArgs()[0];
+    return ch.getKind() == TemplateArgument::Type && ch.getAsType()->isSpecificBuiltinType(BuiltinType::Char_S);
+  }
+
+  Reason outputStatement(const OutputChain& c) {
+    for (std::size_t i = 0; i < c.inserted.size(); ++i) {
+      const Expr* a = c.inserted[i];
+      if (manipulator(a)) continue;
+      if (const CallExpr* m = manipulatorCall(a)) {
+        if (auto r = expr(m->getArg(0))) return r;
+        continue;
+      }
+      if (!insertable(a))
+        return "inserts a value of type " + a->getType().getNonReferenceType().getAsString() + " into " + c.stream +
+               " (STN-170: only scalars, std::string, std::string_view, literals and manipulators)";
+      if (isa<StringLiteral>(a->IgnoreParenImpCasts())) continue;
+      markRead(a);
+      if (auto r = expr(a)) return r;
+    }
+    callees_.emplace("output:" + c.stream, Callee{c.stream, "output " + c.stream, true, ""});
+    return std::nullopt;
+  }
+
   Reason exprStmt(const Expr* e) {
     if (e == nullptr) return std::nullopt;
     e = e->IgnoreParens();
     if (const auto* w = dyn_cast<ExprWithCleanups>(e)) e = w->getSubExpr()->IgnoreParens();
+    if (auto chain = outputChain(e)) return outputStatement(*chain);
     if (const auto* b = dyn_cast<BinaryOperator>(e)) {
       if (b->getOpcode() == BO_Comma)  // sekvenserad: varje led är en "sats"
         return all(exprStmt(b->getLHS()), exprStmt(b->getRHS()));
