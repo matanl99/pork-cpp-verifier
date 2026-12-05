@@ -13,6 +13,7 @@
 #include "PlainAggregate.hpp"
 
 #include "Span.hpp"
+#include "StdOutput.hpp"
 #include "StringLiteralArg.hpp"
 #include "VectorBool.hpp"
 
@@ -1287,6 +1288,8 @@ class Checker {
   void allowRefReturn() { refReturn_ = true; }
   // Funktionen returnerar `const T*` (se checkFunction och pointerReturnSource).
   void allowPointerReturn() { pointerReturn_ = true; }
+  // STN-170: en egen inserterare returnerar sin ström (`return out << x;`).
+  void allowStreamReturn(const ParmVarDecl* stream) { streamReturn_ = stream; }
   void allowThisReturn() { thisReturn_ = true; }
   void allowMemberRef() { memberRef_ = true; }
 
@@ -1446,6 +1449,7 @@ class Checker {
         return effectAllowedInBranches(rs->getRetValue());
       }
       if (pointerReturn_) return pointerReturnSource(rs->getRetValue());
+      if (streamReturn_) return streamReturnSource(rs->getRetValue());
       if (refReturn_) {
         if (auto r = refReturnSource(rs->getRetValue())) return r;
         markRead(rs->getRetValue());  // const T& till behållaren: en const-läsning
@@ -1998,37 +2002,34 @@ class Checker {
   // här får den yttersta noden vara en sidoeffekt (++, --, =, op=, eller ett
   // anrop som ändrar sina argument); operanderna får inte ha egna
   // sidoeffekter. Samma regel som SPARK: inga sidoeffekter inuti uttryck.
-  // STN-170: `std::cout << a << b ...;` som hel sats. Strömmen (std::cout,
-  // std::cerr eller std::clog) och de insatta värdena, vänster till höger.
+  // STN-170: `s << a << b ...;` som hel sats. Strömmen (std::cout, std::cerr,
+  // std::clog eller en std::ostream&-parameter) och stegen, vänster till
+  // höger: det insatta värdet och, för en egen inserterare, dess funktion.
+  struct OutputStep {
+    const Expr* inserted;
+    const FunctionDecl* userInserter;  // null: std:s operator<<
+  };
   struct OutputChain {
     std::string stream;
-    std::vector<const Expr*> inserted;
+    std::vector<OutputStep> steps;
   };
 
   static std::optional<OutputChain> outputChain(const Expr* e) {
-    std::vector<const Expr*> inserted;
+    std::vector<OutputStep> steps;
     for (;;) {
-      e = e->IgnoreParens();
-      if (const auto* x = dyn_cast<ImplicitCastExpr>(e)) {
-        e = x->getSubExpr();
-        continue;
-      }
-      const auto* oc = dyn_cast<CXXOperatorCallExpr>(e);
+      e = e->IgnoreParenImpCasts();
+      const CXXOperatorCallExpr* oc = insertionStep(e);
       if (oc == nullptr) break;
       const FunctionDecl* fd = oc->getDirectCallee();
-      if (oc->getOperator() != OO_LessLess || oc->getNumArgs() != 2 || fd == nullptr || !inSystemHeader(*fd))
-        return std::nullopt;
-      inserted.push_back(oc->getArg(1));
+      steps.push_back({oc->getArg(1), inSystemHeader(*fd) ? nullptr : fd});
       e = oc->getArg(0);
     }
-    const auto* dr = dyn_cast<DeclRefExpr>(e);
-    const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
-    if (vd == nullptr || inserted.empty()) return std::nullopt;
-    std::string name = vd->getQualifiedNameAsString();
-    if (name != "std::cout" && name != "std::cerr" && name != "std::clog") return std::nullopt;
-    if (!vd->getASTContext().getSourceManager().isInSystemHeader(vd->getLocation())) return std::nullopt;
-    std::reverse(inserted.begin(), inserted.end());
-    return OutputChain{name, inserted};
+    if (steps.empty()) return std::nullopt;
+    std::string name = standardStream(e);
+    if (name.empty()) name = streamParameter(e);
+    if (name.empty()) return std::nullopt;
+    std::reverse(steps.begin(), steps.end());
+    return OutputChain{name, steps};
   }
 
   // En manipulator utan argument (`std::endl`, `std::hex`): en funktion i std.
@@ -2067,9 +2068,37 @@ class Checker {
     return ch.getKind() == TemplateArgument::Type && ch.getAsType()->isSpecificBuiltinType(BuiltinType::Char_S);
   }
 
+  // STN-170: en egen inserterare returnerar sin första parameter, själv eller
+  // som vänstra led i en kedja (`return out << a.value << " år";`).
+  Reason streamReturnSource(const Expr* e) {
+    const auto* dr = e != nullptr ? dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts()) : nullptr;
+    if (dr != nullptr && dr->getDecl() == streamReturn_) return std::nullopt;
+    const Expr* inner = e != nullptr ? e->IgnoreParens() : nullptr;
+    if (const auto* w = dyn_cast_or_null<ExprWithCleanups>(inner)) inner = w->getSubExpr();
+    auto chain = inner != nullptr ? outputChain(inner) : std::nullopt;
+    const Expr* root = inner;
+    while (root != nullptr) {
+      const CXXOperatorCallExpr* oc = insertionStep(root->IgnoreParenImpCasts());
+      if (oc == nullptr) break;
+      root = oc->getArg(0);
+    }
+    const auto* rootRef = root != nullptr ? dyn_cast<DeclRefExpr>(root->IgnoreParenImpCasts()) : nullptr;
+    if (!chain || rootRef == nullptr || rootRef->getDecl() != streamReturn_)
+      return std::string("an inserter may only return its stream parameter (STN-170)");
+    return outputStatement(*chain);
+  }
+
   Reason outputStatement(const OutputChain& c) {
-    for (std::size_t i = 0; i < c.inserted.size(); ++i) {
-      const Expr* a = c.inserted[i];
+    for (const OutputStep& step : c.steps) {
+      const Expr* a = step.inserted;
+      if (step.userInserter != nullptr) {
+        // En egen inserterare (STN-170): ett vanligt anrop som läser värdet;
+        // anroparen är Stone bara om inserteraren är det.
+        if (auto r = recordCallee(*step.userInserter)) return r;
+        markRead(a);
+        if (auto r = expr(a)) return r;
+        continue;
+      }
       if (manipulator(a)) continue;
       if (const CallExpr* m = manipulatorCall(a)) {
         if (auto r = expr(m->getArg(0))) return r;
@@ -5434,6 +5463,7 @@ class Checker {
   bool thisReturn_ = false;                // STN-73: return *this som C&
   bool memberRef_ = false;                 // STN-76: T& in i *this
   bool pointerReturn_ = false;             // se allowPointerReturn
+  const ParmVarDecl* streamReturn_ = nullptr;  // se allowStreamReturn
   const FunctionDecl* analysed_ = nullptr;          // allowUnassigned
   std::set<const VarDecl*> maybeUnassigned_;        // kan läsas otilldelade (clang)
   std::set<const VarDecl*> unassigned_;             // deklarerade utan initierare
@@ -5980,6 +6010,7 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
   // `const T*` (T värdetyp): en pekare som kan vara null, se pointerReturnSource.
   QualType ret = fd.getReturnType();
   bool refReturn = false, pointerReturn = false, thisReturn = false, memberRef = false;
+  const ParmVarDecl* streamReturn = nullptr;
   QualType pointee = ret->getPointeeType();  // referens eller pekare
   if (!pointee.isNull() && (ret->isLValueReferenceType() || ret->isPointerType()) && pointee.isConstQualified()) {
     if (const auto* md = dyn_cast<CXXMethodDecl>(&fd); md != nullptr && md->isInstance() && !md->isConst())
@@ -5989,6 +6020,8 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
     (ret->isPointerType() ? pointerReturn : refReturn) = true;
   } else if (returnsThis(fd)) {
     thisReturn = true;  // STN-73: bara `return *this;`, se Checker
+  } else if (userInserter(fd)) {
+    streamReturn = fd.getParamDecl(0);  // STN-170, se Checker::streamReturnSource
   } else if (returnsMemberRef(fd)) {
     if (auto w = types.whyNotValue(pointee.getUnqualifiedType()))  // STN-76
       return "return type " + types.typeName(ret) + *w;
@@ -5997,8 +6030,10 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
     if (auto w = types.whyNotValue(ret)) return "return type " + types.typeName(ret) + *w;
   }
 
-  for (const ParmVarDecl* p : fd.parameters())
+  for (const ParmVarDecl* p : fd.parameters()) {
+    if (isOutputStreamRef(p->getType())) continue;  // STN-170: en utström
     if (auto r = types.paramReason(*p)) return r;
+  }
 
   Checker checker(types, callees);
   checker.recordDispatchCalls(dispatchCalls);
@@ -6006,6 +6041,7 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
   checker.recordEffects(&effects);
   if (refReturn) checker.allowRefReturn();
   if (pointerReturn) checker.allowPointerReturn();
+  if (streamReturn != nullptr) checker.allowStreamReturn(streamReturn);
   if (thisReturn) checker.allowThisReturn();
   if (memberRef) checker.allowMemberRef();
   if (auto maybe = maybeUnassignedLocals(fd)) {

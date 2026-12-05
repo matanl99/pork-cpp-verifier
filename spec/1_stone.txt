@@ -2186,7 +2186,17 @@ standard buffer and is synchronised with stdio, that is, no code has given
 it another buffer (rdbuf, which Stone rejects) or turned off
 sync_with_stdio, so writing runs no user code. Anything else on
 the streams is rejected as before: a chain inside another expression, the
-stream as an argument, other members, input, wide streams. A
-`std::ostream&` parameter and user inserters are not covered yet; Bronze
-does not compute the flow of a function with an output statement, and
-Silver does not translate it.
+stream as an argument, other members, input, wide streams.
+
+A parameter of type `std::ostream&` (std::basic_ostream<char>, not const)
+is allowed as an output stream: the leftmost operand of such a chain, and
+nothing else (not an argument, a local reference, a field or the object of
+another member). Its verdict carries the assumption `output std::ostream&`:
+the caller's stream writes without running user code that reaches the
+program's data, as for the standard streams above. A user inserter
+`std::ostream& operator<<(std::ostream& out, T x)`, with x taken by value
+or by const reference, may be a step of a chain; it is a call like any
+other, so the chain is Stone only if the inserter is. The inserter may
+return only `out`, itself or as the leftmost operand of a chain
+(`return out << x.value;`). Bronze does not compute the flow of a function
+with an output statement, and Silver does not translate it.

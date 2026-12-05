@@ -56,10 +56,10 @@ void effect(int x) { std::cout << ++x << '\n'; }
 // expect: not-stone: expression of type
 bool in_expression(int x) { return (std::cout << x).good(); }
 
-// Del B täcker inte en std::ostream&-parameter än.
+// En std::ostream&-parameter (358); strömmen som argument underkänns ändå.
 // rules: STN-170
-// expect: not-stone: parameter 'o' has type std::ostream &
-void sink(std::ostream& o) { o.flush(); }
+// expect: stone: assuming output std::ostream&
+void sink(std::ostream& o) { o << 0; }
 // rules: STN-170
 // expect: not-stone: expression of type ostream (DeclRefExpr)
 void pass_stream() { sink(std::cout); }

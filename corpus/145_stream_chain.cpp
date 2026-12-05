@@ -2,18 +2,19 @@
 // anrop. Lånemodellen frågar efter samma ställen genom flera operander, och
 // utan att ta bort dubbletterna växte svaret tiofalt per led (kedjan nedan tog
 // då längre tid än universums ålder).
-// Båda avvisas (std::ostream har virtuella baser), men lånemodellen körs ändå.
+// Sedan STN-170 är en std::ostream&-parameter en utström: `show` godtas och
+// `labels` avvisas för `const char*`-elementen. Lånemodellen körs i båda.
 #include <ostream>
 
-// rules: STN-50
-// expect: not-stone: has virtual base classes
+// rules: STN-170
+// expect: stone: assuming output std::ostream&
 void show(std::ostream& out, int a, int b) {
   out << a << ':' << b << ':' << a << ':' << b << ':' << a << ':' << b << ':' << a << ':' << b << ':' << a << ':'
       << b << ':' << a << ':' << b << ':' << a << ':' << b << ':' << a << ':' << b << ':' << a << ':' << b << '\n';
 }
 
-// rules: STN-50
-// expect: not-stone: has virtual base classes
+// rules: STN-170
+// expect: not-stone: inserts a value of type const char * into std::ostream&
 void labels(std::ostream& out, const char (&name)[4]) {
   out << name << '=' << name << ',' << name << '=' << name << ',' << name << '=' << name << ',' << name << '='
       << name << ',' << name << '=' << name << ',' << name << '=' << name << ',' << name << '=' << name << '\n';
