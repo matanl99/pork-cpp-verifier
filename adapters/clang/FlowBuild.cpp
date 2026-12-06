@@ -1361,6 +1361,7 @@ class Builder {
       }
     }
   arguments:
+    std::vector<std::string> streamArgs;  // STN-170 del 1
     for (unsigned i = 0; i < args.size(); ++i) {
       // STN-170: `std::println(stderr, ...)`: strömmen är ingen plats, inte
       // heller std::cout eller en std::ostream&-parameter (P-53), som för `<<`.
@@ -1370,6 +1371,20 @@ class Builder {
       if (formatStringFromLiteral(withoutConversions(args[i]))) continue;
       if (const LambdaExpr* le = lambdaArgument(args[i])) {
         if (!lambda(*le, fc)) return {};
+        continue;
+      }
+      // STN-170 del 1: en lokal ström till en std::ostream&-parameter. Den
+      // anropades utdata dit syns inte i dess flöde (strömmen är ingen plats
+      // där): strömmen kan efteråt bero på alla argument (se nedan).
+      if (!localStream(args[i]).empty()) {
+        auto p = place(args[i]);
+        if (!p) {
+          fail("call of '" + fc.name + "' with a stream that is not a known place");
+          return {};
+        }
+        streamArgs.push_back(*p);
+        fc.args.push_back(eval(args[i]));
+        fc.refs.push_back("");
         continue;
       }
       if (const Closure* cl = closureOf(args[i])) {
@@ -1410,8 +1425,16 @@ class Builder {
       }
     }
     unsigned id = fc.id;
+    FlowValues all;
+    for (const FlowValues& a : fc.args) all.insert(all.end(), a.begin(), a.end());
+    all.push_back(FlowValue::result(id));
     FlowNote note = isExpressionStatement(c) ? noteAt("the call of '" + fc.name + "'", c) : FlowNote{};
     block_->stmts.push_back({FlowStmt::Kind::call, {}, {}, std::move(fc), std::move(note)});
+    for (const std::string& st : streamArgs) {
+      FlowStmt set{FlowStmt::Kind::assign, st, all, {}, {}};
+      set.part = true;
+      block_->stmts.push_back(std::move(set));
+    }
     return {FlowValue::result(id)};
   }
 
@@ -1643,9 +1666,28 @@ class Builder {
       fc.args.push_back(eval(v));
       fc.refs.push_back("");
     }
+    // STN-170 del 1: en lokal ström är en plats. Utdatan läser och ändrar den
+    // (strömmens läge; för en std::ostringstream innehållet).
+    const Expr* root = ex;
+    while (const CXXOperatorCallExpr* oc = insertionStep(root->IgnoreParenImpCasts())) root = oc->getArg(0);
+    std::optional<std::string> local = localStream(root).empty() ? std::nullopt : place(root);
+    if (!localStream(root).empty() && !local) {
+      fail("output to a stream that is not a known place");
+      return true;
+    }
+    if (local) {
+      fc.args.push_back(eval(root));
+      fc.refs.push_back("");
+      fc.library = stream == "std::ostringstream";
+    }
     unsigned id = fc.id;
-    (void)id;
-    block_->stmts.push_back({FlowStmt::Kind::call, {}, {}, std::move(fc), noteAt("the output to " + stream, ex)});
+    std::string shown = local ? "'" + display(*local) + "'" : stream;
+    block_->stmts.push_back({FlowStmt::Kind::call, {}, {}, std::move(fc), noteAt("the output to " + shown, ex)});
+    if (local) {
+      FlowStmt set{FlowStmt::Kind::assign, *local, {FlowValue::result(id)}, {}, {}};
+      set.part = true;
+      block_->stmts.push_back(std::move(set));
+    }
     return true;
   }
 
@@ -1705,6 +1747,29 @@ class Builder {
       return;
     }
     const Expr* init = vd->getInit();
+    // STN-170 del 1: en lokal std::ofstream/std::ostringstream. Öppnandet är
+    // ett anrop som läser sökvägen och läget; för en fil har det verkan
+    // utanför (filen skapas eller töms). Strömmen är en plats med anropets
+    // resultat som värde.
+    if (std::string kind = localOutputStreamType(vd->getType()); !kind.empty()) {
+      FlowCall fc;
+      fc.id = nextCall_++;
+      fc.name = "open " + kind;
+      fc.library = kind == "std::ostringstream";
+      if (const auto* ce = init != nullptr ? dyn_cast<CXXConstructExpr>(init->IgnoreImplicit()) : nullptr)
+        for (const Expr* a : ce->arguments())
+          if (!isa<CXXDefaultArgExpr>(a)) {
+            fc.args.push_back(eval(a));
+            fc.refs.push_back("");
+          }
+      unsigned id = fc.id;
+      std::string name = localName(vd);
+      block_->stmts.push_back({FlowStmt::Kind::call, {}, {}, std::move(fc), noteAt("the opening of '" + vd->getNameAsString() + "'", init)});
+      FlowStmt set{FlowStmt::Kind::assign, name, {FlowValue::result(id)}, {}, {}};
+      set.part = true;
+      block_->stmts.push_back(std::move(set));
+      return;
+    }
     if (const LambdaExpr* le = init != nullptr ? lambdaArgument(init) : nullptr) {
       std::string hidden = localName(vd) + ".captures";
       auto c = captures(*le, hidden);

@@ -6539,6 +6539,8 @@ class Translator {
       if (stream.empty()) return std::nullopt;
       if (stream == "std::ostream&")
         return Text(fail("output to a std::ostream& parameter is not translated yet (STN-170)"));
+      if (stream == "std::ofstream" || stream == "std::ostringstream")
+        return Text(fail("output to a local " + stream + " is not translated yet (STN-170)"));
       for (const Expr* x = e; const CXXOperatorCallExpr* oc = insertionStep(x->IgnoreParenImpCasts());
            x = oc->getArg(0)) {
         const FunctionDecl* fd = oc->getDirectCallee();

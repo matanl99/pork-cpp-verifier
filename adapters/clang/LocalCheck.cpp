@@ -2089,6 +2089,7 @@ class Checker {
     if (steps.empty()) return std::nullopt;
     std::string name = standardStream(e);
     if (name.empty()) name = streamParameter(e);
+    if (name.empty()) name = localStream(e);  // STN-170 del 1
     if (name.empty()) return std::nullopt;
     std::reverse(steps.begin(), steps.end());
     return OutputChain{name, steps};
@@ -2150,6 +2151,63 @@ class Checker {
     return outputStatement(*chain);
   }
 
+  // STN-170 del 1: deklarationen av en lokal utström. std::ofstream: utan
+  // argument, eller en sökväg (std::string, en literal) och
+  // möjligen ett öppningsläge (en konstant); std::ostringstream: utan argument
+  // eller ett läge. Aldrig en kopia eller flytt (strömmar kopieras inte,
+  // och en flytt skulle ge två namn på en buffert).
+  Reason streamLocal(const VarDecl& vd, const std::string& kind) {
+    std::string head = "local variable '" + localName(vd) + "' of type " + kind;
+    const auto* ce = vd.getInit() != nullptr ? dyn_cast<CXXConstructExpr>(vd.getInit()->IgnoreImplicit()) : nullptr;
+    if (ce != nullptr && ce->getConstructor()->isCopyOrMoveConstructor())
+      return head + " is moved from another stream (STN-170: a stream is never moved or copied)";
+    if (ce == nullptr || !inSystemHeader(*ce->getConstructor()))
+      return head + " is not constructed by std (STN-170)";
+    if (vd.getType().isConstQualified() || vd.getType().isVolatileQualified())
+      return head + " shall not be const or volatile (STN-170)";
+    const ASTContext& ctx = vd.getASTContext();
+    unsigned n = ce->getNumArgs();
+    unsigned first = 0;
+    if (kind == "std::ofstream" && n >= 1 && !isa<CXXDefaultArgExpr>(ce->getArg(0))) {
+      const Expr* path = ce->getArg(0);
+      QualType t = path->getType().getNonReferenceType().getUnqualifiedType();
+      // [ofstream.cons]: sökvägen läses som en NUL-avslutad sträng; en
+      // godtycklig const char* kan sakna NUL, en std::string och en literal inte.
+      bool literal = isa<StringLiteral>(path->IgnoreParenImpCasts());
+      const auto* str = dyn_cast_or_null<ClassTemplateSpecializationDecl>(t->getAsCXXRecordDecl());
+      bool string = str != nullptr && str->getSpecializedTemplate()->getQualifiedNameAsString() == "std::basic_string" &&
+                    localOutputStreamType(vd.getType()) == "std::ofstream";
+      if (!literal && !string)
+        return head + " is opened with a path of type " + t.getAsString() + " (STN-170: a std::string or a literal)";
+      if (!literal) {
+        markRead(path);
+        if (auto r = expr(path)) return r;
+      }
+      first = 1;
+    }
+    for (unsigned i = first; i < n; ++i) {
+      const Expr* a = ce->getArg(i);
+      if (isa<CXXDefaultArgExpr>(a)) continue;
+      if (!a->isCXX11ConstantExpr(ctx)) return head + " is opened with a mode that is not a constant (STN-170)";
+    }
+    // En fil är utdata utanför programmet; en sträng bara en std-typ.
+    if (kind == "std::ofstream") callees_.emplace("output:" + kind, Callee{kind, "output " + kind, true, ""});
+    else callees_.emplace("type:" + kind, Callee{kind, "type std::basic_ostringstream", true, ""});
+    return std::nullopt;
+  }
+
+  // STN-170 del 1: medlemmar som godtas på en lokal utström. Frågorna
+  // läser strömmen; close och flush ändrar den (bara som egen sats).
+  static std::optional<bool> streamMember(const CXXMethodDecl& md, const std::string& kind) {
+    if (isa<CXXConversionDecl>(md)) return false;  // `if (f)`
+    std::string n = md.getNameAsString();
+    if (n == "good" || n == "fail" || n == "bad" || n == "eof" || n == "operator!") return false;
+    if (kind == "std::ofstream" && n == "is_open") return false;
+    if (kind == "std::ostringstream" && n == "str" && md.getNumParams() == 0) return false;
+    if (n == "flush" || (kind == "std::ofstream" && n == "close")) return true;
+    return std::nullopt;
+  }
+
   Reason outputStatement(const OutputChain& c) {
     for (const OutputStep& step : c.steps) {
       const Expr* a = step.inserted;
@@ -2173,7 +2231,8 @@ class Checker {
       markRead(a);
       if (auto r = expr(a)) return r;
     }
-    callees_.emplace("output:" + c.stream, Callee{c.stream, "output " + c.stream, true, ""});
+    if (c.stream != "std::ostringstream")  // en sträng: typen redovisas vid deklarationen
+      callees_.emplace("output:" + c.stream, Callee{c.stream, "output " + c.stream, true, ""});
     return std::nullopt;
   }
 
@@ -2741,6 +2800,11 @@ class Checker {
       }
       if (vd->hasAttr<CleanupAttr>())  // STN-14: en funktion körs vid blockets slut
         return "local variable '" + localName(*vd) + "' has a cleanup function";
+      // STN-170 del 1: en lokal std::ofstream/std::ostringstream.
+      if (std::string kind = localOutputStreamType(vd->getType()); !kind.empty()) {
+        if (auto r = streamLocal(*vd, kind)) return r;
+        continue;
+      }
       if (auto r = destroyed(vd->getType())) return r;  // STN-68: vid blockets slut
       if (const CXXRecordDecl* rd = vd->getType()->getAsCXXRecordDecl(); rd != nullptr && rd->isLambda()) {
         if (auto r = lambdaVariable(*vd)) return r;
@@ -2935,6 +2999,37 @@ class Checker {
     // STN-170: inläsning (`std::cin >> n`, `std::getline(in, s)`) stöds inte;
     // skälet säger det i stället för att namnge AST-noden.
     if (inputFromStream(e)) return std::string("reads from a stream: input is not supported (STN-170)");
+    // STN-170 del 1: medlemmar och `!f` på en lokal utström; alla andra
+    // användningar av den underkänns här.
+    {
+      const Expr* object = nullptr;
+      const CXXMethodDecl* md = nullptr;
+      if (const auto* mc = dyn_cast<CXXMemberCallExpr>(e->IgnoreParens())) {
+        object = mc->getImplicitObjectArgument();
+        md = mc->getMethodDecl();
+      } else if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(e->IgnoreParens());
+                 oc != nullptr && oc->getOperator() == OO_Exclaim && oc->getNumArgs() == 1) {
+        object = oc->getArg(0);
+        md = dyn_cast_or_null<CXXMethodDecl>(oc->getDirectCallee());
+      }
+      if (object != nullptr && md != nullptr)
+        if (std::string kind = localStream(object); !kind.empty()) {
+          std::string name = cast<DeclRefExpr>(object->IgnoreParenImpCasts())->getDecl()->getNameAsString();
+          std::optional<bool> changes = streamMember(*md, kind);
+          if (!changes)
+            return "calls '" + md->getNameAsString() + "' on output stream '" + name +
+                   "' (STN-170: only <<, close, flush, is_open, the state queries and str)";
+          if (*changes && !effectHere)
+            return "side effect inside expression: '" + md->getNameAsString() + "' changes output stream '" + name + "'";
+          if (*changes) markWrite(object);
+          else markRead(object);
+          return std::nullopt;
+        }
+      if (std::string kind = localStream(e); !kind.empty())
+        return "uses output stream '" + cast<DeclRefExpr>(e->IgnoreParenImpCasts())->getDecl()->getNameAsString() +
+               "' other than as the left operand of <<, the object of close, flush, is_open, a state query or "
+               "str, or an argument for a std::ostream& parameter (STN-170)";
+    }
     // Ett anrop genom en medlemspekare (`(o.*pm)()`) har ingen känd metod:
     // vilken kod som körs syns inte (G1).
     if (const auto* mc = dyn_cast<CXXMemberCallExpr>(e); mc != nullptr && mc->getMethodDecl() == nullptr)
@@ -4432,6 +4527,11 @@ class Checker {
   // sparas eller returneras (den är varken värde eller lånevärde).
   Reason callArgument(const CallParts& c, unsigned i) {
     const Expr* argument = c.args[i];
+    // STN-170 del 1: en lokal utström till en std::ostream&-parameter i egen
+    // kod; den anropade har antagandet `output std::ostream&`.
+    if (i < c.callee->getNumParams() && isOutputStreamRef(c.callee->getParamDecl(i)->getType()) &&
+        !inSystemHeader(*c.callee) && !localStream(argument).empty())
+      return std::nullopt;
     const Expr* init = argument->IgnoreImplicit();
     const auto* list = dyn_cast<CXXStdInitializerListExpr>(init);
     const auto* empty = dyn_cast<CXXConstructExpr>(init);

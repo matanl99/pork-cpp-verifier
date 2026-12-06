@@ -2341,6 +2341,36 @@ other, so the chain is Stone only if the inserter is. The inserter may
 return only `out`, itself or as the leftmost operand of a chain
 (`return out << x.value;`).
 
+A local variable of type std::ofstream or std::ostringstream (of char; not
+a parameter, a field, a reference, const or volatile) is an output stream
+as std::cout is: the leftmost operand of such a chain, and an argument for
+a `std::ostream&` parameter of a function in the program. It is declared
+with std's constructor, never copied or moved: a std::ofstream from nothing
+or a path that is a std::string or an ordinary string literal (a `const
+char*` may lack its terminator, [ofstream.cons]), with an optional open
+mode that is a constant expression; a std::ostringstream from nothing or a
+constant open mode. Further allowed on it, as a read: `is_open()` (of a
+std::ofstream), `good()`, `fail()`, `bad()`, `eof()`, `!s`, `s` as a
+condition (the whole condition, STN-21), and `str()` without arguments (of
+a std::ostringstream, a copy of the text); as a change, only as a whole
+expression statement: `flush()`, and `close()` of a std::ofstream. Every
+other use is rejected with a reason that names STN-170: other members
+(`view`, `rdbuf`, `imbue`, `seekp`, `swap`, `str(s)`), a reference or
+pointer to it, a capture, a return. The stream holds nothing of the
+program's data (the path is read when it is opened) and its virtual
+functions are std's, so a call on it reaches no other place. A
+std::ofstream carries the assumption `output std::ofstream`, as std::cout
+does (std's buffer and facets; opening, writing and closing run no user
+code); a std::ostringstream writes nothing outside the program and carries
+`type std::basic_ostringstream`. Bronze counts the stream as a place:
+opening a std::ofstream has an effect outside the program, output into
+either stream reads and changes the stream, and after a call that takes it
+as `std::ostream&` the stream may depend on every argument of that call.
+
+Input is not supported: `in >> x` and std::getline on any stream, and a
+parameter or local of an input stream type, are rejected with a reason that
+names STN-170.
+
 An output statement (a chain as above, or a call of std::print, std::println,
 fmt::print or fmt::println as a statement) reads its arguments and writes
 none of the function's places. Bronze counts it as a call with an effect

@@ -44,6 +44,35 @@ inline bool inputFromStream(const clang::Expr* e) {
   return spec != nullptr && streamTemplate(spec->getSpecializedTemplate()->getQualifiedNameAsString());
 }
 
+// STN-170 (del 1): typen för en lokal utström, std::ofstream eller
+// std::ostringstream (char, inte referens): "std::ofstream" eller
+// "std::ostringstream", annars tomt.
+inline std::string localOutputStreamType(clang::QualType t) {
+  using namespace clang;
+  if (t->isReferenceType()) return {};
+  const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(t->getAsCXXRecordDecl());
+  if (spec == nullptr || spec->getTemplateArgs().size() == 0) return {};
+  const TemplateArgument& ch = spec->getTemplateArgs()[0];
+  if (ch.getKind() != TemplateArgument::Type) return {};
+  const auto* bt = ch.getAsType()->getAs<BuiltinType>();
+  if (bt == nullptr || (bt->getKind() != BuiltinType::Char_S && bt->getKind() != BuiltinType::Char_U)) return {};
+  std::string name = spec->getSpecializedTemplate()->getQualifiedNameAsString();
+  if (name == "std::basic_ofstream") return "std::ofstream";
+  if (name == "std::basic_ostringstream") return "std::ostringstream";
+  return {};
+}
+
+// Ett namn på en lokal utström (en lokal variabel, inte en parameter):
+// "std::ofstream"/"std::ostringstream", annars tomt. Bara den regel i
+// LocalCheck som godtar deklarationen låter en sådan lokal finnas.
+inline std::string localStream(const clang::Expr* e) {
+  using namespace clang;
+  const auto* dr = dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts());
+  const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+  if (vd == nullptr || isa<ParmVarDecl>(vd) || !vd->hasLocalStorage()) return {};
+  return localOutputStreamType(vd->getType());
+}
+
 // std::cout, std::cerr eller std::clog (namnet ur systemheadern), annars tomt.
 inline std::string standardStream(const clang::Expr* e) {
   using namespace clang;
@@ -109,7 +138,8 @@ inline std::string insertionStream(const clang::Expr* e) {
     const CXXOperatorCallExpr* oc = insertionStep(e);
     if (oc == nullptr) {
       std::string s = standardStream(e);
-      return s.empty() ? streamParameter(e) : s;
+      if (s.empty()) s = streamParameter(e);
+      return s.empty() ? localStream(e) : s;
     }
     e = oc->getArg(0);
   }

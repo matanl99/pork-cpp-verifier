@@ -2862,8 +2862,11 @@ class LoanChecker {
         held = objectPointer ? heldIn(values(o.e, s), type, o.e, s)
                : o.e->isGLValue() ? heldBy(o.e, s)
                                   : values(o.e, s);
-      // Ett polymorft objekt, eller ett som håller en referens till ett.
-      if (const CXXRecordDecl* rd = type->getAsCXXRecordDecl(); rd && rd->hasDefinition() && rd->isPolymorphic())
+      // Ett polymorft objekt, eller ett som håller en referens till ett. Inte
+      // en lokal utström (STN-170 del 1): dess dynamiska typ är std:s egen,
+      // och den håller inget ur programmet (ovan).
+      if (const CXXRecordDecl* rd = type->getAsCXXRecordDecl();
+          rd && rd->hasDefinition() && rd->isPolymorphic() && localStream(o.e).empty())
         port = true;
       for (const PlaceRef& r : held)
         if (const auto* f = dyn_cast_or_null<FieldDecl>(r.place.root.decl); f && r.place.root.kind == Root::referent)
@@ -4985,6 +4988,9 @@ class LoanChecker {
         const auto* vd = dyn_cast<VarDecl>(d);
         const Expr* init = vd ? vd->getInit() : nullptr;
         if (init == nullptr) continue;
+        // STN-170 del 1, [ofstream.cons], [ostringstream.cons]: en lokal
+        // utström öppnas med sökvägen och läget och håller inget av dem.
+        if (vd->hasLocalStorage() && !localOutputStreamType(vd->getType()).empty()) continue;
         if (vd->hasLocalStorage()) {
           assignOrigin(vd, init, st, s);
           if (vd->getType()->isPointerType()) assignPointer(vd, init, s);
