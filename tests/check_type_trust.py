@@ -9,7 +9,7 @@ from pathlib import Path
 
 def main() -> int:
     pork, data = sys.argv[1], Path(sys.argv[2])
-    out = subprocess.run([pork, "--no-std-trust", f"--trust={data / 'lib.trust'}", str(data / "lib.cpp"),
+    out = subprocess.run([pork, "--assumptions=full", "--no-std-trust", f"--trust={data / 'lib.trust'}", str(data / "lib.cpp"),
                           "--", "-std=c++23"], capture_output=True, text=True)
     text = out.stdout + out.stderr
     want = [

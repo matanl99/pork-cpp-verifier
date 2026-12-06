@@ -5,7 +5,13 @@
    `./paths.cpp:3:5:`), en header under arbetskatalogen relativt den
    (`sub/area.hpp:4:12:`).
 2. En fil som gavs absolut skrivs absolut, också när arbetskatalogen är en
-   annan.
+   annan;
+3. antagandena i kort form (standard) på riktiga std-typer: en klass med
+   flera metoder blir en post, std::basic_string<char> blir std::string och
+   <wchar_t> std::wstring (båda i samma funktion ger båda),
+   std::allocator/std::char_traits försvinner med en ägande typ, och andra
+   sorters antaganden (output) står kvar först;
+4. --assumptions=full ger namnen som i trust-filerna.
 Användning: check_short_output.py <pork> <katalog>
 """
 import os
@@ -14,9 +20,9 @@ import sys
 from pathlib import Path
 
 
-def lines(pork, args, cwd):
+def lines(pork, args, cwd, extra=()):
     env = {k: v for k, v in os.environ.items() if k != "NO_COLOR"}
-    r = subprocess.run([pork, "--summary=no", *args, "--", "-std=c++23"], capture_output=True, text=True,
+    r = subprocess.run([pork, "--summary=no", *extra, *args, "--", "-std=c++23"], capture_output=True, text=True,
                        cwd=cwd, env=env)
     return r.stdout.splitlines()
 
@@ -39,6 +45,26 @@ def main():
     expect(lines(pork, [str(data / "paths.cpp")], "/"),
            [f"{data}/paths.cpp:3:5: twice: stone", f"{data}/sub/area.hpp:4:12: area: stone"],
            "absolute argument from /")
+
+    expect(lines(pork, ["groups.cpp"], data), [
+        "groups.cpp:8:13: both: stone: assuming std::string, std::wstring",
+        "groups.cpp:11:5: last: stone: assuming std::vector",
+        "groups.cpp:14:13: view_size: stone: assuming std::string_view",
+        "groups.cpp:17:6: greet: stone: assuming output std::cout, std::operator+, std::string",
+        "groups.cpp:20:5: first: stone: assuming std::array",
+    ], "short assumptions")
+    full = lines(pork, ["groups.cpp"], data, ["--assumptions=full"])
+    want = {
+        "both": ["std::basic_string::size", "type std::allocator", "type std::basic_string", "type std::char_traits"],
+        "last": ["std::vector::back", "std::vector::empty", "type std::allocator", "type std::vector"],
+    }
+    for line in full:
+        name = line.split(": ")[1]
+        if name in want and not all(w in line for w in want[name]):
+            errors.append(f"--assumptions=full lacks a trust name: {line}")
+    bad = subprocess.run([pork, "--assumptions=x", str(data / "groups.cpp"), "--"], capture_output=True, text=True)
+    if bad.returncode != 2:
+        errors.append("--assumptions=x does not end with 2")
 
     for e in errors:
         print("FAIL", e)

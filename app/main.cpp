@@ -267,6 +267,12 @@ int main(int argc, const char** argv) {
       llvm::cl::desc("Write a last line on stdout with the number of functions per highest level (yes); the line "
                      "never starts with file:line:column"),
       llvm::cl::cat(category));
+  llvm::cl::opt<std::string> assumptionsOpt(
+      "assumptions", llvm::cl::init("short"), llvm::cl::value_desc("short|full"),
+      llvm::cl::desc("How assumptions are written: short (default) groups trusted members by class "
+                     "(std::string, std::vector) and leaves out types that only follow another "
+                     "(std::allocator); full lists every trusted name as in the trust files"),
+      llvm::cl::cat(category));
   auto parser =
       clang::tooling::CommonOptionsParser::create(argc, argv, category, llvm::cl::OneOrMore, overview.c_str());
   if (!parser) {
@@ -279,6 +285,10 @@ int main(int argc, const char** argv) {
   }
   if (verdictOpt != "both" && verdictOpt != "emoji" && verdictOpt != "word") {
     llvm::errs() << "pork: --verdict=" << verdictOpt << ": expected both, emoji or word\n";
+    return pork::analysisFailed;
+  }
+  if (assumptionsOpt != "short" && assumptionsOpt != "full") {
+    llvm::errs() << "pork: --assumptions=" << assumptionsOpt << ": expected short or full\n";
     return pork::analysisFailed;
   }
   if (summaryOpt != "yes" && summaryOpt != "no") {
@@ -385,6 +395,7 @@ int main(int argc, const char** argv) {
   }
   pork::TextReport report(std::cout, std::cerr, colorFor(1), colorFor(2), style);
   report.setSummary(summaryOpt == "yes");
+  report.setFullAssumptions(assumptionsOpt == "full");
   {
     // Sökvägen som den gavs (`main.cpp:25:5:`), inte den absoluta som clang
     // arbetar med; annan fil under arbetskatalogen relativt den.

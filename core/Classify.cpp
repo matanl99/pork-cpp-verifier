@@ -1,5 +1,7 @@
 #include "Classify.hpp"
 
+#include "Assumptions.hpp"
+
 namespace pork {
 
 namespace {
@@ -187,7 +189,8 @@ void collectAssumptions(const FactsMap& facts, const TrustList& trust, const Imp
         auto it = v.find(calleeUsr);
         if (it == v.end())
           // betrodd utan definition: namnet som betros (STN-152: med "arguments")
-          found.insert(argumentsOnly(callee, trust) ? "arguments " + callee.qualifiedName : callee.qualifiedName);
+          found.insert(argumentsOnly(callee, trust) ? "arguments " + callee.qualifiedName
+                                                    : withGroup(callee.qualifiedName, callee.group));
         else if (it->second.kind == Kind::trusted)
           found.insert(callee.name);  // betrodd definition (pork::trusted)
         else

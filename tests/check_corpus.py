@@ -367,7 +367,10 @@ def with_silver_level(args):
 def run_case(pork, case, files, extra, prover):
     include = Path(__file__).resolve().parent.parent / "include"
     std = std_flag(files)
-    cmd = [pork, *with_silver_level(extra), *trust_file(case), *summaries_file(case), *contracts_file(case),
+    # --assumptions=full: expect-raderna namnger antagandena som i trust-filerna
+    # (`std::vector::size`), så att de går att slå upp; den korta formen prövas i
+    # tests/check_short_output.py och AssumptionsTest.
+    cmd = [pork, "--assumptions=full", *with_silver_level(extra), *trust_file(case), *summaries_file(case), *contracts_file(case),
            *map(str, files), "--", std,
            f"-I{include}"]
     if "--silver" in extra:

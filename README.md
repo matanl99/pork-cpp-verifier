@@ -117,6 +117,15 @@ pork's own mark, as do `--version` and the overview in `--help`.
 `--summary=no` leaves the line out. It never starts with `file:line:column:`,
 so a script that reads the verdict lines does not see it.
 
+A line starts with the file path as it was given on the command line, as in
+compiler diagnostics. Assumptions are written per class: trusted members of
+`std::basic_string<char>` become `std::string`, and `std::allocator` or
+`std::char_traits` are left out when a type that owns them is in the list
+(`assuming output std::cout, std::string, std::vector`). Other kinds of
+assumption, such as `output std::cout` or `throws E`, come first.
+`--assumptions=full` lists every trusted name as it stands in the trust files
+(`std::basic_string::size, type std::allocator`).
+
 Flags after `--` apply to the source being analyzed. Use the C++ standard
 your source actually builds with. In particular, `PORK_DEPENDS` uses
 `__VA_OPT__`, which was standardized in C++20.

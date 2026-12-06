@@ -20,6 +20,8 @@
 #include "StringLiteralArg.hpp"
 #include "VectorBool.hpp"
 
+#include "Assumptions.hpp"
+
 #include <clang/AST/Attr.h>
 #include <clang/AST/ParentMap.h>
 #include <clang/AST/ParentMapContext.h>
@@ -312,6 +314,48 @@ std::string trustName(const FunctionDecl& fd) {
   return fd.getQualifiedNameAsString();
 }
 
+// Klassen i den korta formen av antagandena: `tmpl` ("std::basic_string"),
+// eller standardens alias när specialiseringen har en teckentyp och bara
+// standardargument efter den (`std::basic_string<char>` -> "std::string").
+static std::string assumptionClass(const CXXRecordDecl& rd, const std::string& tmpl) {
+  const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(&rd);
+  if (spec == nullptr) return tmpl;
+  llvm::ArrayRef<TemplateArgument> args = spec->getTemplateArgs().asArray();
+  if (args.empty() || args[0].getKind() != TemplateArgument::Type) return tmpl;
+  QualType ch = args[0].getAsType().getCanonicalType();
+  if (!ch->isAnyCharacterType() || ch.hasQualifiers()) return tmpl;
+  for (const TemplateArgument& a : args.drop_front()) {
+    // std::char_traits<C>, std::allocator<C>, std::regex_traits<C>
+    if (a.getKind() != TemplateArgument::Type) return tmpl;
+    const auto* d =
+        dyn_cast_or_null<ClassTemplateSpecializationDecl>(a.getAsType().getCanonicalType()->getAsCXXRecordDecl());
+    if (d == nullptr) return tmpl;
+    std::string n = d->getSpecializedTemplate()->getQualifiedNameAsString();
+    if (n != "std::char_traits" && n != "std::allocator" && n != "std::regex_traits") return tmpl;
+    llvm::ArrayRef<TemplateArgument> inner = d->getTemplateArgs().asArray();
+    if (inner.size() != 1 || inner[0].getKind() != TemplateArgument::Type ||
+        inner[0].getAsType().getCanonicalType() != ch)
+      return tmpl;
+  }
+  std::string alias = pork::standardAlias(tmpl, ch.getAsString());
+  return alias.empty() ? tmpl : alias;
+}
+
+// En medlem i en klass i en systemheader: klassen (assumptionClass), annars
+// tomt. Niebloider (`std::ranges::find_if`, operator() i __find_if_fn) är
+// fria funktioner.
+static std::string assumptionGroup(const FunctionDecl& fd) {
+  const auto* md = dyn_cast<CXXMethodDecl>(&fd);
+  if (md == nullptr || !fd.getASTContext().getSourceManager().isInSystemHeader(fd.getLocation())) return "";
+  std::string name = trustName(fd);
+  std::size_t colon = name.rfind("::");
+  if (colon == std::string::npos) return "";
+  std::string cls = name.substr(0, colon);
+  std::size_t before = cls.rfind("::");
+  if (cls.substr(before == std::string::npos ? 0 : before + 2) != md->getParent()->getName()) return "";
+  return assumptionClass(*md->getParent(), cls);
+}
+
 // Kvalificerat namn med templateargument, t.ex. "Box<Holder>".
 std::string recordName(const CXXRecordDecl& rd) {
   std::string out;
@@ -446,6 +490,11 @@ class TypeRules {
   bool trustsFunction(const std::string& qualified) const { return trust_.trustsFunction(qualified); }
   const TrustList& trust() const { return trust_; }
   void assume(const std::string& what) { assumed_.insert(what); }
+  // `type X`, med klassens alias som etikett när det finns ett (std::string).
+  static std::string typeAssumption(const CXXRecordDecl& rd, const std::string& tmpl) {
+    std::string cls = assumptionClass(rd, tmpl);
+    return pork::withGroup("type " + tmpl, cls == tmpl ? "" : cls);
+  }
   // STN-79: summaries/std.txt markerar funktionen med `calls` (K6).
   bool callsNow(const std::string& qualified) const {
     return summaries_ != nullptr && summaries_->callsNow(qualified);
@@ -617,7 +666,7 @@ class TypeRules {
       if (!isLoanValue(a)) return false;
       loan = true;
     }
-    if (loan && trusted) assumed_.insert("type " + tmpl);
+    if (loan && trusted) assumed_.insert(typeAssumption(*rd, tmpl));
     return loan;
   }
 
@@ -1000,7 +1049,7 @@ class TypeRules {
       if (trust_.types.contains(tmpl) && decl.getASTContext().getSourceManager().isInSystemHeader(decl.getLocation())) {
         for (const TemplateArgument& a : spec->getTemplateArgs().asArray())
           if (auto r = templateArgReason(a, name)) return r;
-        assumed_.insert("type " + tmpl);
+        assumed_.insert(typeAssumption(decl, tmpl));
         return std::nullopt;
       }
     } else if (std::string qn = decl.getQualifiedNameAsString();
@@ -4675,7 +4724,7 @@ class Checker {
       return recordUserCode(callee);
     }
     callees_.emplace(usr, Callee{displayName(callee), trustName(callee), hasAnnotation(callee, "pork::trusted"),
-                                 trustAlias(callee), inProject(callee)});
+                                 trustAlias(callee), inProject(callee), assumptionGroup(callee)});
     // STN-67: egen kod som std-funktionen kör är också anrop.
     if (types_.context().getSourceManager().isInSystemHeader(callee.getLocation())) return recordUserCode(callee);
     return std::nullopt;

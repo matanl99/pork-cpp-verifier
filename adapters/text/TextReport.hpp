@@ -13,7 +13,8 @@ namespace pork {
 //
 // out, en rad per funktion:
 //   fil:rad:kolumn: namn: stone
-//   fil:rad:kolumn: namn: stone: assuming a, b
+//   fil:rad:kolumn: namn: stone: assuming a, b    (kort form: std::string, inte
+//                                                 std::basic_string::size; --assumptions=full)
 //   fil:rad:kolumn: namn: trusted
 //   fil:rad:kolumn: namn: not-stone: orsak
 //   pork: 4 functions: 1 silver, 1 stone, 2 not-stone   (sist, utan --summary=no)
@@ -48,6 +49,9 @@ class TextReport : public IReport {
     given_ = std::move(given);
   }
   std::string displayPath(const std::string& file) const;
+  // Antagandena namn för namn som i trust-filerna (--assumptions=full), i
+  // stället för den korta formen per klass (core/Assumptions.hpp).
+  void setFullAssumptions(bool on) { fullAssumptions_ = on; }
   // Sammanfattningen sist på out (--summary, standard på).
   void setSummary(bool on) { summary_ = on; }
   void function(const FunctionFacts& f, const Verdict& v) override;
@@ -69,6 +73,7 @@ class TextReport : public IReport {
   bool colorErr_;
   VerdictStyle style_;
   bool summary_ = true;
+  bool fullAssumptions_ = false;
   std::string cwd_;
   std::map<std::string, std::string> given_;
   void where(std::ostream& os, const std::string& file, unsigned line, unsigned column) const;

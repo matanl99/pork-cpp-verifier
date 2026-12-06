@@ -37,6 +37,8 @@ struct Callee {
                               // "sqrt" för "std::sqrt" (glibc:s ::sqrt via using i std),
                               // "std::ranges::__find_if_fn::operator()" för "std::ranges::find_if"
   bool inProject = false;     // deklarerad utanför systemheaders (STN-128)
+  std::string group;          // en medlem i en betrodd klass: klassen i den korta formen
+                              // av antagandena, med standardens alias ("std::string")
 };
 
 // Aliasfrågor mellan en port och dess implementationer (STN-55), som inte går

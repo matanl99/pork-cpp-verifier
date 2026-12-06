@@ -26,6 +26,7 @@ add_library(pork_core STATIC
   core/Silver.cpp
   core/LoanSummaries.cpp
   core/Flow.cpp
+  core/Assumptions.cpp
   ${CMAKE_CURRENT_BINARY_DIR}/generated/StdSummaries.cpp)
 target_include_directories(pork_core PUBLIC core)
 target_compile_options(pork_core PRIVATE -Wall -Wextra -Wpedantic)
@@ -171,6 +172,7 @@ add_executable(pork_unit_tests
   tests/unit/FuzzReachProverTest.cpp
   tests/unit/SilverTest.cpp
   tests/unit/TextReportTest.cpp
+  tests/unit/AssumptionsTest.cpp
   tests/unit/TrustFileTest.cpp
   tests/unit/PorkStringTest.cpp
   tests/unit/MathContractsTest.cpp

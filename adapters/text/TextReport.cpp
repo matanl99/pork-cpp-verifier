@@ -1,5 +1,7 @@
 #include "TextReport.hpp"
 
+#include "Assumptions.hpp"
+
 #include <string_view>
 
 namespace pork {
@@ -39,6 +41,7 @@ const char* emoji(Mark m) {
 struct Look {
   bool color;
   VerdictStyle style;
+  bool fullAssumptions = false;  // --assumptions=full
   bool emojis() const { return color && style != VerdictStyle::word; }
   bool words() const { return !color || style != VerdictStyle::emoji; }
 };
@@ -88,7 +91,7 @@ VerdictParts verdictParts(const Verdict& v, const std::vector<std::string>& requ
         said = true;
       }
       const char* sep = !said || silver ? ": assuming " : "; assuming ";
-      for (const auto& a : v.assumptions) {
+      for (const auto& a : look.fullAssumptions ? fullAssumptions(v.assumptions) : shortAssumptions(v.assumptions)) {
         os += sep + a;
         sep = ", ";
         said = true;
@@ -116,8 +119,8 @@ VerdictParts verdictParts(const Verdict& v, const std::vector<std::string>& requ
 
 // Domen inne i en mening (error: ... is marked pork::stone but is <dom>):
 // alltid med ord, utan emoji.
-std::string verdictText(const Verdict& v, const std::vector<std::string>& requirements, bool color) {
-  VerdictParts p = verdictParts(v, requirements, {color, VerdictStyle::word});
+std::string verdictText(const Verdict& v, const std::vector<std::string>& requirements, bool color, bool full) {
+  VerdictParts p = verdictParts(v, requirements, {color, VerdictStyle::word, full});
   return p.word + p.rest;
 }
 
@@ -147,7 +150,7 @@ std::string TextReport::mark(bool color, VerdictStyle style) {
 }
 
 void TextReport::function(const FunctionFacts& f, const Verdict& v) {
-  Look look{colorOut_, style_};
+  Look look{colorOut_, style_, fullAssumptions_};
   VerdictParts p = verdictParts(v, f.requirements, look);
   switch (p.mark) {  // sammanfattningen: högsta nivån
     case Mark::silver: ++counts_[0]; break;
@@ -189,7 +192,7 @@ void TextReport::violation(const FunctionFacts& f, const Verdict& v) {
   if (!f.required || v.isStone()) return;  // annars bara PORK_DEPENDS-kravet
   where(err_, f.file, f.line, f.column);
   err_ << keyword(look, Mark::error, "error:") << " '" << f.name << "' is marked pork::stone but is "
-       << verdictText(v, f.requirements, colorErr_);
+       << verdictText(v, f.requirements, colorErr_, fullAssumptions_);
   if (v.kind == Verdict::Kind::trusted) err_ << " (body not analysed)";
   err_ << '\n';
 }
