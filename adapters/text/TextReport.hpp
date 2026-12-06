@@ -3,6 +3,7 @@
 #include "Ports.hpp"
 
 #include <ostream>
+#include <string>
 
 namespace pork {
 
@@ -16,12 +17,23 @@ namespace pork {
 // err, varningar och brutna krav:
 //   fil:rad:kolumn: warning: the condition has no effect
 //   fil:rad:kolumn: error: 'namn' is marked pork::stone but is not-stone: orsak
+//
+// Med färg (--color) får domordet färg och en emoji före namnet
+// (`fil:rad:kolumn: 🏰 namn: stone`), och nyckelorden på err en emoji före
+// (`🔶 warning:`). --verdict väljer emoji, ord eller båda; utan färg är raden
+// alltid som ovan.
+enum class VerdictStyle { both, emoji, word };
+
 class TextReport : public IReport {
  public:
-  // colorOut/colorErr: färg på domordet och på error:/warning: (--color),
-  // var för sig per ström. Av: samma text som utan färg.
-  TextReport(std::ostream& out, std::ostream& err, bool colorOut = false, bool colorErr = false)
-      : out_(out), err_(err), colorOut_(colorOut), colorErr_(colorErr) {}
+  // colorOut/colorErr: färg per ström (--color, NO_COLOR, isatty). Av: samma
+  // text som utan färg, vad style än säger.
+  TextReport(std::ostream& out, std::ostream& err, bool colorOut = false, bool colorErr = false,
+             VerdictStyle style = VerdictStyle::both)
+      : out_(out), err_(err), colorOut_(colorOut), colorErr_(colorErr), style_(style) {}
+  // Början på ett meddelande från pork själv som avbryter körningen
+  // (`pork: `, med färg `💥 pork: `).
+  static std::string porkPrefix(bool color, VerdictStyle style);
   void function(const FunctionFacts& f, const Verdict& v) override;
   void violation(const FunctionFacts& f, const Verdict& v) override;
   void strayRequirement(const StrayRequirement& s) override;
@@ -33,6 +45,7 @@ class TextReport : public IReport {
   std::ostream& err_;
   bool colorOut_;
   bool colorErr_;
+  VerdictStyle style_;
 };
 
 }  // namespace pork

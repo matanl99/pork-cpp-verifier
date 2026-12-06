@@ -107,60 +107,126 @@ TEST(TextReport, WarningGoesToErrInCompilerFormat) {
   EXPECT_EQ(err.str(), "a.cpp:7:9: warning: the condition has no effect\n");
 }
 
-// --color=always: domordet och nyckelorden i färg, med tecken; resten oförändrat.
+// --color=always: domordet i färg, emoji före namnet; nyckelorden feta med
+// emoji; --verdict väljer emoji, ord eller båda.
 namespace {
 
-Printed coloured(const pork::Verdict& v) {
+Printed coloured(const pork::Verdict& v, pork::VerdictStyle style = pork::VerdictStyle::both) {
   std::ostringstream out, err;
-  pork::TextReport(out, err, true, true).function(fact(), v);
+  pork::TextReport(out, err, true, true, style).function(fact(), v);
   return {out.str(), err.str()};
 }
 
-const std::string green = "\033[32m", red = "\033[31m", yellow = "\033[33m", reset = "\033[0m";
+const std::string green = "\033[32m", red = "\033[31m", yellow = "\033[33m", bold = "\033[1m", reset = "\033[0m";
+const std::string castle = "\U0001F3F0", third = "\U0001F949", second = "\U0001F948", ogre = "\U0001F479",
+                  box = "\U0001F4E6", hourglass = "\u23F3", stop = "\U0001F6D1", diamond = "\U0001F536",
+                  boom = "\U0001F4A5";
+
+pork::Verdict bronze() {
+  auto v = pork::Verdict::stone();
+  v.bronze = std::string();
+  return v;
+}
+pork::Verdict notBronze() {
+  auto v = pork::Verdict::stone();
+  v.bronze = std::string("depends on b");
+  return v;
+}
+pork::Verdict notSilver(const std::string& why) {
+  auto v = bronze();
+  v.reason = why;
+  return v;
+}
 
 }  // namespace
 
-TEST(TextReportColor, StoneBronzeSilverAreGreenWithCheck) {
-  EXPECT_EQ(coloured(pork::Verdict::stone()).out, "a.cpp:3:5: ns::f: " + green + "✓ stone" + reset + "\n");
-  auto bronze = pork::Verdict::stone();
-  bronze.bronze = std::string();
-  EXPECT_EQ(coloured(bronze).out, "a.cpp:3:5: ns::f: " + green + "✓ bronze" + reset + "\n");
+TEST(TextReportColor, StoneBronzeSilverAreGreenWithTheirEmoji) {
+  EXPECT_EQ(coloured(pork::Verdict::stone()).out, "a.cpp:3:5: " + castle + " ns::f: " + green + "stone" + reset + "\n");
+  EXPECT_EQ(coloured(bronze()).out, "a.cpp:3:5: " + third + " ns::f: " + green + "bronze" + reset + "\n");
   auto silver = pork::Verdict::stone();
   silver.kind = pork::Verdict::Kind::silver;
   silver.assumptions = {"hypot"};
-  EXPECT_EQ(coloured(silver).out, "a.cpp:3:5: ns::f: " + green + "✓ silver" + reset + ": assuming hypot\n");
+  EXPECT_EQ(coloured(silver).out,
+            "a.cpp:3:5: " + second + " ns::f: " + green + "silver" + reset + ": assuming hypot\n");
 }
 
-TEST(TextReportColor, NotStoneIsRedWithCross) {
+TEST(TextReportColor, NotStoneIsRedTrustedIsYellow) {
   EXPECT_EQ(coloured(pork::Verdict::notStone("uses global")).out,
-            "a.cpp:3:5: ns::f: " + red + "✗ not-stone" + reset + ": uses global\n");
+            "a.cpp:3:5: " + ogre + " ns::f: " + red + "not-stone" + reset + ": uses global\n");
+  EXPECT_EQ(coloured(pork::Verdict::trust()).out, "a.cpp:3:5: " + box + " ns::f: " + yellow + "trusted" + reset + "\n");
 }
 
-TEST(TextReportColor, TrustedIsYellowWithQuestionMark) {
-  EXPECT_EQ(coloured(pork::Verdict::trust()).out, "a.cpp:3:5: ns::f: " + yellow + "? trusted" + reset + "\n");
+TEST(TextReportColor, FallenLevelAfterAPassingOneIsBoldWithTheReachedLevelsEmoji) {
+  EXPECT_EQ(coloured(notBronze()).out, "a.cpp:3:5: " + castle + " ns::f: " + green + "stone" + reset + ": " + bold +
+                                           "not bronze" + reset + ": depends on b\n");
+  EXPECT_EQ(coloured(notSilver("overflow")).out, "a.cpp:3:5: " + third + " ns::f: " + green + "bronze" + reset +
+                                                     ": " + bold + "not silver" + reset + ": overflow\n");
 }
 
-TEST(TextReportColor, FallenLevelAfterAPassingOneIsYellow) {
-  auto notBronze = pork::Verdict::stone();
-  notBronze.bronze = std::string("depends on b");
-  EXPECT_EQ(coloured(notBronze).out, "a.cpp:3:5: ns::f: " + green + "✓ stone" + reset + ": " + yellow +
-                                         "not bronze" + reset + ": depends on b\n");
-  auto bronzeNotSilver = pork::Verdict::stone();
-  bronzeNotSilver.bronze = std::string();
-  bronzeNotSilver.reason = "overflow";
-  EXPECT_EQ(coloured(bronzeNotSilver).out, "a.cpp:3:5: ns::f: " + green + "✓ bronze" + reset + ": " + yellow +
-                                               "not silver" + reset + ": overflow\n");
+TEST(TextReportColor, RedAndYellowOnlyAroundNotStoneAndTrusted) {
+  for (const auto& v : {pork::Verdict::stone(), bronze(), notBronze(), notSilver("overflow"),
+                        notSilver("prover failed: timeout after 10 s")}) {
+    std::string out = coloured(v).out;
+    EXPECT_EQ(out.find(red), std::string::npos) << out;
+    EXPECT_EQ(out.find(yellow), std::string::npos) << out;
+  }
 }
 
-TEST(TextReportColor, ErrorAndWarningAreBold) {
+TEST(TextReportColor, HourglassOnlyWhenTheProverGaveNoAnswer) {
+  EXPECT_EQ(coloured(notSilver("prover failed: timeout after 10 s")).out,
+            "a.cpp:3:5: " + third + " ns::f: " + green + "bronze" + reset + ": " + hourglass + " " + bold +
+                "not silver" + reset + ": prover failed: timeout after 10 s\n");
+  EXPECT_EQ(coloured(notSilver("overflow")).out.find(hourglass), std::string::npos);
+  EXPECT_EQ(coloured(notSilver("cannot translate to C: x")).out.find(hourglass), std::string::npos);
+  EXPECT_EQ(coloured(notSilver("prover failed: timeout"), pork::VerdictStyle::word).out.find(hourglass),
+            std::string::npos);
+}
+
+TEST(TextReportColor, ErrorWarningAndPorkOnErr) {
   std::ostringstream out, err;
   pork::TextReport report(out, err, false, true);
   report.warning({"a.cpp", 7, 9, "the condition has no effect"});
   report.violation(required(), pork::Verdict::notStone("uses global"));
+  report.error("compilation failed");
   EXPECT_EQ(out.str(), "");
-  EXPECT_EQ(err.str(), "a.cpp:7:9: \033[1;35mwarning:" + reset + " the condition has no effect\n" +
-                           "a.cpp:3:5: \033[1;31merror:" + reset + " 'ns::f' is marked pork::stone but is " + red +
-                           "✗ not-stone" + reset + ": uses global\n");
+  EXPECT_EQ(err.str(), "a.cpp:7:9: " + diamond + " " + bold + "warning:" + reset + " the condition has no effect\n" +
+                           "a.cpp:3:5: " + stop + " " + bold + "error:" + reset +
+                           " 'ns::f' is marked pork::stone but is " + red + "not-stone" + reset + ": uses global\n" +
+                           boom + " pork: compilation failed\n");
+}
+
+TEST(TextReportColor, VerdictEmojiLeavesOutTheWord) {
+  using S = pork::VerdictStyle;
+  EXPECT_EQ(coloured(pork::Verdict::stone(), S::emoji).out, "a.cpp:3:5: " + castle + " ns::f:\n");
+  EXPECT_EQ(coloured(notBronze(), S::emoji).out,
+            "a.cpp:3:5: " + castle + " ns::f: " + bold + "not bronze" + reset + ": depends on b\n");
+  EXPECT_EQ(coloured(pork::Verdict::notStone("dereferences"), S::emoji).out, "a.cpp:3:5: " + ogre + " ns::f: dereferences\n");
+  EXPECT_EQ(coloured(notSilver("prover failed: t"), S::emoji).out,
+            "a.cpp:3:5: " + third + " ns::f: " + hourglass + " " + bold + "not silver" + reset + ": prover failed: t\n");
+  std::ostringstream out, err;
+  pork::TextReport(out, err, true, true, S::emoji).warning({"a.cpp", 7, 9, "the condition has no effect"});
+  EXPECT_EQ(err.str(), "a.cpp:7:9: " + diamond + " the condition has no effect\n");
+}
+
+TEST(TextReportColor, VerdictWordLeavesOutTheEmoji) {
+  using S = pork::VerdictStyle;
+  EXPECT_EQ(coloured(notBronze(), S::word).out,
+            "a.cpp:3:5: ns::f: " + green + "stone" + reset + ": " + bold + "not bronze" + reset + ": depends on b\n");
+  std::ostringstream out, err;
+  pork::TextReport(out, err, true, true, S::word).warning({"a.cpp", 7, 9, "w"});
+  EXPECT_EQ(err.str(), "a.cpp:7:9: " + bold + "warning:" + reset + " w\n");
+}
+
+TEST(TextReportColor, WithoutColourEveryStyleIsThePlainLine) {
+  for (auto style : {pork::VerdictStyle::both, pork::VerdictStyle::emoji, pork::VerdictStyle::word})
+    for (const auto& v : {pork::Verdict::stone(), notBronze(), notSilver("prover failed: t"),
+                          pork::Verdict::notStone("x"), pork::Verdict::trust()}) {
+      std::ostringstream out, err, plainOut, plainErr;
+      pork::TextReport(out, err, false, false, style).function(fact(), v);
+      pork::TextReport(plainOut, plainErr).function(fact(), v);
+      EXPECT_EQ(out.str(), plainOut.str());
+    }
+  EXPECT_EQ(pork::TextReport::porkPrefix(false, pork::VerdictStyle::emoji), "pork: ");
 }
 
 TEST(TextReportColor, EachStreamOnItsOwn) {
@@ -168,6 +234,6 @@ TEST(TextReportColor, EachStreamOnItsOwn) {
   pork::TextReport report(out, err, true, false);
   report.function(fact(), pork::Verdict::stone());
   report.warning({"a.cpp", 7, 9, "w"});
-  EXPECT_EQ(out.str(), "a.cpp:3:5: ns::f: " + green + "✓ stone" + reset + "\n");
+  EXPECT_EQ(out.str(), "a.cpp:3:5: " + castle + " ns::f: " + green + "stone" + reset + "\n");
   EXPECT_EQ(err.str(), "a.cpp:7:9: warning: w\n");
 }

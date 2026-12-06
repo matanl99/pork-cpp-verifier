@@ -1,81 +1,147 @@
 #include "TextReport.hpp"
 
+#include <string_view>
+
 namespace pork {
 
 namespace {
 
 // Färg (--color): ANSI SGR runt domordet och nyckelorden, återställt direkt
-// efter. Av: texten är byte för byte som utan färg.
+// efter. Röd och gul bara runt domorden not-stone och trusted. Av: texten är
+// byte för byte som utan färg.
 constexpr const char* kGreen = "\033[32m";
 constexpr const char* kRed = "\033[31m";
 constexpr const char* kYellow = "\033[33m";
-constexpr const char* kBoldRed = "\033[1;31m";
-constexpr const char* kBoldMagenta = "\033[1;35m";
+constexpr const char* kBold = "\033[1m";
 constexpr const char* kReset = "\033[0m";
+
+// Emojis med färgen på: bara kodpunkter, utan variant-väljare (två
+// teckenrutor). En tabell, så att de är lätta att byta.
+enum class Mark { stone, bronze, silver, notStone, trusted, timeout, error, warning, pork };
+
+const char* emoji(Mark m) {
+  switch (m) {
+    case Mark::stone: return "\U0001F3F0";     // 🏰
+    case Mark::bronze: return "\U0001F949";    // 🥉
+    case Mark::silver: return "\U0001F948";    // 🥈
+    case Mark::notStone: return "\U0001F479";  // 👹
+    case Mark::trusted: return "\U0001F4E6";   // 📦
+    case Mark::timeout: return "⏳";       // ⏳
+    case Mark::error: return "\U0001F6D1";     // 🛑
+    case Mark::warning: return "\U0001F536";   // 🔶
+    case Mark::pork: return "\U0001F4A5";      // 💥
+  }
+  return "";
+}
+
+// Hur en ström skrivs: färg, och med färg vad --verdict visar.
+struct Look {
+  bool color;
+  VerdictStyle style;
+  bool emojis() const { return color && style != VerdictStyle::word; }
+  bool words() const { return !color || style != VerdictStyle::emoji; }
+};
 
 std::string paint(bool color, const char* sgr, const std::string& text) {
   return color ? sgr + text + kReset : text;
 }
 
-// Tecknet före domordet när färgen är på (✓ godkänd, ✗ underkänd, ? betrodd).
-// Ett försök: ta bort funktionen (och anropen) om tecknen är överflödiga.
-std::string sign(bool color, const char* symbol) { return color ? std::string(symbol) + " " : std::string(); }
-
-std::string verdictWord(bool color, const char* sgr, const char* symbol, const std::string& word) {
-  return paint(color, sgr, sign(color, symbol) + word);
+// Ett nyckelord på err (`error:`, `warning:`) med texten efter: fet, med
+// emoji före, eller bara emojin.
+std::string keyword(Look look, Mark m, const std::string& word) {
+  std::string s;
+  if (look.emojis()) s = emoji(m);
+  if (look.words()) s += (s.empty() ? "" : " ") + paint(look.color, kBold, word);
+  return s;
 }
 
-void where(std::ostream& os, const FunctionFacts& f) {
-  os << f.file << ':' << f.line << ':' << f.column << ": ";
+void where(std::ostream& os, const std::string& file, unsigned line, unsigned column) {
+  os << file << ':' << line << ':' << column << ": ";
 }
 
-void verdictText(std::ostream& os, const Verdict& v, const std::vector<std::string>& requirements, bool color) {
+struct VerdictParts {
+  Mark mark;
+  std::string word;  // domordet, i färg
+  std::string rest;  // det som följer, med ": " eller " (" först, eller tomt
+};
+
+VerdictParts verdictParts(const Verdict& v, const std::vector<std::string>& requirements, Look look) {
+  VerdictParts p{Mark::stone, "", ""};
+  std::string& os = p.rest;
   switch (v.kind) {
     case Verdict::Kind::silver:
     case Verdict::Kind::stone: {
       bool silver = v.kind == Verdict::Kind::silver;
       bool notBronze = v.bronze && !v.bronze->empty();
       // BRZ-4: bronze = Stone med flödeskrav som håller.
-      os << verdictWord(color, kGreen, "\u2713", silver ? "silver" : v.bronze && !notBronze ? "bronze" : "stone");
-      if (silver && !v.proverNote.empty()) os << " (" << v.proverNote << ")";  // P-54
+      bool bronze = v.bronze && !notBronze;
+      p.mark = silver ? Mark::silver : bronze ? Mark::bronze : Mark::stone;
+      p.word = paint(look.color, kGreen, silver ? "silver" : bronze ? "bronze" : "stone");
+      if (silver && !v.proverNote.empty()) os += " (" + v.proverNote + ")";  // P-54
       bool said = false;
       if (notBronze) {
-        os << ": " << paint(color, kYellow, "not bronze") << ": " << *v.bronze;
+        os += ": " + paint(look.color, kBold, "not bronze") + ": " + *v.bronze;
         said = true;
       }
       if (!silver && !v.reason.empty()) {
-        os << (said ? "; " : ": ") << paint(color, kYellow, "not silver") << ": " << v.reason;
+        // ⏳: bevisaren gav inget svar (timeout, minnet, kraschad lösare).
+        bool unknown = look.emojis() && std::string_view(v.reason).starts_with("prover failed");
+        os += (said ? "; " : ": ") + std::string(unknown ? emoji(Mark::timeout) : "") + (unknown ? " " : "") +
+              paint(look.color, kBold, "not silver") + ": " + v.reason;
         said = true;
       }
       const char* sep = !said || silver ? ": assuming " : "; assuming ";
       for (const auto& a : v.assumptions) {
-        os << sep << a;
+        os += sep + a;
         sep = ", ";
         said = true;
       }
       // STN-89/STN-112: vad funktionen förutsätter vid ingången.
       sep = said ? "; requires " : ": requires ";
       for (const auto& r : requirements) {
-        os << sep << r;
+        os += sep + r;
         sep = ", ";
       }
       break;
     }
     case Verdict::Kind::trusted:
-      os << verdictWord(color, kYellow, "?", "trusted");
+      p.mark = Mark::trusted;
+      p.word = paint(look.color, kYellow, "trusted");
       break;
     case Verdict::Kind::notStone:
-      os << verdictWord(color, kRed, "\u2717", "not-stone") << ": " << v.reason;
+      p.mark = Mark::notStone;
+      p.word = paint(look.color, kRed, "not-stone");
+      os = ": " + v.reason;
       break;
   }
+  return p;
+}
+
+// Domen inne i en mening (error: ... is marked pork::stone but is <dom>):
+// alltid med ord, utan emoji.
+std::string verdictText(const Verdict& v, const std::vector<std::string>& requirements, bool color) {
+  VerdictParts p = verdictParts(v, requirements, {color, VerdictStyle::word});
+  return p.word + p.rest;
 }
 
 }  // namespace
 
+std::string TextReport::porkPrefix(bool color, VerdictStyle style) {
+  Look look{color, style};
+  std::string s;
+  if (look.emojis()) s = std::string(emoji(Mark::pork)) + " ";
+  if (look.words()) s += "pork: ";
+  return s;
+}
+
 void TextReport::function(const FunctionFacts& f, const Verdict& v) {
-  where(out_, f);
-  out_ << f.name << ": ";
-  verdictText(out_, v, f.requirements, colorOut_);
+  Look look{colorOut_, style_};
+  VerdictParts p = verdictParts(v, f.requirements, look);
+  where(out_, f.file, f.line, f.column);
+  if (look.emojis()) out_ << emoji(p.mark) << ' ';
+  out_ << f.name << ':';
+  if (look.words()) out_ << ' ' << p.word << p.rest;
+  else out_ << (p.rest.starts_with(": ") ? p.rest.substr(1) : p.rest);  // `🏰 parse: not bronze: …`
   out_ << '\n';
   if (f.loans) {
     out_ << "  loans: ";
@@ -89,27 +155,31 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
 }
 
 void TextReport::strayRequirement(const StrayRequirement& s) {
-  err_ << s.file << ':' << s.line << ':' << s.column << ": " << paint(colorErr_, kBoldRed, "error:") << " PORK_DEPENDS in " << s.where << ' '
-       << s.problem << '\n';
+  where(err_, s.file, s.line, s.column);
+  err_ << keyword({colorErr_, style_}, Mark::error, "error:") << " PORK_DEPENDS in " << s.where << ' ' << s.problem
+       << '\n';
 }
 
 void TextReport::violation(const FunctionFacts& f, const Verdict& v) {
+  Look look{colorErr_, style_};
   if (v.bronze && !v.bronze->empty()) {  // BRZ-6
-    where(err_, f);
-    err_ << paint(colorErr_, kBoldRed, "error:") << " '" << f.name << "' does not meet PORK_DEPENDS: " << *v.bronze << '\n';
+    where(err_, f.file, f.line, f.column);
+    err_ << keyword(look, Mark::error, "error:") << " '" << f.name << "' does not meet PORK_DEPENDS: " << *v.bronze
+         << '\n';
   }
   if (!f.required || v.isStone()) return;  // annars bara PORK_DEPENDS-kravet
-  where(err_, f);
-  err_ << paint(colorErr_, kBoldRed, "error:") << " '" << f.name << "' is marked pork::stone but is ";
-  verdictText(err_, v, f.requirements, colorErr_);
+  where(err_, f.file, f.line, f.column);
+  err_ << keyword(look, Mark::error, "error:") << " '" << f.name << "' is marked pork::stone but is "
+       << verdictText(v, f.requirements, colorErr_);
   if (v.kind == Verdict::Kind::trusted) err_ << " (body not analysed)";
   err_ << '\n';
 }
 
 void TextReport::warning(const Warning& w) {
-  err_ << w.file << ':' << w.line << ':' << w.column << ": " << paint(colorErr_, kBoldMagenta, "warning:") << " " << w.message << '\n';
+  where(err_, w.file, w.line, w.column);
+  err_ << keyword({colorErr_, style_}, Mark::warning, "warning:") << ' ' << w.message << '\n';
 }
 
-void TextReport::error(const std::string& message) { err_ << "pork: " << message << '\n'; }
+void TextReport::error(const std::string& message) { err_ << porkPrefix(colorErr_, style_) << message << '\n'; }
 
 }  // namespace pork

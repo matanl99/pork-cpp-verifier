@@ -64,22 +64,40 @@ def main():
     if ESC in out or out.replace("\n", "") != (plain.stdout + plain.stderr).replace("\n", "") and ESC in out:
         errors.append("--color=never on a terminal has escape sequences")
     out, _ = run_pty(cmd, env)
-    if "\x1b[31m✗ not-stone\x1b[0m" not in out or "\x1b[32m✓ stone\x1b[0m" not in out:
+    if "\x1b[31mnot-stone\x1b[0m" not in out or "\x1b[32mstone\x1b[0m" not in out or "\U0001F3F0 " not in out:
         errors.append(f"auto on a terminal is not coloured:\n{out!r}")
     out, _ = run_pty(cmd, {**env, "NO_COLOR": "1"})
     if ESC in out:
         errors.append("NO_COLOR=1 with auto on a terminal is coloured")
     always = subprocess.run([*cmd[:1], "--color=always", *cmd[1:]], capture_output=True, text=True,
                             env={**env, "NO_COLOR": "1"})
-    if "\x1b[31m✗ not-stone" not in always.stdout or "\x1b[1;35mwarning:" not in always.stderr:
+    if "\x1b[31mnot-stone" not in always.stdout or "\U0001F536 \x1b[1mwarning:" not in always.stderr:
         errors.append("NO_COLOR=1 --color=always is not coloured")
 
     out, err = run_pty(cmd, env, stdout_tty=True, stderr_tty=False)
     if ESC not in out or ESC in err or err != plain.stderr:
         errors.append("stdout on a terminal, stderr to a file: colour must go only to stdout")
     out, err = run_pty(cmd, env, stdout_tty=False, stderr_tty=True)
-    if ESC in out or out != plain.stdout or "\x1b[1;35mwarning:" not in err:
+    if ESC in out or out != plain.stdout or "\x1b[1mwarning:" not in err:
         errors.append("stderr on a terminal, stdout to a file: colour must go only to stderr")
+
+    # --verdict: utan färg alltid den vanliga raden; med färg emoji, ord eller båda.
+    for style in ("both", "emoji", "word"):
+        r = subprocess.run([*cmd[:1], f"--verdict={style}", *cmd[1:]], capture_output=True, text=True, env=env)
+        if (r.stdout, r.stderr) != (plain.stdout, plain.stderr):
+            errors.append(f"--verdict={style} without colour differs from the plain output")
+    styled = {style: subprocess.run([*cmd[:1], "--color=always", f"--verdict={style}", *cmd[1:]],
+                                    capture_output=True, text=True, env=env)
+              for style in ("both", "emoji", "word")}
+    if "\U0001F479 " not in styled["emoji"].stdout or "not-stone" in styled["emoji"].stdout:
+        errors.append(f"--verdict=emoji keeps the word or lacks the emoji:\n{styled['emoji'].stdout}")
+    if "\U0001F479" in styled["word"].stdout or "\x1b[31mnot-stone" not in styled["word"].stdout:
+        errors.append(f"--verdict=word has an emoji or lacks the word:\n{styled['word'].stdout}")
+    if "\U0001F536 " not in styled["emoji"].stderr or "warning:" in styled["emoji"].stderr:
+        errors.append("--verdict=emoji on stderr keeps warning: or lacks the emoji")
+    bad = subprocess.run([*cmd[:1], "--verdict=x", *cmd[1:]], capture_output=True, text=True, env=env)
+    if bad.returncode != 2:
+        errors.append("--verdict=x does not end with 2")
 
     for e in errors:
         print("FAIL", e)

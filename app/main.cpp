@@ -221,14 +221,38 @@ int main(int argc, const char** argv) {
     registered["color"]->removeArgument();
   llvm::cl::opt<std::string> colorOpt(
       "color", llvm::cl::init("auto"), llvm::cl::value_desc("auto|always|never"),
-      llvm::cl::desc("Colour the verdict words and error:/warning: (auto: only where the stream is a terminal, and "
-                     "not when NO_COLOR is set; always: also with NO_COLOR; never)"),
+      llvm::cl::desc("Colour the verdict words, with an emoji before the function name, and error:/warning: on "
+                     "stderr (auto: only where the stream is a terminal, and not when NO_COLOR is set; always: also "
+                     "with NO_COLOR; never)"),
+      llvm::cl::cat(category));
+  llvm::cl::opt<std::string> verdictOpt(
+      "verdict", llvm::cl::init("both"), llvm::cl::value_desc("both|emoji|word"),
+      llvm::cl::desc("With colour on, show the verdict as an emoji before the name and the word (both), only the "
+                     "emoji, or only the word; also for error:/warning:. Without colour the line is always the "
+                     "plain one"),
       llvm::cl::cat(category));
   auto parser = clang::tooling::CommonOptionsParser::create(argc, argv, category);
   if (!parser) {
     llvm::errs() << parser.takeError();
     return pork::analysisFailed;
   }
+  if (colorOpt != "auto" && colorOpt != "always" && colorOpt != "never") {
+    llvm::errs() << "pork: --color=" << colorOpt << ": expected auto, always or never\n";
+    return pork::analysisFailed;
+  }
+  if (verdictOpt != "both" && verdictOpt != "emoji" && verdictOpt != "word") {
+    llvm::errs() << "pork: --verdict=" << verdictOpt << ": expected both, emoji or word\n";
+    return pork::analysisFailed;
+  }
+  // no-color.org: NO_COLOR satt och inte tom stänger av färgen, utom med --color=always.
+  const char* noColor = std::getenv("NO_COLOR");
+  bool colorAllowed = colorOpt == "always" || (colorOpt == "auto" && (noColor == nullptr || *noColor == '\0'));
+  auto colorFor = [&](int fd) { return colorAllowed && (colorOpt == "always" || isatty(fd) != 0); };
+  pork::VerdictStyle style = verdictOpt == "emoji"  ? pork::VerdictStyle::emoji
+                             : verdictOpt == "word" ? pork::VerdictStyle::word
+                                                    : pork::VerdictStyle::both;
+  // Ett meddelande från pork som avbryter körningen: `pork: `, med färg `💥 pork: `.
+  const std::string fatal = pork::TextReport::porkPrefix(colorFor(2), style);
 
   // --silver-effort: bara tidsgränser och bevisarkedja, samma kedja i alla
   // nivåer så att cachen delas (en högre nivå kör bara om timeouts).
@@ -242,7 +266,7 @@ int main(int argc, const char** argv) {
     for (const auto& x : efforts)
       if (silverEffort == x.name) e = &x;
     if (!e) {
-      llvm::errs() << "pork: --silver-effort must be quick, normal or thorough\n";
+      llvm::errs() << fatal << "--silver-effort must be quick, normal or thorough\n";
       return pork::analysisFailed;
     }
     if (proverTimeout.getNumOccurrences() == 0) proverTimeout = e->prover;
@@ -266,7 +290,7 @@ int main(int argc, const char** argv) {
   }
 
   if (silverCounterexample && (!silverOpt || silverProver != "cbmc")) {
-    llvm::errs() << "pork: --silver-counterexample requires --silver and CBMC\n";
+    llvm::errs() << fatal << "--silver-counterexample requires --silver and CBMC\n";
     return pork::analysisFailed;
   }
 
@@ -274,14 +298,14 @@ int main(int argc, const char** argv) {
   if (loansOpt == "report") loans.mode = pork::LoanMode::report;
   else if (loansOpt == "enforce") loans.mode = pork::LoanMode::enforce;
   else {
-    llvm::errs() << "pork: --loans must be enforce or report (the model is always on)\n";
+    llvm::errs() << fatal << "--loans must be enforce or report (the model is always on)\n";
     return pork::analysisFailed;
   }
 
   if (auto lib = pork::loadLoanSummaries(summariesFile); lib) {
     loans.summaries = std::move(*lib);
   } else {
-    llvm::errs() << "pork: " << lib.error() << '\n';
+    llvm::errs() << fatal << lib.error() << '\n';
     return pork::analysisFailed;
   }
 
@@ -290,7 +314,7 @@ int main(int argc, const char** argv) {
   for (const std::string& file : trustFiles) {
     auto loaded = pork::loadTrustList(file);
     if (!loaded) {
-      llvm::errs() << "pork: " << loaded.error() << '\n';
+      llvm::errs() << fatal << loaded.error() << '\n';
       return pork::analysisFailed;
     }
     pork::mergeTrustList(trust, *loaded);
@@ -305,22 +329,14 @@ int main(int argc, const char** argv) {
   for (const std::string& d : onlyDirs) {
     llvm::SmallString<256> abs(d);
     if (!llvm::sys::fs::is_directory(abs)) {
-      llvm::errs() << "pork: --only " << d << ": not a directory\n";
+      llvm::errs() << fatal << "--only " << d << ": not a directory\n";
       return pork::analysisFailed;
     }
     llvm::sys::fs::make_absolute(abs);
     llvm::sys::path::remove_dots(abs, /*remove_dot_dot=*/true);
     only.emplace_back(abs);
   }
-  if (colorOpt != "auto" && colorOpt != "always" && colorOpt != "never") {
-    llvm::errs() << "pork: --color=" << colorOpt << ": expected auto, always or never\n";
-    return pork::analysisFailed;
-  }
-  // no-color.org: NO_COLOR satt och inte tom stänger av färgen, utom med --color=always.
-  const char* noColor = std::getenv("NO_COLOR");
-  bool colorAllowed = colorOpt == "always" || (colorOpt == "auto" && (noColor == nullptr || *noColor == '\0'));
-  auto colorFor = [&](int fd) { return colorAllowed && (colorOpt == "always" || isatty(fd) != 0); };
-  pork::TextReport report(std::cout, std::cerr, colorFor(1), colorFor(2));
+  pork::TextReport report(std::cout, std::cerr, colorFor(1), colorFor(2), style);
   if (!silverOpt) return pork::analyse(source, trust, report, nullptr, 1, only, pork::OracleMode::off, flowOpt, !noWarnings);
 
   std::vector<std::string> contracts{PORK_CONTRACTS_DIR "/std.c"};
@@ -346,13 +362,13 @@ int main(int argc, const char** argv) {
     options.strict = silverStrict;
     options.counterexample = silverCounterexample;
     if (solver != "minisat" && !llvm::sys::findProgramByName(solver)) {
-      llvm::errs() << "pork: solver '" << solver << "' not found\n";
+      llvm::errs() << fatal << "solver '" << solver << "' not found\n";
       return pork::analysisFailed;
     }
     // SLV-90: konfliktgränsen bara med cadical (-c N).
     if (silverConflicts != 0) {
       if (llvm::sys::path::stem(solver) != "cadical") {
-        llvm::errs() << "pork: --silver-conflicts needs --silver-solver=cadical (solver is '" << solver << "')\n";
+        llvm::errs() << fatal << "--silver-conflicts needs --silver-solver=cadical (solver is '" << solver << "')\n";
         return pork::analysisFailed;
       }
       options.conflicts = silverConflicts;
@@ -360,7 +376,7 @@ int main(int argc, const char** argv) {
     proverPtr = std::make_unique<pork::CbmcProver>(std::move(options));
   } else if (silverProver == "esbmc") {
     if (silverConflicts != 0) {
-      llvm::errs() << "pork: --silver-conflicts needs --silver-prover=cbmc with cadical\n";
+      llvm::errs() << fatal << "--silver-conflicts needs --silver-prover=cbmc with cadical\n";
       return pork::analysisFailed;
     }
     pork::EsbmcProver::Options options;
@@ -374,12 +390,12 @@ int main(int argc, const char** argv) {
     options.strict = silverStrict;
     if (silverSolver.getNumOccurrences() > 0) options.solver = silverSolver;  // annars bitwuzla
     if (!pork::EsbmcProver::knownSolver(options.solver)) {
-      llvm::errs() << "pork: esbmc has no solver '" << options.solver << "'\n";
+      llvm::errs() << fatal << "esbmc has no solver '" << options.solver << "'\n";
       return pork::analysisFailed;
     }
     proverPtr = std::make_unique<pork::EsbmcProver>(std::move(options));
   } else {
-    llvm::errs() << "pork: unknown prover '" << silverProver << "' (cbmc or esbmc)\n";
+    llvm::errs() << fatal << "unknown prover '" << silverProver << "' (cbmc or esbmc)\n";
     return pork::analysisFailed;
   }
   std::unique_ptr<pork::EvaProver> evaPtr;
@@ -395,7 +411,7 @@ int main(int argc, const char** argv) {
     options.memoryLimitMB = silverMemory;
     if (!keepC.empty()) options.keepDir = keepC + "/eva";
     if (!llvm::sys::findProgramByName(options.framac)) {
-      llvm::errs() << "pork: --silver-eva: frama-c not found\n";
+      llvm::errs() << fatal << "--silver-eva: frama-c not found\n";
       return pork::analysisFailed;
     }
     evaPtr = std::make_unique<pork::EvaProver>(std::move(options));
@@ -407,7 +423,7 @@ int main(int argc, const char** argv) {
     else if (silverEvaOrder == "race")
       order = pork::EvaOrder::Race;
     else {
-      llvm::errs() << "pork: --silver-eva-order must be first, after or race\n";
+      llvm::errs() << fatal << "--silver-eva-order must be first, after or race\n";
       return pork::analysisFailed;
     }
     evaFirstPtr = std::make_unique<pork::WithEvaProver>(*evaPtr, *proverPtr, order);
@@ -422,7 +438,7 @@ int main(int argc, const char** argv) {
     options.memoryLimitMB = silverMemory;
     if (!keepC.empty()) options.keepDir = keepC + "/fuzz";
     if (!llvm::sys::findProgramByName(options.cc)) {
-      llvm::errs() << "pork: --silver-fuzz-reach: cc not found\n";
+      llvm::errs() << fatal << "--silver-fuzz-reach: cc not found\n";
       return pork::analysisFailed;
     }
     fuzzPtr = std::make_unique<pork::FuzzReachProver>(std::move(options), *inner);
