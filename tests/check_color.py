@@ -89,9 +89,9 @@ def main():
     styled = {style: subprocess.run([*cmd[:1], "--color=always", f"--verdict={style}", *cmd[1:]],
                                     capture_output=True, text=True, env=env)
               for style in ("both", "emoji", "word")}
-    if "\U0001F479 " not in styled["emoji"].stdout or "not-stone" in styled["emoji"].stdout:
+    if "\U0001F47A " not in styled["emoji"].stdout or "not-stone" in styled["emoji"].stdout:
         errors.append(f"--verdict=emoji keeps the word or lacks the emoji:\n{styled['emoji'].stdout}")
-    if "\U0001F479" in styled["word"].stdout or "\x1b[31mnot-stone" not in styled["word"].stdout:
+    if "\U0001F47A" in styled["word"].stdout or "\x1b[31mnot-stone" not in styled["word"].stdout:
         errors.append(f"--verdict=word has an emoji or lacks the word:\n{styled['word'].stdout}")
     if "\U0001F536 " not in styled["emoji"].stderr or "warning:" in styled["emoji"].stderr:
         errors.append("--verdict=emoji on stderr keeps warning: or lacks the emoji")

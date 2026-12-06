@@ -24,7 +24,7 @@ const char* emoji(Mark m) {
     case Mark::stone: return "\U0001F5FF";     // 🗿
     case Mark::bronze: return "\U0001F949";    // 🥉
     case Mark::silver: return "\U0001F948";    // 🥈
-    case Mark::notStone: return "\U0001F479";  // 👹
+    case Mark::notStone: return "\U0001F47A";  // 👺
     case Mark::trusted: return "\U0001F4E6";   // 📦
     case Mark::timeout: return "⏳";       // ⏳
     case Mark::error: return "\U0001F6D1";     // 🛑

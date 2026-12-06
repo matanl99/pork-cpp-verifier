@@ -118,7 +118,7 @@ Printed coloured(const pork::Verdict& v, pork::VerdictStyle style = pork::Verdic
 }
 
 const std::string green = "\033[32m", red = "\033[31m", yellow = "\033[33m", bold = "\033[1m", reset = "\033[0m";
-const std::string moai = "\U0001F5FF", third = "\U0001F949", second = "\U0001F948", ogre = "\U0001F479",
+const std::string moai = "\U0001F5FF", third = "\U0001F949", second = "\U0001F948", goblin = "\U0001F47A",
                   box = "\U0001F4E6", hourglass = "\u23F3", stop = "\U0001F6D1", diamond = "\U0001F536",
                   boom = "\U0001F4A5";
 
@@ -152,7 +152,7 @@ TEST(TextReportColor, StoneBronzeSilverAreGreenWithTheirEmoji) {
 
 TEST(TextReportColor, NotStoneIsRedTrustedIsYellow) {
   EXPECT_EQ(coloured(pork::Verdict::notStone("uses global")).out,
-            "a.cpp:3:5: " + ogre + " ns::f: " + red + "not-stone" + reset + ": uses global\n");
+            "a.cpp:3:5: " + goblin + " ns::f: " + red + "not-stone" + reset + ": uses global\n");
   EXPECT_EQ(coloured(pork::Verdict::trust()).out, "a.cpp:3:5: " + box + " ns::f: " + yellow + "trusted" + reset + "\n");
 }
 
@@ -200,7 +200,7 @@ TEST(TextReportColor, VerdictEmojiLeavesOutTheWord) {
   EXPECT_EQ(coloured(pork::Verdict::stone(), S::emoji).out, "a.cpp:3:5: " + moai + " ns::f:\n");
   EXPECT_EQ(coloured(notBronze(), S::emoji).out,
             "a.cpp:3:5: " + moai + " ns::f: " + bold + "not bronze" + reset + ": depends on b\n");
-  EXPECT_EQ(coloured(pork::Verdict::notStone("dereferences"), S::emoji).out, "a.cpp:3:5: " + ogre + " ns::f: dereferences\n");
+  EXPECT_EQ(coloured(pork::Verdict::notStone("dereferences"), S::emoji).out, "a.cpp:3:5: " + goblin + " ns::f: dereferences\n");
   EXPECT_EQ(coloured(notSilver("prover failed: t"), S::emoji).out,
             "a.cpp:3:5: " + third + " ns::f: " + hourglass + " " + bold + "not silver" + reset + ": prover failed: t\n");
   std::ostringstream out, err;
