@@ -72,6 +72,8 @@ def main():
     extra = [a for a in sys.argv[3:] if a.startswith("--silver-prover")]
     if oracle:
         extra += ["--silver", "--flow-oracle", "--no-silver-cache", *(["--flow-oracle-selftest"] if selftest else [])]
+        # SLV-89: som före snabbläget.
+        extra += ["--silver-timeout=120", "--silver-eva=false", "--silver-fuzz-reach=false"]
     totals = {"ok": 0, "untested": 0, "HOLE": 0}
     if oracle:
         prover = "esbmc" if any(a.endswith("=esbmc") for a in extra) else "cbmc"

@@ -57,12 +57,24 @@ MODES = {
 ENV = dict(os.environ, ASAN_OPTIONS="detect_leaks=0", UBSAN_OPTIONS="print_stacktrace=1")
 
 
+# SLV-89: utan nivå kör --silver snabbläget (10 s, Eva och slumpkörningar om
+# de finns). Testerna sätter sin nivå uttryckligen: som före snabbläget.
+SILVER_LEVEL = ["--silver-timeout=120", "--silver-eva=false", "--silver-fuzz-reach=false"]
+
+
+def with_silver_level(args):
+    """args med SILVER_LEVEL tillagt när --silver finns och fallet inte sätter en gräns själv."""
+    own_limits = ("--silver-effort", "--silver-timeout", "--silver-eva", "--silver-fuzz-reach")
+    own = any(a.startswith(own_limits) for a in args)
+    return [*args, *SILVER_LEVEL] if "--silver" in args and not own else list(args)
+
+
 def verdicts(pork, case, files, summaries):
     sm = ["--summaries", summaries] if summaries else summaries_file(case)
     args = extra_args(files)
     # Bronze är Stone med ett flöde: dess körningar prövas som Stones.
     passing = ("silver",) if "--silver" in args else ("stone", "bronze", "silver")
-    proc = subprocess.run([pork, *args, *trust_file(case), *sm, *map(str, files), "--",
+    proc = subprocess.run([pork, *with_silver_level(args), *trust_file(case), *sm, *map(str, files), "--",
                            "-std=c++23", f"-I{INCLUDE}"], capture_output=True, text=True)
     out = {}  # namn -> [(rad, stone)]
     for line in proc.stdout.splitlines():

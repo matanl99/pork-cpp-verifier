@@ -68,7 +68,7 @@ llvm::cl::opt<unsigned> vectorGrowth(
     llvm::cl::desc("Elements a std::vector may grow beyond the largest input size (default 8)"),
     llvm::cl::init(8), llvm::cl::cat(category));
 llvm::cl::opt<unsigned> proverTimeout(
-    "silver-timeout", llvm::cl::desc("Seconds per function for cbmc (default 120)"),
+    "silver-timeout", llvm::cl::desc("Seconds per function for the prover (default: from --silver-effort, quick 10)"),
     llvm::cl::init(120), llvm::cl::cat(category));
 llvm::cl::opt<unsigned> stoneJobs(
     "jobs", llvm::cl::desc("Translation units analysed in parallel (default: cores, at most RAM / 2 GB)"),
@@ -130,8 +130,9 @@ llvm::cl::opt<unsigned> silverEvaTimeout(
     llvm::cl::init(10), llvm::cl::cat(category));
 llvm::cl::opt<std::string> silverEffort(
     "silver-effort",
-    llvm::cl::desc("How hard Silver tries: quick, normal or thorough. Sets --silver-timeout, Eva (first) with "
-                   "--silver-eva-timeout, and the random reachability runs; an option given explicitly wins. "
+    llvm::cl::desc("How hard Silver tries: quick (the default), normal or thorough. Sets --silver-timeout, Eva "
+                   "(first) with --silver-eva-timeout, and the random reachability runs; an option given "
+                   "explicitly wins. "
                    "Never changes --unwind or --vector-bound (experimental)"),
     llvm::cl::value_desc("level"), llvm::cl::cat(category));
 llvm::cl::opt<bool> silverCounterexample(
@@ -262,6 +263,8 @@ int main(int argc, const char** argv) {
 
   // --silver-effort: bara tidsgränser och bevisarkedja, samma kedja i alla
   // nivåer så att cachen delas (en högre nivå kör bara om timeouts).
+  // SLV-89: utan nivå är den quick; en uttrycklig option vinner som förut.
+  if (silverOpt && silverEffort.empty()) silverEffort = std::string("quick");
   if (!silverEffort.empty()) {
     struct Effort {
       const char* name;
@@ -477,6 +480,7 @@ int main(int argc, const char** argv) {
     int rc = pork::analyse(source, trust, report, &prover, jobs, only, oracleMode(), flowOpt, !noWarnings,
                            silverFunctions);
     evaSummary();
+    report.finish();
     return rc;
   }
 
@@ -497,8 +501,6 @@ int main(int argc, const char** argv) {
   if (cached.hits() + cached.misses() > 0)
     llvm::errs() << "pork: silver: " << cached.hits() << " of " << cached.hits() + cached.misses()
                  << " from cache (" << dir << ")\n";
-  if (cached.timeouts() > 0)
-    llvm::errs() << "pork: silver: " << cached.timeouts() << " timed out at --silver-timeout=" << proverTimeout
-                 << "; a run with a higher --silver-timeout retries only those\n";
+  report.finish();  // SLV-89: raden om funktionerna utan svar står sist
   return rc;
 }

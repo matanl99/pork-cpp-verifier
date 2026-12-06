@@ -132,8 +132,8 @@ TEST(CbmcProver, OutOfMemoryCarriesTheLimit) {
 TEST(CbmcProver, OtherCbmcErrorsAreNotOutOfMemory) {
   CbmcProver::Options o;
   o.memoryLimitMB = 300;
-  auto r = CbmcProver::interpret(R"([{"program": "CBMC"}, {"messageText": "conversion error", "messageType": "ERROR"}])",
-                                 6, o, false);
+  auto r = CbmcProver::interpret(
+      R"([{"program": "CBMC"}, {"messageText": "conversion error", "messageType": "ERROR"}])", 6, o, false);
   ASSERT_FALSE(r.has_value());
   EXPECT_EQ(r.error().outOfMemoryAt, 0u);
 }

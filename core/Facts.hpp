@@ -337,6 +337,9 @@ struct Verdict {
   // Bevisad fri från körtidsfel men inte silver för att ett flödeskrav inte
   // håller (BRZ-4). Oraklet prövar flödet ändå.
   bool runtimeProved = false;
+  // SLV-89: inte silver för att bevisaren inte svarade inom en gräns (tid,
+  // minne, konflikter): inget fynd. Räknas i rapportens sista rad.
+  bool limitHit = false;
 
   static Verdict stone() { return {}; }
   static Verdict trust() { return {Kind::trusted, {}, {}}; }

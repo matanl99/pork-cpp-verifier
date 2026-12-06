@@ -237,3 +237,36 @@ TEST(TextReportColor, EachStreamOnItsOwn) {
   EXPECT_EQ(out.str(), "a.cpp:3:5: " + castle + " ns::f: " + green + "stone" + reset + "\n");
   EXPECT_EQ(err.str(), "a.cpp:7:9: warning: w\n");
 }
+
+// SLV-89: funktionerna utan svar inom gränserna står sist, när main anropar finish().
+TEST(TextReport, NoAnswerIsWrittenLastAndNamesTheCommand) {
+  std::ostringstream out, err;
+  pork::TextReport r(out, err);
+  r.noAnswer({"fibonacci_recursive", "Box::get"});
+  EXPECT_EQ(err.str(), "");
+  r.finish();
+  EXPECT_EQ(err.str(),
+            "pork: silver: 2 functions without an answer within the limits: fibonacci_recursive, Box::get\n"
+            "pork: silver: prove one alone with more time or memory: --silver-function=fibonacci_recursive "
+            "--silver-effort=thorough (or a higher --silver-timeout or --silver-memory)\n");
+  EXPECT_EQ(out.str(), "");
+}
+
+TEST(TextReport, NoAnswerShowsTenNames) {
+  std::ostringstream out, err;
+  pork::TextReport r(out, err);
+  std::vector<std::string> names;
+  for (int i = 0; i < 12; ++i) names.push_back("f" + std::to_string(i));
+  r.noAnswer(names);
+  r.finish();
+  EXPECT_NE(err.str().find("12 functions without an answer within the limits: f0, f1"), std::string::npos);
+  EXPECT_NE(err.str().find(", f9 (+2 more)\n"), std::string::npos);
+  EXPECT_EQ(err.str().find("f10,"), std::string::npos);
+}
+
+TEST(TextReport, NothingIsWrittenWithoutFunctionsThatHadNoAnswer) {
+  std::ostringstream out, err;
+  pork::TextReport r(out, err);
+  r.finish();
+  EXPECT_EQ(err.str(), "");
+}

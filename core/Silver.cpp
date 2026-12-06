@@ -363,6 +363,7 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
       const ProofResult& sat = results[*work[i].selfTest];
       if (!sat) {
         v.reason = failedText(sat.error(), " (precondition self-test)");
+        v.limitHit = hitLimit(sat.error());
         continue;
       }
       if (std::ranges::none_of(*sat, [](const ProofFailure& f) { return f.description == kSatisfiableMarker; })) {
@@ -373,9 +374,10 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
     const ProofResult& failures = results[work[i].proof];
     // P-54: bevisaren svarade på annat sätt än vanligt (lösaren kraschade).
     std::string note = prover.noteFor(programs[work[i].proof]);
-    if (!failures)
+    if (!failures) {
       v.reason = failedText(failures.error());
-    else if (failures->empty()) {
+      v.limitHit = hitLimit(failures.error());
+    } else if (failures->empty()) {
       v.kind = Verdict::Kind::silver;
       v.proverNote = note;
       for (const CFunction* c : work[i].parts) v.assumptions.insert(c->assumptions.begin(), c->assumptions.end());
@@ -394,6 +396,7 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
       std::string why;
       if (!r) {
         why = failedText(r.error(), " (reachability self-test)");
+        v.limitHit = hitLimit(r.error());
       } else {
         std::set<std::size_t> hit;
         const std::string prefix = std::string(kReachMarker) + " " + root.name + " ";
@@ -450,9 +453,10 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
     for (const Lsp& l : work[i].lsp) {
       const ProofResult& r = results[l.proof];
       std::string why;
-      if (!r)
+      if (!r) {
         why = failedText(r.error());
-      else if (!r->empty())
+        v.limitHit = hitLimit(r.error());
+      } else if (!r->empty())
         why = reasonFor(*r, work[i].contracts);
       if (why.empty()) continue;
       v.kind = Verdict::Kind::stone;

@@ -187,4 +187,19 @@ void TextReport::notice(const std::string& message) {
 
 void TextReport::error(const std::string& message) { err_ << porkPrefix(colorErr_, style_) << message << '\n'; }
 
+void TextReport::noAnswer(const std::vector<std::string>& names) { noAnswer_ = names; }
+
+// SLV-89: sist, vilka som inte fick något svar och hur de prövas var för sig.
+void TextReport::finish() {
+  const std::vector<std::string>& names = noAnswer_;
+  if (names.empty()) return;
+  constexpr std::size_t kShown = 10;
+  err_ << "pork: silver: " << names.size() << (names.size() == 1 ? " function" : " functions")
+       << " without an answer within the limits: ";
+  for (std::size_t i = 0; i < names.size() && i < kShown; ++i) err_ << (i == 0 ? "" : ", ") << names[i];
+  if (names.size() > kShown) err_ << " (+" << names.size() - kShown << " more)";
+  err_ << "\npork: silver: prove one alone with more time or memory: --silver-function=" << names.front()
+       << " --silver-effort=thorough (or a higher --silver-timeout or --silver-memory)\n";
+}
+
 }  // namespace pork

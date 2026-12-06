@@ -865,14 +865,22 @@ where the assumption stands. When the runs reach every marker, that shall
 be the answer; otherwise the program goes to the prover, whose answer
 holds. Random runs shall never show that a statement is unreachable.
 
-SLV-89  Effort levels (--silver-effort)
+SLV-89  Effort levels (--silver-effort)  [test: TextReport.NoAnswerIsWrittenLastAndNamesTheCommand, Silver.AnswerWithinNoLimitIsMarked]
 --silver-effort=quick, normal or thorough shall set the prover's time limit
 to 10, 30 or 120 seconds, and shall run Eva first (SLV-87, 5 seconds) and
 random reachability runs (SLV-88) when frama-c and a C compiler are found,
-and otherwise run without them and say so. An option given explicitly
-shall win over the level. A level shall not change --unwind, --vector-bound
-or --vector-growth, and every level shall use the same prover chain, so
-that the answer cache is shared between levels.
+and otherwise run without them and say so. Without --silver-effort the
+level shall be quick. An option given explicitly shall win over the level.
+A level shall not change --unwind, --vector-bound or --vector-growth, and
+every level shall use the same prover chain, so that the answer cache is
+shared between levels.
+A function that is not Silver because the prover gave no answer within a
+limit (time, memory, SLV-99, or conflicts, SLV-90) has no finding: its
+reason starts with `prover failed`. The report shall end with the names of
+these functions, once per name (`pork: silver: 2 functions without an
+answer within the limits: f, g`, at most ten names), and the option that
+proves one of them alone with more time or memory (`--silver-function=f
+--silver-effort=thorough`, SLV-100).
 
 SLV-90  Conflict limit (--silver-conflicts)
 With --silver-conflicts=N, cbmc shall run cadical with at most N conflicts

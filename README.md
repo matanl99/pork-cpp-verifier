@@ -47,10 +47,14 @@ on `PATH`.
 
 Silver can take several minutes on a larger project, especially with an
 empty cache or when the prover has to unwind many loop iterations.
-`--silver-timeout` defaults to 120 seconds per proof attempt. Set a shorter
-limit such as `--silver-timeout=10` for a quick first pass. With the cache
-enabled, a later run with a higher limit can reuse completed results and
-retry timed-out proofs. A timeout leaves the proof inconclusive.
+By default Silver runs at `--silver-effort=quick`: 10 seconds and 4 GB per
+proof attempt (and Frama-C/Eva and random reachability runs when they are
+found). A proof that hits a limit is inconclusive, never Silver, and the
+report ends with the functions that had no answer and the command that
+proves one of them alone with more time or memory, for example
+`--silver-function=solve --silver-effort=thorough` (120 s) or a higher
+`--silver-timeout` or `--silver-memory`. The cache keeps every answer, so the
+other functions come from it.
 [Measured runtimes](docs/reference.sv.md#silver---silver)
 
 ## Quick start

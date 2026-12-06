@@ -752,7 +752,8 @@ och samma C-modell, med samma kontrakt och gränser, kan då skickas till både 
   Silvers modell, inklusive eventuella kontrakt och antaganden. Objektparametrar,
   mottagaren `this` och värden som bevisaren väljer inuti kontrakt visas inte.
 - `--keep-c <katalog>` sparar de genererade C-programmen, `--silver-timeout` sätter
-  tidsgränsen per funktion (standard 120 s).
+  tidsgränsen per funktion (standard från `--silver-effort`, som utan flagga är quick:
+  10 s, SLV-89).
 - Funktionerna prövas parallellt: `--silver-jobs N` (standard: antalet kärnor, men högst
   3/4 av RAM delat med `--silver-memory`). `--silver-memory` är minnesgränsen per
   cbmc-process i MB (standard 4096, 0 = ingen); utan den kan några stora bevis ta allt
@@ -760,12 +761,13 @@ och samma C-modell, med samma kontrakt och gränser, kan då skickas till både 
 - Svaren sparas i `~/.cache/pork/silver` (`--silver-cache <katalog>`, `$XDG_CACHE_HOME`
   respekteras). Nyckeln är SHA-256 av hela C-programmet (funktionen, allt den anropar,
   typer, kontrakt, `#line`) och bevisarens konfiguration (cbmc-version, flaggor,
-  `--unwind`, minnesgräns, kontraktsfilernas innehåll). Bara det som ändrats bevisas
+  `--unwind`, kontraktsfilernas innehåll). Bara det som ändrats bevisas
   igen; flyttas en funktion i filen ändras dess `#line` och den bevisas om.
-  Tidsgränsen ingår inte i nyckeln: ett svar (bevisat eller fynd) gäller oavsett gräns.
-  En timeout sparas med sin gräns och återanvänds bara när den nya gränsen inte är större,
-  så en högre `--silver-timeout` prövar bara de som inte hann klart. `--silver-slow`
-  prövar sparade timeouts igen även med samma gräns. `--no-silver-cache` stänger av
+  Tids- och minnesgränsen ingår inte i nyckeln: ett svar (bevisat eller fynd) gäller
+  oavsett gräns. En timeout och slut på minne (SLV-99) sparas med sin gräns och
+  återanvänds bara när den nya gränsen inte är större, så en högre `--silver-timeout`
+  eller `--silver-memory` prövar bara de som inte hann klart. `--silver-slow`
+  prövar dem igen även med samma gräns. `--no-silver-cache` stänger av
   cachen (korpusen använder det). Rugby: 3 s med varm cache.
 - **Konfliktgräns (SLV-90).** `--silver-conflicts=N` ger cadical högst N konflikter per
   anrop (`cadical -c N`, bara cbmc med cadical). Till skillnad från tidsgränsen beror
@@ -775,18 +777,21 @@ och samma C-modell, med samma kontrakt och gränser, kan då skickas till både 
   gränsen ger inget svar. Cachen sparar "gav upp" med gränsen och återanvänder det
   bara när den nya gränsen inte är större, som en timeout; `--silver-slow` påverkar
   det inte. Tidsgränsen gäller fortfarande, som nödbroms.
-- **Snabbt pass, sedan långsamt pass.** Vardagskörningen med kort tidsgräns, de tunga
-  bevisen separat (natt, CI). pork skriver hur många som slog i gränsen:
+- **Snabbt pass, sedan en funktion i taget (SLV-89, SLV-100).** `--silver` utan nivå
+  är snabbläget (10 s). Rapporten slutar med funktionerna som inte fick något svar inom
+  gränserna och kommandot som bevisar en av dem ensam med mer tid eller minne:
 
   ```
-  pork --silver --silver-timeout=10 ...    # rugby: 35 s, 40 Silver, 8 timeouts
-  pork --silver --silver-timeout=300 ...   # bara de 8: 161 s, 46 Silver
-  pork --silver --silver-timeout=10 ...    # efteråt: 3 s, 46 Silver (allt från cachen)
+  pork --silver ...                                         # snabbt pass
+  pork: silver: 1 function without an answer within the limits: solve_pass
+  pork: silver: prove one alone with more time or memory: --silver-function=solve_pass --silver-effort=thorough (or a higher --silver-timeout or --silver-memory)
+  pork --silver --silver-function=solve_pass --silver-effort=thorough --silver-memory=16384 ...
   ```
 
-  Ett fel som inte är en timeout (t.ex. slut på minne) sparas inte. En äldre timeout med
-  lägre gräns ligger då kvar och visas i nästa snabba pass (`solve_pass` i rugby: timeout
-  vid 10 s, slut på minne vid 300 s).
+  De andra funktionerna kommer ur cachen (eller får "not proved in this run"). Mätningen
+  från före snabbläget (rugby, `--silver-timeout=10`: 35 s, 40 Silver, 8 timeouts;
+  `--silver-timeout=300`: bara de 8, 161 s, 46 Silver; sedan 3 s ur cachen) gäller
+  fortfarande som exempel på hur cachen delas mellan gränserna.
 
 Översättningen klarar Stones delmängd, `std::optional`, `std::vector` och `std::variant`,
 men inte andra betrodda typer (`std::string`). De ger `cannot translate to C: ...`.

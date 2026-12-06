@@ -310,11 +310,12 @@ limit retries only the functions that timed out.
   up to 16 players) did not finish in 600 s, also in chunks. Pork has no loop
   invariants yet. `PORK_OLD` (section 9) lets a per-sample function say "grew
   by at most one", but the loop around it still unrolls.
-- `--unwind` and `--silver-timeout` are global. Raising them for one function
-  makes every proof more expensive. A slow but provable function can be proved
-  once with a higher `--silver-timeout`: the time limit is not part of the
-  cache key (`~/.cache/pork/silver`), so a later run with the default limit
-  reuses the result. `--unwind` is part of the key.
+- `--unwind` is global. Raising it for one function makes every proof more
+  expensive, and it is part of the cache key. The time and memory limits are
+  not: a slow but provable function can be proved alone with
+  `--silver-function=<name> --silver-effort=thorough` (or a higher
+  `--silver-timeout` or `--silver-memory`), and a later run at the default
+  quick level reuses the result from `~/.cache/pork/silver`.
 
 ## For a code generator
 

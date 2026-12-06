@@ -410,3 +410,17 @@ TEST(Silver, CallerNotChosenDoesNotBecomeSilverOnAnUnprovedPostcondition) {
   EXPECT_EQ(v.at("usr:caller").kind, Verdict::Kind::stone);
   EXPECT_NE(v.at("usr:caller").reason.find("unproven postcondition of 'dep'"), std::string::npos);
 }
+
+// SLV-89: en gräns (tid, minne, konflikter) markerar domen; ett annat fel inte.
+TEST(Silver, AnswerWithinNoLimitIsMarked) {
+  for (auto [error, marked] : {std::pair{pork::ProverError{"cbmc timed out after 10 s", true}, true},
+                               std::pair{pork::ProverError{"cbmc ran out of memory at 300 MB", false, 0, 300}, true},
+                               std::pair{pork::ProverError{"solver gave up after 5 conflicts", false, 5}, true},
+                               std::pair{pork::ProverError{"cbmc not found"}, false}}) {
+    Fixture r;
+    r.prover.answer = std::unexpected(error);
+    run(r, {fn("f")});
+    EXPECT_EQ(r.verdicts.at("usr:f").limitHit, marked) << error.message;
+    EXPECT_EQ(r.verdicts.at("usr:f").kind, Verdict::Kind::stone);
+  }
+}

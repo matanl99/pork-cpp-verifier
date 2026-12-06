@@ -55,9 +55,21 @@ RUNTIME = ("core.DivideZero", "security.ArrayBound", "alpha.security.ArrayBound"
 FALSE = re.compile(r"//\s*analyzer:\s*([\w.]+):\s*\S")
 
 
+# SLV-89: utan nivå kör --silver snabbläget (10 s, Eva och slumpkörningar om
+# de finns). Testerna sätter sin nivå uttryckligen: som före snabbläget.
+SILVER_LEVEL = ["--silver-timeout=120", "--silver-eva=false", "--silver-fuzz-reach=false"]
+
+
+def with_silver_level(args):
+    """args med SILVER_LEVEL tillagt när --silver finns och fallet inte sätter en gräns själv."""
+    own_limits = ("--silver-effort", "--silver-timeout", "--silver-eva", "--silver-fuzz-reach")
+    own = any(a.startswith(own_limits) for a in args)
+    return [*args, *SILVER_LEVEL] if "--silver" in args and not own else list(args)
+
+
 def pork_functions(pork, f, flags):
     """[(rad, namn, dom)] för funktioner som pork rapporterar i filen f."""
-    proc = subprocess.run([pork, *extra_args([f]), *trust_file(f), *summaries_file(f), str(f), "--",
+    proc = subprocess.run([pork, *with_silver_level(extra_args([f])), *trust_file(f), *summaries_file(f), str(f), "--",
                            "-std=c++23", f"-I{INCLUDE}", *flags], capture_output=True, text=True)
     out = []
     for line in proc.stdout.splitlines():

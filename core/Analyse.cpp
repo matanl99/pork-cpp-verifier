@@ -126,9 +126,9 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
     }
   }
 
+  using Choice = std::function<bool(const FunctionFacts&)>;
   if (prover != nullptr)
-    silver(*facts, verdict, *prover, jobs, inScope,
-           chosenNames.empty() ? std::function<bool(const FunctionFacts&)>{} : std::function<bool(const FunctionFacts&)>(chosen));
+    silver(*facts, verdict, *prover, jobs, inScope, chosenNames.empty() ? Choice{} : Choice(chosen));
 
   // Oraklet prövar flödet: också en funktion vars krav inte håller har ett
   // flöde att pröva (den är Stone, och dess C finns).
@@ -203,6 +203,15 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
       report.strayRequirement(s);
       rc = requirementViolated;
     }
+  // SLV-89: sist, funktionerna utan svar inom gränserna (ett namn en gång).
+  std::vector<std::string> noAnswer;
+  std::set<std::string> named;
+  for (const FunctionFacts* f : order) {
+    const Verdict& v = verdict.at(f->usr);
+    if (v.limitHit && v.kind != Verdict::Kind::silver && named.insert(withoutTemplateArguments(f->name)).second)
+      noAnswer.push_back(withoutTemplateArguments(f->name));
+  }
+  if (!noAnswer.empty()) report.noAnswer(noAnswer);
   return rc;
 }
 

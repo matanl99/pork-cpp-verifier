@@ -300,7 +300,7 @@ def main():
         shutil.rmtree(cdir, ignore_errors=True)
         cdir.mkdir(parents=True)
         cmd = [opts.pork, "--silver", "--no-silver-cache", "--no-std-trust", "--vector-bound", str(opts.vector_bound),
-               "--keep-c", str(cdir)]
+               "--keep-c", str(cdir), "--silver-timeout=120", "--silver-eva=false", "--silver-fuzz-reach=false"]
         for extra in (src.with_suffix(".trust"),):
             if extra.exists():
                 cmd += ["--trust", str(extra)]

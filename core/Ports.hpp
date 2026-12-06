@@ -150,6 +150,9 @@ class IReport {
   virtual void warning(const Warning& w) = 0;
   // En varning utan plats i källan (trust-filen, STN-4).
   virtual void notice(const std::string&) {}
+  // SLV-89: funktionerna (namn, en gång var) som inte fick något svar inom
+  // gränserna. Anropas sist, bara om det finns några.
+  virtual void noAnswer(const std::vector<std::string>& names) { (void)names; }
   virtual void error(const std::string& message) = 0;
 };
 

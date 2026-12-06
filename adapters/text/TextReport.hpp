@@ -4,6 +4,7 @@
 
 #include <ostream>
 #include <string>
+#include <vector>
 
 namespace pork {
 
@@ -39,11 +40,16 @@ class TextReport : public IReport {
   void strayRequirement(const StrayRequirement& s) override;
   void warning(const Warning& w) override;
   void notice(const std::string& message) override;
+  void noAnswer(const std::vector<std::string>& names) override;
+  // Skriver det som ska stå sist (noAnswer); main anropar den efter sina egna
+  // rader. Utan anrop skrivs inget av det.
+  void finish();
   void error(const std::string& message) override;
 
  private:
   std::ostream& out_;
   std::ostream& err_;
+  std::vector<std::string> noAnswer_;
   bool colorOut_;
   bool colorErr_;
   VerdictStyle style_;

@@ -156,13 +156,16 @@ ProofResult CachingProver::prove(const std::string& program) {
 
   if (auto buf = llvm::MemoryBuffer::getFile(path)) {
     auto e = fromJson((*buf)->getBuffer());
-    bool reuse =
-        e && (e->result ||
-              (gaveUp(e->result)        ? conflictLimitStillApplies(e->result.error().gaveUpAt, inner_.conflictLimit())
-               : ranOutOfMemory(e->result) ? !options_.retryTimeouts &&
-                                              memoryLimitStillApplies(e->result.error().outOfMemoryAt, inner_.memoryLimitMB())
-                                        : !options_.retryTimeouts &&
-                                              timeoutStillApplies(e->timeoutLimit, inner_.timeoutSeconds())));
+    bool reuse = false;
+    if (e && e->result)
+      reuse = true;
+    else if (e && gaveUp(e->result))
+      reuse = conflictLimitStillApplies(e->result.error().gaveUpAt, inner_.conflictLimit());
+    else if (e && ranOutOfMemory(e->result))
+      reuse = !options_.retryTimeouts &&
+              memoryLimitStillApplies(e->result.error().outOfMemoryAt, inner_.memoryLimitMB());
+    else if (e)
+      reuse = !options_.retryTimeouts && timeoutStillApplies(e->timeoutLimit, inner_.timeoutSeconds());
     if (reuse) {
       ++hits_;
       if (gaveUp(e->result) || ranOutOfMemory(e->result)) {
@@ -202,7 +205,8 @@ ProofResult CachingProver::prove(const std::string& program) {
       if (old->result && !r) return r;
       if (!old->result && !r) {
         if (gaveUp(old->result) && gaveUp(r) && old->result.error().gaveUpAt >= r.error().gaveUpAt) return r;
-        if (ranOutOfMemory(old->result) && ranOutOfMemory(r) && old->result.error().outOfMemoryAt >= r.error().outOfMemoryAt)
+        if (ranOutOfMemory(old->result) && ranOutOfMemory(r) &&
+            old->result.error().outOfMemoryAt >= r.error().outOfMemoryAt)
           return r;
         bool oldTimeout = !gaveUp(old->result) && !ranOutOfMemory(old->result);
         bool newTimeout = !gaveUp(r) && !ranOutOfMemory(r);

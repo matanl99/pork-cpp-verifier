@@ -241,9 +241,13 @@ Tre tillval, alla av som förval:
   körs med slumpindata (fast frö). Når körningarna alla markörer är det svaret,
   annars går programmet till bevisaren. Kan aldrig visa att något inte nås.
 - `--silver-effort=quick|normal|thorough`: tidsgräns 10, 30 eller 120 s, Eva
-  först (5 s) och slumpkörning när verktygen finns. En flagga som anges
-  uttryckligen vinner. Ändrar aldrig `--unwind` eller vektorgränserna, och
-  cachen delas mellan nivåerna.
+  först (5 s) och slumpkörning när verktygen finns. Utan flaggan är nivån quick
+  (SLV-89). En flagga som anges uttryckligen vinner. Ändrar aldrig `--unwind`
+  eller vektorgränserna, och cachen delas mellan nivåerna. Rapporten slutar med
+  funktionerna som inte fick något svar inom gränserna.
+- `--silver-function=<namn>` (SLV-100): bevisaren körs bara för funktionen
+  (alla överlagringar och mallinstanser) och det dess bevis bygger på; övriga
+  får sitt sparade svar eller "not proved in this run".
 
 ## Åtkomst via accessorer, range-for, standardkonstruktor
 

@@ -350,10 +350,23 @@ def memory_cap():
     return cap if probe.returncode == 0 else []
 
 
+# SLV-89: utan nivå kör --silver snabbläget (10 s, Eva och slumpkörningar om
+# de finns). Testerna sätter sin nivå uttryckligen: som före snabbläget.
+SILVER_LEVEL = ["--silver-timeout=120", "--silver-eva=false", "--silver-fuzz-reach=false"]
+
+
+def with_silver_level(args):
+    """args med SILVER_LEVEL tillagt när --silver finns och fallet inte sätter en gräns själv."""
+    own_limits = ("--silver-effort", "--silver-timeout", "--silver-eva", "--silver-fuzz-reach")
+    own = any(a.startswith(own_limits) for a in args)
+    return [*args, *SILVER_LEVEL] if "--silver" in args and not own else list(args)
+
+
 def run_case(pork, case, files, extra, prover):
     include = Path(__file__).resolve().parent.parent / "include"
     std = std_flag(files)
-    cmd = [pork, *extra, *trust_file(case), *summaries_file(case), *contracts_file(case), *map(str, files), "--", std,
+    cmd = [pork, *with_silver_level(extra), *trust_file(case), *summaries_file(case), *contracts_file(case),
+           *map(str, files), "--", std,
            f"-I{include}"]
     if "--silver" in extra:
         cmd = [*memory_cap(), *cmd]
