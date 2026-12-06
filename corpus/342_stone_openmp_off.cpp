@@ -1,4 +1,4 @@
-// Förslag till korpus (FORSLAG_K6_TRADAR.md, förslag 2). Samma kod som
+// Samma kod som
 // 341_stone_openmp.cpp, men utan -fopenmp: pragman ignoreras, koden är sekventiell och
 // ska bli Stone. (Med flaggan underkänns den, se 341_stone_openmp.cpp.)
 

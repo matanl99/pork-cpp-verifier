@@ -1,4 +1,4 @@
-// Beteenden som regelgranskningen (2026-12-05) fann utan regeltext, nu
+// Beteenden som en granskning (2026-12-05) fann utan regeltext, nu
 // beskrivna i specen: lambdor som returnerar en pekare eller referens
 // (STN-40), std-medlemmar utan rad i summaries/std.txt (STN-74, splice),
 // std::array-iteratorer som pekare (STN-39, STN-62), andra spanparametrar

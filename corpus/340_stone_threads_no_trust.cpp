@@ -1,4 +1,4 @@
-// Förslag till korpus (FORSLAG_K6_TRADAR.md, förslag 3): utan trust-post ska
+// Utan trust-post ska
 // skälet säga att trådar inte stöds, inte föreslå en trust-post. join_ref har
 // två skäl efter ändringen: lambdan till std::thread::thread (STN-79) och
 // anrop utan trust (STN-169). Skälet från STN-169 kommer först (förslag 3).

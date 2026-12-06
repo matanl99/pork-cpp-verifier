@@ -1,5 +1,5 @@
 // pork-args: --extra-arg=-fopenmp
-// Förslag till korpus (FORSLAG_K6_TRADAR.md, förslag 2). Med -fopenmp är
+// Med -fopenmp är
 // direktivet ett eget uttryck och underkänns (STN-13), redan i dag.
 // 342_stone_openmp_off.cpp är samma kod utan flaggan: pragman ignoreras, koden är
 // sekventiell och ska bli Stone.

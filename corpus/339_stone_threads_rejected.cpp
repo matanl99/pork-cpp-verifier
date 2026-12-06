@@ -1,4 +1,4 @@
-// Förslag till korpus (FORSLAG_K6_TRADAR.md). STN-79 gäller bara std-funktioner
+// STN-79 gäller bara std-funktioner
 // som summaries/std.txt markerar som "anropar argumentet innan retur, i
 // anroparens tråd, ett anrop i taget"; aldrig en överlagring med körpolicy.
 // Trust-filen betror std::thread m.fl. för att visa att lambdan underkänns

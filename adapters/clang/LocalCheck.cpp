@@ -2777,7 +2777,7 @@ class Checker {
       for (const Stmt* k : s->children()) names(k);
     };
     names(call);
-    // Skälet (BESTALLNING-meddelanden): (1) anropet når operanden, (2) en andra
+    // Skälet: (1) anropet når operanden, (2) en andra
     // sidoeffekt, (3) en operand som regeln inte tillåter. "may change" bara i (1).
     const std::string callee = callName(call);
     auto text = [](const Expr* x) {

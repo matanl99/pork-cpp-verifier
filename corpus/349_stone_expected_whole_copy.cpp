@@ -2,7 +2,7 @@
 // inget (summaries/std.txt; clang märker inte expected som [[gsl::Owner]]),
 // och ett anrop som hela returvärdet eller hela initieraren får ändra sina
 // argument också när resultatet kopieras (`return r.error();`, P-50). Från
-// regelgranskaren (prov/p_literal_expected, P-7, P-50). Varje form har ett
+// en granskning (P-7, P-50). Varje form har ett
 // motstycke som underkänns.
 #include <expected>
 #include <string>
