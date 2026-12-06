@@ -740,6 +740,11 @@ class TypeRules {
   std::optional<std::string> objectReason(const CXXRecordDecl& decl) {
     auto valueReason = recordReason(decl);
     if (!valueReason) return std::nullopt;
+    // STN-170: en ström bakom en referens (`std::istream&`): skälet säger vad
+    // som gäller för strömmar, inte att typen har virtuella baser.
+    if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(&decl);
+        spec != nullptr && streamTemplate(spec->getSpecializedTemplate()->getQualifiedNameAsString()))
+      return valueReason;
     // STN-88: inte heller en objekttyp bakom en referens.
     if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(&decl);
         spec != nullptr && sharedOwnership(spec->getSpecializedTemplate()->getQualifiedNameAsString()))
@@ -909,16 +914,6 @@ class TypeRules {
   //  - rekursiv via betrodda typer (STN-63, `struct Node { std::vector<Node>
   //    kids; }`): en värdetyp om den är det under antagandet att den är det
   //    (koinduktivt). Utan skyddet går whyNotValue/recordReason runt i oändlighet.
-  static bool streamTemplate(const std::string& name) {
-    static const std::set<std::string> streams = {
-        "std::basic_ios",          "std::basic_istream",        "std::basic_ostream",     "std::basic_iostream",
-        "std::basic_ifstream",     "std::basic_ofstream",       "std::basic_fstream",     "std::basic_istringstream",
-        "std::basic_ostringstream", "std::basic_stringstream",  "std::basic_ispanstream", "std::basic_ospanstream",
-        "std::basic_spanstream",   "std::basic_streambuf",      "std::basic_filebuf",     "std::basic_stringbuf",
-        "std::basic_spanbuf",      "std::basic_syncbuf",        "std::basic_osyncstream"};
-    return streams.contains(name);
-  }
-
   std::optional<std::string> recordReason(const CXXRecordDecl& decl) {
     std::optional<std::string> why = structuralRecordReason(decl);
     if (!why) return why;
@@ -2937,6 +2932,9 @@ class Checker {
     };
 
     if (e == nullptr) return std::nullopt;
+    // STN-170: inläsning (`std::cin >> n`, `std::getline(in, s)`) stöds inte;
+    // skälet säger det i stället för att namnge AST-noden.
+    if (inputFromStream(e)) return std::string("reads from a stream: input is not supported (STN-170)");
     // Ett anrop genom en medlemspekare (`(o.*pm)()`) har ingen känd metod:
     // vilken kod som körs syns inte (G1).
     if (const auto* mc = dyn_cast<CXXMemberCallExpr>(e); mc != nullptr && mc->getMethodDecl() == nullptr)

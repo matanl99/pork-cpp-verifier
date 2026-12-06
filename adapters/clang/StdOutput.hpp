@@ -10,9 +10,39 @@
 #include <clang/AST/ExprCXX.h>
 #include <clang/Basic/SourceManager.h>
 
+#include <set>
 #include <string>
 
 namespace pork {
+
+// En ström eller strömbuffert ur <ios>, <istream>, <ostream>, <fstream>,
+// <sstream>, <spanstream> eller <syncstream> (mallens namn).
+inline bool streamTemplate(const std::string& name) {
+  static const std::set<std::string> streams = {
+      "std::basic_ios",           "std::basic_istream",       "std::basic_ostream",     "std::basic_iostream",
+      "std::basic_ifstream",      "std::basic_ofstream",      "std::basic_fstream",     "std::basic_istringstream",
+      "std::basic_ostringstream", "std::basic_stringstream",  "std::basic_ispanstream", "std::basic_ospanstream",
+      "std::basic_spanstream",    "std::basic_streambuf",     "std::basic_filebuf",     "std::basic_stringbuf",
+      "std::basic_spanbuf",       "std::basic_syncbuf",       "std::basic_osyncstream"};
+  return streams.contains(name);
+}
+
+// `in >> x` (std:s operator>> på en ström) eller std::getline(in, ...).
+inline bool inputFromStream(const clang::Expr* e) {
+  using namespace clang;
+  const auto* call = dyn_cast<CallExpr>(e->IgnoreParens());
+  const FunctionDecl* fd = call != nullptr ? call->getDirectCallee() : nullptr;
+  if (fd == nullptr || call->getNumArgs() < 2 ||
+      !fd->getASTContext().getSourceManager().isInSystemHeader(fd->getLocation()))
+    return false;
+  bool extract = false;
+  if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(call)) extract = oc->getOperator() == OO_GreaterGreater;
+  else extract = fd->getQualifiedNameAsString() == "std::getline";
+  if (!extract) return false;
+  const CXXRecordDecl* rd = call->getArg(0)->getType().getNonReferenceType()->getAsCXXRecordDecl();
+  const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(rd);
+  return spec != nullptr && streamTemplate(spec->getSpecializedTemplate()->getQualifiedNameAsString());
+}
 
 // std::cout, std::cerr eller std::clog (namnet ur systemheadern), annars tomt.
 inline std::string standardStream(const clang::Expr* e) {
