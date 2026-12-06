@@ -121,9 +121,10 @@ void pop_twice() {
   q.pop();
   q.pop();
 }
-// <= är ingen strikt svag ordning.
-// rules: SLV-103
-// expect: stone: not silver: cannot translate to C: std::priority_queue with the comparator std::less_equal<int>, which is not a strict weak ordering
+// <= är ingen strikt svag ordning: Stone underkänner den redan (STN-177), så
+// Silvers eget skäl (SLV-103) nås inte här.
+// rules: SLV-103, STN-177
+// expect: not-stone: local variable 'q' has type std::priority_queue<int, std::vector<int>, std::less_equal<int>> (std::priority_queue<int, std::vector<int>, std::less_equal<int>> orders by std::less_equal<int>, which is not a strict weak ordering
 int less_equal_queue() {
   std::priority_queue<int, std::vector<int>, std::less_equal<int>> q;
   q.push(1);
