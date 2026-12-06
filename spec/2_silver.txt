@@ -967,3 +967,12 @@ its elements are assumed as far as their own fields are read. The flow
 oracle (--flow-oracle) and the values that contracts and unknown code give
 the program (havocInto) keep every assumption. The reported assumptions
 ("assuming std::vector size <= N") still come from the types.
+
+SLV-99  Memory limit (--silver-memory)  [test: CachingProverTest.OutOfMemoryIsReusedWhenTheNewMemoryLimitIsNotHigher, CbmcProver.OutOfMemoryCarriesTheLimit]
+Every prover run shall have at most --silver-memory MB (default 4096; 0 = no
+limit). A run that runs out of memory shall have no answer, like a timeout
+(SLV-3): `not silver: prover failed: cbmc ran out of memory at N MB (raise
+--silver-memory)`. The memory limit shall not be part of the cache key; an
+answer that ran out of memory shall be saved with its limit and reused only
+when the new limit is not higher, and --silver-slow retries it, as for a
+timeout. A proof or a finding is reused whatever the limits.

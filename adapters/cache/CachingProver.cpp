@@ -18,7 +18,8 @@ namespace {
 // Höj om filformatet eller tolkningen ändras: gamla filer läses då inte.
 // 2: status ERROR räknades som bevisat. 3: tidsgränsen ur nyckeln, sparas med timeouten.
 // 4: lösaren gav upp vid konfliktgränsen (SLV-90), sparas med gränsen.
-constexpr int kFormat = 4;
+// 5: minnesgränsen ur nyckeln, slut på minne sparas med gränsen (SLV-99).
+constexpr int kFormat = 5;
 
 struct Entry {
   ProofResult result;
@@ -28,6 +29,9 @@ struct Entry {
 
 // Gav lösaren upp vid konfliktgränsen (SLV-90)?
 bool gaveUp(const ProofResult& r) { return !r && r.error().gaveUpAt != 0; }
+
+// Tog minnet slut (SLV-99)?
+bool ranOutOfMemory(const ProofResult& r) { return !r && r.error().outOfMemoryAt != 0; }
 
 llvm::json::Value toJson(const ProofResult& r, double seconds, unsigned timeoutLimit) {
   llvm::json::Object o{{"format", kFormat}, {"seconds", seconds}};
@@ -43,6 +47,9 @@ llvm::json::Value toJson(const ProofResult& r, double seconds, unsigned timeoutL
   } else if (gaveUp(r)) {
     o["gaveUp"] = r.error().message;
     o["conflictLimit"] = static_cast<int64_t>(r.error().gaveUpAt);
+  } else if (ranOutOfMemory(r)) {
+    o["outOfMemory"] = r.error().message;
+    o["memoryLimit"] = static_cast<int64_t>(r.error().outOfMemoryAt);
   } else {
     o["timeout"] = r.error().message;
     o["timeoutLimit"] = static_cast<int64_t>(timeoutLimit);
@@ -63,6 +70,12 @@ std::optional<Entry> fromJson(llvm::StringRef text) {
   if (auto t = o->getString("timeout")) {
     e.result = std::unexpected(ProverError{t->str(), true});
     e.timeoutLimit = static_cast<unsigned>(o->getInteger("timeoutLimit").value_or(0));
+    return e;
+  }
+  if (auto t = o->getString("outOfMemory")) {
+    unsigned limit = static_cast<unsigned>(o->getInteger("memoryLimit").value_or(0));
+    if (limit == 0) return std::nullopt;
+    e.result = std::unexpected(ProverError{t->str(), false, 0, limit});
     return e;
   }
   if (auto t = o->getString("gaveUp")) {
@@ -101,6 +114,12 @@ bool conflictLimitStillApplies(unsigned saved, unsigned current) {
   return saved != 0 && current != 0 && current <= saved;
 }
 
+// Täcker ett sparat "slut på minne" (gränsen `saved` i MB) en körning med
+// minnesgränsen `current`? Samma regel (SLV-99).
+bool memoryLimitStillApplies(unsigned saved, unsigned current) {
+  return saved != 0 && current != 0 && current <= saved;
+}
+
 }  // namespace
 
 std::string CachingProver::key(const std::string& program) const {
@@ -120,13 +139,17 @@ ProofResult CachingProver::prove(const std::string& program) {
 
   if (auto buf = llvm::MemoryBuffer::getFile(path)) {
     auto e = fromJson((*buf)->getBuffer());
-    bool reuse = e && (e->result ||
-                       (gaveUp(e->result) ? conflictLimitStillApplies(e->result.error().gaveUpAt, inner_.conflictLimit())
-                                          : !options_.retryTimeouts &&
-                                                timeoutStillApplies(e->timeoutLimit, inner_.timeoutSeconds())));
+    bool reuse =
+        e && (e->result ||
+              (gaveUp(e->result)        ? conflictLimitStillApplies(e->result.error().gaveUpAt, inner_.conflictLimit())
+               : ranOutOfMemory(e->result) ? !options_.retryTimeouts &&
+                                              memoryLimitStillApplies(e->result.error().outOfMemoryAt, inner_.memoryLimitMB())
+                                        : !options_.retryTimeouts &&
+                                              timeoutStillApplies(e->timeoutLimit, inner_.timeoutSeconds())));
     if (reuse) {
       ++hits_;
-      if (gaveUp(e->result)) {
+      if (gaveUp(e->result) || ranOutOfMemory(e->result)) {
+        if (ranOutOfMemory(e->result)) ++outOfMemory_;
         ProverError err = e->result.error();
         err.message += " (cached)";
         return std::unexpected(err);
@@ -146,12 +169,13 @@ ProofResult CachingProver::prove(const std::string& program) {
   // gäller körningen och sparas inte.
   if (!inner_.noteFor(program).empty()) return r;
   double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-  if (!r && !r.error().timedOut && !gaveUp(r)) return r;  // körningsfel sparas inte
+  if (!r && !r.error().timedOut && !gaveUp(r) && !ranOutOfMemory(r)) return r;  // körningsfel sparas inte
   // Fynd 2 (granskning av cache/process 2026-12-04): under en konfliktgräns
   // kan lösaren ha gett upp efter fynden (SLV-90), så listan kan vara
   // ofullständig: sparas inte. Bevisat (tom lista) och "gav upp" sparas.
   if (r && !r->empty() && inner_.conflictLimit() != 0) return r;
   if (!r && r.error().timedOut) ++timeouts_;
+  if (ranOutOfMemory(r)) ++outOfMemory_;
 
   // Fynd 4 (granskning av cache/process 2026-12-04): en samtidig körning kan
   // ha sparat något bättre under tiden. Ett svar (bevisat eller fynd) vinner
@@ -161,7 +185,11 @@ ProofResult CachingProver::prove(const std::string& program) {
       if (old->result && !r) return r;
       if (!old->result && !r) {
         if (gaveUp(old->result) && gaveUp(r) && old->result.error().gaveUpAt >= r.error().gaveUpAt) return r;
-        if (!gaveUp(old->result) && !gaveUp(r) && (old->timeoutLimit == 0 || old->timeoutLimit >= inner_.timeoutSeconds()))
+        if (ranOutOfMemory(old->result) && ranOutOfMemory(r) && old->result.error().outOfMemoryAt >= r.error().outOfMemoryAt)
+          return r;
+        bool oldTimeout = !gaveUp(old->result) && !ranOutOfMemory(old->result);
+        bool newTimeout = !gaveUp(r) && !ranOutOfMemory(r);
+        if (oldTimeout && newTimeout && (old->timeoutLimit == 0 || old->timeoutLimit >= inner_.timeoutSeconds()))
           return r;
       }
     }

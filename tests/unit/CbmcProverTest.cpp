@@ -106,6 +106,38 @@ TEST(CbmcProver, SolverErrorWithoutAConflictLimitIsAnError) {
   EXPECT_NE(r.error().message.find("external SAT solver"), std::string::npos);
 }
 
+// SLV-99: minnesgränsen avgör bara om ett svar hinner komma.
+TEST(CbmcProver, MemoryLimitIsNotPartOfTheConfiguration) {
+  CbmcProver::Options a, b;
+  b.memoryLimitMB = 16384;
+  EXPECT_EQ(CbmcProver(a).configuration(), CbmcProver(b).configuration());
+  EXPECT_EQ(CbmcProver(b).memoryLimitMB(), 16384u);
+}
+
+TEST(CbmcProver, OutOfMemoryCarriesTheLimit) {
+  CbmcProver::Options o;
+  o.memoryLimitMB = 300;
+  auto r = CbmcProver::interpret(R"([{"program": "CBMC"}, {"messageText": "Out of memory", "messageType": "ERROR"}])",
+                                 6, o, false);
+  ASSERT_FALSE(r.has_value());
+  EXPECT_EQ(r.error().outOfMemoryAt, 300u);
+  EXPECT_FALSE(r.error().timedOut);
+  EXPECT_NE(r.error().message.find("ran out of memory at 300 MB (raise --silver-memory)"), std::string::npos);
+  // Utan utdata (processen dödades), med en minnesgräns: troligen minnet.
+  auto dead = CbmcProver::interpret("", 137, o, false);
+  ASSERT_FALSE(dead.has_value());
+  EXPECT_EQ(dead.error().outOfMemoryAt, 300u);
+}
+
+TEST(CbmcProver, OtherCbmcErrorsAreNotOutOfMemory) {
+  CbmcProver::Options o;
+  o.memoryLimitMB = 300;
+  auto r = CbmcProver::interpret(R"([{"program": "CBMC"}, {"messageText": "conversion error", "messageType": "ERROR"}])",
+                                 6, o, false);
+  ASSERT_FALSE(r.has_value());
+  EXPECT_EQ(r.error().outOfMemoryAt, 0u);
+}
+
 TEST(CbmcProver, ConflictLimitIsNotPartOfTheConfiguration) {
   EXPECT_EQ(CbmcProver(limited(0)).configuration(), CbmcProver(limited(1000)).configuration());
   EXPECT_EQ(CbmcProver(limited(1000)).conflictLimit(), 1000u);

@@ -51,6 +51,7 @@ class FuzzReachProver : public IProver {
   std::string configuration() const override;
   unsigned timeoutSeconds() const override { return other_.timeoutSeconds(); }
   unsigned conflictLimit() const override { return other_.conflictLimit(); }
+  unsigned memoryLimitMB() const override { return other_.memoryLimitMB(); }
   std::string noteFor(const std::string& program) const override { return other_.noteFor(program); }
 
   // Rotfunktionen i ett nåbarhetsprogram, eller "" om det inte är ett.

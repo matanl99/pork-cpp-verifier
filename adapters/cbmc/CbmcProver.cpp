@@ -138,7 +138,7 @@ std::string CbmcProver::configuration() const {
     if (options_.counterexample) out += " --trace";
     for (const std::string& f : solverFlags_) out += " " + f;
     if (!solverFlags_.empty()) out += "\nsolver " + versionOf(options_.solver);
-    out += "\nmemory " + std::to_string(options_.memoryLimitMB) + "\n";  // tidsgränsen ingår inte
+    out += "\n";  // tids- och minnesgränsen ingår inte (SLV-99)
     out += process::contractSources(options_.contracts, options_.includeDirs);  // PR1
     configuration_ = out;
   });
@@ -316,8 +316,9 @@ ProofResult CbmcProver::interpret(const std::string& text, int rc, const Options
         return std::unexpected(ProverError{"cbmc failed (exit " + std::to_string(rc) + "): " + l.take_front(200).str()});
     }
     if (options.memoryLimitMB != 0 && rc != 0 && rc != 10)
-      return std::unexpected(ProverError{"cbmc failed (exit " + std::to_string(rc) + "), probably out of memory (limit " +
-                             std::to_string(options.memoryLimitMB) + " MB, raise --silver-memory)"});
+      return std::unexpected(ProverError{"cbmc failed (exit " + std::to_string(rc) + "), probably out of memory at " +
+                                             std::to_string(options.memoryLimitMB) + " MB (raise --silver-memory)",
+                                         false, 0, options.memoryLimitMB});
     return std::unexpected(ProverError{"cannot parse cbmc output (exit " + std::to_string(rc) + "): " + e});
   }
   const llvm::json::Array* messages = json->getAsArray();
@@ -338,6 +339,11 @@ ProofResult CbmcProver::interpret(const std::string& text, int rc, const Options
         gaveUp = true;
         continue;
       }
+      // SLV-99: cbmc:s eget "Out of memory" (minnesgränsen, RLIMIT_DATA).
+      if (options.memoryLimitMB != 0 && llvm::StringRef(text).contains_insensitive("out of memory"))
+        return std::unexpected(ProverError{"cbmc ran out of memory at " + std::to_string(options.memoryLimitMB) +
+                                               " MB (raise --silver-memory)",
+                                           false, 0, options.memoryLimitMB});
       return std::unexpected(ProverError{"cbmc: " + text});
     }
     if (auto st = o->getString("cProverStatus")) cproverStatus = st->str();

@@ -137,6 +137,14 @@ TEST(EsbmcProver, SolverIsPartOfTheConfiguration) {
   EXPECT_NE(EsbmcProver(a).configuration(), EsbmcProver(b).configuration());
 }
 
+// SLV-99.
+TEST(EsbmcProver, MemoryLimitIsNotPartOfTheConfiguration) {
+  EsbmcProver::Options a, b;
+  b.memoryLimitMB = 16384;
+  EXPECT_EQ(EsbmcProver(a).configuration(), EsbmcProver(b).configuration());
+  EXPECT_EQ(EsbmcProver(b).memoryLimitMB(), 16384u);
+}
+
 TEST(EsbmcProver, TimeoutIsNotPartOfTheConfiguration) {
   EsbmcProver::Options a, b;
   b.timeoutSeconds = 600;

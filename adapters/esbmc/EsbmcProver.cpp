@@ -168,8 +168,9 @@ ProofResult EsbmcProver::parseOutput(llvm::StringRef output, int exitCode, unsig
   }
   if (memoryLimitMB != 0 && exitCode != 0 && exitCode != 1 && errorLine.empty())
     return std::unexpected(ProverError{"esbmc failed (exit " + std::to_string(exitCode) +
-                                       "), probably out of memory (limit " + std::to_string(memoryLimitMB) +
-                                       " MB, raise --silver-memory)"});
+                                           "), probably out of memory at " + std::to_string(memoryLimitMB) +
+                                           " MB (raise --silver-memory)",
+                                       false, 0, memoryLimitMB});
   return std::unexpected(ProverError{"esbmc gave no result (exit " + std::to_string(exitCode) + ")" +
                                      (errorLine.empty() ? "" : ": " + errorLine)});
 }
@@ -181,7 +182,7 @@ std::string EsbmcProver::configuration() const {
     out += " " + std::to_string(options_.proverUnwind()) + " --" + options_.solver;
     if (options_.proverUnwind() != options_.unwind) out += " (pork " + std::to_string(options_.unwind) + ")";
     if (options_.strict) out += " --unsigned-overflow-check";
-    out += "\nmemory " + std::to_string(options_.memoryLimitMB) + "\n";  // tidsgränsen ingår inte
+    out += "\n";  // tids- och minnesgränsen ingår inte (SLV-99)
     out += kCompat;
     out += process::contractSources(options_.contracts, options_.includeDirs);  // PR1
     configuration_ = out;

@@ -14,11 +14,13 @@ namespace pork {
 // ändring i något av dem ger en ny nyckel; konfigurationen täcker
 // bevisarens version, flaggor, gränser och kontraktsfilernas innehåll.
 //
-// Sparas: bevisat, fynd och timeouts. Tidsgränsen ingår inte i nyckeln: ett
-// svar (bevisat eller fynd) gäller oavsett gräns. En timeout sparas med sin
-// gräns och återanvänds bara när den nya gränsen inte är större. Ett snabbt
-// pass (kort --silver-timeout) följt av ett långsamt (lång) kör alltså bara om
-// det som inte hann klart. Övriga fel (bevisaren saknas, kraschade) sparas inte.
+// Sparas: bevisat, fynd, timeouts och slut på minne. Tids- och minnesgränsen
+// ingår inte i nyckeln: ett svar (bevisat eller fynd) gäller oavsett gräns.
+// En timeout (eller slut på minne, SLV-99) sparas med sin gräns och
+// återanvänds bara när den nya gränsen inte är större. Ett snabbt pass (kort
+// --silver-timeout) följt av ett långsamt (lång) kör alltså bara om det som
+// inte hann klart; likaså en högre --silver-memory. Övriga fel (bevisaren
+// saknas, kraschade) sparas inte.
 //
 // En fil per svar, skriven till en temporärfil och flyttad på plats
 // (rename), så parallella prove() och samtidiga pork-körningar går bra.
@@ -35,12 +37,15 @@ class CachingProver : public IProver {
   std::string configuration() const override { return inner_.configuration(); }
   unsigned timeoutSeconds() const override { return inner_.timeoutSeconds(); }
   unsigned conflictLimit() const override { return inner_.conflictLimit(); }
+  unsigned memoryLimitMB() const override { return inner_.memoryLimitMB(); }
   std::string noteFor(const std::string& program) const override { return inner_.noteFor(program); }
 
   unsigned hits() const { return hits_; }
   unsigned misses() const { return misses_; }
   // Svar som är timeouts (nya eller sparade) i den här körningen.
   unsigned timeouts() const { return timeouts_; }
+  // Svar som är slut på minne (nya eller sparade), SLV-99.
+  unsigned outOfMemory() const { return outOfMemory_; }
 
   // Nyckeln för ett program (64 hex-tecken). Exponerad för tester.
   std::string key(const std::string& program) const;
@@ -51,6 +56,7 @@ class CachingProver : public IProver {
   std::atomic<unsigned> hits_ = 0;
   std::atomic<unsigned> misses_ = 0;
   std::atomic<unsigned> timeouts_ = 0;
+  std::atomic<unsigned> outOfMemory_ = 0;
 };
 
 }  // namespace pork

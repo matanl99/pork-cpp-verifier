@@ -73,11 +73,18 @@ struct ProverError {
   // SLV-90: lösaren gav upp vid så många konflikter per anrop (0 = inte det).
   // Sparas i cachen med gränsen, som en timeout.
   unsigned gaveUpAt = 0;
+  // SLV-99: minnet tog slut vid den här gränsen i MB (0 = inte det). Sparas i
+  // cachen med gränsen, som en timeout.
+  unsigned outOfMemoryAt = 0;
 
   bool operator==(const ProverError&) const = default;
 };
 
 using ProofResult = std::expected<std::vector<ProofFailure>, ProverError>;
+
+// SLV-99: bevisaren hann inte svara inom en gräns (tid, minne, konflikter).
+// Inget fynd: med högre gränser kan svaret komma.
+inline bool hitLimit(const ProverError& e) { return e.timedOut || e.gaveUpAt != 0 || e.outOfMemoryAt != 0; }
 
 // Utgående port: bevisare för Silver. Får ett C-program med ingången
 // pork_harness() och svarar med de egenskaper som inte gick att bevisa
@@ -101,6 +108,11 @@ class IProver {
   // Ingår inte i configuration(); CachingProver återanvänder ett sparat "gav
   // upp" bara om den nya gränsen inte är större.
   virtual unsigned conflictLimit() const { return 0; }
+
+  // SLV-99: minnesgränsen per bevis i MB, 0 = ingen. Ingår inte i
+  // configuration(); CachingProver återanvänder ett sparat "slut på minne"
+  // bara om den nya gränsen inte är större.
+  virtual unsigned memoryLimitMB() const { return 0; }
 
   // P-54: en anmärkning om hur svaret för programmet kom till, när det inte
   // kom som vanligt ("cadical crashed (SIGABRT), proved with minisat"); tom

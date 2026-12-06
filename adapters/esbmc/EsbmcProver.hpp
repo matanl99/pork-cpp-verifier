@@ -62,6 +62,7 @@ class EsbmcProver : public IProver {
   ProofResult prove(const std::string& program) override;
   std::string configuration() const override;
   unsigned timeoutSeconds() const override { return options_.timeoutSeconds; }
+  unsigned memoryLimitMB() const override { return options_.memoryLimitMB; }
 
  private:
   Options options_;

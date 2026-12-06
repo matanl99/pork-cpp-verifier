@@ -63,6 +63,7 @@ class CbmcProver : public IProver {
   std::string configuration() const override;
   unsigned timeoutSeconds() const override { return options_.timeoutSeconds; }
   unsigned conflictLimit() const override { return options_.conflicts; }
+  unsigned memoryLimitMB() const override { return options_.memoryLimitMB; }
   std::string noteFor(const std::string& program) const override;
 
   // cbmc:s JSON-svar (utan spår om inte counterexample) och slutkod. `reach`:

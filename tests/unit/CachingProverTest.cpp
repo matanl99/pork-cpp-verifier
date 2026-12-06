@@ -16,6 +16,7 @@ class CountingProver : public pork::IProver {
   std::string config = "v1";
   unsigned timeout = 30;
   unsigned conflicts = 0;
+  unsigned memory = 4096;
   int calls = 0;
   ProofResult prove(const std::string&) override {
     ++calls;
@@ -24,6 +25,7 @@ class CountingProver : public pork::IProver {
   std::string configuration() const override { return config; }
   unsigned timeoutSeconds() const override { return timeout; }
   unsigned conflictLimit() const override { return conflicts; }
+  unsigned memoryLimitMB() const override { return memory; }
   std::string note;
   std::string noteFor(const std::string&) const override { return note; }
 };
@@ -217,6 +219,52 @@ TEST_F(CachingProverTest, ConflictLimitIsNotPartOfTheKey) {
   auto c = make();
   std::string a = c.key("p");
   inner.conflicts = 77;
+  EXPECT_EQ(c.key("p"), a);
+}
+
+// SLV-99: slut på minne sparas med minnesgränsen, som en timeout.
+TEST_F(CachingProverTest, OutOfMemoryIsReusedWhenTheNewMemoryLimitIsNotHigher) {
+  inner.answer = std::unexpected(ProverError{"cbmc ran out of memory at 4096 MB", false, 0, 4096});
+  auto first = make();
+  (void)first.prove("big");
+  EXPECT_EQ(first.outOfMemory(), 1u);
+  inner.memory = 2048;
+  auto c = make();
+  auto r = c.prove("big");
+  EXPECT_EQ(inner.calls, 1);
+  ASSERT_FALSE(r.has_value());
+  EXPECT_EQ(r.error().outOfMemoryAt, 4096u);
+  EXPECT_FALSE(r.error().timedOut);
+  EXPECT_EQ(c.outOfMemory(), 1u);
+  EXPECT_EQ(c.timeouts(), 0u);
+}
+
+TEST_F(CachingProverTest, OutOfMemoryIsProvedAgainWithAHigherOrNoMemoryLimit) {
+  inner.answer = std::unexpected(ProverError{"cbmc ran out of memory at 4096 MB", false, 0, 4096});
+  (void)make().prove("big");
+  inner.memory = 16384;
+  (void)make().prove("big");
+  EXPECT_EQ(inner.calls, 2);
+  inner.memory = 0;
+  inner.answer = std::vector<ProofFailure>{};
+  EXPECT_TRUE(make().prove("big").has_value());
+  EXPECT_EQ(inner.calls, 3);
+  inner.memory = 4096;  // svaret är sparat och gäller för alla gränser
+  EXPECT_TRUE(make().prove("big").has_value());
+  EXPECT_EQ(inner.calls, 3);
+}
+
+TEST_F(CachingProverTest, RetryTimeoutsAlsoRetriesOutOfMemory) {
+  inner.answer = std::unexpected(ProverError{"cbmc ran out of memory at 4096 MB", false, 0, 4096});
+  (void)make().prove("big");
+  (void)make(/*retryTimeouts=*/true).prove("big");
+  EXPECT_EQ(inner.calls, 2);
+}
+
+TEST_F(CachingProverTest, MemoryLimitIsNotPartOfTheKey) {
+  auto c = make();
+  std::string a = c.key("p");
+  inner.memory = 77;
   EXPECT_EQ(c.key("p"), a);
 }
 
