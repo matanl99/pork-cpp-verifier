@@ -39,7 +39,7 @@ struct TranslateOptions {
   bool counterexample = false;
   // --unwind: varvräknaren i varje loop (SLV-81) tillåter samma antal varv som cbmc.
   unsigned unwind = 64;
-  // P-15 (SLV-81): en loop med konstant antal varv K får gränsen K, upp till detta.
+  // SLV-81: en loop med konstant antal varv K får gränsen K, upp till detta.
   unsigned maxArrayUnwind = 1024;
 };
 

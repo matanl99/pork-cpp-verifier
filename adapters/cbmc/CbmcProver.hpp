@@ -49,7 +49,7 @@ class CbmcProver : public IProver {
     // Sökpasset (--silver-hunt): > 0 = rulla ut så många varv med
     // --no-unwinding-assertions i stället för beviset. Banor som når gränsen
     // tas bort, så varje fynd är en verklig körning; inget fynd säger
-    // ingenting. Porks rounds-markör (P-15) gäller inte: också loopar med känt
+    // ingenting. Porks rounds-markör gäller inte: också loopar med känt
     // antal varv kapas. Sätt högst porks --unwind, så att varvräknarna
     // (SLV-81) aldrig når sin gräns i passet (HuntFirstProver).
     unsigned hunt = 0;
@@ -82,7 +82,7 @@ class CbmcProver : public IProver {
  private:
   // Ett försök med lösaren (solver) eller cbmc:s inbyggda minisat. crash:
   // varför försöket inte gav något svar som gäller (lösaren eller cbmc
-  // kraschade); tomt om svaret gäller (P-54).
+  // kraschade); tomt om svaret gäller.
   struct Attempt {
     ProofResult result;
     std::string crash;
@@ -93,7 +93,7 @@ class CbmcProver : public IProver {
 
   Options options_;
   mutable std::mutex notesMutex_;
-  std::map<std::string, std::string> notes_;  // P-54: program -> anmärkning
+  std::map<std::string, std::string> notes_;  // program -> anmärkning
   std::vector<std::string> solverFlags_;
   std::atomic<unsigned> count_ = 0;  // --keep-c-filer; prove() körs från flera trådar
   mutable std::once_flag configured_;

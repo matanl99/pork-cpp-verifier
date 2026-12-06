@@ -14,7 +14,7 @@
 
 namespace pork {
 
-// P-59: klassen vars konstruktor eller destruktor kör `call` direkt i sin
+// Klassen vars konstruktor eller destruktor kör `call` direkt i sin
 // kropp (inte i initieringslistan, inte i en lambda), annars nullptr.
 inline const clang::CXXRecordDecl* constructingClass(const clang::Stmt& call, clang::ASTContext& ctx) {
   using namespace clang;
@@ -36,7 +36,7 @@ inline const clang::CXXRecordDecl* constructingClass(const clang::Stmt& call, cl
   }
 }
 
-// P-59: ett virtuellt anrop på *this direkt i en konstruktors eller
+// Ett virtuellt anrop på *this direkt i en konstruktors eller
 // destruktors kropp. Den dynamiska typen är då klassen C vars konstruktor
 // eller destruktor körs ([class.cdtor]/4), så anropet når C:s slutliga
 // override, och inga overrides i härledda klasser. Gäller när den namngivna
@@ -62,7 +62,7 @@ inline bool isDispatch(const clang::CallExpr& call, const clang::CXXMethodDecl& 
   if (const auto* mc = dyn_cast<CXXMemberCallExpr>(&call))
     if (const auto* me = dyn_cast<MemberExpr>(mc->getCallee()->IgnoreParens()); me != nullptr && me->hasQualifier())
       return false;
-  if (constructionCall(call, md, object)) return false;  // P-59
+  if (constructionCall(call, md, object)) return false;
   // HJ2 (granskning 2026-12-04): clang kan avvirtualisera till en annan
   // override än den namngivna (`static_cast<const B&>(d).get()` med D final).
   // Då körs inte `md`: behandla anropet som dispatch.

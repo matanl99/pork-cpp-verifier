@@ -127,7 +127,7 @@ bool invariantHelper(const CXXMethodDecl& inv, const FunctionDecl& fd) {
   return seen.contains(fd.getCanonicalDecl());
 }
 
-// P-22 (SLV-98, SLV-85): fälten som programmet kan läsa. Testramen antar giltighet
+// SLV-98, SLV-85: fälten som programmet kan läsa. Testramen antar giltighet
 // (storleksgränser, bool 0/1, enums, flyttal) bara för dem: ett antagande som
 // tas bort gör mängden indata större, aldrig mindre, så ett bevis gäller
 // fortfarande; det som inget läser kan inte ge ett fynd.
@@ -342,7 +342,7 @@ const ClassTemplateSpecializationDecl* uniqueSpec(QualType t) {
   if (spec == nullptr || spec->getSpecializedTemplate()->getQualifiedNameAsString() != "std::unique_ptr") return nullptr;
   return spec;
 }
-// std::pair<A, B> och std::tuple<T...> (V19, SLV-56): en C-struct med ett fält
+// std::pair<A, B> och std::tuple<T...> (SLV-56): en C-struct med ett fält
 // per element.
 const ClassTemplateSpecializationDecl* tupleSpec(const CXXRecordDecl* rd) {
   const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(rd);
@@ -453,7 +453,7 @@ const ClassTemplateSpecializationDecl* iterSpec(QualType t) {
     return nullptr;
   return sequenceSpec(spec->getTemplateArgs()[1].getAsType());
 }
-// P-55: basen av ett fält genom en omvandling till en basklass (`d.bv` med bv
+// Basen av ett fält genom en omvandling till en basklass (`d.bv` med bv
 // i Base). C-structen är platt (allFields), så fältet är d:s eget (member()).
 const Expr* withoutBaseCasts(const Expr* e) {
   for (;;) {
@@ -614,7 +614,7 @@ class Translator {
     // SLV-39: en konstruktor är en metod på ett objekt som inte är giltigt än.
     const auto* ctor = dyn_cast<CXXConstructorDecl>(&fd_);
 
-    // P-22: testramen antar giltighet bara för fält som programmet kan läsa.
+    // Testramen antar giltighet bara för fält som programmet kan läsa.
     InputReads collect(sm_);
     collect.function(&fd_);
     std::set<const FieldDecl*> reads = collect.run();
@@ -730,7 +730,7 @@ class Translator {
     std::vector<const LambdaExpr*> posts;
     std::vector<const Expr*> unchanged;  // PORK_UNCHANGED (SLV-49)
     std::string rest;
-    // F-24: testramen är klar; gränser efter det gäller kropp och kontrakt.
+    // Testramen är klar; gränser efter det gäller kropp och kontrakt.
     out_.harnessBounded = inputBounds_ > 0;
     const unsigned harnessBounds = inputBounds_;
     const auto* body = dyn_cast_or_null<CompoundStmt>(fd_.getBody());
@@ -1981,7 +1981,7 @@ class Translator {
       std::string tmp = "pork_ox" + std::to_string(++loops_);
       return "({ " + ct + " " + tmp + " = " + q + "; " + q + ".has = 0; " + tmp + "; })";
     }
-    // P-35: f(o.f) med `o.f = nullptr;` först i kroppen (STN-106): som
+    // f(o.f) med `o.f = nullptr;` först i kroppen (STN-106): som
     // std::exchange ovan. Inget mellan stegen når o.f, så o.f töms redan här.
     if (const Expr* src = e->IgnoreParenImpCasts(); owning_.sanctioned(src) && owningField(src) != nullptr && isPath(src)) {
       TRY(q, expr(src));
@@ -2749,7 +2749,7 @@ class Translator {
   // SLV-85: kapaciteten (plats i modellen) och största storleken för indata.
   unsigned capacity() const { return options_.vectorBound + options_.vectorGrowth; }
   std::string bound() const { return std::to_string(capacity()) + "ul"; }
-  // F-24: varje användning är en gräns på indata eller godtyckligt tillstånd.
+  // Varje användning är en gräns på indata eller godtyckligt tillstånd.
   std::string inputBound() {
     ++inputBounds_;
     return std::to_string(options_.vectorBound) + "ul";
@@ -4297,7 +4297,7 @@ class Translator {
     std::string index;
   };
 
-  // P-28: samma typ, eller heltal till ett unsigned heltal (definierad
+  // Samma typ, eller heltal till ett unsigned heltal (definierad
   // konvertering, [conv.integral]: char till std::uint8_t).
   bool convertible(QualType from, QualType to) const {
     from = from.getCanonicalType().getUnqualifiedType();
@@ -4467,7 +4467,7 @@ class Translator {
       if (!px) return std::unexpected(px.error());
       const std::string pos = px->index;
       std::string src = "pork_es" + k, from, to, decl, range;
-      // P-27 (stödmatrisen): hela en span, insert(pos, s.begin(), s.end()).
+      // Hela en span, insert(pos, s.begin(), s.end()).
       // Spannet har {size, data} i modellen; det pekar inte in i behållaren
       // (Stone, STN-137).
       const Expr* spanObject = nargs == 3 ? wholeSpan(mc.getArg(1), mc.getArg(2)) : nullptr;
@@ -4530,7 +4530,7 @@ class Translator {
     return fail(seq + "::" + member + " with these arguments (not translated yet)");
   }
 
-  // P-29 (stödmatrisen 2026-12-04): algoritmer som skriver eller tar ett
+  // Algoritmer som skriver eller tar ett
   // delintervall, över std::vector/std::string med skalära element. Förvillkoren
   // ([alg.copy], [alg.fill], [alg.reverse], [alg.sort], [accumulate]): [first,
   // last) ett giltigt intervall, målet rymmer det, och för copy att d_first
@@ -4635,7 +4635,7 @@ class Translator {
     std::string k = std::to_string(loops_);
     std::string i = "pork_ai" + k, j = "pork_aj" + k, t = "pork_at" + k;
     std::string head = rangeHead(r, n);
-    // F-25 (SLV-71): fill konverterar värdet till elementtypen vid varje
+    // SLV-71: fill konverterar värdet till elementtypen vid varje
     // tilldelning (`*first = value`), accumulate summan till startvärdets typ
     // (`init = init + *first`). Kontrollen ligger i loopen: ett tomt
     // intervall konverterar inget.
@@ -5288,7 +5288,7 @@ class Translator {
     std::string out;
     if (const auto* rd = dyn_cast_or_null<CXXRecordDecl>(tag); rd != nullptr && rd->getDefinition())
       for (const FieldDecl* f : allFields(*rd->getDefinition())) {
-        if (reads_ != nullptr && !reads_->contains(f)) continue;  // P-22: läses inte
+        if (reads_ != nullptr && !reads_->contains(f)) continue;  // läses inte
         std::string field = path + "." + f->getNameAsString();
         if (const auto* ref = f->getType()->getAs<LValueReferenceType>()) {
           // Kontextreferens: ett eget objekt med godtyckligt innehåll. Stone
@@ -5930,7 +5930,7 @@ class Translator {
                                         " (not translated yet)");
       return expr(mc);
     }
-    TRY(b, expr(base));  // P-55: utan omvandlingen till basen (platt struct): ett lvalue
+    TRY(b, expr(base));  // utan omvandlingen till basen (platt struct): ett lvalue
     return b + "." + name;
   }
 
@@ -6675,7 +6675,7 @@ class Translator {
     // konstruktorn (standardinitierarna): nollor bara när den är trivial.
     if (c.getNumArgs() == 0 && c.requiresZeroInitialization())
       return ctor->isTrivial() ? zero(c.getType()) : valueInit(c.getType());
-    // P-30 (STN-17): `P p;` med trivial standardkonstruktor är obestämd; Stone
+    // STN-17: `P p;` med trivial standardkonstruktor är obestämd; Stone
     // har krävt att varje fält skrivs innan det läses. Godtyckligt värde, aldrig
     // ett oinitierat objekt i C (cbmc: falska motexempel vid unionkopior).
     if (ctor->isDefaultConstructor() && ctor->isTrivial() && !ctor->getParent()->field_empty() &&
@@ -6828,7 +6828,7 @@ class Translator {
     return "#line " + std::to_string(p.getLine()) + " " + quoted(p.getFilename()) + "\n";
   }
 
-  // SLV (F-18): självtestet att varje sats nås inom modellens gränser
+  // Självtestet att varje sats nås inom modellens gränser
   // (--vector-bound). En markör före satsen, bara i självtestets program
   // (PORK_REACH_<namn>): en markör som inte nås fäller Silver. Inte före
   // block, etiketter, assert eller throw (beviset ska visa att de senare
@@ -6909,7 +6909,7 @@ class Translator {
       if (call->getNumArgs() > 0 && !streamParameter(call->getArg(0)).empty())
         return Text(fail("output to a std::ostream& parameter is not translated yet (STN-170)"));
       for (const Expr* a : call->arguments()) {
-        // P-53: std::println(std::cout, ...): strömmen är ingenting i programmets data.
+        // std::println(std::cout, ...): strömmen är ingenting i programmets data.
         if (standardFile(a) || !standardStream(a).empty() || formatStringFromLiteral(withoutConversions(a))) continue;
         values.push_back(a);
       }
@@ -7223,7 +7223,7 @@ class Translator {
     return static_cast<std::uint64_t>(n);
   }
 
-  // P-15 (SLV-81): `for (I i = c0; i < c1; ++i)` (också i++, <=, !=) med
+  // SLV-81: `for (I i = c0; i < c1; ++i)` (också i++, <=, !=) med
   // heltalskonstanter, där c1 också får vara `a.size()` av en std::array
   // (översatt exakt, N ur typen), och kroppen bara läser i (ingen
   // skrivning, ingen adress, ingen referens). Antalet varv K = c1 - c0
@@ -7298,7 +7298,7 @@ class Translator {
   // loopens #line. Gränsen är kroppens antal varv hos cbmc: --unwind - 1
   // för while, for och range-for, --unwind för do.
   //
-  // P-15: en loop vars antal varv K står i koden (fixedTrips, range-for över
+  // En loop vars antal varv K står i koden (fixedTrips, range-for över
   // en ägd array) får gränsen K i stället för --unwind - 1, upp till
   // --max-array-unwind. Räknaren finns kvar: räknar pork fel och loopen går
   // fler varv blir det fyndet, aldrig ett bevis. Bevisaren behöver K + 1 varv
@@ -7510,7 +7510,7 @@ class Translator {
   // anrop av användarkod (en port eller kontextreferens kan nå den). En
   // skrivning i en loop som inte innehåller bindningen räknas om ref används
   // någonstans i loopen. Svar: orsaken, eller inget om kopian är samma sak.
-  // P-55: `const Base& b = d;` som en kopia av basdelen: samma fråga, med d
+  // `const Base& b = d;` som en kopia av basdelen: samma fråga, med d
   // som enda rot.
   std::optional<std::string> copyChangesMeaning(const VarDecl& ref, const Expr& object) {
     return copyChangesMeaning(ref, nullptr, &object);
@@ -7666,7 +7666,7 @@ class Translator {
       // Skalär utan initierare: Stone har visat att den tilldelas före varje
       // läsning (clangs analys), så värdet i C (godtyckligt för cbmc) läses aldrig.
       QualType t = vd.getType();
-      // P-30 b (SLV-97): en array av skalärer som Stone har visat skrivs helt
+      // SLV-97: en array av skalärer som Stone har visat skrivs helt
       // före varje läsning (en loop som fyller den, en utparameter) börjar med
       // ett godtyckligt värde, aldrig ett oinitierat C-objekt.
       if (const auto* at = ctx_.getAsConstantArrayType(t);
@@ -7724,7 +7724,7 @@ class Translator {
           return "const " + ct + " " + name + " = " + x + ";\n";
         }
       }
-      // P-55: `const Base& b = d;` med d av en härledd klass: en kopia av
+      // `const Base& b = d;` med d av en härledd klass: en kopia av
       // basdelen (SLV-46, som ett const Base&-argument). Det är samma program
       // bara om inget kan ändra d medan b används; lånemodellen kräver det
       // inte (`d.n = 3; return b.n;` är Stone), så som för SLV-42.
@@ -7894,7 +7894,7 @@ class Translator {
     }
     std::string pre = md.isConst() ? "" : it + " pork_if" + k + " = {0}; ";
     std::string call = name + "(" + args + ")";
-    // P-40: på en rad, så att resten av uttrycket (`s.scale(x) + 1`) behåller
+    // På en rad, så att resten av uttrycket (`s.scale(x) + 1`) behåller
     // sin #line (havoc har inga #line-rader).
     std::ranges::replace(havoc, '\n', ' ');
     if (ret == "void") return "({ " + pre + call + "; " + havoc + " })";
@@ -8036,7 +8036,7 @@ class Translator {
   ASTContext& ctx_;
   const SourceManager& sm_;
   TranslateOptions options_;
-  // P-22: under testramens antaganden, fälten som programmet kan läsa (annars nullptr: allt).
+  // Under testramens antaganden, fälten som programmet kan läsa (annars nullptr: allt).
   const std::set<const FieldDecl*>* reads_ = nullptr;
   unsigned sideEffectMarks_ = 0;           // STN-20: markörer för inre sidoeffekter
   std::vector<std::string> issuedMarks_;
@@ -8064,7 +8064,7 @@ class Translator {
   const Stmt* directChild_ = nullptr;  // satsen som står direkt i det innersta blocket
   std::set<std::string> recordsInProgress_;  // record() på väg ner (rekursiva typer, STN-63)
   unsigned loops_ = 0;                 // unika loopvariabler i harnessen
-  unsigned inputBounds_ = 0;           // F-24: användningar av inputBound()
+  unsigned inputBounds_ = 0;           // användningar av inputBound()
 };
 
 #undef TRY

@@ -175,7 +175,7 @@ class Analysis {
     forEachWithin(s.vals, p, [&](auto it) {
       if (it->first != p) d.insert(it->second);
     });
-    // F-16: konstanta index (u[1]) och okända (u[*]) kan vara samma element.
+    // Konstanta index (u[1]) och okända (u[*]) kan vara samma element.
     if (p.find('[') != std::string::npos) {
       const std::string root = rootOf(p);
       for (auto it = s.vals.lower_bound(root); it != s.vals.end() && it->first.starts_with(root); ++it)
@@ -232,7 +232,7 @@ class Analysis {
     if (sure) s.always.insert(p);
   }
 
-  // F-16: `u = t` med en hel plats som högerled kopierar del för del: u.y
+  // `u = t` med en hel plats som högerled kopierar del för del: u.y
   // får t.y:s beroenden, inte allt i t. Annars når en skrivning till t.y
   // u.x när bara u.x läses (BRZ-7 ser verkan där ingen finns).
   template <class With>
@@ -278,7 +278,7 @@ class Analysis {
       if (!out[b].reached) continue;
       const FlowBlock& blk = g_.blocks[b];
       for (std::size_t i = 0; i < blk.stmts.size(); ++i) {
-        if (blk.stmts[i].part) continue;  // P-47: räknas med satsen den hör till
+        if (blk.stmts[i].part) continue;  // räknas med satsen den hör till
         bool marked = effective.marked(stmtMarker(b, i));
         for (std::size_t j = i + 1; j < blk.stmts.size() && blk.stmts[j].part; ++j)
           marked = marked || effective.marked(stmtMarker(b, j));
@@ -327,7 +327,7 @@ class Analysis {
           break;
         }
         case FlowStmt::Kind::ret: {
-          // `return;` har ingen verkan själv (F-16): hoppar det över senare
+          // `return;` har ingen verkan själv: hoppar det över senare
           // skrivningar är de styrberoende av samma villkor.
           if (g_.returnsValue) ret.insert(with(resolve(s, st.values)));
           break;
@@ -353,7 +353,7 @@ class Analysis {
         }
         return d;
       }
-      // F-16: ett argument som är en hel plats (objektet i en const-metod,
+      // Ett argument som är en hel plats (objektet i en const-metod,
       // en värdeparameter) läses del för del: `m.get()` med return <- this.x
       // läser m.x, inte allt i m.
       if (i < c.args.size() && !sub.empty() && c.partwise.contains(static_cast<unsigned>(i)) && c.args[i].size() == 1 &&
@@ -570,7 +570,7 @@ class Analysis {
 }  // namespace
 
 namespace {
-// P-46: de anropade funktionerna och funktionens egna lambdor (som bara den
+// De anropade funktionerna och funktionens egna lambdor (som bara den
 // anropar). Lambdorna räknas om varje varv, med samma anropade funktioner.
 const std::map<std::string, FlowSummary>& withClosures(const FlowGraph& g,
                                                        const std::map<std::string, FlowSummary>& callees,
@@ -683,7 +683,7 @@ std::string checkRequirement(const FlowSummary& s, const FlowRequirement& r) {
       deps.insert(d.begin(), d.end());
       if (inside(r.output, o) && s.always.contains(o)) whole = true;
     }
-  // P-36: eller så skrivs varje fält (rekursivt) på varje normal returväg.
+  // Eller så skrivs varje fält (rekursivt) på varje normal returväg.
   auto covered = [&](auto& self, const std::string& p) -> bool {
     if (s.always.contains(p)) return true;
     auto it = r.parts.find(p);

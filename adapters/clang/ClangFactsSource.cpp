@@ -337,7 +337,7 @@ class CompilerDependence : public RecursiveASTVisitor<CompilerDependence> {
   std::set<const Decl*> seen_;
 };
 
-// P-59: ett virtuellt anrop på *this i en konstruktors eller destruktors
+// Ett virtuellt anrop på *this i en konstruktors eller destruktors
 // kropp är ett direkt anrop (Dispatch.hpp); varna ändå, eftersom overrides i
 // härledda klasser inte anropas (C++ Core Guidelines C.82). Inte när klassen
 // eller metoden är final: då finns inga sådana overrides.
@@ -467,12 +467,12 @@ class Visitor : public RecursiveASTVisitor<Visitor> {
     if (!f.trusted && !f.local)  // betrodd: kroppen ignoreras
       f.local = checkFunction(*fd, trust_, f.callees, f.assumedTypes, &f.dispatchCalls, &loans_.summaries,
                               &f.writesHidden, &f.readOnlyCalls, &f.outCalls);
-    if (!f.trusted) f.paramInit = parameterInitialization(*fd, &loans_.summaries);  // P-30
+    if (!f.trusted) f.paramInit = parameterInitialization(*fd, &loans_.summaries);
     if (const auto* md = dyn_cast<CXXMethodDecl>(fd); md != nullptr && md->isInstance()) classShape(*md, trust_, f);
     if (!f.trusted) {
       // Stone kräver att både reglerna och modellen godkänner (docs/stone_model.md).
       Reason model = loanContext_.check(*fd);
-      // P-31 över enheter: underkänd bara för att en unique_ptr& till en
+      // Över enheter: underkänd bara för att en unique_ptr& till en
       // funktion i en annan enhet kan tömmas? Då villkor i stället (kärnan).
       if (model && !f.local)
         if (auto kept = loanContext_.checkAssumingKept(*fd)) {
@@ -579,7 +579,7 @@ class Visitor : public RecursiveASTVisitor<Visitor> {
 };
 
 class Consumer : public ASTConsumer {
-  // P-58 (STN-173): en trust-rad `view U S` som U bryter mot är ett fel.
+  // STN-173: en trust-rad `view U S` som U bryter mot är ett fel.
   void checkViewLines(ASTContext& ctx) {
     struct Records : RecursiveASTVisitor<Records> {
       std::vector<CXXRecordDecl*> out;

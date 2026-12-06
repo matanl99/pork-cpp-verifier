@@ -44,7 +44,7 @@ bool isStdIteratorWrapper(const clang::CXXRecordDecl& rd);
 // Samma uppslagning används av LocalCheck (vad en referens från std lånar).
 LoanRule libraryRule(const LoanSummaries& lib, const clang::FunctionDecl* fd);
 
-// P-31 över enheter: ett anrop där ett `std::unique_ptr<T>&`-argument (index
+// Över enheter: ett anrop där ett `std::unique_ptr<T>&`-argument (index
 // utan objektet) till en egen funktion som saknar definition i TU:n antogs
 // behållet. `what` inleder skälet om den anropade inte behåller det.
 struct KeptOwnerCall {
@@ -72,7 +72,7 @@ class LoanContext {
   // Pekarparametrarna (index) som funktionen kräver inte är null (STN-112).
   std::set<unsigned> nonNullParams(const clang::FunctionDecl& fd) const;
 
-  // P-31 över enheter, efter en check() som underkände: samma kontroll där
+  // Över enheter, efter en check() som underkände: samma kontroll där
   // `std::unique_ptr<T>&`-argument till egna funktioner utan definition i TU:n
   // antas behållna. Godkänd: de antaganden som behövs (färre prövas bort ett i
   // taget), och funktionens sammanfattning blir den godkända. Annars nullopt.

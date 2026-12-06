@@ -46,7 +46,7 @@ inline const clang::StringLiteral* stringLiteralArg(const clang::Expr* arg, clan
   return lit;
 }
 
-// P-60 (STN-172): `constexpr const char* const s = "";` (eller nullptr): en
+// STN-172: `constexpr const char* const s = "";` (eller nullptr): en
 // konstant som pekar på statiskt minne som aldrig ändras.
 inline bool staticStringConstant(const clang::VarDecl& vd) {
   using namespace clang;
@@ -70,7 +70,7 @@ inline const clang::Expr* withoutConversions(const clang::Expr* e) {
   }
 }
 
-// P-49 (STN-29): formatsträngen i `std::format("n = {}", n)`. Ett
+// STN-29: formatsträngen i `std::format("n = {}", n)`. Ett
 // consteval-anrop (ConstantExpr) av konstruktorn för std::basic_format_string
 // (eller fmt:s motsvarighet, STN-170) i en systemheader, med en vanlig strängliteral som enda argument. Det körs
 // vid kompileringen, och värdet lånar bara literalens statiska lagring.

@@ -148,7 +148,7 @@ std::string CbmcProver::configuration() const {
 
 namespace {
 
-// De sista raderna på stderr, för ett felmeddelande (P-54).
+// De sista raderna på stderr, för ett felmeddelande.
 std::string stderrTail(const llvm::Twine& path) {
   auto buf = llvm::MemoryBuffer::getFile(path);
   if (!buf) return {};
@@ -198,7 +198,7 @@ ProofResult CbmcProver::prove(const std::string& program) {
   bool solver = options_.solver != "minisat" && !options_.solver.empty();
   Attempt first = attempt(program, source.path.str().str(), solver);
   if (first.crash.empty()) return std::move(first.result);
-  // P-54: lösaren (eller cbmc) kraschade. Svaret gäller inte; med en annan
+  // Lösaren (eller cbmc) kraschade. Svaret gäller inte; med en annan
   // lösare än minisat prövas samma program med cbmc:s inbyggda minisat.
   if (!solver) return std::unexpected(ProverError{first.crash + (first.detail.empty() ? "" : ": " + first.detail)});
   Attempt second = attempt(program, source.path.str().str(), false);
@@ -225,8 +225,8 @@ CbmcProver::Attempt CbmcProver::attempt(const std::string& program, const std::s
   std::string solverName = llvm::sys::path::filename(options_.solver).str();
 
   // En extern lösare körs genom ett skal som lämnar en onormal slutkod i en
-  // fil: cbmc läser bara svaret och ser inte en krasch efter det (P-54,
-  // cadical 3.0.1 kraschar i sin statistik efter "s UNSATISFIABLE"). cadical
+  // fil: cbmc läser bara svaret och ser inte en krasch efter det
+  // (cadical 3.0.1 kraschar i sin statistik efter "s UNSATISFIABLE"). cadical
   // avslutar med 0 när den stannar vid konfliktgränsen (SLV-90, s UNKNOWN),
   // 10/20 med ett svar; allt annat är ett körfel, inte ett svar.
   TempFile script, failedMarker;
@@ -252,7 +252,7 @@ CbmcProver::Attempt CbmcProver::attempt(const std::string& program, const std::s
   }
 
   std::string rounds = std::to_string(options_.hunt != 0 ? options_.hunt
-                                                         : std::max(options_.proverUnwind(), programRounds(program)));  // P-15
+                                                         : std::max(options_.proverUnwind(), programRounds(program)));
   std::vector<llvm::StringRef> args{*cbmc, sourcePath};
   for (const auto& c : options_.contracts) args.push_back(c);
   for (const auto& d : options_.includeDirs) {
@@ -272,7 +272,7 @@ CbmcProver::Attempt CbmcProver::attempt(const std::string& program, const std::s
     for (const std::string& f : solverFlags_) args.push_back(f);
   }
 
-  // P-54: JSON läses bara från stdout. Lösaren ärver cbmc:s stderr, och det
+  // JSON läses bara från stdout. Lösaren ärver cbmc:s stderr, och det
   // den skriver där hamnade annars mitt i JSON-strömmen.
   std::optional<llvm::StringRef> redirects[] = {std::nullopt, llvm::StringRef(output.path),
                                                 llvm::StringRef(errors.path)};

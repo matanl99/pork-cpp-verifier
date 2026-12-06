@@ -345,7 +345,7 @@ add_test(NAME summaries_runtime_selftest
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_summaries.py
           $<TARGET_FILE:pork> ${CMAKE_CURRENT_BINARY_DIR}/summaries_runtime_selftest --jobs 4
           --only vector.push_back --summaries ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/override.summaries)
-# P-30 c: en felaktig `fills`-rad måste ge en läsning av oinitierat minne (MSan).
+# En felaktig `fills`-rad måste ge en läsning av oinitierat minne (MSan).
 add_test(NAME summaries_runtime_init_selftest
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_summaries.py
           $<TARGET_FILE:pork> ${CMAKE_CURRENT_BINARY_DIR}/summaries_runtime_init_selftest --jobs 4

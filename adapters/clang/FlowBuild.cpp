@@ -100,7 +100,7 @@ bool writesThis(const CXXMethodDecl& md) {
   return !md.isConst() || refLike(md.getASTContext().getCanonicalTagType(md.getParent()));
 }
 
-// P-46: en fångad variabel som parameter i lambdakroppens graf.
+// En fångad variabel som parameter i lambdakroppens graf.
 struct CaptureParam {
   const VarDecl* var;
   std::string name;
@@ -110,7 +110,7 @@ struct CaptureParam {
 class Builder {
  public:
   Builder(const FunctionDecl& fd, const LoanSummaries* lib) : fd_(fd), lib_(lib) {}
-  // P-46: kroppen i en lokal lambda (anropsoperatorn) med fångsterna som
+  // Kroppen i en lokal lambda (anropsoperatorn) med fångsterna som
   // parametrar före lambdans egna (inget this: closure-objektet syns inte).
   Builder(const FunctionDecl& fd, const LoanSummaries* lib, std::vector<CaptureParam> caps)
       : fd_(fd), lib_(lib), lambdaBody_(true), caps_(std::move(caps)) {
@@ -225,7 +225,7 @@ class Builder {
     }
   }
 
-  // P-36: fälten i en utdata som är en struct, rekursivt för fält som själva
+  // Fälten i en utdata som är en struct, rekursivt för fält som själva
   // är structar (platserna som place() ger dem). Bara när structens värde är
   // just dess fält: inte en union, inga referensfält (en skrivning genom ett
   // sådant skriver något annat), inga namnlösa medlemmar, inga virtuella baser.
@@ -260,7 +260,7 @@ class Builder {
     return true;
   }
 
-  // P-47: en klammerinitiering av ett aggregat (`S s{a, b}`, `s = S{a, b}`)
+  // En klammerinitiering av ett aggregat (`S s{a, b}`, `s = S{a, b}`)
   // skriver varje fält för sig: först hela platsen utan beroenden (alla fält
   // skrivs strax), sedan fält i <- element i, nästlade aggregat rekursivt och
   // basernas fält under samma plats. Satserna efter den första är delar av
@@ -403,7 +403,7 @@ class Builder {
   std::string localName(const VarDecl* vd) {
     if (lambdaBody_) {
       if (auto it = capNames_.find(vd); it != capNames_.end()) return it->second;
-      // P-46: en variabel utanför kroppen som inte är fångad (inte odr-använd,
+      // En variabel utanför kroppen som inte är fångad (inte odr-använd,
       // en konstant): inte en lokal här. Hellre inget flöde än ett fel.
       if (vd->getParentFunctionOrMethod() != &fd_) fail("lambda body uses a variable it does not capture");
     }
@@ -448,7 +448,7 @@ class Builder {
     return d != nullptr && isa<DecompositionDecl>(d->getDecl()) ? d : nullptr;
   }
 
-  // F-16: ett konstant index i en lokal variabel (inte en parameter eller
+  // Ett konstant index i en lokal variabel (inte en parameter eller
   // *this) är en egen plats, `u[1]`; flödet läser den tillsammans med allt
   // som kan vara samma element (u[*]). Annars u[*] för alla element.
   std::optional<std::string> localConstantIndex(const std::string& base, const Expr* index) {
@@ -616,7 +616,7 @@ class Builder {
     return base->getType()->isPointerType();
   }
 
-  // P-38: platserna en const T*-variabel kan peka på, eller nullopt (okänt).
+  // Platserna en const T*-variabel kan peka på, eller nullopt (okänt).
   // En parameter som aldrig tilldelas pekar på det anroparen gav: platsen är
   // parametern själv (som en referensparameter, BRZ-2). En lokal: unionen av
   // allt den initieras och tilldelas med (`&plats`, nullptr, `c ? x : y`, en
@@ -715,7 +715,7 @@ class Builder {
     return false;
   }
 
-  // P-45: en lokal const T*-variabel med kända mål (inte en parameter).
+  // En lokal const T*-variabel med kända mål (inte en parameter).
   const VarDecl* trackedPointer(const Expr* e) {
     const auto* dr = dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts());
     const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
@@ -723,7 +723,7 @@ class Builder {
     return pointerTargets(vd) ? vd : nullptr;
   }
 
-  // P-45: `&plats` som (en gren av) initieraren eller det tilldelade värdet
+  // `&plats` som (en gren av) initieraren eller det tilldelade värdet
   // för en sådan pekare. Pekarens värde är då bara vilket objekt: det som
   // väljer platsen (index, villkor), inte platsens värde; läsningen genom
   // pekaren tar målens värden när den sker.
@@ -749,7 +749,7 @@ class Builder {
     return false;
   }
 
-  // P-45: pekarens värde används bara som adress: läsningen genom den
+  // Pekarens värde används bara som adress: läsningen genom den
   // (`*q`, `q->f`), en jämförelse eller ett sanningsvärde. Annars (ett
   // argument, en kopia, en retur) når det som tar emot värdet målen senare:
   // det beror på målens värden nu.
@@ -838,7 +838,7 @@ class Builder {
       if (const auto* t = dyn_cast<CXXThisExpr>(m->getBase()->IgnoreParenImpCasts()); t != nullptr && t->isImplicit())
         if (const auto* f = dyn_cast<FieldDecl>(m->getMemberDecl()); f != nullptr && f->getParent() == listRecord_)
           return {};
-    // P-47: ett fält i en klammerinitierad temporär (`S{a, b}.y`) är sitt
+    // Ett fält i en klammerinitierad temporär (`S{a, b}.y`) är sitt
     // element. De andra elementen beräknas ändå (anrop i dem är satser).
     if (const auto* m = dyn_cast<MemberExpr>(e); m != nullptr && !m->isArrow())
       if (const InitListExpr* list = recordList(m->getBase()); list != nullptr && listFields(*list))
@@ -896,7 +896,7 @@ class Builder {
       return v;
     }
     if (const auto* d = dyn_cast<DeclRefExpr>(e))
-      if (const VarDecl* vd = trackedPointer(d)) {  // P-45
+      if (const VarDecl* vd = trackedPointer(d)) {
         FlowValues v{FlowValue::read(localName(vd))};
         if (!addressOnly(d))
           for (const std::string& t : *pointerTargets(vd)) v.push_back(FlowValue::read(t));
@@ -956,7 +956,7 @@ class Builder {
       return v;
     }
     if (const auto* u = dyn_cast<UnaryOperator>(e); u != nullptr && u->getOpcode() == UO_AddrOf && storedInTrackedPointer(u))
-      if (place(u->getSubExpr())) return indexOf(u->getSubExpr());  // P-45: adressen, inte värdet
+      if (place(u->getSubExpr())) return indexOf(u->getSubExpr());  // adressen, inte värdet
     // STN-20, andra stycket: `++`, `--`, `=`, `op=` inne i ett uttryck, på en
     // lokal skalär som inget annat i uttrycket nämner eller når (Stone). Som
     // satsen, och uttryckets värde är platsen efteråt: för `i++` har den samma
@@ -1011,7 +1011,7 @@ class Builder {
   struct Closure {
     FlowValues reads;
     std::vector<std::string> writes;
-    // P-46: kroppens graf finns (g_.closures under usr): anropet tar
+    // Kroppens graf finns (g_.closures under usr): anropet tar
     // fångsterna som argument i parametrarnas ordning (capArgs, capRefs:
     // platsen för en fångst per referens, annars "").
     std::string usr;
@@ -1114,7 +1114,7 @@ class Builder {
     return it == closures_.end() ? nullptr : &it->second;
   }
 
-  // P-46: kroppens graf för en lokal lambda, med fångsterna som parametrar.
+  // Kroppens graf för en lokal lambda, med fångsterna som parametrar.
   // Bara det enkla fallet: inte mutable, inget this, inga init-fångster,
   // fångade variabler som inte är referenser, och olika platser för
   // fångsterna per referens. Annars, eller om kroppen inte går att följa:
@@ -1172,7 +1172,7 @@ class Builder {
     return a == b || (a.size() > b.size() && a.starts_with(b) && (a[b.size()] == '.' || a[b.size()] == '['));
   }
 
-  // P-46: ett argument som är eller rymmer en plats lambdan fångar per
+  // Ett argument som är eller rymmer en plats lambdan fångar per
   // referens: kroppens sammanfattning antar att parametrarna är skilda.
   bool argumentAliasesCapture(const std::vector<const Expr*>& args, const Closure& c) {
     for (const Expr* a : args) {
@@ -1316,7 +1316,7 @@ class Builder {
           fail("call of a lambda that is not a local lambda");
           return {};
         }
-        // P-46: kroppens sammanfattning, om den finns och inget argument är
+        // Kroppens sammanfattning, om den finns och inget argument är
         // en plats lambdan fångar per referens.
         if (!cl->usr.empty() && !argumentAliasesCapture(args, *cl)) {
           fc.usr = cl->usr;
@@ -1376,10 +1376,10 @@ class Builder {
     std::vector<std::string> streamArgs;  // STN-170 del 1
     for (unsigned i = 0; i < args.size(); ++i) {
       // STN-170: `std::println(stderr, ...)`: strömmen är ingen plats, inte
-      // heller std::cout eller en std::ostream&-parameter (P-53), som för `<<`.
+      // heller std::cout eller en std::ostream&-parameter, som för `<<`.
       if (i == 0 && (standardFile(args[i]) || !standardStream(args[i]).empty() || !streamParameter(args[i]).empty()))
         continue;
-      // P-49: formatsträngen är en konstant som bara lånar en literal.
+      // Formatsträngen är en konstant som bara lånar en literal.
       if (formatStringFromLiteral(withoutConversions(args[i]))) continue;
       if (const LambdaExpr* le = lambdaArgument(args[i])) {
         if (!lambda(*le, fc)) return {};
@@ -1482,7 +1482,7 @@ class Builder {
     return place(a).has_value();
   }
 
-  // F-16: en kopia som flödet får ta del för del (inga egna kopierings-
+  // En kopia som flödet får ta del för del (inga egna kopierings-
   // eller flyttfunktioner någonstans i typen).
   bool partwise(QualType t) const {
     t = t.getNonReferenceType();
@@ -1852,14 +1852,14 @@ class Builder {
       return;
     }
     if (init == nullptr) return;  // oinitierad (Stone avvisar läsning före tilldelning)
-    // P-30: `P p;` med trivial standardkonstruktor initierar inget, som `int x;`
+    // `P p;` med trivial standardkonstruktor initierar inget, som `int x;`
     // (Stone kräver att varje fält skrivs innan det läses).
     if (const auto* ce = dyn_cast<CXXConstructExpr>(init->IgnoreImplicit());
         ce != nullptr && ce->getConstructor()->isDefaultConstructor() && ce->getConstructor()->isTrivial() &&
         !ce->requiresZeroInitialization() && ce->getType()->getAsCXXRecordDecl() != nullptr &&
         !ce->getType()->getAsCXXRecordDecl()->field_empty())
       return;
-    if (fieldwiseList(localName(vd), init, initNote(*vd))) return;  // P-47
+    if (fieldwiseList(localName(vd), init, initNote(*vd))) return;
     FlowValues v = eval(init);
     block_->stmts.push_back({FlowStmt::Kind::assign, localName(vd), std::move(v), {}, initNote(*vd), partwise(vd->getType())});
   }
@@ -1922,10 +1922,10 @@ class Builder {
   std::map<const VarDecl*, std::string> locals_;
   std::map<const VarDecl*, std::string> aliases_;
   std::map<const VarDecl*, FlowValues> aliasIndex_;
-  std::map<const VarDecl*, std::optional<std::vector<std::string>>> targets_;  // P-38: pekarmål
-  bool lambdaBody_ = false;                           // P-46
-  std::vector<CaptureParam> caps_;                    // P-46: fångsterna som parametrar
-  std::map<const VarDecl*, std::string> capNames_;    // P-46: fångad variabel -> parameter
+  std::map<const VarDecl*, std::optional<std::vector<std::string>>> targets_;  // pekarmål
+  bool lambdaBody_ = false;
+  std::vector<CaptureParam> caps_;                    // fångsterna som parametrar
+  std::map<const VarDecl*, std::string> capNames_;    // fångad variabel -> parameter
   std::map<const VarDecl*, Closure> closures_;  // lokala lambdor  // indexet som valde aliasets element
   unsigned nextCall_ = 1;
   bool throws_ = false;  // blocket slutar i ett kast

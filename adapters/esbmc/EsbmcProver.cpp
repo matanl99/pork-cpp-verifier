@@ -206,7 +206,7 @@ ProofResult EsbmcProver::prove(const std::string& program) {
     os << kCompat;
   }
 
-  std::string unwind = std::to_string(std::max(options_.proverUnwind(), programRounds(program)));  // P-15
+  std::string unwind = std::to_string(std::max(options_.proverUnwind(), programRounds(program)));
   std::string solver = "--" + options_.solver;
   std::vector<llvm::StringRef> args{*esbmc, "--include-file", compat.path, source.path};
   for (const auto& c : options_.contracts) args.push_back(c);

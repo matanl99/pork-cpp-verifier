@@ -1,4 +1,4 @@
-// P-58 (STN-173): egna vytyper som std-vyer. En rad `view U S` i trust-filen
+// STN-173: egna vytyper som std-vyer. En rad `view U S` i trust-filen
 // (S = std::basic_string_view eller std::span) gör U till ett lånevärde som S
 // när strukturen visar att U bara lånar: pekare till element och heltal,
 // trivialt kopierbar, ingen egen destruktor, inga baser, inte polymorf, ingen
@@ -31,13 +31,13 @@ struct ViewInfo {
   bool stringView = false;  // S = std::basic_string_view (annars std::span)
   clang::QualType element;  // E, utan const
   bool constElement = true;  // pekarfälten är const E*
-  const clang::FieldDecl* pointer = nullptr;  // F-30: vyns enda pekarfält (data_)
+  const clang::FieldDecl* pointer = nullptr;  // vyns enda pekarfält (data_)
   const clang::FieldDecl* size = nullptr;     // och dess enda heltalsfält (size_)
 };
 
 namespace view_detail {
 
-// F-30: `= nullptr`, `= 0`, `{}` (värdeinitiering): en tom vy.
+// `= nullptr`, `= 0`, `{}` (värdeinitiering): en tom vy.
 inline bool zeroInit(const clang::Expr& e) {
   using namespace clang;
   const Expr* x = e.IgnoreParenImpCasts();
@@ -117,7 +117,7 @@ inline std::optional<ViewInfo> viewOf(const clang::CXXRecordDecl& decl, const Tr
   std::string publicField;
   for (const FieldDecl* f : rd->fields()) {
     QualType t = f->getType().getCanonicalType();
-    // F-30: invarianten `data_[0..size_)` gäller bara om ingen utanför
+    // Invarianten `data_[0..size_)` gäller bara om ingen utanför
     // medlemmarna kan ändra fälten, och om de börjar som en tom vy.
     if (f->getAccess() == AS_public && publicField.empty()) publicField = f->getNameAsString();
     if (t->isIntegerType() && !t->isBooleanType() && !t->isEnumeralType()) {
@@ -280,7 +280,7 @@ struct Uses : clang::RecursiveASTVisitor<Uses> {
 
 }  // namespace view_detail
 
-// F-30 (STN-173): varför medlemmen m i vytypen U kan bryta vyns invariant
+// STN-173: varför medlemmen m i vytypen U kan bryta vyns invariant
 // (`data_[0..size_)` är giltigt, `size()` är `size_`), eller nullopt. Fälten
 // skrivs bara i S:s former, med S:s egna satser: `U()` (tom), `U(p, n) :
 // data_(p), size_(n)`, `U(x) : data_(x.data()), size_(x.size())`,
@@ -318,7 +318,7 @@ inline std::optional<std::string> viewMemberProblem(const clang::CXXMethodDecl& 
     };
     auto bad = [&]() {
       return self + " initializes " + field(v.pointer) + " and " + field(v.size) +
-             " otherwise than S's constructors (F-30, STN-173: a pointer and its size, both from the same source)";
+             " otherwise than S's constructors (STN-173: a pointer and its size, both from the same source)";
     };
     if (sizeZero()) {
       // en tom vy: [data_, data_ + 0) är giltigt för varje pekare som
@@ -350,7 +350,7 @@ inline std::optional<std::string> viewMemberProblem(const clang::CXXMethodDecl& 
     else if (matched && (name == "[]" || name == "remove_prefix" || name == "remove_suffix") &&
              d == md.getParamDecl(0))
       return self + " changes its parameter '" + d->getNameAsString() +
-             "' (F-30, STN-173: the index or count is S's, unchanged)";
+             "' (STN-173: the index or count is S's, unchanged)";
   }
   if (!fieldWrites.empty()) {
     auto statement = [&](const Expr* f, const FieldDecl* want, BinaryOperatorKind op) -> const Stmt* {
@@ -373,7 +373,7 @@ inline std::optional<std::string> viewMemberProblem(const clang::CXXMethodDecl& 
     }
     if (!ok)
       return self + " changes " + field(view_detail::ownField(fieldWrites[0], v)) +
-             " (F-30, STN-173: only S's constructors, remove_prefix and remove_suffix change a view, in S's way)";
+             " (STN-173: only S's constructors, remove_prefix and remove_suffix change a view, in S's way)";
   }
   if (!matched) return std::nullopt;
   // S:s läsare: precis fältet.
@@ -386,12 +386,12 @@ inline std::optional<std::string> viewMemberProblem(const clang::CXXMethodDecl& 
   if (name == "size" || name == "length") {
     const Expr* r = onlyReturn();
     if (r == nullptr || view_detail::ownField(r, v) != v.size)
-      return self + " does not return " + field(v.size) + " (F-30, STN-173: S's size() is the view's size)";
+      return self + " does not return " + field(v.size) + " (STN-173: S's size() is the view's size)";
   }
   if (name == "data") {
     const Expr* r = onlyReturn();
     if (r == nullptr || view_detail::ownField(r, v) != v.pointer)
-      return self + " does not return " + field(v.pointer) + " (F-30, STN-173)";
+      return self + " does not return " + field(v.pointer) + " (STN-173)";
   }
   if (name == "empty") {
     const Expr* r = onlyReturn();
@@ -399,7 +399,7 @@ inline std::optional<std::string> viewMemberProblem(const clang::CXXMethodDecl& 
     const auto* zero = b == nullptr ? nullptr : dyn_cast<IntegerLiteral>(b->getRHS()->IgnoreParenImpCasts());
     if (b == nullptr || b->getOpcode() != BO_EQ || view_detail::ownField(b->getLHS(), v) != v.size ||
         zero == nullptr || zero->getValue() != 0)
-      return self + " is not " + field(v.size) + " == 0 (F-30, STN-173)";
+      return self + " is not " + field(v.size) + " == 0 (STN-173)";
   }
   return std::nullopt;
 }

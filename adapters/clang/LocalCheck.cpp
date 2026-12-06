@@ -496,7 +496,7 @@ class TypeRules {
     std::string cls = assumptionClass(rd, tmpl);
     return pork::withGroup("type " + tmpl, cls == tmpl ? "" : cls);
   }
-  // STN-79: summaries/std.txt markerar funktionen med `calls` (K6).
+  // STN-79: summaries/std.txt markerar funktionen med `calls`.
   bool callsNow(const std::string& qualified) const {
     return summaries_ != nullptr && summaries_->callsNow(qualified);
   }
@@ -645,7 +645,7 @@ class TypeRules {
     }
     const CXXRecordDecl* rd = c->getAsCXXRecordDecl();
     if (rd == nullptr || !rd->hasDefinition()) return false;
-    // P-58 (STN-173): en egen vytyp (`view U S`) är ett
+    // STN-173: en egen vytyp (`view U S`) är ett
     // lånevärde som S.
     if (!ctx_.getSourceManager().isInSystemHeader(rd->getLocation())) return viewOf(*rd, trust_).has_value();
     if (isGslPointerRecord(*rd)) return true;
@@ -846,8 +846,8 @@ class TypeRules {
       // inte i en objekttyp som inte är en värdetyp (en polymorf klass).
       if (f->getType()->isPointerType()) {
         if (auto w = whyNotOwningField(*f, *rd)) {
-          // P-57: skälet att ett const T*-fält inte är observerande (en graf).
-          // P-57b: med icke-const mål är skälet att fältet inte äger (STN-106)
+          // Skälet att ett const T*-fält inte är observerande (en graf).
+          // Med icke-const mål är skälet att fältet inte äger (STN-106)
           // det som säger mest (klassen ser ut som en ägare).
           if (owning_.problem(*f) != std::nullopt)
             if (auto ow = whyNotObservingField(*f, *rd))
@@ -923,7 +923,7 @@ class TypeRules {
   };
 
   // Kontextreferenserna i en objekttyp, även i baserna och i fält som är
-  // objekt (`struct HW { View w; }` med `int& r_` i View, F-8).
+  // objekt (`struct HW { View w; }` med `int& r_` i View).
   std::vector<HiddenRef> hiddenRefs(QualType t) {
     std::set<const Type*> seen;
     return hiddenRefs(t, seen);
@@ -1086,14 +1086,14 @@ class TypeRules {
       std::string field = "field '" + o.field->getNameAsString() + "' of " + name;
       if (o.field->isMutable()) return field + " is mutable";
       // STN-106: ett ägande pekarfält (RAII) är en del av värdet.
-      // P-57 (STN-172): ett observerande `const T*` är ett lån som kan vara null.
+      // STN-172: ett observerande `const T*` är ett lån som kan vara null.
       if (o.type()->isPointerType()) {
         if (auto w = whyNotOwningField(*o.field, *rd)) {
           if (owning_.problem(*o.field) == std::nullopt)
             return field + " has type " + typeName(o.type()) + *w;
           if (auto ow = whyNotObservingField(*o.field, *rd))
             return field + " has type " + typeName(o.type()) +
-                   (o.field->getType()->getPointeeType().isConstQualified() ? *ow : *w);  // P-57b
+                   (o.field->getType()->getPointeeType().isConstQualified() ? *ow : *w);
         }
         continue;
       }
@@ -1113,7 +1113,7 @@ class TypeRules {
     return std::nullopt;
   }
 
-  // P-57 (STN-172): ett observerande pekarfält `const T*`: inte ägande, T en
+  // STN-172: ett observerande pekarfält `const T*`: inte ägande, T en
   // värdetyp eller icke-polymorf objekttyp (som STN-112), inget delete av
   // fältet i klassen, inte i en union, och T når inte klassen (en graf).
   std::optional<std::string> whyNotObservingField(const FieldDecl& f, const CXXRecordDecl& rd) {
@@ -1480,7 +1480,7 @@ class Checker {
   void allowStreamReturn(const ParmVarDecl* stream) { streamReturn_ = stream; }
   void allowThisReturn() { thisReturn_ = true; }
   void allowMemberRef() { memberRef_ = true; }
-  // P-58 (STN-173): en medlem i en vytyp U (`view U S`) med samma namn och
+  // STN-173: en medlem i en vytyp U (`view U S`) med samma namn och
   // form som en i S: U:s eget pekarfält får indexeras och flyttas.
   void allowViewField(const CXXMethodDecl& m, const ViewInfo& v) {
     viewRecord_ = m.getParent();
@@ -1499,7 +1499,7 @@ class Checker {
            f->getType()->isPointerType();
   }
 
-  // F-30 (STN-173): bara S:s egna uttryck på vyns pekarfält, med S:s
+  // STN-173: bara S:s egna uttryck på vyns pekarfält, med S:s
   // parameter oförändrad (viewMemberProblem): `data_[i]` i operator[](i),
   // `data_[0]` i front(), `data_[size_ - 1]` i back(), `data_ += n` i
   // remove_prefix(n). Då är antagandet `view U S` exakt S:s förvillkor.
@@ -1531,7 +1531,7 @@ class Checker {
   }
 
   // Levande variabler efter varje uttryck i funktionens CFG (STN-57, std::move).
-  // P-30 del 2: `&x` till en lokal pekare och `[&x]` i en lambda som
+  // Undantaget (STN-17): `&x` till en lokal pekare och `[&x]` i en lambda som
   // initierar x (localInitialization har följt dem).
   void allowAliasInit(const std::set<const UnaryOperator*>& addresses,
                       std::set<std::pair<const LambdaExpr*, const VarDecl*>> captures) {
@@ -1615,7 +1615,7 @@ class Checker {
         markRead(e);
       } else if (types_.isOwnedArray(f->getType())) {
         if (auto r = arrayElements(e)) return r;
-      } else if (staticStringInit(e, f->getType())) {  // P-60
+      } else if (staticStringInit(e, f->getType())) {
       } else if (auto r = effectAllowed(e)) {  // en egen initiering, som `T x = f(y);`
         return r;
       }
@@ -1738,7 +1738,7 @@ class Checker {
                      [&] { return condition(is->getCond()); }, [&] { return stmt(is->getThen()); },
                      [&] { return stmt(is->getElse()); });
     }
-    // P-52: som i if får hela villkoret vara ett anrop med sidoeffekt. Det
+    // Som i if får hela villkoret vara ett anrop med sidoeffekt. Det
     // utvärderas helt före varje varv, som en sats först i loopen.
     if (const auto* ws = dyn_cast<WhileStmt>(s))
       return inOrder([&] { return decls(ws->getConditionVariableDeclStmt()); },
@@ -2162,7 +2162,7 @@ class Checker {
     const Expr* e;  // nullptr för en fångst (då är path satt)
     Mode mode;
     std::optional<Path> path = std::nullopt;
-    // F-22/F-27: ett pekarargument som aliasreglerna ser som `*e`: typen är
+    // Ett pekarargument som aliasreglerna ser som `*e`: typen är
     // det pekaren pekar på, vägen är path (`&x`) eller okänd.
     bool pointer = false;
   };
@@ -2236,7 +2236,7 @@ class Checker {
         u != nullptr && u->getOpcode() == UO_Deref && isa<CXXThisExpr>(stripNoOp(u->getSubExpr())))
       return Path{nullptr, {}, "*this"};
     if (std::optional<Path> owned = owningObjectPath(e, false)) return owned;  // *f (STN-106)
-    if (std::optional<Path> target = pointerTargetPath(e, false)) return target;  // *f (P-57b)
+    if (std::optional<Path> target = pointerTargetPath(e, false)) return target;  // *f
     if (const auto* subscript = dyn_cast<ArraySubscriptExpr>(e)) {
       if (const Expr* base = ownedArrayBase(*subscript)) {
         auto p = pathOf(base);
@@ -2247,7 +2247,7 @@ class Checker {
         return p;
       }
     }
-    // P-7: *c.begin(), *c.find(k): avrefererad iterator direkt ur ett std-anrop
+    // *c.begin(), *c.find(k): avrefererad iterator direkt ur ett std-anrop
     // som bara läser (access): en okänd del av c, som c.front() och v[i].
     if (const Expr* source = dereferencedIteratorSource(e)) {
       std::optional<Path> p = pathOf(cast<CXXMemberCallExpr>(source)->getImplicitObjectArgument());
@@ -2281,7 +2281,7 @@ class Checker {
         p = owned;  // f->m för ett ägande fält (STN-106): det f äger
         p->text = p->text.substr(1) + "->";
       } else if (m->isArrow()) {  // o->f: bara genom en accessor (operator->)
-        // P-7: c.find(k)->f: iteratorn direkt ur ett std-anrop som bara läser;
+        // c.find(k)->f: iteratorn direkt ur ett std-anrop som bara läser;
         // vägen går till c (iteratorns operator-> är annars accessorn, med
         // iteratortemporären som objekt, som ingen väg har).
         const Expr* object = nullptr;
@@ -2372,7 +2372,7 @@ class Checker {
     if (const auto* dr = dyn_cast<DeclRefExpr>(stripNoOp(e));
         dr != nullptr && constantStatics_.contains(dyn_cast<VarDecl>(dr->getDecl())))
       return std::nullopt;
-    // P-58 (STN-173): `return data_[i];` i en vytyps S-medlem (front, back,
+    // STN-173: `return data_[i];` i en vytyps S-medlem (front, back,
     // operator[]): en referens till ett element som vyn lånar. Vad den lever
     // längre än avgör lånemodellen.
     if (const auto* sub = dyn_cast<ArraySubscriptExpr>(e); sub != nullptr && ownViewField(sub->getBase()))
@@ -3075,7 +3075,7 @@ class Checker {
   // Granska e där den yttersta noden (genom genomskinliga omslag som
   // implicita casts och temporärer) får vara ett anrop med sidoeffekt.
   Reason effectAllowed(const Expr* e) {
-    // STN-21 (P-40): ett enda anrop med sidoeffekt någon annanstans i det
+    // STN-21: ett enda anrop med sidoeffekt någon annanstans i det
     // fullständiga uttrycket får den rätt som yttersta noden har. Övriga anrop
     // granskas som förut (utan rätten), så ett andra anrop med sidoeffekt
     // underkänns där. Annars: skälet, som meddelandet får med sig.
@@ -3095,7 +3095,7 @@ class Checker {
     return r;
   }
 
-  // STN-21 (P-40): kan anropet ändra något eller nå en port? Syntaktiskt och
+  // STN-21: kan anropet ändra något eller nå en port? Syntaktiskt och
   // försiktigt: en icke-const eller virtuell metod, en parameter T&, T&& eller
   // pekare till icke-const, variadiskt, eller ingen känd funktion.
   static bool mayHaveEffect(const FunctionDecl* fd) {
@@ -3112,7 +3112,7 @@ class Checker {
     return false;
   }
 
-  // P-52: ett anrop till en const-funktion som ändå når en port genom ett
+  // Ett anrop till en const-funktion som ändå når en port genom ett
   // argument eller objektet (`query(holder)` med `struct Holder { const
   // Port& port; }`, STN-54): en sidoeffekt som de andra. Som portEffect, men
   // utan temporärer, som inte når något utanför uttrycket. Det yttersta
@@ -3297,7 +3297,7 @@ class Checker {
   // `while (k++ < n)`). Det ändrade är en lokal variabel eller värdeparameter
   // av aritmetisk typ eller uppräkningstyp som inget i funktionen lånar
   // (unreachedBy) och vars namn inte står någon annanstans i uttrycket, och
-  // uttrycket har inget anrop med sidoeffekt (P-40). Då når inget annat i
+  // uttrycket har inget anrop med sidoeffekt. Då når inget annat i
   // uttrycket objektet, och varje ordning ger samma resultat. Annars: skälet.
   Reason innerSideEffect(const Expr* op, const Expr* target, const Expr* value, const std::string& opText) {
     const std::string base = "side effect inside expression: " + opText;
@@ -3380,7 +3380,7 @@ class Checker {
     return std::nullopt;
   }
 
-  // P-40: kan inget anrop i uttrycket nå v? En konstant, eller en lokal
+  // Kan inget anrop i uttrycket nå v? En konstant, eller en lokal
   // skalär (eller värdeparameter) som anropet inte nämner och som inget i
   // funktionen lånar: varje förekomst läses, skrivs med =, op= eller ++/--,
   // och ingen lambda fångar den med referens.
@@ -3554,7 +3554,7 @@ class Checker {
         if (auto w = types_.whyNotOwnedArray(vd->getType()))
           return "local variable '" + localName(*vd) + "' has type " + types_.typeName(vd->getType()) + *w;
         if (vd->getInit() == nullptr) {
-          if (outInitStructs_.contains(vd)) continue;  // P-30 b: skrivs helt före varje läsning
+          if (outInitStructs_.contains(vd)) continue;  // skrivs helt före varje läsning
           return notInitialized(*vd);
         }
         initializing_ = vd;
@@ -3573,7 +3573,7 @@ class Checker {
         return "local variable '" + localName(*vd) + "' has type " +
                types_.typeName(vd->getType()) + *w;
       if (!isInitialized(*vd)) {
-        if (outInitStructs_.contains(vd)) continue;  // P-30: skrivs före varje läsning (localInitialization)
+        if (outInitStructs_.contains(vd)) continue;  // skrivs före varje läsning (localInitialization)
         if (!mayBeUnassigned(*vd)) return notInitialized(*vd);
         if (maybeUnassigned_.contains(vd))
           return "local variable '" + localName(*vd) + "' may be read before it is assigned";
@@ -3589,7 +3589,7 @@ class Checker {
         init = stripNoOp(init);
         if (accessorObject(init) == nullptr && accessorRoot(init) != nullptr && pathOf(init)) markWrite(init);
       }
-      // P-7: `const auto& e = *c.begin();`, `const auto& e = c.find(k)->second;`:
+      // `const auto& e = *c.begin();`, `const auto& e = c.find(k)->second;`:
       // en const-referens läser bara genom åtkomsten (std.txt: access), som
       // `int e = *c.begin();`. Anropet ändrar inte c; att referensen förblir
       // giltig avgör lånemodellen (bindReference).
@@ -3663,7 +3663,7 @@ class Checker {
     if (const auto* w = dyn_cast<ExprWithCleanups>(init)) init = w->getSubExpr();
     init = stripNoOp(init);
     if (isa<MaterializeTemporaryExpr>(init)) return std::nullopt;
-    // P-7: `*c.begin()` har operator* som accessor (på iteratortemporären),
+    // `*c.begin()` har operator* som accessor (på iteratortemporären),
     // men vägen går till c (pathOf).
     if (auto p = pathOf(init); p && (accessorObject(init) == nullptr || dereferencedIteratorSource(init) != nullptr)) {
       if (auto r = boundUnassigned(*p)) return r;
@@ -3914,7 +3914,7 @@ class Checker {
       markRead(el);
       return expr(el);
     }
-    // P-49/STN-170: formatsträngen, också med konverteringen runt sig (fmt:s
+    // STN-170: formatsträngen, också med konverteringen runt sig (fmt:s
     // fstring är ingen värdetyp, men konstanten lånar bara literalen).
     if (formatStringFromLiteral(withoutConversions(e))) return std::nullopt;
     // Ett glvalue av objekttyp (en port, *this, en parameter T&) får användas
@@ -3950,7 +3950,7 @@ class Checker {
     // eller tom klass: en pekare eller ett fält kunde peka in i statisk lagring.
     if (const auto* c = dyn_cast<ConstantExpr>(e)) {
       if (c->isImmediateInvocation() && c->isPRValue() && constantValue(c->getType())) return std::nullopt;
-      // P-49 (STN-29): `std::format("n = {}", n)`. Formatsträngen är ett
+      // STN-29: `std::format("n = {}", n)`. Formatsträngen är ett
       // consteval-anrop med literalen som enda argument; lånemodellen ser
       // literalens statiska lagring (formatStringFromLiteral).
       if (c->isImmediateInvocation() && formatStringFromLiteral(c)) return std::nullopt;
@@ -3971,7 +3971,7 @@ class Checker {
       // STN-66: en standardinitierare är en del av konstruktionen, som en
       // initierare i konstruktorn (`std::span<const char> v{t};` lånar ett
       // annat fält: en kopia lånar originalet, STN-92).
-      if (staticStringInit(d->getExpr(), d->getField()->getType())) return std::nullopt;  // P-60
+      if (staticStringInit(d->getExpr(), d->getField()->getType())) return std::nullopt;
       if (auto r = expr(d->getExpr())) return r;
       if (usesThisExceptInitialized(d->getExpr(), *cast<CXXRecordDecl>(d->getField()->getParent()), earlierFields(*d->getField())))  // STN-104
         return "initializer of field '" + d->getField()->getNameAsString() + "' uses *this";
@@ -4002,7 +4002,7 @@ class Checker {
     }
     if (const auto* subscript = dyn_cast<ArraySubscriptExpr>(e))
       if (const Expr* base = ownedArrayBase(*subscript)) return all(expr(base), expr(subscript->getIdx()));
-    // P-58 (STN-173): `data_[i]` i en vytyps S-medlem; indexet är inom vyn
+    // STN-173: `data_[i]` i en vytyps S-medlem; indexet är inom vyn
     // (antagandet `view U S`, som S:s förvillkor).
     if (const auto* subscript = dyn_cast<ArraySubscriptExpr>(e);
         subscript != nullptr && viewFieldStep(subscript->getBase(), subscript->getIdx()))
@@ -4027,7 +4027,7 @@ class Checker {
     }
     if (const auto* ce = dyn_cast<CXXConstructExpr>(e)) {
       const CXXConstructorDecl* ctor = ce->getConstructor();
-      // P-50 (STN-21): `return r.error();`, `std::string s = c.get();`: en
+      // STN-21: `return r.error();`, `std::string s = c.get();`: en
       // kopia (T(const T&)) av hela uttrycket är ingen del av ett större
       // uttryck. Anropet körs klart först, kopieringen läser bara resultatet.
       if (effectHere && ce->getNumArgs() == 1 && ctor->isCopyConstructor() &&
@@ -4324,7 +4324,7 @@ class Checker {
         if (types_.isOwnedArray(o.field->getType())) {
           if (usesThis(init)) return "initializer of " + what + " uses *this";
           if (auto r = arrayElements(init)) return r;
-        } else if (staticStringInit(init, o.field->getType())) {  // P-60
+        } else if (staticStringInit(init, o.field->getType())) {
           continue;
         } else if (auto r = expr(init)) {
           return r;
@@ -4549,7 +4549,7 @@ class Checker {
     return true;
   }
 
-  // P-60 (STN-172): startvärdet för ett `const char*`-fält (medlems-
+  // STN-172: startvärdet för ett `const char*`-fält (medlems-
   // initierare eller standardvärde) får vara en strängliteral, eller en
   // `constexpr const char* const` som är en literal eller nullptr. Pekaren
   // lånar statiskt minne som aldrig ändras; inget annat sammanhang.
@@ -4724,7 +4724,7 @@ class Checker {
     // ==, ...) registreras inte, som i range-for: deras låneeffekter står i
     // std-sammanfattningarna och kontrolleras av lånemodellen.
     if (stdLoanOperation(callee)) return std::nullopt;
-    // STN-5 (F-29): ett anrop av en C-variadisk funktion (`...`), också en
+    // STN-5: ett anrop av en C-variadisk funktion (`...`), också en
     // betrodd. En trust-post gäller argument av de deklarerade typerna; för
     // `...` finns inga (printf läser dem ur formatsträngen). Variadiska mallar
     // är inte variadiska här: varje instans har sina parametertyper.
@@ -4792,7 +4792,7 @@ class Checker {
     // current_setting)`): de granskas som om de stod här.
     std::vector<const Expr*> evaluated = userCode_.exprs();
     for (const Expr* e : evaluated) {
-      if (staticStringInit(e, e->getType())) continue;  // P-60: ett `const char*`-startvärde
+      if (staticStringInit(e, e->getType())) continue;  // ett `const char*`-startvärde
       if (auto r = e->getType()->isConstantArrayType() ? arrayElements(e) : expr(e)) return r;
     }
     return std::nullopt;
@@ -5015,7 +5015,7 @@ class Checker {
            str->getTemplateArgs()[0].getAsType()->isCharType();
   }
 
-  // P-57b (STN-172): målet för ett observerande pekarfält f med icke-const
+  // STN-172: målet för ett observerande pekarfält f med icke-const
   // mål, i `o.f->m(...)`, `(*o.f).m(...)`, `this->f->x`: en okänd plats
   // utanför objektet. Vägen har fältet som rot (öppen): skrivningar genom
   // samma fält överlappar varandra, oavsett objekt. Om något annat når samma
@@ -5060,7 +5060,7 @@ class Checker {
     std::vector<Use> uses;
     if (c.object != nullptr) {
       std::optional<Path> p = owningObjectPath(c.object, c.arrow);
-      if (!p) p = pointerTargetPath(c.object, c.arrow);  // P-57b
+      if (!p) p = pointerTargetPath(c.object, c.arrow);
       uses.push_back({c.object, c.objectMode, p});
     }
     for (unsigned i = 0; i < c.args.size(); ++i) {
@@ -5688,7 +5688,7 @@ class Checker {
   Reason shallowConst(const CallParts& c) {
     const auto* md = dyn_cast<CXXMethodDecl>(c.callee);
     if (md == nullptr || !md->isConst() || c.object == nullptr || c.call == nullptr) return std::nullopt;
-    // P-58 (STN-173): en S-medlem i en egen vytyp ger åtkomst som S:s
+    // STN-173: en S-medlem i en egen vytyp ger åtkomst som S:s
     // (`const lib::Vector<int> w; w[0] = 2;` som med en const std::span<int>).
     bool viewMember = false;
     if (auto v = viewOf(*md->getParent(), types_.trust()); v && matchesViewMember(*md, *v)) viewMember = true;
@@ -6211,7 +6211,7 @@ class Checker {
         return "'" + name + "' to a FILE* other than stdout and stderr (STN-170)";
       ++i;
     } else if (i < c.args.size() && isOutputStreamRef(c.callee->getParamDecl(0)->getType())) {
-      // P-53: std::print(os, ...) och std::println(os, ...) ([ostream.formatted.print])
+      // std::print(os, ...) och std::println(os, ...) ([ostream.formatted.print])
       // till std::cout, std::cerr, std::clog eller en std::ostream&-parameter,
       // som för `<<` (STN-170); strömmen redovisas som `output std::cout`.
       std::string stream = standardStream(c.args[i]);
@@ -6598,7 +6598,7 @@ class Checker {
     return u.pointer ? t->getPointeeType() : t;
   }
 
-  // F-22/F-27 (STN-53, STN-55, STN-166): ett pekarargument kan peka på samma
+  // STN-53, STN-55, STN-166: ett pekarargument kan peka på samma
   // objekt som en kontextreferens, precis som referensargumentet `*p`. För
   // aliasreglerna blir det en referensanvändning: const om det utpekade är
   // const, med vägen till x för `&x` (texten `&x`), annars okänd väg.
@@ -6630,7 +6630,7 @@ class Checker {
                    const FunctionDecl* direct = nullptr) {
     for (const Use& u : uses) {
       if (u.mode == Mode::value || temporary(u)) continue;
-      // P-30: ett T&-argument till egen kod; den anropades paramInit avgör (kärnan).
+      // Ett T&-argument till egen kod; den anropades paramInit avgör (kärnan).
       if (u.e != nullptr && outArgs_.contains(u.e->IgnoreParens())) continue;
       if (std::optional<Path> p = pathOfUse(u))
         if (u.e != nullptr || !aliasUses_.contains(dyn_cast_or_null<VarDecl>(p->root)))
@@ -6907,7 +6907,7 @@ class Checker {
     if (auto it = lambdaBodies_.find(&op); it != lambdaBodies_.end()) return it->second;
     LambdaBody out;
     QualType ret = op.getReturnType();
-    // P-33 (STN-40): `[](const auto& x) -> const auto& { return x; }`: en
+    // STN-40: `[](const auto& x) -> const auto& { return x; }`: en
     // const-referens till en värdetyp, som en funktions (refReturnSource).
     bool refReturn = ret->isLValueReferenceType() && ret->getPointeeType().isConstQualified() &&
                      !types_.whyNotValue(ret->getPointeeType().getUnqualifiedType());
@@ -6957,7 +6957,7 @@ class Checker {
     return dyn_cast<LambdaExpr>(e);
   }
 
-  // STN-79 (K6, K6c): bara en std-funktion som summaries/std.txt markerar
+  // STN-79: bara en std-funktion som summaries/std.txt markerar
   // (`calls`) anropar lambdan innan den returnerar, i anroparens tråd och ett
   // anrop i taget. Aldrig en överlagring med körpolicy (std::execution::par
   // kör lambdan i flera trådar samtidigt), och aldrig utan sammanfattningar.
@@ -7050,7 +7050,7 @@ class Checker {
       const auto* vd = llvm::cast<VarDecl>(c.getCapturedVar());
       uses.push_back({nullptr, body.written.contains(vd) ? Mode::mutRef : Mode::constRef,
                       Path{vd, {}, vd->getNameAsString()}});
-      // P-30 del 2: lambdan initierar vd (localInitialization), ingen bindning före värdet.
+      // Undantaget (STN-17): lambdan initierar vd (localInitialization), ingen bindning före värdet.
       if (aliasCaptures_.contains({&le, vd})) aliasUses_.insert(vd);
     }
     Reason r = checkUses(uses, effectHere, what);
@@ -7093,19 +7093,19 @@ class Checker {
   UserCodeScan userCode_{types_.context().getSourceManager()};  // STN-67
   const VarDecl* initializing_ = nullptr;  // variabeln vars initierare granskas just nu
   bool effectOk_ = false;                  // se expr()/effectAllowed()
-  std::set<const VarDecl*> outInitStructs_;  // P-30: structar utan initierare som skrivs före läsning
-  std::set<const Expr*> outArgs_;            // P-30: T&-argument som initierar en lokal
-  std::map<const VarDecl*, std::string> outInitWhy_;  // P-30: varför en struct eller array inte godtas
+  std::set<const VarDecl*> outInitStructs_;  // structar utan initierare som skrivs före läsning
+  std::set<const Expr*> outArgs_;            // T&-argument som initierar en lokal
+  std::map<const VarDecl*, std::string> outInitWhy_;  // varför en struct eller array inte godtas
   bool pureCondition_ = false;             // STN-20: inne i villkoret i en assert
-  std::string oneCallWhy_;                 // P-40: varför inget enskilt anrop fick rätten
+  std::string oneCallWhy_;                 // varför inget enskilt anrop fick rätten
   std::string oneCallSuffix() const { return oneCallWhy_.empty() ? std::string() : " (" + oneCallWhy_ + ")"; }
   const FunctionDecl* postFunction_ = nullptr;  // granskar PORK_POST i den här funktionen
   const ParmVarDecl* postResult_ = nullptr;     // PORK_POST:s resultat
   bool inOld_ = false;                          // inuti PORK_OLD
-  const CXXRecordDecl* viewRecord_ = nullptr;  // P-58: vytypen vars medlem granskas
-  const CXXMethodDecl* viewMethod_ = nullptr;  // F-30: medlemmen med S:s form
+  const CXXRecordDecl* viewRecord_ = nullptr;  // vytypen vars medlem granskas
+  const CXXMethodDecl* viewMethod_ = nullptr;  // medlemmen med S:s form
   ViewInfo viewInfo_;
-  std::string viewLabel_;                       // P-58: "view U S"
+  std::string viewLabel_;                       // "view U S"
   std::set<const Expr*> effectGranted_;    // STN-85: inre anrop som får ha sidoeffekt (eraseRemove)
   std::map<const VarDecl*, Path> refs_;    // lokala referenser -> vad de är bundna till
   std::map<const BindingDecl*, Path> bindingPaths_;
@@ -7121,8 +7121,8 @@ class Checker {
   const ParmVarDecl* streamReturn_ = nullptr;  // se allowStreamReturn
   const FunctionDecl* analysed_ = nullptr;          // allowUnassigned
   std::set<const VarDecl*> maybeUnassigned_;        // kan läsas otilldelade (clang)
-  std::set<std::pair<const LambdaExpr*, const VarDecl*>> aliasCaptures_;  // P-30 del 2
-  std::set<const VarDecl*> aliasUses_;  // P-30 del 2: under lambdaCall
+  std::set<std::pair<const LambdaExpr*, const VarDecl*>> aliasCaptures_;  // pekare/lambda
+  std::set<const VarDecl*> aliasUses_;  // pekare/lambda: under lambdaCall
   std::set<const VarDecl*> unassigned_;             // deklarerade utan initierare
   std::set<const VarDecl*> caughtNames_;            // STN-175: hanterarnas undantagsobjekt
   std::set<const UnaryOperator*> addressBeforeAssigned_;  // &x innan x säkert tilldelats (STN-17)
@@ -7194,7 +7194,7 @@ std::optional<std::set<const UnaryOperator*>> addressBeforeAssigned(const Functi
   std::function<void(const Stmt*)> memsets = [&](const Stmt* st) {
     if (st == nullptr) return;
     if (const auto* c = dyn_cast<CallExpr>(st); c != nullptr && wholeWrite(*c))
-      for (unsigned i = 0; i < 2; ++i)  // memcpy: `&y` läses, P-30 kräver att y har ett värde
+      for (unsigned i = 0; i < 2; ++i)  // memcpy: `&y` läses, STN-17 kräver att y har ett värde
         if (const auto* u = dyn_cast<UnaryOperator>(c->getArg(i)->IgnoreParenImpCasts())) memsetAddresses.insert(u);
     for (const Stmt* k : st->children()) memsets(k);
   };
@@ -7247,13 +7247,13 @@ std::optional<std::set<const UnaryOperator*>> addressBeforeAssigned(const Functi
   return found;
 }
 
-// P-30 (STN-17): skrivs varje del av en variabel innan den läses?
+// STN-17: skrivs varje del av en variabel innan den läses?
 // Delarna: "" för en skalär, fälten för en struct med bara skalära fält (inga
 // baser, ingen union). Andra typer följs inte (nullopt).
 std::optional<std::set<std::string>> initParts(QualType t) {
   t = t.getCanonicalType().getUnqualifiedType();
   if (t->isIntegralOrEnumerationType() || t->isRealFloatingType()) return std::set<std::string>{""};
-  // P-30 b: en array av skalärer är en del; bara en loop som fyller den (eller
+  // En array av skalärer är en del; bara en loop som fyller den (eller
   // ett T&-argument) skriver den.
   if (const auto* at = dyn_cast<ConstantArrayType>(t.getTypePtr())) {
     QualType e = at->getElementType();
@@ -7310,8 +7310,8 @@ struct InitResult {
   std::map<const VarDecl*, std::string> violation;  // första användningen före skrivning
   std::set<const VarDecl*> unwrittenAtExit;          // någon del oskriven vid utgången
   std::vector<OutArg> outArgs;                       // lokal som T&-argument där den inte är skriven
-  std::set<const VarDecl*> byLoop;                   // P-30 b: skrivs av en loop som alltid går
-  // P-30 del 2: skalärer som får sitt värde genom en lokal pekare (`int* p =
+  std::set<const VarDecl*> byLoop;                   // skrivs av en loop som alltid går
+  // Undantaget (STN-17): skalärer som får sitt värde genom en lokal pekare (`int* p =
   // &x; *p = 1;`, adressen `&x`) eller genom en const lokal lambda som fångar
   // dem med `&` och skriver dem på varje väg (fångsten). Gäller bara om x
   // saknar violation.
@@ -7325,7 +7325,7 @@ struct InitResult {
 // till egen kod (outArgument; om det håller avgör den anropades paramInit).
 // Allt annat som nämner v (en läsning, `v += 1`, `++v`, ett annat argument, en
 // lambdafångst) kräver att det det når är skrivet. En lokals deklaration nollar.
-// P-30 b: nämner s variabeln v (också i en lambda)?
+// Nämner s variabeln v (också i en lambda)?
 bool mentions(const Stmt* s, const VarDecl* v) {
   if (s == nullptr) return false;
   if (const auto* d = dyn_cast<DeclRefExpr>(s); d != nullptr && d->getDecl() == v) return true;
@@ -7359,7 +7359,7 @@ bool onlyRead(const Stmt* s, const VarDecl* i) {
   return std::ranges::all_of(s->children(), [&](const Stmt* k) { return onlyRead(k, i); });
 }
 
-// P-30 b: `for (int i = c0; i < c1; ++i)` (eller `<=`, `i++`) med heltals-
+// `for (int i = c0; i < c1; ++i)` (eller `<=`, `i++`) med heltals-
 // konstanter c0 < c1 (c0 <= c1 för `<=`) och i bara läst i kroppen går minst
 // ett varv. Står en tilldelning `x = e` (x en skalär) eller `a[i] = e` (a en
 // array med N element, c0 == 0, gränsen N) överst i kroppen, utan hopp och
@@ -7436,7 +7436,7 @@ std::set<const VarDecl*> loopWrites(const ForStmt& f, const std::map<const VarDe
   return out;
 }
 
-// P-30 c: ett anrop som std.txt säger fyller sitt intervall (`fills`) över
+// Ett anrop som std.txt säger fyller sitt intervall (`fills`) över
 // hela arrayen a: `std::fill(std::begin(a), std::end(a), v)` eller
 // `std::ranges::fill(a, v)`. Ger a och namnen på a i intervallet.
 std::optional<std::pair<const VarDecl*, std::vector<const DeclRefExpr*>>> fillsWhole(
@@ -7487,8 +7487,8 @@ InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*,
   }
   prepareCfg(*cfg);
   ParentMap& pm = ac->getParentMap();
-  std::map<const DeclStmt*, std::set<const VarDecl*>> loopInit;  // P-30 b
-  std::map<const CallExpr*, const VarDecl*> fillCalls;            // P-30 c
+  std::map<const DeclStmt*, std::set<const VarDecl*>> loopInit;
+  std::map<const CallExpr*, const VarDecl*> fillCalls;
   std::set<const DeclRefExpr*> fillRefs;
   std::function<void(const Stmt*)> loops = [&](const Stmt* st) {
     if (st == nullptr || isa<LambdaExpr>(st)) return;
@@ -7648,17 +7648,17 @@ InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*,
             if (const auto* v = dyn_cast<VarDecl>(c.getCapturedVar()); v != nullptr && targets.contains(v) && record &&
                                                                      !res.violation.contains(v)) {
               if (auto it = lambdaInits.find(le); it != lambdaInits.end() && it->second.contains(v)) {
-                res.viaLambda[v].insert(le);  // P-30 del 2: anropet skriver v
+                res.viaLambda[v].insert(le);  // pekare/lambda: anropet skriver v
                 continue;
               }
               res.violation[v] = "is captured by a lambda";
             }
-      // P-30 del 2: `f()` för en sådan lambda skriver det den initierar.
+      // Undantaget (STN-17): `f()` för en sådan lambda skriver det den initierar.
       if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(st); oc != nullptr && oc->getOperator() == OO_Call && oc->getNumArgs() >= 1)
         if (const auto* d = dyn_cast<DeclRefExpr>(oc->getArg(0)->IgnoreParenImpCasts()))
           if (auto it = lambdaOf.find(dyn_cast<VarDecl>(d->getDecl())); it != lambdaOf.end())
             for (const VarDecl* x : lambdaInits.at(it->second)) all(s, x);
-      // P-30 del 2: `*p = e` skriver x; `*p` läst kräver att x är skriven.
+      // Undantaget (STN-17): `*p = e` skriver x; `*p` läst kräver att x är skriven.
       if (const auto* bo = dyn_cast<BinaryOperator>(st); bo != nullptr && bo->getOpcode() == BO_Assign)
         if (const auto* u = dyn_cast<UnaryOperator>(bo->getLHS()->IgnoreParens()); u != nullptr && u->getOpcode() == UO_Deref)
           if (const auto* d = dyn_cast<DeclRefExpr>(u->getSubExpr()->IgnoreParenImpCasts()))
@@ -7692,8 +7692,8 @@ InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*,
             }
       const auto* d = dyn_cast<DeclRefExpr>(st);
       const VarDecl* v = d != nullptr ? target(d) : nullptr;
-      if (v == nullptr || fillRefs.contains(d)) continue;  // P-30 c: intervallet i en fill läses inte
-      if (aliasRefs.contains(d)) continue;                // P-30 del 2: `&x`, fångsten `[&x]`
+      if (v == nullptr || fillRefs.contains(d)) continue;  // intervallet i en fill läses inte
+      if (aliasRefs.contains(d)) continue;                // pekare/lambda: `&x`, fångsten `[&x]`
       auto [child, parent] = up(d);
       // Skrivningar och utargument hanteras vid sin förälder ovan.
       if (const auto* bo = dyn_cast_or_null<BinaryOperator>(parent);
@@ -7718,7 +7718,7 @@ InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*,
       // STN-17 (memset): en struct som följs som en enda del ("") är skriven
       // helt; läsningen av ett fält i den är då också skriven.
       if (!ok && targets.at(v).parts.contains("") && s.contains({v, ""})) ok = true;
-      // P-30 b: `a[k] = e` utanför en loop som fyller a skriver ett element.
+      // `a[k] = e` utanför en loop som fyller a skriver ett element.
       if (const auto* c = dyn_cast_or_null<ImplicitCastExpr>(parent);
           !ok && record && !res.violation.contains(v) && c != nullptr && c->getCastKind() == CK_ArrayToPointerDecay)
         if (const auto* as = dyn_cast_or_null<ArraySubscriptExpr>(up(c).second))
@@ -7785,15 +7785,15 @@ InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*,
   return res;
 }
 
-// P-30 (STN-17), anroparen: lokala utan initierare (skalärer, och structar
+// STN-17, anroparen: lokala utan initierare (skalärer, och structar
 // med trivial standardkonstruktor) som får sitt värde genom ett T&-argument.
 struct LocalInit {
   std::set<const VarDecl*> structs;     // structar och arrayer som aldrig läses före en skrivning
-  std::set<const VarDecl*> loopScalars;  // P-30 b: skalärer som en loop skriver före varje läsning
+  std::set<const VarDecl*> loopScalars;  // skalärer som en loop skriver före varje läsning
   std::map<const VarDecl*, std::string> why;  // struct eller array som läses före skrivning: var
   std::set<const Expr*> outArgs;        // T&-argumenten (DeclRefExpr) till egen kod
   std::vector<FunctionFacts::OutCall> conditions;
-  // P-30 del 2: skalärer som får sitt värde genom en lokal pekare eller en
+  // Undantaget (STN-17): skalärer som får sitt värde genom en lokal pekare eller en
   // lambda, med de `&x` och lambdor som då är tillåtna.
   std::set<const VarDecl*> aliasScalars;
   std::set<const UnaryOperator*> aliasAddresses;
@@ -8521,14 +8521,14 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
   if (streamReturn != nullptr) checker.allowStreamReturn(streamReturn);
   if (thisReturn) checker.allowThisReturn();
   if (memberRef) checker.allowMemberRef();
-  if (const auto* md = dyn_cast<CXXMethodDecl>(&fd))  // P-58 (STN-173)
+  if (const auto* md = dyn_cast<CXXMethodDecl>(&fd))  // STN-173
     if (auto v = viewOf(*md->getParent(), types.trust())) {
-      if (auto r = viewMemberProblem(*md, *v)) return r;  // F-30
+      if (auto r = viewMemberProblem(*md, *v)) return r;
       if (matchesViewMember(*md, *v)) checker.allowViewField(*md, *v);
     }
   LocalInit init = localInitialization(fd, summaries);
   if (auto maybe = maybeUnassignedLocals(fd)) {
-    // P-30 b: clangs analys ser inte att en loop med konstanta gränser går
+    // Clangs analys ser inte att en loop med konstanta gränser går
     // minst ett varv; localInitialization har visat att den skriver först.
     if (init.cfg)
       for (const VarDecl* v : init.loopScalars) maybe->erase(v);

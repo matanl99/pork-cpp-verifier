@@ -77,7 +77,7 @@ VerdictParts verdictParts(const Verdict& v, const std::vector<std::string>& requ
       bool bronze = v.bronze && !notBronze;
       p.mark = silver ? Mark::silver : bronze ? Mark::bronze : Mark::stone;
       p.word = paint(look.color, kGreen, silver ? "silver" : bronze ? "bronze" : "stone");
-      if (silver && !v.proverNote.empty()) os += " (" + v.proverNote + ")";  // P-54
+      if (silver && !v.proverNote.empty()) os += " (" + v.proverNote + ")";
       bool said = false;
       if (notBronze) {
         os += ": " + paint(look.color, kBold, "not bronze") + ": " + *v.bronze;

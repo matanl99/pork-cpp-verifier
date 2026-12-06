@@ -75,7 +75,7 @@ struct DispatchCall {
 // Eget program: i samma program som beviset gjorde den cbmc mångdubbelt långsammare.
 inline constexpr const char* kSatisfiableMarker = "pork: preconditions are satisfiable";
 
-// Självtest av räckvidden (F-18): ett eget program med PORK_REACH_<namn>
+// Självtest av räckvidden: ett eget program med PORK_REACH_<namn>
 // definierat, där varje sats i funktionen har __CPROVER_assert(0, "<markör>
 // <namn> <id>"). En markör som inte misslyckas nås aldrig inom modellens
 // gränser (--vector-bound, --unwind), och då är beviset tomt för den delen.
@@ -86,7 +86,7 @@ inline constexpr const char* kReachMarker = "pork: reached";
 // Domen säger felet utan "cannot translate to C:" (core/Silver.cpp).
 inline constexpr std::string_view kModelLimit = "pork model limit: ";
 
-// Ett bevisprogram: inte ett självtest (nåbarhet F-18, förvillkoren) eller ett
+// Ett bevisprogram: inte ett självtest (nåbarheten, förvillkoren) eller ett
 // beroendeorakel, där en FAILURE är ett svar och inte ett fel.
 inline constexpr const char* kOracleMarker = "pork flow oracle";
 inline bool isProofProgram(std::string_view program) {
@@ -128,13 +128,13 @@ struct CFunction {
   std::string definition;  // PORK_PRE kontrolleras (så anropas funktionen)
   std::string entry;       // PORK_PRE antas, plus pork_harness() som anropar med godtyckliga indata
   std::string satisfiable;  // självtest (eget program): förvillkoren antas, sedan kSatisfiableMarker; tomt = inga förvillkor
-  std::vector<ReachPoint> reach;  // F-18: markörerna i definitionen, i id-ordning
+  std::vector<ReachPoint> reach;  // markörerna i definitionen, i id-ordning
   std::map<std::string, std::string> contracts;  // C-namn på anropade kontrakt -> C++-namn
   std::set<std::string> assumptions;  // modellens gränser, t.ex. "std::vector size <= 16"
   // SLV-70: modellen begränsar indata eller tillstånd (en storlek <= --vector-bound).
   // Utan det täcker modellen alla indata, och en sats som aldrig nås är död.
   bool bounded = false;
-  // F-24: testramens indata har en storleksgräns (roten i ett bevis), och
+  // Testramens indata har en storleksgräns (roten i ett bevis), och
   // godtyckligt tillstånd i kroppen eller kontraktet (havoc efter ett kontrakt
   // eller en dispatch) har det. En inlinad funktions egen testram är inte med
   // i anroparens bevis.
@@ -235,7 +235,7 @@ struct FunctionFacts {
   // Anrop i ett uttryck på objekt/argument med icke-const kontextreferens:
   // usr -> skälet, som gäller om den anropade (transitivt) skriver dolt.
   std::map<std::string, std::string> readOnlyCalls;
-  // P-30 (STN-17): T&-parametrar (index, utan this) och om funktionen skriver
+  // STN-17: T&-parametrar (index, utan this) och om funktionen skriver
   // hela parametern på varje normal väg innan den läser den: "" = ja, annars
   // varför inte ("reads 'out' before writing it"). Saknas: inte en sådan parameter.
   std::map<unsigned, std::string> paramInit;
@@ -250,7 +250,7 @@ struct FunctionFacts {
     bool operator==(const OutCall&) const = default;
   };
   std::vector<OutCall> outCalls;
-  // P-31 över enheter (STN-89): `std::unique_ptr<T>&`-parametrarna (index) som
+  // Över enheter (STN-89): `std::unique_ptr<T>&`-parametrarna (index) som
   // funktionen enligt lånemodellen aldrig lämnar tomma.
   std::set<unsigned> keptOwners;
   // Anrop där lånemodellen antog att ett `std::unique_ptr<T>&`-argument till en
@@ -263,7 +263,7 @@ struct FunctionFacts {
   std::optional<FlowGraph> flow;
   // Silver: C-översättningen eller varför den inte gick. nullopt = inte översatt.
   std::optional<std::expected<CFunction, std::string>> c;
-  // P-59: virtuella anrop på *this i konstruktorns eller destruktorns kropp,
+  // Virtuella anrop på *this i konstruktorns eller destruktorns kropp,
   // som inte når härledda klassers overrides (C++ Core Guidelines C.82).
   std::vector<Warning> warnings;
 };
@@ -306,7 +306,7 @@ struct TrustList {
   // STN-152: `arguments f`: f är betrodd och skriver bara genom sina argument,
   // som en std-funktion (STN-109). Också i `names`.
   std::set<std::string> argumentsOnly;
-  // P-58 (STN-173): `view U S`: U -> S (std::basic_string_view eller std::span).
+  // STN-173: `view U S`: U -> S (std::basic_string_view eller std::span).
   std::map<std::string, std::string> views;
   // STN-4: `type X` ur användarens trust-filer (inte den inbyggda): en rad
   // som inte namnger någon bibliotekstyp i de analyserade källorna ger en varning.
@@ -341,7 +341,7 @@ struct Verdict {
   Kind kind = Kind::stone;
   std::string reason;                 // notStone: varför; stone: varför inte silver ("" = ej prövad)
   std::set<std::string> assumptions;  // stone/silver: betrodda funktioner den vilar på (transitivt)
-  std::string proverNote{};           // silver: hur beviset kom till, om inte som vanligt (P-54)
+  std::string proverNote{};           // silver: hur beviset kom till, om inte som vanligt
 
   std::string modelInputs{};
   std::vector<ReachPoint> deadCode{};  // SLV-70: död kod som inte kan ge ett körtidsfel (varning)

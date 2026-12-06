@@ -214,7 +214,7 @@ bool isGslPointer(const CXXRecordDecl* rd) {
 
 bool inStd(const Decl& d) {
   for (const DeclContext* dc = d.getDeclContext(); dc != nullptr; dc = dc->getParent())
-    // P-48: `extern "C++" { namespace std {` (libstdc++:s <cmath>/<math.h>
+    // `extern "C++" { namespace std {` (libstdc++:s <cmath>/<math.h>
     // öppnar namnrymden så först) är också på toppnivå: länkspecifikationen
     // är transparent.
     if (const auto* ns = dyn_cast<NamespaceDecl>(dc);
@@ -466,7 +466,7 @@ struct Summary {
   std::set<Place> absoluteWrites;
   // Skrivningar genom det plats `slot` håller (ett pekarfält i en parameter
   // eller *this): vägen börjar med [*], som Ret::held. Anroparen ändrar det
-  // operanden håller, och aliasregeln (G3) ser skrivningen (F-8).
+  // operanden håller, och aliasregeln (G3) ser skrivningen.
   std::set<std::pair<unsigned, Path>> heldWrites;
   struct Ret {
     int slot;     // -1: `place` är absolut
@@ -498,7 +498,7 @@ struct Summary {
 
 }  // namespace
 
-// P-31 över enheter: ett körläge där ett `std::unique_ptr<T>&`-argument till
+// Över enheter: ett körläge där ett `std::unique_ptr<T>&`-argument till
 // en egen funktion utan definition i TU:n antas behållet (inte tömt). Varje
 // sådant antagande blir ett villkor som kärnan prövar mot den anropades
 // sammanfattning (keptOwnerParams).
@@ -526,7 +526,7 @@ namespace {
 
 // --- Liveness ----------------------------------------------------------------
 
-// F-9: clang räknar `r = 3` som en definition av r, inte en användning, också
+// Clang räknar `r = 3` som en definition av r, inte en användning, också
 // när r är en referens: då är tilldelningen en skrivning genom r, och lånet r
 // bär måste leva till den (`int& r = v[0]; v.push_back(1); r = 3;`). För
 // referensvariabler som tilldelas räknas här varje förekomst som en
@@ -626,16 +626,16 @@ struct State : std::map<const VarDecl*, std::set<int>> {
   std::map<int, Place> heldOutside;
   std::set<Place> empty;
   std::set<Place> full;
-  // P-31: platser som funktionen själv kan ha tömt (en flytt, reset, en
+  // Platser som funktionen själv kan ha tömt (en flytt, reset, en
   // tilldelning, ett anrop, konstruktorns okonstruerade fält), till skillnad
   // från en kontroll (`if (p)`) som bara säger att platsen redan var tom.
   // Växer bara. Sammanfattningens exitEmpty tar bara med dessa.
   std::set<Place> emptied;
   bool outsideEmpty = false;
-  // STN-54/F-14: ett anrop som når en port kan tömma allt utanför funktionen
+  // STN-54: ett anrop som når en port kan tömma allt utanför funktionen
   // (parametrarnas mål, *this) tills det kontrolleras igen.
   bool externalEmpty = false;
-  // P-32 (STN-112): vektorer, spans och vyer som säkert inte är tomma (efter
+  // STN-112: vektorer, spans och vyer som säkert inte är tomma (efter
   // en kontroll, eller en span ur ett icke-tomt objekt). Bara för data(): en
   // ändring av platsen glömmer det (LoanChecker::forgetChanged).
   std::set<Place> nonEmpty;
@@ -1480,7 +1480,7 @@ class LoanChecker {
   // av iteratorer och objekt, dör.
   void change(const Place& p, const Stmt* at, const State& s, bool keepsPointees = false,
               bool keepsAddresses = false) {
-    changed_.push_back(p);  // P-32: en ändring glömmer att platsen inte är tom
+    changed_.push_back(p);  // en ändring glömmer att platsen inte är tom
     if (checking_) recordWrite(p, (keepsPointees ? kKeepsPointees : 0) | (keepsAddresses ? kKeepsAddresses : 0));
     if (!checking_ || error_) return;
     for (const auto& [id, holder] : s.heldOutside)
@@ -1831,7 +1831,7 @@ class LoanChecker {
         if (t->isPointerType() && last != nullptr) {
           // Ett pekarfält i en parameter eller *this pekar på det den håller
           // (som för en värdeparameter): en skrivning genom det är en skrivning
-          // genom parametern, och aliasregeln vid anropet ser den (G3, F-8).
+          // genom parametern, och aliasregeln vid anropet ser den (G3).
           // Annars: sin egen rot (som en referensmedlem).
           bool writable = !t->getPointeeType().isConstQualified();
           if (Root h = holderRoot(p.place); !(h == kOutside))
@@ -1848,7 +1848,7 @@ class LoanChecker {
         else if (fields.empty()) out.push_back({opened(p.place), p.exclusive, -1});
         continue;
       }
-      // P-60 (STN-172): en constexpr-pekare till en strängliteral håller ett
+      // STN-172: en constexpr-pekare till en strängliteral håller ett
       // lån av statiskt minne som aldrig ändras.
       if (const auto* vd = dyn_cast_or_null<VarDecl>(p.place.root.decl);
           p.place.root.kind == Root::staticStorage && p.place.path.empty() && vd != nullptr &&
@@ -1970,7 +1970,7 @@ class LoanChecker {
       // som x.data(). Formen (samma x, bara som intervall eller i ==, !=, -)
       // prövar LocalCheck.
       if (endPointer(b)) return values(pointer, s);
-      // P-58 (STN-173): `data_ + n` på en vytyps eget pekarfält (LocalCheck
+      // STN-173: `data_ + n` på en vytyps eget pekarfält (LocalCheck
       // godtar det bara i S-medlemmar): samma lån som fältet.
       if (const auto* m = dyn_cast<MemberExpr>(strip(pointer));
           m != nullptr && isa<FieldDecl>(m->getMemberDecl()) && isa<CXXThisExpr>(strip(m->getBase())) &&
@@ -1984,7 +1984,7 @@ class LoanChecker {
     if (isa<CXXScalarValueInitExpr>(e) && e->getType()->isPointerType()) return {};
     if (isa<ImplicitValueInitExpr>(e)) return {};
     if (isa<SourceLocExpr, StringLiteral, PredefinedExpr>(e)) return {{{rootOf(e, Root::staticStorage), {}}, false}};
-    // P-49 (STN-29): `std::format("n = {}", n)`. Formatsträngen är en
+    // STN-29: `std::format("n = {}", n)`. Formatsträngen är en
     // konstant std::format_string från en literal; den lånar bara literalen.
     if (formatStringFromLiteral(e)) return {{{rootOf(e, Root::staticStorage), {}}, false}};
     if (!types_.loanBearing(e->getType())) return {};
@@ -2148,7 +2148,7 @@ class LoanChecker {
     }
     for (unsigned i = first; i < c->getNumArgs(); ++i) {
       unsigned p = i - first;
-      // P-49/STN-170: formatsträngen är en konstant som bara lånar en literal:
+      // STN-170: formatsträngen är en konstant som bara lånar en literal:
       // inga lån av programmets data, inget som kan vara tomt.
       if (formatStringFromLiteral(withoutConversions(c->getArg(i)))) continue;
       // STN-170, STN-171: `std::cout << a`, `std::cin >> x`, getline(in, s):
@@ -2158,7 +2158,7 @@ class LoanChecker {
       if (i == 0 && streamOutsideProgram(c)) continue;
       // STN-170: `std::println(stderr, ...)`: strömmen är ingen plats i
       // programmets data (LocalCheck har prövat att den är stdout/stderr).
-      // P-53: `std::println(std::cout, ...)`, `std::print(os, ...)` med en
+      // `std::println(std::cout, ...)`, `std::print(os, ...)` med en
       // std::ostream&-parameter: strömmen är ingen plats heller (som för `<<`).
       if (i == 0 && fd != nullptr &&
           (standardFile(c->getArg(0)) || !standardStream(c->getArg(0)).empty() ||
@@ -2210,7 +2210,7 @@ class LoanChecker {
 
   bool operandLoanBearing(const Operand& o) { return types_.loanBearing(operandType(o)); }
 
-  // F-17: en std-klass som varken är [[gsl::Owner]] eller [[gsl::Pointer]]
+  // En std-klass som varken är [[gsl::Owner]] eller [[gsl::Pointer]]
   // och bär lån bara genom sina egna fält, inte genom mallargumenten
   // (std::basic_ostringstream<char>, std::basic_stringbuf<char>) och har en
   // egen destruktor: fälten pekar in i lagring som objektet äger.
@@ -2456,7 +2456,7 @@ class LoanChecker {
       if (pointerLike) {
         // En iterator e.d.: resultatet pekar dit operanden pekar.
         got = o.object && !o.e->getType()->isPointerType() ? heldBy(o.e, s) : values(o.e, s);
-        // F-17: en std-klass som bär lån bara genom sina egna fält (en
+        // En std-klass som bär lån bara genom sina egna fält (en
         // strängström: pekare in i sin egen buffert) äger också lagring;
         // `os.view()` lånar den, som en behållare.
         if (o.object && internalStorage(operandType(o)))
@@ -3099,7 +3099,7 @@ class LoanChecker {
         if (auto d = differentObjects(compared[0], compared[1]))
           return fail(call, "compares '" + d->first + "' with '" + d->second + "', which are not known to be the same object");
     }
-    // STN-136 (F-20): j - i för två iteratorer kräver samma sekvens
+    // STN-136: j - i för två iteratorer kräver samma sekvens
     // ([iterator.requirements.general]); it - n har bara en lånebärande operand.
     if (fd != nullptr && fd->getOverloadedOperator() == OO_Minus && compared.size() == 2 && ops.size() == 2 &&
         !compared[0].empty() && !compared[1].empty())
@@ -3217,7 +3217,7 @@ class LoanChecker {
           continue;
         }
         if (w.loanSet) continue;
-        // P-57: ett observerande pekarfält i det anropet skriver kan vara null efteråt.
+        // Ett observerande pekarfält i det anropet skriver kan vara null efteråt.
         {
           std::vector<const FieldDecl*> path;
           std::vector<std::vector<const FieldDecl*>> obs;
@@ -3267,7 +3267,7 @@ class LoanChecker {
             }
           continue;
         }
-        // P-31 över enheter: ett `std::unique_ptr<T>&`-argument till en egen
+        // Över enheter: ett `std::unique_ptr<T>&`-argument till en egen
         // funktion utan definition här antas behållet, som ett villkor på den
         // anropades sammanfattning (kärnan prövar det).
         if (keptAssumption(call, fd, o, w.operand - firstArg, w.places)) continue;
@@ -3346,10 +3346,10 @@ class LoanChecker {
     }
     if (port && effect == Effect::standard) {
       changeOutside(call, s, calleeName(fd));
-      // F-14: implementationen kan också tömma det (`u_.reset()` genom en
+      // Implementationen kan också tömma det (`u_.reset()` genom en
       // kontextreferens); en vakt före anropet gäller inte efter det.
       std::erase_if(s.full, [](const Place& f) { return external(f.root); });
-      std::erase_if(s.nonEmpty, [](const Place& f) { return external(f.root); });  // P-32
+      std::erase_if(s.nonEmpty, [](const Place& f) { return external(f.root); });
       s.externalEmpty = true;
     }
     // insert(p, x): skrivningen genom positionen flyttar också bara elementen.
@@ -3774,7 +3774,7 @@ class LoanChecker {
   // kontrolleras mot. Lokala variabler och temporärer är inte tomma om inget
   // har gjort dem tomma (konstruktionen sätter tillståndet).
 
-  // P-31 över enheter: får (och gör) körläget antagandet för argument `index`?
+  // Över enheter: får (och gör) körläget antagandet för argument `index`?
   bool keptAssumption(const Expr* call, const FunctionDecl* fd, const Operand& o, std::size_t index,
                       const std::vector<PlaceRef>& places) {
     if (kept_ == nullptr || fd == nullptr || o.object || !isa<CallExpr>(call) || places.empty()) return false;
@@ -3994,7 +3994,7 @@ class LoanChecker {
           return true;
       return false;
     }
-    // P-57: en egen klass med observerande pekarfält: lånen den håller är
+    // En egen klass med observerande pekarfält: lånen den håller är
     // fältens mål (och det andra lånebärande fält håller), inget okänt element.
     if (!sm_.isInSystemHeader(rd->getLocation()) &&
         std::ranges::any_of(rd->fields(), [&](const FieldDecl* f) { return observingField(f) != nullptr; }) &&
@@ -4066,7 +4066,7 @@ class LoanChecker {
   }
 
   // Platsen själv kan vara tom.
-  // F-26 (STN-99, STN-22): en const variabel med statisk lagring och konstant
+  // STN-99, STN-22: en const variabel med statisk lagring och konstant
   // initiering. En ägare i den (unique_ptr, vector, string) kan inte ha fått
   // lagring vid konstant initiering och kan inte ändras: den är tom, alltid.
   static bool constantStatic(const Root& r) {
@@ -4098,7 +4098,7 @@ class LoanChecker {
     s.emptied.insert(p);
   }
 
-  // P-31: en kontroll säger att platsen är tom på grenen, men funktionen har
+  // En kontroll säger att platsen är tom på grenen, men funktionen har
   // inte tömt den.
   static void testedEmpty(const Place& p, State& s) {
     std::erase_if(s.full, [&](const Place& f) { return covers(p, f); });
@@ -4147,7 +4147,7 @@ class LoanChecker {
     for (const Place& e : x.empty) {
       std::optional<int> slot = emptySlot(e.root);
       if (!slot || e.root.kind == Root::object) continue;
-      // P-31: bara kontrollerad, inte tömd: platsen är som vid ingången.
+      // Bara kontrollerad, inte tömd: platsen är som vid ingången.
       if (std::ranges::none_of(x.emptied, [&](const Place& d) { return overlap(d, e); })) continue;
       if (*slot >= 0) record_.exitEmpty.insert({static_cast<unsigned>(*slot), relPath(e)});
       else if (*slot == -1) record_.exitEmptyAbs.insert(absolute(e));
@@ -4570,7 +4570,7 @@ class LoanChecker {
     if (const auto* dr = dyn_cast<DeclRefExpr>(e); dr != nullptr && dr->getType()->isArrayType()) return Null::no;
     if (const auto* u = dyn_cast<UnaryOperator>(e); u != nullptr && u->getOpcode() == UO_AddrOf) return Null::no;
     if (const auto* mc = dyn_cast<CXXMemberCallExpr>(e); viewData(mc))
-      return knownNonEmpty(mc->getImplicitObjectArgument(), s) ? Null::no : Null::maybe;  // P-32
+      return knownNonEmpty(mc->getImplicitObjectArgument(), s) ? Null::no : Null::maybe;
     if (const auto* mc = dyn_cast<CXXMemberCallExpr>(e)) {
       if (libraryRuleImpl(ctx_.lib, mc->getMethodDecl()).resultNullIfEmpty) {
         // Som requireFull: kanske tom = kanske null; varken känd full eller
@@ -4606,7 +4606,7 @@ class LoanChecker {
       }
       return out;
     }
-    // P-57 (STN-172): ett observerande pekarfält: null tills ett test eller en
+    // STN-172: ett observerande pekarfält: null tills ett test eller en
     // tilldelning säger annat, också i en parameter och i *this (inget krav).
     if (const FieldDecl* of = observingMember(e); of != nullptr && e->isGLValue()) {
       if (neverNullField(*of)) return Null::no;
@@ -4618,9 +4618,9 @@ class LoanChecker {
     }
     // STN-120: ett pekarfält (i en std-typ: `pr.first`, ett tupelelement via
     // ett fält) är kanske null, också i en parameter: inget krav vid ingången,
-    // eftersom anroparen inte kontrolleras mot ett sådant (F-23:
-    // `b_second(PP{&a, nullptr})` och `p.first = nullptr` efter ett test gav
-    // förut ett krav på anroparen). Ett test räknas inte: modellen följer inte
+    // eftersom anroparen inte kontrolleras mot ett sådant (förut gav
+    // `b_second(PP{&a, nullptr})` och `p.first = nullptr` efter ett test
+    // ett krav på anroparen). Ett test räknas inte: modellen följer inte
     // fältets värde genom tilldelning av fältet eller hela objektet.
     // Ett pekarfält i en egen typ avvisar typreglerna redan (S3); där gäller
     // det gamla (krav vid ingången), så att lånemodellens egna skäl syns.
@@ -4678,7 +4678,7 @@ class LoanChecker {
       if (const auto* m = dyn_cast<CXXMethodDecl>(callee); m != nullptr && m->isInstance()) {
         // data() är null för en tom vektor, vy eller span ([vector.data],
         // [string.view.cons], [span.cons]); en sträng har alltid sin NUL
-        // ([string.accessors]). Raderna med resultNullIfEmpty (P-32) följer
+        // ([string.accessors]). Raderna med resultNullIfEmpty följer
         // tomheten och har redan svarat ovan; det här är reserven för ett
         // data() som ingen rad täcker: kanske null.
         // En std::array<T, N> med N > 0 har sina element i objektet: data() är
@@ -4733,7 +4733,7 @@ class LoanChecker {
     for (const Place& p : assumed) recordRequire(p, false);
   }
 
-  // P-57 (STN-172): ett observerande pekarfält `const T*` i en egen klass
+  // STN-172: ett observerande pekarfält `const T*` i en egen klass
   // (inte ägande, STN-106). Typreglerna har prövat resten. Det kan vara null
   // vid ingången och efter varje anrop som kan skriva det; bara ett test eller
   // en tilldelning av något som inte är null gör det känt icke-null.
@@ -4847,7 +4847,7 @@ class LoanChecker {
   // *b, b->x: en lokal pekare som kan vara null; p.get()->x: p kan vara tom.
   void derefPointer(const Expr* e, const Stmt* at, const State& s) {
     const Expr* x = e->IgnoreParenImpCasts();
-    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(x); viewData(mc)) {  // P-32
+    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(x); viewData(mc)) {
       if (!knownNonEmpty(mc->getImplicitObjectArgument(), s)) fail(at, "dereferences a pointer, which may be null");
       return;
     }
@@ -4877,7 +4877,7 @@ class LoanChecker {
     for (const Place& p : assumed) recordRequire(p, false);  // STN-112: krav vid ingången
   }
 
-  // --- P-32: data() på en vektor, span eller vy (STN-112) -------------------
+  // --- data() på en vektor, span eller vy (STN-112) -------------------
   // resultNullIfEmpty på något annat än unique_ptr: data() är null bara om
   // objektet är tomt. Till skillnad från unique_ptr (STN-89) antas en parameter
   // kunna vara tom vid ingången: bara en kontroll eller ett känt icke-tomt
@@ -4933,7 +4933,7 @@ class LoanChecker {
     }
     auto member = [&](const Expr* x, const char* name) -> const Expr* {
       const auto* mc = dyn_cast<CXXMemberCallExpr>(x->IgnoreParenImpCasts());
-      // P-56: getMethodDecl() är null för ett anrop genom en medlemspekare, `(s.*pm)()`.
+      // getMethodDecl() är null för ett anrop genom en medlemspekare, `(s.*pm)()`.
       if (mc == nullptr || mc->getNumArgs() != 0 || mc->getMethodDecl() == nullptr ||
           mc->getMethodDecl()->getNameAsString() != name)
         return nullptr;
@@ -5063,7 +5063,7 @@ class LoanChecker {
         return trackedPlaces(mc->getImplicitObjectArgument(), s);
     if (const VarDecl* v = localPointer(x)) return {{rootOf(v, Root::object), {}}};
     if (types_.owningFields().owningMember(x) != nullptr && x->isGLValue()) return trackedPlaces(x, s);  // STN-106
-    if (observingMember(x) != nullptr && x->isGLValue()) return trackedPlaces(x, s);  // P-57
+    if (observingMember(x) != nullptr && x->isGLValue()) return trackedPlaces(x, s);
     return {};
   }
 
@@ -5087,7 +5087,7 @@ class LoanChecker {
         return refineWith(e, b->getRHS(), false);
       }
     }
-    if (auto t = emptinessTest(c)) {  // P-32
+    if (auto t = emptinessTest(c)) {
       bool nonEmpty = truth == t->positive;
       for (const Place& p : trackedPlaces(t->e, e)) {
         if (nonEmpty && trackViews_) e.nonEmpty.insert(p);
@@ -5254,7 +5254,7 @@ class LoanChecker {
       const auto* vd = dr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
       bool origin = vd != nullptr && vd->hasLocalStorage() && !vd->getType()->isReferenceType();
       if (origin && b->getOpcode() == BO_Assign && vd->getType()->isPointerType()) assignPointer(vd, b->getRHS(), s);
-      // P-57: ett observerande pekarfält får värdets null-tillstånd.
+      // Ett observerande pekarfält får värdets null-tillstånd.
       if (b->getOpcode() == BO_Assign && observingMember(b->getLHS()) != nullptr) assignObserving(b->getLHS(), b->getRHS(), s);
       // `(c ? p : q) = v`: vilken som ändras är okänt, så en pekare som kan
       // bli null kan vara null efteråt (svag uppdatering).
@@ -5659,7 +5659,7 @@ class LoanChecker {
     // flytt som redan tömd.
     if (!f->getType()->isReferenceType() && containsUnique(f->getType()))
       initFrom({rootOf(&fd_, Root::self), {f}}, init.getInit(), s);
-    if (observingField(f) != nullptr) {  // P-57
+    if (observingField(f) != nullptr) {
       Place p{rootOf(&fd_, Root::self), {f}};
       if (pointerNull(init.getInit(), s) == Null::no) setFull(p, s);
       else setEmpty(p, s);
@@ -5710,7 +5710,7 @@ class LoanChecker {
         return setEmpty(from.front(), s);
       }
     }
-    // P-35: `f(o.f)` med `o.f = nullptr;` först i kroppen (STN-106): fältet
+    // `f(o.f)` med `o.f = nullptr;` först i kroppen (STN-106): fältet
     // tar över o.f:s tillstånd, och o.f är tom (inget når o.f mellan stegen).
     if (types_.owningFields().sanctioned(c)) {
       std::vector<Place> from = trackedPlaces(c, s);
@@ -5738,7 +5738,7 @@ class LoanChecker {
         if (tries != nullptr)
           for (const CFGBlock* d : *tries) toHandler(*d, s);
         stmt(cs->getStmt(), s);
-        afterStmt(cs->getStmt(), s);  // P-32
+        afterStmt(cs->getStmt(), s);
         if (tries != nullptr)
           for (const CFGBlock* d : *tries) toHandler(*d, s);
         if (k && detail::findAssertFail(cs->getStmt()) != nullptr) leaveAssert(s, *k);
@@ -5827,7 +5827,7 @@ class LoanChecker {
   std::map<const Stmt*, std::set<std::pair<const VarDecl*, const FieldDecl*>>> fieldLiveAfter_;
   LoanContext::Impl& ctx_;
   Summary& record_;
-  KeptMode* kept_ = nullptr;  // P-31 över enheter, bara i en omkörning
+  KeptMode* kept_ = nullptr;  // över enheter, bara i en omkörning
   const VarDecl* consumed_ = nullptr;  // under ett `consumes`-anrop
   mutable Types types_;  // minne (mutable: används i const-metoder)
   std::vector<Loan> loans_;
@@ -5837,7 +5837,7 @@ class LoanChecker {
   std::set<const MaterializeTemporaryExpr*> tmpsInProgress_;  // heldIn, S22
   std::map<std::tuple<Place, bool, std::vector<const FieldDecl*>>, int> loanIds_;
   bool checking_ = false;
-  // P-32: en lambda som fångar med referens eller fångar this kan ändra ett
+  // En lambda som fångar med referens eller fångar this kan ändra ett
   // objekt när den anropas, utan att anropet nämner objektet. Då följs inte
   // tomheten för data() i funktionen alls.
   bool trackViews_ = true;
@@ -5879,7 +5879,7 @@ namespace {
 struct LambdaOperators : RecursiveASTVisitor<LambdaOperators> {
   std::vector<std::pair<const LambdaExpr*, const CXXMethodDecl*>> found;
   bool shouldVisitTemplateInstantiations() const { return true; }
-  // F-21: en initieringslistas semantiska form (där CXXDefaultInitExpr står).
+  // En initieringslistas semantiska form (där CXXDefaultInitExpr står).
   bool shouldVisitImplicitCode() const { return true; }
   bool TraverseLambdaExpr(LambdaExpr* le) {
     const CXXMethodDecl* op = le->getCallOperator();
@@ -5894,7 +5894,7 @@ struct LambdaOperators : RecursiveASTVisitor<LambdaOperators> {
       if (init != nullptr && !TraverseStmt(init)) return false;
     return true;
   }
-  // F-21: en standardmedlemsinitierare eller ett standardargument körs där
+  // En standardmedlemsinitierare eller ett standardargument körs där
   // det används; uttrycket är inget barn i AST:n. En gång per deklaration
   // (ett standardargument kan anropa sin egen funktion).
   std::set<const Decl*> defaults;
@@ -5906,7 +5906,7 @@ struct LambdaOperators : RecursiveASTVisitor<LambdaOperators> {
     if (defaults.insert(e->getParam()).second && e->getExpr() != nullptr) return TraverseStmt(e->getExpr());
     return true;
   }
-  // F-21: en standardkonstruktor som inte är skriven av användaren, i egen
+  // En standardkonstruktor som inte är skriven av användaren, i egen
   // kod, granskas i anroparen (LocalCheck defaultInit): dess initierare
   // (fältens standardinitierare) körs där objektet byggs.
   bool VisitCXXConstructExpr(CXXConstructExpr* ce) {
@@ -5945,7 +5945,7 @@ Reason LoanContext::Impl::runBody(const FunctionDecl& fd, Summary& summary, Kept
 Reason LoanContext::Impl::lambdasOf(const FunctionDecl& fd) {
   if (!fd.hasBody() || fd.isTemplated()) return std::nullopt;
   LambdaOperators lambdas;
-  // F-21: konstruktorns initieringslista hör till dess kod.
+  // Konstruktorns initieringslista hör till dess kod.
   if (const auto* ctor = dyn_cast<CXXConstructorDecl>(&fd))
     for (const CXXCtorInitializer* init : ctor->inits())
       if (init->getInit() != nullptr) lambdas.TraverseStmt(init->getInit());

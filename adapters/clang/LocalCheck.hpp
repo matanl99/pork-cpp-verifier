@@ -31,7 +31,7 @@ Reason checkFunction(const clang::FunctionDecl& fd, const TrustList& trust,
                      std::map<std::string, std::string>* readOnlyCalls = nullptr,
                      std::vector<pork::FunctionFacts::OutCall>* outCalls = nullptr);
 
-// P-30 (STN-17): för varje T&-parameter av en skalär eller en struct med
+// STN-17: för varje T&-parameter av en skalär eller en struct med
 // skalära fält: "" om funktionen skriver hela på varje normal väg innan den
 // läser den, annars varför inte.
 std::map<unsigned, std::string> parameterInitialization(const clang::FunctionDecl& fd,

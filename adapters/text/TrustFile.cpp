@@ -17,7 +17,7 @@ TrustList parseTrustList(std::istream& in) {
     if (entry.starts_with("type ")) {
       auto name = entry.find_first_not_of(" \t", 5);
       if (name != std::string::npos) list.types.insert(entry.substr(name));
-    } else if (entry.starts_with("view ")) {  // P-58 (STN-173)
+    } else if (entry.starts_with("view ")) {  // STN-173
       std::istringstream words(entry.substr(5));
       std::string u, v, extra;
       words >> u >> v >> extra;

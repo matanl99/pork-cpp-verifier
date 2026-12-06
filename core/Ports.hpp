@@ -38,7 +38,7 @@ inline std::string loopBoundFailure(unsigned unwind) {
   return std::string(kLoopBoundFailure) + std::to_string(unwind) + " iterations (raise --unwind)";
 }
 
-// P-15 (SLV-81, SLV-86): en loop med ett konstant antal varv K över --unwind
+// SLV-81, SLV-86: en loop med ett konstant antal varv K över --unwind
 // får gränsen K, och programmet säger hur många varv bevisaren behöver med
 // markören `/* pork: rounds K+1 */` (i texten: också i cachens nyckel).
 inline constexpr std::string_view kRoundsMarker = "/* pork: rounds ";
@@ -125,7 +125,7 @@ class IProver {
     return std::nullopt;
   }
 
-  // P-54: en anmärkning om hur svaret för programmet kom till, när det inte
+  // En anmärkning om hur svaret för programmet kom till, när det inte
   // kom som vanligt ("cadical crashed (SIGABRT), proved with minisat"); tom
   // annars. Gäller den senaste prove() för programmet. Ett svar med en
   // anmärkning sparas inte i cachen.

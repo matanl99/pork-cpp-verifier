@@ -101,7 +101,7 @@ inline const MemberExpr* exchangeFrom(const Expr* e, const FieldDecl& f, const P
   return dr != nullptr && dr->getDecl() == self ? m : nullptr;
 }
 
-// P-35: flyttkonstruktorns handskrivna form av std::exchange(o.f, nullptr):
+// Flyttkonstruktorns handskrivna form av std::exchange(o.f, nullptr):
 //   C(C&& o) : f(o.f) { o.f = nullptr; ... }
 // där nollningen är kroppens första sats. Mellan stegen körs bara de andra
 // fältens initierare, som inte når o.f (f används bara genom this, f); kastar

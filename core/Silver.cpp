@@ -97,7 +97,7 @@ std::vector<const FunctionFacts*> closure(const FactsMap& facts, const ContractM
 }
 
 // Fyndet som redovisas: det första som inte är en loopgräns (SLV-81).
-// reasonFor och motexemplet (SA4, granskning 2026-12-04) tar samma.
+// reasonFor och motexemplet (granskning 2026-12-04) tar samma.
 const ProofFailure& reportedFailure(const std::vector<ProofFailure>& all) {
   auto first = std::ranges::find_if(all, [](const ProofFailure& f) { return !f.description.starts_with(kLoopBoundFailure); });
   return first != all.end() ? *first : all.front();
@@ -187,8 +187,8 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
     // är bevisade (sin kod och kontraktet). Par (implementation, metod).
     std::vector<std::pair<const FunctionFacts*, std::string>> implementations;
     const FunctionFacts* root;  // funktionen som bevisas
-    std::optional<std::size_t> reachTest = {};  // F-18: självtestet av räckvidden
-    // F-24: anropade funktioner vars kropp ingår i beviset (inte som kontrakt).
+    std::optional<std::size_t> reachTest = {};  // självtestet av räckvidden
+    // Anropade funktioner vars kropp ingår i beviset (inte som kontrakt).
     std::vector<std::pair<const CFunction*, std::string>> inlined = {};  // med C++-namnet
   };
   std::vector<Job> work;
@@ -261,7 +261,7 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
         if (calleeUsr.starts_with(kDispatchPrefix)) {
           std::string m = calleeUsr.substr(kDispatchPrefix.size());
           if (!interfaceContracts.contains(m)) continue;
-          // SA1 (granskning 2026-12-04): också f själv, så att SLV-18 ser
+          // Också f själv, så att SLV-18 ser
           // självcykeln (`int Wrap::now() { return inner.now(); }`).
           for (const FunctionFacts* i : implementations(facts, m))
             impls.emplace_back(i, contractedName(*interfaceContracts.at(m)));
@@ -311,7 +311,7 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
     for (const auto& [method, entry] : parts.front()->lsp) {
       auto it = interfaceContracts.find(method);
       if (it == interfaceContracts.end() || !it->second->c || !*it->second->c) {
-        // SA6 (granskning 2026-12-04): metoden har ett kontrakt som inte är
+        // Metoden har ett kontrakt som inte är
         // Stone eller inte översattes: implementationen är inte prövad mot det.
         for (const auto& [usr, g] : facts)
           if (g.contractFor == method && v.reason.empty()) {
@@ -339,7 +339,7 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
       selfTest = programs.size();
       programs.push_back(program + parts.front()->satisfiable);
     }
-    // F-18/F-24: rotens satser och satserna i varje anropad funktion vars
+    // Rotens satser och satserna i varje anropad funktion vars
     // kropp ingår i beviset ska nås (markörerna slås på per funktion).
     std::vector<std::pair<const CFunction*, std::string>> inlined;
     for (std::size_t j = 1; j < parts.size(); ++j)
@@ -383,7 +383,7 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
     }
   }
   auto results = proveAll(programs, prover, jobs, run);
-  // SA3/SA7 (granskning 2026-12-04): Stone-domens antaganden före beviset.
+  // Stone-domens antaganden före beviset.
   // Tas Silver-domen tillbaka gäller de igen, utan modellens gränser.
   std::map<const Verdict*, std::set<std::string>> stoneAssumed;
   for (const Job& job : work) stoneAssumed.emplace(job.verdict, job.verdict->assumptions);
@@ -403,7 +403,7 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
       }
     }
     const ProofResult& failures = results[work[i].proof];
-    // P-54: bevisaren svarade på annat sätt än vanligt (lösaren kraschade).
+    // Bevisaren svarade på annat sätt än vanligt (lösaren kraschade).
     std::string note = prover.noteFor(programs[work[i].proof]);
     if (!failures) {
       v.reason = failedText(failures.error());
@@ -419,7 +419,7 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
       v.modelInputs = reportedFailure(*failures).modelInputs;
     }
     if (v.kind != Verdict::Kind::silver) continue;
-    // F-18: varje sats ska nås inom modellens gränser; annars är beviset tomt
+    // Varje sats ska nås inom modellens gränser; annars är beviset tomt
     // för den delen (en gren som bara nås med fler än --vector-bound element).
     if (work[i].reachTest) {
       const CFunction& root = *work[i].parts.front();
@@ -455,7 +455,7 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
           why = "line " + std::to_string(*line) +
                 " is never reached in the proof: it needs more than the model's bounds (--vector-bound, --unwind) "
                 "or is dead code";
-        // F-24: en sats i en anropad funktion som beviset inte når. Utan
+        // En sats i en anropad funktion som beviset inte når. Utan
         // gränser i modellen täcker beviset alla indata, så den nås aldrig
         // från den här funktionen; med gränser kan den nås vid körning.
         bool inputsBounded = root.harnessBounded ||
@@ -572,7 +572,7 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
 
   // En Silver-dom som togs tillbaka (Liskov, SLV-18, fixpunkten, SLV-52):
   // Stone-antagandena gäller igen, modellens gränser och döda satser inte
-  // (SA2, SA3, SA7). Ett brutet flödeskrav (runtimeProved) behåller beviset.
+  // Ett brutet flödeskrav (runtimeProved) behåller beviset.
   for (const Job& job : work) {
     Verdict& v = *job.verdict;
     if (v.kind == Verdict::Kind::silver || v.runtimeProved) continue;
@@ -734,7 +734,7 @@ void flowOracle(const FactsMap& facts, std::map<std::string, Verdict>& verdicts,
       p.verdict->flowOracle.push_back("HOLE " + plain(p.leaf) + " depends on more than {" + d + "}");
     }
   }
-  // SA8 (granskning 2026-12-04): `ok` bara när varje prov besvarades; annars
+  // `ok` bara när varje prov besvarades; annars
   // står noten om ett flöde som oraklet inte prövade kvar (Analyse).
   for (auto& [v, c] : counts) {
     if (c.second != 0 || c.first == 0) continue;

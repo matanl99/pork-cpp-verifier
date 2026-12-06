@@ -43,7 +43,7 @@ struct FlowCall {
   // BRZ-2: anropet når en port (dispatch). Implementationen kan hålla
   // referenser till allt utanför funktionen och skriva det.
   bool port = false;
-  // F-16: argumenten som är platsen själv (objektet, en referens) eller en
+  // Argumenten som är platsen själv (objektet, en referens) eller en
   // trivial kopia av den: den anropades flöde får läsas del för del i dem.
   std::set<unsigned> partwise;
   // Standardbiblioteket (BRZ-7, F4): okänd kod, men ingen verkan utanför
@@ -67,10 +67,10 @@ struct FlowStmt {
   FlowValues values;   // assign, weak, ret
   FlowCall call;       // call
   FlowNote note;       // BRZ-7
-  // assign: en kopia av en trivialt kopierbar typ (F-16), som flödet får
+  // assign: en kopia av en trivialt kopierbar typ, som flödet får
   // kopiera del för del. Annars kan en egen kopieringskonstruktor blanda delarna.
   bool partwise = false;
-  // P-47: en del av närmast föregående sats utan part (ett fält i en
+  // En del av närmast föregående sats utan part (ett fält i en
   // klammerinitiering). BRZ-7 ser satsen och dess delar som en: den har
   // verkan om någon av dem har det, och bara den första rapporteras.
   bool part = false;
@@ -92,7 +92,7 @@ struct FlowRequirement {
   std::string output;
   std::vector<std::string> allowed;
   std::string error;
-  // P-36: utdatan och de av dess fält som är structar, med sina fält (platser
+  // Utdatan och de av dess fält som är structar, med sina fält (platser
   // i flödets namn). En plats vars fält alla skrivs på varje normal returväg
   // är skriven i sin helhet. Tom: typen delas inte upp (union, referensfält,
   // namnlösa medlemmar, inga fält).
@@ -102,7 +102,7 @@ struct FlowRequirement {
 
 struct FlowGraph;
 
-// P-46: en lokal lambdas kropp under anropsoperatorns USR. `body` har alltid
+// En lokal lambdas kropp under anropsoperatorns USR. `body` har alltid
 // ett element: std::vector får ha en ofullständig elementtyp (FlowGraph är
 // inte färdig här), std::pair får inte. clang avvisar
 // `std::vector<std::pair<std::string, FlowGraph>>` i FlowGraph, och då går
@@ -127,7 +127,7 @@ struct FlowGraph {
   bool returnsValue = false;
   std::string unsupported;  // inte tom: flödet räknas inte ut, och varför
   std::vector<FlowRequirement> requirements;
-  // P-46: lokala lambdors kroppar, under anropsoperatorns USR. Fångster per
+  // Lokala lambdors kroppar, under anropsoperatorns USR. Fångster per
   // referens är utdataparametrar, fångster per värde och lambdans egna
   // parametrar indata. Ett anrop med den USR:en använder kroppens sammanfattning.
   std::vector<FlowClosure> closures;

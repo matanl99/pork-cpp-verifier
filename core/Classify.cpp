@@ -252,7 +252,7 @@ std::map<std::string, Verdict> classify(const FactsMap& facts, const TrustList& 
         break;
       }
     }
-    // P-30 (STN-17): en lokal utan initierare som T&-argument kräver att den
+    // STN-17: en lokal utan initierare som T&-argument kräver att den
     // anropade skriver hela parametern innan den läser den.
     if (v.at(usr).kind == Kind::stone)
       for (const FunctionFacts::OutCall& oc : f.outCalls) {
@@ -270,7 +270,7 @@ std::map<std::string, Verdict> classify(const FactsMap& facts, const TrustList& 
           break;
         }
       }
-    // P-31 över enheter (STN-89): lånemodellen antog att den anropade behåller
+    // Över enheter (STN-89): lånemodellen antog att den anropade behåller
     // ett `std::unique_ptr<T>&`-argument; dess sammanfattning avgör.
     if (v.at(usr).kind == Kind::stone)
       for (const FunctionFacts::OutCall& kc : f.keptCalls) {

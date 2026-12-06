@@ -172,8 +172,8 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
     for (const FunctionFacts* f : order)
       for (const ReachPoint& r : verdict.at(f->usr).deadCode)
         found.insert({notesFile.contains(f->usr) ? notesFile.at(f->usr) : f->file, r.line, r.column,
-                      "this statement is never reached (dead code)"});  // SA5: samma fil som raderna
-    for (const FunctionFacts* f : order) found.insert(f->warnings.begin(), f->warnings.end());  // P-59
+                      "this statement is never reached (dead code)"});  // samma fil som raderna
+    for (const FunctionFacts* f : order) found.insert(f->warnings.begin(), f->warnings.end());
     for (const Warning& w : found) report.warning(w);
   }
   for (const std::string& w : source.trustWarnings()) report.notice(w);  // STN-4
