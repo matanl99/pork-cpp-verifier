@@ -15,6 +15,7 @@
 #include "CbmcProver.hpp"
 #include "EsbmcProver.hpp"
 #include "FuzzReachProver.hpp"
+#include "HuntFirstProver.hpp"
 #include "WithEvaProver.hpp"
 #include "EvaProver.hpp"
 #include "ClangFactsSource.hpp"
@@ -126,6 +127,14 @@ llvm::cl::opt<bool> silverFuzzReach(
     llvm::cl::desc("Run the reachability self-test (SLV-52) as a C program with random inputs first; markers it "
                    "does not reach go to the prover (experimental)"),
     llvm::cl::cat(category));
+llvm::cl::opt<unsigned> silverHunt(
+    "silver-hunt",
+    llvm::cl::desc("Search pass before Eva and the proof (cbmc): unwind this many iterations, loops with a known "
+                   "count included, and report an error it finds; finding none says nothing (default 4, 0 = off)"),
+    llvm::cl::init(4), llvm::cl::cat(category));
+llvm::cl::opt<unsigned> silverHuntTimeout(
+    "silver-hunt-timeout", llvm::cl::desc("Seconds the search pass may take per program (default 3)"),
+    llvm::cl::init(3), llvm::cl::cat(category));
 llvm::cl::opt<unsigned> silverEvaTimeout(
     "silver-eva-timeout",
     llvm::cl::desc("Seconds Eva may take per program before it goes to the other prover (default 10)"),
@@ -423,6 +432,7 @@ int main(int argc, const char** argv) {
   std::vector<std::string> contracts{PORK_CONTRACTS_DIR "/std.c"};
   contracts.insert(contracts.end(), contractFiles.begin(), contractFiles.end());
   std::unique_ptr<pork::IProver> proverPtr;
+  std::unique_ptr<pork::CbmcProver> huntPtr;  // sökpasset, bara med cbmc
   if (silverProver == "cbmc") {
     pork::CbmcProver::Options options;
     options.contracts = contracts;
@@ -453,6 +463,16 @@ int main(int argc, const char** argv) {
         return pork::analysisFailed;
       }
       options.conflicts = silverConflicts;
+    }
+    if (silverHunt != 0) {
+      // Sökpasset: samma kontroller, högst --unwind varv (så att porks
+      // varvräknare aldrig når sin gräns i passet), egen tidsgräns.
+      pork::CbmcProver::Options hunt = options;
+      hunt.hunt = std::min<unsigned>(silverHunt, unwind);
+      hunt.timeoutSeconds = silverHuntTimeout;
+      hunt.keepDir.clear();
+      hunt.conflicts = 0;
+      if (hunt.hunt != 0) huntPtr = std::make_unique<pork::CbmcProver>(std::move(hunt));
     }
     proverPtr = std::make_unique<pork::CbmcProver>(std::move(options));
   } else if (silverProver == "esbmc") {
@@ -510,6 +530,11 @@ int main(int argc, const char** argv) {
     evaFirstPtr = std::make_unique<pork::WithEvaProver>(*evaPtr, *proverPtr, order);
   }
   pork::IProver* inner = evaFirstPtr ? static_cast<pork::IProver*>(evaFirstPtr.get()) : proverPtr.get();
+  std::unique_ptr<pork::HuntFirstProver> huntFirstPtr;
+  if (huntPtr) {
+    huntFirstPtr = std::make_unique<pork::HuntFirstProver>(*huntPtr, *inner);
+    inner = huntFirstPtr.get();
+  }
   std::unique_ptr<pork::FuzzReachProver> fuzzPtr;
   if (silverFuzzReach) {
     pork::FuzzReachProver::Options options;
@@ -527,6 +552,9 @@ int main(int argc, const char** argv) {
   }
   pork::IProver& prover = *inner;
   auto evaSummary = [&] {
+    if (huntFirstPtr && huntFirstPtr->programs() > 0)
+      llvm::errs() << "pork: silver: hunt (" << huntPtr->huntRounds() << " iterations) found errors in "
+                   << huntFirstPtr->found() << " of " << huntFirstPtr->programs() << " proof programs\n";
     if (evaFirstPtr && evaFirstPtr->programs() > 0)
       llvm::errs() << "pork: silver: eva (" << silverEvaOrder << ") ran on " << evaFirstPtr->evaRuns() << " of "
                    << evaFirstPtr->programs() << " proof programs; its proof was the answer for "

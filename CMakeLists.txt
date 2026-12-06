@@ -99,7 +99,7 @@ if(NOT LLVM_ENABLE_RTTI)
 endif()
 
 # --- Utgående adapter: CBMC (Silver), extern process ---
-add_library(pork_cbmc STATIC adapters/cbmc/CbmcProver.cpp)
+add_library(pork_cbmc STATIC adapters/cbmc/CbmcProver.cpp adapters/cbmc/HuntFirstProver.cpp)
 target_include_directories(pork_cbmc PUBLIC adapters/cbmc)
 target_include_directories(pork_cbmc SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
 target_link_libraries(pork_cbmc PUBLIC pork_core PRIVATE pork_process LLVM)
@@ -173,6 +173,7 @@ add_executable(pork_unit_tests
   tests/unit/SilverTest.cpp
   tests/unit/TextReportTest.cpp
   tests/unit/AssumptionsTest.cpp
+  tests/unit/HuntFirstProverTest.cpp
   tests/unit/TrustFileTest.cpp
   tests/unit/PorkStringTest.cpp
   tests/unit/MathContractsTest.cpp

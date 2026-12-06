@@ -1046,6 +1046,21 @@ model keeps the elements in the order they came, not as a heap: only the
 values and the size are visible outside.
 
 
+SLV-104  Search pass before the proof
+For every proof program (not the reachability self-test, the self-test of
+the preconditions or the flow oracle) --silver shall first run cbmc with the
+same checks, unwinding --silver-hunt iterations (default 4, at most
+--unwind; loops with a known count included) with
+--no-unwinding-assertions, within --silver-hunt-timeout seconds (default
+3). Executions that reach the limit are cut off, so a failed check in the
+search pass is a real execution: it is the answer, reported as a finding of
+the proof, and Eva and the proof do not run. A limit reached in the search
+pass, no failed check, or no answer in time says nothing; Eva and the proof
+run as before, and only they can give Silver. A finding of the search pass
+is cached as a finding; --silver-hunt is not part of the cache key.
+--silver-hunt=0 turns the pass off. With --silver-prover=esbmc there is no
+search pass.
+
 SLV-105  Constant sizes larger than the model
 A std::vector or std::string built with a constant number of elements
 larger than the model's room (--vector-bound + --vector-growth): the count

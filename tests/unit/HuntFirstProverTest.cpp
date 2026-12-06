@@ -1,0 +1,95 @@
+// Sökpasset före Eva och beviset (HuntFirstProver): vad som blir svaret, vilka
+// program som får passet, och att konfigurationen (cachens nyckel) är resten.
+#include "HuntFirstProver.hpp"
+
+#include <gtest/gtest.h>
+
+#include <atomic>
+
+namespace {
+
+using pork::HuntFirstProver;
+using pork::ProofFailure;
+using pork::ProofResult;
+using pork::ProverError;
+
+class Fake : public pork::IProver {
+ public:
+  explicit Fake(ProofResult a, std::string c = "fake", std::string n = "") : answer(std::move(a)), config(std::move(c)), note(std::move(n)) {}
+  ProofResult answer;
+  std::string config, note;
+  std::atomic<int> calls = 0;
+  ProofResult prove(const std::string&) override {
+    ++calls;
+    return answer;
+  }
+  std::string configuration() const override { return config; }
+  unsigned timeoutSeconds() const override { return 10; }
+  std::string noteFor(const std::string&) const override { return note; }
+};
+
+const ProofResult kProved = std::vector<ProofFailure>{};
+const ProofResult kFinding = std::vector<ProofFailure>{ProofFailure{"division by zero", "a.cpp", 3, ""}};
+const ProofResult kLoopBound =
+    std::vector<ProofFailure>{ProofFailure{pork::loopBoundFailure(4), "a.cpp", 5, ""}};
+const ProofResult kTimeout = std::unexpected(ProverError{"cbmc timed out after 3 s", true});
+const std::string kProgram = "void pork_harness(void) {}\n";
+
+TEST(HuntFirstProver, AFindingIsTheAnswerAndTheRestDoesNotRun) {
+  Fake hunt(kFinding), rest(kProved);
+  HuntFirstProver p(hunt, rest);
+  EXPECT_EQ(p.prove(kProgram), kFinding);
+  EXPECT_EQ(rest.calls, 0);
+  EXPECT_EQ(p.programs(), 1u);
+  EXPECT_EQ(p.found(), 1u);
+}
+
+TEST(HuntFirstProver, NoFindingOrNoAnswerLeavesItToTheRest) {
+  for (const ProofResult& h : {kProved, kTimeout, kLoopBound}) {
+    Fake hunt(h), rest(kFinding);
+    HuntFirstProver p(hunt, rest);
+    EXPECT_EQ(p.prove(kProgram), kFinding);
+    EXPECT_EQ(rest.calls, 1);
+    EXPECT_EQ(p.found(), 0u);
+  }
+}
+
+TEST(HuntFirstProver, LoopBoundsAreDroppedFromAFinding) {
+  ProofResult both = std::vector<ProofFailure>{kLoopBound->front(), kFinding->front()};
+  Fake hunt(both), rest(kProved);
+  HuntFirstProver p(hunt, rest);
+  EXPECT_EQ(p.prove(kProgram), kFinding);
+}
+
+TEST(HuntFirstProver, OnlyProofProgramsAreHunted) {
+  // Nåbarhet (F-18), förvillkorens självtest och beroendeoraklet: en FAILURE
+  // där är ett svar, inte ett fel.
+  for (std::string program : {"#define PORK_REACH_f\n" + kProgram,
+                              kProgram + "__CPROVER_assert(0, \"" + pork::kSatisfiableMarker + "\");\n",
+                              kProgram + "__CPROVER_assert(x, \"" + pork::kOracleMarker + "\");\n"}) {
+    Fake hunt(kFinding), rest(kProved);
+    HuntFirstProver p(hunt, rest);
+    EXPECT_EQ(p.prove(program), kProved);
+    EXPECT_EQ(hunt.calls, 0);
+    EXPECT_EQ(p.programs(), 0u);
+  }
+}
+
+TEST(HuntFirstProver, ConfigurationAndLimitsAreTheRests) {
+  Fake hunt(kProved, "hunt config"), rest(kProved, "rest config");
+  HuntFirstProver p(hunt, rest);
+  EXPECT_EQ(p.configuration(), "rest config");
+  EXPECT_EQ(p.timeoutSeconds(), 10u);
+}
+
+TEST(HuntFirstProver, TheNoteComesFromWhicheverAnswered) {
+  Fake hunt(kFinding, "h", "cadical crashed (SIGABRT), checked with minisat"), rest(kProved, "r", "rest note");
+  HuntFirstProver p(hunt, rest);
+  (void)p.prove(kProgram);
+  EXPECT_EQ(p.noteFor(kProgram), "cadical crashed (SIGABRT), checked with minisat");
+  hunt.answer = kProved;
+  (void)p.prove(kProgram);
+  EXPECT_EQ(p.noteFor(kProgram), "rest note");
+}
+
+}  // namespace

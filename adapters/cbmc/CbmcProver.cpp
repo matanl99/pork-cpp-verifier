@@ -133,6 +133,7 @@ std::string CbmcProver::configuration() const {
     std::string out = "cbmc " + versionOf(options_.cbmc);
     for (const char* f : kFlags) out += std::string(" ") + f;
     out += " " + std::to_string(options_.proverUnwind());
+    if (options_.hunt != 0) out += " hunt " + std::to_string(options_.hunt) + " --no-unwinding-assertions";
     if (options_.proverUnwind() != options_.unwind) out += " (pork " + std::to_string(options_.unwind) + ")";
     if (options_.strict) out += " --unsigned-overflow-check";
     if (options_.counterexample) out += " --trace";
@@ -250,14 +251,17 @@ CbmcProver::Attempt CbmcProver::attempt(const std::string& program, const std::s
     solverPath = script.path.str().str();
   }
 
-  std::string rounds = std::to_string(std::max(options_.proverUnwind(), programRounds(program)));  // P-15
+  std::string rounds = std::to_string(options_.hunt != 0 ? options_.hunt
+                                                         : std::max(options_.proverUnwind(), programRounds(program)));  // P-15
   std::vector<llvm::StringRef> args{*cbmc, sourcePath};
   for (const auto& c : options_.contracts) args.push_back(c);
   for (const auto& d : options_.includeDirs) {
     args.push_back("-I");
     args.push_back(d);
   }
-  for (const char* a : kFlags) args.push_back(a);
+  for (const char* a : kFlags)
+    args.push_back(options_.hunt != 0 && std::string_view(a) == "--unwinding-assertions" ? "--no-unwinding-assertions"
+                                                                                       : a);
   args.push_back(rounds);
   if (options_.strict) args.push_back("--unsigned-overflow-check");
   if (options_.counterexample) args.push_back("--trace");

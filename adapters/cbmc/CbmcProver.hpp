@@ -46,6 +46,13 @@ class CbmcProver : public IProver {
     // SLV-90: --silver-conflicts, högst så många konflikter per anrop till
     // cadical (`cadical -c N` via ett skript som --external-sat-solver). 0 = ingen.
     unsigned conflicts = 0;
+    // Sökpasset (--silver-hunt): > 0 = rulla ut så många varv med
+    // --no-unwinding-assertions i stället för beviset. Banor som når gränsen
+    // tas bort, så varje fynd är en verklig körning; inget fynd säger
+    // ingenting. Porks rounds-markör (P-15) gäller inte: också loopar med känt
+    // antal varv kapas. Sätt högst porks --unwind, så att varvräknarna
+    // (SLV-81) aldrig når sin gräns i passet (HuntFirstProver).
+    unsigned hunt = 0;
   };
 
   explicit CbmcProver(Options options);
@@ -64,6 +71,7 @@ class CbmcProver : public IProver {
   unsigned timeoutSeconds() const override { return options_.timeoutSeconds; }
   unsigned conflictLimit() const override { return options_.conflicts; }
   unsigned memoryLimitMB() const override { return options_.memoryLimitMB; }
+  unsigned huntRounds() const { return options_.hunt; }
   std::string noteFor(const std::string& program) const override;
 
   // cbmc:s JSON-svar (utan spår om inte counterexample) och slutkod. `reach`:

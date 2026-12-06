@@ -562,7 +562,6 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
 
 namespace {
 
-const std::string kOracleMarker = "pork flow oracle";
 
 // p ligger inom q: samma plats eller en del av den ("t.total@T" inom "t").
 bool inside(const std::string& p, const std::string& q) {

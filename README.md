@@ -56,6 +56,15 @@ proves one of them alone with more time or memory, for example
 `--silver-timeout` or `--silver-memory`. The cache keeps every answer, so the
 other functions come from it.
 
+Before Eva and the proof, Silver runs a short search pass with cbmc: 4
+iterations of every loop (also loops with a known count), 3 seconds per
+program. An error it finds is a real execution and becomes the verdict at
+once, so an error early in a long loop no longer costs a timeout. Finding
+nothing says nothing: the proof runs as before and only it (or Eva) gives
+Silver. `--silver-hunt=N` sets the iterations (0 turns the pass off) and
+`--silver-hunt-timeout` its time. With `--silver-prover=esbmc` there is no
+search pass.
+
 A vector or string built with a constant size larger than the model
 (`std::vector<int> v(256)` with the default 16 + 8 elements) is declined
 without running the prover, with the `--vector-bound` that would fit it.

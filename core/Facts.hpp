@@ -84,6 +84,14 @@ inline constexpr const char* kReachMarker = "pork: reached";
 // vektor eller sträng med ett konstant antal element större än modellens plats.
 // Domen säger felet utan "cannot translate to C:" (core/Silver.cpp).
 inline constexpr std::string_view kModelLimit = "pork model limit: ";
+
+// Ett bevisprogram: inte ett självtest (nåbarhet F-18, förvillkoren) eller ett
+// beroendeorakel, där en FAILURE är ett svar och inte ett fel.
+inline constexpr const char* kOracleMarker = "pork flow oracle";
+inline bool isProofProgram(std::string_view program) {
+  return !program.starts_with("#define PORK_REACH_") && program.find(kSatisfiableMarker) == std::string_view::npos &&
+         program.find(kOracleMarker) == std::string_view::npos;
+}
 inline std::string reachMacro(const std::string& cname) { return "PORK_REACH_" + cname; }
 struct ReachPoint {
   unsigned line = 0;  // i C++-källan
