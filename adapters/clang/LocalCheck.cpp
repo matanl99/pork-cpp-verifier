@@ -909,6 +909,16 @@ class TypeRules {
   //  - rekursiv via betrodda typer (STN-63, `struct Node { std::vector<Node>
   //    kids; }`): en värdetyp om den är det under antagandet att den är det
   //    (koinduktivt). Utan skyddet går whyNotValue/recordReason runt i oändlighet.
+  static bool streamTemplate(const std::string& name) {
+    static const std::set<std::string> streams = {
+        "std::basic_ios",          "std::basic_istream",        "std::basic_ostream",     "std::basic_iostream",
+        "std::basic_ifstream",     "std::basic_ofstream",       "std::basic_fstream",     "std::basic_istringstream",
+        "std::basic_ostringstream", "std::basic_stringstream",  "std::basic_ispanstream", "std::basic_ospanstream",
+        "std::basic_spanstream",   "std::basic_streambuf",      "std::basic_filebuf",     "std::basic_stringbuf",
+        "std::basic_spanbuf",      "std::basic_syncbuf",        "std::basic_osyncstream"};
+    return streams.contains(name);
+  }
+
   std::optional<std::string> recordReason(const CXXRecordDecl& decl) {
     std::optional<std::string> why = structuralRecordReason(decl);
     if (!why) return why;
@@ -916,6 +926,12 @@ class TypeRules {
     // användaren. Domen är densamma, bara skälet pekar på trust-filen.
     if (std::optional<std::string> tmpl = untrustedStdTemplate(decl)) {
       if (threadName(*tmpl)) return std::string(threadsNotSupported);
+      // Strömmar: en trust-rad hjälper inte (STN-170 godtar bara de tre
+      // standardströmmarna och en std::ostream&-parameter), så tipset pekar dit.
+      if (streamTemplate(*tmpl))
+        return recordName(decl) +
+               " is not supported: output goes only to std::cout, std::cerr, std::clog or a std::ostream& parameter, "
+               "and input not at all (STN-170)";
       return recordName(decl) + " is not a trusted type (add 'type " + *tmpl + "' to a trust file)";
     }
     return why;
