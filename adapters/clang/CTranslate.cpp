@@ -23,6 +23,7 @@
 #include <clang/AST/Expr.h>
 #include <clang/AST/ExprCXX.h>
 #include <clang/AST/ParentMap.h>
+#include <clang/AST/ParentMapContext.h>
 #include <clang/AST/RecursiveASTVisitor.h>
 #include <clang/AST/Stmt.h>
 #include <clang/AST/StmtCXX.h>
@@ -885,6 +886,14 @@ class Translator {
       rest += lineOf(body->getRBracLoc()) + postCheck_ + "\n";  // slutet av en void-funktion
     rest = old + rest;
     postCheck_.clear();
+    for (const std::string& m : issuedMarks_) {
+      std::size_t n = 0;
+      for (const std::string* text : {&lambdaDefs_, &rest})
+        for (std::size_t at = text->find(m); at != std::string::npos; at = text->find(m, at + 1)) ++n;
+      if (n != 1)
+        return fail("a side effect inside an expression would be evaluated " + std::to_string(n) +
+                    " times in the translation (not translated yet)");
+    }
 
     std::string where = lineOf(fd_.getLocation());
     auto define = [&](const std::string& name, bool assume) {
@@ -3759,6 +3768,12 @@ class Translator {
       return "({ " + decl + "__CPROVER_assert(" + cond + ", " + quoted(vectorMessage(seq, member)) + "); " + t +
              ".data[" + slot + "]; })";
     }
+    // STN-20: ett index med en sidoeffekt (`v[i++]`) räknas ut en gång.
+    if (index.find("/*pork_se") != std::string::npos) {
+      std::string ix = "pork_seqi" + std::to_string(++loops_);
+      return "(*({ unsigned long " + ix + " = " + index + "; __CPROVER_assert(" + ix + " < " + o + ".size, " +
+             quoted(vectorMessage(seq, member)) + "); &" + o + ".data[" + ix + "]; }))";
+    }
     return "(*(__CPROVER_assert(" + cond + ", " + quoted(vectorMessage(seq, member)) + "), &" + o + ".data[" + slot + "]))";
   }
 
@@ -5252,6 +5267,55 @@ class Translator {
   }
 
   Text expr(const Expr* e) {
+    // STN-20, andra stycket: en `++`, `--`, `=` eller `op=` inne i ett uttryck
+    // får en markör. Översättningen får inte skriva den två gånger (en
+    // kontroll och en åtkomst med samma text): då ändras variabeln två
+    // gånger. run() kräver att varje markör står exakt en gång.
+    if (const auto* u = dyn_cast<UnaryOperator>(e); u != nullptr && u->isIncrementDecrementOp() && !atStatementLevel(e))
+      return markedSideEffect(e);
+    if (const auto* b = dyn_cast<BinaryOperator>(e); b != nullptr && b->isAssignmentOp() && !atStatementLevel(e))
+      return markedSideEffect(e);
+    return unmarkedExpr(e);
+  }
+
+  Text markedSideEffect(const Expr* e) {
+    TRY(t, unmarkedExpr(e));
+    std::string m = "/*pork_se" + std::to_string(++sideEffectMarks_) + "*/";
+    issuedMarks_.push_back(m);
+    return "(" + m + t + ")";
+  }
+
+  // Står e som en egen sats (värdet används inte): `i++;`, steget i for,
+  // en grens enda sats. Inte i en initierare, ett returvärde eller ett villkor.
+  bool atStatementLevel(const Expr* e) const {
+    const Stmt* at = e;
+    for (;;) {
+      DynTypedNodeList ps = ctx_.getParentMapContext().getParents(*at);
+      if (ps.empty()) return false;
+      const Stmt* up = ps[0].get<Stmt>();
+      if (up == nullptr) return false;  // en initierare (VarDecl)
+      if (isa<ParenExpr, FullExpr>(up)) {
+        at = up;
+        continue;
+      }
+      if (const auto* c = dyn_cast<CStyleCastExpr>(up); c != nullptr && c->getCastKind() == CK_ToVoid) {
+        at = up;
+        continue;
+      }
+      if (isa<CompoundStmt, CaseStmt, DefaultStmt, LabelStmt>(up)) return true;
+      if (const auto* f = dyn_cast<ForStmt>(up)) return f->getInc() == at || f->getBody() == at;
+      if (const auto* i = dyn_cast<IfStmt>(up)) return i->getThen() == at || i->getElse() == at;
+      if (const auto* w = dyn_cast<WhileStmt>(up)) return w->getBody() == at;
+      if (const auto* d = dyn_cast<DoStmt>(up)) return d->getBody() == at;
+      if (const auto* b = dyn_cast<BinaryOperator>(up); b != nullptr && b->getOpcode() == BO_Comma) {
+        at = up;  // en kommakedja på satsnivå (STN-18)
+        continue;
+      }
+      return false;
+    }
+  }
+
+  Text unmarkedExpr(const Expr* e) {
     // vector<bool>: proxyn är elementet (se VectorBool.hpp).
     if (const Expr* el = bitRead(e)) return expr(el);
     if (auto [el, x] = bitWrite(e); el != nullptr) {
@@ -7592,6 +7656,8 @@ class Translator {
   TranslateOptions options_;
   // P-22: under testramens antaganden, fälten som programmet kan läsa (annars nullptr: allt).
   const std::set<const FieldDecl*>* reads_ = nullptr;
+  unsigned sideEffectMarks_ = 0;           // STN-20: markörer för inre sidoeffekter
+  std::vector<std::string> issuedMarks_;
   CFunction out_;
   Self self_ = Self::none;
   std::set<const VarDecl*> pointers_;  // T&-parametrar och lokala referenser: pekare i C

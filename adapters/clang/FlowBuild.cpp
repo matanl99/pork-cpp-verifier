@@ -945,18 +945,40 @@ class Builder {
     }
     if (const auto* u = dyn_cast<UnaryOperator>(e); u != nullptr && u->getOpcode() == UO_AddrOf && storedInTrackedPointer(u))
       if (place(u->getSubExpr())) return indexOf(u->getSubExpr());  // P-45: adressen, inte värdet
+    // STN-20, andra stycket: `++`, `--`, `=`, `op=` inne i ett uttryck, på en
+    // lokal skalär som inget annat i uttrycket nämner eller når (Stone). Som
+    // satsen, och uttryckets värde är platsen efteråt: för `i++` har den samma
+    // beroenden som före (bara ett nytt värde ur det gamla), för `=` och
+    // `op=` de nya.
+    // En initierare utvärderas två gånger (som egen rot i CFG:n och i
+    // deklarationen): skrivningen görs bara den första.
     if (const auto* b = dyn_cast<BinaryOperator>(e); b != nullptr && b->isAssignmentOp()) {
-      fail("assignment inside an expression");
-      return {};
+      FlowValues v = eval(b->getRHS());
+      if (innerWrites_.insert(b).second)
+        assign(b->getLHS(), std::move(v), b->isCompoundAssignmentOp(), mayBeSkipped(b));
+      return eval(b->getLHS());
     }
     if (const auto* u = dyn_cast<UnaryOperator>(e); u != nullptr && u->isIncrementDecrementOp()) {
-      fail("increment inside an expression");
-      return {};
+      if (innerWrites_.insert(u).second) assign(u->getSubExpr(), {}, true, mayBeSkipped(u));
+      return eval(u->getSubExpr());
     }
     FlowValues v;
     for (const Stmt* child : e->children())
       if (const auto* ce = dyn_cast_or_null<Expr>(child)) append(v, eval(ce));
     return v;
+  }
+
+  std::set<const Expr*> innerWrites_;  // STN-20: inre sidoeffekter som redan skrivits
+
+  // Står e efter && eller ||, eller i en gren av ?:, i sitt uttryck? Då körs
+  // en sidoeffekt i e kanske inte: skrivningen är svag ("maybe written").
+  bool mayBeSkipped(const Expr* e) const {
+    const Stmt* at = e;
+    for (const Stmt* up = pm_->getParent(at); up != nullptr && isa<Expr>(up); at = up, up = pm_->getParent(up)) {
+      if (const auto* b = dyn_cast<BinaryOperator>(up); b != nullptr && b->isLogicalOp() && b->getRHS() == at) return true;
+      if (const auto* c = dyn_cast<AbstractConditionalOperator>(up); c != nullptr && c->getCond() != at) return true;
+    }
+    return false;
   }
 
   // En lambda direkt som argument (std::visit(f, v), std::ranges::sort(v, f)).
@@ -1393,9 +1415,10 @@ class Builder {
     return {FlowValue::result(id)};
   }
 
-  void assign(const Expr* lhs, FlowValues values, bool readOld) {
+  void assign(const Expr* lhs, FlowValues values, bool readOld, bool maybe = false) {
     bool weak = false;
     auto p = place(lhs, weak);
+    weak = weak || maybe;
     if (!p) {
       fail("assignment to something that is not a known place");
       return;

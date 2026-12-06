@@ -483,6 +483,26 @@ part of the call (`Version{++counter}.format()`). The comma operator itself
 shall only appear as such a chain: inside another expression (`return (a,
 b);`, an initializer, a condition) the analysis shall reject it.
 
+A `++`, `--`, assignment or compound assignment may also stand inside a full
+expression when the object it modifies is a local variable or a value
+parameter of arithmetic or enumeration type (not bool) that nothing in the
+function borrows and no lambda captures by reference (as in STN-21), that
+name occurs nowhere else in the full expression, and the full expression
+has no call with a side effect (STN-21; an accessor such as `v[i]` is not
+such a call). The result of a prefix `++`/`--` or an assignment, an lvalue,
+may only be read: bound to a reference (`int& r = ++i`, a `const int&`
+argument) or with its address taken, it would borrow the object. Several
+such side effects may stand in one full expression if they modify different
+objects. `const int old = i++;`, `return i++;`, `buf[n++] = x;`,
+`s += v[i++];`, `while (k++ < n)`, `i++ + j++`, `a = b = n;` and
+`if ((x = n) > 0)` are allowed; `i++ + i`, `v[i] = i++`, `i = i++`,
+`v[i++]` with `int& i`, `int& r = ++i;` and `bump(m) + i++` are rejected,
+and the message says which name occurs twice, or why the operand is not
+allowed. In the flow (BRZ-2) the write is the same as the statement form,
+and a write after `&&` or `||` or in a branch of `?:` may not happen. In
+Silver each such side effect is evaluated once (SLV-2); a translation that
+would write it twice is not made.
+
 STN-21  Calls that modify their arguments
 A call with a `T&` argument or a non-const object shall only appear as an
 expression statement, the whole right-hand side of an assignment, the whole

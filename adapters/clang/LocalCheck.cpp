@@ -1427,7 +1427,10 @@ class Checker {
       } else if (auto a = fd == nullptr ? std::nullopt
                                         : assertMacro(*it, types_.context().getSourceManager(),
                                                       types_.context().getLangOpts())) {
-        if (auto r = expr(a->condition)) return r;  // förvillkor (se CTranslate)
+        pureCondition_ = true;  // STN-20: ingen sidoeffekt i villkoret
+        Reason r = expr(a->condition);  // förvillkor (se CTranslate)
+        pureCondition_ = false;
+        if (r) return r;
       } else if (fd != nullptr && disabledAssert(*it, types_.context().getSourceManager(),
                                                  types_.context().getLangOpts())) {
         // assert med NDEBUG: samma plats i inledningen, inget att granska.
@@ -1463,8 +1466,12 @@ class Checker {
     if (s == nullptr) return std::nullopt;
 
     // assert(c): bara villkoret är koden (se Assert.hpp), och det är rent.
-    if (auto a = assertMacro(s, types_.context().getSourceManager(), types_.context().getLangOpts()))
-      return expr(a->condition);
+    if (auto a = assertMacro(s, types_.context().getSourceManager(), types_.context().getLangOpts())) {
+      pureCondition_ = true;  // STN-20: ingen sidoeffekt i villkoret (NDEBUG tar bort det)
+      Reason r = expr(a->condition);
+      pureCondition_ = false;
+      return r;
+    }
 
     if (const auto* e = dyn_cast<Expr>(s)) {
       const Expr* inner = e;
@@ -2516,6 +2523,94 @@ class Checker {
     return {call, ""};
   }
 
+  // STN-20, andra stycket: `++`, `--`, `=` eller `op=` inne i ett
+  // fullständigt uttryck (`buf[n++] = x`, `const int old = i++`, `a = b = n`,
+  // `while (k++ < n)`). Det ändrade är en lokal variabel eller värdeparameter
+  // av aritmetisk typ eller uppräkningstyp som inget i funktionen lånar
+  // (unreachedBy) och vars namn inte står någon annanstans i uttrycket, och
+  // uttrycket har inget anrop med sidoeffekt (P-40). Då når inget annat i
+  // uttrycket objektet, och varje ordning ger samma resultat. Annars: skälet.
+  Reason innerSideEffect(const Expr* op, const Expr* target, const Expr* value, const std::string& opText) {
+    const std::string base = "side effect inside expression: " + opText;
+    if (pureCondition_) return base + " (in the condition of an assert, which NDEBUG removes)";
+    auto notAllowed = [&](const std::string& what) {
+      return base + " (only a local variable or value parameter of arithmetic type may change inside an "
+                    "expression; " + what + ")";
+    };
+    const Expr* bare = target->IgnoreParens();
+    const auto* dr = dyn_cast<DeclRefExpr>(bare);
+    const auto* v = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+    QualType t = target->getType();
+    if (v == nullptr) {
+      std::string what = "the target is not a variable";
+      if (isa<MemberExpr>(bare)) what = "the target is a field";
+      else if (isa<ArraySubscriptExpr, CXXOperatorCallExpr>(bare)) what = "the target is an element";
+      else if (const auto* u = dyn_cast<UnaryOperator>(bare); u != nullptr && u->getOpcode() == UO_Deref)
+        what = "the target is reached through a pointer";
+      return notAllowed(what);
+    }
+    const std::string n = "'" + v->getNameAsString() + "'";
+    if (v->getType()->isReferenceType()) return notAllowed(n + " is a reference");
+    if (t->isPointerType()) return notAllowed(n + " is a pointer");
+    if (!v->hasLocalStorage() || isa<DecompositionDecl>(v)) return notAllowed(n + " is not a local variable");
+    if (!(t->isIntegralOrEnumerationType() || t->isRealFloatingType()) || t->isBooleanType())
+      return notAllowed(n + " is not a number");
+    if (dr->refersToEnclosingVariableOrCapture()) return notAllowed(n + " is captured by a lambda");
+    if (!unreachedBy(*v, {})) return notAllowed(n + " is borrowed (a reference, a pointer or a capture by reference)");
+    ParentMapContext& pm = v->getASTContext().getParentMapContext();
+    // `++i` och `i = n` är lvalues: ett resultat som inte bara läses (`int& r
+    // = ++i`, `&(i = n)`, ett T&-argument) lånar i utan att unreachedBy ser det.
+    if (op->isGLValue()) {
+      const Expr* at = op;
+      const Expr* up = nullptr;
+      for (;;) {
+        DynTypedNodeList ps = pm.getParents(*at);
+        up = ps.empty() ? nullptr : ps[0].get<Expr>();
+        if (up == nullptr || !isa<ParenExpr>(up)) break;
+        at = up;
+      }
+      const auto* c = dyn_cast_or_null<ImplicitCastExpr>(up);
+      if (c == nullptr || c->getCastKind() != CK_LValueToRValue)
+        return base + " (its result, " + n + " itself, is used as an object, not only read)";
+    }
+    // Det fullständiga uttrycket: den översta Expr ovanför op. Inte i ett
+    // kontrakt (PORK_PRE, PORK_POST ...): det är en utsaga, inte kod.
+    const Expr* full = op;
+    for (;;) {
+      DynTypedNodeList ps = pm.getParents(*full);
+      const Expr* up = ps.empty() ? nullptr : ps[0].get<Expr>();
+      if (up == nullptr || isa<LambdaExpr, StmtExpr>(up)) break;
+      if (const auto* c = dyn_cast<CallExpr>(up);
+          c != nullptr && c->getDirectCallee() != nullptr && isContractHelper(*c->getDirectCallee()))
+        return base + " (in a contract)";
+      full = up;
+    }
+    unsigned occurs = 0;
+    std::string call;
+    std::function<void(const Stmt*)> scan = [&](const Stmt* s) {
+      if (s == nullptr) return;
+      if (const auto* d = dyn_cast<DeclRefExpr>(s); d != nullptr && d->getDecl() == v) ++occurs;
+      if (call.empty())
+        if (const auto* c = dyn_cast<CallExpr>(s);
+            c != nullptr && mayHaveEffect(c->getDirectCallee()) && accessorObject(c) == nullptr)
+          call = callName(c);
+      if (call.empty())
+        if (const auto* c = dyn_cast<CXXConstructExpr>(s); c != nullptr && mayHaveEffect(c->getConstructor()))
+          call = callName(c);
+      for (const Stmt* k : s->children()) scan(k);
+    };
+    scan(full);
+    if (occurs > 1) return base + " ('" + v->getNameAsString() + "' also occurs elsewhere in the expression)";
+    if (!call.empty()) return base + " (the expression also has a call with a side effect: " + call + ")";
+    if (value != nullptr) {
+      markRead(value);
+      if (auto r = expr(value)) return r;
+    }
+    if (std::optional<Path> p = pathOf(target)) noteWrite(*p);
+    else noteUnknownWrite();
+    return std::nullopt;
+  }
+
   // P-40: kan inget anrop i uttrycket nå v? En konstant, eller en lokal
   // skalär (eller värdeparameter) som anropet inte nämner och som inget i
   // funktionen lånar: varje förekomst läses, skrivs med =, op= eller ++/--,
@@ -3035,8 +3130,7 @@ class Checker {
           if (u->getSubExpr()->isGLValue() && types_.isLoanValue(u->getType())) return expr(u->getSubExpr());
           return "unsupported unary operator: &";
         case UO_PreInc: case UO_PreDec: case UO_PostInc: case UO_PostDec:
-          return std::string("side effect inside expression: ") +
-                 UnaryOperator::getOpcodeStr(u->getOpcode()).str();
+          return innerSideEffect(u, u->getSubExpr(), nullptr, UnaryOperator::getOpcodeStr(u->getOpcode()).str());
         default:
           return std::string("unsupported unary operator: ") +
                  UnaryOperator::getOpcodeStr(u->getOpcode()).str();
@@ -3044,8 +3138,8 @@ class Checker {
     }
     if (const auto* b = dyn_cast<BinaryOperator>(e)) {
       if (b->isPtrMemOp()) return "unsupported binary operator: pointer-to-member";
-      if (b->isAssignmentOp())  // =, +=, -= osv. (bara tillåtna som egen sats)
-        return "side effect inside expression: " + b->getOpcodeStr().str();
+      if (b->isAssignmentOp())  // =, +=, -= osv.: som sats (exprStmt), eller STN-20 andra stycket
+        return innerSideEffect(b, b->getLHS(), b->getRHS(), b->getOpcodeStr().str());
       // STN-18/20: komma bara som kedja av satser (exprStmt), inte i ett uttryck.
       // Operanderna först: deras skäl (en sidoeffekt) säger mer.
       if (b->getOpcode() == BO_Comma) {
@@ -5826,6 +5920,7 @@ class Checker {
   std::set<const VarDecl*> outInitStructs_;  // P-30: structar utan initierare som skrivs före läsning
   std::set<const Expr*> outArgs_;            // P-30: T&-argument som initierar en lokal
   std::map<const VarDecl*, std::string> outInitWhy_;  // P-30: varför en struct eller array inte godtas
+  bool pureCondition_ = false;             // STN-20: inne i villkoret i en assert
   std::string oneCallWhy_;                 // P-40: varför inget enskilt anrop fick rätten
   std::string oneCallSuffix() const { return oneCallWhy_.empty() ? std::string() : " (" + oneCallWhy_ + ")"; }
   const FunctionDecl* postFunction_ = nullptr;  // granskar PORK_POST i den här funktionen

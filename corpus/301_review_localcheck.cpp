@@ -21,8 +21,9 @@ int after_array_field() {
   return s.b;
 }
 
-// rules: STN-75
-// expect: not-stone: side effect inside expression
+// STN-20, andra stycket: x är en lokal skalär och står en gång i uttrycket.
+// rules: STN-75, STN-20
+// expect: stone
 int side_effect_after_array_field(int x) {
   WithArray s{{1, 2}, x++};
   return s.b + x;

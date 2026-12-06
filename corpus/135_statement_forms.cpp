@@ -36,7 +36,9 @@ int void_cast_of_call(int n) {
 // rules: STN-20
 // expect: stone
 int statement_comma(int n) {
+  // expect-warning: the initialisation of 'a' has no effect
   int a = 0;
+  // expect-warning: the initialisation of 'b' has no effect
   int b = 0;
   a = n, b = n + 1;
   for (int i = 0, j = n; i < j; ++i, --j) a = a + 1;
