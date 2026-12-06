@@ -79,6 +79,11 @@ inline constexpr const char* kSatisfiableMarker = "pork: preconditions are satis
 // <namn> <id>"). En markör som inte misslyckas nås aldrig inom modellens
 // gränser (--vector-bound, --unwind), och då är beviset tomt för den delen.
 inline constexpr const char* kReachMarker = "pork: reached";
+
+// Ett översättningsfel som är modellens gräns och inte en form som saknas: en
+// vektor eller sträng med ett konstant antal element större än modellens plats.
+// Domen säger felet utan "cannot translate to C:" (core/Silver.cpp).
+inline constexpr std::string_view kModelLimit = "pork model limit: ";
 inline std::string reachMacro(const std::string& cname) { return "PORK_REACH_" + cname; }
 struct ReachPoint {
   unsigned line = 0;  // i C++-källan

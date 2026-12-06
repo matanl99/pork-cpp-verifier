@@ -1045,3 +1045,14 @@ comparators, element types and containers are not translated yet. The
 model keeps the elements in the order they came, not as a heap: only the
 values and the size are visible outside.
 
+
+SLV-105  Constant sizes larger than the model
+A std::vector or std::string built with a constant number of elements
+larger than the model's room (--vector-bound + --vector-growth): the count
+constructors (`vector(n)`, `vector(n, v)`, `string(n, c)`), `assign(n, v)`,
+`resize(n)` and an initializer list with more elements, shall make the
+function `not silver: std::vector of <n> elements at <file>:<line> is
+larger than the model (<room>; raise --vector-bound to <n>)` without
+running the prover: no execution can build it in the model. A count that is
+not constant is checked by the prover as before. `reserve(n)` changes
+neither the size nor the elements in the model and is not checked.

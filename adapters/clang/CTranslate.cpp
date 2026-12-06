@@ -3045,6 +3045,7 @@ class Translator {
 
   // basic_string(n, c) som värde (SLV-73).
   Text stringFilled(const ClassTemplateSpecializationDecl& spec, const Expr* n, const Expr* ch) {
+    if (auto big = tooLarge("std::string", n)) return fail(*big);
     TRY(name, cType(ctx_.getCanonicalTagType(&spec)));
     TRY(z, zero(ctx_.getCanonicalTagType(&spec)));
     TRY(nx, expr(n));
@@ -3307,8 +3308,7 @@ class Translator {
     std::string t = "pork_lv" + std::to_string(++loops_);
     std::string body = "({ " + *name + " " + t + " = " + *empty + "; ";
     unsigned n = il->getNumInits();
-    if (n > capacity())
-      body += "__CPROVER_assert(0, " + quoted(vectorGrowMessage(sequenceName(spec))) + "); ";
+    if (auto big = tooLarge(sequenceName(spec), n, il->getBeginLoc())) return fail(*big);
     for (unsigned k = 0; k < n; ++k) {
       auto x = optionalPayload(il->getInit(k), optionalValue(spec));
       if (!x) return x;
@@ -3331,6 +3331,7 @@ class Translator {
       QualType vt = ctor->getParamDecl(1)->getType().getNonReferenceType().getUnqualifiedType();
       if (!ctx_.hasSameType(vt.getCanonicalType(), optionalValue(spec).getCanonicalType())) return std::nullopt;
     }
+    if (auto big = tooLarge(sequenceName(spec), c.getArg(0))) return Text(fail(*big));
     auto name = cType(c.getType());
     if (!name) return Text(std::unexpected(name.error()));
     auto n = expr(c.getArg(0));
@@ -3758,6 +3759,28 @@ class Translator {
     return Text(std::string(op == OO_ExclaimEqual ? "!" : "") + optionalHelper(*name) + "__eq(" + *x + ", " + *y + ")");
   }
 
+  // Statisk kontroll av modellens plats: en sekvens med ett konstant antal
+  // element större än platsen (--vector-bound + --vector-growth) kan aldrig
+  // byggas i modellen, så Silver avböjs utan bevisaren, med raden och den gräns
+  // som räcker. Ett antal som inte är konstant prövas av bevisaren som förut.
+  std::optional<std::string> tooLarge(const std::string& seq, std::uint64_t count, SourceLocation at) const {
+    if (count <= capacity()) return std::nullopt;
+    PresumedLoc p = sm_.getPresumedLoc(sm_.getExpansionLoc(at));
+    std::string where = p.isValid() ? " at " + llvm::sys::path::filename(p.getFilename()).str() + ":" +
+                                          std::to_string(p.getLine())
+                                    : "";
+    return std::string(kModelLimit) + seq + " of " + std::to_string(count) + " elements" + where +
+           " is larger than the model (" + std::to_string(capacity()) + "; raise --vector-bound to " +
+           std::to_string(count) + ")";
+  }
+  std::optional<std::string> tooLarge(const std::string& seq, const Expr* n) const {
+    Expr::EvalResult r;
+    if (n->isValueDependent() || !n->EvaluateAsInt(r, ctx_)) return std::nullopt;
+    const llvm::APSInt& v = r.Val.getInt();
+    if (v.isNegative() || v.getActiveBits() > 64) return std::nullopt;
+    return tooLarge(seq, v.getZExtValue(), n->getExprLoc());
+  }
+
   std::string vectorGrowMessage(const std::string& seq = "std::vector") const {
     return seq + " may grow beyond " + std::to_string(capacity()) + " elements (raise --vector-growth)";
   }
@@ -3940,6 +3963,7 @@ class Translator {
     }
     // assign(antal, värde); inte iterator- eller initieringslistvarianterna.
     if (member == "assign" && nargs == 2 && c.getArg(first)->getType()->isIntegerType()) {
+      if (auto big = tooLarge(seq, c.getArg(first))) return fail(*big);
       TRY(n, expr(c.getArg(first)));
       TRY(x, optionalPayload(c.getArg(first + 1), optionalValue(spec)));
       std::string count = "(unsigned long)(" + n + ")";
@@ -3948,6 +3972,7 @@ class Translator {
     }
     // resize(n) och resize(n, x).
     if (member == "resize" && (nargs == 1 || nargs == 2)) {
+      if (auto big = tooLarge(seq, c.getArg(first))) return fail(*big);
       TRY(n, expr(c.getArg(first)));
       std::string x;
       if (nargs == 2) {

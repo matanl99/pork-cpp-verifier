@@ -21,8 +21,8 @@ int list_strings() { std::vector<std::string> v{"ab", "c"}; return static_cast<i
 // expect: silver: assuming
 int string_list() { std::string s{'a', 'b'}; return s[1]; }
 
-// rules: SLV-53
-// expect: stone: not silver: std::vector may grow beyond 16 elements
+// rules: SLV-53, SLV-105
+// expect: stone: not silver: std::vector of 17 elements at 225_silver_list_emplace.cpp:26 is larger than the model (16; raise --vector-bound to 17)
 int list_too_long() { std::vector<int> v{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17}; return v[0]; }
 
 // rules: SLV-53

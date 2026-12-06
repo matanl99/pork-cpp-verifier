@@ -55,6 +55,10 @@ proves one of them alone with more time or memory, for example
 `--silver-function=solve --silver-effort=thorough` (120 s) or a higher
 `--silver-timeout` or `--silver-memory`. The cache keeps every answer, so the
 other functions come from it.
+
+A vector or string built with a constant size larger than the model
+(`std::vector<int> v(256)` with the default 16 + 8 elements) is declined
+without running the prover, with the `--vector-bound` that would fit it.
 [Measured runtimes](docs/reference.sv.md#silver---silver)
 
 ## Quick start

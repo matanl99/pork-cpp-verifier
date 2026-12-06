@@ -212,7 +212,10 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
         break;
       }
       if (!*g->c) {
-        v.reason = "cannot translate" + who + " to C: " + g->c->error();
+        const std::string& e = g->c->error();
+        v.reason = e.starts_with(kModelLimit)
+                       ? e.substr(kModelLimit.size()) + (who.empty() ? "" : " (in" + who + ")")
+                       : "cannot translate" + who + " to C: " + e;
         break;
       }
       parts.push_back(&**g->c);
