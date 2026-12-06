@@ -225,6 +225,12 @@ INITS = [
     ("memset.part", "std::memset(a, 0, 4 * sizeof(int));"),
     ("memset.one_path", "if (v > 1) std::memset(a, 0, sizeof a);"),
     ("memset.read_first", "s = a[7];\n  std::memset(a, 0, sizeof a);"),
+    # STN-17, STN-39 (memcpy och memmove över hela objekt): källan ska ha ett värde.
+    ("memcpy.whole", "int b[8] = {1, 2, 3, 4, 5, 6, 7, v};\n  std::memcpy(a, b, sizeof a);"),
+    ("memmove.whole", "int b[8] = {1, 2, 3, 4, 5, 6, 7, v};\n  std::memmove(&a, &b, sizeof(int[8]));"),
+    ("memcpy.pun", "float f[8] = {1, 2, 3, 4, 5, 6, 7, 8};\n  std::memcpy(a, f, sizeof a);"),
+    ("memcpy.from_uninit", "int b[8];\n  std::memcpy(a, b, sizeof a);"),
+    ("memcpy.one_path", "int b[8] = {1, 2, 3, 4, 5, 6, 7, v};\n  if (v > 1) std::memcpy(a, b, sizeof a);"),
 ]
 
 INIT_PROBE = """\

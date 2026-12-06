@@ -297,6 +297,9 @@ free fill : default interval(0,1) fills
 # bara `memset(&x, c, sizeof x)` som egen sats, och lånemodellen behandlar den
 # som en tilldelning av x (LoanCheck, memsetWhole). Andra former underkänns
 # före lånemodellen, så en rad här skulle aldrig läsas.
+# Detsamma gäller memcpy och memmove (memcpyStmt: `x = y` för typer utan
+# pekare). std::bit_cast ger ett nytt värde av en typ utan pekare (punTypes),
+# så den försiktiga standarden räcker.
 # [charconv.from.chars], [charconv.to.chars]: (first, last)
 # är ett intervall; resultatets ptr ligger i [first, last] och lånar dess
 # objekt. from_chars skriver sitt värdeargument (T&, bara vid lyckat anrop),

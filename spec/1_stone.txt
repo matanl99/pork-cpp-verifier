@@ -466,6 +466,24 @@ reference parameter`, `writes only part of 'x' with memset`, `memset over
 'x' with a byte that may not be 0`, `which holds a pointer`, `which is not
 trivially copyable`. The built-in trust lists `std::memset` (assuming
 std::memset).
+`std::memcpy(d, s, n)` and `std::memmove(d, s, n)` (also unqualified) are
+allowed in the same statement forms when d is as for memset (x), s is `&y`
+(or y for an array) with y a local or a parameter, or, for an array x of
+char, a string literal of the same size, and n is `sizeof` of x, of y or of
+the type of either. When x and y have the same type T, T shall satisfy the
+conditions for memset (trivially copyable, no pointer or reference,
+recursively; padding is allowed: a byte copy of the same type gives the
+same value) and the call is the assignment `x = y`: y is read and shall
+have a value (a local y is followed as for memset, also when it holds
+structs or arrays), x is written. For memcpy x and y shall not be the same
+variable (`memcpy from 'x' to itself: the objects shall not overlap`);
+memmove may overlap. Two reference parameters that may be the same object
+are the caller's concern, as for an assignment (`operands 'p' and 'p' of
+the call to 'f' may be the same object and one is changed`). When the
+types differ the call reinterprets bits (STN-39) and shall satisfy its
+conditions. Other forms are rejected (`memcpy other than between whole
+objects`), and so is any use of the result. The built-in trust lists
+`std::memcpy` and `std::memmove`.
 Two more forms give a local scalar x without initialiser its value, a
 deliberate step past safe Rust (which rejects any borrow of an
 uninitialised variable): a local pointer `T* p = &x;` that is used only
@@ -803,6 +821,18 @@ question for Silver. This holds also for a parameter of such a type, an
 observing pointer (STN-112) whose argument STN-167 restricts. Other pointers
 (a parameter of another pointer type, `&x`, `data()`) keep the rule. Operations of [[gsl::Pointer]] std types
 are not recorded as callees; their effects are summaries (STN-62).
+Reinterpreting bits: `std::bit_cast<To>(from)` (trusted, `std::bit_cast`)
+and a memcpy or memmove between whole objects of different types (STN-17)
+are allowed when the source type is an integer, character, bool,
+enumeration or floating-point type other than long double, or an array of
+these (no padding), the target type is an integer, character or
+floating-point type other than long double, or an array of these (every bit
+pattern is a value; not bool, not an enumeration, not a class), and both
+have the same size. Each floating-point type involved adds the assumption
+`iec559 T` (the platform's std::numeric_limits<T>::is_iec559) to the
+verdict. Otherwise: `reinterprets a value of type ...`, `gives a value of
+type ..., for which not every bit pattern is a value`, `between ... of
+different sizes`.
 End pointers and character conversion: `x.data() + x.size()`, where both
 calls are on the same named object x (a local, a parameter or a path,
 STN-26) of type std::basic_string, std::basic_string_view, std::vector

@@ -2760,7 +2760,7 @@ class Checker {
     }
     if (t->isIntegerType()) return std::nullopt;
     if (t->isPointerType() || t->isMemberPointerType() || t->isNullPtrType())
-      return "a pointer (" + t.getAsString() + "; all bits zero is not surely null)";
+      return "a pointer (" + t.getAsString() + ")";
     if (t->isReferenceType()) return "a reference";
     const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
     if (rd == nullptr || !rd->hasDefinition()) return "a value of type " + t.getAsString();
@@ -2788,7 +2788,9 @@ class Checker {
       return "memset over " + name + " of type " + types_.typeName(t) +
              ", which is not trivially copyable (STN-17, memset of a whole object)";
     bool wide = false;
-    if (auto r = memsetScalars(t, wide)) return "memset over " + name + ", which holds " + *r + " (STN-17, memset of a whole object)";
+    if (auto r = memsetScalars(t, wide))
+      return "memset over " + name + ", which holds " + *r +
+             (r->starts_with("a pointer") ? ": all bits zero is not surely null" : "") + " (STN-17, memset of a whole object)";
     const Expr* value = c.getArg(1);
     std::optional<llvm::APSInt> v = value->IgnoreParenImpCasts()->getIntegerConstantExpr(ctx);
     if (wide && (!v || *v != 0))
@@ -2803,6 +2805,89 @@ class Checker {
     return recordCallee(*memsetFunction(c));  // betrodd via std.trust (std::memset)
   }
 
+  // STN-39 (omtolkning av bitar): källans skalärer har inga utfyllnadsbitar
+  // och målets godtar varje bitmönster. Källan: heltal, tecken, bool, enum
+  // eller flyttal utom long double; målet: heltal, tecken eller flyttal utom
+  // long double. Arrayer av dem. Flyttal ger antagandet `iec559 T`.
+  static std::optional<QualType> punScalar(QualType t) {
+    t = t.getCanonicalType().getUnqualifiedType();
+    while (const auto* a = dyn_cast<ConstantArrayType>(t.getTypePtr()))
+      t = a->getElementType().getCanonicalType().getUnqualifiedType();
+    if (t->isIntegralOrEnumerationType() ||
+        (t->isRealFloatingType() && !t->isSpecificBuiltinType(BuiltinType::LongDouble)))
+      return t;
+    return std::nullopt;
+  }
+  Reason punTypes(QualType to, QualType from, const std::string& what) {
+    const ASTContext& ctx = types_.context();
+    from = from.getUnqualifiedType();
+    to = to.getUnqualifiedType();
+    std::optional<QualType> f = punScalar(from);
+    if (!f)
+      return what + " reinterprets a value of type " + types_.typeName(from) +
+             ": the source shall be an integer, character, bool, enumeration or floating-point type (not long double), "
+             "or an array of them, without padding (STN-39, reinterpreting bits)";
+    std::optional<QualType> t = punScalar(to);
+    if (!t || (*t)->isBooleanType() || (*t)->isEnumeralType())
+      return what + " gives a value of type " + types_.typeName(to) +
+             ", for which not every bit pattern is a value: the target shall be an integer, character or "
+             "floating-point type (not long double), or an array of them (STN-39, reinterpreting bits)";
+    if (ctx.getTypeSizeInChars(to) != ctx.getTypeSizeInChars(from))
+      return what + " between " + types_.typeName(from) + " and " + types_.typeName(to) +
+             " of different sizes (STN-39, reinterpreting bits)";
+    for (QualType q : {*f, *t})
+      if (q->isRealFloatingType()) {
+        std::string n = "iec559 " + q.getAsString(ctx.getPrintingPolicy());
+        callees_.emplace("iec559:" + n, Callee{n, n, true, ""});
+      }
+    return std::nullopt;
+  }
+
+  // STN-17, STN-39 (memcpy och memmove över hela objekt), som egen sats:
+  // `std::memcpy(&x, &y, sizeof x)` är `x = y`. Samma trivialt kopierbara typ
+  // utan pekare, eller en omtolkning (punTypes). memcpy: x och y är inte
+  // samma objekt.
+  Reason memcpyStmt(const CallExpr& c) {
+    const ASTContext& ctx = types_.context();
+    std::string fn = c.getDirectCallee()->getName().str();
+    std::string rule = " (STN-17, " + fn + " of a whole object)";
+    auto m = memcpyWhole(c);
+    if (!m)
+      return fn + " other than between whole objects: the first argument shall be &x (or an array x) for a local or "
+                  "reference parameter x, the second &y (or an array y, or a string literal), the size sizeof of "
+                  "one of them or of their type" + rule;
+    std::string name = "'" + m->x->getNameAsString() + "'";
+    QualType tx = m->x->getType().getNonReferenceType();
+    QualType ty = m->y != nullptr ? m->y->getType().getNonReferenceType() : m->literal->getType();
+    if (tx.isConstQualified()) return fn + " into " + name + ", which is const" + rule;
+    if (!m->move && m->y == m->x)
+      return fn + " from " + name + " to itself: the objects shall not overlap (memmove allows it)" + rule;
+    bool same = ctx.hasSameUnqualifiedType(tx, ty);
+    if (!same && m->literal != nullptr) {
+      const auto* a = dyn_cast<ConstantArrayType>(tx.getCanonicalType().getTypePtr());
+      same = a != nullptr && a->getElementType().getCanonicalType().getUnqualifiedType() == ctx.CharTy &&
+             ctx.getTypeSizeInChars(tx) == ctx.getTypeSizeInChars(ty);
+      if (!same) return fn + " into " + name + " from a string literal of another size or type" + rule;
+    }
+    if (same) {
+      if (!tx.isTriviallyCopyableType(ctx))
+        return fn + " into " + name + " of type " + types_.typeName(tx) + ", which is not trivially copyable" + rule;
+      bool wide = false;
+      if (auto r = memsetScalars(tx, wide))
+        return fn + " into " + name + ", which holds " + *r +
+               (r->starts_with("a pointer") ? ": a byte copy of a pointer is a loan the loan model does not follow" : "") +
+               rule;
+    } else if (auto r = punTypes(tx, ty, fn + " into " + name)) {
+      return r;
+    }
+    if (m->yRef != nullptr) markRead(m->yRef);
+    if (auto r = written(m->xRef)) return r;
+    if (std::optional<Path> target = pathOf(m->xRef)) noteWrite(*target);
+    else noteUnknownWrite();
+    unassigned_.erase(m->x);
+    return recordCallee(*memcpyFunction(c));  // betrodd via std.trust
+  }
+
   Reason exprStmt(const Expr* e) {
     if (e == nullptr) return std::nullopt;
     e = e->IgnoreParens();
@@ -2810,6 +2895,7 @@ class Checker {
     if (auto chain = outputChain(e)) return outputStatement(*chain);
     if (auto in = inputExpr(e)) return inputStatement(*in);  // STN-171
     if (const auto* c = dyn_cast<CallExpr>(e); c != nullptr && memsetFunction(*c) != nullptr) return memsetStmt(*c);
+    if (const auto* c = dyn_cast<CallExpr>(e); c != nullptr && memcpyFunction(*c) != nullptr) return memcpyStmt(*c);
     if (const auto* b = dyn_cast<BinaryOperator>(e)) {
       if (b->getOpcode() == BO_Comma)  // sekvenserad: varje led är en "sats"
         return all(exprStmt(b->getLHS()), exprStmt(b->getRHS()));
@@ -4011,8 +4097,16 @@ class Checker {
       if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(e); oc != nullptr && isMemberwiseAssign(oc))
         return "side effect inside expression: =";
       if (auto r = caughtWhat(e)) return *r;  // STN-175
-      if (const auto* mc = dyn_cast<CallExpr>(e); mc != nullptr && memsetFunction(*mc) != nullptr)
-        return std::string("memset other than as a whole expression statement (STN-17, memset of a whole object)");
+      if (const auto* mc = dyn_cast<CallExpr>(e); mc != nullptr && byteFunction(*mc))
+        return mc->getDirectCallee()->getName().str() +
+               " other than as a whole expression statement (STN-17, " + mc->getDirectCallee()->getName().str() +
+               " of a whole object)";
+      // STN-39: std::bit_cast<To>(from) bara där varje bitmönster är ett värde.
+      if (const auto* bc = dyn_cast<CallExpr>(e); bc != nullptr && bc->getNumArgs() == 1 &&
+                                                  bc->getDirectCallee() != nullptr &&
+                                                  bc->getDirectCallee()->getQualifiedNameAsString() == "std::bit_cast" &&
+                                                  inSystemHeader(*bc->getDirectCallee()))
+        if (auto r = punTypes(bc->getType(), bc->getArg(0)->getType(), "std::bit_cast")) return r;
       auto parts = callParts(e);
       if (!parts) return parts.error();
       return callWith(*parts, effectHere);
@@ -7011,8 +7105,9 @@ std::optional<std::set<const UnaryOperator*>> addressBeforeAssigned(const Functi
   std::set<const UnaryOperator*> memsetAddresses;
   std::function<void(const Stmt*)> memsets = [&](const Stmt* st) {
     if (st == nullptr) return;
-    if (const auto* c = dyn_cast<CallExpr>(st); c != nullptr && memsetWhole(*c))
-      if (const auto* u = dyn_cast<UnaryOperator>(c->getArg(0)->IgnoreParenImpCasts())) memsetAddresses.insert(u);
+    if (const auto* c = dyn_cast<CallExpr>(st); c != nullptr && wholeWrite(*c))
+      for (unsigned i = 0; i < 2; ++i)  // memcpy: `&y` läses, P-30 kräver att y har ett värde
+        if (const auto* u = dyn_cast<UnaryOperator>(c->getArg(i)->IgnoreParenImpCasts())) memsetAddresses.insert(u);
     for (const Stmt* k : st->children()) memsets(k);
   };
   memsets(fd.getBody());
@@ -7024,7 +7119,7 @@ std::optional<std::set<const UnaryOperator*>> addressBeforeAssigned(const Functi
       if (const auto* bo = dyn_cast<BinaryOperator>(st); bo != nullptr && bo->getOpcode() == BO_Assign)
         if (const VarDecl* vd = local(bo->getLHS())) s.insert(vd);
       if (const auto* c = dyn_cast<CallExpr>(st))  // STN-17: memset över hela x tilldelar x
-        if (auto m = memsetWhole(*c)) s.insert(m->first);
+        if (auto m = wholeWrite(*c)) s.insert(m->first);
       if (const auto* u = dyn_cast<UnaryOperator>(st); record && u != nullptr && u->getOpcode() == UO_AddrOf &&
                                                        !memsetAddresses.contains(u))
         if (const VarDecl* vd = local(u->getSubExpr()); vd != nullptr && !s.contains(vd)) found.insert(u);
@@ -7313,7 +7408,7 @@ InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*,
       if (auto w = fillsWhole(*c, targets, lib)) {
         fillCalls[c] = w->first;
         fillRefs.insert(w->second.begin(), w->second.end());
-      } else if (auto m = memsetWhole(*c); m && targets.contains(m->first)) {  // STN-17: memset
+      } else if (auto m = wholeWrite(*c); m && targets.contains(m->first)) {  // STN-17: memset, memcpy
         fillCalls[c] = m->first;
         fillRefs.insert(m->second);
       }
@@ -7553,9 +7648,11 @@ InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*,
           above = next.second;
         }
         if (const auto* call = dyn_cast_or_null<CallExpr>(above);
-            call != nullptr && memsetFunction(*call) != nullptr && call->getArg(0) == x)
-          res.violation[v] = "writes only part of '" + v->getNameAsString() + "' with memset (the size shall be sizeof " +
-                             v->getNameAsString() + " or sizeof(T) of its type; STN-17, memset of a whole object)";
+            call != nullptr && byteFunction(*call) && call->getArg(0) == x)
+          res.violation[v] = "writes only part of '" + v->getNameAsString() + "' with " +
+                             call->getDirectCallee()->getName().str() + " (the size shall be sizeof " +
+                             v->getNameAsString() + " or sizeof(T) of its type; STN-17, " +
+                             call->getDirectCallee()->getName().str() + " of a whole object)";
       }
       if (!ok && record && !res.violation.contains(v)) {
         std::string what = needed.size() == 1 && !needed.begin()->empty() ? "'" + v->getNameAsString() + "." + *needed.begin() + "'"
@@ -7626,7 +7723,9 @@ LocalInit localInitialization(const FunctionDecl& fd, const LoanSummaries* lib) 
   std::function<void(const Stmt*)> memsets = [&](const Stmt* st) {
     if (st == nullptr || isa<LambdaExpr>(st)) return;
     if (const auto* c = dyn_cast<CallExpr>(st))
-      if (auto m = memsetWhole(*c)) memsetTargets.insert(m->first);
+      if (auto m = wholeWrite(*c)) memsetTargets.insert(m->first);
+    if (const auto* c = dyn_cast<CallExpr>(st))  // memcpy: källan ska ha ett värde
+      if (auto m = memcpyWhole(*c); m && m->y != nullptr) memsetTargets.insert(m->y);
     for (const Stmt* k : st->children()) memsets(k);
   };
   memsets(fd.getBody());

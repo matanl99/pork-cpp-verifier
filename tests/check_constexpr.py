@@ -70,6 +70,7 @@ CANNOT = re.compile(r"non-constexpr|non-const variable|not allowed in a constant
                     r"cannot be used in a constant expression|maximum|undefined function|virtual base|"
                     r"reinterpret_cast|volatile|inline assembly|visible outside that expression|"
                     r"subexpression not valid in a constant expression|"  # t.ex. throw (C++23)
+                    r"cannot constant evaluate 'mem(cpy|move)' from object of type|"  # omtolkning, STN-39
                     r"definition of a (static|thread_local) variable")  # statisk lokal (konstant tabell)
 SKIP_NOTE = re.compile(r"^(expanded from|in call to|declared here|in instantiation|while )")
 

@@ -661,13 +661,15 @@ class LoanChecker {
     trackViews_ = !refLambda(fd_.getBody());
     std::function<void(const Stmt*)> memsets = [&](const Stmt* st) {
       if (st == nullptr) return;
-      if (const auto* c = dyn_cast<CallExpr>(st); c != nullptr && memsetWhole(*c)) {
+      if (const auto* c = dyn_cast<CallExpr>(st); c != nullptr && wholeWrite(*c)) {
         std::function<void(const Stmt*)> part = [&](const Stmt* x) {
           if (x == nullptr) return;
           memsetParts_.insert(x);
           for (const Stmt* k : x->children()) part(k);
         };
         part(c->getArg(0));
+        // memcpy: källan är en typ utan pekare (memcpyStmt), läsningen bär inga lån.
+        if (memcpyWhole(*c)) part(c->getArg(1));
       }
       for (const Stmt* k : st->children()) memsets(k);
     };
@@ -5183,7 +5185,7 @@ class LoanChecker {
     // `&x` och dess omvandling till void* läses inte.
     if (memsetParts_.contains(st)) return;
     if (const auto* c = dyn_cast<CallExpr>(st))
-      if (auto m = memsetWhole(*c)) {
+      if (auto m = wholeWrite(*c)) {
         for (const PlaceRef& r : places(m->second, s)) changeParts(r.place, m->second->getType(), st, s);
         return;
       }

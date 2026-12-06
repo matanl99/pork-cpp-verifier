@@ -117,6 +117,11 @@ std::to_string
 # STN-17 (memset över hela objektet): bara formen som LocalCheck godtar,
 # `memset(&x, c, sizeof x)` som egen sats; allt annat underkänns före trust.
 std::memset
+# STN-17, STN-39: memcpy och memmove bara mellan hela objekt (memcpyStmt),
+# bit_cast bara mellan typer där varje bitmönster är ett värde (punTypes).
+std::memcpy
+std::memmove
+std::bit_cast
 # [charconv]: tal ur och till tecken, utan locale,
 # allokering eller användarkod. Rollerna i std.txt.
 std::from_chars
