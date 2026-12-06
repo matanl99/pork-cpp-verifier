@@ -771,6 +771,23 @@ question for Silver. This holds also for a parameter of such a type, an
 observing pointer (STN-112) whose argument STN-167 restricts. Other pointers
 (a parameter of another pointer type, `&x`, `data()`) keep the rule. Operations of [[gsl::Pointer]] std types
 are not recorded as callees; their effects are summaries (STN-62).
+End pointers and character conversion: `x.data() + x.size()`, where both
+calls are on the same named object x (a local, a parameter or a path,
+STN-26) of type std::basic_string, std::basic_string_view, std::vector
+(not of bool), std::array or std::span, is the end pointer of x. It borrows x
+as `x.data()` does (STN-112) and points one past the last element.
+std::from_chars_result and std::to_chars_result are loan values: the field
+`ptr` borrows the object of the call's interval (`resultIn(0)` in
+summaries/std.txt) and may be the end. The end pointer and `ptr` (also as a
+structured binding, STN-84) shall be used only as the start or end of an
+interval argument of a std function or constructor (`interval(i,j)` in
+summaries/std.txt, STN-77), as an operand of `==` or `!=`, or as an operand
+of `-` with another pointer; the loan model requires that the other operand
+points into the same object (STN-136). They are never dereferenced,
+indexed, offset, stored in a variable, returned or passed elsewhere. Any
+other arithmetic on a pointer remains rejected. std::from_chars and
+std::to_chars are in the built-in trust; from_chars writes its value
+argument only on success, which STN-17 already requires to be assigned.
 STN-40  Lambdas
 A lambda shall be allowed if it is not mutable, captures only local
 variables and parameters of value type (not this, unassigned scalars, init

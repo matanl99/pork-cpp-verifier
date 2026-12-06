@@ -293,6 +293,11 @@ free sort stable_sort reverse for_each replace replace_if : default interval(0,1
 # P-30 c, [alg.fill]: fill(first, last, value) tilldelar varje element i
 # [first, last) utan att läsa det (STN-17).
 free fill : default interval(0,1) fills
+# [charconv.from.chars], [charconv.to.chars]: (first, last)
+# är ett intervall; resultatets ptr ligger i [first, last] och lånar dess
+# objekt. from_chars skriver sitt värdeargument (T&, bara vid lyckat anrop),
+# to_chars skriver intervallet. Den försiktiga standarden räcker för resten.
+free from_chars to_chars : default interval(0,1) resultIn(0)
 # [alg.count], [alg.all.of], [alg.is.sorted], [binary.search],
 # [iterator.operations] (distance): läser [first, last), skriver inget,
 # resultatet är ett tal eller en bool.

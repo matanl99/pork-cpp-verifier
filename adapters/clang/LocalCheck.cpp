@@ -515,6 +515,16 @@ class TypeRules {
     return !rule.origin.empty() && rule.holdsWhole;
   }
 
+  // STN-39: argument nummer k (utan objektet) är början eller
+  // slutet av ett intervall i std.txt (interval(i,j)).
+  bool libraryIntervalArg(const FunctionDecl& fd, unsigned k) const {
+    if (summaries_ == nullptr) return false;
+    LoanRule rule = libraryRule(*summaries_, &fd);
+    for (const auto& [i, j] : rule.intervals)
+      if (i == k || j == k) return true;
+    return false;
+  }
+
   // STN-101: std.txt säger att anropet ger objektet ett bestämt värde (clear).
   bool libraryResets(const FunctionDecl& fd) const {
     if (summaries_ == nullptr) return false;
@@ -582,6 +592,10 @@ class TypeRules {
     if (rd == nullptr || !rd->hasDefinition()) return false;
     if (!ctx_.getSourceManager().isInSystemHeader(rd->getLocation())) return false;
     if (isGslPointerRecord(*rd)) return true;
+    // STN-39: from_chars_result och to_chars_result, ett lånevärde
+    // som pair<iterator, bool>: ptr lånar intervallets objekt, ec är ett värde.
+    if (std::string n = rd->getQualifiedNameAsString(); n == "std::from_chars_result" || n == "std::to_chars_result")
+      return true;
     const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd);
     if (spec == nullptr || isGslOwnerRecord(*rd)) return false;
     // Betrodd, eller utan något att äga: trivial destruktor (std::pair av en
@@ -3024,6 +3038,9 @@ class Checker {
         Reason r = effectAllowed(vd->getInit());
         initializing_ = nullptr;
         if (r) return r;
+        // STN-39: `auto [end, ec] = std::from_chars(...)`.
+        if (const auto* dd = dyn_cast<DecompositionDecl>(vd))
+          if (auto b = decomposition(*dd)) return b;
         continue;
       }
       // STN-75: en lokal ägd array ska vara initierad i deklarationen; varje
@@ -3101,7 +3118,7 @@ class Checker {
         return "structured binding with auto&&";
     for (const BindingDecl* binding : dd.bindings()) {
       std::string name = "structured binding '" + binding->getNameAsString() + "'";
-      if (auto w = types_.whyNotValue(binding->getType()))
+      if (auto w = types_.whyNotValue(binding->getType()); w && !types_.isLoanValue(binding->getType()))
         return name + " has type " + types_.typeName(binding->getType()) + *w;
       std::optional<Path> path;
       if (const VarDecl* holding = binding->getHoldingVar()) {
@@ -3185,6 +3202,88 @@ class Checker {
     return std::nullopt;
   }
 
+  // STN-39: `x.data() + x.size()`, båda anropen på samma
+  // namngivna objekt x av en sammanhängande std-typ: slutpekaren för x.
+  bool endPointer(const BinaryOperator& b) const {
+    if (b.getOpcode() != BO_Add || !b.getType()->isPointerType()) return false;
+    const auto* d = dyn_cast<CXXMemberCallExpr>(stripNoOp(b.getLHS()));
+    const auto* n = dyn_cast<CXXMemberCallExpr>(stripNoOp(b.getRHS()));
+    if (d == nullptr || n == nullptr || d->getMethodDecl() == nullptr || n->getMethodDecl() == nullptr ||
+        d->getMethodDecl()->getNameAsString() != "data" || n->getMethodDecl()->getNameAsString() != "size" ||
+        d->getNumArgs() != 0 || n->getNumArgs() != 0)
+      return false;
+    const CXXRecordDecl* rd = d->getMethodDecl()->getParent();
+    if (rd != n->getMethodDecl()->getParent() || !inSystemHeader(*d->getMethodDecl())) return false;
+    const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd);
+    if (spec == nullptr) return false;
+    std::string t = spec->getSpecializedTemplate()->getQualifiedNameAsString();
+    if (t != "std::basic_string" && t != "std::basic_string_view" && t != "std::vector" && t != "std::array" &&
+        t != "std::span")
+      return false;
+    if (rd->getQualifiedNameAsString() == "std::vector" && spec->getTemplateArgs()[0].getAsType()->isBooleanType())
+      return false;
+    auto x = pathOf(d->getImplicitObjectArgument()), y = pathOf(n->getImplicitObjectArgument());
+    return x && y && !x->open && !y->open && x->root == y->root && x->fields == y->fields;
+  }
+
+  std::string sourceOf(const Expr* e) const {
+    const ASTContext& ctx = types_.context();
+    return Lexer::getSourceText(CharSourceRange::getTokenRange(e->getSourceRange()), ctx.getSourceManager(),
+                                ctx.getLangOpts())
+        .str();
+  }
+
+  // Fältet ptr i std::from_chars_result/to_chars_result, direkt eller som
+  // structured binding.
+  static bool charsResultPtr(const Expr* e) {
+    e = e->IgnoreParens();
+    const ValueDecl* field = nullptr;
+    if (const auto* m = dyn_cast<MemberExpr>(e)) field = m->getMemberDecl();
+    else if (const auto* dr = dyn_cast<DeclRefExpr>(e))
+      if (const auto* bd = dyn_cast<BindingDecl>(dr->getDecl()))
+        if (const auto* me = dyn_cast_or_null<MemberExpr>(bd->getBinding())) field = me->getMemberDecl();
+    const auto* f = dyn_cast_or_null<FieldDecl>(field);
+    if (f == nullptr || f->getName() != "ptr") return false;
+    std::string n = f->getParent()->getQualifiedNameAsString();
+    return n == "std::from_chars_result" || n == "std::to_chars_result";
+  }
+
+  // Slutpekaren och ptr får bara vara början eller slutet av ett intervall
+  // (std.txt), en operand till == eller !=, eller till - (antal tecken).
+  // Aldrig avrefererade, indexerade, flyttade eller sparade: de kan vara slutet.
+  Reason boundaryUse(const Expr* e, const std::string& what) {
+    ParentMapContext& pm = const_cast<ASTContext&>(types_.context()).getParentMapContext();
+    const Expr* at = e;
+    for (;;) {
+      DynTypedNodeList ps = pm.getParents(*at);
+      const Expr* up = ps.empty() ? nullptr : ps[0].get<Expr>();
+      if (up == nullptr) break;
+      if (isa<ParenExpr>(up)) { at = up; continue; }
+      if (const auto* c = dyn_cast<ImplicitCastExpr>(up);
+          c != nullptr && (c->getCastKind() == CK_NoOp || c->getCastKind() == CK_LValueToRValue)) {
+        at = up;
+        continue;
+      }
+      if (const auto* b = dyn_cast<BinaryOperator>(up);
+          b != nullptr && (b->isEqualityOp() || b->getOpcode() == BO_Sub) &&
+          b->getLHS()->getType()->isPointerType() && b->getRHS()->getType()->isPointerType())
+        return std::nullopt;
+      if (const auto* c = dyn_cast<CallExpr>(up); c != nullptr && !isa<CXXOperatorCallExpr>(c)) {
+        const FunctionDecl* fd = c->getDirectCallee();
+        for (unsigned k = 0; fd != nullptr && k < c->getNumArgs(); ++k)
+          if (c->getArg(k) == at && inSystemHeader(*fd) && types_.libraryIntervalArg(*fd, k)) return std::nullopt;
+      }
+      if (const auto* c = dyn_cast<CXXConstructExpr>(up))
+        for (unsigned k = 0; k < c->getNumArgs(); ++k)
+          if (c->getArg(k) == at && inSystemHeader(*c->getConstructor()) &&
+              types_.libraryIntervalArg(*c->getConstructor(), k))
+            return std::nullopt;
+      break;
+    }
+    return what + " may be one past the end: it is allowed only as the start or end of a range, or with ==, != or - "
+                  "(STN-39)";
+  }
+
   Reason expr(const Expr* e) {
     // Får just den här noden vara ett anrop med sidoeffekt? Genomskinliga
     // omslag skickar rätten vidare (`pass`); alla andra deluttryck får den inte.
@@ -3196,6 +3295,8 @@ class Checker {
     };
 
     if (e == nullptr) return std::nullopt;
+    if (charsResultPtr(e))
+      if (auto r = boundaryUse(e, "the pointer '" + sourceOf(e) + "' of a from_chars or to_chars result")) return r;
     // STN-170: inläsning (`std::cin >> n`, `std::getline(in, s)`) stöds inte;
     // skälet säger det i stället för att namnge AST-noden.
     // STN-171: inläsning bara som hel sats eller hela villkoret (där tar
@@ -3467,6 +3568,22 @@ class Checker {
       if (b->getOpcode() == BO_Comma) {
         if (auto r = all(expr(b->getLHS()), expr(b->getRHS()))) return r;
         return std::string("comma operator inside an expression");
+      }
+      // STN-39, del c: `r.ptr - x.data()`, antalet tecken
+      // som lästes. Att båda pekar in i samma objekt kräver lånemodellen (STN-136).
+      if (b->getOpcode() == BO_Sub && b->getLHS()->getType()->isPointerType() &&
+          b->getRHS()->getType()->isPointerType()) {
+        auto boundary = [&](const Expr* x) {
+          x = x->IgnoreParenImpCasts();
+          const auto* xb = dyn_cast<BinaryOperator>(x);
+          return charsResultPtr(x) || (xb != nullptr && endPointer(*xb));
+        };
+        if (boundary(b->getLHS()) || boundary(b->getRHS())) return all(expr(b->getLHS()), expr(b->getRHS()));
+      }
+      // STN-39: slutpekaren x.data() + x.size().
+      if (endPointer(*b)) {
+        if (auto r = boundaryUse(b, "the end pointer '" + sourceOf(b) + "'")) return r;
+        return all(expr(b->getLHS()), expr(b->getRHS()));
       }
       // Pekare: bara == och != (nullptr eller samma objekt). Aritmetik och
       // ordning (<, >) är inte lån utan adresser.
@@ -5121,6 +5238,13 @@ class Checker {
       if (const auto* u = dyn_cast<UnaryOperator>(up)) return u->getOpcode() == UO_Deref && readOnlyUse(u);
       if (const auto* m = dyn_cast<MemberExpr>(up)) return m->isArrow() && m->getBase() == cur && readOnlyUse(m);
       if (const auto* b = dyn_cast<BinaryOperator>(up)) return b->isComparisonOp();
+      // STN-39: en std-konstruktor ur ett intervall läser bara
+      // genom iteratorerna (`std::string(buf.data(), r.ptr)`).
+      if (const auto* ce = dyn_cast<CXXConstructExpr>(up); ce != nullptr && inSystemHeader(*ce->getConstructor())) {
+        for (unsigned i = 0; i < ce->getNumArgs(); ++i)
+          if (ce->getArg(i) == cur && types_.libraryIntervalArg(*ce->getConstructor(), i)) return true;
+        return false;
+      }
       if (const auto* call = dyn_cast<CallExpr>(up)) {
         const FunctionDecl* f = call->getDirectCallee();
         if (f == nullptr) return false;
@@ -5520,6 +5644,14 @@ class Checker {
         if (const Expr* call = iteratorSource(a)) readCalls_.insert(call);
       return;
     }
+    // STN-39: `std::string(buf.data(), r.ptr)`: en std-konstruktor
+    // som bygger elementen ur ett intervall (std.txt: interval(i,j)) läser
+    // bara intervallet, också när buf inte är const.
+    if (const auto* ce = dyn_cast_or_null<CXXConstructExpr>(c.call); ce != nullptr && inSystemHeader(*c.callee)) {
+      for (unsigned i = 0; i < c.args.size(); ++i)
+        if (types_.libraryIntervalArg(*c.callee, i))
+          if (const Expr* call = iteratorSource(c.args[i])) readCalls_.insert(call);
+    }
     // STN-78: std::sort(v.begin(), v.end()) som sats: anropet, inte begin(),
     // ändrar v genom iteratorerna (lånemodellen, STN-77). En niebloid
     // (std::ranges::sort) är samma sak som en fri funktion.
@@ -5635,6 +5767,8 @@ class Checker {
                oc != nullptr && (oc->getOperator() == OO_Plus || oc->getOperator() == OO_Minus) &&
                oc->getNumArgs() == 2 && oc->getDirectCallee() != nullptr && inSystemHeader(*oc->getDirectCallee()))
         e = oc->getArg(0);
+      else if (const auto* b = dyn_cast<BinaryOperator>(e); b != nullptr && endPointer(*b))
+        e = b->getLHS();
       else
         break;
     }

@@ -113,6 +113,10 @@ std::holds_alternative
 std::visit
 std::addressof
 std::to_string
+# [charconv]: tal ur och till tecken, utan locale,
+# allokering eller användarkod. Rollerna i std.txt.
+std::from_chars
+std::to_chars
 std::string_literals::*
 
 # --- Algoritmer (lambdor: bara överlagringar med `calls` i std.txt) -------

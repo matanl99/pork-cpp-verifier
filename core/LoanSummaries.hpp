@@ -64,7 +64,8 @@ namespace pork {
 //                       får vara lika med first1 eller first2)
 //             resultIn(i)  resultatet är en position i det parameter i pekar
 //                       in i, och lånar inget annat ([alg.remove], [alg.unique]:
-//                       slutet på det nya intervallet). Bara för iteratorer.
+//                       slutet på det nya intervallet). För iteratorer, och
+//                       för std::from_chars_result/to_chars_result (ptr).
 //             nonEmpty  objektet får inte vara tomt (std::unique_ptr::operator*, STN-89)
 //             resultNonEmpty  resultatet är inte tomt (std::make_unique)
 //             resultNullIfEmpty  resultatet är en nullpekare om objektet är tomt (get)

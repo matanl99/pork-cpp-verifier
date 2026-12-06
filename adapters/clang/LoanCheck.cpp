@@ -1912,6 +1912,10 @@ class LoanChecker {
       // STN-39: `it + n` på en std-behållares iterator som är en pekare
       // (std::array): samma lån som it, som operator+ på en iteratorklass.
       if (isStdIteratorPointer(pointer->getType()) && offset->getType()->isIntegerType()) return values(pointer, s);
+      // STN-39: slutpekaren x.data() + x.size() lånar x
+      // som x.data(). Formen (samma x, bara som intervall eller i ==, !=, -)
+      // prövar LocalCheck.
+      if (endPointer(b)) return values(pointer, s);
     }
     if (isa<CXXNullPtrLiteralExpr, IntegerLiteral, GNUNullExpr>(e)) return {};
     // T() / {} för en pekare: en nollpekare (`reset(pointer p = pointer())`).
@@ -2614,6 +2618,17 @@ class LoanChecker {
     };
     return (implicitVar(a, "__begin") && implicitVar(b, "__end")) ||
            (implicitVar(a, "__end") && implicitVar(b, "__begin"));
+  }
+
+  // x.data() + n (LocalCheck godtar bara x.data() + x.size()).
+  static bool endPointer(const BinaryOperator* b) {
+    if (b == nullptr || b->getOpcode() != BO_Add || !b->getType()->isPointerType()) return false;
+    const auto* d = dyn_cast<CXXMemberCallExpr>(b->getLHS()->IgnoreParenImpCasts());
+    return d != nullptr && d->getMethodDecl() != nullptr && d->getMethodDecl()->getNameAsString() == "data" &&
+           b->getRHS()->getType()->isIntegerType();
+  }
+  static bool endPointerExpr(const Expr* e) {
+    return endPointer(dyn_cast<BinaryOperator>(e->IgnoreParenImpCasts()));
   }
 
   // nullopt = alla samma; annars ett par som kan vara olika objekt.
@@ -5103,6 +5118,18 @@ class LoanChecker {
   }
 
   void stmt(const Stmt* st, State& s) {
+    // STN-39: slutpekaren jämförs bara med en pekare in i
+    // samma objekt (r.ptr == text.data() + text.size()).
+    if (const auto* b = dyn_cast<BinaryOperator>(st);
+        checking_ && b != nullptr && b->isEqualityOp() && b->getLHS()->getType()->isPointerType() &&
+        b->getRHS()->getType()->isPointerType() &&
+        (endPointerExpr(b->getLHS()) || endPointerExpr(b->getRHS()))) {
+      std::vector<PlaceRef> l = values(b->getLHS(), s), r = values(b->getRHS(), s);
+      if (l.empty() || r.empty())
+        fail(st, "compares an end pointer with a pointer that is not known to point into the same object");
+      else if (auto d = differentObjects(l, r))
+        fail(st, "compares '" + d->first + "' with '" + d->second + "', which are not known to be the same object");
+    }
     // STN-136: p - q för två pekare kräver element i samma array ([expr.add]/5).
     if (const auto* b = dyn_cast<BinaryOperator>(st);
         checking_ && b != nullptr && b->getOpcode() == BO_Sub && b->getLHS()->getType()->isPointerType() &&
