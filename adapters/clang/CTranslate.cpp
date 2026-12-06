@@ -452,6 +452,15 @@ const ClassTemplateSpecializationDecl* iterSpec(QualType t) {
     return nullptr;
   return sequenceSpec(spec->getTemplateArgs()[1].getAsType());
 }
+// P-55: basen av ett fält genom en omvandling till en basklass (`d.bv` med bv
+// i Base). C-structen är platt (allFields), så fältet är d:s eget (member()).
+const Expr* withoutBaseCasts(const Expr* e) {
+  for (;;) {
+    const auto* c = dyn_cast<ImplicitCastExpr>(strip(e));
+    if (c == nullptr || (c->getCastKind() != CK_UncheckedDerivedToBase && c->getCastKind() != CK_DerivedToBase)) return e;
+    e = c->getSubExpr();
+  }
+}
 // En väg utan index: variabel, fält, *this. Den betyder samma objekt vid varje
 // utvärdering, så en iterator kan peka in i den genom ett index.
 bool stablePath(const Expr* e) {
@@ -464,7 +473,7 @@ bool stablePath(const Expr* e) {
   if (const auto* m = dyn_cast<MemberExpr>(e)) {
     if (!isa<FieldDecl>(m->getMemberDecl())) return false;
     if (m->isArrow()) return isa<CXXThisExpr>(strip(m->getBase()));
-    return stablePath(m->getBase());
+    return stablePath(withoutBaseCasts(m->getBase()));
   }
   return false;
 }
@@ -534,7 +543,7 @@ bool isPath(const Expr* e) {
   if (const auto* u = dyn_cast<UnaryOperator>(e))
     return u->getOpcode() == UO_Deref && (isa<CXXThisExpr>(strip(u->getSubExpr())) || thisPointerField(u->getSubExpr()));
   if (const auto* m = dyn_cast<MemberExpr>(e)) {
-    if (!m->isArrow()) return isPath(m->getBase());
+    if (!m->isArrow()) return isPath(withoutBaseCasts(m->getBase()));
     const Expr* base = strip(m->getBase());
     if (isa<CXXThisExpr>(base)) return true;
     if (thisPointerField(base)) return true;  // this->f->m, f ägande (SLV-75)
@@ -5491,10 +5500,10 @@ class Translator {
   // fält ur den platta structen (allFields): `const T&` är redan ett värde i C.
   // En icke-const bas skulle vara en pekare in i den härledda structen, en
   // konvertering mellan olika structtyper som inte är exakt C (SLV-2).
-  Text baseCopy(const CastExpr& c, const Expr& sub) {
+  Text baseCopy(const CastExpr& c, const Expr& sub, bool constTarget = false) {
     const CXXRecordDecl* base = c.getType()->getAsCXXRecordDecl();
     if (base == nullptr || !base->hasDefinition()) return fail("conversion to an incomplete base class");
-    if (c.isGLValue() && !c.getType().isConstQualified())
+    if (c.isGLValue() && !c.getType().isConstQualified() && !constTarget)
       return fail("conversion to the non-const base class " + recordName(*base) + " (not translated yet)");
     TRY(bt, cType(c.getType().getUnqualifiedType()));
     TRY(dt, cType(sub.getType().getUnqualifiedType()));
@@ -5725,7 +5734,7 @@ class Translator {
                                         " (not translated yet)");
       return expr(mc);
     }
-    TRY(b, expr(m.getBase()));
+    TRY(b, expr(base));  // P-55: utan omvandlingen till basen (platt struct): ett lvalue
     return b + "." + name;
   }
 
@@ -7152,7 +7161,15 @@ class Translator {
   // anrop av användarkod (en port eller kontextreferens kan nå den). En
   // skrivning i en loop som inte innehåller bindningen räknas om ref används
   // någonstans i loopen. Svar: orsaken, eller inget om kopian är samma sak.
+  // P-55: `const Base& b = d;` som en kopia av basdelen: samma fråga, med d
+  // som enda rot.
+  std::optional<std::string> copyChangesMeaning(const VarDecl& ref, const Expr& object) {
+    return copyChangesMeaning(ref, nullptr, &object);
+  }
   std::optional<std::string> copyChangesMeaning(const VarDecl& ref, const CallExpr& call) {
+    return copyChangesMeaning(ref, &call, nullptr);
+  }
+  std::optional<std::string> copyChangesMeaning(const VarDecl& ref, const CallExpr* callp, const Expr* object) {
     struct Root {
       const Decl* decl;  // nullptr: *this
       bool outside;
@@ -7188,11 +7205,13 @@ class Translator {
       roots.push_back(*r);
       return true;
     };
-    const FunctionDecl* callee = call.getDirectCallee();
-    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(&call)) {
+    if (object != nullptr && !addRoot(object)) return "and it is not a variable or *this";
+    const FunctionDecl* callee = callp != nullptr ? callp->getDirectCallee() : nullptr;
+    if (const auto* mc = dyn_cast_or_null<CXXMemberCallExpr>(callp)) {
       if (!addRoot(mc->getImplicitObjectArgument())) return "and its object is not a variable or *this";
     }
-    for (unsigned i = 0; i < call.getNumArgs() && callee != nullptr; ++i) {
+    for (unsigned i = 0; callp != nullptr && i < callp->getNumArgs() && callee != nullptr; ++i) {
+      const CallExpr& call = *callp;
       unsigned pi = isa<CXXOperatorCallExpr>(call) && isa<CXXMethodDecl>(callee) ? i - 1 : i;
       if (isa<CXXOperatorCallExpr>(call) && isa<CXXMethodDecl>(callee) && i == 0) {
         if (!addRoot(call.getArg(0))) return "and its object is not a variable or *this";
@@ -7261,7 +7280,7 @@ class Translator {
           bool mut = (pt->isReferenceType() || pt->isPointerType()) && !pt->getPointeeType().isConstant(ctx_);
           if (mut && hits(c->getArg(i))) write("and a call may change what it refers to");
         }
-        if (anyOutside && userCode(f) && c != &call) write("and a call to user code may change what it refers to");
+        if (anyOutside && userCode(f) && c != callp) write("and a call to user code may change what it refers to");
       }
       if (const auto* ce = dyn_cast<CXXConstructExpr>(st); ce != nullptr && anyOutside && userCode(ce->getConstructor()))
         write("and a constructor may change what it refers to");
@@ -7355,6 +7374,18 @@ class Translator {
           TRY(x, expr(target));
           return "const " + ct + " " + name + " = " + x + ";\n";
         }
+      }
+      // P-55: `const Base& b = d;` med d av en härledd klass: en kopia av
+      // basdelen (SLV-46, som ett const Base&-argument). Det är samma program
+      // bara om inget kan ändra d medan b används; lånemodellen kräver det
+      // inte (`d.n = 3; return b.n;` är Stone), så som för SLV-42.
+      if (const auto* bc = dyn_cast<ImplicitCastExpr>(target);
+          bc != nullptr && t.isConstant(ctx_) &&
+          (bc->getCastKind() == CK_UncheckedDerivedToBase || bc->getCastKind() == CK_DerivedToBase)) {
+        if (auto why = copyChangesMeaning(vd, *bc->getSubExpr()))
+          return fail("const reference '" + vd.getNameAsString() + "' to a base would be a copy in C, " + *why);
+        TRY(x, baseCopy(*bc, *bc->getSubExpr(), true));
+        return "const " + ct + " " + name + " = " + x + ";\n";
       }
       if (!isa<DeclRefExpr, MemberExpr, UnaryOperator>(target)) {
         auto e = elementAddress(target);

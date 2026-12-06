@@ -118,9 +118,11 @@ int both_read(const Reader& r, const Context& c) { int a = r.get(); return a / 2
 // expect: silver
 int call_both_read(const Reader& r, const Context& c) { return both_read(r, c); }
 
-// peek skriver inte genom game_ (STN-109), men Mover har en port: anropet når den.
-// rules: STN-53, STN-54, STN-109
-// expect: not-stone: side effect inside expression: call to 'Mover::peek' reaches a port
+// peek skriver inte genom game_ (STN-109), men Mover har en port: anropet når
+// den. Det är det enda anropet i uttrycket och resten är en literal, så det
+// godtas (P-40, P-52); Silver hittar att + 1 kan svämma över.
+// rules: STN-53, STN-54, STN-109, STN-21
+// expect: stone: not silver: arithmetic overflow
 int peek_in_expression(const Mover& m) { return m.peek() + 1; }
 
 // rules: STN-53, SLV-36
