@@ -1,0 +1,4 @@
+std::memset
+std::memcpy
+std::memmove
+std::bit_cast

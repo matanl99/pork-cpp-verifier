@@ -999,3 +999,17 @@ proof, and a caller that relies on it is not Silver. Stone and Bronze are
 decided for all functions as usual. A name that no function in the analysed
 sources has is an error. The limits stay on the command line
 (--silver-effort, --silver-timeout, --silver-memory), never in the source.
+
+SLV-101  Byte functions in C
+The byte functions in the forms Stone allows (STN-17, STN-39) shall be
+translated so that the C objects get the same values: `memset(&x, c, sizeof
+x)` as memset over the whole C object x, a memcpy or memmove between whole
+objects of the same type as the assignment `x = y`, one from a string
+literal and one that reinterprets bits as memcpy over the whole C object,
+and `std::bit_cast<To>(v)` as a function per pair of types that copies the
+bytes of v into a To with memcpy. The C objects have the fields of the C++
+objects in the same order with the same types (a T[N] is a struct holding
+only T v[N]), so the bytes give the same values; floating point is IEC 559
+in the prover, as the assumption `iec559 T` says. The flow oracle (docs/
+bronze.md) shall hold the floating-point inputs of its two runs equal bit
+for bit, not with ==: code that reads the bits tells +0.0 from -0.0.

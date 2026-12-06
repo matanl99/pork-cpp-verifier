@@ -168,3 +168,8 @@ changes itself (`out = std::move(x)` keeps the cautious rule) and no type
 involved can run user code on copy, move, assignment or destruction (a
 std::vector reuses its old elements through their operator=, which may keep
 part of the old value).
+The byte functions in the forms Stone allows (STN-17, STN-39) are whole
+assignments too: `memset(&x, c, sizeof x)` is `x = c`, a memcpy or memmove
+between whole objects x and y is `x = y` (also when it reinterprets the
+bits; from a string literal x depends on nothing), and `std::bit_cast<To>(v)`
+is a value that depends on v only.

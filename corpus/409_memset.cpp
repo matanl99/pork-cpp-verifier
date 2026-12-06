@@ -79,6 +79,7 @@ int memset_bool_enum_zero() {
 // rules: STN-17
 // expect: stone: assuming std::memset
 int memset_initialized() {
+  // expect-warning: the initialisation of 'p' has no effect
   P p{1, 2};
   std::memset(&p, 0, sizeof p);
   return p.x;
@@ -100,6 +101,7 @@ int memset_scalar() {
 // rules: STN-17
 // expect: stone: assuming std::memset
 int memset_while_borrowed() {
+  // expect-warning: the initialisation of 'p' has no effect
   P p{1, 2};
   const int& r = p.x;
   std::memset(&p, 0, sizeof p);

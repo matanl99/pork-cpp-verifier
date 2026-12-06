@@ -1,4 +1,5 @@
 #include "CTranslate.hpp"
+#include "Memset.hpp"
 #include "PorkStringText.inc"
 #include "FieldId.hpp"
 #include "Ports.hpp"
@@ -1060,6 +1061,13 @@ class Translator {
       return forAll(k, llvm::toString(at->getSize(), 10, false) + "ul", *v);
     }
     if (const auto* bt = t->getAs<BuiltinType>()) {
+      // Indata (compare == false) hålls lika bit för bit: kod som läser bitarna
+      // (memcpy, std::bit_cast, STN-39) skiljer +0.0 från -0.0 och NaN med
+      // olika bitar, som `==` räknar som samma värde. Utdata jämförs som värden.
+      if (bt->isFloatingPoint() && !compare) {
+        out_.decls.emplace_back("proto:pork_memcmp", "int memcmp(const void *, const void *, unsigned long);\n");
+        return "(memcmp(&(" + a + "), &(" + b + "), sizeof(" + a + ")) == 0)";
+      }
       if (bt->isFloatingPoint()) return "(" + a + " == " + b + " || (" + a + " != " + a + " && " + b + " != " + b + "))";
       return "(" + a + " == " + b + ")";
     }
@@ -5836,6 +5844,59 @@ class Translator {
   }
 
   // &(väg) för ett T&-argument.
+  // STN-17, STN-39: memset, memcpy och memmove över hela objekt och
+  // std::bit_cast, i de former Stone godtar (Memset.hpp, LocalCheck). Objekten
+  // har samma fält i C, så bytena i C-objektet ger samma värden: memset och
+  // omtolkningar blir memset/memcpy i C över hela C-objektet; en kopia av
+  // samma typ blir en tilldelning. Prototyperna i stället för string.h.
+  void byteDecls() {
+    out_.decls.emplace_back("proto:pork_bytes",
+                            "void *memset(void *, int, unsigned long);\n"
+                            "void *memcpy(void *, const void *, unsigned long);\n");
+  }
+  std::optional<Text> byteCall(const CallExpr& c) {
+    if (auto m = memsetWhole(c)) {
+      byteDecls();
+      TRY(x, expr(m->second));
+      TRY(v, expr(c.getArg(1)));
+      return "memset(&(" + x + "), " + v + ", sizeof(" + x + "))";
+    }
+    if (auto m = memcpyWhole(c)) {
+      TRY(x, expr(m->xRef));
+      if (m->literal != nullptr) {
+        byteDecls();
+        if (m->literal->getCharByteWidth() != 1) return fail("wide string literal in memcpy");
+        std::string l = "\"";
+        for (unsigned char ch : m->literal->getBytes()) {  // oktalt: inga escape- eller trigraffällor
+          char buf[5];
+          std::snprintf(buf, sizeof buf, "\\%03o", ch);
+          l += buf;
+        }
+        l += "\"";
+        return "memcpy(&(" + x + "), " + l + ", sizeof(" + x + "))";
+      }
+      TRY(y, expr(m->yRef));
+      QualType tx = m->x->getType().getNonReferenceType();
+      QualType ty = m->y->getType().getNonReferenceType();
+      if (ctx_.hasSameUnqualifiedType(tx, ty)) return "(" + x + " = " + y + ")";
+      byteDecls();
+      return "memcpy(&(" + x + "), &(" + y + "), sizeof(" + x + "))";
+    }
+    if (const FunctionDecl* fd = c.getDirectCallee(); fd != nullptr && c.getNumArgs() == 1 &&
+                                                       sm_.isInSystemHeader(fd->getLocation()) &&
+                                                       fd->getQualifiedNameAsString() == "std::bit_cast") {
+      TRY(to, cType(c.getType()));
+      TRY(from, cType(c.getArg(0)->getType().getUnqualifiedType()));
+      TRY(a, expr(c.getArg(0)));
+      byteDecls();
+      std::string name = "pork_bit_cast_" + mangled(to) + "_" + mangled(from);
+      out_.decls.emplace_back(name, "static " + to + " " + name + "(" + from + " v) {\n  " + to +
+                                        " t;\n  memcpy(&t, &v, sizeof t);\n  return t;\n}\n");
+      return name + "(" + a + ")";
+    }
+    return std::nullopt;
+  }
+
   Text address(const Expr* e) {
     if (isThis(e)) {
       if (self_ == Self::none) return fail("'this' outside a method");
@@ -5963,6 +6024,7 @@ class Translator {
       return it->second;
     }
     if (preCondition(&c) != nullptr) return fail("PORK_PRE inside the body");
+    if (auto r = byteCall(c)) return *r;  // STN-17, STN-39
     if (const Expr* a = moveArg(&c)) return expr(a);  // en kopia; x används inte igen (Stone)
     if (auto r = iteratorCall(c)) return *r;
     if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(&c); oc != nullptr && isMemberwiseAssign(*oc) &&

@@ -81,8 +81,11 @@ int move_same() {
 // rules: STN-17
 // expect: stone: assuming std::memcpy
 void caller_diff() {
+  // expect-warning: the initialisation of 'p' has no effect
   P p{1, 2};
+  // expect-warning: the initialisation of 'q' has no effect
   P q{3, 4};
+  // expect-warning: the call of 'copy_out' has no effect
   copy_out(p, q);
 }
 

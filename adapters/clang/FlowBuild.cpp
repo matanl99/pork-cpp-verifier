@@ -1,4 +1,5 @@
 #include "FlowBuild.hpp"
+#include "Memset.hpp"
 #include "StdOutput.hpp"
 #include "StringLiteralArg.hpp"
 
@@ -792,6 +793,17 @@ class Builder {
   FlowValues eval(const Expr* e) {
     if (e == nullptr) return {};
     e = e->IgnoreParens();
+    // STN-17, STN-39: memset över hela x är `x = c`, memcpy och memmove är
+    // `x = y` (också en omtolkning: x får sitt värde ur y och inget annat).
+    // Resultatet används aldrig (Stone).
+    if (const auto* c = dyn_cast<CallExpr>(e))
+      if (auto w = wholeWrite(*c)) {
+        FlowValues v;
+        if (memsetWhole(*c)) v = eval(c->getArg(1));
+        else if (auto m = memcpyWhole(*c); m && m->yRef != nullptr) v = eval(m->yRef);
+        if (innerWrites_.insert(c).second) assign(w->second, std::move(v), false, mayBeSkipped(c));
+        return {};
+      }
     if (holdsReference(e->getType()) && !e->getType()->isReferenceType()) {
       fail("object with a reference field");
       return {};
