@@ -2078,6 +2078,7 @@ class Checker {
   struct OutputChain {
     std::string stream;
     std::vector<OutputStep> steps;
+    const Expr* root = nullptr;  // strömmen längst till vänster
   };
 
   static std::optional<OutputChain> outputChain(const Expr* e) {
@@ -2096,7 +2097,7 @@ class Checker {
     if (name.empty()) name = localStream(e);  // STN-170 del 1
     if (name.empty()) return std::nullopt;
     std::reverse(steps.begin(), steps.end());
-    return OutputChain{name, steps};
+    return OutputChain{name, steps, e};
   }
 
   // En manipulator utan argument (`std::endl`, `std::hex`): en funktion i std.
@@ -2174,7 +2175,7 @@ class Checker {
     unsigned first = 0;
     bool file = kind == "std::ofstream" || kind == "std::ifstream";
     std::string rule = kind == "std::ofstream" || kind == "std::ostringstream" ? "STN-170" : "STN-171";
-    if ((file || kind == "std::istringstream") && n >= 1 && !isa<CXXDefaultArgExpr>(ce->getArg(0)) &&
+    if ((file || kind == "std::istringstream" || kind == "std::stringstream") && n >= 1 && !isa<CXXDefaultArgExpr>(ce->getArg(0)) &&
         !ce->getArg(0)->getType()->isEnumeralType() && !ce->getArg(0)->getType()->isIntegerType()) {
       const Expr* arg = ce->getArg(0);
       QualType t = arg->getType().getNonReferenceType().getUnqualifiedType();
@@ -2203,8 +2204,9 @@ class Checker {
     // En fil är ut- eller indata utanför programmet; en sträng bara en std-typ.
     if (kind == "std::ofstream") callees_.emplace("output:" + kind, Callee{kind, "output " + kind, true, ""});
     else if (kind == "std::ifstream") callees_.emplace("input:" + kind, Callee{kind, "input " + kind, true, ""});
-    else callees_.emplace("type:" + kind, Callee{kind, kind == "std::ostringstream" ? "type std::basic_ostringstream"
-                                                                                     : "type std::basic_istringstream",
+    else callees_.emplace("type:" + kind, Callee{kind, kind == "std::ostringstream"  ? "type std::basic_ostringstream"
+                                                       : kind == "std::stringstream" ? "type std::basic_stringstream"
+                                                                                      : "type std::basic_istringstream",
                                                  true, ""});
     return std::nullopt;
   }
@@ -2217,8 +2219,10 @@ class Checker {
     if (n == "good" || n == "fail" || n == "bad" || n == "eof" || n == "operator!") return false;
     bool file = kind == "std::ofstream" || kind == "std::ifstream";
     if (file && n == "is_open") return false;
-    if (kind == "std::ostringstream" && n == "str" && md.getNumParams() == 0) return false;
-    if ((n == "flush" && kind.find("std::o") == 0) || (file && n == "close")) return true;
+    bool string = kind == "std::ostringstream" || kind == "std::stringstream";
+    if (string && n == "str" && md.getNumParams() == 0) return false;
+    bool out = kind.find("std::o") == 0 || kind == "std::stringstream";
+    if ((n == "flush" && out) || (file && n == "close")) return true;
     return std::nullopt;
   }
 
@@ -2298,6 +2302,11 @@ class Checker {
       if (const Expr* in = step.userInserter == nullptr ? rdbufSource(a) : nullptr; in != nullptr && streamRule(in)) {
         if (c.steps.size() != 1)
           return std::string("inserts in.rdbuf() together with other values (STN-171: only as the only insertion)");
+        const auto* inRef = cast<DeclRefExpr>(in->IgnoreParenImpCasts());
+        const auto* outRef = dyn_cast<DeclRefExpr>(c.root->IgnoreParenImpCasts());
+        if (outRef != nullptr && outRef->getDecl() == inRef->getDecl())
+          return "inserts the buffer of '" + inRef->getDecl()->getNameAsString() +
+                 "' into itself (STN-171: it would read what it writes)";
         markWrite(in);  // läspositionen flyttas
         continue;
       }
@@ -2325,7 +2334,7 @@ class Checker {
       markRead(a);
       if (auto r = expr(a)) return r;
     }
-    if (c.stream != "std::ostringstream")  // en sträng: typen redovisas vid deklarationen
+    if (c.stream != "std::ostringstream" && c.stream != "std::stringstream")  // en sträng: typen redovisas vid deklarationen
       callees_.emplace("output:" + c.stream, Callee{c.stream, "output " + c.stream, true, ""});
     return std::nullopt;
   }

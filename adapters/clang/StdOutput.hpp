@@ -62,6 +62,7 @@ inline std::string localOutputStreamType(clang::QualType t) {
   std::string name = spec->getSpecializedTemplate()->getQualifiedNameAsString();
   if (name == "std::basic_ofstream") return "std::ofstream";
   if (name == "std::basic_ostringstream") return "std::ostringstream";
+  if (name == "std::basic_stringstream") return "std::stringstream";  // STN-171 del 3: båda hållen
   return {};
 }
 
@@ -164,6 +165,7 @@ inline std::string localInputStreamType(clang::QualType t) {
   std::string name = spec->getSpecializedTemplate()->getQualifiedNameAsString();
   if (name == "std::basic_ifstream") return "std::ifstream";
   if (name == "std::basic_istringstream") return "std::istringstream";
+  if (name == "std::basic_stringstream") return "std::stringstream";
   return {};
 }
 

@@ -1678,7 +1678,7 @@ class Builder {
     if (local) {
       fc.args.push_back(eval(root));
       fc.refs.push_back("");
-      fc.library = stream == "std::ostringstream";
+      fc.library = stream == "std::ostringstream" || stream == "std::stringstream";
     }
     unsigned id = fc.id;
     std::string shown = local ? "'" + display(*local) + "'" : stream;
@@ -1761,7 +1761,7 @@ class Builder {
       FlowCall fc;
       fc.id = nextCall_++;
       fc.name = "open " + kind;
-      fc.library = kind == "std::ostringstream";
+      fc.library = kind == "std::ostringstream" || kind == "std::stringstream";
       if (const auto* ce = init != nullptr ? dyn_cast<CXXConstructExpr>(init->IgnoreImplicit()) : nullptr)
         for (const Expr* a : ce->arguments())
           if (!isa<CXXDefaultArgExpr>(a)) {

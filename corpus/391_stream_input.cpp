@@ -15,6 +15,10 @@
 
 #include <pork/annotations.hpp>
 
+// rules: STN-170
+// expect: stone: assuming output std::ostream&
+void print_to(std::ostream& out, const int n) { out << n; }
+
 // rules: STN-171
 // expect: stone: assuming input std::cin
 int from_cin() {
@@ -214,6 +218,58 @@ void kept_buffer(const std::string& text) {
   (void)b;
 }
 
+// --- Del 3: en lokal std::stringstream är både ut- och inström. En
+// strängbuffert tål att läsning och skrivning blandas.
+
+// rules: STN-171
+// expect: stone: assuming type std::basic_stringstream
+int round_trip(const int n) {
+  std::stringstream s;
+  s << n << ' ' << n + 1;
+  int a = 0;
+  int b = 0;
+  s >> a >> b;
+  return a + b;
+}
+
+// rules: STN-171, BRZ-6
+// expect: bronze: assuming output std::ostream&, std::basic_string::basic_string, std::operator+, type std::allocator, type std::basic_string, type std::basic_stringstream, type std::char_traits
+std::string through_parameter(const int a, const int b) {
+  PORK_DEPENDS_RESULT(a, b);
+  std::stringstream s;
+  s << a;
+  print_to(s, b);
+  std::string word;
+  s >> word;
+  return word + s.str();
+}
+
+// rules: STN-171
+// expect: not-stone: inserts the buffer of 's' into itself (STN-171: it would read what it writes)
+void into_itself(const int n) {
+  std::stringstream s;
+  s << n;
+  s << s.rdbuf();
+}
+
+// rules: STN-171
+// expect: stone: assuming output std::cout, type std::basic_stringstream
+void copy_between(const int n) {
+  std::stringstream a;
+  std::stringstream b;
+  a << n;
+  b << a.rdbuf();
+  std::cout << b.rdbuf();
+}
+
+// rules: STN-171
+// expect: not-stone: calls 'view' on output stream 's'
+std::size_t viewed(const int n) {
+  std::stringstream s;
+  s << n;
+  return s.view().size();
+}
+
 #ifdef PORK_RUN
 #include <pork/run.hpp>
 PORK_RUN_CASES(
@@ -226,5 +282,8 @@ PORK_RUN_CASES(
     {"parsed", [] { return parsed("42") == 42 ? 0 : 1; }},
     {"sum_parsed", [] { return sum_parsed("40", 2) == 42 ? 0 : 1; }},
     {"whole_file", [] { return whole_file("/dev/null").empty() ? 0 : 1; }},
-    {"copy_rest", [] { std::ostringstream o; copy_rest(o, "1 rest"); return o.str() == " rest" ? 0 : 1; }})
+    {"copy_rest", [] { std::ostringstream o; copy_rest(o, "1 rest"); return o.str() == " rest" ? 0 : 1; }},
+    {"round_trip", [] { return round_trip(4) == 9 ? 0 : 1; }},
+    {"through_parameter", [] { return through_parameter(1, 2) == "1212" ? 0 : 1; }},
+    {"copy_between", [] { copy_between(5); return 0; }})
 #endif

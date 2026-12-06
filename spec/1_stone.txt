@@ -2441,3 +2441,10 @@ open, an empty stream), `out` gets failbit; writing to it then does
 nothing until the state is cleared, and an exception mask on `out` makes
 it throw: that writing succeeds is part of the assumption, as in STN-170.
 Every other use of rdbuf is rejected.
+
+A local std::stringstream of char is both an output stream (STN-170, as a
+std::ostringstream: `str()`, `flush()`) and an input stream (as a
+std::istringstream above): writing and reading may be mixed, since a string
+buffer has no direction of its own. It carries `type
+std::basic_stringstream`. Its buffer may be inserted into another stream
+(`out << s.rdbuf();`), never into itself.
