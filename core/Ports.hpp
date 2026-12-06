@@ -34,6 +34,22 @@ inline std::string loopBoundFailure(unsigned unwind) {
   return std::string(kLoopBoundFailure) + std::to_string(unwind) + " iterations (raise --unwind)";
 }
 
+// P-15 (SLV-81, SLV-86): en loop med ett konstant antal varv K över --unwind
+// får gränsen K, och programmet säger hur många varv bevisaren behöver med
+// markören `/* pork: rounds K+1 */` (i texten: också i cachens nyckel).
+inline constexpr std::string_view kRoundsMarker = "/* pork: rounds ";
+inline unsigned programRounds(std::string_view program) {
+  unsigned most = 0;
+  for (std::size_t at = program.find(kRoundsMarker); at != std::string_view::npos;
+       at = program.find(kRoundsMarker, at + 1)) {
+    unsigned n = 0;
+    for (std::size_t i = at + kRoundsMarker.size(); i < program.size() && program[i] >= '0' && program[i] <= '9'; ++i)
+      n = n * 10 + static_cast<unsigned>(program[i] - '0');
+    most = n > most ? n : most;
+  }
+  return most;
+}
+
 struct ProofFailure {
   std::string description;      // "arithmetic overflow on signed + in a + b"
   std::string file;             // i C++-källan (översättningen bär #line)

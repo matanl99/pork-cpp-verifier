@@ -26,12 +26,23 @@ int three() {
   return s;
 }
 
-// En egen loop med fyra varv: räknaren slår till vid --unwind som förut.
+// En egen loop med fyra varv i koden (P-15): gränsen och bevisarens varv är 4
+// (+ 1).
 // rules: SLV-86, SLV-81
-// expect: stone: not silver: loop may need more than 4 iterations (raise --unwind)
+// expect: silver: assuming loop at line 35: 4 iterations
 int four() {
   int s = 0;
   for (int i = 0; i < 4; ++i) s += i;
+  return s;
+}
+
+// Fyra varv som inte står i koden: räknaren slår till vid --unwind som förut.
+// rules: SLV-86, SLV-81
+// expect: stone: not silver: loop may need more than 4 iterations (raise --unwind)
+int four_open() {
+  int s = 0;
+  int i = 0;
+  for (; i < 4; ++i) s += i;
   return s;
 }
 

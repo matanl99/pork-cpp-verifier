@@ -56,6 +56,10 @@ llvm::cl::list<std::string> contractFiles(
 llvm::cl::opt<unsigned> unwind(
     "unwind", llvm::cl::desc("Loop iterations CBMC explores before giving up (default 64)"),
     llvm::cl::init(64), llvm::cl::cat(category));
+llvm::cl::opt<unsigned> maxArrayUnwind(
+    "max-array-unwind",
+    llvm::cl::desc("Largest constant iteration count a loop over an array may have instead of --unwind (default 1024)"),
+    llvm::cl::init(1024), llvm::cl::cat(category));
 llvm::cl::opt<unsigned> vectorBound(
     "vector-bound", llvm::cl::desc("Largest std::vector size Silver considers (default 16)"),
     llvm::cl::init(16), llvm::cl::cat(category));
@@ -265,7 +269,7 @@ int main(int argc, const char** argv) {
 
   pork::ClangFactsSource source(parser->getCompilations(), parser->getSourcePathList(),
                                 PORK_CLANG_RESOURCE_DIR, trust,
-                                silverOpt ? std::optional(pork::TranslateOptions{vectorBound, vectorGrowth, silverStrict, silverCounterexample, unwind})
+                                silverOpt ? std::optional(pork::TranslateOptions{vectorBound, vectorGrowth, silverStrict, silverCounterexample, unwind, maxArrayUnwind})
                                           : std::nullopt,
                                 std::move(loans), analysisJobs(), flowOpt);
   std::vector<std::string> only;

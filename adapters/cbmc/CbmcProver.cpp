@@ -250,7 +250,7 @@ CbmcProver::Attempt CbmcProver::attempt(const std::string& program, const std::s
     solverPath = script.path.str().str();
   }
 
-  std::string rounds = std::to_string(options_.proverUnwind());
+  std::string rounds = std::to_string(std::max(options_.proverUnwind(), programRounds(program)));  // P-15
   std::vector<llvm::StringRef> args{*cbmc, sourcePath};
   for (const auto& c : options_.contracts) args.push_back(c);
   for (const auto& d : options_.includeDirs) {

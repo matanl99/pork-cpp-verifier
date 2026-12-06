@@ -30,11 +30,22 @@ int for3() {
   return s;
 }
 
+// P-15: antalet varv står i koden (4), så räknarens gräns är 4.
 // rules: SLV-81
-// expect: stone: not silver: loop may need more than 4 iterations (raise --unwind)
+// expect: silver: assuming loop at line 38: 4 iterations
 int for4() {
   int s = 0;
   for (int i = 0; i < 4; ++i) s += i;
+  return s;
+}
+
+// Räknaren deklareras före loopen: inget konstant antal varv, --unwind.
+// rules: SLV-81
+// expect: stone: not silver: loop may need more than 4 iterations (raise --unwind)
+int for4_open() {
+  int s = 0;
+  int i = 0;
+  for (; i < 4; ++i) s += i;
   return s;
 }
 
@@ -90,8 +101,9 @@ int range3(const std::array<int, 3>& a) {
   return s;
 }
 
+// P-15: fyra element i typen, så räknarens gräns är 4.
 // rules: SLV-81
-// expect: stone: not silver: loop may need more than 4 iterations (raise --unwind)
+// expect: silver: assuming loop at line 109: 4 iterations
 int range4(const std::array<int, 4>& a) {
   int s = 0;
   for (int x : a) s += x % 100;

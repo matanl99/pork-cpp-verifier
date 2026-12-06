@@ -723,7 +723,10 @@ och samma C-modell, med samma kontrakt och gränser, kan då skickas till både 
 
 - **Kontroller:** signed overflow, division med noll (heltal och flyttal), odefinierade
   skift, flyttals-overflow (±inf) och NaN, flyttal → heltal som inte ryms, förvillkor vid
-  varje anrop, och att loopar tar slut inom `--unwind` varv (standard 64). En loop över en vektor
+  varje anrop, och att loopar tar slut inom `--unwind` varv (standard 64). En loop vars antal varv K
+  står i koden (range-for över en `std::array<T, K>` eller `T[K]`, `for (int i = 0; i < K; ++i)` där
+  kroppen bara läser `i`) får gränsen K i stället, upp till `--max-array-unwind` (standard 1024), och
+  domen säger `loop at line L: K iterations` (P-15). En loop över en vektor
   (range-for eller `i < v.size()` i `size_t`) får villkoret `i < N` tillagt (N =
   `--vector-bound`). Det följer av storleksgränsen, men cbmc ser då att loopen slutar efter N
   varv i stället för att rulla ut den till `--unwind`. Det gjorde rugbys loopar över spelarna

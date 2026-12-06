@@ -779,6 +779,19 @@ Loops that pork writes itself (the harness, comparisons, fill) have their
 bound in the condition and an index nothing else writes, and get no counter.
 A finding about the loop bound is reported after other findings, and the
 counter and an unwinding assertion at the same line count as one.
+A loop whose number of iterations is a constant K known from the code has
+the limit max(--unwind - 1, K) for its counter instead: a range-for over an
+owned array or a std::array of extent K (SLV-44), also through a reference,
+and `for (I i = c0; i < c1; ++i)` (also `i++`, `<=`, `!=`) with integer
+constants, c1 also `a.size()` of a std::array, K = c1 - c0 (+ 1 for `<=`),
+where the body only reads i (no write, no address, no reference, no capture
+by reference). The verdict lists the assumption `loop at line L: K
+iterations`, and exceeding the counter is the finding "loop may need more
+than K iterations (raise --unwind)". K may be at most --max-array-unwind
+(default 1024); a larger K keeps --unwind, with the finding "loop may need
+more than --unwind iterations (raise --unwind or --max-array-unwind)". The
+counter stays: if K is counted wrong and the loop runs longer, that is the
+finding, never a proof.
 
 SLV-82  The remaining std::string::replace replacements
 After (i1, i2) (SLV-80) or (pos, count) (SLV-47), the replacement may also
@@ -821,7 +834,9 @@ one that appends more cannot.
 
 SLV-86  Rounds for the prover
 The prover (cbmc, ESBMC) shall unroll max(--unwind, N + G) + 1 rounds, where
-N + G is the room of a sequence (SLV-85). The loops pork adds itself (copies,
+N + G is the room of a sequence (SLV-85), and K + 1 rounds for a program with
+a loop of constant K iterations (SLV-81), the largest such K in the program
+(the marker `/* pork: rounds K+1 */` in the C program). The loops pork adds itself (copies,
 comparisons, fills of sequences) run at most N + G times and are unrolled in
 full. Loops from the source keep their own counters (SLV-81), so their limit
 and the finding's text stay --unwind. A recursion has no counter: a chain of

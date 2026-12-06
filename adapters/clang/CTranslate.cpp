@@ -22,6 +22,7 @@
 #include <clang/AST/DeclTemplate.h>
 #include <clang/AST/Expr.h>
 #include <clang/AST/ExprCXX.h>
+#include <clang/AST/ParentMap.h>
 #include <clang/AST/RecursiveASTVisitor.h>
 #include <clang/AST/Stmt.h>
 #include <clang/AST/StmtCXX.h>
@@ -6713,7 +6714,8 @@ class Translator {
         inc = x;
       }
       TRY(b, branch(f->getBody()));
-      LoopCounter n = loopCounter(at, false);
+      std::optional<std::uint64_t> trips = fixedTrips(*f);
+      LoopCounter n = loopCounter(at, false, trips, f->getBeginLoc());
       std::string hint = constantTrips(*f) ? unrollHint(*constantTrips(*f)) : std::string();
       return "{\n" + init + n.decl + hint + at + "for (; " + c + "; " + inc + ")\n" + loopBody(n.check + b) + "}\n";
     }
@@ -6797,6 +6799,73 @@ class Translator {
     return static_cast<std::uint64_t>(n);
   }
 
+  // P-15 (SLV-81): `for (I i = c0; i < c1; ++i)` (också i++, <=, !=) med
+  // heltalskonstanter, där c1 också får vara `a.size()` av en std::array
+  // (översatt exakt, N ur typen), och kroppen bara läser i (ingen
+  // skrivning, ingen adress, ingen referens). Antalet varv K = c1 - c0
+  // (+ 1 för <=). Ett fel här ger ett onödigt fynd, aldrig ett bevis:
+  // räknaren står kvar.
+  std::optional<std::uint64_t> fixedTrips(const ForStmt& f) const {
+    const auto* ds = dyn_cast_or_null<DeclStmt>(f.getInit());
+    if (ds == nullptr || !ds->isSingleDecl()) return std::nullopt;
+    const auto* v = dyn_cast<VarDecl>(ds->getSingleDecl());
+    if (v == nullptr || v->getInit() == nullptr || !v->getType()->isIntegerType() || v->getType().isVolatileQualified())
+      return std::nullopt;
+    auto from = v->getInit()->getIntegerConstantExpr(ctx_);
+    if (!from) return std::nullopt;
+    const auto* cond =
+        dyn_cast_or_null<BinaryOperator>(f.getCond() != nullptr ? f.getCond()->IgnoreParenImpCasts() : nullptr);
+    if (cond == nullptr || (cond->getOpcode() != BO_LT && cond->getOpcode() != BO_LE && cond->getOpcode() != BO_NE))
+      return std::nullopt;
+    const auto* lhs = dyn_cast<DeclRefExpr>(cond->getLHS()->IgnoreParenImpCasts());
+    if (lhs == nullptr || lhs->getDecl() != v) return std::nullopt;
+    std::optional<llvm::APSInt> to = constantBound(cond->getRHS()->IgnoreParenImpCasts());
+    if (!to) return std::nullopt;
+    const auto* inc = dyn_cast_or_null<UnaryOperator>(f.getInc());
+    if (inc == nullptr || !inc->isIncrementOp()) return std::nullopt;
+    const auto* iv = dyn_cast<DeclRefExpr>(inc->getSubExpr()->IgnoreParenImpCasts());
+    if (iv == nullptr || iv->getDecl() != v) return std::nullopt;
+    __int128 a = from->isSigned() ? __int128(from->getExtValue()) : __int128(from->getZExtValue());
+    __int128 b = to->isSigned() ? __int128(to->getExtValue()) : __int128(to->getZExtValue());
+    __int128 n = b - a + (cond->getOpcode() == BO_LE ? 1 : 0);
+    if (n <= 0 || n > 1'000'000'000) return std::nullopt;
+    if (!onlyRead(*v, f.getBody())) return std::nullopt;
+    return static_cast<std::uint64_t>(n);
+  }
+
+  // En heltalskonstant eller `a.size()` av en std::array. Inte std::size(a):
+  // Silver modellerar inte dess resultat exakt.
+  std::optional<llvm::APSInt> constantBound(const Expr* e) const {
+    if (auto c = e->getIntegerConstantExpr(ctx_)) return c;
+    const Expr* of = nullptr;
+    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(e); mc != nullptr && mc->getNumArgs() == 0 &&
+                                                          mc->getMethodDecl()->getName() == "size" &&
+                                                          stdArraySpec(mc->getImplicitObjectArgument()->getType()) != nullptr)
+      of = mc->getImplicitObjectArgument();
+    if (of == nullptr) return std::nullopt;
+    const ConstantArrayType* arr = ownedArray(of->getType());
+    if (arr == nullptr) return std::nullopt;
+    return llvm::APSInt(arr->getSize(), true);
+  }
+
+  // Varje förekomst av v i kroppen läses bara (en lvalue-till-rvalue-omvandling).
+  static bool onlyRead(const VarDecl& v, const Stmt* body) {
+    if (body == nullptr) return true;
+    ParentMap pm(const_cast<Stmt*>(body));
+    std::function<bool(const Stmt*)> ok = [&](const Stmt* s) {
+      if (s == nullptr) return true;
+      if (const auto* le = dyn_cast<LambdaExpr>(s))  // en fångst med referens kan skriva
+        for (const LambdaCapture& c : le->captures())
+          if (c.capturesVariable() && c.getCapturedVar() == &v && c.getCaptureKind() == LCK_ByRef) return false;
+      if (const auto* dr = dyn_cast<DeclRefExpr>(s); dr != nullptr && dr->getDecl() == &v) {
+        const auto* ic = dyn_cast_or_null<ImplicitCastExpr>(pm.getParentIgnoreParens(const_cast<DeclRefExpr*>(dr)));
+        if (ic == nullptr || ic->getCastKind() != CK_LValueToRValue) return false;
+      }
+      return std::ranges::all_of(s->children(), ok);
+    };
+    return ok(body);
+  }
+
   struct LoopCounter {
     std::string decl;
     std::string check;
@@ -6804,13 +6873,34 @@ class Translator {
   // `check` står först i kroppen (continue hoppar inte över den), med
   // loopens #line. Gränsen är kroppens antal varv hos cbmc: --unwind - 1
   // för while, for och range-for, --unwind för do.
-  LoopCounter loopCounter(const std::string& at, bool doLoop) {
+  //
+  // P-15: en loop vars antal varv K står i koden (fixedTrips, range-for över
+  // en ägd array) får gränsen K i stället för --unwind - 1, upp till
+  // --max-array-unwind. Räknaren finns kvar: räknar pork fel och loopen går
+  // fler varv blir det fyndet, aldrig ett bevis. Bevisaren behöver K + 1 varv
+  // (markören, programRounds).
+  LoopCounter loopCounter(const std::string& at, bool doLoop, std::optional<std::uint64_t> trips = std::nullopt,
+                          SourceLocation loc = {}) {
     std::string n = "pork_ln" + std::to_string(++loops_);
     unsigned k = options_.unwind;
-    std::string limit = std::to_string(doLoop ? k : (k == 0 ? 0 : k - 1)) + "ul";
-    std::string cond = n + " < " + limit;
+    std::uint64_t body = doLoop ? k : (k == 0 ? 0 : k - 1);
     std::string msg = loopBoundFailure(options_.unwind);
-    return {"unsigned long " + n + " = 0;\n",
+    std::string marker;
+    if (trips && *trips > body) {
+      if (*trips <= options_.maxArrayUnwind) {
+        body = *trips;
+        msg = loopBoundFailure(static_cast<unsigned>(*trips));
+        marker = std::string(kRoundsMarker) + std::to_string(*trips + 1) + " */\n";
+        unsigned line = loc.isValid() ? sm_.getPresumedLineNumber(sm_.getExpansionLoc(loc)) : 0;
+        out_.assumptions.insert("loop at line " + std::to_string(line) + ": " + std::to_string(*trips) + " iterations");
+      } else {
+        msg = std::string(kLoopBoundFailure) + std::to_string(options_.unwind) +
+              " iterations (raise --unwind or --max-array-unwind)";
+      }
+    }
+    std::string limit = std::to_string(body) + "ul";
+    std::string cond = n + " < " + limit;
+    return {marker + "unsigned long " + n + " = 0;\n",
             at + "__CPROVER_assert(" + cond + ", " + quoted(msg) + "); " + n + " = " + n + " + 1;\n"};
   }
 
@@ -6848,7 +6938,7 @@ class Translator {
       }
       TRY(b, branch(rf.getBody()));
       std::string n = llvm::toString(arr->getSize(), 10, false) + "ul";
-      LoopCounter c = loopCounter(at, false);
+      LoopCounter c = loopCounter(at, false, arr->getSize().getZExtValue(), rf.getBeginLoc());
       return "{\n" + at + "unsigned long " + i + ";\n" + c.decl + unrollHint(arr->getSize().getZExtValue()) + at +
              "for (" + i + " = 0; " + i + " < " + n + "; " + i + "++)\n{\n" + c.check + decl + b + "}\n}\n";
     }
