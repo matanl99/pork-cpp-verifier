@@ -1077,7 +1077,7 @@ SLV-106  Messages when a function cannot be translated
 When a function cannot be translated to C, the reason shall name the code,
 not the compiler's class for it: an expression or statement that is not
 translated is given as its source text on one line (at most 40
-characters) and its place, `expression 'int()' at f.cpp:12 is not
+characters) and its place, `expression 'a <=> b' at f.cpp:12 is not
 supported`, with the class name last in parentheses for debugging. A local
 declaration that is not translated names its kind, name and place and
 suggests moving it out of the function. A function that calls a function
@@ -1086,3 +1086,9 @@ at f.cpp:79)`: the place of its call of g, or of the call in it that leads
 to g (`... through 'h'`), and not g's reasons, which g's own verdict gives.
 Places are the file name without its directory and the line, as in the
 prover's places.
+
+SLV-107  Parameter packs and scalar value-initialisation
+The parameters of an expanded parameter pack (`template <typename... T>
+int f(T... t)`) share a name in C++; in C each shall get a name of its
+own, so that each use reads the parameter it names. `T()` for a scalar T
+(`int()`, `bool()`) shall be translated as zero of T.

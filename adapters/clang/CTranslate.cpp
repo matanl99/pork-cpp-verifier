@@ -5416,6 +5416,13 @@ class Translator {
   std::string varName(const VarDecl& vd, unsigned index = 0) {
     std::string n = vd.getNameAsString();
     if (n.empty()) n = "pork_p" + std::to_string(index);
+    // SLV-107: ett utvidgat parameterpaket (`T... t`) ger flera parametrar
+    // med samma namn; i C får de sitt index.
+    if (const auto* pv = dyn_cast<ParmVarDecl>(&vd); pv != nullptr && !n.starts_with("pork_p"))
+      if (const auto* fd = dyn_cast_or_null<FunctionDecl>(pv->getDeclContext()))
+        for (const ParmVarDecl* other : fd->parameters())
+          if (other != pv && other->getName() == pv->getName())
+            return n + "_pork" + std::to_string(pv->getFunctionScopeIndex());
     return n;
   }
 
@@ -5590,6 +5597,8 @@ class Translator {
     if (const auto* i = dyn_cast<InitListExpr>(e)) return initList(*i);
     if (const auto* pl = dyn_cast<CXXParenListInitExpr>(e)) return parenListInit(*pl);
     if (isa<ImplicitValueInitExpr>(e)) return zero(e->getType());
+    // SLV-107: `int()`, `T()` för en skalär: värdeinitiering, alltså noll.
+    if (isa<CXXScalarValueInitExpr>(e)) return zero(e->getType());
     if (isa<UnaryExprOrTypeTraitExpr>(e)) {
       Expr::EvalResult r;
       if (e->EvaluateAsInt(r, ctx_)) return intLiteral(r.Val.getInt(), e->getType());
