@@ -73,6 +73,9 @@ type std::char_traits
 std::char_traits::*
 type std::expected
 std::expected::*
+# Felvärdet till std::expected (`return std::unexpected(e);`): håller bara E.
+type std::unexpected
+std::unexpected::*
 type std::span
 std::span::*
 # P-7: en vy (gsl::Pointer, lånevärde) över ett intervall, som span.
