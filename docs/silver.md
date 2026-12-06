@@ -237,6 +237,10 @@ Tre tillval, alla av som förval:
   först. Eva kan bara säga ja; larm blir aldrig fynd, det som inte bevisas går
   till cbmc/ESBMC. `--silver-eva-order=first|after|race` (förval first),
   `--silver-eva-timeout`, `--silver-eva-precision`. Kräver `frama-c` på PATH.
+  Frama-C tar bort ett uttryck utan sidoeffekt innan Eva ser det, så ett värde
+  som kastas (`(void)(w * h);`, en utskrift, vänsterledet i `a, b`) översätts som
+  initierare till en lokal (SLV-108, korpus 422): annars gav Eva silver trots
+  spill eller division med noll i det.
 - `--silver-fuzz-reach`: nåbarhetsprogrammen (SLV-52) kompileras med `cc` och
   körs med slumpindata (fast frö). Når körningarna alla markörer är det svaret,
   annars går programmet till bevisaren. Kan aldrig visa att något inte nås.

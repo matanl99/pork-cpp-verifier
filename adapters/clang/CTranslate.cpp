@@ -4021,7 +4021,7 @@ class Translator {
     // (length_error för n > max_size() modelleras inte, som bad_alloc.)
     if (member == "reserve" && nargs == 1) {
       TRY(n, expr(c.getArg(first)));
-      return "((void)(" + n + "))";
+      return discarded(c.getArg(first), n);
     }
     if (member == "pop_back" && nargs == 0)
       return "(__CPROVER_assert(" + o + ".size > 0, " + quoted("precondition of '" + seq + "::pop_back': !empty()") + "), " +
@@ -5486,6 +5486,35 @@ class Translator {
     }
   }
 
+  // SLV-108: ett värde som kastas (en sats som bara är ett uttryck, (void)x,
+  // vänsterledet i a, b, argumenten i en utskrift). Frama-C tar bort ett
+  // uttryck utan sidoeffekt innan Eva ser det (`(void)(w * h);` blir en tom
+  // sats), och då larmar Eva inte för spill eller division med noll i det. En
+  // lokal med uttrycket som initierare står kvar, och cbmc och ESBMC bevisar
+  // samma sak i den. Tilldelningar, ++/-- och void står kvar ändå; en array
+  // kan inte initiera en lokal. Ett anrop står kvar: i C är det ett anrop
+  // (egen funktion, kontrakt) eller en std-modell vars kontroller är anrop
+  // (`__CPROVER_assert` blir `pork_eva_check` för Eva) och vars ändringar är
+  // sidoeffekter; i C är modellen ibland void (`s += "x"`, `ranges::sort`),
+  // som inte kan initiera en lokal. Ett bitfält får inte stå i __typeof__: + 0 befordrar det till int,
+  // som inte kan spilla.
+  static bool keepsItself(const Expr* e) {
+    if (e->getType()->isVoidType() || e->getType()->isArrayType()) return true;
+    const Expr* x = e->IgnoreParens();
+    if (const auto* fe = dyn_cast<FullExpr>(x)) x = fe->getSubExpr()->IgnoreParens();
+    if (const auto* b = dyn_cast<BinaryOperator>(x)) return b->isAssignmentOp();
+    if (const auto* u = dyn_cast<UnaryOperator>(x)) return u->isIncrementDecrementOp();
+    if (isa<CallExpr>(x)) return true;
+    return false;
+  }
+
+  std::string discarded(const Expr* e, const std::string& t) {
+    if (keepsItself(e)) return "((void)(" + t + "))";
+    std::string d = "pork_dv" + std::to_string(++loops_);
+    std::string type = e->refersToBitField() ? "__typeof__((" + t + ") + 0)" : "__typeof__((" + t + "))";
+    return "({ " + type + " " + d + " = (" + t + "); (void)" + d + "; })";
+  }
+
   Text unmarkedExpr(const Expr* e) {
     // vector<bool>: proxyn är elementet (se VectorBool.hpp).
     if (const Expr* el = bitRead(e)) return expr(el);
@@ -5584,6 +5613,7 @@ class Translator {
       if (auto shifted = signedShiftLeft(*b, l, r)) return *shifted;
       if (const auto* ca = dyn_cast<CompoundAssignOperator>(b))
         if (auto narrowed = narrowCompound(*ca, l, r)) return *narrowed;
+      if (b->getOpcode() == BO_Comma) return "(" + discarded(b->getLHS(), l) + ", " + r + ")";  // SLV-108
       return "(" + l + " " + b->getOpcodeStr().str() + " " + r + ")";
     }
     if (const auto* c = dyn_cast<ConditionalOperator>(e)) {
@@ -5647,7 +5677,7 @@ class Translator {
         return std::string("0");
       case CK_ToVoid: {
         TRY(x, expr(sub));
-        return "((void)" + x + ")";
+        return discarded(sub, x);
       }
       case CK_FloatingToIntegral: {
         TRY(x, expr(sub));
@@ -5675,7 +5705,7 @@ class Translator {
     TRY(dt, cType(sub.getType().getUnqualifiedType()));
     TRY(x, expr(&sub));
     std::vector<const FieldDecl*> fields = allFields(*base->getDefinition());
-    if (fields.empty()) return "((void)(" + x + "), (" + bt + "){0})";
+    if (fields.empty()) return "(" + discarded(&sub, x) + ", (" + bt + "){0})";
     std::string t = "pork_db" + std::to_string(++loops_), init;
     for (const FieldDecl* f : fields) {
       if (!init.empty()) init += ", ";
@@ -6846,7 +6876,7 @@ class Translator {
 
   // STN-170 (Silver): en utskriftssats har inget eget körtidsfel. Det som
   // skrivs är ingenting i programmets data; argumenten utvärderas och bevisas
-  // som andra uttryck (`(void)(w * h);`). Att skrivningen lyckas och inte
+  // som andra uttryck (SLV-108: `({ int d = (w * h); ... })`). Att skrivningen lyckas och inte
   // kastar (std::println: std::system_error) ingår i antagandet `output ...`
   // och i betron på std::println. Inte en std::ostream&-parameter eller en
   // egen inserterare än. nullopt: ingen utskriftssats.
@@ -6897,7 +6927,7 @@ class Translator {
           if (mn == "std::setw" || mn == "std::setfill" || mn == "std::setprecision") x = m->getArg(0);
         }
       TRY(t, expr(x));
-      out += "(void)(" + t + ");\n";
+      out += discarded(x, t) + ";\n";  // SLV-108
     }
     return Text(out.empty() ? std::string(";\n") : out);
   }
@@ -6946,7 +6976,7 @@ class Translator {
         return at + **out;
       }
       TRY(x, expr(e));
-      return at + x + ";\n";
+      return at + (keepsItself(e) ? x : discarded(e, x)) + ";\n";  // SLV-108
     }
     if (const auto* cs = dyn_cast<CompoundStmt>(s)) {
       std::string out = "{\n";

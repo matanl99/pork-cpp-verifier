@@ -1092,3 +1092,12 @@ The parameters of an expanded parameter pack (`template <typename... T>
 int f(T... t)`) share a name in C++; in C each shall get a name of its
 own, so that each use reads the parameter it names. `T()` for a scalar T
 (`int()`, `bool()`) shall be translated as zero of T.
+
+SLV-108  Discarded values
+A value that is discarded (an expression statement, a cast to void, the
+left operand of a comma, the arguments of an output statement) shall be
+checked like any other expression, by every prover that answers, Eva
+included: its translation shall keep the expression in a form that a
+front end cannot drop as free of side effects, the initialiser of a local
+(`({ __typeof__(e) d = (e); (void)d; })`). Assignments, increments and
+expressions of type void are kept as they are.
