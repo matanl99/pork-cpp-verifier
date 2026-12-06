@@ -1068,6 +1068,21 @@ constructors (`vector(n)`, `vector(n, v)`, `string(n, c)`), `assign(n, v)`,
 `resize(n)` and an initializer list with more elements, shall make the
 function `not silver: std::vector of <n> elements at <file>:<line> is
 larger than the model (<room>; raise --vector-bound to <n>)` without
-running the prover: no execution can build it in the model. A count that is
+running the prover (a caller: `'g' does not fit the model (called at
+f.cpp:79)`, as in SLV-106): no execution can build it in the model. A count that is
 not constant is checked by the prover as before. `reserve(n)` changes
 neither the size nor the elements in the model and is not checked.
+
+SLV-106  Messages when a function cannot be translated
+When a function cannot be translated to C, the reason shall name the code,
+not the compiler's class for it: an expression or statement that is not
+translated is given as its source text on one line (at most 40
+characters) and its place, `expression 'int()' at f.cpp:12 is not
+supported`, with the class name last in parentheses for debugging. A local
+declaration that is not translated names its kind, name and place and
+suggests moving it out of the function. A function that calls a function
+that cannot be translated is `not silver: cannot translate 'g' to C (called
+at f.cpp:79)`: the place of its call of g, or of the call in it that leads
+to g (`... through 'h'`), and not g's reasons, which g's own verdict gives.
+Places are the file name without its directory and the line, as in the
+prover's places.

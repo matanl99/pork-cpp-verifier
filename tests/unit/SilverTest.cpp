@@ -97,9 +97,30 @@ TEST(Silver, UntranslatableCalleeIsNamed) {
   FunctionFacts b = fn("b");
   b.c = std::unexpected(std::string("statement X is not supported"));
   run(r, {fn("a", {"b"}), b});
-  EXPECT_EQ(r.verdicts.at("usr:a").reason, "cannot translate 'b' to C: statement X is not supported");
+  // Anroparen nämner bara den anropade, inte dess hinder (de står i b:s dom).
+  EXPECT_EQ(r.verdicts.at("usr:a").reason, "cannot translate 'b' to C");
   EXPECT_EQ(r.verdicts.at("usr:b").reason, "cannot translate to C: statement X is not supported");
   EXPECT_TRUE(r.prover.programs.empty());
+}
+
+TEST(Silver, UntranslatableCalleeIsNamedWithTheCallSite) {
+  Fixture r;
+  FunctionFacts a = fn("a", {"b"});
+  a.callees.at("usr:b").at = "x.cpp:79";
+  FunctionFacts b = fn("b");
+  b.c = std::unexpected(std::string("statement X is not supported"));
+  run(r, {a, b});
+  EXPECT_EQ(r.verdicts.at("usr:a").reason, "cannot translate 'b' to C (called at x.cpp:79)");
+}
+
+TEST(Silver, UntranslatableIndirectCalleeIsNamedWithTheCallThatLeadsThere) {
+  Fixture r;
+  FunctionFacts a = fn("a", {"h"});
+  a.callees.at("usr:h").at = "x.cpp:5";
+  FunctionFacts b = fn("b");
+  b.c = std::unexpected(std::string("statement X is not supported"));
+  run(r, {a, fn("h", {"b"}), b});
+  EXPECT_EQ(r.verdicts.at("usr:a").reason, "cannot translate 'b' to C (called at x.cpp:5 through 'h')");
 }
 
 TEST(Silver, TrustedCalleeIsLeftToItsContract) {

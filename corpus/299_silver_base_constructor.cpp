@@ -19,7 +19,7 @@ struct Child : Empty {
 };
 
 // rules: SLV-92
-// expect: stone: not silver: cannot translate 'Child::Child' to C: constructor of the base class Empty (not translated yet)
+// expect: stone: not silver: cannot translate 'Child::Child' to C (called at 299_silver_base_constructor.cpp:24)
 int base_precondition(int) {
   Child c(-1);
   return c.n;

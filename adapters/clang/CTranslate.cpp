@@ -5594,7 +5594,8 @@ class Translator {
       Expr::EvalResult r;
       if (e->EvaluateAsInt(r, ctx_)) return intLiteral(r.Val.getInt(), e->getType());
     }
-    return fail(std::string("expression ") + e->getStmtClassName() + " is not supported");
+    return fail("expression " + quotedSource(e->getSourceRange()) + " at " + where(e->getBeginLoc()) +
+                " is not supported (" + e->getStmtClassName() + ")");
   }
 
   Text castExpr(const CastExpr& c) {
@@ -6692,7 +6693,9 @@ class Translator {
   // konverteringarna står i trädet, och referensfält avböjs som för listan.
   Text parenListInit(const CXXParenListInitExpr& pl) {
     QualType t = pl.getType();
-    if (t->isUnionType()) return fail("aggregate initialisation with parentheses of a union (not translated yet)");
+    if (t->isUnionType())
+      return fail("aggregate initialisation with parentheses of a union " + quotedSource(pl.getSourceRange()) + " at " +
+                  where(pl.getBeginLoc()) + " (not translated yet)");
     std::vector<const Expr*> inits(pl.getInitExprs().begin(), pl.getInitExprs().end());
     return aggregateInit(t, inits, pl.getArrayFiller());
   }
@@ -6749,6 +6752,29 @@ class Translator {
   }
 
   // --- Satser ---------------------------------------------------------------
+
+  // Meddelanden (SLV-106): källtexten inom '' på en
+  // rad, förkortad till 40 tecken, och platsen som "fil:rad" (filnamnet utan
+  // katalog, som bevisarens platser).
+  std::string quotedSource(SourceRange range) {
+    CharSourceRange r = clang::Lexer::makeFileCharRange(CharSourceRange::getTokenRange(range), sm_, ctx_.getLangOpts());
+    std::string text = clang::Lexer::getSourceText(r, sm_, ctx_.getLangOpts()).str();
+    std::string flat;
+    for (char ch : text) {
+      bool space = ch == ' ' || ch == '\n' || ch == '\t' || ch == '\r';
+      if (space && (flat.empty() || flat.back() == ' ')) continue;
+      flat += space ? ' ' : ch;
+    }
+    while (!flat.empty() && flat.back() == ' ') flat.pop_back();
+    if (flat.size() > 40) flat = flat.substr(0, 37) + "...";
+    return "'" + flat + "'";
+  }
+
+  std::string where(SourceLocation loc) {
+    PresumedLoc p = sm_.getPresumedLoc(sm_.getExpansionLoc(loc));
+    if (p.isInvalid()) return "an unknown place";
+    return llvm::sys::path::filename(p.getFilename()).str() + ":" + std::to_string(p.getLine());
+  }
 
   // Uttryckets text i källan (för meddelanden), också inne i ett makroargument.
   std::string sourceText(const Expr& e) {
@@ -6983,8 +7009,8 @@ class Translator {
         const auto* vd = dyn_cast<VarDecl>(decl);
         if (vd == nullptr)
           return fail("local declaration of " + std::string(decl->getDeclKindName()) + " " +
-                      (isa<NamedDecl>(decl) ? "'" + cast<NamedDecl>(decl)->getNameAsString() + "' " : "") +
-                      "is not supported; move it out of the function");
+                      (isa<NamedDecl>(decl) ? "'" + cast<NamedDecl>(decl)->getNameAsString() + "' " : "") + "at " +
+                      where(decl->getLocation()) + " is not supported; move it out of the function");
         TRY(v, local(*vd));
         out += at + v;
         // SLV-74: en lokal med egen destruktor förstörs vid blockets slut.
@@ -7099,7 +7125,8 @@ class Translator {
       return at + "default:\n" + reached(d->getSubStmt()) + b;
     }
     if (const auto* rf = dyn_cast<CXXForRangeStmt>(s)) return rangeFor(*rf, at);
-    return fail(std::string("statement ") + s->getStmtClassName() + " is not supported");
+    return fail("statement " + quotedSource(s->getSourceRange()) + " at " + where(s->getBeginLoc()) +
+                " is not supported (" + s->getStmtClassName() + ")");
   }
 
   // SLV-81: varvräknare i while, do, for och range-for: kroppen får köras lika

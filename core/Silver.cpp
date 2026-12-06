@@ -49,6 +49,26 @@ std::vector<const FunctionFacts*> implementations(const FactsMap& facts, const s
   return out;
 }
 
+// Var root anropar target: platsen för root:s anrop av target, eller för
+// det anrop i root som leder dit ("fil:rad through 'h'"). "" om okänt.
+std::string callSiteOf(const FactsMap& facts, const FunctionFacts& root, const FunctionFacts& target) {
+  if (auto it = root.callees.find(target.usr); it != root.callees.end()) return it->second.at;
+  for (const auto& [first, callee] : root.callees) {
+    if (callee.at.empty()) continue;
+    std::vector<std::string> todo{first};
+    std::set<std::string> seen{root.usr, first};
+    for (std::size_t i = 0; i < todo.size(); ++i) {
+      auto it = facts.find(todo[i]);
+      if (it == facts.end()) continue;
+      for (const auto& [usr, c] : it->second.callees) {
+        if (usr == target.usr) return callee.at + " through '" + callee.name + "'";
+        if (seen.insert(usr).second) todo.push_back(usr);
+      }
+    }
+  }
+  return "";
+}
+
 std::vector<const FunctionFacts*> closure(const FactsMap& facts, const ContractMap& contracts,
                                           const FunctionFacts& root) {
   std::vector<const FunctionFacts*> order{&root};
@@ -212,10 +232,18 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
         break;
       }
       if (!*g->c) {
+        // En anropad funktion: bara namnet och var f anropar den (eller den
+        // funktion som når den), inte dess hinder; de står i dess egen dom.
+        // SLV-105: modellens gräns är inget översättningsfel.
         const std::string& e = g->c->error();
-        v.reason = e.starts_with(kModelLimit)
-                       ? e.substr(kModelLimit.size()) + (who.empty() ? "" : " (in" + who + ")")
-                       : "cannot translate" + who + " to C: " + e;
+        bool limit = e.starts_with(kModelLimit);
+        if (g == &f) {
+          v.reason = limit ? e.substr(kModelLimit.size()) : "cannot translate to C: " + e;
+        } else {
+          std::string at = callSiteOf(facts, f, *g);
+          v.reason = (limit ? who.substr(1) + " does not fit the model" : "cannot translate" + who + " to C") +
+                     (at.empty() ? "" : " (called at " + at + ")");
+        }
         break;
       }
       parts.push_back(&**g->c);

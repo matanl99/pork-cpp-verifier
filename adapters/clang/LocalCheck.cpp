@@ -3783,7 +3783,26 @@ class Checker {
                   "(STN-39)";
   }
 
+  // Uttrycket som granskas just nu (det innersta): anropets plats när ett
+  // anrop registreras (Callee::at).
+  const Expr* currentExpr_ = nullptr;
+  struct CurrentExpr {
+    const Expr*& slot;
+    const Expr* saved;
+    CurrentExpr(const Expr*& s, const Expr* e) : slot(s), saved(s) { slot = e; }
+    ~CurrentExpr() { slot = saved; }
+  };
+
+  std::string callSite() const {
+    if (currentExpr_ == nullptr) return "";
+    const SourceManager& sm = types_.context().getSourceManager();
+    PresumedLoc p = sm.getPresumedLoc(sm.getExpansionLoc(currentExpr_->getBeginLoc()));
+    if (p.isInvalid()) return "";
+    return llvm::sys::path::filename(p.getFilename()).str() + ":" + std::to_string(p.getLine());
+  }
+
   Reason expr(const Expr* e) {
+    CurrentExpr current(currentExpr_, e);
     // Får just den här noden vara ett anrop med sidoeffekt? Genomskinliga
     // omslag skickar rätten vidare (`pass`); alla andra deluttryck får den inte.
     bool effectHere = std::exchange(effectOk_, false);
@@ -4723,12 +4742,16 @@ class Checker {
     // std::cout`), så att allt som skriver ut går att söka fram; trust-listan
     // matchar fortfarande det vanliga namnet (alias). format skriver inget.
     if (printsOutput(callee)) {
-      callees_.emplace(usr, Callee{displayName(callee), "output " + trustName(callee),
-                                   hasAnnotation(callee, "pork::trusted"), trustName(callee), inProject(callee)});
+      Callee called{displayName(callee), "output " + trustName(callee), hasAnnotation(callee, "pork::trusted"),
+                    trustName(callee), inProject(callee)};
+      called.at = callSite();
+      callees_.emplace(usr, called);
       return recordUserCode(callee);
     }
-    callees_.emplace(usr, Callee{displayName(callee), trustName(callee), hasAnnotation(callee, "pork::trusted"),
-                                 trustAlias(callee), inProject(callee), assumptionGroup(callee)});
+    Callee called{displayName(callee), trustName(callee), hasAnnotation(callee, "pork::trusted"),
+                  trustAlias(callee), inProject(callee), assumptionGroup(callee)};
+    called.at = callSite();
+    callees_.emplace(usr, called);
     // STN-67: egen kod som std-funktionen kör är också anrop.
     if (types_.context().getSourceManager().isInSystemHeader(callee.getLocation())) return recordUserCode(callee);
     return std::nullopt;
