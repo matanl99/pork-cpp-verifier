@@ -1125,6 +1125,10 @@ class TypeRules {
     // en betrodd std-mall (`std::vector<const Pass*>`): lånen och null följer
     // lånemodellen, som för en behållare av vyer (STN-93).
     if (observingPointer(a.getAsType())) return std::nullopt;
+    // STN-4: `void` (också const void) lagrar inget: `std::expected<void, E>`
+    // håller bara E, `std::less<>` ingenting. `void*` är en pekare och prövas
+    // som en sådan.
+    if (a.getAsType()->isVoidType()) return std::nullopt;
     if (auto w = whyNotValue(a.getAsType()))
       return "template argument " + typeName(a.getAsType()) + " of " + owner +
              " is not a value type" + *w;

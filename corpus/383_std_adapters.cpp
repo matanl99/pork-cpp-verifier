@@ -3,7 +3,7 @@
 // std::priority_queue, std::queue och std::stack (med std::deque under).
 // top()/front() lånar behållaren; push/pop ändrar den. Ett lån som lever
 // över en ändring underkänns av lånemodellen. Den genomskinliga formen
-// `std::greater<>` är inte med.
+// `std::greater<>` är en värdetyp genom STN-4 (void, korpus 384).
 // std-trust: builtin
 #include <algorithm>
 #include <functional>
@@ -108,8 +108,10 @@ int stack_top_then_pop(std::stack<int>& s) {
   s.pop();
   return t;
 }
+// Anropet som hela returvärdet: argumenten är T&& (STN-25), och sidoeffekts-
+// regeln tillåter det där.
 // rules: STN-4
-// expect: not-stone: expression of type std::greater<> (CXXFunctionalCastExpr)
+// expect: stone: assuming
 bool transparent(int a, int b) {
   return std::greater<>{}(a, b);
 }

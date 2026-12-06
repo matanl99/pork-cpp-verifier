@@ -33,9 +33,9 @@ type std::list
 std::list::*
 type std::less
 std::less::*
-# Jämförelseobjekt (<functional>), med typargument: `std::greater<int>`. De
-# genomskinliga formerna (`std::greater<>`) tar argumenten som T&& och är inte
-# med än.
+# Jämförelseobjekt (<functional>): `std::greater<int>` och de genomskinliga
+# `std::greater<>` (void räknas som värdetyp, STN-4). De genomskinligas
+# operator() tar argumenten som T&& och har sidoeffektsregelns begränsningar.
 type std::greater
 std::greater::*
 type std::less_equal

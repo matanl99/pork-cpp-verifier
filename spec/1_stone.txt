@@ -50,6 +50,13 @@ the assumption `type X`. This applies to library types only, declared in a
 system header: a class template in the project is a value type only by its
 own fields and bases, whatever the trust file says (`type Holder` does not
 make a class with a field `std::vector<int>* p_` a value type).
+The type argument `void` (also const void) counts as a value type here: an
+instance holds no object of type void, so `std::expected<void, E>` holds
+only E and the transparent function objects `std::less<>` and
+`std::greater<>` hold nothing. A type built from void, such as `void*`, is
+judged by its own rule (a pointer, STN-39), and the other type arguments
+are judged as before (`std::expected<void, Raw>` with a pointer field in
+Raw is not a value type, for Raw).
 Pork has a built-in trust list of std functions and std types
 (`summaries/std.trust`, printed by `--print-std-trust`). It applies without
 any flag, `--trust` files add to it, and `--no-std-trust` turns it off. Its

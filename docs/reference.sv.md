@@ -95,7 +95,9 @@ fil:rad:kol: namn: not-stone: orsak
   flytt- och destruktorfunktioner. En kopia är då en medlemsvis kopia av värden,
 - **betrodda typer**: en instans av en klasstemplate som står som `type` i trust-filen
   (`type std::optional`), när alla dess typargument är värdetyper. Det redovisas som
-  antagandet `type std::optional`.
+  antagandet `type std::optional`. `void` räknas här som värdetyp, eftersom en instans
+  aldrig lagrar ett objekt av typen void: `std::expected<void, E>` håller bara E och
+  `std::less<>` ingenting. `void*` är en pekare (`corpus/384_void_template_argument.cpp`).
 
 Inget får vara `volatile`. Pekare, referenser och arrayer är inga värdetyper.
 
