@@ -279,6 +279,10 @@ struct TrustList {
   // STN-152: `arguments f`: f är betrodd och skriver bara genom sina argument,
   // som en std-funktion (STN-109). Också i `names`.
   std::set<std::string> argumentsOnly;
+  // P-58 (STN-173): `view U S`: U -> S (std::basic_string_view eller std::span).
+  std::map<std::string, std::string> views;
+  // Rader som inte går att tolka ("view U" utan S); loadTrustList ger fel.
+  std::vector<std::string> problems;
 
   static bool matches(const std::set<std::string>& set, const std::string& qualifiedName) {
     if (set.contains(qualifiedName)) return true;

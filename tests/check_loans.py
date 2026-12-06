@@ -30,7 +30,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from check_corpus import LOANS, OUTPUT, case_files, extra_args, std_flag, summaries_file, trust_file  # noqa: E402
+from check_corpus import LOANS, OUTPUT, case_files, error_expectations, extra_args, std_flag, summaries_file, trust_file  # noqa: E402
 
 LOANS_OUT = re.compile(r"^  loans: (ok|rejected: (.*)); local: (ok|rejected)$")
 
@@ -61,6 +61,8 @@ def main():
     for case in sorted(corpus.iterdir()):
         files = case_files(case)
         if not files:
+            continue
+        if error_expectations(files):  # STN-172: körningen slutar med ett fel, inga domar
             continue
         extra, skip = [], False
         for a in extra_args(files):  # Silver-flaggor (och deras värden) behövs inte här

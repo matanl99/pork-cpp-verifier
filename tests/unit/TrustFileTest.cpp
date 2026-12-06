@@ -71,3 +71,25 @@ TEST(BuiltinStdTrust, LeavesOutFunctionThreadsAndPolicies) {
                         "std::execution::par"})
     EXPECT_FALSE(list.trustsFunction(f)) << f;
 }
+
+// P-58 (STN-173): `view U S` med S std::basic_string_view eller std::span.
+TEST(TrustFile, ViewLinesGoToViews) {
+  std::istringstream in(
+      "view leveldb::Slice std::basic_string_view\n"
+      "view double_conversion::Vector std::span  # skrivbar\n");
+  pork::TrustList list = pork::parseTrustList(in);
+  EXPECT_EQ(list.views, (std::map<std::string, std::string>{{"leveldb::Slice", "std::basic_string_view"},
+                                                            {"double_conversion::Vector", "std::span"}}));
+  EXPECT_TRUE(list.names.empty());
+  EXPECT_TRUE(list.problems.empty());
+}
+
+TEST(TrustFile, MalformedViewLinesAreProblems) {
+  std::istringstream in(
+      "view leveldb::Slice\n"
+      "view X std::vector\n"
+      "view X std::span extra\n");
+  pork::TrustList list = pork::parseTrustList(in);
+  EXPECT_TRUE(list.views.empty());
+  EXPECT_EQ(list.problems.size(), 3u);
+}

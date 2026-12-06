@@ -1,0 +1,4 @@
+view lib::Slice std::basic_string_view
+view lib::Vector std::span
+view lib::BasicView std::basic_string_view
+view lib::SelfView std::span

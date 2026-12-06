@@ -1,0 +1,7 @@
+view bad::Dtor std::basic_string_view
+view bad::Owner std::basic_string_view
+view bad::Allocates std::basic_string_view
+view bad::Poly std::basic_string_view
+view bad::Derived std::basic_string_view
+view bad::Ints std::basic_string_view
+view bad::Mutable std::basic_string_view

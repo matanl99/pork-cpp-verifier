@@ -2546,3 +2546,43 @@ pointer (STN-39, STN-62).
 Bronze does not follow such fields (the function is not computed), and
 Silver does not translate them yet (`not silver: cannot translate to C:
 type const T * is not supported`).
+
+STN-173  User view types  [allows]
+A trust file line `view U S`, where U is a class or class template of the
+project and S is std::basic_string_view or std::span, shall make U a loan
+value (STN-39) of the same kind as S when pork finds that U:
+  - has no base classes, is not polymorphic and has no user-provided
+    destructor;
+  - has only non-static data members of pointer-to-element type (all to the
+    same element type E) and of integer type, at least one pointer, and no
+    non-const static data member;
+  - is trivially copyable;
+  - has no new-expression, delete-expression, or call of malloc, calloc,
+    realloc or free in any member function;
+  - for std::basic_string_view: E is a character type and the pointers are
+    to const E.
+Every member function of U is analysed as usual. In a member function whose
+name and form match one of S's, indexing of and arithmetic with an integer on
+U's own pointer field read through `this` (`data_[i]`, `data_ + n`,
+`data_ += n`) are allowed; the result borrows what the field borrows. Such a
+function's verdict carries the assumption `view U S`: the index or offset is
+within the view, as S's precondition says, which is a range question for
+Silver. Every other expression in it, and every other member function, is
+judged by the ordinary rules (a cast, a pointer into the object itself
+(STN-172), output or a call is rejected or reported as anywhere else).
+The form of a member is its name, its parameter types, its return type and
+whether it is const, with E for S's element type: the constructors `U()`,
+`U(const E*, n)` and (basic_string_view) `U(const E*)`; the const members
+`data` (returning a pointer to E), `size` (an integer), `empty` (bool),
+`operator[]` (one integer, returning E or a reference to E), `front`,
+`back`; for basic_string_view also const `length` and non-const
+`remove_prefix(n)` and `remove_suffix(n)` returning void; for span also
+const `size_bytes`. Templates are checked per instance. A writable view
+(`T*` fields, as std::span<T>) through a const U allows only reads through
+members of that form (STN-123).
+When U breaks a requirement, the trust line is an error that names it and
+the run ends with 2 (`error: pork: the trust file line 'view U S' does not
+hold: U has a user-provided destructor (STN-173)`). [[gsl::Pointer]] alone
+does not make U a view: U may come from code the user never chose to trust.
+A line whose S is not one of the two, or that does not have the form `view U
+S`, is an error in the trust file.

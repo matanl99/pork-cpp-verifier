@@ -81,6 +81,10 @@ EXPECT = re.compile(
     r"//\s*expect(?:\[(\w+)\])?:\s*(?:(?!(?:silver|bronze|stone|not-stone|trusted)\b)(.+?):\s+)?(silver|bronze|stone|not-stone|trusted)(?::\s*(.+?))?\s*$")
 EXPECT_VIOLATION = re.compile(r"//\s*expect-violation(?::\s*(\S+))?\s*$")
 EXPECT_WARNING = re.compile(r"//\s*expect-warning:\s*(.+?)\s*$")
+# Ett fel som stoppar körningen (STN-173: en trust-rad som typen bryter mot):
+# pork slutar med 2 och skriver `fil:rad:kol: error: ...` för raden under.
+EXPECT_ERROR = re.compile(r"//\s*expect-error:\s*(.+?)\s*$")
+ERROR = re.compile(r"^(.*):(\d+):(\d+): error: (.+?)$")
 # porks egna varningar (BRZ-7, SLV-70); clangs slutar med [-W...] och räknas inte.
 WARNING = re.compile(r"^(.*):(\d+):(\d+): warning: (.+?)$")
 CLANG_WARNING = re.compile(r"\[-W[^\]]*\]$")
@@ -94,6 +98,24 @@ LOANS = re.compile(r"//\s*loans:\s*(ok|rejected)(?::\s*(.+?))?\s*$")  # tests/ch
 RULE_ID = re.compile(r"^((?:STN|SLV|BRZ)-\d+)\s{2,}(\S.*)$")
 VIOLATION = re.compile(r"^(.*):(\d+):(\d+): error: (?:'(.+?)' (?:is marked pork::stone|does not meet PORK_DEPENDS)"
                        r"|PORK_DEPENDS in .+ (?:is outside a function body|must come before all other statements))")
+
+
+def error_expectations(files):
+    """(fil, rad, text) för varje `// expect-error:`; raden är den första
+    raden under som inte själv är en förväntan."""
+    out = set()
+    for f in files:
+        pending = []
+        for n, line in enumerate(f.read_text().splitlines(), start=1):
+            if m := EXPECT_ERROR.search(line):
+                pending.append(m.group(1))
+                continue
+            if line.strip().startswith("//"):
+                continue
+            for p in pending:
+                out.add((f.resolve(), n, p))
+            pending = []
+    return out
 
 
 def expectations(files, prover="cbmc"):
@@ -336,6 +358,21 @@ def run_case(pork, case, files, extra, prover):
     if "--silver" in extra:
         cmd = [*memory_cap(), *cmd]
     proc = subprocess.run(cmd, capture_output=True, text=True)
+    want_errors = error_expectations([*files, *header_files(case)])
+    if want_errors:
+        if proc.returncode != 2:
+            return [f"pork exited {proc.returncode}, expected 2 (expect-error):\n{proc.stderr}"]
+        errors, got = [], set()
+        for line in proc.stderr.splitlines():
+            if m := ERROR.match(line):
+                where = (Path(m.group(1)).resolve(), int(m.group(2)))
+                hit = [e for e in want_errors if (e[0], e[1]) == where and e[2] in m.group(4)]
+                if not hit:
+                    errors.append(f"unexpected error: {line}")
+                got.update(hit)
+        for e in want_errors - got:
+            errors.append(f"no error at {e[0]}:{e[1]}: {e[2]}")
+        return errors
     exp, violations, warnings = expectations([*files, *header_files(case)], prover)
     want_rc = 1 if violations else 0
     if proc.returncode != want_rc:

@@ -11,6 +11,7 @@
 #include "Move.hpp"
 #include "OwningField.hpp"
 #include "PlainAggregate.hpp"
+#include "ViewType.hpp"
 
 #include "Span.hpp"
 #include "StdOutput.hpp"
@@ -441,6 +442,8 @@ class UserCodeScan {
 class TypeRules {
  public:
   bool trustsFunction(const std::string& qualified) const { return trust_.trustsFunction(qualified); }
+  const TrustList& trust() const { return trust_; }
+  void assume(const std::string& what) { assumed_.insert(what); }
   // STN-79: summaries/std.txt markerar funktionen med `calls` (K6).
   bool callsNow(const std::string& qualified) const {
     return summaries_ != nullptr && summaries_->callsNow(qualified);
@@ -590,7 +593,9 @@ class TypeRules {
     }
     const CXXRecordDecl* rd = c->getAsCXXRecordDecl();
     if (rd == nullptr || !rd->hasDefinition()) return false;
-    if (!ctx_.getSourceManager().isInSystemHeader(rd->getLocation())) return false;
+    // P-58 (STN-173): en egen vytyp (`view U S`) är ett
+    // lånevärde som S.
+    if (!ctx_.getSourceManager().isInSystemHeader(rd->getLocation())) return viewOf(*rd, trust_).has_value();
     if (isGslPointerRecord(*rd)) return true;
     // STN-39: from_chars_result och to_chars_result, ett lånevärde
     // som pair<iterator, bool>: ptr lånar intervallets objekt, ec är ett värde.
@@ -1407,6 +1412,29 @@ class Checker {
   void allowStreamReturn(const ParmVarDecl* stream) { streamReturn_ = stream; }
   void allowThisReturn() { thisReturn_ = true; }
   void allowMemberRef() { memberRef_ = true; }
+  // P-58 (STN-173): en medlem i en vytyp U (`view U S`) med samma namn och
+  // form som en i S: U:s eget pekarfält får indexeras och flyttas.
+  void allowViewField(const CXXRecordDecl& u, std::string label) {
+    viewRecord_ = &u;
+    viewLabel_ = std::move(label);
+  }
+
+  // `data_` eller `this->data_`: ett pekarfält i vytypen, läst ur *this.
+  bool ownViewField(const Expr* e) const {
+    if (viewRecord_ == nullptr) return false;
+    const auto* m = dyn_cast<MemberExpr>(e->IgnoreParenImpCasts());
+    if (m == nullptr || !isa<CXXThisExpr>(m->getBase()->IgnoreParenImpCasts())) return false;
+    const auto* f = dyn_cast<FieldDecl>(m->getMemberDecl());
+    return f != nullptr && f->getParent()->getCanonicalDecl() == viewRecord_->getCanonicalDecl() &&
+           f->getType()->isPointerType();
+  }
+
+  // `data_ + n`, `n + data_`, `data_ - n` med ett heltal n.
+  bool viewFieldStep(const Expr* pointer, const Expr* offset) {
+    if (!ownViewField(pointer) || !offset->getType()->isIntegerType()) return false;
+    types_.assume(viewLabel_);
+    return true;
+  }
 
   // Levande variabler efter varje uttryck i funktionens CFG (STN-57, std::move).
   // P-30 del 2: `&x` till en lokal pekare och `[&x]` i en lambda som
@@ -2066,6 +2094,11 @@ class Checker {
     if (const auto* dr = dyn_cast<DeclRefExpr>(stripNoOp(e));
         dr != nullptr && constantStatics_.contains(dyn_cast<VarDecl>(dr->getDecl())))
       return std::nullopt;
+    // P-58 (STN-173): `return data_[i];` i en vytyps S-medlem (front, back,
+    // operator[]): en referens till ett element som vyn lånar. Vad den lever
+    // längre än avgör lånemodellen.
+    if (const auto* sub = dyn_cast<ArraySubscriptExpr>(e); sub != nullptr && ownViewField(sub->getBase()))
+      return std::nullopt;
     std::optional<Path> p = pathOf(e);
     if (!p) return std::string("returns a reference that is not a field of *this or a const& parameter");
     // STN-103: genom en lokal iterator (`it->second`, `*it`): vad den pekar in
@@ -2456,7 +2489,7 @@ class Checker {
         return all(exprStmt(b->getLHS()), exprStmt(b->getRHS()));
       // STN-39: p += n och p -= n är pekararitmetik, som p + n.
       if (b->isCompoundAssignmentOp() && b->getLHS()->getType()->isPointerType() &&
-          !iteratorStep(b->getLHS(), b->getRHS()))
+          !iteratorStep(b->getLHS(), b->getRHS()) && !viewFieldStep(b->getLHS(), b->getRHS()))
         return "pointer arithmetic or ordering: " + b->getOpcodeStr().str();
       if (b->isAssignmentOp()) return assignment(b->getLHS(), b->getRHS());
     }
@@ -3473,6 +3506,11 @@ class Checker {
     }
     if (const auto* subscript = dyn_cast<ArraySubscriptExpr>(e))
       if (const Expr* base = ownedArrayBase(*subscript)) return all(expr(base), expr(subscript->getIdx()));
+    // P-58 (STN-173): `data_[i]` i en vytyps S-medlem; indexet är inom vyn
+    // (antagandet `view U S`, som S:s förvillkor).
+    if (const auto* subscript = dyn_cast<ArraySubscriptExpr>(e);
+        subscript != nullptr && viewFieldStep(subscript->getBase(), subscript->getIdx()))
+      return all(expr(subscript->getBase()), expr(subscript->getIdx()));
 
     if (const auto* il = dyn_cast<InitListExpr>(e)) {
       // Ett godkänt arrayfält (tomt skäl) avslutar inte granskningen av
@@ -3585,6 +3623,10 @@ class Checker {
         if (auto r = boundaryUse(b, "the end pointer '" + sourceOf(b) + "'")) return r;
         return all(expr(b->getLHS()), expr(b->getRHS()));
       }
+      // P-58 (STN-173): `data_ + n` i en vytyps S-medlem.
+      if (b->isAdditiveOp() && b->getType()->isPointerType() &&
+          (viewFieldStep(b->getLHS(), b->getRHS()) || viewFieldStep(b->getRHS(), b->getLHS())))
+        return all(expr(b->getLHS()), expr(b->getRHS()));
       // Pekare: bara == och != (nullptr eller samma objekt). Aritmetik och
       // ordning (<, >) är inte lån utan adresser.
       if ((b->getLHS()->getType()->isPointerType() || b->getRHS()->getType()->isPointerType()) &&
@@ -4989,7 +5031,11 @@ class Checker {
   Reason shallowConst(const CallParts& c) {
     const auto* md = dyn_cast<CXXMethodDecl>(c.callee);
     if (md == nullptr || !md->isConst() || c.object == nullptr || c.call == nullptr) return std::nullopt;
-    if (!md->getASTContext().getSourceManager().isInSystemHeader(md->getLocation())) return std::nullopt;
+    // P-58 (STN-173): en S-medlem i en egen vytyp ger åtkomst som S:s
+    // (`const lib::Vector<int> w; w[0] = 2;` som med en const std::span<int>).
+    bool viewMember = false;
+    if (auto v = viewOf(*md->getParent(), types_.trust()); v && matchesViewMember(*md, *v)) viewMember = true;
+    if (!viewMember && !md->getASTContext().getSourceManager().isInSystemHeader(md->getLocation())) return std::nullopt;
     QualType rt = md->getReturnType();
     bool access = rt->isLValueReferenceType() || rt->isPointerType();
     if (access && rt->getPointeeType().isConstQualified()) return std::nullopt;
@@ -6399,6 +6445,8 @@ class Checker {
   const FunctionDecl* postFunction_ = nullptr;  // granskar PORK_POST i den här funktionen
   const ParmVarDecl* postResult_ = nullptr;     // PORK_POST:s resultat
   bool inOld_ = false;                          // inuti PORK_OLD
+  const CXXRecordDecl* viewRecord_ = nullptr;  // P-58: vytypen vars medlem granskas
+  std::string viewLabel_;                       // P-58: "view U S"
   std::set<const Expr*> effectGranted_;    // STN-85: inre anrop som får ha sidoeffekt (eraseRemove)
   std::map<const VarDecl*, Path> refs_;    // lokala referenser -> vad de är bundna till
   std::map<const BindingDecl*, Path> bindingPaths_;
@@ -7747,6 +7795,9 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
   if (streamReturn != nullptr) checker.allowStreamReturn(streamReturn);
   if (thisReturn) checker.allowThisReturn();
   if (memberRef) checker.allowMemberRef();
+  if (const auto* md = dyn_cast<CXXMethodDecl>(&fd))  // P-58 (STN-173)
+    if (auto v = viewOf(*md->getParent(), types.trust()); v && matchesViewMember(*md, *v))
+      checker.allowViewField(*md->getParent(), v->label);
   LocalInit init = localInitialization(fd, summaries);
   if (auto maybe = maybeUnassignedLocals(fd)) {
     // P-30 b: clangs analys ser inte att en loop med konstanta gränser går

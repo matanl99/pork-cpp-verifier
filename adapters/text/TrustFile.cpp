@@ -17,6 +17,16 @@ TrustList parseTrustList(std::istream& in) {
     if (entry.starts_with("type ")) {
       auto name = entry.find_first_not_of(" \t", 5);
       if (name != std::string::npos) list.types.insert(entry.substr(name));
+    } else if (entry.starts_with("view ")) {  // P-58 (STN-173)
+      std::istringstream words(entry.substr(5));
+      std::string u, v, extra;
+      words >> u >> v >> extra;
+      if (u.empty() || v.empty() || !extra.empty())
+        list.problems.push_back("'" + entry + "': expected 'view U S'");
+      else if (v != "std::basic_string_view" && v != "std::span")
+        list.problems.push_back("'" + entry + "': S must be std::basic_string_view or std::span");
+      else
+        list.views[u] = v;
     } else if (entry.starts_with("arguments ")) {
       auto name = entry.find_first_not_of(" \t", 10);
       if (name != std::string::npos) {
@@ -33,13 +43,16 @@ TrustList parseTrustList(std::istream& in) {
 std::expected<TrustList, std::string> loadTrustList(const std::string& path) {
   std::ifstream in(path);
   if (!in) return std::unexpected("cannot read trust file '" + path + "'");
-  return parseTrustList(in);
+  TrustList list = parseTrustList(in);
+  if (!list.problems.empty()) return std::unexpected("trust file '" + path + "': " + list.problems.front());
+  return list;
 }
 
 void mergeTrustList(TrustList& into, const TrustList& more) {
   into.names.insert(more.names.begin(), more.names.end());
   into.types.insert(more.types.begin(), more.types.end());
   into.argumentsOnly.insert(more.argumentsOnly.begin(), more.argumentsOnly.end());
+  into.views.insert(more.views.begin(), more.views.end());
 }
 
 TrustList builtinStdTrust() {

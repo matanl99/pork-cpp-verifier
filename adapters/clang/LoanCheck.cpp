@@ -1916,6 +1916,12 @@ class LoanChecker {
       // som x.data(). Formen (samma x, bara som intervall eller i ==, !=, -)
       // prövar LocalCheck.
       if (endPointer(b)) return values(pointer, s);
+      // P-58 (STN-173): `data_ + n` på en vytyps eget pekarfält (LocalCheck
+      // godtar det bara i S-medlemmar): samma lån som fältet.
+      if (const auto* m = dyn_cast<MemberExpr>(strip(pointer));
+          m != nullptr && isa<FieldDecl>(m->getMemberDecl()) && isa<CXXThisExpr>(strip(m->getBase())) &&
+          offset->getType()->isIntegerType())
+        return values(pointer, s);
     }
     if (isa<CXXNullPtrLiteralExpr, IntegerLiteral, GNUNullExpr>(e)) return {};
     // T() / {} för en pekare: en nollpekare (`reset(pointer p = pointer())`).

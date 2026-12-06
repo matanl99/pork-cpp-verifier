@@ -4,6 +4,7 @@
 #include "CTranslate.hpp"
 #include "FlowBuild.hpp"
 #include "LocalCheck.hpp"
+#include "ViewType.hpp"
 
 #include <clang/AST/ASTConsumer.h>
 #include <clang/AST/ODRHash.h>
@@ -544,6 +545,31 @@ class Visitor : public RecursiveASTVisitor<Visitor> {
 };
 
 class Consumer : public ASTConsumer {
+  // P-58 (STN-173): en trust-rad `view U S` som U bryter mot är ett fel.
+  void checkViewLines(ASTContext& ctx) {
+    struct Records : RecursiveASTVisitor<Records> {
+      std::vector<CXXRecordDecl*> out;
+      bool shouldVisitTemplateInstantiations() const { return true; }
+      bool VisitCXXRecordDecl(CXXRecordDecl* rd) {
+        if (rd->isThisDeclarationADefinition() && !rd->isDependentContext()) out.push_back(rd);
+        return true;
+      }
+    } records;
+    records.TraverseDecl(ctx.getTranslationUnitDecl());
+    DiagnosticsEngine& diag = ctx.getDiagnostics();
+    unsigned id = diag.getCustomDiagID(DiagnosticsEngine::Error,
+                                       "pork: the trust file line 'view %0 %1' does not hold: %2 (STN-173)");
+    std::set<const CXXRecordDecl*> done;
+    for (CXXRecordDecl* rd : records.out) {
+      if (!done.insert(rd->getCanonicalDecl()).second) continue;
+      auto it = trust_.views.find(view_detail::viewName(*rd));
+      if (it == trust_.views.end()) continue;
+      std::string problem;
+      if (!viewOf(*rd, trust_, &problem) && !problem.empty())
+        diag.Report(rd->getLocation(), id) << it->first << it->second << problem;
+    }
+  }
+
  public:
   Consumer(const TrustList& trust, std::optional<TranslateOptions> translate, const LoanOptions& loans, FactsMap& facts,
            std::vector<StrayRequirement>& stray, bool flow, const CompilerCode& compiler)
@@ -552,6 +578,8 @@ class Consumer : public ASTConsumer {
   void HandleTranslationUnit(ASTContext& ctx) override {
     // Efter ett kompileringsfel är AST:n ofullständig (typer saknas): den
     // analyseras inte, och körningen slutar med "compilation failed".
+    if (ctx.getDiagnostics().hasErrorOccurred()) return;
+    checkViewLines(ctx);
     if (ctx.getDiagnostics().hasErrorOccurred()) return;
     Visitor v(ctx, trust_, translate_, loans_, facts_, stray_, flow_, compiler_);
     v.TraverseDecl(ctx.getTranslationUnitDecl());
