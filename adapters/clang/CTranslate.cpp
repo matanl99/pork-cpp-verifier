@@ -5280,6 +5280,7 @@ class Translator {
     // får en markör. Översättningen får inte skriva den två gånger (en
     // kontroll och en åtkomst med samma text): då ändras variabeln två
     // gånger. run() kräver att varje markör står exakt en gång.
+    if (e != nullptr && inputExpr(e)) return fail("input from a stream is not translated yet (STN-171)");
     if (const auto* u = dyn_cast<UnaryOperator>(e); u != nullptr && u->isIncrementDecrementOp() && !atStatementLevel(e))
       return markedSideEffect(e);
     if (const auto* b = dyn_cast<BinaryOperator>(e); b != nullptr && b->isAssignmentOp() && !atStatementLevel(e))

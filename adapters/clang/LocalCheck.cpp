@@ -925,8 +925,9 @@ class TypeRules {
       // standardströmmarna och en std::ostream&-parameter), så tipset pekar dit.
       if (streamTemplate(*tmpl))
         return recordName(decl) +
-               " is not supported: output goes only to std::cout, std::cerr, std::clog or a std::ostream& parameter, "
-               "and input not at all (STN-170)";
+               " is not supported here: output goes to std::cout, std::cerr, std::clog, a std::ostream& parameter "
+               "or a local std::ofstream or std::ostringstream (STN-170); input comes from std::cin, a "
+               "std::istream& parameter or a local std::ifstream or std::istringstream (STN-171)";
       return recordName(decl) + " is not a trusted type (add 'type " + *tmpl + "' to a trust file)";
     }
     return why;
@@ -1512,20 +1513,23 @@ class Checker {
                      [&] { return decls(is->getConditionVariableDeclStmt()); },
                      // Hela villkoret får vara ett anrop med sidoeffekt: det
                      // utvärderas en gång, före grenarna, som en sats.
-                     [&] { return effectAllowed(is->getCond()); }, [&] { return stmt(is->getThen()); },
+                     [&] { return condition(is->getCond()); }, [&] { return stmt(is->getThen()); },
                      [&] { return stmt(is->getElse()); });
     }
     // P-52: som i if får hela villkoret vara ett anrop med sidoeffekt. Det
     // utvärderas helt före varje varv, som en sats först i loopen.
     if (const auto* ws = dyn_cast<WhileStmt>(s))
       return inOrder([&] { return decls(ws->getConditionVariableDeclStmt()); },
-                     [&] { return effectAllowed(ws->getCond()); }, [&] { return stmt(ws->getBody()); });
+                     [&] { return condition(ws->getCond()); }, [&] { return stmt(ws->getBody()); });
     if (const auto* d = dyn_cast<DoStmt>(s))
       return inOrder([&] { return stmt(d->getBody()); }, [&] { return expr(d->getCond()); });
     if (const auto* fs = dyn_cast<ForStmt>(s))
       return inOrder([&] { return decls(fs->getInit()); },
                      [&] { return decls(fs->getConditionVariableDeclStmt()); },
-                     [&] { return expr(fs->getCond()); }, [&] { return exprStmt(fs->getInc()); },
+                     [&] {
+                       if (auto in = inputExpr(fs->getCond())) return inputStatement(*in);  // STN-171
+                       return expr(fs->getCond());
+                     }, [&] { return exprStmt(fs->getInc()); },
                      [&] { return stmt(fs->getBody()); });
     if (const auto* ss = dyn_cast<SwitchStmt>(s))
       return inOrder([&] { return decls(ss->getInit()); },
@@ -2168,31 +2172,40 @@ class Checker {
     const ASTContext& ctx = vd.getASTContext();
     unsigned n = ce->getNumArgs();
     unsigned first = 0;
-    if (kind == "std::ofstream" && n >= 1 && !isa<CXXDefaultArgExpr>(ce->getArg(0))) {
-      const Expr* path = ce->getArg(0);
-      QualType t = path->getType().getNonReferenceType().getUnqualifiedType();
-      // [ofstream.cons]: sökvägen läses som en NUL-avslutad sträng; en
-      // godtycklig const char* kan sakna NUL, en std::string och en literal inte.
-      bool literal = isa<StringLiteral>(path->IgnoreParenImpCasts());
+    bool file = kind == "std::ofstream" || kind == "std::ifstream";
+    std::string rule = kind == "std::ofstream" || kind == "std::ostringstream" ? "STN-170" : "STN-171";
+    if ((file || kind == "std::istringstream") && n >= 1 && !isa<CXXDefaultArgExpr>(ce->getArg(0)) &&
+        !ce->getArg(0)->getType()->isEnumeralType() && !ce->getArg(0)->getType()->isIntegerType()) {
+      const Expr* arg = ce->getArg(0);
+      QualType t = arg->getType().getNonReferenceType().getUnqualifiedType();
+      // [ofstream.cons], [ifstream.cons]: sökvägen läses som en NUL-avslutad
+      // sträng; en godtycklig const char* kan sakna NUL, en std::string och en
+      // literal inte. [istringstream.cons]: texten kopieras ur en std::string
+      // (eller en std::string_view, som har sin längd).
+      bool literal = isa<StringLiteral>(arg->IgnoreParenImpCasts());
       const auto* str = dyn_cast_or_null<ClassTemplateSpecializationDecl>(t->getAsCXXRecordDecl());
-      bool string = str != nullptr && str->getSpecializedTemplate()->getQualifiedNameAsString() == "std::basic_string" &&
-                    localOutputStreamType(vd.getType()) == "std::ofstream";
-      if (!literal && !string)
-        return head + " is opened with a path of type " + t.getAsString() + " (STN-170: a std::string or a literal)";
+      std::string tn = str != nullptr ? str->getSpecializedTemplate()->getQualifiedNameAsString() : "";
+      bool ok = tn == "std::basic_string" || (!file && tn == "std::basic_string_view");
+      if (!literal && !ok)
+        return head + (file ? " is opened with a path of type " : " is constructed from a value of type ") +
+               t.getAsString() + " (" + rule + (file ? ": a std::string or a literal)" : ": a std::string, a std::string_view or a literal)");
       if (!literal) {
-        markRead(path);
-        if (auto r = expr(path)) return r;
+        markRead(arg);
+        if (auto r = expr(arg)) return r;
       }
       first = 1;
     }
     for (unsigned i = first; i < n; ++i) {
       const Expr* a = ce->getArg(i);
       if (isa<CXXDefaultArgExpr>(a)) continue;
-      if (!a->isCXX11ConstantExpr(ctx)) return head + " is opened with a mode that is not a constant (STN-170)";
+      if (!a->isCXX11ConstantExpr(ctx)) return head + " is opened with a mode that is not a constant (" + rule + ")";
     }
-    // En fil är utdata utanför programmet; en sträng bara en std-typ.
+    // En fil är ut- eller indata utanför programmet; en sträng bara en std-typ.
     if (kind == "std::ofstream") callees_.emplace("output:" + kind, Callee{kind, "output " + kind, true, ""});
-    else callees_.emplace("type:" + kind, Callee{kind, "type std::basic_ostringstream", true, ""});
+    else if (kind == "std::ifstream") callees_.emplace("input:" + kind, Callee{kind, "input " + kind, true, ""});
+    else callees_.emplace("type:" + kind, Callee{kind, kind == "std::ostringstream" ? "type std::basic_ostringstream"
+                                                                                     : "type std::basic_istringstream",
+                                                 true, ""});
     return std::nullopt;
   }
 
@@ -2202,9 +2215,76 @@ class Checker {
     if (isa<CXXConversionDecl>(md)) return false;  // `if (f)`
     std::string n = md.getNameAsString();
     if (n == "good" || n == "fail" || n == "bad" || n == "eof" || n == "operator!") return false;
-    if (kind == "std::ofstream" && n == "is_open") return false;
+    bool file = kind == "std::ofstream" || kind == "std::ifstream";
+    if (file && n == "is_open") return false;
     if (kind == "std::ostringstream" && n == "str" && md.getNumParams() == 0) return false;
-    if (n == "flush" || (kind == "std::ofstream" && n == "close")) return true;
+    if ((n == "flush" && kind.find("std::o") == 0) || (file && n == "close")) return true;
+    return std::nullopt;
+  }
+
+  // STN-170 del 1, STN-171: en lokal ström som strömreglerna gäller för
+  // (typen är inte en värdetyp genom en trust-fil, se declStmt).
+  bool streamRule(const Expr* e) {
+    if (localAnyStream(e).empty()) return false;
+    const auto* vd = cast<VarDecl>(cast<DeclRefExpr>(e->IgnoreParenImpCasts())->getDecl());
+    return types_.whyNotValue(vd->getType()).has_value();
+  }
+
+  // STN-21, STN-171: hela villkoret i if och while får vara en inläsning.
+  Reason condition(const Expr* e) {
+    if (auto in = inputExpr(e)) return inputStatement(*in);
+    return effectAllowed(e);
+  }
+
+  // En manipulator för inläsning utan argument (`std::ws`, `std::hex`).
+  static bool inputManipulator(const Expr* e) {
+    const auto* dr = dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts());
+    const auto* fd = dr != nullptr ? dyn_cast<FunctionDecl>(dr->getDecl()) : nullptr;
+    if (fd == nullptr || !inSystemHeader(*fd)) return false;
+    static const std::set<std::string> names = {"std::ws",  "std::skipws", "std::noskipws", "std::hex",
+                                                "std::dec", "std::oct",    "std::boolalpha", "std::noboolalpha"};
+    return names.contains(fd->getQualifiedNameAsString());
+  }
+
+  // STN-171: ett mål för inläsning: en skalär (inte pekare eller
+  // uppräkning) eller en std::string av char; för getline bara strängen.
+  static bool readable(QualType t, bool getline) {
+    t = t.getNonReferenceType().getCanonicalType();
+    if (t.isConstQualified()) return false;
+    t = t.getUnqualifiedType();
+    if (!getline && (t->isBooleanType() || t->isRealFloatingType() || (t->isIntegerType() && !t->isEnumeralType())))
+      return true;
+    const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(t->getAsCXXRecordDecl());
+    if (spec == nullptr || spec->getSpecializedTemplate()->getQualifiedNameAsString() != "std::basic_string") return false;
+    const TemplateArgument& ch = spec->getTemplateArgs()[0];
+    return ch.getKind() == TemplateArgument::Type && ch.getAsType()->isSpecificBuiltinType(BuiltinType::Char_S);
+  }
+
+  // STN-171: `in >> a >> b`, `std::getline(in, s[, c])` som sats eller som
+  // hela villkoret. Varje mål skrivs som genom `T&` (det kan också bli kvar
+  // som det var, om läsningen misslyckas): det läses och skrivs.
+  Reason inputStatement(const InputExpr& in) {
+    std::string what = in.getline ? "std::getline" : ">>";
+    for (const Expr* t : in.targets) {
+      if (!in.getline && inputManipulator(t)) continue;
+      if (!readable(t->getType(), in.getline))
+        return "reads a value of type " + t->getType().getNonReferenceType().getAsString() + " from " + in.stream +
+               (in.getline ? " (STN-171: std::getline reads only into a std::string)"
+                           : " (STN-171: only scalars other than pointers and enumerations, and std::string)");
+      if (!t->isGLValue()) return "reads into a temporary from " + in.stream + " (STN-171)";
+      if (auto r = written(t)) return r;
+      if (std::optional<Path> target = pathOf(t)) noteWrite(*target);
+      else noteUnknownWrite();
+      if (const auto* dr = dyn_cast<DeclRefExpr>(t->IgnoreParenImpCasts()))
+        if (const auto* vd = dyn_cast<VarDecl>(dr->getDecl()); vd != nullptr && unassigned_.contains(vd))
+          return "local variable '" + localName(*vd) + "' is read into before it is assigned (STN-171: a failed read leaves it as it was)";
+    }
+    if (in.delimiter != nullptr) {
+      markRead(in.delimiter);
+      if (auto r = expr(in.delimiter)) return r;
+    }
+    if (in.stream == "std::cin" || in.stream == "std::istream&")
+      callees_.emplace("input:" + in.stream, Callee{in.stream, "input " + in.stream, true, ""});
     return std::nullopt;
   }
 
@@ -2241,6 +2321,7 @@ class Checker {
     e = e->IgnoreParens();
     if (const auto* w = dyn_cast<ExprWithCleanups>(e)) e = w->getSubExpr()->IgnoreParens();
     if (auto chain = outputChain(e)) return outputStatement(*chain);
+    if (auto in = inputExpr(e)) return inputStatement(*in);  // STN-171
     if (const auto* b = dyn_cast<BinaryOperator>(e)) {
       if (b->getOpcode() == BO_Comma)  // sekvenserad: varje led är en "sats"
         return all(exprStmt(b->getLHS()), exprStmt(b->getRHS()));
@@ -2800,8 +2881,12 @@ class Checker {
       }
       if (vd->hasAttr<CleanupAttr>())  // STN-14: en funktion körs vid blockets slut
         return "local variable '" + localName(*vd) + "' has a cleanup function";
-      // STN-170 del 1: en lokal std::ofstream/std::ostringstream.
-      if (std::string kind = localOutputStreamType(vd->getType()); !kind.empty()) {
+      // STN-170 del 1, STN-171: en lokal std::ofstream, std::ostringstream,
+      // std::ifstream eller std::istringstream.
+      // Bara när typen inte redan är en värdetyp genom en trust-fil (`type
+      // std::basic_ostringstream`): då gäller de vanliga reglerna, och
+      // lånemodellen följer t.ex. `view()`.
+      if (std::string kind = localStreamType(vd->getType()); !kind.empty() && types_.whyNotValue(vd->getType())) {
         if (auto r = streamLocal(*vd, kind)) return r;
         continue;
       }
@@ -2998,7 +3083,13 @@ class Checker {
     if (e == nullptr) return std::nullopt;
     // STN-170: inläsning (`std::cin >> n`, `std::getline(in, s)`) stöds inte;
     // skälet säger det i stället för att namnge AST-noden.
-    if (inputFromStream(e)) return std::string("reads from a stream: input is not supported (STN-170)");
+    // STN-171: inläsning bara som hel sats eller hela villkoret (där tar
+    // exprStmt och condition hand om den, innan expr() nås).
+    if (auto in = inputExpr(e))
+      return "reads from " + in->stream + " inside an expression (STN-171: only as a statement or the whole condition)";
+    if (inputFromStream(e))
+      return std::string("reads from a stream other than std::cin, a std::istream& parameter or a local "
+                         "std::ifstream or std::istringstream (STN-171)");
     // STN-170 del 1: medlemmar och `!f` på en lokal utström; alla andra
     // användningar av den underkänns här.
     {
@@ -3012,23 +3103,41 @@ class Checker {
         object = oc->getArg(0);
         md = dyn_cast_or_null<CXXMethodDecl>(oc->getDirectCallee());
       }
-      if (object != nullptr && md != nullptr)
-        if (std::string kind = localStream(object); !kind.empty()) {
+      // STN-171: std::cin och en std::istream&-parameter: bara frågorna.
+      if (object != nullptr && md != nullptr && localAnyStream(object).empty())
+        if (std::string kind = inputStream(object); !kind.empty()) {
+          std::string n = md->getNameAsString();
+          bool query = isa<CXXConversionDecl>(*md) || n == "good" || n == "fail" || n == "bad" || n == "eof" ||
+                       n == "operator!";
+          if (!query)
+            return "calls '" + n + "' on input stream " + kind + " (STN-171: only >>, std::getline and the state queries)";
+          callees_.emplace("input:" + kind, Callee{kind, "input " + kind, true, ""});
+          return std::nullopt;
+        }
+      if (object != nullptr && md != nullptr && streamRule(object))
+        if (std::string kind = localAnyStream(object); !kind.empty()) {
           std::string name = cast<DeclRefExpr>(object->IgnoreParenImpCasts())->getDecl()->getNameAsString();
           std::optional<bool> changes = streamMember(*md, kind);
+          bool out = !localStream(object).empty();
           if (!changes)
-            return "calls '" + md->getNameAsString() + "' on output stream '" + name +
-                   "' (STN-170: only <<, close, flush, is_open, the state queries and str)";
+            return "calls '" + md->getNameAsString() + "' on " + (out ? "output" : "input") + " stream '" + name +
+                   (out ? "' (STN-170: only <<, close, flush, is_open, the state queries and str)"
+                        : "' (STN-171: only >>, std::getline, close, is_open and the state queries)");
           if (*changes && !effectHere)
-            return "side effect inside expression: '" + md->getNameAsString() + "' changes output stream '" + name + "'";
+            return "side effect inside expression: '" + md->getNameAsString() + "' changes " + (out ? "output" : "input") +
+                   " stream '" + name + "'";
           if (*changes) markWrite(object);
           else markRead(object);
           return std::nullopt;
         }
-      if (std::string kind = localStream(e); !kind.empty())
+      if (std::string kind = localStream(e); !kind.empty() && streamRule(e))
         return "uses output stream '" + cast<DeclRefExpr>(e->IgnoreParenImpCasts())->getDecl()->getNameAsString() +
                "' other than as the left operand of <<, the object of close, flush, is_open, a state query or "
                "str, or an argument for a std::ostream& parameter (STN-170)";
+      if (std::string kind = localInStream(e); !kind.empty() && streamRule(e))
+        return "uses input stream '" + cast<DeclRefExpr>(e->IgnoreParenImpCasts())->getDecl()->getNameAsString() +
+               "' other than as the stream of >> or std::getline, or the object of close, is_open or a state "
+               "query (STN-171)";
     }
     // Ett anrop genom en medlemspekare (`(o.*pm)()`) har ingen känd metod:
     // vilken kod som körs syns inte (G1).
@@ -7219,6 +7328,7 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
 
   for (const ParmVarDecl* p : fd.parameters()) {
     if (isOutputStreamRef(p->getType())) continue;  // STN-170: en utström
+    if (isInputStreamRef(p->getType())) continue;   // STN-171: en inström
     if (auto r = types.paramReason(*p)) return r;
   }
 

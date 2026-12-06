@@ -48,28 +48,7 @@ void to_wide_file(int n) {
   f << n;
 }
 
-// Inläsning stöds inte, med ett skäl som säger det.
-// rules: STN-170
-// expect: not-stone: reads from a stream: input is not supported (STN-170)
-int from_cin() {
-  int n = 0;
-  std::cin >> n;
-  return n;
-}
-// rules: STN-170
-// expect: not-stone: reads from a stream: input is not supported (STN-170)
-std::size_t line_length() {
-  std::string line;
-  std::getline(std::cin, line);
-  return line.size();
-}
-// rules: STN-170
-// expect: not-stone: parameter 'in' has type std::istream & (std::basic_istream<char> is not supported
-int from_param(std::istream& in) {
-  int n = 0;
-  in >> n;
-  return n;
-}
+// Inläsning: korpus 391 (STN-171).
 
 #ifdef PORK_RUN
 #include <pork/run.hpp>

@@ -2074,7 +2074,7 @@ class LoanChecker {
                oc != nullptr && isa_and_nonnull<CXXMethodDecl>(fd) && cast<CXXMethodDecl>(fd)->isInstance()) {
       // En niebloid är en fri funktion: objektet saknar tillstånd. STN-170:
       // strömmen i `std::cout << 1` är ingen plats i programmets data.
-      if (niebloid(*fd).empty() && insertionStream(oc).empty()) out.push_back({oc->getArg(0), {}, true});
+      if (niebloid(*fd).empty() && !streamOutsideProgram(oc)) out.push_back({streamOperand(oc), {}, true});
       first = 1;
     } else if (oc != nullptr && isa_and_nonnull<CXXMethodDecl>(fd) && cast<CXXMethodDecl>(fd)->isStatic()) {
       // STN-164: C++23 statisk medlemsoperator (`static operator()`,
@@ -2087,9 +2087,11 @@ class LoanChecker {
       // P-49/STN-170: formatsträngen är en konstant som bara lånar en literal:
       // inga lån av programmets data, inget som kan vara tomt.
       if (formatStringFromLiteral(withoutConversions(c->getArg(i)))) continue;
-      // STN-170: `std::cout << a`: strömmen (eller kedjan till vänster) är
-      // ingen plats i programmets data; LocalCheck har prövat hela satsen.
-      if (i == 0 && isa<CXXOperatorCallExpr>(c) && !insertionStream(c).empty()) continue;
+      // STN-170, STN-171: `std::cout << a`, `std::cin >> x`, getline(in, s):
+      // strömmen (eller kedjan till vänster) är ingen plats i programmets
+      // data; LocalCheck har prövat hela satsen. En lokal ström är en plats
+      // som anropet ändrar (lån in i den, `view()` på trust-vägen, dör).
+      if (i == 0 && streamOutsideProgram(c)) continue;
       // STN-170: `std::println(stderr, ...)`: strömmen är ingen plats i
       // programmets data (LocalCheck har prövat att den är stdout/stderr).
       // P-53: `std::println(std::cout, ...)`, `std::print(os, ...)` med en
@@ -2101,9 +2103,29 @@ class LoanChecker {
           (fd->getQualifiedNameAsString() == "std::print" || fd->getQualifiedNameAsString() == "std::println" ||
            fd->getQualifiedNameAsString() == "fmt::print" || fd->getQualifiedNameAsString() == "fmt::println"))
         continue;
-      out.push_back({c->getArg(i), paramType(fd, p), false});
+      out.push_back({i == 0 ? streamOperand(c) : c->getArg(i), paramType(fd, p), false});
     }
     return out;
+  }
+
+  static bool localStreamCall(const Expr* e) {
+    const auto* c = dyn_cast<CallExpr>(e);
+    const FunctionDecl* fd = c != nullptr ? c->getDirectCallee() : nullptr;
+    if (fd == nullptr || c->getNumArgs() < 2 || !inSystem(*fd)) return false;
+    const auto* oc = dyn_cast<CXXOperatorCallExpr>(c);
+    bool step = oc != nullptr && (oc->getOperator() == OO_LessLess || oc->getOperator() == OO_GreaterGreater);
+    if (!step && fd->getQualifiedNameAsString() != "std::getline") return false;
+    return !localAnyStream(streamChainRoot(c->getArg(0))).empty();
+  }
+
+  // STN-170, STN-171: i ett steg av `f << a << b` eller `in >> a >> b` över
+  // en lokal ström är vänsterledet strömmen själv (varje steg returnerar
+  // sin vänstra operand), inte ett lån ur det inre anropet.
+  static const Expr* streamOperand(const CallExpr* c) {
+    const auto* oc = dyn_cast<CXXOperatorCallExpr>(c);
+    if (oc == nullptr || oc->getNumArgs() != 2) return c->getArg(0);
+    const Expr* root = streamChainRoot(oc->getArg(0));
+    return localAnyStream(root).empty() ? c->getArg(0) : root;
   }
 
   // Platserna en referensoperand betecknar (objektet via pekare: this, p->).
@@ -2866,7 +2888,7 @@ class LoanChecker {
       // en lokal utström (STN-170 del 1): dess dynamiska typ är std:s egen,
       // och den håller inget ur programmet (ovan).
       if (const CXXRecordDecl* rd = type->getAsCXXRecordDecl();
-          rd && rd->hasDefinition() && rd->isPolymorphic() && localStream(o.e).empty())
+          rd && rd->hasDefinition() && rd->isPolymorphic() && localAnyStream(o.e).empty())
         port = true;
       for (const PlaceRef& r : held)
         if (const auto* f = dyn_cast_or_null<FieldDecl>(r.place.root.decl); f && r.place.root.kind == Root::referent)
@@ -3225,7 +3247,10 @@ class LoanChecker {
       }
       // Också insättning (std::deque, std::list, std::map): de nya elementen
       // kan hålla lån ur argumenten.
-      if (effect == Effect::standard || effect == Effect::insert)
+      // STN-170, STN-171: std:s `<<`, `>>` och getline på en lokal ström
+      // kopierar tecken och lagrar inget lån i strömmen
+      // ([ostream.formatted.reqmts], [istream.formatted.reqmts], [string.io]).
+      if ((effect == Effect::standard || effect == Effect::insert) && !localStreamCall(call))
         storedByCall(ops, md, rule.exchanges || rule.copiesIn, call, s, pairParts(ops, rule));
     }
     if (md != nullptr && md->getParent()->isLambda() && !ops.empty() && ops.front().object) {
@@ -4988,9 +5013,10 @@ class LoanChecker {
         const auto* vd = dyn_cast<VarDecl>(d);
         const Expr* init = vd ? vd->getInit() : nullptr;
         if (init == nullptr) continue;
-        // STN-170 del 1, [ofstream.cons], [ostringstream.cons]: en lokal
-        // utström öppnas med sökvägen och läget och håller inget av dem.
-        if (vd->hasLocalStorage() && !localOutputStreamType(vd->getType()).empty()) continue;
+        // STN-170 del 1, STN-171, [ofstream.cons], [ostringstream.cons],
+        // [ifstream.cons], [istringstream.cons]: en lokal ström öppnas med
+        // sökvägen och läget, eller kopierar texten, och håller inget av dem.
+        if (vd->hasLocalStorage() && !localStreamType(vd->getType()).empty()) continue;
         if (vd->hasLocalStorage()) {
           assignOrigin(vd, init, st, s);
           if (vd->getType()->isPointerType()) assignPointer(vd, init, s);

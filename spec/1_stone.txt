@@ -2367,9 +2367,10 @@ opening a std::ofstream has an effect outside the program, output into
 either stream reads and changes the stream, and after a call that takes it
 as `std::ostream&` the stream may depend on every argument of that call.
 
-Input is not supported: `in >> x` and std::getline on any stream, and a
-parameter or local of an input stream type, are rejected with a reason that
-names STN-170.
+When a trust file makes the stream type a value type (`type
+std::basic_ostringstream`), this paragraph does not apply: the local is an
+ordinary value of a trusted type, and the loan rules follow what it lends
+(`view()`).
 
 An output statement (a chain as above, or a call of std::print, std::println,
 fmt::print or fmt::println as a statement) reads its arguments and writes
@@ -2384,3 +2385,45 @@ whether std throws, as with std::bad_alloc. Silver does not translate a
 `std::ostream&` parameter (with `<<` or as the stream of std::println) or a
 user inserter yet, nor std::format as a
 value.
+
+
+STN-171  Formatted input  [allows]
+A chain of extractions `in >> a >> b ...` with std's operator>>, and a call
+std::getline(in, s) or std::getline(in, s, c), is allowed as a whole
+expression statement, or as the whole condition of an if, a while or a for
+(with `!` or the conversion to bool around it, STN-21), when `in` is
+std::cin, a parameter of type `std::istream&` (std::basic_istream<char>,
+not const), or a local std::ifstream or std::istringstream of char. Inside
+another expression it is rejected with a reason that names STN-171.
+Each target is a place of scalar type other than a pointer or an
+enumeration, or a std::string of char; for std::getline only a
+std::string, and the delimiter is read. The manipulators std::ws,
+std::skipws, std::noskipws, std::hex, std::dec, std::oct, std::boolalpha
+and std::noboolalpha may stand between the targets. A target is written as
+through `T&` (STN-17: the loan and alias rules apply, accessors such as
+`v[i]` are writes to the container), and it is also read: a read that
+fails may leave it as it was ([istream.formatted.arithmetic], [string.io]),
+so a local without a value is rejected. A char array, a pointer and a user
+type are not targets.
+A local std::ifstream is declared as a std::ofstream (STN-170: a path that
+is a std::string or a literal, a constant open mode); a std::istringstream
+from nothing, a std::string (or a std::string_view, C++26), which it
+copies, or a literal, with a constant open mode. Never copied or moved.
+Allowed on any input stream besides: `good()`, `fail()`, `bad()`, `eof()`,
+`!in`, `in` as a condition; on a std::ifstream also `is_open()` and, as a
+statement, `close()`. Anything else is rejected with a reason that names
+the rule: `get`, `ignore`, `read`, `peek`, `unget`, `rdbuf`, `str`, a
+reference, an argument, a capture.
+Each step of a chain returns its left operand ([istream.formatted.reqmts]);
+reading copies characters into the targets and stores nothing in the
+stream. A local stream is a place that a read changes; std::cin and a
+parameter are no place in the program's data. The verdict carries the
+assumption `input std::cin`, `input std::istream&` or `input
+std::ifstream` (std's buffer and locale facets, as for output in STN-170;
+reading runs no user code); a std::istringstream reads only the program's
+own text and carries `type std::basic_istringstream`.
+Bronze: a read from a std::istream& parameter or a std::istringstream makes
+the targets depend on the stream (the parameter, or what the string stream
+was made from). A read from std::cin or a local std::ifstream gives no
+flow (`not computed`): the content comes from outside, and no PORK_DEPENDS
+can name it. Silver does not translate input yet.

@@ -10,8 +10,11 @@
 #include <clang/AST/ExprCXX.h>
 #include <clang/Basic/SourceManager.h>
 
+#include <algorithm>
+#include <optional>
 #include <set>
 #include <string>
+#include <vector>
 
 namespace pork {
 
@@ -141,6 +144,178 @@ inline std::string insertionStream(const clang::Expr* e) {
       if (s.empty()) s = streamParameter(e);
       return s.empty() ? localStream(e) : s;
     }
+    e = oc->getArg(0);
+  }
+}
+
+// --- STN-171: inläsning ------------------------------------------------------
+
+// Typen för en lokal inström, std::ifstream eller std::istringstream (char,
+// inte referens): "std::ifstream"/"std::istringstream", annars tomt.
+inline std::string localInputStreamType(clang::QualType t) {
+  using namespace clang;
+  if (t->isReferenceType()) return {};
+  const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(t->getAsCXXRecordDecl());
+  if (spec == nullptr || spec->getTemplateArgs().size() == 0) return {};
+  const TemplateArgument& ch = spec->getTemplateArgs()[0];
+  if (ch.getKind() != TemplateArgument::Type) return {};
+  const auto* bt = ch.getAsType()->getAs<BuiltinType>();
+  if (bt == nullptr || (bt->getKind() != BuiltinType::Char_S && bt->getKind() != BuiltinType::Char_U)) return {};
+  std::string name = spec->getSpecializedTemplate()->getQualifiedNameAsString();
+  if (name == "std::basic_ifstream") return "std::ifstream";
+  if (name == "std::basic_istringstream") return "std::istringstream";
+  return {};
+}
+
+// En lokal ström (ut eller in) som LocalCheck godtar som deklaration.
+inline std::string localStreamType(clang::QualType t) {
+  std::string k = localOutputStreamType(t);
+  return k.empty() ? localInputStreamType(t) : k;
+}
+
+// Ett namn på en lokal inström: "std::ifstream"/"std::istringstream", annars tomt.
+inline std::string localInStream(const clang::Expr* e) {
+  using namespace clang;
+  const auto* dr = dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts());
+  const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+  if (vd == nullptr || isa<ParmVarDecl>(vd) || !vd->hasLocalStorage()) return {};
+  return localInputStreamType(vd->getType());
+}
+
+// En lokal ström, ut eller in.
+inline std::string localAnyStream(const clang::Expr* e) {
+  std::string k = localStream(e);
+  return k.empty() ? localInStream(e) : k;
+}
+
+// `std::istream&`: en icke-const lvalue-referens till std::basic_istream<char>.
+inline bool isInputStreamRef(clang::QualType t) {
+  using namespace clang;
+  if (!t->isLValueReferenceType()) return false;
+  QualType p = t->getPointeeType();
+  if (p.isConstQualified() || p.isVolatileQualified()) return false;
+  const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(p->getAsCXXRecordDecl());
+  if (spec == nullptr || spec->getSpecializedTemplate()->getQualifiedNameAsString() != "std::basic_istream" ||
+      spec->getTemplateArgs().size() == 0)
+    return false;
+  const TemplateArgument& ch = spec->getTemplateArgs()[0];
+  return ch.getKind() == TemplateArgument::Type && ch.getAsType()->isSpecificBuiltinType(BuiltinType::Char_S);
+}
+
+// Strömmen en inläsning läser ur: "std::cin", "std::istream&" (en parameter),
+// "std::ifstream" eller "std::istringstream" (en lokal), annars tomt.
+inline std::string inputStream(const clang::Expr* e) {
+  using namespace clang;
+  const auto* dr = dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts());
+  if (dr == nullptr) return {};
+  if (const auto* pv = dyn_cast<ParmVarDecl>(dr->getDecl())) return isInputStreamRef(pv->getType()) ? "std::istream&" : "";
+  const auto* vd = dyn_cast<VarDecl>(dr->getDecl());
+  if (vd == nullptr) return {};
+  if (vd->getASTContext().getSourceManager().isInSystemHeader(vd->getLocation()))
+    return vd->getQualifiedNameAsString() == "std::cin" ? "std::cin" : "";
+  return localInStream(e);
+}
+
+// `in >> a >> b`, `std::getline(in, s)` eller `std::getline(in, s, c)` med
+// std:s funktioner, möjligen omsluten av `!` eller omvandlingen till bool
+// (som villkor). Målen vänster till höger.
+struct InputExpr {
+  std::string stream;
+  const clang::Expr* streamExpr = nullptr;
+  std::vector<const clang::Expr*> targets;
+  const clang::Expr* delimiter = nullptr;  // getline(in, s, c)
+  const clang::Expr* call = nullptr;       // det yttersta anropet (kedjan eller getline)
+  bool getline = false;
+};
+
+inline bool inSystem(const clang::FunctionDecl& fd) {
+  return fd.getASTContext().getSourceManager().isInSystemHeader(fd.getLocation());
+}
+
+inline const clang::CXXOperatorCallExpr* extractionStep(const clang::Expr* e) {
+  using namespace clang;
+  const auto* oc = dyn_cast<CXXOperatorCallExpr>(e);
+  const FunctionDecl* fd = oc != nullptr ? oc->getDirectCallee() : nullptr;
+  if (fd == nullptr || oc->getOperator() != OO_GreaterGreater || oc->getNumArgs() != 2 || !inSystem(*fd)) return nullptr;
+  return oc;
+}
+
+inline std::optional<InputExpr> inputExpr(const clang::Expr* e) {
+  using namespace clang;
+  if (e == nullptr) return std::nullopt;
+  e = e->IgnoreParenImpCasts();
+  if (const auto* w = dyn_cast<ExprWithCleanups>(e)) e = w->getSubExpr()->IgnoreParenImpCasts();
+  // Villkoret: `in >> x` och `getline(...)` omvandlade till bool, eller `!`.
+  if (const auto* mc = dyn_cast<CXXMemberCallExpr>(e);
+      mc != nullptr && isa_and_nonnull<CXXConversionDecl>(mc->getMethodDecl()) && inSystem(*mc->getMethodDecl()))
+    e = mc->getImplicitObjectArgument()->IgnoreParenImpCasts();
+  else if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(e); oc != nullptr && oc->getOperator() == OO_Exclaim &&
+                                                              oc->getNumArgs() == 1 && oc->getDirectCallee() != nullptr &&
+                                                              inSystem(*oc->getDirectCallee()))
+    e = oc->getArg(0)->IgnoreParenImpCasts();
+  InputExpr in;
+  in.call = e;
+  if (const auto* call = dyn_cast<CallExpr>(e); call != nullptr && !isa<CXXOperatorCallExpr>(call)) {
+    const FunctionDecl* fd = call->getDirectCallee();
+    if (fd == nullptr || !inSystem(*fd) || fd->getQualifiedNameAsString() != "std::getline" ||
+        (call->getNumArgs() != 2 && call->getNumArgs() != 3))
+      return std::nullopt;
+    in.getline = true;
+    in.streamExpr = call->getArg(0);
+    in.targets.push_back(call->getArg(1));
+    if (call->getNumArgs() == 3) in.delimiter = call->getArg(2);
+  } else {
+    for (;;) {
+      e = e->IgnoreParenImpCasts();
+      const CXXOperatorCallExpr* oc = extractionStep(e);
+      if (oc == nullptr) break;
+      in.targets.push_back(oc->getArg(1));
+      e = oc->getArg(0);
+    }
+    if (in.targets.empty()) return std::nullopt;
+    std::reverse(in.targets.begin(), in.targets.end());
+    in.streamExpr = e;
+  }
+  in.stream = inputStream(in.streamExpr);
+  if (in.stream.empty()) return std::nullopt;
+  return in;
+}
+
+// Lånemodellen och flödet: strömmen i `s << a`, `in >> x` eller
+// `std::getline(in, s)` som inte är en plats i programmets data (std::cout,
+// std::cin, en std::ostream&- eller std::istream&-parameter). En lokal ström
+// är en plats som anropet ändrar.
+inline bool streamOutsideProgram(const clang::CallExpr* c) {
+  using namespace clang;
+  if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(c); oc != nullptr && insertionStep(oc) != nullptr) {
+    std::string s = insertionStream(oc);
+    return !s.empty() && s != "std::ofstream" && s != "std::ostringstream";
+  }
+  const Expr* root = nullptr;
+  if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(c); oc != nullptr && extractionStep(oc) != nullptr) {
+    root = oc;
+    while (const CXXOperatorCallExpr* step = extractionStep(root->IgnoreParenImpCasts())) root = step->getArg(0);
+  } else if (const FunctionDecl* fd = c->getDirectCallee();
+             fd != nullptr && c->getNumArgs() >= 2 && inSystem(*fd) && fd->getQualifiedNameAsString() == "std::getline") {
+    root = c->getArg(0);
+  }
+  if (root == nullptr) return false;
+  std::string s = inputStream(root);
+  return s == "std::cin" || s == "std::istream&";
+}
+
+// [ostream.formatted.reqmts], [istream.formatted.reqmts]: varje steg i
+// `s << a << b` och `in >> a >> b` (std:s) returnerar sin vänstra operand.
+// Vänsterledet i ett steg: under inre steg strömmen själv.
+inline const clang::Expr* streamChainRoot(const clang::Expr* e) {
+  using namespace clang;
+  for (;;) {
+    const Expr* x = e->IgnoreParenImpCasts();
+    const auto* oc = dyn_cast<CXXOperatorCallExpr>(x);
+    const FunctionDecl* fd = oc != nullptr ? oc->getDirectCallee() : nullptr;
+    if (fd == nullptr || oc->getNumArgs() != 2 || !inSystem(*fd) ||
+        (oc->getOperator() != OO_LessLess && oc->getOperator() != OO_GreaterGreater))
+      return e;
     e = oc->getArg(0);
   }
 }

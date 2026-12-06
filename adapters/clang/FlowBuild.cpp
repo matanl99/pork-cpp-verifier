@@ -1751,6 +1751,12 @@ class Builder {
     // ett anrop som läser sökvägen och läget; för en fil har det verkan
     // utanför (filen skapas eller töms). Strömmen är en plats med anropets
     // resultat som värde.
+    // STN-171: en lokal std::ifstream läser en fil, vars innehåll inte är
+    // någon av funktionens platser: inget PORK_DEPENDS kan nämna det.
+    if (localInputStreamType(vd->getType()) == "std::ifstream") {
+      fail("input from a file (its content is not a place of the function)");
+      return;
+    }
     if (std::string kind = localOutputStreamType(vd->getType()); !kind.empty()) {
       FlowCall fc;
       fc.id = nextCall_++;

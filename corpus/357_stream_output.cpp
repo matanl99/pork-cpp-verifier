@@ -64,8 +64,9 @@ void sink(std::ostream& o) { o << 0; }
 // expect: not-stone: expression of type ostream (DeclRefExpr)
 void pass_stream() { sink(std::cout); }
 
-// rules: STN-170
-// expect: not-stone: expression of type __istream_type
+// Inläsning (STN-171, korpus 391).
+// rules: STN-171
+// expect: stone: assuming input std::cin
 void read_in(int& x) { std::cin >> x; }
 
 // rules: STN-170

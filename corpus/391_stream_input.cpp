@@ -1,0 +1,186 @@
+// STN-171: inläsning med `>>` och std::getline ur std::cin, en
+// std::istream&-parameter eller en lokal std::ifstream eller
+// std::istringstream, som hel sats eller som hela villkoret i if, while och
+// for. Målen är skalärer (inte pekare eller uppräkningar) och std::string,
+// skrivna som genom T&: de ska ha ett värde innan, eftersom en misslyckad
+// läsning kan lämna dem som de var.
+
+// std-trust: builtin
+
+#include <fstream>
+#include <iostream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include <pork/annotations.hpp>
+
+// rules: STN-171
+// expect: stone: assuming input std::cin
+int from_cin() {
+  int n = 0;
+  std::cin >> n;
+  return n;
+}
+
+// rules: STN-171
+// expect: stone: assuming input std::istream&
+int sum_all(std::istream& in) {
+  int sum = 0;
+  int x = 0;
+  while (in >> x) {
+    sum = (sum + x) % 1000;
+  }
+  return sum;
+}
+
+// rules: STN-171
+// expect: stone: assuming input std::istream&
+int difference(std::istream& in) {
+  int a = 0;
+  unsigned b = 0;
+  if (!(in >> std::ws >> a >> b)) {
+    return -1;
+  }
+  return a - static_cast<int>(b % 100);
+}
+
+// rules: STN-171
+// expect: stone: assuming std::basic_string::basic_string, type std::allocator, type std::basic_istringstream, type std::basic_string, type std::char_traits
+int count_lines(const std::string& text) {
+  std::istringstream s(text);
+  std::string line;
+  int k = 0;
+  while (std::getline(s, line)) {
+    k += 1;
+  }
+  return k;
+}
+
+// rules: STN-171
+// expect: stone: assuming std::basic_string::basic_string, std::basic_string::size, type std::allocator, type std::basic_istringstream, type std::basic_string, type std::char_traits
+std::size_t first_field(const std::string& text) {
+  std::istringstream s(text);
+  std::string field;
+  std::getline(s, field, ',');
+  return field.size();
+}
+
+// rules: STN-171
+// expect: stone: assuming input std::ifstream
+int from_file(const std::string& path) {
+  std::ifstream f(path);
+  if (!f.is_open()) {
+    return -1;
+  }
+  int n = 0;
+  f >> n;
+  f.close();
+  return n;
+}
+
+// Inläsning i ett element: en vanlig skrivning genom T& (indexet är Silvers).
+// rules: STN-171
+// expect: stone: assuming input std::istream&, std::vector::operator[], type std::allocator, type std::vector
+void into_element(std::istream& in, std::vector<int>& v) {
+  in >> v[0];
+}
+
+// Bronze: det inlästa beror på strömmen.
+// rules: STN-171, BRZ-6
+// expect: bronze: assuming type std::allocator, type std::basic_istringstream, type std::basic_string, type std::char_traits
+int parsed(const std::string& text) {
+  PORK_DEPENDS_RESULT(text);
+  std::istringstream s(text);
+  int n = 0;
+  s >> n;
+  return n;
+}
+
+// rules: STN-171, BRZ-6
+// expect-violation
+// expect: stone: not bronze: the result depends on text, which PORK_DEPENDS does not allow
+int sum_parsed(const std::string& text, const int k) {
+  PORK_DEPENDS_RESULT(k);
+  std::istringstream s(text);
+  int n = 0;
+  s >> n;
+  return n + k;
+}
+
+// En fils innehåll är ingen av funktionens platser.
+// rules: STN-171, BRZ-6
+// expect-violation
+// expect: stone: not bronze: flow not computed: input from a file (its content is not a place of the function)
+int file_depends(const std::string& path) {
+  PORK_DEPENDS_RESULT(path);
+  std::ifstream f(path);
+  int n = 0;
+  f >> n;
+  return n;
+}
+
+// rules: STN-171
+// expect: not-stone: local variable 'n' is read into before it is assigned (STN-171: a failed read leaves it as it was)
+int uninitialized(std::istream& in) {
+  int n;
+  in >> n;
+  return n;
+}
+
+// rules: STN-171
+// expect: not-stone: reads a value of type char[8] from std::istream& (STN-171: only scalars other than pointers and enumerations, and std::string)
+void into_array(std::istream& in) {
+  char buf[8] = {};
+  in >> buf;
+}
+
+// rules: STN-171
+// expect: not-stone: reads from std::istream& inside an expression (STN-171: only as a statement or the whole condition)
+int in_expression(std::istream& in) {
+  int x = 0;
+  return (in >> x) ? x : -1;
+}
+
+// rules: STN-171
+// expect: not-stone: calls 'get' on input stream std::istream& (STN-171: only >>, std::getline and the state queries)
+int single_char(std::istream& in) {
+  return in.get();
+}
+
+// rules: STN-171
+// expect: not-stone: calls 'str' on input stream 's' (STN-171: only >>, std::getline, close, is_open and the state queries)
+std::string rest(const std::string& text) {
+  std::istringstream s(text);
+  return s.str();
+}
+
+// rules: STN-171
+// expect: not-stone: local variable 'f' of type std::ifstream is opened with a path of type const char * (STN-171: a std::string or a literal)
+int pointer_path(const char* path) {
+  std::ifstream f(path);
+  int n = 0;
+  f >> n;
+  return n;
+}
+
+// rules: STN-171
+// expect: not-stone: parameter 'in' has type std::wistream & (std::basic_istream<wchar_t> is not supported here
+int wide(std::wistream& in) {
+  int n = 0;
+  in >> n;
+  return n;
+}
+
+#ifdef PORK_RUN
+#include <pork/run.hpp>
+PORK_RUN_CASES(
+    {"sum_all", [] { std::istringstream s("1 2 3 x 4"); return sum_all(s) == 6 ? 0 : 1; }},
+    {"difference", [] { std::istringstream s("  7 2"); return difference(s) == 5 ? 0 : 1; }},
+    {"count_lines", [] { return count_lines("a\nb\nc") == 3 ? 0 : 1; }},
+    {"first_field", [] { return first_field("abc,de") == 3 ? 0 : 1; }},
+    {"from_file", [] { return from_file("/dev/null") == 0 ? 0 : 1; }},
+    {"into_element", [] { std::istringstream s("9"); std::vector<int> v{1}; into_element(s, v); return v[0] == 9 ? 0 : 1; }},
+    {"parsed", [] { return parsed("42") == 42 ? 0 : 1; }},
+    {"sum_parsed", [] { return sum_parsed("40", 2) == 42 ? 0 : 1; }})
+#endif
