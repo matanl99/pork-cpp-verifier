@@ -5854,6 +5854,37 @@ class Translator {
                             "void *memset(void *, int, unsigned long);\n"
                             "void *memcpy(void *, const void *, unsigned long);\n");
   }
+  // SLV-11 för omtolkade bitar (STN-39): bitarna i lv (av typen t) är ett
+  // värde: en bool har byten 0 eller 1, en enum utan fast typ ligger i sitt
+  // intervall, elementvis i en array. Påståenden att lägga efter kopian, eller
+  // "" när varje bitmönster är ett värde. En bool prövas på källans byte (src,
+  // på byte `at`): ESBMC normaliserar en _Bool som bytes kopieras in i.
+  Text validBits(QualType t, const std::string& lv, const std::string& src, const std::string& at = "0") {
+    t = t.getCanonicalType().getUnqualifiedType();
+    if (const auto* arr = ownedArray(t)) {
+      std::string k = "pork_q" + std::to_string(++loops_);
+      TRY(size, cType(arr->getElementType()));
+      TRY(inner, validBits(arr->getElementType(), lv + ".v[" + k + "]", src,
+                           "(" + at + ") + " + k + " * sizeof(" + size + ")"));
+      if (inner.empty()) return std::string();
+      return "for (unsigned long " + k + " = 0; " + k + " < " + llvm::toString(arr->getSize(), 10, false) + "ul; ++" +
+             k + ") { " + inner + " } ";
+    }
+    if (t->isBooleanType())
+      return "__CPROVER_assert(((const unsigned char *)&(" + src + "))[" + at +
+             "] <= 1, \"reinterpreted bits that are not a bool\"); ";
+    if (const EnumDecl* ed = unfixedEnum(t)) {
+      auto range = enumRange(*ed);
+      if (!range) return fail("reinterpreting bits as an enum whose values do not fit in long long");
+      std::string cond = "(long long)(" + lv + ") >= " + std::to_string(range->first) + "LL && (long long)(" + lv +
+                         ") < " + std::to_string(range->second) + "LL";
+      if (!ed->getIntegerType()->isSignedIntegerOrEnumerationType())
+        cond = "(unsigned long long)(" + lv + ") < 9223372036854775808ULL && " + cond;
+      return "__CPROVER_assert(" + cond + ", \"conversion to enum out of range\"); ";
+    }
+    return std::string();
+  }
+
   std::optional<Text> byteCall(const CallExpr& c) {
     if (auto m = memsetWhole(c)) {
       byteDecls();
@@ -5880,7 +5911,9 @@ class Translator {
       QualType ty = m->y->getType().getNonReferenceType();
       if (ctx_.hasSameUnqualifiedType(tx, ty)) return "(" + x + " = " + y + ")";
       byteDecls();
-      return "memcpy(&(" + x + "), &(" + y + "), sizeof(" + x + "))";
+      TRY(check, validBits(tx, x, y));
+      if (check.empty()) return "memcpy(&(" + x + "), &(" + y + "), sizeof(" + x + "))";
+      return "({ memcpy(&(" + x + "), &(" + y + "), sizeof(" + x + ")); " + check + "(void)0; })";
     }
     if (const FunctionDecl* fd = c.getDirectCallee(); fd != nullptr && c.getNumArgs() == 1 &&
                                                        sm_.isInSystemHeader(fd->getLocation()) &&
@@ -5889,10 +5922,13 @@ class Translator {
       TRY(from, cType(c.getArg(0)->getType().getUnqualifiedType()));
       TRY(a, expr(c.getArg(0)));
       byteDecls();
-      std::string name = "pork_bit_cast_" + mangled(to) + "_" + mangled(from);
-      out_.decls.emplace_back(name, "static " + to + " " + name + "(" + from + " v) {\n  " + to +
-                                        " t;\n  memcpy(&t, &v, sizeof t);\n  return t;\n}\n");
-      return name + "(" + a + ")";
+      // Kopian och SLV-11-kontrollen på anropsstället, så att ett fel får
+      // raden i källan. Egna namn per anrop: bit_cast kan stå i bit_cast.
+      std::string n = std::to_string(++loops_);
+      std::string v = "pork_bv" + n, t = "pork_bt" + n;
+      TRY(check, validBits(c.getType(), t, v));
+      return "({ " + from + " " + v + " = " + a + "; " + to + " " + t + "; memcpy(&" + t + ", &" + v + ", sizeof " + t +
+             "); " + check + t + "; })";
     }
     return std::nullopt;
   }

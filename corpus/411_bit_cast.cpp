@@ -1,6 +1,6 @@
 // STN-39 (omtolkning av bitar): std::bit_cast<To>(from) där källan saknar
-// utfyllnad och varje bitmönster är ett värde av To. Flyttal ger antagandet
-// `iec559 T`.
+// utfyllnad och båda är skalärer eller arrayer av dem. Flyttal ger antagandet
+// `iec559 T`; att bitarna är en bool eller en enum prövar Silver (SLV-11).
 // std-trust: builtin
 #include <bit>
 
@@ -16,15 +16,24 @@ float from_bits_cast(unsigned u) { return std::bit_cast<float>(u); }
 // rules: STN-39
 // expect: stone: assuming std::bit_cast
 int signed_cast(unsigned u) { return std::bit_cast<int>(u); }
+// bool och en enum utan fast typ: värdet prövas i Silver (SLV-11).
 // rules: STN-39
-// expect: not-stone: std::bit_cast gives a value of type bool, for which not every bit pattern is a value
+// expect: stone: assuming std::bit_cast
 bool cast_to_bool(unsigned char c) { return std::bit_cast<bool>(c); }
+enum Plain { plain_a, plain_b };
+// rules: STN-39
+// expect: stone: assuming std::bit_cast
+Plain cast_to_enum(unsigned u) { return std::bit_cast<Plain>(u); }
+enum class Fixed : unsigned { a, b };
+// rules: STN-39
+// expect: stone: assuming std::bit_cast
+Fixed cast_to_fixed(unsigned u) { return std::bit_cast<Fixed>(u); }
 // rules: STN-39
 // expect: not-stone: std::bit_cast reinterprets a value of type Pad
 unsigned long long cast_padded(const Pad& p) { return std::bit_cast<unsigned long long>(p); }
 // Omtolkning till en struct ligger utanför regeln.
 // rules: STN-39
-// expect: not-stone: std::bit_cast gives a value of type P
+// expect: not-stone: std::bit_cast gives a value of type P: the target shall be
 P cast_to_struct(unsigned long long u) { return std::bit_cast<P>(u); }
 
 #ifdef PORK_RUN
@@ -32,5 +41,7 @@ P cast_to_struct(unsigned long long u) { return std::bit_cast<P>(u); }
 PORK_RUN_CASES(
     {"float_bits_cast", [] { return float_bits_cast(1.0f) == 0x3f800000u ? 0 : 1; }},
     {"from_bits_cast", [] { return from_bits_cast(0x3f800000u) == 1.0f ? 0 : 1; }},
-    {"signed_cast", [] { return signed_cast(0xffffffffu) == -1 ? 0 : 1; }})
+    {"signed_cast", [] { return signed_cast(0xffffffffu) == -1 ? 0 : 1; }},
+    {"cast_to_bool", [] { return cast_to_bool(1) ? 0 : 1; }},
+    {"cast_to_fixed", [] { return cast_to_fixed(7u) == static_cast<Fixed>(7u) ? 0 : 1; }})
 #endif

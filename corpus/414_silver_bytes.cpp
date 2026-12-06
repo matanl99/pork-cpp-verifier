@@ -105,3 +105,39 @@ int bit_cast_back(unsigned u) {
   float f = std::bit_cast<float>(u);
   return f == 1.0f ? 10 / static_cast<int>(u - 0x3f800000u) : 0;
 }
+
+// ---- SLV-11 för omtolkade bitar: bool och enum utan fast typ
+// rules: SLV-11, SLV-101
+// expect: stone: not silver: reinterpreted bits that are not a bool
+bool bit_cast_bool_any(unsigned char c) { return std::bit_cast<bool>(c); }
+// rules: SLV-11, SLV-101
+// expect: silver: assuming std::bit_cast
+bool bit_cast_bool_checked(unsigned char c) { return c <= 1 ? std::bit_cast<bool>(c) : false; }
+// rules: SLV-11, SLV-101
+// expect: silver: assuming std::memcpy
+bool memcpy_bools() {
+  unsigned char s[2] = {0, 1};
+  bool b[2];
+  std::memcpy(b, s, sizeof b);
+  return b[1];
+}
+// rules: SLV-11, SLV-101
+// expect: stone: not silver: reinterpreted bits that are not a bool
+bool memcpy_bools_bad() {
+  unsigned char s[2] = {0, 2};
+  bool b[2];
+  std::memcpy(b, s, sizeof b);
+  return b[0];
+}
+enum Plain { plain_a, plain_b };
+// rules: SLV-11, SLV-101
+// expect: stone: not silver: conversion to enum out of range
+Plain bit_cast_enum_any(unsigned u) { return std::bit_cast<Plain>(u); }
+// rules: SLV-11, SLV-101
+// expect: silver: assuming std::bit_cast
+Plain bit_cast_enum_checked(unsigned u) { return u < 2 ? std::bit_cast<Plain>(u) : plain_a; }
+enum class Fixed : unsigned { a, b };
+// En enum med fast typ har ett värde för varje bitmönster i typen.
+// rules: SLV-11, SLV-101
+// expect: silver: assuming std::bit_cast
+Fixed bit_cast_fixed(unsigned u) { return std::bit_cast<Fixed>(u); }

@@ -837,14 +837,15 @@ Reinterpreting bits: `std::bit_cast<To>(from)` (trusted, `std::bit_cast`)
 and a memcpy or memmove between whole objects of different types (STN-17)
 are allowed when the source type is an integer, character, bool,
 enumeration or floating-point type other than long double, or an array of
-these (no padding), the target type is an integer, character or
-floating-point type other than long double, or an array of these (every bit
-pattern is a value; not bool, not an enumeration, not a class), and both
-have the same size. Each floating-point type involved adds the assumption
-`iec559 T` (the platform's std::numeric_limits<T>::is_iec559) to the
-verdict. Otherwise: `reinterprets a value of type ...`, `gives a value of
-type ..., for which not every bit pattern is a value`, `between ... of
-different sizes`.
+these (no padding), the target type is one of the same types or an array
+of them (not a class), and both have the same size. Whether the bits are a
+value of a bool or of an enumeration without a fixed type depends on the
+value, as for a conversion to such an enumeration (STN-19): Stone allows
+it and Silver checks it (SLV-11). Each floating-point type involved adds
+the assumption `iec559 T` (the platform's std::numeric_limits<T>::is_iec559)
+to the verdict. Otherwise: `reinterprets a value of type ...`, `gives a
+value of type ...: the target shall be ...`, `between ... of different
+sizes`.
 End pointers and character conversion: `x.data() + x.size()`, where both
 calls are on the same named object x (a local, a parameter or a path,
 STN-26) of type std::basic_string, std::basic_string_view, std::vector

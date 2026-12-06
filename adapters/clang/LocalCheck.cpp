@@ -2854,10 +2854,11 @@ class Checker {
     return recordCallee(*memsetFunction(c));  // betrodd via std.trust (std::memset)
   }
 
-  // STN-39 (omtolkning av bitar): källans skalärer har inga utfyllnadsbitar
-  // och målets godtar varje bitmönster. Källan: heltal, tecken, bool, enum
-  // eller flyttal utom long double; målet: heltal, tecken eller flyttal utom
-  // long double. Arrayer av dem. Flyttal ger antagandet `iec559 T`.
+  // STN-39 (omtolkning av bitar): källans skalärer har inga utfyllnadsbitar.
+  // Källan och målet: heltal, tecken, bool, enum eller flyttal utom long
+  // double, eller arrayer av dem. Att bitarna är ett värde av målet (bool,
+  // enum utan fast typ) prövar Silver (SLV-11). Flyttal ger antagandet
+  // `iec559 T`.
   static std::optional<QualType> punScalar(QualType t) {
     t = t.getCanonicalType().getUnqualifiedType();
     while (const auto* a = dyn_cast<ConstantArrayType>(t.getTypePtr()))
@@ -2876,11 +2877,14 @@ class Checker {
       return what + " reinterprets a value of type " + types_.typeName(from) +
              ": the source shall be an integer, character, bool, enumeration or floating-point type (not long double), "
              "or an array of them, without padding (STN-39, reinterpreting bits)";
+    // bool och en enum utan fast typ har bitmönster som inte är värden; vilka
+    // bitar som kommer beror på värdet, så Silver prövar det (SLV-11), som för
+    // static_cast till en enum.
     std::optional<QualType> t = punScalar(to);
-    if (!t || (*t)->isBooleanType() || (*t)->isEnumeralType())
+    if (!t)
       return what + " gives a value of type " + types_.typeName(to) +
-             ", for which not every bit pattern is a value: the target shall be an integer, character or "
-             "floating-point type (not long double), or an array of them (STN-39, reinterpreting bits)";
+             ": the target shall be an integer, character, bool, enumeration or floating-point type (not long "
+             "double), or an array of them (STN-39, reinterpreting bits)";
     if (ctx.getTypeSizeInChars(to) != ctx.getTypeSizeInChars(from))
       return what + " between " + types_.typeName(from) + " and " + types_.typeName(to) +
              " of different sizes (STN-39, reinterpreting bits)";

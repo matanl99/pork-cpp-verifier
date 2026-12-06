@@ -171,8 +171,10 @@ unsigned long long pun_padded(const Pad& p) {
   std::memcpy(&u, &p, sizeof u);
   return u;
 }
+// Om bitarna är 0 eller 1 beror på c: Silvers sak (SLV-11), som static_cast
+// till en enum.
 // rules: STN-39
-// expect: not-stone: gives a value of type bool, for which not every bit pattern is a value
+// expect: stone: assuming std::memcpy
 bool pun_to_bool(unsigned char c) {
   bool b;
   std::memcpy(&b, &c, sizeof b);
