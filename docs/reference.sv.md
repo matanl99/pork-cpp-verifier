@@ -101,6 +101,11 @@ fil:rad:kol: namn: not-stone: orsak
 
 Inget får vara `volatile`. Pekare, referenser och arrayer är inga värdetyper.
 
+En typ som står som `auto`, `decltype(e)`, `decltype(auto)` eller som trailing return type
+(också på en lambda) bedöms som den typ den betecknar, som om den vore utskriven. Operanden
+till `decltype` körs inte, som för `sizeof`. `decltype(auto)` med `return (x);` ger en
+referens och bedöms som en (STN-176, `corpus/412_decltype.cpp`).
+
 En funktionsdefinition är Stone om
 
 - den inte är variadisk. Templates klassas **per instans**, som generics i SPARK:

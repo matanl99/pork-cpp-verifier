@@ -359,6 +359,17 @@ pointer argument is in summaries/std.txt (`reset(nullptr)` is allowed).
 
 == Statements and locals ==
 
+STN-176  Deduced and spelled types  [allows]
+A type written as `auto`, `decltype(e)`, `decltype(auto)` or as a
+trailing return type (also of a lambda) shall be judged as the type it
+denotes: the rules for that type apply as if it had been written out
+(STN-1..3 for value types, STN-9..12 for returns and parameters, the
+loan model for references). The operand of `decltype` is not evaluated,
+as the operand of sizeof (STN-18): it calls nothing, reads nothing and
+is not checked as an expression. `decltype(auto)` follows the language:
+`return (x);` names a reference (C++23: an rvalue reference for a local
+or a parameter), and is judged as one.
+
 STN-13  Statements
 The allowed statements shall be: block, return, if (with init statement and
 condition variable), for, range-for, while, do, switch/case/default, break,
@@ -506,8 +517,9 @@ Every subexpression shall have a value type or be void. Allowed: literals,
 arithmetic, comparisons, logical operators, `?:`, assignment operators,
 field access, direct subscripting of fixed scalar array fields (STN-75),
 names (STN-22), calls (STN-23), aggregate initialisation, trivial copies, loan values (STN-39), `nullptr`, rewritten comparisons (C++20 `a != b` as `!(a == b)`,
-analysed in that form), and sizeof/alignof with a constant value (not of a VLA; the
-operand is not evaluated). The analysis shall reject any other expression kind.
+analysed in that form), sizeof/alignof with a constant value (not of a VLA; the
+operand is not evaluated), and the operand of decltype (the operand is not evaluated,
+STN-176). The analysis shall reject any other expression kind.
 
 STN-65  Non-type template parameters  [allows]
 A use of a non-type template parameter in an instantiation shall be analysed
@@ -862,6 +874,12 @@ not into a value parameter, a capture or a local, and the loan model
 follows the result as a loan of the argument. A lambda that returns another
 reference or a pointer shall be rejected (`lambda returns const Item *`). A
 call counts by-reference captures as reference arguments.
+A lambda with a parameter declared with `auto` (also `const auto&`,
+`auto&`, `auto&&`) or with a template parameter list is a template: each
+call instantiates its call operator for the argument types, and each
+instance is judged as an ordinary lambda body (STN-6). A requirement
+that an instance places on its parameters (non-null, non-empty) is
+placed on the caller's arguments, as for any call.
 
 STN-41  std::span parameters
 A parameter may be a `std::span<const T>` (dynamic extent) of value type T
