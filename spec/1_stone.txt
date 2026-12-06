@@ -515,8 +515,9 @@ conditions. Other forms are rejected (`memcpy other than between whole
 objects`), and so is any use of the result. The built-in trust lists
 `std::memcpy` and `std::memmove`.
 Two more forms give a local scalar x without initialiser its value, a
-deliberate step past safe Rust (which rejects any borrow of an
-uninitialised variable): a local pointer `T* p = &x;` that is used only
+deliberate exception: the local is written through the pointer or the
+lambda on every path before it is read, which the initialisation dataflow
+checks. They are a local pointer `T* p = &x;` that is used only
 as `*p = e` and as a read of `*p` (not re-pointed, copied, passed on,
 captured, `*p += e`), where `*p = e` writes x and a read of `*p` reads
 it; and a const local lambda `const auto f = [&x] { ... };` that is only

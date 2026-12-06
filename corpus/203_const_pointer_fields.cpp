@@ -59,7 +59,7 @@ Box<int> public_copy(const Box<int>& b) {
 }
 
 // Privat pekare, bara läsande gränssnitt: en kopia av ett const-objekt ger
-// ändå ett objekt som kan skriva genom fältet (som `&mut` bakom `&` i Rust).
+// ändå ett objekt som kan skriva genom fältet.
 template <class T>
 class PBox {
  public:

@@ -146,7 +146,7 @@ std::min
 std::max
 std::clamp
 std::ranges::__find_if_fn::operator()
-# Lambdor genom `calls` i std.txt, som för_each/any_of (granskarens K6-fall).
+# Lambdor genom `calls` i std.txt, som för_each/any_of.
 std::for_each_n
 std::find_if
 std::ranges::sort

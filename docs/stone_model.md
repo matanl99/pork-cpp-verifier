@@ -297,7 +297,7 @@ En rättning ska formuleras per princip, inte per fynd. Om en fix bara stänger 
 som granskningen skrev, är den specifik och inte generell.
 
 Så gick provet för P-b: F4-rättningen i STN-80 togs tillfälligt bort, och korskontrollen
-hittade F4 ändå (`'Leak::~Leak' runs here`). För granskarens prober (defaultargument,
+hittade F4 ändå (`'Leak::~Leak' runs here`). För fler prober (defaultargument,
 aggregat, pekaranrop, kod i namespace pork, cleanup) kopplades reglerna tillfälligt bort
 (tom `callees`), och kontrollen larmade på alla.
 

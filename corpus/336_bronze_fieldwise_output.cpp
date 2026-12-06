@@ -3,8 +3,7 @@
 // beror den inte på sitt ingångsvärde, och PORK_DEPENDS behöver inte nämna
 // den själv. Gäller inte en union, en struct med referensfält eller
 // namnlösa medlemmar, och ett arrayfält är en del för sig: där krävs en
-// skrivning av helheten. Från
-// stödmatrisen, P-36 (`matrix/ref.cpp`: `set2`).
+// skrivning av helheten.
 // pork-args: --no-warnings
 #include <pork/annotations.hpp>
 

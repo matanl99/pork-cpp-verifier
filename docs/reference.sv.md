@@ -148,7 +148,7 @@ En funktionsdefinition är Stone om
     oinitierade värden (samma som `-Wsometimes-uninitialized`): "may be read before it is
     assigned". En sådan variabel får aldrig bindas till en referens eller fångas i en
     lambda, eftersom clang räknar ett `T&`-argument som initiering
-    (`corpus/07_init.cpp`). Två snäva undantag (P-30, ett medvetet steg förbi säker Rust):
+    (`corpus/07_init.cpp`). Två snäva undantag, där x skrivs på varje väg innan den läses:
     en lokal pekare `int* p = &x;` som bara används som `*p = e` och `*p` (inte pekas om,
     kopieras, skickas eller fångas), och en const lokal lambda `const auto f = [&x] { x = 1; };`
     som bara anropas direkt och skriver x på varje väg innan den läser den. `*p = e` och `f()`

@@ -1307,7 +1307,7 @@ class Translator {
   // Är i en variabel eller en konstant skrivs kontrollen på i själv,
   // `(assert((unsigned long long)(i) < N), (i))`: en analysator som snävar in
   // värdet efter kontrollen (Frama-C Eva) snävar då in variabeln, inte en
-  // temporär (granskarens S-6 f). Samma villkor: ett negativt i blir stort.
+  // temporär. Samma villkor: ett negativt i blir stort.
   Text checkedIndex(const Expr* idx, const llvm::APInt& size, const std::string& message) {
     TRY(i, expr(idx));
     TRY(it, cType(idx->getType()));
@@ -7179,11 +7179,10 @@ class Translator {
   // (2,4 gånger minnet), och ett assume efter kontrollen kostade 1,7 gånger
   // (ESBMC lägger det i vakten för allt som följer); utan assume samma som före.
   // Räknaren gör gränsen till en vanlig kontroll som varje bevisare ser: en
-  // analysator som inte visar terminering (Frama-C Eva, granskarens S-6 m)
-  // får därmed med SLV-16. Porks egna loopar (testramen, jämförelser, fill)
-  // har ingen räknare: gränsen står i villkoret och indexet rörs inte.
-  // Önskemål i granskarens beställning (S-6 g): när antalet varv är känt får
-  // Frama-C en anvisning att rulla ut loopen (`loop unroll`). Den påverkar
+  // analysator som inte visar terminering (Frama-C Eva) får därmed med SLV-16.
+  // Porks egna loopar (testramen, jämförelser, fill) har ingen räknare:
+  // gränsen står i villkoret och indexet rörs inte. När antalet varv är känt
+  // får Frama-C en anvisning att rulla ut loopen (`loop unroll`). Den påverkar
   // bara Evas precision och tid, inte vad som kontrolleras (räknaren gör
   // det), och syns inte för cbmc/ESBMC. Bara under --unwind: annars är
   // loopen ett fynd ändå.

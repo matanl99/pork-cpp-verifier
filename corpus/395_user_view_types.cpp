@@ -107,7 +107,7 @@ class BasicView {
   std::size_t size_;
 };
 
-// Granskarens view2.cpp: en konstruktor som pekar in i objektet självt.
+// En konstruktor som pekar in i objektet självt.
 class SelfView {
  public:
   // rules: STN-173, STN-172
@@ -198,7 +198,7 @@ char template_view(const std::string& s) {
   return s.empty() ? '\0' : v[0];
 }
 
-// Granskarens escape: konstruktorn är inte Stone.
+// Ett anrop av SelfView:s konstruktor, som inte är Stone.
 // rules: STN-173
 // expect: not-stone: calls non-stone 'lib::SelfView::SelfView'
 int escape(const int* p) {

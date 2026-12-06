@@ -7516,8 +7516,9 @@ InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*,
     }
     return std::pair{s, p};
   };
-  // P-30 del 2 (beslut 2026-12-06, ett medvetet steg förbi säker Rust): två
-  // snäva former där en lokal skalär x utan initierare får sitt värde.
+  // STN-17, ett medvetet undantag: två snäva former där en lokal skalär x utan
+  // initierare får sitt värde. Pekaren eller lambdan skriver x på varje väg
+  // innan x läses, och det kontrollerar analysen av oinitierade värden.
   //  - `T* p = &x;` med p en lokal pekare som bara används som `*p = e` och
   //    som läsningen `*p` (inte pekas om, kopieras, skickas eller fångas).
   //  - `const auto f = [&x] { ... };` som bara anropas direkt (`f()`), och

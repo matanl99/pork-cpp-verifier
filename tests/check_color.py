@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""--color (beställningen om färg): färg bara på en terminal, per ström.
+"""--color: färg bara på en terminal, per ström.
 
 Kör pork på tests/data/color på fyra sätt och kontrollerar:
 1. omdirigerat (auto): inga escape-sekvenser, samma text som --color=never;
