@@ -1513,9 +1513,11 @@ class Checker {
                      [&] { return effectAllowed(is->getCond()); }, [&] { return stmt(is->getThen()); },
                      [&] { return stmt(is->getElse()); });
     }
+    // P-52: som i if får hela villkoret vara ett anrop med sidoeffekt. Det
+    // utvärderas helt före varje varv, som en sats först i loopen.
     if (const auto* ws = dyn_cast<WhileStmt>(s))
       return inOrder([&] { return decls(ws->getConditionVariableDeclStmt()); },
-                     [&] { return expr(ws->getCond()); }, [&] { return stmt(ws->getBody()); });
+                     [&] { return effectAllowed(ws->getCond()); }, [&] { return stmt(ws->getBody()); });
     if (const auto* d = dyn_cast<DoStmt>(s))
       return inOrder([&] { return stmt(d->getBody()); }, [&] { return expr(d->getCond()); });
     if (const auto* fs = dyn_cast<ForStmt>(s))
@@ -2334,6 +2336,26 @@ class Checker {
     return false;
   }
 
+  // P-52: ett anrop till en const-funktion som ändå når en port genom ett
+  // argument eller objektet (`query(holder)` med `struct Holder { const
+  // Port& port; }`, STN-54): en sidoeffekt som de andra. Som portEffect, men
+  // utan temporärer, som inte når något utanför uttrycket. Det yttersta
+  // anropet räknas inte: det var tillåtet förut.
+  bool argumentReachesPort(const CallExpr& c) {
+    const Expr* object = nullptr;
+    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(&c)) object = mc->getImplicitObjectArgument();
+    if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(&c); oc != nullptr && oc->getNumArgs() > 0 &&
+                                                             isa_and_nonnull<CXXMethodDecl>(oc->getDirectCallee()))
+      object = oc->getArg(0);
+    auto reaches = [&](const Expr* a) {
+      return a != nullptr && !isTemporary(a) && moveArg(a) == nullptr && types_.reachesPort(a->getType(), a == object);
+    };
+    if (object != nullptr && reaches(object)) return true;
+    for (const Expr* a : c.arguments())
+      if (a != object && reaches(a)) return true;
+    return false;
+  }
+
   static std::string callName(const Expr* c) {
     if (const auto* ce = dyn_cast<CallExpr>(c))
       if (const FunctionDecl* fd = ce->getDirectCallee()) return "'" + displayName(*fd) + "'";
@@ -2352,6 +2374,15 @@ class Checker {
   // skalärer och värdeparametrar som anropet inte nämner och som ingen
   // referens eller fångst i funktionen lånar (STN-62).
   OneCall oneEffectCall(const Expr* e) {
+    // Yttersta noden (genom genomskinliga omslag): redan tillåten.
+    const Expr* top = e;
+    for (;;) {
+      top = stripNoOp(top);
+      if (const auto* w = dyn_cast<ExprWithCleanups>(top)) top = w->getSubExpr();
+      else if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(top)) top = m->getSubExpr();
+      else if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(top)) top = b->getSubExpr();
+      else break;
+    }
     std::vector<const Expr*> calls;
     bool opaque = false;
     std::function<void(const Stmt*)> find = [&](const Stmt* s) {
@@ -2360,7 +2391,8 @@ class Checker {
         opaque = true;
         return;
       }
-      if (const auto* c = dyn_cast<CallExpr>(s); c != nullptr && mayHaveEffect(c->getDirectCallee()))
+      if (const auto* c = dyn_cast<CallExpr>(s);
+          c != nullptr && (mayHaveEffect(c->getDirectCallee()) || (c != top && argumentReachesPort(*c))))
         calls.push_back(c);
       if (const auto* c = dyn_cast<CXXConstructExpr>(s); c != nullptr && mayHaveEffect(c->getConstructor()))
         calls.push_back(c);
@@ -2372,15 +2404,6 @@ class Checker {
       return {nullptr, "two calls with side effects in one expression: " + callName(calls[0]) + " and " +
                            callName(calls[1])};
     const Expr* call = calls.front();
-    // Yttersta noden: redan tillåten, inget nytt.
-    const Expr* top = e;
-    for (;;) {
-      top = stripNoOp(top);
-      if (const auto* w = dyn_cast<ExprWithCleanups>(top)) top = w->getSubExpr();
-      else if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(top)) top = m->getSubExpr();
-      else if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(top)) top = b->getSubExpr();
-      else break;
-    }
     if (top == call) return {};
     std::set<const VarDecl*> named;  // variablerna anropet nämner
     std::function<void(const Stmt*)> names = [&](const Stmt* s) {
@@ -2521,6 +2544,14 @@ class Checker {
         const Stmt* up = ps.empty() ? nullptr : ps[0].get<Stmt>();
         while (up != nullptr && isa<ParenExpr>(up)) {
           child = up;
+          DynTypedNodeList q = pm.getParents(*up);
+          up = q.empty() ? nullptr : q[0].get<Stmt>();
+        }
+        // `return k;` (C++23): k blir först ett xvalue (NoOp), sedan läst.
+        // En NoOp utan läsning efter (`const int& r = k`, ett const&-argument)
+        // binder en referens: lånad.
+        if (const auto* c = dyn_cast_or_null<ImplicitCastExpr>(up); c != nullptr && c->getCastKind() == CK_NoOp &&
+                                                                    c->isXValue()) {
           DynTypedNodeList q = pm.getParents(*up);
           up = q.empty() ? nullptr : q[0].get<Stmt>();
         }

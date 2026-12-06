@@ -128,8 +128,9 @@ int effect_in_condition(int x) { if (step_one(x)) return 1; return x; }
 int effect_in_condition_else(int x) { if (step_one(x)) return x; else return 0; }
 
 // Bara det yttersta ledet: inte i && med något som anropet når, eller i
-// loopvillkor. Inne i ett större uttryck bara som enda anrop med sidoeffekt,
-// när resten inte når det det ändrar (P-40): `!step_one(x)` godtas.
+// villkoret i do eller for. Inne i ett större uttryck bara som enda anrop med
+// sidoeffekt, när resten inte når det det ändrar (P-40): `!step_one(x)`
+// godtas. Hela villkoret i en while godtas som i if (P-52).
 // rules: STN-21
 // expect: not-stone: side effect inside expression: call to 'step_one' modifies its arguments (the expression also reads 'x'
 int effect_in_and(int x) { if (step_one(x) && x > 5) return 1; return x; }
@@ -137,8 +138,14 @@ int effect_in_and(int x) { if (step_one(x) && x > 5) return 1; return x; }
 // expect: stone
 int effect_in_not(int x) { if (!step_one(x)) return 1; return x; }
 // rules: STN-21
-// expect: not-stone: side effect inside expression: call to 'step_one' modifies its arguments
+// expect: stone
 int effect_in_while(int x) { while (step_one(x)) {} return x; }
+// rules: STN-21
+// expect: not-stone: side effect inside expression: call to 'step_one' modifies its arguments
+int effect_in_do_while(int x) { do {} while (step_one(x)); return x; }
+// rules: STN-21
+// expect: not-stone: side effect inside expression: call to 'step_one' modifies its arguments
+int effect_in_for(int x) { for (; step_one(x);) {} return x; }
 
 // --- Fortfarande underkända ---
 

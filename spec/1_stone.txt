@@ -486,7 +486,8 @@ b);`, an initializer, a condition) the analysis shall reject it.
 STN-21  Calls that modify their arguments
 A call with a `T&` argument or a non-const object shall only appear as an
 expression statement, the whole right-hand side of an assignment, the whole
-initialiser, the whole return value, or the whole condition of an if. In
+initialiser, the whole return value, or the whole condition of an if or a
+while (evaluated in full before each iteration, P-52). In
 the whole initialiser and the whole return value, a copy of the call's
 result (`return r.error();`, `std::string s = b.get();`: a copy constructor
 taking `const T&`) is still the whole: the call runs to completion before
@@ -495,12 +496,15 @@ the copy, which only reads the result.
 Such a call, or one that reaches a port (STN-54), may also stand at another
 place in one of these full expressions (P-40) when it is the only call in
 it that may have a side effect (a non-const or virtual member function, a
-parameter `T&`, `T&&` or pointer to non-const, a variadic function or an
-unknown callee), and the rest of the full expression uses only literals,
+parameter `T&`, `T&&` or pointer to non-const, a variadic function, an
+unknown callee, or, unless it is the outermost call, an argument or object
+other than a temporary that reaches a port: `read(query(holder))` with
+`struct Holder { const Port& port; }`, P-52), and the rest of the full expression uses only literals,
 enumerators, constants with a constant initializer, and local variables or
 value parameters of arithmetic or enumeration type that the call does not
 name and that nothing in the function borrows (each occurrence is read,
-assigned or incremented, and no lambda captures it by reference): no
+also as a returned local, `return k;`, assigned or incremented, and no
+lambda captures it by reference): no
 member, `this`, reference, pointer, object or temporary of class type, and
 no assignment, `++`, `--`, `&` or `*`. C++ does not order the parts of an
 expression ([intro.execution]), but with one side effect and nothing else
