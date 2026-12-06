@@ -1660,6 +1660,7 @@ class Checker {
                      [&] { return decls(fs->getConditionVariableDeclStmt()); },
                      [&] {
                        if (auto in = inputExpr(fs->getCond())) return inputStatement(*in);  // STN-171
+                       if (hasInputOperand(fs->getCond())) return inputOperands(fs->getCond());
                        return expr(fs->getCond());
                      }, [&] { return exprStmt(fs->getInc()); },
                      [&] { return stmt(fs->getBody()); });
@@ -2378,9 +2379,18 @@ class Checker {
       const auto* str = dyn_cast_or_null<ClassTemplateSpecializationDecl>(t->getAsCXXRecordDecl());
       std::string tn = str != nullptr ? str->getSpecializedTemplate()->getQualifiedNameAsString() : "";
       bool ok = tn == "std::basic_string" || (!file && tn == "std::basic_string_view");
+      // STN-170: också en std::filesystem::path (STN-174). Konstruktorn läser
+      // s.c_str() och sparar inget ([ifstream.cons]), som för en std::string.
+      if (const CXXRecordDecl* rd = t->getAsCXXRecordDecl(); file && rd != nullptr) {
+        std::string qn = rd->getQualifiedNameAsString();
+        ok = ok || ((qn == "std::filesystem::path" || qn == "std::filesystem::__cxx11::path") &&
+                    ctx.getSourceManager().isInSystemHeader(rd->getLocation()));
+      }
       if (!literal && !ok)
         return head + (file ? " is opened with a path of type " : " is constructed from a value of type ") +
-               t.getAsString() + " (" + rule + (file ? ": a std::string or a literal)" : ": a std::string, a std::string_view or a literal)");
+               t.getAsString() + " (" + rule +
+               (file ? ": a std::string, a std::filesystem::path or a literal)"
+                     : ": a std::string, a std::string_view or a literal)");
       if (!literal) {
         markRead(arg);
         if (auto r = expr(arg)) return r;
@@ -2433,10 +2443,47 @@ class Checker {
     return types_.whyNotValue(vd->getType()).has_value();
   }
 
-  // STN-21, STN-171: hela villkoret i if och while får vara en inläsning.
+  // STN-21, STN-171: hela villkoret i if och while får vara en inläsning, eller
+  // (STN-171, tillägg) operander till &&, || och ! där någon är en inläsning.
   Reason condition(const Expr* e) {
     if (auto in = inputExpr(e)) return inputStatement(*in);
+    if (hasInputOperand(e)) return inputOperands(e);
     return effectAllowed(e);
+  }
+
+  static const Expr* logicalOperand(const Expr* e) {
+    e = e->IgnoreParenImpCasts();
+    if (const auto* w = dyn_cast<ExprWithCleanups>(e)) e = w->getSubExpr()->IgnoreParenImpCasts();
+    return e;
+  }
+
+  // STN-171 (tillägg): är någon operand till &&, || och ! (genom parenteser)
+  // en inläsning?
+  static bool hasInputOperand(const Expr* e) {
+    if (e == nullptr) return false;
+    const Expr* x = logicalOperand(e);
+    if (inputExpr(x)) return true;
+    if (const auto* b = dyn_cast<BinaryOperator>(x); b != nullptr && b->isLogicalOp())
+      return hasInputOperand(b->getLHS()) || hasInputOperand(b->getRHS());
+    if (const auto* u = dyn_cast<UnaryOperator>(x); u != nullptr && u->getOpcode() == UO_LNot)
+      return hasInputOperand(u->getSubExpr());
+    return false;
+  }
+
+  // STN-171 (tillägg): varje operand till &&, || och ! är en inläsning (som en
+  // sats) eller ett uttryck utan sidoeffekter. && och || sekvenserar sina
+  // operander, och flödesanalyserna följer vägarna genom dem (en operand per
+  // block i CFG:n): ett mål läses i en senare operand bara efter inläsningen.
+  Reason inputOperands(const Expr* e) {
+    const Expr* x = logicalOperand(e);
+    if (auto in = inputExpr(x)) return inputStatement(*in);
+    if (const auto* b = dyn_cast<BinaryOperator>(x); b != nullptr && b->isLogicalOp()) {
+      if (auto r = inputOperands(b->getLHS())) return r;
+      return inputOperands(b->getRHS());
+    }
+    if (const auto* u = dyn_cast<UnaryOperator>(x); u != nullptr && u->getOpcode() == UO_LNot)
+      return inputOperands(u->getSubExpr());
+    return expr(e);
   }
 
   // En manipulator för inläsning utan argument (`std::ws`, `std::hex`).

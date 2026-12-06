@@ -2382,9 +2382,11 @@ a parameter, a field, a reference, const or volatile) is an output stream
 as std::cout is: the leftmost operand of such a chain, and an argument for
 a `std::ostream&` parameter of a function in the program. It is declared
 with std's constructor, never copied or moved: a std::ofstream from nothing
-or a path that is a std::string or an ordinary string literal (a `const
-char*` may lack its terminator, [ofstream.cons]), with an optional open
-mode that is a constant expression; a std::ostringstream from nothing or a
+or a path that is a std::string, a std::filesystem::path (STN-174) or an
+ordinary string literal (a `const char*` may lack its terminator,
+[ofstream.cons]; the constructor taking a path is equivalent to the one
+taking `p.c_str()`, and the stream keeps no reference to it), with an
+optional open mode that is a constant expression; a std::ostringstream from nothing or a
 constant open mode. Further allowed on it, as a read: `is_open()` (of a
 std::ofstream), `good()`, `fail()`, `bad()`, `eof()`, `!s`, `s` as a
 condition (the whole condition, STN-21), and `str()` without arguments (of
@@ -2429,8 +2431,14 @@ std::getline(in, s) or std::getline(in, s, c), is allowed as a whole
 expression statement, or as the whole condition of an if, a while or a for
 (with `!` or the conversion to bool around it, STN-21), when `in` is
 std::cin, a parameter of type `std::istream&` (std::basic_istream<char>,
-not const), or a local std::ifstream or std::istringstream of char. Inside
-another expression it is rejected with a reason that names STN-171.
+not const), or a local std::ifstream or std::istringstream of char. In the
+condition of an if, a while or a for, the operands of `&&`, `||` and `!`
+(through parentheses) may each be such a chain or call, or an expression
+without side effects: `&&` and `||` sequence their operands
+([expr.log.and], [expr.log.or]), and the analyses follow the paths through
+them, so a target read in a later operand is read after the read. Inside
+any other expression (`?:`, a comma, an assignment, an argument) it is
+rejected with a reason that names STN-171.
 Each target is a place of scalar type other than a pointer or an
 enumeration, or a std::string of char; for std::getline only a
 std::string, and the delimiter is read. The manipulators std::ws,
@@ -2442,7 +2450,8 @@ fails may leave it as it was ([istream.formatted.arithmetic], [string.io]),
 so a local without a value is rejected. A char array, a pointer and a user
 type are not targets.
 A local std::ifstream is declared as a std::ofstream (STN-170: a path that
-is a std::string or a literal, a constant open mode); a std::istringstream
+is a std::string, a std::filesystem::path or a literal, a constant open
+mode); a std::istringstream
 from nothing, a std::string (or a std::string_view, C++26), which it
 copies, or a literal, with a constant open mode. Never copied or moved.
 Allowed on any input stream besides: `good()`, `fail()`, `bad()`, `eof()`,

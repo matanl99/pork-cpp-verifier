@@ -160,7 +160,7 @@ std::string rest(const std::string& text) {
 }
 
 // rules: STN-171
-// expect: not-stone: local variable 'f' of type std::ifstream is opened with a path of type const char * (STN-171: a std::string or a literal)
+// expect: not-stone: local variable 'f' of type std::ifstream is opened with a path of type const char * (STN-171: a std::string, a std::filesystem::path or a literal)
 int pointer_path(const char* path) {
   std::ifstream f(path);
   int n = 0;

@@ -127,7 +127,7 @@ int closed_inside(int n) {
 }
 
 // rules: STN-170
-// expect: not-stone: local variable 'f' of type std::ofstream is opened with a path of type const char * (STN-170: a std::string or a literal)
+// expect: not-stone: local variable 'f' of type std::ofstream is opened with a path of type const char * (STN-170: a std::string, a std::filesystem::path or a literal)
 void pointer_path(const char* path) {
   std::ofstream f(path);
   f << 1;
