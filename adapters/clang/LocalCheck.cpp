@@ -1295,6 +1295,13 @@ class Checker {
   void allowMemberRef() { memberRef_ = true; }
 
   // Levande variabler efter varje uttryck i funktionens CFG (STN-57, std::move).
+  // P-30 del 2: `&x` till en lokal pekare och `[&x]` i en lambda som
+  // initierar x (localInitialization har följt dem).
+  void allowAliasInit(const std::set<const UnaryOperator*>& addresses,
+                      std::set<std::pair<const LambdaExpr*, const VarDecl*>> captures) {
+    for (const UnaryOperator* u : addresses) addressBeforeAssigned_.erase(u);
+    aliasCaptures_ = std::move(captures);
+  }
   void allowOutInit(std::set<const VarDecl*> structs, std::set<const Expr*> outArgs,
                     std::map<const VarDecl*, std::string> why) {
     outInitStructs_ = std::move(structs);
@@ -5305,7 +5312,8 @@ class Checker {
       // P-30: ett T&-argument till egen kod; den anropades paramInit avgör (kärnan).
       if (u.e != nullptr && outArgs_.contains(u.e->IgnoreParens())) continue;
       if (std::optional<Path> p = pathOfUse(u))
-        if (auto r = boundUnassigned(*p)) return r;
+        if (u.e != nullptr || !aliasUses_.contains(dyn_cast_or_null<VarDecl>(p->root)))
+          if (auto r = boundUnassigned(*p)) return r;
     }
     bool modifies = false;
     for (const Use& u : uses) modifies = modifies || (u.mode == Mode::mutRef && !temporary(u));
@@ -5508,7 +5516,8 @@ class Checker {
       const auto* vd = dyn_cast<VarDecl>(c.getCapturedVar());
       if (vd == nullptr || vd->isInitCapture()) return std::string("lambda init capture");
       std::string name = vd->getNameAsString();
-      if (unassigned_.contains(vd)) return "local variable '" + name + "' without initializer is captured by a lambda";
+      if (unassigned_.contains(vd) && !aliasCaptures_.contains({&le, vd}))
+        return "local variable '" + name + "' without initializer is captured by a lambda";
       // STN-146: en kopia av en lokal referens läser målet när lambdan skapas
       // (lånemodellen ser läsningen i capture_inits); lambdan håller ett värde.
       if ((refs_.contains(vd) && c.getCaptureKind() != LCK_ByCopy) || lambdas_.contains(vd))
@@ -5720,8 +5729,12 @@ class Checker {
       const auto* vd = llvm::cast<VarDecl>(c.getCapturedVar());
       uses.push_back({nullptr, body.written.contains(vd) ? Mode::mutRef : Mode::constRef,
                       Path{vd, {}, vd->getNameAsString()}});
+      // P-30 del 2: lambdan initierar vd (localInitialization), ingen bindning före värdet.
+      if (aliasCaptures_.contains({&le, vd})) aliasUses_.insert(vd);
     }
-    return checkUses(uses, effectHere, what);
+    Reason r = checkUses(uses, effectHere, what);
+    aliasUses_.clear();
+    return r;
   }
 
   // std::visit(f, v): ett lambdaanrop per alternativ i v.
@@ -5781,6 +5794,8 @@ class Checker {
   const ParmVarDecl* streamReturn_ = nullptr;  // se allowStreamReturn
   const FunctionDecl* analysed_ = nullptr;          // allowUnassigned
   std::set<const VarDecl*> maybeUnassigned_;        // kan läsas otilldelade (clang)
+  std::set<std::pair<const LambdaExpr*, const VarDecl*>> aliasCaptures_;  // P-30 del 2
+  std::set<const VarDecl*> aliasUses_;  // P-30 del 2: under lambdaCall
   std::set<const VarDecl*> unassigned_;             // deklarerade utan initierare
   std::set<const UnaryOperator*> addressBeforeAssigned_;  // &x innan x säkert tilldelats (STN-17)
   std::set<const VarDecl*> constantStatics_;        // STN-99: statiska lokala konstanter
@@ -5955,6 +5970,12 @@ struct InitResult {
   std::set<const VarDecl*> unwrittenAtExit;          // någon del oskriven vid utgången
   std::vector<OutArg> outArgs;                       // lokal som T&-argument där den inte är skriven
   std::set<const VarDecl*> byLoop;                   // P-30 b: skrivs av en loop som alltid går
+  // P-30 del 2: skalärer som får sitt värde genom en lokal pekare (`int* p =
+  // &x; *p = 1;`, adressen `&x`) eller genom en const lokal lambda som fångar
+  // dem med `&` och skriver dem på varje väg (fångsten). Gäller bara om x
+  // saknar violation.
+  std::map<const VarDecl*, std::set<const UnaryOperator*>> viaPointer;
+  std::map<const VarDecl*, std::set<const LambdaExpr*>> viaLambda;
   bool cfg = true;
 };
 
@@ -6151,6 +6172,105 @@ InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*,
     }
     return std::pair{s, p};
   };
+  // P-30 del 2 (beslut 2026-12-06, ett medvetet steg förbi säker Rust): två
+  // snäva former där en lokal skalär x utan initierare får sitt värde.
+  //  - `T* p = &x;` med p en lokal pekare som bara används som `*p = e` och
+  //    som läsningen `*p` (inte pekas om, kopieras, skickas eller fångas).
+  //  - `const auto f = [&x] { ... };` som bara anropas direkt (`f()`), och
+  //    vars kropp skriver x på varje väg innan den läser den.
+  // Allt annat som nämner p eller f gör att formen inte gäller.
+  std::map<const VarDecl*, const VarDecl*> pointerTo;            // p -> x
+  std::map<const VarDecl*, const LambdaExpr*> lambdaOf;          // f -> lambdan
+  std::map<const LambdaExpr*, std::set<const VarDecl*>> lambdaInits;  // lambdan -> x den skriver
+  std::set<const Expr*> aliasRefs;                                // x i `&x` och i fångsten
+  std::map<const UnaryOperator*, const VarDecl*> addrOf;
+  auto scalarTarget = [&](const Expr* e) -> const VarDecl* {
+    const auto* d = dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts());
+    const auto* v = d != nullptr ? dyn_cast<VarDecl>(d->getDecl()) : nullptr;
+    return v != nullptr && targets.contains(v) && targets.at(v).local && targets.at(v).parts == std::set<std::string>{""} &&
+                   !v->getType()->isArrayType()
+               ? v
+               : nullptr;
+  };
+  // Varje förekomst av v i kroppen klarar `ok`; ingen i en lambda.
+  auto usesOnly = [&](const VarDecl* v, const std::function<bool(const DeclRefExpr*)>& ok) {
+    bool good = true;
+    std::function<void(const Stmt*, bool)> walk = [&](const Stmt* st, bool inLambda) {
+      if (st == nullptr || !good) return;
+      if (const auto* le = dyn_cast<LambdaExpr>(st)) {
+        for (const LambdaCapture& c : le->captures())
+          if (c.capturesVariable() && c.getCapturedVar() == v) good = false;
+        walk(le->getBody(), true);
+        return;
+      }
+      if (const auto* d = dyn_cast<DeclRefExpr>(st); d != nullptr && d->getDecl() == v && (inLambda || !ok(d))) good = false;
+      for (const Stmt* k : st->children()) walk(k, inLambda);
+    };
+    walk(fd.getBody(), false);
+    return good;
+  };
+  std::function<void(const Stmt*)> aliases = [&](const Stmt* st) {
+    if (st == nullptr || isa<LambdaExpr>(st)) return;
+    if (const auto* ds = dyn_cast<DeclStmt>(st); ds != nullptr && ds->isSingleDecl())
+      if (const auto* v = dyn_cast<VarDecl>(ds->getSingleDecl()); v != nullptr && v->hasLocalStorage() && v->getInit() != nullptr) {
+        const Expr* init = v->getInit()->IgnoreParenImpCasts();
+        const auto* addr = dyn_cast<UnaryOperator>(init);
+        if (v->getType()->isPointerType() && addr != nullptr && addr->getOpcode() == UO_AddrOf)
+          if (const VarDecl* x = scalarTarget(addr->getSubExpr());
+              x != nullptr && usesOnly(v, [&](const DeclRefExpr* d) {
+                // p bara som operanden till `*`, och `*p` skrivs med = eller läses.
+                auto [pc, pp] = up(d);
+                const auto* cast = dyn_cast_or_null<ImplicitCastExpr>(pp);
+                const Stmt* deref = cast != nullptr && cast->getCastKind() == CK_LValueToRValue ? up(cast).second : nullptr;
+                const auto* u = dyn_cast_or_null<UnaryOperator>(deref);
+                if (u == nullptr || u->getOpcode() != UO_Deref) return false;
+                auto [uc, upar] = up(u);
+                if (const auto* bo = dyn_cast_or_null<BinaryOperator>(upar);
+                    bo != nullptr && bo->getOpcode() == BO_Assign && bo->getLHS()->IgnoreParens() == uc)
+                  return true;
+                const auto* rd = dyn_cast_or_null<ImplicitCastExpr>(upar);
+                return rd != nullptr && rd->getCastKind() == CK_LValueToRValue;
+              })) {
+            pointerTo[v] = x;
+            aliasRefs.insert(addr->getSubExpr()->IgnoreParens());
+            addrOf[addr] = x;
+          }
+        const auto* le = dyn_cast<LambdaExpr>(v->getInit()->IgnoreImplicit());
+        if (le != nullptr && v->getType().isConstQualified() && !le->isMutable() &&
+            usesOnly(v, [&](const DeclRefExpr* d) {
+              // f bara som objektet i ett direkt anrop `f(...)`.
+              auto [fc, fp] = up(d);
+              const auto* oc = dyn_cast_or_null<CXXOperatorCallExpr>(fp);
+              return oc != nullptr && oc->getOperator() == OO_Call && oc->getNumArgs() >= 1 &&
+                     oc->getArg(0)->IgnoreParenImpCasts() == d;
+            })) {
+          std::map<const VarDecl*, InitTarget> inner;
+          for (const LambdaCapture& c : le->captures())
+            if (c.capturesVariable() && c.getCaptureKind() == LCK_ByRef)
+              if (const auto* x = dyn_cast<VarDecl>(c.getCapturedVar()); x != nullptr && targets.contains(x) &&
+                                                                       targets.at(x).local &&
+                                                                       targets.at(x).parts == std::set<std::string>{""} &&
+                                                                       !x->getType()->isArrayType())
+                inner[x] = {{""}, false};
+          if (!inner.empty()) {
+            InitResult body = initialization(*le->getCallOperator(), inner, lib);
+            for (const auto& [x, t] : inner)
+              if (body.cfg && !body.violation.contains(x) && !body.unwrittenAtExit.contains(x)) {
+                lambdaOf[v] = le;
+                lambdaInits[le].insert(x);
+              }
+          }
+        }
+      }
+    for (const Stmt* k : st->children()) aliases(k);
+  };
+  if (std::ranges::any_of(targets, [](const auto& t) { return t.second.local; })) aliases(fd.getBody());
+  // Fångstens initierare (`x` i `[&x]`) i en sådan lambda läser inget.
+  for (const auto& [le, xs] : lambdaInits)
+    for (const Expr* ci : le->capture_inits())
+      if (const auto* d = ci != nullptr ? dyn_cast<DeclRefExpr>(ci->IgnoreParenImpCasts()) : nullptr;
+          d != nullptr && xs.contains(dyn_cast<VarDecl>(d->getDecl())))
+        aliasRefs.insert(d);
   auto target = [&](const Expr* e) -> const VarDecl* {
     const auto* d = dyn_cast<DeclRefExpr>(e->IgnoreParens());
     const auto* v = d != nullptr ? dyn_cast<VarDecl>(d->getDecl()) : nullptr;
@@ -6181,8 +6301,32 @@ InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*,
         for (const LambdaCapture& c : le->captures())
           if (c.capturesVariable())
             if (const auto* v = dyn_cast<VarDecl>(c.getCapturedVar()); v != nullptr && targets.contains(v) && record &&
-                                                                     !res.violation.contains(v))
+                                                                     !res.violation.contains(v)) {
+              if (auto it = lambdaInits.find(le); it != lambdaInits.end() && it->second.contains(v)) {
+                res.viaLambda[v].insert(le);  // P-30 del 2: anropet skriver v
+                continue;
+              }
               res.violation[v] = "is captured by a lambda";
+            }
+      // P-30 del 2: `f()` för en sådan lambda skriver det den initierar.
+      if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(st); oc != nullptr && oc->getOperator() == OO_Call && oc->getNumArgs() >= 1)
+        if (const auto* d = dyn_cast<DeclRefExpr>(oc->getArg(0)->IgnoreParenImpCasts()))
+          if (auto it = lambdaOf.find(dyn_cast<VarDecl>(d->getDecl())); it != lambdaOf.end())
+            for (const VarDecl* x : lambdaInits.at(it->second)) all(s, x);
+      // P-30 del 2: `*p = e` skriver x; `*p` läst kräver att x är skriven.
+      if (const auto* bo = dyn_cast<BinaryOperator>(st); bo != nullptr && bo->getOpcode() == BO_Assign)
+        if (const auto* u = dyn_cast<UnaryOperator>(bo->getLHS()->IgnoreParens()); u != nullptr && u->getOpcode() == UO_Deref)
+          if (const auto* d = dyn_cast<DeclRefExpr>(u->getSubExpr()->IgnoreParenImpCasts()))
+            if (auto it = pointerTo.find(dyn_cast<VarDecl>(d->getDecl())); it != pointerTo.end()) all(s, it->second);
+      if (const auto* c = dyn_cast<ImplicitCastExpr>(st); c != nullptr && c->getCastKind() == CK_LValueToRValue)
+        if (const auto* u = dyn_cast<UnaryOperator>(c->getSubExpr()->IgnoreParens()); u != nullptr && u->getOpcode() == UO_Deref)
+          if (const auto* d = dyn_cast<DeclRefExpr>(u->getSubExpr()->IgnoreParenImpCasts()))
+            if (auto it = pointerTo.find(dyn_cast<VarDecl>(d->getDecl()));
+                it != pointerTo.end() && record && !has(s, it->second) && !res.violation.contains(it->second))
+              res.violation[it->second] = "reads '" + it->second->getNameAsString() + "' through '" +
+                                          d->getDecl()->getNameAsString() + "' before writing it";
+      if (const auto* u = dyn_cast<UnaryOperator>(st); u != nullptr && record && addrOf.contains(u))
+        res.viaPointer[addrOf.at(u)].insert(u);
       if (const auto* bo = dyn_cast<BinaryOperator>(st); bo != nullptr && bo->getOpcode() == BO_Assign) {
         const Expr* lhs = bo->getLHS()->IgnoreParens();
         if (const VarDecl* v = target(lhs); v != nullptr && targets.at(v).parts.contains("")) all(s, v);
@@ -6204,6 +6348,7 @@ InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*,
       const auto* d = dyn_cast<DeclRefExpr>(st);
       const VarDecl* v = d != nullptr ? target(d) : nullptr;
       if (v == nullptr || fillRefs.contains(d)) continue;  // P-30 c: intervallet i en fill läses inte
+      if (aliasRefs.contains(d)) continue;                // P-30 del 2: `&x`, fångsten `[&x]`
       auto [child, parent] = up(d);
       // Skrivningar och utargument hanteras vid sin förälder ovan.
       if (const auto* bo = dyn_cast_or_null<BinaryOperator>(parent);
@@ -6283,6 +6428,11 @@ struct LocalInit {
   std::map<const VarDecl*, std::string> why;  // struct eller array som läses före skrivning: var
   std::set<const Expr*> outArgs;        // T&-argumenten (DeclRefExpr) till egen kod
   std::vector<FunctionFacts::OutCall> conditions;
+  // P-30 del 2: skalärer som får sitt värde genom en lokal pekare eller en
+  // lambda, med de `&x` och lambdor som då är tillåtna.
+  std::set<const VarDecl*> aliasScalars;
+  std::set<const UnaryOperator*> aliasAddresses;
+  std::set<std::pair<const LambdaExpr*, const VarDecl*>> aliasCaptures;
   bool cfg = true;
 };
 
@@ -6317,6 +6467,15 @@ LocalInit localInitialization(const FunctionDecl& fd, const LoanSummaries* lib) 
     if (!scalar && !r.violation.contains(v)) li.structs.insert(v);
     if (!scalar && r.violation.contains(v)) li.why[v] = r.violation.at(v);
     if (scalar && r.byLoop.contains(v) && !r.violation.contains(v)) li.loopScalars.insert(v);
+    if (!scalar || r.violation.contains(v)) continue;
+    if (auto it = r.viaPointer.find(v); it != r.viaPointer.end()) {
+      li.aliasScalars.insert(v);
+      li.aliasAddresses.insert(it->second.begin(), it->second.end());
+    }
+    if (auto it = r.viaLambda.find(v); it != r.viaLambda.end()) {
+      li.aliasScalars.insert(v);
+      for (const LambdaExpr* le : it->second) li.aliasCaptures.insert({le, v});
+    }
   }
   for (const OutArg& a : r.outArgs) {
     li.outArgs.insert(a.ref);
@@ -6834,9 +6993,12 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
     // minst ett varv; localInitialization har visat att den skriver först.
     if (init.cfg)
       for (const VarDecl* v : init.loopScalars) maybe->erase(v);
+    if (init.cfg)
+      for (const VarDecl* v : init.aliasScalars) maybe->erase(v);
     std::optional<std::set<const UnaryOperator*>> early = addressBeforeAssigned(fd);
     if (!early) return std::string("cannot decide where locals without initializer are assigned");
     checker.allowUnassigned(fd, std::move(*maybe), std::move(*early));
+    if (init.cfg) checker.allowAliasInit(init.aliasAddresses, init.aliasCaptures);
   }
   if (init.cfg) checker.allowOutInit(init.structs, init.outArgs, init.why);
   checker.setLiveness(fd, liveAfterStatements(fd));

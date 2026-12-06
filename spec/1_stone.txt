@@ -431,6 +431,16 @@ range is all of a: `std::fill(std::begin(a), std::end(a), v)` (the interval
 interval(0,1)) or `std::ranges::fill(a, v)` (a range form). The other
 arguments shall not read a. `std::memset` is not part of this: Stone does
 not allow it at all (its `void*` result and arguments, STN-18).
+Two more forms give a local scalar x without initialiser its value, a
+deliberate step past safe Rust (which rejects any borrow of an
+uninitialised variable): a local pointer `T* p = &x;` that is used only
+as `*p = e` and as a read of `*p` (not re-pointed, copied, passed on,
+captured, `*p += e`), where `*p = e` writes x and a read of `*p` reads
+it; and a const local lambda `const auto f = [&x] { ... };` that is only
+called directly (`f()`, not copied or passed on), whose body writes x on
+every path before reading it, where the call writes x. Everything else that
+names x counts as before; with either form broken, the address or the
+capture is rejected as before.
 
 STN-64  Local static_assert  [allows]
 A static_assert declaration in a function body shall be allowed and ignored:
