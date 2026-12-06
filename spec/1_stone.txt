@@ -665,7 +665,12 @@ callee reads or copies:
     (`std::format("n = {}", n)`): the only argument of the consteval
     constructor of std::basic_format_string in a system header. The
     compiler checks it, nothing runs, and the format string refers only to
-    the literal's static storage.
+    the literal's static storage;
+(d) an ordinary literal as the argument of a std::unexpected constructor
+    whose error type is std::string (a string of its own) or `const char*`
+    (`std::unexpected("text")`: a pointer to the literal's static
+    storage, which outlives every function); a std::expected with a
+    std::string error copies the text.
 No other use of the array a literal denotes (`&"abc"[0]`). Other pointers,
 `nullptr` among them, are loan values (STN-39, STN-19).
 

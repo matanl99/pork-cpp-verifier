@@ -4699,6 +4699,22 @@ class Checker {
             cls == "std::filesystem::path" || cls == "std::filesystem::__cxx11::path")
           return true;
     const auto* ctor = dyn_cast<CXXConstructorDecl>(c.callee);
+    // STN-29 (d): `std::unexpected("text")` (E = const char*, en pekare till
+    // literalens statiska text) och `std::unexpected<std::string>("text")`
+    // (en egen kopia). Felvärdet i std::expected<T, std::string> blir sedan
+    // en kopia av texten.
+    if (literal != nullptr && literal->isOrdinary() && ctor != nullptr && i == 0 && inSystemHeader(*ctor) &&
+        trustName(*ctor) == "std::unexpected::unexpected")
+      if (const auto* u = dyn_cast<ClassTemplateSpecializationDecl>(ctor->getParent());
+          u != nullptr && u->getTemplateArgs().size() == 1 && u->getTemplateArgs()[0].getKind() == TemplateArgument::Type) {
+        QualType e = u->getTemplateArgs()[0].getAsType();
+        if (e->isPointerType() && e->getPointeeType().isConstQualified() && e->getPointeeType()->isCharType())
+          return true;
+        const auto* str = dyn_cast_or_null<ClassTemplateSpecializationDecl>(e->getAsCXXRecordDecl());
+        if (str != nullptr && str->getSpecializedTemplate()->getQualifiedNameAsString() == "std::basic_string" &&
+            str->getTemplateArgs()[0].getAsType()->isCharType())
+          return true;
+      }
     if (literal == nullptr || !literal->isOrdinary() || ctor == nullptr || i >= 2 ||
         trustName(*ctor) != "std::pair::pair" || !inSystemHeader(*ctor))
       return false;
