@@ -56,10 +56,6 @@ std::string keyword(Look look, Mark m, const std::string& word) {
   return s;
 }
 
-void where(std::ostream& os, const std::string& file, unsigned line, unsigned column) {
-  os << file << ':' << line << ':' << column << ": ";
-}
-
 struct VerdictParts {
   Mark mark;
   std::string word;  // domordet, i färg
@@ -133,6 +129,17 @@ std::string TextReport::porkPrefix(bool color, VerdictStyle style) {
   if (look.emojis()) s = std::string(emoji(Mark::pork)) + " ";
   if (look.words()) s += "pork: ";
   return s;
+}
+
+std::string TextReport::displayPath(const std::string& file) const {
+  if (auto it = given_.find(file); it != given_.end()) return it->second;
+  if (!cwd_.empty() && file.size() > cwd_.size() + 1 && file.starts_with(cwd_) && file[cwd_.size()] == '/')
+    return file.substr(cwd_.size() + 1);
+  return file;
+}
+
+void TextReport::where(std::ostream& os, const std::string& file, unsigned line, unsigned column) const {
+  os << displayPath(file) << ':' << line << ':' << column << ": ";
 }
 
 std::string TextReport::mark(bool color, VerdictStyle style) {

@@ -2,6 +2,7 @@
 
 #include "Ports.hpp"
 
+#include <map>
 #include <ostream>
 #include <string>
 #include <vector>
@@ -39,6 +40,14 @@ class TextReport : public IReport {
   // Porks eget märke (🐷) när emojierna är på (färg och inte --verdict=word),
   // annars tomt: `--version`, `--help` och sammanfattningen.
   static std::string mark(bool color, VerdictStyle style);
+  // Sökvägen i början av raderna som den gavs (som clang och gcc): `given`
+  // = absolut sökväg -> stavningen på kommandoraden; annan fil under `cwd`
+  // relativt den, annars absolut. Utan anrop: sökvägen som den kom.
+  void setPaths(std::string cwd, std::map<std::string, std::string> given) {
+    cwd_ = std::move(cwd);
+    given_ = std::move(given);
+  }
+  std::string displayPath(const std::string& file) const;
   // Sammanfattningen sist på out (--summary, standard på).
   void setSummary(bool on) { summary_ = on; }
   void function(const FunctionFacts& f, const Verdict& v) override;
@@ -60,6 +69,9 @@ class TextReport : public IReport {
   bool colorErr_;
   VerdictStyle style_;
   bool summary_ = true;
+  std::string cwd_;
+  std::map<std::string, std::string> given_;
+  void where(std::ostream& os, const std::string& file, unsigned line, unsigned column) const;
   // Antal funktioner per högsta nivå: silver, bronze, stone, trusted, not-stone.
   unsigned counts_[5] = {0, 0, 0, 0, 0};
 };

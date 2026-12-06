@@ -25,12 +25,14 @@
 #include <clang/Tooling/CommonOptionsParser.h>
 #include <llvm/Support/Program.h>
 #include <llvm/Support/CommandLine.h>
+#include <llvm/Support/FileSystem.h>
 #include <llvm/Support/Path.h>
 #include <llvm/Support/raw_ostream.h>
 
 #include <algorithm>
 #include <cstdlib>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <thread>
 
@@ -383,6 +385,24 @@ int main(int argc, const char** argv) {
   }
   pork::TextReport report(std::cout, std::cerr, colorFor(1), colorFor(2), style);
   report.setSummary(summaryOpt == "yes");
+  {
+    // Sökvägen som den gavs (`main.cpp:25:5:`), inte den absoluta som clang
+    // arbetar med; annan fil under arbetskatalogen relativt den.
+    llvm::SmallString<256> cwd;
+    if (!llvm::sys::fs::current_path(cwd)) {
+      std::map<std::string, std::string> given;
+      for (const std::string& path : parser->getSourcePathList()) {
+        llvm::SmallString<256> abs(path);
+        if (!llvm::sys::path::is_absolute(abs)) {
+          abs = cwd;
+          llvm::sys::path::append(abs, path);
+        }
+        llvm::sys::path::remove_dots(abs, /*remove_dot_dot=*/true);
+        given.emplace(std::string(abs), path);
+      }
+      report.setPaths(std::string(cwd), std::move(given));
+    }
+  }
   if (!silverOpt) {
     int rc = pork::analyse(source, trust, report, nullptr, 1, only, pork::OracleMode::off, flowOpt, !noWarnings);
     report.finish();
