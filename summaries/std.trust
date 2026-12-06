@@ -33,6 +33,31 @@ type std::list
 std::list::*
 type std::less
 std::less::*
+# Jämförelseobjekt (<functional>), med typargument: `std::greater<int>`. De
+# genomskinliga formerna (`std::greater<>`) tar argumenten som T&& och är inte
+# med än.
+type std::greater
+std::greater::*
+type std::less_equal
+std::less_equal::*
+type std::greater_equal
+std::greater_equal::*
+type std::equal_to
+std::equal_to::*
+type std::not_equal_to
+std::not_equal_to::*
+# Behållaradaptrar (<queue>, <stack>) och std::deque, som queue och stack
+# bygger på. Lånemodellen ser top()/front() som lån av behållaren och
+# push/pop som ändringar; en tom kö i top()/pop() är Silvers sak, som
+# v[0] på en tom vektor. Deques iteratorer är inte betrodda.
+type std::priority_queue
+std::priority_queue::*
+type std::queue
+std::queue::*
+type std::stack
+std::stack::*
+type std::deque
+std::deque::*
 type std::allocator
 std::allocator::*
 type std::unique_ptr
