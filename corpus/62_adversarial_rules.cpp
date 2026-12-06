@@ -40,9 +40,10 @@ struct Der : Base { int f() const override { return 1; } };
 int bad_qualified(const Der& d) { return d.Base::f(); }
 
 // virtual call inside constructor resolves statically (Base::f)
-// rules: STN-23
-// expect: CallsInCtor::CallsInCtor: stone: assuming
+// rules: STN-23, STN-115
+// expect: CallsInCtor::CallsInCtor: stone
 // expect: CallsInCtor::f: stone
+// expect-warning: calls virtual 'f' in a constructor; overrides in derived classes are not called (C.82)
 struct CallsInCtor : Base { int r; CallsInCtor() : r(0) { r = f(); } int f() const override { return 2; } };
 
 // ---- context references ----

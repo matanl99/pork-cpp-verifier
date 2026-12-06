@@ -2,6 +2,7 @@
 
 #include "Assert.hpp"
 #include "CTranslate.hpp"
+#include "Dispatch.hpp"
 #include "FlowBuild.hpp"
 #include "LocalCheck.hpp"
 #include "ViewType.hpp"
@@ -336,6 +337,37 @@ class CompilerDependence : public RecursiveASTVisitor<CompilerDependence> {
   std::set<const Decl*> seen_;
 };
 
+// P-59: ett virtuellt anrop på *this i en konstruktors eller destruktors
+// kropp är ett direkt anrop (Dispatch.hpp); varna ändå, eftersom overrides i
+// härledda klasser inte anropas (C++ Core Guidelines C.82). Inte när klassen
+// eller metoden är final: då finns inga sådana overrides.
+std::vector<Warning> constructionCallWarnings(const FunctionDecl& fd, const SourceManager& sm) {
+  struct Calls : RecursiveASTVisitor<Calls> {
+    const FunctionDecl& fd;
+    const SourceManager& sm;
+    std::vector<Warning> out;
+    Calls(const FunctionDecl& f, const SourceManager& s) : fd(f), sm(s) {}
+    bool TraverseLambdaExpr(LambdaExpr*) { return true; }
+    bool VisitCXXMemberCallExpr(CXXMemberCallExpr* c) {
+      const CXXMethodDecl* md = c->getMethodDecl();
+      const auto* me = dyn_cast<MemberExpr>(c->getCallee()->IgnoreParens());
+      if (md == nullptr || me == nullptr || me->hasQualifier() || !constructionCall(*c, *md, me->getBase()))
+        return true;
+      const CXXRecordDecl* rd = cast<CXXMethodDecl>(fd).getParent();
+      if (rd->hasAttr<FinalAttr>() || md->hasAttr<FinalAttr>()) return true;
+      PresumedLoc p = sm.getPresumedLoc(sm.getExpansionLoc(c->getBeginLoc()));
+      if (p.isInvalid()) return true;
+      out.push_back({p.getFilename(), p.getLine(), p.getColumn(),
+                     "calls virtual '" + md->getNameAsString() + "' in a " +
+                         (isa<CXXConstructorDecl>(fd) ? "constructor" : "destructor") +
+                         "; overrides in derived classes are not called (C.82)"});
+      return true;
+    }
+  } calls(fd, sm);
+  calls.TraverseStmt(fd.getBody());
+  return calls.out;
+}
+
 class Visitor : public RecursiveASTVisitor<Visitor> {
  public:
   Visitor(ASTContext& ctx, const TrustList& trust, std::optional<TranslateOptions> translate, const LoanOptions& loans, FactsMap& facts, std::vector<StrayRequirement>& stray, bool flow, const CompilerCode& compiler)
@@ -397,6 +429,8 @@ class Visitor : public RecursiveASTVisitor<Visitor> {
     f.required = hasAnnotation(*fd, "pork::stone");
     f.trusted = hasAnnotation(*fd, "pork::trusted");
     f.isConsteval = fd->isConsteval();
+    if ((isa<CXXConstructorDecl>(fd) || isa<CXXDestructorDecl>(fd)) && fd->hasBody())
+      f.warnings = constructionCallWarnings(*fd, sm);
     if (const auto* md = dyn_cast<CXXMethodDecl>(fd)) {
       std::vector<const CXXMethodDecl*> todo(md->begin_overridden_methods(), md->end_overridden_methods());
       while (!todo.empty()) {

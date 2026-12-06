@@ -1668,7 +1668,17 @@ virtual the call is undefined ([class.abstract]/6) and the constructor or
 destructor is not Stone (`calls pure virtual 'Port::get' on the object under
 construction or destruction`). A call that reaches a defined virtual function
 in C is allowed (it is accounted as a dispatch, which includes it), and its
-body is followed like a non-virtual member function. When the object goes to
+body is followed like a non-virtual member function. A call directly in the
+body of the constructor or destructor (not in the member initializers, not
+in a lambda, not through another member function) on *this (`f()`,
+`this->f()`, `(*this).f()`), whose named function is C's final overrider and
+not pure, is a direct call of that function and not a dispatch: it carries no
+`dispatch` assumption, and overrides in classes derived from C do not count,
+since they cannot run there; Silver translates it as a direct call. Unless C
+or the function is final, pork warns about such a call, since the code is
+correct but often not what was meant (`warning: calls virtual 'f' in a
+constructor; overrides in derived classes are not called (C.82)`, C++ Core
+Guidelines C.82); the warning does not change the verdict. When the object goes to
 a function whose body is not in the translation unit (another TU, or none),
 or as an argument to a dispatching call (`o.notify(*this)`: the
 implementations are not known here), what is done with the object is not

@@ -99,6 +99,7 @@ struct ViaOverrider : Port {
   unsigned cached;
   // rules: STN-115
   // expect: not-stone: calls pure virtual 'ViaOverrider::raw' on the object under construction or destruction
+  // expect-warning: calls virtual 'get' in a constructor; overrides in derived classes are not called (C.82)
   ViaOverrider() : cached(0) { cached = get(); }
   // rules: STN-52
   // expect: stone: assuming dispatch ViaOverrider::raw
@@ -116,7 +117,8 @@ struct WithDefault {
   // expect: stone
   virtual unsigned get() const { return 1; }
   // rules: STN-115
-  // expect: stone: assuming dispatch WithDefault::get
+  // expect: stone
+  // expect-warning: calls virtual 'get' in a constructor; overrides in derived classes are not called (C.82)
   WithDefault() : cached(0) { cached = get(); }
 };
 

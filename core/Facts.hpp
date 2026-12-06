@@ -143,6 +143,15 @@ struct CFunction {
   std::string oracleWhy;
 };
 
+// En varning som inte ändrar domen eller exitstatus (BRZ-7: en sats utan verkan).
+struct Warning {
+  std::string file;
+  unsigned line = 0;
+  unsigned column = 0;
+  std::string message;
+  auto operator<=>(const Warning&) const = default;
+};
+
 // Det som samlas in per funktionsdefinition, oberoende av andra funktioner.
 // Om funktionen är Stone avgörs först när alla översättningsenheter är lästa
 // (se Classify.hpp), eftersom det beror på vad den anropar.
@@ -231,6 +240,9 @@ struct FunctionFacts {
   std::optional<FlowGraph> flow;
   // Silver: C-översättningen eller varför den inte gick. nullopt = inte översatt.
   std::optional<std::expected<CFunction, std::string>> c;
+  // P-59: virtuella anrop på *this i konstruktorns eller destruktorns kropp,
+  // som inte når härledda klassers overrides (C++ Core Guidelines C.82).
+  std::vector<Warning> warnings;
 };
 
 using FactsMap = std::map<std::string, FunctionFacts>;  // usr -> fakta
@@ -238,14 +250,6 @@ using FactsMap = std::map<std::string, FunctionFacts>;  // usr -> fakta
 // BRZ-6: ett PORK_DEPENDS utanför varje funktionskropp (fältinitierare,
 // initierare för en global, defaultargument). Det hör inte till någon
 // funktion och håller aldrig.
-// En varning som inte ändrar domen eller exitstatus (BRZ-7: en sats utan verkan).
-struct Warning {
-  std::string file;
-  unsigned line = 0;
-  unsigned column = 0;
-  std::string message;
-  auto operator<=>(const Warning&) const = default;
-};
 
 struct StrayRequirement {
   std::string file;
