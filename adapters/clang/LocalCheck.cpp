@@ -1554,6 +1554,7 @@ class Checker {
         markRead(e);
       } else if (types_.isOwnedArray(f->getType())) {
         if (auto r = arrayElements(e)) return r;
+      } else if (staticStringInit(e, f->getType())) {  // P-60
       } else if (auto r = effectAllowed(e)) {  // en egen initiering, som `T x = f(y);`
         return r;
       }
@@ -3742,6 +3743,7 @@ class Checker {
       // STN-66: en standardinitierare är en del av konstruktionen, som en
       // initierare i konstruktorn (`std::span<const char> v{t};` lånar ett
       // annat fält: en kopia lånar originalet, STN-92).
+      if (staticStringInit(d->getExpr(), d->getField()->getType())) return std::nullopt;  // P-60
       if (auto r = expr(d->getExpr())) return r;
       if (usesThisExceptInitialized(d->getExpr(), *cast<CXXRecordDecl>(d->getField()->getParent()), earlierFields(*d->getField())))  // STN-104
         return "initializer of field '" + d->getField()->getNameAsString() + "' uses *this";
@@ -4084,6 +4086,8 @@ class Checker {
         if (types_.isOwnedArray(o.field->getType())) {
           if (usesThis(init)) return "initializer of " + what + " uses *this";
           if (auto r = arrayElements(init)) return r;
+        } else if (staticStringInit(init, o.field->getType())) {  // P-60
+          continue;
         } else if (auto r = expr(init)) {
           return r;
         }
@@ -4307,6 +4311,18 @@ class Checker {
     return true;
   }
 
+  // P-60 (STN-172): startvärdet för ett `const char*`-fält (medlems-
+  // initierare eller standardvärde) får vara en strängliteral, eller en
+  // `constexpr const char* const` som är en literal eller nullptr. Pekaren
+  // lånar statiskt minne som aldrig ändras; inget annat sammanhang.
+  static bool staticStringInit(const Expr* e, QualType field) {
+    if (stringLiteralArg(e, field) != nullptr) return true;
+    if (!isConstCharPointer(field)) return false;
+    const auto* dr = dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts());
+    const auto* vd = dr == nullptr ? nullptr : dyn_cast<VarDecl>(dr->getDecl());
+    return vd != nullptr && staticStringConstant(*vd);
+  }
+
   static Reason staticVariable(const VarDecl& vd) {
     if (vd.hasLocalStorage()) return std::nullopt;
     if (!holdsNoAddress(vd.getType()))
@@ -4527,8 +4543,10 @@ class Checker {
     // utvärderar (`std::vector<Setting> v(3)` med `Setting(unsigned =
     // current_setting)`): de granskas som om de stod här.
     std::vector<const Expr*> evaluated = userCode_.exprs();
-    for (const Expr* e : evaluated)
+    for (const Expr* e : evaluated) {
+      if (staticStringInit(e, e->getType())) continue;  // P-60: ett `const char*`-startvärde
       if (auto r = e->getType()->isConstantArrayType() ? arrayElements(e) : expr(e)) return r;
+    }
     return std::nullopt;
   }
 

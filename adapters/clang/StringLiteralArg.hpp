@@ -8,6 +8,7 @@
 // inte i variabler, aritmetik, jämförelser eller ?:. Mottagaren är betrodd,
 // eller en Stone-funktion med en observerande pekarparameter (STN-112).
 
+#include <clang/AST/Decl.h>
 #include <clang/AST/DeclTemplate.h>
 #include <clang/AST/Expr.h>
 #include <clang/AST/ExprCXX.h>
@@ -43,6 +44,17 @@ inline const clang::StringLiteral* stringLiteralArg(const clang::Expr* arg, clan
   const auto* lit = dyn_cast<StringLiteral>(decay->getSubExpr()->IgnoreParens());
   if (lit == nullptr || !lit->isOrdinary()) return nullptr;
   return lit;
+}
+
+// P-60 (STN-172): `constexpr const char* const s = "";` (eller nullptr): en
+// konstant som pekar på statiskt minne som aldrig ändras.
+inline bool staticStringConstant(const clang::VarDecl& vd) {
+  using namespace clang;
+  if (!vd.isConstexpr() || !vd.getType().isConstQualified() || !isConstCharPointer(vd.getType())) return false;
+  const VarDecl* def = nullptr;
+  const Expr* init = vd.getAnyInitializer(def);
+  if (init == nullptr) return false;
+  return stringLiteralArg(init, vd.getType()) != nullptr || isa<CXXNullPtrLiteralExpr>(init->IgnoreParenImpCasts());
 }
 
 // Under konverteringar och temporärer, men inte under ett ConstantExpr

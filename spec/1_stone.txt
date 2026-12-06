@@ -2559,6 +2559,16 @@ does not make the field may-null in the method: the caller cannot make the
 two refer to one object: a local with a reference field to a value type
 is rejected, and passing the object together with a holder of a
 reference to it is rejected by the alias rule of STN-53.
+A field `const char*` may be given a static string as its initial value,
+in a constructor's member initializer list or as its default member
+initializer (also when a caller runs it through an implicit constructor):
+an ordinary string literal (`data_("")`, `const char* text = "none";`), or
+a `constexpr const char* const` variable whose initializer is such a
+literal or nullptr (`m_start = s_empty`). The pointer borrows static
+storage that lives for the whole program and is never written (P-60).
+Elsewhere a literal is a pointer only as an argument (STN-112); the decay
+of any other array (a local array, a non-const static array) is rejected
+as before (`unsupported cast: ArrayToPointerDecay`).
 A field shall not be given a pointer into the object itself (`this`, `&m`
 for a member m, or what a member borrows): a copy would borrow the
 original (`not-stone: initializer of 'f' uses *this`, `stores a loan of

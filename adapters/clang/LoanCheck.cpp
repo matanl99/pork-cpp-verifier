@@ -1832,6 +1832,14 @@ class LoanChecker {
         else if (fields.empty()) out.push_back({opened(p.place), p.exclusive, -1});
         continue;
       }
+      // P-60 (STN-172): en constexpr-pekare till en strängliteral håller ett
+      // lån av statiskt minne som aldrig ändras.
+      if (const auto* vd = dyn_cast_or_null<VarDecl>(p.place.root.decl);
+          p.place.root.kind == Root::staticStorage && p.place.path.empty() && vd != nullptr &&
+          staticStringConstant(*vd)) {
+        out.push_back({{rootOf(vd, Root::staticStorage), {nullptr}}, false, -1});
+        continue;
+      }
       unsupported(e, "a stored loan-bearing value");
     }
     return out;
