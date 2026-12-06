@@ -2291,6 +2291,16 @@ class Checker {
   Reason outputStatement(const OutputChain& c) {
     for (const OutputStep& step : c.steps) {
       const Expr* a = step.inserted;
+      // STN-171 (2b): `out << in.rdbuf();` kopierar resten av en lokal
+      // inström. Bara som enda insättning, och pekaren lämnar aldrig
+      // uttrycket. `in` är en lokal av en annan typ än varje utström, så
+      // de är olika objekt.
+      if (const Expr* in = step.userInserter == nullptr ? rdbufSource(a) : nullptr; in != nullptr && streamRule(in)) {
+        if (c.steps.size() != 1)
+          return std::string("inserts in.rdbuf() together with other values (STN-171: only as the only insertion)");
+        markWrite(in);  // läspositionen flyttas
+        continue;
+      }
       if (step.userInserter != nullptr) {
         // En egen inserterare (STN-170): ett vanligt anrop som läser värdet;
         // anroparen är Stone bara om inserteraren är det.
@@ -2304,6 +2314,10 @@ class Checker {
         if (auto r = expr(m->getArg(0))) return r;
         continue;
       }
+      if (const auto* mc = dyn_cast<CXXMemberCallExpr>(a->IgnoreParenImpCasts());
+          mc != nullptr && mc->getMethodDecl() != nullptr && mc->getMethodDecl()->getNameAsString() == "rdbuf")
+        return std::string("inserts the buffer of a stream that is not a local std::ifstream or std::istringstream "
+                           "(STN-171: its buffer may be the program's own, or the same as the output's)");
       if (!insertable(a))
         return "inserts a value of type " + a->getType().getNonReferenceType().getAsString() + " into " + c.stream +
                " (STN-170: only scalars, std::string, std::string_view, literals and manipulators)";

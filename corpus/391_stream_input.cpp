@@ -172,6 +172,48 @@ int wide(std::wistream& in) {
   return n;
 }
 
+// --- 2b: `out << in.rdbuf();` kopierar resten av en lokal inström.
+
+// rules: STN-171
+// expect: stone: assuming input std::ifstream, type std::allocator, type std::basic_ostringstream, type std::basic_string, type std::char_traits
+std::string whole_file(const std::string& path) {
+  std::ifstream file(path);
+  std::ostringstream buffer;
+  buffer << file.rdbuf();
+  return buffer.str();
+}
+
+// rules: STN-171
+// expect: stone: assuming output std::ostream&, type std::allocator, type std::basic_istringstream, type std::basic_string, type std::char_traits
+void copy_rest(std::ostream& out, const std::string& text) {
+  std::istringstream s(text);
+  int first = 0;
+  s >> first;
+  out << s.rdbuf();
+}
+
+// rules: STN-171
+// expect: not-stone: inserts in.rdbuf() together with other values (STN-171: only as the only insertion)
+void with_prefix(const std::string& text) {
+  std::istringstream s(text);
+  std::cout << "> " << s.rdbuf();
+}
+
+// Parameterns buffert kan vara anroparens egen, eller samma som utströmmens.
+// rules: STN-171
+// expect: not-stone: inserts the buffer of a stream that is not a local std::ifstream or std::istringstream
+void from_parameter(std::istream& in, std::ostream& out) {
+  out << in.rdbuf();
+}
+
+// rules: STN-171
+// expect: not-stone: local variable 'b' has type __stringbuf_type *
+void kept_buffer(const std::string& text) {
+  std::istringstream s(text);
+  auto* b = s.rdbuf();
+  (void)b;
+}
+
 #ifdef PORK_RUN
 #include <pork/run.hpp>
 PORK_RUN_CASES(
@@ -182,5 +224,7 @@ PORK_RUN_CASES(
     {"from_file", [] { return from_file("/dev/null") == 0 ? 0 : 1; }},
     {"into_element", [] { std::istringstream s("9"); std::vector<int> v{1}; into_element(s, v); return v[0] == 9 ? 0 : 1; }},
     {"parsed", [] { return parsed("42") == 42 ? 0 : 1; }},
-    {"sum_parsed", [] { return sum_parsed("40", 2) == 42 ? 0 : 1; }})
+    {"sum_parsed", [] { return sum_parsed("40", 2) == 42 ? 0 : 1; }},
+    {"whole_file", [] { return whole_file("/dev/null").empty() ? 0 : 1; }},
+    {"copy_rest", [] { std::ostringstream o; copy_rest(o, "1 rest"); return o.str() == " rest" ? 0 : 1; }})
 #endif

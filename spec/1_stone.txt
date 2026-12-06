@@ -2427,3 +2427,17 @@ the targets depend on the stream (the parameter, or what the string stream
 was made from). A read from std::cin or a local std::ifstream gives no
 flow (`not computed`): the content comes from outside, and no PORK_DEPENDS
 can name it. Silver does not translate input yet.
+`out << in.rdbuf();` is allowed as an expression statement, with the
+buffer as the only insertion of the chain, when `in` is a local
+std::ifstream or std::istringstream and `out` is an output stream of
+STN-170 ([ostream.inserters]: the rest of `in` is copied to `out`). The
+pointer never leaves the expression, and `in` outlives it. A local of an
+input stream type is never one of the output streams, so `in` and `out`
+are different objects (`s << s.rdbuf()` would read what it writes), and
+its buffer is std's own (a parameter's buffer may be the program's, with
+virtual functions of its own). The copy bypasses `in`: its state flags do
+not tell that it was read. When nothing is copied (a file that did not
+open, an empty stream), `out` gets failbit; writing to it then does
+nothing until the state is cleared, and an exception mask on `out` makes
+it throw: that writing succeeds is part of the assumption, as in STN-170.
+Every other use of rdbuf is rejected.

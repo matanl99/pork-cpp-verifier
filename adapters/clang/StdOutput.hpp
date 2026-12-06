@@ -320,4 +320,15 @@ inline const clang::Expr* streamChainRoot(const clang::Expr* e) {
   }
 }
 
+// STN-171 (2b): `in.rdbuf()` utan argument på en lokal inström, std:s
+// metod. Strömmen, annars nullptr.
+inline const clang::Expr* rdbufSource(const clang::Expr* e) {
+  using namespace clang;
+  const auto* mc = dyn_cast<CXXMemberCallExpr>(e->IgnoreParenImpCasts());
+  const CXXMethodDecl* md = mc != nullptr ? mc->getMethodDecl() : nullptr;
+  if (md == nullptr || md->getNameAsString() != "rdbuf" || mc->getNumArgs() != 0 || !inSystem(*md)) return nullptr;
+  const Expr* object = mc->getImplicitObjectArgument();
+  return localInStream(object).empty() ? nullptr : object;
+}
+
 }  // namespace pork
