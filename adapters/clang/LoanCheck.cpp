@@ -3142,6 +3142,18 @@ class LoanChecker {
           continue;
         }
         if (w.loanSet) continue;
+        // P-57: ett observerande pekarfält i det anropet skriver kan vara null efteråt.
+        {
+          std::vector<const FieldDecl*> path;
+          std::vector<std::vector<const FieldDecl*>> obs;
+          observingPaths(t, path, obs);
+          for (const PlaceRef& r : w.places)
+            for (const auto& op : obs) {
+              Place p = norm(r.place);
+              p.path.insert(p.path.end(), op.begin(), op.end());
+              emptied.push_back(p);
+            }
+        }
         if (!containsUnique(t)) continue;
         if (o.object && (rule.keepsElements || rule.insertsArguments)) {
           // value_type (std::map: pair<const K, V>), inte första mallargumentet (K).
@@ -3894,6 +3906,7 @@ class LoanChecker {
   // Det ett lånebärande värde (pekare, iterator, vy, lambda) når kan innehålla
   // en unique_ptr: pekarens mål, operator* i en iterator, elementtypen i en vy,
   // det en lambda fångar.
+  std::set<const CXXRecordDecl*> reachSeen_;
   bool reachesUnique(QualType t) {
     t = t.getNonReferenceType().getCanonicalType();
     if (t->isPointerType()) return containsUnique(t->getPointeeType());
@@ -3905,6 +3918,22 @@ class LoanChecker {
         if (containsUnique(f->getType()) || (f->getType()->isReferenceType() && containsUnique(f->getType()->getPointeeType())))
           return true;
       return false;
+    }
+    // P-57: en egen klass med observerande pekarfält: lånen den håller är
+    // fältens mål (och det andra lånebärande fält håller), inget okänt element.
+    if (!sm_.isInSystemHeader(rd->getLocation()) &&
+        std::ranges::any_of(rd->fields(), [&](const FieldDecl* f) { return observingField(f) != nullptr; }) &&
+        reachSeen_.insert(rd).second) {
+      bool r = false;
+      for (const CXXBaseSpecifier& b : rd->bases()) r = r || (types_.loanBearing(b.getType()) && reachesUnique(b.getType()));
+      for (const FieldDecl* f : rd->fields()) {
+        QualType ft = f->getType();
+        if (ft->isReferenceType()) r = r || containsUnique(ft->getPointeeType());
+        else if (ft->isPointerType()) r = r || (!types_.owning(f) && containsUnique(ft->getPointeeType()));
+        else if (types_.loanBearing(ft)) r = r || reachesUnique(ft);
+      }
+      reachSeen_.erase(rd);
+      return r;
     }
     for (const CXXMethodDecl* m : rd->methods())
       if (m->getOverloadedOperator() == OO_Star) return containsUnique(m->getReturnType());
@@ -4502,6 +4531,16 @@ class LoanChecker {
       }
       return out;
     }
+    // P-57 (STN-172): ett observerande pekarfält: null tills ett test eller en
+    // tilldelning säger annat, också i en parameter och i *this (inget krav).
+    if (const FieldDecl* of = observingMember(e); of != nullptr && e->isGLValue()) {
+      if (neverNullField(*of)) return Null::no;
+      std::vector<Place> at = trackedPlaces(e, s);
+      if (at.empty()) return Null::maybe;
+      for (const Place& p : at)
+        if (!s.full.contains(p) || maybeEmpty(p, s)) return Null::maybe;
+      return Null::no;
+    }
     // STN-120: ett pekarfält (i en std-typ: `pr.first`, ett tupelelement via
     // ett fält) är kanske null, också i en parameter: inget krav vid ingången,
     // eftersom anroparen inte kontrolleras mot ett sådant (F-23:
@@ -4619,6 +4658,68 @@ class LoanChecker {
     for (const Place& p : assumed) recordRequire(p, false);
   }
 
+  // P-57 (STN-172): ett observerande pekarfält `const T*` i en egen klass
+  // (inte ägande, STN-106). Typreglerna har prövat resten. Det kan vara null
+  // vid ingången och efter varje anrop som kan skriva det; bara ett test eller
+  // en tilldelning av något som inte är null gör det känt icke-null.
+  const FieldDecl* observingField(const FieldDecl* f) {
+    if (f == nullptr || !f->getType()->isPointerType() || !f->getType()->getPointeeType().isConstQualified()) return nullptr;
+    const auto* rd = dyn_cast<CXXRecordDecl>(f->getParent());
+    if (rd == nullptr || rd->isUnion() || rd->isLambda() || sm_.isInSystemHeader(rd->getLocation())) return nullptr;
+    if (types_.owning(f)) return nullptr;
+    return f;
+  }
+  const FieldDecl* observingMember(const Expr* e) {
+    const auto* m = dyn_cast<MemberExpr>(e->IgnoreParenImpCasts());
+    return m != nullptr ? observingField(dyn_cast<FieldDecl>(m->getMemberDecl())) : nullptr;
+  }
+  // `const T* const f` som varje konstruktor initierar med något som aldrig är
+  // null (`&x`, `this`): aldrig null, som ett referensfält (STN-53).
+  bool neverNullField(const FieldDecl& f) {
+    if (!f.getType().isConstQualified()) return false;
+    const auto* rd = dyn_cast<CXXRecordDecl>(f.getParent());
+    if (rd == nullptr || !rd->hasDefinition()) return false;
+    auto nonNull = [](const Expr* e) {
+      e = e->IgnoreParenImpCasts();
+      if (isa<CXXThisExpr>(e)) return true;
+      const auto* u = dyn_cast<UnaryOperator>(e);
+      return u != nullptr && u->getOpcode() == UO_AddrOf;
+    };
+    if (const Expr* d = f.getInClassInitializer(); d != nullptr && !nonNull(d)) return false;
+    bool any = false;
+    for (const CXXConstructorDecl* c : rd->getDefinition()->ctors()) {
+      if (c->isDeleted()) continue;
+      if (c->isCopyOrMoveConstructor() && !c->isUserProvided()) continue;  // kopierar fältet
+      const CXXConstructorDecl* def = dyn_cast_or_null<CXXConstructorDecl>(c->getDefinition());
+      if (def == nullptr) return false;
+      if (def->isDelegatingConstructor()) continue;  // den andra konstruktorn sätter fältet
+      bool set = false;
+      for (const CXXCtorInitializer* i : def->inits())
+        if (i->getMember() == &f && i->isWritten()) set = nonNull(i->getInit());
+      if (!set && (f.getInClassInitializer() == nullptr)) return false;
+      if (!set && f.getInClassInitializer() != nullptr) set = true;
+      if (!set) return false;
+      any = true;
+    }
+    return any;
+  }
+  // Vägarna till de observerande pekarfälten i ett objekt av typen (fält och
+  // baser; inte genom element eller referenser).
+  void observingPaths(QualType t, std::vector<const FieldDecl*>& path, std::vector<std::vector<const FieldDecl*>>& out,
+                      int depth = 0) {
+    const CXXRecordDecl* rd = t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl();
+    if (rd == nullptr || (rd = rd->getDefinition()) == nullptr || depth > 8 || sm_.isInSystemHeader(rd->getLocation()))
+      return;
+    for (const CXXBaseSpecifier& b : rd->bases()) observingPaths(b.getType(), path, out, depth + 1);
+    for (const FieldDecl* f : rd->fields()) {
+      path.push_back(f);
+      if (observingField(f) != nullptr) out.push_back(path);
+      else if (!f->getType()->isReferenceType() && !f->getType()->isPointerType())
+        observingPaths(f->getType(), path, out, depth + 1);
+      path.pop_back();
+    }
+  }
+
   const VarDecl* localPointer(const Expr* e) const {
     const auto* dr = dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts());
     const auto* v = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
@@ -4642,6 +4743,14 @@ class LoanChecker {
     }
     if (const VarDecl* v = localPointer(e)) return {v};
     return {};
+  }
+
+  void assignObserving(const Expr* field, const Expr* value, State& s) {
+    bool nonNull = pointerNull(value, s) == Null::no;
+    for (const Place& p : trackedPlaces(field, s)) {
+      if (nonNull) setFull(p, s);
+      else setEmpty(p, s);
+    }
   }
 
   void assignPointer(const VarDecl* v, const Expr* value, State& s) {
@@ -4879,6 +4988,7 @@ class LoanChecker {
         return trackedPlaces(mc->getImplicitObjectArgument(), s);
     if (const VarDecl* v = localPointer(x)) return {{rootOf(v, Root::object), {}}};
     if (types_.owningFields().owningMember(x) != nullptr && x->isGLValue()) return trackedPlaces(x, s);  // STN-106
+    if (observingMember(x) != nullptr && x->isGLValue()) return trackedPlaces(x, s);  // P-57
     return {};
   }
 
@@ -5046,6 +5156,8 @@ class LoanChecker {
       const auto* vd = dr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
       bool origin = vd != nullptr && vd->hasLocalStorage() && !vd->getType()->isReferenceType();
       if (origin && b->getOpcode() == BO_Assign && vd->getType()->isPointerType()) assignPointer(vd, b->getRHS(), s);
+      // P-57: ett observerande pekarfält får värdets null-tillstånd.
+      if (b->getOpcode() == BO_Assign && observingMember(b->getLHS()) != nullptr) assignObserving(b->getLHS(), b->getRHS(), s);
       // `(c ? p : q) = v`: vilken som ändras är okänt, så en pekare som kan
       // bli null kan vara null efteråt (svag uppdatering).
       if (vd == nullptr && b->getOpcode() == BO_Assign && b->getLHS()->getType()->isPointerType())
@@ -5449,6 +5561,11 @@ class LoanChecker {
     // flytt som redan tömd.
     if (!f->getType()->isReferenceType() && containsUnique(f->getType()))
       initFrom({rootOf(&fd_, Root::self), {f}}, init.getInit(), s);
+    if (observingField(f) != nullptr) {  // P-57
+      Place p{rootOf(&fd_, Root::self), {f}};
+      if (pointerNull(init.getInit(), s) == Null::no) setFull(p, s);
+      else setEmpty(p, s);
+    }
   }
 
   // STN-106: ett ägande fält tar sitt objekt (new: inte null), blir null, eller

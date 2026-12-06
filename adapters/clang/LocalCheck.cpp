@@ -774,7 +774,13 @@ class TypeRules {
       // STN-106: ett ägande fält bara i en värdetyp (då godtogs klassen ovan),
       // inte i en objekttyp som inte är en värdetyp (en polymorf klass).
       if (f->getType()->isPointerType()) {
-        if (auto w = whyNotOwningField(*f, *rd)) return field + " has type " + typeName(f->getType()) + *w;
+        if (auto w = whyNotOwningField(*f, *rd)) {
+          // P-57: skälet att ett const T*-fält inte är observerande (en graf).
+          if (f->getType()->getPointeeType().isConstQualified() && owning_.problem(*f) != std::nullopt)
+            if (auto ow = whyNotObservingField(*f, *rd)) return field + " has type " + typeName(f->getType()) + *ow;
+          if (!f->getType()->getPointeeType().isConstQualified() || owning_.problem(*f) == std::nullopt)
+            return field + " has type " + typeName(f->getType()) + *w;
+        }
         return valueReason;  // klassen är ingen värdetyp av ett annat skäl
       }
       if (auto w = whyNotFieldType(f->getType())) return field + " has type " + typeName(f->getType()) + *w;
@@ -994,8 +1000,13 @@ class TypeRules {
       std::string field = "field '" + o.field->getNameAsString() + "' of " + name;
       if (o.field->isMutable()) return field + " is mutable";
       // STN-106: ett ägande pekarfält (RAII) är en del av värdet.
+      // P-57 (STN-172): ett observerande `const T*` är ett lån som kan vara null.
       if (o.type()->isPointerType()) {
-        if (auto w = whyNotOwningField(*o.field, *rd)) return field + " has type " + typeName(o.type()) + *w;
+        if (auto w = whyNotOwningField(*o.field, *rd)) {
+          if (!o.field->getType()->getPointeeType().isConstQualified() || owning_.problem(*o.field) == std::nullopt)
+            return field + " has type " + typeName(o.type()) + *w;
+          if (auto ow = whyNotObservingField(*o.field, *rd)) return field + " has type " + typeName(o.type()) + *ow;
+        }
         continue;
       }
       // S3: ett referensfält i ett aggregat är ett lånefält som aldrig är
@@ -1012,6 +1023,79 @@ class TypeRules {
     // är funktioner som granskas, och varje implicit anrop av dem är ett
     // anrop (STN-23, STN-67).
     return std::nullopt;
+  }
+
+  // P-57 (STN-172): ett observerande pekarfält `const T*`: inte ägande, T en
+  // värdetyp eller icke-polymorf objekttyp (som STN-112), inget delete av
+  // fältet i klassen, inte i en union, och T når inte klassen (en graf).
+  std::optional<std::string> whyNotObservingField(const FieldDecl& f, const CXXRecordDecl& rd) {
+    QualType t = f.getType();
+    if (t.isVolatileQualified()) return " (volatile)";
+    QualType pointee = t->getPointeeType();
+    if (!pointee.isConstQualified()) return "";
+    if (pointee.isVolatileQualified()) return "";
+    if (pointee->isVoidType() || pointee->isFunctionType() || pointee->isPointerType() || pointee->isArrayType() ||
+        pointee->isMemberPointerType())
+      return "";
+    // Bara egna klasser: en std-typs pekarfält är dess implementation
+    // (std::span<const T, N>, __normal_iterator), som STN-4 inte tolkar.
+    if (ctx_.getSourceManager().isInSystemHeader(rd.getLocation())) return "";
+    if (rd.isUnion()) return " (a pointer field in a union)";
+    if (const CXXRecordDecl* prd = pointee->getAsCXXRecordDecl();
+        prd != nullptr && prd->hasDefinition() && prd->getDefinition()->isPolymorphic())
+      return " (pointer to a polymorphic type)";
+    // Grafen före målets typ: en cykel (`A { const B* b; }`, `B { const A* a; }`)
+    // skulle annars pröva A och B om varandra utan slut.
+    if (graphReaches(pointee, rd))
+      return " (" + typeName(pointee.getUnqualifiedType()) + " reaches " + recordName(rd) +
+             ": a link in a graph, not a loan, STN-172)";
+    if (auto w = whyNotObject(pointee.getUnqualifiedType())) return *w;
+    if (deletesField(f, rd)) return " (the class deletes it)";
+    return std::nullopt;
+  }
+
+  // Når ett objekt av typen `from` klassen `target` genom fält (också
+  // referens- och pekarfält), baser eller typargument, transitivt?
+  bool graphReaches(QualType from, const CXXRecordDecl& target) {
+    std::set<const Type*> seen;
+    return graphReaches(from, target, seen);
+  }
+  bool graphReaches(QualType from, const CXXRecordDecl& target, std::set<const Type*>& seen) {
+    from = from.getNonReferenceType().getCanonicalType().getUnqualifiedType();
+    while (from->isPointerType() || from->isArrayType()) {
+      from = from->isPointerType() ? from->getPointeeType() : QualType(from->getArrayElementTypeNoTypeQual(), 0);
+      from = from.getCanonicalType().getUnqualifiedType();
+    }
+    const CXXRecordDecl* rd = from->getAsCXXRecordDecl();
+    if (rd == nullptr || (rd = rd->getDefinition()) == nullptr) return false;
+    if (rd->getCanonicalDecl() == target.getCanonicalDecl()) return true;
+    if (!seen.insert(from.getTypePtr()).second) return false;
+    for (const CXXBaseSpecifier& b : rd->bases())
+      if (graphReaches(b.getType(), target, seen)) return true;
+    for (const FieldDecl* fd : rd->fields())
+      if (graphReaches(fd->getType(), target, seen)) return true;
+    if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd))
+      for (QualType arg : typeArguments(*spec))
+        if (graphReaches(arg, target, seen)) return true;
+    return false;
+  }
+
+  // Ett delete-uttryck på fältet i någon av klassens medlemsfunktioner.
+  static bool deletesField(const FieldDecl& f, const CXXRecordDecl& rd) {
+    struct Finder : RecursiveASTVisitor<Finder> {
+      const FieldDecl& f;
+      bool found = false;
+      explicit Finder(const FieldDecl& f) : f(f) {}
+      bool VisitCXXDeleteExpr(CXXDeleteExpr* d) {
+        if (const auto* m = dyn_cast<MemberExpr>(d->getArgument()->IgnoreParenImpCasts()); m != nullptr && m->getMemberDecl() == &f)
+          found = true;
+        return true;
+      }
+    } finder(f);
+    for (const CXXMethodDecl* m : rd.methods())
+      if (const FunctionDecl* def = m->getDefinition(); def != nullptr && def->getBody() != nullptr)
+        finder.TraverseStmt(def->getBody());
+    return finder.found;
   }
 
   // STN-158: ett referensfält godtas i ett rent dataaggregat (inga egna
@@ -5157,7 +5241,19 @@ class Checker {
     auto& ctx = const_cast<ASTContext&>(types_.context());
     const Stmt* cur = e;
     for (;;) {
-      auto parents = ctx.getParents(*cur);
+      auto found = ctx.getParents(*cur);
+      std::vector<DynTypedNode> parents(found.begin(), found.end());
+      // Ett element i en klammerlista har två föräldrar: den syntaktiska
+      // listan och den semantiska konverteringen (`Ref{x.get(), 0}`, där
+      // int* blir const int*). Den semantiska säger hur värdet används.
+      if (parents.size() == 2) {
+        auto semantic = [&](const DynTypedNode& list, const DynTypedNode& cast) {
+          const auto* ic = cast.get<ImplicitCastExpr>();
+          return list.get<InitListExpr>() != nullptr && ic != nullptr && ic->getSubExpr() == cur;
+        };
+        if (semantic(parents[0], parents[1])) parents = {parents[1]};
+        else if (semantic(parents[1], parents[0])) parents = {parents[0]};
+      }
       if (parents.size() != 1) return false;
       if (const auto* vd = parents[0].get<VarDecl>()) return constTarget(vd->getType());
       const Stmt* up = parents[0].get<Stmt>();

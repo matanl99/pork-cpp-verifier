@@ -41,7 +41,8 @@ element is not translated (SLV-2).
 
 STN-3  Non-value types  [rejects]
 Pointers, references, arrays and volatile-qualified types shall not be
-value types. Owned arrays (STN-75) are storage, not values.
+value types. Owned arrays (STN-75) are storage, not values. A class with a pointer field is a value type only when the field
+is an owning field (STN-106) or an observing pointer field (STN-172).
 
 STN-4  Trusted types
 Where the trust file contains `type X`, an instance of class template X
@@ -1708,7 +1709,9 @@ A pointer reached as a field (`pr.first` of a `std::pair<const Item*,
 unsigned>`, a pointer field reached through `this` or another pointer) shall
 count as possibly null when it is dereferenced (`not-stone: loans:
 dereferences a pointer, which may be null`), unless the loan model knows it
-is not null. Pointer fields of own types are rejected by the type rules (S3);
+is not null. Pointer fields of own types are rejected by the type rules (S3),
+except owning fields (STN-106) and observing pointer fields (STN-172), whose
+null state the model follows;
 pointers inside std types are loan values (STN-39) whose null state the model
 does not follow through construction, assignment and swap, so every
 dereference of one is rejected, also in a parameter (`p.second->n` with
@@ -2470,3 +2473,59 @@ std::fstream` and `output std::fstream` (or `input std::iostream&`,
 `output std::iostream&`). Bronze gives no flow for a std::fstream (its
 content comes from outside); a std::iostream& is followed as a parameter.
 `tellg` and `tellp` are not allowed: std::fpos is not a value type.
+STN-172  Observing pointer fields  [allows]
+A field `const T*` (also `const T* const`) of a class C declared in the
+project, where T is a value type or a non-polymorphic object type (as
+STN-112) and the field is not an owning field (STN-106) and is not the
+operand of a delete-expression in a member function of C, shall be an
+observing pointer field. C is then a value type that bears loans (STN-39),
+as with a loan field (STN-158), whether C is a plain data aggregate or has
+member functions: braced initialization, construction and assignment give
+the field what the pointer borrows (STN-112), a copy holds the same loans,
+and STN-159 applies to assignment. A member function or constructor that
+stores a pointer parameter (or what a parameter borrows) in the field stores
+that loan in `*this`, and at a call (`d.Set(&s)`, `Drawable d(&s)`,
+`return Drawable(&s)`) the object borrows what the argument borrows for as
+long as it lives; a callee without a summary (no definition in the analysed
+sources) stores every pointer argument's loan in the object.
+Null: the field may be null wherever it is read, also at entry to a member
+function and in a parameter, and no requirement on callers is made for it.
+A test (`f != nullptr`, `if (f)`) or an assignment of a pointer that is not
+null (`&x`, `this`) makes it non-null on that path, until the field is
+assigned something that may be null, or a call may write it: a call whose
+summary says it may set the field to null (`Set(nullptr)`), a call without
+a summary that may write the object, and a call that reaches a port
+(STN-54), since the implementation may hold a reference back to the object.
+A dereference (`*f`, `f->m`) of a field that may be null is rejected
+(`not-stone: loans: dereferences a pointer, which may be null`). A field
+`const T* const` of a class that is not an aggregate, which every
+constructor that does not delegate initializes with `&x` for an x that is
+not part of the object (in its member initializer list or by the default
+member initializer), is never null; in an aggregate (`A{nullptr}`) it may
+be null.
+Null is followed per path through what the function itself sees. A call
+that may set the field to null through another way to the same object (a
+`Holder&` with a reference to it, whose `poke()` calls `d.Set(nullptr)`)
+does not make the field may-null in the method: the caller cannot make the
+two refer to one object: a local with a reference field to a value type
+is rejected, and passing the object together with a holder of a
+reference to it is rejected by the alias rule of STN-53.
+A field shall not be given a pointer into the object itself (`this`, `&m`
+for a member m, or what a member borrows): a copy would borrow the
+original (`not-stone: initializer of 'f' uses *this`, `stores a loan of
+'*this.m' in '*this.f'`).
+In a class template, the field and T are checked per instance; a target
+type that is not complete where the instance is checked is rejected.
+Not allowed, as before (`has type const T *`): a field `T*` with a
+non-const target, `void*`, a pointer to a pointer, a function, a member or
+an array; a pointer field in a union or in a std type; and a field whose
+target type reaches C through fields (also reference and pointer fields),
+bases or type arguments, also through other types (`struct Node { const
+Node* parent; }`, `A { const B* b; }` with `B { const A* a; }`): that is a
+link in a graph, and ownership and lifetime there are not loans (`not-stone:
+... (B reaches A: a link in a graph, not a loan, STN-172)`). Arithmetic,
+indexing, ordering and delete through the field are rejected as for any
+pointer (STN-39, STN-62).
+Bronze does not follow such fields (the function is not computed), and
+Silver does not translate them yet (`not silver: cannot translate to C:
+type const T * is not supported`).
