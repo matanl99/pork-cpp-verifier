@@ -1018,3 +1018,14 @@ only T v[N]), so the bytes give the same values; floating point is IEC 559
 in the prover, as the assumption `iec559 T` says. The flow oracle (docs/
 bronze.md) shall hold the floating-point inputs of its two runs equal bit
 for bit, not with ==: code that reads the bits tells +0.0 from -0.0.
+
+SLV-102  Aggregate initialisation with parentheses, local type aliases
+An aggregate initialised with parentheses (`Label("tag")`, `int a[3](1,
+2)`, [dcl.init.general]) shall be translated as the same initialisation
+with braces: the given fields or elements in order, an omitted field with
+its default member initialiser or value-initialised, the rest of an array
+as its filler. Narrowing and the lifetime of temporaries do not change the
+values in C. A union initialised with parentheses is not translated yet. A
+local type alias (`using T = ...;`, `typedef ... T;`) gives no C code: the
+type it names is used where the alias is used.
+

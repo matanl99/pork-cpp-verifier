@@ -5442,6 +5442,7 @@ class Translator {
     if (isa<CallExpr>(e)) return call(*llvm::cast<CallExpr>(e));
     if (const auto* c = dyn_cast<CXXConstructExpr>(e)) return construct(*c);
     if (const auto* i = dyn_cast<InitListExpr>(e)) return initList(*i);
+    if (const auto* pl = dyn_cast<CXXParenListInitExpr>(e)) return parenListInit(*pl);
     if (isa<ImplicitValueInitExpr>(e)) return zero(e->getType());
     if (isa<UnaryExprOrTypeTraitExpr>(e)) {
       Expr::EvalResult r;
@@ -6524,37 +6525,56 @@ class Translator {
 
   Text initList(const InitListExpr& il) {
     if (il.isTransparent()) return expr(il.getInit(0));
-    QualType t = il.getType();
+    std::vector<const Expr*> inits(il.inits().begin(), il.inits().end());
+    return aggregateInit(il.getType(), inits, il.hasArrayFiller() ? il.getArrayFiller() : nullptr);
+  }
+
+  // SLV-102: `Label("tag")`, `int a[3](1, 2)` ([dcl.init.general]/16.6.2.2):
+  // samma fält som `Label{"tag"}`. Clang fyller i de utelämnade fälten
+  // (standardinitierare eller värdeinitiering) som i listan. Skillnaderna
+  // (narrowing tillåts, en temporär får inte längre livstid) syns inte i C:
+  // konverteringarna står i trädet, och referensfält avböjs som för listan.
+  Text parenListInit(const CXXParenListInitExpr& pl) {
+    QualType t = pl.getType();
+    if (t->isUnionType()) return fail("aggregate initialisation with parentheses of a union (not translated yet)");
+    std::vector<const Expr*> inits(pl.getInitExprs().begin(), pl.getInitExprs().end());
+    return aggregateInit(t, inits, pl.getArrayFiller());
+  }
+
+  // Ett aggregat av typen t från dess initierare (InitListExpr eller
+  // CXXParenListInitExpr): för en array elementen och fyllnaden, för en
+  // klass alla fält i ordning.
+  Text aggregateInit(QualType t, const std::vector<const Expr*>& inits, const Expr* filler) {
+    unsigned count = static_cast<unsigned>(inits.size());
     // std::array<T, N>{...}: listan för det enda fältet (T[N]) är structen.
     if (stdArraySpec(t) != nullptr && ownedArray(t) != nullptr) {
       // SLV-79: std::array<T, 0>{}: fältet är en tom struct i libstdc++ (inga element att initiera).
-      if (il.getNumInits() == 0 || ownedArray(t)->getSize() == 0) return zero(t);
-      if (il.getNumInits() != 1) return fail("initializer list of " + t.getAsString());
-      return expr(il.getInit(0));
+      if (count == 0 || ownedArray(t)->getSize() == 0) return zero(t);
+      if (count != 1) return fail("initializer list of " + t.getAsString());
+      return expr(inits[0]);
     }
     if (const ConstantArrayType* at = ctx_.getAsConstantArrayType(t)) {
       // SLV-44: `{1, 2}` för int[3]. Saknade element är fyllnaden; är den
       // värdeinitiering räcker C:s egen nollfyllnad.
       TRY(ct, cType(t));
       std::uint64_t n = at->getSize().getZExtValue();
-      const Expr* filler = il.hasArrayFiller() ? il.getArrayFiller() : nullptr;
       bool zeroFill = filler == nullptr || isa<ImplicitValueInitExpr>(filler);
       std::string parts;
       for (std::uint64_t k = 0; k < n; ++k) {
-        if (k >= il.getNumInits() && zeroFill) break;
+        if (k >= count && zeroFill) break;
         if (k >= 4096) return fail("array initializer with more than 4096 elements");
-        TRY(x, expr(k < il.getNumInits() ? il.getInit(static_cast<unsigned>(k)) : filler));
+        TRY(x, expr(k < count ? inits[k] : filler));
         parts += (parts.empty() ? "" : ", ") + x;
       }
       if (parts.empty()) return "(" + ct + "){0}";
       return "(" + ct + "){{" + parts + "}}";
     }
     if (t.getCanonicalType()->getAsCXXRecordDecl() == nullptr) {
-      if (il.getNumInits() == 0) return zero(t);
-      return expr(il.getInit(0));
+      if (count == 0) return zero(t);
+      return expr(inits[0]);
     }
     TRY(ct, cType(t));
-    if (il.getNumInits() == 0) return "(" + ct + "){0}";
+    if (count == 0) return "(" + ct + "){0}";
     // Den platta C-structen (allFields) har basens fält först, men listan har
     // basen som ett eget element: positionerna skulle inte stämma (SLV-2).
     if (t.getCanonicalType()->getAsCXXRecordDecl()->getNumBases() != 0)
@@ -6565,7 +6585,7 @@ class Translator {
       if (f->getType()->isReferenceType())
         return fail("initializer list of a class with a reference field (not translated yet)");
     std::string parts;
-    for (const Expr* i : il.inits()) {
+    for (const Expr* i : inits) {
       TRY(x, expr(i));
       parts += (parts.empty() ? "" : ", ") + x;
     }
@@ -6801,8 +6821,14 @@ class Translator {
         if (isa<StaticAssertDecl>(decl)) continue;  // STN-64
         if (isa<UsingDecl, UsingDirectiveDecl>(decl)) continue;  // STN-81: bara namnuppslagning
         if (localDataStruct(*decl)) continue;  // STN-14: typen skrivs av cType som andra structar
+        // SLV-102: `using T = ...;`, `typedef ... T;`: ingen C-kod, cType ser
+        // igenom aliaset där det används. (En variabel längd har Stone avböjt.)
+        if (isa<TypedefNameDecl>(decl)) continue;
         const auto* vd = dyn_cast<VarDecl>(decl);
-        if (vd == nullptr) return fail("local declaration");
+        if (vd == nullptr)
+          return fail("local declaration of " + std::string(decl->getDeclKindName()) + " " +
+                      (isa<NamedDecl>(decl) ? "'" + cast<NamedDecl>(decl)->getNameAsString() + "' " : "") +
+                      "is not supported; move it out of the function");
         TRY(v, local(*vd));
         out += at + v;
         // SLV-74: en lokal med egen destruktor förstörs vid blockets slut.
