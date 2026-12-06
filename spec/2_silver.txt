@@ -1029,3 +1029,19 @@ values in C. A union initialised with parentheses is not translated yet. A
 local type alias (`using T = ...;`, `typedef ... T;`) gives no C code: the
 type it names is used where the alias is used.
 
+SLV-103  std::priority_queue
+A std::priority_queue<T, std::vector<T>, Compare> shall be translated as
+the C struct of its std::vector (size and elements, within --vector-bound
+and --vector-growth): push and emplace add an element at the end (emplace
+with two arguments builds a std::pair), top() is an element that no other
+element orders after under Compare, and pop() removes that element. top()
+and pop() on an empty queue are `not silver: precondition of
+'std::priority_queue::top': !empty()` ([priqueue.members]). Compare shall
+be std::less or std::greater (`<T>`, `<>`, std::ranges::) over integers,
+enumerations or std::pair of them, ordered lexicographically. std::less_equal,
+std::greater_equal, std::equal_to and std::not_equal_to are not a strict
+weak ordering ([alg.sorting]) and are refused with that reason; other
+comparators, element types and containers are not translated yet. The
+model keeps the elements in the order they came, not as a heap: only the
+values and the size are visible outside.
+

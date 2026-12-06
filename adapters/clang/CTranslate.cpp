@@ -478,6 +478,16 @@ bool stablePath(const Expr* e) {
   }
   return false;
 }
+// SLV-103: std::priority_queue<T, C, Compare>.
+const ClassTemplateSpecializationDecl* priorityQueueSpec(const CXXRecordDecl* rd) {
+  const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(rd);
+  if (spec == nullptr || spec->getSpecializedTemplate()->getQualifiedNameAsString() != "std::priority_queue")
+    return nullptr;
+  return spec;
+}
+const ClassTemplateSpecializationDecl* priorityQueueSpec(QualType t) {
+  return priorityQueueSpec(t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
+}
 // Namnet i meddelanden: "std::vector" eller "std::string".
 std::string sequenceName(const ClassTemplateSpecializationDecl& spec) {
   return stringSpec(&spec) != nullptr ? "std::string" : "std::vector";
@@ -2464,6 +2474,7 @@ class Translator {
                       ", whose move runs a user-provided move constructor (not translated yet)");
     if (const auto* spec = optionalSpec(rd)) return optionalStruct(*spec);
     if (const auto* spec = sequenceSpec(rd)) return vectorStruct(*spec);
+    if (const auto* spec = priorityQueueSpec(rd)) return priorityQueueStruct(*spec);
     if (const auto* spec = variantSpec(rd)) return variantStruct(*spec);
     if (const auto* spec = tupleSpec(rd)) return tupleStruct(*spec);
     if (const auto* spec = uniqueSpec(ctx_.getCanonicalTagType(rd))) return uniqueStruct(*spec);
@@ -3792,6 +3803,116 @@ class Translator {
              quoted(vectorMessage(seq, member)) + "); &" + o + ".data[" + ix + "]; }))";
     }
     return "(*(__CPROVER_assert(" + cond + ", " + quoted(vectorMessage(seq, member)) + "), &" + o + ".data[" + slot + "]))";
+  }
+
+  // SLV-103: std::priority_queue<T, std::vector<T>, Compare> är vektorns
+  // struct ({ size, data[N] }), elementen i den ordning de kom. top() är ett
+  // största element enligt jämföraren (det första av dem; vilket av flera
+  // lika som C++ ger är ospecificerat men de är lika i ordningen), pop() tar
+  // bort det genom att flytta det sista elementet dit. Ingen heap: bara
+  // värdena och storleken syns utåt. Jämföraren: std::less eller
+  // std::greater (<T>, <>, std::ranges::) på heltal, enum och std::pair av
+  // dem; annat avböjs.
+  struct QueueOrder {
+    QualType element;
+    bool greater;
+  };
+
+  Text queueOrderLess(QualType t, const std::string& a, const std::string& b) {
+    t = t.getCanonicalType().getUnqualifiedType();
+    if (t->isIntegralOrEnumerationType()) return "(" + a + " < " + b + ")";
+    if (const auto* spec = tupleSpec(t); spec != nullptr && spec->getName() == "pair") {
+      std::vector<QualType> el = tupleElements(*spec);
+      TRY(f, queueOrderLess(el[0], a + ".first", b + ".first"));
+      TRY(r, queueOrderLess(el[0], b + ".first", a + ".first"));
+      TRY(g, queueOrderLess(el[1], a + ".second", b + ".second"));
+      return "(" + f + " || (!" + r + " && " + g + "))";
+    }
+    return fail("std::priority_queue of " + t.getAsString() +
+                " (the model orders integers, enumerations and std::pair of them; not translated yet)");
+  }
+
+  std::expected<QueueOrder, std::string> queueOrder(const ClassTemplateSpecializationDecl& spec) {
+    const TemplateArgumentList& args = spec.getTemplateArgs();
+    QualType element = args[0].getAsType();
+    if (vectorSpec(args[1].getAsType()) == nullptr)
+      return std::unexpected("std::priority_queue over " + args[1].getAsType().getAsString() +
+                             " (the model is over std::vector; not translated yet)");
+    QualType cmp = args[2].getAsType().getCanonicalType();
+    const CXXRecordDecl* rd = cmp->getAsCXXRecordDecl();
+    std::string name = rd != nullptr ? rd->getQualifiedNameAsString() : "";
+    std::string shown = rd != nullptr ? recordName(*rd) : cmp.getAsString();
+    if (name == "std::less" || name == "std::ranges::less") return QueueOrder{element, false};
+    if (name == "std::greater" || name == "std::ranges::greater") return QueueOrder{element, true};
+    // [alg.sorting]: jämföraren ska vara en strikt svag ordning; <=, >=, == och
+    // != är inte det (a <= a är sant), så kön är odefinierad.
+    for (const char* bad : {"less_equal", "greater_equal", "equal_to", "not_equal_to"})
+      if (name == std::string("std::") + bad || name == std::string("std::ranges::") + bad)
+        return std::unexpected("std::priority_queue with the comparator " + shown +
+                               ", which is not a strict weak ordering ([alg.sorting])");
+    return std::unexpected("std::priority_queue with the comparator " + shown +
+                           " (the model knows std::less and std::greater; not translated yet)");
+  }
+
+  Text priorityQueueStruct(const ClassTemplateSpecializationDecl& spec) {
+    auto order = queueOrder(spec);
+    if (!order) return fail(order.error());
+    TRY(name, cType(spec.getTemplateArgs()[1].getAsType()));
+    std::string h = optionalHelper(name);
+    if (types_.contains(h + "__best")) return name;
+    types_.insert(h + "__best");
+    out_.assumptions.insert("std::priority_queue size <= " + std::to_string(options_.vectorBound));
+    TRY(et, cType(order->element));
+    // Index för ett största element: det första b där inget senare är större.
+    TRY(lt, order->greater ? queueOrderLess(order->element, "o->data[i]", "o->data[b]")
+                           : queueOrderLess(order->element, "o->data[b]", "o->data[i]"));
+    out_.decls.emplace_back(h + "__best", "static unsigned long " + h + "__best(const " + name +
+                                              "* o)\n{\n  unsigned long b = 0;\n  for (unsigned long i = 1; i < o->size && i < " +
+                                              bound() + "; ++i)\n    if (" + lt + ") b = i;\n  return b;\n}\n");
+    return name;
+  }
+
+  Text priorityQueueCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first,
+                         const ClassTemplateSpecializationDecl& spec) {
+    TRY(name, cType(ctx_.getCanonicalTagType(&spec)));
+    std::string h = optionalHelper(name);
+    std::string member = memberName(md);
+    const std::string q = "std::priority_queue";
+    QualType vt = spec.getTemplateArgs()[0].getAsType();
+    if (isThis(object)) return fail(q + " as 'this'");
+    TRY(o, objectExpr(object));
+    unsigned nargs = c.getNumArgs() - first;
+    if (member == "size" && nargs == 0) return o + ".size";
+    if (member == "empty" && nargs == 0) return "(" + o + ".size == 0)";
+    if (!isPath(object)) return fail(q + "::" + member + " on a temporary");
+    std::string nonEmpty = "__CPROVER_assert(" + o + ".size > 0, " + quoted("precondition of '" + q + "::" + member + "': !empty()") + ")";
+    if (member == "top" && nargs == 0) return "(*({ " + nonEmpty + "; &" + o + ".data[" + h + "__best(&" + o + ")]; }))";
+    if (member == "pop" && nargs == 0)
+      return "({ " + nonEmpty + "; " + o + ".data[" + h + "__best(&" + o + ")] = " + o + ".data[" + o + ".size - 1]; " + o +
+             ".size = " + o + ".size - 1; (void)0; })";
+    std::string x;
+    if (member == "push" && nargs == 1) {
+      TRY(v, optionalPayload(c.getArg(first), vt));
+      x = v;
+    } else if (member == "emplace" && nargs == 1 &&
+               (ctx_.hasSameType(c.getArg(first)->getType().getNonReferenceType().getUnqualifiedType().getCanonicalType(),
+                                 vt.getCanonicalType()) ||
+                (c.getArg(first)->getType()->isArithmeticType() && vt->isArithmeticType() && !vt->isEnumeralType()))) {
+      TRY(v, optionalPayload(c.getArg(first), vt));
+      x = v;
+    } else if (const auto* pair = tupleSpec(vt); member == "emplace" && nargs == 2 && pair != nullptr &&
+                                                 pair->getName() == "pair") {
+      // emplace(a, b) för ett std::pair: pair(a, b), med konverteringarna (SLV-71).
+      std::vector<QualType> el = tupleElements(*pair);
+      TRY(ct, cType(vt));
+      TRY(a, convertedTo(c.getArg(first), el[0]));
+      TRY(b, convertedTo(c.getArg(first + 1), el[1]));
+      x = "(" + ct + "){" + a + ", " + b + "}";
+    } else {
+      return fail(q + "::" + member + " with these arguments (not translated yet)");
+    }
+    return "(__CPROVER_assert(" + o + ".size < " + bound() + ", " + quoted(vectorGrowMessage(q)) + "), " + o + ".data[" +
+           o + ".size] = " + x + ", " + o + ".size = " + o + ".size + 1)";
   }
 
   Text vectorCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first,
@@ -6151,6 +6272,8 @@ class Translator {
         return stringCall(c, *md, object, first, *spec);
       if (const auto* spec = vectorSpec(md->getParent()))
         return vectorCall(c, *md, object, first, *spec);
+      if (const auto* spec = priorityQueueSpec(md->getParent()))
+        return priorityQueueCall(c, *md, object, first, *spec);
       if (silverSpanSpec(ctx_.getCanonicalTagType(md->getParent())) != nullptr)
         return spanCall(c, *md, object, first);
       if (viewSpec(ctx_.getCanonicalTagType(md->getParent())) != nullptr) return viewCall(c, *md, object, first);
@@ -6439,6 +6562,14 @@ class Translator {
         }
       }
       return fail("constructor of " + recordName(*ctor->getParent()));
+    }
+    if (priorityQueueSpec(ctor->getParent()) != nullptr) {
+      if (ctor->isCopyOrMoveConstructor() && c.getNumArgs() == 1) return expr(c.getArg(0));
+      // Utan argument (jämföraren och behållaren som standardargument): tom.
+      bool defaults = true;
+      for (const Expr* a : c.arguments()) defaults = defaults && isa<CXXDefaultArgExpr>(a);
+      if (defaults) return zero(c.getType());
+      return fail("std::priority_queue constructor with arguments (not translated yet)");
     }
     if (const auto* spec = sequenceSpec(ctor->getParent())) {
       if (ctor->isCopyOrMoveConstructor() && c.getNumArgs() == 1) return expr(c.getArg(0));
