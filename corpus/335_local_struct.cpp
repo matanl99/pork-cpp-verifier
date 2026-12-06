@@ -77,8 +77,9 @@ int local_struct_uninitialized() {
   return q.a;
 }
 
-// rules: STN-14
-// expect: not-stone: local variable 'q' has type Q (field 'p' of Q has type int *)
+// Pekarfältet är tillåtet (STN-172); lånemodellen vet inte att q.p är satt.
+// rules: STN-14, STN-172
+// expect: not-stone: loans: dereferences a pointer, which may be null
 int local_struct_pointer(int v) {
   struct Q {
     int* p;

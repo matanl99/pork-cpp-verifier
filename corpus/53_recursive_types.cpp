@@ -40,8 +40,10 @@ struct WithPointer {
   std::vector<WithPointer> more;
 };
 
-// rules: STN-63, STN-3
-// expect: not-stone: parameter 'w' has type const WithPointer & (field 'p' of WithPointer has type int *)
+// Ett pekarfält gör inte längre typen till annat än en värdetyp med lån (STN-172);
+// Silver översätter inte pekarfältet.
+// rules: STN-63, STN-172
+// expect: stone: not silver: cannot translate to C: type int * is not supported
 int first(const WithPointer& w) { return static_cast<int>(w.more.size()); }
 
 // Samma typ två gånger utan rekursion är ingen rekursion.
