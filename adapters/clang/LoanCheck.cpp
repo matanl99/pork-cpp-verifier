@@ -4721,7 +4721,10 @@ class LoanChecker {
     }
     auto member = [&](const Expr* x, const char* name) -> const Expr* {
       const auto* mc = dyn_cast<CXXMemberCallExpr>(x->IgnoreParenImpCasts());
-      if (mc == nullptr || mc->getNumArgs() != 0 || mc->getMethodDecl()->getNameAsString() != name) return nullptr;
+      // P-56: getMethodDecl() är null för ett anrop genom en medlemspekare, `(s.*pm)()`.
+      if (mc == nullptr || mc->getNumArgs() != 0 || mc->getMethodDecl() == nullptr ||
+          mc->getMethodDecl()->getNameAsString() != name)
+        return nullptr;
       const Expr* o = mc->getImplicitObjectArgument();
       return viewType(o->getType()) ? o : nullptr;
     };
