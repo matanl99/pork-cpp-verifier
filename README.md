@@ -95,13 +95,13 @@ depends on log_level, which PORK_DEPENDS does not allow` and exits with
 status 1.
 
 On a terminal the verdict words are coloured and an emoji stands before the
-function name: `🏰 f: stone`, `🥉 f: bronze` and `🥈 f: silver` in green,
+function name: `🗿 f: stone`, `🥉 f: bronze` and `🥈 f: silver` in green,
 `👹 f: not-stone` in red and `📦 f: trusted` in yellow. The emoji shows the
-level reached, and a level that fell after it is bold (`🏰 f: stone: not
+level reached, and a level that fell after it is bold (`🗿 f: stone: not
 bronze: …`); ⏳ before `not silver` means the prover gave no answer
 (timeout, out of memory). On stderr `🛑 error:`, `🔶 warning:` and
 `💥 pork:` (pork itself stops). `--verdict=emoji` leaves out the verdict
-word (`🏰 f:`, `👹 f: reason`, `🔶 the condition has no effect`),
+word (`🗿 f:`, `👹 f: reason`, `🔶 the condition has no effect`),
 `--verdict=word` leaves out the emojis, and `--verdict=both` (default) shows
 both. `--color=never` turns colour and emojis off and `--color=always` turns
 them on also when the output is not a terminal; stdout and stderr are

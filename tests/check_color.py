@@ -64,7 +64,7 @@ def main():
     if ESC in out or out.replace("\n", "") != (plain.stdout + plain.stderr).replace("\n", "") and ESC in out:
         errors.append("--color=never on a terminal has escape sequences")
     out, _ = run_pty(cmd, env)
-    if "\x1b[31mnot-stone\x1b[0m" not in out or "\x1b[32mstone\x1b[0m" not in out or "\U0001F3F0 " not in out:
+    if "\x1b[31mnot-stone\x1b[0m" not in out or "\x1b[32mstone\x1b[0m" not in out or "\U0001F5FF " not in out:
         errors.append(f"auto on a terminal is not coloured:\n{out!r}")
     out, _ = run_pty(cmd, {**env, "NO_COLOR": "1"})
     if ESC in out:

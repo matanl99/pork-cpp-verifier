@@ -21,7 +21,7 @@ enum class Mark { stone, bronze, silver, notStone, trusted, timeout, error, warn
 
 const char* emoji(Mark m) {
   switch (m) {
-    case Mark::stone: return "\U0001F3F0";     // 🏰
+    case Mark::stone: return "\U0001F5FF";     // 🗿
     case Mark::bronze: return "\U0001F949";    // 🥉
     case Mark::silver: return "\U0001F948";    // 🥈
     case Mark::notStone: return "\U0001F479";  // 👹
@@ -141,7 +141,7 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
   if (look.emojis()) out_ << emoji(p.mark) << ' ';
   out_ << f.name << ':';
   if (look.words()) out_ << ' ' << p.word << p.rest;
-  else out_ << (p.rest.starts_with(": ") ? p.rest.substr(1) : p.rest);  // `🏰 parse: not bronze: …`
+  else out_ << (p.rest.starts_with(": ") ? p.rest.substr(1) : p.rest);  // `🗿 parse: not bronze: …`
   out_ << '\n';
   if (f.loans) {
     out_ << "  loans: ";

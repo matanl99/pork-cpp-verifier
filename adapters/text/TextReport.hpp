@@ -20,7 +20,7 @@ namespace pork {
 //   fil:rad:kolumn: error: 'namn' is marked pork::stone but is not-stone: orsak
 //
 // Med färg (--color) får domordet färg och en emoji före namnet
-// (`fil:rad:kolumn: 🏰 namn: stone`), och nyckelorden på err en emoji före
+// (`fil:rad:kolumn: 🗿 namn: stone`), och nyckelorden på err en emoji före
 // (`🔶 warning:`). --verdict väljer emoji, ord eller båda; utan färg är raden
 // alltid som ovan.
 enum class VerdictStyle { both, emoji, word };
