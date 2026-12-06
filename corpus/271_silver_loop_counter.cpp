@@ -30,7 +30,7 @@ int for3() {
   return s;
 }
 
-// P-15: antalet varv står i koden (4), så räknarens gräns är 4.
+// Antalet varv står i koden (4), så räknarens gräns är 4.
 // rules: SLV-81
 // expect: silver: assuming loop at line 38: 4 iterations
 int for4() {
@@ -101,7 +101,7 @@ int range3(const std::array<int, 3>& a) {
   return s;
 }
 
-// P-15: fyra element i typen, så räknarens gräns är 4.
+// Fyra element i typen, så räknarens gräns är 4.
 // rules: SLV-81
 // expect: silver: assuming loop at line 109: 4 iterations
 int range4(const std::array<int, 4>& a) {

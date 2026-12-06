@@ -161,7 +161,7 @@ TEST(Classify, AssumedTypesDoNotRescueNonStone) {
   EXPECT_EQ(run({f}).at("usr:f"), Verdict::notStone("uses global"));
 }
 
-// P-30 (STN-17): en lokal utan initierare som T&-argument. Den anropades
+// STN-17: en lokal utan initierare som T&-argument. Den anropades
 // faktum om parametern avgör; utan faktum underkänns anroparen.
 namespace {
 FunctionFacts passesUnassigned(const std::string& name, const std::string& callee, unsigned index) {
@@ -199,7 +199,7 @@ TEST(Classify, OutArgumentWithoutFactIsNotStone) {
             Verdict::notStone("local variable 'x' without initializer is passed to 'set', which does not write it"));
 }
 
-// P-31 över enheter (STN-89): lånemodellen antog att den anropade behåller
+// Över enheter (STN-89): lånemodellen antog att den anropade behåller
 // ett std::unique_ptr<T>&-argument; den anropades keptOwners avgör.
 namespace {
 FunctionFacts passesOwner(const std::string& name, const std::string& callee, unsigned index) {

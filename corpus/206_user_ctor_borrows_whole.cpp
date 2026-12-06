@@ -4,7 +4,7 @@
 // v[0]; h.grow(); return r;` Stone och läste frigjort minne. Nu fälls det
 // två gånger om: `type X` gäller bara bibliotekstyper, så Holder prövas på
 // sitt pekarfält (STN-4), och dold kod tar bort tilliten för projektets
-// funktioner (STN-128). Sedan P-57b är pekarfältet ett lån (STN-172): det
+// funktioner (STN-128). Sedan STN-172 är pekarfältet ett lån: det
 // som fäller fallen är de dolda kropparna, och lånemodellen när konstruktorn
 // saknar sammanfattning.
 // Hittat i en granskning (stödmatrisen, false_stone_trusted_holder_mutation).

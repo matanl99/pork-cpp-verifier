@@ -120,7 +120,7 @@ int call_both_read(const Reader& r, const Context& c) { return both_read(r, c); 
 
 // peek skriver inte genom game_ (STN-109), men Mover har en port: anropet når
 // den. Det är det enda anropet i uttrycket och resten är en literal, så det
-// godtas (P-40, P-52); Silver hittar att + 1 kan svämma över.
+// godtas; Silver hittar att + 1 kan svämma över.
 // rules: STN-53, STN-54, STN-109, STN-21
 // expect: stone: not silver: arithmetic overflow
 int peek_in_expression(const Mover& m) { return m.peek() + 1; }
@@ -186,7 +186,7 @@ void local_board(ISink& s) { Board b; b.cells.push_back(Cell{0}); Cell& c = b.ce
 void field_alias(Board& b, ISink& s) { Cell& c = b.spare; s.flush(); c.v = 1; }
 
 // Även en const-metod på en port: enda sidoeffekten, och resten är en
-// literal (STN-21, P-40). Utan kontrakt för level inte Silver.
+// literal (STN-21). Utan kontrakt för level inte Silver.
 // rules: STN-54, STN-20, STN-21
 // expect: stone: not silver:
 int level_in_expression(const ISink& s) { return s.level() + 1; }

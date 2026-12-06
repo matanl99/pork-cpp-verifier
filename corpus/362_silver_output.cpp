@@ -60,7 +60,7 @@ std::ostream& operator<<(std::ostream& out, const Age& g) { return out << g.valu
 // expect: stone: not silver: cannot translate to C: a user inserter
 void print_age(const Age& g) { std::cout << g << '\n'; }
 
-// P-53: std::println till std::cout blir argumentens utvärdering, som till
+// std::println till std::cout blir argumentens utvärdering, som till
 // stdout; till en std::ostream&-parameter översätts den inte än (som `<<`).
 // rules: STN-170
 // expect: stone: not silver: arithmetic overflow on signed * in w * h

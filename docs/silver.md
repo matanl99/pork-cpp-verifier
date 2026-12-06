@@ -104,7 +104,7 @@ Betrodd typ (`type std::vector`, `type std::allocator`, `std::vector::*`). Model
 begränsad: `struct { unsigned long size; T data[N + G]; }` med N = `--vector-bound`
 (standard 16) och G = `--vector-growth` (standard 8, SLV-85). Harnessen antar
 `size <= N` för indata, och ett bevis redovisas som `assuming std::vector size <= N`.
-Antagandena läggs bara på fält som programmet kan läsa (SLV-98, P-22): en getter som
+Antagandena läggs bara på fält som programmet kan läsa (SLV-98): en getter som
 bara läser `version` får inga antaganden om klassens vektorer, och en vektor vars element
 inte läses får bara `size <= N`.
 Funktionen får växa en vektor till N + G element; mer är ett fynd. Det är samma

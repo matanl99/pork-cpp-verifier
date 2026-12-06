@@ -1,4 +1,4 @@
-// P-30 (STN-17): en lokal utan initierare får sitt värde som T&-argument till
+// STN-17: en lokal utan initierare får sitt värde som T&-argument till
 // en egen funktion som skriver hela parametern på varje väg innan den läser
 // den. En struct med bara skalära fält (`P p;`) godtas på samma villkor, fält
 // för fält. Ingen std-header: körningarna går också under MSan.

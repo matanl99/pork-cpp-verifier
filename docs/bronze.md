@@ -117,7 +117,7 @@ delar av ett värde. Kod som aldrig nås rapporteras inte.
    är okänd kod (`tests/data/flow/10_lambda.cpp`). Samma gäller en
    `const`-lokal lambda och en lambda som anropas direkt (`[a] { .. }()`).
    Ett anrop av en lokal lambda vars kropp går att följa använder i stället
-   kroppens eget flöde (P-46, `tests/data/flow/25_lambda_body.cpp`): fångster
+   kroppens eget flöde (`tests/data/flow/25_lambda_body.cpp`): fångster
    per referens är utdataparametrar, per värde och lambdans parametrar
    indata, så det kroppen skriver på alla vägar skrivs helt och resultatet
    beror bara på det kroppen läser. Inte för `mutable`, `[this]`,
@@ -129,7 +129,7 @@ delar av ett värde. Kod som aldrig nås rapporteras inte.
    en lokal på unionen av det den tilldelas (`&plats`, nullptr, `c ? x : y`,
    en sådan parameter). Pekarens eget värde är bara vilket objekt (det som
    valde det: index i `&a[i]`, villkor i `c ? &x : &y`), inte målets värde
-   när adressen togs (P-45): `int x = a; const int* q = &x; x = b; return
+   när adressen togs: `int x = a; const int* q = &x; x = b; return
    *q;` beror på `b`. Där pekarens värde lämnas vidare (argument, kopia,
    retur) följer målens värden just då med, så `rd(q)` efter `x = b` beror på
    `b`. En pekare med annat mål (ett anrop, en annan lokal

@@ -311,7 +311,7 @@ TEST_F(CachingProverTest, TimeoutDoesNotOverwriteAnAnswerSavedMeanwhile) {
   EXPECT_EQ(inner.calls, 0);
 }
 
-// P-54: ett svar med en anmärkning (lösaren kraschade, minisat svarade)
+// Ett svar med en anmärkning (lösaren kraschade, minisat svarade)
 // gäller körningen och sparas inte; anmärkningen går igenom cachen.
 TEST_F(CachingProverTest, AnswerWithANoteIsNotSaved) {
   inner.note = "cadical crashed (SIGABRT), proved with minisat";

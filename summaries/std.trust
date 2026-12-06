@@ -79,7 +79,7 @@ type std::unexpected
 std::unexpected::*
 type std::span
 std::span::*
-# P-7: en vy (gsl::Pointer, lånevärde) över ett intervall, som span.
+# En vy (gsl::Pointer, lånevärde) över ett intervall, som span.
 # Raderna i std.txt säger vad konstruktorn och begin/end gör.
 type std::ranges::subrange
 std::ranges::subrange::*
@@ -168,7 +168,7 @@ std::runtime_error::*
 type std::out_of_range
 type std::bad_optional_access
 
-# --- Formaterad utskrift (STN-170, P-51; beslut 2026-12-05) ---------------
+# --- Formaterad utskrift (STN-170) ---------------------------------------
 # Betrodda, men bara för argument som std formaterar utan användarens kod
 # (skalärer utom pekare, std::string, std::string_view, literaler), med en
 # literal som formatsträng och stdout/stderr som enda FILE*. Det prövar

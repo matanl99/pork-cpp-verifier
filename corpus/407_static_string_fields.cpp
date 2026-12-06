@@ -1,4 +1,4 @@
-// P-60 (STN-172): en strängliteral, eller en constexpr-pekare till en, som
+// STN-172: en strängliteral, eller en constexpr-pekare till en, som
 // startvärde för ett `const char*`-fält. Pekaren lånar statiskt minne som
 // lever hela programmet och aldrig ändras.
 // std-trust: builtin

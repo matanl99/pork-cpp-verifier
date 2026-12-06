@@ -129,8 +129,8 @@ int effect_in_condition_else(int x) { if (step_one(x)) return x; else return 0; 
 
 // Bara det yttersta ledet: inte i && med något som anropet når, eller i
 // villkoret i do eller for. Inne i ett större uttryck bara som enda anrop med
-// sidoeffekt, när resten inte når det det ändrar (P-40): `!step_one(x)`
-// godtas. Hela villkoret i en while godtas som i if (P-52).
+// sidoeffekt, när resten inte når det det ändrar: `!step_one(x)`
+// godtas. Hela villkoret i en while godtas som i if.
 // rules: STN-21
 // expect: not-stone: side effect inside expression: call to 'step_one' modifies its arguments (the expression also reads 'x'
 int effect_in_and(int x) { if (step_one(x) && x > 5) return 1; return x; }

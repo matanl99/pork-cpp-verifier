@@ -1,6 +1,6 @@
 // pork-args: --silver --vector-bound=4
 //
-// P-55 (SLV-46): en vektor som ärvs från en basklass. `d.bv` med bv i Base är
+// SLV-46: en vektor som ärvs från en basklass. `d.bv` med bv i Base är
 // d:s eget fält i den platta C-structen, också i en range-for. En lokal
 // `const Base& b = d;` blir en kopia av basdelen, som ett const Base&-argument,
 // men bara om inget kan ändra d medan b används (som SLV-42): Stone godtar

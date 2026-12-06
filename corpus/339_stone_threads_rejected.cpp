@@ -11,7 +11,7 @@
 #include <variant>
 #include <vector>
 
-// ---- K6c: körpolicyer (falskt Stone i dag med vanlig trust-fil) ----
+// ---- Körpolicyer (falskt Stone i dag med vanlig trust-fil) ----
 
 // rules: STN-79, STN-154
 // expect: not-stone: lambda argument of 'std::for_each', which may call it after it returns or in another thread (STN-79)
@@ -53,7 +53,7 @@ bool par_read(const std::vector<int>& v, int lim) {
     return std::any_of(std::execution::par, v.begin(), v.end(), [&l](int x) { return x > l; });
 }
 
-// ---- K6: trådar (falskt Stone i dag med trust för std::thread) ----
+// ---- Trådar (falskt Stone i dag med trust för std::thread) ----
 
 // rules: STN-79
 // expect: not-stone: lambda argument of 'std::thread::thread', which may call it after it returns or in another thread (STN-79)

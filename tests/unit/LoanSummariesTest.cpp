@@ -58,7 +58,7 @@ TEST(LoanSummariesTest, InsertionThatInvalidatesOnlyIterators) {
             "f:1: invalidatesIterators needs the effect insert");
 }
 
-// P-30 c: fill skriver varje element i sitt intervall utan att läsa dem; sort gör inte det.
+// fill skriver varje element i sitt intervall utan att läsa dem; sort gör inte det.
 TEST(LoanSummariesTest, FillFillsItsInterval) {
   LoanSummaries s = builtin();
   auto fill = find(s, Cat::free, "std::fill", "fill", {true, true, false});

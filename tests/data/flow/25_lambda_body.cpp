@@ -1,4 +1,4 @@
-// P-46 (BRZ-7): en lokal lambdas kropp har ett eget flöde. Fångster per
+// BRZ-7: en lokal lambdas kropp har ett eget flöde. Fångster per
 // referens är utdataparametrar: det kroppen skriver på alla vägar skrivs
 // helt, och resultatet beror bara på det kroppen läser. Oraklet kör.
 struct Pair {

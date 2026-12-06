@@ -4,7 +4,6 @@
 // standardinitierare som läser objektet och ett element som läser målet ger
 // som förut hela listan som ett värde. Fälten är delar av initieringen:
 // den har verkan om något fält har det, och rapporteras en gång annars.
-// Från stödmatrisen, P-47.
 #include <array>
 #include <pork/annotations.hpp>
 

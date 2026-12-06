@@ -1,6 +1,6 @@
 // pork-args: --silver
 //
-// P-15 (SLV-81, SLV-86): en loop vars antal varv K står i koden får gränsen
+// SLV-81, SLV-86: en loop vars antal varv K står i koden får gränsen
 // max(--unwind, K) för sin varvräknare: range-for över en ägd array eller en
 // std::array med storleken K, och `for (I i = c0; i < c1; ++i)` med
 // heltalskonstanter (c1 också `a.size()` av en std::array eller

@@ -1,6 +1,6 @@
 // pork-args: --silver --vector-bound=4
 //
-// P-22 (SLV-85): testramen antar giltighet (storleksgränser, bool 0/1,
+// SLV-85: testramen antar giltighet (storleksgränser, bool 0/1,
 // enums, flyttal) bara för de fält som programmet kan läsa: funktionen,
 // det den anropar (kroppar i samma TU), invarianter och kontrakt. Ett värde
 // som når kod pork inte ser in i (en std-funktion som inte bara läser

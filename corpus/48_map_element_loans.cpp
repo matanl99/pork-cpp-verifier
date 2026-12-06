@@ -23,7 +23,7 @@ int invalidated(std::map<int, int>& index, int key) {
   return value;
 }
 
-// Insättningen är enda sidoeffekten, och resten är en literal (STN-21, P-40).
+// Insättningen är enda sidoeffekten, och resten är en literal (STN-21).
 // rules: STN-59, STN-21
 // expect: stone: assuming
 int insertion_in_expression(std::map<int, int>& index, int key) {

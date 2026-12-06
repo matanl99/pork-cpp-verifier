@@ -1,5 +1,5 @@
 // Definitionerna. Att de skriver hela parametern innan de läser den följer
-// med som ett faktum till anroparna i callers.cpp (STN-17, P-30).
+// med som ett faktum till anroparna i callers.cpp (STN-17).
 #include "lib.hpp"
 
 // rules: STN-17

@@ -1,6 +1,6 @@
 // pork-args: --silver
-// SLV-84 med en span som källa (P-27) och från en std::string till en
-// vektor av std::uint8_t (P-28), stödmatrisen 2026-12-04.
+// SLV-84 med en span som källa och från en std::string till en
+// vektor av std::uint8_t.
 #include <cstdint>
 #include <pork/annotations.hpp>
 #include <span>

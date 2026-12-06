@@ -1,6 +1,6 @@
 // std-trust: builtin
 //
-// STN-173 (P-58): egna vytyper som std-vyer. Trust-filen har
+// STN-173: egna vytyper som std-vyer. Trust-filen har
 // `view lib::Slice std::basic_string_view`, `view lib::Vector std::span`,
 // `view lib::BasicView std::basic_string_view` (en klassmall) och
 // `view lib::SelfView std::span`. Alla medlemmar analyseras; bara i en medlem
@@ -75,7 +75,7 @@ class Slice {
 };
 
 // Som double_conversion::Vector: en skrivbar vy som std::span<T>. Fälten är
-// `T*`, ett observerande pekarfält sedan P-57b (STN-172), men en
+// `T*`, ett observerande pekarfält sedan STN-172, men en
 // const-metod som ger `T&` är inte Stone (returtypen).
 template <typename T>
 class Vector {

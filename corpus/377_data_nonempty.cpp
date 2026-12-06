@@ -1,4 +1,4 @@
-// P-32 (STN-112): data() på std::vector, std::span och std::string_view är
+// STN-112: data() på std::vector, std::span och std::string_view är
 // null bara när objektet är tomt ([vector.data], [span.obs],
 // [string.view.access]); raderna i summaries/std.txt har resultNullIfEmpty.
 // Lånemodellen följer tomheten som för unique_ptr (STN-89), men en parameter

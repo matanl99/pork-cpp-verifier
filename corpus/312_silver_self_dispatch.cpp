@@ -1,6 +1,6 @@
 // pork-args: --silver
 // SLV-18: en implementation som dispatchar till sin egen gränssnittsmetod
-// bevisas inte med sitt eget kontrakt (granskning av Silver 2026-12-04, SA1).
+// bevisas inte med sitt eget kontrakt (granskning av Silver 2026-12-04).
 #include <pork/annotations.hpp>
 
 struct IClock {

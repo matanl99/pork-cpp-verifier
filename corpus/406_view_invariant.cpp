@@ -1,4 +1,4 @@
-// F-30 (STN-173): en egen vytyp (`view U S`) får bara indexera och flytta
+// STN-173: en egen vytyp (`view U S`) får bara indexera och flytta
 // sitt pekarfält med S:s egna uttryck, och fälten ändras bara i S:s former.
 // Då betyder antagandet `view U S` exakt S:s förvillkor: anroparen som
 // håller sig inom size() håller sig inom bufferten.

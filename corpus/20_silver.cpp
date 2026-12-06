@@ -178,7 +178,7 @@ int count_up(int n) { PORK_PRE(n >= 0); int s = 0; for (int i = 0; i < n; ++i) s
 // expect-warning: the assignment to 'data' has no effect
 int juliet_bad() { int data; data = -1; data = 0; return 100 / data; }
 
-// Grenen nås aldrig (data är alltid 0): död kod, inte prövad (F-18).
+// Grenen nås aldrig (data är alltid 0): död kod, inte prövad.
 // rules: SLV-6
 // expect: stone: not silver: line 185 is never reached in the proof
 // expect-warning: the assignment to 'data' has no effect

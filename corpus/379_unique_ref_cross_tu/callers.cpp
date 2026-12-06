@@ -1,4 +1,4 @@
-// P-31 över enheter (STN-89): ett std::unique_ptr<int>&-argument till en
+// Över enheter (STN-89): ett std::unique_ptr<int>&-argument till en
 // funktion i en annan enhet. Lånemodellen antar att det behålls bara där
 // domen annars blir not-stone, och den anropades faktum avgör.
 #include "lib.hpp"

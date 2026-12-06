@@ -1,6 +1,6 @@
 // pork-args: --silver
 // SLV-38: ett gränssnittskontrakt som inte är Stone: implementationen är inte
-// prövad mot det och blir inte silver (granskning av Silver 2026-12-04, SA6).
+// prövad mot det och blir inte silver (granskning av Silver 2026-12-04).
 #include <pork/annotations.hpp>
 
 int limit = 0;

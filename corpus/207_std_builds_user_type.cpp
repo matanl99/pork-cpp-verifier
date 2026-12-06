@@ -1,7 +1,7 @@
 // Samma Holder som i 206, byggd på plats av std-kod (`hs.emplace_back(v)`,
 // `o.emplace(v)`, `std::optional<H>{std::in_place, v}`,
-// `std::make_unique<H>(v)`). Sedan P-57b är Holder ett lånebärande värde
-// (pekarfältet, STN-172); lånemodellen fäller fallen där ett lån av v lever
+// `std::make_unique<H>(v)`). Sedan STN-172 är Holder ett lånebärande värde
+// (pekarfältet); lånemodellen fäller fallen där ett lån av v lever
 // över en skrivning genom Holder.
 // Hittat i en granskning (stödmatrisen, false_stone_trusted_emplace_borrow).
 // `replace_found` (rugbys `TurnController::plan`) visar att en iterator över

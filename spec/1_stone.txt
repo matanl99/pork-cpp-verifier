@@ -154,7 +154,7 @@ inside C:
      or through the default member initializer; a move constructor may also
      initialize it with `std::exchange(o.f, nullptr)`, where o is its `C&&`
      parameter, or with `o.f` when `o.f = nullptr;` is the first statement
-     of its body (P-35): the same as std::exchange, since only the other
+     of its body: the same as std::exchange, since only the other
      fields' initializers run in between, and they do not reach o.f (f) and
      if one throws, C's destructor does not run and o still owns the object;
   d. the destructor has `delete f;` (the global operator delete) once, as a
@@ -585,19 +585,19 @@ STN-21  Calls that modify their arguments
 A call with a `T&` argument or a non-const object shall only appear as an
 expression statement, the whole right-hand side of an assignment, the whole
 initialiser, the whole return value, or the whole condition of an if or a
-while (evaluated in full before each iteration, P-52). In
+while (evaluated in full before each iteration). In
 the whole initialiser and the whole return value, a copy of the call's
 result (`return r.error();`, `std::string s = b.get();`: a copy constructor
 taking `const T&`) is still the whole: the call runs to completion before
 the copy, which only reads the result.
 
 Such a call, or one that reaches a port (STN-54), may also stand at another
-place in one of these full expressions (P-40) when it is the only call in
+place in one of these full expressions when it is the only call in
 it that may have a side effect (a non-const or virtual member function, a
 parameter `T&`, `T&&` or pointer to non-const, a variadic function, an
 unknown callee, or, unless it is the outermost call, an argument or object
 other than a temporary that reaches a port: `read(query(holder))` with
-`struct Holder { const Port& port; }`, P-52), and the rest of the full expression uses only literals,
+`struct Holder { const Port& port; }`), and the rest of the full expression uses only literals,
 enumerators, constants with a constant initializer, and local variables or
 value parameters of arithmetic or enumeration type that the call does not
 name and that nothing in the function borrows (each occurrence is read,
@@ -815,11 +815,11 @@ an accessor only where summaries/std.txt says it does not write (`reads`,
 `v.begin()`/`v.end()` read as iterators (STN-74, STN-78), and for such a
 call whose iterator is dereferenced and only read (`*c.begin()`,
 `m.find(k)->second`), also when a const local reference is bound to it
-(`const auto& e = *c.begin();`, P-7; the loan model keeps c unchanged while
+(`const auto& e = *c.begin();`; the loan model keeps c unchanged while
 e is used). A non-const local reference bound to it (`auto& e =
 *c.begin(); e = 5;`) and an assignment to it (`*c.begin() = 5;`,
 `m.find(k)->second = 5;`) are a write to c through an open path, as for
-`c.front()` (P-7); the loan model keeps the reference valid. A free std
+`c.front()`; the loan model keeps the reference valid. A free std
 function with one argument that returns `T&` into it and has `access` in
 summaries/std.txt is an accessor of that argument (`std::get<0>(p) = x`);
 for Bronze, std::get<0>/<1> on a std::pair is the field first/second.
@@ -2654,7 +2654,7 @@ initializer (also when a caller runs it through an implicit constructor):
 an ordinary string literal (`data_("")`, `const char* text = "none";`), or
 a `constexpr const char* const` variable whose initializer is such a
 literal or nullptr (`m_start = s_empty`). The pointer borrows static
-storage that lives for the whole program and is never written (P-60).
+storage that lives for the whole program and is never written.
 Elsewhere a literal is a pointer only as an argument (STN-112); the decay
 of any other array (a local array, a non-const static array) is rejected
 as before (`unsupported cast: ArrayToPointerDecay`).
@@ -2664,7 +2664,7 @@ original (`not-stone: initializer of 'f' uses *this`, `stores a loan of
 '*this.m' in '*this.f'`).
 In a class template, the field and T are checked per instance; a target
 type that is not complete where the instance is checked is rejected.
-A field `T*` with a non-const target (P-57b) is a writable loan, as a `T*`
+A field `T*` with a non-const target is a writable loan, as a `T*`
 parameter (STN-112) is: a write through it (`++*f`, `f->push_back(x)`,
 `(*f).m()`) is a write to what it borrows. In a call through it, the target
 is a path of its own, rooted at the field (STN-26), which overlaps every
@@ -2708,7 +2708,7 @@ value (STN-39) of the same kind as S when pork finds that U:
     to const E.
 Every member function of U is analysed as usual, and shall in addition keep
 the view's invariant: the pointer field `data_` and the size field `size_`
-denote the range [data_, data_ + size_) of a valid sequence (F-30). Only
+denote the range [data_, data_ + size_) of a valid sequence. Only
 these forms may change the fields, otherwise the member is rejected with a
 reason that names the member and the field:
   - a constructor that leaves the size 0 (an empty view; the pointer's

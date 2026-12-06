@@ -106,7 +106,7 @@ OPS = [
 BORROWS = {
     "iterator": ("auto it = c.begin();", "{it}"),
     "reference": ("auto& r = *c.begin();", "{ref}"),
-    # P-7: subrange::begin (std.txt: access) pekar dit subranget pekar.
+    # subrange::begin (std.txt: access) pekar dit subranget pekar.
     "subrange": ("auto s = std::ranges::subrange{c.begin(), c.end()};\n  auto it = s.begin();", "{it}"),
 }
 # Lån som bara prövas på några behållare (körtiden).
@@ -203,7 +203,7 @@ int main() {{
 """
 
 
-# P-30 c (STN-17): rader med `fills` säger att anropet skriver varje element i
+# STN-17: rader med `fills` säger att anropet skriver varje element i
 # intervallet utan att läsa dem. Provet: en lokal array utan initierare som
 # fylls och sedan läses helt, under MSan (libstdc++:s algoritmer är mallar och
 # instansieras i provet, så MSan ser dem). Motproven läser före eller fyller
@@ -255,7 +255,7 @@ MSAN_FLAGS = ["-std=c++23", "-O0", "-g", "-fsanitize=memory", "-fsanitize-memory
               "-fno-omit-frame-pointer"]
 
 
-# P-32 (STN-112): rader med `resultNullIfEmpty` på vector, span och
+# STN-112: rader med `resultNullIfEmpty` på vector, span och
 # string_view säger att data() är null bara när objektet är tomt. Proven körs
 # med en tom vektor (inga argument): utan kontroll avrefererar de null och
 # ASan larmar, så pork måste avvisa; med kontroll ska pork godta och

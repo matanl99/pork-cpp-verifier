@@ -1,6 +1,6 @@
 // pork-args: --silver
 //
-// P-30 (SLV-97): `P p;` utan initierare börjar i C med ett godtyckligt värde,
+// SLV-97: `P p;` utan initierare börjar i C med ett godtyckligt värde,
 // aldrig ett oinitierat objekt. Stone (STN-17) har uteslutit varje läsning före
 // en skrivning, så beviset ser aldrig värdet.
 

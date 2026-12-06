@@ -1,4 +1,4 @@
-// Precision för BRZ-7 (F-16): konstanta index i lokala arrayer är egna
+// Precision för BRZ-7: konstanta index i lokala arrayer är egna
 // platser, en kopia av en hel struct går del för del, och en const-metod
 // läser bara det den läser. Oraklet prövar att inget verkligt beroende
 // försvinner när konstanta och okända index blandas.

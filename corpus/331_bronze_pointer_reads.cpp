@@ -1,5 +1,4 @@
-// Bronze genom läsningar via observerande pekare (P-38 i stödmatrisen,
-// 2026-12-05). En pekarparameter som aldrig tilldelas pekar på det anroparen
+// Bronze genom läsningar via observerande pekare. En pekarparameter som aldrig tilldelas pekar på det anroparen
 // gav: läsningen beror på parametern (BRZ-2). En lokal pekare följs med sina
 // möjliga mål (`&plats`, nullptr, `?:`): läsningen beror på målens värden när
 // den sker, plus pekarens värde. Annat ger "read through a pointer".

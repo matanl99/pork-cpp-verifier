@@ -1,4 +1,4 @@
-// STN-170 (P-53): std::print och std::println till en ström
+// STN-170: std::print och std::println till en ström
 // ([ostream.formatted.print]): std::cout, std::cerr, std::clog eller en
 // std::ostream&-parameter, som för `<<`. Strömmen är ingen plats i
 // programmets data; antagandena är strömmen och utskriften.

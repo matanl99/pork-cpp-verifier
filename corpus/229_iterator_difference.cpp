@@ -1,4 +1,4 @@
-// Differensen mellan två iteratorer eller pekare (STN-136, F-20): bara inom
+// Differensen mellan två iteratorer eller pekare (STN-136): bara inom
 // samma sekvens. Tidigare var `b.end() - a.begin()` Stone fast `==`, `<` och
 // std::distance på samma par underkändes.
 // pork-args: --no-warnings

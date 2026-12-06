@@ -499,7 +499,7 @@ void caller(Node& a, const Node* maybe) {
 - **Null** följs av lånemodellen (STN-89): `&x`, `this` och en strängliteral är aldrig null;
   `nullptr`, `std::get_if` och en egen funktion som returnerar en pekare kan vara null; en
   kontroll (`if (p)`, `p != nullptr`, `&&`, `?:`) gör den icke-null på grenen.
-- **`data()`** (P-32) på `std::vector`, `std::span` och `std::string_view` är null bara när
+- **`data()`** på `std::vector`, `std::span` och `std::string_view` är null bara när
   objektet är tomt. Det är icke-null efter en kontroll (`!v.empty()`, `v.size() != 0`,
   `v.size() > 0`) eller när storleken står i typen (`std::array<T, N>`, `std::span<T, N>`,
   N > 0). En span eller vy som byggs ur ett icke-tomt objekt är också icke-tom. En parameter
@@ -511,7 +511,7 @@ void caller(Node& a, const Node* maybe) {
   `stone: requires non-null 'n'`. Anroparna kontrolleras mot det; egen kod utan
   sammanfattning (annan TU, `pork::trusted`, dispatch) antas kräva varje pekarargument. Samma
   sak syns nu för `std::unique_ptr` och ägande fält: `requires non-empty 'this->p_'`.
-- **Tömd eller bara kontrollerad** (P-31): en egen funktion i samma översättningsenhet som tar
+- **Tömd eller bara kontrollerad**: en egen funktion i samma översättningsenhet som tar
   `std::unique_ptr<T>&` (eller ett objekt med en) och bara kontrollerar den (`if (p) *p = 2;`)
   tömmer den inte. Efter anropet har anroparens ägare samma tillstånd som före. En flytt,
   `reset`, en tilldelning eller ett anrop som kan tömma räknas som tömning, också på en enda
@@ -733,7 +733,7 @@ och samma C-modell, med samma kontrakt och gränser, kan då skickas till både 
   varje anrop, och att loopar tar slut inom `--unwind` varv (standard 64). En loop vars antal varv K
   står i koden (range-for över en `std::array<T, K>` eller `T[K]`, `for (int i = 0; i < K; ++i)` där
   kroppen bara läser `i`) får gränsen K i stället, upp till `--max-array-unwind` (standard 1024), och
-  domen säger `loop at line L: K iterations` (P-15). En loop över en vektor
+  domen säger `loop at line L: K iterations`. En loop över en vektor
   (range-for eller `i < v.size()` i `size_t`) får villkoret `i < N` tillagt (N =
   `--vector-bound`). Det följer av storleksgränsen, men cbmc ser då att loopen slutar efter N
   varv i stället för att rulla ut den till `--unwind`. Det gjorde rugbys loopar över spelarna

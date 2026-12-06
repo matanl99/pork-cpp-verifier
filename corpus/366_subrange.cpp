@@ -1,4 +1,4 @@
-// P-7: std::ranges::subrange är en vy (gsl::Pointer, lånevärde) och betros
+// std::ranges::subrange är en vy (gsl::Pointer, lånevärde) och betros
 // som std::span. Konstruktorn läser intervallet (STN-135), och begin()/end()
 // ger kopior av de lagrade iteratorerna utan att ändra något
 // ([range.subrange.access]): resultatet pekar dit subranget pekar.

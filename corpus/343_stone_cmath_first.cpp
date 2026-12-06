@@ -1,8 +1,8 @@
 // STN-62: ordningen mellan headers ändrar inget. libstdc++:s <cmath> och
 // <math.h> öppnar std och __gnu_cxx först inne i `extern "C++"`; pork såg
 // då iteratorer och behållare som egna klasser med egen lagring (LC5), och en
-// adress till ett element genom en iterator lånade iteratorn (P-48 i
-// stödmatrisen, regression från 7b010bf). <cmath> står därför
+// adress till ett element genom en iterator lånade iteratorn (en
+// regression från 7b010bf). <cmath> står därför
 // först här. Motstycket: en span över en behållare av vyer lånar fortfarande
 // behållarens egen lagring (LC5, som i 306).
 #include <cmath>

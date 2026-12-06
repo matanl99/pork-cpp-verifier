@@ -181,7 +181,7 @@ TEST(CbmcProverInterpret, ProvedNeedsExitZeroAndSuccess) {
   EXPECT_FALSE(CbmcProver::interpret(bad, 0, o, false));
 }
 
-// P-54: en lösare eller cbmc som kraschar ger inget svar som gäller. Skripten
+// En lösare eller cbmc som kraschar ger inget svar som gäller. Skripten
 // kraschar med en slutkod eller SIGTERM, aldrig med en signal som ger en
 // kärndump (systemd-coredump visar då en kraschnotis för varje testkörning). Med en
 // annan lösare än minisat prövas programmet om med cbmc:s inbyggda minisat,

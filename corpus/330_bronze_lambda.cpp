@@ -1,6 +1,6 @@
 // Bronze genom lokala lambdor: en const-lokal lambda ger samma flöde som utan
-// const, och en lambda som anropas direkt ger flödet för sina fångster (P-37,
-// P-41 i stödmatrisen, 2026-12-05). Varje form har ett felaktigt motstycke.
+// const, och en lambda som anropas direkt ger flödet för sina fångster.
+// Varje form har ett felaktigt motstycke.
 
 #include <pork/annotations.hpp>
 

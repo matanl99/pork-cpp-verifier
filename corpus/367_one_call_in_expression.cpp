@@ -1,4 +1,4 @@
-// P-40 (STN-21): ett enda anrop med sidoeffekt (ett T&-argument, ett
+// STN-21: ett enda anrop med sidoeffekt (ett T&-argument, ett
 // icke-const objekt eller en port, STN-54) får stå inne i ett större
 // uttryck, när resten av uttrycket bara läser sådant som anropet inte kan nå.
 // C++ ordnar inte delarna i ett uttryck, men med en sidoeffekt och inget

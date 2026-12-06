@@ -32,7 +32,7 @@ int compound_unassigned() { int x; x += 1; return 0; }
 // rules: STN-12
 // expect: stone
 void set(int& out) { out = 1; }
-// P-30: set skriver hela parametern innan den läser den.
+// Set skriver hela parametern innan den läser den.
 // rules: STN-17
 // expect: stone
 int through_reference() { int x; set(x); return x; }
@@ -52,7 +52,7 @@ int local_reference() { int x; x = 1; int& r = x; return r; }
 // expect: not-stone: local variable 'x' without initializer is captured by a lambda
 int captured() { int x; x = 1; auto f = [x] { return x; }; return f(); }
 
-// P-30: varje fält skrivs innan det läses (STN-17).
+// Varje fält skrivs innan det läses (STN-17).
 // rules: STN-15
 // expect: stone
 // expect-warning: the assignment to 'v.y' has no effect

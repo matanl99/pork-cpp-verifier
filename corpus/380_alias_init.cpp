@@ -1,4 +1,4 @@
-// P-30 del 2 (STN-17): en lokal skalär utan initierare får sitt värde genom en
+// Undantaget (STN-17): en lokal skalär utan initierare får sitt värde genom en
 // lokal pekare (`int* p = &x; *p = 1;`) eller genom en const lokal lambda som
 // fångar den med `&` och skriver den på varje väg (`init();`). Bara de två
 // formerna: pekaren används bara som `*p = e` och `*p`, lambdan bara som

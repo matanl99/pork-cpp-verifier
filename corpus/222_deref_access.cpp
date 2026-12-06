@@ -16,7 +16,7 @@ int deref_begin(std::vector<int>& c) { return c.empty() ? 0 : *c.begin(); }
 int find_second(std::map<int, int>& m) { return m.contains(1) ? m.find(1)->second : 0; }
 
 // Skrivning genom iteratorn: en skrivning till c genom en öppen väg, som
-// c.front() = 3 (P-7).
+// c.front() = 3.
 // rules: STN-37
 // expect: stone: assuming
 int write_begin(std::vector<int>& c) {

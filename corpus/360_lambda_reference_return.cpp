@@ -1,4 +1,4 @@
-// P-33 (STN-40, STN-10): en lambda får returnera en const-referens in i en
+// STN-40, STN-10: en lambda får returnera en const-referens in i en
 // const&-parameter, som en funktion. Lånemodellen följer resultatet som ett
 // lån av argumentet.
 

@@ -1,8 +1,8 @@
 // BRZ-2: en lokal pekares värde är vilket objekt den pekar på, inte målets
 // värde när adressen togs. En läsning genom pekaren tar målens värden när den
-// sker (P-45, från stödmatrisen). Där pekarens värde lämnas vidare (ett
+// sker (från stödmatrisen). Där pekarens värde lämnas vidare (ett
 // argument) följer målens värden just då med: `rd(q)` efter `x = b` beror på
-// b (före P-45 ett hål: skrivningen räknades som utan verkan).
+// b (förut ett hål: skrivningen räknades som utan verkan).
 // Varje form har ett felaktigt motstycke.
 
 #include <pork/annotations.hpp>

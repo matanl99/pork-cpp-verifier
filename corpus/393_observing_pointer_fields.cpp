@@ -1,6 +1,6 @@
 // std-trust: builtin
 //
-// STN-172 (P-57): ett observerande pekarfält `const T*` i en egen klass, ett
+// STN-172: ett observerande pekarfält `const T*` i en egen klass, ett
 // lån som kan vara null, i ett rent dataaggregat och i en klass med metoder.
 
 #include <memory>
@@ -256,7 +256,7 @@ struct Node {
 // expect: not-stone: parameter 'n' has type const Node & (field 'parent' of Node has type const Node * (Node reaches Node: a link in a graph, not a loan, STN-172))
 int parent_value(const Node& n) { return n.parent != nullptr ? n.parent->v : n.v; }
 
-// Muterbart mål (P-57b): observerande också, läsning genom const går bra.
+// Muterbart mål: observerande också, läsning genom const går bra.
 struct Mut {
   int* p;
 };
@@ -285,7 +285,7 @@ class Deleter {
   const int* p = nullptr;
 };
 
-// Granskningen av P-57: null genom en annan väg till samma objekt. Metoden
+// Null genom en annan väg till samma objekt. Metoden
 // ser inte att poke() nollställer fältet, men ingen anropare kan låta
 // h.d och objektet vara samma (STN-53).
 struct Frames { int frames; };

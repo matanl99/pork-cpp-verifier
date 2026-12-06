@@ -1,4 +1,4 @@
-// P-30 b (STN-17): en array som en loop fyller har samma flöde som om den
+// STN-17: en array som en loop fyller har samma flöde som om den
 // hade initierats och sedan skrivits över.
 // flow: a[*] <- a[*], v (maybe written)
 void fill3(int (&a)[3], int v) {

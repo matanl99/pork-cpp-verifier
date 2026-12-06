@@ -1,4 +1,4 @@
-// P-31 (STN-89): ett `std::unique_ptr<T>&`-argument till en egen funktion som
+// STN-89: ett `std::unique_ptr<T>&`-argument till en egen funktion som
 // inte tömmer ägaren. Sammanfattningen säger vad funktionen kan ha tömt; en
 // kontroll (`if (p)`, `if (!p) return;`) säger bara att platsen redan var tom
 // på grenen och gör inte att ägaren räknas som tömd efter anropet. Anroparen

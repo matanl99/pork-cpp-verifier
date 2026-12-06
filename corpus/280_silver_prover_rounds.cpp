@@ -26,7 +26,7 @@ int three() {
   return s;
 }
 
-// En egen loop med fyra varv i koden (P-15): gränsen och bevisarens varv är 4
+// En egen loop med fyra varv i koden: gränsen och bevisarens varv är 4
 // (+ 1).
 // rules: SLV-86, SLV-81
 // expect: silver: assuming loop at line 35: 4 iterations

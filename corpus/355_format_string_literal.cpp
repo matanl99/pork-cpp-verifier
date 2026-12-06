@@ -1,4 +1,4 @@
-// P-49 (STN-29 c): formatsträngen i std::format är en consteval
+// STN-29 c: formatsträngen i std::format är en consteval
 // std::format_string från en vanlig literal. Den lånar bara literalens
 // statiska lagring och körs inte när programmet körs.
 

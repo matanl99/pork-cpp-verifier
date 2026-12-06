@@ -1,4 +1,4 @@
-// P-30 (STN-17): en lokal utan initierare som får sitt värde genom en
+// STN-17: en lokal utan initierare som får sitt värde genom en
 // utparameter har samma flöde som om den initierats och sedan skrivits över.
 // `P p;` med trivial konstruktor initierar inget (ingen BRZ-7-anteckning).
 struct P {

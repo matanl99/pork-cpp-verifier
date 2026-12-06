@@ -1,4 +1,4 @@
-// P-52 (STN-21, STN-54): P-40 gäller också
+// STN-21, STN-54: regeln om ett enda anrop med sidoeffekt gäller också
 // - ett anrop som når en port genom ett argument, fast funktionen är const
 //   och tar const& (`query(holder)` där Holder har en referens till porten):
 //   det räknas som anropet med sidoeffekt;

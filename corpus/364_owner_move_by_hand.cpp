@@ -1,4 +1,4 @@
-// P-35 (STN-106 c): flyttkonstruktorns handskrivna form, `f(o.f)` i
+// STN-106 c: flyttkonstruktorns handskrivna form, `f(o.f)` i
 // initieringslistan och `o.f = nullptr;` som kroppens första sats, är samma
 // sak som std::exchange(o.f, nullptr). Mellan stegen körs bara de andra
 // fältens initierare, som inte når o.f.

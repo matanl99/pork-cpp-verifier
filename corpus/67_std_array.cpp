@@ -197,7 +197,7 @@ int next(int& x) {
   return x;
 }
 
-// next(x) är enda sidoeffekten i initieraren, och resten är en literal (P-40).
+// next(x) är enda sidoeffekten i initieraren, och resten är en literal.
 // rules: STN-75, STN-21
 // expect: stone: assuming
 int element_effect(int x) {

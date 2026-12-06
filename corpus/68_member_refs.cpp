@@ -144,7 +144,7 @@ struct Through {
 // expect: not-stone: side effect inside expression
 int two_calls(Slots& s) { return s.counted(0) + s.counted(1); }
 
-// Ett anrop, och resten är en literal (STN-21, P-40).
+// Ett anrop, och resten är en literal (STN-21).
 // rules: STN-76, STN-21
 // expect: stone: assuming
 int as_operand(Slots& s) { return s[0] + 1; }

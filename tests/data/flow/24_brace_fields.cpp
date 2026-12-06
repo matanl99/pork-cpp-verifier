@@ -1,4 +1,4 @@
-// P-47 (BRZ-7): en klammerinitiering av ett aggregat ger varje fält sitt
+// BRZ-7: en klammerinitiering av ett aggregat ger varje fält sitt
 // eget element. Oraklet kör funktionerna och ser att beroendena räcker.
 struct Pair {
   int x;
@@ -49,7 +49,7 @@ int assign_reads_target(int a, int b) {
 }
 
 // En utdata som skrivs i sin helhet sammanfattas som en plats (outputs() i
-// core/Flow.cpp): fälten var för sig syns inte för anroparen, som före P-47.
+// core/Flow.cpp): fälten var för sig syns inte för anroparen.
 // flow: out <- a, b (always written)
 void assign_output(Pair& out, int a, int b) {
   out = Pair{b, a};

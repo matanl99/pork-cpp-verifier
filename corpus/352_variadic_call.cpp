@@ -1,4 +1,4 @@
-// F-29: ett anrop av en betrodd C-variadisk funktion godtogs. Trust-posten
+// Ett anrop av en betrodd C-variadisk funktion godtogs. Trust-posten
 // gäller argument av de deklarerade typerna; för `...` finns inga, och
 // formatsträngen läser pork inte (`std::printf("%s\n", v)` med en int
 // kraschar). STN-5 underkänner nu varje sådant anrop, och anroparen följer.

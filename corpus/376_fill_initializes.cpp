@@ -1,4 +1,4 @@
-// P-30 c (STN-17, STN-75): std::fill över hela arrayen och std::ranges::fill
+// STN-17, STN-75: std::fill över hela arrayen och std::ranges::fill
 // på arrayen skriver varje element utan att läsa dem (`fills` i
 // summaries/std.txt, [alg.fill]). En lokal array utan initierare är då
 // skriven. Med std-headers: körningsoraklet kör bara ASan här; MSan-provet

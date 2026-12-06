@@ -1,6 +1,6 @@
 // BRZ-7: ett anrop av en lokal lambda använder kroppens eget flöde. Det
 // kroppen skriver genom en fångst per referens på alla vägar skrivs helt, och
-// resultatet beror bara på det kroppen läser. Från stödmatrisen, P-46.
+// resultatet beror bara på det kroppen läser.
 // Varje form har ett felaktigt motstycke.
 
 #include <pork/annotations.hpp>

@@ -4,7 +4,7 @@
 // jämfört, testat eller som `const T*`. (Ett ägande fält som en const-metod
 // skriver genom är inget ägande fält, STN-106.) Inga körningar: en skrivning
 // genom const bryter G4, inget sanitizern ser.
-// Sedan P-57b är `int* storage` ett observerande pekarfält (STN-172), så
+// Sedan STN-172 är `int* storage` ett observerande pekarfält, så
 // fallen prövar const-regeln själv.
 template <class T>
 struct Box {

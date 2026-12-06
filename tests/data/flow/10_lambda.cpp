@@ -42,7 +42,7 @@ int local_lambda(int x) {
   auto f = [](int y) { return y + 1; };
   return f(x);
 }
-// En lokal lambda som fångar per referens och skriver: out skrivs alltid (P-46).
+// En lokal lambda som fångar per referens och skriver: out skrivs alltid.
 // flow: out <- out, x (always written)
 void local_writer(int& out, int x) {
   auto add = [&out](int y) { out += y; };
@@ -64,7 +64,7 @@ void sort_local(std::vector<int>& v, int limit) {
   auto less = [limit](int p, int q) { return (p > limit) < (q > limit); };
   std::ranges::sort(v, less);
 }
-// En const-lokal lambda (P-37): samma flöde som utan const.
+// En const-lokal lambda: samma flöde som utan const.
 // flow: return <- a
 int const_by_value(int a, int b) {
   static_cast<void>(b);
@@ -86,7 +86,7 @@ int const_by_reference_late(int a, int b) {
   x = b;
   return f();
 }
-// Ett direkt anrop (P-41): fångsterna som för en lambda som argument.
+// Ett direkt anrop: fångsterna som för en lambda som argument.
 // flow: return <- a
 int direct_call(int a, int b) {
   static_cast<void>(b);

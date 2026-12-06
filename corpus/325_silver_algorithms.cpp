@@ -1,6 +1,5 @@
 // pork-args: --silver
-// SLV-95: algoritmer som skriver eller tar ett delintervall (P-29 i
-// stödmatrisen, 2026-12-04).
+// SLV-95: algoritmer som skriver eller tar ett delintervall.
 #include <algorithm>
 #include <numeric>
 #include <pork/annotations.hpp>

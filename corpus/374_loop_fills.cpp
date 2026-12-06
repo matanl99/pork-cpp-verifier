@@ -1,4 +1,4 @@
-// P-30 b (STN-17, STN-75): en loop med konstanta gränser går minst ett varv.
+// STN-17, STN-75: en loop med konstanta gränser går minst ett varv.
 // En skalär som den tilldelar överst i kroppen är tilldelad efter loopen; en
 // array som `a[i] = e` fyller från 0 till N är helt skriven. Ingen std-header:
 // körningarna går också under MSan.

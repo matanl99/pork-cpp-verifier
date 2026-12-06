@@ -1,6 +1,6 @@
 // pork-args: --silver
 //
-// P-30 b (SLV-97): en lokal array utan initierare börjar i C med ett
+// SLV-97: en lokal array utan initierare börjar i C med ett
 // godtyckligt värde. Loopen skriver varje element innan det läses (STN-17),
 // så beviset ser loopens värden, inte startvärdet.
 

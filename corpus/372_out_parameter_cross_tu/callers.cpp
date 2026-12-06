@@ -1,5 +1,5 @@
 // Anrop till funktioner i en annan TU med en lokal utan initierare som
-// T&-argument (STN-17, P-30): faktat om parametern avgör.
+// T&-argument (STN-17): faktat om parametern avgör.
 #include "lib.hpp"
 
 // rules: STN-17

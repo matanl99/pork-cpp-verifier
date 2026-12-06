@@ -1,6 +1,6 @@
 // BRZ-8: en hel överskrivning av en std-behållare (clear, assign, kopiering
 // eller flytt av samma typ) tar bort beroendet på det gamla värdet, så ett
-// PORK_DEPENDS behöver inte nämna utdatan själv. Från stödmatrisen, P-23.
+// PORK_DEPENDS behöver inte nämna utdatan själv.
 // pork-args: --no-warnings
 #include <pork/annotations.hpp>
 #include <vector>

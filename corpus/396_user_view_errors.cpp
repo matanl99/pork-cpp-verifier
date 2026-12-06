@@ -1,4 +1,4 @@
-// STN-173 (P-58): en trust-rad `view U S` som U bryter mot är ett fel som
+// STN-173: en trust-rad `view U S` som U bryter mot är ett fel som
 // namnger kravet; körningen slutar med 2.
 
 #include <cstddef>
@@ -58,7 +58,7 @@ struct Mutable {
   std::size_t n;
 };
 
-// F-30: vyns invariant kräver ett pekarfält och ett storleksfält, privata,
+// Vyns invariant kräver ett pekarfält och ett storleksfält, privata,
 // och storleken börjar på 0.
 // rules: STN-173
 // expect-error: bad::Public has the public field 'p' (the fields of a view are private)

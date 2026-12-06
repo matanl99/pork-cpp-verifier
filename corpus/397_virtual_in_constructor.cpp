@@ -1,4 +1,4 @@
-// STN-115 (P-59): ett virtuellt anrop på *this direkt i en konstruktors eller
+// STN-115: ett virtuellt anrop på *this direkt i en konstruktors eller
 // destruktors kropp når klassens egen slutliga override ([class.cdtor]/4). Det
 // är ett direkt anrop, inte dispatch, och ger en varning (C++ Core Guidelines
 // C.82). I initieringslistan, i en lambda, genom en hjälpmetod och på ett

@@ -1,4 +1,4 @@
-// STN-21 (P-40): skälet när ett anrop med sidoeffekt står i ett större
+// STN-21: skälet när ett anrop med sidoeffekt står i ett större
 // uttryck säger vad operanden är. "may change" bara där anropet kan nå det
 // uttrycket också läser; annars en andra sidoeffekt eller en operand som
 // regeln inte tillåter. Alla underkänns.

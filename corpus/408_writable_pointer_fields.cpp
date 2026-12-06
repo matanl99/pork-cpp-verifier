@@ -1,4 +1,4 @@
-// P-57b (STN-172): ett observerande pekarfält `T*` med muterbart mål. En
+// STN-172: ett observerande pekarfält `T*` med muterbart mål. En
 // skrivning genom fältet är en skrivning till det fältet lånar; en kopia
 // bär samma lån. Körningarna visar att de underkända fallen läser frigjort
 // minne och att de godkända inte gör det.

@@ -1,4 +1,4 @@
-// P-7 (STN-37): en const-referens bunden till ett avrefererat iteratoranrop
+// STN-37: en const-referens bunden till ett avrefererat iteratoranrop
 // (`*c.begin()`, `c.find(k)->second`) läser bara, som `int e = *c.begin();`.
 // begin och find har access i summaries/std.txt: de ändrar inte c. Att
 // referensen förblir giltig avgör lånemodellen.
@@ -55,7 +55,7 @@ int read_before(std::vector<int>& c) {
   return x;
 }
 
-// P-7 punkt 1: en icke-const referens och en tilldelning är en skrivning till
+// En icke-const referens och en tilldelning är en skrivning till
 // c genom en öppen väg, som c.front() (STN-37).
 // rules: STN-37
 // expect: stone: assuming

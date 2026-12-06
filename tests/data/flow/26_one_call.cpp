@@ -1,4 +1,4 @@
-// P-40 (STN-21): ett anrop med sidoeffekt inne i ett större uttryck får samma
+// STN-21: ett anrop med sidoeffekt inne i ett större uttryck får samma
 // flöde som den omskrivna formen med en egen sats.
 // flow: return <- n
 // flow: n <- n (always written)

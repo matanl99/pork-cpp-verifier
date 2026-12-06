@@ -1,8 +1,8 @@
 // STN-21, STN-37: value() och error() på ett icke-const std::expected ändrar
 // inget (summaries/std.txt; clang märker inte expected som [[gsl::Owner]]),
 // och ett anrop som hela returvärdet eller hela initieraren får ändra sina
-// argument också när resultatet kopieras (`return r.error();`, P-50). Från
-// en granskning (P-7, P-50). Varje form har ett
+// argument också när resultatet kopieras (`return r.error();`). Från
+// en granskning. Varje form har ett
 // motstycke som underkänns.
 #include <expected>
 #include <string>

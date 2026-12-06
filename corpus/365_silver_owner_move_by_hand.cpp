@@ -1,6 +1,6 @@
 // pork-args: --silver
 //
-// P-35 (SLV-76): `r_(o.r_)` med `o.r_ = nullptr;` först i kroppen översätts
+// SLV-76: `r_(o.r_)` med `o.r_ = nullptr;` först i kroppen översätts
 // som std::exchange(o.r_, nullptr): r_ får o.r_:s värde, och o.r_ blir tomt.
 #include <cassert>
 #include <utility>

@@ -1,8 +1,8 @@
 // En läsning genom en pekare läser det pekaren pekar på när läsningen sker,
 // inte värdet när pekaren togs (annars en falsk "no effect" för `a = 5`).
-// Sedan P-38 (2026-12-05): målen följs per pekarvariabel (`&plats`, nullptr,
+// Målen följs per pekarvariabel (`&plats`, nullptr,
 // `?:`, en pekarparameter som aldrig tilldelas), och läsningen beror på
-// målens värden då plus pekarens eget värde. Sedan P-45 är pekarens värde bara
+// målens värden då plus pekarens eget värde. Pekarens värde är bara
 // vilket objekt (index, villkor), inte målets värde när adressen togs: här
 // läses 5, inte a.
 
@@ -77,8 +77,8 @@ int copied_pointer(int a) {
   return *r;
 }
 
-// P-45: pekarens värde lämnas vidare till ett anrop: målets värde vid anropet
-// följer med (före P-45 ett hål, x = b räknades som utan verkan).
+// Pekarens värde lämnas vidare till ett anrop: målets värde vid anropet
+// följer med (förut ett hål, x = b räknades som utan verkan).
 // flow: return <- p
 int read_via(const int* p) {
   return p != nullptr ? *p : 0;

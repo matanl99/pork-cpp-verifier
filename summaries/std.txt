@@ -30,7 +30,7 @@ pointer std::span::span : access interval(0,1)
 # STN-135, [range.subrange.ctor], [string.view.cons]: (first, last) är ett
 # intervall i samma objekt; konstruktorn ändrar inget.
 free std::ranges::subrange::subrange : reads interval(0,1)
-# P-7, [range.subrange.access]: begin() och end() ger kopior av de lagrade
+# [range.subrange.access]: begin() och end() ger kopior av de lagrade
 # iteratorerna och ändrar inget; resultatet pekar dit subranget pekar.
 pointer std::ranges::subrange::begin std::ranges::subrange::end : access
 pointer std::basic_string_view::basic_string_view(iterator,iterator) : access interval(0,1)
@@ -42,7 +42,7 @@ owner <ctor>(iterator,iterator,...) : default interval(0,1)
 # Åtkomst lånar element (ägd lagring) utan att ändra behållaren.
 owner begin end cbegin cend rbegin rend crbegin crend : access
 owner front back data at find lower_bound upper_bound equal_range value : access
-# P-32 (STN-112), [vector.data], [span.obs], [string.view.access]: data() kan
+# STN-112, [vector.data], [span.obs], [string.view.access]: data() kan
 # vara null bara när objektet är tomt; lånemodellen följer tomheten
 # (kontroller, span/vy ur ett icke-tomt objekt). [string.accessors]: en
 # std::string har alltid sin NUL, så dess data() är aldrig null (ingen rad).
@@ -60,7 +60,7 @@ owner compare c_str starts_with ends_with get_allocator key_comp value_comp : re
 # vidare till en konvertering T(U) som kan vara användarkod (P-d i
 # docs/stone_model.md, STN-25).
 owner value_or : reads
-# P-7, P-50, [expected.object.obs]: std::expected är ingen [[gsl::Owner]] för
+# [expected.object.obs]: std::expected är ingen [[gsl::Owner]] för
 # clang, så raderna ovan gäller inte. value(), error(), operator* och
 # operator-> ger en referens in i objektet (värdet eller felet lagras i det)
 # och ändrar ingenting, inte heller i en icke-const överlagring. value()
@@ -265,7 +265,7 @@ free remove(range,...) remove_if(range,...) unique(range,...) : default resultIn
 # [alg.is.sorted], [alg.binary.search], [alg.copy], [alg.move], [alg.transform],
 # [alg.equal].
 free sort(range,...) stable_sort(range,...) reverse(range,...) for_each(range,...) : default
-# P-30 c, [alg.fill]: "Assigns value through all the iterators in the range
+# [alg.fill]: "Assigns value through all the iterators in the range
 # [first, last)": varje element skrivs, inget läses (STN-17).
 free fill(range,...) : default fills
 free replace(range,...) replace_if(range,...) : default
@@ -290,7 +290,7 @@ free transform(range,...) transform(range,range,...) equal(range,range,...) : de
 # [alg.replace], [alg.remove], [alg.unique], [alg.all.of], [alg.is.sorted],
 # [numeric.iota], [accumulate], [iterator.operations] (distance).
 free sort stable_sort reverse for_each replace replace_if : default interval(0,1)
-# P-30 c, [alg.fill]: fill(first, last, value) tilldelar varje element i
+# [alg.fill]: fill(first, last, value) tilldelar varje element i
 # [first, last) utan att läsa det (STN-17).
 free fill : default interval(0,1) fills
 # STN-17 (memset över hela objektet): ingen rad för memset. LocalCheck godtar
@@ -344,7 +344,7 @@ free rotate : default interval(0,1) interval(1,2) interval(0,2) resultIn(0)
 # inga intervall, varje iterator är en egen position.
 free copy_n fill_n iter_swap : default
 
-# --- Anropbara argument som anropas nu (STN-79, K6, K6c) --------------------
+# --- Anropbara argument som anropas nu (STN-79) --------------------
 # `calls`: std-funktioner som anropar sina anropbara argument innan de
 # returnerar, i anroparens tråd och ett anrop i taget. Bara till dem får en
 # lambda skickas. En överlagring med körpolicy först (std::execution::par,

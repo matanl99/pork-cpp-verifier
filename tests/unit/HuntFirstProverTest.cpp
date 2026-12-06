@@ -62,7 +62,7 @@ TEST(HuntFirstProver, LoopBoundsAreDroppedFromAFinding) {
 }
 
 TEST(HuntFirstProver, OnlyProofProgramsAreHunted) {
-  // Nåbarhet (F-18), förvillkorens självtest och beroendeoraklet: en FAILURE
+  // Nåbarhet, förvillkorens självtest och beroendeoraklet: en FAILURE
   // där är ett svar, inte ett fel.
   for (std::string program : {"#define PORK_REACH_f\n" + kProgram,
                               kProgram + "__CPROVER_assert(0, \"" + pork::kSatisfiableMarker + "\");\n",

@@ -1,4 +1,4 @@
-// P-56: ett anrop genom en medlemspekare i ett villkor (`if ((s.*pm)())`)
+// Ett anrop genom en medlemspekare i ett villkor (`if ((s.*pm)())`)
 // får inte krascha lånemodellen, vars tomhetstest letar efter `empty()`
 // och liknande: anropet har ingen känd metod. Medlemspekare som parameter
 // underkänns som förut; resten av översättningsenheten får sina domar.

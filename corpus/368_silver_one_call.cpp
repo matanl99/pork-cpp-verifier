@@ -1,6 +1,6 @@
 // pork-args: --silver
 //
-// P-40 (STN-21): C ordnar inte heller delarna i ett uttryck, men med ett
+// STN-21: C ordnar inte heller delarna i ett uttryck, men med ett
 // anrop med sidoeffekt och inget annat som det når spelar ordningen ingen
 // roll. Domen är densamma som för den omskrivna formen med en egen sats.
 
