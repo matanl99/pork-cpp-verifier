@@ -69,7 +69,7 @@ Legend:
 | Area | Stone | Bronze | Silver | Not covered, assumptions | Rules |
 |---|---|---|---|---|---|
 | Non-termination | — | — | Checked: every loop and recursion ends within `--unwind` | A function that needs more iterations is not Silver, so Silver means bounded. A function whose contracts lead back to itself is not Silver. | SLV-16, SLV-18 |
-| Exceptions | Only `throw` of a `<stdexcept>` type with a literal; no try/catch | Normal return only | Checked: no reachable `throw` | Exceptions from the library itself (for example allocation failure) are not modelled. | STN-13, STN-83, SLV-43 |
+| Exceptions | Only `throw` of a `<stdexcept>` type with a literal; `try` with handlers `catch (...)` or `catch (const E&)` for std's exceptions, the handler reached from every point of the try block | Normal return only; a function with `try` is not computed | Checked: no reachable `throw`; a function with `try` is not translated | Exceptions from the library itself (for example allocation failure) are not modelled outside a `try` block. | STN-13, STN-83, STN-175, SLV-43 |
 | Preconditions at calls | Placement, and a pure condition | — | Checked at every analysed call | Callers outside the analysis are not checked. | STN-42, SLV-17, SLV-20, SLV-32 |
 | Functional correctness | — | Dependencies only | As far as `PORK_POST`, `PORK_INVARIANT` and `assert` state it | Nothing beyond what the contracts say. | SLV-18, SLV-19, SLV-33 |
 

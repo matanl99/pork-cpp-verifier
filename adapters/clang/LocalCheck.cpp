@@ -5,6 +5,7 @@
 #include "StdIterator.hpp"
 #include "HintAttributes.hpp"
 #include "EnumSwitch.hpp"
+#include "TryPaths.hpp"
 #include "TemplateArgs.hpp"
 #include "LoanCheck.hpp"
 #include "Lookup.hpp"
@@ -1545,6 +1546,7 @@ class Checker {
   }
 
   Reason body(const Stmt* s, const FunctionDecl* fd = nullptr) {
+    if (isa_and_nonnull<CXXTryStmt>(s)) return std::string("a function-try-block (STN-175: only a try block in the body)");
     const auto* cs = dyn_cast_or_null<CompoundStmt>(s);
     if (cs == nullptr) return stmt(s);
     auto it = cs->body_begin();
@@ -1673,8 +1675,134 @@ class Checker {
                      [&] { return stmt(c->getSubStmt()); });
     if (const auto* d = dyn_cast<DefaultStmt>(s)) return stmt(d->getSubStmt());
     if (const auto* rf = dyn_cast<CXXForRangeStmt>(s)) return rangeFor(*rf);
+    if (const auto* ts = dyn_cast<CXXTryStmt>(s)) return tryStmt(*ts);
 
     return std::string("unsupported statement: ") + s->getStmtClassName();
+  }
+
+  // STN-175: en undantagstyp som en hanterare får fånga.
+  static bool catchableType(const CXXRecordDecl& rd) {
+    static const std::set<std::string> allowed = {
+        "std::exception",    "std::bad_alloc",     "std::logic_error",      "std::domain_error",
+        "std::invalid_argument", "std::length_error", "std::out_of_range", "std::runtime_error",
+        "std::range_error",  "std::overflow_error", "std::underflow_error"};
+    return rd.getASTContext().getSourceManager().isInSystemHeader(rd.getLocation()) && allowed.contains(rd.getQualifiedNameAsString());
+  }
+
+  // STN-175: std::exception i översättningsenheten (för catch (...)), eller
+  // basen std::exception till en fångad typ.
+  static const CXXRecordDecl* stdException(const CXXRecordDecl* rd, const ASTContext& ctx) {
+    if (rd != nullptr) {
+      std::vector<const CXXRecordDecl*> todo{rd};
+      while (!todo.empty()) {
+        const CXXRecordDecl* r = todo.back();
+        todo.pop_back();
+        if (r->getQualifiedNameAsString() == "std::exception") return r->getDefinition();
+        if (r->hasDefinition())
+          for (const CXXBaseSpecifier& b : r->getDefinition()->bases())
+            if (const CXXRecordDecl* base = b.getType()->getAsCXXRecordDecl()) todo.push_back(base);
+      }
+      return nullptr;
+    }
+    auto& c = const_cast<ASTContext&>(ctx);
+    for (const NamedDecl* ns : c.getTranslationUnitDecl()->lookup(&c.Idents.get("std")))
+      if (const auto* n = dyn_cast<NamespaceDecl>(ns))
+        for (const NamedDecl* d : n->lookup(&c.Idents.get("exception")))
+          if (const auto* r = dyn_cast<CXXRecordDecl>(d); r != nullptr && r->getDefinition() != nullptr)
+            return r->getDefinition();
+    return nullptr;
+  }
+
+  // STN-175: `e.what()` på en hanterares undantagsobjekt. Anropet är
+  // virtuellt och objektet kan vara av en egen klass som betrodd kod kastat:
+  // dispatch till std::exception::what (varje override i källorna ska vara
+  // Stone). Det läser bara objektet (const, noexcept). nullopt: inte ett sådant anrop.
+  std::optional<Reason> caughtWhat(const Expr* e) {
+    const auto* mc = dyn_cast<CXXMemberCallExpr>(e);
+    const CXXMethodDecl* md = mc != nullptr ? mc->getMethodDecl() : nullptr;
+    if (md == nullptr || md->getNameAsString() != "what" || mc->getNumArgs() != 0) return std::nullopt;
+    const auto* dr = dyn_cast<DeclRefExpr>(mc->getImplicitObjectArgument()->IgnoreParenImpCasts());
+    const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+    if (vd == nullptr || !caughtNames_.contains(vd)) return std::nullopt;
+    const CXXRecordDecl* ex = stdException(md->getParent(), types_.context());
+    const CXXMethodDecl* what = nullptr;
+    if (ex != nullptr)
+      for (const CXXMethodDecl* m : ex->methods())
+        if (m->getNameAsString() == "what") what = m;
+    if (what == nullptr) return Reason("calls what() on the caught exception, whose base std::exception is not known (STN-175)");
+    return recordCallee(*what, true);
+  }
+
+  // STN-175: ett try-block med hanterare för std:s undantag.
+  Reason tryStmt(const CXXTryStmt& ts) {
+    for (unsigned i = 0; i < ts.getNumHandlers(); ++i) {
+      const CXXCatchStmt* h = ts.getHandler(i);
+      const VarDecl* ev = h->getExceptionDecl();
+      const CXXRecordDecl* caught = nullptr;
+      if (ev != nullptr) {
+        QualType t = ev->getType();
+        const auto* ref = t->getAs<LValueReferenceType>();
+        QualType e = ref != nullptr ? ref->getPointeeType() : t;
+        caught = e->getAsCXXRecordDecl();
+        std::string name = e.getUnqualifiedType().getAsString();
+        if (caught == nullptr || !catchableType(*caught))
+          return "catches " + name + " (STN-175: only std::exception, the <stdexcept> types and std::bad_alloc)";
+        if (ref == nullptr) return "catches " + name + " by value (STN-175: catch (const E&) or catch (...))";
+        if (!e.isConstQualified() || e.isVolatileQualified())
+          return "catches " + name + " by non-const reference (STN-175: catch (const E&) or catch (...))";
+      }
+      // Undantagsobjektet förstörs när hanteraren slutar, och e.what() är
+      // virtuell: objektet kan vara av en egen klass som betrodd kod kastat.
+      // Det är dispatch, som genom en port (STN-55).
+      if (const CXXRecordDecl* ex = stdException(caught, types_.context()))
+        if (const CXXDestructorDecl* d = ex->getDestructor())
+          if (auto r = recordCallee(*d, true)) return r;
+    }
+    if (auto r = unassignedAcrossTry(ts)) return r;
+    if (auto r = stmt(ts.getTryBlock())) return r;
+    for (unsigned i = 0; i < ts.getNumHandlers(); ++i) {
+      const CXXCatchStmt* h = ts.getHandler(i);
+      if (const VarDecl* ev = h->getExceptionDecl()) caughtNames_.insert(ev);
+      if (auto r = stmt(h->getHandlerBlock())) return r;
+    }
+    return std::nullopt;
+  }
+
+  // STN-17, STN-175: en lokal utan värde som tilldelas i try-blocket kan
+  // vara otilldelad i hanteraren och efter try-satsen (ett undantag kan komma
+  // före tilldelningen). Den får inte användas där.
+  Reason unassignedAcrossTry(const CXXTryStmt& ts) const {
+    std::set<const VarDecl*> inTry;
+    std::function<void(const Stmt*)> refs = [&](const Stmt* x) {
+      if (x == nullptr) return;
+      if (const auto* dr = dyn_cast<DeclRefExpr>(x))
+        if (const auto* vd = dyn_cast<VarDecl>(dr->getDecl());
+            vd != nullptr && vd->hasLocalStorage() && !isa<ParmVarDecl>(vd) && !isInitialized(*vd))
+          inTry.insert(vd);
+      for (const Stmt* c : x->children()) refs(c);
+    };
+    refs(ts.getTryBlock());
+    std::erase_if(inTry, [&](const VarDecl* vd) {  // deklarerade i try-blocket
+      const SourceManager& sm = types_.context().getSourceManager();
+      return !sm.isBeforeInTranslationUnit(vd->getLocation(), ts.getBeginLoc());
+    });
+    if (inTry.empty() || analysed_ == nullptr || analysed_->getBody() == nullptr) return std::nullopt;
+    const SourceManager& sm = types_.context().getSourceManager();
+    std::optional<std::string> found;
+    std::function<void(const Stmt*)> after = [&](const Stmt* x) {
+      if (x == nullptr || found) return;
+      if (const auto* dr = dyn_cast<DeclRefExpr>(x))
+        if (const auto* vd = dyn_cast<VarDecl>(dr->getDecl()); vd != nullptr && inTry.contains(vd) &&
+                                                                (sm.isBeforeInTranslationUnit(ts.getTryBlock()->getEndLoc(),
+                                                                                              dr->getLocation())))
+          found = "local variable '" + localName(*vd) +
+                  "' may be read before it is assigned: it is assigned in the try block at line " +
+                  std::to_string(sm.getSpellingLineNumber(ts.getBeginLoc())) +
+                  ", and an exception may come first (STN-17, STN-175)";
+      for (const Stmt* c : x->children()) after(c);
+    };
+    after(analysed_->getBody());
+    return found;
   }
 
   // STN-83: `throw std::length_error("...");` som egen sats: funktionen
@@ -1687,7 +1815,7 @@ class Checker {
         "std::out_of_range", "std::runtime_error", "std::range_error",     "std::overflow_error",
         "std::underflow_error"};
     const Expr* op = te.getSubExpr();
-    if (op == nullptr) return std::string("rethrow (throw;)");
+    if (op == nullptr) return std::string("rethrow (throw;) (STN-175: a handler may throw a <stdexcept> type, not rethrow)");
     for (;;) {
       op = op->IgnoreParens();
       if (const auto* x = dyn_cast<MaterializeTemporaryExpr>(op)) op = x->getSubExpr();
@@ -3435,6 +3563,10 @@ class Checker {
     };
 
     if (e == nullptr) return std::nullopt;
+    // STN-175: undantagsobjektet bara i e.what() (caughtWhat).
+    if (const auto* dr = dyn_cast<DeclRefExpr>(e); dr != nullptr && caughtNames_.contains(dyn_cast<VarDecl>(dr->getDecl())))
+      return "uses the caught exception '" + dr->getDecl()->getNameAsString() +
+             "' other than in " + dr->getDecl()->getNameAsString() + ".what() (STN-175)";
     if (charsResultPtr(e))
       if (auto r = boundaryUse(e, "the pointer '" + sourceOf(e) + "' of a from_chars or to_chars result")) return r;
     // STN-170: inläsning (`std::cin >> n`, `std::getline(in, s)`) stöds inte;
@@ -3789,6 +3921,7 @@ class Checker {
       // tillåten som egen sats (se exprStmt).
       if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(e); oc != nullptr && isMemberwiseAssign(oc))
         return "side effect inside expression: =";
+      if (auto r = caughtWhat(e)) return *r;  // STN-175
       auto parts = callParts(e);
       if (!parts) return parts.error();
       return callWith(*parts, effectHere);
@@ -4692,8 +4825,9 @@ class Checker {
     moveCfgManager_->getCFGBuildOptions().AddInitializers = true;
     AnalysisDeclContext* ac = moveCfgManager_->getContext(moveFunction_);
     if (ac == nullptr || ac->getCFG() == nullptr) return nullptr;
-    restoreCoveredSwitchDefaults(*ac->getCFG());
+    prepareCfg(*ac->getCFG());
     moveCfg_ = ac->getCFG();
+    moveTries_ = tryPaths(*moveCfg_);
     return moveCfg_;
   }
 
@@ -4730,6 +4864,10 @@ class Checker {
         if (auto cs = (*b)[i].getAs<CFGStmt>()) s = cs->getStmt();
         else if (auto ci = (*b)[i].getAs<CFGInitializer>()) s = ci->getInitializer()->getInit();
         if (s == nullptr) continue;
+        // STN-175: ett undantag före satsen går till hanteraren med p flyttad.
+        if (const auto* ds = moveTries_.dispatches(s))
+          for (const CFGBlock* d : *ds)
+            if (visited.insert(d).second) todo.push_back({d, 0});
         if (s == call) return what + " in a loop";
         if (const auto* ds = dyn_cast<DeclStmt>(s); ds != nullptr && llvm::is_contained(ds->decls(), root)) {
           stop = true;  // en ny variabel (loopkroppen)
@@ -6641,6 +6779,7 @@ class Checker {
   const FunctionDecl* moveFunction_ = nullptr;                   // STN-96: funktionen vars CFG söks
   std::unique_ptr<AnalysisDeclContextManager> moveCfgManager_;   // äger moveCfg_
   const CFG* moveCfg_ = nullptr;
+  TryPaths moveTries_;  // STN-175: try-blocken i moveCfg_
   bool refReturn_ = false;                 // se allowRefReturn
   bool thisReturn_ = false;                // STN-73: return *this som C&
   bool memberRef_ = false;                 // STN-76: T& in i *this
@@ -6651,6 +6790,7 @@ class Checker {
   std::set<std::pair<const LambdaExpr*, const VarDecl*>> aliasCaptures_;  // P-30 del 2
   std::set<const VarDecl*> aliasUses_;  // P-30 del 2: under lambdaCall
   std::set<const VarDecl*> unassigned_;             // deklarerade utan initierare
+  std::set<const VarDecl*> caughtNames_;            // STN-175: hanterarnas undantagsobjekt
   std::set<const UnaryOperator*> addressBeforeAssigned_;  // &x innan x säkert tilldelats (STN-17)
   std::set<const VarDecl*> constantStatics_;        // STN-99: statiska lokala konstanter
   std::set<const VarDecl*> readViews_;              // STN-153: lokal vy ur en const vy, bara läsning
@@ -6686,7 +6826,7 @@ std::optional<std::set<const VarDecl*>> maybeUnassignedLocals(const FunctionDecl
   AnalysisDeclContext* ac = mgr.getContext(&fd);
   CFG* cfg = ac != nullptr ? ac->getCFG() : nullptr;
   if (cfg == nullptr) return std::nullopt;
-  restoreCoveredSwitchDefaults(*cfg);
+  prepareCfg(*cfg);
   UnassignedUses handler;
   UninitVariablesAnalysisStats stats{};
   runUninitializedVariablesAnalysis(fd, *cfg, *ac, handler, stats);
@@ -6705,7 +6845,7 @@ std::optional<std::set<const UnaryOperator*>> addressBeforeAssigned(const Functi
   AnalysisDeclContext* ac = mgr.getContext(&fd);
   CFG* cfg = ac != nullptr ? ac->getCFG() : nullptr;
   if (cfg == nullptr) return std::nullopt;
-  restoreCoveredSwitchDefaults(*cfg);
+  prepareCfg(*cfg);
   auto local = [&](const Expr* e) -> const VarDecl* {
     const auto* dr = dyn_cast<DeclRefExpr>(e->IgnoreParens());
     const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
@@ -6998,7 +7138,7 @@ InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*,
     res.cfg = false;
     return res;
   }
-  restoreCoveredSwitchDefaults(*cfg);
+  prepareCfg(*cfg);
   ParentMap& pm = ac->getParentMap();
   std::map<const DeclStmt*, std::set<const VarDecl*>> loopInit;  // P-30 b
   std::map<const CallExpr*, const VarDecl*> fillCalls;            // P-30 c
@@ -7385,7 +7525,7 @@ std::map<const Stmt*, std::set<const VarDecl*>> liveAfterStatements(const Functi
   mgr.getCFGBuildOptions().AddInitializers = true;
   AnalysisDeclContext* ac = mgr.getContext(&fd);
   if (ac == nullptr || ac->getCFG() == nullptr) return out;
-  restoreCoveredSwitchDefaults(*ac->getCFG());
+  prepareCfg(*ac->getCFG());
   std::unique_ptr<LiveVariables> lv = LiveVariables::computeLiveness(*ac, false);
   if (lv == nullptr) return out;
   struct Collect : LiveVariables::Observer {
@@ -7403,6 +7543,7 @@ std::map<const Stmt*, std::set<const VarDecl*>> liveAfterStatements(const Functi
     }
   } collect(out);
   lv->runOnAllBlocks(collect);
+  addHandlerLiveness(*ac->getCFG(), out, false);  // STN-175
   return out;
 }
 
@@ -7567,6 +7708,8 @@ Reason streamDirections(const FunctionDecl& fd) {
   AnalysisDeclContext* ac = mgr.getContext(&fd);
   CFG* cfg = ac != nullptr ? ac->getCFG() : nullptr;
   if (cfg == nullptr) return std::string("STN-171: cannot build the control-flow graph to follow the stream directions");
+  prepareCfg(*cfg);
+  const TryPaths tries = tryPaths(*cfg);
   auto line = [&](const Stmt* st) {
     return std::to_string(ctx.getSourceManager().getSpellingLineNumber(st->getBeginLoc()));
   };
@@ -7612,6 +7755,19 @@ Reason streamDirections(const FunctionDecl& fd) {
   in[cfg->getEntry().getBlockID()] = entry;
   std::vector<const CFGBlock*> work{&cfg->getEntry()};
   std::set<unsigned> queued{cfg->getEntry().getBlockID()};
+  // Riktningarna d flödar till block sb (första besöket eller nya bitar).
+  auto flow = [&](const Dirs& d, const CFGBlock* sb) {
+    bool changed = !in.contains(sb->getBlockID());  // första besöket
+    Dirs& target = in[sb->getBlockID()];
+    for (const auto& [var, bits] : d) {
+      unsigned& t = target[var];
+      if ((t | bits) != t) {
+        t |= bits;
+        changed = true;
+      }
+    }
+    if (changed && queued.insert(sb->getBlockID()).second) work.push_back(sb);
+  };
   while (!work.empty()) {
     const CFGBlock* b = work.back();
     work.pop_back();
@@ -7620,6 +7776,10 @@ Reason streamDirections(const FunctionDecl& fd) {
     for (const CFGElement& el : *b) {
       auto cs = el.getAs<CFGStmt>();
       if (!cs) continue;
+      // STN-175: före och efter satsen kan ett undantag gå till hanteraren.
+      const auto* toHandlers = tries.dispatches(cs->getStmt());
+      if (toHandlers != nullptr)
+        for (const CFGBlock* h : *toHandlers) flow(d, h);
       const ValueDecl* v = nullptr;
       Op op = opOf(cs->getStmt(), v);
       if (v == nullptr) continue;
@@ -7649,21 +7809,11 @@ Reason streamDirections(const FunctionDecl& fd) {
         case Op::flush: cur = (cur & U) ? unsigned(R) : (cur & ~unsigned(W)); break;
         case Op::none: break;
       }
+      if (toHandlers != nullptr)
+        for (const CFGBlock* h : *toHandlers) flow(d, h);
     }
-    for (const CFGBlock::AdjacentBlock& succ : b->succs()) {
-      const CFGBlock* sb = succ.getReachableBlock();
-      if (sb == nullptr) continue;
-      bool changed = !in.contains(sb->getBlockID());  // första besöket
-      Dirs& target = in[sb->getBlockID()];
-      for (const auto& [var, bits] : d) {
-        unsigned& t = target[var];
-        if ((t | bits) != t) {
-          t |= bits;
-          changed = true;
-        }
-      }
-      if (changed && queued.insert(sb->getBlockID()).second) work.push_back(sb);
-    }
+    for (const CFGBlock::AdjacentBlock& succ : b->succs())
+      if (const CFGBlock* sb = succ.getReachableBlock()) flow(d, sb);
   }
   return std::nullopt;
 }
@@ -7682,7 +7832,7 @@ Reason cfgAccounting(const FunctionDecl& fd, const std::map<std::string, Callee>
   AnalysisDeclContext* ac = mgr.getContext(&fd);
   CFG* cfg = ac != nullptr ? ac->getCFG() : nullptr;
   if (cfg == nullptr) return std::string("G1: cannot build the control-flow graph");
-  restoreCoveredSwitchDefaults(*cfg);
+  prepareCfg(*cfg);
   // seen_ delas mellan elementen: en användarfunktion som setts en gång har
   // antingen godkänts (finns i callees) eller redan gett avslag, så den
   // behöver inte prövas igen.
@@ -7756,7 +7906,7 @@ static EndReach endReach(const FunctionDecl& fd) {
   CFG::BuildOptions opts;
   std::unique_ptr<CFG> cfg = CFG::buildCFG(&fd, fd.getBody(), &fd.getASTContext(), opts);
   if (cfg == nullptr) return {true, true};
-  restoreCoveredSwitchDefaults(*cfg);
+  prepareCfg(*cfg);
   EndReach out;
   std::set<const CFGBlock*> seen;
   std::vector<const CFGBlock*> todo{&cfg->getEntry()};
@@ -7775,6 +7925,9 @@ static EndReach endReach(const FunctionDecl& fd) {
     if (last != nullptr && isa<CXXThrowExpr>(last)) continue;
     for (const CFGBlock::AdjacentBlock& succ : b->succs()) {
       const CFGBlock* t = succ.getReachableBlock();
+      // STN-175: från try-blocket till utgången går ett undantag som ingen
+      // hanterare fångar, som en throw.
+      if (tryOf(*b) != nullptr && t == &cfg->getExit()) continue;
       if (t == &cfg->getExit() && (last == nullptr || !isa<ReturnStmt>(last))) out.fallsOff = true;
       todo.push_back(t);
     }

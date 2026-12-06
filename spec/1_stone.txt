@@ -362,11 +362,12 @@ pointer argument is in summaries/std.txt (`reset(nullptr)` is allowed).
 STN-13  Statements
 The allowed statements shall be: block, return, if (with init statement and
 condition variable), for, range-for, while, do, switch/case/default, break,
-continue, declarations, expression statements, the null statement `;` and
-`throw` of a <stdexcept> type (STN-83). The attributes [[likely]], [[unlikely]] and
+continue, declarations, expression statements, the null statement `;`,
+`throw` of a <stdexcept> type (STN-83) and a try block with handlers for
+std's exceptions (STN-175). The attributes [[likely]], [[unlikely]] and
 [[fallthrough]] shall be allowed on statements: they do not change what the
-program does. The analysis shall reject all others (goto, try/catch, rethrow,
-asm, labels, coroutines, ...).
+program does. The analysis shall reject all others (goto, a function-try-block,
+rethrow, asm, labels, coroutines, ...).
 A switch without default may take no case, also when it has a case for every
 enumerator of an enum (the enum can hold other values, `static_cast<E>(7)`);
 every analysis (STN-17, STN-62, BRZ-2) shall include that path.
@@ -1461,7 +1462,7 @@ is a string literal. The function then ends without returning. The verdict
 shall carry the assumption `throws E` (the constructor and destructor of E are
 std code), and it spreads to callers like other assumptions. `throw` inside an
 expression (`c ? x : throw ...`), rethrow, other types and other arguments
-shall be rejected; try/catch stays rejected (STN-13).
+shall be rejected. A handler may catch it (STN-175).
 - G1: the destructors that run while the exception leaves are those of the
   live locals, and a local's destructor is accounted where it is declared
   (STN-68), also on a path that only throws.
@@ -2641,3 +2642,47 @@ std::errc::no_such_file_or_directory`), call virtual member functions of
 std::error_category. Such a call shall be rejected when a class in the
 analysed sources overrides one of them (the program's own category); without
 such a class it is allowed. value() and the conversion to bool call nothing.
+
+STN-175  Try and catch  [allows]
+A try block (not a function-try-block, nor one around a constructor's
+member initializers) shall be allowed when each handler is `catch (...)` or
+`catch (const E&)`, with or without a name, where E is std::exception, a
+type of <stdexcept> (STN-83) or std::bad_alloc. A handler by value, by
+non-const reference or for any other type, a function-try-block and a
+rethrow (`throw;`) are rejected with a reason that names STN-175. The try
+block and the handlers are checked as any block; a handler may leave by
+return, by falling through, by break or continue, or by a throw of STN-83.
+- Paths. An exception may leave the try block at every point in it, with
+  the state there, and reach every handler. Every analysis that follows the
+  control-flow graph shall include these paths: the state at a handler is
+  the join of the states before and after every statement of the try block
+  (STN-17 for moves, the loan model with emptiness, the stream directions
+  of STN-171), and what a handler uses is live at every point of the try
+  block. The locals of the try block are destroyed before the handler runs:
+  nothing used in a handler may borrow them.
+- Locals without a value. A local declared without an initializer outside
+  the try block and assigned in it may be read unassigned in a handler or
+  after the try statement (an exception may come before the assignment); a
+  use there is rejected (STN-17).
+- The exception object. A named handler parameter `e` is the caught object,
+  which lives until the handler ends ([except.throw]); `e` may only be used
+  as `e.what()`, and what borrows from it shall not be used after the
+  handler (the loan model, as for a local).
+- Code that runs in the handler. The caught object may be of a class
+  derived from E, thrown by trusted code. `e.what()`, and the destructor of
+  the caught object when the handler ends (also for `catch (...)`), are
+  dispatching calls, as through a port (STN-55): they may reach every
+  override in the analysed sources of std::exception::what and of the
+  destructor of std::exception. Each such override shall be Stone
+  (otherwise `dispatches to non-stone '...'`), and the verdict carries the
+  assumptions `dispatch std::exception::what` and `dispatch
+  std::exception::~exception`. Stone code throws only the types of STN-83,
+  so any other exception object, also of a class in the analysed sources
+  that does not derive from std::exception (caught by `catch (...)`), is
+  thrown by trusted code, whose assumption the verdict carries: the trust
+  in that code covers its exception objects, their destructors included.
+- Assumptions. The verdict carries the assumptions of the try block, `throws
+  E` included (E's constructor and destructor are std code and run whether
+  or not a handler catches it).
+- Bronze does not compute the flow of a function with a try block, and
+  Silver does not translate it (C has no exceptions).

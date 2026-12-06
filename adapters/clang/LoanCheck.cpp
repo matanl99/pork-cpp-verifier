@@ -31,6 +31,7 @@
 #include "StdIterator.hpp"
 
 #include "EnumSwitch.hpp"
+#include "TryPaths.hpp"
 #include "HintAttributes.hpp"
 #include "LocalCheck.hpp"
 #include "Lookup.hpp"
@@ -608,6 +609,7 @@ std::map<const Stmt*, std::set<const VarDecl*>> liveAfter(AnalysisDeclContext& a
   } collect(out);
   lv->runOnAllBlocks(collect);
   referencesWrittenThrough(ac, out);
+  if (ac.getCFG() != nullptr) addHandlerLiveness(*ac.getCFG(), out, true);  // STN-175
   return out;
 }
 
@@ -667,6 +669,7 @@ class LoanChecker {
       for (const Place& p : emptyParts(selfPlace(), fd_.getASTContext().getCanonicalTagType(ctor->getParent())))
         entry.empty.insert(p), entry.emptied.insert(p);
     const auto* order = ac.getAnalysis<PostOrderCFGView>();
+    tries_ = tryPaths(cfg);
     std::map<const CFGBlock*, State> out;
     auto in = [&](const CFGBlock* b) {
       if (b == &cfg.getEntry()) return entry;
@@ -704,6 +707,13 @@ class LoanChecker {
             first = false;
           }
       if (kb && entering) assertEntry_[*kb] = std::move(*entering);
+      if (tries_.isDispatch(b)) {  // STN-175
+        if (auto it = thrown_.find(b); it != thrown_.end()) {
+          if (first) s = it->second;
+          else join(s, it->second);
+        }
+        leaveTry(*b, s);
+      }
       return s;
     };
     // Överföringen är inte monoton (en flytt tömmer en variabel som en
@@ -715,6 +725,7 @@ class LoanChecker {
     unsigned round = 0;
     for (bool changed = true; changed; ++round) {
       changed = false;
+      thrownChanged_ = false;
       for (const CFGBlock* b : *order) {
         State s = in(b);
         block(*b, s);
@@ -741,6 +752,7 @@ class LoanChecker {
           changed = true;
         }
       }
+      if (thrownChanged_) changed = true;  // STN-175: ett try-block fick ett nytt tillstånd
     }
     checking_ = true;
     record_.known = true;
@@ -1610,6 +1622,10 @@ class LoanChecker {
         p.path.push_back(f);
         return {{p, exclusive}};
       }
+      // STN-175: en hanterares undantagsobjekt lever till slutet av
+      // hanteraren ([except.throw]), som en lokal variabel: referensen är
+      // objektet, och det som lånar det dör med det (CFGLifetimeEnds).
+      if (vd->isExceptionVariable()) return {{{rootOf(vd, Root::object), {}}, exclusive}};
       if (vd->getType()->isReferenceType()) {
         if (auto it = s.find(vd); it != s.end()) return held(it->second, exclusive);
         if (const Expr* init = vd->getInit()) return places(init, s);  // t.ex. bindningarnas hållare
@@ -5138,6 +5154,9 @@ class LoanChecker {
   }
 
   void stmt(const Stmt* st, State& s) {
+    // STN-175: catch-satsen binder undantagsobjektet, som inte är något i
+    // programmets data och inte lånar något.
+    if (isa<CXXCatchStmt>(st)) return;
     // STN-39: slutpekaren jämförs bara med en pekare in i
     // samma objekt (r.ptr == text.data() + text.size()).
     if (const auto* b = dyn_cast<BinaryOperator>(st);
@@ -5683,8 +5702,13 @@ class LoanChecker {
         std::optional<unsigned> k = assertKey(cs->getStmt()->getBeginLoc());
         if (k && last != nullptr && assertKey(last->getBeginLoc()) != k) assertEntry_[*k] = AssertEntry{s.full, s.empty, s.nonEmpty};
         changed_.clear();
+        const auto* tries = tries_.dispatches(cs->getStmt());  // STN-175: före och efter satsen
+        if (tries != nullptr)
+          for (const CFGBlock* d : *tries) toHandler(*d, s);
         stmt(cs->getStmt(), s);
         afterStmt(cs->getStmt(), s);  // P-32
+        if (tries != nullptr)
+          for (const CFGBlock* d : *tries) toHandler(*d, s);
         if (k && detail::findAssertFail(cs->getStmt()) != nullptr) leaveAssert(s, *k);
         last = cs->getStmt();
       } else if (auto ci = e.getAs<CFGInitializer>()) {
@@ -5692,38 +5716,78 @@ class LoanChecker {
       } else if (auto le = e.getAs<CFGLifetimeEnds>()) {
         const VarDecl* vd = le->getVarDecl();
         if (vd == nullptr) continue;
-        Place dead{rootOf(vd, Root::object), {}};
-        // Temporärer som vd förlänger livstiden för dör med vd (en referens
-        // bunden till en temporär, range-for:s __range).
-        std::vector<Place> deadTemporaries = extendedTemporaries(*vd);
         if (checking_ && !error_) {
           std::set<const VarDecl*> live = last ? liveAt(last, s) : std::set<const VarDecl*>{};
           if (last == nullptr)
             for (const auto& [v, ids] : s) live.insert(v);
-          for (const VarDecl* v : live) {
-            if (v == vd) continue;
-            if (auto st = s.find(v); st != s.end())
-              for (int id : st->second) {
-                if (ends(dead, loans_[id].place) && !deadSlot(v, id, last, s, live))
-                  fail(le->getTriggerStmt(), name(v) + " borrows '" + text(loans_[id].place) +
-                                                 "', which goes out of scope while it is used later");
-                // Range-for:s egna __begin/__end dör med __range.
-                for (const Place& t : deadTemporaries)
-                  if (!(v->isImplicit() && vd->isImplicit()) && ends(t, loans_[id].place))
-                    fail(le->getTriggerStmt(), name(v) + " borrows " + text(loans_[id].place) + temporaryText(t) +
-                                                   ", which " + name(vd) + " keeps alive only until it goes out of scope, "
-                                                   "while it is used later");
-              }
-          }
-          selfLoanOrder(*vd, le->getTriggerStmt(), s);
+          lifetimeEnds(*vd, le->getTriggerStmt(), live, last, s);
         }
         s.erase(vd);
       }
     }
   }
 
+  // vd går ur räckvidd vid `trigger`: inget som lever (`live`) får låna det.
+  // `last`: satsen före (för fält som inte används efter den), eller nullptr.
+  void lifetimeEnds(const VarDecl& vd, const Stmt* trigger, const std::set<const VarDecl*>& live, const Stmt* last,
+                    const State& s) {
+    Place dead{rootOf(&vd, Root::object), {}};
+    // Temporärer som vd förlänger livstiden för dör med vd (en referens
+    // bunden till en temporär, range-for:s __range).
+    std::vector<Place> deadTemporaries = extendedTemporaries(vd);
+    for (const VarDecl* v : live) {
+      if (v == &vd) continue;
+      if (auto st = s.find(v); st != s.end())
+        for (int id : st->second) {
+          if (ends(dead, loans_[id].place) && !deadSlot(v, id, last, s, live))
+            fail(trigger, name(v) + " borrows '" + text(loans_[id].place) +
+                              "', which goes out of scope while it is used later");
+          // Range-for:s egna __begin/__end dör med __range.
+          for (const Place& t : deadTemporaries)
+            if (!(v->isImplicit() && vd.isImplicit()) && ends(t, loans_[id].place))
+              fail(trigger, name(v) + " borrows " + text(loans_[id].place) + temporaryText(t) + ", which " +
+                                name(&vd) + " keeps alive only until it goes out of scope, while it is used later");
+        }
+    }
+    selfLoanOrder(vd, trigger, s);
+  }
+
+  // STN-175: in i hanterarna. Try-blockets lokala variabler förstörs före
+  // hanteraren: det som lever i hanterarna får inte låna dem.
+  void leaveTry(const CFGBlock& d, State& s) {
+    const std::set<const VarDecl*>& locals = tries_.localsOf.at(&d);
+    if (checking_ && !error_) {
+      std::set<const VarDecl*> live;
+      for (const CFGBlock::AdjacentBlock& h : d.succs())
+        if (const CFGBlock* hb = h.getReachableBlock())
+          if (const Stmt* label = hb->getLabel(); label != nullptr && isa<CXXCatchStmt>(label)) {
+            std::set<const VarDecl*> l = liveAt(label, s);
+            live.insert(l.begin(), l.end());
+          }
+      std::erase_if(live, [&](const VarDecl* v) { return locals.contains(v); });
+      for (const VarDecl* vd : locals)
+        if (!error_) lifetimeEnds(*vd, tryOf(d), live, nullptr, s);
+    }
+    for (const VarDecl* vd : locals) s.erase(vd);
+  }
+
+  // STN-175: tillståndet vid en punkt i try-blocket d slås ihop in i d.
+  void toHandler(const CFGBlock& d, const State& s) {
+    auto [it, fresh] = thrown_.try_emplace(&d, s);
+    if (fresh) {
+      thrownChanged_ = true;
+      return;
+    }
+    State before = it->second;
+    join(it->second, s);
+    if (it->second != before) thrownChanged_ = true;
+  }
+
   const FunctionDecl& fd_;
   const SourceManager& sm_;
+  TryPaths tries_;                              // STN-175
+  std::map<const CFGBlock*, State> thrown_;     // STN-175: tillståndet in i try-blocket d
+  bool thrownChanged_ = false;
   std::map<const Stmt*, std::set<const VarDecl*>> live_;
   // S3:1: fieldLiveness.
   std::set<const VarDecl*> fieldVars_;
@@ -5839,7 +5903,7 @@ Reason LoanContext::Impl::runBody(const FunctionDecl& fd, Summary& summary, Kept
   AnalysisDeclContext* ac = mgr.getContext(&fd);
   CFG* cfg = ac != nullptr ? ac->getCFG() : nullptr;
   if (cfg == nullptr) return std::string("cannot build the control-flow graph");
-  restoreCoveredSwitchDefaults(*cfg);
+  prepareCfg(*cfg);
   LoanChecker checker(fd, liveAfter(*ac), *this, summary, kept);
   return checker.run(*cfg, *ac);
 }
