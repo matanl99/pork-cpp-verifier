@@ -2508,8 +2508,9 @@ sources) stores every pointer argument's loan in the object.
 Null: the field may be null wherever it is read, also at entry to a member
 function and in a parameter, and no requirement on callers is made for it.
 A test (`f != nullptr`, `if (f)`) or an assignment of a pointer that is not
-null (`&x`, `this`) makes it non-null on that path, until the field is
-assigned something that may be null, or a call may write it: a call whose
+null (`&x` for an x that is not part of the object) makes it non-null on
+that path, until the field is assigned something that may be null, or a
+call may write it: a call whose
 summary says it may set the field to null (`Set(nullptr)`), a call without
 a summary that may write the object, and a call that reaches a port
 (STN-54), since the implementation may hold a reference back to the object.
