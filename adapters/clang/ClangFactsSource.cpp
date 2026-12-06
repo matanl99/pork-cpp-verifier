@@ -606,15 +606,16 @@ class Consumer : public ASTConsumer {
 
  public:
   Consumer(const TrustList& trust, std::optional<TranslateOptions> translate, const LoanOptions& loans, FactsMap& facts,
-           std::vector<StrayRequirement>& stray, bool flow, const CompilerCode& compiler)
+           std::vector<StrayRequirement>& stray, bool flow, const CompilerCode& compiler, TypeNames& names)
       : trust_(trust), translate_(translate), loans_(loans), facts_(facts), stray_(stray), flow_(flow),
-        compiler_(compiler) {}
+        compiler_(compiler), names_(names) {}
   void HandleTranslationUnit(ASTContext& ctx) override {
     // Efter ett kompileringsfel är AST:n ofullständig (typer saknas): den
     // analyseras inte, och körningen slutar med "compilation failed".
     if (ctx.getDiagnostics().hasErrorOccurred()) return;
     checkViewLines(ctx);
     if (ctx.getDiagnostics().hasErrorOccurred()) return;
+    collectTypeNames(ctx);
     Visitor v(ctx, trust_, translate_, loans_, facts_, stray_, flow_, compiler_);
     v.TraverseDecl(ctx.getTranslationUnitDecl());
     v.finish();
@@ -628,6 +629,34 @@ class Consumer : public ASTConsumer {
   std::vector<StrayRequirement>& stray_;
   bool flow_;
   const CompilerCode& compiler_;
+  TypeNames& names_;
+
+  // STN-4: vilka `type X` i användarens trust-filer som namnger något. En
+  // klassmall eller vanlig klass i en systemheader räknas; en klass i
+  // projektet noteras för varningens text.
+  void collectTypeNames(ASTContext& ctx) {
+    if (trust_.userTypes.empty()) return;
+    struct Names : RecursiveASTVisitor<Names> {
+      const SourceManager& sm;
+      const std::set<std::string>& wanted;
+      TypeNames& out;
+      Names(const SourceManager& s, const std::set<std::string>& w, TypeNames& o) : sm(s), wanted(w), out(o) {}
+      bool VisitClassTemplateDecl(ClassTemplateDecl* t) {
+        note(t->getQualifiedNameAsString(), t->getLocation());
+        return true;
+      }
+      bool VisitCXXRecordDecl(CXXRecordDecl* rd) {
+        if (!isa<ClassTemplateSpecializationDecl>(rd) && rd->getDescribedClassTemplate() == nullptr)
+          note(rd->getQualifiedNameAsString(), rd->getLocation());
+        return true;
+      }
+      void note(const std::string& n, SourceLocation at) {
+        if (!wanted.contains(n)) return;
+        (sm.isInSystemHeader(at) ? out.system : out.project).insert(n);
+      }
+    } names(ctx.getSourceManager(), trust_.userTypes, names_);
+    names.TraverseDecl(ctx.getTranslationUnitDecl());
+  }
 };
 
 // STN-128: projektkod som analysen inte ser för att ett villkor på
@@ -712,16 +741,16 @@ class HiddenCode : public PPCallbacks {
 class Action : public ASTFrontendAction {
  public:
   Action(const TrustList& trust, std::optional<TranslateOptions> translate, const LoanOptions& loans, FactsMap& facts,
-         std::vector<StrayRequirement>& stray, std::vector<std::string>& hidden, bool flow)
+         std::vector<StrayRequirement>& stray, std::vector<std::string>& hidden, bool flow, TypeNames& names)
       : trust_(trust), translate_(translate), loans_(loans), facts_(facts), stray_(stray), hidden_(hidden),
-        flow_(flow) {}
+        flow_(flow), names_(names) {}
   bool BeginSourceFileAction(CompilerInstance& ci) override {
     ci.getPreprocessor().addPPCallbacks(std::make_unique<HiddenCode>(ci.getSourceManager(), hidden_));
     ci.getPreprocessor().addPPCallbacks(std::make_unique<CompilerMacros>(ci.getSourceManager(), compiler_));
     return true;
   }
   std::unique_ptr<ASTConsumer> CreateASTConsumer(CompilerInstance&, StringRef) override {
-    return std::make_unique<Consumer>(trust_, translate_, loans_, facts_, stray_, flow_, compiler_);
+    return std::make_unique<Consumer>(trust_, translate_, loans_, facts_, stray_, flow_, compiler_, names_);
   }
 
  private:
@@ -733,16 +762,17 @@ class Action : public ASTFrontendAction {
   std::vector<std::string>& hidden_;
   bool flow_;
   CompilerCode compiler_;  // STN-131, per översättningsenhet
+  TypeNames& names_;
 };
 
 class Factory : public FrontendActionFactory {
  public:
   Factory(const TrustList& trust, std::optional<TranslateOptions> translate, const LoanOptions& loans, FactsMap& facts,
-          std::vector<StrayRequirement>& stray, std::vector<std::string>& hidden, bool flow)
+          std::vector<StrayRequirement>& stray, std::vector<std::string>& hidden, bool flow, TypeNames& names)
       : trust_(trust), translate_(translate), loans_(loans), facts_(facts), stray_(stray), hidden_(hidden),
-        flow_(flow) {}
+        flow_(flow), names_(names) {}
   std::unique_ptr<FrontendAction> create() override {
-    return std::make_unique<Action>(trust_, translate_, loans_, facts_, stray_, hidden_, flow_);
+    return std::make_unique<Action>(trust_, translate_, loans_, facts_, stray_, hidden_, flow_, names_);
   }
 
  private:
@@ -753,6 +783,7 @@ class Factory : public FrontendActionFactory {
   std::vector<StrayRequirement>& stray_;
   std::vector<std::string>& hidden_;
   bool flow_;
+  TypeNames& names_;
 };
 
 }  // namespace
@@ -774,11 +805,12 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
   std::vector<FactsMap> perFile(files_.size());
   std::vector<std::vector<StrayRequirement>> strayPerFile(files_.size());
   std::vector<std::vector<std::string>> hiddenPerFile(files_.size());
+  std::vector<TypeNames> namesPerFile(files_.size());
   std::vector<char> failed(files_.size(), 0);
   std::atomic<std::size_t> next{0};
   auto work = [&] {
     for (std::size_t i; (i = next.fetch_add(1)) < files_.size();)
-      failed[i] = runOne(files_[i], perFile[i], strayPerFile[i], hiddenPerFile[i]) ? 0 : 1;
+      failed[i] = runOne(files_[i], perFile[i], strayPerFile[i], hiddenPerFile[i], namesPerFile[i]) ? 0 : 1;
   };
   unsigned n = static_cast<unsigned>(std::min<std::size_t>(std::max(jobs_, 1u), files_.size()));
   if (n <= 1) {
@@ -824,11 +856,27 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
   std::set<std::string> hidden;
   for (auto& v : hiddenPerFile) hidden.insert(v.begin(), v.end());
   hidden_.assign(hidden.begin(), hidden.end());
+  // STN-4: en `type X` som ingen TU visar som bibliotekstyp gör ingenting.
+  TypeNames names;
+  for (const TypeNames& n : namesPerFile) {
+    names.system.insert(n.system.begin(), n.system.end());
+    names.project.insert(n.project.begin(), n.project.end());
+  }
+  trustWarnings_.clear();
+  for (const std::string& t : trust_.userTypes) {
+    if (names.system.contains(t)) continue;
+    trustWarnings_.push_back(
+        names.project.contains(t)
+            ? "the trust file entry 'type " + t + "' names a class of the project; 'type' applies only to library "
+                  "types (in a system header), so it has no effect (STN-4)"
+            : "the trust file entry 'type " + t + "' names no class template and no class in a system header in "
+                  "the analysed sources, so it has no effect (STN-4)");
+  }
   return facts;
 }
 
 bool ClangFactsSource::runOne(const std::string& file, FactsMap& facts, std::vector<StrayRequirement>& stray,
-                              std::vector<std::string>& hidden) const {
+                              std::vector<std::string>& hidden, TypeNames& names) const {
   ClangTool tool(db_, {file}, std::make_shared<PCHContainerOperations>(), llvm::vfs::createPhysicalFileSystem());
   // Utan detta letar LibTooling efter clangs inbyggda headers relativt
   // pork-binären och hittar inte t.ex. stddef.h.
@@ -866,7 +914,7 @@ bool ClangFactsSource::runOne(const std::string& file, FactsMap& facts, std::vec
   tool.appendArgumentsAdjuster(
       getInsertArgumentAdjuster("-DPORK_ANALYSIS", ArgumentInsertPosition::END));
 
-  Factory factory(trust_, translate_, loans_, facts, stray, hidden, flow_);
+  Factory factory(trust_, translate_, loans_, facts, stray, hidden, flow_, names);
   return tool.run(&factory) == 0;
 }
 

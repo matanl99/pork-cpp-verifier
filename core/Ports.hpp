@@ -23,6 +23,9 @@ class IFactsSource {
   // PORK_ANALYSIS (STN-128), sorterade. Då gäller trust-filen inte för
   // funktioner som deklareras i projektet.
   virtual std::vector<std::string> hiddenCode() const { return {}; }
+  // Efter collect(): varningar om trust-filen (STN-4: `type X` som inte
+  // namnger någon bibliotekstyp i de analyserade källorna), sorterade.
+  virtual std::vector<std::string> trustWarnings() const { return {}; }
 };
 
 // Ett körtidsfel (eller saknat kontrakt) som bevisaren hittade.
@@ -122,6 +125,8 @@ class IReport {
   virtual void strayRequirement(const StrayRequirement& s) = 0;
   // En varning (BRZ-7). Efter alla function(), före violation().
   virtual void warning(const Warning& w) = 0;
+  // En varning utan plats i källan (trust-filen, STN-4).
+  virtual void notice(const std::string&) {}
   virtual void error(const std::string& message) = 0;
 };
 

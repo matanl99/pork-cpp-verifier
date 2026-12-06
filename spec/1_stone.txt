@@ -51,6 +51,12 @@ the assumption `type X`. This applies to library types only, declared in a
 system header: a class template in the project is a value type only by its
 own fields and bases, whatever the trust file says (`type Holder` does not
 make a class with a field `std::vector<int>* p_` a value type).
+`type X` where X is a class that is not a template, declared in a system
+header (`type std::filesystem::path`), shall make X a value type in the same
+way. An entry `type X` that names a class of the project, or that names no
+class template and no class in a system header in the analysed sources, has
+no effect; pork shall warn about it (`pork: warning: the trust file entry
+'type X' ...`), and the warning does not change any verdict.
 The type argument `void` (also const void) counts as a value type here: an
 instance holds no object of type void, so `std::expected<void, E>` holds
 only E and the transparent function objects `std::less<>` and
@@ -2597,3 +2603,32 @@ hold: U has a user-provided destructor (STN-173)`). [[gsl::Pointer]] alone
 does not make U a view: U may come from code the user never chose to trust.
 A line whose S is not one of the two, or that does not have the form `view U
 S`, is an error in the trust file.
+
+STN-174  The file system  [allows]
+std::filesystem::path is in the built-in trust list as a value type (STN-4)
+that owns its text, like std::string; c_str() and native() borrow the path,
+and the loan model (STN-62) follows the loan. A string literal passed to a
+constructor or member function of path is copied into it.
+A call of a std::filesystem function that queries or changes the file system
+(exists, status, file_size, create_directories, remove, the member functions
+of directory_entry that query the file, ...), with or without a
+std::error_code& argument, shall carry the assumption `filesystem: no race`
+in addition to the trust entry: the standard makes a race with another
+thread or process on the same file undefined behaviour [fs.race.behavior].
+The throwing overloads are allowed; std::filesystem::filesystem_error is
+covered like std::bad_alloc.
+std::error_code, std::error_condition, std::filesystem::file_status and
+std::filesystem::directory_entry are value types; the pointer in
+error_code to its category is not a loan.
+std::filesystem::directory_iterator and recursive_directory_iterator are not
+value types: their copies share one position. They are allowed only as the
+range of a range-for, constructed in the range expression
+(`for (const directory_entry& e : directory_iterator(dir, ec))`); a named
+iterator is rejected as a local variable of a non-value type. The loop
+variable is a const reference or a copy of a value type.
+error_code::message(), category() and default_error_condition(), and a
+comparison of an error_code with an error_condition (`ec ==
+std::errc::no_such_file_or_directory`), call virtual member functions of
+std::error_category. Such a call shall be rejected when a class in the
+analysed sources overrides one of them (the program's own category); without
+such a class it is allowed. value() and the conversion to bool call nothing.

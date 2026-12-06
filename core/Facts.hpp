@@ -20,6 +20,13 @@ using Reason = std::optional<std::string>;
 // Ett dispatchande anrop (virtuellt, kan nå vilken override som helst)
 // registreras under "dispatch:" + usr för den anropade metoden.
 inline constexpr std::string_view kDispatchPrefix = "dispatch:";
+// STN-174: ett std-anrop som kör en virtuell metod i std::error_category
+// (`ec.message()`, `ec == std::errc::...`). Nyckeln är kNoOverridePrefix + den
+// virtuella metodens usr; en override i de analyserade källorna underkänner
+// anroparen (programmets kod, STN-67).
+inline constexpr std::string_view kNoOverridePrefix = "nooverride:";
+// STN-174: anropet rör filsystemet; antagandet "filesystem: no race".
+inline constexpr std::string_view kFilesystemKey = "filesystem:";
 
 struct Callee {
   std::string name;           // med templateargument, för utskrift: "std::clamp<float>"
@@ -285,6 +292,9 @@ struct TrustList {
   std::set<std::string> argumentsOnly;
   // P-58 (STN-173): `view U S`: U -> S (std::basic_string_view eller std::span).
   std::map<std::string, std::string> views;
+  // STN-4: `type X` ur användarens trust-filer (inte den inbyggda): en rad
+  // som inte namnger någon bibliotekstyp i de analyserade källorna ger en varning.
+  std::set<std::string> userTypes;
   // Rader som inte går att tolka ("view U" utan S); loadTrustList ger fel.
   std::vector<std::string> problems;
 

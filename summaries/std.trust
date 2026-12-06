@@ -9,7 +9,8 @@
 #     lagrade lambdor och trådar (STN-169) ska fortsätta underkännas.
 #   std::shared_ptr, std::make_shared: delat ägande, inte prövat i lånemodellen.
 #   std::ranges::* som joker: också vyadaptrar; niebloider läggs till en i taget.
-#   strömmar, std::filesystem::path, operator new/delete.
+#   strömmar (utom de som STN-170/171 tillåter), operator new/delete.
+#   std::filesystem::path kom in 2026-12-06 (STN-174), se nedan.
 # Namnen är libstdc++:s (det pork ser med GCC:s standardbibliotek).
 
 # --- Värdetyper (STN-4: bara klassmallar) ---------------------------------
@@ -167,3 +168,122 @@ type std::bad_optional_access
 std::format
 std::print
 std::println
+
+# --- std::filesystem (STN-174, 2026-12-06) --------------------------------
+# b) path är en ägd sträng ([fs.class.path]): en värdetyp, som basic_string.
+# c_str() och native() lånar objektet; lånemodellen följer det (den
+# försiktiga standarden: resultatet lånar allt objektet når). Konstruktorer
+# och tilldelning ur en källa som är en egen typ (ett eget iteratorintervall)
+# granskas som andra std-mallar med användarens typer.
+type std::filesystem::path
+std::filesystem::path::path
+std::filesystem::path::~path
+std::filesystem::path::operator=
+std::filesystem::path::operator/=
+std::filesystem::path::operator+=
+std::filesystem::path::append
+std::filesystem::path::concat
+std::filesystem::path::assign
+std::filesystem::path::clear
+std::filesystem::path::make_preferred
+std::filesystem::path::remove_filename
+std::filesystem::path::replace_filename
+std::filesystem::path::replace_extension
+std::filesystem::path::swap
+std::filesystem::path::native
+std::filesystem::path::c_str
+std::filesystem::path::string
+std::filesystem::path::generic_string
+std::filesystem::path::compare
+std::filesystem::path::root_name
+std::filesystem::path::root_directory
+std::filesystem::path::root_path
+std::filesystem::path::relative_path
+std::filesystem::path::parent_path
+std::filesystem::path::filename
+std::filesystem::path::stem
+std::filesystem::path::extension
+std::filesystem::path::empty
+std::filesystem::path::has_root_name
+std::filesystem::path::has_root_directory
+std::filesystem::path::has_root_path
+std::filesystem::path::has_relative_path
+std::filesystem::path::has_parent_path
+std::filesystem::path::has_filename
+std::filesystem::path::has_stem
+std::filesystem::path::has_extension
+std::filesystem::path::is_absolute
+std::filesystem::path::is_relative
+std::filesystem::path::lexically_normal
+std::filesystem::path::lexically_relative
+std::filesystem::path::lexically_proximate
+std::filesystem::operator/
+std::filesystem::operator==
+std::filesystem::operator<=>
+std::filesystem::__cxx11::operator/
+std::filesystem::__cxx11::operator==
+std::filesystem::__cxx11::operator<=>
+
+# c) Filsystemet (STN-174): varje anrop som frågar eller ändrar filsystemet
+# ger också antagandet `filesystem: no race` ([fs.race.behavior]: en
+# kapplöpning med en annan tråd eller process är odefinierat beteende).
+# Både överlagringarna med std::error_code& och de som kastar
+# std::filesystem::filesystem_error. Katalogiteratorerna är inga värdetyper:
+# LocalCheck godtar dem bara som intervallet i en range-for (kopior delar
+# position).
+std::filesystem::exists
+std::filesystem::status
+std::filesystem::symlink_status
+std::filesystem::status_known
+std::filesystem::file_size
+std::filesystem::is_directory
+std::filesystem::is_regular_file
+std::filesystem::is_symlink
+std::filesystem::is_empty
+std::filesystem::is_other
+std::filesystem::is_block_file
+std::filesystem::is_character_file
+std::filesystem::is_fifo
+std::filesystem::is_socket
+std::filesystem::create_directory
+std::filesystem::create_directories
+std::filesystem::remove
+std::filesystem::remove_all
+std::filesystem::rename
+std::filesystem::copy_file
+std::filesystem::copy
+std::filesystem::last_write_time
+std::filesystem::current_path
+std::filesystem::temp_directory_path
+std::filesystem::absolute
+std::filesystem::canonical
+std::filesystem::weakly_canonical
+std::filesystem::equivalent
+std::filesystem::hard_link_count
+std::filesystem::read_symlink
+type std::filesystem::file_status
+std::filesystem::file_status::*
+type std::filesystem::directory_entry
+std::filesystem::directory_entry::*
+std::filesystem::__cxx11::directory_entry::*
+std::filesystem::directory_iterator::*
+std::filesystem::recursive_directory_iterator::*
+std::filesystem::__cxx11::directory_iterator::*
+std::filesystem::__cxx11::recursive_directory_iterator::*
+std::filesystem::begin
+std::filesystem::end
+std::filesystem::__cxx11::begin
+std::filesystem::__cxx11::end
+type std::filesystem::filesystem_error
+std::filesystem::filesystem_error::*
+std::filesystem::__cxx11::filesystem_error::*
+# std::error_code och std::error_condition: kategorin är ett statiskt objekt.
+# message(), category() och jämförelser med en error_condition (std::errc)
+# kör kategorins virtuella metoder; LocalCheck underkänner dem när programmet
+# har en egen std::error_category (STN-174).
+type std::error_code
+std::error_code::*
+type std::error_condition
+std::error_condition::*
+std::make_error_code
+std::make_error_condition

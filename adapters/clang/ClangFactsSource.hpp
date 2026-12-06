@@ -1,5 +1,7 @@
 #pragma once
 
+#include <set>
+
 #include "CTranslate.hpp"
 #include "LoanCheck.hpp"
 #include "Ports.hpp"
@@ -13,6 +15,13 @@ namespace pork {
 
 // Inkommande adapter: kör clang (LibTooling) över källfilerna och samlar
 // FunctionFacts för varje funktionsdefinition utanför systemheaders.
+// STN-4: namnen i användarens `type X` som en TU visar, i en systemheader
+// eller i projektet.
+struct TypeNames {
+  std::set<std::string> system;
+  std::set<std::string> project;
+};
+
 class ClangFactsSource : public IFactsSource {
  public:
   // `trust.types` behövs redan här: om en typ är en värdetyp avgörs i adaptern.
@@ -27,10 +36,11 @@ class ClangFactsSource : public IFactsSource {
   std::expected<FactsMap, std::string> collect() override;
   std::vector<StrayRequirement> strayRequirements() const override { return stray_; }
   std::vector<std::string> hiddenCode() const override { return hidden_; }
+  std::vector<std::string> trustWarnings() const override { return trustWarnings_; }
 
  private:
   bool runOne(const std::string& file, FactsMap& facts, std::vector<StrayRequirement>& stray,
-              std::vector<std::string>& hidden) const;
+              std::vector<std::string>& hidden, TypeNames& names) const;
 
   const clang::tooling::CompilationDatabase& db_;
   std::vector<std::string> files_;
@@ -42,6 +52,7 @@ class ClangFactsSource : public IFactsSource {
   bool flow_;      // --flow: bygg flödesgrafer
   std::vector<StrayRequirement> stray_;  // collect(): krav utanför funktionskroppar
   std::vector<std::string> hidden_;      // collect(): dold projektkod (STN-128)
+  std::vector<std::string> trustWarnings_;  // collect(): `type X` som inte gör något (STN-4)
 };
 
 }  // namespace pork

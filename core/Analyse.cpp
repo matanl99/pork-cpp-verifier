@@ -159,6 +159,7 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
     for (const FunctionFacts* f : order) found.insert(f->warnings.begin(), f->warnings.end());  // P-59
     for (const Warning& w : found) report.warning(w);
   }
+  for (const std::string& w : source.trustWarnings()) report.notice(w);  // STN-4
 
   int rc = ok;
   for (const FunctionFacts* f : order) {

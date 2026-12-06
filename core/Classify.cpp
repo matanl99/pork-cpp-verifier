@@ -133,6 +133,11 @@ void demote(const FactsMap& facts, const TrustList& trust, const Implementations
             why = "dispatches to non-stone '" + facts.at(target).name + "'";
             break;
           }
+        // STN-174: en egen std::error_category i programmet.
+        if (calleeUsr.starts_with(kNoOverridePrefix))
+          if (auto o = impl.find(calleeUsr.substr(kNoOverridePrefix.size())); o != impl.end() && !o->second.empty())
+            why = "calls '" + callee.name + "', which may run '" + facts.at(o->second.front()).name +
+                  "', the program's own std::error_category (STN-174)";
         auto it = v.find(calleeUsr);
         // STN-128: döljs projektkod för analysen (PORK_ANALYSIS) kan en
         // deklaration i projektet ha en definition som pork inte ser.

@@ -997,6 +997,12 @@ class TypeRules {
         assumed_.insert("type " + tmpl);
         return std::nullopt;
       }
+    } else if (std::string qn = decl.getQualifiedNameAsString();
+               trust_.types.contains(qn) && decl.getASTContext().getSourceManager().isInSystemHeader(decl.getLocation())) {
+      // STN-4: `type X` för en vanlig klass i en
+      // systemheader (std::filesystem::path): hela klassen, inga typargument.
+      assumed_.insert("type " + qn);
+      return std::nullopt;
     }
     const CXXRecordDecl* rd = decl.getDefinition();
     if (rd == nullptr) return name + " is incomplete";
@@ -1740,11 +1746,65 @@ class Checker {
     return m != nullptr && !m->isArrow() && isa<FieldDecl>(m->getMemberDecl()) && temporaryRange(m->getBase());
   }
 
+  // STN-174: std::filesystem::directory_iterator
+  // och recursive_directory_iterator. Kopior delar position
+  // ([fs.class.directory.iterator]), så de godtas bara som intervallet i en
+  // range-for, byggda i intervalluttrycket och aldrig namngivna.
+  static bool directoryIterator(const CXXRecordDecl& rd) {
+    std::string n = rd.getQualifiedNameAsString();
+    return n == "std::filesystem::directory_iterator" || n == "std::filesystem::recursive_directory_iterator" ||
+           n == "std::filesystem::__cxx11::directory_iterator" ||
+           n == "std::filesystem::__cxx11::recursive_directory_iterator";
+  }
+
+  Reason directoryLoop(const CXXForRangeStmt& rf, const CXXRecordDecl& rd) {
+    const Expr* range = rf.getRangeInit()->IgnoreImplicit();
+    if (const auto* fc = dyn_cast<CXXFunctionalCastExpr>(range)) range = fc->getSubExpr()->IgnoreImplicit();
+    if (!isa<CXXConstructExpr>(range) || !inSystemHeader(*cast<CXXConstructExpr>(range)->getConstructor()))
+      return "range-for over a " + rd.getNameAsString() +
+             " that is not constructed in the range expression (copies share their position, STN-174)";
+    for (const Expr* arg : cast<CXXConstructExpr>(range)->arguments())
+      if (auto r = expr(arg)) return r;
+    if (auto r = recordCallee(*cast<CXXConstructExpr>(range)->getConstructor())) return r;
+    // begin(it), end(it), it != end, ++it och *it: betrodda std-anrop.
+    for (const Stmt* part : {static_cast<const Stmt*>(rf.getBeginStmt()), static_cast<const Stmt*>(rf.getEndStmt()),
+                             static_cast<const Stmt*>(rf.getCond()), static_cast<const Stmt*>(rf.getInc()),
+                             static_cast<const Stmt*>(rf.getLoopVarStmt())}) {
+      std::vector<const FunctionDecl*> calls;
+      std::function<void(const Stmt*)> find = [&](const Stmt* st) {
+        if (st == nullptr) return;
+        if (const auto* c = dyn_cast<CallExpr>(st); c != nullptr && c->getDirectCallee() != nullptr)
+          calls.push_back(c->getDirectCallee());
+        if (const auto* c = dyn_cast<CXXConstructExpr>(st); c != nullptr && !c->getConstructor()->isTrivial())
+          calls.push_back(c->getConstructor());
+        if (const auto* ds = dyn_cast<DeclStmt>(st))
+          for (const Decl* d : ds->decls())
+            if (const auto* v = dyn_cast<VarDecl>(d)) find(v->getInit());
+        for (const Stmt* k : st->children()) find(k);
+      };
+      find(part);
+      for (const FunctionDecl* f : calls) {
+        if (!inSystemHeader(*f)) return "range-for over a " + rd.getNameAsString() + " calls the program's code";
+        if (auto r = recordCallee(*f)) return r;
+      }
+    }
+    const VarDecl* var = rf.getLoopVariable();
+    QualType vt = var->getType();
+    const auto* ref = vt->getAs<LValueReferenceType>();
+    if (vt->isRValueReferenceType()) return "range-for variable '" + var->getNameAsString() + "' is T&&";
+    if (ref != nullptr && !ref->getPointeeType().isConstQualified())
+      return "range-for variable '" + var->getNameAsString() + "' is a non-const reference";
+    if (auto w = types_.whyNotValue(ref ? ref->getPointeeType() : vt))
+      return "range-for variable '" + var->getNameAsString() + "' has type " + types_.typeName(vt) + *w;
+    return stmt(rf.getBody());
+  }
+
   Reason rangeFor(const CXXForRangeStmt& rf) {
     if (rf.getInit() != nullptr) return "range-for with an init statement";
     if (auto r = destroyed(rf.getLoopVariable()->getType())) return r;  // STN-68: varje varv
     const Expr* range = rf.getRangeInit();
     const CXXRecordDecl* rd = range->getType()->getAsCXXRecordDecl();
+    if (rd != nullptr && directoryIterator(*rd)) return directoryLoop(rf, *rd);
     const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(rd);
     // En vy (lånevärde, t.ex. std::span): lånemodellen håller det den lånar
     // levande genom loopen.
@@ -4136,6 +4196,72 @@ class Checker {
     return !types_.context().getSourceManager().isInSystemHeader(at);
   }
 
+  // STN-174: ett std::filesystem-anrop som frågar eller ändrar filsystemet:
+  // en fri funktion med en path-parameter (utom operatorer, swap, hash_value),
+  // medlemmar i katalogiteratorerna och directory_entry:s frågor.
+  static bool touchesFilesystem(const FunctionDecl& f) {
+    if (!f.getASTContext().getSourceManager().isInSystemHeader(f.getLocation())) return false;
+    std::string q = f.getQualifiedNameAsString();
+    if (!q.starts_with("std::filesystem::")) return false;
+    if (const auto* md = dyn_cast<CXXMethodDecl>(&f)) {
+      std::string cls = md->getParent()->getNameAsString();
+      if (cls == "directory_iterator" || cls == "recursive_directory_iterator")
+        return !isa<CXXDestructorDecl>(md) && !(isa<CXXConstructorDecl>(md) && md->getNumParams() == 0);
+      if (cls == "directory_entry") {
+        std::string n = md->getNameAsString();
+        return !isa<CXXDestructorDecl>(md) && !isa<CXXConversionDecl>(md) && n != "path" &&
+               !md->isOverloadedOperator() && !(isa<CXXConstructorDecl>(md) && md->getNumParams() != 1);
+      }
+      return false;
+    }
+    if (f.isOverloadedOperator()) return false;
+    std::string n = f.getNameAsString();
+    if (n == "swap" || n == "hash_value" || n == "u8path" || n == "begin" || n == "end") return false;
+    for (const ParmVarDecl* p : f.parameters())
+      if (const CXXRecordDecl* rd = p->getType().getNonReferenceType()->getAsCXXRecordDecl();
+          rd != nullptr && rd->getNameAsString() == "path")
+        return true;
+    return false;
+  }
+
+  // STN-174: std-anrop som kör en virtuell metod i std::error_category:
+  // message() och category() på error_code/error_condition, och jämförelser
+  // där en error_condition ingår (`ec == std::errc::...`). Ger kategorins
+  // virtuella metoder; tomt för allt annat (value(), operator bool, ==
+  // mellan två error_code).
+  static std::vector<const CXXMethodDecl*> errorCategoryCalls(const FunctionDecl& f) {
+    if (!f.getASTContext().getSourceManager().isInSystemHeader(f.getLocation())) return {};
+    auto isRec = [](QualType t, const char* name) {
+      const CXXRecordDecl* rd = t.getNonReferenceType()->getAsCXXRecordDecl();
+      return rd != nullptr && rd->getQualifiedNameAsString() == name;
+    };
+    const CXXRecordDecl* holder = nullptr;  // error_code eller error_condition
+    if (const auto* md = dyn_cast<CXXMethodDecl>(&f)) {
+      std::string cls = md->getParent()->getQualifiedNameAsString(), n = md->getNameAsString();
+      if ((cls == "std::error_code" || cls == "std::error_condition") &&
+          (n == "message" || n == "category" || n == "default_error_condition"))
+        holder = md->getParent();
+    } else if (f.isOverloadedOperator() && f.getNumParams() == 2) {
+      bool condition = false;
+      for (const ParmVarDecl* p : f.parameters()) condition = condition || isRec(p->getType(), "std::error_condition");
+      if (condition)
+        for (const ParmVarDecl* p : f.parameters())
+          if (const CXXRecordDecl* rd = p->getType().getNonReferenceType()->getAsCXXRecordDecl();
+              rd != nullptr && (isRec(p->getType(), "std::error_code") || isRec(p->getType(), "std::error_condition")))
+            holder = rd;
+    }
+    if (holder == nullptr) return {};
+    const CXXRecordDecl* category = nullptr;
+    for (const CXXMethodDecl* m : holder->methods())
+      if (m->getNameAsString() == "category")
+        category = m->getReturnType().getNonReferenceType()->getAsCXXRecordDecl();
+    if (category == nullptr || category->getDefinition() == nullptr) return {};
+    std::vector<const CXXMethodDecl*> out;
+    for (const CXXMethodDecl* m : category->getDefinition()->methods())
+      if (m->isVirtual() && !isa<CXXDestructorDecl>(m)) out.push_back(m);
+    return out;
+  }
+
   Reason recordCallee(const FunctionDecl& callee, bool dispatch = false) {
     // Operationer på std-iteratorer och -vyer ([[gsl::Pointer]]: *, ->, ++,
     // ==, ...) registreras inte, som i range-for: deras låneeffekter står i
@@ -4150,6 +4276,13 @@ class Checker {
              "' (the arguments for '...' have no declared types)";
     std::string usr = usrOf(callee);
     if (usr.empty()) return "calls '" + callee.getNameAsString() + "' (no USR)";
+    // STN-174: filsystemet under antagandet att ingen annan rör filerna, och
+    // std::error_category:s virtuella metoder bara utan egna kategorier.
+    if (touchesFilesystem(callee))
+      callees_.emplace(std::string(kFilesystemKey), Callee{"filesystem", "filesystem: no race", true, ""});
+    for (const CXXMethodDecl* m : errorCategoryCalls(callee))
+      if (std::string u = usrOf(*m); !u.empty())
+        callees_.emplace(std::string(kNoOverridePrefix) + u, Callee{displayName(callee), trustName(callee), true, ""});
     if (dispatch) {
       callees_.emplace(std::string(kDispatchPrefix) + usr, Callee{displayName(callee), "dispatch " + trustName(callee), true, ""});
       return std::nullopt;
@@ -4378,6 +4511,13 @@ class Checker {
     // Samma sak för emplace i en sekvensbehållare av std::string
     // (`v.emplace_back("abc")`): elementet blir en egen kopia av texten.
     if (literal != nullptr && literal->isOrdinary() && emplacesString(c)) return true;
+    // STN-174: std::filesystem::path kopierar texten till egen lagring
+    // (`path p("a")`, `p /= "b"`, `p.replace_extension(".txt")`).
+    if (literal != nullptr && literal->isOrdinary() && inSystemHeader(*c.callee))
+      if (const auto* md = dyn_cast<CXXMethodDecl>(c.callee))
+        if (std::string cls = md->getParent()->getQualifiedNameAsString();
+            cls == "std::filesystem::path" || cls == "std::filesystem::__cxx11::path")
+          return true;
     const auto* ctor = dyn_cast<CXXConstructorDecl>(c.callee);
     if (literal == nullptr || !literal->isOrdinary() || ctor == nullptr || i >= 2 ||
         trustName(*ctor) != "std::pair::pair" || !inSystemHeader(*ctor))

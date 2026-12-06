@@ -180,6 +180,11 @@ void TextReport::warning(const Warning& w) {
   err_ << keyword({colorErr_, style_}, Mark::warning, "warning:") << ' ' << w.message << '\n';
 }
 
+// En varning från pork själv, utan plats (en trust-post utan verkan).
+void TextReport::notice(const std::string& message) {
+  err_ << "pork: " << keyword({colorErr_, style_}, Mark::warning, "warning:") << ' ' << message << '\n';
+}
+
 void TextReport::error(const std::string& message) { err_ << porkPrefix(colorErr_, style_) << message << '\n'; }
 
 }  // namespace pork

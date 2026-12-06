@@ -38,6 +38,7 @@ class TextReport : public IReport {
   void violation(const FunctionFacts& f, const Verdict& v) override;
   void strayRequirement(const StrayRequirement& s) override;
   void warning(const Warning& w) override;
+  void notice(const std::string& message) override;
   void error(const std::string& message) override;
 
  private:

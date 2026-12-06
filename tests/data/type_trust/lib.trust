@@ -1,0 +1,4 @@
+type std::filesystem::path
+std::filesystem::path::empty
+type MyClass
+type std::nonexistent

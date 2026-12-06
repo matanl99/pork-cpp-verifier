@@ -305,6 +305,20 @@ class Types {
     if (auto it = memo_.find(rd); it != memo_.end()) return it->second;
     if (!active.insert(rd).second) return false;  // avgörs av typen ovanför
     bool result = false;
+    // STN-174: std::error_code och std::error_condition pekar på sin kategori,
+    // ett statiskt objekt (generic_category(), system_category()) eller en egen
+    // kategori, som LocalCheck spärrar för message() och category(). Pekaren
+    // är inget lån som modellen behöver följa. Katalogiteratorerna delar sin
+    // position (shared_ptr) och äger en kopia av sökvägen; de lånar inget ur
+    // programmet ([fs.class.directory.iterator]).
+    if (std::string n = rd->getQualifiedNameAsString();
+        rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation()) &&
+        (n == "std::error_code" || n == "std::error_condition" || n == "std::filesystem::directory_iterator" ||
+         n == "std::filesystem::recursive_directory_iterator" || n == "std::filesystem::__cxx11::directory_iterator" ||
+         n == "std::filesystem::__cxx11::recursive_directory_iterator")) {
+      active.erase(rd);
+      return memo_[rd] = false;
+    }
     if (isGslPointer(rd)) {
       result = true;
     } else if (isGslOwner(rd) || storesAlternatives(rd)) {

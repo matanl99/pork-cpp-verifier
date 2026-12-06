@@ -51,6 +51,7 @@ std::expected<TrustList, std::string> loadTrustList(const std::string& path) {
 void mergeTrustList(TrustList& into, const TrustList& more) {
   into.names.insert(more.names.begin(), more.names.end());
   into.types.insert(more.types.begin(), more.types.end());
+  into.userTypes.insert(more.types.begin(), more.types.end());
   into.argumentsOnly.insert(more.argumentsOnly.begin(), more.argumentsOnly.end());
   into.views.insert(more.views.begin(), more.views.end());
 }
