@@ -1797,7 +1797,7 @@ class LoanChecker {
       // Något inuti bara för en livstidsförlängd temporär (det S22 gällde), och
       // inte när den redan räknas ut: en operand kan peka in i anropets eget
       // resultat, och frågan gick då runt utan slut (stacköverflöd i
-      // nlohmann/json med doctest, 015cdc8, hittat 2026-12-04). Där gäller det
+      // nlohmann/json med doctest, hittat 2026-12-04). Där gäller det
       // som gällde före S22.
       const auto* tmp = p.place.root.kind == Root::temporary || p.place.root.kind == Root::extended
                             ? cast<MaterializeTemporaryExpr>(p.place.root.stmt)
