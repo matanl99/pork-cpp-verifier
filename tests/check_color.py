@@ -7,7 +7,10 @@ Kör pork på tests/data/color på fyra sätt och kontrollerar:
 3. auto i en pty: färg på stdout; NO_COLOR=1 stänger av den; NO_COLOR=1
    --color=always slår på den;
 4. auto med stdout i en pty och stderr till en fil: färg bara på stdout,
-   och tvärtom.
+   och tvärtom;
+5. 🐷 (porks märke): `--version` och `--help` med och utan emojier, och
+   sammanfattningen sist på stdout med och utan färg, emoji och ord, och
+   att --summary=no ger raderna utan den.
 Användning: check_color.py <pork> <katalog>
 """
 import os
@@ -42,6 +45,14 @@ def run_pty(cmd, env, stdout_tty=True, stderr_tty=True):
     proc.wait()
     tty = b"".join(chunks).decode().replace("\r\n", "\n")
     return (tty if stdout_tty else piped_out), (tty if stderr_tty else piped_err)
+
+
+PIG = "\U0001F437"
+
+
+def verdict_lines(text):
+    """Domraderna (fil:rad:kolumn: ...), utan sammanfattningen."""
+    return "\n".join(l for l in text.splitlines() if not l.startswith(("pork:", PIG)))
 
 
 def main():
@@ -89,7 +100,7 @@ def main():
     styled = {style: subprocess.run([*cmd[:1], "--color=always", f"--verdict={style}", *cmd[1:]],
                                     capture_output=True, text=True, env=env)
               for style in ("both", "emoji", "word")}
-    if "\U0001F47A " not in styled["emoji"].stdout or "not-stone" in styled["emoji"].stdout:
+    if "\U0001F47A " not in styled["emoji"].stdout or "not-stone" in verdict_lines(styled["emoji"].stdout):
         errors.append(f"--verdict=emoji keeps the word or lacks the emoji:\n{styled['emoji'].stdout}")
     if "\U0001F47A" in styled["word"].stdout or "\x1b[31mnot-stone" not in styled["word"].stdout:
         errors.append(f"--verdict=word has an emoji or lacks the word:\n{styled['word'].stdout}")
@@ -98,6 +109,49 @@ def main():
     bad = subprocess.run([*cmd[:1], "--verdict=x", *cmd[1:]], capture_output=True, text=True, env=env)
     if bad.returncode != 2:
         errors.append("--verdict=x does not end with 2")
+
+    # 🐷: --version och --help.
+    def first(args, e=env):
+        r = subprocess.run([pork, *args], capture_output=True, text=True, env=e)
+        return r.stdout.splitlines()[0] if r.stdout else ""
+    if not first(["--version", "--color=always"]).startswith(PIG + " pork "):
+        errors.append("--version with emojis does not start with the pig")
+    if not first(["--version", "--color=always", "--verdict=word"]).startswith("pork "):
+        errors.append("--version --verdict=word does not start with 'pork '")
+    if not first(["--version"]).startswith("pork "):
+        errors.append("--version without colour does not start with 'pork '")
+    out, _ = run_pty([pork, "--version"], env)
+    if not out.startswith(PIG + " pork "):
+        errors.append(f"--version on a terminal lacks the pig: {out[:40]!r}")
+    if PIG + " pork: proves" not in first(["--help", "--color=always"]):
+        errors.append("--help with emojis lacks the pig in the overview")
+    if "OVERVIEW: pork: proves" not in first(["--help"]):
+        errors.append("--help without colour lacks 'pork: proves'")
+
+    # Sammanfattningen: sist på stdout, summan = antalet domrader, orden i
+    # domarnas färger; --summary=no ger samma rader utan den.
+    lines = plain.stdout.splitlines()
+    verdicts = [l for l in lines if not l.startswith("pork:")]
+    total = len([l for l in verdicts if ": " in l and not l.startswith("  ")])
+    if not lines or not lines[-1].startswith(f"pork: {total} functions: "):
+        errors.append(f"no summary for {total} functions last on stdout:\n{plain.stdout}")
+    counted = sum(int(part.split()[0]) for part in lines[-1].split(": ", 2)[2].split(", ")) if lines else -1
+    if counted != total:
+        errors.append(f"the summary counts {counted}, the verdict lines are {total}")
+    off = subprocess.run([*cmd[:1], "--summary=no", *cmd[1:]], capture_output=True, text=True, env=env)
+    if off.stdout != "\n".join(verdicts) + "\n" or off.stderr != plain.stderr:
+        errors.append("--summary=no differs from the output without the summary line")
+    if not styled["both"].stdout.splitlines()[-1].startswith(PIG + f" {total} functions: "):
+        errors.append("the summary with colour does not start with the pig")
+    if "\x1b[31mnot-stone\x1b[0m" not in styled["both"].stdout.splitlines()[-1]:
+        errors.append("the summary's words are not coloured")
+    if not styled["word"].stdout.splitlines()[-1].startswith(f"pork: {total} functions: "):
+        errors.append("the summary with --verdict=word does not start with 'pork:'")
+    if not styled["emoji"].stdout.splitlines()[-1].startswith(PIG):
+        errors.append("the summary with --verdict=emoji does not start with the pig")
+    bad = subprocess.run([*cmd[:1], "--summary=x", *cmd[1:]], capture_output=True, text=True, env=env)
+    if bad.returncode != 2:
+        errors.append("--summary=x does not end with 2")
 
     for e in errors:
         print("FAIL", e)

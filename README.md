@@ -1,4 +1,4 @@
-# Pork
+# 🐷 pork
 
 **Version 0.1.0 · Technical Preview**
 
@@ -109,6 +109,13 @@ decided each on its own. Setting `NO_COLOR`
 ([no-color.org](https://no-color.org)) has the same effect as `never`
 unless `--color=always` is given. Redirected to a file or a pipe, the output
 is plain text whatever `--verdict` says, so scripts can read it as before.
+
+The last line on stdout counts the functions per highest level reached:
+`pork: 4 functions: 1 silver, 1 bronze, 1 stone, 1 not-stone`, with the
+words coloured as in the verdicts. With emojis the line starts with 🐷,
+pork's own mark, as do `--version` and the overview in `--help`.
+`--summary=no` leaves the line out. It never starts with `file:line:column:`,
+so a script that reads the verdict lines does not see it.
 
 Flags after `--` apply to the source being analyzed. Use the C++ standard
 your source actually builds with. In particular, `PORK_DEPENDS` uses

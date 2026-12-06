@@ -15,6 +15,7 @@ namespace pork {
 //   fil:rad:kolumn: namn: stone: assuming a, b
 //   fil:rad:kolumn: namn: trusted
 //   fil:rad:kolumn: namn: not-stone: orsak
+//   pork: 4 functions: 1 silver, 1 stone, 2 not-stone   (sist, utan --summary=no)
 // err, varningar och brutna krav:
 //   fil:rad:kolumn: warning: the condition has no effect
 //   fil:rad:kolumn: error: 'namn' is marked pork::stone but is not-stone: orsak
@@ -35,14 +36,19 @@ class TextReport : public IReport {
   // Början på ett meddelande från pork själv som avbryter körningen
   // (`pork: `, med färg `💥 pork: `).
   static std::string porkPrefix(bool color, VerdictStyle style);
+  // Porks eget märke (🐷) när emojierna är på (färg och inte --verdict=word),
+  // annars tomt: `--version`, `--help` och sammanfattningen.
+  static std::string mark(bool color, VerdictStyle style);
+  // Sammanfattningen sist på out (--summary, standard på).
+  void setSummary(bool on) { summary_ = on; }
   void function(const FunctionFacts& f, const Verdict& v) override;
   void violation(const FunctionFacts& f, const Verdict& v) override;
   void strayRequirement(const StrayRequirement& s) override;
   void warning(const Warning& w) override;
   void notice(const std::string& message) override;
   void noAnswer(const std::vector<std::string>& names) override;
-  // Skriver det som ska stå sist (noAnswer); main anropar den efter sina egna
-  // rader. Utan anrop skrivs inget av det.
+  // Skriver det som ska stå sist (sammanfattningen på out, noAnswer på err);
+  // main anropar den efter sina egna rader. Utan anrop skrivs inget av det.
   void finish();
   void error(const std::string& message) override;
 
@@ -53,6 +59,9 @@ class TextReport : public IReport {
   bool colorOut_;
   bool colorErr_;
   VerdictStyle style_;
+  bool summary_ = true;
+  // Antal funktioner per högsta nivå: silver, bronze, stone, trusted, not-stone.
+  unsigned counts_[5] = {0, 0, 0, 0, 0};
 };
 
 }  // namespace pork

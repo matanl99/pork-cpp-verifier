@@ -88,6 +88,8 @@ ERROR = re.compile(r"^(.*):(\d+):(\d+): error: (.+?)$")
 # porks egna varningar (BRZ-7, SLV-70); clangs slutar med [-W...] och räknas inte.
 WARNING = re.compile(r"^(.*):(\d+):(\d+): warning: (.+?)$")
 CLANG_WARNING = re.compile(r"\[-W[^\]]*\]$")
+# Sammanfattningen sist på stdout (`pork: 4 functions: 1 silver, 3 stone`).
+SUMMARY = re.compile(r"^pork: (\d+) functions?: (.*)$")
 OUTPUT = re.compile(r"^(.*):(\d+):(\d+): (.+?): (silver|bronze|stone|not-stone|trusted)(?:: (.*))?$")
 PORK_ARGS = re.compile(r"//\s*pork-args:\s*(.+?)\s*$")
 STD = re.compile(r"//\s*std:\s*(c\+\+\d\d)\s*$")
@@ -393,11 +395,21 @@ def run_case(pork, case, files, extra, prover):
 
     errors = []
     seen = set()
+    counted = {}  # domord -> antal domrader, mot sammanfattningen
+    summary = None
     for line in proc.stdout.splitlines():
+        # Sammanfattningen sist (`pork: 4 functions: 1 stone, 3 not-stone`):
+        # ingen dom, men dess tal ska stämma med domraderna.
+        if sm := SUMMARY.match(line):
+            summary = {w: int(n) for n, w in re.findall(r"(\d+) ([a-z-]+)", sm.group(2))}
+            if sum(summary.values()) != int(sm.group(1)):
+                errors.append(f"summary does not add up: {line}")
+            continue
         m = OUTPUT.match(line)
         if not m:
             errors.append(f"unparsable output: {line}")
             continue
+        counted[m.group(5)] = counted.get(m.group(5), 0) + 1
         where = (Path(m.group(1)).resolve(), int(m.group(2)))
         key = (*where, m.group(4))
         if key not in exp:
@@ -414,6 +426,8 @@ def run_case(pork, case, files, extra, prover):
             errors.append(f"expected {verdict} without detail: {line}")
         elif reason and reason not in (actual or ""):
             errors.append(f"expected detail containing '{reason}': {line}")
+    if counted and summary != counted:
+        errors.append(f"summary {summary} differs from the verdict lines {counted}")
     for key in exp.keys() - seen:
         name = f" ({key[2]})" if key[2] else ""
         errors.append(f"no output for expectation at {key[0]}:{key[1]}{name}")

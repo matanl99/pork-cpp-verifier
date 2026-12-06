@@ -193,8 +193,30 @@ pork::OracleMode oracleMode() {
 }
 
 int main(int argc, const char** argv) {
-  llvm::cl::SetVersionPrinter([](llvm::raw_ostream& out) {
-    out << "Pork " << PORK_VERSION << '\n' << "built with " << clang::getClangFullVersion() << '\n';
+  // 🐷 i --version och --help: samma villkor som nivåernas emojier (färg på
+  // stdout och inte --verdict=word), läst ur argv före parsern, som skriver
+  // dem innan de andra flaggorna har värden.
+  std::string pig;
+  {
+    std::string_view mode = "auto", verdict = "both";
+    for (int i = 1; i < argc; ++i) {
+      std::string_view a(argv[i]);
+      if (a == "--") break;
+      for (std::string_view prefix : {"--color=", "-color="})
+        if (a.starts_with(prefix)) mode = a.substr(prefix.size());
+      for (std::string_view prefix : {"--verdict=", "-verdict="})
+        if (a.starts_with(prefix)) verdict = a.substr(prefix.size());
+    }
+    const char* nc = std::getenv("NO_COLOR");
+    bool color = mode == "always" || (mode == "auto" && (nc == nullptr || *nc == '\0') && isatty(1) != 0);
+    pig = pork::TextReport::mark(color, verdict == "emoji"  ? pork::VerdictStyle::emoji
+                                        : verdict == "word" ? pork::VerdictStyle::word
+                                                            : pork::VerdictStyle::both);
+  }
+  const std::string brand = pig.empty() ? "pork" : pig + " pork";
+  const std::string overview = brand + ": proves C++ functions safe at Stone, Bronze and Silver\n";
+  llvm::cl::SetVersionPrinter([brand](llvm::raw_ostream& out) {
+    out << brand << ' ' << PORK_VERSION << '\n' << "built with " << clang::getClangFullVersion() << '\n';
   });
   // --print-std-trust behöver inga källfiler: före parsern, som kräver dem.
   for (int i = 1; i < argc; ++i)
@@ -238,7 +260,13 @@ int main(int argc, const char** argv) {
                      "emoji, or only the word; also for error:/warning:. Without colour the line is always the "
                      "plain one"),
       llvm::cl::cat(category));
-  auto parser = clang::tooling::CommonOptionsParser::create(argc, argv, category);
+  llvm::cl::opt<std::string> summaryOpt(
+      "summary", llvm::cl::init("yes"), llvm::cl::value_desc("yes|no"),
+      llvm::cl::desc("Write a last line on stdout with the number of functions per highest level (yes); the line "
+                     "never starts with file:line:column"),
+      llvm::cl::cat(category));
+  auto parser =
+      clang::tooling::CommonOptionsParser::create(argc, argv, category, llvm::cl::OneOrMore, overview.c_str());
   if (!parser) {
     llvm::errs() << parser.takeError();
     return pork::analysisFailed;
@@ -249,6 +277,10 @@ int main(int argc, const char** argv) {
   }
   if (verdictOpt != "both" && verdictOpt != "emoji" && verdictOpt != "word") {
     llvm::errs() << "pork: --verdict=" << verdictOpt << ": expected both, emoji or word\n";
+    return pork::analysisFailed;
+  }
+  if (summaryOpt != "yes" && summaryOpt != "no") {
+    llvm::errs() << "pork: --summary=" << summaryOpt << ": expected yes or no\n";
     return pork::analysisFailed;
   }
   // no-color.org: NO_COLOR satt och inte tom stänger av färgen, utom med --color=always.
@@ -350,7 +382,12 @@ int main(int argc, const char** argv) {
     only.emplace_back(abs);
   }
   pork::TextReport report(std::cout, std::cerr, colorFor(1), colorFor(2), style);
-  if (!silverOpt) return pork::analyse(source, trust, report, nullptr, 1, only, pork::OracleMode::off, flowOpt, !noWarnings);
+  report.setSummary(summaryOpt == "yes");
+  if (!silverOpt) {
+    int rc = pork::analyse(source, trust, report, nullptr, 1, only, pork::OracleMode::off, flowOpt, !noWarnings);
+    report.finish();
+    return rc;
+  }
 
   std::vector<std::string> contracts{PORK_CONTRACTS_DIR "/std.c"};
   contracts.insert(contracts.end(), contractFiles.begin(), contractFiles.end());

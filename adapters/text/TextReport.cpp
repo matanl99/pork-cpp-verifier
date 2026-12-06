@@ -17,7 +17,7 @@ constexpr const char* kReset = "\033[0m";
 
 // Emojis med färgen på: bara kodpunkter, utan variant-väljare (två
 // teckenrutor). En tabell, så att de är lätta att byta.
-enum class Mark { stone, bronze, silver, notStone, trusted, timeout, error, warning, pork };
+enum class Mark { stone, bronze, silver, notStone, trusted, timeout, error, warning, pork, pig };
 
 const char* emoji(Mark m) {
   switch (m) {
@@ -30,6 +30,7 @@ const char* emoji(Mark m) {
     case Mark::error: return "\U0001F6D1";     // 🛑
     case Mark::warning: return "\U0001F536";   // 🔶
     case Mark::pork: return "\U0001F4A5";      // 💥
+    case Mark::pig: return "\U0001F437";       // 🐷 porks eget märke
   }
   return "";
 }
@@ -134,9 +135,20 @@ std::string TextReport::porkPrefix(bool color, VerdictStyle style) {
   return s;
 }
 
+std::string TextReport::mark(bool color, VerdictStyle style) {
+  return Look{color, style}.emojis() ? emoji(Mark::pig) : "";
+}
+
 void TextReport::function(const FunctionFacts& f, const Verdict& v) {
   Look look{colorOut_, style_};
   VerdictParts p = verdictParts(v, f.requirements, look);
+  switch (p.mark) {  // sammanfattningen: högsta nivån
+    case Mark::silver: ++counts_[0]; break;
+    case Mark::bronze: ++counts_[1]; break;
+    case Mark::stone: ++counts_[2]; break;
+    case Mark::trusted: ++counts_[3]; break;
+    default: ++counts_[4]; break;
+  }
   where(out_, f.file, f.line, f.column);
   if (look.emojis()) out_ << emoji(p.mark) << ' ';
   out_ << f.name << ':';
@@ -191,6 +203,22 @@ void TextReport::noAnswer(const std::vector<std::string>& names) { noAnswer_ = n
 
 // SLV-89: sist, vilka som inte fick något svar och hur de prövas var för sig.
 void TextReport::finish() {
+  // Sammanfattningen: antal per högsta nivå, bara de som förekommer, orden i
+  // domarnas färger. Börjar aldrig med fil:rad:kolumn.
+  unsigned total = counts_[0] + counts_[1] + counts_[2] + counts_[3] + counts_[4];
+  if (summary_ && total > 0) {
+    static constexpr const char* kWords[] = {"silver", "bronze", "stone", "trusted", "not-stone"};
+    static constexpr const char* kColours[] = {kGreen, kGreen, kGreen, kYellow, kRed};
+    std::string pig = mark(colorOut_, style_);
+    out_ << (pig.empty() ? "pork:" : pig) << ' ' << total << (total == 1 ? " function" : " functions") << ':';
+    const char* sep = " ";
+    for (int i = 0; i < 5; ++i) {
+      if (counts_[i] == 0) continue;
+      out_ << sep << counts_[i] << ' ' << paint(colorOut_, kColours[i], kWords[i]);
+      sep = ", ";
+    }
+    out_ << '\n';
+  }
   const std::vector<std::string>& names = noAnswer_;
   if (names.empty()) return;
   constexpr std::size_t kShown = 10;
