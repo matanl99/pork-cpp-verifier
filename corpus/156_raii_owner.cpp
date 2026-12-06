@@ -434,11 +434,13 @@ class DoubleDelete {
 // d: ingen delete.
 class Leaks {
  public:
-  // rules: STN-106
-  // expect: not-stone: once as a statement of its body
+  // Utan delete är fältet observerande (STN-172); new utanför ett ägande
+  // fält underkänns ändå.
+  // rules: STN-106, STN-172
+  // expect: not-stone: new-expression outside the initializer of an owning field (STN-106)
   Leaks() : p_(new Resource{1}) {}
-  // rules: STN-106
-  // expect: not-stone: the destructor does not have 'delete p_;' once as a statemen
+  // rules: STN-172
+  // expect: stone
   ~Leaks() {}
   Leaks(Leaks&&) = delete;
 
@@ -907,9 +909,9 @@ PORK_RUN_CASES(
     {"OwnsBag::set_first", [] { OwnsBag o; o.push(1); return o.set_first(7) == 7 ? 0 : 1; }},
     {"OwnsBag::pass", [] { OwnsBag o; o.pass(3); return o.set_first(3) == 3 ? 0 : 1; }},
     {"with_bag", [] { Bag b; with_bag(b, 2); return b.v.size() == 1 ? 0 : 1; }},
-    {"Movable::Movable@696", [] { Movable m{1}; return m.read() == 1 ? 0 : 1; }},
+    {"Movable::Movable@698", [] { Movable m{1}; return m.read() == 1 ? 0 : 1; }},
     {"Movable::~Movable", [] { { Movable m{1}; } return 0; }},
-    {"Movable::Movable@704", [] { Movable a{2}; Movable b{std::move(a)}; return b.read() == 2 && a.read() == 0 ? 0 : 1; }},
+    {"Movable::Movable@706", [] { Movable a{2}; Movable b{std::move(a)}; return b.read() == 2 && a.read() == 0 ? 0 : 1; }},
     {"Movable::operator=", [] {
        Movable a{1}, b{2};
        a = std::move(b);

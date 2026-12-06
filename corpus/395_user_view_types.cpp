@@ -75,16 +75,16 @@ class Slice {
 };
 
 // Som double_conversion::Vector: en skrivbar vy som std::span<T>. Fälten är
-// `T*`, som STN-172 inte godtar (bara `const T*`): medlemmarna kan inte
-// analyseras, och vyn är ingen Stone-typ än (P-57b).
+// `T*`, ett observerande pekarfält sedan P-57b (STN-172), men en
+// const-metod som ger `T&` är inte Stone (returtypen).
 template <typename T>
 class Vector {
  public:
   // rules: STN-172, STN-173
-  // expect: not-stone: member of non-object type lib::Vector<int> (field 'start_' of lib::Vector<int> has type int *)
+  // expect: stone
   Vector(T* d, int n) : start_(d), length_(n) {}
   // rules: STN-172, STN-173
-  // expect: not-stone: member of non-object type lib::Vector<int> (field 'start_' of lib::Vector<int> has type int *)
+  // expect: not-stone: return type int &
   T& operator[](int i) const { return start_[i]; }
 
  private:

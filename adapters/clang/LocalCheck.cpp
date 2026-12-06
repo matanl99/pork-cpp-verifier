@@ -796,9 +796,13 @@ class TypeRules {
       if (f->getType()->isPointerType()) {
         if (auto w = whyNotOwningField(*f, *rd)) {
           // P-57: skälet att ett const T*-fält inte är observerande (en graf).
-          if (f->getType()->getPointeeType().isConstQualified() && owning_.problem(*f) != std::nullopt)
-            if (auto ow = whyNotObservingField(*f, *rd)) return field + " has type " + typeName(f->getType()) + *ow;
-          if (!f->getType()->getPointeeType().isConstQualified() || owning_.problem(*f) == std::nullopt)
+          // P-57b: med icke-const mål är skälet att fältet inte äger (STN-106)
+          // det som säger mest (klassen ser ut som en ägare).
+          if (owning_.problem(*f) != std::nullopt)
+            if (auto ow = whyNotObservingField(*f, *rd))
+              return field + " has type " + typeName(f->getType()) +
+                     (f->getType()->getPointeeType().isConstQualified() ? *ow : *w);
+          if (owning_.problem(*f) == std::nullopt)
             return field + " has type " + typeName(f->getType()) + *w;
         }
         return valueReason;  // klassen är ingen värdetyp av ett annat skäl
@@ -1029,9 +1033,11 @@ class TypeRules {
       // P-57 (STN-172): ett observerande `const T*` är ett lån som kan vara null.
       if (o.type()->isPointerType()) {
         if (auto w = whyNotOwningField(*o.field, *rd)) {
-          if (!o.field->getType()->getPointeeType().isConstQualified() || owning_.problem(*o.field) == std::nullopt)
+          if (owning_.problem(*o.field) == std::nullopt)
             return field + " has type " + typeName(o.type()) + *w;
-          if (auto ow = whyNotObservingField(*o.field, *rd)) return field + " has type " + typeName(o.type()) + *ow;
+          if (auto ow = whyNotObservingField(*o.field, *rd))
+            return field + " has type " + typeName(o.type()) +
+                   (o.field->getType()->getPointeeType().isConstQualified() ? *ow : *w);  // P-57b
         }
         continue;
       }
@@ -1058,7 +1064,6 @@ class TypeRules {
     QualType t = f.getType();
     if (t.isVolatileQualified()) return " (volatile)";
     QualType pointee = t->getPointeeType();
-    if (!pointee.isConstQualified()) return "";
     if (pointee.isVolatileQualified()) return "";
     if (pointee->isVoidType() || pointee->isFunctionType() || pointee->isPointerType() || pointee->isArrayType() ||
         pointee->isMemberPointerType())
@@ -2175,6 +2180,7 @@ class Checker {
         u != nullptr && u->getOpcode() == UO_Deref && isa<CXXThisExpr>(stripNoOp(u->getSubExpr())))
       return Path{nullptr, {}, "*this"};
     if (std::optional<Path> owned = owningObjectPath(e, false)) return owned;  // *f (STN-106)
+    if (std::optional<Path> target = pointerTargetPath(e, false)) return target;  // *f (P-57b)
     if (const auto* subscript = dyn_cast<ArraySubscriptExpr>(e)) {
       if (const Expr* base = ownedArrayBase(*subscript)) {
         auto p = pathOf(base);
@@ -4767,6 +4773,29 @@ class Checker {
            str->getTemplateArgs()[0].getAsType()->isCharType();
   }
 
+  // P-57b (STN-172): målet för ett observerande pekarfält f med icke-const
+  // mål, i `o.f->m(...)`, `(*o.f).m(...)`, `this->f->x`: en okänd plats
+  // utanför objektet. Vägen har fältet som rot (öppen): skrivningar genom
+  // samma fält överlappar varandra, oavsett objekt. Om något annat når samma
+  // mål avgör lånemodellen (G2/G3).
+  std::optional<Path> pointerTargetPath(const Expr* e, bool arrow) const {
+    e = stripNoOp(e);
+    if (!arrow) {
+      const auto* u = dyn_cast<UnaryOperator>(e);
+      if (u == nullptr || u->getOpcode() != UO_Deref) return std::nullopt;
+      e = stripNoOp(u->getSubExpr());
+    }
+    const auto* read = dyn_cast<ImplicitCastExpr>(e);
+    if (read == nullptr || read->getCastKind() != CK_LValueToRValue) return std::nullopt;
+    const auto* m = dyn_cast<MemberExpr>(stripNoOp(read->getSubExpr()));
+    const auto* f = m != nullptr ? dyn_cast<FieldDecl>(m->getMemberDecl()) : nullptr;
+    if (f == nullptr || !f->getType()->isPointerType() || f->getType()->getPointeeType().isConstQualified())
+      return std::nullopt;
+    const auto* rd = dyn_cast<CXXRecordDecl>(f->getParent());
+    if (rd == nullptr || types_.owning().owning(f) || types_.whyNotObservingField(*f, *rd)) return std::nullopt;
+    return Path{f, {}, "*" + f->getNameAsString(), true};
+  }
+
   // STN-106 f: objektet i f->m(...) eller (*f).m(...), där f är ett ägande
   // fält i *this: det f äger, en okänd del av *this (som *o för en unique_ptr).
   std::optional<Path> owningObjectPath(const Expr* e, bool arrow) const {
@@ -4787,7 +4816,11 @@ class Checker {
 
   std::vector<Use> usesOf(const CallParts& c) const {
     std::vector<Use> uses;
-    if (c.object != nullptr) uses.push_back({c.object, c.objectMode, owningObjectPath(c.object, c.arrow)});
+    if (c.object != nullptr) {
+      std::optional<Path> p = owningObjectPath(c.object, c.arrow);
+      if (!p) p = pointerTargetPath(c.object, c.arrow);  // P-57b
+      uses.push_back({c.object, c.objectMode, p});
+    }
     for (unsigned i = 0; i < c.args.size(); ++i) {
       if (literalArg(c, i)) continue;
       // std::begin(v) som v.begin() (STN-78): det fria anropets behållare läses.

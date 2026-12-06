@@ -7,7 +7,7 @@ struct Rect { Vec2 min; Vec2 max; };
 struct WithDefault { int a = 1; int b = 2; };
 struct WithGlobalDefault { int a = g; };
 
-struct Holder { int* p; };
+struct Holder { void* p; };
 struct Nested { Holder h; };
 struct Shape { virtual ~Shape() = default; int n; };
 struct Owner { Owner(const Owner&); int n; };
@@ -84,11 +84,11 @@ int rvalue_ref(Vec2&& v) { return v.x; }
 // --- Underkända: typen är ingen värdetyp ---
 
 // rules: STN-2
-// expect: not-stone: (field 'p' of Holder has type int *)
+// expect: not-stone: (field 'p' of Holder has type void *)
 int holder(Holder h) { return h.p != nullptr; }
 
 // rules: STN-2
-// expect: not-stone: (field 'h' of Nested has type Holder (field 'p' of Holder has type int *))
+// expect: not-stone: (field 'h' of Nested has type Holder (field 'p' of Holder has type void *))
 int nested(const Nested& n) { return n.h.p != nullptr; }
 
 // En polymorf klass är ingen värdetyp, men en objekttyp: bakom en referens går bra.
@@ -162,9 +162,9 @@ struct Account {
 };
 
 struct Widget {
-  int* data;
+  void* data;
   // rules: STN-7
-  // expect: not-stone: member of non-object type Widget (field 'data' of Widget has type int *)
+  // expect: not-stone: member of non-object type Widget (field 'data' of Widget has type void *)
   int first() const { return 0; }
 };
 

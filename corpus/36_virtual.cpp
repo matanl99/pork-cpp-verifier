@@ -134,8 +134,8 @@ void log_twice(ILog& l, int v) { l.log(v); l.log(v); }
 // Ett pekarfält: varken värde, port eller kontextreferens (STN-53).
 struct Holder {
   // rules: STN-50, STN-51
-  // expect: not-stone: member of non-object type Holder (field 'v' of Holder has type Vec2 *
-  int get() const { return v->x; }
-  Vec2* v;
+  // expect: not-stone: member of non-object type Holder (field 'v' of Holder has type void *
+  int get() const { return v != nullptr ? 1 : 0; }
+  void* v;
 };
 

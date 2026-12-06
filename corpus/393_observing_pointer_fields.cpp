@@ -256,12 +256,12 @@ struct Node {
 // expect: not-stone: parameter 'n' has type const Node & (field 'parent' of Node has type const Node * (Node reaches Node: a link in a graph, not a loan, STN-172))
 int parent_value(const Node& n) { return n.parent != nullptr ? n.parent->v : n.v; }
 
-// Inte observerande: muterbart mål, void.
+// Muterbart mål (P-57b): observerande också, läsning genom const går bra.
 struct Mut {
   int* p;
 };
 // rules: STN-172
-// expect: not-stone: parameter 'm' has type const Mut & (field 'p' of Mut has type int *)
+// expect: stone
 int read_mut(const Mut& m) { return m.p != nullptr ? *m.p : 0; }
 
 struct Raw {

@@ -1,7 +1,8 @@
 // Samma Holder som i 206, byggd på plats av std-kod (`hs.emplace_back(v)`,
 // `o.emplace(v)`, `std::optional<H>{std::in_place, v}`,
-// `std::make_unique<H>(v)`). Holder är ingen värdetyp (STN-4), så std-typer
-// med den som typargument är det inte heller.
+// `std::make_unique<H>(v)`). Sedan P-57b är Holder ett lånebärande värde
+// (pekarfältet, STN-172); lånemodellen fäller fallen där ett lån av v lever
+// över en skrivning genom Holder.
 // Hittat i en granskning (stödmatrisen, false_stone_trusted_emplace_borrow).
 // `replace_found` (rugbys `TurnController::plan`) visar att en iterator över
 // en vector av en egen värdetyp bara lånar elementen.
@@ -22,7 +23,7 @@ class Holder {
 using H = Holder<int>;
 
 // rules: STN-4
-// expect: not-stone: local variable 'hs' has type std::vector<H> (template argument Holder<int> of std::vector<Holder<int>> is not a value type (field 'p_' of Holder<int> has type std::vector<int> *))
+// expect: not-stone: calls 'Holder<int>::Holder', declared in the project, while code is hidden from the analysis with PORK_ANALYSIS
 int vec_emplace(std::vector<int>& v) {
   std::vector<H> hs;
   hs.emplace_back(v);
@@ -32,7 +33,7 @@ int vec_emplace(std::vector<int>& v) {
 }
 
 // rules: STN-4
-// expect: not-stone: local variable 'o' has type std::optional<H> (template argument Holder<int> of std::optional<Holder<int>> is not a value type (field 'p_' of Holder<int> has type std::vector<int> *))
+// expect: not-stone: calls 'Holder<int>::Holder', declared in the project, while code is hidden from the analysis with PORK_ANALYSIS
 int opt_emplace(std::vector<int>& v) {
   std::optional<H> o;
   o.emplace(v);
@@ -42,7 +43,7 @@ int opt_emplace(std::vector<int>& v) {
 }
 
 // rules: STN-4
-// expect: not-stone: local variable 'o' has type std::optional<H> (template argument Holder<int> of std::optional<Holder<int>> is not a value type (field 'p_' of Holder<int> has type std::vector<int> *))
+// expect: not-stone: calls 'Holder<int>::Holder', declared in the project, while code is hidden from the analysis with PORK_ANALYSIS
 int opt_in_place(std::vector<int>& v) {
   std::optional<H> o{std::in_place, v};
   const int& r = v[0];
@@ -51,7 +52,7 @@ int opt_in_place(std::vector<int>& v) {
 }
 
 // rules: STN-4
-// expect: not-stone: local variable 'u' has type __detail::__unique_ptr_t<Holder<int>> (template argument Holder<int> of std::unique_ptr<Holder<int>> is not a value type (field 'p_' of Holder<int> has type std::vector<int> *))
+// expect: not-stone: calls 'Holder<int>::Holder', declared in the project, while code is hidden from the analysis with PORK_ANALYSIS
 int make_unique_holder(std::vector<int>& v) {
   auto u = std::make_unique<H>(v);
   const int& r = v[0];
@@ -59,10 +60,8 @@ int make_unique_holder(std::vector<int>& v) {
   return r;
 }
 
-// --- Godkänns ---
-
 // rules: STN-4, STN-128
-// expect: not-stone: local variable 'hs' has type std::vector<H> (template argument Holder<int> of std::vector<Holder<int>> is not a value type (field 'p_' of Holder<int> has type std::vector<int> *))
+// expect: not-stone: calls 'Holder<int>::Holder', declared in the project, while code is hidden from the analysis with PORK_ANALYSIS
 int vec_emplace_unused(std::vector<int>& v) {
   std::vector<H> hs;
   hs.emplace_back(v);
@@ -78,7 +77,7 @@ struct Planned {
 // En iterator in i en vector av en egen värdetyp lånar bara
 // elementen (som `TurnController::plan` i rugby).
 // rules: STN-62
-// expect: stone: assuming
+// expect: stone: assuming std::ranges::find_if, std::vector::end, std::vector::push_back, type std::allocator, type std::vector
 int replace_found(std::vector<Planned>& ps, const Planned p) {
   auto same = [&](const Planned& q) { return q.tick == p.tick; };
   if (auto it = std::ranges::find_if(ps, same); it != ps.end()) {

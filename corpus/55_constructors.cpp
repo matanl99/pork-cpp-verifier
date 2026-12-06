@@ -243,7 +243,7 @@ class Derived : public Base {
 
 // Typer som varken är värdetyper eller objekttyper avvisas.
 struct OwnsPointer {
-  int* p;
+  void* p;
   // rules: STN-66
   // expect: not-stone: member of non-object type OwnsPointer
   explicit OwnsPointer(int* q) : p(q) {}

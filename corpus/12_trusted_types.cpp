@@ -6,7 +6,7 @@
 
 struct Vec2 { int x; int y; };
 struct Player { int id; std::optional<Vec2> target; };
-struct Holder { int* p; };
+struct Holder { void* p; };
 
 // rules: STN-4
 // expect: stone: assuming std::optional::optional, type std::optional

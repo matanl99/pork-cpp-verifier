@@ -4722,7 +4722,7 @@ class LoanChecker {
   // vid ingången och efter varje anrop som kan skriva det; bara ett test eller
   // en tilldelning av något som inte är null gör det känt icke-null.
   const FieldDecl* observingField(const FieldDecl* f) {
-    if (f == nullptr || !f->getType()->isPointerType() || !f->getType()->getPointeeType().isConstQualified()) return nullptr;
+    if (f == nullptr || !f->getType()->isPointerType()) return nullptr;
     const auto* rd = dyn_cast<CXXRecordDecl>(f->getParent());
     if (rd == nullptr || rd->isUnion() || rd->isLambda() || sm_.isInSystemHeader(rd->getLocation())) return nullptr;
     if (types_.owning(f)) return nullptr;

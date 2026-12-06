@@ -5,7 +5,7 @@
 
 class MyClass {
  public:
-  int* p = nullptr;
+  void* p = nullptr;  // inte int*: ett observerande pekarfält är ett lån (STN-172)
 };
 
 // Godtas: std::filesystem::path är ingen klassmall men ligger i en systemheader.

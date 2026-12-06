@@ -7,12 +7,12 @@
 int g = 0;
 
 struct Vec2 { int x; int y; };
-struct Holder { int* p; };
+struct Holder { void* p; };
 
 // rules: STN-6
 // expect: identity<int>: stone
 // expect: identity<Vec2>: stone
-// expect: identity<Holder>: not-stone: return type Holder (field 'p' of Holder has type int *)
+// expect: identity<Holder>: not-stone: return type Holder (field 'p' of Holder has type void *)
 template <typename T> T identity(T x) { return x; }
 
 // rules: STN-6
@@ -70,7 +70,7 @@ template struct Box<Holder>;
 // (`first_of<int, Vec2>`), och instanserna på samma rad har olika domar.
 // rules: STN-6
 // expect: first_of<int, Vec2>: stone
-// expect: first_of<Holder, int>: not-stone: return type Holder (field 'p' of Holder has type int *)
+// expect: first_of<Holder, int>: not-stone: return type Holder (field 'p' of Holder has type void *)
 template <typename A, typename B> A first_of(A a, B) { return a; }
 
 template int first_of<int, Vec2>(int, Vec2);

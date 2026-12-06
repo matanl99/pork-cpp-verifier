@@ -296,7 +296,7 @@ int via_pointer_member(Holder& h, std::vector<P>& v) {
 // loans: rejected: changes 'what 'h' holds[*]' while 'p' borrows 'v[*]'
 int pointer_member_direct(Holder& h, std::vector<P>& v) {
   P& p = v[0];
-  h.list->push_back(P{0});
+  if (h.list != nullptr) h.list->push_back(P{0});
   return p.x;
 }
 

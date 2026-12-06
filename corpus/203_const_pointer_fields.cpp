@@ -4,11 +4,8 @@
 // jämfört, testat eller som `const T*`. (Ett ägande fält som en const-metod
 // skriver genom är inget ägande fält, STN-106.) Inga körningar: en skrivning
 // genom const bryter G4, inget sanitizern ser.
-// Hittat vid en genomgång av en äldre granskning (stödmatrisen, stn_4).
-// Sedan STN-4 bara gäller bibliotekstyper är Box en vanlig typ i projektet,
-// som fälls på pekarfältet redan innan const-regeln prövas: fallen visar nu
-// att `type Box` i trust-filen inte gör en klass med pekarfält till en
-// värdetyp.
+// Sedan P-57b är `int* storage` ett observerande pekarfält (STN-172), så
+// fallen prövar const-regeln själv.
 template <class T>
 struct Box {
   int* storage;
@@ -17,14 +14,14 @@ struct Box {
 void sink(int* p);
 
 // rules: STN-4, STN-123
-// expect: not-stone: parameter 'b' has type const Box<int> & (field 'storage' of Box<int> has type int *)
+// expect: not-stone: write access through pointer field 'storage' of a const object (its const is shallow; only reads are allowed)
 int poke(const Box<int>& b) {
   *b.storage = 1;
   return 0;
 }
 
 // rules: STN-4, STN-123
-// expect: not-stone: parameter 'b' has type const Box<int> & (field 'storage' of Box<int> has type int *)
+// expect: not-stone: write access through pointer field 'storage' of a const object (its const is shallow; only reads are allowed)
 int through_const_local(const Box<int>& b) {
   int* const q = b.storage;
   *q = 4;
@@ -32,7 +29,7 @@ int through_const_local(const Box<int>& b) {
 }
 
 // rules: STN-4, STN-123
-// expect: not-stone: parameter 'b' has type const Box<int> & (field 'storage' of Box<int> has type int *)
+// expect: not-stone: write access through pointer field 'storage' of a const object (its const is shallow; only reads are allowed)
 int pass_on(const Box<int>& b) {
   sink(b.storage);
   return 0;
@@ -50,20 +47,19 @@ class GBox {
 };
 
 // rules: STN-4, STN-123
-// expect: not-stone: return type GBox<int> (field 'storage_' of GBox<int> has type int *)
+// expect: not-stone: copy of a const GBox<int> gives write access (its const is shallow; only reads are allowed)
 GBox<int> getter_copy(const GBox<int>& b) {
   return b;
 }
 
 // rules: STN-4, STN-123
-// expect: not-stone: return type Box<int> (field 'storage' of Box<int> has type int *)
+// expect: not-stone: copy of a const Box<int> gives write access (its const is shallow; only reads are allowed)
 Box<int> public_copy(const Box<int>& b) {
   return b;
 }
 
-// --- Godkänns ---
-
-// Privat pekare, bara läsande gränssnitt: en kopia är en kopia.
+// Privat pekare, bara läsande gränssnitt: en kopia av ett const-objekt ger
+// ändå ett objekt som kan skriva genom fältet (som `&mut` bakom `&` i Rust).
 template <class T>
 class PBox {
  public:
@@ -74,34 +70,34 @@ class PBox {
 };
 
 // rules: STN-4, STN-123
-// expect: not-stone: return type PBox<int> (field 'storage_' of PBox<int> has type int *)
+// expect: not-stone: copy of a const PBox<int> gives write access (its const is shallow; only reads are allowed)
 PBox<int> private_copy(const PBox<int>& b) {
   return b;
 }
 
 
 // rules: STN-4, STN-123
-// expect: not-stone: parameter 'b' has type const Box<int> & (field 'storage' of Box<int> has type int *)
+// expect: stone
 int read(const Box<int>& b) {
-  return *b.storage;
+  return b.storage != nullptr ? *b.storage : 0;
 }
 
 // rules: STN-4, STN-123
-// expect: not-stone: parameter 'b' has type const Box<int> & (field 'storage' of Box<int> has type int *)
+// expect: stone
 int to_const_pointer(const Box<int>& b) {
   const int* q = b.storage;
-  return *q;
+  return q != nullptr ? *q : 0;
 }
 
 // rules: STN-4, STN-123
-// expect: not-stone: parameter 'b' has type const Box<int> & (field 'storage' of Box<int> has type int *)
+// expect: stone
 int check(const Box<int>& b) {
   return b.storage != nullptr ? 1 : 0;
 }
 
 // rules: STN-4
-// expect: not-stone: parameter 'b' has type Box<int> & (field 'storage' of Box<int> has type int *)
+// expect: stone
 int write_nonconst(Box<int>& b) {
-  *b.storage = 5;
+  if (b.storage != nullptr) *b.storage = 5;
   return 0;
 }

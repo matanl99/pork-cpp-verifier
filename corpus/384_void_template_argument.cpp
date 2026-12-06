@@ -77,7 +77,7 @@ std::size_t count_pointers(const std::vector<void*>& v) {
   return v.size();
 }
 struct Raw {
-  int* p;
+  void* p;
 };
 // rules: STN-4
 // expect: not-stone: return type std::expected<void, Raw> (template argument Raw of std::expected<void, Raw> is not a value type

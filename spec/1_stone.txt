@@ -2522,8 +2522,8 @@ std::fstream` and `output std::fstream` (or `input std::iostream&`,
 content comes from outside); a std::iostream& is followed as a parameter.
 `tellg` and `tellp` are not allowed: std::fpos is not a value type.
 STN-172  Observing pointer fields  [allows]
-A field `const T*` (also `const T* const`) of a class C declared in the
-project, where T is a value type or a non-polymorphic object type (as
+A field `const T*` or `T*` (also with a top-level const) of a class C
+declared in the project, where T is a value type or a non-polymorphic object type (as
 STN-112) and the field is not an owning field (STN-106) and is not the
 operand of a delete-expression in a member function of C, shall be an
 observing pointer field. C is then a value type that bears loans (STN-39),
@@ -2575,8 +2575,21 @@ original (`not-stone: initializer of 'f' uses *this`, `stores a loan of
 '*this.m' in '*this.f'`).
 In a class template, the field and T are checked per instance; a target
 type that is not complete where the instance is checked is rejected.
-Not allowed, as before (`has type const T *`): a field `T*` with a
-non-const target, `void*`, a pointer to a pointer, a function, a member or
+A field `T*` with a non-const target (P-57b) is a writable loan, as a `T*`
+parameter (STN-112) is: a write through it (`++*f`, `f->push_back(x)`,
+`(*f).m()`) is a write to what it borrows. In a call through it, the target
+is a path of its own, rooted at the field (STN-26), which overlaps every
+other write through the same field. The loan model follows the target as
+for a pointer parameter: a call that writes through the field changes what
+the object borrows, so a loan of the target's contents used after it is
+rejected (`changes 'v' while 'e' borrows 'v[*]'`), also when the write goes
+through a copy, a moved-to object, an element of a container, a lambda
+capture or a value argument, which all bear the same loans. Passing such an
+object together with something that may be its target, when one of them is
+changed, is rejected by the aliasing rule (G3). Through a const object the
+pointer is `T* const`, whose const is shallow: only reads are allowed, and
+a copy of a const object is rejected (STN-123).
+Not allowed, as before (`has type void *`): `void*`, a pointer to a pointer, a function, a member or
 an array; a pointer field in a union or in a std type; and a field whose
 target type reaches C through fields (also reference and pointer fields),
 bases or type arguments, also through other types (`struct Node { const

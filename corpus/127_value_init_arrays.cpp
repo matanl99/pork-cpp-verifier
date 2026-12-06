@@ -8,7 +8,7 @@ struct PointerArray {
 };
 
 struct PointerRecord {
-  int* value;
+  void* value;  // inte int*: ett observerande pekarfält är ett lån (STN-172)
 };
 
 // rules: STN-9, STN-62

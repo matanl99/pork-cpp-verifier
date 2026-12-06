@@ -4,7 +4,9 @@
 // v[0]; h.grow(); return r;` Stone och läste frigjort minne. Nu fälls det
 // två gånger om: `type X` gäller bara bibliotekstyper, så Holder prövas på
 // sitt pekarfält (STN-4), och dold kod tar bort tilliten för projektets
-// funktioner (STN-128).
+// funktioner (STN-128). Sedan P-57b är pekarfältet ett lån (STN-172): det
+// som fäller fallen är de dolda kropparna, och lånemodellen när konstruktorn
+// saknar sammanfattning.
 // Hittat i en granskning (stödmatrisen, false_stone_trusted_holder_mutation).
 #include <vector>
 
@@ -21,7 +23,7 @@ class Holder {
 using H = Holder<int>;
 
 // rules: STN-4
-// expect: not-stone: local variable 'h' has type H (field 'p_' of Holder<int> has type std::vector<int> *)
+// expect: not-stone: calls 'Holder<int>::Holder', declared in the project, while code is hidden from the analysis with PORK_ANALYSIS
 int self_grow(std::vector<int>& v) {
   H h{v};
   const int& r = v[0];
@@ -30,7 +32,7 @@ int self_grow(std::vector<int>& v) {
 }
 
 // rules: STN-4
-// expect: not-stone: local variable 'h' has type H (field 'p_' of Holder<int> has type std::vector<int> *)
+// expect: not-stone: calls 'Holder<int>::Holder', declared in the project, while code is hidden from the analysis with PORK_ANALYSIS
 int self_grow_iter(std::vector<int>& v) {
   H h{v};
   const auto it = v.begin();
@@ -39,7 +41,7 @@ int self_grow_iter(std::vector<int>& v) {
 }
 
 // rules: STN-4
-// expect: not-stone: local variable 'h' has type const H (field 'p_' of Holder<int> has type std::vector<int> *)
+// expect: not-stone: loans: changes 'v' while 'h' borrows 'v[*]' and is used later (line 47)
 int direct_grow(std::vector<int>& v) {
   const H h{v};
   v.push_back(1);
@@ -47,10 +49,8 @@ int direct_grow(std::vector<int>& v) {
   return h.first();
 }
 
-// --- Godkänns ---
-
 // rules: STN-4, STN-128
-// expect: not-stone: local variable 'h' has type H (field 'p_' of Holder<int> has type std::vector<int> *)
+// expect: not-stone: calls 'Holder<int>::Holder', declared in the project, while code is hidden from the analysis with PORK_ANALYSIS
 int grow_then_read(std::vector<int>& v) {
   H h{v};
   h.grow();
