@@ -124,6 +124,171 @@ bool invariantHelper(const CXXMethodDecl& inv, const FunctionDecl& fd) {
   return seen.contains(fd.getCanonicalDecl());
 }
 
+// P-22 (SLV-98, SLV-85): fälten som programmet kan läsa. Testramen antar giltighet
+// (storleksgränser, bool 0/1, enums, flyttal) bara för dem: ett antagande som
+// tas bort gör mängden indata större, aldrig mindre, så ett bevis gäller
+// fortfarande; det som inget läser kan inte ge ett fynd.
+//
+// Läst är ett fält som funktionen, något den anropar (transitivt, kroppar i
+// den här TU:n), en invariant eller ett förvillkor/eftervillkor nämner
+// (MemberExpr). Ett värde som når kod pork inte ser in i (en std-funktion som
+// inte bara läser storlek eller väljer ut ett element, en funktion utan kropp
+// här, en virtuell metod, en funktionspekare) räknas som läst helt: alla fält
+// i typen och i allt den innehåller (mallargument, element, pekarmål).
+// Nycklarna är fälten, inte vägarna: läses Commodity::low någonstans antas
+// det överallt.
+class InputReads : public RecursiveASTVisitor<InputReads> {
+ public:
+  explicit InputReads(const SourceManager& sm) : sm_(sm) {}
+  bool shouldVisitImplicitCode() const { return true; }
+  bool shouldVisitTemplateInstantiations() const { return true; }
+
+  void function(const FunctionDecl* fd) {
+    if (fd != nullptr) todo_.push_back(fd);
+  }
+  void type(QualType t) { invariantsOf(t); }
+
+  std::set<const FieldDecl*> run() {
+    while (!todo_.empty()) {
+      const FunctionDecl* fd = todo_.back();
+      todo_.pop_back();
+      const FunctionDecl* def = nullptr;
+      if (!fd->hasBody(def)) def = fd->getDefinition();
+      if (def == nullptr || !done_.insert(def->getCanonicalDecl()).second) continue;
+      if (const auto* md = dyn_cast<CXXMethodDecl>(def); md != nullptr && md->isInstance())
+        invariantsOf(def->getASTContext().getCanonicalTagType(md->getParent()));
+      for (const ParmVarDecl* p : def->parameters()) invariantsOf(p->getType());
+      invariantsOf(def->getReturnType());
+      TraverseDecl(const_cast<FunctionDecl*>(def));
+    }
+    return std::move(fields_);
+  }
+
+  bool VisitMemberExpr(MemberExpr* m) {
+    if (const auto* f = dyn_cast<FieldDecl>(m->getMemberDecl())) fields_.insert(f);
+    return true;
+  }
+  bool VisitCXXDefaultArgExpr(CXXDefaultArgExpr* e) { return TraverseStmt(e->getExpr()); }
+  bool VisitCXXDefaultInitExpr(CXXDefaultInitExpr* e) { return TraverseStmt(e->getExpr()); }
+  bool VisitVarDecl(VarDecl* v) {
+    // SLV-74: en egen destruktor körs i slutet av blocket och kan läsa fälten.
+    QualType t = v->getType().getCanonicalType();
+    while (const auto* a = dyn_cast<ArrayType>(t.getTypePtr())) t = a->getElementType().getCanonicalType();
+    if (const auto* rd = t->getAsCXXRecordDecl(); rd != nullptr && rd->hasDefinition())
+      if (const CXXDestructorDecl* d = rd->getDefinition()->getDestructor(); d != nullptr && d->isUserProvided())
+        function(d);
+    return true;
+  }
+
+  bool VisitCallExpr(CallExpr* c) {
+    const FunctionDecl* fd = c->getDirectCallee();
+    std::vector<const Expr*> operands(c->arguments().begin(), c->arguments().end());
+    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(c)) operands.push_back(mc->getImplicitObjectArgument());
+    if (fd == nullptr) return wholeAll(operands);  // funktionspekare, beroende anrop
+    if (system(*fd)) return transparent(*fd, c) ? true : wholeAll(operands);
+    // En virtuell metod: vilken kropp som körs är okänt.
+    if (const auto* md = dyn_cast<CXXMethodDecl>(fd); md != nullptr && md->isVirtual()) return wholeAll(operands);
+    const FunctionDecl* def = nullptr;
+    if (!fd->hasBody(def)) return wholeAll(operands);  // en annan TU, betrodd, utan definition
+    function(def);
+    return true;
+  }
+
+  bool VisitCXXConstructExpr(CXXConstructExpr* c) {
+    const CXXConstructorDecl* ctor = c->getConstructor();
+    std::vector<const Expr*> operands(c->arguments().begin(), c->arguments().end());
+    if (ctor == nullptr) return wholeAll(operands);
+    if (system(*ctor)) return ctor->isCopyOrMoveConstructor() || c->getNumArgs() == 0 ? true : wholeAll(operands);
+    if (ctor->isTrivial()) return true;  // en ren kopia eller ingenting
+    const FunctionDecl* def = nullptr;
+    if (ctor->hasBody(def) || (def = ctor->getDefinition()) != nullptr) {
+      function(def);
+      return true;
+    }
+    // En implicit kopiering som inte definierats än: varje fält kopieras med
+    // sin egen konstruktor, som kan läsa.
+    if (ctor->isDefaulted() && ctor->isCopyOrMoveConstructor()) return true;
+    return wholeAll(operands);
+  }
+
+ private:
+  bool system(const FunctionDecl& fd) const {
+    return fd.isInStdNamespace() || sm_.isInSystemHeader(fd.getLocation());
+  }
+
+  // std-anrop som bara läser storleken, väljer ut ett element eller flyttar
+  // en iterator: det de ger tillbaka analyseras där det används.
+  bool transparent(const FunctionDecl& fd, const CallExpr* c) const {
+    static const std::set<std::string> casts{"move", "forward", "as_const", "addressof", "move_if_noexcept"};
+    std::string name = fd.getNameAsString();
+    if (!isa<CXXMethodDecl>(&fd) && casts.contains(name)) return true;
+    // Iteratorernas fria operatorer (==, !=, -, <) i __gnu_cxx och std.
+    if (fd.isOverloadedOperator() && !isa<CXXMethodDecl>(&fd))
+      return std::ranges::all_of(c->arguments(), [&](const Expr* a) {
+        return iteratorType(a->getType()) || a->getType()->isIntegralOrEnumerationType();
+      });
+    const auto* md = dyn_cast<CXXMethodDecl>(&fd);
+    if (md == nullptr) return false;
+    const CXXRecordDecl* rd = md->getParent();
+    if (rd->getNameAsString().find("iterator") != std::string::npos) return true;
+    static const std::set<std::string> sequences{"vector", "basic_string", "basic_string_view", "span", "array",
+                                                 "optional", "unique_ptr"};
+    if (!sequences.contains(rd->getNameAsString())) return false;
+    if (isa<CXXConversionDecl>(md)) return md->getReturnType()->isBooleanType();
+    static const std::set<std::string> observers{
+        "size",  "empty", "length", "capacity", "max_size", "operator[]", "at",   "front",     "back",
+        "begin", "end",   "cbegin", "cend",     "rbegin",   "rend",       "data", "has_value", "value",
+        "operator*", "operator->", "get"};
+    return observers.contains(name);
+  }
+
+  static bool iteratorType(QualType t) {
+    const CXXRecordDecl* rd = t.getNonReferenceType()->getAsCXXRecordDecl();
+    return rd != nullptr && rd->getNameAsString().find("iterator") != std::string::npos;
+  }
+
+  bool wholeAll(const std::vector<const Expr*>& operands) {
+    for (const Expr* e : operands) whole(e->getType());
+    return true;
+  }
+
+  void whole(QualType t, unsigned depth = 0) {
+    if (t.isNull() || depth > 32) return;
+    t = t.getNonReferenceType().getCanonicalType().getUnqualifiedType();
+    if (const auto* p = t->getAs<PointerType>()) return whole(p->getPointeeType(), depth + 1);
+    if (const auto* a = dyn_cast<ArrayType>(t.getTypePtr())) return whole(a->getElementType(), depth + 1);
+    if (!wholeTypes_.insert(t.getTypePtr()).second) return;
+    const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+    if (rd == nullptr || !rd->hasDefinition()) return;
+    rd = rd->getDefinition();
+    invariantsOf(t);
+    if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd))
+      for (const TemplateArgument& a : spec->getTemplateArgs().asArray())
+        if (a.getKind() == TemplateArgument::Type) whole(a.getAsType(), depth + 1);
+    // libstdc++:s egna fält är inte porks modell; mallargumenten räcker.
+    if (sm_.isInSystemHeader(rd->getLocation())) return;
+    if (rd->isLambda()) {  // fångsterna läses i kroppen, som analyseras
+      if (const CXXMethodDecl* op = rd->getLambdaCallOperator()) function(op);
+      return;
+    }
+    for (const CXXBaseSpecifier& b : rd->bases()) whole(b.getType(), depth + 1);
+    for (const FieldDecl* f : rd->fields()) {
+      fields_.insert(f);
+      whole(f->getType(), depth + 1);
+    }
+  }
+
+  void invariantsOf(QualType t) {
+    if (const CXXMethodDecl* inv = invariantOf(t)) function(inv);
+  }
+
+  const SourceManager& sm_;
+  std::vector<const FunctionDecl*> todo_;
+  std::set<const FunctionDecl*> done_;
+  std::set<const Type*> wholeTypes_;
+  std::set<const FieldDecl*> fields_;
+};
+
 // Gränssnittskontraktet för en virtuell metod: samma C-namn i alla TU:er
 // (anroparen, kontraktsfilen, implementationernas Liskov-bevis).
 std::string interfaceContractName(const CXXMethodDecl& md) {
@@ -427,6 +592,12 @@ class Translator {
     // SLV-39: en konstruktor är en metod på ett objekt som inte är giltigt än.
     const auto* ctor = dyn_cast<CXXConstructorDecl>(&fd_);
 
+    // P-22: testramen antar giltighet bara för fält som programmet kan läsa.
+    InputReads collect(sm_);
+    collect.function(&fd_);
+    std::set<const FieldDecl*> reads = collect.run();
+    reads_ = &reads;
+
     // Signatur.
     std::string params;
     auto add = [&](const std::string& p) { params += (params.empty() ? "" : ", ") + p; };
@@ -515,6 +686,7 @@ class Translator {
       }
       harnessArgs.push_back((pointer ? "&" : "") + h);
     }
+    reads_ = nullptr;
     if (params.empty()) params = "void";
 
     // `const T&` (Stone: pekar in i *this eller en const&-parameter) returneras
@@ -4937,6 +5109,7 @@ class Translator {
     std::string out;
     if (const auto* rd = dyn_cast_or_null<CXXRecordDecl>(tag); rd != nullptr && rd->getDefinition())
       for (const FieldDecl* f : allFields(*rd->getDefinition())) {
+        if (reads_ != nullptr && !reads_->contains(f)) continue;  // P-22: läses inte
         std::string field = path + "." + f->getNameAsString();
         if (const auto* ref = f->getType()->getAs<LValueReferenceType>()) {
           // Kontextreferens: ett eget objekt med godtyckligt innehåll. Stone
@@ -7327,6 +7500,8 @@ class Translator {
   ASTContext& ctx_;
   const SourceManager& sm_;
   TranslateOptions options_;
+  // P-22: under testramens antaganden, fälten som programmet kan läsa (annars nullptr: allt).
+  const std::set<const FieldDecl*>* reads_ = nullptr;
   CFunction out_;
   Self self_ = Self::none;
   std::set<const VarDecl*> pointers_;  // T&-parametrar och lokala referenser: pekare i C

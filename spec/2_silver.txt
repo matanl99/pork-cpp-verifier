@@ -930,3 +930,25 @@ span of const elements shall give a new span into the same data, with the
 preconditions of [span.sub] as findings (offset <= size(), count <= size() -
 offset, count <= size()); the calls above on such a result (a span that is
 not a variable, `s.subspan(1)[0]`) shall be translated on a copy.
+
+SLV-98  Assumptions only on what is read
+The harness shall make every input (parameters, *this, the objects of
+context references) a nondeterministic value as before, but shall assume
+validity (size bounds of sequences and strings, SLV-85; bool 0 or 1, SLV-64;
+enum ranges; finite floating-point values) only for the fields the proved
+program may read. A field may be read if the function, a function it calls
+with a body in the translation unit (transitively, also lambdas, default
+arguments and member initializers), a type invariant or a destructor of a
+local names it, or if a value containing it reaches code pork does not
+translate from a body: a std function other than those that only read the
+size, select an element or move an iterator, a function without a body, a
+virtual function or a call through a pointer. Such a value counts as read
+entirely: every field of its type and of everything it holds (template
+arguments, elements, pointees). Removing an assumption only enlarges the set
+of inputs, so a proof still holds; a part that nothing reads cannot cause a
+finding. The keys are fields, not paths: a field read anywhere is assumed
+everywhere. The size of a sequence that is reached is always assumed, and
+its elements are assumed as far as their own fields are read. The flow
+oracle (--flow-oracle) and the values that contracts and unknown code give
+the program (havocInto) keep every assumption. The reported assumptions
+("assuming std::vector size <= N") still come from the types.
