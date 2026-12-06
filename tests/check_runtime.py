@@ -100,7 +100,9 @@ def resolve(ver, name):
 
 
 def uses_std(files):
-    return any(re.search(r"#\s*include\s*<(?!pork/)", f.read_text()) for f in files)
+    # <cstring> är glibc:s string.h med using-deklarationer: ingen libstdc++-kod
+    # som MSan skulle larma falskt på (STN-17, memset).
+    return any(re.search(r"#\s*include\s*<(?!pork/|cstring>)", f.read_text()) for f in files)
 
 
 def build(files, mode, exe):

@@ -218,10 +218,18 @@ INITS = [
     # sort läser elementen: utan `fills` avvisas den. Med en felaktig
     # `fills`-rad ska skriptet säga UNSOUND (prövat med --summaries).
     ("sort.whole", "std::sort(std::begin(a), std::end(a));"),
+    # STN-17 (memset över hela objektet): ingen `fills`-rad, formen granskas i
+    # LocalCheck. Hela arrayen skrivs; en del eller en väg räcker inte.
+    ("memset.whole", "std::memset(a, 0, sizeof a);"),
+    ("memset.address", "std::memset(&a, 7, sizeof(int[8]));"),
+    ("memset.part", "std::memset(a, 0, 4 * sizeof(int));"),
+    ("memset.one_path", "if (v > 1) std::memset(a, 0, sizeof a);"),
+    ("memset.read_first", "s = a[7];\n  std::memset(a, 0, sizeof a);"),
 ]
 
 INIT_PROBE = """\
 #include <algorithm>
+#include <cstring>
 #include <iterator>
 
 int {fn}(int v) {{

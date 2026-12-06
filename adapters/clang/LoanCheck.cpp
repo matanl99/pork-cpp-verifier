@@ -32,6 +32,7 @@
 
 #include "EnumSwitch.hpp"
 #include "TryPaths.hpp"
+#include "Memset.hpp"
 #include "HintAttributes.hpp"
 #include "LocalCheck.hpp"
 #include "Lookup.hpp"
@@ -658,6 +659,19 @@ class LoanChecker {
       return std::ranges::any_of(st->children(), refLambda);
     };
     trackViews_ = !refLambda(fd_.getBody());
+    std::function<void(const Stmt*)> memsets = [&](const Stmt* st) {
+      if (st == nullptr) return;
+      if (const auto* c = dyn_cast<CallExpr>(st); c != nullptr && memsetWhole(*c)) {
+        std::function<void(const Stmt*)> part = [&](const Stmt* x) {
+          if (x == nullptr) return;
+          memsetParts_.insert(x);
+          for (const Stmt* k : x->children()) part(k);
+        };
+        part(c->getArg(0));
+      }
+      for (const Stmt* k : st->children()) memsets(k);
+    };
+    memsets(fd_.getBody());
     State entry = parameters();
     // STN-89: i en konstruktor är fälten inte konstruerade än, i en destruktor
     // kan objektet vara flyttat från: inget i *this antas inte tomt.
@@ -5165,6 +5179,14 @@ class LoanChecker {
     // STN-175: catch-satsen binder undantagsobjektet, som inte är något i
     // programmets data och inte lånar något.
     if (isa<CXXCatchStmt>(st)) return;
+    // STN-17 (memset över hela objektet): en skrivning av hela x. Argumentet
+    // `&x` och dess omvandling till void* läses inte.
+    if (memsetParts_.contains(st)) return;
+    if (const auto* c = dyn_cast<CallExpr>(st))
+      if (auto m = memsetWhole(*c)) {
+        for (const PlaceRef& r : places(m->second, s)) changeParts(r.place, m->second->getType(), st, s);
+        return;
+      }
     // STN-39: slutpekaren jämförs bara med en pekare in i
     // samma objekt (r.ptr == text.data() + text.size()).
     if (const auto* b = dyn_cast<BinaryOperator>(st);
@@ -5791,6 +5813,7 @@ class LoanChecker {
     if (it->second != before) thrownChanged_ = true;
   }
 
+  std::set<const Stmt*> memsetParts_;  // STN-17: &x i memset över hela x (memsetWhole)
   const FunctionDecl& fd_;
   const SourceManager& sm_;
   TryPaths tries_;                              // STN-175

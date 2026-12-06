@@ -6,6 +6,7 @@
 #include "HintAttributes.hpp"
 #include "EnumSwitch.hpp"
 #include "TryPaths.hpp"
+#include "Memset.hpp"
 #include "TemplateArgs.hpp"
 #include "LoanCheck.hpp"
 #include "Lookup.hpp"
@@ -2746,12 +2747,69 @@ class Checker {
     return std::nullopt;
   }
 
+  // STN-17 (memset över hela objektet): varje skalär i t (fält, baser,
+  // element) är ett heltal, tecken, flyttal, bool eller enum. `wide`: någon
+  // av dem är bool, enum eller flyttal (där bara byten 0 ger ett giltigt
+  // värde). Annars skälet.
+  std::optional<std::string> memsetScalars(QualType t, bool& wide) const {
+    t = t.getCanonicalType().getUnqualifiedType();
+    if (const auto* a = dyn_cast<ConstantArrayType>(t.getTypePtr())) return memsetScalars(a->getElementType(), wide);
+    if (t->isBooleanType() || t->isEnumeralType() || t->isRealFloatingType()) {
+      wide = true;
+      return std::nullopt;
+    }
+    if (t->isIntegerType()) return std::nullopt;
+    if (t->isPointerType() || t->isMemberPointerType() || t->isNullPtrType())
+      return "a pointer (" + t.getAsString() + "; all bits zero is not surely null)";
+    if (t->isReferenceType()) return "a reference";
+    const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+    if (rd == nullptr || !rd->hasDefinition()) return "a value of type " + t.getAsString();
+    for (const CXXBaseSpecifier& b : rd->getDefinition()->bases())
+      if (auto r = memsetScalars(b.getType(), wide)) return r;
+    for (const FieldDecl* f : rd->getDefinition()->fields())
+      if (auto r = memsetScalars(f->getType(), wide)) return r;
+    return std::nullopt;
+  }
+
+  // STN-17 (memset över hela objektet), som egen sats: `std::memset(&x, c,
+  // sizeof x)` skriver hela x. Formen (memsetWhole), en trivialt kopierbar typ
+  // utan pekare, och byten 0 om något i x är bool, enum eller flyttal.
+  Reason memsetStmt(const CallExpr& c) {
+    const ASTContext& ctx = types_.context();
+    auto m = memsetWhole(c);
+    if (!m)
+      return std::string("memset over something other than a whole local or reference parameter: the first argument "
+                         "shall be &x (or an array x), the size sizeof x or sizeof(T) (STN-17, memset of a whole object)");
+    const VarDecl* x = m->first;
+    std::string name = "'" + x->getNameAsString() + "'";
+    QualType t = x->getType().getNonReferenceType();
+    if (t.isConstQualified()) return "memset over " + name + ", which is const (STN-17, memset of a whole object)";
+    if (!t.isTriviallyCopyableType(ctx))
+      return "memset over " + name + " of type " + types_.typeName(t) +
+             ", which is not trivially copyable (STN-17, memset of a whole object)";
+    bool wide = false;
+    if (auto r = memsetScalars(t, wide)) return "memset over " + name + ", which holds " + *r + " (STN-17, memset of a whole object)";
+    const Expr* value = c.getArg(1);
+    std::optional<llvm::APSInt> v = value->IgnoreParenImpCasts()->getIntegerConstantExpr(ctx);
+    if (wide && (!v || *v != 0))
+      return "memset over " + name + " with a byte that may not be 0, while it holds a bool, an enumeration or a "
+             "floating-point value (STN-17, memset of a whole object: only 0 is valid there)";
+    markRead(value);
+    if (auto r = expr(value)) return r;
+    if (auto r = written(m->second)) return r;
+    if (std::optional<Path> target = pathOf(m->second)) noteWrite(*target);
+    else noteUnknownWrite();
+    unassigned_.erase(x);
+    return recordCallee(*memsetFunction(c));  // betrodd via std.trust (std::memset)
+  }
+
   Reason exprStmt(const Expr* e) {
     if (e == nullptr) return std::nullopt;
     e = e->IgnoreParens();
     if (const auto* w = dyn_cast<ExprWithCleanups>(e)) e = w->getSubExpr()->IgnoreParens();
     if (auto chain = outputChain(e)) return outputStatement(*chain);
     if (auto in = inputExpr(e)) return inputStatement(*in);  // STN-171
+    if (const auto* c = dyn_cast<CallExpr>(e); c != nullptr && memsetFunction(*c) != nullptr) return memsetStmt(*c);
     if (const auto* b = dyn_cast<BinaryOperator>(e)) {
       if (b->getOpcode() == BO_Comma)  // sekvenserad: varje led är en "sats"
         return all(exprStmt(b->getLHS()), exprStmt(b->getRHS()));
@@ -3953,6 +4011,8 @@ class Checker {
       if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(e); oc != nullptr && isMemberwiseAssign(oc))
         return "side effect inside expression: =";
       if (auto r = caughtWhat(e)) return *r;  // STN-175
+      if (const auto* mc = dyn_cast<CallExpr>(e); mc != nullptr && memsetFunction(*mc) != nullptr)
+        return std::string("memset other than as a whole expression statement (STN-17, memset of a whole object)");
       auto parts = callParts(e);
       if (!parts) return parts.error();
       return callWith(*parts, effectHere);
@@ -6947,6 +7007,15 @@ std::optional<std::set<const UnaryOperator*>> addressBeforeAssigned(const Functi
   using Set = std::set<const VarDecl*>;
   std::map<const CFGBlock*, Set> out;  // saknas = alla (topp)
   std::set<const UnaryOperator*> found;
+  // STN-17: `&x` i memset över hela x läses inte (memset skriver x).
+  std::set<const UnaryOperator*> memsetAddresses;
+  std::function<void(const Stmt*)> memsets = [&](const Stmt* st) {
+    if (st == nullptr) return;
+    if (const auto* c = dyn_cast<CallExpr>(st); c != nullptr && memsetWhole(*c))
+      if (const auto* u = dyn_cast<UnaryOperator>(c->getArg(0)->IgnoreParenImpCasts())) memsetAddresses.insert(u);
+    for (const Stmt* k : st->children()) memsets(k);
+  };
+  memsets(fd.getBody());
   auto transfer = [&](const CFGBlock& b, Set s, bool record) {
     for (const CFGElement& el : b) {
       auto cs = el.getAs<CFGStmt>();
@@ -6954,7 +7023,10 @@ std::optional<std::set<const UnaryOperator*>> addressBeforeAssigned(const Functi
       const Stmt* st = cs->getStmt();
       if (const auto* bo = dyn_cast<BinaryOperator>(st); bo != nullptr && bo->getOpcode() == BO_Assign)
         if (const VarDecl* vd = local(bo->getLHS())) s.insert(vd);
-      if (const auto* u = dyn_cast<UnaryOperator>(st); record && u != nullptr && u->getOpcode() == UO_AddrOf)
+      if (const auto* c = dyn_cast<CallExpr>(st))  // STN-17: memset över hela x tilldelar x
+        if (auto m = memsetWhole(*c)) s.insert(m->first);
+      if (const auto* u = dyn_cast<UnaryOperator>(st); record && u != nullptr && u->getOpcode() == UO_AddrOf &&
+                                                       !memsetAddresses.contains(u))
         if (const VarDecl* vd = local(u->getSubExpr()); vd != nullptr && !s.contains(vd)) found.insert(u);
     }
     return s;
@@ -7241,6 +7313,9 @@ InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*,
       if (auto w = fillsWhole(*c, targets, lib)) {
         fillCalls[c] = w->first;
         fillRefs.insert(w->second.begin(), w->second.end());
+      } else if (auto m = memsetWhole(*c); m && targets.contains(m->first)) {  // STN-17: memset
+        fillCalls[c] = m->first;
+        fillRefs.insert(m->second);
       }
     if (const auto* f = dyn_cast<ForStmt>(st))
       if (auto w = loopWrites(*f, targets, fd.getASTContext()); !w.empty()) {
@@ -7456,6 +7531,9 @@ InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*,
           needed = {field};
       }
       bool ok = std::ranges::all_of(needed, [&](const std::string& p) { return s.contains({v, p}); });
+      // STN-17 (memset): en struct som följs som en enda del ("") är skriven
+      // helt; läsningen av ett fält i den är då också skriven.
+      if (!ok && targets.at(v).parts.contains("") && s.contains({v, ""})) ok = true;
       // P-30 b: `a[k] = e` utanför en loop som fyller a skriver ett element.
       if (const auto* c = dyn_cast_or_null<ImplicitCastExpr>(parent);
           !ok && record && !res.violation.contains(v) && c != nullptr && c->getCastKind() == CK_ArrayToPointerDecay)
@@ -7464,6 +7542,21 @@ InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*,
               bo != nullptr && bo->getOpcode() == BO_Assign && bo->getLHS()->IgnoreParens() == up(as).first)
             res.violation[v] = "writes single elements of '" + v->getNameAsString() +
                                "' (only a loop that fills it counts)";
+      // STN-17: en memset som inte skriver hela v (fel storlek).
+      if (!ok && record && !res.violation.contains(v)) {
+        const Stmt* x = child;
+        const Stmt* above = parent;
+        while (above != nullptr && (isa<ImplicitCastExpr, ParenExpr>(above) ||
+                                    (isa<UnaryOperator>(above) && cast<UnaryOperator>(above)->getOpcode() == UO_AddrOf))) {
+          auto next = up(cast<Expr>(above));
+          x = next.first;
+          above = next.second;
+        }
+        if (const auto* call = dyn_cast_or_null<CallExpr>(above);
+            call != nullptr && memsetFunction(*call) != nullptr && call->getArg(0) == x)
+          res.violation[v] = "writes only part of '" + v->getNameAsString() + "' with memset (the size shall be sizeof " +
+                             v->getNameAsString() + " or sizeof(T) of its type; STN-17, memset of a whole object)";
+      }
       if (!ok && record && !res.violation.contains(v)) {
         std::string what = needed.size() == 1 && !needed.begin()->empty() ? "'" + v->getNameAsString() + "." + *needed.begin() + "'"
                                                                           : "'" + v->getNameAsString() + "'";
@@ -7526,6 +7619,17 @@ LocalInit localInitialization(const FunctionDecl& fd, const LoanSummaries* lib) 
   LocalInit li;
   if (!fd.hasBody()) return li;
   std::map<const VarDecl*, InitTarget> targets;
+  // STN-17 (memset över hela objektet): en lokal som en memset skriver helt
+  // följs som en enda del också när dess fält inte är skalärer (en struct i
+  // en struct, en array): bara en skrivning av hela objektet räknas.
+  std::set<const VarDecl*> memsetTargets;
+  std::function<void(const Stmt*)> memsets = [&](const Stmt* st) {
+    if (st == nullptr || isa<LambdaExpr>(st)) return;
+    if (const auto* c = dyn_cast<CallExpr>(st))
+      if (auto m = memsetWhole(*c)) memsetTargets.insert(m->first);
+    for (const Stmt* k : st->children()) memsets(k);
+  };
+  memsets(fd.getBody());
   std::function<void(const Stmt*)> walk = [&](const Stmt* st) {
     if (st == nullptr || isa<LambdaExpr>(st)) return;
     if (const auto* ds = dyn_cast<DeclStmt>(st))
@@ -7541,6 +7645,8 @@ LocalInit localInitialization(const FunctionDecl& fd, const LoanSummaries* lib) 
           bool array = v->getType()->isConstantArrayType() && v->getInit() == nullptr;
           if ((scalar && v->getInit() == nullptr) || (!scalar && trivialStruct) || array)
             if (auto parts = initParts(t)) targets[v] = {*parts, true};
+            else if (memsetTargets.contains(v) && t.isTriviallyCopyableType(fd.getASTContext()))
+              targets[v] = {{""}, true};
         }
     for (const Stmt* k : st->children()) walk(k);
   };

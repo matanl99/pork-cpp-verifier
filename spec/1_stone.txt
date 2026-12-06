@@ -444,8 +444,28 @@ A call that summaries/std.txt marks `fills` (it assigns every element of its
 range without reading one, [alg.fill]) writes the whole array a when its
 range is all of a: `std::fill(std::begin(a), std::end(a), v)` (the interval
 interval(0,1)) or `std::ranges::fill(a, v)` (a range form). The other
-arguments shall not read a. `std::memset` is not part of this: Stone does
-not allow it at all (its `void*` result and arguments, STN-18).
+arguments shall not read a.
+`std::memset(d, c, n)` (also unqualified `memset`, the C library function
+from a system header) is allowed only as a whole expression statement (also
+cast to void, or an operand of the comma operator there) that
+writes a whole object x: d is `&x`, or `x` when x is an array; x is a local
+(not a reference) or a `T&` parameter; n is `sizeof x` or `sizeof(T)` with
+T the type of x. T shall not be const and shall be trivially copyable, and
+every scalar in it (fields, bases, elements, recursively) shall be an
+integer, a character, a floating-point type, bool or an enumeration, never
+a pointer or reference: all bits zero is not surely a null pointer. When T
+holds a bool, an enumeration or a floating-point value, c shall be the
+constant 0, the only byte that gives each of them a valid value; otherwise
+any c is allowed. The call is a write of all of x, like `x = e`: a local
+without initialiser counts as assigned after it (for a struct, each field;
+it may also be a struct holding structs or arrays, followed as one part),
+`&x` there is not an address taken before assignment, and the loan model
+treats it as an assignment of x. Its result shall not be used. Other
+forms are rejected: `memset over something other than a whole local or
+reference parameter`, `writes only part of 'x' with memset`, `memset over
+'x' with a byte that may not be 0`, `which holds a pointer`, `which is not
+trivially copyable`. The built-in trust lists `std::memset` (assuming
+std::memset).
 Two more forms give a local scalar x without initialiser its value, a
 deliberate step past safe Rust (which rejects any borrow of an
 uninitialised variable): a local pointer `T* p = &x;` that is used only

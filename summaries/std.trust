@@ -114,6 +114,9 @@ std::holds_alternative
 std::visit
 std::addressof
 std::to_string
+# STN-17 (memset över hela objektet): bara formen som LocalCheck godtar,
+# `memset(&x, c, sizeof x)` som egen sats; allt annat underkänns före trust.
+std::memset
 # [charconv]: tal ur och till tecken, utan locale,
 # allokering eller användarkod. Rollerna i std.txt.
 std::from_chars
