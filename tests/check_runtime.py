@@ -60,7 +60,8 @@ ENV = dict(os.environ, ASAN_OPTIONS="detect_leaks=0", UBSAN_OPTIONS="print_stack
 def verdicts(pork, case, files, summaries):
     sm = ["--summaries", summaries] if summaries else summaries_file(case)
     args = extra_args(files)
-    passing = ("silver",) if "--silver" in args else ("stone", "silver")
+    # Bronze är Stone med ett flöde: dess körningar prövas som Stones.
+    passing = ("silver",) if "--silver" in args else ("stone", "bronze", "silver")
     proc = subprocess.run([pork, *args, *trust_file(case), *sm, *map(str, files), "--",
                            "-std=c++23", f"-I{INCLUDE}"], capture_output=True, text=True)
     out = {}  # namn -> [(rad, stone)]
