@@ -1,0 +1,10 @@
+view inv::Good std::basic_string_view
+view inv::BadIndex std::basic_string_view
+view inv::BadFront std::basic_string_view
+view inv::BadPrefix std::basic_string_view
+view inv::HalfPrefix std::basic_string_view
+view inv::BadCtor std::basic_string_view
+view inv::BadGrow std::basic_string_view
+view inv::BadSize std::basic_string_view
+view inv::BadParam std::basic_string_view
+view inv::BadEmpty std::basic_string_view

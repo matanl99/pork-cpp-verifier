@@ -2585,33 +2585,53 @@ project and S is std::basic_string_view or std::span, shall make U a loan
 value (STN-39) of the same kind as S when pork finds that U:
   - has no base classes, is not polymorphic and has no user-provided
     destructor;
-  - has only non-static data members of pointer-to-element type (all to the
-    same element type E) and of integer type, at least one pointer, and no
-    non-const static data member;
+  - has exactly two non-static data members, both non-public: one of
+    pointer-to-element type (E is the element type) and one of integer type
+    (the size), the size with no default member initializer other than 0,
+    and no non-const static data member;
   - is trivially copyable;
   - has no new-expression, delete-expression, or call of malloc, calloc,
     realloc or free in any member function;
   - for std::basic_string_view: E is a character type and the pointers are
     to const E.
-Every member function of U is analysed as usual. In a member function whose
-name and form match one of S's, indexing of and arithmetic with an integer on
-U's own pointer field read through `this` (`data_[i]`, `data_ + n`,
-`data_ += n`) are allowed; the result borrows what the field borrows. Such a
-function's verdict carries the assumption `view U S`: the index or offset is
-within the view, as S's precondition says, which is a range question for
-Silver. Every other expression in it, and every other member function, is
-judged by the ordinary rules (a cast, a pointer into the object itself
-(STN-172), output or a call is rejected or reported as anywhere else).
+Every member function of U is analysed as usual, and shall in addition keep
+the view's invariant: the pointer field `data_` and the size field `size_`
+denote the range [data_, data_ + size_) of a valid sequence (F-30). Only
+these forms may change the fields, otherwise the member is rejected with a
+reason that names the member and the field:
+  - a constructor that leaves the size 0 (an empty view; the pointer's
+    initializer is judged by the ordinary rules), `U(p, n) : data_(p), size_(n)` with the two parameters unchanged,
+    and `U(x) : data_(x.data()), size_(x.size())` with the same parameter x
+    of a std type;
+  - (basic_string_view) `remove_prefix(n)` as the two statements
+    `data_ += n;` and `size_ -= n;`, and `remove_suffix(n)` as
+    `size_ -= n;`.
+A member that writes, increments or takes a reference to a field in any
+other way is rejected. S's readers return the fields unchanged: `size` and
+`length` are `return size_;`, `data` is `return data_;`, `empty` is `return
+size_ == 0;`. In a member whose name and form match one of S's, exactly S's
+own expressions on the pointer field, read through `this`, are allowed:
+`data_[i]` in `operator[](i)`, `data_[0]` in `front`, `data_[size_ - 1]` in
+`back`, `data_ += n` in `remove_prefix(n)`; in `operator[]`,
+`remove_prefix` and `remove_suffix` the parameter shall not be changed. Any
+other index or offset (`data_[i + k]`, `data_ - n`, `data_ + n`) is pointer
+arithmetic as anywhere else (STN-39). The result borrows what the field
+borrows. Such a function's verdict carries the assumption `view U S`: the
+index or count meets S's precondition, which is a range question for
+Silver; with the invariant this means it is within the sequence. Every
+other expression is judged by the ordinary rules (a cast, a pointer into
+the object itself (STN-172), output or a call is rejected or reported as
+anywhere else).
 The form of a member is its name, its parameter types, its return type and
 whether it is const, with E for S's element type: the constructors `U()`,
 `U(const E*, n)` and (basic_string_view) `U(const E*)`; the const members
 `data` (returning a pointer to E), `size` (an integer), `empty` (bool),
 `operator[]` (one integer, returning E or a reference to E), `front`,
 `back`; for basic_string_view also const `length` and non-const
-`remove_prefix(n)` and `remove_suffix(n)` returning void; for span also
-const `size_bytes`. Templates are checked per instance. A writable view
-(`T*` fields, as std::span<T>) through a const U allows only reads through
-members of that form (STN-123).
+`remove_prefix(n)` and `remove_suffix(n)` returning void. Templates are
+checked per instance. A writable view (`T*` fields, as std::span<T>)
+through a const U allows only reads through members of that form
+(STN-123).
 When U breaks a requirement, the trust line is an error that names it and
 the run ends with 2 (`error: pork: the trust file line 'view U S' does not
 hold: U has a user-provided destructor (STN-173)`). [[gsl::Pointer]] alone

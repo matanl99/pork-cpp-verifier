@@ -61,9 +61,9 @@ class Slice {
   // rules: STN-39
   // expect: not-stone: pointer arithmetic or ordering: +
   const char* end() const { return data_ + size_; }
-  // I S, men en sidoeffekt i kroppen bedöms som vanligt.
+  // I S, men kroppen är inte S:s: length() är precis `return size_;`.
   // rules: STN-173
-  // expect: not-stone: calls 'puts'
+  // expect: not-stone: 'length' of the view type Slice does not return 'size_'
   std::size_t length() const {
     std::puts("length");
     return size_;
@@ -111,7 +111,7 @@ class BasicView {
 class SelfView {
  public:
   // rules: STN-173, STN-172
-  // expect: not-stone: initializer of 'data_' uses *this
+  // expect: not-stone: 'SelfView' of the view type SelfView initializes 'data_' and 'size_' otherwise than S's constructors
   SelfView(const int* d, std::size_t n) : data_(reinterpret_cast<const int*>(&size_)), size_(n) { (void)d; }
   // rules: STN-173
   // expect: stone

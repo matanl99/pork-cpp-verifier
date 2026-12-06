@@ -5,3 +5,6 @@ view bad::Poly std::basic_string_view
 view bad::Derived std::basic_string_view
 view bad::Ints std::basic_string_view
 view bad::Mutable std::basic_string_view
+view bad::Public std::basic_string_view
+view bad::TwoSizes std::basic_string_view
+view bad::StartsBig std::basic_string_view

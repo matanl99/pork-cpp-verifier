@@ -14,11 +14,13 @@
 #include <clang/AST/DeclCXX.h>
 #include <clang/AST/DeclTemplate.h>
 #include <clang/AST/ExprCXX.h>
+#include <clang/AST/ParentMapContext.h>
 #include <clang/AST/RecursiveASTVisitor.h>
 #include <clang/Basic/SourceManager.h>
 
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "Facts.hpp"
 
@@ -29,9 +31,26 @@ struct ViewInfo {
   bool stringView = false;  // S = std::basic_string_view (annars std::span)
   clang::QualType element;  // E, utan const
   bool constElement = true;  // pekarfälten är const E*
+  const clang::FieldDecl* pointer = nullptr;  // F-30: vyns enda pekarfält (data_)
+  const clang::FieldDecl* size = nullptr;     // och dess enda heltalsfält (size_)
 };
 
 namespace view_detail {
+
+// F-30: `= nullptr`, `= 0`, `{}` (värdeinitiering): en tom vy.
+inline bool zeroInit(const clang::Expr& e) {
+  using namespace clang;
+  const Expr* x = e.IgnoreParenImpCasts();
+  if (const auto* l = dyn_cast<InitListExpr>(x)) {
+    if (l->getNumInits() == 0) return true;
+    if (l->getNumInits() != 1) return false;
+    x = l->getInit(0)->IgnoreParenImpCasts();
+  }
+  if (isa<CXXNullPtrLiteralExpr, ImplicitValueInitExpr, CXXScalarValueInitExpr>(x)) return true;
+  if (const auto* i = dyn_cast<IntegerLiteral>(x)) return i->getValue() == 0;
+  return false;
+}
+
 
 inline bool charType(clang::QualType t) {
   t = t.getCanonicalType().getUnqualifiedType();
@@ -95,9 +114,19 @@ inline std::optional<ViewInfo> viewOf(const clang::CXXRecordDecl& decl, const Tr
     return fail("has a user-provided destructor");
   QualType element;
   bool constElement = true;
+  std::string publicField;
   for (const FieldDecl* f : rd->fields()) {
     QualType t = f->getType().getCanonicalType();
-    if (t->isIntegerType() && !t->isBooleanType() && !t->isEnumeralType()) continue;
+    // F-30: invarianten `data_[0..size_)` gäller bara om ingen utanför
+    // medlemmarna kan ändra fälten, och om de börjar som en tom vy.
+    if (f->getAccess() == AS_public && publicField.empty()) publicField = f->getNameAsString();
+    if (t->isIntegerType() && !t->isBooleanType() && !t->isEnumeralType()) {
+      if (info.size != nullptr) return fail("has two integer fields (a view has one pointer and one size)");
+      if (const Expr* i = f->getInClassInitializer(); i != nullptr && !view_detail::zeroInit(*i))
+        return fail("starts with a size that is not 0 ('" + f->getNameAsString() + "')");
+      info.size = f;
+      continue;
+    }
     if (!t->isPointerType())
       return fail("has field '" + f->getNameAsString() + "' of type " + f->getType().getAsString() +
                   " (only pointers to the element type and integers)");
@@ -106,12 +135,13 @@ inline std::optional<ViewInfo> viewOf(const clang::CXXRecordDecl& decl, const Tr
         (p->getAsCXXRecordDecl() != nullptr && p->getAsCXXRecordDecl()->getCanonicalDecl() == rd->getCanonicalDecl()))
       return fail("has field '" + f->getNameAsString() + "' of type " + f->getType().getAsString() +
                   " (only pointers to the element type and integers)");
-    if (!element.isNull() && element != p.getUnqualifiedType())
-      return fail("has pointer fields to two element types");
+    if (info.pointer != nullptr) return fail("has two pointer fields (a view has one pointer and one size)");
+    info.pointer = f;
     element = p.getUnqualifiedType();
     constElement = constElement && p.isConstQualified();
   }
   if (element.isNull()) return fail("has no pointer field to an element");
+  if (info.size == nullptr) return fail("has no integer field for its size");
   if (!rd->isTriviallyCopyable()) return fail("is not trivially copyable");
   for (const Decl* d : rd->decls())
     if (const auto* v = dyn_cast<VarDecl>(d); v != nullptr && v->isStaticDataMember() && !v->getType().isConstQualified())
@@ -133,6 +163,8 @@ inline std::optional<ViewInfo> viewOf(const clang::CXXRecordDecl& decl, const Tr
     return fail("points to " + element.getAsString() + ", not a character type (std::basic_string_view)");
   if (info.stringView && !constElement)
     return fail("points to non-const " + element.getAsString() + " (std::basic_string_view is a read view)");
+  if (!publicField.empty())
+    return fail("has the public field '" + publicField + "' (the fields of a view are private)");
   info.element = element;
   info.constElement = constElement;
   info.label = "view " + name + " " + kind;
@@ -142,7 +174,7 @@ inline std::optional<ViewInfo> viewOf(const clang::CXXRecordDecl& decl, const Tr
 // En medlem i U med samma namn och form som en i S (E = elementtypen):
 // basic_string_view: U(), U(const E*, n), U(const E*), data, size, length,
 // empty, operator[], front, back, remove_prefix, remove_suffix;
-// span: U(), U(E*, n), data, size, size_bytes, empty, operator[], front, back.
+// span: U(), U(E*, n), data, size, empty, operator[], front, back.
 inline bool matchesViewMember(const clang::CXXMethodDecl& m, const ViewInfo& v) {
   using namespace clang;
   ASTContext& ctx = m.getASTContext();
@@ -180,9 +212,8 @@ inline bool matchesViewMember(const clang::CXXMethodDecl& m, const ViewInfo& v) 
   if (name == "remove_prefix" || name == "remove_suffix")
     return v.stringView && !m.isConst() && n == 1 && integer(m.getParamDecl(0)->getType()) && r->isVoidType();
   if (!m.isConst()) return false;
-  if (name == "size" || name == "length" || name == "size_bytes") {
+  if (name == "size" || name == "length") {
     if (name == "length" && !v.stringView) return false;
-    if (name == "size_bytes" && v.stringView) return false;
     return n == 0 && integer(r);
   }
   if (name == "empty") return n == 0 && r->isBooleanType();
@@ -190,6 +221,187 @@ inline bool matchesViewMember(const clang::CXXMethodDecl& m, const ViewInfo& v) 
   if (name == "front" || name == "back") return n == 0 && elementValue(r);
   if (name == "[]") return n == 1 && integer(m.getParamDecl(0)->getType()) && elementValue(r);
   return false;
+}
+
+namespace view_detail {
+
+// `data_` eller `size_` genom *this (nullptr annars).
+inline const clang::FieldDecl* ownField(const clang::Expr* e, const ViewInfo& v) {
+  using namespace clang;
+  const auto* m = dyn_cast<MemberExpr>(e->IgnoreParenImpCasts());
+  if (m == nullptr || !isa<CXXThisExpr>(m->getBase()->IgnoreParenImpCasts())) return nullptr;
+  const auto* f = dyn_cast<FieldDecl>(m->getMemberDecl());
+  if (f == nullptr) return nullptr;
+  if (f->getCanonicalDecl() == v.pointer->getCanonicalDecl()) return v.pointer;
+  if (f->getCanonicalDecl() == v.size->getCanonicalDecl()) return v.size;
+  return nullptr;
+}
+
+inline const clang::ParmVarDecl* paramRef(const clang::Expr* e) {
+  const auto* d = clang::dyn_cast<clang::DeclRefExpr>(e->IgnoreParenImpCasts());
+  return d == nullptr ? nullptr : clang::dyn_cast<clang::ParmVarDecl>(d->getDecl());
+}
+
+// Varje förekomst av ett vyfält eller en parameter, och om den bara läses
+// (under en LValueToRValue-konvertering, genom parenteser). Allt annat (=,
+// op=, ++, &, en referens) räknas som en skrivning; de tillåtna formerna
+// känns igen på sina satser.
+struct Uses : clang::RecursiveASTVisitor<Uses> {
+  const ViewInfo& v;
+  clang::ASTContext& ctx;
+  std::vector<std::pair<const clang::Expr*, const clang::NamedDecl*>> writes;
+  explicit Uses(const ViewInfo& view, clang::ASTContext& c) : v(view), ctx(c) {}
+  bool TraverseLambdaExpr(clang::LambdaExpr*) { return true; }
+  bool read(const clang::Expr* e) {
+    using namespace clang;
+    DynTypedNode n = DynTypedNode::create(*e);
+    for (;;) {
+      DynTypedNodeList ps = ctx.getParents(n);
+      if (ps.empty()) return false;
+      if (const auto* p = ps[0].get<ParenExpr>()) {
+        n = ps[0];
+        (void)p;
+        continue;
+      }
+      const auto* c = ps[0].get<ImplicitCastExpr>();
+      return c != nullptr && c->getCastKind() == CK_LValueToRValue;
+    }
+  }
+  bool VisitMemberExpr(clang::MemberExpr* m) {
+    if (const clang::FieldDecl* f = ownField(m, v); f != nullptr && !read(m)) writes.push_back({m, f});
+    return true;
+  }
+  bool VisitDeclRefExpr(clang::DeclRefExpr* d) {
+    if (const auto* p = clang::dyn_cast<clang::ParmVarDecl>(d->getDecl()); p != nullptr && !read(d))
+      writes.push_back({d, p});
+    return true;
+  }
+};
+
+}  // namespace view_detail
+
+// F-30 (STN-173): varför medlemmen m i vytypen U kan bryta vyns invariant
+// (`data_[0..size_)` är giltigt, `size()` är `size_`), eller nullopt. Fälten
+// skrivs bara i S:s former, med S:s egna satser: `U()` (tom), `U(p, n) :
+// data_(p), size_(n)`, `U(x) : data_(x.data()), size_(x.size())`,
+// `remove_prefix(n) { data_ += n; size_ -= n; }`, `remove_suffix(n) { size_
+// -= n; }`. S:s läsare returnerar fälten oförändrade: `return size_;`
+// (size, length), `return size_ == 0;` (empty), `return data_;` (data).
+inline std::optional<std::string> viewMemberProblem(const clang::CXXMethodDecl& m, const ViewInfo& v) {
+  using namespace clang;
+  using view_detail::paramRef;
+  using view_detail::zeroInit;
+  const FunctionDecl* def = m.getDefinition();
+  if (def == nullptr || def->getBody() == nullptr) return std::nullopt;
+  const auto& md = *cast<CXXMethodDecl>(def);
+  ASTContext& ctx = md.getASTContext();
+  std::string self = "'" + md.getNameAsString() + "' of the view type " + md.getParent()->getNameAsString();
+  bool matched = matchesViewMember(md, v);
+  std::string name = md.isOverloadedOperator() ? (md.getOverloadedOperator() == OO_Subscript ? "[]" : "")
+                                               : md.getNameAsString();
+  auto field = [&](const FieldDecl* f) { return "'" + f->getNameAsString() + "'"; };
+
+  // Konstruktorns initierare.
+  if (const auto* c = dyn_cast<CXXConstructorDecl>(&md)) {
+    const Expr* pInit = nullptr;
+    const Expr* nInit = nullptr;
+    for (const CXXCtorInitializer* i : c->inits()) {
+      if (!i->isMemberInitializer() || !i->isWritten()) continue;
+      const FieldDecl* f = i->getMember();
+      if (f->getCanonicalDecl() == v.pointer->getCanonicalDecl()) pInit = i->getInit();
+      if (f->getCanonicalDecl() == v.size->getCanonicalDecl()) nInit = i->getInit();
+    }
+    auto sizeZero = [&]() {  // size_ har startvärdet 0 (i klassen eller i listan)
+      if (nInit != nullptr) return zeroInit(*nInit);
+      const Expr* d = v.size->getInClassInitializer();
+      return d != nullptr && zeroInit(*d);
+    };
+    auto bad = [&]() {
+      return self + " initializes " + field(v.pointer) + " and " + field(v.size) +
+             " otherwise than S's constructors (F-30, STN-173: a pointer and its size, both from the same source)";
+    };
+    if (sizeZero()) {
+      // en tom vy: [data_, data_ + 0) är giltigt för varje pekare som
+      // de vanliga reglerna godtar (nullptr, en literal)
+    } else if (pInit == nullptr || nInit == nullptr) {
+      return bad();
+    } else if (const ParmVarDecl* p = paramRef(pInit); p != nullptr && c->getNumParams() == 2 &&
+               p == c->getParamDecl(0) && paramRef(nInit) == c->getParamDecl(1)) {
+      // U(p, n) : data_(p), size_(n)
+    } else {
+      // U(x) : data_(x.data()), size_(x.size()) med samma parameter x av std-typ.
+      auto call = [&](const Expr* e, StringRef want) -> const ParmVarDecl* {
+        const auto* mc = dyn_cast<CXXMemberCallExpr>(e->IgnoreParenImpCasts());
+        if (mc == nullptr || mc->getMethodDecl() == nullptr || mc->getMethodDecl()->getName() != want) return nullptr;
+        if (!ctx.getSourceManager().isInSystemHeader(mc->getMethodDecl()->getLocation())) return nullptr;
+        return paramRef(mc->getImplicitObjectArgument());
+      };
+      const ParmVarDecl* a = call(pInit, "data");
+      if (a == nullptr || a != call(nInit, "size")) return bad();
+    }
+  }
+
+  view_detail::Uses uses(v, ctx);
+  uses.TraverseStmt(md.getBody());
+  // Skrivningar till fälten: bara remove_prefix/remove_suffix, som hela satser.
+  std::vector<const Expr*> fieldWrites;
+  for (const auto& [e, d] : uses.writes) {
+    if (isa<FieldDecl>(d)) fieldWrites.push_back(e);
+    else if (matched && (name == "[]" || name == "remove_prefix" || name == "remove_suffix") &&
+             d == md.getParamDecl(0))
+      return self + " changes its parameter '" + d->getNameAsString() +
+             "' (F-30, STN-173: the index or count is S's, unchanged)";
+  }
+  if (!fieldWrites.empty()) {
+    auto statement = [&](const Expr* f, const FieldDecl* want, BinaryOperatorKind op) -> const Stmt* {
+      if (view_detail::ownField(f, v) != want) return nullptr;
+      for (const Stmt* s : md.getBody()->children())
+        if (const auto* b = dyn_cast<CompoundAssignOperator>(s);
+            b != nullptr && b->getOpcode() == op && b->getLHS()->IgnoreParens() == f->IgnoreParens() &&
+            paramRef(b->getRHS()) == md.getParamDecl(0))
+          return s;
+      return nullptr;
+    };
+    bool ok = false;
+    if (matched && name == "remove_prefix" && fieldWrites.size() == 2) {
+      const Expr* a = fieldWrites[0];
+      const Expr* b = fieldWrites[1];
+      ok = (statement(a, v.pointer, BO_AddAssign) && statement(b, v.size, BO_SubAssign)) ||
+           (statement(b, v.pointer, BO_AddAssign) && statement(a, v.size, BO_SubAssign));
+    } else if (matched && name == "remove_suffix" && fieldWrites.size() == 1) {
+      ok = statement(fieldWrites[0], v.size, BO_SubAssign) != nullptr;
+    }
+    if (!ok)
+      return self + " changes " + field(view_detail::ownField(fieldWrites[0], v)) +
+             " (F-30, STN-173: only S's constructors, remove_prefix and remove_suffix change a view, in S's way)";
+  }
+  if (!matched) return std::nullopt;
+  // S:s läsare: precis fältet.
+  auto onlyReturn = [&]() -> const Expr* {
+    const auto* body = dyn_cast<CompoundStmt>(md.getBody());
+    if (body == nullptr || body->size() != 1) return nullptr;
+    const auto* r = dyn_cast<ReturnStmt>(body->body_front());
+    return r == nullptr || r->getRetValue() == nullptr ? nullptr : r->getRetValue()->IgnoreParenImpCasts();
+  };
+  if (name == "size" || name == "length") {
+    const Expr* r = onlyReturn();
+    if (r == nullptr || view_detail::ownField(r, v) != v.size)
+      return self + " does not return " + field(v.size) + " (F-30, STN-173: S's size() is the view's size)";
+  }
+  if (name == "data") {
+    const Expr* r = onlyReturn();
+    if (r == nullptr || view_detail::ownField(r, v) != v.pointer)
+      return self + " does not return " + field(v.pointer) + " (F-30, STN-173)";
+  }
+  if (name == "empty") {
+    const Expr* r = onlyReturn();
+    const auto* b = r == nullptr ? nullptr : dyn_cast<BinaryOperator>(r);
+    const auto* zero = b == nullptr ? nullptr : dyn_cast<IntegerLiteral>(b->getRHS()->IgnoreParenImpCasts());
+    if (b == nullptr || b->getOpcode() != BO_EQ || view_detail::ownField(b->getLHS(), v) != v.size ||
+        zero == nullptr || zero->getValue() != 0)
+      return self + " is not " + field(v.size) + " == 0 (F-30, STN-173)";
+  }
+  return std::nullopt;
 }
 
 }  // namespace pork

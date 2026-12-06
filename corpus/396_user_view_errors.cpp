@@ -58,6 +58,30 @@ struct Mutable {
   std::size_t n;
 };
 
+// F-30: vyns invariant kräver ett pekarfält och ett storleksfält, privata,
+// och storleken börjar på 0.
+// rules: STN-173
+// expect-error: bad::Public has the public field 'p' (the fields of a view are private)
+struct Public {
+  const char* p;
+  std::size_t n = 0;
+};
+
+// rules: STN-173
+// expect-error: bad::TwoSizes has two integer fields (a view has one pointer and one size)
+class TwoSizes {
+  const char* p_ = nullptr;
+  std::size_t n_ = 0;
+  std::size_t m_ = 0;
+};
+
+// rules: STN-173
+// expect-error: bad::StartsBig starts with a size that is not 0 ('n_')
+class StartsBig {
+  const char* p_ = nullptr;
+  std::size_t n_ = 8;
+};
+
 }  // namespace bad
 
 int use(const bad::Dtor& d) { return d.n > 0 ? 1 : 0; }

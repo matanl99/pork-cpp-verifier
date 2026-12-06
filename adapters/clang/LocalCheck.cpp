@@ -1421,9 +1421,11 @@ class Checker {
   void allowMemberRef() { memberRef_ = true; }
   // P-58 (STN-173): en medlem i en vytyp U (`view U S`) med samma namn och
   // form som en i S: U:s eget pekarfält får indexeras och flyttas.
-  void allowViewField(const CXXRecordDecl& u, std::string label) {
-    viewRecord_ = &u;
-    viewLabel_ = std::move(label);
+  void allowViewField(const CXXMethodDecl& m, const ViewInfo& v) {
+    viewRecord_ = m.getParent();
+    viewMethod_ = &m;
+    viewInfo_ = v;
+    viewLabel_ = v.label;
   }
 
   // `data_` eller `this->data_`: ett pekarfält i vytypen, läst ur *this.
@@ -1436,9 +1438,33 @@ class Checker {
            f->getType()->isPointerType();
   }
 
-  // `data_ + n`, `n + data_`, `data_ - n` med ett heltal n.
-  bool viewFieldStep(const Expr* pointer, const Expr* offset) {
-    if (!ownViewField(pointer) || !offset->getType()->isIntegerType()) return false;
+  // F-30 (STN-173): bara S:s egna uttryck på vyns pekarfält, med S:s
+  // parameter oförändrad (viewMemberProblem): `data_[i]` i operator[](i),
+  // `data_[0]` i front(), `data_[size_ - 1]` i back(), `data_ += n` i
+  // remove_prefix(n). Då är antagandet `view U S` exakt S:s förvillkor.
+  bool viewFieldStep(const Expr* pointer, const Expr* offset, bool compound = false) {
+    if (!ownViewField(pointer) || !offset->getType()->isIntegerType() || viewMethod_ == nullptr) return false;
+    const CXXMethodDecl& m = *viewMethod_;
+    std::string name = m.isOverloadedOperator() ? (m.getOverloadedOperator() == OO_Subscript ? "[]" : "")
+                                                : m.getNameAsString();
+    const Expr* o = offset->IgnoreParenImpCasts();
+    auto literal = [&](const Expr* e, unsigned k) {
+      const auto* l = dyn_cast<IntegerLiteral>(e->IgnoreParenImpCasts());
+      return l != nullptr && l->getValue() == k;
+    };
+    bool ok = false;
+    if (compound) {
+      ok = name == "remove_prefix" && view_detail::paramRef(o) == m.getParamDecl(0);
+    } else if (name == "[]") {
+      ok = view_detail::paramRef(o) == m.getParamDecl(0);
+    } else if (name == "front") {
+      ok = literal(o, 0);
+    } else if (name == "back") {
+      const auto* b = dyn_cast<BinaryOperator>(o);
+      ok = b != nullptr && b->getOpcode() == BO_Sub && view_detail::ownField(b->getLHS(), viewInfo_) == viewInfo_.size &&
+           literal(b->getRHS(), 1);
+    }
+    if (!ok) return false;
     types_.assume(viewLabel_);
     return true;
   }
@@ -2724,7 +2750,8 @@ class Checker {
         return all(exprStmt(b->getLHS()), exprStmt(b->getRHS()));
       // STN-39: p += n och p -= n är pekararitmetik, som p + n.
       if (b->isCompoundAssignmentOp() && b->getLHS()->getType()->isPointerType() &&
-          !iteratorStep(b->getLHS(), b->getRHS()) && !viewFieldStep(b->getLHS(), b->getRHS()))
+          !iteratorStep(b->getLHS(), b->getRHS()) &&
+          !(b->getOpcode() == BO_AddAssign && viewFieldStep(b->getLHS(), b->getRHS(), true)))
         return "pointer arithmetic or ordering: " + b->getOpcodeStr().str();
       if (b->isAssignmentOp()) return assignment(b->getLHS(), b->getRHS());
     }
@@ -3862,10 +3889,6 @@ class Checker {
         if (auto r = boundaryUse(b, "the end pointer '" + sourceOf(b) + "'")) return r;
         return all(expr(b->getLHS()), expr(b->getRHS()));
       }
-      // P-58 (STN-173): `data_ + n` i en vytyps S-medlem.
-      if (b->isAdditiveOp() && b->getType()->isPointerType() &&
-          (viewFieldStep(b->getLHS(), b->getRHS()) || viewFieldStep(b->getRHS(), b->getLHS())))
-        return all(expr(b->getLHS()), expr(b->getRHS()));
       // Pekare: bara == och != (nullptr eller samma objekt). Aritmetik och
       // ordning (<, >) är inte lån utan adresser.
       if ((b->getLHS()->getType()->isPointerType() || b->getRHS()->getType()->isPointerType()) &&
@@ -6787,6 +6810,8 @@ class Checker {
   const ParmVarDecl* postResult_ = nullptr;     // PORK_POST:s resultat
   bool inOld_ = false;                          // inuti PORK_OLD
   const CXXRecordDecl* viewRecord_ = nullptr;  // P-58: vytypen vars medlem granskas
+  const CXXMethodDecl* viewMethod_ = nullptr;  // F-30: medlemmen med S:s form
+  ViewInfo viewInfo_;
   std::string viewLabel_;                       // P-58: "view U S"
   std::set<const Expr*> effectGranted_;    // STN-85: inre anrop som får ha sidoeffekt (eraseRemove)
   std::map<const VarDecl*, Path> refs_;    // lokala referenser -> vad de är bundna till
@@ -8152,8 +8177,10 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
   if (thisReturn) checker.allowThisReturn();
   if (memberRef) checker.allowMemberRef();
   if (const auto* md = dyn_cast<CXXMethodDecl>(&fd))  // P-58 (STN-173)
-    if (auto v = viewOf(*md->getParent(), types.trust()); v && matchesViewMember(*md, *v))
-      checker.allowViewField(*md->getParent(), v->label);
+    if (auto v = viewOf(*md->getParent(), types.trust())) {
+      if (auto r = viewMemberProblem(*md, *v)) return r;  // F-30
+      if (matchesViewMember(*md, *v)) checker.allowViewField(*md, *v);
+    }
   LocalInit init = localInitialization(fd, summaries);
   if (auto maybe = maybeUnassignedLocals(fd)) {
     // P-30 b: clangs analys ser inte att en loop med konstanta gränser går
