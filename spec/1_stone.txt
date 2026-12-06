@@ -370,6 +370,25 @@ is not checked as an expression. `decltype(auto)` follows the language:
 `return (x);` names a reference (C++23: an rvalue reference for a local
 or a parameter), and is judged as one.
 
+STN-177  Comparators that are not a strict weak ordering  [rejects]
+A container that orders its elements (std::set, std::multiset, std::map,
+std::multimap, std::priority_queue) and an algorithm that sorts or searches
+by an order (std::sort, std::stable_sort, std::partial_sort, nth_element,
+lower_bound, upper_bound, binary_search, merge, the heap and set
+algorithms, min, max, clamp, ..., in std:: and std::ranges::) require a
+comparator that is a strict weak ordering ([alg.sorting]); otherwise the
+behaviour is undefined whatever the values (std::sort may read outside the
+range). std::less_equal, std::greater_equal, std::equal_to and
+std::not_equal_to (with a type, `<>` or in std::ranges::) never are: the
+analysis shall reject them as the comparator type of such a container
+(`std::set<int, std::less_equal<int>> orders by std::less_equal<int>, which
+is not a strict weak ordering`) and as an argument of such an algorithm
+(`calls std::sort with the comparator std::greater_equal<int>, ...`).
+Where std requires an equality predicate (std::equal, std::unique, the
+unordered containers) std::equal_to is right and is not rejected. A
+comparator written in the program (a lambda, a class with operator()) is
+not checked.
+
 STN-13  Statements
 The allowed statements shall be: block, return, if (with init statement and
 condition variable), for, range-for, while, do, switch/case/default, break,

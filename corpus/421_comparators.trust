@@ -1,0 +1,6 @@
+# Utöver den inbyggda: för motfallen där equal_to är rätt (likhet, inte ordning).
+std::equal
+type std::unordered_set
+std::unordered_set::*
+type std::hash
+std::hash::*

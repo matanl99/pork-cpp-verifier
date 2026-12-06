@@ -1,6 +1,7 @@
 #include "LocalCheck.hpp"
 
 #include "Assert.hpp"
+#include "Comparators.hpp"
 #include "Dispatch.hpp"
 #include "StdIterator.hpp"
 #include "HintAttributes.hpp"
@@ -1047,6 +1048,11 @@ class TypeRules {
       // vilken typ som helst: trust-filen kan inte göra ett handtag
       // (`std::vector<int>* p_`) till en värdetyp.
       if (trust_.types.contains(tmpl) && decl.getASTContext().getSourceManager().isInSystemHeader(decl.getLocation())) {
+        // STN-177: en ordnad behållare med <=, >=, == eller != som jämförare.
+        if (int k = orderingArgument(tmpl); k >= 0 && static_cast<unsigned>(k) < spec->getTemplateArgs().size() &&
+                                            spec->getTemplateArgs()[k].getKind() == TemplateArgument::Type)
+          if (auto bad = invalidOrdering(spec->getTemplateArgs()[k].getAsType()))
+            return name + " orders by " + *bad + ", which is not a strict weak ordering (STN-177, [alg.sorting])";
         for (const TemplateArgument& a : spec->getTemplateArgs().asArray())
           if (auto r = templateArgReason(a, name)) return r;
         assumed_.insert(typeAssumption(decl, tmpl));
@@ -4748,6 +4754,12 @@ class Checker {
       callees_.emplace(usr, called);
       return recordUserCode(callee);
     }
+    // STN-177: en sorterande algoritm med <=, >=, == eller != som jämförare.
+    if (orderingAlgorithm(trustName(callee)))
+      for (const ParmVarDecl* p : callee.parameters())
+        if (auto bad = invalidOrdering(p->getType()))
+          return "calls " + trustName(callee) + " with the comparator " + *bad +
+                 ", which is not a strict weak ordering (STN-177, [alg.sorting])";
     Callee called{displayName(callee), trustName(callee), hasAnnotation(callee, "pork::trusted"),
                   trustAlias(callee), inProject(callee), assumptionGroup(callee)};
     called.at = callSite();
