@@ -52,7 +52,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from check_corpus import OUTPUT, case_files, extra_args, summaries_file, trust_file  # noqa: E402
+from check_corpus import OUTPUT, case_files, extra_args, header_files, summaries_file, trust_file  # noqa: E402
 from check_runtime import resolve  # noqa: E402
 
 INCLUDE = Path(__file__).resolve().parent.parent / "include"
@@ -253,6 +253,9 @@ def judge(pork, case, summaries, tmp):
             continue
         sub = Path(tmp) / case.stem
         sub.mkdir(exist_ok=True)
+        # Ett katalogfall: kopian inkluderar fallets headers (`#include "lib.hpp"`).
+        for h in header_files(case):
+            (sub / h.name).write_text(h.read_text())
         try:
             probes, errs = check_file(f, places, sub)
         except RuntimeError as e:

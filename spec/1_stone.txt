@@ -1178,7 +1178,14 @@ may be empty to a function in the same translation unit that dereferences it
 is rejected, and a place it leaves empty (`close(o)`) is empty in the caller
 afterwards. A call without a summary (another translation unit, trusted code)
 is assumed to dereference everything it can reach and to empty everything it
-can change; a std function only reaches what a container holds through user
+can change, with one exception: where that would reject the function, a
+`std::unique_ptr<T>&` argument to a user function (not virtual) defined in
+another analysed translation unit may instead be assumed to stay as it was,
+and the assumption is a condition on that function's summary: it shall never
+leave the parameter empty (`if (p) *p = 2;` keeps it, `p.reset()` on one path
+does not), else the caller is rejected ("which may leave it empty"), as when
+the function is not analysed at all. Only the assumptions the verdict needs
+are kept, so a function that was accepted without one gets no condition; a std function only reaches what a container holds through user
 code, so a `std::unique_ptr` argument itself is not checked there. The
 elements of a container are one place (`v[*]`): a check of one element says
 nothing about another, so an element is made non-empty only through a

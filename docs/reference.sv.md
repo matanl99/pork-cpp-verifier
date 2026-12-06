@@ -504,8 +504,13 @@ void caller(Node& a, const Node* maybe) {
   `std::unique_ptr<T>&` (eller ett objekt med en) och bara kontrollerar den (`if (p) *p = 2;`)
   tömmer den inte. Efter anropet har anroparens ägare samma tillstånd som före. En flytt,
   `reset`, en tilldelning eller ett anrop som kan tömma räknas som tömning, också på en enda
-  väg. Mellan översättningsenheter finns ingen sammanfattning, så där räknas varje
-  `unique_ptr&`-argument fortfarande som möjligen tömt.
+  väg. Mellan översättningsenheter: om domen annars blir not-stone prövar lånemodellen
+  funktionen igen med antagandet att ett `std::unique_ptr<T>&`-argument till en egen funktion
+  utan definition i enheten behålls. Bara de antaganden som behövs blir kvar, och varje antagande
+  blir ett villkor som kärnan prövar mot den anropades sammanfattning (faktat `keptOwners`):
+  `not-stone: loans: 'p' is passed to 'drop', defined in another unit, which may leave it empty`
+  (eller `which is not analysed`). Två steg bort räknas som möjlig tömning: den anropades egen
+  sammanfattning ser anrop till en tredje enhet som tömmande. Se `corpus/379_unique_ref_cross_tu/`.
 - **Silver (SLV-50):** C-pekare. I beviset pekar en pekarparameter på ett eget objekt med
   godtyckligt giltigt innehåll, eller är null om funktionen inte har kravet. Två pekare
   jämförs inte (`not silver: cannot translate to C: pointer comparison`), så beviset beror

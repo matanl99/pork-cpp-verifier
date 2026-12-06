@@ -482,6 +482,16 @@ struct Summary {
 
 }  // namespace
 
+// P-31 över enheter: ett körläge där ett `std::unique_ptr<T>&`-argument till
+// en egen funktion utan definition i TU:n antas behållet (inte tömt). Varje
+// sådant antagande blir ett villkor som kärnan prövar mot den anropades
+// sammanfattning (keptOwnerParams).
+struct KeptMode {
+  bool all = false;                                         // alla antaganden tillåtna
+  std::set<std::pair<const Expr*, unsigned>> allowed;       // annars bara dessa
+  std::map<std::pair<const Expr*, unsigned>, KeptOwnerCall> used;  // de som gjordes
+};
+
 struct LoanContext::Impl {
   const LoanSummaries& lib;
   std::map<const FunctionDecl*, std::optional<Summary>> summaries;  // nullopt: pågår
@@ -492,6 +502,8 @@ struct LoanContext::Impl {
   std::map<const CXXRecordDecl*, bool> hasParts;
   const Summary* summary(const FunctionDecl& fd);
   Reason run(const FunctionDecl& fd);
+  Reason runBody(const FunctionDecl& fd, Summary& summary, KeptMode* kept);
+  Reason lambdasOf(const FunctionDecl& fd);
 };
 
 namespace {
@@ -616,8 +628,9 @@ struct State : std::map<const VarDecl*, std::set<int>> {
 class LoanChecker {
  public:
   LoanChecker(const FunctionDecl& fd, std::map<const Stmt*, std::set<const VarDecl*>> live,
-              LoanContext::Impl& ctx, Summary& record)
-      : fd_(fd), sm_(fd.getASTContext().getSourceManager()), live_(std::move(live)), ctx_(ctx), record_(record) {}
+              LoanContext::Impl& ctx, Summary& record, KeptMode* kept = nullptr)
+      : fd_(fd), sm_(fd.getASTContext().getSourceManager()), live_(std::move(live)), ctx_(ctx), record_(record),
+        kept_(kept) {}
 
   Reason run(const CFG& cfg, AnalysisDeclContext& ac) {
     fieldLiveness(cfg);
@@ -3142,6 +3155,10 @@ class LoanChecker {
             }
           continue;
         }
+        // P-31 över enheter: ett `std::unique_ptr<T>&`-argument till en egen
+        // funktion utan definition här antas behållet, som ett villkor på den
+        // anropades sammanfattning (kärnan prövar det).
+        if (keptAssumption(call, fd, o, w.operand - firstArg, w.places)) continue;
         for (const PlaceRef& r : w.places) emptied.push_back(norm(r.place));
       }
       for (const Reach& w : refs)
@@ -3641,6 +3658,23 @@ class LoanChecker {
   // funktionen förlitar sig på blir ett krav i sammanfattningen, som anroparen
   // kontrolleras mot. Lokala variabler och temporärer är inte tomma om inget
   // har gjort dem tomma (konstruktionen sätter tillståndet).
+
+  // P-31 över enheter: får (och gör) körläget antagandet för argument `index`?
+  bool keptAssumption(const Expr* call, const FunctionDecl* fd, const Operand& o, std::size_t index,
+                      const std::vector<PlaceRef>& places) {
+    if (kept_ == nullptr || fd == nullptr || o.object || !isa<CallExpr>(call) || places.empty()) return false;
+    if (inStd(*fd) || sm_.isInSystemHeader(fd->getLocation()) || fd->getDefinition() != nullptr) return false;
+    if (const auto* md = dyn_cast<CXXMethodDecl>(fd); md != nullptr && md->isVirtual()) return false;
+    if (index >= fd->getNumParams()) return false;
+    QualType t = fd->getParamDecl(static_cast<unsigned>(index))->getType();
+    if (!t->isLValueReferenceType() || t->getPointeeType().isConstQualified() || !isUniquePtr(t)) return false;
+    std::pair<const Expr*, unsigned> key{call, static_cast<unsigned>(index)};
+    if (!kept_->all && !kept_->allowed.contains(key)) return false;
+    kept_->used.emplace(key, KeptOwnerCall{fd, static_cast<unsigned>(index),
+                                           "'" + text(norm(places.front().place)) + "' is passed to '" + calleeName(fd) +
+                                               "', defined in another unit, which"});
+    return true;
+  }
 
   static bool isUniquePtr(QualType t) {
     const auto* rd = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
@@ -5497,6 +5531,7 @@ class LoanChecker {
   std::map<const Stmt*, std::set<std::pair<const VarDecl*, const FieldDecl*>>> fieldLiveAfter_;
   LoanContext::Impl& ctx_;
   Summary& record_;
+  KeptMode* kept_ = nullptr;  // P-31 över enheter, bara i en omkörning
   const VarDecl* consumed_ = nullptr;  // under ett `consumes`-anrop
   mutable Types types_;  // minne (mutable: används i const-metoder)
   std::vector<Loan> loans_;
@@ -5595,46 +5630,47 @@ struct LambdaOperators : RecursiveASTVisitor<LambdaOperators> {
 
 }  // namespace
 
+Reason LoanContext::Impl::runBody(const FunctionDecl& fd, Summary& summary, KeptMode* kept) {
+  if (fd.isTemplated() || !fd.hasBody()) return std::nullopt;
+  AnalysisDeclContextManager mgr(fd.getASTContext());
+  CFG::BuildOptions& opts = mgr.getCFGBuildOptions();
+  opts.setAllAlwaysAdd();
+  opts.AddLifetime = true;
+  opts.AddInitializers = true;
+  AnalysisDeclContext* ac = mgr.getContext(&fd);
+  CFG* cfg = ac != nullptr ? ac->getCFG() : nullptr;
+  if (cfg == nullptr) return std::string("cannot build the control-flow graph");
+  restoreCoveredSwitchDefaults(*cfg);
+  LoanChecker checker(fd, liveAfter(*ac), *this, summary, kept);
+  return checker.run(*cfg, *ac);
+}
+
+// STN-125: funktionens kod omfattar kropparna i lambdorna den skriver.
+Reason LoanContext::Impl::lambdasOf(const FunctionDecl& fd) {
+  if (!fd.hasBody() || fd.isTemplated()) return std::nullopt;
+  LambdaOperators lambdas;
+  // F-21: konstruktorns initieringslista hör till dess kod.
+  if (const auto* ctor = dyn_cast<CXXConstructorDecl>(&fd))
+    for (const CXXCtorInitializer* init : ctor->inits())
+      if (init->getInit() != nullptr) lambdas.TraverseStmt(init->getInit());
+  lambdas.TraverseStmt(fd.getBody());
+  const SourceManager& sm = fd.getASTContext().getSourceManager();
+  for (const auto& [le, op] : lambdas.found) {
+    Reason r;
+    if (auto it = verdicts.find(op); it != verdicts.end()) r = it->second;
+    else r = run(*op);
+    if (r) return "lambda at line " + std::to_string(sm.getExpansionLineNumber(le->getBeginLoc())) + ": " + *r;
+  }
+  return std::nullopt;
+}
+
 Reason LoanContext::Impl::run(const FunctionDecl& fd) {
   Summary summary;
-  Reason verdict;
-  if (fd.isTemplated() || !fd.hasBody()) {
-    verdict = std::nullopt;
-  } else {
-    AnalysisDeclContextManager mgr(fd.getASTContext());
-    CFG::BuildOptions& opts = mgr.getCFGBuildOptions();
-    opts.setAllAlwaysAdd();
-    opts.AddLifetime = true;
-    opts.AddInitializers = true;
-    AnalysisDeclContext* ac = mgr.getContext(&fd);
-    CFG* cfg = ac != nullptr ? ac->getCFG() : nullptr;
-    if (cfg == nullptr) {
-      verdict = std::string("cannot build the control-flow graph");
-    } else {
-      restoreCoveredSwitchDefaults(*cfg);
-      LoanChecker checker(fd, liveAfter(*ac), *this, summary);
-      verdict = checker.run(*cfg, *ac);
-    }
-  }
+  Reason verdict = runBody(fd, summary, nullptr);
   summaries[&fd] = summary;
   verdicts[&fd] = verdict;
-  // STN-125: funktionens kod omfattar kropparna i lambdorna den skriver.
-  if (!verdict && fd.hasBody() && !fd.isTemplated()) {
-    LambdaOperators lambdas;
-    // F-21: konstruktorns initieringslista hör till dess kod.
-    if (const auto* ctor = dyn_cast<CXXConstructorDecl>(&fd))
-      for (const CXXCtorInitializer* init : ctor->inits())
-        if (init->getInit() != nullptr) lambdas.TraverseStmt(init->getInit());
-    lambdas.TraverseStmt(fd.getBody());
-    const SourceManager& sm = fd.getASTContext().getSourceManager();
-    for (const auto& [le, op] : lambdas.found) {
-      Reason r;
-      if (auto it = verdicts.find(op); it != verdicts.end()) r = it->second;
-      else r = run(*op);
-      if (!r) continue;
-      verdict = "lambda at line " + std::to_string(sm.getExpansionLineNumber(le->getBeginLoc())) + ": " + *r;
-      break;
-    }
+  if (!verdict) {
+    verdict = lambdasOf(fd);
     verdicts[&fd] = verdict;
   }
   return verdict;
@@ -5664,6 +5700,57 @@ std::set<unsigned> LoanContext::nonNullParams(const FunctionDecl& fd) const {
   for (const auto& [slot, path] : it->second->requiresFull)
     if (slot >= 1 && slot <= fd.getNumParams() && path.empty() && fd.getParamDecl(slot - 1)->getType()->isPointerType())
       out.insert(slot - 1);
+  return out;
+}
+
+std::optional<std::vector<KeptOwnerCall>> LoanContext::checkAssumingKept(const FunctionDecl& fd) {
+  Impl& im = *impl_;
+  auto v = im.verdicts.find(&fd);
+  if (v == im.verdicts.end() || !v->second || fd.isTemplated() || !fd.hasBody()) return std::nullopt;
+  if (llvm::StringRef(*v->second).starts_with("lambda at line")) return std::nullopt;  // kroppen godkändes
+  KeptMode mode;
+  mode.all = true;
+  Summary summary;
+  if (im.runBody(fd, summary, &mode) || mode.used.empty()) return std::nullopt;
+  // Bara de antaganden som behövs: ett i taget prövas bort (en funktion som
+  // klarar sig utan ett antagande får inget villkor för det).
+  std::set<std::pair<const Expr*, unsigned>> allowed;
+  for (const auto& [key, call] : mode.used) allowed.insert(key);
+  for (const auto& key : std::set(allowed)) {
+    KeptMode fewer;
+    fewer.allowed = allowed;
+    fewer.allowed.erase(key);
+    Summary s2;
+    if (!im.runBody(fd, s2, &fewer)) {
+      allowed = std::move(fewer.allowed);
+      mode = std::move(fewer);
+      summary = std::move(s2);
+    }
+  }
+  if (im.lambdasOf(fd)) return std::nullopt;
+  im.summaries[&fd] = summary;
+  im.verdicts[&fd] = std::nullopt;
+  std::vector<KeptOwnerCall> out;
+  for (const auto& [key, call] : mode.used)
+    if (allowed.contains(key)) out.push_back(call);
+  return out;
+}
+
+std::set<unsigned> LoanContext::keptOwnerParams(const FunctionDecl& fd) const {
+  std::set<unsigned> out;
+  auto v = impl_->verdicts.find(&fd);
+  auto it = impl_->summaries.find(&fd);
+  if (v == impl_->verdicts.end() || v->second || it == impl_->summaries.end() || !it->second || !it->second->known)
+    return out;
+  for (unsigned i = 0; i < fd.getNumParams(); ++i) {
+    QualType t = fd.getParamDecl(i)->getType();
+    if (!t->isLValueReferenceType() || t->getPointeeType().isConstQualified()) continue;
+    const auto* rd = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
+        t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
+    if (rd == nullptr || rd->getSpecializedTemplate()->getQualifiedNameAsString() != "std::unique_ptr") continue;
+    // Slot i + 1 (0 = objektet); en väg under den räknas också.
+    if (std::ranges::none_of(it->second->exitEmpty, [&](const auto& e) { return e.first == i + 1; })) out.insert(i);
+  }
   return out;
 }
 

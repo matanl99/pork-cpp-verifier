@@ -218,6 +218,13 @@ struct FunctionFacts {
     bool operator==(const OutCall&) const = default;
   };
   std::vector<OutCall> outCalls;
+  // P-31 över enheter (STN-89): `std::unique_ptr<T>&`-parametrarna (index) som
+  // funktionen enligt lånemodellen aldrig lämnar tomma.
+  std::set<unsigned> keptOwners;
+  // Anrop där lånemodellen antog att ett `std::unique_ptr<T>&`-argument till en
+  // funktion i en annan enhet behålls (`what` inleder skälet). Godkänt bara om
+  // den anropade har index i keptOwners.
+  std::vector<OutCall> keptCalls;
   std::string contractFor;    // gränssnittskontrakt (PORK_INTERFACE_CONTRACT): metodens usr
   bool declContract = false;  // metod med egna PORK_PRE/PORK_POST i kroppen
   // --flow (Bronze steg 1): kroppen som flödesgraf. nullopt = inte begärd/betrodd.

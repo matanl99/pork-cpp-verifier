@@ -198,3 +198,31 @@ TEST(Classify, OutArgumentWithoutFactIsNotStone) {
   EXPECT_EQ(run({passesUnassigned("a", "set", 0), fn("set")}).at("usr:a"),
             Verdict::notStone("local variable 'x' without initializer is passed to 'set', which does not write it"));
 }
+
+// P-31 över enheter (STN-89): lånemodellen antog att den anropade behåller
+// ett std::unique_ptr<T>&-argument; den anropades keptOwners avgör.
+namespace {
+FunctionFacts passesOwner(const std::string& name, const std::string& callee, unsigned index) {
+  FunctionFacts f = fn(name, {callee});
+  f.keptCalls.push_back({"usr:" + callee, index, "'p' is passed to '" + callee + "', defined in another unit, which"});
+  return f;
+}
+FunctionFacts keeps(const std::string& name, std::set<unsigned> params) {
+  FunctionFacts f = fn(name);
+  f.keptOwners = std::move(params);
+  return f;
+}
+}  // namespace
+
+TEST(Classify, OwnerToCalleeThatKeepsItIsStone) {
+  EXPECT_EQ(run({passesOwner("a", "touch", 0), keeps("touch", {0})}).at("usr:a"), Verdict::stone());
+}
+
+TEST(Classify, OwnerToCalleeThatMayEmptyItIsNotStone) {
+  EXPECT_EQ(run({passesOwner("a", "drop", 1), keeps("drop", {0})}).at("usr:a"),
+            Verdict::notStone("loans: 'p' is passed to 'drop', defined in another unit, which may leave it empty"));
+}
+
+TEST(Classify, OwnerToCalleeNotAnalysedIsNotStone) {
+  EXPECT_EQ(run({passesOwner("a", "gone", 0)}).at("usr:a").kind, Verdict::Kind::notStone);
+}

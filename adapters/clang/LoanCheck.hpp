@@ -44,6 +44,15 @@ bool isStdIteratorWrapper(const clang::CXXRecordDecl& rd);
 // Samma uppslagning används av LocalCheck (vad en referens från std lånar).
 LoanRule libraryRule(const LoanSummaries& lib, const clang::FunctionDecl* fd);
 
+// P-31 över enheter: ett anrop där ett `std::unique_ptr<T>&`-argument (index
+// utan objektet) till en egen funktion som saknar definition i TU:n antogs
+// behållet. `what` inleder skälet om den anropade inte behåller det.
+struct KeptOwnerCall {
+  const clang::FunctionDecl* callee = nullptr;
+  unsigned index = 0;
+  std::string what;
+};
+
 // En per översättningsenhet: sammanfattningar av egna funktioner (vad de
 // ändrar, vad returen lånar), härledda ur kropparna och återanvända vid
 // anrop. Anropade funktioner sammanfattas vid behov, oavsett ordning.
@@ -62,6 +71,15 @@ class LoanContext {
   std::vector<std::string> requirements(const clang::FunctionDecl& fd) const;
   // Pekarparametrarna (index) som funktionen kräver inte är null (STN-112).
   std::set<unsigned> nonNullParams(const clang::FunctionDecl& fd) const;
+
+  // P-31 över enheter, efter en check() som underkände: samma kontroll där
+  // `std::unique_ptr<T>&`-argument till egna funktioner utan definition i TU:n
+  // antas behållna. Godkänd: de antaganden som behövs (färre prövas bort ett i
+  // taget), och funktionens sammanfattning blir den godkända. Annars nullopt.
+  std::optional<std::vector<KeptOwnerCall>> checkAssumingKept(const clang::FunctionDecl& fd);
+  // `std::unique_ptr<T>&`-parametrarna (index) som funktionen enligt sin
+  // sammanfattning aldrig lämnar tomma. Efter en godkänd check().
+  std::set<unsigned> keptOwnerParams(const clang::FunctionDecl& fd) const;
 
   struct Impl;
 

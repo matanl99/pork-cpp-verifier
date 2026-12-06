@@ -437,12 +437,20 @@ class Visitor : public RecursiveASTVisitor<Visitor> {
     if (!f.trusted) {
       // Stone kräver att både reglerna och modellen godkänner (docs/stone_model.md).
       Reason model = loanContext_.check(*fd);
+      // P-31 över enheter: underkänd bara för att en unique_ptr& till en
+      // funktion i en annan enhet kan tömmas? Då villkor i stället (kärnan).
+      if (model && !f.local)
+        if (auto kept = loanContext_.checkAssumingKept(*fd)) {
+          model = std::nullopt;
+          for (const KeptOwnerCall& k : *kept) f.keptCalls.push_back({usrOf(*k.callee), k.index, k.what});
+        }
       if (loans_.mode == LoanMode::report) {
         f.loans = model;
         f.rulesRejected = f.local.has_value();
       }
       if (!f.local && model) f.local = "loans: " + *model;
       if (!f.local) f.requirements = loanContext_.requirements(*fd);
+      if (!f.local) f.keptOwners = loanContext_.keptOwnerParams(*fd);
     }
     if (translate_ && !f.trusted && !f.local && !f.isConsteval) f.c = translateToC(*fd, *translate_, loanContext_.nonNullParams(*fd));
     // Flödet behövs för Bronze-kraven (BRZ-5) också utan --flow.

@@ -262,6 +262,19 @@ std::map<std::string, Verdict> classify(const FactsMap& facts, const TrustList& 
           break;
         }
       }
+    // P-31 över enheter (STN-89): lånemodellen antog att den anropade behåller
+    // ett `std::unique_ptr<T>&`-argument; dess sammanfattning avgör.
+    if (v.at(usr).kind == Kind::stone)
+      for (const FunctionFacts::OutCall& kc : f.keptCalls) {
+        auto it = facts.find(kc.usr);
+        std::string why;
+        if (it == facts.end()) why = kc.what + " is not analysed";
+        else if (!it->second.keptOwners.contains(kc.index)) why = kc.what + " may leave it empty";
+        if (!why.empty()) {
+          v[usr] = Verdict::notStone("loans: " + why);
+          break;
+        }
+      }
   }
   demote(facts, trust, impl, hiddenCode, v);
   collectAssumptions(facts, trust, impl, v);
