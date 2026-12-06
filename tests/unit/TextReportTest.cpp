@@ -106,3 +106,68 @@ TEST(TextReport, WarningGoesToErrInCompilerFormat) {
   EXPECT_EQ(out.str(), "");
   EXPECT_EQ(err.str(), "a.cpp:7:9: warning: the condition has no effect\n");
 }
+
+// --color=always: domordet och nyckelorden i färg, med tecken; resten oförändrat.
+namespace {
+
+Printed coloured(const pork::Verdict& v) {
+  std::ostringstream out, err;
+  pork::TextReport(out, err, true, true).function(fact(), v);
+  return {out.str(), err.str()};
+}
+
+const std::string green = "\033[32m", red = "\033[31m", yellow = "\033[33m", reset = "\033[0m";
+
+}  // namespace
+
+TEST(TextReportColor, StoneBronzeSilverAreGreenWithCheck) {
+  EXPECT_EQ(coloured(pork::Verdict::stone()).out, "a.cpp:3:5: ns::f: " + green + "✓ stone" + reset + "\n");
+  auto bronze = pork::Verdict::stone();
+  bronze.bronze = std::string();
+  EXPECT_EQ(coloured(bronze).out, "a.cpp:3:5: ns::f: " + green + "✓ bronze" + reset + "\n");
+  auto silver = pork::Verdict::stone();
+  silver.kind = pork::Verdict::Kind::silver;
+  silver.assumptions = {"hypot"};
+  EXPECT_EQ(coloured(silver).out, "a.cpp:3:5: ns::f: " + green + "✓ silver" + reset + ": assuming hypot\n");
+}
+
+TEST(TextReportColor, NotStoneIsRedWithCross) {
+  EXPECT_EQ(coloured(pork::Verdict::notStone("uses global")).out,
+            "a.cpp:3:5: ns::f: " + red + "✗ not-stone" + reset + ": uses global\n");
+}
+
+TEST(TextReportColor, TrustedIsYellowWithQuestionMark) {
+  EXPECT_EQ(coloured(pork::Verdict::trust()).out, "a.cpp:3:5: ns::f: " + yellow + "? trusted" + reset + "\n");
+}
+
+TEST(TextReportColor, FallenLevelAfterAPassingOneIsYellow) {
+  auto notBronze = pork::Verdict::stone();
+  notBronze.bronze = std::string("depends on b");
+  EXPECT_EQ(coloured(notBronze).out, "a.cpp:3:5: ns::f: " + green + "✓ stone" + reset + ": " + yellow +
+                                         "not bronze" + reset + ": depends on b\n");
+  auto bronzeNotSilver = pork::Verdict::stone();
+  bronzeNotSilver.bronze = std::string();
+  bronzeNotSilver.reason = "overflow";
+  EXPECT_EQ(coloured(bronzeNotSilver).out, "a.cpp:3:5: ns::f: " + green + "✓ bronze" + reset + ": " + yellow +
+                                               "not silver" + reset + ": overflow\n");
+}
+
+TEST(TextReportColor, ErrorAndWarningAreBold) {
+  std::ostringstream out, err;
+  pork::TextReport report(out, err, false, true);
+  report.warning({"a.cpp", 7, 9, "the condition has no effect"});
+  report.violation(required(), pork::Verdict::notStone("uses global"));
+  EXPECT_EQ(out.str(), "");
+  EXPECT_EQ(err.str(), "a.cpp:7:9: \033[1;35mwarning:" + reset + " the condition has no effect\n" +
+                           "a.cpp:3:5: \033[1;31merror:" + reset + " 'ns::f' is marked pork::stone but is " + red +
+                           "✗ not-stone" + reset + ": uses global\n");
+}
+
+TEST(TextReportColor, EachStreamOnItsOwn) {
+  std::ostringstream out, err;
+  pork::TextReport report(out, err, true, false);
+  report.function(fact(), pork::Verdict::stone());
+  report.warning({"a.cpp", 7, 9, "w"});
+  EXPECT_EQ(out.str(), "a.cpp:3:5: ns::f: " + green + "✓ stone" + reset + "\n");
+  EXPECT_EQ(err.str(), "a.cpp:7:9: warning: w\n");
+}

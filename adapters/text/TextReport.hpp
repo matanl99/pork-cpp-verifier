@@ -18,7 +18,10 @@ namespace pork {
 //   fil:rad:kolumn: error: 'namn' is marked pork::stone but is not-stone: orsak
 class TextReport : public IReport {
  public:
-  TextReport(std::ostream& out, std::ostream& err) : out_(out), err_(err) {}
+  // colorOut/colorErr: färg på domordet och på error:/warning: (--color),
+  // var för sig per ström. Av: samma text som utan färg.
+  TextReport(std::ostream& out, std::ostream& err, bool colorOut = false, bool colorErr = false)
+      : out_(out), err_(err), colorOut_(colorOut), colorErr_(colorErr) {}
   void function(const FunctionFacts& f, const Verdict& v) override;
   void violation(const FunctionFacts& f, const Verdict& v) override;
   void strayRequirement(const StrayRequirement& s) override;
@@ -28,6 +31,8 @@ class TextReport : public IReport {
  private:
   std::ostream& out_;
   std::ostream& err_;
+  bool colorOut_;
+  bool colorErr_;
 };
 
 }  // namespace pork

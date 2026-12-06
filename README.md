@@ -90,6 +90,15 @@ first command again. Pork reports `ratio: stone: not bronze: the result
 depends on log_level, which PORK_DEPENDS does not allow` and exits with
 status 1.
 
+On a terminal the verdict words are coloured: `✓ stone`, `✓ bronze` and
+`✓ silver` in green, `✗ not-stone` in red, `? trusted` and a level that
+fell (`not bronze`, `not silver`) in yellow, and `error:` and `warning:` as
+clang does. `--color=never` turns this off and `--color=always` turns it on
+also when the output is not a terminal. Setting `NO_COLOR`
+([no-color.org](https://no-color.org)) has the same effect as `never`
+unless `--color=always` is given. Redirected to a file or a pipe, the output
+is plain text, so scripts can read it as before.
+
 Flags after `--` apply to the source being analyzed. Use the C++ standard
 your source actually builds with. In particular, `PORK_DEPENDS` uses
 `__VA_OPT__`, which was standardized in C++20.

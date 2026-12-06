@@ -195,6 +195,35 @@ int main(int argc, const char** argv) {
       std::cout << pork::builtinStdTrustText();
       return 0;
     }
+  // --color styr också clangs egna diagnoser: never (eller NO_COLOR med auto)
+  // stänger av dem, always slår på dem; auto låter clang avgöra själv.
+  std::vector<const char*> args(argv, argv + argc);
+  {
+    std::string_view mode = "auto";
+    for (int i = 1; i < argc; ++i) {
+      std::string_view a(argv[i]);
+      if (a == "--") break;
+      for (std::string_view prefix : {"--color=", "-color="})
+        if (a.starts_with(prefix)) mode = a.substr(prefix.size());
+    }
+    const char* nc = std::getenv("NO_COLOR");
+    bool noColor = nc != nullptr && *nc != '\0';
+    if (mode == "never" || (mode == "auto" && noColor))
+      args.insert(args.begin() + 1, "--extra-arg=-fno-color-diagnostics");
+    else if (mode == "always")
+      args.insert(args.begin() + 1, "--extra-arg=-fcolor-diagnostics");
+    argc = static_cast<int>(args.size());
+    argv = args.data();
+  }
+  // --color: LLVM registrerar ett eget `color` (true/false, för sina egna
+  // diagnoser). Porks ersätter det och skapas först här, efter LLVM:s.
+  if (auto& registered = llvm::cl::getRegisteredOptions(); registered.count("color") != 0)
+    registered["color"]->removeArgument();
+  llvm::cl::opt<std::string> colorOpt(
+      "color", llvm::cl::init("auto"), llvm::cl::value_desc("auto|always|never"),
+      llvm::cl::desc("Colour the verdict words and error:/warning: (auto: only where the stream is a terminal, and "
+                     "not when NO_COLOR is set; always: also with NO_COLOR; never)"),
+      llvm::cl::cat(category));
   auto parser = clang::tooling::CommonOptionsParser::create(argc, argv, category);
   if (!parser) {
     llvm::errs() << parser.takeError();
@@ -283,7 +312,15 @@ int main(int argc, const char** argv) {
     llvm::sys::path::remove_dots(abs, /*remove_dot_dot=*/true);
     only.emplace_back(abs);
   }
-  pork::TextReport report(std::cout, std::cerr);
+  if (colorOpt != "auto" && colorOpt != "always" && colorOpt != "never") {
+    llvm::errs() << "pork: --color=" << colorOpt << ": expected auto, always or never\n";
+    return pork::analysisFailed;
+  }
+  // no-color.org: NO_COLOR satt och inte tom stänger av färgen, utom med --color=always.
+  const char* noColor = std::getenv("NO_COLOR");
+  bool colorAllowed = colorOpt == "always" || (colorOpt == "auto" && (noColor == nullptr || *noColor == '\0'));
+  auto colorFor = [&](int fd) { return colorAllowed && (colorOpt == "always" || isatty(fd) != 0); };
+  pork::TextReport report(std::cout, std::cerr, colorFor(1), colorFor(2));
   if (!silverOpt) return pork::analyse(source, trust, report, nullptr, 1, only, pork::OracleMode::off, flowOpt, !noWarnings);
 
   std::vector<std::string> contracts{PORK_CONTRACTS_DIR "/std.c"};
