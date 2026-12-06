@@ -151,8 +151,8 @@ void to_file_reference() {
   by_file(f);
 }
 
-// rules: STN-170
-// expect: not-stone: inserts a value of type __streambuf_type * into std::ostringstream
+// rules: STN-170, STN-171
+// expect: not-stone: inserts the buffer of a stream that is not a local input stream (STN-171
 void buffer() {
   std::ostringstream s;
   std::ostringstream t;

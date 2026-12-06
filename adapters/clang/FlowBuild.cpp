@@ -1753,7 +1753,7 @@ class Builder {
     // resultat som värde.
     // STN-171: en lokal std::ifstream läser en fil, vars innehåll inte är
     // någon av funktionens platser: inget PORK_DEPENDS kan nämna det.
-    if (localInputStreamType(vd->getType()) == "std::ifstream") {
+    if (localInputStreamType(vd->getType()) == "std::ifstream" || localInputStreamType(vd->getType()) == "std::fstream") {
       fail("input from a file (its content is not a place of the function)");
       return;
     }

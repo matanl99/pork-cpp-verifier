@@ -6549,7 +6549,10 @@ class Translator {
       if (stream.empty()) return std::nullopt;
       if (stream == "std::ostream&")
         return Text(fail("output to a std::ostream& parameter is not translated yet (STN-170)"));
-      if (stream == "std::ofstream" || stream == "std::ostringstream" || stream == "std::stringstream")
+      if (stream == "std::iostream&")
+        return Text(fail("output to a std::iostream& parameter is not translated yet (STN-171)"));
+      if (stream == "std::ofstream" || stream == "std::ostringstream" || stream == "std::stringstream" ||
+          stream == "std::fstream")
         return Text(fail("output to a local " + stream + " is not translated yet (STN-170)"));
       for (const Expr* x = e; const CXXOperatorCallExpr* oc = insertionStep(x->IgnoreParenImpCasts());
            x = oc->getArg(0)) {

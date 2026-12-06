@@ -2173,7 +2173,7 @@ class Checker {
     const ASTContext& ctx = vd.getASTContext();
     unsigned n = ce->getNumArgs();
     unsigned first = 0;
-    bool file = kind == "std::ofstream" || kind == "std::ifstream";
+    bool file = kind == "std::ofstream" || kind == "std::ifstream" || kind == "std::fstream";
     std::string rule = kind == "std::ofstream" || kind == "std::ostringstream" ? "STN-170" : "STN-171";
     if ((file || kind == "std::istringstream" || kind == "std::stringstream") && n >= 1 && !isa<CXXDefaultArgExpr>(ce->getArg(0)) &&
         !ce->getArg(0)->getType()->isEnumeralType() && !ce->getArg(0)->getType()->isIntegerType()) {
@@ -2204,6 +2204,10 @@ class Checker {
     // En fil är ut- eller indata utanför programmet; en sträng bara en std-typ.
     if (kind == "std::ofstream") callees_.emplace("output:" + kind, Callee{kind, "output " + kind, true, ""});
     else if (kind == "std::ifstream") callees_.emplace("input:" + kind, Callee{kind, "input " + kind, true, ""});
+    else if (kind == "std::fstream") {
+      callees_.emplace("input:" + kind, Callee{kind, "input " + kind, true, ""});
+      callees_.emplace("output:" + kind, Callee{kind, "output " + kind, true, ""});
+    }
     else callees_.emplace("type:" + kind, Callee{kind, kind == "std::ostringstream"  ? "type std::basic_ostringstream"
                                                        : kind == "std::stringstream" ? "type std::basic_stringstream"
                                                                                       : "type std::basic_istringstream",
@@ -2217,11 +2221,15 @@ class Checker {
     if (isa<CXXConversionDecl>(md)) return false;  // `if (f)`
     std::string n = md.getNameAsString();
     if (n == "good" || n == "fail" || n == "bad" || n == "eof" || n == "operator!") return false;
-    bool file = kind == "std::ofstream" || kind == "std::ifstream";
+    bool file = kind == "std::ofstream" || kind == "std::ifstream" || kind == "std::fstream";
     if (file && n == "is_open") return false;
+    // STN-171 del 3: sökning och läge i en ström åt båda hållen (riktningen
+    // följs av streamDirections).
+    bool both = kind == "std::fstream" || kind == "std::stringstream" || kind == "std::iostream&";
+    if (both && (n == "seekg" || n == "seekp" || n == "clear")) return true;
     bool string = kind == "std::ostringstream" || kind == "std::stringstream";
     if (string && n == "str" && md.getNumParams() == 0) return false;
-    bool out = kind.find("std::o") == 0 || kind == "std::stringstream";
+    bool out = kind.find("std::o") == 0 || kind == "std::stringstream" || kind == "std::fstream" || kind == "std::iostream&";
     if ((n == "flush" && out) || (file && n == "close")) return true;
     return std::nullopt;
   }
@@ -2287,7 +2295,7 @@ class Checker {
       markRead(in.delimiter);
       if (auto r = expr(in.delimiter)) return r;
     }
-    if (in.stream == "std::cin" || in.stream == "std::istream&")
+    if (in.stream == "std::cin" || in.stream == "std::istream&" || in.stream == "std::iostream&")
       callees_.emplace("input:" + in.stream, Callee{in.stream, "input " + in.stream, true, ""});
     return std::nullopt;
   }
@@ -2325,8 +2333,8 @@ class Checker {
       }
       if (const auto* mc = dyn_cast<CXXMemberCallExpr>(a->IgnoreParenImpCasts());
           mc != nullptr && mc->getMethodDecl() != nullptr && mc->getMethodDecl()->getNameAsString() == "rdbuf")
-        return std::string("inserts the buffer of a stream that is not a local std::ifstream or std::istringstream "
-                           "(STN-171: its buffer may be the program's own, or the same as the output's)");
+        return std::string("inserts the buffer of a stream that is not a local input stream (STN-171: its buffer may be "
+                           "the program's own, or the same as the output's)");
       if (!insertable(a))
         return "inserts a value of type " + a->getType().getNonReferenceType().getAsString() + " into " + c.stream +
                " (STN-170: only scalars, std::string, std::string_view, literals and manipulators)";
@@ -3130,11 +3138,16 @@ class Checker {
       if (object != nullptr && md != nullptr && localAnyStream(object).empty())
         if (std::string kind = inputStream(object); !kind.empty()) {
           std::string n = md->getNameAsString();
-          bool query = isa<CXXConversionDecl>(*md) || n == "good" || n == "fail" || n == "bad" || n == "eof" ||
-                       n == "operator!";
-          if (!query)
-            return "calls '" + n + "' on input stream " + kind + " (STN-171: only >>, std::getline and the state queries)";
-          callees_.emplace("input:" + kind, Callee{kind, "input " + kind, true, ""});
+          std::optional<bool> changes = streamMember(*md, kind);
+          if (!changes || (*changes && kind != "std::iostream&") || n == "is_open" || n == "close" || n == "str")
+            return "calls '" + n + "' on input stream " + kind +
+                   (kind == "std::iostream&" ? " (STN-171: only >>, <<, std::getline, flush, seekg, seekp, clear and "
+                                               "the state queries)"
+                                             : " (STN-171: only >>, std::getline and the state queries)");
+          if (*changes && !effectHere)
+            return "side effect inside expression: '" + n + "' changes input stream " + kind;
+          if (n == "flush") callees_.emplace("output:" + kind, Callee{kind, "output " + kind, true, ""});
+          else callees_.emplace("input:" + kind, Callee{kind, "input " + kind, true, ""});
           return std::nullopt;
         }
       if (object != nullptr && md != nullptr && streamRule(object))
@@ -7051,6 +7064,145 @@ class IteratorOrigins : public RecursiveASTVisitor<IteratorOrigins> {
 // för ett tyst hål. Undantag (kod som inte körs eller granskas på plats):
 // consteval-funktioner, pork:s kontraktsfunktioner och lambdakroppar
 // (UserCodeScan följer dem inte, STN-40).
+// STN-171 del 3 ([filebuf]/2, C 7.21.5.3/7): i en std::fstream eller en
+// std::iostream&-parameter får en läsning inte följa direkt på en skrivning
+// utan flush(), seekg eller seekp emellan, och en skrivning inte direkt på
+// en läsning utan en sökning. Per ström och väg: mängden av möjliga
+// senaste riktningar (R, W), förenad där vägar möts. En parameter börjar
+// okänd (båda). En std::stringstream har ingen riktning.
+Reason streamDirections(const FunctionDecl& fd) {
+  if (!fd.hasBody()) return std::nullopt;
+  enum : unsigned { R = 1, W = 2, U = 4 };  // U: anroparens senaste riktning, okänd
+  using Dirs = std::map<const ValueDecl*, unsigned>;
+  Dirs entry;
+  for (const ParmVarDecl* p : fd.parameters())
+    if (isIOStreamRef(p->getType())) entry[p] = U;
+  auto tracked = [](const Expr* e) -> const ValueDecl* {
+    const auto* dr = e != nullptr ? dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts()) : nullptr;
+    if (dr == nullptr) return nullptr;
+    if (const auto* p = dyn_cast<ParmVarDecl>(dr->getDecl())) return isIOStreamRef(p->getType()) ? p : nullptr;
+    const auto* v = dyn_cast<VarDecl>(dr->getDecl());
+    return v != nullptr && v->hasLocalStorage() && localStreamType(v->getType()) == "std::fstream" ? v : nullptr;
+  };
+  bool hasAny = !entry.empty();
+  if (!hasAny) {
+    struct Find : RecursiveASTVisitor<Find> {
+      bool found = false;
+      bool VisitVarDecl(VarDecl* v) {
+        if (v->hasLocalStorage() && localStreamType(v->getType()) == "std::fstream") found = true;
+        return true;
+      }
+    } find;
+    find.TraverseStmt(fd.getBody());
+    if (!find.found) return std::nullopt;
+  }
+  ASTContext& ctx = fd.getASTContext();
+  AnalysisDeclContextManager mgr(ctx);
+  mgr.getCFGBuildOptions().setAllAlwaysAdd();
+  AnalysisDeclContext* ac = mgr.getContext(&fd);
+  CFG* cfg = ac != nullptr ? ac->getCFG() : nullptr;
+  if (cfg == nullptr) return std::string("STN-171: cannot build the control-flow graph to follow the stream directions");
+  auto line = [&](const Stmt* st) {
+    return std::to_string(ctx.getSourceManager().getSpellingLineNumber(st->getBeginLoc()));
+  };
+  // Ett element: vad det gör med vilken ström.
+  enum class Op { none, read, write, seek, flush };
+  auto opOf = [&](const Stmt* st, const ValueDecl*& v) -> Op {
+    v = nullptr;
+    if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(st); oc != nullptr && oc->getNumArgs() == 2 &&
+                                                            oc->getDirectCallee() != nullptr &&
+                                                            inSystem(*oc->getDirectCallee())) {
+      if (oc->getOperator() == OO_LessLess && (v = tracked(streamChainRoot(oc->getArg(0))))) return Op::write;
+      if (oc->getOperator() == OO_GreaterGreater && (v = tracked(streamChainRoot(oc->getArg(0))))) return Op::read;
+    }
+    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(st); mc != nullptr && mc->getMethodDecl() != nullptr) {
+      if ((v = tracked(mc->getImplicitObjectArgument())) == nullptr) return Op::none;
+      std::string n = mc->getMethodDecl()->getNameAsString();
+      if (n == "seekg" || n == "seekp" || n == "close") return Op::seek;
+      if (n == "flush") return Op::flush;
+      if (n == "rdbuf") return Op::read;  // `out << f.rdbuf()` (2b)
+      return Op::none;
+    }
+    if (const auto* call = dyn_cast<CallExpr>(st); call != nullptr && !isa<CXXOperatorCallExpr>(call)) {
+      const FunctionDecl* f = call->getDirectCallee();
+      if (f != nullptr && inSystem(*f) && f->getQualifiedNameAsString() == "std::getline" && call->getNumArgs() >= 2 &&
+          (v = tracked(call->getArg(0))))
+        return Op::read;
+      // Ett argument till en std::ostream&-parameter i egen kod (STN-170):
+      // skrivning. Andra argument (PORK_DEPENDS) gör inget med strömmen.
+      for (unsigned i = 0; f != nullptr && i < call->getNumArgs() && i < f->getNumParams(); ++i)
+        if (isOutputStreamRef(f->getParamDecl(i)->getType()) && (v = tracked(call->getArg(i)))) return Op::write;
+      v = nullptr;
+    }
+    if (const auto* ds = dyn_cast<DeclStmt>(st))
+      for (const Decl* d : ds->decls())
+        if (const auto* vd = dyn_cast<VarDecl>(d); vd != nullptr && vd->hasLocalStorage() &&
+                                                    localStreamType(vd->getType()) == "std::fstream") {
+          v = vd;
+          return Op::seek;  // nyöppnad: ingen riktning än
+        }
+    return Op::none;
+  };
+  std::map<unsigned, Dirs> in;  // blockets id -> riktningar vid ingången
+  in[cfg->getEntry().getBlockID()] = entry;
+  std::vector<const CFGBlock*> work{&cfg->getEntry()};
+  std::set<unsigned> queued{cfg->getEntry().getBlockID()};
+  while (!work.empty()) {
+    const CFGBlock* b = work.back();
+    work.pop_back();
+    queued.erase(b->getBlockID());
+    Dirs d = in[b->getBlockID()];
+    for (const CFGElement& el : *b) {
+      auto cs = el.getAs<CFGStmt>();
+      if (!cs) continue;
+      const ValueDecl* v = nullptr;
+      Op op = opOf(cs->getStmt(), v);
+      if (v == nullptr) continue;
+      unsigned& cur = d[v];
+      std::string name = v->getNameAsString();
+      switch (op) {
+        case Op::read:
+          if (cur & U)
+            return "reads '" + name + "' before a flush or seek (line " + line(cs->getStmt()) +
+                   "; STN-171: the caller may have written it last, [filebuf], C 7.21.5.3)";
+          if (cur & W)
+            return "reads '" + name + "' after a write without a flush or seek (line " + line(cs->getStmt()) +
+                   "; STN-171: undefined for a file buffer, [filebuf], C 7.21.5.3)";
+          cur = R;
+          break;
+        case Op::write:
+          if (cur & U)
+            return "writes '" + name + "' before a seek (line " + line(cs->getStmt()) +
+                   "; STN-171: the caller may have read it last, [filebuf], C 7.21.5.3)";
+          if (cur & R)
+            return "writes '" + name + "' after a read without a seek (line " + line(cs->getStmt()) +
+                   "; STN-171: undefined for a file buffer, [filebuf], C 7.21.5.3)";
+          cur = W;
+          break;
+        case Op::seek: cur = 0; break;
+        // Efter flush() får man läsa; var den senaste läsning är det fortfarande så.
+        case Op::flush: cur = (cur & U) ? unsigned(R) : (cur & ~unsigned(W)); break;
+        case Op::none: break;
+      }
+    }
+    for (const CFGBlock::AdjacentBlock& succ : b->succs()) {
+      const CFGBlock* sb = succ.getReachableBlock();
+      if (sb == nullptr) continue;
+      bool changed = !in.contains(sb->getBlockID());  // första besöket
+      Dirs& target = in[sb->getBlockID()];
+      for (const auto& [var, bits] : d) {
+        unsigned& t = target[var];
+        if ((t | bits) != t) {
+          t |= bits;
+          changed = true;
+        }
+      }
+      if (changed && queued.insert(sb->getBlockID()).second) work.push_back(sb);
+    }
+  }
+  return std::nullopt;
+}
+
 Reason cfgAccounting(const FunctionDecl& fd, const std::map<std::string, Callee>& callees) {
   if (!fd.hasBody()) return std::nullopt;
   ASTContext& ctx = fd.getASTContext();
@@ -7352,6 +7504,7 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
   for (const ParmVarDecl* p : fd.parameters()) {
     if (isOutputStreamRef(p->getType())) continue;  // STN-170: en utström
     if (isInputStreamRef(p->getType())) continue;   // STN-171: en inström
+    if (isIOStreamRef(p->getType())) continue;      // STN-171 del 3: båda hållen
     if (auto r = types.paramReason(*p)) return r;
   }
 
@@ -7392,6 +7545,7 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
     if (origins.reason) return origins.reason;
   }
   Reason r = cfgAccounting(fd, callees);
+  if (!r) r = streamDirections(fd);  // STN-171 del 3
   if (!r) {
     if (writesHidden != nullptr) *writesHidden = effects.writesHidden;
     if (readOnlyCalls != nullptr) *readOnlyCalls = std::move(effects.readOnlyCalls);

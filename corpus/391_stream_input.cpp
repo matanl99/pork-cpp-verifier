@@ -205,7 +205,7 @@ void with_prefix(const std::string& text) {
 
 // Parameterns buffert kan vara anroparens egen, eller samma som utströmmens.
 // rules: STN-171
-// expect: not-stone: inserts the buffer of a stream that is not a local std::ifstream or std::istringstream
+// expect: not-stone: inserts the buffer of a stream that is not a local input stream (STN-171
 void from_parameter(std::istream& in, std::ostream& out) {
   out << in.rdbuf();
 }

@@ -2448,3 +2448,25 @@ std::istringstream above): writing and reading may be mixed, since a string
 buffer has no direction of its own. It carries `type
 std::basic_stringstream`. Its buffer may be inserted into another stream
 (`out << s.rdbuf();`), never into itself.
+
+A local std::fstream of char (opened as a std::ofstream is) and a
+parameter of type `std::iostream&` (std::basic_iostream<char>, not const)
+are both output streams (STN-170) and input streams (above). Also allowed
+on them, and on a std::stringstream, as a whole statement: `seekg`,
+`seekp` and `clear()`; on a std::iostream& also `flush()`. A file buffer
+has the restrictions of a C FILE ([filebuf], C 7.21.5.3): input directly
+after output without `flush()`, `seekg` or `seekp` between, and output
+directly after input without `seekg` or `seekp` between, are undefined.
+Pork follows, per stream and along every path of the control-flow graph,
+which direction it was last used in (output: a chain of <<, an argument
+for a std::ostream& parameter; input: >>, std::getline, `rdbuf()` as the
+source of a copy), and rejects such a read or write with a reason that
+names the line. A seek, `close()` and the declaration clear the direction;
+`flush()` permits a read. A std::iostream& parameter starts unknown: the
+caller may have used it in either direction, so its first read needs a
+`flush()` or a seek before it, and its first write a seek. A
+std::stringstream has no direction. The verdict carries `input
+std::fstream` and `output std::fstream` (or `input std::iostream&`,
+`output std::iostream&`). Bronze gives no flow for a std::fstream (its
+content comes from outside); a std::iostream& is followed as a parameter.
+`tellg` and `tellp` are not allowed: std::fpos is not a value type.
