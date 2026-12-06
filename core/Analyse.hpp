@@ -25,9 +25,17 @@ enum ExitCode : int {
 // --flow-oracle (testorakel för --flow, kräver en bevisare).
 enum class OracleMode { off, on, selfTest };
 
+// `silverFunctions` (--silver-function, SLV-100): bevisaren körs bara för
+// funktionerna med de namnen (kvalificerat namn som i rapporten; alla
+// överlagringar och mallinstanser). Ett namn som ingen funktion har är ett fel.
 int analyse(IFactsSource& source, const TrustList& trust, IReport& report,
             IProver* prover = nullptr, unsigned jobs = 1, const std::vector<std::string>& only = {},
-            OracleMode oracle = OracleMode::off, bool showFlow = false, bool warnings = true);
+            OracleMode oracle = OracleMode::off, bool showFlow = false, bool warnings = true,
+            const std::vector<std::string>& silverFunctions = {});
+
+// Namnet utan mallargument: "Box<int>::get" -> "Box::get". Operatorerna <,
+// <<, <= och <=> står kvar.
+std::string withoutTemplateArguments(const std::string& name);
 
 // Ligger `file` under någon av katalogerna (lexikalt, efter normalisering)?
 bool underAny(const std::string& file, const std::vector<std::string>& dirs);

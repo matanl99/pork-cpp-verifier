@@ -132,6 +132,23 @@ std::string CachingProver::key(const std::string& program) const {
   return llvm::toHex(digest, /*LowerCase=*/true);
 }
 
+std::optional<ProofResult> CachingProver::saved(const std::string& program) {
+  llvm::SmallString<256> path(options_.dir);
+  std::string k = key(program);
+  llvm::sys::path::append(path, k.substr(0, 2), k + ".json");
+  auto buf = llvm::MemoryBuffer::getFile(path);
+  if (!buf) return std::nullopt;
+  auto e = fromJson((*buf)->getBuffer());
+  if (!e) return std::nullopt;
+  ++hits_;
+  if (e->result) return e->result;
+  ProverError err = e->result.error();
+  if (err.timedOut) ++timeouts_;
+  if (err.outOfMemoryAt != 0) ++outOfMemory_;
+  err.message += " (cached)";
+  return std::unexpected(err);
+}
+
 ProofResult CachingProver::prove(const std::string& program) {
   llvm::SmallString<256> path(options_.dir);
   std::string k = key(program);

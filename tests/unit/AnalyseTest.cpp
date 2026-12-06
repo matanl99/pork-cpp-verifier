@@ -391,3 +391,14 @@ TEST(UnderAny, ComparesWholePathComponentsAfterNormalising) {
   EXPECT_FALSE(pork::underAny("/other/a.cpp", {"/repo"}));
   EXPECT_FALSE(pork::underAny("/repo/a.cpp", {}));
 }
+
+// SLV-100: --silver-function väljer alla mallinstanser med namnet.
+TEST(Analyse, WithoutTemplateArguments) {
+  EXPECT_EQ(pork::withoutTemplateArguments("Box<int>::get"), "Box::get");
+  EXPECT_EQ(pork::withoutTemplateArguments("std::clamp<float>"), "std::clamp");
+  EXPECT_EQ(pork::withoutTemplateArguments("M<std::map<int, int>>::f<3>"), "M::f");
+  EXPECT_EQ(pork::withoutTemplateArguments("P::operator<"), "P::operator<");
+  EXPECT_EQ(pork::withoutTemplateArguments("P::operator<<"), "P::operator<<");
+  EXPECT_EQ(pork::withoutTemplateArguments("P::operator<=>"), "P::operator<=>");
+  EXPECT_EQ(pork::withoutTemplateArguments("Q<int>::operator<"), "Q::operator<");
+}

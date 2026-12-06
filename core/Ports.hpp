@@ -3,6 +3,7 @@
 #include "Facts.hpp"
 
 #include <expected>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -76,6 +77,9 @@ struct ProverError {
   // SLV-99: minnet tog slut vid den här gränsen i MB (0 = inte det). Sparas i
   // cachen med gränsen, som en timeout.
   unsigned outOfMemoryAt = 0;
+  // SLV-100: programmet hör till en funktion som --silver-function inte valde,
+  // och inget sparat svar fanns. Inget svar, och inget försök.
+  bool notRun = false;
 
   bool operator==(const ProverError&) const = default;
 };
@@ -113,6 +117,13 @@ class IProver {
   // configuration(); CachingProver återanvänder ett sparat "slut på minne"
   // bara om den nya gränsen inte är större.
   virtual unsigned memoryLimitMB() const { return 0; }
+
+  // SLV-100: ett sparat svar för programmet utan att bevisaren körs, vilket
+  // svar som helst (också en timeout vid en lägre gräns); nullopt = inget.
+  virtual std::optional<ProofResult> saved(const std::string& program) {
+    (void)program;
+    return std::nullopt;
+  }
 
   // P-54: en anmärkning om hur svaret för programmet kom till, när det inte
   // kom som vanligt ("cadical crashed (SIGABRT), proved with minisat"); tom

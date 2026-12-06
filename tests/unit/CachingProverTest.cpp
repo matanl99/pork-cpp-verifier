@@ -323,3 +323,24 @@ TEST_F(CachingProverTest, AnswerWithANoteIsNotSaved) {
   (void)make().prove("int f(void);");
   EXPECT_EQ(inner.calls, 2);
 }
+
+// SLV-100: ett sparat svar utan att bevisaren körs, vilken gräns det än har.
+TEST_F(CachingProverTest, SavedGivesAnyStoredAnswerWithoutProving) {
+  auto c = make();
+  EXPECT_FALSE(c.saved("p").has_value());
+  (void)c.prove("p");
+  inner.timeout = 10;
+  inner.answer = std::unexpected(ProverError{"cbmc timed out after 10 s", true});
+  (void)c.prove("slow");
+  inner.timeout = 600;  // högre gräns: prove() skulle försöka igen, saved() inte
+  auto again = make();
+  auto p = again.saved("p");
+  auto slow = again.saved("slow");
+  EXPECT_EQ(inner.calls, 2);
+  ASSERT_TRUE(p.has_value());
+  EXPECT_TRUE(p->has_value());
+  ASSERT_TRUE(slow.has_value());
+  ASSERT_FALSE(slow->has_value());
+  EXPECT_TRUE(slow->error().timedOut);
+  EXPECT_EQ(again.timeouts(), 1u);
+}

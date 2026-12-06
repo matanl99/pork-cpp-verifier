@@ -17,8 +17,12 @@ namespace pork {
 // Upp till `jobs` program prövas samtidigt; resultatet beror inte på jobs.
 // Med `wanted` prövas bara de funktioner den godtar (anropade funktioner följer
 // ändå med i beviset); övriga förblir stone utan orsak (ej prövade).
+// SLV-100: med `chosen` (--silver-function) körs bevisaren bara för de valda
+// funktionerna och det deras bevis bygger på (eftervillkor, implementationer);
+// övriga får ett sparat svar (IProver::saved) eller "not proved in this run".
 void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IProver& prover,
-            unsigned jobs = 1, const std::function<bool(const FunctionFacts&)>& wanted = {});
+            unsigned jobs = 1, const std::function<bool(const FunctionFacts&)>& wanted = {},
+            const std::function<bool(const FunctionFacts&)>& chosen = {});
 
 // --flow-oracle (docs/bronze.md, steg 3): försöker motbevisa det härledda
 // flödet för Silver-funktioner. För varje del av en utdata körs funktionen två

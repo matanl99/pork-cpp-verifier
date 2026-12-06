@@ -976,3 +976,18 @@ limit). A run that runs out of memory shall have no answer, like a timeout
 answer that ran out of memory shall be saved with its limit and reused only
 when the new limit is not higher, and --silver-slow retries it, as for a
 timeout. A proof or a finding is reused whatever the limits.
+
+SLV-100  One function at a time (--silver-function)  [test: Silver.ChosenFunctionAndThePostconditionsItReliesOnAreProved, Silver.NotChosenFunctionGetsItsSavedAnswer, Silver.CallerNotChosenDoesNotBecomeSilverOnAnUnprovedPostcondition, CachingProverTest.SavedGivesAnyStoredAnswerWithoutProving]
+With --silver-function=<name> (repeatable; needs --silver) the prover shall
+run only for the functions with that name, the qualified name as in the
+report, every overload and template instance of it (`Box::get` chooses
+`Box<int>::get`), and for what their proofs rely on: the functions whose
+postconditions they use (SLV-18) and the implementations behind their
+dispatching calls, transitively. Every other function shall get the answer
+saved in the cache, whatever limit it was saved with, and without a saved
+answer `not silver: not proved in this run (not chosen by
+--silver-function)`. An answer that was not proved in this run is never a
+proof, and a caller that relies on it is not Silver. Stone and Bronze are
+decided for all functions as usual. A name that no function in the analysed
+sources has is an error. The limits stay on the command line
+(--silver-effort, --silver-timeout, --silver-memory), never in the source.

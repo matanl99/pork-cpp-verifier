@@ -149,6 +149,12 @@ llvm::cl::opt<std::string> summariesFile(
 llvm::cl::list<std::string> onlyDirs(
     "only", llvm::cl::desc("Report (and prove) only functions in files under <dir>; repeatable"),
     llvm::cl::value_desc("dir"), llvm::cl::cat(category));
+llvm::cl::list<std::string> silverFunctions(
+    "silver-function",
+    llvm::cl::desc("Run the prover only for the function with this qualified name, as in the report (all overloads "
+                   "and template instances), and for what its proof relies on; other functions get their saved "
+                   "answer or 'not proved in this run'. Repeatable; needs --silver"),
+    llvm::cl::value_desc("name"), llvm::cl::cat(category));
 llvm::cl::opt<bool> flowOpt(
     "flow", llvm::cl::desc("Show the derived data flow of Stone functions (Bronze step 1, no verdict)"),
     llvm::cl::cat(category));
@@ -289,6 +295,10 @@ int main(int argc, const char** argv) {
                    << (silverFuzzReach ? ", random reachability runs" : "") << ")\n";
   }
 
+  if (!silverFunctions.empty() && !silverOpt) {
+    llvm::errs() << fatal << "--silver-function needs --silver\n";
+    return pork::analysisFailed;
+  }
   if (silverCounterexample && (!silverOpt || silverProver != "cbmc")) {
     llvm::errs() << fatal << "--silver-counterexample requires --silver and CBMC\n";
     return pork::analysisFailed;
@@ -464,7 +474,8 @@ int main(int argc, const char** argv) {
     }
   }
   if (noSilverCache || !keepC.empty()) {  // --keep-c: programmen ska faktiskt skrivas
-    int rc = pork::analyse(source, trust, report, &prover, jobs, only, oracleMode(), flowOpt, !noWarnings);
+    int rc = pork::analyse(source, trust, report, &prover, jobs, only, oracleMode(), flowOpt, !noWarnings,
+                           silverFunctions);
     evaSummary();
     return rc;
   }
@@ -480,7 +491,8 @@ int main(int argc, const char** argv) {
     dir = std::string(home);
   }
   pork::CachingProver cached(prover, {dir, silverSlow});
-  int rc = pork::analyse(source, trust, report, &cached, jobs, only, oracleMode(), flowOpt, !noWarnings);
+  int rc = pork::analyse(source, trust, report, &cached, jobs, only, oracleMode(), flowOpt, !noWarnings,
+                         silverFunctions);
   evaSummary();
   if (cached.hits() + cached.misses() > 0)
     llvm::errs() << "pork: silver: " << cached.hits() << " of " << cached.hits() + cached.misses()

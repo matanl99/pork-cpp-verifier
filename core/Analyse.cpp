@@ -5,7 +5,9 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <functional>
 #include <set>
+#include <string_view>
 #include <tuple>
 #include <vector>
 
@@ -25,12 +27,25 @@ bool underAny(const std::string& file, const std::string& path, const std::vecto
 }
 
 int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProver* prover,
-            unsigned jobs, const std::vector<std::string>& only, OracleMode oracle, bool showFlow, bool warnings) {
+            unsigned jobs, const std::vector<std::string>& only, OracleMode oracle, bool showFlow, bool warnings,
+            const std::vector<std::string>& silverFunctions) {
   auto facts = source.collect();
   if (!facts) {
     report.error(facts.error());
     return analysisFailed;
   }
+  // SLV-100: --silver-function väljer funktioner med namnet, också instanser.
+  std::set<std::string> chosenNames(silverFunctions.begin(), silverFunctions.end());
+  auto chosen = [&](const FunctionFacts& f) {
+    return chosenNames.contains(f.name) || chosenNames.contains(withoutTemplateArguments(f.name));
+  };
+  for (const std::string& n : chosenNames)
+    if (std::ranges::none_of(*facts, [&](const auto& kv) {
+          return kv.second.name == n || withoutTemplateArguments(kv.second.name) == n;
+        })) {
+      report.error("--silver-function=" + n + ": no function with that name in the analysed sources");
+      return analysisFailed;
+    }
 
   // En funktion som visas på flera ställen (#line i olika TU:er) är inom
   // --only om något visningsläge är det, och skrivs ut där. Varningarnas rader
@@ -111,7 +126,9 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
     }
   }
 
-  if (prover != nullptr) silver(*facts, verdict, *prover, jobs, inScope);
+  if (prover != nullptr)
+    silver(*facts, verdict, *prover, jobs, inScope,
+           chosenNames.empty() ? std::function<bool(const FunctionFacts&)>{} : std::function<bool(const FunctionFacts&)>(chosen));
 
   // Oraklet prövar flödet: också en funktion vars krav inte håller har ett
   // flöde att pröva (den är Stone, och dess C finns).
@@ -187,6 +204,28 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
       rc = requirementViolated;
     }
   return rc;
+}
+
+std::string withoutTemplateArguments(const std::string& name) {
+  std::string out;
+  int depth = 0;
+  for (char c : name) {
+    if (depth == 0 && c == '<') {
+      if (std::string_view(out).ends_with("operator") || std::string_view(out).ends_with("operator<")) {
+        out += c;
+        continue;
+      }
+      depth = 1;
+      continue;
+    }
+    if (depth > 0) {
+      if (c == '<') ++depth;
+      if (c == '>') --depth;
+      continue;
+    }
+    out += c;
+  }
+  return out;
 }
 
 }  // namespace pork

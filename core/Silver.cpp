@@ -109,13 +109,30 @@ std::string reasonFor(const std::vector<ProofFailure>& all,
   return r;
 }
 
-// Kör prove() för alla program, upp till `jobs` åt gången.
+// SLV-100: skälet när ett program inte bevisades i den här körningen.
+const char* const kNotProvedInThisRun = "not proved in this run (not chosen by --silver-function)";
+
+// "prover failed<var>: <meddelande>", eller SLV-100:s skäl.
+std::string failedText(const ProverError& e, const std::string& where = "") {
+  return e.notRun ? std::string(kNotProvedInThisRun) : "prover failed" + where + ": " + e.message;
+}
+
+// Kör prove() för alla program, upp till `jobs` åt gången. Ett program med
+// run[i] == false bevisas inte: det får ett sparat svar eller notRun (SLV-100).
 std::vector<ProofResult> proveAll(
-    const std::vector<std::string>& programs, IProver& prover, unsigned jobs) {
+    const std::vector<std::string>& programs, IProver& prover, unsigned jobs, const std::vector<bool>& run = {}) {
   std::vector<ProofResult> results(programs.size());
   std::atomic<std::size_t> next{0};
   auto worker = [&] {
-    for (std::size_t i = next++; i < programs.size(); i = next++) results[i] = prover.prove(programs[i]);
+    for (std::size_t i = next++; i < programs.size(); i = next++) {
+      if (run.empty() || run[i]) {
+        results[i] = prover.prove(programs[i]);
+        continue;
+      }
+      ProverError none{"not proved in this run"};
+      none.notRun = true;
+      results[i] = prover.saved(programs[i]).value_or(std::unexpected(none));
+    }
   };
   std::size_t n = std::min<std::size_t>(std::max(jobs, 1u), programs.size());
   {
@@ -132,7 +149,8 @@ std::vector<ProofResult> proveAll(
 }  // namespace
 
 void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IProver& prover,
-            unsigned jobs, const std::function<bool(const FunctionFacts&)>& wanted) {
+            unsigned jobs, const std::function<bool(const FunctionFacts&)>& wanted,
+            const std::function<bool(const FunctionFacts&)>& chosen) {
   struct Lsp {
     std::size_t proof;
     std::string method;  // gränssnittsmetoden vars kontrakt bevisas
@@ -308,7 +326,32 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
     programs.push_back(std::move(program));
   }
 
-  auto results = proveAll(programs, prover, jobs);
+  // SLV-100: vilka program bevisaren kör. De valda funktionerna och, som en
+  // fixpunkt, det deras bevis bygger på (eftervillkor och implementationer
+  // bakom dispatch): de måste vara bevisade för att det valda ska bli silver.
+  std::vector<bool> run;
+  if (chosen) {
+    std::set<const FunctionFacts*> prove;
+    for (const Job& job : work)
+      if (chosen(*job.root)) prove.insert(job.root);
+    for (bool grew = true; grew;) {
+      grew = false;
+      for (const Job& job : work) {
+        if (!prove.contains(job.root)) continue;
+        for (const FunctionFacts* g : job.relies) grew = prove.insert(g).second || grew;
+        for (const auto& [g, method] : job.implementations) grew = prove.insert(g).second || grew;
+      }
+    }
+    run.assign(programs.size(), false);
+    for (const Job& job : work) {
+      if (!prove.contains(job.root)) continue;
+      run[job.proof] = true;
+      if (job.selfTest) run[*job.selfTest] = true;
+      if (job.reachTest) run[*job.reachTest] = true;
+      for (const Lsp& l : job.lsp) run[l.proof] = true;
+    }
+  }
+  auto results = proveAll(programs, prover, jobs, run);
   // SA3/SA7 (granskning 2026-12-04): Stone-domens antaganden före beviset.
   // Tas Silver-domen tillbaka gäller de igen, utan modellens gränser.
   std::map<const Verdict*, std::set<std::string>> stoneAssumed;
@@ -319,7 +362,7 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
       // Självtestet ska misslyckas; gör det inte kan förvillkoren aldrig gälla.
       const ProofResult& sat = results[*work[i].selfTest];
       if (!sat) {
-        v.reason = "prover failed (precondition self-test): " + sat.error().message;
+        v.reason = failedText(sat.error(), " (precondition self-test)");
         continue;
       }
       if (std::ranges::none_of(*sat, [](const ProofFailure& f) { return f.description == kSatisfiableMarker; })) {
@@ -331,7 +374,7 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
     // P-54: bevisaren svarade på annat sätt än vanligt (lösaren kraschade).
     std::string note = prover.noteFor(programs[work[i].proof]);
     if (!failures)
-      v.reason = "prover failed: " + failures.error().message;
+      v.reason = failedText(failures.error());
     else if (failures->empty()) {
       v.kind = Verdict::Kind::silver;
       v.proverNote = note;
@@ -350,7 +393,7 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
       const ProofResult& r = results[*work[i].reachTest];
       std::string why;
       if (!r) {
-        why = "prover failed (reachability self-test): " + r.error().message;
+        why = failedText(r.error(), " (reachability self-test)");
       } else {
         std::set<std::size_t> hit;
         const std::string prefix = std::string(kReachMarker) + " " + root.name + " ";
@@ -408,12 +451,12 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
       const ProofResult& r = results[l.proof];
       std::string why;
       if (!r)
-        why = "prover failed: " + r.error().message;
+        why = failedText(r.error());
       else if (!r->empty())
         why = reasonFor(*r, work[i].contracts);
       if (why.empty()) continue;
       v.kind = Verdict::Kind::stone;
-      v.reason = "does not satisfy the contract of '" + l.method + "': " + why;
+      v.reason = !r && r.error().notRun ? why : "does not satisfy the contract of '" + l.method + "': " + why;
       break;
     }
   }

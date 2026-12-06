@@ -34,6 +34,7 @@ class CachingProver : public IProver {
   CachingProver(IProver& inner, Options options) : inner_(inner), options_(std::move(options)) {}
 
   ProofResult prove(const std::string& program) override;
+  std::optional<ProofResult> saved(const std::string& program) override;
   std::string configuration() const override { return inner_.configuration(); }
   unsigned timeoutSeconds() const override { return inner_.timeoutSeconds(); }
   unsigned conflictLimit() const override { return inner_.conflictLimit(); }

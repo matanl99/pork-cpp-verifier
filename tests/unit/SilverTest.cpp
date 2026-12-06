@@ -352,3 +352,61 @@ TEST(Silver, WantedRootIsStillLoweredByAFailingPostcondition) {
   EXPECT_EQ(verdicts.at("usr:root").kind, Verdict::Kind::stone);
   EXPECT_EQ(verdicts.at("usr:root").reason, "relies on the unproven postcondition of 'bad'");
 }
+
+// SLV-100: --silver-function. Bevisaren körs bara för den valda funktionen
+// och det dess bevis bygger på; övriga får ett sparat svar eller inget.
+namespace {
+
+class SavingProver : public ByContentProver {
+ public:
+  std::map<std::string, pork::ProofResult> saves;  // del av programmet -> sparat svar
+  std::optional<pork::ProofResult> saved(const std::string& p) override {
+    for (const auto& [part, r] : saves)
+      if (p.find(part) != std::string::npos) return r;
+    return std::nullopt;
+  }
+};
+
+std::map<std::string, Verdict> runChosen(SavingProver& prover, std::initializer_list<FunctionFacts> fs,
+                                         const std::string& chosen) {
+  FactsMap facts;
+  std::map<std::string, Verdict> verdicts;
+  for (const auto& f : fs) {
+    facts.emplace(f.usr, f);
+    verdicts.emplace(f.usr, Verdict::stone());
+  }
+  pork::silver(facts, verdicts, prover, 1, {}, [&](const FunctionFacts& f) { return f.name == chosen; });
+  return verdicts;
+}
+
+}  // namespace
+
+TEST(Silver, ChosenFunctionAndThePostconditionsItReliesOnAreProved) {
+  SavingProver prover;
+  auto v = runChosen(prover, {fn("root", {"dep"}), withPost(fn("dep")), fn("other")}, "root");
+  EXPECT_EQ(v.at("usr:root").kind, Verdict::Kind::silver) << v.at("usr:root").reason;
+  EXPECT_EQ(v.at("usr:dep").kind, Verdict::Kind::silver);
+  EXPECT_EQ(prover.programs.size(), 2u);  // root och dep, inte other
+  EXPECT_EQ(v.at("usr:other").kind, Verdict::Kind::stone);
+  EXPECT_EQ(v.at("usr:other").reason, "not proved in this run (not chosen by --silver-function)");
+}
+
+TEST(Silver, NotChosenFunctionGetsItsSavedAnswer) {
+  SavingProver prover;
+  prover.saves.emplace("<entry other>", std::vector<ProofFailure>{});
+  prover.saves.emplace("<entry slow>", std::unexpected(pork::ProverError{"cbmc timed out after 10 s (cached)", true}));
+  auto v = runChosen(prover, {fn("root"), fn("other"), fn("slow")}, "root");
+  EXPECT_EQ(prover.programs.size(), 1u);
+  EXPECT_EQ(v.at("usr:other").kind, Verdict::Kind::silver);
+  EXPECT_EQ(v.at("usr:slow").reason, "prover failed: cbmc timed out after 10 s (cached)");
+}
+
+// Ett eftervillkor som inte bevisades i körningen räknas inte som bevisat.
+TEST(Silver, CallerNotChosenDoesNotBecomeSilverOnAnUnprovedPostcondition) {
+  SavingProver prover;
+  prover.saves.emplace("<entry caller>", std::vector<ProofFailure>{});
+  auto v = runChosen(prover, {fn("caller", {"dep"}), withPost(fn("dep")), fn("root")}, "root");
+  EXPECT_EQ(v.at("usr:dep").reason, "not proved in this run (not chosen by --silver-function)");
+  EXPECT_EQ(v.at("usr:caller").kind, Verdict::Kind::stone);
+  EXPECT_NE(v.at("usr:caller").reason.find("unproven postcondition of 'dep'"), std::string::npos);
+}
