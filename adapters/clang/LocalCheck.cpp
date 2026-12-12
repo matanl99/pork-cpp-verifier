@@ -8796,7 +8796,20 @@ class Checker {
 
   // Kroppen granskas en gång per instans av operator(), som en egen funktion.
   const LambdaBody& lambdaBody(const CXXMethodDecl& op) {
-    if (auto it = lambdaBodies_.find(&op); it != lambdaBodies_.end()) return it->second;
+    if (auto it = lambdaBodies_->find(&op); it != lambdaBodies_->end()) return it->second;
+    // a lambda that reaches its own operator() again (a generic lambda
+    // applied to itself, `self(self, k)`) is recursion through a parameter:
+    // rejected, not followed.
+    if (activeLambdas_->count(&op) != 0) {
+      static const LambdaBody recursive{Reason{"lambda calls itself through a parameter"}, {}};
+      return recursive;
+    }
+    struct Active {
+      std::set<const CXXMethodDecl*>& set;
+      const CXXMethodDecl* op;
+      ~Active() { set.erase(op); }
+    } active{*activeLambdas_, &op};
+    activeLambdas_->insert(&op);
     LambdaBody out;
     QualType ret = op.getReturnType();
     // STN-40: `[](const auto& x) -> const auto& { return x; }`: en
@@ -8810,10 +8823,12 @@ class Checker {
     if (!out.reason) {
       Checker inner(types_, callees_, out.written);
       inner.recordEffects(effects_);
+      inner.activeLambdas_ = activeLambdas_;
+      inner.lambdaBodies_ = lambdaBodies_;  // lambdas returning lambdas, checked once
       if (refReturn) inner.allowRefReturn();
       out.reason = inner.body(op.getBody());
     }
-    return lambdaBodies_.emplace(&op, std::move(out)).first->second;
+    return lambdaBodies_->emplace(&op, std::move(out)).first->second;
   }
 
   // STN-79: en lambda direkt som argument till en std-funktion. Den kopieras
@@ -9119,7 +9134,10 @@ class Checker {
   std::set<const Expr*> readCalls_;        // icke-const anrop vars resultat bara läses (objectMode)
   std::map<const VarDecl*, const LambdaExpr*> lambdas_;  // lokala lambdor
   std::set<const Expr*> lambdaArgs_;       // STN-79: granskade lambdaargument
-  std::map<const CXXMethodDecl*, LambdaBody> lambdaBodies_;
+  std::map<const CXXMethodDecl*, LambdaBody> ownLambdaBodies_;
+  std::map<const CXXMethodDecl*, LambdaBody>* lambdaBodies_ = &ownLambdaBodies_;
+  std::set<const CXXMethodDecl*> ownActiveLambdas_;
+  std::set<const CXXMethodDecl*>* activeLambdas_ = &ownActiveLambdas_;  // lambda bodies being checked
   std::set<const VarDecl*> ownWritten_;
   std::set<const VarDecl*>& written_ = ownWritten_;  // rötter som skrivs (för lambdakroppar)
   Effects* effects_ = nullptr;  // STN-109
