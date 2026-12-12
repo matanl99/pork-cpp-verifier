@@ -3232,6 +3232,13 @@ class Checker {
       const TemplateArgument& v = spec->getTemplateArgs()[0];
       return v.getKind() == TemplateArgument::Type && v.getAsType()->isRealFloatingType();
     }
+    // [time.duration.io]: the count, then the unit suffix; only for an
+    // arithmetic count, so no code of the program's own runs.
+    if (name == "std::chrono::duration" && system) {
+      const TemplateArgument& v = spec->getTemplateArgs()[0];
+      return v.getKind() == TemplateArgument::Type && v.getAsType()->isArithmeticType() &&
+             !v.getAsType()->isEnumeralType();
+    }
     if (name != "std::basic_string" && name != "std::basic_string_view") return false;
     const TemplateArgument& ch = spec->getTemplateArgs()[0];
     return ch.getKind() == TemplateArgument::Type && ch.getAsType()->isSpecificBuiltinType(BuiltinType::Char_S);
@@ -4038,7 +4045,9 @@ class Checker {
   };
 
   // An accessor whose only non-const operand is its object: every
-  // parameter is a value or a const reference (not `value_or(U&&)`).
+  // parameter is a value or a const reference (not `value_or(U&&)`). An
+  // insert iterator maker (std.txt holdsWhole: back_inserter(c),
+  // inserter(c, i)) takes c as T& but only holds it.
   static bool onlyObjectChanges(const FunctionDecl& fd) {
     for (const ParmVarDecl* p : fd.parameters()) {
       QualType t = p->getType();
@@ -4142,7 +4151,8 @@ class Checker {
           c != nullptr && mayHaveEffect(c->getDirectCallee()) && readAccess(*c))
         readCalls_.insert(c);  // objectMode gives const
       else if (c != nullptr && c != top && mayHaveEffect(c->getDirectCallee()) &&
-               accessorCall(c->getDirectCallee()) && onlyObjectChanges(*c->getDirectCallee()) &&
+               accessorCall(c->getDirectCallee()) &&
+               (onlyObjectChanges(*c->getDirectCallee()) || types_.libraryHoldsWhole(*c->getDirectCallee())) &&
                !argumentReachesPort(*c) && argumentOf(*c, top))
         access.push_back(c);
       else if (c != nullptr && (mayHaveEffect(c->getDirectCallee()) || (c != top && argumentReachesPort(*c))))
@@ -7606,8 +7616,41 @@ class Checker {
     return std::nullopt;
   }
 
+  // STN-170: `std::ostream_iterator<T>(std::cout[, "sep"])`: an output
+  // iterator that writes each value with << and then the separator. The
+  // stream is std::cout, std::cerr or std::clog, the separator an ordinary
+  // literal, and T a type that << writes with the library's own code
+  // (a number, char, bool, std::string, std::string_view). The copies and
+  // assignments of the iterator are trusted members (std.trust).
+  Reason ostreamIterator(const CallParts& c, const CXXConstructorDecl& ctor) {
+    const auto* spec = cast<ClassTemplateSpecializationDecl>(ctor.getParent());
+    QualType value = spec->getTemplateArgs()[0].getAsType().getCanonicalType().getUnqualifiedType();
+    bool scalar = (value->isIntegerType() && !value->isEnumeralType()) || value->isRealFloatingType() ||
+                  value->isBooleanType();
+    const auto* vs = dyn_cast_or_null<ClassTemplateSpecializationDecl>(value->getAsCXXRecordDecl());
+    bool text = vs != nullptr && vs->getTemplateArgs().size() > 0 &&
+                (vs->getSpecializedTemplate()->getQualifiedNameAsString() == "std::basic_string" ||
+                 vs->getSpecializedTemplate()->getQualifiedNameAsString() == "std::basic_string_view") &&
+                vs->getTemplateArgs()[0].getAsType()->isSpecificBuiltinType(BuiltinType::Char_S);
+    if (!scalar && !text)
+      return "std::ostream_iterator of " + value.getAsString() +
+             " (STN-170: only numbers, char, bool, std::string and std::string_view)";
+    if (c.args.empty()) return std::string("std::ostream_iterator without a stream");
+    std::string stream = standardStream(c.args[0]);
+    if (stream.empty())
+      return std::string("std::ostream_iterator to a stream other than std::cout, std::cerr or std::clog (STN-170)");
+    if (c.args.size() > 1 && !literalChoice(c.args[1]))
+      return std::string("std::ostream_iterator with a separator that is not a string literal (STN-170)");
+    if (c.args.size() > 2) return std::string("std::ostream_iterator with more than two arguments");
+    callees_.emplace("output:" + stream, Callee{stream, "output " + stream, true, ""});
+    return std::nullopt;
+  }
+
   Reason callWith(const CallParts& c, bool effectHere) {
     if (std::string out = cOutputName(*c.callee); !out.empty()) return cOutput(c, out, effectHere);
+    if (const auto* ctor = dyn_cast<CXXConstructorDecl>(c.callee); ctor != nullptr && ostreamIteratorCtor(*ctor) &&
+                                                                    !ctor->isCopyOrMoveConstructor())
+      return ostreamIterator(c, *ctor);
     if (auto r = forOverwrite(*c.callee)) return r;
     if (auto r = formatArguments(c)) return r;
     std::size_t before = handedOver_.size();
@@ -7628,6 +7671,11 @@ class Checker {
     std::vector<Use> captured;
     if (auto r = lambdaArguments(c, captured)) return r;
     std::vector<Use> uses = usesOf(c);
+    // std::cout, std::cerr and std::clog handed to a std::ostream&
+    // parameter of the program's own are no place in the program's data
+    // (callArgument recorded the output); two of them may be the same stream.
+    if (!inSystemHeader(*c.callee))
+      std::erase_if(uses, [](const Use& u) { return u.e != nullptr && !standardStream(u.e).empty(); });
     for (const Use& u : uses) {
       if (u.mode == Mode::mutRef) markWrite(u.e);
       else markRead(u.e);

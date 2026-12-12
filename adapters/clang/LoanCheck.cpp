@@ -2300,7 +2300,7 @@ class LoanChecker {
         continue;
       // std::cout, std::cerr, std::clog or std::cin for a stream
       // parameter is no place in the program's data either.
-      if (fd != nullptr && p < fd->getNumParams() &&
+      if (fd != nullptr && !sm_.isInSystemHeader(fd->getLocation()) && p < fd->getNumParams() &&
           (isOutputStreamRef(fd->getParamDecl(p)->getType()) || isInputStreamRef(fd->getParamDecl(p)->getType())) &&
           (!standardStream(c->getArg(i)).empty() || inputStream(c->getArg(i)) == "std::cin"))
         continue;
@@ -2657,6 +2657,9 @@ class LoanChecker {
         (!ctor->isUserProvided() || inStd(*ctor)))
       return heldBy(c->getArg(0), s);
     std::vector<PlaceRef> out;
+    // STN-170: std::ostream_iterator<T>(std::cout, "sep") holds the stream
+    // and the literal: neither is a place in the program's data.
+    if (ostreamIteratorCtor(*ctor)) return out;
     for (unsigned i = 0; i < c->getNumArgs(); ++i) {
       const Expr* a = c->getArg(i);
       QualType param = i < ctor->getNumParams() ? ctor->getParamDecl(i)->getType() : QualType();
@@ -5605,8 +5608,16 @@ class LoanChecker {
     if (const auto* c = dyn_cast<CXXConstructExpr>(st)) {
       std::vector<Operand> ops;
       const CXXConstructorDecl* ctor = c->getConstructor();
-      for (unsigned i = 0; i < c->getNumArgs(); ++i)
+      for (unsigned i = 0; i < c->getNumArgs(); ++i) {
+        // STN-170: std::ostream_iterator<T>(std::cout, "sep"): the stream and
+        // the literal are no place in the program's data (LocalCheck has
+        // checked both).
+        if (ostreamIteratorCtor(*ctor) &&
+            (!standardStream(c->getArg(i)).empty() ||
+             isa<StringLiteral>(c->getArg(i)->IgnoreParenImpCasts())))
+          continue;
         ops.push_back({c->getArg(i), paramType(ctor, i), false});
+      }
       constructEmptiness(c, s);
       const Summary* own = ownSummary(ctor);
       // En implicit kopierings- eller flyttkonstruktor: constructEmptiness har

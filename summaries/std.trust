@@ -517,6 +517,28 @@ std::runtime_error::*
 type std::out_of_range
 type std::bad_optional_access
 
+# --- Insert-iteratorer (STN-134) ------------------------------------------
+# back_inserter(c), front_inserter(c) och inserter(c, i) håller c självt
+# (std.txt: holdsWhole); en skrivning genom iteratorn är push_back/
+# push_front/insert på c, som lånemodellen följer.
+type std::back_insert_iterator
+std::back_insert_iterator::*
+type std::front_insert_iterator
+std::front_insert_iterator::*
+type std::insert_iterator
+std::insert_iterator::*
+std::back_inserter
+std::front_inserter
+std::inserter
+
+# --- std::ostream_iterator (STN-170) --------------------------------------
+# Bara till std::cout, std::cerr eller std::clog med en literal som
+# avgränsare och ett värde som << skriver med std:s egen kod; det prövar
+# LocalCheck vid konstruktionen. Varje tilldelning skriver värdet och
+# avgränsaren.
+type std::ostream_iterator
+std::ostream_iterator::*
+
 # --- typeid ---------------------------------------------------------
 # typeid(x).name(): terminated text with static storage, owned by the
 # runtime; hash_code: a number. LocalCheck allows typeid(x) only as the

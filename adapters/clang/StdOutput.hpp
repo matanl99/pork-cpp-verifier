@@ -88,6 +88,18 @@ inline std::string standardStream(const clang::Expr* e) {
   return name == "std::cout" || name == "std::cerr" || name == "std::clog" ? name : std::string();
 }
 
+// STN-170: a constructor of std::ostream_iterator<T, char> from the library.
+inline bool ostreamIteratorCtor(const clang::CXXConstructorDecl& ctor) {
+  using namespace clang;
+  if (!ctor.getASTContext().getSourceManager().isInSystemHeader(ctor.getLocation())) return false;
+  const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(ctor.getParent());
+  if (spec == nullptr || spec->getSpecializedTemplate()->getQualifiedNameAsString() != "std::ostream_iterator" ||
+      spec->getTemplateArgs().size() < 2)
+    return false;
+  const TemplateArgument& ch = spec->getTemplateArgs()[1];
+  return ch.getKind() == TemplateArgument::Type && ch.getAsType()->isSpecificBuiltinType(BuiltinType::Char_S);
+}
+
 // `std::ostream&`: en icke-const lvalue-referens till std::basic_ostream<char>.
 inline bool isOutputStreamRef(clang::QualType t) {
   using namespace clang;
