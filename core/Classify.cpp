@@ -105,6 +105,9 @@ std::set<std::string> hiddenWriters(const FactsMap& facts, const TrustList& trus
     for (const auto& [usr, f] : facts) {
       if (out.contains(usr)) continue;
       for (const auto& [calleeUsr, callee] : f.callees) {
+        // an assumption about a comparator, not a call (the std
+        // function that calls it is the callee).
+        if (calleeUsr.starts_with(kOrderPrefix)) continue;
         bool writes = calleeUsr.starts_with(kDispatchPrefix) ||
                       (facts.contains(calleeUsr) ? out.contains(calleeUsr) : writesHiddenWithoutDefinition(callee, trust));
         if (writes) {

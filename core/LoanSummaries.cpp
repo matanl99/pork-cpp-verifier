@@ -113,8 +113,16 @@ std::expected<void, std::string> LoanSummaries::parse(std::string_view text, con
       }
       continue;
     }
+    if (w[0] == "orders") {  // STN-177
+      if (w.size() == 1) return fail("no names after 'orders'");
+      for (auto n = w.begin() + 1; n != w.end(); ++n) {
+        if (*n == ":" || n->find('(') != std::string::npos) return fail("'orders' takes only qualified names");
+        if (!orders_.insert(*n).second) return fail("'" + *n + "' is listed twice for orders");
+      }
+      continue;
+    }
     auto cat = categories.find(w[0]);
-    if (cat == categories.end()) return fail("unknown category '" + w[0] + "' (owner, pointer, free, calls)");
+    if (cat == categories.end()) return fail("unknown category '" + w[0] + "' (owner, pointer, free, calls, orders)");
     auto colon = std::find(w.begin(), w.end(), ":");
     if (colon == w.end()) return fail("missing ':' before the effect");
     if (colon == w.begin() + 1) return fail("no names before ':'");

@@ -591,6 +591,45 @@ class Translator {
       : fd_(fd), ctx_(fd.getASTContext()), sm_(ctx_.getSourceManager()), options_(options),
         nonNullParams_(nonNullParams) {}
 
+  // the strict weak order of a comparator bool(T, T) ([alg.sorting]):
+  // the harness's two arguments a and b, a third c made as the first, and
+  // the four properties for those values.
+  std::string orderHarness(const std::string& harness, const std::vector<std::size_t>& starts,
+                           const std::vector<std::string>& harnessArgs) {
+    const auto* md = dyn_cast<CXXMethodDecl>(&fd_);
+    if ((md != nullptr && md->isInstance()) || contractOf_ != nullptr || fd_.getNumParams() != 2 ||
+        starts.size() != 2 || harnessArgs.size() != 2 || !fd_.getReturnType()->isBooleanType())
+      return "";
+    QualType a = fd_.getParamDecl(0)->getType().getNonReferenceType().getCanonicalType().getUnqualifiedType();
+    QualType b = fd_.getParamDecl(1)->getType().getNonReferenceType().getCanonicalType().getUnqualifiedType();
+    if (a != b) return "";
+    auto rename = [](std::string text, const std::string& to) {
+      for (std::size_t at = 0; (at = text.find("pork_a0", at)) != std::string::npos; at += to.size())
+        text.replace(at, 7, to);
+      return text;
+    };
+    std::string third = rename(harness.substr(starts[0], starts[1] - starts[0]), "pork_a2");
+    auto arg = [&](int k) { return rename(harnessArgs[0], "pork_a" + std::to_string(k)); };
+    auto call = [&](int x, int y) {
+      std::string second = y == 1 ? harnessArgs[1] : arg(y);
+      std::string first = x == 1 ? harnessArgs[1] : arg(x);
+      return out_.name + "(" + first + ", " + second + ")";
+    };
+    std::string what = "strict weak order of '" + displayName(fd_) + "' ([alg.sorting]): ";
+    std::string line = lineOf(fd_.getLocation());
+    return "void pork_harness(void)\n{\n" + harness + third +  //
+           "  _Bool pork_aa = " + call(0, 0) + ";\n" +
+           "  _Bool pork_ab = " + call(0, 1) + ";\n  _Bool pork_ba = " + call(1, 0) + ";\n" +
+           "  _Bool pork_bc = " + call(1, 2) + ";\n  _Bool pork_cb = " + call(2, 1) + ";\n" +
+           "  _Bool pork_ac = " + call(0, 2) + ";\n  _Bool pork_ca = " + call(2, 0) + ";\n" + line +
+           "  __CPROVER_assert(!pork_aa, " + quoted(what + "comp(a, a) is false") + ");\n" + line +
+           "  __CPROVER_assert(!(pork_ab && pork_ba), " + quoted(what + "comp(a, b) and comp(b, a) are not both true") +
+           ");\n" + line + "  __CPROVER_assert(!(pork_ab && pork_bc) || pork_ac, " +
+           quoted(what + "comp(a, b) and comp(b, c) give comp(a, c)") + ");\n" + line +
+           "  __CPROVER_assert(!(!pork_ab && !pork_ba && !pork_bc && !pork_cb) || (!pork_ac && !pork_ca), " +
+           quoted(what + "incomparability is transitive") + ");\n}\n";
+  }
+
   std::expected<CFunction, std::string> run() {
     out_.name = cFunctionName(fd_);
     if (isInterfaceContract(fd_)) {
@@ -634,7 +673,9 @@ class Translator {
                  (ctor ? "" : assumeValid(ctx_.getCanonicalTagType(md->getParent()), "self"));
       harnessArgs.push_back(selfIsPointer() ? "&self" : "self");
     }
+    std::vector<std::size_t> paramHarness;  // where each parameter's part of the harness starts
     for (unsigned i = 0; i < fd_.getNumParams(); ++i) {
+      paramHarness.push_back(harness.size());
       const ParmVarDecl* p = fd_.getParamDecl(i);
       std::string name = varName(*p, i);
       QualType t = p->getType();
@@ -1032,6 +1073,7 @@ class Translator {
         out_.lsp[usrOf(*u)] = text;
       }
     }
+    out_.order = orderHarness(harness, paramHarness, harnessArgs);
     out_.bodyBounded = inputBounds_ > harnessBounds;
     out_.entry = define(out_.name + "__entry", true) + "void pork_harness(void)\n{\n" + harness +
                  traceInputs + "  " + out_.name + "__entry(" + args + ");\n}\n";

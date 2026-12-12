@@ -536,7 +536,16 @@ is only `return a OP b;` with OP one of <=, >=, == and !=, where the operands
 are the two parameters or the same member of each (`a.level <= b.level`),
 shall be rejected the same way: comp(x, x) holds for it. Any other form
 written in the program is not checked here (a class with operator(), a
-longer body).
+longer body). Such a comparator, given as an argument of a function that
+summaries/std.txt marks with `orders`, or as the comparator type of an
+ordered container, shall be an assumption of the caller, named by the
+function that compares (`strict weak order 'by_row'`, `strict weak order
+'lambda at line 12'`, `strict weak order 'Cmp::operator()'`), like an
+index: Stone accepts the call and says what it relies on, and Silver
+proves the order (SLV-110). The standard function objects (std::less<>,
+std::greater<int>, std::ranges::less) give no assumption. The comparator is
+found among the arguments also when the call is a statement of its own
+(`std::ranges::sort(v, le);`).
 
 STN-13  Statements
 The allowed statements shall be: block, return, if (with init statement and

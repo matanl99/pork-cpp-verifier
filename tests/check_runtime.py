@@ -21,6 +21,9 @@ summaries, pork-args):
               fäller aldrig testet, `--list` visar dem)
     ok        pork: stone/silver, körningen är tyst
 
+En Stone-dom som antar en strikt svag ordning ("strict weak order")
+lämnar ordningen åt Silver, som ett index: ett larm där är caught.
+
 I ett fall med `// pork-args: --silver` godkänns bara `silver`: en funktion som
 är "stone: not silver" (t.ex. för ett indexfel) och vars körning larmar är
 caught, inte HOLE. Stone-hål prövas i filerna utan `--silver`.
@@ -80,7 +83,10 @@ def verdicts(pork, case, files, summaries):
     out = {}  # namn -> [(rad, stone)]
     for line in proc.stdout.splitlines():
         if m := OUTPUT.match(line):
-            out.setdefault(m.group(4), []).append((int(m.group(2)), m.group(5) in passing))
+            # a Stone verdict that assumes a strict weak order leaves the
+            # order to Silver, as an index: an alarm there is Silver's.
+            ok = m.group(5) in passing and not (m.group(5) != "silver" and "strict weak order" in line)
+            out.setdefault(m.group(4), []).append((int(m.group(2)), ok))
     return out
 
 

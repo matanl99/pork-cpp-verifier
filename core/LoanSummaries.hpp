@@ -211,9 +211,13 @@ class LoanSummaries {
 
   // STN-79: funktionen (trustName) anropar sina anropbara argument nu.
   bool callsNow(const std::string& qualified) const { return calls_.contains(qualified); }
+  // STN-177: the function orders by its comparator, which must be a
+  // strict weak order ([alg.sorting]).
+  bool ordersBy(const std::string& qualified) const { return orders_.contains(qualified); }
 
  private:
   std::set<std::string> calls_;
+  std::set<std::string> orders_;
   using Key = std::tuple<Category, std::string, Shape>;
   std::map<Key, LoanRule> rules_;
 };

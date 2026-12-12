@@ -192,9 +192,16 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
     std::vector<std::pair<const CFunction*, std::string>> inlined = {};  // med C++-namnet
     // Parts that are in the proof only as a contract: their bodies do not run there.
     std::set<const CFunction*> asContract = {};
+    // the proof that the root is a strict weak order (CFunction::order).
+    std::optional<std::size_t> orderProof = {};
   };
   std::vector<Job> work;
   std::vector<std::string> programs;
+  // the functions that something orders by (only they get the proof).
+  std::set<std::string> ordered;
+  for (const auto& [usr, g] : facts)
+    for (const auto& [calleeUsr, callee] : g.callees)
+      if (calleeUsr.starts_with(kOrderPrefix)) ordered.insert(calleeUsr.substr(kOrderPrefix.size()));
   const ContractMap interfaceContracts = contractsOf(facts, verdicts);
 
   // Urvalet (`wanted`, --only) anger vilka bevis som startas. De eftervillkor
@@ -353,9 +360,14 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
       for (const auto& [c, n] : inlined) macros += "#define " + reachMacro(c->name) + " 1\n";
       programs.push_back(macros + program + parts.front()->entry);
     }
+    std::optional<std::size_t> orderProof;
+    if (!parts.front()->order.empty() && ordered.contains(f.usr)) {
+      orderProof = programs.size();
+      programs.push_back(program + parts.front()->order);
+    }
     program += parts.front()->entry;
     work.push_back({&v, std::move(parts), std::move(contracts), std::move(relies), programs.size(), selfTest,
-                    std::move(lsp), std::move(impls), &f, reachTest, std::move(inlined), asContract});
+                    std::move(lsp), std::move(impls), &f, reachTest, std::move(inlined), asContract, orderProof});
     programs.push_back(std::move(program));
   }
 
@@ -374,6 +386,12 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
         for (const FunctionFacts* g : job.relies) grew = prove.insert(g).second || grew;
         for (const auto& [g, method] : job.implementations) grew = prove.insert(g).second || grew;
       }
+      // the comparators the chosen ones order by.
+      for (const FunctionFacts* p : std::vector<const FunctionFacts*>(prove.begin(), prove.end()))
+        for (const auto& [usr, callee] : p->callees)
+          if (usr.starts_with(kOrderPrefix))
+            if (auto it = facts.find(usr.substr(kOrderPrefix.size())); it != facts.end())
+              grew = prove.insert(&it->second).second || grew;
     }
     run.assign(programs.size(), false);
     for (const Job& job : work) {
@@ -382,6 +400,7 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
       if (job.selfTest) run[*job.selfTest] = true;
       if (job.reachTest) run[*job.reachTest] = true;
       for (const Lsp& l : job.lsp) run[l.proof] = true;
+      if (job.orderProof) run[*job.orderProof] = true;
     }
   }
   auto results = proveAll(programs, prover, jobs, run);
@@ -539,6 +558,37 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
       if (why.empty()) continue;
       v.kind = Verdict::Kind::stone;
       v.reason = !r && r.error().notRun ? why : "does not satisfy the contract of '" + l.method + "': " + why;
+      break;
+    }
+  }
+
+  // a caller that orders by a comparator from the program. A proved
+  // order changes nothing. A counterexample is the reason, also over another
+  // (a std algorithm that is not translated). A comparator whose order was
+  // not proved keeps the caller from silver.
+  for (const auto& [usr, g] : facts) {
+    auto vt = verdicts.find(usr);
+    if (vt == verdicts.end()) continue;
+    Verdict& v = vt->second;
+    if (v.kind != Verdict::Kind::silver && v.kind != Verdict::Kind::stone) continue;
+    for (const auto& [calleeUsr, callee] : g.callees) {
+      if (!calleeUsr.starts_with(kOrderPrefix)) continue;
+      const std::string shown = callee.name;
+      auto j = jobOfUsr.find(calleeUsr.substr(kOrderPrefix.size()));
+      const Job* job = j != jobOfUsr.end() ? &work[j->second] : nullptr;
+      if (job == nullptr || !job->orderProof) {
+        if (v.kind == Verdict::Kind::silver) {
+          v.kind = Verdict::Kind::stone;
+          v.reason = "the comparator " + shown + " is not shown to be a strict weak order (its order is not proved)";
+        }
+        continue;
+      }
+      const ProofResult& r = results[*job->orderProof];
+      if (r && r->empty()) continue;
+      if (!r && v.kind != Verdict::Kind::silver) continue;
+      v.kind = Verdict::Kind::stone;
+      v.reason = "the comparator " + shown + " is not shown to be a strict weak order: " +
+                 (r ? reasonFor(*r, job->contracts) : failedText(r.error()));
       break;
     }
   }

@@ -1120,3 +1120,20 @@ operand may have an effect (a call, an assignment, ++ or --, a comma), the
 translation shall evaluate it first, into a local, and the left operand's
 address and its checks (an index within the size, a non-empty owner) after
 it: `v[1] = g(v)` where g empties v shall fail the index check.
+
+SLV-110  Comparators: strict weak order
+A caller that assumes a strict weak order of a comparator (STN-177) shall
+be silver only if the order is proved on the function that compares. For a
+function of two values of one type that returns bool, the translation
+shall give a proof program that calls it with three arbitrary values a, b
+and c of the parameter type (valid as for any input, so a floating-point
+value is not NaN) and checks: comp(a, a) is false; comp(a, b) and
+comp(b, a) are not both true; comp(a, b) and comp(b, c) give comp(a, c);
+and a and c are incomparable when a and b, and b and c, are. The program
+is made and run only for functions that some caller orders by. A
+counterexample is the caller's reason, also over another reason
+(`the comparator 'clearly_less' is not shown to be a strict weak order:
+... incomparability is transitive`); a comparator without such a proof (a
+lambda, a member function, one not translated) keeps the caller from
+silver. The runtime oracle counts an alarm in a function whose Stone
+verdict assumes a strict weak order as Silver's, as for an index.

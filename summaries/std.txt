@@ -473,3 +473,35 @@ calls std::basic_string::resize_and_overwrite
 calls std::list::sort std::list::merge std::list::remove_if std::list::unique
 calls std::forward_list::sort std::forward_list::merge std::forward_list::remove_if
 calls std::forward_list::unique
+
+# --- Jämförare som ska vara en strikt svag ordning (STN-177) --------
+# `orders`: std-funktioner som ordnar med en jämförare ([alg.sorting]/3:
+# comp ska vara en strikt svag ordning, annars odefinierat). En jämförare
+# från programmet (en funktion, en lambda, ett funktionsobjekt) blir ett
+# antagande ("strict weak order 'lt'") som Silver bevisar på jämföraren.
+# Inte de som tar ett likhetspredikat (equal, unique, search, mismatch):
+# där är equal_to rätt.
+orders std::sort std::stable_sort std::partial_sort std::partial_sort_copy
+orders std::nth_element std::is_sorted std::is_sorted_until std::lower_bound
+orders std::upper_bound std::equal_range std::binary_search std::merge
+orders std::inplace_merge std::includes std::set_union std::set_intersection
+orders std::set_difference std::set_symmetric_difference std::push_heap
+orders std::pop_heap std::make_heap std::sort_heap std::is_heap
+orders std::is_heap_until std::min std::max std::minmax std::min_element
+orders std::max_element std::minmax_element std::clamp
+orders std::lexicographical_compare std::next_permutation
+orders std::prev_permutation
+orders std::ranges::sort std::ranges::stable_sort std::ranges::partial_sort
+orders std::ranges::partial_sort_copy std::ranges::nth_element
+orders std::ranges::is_sorted std::ranges::is_sorted_until
+orders std::ranges::lower_bound std::ranges::upper_bound
+orders std::ranges::equal_range std::ranges::binary_search std::ranges::merge
+orders std::ranges::inplace_merge std::ranges::includes std::ranges::set_union
+orders std::ranges::set_intersection std::ranges::set_difference
+orders std::ranges::set_symmetric_difference std::ranges::push_heap
+orders std::ranges::pop_heap std::ranges::make_heap std::ranges::sort_heap
+orders std::ranges::is_heap std::ranges::is_heap_until std::ranges::min
+orders std::ranges::max std::ranges::minmax std::ranges::min_element
+orders std::ranges::max_element std::ranges::minmax_element std::ranges::clamp
+orders std::ranges::lexicographical_compare std::ranges::next_permutation
+orders std::ranges::prev_permutation

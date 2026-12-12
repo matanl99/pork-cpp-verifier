@@ -20,7 +20,7 @@ int cref(const std::vector<int>& v) { const auto first = [](const auto& c) { ret
 // expect: stone: assuming std::basic_string::size, type std::allocator, type std::basic_string, type std::char_traits
 std::size_t str_len(const std::string& s) { const auto len = [](const auto& t) { return t.size(); }; return len(s); }
 // rules: STN-40, STN-6
-// expect: stone: assuming std::sort, std::vector::begin, std::vector::end, type std::allocator, type std::vector
+// expect: stone: assuming std::sort, std::vector::begin, std::vector::end, strict weak order 'lambda at line 24', type std::allocator, type std::vector
 void sort_desc(std::vector<int>& v) { std::sort(v.begin(), v.end(), [](const auto& a, const auto& b) { return a > b; }); }
 // rules: STN-40, STN-6
 // expect: stone: assuming std::any_of, std::vector::begin, std::vector::end, type std::allocator, type std::vector

@@ -519,6 +519,10 @@ class TypeRules {
   bool callsNow(const std::string& qualified) const {
     return summaries_ != nullptr && summaries_->callsNow(qualified);
   }
+  // STN-177: summaries/std.txt marks the function with `orders`.
+  bool ordersBy(const std::string& qualified) const {
+    return summaries_ != nullptr && summaries_->ordersBy(qualified);
+  }
   TypeRules(const ASTContext& ctx, const TrustList& trust, std::set<std::string>& assumed,
             const LoanSummaries* summaries = nullptr)
       : ctx_(ctx), policy_(ctx.getPrintingPolicy()), trust_(trust), assumed_(assumed), summaries_(summaries) {
@@ -1293,6 +1297,15 @@ class TypeRules {
                                             spec->getTemplateArgs()[k].getKind() == TemplateArgument::Type)
           if (auto bad = invalidOrdering(spec->getTemplateArgs()[k].getAsType()))
             return name + " orders by " + *bad + ", which is not a strict weak ordering (STN-177, [alg.sorting])";
+        // a comparator class from the program is assumed to be a
+        // strict weak order (the containers are not translated for Silver
+        // with one).
+        if (int k = orderingArgument(tmpl); k >= 0 && static_cast<unsigned>(k) < spec->getTemplateArgs().size() &&
+                                            spec->getTemplateArgs()[k].getKind() == TemplateArgument::Type)
+          if (const CXXRecordDecl* cmp = spec->getTemplateArgs()[k].getAsType()->getAsCXXRecordDecl();
+              cmp != nullptr && !cmp->isLambda() &&
+              !decl.getASTContext().getSourceManager().isInSystemHeader(cmp->getLocation()))
+            assumed_.insert("strict weak order '" + cmp->getQualifiedNameAsString() + "::operator()'");
         for (const TemplateArgument& a : spec->getTemplateArgs().asArray())
           if (auto r = templateArgReason(a, name, tmpl)) return r;
         assumed_.insert(typeAssumption(decl, tmpl));
@@ -3850,6 +3863,8 @@ class Checker {
 
   Reason exprStmt(const Expr* e) {
     if (e == nullptr) return std::nullopt;
+    // A call as a statement is the expression being checked (currentCall).
+    CurrentExpr current(currentExpr_, e);
     e = e->IgnoreParens();
     if (const auto* w = dyn_cast<ExprWithCleanups>(e)) e = w->getSubExpr()->IgnoreParens();
     if (auto chain = outputChain(e)) return outputStatement(*chain);
@@ -5000,6 +5015,26 @@ class Checker {
     CurrentExpr(const Expr*& s, const Expr* e) : slot(s), saved(s) { slot = e; }
     ~CurrentExpr() { slot = saved; }
   };
+
+  // The call of callee in the expression being checked: under the
+  // temporaries and cleanups around it (a niebloid call is a statement of
+  // its own: `std::ranges::sort(v, le);`).
+  const CallExpr* currentCall(const FunctionDecl& callee) const {
+    const Expr* e = currentExpr_;
+    for (int depth = 0; e != nullptr && depth < 8; ++depth) {
+      e = e->IgnoreParenImpCasts();
+      if (const auto* c = dyn_cast<CallExpr>(e))
+        return c->getDirectCallee() != nullptr &&
+                       c->getDirectCallee()->getCanonicalDecl() == callee.getCanonicalDecl()
+                   ? c
+                   : nullptr;
+      if (const auto* w = dyn_cast<ExprWithCleanups>(e)) e = w->getSubExpr();
+      else if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(e)) e = m->getSubExpr();
+      else if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(e)) e = b->getSubExpr();
+      else return nullptr;
+    }
+    return nullptr;
+  }
 
   std::string callSite() const {
     if (currentExpr_ == nullptr) return "";
@@ -6204,16 +6239,28 @@ class Checker {
       return recordUserCode(callee);
     }
     // STN-177: en sorterande algoritm med <=, >=, == eller != som jämförare.
-    if (orderingAlgorithm(trustName(callee))) {
+    // A niebloid (std::ranges::sort) is named by its alias.
+    if (types_.ordersBy(trustName(callee)) || types_.ordersBy(trustAlias(callee))) {
       for (const ParmVarDecl* p : callee.parameters())
         if (auto bad = invalidOrdering(p->getType()))
           return "calls " + trustName(callee) + " with the comparator " + *bad +
                  ", which is not a strict weak ordering (STN-177, [alg.sorting])";
-      if (const auto* call = dyn_cast_or_null<CallExpr>(currentExpr_))
+      if (const CallExpr* call = currentCall(callee))
         for (const Expr* arg : call->arguments())
           if (auto bad = nonStrictComparator(arg))
             return "calls " + trustName(callee) + " with the comparator " + *bad +
                    ", which is not a strict weak ordering (STN-177, [alg.sorting])";
+      // a comparator from the program is assumed to be a strict weak
+      // order; Silver proves it on the function that compares.
+      std::vector<std::pair<const FunctionDecl*, std::string>> cmps;
+      for (const ParmVarDecl* p : callee.parameters())
+        for (auto& c : comparatorsOfType(p->getType())) cmps.push_back(std::move(c));
+      if (const CallExpr* call = currentCall(callee))
+        for (const Expr* arg : call->arguments())
+          for (auto& c : programComparators(arg)) cmps.push_back(std::move(c));
+      for (const auto& [cmp, shown] : cmps)
+        if (std::string u = usrOf(*cmp); !u.empty())
+          callees_.emplace(std::string(kOrderPrefix) + u, Callee{shown, "strict weak order " + shown, true, ""});
     }
     Callee called{displayName(callee), trustName(callee), hasAnnotation(callee, "pork::trusted"),
                   trustAlias(callee), inProject(callee), assumptionGroup(callee)};
@@ -8732,6 +8779,46 @@ class Checker {
     for (const ParmVarDecl* p : callee.parameters())
       if (p->getType().getNonReferenceType()->getAsCXXRecordDecl() == rd) return rd != nullptr;
     return false;
+  }
+
+  // the functions that compare for a comparator argument from the
+  // program: a function (name or &name), every call operator of a lambda, or
+  // the operator() of a class of the program. Standard function objects
+  // (std::less<>, std::greater<int>) give none.
+  static std::vector<std::pair<const FunctionDecl*, std::string>> programComparators(const Expr* arg) {
+    std::vector<std::pair<const FunctionDecl*, std::string>> out;
+    const Expr* e = arg->IgnoreParenImpCasts();
+    if (const auto* u = dyn_cast<UnaryOperator>(e); u != nullptr && u->getOpcode() == UO_AddrOf)
+      e = u->getSubExpr()->IgnoreParenImpCasts();
+    if (const auto* dr = dyn_cast<DeclRefExpr>(e))
+      if (const auto* fd = dyn_cast<FunctionDecl>(dr->getDecl())) {
+        if (!inSystemHeader(*fd)) out.emplace_back(fd, "'" + fd->getNameAsString() + "'");
+        return out;
+      }
+    return comparatorsOfType(arg->getType());
+  }
+
+  static std::vector<std::pair<const FunctionDecl*, std::string>> comparatorsOfType(QualType t) {
+    std::vector<std::pair<const FunctionDecl*, std::string>> out;
+    const CXXRecordDecl* rd = t.getNonReferenceType()->getAsCXXRecordDecl();
+    if (rd == nullptr || !rd->hasDefinition() ||
+        rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation()))
+      return out;
+    if (rd->isLambda()) {
+      std::string at = "'lambda at line " +
+                       std::to_string(rd->getASTContext().getSourceManager().getPresumedLineNumber(rd->getLocation())) +
+                       "'";
+      if (const FunctionTemplateDecl* t = rd->getDependentLambdaCallOperator()) {
+        for (const FunctionDecl* sp : t->specializations()) out.emplace_back(sp, at);
+      } else if (const CXXMethodDecl* op = rd->getLambdaCallOperator()) {
+        out.emplace_back(op, at);
+      }
+      return out;
+    }
+    DeclarationName call = rd->getASTContext().DeclarationNames.getCXXOperatorName(OO_Call);
+    for (const NamedDecl* d : rd->lookup(call))
+      if (const auto* m = dyn_cast<CXXMethodDecl>(d)) out.emplace_back(m, "'" + m->getQualifiedNameAsString() + "'");
+    return out;
   }
 
   Reason closureValueArgument(const CallParts& c, const Expr* a) {

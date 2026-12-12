@@ -27,6 +27,11 @@ inline constexpr std::string_view kDispatchPrefix = "dispatch:";
 inline constexpr std::string_view kNoOverridePrefix = "nooverride:";
 // STN-174: anropet rör filsystemet; antagandet "filesystem: no race".
 inline constexpr std::string_view kFilesystemKey = "filesystem:";
+// a std function that orders by a comparator from the program (a
+// function, a lambda, a function object) requires a strict weak order
+// ([alg.sorting]). The key is kOrderPrefix + the usr of the function that
+// compares; the assumption names it, and Silver proves the order on it.
+inline constexpr std::string_view kOrderPrefix = "order:";
 
 struct Callee {
   std::string name;           // med templateargument, för utskrift: "std::clamp<float>"
@@ -157,6 +162,11 @@ struct CFunction {
   // den överskuggar, usr) en pork_harness som antar kontraktets förvillkor,
   // anropar metoden och kontrollerar kontraktets eftervillkor.
   std::map<std::string, std::string> lsp;
+  // for a function of two values of one type that returns bool, a
+  // pork_harness that checks with arbitrary values that it is a strict weak
+  // order (irreflexive, asymmetric, transitive, incomparability transitive).
+  // Empty for other functions.
+  std::string order;
   // Ärvda förvillkor (som SPARK:s Pre'Class): makronamn -> metod (usr) vars
   // gränssnittskontrakt gäller. Kärnan definierar makrot som kontraktets
   // __pre, eller som 1 om metoden saknar kontrakt.
