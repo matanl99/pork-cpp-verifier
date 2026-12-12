@@ -1426,8 +1426,12 @@ constant above zero, and step a free function of the same TU with
 PORK_POST, shall be proved by induction over the contract of step instead
 of being unrolled. The arguments of step are k (x in a range-for), the
 state st, variables
-passed to T& parameters (what the round writes; never data, k, x or a
-variable that is also read), x as a span when it is an array, other variables and integer constants read
+passed to T& parameters (what the round writes; never k, x or a
+variable that is also read, and data only in a counted loop without a
+part of data, when step's contract keeps its size: PORK_UNCHANGED(d.size())
+or a conjunct d.size() == PORK_OLD(d.size()) of PORK_POST, d step's
+parameter for data; the round then writes elements and the condition
+stays), x as a span when it is an array, other variables and integer constants read
 as values or const&, and at most one part data.subspan(k).first<M>() or
 data.subspan(k, M) of a std::span parameter (only with k + M <= size()).
 The precondition of step is the loop invariant: it is checked at the start

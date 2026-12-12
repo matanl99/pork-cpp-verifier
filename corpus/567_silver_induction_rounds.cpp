@@ -128,8 +128,9 @@ std::uint64_t advance_all(const std::vector<std::uint8_t>& input) {
     return cursor;
 }
 
-// The loop runs up to the size of what the round writes: not the form (the
-// size could change), so it is unrolled as before.
+// The loop runs up to the size of what the round writes. fill_chunk's
+// contract keeps that size, so the loop goes by induction as well (574 has
+// a step without it, which is unrolled).
 // rules: SLV-17
 // expect: silver: assuming
 bool fill_chunk(std::vector<std::uint8_t>& output, std::size_t start) {
@@ -143,7 +144,7 @@ bool fill_chunk(std::vector<std::uint8_t>& output, std::size_t start) {
 }
 
 // rules: SLV-125
-// expect: stone: not silver: loop may need more than 3 iterations
+// expect: silver: assuming
 bool fill_all(std::vector<std::uint8_t>& output) {
     for (std::size_t start = 0; start < output.size(); start += chunk) {
         if (!fill_chunk(output, start)) return false;

@@ -9089,6 +9089,7 @@ class Translator {
     const Stmt* incStmt = nullptr;
     const ParmVarDecl* stateParam = nullptr;          // step's parameter for st
     std::vector<const ParmVarDecl*> writtenParams;    // step's parameters for written
+    bool dataWritten = false;                         // data among written (keepsSize)
   };
 
   // A counting field: an integer field f of the state (or the state itself,
@@ -9369,9 +9370,13 @@ class Translator {
       if (pt->isLValueReferenceType() && !pt->getPointeeType().isConstQualified()) {
         const auto* d = dyn_cast<DeclRefExpr>(a->IgnoreParenImpCasts());
         const auto* v = d != nullptr ? dyn_cast<VarDecl>(d->getDecl()) : nullptr;
-        if (v == nullptr || !v->hasLocalStorage() || v == k || v == ind.data || v == ind.state ||
-            v == ind.element || !written.insert(v).second)
+        // data itself only in a counted loop whose step keeps its size: the
+        // round writes elements, the condition stays the same.
+        const bool data = v != nullptr && v == ind.data;
+        if (v == nullptr || !v->hasLocalStorage() || v == k || (data && (k == nullptr || !keepsSize(*ind.step, *param))) ||
+            v == ind.state || v == ind.element || !written.insert(v).second)
           return false;
+        if (data) ind.dataWritten = true;
         ind.written.push_back(d);
         ind.writtenParams.push_back(param);
         stateParams.push_back(param);
@@ -9401,6 +9406,7 @@ class Translator {
       }
     }
     if ((ind.state != nullptr && states != 1) || parts > 1 || counters > 1) return false;
+    if (ind.dataWritten && parts > 0) return false;
     for (const ValueDecl* v : read)
       if (written.contains(v) || v == ind.state) return false;
     // Without k the invariant cannot follow the position: a precondition on
@@ -9557,6 +9563,42 @@ class Translator {
         if (uses(a->condition)) return true;
       } else if (postCondition(s) == nullptr && !disabledAssert(s, sm_, ctx_.getLangOpts()) &&
                  unchangedValue(s) == nullptr && flowRequirement(s) == nullptr) {
+        break;
+      }
+    }
+    return false;
+  }
+
+  // SLV-125: whether fn's contract keeps p.size(): PORK_UNCHANGED(p.size())
+  // or a conjunct p.size() == PORK_OLD(p.size()) of PORK_POST. A round may
+  // then write the container of the loop's condition: its elements change,
+  // the condition does not, and k still runs up to the same size.
+  bool keepsSize(const FunctionDecl& fn, const ParmVarDecl& p) const {
+    const auto* body = dyn_cast_or_null<CompoundStmt>(fn.getBody());
+    if (body == nullptr) return false;
+    auto isSize = [&](const Expr* e) {
+      const auto* mc = e != nullptr ? dyn_cast<CXXMemberCallExpr>(e->IgnoreParenImpCasts()) : nullptr;
+      return mc != nullptr && mc->getNumArgs() == 0 && mc->getMethodDecl() != nullptr &&
+             memberName(*mc->getMethodDecl()) == "size" && refTo(mc->getImplicitObjectArgument(), &p) != nullptr;
+    };
+    std::function<bool(const Expr*)> conjunct = [&](const Expr* e) {
+      e = e->IgnoreParenImpCasts();
+      if (const auto* b = dyn_cast<BinaryOperator>(e); b != nullptr && b->getOpcode() == BO_LAnd)
+        return conjunct(b->getLHS()) || conjunct(b->getRHS());
+      const auto* eq = dyn_cast<BinaryOperator>(e);
+      if (eq == nullptr || eq->getOpcode() != BO_EQ) return false;
+      return (isSize(eq->getLHS()) && isSize(oldValue(eq->getRHS()))) ||
+             (isSize(eq->getRHS()) && isSize(oldValue(eq->getLHS())));
+    };
+    for (const Stmt* s : body->body()) {
+      if (const Expr* u = unchangedValue(s)) {
+        if (isSize(u)) return true;
+      } else if (const LambdaExpr* post = postCondition(s)) {
+        const auto* lb = dyn_cast_or_null<CompoundStmt>(post->getBody());
+        const auto* ret = lb != nullptr && lb->size() == 1 ? dyn_cast<ReturnStmt>(lb->body_front()) : nullptr;
+        if (ret != nullptr && ret->getRetValue() != nullptr && conjunct(ret->getRetValue())) return true;
+      } else if (preCondition(s) == nullptr && !assertMacro(s, sm_, ctx_.getLangOpts()) &&
+                 !disabledAssert(s, sm_, ctx_.getLangOpts()) && flowRequirement(s) == nullptr) {
         break;
       }
     }
