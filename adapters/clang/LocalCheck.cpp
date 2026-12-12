@@ -9957,7 +9957,10 @@ namespace {
 const ClassTemplateSpecializationDecl* uniquePtrSpec(QualType t) {
   const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
       t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
-  if (spec == nullptr || spec->getQualifiedNameAsString() != "std::unique_ptr" ||
+  // STN-88: a std::shared_ptr<T> owns its object as well (its last owner
+  // deletes it); its origins are T's, shared with std::unique_ptr<T>.
+  if (spec == nullptr ||
+      (spec->getQualifiedNameAsString() != "std::unique_ptr" && spec->getQualifiedNameAsString() != "std::shared_ptr") ||
       spec->getTemplateArgs().size() == 0 || spec->getTemplateArgs()[0].getKind() != TemplateArgument::Type)
     return nullptr;
   return spec;

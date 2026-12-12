@@ -238,6 +238,10 @@ value for a polymorphic T); and a conversion from std::unique_ptr<D>
 where D is not a polymorphic value. A conversion from std::unique_ptr<D> to
 std::unique_ptr<B> anywhere carries D's origins to B. Element types are
 compared after removing cv, over the whole program, as for STN-185.
+A std::shared_ptr<T> (STN-88) owns its object in the same way: its last
+owner, which may be a Stone function, deletes it. It counts as a
+std::unique_ptr<T> here, both where it is received and where it is filled,
+and the two share T's origins.
 
 STN-8  Conversion functions
 A user-provided conversion function shall be analysed as a member function

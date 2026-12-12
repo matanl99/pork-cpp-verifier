@@ -219,7 +219,7 @@ Reason rawOwnerProblem(const FactsMap& facts, const std::map<std::string, RawOri
   for (const std::string& t : f.ownerTypes)
     if (auto it = origins.find(t); it != origins.end()) {
       const FunctionFacts& o = facts.at(it->second.usr);
-      return "a std::unique_ptr<" + t + "> it receives may own an object from '" + o.name + "' (" + o.file + ":" +
+      return "a std::unique_ptr<" + t + "> or std::shared_ptr<" + t + "> it receives may own an object from '" + o.name + "' (" + o.file + ":" +
              std::to_string(o.line) + "), not stone, which " + it->second.how + " (STN-186)";
     }
   return std::nullopt;
