@@ -2294,11 +2294,17 @@ all of them of the same kind:
   `dllexport`, `dllimport`, `cold`, `hot`, `used`, `unused`,
   `warn_unused_result` and `deprecated`, with string literals as their
   only arguments. Not `noreturn`, `nonnull`, `returns_nonnull`, `pure`,
-  `const`, `malloc`, `alloc_size`, `assume`, `no_unique_address`, `packed`
-  or `aligned`, nor any other. When some definition has `constexpr`, a
-  call may be constant-evaluated in one build only: the function, and the
-  functions of the program it calls (transitively), shall not use
-  `std::is_constant_evaluated()` or `if consteval`.
+  `const`, `malloc`, `alloc_size`, `assume`, `packed` or `aligned`, nor any
+  other. When some definition has `constexpr`, a call may be
+  constant-evaluated in one build only: the function, and the functions of
+  the program it calls (transitively), shall not use
+  `std::is_constant_evaluated()` or `if consteval`. `[[no_unique_address]]`
+  (also `[[msvc::no_unique_address]]`) is allowed in such a macro too: it
+  changes only the layout (sizeof, alignof, offsetof, and whether two
+  members share an address), so the function, and the functions of the
+  program it calls (transitively), shall not use `sizeof`, `alignof`,
+  `offsetof`, or `==`/`!=` on pointers. Not in code before a declaration
+  outside a macro.
 - A hint about a condition: a function-like macro of one parameter x whose
   body is `(x)`, also converted to bool with `!!`, `(bool)` or
   `static_cast<bool>` (`!!(x)`; x itself in parentheses, since the argument

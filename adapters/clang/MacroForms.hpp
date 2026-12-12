@@ -141,10 +141,22 @@ enum class Form { attributes, hint, other };
 struct Shape {
   Form form = Form::other;
   bool constexprInSome = false;  // `constexpr` in some branch
+  bool layoutInSome = false;     // `[[no_unique_address]]` in some branch
 };
 
-// Empty, or only `inline`, `constexpr` and attributes that change no meaning.
-inline bool attributesOnly(const Definition& d, bool& sawConstexpr) {
+namespace detail {
+// [[no_unique_address]] (also msvc::): changes no behaviour, only the layout
+// (sizeof, whether two members share an address). Allowed only where the
+// caller asks for it and then checks that the layout is not observed.
+inline bool layoutAttribute(const std::string& ns, const std::string& name) {
+  std::string n = bare(name);
+  return (ns.empty() || ns == "msvc") && n == "no_unique_address";
+}
+}  // namespace detail
+
+// Empty, or only `inline`, `constexpr` and attributes that change no meaning;
+// with `sawLayout`, also [[no_unique_address]] (reported there).
+inline bool attributesOnly(const Definition& d, bool& sawConstexpr, bool* sawLayout = nullptr) {
   if (d.params) return false;
   const std::vector<std::string>& t = d.body;
   std::size_t i = 0;
@@ -170,7 +182,11 @@ inline bool attributesOnly(const Definition& d, bool& sawConstexpr) {
           name = t[i + 1];
           i += 2;
         }
-        if (!detail::harmlessAttribute(ns, name) || !detail::stringArgs(t, i)) return false;
+        if (sawLayout != nullptr && detail::layoutAttribute(ns, name)) {
+          *sawLayout = true;
+        } else if (!detail::harmlessAttribute(ns, name) || !detail::stringArgs(t, i)) {
+          return false;
+        }
         if (i < t.size() && t[i] == ",") {
           ++i;
           continue;
@@ -316,9 +332,10 @@ inline Shape shapeOf(const std::vector<std::optional<Definition>>& defs) {
   bool attrs = true, hints = true;
   for (const std::optional<Definition>& d : defs) {
     if (!d) return s;
-    bool c = false;
-    attrs = attrs && attributesOnly(*d, c);
+    bool c = false, layout = false;
+    attrs = attrs && attributesOnly(*d, c, &layout);
     s.constexprInSome = s.constexprInSome || c;
+    s.layoutInSome = s.layoutInSome || layout;
     hints = hints && hintForm(*d);
   }
   s.form = attrs ? Form::attributes : hints ? Form::hint : Form::other;

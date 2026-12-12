@@ -330,6 +330,7 @@ class CompilerDependence : public RecursiveASTVisitor<CompilerDependence> {
       return std::nullopt;
     };
     first_.reset();
+    current_ = &fd;
     SourceRange r = fd.getSourceRange();
     SourceLocation b = sm_.getExpansionLoc(r.getBegin()), e = sm_.getExpansionLoc(r.getEnd());
     if (const CompilerCode::Group* g = code_.groupAt(sm_, b))
@@ -535,7 +536,9 @@ class CompilerDependence : public RecursiveASTVisitor<CompilerDependence> {
         auto it = code_.definitions.find(u.name);
         if (it != code_.definitions.end()) {
           macro_forms::Shape shape = macro_forms::shapeOf(it->second);
-          if (shape.form == macro_forms::Form::attributes && !shape.constexprInSome) continue;
+          if (shape.form == macro_forms::Form::attributes && !shape.constexprInSome &&
+              (!shape.layoutInSome || (current_ != nullptr && !observesLayout(*current_))))
+            continue;
         }
       }
       std::string what = isa<NamedDecl>(d) ? cast<NamedDecl>(&d)->getQualifiedNameAsString() : std::string("?");
@@ -555,7 +558,8 @@ class CompilerDependence : public RecursiveASTVisitor<CompilerDependence> {
     auto it = code_.definitions.find(u.name);
     if (it == code_.definitions.end()) return false;
     macro_forms::Shape shape = macro_forms::shapeOf(it->second);
-    if (shape.form == macro_forms::Form::attributes) return !shape.constexprInSome || !evaluatesConstantly(fd);
+    if (shape.form == macro_forms::Form::attributes)
+      return (!shape.constexprInSome || !evaluatesConstantly(fd)) && (!shape.layoutInSome || !observesLayout(fd));
     if (shape.form == macro_forms::Form::hint) return wholeConditions(fd).contains(u.at.getRawEncoding());
     return false;
   }
@@ -587,6 +591,51 @@ class CompilerDependence : public RecursiveASTVisitor<CompilerDependence> {
                   f->getBuiltinID() == Builtin::BI__builtin_is_constant_evaluated;
           if (!found) body(*f);
         }
+        return !found;
+      }
+      bool VisitCXXConstructExpr(CXXConstructExpr* c) {
+        if (!found) body(*c->getConstructor());
+        return !found;
+      }
+    } finder(sm_);
+    finder.body(fd);
+    return finder.found;
+  }
+  // STN-182: `[[no_unique_address]]` in one branch changes the layout only:
+  // sizeof, alignof and offsetof can differ, and whether two members share an
+  // address. Neither the function nor the program's own functions it calls
+  // (transitively) may ask: no sizeof/alignof/offsetof, no == or != on
+  // pointers. std code gives the same behaviour either way.
+  bool observesLayout(const FunctionDecl& fd) const {
+    struct Finder : RecursiveASTVisitor<Finder> {
+      const SourceManager& sm;
+      bool found = false;
+      std::set<const FunctionDecl*> seen;
+      explicit Finder(const SourceManager& s) : sm(s) {}
+      void body(const FunctionDecl& f) {
+        const FunctionDecl* def = f.getDefinition();
+        if (def == nullptr || def->getBody() == nullptr || sm.isInSystemHeader(def->getLocation()) ||
+            !seen.insert(def).second)
+          return;
+        TraverseStmt(def->getBody());
+        if (const auto* ctor = dyn_cast<CXXConstructorDecl>(def))
+          for (const CXXCtorInitializer* init : ctor->inits())
+            if (init->getInit() != nullptr) TraverseStmt(init->getInit());
+      }
+      bool VisitUnaryExprOrTypeTraitExpr(UnaryExprOrTypeTraitExpr*) {
+        found = true;
+        return false;
+      }
+      bool VisitOffsetOfExpr(OffsetOfExpr*) {
+        found = true;
+        return false;
+      }
+      bool VisitBinaryOperator(BinaryOperator* b) {
+        if (b->isEqualityOp() && b->getLHS()->getType()->isPointerType()) found = true;
+        return !found;
+      }
+      bool VisitCallExpr(CallExpr* c) {
+        if (const FunctionDecl* f = c->getDirectCallee()) body(*f);
         return !found;
       }
       bool VisitCXXConstructExpr(CXXConstructExpr* c) {
@@ -729,6 +778,7 @@ class CompilerDependence : public RecursiveASTVisitor<CompilerDependence> {
   const CompilerCode& code_;
   std::optional<std::string> found_;
   std::optional<std::string> first_;                // with all_: the first finding before the body
+  const FunctionDecl* current_ = nullptr;          // the function of() is judging (STN-182 layout)
   std::optional<std::vector<std::string>> all_;     // --reasons-out
   std::set<const Decl*> seen_;
   std::set<const Decl*> texts_;  // declarations whose text was read

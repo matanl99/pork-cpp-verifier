@@ -50,10 +50,23 @@ TEST(MacroForms, AttributesThatChangeMeaningReject) {
   for (const char* bad :
        {"X [[noreturn]]", "X __attribute__((nonnull))", "X __attribute__((returns_nonnull))",
         "X __attribute__((pure))", "X __attribute__((const))", "X __attribute__((malloc))",
-        "X __attribute__((alloc_size(1)))", "X [[assume(true)]]", "X [[no_unique_address]]",
+        "X __attribute__((alloc_size(1)))", "X [[assume(true)]]", "X [[gnu::no_unique_address]]",
         "X __attribute__((packed))", "X __attribute__((aligned(16)))", "X [[gnu::pure]]",
         "X __declspec(noreturn)", "X static", "X 64", "X __attribute__((visibility(V)))"})
     EXPECT_EQ(shape({bad, "X"}).form, mf::Form::other) << bad;
+}
+
+TEST(MacroForms, NoUniqueAddressIsLayoutOnly) {
+  auto l = shape({"X [[no_unique_address]]", "X"});
+  EXPECT_EQ(l.form, mf::Form::attributes);
+  EXPECT_TRUE(l.layoutInSome);
+  EXPECT_FALSE(l.constexprInSome);
+  EXPECT_TRUE(shape({"X [[msvc::no_unique_address]]", "X [[no_unique_address]]"}).layoutInSome);
+  EXPECT_FALSE(shape({"X inline", "X"}).layoutInSome);
+  // Not where the caller does not ask (code before a declaration).
+  auto d = mf::parse("X [[no_unique_address]]");
+  bool c = false;
+  EXPECT_FALSE(mf::attributesOnly(*d, c));
 }
 
 TEST(MacroForms, EveryBranchCounts) {
