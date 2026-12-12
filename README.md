@@ -1,6 +1,6 @@
 # 🐷 pork
 
-**Version 0.12.0 · Technical Preview**
+**Version 0.12.0 · Technical Preview** · [Release notes](RELEASE_NOTES.md)
 
 Pork is an experimental tool for formal verification of C++. It uses Clang
 to identify functions in an analyzable subset of C++, check declared data
@@ -283,6 +283,7 @@ Use a fresh output directory to retain files from multiple runs.
 
 ## Documentation and tests
 
+- [Release notes](RELEASE_NOTES.md): what changed in each version.
 - [Analysis flow diagram](docs/analysis-flow.svg) ([Graphviz DOT source](docs/analysis-flow.dot)).
 - [Verification confidence matrices](docs/verification-confidence.md), covering
   what each level promises, how it is tested, and where the evidence ends.
