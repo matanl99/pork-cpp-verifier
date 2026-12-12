@@ -1,6 +1,7 @@
 // Flows that are computed where pork knows enough. Each part has a
 // counter-case that is still not computed.
 #include <optional>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -39,3 +40,33 @@ struct E1 {
   void add(std::string v) { e.push_back(std::move(v)); }
 };
 
+
+// std::getline(in, s) and `in >> x` return their stream: `operator bool` on
+// the result reads the local stream.
+// flow: return <- t
+int lines(const std::string& t) {
+  std::istringstream in(t);
+  std::string l;
+  int n = 0;
+  while (std::getline(in, l)) ++n;
+  return n;
+}
+
+// flow: return <- t
+std::string last_line(const std::string& t) {
+  std::istringstream in(t);
+  std::string l, last;
+  while (std::getline(in, l)) {
+    if (l.empty()) continue;
+    last = l;
+  }
+  return last;
+}
+
+// flow: return <- t
+int sum_two(const std::string& t) {
+  std::istringstream in(t);
+  int a = 0, b = 0;
+  if (!(in >> a >> b)) return 0;
+  return a + b;
+}

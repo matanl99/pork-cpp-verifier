@@ -1377,7 +1377,7 @@ class Builder {
       if (arrow) {
         if (isa<CXXThisExpr>(object->IgnoreParenImpCasts())) p = "this";
       } else {
-        p = place(object);
+        p = streamPlace(object);
       }
       // Ett dispatchande anrop kan nå vilken override som helst: okänd kod
       // (konservativt), inte den statiskt valda metodens flöde.
@@ -1455,6 +1455,7 @@ class Builder {
       if (writable) {
         auto p = place(args[i]);
         if (!p && t->isRValueReferenceType()) p = movedLocal(args[i]);
+        if (!p) p = streamPlace(args[i]);
         if (!p) {
           // En temporär bunden till T&& ändras utan att någon ser det.
           if (t->isRValueReferenceType() && !args[i]->IgnoreParenImpCasts()->isGLValue()) {
@@ -1491,6 +1492,35 @@ class Builder {
       block_->stmts.push_back(std::move(set));
     }
     return {FlowValue::result(id)};
+  }
+
+  // [string.io], [istream.formatted]: std::getline(in, s) and `in >> x`
+  // return their stream `in` (the call's argument, or the object of a member
+  // operator>>). The stream argument, or nullptr.
+  static const Expr* returnedStream(const Expr* e) {
+    const auto* c = dyn_cast<CallExpr>(e->IgnoreParenImpCasts());
+    const FunctionDecl* callee = c != nullptr ? c->getDirectCallee() : nullptr;
+    if (callee == nullptr || c->getNumArgs() == 0) return nullptr;
+    QualType rt = callee->getReturnType();
+    const CXXRecordDecl* rd = rt->isLValueReferenceType() ? rt.getNonReferenceType()->getAsCXXRecordDecl() : nullptr;
+    if (rd == nullptr || !rd->isInStdNamespace() || rd->getName() != "basic_istream") return nullptr;
+    bool getline = callee->getIdentifier() != nullptr && callee->getName() == "getline" &&
+                   !isa<CXXMethodDecl>(callee) && callee->isInStdNamespace();
+    bool extract = callee->getOverloadedOperator() == OO_GreaterGreater &&
+                   (callee->isInStdNamespace() ||
+                    (isa<CXXMethodDecl>(callee) && cast<CXXMethodDecl>(callee)->getParent()->isInStdNamespace()));
+    if (!getline && !extract) return nullptr;
+    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(c)) return mc->getImplicitObjectArgument();
+    return c->getArg(0);
+  }
+
+  // The place of a stream, also through calls that return it
+  // (`std::getline(in, s)`, `in >> a >> b`). The calls themselves are
+  // evaluated where the expression is.
+  std::optional<std::string> streamPlace(const Expr* e) {
+    if (auto p = place(e)) return p;
+    if (const Expr* s = returnedStream(e)) return streamPlace(s);
+    return std::nullopt;
   }
 
   // `std::move(x)` where x is a local or a by-value parameter (not a
