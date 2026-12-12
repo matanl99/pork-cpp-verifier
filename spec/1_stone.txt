@@ -2756,21 +2756,9 @@ also be inserted: a call of a function whose every return is an
 ordinary string literal (not virtual, defined in the unit), `e.what()` on a
 handler's exception (STN-175), and `typeid(x).name()` where the operand is
 not evaluated ([expr.typeid]). Such a function may return the literals: a
-function returning const char* may return an ordinary string literal.
-A const char* parameter that the function never replaces (not assigned,
-incremented or decremented, its address not taken, not bound to a non-const
-reference, not captured by reference) may be inserted too. The function
-then requires a NUL-terminated string there: the requirement is part of its
-summary and shown in the verdict (`requires a NUL-terminated string 'p'`,
-which includes non-null), as STN-112's non-null requirement is. At a call
-of such a function the argument must be a known C string (a literal, a
-literal function's result, `c_str()` or `data()` of a std::string, `what()`
-of a standard exception, `typeid(x).name()` as above) or an unreplaced
-const char* parameter of the caller, which passes the requirement on;
-anything else is rejected. A call of own code without a summary (a
-dispatching call, another translation unit) is assumed to require a C
-string for every const char* argument. Any other pointer to char (a local,
-a pointer into a string) is not inserted.
+function returning const char* may return an ordinary string literal. Any
+other pointer to char (a parameter, a pointer into a string) is not
+inserted.
 The format-state members `precision`, `width`, `fill`, `setf`, `unsetf` and
 `flags` of std::ios_base and std::basic_ios, called as a statement on such
 a stream (not std::cin), shall be allowed with the same assumption: they set

@@ -584,9 +584,6 @@ struct Summary {
   bool returnsMaybeEmpty = false;
   // STN-140: varje retur av en pekare är känd icke-null (`&x`, ...).
   bool returnsNonNull = true;
-  // const char* parameters (slots) the function reads as a
-  // NUL-terminated string (`std::cout << p`).
-  std::set<unsigned> requiresCString;
 };
 
 }  // namespace
@@ -4866,48 +4863,6 @@ class LoanChecker {
 
   bool pointerMaybeNull(const Expr* e, const State& s) { return pointerNull(e, s) == Null::maybe; }
 
-  // a const char* argument the callee reads as a NUL-terminated string.
-  // std code that LocalCheck let a parameter reach (`std::cout << p`), an own
-  // function whose summary requires it, and own code without a summary (a
-  // dispatching call, another unit) for every const char* argument. A known C
-  // string passes; an unreplaced const char* parameter of this function
-  // passes the requirement on to our callers; anything else is rejected.
-  void cStringRequirements(const Expr* call, const FunctionDecl* fd, const std::vector<Operand>& ops,
-                           const Summary* own, const State& s) {
-    bool stdCallee = fd != nullptr && (inStd(*fd) || sm_.isInSystemHeader(fd->getLocation()));
-    std::string callee = calleeName(fd);
-    unsigned slot = 0;  // the callee's parameter slot of the operand (operandFor)
-    for (const Operand& o : ops) {
-      if (o.object) continue;
-      ++slot;
-      if (!isConstCharPointer(o.e->getType())) continue;
-      bool required;
-      // std code: only the inserter LocalCheck lets a parameter reach
-      // (std::move(p) or a copy into an iterator adapter reads no string).
-      if (stdCallee) required = fd->getOverloadedOperator() == OO_LessLess && cStringParam(o.e) != nullptr;
-      else if (own != nullptr) required = slot != 0 && own->requiresCString.contains(slot);
-      else required = true;
-      if (!required || cStringValue(o.e)) continue;
-      if (const ParmVarDecl* p = cStringParam(o.e)) {
-        requireNonNull(o.e, call, callee, s);
-        for (unsigned k = 0; k < fd_.getNumParams(); ++k)
-          if (fd_.getParamDecl(k) == p && checking_) record_.requiresCString.insert(k + 1);
-        continue;
-      }
-      fail(call, "passes an argument that may not be a NUL-terminated string to '" + callee +
-                     "', which reads it as one");
-      return;
-    }
-  }
-
-  // An unreplaced const char* parameter of this function (unassignedParam).
-  const ParmVarDecl* cStringParam(const Expr* e) const {
-    const auto* dr = dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts());
-    const auto* p = dr != nullptr ? dyn_cast<ParmVarDecl>(dr->getDecl()) : nullptr;
-    if (p == nullptr || p->getDeclContext() != &fd_ || !unassignedParam(fd_, *p)) return nullptr;
-    return p;
-  }
-
   // the object a std::unique_ptr<B> owns (`p->f()`, `(*p).f()`). Stone
   // allows unique_ptr<B> only for a polymorphic base whose fields are value
   // types, and the conversion from unique_ptr<D> only for a D with value
@@ -5563,7 +5518,6 @@ class LoanChecker {
         old.null = pointerNull(c->getArg(0)->IgnoreParenImpCasts(), s, &old.assumed);
       }
       if (lrule.exchanges && own == nullptr) exchangeResult(c, s);
-      cStringRequirements(c, fd, ops, own, s);
       if (own != nullptr && !transfer) ownRequirements(c, fd, ops, *own, s);
       else if (own == nullptr && !transfer) unknownRequirements(c, fd, lrule, ops, s);
       callEffects(c, fd, ops, s);
@@ -6341,17 +6295,8 @@ std::vector<std::string> LoanContext::requirements(const FunctionDecl& fd) const
     for (std::size_t i = 0; i < v.size(); ++i) t += (i == 0 ? " " : ", ") + v[i];
     out.push_back(t);
   };
-  std::vector<std::string> cString;
-  for (unsigned slot : sum.requiresCString)
-    if (slot >= 1 && slot <= fd.getNumParams()) {
-      const ParmVarDecl* p = fd.getParamDecl(slot - 1);
-      std::string t = "'" + (p->getName().empty() ? "parameter " + std::to_string(slot) : p->getNameAsString()) + "'";
-      std::erase(nonNull, t);  // a NUL-terminated string is not null
-      cString.push_back(t);
-    }
   join("non-null", nonNull);
   join("non-empty", nonEmpty);
-  join("a NUL-terminated string", cString);
   return out;
 }
 
