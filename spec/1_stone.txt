@@ -2133,7 +2133,16 @@ definition has). A group there rejects when a branch of it, taken or not,
 ends in code that goes on into the declaration (not in `;` or `}`, and
 other than attributes on STN-182's list); a group of directives only, or of
 whole declarations, does not. Uses of such macros in directives there
-(`#if __GNUC__`) do not count. Callers follow
+(`#if __GNUC__`) do not count. The same holds for a declaration outside the
+function that it names, its type or a type in it names, or a constant's
+initializer names (transitively): a field (an array bound, the field's
+type), a typedef or alias, a variable (`constexpr` on it), a constant, an
+enumerator or enum, and a class's head from its keyword up to `{` (bases,
+attributes) is another declaration when its text, from the end of the
+declaration before it, uses such a macro (what stands before `struct`
+belongs to a variable declared with the class). A class's member functions have verdicts of their
+own. STN-182's attributes give the same declaration in every branch, unless
+one of them is `constexpr`. Callers follow
 from the call graph. Other conditions on the language (`__cplusplus`), the
 platform or the build's own macros are decided by the compile command and
 are the same in the analysis and the build. STN-182 lets through macros

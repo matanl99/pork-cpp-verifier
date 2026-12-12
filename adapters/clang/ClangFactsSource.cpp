@@ -360,6 +360,7 @@ class CompilerDependence : public RecursiveASTVisitor<CompilerDependence> {
     }
     found_.reset();
     seen_.clear();
+    texts_.clear();
     const_cast<FunctionDecl&>(fd).getBody() ? TraverseStmt(const_cast<FunctionDecl&>(fd).getBody()) : true;
     // CF5 (granskning 2026-12-04): konstruktorns medlemsinitierare.
     if (const auto* ctor = dyn_cast<CXXConstructorDecl>(&fd))
@@ -399,9 +400,7 @@ class CompilerDependence : public RecursiveASTVisitor<CompilerDependence> {
                                                      seen_.insert(rd->getDefinition()).second) {
       const CXXRecordDecl* def = rd->getDefinition();
       for (const FieldDecl* f : def->fields()) {
-        if (const TypeSourceInfo* ts = f->getTypeSourceInfo()) TraverseTypeLoc(ts->getTypeLoc());
-        if (f->hasInClassInitializer() && f->getInClassInitializer() != nullptr)
-          TraverseStmt(f->getInClassInitializer());
+        note(f);  // Also the field's own text
         if (found_ && !all_) return;
       }
       for (const CXXBaseSpecifier& b : def->bases()) note(declOfType(b.getType()));
@@ -411,6 +410,28 @@ class CompilerDependence : public RecursiveASTVisitor<CompilerDependence> {
       for (const TemplateArgument& a : spec->getTemplateArgs().asArray())
         if (a.getKind() == TemplateArgument::Type) note(declOfType(a.getAsType()));
     if (found_ && !all_) return;
+    // A declaration outside the function whose text uses such a macro
+    // (an array bound, a field's type, a typedef, a constant, an enumerator,
+    // `constexpr` on a variable), and what its type and initializer name.
+    if (!isa<FunctionDecl>(d) && d->getParentFunctionOrMethod() == nullptr && texts_.insert(d).second) {
+      if (std::optional<std::string> why = macroInText(*d)) record(*why);
+      if (found_ && !all_) return;
+      if (const auto* v = dyn_cast<VarDecl>(d)) {
+        if (const TypeSourceInfo* ts = v->getTypeSourceInfo()) TraverseTypeLoc(ts->getTypeLoc());
+        if (v->getInit() != nullptr) TraverseStmt(const_cast<Expr*>(v->getInit()));
+      } else if (const auto* f = dyn_cast<FieldDecl>(d)) {
+        if (const TypeSourceInfo* ts = f->getTypeSourceInfo()) TraverseTypeLoc(ts->getTypeLoc());
+        if (f->hasInClassInitializer() && f->getInClassInitializer() != nullptr)
+          TraverseStmt(f->getInClassInitializer());
+      } else if (const auto* t = dyn_cast<TypedefNameDecl>(d)) {
+        if (const TypeSourceInfo* ts = t->getTypeSourceInfo()) TraverseTypeLoc(ts->getTypeLoc());
+        note(declOfType(t->getUnderlyingType()));
+      } else if (const auto* c = dyn_cast<EnumConstantDecl>(d)) {
+        note(dyn_cast<Decl>(c->getDeclContext()));
+        if (c->getInitExpr() != nullptr) TraverseStmt(const_cast<Expr*>(c->getInitExpr()));
+      }
+      if (found_ && !all_) return;
+    }
     if (const CompilerCode::Group* g = code_.groupAt(sm_, d->getLocation())) {
       std::string what = "'" + (isa<NamedDecl>(d) ? cast<NamedDecl>(d)->getQualifiedNameAsString() : std::string("?")) + "'";
       std::string why = "uses " + what + ", declared under a condition on " + g->macro + " (" + g->where +
@@ -418,6 +439,54 @@ class CompilerDependence : public RecursiveASTVisitor<CompilerDependence> {
       if (!found_) found_ = why;
       if (all_ && std::ranges::find(*all_, why) == all_->end()) all_->push_back(why);
     }
+  }
+  void record(const std::string& why) {
+    if (!found_) found_ = why;
+    if (all_ && std::ranges::find(*all_, why) == all_->end()) all_->push_back(why);
+  }
+  // The text of a declaration outside the function, from the end of
+  // the declaration before it, uses a compiler macro or a macro defined in a
+  // compiler group. A record's text is its head up to `{` (its fields are
+  // checked one by one, its member functions have verdicts of their own) from
+  // its keyword; an enum's is all of it. STN-182's attributes are the same in every branch,
+  // unless one is `constexpr`: on a variable that decides whether it can be
+  // written.
+  std::optional<std::string> macroInText(const Decl& d) const {
+    const Decl* text = &d;
+    if (const auto* rd = dyn_cast<CXXRecordDecl>(text))
+      if (const CXXRecordDecl* p = rd->getTemplateInstantiationPattern()) text = p;
+    if (const auto* td = dyn_cast<TagDecl>(text); td != nullptr && td->getDefinition() != nullptr)
+      text = td->getDefinition();
+    SourceLocation b = sm_.getExpansionLoc(text->getBeginLoc());
+    SourceLocation e = sm_.getExpansionRange(text->getEndLoc()).getEnd();
+    if (const auto* rd = dyn_cast<RecordDecl>(text); rd != nullptr && rd->getBraceRange().getBegin().isValid())
+      e = sm_.getExpansionLoc(rd->getBraceRange().getBegin());
+    if (b.isInvalid() || e.isInvalid() || sm_.isInSystemHeader(b) || sm_.getFileID(b) != sm_.getFileID(e))
+      return std::nullopt;
+    FileID f = sm_.getFileID(b);
+    // A class's or enum's own attributes come after its keyword; what stands
+    // before it belongs to a variable declared with it (`M struct S {} s;`).
+    unsigned lo = sm_.getFileOffset(b), hi = sm_.getFileOffset(e);
+    unsigned from = isa<TagDecl>(text) ? lo : leadOf(*text, f, lo);
+    for (const CompilerCode::Use& u : code_.uses) {
+      if (sm_.getFileID(u.at) != f) continue;
+      unsigned at = sm_.getFileOffset(u.at);
+      if (at < from || at > hi || (u.directive && at < lo)) continue;
+      if (u.name != u.macro) {
+        auto it = code_.definitions.find(u.name);
+        if (it != code_.definitions.end()) {
+          macro_forms::Shape shape = macro_forms::shapeOf(it->second);
+          if (shape.form == macro_forms::Form::attributes && !shape.constexprInSome) continue;
+        }
+      }
+      std::string what = isa<NamedDecl>(d) ? cast<NamedDecl>(&d)->getQualifiedNameAsString() : std::string("?");
+      return "uses '" + what + "', whose declaration uses " +
+             (u.name == u.macro ? "the compiler macro '" + u.name + "' (" + u.where + ")"
+                                : "macro '" + u.name + "', defined under a condition on " + u.macro + " (" +
+                                      u.where + ")") +
+             ": another compiler may see other code than the analysis";
+    }
+    return std::nullopt;
   }
   // STN-182: a macro whose every definition is attributes only (`inline`,
   // `constexpr`, attributes that change no meaning), or a hint about a
@@ -575,9 +644,9 @@ class CompilerDependence : public RecursiveASTVisitor<CompilerDependence> {
   // Where the text that belongs to a declaration starts: after the end of
   // the declaration before it in the same context and file, or at the start
   // of the context.
-  unsigned leadOf(const FunctionDecl& d, FileID f, unsigned lo) const {
+  unsigned leadOf(const Decl& d, FileID f, unsigned lo) const {
     const Decl* outer = &d;
-    if (const FunctionTemplateDecl* t = d.getDescribedFunctionTemplate()) outer = t;
+    if (const TemplateDecl* t = d.getDescribedTemplate()) outer = t;
     const DeclContext* dc = outer->getLexicalDeclContext();
     unsigned lead = 0;
     if (const auto* owner = dyn_cast<Decl>(dc); owner != nullptr && !isa<TranslationUnitDecl>(owner)) {
@@ -603,6 +672,7 @@ class CompilerDependence : public RecursiveASTVisitor<CompilerDependence> {
   std::optional<std::string> first_;                // with all_: the first finding before the body
   std::optional<std::vector<std::string>> all_;     // --reasons-out
   std::set<const Decl*> seen_;
+  std::set<const Decl*> texts_;  // declarations whose text was read
 };
 
 // Ett virtuellt anrop på *this i en konstruktors eller destruktors
