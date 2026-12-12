@@ -4334,12 +4334,23 @@ class LoanChecker {
       r.extra = e.extra;
       return r;
     };
+    // Widening for emptiness: a move into a field of what was moved
+    // (`cur->next = std::move(prev); prev = std::move(cur);` in a loop) makes
+    // the rebased path one field longer every round, and the fixpoint never
+    // ends. A "may be empty" place longer than kMaxPath is cut to its prefix,
+    // which covers everything it replaces (only more "may be empty"); a "full"
+    // place that long is dropped (only fewer "surely full").
+    auto capEmpty = [](Place p) {
+      if (p.path.size() > kMaxPath) p.path.resize(kMaxPath);
+      return p;
+    };
     std::vector<Place> empties, fulls;
     for (const Place& e : s.empty)
-      if (covers(src, e)) empties.push_back(rebase(e));
+      if (covers(src, e)) empties.push_back(capEmpty(rebase(e)));
       else if (covers(e, src)) empties.push_back(dst);
     for (const Place& f : s.full)
-      if (covers(src, f)) fulls.push_back(rebase(f));
+      if (covers(src, f))
+        if (Place r = rebase(f); r.path.size() <= kMaxPath) fulls.push_back(r);
     if (s.outsideEmpty && outsideRoot(src)) empties.push_back(dst);
     // LC13 (granskning 2026-12-04): efter ett portanrop kan det som når
     // utanför vara tomt (`port_.poke(); auto q = std::move(u_); *q`).
@@ -4347,7 +4358,8 @@ class LoanChecker {
     for (const Path& q : trackedFields(t)) {
       Place sq = src;
       sq.path.insert(sq.path.end(), q.begin(), q.end());
-      if (!maybeEmpty(sq, s)) fulls.push_back(rebase(sq));
+      if (!maybeEmpty(sq, s))
+        if (Place r = rebase(sq); r.path.size() <= kMaxPath) fulls.push_back(r);
     }
     bool assumed = empties.empty();
     clearUnder(dst, s);
