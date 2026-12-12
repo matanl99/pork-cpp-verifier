@@ -100,3 +100,54 @@ unsigned long name_length(int x) {
   auto r = named(x);
   return r ? r->size() : r.error().size();
 }
+
+// A local reference to the value or the error (the object is a path, so the
+// address is stable while the reference lives).
+// rules: SLV-113
+// expect: silver: assuming
+int ref_checked(int x) {
+  auto r = half(x);
+  if (!r) {
+    const auto& e = r.error();
+    return 10 / (e % 2);
+  }
+  const auto& v = r.value();
+  return v + 1;
+}
+
+// rules: SLV-113
+// expect: stone: not silver: std::expected::value throws std::bad_expected_access: !has_value()
+int ref_value_unchecked(int x) {
+  auto r = half(x);
+  const auto& v = r.value();
+  return v;
+}
+
+// rules: SLV-113
+// expect: stone: not silver: precondition of 'std::expected::operator*': has_value()
+int ref_deref_unchecked(int x) {
+  auto r = half(x);
+  int& v = *r;
+  v = 1;
+  return v;
+}
+
+// rules: SLV-113
+// expect: stone: not silver: precondition of 'std::expected::error': !has_value()
+int ref_error_of_value(int x) {
+  auto r = half(x);
+  if (!r) return 0;
+  const auto& e = r.error();
+  return e;
+}
+
+// Writing through the reference changes the value.
+// rules: SLV-113
+// expect: silver: assuming
+int ref_write(int x) {
+  auto r = half(x);
+  if (!r) return 0;
+  int& v = *r;
+  v = 7;
+  return 70 / *r;
+}

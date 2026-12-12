@@ -8364,6 +8364,21 @@ class Translator {
       return std::pair{"__CPROVER_assert(" + o + ".has, " +
                            quoted("precondition of 'std::optional::" + member + "': has_value()") + "); ",
                        "&" + o + ".v"};
+    // SLV-113: a reference to the value or the error of a std::expected.
+    if (const auto* xs = expectedSpec(ctx_.getCanonicalTagType(md->getParent())); xs != nullptr && nargs == 0) {
+      bool hasValue = !expectedValue(*xs)->isVoidType();
+      if (hasValue && member == "operator*")
+        return std::pair{check(o + ".has", "precondition of 'std::expected::operator*': has_value()") + "; ",
+                         "&" + o + ".v"};
+      if (hasValue && member == "value")
+        return std::pair{check(o + ".has", "std::expected::value throws std::bad_expected_access: !has_value()",
+                               "std::bad_expected_access") +
+                             "; ",
+                         "&" + o + ".v"};
+      if (member == "error")
+        return std::pair{check("!" + o + ".has", "precondition of 'std::expected::error': !has_value()") + "; ",
+                         "&" + o + ".e"};
+    }
     if (stdArraySpec(ctx_.getCanonicalTagType(md->getParent())) != nullptr &&
         (member == "operator[]" || member == "at" || member == "front" || member == "back")) {
       TRY(x, arrayCall(*c, *md, object, first));
