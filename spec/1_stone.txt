@@ -631,9 +631,12 @@ A local class definition shall be allowed when it is only data: a plain
 data aggregate (STN-158) that is not a union, whose members are fields
 without default member initialisers (`struct Q { P p; int z; };`). It is
 only a type: locals of it are checked as any other (value type, STN-15,
-loans through its reference fields as for STN-158). Other local class
-declarations (member functions, bases, default member initialisers, a
-union, a declaration without definition) shall be rejected.
+loans through its reference fields as for STN-158). A local class with
+member functions, bases or default member initialisers is also allowed:
+it cannot use the function's automatic variables ([class.local]),
+so it is an ordinary class, and its member functions are checked as any
+other where they are called. A local union and a declaration without
+definition shall be rejected.
 
 STN-15  Initialisation of structs
 A struct local shall be fully initialised in its declaration (`Vec2 v{}`,
@@ -1049,8 +1052,11 @@ an owned array (STN-75). The range shall be a path, a constant table
 (STN-75), the result of a call that returns a const reference (STN-98) or a
 temporary (STN-151). What the loop body may change while the iteration
 lives is decided by the loan model (STN-62). Iteration over std::map and std::set shall use copies
-or const element references. Const reference structured bindings over
-std::map are permitted when they use std::get. An init statement
+or const element references. Const reference structured bindings
+(`const auto& [a, b]`) are permitted over any of these ranges when
+the element is a std::pair or std::tuple (they use std::get) or an
+aggregate (they name its fields); the bindings are value types and borrow
+the element. An init statement
 (`for (auto v = make(); int x : v)`, [stmt.ranged]) runs once before the
 loop and is checked as a statement of its own, as in a block around the loop.
 
@@ -1986,9 +1992,12 @@ be a `std::initializer_list<T>` (by value) of value type T (STN-12); it may be
 iterated (range-for), read with size/begin/end (trusted members, STN-24) and
 passed on to another std::initializer_list parameter. A braced list may be
 the argument of such a parameter; each element initializer shall pass the
-normal expression checks. A local variable, field, return value or lambda
-capture shall not be a std::initializer_list (its array may die before it,
-`l = {3, 4};`). A pointer from begin/end is a loan value of the caller's
+normal expression checks. A const local variable initialised by a braced
+list (`const auto xs = {1, 2, 3};`) is allowed: its array lives as
+long as xs ([dcl.init.list]/6), and the loan model keeps what borrows it
+within xs's scope. Any other local variable (not const, initialised
+otherwise, static), a field, a return value or a lambda capture shall not be
+a std::initializer_list (its array may die before it, `l = {3, 4};`). A pointer from begin/end is a loan value of the caller's
 temporary array (STN-62). T may itself be a std::initializer_list of such
 a T (nested lists, `{{1, 2}, {3}}`): the inner lists are elements of the
 outer temporary array and their arrays live and die with it. An inner list

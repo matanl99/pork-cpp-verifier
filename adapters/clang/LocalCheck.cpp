@@ -2735,17 +2735,28 @@ class Checker {
 
     const auto* bindings = dyn_cast<DecompositionDecl>(var);
     if (bindings != nullptr) {
-      if (!mapLike || ref == nullptr)
-        return "range-for structured bindings require const auto& over std::map";
+      // `const auto& [a, b]` over any range: the element is a
+      // std::pair or std::tuple (std::get) or an aggregate (its fields), and
+      // the bindings name parts of the element, read only.
+      if (ref == nullptr || !ref->getPointeeType().isConstQualified())
+        return mapLike ? std::string("range-for structured bindings require const auto& over std::map")
+                       : std::string("range-for structured bindings require const auto&");
       for (const BindingDecl* binding : bindings->bindings()) {
         if (auto w = types_.whyNotValue(binding->getType()))
           return "range-for binding '" + binding->getNameAsString() + "' has type " +
                  types_.typeName(binding->getType()) + *w;
         const VarDecl* holding = binding->getHoldingVar();
-        const Expr* init = holding ? holding->getInit() : nullptr;
+        if (holding == nullptr) {
+          const Expr* e = binding->getBinding();
+          const auto* field = e != nullptr ? dyn_cast<MemberExpr>(stripNoOp(e)) : nullptr;
+          if (field == nullptr || !isa<FieldDecl>(field->getMemberDecl()))
+            return "range-for structured binding '" + binding->getNameAsString() + "' is not a field or a std::get element";
+          continue;
+        }
+        const Expr* init = holding->getInit();
         const auto* get = dyn_cast_or_null<CallExpr>(init ? init->IgnoreImplicit() : nullptr);
         const FunctionDecl* callee = get ? get->getDirectCallee() : nullptr;
-        if (callee == nullptr || callee->getQualifiedNameAsString() != "std::get")
+        if (callee == nullptr || !inSystemHeader(*callee) || callee->getQualifiedNameAsString() != "std::get")
           return "range-for structured binding does not use std::get";
         if (auto r = recordCallee(*callee)) return r;
       }
@@ -4843,6 +4854,13 @@ class Checker {
       // enumerator's value is a constant.
       if (isa<EnumDecl, NamespaceAliasDecl, UsingEnumDecl>(d)) continue;
       if (localDataStruct(*d)) continue;  // STN-14: en lokal struct som bara är data
+      // a local class definition with member functions, bases or
+      // default member initialisers: it sees no automatic variable of the
+      // function ([class.local]), so it is an ordinary class whose member
+      // functions are checked as any other (as callees where used).
+      if (const auto* rd = dyn_cast<CXXRecordDecl>(d);
+          rd != nullptr && rd->isThisDeclarationADefinition() && !rd->isUnion() && !rd->isLambda())
+        continue;
       const auto* vd = dyn_cast<VarDecl>(d);
       if (vd == nullptr)
         return std::string("unsupported local declaration: ") + d->getDeclKindName();
@@ -4899,9 +4917,21 @@ class Checker {
       }
       // STN-71: en initializer_list bara som parameter. Som lokal variabel
       // kan dess temporära array dö före den (`l = {3, 4};`).
-      if (TypeRules::initializerListElement(vd->getType()))
-        return "local variable '" + localName(*vd) + "' has type " + types_.typeName(vd->getType()) +
-               " (std::initializer_list is only allowed as a parameter)";
+      // a const local initialised by a braced list
+      // (`const auto xs = {1, 2, 3};`): the array lives as long as xs
+      // ([dcl.init.list]/6), and const forbids the assignment that would
+      // make it dangle. The loan model keeps xs inside the function.
+      if (TypeRules::initializerListElement(vd->getType())) {
+        const Expr* init = vd->getInit() != nullptr ? vd->getInit()->IgnoreImplicit() : nullptr;
+        if (!vd->getType().isConstQualified() || vd->isStaticLocal() || !isa_and_nonnull<CXXStdInitializerListExpr>(init))
+          return "local variable '" + localName(*vd) + "' has type " + types_.typeName(vd->getType()) +
+                 " (std::initializer_list is only allowed as a parameter), or as a const local initialised by a "
+                 "braced list";
+        if (auto w = types_.whyNotListElement(vd->getType()))
+          return "local variable '" + localName(*vd) + "' has type " + types_.typeName(vd->getType()) + *w;
+        if (auto r = expr(init)) return r;
+        continue;
+      }
       // Lånevärde (iterator, vy, pair med en iterator): lånemodellen följer
       // lånen; här granskas bara initieraren som vanligt.
       if (!vd->getType()->isReferenceType() && !types_.isValueType(vd->getType()) &&

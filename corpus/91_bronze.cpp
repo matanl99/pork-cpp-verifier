@@ -347,9 +347,10 @@ int makes_counted() {
 // expect: not-stone: PORK_DEPENDS must come before all other statements
 int scaled_default(int x) { return scaled(x); }
 // Ett krav i en lokal klass hör till metoden, inte till den omslutande
-// funktionen (som inte är Stone av ett annat skäl, utan kravbrott).
+// funktionen (en lokal klass är en vanlig klass; den omslutande
+// funktionen är Stone utan krav).
 // rules: BRZ-1
-// expect: not-stone: unsupported local declaration: CXXRecord
+// expect: stone
 int enclosing(int x) {
   struct Worker {
     // rules: BRZ-1
