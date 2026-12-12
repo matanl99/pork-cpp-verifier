@@ -8,6 +8,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -103,3 +104,19 @@ int fuse_in_place() {
   std::variant<std::shared_ptr<Fuse>, int> slot(std::in_place_index<0>, &local);
   return fuse_amps(std::get<0>(std::move(slot)));
 }
+
+// A container's own member functions with a pointer parameter (a key
+// `const Buoy*`) keep the pointer as a pointer: no owner is made of it,
+// though the mapped value holds owners of Buoy.
+struct Buoy {
+  int depth = 4;
+};
+struct Harbour {
+  std::map<const Buoy*, std::set<std::weak_ptr<const Buoy>, std::owner_less<std::weak_ptr<const Buoy>>>> near;
+  // rules: STN-186
+  // expect: not-stone: loans:
+  void forget(const Buoy* b) { near.erase(b); }
+};
+// rules: STN-186
+// expect: stone: assuming
+int buoy_depth(std::shared_ptr<const Buoy> b) { return b ? b->depth : 0; }

@@ -358,6 +358,26 @@ static bool variantConversion(const FunctionDecl& fd) {
   return md->getOverloadedOperator() == OO_Equal;
 }
 
+// A pointer argument of a non-template member function of a std container
+// whose parameter is itself a pointer (`m[&ship]`, `m.find(p)`, `s.erase(p)`
+// with a key `const T*`): the container stores or compares the pointer as
+// a pointer; it builds no owner from it. Member templates (emplace,
+// try_emplace, insert(P&&)) may, and stay origins.
+static bool keptAsPointer(const FunctionDecl& fd, unsigned param) {
+  const auto* md = dyn_cast<CXXMethodDecl>(&fd);
+  if (md == nullptr || fd.getPrimaryTemplate() != nullptr || fd.getDescribedFunctionTemplate() != nullptr ||
+      param >= fd.getNumParams())
+    return false;
+  const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(md->getParent());
+  if (spec == nullptr) return false;
+  static const std::set<std::string> containers = {
+      "std::map",          "std::multimap",     "std::set",       "std::multiset", "std::unordered_map",
+      "std::unordered_multimap", "std::unordered_set", "std::unordered_multiset", "std::vector",
+      "std::deque",        "std::list",         "std::forward_list"};
+  if (!containers.contains(spec->getSpecializedTemplate()->getQualifiedNameAsString())) return false;
+  return fd.getParamDecl(param)->getType().getNonReferenceType()->isPointerType();
+}
+
 std::string trustAlias(const FunctionDecl& fd) {
   if (!niebloidName(fd).empty()) return fd.getQualifiedNameAsString();
   return reexportedByStd(fd) ? fd.getQualifiedNameAsString() : std::string();
@@ -7538,8 +7558,9 @@ class Checker {
       for (const TemplateArgument& t : ta->asArray())
         if (t.getKind() == TemplateArgument::Type) collectOwnerTypes(t.getAsType(), ctx, owned, seen, false);
     if (owned.empty()) return std::nullopt;
-    for (const Expr* a : c.args) {
-      if (a == nullptr) continue;
+    for (unsigned i = 0; i < c.args.size(); ++i) {
+      const Expr* a = c.args[i];
+      if (a == nullptr || keptAsPointer(callee, i)) continue;
       for (const OwnedPointee& p : ownedPointees(a->getType(), ctx, owned)) {
         if (p.direct) {
           const Expr* x = a->IgnoreParenImpCasts();
@@ -10538,8 +10559,11 @@ class OwnerOriginFinder : public RecursiveASTVisitor<OwnerOriginFinder> {
       for (const TemplateArgument& t : ta->asArray())
         if (t.getKind() == TemplateArgument::Type) collectOwnerTypes(t.getAsType(), ctx_, owned, seen, false);
     if (owned.empty()) return;
-    for (const Expr* a : args) {
-      if (a == nullptr) continue;
+    // An operator called as a member has its object as the first argument.
+    unsigned shift = isa<CXXMethodDecl>(fd) && !isa<CXXConstructorDecl>(fd) && args.size() == fd->getNumParams() + 1 ? 1 : 0;
+    for (unsigned i = 0; i < args.size(); ++i) {
+      const Expr* a = args[i];
+      if (a == nullptr || (i >= shift && keptAsPointer(*fd, i - shift)) || (shift == 1 && i == 0)) continue;
       for (const OwnedPointee& p : ownedPointees(a->getType(), ctx_, owned)) {
         if (p.direct) pointer(p.to, a);
         else raw(p.to, "takes ownership of a raw pointer");
