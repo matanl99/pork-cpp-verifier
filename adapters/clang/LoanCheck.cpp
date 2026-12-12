@@ -2254,7 +2254,7 @@ class LoanChecker {
     std::vector<Operand> out;
     unsigned first = 0;
     if (const auto* mc = dyn_cast<CXXMemberCallExpr>(c)) {
-      out.push_back({mc->getImplicitObjectArgument(), {}, true});
+      if (!formatStateOutsideProgram(mc)) out.push_back({mc->getImplicitObjectArgument(), {}, true});
     } else if (isa_and_nonnull<CXXMethodDecl>(fd) && cast<CXXMethodDecl>(fd)->isExplicitObjectMemberFunction()) {
       // LC1 (granskning 2026-12-04): `this E& self` är parameter 0 och
       // objektet argument 0: argument och parametrar i samma ordning.

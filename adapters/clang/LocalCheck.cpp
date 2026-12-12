@@ -3262,6 +3262,34 @@ class Checker {
     return std::nullopt;
   }
 
+  // STN-170: `out.precision(n)`, `width`, `fill`, `setf`, `unsetf` and
+  // `flags` as a statement, on an output stream STN-170 allows: they set the
+  // stream's format state as the manipulators do ([ios.base], [basic.ios]).
+  // nullopt: not such a call.
+  std::optional<Reason> formatStateCall(const Expr* e) {
+    const auto* mc = dyn_cast<CXXMemberCallExpr>(e);
+    const CXXMethodDecl* md = mc != nullptr ? mc->getMethodDecl() : nullptr;
+    if (md == nullptr || !inSystemHeader(*md)) return std::nullopt;
+    static const std::set<std::string> names = {"precision", "width", "fill", "setf", "unsetf", "flags"};
+    std::string owner = md->getParent()->getQualifiedNameAsString();
+    if (!names.contains(md->getNameAsString()) || (owner != "std::ios_base" && owner != "std::basic_ios"))
+      return std::nullopt;
+    const Expr* root = mc->getImplicitObjectArgument()->IgnoreParenImpCasts();
+    std::string stream = standardStream(root);
+    if (stream == "std::cin") return std::nullopt;
+    if (stream.empty()) stream = streamParameter(root);
+    if (stream.empty()) stream = localStream(root);
+    if (stream.empty() || stream.find("istream") != std::string::npos || stream.find("ifstream") != std::string::npos)
+      return std::nullopt;
+    for (const Expr* a : mc->arguments()) {
+      markRead(a);
+      if (auto r = expr(a)) return Reason(r);
+    }
+    if (stream != "std::ostringstream" && stream != "std::stringstream")
+      callees_.emplace("output:" + stream, Callee{stream, "output " + stream, true, ""});
+    return Reason(std::nullopt);
+  }
+
   Reason outputStatement(const OutputChain& c) {
     for (const OutputStep& step : c.steps) {
       const Expr* a = step.inserted;
@@ -3474,6 +3502,7 @@ class Checker {
     e = e->IgnoreParens();
     if (const auto* w = dyn_cast<ExprWithCleanups>(e)) e = w->getSubExpr()->IgnoreParens();
     if (auto chain = outputChain(e)) return outputStatement(*chain);
+    if (auto r = formatStateCall(e)) return *r;
     if (auto in = inputExpr(e)) return inputStatement(*in);  // STN-171
     if (const auto* c = dyn_cast<CallExpr>(e); c != nullptr && memsetFunction(*c) != nullptr) return memsetStmt(*c);
     if (const auto* c = dyn_cast<CallExpr>(e); c != nullptr && memcpyFunction(*c) != nullptr) return memcpyStmt(*c);

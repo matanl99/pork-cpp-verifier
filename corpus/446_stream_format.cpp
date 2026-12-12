@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <iomanip>
 #include <iostream>
+#include <sstream>
 #include <string>
 
 // rules: STN-170
@@ -48,6 +49,44 @@ void show_complex(const std::complex<double>& z) { std::cout << z << '\n'; }
 // expect: not-stone: inserts a value of type const std::complex<int> into std::cout
 void show_complex_int(const std::complex<int>& z) { std::cout << z << '\n'; }
 
+// The format-state members set what the manipulators set.
+// rules: STN-170
+// expect: stone: assuming output std::cout
+void three_places(double x) {
+  std::cout.precision(3);
+  std::cout.setf(std::ios::fixed, std::ios::floatfield);
+  std::cout << x << '\n';
+  std::cout.unsetf(std::ios::fixed);
+}
+
+// rules: STN-170
+// expect: stone: assuming output std::ostream&
+void padded(std::ostream& out, int n) {
+  out.width(5);
+  out.fill('.');
+  out << n << '\n';
+}
+
+// rules: STN-170
+// expect: stone: assuming
+std::string padded_text(int n) {
+  std::ostringstream text;
+  text.width(4);
+  text.fill('0');
+  text << n;
+  return text.str();
+}
+
+int digits = 4;
+
+// The arguments are read like any other.
+// rules: STN-170
+// expect: not-stone: uses variable 'digits' with static storage
+void global_precision(double x) {
+  std::cout.precision(digits);
+  std::cout << x << '\n';
+}
+
 // The pointer may lack its terminator.
 // rules: STN-170
 // expect: not-stone: inserts a value of type const __detail::_Quoted_string<const char *, char> into std::cout
@@ -57,3 +96,8 @@ void quote_pointer(const char* s) { std::cout << std::quoted(s) << '\n'; }
 // rules: STN-171
 // expect: not-stone: from std::cin
 void read_quoted(std::string& s) { std::cin >> std::quoted(s); }
+
+#ifdef PORK_RUN
+#include <pork/run.hpp>
+PORK_RUN_CASES({"padded_text", [] { return padded_text(7) == "0007" ? 0 : 1; }});
+#endif

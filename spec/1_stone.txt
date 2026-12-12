@@ -2738,6 +2738,11 @@ or std::resetiosflags, or a call std::quoted(s), std::quoted(s, delim) or
 std::quoted(s, delim, escape) where s is one of the strings above
 ([quoted.manip]: the result refers to s and is used up by the insertion,
 so s is read).
+The format-state members `precision`, `width`, `fill`, `setf`, `unsetf` and
+`flags` of std::ios_base and std::basic_ios, called as a statement on such
+a stream (not std::cin), shall be allowed with the same assumption: they set
+what the manipulators set ([ios.base], [basic.ios]), and their arguments are
+read as any expression.
 Each step returns its left operand ([ostream.formatted.reqmts]); the chain
 changes only the stream, which is no place in the program's data, and reads
 the inserted values (the loan rules apply). The verdict carries the

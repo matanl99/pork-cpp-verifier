@@ -324,8 +324,14 @@ inline const clang::Expr* streamChainRoot(const clang::Expr* e) {
 // `std::getline(in, s)` som inte är en plats i programmets data (std::cout,
 // std::cin, en std::ostream&- eller std::istream&-parameter). En lokal ström
 // är en plats som anropet ändrar.
+// STN-170: `std::cout.precision(n)` and the other format-state members
+// of std::ios_base and std::basic_ios on a standard stream or a stream
+// parameter: the object is no place in the program's data either.
+inline bool formatStateOutsideProgram(const clang::CallExpr* c);
+
 inline bool streamOutsideProgram(const clang::CallExpr* c) {
   using namespace clang;
+  if (formatStateOutsideProgram(c)) return true;
   if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(c); oc != nullptr && insertionStep(oc) != nullptr)
     return !insertionStream(oc).empty() && localAnyStream(streamChainRoot(oc)).empty();
   const Expr* root = nullptr;
@@ -351,6 +357,20 @@ inline const clang::Expr* rdbufSource(const clang::Expr* e) {
   if (md == nullptr || md->getNameAsString() != "rdbuf" || mc->getNumArgs() != 0 || !inSystem(*md)) return nullptr;
   const Expr* object = mc->getImplicitObjectArgument();
   return localInStream(object).empty() ? nullptr : object;
+}
+
+inline bool formatStateOutsideProgram(const clang::CallExpr* c) {
+  using namespace clang;
+  const auto* mc = dyn_cast<CXXMemberCallExpr>(c);
+  const CXXMethodDecl* md = mc != nullptr ? mc->getMethodDecl() : nullptr;
+  if (md == nullptr || !inSystem(*md)) return false;
+  std::string n = md->getNameAsString(), owner = md->getParent()->getQualifiedNameAsString();
+  if (n != "precision" && n != "width" && n != "fill" && n != "setf" && n != "unsetf" && n != "flags") return false;
+  if (owner != "std::ios_base" && owner != "std::basic_ios") return false;
+  const Expr* root = mc->getImplicitObjectArgument()->IgnoreParenImpCasts();
+  std::string s = standardStream(root);
+  if (s.empty()) s = streamParameter(root);
+  return !s.empty() && s != "std::cin";
 }
 
 }  // namespace pork
