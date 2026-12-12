@@ -112,9 +112,10 @@ void swap_ends(std::vector<int>& v) {
   if (!v.empty()) std::iter_swap(v.begin(), v.end() - 1);
 }
 
-// Inte en sats: sidoeffekten sitter inuti ett uttryck (STN-21).
+// max_element only reads its range, so v.begin() and v.end() are no side
+// effects inside the expression (STN-21). Empty v is Silver's.
 // rules: STN-78, STN-21
-// expect: not-stone: side effect inside expression
+// expect: stone: assuming std::max_element
 int max_of(std::vector<int>& v) { return *std::max_element(v.begin(), v.end()); }
 
 // Fanns före STN-77 med lokala iteratorer.

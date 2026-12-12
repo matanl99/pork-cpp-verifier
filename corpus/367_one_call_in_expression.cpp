@@ -136,9 +136,9 @@ struct Game {
   int next(int x) { return scale_.scale(x) + score_; }
 };
 
-// v[0] lånar in i v, och grow kan omallokera v.
+// v[0] borrows from v, and grow may reallocate v.
 // rules: STN-21
-// expect: not-stone: two calls with side effects in one expression: 'std::vector<int>::operator[]' and 'grow'
+// expect: not-stone: the expression also reads 'v', which 'grow' may change
 int loan_in_expression(std::vector<int>& v) {
   if (v.empty()) return 0;
   return v[0] + grow(v);

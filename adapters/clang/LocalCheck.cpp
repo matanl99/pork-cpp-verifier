@@ -3497,6 +3497,70 @@ class Checker {
     return false;
   }
 
+  // STN-20: a std accessor (begin, end, front, operator[], find, ...;
+  // a non-virtual member or a free std function that summaries/std.txt says
+  // only reads or gives access, `reads`/`access`) changes nothing, also on a
+  // non-const object, and the order between two of them does not matter.
+  // Writes through what it returns are separate operations (an assignment,
+  // ++, a call that takes the element as T&), checked as such; the loan
+  // model follows the borrow.
+  bool accessorCall(const FunctionDecl* fd) const {
+    if (fd == nullptr || fd->isVariadic()) return false;
+    if (!fd->getASTContext().getSourceManager().isInSystemHeader(fd->getLocation())) return false;
+    if (const auto* md = dyn_cast<CXXMethodDecl>(fd)) {
+      if (!md->isInstance() || md->isVirtual()) return false;
+    } else {
+      // A free function: its arguments are only the object (std::begin(c)).
+      for (const ParmVarDecl* p : fd->parameters())
+        if (p->getType()->isRValueReferenceType() || p->getType()->isPointerType()) return false;
+    }
+    return types_.libraryReads(*fd);
+  }
+
+  // an accessor call whose result is only read: the element is read
+  // (lvalue-to-rvalue), or the iterator is compared, subtracted or handed to
+  // a std function that only reads its range (std.txt `reads`/`access`:
+  // find, count, max_element, distance). Writes through the result (an
+  // algorithm that writes, `*it = x`, a T& argument) keep the call a side
+  // effect.
+  bool readAccess(const CallExpr& c) {
+    if (!accessorCall(c.getDirectCallee())) return false;
+    ASTContext& ctx = c.getDirectCallee()->getASTContext();
+    const Stmt* child = &c;
+    for (;;) {
+      auto parents = ctx.getParents(*child);
+      if (parents.size() != 1) return false;
+      const Stmt* p = parents[0].get<Stmt>();
+      if (p == nullptr) return false;
+      if (const auto* ic = dyn_cast<ImplicitCastExpr>(p)) {
+        if (ic->getCastKind() == CK_LValueToRValue) return true;
+        if (ic->getCastKind() != CK_NoOp) return false;
+      } else if (const auto* ce = dyn_cast<CXXConstructExpr>(p)) {
+        // A copy of the iterator into a by-value parameter.
+        if (!ce->getConstructor()->isCopyOrMoveConstructor()) return false;
+      } else if (const auto* bo = dyn_cast<BinaryOperator>(p)) {
+        return bo->isComparisonOp() || bo->getOpcode() == BO_Sub;
+      } else if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(p)) {
+        const FunctionDecl* f = oc->getDirectCallee();
+        if (f == nullptr || !f->getASTContext().getSourceManager().isInSystemHeader(f->getLocation())) return false;
+        switch (oc->getOperator()) {
+          case OO_EqualEqual: case OO_ExclaimEqual: case OO_Less: case OO_Greater:
+          case OO_LessEqual: case OO_GreaterEqual: case OO_Spaceship: case OO_Minus:
+            return oc->getNumArgs() == 2;
+          default:
+            return false;
+        }
+      } else if (const auto* call = dyn_cast<CallExpr>(p)) {
+        const FunctionDecl* f = call->getDirectCallee();
+        return f != nullptr && !isa<CXXMethodDecl>(f) && call->getCallee() != child &&
+               f->getASTContext().getSourceManager().isInSystemHeader(f->getLocation()) && types_.libraryReads(*f);
+      } else if (!isa<ParenExpr, MaterializeTemporaryExpr, CXXBindTemporaryExpr, ExprWithCleanups>(p)) {
+        return false;
+      }
+      child = p;
+    }
+  }
+
   // Ett anrop till en const-funktion som ändå når en port genom ett
   // argument eller objektet (`query(holder)` med `struct Holder { const
   // Port& port; }`, STN-54): en sidoeffekt som de andra. Som portEffect, men
@@ -3553,7 +3617,9 @@ class Checker {
         return;
       }
       if (const auto* c = dyn_cast<CallExpr>(s);
-          c != nullptr && (mayHaveEffect(c->getDirectCallee()) || (c != top && argumentReachesPort(*c))))
+          c != nullptr && mayHaveEffect(c->getDirectCallee()) && readAccess(*c))
+        readCalls_.insert(c);  // objectMode gives const
+      else if (c != nullptr && (mayHaveEffect(c->getDirectCallee()) || (c != top && argumentReachesPort(*c))))
         calls.push_back(c);
       if (const auto* c = dyn_cast<CXXConstructExpr>(s); c != nullptr && mayHaveEffect(c->getConstructor()))
         calls.push_back(c);
