@@ -546,6 +546,35 @@ class TypeRules {
 
   bool isValueType(QualType t) { return !whyNotValue(t); }
 
+  // a polymorphic class whose own object may be a local variable, a
+  // temporary or a return value: its dynamic type is its static type, so its
+  // calls are ordinary calls. It is an object type (STN-50) with a virtual
+  // destructor or final, and every field, in it and its bases, is a value
+  // type (no port or context reference). A copy stays rejected (STN-8), so
+  // nothing is sliced.
+  bool polymorphicValue(QualType t) {
+    const CXXRecordDecl* rd = t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl();
+    if (rd == nullptr || t.getCanonicalType().isVolatileQualified() || !rd->hasDefinition()) return false;
+    rd = rd->getDefinition();
+    if (!rd->isPolymorphic() || rd->isAbstract() || objectReason(*rd)) return false;
+    const CXXDestructorDecl* d = rd->getDestructor();
+    if (!rd->hasAttr<FinalAttr>() && (d == nullptr || !d->isVirtual())) return false;
+    std::vector<const CXXRecordDecl*> todo{rd};
+    while (!todo.empty()) {
+      const CXXRecordDecl* c = todo.back();
+      todo.pop_back();
+      if (c->getASTContext().getSourceManager().isInSystemHeader(c->getLocation())) return false;
+      for (const FieldDecl* f : c->fields())
+        if (whyNotValue(f->getType())) return false;
+      for (const CXXBaseSpecifier& b : c->bases()) {
+        const CXXRecordDecl* base = b.getType()->getAsCXXRecordDecl();
+        if (base == nullptr || !base->hasDefinition() || b.isVirtual()) return false;
+        todo.push_back(base->getDefinition());
+      }
+    }
+    return true;
+  }
+
   // Lånar resultatet av ett std-anrop bara objektet (eller första argumentet
   // för en fri funktion)? Enligt std-sammanfattningarna (summaries/std.txt):
   // effekterna access, writeAccess och insert. Utan sammanfattningar: nej.
@@ -3491,6 +3520,10 @@ class Checker {
   // `lhs = rhs` (även op=): rhs får vara ett anrop med sidoeffekt, men dess
   // T&-argument får inte överlappa tilldelningsmålet.
   Reason assignment(const Expr* lhs, const Expr* rhs) {
+    // a local polymorphic value is assigned only from its own class.
+    if (const CXXRecordDecl* cls = lhs->getType()->getAsCXXRecordDecl();
+        cls != nullptr && cls->hasDefinition() && cls->isPolymorphic() && ownPolymorphic(lhs))
+      if (auto r = polymorphicSource(*cls, rhs)) return r;
     // STN-123: tilldelning är en kopia; målet är aldrig const.
     if (types_.writableView(lhs->getType()) && !readView(lhs))
       if (std::optional<QualType> t = constView(rhs))
@@ -3752,7 +3785,8 @@ class Checker {
                                                              isa_and_nonnull<CXXMethodDecl>(oc->getDirectCallee()))
       object = oc->getArg(0);
     auto reaches = [&](const Expr* a) {
-      return a != nullptr && !isTemporary(a) && moveArg(a) == nullptr && types_.reachesPort(a->getType(), a == object);
+      return a != nullptr && !isTemporary(a) && moveArg(a) == nullptr && !ownPolymorphic(a) &&
+             types_.reachesPort(a->getType(), a == object);
     };
     if (object != nullptr && reaches(object)) return true;
     for (const Expr* a : c.arguments())
@@ -4206,7 +4240,8 @@ class Checker {
       const auto* ref = value->getAs<LValueReferenceType>();
       if (ref != nullptr) value = ref->getPointeeType();
       if (auto w = ref != nullptr && value->isConstantArrayType() ? types_.whyNotOwnedArray(value)
-                                                                  : types_.whyNotValue(value))
+                                                                  : types_.whyNotValue(value);
+          w && !(ref == nullptr && types_.polymorphicValue(value)))
         return "local variable '" + localName(*vd) + "' has type " +
                types_.typeName(vd->getType()) + *w;
       if (!isInitialized(*vd)) {
@@ -4464,6 +4499,8 @@ class Checker {
     };
 
     if (e == nullptr) return std::nullopt;
+    if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(e))
+      if (auto r = polymorphicAssignment(*oc)) return r;
     // a field of an own exception class, read through the handler's
     // const reference (the fields are value types, checked at the throw).
     if (const auto* me = dyn_cast<MemberExpr>(e)) {
@@ -4585,13 +4622,15 @@ class Checker {
     // declared, so it never outlives the operands.
     if (valarrayExpression(e->getType())) return std::nullopt;
     if (!e->getType()->isVoidType() && !types_.isValueType(e->getType()) && bitElement(e) == nullptr &&
-        !returnsLambdaArgument(e) &&
+        !returnsLambdaArgument(e) && !types_.polymorphicValue(e->getType()) &&
         !(e->isGLValue() && !types_.whyNotObject(e->getType())) && !isLoanValueExpr(e) &&
         !isOwnedArrayName(e) &&
         !e->getType()->isNullPtrType())
       return std::string("expression of type ") + types_.typeName(e->getType()) + " (" +
              e->getStmtClassName() + ")";
 
+    if (const auto* ce = dyn_cast<CXXConstructExpr>(e))
+      if (auto r = polymorphicCopy(*ce)) return r;
     if (isa<IntegerLiteral, FloatingLiteral, CXXBoolLiteralExpr, CharacterLiteral,
             ImplicitValueInitExpr, CXXScalarValueInitExpr>(e))
       return std::nullopt;
@@ -7097,11 +7136,62 @@ class Checker {
   void recordDispatchCalls(std::vector<DispatchCall>* out) { dispatchCalls_ = out; }
 
  private:
+  // a local variable (not a reference) of a polymorphic class that may
+  // be a value: its dynamic type is its own, and its fields are values, so it
+  // reaches no port, also converted to a base.
+  bool ownPolymorphic(const Expr* e) {
+    const auto* dr = dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts());
+    const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+    return vd != nullptr && vd->hasLocalStorage() && !vd->getType()->isReferenceType() &&
+           types_.polymorphicValue(vd->getType());
+  }
+
+  // a copy or move of a polymorphic object only from a local variable
+  // (not a reference) or a temporary of exactly that class; anything else may
+  // slice (a derived object, or one behind a reference).
+  Reason polymorphicCopy(const CXXConstructExpr& ce) {
+    const CXXConstructorDecl* ctor = ce.getConstructor();
+    const CXXRecordDecl* cls = ctor->getParent();
+    if (!ctor->isCopyOrMoveConstructor() || !cls->isPolymorphic() || ce.getNumArgs() < 1) return std::nullopt;
+    return polymorphicSource(*cls, ce.getArg(0));
+  }
+
+  // The same for an assignment to a local polymorphic value (`s = sq;`).
+  // Through a reference (`Shape& s`) the assignment writes the Shape part of
+  // whatever s is, as before.
+  Reason polymorphicAssignment(const CXXOperatorCallExpr& oc) {
+    const auto* md = dyn_cast_or_null<CXXMethodDecl>(oc.getDirectCallee());
+    if (md == nullptr || oc.getNumArgs() != 2 || !md->getParent()->isPolymorphic() ||
+        !(md->isCopyAssignmentOperator() || md->isMoveAssignmentOperator()) || !ownPolymorphic(oc.getArg(0)))
+      return std::nullopt;
+    return polymorphicSource(*md->getParent(), oc.getArg(1));
+  }
+
+  Reason polymorphicSource(const CXXRecordDecl& klass, const Expr* a) {
+    const CXXRecordDecl* cls = &klass;
+    for (;;) {
+      a = a->IgnoreParens();
+      if (const auto* c = dyn_cast<ImplicitCastExpr>(a); c != nullptr && (c->getCastKind() == CK_NoOp || c->getCastKind() == CK_LValueToRValue)) a = c->getSubExpr();
+      else if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(a)) a = m->getSubExpr();
+      else if (const auto* x = dyn_cast<CXXFunctionalCastExpr>(a); x != nullptr && x->getCastKind() == CK_NoOp) a = x->getSubExpr();
+      else break;
+    }
+    const CXXRecordDecl* src = a->getType()->getAsCXXRecordDecl();
+    bool same = src != nullptr && src->getCanonicalDecl() == cls->getCanonicalDecl();
+    const auto* dr = dyn_cast<DeclRefExpr>(a);
+    const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+    bool known = a->isPRValue() || (vd != nullptr && vd->hasLocalStorage() && !vd->getType()->isReferenceType());
+    if (same && known) return std::nullopt;
+    return "copies an object of the polymorphic class " + cls->getQualifiedNameAsString() +
+           " from one whose dynamic type may differ (STN-50: the copy may slice it)";
+  }
+
   Reason portEffect(const CallParts& c, const std::vector<Use>& uses, bool effectHere) {
     if (c.dispatch) recordDispatch(c, uses);
     bool reaches = c.dispatch;
     for (const Use& u : uses)
-      reaches = reaches || (u.e != nullptr && !temporary(u) && types_.reachesPort(u.e->getType(), u.e == c.object));
+      reaches = reaches || (u.e != nullptr && !temporary(u) && !ownPolymorphic(u.e) &&
+                            types_.reachesPort(u.e->getType(), u.e == c.object));
     if (!reaches) return std::nullopt;
     std::string callee = "'" + displayName(*c.callee) + "'";
     if (!effectHere) return "side effect inside expression: call to " + callee + " reaches a port" + oneCallSuffix();
@@ -9478,7 +9568,7 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
       if (stop("return type " + types.typeName(ret) + *w)) return first;
     memberRef = true;
   } else if (!ret->isVoidType()) {
-    if (auto w = types.whyNotValue(ret))
+    if (auto w = types.whyNotValue(ret); w && !types.polymorphicValue(ret))
       if (stop("return type " + types.typeName(ret) + *w)) return first;
   }
 

@@ -1150,6 +1150,17 @@ STN-68). A polymorphic class is at
 most an object type. An object type shall only be `*this` or behind a
 reference (`T&`, `const T&`): a copy would slice it, and its copy
 constructor is rejected (STN-8).
+A polymorphic object type with a virtual destructor (or final), that is
+not abstract and whose fields, also in its bases, are value types (no port
+or context reference), may also be a local variable (not a reference), a
+temporary or a return value: its dynamic type is its static type, its calls
+are ordinary calls, and it reaches no port, also as an argument converted to
+a base (`const Shape&`). Such an object shall be copied, moved or assigned
+only from a local variable or a temporary of exactly its class; from a
+derived object or through a reference the copy may slice it and shall be
+rejected (`copies an object of the polymorphic class Shape from one whose
+dynamic type may differ`). An assignment through a reference (`Shape& s`)
+writes the Shape part of whatever s is, as for any object type.
 
 STN-51  Interfaces and port references
 An interface shall be a polymorphic class without fields whose bases are
