@@ -1,4 +1,5 @@
 #include "LocalCheck.hpp"
+#include "MainArgs.hpp"
 
 #include "Assert.hpp"
 #include "Comparators.hpp"
@@ -2024,6 +2025,8 @@ class Checker {
   void allowStreamReturn(const ParmVarDecl* stream) { streamReturn_ = stream; }
   void allowThisReturn() { thisReturn_ = true; }
   void allowMemberRef() { memberRef_ = true; }
+  // STN-187: the one declaration in main that copies the command line.
+  void allowArgvCopy(const VarDecl* v) { argvCopy_ = v; }
   // STN-173: en medlem i en vytyp U (`view U S`) med samma namn och
   // form som en i S: U:s eget pekarfält får indexeras och flyttas.
   void allowViewField(const CXXMethodDecl& m, const ViewInfo& v) {
@@ -5514,6 +5517,13 @@ class Checker {
         continue;
       }
       if (auto r = destroyed(vd->getType())) return r;  // STN-68: vid blockets slut
+      // STN-187: `std::vector<std::string> args(argv, argv + argc);` copies the
+      // command line ([basic.start.main]/2: argv[0..argc) are NTMBS); the
+      // form was checked with the parameters (argvCopyOf).
+      if (vd == argvCopy_) {
+        callees_.emplace("input:argv", Callee{"argv", "input argv", true, ""});
+        continue;
+      }
       if (const CXXRecordDecl* rd = vd->getType()->getAsCXXRecordDecl();
           rd != nullptr && rd->isLambda() &&
           !(types_.valueClosure(*rd) && vd->getInit() != nullptr &&
@@ -10408,6 +10418,7 @@ class Checker {
   bool refReturn_ = false;                 // se allowRefReturn
   bool thisReturn_ = false;                // STN-73: return *this som C&
   bool memberRef_ = false;                 // STN-76: T& in i *this
+  const VarDecl* argvCopy_ = nullptr;      // STN-187: args(argv, argv + argc) in main
   bool pointerReturn_ = false;             // se allowPointerReturn
   const ParmVarDecl* streamReturn_ = nullptr;  // se allowStreamReturn
   const FunctionDecl* analysed_ = nullptr;          // allowUnassigned
@@ -12420,7 +12431,19 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
       if (stop("return type " + types.typeName(ret) + *w)) return first;
   }
 
+  // STN-187: main(int argc, char** argv) with argc and argv used only in
+  // `std::vector<std::string> args(argv, argv + argc);`.
+  const VarDecl* argvCopy = nullptr;
+  if (isMainWithArgv(fd)) {
+    auto copy = argvCopyOf(fd);
+    if (!copy) {
+      if (stop(copy.error())) return first;
+    } else {
+      argvCopy = *copy;
+    }
+  }
   for (const ParmVarDecl* p : fd.parameters()) {
+    if (argvCopy != nullptr) break;  // STN-187: both parameters are the command line
     if (isOutputStreamRef(p->getType())) continue;  // STN-170: en utström
     if (isInputStreamRef(p->getType())) continue;   // STN-171: en inström
     if (isIOStreamRef(p->getType())) continue;      // STN-171 del 3: båda hållen
@@ -12438,6 +12461,7 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
   if (streamReturn != nullptr) checker.allowStreamReturn(streamReturn);
   if (thisReturn) checker.allowThisReturn();
   if (memberRef) checker.allowMemberRef();
+  if (argvCopy != nullptr) checker.allowArgvCopy(argvCopy);
   if (const auto* md = dyn_cast<CXXMethodDecl>(&fd))  // STN-173
     if (auto v = viewOf(*md->getParent(), types.trust())) {
       if (stop(viewMemberProblem(*md, *v))) return first;

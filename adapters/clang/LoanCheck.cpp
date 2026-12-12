@@ -24,6 +24,7 @@
 // kommer från sammanfattningar, inte från fler regler här.
 
 #include "LoanCheck.hpp"
+#include "MainArgs.hpp"
 #include "OwnException.hpp"
 #include "StdOutput.hpp"
 #include "PortArray.hpp"
@@ -5917,6 +5918,7 @@ class LoanChecker {
   }
 
   void stmt(const Stmt* st, State& s) {
+    if (inArgvCopy(st)) return;  // STN-187: argv and argc in the copy are no loans
     // STN-175: catch-satsen binder undantagsobjektet, som inte är något i
     // programmets data och inte lånar något.
     if (isa<CXXCatchStmt>(st)) return;
@@ -5964,6 +5966,9 @@ class LoanChecker {
         // [ifstream.cons], [istringstream.cons]: en lokal ström öppnas med
         // sökvägen och läget, eller kopierar texten, och håller inget av dem.
         if (vd->hasLocalStorage() && !localStreamType(vd->getType()).empty()) continue;
+        // STN-187: `std::vector<std::string> args(argv, argv + argc);` in main
+        // copies the command line and borrows nothing.
+        if (isArgvCopy(vd)) continue;
         if (vd->hasLocalStorage()) {
           assignOrigin(vd, init, st, s);
           if (vd->getType()->isPointerType()) assignPointer(vd, init, s);
@@ -6625,6 +6630,30 @@ class LoanChecker {
     if (it->second != before) thrownChanged_ = true;
   }
 
+  // The parts of the copy's initializer, `argv`, `argv + argc` and their casts.
+  bool inArgvCopy(const Stmt* st) {
+    if (!argvParts_) {
+      argvParts_.emplace();
+      if (isMainWithArgv(fd_))
+        if (auto copy = argvCopyOf(fd_)) {
+          std::vector<const Stmt*> todo{(*copy)->getInit()};
+          while (!todo.empty()) {
+            const Stmt* x = todo.back();
+            todo.pop_back();
+            if (x == nullptr) continue;
+            argvParts_->insert(x);
+            for (const Stmt* c : x->children()) todo.push_back(c);
+          }
+        }
+    }
+    return argvParts_->contains(st);
+  }
+  std::optional<std::set<const Stmt*>> argvParts_;
+  bool isArgvCopy(const VarDecl* vd) const {
+    if (!isMainWithArgv(fd_)) return false;
+    auto copy = argvCopyOf(fd_);
+    return copy && *copy == vd;
+  }
   std::set<const Stmt*, SrcLess> memsetParts_;  // STN-17: &x i memset över hela x (memsetWhole)
   const FunctionDecl& fd_;
   const SourceManager& sm_;

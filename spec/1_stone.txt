@@ -269,6 +269,24 @@ functions without a body receive all that the types of their parameters and
 class reach. So a member that reads a field beside the owners does not
 receive them.
 
+STN-187  Command-line arguments  [allows]
+A function `main` with exactly the parameters `(int argc, char** argv)`
+(argv also as `char* argv[]`, `const char**` or `const char* argv[]`) shall be
+allowed when argc and argv are used only in one declaration at the top level
+of its body: `std::vector<std::string> args(argv, argv + argc);` (a
+std::vector of std::string with std's allocators, that range, nothing else).
+Any other use of argc or argv (an index, a condition, another range such as
+`argv + 1`, passing them on, a capture, a second copy, a copy in a nested
+block) rejects main with a reason that names STN-187; so does a main that
+does not copy them. A third parameter (envp) and a char** parameter of any
+other function stay rejected (STN-12). [basic.start.main]/2 makes argc
+non-negative, argv[0..argc) null-terminated strings and argv[argc] null, so
+the copy is defined; the vector owns copies of the text, so no loan of argv
+remains, and everything after the declaration is checked as usual. The
+verdict carries the assumption `input argv`. Bronze: args is input, `not
+computed`, as for std::cin (STN-171). Silver does not translate main with
+these parameters.
+
 STN-8  Conversion functions
 A user-provided conversion function shall be analysed as a member function
 (STN-7), and each conversion that uses it, explicit (`static_cast<int>(v)`)
