@@ -227,32 +227,43 @@ Reason rawOwnerProblem(const FactsMap& facts, const std::map<std::string, RawOri
 
 // [iostream.objects.overview]/6 ([narrow.stream.objects],
 // [wide.stream.objects]): mixing operations on a wide stream object
-// (std::wcout, std::wcerr, std::wclog) and on the narrow ones follows the
-// rules for FILEs in C, where byte output on a wide-oriented stream
-// (and wide output on a byte-oriented one) is undefined (C 7.21.2/4).
-// The orientation is the program's: a function that writes to a wide
-// standard stream is Stone only if no analysed function writes bytes to the
-// standard streams (std::cout, printf, std::print, ...). Both kinds go to
-// stdout or stderr; they are not told apart here.
-static bool wideStandardOutput(const std::string& qn) {
-  return qn == "output std::wcout" || qn == "output std::wcerr" || qn == "output std::wclog";
+// (std::wcout, std::wcerr, std::wclog) and on the corresponding narrow ones
+// follows the rules for FILEs in C, where byte output on a wide-oriented
+// stream (and wide output on a byte-oriented one) is undefined (C 7.21.2/4).
+// The orientation is the program's, per FILE: a function that writes to
+// std::wcout is Stone only if no analysed function writes bytes to stdout
+// (std::cout, printf, std::print, ...), and one that writes to std::wcerr or
+// std::wclog only if none writes bytes to stderr (std::cerr, std::clog).
+// Output whose FILE is not recorded (fprintf, std::print to a FILE*) counts
+// as both.
+enum StandardFile : unsigned { toStdout = 1, toStderr = 2 };
+static unsigned wideStandardOutput(const std::string& qn) {
+  if (qn == "output std::wcout") return toStdout;
+  if (qn == "output std::wcerr" || qn == "output std::wclog") return toStderr;
+  return 0;
 }
-static bool byteStandardOutput(const std::string& qn) {
-  if (!qn.starts_with("output ") || wideStandardOutput(qn)) return false;
+static unsigned byteStandardOutput(const std::string& qn) {
+  if (!qn.starts_with("output ") || wideStandardOutput(qn) != 0) return 0;
   static const std::set<std::string> elsewhere = {"output std::ostream&",  "output std::iostream&",
                                                   "output std::ofstream",  "output std::fstream",
                                                   "output std::ostringstream", "output std::stringstream"};
-  return !elsewhere.contains(qn);
+  if (elsewhere.contains(qn)) return 0;
+  static const std::set<std::string> out = {"output std::cout",    "output printf",    "output puts",
+                                            "output putchar",     "output std::print", "output std::println",
+                                            "output fmt::print",  "output fmt::println"};
+  if (out.contains(qn)) return toStdout;
+  if (qn == "output std::cerr" || qn == "output std::clog") return toStderr;
+  return toStdout | toStderr;
 }
 static Reason mixedOrientation(const FactsMap& facts, const FunctionFacts& f) {
-  bool wide = false;
-  for (const auto& [calleeUsr, callee] : f.callees) wide = wide || wideStandardOutput(callee.qualifiedName);
-  if (!wide) return std::nullopt;
+  unsigned wide = 0;
+  for (const auto& [calleeUsr, callee] : f.callees) wide |= wideStandardOutput(callee.qualifiedName);
+  if (wide == 0) return std::nullopt;
   for (const auto& [usr, other] : facts)
     for (const auto& [calleeUsr, callee] : other.callees)
-      if (byteStandardOutput(callee.qualifiedName))
-        return "writes to a wide standard stream while '" + other.name + "' (" + other.file + ":" +
-               std::to_string(other.line) + ") writes bytes to the standard streams (" +
+      if (unsigned both = wide & byteStandardOutput(callee.qualifiedName))
+        return std::string("writes to a wide standard stream while '") + other.name + "' (" + other.file + ":" +
+               std::to_string(other.line) + ") writes bytes to " + (both & toStdout ? "stdout" : "stderr") + " (" +
                callee.qualifiedName.substr(7) + "); mixing them is undefined ([iostream.objects.overview], C 7.21.2)";
   return std::nullopt;
 }

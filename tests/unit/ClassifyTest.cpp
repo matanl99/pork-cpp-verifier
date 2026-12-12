@@ -227,8 +227,8 @@ TEST(Classify, OwnerToCalleeNotAnalysedIsNotStone) {
   EXPECT_EQ(run({passesOwner("a", "gone", 0)}).at("usr:a").kind, Verdict::Kind::notStone);
 }
 
-// wide output on the standard streams next to byte output anywhere in
-// the analysed program is undefined; the wide side is rejected.
+// wide output on a standard FILE next to byte output on the same FILE
+// anywhere in the analysed program is undefined; the wide side is rejected.
 namespace {
 FunctionFacts writes(const std::string& name, const std::string& stream) {
   FunctionFacts f = fn(name);
@@ -243,9 +243,23 @@ TEST(Classify, WideOutputAloneIsStone) {
 }
 
 TEST(Classify, WideOutputNextToByteOutputIsNotStone) {
-  auto v = run({writes("w", "std::wcerr"), writes("n", "printf"), fn("caller", {"w"})});
+  auto v = run({writes("w", "std::wcout"), writes("n", "printf"), fn("caller", {"w"})});
   EXPECT_EQ(v.at("usr:w").kind, Verdict::Kind::notStone);
-  EXPECT_NE(v.at("usr:w").reason.find("writes bytes to the standard streams (printf)"), std::string::npos);
+  EXPECT_NE(v.at("usr:w").reason.find("writes bytes to stdout (printf)"), std::string::npos);
   EXPECT_EQ(v.at("usr:n").kind, Verdict::Kind::stone);
   EXPECT_EQ(v.at("usr:caller").kind, Verdict::Kind::notStone);
+}
+
+TEST(Classify, WideOutputOnTheOtherFileIsStone) {
+  auto v = run({writes("e", "std::wcerr"), writes("o", "std::cout"), writes("w", "std::wcout"), writes("l", "std::clog")});
+  EXPECT_EQ(v.at("usr:e").kind, Verdict::Kind::notStone);  // std::clog is stderr
+  EXPECT_EQ(v.at("usr:w").kind, Verdict::Kind::notStone);  // std::cout is stdout
+  auto apart = run({writes("e", "std::wcerr"), writes("o", "std::cout"), writes("p", "std::println")});
+  EXPECT_EQ(apart.at("usr:e").kind, Verdict::Kind::stone);
+}
+
+TEST(Classify, WideOutputNextToUnknownFileIsNotStone) {
+  auto v = run({writes("e", "std::wclog"), writes("f", "fprintf")});
+  EXPECT_EQ(v.at("usr:e").kind, Verdict::Kind::notStone);
+  EXPECT_NE(v.at("usr:e").reason.find("writes bytes to stderr (fprintf)"), std::string::npos);
 }

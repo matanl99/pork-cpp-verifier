@@ -2966,11 +2966,13 @@ literals and std::wstring/std::wstring_view; ordinary literals and chars
 are widened ([ostream.inserters.character]). A `const wchar_t*` is
 rejected. Mixing wide and narrow output on the standard streams follows
 the C rules for a FILE's orientation ([iostream.objects.overview]), where
-byte output on a wide-oriented stream is undefined (C 7.21.2): a function
-that writes to a wide standard stream is rejected when any analysed
-function writes bytes to the standard streams (std::cout, std::cerr,
-std::clog, printf, std::print, ...), naming one. Code outside the analysed
-functions is not seen; stdout and stderr are not told apart.
+byte output on a wide-oriented stream is undefined (C 7.21.2). This holds
+per FILE: a function that writes to std::wcout is rejected when any
+analysed function writes bytes to stdout (std::cout, printf, puts,
+putchar, std::print, ...), and one that writes to std::wcerr or
+std::wclog when any writes bytes to stderr (std::cerr, std::clog), naming
+one. Output whose FILE is not recorded (fprintf, std::print to a FILE*)
+counts as both. Code outside the analysed functions is not seen.
 
 A parameter of type `std::ostream&` (std::basic_ostream<char>, not const)
 is allowed as an output stream: the leftmost operand of such a chain, and
