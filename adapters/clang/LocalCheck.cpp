@@ -3818,6 +3818,19 @@ class Checker {
         rd != nullptr && rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation())) {
       std::string n = rd->getQualifiedNameAsString();
       if (n == "std::filesystem::path" || n == "std::filesystem::__cxx11::path") return true;
+      // [time.cal.day.nonmembers] ... [time.cal.ymwdlast.nonmembers]:
+      // a calendar value is written through std::format with a fixed
+      // specification ("{:%F}" and the like), and an invalid value adds
+      // " is not a valid ..."; only integer fields, no code of the program's
+      // own runs.
+      static const std::set<std::string> calendar = {
+          "std::chrono::day",           "std::chrono::month",          "std::chrono::year",
+          "std::chrono::weekday",       "std::chrono::weekday_indexed", "std::chrono::weekday_last",
+          "std::chrono::month_day",     "std::chrono::month_day_last", "std::chrono::month_weekday",
+          "std::chrono::month_weekday_last", "std::chrono::year_month", "std::chrono::year_month_day",
+          "std::chrono::year_month_day_last", "std::chrono::year_month_weekday",
+          "std::chrono::year_month_weekday_last"};
+      if (calendar.contains(n)) return true;
     }
     const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(t->getAsCXXRecordDecl());
     if (spec == nullptr || spec->getTemplateArgs().size() == 0) return false;

@@ -2921,7 +2921,10 @@ ordinary string or character literal, a literal choice, a std::string or
 std::string_view of char, a std::filesystem::path (STN-174; written as
 std::quoted(p.string()), [fs.path.io]), a std::bitset (its bits as '0' and
 '1', [bitset.operators]), a std::complex of float, double or long double
-(`(re,im)`, [complex.ops]), one of the manipulators std::endl,
+(`(re,im)`, [complex.ops]), a calendar value of std::chrono (day, month,
+year, weekday and their combinations: written through std::format
+with a fixed specification, an invalid value with " is not a valid ...",
+[time.cal]), one of the manipulators std::endl,
 std::flush, std::ends, std::hex, std::dec, std::oct, std::boolalpha,
 std::noboolalpha, std::fixed, std::scientific, std::hexfloat,
 std::defaultfloat, std::left, std::right, std::internal, std::showbase,
@@ -3148,8 +3151,9 @@ The calendar types of [time.cal] (day, month, year, weekday,
 year_month_day and the other combinations, last, the literals `2024y` and
 `29d`) are trusted values too: an invalid date is a value with
 `ok() == false`, not undefined behaviour. Time zones (`current_zone`,
-`zoned_time`) read the tz database and are not trusted, nor are `parse`,
-`format` and `operator<<` of the calendar types.
+`zoned_time`) read the tz database and are not trusted, nor are `parse`
+and `format` of the calendar types; `operator<<` into an output stream is
+an output statement (STN-170).
 std::hash of a scalar or a string, std::any and the flat containers
 (flat_set, flat_multiset, flat_map, flat_multimap) are trusted where their
 contract is wide. std::any may hold, and any_cast may take out, only a
