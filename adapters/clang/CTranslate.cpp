@@ -4494,6 +4494,13 @@ class Translator {
       return "(__CPROVER_assert(" + count + " <= " + bound() + ", " + quoted(vectorGrowMessage(seq)) + "), " + h +
              "__assign(&" + o + ", " + count + ", " + x + "))";
     }
+    // assign(first, last) is clear() then insert(begin(), first,
+    // last) ([sequence.reqmts]); the range is not one of o (Stone, and
+    // rangeInsert declines a range of o).
+    if (member == "assign" && nargs == 2 && !c.getArg(first)->getType()->isIntegerType() && path) {
+      TRY(ins, rangeInsert(o, spec, seq, member, "0ul", c.getArg(first), c.getArg(first + 1)));
+      return "(" + o + ".size = 0, (void)" + ins + ")";
+    }
     // resize(n) och resize(n, x).
     if (member == "resize" && (nargs == 1 || nargs == 2)) {
       if (auto big = tooLarge(seq, c.getArg(first))) return fail(*big);
@@ -4865,6 +4872,33 @@ class Translator {
     if (da == nullptr || db == nullptr || da->getDecl() != db->getDecl()) return nullptr;  // samma span-variabel
     return a;
   }
+  // `a.begin(), a.end()` (or cbegin, cend) on the same std::array
+  // variable: the array, otherwise nullptr.
+  const Expr* wholeArray(const Expr* first, const Expr* last) const {
+    auto call = [&](const Expr* e, bool begin) -> const Expr* {
+      for (;;) {
+        e = strip(e);
+        if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(e)) e = m->getSubExpr();
+        else if (const auto* ic = dyn_cast<ImplicitCastExpr>(e); ic != nullptr && ic->getCastKind() == CK_NoOp) e = ic->getSubExpr();
+        else break;
+      }
+      const auto* mc = dyn_cast<CXXMemberCallExpr>(e);
+      if (mc == nullptr || mc->getNumArgs() != 0 || mc->getMethodDecl() == nullptr) return nullptr;
+      std::string name = memberName(*mc->getMethodDecl());
+      if (begin ? (name != "begin" && name != "cbegin") : (name != "end" && name != "cend")) return nullptr;
+      const Expr* object = mc->getImplicitObjectArgument();
+      QualType t = object->getType().getNonReferenceType();
+      if (stdArraySpec(t) == nullptr || ownedArray(t) == nullptr || !stablePath(object)) return nullptr;
+      return object;
+    };
+    const Expr* a = call(first, true);
+    const Expr* b = call(last, false);
+    if (a == nullptr || b == nullptr) return nullptr;
+    const auto* da = dyn_cast<DeclRefExpr>(strip(a));
+    const auto* db = dyn_cast<DeclRefExpr>(strip(b));
+    if (da == nullptr || db == nullptr || da->getDecl() != db->getDecl()) return nullptr;
+    return a;
+  }
   std::expected<Iter, std::string> iterOf(const Expr* e) {
     for (;;) {
       e = strip(e);
@@ -4992,75 +5026,110 @@ class Translator {
                               ") " + o + ".data[" + i + "] = " + o + ".data[" + i + " - 1]; " + o + ".data[" + f +
                               "] = " + x + "; " + o + ".size = " + o + ".size + 1; } " + f + "; })"};
     }
-    // SLV-84: insert(pos, i, j) och insert(pos, {a, b}) ([sequence.reqmts]):
-    // elementen från pos flyttas n steg, sedan kopieras källan in. i och j
-    // pekar inte in i behållaren (Stone, STN-137); en lista är en temporär.
+    // SLV-84: insert(pos, i, j) och insert(pos, {a, b}) ([sequence.reqmts]).
     if (member == "insert" && (nargs == 3 || nargs == 2)) {
       auto px = inThis(mc.getArg(0));
       if (!px) return std::unexpected(px.error());
-      const std::string pos = px->index;
-      std::string src = "pork_es" + k, from, to, decl, range;
-      // Hela en span, insert(pos, s.begin(), s.end()).
-      // Spannet har {size, data} i modellen; det pekar inte in i behållaren
-      // (Stone, STN-137).
-      const Expr* spanObject = nargs == 3 ? wholeSpan(mc.getArg(1), mc.getArg(2)) : nullptr;
-      if (spanObject != nullptr) {
-        const auto* sspec = silverSpanSpec(spanObject->getType().getNonReferenceType());
-        if (sspec == nullptr || !convertible(spanElement(*sspec), optionalValue(*spec)))
-          return fail(seq + "::insert from another element type");
-        TRY(cs, expr(spanObject));
-        TRY(st, cType(spanObject->getType().getNonReferenceType().getUnqualifiedType()));
-        decl = "const " + st + " *" + src + " = &" + cs + "; ";
-        from = "0ul";
-        to = src + "->size";
-      } else if (nargs == 3) {
-        if (iterSpec(mc.getArg(1)->getType()) == nullptr || iterSpec(mc.getArg(2)->getType()) == nullptr)
-          return fail(seq + "::" + member + " with these arguments (not translated yet)");
-        auto ix = iterOf(mc.getArg(1));
-        if (!ix) return std::unexpected(ix.error());
-        auto jx = iterOf(mc.getArg(2));
-        if (!jx) return std::unexpected(jx.error());
-        const ClassTemplateSpecializationDecl* from_spec = sequenceSpec(ix->container->getType());
-        if (from_spec == nullptr || !convertible(optionalValue(*from_spec), optionalValue(*spec)))
-          return fail(seq + "::insert from another element type");
-        TRY(ci, expr(ix->container));
-        TRY(cj, expr(jx->container));
-        if (ci != cj) return fail(seq + "::insert with iterators into different containers");
-        if (ci == o) return fail(seq + "::insert of a range in the same container");
-        TRY(st, cType(ix->container->getType().getNonReferenceType().getUnqualifiedType()));
-        decl = "const " + st + " *" + src + " = &" + ci + "; ";
-        from = ix->index;
-        to = jx->index;
-        range = "__CPROVER_assert(" + l + " <= " + x + " && " + x + " <= " + src + "->size, " +
-                quoted("precondition of '" + seq + "::insert': [i, j) is a valid range") + "); ";
-      } else {
-        const Expr* a = mc.getArg(1)->IgnoreImplicit();
-        if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(a)) a = m->getSubExpr()->IgnoreImplicit();
-        const auto* il = isList(mc.getArg(1)) ? dyn_cast<CXXStdInitializerListExpr>(a) : nullptr;
-        const auto* lst = il != nullptr ? dyn_cast<InitListExpr>(il->getSubExpr()->IgnoreImplicit()) : nullptr;
-        if (lst == nullptr) return fail(seq + "::" + member + " with these arguments (not translated yet)");
-        QualType vt = ctx_.getCanonicalTagType(spec);
-        TRY(st, cType(vt));
-        TRY(list, listSequence(*lst, vt, *spec));
-        decl = st + " pork_esv" + k + " = " + list + "; const " + st + " *" + src + " = &pork_esv" + k + "; ";
-        from = "0ul";
-        to = src + "->size";
-      }
-      TRY(et, cType(optionalValue(*spec)));
-      std::string n = "(" + x + " - " + l + ")";
-      std::string ok = f + " <= " + o + ".size && " + l + " <= " + x + " && " + x + " <= " + src + "->size && " + o +
-                       ".size + " + n + " <= " + bound();
-      return Iter{object, "({ " + decl + "unsigned long " + f + " = " + pos + "; unsigned long " + l +
-                              " = " + from + "; unsigned long " + x + " = " + to + "; __CPROVER_assert(" + f + " <= " + o +
-                              ".size, " + quoted("precondition of '" + seq + "::insert': pos in [begin(), end()]") +
-                              "); " + range + "__CPROVER_assert(" + l + " > " + x + " || " + o + ".size + " + n + " <= " +
-                              bound() + ", " + quoted(vectorGrowMessage(seq)) + "); if (" + ok + ") { for (unsigned long " +
-                              i + " = " + o + ".size; " + i + " > " + f + "; --" + i + ") " + o + ".data[" + i + " - 1 + " +
-                              n + "] = " + o + ".data[" + i + " - 1]; for (unsigned long " + i + " = 0; " + i + " < " + n +
-                              "; ++" + i + ") " + o + ".data[" + f + " + " + i + "] = (" + et + ")" + src + "->data[" + l + " + " + i +
-                              "]; " + o + ".size = " + o + ".size + " + n + "; } " + f + "; })"};
+      TRY(text, rangeInsert(o, *spec, seq, member, px->index, mc.getArg(1), nargs == 3 ? mc.getArg(2) : nullptr));
+      return Iter{object, text};
     }
     return fail(seq + "::" + member + " with these arguments (not translated yet)");
+  }
+
+  // SLV-84: insert the range [first, last), or the list `first` when
+  // last is null, into the sequence o at index pos ([sequence.reqmts]):
+  // elements from pos move n steps, then the source is copied in. The
+  // source is a range of another sequence (not o: Stone, STN-137), a whole
+  // span, a whole std::array, or a literal list. The text has the value of
+  // pos. Shared by insert, the range constructor and assign.
+  std::expected<std::string, std::string> rangeInsert(const std::string& o, const ClassTemplateSpecializationDecl& spec,
+                                                     const std::string& seq, const std::string& member,
+                                                     const std::string& pos, const Expr* first, const Expr* last) {
+    auto isList = [](const Expr* e) {
+      e = e->IgnoreImplicit();
+      if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(e)) e = m->getSubExpr()->IgnoreImplicit();
+      return isa<CXXStdInitializerListExpr>(e);
+    };
+    // SLV-84: insert(pos, i, j) och insert(pos, {a, b}) ([sequence.reqmts]):
+    // elementen från pos flyttas n steg, sedan kopieras källan in. i och j
+    // pekar inte in i behållaren (Stone, STN-137); en lista är en temporär.
+    std::string k = std::to_string(++loops_);
+    std::string f = "pork_ef" + k, l = "pork_el" + k, i = "pork_ei" + k, x = "pork_ex" + k;
+    std::string src = "pork_es" + k, from, to, decl, range;
+    std::string data = src + "->data", size = src + "->size";
+    // Hela en span, insert(pos, s.begin(), s.end()).
+    // Spannet har {size, data} i modellen; det pekar inte in i behållaren
+    // (Stone, STN-137).
+    const Expr* spanObject = last != nullptr ? wholeSpan(first, last) : nullptr;
+    const Expr* arrayObject = last != nullptr ? wholeArray(first, last) : nullptr;
+    if (arrayObject != nullptr) {
+      // the whole of a std::array, `a.begin(), a.end()`: its N
+      // elements. It is another object than the container (Stone).
+      const ConstantArrayType* at = ownedArray(arrayObject->getType().getNonReferenceType());
+      if (at == nullptr || !convertible(at->getElementType(), optionalValue(spec)))
+        return fail(seq + "::" + member + " from another element type");
+      TRY(ca, expr(arrayObject));
+      TRY(st, cType(arrayObject->getType().getNonReferenceType().getUnqualifiedType()));
+      decl = "const " + st + " *" + src + " = &" + ca + "; ";
+      from = "0ul";
+      to = std::to_string(at->getSize().getZExtValue()) + "ul";
+      data = src + "->v";
+      size = to;
+    } else if (spanObject != nullptr) {
+      const auto* sspec = silverSpanSpec(spanObject->getType().getNonReferenceType());
+      if (sspec == nullptr || !convertible(spanElement(*sspec), optionalValue(spec)))
+        return fail(seq + "::" + member + " from another element type");
+      TRY(cs, expr(spanObject));
+      TRY(st, cType(spanObject->getType().getNonReferenceType().getUnqualifiedType()));
+      decl = "const " + st + " *" + src + " = &" + cs + "; ";
+      from = "0ul";
+      to = src + "->size";
+    } else if (last != nullptr) {
+      if (iterSpec(first->getType()) == nullptr || iterSpec(last->getType()) == nullptr)
+        return fail(seq + "::" + member + " with these arguments (not translated yet)");
+      auto ix = iterOf(first);
+      if (!ix) return std::unexpected(ix.error());
+      auto jx = iterOf(last);
+      if (!jx) return std::unexpected(jx.error());
+      const ClassTemplateSpecializationDecl* from_spec = sequenceSpec(ix->container->getType());
+      if (from_spec == nullptr || !convertible(optionalValue(*from_spec), optionalValue(spec)))
+        return fail(seq + "::" + member + " from another element type");
+      TRY(ci, expr(ix->container));
+      TRY(cj, expr(jx->container));
+      if (ci != cj) return fail(seq + "::insert with iterators into different containers");
+      if (ci == o) return fail(seq + "::" + member + " of a range in the same container");
+      TRY(st, cType(ix->container->getType().getNonReferenceType().getUnqualifiedType()));
+      decl = "const " + st + " *" + src + " = &" + ci + "; ";
+      from = ix->index;
+      to = jx->index;
+      range = "__CPROVER_assert(" + l + " <= " + x + " && " + x + " <= " + src + "->size, " +
+              quoted("precondition of '" + seq + "::" + member + "': [i, j) is a valid range") + "); ";
+    } else {
+      const Expr* a = first->IgnoreImplicit();
+      if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(a)) a = m->getSubExpr()->IgnoreImplicit();
+      const auto* il = isList(first) ? dyn_cast<CXXStdInitializerListExpr>(a) : nullptr;
+      const auto* lst = il != nullptr ? dyn_cast<InitListExpr>(il->getSubExpr()->IgnoreImplicit()) : nullptr;
+      if (lst == nullptr) return fail(seq + "::" + member + " with these arguments (not translated yet)");
+      QualType vt = ctx_.getCanonicalTagType(&spec);
+      TRY(st, cType(vt));
+      TRY(list, listSequence(*lst, vt, spec));
+      decl = st + " pork_esv" + k + " = " + list + "; const " + st + " *" + src + " = &pork_esv" + k + "; ";
+      from = "0ul";
+      to = src + "->size";
+    }
+    TRY(et, cType(optionalValue(spec)));
+    std::string n = "(" + x + " - " + l + ")";
+    std::string ok = f + " <= " + o + ".size && " + l + " <= " + x + " && " + x + " <= " + size + " && " + o +
+                     ".size + " + n + " <= " + bound();
+    return std::string("({ " + decl + "unsigned long " + f + " = " + pos + "; unsigned long " + l +
+                            " = " + from + "; unsigned long " + x + " = " + to + "; __CPROVER_assert(" + f + " <= " + o +
+                            ".size, " + quoted("precondition of '" + seq + "::insert': pos in [begin(), end()]") +
+                            "); " + range + "__CPROVER_assert(" + l + " > " + x + " || " + o + ".size + " + n + " <= " +
+                            bound() + ", " + quoted(vectorGrowMessage(seq)) + "); if (" + ok + ") { for (unsigned long " +
+                            i + " = " + o + ".size; " + i + " > " + f + "; --" + i + ") " + o + ".data[" + i + " - 1 + " +
+                            n + "] = " + o + ".data[" + i + " - 1]; for (unsigned long " + i + " = 0; " + i + " < " + n +
+                            "; ++" + i + ") " + o + ".data[" + f + " + " + i + "] = (" + et + ")" + data + "[" + l + " + " + i +
+                            "]; " + o + ".size = " + o + ".size + " + n + "; } " + f + "; })");
   }
 
   // Algoritmer som skriver eller tar ett
@@ -5728,6 +5797,15 @@ class Translator {
         return Text(it->index);
       }
     }
+    // assign(first, last) with iterators of a sequence.
+    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(&c);
+        mc != nullptr && mc->getMethodDecl() != nullptr && memberName(*mc->getMethodDecl()) == "assign" &&
+        mc->getNumArgs() == 2)
+      if (const auto* spec = sequenceSpec(mc->getMethodDecl()->getParent())) {
+        if (!stablePath(mc->getImplicitObjectArgument()))
+          return Text(fail(sequenceName(*spec) + "::assign on a container that is not a variable or field"));
+        return vectorCall(c, *mc->getMethodDecl(), mc->getImplicitObjectArgument(), 0, *spec);
+      }
     if (const auto* mc = dyn_cast<CXXMemberCallExpr>(&c);
         mc != nullptr && mc->getMethodDecl() != nullptr && memberName(*mc->getMethodDecl()) == "replace")
       if (const auto* spec = stringSpec(ctx_.getCanonicalTagType(mc->getMethodDecl()->getParent())))
@@ -7638,6 +7716,17 @@ class Translator {
       if (std::optional<Text> filled = countConstruct(c, *spec)) return *filled;
       // vector{a, b, c} och string{'a', 'b'}: initializer_list-konstruktorn.
       if (std::optional<Text> listed = listConstruct(c, *spec)) return *listed;
+      // T(first, last) is a range inserted into an empty sequence
+      // ([sequence.reqmts]); the allocator as a default argument.
+      if ((c.getNumArgs() == 2 || (c.getNumArgs() == 3 && isa<CXXDefaultArgExpr>(c.getArg(2)))) &&
+          !isa<CXXDefaultArgExpr>(c.getArg(1)) && !c.getArg(0)->getType()->isIntegerType() &&
+          ctx_.hasSameUnqualifiedType(c.getArg(0)->getType(), c.getArg(1)->getType())) {
+        TRY(ct, cType(c.getType()));
+        TRY(z, zero(c.getType()));
+        std::string t = "pork_rc" + std::to_string(++loops_);
+        TRY(ins, rangeInsert(t, *spec, sequenceName(*spec), ctor->getNameAsString(), "0ul", c.getArg(0), c.getArg(1)));
+        return "({ " + ct + " " + t + " = " + z + "; (void)" + ins + "; " + t + "; })";
+      }
       // std::string s = "abc" (och en temporär till const std::string&).
       if (stringSpec(spec) != nullptr && c.getNumArgs() >= 1 && ctor->getNumParams() >= 1)
         if (const StringLiteral* lit = stringLiteralArg(c.getArg(0), ctor->getParamDecl(0)->getType()))

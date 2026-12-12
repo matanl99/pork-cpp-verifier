@@ -889,6 +889,14 @@ pos. The translation shall check that pos is in [begin(), end()], that
 [i, j) is a valid range, and that the new size is at most N (as push_back).
 i and j point into another container of the same element type (Stone,
 STN-137); a list is a temporary sequence.
+The source may also be a whole std::span or a whole std::array (`a.begin(),
+a.end()`, or cbegin and cend, on one variable): its elements, N of them for
+std::array<T, N>. The same insertion gives the range constructor and assign
+([sequence.reqmts]): `T(i, j)` (the allocator a default argument) is the
+range inserted into an empty sequence, and `v.assign(i, j)` is v cleared and
+then the range inserted at its start, with the same checks; a range of v
+itself is declined. Integer arguments keep their own meaning (`T(n,
+x)`, `assign(n, x)`, SLV-47).
 
 SLV-85  Room to grow
 A sequence (std::vector, std::string) and an associative container shall be
