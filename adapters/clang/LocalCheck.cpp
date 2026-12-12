@@ -11823,11 +11823,19 @@ void classShape(const CXXMethodDecl& md, const TrustList& trust, FunctionFacts& 
 // uttryck med samma slags typ (begin()/end(), en annan iterator, it + n),
 // aldrig från `&x` eller data(): stavningen ensam gör inte en pekare till en
 // position i en behållare.
+// An explicit cast (static_cast, functional or C cast) and a braced
+// initializer are judged by their operand, as an assignment is: writing the
+// iterator type in a cast does not make `&x` a position either.
 bool iteratorOrigin(const Expr* e, ASTContext& ctx) {
   e = e->IgnoreParens();
   while (const auto* c = dyn_cast<ImplicitCastExpr>(e)) {
     if (c->getCastKind() != CK_NoOp && c->getCastKind() != CK_LValueToRValue) break;
     e = c->getSubExpr()->IgnoreParens();
+  }
+  if (const auto* c = dyn_cast<ExplicitCastExpr>(e)) return iteratorOrigin(c->getSubExpr(), ctx);
+  if (const auto* il = dyn_cast<InitListExpr>(e)) {
+    if (il->getNumInits() == 0) return true;  // value-initialized: null
+    if (il->getNumInits() == 1) return iteratorOrigin(il->getInit(0), ctx);
   }
   if (e->isNullPointerConstant(ctx, Expr::NPC_ValueDependentIsNotNull)) return true;
   if (const auto* c = dyn_cast<AbstractConditionalOperator>(e))
@@ -11846,6 +11854,12 @@ class IteratorOrigins : public RecursiveASTVisitor<IteratorOrigins> {
   }
   bool VisitBinaryOperator(BinaryOperator* b) {
     if (b->getOpcode() == BO_Assign && isStdIteratorPointer(b->getLHS()->getType())) check(b->getRHS());
+    return true;
+  }
+  // A cast to an iterator type that is used without a variable:
+  // `*(static_cast<It>(&x) + 2)`.
+  bool VisitExplicitCastExpr(ExplicitCastExpr* c) {
+    if (isStdIteratorPointer(c->getType())) check(c);
     return true;
   }
   bool VisitReturnStmt(ReturnStmt* r) {

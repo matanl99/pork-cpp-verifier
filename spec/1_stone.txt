@@ -3107,7 +3107,10 @@ pointer (`std::array<int, 4>::iterator`, STN-39) gets a value (initializer,
 assignment, argument, return), the value shall itself have such a type
 (begin()/end(), another iterator, `it + n`) or be a null pointer: spelling
 `&x` or `a.data()` as an iterator does not make it a position in a
-container, and arithmetic on it is pointer arithmetic.
+container, and arithmetic on it is pointer arithmetic. An explicit cast to
+such a type (`static_cast<It>(&x)`, `It(&x)`, a C cast) and a braced
+initializer (`It p{&x}`) are judged by their operand, wherever the cast
+stands: `*(static_cast<It>(&x) + 2)` is rejected as well.
 
 STN-168  Keys copied into a map
 When a std map (map, multimap, unordered_map, unordered_multimap) gets a new

@@ -9,6 +9,9 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 - A `std::span` member may take part in a self-assignment: `w = w` for a
   struct of a span and a size is Stone (STN-92).
+- A cast or a braced initializer to a std iterator type is judged by its
+  operand: `static_cast<It>(&x)` is no position in a container
+  (STN-167).
 
 ### Silver
 
