@@ -118,6 +118,52 @@ std::set<std::string> hiddenWriters(const FactsMap& facts, const TrustList& trus
   return out;
 }
 
+}  // namespace
+
+namespace {
+
+// What is wrong with a call, in the order demote tries it: first the
+// implementations of a dispatch that are not Stone (one per implementation),
+// then STN-174, STN-128, STN-169, a missing definition and last a called
+// function that is not Stone. Empty: the call holds.
+std::vector<CalleeProblem> problemsOf(const FactsMap& facts, const TrustList& trust, const Implementations& impl,
+                                      const std::vector<std::string>& hiddenCode,
+                                      const std::map<std::string, Verdict>& v, const std::string& calleeUsr,
+                                      const Callee& callee) {
+  std::vector<CalleeProblem> out;
+  for (const std::string& target : dispatchTargets(impl, calleeUsr))
+    if (v.at(target).kind == Kind::notStone)
+      out.push_back({"dispatches to non-stone '" + facts.at(target).name + "'", target});
+  if (!out.empty()) return out;
+  // STN-174: en egen std::error_category i programmet.
+  if (calleeUsr.starts_with(kNoOverridePrefix))
+    if (auto o = impl.find(calleeUsr.substr(kNoOverridePrefix.size())); o != impl.end() && !o->second.empty())
+      return {{"calls '" + callee.name + "', which may run '" + facts.at(o->second.front()).name +
+                   "', the program's own std::error_category (STN-174)",
+               ""}};
+  auto it = v.find(calleeUsr);
+  // STN-128: döljs projektkod för analysen (PORK_ANALYSIS) kan en
+  // deklaration i projektet ha en definition som pork inte ser.
+  if (it == v.end() && !hiddenCode.empty() && callee.inProject && !callee.trusted &&
+      isTrustedWithoutDefinition(callee, trust))
+    return {{"calls '" + callee.name + "', declared in the project, while code is hidden from the analysis with "
+             "PORK_ANALYSIS (" + hiddenCode.front() + "); the trust file does not cover it then",
+             ""}};
+  if (it == v.end() && !isTrustedWithoutDefinition(callee, trust) && threadName(callee.qualifiedName))
+    return {{threadsNotSupported, ""}};
+  if (it == v.end() && !isTrustedWithoutDefinition(callee, trust))
+    return {{"calls '" + callee.name + "' with no definition in the analysed sources" +
+                 (callee.qualifiedName.empty() ? std::string()
+                                               : " (trust it with '" +
+                                                     (callee.qualifiedName.starts_with("output ") && !callee.alias.empty()
+                                                          ? callee.alias
+                                                          : callee.qualifiedName) +
+                                                     "' in a trust file)"),
+             ""}};
+  if (it != v.end() && it->second.kind == Kind::notStone) return {{"calls non-stone '" + callee.name + "'", calleeUsr}};
+  return {};
+}
+
 // Steg 1: degradera Stone-funktioner som anropar något som inte håller. Ett
 // dispatchande anrop håller bara om varje känd implementation håller; okända
 // (utanför källorna) är ett antagande.
@@ -129,39 +175,9 @@ void demote(const FactsMap& facts, const TrustList& trust, const Implementations
     for (const auto& [usr, f] : facts) {
       if (v.at(usr).kind != Kind::stone) continue;
       for (const auto& [calleeUsr, callee] : f.callees) {
-        Reason why;
-        for (const std::string& target : dispatchTargets(impl, calleeUsr))
-          if (v.at(target).kind == Kind::notStone) {
-            why = "dispatches to non-stone '" + facts.at(target).name + "'";
-            break;
-          }
-        // STN-174: en egen std::error_category i programmet.
-        if (calleeUsr.starts_with(kNoOverridePrefix))
-          if (auto o = impl.find(calleeUsr.substr(kNoOverridePrefix.size())); o != impl.end() && !o->second.empty())
-            why = "calls '" + callee.name + "', which may run '" + facts.at(o->second.front()).name +
-                  "', the program's own std::error_category (STN-174)";
-        auto it = v.find(calleeUsr);
-        // STN-128: döljs projektkod för analysen (PORK_ANALYSIS) kan en
-        // deklaration i projektet ha en definition som pork inte ser.
-        if (!why && it == v.end() && !hiddenCode.empty() && callee.inProject && !callee.trusted &&
-            isTrustedWithoutDefinition(callee, trust))
-          why = "calls '" + callee.name + "', declared in the project, while code is hidden from the analysis with "
-                "PORK_ANALYSIS (" + hiddenCode.front() + "); the trust file does not cover it then";
-        else if (!why && it == v.end() && !isTrustedWithoutDefinition(callee, trust) &&
-                 threadName(callee.qualifiedName))
-          why = threadsNotSupported;
-        else if (!why && it == v.end() && !isTrustedWithoutDefinition(callee, trust))
-          why = "calls '" + callee.name + "' with no definition in the analysed sources" +
-                (callee.qualifiedName.empty() ? std::string()
-                                              : " (trust it with '" +
-                                                    (callee.qualifiedName.starts_with("output ") && !callee.alias.empty()
-                                                         ? callee.alias
-                                                         : callee.qualifiedName) +
-                                                    "' in a trust file)");
-        else if (!why && it != v.end() && it->second.kind == Kind::notStone)
-          why = "calls non-stone '" + callee.name + "'";
-        if (why) {
-          v[usr] = Verdict::notStone(*why);
+        std::vector<CalleeProblem> why = problemsOf(facts, trust, impl, hiddenCode, v, calleeUsr, callee);
+        if (!why.empty()) {
+          v[usr] = Verdict::notStone(why.front().text);
           changed = true;
           break;
         }
@@ -205,6 +221,23 @@ void collectAssumptions(const FactsMap& facts, const TrustList& trust, const Imp
 }
 
 }  // namespace
+
+std::map<std::string, std::vector<CalleeProblem>> calleeProblems(const FactsMap& facts, const TrustList& trust,
+                                                                const std::vector<std::string>& hiddenCode,
+                                                                const std::map<std::string, Verdict>& v) {
+  Implementations impl = implementationsOf(facts);
+  std::map<std::string, std::vector<CalleeProblem>> out;
+  for (const auto& [usr, f] : facts) {
+    std::vector<CalleeProblem>& mine = out[usr];
+    for (const auto* calls : {&f.callees, &f.laterCallees})
+      for (const auto& [calleeUsr, callee] : *calls) {
+        if (calls == &f.laterCallees && f.callees.contains(calleeUsr)) continue;
+        for (CalleeProblem& p : problemsOf(facts, trust, impl, hiddenCode, v, calleeUsr, callee))
+          mine.push_back(std::move(p));
+      }
+  }
+  return out;
+}
 
 std::map<std::string, Verdict> classify(const FactsMap& facts, const TrustList& trust,
                                          const std::vector<std::string>& hiddenCode) {

@@ -1,6 +1,7 @@
 #include "Analyse.hpp"
 
 #include "Classify.hpp"
+#include "Reasons.hpp"
 #include "Silver.hpp"
 
 #include <algorithm>
@@ -28,7 +29,7 @@ bool underAny(const std::string& file, const std::string& path, const std::vecto
 
 int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProver* prover,
             unsigned jobs, const std::vector<std::string>& only, OracleMode oracle, bool showFlow, bool warnings,
-            const std::vector<std::string>& silverFunctions) {
+            const std::vector<std::string>& silverFunctions, std::string* reasonsJson) {
   auto facts = source.collect();
   if (!facts) {
     report.error(facts.error());
@@ -65,6 +66,8 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
     }
 
   auto verdict = classify(*facts, trust, source.hiddenCode());
+  // --reasons-out: every reason, from the Stone verdicts (docs/reasons.md).
+  if (reasonsJson != nullptr) *reasonsJson = pork::reasonsJson(*facts, verdict, trust, source.hiddenCode());
   auto inScope = [&](const FunctionFacts& f) { return only.empty() || underAny(f.file, f.path, only); };
 
   // --flow: flödet för Stone-funktioner (docs/bronze.md, steg 1). Bara Stone:

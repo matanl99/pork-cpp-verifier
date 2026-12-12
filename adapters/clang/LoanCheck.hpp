@@ -23,6 +23,9 @@ enum class LoanMode { enforce, report };
 struct LoanOptions {
   LoanMode mode = LoanMode::enforce;
   LoanSummaries summaries;  // std-sammanfattningar (summaries/std.txt + --summaries)
+  // --reasons-out: collect every reason per function (FunctionFacts::reasons).
+  // Kept here because these options reach every visitor; it changes no verdict.
+  bool allReasons = false;
 };
 
 // Lånemodellen för en funktion: platser, lån och sammanfattningar i stället

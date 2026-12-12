@@ -173,6 +173,29 @@ llvm::cl::opt<bool> flowOpt(
 llvm::cl::opt<bool> noWarnings(
     "no-warnings", llvm::cl::desc("Do not warn about statements and conditions without effect (BRZ-7)"),
     llvm::cl::cat(category));
+llvm::cl::opt<std::string> reasonsOut(
+    "reasons-out", llvm::cl::value_desc("file"),
+    llvm::cl::desc("Write every reason why each function is not Stone, one JSON object per line, to this file "
+                   "(docs/reasons.md); the report and the verdicts do not change"),
+    llvm::cl::cat(category));
+
+// --reasons-out: the file is written after the analysis; a failure is an
+// analysis error (exit 2), as for any other output pork cannot write.
+int writeReasons(int rc, const std::string& json) {
+  if (reasonsOut.empty()) return rc;
+  std::error_code ec;
+  llvm::raw_fd_ostream file(reasonsOut, ec);
+  if (!ec) {
+    file << json;
+    file.close();
+    ec = file.error();
+  }
+  if (ec) {
+    llvm::errs() << "error: --reasons-out=" << reasonsOut << ": " << ec.message() << "\n";
+    return pork::analysisFailed;
+  }
+  return rc;
+}
 llvm::cl::opt<bool> flowOracleOpt(
     "flow-oracle",
     llvm::cl::desc("Try to refute --flow with two runs per output part (needs --flow --silver; a test oracle)"),
@@ -361,6 +384,7 @@ int main(int argc, const char** argv) {
   }
 
   pork::LoanOptions loans;
+  loans.allReasons = !reasonsOut.empty();
   if (loansOpt == "report") loans.mode = pork::LoanMode::report;
   else if (loansOpt == "enforce") loans.mode = pork::LoanMode::enforce;
   else {
@@ -424,9 +448,11 @@ int main(int argc, const char** argv) {
     }
   }
   if (!silverOpt) {
-    int rc = pork::analyse(source, trust, report, nullptr, 1, only, pork::OracleMode::off, flowOpt, !noWarnings);
+    std::string json;
+    int rc = pork::analyse(source, trust, report, nullptr, 1, only, pork::OracleMode::off, flowOpt, !noWarnings, {},
+                           reasonsOut.empty() ? nullptr : &json);
     report.finish();
-    return rc;
+    return writeReasons(rc, json);
   }
 
   std::vector<std::string> contracts{PORK_CONTRACTS_DIR "/std.c"};
@@ -573,11 +599,12 @@ int main(int argc, const char** argv) {
     }
   }
   if (noSilverCache || !keepC.empty()) {  // --keep-c: programmen ska faktiskt skrivas
+    std::string json;
     int rc = pork::analyse(source, trust, report, &prover, jobs, only, oracleMode(), flowOpt, !noWarnings,
-                           silverFunctions);
+                           silverFunctions, reasonsOut.empty() ? nullptr : &json);
     evaSummary();
     report.finish();
-    return rc;
+    return writeReasons(rc, json);
   }
 
   std::string dir = silverCache;
@@ -591,12 +618,13 @@ int main(int argc, const char** argv) {
     dir = std::string(home);
   }
   pork::CachingProver cached(prover, {dir, silverSlow});
+  std::string json;
   int rc = pork::analyse(source, trust, report, &cached, jobs, only, oracleMode(), flowOpt, !noWarnings,
-                         silverFunctions);
+                         silverFunctions, reasonsOut.empty() ? nullptr : &json);
   evaSummary();
   if (cached.hits() + cached.misses() > 0)
     llvm::errs() << "pork: silver: " << cached.hits() << " of " << cached.hits() + cached.misses()
                  << " from cache (" << dir << ")\n";
   report.finish();  // SLV-89: raden om funktionerna utan svar står sist
-  return rc;
+  return writeReasons(rc, json);
 }

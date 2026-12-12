@@ -1485,6 +1485,11 @@ class Checker {
   Checker(TypeRules& types, std::map<std::string, Callee>& callees)
       : types_(types), callees_(callees) {}
 
+  // --reasons-out: statements and steps after the first obstacle are checked
+  // too, and their reasons go to `out`. The first reason is still the one
+  // returned, so the verdict does not change.
+  void collectAll(std::vector<std::string>* out) { collect_ = out; }
+
   // Skalärer i `fd` som får deklareras utan initierare: clangs analys av
   // oinitierade värden har körts, och `maybe` är de som kan läsas otilldelade.
   void allowUnassigned(const FunctionDecl& fd, std::set<const VarDecl*> maybe,
@@ -1704,12 +1709,25 @@ class Checker {
         break;
       }
     }
+    Reason first;
     for (; it != cs->body_end(); ++it)
-      if (auto r = stmt(*it)) return r;
-    return std::nullopt;
+      if (note(first, stmt(*it))) return first;
+    return first;
   }
 
   Reason stmt(const Stmt* s) { return stmtImpl(withoutHints(s)); }
+
+  // The first reason is kept and returned; with collect_ the later ones are
+  // recorded and the caller goes on. True: stop here (no collection).
+  bool note(Reason& first, Reason r) {
+    if (!r) return false;
+    if (!first) {
+      first = std::move(r);
+      return collect_ == nullptr;
+    }
+    collect_->push_back(*r);
+    return false;
+  }
 
  private:
   Reason stmtImpl(const Stmt* s) {
@@ -1731,9 +1749,10 @@ class Checker {
     }
 
     if (const auto* cs = dyn_cast<CompoundStmt>(s)) {
+      Reason first;
       for (const Stmt* child : cs->body())
-        if (auto r = stmt(child)) return r;
-      return std::nullopt;
+        if (note(first, stmt(child))) return first;
+      return first;
     }
     if (isa<NullStmt, BreakStmt, ContinueStmt>(s)) return std::nullopt;
     if (const auto* rs = dyn_cast<ReturnStmt>(s)) {
@@ -2473,9 +2492,13 @@ class Checker {
 
   // Första icke-tomma orsaken, i ordning (till skillnad från all()).
   template <typename... F>
-  static Reason inOrder(F... fs) {
+  Reason inOrder(F... fs) {
     Reason out;
-    ((out = out ? out : fs()), ...);
+    auto step = [&](auto& f) {
+      if (out && collect_ == nullptr) return;
+      note(out, f());
+    };
+    (step(fs), ...);
     return out;
   }
 
@@ -7156,6 +7179,7 @@ class Checker {
   }
 
   TypeRules& types_;
+  std::vector<std::string>* collect_ = nullptr;  // --reasons-out, se collectAll
   std::vector<DispatchCall>* dispatchCalls_ = nullptr;
   std::map<std::string, Callee>& callees_;
   UserCodeScan userCode_{types_.context().getSourceManager()};  // STN-67
@@ -8511,7 +8535,7 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
                      std::set<std::string>& assumedTypes,
                      std::vector<DispatchCall>* dispatchCalls, const LoanSummaries* summaries,
                      bool* writesHidden, std::map<std::string, std::string>* readOnlyCalls,
-                     std::vector<FunctionFacts::OutCall>* outCalls) {
+                     std::vector<FunctionFacts::OutCall>* outCalls, std::vector<std::string>* all) {
   // Mönstret (beroende kod) klassas inte; instanserna klassas var för sig.
   if (fd.isTemplated()) return "template pattern (classified per instantiation)";
   if (isInterfaceContract(fd)) {
@@ -8544,9 +8568,18 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
   if (fd.hasBody() && lambdaFallsOff(fd.getBody()))
     return std::string("the end of a lambda can be reached without a return");
 
+  // From here on, with `all` (--reasons-out) every step runs and each reason
+  // is recorded; `first` is what the function returns, as without `all`.
+  Reason first;
+  auto stop = [&](Reason r) {
+    if (!r) return false;
+    if (all != nullptr) all->push_back(*r);
+    if (!first) first = std::move(r);
+    return all == nullptr;
+  };
   TypeRules types(fd.getASTContext(), trust, assumedTypes, summaries);
   if (const auto* md = dyn_cast<CXXMethodDecl>(&fd))
-    if (auto r = types.methodReason(*md)) return r;
+    if (stop(types.methodReason(*md))) return first;
 
   // Returtyp: värdetyp, eller `const T&` (T värdetyp) som pekar in i *this
   // (const metod) eller en const&-parameter, se Checker::refReturnSource.
@@ -8556,10 +8589,11 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
   const ParmVarDecl* streamReturn = nullptr;
   QualType pointee = ret->getPointeeType();  // referens eller pekare
   if (!pointee.isNull() && (ret->isLValueReferenceType() || ret->isPointerType()) && pointee.isConstQualified()) {
-    if (const auto* md = dyn_cast<CXXMethodDecl>(&fd); md != nullptr && md->isInstance() && !md->isConst())
-      return "return type " + types.typeName(ret) + " needs a const method";
-    if (auto w = types.whyNotValue(pointee.getUnqualifiedType()))
-      return "return type " + types.typeName(ret) + *w;
+    if (const auto* md = dyn_cast<CXXMethodDecl>(&fd); md != nullptr && md->isInstance() && !md->isConst()) {
+      if (stop("return type " + types.typeName(ret) + " needs a const method")) return first;
+    } else if (auto w = types.whyNotValue(pointee.getUnqualifiedType())) {
+      if (stop("return type " + types.typeName(ret) + *w)) return first;
+    }
     (ret->isPointerType() ? pointerReturn : refReturn) = true;
   } else if (returnsThis(fd)) {
     thisReturn = true;  // STN-73: bara `return *this;`, se Checker
@@ -8567,20 +8601,23 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
     streamReturn = fd.getParamDecl(0);  // STN-170, se Checker::streamReturnSource
   } else if (returnsMemberRef(fd)) {
     if (auto w = types.whyNotValue(pointee.getUnqualifiedType()))  // STN-76
-      return "return type " + types.typeName(ret) + *w;
+      if (stop("return type " + types.typeName(ret) + *w)) return first;
     memberRef = true;
   } else if (!ret->isVoidType()) {
-    if (auto w = types.whyNotValue(ret)) return "return type " + types.typeName(ret) + *w;
+    if (auto w = types.whyNotValue(ret))
+      if (stop("return type " + types.typeName(ret) + *w)) return first;
   }
 
   for (const ParmVarDecl* p : fd.parameters()) {
     if (isOutputStreamRef(p->getType())) continue;  // STN-170: en utström
     if (isInputStreamRef(p->getType())) continue;   // STN-171: en inström
     if (isIOStreamRef(p->getType())) continue;      // STN-171 del 3: båda hållen
-    if (auto r = types.paramReason(*p)) return r;
+    if (stop(types.paramReason(*p))) return first;
   }
 
   Checker checker(types, callees);
+  std::vector<std::string> later;  // the checker's reasons after its first one
+  if (all != nullptr) checker.collectAll(&later);
   checker.recordDispatchCalls(dispatchCalls);
   Checker::Effects effects;
   checker.recordEffects(&effects);
@@ -8591,7 +8628,7 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
   if (memberRef) checker.allowMemberRef();
   if (const auto* md = dyn_cast<CXXMethodDecl>(&fd))  // STN-173
     if (auto v = viewOf(*md->getParent(), types.trust())) {
-      if (auto r = viewMemberProblem(*md, *v)) return r;
+      if (stop(viewMemberProblem(*md, *v))) return first;
       if (matchesViewMember(*md, *v)) checker.allowViewField(*md, *v);
     }
   LocalInit init = localInitialization(fd, summaries);
@@ -8603,26 +8640,37 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
     if (init.cfg)
       for (const VarDecl* v : init.aliasScalars) maybe->erase(v);
     std::optional<std::set<const UnaryOperator*>> early = addressBeforeAssigned(fd);
-    if (!early) return std::string("cannot decide where locals without initializer are assigned");
-    checker.allowUnassigned(fd, std::move(*maybe), std::move(*early));
-    if (init.cfg) checker.allowAliasInit(init.aliasAddresses, init.aliasCaptures);
+    if (!early) {
+      if (stop(std::string("cannot decide where locals without initializer are assigned"))) return first;
+    } else {
+      checker.allowUnassigned(fd, std::move(*maybe), std::move(*early));
+      if (init.cfg) checker.allowAliasInit(init.aliasAddresses, init.aliasCaptures);
+    }
   }
   if (init.cfg) checker.allowOutInit(init.structs, init.outArgs, init.why);
   checker.setLiveness(fd, liveAfterStatements(fd));
   if (const auto* ctor = dyn_cast<CXXConstructorDecl>(&fd))
-    if (auto r = checker.ctorInits(*ctor)) return r;
+    if (stop(checker.ctorInits(*ctor))) return first;
   for (const ParmVarDecl* p : fd.parameters())  // STN-68: värdeparametrar förstörs
-    if (auto r = checker.destroyed(p->getType())) return r;
+    if (stop(checker.destroyed(p->getType()))) return first;
   if (const auto* dtor = dyn_cast<CXXDestructorDecl>(&fd))
-    if (auto r = checker.destroyedMembers(*dtor->getParent())) return r;
-  if (auto r = checker.body(fd.getBody(), &fd)) return r;
+    if (stop(checker.destroyedMembers(*dtor->getParent()))) return first;
+  if (stop(checker.body(fd.getBody(), &fd))) return first;
+  if (all != nullptr) all->insert(all->end(), later.begin(), later.end());
   {
     IteratorOrigins origins(fd.getASTContext(), fd.getReturnType());
     origins.TraverseStmt(fd.getBody());
-    if (origins.reason) return origins.reason;
+    if (stop(origins.reason)) return first;
   }
-  Reason r = cfgAccounting(fd, callees);
-  if (!r) r = streamDirections(fd);  // STN-171 del 3
+  // The accounting (G1) checks that a rule looked at each part of the
+  // function. After a reason, the rest of that statement was never looked at,
+  // so with --reasons-out it would only repeat the reasons found: it runs only
+  // when there is none.
+  if (!first && stop(cfgAccounting(fd, callees))) return first;
+  if (stop(streamDirections(fd))) return first;  // STN-171 del 3
+  Reason r = first;
+  // Only for a function without reasons: the checks between functions
+  // (Classify) use these, and they must not change with --reasons-out.
   if (!r) {
     if (writesHidden != nullptr) *writesHidden = effects.writesHidden;
     if (readOnlyCalls != nullptr) *readOnlyCalls = std::move(effects.readOnlyCalls);

@@ -22,6 +22,7 @@ configure_file(core/StdSummaries.cpp.in ${CMAKE_CURRENT_BINARY_DIR}/generated/St
 
 add_library(pork_core STATIC
   core/Classify.cpp
+  core/Reasons.cpp
   core/Analyse.cpp
   core/Silver.cpp
   core/LoanSummaries.cpp
@@ -202,6 +203,12 @@ add_test(NAME corpus_rules
 # Samma korpus med ESBMC som bevisare (Silver-fallen hoppas över utan esbmc).
 add_test(NAME corpus_loans
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_loans.py
+          $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR}/corpus)
+
+# --reasons-out (docs/reasons.md): the same report with and without the flag,
+# today's reason first, a deterministic file, and the `// reasons:` lines.
+add_test(NAME corpus_reasons
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_reasons.py
           $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR}/corpus)
 
 # --jobs: TU:er analyseras parallellt, domarna ska vara desamma som i en tråd.

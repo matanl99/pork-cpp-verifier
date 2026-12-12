@@ -1,0 +1,194 @@
+#include "Reasons.hpp"
+
+#include "Classify.hpp"
+
+#include <algorithm>
+#include <regex>
+#include <tuple>
+
+namespace pork {
+
+namespace {
+
+// Ordered: the first pattern that matches the whole text gives the kind and
+// the rule that the check enforces (spec/1_stone.txt). A rule id in the text
+// wins over that; "?" where neither says one.
+struct KindRule {
+  const char* kind;
+  const char* pattern;
+  const char* rule;
+};
+const KindRule kKinds[] = {
+    {"not-analysed", "^checks between functions not run", "?"},
+    {"loans", "^loans: ", "STN-62"},
+    {"preprocessor", "under a condition on|the compiler macro|another compiler may see", "STN-131"},
+    {"odr", "one definition rule|defined differently in the translation units", "STN-94"},
+    {"threads", "^threads are not supported", "STN-169"},
+    {"hidden-code", "hidden from the analysis with PORK_ANALYSIS", "STN-128"},
+    {"error-category", "std::error_category", "STN-174"},
+    {"no-definition", "with no definition in the analysed sources", "?"},
+    {"field-type", "^member of non-object type", "STN-7"},
+    {"parameter-type", "^parameter '[^']*' (has type|is)", "STN-12"},
+    {"return-type", "^return type ", "STN-9"},
+    {"local-type", "^local variable '[^']*' has type", "STN-14"},
+    {"global", "static storage|thread storage|thread_local", "STN-22"},
+    {"pointer-arithmetic", "pointer arithmetic|pointer ordering", "STN-39"},
+    {"side-effect", "side effect inside expression", "STN-20"},
+    {"expression-type", "^expression of type", "STN-18"},
+    {"variadic", "variadic", "STN-5"},
+    {"exception", "\\bthrow|\\btry\\b|\\bcatch\\b|exception", "?"},
+    {"unsupported", "^unsupported ", "?"},
+};
+
+std::string jsonString(const std::string& s) {
+  std::string out = "\"";
+  for (unsigned char c : s) {
+    switch (c) {
+      case '"': out += "\\\""; break;
+      case '\\': out += "\\\\"; break;
+      case '\n': out += "\\n"; break;
+      case '\t': out += "\\t"; break;
+      case '\r': out += "\\r"; break;
+      default:
+        if (c < 0x20) {
+          static const char* hex = "0123456789abcdef";
+          out += "\\u00";
+          out += hex[c >> 4];
+          out += hex[c & 15];
+        } else {
+          out += static_cast<char>(c);
+        }
+    }
+  }
+  return out + "\"";
+}
+
+std::string place(const FunctionFacts& f) {
+  return f.file + ":" + std::to_string(f.line) + ":" + std::to_string(f.column);
+}
+
+std::string verdictWord(const Verdict& v) {
+  switch (v.kind) {
+    case Verdict::Kind::trusted: return "trusted";
+    case Verdict::Kind::notStone: return "not-stone";
+    default: return "stone";
+  }
+}
+
+bool demotedByCallee(const std::string& reason) {
+  return reason.starts_with("calls non-stone '") || reason.starts_with("dispatches to non-stone '");
+}
+
+void add(std::vector<std::string>& list, const std::string& text) {
+  if (std::ranges::find(list, text) == list.end()) list.push_back(text);
+}
+
+// The text for a function whose own checks rejected it: the checks between
+// functions (classify) only run for functions without own reasons.
+constexpr const char* kBetweenFunctions =
+    "checks between functions not run: the function has reasons of its own (STN-17 out-parameters of calls, "
+    "STN-55 aliasing in dispatching calls, STN-109 hidden writes, STN-89 kept owners)";
+
+}  // namespace
+
+ReasonInfo describeReason(const std::string& text) {
+  static const std::vector<std::regex> patterns = [] {
+    std::vector<std::regex> out;
+    for (const KindRule& k : kKinds) out.emplace_back(k.pattern);
+    return out;
+  }();
+  ReasonInfo info;
+  for (std::size_t i = 0; i < std::size(kKinds); ++i)
+    if (const KindRule& k = kKinds[i]; std::regex_search(text, patterns[i])) {
+      info.kind = k.kind;
+      info.rule = k.rule;
+      break;
+    }
+  if (info.kind.empty()) {
+    info.kind = "other";
+    info.rule = "?";
+  }
+  static const std::regex id("\\b(STN|SLV|BRZ)-[0-9]+\\b");
+  if (std::smatch m; info.kind != "not-analysed" && std::regex_search(text, m, id)) info.rule = m.str();
+  static const std::regex field("field '([^']+)' of ([^ ()]+(?:<[^()]*>)?)");
+  for (auto it = std::sregex_iterator(text.begin(), text.end(), field); it != std::sregex_iterator(); ++it) {
+    if (info.field.empty()) {
+      info.field = (*it)[1];
+      info.cls = (*it)[2];
+    }
+    info.innerField = (*it)[1];
+    info.innerClass = (*it)[2];
+  }
+  static const std::regex condition("under a condition on ([A-Za-z_][A-Za-z_0-9]*)");
+  static const std::regex compilerMacro("the compiler macro '([A-Za-z_][A-Za-z_0-9]*)'");
+  if (std::smatch m; std::regex_search(text, m, condition) || std::regex_search(text, m, compilerMacro))
+    info.macro = m[1];
+  return info;
+}
+
+std::string reasonsJson(const FactsMap& facts, const std::map<std::string, Verdict>& verdicts, const TrustList& trust,
+                        const std::vector<std::string>& hiddenCode) {
+  std::map<std::string, std::vector<CalleeProblem>> problems = calleeProblems(facts, trust, hiddenCode, verdicts);
+  std::vector<const std::pair<const std::string, FunctionFacts>*> order;
+  for (const auto& kv : facts) order.push_back(&kv);
+  std::ranges::sort(order, [](const auto* a, const auto* b) {
+    return std::tie(a->second.file, a->second.line, a->second.column, a->second.name, a->first) <
+           std::tie(b->second.file, b->second.line, b->second.column, b->second.name, b->first);
+  });
+
+  // id: name@place, and #2, #3 ... for further functions shown with the same
+  // name and place (lambdas, instances that print alike), in the sorted order.
+  std::map<std::string, std::string> ids;
+  std::map<std::string, int> seen;
+  for (const auto* kv : order) {
+    std::string id = kv->second.name + "@" + place(kv->second);
+    int n = ++seen[id];
+    ids[kv->first] = n == 1 ? id : id + "#" + std::to_string(n);
+  }
+
+  std::string out;
+  for (const auto* kv : order) {
+    const std::string& usr = kv->first;
+    const FunctionFacts& f = kv->second;
+    const Verdict& v = verdicts.at(usr);
+    std::vector<std::string> reasons;
+    std::vector<std::string> callees;  // usr
+    if (v.kind != Verdict::Kind::trusted) {
+      // Today's reason first (the one on stdout), or its callee.
+      if (v.kind == Verdict::Kind::notStone && !demotedByCallee(v.reason)) add(reasons, v.reason);
+      if (f.local) add(reasons, *f.local);
+      for (const std::string& r : f.reasons) add(reasons, r);
+      for (const CalleeProblem& p : problems.at(usr)) {
+        if (p.usr.empty()) {
+          add(reasons, p.text);
+        } else if (std::ranges::find(callees, p.usr) == callees.end()) {
+          bool cause = v.kind == Verdict::Kind::notStone && p.text == v.reason;
+          if (cause) callees.insert(callees.begin(), p.usr);
+          else callees.push_back(p.usr);
+        }
+      }
+      if (f.local) add(reasons, kBetweenFunctions);
+    }
+    out += "{\"name\": " + jsonString(f.name) + ", \"loc\": " + jsonString(place(f)) +
+           ", \"verdict\": " + jsonString(verdictWord(v)) + ", \"reasons\": [";
+    for (std::size_t i = 0; i < reasons.size(); ++i) {
+      ReasonInfo info = describeReason(reasons[i]);
+      out += i == 0 ? "" : ", ";
+      out += "{\"rule\": " + jsonString(info.rule) + ", \"kind\": " + jsonString(info.kind) +
+             ", \"text\": " + jsonString(reasons[i]);
+      if (!info.field.empty())
+        out += ", \"field\": " + jsonString(info.field) + ", \"class\": " + jsonString(info.cls) +
+               ", \"inner_field\": " + jsonString(info.innerField) + ", \"inner_class\": " + jsonString(info.innerClass);
+      if (!info.macro.empty()) out += ", \"macro\": " + jsonString(info.macro);
+      out += "}";
+    }
+    out += "], \"callees\": [";
+    for (std::size_t i = 0; i < callees.size(); ++i) {
+      out += (i == 0 ? "" : ", ") + jsonString(ids.at(callees[i]));
+    }
+    out += "], \"id\": " + jsonString(ids.at(usr)) + "}\n";
+  }
+  return out;
+}
+
+}  // namespace pork

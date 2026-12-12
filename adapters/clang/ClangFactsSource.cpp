@@ -248,25 +248,43 @@ class CompilerMacros : public PPCallbacks {
 class CompilerDependence : public RecursiveASTVisitor<CompilerDependence> {
  public:
   CompilerDependence(const SourceManager& sm, const CompilerCode& code) : sm_(sm), code_(code) {}
+  // --reasons-out: every finding, the one of() returns first.
+  std::vector<std::string> all(const FunctionDecl& fd) {
+    all_.emplace();
+    std::optional<std::string> first = of(fd);
+    std::vector<std::string> out = std::move(*all_);
+    all_.reset();
+    if (first && (out.empty() || out.front() != *first)) out.insert(out.begin(), *first);
+    return out;
+  }
   std::optional<std::string> of(const FunctionDecl& fd) {
     if (code_.groups.empty()) return std::nullopt;
+    // With all_, a finding is recorded and the search goes on.
+    auto keep = [&](std::string why) -> std::optional<std::string> {
+      if (!all_) return why;
+      if (std::ranges::find(*all_, why) == all_->end()) all_->push_back(why);
+      if (!first_) first_ = why;
+      return std::nullopt;
+    };
+    first_.reset();
     SourceRange r = fd.getSourceRange();
     SourceLocation b = sm_.getExpansionLoc(r.getBegin()), e = sm_.getExpansionLoc(r.getEnd());
-    if (const CompilerCode::Group* g = code_.groupAt(sm_, b)) return said(*g, "is written in");
+    if (const CompilerCode::Group* g = code_.groupAt(sm_, b))
+      if (auto r = keep(said(*g, "is written in"))) return r;
     if (sm_.getFileID(b) == sm_.getFileID(e)) {
       FileID f = sm_.getFileID(b);
       unsigned lo = sm_.getFileOffset(b), hi = sm_.getFileOffset(e);
       for (const CompilerCode::Group& g : code_.groups)
-        if (g.file == f && g.begin <= hi && lo <= g.end) return said(g, "is written in");
+        if (g.file == f && g.begin <= hi && lo <= g.end)
+          if (auto r = keep(said(g, "is written in"))) return r;
       for (const CompilerCode::Use& u : code_.uses)
         if (sm_.getFileID(u.at) == f && lo <= sm_.getFileOffset(u.at) && sm_.getFileOffset(u.at) <= hi)
-          return u.name == u.macro
-                     ? "uses the compiler macro '" + u.name + "' (" + u.where +
-                           "): another compiler may see another value than the analysis"
-                     : "uses macro '" + u.name + "', defined under a condition on " + u.macro + " (" + u.where +
-                           "): another compiler may see other code than the analysis";
-    } else if (code_.groupAt(sm_, b) != nullptr) {
-      return said(*code_.groupAt(sm_, b), "is written in");
+          if (auto r = keep(u.name == u.macro
+                                ? "uses the compiler macro '" + u.name + "' (" + u.where +
+                                      "): another compiler may see another value than the analysis"
+                                : "uses macro '" + u.name + "', defined under a condition on " + u.macro + " (" +
+                                      u.where + "): another compiler may see other code than the analysis"))
+            return r;
     }
     found_.reset();
     seen_.clear();
@@ -277,7 +295,7 @@ class CompilerDependence : public RecursiveASTVisitor<CompilerDependence> {
         if (init->getInit() != nullptr) TraverseStmt(init->getInit());
     for (const ParmVarDecl* p : fd.parameters()) note(declOfType(p->getType()));
     note(declOfType(fd.getReturnType()));
-    return found_;
+    return first_ ? first_ : found_;  // first_ is only set with all_
   }
   bool VisitDeclRefExpr(DeclRefExpr* e) { note(e->getDecl()); return true; }
   bool VisitMemberExpr(MemberExpr* e) { note(e->getMemberDecl()); return true; }
@@ -299,7 +317,7 @@ class CompilerDependence : public RecursiveASTVisitor<CompilerDependence> {
     return t->getAsTagDecl();
   }
   void note(const Decl* d) {
-    if (found_ || d == nullptr) return;
+    if ((found_ && !all_) || d == nullptr) return;
     if (const auto* fd = dyn_cast<FunctionDecl>(d))  // det anropade har egen dom
       if (fd->getDefinition() != nullptr) d = fd->getDefinition();
     // CF6: en egen post: fältens typer, arraygränser och initierare, baser
@@ -312,19 +330,21 @@ class CompilerDependence : public RecursiveASTVisitor<CompilerDependence> {
         if (const TypeSourceInfo* ts = f->getTypeSourceInfo()) TraverseTypeLoc(ts->getTypeLoc());
         if (f->hasInClassInitializer() && f->getInClassInitializer() != nullptr)
           TraverseStmt(f->getInClassInitializer());
-        if (found_) return;
+        if (found_ && !all_) return;
       }
       for (const CXXBaseSpecifier& b : def->bases()) note(declOfType(b.getType()));
-      if (found_) return;
+      if (found_ && !all_) return;
     }
     if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(d))
       for (const TemplateArgument& a : spec->getTemplateArgs().asArray())
         if (a.getKind() == TemplateArgument::Type) note(declOfType(a.getAsType()));
-    if (found_) return;
+    if (found_ && !all_) return;
     if (const CompilerCode::Group* g = code_.groupAt(sm_, d->getLocation())) {
       std::string what = "'" + (isa<NamedDecl>(d) ? cast<NamedDecl>(d)->getQualifiedNameAsString() : std::string("?")) + "'";
-      found_ = "uses " + what + ", declared under a condition on " + g->macro + " (" + g->where +
-               "): another compiler may see other code than the analysis";
+      std::string why = "uses " + what + ", declared under a condition on " + g->macro + " (" + g->where +
+                        "): another compiler may see other code than the analysis";
+      if (!found_) found_ = why;
+      if (all_ && std::ranges::find(*all_, why) == all_->end()) all_->push_back(why);
     }
   }
   static std::string said(const CompilerCode::Group& g, const char* how) {
@@ -334,6 +354,8 @@ class CompilerDependence : public RecursiveASTVisitor<CompilerDependence> {
   const SourceManager& sm_;
   const CompilerCode& code_;
   std::optional<std::string> found_;
+  std::optional<std::string> first_;                // with all_: the first finding before the body
+  std::optional<std::vector<std::string>> all_;     // --reasons-out
   std::set<const Decl*> seen_;
 };
 
@@ -463,10 +485,25 @@ class Visitor : public RecursiveASTVisitor<Visitor> {
       f.misplacedDepends = !f.misplacedAt.empty();
     }
     // STN-131: kod som en annan kompilator ser annorlunda.
-    if (!f.trusted) f.local = CompilerDependence(ctx_.getSourceManager(), compiler_).of(*fd);
-    if (!f.trusted && !f.local)  // betrodd: kroppen ignoreras
+    if (!f.trusted && !loans_.allReasons) f.local = CompilerDependence(ctx_.getSourceManager(), compiler_).of(*fd);
+    if (!f.trusted && loans_.allReasons) {
+      f.reasons = CompilerDependence(ctx_.getSourceManager(), compiler_).all(*fd);
+      if (!f.reasons.empty()) f.local = f.reasons.front();
+    }
+    if (!f.trusted && !f.local) {  // betrodd: kroppen ignoreras
+      std::vector<std::string> rules;
       f.local = checkFunction(*fd, trust_, f.callees, f.assumedTypes, &f.dispatchCalls, &loans_.summaries,
-                              &f.writesHidden, &f.readOnlyCalls, &f.outCalls);
+                              &f.writesHidden, &f.readOnlyCalls, &f.outCalls, loans_.allReasons ? &rules : nullptr);
+      f.reasons.insert(f.reasons.end(), rules.begin(), rules.end());
+    } else if (!f.trusted && loans_.allReasons) {
+      // The preprocessor rejected it: the rules run only for the list, with
+      // their own maps, so that no fact the verdicts use changes.
+      std::vector<std::string> rules;
+      std::set<std::string> types;
+      (void)checkFunction(*fd, trust_, f.laterCallees, types, nullptr, &loans_.summaries, nullptr, nullptr, nullptr,
+                          &rules);
+      f.reasons.insert(f.reasons.end(), rules.begin(), rules.end());
+    }
     if (!f.trusted) f.paramInit = parameterInitialization(*fd, &loans_.summaries);
     if (const auto* md = dyn_cast<CXXMethodDecl>(fd); md != nullptr && md->isInstance()) classShape(*md, trust_, f);
     if (!f.trusted) {
@@ -483,6 +520,7 @@ class Visitor : public RecursiveASTVisitor<Visitor> {
         f.loans = model;
         f.rulesRejected = f.local.has_value();
       }
+      if (loans_.allReasons && model) f.reasons.push_back("loans: " + *model);
       if (!f.local && model) f.local = "loans: " + *model;
       if (!f.local) f.requirements = loanContext_.requirements(*fd);
       if (!f.local) f.keptOwners = loanContext_.keptOwnerParams(*fd);

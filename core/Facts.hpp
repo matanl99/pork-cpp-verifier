@@ -201,6 +201,12 @@ struct FunctionFacts {
   };
   std::vector<Site> otherSites;
   Reason local;                          // brott mot delmängden i själva funktionen
+  // --reasons-out: every own reason (preprocessor, rules, loan model) in that
+  // order; the first is `local` when `local` is set. Empty without the flag.
+  std::vector<std::string> reasons;
+  // --reasons-out: the rules ran after the preprocessor had already rejected
+  // the function; these are the callees they saw (`callees` stays as before).
+  std::map<std::string, Callee> laterCallees;
   // --loans=report: lånemodellens dom (Reason: tom = godkänd) och om
   // reglerna (LocalCheck) avvisade, var för sig. nullopt = inte rapporterat.
   // Stone-domen (`local`) innehåller alltid båda.

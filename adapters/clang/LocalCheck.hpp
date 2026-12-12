@@ -29,7 +29,11 @@ Reason checkFunction(const clang::FunctionDecl& fd, const TrustList& trust,
                      const LoanSummaries* summaries = nullptr,
                      bool* writesHidden = nullptr,
                      std::map<std::string, std::string>* readOnlyCalls = nullptr,
-                     std::vector<pork::FunctionFacts::OutCall>* outCalls = nullptr);
+                     std::vector<pork::FunctionFacts::OutCall>* outCalls = nullptr,
+                     std::vector<std::string>* all = nullptr);
+// `all` (--reasons-out): every reason the checks find, the returned one first
+// (the steps after the first obstacle run too). The return value is the same
+// with and without it.
 
 // STN-17: för varje T&-parameter av en skalär eller en struct med
 // skalära fält: "" om funktionen skriver hela på varje normal väg innan den

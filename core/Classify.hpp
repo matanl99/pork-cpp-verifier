@@ -29,4 +29,18 @@ namespace pork {
 std::map<std::string, Verdict> classify(const FactsMap& facts, const TrustList& trust,
                                          const std::vector<std::string>& hiddenCode = {});
 
+// --reasons-out: what is wrong with each call of each function (its callees,
+// and the calls the rules saw after the preprocessor had rejected it), with
+// the verdicts `v` from classify(), each in the order classify tries it.
+// `usr` names a function in `facts` whose own verdict is the cause ("calls
+// non-stone", "dispatches to non-stone"); empty when the text is the whole
+// reason (a missing definition, threads, STN-128, STN-174).
+struct CalleeProblem {
+  std::string text;
+  std::string usr;
+};
+std::map<std::string, std::vector<CalleeProblem>> calleeProblems(const FactsMap& facts, const TrustList& trust,
+                                                                const std::vector<std::string>& hiddenCode,
+                                                                const std::map<std::string, Verdict>& v);
+
 }  // namespace pork

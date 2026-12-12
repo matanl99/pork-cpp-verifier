@@ -31,7 +31,7 @@ enum class OracleMode { off, on, selfTest };
 int analyse(IFactsSource& source, const TrustList& trust, IReport& report,
             IProver* prover = nullptr, unsigned jobs = 1, const std::vector<std::string>& only = {},
             OracleMode oracle = OracleMode::off, bool showFlow = false, bool warnings = true,
-            const std::vector<std::string>& silverFunctions = {});
+            const std::vector<std::string>& silverFunctions = {}, std::string* reasonsJson = nullptr);
 
 // Namnet utan mallargument: "Box<int>::get" -> "Box::get". Operatorerna <,
 // <<, <= och <=> står kvar.
