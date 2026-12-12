@@ -6426,15 +6426,36 @@ class LoanChecker {
   // (a view's `const char* data_`, stored in a view, which has no char): the
   // held objects are not the target object nor part of it, so storing them
   // in it (a copy assignment `data_ = o.data_` with o possibly *this), or
-  // writing its fields, is no self-reference (STN-92).
+  // writing its fields, is no self-reference (STN-92). A std::span
+  // field points at its elements as a pointer does (`std::span<const int>`
+  // in a struct that holds no int).
   bool heldScalars(const Root& r, const Root& target) const {
     if (!r.held) return false;
-    const CXXRecordDecl* rd = rootClass(r);
-    const CXXRecordDecl* into = rootClass(target);
+    // What a std::vector holds are its elements (`v[i] = v[j]`).
+    auto elements = [](const CXXRecordDecl* c) -> const CXXRecordDecl* {
+      const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(c);
+      if (spec == nullptr || spec->getSpecializedTemplate()->getQualifiedNameAsString() != "std::vector" ||
+          spec->getTemplateArgs().size() < 1 || spec->getTemplateArgs()[0].getKind() != TemplateArgument::Type)
+        return c;
+      const CXXRecordDecl* e = spec->getTemplateArgs()[0].getAsType()->getAsCXXRecordDecl();
+      return e != nullptr && e->hasDefinition() ? e->getDefinition() : nullptr;
+    };
+    const CXXRecordDecl* rd = elements(rootClass(r));
+    const CXXRecordDecl* into = elements(rootClass(target));
     if (rd == nullptr || into == nullptr || rd->isUnion() || rd->getNumBases() != 0) return false;
     for (const FieldDecl* f : rd->fields()) {
       QualType ft = f->getType();
       if (ft->isReferenceType()) return false;
+      if (const auto* span = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
+              ft.getCanonicalType()->getAsCXXRecordDecl());
+          span != nullptr && span->getSpecializedTemplate()->getQualifiedNameAsString() == "std::span") {
+        const TemplateArgumentList& args = span->getTemplateArgs();
+        if (args.size() < 1 || args[0].getKind() != TemplateArgument::Type) return false;
+        QualType et = args[0].getAsType();
+        if (!et->isScalarType() || et->isPointerType() || et->isMemberPointerType()) return false;
+        if (mayContainScalar(*into, et.getCanonicalType().getUnqualifiedType())) return false;
+        continue;
+      }
       if (ft->isPointerType()) {
         QualType pt = ft->getPointeeType();
         if (!pt->isScalarType() || pt->isPointerType() || pt->isMemberPointerType()) return false;

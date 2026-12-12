@@ -76,15 +76,32 @@ void move_rows(std::vector<std::array<int, 4>>& v, std::size_t i, std::size_t j)
 // expect: stone
 void same_root(Root& a) { a = a; }
 
-// Window::operator= itself is accepted now (see corpus 115), but storing
-// the span in an object that may be the source is a separate loan rule.
-// rules: STN-62
-// expect: not-stone: which may be the same object (a copy would borrow the original)
+// Window::operator= is trivial (see corpus 115), and the span of int cannot
+// point into a Window, which holds no int: storing it in an object that may
+// be the source is no self-reference (STN-92).
+// rules: STN-62, STN-92
+// expect: stone: assuming
 void same_window(Window& w) { w = w; }
 
-// rules: STN-62
-// expect: not-stone: which may be the same object (a copy would borrow the original)
+// rules: STN-62, STN-92
+// expect: stone: assuming
 void move_window(std::vector<Window>& v, std::size_t i, std::size_t j) {
+  if (i < v.size() && j < v.size()) v[i] = v[j];
+}
+
+// A Tally holds an int, so its span may point into a Tally (itself).
+struct Tally {
+  std::span<const int> seen;
+  int total;
+};
+
+// rules: STN-92
+// expect: not-stone: which may be the same object (a copy would borrow the original)
+void same_tally(Tally& t) { t = t; }
+
+// rules: STN-92
+// expect: not-stone: which may be the same object (a copy would borrow the original)
+void move_tally(std::vector<Tally>& v, std::size_t i, std::size_t j) {
   if (i < v.size() && j < v.size()) v[i] = v[j];
 }
 

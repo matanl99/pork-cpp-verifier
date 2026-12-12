@@ -2030,7 +2030,12 @@ object's own storage shall not be stored in the same object, nor in an
 object that may be it, where the object is outside the function (`x.v =
 x.t;` with x a reference parameter, `v = t;` in a method): a copy of the
 object would borrow the original, and moving or changing the object
-invalidates the loan. For a local object see STN-93.
+invalidates the loan. A held object whose class has only scalar fields
+and loan fields that are pointers to, or std::spans of, scalars of a type
+that no object of the target's class contains (`const char* data_` in a
+view; `std::span<const int> items` in a struct without int) cannot point
+into the target: storing it there (`w = w`, `v[i] = v[j]`) is no
+self-reference. For a local object see STN-93.
 
 STN-93  Loans stored in objects
 A local variable of a loan-bearing type (a struct with a `std::span`,
