@@ -10073,6 +10073,13 @@ const ClassTemplateSpecializationDecl* uniquePtrSpec(QualType t) {
       (spec->getQualifiedNameAsString() != "std::unique_ptr" && spec->getQualifiedNameAsString() != "std::shared_ptr") ||
       spec->getTemplateArgs().size() == 0 || spec->getTemplateArgs()[0].getKind() != TemplateArgument::Type)
     return nullptr;
+  // a std::unique_ptr<T, Del> with a deleter of its own is another type
+  // than std::unique_ptr<T>, and Del, not delete, ends its object.
+  if (spec->getQualifiedNameAsString() == "std::unique_ptr" && spec->getTemplateArgs().size() > 1) {
+    const TemplateArgument& d = spec->getTemplateArgs()[1];
+    const CXXRecordDecl* del = d.getKind() == TemplateArgument::Type ? d.getAsType()->getAsCXXRecordDecl() : nullptr;
+    if (del == nullptr || del->getQualifiedNameAsString() != "std::default_delete") return nullptr;
+  }
   return spec;
 }
 
@@ -10173,7 +10180,17 @@ class OwnerOriginFinder : public RecursiveASTVisitor<OwnerOriginFinder> {
 
   bool VisitCXXConstructExpr(CXXConstructExpr* e) {
     if (const auto* spec = uniquePtrSpec(e->getType()))
-      for (const Expr* a : e->arguments()) check(*spec, a);
+      for (const Expr* a : e->arguments()) {
+        // only the first argument is the object; a deleter given to a
+        // std::shared_ptr (program code that ends the object) is an origin
+        // outside the owner model.
+        if (a != e->getArg(0)) {
+          if (spec->getQualifiedNameAsString() == "std::shared_ptr" && !isa<CXXDefaultArgExpr>(a))
+            raw(uniquePtrElement(*spec), "gives it a deleter of its own");
+          continue;
+        }
+        check(*spec, a);
+      }
     else
       stdCall(e->getConstructor(), e->getType(), {e->getArgs(), e->getNumArgs()});
     // an implicit constructor of the program runs the default member
@@ -10204,7 +10221,13 @@ class OwnerOriginFinder : public RecursiveASTVisitor<OwnerOriginFinder> {
     const CXXMethodDecl* md = e->getMethodDecl();
     if (md == nullptr || md->getNameAsString() != "reset") return true;
     if (const auto* spec = uniquePtrSpec(ctx_.getCanonicalTagType(md->getParent())))
-      for (const Expr* a : e->arguments()) check(*spec, a);
+      for (const Expr* a : e->arguments()) {
+        if (a != e->getArg(0)) {  // reset(p, deleter) of a std::shared_ptr
+          if (spec->getQualifiedNameAsString() == "std::shared_ptr") raw(uniquePtrElement(*spec), "gives it a deleter of its own");
+          continue;
+        }
+        check(*spec, a);
+      }
     return true;
   }
   bool VisitCXXOperatorCallExpr(CXXOperatorCallExpr* e) {

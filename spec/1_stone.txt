@@ -247,7 +247,10 @@ variable with static storage (namespace scope, a static data member), with
 the lambdas it runs and the implicit constructors it calls, is code that
 fills owners too: when it fills one outside the owner model it is reported
 as an entry of its own (`initializer of 'name'`), not Stone, and is an
-origin like a function.
+origin like a function. A std::unique_ptr<T, Del> with a deleter
+other than std::default_delete<T> is not a std::unique_ptr<T> here, and only
+the first argument of a constructor or `reset` is the object; a deleter
+given to a std::shared_ptr<T> fills it outside the owner model.
 
 STN-8  Conversion functions
 A user-provided conversion function shall be analysed as a member function
