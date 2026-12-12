@@ -144,7 +144,7 @@ class [[gsl::Pointer(char)]] Marked {
 char first(const lib::Slice& s) { return s.empty() ? '\0' : s[0]; }
 
 // rules: STN-173
-// expect: stone: assuming view lib::Slice std::basic_string_view
+// expect: stone: assuming precondition lib::Slice::remove_prefix: n <= size(), view lib::Slice std::basic_string_view
 std::size_t by_value(lib::Slice s) {
   s.remove_prefix(s.empty() ? 0 : 1);
   return s.size();

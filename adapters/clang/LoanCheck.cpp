@@ -1699,7 +1699,9 @@ class LoanChecker {
     if (!checking_ || error_) return;
     for (const auto& [id, holder] : s.heldOutside)
       if (mayInvalidate(p, loans_[id].place) &&
-          !(keepsPointees && loans_[id].place.root == p.root && belowElement(p, loans_[id].place)))
+          !(keepsPointees && loans_[id].place.root == p.root && belowElement(p, loans_[id].place)) &&
+          // scalars an object holds are not its own fields.
+          !(heldScalars(loans_[id].place.root, p.root) && !p.root.held))
         return fail(at, "changes '" + text(p) + "' while '" + text(holder) + "' holds a loan of '" +
                             text(loans_[id].place) + "', which outlives the function");
     std::set<const VarDecl*, SrcLess> live = liveAt(at, s);
@@ -6248,6 +6250,62 @@ class LoanChecker {
                                                       assigned.getNonReferenceType().getCanonicalType());
   }
 
+  // The class of the object a root denotes: a parameter's, or *this's.
+  const CXXRecordDecl* rootClass(const Root& r) const {
+    QualType t;
+    if (const auto* pv = dyn_cast_or_null<ParmVarDecl>(r.decl)) t = pv->getType().getNonReferenceType();
+    else if (const auto* md = dyn_cast<CXXMethodDecl>(&fd_); md != nullptr && (r.kind == Root::self || r.decl == &fd_))
+      t = fd_.getASTContext().getCanonicalTagType(md->getParent());
+    const CXXRecordDecl* rd = t.isNull() ? nullptr : t->getAsCXXRecordDecl();
+    return rd != nullptr && rd->hasDefinition() ? rd->getDefinition() : nullptr;
+  }
+
+  // A scalar of type t anywhere inside an object of class rd (fields, bases,
+  // arrays, nested classes), or something pork cannot see through.
+  static bool mayContainScalar(const CXXRecordDecl& rd, QualType t, int depth = 0) {
+    if (depth > 8 || rd.isUnion()) return true;
+    for (const CXXBaseSpecifier& b : rd.bases()) {
+      const CXXRecordDecl* bd = b.getType()->getAsCXXRecordDecl();
+      if (bd == nullptr || !bd->hasDefinition() || mayContainScalar(*bd->getDefinition(), t, depth + 1)) return true;
+    }
+    for (const FieldDecl* f : rd.fields()) {
+      QualType ft = f->getType().getCanonicalType();
+      while (const ArrayType* at = ft->getAsArrayTypeUnsafe()) ft = at->getElementType().getCanonicalType();
+      if (ft.getUnqualifiedType() == t) return true;
+      if (const CXXRecordDecl* fr = ft->getAsCXXRecordDecl()) {
+        if (!fr->hasDefinition() || mayContainScalar(*fr->getDefinition(), t, depth + 1)) return true;
+      } else if (ft->isRecordType()) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // what an object holds (`held`), when every loan field of its class
+  // points to scalars of types that no object of `target`'s class contains
+  // (a view's `const char* data_`, stored in a view, which has no char): the
+  // held objects are not the target object nor part of it, so storing them
+  // in it (a copy assignment `data_ = o.data_` with o possibly *this), or
+  // writing its fields, is no self-reference (STN-92).
+  bool heldScalars(const Root& r, const Root& target) const {
+    if (!r.held) return false;
+    const CXXRecordDecl* rd = rootClass(r);
+    const CXXRecordDecl* into = rootClass(target);
+    if (rd == nullptr || into == nullptr || rd->isUnion() || rd->getNumBases() != 0) return false;
+    for (const FieldDecl* f : rd->fields()) {
+      QualType ft = f->getType();
+      if (ft->isReferenceType()) return false;
+      if (ft->isPointerType()) {
+        QualType pt = ft->getPointeeType();
+        if (!pt->isScalarType() || pt->isPointerType() || pt->isMemberPointerType()) return false;
+        if (mayContainScalar(*into, pt.getCanonicalType().getUnqualifiedType())) return false;
+        continue;
+      }
+      if (!ft->isScalarType() || ft->isMemberPointerType()) return false;
+    }
+    return true;
+  }
+
   // `initializing`: en medlemsinitierare. Objektet finns inte före
   // konstruktorn, så bara lån rotade i *this kan vara självreferens.
   void storeOutside(const std::vector<PlaceRef>& target, const std::vector<PlaceRef>& refs, const Stmt* at,
@@ -6262,7 +6320,8 @@ class LoanChecker {
       // STN-92: självreferens. En kopia av objektet skulle låna originalet,
       // och en flytt eller ändring av objektet gör lånet ogiltigt.
       for (const PlaceRef& t : target)
-        if (t.place.root == r.place.root || (!initializing && mayAlias(t.place.root, r.place.root)))
+        if ((t.place.root == r.place.root || (!initializing && mayAlias(t.place.root, r.place.root))) &&
+            !heldScalars(r.place.root, t.place.root))
           return fail(at, "stores a loan of '" + text(r.place) + "' in '" + text(t.place) +
                               "', which may be the same object (a copy would borrow the original)");
     }

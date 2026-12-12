@@ -7129,6 +7129,25 @@ class Checker {
   }
 
   Reason recordCallee(const FunctionDecl& callee, bool dispatch = false) {
+    // remove_prefix(n) and remove_suffix(n) of
+    // std::basic_string_view and of a view type (STN-173), and a member of a
+    // view type in S's remove_suffix form (pop_back: `--size_`), require
+    // n <= size(): after a larger n the size wraps, and no later index check
+    // on size() can see it. An assumption in the verdict, Silver's to prove.
+    if (const auto* m = dyn_cast<CXXMethodDecl>(&callee); m != nullptr && m->isInstance()) {
+      std::string n = m->getNameAsString();
+      bool shrinkName = n == "remove_prefix" || n == "remove_suffix";
+      std::optional<std::string> amount;
+      if (shrinkName && inSystemHeader(*m) && m->getParent()->getName() == "basic_string_view") amount = "n";
+      else if (auto v = viewOf(*m->getParent(), types_.trust())) {
+        if (shrinkName && matchesViewMember(*m, *v)) amount = "n";
+        else if (auto a = suffixShrink(*m, *v)) amount = *a;
+      }
+      if (amount) {
+        std::string what = m->getParent()->getQualifiedNameAsString() + "::" + n + ": " + *amount + " <= size()";
+        callees_.emplace("precondition:" + what, Callee{what, "precondition " + what, true, ""});
+      }
+    }
     // [time.clock]: now() of steady_clock, system_clock (and
     // high_resolution_clock, an alias of one of them) reads the system's
     // clock: input, like std::cin.

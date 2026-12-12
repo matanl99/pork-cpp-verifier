@@ -263,6 +263,12 @@ struct Uses : clang::RecursiveASTVisitor<Uses> {
         (void)p;
         continue;
       }
+      // a branch of `c ? size_ : b.size_` is read when the whole
+      // conditional is (its condition is a value anyway).
+      if (ps[0].get<ConditionalOperator>() != nullptr) {
+        n = ps[0];
+        continue;
+      }
       const auto* c = ps[0].get<ImplicitCastExpr>();
       return c != nullptr && c->getCastKind() == CK_LValueToRValue;
     }
@@ -279,6 +285,39 @@ struct Uses : clang::RecursiveASTVisitor<Uses> {
 };
 
 }  // namespace view_detail
+
+// a member of U whose only change is S's remove_suffix: one statement
+// of the body `--size_`, `size_--`, `size_ -= 1` or `size_ -= n`, with n an
+// integer parameter it does not change, and no other write to the fields.
+// The amount ("1" or the parameter's name), or nullopt.
+inline std::optional<std::string> suffixShrink(const clang::CXXMethodDecl& m, const ViewInfo& v) {
+  using namespace clang;
+  const FunctionDecl* def = m.getDefinition();
+  if (def == nullptr || def->getBody() == nullptr || m.isConst() || isa<CXXConstructorDecl>(m)) return std::nullopt;
+  const auto& md = *cast<CXXMethodDecl>(def);
+  view_detail::Uses uses(v, md.getASTContext());
+  uses.TraverseStmt(md.getBody());
+  const Expr* write = nullptr;
+  for (const auto& [e, d] : uses.writes) {
+    if (!isa<FieldDecl>(d) || write != nullptr) return std::nullopt;  // a parameter, or a second write
+    write = e;
+  }
+  if (write == nullptr || view_detail::ownField(write, v) != v.size) return std::nullopt;
+  for (const Stmt* st : md.getBody()->children()) {
+    if (const auto* u = dyn_cast<UnaryOperator>(st); u != nullptr && u->isDecrementOp() &&
+                                                    u->getSubExpr()->IgnoreParens() == write->IgnoreParens())
+      return std::string("1");
+    const auto* b = dyn_cast<CompoundAssignOperator>(st);
+    if (b == nullptr || b->getOpcode() != BO_SubAssign || b->getLHS()->IgnoreParens() != write->IgnoreParens())
+      continue;
+    const Expr* r = b->getRHS()->IgnoreParenImpCasts();
+    if (const auto* one = dyn_cast<IntegerLiteral>(r); one != nullptr && one->getValue() == 1) return std::string("1");
+    if (const ParmVarDecl* p = view_detail::paramRef(r);
+        p != nullptr && p->getType()->isIntegerType() && !p->getType()->isBooleanType())
+      return p->getNameAsString();
+  }
+  return std::nullopt;
+}
 
 // STN-173: varför medlemmen m i vytypen U kan bryta vyns invariant
 // (`data_[0..size_)` är giltigt, `size()` är `size_`), eller nullopt. Fälten
@@ -300,6 +339,14 @@ inline std::optional<std::string> viewMemberProblem(const clang::CXXMethodDecl& 
   std::string name = md.isOverloadedOperator() ? (md.getOverloadedOperator() == OO_Subscript ? "[]" : "")
                                                : md.getNameAsString();
   auto field = [&](const FieldDecl* f) { return "'" + f->getNameAsString() + "'"; };
+
+  // a defaulted copy or move (constructor or assignment) takes both
+  // fields from the same view, as S's copy does.
+  if (md.isDefaulted()) {
+    if (const auto* c = dyn_cast<CXXConstructorDecl>(&md); c != nullptr && c->isCopyOrMoveConstructor())
+      return std::nullopt;
+    if (md.isCopyAssignmentOperator() || md.isMoveAssignmentOperator()) return std::nullopt;
+  }
 
   // Konstruktorns initierare.
   if (const auto* c = dyn_cast<CXXConstructorDecl>(&md)) {
@@ -371,6 +418,9 @@ inline std::optional<std::string> viewMemberProblem(const clang::CXXMethodDecl& 
     } else if (matched && name == "remove_suffix" && fieldWrites.size() == 1) {
       ok = statement(fieldWrites[0], v.size, BO_SubAssign) != nullptr;
     }
+    // remove_suffix under another name (pop_back: `--size_`); its
+    // callers get the precondition (LocalCheck, recordCallee).
+    if (!ok && suffixShrink(md, v)) ok = true;
     if (!ok)
       return self + " changes " + field(view_detail::ownField(fieldWrites[0], v)) +
              " (STN-173: only S's constructors, remove_prefix and remove_suffix change a view, in S's way)";

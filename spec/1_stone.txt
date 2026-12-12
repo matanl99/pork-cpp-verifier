@@ -3373,9 +3373,16 @@ reason that names the member and the field:
     of a std type;
   - (basic_string_view) `remove_prefix(n)` as the two statements
     `data_ += n;` and `size_ -= n;`, and `remove_suffix(n)` as
-    `size_ -= n;`.
+    `size_ -= n;`;
+  - a defaulted copy or move constructor or assignment (`U(const U&) =
+    default`), which takes both fields from the same view as S's copy;
+  - remove_suffix under another name: a non-const member whose only write
+    to the fields is one statement `--size_`, `size_--`, `size_ -= 1` or
+    `size_ -= n` with n an integer parameter it does not change
+    (`pop_back`).
 A member that writes, increments or takes a reference to a field in any
-other way is rejected. S's readers return the fields unchanged: `size` and
+other way is rejected; a field read through a conditional operator (`size_
+< b.size_ ? size_ : b.size_`) is a read. S's readers return the fields unchanged: `size` and
 `length` are `return size_;`, `data` is `return data_;`, `empty` is `return
 size_ == 0;`. In a member whose name and form match one of S's, exactly S's
 own expressions on the pointer field, read through `this`, are allowed:
@@ -3390,6 +3397,12 @@ Silver; with the invariant this means it is within the sequence. Every
 other expression is judged by the ordinary rules (a cast, a pointer into
 the object itself (STN-172), output or a call is rejected or reported as
 anywhere else).
+A call of remove_prefix(n) or remove_suffix(n), of std::basic_string_view
+and of U, and of a member of U in the remove_suffix form above, carries the
+assumption `precondition U::remove_suffix: n <= size()` (`1 <= size()` for
+`--size_`) in the caller's verdict: after a larger n the size wraps,
+and no later index check against size() sees it, so it is Silver's to
+prove at the call, as an index is.
 The form of a member is its name, its parameter types, its return type and
 whether it is const, with E for S's element type: the constructors `U()`,
 `U(const E*, n)` and (basic_string_view) `U(const E*)`; the const members
