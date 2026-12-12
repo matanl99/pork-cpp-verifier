@@ -11,6 +11,18 @@ namespace pork {
 
 namespace {
 
+// Defines put before a program, after the `#define PORK_REACH_` lines a
+// reachability program starts with (the provers know it by them).
+std::string withDefines(const std::string& defines, const std::string& program) {
+  std::size_t at = 0;
+  while (program.compare(at, 19, "#define PORK_REACH_") == 0) {
+    std::size_t end = program.find('\n', at);
+    if (end == std::string::npos) break;
+    at = end + 1;
+  }
+  return program.substr(0, at) + defines + program.substr(at);
+}
+
 std::string basename(const std::string& path) {
   auto slash = path.find_last_of('/');
   return slash == std::string::npos ? path : path.substr(slash + 1);
@@ -442,7 +454,7 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
       if (job.reachTest) ids.push_back(*job.reachTest);
       for (const Lsp& l : job.lsp) ids.push_back(l.proof);
       if (job.orderProof) ids.push_back(*job.orderProof);
-      for (std::size_t id : ids) unrolled.push_back("#define PORK_UNROLL 1\n" + programs[id]);
+      for (std::size_t id : ids) unrolled.push_back(withDefines("#define PORK_UNROLL 1\n", programs[id]));
       again.push_back(std::move(ids));
     }
     auto second = proveAll(unrolled, prover, jobs);

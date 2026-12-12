@@ -514,3 +514,22 @@ TEST(Silver, SecondProofThatHoldsAddsNothing) {
   EXPECT_EQ(v.at("usr:a").kind, Verdict::Kind::silver);
   EXPECT_TRUE(v.at("usr:a").proverNote.empty());
 }
+
+// SLV-125: the unrolled retry of a reachability program keeps the
+// `#define PORK_REACH_` lines first (the provers know the program by them).
+TEST(Silver, UnrolledRetryKeepsReachPrefix) {
+  Fixture r;
+  r.prover.answer = std::vector<ProofFailure>{{"overflow in a + b", "/src/x.cpp", 7, ""}};
+  FunctionFacts a = fn("a");
+  (*a.c)->unrolled = true;
+  (*a.c)->unrolledInCallers = true;
+  (*a.c)->reach = {{3, 1, false}};
+  run(r, {a});
+  bool found = false;
+  for (const std::string& p : r.prover.programs)
+    if (p.find("PORK_UNROLL") != std::string::npos && p.find("PORK_REACH_") != std::string::npos) {
+      found = true;
+      EXPECT_TRUE(p.starts_with("#define PORK_REACH_c_a 1\n#define PORK_UNROLL 1\n")) << p;
+    }
+  EXPECT_TRUE(found);
+}
