@@ -494,7 +494,8 @@ rewrite to <=>) shall be the lexicographic order, `std::get<I>(a)` shall be
 element I (also as a target of assignment), and `std::swap(a, b)` and
 `a.swap(b)` shall exchange the values; `std::swap` of two other variables of
 the same type likewise. Not translated yet: elements built by a constructor
-with arguments, `std::array<T, 0>`, iterators and `data()`, comparison of
+with arguments, `std::array<T, 0>`, iterators, `data()` outside the forms
+of SLV-131, comparison of
 elements of a class type, and ordering of floating-point elements (NaN is
 unordered): `not silver: cannot translate to C: ...`.
 
@@ -1603,3 +1604,19 @@ bound (SLV-128); the second proof of SLV-119 is not needed. A run-time error fou
 a std::vector of any size)`. A finding of the model there (a loop bound, an
 operation of model A) or no answer leaves the verdict of model A. The fuzzer
 runs model A.
+
+SLV-131  Positions in an array
+The positions in an array that Stone permits (STN-191) shall be translated
+as indexes into the array's model: an owned array or a std::array (SLV-44)
+by its elements `v`, the data() of a std::vector, std::basic_string or
+std::span by its elements and size, as a range-for over it. `*(a + k)` and
+`(a + k)->m` shall be element k (k < N, constant). The loop `for (T* p = s;
+p != e; ++p)` shall be an index loop from s to e, with p the address of the
+element in each round (an observing pointer: the body uses only `*p` and
+`p->m`); over data() it runs size times, bounded by --vector-bound as a
+range-for. A range of two positions given to std::sort, std::fill,
+std::reverse or std::accumulate shall be the same model as over a
+std::vector (SLV-58 and the algorithms there), with N as the size of an
+owned array or a std::array: `std::sort(a, a + 4)` sorts the elements, and
+the precondition that [first, last) is a valid range is asserted. Other
+algorithms over pointers are not translated yet.

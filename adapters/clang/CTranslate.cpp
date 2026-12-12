@@ -1,5 +1,6 @@
 #include "CTranslate.hpp"
 #include "Memset.hpp"
+#include "ArrayPositions.hpp"
 #include "PorkStringText.inc"
 #include "FieldId.hpp"
 #include "Ports.hpp"
@@ -1636,6 +1637,21 @@ class Translator {
   }
 
   // a[i] för en ägd array: elementet i structen, med kontrollen 0 <= i < N.
+  // STN-191: element `index` of the array of a position: `.v[i]` of an owned
+  // array or a std::array, `.data[i]` of the elements of a std::vector,
+  // std::basic_string or std::span (data()).
+  Text positionElement(const array_positions::Position& p, const std::string& index) {
+    TRY(a, expr(p.array));
+    return a + (p.sized ? ".data[" : ".v[") + index + "]";
+  }
+
+  // `*(a + k)`, `(a + k)->m` as Stone permits them (STN-191): k < N.
+  std::optional<array_positions::Position> readPosition(const Expr* e) {
+    auto p = array_positions::position(e, ctx_);
+    if (!p || p->sized || p->at >= p->n) return std::nullopt;
+    return p;
+  }
+
   Text subscript(const ArraySubscriptExpr& s) {
     const Expr* base = s.getBase()->IgnoreParens();
     const auto* decay = dyn_cast<ImplicitCastExpr>(base);
@@ -5735,7 +5751,14 @@ class Translator {
     Iter first, last;
     std::string o, f, l, et;
     const ClassTemplateSpecializationDecl* spec;
+    // STN-191: a range of pointers into an owned array or a std::array has
+    // its elements in `.v` and its size N in the type; no spec.
+    std::string data = ".data";
+    std::string size;  // empty: o.size
+    QualType element;  // null: the spec's value type
   };
+  static std::string sizeOf(const AlgoRange& r) { return r.size.empty() ? r.o + ".size" : r.size; }
+  QualType elementOf(const AlgoRange& r) { return r.element.isNull() ? optionalValue(*r.spec) : r.element; }
   std::expected<AlgoRange, std::string> algoRange(const std::string& n, const Expr* x, const Expr* y, bool scalar) {
     auto p = iterPair(x, y);
     if (!p) return std::unexpected(n + ": " + p.error());
@@ -5750,14 +5773,43 @@ class Translator {
     std::string k = std::to_string(++loops_);
     return AlgoRange{p->first, p->second, o, "pork_af" + k, "pork_al" + k, ct, spec};
   }
+  // STN-191: two positions of the same array or data() as Stone permits them:
+  // `std::sort(a, a + 4)`, `std::fill(v.data(), v.data() + v.size(), 0)`.
+  std::optional<std::expected<AlgoRange, std::string>> positionRange(const std::string& n, const Expr* x, const Expr* y,
+                                                                      bool scalar) {
+    auto first = array_positions::position(x, ctx_);
+    auto last = array_positions::position(y, ctx_);
+    if (!first || !last || first->key != last->key || first->at > last->at) return std::nullopt;
+    QualType et = first->element;
+    if (!et->isScalarType() || (scalar && !et->isIntegralOrEnumerationType() && !et->isRealFloatingType()))
+      return std::expected<AlgoRange, std::string>(fail(n + " with a non-scalar element type (not translated yet)"));
+    auto o = expr(first->array);
+    if (!o) return std::expected<AlgoRange, std::string>(std::unexpected(o.error()));
+    auto ct = cType(et);
+    if (!ct) return std::expected<AlgoRange, std::string>(std::unexpected(ct.error()));
+    std::string k = std::to_string(++loops_);
+    AlgoRange r{{x, ""}, {y, ""}, *o, "pork_af" + k, "pork_al" + k, *ct, nullptr};
+    r.element = et;
+    if (first->sized) {
+      r.first.index = "0ul";
+      r.last.index = last->at == 0 ? std::string("0ul") : "(" + *o + ").size";
+    } else {
+      r.data = ".v";
+      r.size = std::to_string(first->n) + "ul";
+      r.first.index = std::to_string(first->at) + "ul";
+      r.last.index = std::to_string(last->at) + "ul";
+    }
+    return r;
+  }
+
   std::string rangeHead(const AlgoRange& r, const std::string& n) const {
     return "unsigned long " + r.f + " = " + r.first.index + "; unsigned long " + r.l + " = " + r.last.index +
-           "; __CPROVER_assert(" + r.f + " <= " + r.l + " && " + r.l + " <= " + r.o + ".size, " +
+           "; __CPROVER_assert(" + r.f + " <= " + r.l + " && " + r.l + " <= " + sizeOf(r) + ", " +
            quoted("precondition of '" + n + "': [first, last) is a valid range") + "); ";
   }
   // Loopvillkoret: inom intervallet och modellens storlek.
   std::string inRange(const AlgoRange& r, const std::string& i) const {
-    return i + " < " + r.l + " && " + i + " < " + r.o + ".size && " + i + " < " + bound();
+    return i + " < " + r.l + " && " + i + " < " + sizeOf(r) + " && " + i + " < " + bound();
   }
 
   // std::copy(first, last, d_first): resultatet är d_first + (last - first).
@@ -5923,6 +5975,9 @@ class Translator {
       TRY(ct, cType(et));
       std::string k = std::to_string(++loops_);
       r = AlgoRange{{whole, "0ul"}, {whole, "(" + o + ").size"}, o, "pork_af" + k, "pork_al" + k, ct, spec};
+    } else if (auto pr = positionRange(n, first, last, n != "std::fill")) {  // STN-191
+      if (!*pr) return Text(std::unexpected(pr->error()));
+      r = **pr;
     } else {
       auto ar = algoRange(n, first, last, n != "std::fill");
       if (!ar) return Text(std::unexpected(ar.error()));
@@ -5940,41 +5995,41 @@ class Translator {
       QualType vt = value->getType().getNonReferenceType().getUnqualifiedType().getCanonicalType();
       TRY(vct, cType(vt));
       TRY(v, expr(value));
-      TRY(conv, convertedValue(vt, optionalValue(*r.spec), t));
+      TRY(conv, convertedValue(vt, elementOf(r), t));
       return Text("({ " + head + vct + " " + t + " = " + v + "; for (unsigned long " + i + " = " + r.f + "; " +
-                  inRange(r, i) + "; ++" + i + ") " + r.o + ".data[" + i + "] = " + conv + "; })");
+                  inRange(r, i) + "; ++" + i + ") " + r.o + r.data + "[" + i + "] = " + conv + "; })");
     }
     if (n == "std::accumulate") {
       QualType rt = c.getType().getCanonicalType();
       if (!rt->isIntegralOrEnumerationType() && !rt->isRealFloatingType())
         return Text(fail(n + " with a non-scalar result (not translated yet)"));
-      QualType et = optionalValue(*r.spec).getCanonicalType();
+      QualType et = elementOf(r).getCanonicalType();
       if (!et->isIntegralOrEnumerationType() && !et->isRealFloatingType())
         return Text(fail(n + " over non-scalar elements (not translated yet)"));
       TRY(rct, cType(rt));
       TRY(init, expr(c.getArg(2)));
       TRY(sct, cType(arithmeticCommon(rt, et)));
       TRY(sum, convertedValue(arithmeticCommon(rt, et), rt,
-                              "((" + sct + ")" + t + " + (" + sct + ")" + r.o + ".data[" + i + "])", nullptr, true));
+                              "((" + sct + ")" + t + " + (" + sct + ")" + r.o + r.data + "[" + i + "])", nullptr, true));
       return Text("({ " + head + rct + " " + t + " = " + init + "; for (unsigned long " + i + " = " + r.f + "; " +
                   inRange(r, i) + "; ++" + i + ") " + t + " = " + sum + "; " + t + "; })");
     }
     if (n == "std::reverse")
       return Text("({ " + head + "for (unsigned long " + i + " = 0; " + i + " < (" + r.l + " - " + r.f + ") / 2 && " +
-                  r.l + " <= " + r.o + ".size && " + i + " < " + bound() + "; ++" + i + ") { " + r.et + " " + t +
-                  " = " + r.o + ".data[" + r.f + " + " + i + "]; " + r.o + ".data[" + r.f + " + " + i + "] = " + r.o +
-                  ".data[" + r.l + " - 1 - " + i + "]; " + r.o + ".data[" + r.l + " - 1 - " + i + "] = " + t + "; } })");
+                  r.l + " <= " + sizeOf(r) + " && " + i + " < " + bound() + "; ++" + i + ") { " + r.et + " " + t +
+                  " = " + r.o + r.data + "[" + r.f + " + " + i + "]; " + r.o + r.data + "[" + r.f + " + " + i + "] = " + r.o +
+                  r.data + "[" + r.l + " - 1 - " + i + "]; " + r.o + r.data + "[" + r.l + " - 1 - " + i + "] = " + t + "; } })");
     // sort: insättningssortering. För flyttal är < en strikt svag ordning
     // bara utan NaN ([alg.sorting]).
     std::string nan;
-    if (optionalValue(*r.spec)->isRealFloatingType())
+    if (elementOf(r)->isRealFloatingType())
       nan = "for (unsigned long " + i + " = " + r.f + "; " + inRange(r, i) + "; ++" + i + ") __CPROVER_assert(" + r.o +
-            ".data[" + i + "] == " + r.o + ".data[" + i + "], " +
+            r.data + "[" + i + "] == " + r.o + r.data + "[" + i + "], " +
             quoted("precondition of '" + n + "': operator< is a strict weak ordering (no NaN)") + "); ";
     return Text("({ " + head + nan + "for (unsigned long " + i + " = " + r.f + " + 1; " + inRange(r, i) + "; ++" + i +
-                ") { " + r.et + " " + t + " = " + r.o + ".data[" + i + "]; unsigned long " + j + " = " + i +
-                "; while (" + j + " > " + r.f + " && " + t + " < " + r.o + ".data[" + j + " - 1]) { " + r.o +
-                ".data[" + j + "] = " + r.o + ".data[" + j + " - 1]; " + j + " = " + j + " - 1; } " + r.o + ".data[" +
+                ") { " + r.et + " " + t + " = " + r.o + r.data + "[" + i + "]; unsigned long " + j + " = " + i +
+                "; while (" + j + " > " + r.f + " && " + t + " < " + r.o + r.data + "[" + j + " - 1]) { " + r.o +
+                r.data + "[" + j + "] = " + r.o + r.data + "[" + j + " - 1]; " + j + " = " + j + " - 1; } " + r.o + r.data + "[" +
                 j + "] = " + t + "; } })");
   }
 
@@ -6368,6 +6423,10 @@ class Translator {
     for (const Expr* a : c.arguments()) involves = involves || iterSpec(a->getType()) != nullptr;
     if (const auto* mc = dyn_cast<CXXMemberCallExpr>(&c))
       involves = involves || iterSpec(mc->getImplicitObjectArgument()->getType()) != nullptr;
+    // STN-191: a range of positions in an array or data() (`std::sort(a, a + 4)`).
+    if (!involves && c.getNumArgs() >= 2 && c.getArg(0)->getType()->isPointerType() &&
+        array_positions::position(c.getArg(0), ctx_))
+      if (auto r = algoCall(c)) return *r;
     if (!involves) return std::nullopt;
     const auto* oc = dyn_cast<CXXOperatorCallExpr>(&c);
     OverloadedOperatorKind op = oc != nullptr ? oc->getOperator() : OO_None;
@@ -7564,6 +7623,11 @@ class Translator {
     if (f == nullptr) return fail("member " + m.getMemberDecl()->getNameAsString());
     if (unusedPointer(f) && !allowUnusedPointer_) return unusedPointerUse(*f);
     std::string name = f->getNameAsString();
+    if (m.isArrow())
+      if (auto p = readPosition(m.getBase())) {  // STN-191
+        TRY(el, positionElement(*p, std::to_string(p->at) + "ul"));
+        return el + "." + name;
+      }
     // Basklassens fält via this: C-structen är platt (allFields).
     const Expr* base = m.getBase();
     for (;;) {
@@ -7629,6 +7693,8 @@ class Translator {
     if (u.getOpcode() == UO_AddrOf) return address(u.getSubExpr());  // SLV-50
     if (u.getOpcode() == UO_Deref && isThis(u.getSubExpr())) return selfValue();
     if (u.getOpcode() == UO_Deref && isa<CXXThisExpr>(strip(u.getSubExpr()))) return selfValue();
+    if (u.getOpcode() == UO_Deref)
+      if (auto p = readPosition(u.getSubExpr())) return positionElement(*p, std::to_string(p->at) + "ul");
     TRY(x, expr(u.getSubExpr()));
     if (u.isIncrementDecrementOp()) {
       QualType t = u.getSubExpr()->getType();
@@ -8957,6 +9023,7 @@ class Translator {
     }
     if (const auto* f = dyn_cast<ForStmt>(s)) {
       if (f->getConditionVariable() != nullptr) return fail("for with a condition variable");
+      if (auto loop = array_positions::permittedLoop(*f, ctx_)) return positionLoop(*f, *loop, at);  // STN-191
       if (!unrolling_) {
         if (std::optional<Induction> ind = induction(*f)) {  // SLV-125
           TRY(proof, inductionLoop(*ind, at));
@@ -10469,6 +10536,37 @@ class Translator {
 
   // for (T& x : v) -> indexloop till v.size. Stone garanterar att v är en väg
   // som inte ändras i loopen; x är en pekare till elementet eller en kopia.
+  // STN-191: `for (T* p = s; p != e; ++p)` over an array or data(), as Stone
+  // permits it: an index loop from s to e with p the address of the element,
+  // an observing pointer (the body uses only `*p` and `p->m`). For data()
+  // the end is the size (bounded by PORK_CAP, as in a range-for).
+  Text positionLoop(const ForStmt& f, const array_positions::Loop& loop, const std::string& at) {
+    const VarDecl& p = *loop.pointer;
+    std::string x = varName(p);
+    std::string i = x + "__i";
+    TRY(element, positionElement(loop.start, i));
+    QualType pointee = p.getType()->getPointeeType();
+    TRY(ct, cType(pointee.getUnqualifiedType()));
+    std::string decl = std::string(pointee.isConstQualified() ? "const " : "") + ct + " *" + x + " = &" + element + ";\n";
+    observing_.insert(&p);
+    std::string from = loop.start.sized ? std::string("0ul") : std::to_string(loop.start.at) + "ul";
+    std::string to;
+    std::optional<std::uint64_t> trips;
+    if (loop.start.sized) {
+      TRY(a, expr(loop.start.array));
+      to = loop.end.at == 0 ? std::string("0ul") : a + ".size";
+    } else {
+      to = std::to_string(loop.end.at) + "ul";
+      trips = loop.end.at - loop.start.at;
+    }
+    std::string cond = i + " < " + to + (loop.start.sized ? " && " + i + " < " + bound() : std::string());
+    TRY(b, branch(f.getBody()));
+    LoopCounter c = loopCounter(at, false, trips, f.getBeginLoc(), loop.start.sized);
+    std::string hint = trips ? unrollHint(*trips) : std::string();
+    return "{\n" + at + "unsigned long " + i + ";\n" + c.decl + hint + at + "for (" + i + " = " + from + "; " + cond +
+           "; " + i + "++)\n{\n" + c.check + decl + b + "}\n}\n";
+  }
+
   Text rangeFor(const CXXForRangeStmt& rf, const std::string& at) {
     const Expr* range = rf.getRangeInit();
     if (QualType lt = rf.getLoopVariable()->getType(); !lt->isReferenceType() && destroys(lt))  // SLV-74

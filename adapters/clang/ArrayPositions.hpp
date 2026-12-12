@@ -98,6 +98,7 @@ struct Position {
   // std::basic_string, std::span): only position 0 and the end
   // `c.data() + c.size()` (at 0 and 1); nothing is read through by position.
   bool sized = false;
+  const Expr* array = nullptr;  // the array, or the object of data()
   QualType element;
   std::uint64_t at = 0;
   std::vector<const CastExpr*> decays;
@@ -111,6 +112,7 @@ inline std::optional<Position> arrayOf(const Expr* e, ASTContext& ctx) {
   if (!key) return std::nullopt;
   Position p;
   p.key = *key;
+  p.array = e;
   p.n = t->getSize().getZExtValue();
   p.element = t->getElementType().getCanonicalType().getUnqualifiedType();
   return p;
@@ -139,6 +141,7 @@ inline std::optional<Position> dataStart(const Expr* e, ASTContext& ctx) {
   if (!r->isPointerType()) return std::nullopt;
   Position p;
   p.key = *key + ".data";
+  p.array = obj;
   p.element = r->getPointeeType().getCanonicalType().getUnqualifiedType();
   const auto* rd = obj->getType().getNonReferenceType()->getAsCXXRecordDecl();
   const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(rd);
@@ -270,6 +273,14 @@ class OnlyReadThrough : public RecursiveASTVisitor<OnlyReadThrough> {
 // Are arguments i and j of a std function a range [first, last)?
 using IsRange = std::function<bool(const FunctionDecl&, unsigned, unsigned)>;
 
+// A permitted loop: the pointer, its start and its end.
+struct Loop {
+  const VarDecl* pointer;
+  Position start, end;
+};
+
+inline std::optional<Loop> permittedLoop(const ForStmt& f, ASTContext& ctx);
+
 class Finder : public RecursiveASTVisitor<Finder> {
  public:
   Finder(ASTContext& ctx, IsRange isRange) : ctx_(ctx), isRange_(std::move(isRange)) {}
@@ -300,35 +311,12 @@ class Finder : public RecursiveASTVisitor<Finder> {
     return true;
   }
   bool VisitForStmt(ForStmt* f) {
-    const auto* ds = dyn_cast_or_null<DeclStmt>(f->getInit());
-    if (ds == nullptr || !ds->isSingleDecl()) return true;
-    const auto* p = dyn_cast<VarDecl>(ds->getSingleDecl());
-    if (p == nullptr || !p->getType()->isPointerType() || p->getInit() == nullptr) return true;
-    auto start = position(p->getInit(), ctx_);
-    if (!start ||
-        p->getType()->getPointeeType().getCanonicalType().getUnqualifiedType() != start->element)
-      return true;
-    // p != end, or end != p
-    const auto* cond = dyn_cast_or_null<BinaryOperator>(f->getCond());
-    if (cond == nullptr || cond->getOpcode() != BO_NE) return true;
-    const Expr* other = localRef(cond->getLHS()) == p   ? cond->getRHS()
-                        : localRef(cond->getRHS()) == p ? cond->getLHS()
-                                                        : nullptr;
-    if (other == nullptr) return true;
-    auto end = position(other, ctx_);
-    if (!end || end->key != start->key || start->at > end->at) return true;
-    // ++p or p++
-    const auto* inc = dyn_cast_or_null<UnaryOperator>(f->getInc());
-    if (inc == nullptr || inc->getOpcode() == UO_PreDec || inc->getOpcode() == UO_PostDec ||
-        !inc->isIncrementDecrementOp() || localRef(inc->getSubExpr()) != p)
-      return true;
-    OnlyReadThrough reads(p, ctx_);
-    reads.TraverseStmt(f->getBody());
-    if (!reads.ok) return true;
-    commit(*start);
-    commit(*end);
-    out.steps.insert(inc);
-    out.loopConditions.insert(cond);
+    auto loop = permittedLoop(*f, ctx_);
+    if (!loop) return true;
+    commit(loop->start);
+    commit(loop->end);
+    out.steps.insert(f->getInc());
+    out.loopConditions.insert(f->getCond());
     return true;
   }
 
@@ -344,6 +332,36 @@ class Finder : public RecursiveASTVisitor<Finder> {
   ASTContext& ctx_;
   IsRange isRange_;
 };
+
+// `for (T* p = s; p != e; ++p)`: s <= e positions of the same array, T the
+// element type, and the body uses p only as `*p` or `p->m`.
+inline std::optional<Loop> permittedLoop(const ForStmt& f, ASTContext& ctx) {
+  const auto* ds = dyn_cast_or_null<DeclStmt>(f.getInit());
+  if (ds == nullptr || !ds->isSingleDecl()) return std::nullopt;
+  const auto* p = dyn_cast<VarDecl>(ds->getSingleDecl());
+  if (p == nullptr || !p->getType()->isPointerType() || p->getInit() == nullptr) return std::nullopt;
+  auto start = position(p->getInit(), ctx);
+  if (!start || p->getType()->getPointeeType().getCanonicalType().getUnqualifiedType() != start->element)
+    return std::nullopt;
+  // p != end, or end != p
+  const auto* cond = dyn_cast_or_null<BinaryOperator>(f.getCond());
+  if (cond == nullptr || cond->getOpcode() != BO_NE) return std::nullopt;
+  const Expr* other = localRef(cond->getLHS()) == p   ? cond->getRHS()
+                      : localRef(cond->getRHS()) == p ? cond->getLHS()
+                                                      : nullptr;
+  if (other == nullptr) return std::nullopt;
+  auto end = position(other, ctx);
+  if (!end || end->key != start->key || start->at > end->at) return std::nullopt;
+  // ++p or p++
+  const auto* inc = dyn_cast_or_null<UnaryOperator>(f.getInc());
+  if (inc == nullptr || inc->getOpcode() == UO_PreDec || inc->getOpcode() == UO_PostDec ||
+      !inc->isIncrementDecrementOp() || localRef(inc->getSubExpr()) != p)
+    return std::nullopt;
+  OnlyReadThrough reads(p, ctx);
+  reads.TraverseStmt(const_cast<Stmt*>(f.getBody()));
+  if (!reads.ok) return std::nullopt;
+  return Loop{p, std::move(*start), std::move(*end)};
+}
 
 }  // namespace array_positions
 

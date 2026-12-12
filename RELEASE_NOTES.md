@@ -58,6 +58,10 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   object of its own size. Proved there, the verdict has no size bound; an
   error found there is reported "(with a std::vector of any size)"
   (SLV-130).
+- **Positions in an array** that Stone permits (STN-191) are translated
+  as indexes: `*(a + k)`, the loop `for (T* p = a; p != a + N; ++p)`, and
+  a range given to `std::sort`, `std::fill`, `std::reverse` or
+  `std::accumulate` (SLV-131).
 
 ## 0.12.0
 
