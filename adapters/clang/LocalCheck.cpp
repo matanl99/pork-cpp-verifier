@@ -1807,16 +1807,126 @@ class Checker {
       }
       done.insert(f);
     }
+    // STN-183: arrays of scalars that the start of the body fills.
+    std::set<const FieldDecl*> filled = bodyFills(ctor);
     // En bas utan initierare (trivial standardkonstruktor) lämnar sina fält
     // oinitierade, som ett fält utan initierare.
     for (const Subobject& o : subobjects(rd)) {
-      if (o.field != nullptr && !done.contains(o.field))
+      if (o.field != nullptr && !done.contains(o.field) && !filled.contains(o.field))
         return "field '" + o.field->getNameAsString() + "' of " + recordName(rd) + " is not initialized by the constructor";
       if (o.base != nullptr && !bases.contains(o.type()->getCanonicalTypeUnqualified().getTypePtr()) &&
           hasFields(o.type()))
         return "base " + types_.typeName(o.type()) + " of " + recordName(rd) + " is not initialized by the constructor";
     }
     return std::nullopt;
+  }
+
+  // STN-183: the fields of the constructor's class that are arrays of
+  // scalars without an initializer and that the start of the body fills
+  // before anything uses *this: statements without `this` and without jumps,
+  // then for each such array `a[0] = e; ... a[k-1] = e;` with constant
+  // indices in order and `for (int i = k; i < N; ++i) a[i] = e;` up to its
+  // size, where no e uses *this. A use of *this (a read, a call, `this` as an
+  // argument) or anything else ends the start.
+  std::set<const FieldDecl*> bodyFills(const CXXConstructorDecl& ctor) const {
+    std::set<const FieldDecl*> out;
+    const auto* body = dyn_cast_or_null<CompoundStmt>(ctor.getBody());
+    if (body == nullptr) return out;
+    ASTContext& ctx = ctor.getASTContext();
+    const CXXRecordDecl* rd = ctor.getParent();
+    std::function<bool(const Stmt*)> usesThis = [&](const Stmt* x) {
+      if (x == nullptr) return false;
+      if (isa<CXXThisExpr>(x)) return true;
+      return std::ranges::any_of(x->children(), [&](const Stmt* k) { return usesThis(k); });
+    };
+    std::function<bool(const Stmt*)> jumps = [&](const Stmt* x) {
+      if (x == nullptr || isa<LambdaExpr>(x)) return false;
+      if (isa<BreakStmt, ContinueStmt, ReturnStmt, GotoStmt, IndirectGotoStmt, CXXThrowExpr, CoreturnStmt>(x)) return true;
+      return std::ranges::any_of(x->children(), [&](const Stmt* k) { return jumps(k); });
+    };
+    // `this->a[idx]` for an array field a of scalars without an initializer.
+    auto element = [&](const Expr* l, const Expr*& idx) -> const FieldDecl* {
+      const auto* as = dyn_cast<ArraySubscriptExpr>(l->IgnoreParens());
+      if (as == nullptr) return nullptr;
+      const auto* me = dyn_cast<MemberExpr>(as->getBase()->IgnoreParenImpCasts());
+      const auto* f = me != nullptr ? dyn_cast<FieldDecl>(me->getMemberDecl()) : nullptr;
+      if (f == nullptr || f->getParent() != rd || f->hasInClassInitializer() ||
+          !isa<CXXThisExpr>(me->getBase()->IgnoreParenImpCasts()))
+        return nullptr;
+      const auto* at = ctx.getAsConstantArrayType(f->getType());
+      if (at == nullptr || !at->getElementType()->isScalarType()) return nullptr;
+      idx = as->getIdx()->IgnoreParenImpCasts();
+      return f;
+    };
+    auto size = [&](const FieldDecl* f) {
+      return static_cast<int64_t>(ctx.getAsConstantArrayType(f->getType())->getSize().getZExtValue());
+    };
+    // `a[idx] = e` with e not using *this.
+    auto assignment = [&](const Stmt* st, const Expr*& idx) -> const FieldDecl* {
+      const auto* e = dyn_cast_or_null<Expr>(st);
+      const auto* bo = e != nullptr ? dyn_cast<BinaryOperator>(e->IgnoreParens()) : nullptr;
+      if (bo == nullptr || bo->getOpcode() != BO_Assign || usesThis(bo->getRHS())) return nullptr;
+      return element(bo->getLHS(), idx);
+    };
+    std::map<const FieldDecl*, int64_t> next;  // the next element to fill
+    bool fillsStarted = false;
+    for (const Stmt* st : body->body()) {
+      const Expr* idx = nullptr;
+      if (const FieldDecl* f = assignment(st, idx)) {
+        std::optional<llvm::APSInt> c = idx->getIntegerConstantExpr(ctx);
+        if (!c || c->getExtValue() != next[f]) break;
+        ++next[f];
+        fillsStarted = true;
+        continue;
+      }
+      if (const auto* fs = dyn_cast<ForStmt>(st)) {
+        // for (int i = c0; i < c1; ++i) a[i] = e;
+        const auto* ds = dyn_cast_or_null<DeclStmt>(fs->getInit());
+        const auto* i = ds != nullptr && ds->isSingleDecl() ? dyn_cast<VarDecl>(ds->getSingleDecl()) : nullptr;
+        const auto* cond =
+            dyn_cast_or_null<BinaryOperator>(fs->getCond() != nullptr ? fs->getCond()->IgnoreParenImpCasts() : nullptr);
+        const auto* inc = dyn_cast_or_null<UnaryOperator>(fs->getInc() != nullptr ? fs->getInc()->IgnoreParens() : nullptr);
+        const Stmt* one = fs->getBody();
+        if (const auto* cs = dyn_cast_or_null<CompoundStmt>(one)) one = cs->size() == 1 ? cs->body_front() : nullptr;
+        const Expr* at = nullptr;
+        const FieldDecl* f = one != nullptr ? assignment(one, at) : nullptr;
+        const auto* atVar = at != nullptr ? dyn_cast<DeclRefExpr>(at) : nullptr;
+        if (i == nullptr || !i->getType()->isIntegerType() || i->getInit() == nullptr || cond == nullptr ||
+            (cond->getOpcode() != BO_LT && cond->getOpcode() != BO_LE) || inc == nullptr || !inc->isIncrementOp() ||
+            f == nullptr || atVar == nullptr || atVar->getDecl() != i || fs->getConditionVariable() != nullptr)
+          break;
+        const auto* lhs = dyn_cast<DeclRefExpr>(cond->getLHS()->IgnoreParenImpCasts());
+        const auto* incVar = dyn_cast<DeclRefExpr>(inc->getSubExpr()->IgnoreParens());
+        std::optional<llvm::APSInt> c0 = i->getInit()->getIntegerConstantExpr(ctx);
+        std::optional<llvm::APSInt> c1 = cond->getRHS()->getIntegerConstantExpr(ctx);
+        if (lhs == nullptr || lhs->getDecl() != i || incVar == nullptr || incVar->getDecl() != i || !c0 || !c1 ||
+            usesThis(cond) || jumps(fs->getBody()))
+          break;
+        // i is only read in the body: no write to it besides the increment.
+        bool written = false;
+        std::function<void(const Stmt*)> w = [&](const Stmt* x) {
+          if (x == nullptr) return;
+          if (const auto* u = dyn_cast<UnaryOperator>(x); u != nullptr && (u->isIncrementDecrementOp() || u->getOpcode() == UO_AddrOf))
+            if (const auto* d = dyn_cast<DeclRefExpr>(u->getSubExpr()->IgnoreParens()); d != nullptr && d->getDecl() == i)
+              written = true;
+          if (const auto* b = dyn_cast<BinaryOperator>(x); b != nullptr && b->isAssignmentOp())
+            if (const auto* d = dyn_cast<DeclRefExpr>(b->getLHS()->IgnoreParens()); d != nullptr && d->getDecl() == i)
+              written = true;
+          for (const Stmt* k : x->children()) w(k);
+        };
+        w(fs->getBody());
+        int64_t lo = c0->getExtValue(), end = c1->getExtValue() + (cond->getOpcode() == BO_LE ? 1 : 0);
+        if (written || lo != next[f] || end != size(f) || lo >= end) break;
+        next[f] = end;
+        fillsStarted = true;
+        continue;
+      }
+      // Before the fills: a statement that neither uses *this nor jumps.
+      if (fillsStarted || usesThis(st) || jumps(st)) break;
+    }
+    for (const auto& [f, n] : next)
+      if (n == size(f)) out.insert(f);
+    return out;
   }
 
   Reason body(const Stmt* s, const FunctionDecl* fd = nullptr) {

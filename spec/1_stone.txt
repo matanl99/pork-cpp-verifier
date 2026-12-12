@@ -175,6 +175,24 @@ defined, the rules judge `const T*` as STN-112 and STN-172 say; a function
 seen in several units (an inline function in a header) is judged in the
 first, as for any other type.
 
+STN-183  Constructors that fill a field array  [allows]
+A field that is an array of scalars with no initializer, and that no
+member initializer gives a value, is initialized by the constructor (STN-15,
+STN-66) when the start of the constructor's body fills it, as a loop fills a
+local array (STN-75): first statements that neither use *this nor may jump,
+then for each such array assignments `a[0] = e; ... a[k-1] = e;` with
+constant indices in that order, and `for (int i = k; i < N; ++i) a[i] = e;`
+(or `i <= N - 1`, `i++`) where N is a constant (a `static constexpr` member
+or a template argument included) and the array's size, the loop's body is
+that one assignment, i is not written in it, and nothing jumps. No e and no
+loop condition may use *this: no read of a field (the array itself
+included), no call of a member function, no `this` as an argument. Anything
+else ends the start; an array the start does not fill to its end is not
+initialized (`Half`: a loop to 3 of 4). Member initializers run before the
+body and still may not read the array (STN-66). Silver translates such a
+constructor as written; an element not filled would be a value the prover
+does not know, so no proof rests on it.
+
 STN-8  Conversion functions
 A user-provided conversion function shall be analysed as a member function
 (STN-7), and each conversion that uses it, explicit (`static_cast<int>(v)`)
