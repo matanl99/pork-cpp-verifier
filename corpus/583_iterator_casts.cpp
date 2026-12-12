@@ -81,6 +81,7 @@ int cast_in_place(int& tally) { return *(static_cast<Slot>(&tally) + 2); }
 // expect: stone: assuming
 int cast_of_begin(std::array<int, 4>& a) {
   Slot p = static_cast<Slot>(a.begin());
+  ++p;
   return p == a.end() ? 0 : 1;
 }
 

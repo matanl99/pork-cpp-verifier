@@ -1982,6 +1982,11 @@ an element, or a path through an assert). The library facts are
 data in summaries/std.txt (`nonEmpty`, `resultNonEmpty`, `resultNullIfEmpty`,
 `keepsElements`, `insertsArguments`, `swaps`). Observing pointer parameters
 (STN-112) are followed the same way, as "may be null".
+A static_cast or a functional cast from one pointer type to another (no
+change, to a base, to a derived class, or from `void*` in a static_cast)
+keeps a null pointer null and any other pointer non-null ([conv.ptr],
+[expr.static.cast]): its result may be null exactly when its operand may,
+and a requirement on the operand stays one. A dynamic_cast may be null.
 A function that relies on a parameter, or a part of *this, being non-empty or
 non-null at entry shall report it at the end of its verdict, after the
 assumptions: `stone: requires non-null 'p'`, `stone: assuming X; requires

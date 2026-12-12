@@ -5276,6 +5276,19 @@ class LoanChecker {
     if (e->isNullPointerConstant(fd_.getASTContext(), Expr::NPC_ValueDependentIsNotNull)) return Null::maybe;
     // dynamic_cast<T*> is null when the dynamic type does not fit.
     if (isa<CXXDynamicCastExpr>(e)) return Null::maybe;
+    // STN-89: a static_cast or functional cast from one pointer type to
+    // another keeps a null pointer null and any other pointer non-null
+    // ([conv.ptr]/3, [expr.static.cast]/11 and /14): the operand's state.
+    // A functional cast that is a reinterpret_cast (an unrelated type) is
+    // not among these kinds.
+    if (const auto* x = dyn_cast<ExplicitCastExpr>(e);
+        x != nullptr && isa<CXXStaticCastExpr, CXXFunctionalCastExpr>(x) && x->getType()->isPointerType() &&
+        x->getSubExpr()->getType()->isPointerType()) {
+      CastKind k = x->getCastKind();
+      bool keeps = k == CK_NoOp || k == CK_DerivedToBase || k == CK_UncheckedDerivedToBase ||
+                   k == CK_BaseToDerived || (k == CK_BitCast && isa<CXXStaticCastExpr>(x));
+      if (keeps) return pointerNull(x->getSubExpr(), s, assumed);
+    }
     if (const auto* c = dyn_cast<AbstractConditionalOperator>(e)) {
       Null a = pointerNull(c->getTrueExpr(), s, assumed), b = pointerNull(c->getFalseExpr(), s, assumed);
       return std::max(a, b);
