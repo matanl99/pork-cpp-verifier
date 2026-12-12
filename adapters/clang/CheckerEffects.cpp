@@ -1,0 +1,1280 @@
+// Checker's rules for effects and their order, declarations, bindings.
+#include "Checker.hpp"
+
+using namespace clang;
+
+namespace pork::localcheck {
+
+Reason Checker::exprStmt(const Expr* e) {
+  if (e == nullptr) return std::nullopt;
+  // A call as a statement is the expression being checked (currentCall).
+  CurrentExpr current(currentExpr_, e);
+  e = e->IgnoreParens();
+  if (const auto* w = dyn_cast<ExprWithCleanups>(e)) e = w->getSubExpr()->IgnoreParens();
+  if (auto chain = outputChain(e)) return outputStatement(*chain);
+  if (auto r = formatStateCall(e)) return *r;
+  if (auto in = inputExpr(e)) return inputStatement(*in);  // STN-171
+  if (const auto* c = dyn_cast<CallExpr>(e); c != nullptr && memsetFunction(*c) != nullptr) return memsetStmt(*c);
+  if (const auto* c = dyn_cast<CallExpr>(e); c != nullptr && memcpyFunction(*c) != nullptr) return memcpyStmt(*c);
+  if (const auto* b = dyn_cast<BinaryOperator>(e)) {
+    if (b->getOpcode() == BO_Comma)  // sekvenserad: varje led är en "sats"
+      return all(exprStmt(b->getLHS()), exprStmt(b->getRHS()));
+    // STN-39: p += n och p -= n är pekararitmetik, som p + n.
+    if (b->isCompoundAssignmentOp() && b->getLHS()->getType()->isPointerType() &&
+        !iteratorStep(b->getLHS(), b->getRHS()) &&
+        !(b->getOpcode() == BO_AddAssign && viewFieldStep(b->getLHS(), b->getRHS(), true)))
+      return "pointer arithmetic or ordering: " + b->getOpcodeStr().str();
+    if (b->isAssignmentOp()) return assignment(b->getLHS(), b->getRHS());
+  }
+  if (const auto* u = dyn_cast<UnaryOperator>(e); u != nullptr && u->isIncrementDecrementOp()) {
+    if (u->getSubExpr()->getType()->isPointerType() &&  // STN-39: ++p är pekararitmetik
+        !isStdIteratorPointer(u->getSubExpr()->getType()) && !positions_.steps.contains(u))
+      return std::string("pointer arithmetic or ordering: ") + (u->isIncrementOp() ? "++" : "--") +
+             (localPointerFromArray(u->getSubExpr()) ? kArrayFormsHint : "");
+    if (auto r = written(u->getSubExpr())) return r;
+    if (auto p = pathOf(u->getSubExpr())) noteWrite(*p);
+    else noteUnknownWrite();
+    return std::nullopt;
+  }
+  if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(e); oc != nullptr && isMemberwiseAssign(oc)) {
+    // STN-68: en implicit tilldelning kan ersätta ägda värden (behållare).
+    if (!oc->getDirectCallee()->isTrivial())
+      if (auto r = recordUserCode(*oc->getDirectCallee())) return r;
+    return assignment(oc->getArg(0), oc->getArg(1));
+  }
+  if (auto [el, x] = bitWrite(e); el != nullptr) return assignment(el, x);  // v[i] = b på vector<bool>
+  if (const auto* c = dyn_cast<ExplicitCastExpr>(e); c != nullptr && c->getCastKind() == CK_ToVoid)
+    return exprStmt(c->getSubExpr());  // (void)f(x): som f(x)
+  // Ett anrop vars kastade resultat bara bär lån (en iterator, ett
+  // pair<iterator, bool>): resultatet dör i satsen. Anropet granskas som
+  // vanligt; dess låneeffekter kontrolleras av lånemodellen.
+  if (const auto* call = dyn_cast<CallExpr>(e->IgnoreImplicit());
+      call != nullptr && !types_.isValueType(call->getType()) && types_.isLoanValue(call->getType())) {
+    auto parts = callParts(call);
+    if (!parts) return parts.error();
+    // STN-21: the accessors among its arguments, as in effectAllowed.
+    std::vector<const Expr*> access = oneEffectCall(e).access;
+    for (const Expr* a : access) effectGranted_.insert(a);
+    Reason r = callWith(*parts, true);
+    for (const Expr* a : access) effectGranted_.erase(a);
+    return r;
+  }
+  return effectAllowed(e);
+}
+
+// `lhs = rhs` (även op=): rhs får vara ett anrop med sidoeffekt, men dess
+// T&-argument får inte överlappa tilldelningsmålet.
+Reason Checker::assignment(const Expr* lhs, const Expr* rhs) {
+  // a local polymorphic value is assigned only from its own class.
+  if (const CXXRecordDecl* cls = lhs->getType()->getAsCXXRecordDecl();
+      cls != nullptr && cls->hasDefinition() && cls->isPolymorphic() && ownPolymorphic(lhs))
+    if (auto r = polymorphicSource(*cls, rhs)) return r;
+  // STN-123: tilldelning är en kopia; målet är aldrig const.
+  if (types_.writableView(lhs->getType()) && !readView(lhs))
+    if (std::optional<QualType> t = constView(rhs))
+      return "copy of a const " + types_.typeName(*t) +
+             " gives write access (its const is shallow; only reads are allowed)";
+  if (auto r = written(lhs)) return r;
+  if (std::optional<Path> target = pathOf(lhs)) noteWrite(*target);
+  else noteUnknownWrite();
+  markRead(rhs);  // a = v[i] för structar: rhs binds till const T&, ingen lvalue->rvalue
+  Reason r = effectAllowed(rhs);
+  return r;
+}
+
+// Vänsterledet i en tilldelning (eller operand till ++): genom en accessor
+// är det en skrivning till behållaren, som då måste vara en väg.
+Reason Checker::written(const Expr* lhs) {
+  // STN-76: s[1] = 9 med en egen int& operator[]: anropet får ändra s (som
+  // ändå skrivs), och målet är hela s.
+  if (const auto* call = dyn_cast<CallExpr>(stripNoOp(lhs)); call != nullptr && call->getDirectCallee() != nullptr &&
+                                                              returnsMemberRefChecked(*call->getDirectCallee())) {
+    if (auto r = effectAllowed(lhs)) return r;
+    if (!pathOf(lhs)) return "assignment through a method needs a variable or field as object";
+    return std::nullopt;
+  }
+  // STN-133: m[k] = v, ++m[w], m[k].f = v: insättningen och skrivningen
+  // ändrar båda m, som ska vara en väg. Nyckeln granskas som argument.
+  if (const CallExpr* ins = insertingRoot(lhs)) effectGranted_.insert(ins);
+  if (accessorRoot(lhs) != nullptr) {
+    markWrite(lhs);
+    if (auto r = expr(lhs)) return r;
+    if (!pathOf(lhs)) return "assignment through an accessor needs a variable or field as object";
+    return std::nullopt;
+  }
+  return expr(lhs);
+}
+
+// Anropet m[k] längst in i m[k], m[k].f, m[k][i] (fält och accessorer,
+// inte ->), annars nullptr.
+const CallExpr* Checker::insertingRoot(const Expr* e) const {
+  e = stripNoOp(e);
+  while (true) {
+    if (const auto* m = dyn_cast<MemberExpr>(e)) {
+      if (m->isArrow() || !isa<FieldDecl>(m->getMemberDecl())) return nullptr;
+      e = stripNoOp(m->getBase());
+      continue;
+    }
+    if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(e);
+        oc != nullptr && oc->getOperator() == OO_Arrow)
+      return nullptr;
+    if (const Expr* object = accessorObject(e)) {
+      e = stripNoOp(object);
+      continue;
+    }
+    break;
+  }
+  const auto* call = dyn_cast<CallExpr>(e);
+  if (call == nullptr || call->getDirectCallee() == nullptr || !types_.libraryInsertingAccessor(*call->getDirectCallee()))
+    return nullptr;
+  return call;
+}
+
+// Som effectAllowed, men i `c ? a : b` gäller det varje gren för sig: bara en
+// av dem körs, efter villkoret (STN-76: `return c ? x : v[0];`).
+Reason Checker::effectAllowedInBranches(const Expr* e) {
+  const Expr* inner = stripNoOp(e);
+  if (const auto* w = dyn_cast<ExprWithCleanups>(inner)) inner = stripNoOp(w->getSubExpr());
+  if (const auto* c = dyn_cast<ConditionalOperator>(inner)) {
+    if (auto r = expr(c->getCond())) return r;
+    if (auto r = effectAllowedInBranches(c->getTrueExpr())) return r;
+    return effectAllowedInBranches(c->getFalseExpr());
+  }
+  return effectAllowed(e);
+}
+
+// the outermost simple assignment of e (=) to a number, bool or
+// enumerator, through parentheses, the read of its value and conversions
+// between numbers; otherwise nullptr.
+const BinaryOperator* Checker::valueAssignment(const Expr* e) {
+  if (e == nullptr) return nullptr;
+  for (;;) {
+    if (const auto* p = dyn_cast<ParenExpr>(e)) e = p->getSubExpr();
+    else if (const auto* w = dyn_cast<ExprWithCleanups>(e)) e = w->getSubExpr();
+    else if (const auto* ic = dyn_cast<ImplicitCastExpr>(e);
+             ic != nullptr && (ic->getCastKind() == CK_LValueToRValue || ic->getCastKind() == CK_NoOp ||
+                               (ic->getType()->isArithmeticType() && ic->getSubExpr()->isPRValue() &&
+                                ic->getSubExpr()->getType()->isArithmeticType())))
+      e = ic->getSubExpr();
+    else break;
+  }
+  const auto* b = dyn_cast<BinaryOperator>(e);
+  if (b == nullptr || b->getOpcode() != BO_Assign) return nullptr;  // simple = only
+  QualType t = b->getLHS()->getType();
+  if (!t->isArithmeticType() && !t->isEnumeralType()) return nullptr;
+  return b;
+}
+
+// the outermost &&, ||, ?: or comma of e, through parentheses and
+// conversions between scalar values, when the operator gives a scalar
+// prvalue; otherwise nullptr.
+const Expr* Checker::sequencedTop(const Expr* e) {
+  if (e == nullptr) return nullptr;
+  for (;;) {
+    if (const auto* p = dyn_cast<ParenExpr>(e)) e = p->getSubExpr();
+    else if (const auto* w = dyn_cast<ExprWithCleanups>(e)) e = w->getSubExpr();
+    else if (const auto* ic = dyn_cast<ImplicitCastExpr>(e);
+             ic != nullptr && ic->getSubExpr()->isPRValue() && ic->getType()->isArithmeticType() &&
+             ic->getSubExpr()->getType()->isArithmeticType())
+      e = ic->getSubExpr();
+    else break;
+  }
+  if (!e->isPRValue() || !e->getType()->isArithmeticType()) return nullptr;
+  if (const auto* b = dyn_cast<BinaryOperator>(e); b != nullptr && (b->isLogicalOp() || b->getOpcode() == BO_Comma))
+    return b;
+  if (isa<ConditionalOperator>(e)) return e;
+  return nullptr;
+}
+
+// Granska e där den yttersta noden (genom genomskinliga omslag som
+// implicita casts och temporärer) får vara ett anrop med sidoeffekt.
+// assignValue: an assignment whose value is used may be the outermost
+// node (not in a condition: `if ((a = b))` stays rejected).
+Reason Checker::effectAllowed(const Expr* e, bool assignValue) {
+  // STN-21: &&, ||, ?: and the comma operator sequence their
+  // operands ([expr.log.and], [expr.log.or], [expr.cond], [expr.comma]):
+  // each operand is evaluated, side effects included, before the next one
+  // starts. At the outermost node of a scalar value each operand is
+  // therefore a place of its own for one call with a side effect.
+  // STN-20: `a = b = 0;`, `return n = 3;`: an assignment of a number
+  // whose value is used where a call with a side effect may stand. The
+  // right operand is sequenced before the left and before the store
+  // ([expr.ass]/1), and the value is the left operand after the store: as
+  // the statement `a = b;` followed by a read of a.
+  if (const auto* a = assignValue ? valueAssignment(e) : nullptr) {
+    if (auto r = assignment(a->getLHS(), a->getRHS())) return r;
+    markRead(a->getLHS());
+    return std::nullopt;
+  }
+  if (const Expr* seq = sequencedTop(e)) {
+    if (const auto* c = dyn_cast<ConditionalOperator>(seq)) {
+      if (auto r = effectAllowed(c->getCond(), false)) return r;
+      if (auto r = effectAllowed(c->getTrueExpr(), assignValue)) return r;
+      return effectAllowed(c->getFalseExpr(), assignValue);
+    }
+    const auto* b = cast<BinaryOperator>(seq);
+    bool logical = b->isLogicalOp();
+    if (auto r = effectAllowed(b->getLHS(), assignValue && !logical)) return r;
+    return effectAllowed(b->getRHS(), assignValue && !logical);
+  }
+  // STN-21: ett enda anrop med sidoeffekt någon annanstans i det
+  // fullständiga uttrycket får den rätt som yttersta noden har. Övriga anrop
+  // granskas som förut (utan rätten), så ett andra anrop med sidoeffekt
+  // underkänns där. Annars: skälet, som meddelandet får med sig.
+  std::string savedWhy = std::move(oneCallWhy_);
+  oneCallWhy_.clear();
+  const Expr* granted = nullptr;
+  std::vector<const Expr*> access;
+  if (e != nullptr) {
+    OneCall one = oneEffectCall(e);
+    if (one.call != nullptr) effectGranted_.insert(granted = one.call);
+    else oneCallWhy_ = std::move(one.why);
+    access = std::move(one.access);
+    for (const Expr* a : access) effectGranted_.insert(a);
+  }
+  effectOk_ = true;
+  Reason r = expr(e);
+  effectOk_ = false;
+  if (granted != nullptr) effectGranted_.erase(granted);
+  for (const Expr* a : access) effectGranted_.erase(a);
+  oneCallWhy_ = std::move(savedWhy);
+  return r;
+}
+
+// STN-21: kan anropet ändra något eller nå en port? Syntaktiskt och
+// försiktigt: en icke-const eller virtuell metod, en parameter T&, T&& eller
+// pekare till icke-const, variadiskt, eller ingen känd funktion.
+bool Checker::mayHaveEffect(const FunctionDecl* fd) {
+  if (fd == nullptr || fd->isVariadic()) return true;
+  if (const auto* md = dyn_cast<CXXMethodDecl>(fd); md != nullptr && md->isInstance() &&
+                                                     (!md->isConst() || md->isVirtual()))
+    return true;
+  for (const ParmVarDecl* p : fd->parameters()) {
+    QualType t = p->getType();
+    if (t->isRValueReferenceType()) return true;
+    if (t->isLValueReferenceType() && !t.getNonReferenceType().isConstQualified()) return true;
+    if (t->isPointerType() && !t->getPointeeType().isConstQualified()) return true;
+  }
+  return false;
+}
+
+// STN-20: a std accessor (begin, end, front, operator[], find, ...;
+// a non-virtual member or a free std function that summaries/std.txt says
+// only reads or gives access, `reads`/`access`) changes nothing, also on a
+// non-const object, and the order between two of them does not matter.
+// Writes through what it returns are separate operations (an assignment,
+// ++, a call that takes the element as T&), checked as such; the loan
+// model follows the borrow.
+bool Checker::accessorCall(const FunctionDecl* fd) const {
+  if (fd == nullptr || fd->isVariadic()) return false;
+  if (!fd->getASTContext().getSourceManager().isInSystemHeader(fd->getLocation())) return false;
+  if (const auto* md = dyn_cast<CXXMethodDecl>(fd)) {
+    if (!md->isInstance() || md->isVirtual()) return false;
+    // [range.access]: std::ranges::begin(r), end, cbegin, cend
+    // (customization point objects) give an iterator into r, as
+    // std::begin(r) (std.txt `free begin ...: access`).
+    if (md->getOverloadedOperator() == OO_Call) {
+      std::string cls = md->getParent()->getQualifiedNameAsString();
+      for (const char* cpo : {"_Begin", "_End", "_CBegin", "_CEnd"})
+        if (cls == std::string("std::ranges::__access::") + cpo || cls == std::string("std::ranges::__cust_access::") + cpo)
+          return true;
+    }
+  } else {
+    // A free function: its arguments are only the object (std::begin(c)).
+    for (const ParmVarDecl* p : fd->parameters())
+      if (p->getType()->isRValueReferenceType() || p->getType()->isPointerType()) return false;
+  }
+  return types_.libraryReads(*fd);
+}
+
+// an accessor call whose result is only read: the element is read
+// (lvalue-to-rvalue), or the iterator is compared, subtracted or handed to
+// a std function that only reads its range (std.txt `reads`/`access`:
+// find, count, max_element, distance). Writes through the result (an
+// algorithm that writes, `*it = x`, a T& argument) keep the call a side
+// effect.
+bool Checker::readAccess(const CallExpr& c) {
+  if (!accessorCall(c.getDirectCallee())) return false;
+  ASTContext& ctx = c.getDirectCallee()->getASTContext();
+  const Stmt* child = &c;
+  for (;;) {
+    auto parents = ctx.getParents(*child);
+    if (parents.size() != 1) return false;
+    const Stmt* p = parents[0].get<Stmt>();
+    if (p == nullptr) return false;
+    if (const auto* ic = dyn_cast<ImplicitCastExpr>(p)) {
+      if (ic->getCastKind() == CK_LValueToRValue) return true;
+      if (ic->getCastKind() != CK_NoOp) return false;
+    } else if (const auto* ce = dyn_cast<CXXConstructExpr>(p)) {
+      // A copy of the iterator into a by-value parameter.
+      if (!ce->getConstructor()->isCopyOrMoveConstructor()) return false;
+    } else if (const auto* bo = dyn_cast<BinaryOperator>(p)) {
+      return bo->isComparisonOp() || bo->getOpcode() == BO_Sub;
+    } else if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(p);
+               oc != nullptr && !(oc->getOperator() == OO_Call && oc->getDirectCallee() != nullptr &&
+                                  !niebloid(*oc->getDirectCallee()).empty())) {
+      const FunctionDecl* f = oc->getDirectCallee();
+      if (f == nullptr || !f->getASTContext().getSourceManager().isInSystemHeader(f->getLocation())) return false;
+      switch (oc->getOperator()) {
+        case OO_EqualEqual: case OO_ExclaimEqual: case OO_Less: case OO_Greater:
+        case OO_LessEqual: case OO_GreaterEqual: case OO_Spaceship: case OO_Minus:
+          return oc->getNumArgs() == 2;
+        default:
+          return false;
+      }
+    } else if (const auto* call = dyn_cast<CallExpr>(p)) {
+      const FunctionDecl* f = call->getDirectCallee();
+      // A std function that only reads, and no argument that can run code
+      // writing what it is given (STN-153, STN-156): `count_if(b, e, f)`
+      // with f taking `int&` writes through the iterators.
+      // A niebloid (std::ranges::distance) is a free function too.
+      return f != nullptr && (!isa<CXXMethodDecl>(f) || !niebloid(*f).empty()) && call->getCallee() != child &&
+             f->getASTContext().getSourceManager().isInSystemHeader(f->getLocation()) && readingStdCall(*call, *f);
+    } else if (!isa<ParenExpr, MaterializeTemporaryExpr, CXXBindTemporaryExpr, ExprWithCleanups>(p)) {
+      return false;
+    }
+    child = p;
+  }
+}
+
+// Ett anrop till en const-funktion som ändå når en port genom ett
+// argument eller objektet (`query(holder)` med `struct Holder { const
+// Port& port; }`, STN-54): en sidoeffekt som de andra. Som portEffect, men
+// utan temporärer, som inte når något utanför uttrycket. Det yttersta
+// anropet räknas inte: det var tillåtet förut.
+bool Checker::argumentReachesPort(const CallExpr& c) {
+  const Expr* object = nullptr;
+  if (const auto* mc = dyn_cast<CXXMemberCallExpr>(&c)) object = mc->getImplicitObjectArgument();
+  if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(&c); oc != nullptr && oc->getNumArgs() > 0 &&
+                                                           isa_and_nonnull<CXXMethodDecl>(oc->getDirectCallee()))
+    object = oc->getArg(0);
+  auto reaches = [&](const Expr* a) {
+    return a != nullptr && !isTemporary(a) && moveArg(a) == nullptr && !ownPolymorphic(a) &&
+           types_.reachesPort(a->getType(), a == object);
+  };
+  if (object != nullptr && reaches(object)) return true;
+  for (const Expr* a : c.arguments())
+    if (a != object && reaches(a)) return true;
+  return false;
+}
+
+std::string Checker::callName(const Expr* c) {
+  if (const auto* ce = dyn_cast<CallExpr>(c))
+    if (const FunctionDecl* fd = ce->getDirectCallee()) return "'" + displayName(*fd) + "'";
+  if (const auto* ce = dyn_cast<CXXConstructExpr>(c)) return "'" + displayName(*ce->getConstructor()) + "'";
+  return "a call";
+}
+
+// An accessor whose only non-const operand is its object: every
+// parameter is a value or a const reference (not `value_or(U&&)`). An
+// insert iterator maker (std.txt holdsWhole: back_inserter(c),
+// inserter(c, i)) takes c as T& but only holds it.
+bool Checker::onlyObjectChanges(const FunctionDecl& fd) {
+  for (const ParmVarDecl* p : fd.parameters()) {
+    QualType t = p->getType();
+    if (t->isRValueReferenceType()) return false;
+    if (t->isLValueReferenceType() && !t.getNonReferenceType().isConstQualified()) return false;
+    if (t->isPointerType() && !t->getPointeeType().isConstQualified()) return false;
+  }
+  return true;
+}
+
+// Is the result of c handed straight to top, as an argument or as its
+// object, through conversions, temporaries, copies and the conversion of
+// an iterator to its const form? Then only top can write through it.
+bool Checker::argumentOf(const CallExpr& c, const Expr* top) {
+  if (top == nullptr) return false;
+  ParentMapContext& pm = c.getDirectCallee()->getASTContext().getParentMapContext();
+  const Stmt* at = &c;
+  for (;;) {
+    DynTypedNodeList ps = pm.getParents(*at);
+    if (ps.size() != 1) return false;
+    const Stmt* up = ps[0].get<Stmt>();
+    if (up == nullptr) return false;
+    if (up == top) {
+      // An argument or the object of top, not its callee.
+      if (const auto* tc = dyn_cast<CallExpr>(top)) return tc->getCallee() != at;
+      return isa<CXXConstructExpr>(top);
+    }
+    if (const auto* ce = dyn_cast<CXXConstructExpr>(up)) {
+      if (!(ce->getConstructor()->isCopyOrMoveConstructor() || iteratorConversion(*ce))) return false;
+    } else if (const auto* ic = dyn_cast<ImplicitCastExpr>(up)) {
+      if (ic->getCastKind() != CK_NoOp && ic->getCastKind() != CK_LValueToRValue &&
+          ic->getCastKind() != CK_ConstructorConversion &&
+          ic->getCastKind() != CK_UncheckedDerivedToBase && ic->getCastKind() != CK_DerivedToBase)
+        return false;
+    } else if (const auto* m = dyn_cast<MemberExpr>(up)) {
+      // The object of a member call: allowed only when the member call is top.
+      DynTypedNodeList mp = pm.getParents(*m);
+      if (mp.size() != 1 || mp[0].get<Stmt>() != top) return false;
+    } else if (!isa<ParenExpr, MaterializeTemporaryExpr, CXXBindTemporaryExpr, CXXFunctionalCastExpr,
+                    ExprWithCleanups>(up)) {
+      return false;
+    }
+    at = up;
+  }
+}
+
+// A std iterator converted to its const form (iterator to const_iterator
+// for `v.insert(v.end(), ...)`): a constructor in a system header of the
+// same class template as its one argument. It copies the position and
+// changes nothing.
+bool Checker::iteratorConversion(const CXXConstructExpr& c) {
+  const CXXConstructorDecl* ctor = c.getConstructor();
+  if (ctor == nullptr || c.getNumArgs() != 1 ||
+      !ctor->getASTContext().getSourceManager().isInSystemHeader(ctor->getLocation()))
+    return false;
+  const auto* to = dyn_cast<ClassTemplateSpecializationDecl>(ctor->getParent());
+  const auto* from = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
+      c.getArg(0)->getType()->getAsCXXRecordDecl());
+  return to != nullptr && from != nullptr && to != from &&
+         to->getSpecializedTemplate()->getCanonicalDecl() == from->getSpecializedTemplate()->getCanonicalDecl();
+}
+
+// a copy constructor that only reads its source (const T&): one
+// from a system header (std::vector, std::string, std::optional, ...),
+// or one the compiler defines (implicit or `= default`) whose bases and
+// members are copied by such constructors as well. Stone has no globals,
+// so such a copy changes nothing outside the new object: it is a read of
+// its source, which the rest of the rule checks like any other operand.
+// A user-written copy constructor still counts as a call.
+bool Checker::plainCopy(const CXXConstructorDecl* ctor, int depth) {
+  if (ctor == nullptr || depth > 16 || !ctor->isCopyConstructor()) return false;
+  if (ctor->getNumParams() < 1 ||
+      !ctor->getParamDecl(0)->getType().getNonReferenceType().isConstQualified())
+    return false;
+  if (ctor->getASTContext().getSourceManager().isInSystemHeader(ctor->getLocation())) return true;
+  if (!ctor->isDefaulted()) return false;
+  const CXXRecordDecl* rd = ctor->getParent();
+  auto copies = [&](QualType t) {
+    t = t.getCanonicalType();
+    while (const ArrayType* at = t->getAsArrayTypeUnsafe()) t = at->getElementType().getCanonicalType();
+    if (t->isReferenceType()) return true;  // copies the binding
+    const CXXRecordDecl* m = t->getAsCXXRecordDecl();
+    if (m == nullptr) return true;  // scalar
+    if (!m->hasDefinition()) return false;
+    bool any = false;
+    for (const CXXConstructorDecl* c : m->getDefinition()->ctors()) {
+      if (!c->isCopyConstructor()) continue;
+      if (!plainCopy(c, depth + 1)) return false;
+      any = true;
+    }
+    // An implicit copy constructor not declared yet: trivial ones only.
+    return any || m->hasTrivialCopyConstructor();
+  };
+  for (const CXXBaseSpecifier& b : rd->bases())
+    if (!copies(b.getType())) return false;
+  for (const FieldDecl* f : rd->fields())
+    if (!copies(f->getType())) return false;
+  return true;
+}
+
+// Does e (outside lambdas) assign, or apply ++ or --, anywhere?
+bool Checker::writesInside(const Stmt* s) {
+  if (s == nullptr || isa<LambdaExpr>(s)) return false;
+  if (const auto* u = dyn_cast<UnaryOperator>(s); u != nullptr && u->isIncrementDecrementOp()) return true;
+  if (const auto* b = dyn_cast<BinaryOperator>(s); b != nullptr && b->isAssignmentOp()) return true;
+  if (const auto* o = dyn_cast<CXXOperatorCallExpr>(s); o != nullptr && (o->isAssignmentOp() ||
+      o->getOperator() == OO_PlusPlus || o->getOperator() == OO_MinusMinus))
+    return true;
+  for (const Stmt* k : s->children())
+    if (writesInside(k)) return true;
+  return false;
+}
+
+// Det fullständiga uttrycket e: exakt ett anrop som kan ha sidoeffekt, inte
+// e självt (genom genomskinliga omslag), och resten läser bara sådant som
+// anropet inte kan nå: literaler, konstanter, uppräkningsvärden, och lokala
+// skalärer och värdeparametrar som anropet inte nämner och som ingen
+// referens eller fångst i funktionen lånar (STN-62).
+Checker::OneCall Checker::oneEffectCall(const Expr* e) {
+  // Yttersta noden (genom genomskinliga omslag): redan tillåten.
+  const Expr* top = e;
+  for (;;) {
+    top = stripNoOp(top);
+    if (const auto* w = dyn_cast<ExprWithCleanups>(top)) top = w->getSubExpr();
+    else if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(top)) top = m->getSubExpr();
+    else if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(top)) top = b->getSubExpr();
+    else break;
+  }
+  std::vector<const Expr*> calls;
+  std::vector<const Expr*> access;
+  bool opaque = false;
+  std::function<void(const Stmt*)> find = [&](const Stmt* s) {
+    if (s == nullptr) return;
+    if (isa<LambdaExpr, StmtExpr, BlockExpr, CXXNewExpr, CXXDeleteExpr, CXXThrowExpr>(s)) {
+      opaque = true;
+      return;
+    }
+    if (const auto* c = dyn_cast<CallExpr>(s);
+        c != nullptr && mayHaveEffect(c->getDirectCallee()) && readAccess(*c))
+      readCalls_.insert(c);  // objectMode gives const
+    else if (c != nullptr && c != top && mayHaveEffect(c->getDirectCallee()) &&
+             accessorCall(c->getDirectCallee()) &&
+             (onlyObjectChanges(*c->getDirectCallee()) || types_.libraryHoldsWhole(*c->getDirectCallee())) &&
+             !argumentReachesPort(*c) && argumentOf(*c, top))
+      access.push_back(c);
+    else if (c != nullptr && (mayHaveEffect(c->getDirectCallee()) || (c != top && argumentReachesPort(*c))))
+      calls.push_back(c);
+    if (const auto* c = dyn_cast<CXXConstructExpr>(s); c != nullptr && mayHaveEffect(c->getConstructor()) &&
+                                                       !iteratorConversion(*c) && !plainCopy(c->getConstructor()))
+      calls.push_back(c);
+    for (const Stmt* k : s->children()) find(k);
+  };
+  find(e);
+  // STN-21: an accessor (begin, end, operator[], top, ...; accessorCall)
+  // changes nothing by itself, also on a non-const object; it hands out
+  // access, and what writes through it is the call it is an argument of.
+  // When the only call with a side effect is the outermost node, every
+  // accessor is evaluated before that call starts, and nothing else in the
+  // expression writes (no assignment, ++ or --): the order between the
+  // accessors does not matter (`a.insert(a.end(), b.begin(), b.end())`).
+  // They keep their mutable borrow, so the loan model still sees the
+  // writes of the outermost call (a range of a inserted into a).
+  // Otherwise they count as calls with a side effect, as before.
+  if (!opaque && !access.empty()) {
+    bool others = false;
+    for (const Expr* c : calls) others = others || c != top;
+    if (!others && !writesInside(e)) {
+      OneCall out;
+      out.access = std::move(access);
+      return out;
+    }
+    calls.insert(calls.end(), access.begin(), access.end());
+  }
+  if (opaque || calls.empty()) return {};
+  if (calls.size() > 1)
+    return {nullptr, "two calls with side effects in one expression: " + callName(calls[0]) + " and " +
+                         callName(calls[1])};
+  const Expr* call = calls.front();
+  if (top == call) return {};
+  std::set<const VarDecl*> named;  // variablerna anropet nämner
+  std::function<void(const Stmt*)> names = [&](const Stmt* s) {
+    if (s == nullptr) return;
+    if (const auto* d = dyn_cast<DeclRefExpr>(s))
+      if (const auto* v = dyn_cast<VarDecl>(d->getDecl())) named.insert(v);
+    for (const Stmt* k : s->children()) names(k);
+  };
+  names(call);
+  // Skälet: (1) anropet når operanden, (2) en andra
+  // sidoeffekt, (3) en operand som regeln inte tillåter. "may change" bara i (1).
+  const std::string callee = callName(call);
+  auto text = [](const Expr* x) {
+    // Ett fält med implicit this heter som i källan (`score_`).
+    if (const auto* m = dyn_cast<MemberExpr>(x->IgnoreParenImpCasts()))
+      if (const auto* t = dyn_cast<CXXThisExpr>(m->getBase()->IgnoreParenImpCasts()); t != nullptr && t->isImplicit())
+        return m->getMemberDecl()->getNameAsString();
+    std::string out;
+    llvm::raw_string_ostream os(out);
+    LangOptions lo;
+    lo.CPlusPlus = true;
+    x->IgnoreImpCasts()->printPretty(os, nullptr, PrintingPolicy(lo));
+    return out;
+  };
+  auto reaches = [&](const std::string& what) {
+    return "the expression also reads '" + what + "', which " + callee + " may change";
+  };
+  auto notAllowed = [&](const std::string& what) {
+    return "next to a call with a side effect only locals and value parameters may be used; " + what;
+  };
+  // Roten i en kedja av fält: variabeln, this eller annat (nullptr).
+  auto memberRoot = [](const Expr* x) -> const Expr* {
+    for (;;) {
+      x = x->IgnoreParenImpCasts();
+      if (const auto* m = dyn_cast<MemberExpr>(x)) x = m->getBase();
+      else return x;
+    }
+  };
+  // Anropet är en metod på samma objekt (`s.g() + s.f`, `g() + f`).
+  auto callOnThis = [&]() {
+    const auto* mc = dyn_cast<CXXMemberCallExpr>(call);
+    return mc != nullptr && isa<CXXThisExpr>(memberRoot(mc->getImplicitObjectArgument()));
+  };
+  // a field of the call's result, or a call without a side
+  // effect on it (`h.get().v`, `h.get().v.size()`, `r.error().errors`),
+  // reads only what the call returned, after it has returned: no other
+  // operand. The arguments of such a call are operands as before.
+  auto ofResult = [&](const Expr* x) {
+    for (;;) {
+      x = x->IgnoreParenImpCasts();
+      if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(x)) x = m->getSubExpr();
+      else if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(x)) x = b->getSubExpr();
+      else if (const auto* m = dyn_cast<MemberExpr>(x); m != nullptr && isa<FieldDecl>(m->getMemberDecl()))
+        x = m->getBase();
+      else if (const auto* mc = dyn_cast<CXXMemberCallExpr>(x);
+               mc != nullptr && mc != call && !mayHaveEffect(mc->getDirectCallee()))
+        x = mc->getImplicitObjectArgument();
+      else return x == call;
+    }
+  };
+  std::string why;
+  std::function<void(const Stmt*)> rest = [&](const Stmt* s) {
+    if (s == nullptr || s == call || !why.empty()) return;
+    if (const auto* x = dyn_cast<Expr>(s); x != nullptr && (isa<MemberExpr, CXXMemberCallExpr>(x)) && ofResult(x)) {
+      if (const auto* mc = dyn_cast<CXXMemberCallExpr>(x))
+        for (const Expr* arg : mc->arguments()) rest(arg);
+      return;
+    }
+    if (const auto* u = dyn_cast<UnaryOperator>(s); u != nullptr && u->isIncrementDecrementOp()) {
+      why = "the expression has a second side effect ('" + std::string(UnaryOperator::getOpcodeStr(u->getOpcode())) +
+            "' on '" + text(u->getSubExpr()) + "')";
+      return;
+    }
+    if (const auto* b = dyn_cast<BinaryOperator>(s); b != nullptr && b->isAssignmentOp()) {
+      why = b->getOpcode() == BO_Assign
+                ? "the expression has a second side effect (assignment to '" + text(b->getLHS()) + "')"
+                : "the expression has a second side effect ('" + b->getOpcodeStr().str() + "' on '" +
+                      text(b->getLHS()) + "')";
+      return;
+    }
+    if (const auto* u = dyn_cast<UnaryOperator>(s); u != nullptr && u->getOpcode() == UO_Deref) {
+      why = notAllowed("'" + text(u) + "' reads through a pointer");
+      return;
+    }
+    if (const auto* u = dyn_cast<UnaryOperator>(s); u != nullptr && u->getOpcode() == UO_AddrOf) {
+      why = notAllowed("'" + text(u) + "' takes an address");
+      return;
+    }
+    if (isa<CXXThisExpr>(s)) {
+      why = callOnThis() ? reaches("this") : notAllowed("'this' is the object");
+      return;
+    }
+    if (const auto* m = dyn_cast<MemberExpr>(s)) {
+      const Expr* root = memberRoot(m);
+      const std::string t = text(m);
+      if (const auto* d = dyn_cast<DeclRefExpr>(root)) {
+        const auto* v = dyn_cast<VarDecl>(d->getDecl());
+        if (v != nullptr && named.contains(v)) why = reaches(t);
+        else if (v != nullptr && v->getType()->isReferenceType())
+          why = notAllowed("'" + t + "' is a field of a reference" + (isa<ParmVarDecl>(v) ? " parameter" : ""));
+        else why = notAllowed("'" + t + "' is a field");
+      } else if (isa<CXXThisExpr>(root)) {
+        why = callOnThis() ? reaches(t) : notAllowed("'" + t + "' is a field of *this");
+      } else if (isa<MaterializeTemporaryExpr, CXXTemporaryObjectExpr, CXXFunctionalCastExpr, InitListExpr,
+                     CXXBindTemporaryExpr, CXXConstructExpr, CompoundLiteralExpr>(root)) {
+        why = notAllowed("'" + text(root) + "' is a temporary object");
+      } else {
+        why = notAllowed("'" + t + "' is a field of an object that is not a local or value parameter");
+      }
+      return;
+    }
+    if (isa<CXXConstructExpr, CXXBindTemporaryExpr, ArraySubscriptExpr, CXXMemberCallExpr>(s)) {
+      why = notAllowed("'" + text(cast<Expr>(s)) + "' is an object");
+      return;
+    }
+    if (const auto* d = dyn_cast<DeclRefExpr>(s)) {
+      if (const auto* v = dyn_cast<VarDecl>(d->getDecl()); v != nullptr && !unreachedBy(*v, named)) {
+        const std::string n = v->getNameAsString();
+        if (named.contains(v) || v->getType()->isReferenceType() || !v->hasLocalStorage())
+          why = reaches(n);
+        else if (!(v->getType()->isIntegralOrEnumerationType() || v->getType()->isRealFloatingType()))
+          why = notAllowed("'" + n + "' is not a number");
+        else
+          why = reaches(n);  // lånad (referens eller fångst i funktionen)
+      }
+      return;
+    }
+    for (const Stmt* k : s->children()) rest(k);
+  };
+  rest(e);
+  if (!why.empty()) return {nullptr, why};
+  return {call, ""};
+}
+
+// STN-20, andra stycket: `++`, `--`, `=` eller `op=` inne i ett
+// fullständigt uttryck (`buf[n++] = x`, `const int old = i++`, `a = b = n`,
+// `while (k++ < n)`). Det ändrade är en lokal variabel eller värdeparameter
+// av aritmetisk typ eller uppräkningstyp som inget i funktionen lånar
+// (unreachedBy) och vars namn inte står någon annanstans i uttrycket, och
+// uttrycket har inget anrop med sidoeffekt. Då når inget annat i
+// uttrycket objektet, och varje ordning ger samma resultat. Annars: skälet.
+Reason Checker::innerSideEffect(const Expr* op, const Expr* target, const Expr* value, const std::string& opText) {
+  const std::string base = "side effect inside expression: " + opText;
+  if (pureCondition_) return base + " (in the condition of an assert, which NDEBUG removes)";
+  auto notAllowed = [&](const std::string& what) {
+    return base + " (only a local variable or value parameter of arithmetic type may change inside an "
+                  "expression; " + what + ")";
+  };
+  const Expr* bare = target->IgnoreParens();
+  const auto* dr = dyn_cast<DeclRefExpr>(bare);
+  const auto* v = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+  QualType t = target->getType();
+  if (v == nullptr) {
+    std::string what = "the target is not a variable";
+    if (isa<MemberExpr>(bare)) what = "the target is a field";
+    else if (isa<ArraySubscriptExpr, CXXOperatorCallExpr>(bare)) what = "the target is an element";
+    else if (const auto* u = dyn_cast<UnaryOperator>(bare); u != nullptr && u->getOpcode() == UO_Deref)
+      what = "the target is reached through a pointer";
+    return notAllowed(what);
+  }
+  const std::string n = "'" + v->getNameAsString() + "'";
+  if (v->getType()->isReferenceType()) return notAllowed(n + " is a reference");
+  if (t->isPointerType()) return notAllowed(n + " is a pointer");
+  if (!v->hasLocalStorage() || isa<DecompositionDecl>(v)) return notAllowed(n + " is not a local variable");
+  if (!(t->isIntegralOrEnumerationType() || t->isRealFloatingType()) || t->isBooleanType())
+    return notAllowed(n + " is not a number");
+  if (dr->refersToEnclosingVariableOrCapture()) return notAllowed(n + " is captured by a lambda");
+  if (!unreachedBy(*v, {})) return notAllowed(n + " is borrowed (a reference, a pointer or a capture by reference)");
+  ParentMapContext& pm = v->getASTContext().getParentMapContext();
+  // `++i` och `i = n` är lvalues: ett resultat som inte bara läses (`int& r
+  // = ++i`, `&(i = n)`, ett T&-argument) lånar i utan att unreachedBy ser det.
+  if (op->isGLValue()) {
+    const Expr* at = op;
+    const Expr* up = nullptr;
+    for (;;) {
+      DynTypedNodeList ps = pm.getParents(*at);
+      up = ps.empty() ? nullptr : ps[0].get<Expr>();
+      if (up == nullptr || !isa<ParenExpr>(up)) break;
+      at = up;
+    }
+    const auto* c = dyn_cast_or_null<ImplicitCastExpr>(up);
+    if (c == nullptr || c->getCastKind() != CK_LValueToRValue)
+      return base + " (its result, " + n + " itself, is used as an object, not only read)";
+  }
+  // Det fullständiga uttrycket: den översta Expr ovanför op. Inte i ett
+  // kontrakt (PORK_PRE, PORK_POST ...): det är en utsaga, inte kod.
+  const Expr* full = op;
+  for (;;) {
+    DynTypedNodeList ps = pm.getParents(*full);
+    const Expr* up = ps.empty() ? nullptr : ps[0].get<Expr>();
+    if (up == nullptr || isa<LambdaExpr, StmtExpr>(up)) break;
+    if (const auto* c = dyn_cast<CallExpr>(up);
+        c != nullptr && c->getDirectCallee() != nullptr && isContractHelper(*c->getDirectCallee()))
+      return base + " (in a contract)";
+    full = up;
+  }
+  unsigned occurs = 0;
+  std::string call;
+  std::function<void(const Stmt*)> scan = [&](const Stmt* s) {
+    if (s == nullptr) return;
+    if (const auto* d = dyn_cast<DeclRefExpr>(s); d != nullptr && d->getDecl() == v) ++occurs;
+    if (call.empty())
+      if (const auto* c = dyn_cast<CallExpr>(s);
+          c != nullptr && mayHaveEffect(c->getDirectCallee()) && accessorObject(c) == nullptr)
+        call = callName(c);
+    if (call.empty())
+      if (const auto* c = dyn_cast<CXXConstructExpr>(s); c != nullptr && mayHaveEffect(c->getConstructor()))
+        call = callName(c);
+    for (const Stmt* k : s->children()) scan(k);
+  };
+  scan(full);
+  if (occurs > 1) return base + " ('" + v->getNameAsString() + "' also occurs elsewhere in the expression)";
+  // A call with a side effect cannot reach v: v is a local number that
+  // nothing borrows (unreachedBy), its name stands only here, and the
+  // result of the operator is only read, so the call gets a copy at most
+  // (`std::cout << n++`). The order between the call and the store is then
+  // not visible, except to a handler that catches what the call throws and
+  // reads v: inside a try block the rule stays as before.
+  if (!call.empty() && insideTry(*op, pm))
+    return base + " (the expression also has a call with a side effect: " + call + ", inside a try block)";
+  if (value != nullptr) {
+    markRead(value);
+    if (auto r = expr(value)) return r;
+  }
+  if (std::optional<Path> p = pathOf(target)) noteWrite(*p);
+  else noteUnknownWrite();
+  return std::nullopt;
+}
+
+// Is e inside the try block of a try statement (not its handlers) in the
+// function? A lambda or a block in between ends the search.
+bool Checker::insideTry(const Expr& e, ParentMapContext& pm) {
+  DynTypedNode at = DynTypedNode::create(e);
+  for (;;) {
+    DynTypedNodeList ps = pm.getParents(at);
+    if (ps.empty()) return false;
+    const Stmt* p = ps[0].get<Stmt>();
+    if (p == nullptr || isa<LambdaExpr, BlockExpr>(p)) return false;
+    if (const auto* t = dyn_cast<CXXTryStmt>(p)) {
+      const Stmt* child = at.get<Stmt>();
+      if (child == t->getTryBlock()) return true;
+    }
+    at = ps[0];
+  }
+}
+
+// Kan inget anrop i uttrycket nå v? En konstant, eller en lokal
+// skalär (eller värdeparameter) som anropet inte nämner och som inget i
+// funktionen lånar: varje förekomst läses, skrivs med =, op= eller ++/--,
+// och ingen lambda fångar den med referens.
+bool Checker::unreachedBy(const VarDecl& v, const std::set<const VarDecl*>& named) const {
+  const VarDecl* init = nullptr;
+  if (v.isConstexpr() ||
+      (v.getType().isConstQualified() && !v.getType()->isReferenceType() && v.getAnyInitializer(init) != nullptr &&
+       init->hasConstantInitialization() && v.getType()->isScalarType()))
+    return !named.contains(&v);
+  if (!v.hasLocalStorage() || isa<DecompositionDecl>(v) || v.getType()->isReferenceType()) return false;
+  QualType t = v.getType();
+  if (!(t->isIntegralOrEnumerationType() || t->isRealFloatingType())) return false;
+  if (named.contains(&v)) return false;
+  if (moveFunction_ == nullptr || !moveFunction_->hasBody()) return false;
+  bool borrowed = false;
+  ParentMapContext& pm = v.getASTContext().getParentMapContext();
+  std::function<void(const Stmt*)> scan = [&](const Stmt* s) {
+    if (s == nullptr || borrowed) return;
+    if (const auto* l = dyn_cast<LambdaExpr>(s))
+      for (const LambdaCapture& c : l->captures())
+        if (c.capturesVariable() && c.getCaptureKind() == LCK_ByRef && c.getCapturedVar() == &v) borrowed = true;
+    if (const auto* d = dyn_cast<DeclRefExpr>(s); d != nullptr && d->getDecl() == &v) {
+      const Stmt* child = d;
+      DynTypedNodeList ps = pm.getParents(*d);
+      const Stmt* up = ps.empty() ? nullptr : ps[0].get<Stmt>();
+      while (up != nullptr && isa<ParenExpr>(up)) {
+        child = up;
+        DynTypedNodeList q = pm.getParents(*up);
+        up = q.empty() ? nullptr : q[0].get<Stmt>();
+      }
+      // `return k;` (C++23): k blir först ett xvalue (NoOp), sedan läst.
+      // En NoOp utan läsning efter (`const int& r = k`, ett const&-argument)
+      // binder en referens: lånad.
+      if (const auto* c = dyn_cast_or_null<ImplicitCastExpr>(up); c != nullptr && c->getCastKind() == CK_NoOp &&
+                                                                  c->isXValue()) {
+        DynTypedNodeList q = pm.getParents(*up);
+        up = q.empty() ? nullptr : q[0].get<Stmt>();
+      }
+      bool ok = false;
+      if (const auto* c = dyn_cast_or_null<ImplicitCastExpr>(up); c != nullptr && c->getCastKind() == CK_LValueToRValue)
+        ok = true;
+      else if (const auto* b = dyn_cast_or_null<BinaryOperator>(up); b != nullptr && b->isAssignmentOp() && b->getLHS() == child)
+        ok = true;
+      else if (const auto* u = dyn_cast_or_null<UnaryOperator>(up); u != nullptr && u->isIncrementDecrementOp())
+        ok = true;
+      if (!ok) borrowed = true;
+    }
+    for (const Stmt* k : s->children()) scan(k);
+  };
+  scan(moveFunction_->getBody());
+  return !borrowed;
+}
+
+// Default-initiering med den triviala standardkonstruktorn lämnar fälten
+// oinitierade (`Vec2 v;`). Värdeinitiering (`Vec2 v{}`, `Vec2()`) nollar.
+bool Checker::isUninitializedConstruct(const Expr* e) {
+  const auto* ce = dyn_cast<CXXConstructExpr>(e);
+  // LocalCheck 8 (granskning 2026-12-04): en tom klass har inget att initiera.
+  return ce != nullptr && ce->getConstructor()->isDefaultConstructor() &&
+         ce->getConstructor()->isTrivial() && !ce->requiresZeroInitialization() && hasFields(ce->getType());
+}
+
+// En skalär utan initierare i den analyserade funktionen (inte i en lambda:
+// analysen gäller bara funktionens egna variabler).
+bool Checker::mayBeUnassigned(const VarDecl& vd) const {
+  if (analysed_ == nullptr || vd.getInit() != nullptr || vd.getDeclContext() != analysed_) return false;
+  QualType t = vd.getType();
+  return !t->isReferenceType() && !t->isPointerType() &&
+         (t->isIntegralOrEnumerationType() || t->isRealFloatingType());
+}
+
+// En variabel utan initierare som binds till en referens: clangs analys
+// räknar ett T&-argument som initiering, så det underkänns alltid.
+Reason Checker::boundUnassigned(const Path& p) const {
+  if (const auto* vd = dyn_cast_or_null<VarDecl>(p.root); vd != nullptr && unassigned_.contains(vd))
+    return "local variable '" + vd->getNameAsString() + "' without initializer is bound to a reference";
+  return std::nullopt;
+}
+
+bool Checker::isInitialized(const VarDecl& vd) {
+  const Expr* init = vd.getInit();
+  return init != nullptr && !isUninitializedConstruct(init->IgnoreImplicit());
+}
+
+// Namnet i meddelanden; den dolda variabeln i `auto [a, b] = e;` heter `[a, b]`.
+std::string Checker::localName(const VarDecl& vd) {
+  const auto* dd = dyn_cast<DecompositionDecl>(&vd);
+  if (dd == nullptr) return vd.getNameAsString();
+  std::string out = "[";
+  for (const BindingDecl* b : dd->bindings()) out += (out.size() > 1 ? ", " : "") + b->getNameAsString();
+  return out + "]";
+}
+
+Reason Checker::declStmt(const DeclStmt* ds) {
+  for (const Decl* d : ds->decls()) {
+    // typedef/using-alias: bara ett namn, utom när typen har en VLA-gräns.
+    // Gränsen utvärderas när körningen når deklarationen (C17 6.7.8p3,
+    // GNU C++), även om typen aldrig används (STN-14).
+    if (const auto* td = dyn_cast<TypedefNameDecl>(d)) {
+      if (td->getUnderlyingType()->isVariablyModifiedType())
+        return "local type alias '" + td->getNameAsString() + "' has a variable length array bound";
+      continue;
+    }
+    if (isa<StaticAssertDecl>(d)) continue;  // STN-64: bara kompileringstid
+    // STN-81: `using std::swap;`, `using namespace std;`: bara namnuppslagning;
+    // anropen granskas med den funktion clang valde.
+    if (isa<UsingDecl, UsingDirectiveDecl>(d)) continue;
+    // a local enumeration or namespace alias is only names; an
+    // enumerator's value is a constant.
+    if (isa<EnumDecl, NamespaceAliasDecl, UsingEnumDecl>(d)) continue;
+    if (localDataStruct(*d)) continue;  // STN-14: en lokal struct som bara är data
+    // a local class definition with member functions, bases or
+    // default member initialisers: it sees no automatic variable of the
+    // function ([class.local]), so it is an ordinary class whose member
+    // functions are checked as any other (as callees where used).
+    if (const auto* rd = dyn_cast<CXXRecordDecl>(d);
+        rd != nullptr && rd->isThisDeclarationADefinition() && !rd->isUnion() && !rd->isLambda())
+      continue;
+    const auto* vd = dyn_cast<VarDecl>(d);
+    if (vd == nullptr)
+      return std::string("unsupported local declaration: ") + d->getDeclKindName();
+    // STN-75: en statisk lokal konstant (`static constexpr int t[3] = {...};`)
+    // initieras av kompilatorn och ändras aldrig: som en konstant global.
+    // Bara med trivial destruktor (inget körs vid programmets slut).
+    if (!vd->hasLocalStorage()) {
+      QualType t = vd->getType();
+      bool constant = !t->isReferenceType() && !staticVariable(*vd) &&
+                      (types_.isValueType(t) || types_.isOwnedArray(t)) &&
+                      t.isDestructedType() == QualType::DK_none;
+      // STN-99: en const värdetyp med konstant initiering (en tom std::vector
+      // som returneras när inget annat finns): ingen kod vid första anropet,
+      // aldrig ändrad. Destruktorn körs vid programmets slut.
+      bool sentinel = !constant && !t->isReferenceType() && t.isConstQualified() &&
+                      types_.isValueType(t) && vd->hasConstantInitialization();
+      // A const table of a value type built on first use by the library's
+      // code only (libraryInitializedConstant): initialized once, never
+      // changed, and its initializer cannot come back to this function.
+      if (!constant && !sentinel && libraryInitializedConstant(*vd)) sentinel = true;
+      if (!constant && !sentinel) return "local variable '" + localName(*vd) + "' has static storage";
+      if (sentinel) {
+        if (auto r = destroyed(t)) return r;
+        if (auto r = expr(vd->getInit())) return r;
+        constantStatics_.insert(vd);
+      }
+      continue;
+    }
+    if (vd->hasAttr<CleanupAttr>())  // STN-14: en funktion körs vid blockets slut
+      return "local variable '" + localName(*vd) + "' has a cleanup function";
+    // STN-170 del 1, STN-171: en lokal std::ofstream, std::ostringstream,
+    // std::ifstream eller std::istringstream.
+    // Bara när typen inte redan är en värdetyp genom en trust-fil (`type
+    // std::basic_ostringstream`): då gäller de vanliga reglerna, och
+    // lånemodellen följer t.ex. `view()`.
+    // [rand.device]: a local std::random_device reads the operating system,
+    // like std::cin: its construction and its members are input, not a
+    // value type.
+    if (randomDevice(vd->getType())) {
+      if (auto r = randomDeviceLocal(*vd)) return r;
+      continue;
+    }
+    if (std::string kind = localStreamType(vd->getType()); !kind.empty() && types_.whyNotValue(vd->getType())) {
+      if (auto r = streamLocal(*vd, kind)) return r;
+      continue;
+    }
+    if (auto r = destroyed(vd->getType())) return r;  // STN-68: vid blockets slut
+    // STN-187: `std::vector<std::string> args(argv, argv + argc);` copies the
+    // command line ([basic.start.main]/2: argv[0..argc) are NTMBS); the
+    // form was checked with the parameters (argvCopyOf).
+    if (vd == argvCopy_) {
+      callees_.emplace("input:argv", Callee{"argv", "input argv", true, ""});
+      continue;
+    }
+    if (const CXXRecordDecl* rd = vd->getType()->getAsCXXRecordDecl();
+        rd != nullptr && rd->isLambda() &&
+        !(types_.valueClosure(*rd) && vd->getInit() != nullptr &&
+          !isa<LambdaExpr>(vd->getInit()->IgnoreImplicit()))) {  // an ordinary value
+      if (auto r = lambdaVariable(*vd)) return r;
+      continue;
+    }
+    // STN-71: en initializer_list bara som parameter. Som lokal variabel
+    // kan dess temporära array dö före den (`l = {3, 4};`).
+    // a const local initialised by a braced list
+    // (`const auto xs = {1, 2, 3};`): the array lives as long as xs
+    // ([dcl.init.list]/6), and const forbids the assignment that would
+    // make it dangle. The loan model keeps xs inside the function.
+    if (TypeRules::initializerListElement(vd->getType())) {
+      const Expr* init = vd->getInit() != nullptr ? vd->getInit()->IgnoreImplicit() : nullptr;
+      if (!vd->getType().isConstQualified() || vd->isStaticLocal() || !isa_and_nonnull<CXXStdInitializerListExpr>(init))
+        return "local variable '" + localName(*vd) + "' has type " + types_.typeName(vd->getType()) +
+               " (std::initializer_list is only allowed as a parameter), or as a const local initialised by a "
+               "braced list";
+      if (auto w = types_.whyNotListElement(vd->getType()))
+        return "local variable '" + localName(*vd) + "' has type " + types_.typeName(vd->getType()) + *w;
+      if (auto r = expr(init)) return r;
+      continue;
+    }
+    // Lånevärde (iterator, vy, pair med en iterator): lånemodellen följer
+    // lånen; här granskas bara initieraren som vanligt.
+    if (!vd->getType()->isReferenceType() && !types_.isValueType(vd->getType()) &&
+        types_.isLoanValue(vd->getType())) {
+      if (!isInitialized(*vd)) return "local variable '" + localName(*vd) + "' is not initialized";
+      initializing_ = vd;
+      Reason r = effectAllowed(vd->getInit());
+      initializing_ = nullptr;
+      if (r) return r;
+      // STN-39: `auto [end, ec] = std::from_chars(...)`.
+      if (const auto* dd = dyn_cast<DecompositionDecl>(vd))
+        if (auto b = decomposition(*dd)) return b;
+      continue;
+    }
+    // STN-75: en lokal ägd array ska vara initierad i deklarationen; varje
+    // element granskas (också de som fylls i implicit).
+    if (vd->getType()->isConstantArrayType()) {
+      if (auto w = types_.whyNotOwnedArray(vd->getType()))
+        return "local variable '" + localName(*vd) + "' has type " + types_.typeName(vd->getType()) + *w;
+      if (vd->getInit() == nullptr) {
+        if (outInitStructs_.contains(vd)) continue;  // skrivs helt före varje läsning
+        return notInitialized(*vd);
+      }
+      initializing_ = vd;
+      Reason r = arrayElements(vd->getInit());
+      initializing_ = nullptr;
+      if (r) return r;
+      continue;
+    }
+    // Lokal referens: T& eller const T& till en värdetyp eller en ägd array
+    // (se bindReference).
+    QualType value = vd->getType();
+    const auto* ref = value->getAs<LValueReferenceType>();
+    if (ref != nullptr) value = ref->getPointeeType();
+    if (auto w = ref != nullptr && value->isConstantArrayType() ? types_.whyNotOwnedArray(value)
+                                                                : types_.whyNotValue(value);
+        w && !(ref == nullptr && (types_.polymorphicValue(value) || roots_.contains(vd))))
+      return "local variable '" + localName(*vd) + "' has type " +
+             types_.typeName(vd->getType()) + *w;
+    if (!isInitialized(*vd)) {
+      if (outInitStructs_.contains(vd)) continue;  // skrivs före varje läsning (localInitialization)
+      if (!mayBeUnassigned(*vd)) return notInitialized(*vd);
+      if (maybeUnassigned_.contains(vd))
+        return "local variable '" + localName(*vd) + "' may be read before it is assigned";
+      unassigned_.insert(vd);
+      continue;
+    }
+    // `int& v = vec[1].age_;`: accessorn i roten är en skrivning till
+    // behållaren (en väg), som `vec[1].age_ = 3;` (STN-37), inte ett anrop
+    // med sidoeffekt inuti initieraren.
+    if (ref != nullptr && !value.isConstQualified()) {
+      const Expr* init = vd->getInit();
+      if (const auto* w = dyn_cast<ExprWithCleanups>(init)) init = w->getSubExpr();
+      init = stripNoOp(init);
+      if (accessorObject(init) == nullptr && accessorRoot(init) != nullptr && pathOf(init)) markWrite(init);
+    }
+    // `const auto& e = *c.begin();`, `const auto& e = c.find(k)->second;`:
+    // en const-referens läser bara genom åtkomsten (std.txt: access), som
+    // `int e = *c.begin();`. Anropet ändrar inte c; att referensen förblir
+    // giltig avgör lånemodellen (bindReference).
+    if (ref != nullptr && value.isConstQualified()) {
+      const Expr* init = vd->getInit();
+      if (const auto* w = dyn_cast<ExprWithCleanups>(init)) init = w->getSubExpr();
+      markRead(stripNoOp(init));
+    }
+    initializing_ = vd;
+    Reason r = effectAllowed(vd->getInit());
+    initializing_ = nullptr;
+    if (r) return r;
+    if (ref != nullptr)
+      if (auto b = bindReference(*vd)) return b;
+    if (const auto* dd = dyn_cast<DecompositionDecl>(vd))
+      if (auto b = decomposition(*dd)) return b;
+  }
+  return std::nullopt;
+}
+
+// STN-84: `auto [a, b] = e;`. Den dolda variabeln (dd) är granskad ovan som
+// en vanlig lokal, kopia eller referens. Varje bindning blir en väg in i
+// den: ett fält (`dd.x`, clangs bindningsuttryck) eller, för tuple-lika
+// typer, resultatet av std::get på dd (ett okänt element av dd, som i
+// range-for över std::map). Inget annat anrop godtas i en hållare.
+Reason Checker::decomposition(const DecompositionDecl& dd) {
+  // STN-84: `auto&& [a, b]` avvisas, också när det deduceras till T& (lvärde).
+  if (const TypeSourceInfo* ts = dd.getTypeSourceInfo(); ts != nullptr && ts->getType()->isReferenceType())
+    if (!ts->getTypeLoc().getUnqualifiedLoc().getAs<RValueReferenceTypeLoc>().isNull() ||
+        !ts->getType()->getAs<ReferenceType>()->isSpelledAsLValue())
+      return "structured binding with auto&&";
+  for (const BindingDecl* binding : dd.bindings()) {
+    std::string name = "structured binding '" + binding->getNameAsString() + "'";
+    if (auto w = types_.whyNotValue(binding->getType()); w && !types_.isLoanValue(binding->getType()))
+      return name + " has type " + types_.typeName(binding->getType()) + *w;
+    std::optional<Path> path;
+    if (const VarDecl* holding = binding->getHoldingVar()) {
+      const Expr* init = holding->getInit();
+      const auto* get = dyn_cast_or_null<CallExpr>(init ? init->IgnoreImplicit() : nullptr);
+      const FunctionDecl* callee = get ? get->getDirectCallee() : nullptr;
+      if (callee == nullptr || !inSystemHeader(*callee) || callee->getQualifiedNameAsString() != "std::get")
+        return name + " does not use std::get";
+      const Expr* object = nullptr;
+      if (const auto* mc = dyn_cast<CXXMemberCallExpr>(get)) object = mc->getImplicitObjectArgument();
+      else if (get->getNumArgs() == 1) object = get->getArg(0);
+      const auto* dr = object ? dyn_cast<DeclRefExpr>(stripNoOp(object)) : nullptr;
+      if (dr == nullptr || dr->getDecl() != &dd) return name + " does not name the decomposed object";
+      if (auto r = recordCallee(*callee)) return r;
+      path = pathOf(dr);
+      if (path) path->open = true;
+    } else if (const Expr* e = binding->getBinding(); e != nullptr && isa<MemberExpr>(stripNoOp(e))) {
+      path = pathOf(e);
+    } else {
+      return name + " is not a field or a std::get element";
+    }
+    if (!path) return name + " has no known target";
+    path->text = binding->getNameAsString();
+    bindingPaths_[binding] = *path;
+  }
+  return std::nullopt;
+}
+
+// Vad en lokal referens binds till:
+//  - en temporär: livslängden förlängs, referensen är sin egen rot,
+//  - en väg: referensen är ett annat namn för vägen,
+//  - ett anrop som returnerar en referens och har exakt ett
+//    referensargument/objekt, som är en väg: ett lån av den vägen.
+Reason Checker::bindReference(const VarDecl& vd) {
+  std::string name = vd.getNameAsString();
+  const Expr* init = vd.getInit();
+  if (const auto* w = dyn_cast<ExprWithCleanups>(init)) init = w->getSubExpr();
+  init = stripNoOp(init);
+  if (isa<MaterializeTemporaryExpr>(init)) return std::nullopt;
+  // `*c.begin()` har operator* som accessor (på iteratortemporären),
+  // men vägen går till c (pathOf).
+  if (auto p = pathOf(init); p && (accessorObject(init) == nullptr || dereferencedIteratorSource(init) != nullptr)) {
+    if (auto r = boundUnassigned(*p)) return r;
+    refs_[&vd] = *p;
+    return std::nullopt;
+  }
+  // STN-36: en icke-const referens ska ha ett känt mål, annars syns inte
+  // skrivningarna genom den (G4, `written_`). En const-referens som inte
+  // kan lösas upp är sin egen rot: genom den läses bara. Om den kan dingla
+  // eller dö avgör lånemodellen (G2).
+  const bool readOnly = vd.getType()->getPointeeType().isConstQualified();
+  auto reject = [&](std::string why) -> Reason {
+    if (readOnly) return std::nullopt;
+    return why;
+  };
+  std::string unbound = "local reference '" + name +
+                        "' must be bound to a variable, a field, a temporary or an element";
+  auto parts = callParts(init);
+  if (!parts) return reject(unbound);
+  const Expr* source = nullptr;
+  // Ett std-anrop vars resultat enligt sammanfattningarna bara lånar
+  // objektet (map::at, map::operator[], vector::front, std::get ...), inte
+  // nyckel- eller värdeargumenten. Sidoeffekterna kontrollerades i declStmt.
+  if (inSystemHeader(*parts->callee) && types_.borrowsOnlyFirst(*parts->callee) &&
+      (parts->object != nullptr || !parts->args.empty())) {
+    source = parts->object != nullptr ? parts->object : parts->args.front();
+  } else {
+    for (const Use& u : usesOf(*parts)) {
+      if (u.mode == Mode::value) continue;
+      if (source != nullptr) return reject("local reference '" + name + "' may refer to more than one object");
+      source = u.e;
+    }
+  }
+  if (source == nullptr) return reject(unbound);
+  if (isTemporary(source)) return reject("local reference '" + name + "' may dangle (bound through a temporary)");
+  auto container = pathOf(source);
+  if (!container) return reject(unbound);
+  Path target = *container;
+  target.open = true;
+  refs_[&vd] = target;
+  return std::nullopt;
+}
+
+// STN-39: `x.data() + x.size()`, båda anropen på samma
+// namngivna objekt x av en sammanhängande std-typ: slutpekaren för x.
+bool Checker::endPointer(const BinaryOperator& b) const {
+  if (b.getOpcode() != BO_Add || !b.getType()->isPointerType()) return false;
+  const auto* d = dyn_cast<CXXMemberCallExpr>(stripNoOp(b.getLHS()));
+  const auto* n = dyn_cast<CXXMemberCallExpr>(stripNoOp(b.getRHS()));
+  if (d == nullptr || n == nullptr || d->getMethodDecl() == nullptr || n->getMethodDecl() == nullptr ||
+      d->getMethodDecl()->getNameAsString() != "data" || n->getMethodDecl()->getNameAsString() != "size" ||
+      d->getNumArgs() != 0 || n->getNumArgs() != 0)
+    return false;
+  const CXXRecordDecl* rd = d->getMethodDecl()->getParent();
+  if (rd != n->getMethodDecl()->getParent() || !inSystemHeader(*d->getMethodDecl())) return false;
+  const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd);
+  if (spec == nullptr) return false;
+  std::string t = spec->getSpecializedTemplate()->getQualifiedNameAsString();
+  if (t != "std::basic_string" && t != "std::basic_string_view" && t != "std::vector" && t != "std::array" &&
+      t != "std::span")
+    return false;
+  if (rd->getQualifiedNameAsString() == "std::vector" && spec->getTemplateArgs()[0].getAsType()->isBooleanType())
+    return false;
+  auto x = pathOf(d->getImplicitObjectArgument()), y = pathOf(n->getImplicitObjectArgument());
+  return x && y && !x->open && !y->open && x->root == y->root && x->fields == y->fields;
+}
+
+std::string Checker::sourceOf(const Expr* e) const {
+  const ASTContext& ctx = types_.context();
+  return Lexer::getSourceText(CharSourceRange::getTokenRange(e->getSourceRange()), ctx.getSourceManager(),
+                              ctx.getLangOpts())
+      .str();
+}
+
+// Fältet ptr i std::from_chars_result/to_chars_result, direkt eller som
+// structured binding.
+bool Checker::charsResultPtr(const Expr* e) {
+  e = e->IgnoreParens();
+  const ValueDecl* field = nullptr;
+  if (const auto* m = dyn_cast<MemberExpr>(e)) field = m->getMemberDecl();
+  else if (const auto* dr = dyn_cast<DeclRefExpr>(e))
+    if (const auto* bd = dyn_cast<BindingDecl>(dr->getDecl()))
+      if (const auto* me = dyn_cast_or_null<MemberExpr>(bd->getBinding())) field = me->getMemberDecl();
+  const auto* f = dyn_cast_or_null<FieldDecl>(field);
+  if (f == nullptr || f->getName() != "ptr") return false;
+  std::string n = f->getParent()->getQualifiedNameAsString();
+  return n == "std::from_chars_result" || n == "std::to_chars_result";
+}
+
+// Slutpekaren och ptr får bara vara början eller slutet av ett intervall
+// (std.txt), en operand till == eller !=, eller till - (antal tecken).
+// Aldrig avrefererade, indexerade, flyttade eller sparade: de kan vara slutet.
+Reason Checker::boundaryUse(const Expr* e, const std::string& what) {
+  ParentMapContext& pm = const_cast<ASTContext&>(types_.context()).getParentMapContext();
+  const Expr* at = e;
+  for (;;) {
+    DynTypedNodeList ps = pm.getParents(*at);
+    const Expr* up = ps.empty() ? nullptr : ps[0].get<Expr>();
+    if (up == nullptr) break;
+    if (isa<ParenExpr>(up)) { at = up; continue; }
+    if (const auto* c = dyn_cast<ImplicitCastExpr>(up);
+        c != nullptr && (c->getCastKind() == CK_NoOp || c->getCastKind() == CK_LValueToRValue)) {
+      at = up;
+      continue;
+    }
+    if (const auto* b = dyn_cast<BinaryOperator>(up);
+        b != nullptr && (b->isEqualityOp() || b->getOpcode() == BO_Sub) &&
+        b->getLHS()->getType()->isPointerType() && b->getRHS()->getType()->isPointerType())
+      return std::nullopt;
+    // STN-191: a step from the end that Stone permits (`std::end(a) - 1`).
+    if (const auto* b = dyn_cast<BinaryOperator>(up); b != nullptr && positions_.steps.contains(b))
+      return std::nullopt;
+    if (const auto* c = dyn_cast<CallExpr>(up); c != nullptr && !isa<CXXOperatorCallExpr>(c)) {
+      const FunctionDecl* fd = c->getDirectCallee();
+      for (unsigned k = 0; fd != nullptr && k < c->getNumArgs(); ++k)
+        if (c->getArg(k) == at && inSystemHeader(*fd) && types_.libraryIntervalArg(*fd, k)) return std::nullopt;
+    }
+    if (const auto* c = dyn_cast<CXXConstructExpr>(up))
+      for (unsigned k = 0; k < c->getNumArgs(); ++k)
+        if (c->getArg(k) == at && inSystemHeader(*c->getConstructor()) &&
+            types_.libraryIntervalArg(*c->getConstructor(), k))
+          return std::nullopt;
+    break;
+  }
+  return what + " may be one past the end: it is allowed only as the start or end of a range, or with ==, != or - "
+                "(STN-39)";
+}
+
+// The call of callee in the expression being checked: under the
+// temporaries and cleanups around it (a niebloid call is a statement of
+// its own: `std::ranges::sort(v, le);`).
+const CallExpr* Checker::currentCall(const FunctionDecl& callee) const {
+  const Expr* e = currentExpr_;
+  for (int depth = 0; e != nullptr && depth < 8; ++depth) {
+    e = e->IgnoreParenImpCasts();
+    if (const auto* c = dyn_cast<CallExpr>(e))
+      return c->getDirectCallee() != nullptr &&
+                     c->getDirectCallee()->getCanonicalDecl() == callee.getCanonicalDecl()
+                 ? c
+                 : nullptr;
+    if (const auto* w = dyn_cast<ExprWithCleanups>(e)) e = w->getSubExpr();
+    else if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(e)) e = m->getSubExpr();
+    else if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(e)) e = b->getSubExpr();
+    else return nullptr;
+  }
+  return nullptr;
+}
+
+std::string Checker::callSite() const {
+  if (currentExpr_ == nullptr) return "";
+  const SourceManager& sm = types_.context().getSourceManager();
+  PresumedLoc p = sm.getPresumedLoc(sm.getExpansionLoc(currentExpr_->getBeginLoc()));
+  if (p.isInvalid()) return "";
+  return llvm::sys::path::filename(p.getFilename()).str() + ":" + std::to_string(p.getLine());
+}
+
+}  // namespace pork::localcheck

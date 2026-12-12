@@ -1,0 +1,959 @@
+// Checker's rules for positions, iterators, arrays, hidden aliasing, lambdas, visit.
+#include "Checker.hpp"
+
+using namespace clang;
+
+namespace pork::localcheck {
+
+// STN-74: `v.insert(v.end(), x)`. Ett v.begin()/v.end() (ev. + n) som går
+// direkt till en const_iterator-parameter som är en position eller ett
+// intervall läser bara v: den icke-const överlagringen väljs för att v inte
+// är const, men skrivrätten försvinner i konverteringen. Att iteratorn
+// pekar in i objektet kontrollerar lånemodellen.
+void Checker::positionReads(const CallParts& c, bool effectHere) {
+  // `std::ranges::subrange{v.begin(), v.end()}`, `std::span(v.begin(), n)`:
+  // en std-konstruktor av ett lånevärde (vy, iteratorpar) ändrar inget;
+  // iteratorerna läser v, och lånemodellen följer lånen.
+  if (const auto* ce = dyn_cast_or_null<CXXConstructExpr>(c.call);
+      ce != nullptr && inSystemHeader(*c.callee) && !types_.isValueType(ce->getType()) &&
+      types_.isLoanValue(ce->getType())) {
+    for (const Expr* a : c.args)
+      if (const Expr* call = iteratorSource(a)) readCalls_.insert(call);
+    return;
+  }
+  // STN-39: `std::string(buf.data(), r.ptr)`: en std-konstruktor
+  // som bygger elementen ur ett intervall (std.txt: interval(i,j)) läser
+  // bara intervallet, också när buf inte är const.
+  if (const auto* ce = dyn_cast_or_null<CXXConstructExpr>(c.call); ce != nullptr && inSystemHeader(*c.callee)) {
+    for (unsigned i = 0; i < c.args.size(); ++i)
+      if (types_.libraryIntervalArg(*c.callee, i))
+        if (const Expr* call = iteratorSource(c.args[i])) readCalls_.insert(call);
+  }
+  // STN-78: std::sort(v.begin(), v.end()) som sats: anropet, inte begin(),
+  // ändrar v genom iteratorerna (lånemodellen, STN-77). En niebloid
+  // (std::ranges::sort) är samma sak som en fri funktion.
+  bool freeFunction = c.object == nullptr && c.callee->getOverloadedOperator() == OO_None &&
+                      !isa<CXXMethodDecl>(c.callee);
+  if (effectHere && inSystemHeader(*c.callee) && (freeFunction || !niebloid(*c.callee).empty())) {
+    for (const Expr* a : c.args)
+      if (const Expr* call = iteratorSource(a)) readCalls_.insert(call);
+    return;
+  }
+  // `it != v.end()`: en jämförelse av iteratorer läser bara (lånemodellen
+  // kräver att de pekar in i samma objekt).
+  if (inSystemHeader(*c.callee) && isComparison(c.callee->getOverloadedOperator())) {
+    std::vector<const Expr*> all(c.args.begin(), c.args.end());
+    if (c.object != nullptr) all.push_back(c.object);
+    for (const Expr* a : all)
+      if (const Expr* call = iteratorSource(a)) readCalls_.insert(call);
+    return;
+  }
+  if (c.object == nullptr || !inSystemHeader(*c.callee)) return;
+  auto [position, range] = types_.positionArgs(*c.callee);
+  if (!position && !range) return;
+  for (unsigned i = 0; i < c.args.size() && i < c.callee->getNumParams(); ++i) {
+    if (!(position && i == 0) && !range) continue;
+    if (!isConstIterator(c.callee->getParamDecl(i)->getType())) continue;
+    if (const Expr* call = iteratorSource(c.args[i])) readCalls_.insert(call);
+  }
+}
+
+// STN-85: erase-remove-idiomet, `c.erase(ALG(c.begin(), c.end(), ...), c.end())`
+// med ALG = std::remove, std::remove_if eller std::unique, samma kända väg c
+// överallt och erase som får ha sidoeffekt. Algoritmen ändrar bara element i
+// [c.begin(), c.end()), aldrig storleken, så c.end() är samma iterator vilken
+// ordning argumenten än beräknas i. Den inre algoritmen får då samma rätt till
+// sidoeffekt som erase; lånemodellen granskar båda anropen som vanligt.
+const CallExpr* Checker::eraseRemove(const CallParts& c) const {
+  if (c.object == nullptr || c.arrow || c.args.size() != 2 || !inSystemHeader(*c.callee) ||
+      c.callee->getNameAsString() != "erase")
+    return nullptr;
+  const auto* algorithm = dyn_cast<CallExpr>(throughConversions(c.args[0]));
+  if (algorithm == nullptr || isa<CXXMemberCallExpr, CXXOperatorCallExpr>(algorithm) || algorithm->getNumArgs() < 2)
+    return nullptr;
+  const FunctionDecl* fd = algorithm->getDirectCallee();
+  if (fd == nullptr || isa<CXXMethodDecl>(fd) || !inSystemHeader(*fd)) return nullptr;
+  std::string name = fd->getQualifiedNameAsString();
+  if (name != "std::remove" && name != "std::remove_if" && name != "std::unique") return nullptr;
+  std::optional<Path> container = pathOf(c.object);
+  if (!container || container->open) return nullptr;
+  bool form = containerCall(algorithm->getArg(0), {"begin", "cbegin"}, *container) &&
+              containerCall(algorithm->getArg(1), {"end", "cend"}, *container) &&
+              containerCall(c.args[1], {"end", "cend"}, *container);
+  return form ? algorithm : nullptr;
+}
+
+// Genom implicita omslag och std-iteratorkonverteringar (iterator -> const_iterator).
+const Expr* Checker::throughConversions(const Expr* e) {
+  for (;;) {
+    e = e->IgnoreParenImpCasts();
+    if (const auto* w = dyn_cast<ExprWithCleanups>(e)) e = w->getSubExpr();
+    else if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(e)) e = m->getSubExpr();
+    else if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(e)) e = b->getSubExpr();
+    else if (const auto* ce = dyn_cast<CXXConstructExpr>(e);
+             ce != nullptr && ce->getNumArgs() == 1 && inSystemHeader(*ce->getConstructor()))
+      e = ce->getArg(0);
+    else
+      return e;
+  }
+}
+
+// `c.begin()` (ett av namnen) direkt på vägen c, utan aritmetik.
+bool Checker::containerCall(const Expr* e, std::initializer_list<const char*> names, const Path& c) const {
+  const auto* mc = dyn_cast<CXXMemberCallExpr>(throughConversions(e));
+  if (mc == nullptr || mc->getNumArgs() != 0 || !inSystemHeader(*mc->getMethodDecl())) return false;
+  std::string name = mc->getMethodDecl()->getNameAsString();
+  if (std::none_of(names.begin(), names.end(), [&](const char* n) { return name == n; })) return false;
+  const auto* member = dyn_cast<MemberExpr>(mc->getCallee()->IgnoreParens());
+  if (member == nullptr || member->isArrow()) return false;
+  std::optional<Path> p = pathOf(mc->getImplicitObjectArgument());
+  return p && !p->open && p->root == c.root && p->fields == c.fields;
+}
+
+bool Checker::isComparison(OverloadedOperatorKind k) {
+  return k == OO_EqualEqual || k == OO_ExclaimEqual || k == OO_Less || k == OO_Greater || k == OO_LessEqual ||
+         k == OO_GreaterEqual;
+}
+
+// En iterator vars operator* ger en const-referens (const_iterator).
+bool Checker::isConstIterator(QualType t) {
+  const CXXRecordDecl* rd = t.getNonReferenceType()->getAsCXXRecordDecl();
+  if (rd == nullptr || !rd->hasDefinition() || !TypeRules::isGslPointerRecord(*rd)) return false;
+  bool any = false;
+  for (const CXXMethodDecl* m : rd->getDefinition()->methods()) {
+    if (m->getOverloadedOperator() != OO_Star || m->getNumParams() != 0) continue;
+    const auto* ref = m->getReturnType()->getAs<LValueReferenceType>();
+    if (ref == nullptr || !ref->getPointeeType().isConstQualified()) return false;
+    any = true;
+  }
+  return any;
+}
+
+// Anropet v.begin()/v.end() bakom en konvertering till const_iterator och
+// ev. `+ n`/`- n`: en std-metod som std.txt säger bara läser och som ger en iterator.
+const Expr* Checker::iteratorSource(const Expr* e) const {
+  for (;;) {
+    e = e->IgnoreParenImpCasts();
+    if (const auto* w = dyn_cast<ExprWithCleanups>(e)) e = w->getSubExpr();
+    else if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(e)) e = m->getSubExpr();
+    else if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(e)) e = b->getSubExpr();
+    else if (const auto* ce = dyn_cast<CXXConstructExpr>(e); ce != nullptr && ce->getNumArgs() == 1 &&
+                                                             inSystemHeader(*ce->getConstructor()))
+      e = ce->getArg(0);
+    else if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(e);
+             oc != nullptr && (oc->getOperator() == OO_Plus || oc->getOperator() == OO_Minus) &&
+             oc->getNumArgs() == 2 && oc->getDirectCallee() != nullptr && inSystemHeader(*oc->getDirectCallee()))
+      e = oc->getArg(0);
+    else if (const auto* b = dyn_cast<BinaryOperator>(e); b != nullptr && endPointer(*b))
+      e = b->getLHS();
+    else
+      break;
+  }
+  // Ett fritt std-anrop med behållaren först (std::begin(v), [iterator.range]):
+  // samma sak som metoden, om std.txt säger att det bara läser.
+  if (const auto* fc = dyn_cast<CallExpr>(e); fc != nullptr && !isa<CXXMemberCallExpr, CXXOperatorCallExpr>(fc)) {
+    const FunctionDecl* fd = fc->getDirectCallee();
+    if (fd == nullptr || !inSystemHeader(*fd) || isa<CXXMethodDecl>(fd) || fc->getNumArgs() != 1) return nullptr;
+    QualType frt = fd->getReturnType();
+    const CXXRecordDecl* fres = frt->getAsCXXRecordDecl();
+    bool fiter = frt->isPointerType() || (fres != nullptr && TypeRules::isGslPointerRecord(*fres));
+    // STN-134: std::back_inserter(c) läser c; skrivningarna genom
+    // iteratorn ändrar c, och det följer lånemodellen (holdsWhole).
+    fiter = fiter || (fres != nullptr && types_.libraryHoldsWhole(*fd));
+    return fiter && types_.libraryReads(*fd) ? fc : nullptr;
+  }
+  const auto* mc = dyn_cast<CXXMemberCallExpr>(e);
+  // getMethodDecl() is null for a call through a member pointer, `(s.*pm)(x)`.
+  if (mc == nullptr || mc->getMethodDecl() == nullptr) return nullptr;
+  const CXXMethodDecl* md = mc->getMethodDecl();
+  QualType rt = md->getReturnType();
+  const CXXRecordDecl* result = rt->getAsCXXRecordDecl();
+  // std::array::iterator är en pekare.
+  bool iterator = rt->isPointerType() || (result != nullptr && TypeRules::isGslPointerRecord(*result));
+  if (md->isConst() || !types_.libraryReads(*md) || !iterator) return nullptr;
+  return mc;
+}
+
+// STN-75: initieraren av ett arrayfält i en värdetyps initieringslista
+// (std::array<int, 2>{2, 3}). Elementen och fyllnaden granskas; arrayen blir
+// aldrig ett eget värde. nullopt = inte ett sådant fält (granskas som vanligt).
+std::optional<Reason> Checker::arrayFieldInit(const InitListExpr* parent, const Expr* init) {
+  if (!init->getType()->isConstantArrayType()) return std::nullopt;
+  const RecordDecl* rd = parent->getType()->getAsRecordDecl();
+  if (rd == nullptr || !types_.isValueType(parent->getType())) return std::nullopt;
+  // Elementen ska själva vara värden: en betrodd typ får inte gömma lån
+  // (pekare, iteratorer) i ett arrayfält.
+  QualType element = init->getType();
+  while (const ArrayType* at = element->getAsArrayTypeUnsafe()) element = at->getElementType();
+  if (!types_.isValueType(element))
+    return std::string("array field of ") + types_.typeName(parent->getType()) + " with elements of type " +
+           types_.typeName(element);
+  return arrayElements(init);
+}
+
+Reason Checker::arrayElements(const Expr* init) {
+  init = init->IgnoreImplicit();
+  if (const auto* d = dyn_cast<CXXDefaultInitExpr>(init)) return arrayElements(d->getExpr());
+  if (isa<StringLiteral>(init)) return std::nullopt;
+  // `Q q[2];`: varje element standardkonstrueras. En trivial konstruktor
+  // lämnar elementen oinitierade.
+  if (const auto* ce = dyn_cast<CXXConstructExpr>(init); ce != nullptr && ce->getType()->isConstantArrayType()) {
+    if (ce->getConstructor()->isTrivial() && !ce->requiresZeroInitialization())
+      return std::string("the elements of an array of ") +
+             types_.typeName(ce->getType()->getAsArrayTypeUnsafe()->getElementType()) + " are not initialized";
+    return constructorCall(*ce);
+  }
+  if (isa<ImplicitValueInitExpr>(init)) {
+    // {}: elementen värdeinitieras; samma sak som `T{}` för elementtypen.
+    QualType element = init->getType()->getAsArrayTypeUnsafe()->getElementType();
+    if (const CXXRecordDecl* erd = element->getAsCXXRecordDecl(); erd != nullptr && erd->hasDefinition())
+      for (const CXXConstructorDecl* c : erd->ctors())
+        if (c->isDefaultConstructor() && !c->isTrivial())
+          if (auto r = recordUserCode(*c)) return r;
+    return std::nullopt;
+  }
+  const auto* il = dyn_cast<InitListExpr>(init);
+  if (il == nullptr) return std::string("initializer of array type (") + init->getStmtClassName() + ")";
+  for (const Expr* element : il->inits()) {
+    if (element->getType()->isConstantArrayType()) {
+      if (auto r = arrayElements(element)) return r;
+    } else if (auto r = expr(element)) {
+      return r;
+    }
+  }
+  if (const Expr* filler = il->getArrayFiller(); filler != nullptr && il->hasArrayFiller()) {
+    if (filler->getType()->isConstantArrayType()) {  // en rad i m[N][M] = {}
+      if (auto r = arrayElements(filler)) return r;
+    } else if (auto r = expr(filler)) {
+      return r;
+    }
+  }
+  return std::nullopt;
+}
+
+// Ett värde utan kod vid körning. En tom klass med en icke-trivial
+// destruktor är det inte: binds resultatet till en referens materialiseras
+// en temporär vid körning, och den förstörs vid körning (F4 i den
+// adversariella granskningen). Undantaget får bara stryka det som inte
+// körs (P-b i docs/stone_model.md); destruktorn granskas som vanligt.
+bool Checker::constantValue(QualType t) {
+  if (t->isArithmeticType() || t->isEnumeralType()) return true;
+  const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+  return rd != nullptr && rd->hasDefinition() && rd->isEmpty() && rd->hasTrivialDestructor();
+}
+
+// Ett const-objekt av en tom klass (niebloiden std::ranges::sort): utan
+// fält kan det inte överlappa något som skrivs.
+bool Checker::emptyConstObject(const Use& u) {
+  if (u.e == nullptr || u.mode != Mode::constRef) return false;
+  const CXXRecordDecl* rd = u.e->getType()->getAsCXXRecordDecl();
+  return rd != nullptr && rd->hasDefinition() && rd->isEmpty();
+}
+
+std::optional<Path> Checker::pathOfUse(const Use& u) const {
+  if (u.path) return u.path;
+  if (u.pointer) return std::nullopt;
+  return pathOf(u.e);
+}
+
+// Texten för ett pekarargument utan väg: pekarens namn eller uttrycket
+// (`c ? &a : &s.game_`).
+std::string Checker::pointerText(const Use& u) const {
+  if (std::optional<Path> q = pathOf(u.e)) return q->text;
+  std::string out;
+  llvm::raw_string_ostream os(out);
+  LangOptions lo;
+  lo.CPlusPlus = true;
+  u.e->IgnoreImpCasts()->printPretty(os, nullptr, PrintingPolicy(lo));
+  return out;
+}
+
+QualType Checker::useType(const Use& u) {
+  QualType t = u.e->getType();
+  return u.pointer ? t->getPointeeType() : t;
+}
+
+// STN-53, STN-55, STN-166: ett pekarargument kan peka på samma
+// objekt som en kontextreferens, precis som referensargumentet `*p`. För
+// aliasreglerna blir det en referensanvändning: const om det utpekade är
+// const, med vägen till x för `&x` (texten `&x`), annars okänd väg.
+std::vector<Checker::Use> Checker::withPointerArguments(const std::vector<Use>& uses) const {
+  std::vector<Use> out = uses;
+  for (Use& u : out) {
+    if (u.mode != Mode::value || u.e == nullptr || u.path || temporary(u)) continue;
+    QualType t = u.e->getType();
+    if (!t->isPointerType() || t->getPointeeType()->isFunctionType()) continue;
+    // Ett standardargument (`reset(pointer p = pointer())`) kommer inte från
+    // anroparen; en nollpekare och `this` är inget annat objekt.
+    if (isa<CXXDefaultArgExpr>(stripNoOp(u.e))) continue;
+    const Expr* bare = u.e->IgnoreParenImpCasts();
+    if (isa<CXXThisExpr, CXXNullPtrLiteralExpr, GNUNullExpr, CXXScalarValueInitExpr>(bare)) continue;
+    if (const auto* lit = dyn_cast<IntegerLiteral>(bare); lit != nullptr && lit->getValue() == 0) continue;
+    u.pointer = true;
+    u.mode = t->getPointeeType().isConstQualified() ? Mode::constRef : Mode::mutRef;
+    if (const auto* a = dyn_cast<UnaryOperator>(bare); a != nullptr && a->getOpcode() == UO_AddrOf)
+      if (std::optional<Path> p = pathOf(a->getSubExpr())) {
+        p->text = "&" + p->text;
+        u.path = std::move(p);
+      }
+  }
+  return out;
+}
+
+// The use is the object a loan-value pointer points to: `p` as the object of
+// `p->m()`, `*p`, or a field of either (`p->f`, `(*p).f`).
+bool Checker::throughLoanPointer(const Use& u) {
+  if (u.e == nullptr) return false;
+  if (u.pointer) return types_.isLoanValue(u.e->getType());
+  const Expr* e = stripNoOp(u.e);
+  // The object of `p->m()` is the pointer itself (the call's arrow).
+  if (e->getType()->isPointerType()) return types_.isLoanValue(e->getType());
+  for (;;) {
+    if (const auto* m = dyn_cast<MemberExpr>(e); m != nullptr && isa<FieldDecl>(m->getMemberDecl())) {
+      if (m->isArrow()) return types_.isLoanValue(m->getBase()->getType());
+      e = stripNoOp(m->getBase());
+      continue;
+    }
+    if (const auto* d = dyn_cast<UnaryOperator>(e); d != nullptr && d->getOpcode() == UO_Deref)
+      return types_.isLoanValue(d->getSubExpr()->getType());
+    return false;
+  }
+}
+
+// Sidoeffekt- och aliasingreglerna för ett anrops referensargument.
+Reason Checker::checkUses(const std::vector<Use>& uses, bool effectHere, const std::string& callee,
+                 const FunctionDecl* direct) {
+  for (const Use& u : uses) {
+    if (u.mode == Mode::value || temporary(u)) continue;
+    // Ett T&-argument till egen kod; den anropades paramInit avgör (kärnan).
+    if (u.e != nullptr && outArgs_.contains(u.e->IgnoreParens())) continue;
+    if (std::optional<Path> p = pathOfUse(u))
+      if (u.e != nullptr || !aliasUses_.contains(dyn_cast_or_null<VarDecl>(p->root)))
+        if (auto r = boundUnassigned(*p)) return r;
+  }
+  bool modifies = false;
+  for (const Use& u : uses) modifies = modifies || (u.mode == Mode::mutRef && !temporary(u));
+  if (modifies && !effectHere)
+    return "side effect inside expression: call to " + callee + " modifies its arguments" + oneCallSuffix();
+  if (auto r = hiddenAlias(uses, effectHere, callee, direct)) return r;
+
+  for (std::size_t i = 0; i < uses.size(); ++i) {
+    if (uses[i].mode != Mode::mutRef || temporary(uses[i])) continue;
+    // STN-190: a function bound to F&& (`std::async(sum, v)`) is no place.
+    if (uses[i].e != nullptr && uses[i].e->getType()->isFunctionType()) continue;
+    // a standard stream for a stream parameter is no place in the
+    // program's data (its assumption is recorded at the argument).
+    if (uses[i].e != nullptr &&
+        (!standardStream(uses[i].e).empty() || inputStream(uses[i].e) == "std::cin"))
+      continue;
+    // STN-26: målet för en skrivning ska vara känt (G4). Överlapp mellan
+    // argumenten (G3) avgör lånemodellen.
+    std::optional<Path> p = pathOfUse(uses[i]);
+    // STN-112: the object behind an observing pointer (`p->m()`,
+    // `(*p).m()`), written as through an assignment `p->f = v`: the loan
+    // model follows what p borrows.
+    if (!p && throughLoanPointer(uses[i])) {
+      noteUnknownWrite();
+      continue;
+    }
+    if (!p) return std::string("argument for a non-const reference must be a variable or a field");
+    noteWrite(*p);
+  }
+  return std::nullopt;
+}
+
+// Kontextreferenser (`Context& game_`) är dolda referensargument: ett
+// referensargument som kan nå samma typ som en annan arguments dolda
+// referens kan vara samma objekt (utom när båda bara läser). Och en icke-const
+// dold referens kan skrivas genom, även av en const-metod: en sidoeffekt.
+Reason Checker::hiddenAlias(const std::vector<Use>& given, bool effectHere, const std::string& callee,
+                   const FunctionDecl* direct) {
+  const std::vector<Use> uses = withPointerArguments(given);
+  auto text = [&](const Use& u) {
+    if (std::optional<Path> p = pathOfUse(u)) return p->text;
+    if (u.pointer && u.e != nullptr) return pointerText(u);
+    return std::string("argument");
+  };
+  for (std::size_t i = 0; i < uses.size(); ++i) {
+    if (uses[i].mode == Mode::value || uses[i].e == nullptr || temporary(uses[i])) continue;
+    for (const TypeRules::HiddenRef& h : types_.hiddenRefs(useType(uses[i]))) {
+      std::string ref = "reference field '" + recordName(*cast<CXXRecordDecl>(h.field->getParent())) + "::" +
+                        h.field->getNameAsString() + "' of '" + text(uses[i]) + "'";
+      if (!h.isConst && !effectHere) {
+        std::string why = "side effect inside expression: call to " + callee + " may modify through " + ref;
+        // STN-109: ett direkt anrop är ingen sidoeffekt om den anropade
+        // (transitivt) inte skriver genom dolda referenser; Classify avgör.
+        if (direct == nullptr || effects_ == nullptr) return why;
+        effects_->readOnlyCalls.emplace(usrOf(*direct), why);
+      }
+      for (std::size_t j = 0; j < uses.size(); ++j) {
+        if (j == i || uses[j].mode == Mode::value || uses[j].e == nullptr || temporary(uses[j])) continue;
+        QualType other = uses[j].e->getType();
+        if (other->isPointerType()) other = other->getPointeeType();
+        bool hit = types_.reaches(other, h.type);
+        bool otherConst = uses[j].mode == Mode::constRef;
+        for (const TypeRules::HiddenRef& g : types_.hiddenRefs(other))
+          if (types_.reaches(g.type, h.type) || types_.reaches(h.type, g.type)) {
+            hit = true;
+            otherConst = otherConst && g.isConst;
+          }
+        if (hit && !(h.isConst && otherConst)) {
+          // s.m(s.own): själva vägarna överlappar, det är det verkliga aliaset.
+          std::optional<Path> pi = pathOfUse(uses[i]);
+          std::optional<Path> pj = pathOfUse(uses[j]);
+          auto direct = [](const std::optional<Path>& p) {
+            return p && std::ranges::none_of(p->fields, [](const FieldDecl* f) { return f->getType()->isReferenceType(); });
+          };
+          if (direct(pi) && direct(pj) && pi->overlaps(*pj) &&
+              (uses[i].mode == Mode::mutRef || uses[j].mode == Mode::mutRef))
+            return "operands '" + pi->text + "' and '" + pj->text + "' of the call to " + callee +
+                   " may be the same object and one is changed";
+          return "argument '" + text(uses[j]) + "' may refer to the same object as " + ref;
+        }
+      }
+    }
+  }
+  // Ett argument genom en kontextreferens (`m.game_.x`) ligger i ett okänt
+  // T-objekt: det kan vara (en del av) varje annat argument som når T.
+  // Två vägar genom samma referensfält jämförs som vanliga vägar.
+  for (std::size_t i = 0; i < uses.size(); ++i) {
+    if (uses[i].mode == Mode::value || uses[i].e == nullptr || temporary(uses[i])) continue;
+    std::optional<Path> p = pathOfUse(uses[i]);
+    if (!p) continue;
+    for (std::size_t k = 0; k < p->fields.size(); ++k) {
+      const FieldDecl* f = p->fields[k];
+      if (!f->getType()->isReferenceType()) continue;
+      QualType target = f->getType()->getPointeeType();
+      bool refConst = target.isConstQualified();
+      for (std::size_t j = 0; j < uses.size(); ++j) {
+        if (j == i || uses[j].mode == Mode::value || uses[j].e == nullptr || temporary(uses[j])) continue;
+        std::optional<Path> q = pathOfUse(uses[j]);
+        if (q && q->root == p->root && q->fields.size() > k &&
+            std::equal(p->fields.begin(), p->fields.begin() + k + 1, q->fields.begin()))
+          continue;  // samma referens: vägarna avgör
+        QualType other = uses[j].e->getType();
+        if (other->isPointerType()) other = other->getPointeeType();
+        // Ligger argumentet j i T-objektet? En väg från *this, en lokal
+        // variabel eller en värdeparameter genom värdefält ligger bara i
+        // objekt av typerna längs vägen; från en referensparameter även i
+        // det parametern ligger i.
+        bool inside = types_.reaches(target, other);
+        if (q && !q->open) {
+          bool known = true;
+          inside = false;
+          for (const FieldDecl* g : q->fields) {
+            if (g->getType()->isReferenceType()) known = false;
+            else if (types_.reaches(target, g->getType()) && TypeRules::typeKey(g->getType()) == TypeRules::typeKey(target))
+              inside = true;
+          }
+          if (const auto* root = dyn_cast_or_null<ParmVarDecl>(q->root); root && root->getType()->isReferenceType())
+            inside = inside || types_.reaches(target, root->getType());
+          if (!known) inside = types_.reaches(target, other);
+        }
+        bool hit = types_.reaches(other, target) || inside;
+        bool otherConst = uses[j].mode == Mode::constRef;
+        for (const TypeRules::HiddenRef& g : types_.hiddenRefs(other))
+          if (types_.reaches(g.type, target) || types_.reaches(target, g.type)) {
+            hit = true;
+            otherConst = otherConst && g.isConst;
+          }
+        bool mineConst = uses[i].mode == Mode::constRef || refConst;
+        if (hit && !(mineConst && otherConst))
+          return "arguments '" + p->text + "' (through reference field '" +
+                 recordName(*cast<CXXRecordDecl>(f->getParent())) + "::" + f->getNameAsString() +
+                 "') and '" + (q ? q->text : std::string("argument")) + "' may refer to the same object";
+      }
+    }
+  }
+  return std::nullopt;
+}
+
+// PORK_POST(R r, c): r har funktionens returtyp (ingen parameter för void),
+// c är ett rent uttryck över r, parametrarna och *this.
+Reason Checker::postReason(const FunctionDecl& fd, const LambdaExpr& le) {
+  const CXXMethodDecl* op = le.getCallOperator();
+  if (op->getDescribedFunctionTemplate() != nullptr) return std::string("PORK_POST result must have a type, not auto");
+  QualType ret = fd.getReturnType();
+  std::string want = ret->isVoidType() ? "void" : types_.typeName(ret);
+  if (ret->isVoidType() ? op->getNumParams() != 0
+                        : op->getNumParams() != 1 ||
+                              !fd.getASTContext().hasSameUnqualifiedType(
+                                  op->getParamDecl(0)->getType().getNonReferenceType(), ret))
+    return "PORK_POST result must have the return type " + want;
+  for (const LambdaCapture& c : le.captures())
+    if (!c.capturesThis() && !(c.capturesVariable() && isa<ParmVarDecl>(c.getCapturedVar())))
+      return std::string("PORK_POST can only refer to the result, the parameters and *this");
+  const Expr* cond = postConditionExpr(le);
+  if (cond == nullptr) return std::string("unsupported PORK_POST");
+  // SLV-51: PORK_OLD i eftervillkoret; inte i en konstruktor (inget objekt
+  // vid ingången) eller en destruktor.
+  postFunction_ = &fd;
+  postResult_ = op->getNumParams() == 1 ? op->getParamDecl(0) : nullptr;
+  Reason r = expr(cond);
+  postFunction_ = nullptr;
+  postResult_ = nullptr;
+  return r;
+}
+
+// PORK_OLD(e): ett heltal, bool eller enum, ett rent uttryck över
+// parametrarna och *this, bara i PORK_POST och inte nästlat.
+Reason Checker::oldReason(const Expr* value) {
+  if (postFunction_ == nullptr) return std::string("PORK_OLD outside PORK_POST");
+  if (isa<CXXConstructorDecl>(postFunction_) || isa<CXXDestructorDecl>(postFunction_))
+    return std::string("PORK_OLD in a constructor or destructor");
+  if (inOld_) return std::string("PORK_OLD inside PORK_OLD");
+  if (!value->getType()->isIntegralOrEnumerationType())
+    return std::string("PORK_OLD needs an integer, bool or enum value");
+  if (postResult_ != nullptr && mentions(value, postResult_))
+    return std::string("PORK_OLD of the result");
+  inOld_ = true;
+  markRead(value);  // STN-144: binds till const T& i pork::old, en läsning (v[0] är en accessor)
+  Reason r = expr(value);
+  inOld_ = false;
+  return r;
+}
+
+bool Checker::mentions(const Stmt* s, const ValueDecl* d) {
+  if (s == nullptr) return false;
+  if (const auto* dr = dyn_cast<DeclRefExpr>(s); dr != nullptr && dr->getDecl() == d) return true;
+  for (const Stmt* c : s->children())
+    if (mentions(c, d)) return true;
+  return false;
+}
+
+// --- Iteratorlån ----------------------------------------------------------
+// STN-39: `it + n`, `it += n` på en std-behållares iterator som är en
+// pekare (std::array): som för en iteratorklass. Annars pekararitmetik.
+bool Checker::iteratorStep(const Expr* pointer, const Expr* offset) const {
+  return isStdIteratorPointer(pointer->getType()) &&
+         offset->getType()->isIntegerType();
+}
+
+bool Checker::inSystemHeader(const FunctionDecl& fd) {
+  return fd.getASTContext().getSourceManager().isInSystemHeader(fd.getLocation());
+}
+
+// --- Lambdor ---------------------------------------------------------------
+// Fångster: lokala variabler av värdetyp, med referens eller som kopia.
+// Inte this, init-fångster, lokala referenser/lån eller andra lambdor.
+Reason Checker::captures(const LambdaExpr& le) {
+  if (le.isMutable()) return std::string("mutable lambda (state between calls)");
+  for (const LambdaCapture& c : le.captures()) {
+    if (c.capturesThis()) return std::string("lambda captures 'this'");
+    if (!c.capturesVariable()) return std::string("unsupported lambda capture");
+    const auto* vd = dyn_cast<VarDecl>(c.getCapturedVar());
+    if (vd == nullptr || vd->isInitCapture()) return std::string("lambda init capture");
+    std::string name = vd->getNameAsString();
+    if (unassigned_.contains(vd) && !aliasCaptures_.contains({&le, vd}))
+      return "local variable '" + name + "' without initializer is captured by a lambda";
+    // STN-146: en kopia av en lokal referens läser målet när lambdan skapas
+    // (lånemodellen ser läsningen i capture_inits); lambdan håller ett värde.
+    if ((refs_.contains(vd) && c.getCaptureKind() != LCK_ByCopy) || lambdas_.contains(vd))
+      return "lambda captures local reference '" + name + "'";
+    // STN-153: lambdakroppen granskas för sig och vet inte att vyn bara får läsas.
+    if (readViews_.contains(vd) && c.getCaptureKind() != LCK_ByCopy)
+      return "lambda captures '" + name + "', a view read through a const object, by reference";
+    QualType t = vd->getType().getNonReferenceType();
+    if (auto w = types_.whyNotValue(t))
+      return "lambda captures '" + name + "' of type " + types_.typeName(vd->getType()) + *w;
+  }
+  // STN-72: fångster som kopia kopieras in i closure-objektet.
+  for (const Expr* init : le.capture_inits())
+    if (auto r = copiedBy(init)) return r;
+  return std::nullopt;
+}
+
+// En kopia som inte syns som ett uttryck i koden (loopvariabel, fångst):
+// konstruktorns användarkod registreras (STN-72, STN-67).
+Reason Checker::copiedBy(const Expr* init) {
+  const auto* ce = init ? dyn_cast<CXXConstructExpr>(init->IgnoreImplicit()) : nullptr;
+  if (ce == nullptr || ce->getConstructor()->isTrivial()) return std::nullopt;
+  // Standardargumenten utvärderas här, i den dolda konstruktionen
+  // (`for (Reading item : samples)`, `[sample]` med `Sample(const Sample&,
+  // unsigned bias = offset)`, STN-30).
+  for (const Expr* a : ce->arguments())
+    if (const auto* d = dyn_cast<CXXDefaultArgExpr>(a))
+      if (auto r = expr(d->getExpr())) return r;
+  return recordUserCode(*ce->getConstructor());
+}
+
+Reason Checker::lambdaVariable(const VarDecl& vd) {
+  const Expr* init = vd.getInit() ? vd.getInit()->IgnoreImplicit() : nullptr;
+  const auto* le = dyn_cast_or_null<LambdaExpr>(init);
+  if (le == nullptr) {
+    if (const auto* ce = dyn_cast_or_null<CXXConstructExpr>(init); ce != nullptr && ce->getNumArgs() == 1)
+      if (const VarDecl* f = lambdaVar(ce->getArg(0)))
+        return "lambda '" + f->getNameAsString() + "' can only be called";
+    return "local variable '" + vd.getNameAsString() + "' of lambda type must be initialized with a lambda";
+  }
+  if (auto r = captures(*le)) return r;
+  lambdas_[&vd] = le;
+  return std::nullopt;
+}
+
+// Objektet i `[...] { ... }(args)`: lambdauttrycket som temporär.
+const LambdaExpr* Checker::immediateLambda(const Expr* e) {
+  e = e->IgnoreImplicit();
+  if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(e)) e = m->getSubExpr()->IgnoreImplicit();
+  return dyn_cast<LambdaExpr>(e->IgnoreParens());
+}
+
+const VarDecl* Checker::lambdaVar(const Expr* e) const {
+  const auto* dr = dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts());
+  const auto* vd = dr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+  return vd != nullptr && lambdas_.contains(vd) ? vd : nullptr;
+}
+
+// Kroppen granskas en gång per instans av operator(), som en egen funktion.
+const Checker::LambdaBody& Checker::lambdaBody(const CXXMethodDecl& op) {
+  const LambdaBody& b = checkLambdaBody(op);
+  callees_.insert(b.callees.begin(), b.callees.end());
+  return b;
+}
+
+const Checker::LambdaBody& Checker::checkLambdaBody(const CXXMethodDecl& op) {
+  if (auto it = lambdaBodies_->find(&op); it != lambdaBodies_->end()) return it->second;
+  // a lambda that reaches its own operator() again (a generic lambda
+  // applied to itself, `self(self, k)`) is recursion through a parameter:
+  // rejected, not followed.
+  if (activeLambdas_->count(&op) != 0) {
+    static const LambdaBody recursive{Reason{"lambda calls itself through a parameter"}, {}, {}};
+    return recursive;
+  }
+  struct Active {
+    std::set<const CXXMethodDecl*>& set;
+    const CXXMethodDecl* op;
+    ~Active() { set.erase(op); }
+  } active{*activeLambdas_, &op};
+  activeLambdas_->insert(&op);
+  LambdaBody out;
+  QualType ret = op.getReturnType();
+  // STN-40: `[](const auto& x) -> const auto& { return x; }`: en
+  // const-referens till en värdetyp, som en funktions (refReturnSource).
+  bool refReturn = ret->isLValueReferenceType() && ret->getPointeeType().isConstQualified() &&
+                   !types_.whyNotValue(ret->getPointeeType().getUnqualifiedType());
+  if (!ret->isVoidType() && !refReturn)
+    if (auto w = types_.whyNotValue(ret)) out.reason = "lambda returns " + types_.typeName(ret) + *w;
+  for (const ParmVarDecl* p : op.parameters())
+    if (!out.reason) out.reason = types_.paramReason(*p);
+  if (!out.reason) {
+    Checker inner(types_, out.callees, out.written);
+    inner.recordEffects(effects_);
+    inner.activeLambdas_ = activeLambdas_;
+    inner.lambdaBodies_ = lambdaBodies_;  // lambdas returning lambdas, checked once
+    if (refReturn) inner.allowRefReturn();
+    out.reason = inner.body(op.getBody());
+  }
+  return lambdaBodies_->emplace(&op, std::move(out)).first->second;
+}
+
+// STN-79: en lambda direkt som argument till en std-funktion. Den kopieras
+// dit och anropas där: inga referensfångster, och varje instans av
+// operator() granskas som lambdakropp.
+// std::for_each(b, e, f) returnerar f: ett resultat av closure-typ från en
+// std-funktion som fick lambdan som argument (som granskas i callWith).
+// Värdet kastas eller avvisas där det binds (lambdaVariable).
+bool Checker::returnsLambdaArgument(const Expr* e) {
+  const auto* call = dyn_cast<CallExpr>(e->IgnoreImplicit());
+  const CXXRecordDecl* rd = e->getType()->getAsCXXRecordDecl();
+  // std::ranges::for_each returns {last, f} (in_fun_result): the
+  // lambda argument and a position in the range. Its value is discarded
+  // or rejected where it is bound (the result is no value type).
+  if (const auto* sp = dyn_cast_or_null<ClassTemplateSpecializationDecl>(rd);
+      sp != nullptr && sp->getSpecializedTemplate()->getQualifiedNameAsString() == "std::ranges::in_fun_result" &&
+      sp->getTemplateArgs().size() == 2 && sp->getTemplateArgs()[1].getKind() == TemplateArgument::Type)
+    rd = sp->getTemplateArgs()[1].getAsType()->getAsCXXRecordDecl();
+  if (call == nullptr || rd == nullptr || !rd->isLambda() || call->getDirectCallee() == nullptr ||
+      !inSystemHeader(*call->getDirectCallee()))
+    return false;
+  for (const Expr* a : call->arguments())
+    if (a->getType()->getAsCXXRecordDecl() == rd) return true;  // lambdan själv eller en kopia av en lokal
+  return false;
+}
+
+const LambdaExpr* Checker::lambdaArgument(const Expr* e) {
+  for (;;) {
+    e = e->IgnoreParenImpCasts();
+    if (const auto* w = dyn_cast<ExprWithCleanups>(e)) e = w->getSubExpr();
+    else if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(e)) e = m->getSubExpr();
+    else if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(e)) e = b->getSubExpr();
+    else if (const auto* ce = dyn_cast<CXXConstructExpr>(e); ce != nullptr && ce->getNumArgs() == 1 &&
+                                                             ce->getType()->getAsCXXRecordDecl() != nullptr &&
+                                                             ce->getType()->getAsCXXRecordDecl()->isLambda())
+      e = ce->getArg(0);
+    else
+      break;
+  }
+  return dyn_cast<LambdaExpr>(e);
+}
+
+// STN-79: bara en std-funktion som summaries/std.txt markerar
+// (`calls`) anropar lambdan innan den returnerar, i anroparens tråd och ett
+// anrop i taget. Aldrig en överlagring med körpolicy (std::execution::par
+// kör lambdan i flera trådar samtidigt), och aldrig utan sammanfattningar.
+bool Checker::executionPolicy(QualType t) {
+  const CXXRecordDecl* rd = t.getNonReferenceType()->getAsCXXRecordDecl();
+  if (rd == nullptr) return false;
+  std::string q = rd->getQualifiedNameAsString();
+  return q.find("execution::") != std::string::npos && rd->getName().ends_with("_policy");
+}
+
+Reason Checker::callsNow(const FunctionDecl& callee) const {
+  std::string name = trustName(callee);
+  // STN-169 före STN-79: utan trust-post är skälet att trådar inte stöds.
+  // STN-190: the lambda of a std::async call; recordCallee checks the form.
+  if (name == "std::async" && currentCall(callee) != nullptr) return std::nullopt;
+  if (threadName(name) && !types_.trustsFunction(name)) return std::string(threadsNotSupported);
+  bool policy = callee.getNumParams() > 0 && executionPolicy(callee.getParamDecl(0)->getType());
+  if (!policy && types_.callsNow(name)) return std::nullopt;
+  return "lambda argument of '" + name + "', which may call it after it returns or in another thread (STN-79)";
+}
+
+// the argument a binds a parameter of callee whose type is the
+// closure type itself (F, const F&, F&& deduced from the lambda).
+bool Checker::closureParameter(const FunctionDecl& callee, const Expr* a) const {
+  const CXXRecordDecl* rd = a->getType().getNonReferenceType()->getAsCXXRecordDecl();
+  for (const ParmVarDecl* p : callee.parameters())
+    if (p->getType().getNonReferenceType()->getAsCXXRecordDecl() == rd) return rd != nullptr;
+  return false;
+}
+
+// the functions that compare for a comparator argument from the
+// program: a function (name or &name), every call operator of a lambda, or
+// the operator() of a class of the program. Standard function objects
+// (std::less<>, std::greater<int>) give none.
+std::vector<std::pair<const FunctionDecl*, std::string>> Checker::programComparators(const Expr* arg) {
+  std::vector<std::pair<const FunctionDecl*, std::string>> out;
+  const Expr* e = arg->IgnoreParenImpCasts();
+  if (const auto* u = dyn_cast<UnaryOperator>(e); u != nullptr && u->getOpcode() == UO_AddrOf)
+    e = u->getSubExpr()->IgnoreParenImpCasts();
+  if (const auto* dr = dyn_cast<DeclRefExpr>(e))
+    if (const auto* fd = dyn_cast<FunctionDecl>(dr->getDecl())) {
+      if (!inSystemHeader(*fd)) out.emplace_back(fd, "'" + fd->getNameAsString() + "'");
+      return out;
+    }
+  return comparatorsOfType(arg->getType());
+}
+
+// the ordering operators of the class an ordering call compares, when
+// no argument is a comparator of the program: every argument (after a
+// niebloid's object) is a default argument, a value or iterator, or one of
+// std::less, std::greater (operator>), std::ranges::less and greater,
+// std::identity. Nothing when another callable takes part.
+std::optional<std::vector<const FunctionDecl*>> Checker::elementOrdering(const CallExpr& call,
+                                                                const FunctionDecl& callee) const {
+  unsigned first = isa<CXXOperatorCallExpr>(call) && isa<CXXMethodDecl>(callee) ? 1 : 0;
+  bool greater = false;
+  std::vector<const CXXRecordDecl*> elements;
+  bool seen = false;
+  for (unsigned i = first; i < call.getNumArgs(); ++i) {
+    const Expr* arg = call.getArg(i);
+    if (isa<CXXDefaultArgExpr>(arg->IgnoreImplicit())) continue;
+    if (callable(arg)) {
+      const CXXRecordDecl* rd = arg->getType().getNonReferenceType()->getAsCXXRecordDecl();
+      if (rd == nullptr || !rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation())) return std::nullopt;
+      std::string n = rd->getQualifiedNameAsString();
+      if (n == "std::greater" || n == "std::ranges::greater") greater = true;
+      else if (n != "std::less" && n != "std::ranges::less" && n != "std::identity") return std::nullopt;
+      continue;
+    }
+    if (!seen) orderedClasses(arg->getType(), elements), seen = true;
+  }
+  std::vector<const FunctionDecl*> ops;
+  for (const CXXRecordDecl* e : elements)
+    for (const FunctionDecl* op : userOrdering(e, greater))
+      if (std::find(ops.begin(), ops.end(), op) == ops.end()) ops.push_back(op);
+  if (ops.empty()) return std::nullopt;
+  return ops;
+}
+
+// the comparator argument, if one of its comparing functions takes an
+// element as a non-const reference: a function, a lambda or a class of the
+// program (as programComparators finds them), or a function pointer.
+std::optional<std::string> Checker::writingComparator(const Expr* arg) {
+  for (const auto& [op, shown] : programComparators(arg))
+    if (auto bad = writingParameter(*op)) return shown + " (" + *bad + ")";
+  QualType t = arg->getType().getNonReferenceType();
+  if (t->isFunctionPointerType() || t->isFunctionReferenceType() || t->isFunctionType()) {
+    QualType ft = t->isFunctionType() ? t : t->getPointeeType();
+    if (const auto* fp = ft->getAs<FunctionProtoType>())
+      for (unsigned i = 0; i < fp->getNumParams(); ++i)
+        if (QualType p = fp->getParamType(i); p->isLValueReferenceType() && !p.getNonReferenceType().isConstQualified())
+          return "a function pointer (parameter " + std::to_string(i + 1) + " is a non-const reference)";
+  }
+  return std::nullopt;
+}
+
+std::vector<std::pair<const FunctionDecl*, std::string>> Checker::comparatorsOfType(QualType t) {
+  std::vector<std::pair<const FunctionDecl*, std::string>> out;
+  const CXXRecordDecl* rd = t.getNonReferenceType()->getAsCXXRecordDecl();
+  if (rd == nullptr || !rd->hasDefinition() ||
+      rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation()))
+    return out;
+  if (rd->isLambda()) {
+    std::string at = "'lambda at line " +
+                     std::to_string(rd->getASTContext().getSourceManager().getPresumedLineNumber(rd->getLocation())) +
+                     "'";
+    if (const FunctionTemplateDecl* t = rd->getDependentLambdaCallOperator()) {
+      for (const FunctionDecl* sp : t->specializations()) out.emplace_back(sp, at);
+    } else if (const CXXMethodDecl* op = rd->getLambdaCallOperator()) {
+      out.emplace_back(op, at);
+    }
+    return out;
+  }
+  // inherited, `using` and template call operators too.
+  std::vector<const FunctionDecl*> ops;
+  callOperators(rd, ops);
+  for (const FunctionDecl* m : ops)
+    out.emplace_back(m, "'" + cast<CXXRecordDecl>(m->getDeclContext())->getQualifiedNameAsString() + "::operator()'");
+  return out;
+}
+
+Reason Checker::closureValueArgument(const CallParts& c, const Expr* a) {
+  const CXXRecordDecl* cls = a->getType().getNonReferenceType()->getAsCXXRecordDecl();
+  if (cls == nullptr || !cls->isLambda() || !inSystemHeader(*c.callee)) return std::nullopt;
+  if (!types_.valueClosure(*cls)) return std::string("lambda argument that captures by reference, not a lambda expression");
+  if (auto r = callsNow(*c.callee)) return r;
+  std::vector<const CXXMethodDecl*> ops;
+  if (const FunctionTemplateDecl* t = cls->getDependentLambdaCallOperator()) {
+    for (const FunctionDecl* s : t->specializations())
+      if (const auto* m = dyn_cast<CXXMethodDecl>(s)) ops.push_back(m);
+  } else if (const CXXMethodDecl* m = cls->getLambdaCallOperator()) {
+    ops.push_back(m);
+  }
+  if (ops.empty()) return std::string("lambda argument without an instantiated call operator");
+  for (const CXXMethodDecl* op : ops) {
+    const LambdaBody& body = lambdaBody(*op);
+    if (body.reason) return "in lambda argument: " + *body.reason;
+  }
+  return std::nullopt;
+}
+
+Reason Checker::lambdaArguments(const CallParts& c, std::vector<Use>& captured) {
+  for (const Expr* a : c.args) {
+    const LambdaExpr* le = lambdaArgument(a);
+    bool variable = false;
+    if (le == nullptr) {
+      // En lokal lambda (lambdaVariable har granskat fångsterna), kopierad hit.
+      const auto* ce = dyn_cast<CXXConstructExpr>(a->IgnoreImplicit());
+      if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(a->IgnoreImplicit()))
+        ce = dyn_cast<CXXConstructExpr>(m->getSubExpr()->IgnoreImplicit());
+      const VarDecl* f = ce != nullptr && ce->getNumArgs() == 1 ? lambdaVar(ce->getArg(0)) : nullptr;
+      if (f == nullptr) {
+        // another value of closure type (`C{}`, a call that returns a
+        // lambda, a parameter): to a std function, which may call it, its
+        // body is checked like a lambda argument's. The value itself is
+        // checked as an expression.
+        if (auto r = closureValueArgument(c, a)) return r;
+        continue;
+      }
+      le = lambdas_.at(f);
+      variable = true;
+    }
+    // a value closure is an ordinary value argument; its body is
+    // checked where the callee calls it.
+    if (!inSystemHeader(*c.callee) && !variable && types_.valueClosure(*le->getLambdaClass())) continue;
+    // a closure that borrows, to a parameter of its own type in a
+    // user function: it cannot escape there (borrowingClosure), so the call
+    // runs it now, as for a std algorithm.
+    if (!inSystemHeader(*c.callee)) {
+      if (variable || !types_.borrowingClosure(*le->getLambdaClass()) || !closureParameter(*c.callee, a))
+        return std::string("lambda as an argument of a user function");
+    } else if (auto r = callsNow(*c.callee)) {
+      return r;
+    }
+    if (!variable)
+      if (auto r = captures(*le)) return r;
+    std::vector<const CXXMethodDecl*> ops;
+    const CXXRecordDecl* cls = le->getLambdaClass();
+    if (const FunctionTemplateDecl* t = cls->getDependentLambdaCallOperator()) {
+      for (const FunctionDecl* s : t->specializations())
+        if (const auto* m = dyn_cast<CXXMethodDecl>(s)) ops.push_back(m);
+    } else if (const CXXMethodDecl* m = cls->getLambdaCallOperator()) {
+      ops.push_back(m);
+    }
+    if (ops.empty()) return std::string("lambda argument without an instantiated call operator");
+    std::set<const VarDecl*> written;
+    for (const CXXMethodDecl* op : ops) {
+      const LambdaBody& body = lambdaBody(*op);
+      if (body.reason) return "in lambda argument: " + *body.reason;
+      written.insert(body.written.begin(), body.written.end());
+    }
+    // Referensfångster räknas som argument till anropet, som i lambdaCall:
+    // const& om kroppen bara läser dem. STN-154: en skriven fångst är ett
+    // T&-argument, om den är en lokal eller värdeparameter (inte en
+    // referens eller static) som inget annat argument nämner.
+    for (const LambdaCapture& cap : le->captures()) {
+      if (cap.getCaptureKind() != LCK_ByRef) continue;
+      const auto* vd = llvm::cast<VarDecl>(cap.getCapturedVar());
+      bool write = written.contains(vd);
+      if (write) {
+        bool own = vd->hasLocalStorage() && !vd->getType()->isReferenceType() && !refs_.contains(vd);
+        for (const Expr* other : c.args)
+          if (other != a && mentions(other, vd)) own = false;
+        if (c.object != nullptr && mentions(c.object, vd)) own = false;
+        if (!own) return "lambda argument writes '" + vd->getNameAsString() + "', captured by reference";
+      }
+      captured.push_back({nullptr, write ? Mode::mutRef : Mode::constRef, Path{vd, {}, vd->getNameAsString()}});
+    }
+    lambdaArgs_.insert(a);
+  }
+  return std::nullopt;
+}
+
+// Ett lambdaanrop: argumenten som vanligt, fångster med referens som extra
+// argument (T& om kroppen skriver till dem, annars const T&).
+Reason Checker::lambdaCall(const CXXMethodDecl& op, const LambdaExpr& le, const std::vector<const Expr*>& args,
+                  bool effectHere, const std::string& what) {
+  const LambdaBody& body = lambdaBody(op);
+  if (body.reason) return "in " + what + ": " + *body.reason;
+  std::vector<Use> uses;
+  for (unsigned i = 0; i < args.size(); ++i) uses.push_back({args[i], paramMode(op, i)});
+  for (const Use& u : uses) {
+    if (u.mode == Mode::mutRef) markWrite(u.e);
+    else markRead(u.e);
+  }
+  if (auto r = this->args(args)) return r;
+  for (const LambdaCapture& c : le.captures()) {
+    if (c.getCaptureKind() != LCK_ByRef) continue;
+    const auto* vd = llvm::cast<VarDecl>(c.getCapturedVar());
+    uses.push_back({nullptr, body.written.contains(vd) ? Mode::mutRef : Mode::constRef,
+                    Path{vd, {}, vd->getNameAsString()}});
+    // Undantaget (STN-17): lambdan initierar vd (localInitialization), ingen bindning före värdet.
+    if (aliasCaptures_.contains({&le, vd})) aliasUses_.insert(vd);
+  }
+  Reason r = checkUses(uses, effectHere, what);
+  aliasUses_.clear();
+  return r;
+}
+
+// std::visit(f, v): ett lambdaanrop per alternativ i v.
+Reason Checker::visit(const CallExpr& c, bool effectHere) {
+  if (auto r = recordCallee(*c.getDirectCallee())) return r;
+  if (c.getNumArgs() != 2) return std::string("std::visit with more than one variant");
+  const Expr* visitor = c.getArg(0)->IgnoreImplicit();
+  if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(visitor)) visitor = m->getSubExpr()->IgnoreImplicit();
+  const LambdaExpr* le = dyn_cast<LambdaExpr>(visitor);
+  std::string what = "lambda in std::visit";
+  if (le != nullptr) {
+    if (auto r = captures(*le)) return r;
+  } else if (const VarDecl* f = lambdaVar(visitor)) {
+    le = lambdas_.at(f);
+    what = "lambda '" + f->getNameAsString() + "'";
+  } else {
+    return std::string("std::visit needs a lambda");
+  }
+  const Expr* variant = c.getArg(1);
+  const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
+      variant->getType().getNonReferenceType()->getAsCXXRecordDecl());
+  if (spec == nullptr || spec->getSpecializedTemplate()->getQualifiedNameAsString() != "std::variant")
+    return std::string("std::visit over a non-variant");
+  for (const QualType alt : variantAlternatives(*spec)) {
+    const CXXMethodDecl* op = callOperatorFor(*le, alt);
+    if (op == nullptr) return "no lambda call operator for " + types_.typeName(alt);
+    if (auto r = lambdaCall(*op, *le, {variant}, effectHere, what)) return r;
+  }
+  return std::nullopt;
+}
+
+}  // namespace pork::localcheck

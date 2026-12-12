@@ -71,6 +71,13 @@ endif()
 
 add_library(pork_clang STATIC
   adapters/clang/LocalCheck.cpp
+  adapters/clang/CheckerStatements.cpp
+  adapters/clang/CheckerStreams.cpp
+  adapters/clang/CheckerEffects.cpp
+  adapters/clang/CheckerExpressions.cpp
+  adapters/clang/CheckerCalls.cpp
+  adapters/clang/CheckerSharing.cpp
+  adapters/clang/CheckerIterators.cpp
   adapters/clang/Initialization.cpp
   adapters/clang/OwnerOrigins.cpp
   adapters/clang/LoanCheck.cpp

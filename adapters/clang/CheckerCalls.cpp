@@ -1,0 +1,1481 @@
+// Checker's rules for std::async, callees, user code, call parts, moves, ownership transfer.
+#include "Checker.hpp"
+
+using namespace clang;
+
+namespace pork::localcheck {
+
+// STN-190: std::async(f, args...) or std::async(policy, f, args...) that
+// shares nothing with the task: f is a function of the program (by name)
+// or a lambda expression whose captures are copies of value types and that
+// is not mutable, every argument is a value type (copied in the calling
+// thread, [futures.async]/3.1: no std::ref, std::cref, pointer, view or
+// iterator), and the result is a value type or void. tasks: the functions
+// that run in the other thread.
+Reason Checker::asyncCall(const CallExpr& call, std::vector<std::pair<const FunctionDecl*, std::string>>& tasks) {
+  unsigned i = 0;
+  if (call.getNumArgs() > 0) {
+    QualType p = call.getArg(0)->getType().getCanonicalType().getUnqualifiedType();
+    if (const auto* et = p->getAs<EnumType>(); et != nullptr && et->getDecl()->getQualifiedNameAsString() == "std::launch")
+      i = 1;
+  }
+  if (i >= call.getNumArgs()) return std::string("std::async without a function (STN-190)");
+  const Expr* f = call.getArg(i);
+  std::string who;                     // the callable, as messages name it
+  std::vector<QualType> copied;        // types whose special members run in the task's thread
+  // F&& binds a function lvalue without decay: `std::async(sum, v)`.
+  const FunctionDecl* named = functionName(f);
+  if (const auto* dr = dyn_cast<DeclRefExpr>(f->IgnoreParenImpCasts()); named == nullptr && dr != nullptr)
+    if (const auto* fd = dyn_cast<FunctionDecl>(dr->getDecl());
+        fd != nullptr && !(isa<CXXMethodDecl>(fd) && cast<CXXMethodDecl>(fd)->isInstance()))
+      named = fd;
+  if (named != nullptr) {
+    if (inSystemHeader(*named)) return "calls std::async with the std function '" + displayName(*named) + "' (STN-190)";
+    who = "'" + named->getNameAsString() + "'";
+    tasks.emplace_back(named, who);
+    // The stored copy initializes the parameter in the task's thread: a
+    // converting constructor of the parameter's type may run there.
+    for (const ParmVarDecl* p : named->parameters()) copied.push_back(p->getType().getNonReferenceType());
+    if (!named->getReturnType()->isVoidType()) copied.push_back(named->getReturnType().getNonReferenceType());
+  } else if (const LambdaExpr* le = lambdaArgument(f)) {
+    const CXXRecordDecl* cls = le->getLambdaClass();
+    if (!types_.valueClosure(*cls))
+      return std::string("calls std::async with a lambda that captures by reference, captures this or a type "
+                         "that is not a value type, or is mutable: the task would share it (STN-190)");
+    for (const FieldDecl* fd : cls->fields())
+      if (types_.borrows(fd->getType()))
+        return "calls std::async with a lambda that captures a " + types_.typeName(fd->getType()) +
+               ", which borrows: the task would share what it borrows (STN-190)";
+    std::string shown = "'lambda at line " +
+                        std::to_string(cls->getASTContext().getSourceManager().getPresumedLineNumber(cls->getLocation())) + "'";
+    who = shown;
+    // The closure is moved into the shared state and destroyed in the
+    // task's thread, with every capture.
+    for (const FieldDecl* fd : cls->fields()) copied.push_back(fd->getType());
+    std::vector<const CXXMethodDecl*> ops;
+    if (const FunctionTemplateDecl* tmpl = cls->getDependentLambdaCallOperator()) {
+      for (const FunctionDecl* s : tmpl->specializations())
+        if (const auto* m = dyn_cast<CXXMethodDecl>(s)) ops.push_back(m);
+    } else if (const CXXMethodDecl* op = cls->getLambdaCallOperator()) {
+      ops.push_back(op);
+    }
+    if (ops.empty()) return std::string("calls std::async with a lambda without an instantiated call operator (STN-190)");
+    // The body is checked as part of this function; what it calls runs in
+    // the other thread: std there is checked here, the program's own
+    // functions transitively where the verdicts are known (Classify).
+    for (const CXXMethodDecl* op : ops) {
+      // A default argument is evaluated where std::async's invoke calls the
+      // lambda, in the task's thread, and is no part of the body.
+      for (const ParmVarDecl* p : op->parameters())
+        if (p->hasDefaultArg())
+          return "calls std::async with " + shown + ", which has a default argument for '" +
+                 p->getNameAsString() + "', evaluated in the task's thread (STN-190)";
+      // As for a named function: the stored copies initialize the call
+      // operator's parameters in the task's thread (a converting
+      // constructor may run there), and the result is moved from there.
+      for (const ParmVarDecl* p : op->parameters()) copied.push_back(p->getType().getNonReferenceType());
+      if (!op->getReturnType()->isVoidType()) copied.push_back(op->getReturnType().getNonReferenceType());
+      const LambdaBody& body = lambdaBody(*op);
+      if (body.reason) return "in lambda argument: " + *body.reason;
+      for (const auto& [key, c] : body.callees) {
+        if (key.starts_with(kAsyncPrefix) || key.starts_with(kOrderPrefix)) continue;
+        bool leaf = !key.starts_with("c:") || c.qualifiedName.starts_with("std::") ||
+                    c.qualifiedName.starts_with("__gnu_cxx::") || c.qualifiedName.find(' ') != std::string::npos;
+        if (leaf) {
+          if (auto r = asyncLeafProblem(key, c))
+            return "calls std::async with " + shown + ", which runs in another thread and " + *r + " (STN-190)";
+        } else {
+          tasks.emplace_back(nullptr, shown + "|" + key);
+        }
+      }
+    }
+  } else {
+    return std::string("calls std::async with something other than the name of a function or a lambda "
+                       "expression (STN-190)");
+  }
+  for (unsigned j = i + 1; j < call.getNumArgs(); ++j) {
+    const Expr* a = call.getArg(j);
+    QualType at = a->getType().getNonReferenceType().getUnqualifiedType();
+    if (const CXXRecordDecl* rd = at->getAsCXXRecordDecl();
+        rd != nullptr && rd->getQualifiedNameAsString() == "std::reference_wrapper")
+      return "calls std::async with " + sourceOf(a) + ", which shares it with the task (STN-190)";
+    if (auto w = types_.whyNotValue(at))
+      return "calls std::async with the argument " + sourceOf(a) + " of type " + types_.typeName(at) +
+             ", which is not a value type" + *w + " (STN-190)";
+    if (types_.borrows(at))
+      return "calls std::async with the argument " + sourceOf(a) + " of type " + types_.typeName(at) +
+             ", which borrows: the task would share what it borrows (STN-190)";
+    copied.push_back(at);
+  }
+  // The result is moved into the shared state in the task's thread.
+  if (const auto* fs = dyn_cast_or_null<ClassTemplateSpecializationDecl>(call.getType()->getAsCXXRecordDecl());
+      fs != nullptr && fs->getTemplateArgs().size() == 1 && fs->getTemplateArgs()[0].getKind() == TemplateArgument::Type &&
+      !fs->getTemplateArgs()[0].getAsType()->isVoidType())
+    copied.push_back(fs->getTemplateArgs()[0].getAsType().getNonReferenceType());
+  // The copies are moved (or converted) and destroyed in the task's thread:
+  // the program's constructors, destructors and conversion functions of
+  // those types, through fields, bases and template arguments, are tasks too.
+  std::set<const CXXRecordDecl*> seen;
+  Reason bad;
+  std::function<void(QualType, int)> special;
+  // An expression evaluated in the task's thread (a default member
+  // initializer, a default argument): the program's functions it calls are
+  // tasks, std there is checked here, and a lambda in it is not followed.
+  std::function<void(const Expr*, const std::string&)> evaluatedInTask = [&](const Expr* e,
+                                                                             const std::string& what) {
+    std::function<void(const Stmt*)> walk = [&](const Stmt* s) {
+      if (s == nullptr || bad) return;
+      if (isa<LambdaExpr>(s)) {
+        bad = "calls std::async with " + who + ", whose thread evaluates " + what +
+              ", which holds a lambda (STN-190)";
+        return;
+      }
+      const FunctionDecl* fn = nullptr;
+      if (const auto* c = dyn_cast<CallExpr>(s)) fn = c->getDirectCallee();
+      else if (const auto* c = dyn_cast<CXXConstructExpr>(s)) fn = c->getConstructor();
+      if (fn != nullptr) {
+        if (inSystemHeader(*fn)) {
+          Callee c{displayName(*fn), trustName(*fn), true, ""};
+          if (auto r = asyncLeafProblem(usrOf(*fn), c))
+            bad = "calls std::async with " + who + ", whose thread evaluates " + what + ", which " + *r + " (STN-190)";
+        } else if (!fn->isImplicit() && !fn->isDefaulted()) {
+          const FunctionDecl* def = fn->getDefinition() != nullptr ? fn->getDefinition() : fn;
+          tasks.emplace_back(def, who + " (whose thread evaluates " + what + ")");
+        }
+        if (const auto* ctor = dyn_cast<CXXConstructorDecl>(fn)) special(types_.context().getCanonicalTagType(ctor->getParent()), 1);
+      }
+      if (const auto* d = dyn_cast<CXXDefaultArgExpr>(s)) walk(d->getExpr());
+      if (const auto* d = dyn_cast<CXXDefaultInitExpr>(s)) walk(d->getExpr());
+      for (const Stmt* c : s->children()) walk(c);
+    };
+    walk(e);
+  };
+  special = [&](QualType ty, int depth) {
+    ty = ty.getCanonicalType();
+    if (depth > 8) return;
+    if (const auto* arr = ty->getAsArrayTypeUnsafe()) return special(arr->getElementType(), depth + 1);
+    const CXXRecordDecl* rd = ty->getAsCXXRecordDecl();
+    if (rd == nullptr || !rd->hasDefinition()) return;
+    rd = rd->getDefinition();
+    if (!seen.insert(rd).second) return;
+    if (const auto* s = dyn_cast<ClassTemplateSpecializationDecl>(rd))
+      for (QualType a : typeArguments(*s)) special(a, depth + 1);  // a pack too: std::tuple<int, M>
+    if (rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation())) return;
+    std::string of = " (whose thread runs '";
+    // An implicit or defaulted special member is made of the members' and
+    // bases' ones (followed below) and the fields' default member
+    // initializers (walked below).
+    auto add = [&](const FunctionDecl* m) {
+      if (m == nullptr || m->isImplicit() || m->isDefaulted()) return;
+      const FunctionDecl* def = m->getDefinition() != nullptr ? m->getDefinition() : m;
+      tasks.emplace_back(def, who + of + displayName(*def) + "')");
+      for (const ParmVarDecl* p : def->parameters())  // a default argument is evaluated there too
+        if (p->hasDefaultArg() && !p->hasUninstantiatedDefaultArg() && !p->hasUnparsedDefaultArg())
+          evaluatedInTask(p->getDefaultArg(), "a default argument of '" + displayName(*def) + "'");
+    };
+    for (const CXXConstructorDecl* c : rd->ctors()) add(c);
+    for (const Decl* d : rd->decls())
+      if (const auto* ft = dyn_cast<FunctionTemplateDecl>(d))
+        for (const FunctionDecl* s : ft->specializations())
+          // A specialization that overload resolution only declared is
+          // never called: not used, implicit, without a body. One that is
+          // used stays, with or without a body here (`extern template`
+          // keeps the body in another translation unit).
+          if (isa<CXXConstructorDecl, CXXConversionDecl>(s) &&
+              (s->isDefined() || s->isUsed() || s->getTemplateSpecializationKind() != TSK_ImplicitInstantiation))
+            add(s);
+    add(rd->getDestructor());
+    for (const CXXMethodDecl* m : rd->methods())
+      if (isa<CXXConversionDecl>(m)) add(m);
+    for (const FieldDecl* fd : rd->fields()) {
+      // `long v = side();`: run by any constructor that does not set v,
+      // an implicit, defaulted or inherited one too.
+      if (const Expr* init = fd->getInClassInitializer())
+        evaluatedInTask(init, "the initializer of '" + fd->getNameAsString() + "'");
+      special(fd->getType(), depth + 1);
+    }
+    for (const CXXBaseSpecifier& b : rd->bases()) special(b.getType(), depth + 1);
+  };
+  for (QualType ty : copied) special(ty, 0);
+  return bad;
+}
+
+Reason Checker::recordCallee(const FunctionDecl& callee, bool dispatch) {
+  // remove_prefix(n) and remove_suffix(n) of
+  // std::basic_string_view and of a view type (STN-173), and a member of a
+  // view type in S's remove_suffix form (pop_back: `--size_`), require
+  // n <= size(): after a larger n the size wraps, and no later index check
+  // on size() can see it. An assumption in the verdict, Silver's to prove.
+  if (const auto* m = dyn_cast<CXXMethodDecl>(&callee); m != nullptr && m->isInstance()) {
+    std::string n = m->getNameAsString();
+    bool shrinkName = n == "remove_prefix" || n == "remove_suffix";
+    std::optional<std::string> amount;
+    if (shrinkName && inSystemHeader(*m) && m->getParent()->getName() == "basic_string_view") amount = "n";
+    else if (auto v = viewOf(*m->getParent(), types_.trust())) {
+      if (shrinkName && matchesViewMember(*m, *v)) amount = "n";
+      else if (auto a = suffixShrink(*m, *v)) amount = *a;
+    }
+    if (amount) {
+      std::string what = m->getParent()->getQualifiedNameAsString() + "::" + n + ": " + *amount + " <= size()";
+      callees_.emplace("precondition:" + what, Callee{what, "precondition " + what, true, ""});
+    }
+  }
+  // [time.clock]: now() of steady_clock, system_clock (and
+  // high_resolution_clock, an alias of one of them) reads the system's
+  // clock: input, like std::cin.
+  if (const auto* m = dyn_cast<CXXMethodDecl>(&callee); m != nullptr && m->getNameAsString() == "now" &&
+                                                        inSystemHeader(*m)) {
+    std::string clock = m->getParent()->getQualifiedNameAsString();
+    for (const char* known : {"steady_clock", "system_clock"})
+      if (clock == std::string("std::chrono::") + known || clock == std::string("std::chrono::_V2::") + known) {
+        std::string name = "std::chrono::" + std::string(known) + "::now";
+        callees_.emplace("input:" + name, Callee{name, "input " + name, true, ""});
+        return std::nullopt;
+      }
+  }
+  // [sf.cmath]: libstdc++'s special math functions throw
+  // std::domain_error outside their domain, an assumption Silver proves is
+  // not thrown (SLV-43), as for std::string::at.
+  if (specialMath(callee))
+    callees_.emplace("throws:std::domain_error", Callee{"std::domain_error", "throws std::domain_error", true, ""});
+  // [rand.device]: g(), entropy(), min() and max() on a std::random_device
+  // read the operating system (as input, like std::cin).
+  if (const auto* m = dyn_cast<CXXMethodDecl>(&callee); m != nullptr && randomDevice(m->getParent())) {
+    std::string n = m->getNameAsString();
+    if (n == "operator()" || n == "entropy" || n == "min" || n == "max") {
+      randomDeviceInput();
+      return std::nullopt;
+    }
+  }
+  if (inSystemHeader(callee))
+    if (auto r = narrowStdContract(callee)) return r;
+  // Operationer på std-iteratorer och -vyer ([[gsl::Pointer]]: *, ->, ++,
+  // ==, ...) registreras inte, som i range-for: deras låneeffekter står i
+  // std-sammanfattningarna och kontrolleras av lånemodellen.
+  if (stdLoanOperation(callee)) return std::nullopt;
+  if (conditionHint(callee)) return std::nullopt;
+  // STN-5: ett anrop av en C-variadisk funktion (`...`), också en
+  // betrodd. En trust-post gäller argument av de deklarerade typerna; för
+  // `...` finns inga (printf läser dem ur formatsträngen). Variadiska mallar
+  // är inte variadiska här: varje instans har sina parametertyper.
+  if (callee.isVariadic())
+    return "calls the variadic function '" + callee.getQualifiedNameAsString() +
+           "' (the arguments for '...' have no declared types)";
+  std::string usr = usrOf(callee);
+  if (usr.empty()) return "calls '" + callee.getNameAsString() + "' (no USR)";
+  // STN-174: filsystemet under antagandet att ingen annan rör filerna, och
+  // std::error_category:s virtuella metoder bara utan egna kategorier.
+  if (touchesFilesystem(callee))
+    callees_.emplace(std::string(kFilesystemKey), Callee{"filesystem", "filesystem: no race", true, ""});
+  for (const CXXMethodDecl* m : errorCategoryCalls(callee))
+    if (std::string u = usrOf(*m); !u.empty())
+      callees_.emplace(std::string(kNoOverridePrefix) + u, Callee{displayName(callee), trustName(callee), true, ""});
+  if (dispatch) {
+    callees_.emplace(std::string(kDispatchPrefix) + usr, Callee{displayName(callee), "dispatch " + trustName(callee), true, ""});
+    return std::nullopt;
+  }
+  // STN-190: std::async in the form that shares nothing with the task, and
+  // the members of std::future that such a call needs.
+  if (trustName(callee) == "std::async") {
+    const CallExpr* call = currentCall(callee);
+    if (call == nullptr) return std::string("std::async other than in a call (STN-190)");
+    std::vector<std::pair<const FunctionDecl*, std::string>> tasks;
+    if (auto r = asyncCall(*call, tasks)) return r;
+    for (const auto& [task, shown] : tasks) {
+      // A lambda's task is what its body calls of the program ("shown|usr").
+      std::string u = task != nullptr ? usrOf(*task) : shown.substr(shown.find('|') + 1);
+      std::string s = task != nullptr ? shown : shown.substr(0, shown.find('|'));
+      if (!u.empty()) callees_.emplace(std::string(kAsyncPrefix) + u, Callee{s, "std::async task", true, ""});
+    }
+    Callee called{displayName(callee), "std::async", true, ""};
+    called.at = callSite();
+    callees_.emplace(usr, called);
+    return recordUserCode(callee);
+  }
+  if (const auto* m = dyn_cast<CXXMethodDecl>(&callee);
+      m != nullptr && inSystemHeader(*m) && TypeRules::isFutureRecord(m->getParent())) {
+    if (const auto* ctor = dyn_cast<CXXConstructorDecl>(m); ctor != nullptr && !ctor->isMoveConstructor())
+      return std::string("a std::future that std::async did not make holds no shared state (STN-190)");
+    std::string n = m->getNameAsString();
+    bool known = isa<CXXConstructorDecl>(m) || isa<CXXDestructorDecl>(m) || n == "get" || n == "wait" ||
+                 n == "valid" || (n == "operator=" && m->isMoveAssignmentOperator());
+    if (!known) return "calls std::future::" + n + " (" + std::string(threadsNotSupported) + ")";
+    callees_.emplace(usr, Callee{displayName(callee), "std::future::" + n, true, ""});
+    return std::nullopt;
+  }
+  // STN-170: utskrifter redovisas som `output std::println` (som `output
+  // std::cout`), så att allt som skriver ut går att söka fram; trust-listan
+  // matchar fortfarande det vanliga namnet (alias). format skriver inget.
+  if (printsOutput(callee)) {
+    Callee called{displayName(callee), "output " + trustName(callee), hasAnnotation(callee, "pork::trusted"),
+                  trustName(callee), inProject(callee)};
+    called.at = callSite();
+    callees_.emplace(usr, called);
+    return recordUserCode(callee);
+  }
+  // STN-177: en sorterande algoritm med <=, >=, == eller != som jämförare.
+  // A niebloid (std::ranges::sort) is named by its alias.
+  if (types_.ordersBy(trustName(callee)) || types_.ordersBy(trustAlias(callee))) {
+    for (const ParmVarDecl* p : callee.parameters())
+      if (auto bad = invalidOrdering(p->getType()))
+        return "calls " + trustName(callee) + " with the comparator " + *bad +
+               ", which is not a strict weak ordering (STN-177, [alg.sorting])";
+    if (const CallExpr* call = currentCall(callee))
+      for (const Expr* arg : call->arguments())
+        if (auto bad = nonStrictComparator(arg))
+          return "calls " + trustName(callee) + " with the comparator " + *bad +
+                 ", which is not a strict weak ordering (STN-177, [alg.sorting])";
+    // a comparator that may change the elements it compares.
+    if (const CallExpr* call = currentCall(callee))
+      for (const Expr* arg : call->arguments())
+        if (auto bad = writingComparator(arg))
+          return "calls " + trustName(callee) + " with the comparator " + *bad + kWritingComparator;
+    // a comparator from the program is assumed to be a strict weak
+    // order; Silver proves it on the function that compares.
+    std::vector<std::pair<const FunctionDecl*, std::string>> cmps;
+    for (const ParmVarDecl* p : callee.parameters())
+      for (auto& c : comparatorsOfType(p->getType())) cmps.push_back(std::move(c));
+    if (const CallExpr* call = currentCall(callee))
+      for (const Expr* arg : call->arguments())
+        for (auto& c : programComparators(arg)) cmps.push_back(std::move(c));
+    // with no comparator of the program, the elements' own operator<
+    // (operator> for std::greater) is the function that compares.
+    if (const CallExpr* call = currentCall(callee); call != nullptr && cmps.empty())
+      if (auto own = elementOrdering(*call, callee)) {
+        for (const FunctionDecl* op : *own) {
+          std::string shown = orderingName(*op);
+          if (auto bad = nonStrictBody(op) ? nonStrictBody(op) : nonStrictMember(op))
+            return "calls " + trustName(callee) + ", which compares by " + shown + " (" + *bad +
+                   "), which is not a strict weak ordering (STN-177, [alg.sorting])";
+          if (auto bad = writingOrdering(*op))
+            return "calls " + trustName(callee) + ", which compares by " + shown + " (" + *bad + ")" +
+                   kWritingComparator;
+          cmps.emplace_back(op, shown);
+        }
+      }
+    for (const auto& [cmp, shown] : cmps)
+      if (std::string u = usrOf(*cmp); !u.empty())
+        callees_.emplace(std::string(kOrderPrefix) + u, Callee{shown, "strict weak order " + shown, true, ""});
+  }
+  // STN-189: a predicate, transform's op or accumulate's binary_op
+  // shall not modify the elements it is given ([algorithms.requirements],
+  // [alg.transform], [accumulate]); one that takes an element as a non-const
+  // reference may, as a comparator may.
+  if (types_.readsThrough(trustName(callee)) || types_.readsThrough(trustAlias(callee)))
+    if (const CallExpr* call = currentCall(callee))
+      for (const Expr* arg : call->arguments())
+        if (auto bad = writingComparator(arg))
+          return "calls " + trustName(callee) + " with " + *bad +
+                 ", which may change the elements it is given (STN-189, [algorithms.requirements])";
+  Callee called{displayName(callee), trustName(callee), hasAnnotation(callee, "pork::trusted"),
+                trustAlias(callee), inProject(callee), assumptionGroup(callee)};
+  called.at = callSite();
+  if (viewTrust(callee) && viewArgument_) {
+    called.alias = "view-argument:" + trustName(callee);
+  } else if (viewTrust(callee)) {
+    if (!viewRangeFor_) {
+      called.alias.clear();
+      // The same view function inside a range-for, elsewhere in the
+      // function, must not lend its alias here: its own key.
+      usr = "view-outside-range-for:" + usr;
+    } else {
+      called.alias = "range-for:" + trustName(callee);
+    }
+  }
+  callees_.emplace(usr, called);
+  // STN-67: egen kod som std-funktionen kör är också anrop.
+  if (types_.context().getSourceManager().isInSystemHeader(callee.getLocation())) return recordUserCode(callee);
+  return std::nullopt;
+}
+
+// STN-67/68: de egna funktioner som f kör (f själv om den är skriven av
+// användaren, annars det som dess kropp, implicita medlemmar och std når).
+Reason Checker::recordUserCode(const FunctionDecl& f) {
+  for (const FunctionDecl* user : userCode_.from(f)) {
+    std::string u = usrOf(*user);
+    if (u.empty()) return "calls '" + user->getNameAsString() + "' (no USR)";
+    callees_.emplace(u, Callee{displayName(*user), trustName(*user), hasAnnotation(*user, "pork::trusted"),
+                               trustAlias(*user), inProject(*user)});
+  }
+  // STN-122: en implicit standardkonstruktor som std-koden kör granskas som
+  // i egen kod (STN-66/104): varje fält får ett värde, och en fältinitierare
+  // läser inget senare fält.
+  std::vector<const CXXConstructorDecl*> ctors = userCode_.implicitCtors();
+  for (const CXXConstructorDecl* ctor : ctors)
+    if (auto r = defaultInit(*ctor->getParent(), true))
+      return "in the implicit default constructor of " + recordName(*ctor->getParent()) + ", run by '" +
+             f.getQualifiedNameAsString() + "': " + *r;
+  // Standardargument och fältinitierare i användarkod som den här koden
+  // utvärderar (`std::vector<Setting> v(3)` med `Setting(unsigned =
+  // current_setting)`): de granskas som om de stod här.
+  std::vector<const Expr*> evaluated = userCode_.exprs();
+  for (const Expr* e : evaluated) {
+    if (staticStringInit(e, e->getType())) continue;  // ett `const char*`-startvärde
+    if (auto r = e->getType()->isConstantArrayType() ? arrayElements(e) : expr(e)) return r;
+  }
+  return std::nullopt;
+}
+
+// STN-68: ett objekt av typen t förstörs här.
+Reason Checker::destroyed(QualType t) {
+  if (t.isNull() || t->isReferenceType()) return std::nullopt;
+  t = t.getCanonicalType();
+  while (const auto* a = dyn_cast<ArrayType>(t.getTypePtr())) t = a->getElementType().getCanonicalType();
+  const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+  if (rd == nullptr || !rd->hasDefinition()) return std::nullopt;
+  const CXXDestructorDecl* d = rd->getDefinition()->getDestructor();
+  if (d == nullptr || d->isTrivial()) return std::nullopt;
+  return recordUserCode(*d);
+}
+
+// STN-68: fälten och baserna förstörs efter en destruktors kropp.
+Reason Checker::destroyedMembers(const CXXRecordDecl& rd) {
+  for (const Subobject& o : subobjects(rd))
+    if (auto r = destroyed(o.type())) return r;
+  return std::nullopt;
+}
+
+// Kan användarkod som `callee` (i std) når skriva ett objekt av typen `t`?
+// En icke-const metod i t:s klass (en konverteringsfunktion), eller en
+// funktion med en icke-const referensparameter till t.
+bool Checker::userCodeMayWrite(const FunctionDecl& callee, QualType t) const {
+  QualType key = t.getCanonicalType().getUnqualifiedType();
+  const CXXRecordDecl* rd = key->getAsCXXRecordDecl();
+  UserCodeScan scan(types_.context().getSourceManager());  // egen: userCode_ minns det redan sedda
+  for (const FunctionDecl* f : scan.from(callee)) {
+    if (const auto* md = dyn_cast<CXXMethodDecl>(f);
+        md != nullptr && rd != nullptr && md->isInstance() && !md->isConst() &&
+        md->getParent()->getCanonicalDecl() == rd->getCanonicalDecl())
+      return true;
+    for (const ParmVarDecl* p : f->parameters()) {
+      const auto* r = p->getType()->getAs<ReferenceType>();
+      if (r == nullptr || r->getPointeeType().isConstQualified()) continue;
+      QualType pt = r->getPointeeType().getCanonicalType().getUnqualifiedType();
+      if (pt == key || pt->isTemplateTypeParmType()) return true;
+    }
+  }
+  return false;
+}
+
+// Forwarding-referens (U&& där U är funktionens templateparameter) i en
+// funktion från en systemheader: behandlas som en läsning. Det ingår i att
+// lita på den funktionen (t.ex. std::optional(U&&), value_or(U&&)).
+bool Checker::isTrustedForwarding(const FunctionDecl& callee, unsigned i) {
+  if (!callee.getASTContext().getSourceManager().isInSystemHeader(callee.getLocation()))
+    return false;
+  const FunctionDecl* pattern = callee.getTemplateInstantiationPattern();
+  if (pattern == nullptr || pattern->getNumParams() == 0) return false;
+  // Ett parameterpaket (Args&&... args) står för resten av argumenten.
+  const ParmVarDecl* last = pattern->getParamDecl(pattern->getNumParams() - 1);
+  bool pack = last->isParameterPack();
+  if (i >= pattern->getNumParams() - (pack ? 1 : 0) && !pack) return false;
+  const ParmVarDecl* p = i < pattern->getNumParams() - (pack ? 1 : 0) ? pattern->getParamDecl(i) : last;
+  QualType pt = p->getType();
+  if (const auto* pe = pt->getAs<PackExpansionType>()) pt = pe->getPattern();
+  const auto* rr = pt->getAs<RValueReferenceType>();
+  return rr != nullptr && !rr->getPointeeType().hasQualifiers() &&
+         rr->getPointeeType()->getAs<TemplateTypeParmType>() != nullptr;
+}
+
+// STN-25: en forwarding-referens i std har instansens typ (U&& med U = T&
+// blir T&) och kan skriva (std::ranges::sort(R&&), std::invoke), utom i en
+// std-konstruktor (den bygger sitt objekt av argumentet: en kopia av ett
+// lvalue, eller en vy som lånemodellen följer) och där std.txt säger att
+// funktionen bara läser (reads/access).
+Checker::Mode Checker::paramMode(const FunctionDecl& callee, unsigned i) const {
+  if (i >= callee.getNumParams()) return Mode::value;  // C-variadiskt
+  const auto* ref = callee.getParamDecl(i)->getType()->getAs<ReferenceType>();
+  if (ref == nullptr) return Mode::value;
+  if (ref->getPointeeType().isConstQualified()) return Mode::constRef;
+  // P-d: en std-konstruktor bygger *this av sitt forwarding-argument (en
+  // kopia, eller en vy som lånemodellen följer): bibliotekets egen effekt.
+  // Användarkod som konstruktorn når (T(U&), U::operator T()) kan skriva
+  // argumentet, och den avgör: då är det en skrivning.
+  // std::make_unique<T>(args...) bygger T av argumenten på samma sätt.
+  if (isTrustedForwarding(callee, i) &&
+      (isa<CXXConstructorDecl>(callee) || callee.getQualifiedNameAsString() == "std::make_unique") &&
+      !userCodeMayWrite(callee, ref->getPointeeType()))
+    return Mode::constRef;
+  return Mode::mutRef;
+}
+
+// Dela upp ett anrop. Bara rena funktionsanrop, medlemsanrop och
+// operatoranrop; övriga subklasser av CallExpr underkänns. Callee-uttrycket
+// (DeclRefExpr + FunctionToPointerDecay, eller MemberExpr) granskas inte;
+// bara objekt och argument.
+std::expected<Checker::CallParts, std::string> Checker::callParts(const Expr* e) const {
+  auto parts = callPartsOf(e);
+  if (parts) parts->call = e;
+  return parts;
+}
+
+std::expected<Checker::CallParts, std::string> Checker::callPartsOf(const Expr* e) const {
+  if (const auto* mc = dyn_cast<CXXMemberCallExpr>(e)) {
+    const CXXMethodDecl* md = mc->getMethodDecl();
+    const auto* callee = dyn_cast<MemberExpr>(mc->getCallee()->IgnoreParens());
+    if (md == nullptr || callee == nullptr) return std::unexpected("indirect member call");
+    CallParts parts{md, sharedOwnerObject(callee->getBase()), callee->isArrow(), objectMode(*md, e),
+                    argList(mc->arguments())};
+    parts.dispatch = isDispatch(*mc, *md, callee->getBase());
+    return parts;
+  }
+  if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(e)) {
+    const FunctionDecl* callee = oc->getDirectCallee();
+    if (callee == nullptr)
+      return std::unexpected(std::string("unsupported operator call: ") +
+                             getOperatorSpelling(oc->getOperator()));
+    std::vector<const Expr*> all = argList(oc->arguments());
+    // Medlemsoperator: argument 0 är objektet.
+    if (const auto* md = dyn_cast<CXXMethodDecl>(callee); md != nullptr && !md->isStatic()) {
+      const Expr* object = sharedOwnerObject(all.front());
+      all.erase(all.begin());
+      CallParts parts{md, object, false, objectMode(*md, e), all};
+      parts.dispatch = isDispatch(*oc, *md, object);
+      return parts;
+    }
+    // STN-164: C++23 `static operator()`/`operator[]`: argument 0 är ändå
+    // objektet. Det utvärderas och granskas som en läsning, som en statisk
+    // metod genom ett objekt; parametrarna börjar efter det (granskning 2026-12-04, L3).
+    if (const auto* md = dyn_cast<CXXMethodDecl>(callee); md != nullptr && md->isStatic() && !all.empty()) {
+      const Expr* object = all.front();
+      all.erase(all.begin());
+      return CallParts{callee, object, false, Mode::constRef, all};
+    }
+    return CallParts{callee, nullptr, false, Mode::value, all};
+  }
+  if (e->getStmtClass() == Stmt::CallExprClass) {
+    const auto* c = llvm::cast<CallExpr>(e);
+    const FunctionDecl* callee = c->getDirectCallee();
+    if (callee == nullptr) return std::unexpected("indirect call");
+    // En statisk metod genom ett objekt (`Version{++counter}.format()`,
+    // `p->make()`): objektuttrycket utvärderas ändå ([expr.ref]) och
+    // granskas som en läsning.
+    if (const auto* me = dyn_cast<MemberExpr>(c->getCallee()->IgnoreParenImpCasts()))
+      return CallParts{callee, me->getBase(), me->isArrow(), Mode::constRef, argList(c->arguments())};
+    return CallParts{callee, nullptr, false, Mode::value, argList(c->arguments())};
+  }
+  // a user-defined literal calls its literal operator with the
+  // literal's value (or characters) as arguments.
+  if (const auto* udl = dyn_cast<UserDefinedLiteral>(e)) {
+    const FunctionDecl* callee = udl->getDirectCallee();
+    if (callee == nullptr) return std::unexpected("indirect call");
+    return CallParts{callee, nullptr, false, Mode::value, argList(udl->arguments())};
+  }
+  return std::unexpected(std::string("not a call: ") + e->getStmtClassName());
+}
+
+// emplace/emplace_back/emplace_front i std::vector, deque, list eller
+// forward_list med std::string (basic_string<char>) som element.
+bool Checker::emplacesString(const CallParts& c) {
+  const auto* md = dyn_cast<CXXMethodDecl>(c.callee);
+  if (md == nullptr || !inSystemHeader(*md) || md->getIdentifier() == nullptr) return false;
+  std::string name = md->getName().str();
+  if (name != "emplace" && name != "emplace_back" && name != "emplace_front") return false;
+  const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(md->getParent());
+  if (spec == nullptr || spec->getTemplateArgs().size() == 0) return false;
+  std::string container = spec->getSpecializedTemplate()->getQualifiedNameAsString();
+  if (container != "std::vector" && container != "std::deque" && container != "std::list" &&
+      container != "std::forward_list")
+    return false;
+  const TemplateArgument& a = spec->getTemplateArgs()[0];
+  if (a.getKind() != TemplateArgument::Type) return false;
+  const auto* str = dyn_cast_or_null<ClassTemplateSpecializationDecl>(a.getAsType()->getAsCXXRecordDecl());
+  return str != nullptr && str->getSpecializedTemplate()->getQualifiedNameAsString() == "std::basic_string" &&
+         str->getTemplateArgs()[0].getAsType()->isCharType();
+}
+
+// Argument i är en strängliteral till en `const char*`-parameter
+// (StringLiteralArg.hpp): konstant data, ingen användning av något.
+bool Checker::literalArg(const CallParts& c, unsigned i) {
+  // STN-170: `stdout`/`stderr` och literaler till std::format och dess
+  // syskon (formatArguments har prövat dem).
+  if (formatOutput(*c.callee) && i < c.args.size() &&
+      (standardFile(c.args[i]) ||
+       (i == 0 && c.callee->getNumParams() > 0 && isOutputStreamRef(c.callee->getParamDecl(0)->getType()) &&
+        (!standardStream(c.args[i]).empty() || !streamParameter(c.args[i]).empty())) ||
+       literalChoice(c.args[i])))
+    return true;
+  if (i >= c.callee->getNumParams()) return false;
+  if (stringLiteralArg(c.args[i], c.callee->getParamDecl(i)->getType()) != nullptr) return true;
+  // std::pair vidarebefordrar ofta literalen som const char(&)[N].
+  // Godta det för en ägd std::string, med parkonstruktorn som antagande.
+  const auto* literal = dyn_cast<StringLiteral>(c.args[i]->IgnoreParenImpCasts());
+  // Samma sak för emplace i en sekvensbehållare av std::string
+  // (`v.emplace_back("abc")`): elementet blir en egen kopia av texten.
+  if (literal != nullptr && literal->isOrdinary() && emplacesString(c)) return true;
+  // STN-174: std::filesystem::path kopierar texten till egen lagring
+  // (`path p("a")`, `p /= "b"`, `p.replace_extension(".txt")`).
+  if (literal != nullptr && literal->isOrdinary() && inSystemHeader(*c.callee))
+    if (const auto* md = dyn_cast<CXXMethodDecl>(c.callee))
+      if (std::string cls = md->getParent()->getQualifiedNameAsString();
+          cls == "std::filesystem::path" || cls == "std::filesystem::__cxx11::path")
+        return true;
+  const auto* ctor = dyn_cast<CXXConstructorDecl>(c.callee);
+  // STN-29 (d): `std::unexpected("text")` (E = const char*, en pekare till
+  // literalens statiska text) och `std::unexpected<std::string>("text")`
+  // (en egen kopia). Felvärdet i std::expected<T, std::string> blir sedan
+  // en kopia av texten.
+  if (literal != nullptr && literal->isOrdinary() && ctor != nullptr && i == 0 && inSystemHeader(*ctor) &&
+      trustName(*ctor) == "std::unexpected::unexpected")
+    if (const auto* u = dyn_cast<ClassTemplateSpecializationDecl>(ctor->getParent());
+        u != nullptr && u->getTemplateArgs().size() == 1 && u->getTemplateArgs()[0].getKind() == TemplateArgument::Type) {
+      QualType e = u->getTemplateArgs()[0].getAsType();
+      if (e->isPointerType() && e->getPointeeType().isConstQualified() && e->getPointeeType()->isCharType())
+        return true;
+      const auto* str = dyn_cast_or_null<ClassTemplateSpecializationDecl>(e->getAsCXXRecordDecl());
+      if (str != nullptr && str->getSpecializedTemplate()->getQualifiedNameAsString() == "std::basic_string" &&
+          str->getTemplateArgs()[0].getAsType()->isCharType())
+        return true;
+    }
+  if (literal == nullptr || !literal->isOrdinary() || ctor == nullptr || i >= 2 ||
+      trustName(*ctor) != "std::pair::pair" || !inSystemHeader(*ctor))
+    return false;
+  const auto* pair = dyn_cast<ClassTemplateSpecializationDecl>(ctor->getParent());
+  if (pair == nullptr) return false;
+  const auto* str = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
+      pair->getTemplateArgs()[i].getAsType()->getAsCXXRecordDecl());
+  return str != nullptr && str->getSpecializedTemplate()->getQualifiedNameAsString() == "std::basic_string" &&
+         str->getTemplateArgs()[0].getAsType()->isCharType();
+}
+
+// STN-172: målet för ett observerande pekarfält f med icke-const
+// mål, i `o.f->m(...)`, `(*o.f).m(...)`, `this->f->x`: en okänd plats
+// utanför objektet. Vägen har fältet som rot (öppen): skrivningar genom
+// samma fält överlappar varandra, oavsett objekt. Om något annat når samma
+// mål avgör lånemodellen (G2/G3).
+std::optional<Path> Checker::pointerTargetPath(const Expr* e, bool arrow) const {
+  e = stripNoOp(e);
+  if (!arrow) {
+    const auto* u = dyn_cast<UnaryOperator>(e);
+    if (u == nullptr || u->getOpcode() != UO_Deref) return std::nullopt;
+    e = stripNoOp(u->getSubExpr());
+  }
+  const auto* read = dyn_cast<ImplicitCastExpr>(e);
+  if (read == nullptr || read->getCastKind() != CK_LValueToRValue) return std::nullopt;
+  const auto* m = dyn_cast<MemberExpr>(stripNoOp(read->getSubExpr()));
+  const auto* f = m != nullptr ? dyn_cast<FieldDecl>(m->getMemberDecl()) : nullptr;
+  if (f == nullptr || !f->getType()->isPointerType() || f->getType()->getPointeeType().isConstQualified())
+    return std::nullopt;
+  const auto* rd = dyn_cast<CXXRecordDecl>(f->getParent());
+  if (rd == nullptr || types_.owning().owning(f) || types_.whyNotObservingField(*f, *rd)) return std::nullopt;
+  return Path{f, {}, "*" + f->getNameAsString(), true};
+}
+
+// STN-106 f: objektet i f->m(...) eller (*f).m(...), där f är ett ägande
+// fält i *this: det f äger, en okänd del av *this (som *o för en unique_ptr).
+std::optional<Path> Checker::owningObjectPath(const Expr* e, bool arrow) const {
+  e = stripNoOp(e);
+  if (!arrow) {
+    const auto* u = dyn_cast<UnaryOperator>(e);
+    if (u == nullptr || u->getOpcode() != UO_Deref) return std::nullopt;
+    e = stripNoOp(u->getSubExpr());
+  }
+  const auto* read = dyn_cast<ImplicitCastExpr>(e);
+  if (read == nullptr || read->getCastKind() != CK_LValueToRValue) return std::nullopt;
+  const auto* m = dyn_cast<MemberExpr>(stripNoOp(read->getSubExpr()));
+  const auto* f = m != nullptr ? dyn_cast<FieldDecl>(m->getMemberDecl()) : nullptr;
+  if (f == nullptr || !isa<CXXThisExpr>(m->getBase()->IgnoreParenImpCasts()) || !types_.owning().owning(f))
+    return std::nullopt;
+  return Path{nullptr, {f}, "*" + f->getNameAsString(), true};
+}
+
+std::vector<Checker::Use> Checker::usesOf(const CallParts& c) const {
+  std::vector<Use> uses;
+  if (c.object != nullptr) {
+    std::optional<Path> p = owningObjectPath(c.object, c.arrow);
+    if (!p) p = pointerTargetPath(c.object, c.arrow);
+    uses.push_back({c.object, c.objectMode, p});
+  }
+  for (unsigned i = 0; i < c.args.size(); ++i) {
+    if (literalArg(c, i)) continue;
+    // std::begin(v) som v.begin() (STN-78): det fria anropets behållare läses.
+    // std::ranges::begin(v) likewise (the object is the
+    // customization point object, the range its first argument).
+    bool freeForm = c.object == nullptr || (isa_and_nonnull<CXXOperatorCallExpr>(c.call) &&
+                                            llvm::cast<CXXOperatorCallExpr>(c.call)->getOperator() == OO_Call);
+    Mode m = i == 0 && freeForm && c.call != nullptr && readCalls_.contains(c.call)
+                 ? Mode::constRef
+                 : paramMode(*c.callee, i);
+    // STN-170: std::format and the print functions take their arguments as
+    // Args&&, but format a value that std's own formatter handles (a scalar,
+    // a string) by reading it: `std::cout << std::format("{}", x) << '\n'`.
+    if (m == Mode::mutRef && formatOutput(*c.callee) && formattable(c.args[i])) m = Mode::constRef;
+    // STN-190: std::async copies an lvalue argument (decay-copy in the
+    // calling thread, [futures.async]/3.1) and never writes it; an xvalue
+    // (std::move) is moved from, which STN-57 checks.
+    if (m == Mode::mutRef && trustName(*c.callee) == "std::async" && c.args[i]->isLValue()) m = Mode::constRef;
+    uses.push_back({c.args[i], m});
+  }
+  return uses;
+}
+
+// std::move(x): x (en väg) ska börja i en lokal variabel eller en
+// värdeparameter, och roten får inte vara levande efter anropet: efter en
+// move är värdet giltigt men ospecificerat, och ingen får läsa det.
+Reason Checker::movedFrom(const Expr* call, const Expr* arg) {
+  std::optional<Path> p = pathOf(arg);
+  // STN-90: en flyttad std::unique_ptr är tom ([unique.ptr.single.ctor],
+  // [unique.ptr.single.asgn]: u.get() == nullptr), och lånemodellen följer
+  // tomheten (STN-89). Vilken väg som helst får flyttas och användas efteråt;
+  // i samma fullständiga uttryck får ingen överlappande väg förekomma.
+  // STN-108: en klass med bara ägande fält, som en unique_ptr: lånemodellen
+  // följer tomheten genom klassens flyttkonstruktor och flyttilldelning.
+  if (p && (isUniquePtrType(arg->getType()) || types_.owning().ownerOnly(arg->getType()))) {
+    noteWrite(*p);
+    markWrite(arg);  // v[0], v.front(): skrivningen är flytten, som i `v[0] = x`
+    if (auto r = sameExpression(call, *p, true)) return r;
+    return expr(arg);
+  }
+  const auto* root = p ? dyn_cast_or_null<VarDecl>(p->root) : nullptr;
+  const auto* parm = dyn_cast_or_null<ParmVarDecl>(root);
+  bool moveSource = parm != nullptr && TypeRules::isMoveSource(*parm);  // STN-72: rhs.x i T(T&& rhs)
+  if (root == nullptr || (root->getType()->isReferenceType() && !moveSource) || !root->hasLocalStorage())
+    return std::string("std::move of something other than a local variable or value parameter");
+  noteWrite(*p);
+  // STN-100: för en väg (bara fält) räcker att inget överlappande förekommer.
+  bool pathMove = !p->fields.empty() && !p->open;
+  if (auto r = sameExpression(call, *p, moveSource || pathMove)) return r;
+  if (moveSource) {
+    if (auto r = movedFromSource(call, arg, *p, *parm)) return r;
+    return expr(arg);
+  }
+  // STN-102: destruktorerna som körs när roten dör ser det flyttade fältet.
+  if (auto r = destructorsMayRead(*p, root->getType())) return r;
+  auto it = liveAfter_.find(call);
+  if (it == liveAfter_.end())
+    return "cannot tell whether '" + root->getNameAsString() + "' is used after std::move";
+  bool live = it->second.contains(root);
+  const VarDecl* liveRef = nullptr;
+  for (const auto& [var, path] : refs_)  // en referens in i roten som används efteråt
+    if (path.root == root && it->second.contains(var)) liveRef = var;
+  // STN-96: lambdor som fångar roten med referens räknas inte av
+  // LiveVariables; sökningen nedan ser anropen av dem.
+  if (!live && liveRef == nullptr && !capturedByReference(root)) return expr(arg);
+  if (p->open) {  // v[i].f: vilket element är okänt, roten ska vara död
+    if (live) return "'" + root->getNameAsString() + "' is used after std::move(" + p->text + ")";
+    if (liveRef != nullptr) return "'" + liveRef->getNameAsString() + "' is used after std::move(" + p->text + ")";
+  }
+  if (auto r = usedAfterMove(call, *p)) return r;
+  return expr(arg);
+}
+
+// STN-96: finns en lokal lambda som fångar v med referens?
+bool Checker::capturedByReference(const VarDecl* v) const {
+  if (moveFunction_ == nullptr || !moveFunction_->hasBody()) return false;
+  bool found = false;
+  std::function<void(const Stmt*)> walk = [&](const Stmt* s) {
+    if (s == nullptr || found) return;
+    if (const auto* l = dyn_cast<LambdaExpr>(s))
+      for (const LambdaCapture& c : l->captures())
+        if (c.capturesVariable() && c.getCaptureKind() == LCK_ByRef && c.getCapturedVar() == v) found = true;
+    for (const Stmt* c : s->children()) walk(c);
+  };
+  walk(moveFunction_->getBody());
+  return found;
+}
+
+// En lokal variabel vars typ är en lambda som fångar root med referens:
+// att använda den (anropa, kopiera) använder root.
+bool Checker::closureOf(const ValueDecl* d, const Decl* root) const {
+  const auto* vd = dyn_cast<VarDecl>(d);
+  const CXXRecordDecl* rd = vd ? vd->getType().getNonReferenceType()->getAsCXXRecordDecl() : nullptr;
+  if (rd == nullptr || !rd->isLambda()) return false;
+  for (const LambdaCapture& c : rd->captures())
+    if (c.capturesVariable() && c.getCaptureKind() == LCK_ByRef && c.getCapturedVar() == root) return true;
+  return false;
+}
+
+const CFG* Checker::moveCfg() {
+  if (moveCfg_ != nullptr || moveFunction_ == nullptr || !moveFunction_->hasBody()) return moveCfg_;
+  moveCfgManager_ = std::make_unique<AnalysisDeclContextManager>(const_cast<ASTContext&>(types_.context()));
+  moveCfgManager_->getCFGBuildOptions().setAllAlwaysAdd();
+  moveCfgManager_->getCFGBuildOptions().AddInitializers = true;
+  AnalysisDeclContext* ac = moveCfgManager_->getContext(moveFunction_);
+  if (ac == nullptr || ac->getCFG() == nullptr) return nullptr;
+  prepareCfg(*ac->getCFG());
+  moveCfg_ = ac->getCFG();
+  moveTries_ = tryPaths(*moveCfg_);
+  return moveCfg_;
+}
+
+// STN-96: std::move(p) där roten lever vidare. Från flytten framåt i CFG:n
+// (alla vägar) får ingen väg som överlappar p förekomma (p, något i p, ett
+// objekt som rymmer p, en referens eller lambda som når dem) förrän p eller
+// något som rymmer p tilldelas helt, eller roten deklareras på nytt. Når
+// sökningen flytten igen är den i en loop utan ny tilldelning.
+Reason Checker::usedAfterMove(const Expr* call, const Path& moved) {
+  const auto* root = cast<VarDecl>(moved.root);
+  const std::string what = "std::move(" + moved.text + ")";
+  const CFG* cfg = moveCfg();
+  if (cfg == nullptr) return "cannot tell whether '" + root->getNameAsString() + "' is used after std::move";
+  std::set<const DeclRefExpr*> own;
+  std::function<void(const Stmt*)> mark = [&](const Stmt* s) {
+    if (s == nullptr) return;
+    if (const auto* dr = dyn_cast<DeclRefExpr>(s)) own.insert(dr);
+    for (const Stmt* c : s->children()) mark(c);
+  };
+  mark(call);
+  std::vector<std::pair<const CFGBlock*, unsigned>> todo;
+  for (const CFGBlock* b : *cfg)
+    for (unsigned i = 0; i < b->size(); ++i)
+      if (auto cs = (*b)[i].getAs<CFGStmt>(); cs && cs->getStmt() == call) todo.push_back({b, i + 1});
+  if (todo.empty()) return "cannot tell whether '" + root->getNameAsString() + "' is used after std::move";
+  std::map<const DeclRefExpr*, bool> seen;  // true = tilldelning som avslutar sökningen
+  std::set<const CFGBlock*> visited;
+  while (!todo.empty()) {
+    auto [b, i] = todo.back();
+    todo.pop_back();
+    bool stop = false;
+    for (; i < b->size() && !stop; ++i) {
+      const Stmt* s = nullptr;
+      if (auto cs = (*b)[i].getAs<CFGStmt>()) s = cs->getStmt();
+      else if (auto ci = (*b)[i].getAs<CFGInitializer>()) s = ci->getInitializer()->getInit();
+      if (s == nullptr) continue;
+      // STN-175: ett undantag före satsen går till hanteraren med p flyttad.
+      if (const auto* ds = moveTries_.dispatches(s))
+        for (const CFGBlock* d : *ds)
+          if (visited.insert(d).second) todo.push_back({d, 0});
+      if (s == call) return what + " in a loop";
+      if (const auto* ds = dyn_cast<DeclStmt>(s); ds != nullptr && llvm::is_contained(ds->decls(), root)) {
+        stop = true;  // en ny variabel (loopkroppen)
+        break;
+      }
+      if (auto r = usesAfterMove(s, moved, own, seen, stop)) return r;
+    }
+    if (stop) continue;
+    for (const CFGBlock::AdjacentBlock& succ : b->succs())
+      if (const CFGBlock* n = succ.getReachableBlock(); n != nullptr && visited.insert(n).second)
+        todo.push_back({n, 0});
+  }
+  return std::nullopt;
+}
+
+// STN-102: för varje typ som rymmer den flyttade vägen (roten, sedan fälten)
+// och dess baser: en egen destruktor får inte kunna läsa resten av vägen.
+Reason Checker::destructorsMayRead(const Path& moved, QualType rootType) const {
+  const std::string what = "std::move(" + moved.text + ")";
+  for (std::size_t i = 0; i < moved.fields.size(); ++i) {
+    // Typen längs vägen, och klassen som äger fältet: efter ett index
+    // (v[0].namn) är typen behållaren, men elementets destruktor körs också.
+    QualType t = i == 0 ? rootType : moved.fields[i - 1]->getType();
+    std::vector<const FieldDecl*> rest(moved.fields.begin() + static_cast<std::ptrdiff_t>(i), moved.fields.end());
+    std::vector<const CXXRecordDecl*> todo;
+    const CXXRecordDecl* owners[] = {t.getNonReferenceType()->getAsCXXRecordDecl(), dyn_cast<CXXRecordDecl>(moved.fields[i]->getParent())};
+    for (const CXXRecordDecl* rd : owners)
+      if (rd != nullptr && rd->hasDefinition()) todo.push_back(rd->getDefinition());
+    if (todo.empty()) continue;
+    const CXXRecordDecl* rd = todo.front();
+    while (!todo.empty()) {
+      const CXXRecordDecl* r = todo.back();
+      todo.pop_back();
+      if (const CXXDestructorDecl* d = r->getDestructor(); d != nullptr && d->isUserProvided() && mayRead(*d, rest))
+        return what + " out of " + recordName(*rd->getDefinition()) + ", whose destructor may read it";
+      for (const CXXBaseSpecifier& b : r->bases())
+        if (const CXXRecordDecl* base = b.getType()->getAsCXXRecordDecl(); base && base->hasDefinition())
+          todo.push_back(base->getDefinition());
+    }
+  }
+  return std::nullopt;
+}
+
+// Kan destruktorn d läsa vägen `rest` i *this? Varje `this` ska vara basen i
+// en kedja av fält som inte överlappar rest (den ena ett prefix av den
+// andra), eller objektet i ett anrop av en icke-virtuell metod vars kropp i
+// sin tur uppfyller detta (rekursivt, samma objekt). Annan användning av this
+// (*this som argument, en virtuell metod, en lambda som fångar this) och en
+// funktion utan kropp räknas som läsning.
+bool Checker::mayRead(const CXXDestructorDecl& d, const std::vector<const FieldDecl*>& rest) const {
+  std::set<const FunctionDecl*> seen;
+  return bodyMayRead(d, rest, seen);
+}
+
+bool Checker::bodyMayRead(const FunctionDecl& f, const std::vector<const FieldDecl*>& rest,
+                 std::set<const FunctionDecl*>& seen) const {
+  const FunctionDecl* def = nullptr;
+  if (!f.hasBody(def) || def->getBody() == nullptr) return true;
+  if (!seen.insert(def).second) return false;  // redan granskad (rekursion)
+  auto& ctx = const_cast<ASTContext&>(types_.context());
+  bool found = false;
+  std::function<void(const Stmt*)> walk = [&](const Stmt* s) {
+    if (s == nullptr || found) return;
+    if (isa<CXXThisExpr>(s)) {
+      std::vector<const FieldDecl*> chain;
+      const Stmt* cur = s;
+      const MemberExpr* method = nullptr;
+      for (;;) {
+        auto parents = ctx.getParents(*cur);
+        const Stmt* up = parents.size() == 1 ? parents[0].get<Stmt>() : nullptr;
+        if (const auto* ic = dyn_cast_or_null<ImplicitCastExpr>(up);
+            ic != nullptr && (ic->getCastKind() == CK_UncheckedDerivedToBase || ic->getCastKind() == CK_DerivedToBase ||
+                              ic->getCastKind() == CK_NoOp)) {
+          cur = up;
+          continue;
+        }
+        const auto* me = dyn_cast_or_null<MemberExpr>(up);
+        if (me != nullptr && chain.empty() && isa<CXXMethodDecl>(me->getMemberDecl())) method = me;
+        const auto* fd = me ? dyn_cast<FieldDecl>(me->getMemberDecl()) : nullptr;
+        if (fd == nullptr) break;
+        chain.push_back(fd);
+        cur = up;
+      }
+      if (chain.empty()) {
+        // this->g(...): g:s kropp granskas mot samma väg; argumenten granskas
+        // som vanliga deluttryck av anropet.
+        const auto* md = method ? dyn_cast<CXXMethodDecl>(method->getMemberDecl()) : nullptr;
+        const CXXMemberCallExpr* call = nullptr;
+        if (method != nullptr)
+          if (auto up = ctx.getParents(*method); up.size() == 1) call = up[0].get<CXXMemberCallExpr>();
+        if (md == nullptr || call == nullptr || call->getCallee()->IgnoreParens() != method || md->isVirtual() ||
+            bodyMayRead(*md, rest, seen))
+          found = true;
+        return;
+      }
+      std::size_t n = std::min(chain.size(), rest.size());
+      found = std::equal(chain.begin(), chain.begin() + static_cast<std::ptrdiff_t>(n), rest.begin());
+      return;
+    }
+    for (const Stmt* c : s->children()) walk(c);
+  };
+  walk(def->getBody());
+  return found;
+}
+
+// Förekomster i s av vägar som överlappar den flyttade. `stop` sätts vid en
+// tilldelning till den flyttade vägen eller något som rymmer den.
+Reason Checker::usesAfterMove(const Stmt* s, const Path& moved, const std::set<const DeclRefExpr*>& own,
+                     std::map<const DeclRefExpr*, bool>& seen, bool& stop) {
+  Reason found;
+  std::function<void(const Stmt*)> walk = [&](const Stmt* x) {
+    if (x == nullptr || found || stop) return;
+    if (const auto* dr = dyn_cast<DeclRefExpr>(x); dr != nullptr && !own.contains(dr)) {
+      if (auto it = seen.find(dr); it != seen.end()) {
+        if (it->second) stop = true;
+        return;
+      }
+      bool kill = false;
+      found = useAfterMove(dr, moved, own, kill);
+      seen[dr] = kill;
+      if (kill) stop = true;
+      return;
+    }
+    if (const auto* l = dyn_cast<LambdaExpr>(x)) walk(l->getBody());
+    for (const Stmt* c : x->children()) walk(c);
+  };
+  walk(s);
+  return found;
+}
+
+Reason Checker::useAfterMove(const DeclRefExpr* dr, const Path& moved, const std::set<const DeclRefExpr*>& own, bool& kill) {
+  const std::string what = "std::move(" + moved.text + ")";
+  const ValueDecl* d = dr->getDecl();
+  if (closureOf(d, moved.root)) return "'" + d->getNameAsString() + "' is used after " + what;
+  bool relevant = d == moved.root;
+  if (const auto* vd = dyn_cast<VarDecl>(d))
+    if (auto it = refs_.find(vd); it != refs_.end() && it->second.root == moved.root) relevant = true;
+  if (const auto* bd = dyn_cast<BindingDecl>(d)) {
+    if (auto it = bindingPaths_.find(bd); it != bindingPaths_.end()) {
+      relevant = relevant || it->second.root == moved.root;
+    } else if (const auto* dd = dyn_cast_or_null<VarDecl>(bd->getDecomposedDecl())) {
+      auto ref = refs_.find(dd);
+      relevant = relevant || dd == moved.root || (ref != refs_.end() && ref->second.root == moved.root);
+    }
+  }
+  if (!relevant) return std::nullopt;
+  const Expr* top = largestPath(dr);
+  std::optional<Path> q = pathOf(top);
+  if (!q) return "'" + d->getNameAsString() + "' is used after " + what;
+  // v[i].f: vilket element är okänt, så varje väg i roten överlappar.
+  if (!moved.open && !q->overlaps(moved)) return std::nullopt;
+  bool whole = !q->open && (moved.open ? q->fields.empty() : q->fields.size() <= moved.fields.size());
+  if (const CXXMemberCallExpr* reset = whole ? resetCall(top) : nullptr) {  // STN-101: clear(), assign(...)
+    std::map<const DeclRefExpr*, bool> inner;
+    bool ignored = false;
+    for (const Expr* a : reset->arguments())
+      if (auto r = usesAfterMove(a, moved, own, inner, ignored)) return r;
+    kill = true;
+    return std::nullopt;
+  }
+  if (const Expr* rhs = whole ? assignedFrom(top) : nullptr) {
+    std::map<const DeclRefExpr*, bool> inner;
+    bool ignored = false;
+    if (auto r = usesAfterMove(rhs, moved, own, inner, ignored)) return r;
+    kill = true;
+    return std::nullopt;
+  }
+  return "'" + q->text + "' is used after " + what;
+}
+
+// STN-101: är e objektet i ett anrop som std.txt märker `resets`? Då anropet.
+const CXXMemberCallExpr* Checker::resetCall(const Expr* e) const {
+  auto& ctx = const_cast<ASTContext&>(types_.context());
+  auto parents = ctx.getParents(*e);
+  const auto* me = parents.size() == 1 ? parents[0].get<MemberExpr>() : nullptr;
+  if (me == nullptr || stripNoOp(me->getBase()) != e) return nullptr;
+  auto up = ctx.getParents(*me);
+  const auto* mc = up.size() == 1 ? up[0].get<CXXMemberCallExpr>() : nullptr;
+  const CXXMethodDecl* md = mc ? mc->getMethodDecl() : nullptr;
+  return md != nullptr && types_.libraryResets(*md) ? mc : nullptr;
+}
+
+// Är e målet för en hel tilldelning (`e = x`: inbyggd, eller operator= som
+// är implicit/defaulted eller från std)? Då högerledet, annars nullptr.
+const Expr* Checker::assignedFrom(const Expr* e) const {
+  auto& ctx = const_cast<ASTContext&>(types_.context());
+  auto parents = ctx.getParents(*e);
+  const Expr* up = parents.size() == 1 ? parents[0].get<Expr>() : nullptr;
+  if (const auto* bo = dyn_cast_or_null<BinaryOperator>(up);
+      bo != nullptr && bo->getOpcode() == BO_Assign && stripNoOp(bo->getLHS()) == e)
+    return bo->getRHS();
+  const auto* oc = dyn_cast_or_null<CXXOperatorCallExpr>(up);
+  if (oc == nullptr || oc->getOperator() != OO_Equal || oc->getNumArgs() != 2 || stripNoOp(oc->getArg(0)) != e)
+    return nullptr;
+  const auto* md = dyn_cast_or_null<CXXMethodDecl>(oc->getDirectCallee());
+  if (md == nullptr) return nullptr;
+  bool system = ctx.getSourceManager().isInSystemHeader(md->getLocation());
+  if (!system && md->isUserProvided()) return nullptr;
+  return oc->getArg(1);
+}
+
+// STN-57/72: ordningen mellan operander och argument är ospecificerad, så
+// varken källordningen (movedFromSource) eller CFG:n (liveAfter_) säger om
+// en annan förekomst i samma fullständiga uttryck körs före flytten
+// (`add(*p, take(std::move(p)))`, g++ räknar från höger). Där får roten inte
+// förekomma alls, direkt eller genom en lokal referens; för en flyttkälla
+// (STN-72) ingen väg som överlappar den flyttade.
+Reason Checker::sameExpression(const Expr* call, const Path& moved, bool source) {
+  auto& ctx = const_cast<ASTContext&>(types_.context());
+  const Stmt* top = call;
+  for (;;) {
+    auto parents = ctx.getParents(*top);
+    const Expr* up = parents.size() == 1 ? parents[0].get<Expr>() : nullptr;
+    if (up == nullptr) break;
+    top = up;
+  }
+  std::optional<std::string> found;
+  std::function<void(const Stmt*)> walk = [&](const Stmt* s) {
+    if (s == nullptr || s == call || found) return;
+    if (const auto* dr = dyn_cast<DeclRefExpr>(s)) {
+      if (dr->getDecl() == moved.root) {
+        if (!source) {
+          found = dr->getDecl()->getNameAsString();
+          return;
+        }
+        std::optional<Path> p = pathOf(largestPath(dr));
+        if (!p || p->overlaps(moved)) found = p ? p->text : dr->getDecl()->getNameAsString();
+        return;
+      }
+      if (const auto* vd = dyn_cast<VarDecl>(dr->getDecl()))
+        if (auto it = refs_.find(vd); it != refs_.end() && it->second.root == moved.root) {
+          found = vd->getNameAsString();
+          return;
+        }
+    }
+    for (const Stmt* c : s->children()) walk(c);
+  };
+  walk(top);
+  if (found) return "'" + *found + "' is used in the same expression as std::move(" + moved.text + ")";
+  return std::nullopt;
+}
+
+// Den största vägen från en DeclRefExpr: o.f.g, inte bara o.
+const Expr* Checker::largestPath(const DeclRefExpr* dr) const {
+  auto& ctx = const_cast<ASTContext&>(types_.context());
+  const Expr* top = dr;
+  for (;;) {
+    auto parents = ctx.getParents(*top);
+    const Expr* up = parents.size() == 1 ? parents[0].get<Expr>() : nullptr;
+    const auto* me = dyn_cast_or_null<MemberExpr>(up);
+    const auto* cast = dyn_cast_or_null<ImplicitCastExpr>(up);
+    if (isa_and_nonnull<ParenExpr>(up) || (cast != nullptr && cast->getCastKind() == CK_NoOp)) {
+      top = up;
+      continue;
+    }
+    if (me == nullptr || !isa<FieldDecl>(me->getMemberDecl())) break;
+    top = up;
+  }
+  return top;
+}
+
+// STN-72: std::move(o.f) ur källan o i T(T&& o) / operator=(T&& o). Fält
+// för fält är idiomet (`a(std::move(o.a)), b(std::move(o.b))`), så här
+// gäller vägar och inte roten: ingen väg som överlappar o.f (o själv, o.f,
+// o.f.g) får förekomma efter flytten. Ordningen är utvärderingsordningen:
+// initierarna i konstruktorns ordning (deklarationsordningen), sedan
+// kroppen; inom en del källordningen. En flytt i en loop underkänns.
+Reason Checker::movedFromSource(const Expr* call, const Expr* arg, const Path& moved, const ParmVarDecl& source) {
+  auto& ctx = const_cast<ASTContext&>(types_.context());
+  for (const Stmt* cur = call;;) {
+    auto parents = ctx.getParents(*cur);
+    if (parents.empty()) break;
+    const Stmt* up = parents[0].get<Stmt>();
+    if (up == nullptr) break;
+    if (isa<ForStmt, WhileStmt, DoStmt, CXXForRangeStmt>(up))
+      return "std::move(" + moved.text + ") in a loop";
+    cur = up;
+  }
+  const auto* fn = cast<FunctionDecl>(source.getDeclContext());
+  const SourceManager& sm = ctx.getSourceManager();
+  // (del, initierare, position, ordning). Inne i ett makro har alla
+  // användningar samma position (där makrot står): ordningen i trädet
+  // (satserna i makrot i tur och ordning) avgör då.
+  using Key = std::tuple<int, unsigned, unsigned, unsigned>;
+  struct Use { Key key; std::optional<Path> path; const DeclRefExpr* ref; };
+  std::vector<Use> uses;
+  unsigned order = 0;
+  std::function<void(const Stmt*, int, unsigned)> collect = [&](const Stmt* s, int part, unsigned init) {
+    if (s == nullptr) return;
+    if (const auto* dr = dyn_cast<DeclRefExpr>(s); dr != nullptr && dr->getDecl() == &source) {
+      const Expr* top = largestPath(dr);
+      unsigned offset = sm.getFileOffset(sm.getExpansionLoc(dr->getBeginLoc()));
+      uses.push_back({Key{part, init, offset, order++}, pathOf(top), dr});
+    }
+    for (const Stmt* c : s->children()) collect(c, part, init);
+  };
+  if (const auto* ctor = dyn_cast<CXXConstructorDecl>(fn)) {
+    unsigned i = 0;
+    for (const CXXCtorInitializer* in : ctor->inits()) collect(in->getInit(), 0, i++);
+  }
+  collect(fn->getBody(), 1, 0);
+  const DeclRefExpr* own = nullptr;
+  std::function<void(const Stmt*)> find = [&](const Stmt* s) {
+    if (s == nullptr || own != nullptr) return;
+    if (const auto* dr = dyn_cast<DeclRefExpr>(s); dr != nullptr && dr->getDecl() == &source) own = dr;
+    for (const Stmt* c : s->children()) find(c);
+  };
+  find(arg);
+  auto at = std::ranges::find_if(uses, [&](const Use& u) { return u.ref == own; });
+  if (own == nullptr || at == uses.end())
+    return "cannot tell whether '" + source.getNameAsString() + "' is used after std::move";
+  for (const Use& u : uses) {
+    if (u.ref == own || !(at->key < u.key)) continue;
+    if (!u.path || u.path->overlaps(moved))
+      return "'" + (u.path ? u.path->text : source.getNameAsString()) + "' is used after std::move(" +
+             moved.text + ")";
+  }
+  return std::nullopt;
+}
+
+// Roten i en std::move bland argumenten får inte förekomma i ett annat
+// argument: ordningen mellan argumenten är ospecificerad.
+Reason Checker::moveOrder(const CallParts& c) {
+  std::vector<const Expr*> all(c.args.begin(), c.args.end());
+  if (c.object != nullptr) all.push_back(c.object);
+  for (const Expr* a : all) {
+    const Expr* m = moveArg(a);
+    if (m == nullptr) continue;
+    std::optional<Path> p = pathOf(m);
+    if (!p || p->root == nullptr) continue;
+    bool pathMove = !p->fields.empty() && !p->open;  // STN-100
+    for (const Expr* other : all)
+      if (other != a && (pathMove ? mentionsOverlapping(other, *p) : mentions(other, p->root)))
+        return "'" + cast<NamedDecl>(p->root)->getNameAsString() + "' is used in the same call as std::move(" + p->text + ")";
+  }
+  return std::nullopt;
+}
+
+// STN-100: förekommer en väg som överlappar moved (eller en referens in i roten)?
+bool Checker::mentionsOverlapping(const Stmt* s, const Path& moved) const {
+  if (s == nullptr) return false;
+  if (const auto* dr = dyn_cast<DeclRefExpr>(s)) {
+    if (dr->getDecl() == moved.root) {
+      std::optional<Path> q = pathOf(largestPath(dr));
+      return !q || q->overlaps(moved);
+    }
+    if (const auto* vd = dyn_cast<VarDecl>(dr->getDecl()))
+      if (auto it = refs_.find(vd); it != refs_.end() && it->second.root == moved.root) return true;
+  }
+  for (const Stmt* child : s->children())
+    if (mentionsOverlapping(child, moved)) return true;
+  return false;
+}
+
+bool Checker::mentions(const Stmt* s, const Decl* root) const {
+  if (s == nullptr) return false;
+  if (const auto* dr = dyn_cast<DeclRefExpr>(s)) {
+    if (dr->getDecl() == root) return true;
+    if (const auto* vd = dyn_cast<VarDecl>(dr->getDecl()))
+      if (auto it = refs_.find(vd); it != refs_.end() && it->second.root == root) return true;
+  }
+  for (const Stmt* child : s->children())
+    if (mentions(child, root)) return true;
+  return false;
+}
+
+// En initializer_list som argument till en betrodd std-funktion är en vy
+// av en temporär backing array som finns kvar under anropet. Granska
+// elementen utan att göra initializer_list till en värdetyp som får
+// sparas eller returneras (den är varken värde eller lånevärde).
+// STN-79: the name of a function, decayed to a pointer (`good`,
+// `::toupper`, `&good`); otherwise nullptr. Not a member function.
+const FunctionDecl* Checker::functionName(const Expr* e) {
+  e = e->IgnoreParens();
+  if (const auto* ic = dyn_cast<ImplicitCastExpr>(e); ic != nullptr && ic->getCastKind() == CK_FunctionToPointerDecay)
+    e = ic->getSubExpr()->IgnoreParens();
+  else if (const auto* u = dyn_cast<UnaryOperator>(e); u != nullptr && u->getOpcode() == UO_AddrOf)
+    e = u->getSubExpr()->IgnoreParens();
+  else
+    return nullptr;
+  const auto* dr = dyn_cast<DeclRefExpr>(e);
+  const auto* fd = dr != nullptr ? dyn_cast<FunctionDecl>(dr->getDecl()) : nullptr;
+  if (fd == nullptr || (isa<CXXMethodDecl>(fd) && cast<CXXMethodDecl>(fd)->isInstance())) return nullptr;
+  return fd;
+}
+
+Reason Checker::callArgument(const CallParts& c, unsigned i) {
+  const Expr* argument = c.args[i];
+  cStringArgument(*c.callee, i, argument);
+  // STN-79: a function name handed to a std function that calls it
+  // before it returns (count_if(b, e, is_even)) is a lambda without
+  // captures that calls the function: the function is a callee. A pointer
+  // in a variable or parameter is an indirect call and stays rejected.
+  const FunctionDecl* named = functionName(argument);
+  // STN-190: std::async takes F&&, which binds a function lvalue without
+  // decay; asyncCall has checked the form.
+  if (const auto* dr = dyn_cast<DeclRefExpr>(argument->IgnoreParens());
+      named == nullptr && dr != nullptr && trustName(*c.callee) == "std::async")
+    if (const auto* fd = dyn_cast<FunctionDecl>(dr->getDecl());
+        fd != nullptr && !(isa<CXXMethodDecl>(fd) && cast<CXXMethodDecl>(fd)->isInstance()))
+      named = fd;
+  if (named != nullptr) {
+    if (!inSystemHeader(*c.callee)) return std::string("function name as an argument of a user function");
+    if (auto r = callsNow(*c.callee)) return r;
+    // the std function calls it with arguments Stone does not see.
+    if (effects_ != nullptr)
+      for (unsigned j = 0; j < named->getNumParams(); ++j)
+        if (constCharPointer(named->getParamDecl(j)->getType()))
+          effects_->cStringCalls.push_back({usrOf(*named), j,
+                                            "'" + displayName(*named) + "' is called by '" + displayName(*c.callee) +
+                                                "' with arguments Stone does not see"});
+    return recordCallee(*named);
+  }
+  // STN-170 del 1: en lokal utström till en std::ostream&-parameter i egen
+  // kod; den anropade har antagandet `output std::ostream&`.
+  if (i < c.callee->getNumParams() && isOutputStreamRef(c.callee->getParamDecl(i)->getType()) &&
+      !inSystemHeader(*c.callee) && !localStream(argument).empty())
+    return std::nullopt;
+  // STN-170, STN-171: std::cout, std::cerr or std::clog for a
+  // std::ostream& parameter, std::cin or a local input stream for a
+  // std::istream& parameter of the program's own function; the caller
+  // carries the standard stream's assumption.
+  if (i < c.callee->getNumParams() && !inSystemHeader(*c.callee)) {
+    QualType pt = c.callee->getParamDecl(i)->getType();
+    std::string standard = standardStream(argument);
+    if (isOutputStreamRef(pt) && (standard == "std::cout" || standard == "std::cerr" || standard == "std::clog")) {
+      callees_.emplace("output:" + standard, Callee{standard, "output " + standard, true, ""});
+      return std::nullopt;
+    }
+    if (isInputStreamRef(pt) && inputStream(argument) == "std::cin") {
+      callees_.emplace("input:std::cin", Callee{"std::cin", "input std::cin", true, ""});
+      return std::nullopt;
+    }
+    if (isInputStreamRef(pt) && !localInStream(argument).empty()) {
+      markWrite(argument);  // the callee reads from it: its position moves
+      return std::nullopt;
+    }
+  }
+  const Expr* init = argument->IgnoreImplicit();
+  const auto* list = dyn_cast<CXXStdInitializerListExpr>(init);
+  const auto* empty = dyn_cast<CXXConstructExpr>(init);
+  bool emptyBraces = empty != nullptr && empty->isListInitialization() && empty->getNumArgs() == 0;
+  if ((list == nullptr && !emptyBraces) || i >= c.callee->getNumParams() ||
+      !inSystemHeader(*c.callee))
+    return expr(argument);
+  const auto* parameter = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
+      c.callee->getParamDecl(i)->getType()->getAsCXXRecordDecl());
+  if (parameter == nullptr ||
+      parameter->getSpecializedTemplate()->getQualifiedNameAsString() != "std::initializer_list")
+    return expr(argument);
+  if (list == nullptr && inSystemHeader(*empty->getConstructor()) &&
+      types_.context().hasSameUnqualifiedType(argument->getType(), c.callee->getParamDecl(i)->getType()))
+    return std::nullopt;
+  if (list == nullptr) return expr(argument);
+  const Expr* backing = list->getSubExpr()->IgnoreImplicit();
+  const auto* array = dyn_cast<InitListExpr>(backing);
+  if (array == nullptr || !array->getType()->isConstantArrayType())
+    return "unsupported initializer_list backing array";
+  return args(array->inits());
+}
+
+// Ett anrop: callee registreras, objekt och argument granskas som rena
+// uttryck, och för referensargument gäller
+//  - ett T&-argument (som inte är en temporär) är en sidoeffekt: bara
+//    tillåtet där effectHere är satt,
+//  - det måste vara en väg (variabel/fält),
+//  - det får inte överlappa ett annat referensargument eller tilldelningsmålet,
+//  - det får inte ändra något som ett levande lån pekar in i.
+// STN-69: en rå pekare är ett lån i Stone, så en ägande smartpekare får
+// aldrig ta över den (eller lämna ifrån sig sin).
+// STN-69: unique_ptr<T> från unique_ptr<U> med en annan T (en bas): T:s
+// destruktor förstör sedan objektet, vilket bara är definierat när den är
+// virtuell ([expr.delete]/3; pork_unique_ptr_review, check_base_owner).
+Reason Checker::convertingOwner(const CXXRecordDecl& target, llvm::ArrayRef<const Expr*> args) {
+  auto element = [](const CXXRecordDecl* rd) -> std::optional<QualType> {
+    const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(rd);
+    if (spec == nullptr || spec->getQualifiedNameAsString() != "std::unique_ptr" ||
+        spec->getTemplateArgs().size() == 0 || spec->getTemplateArgs()[0].getKind() != TemplateArgument::Type)
+      return std::nullopt;
+    return spec->getTemplateArgs()[0].getAsType().getCanonicalType().getUnqualifiedType();
+  };
+  std::optional<QualType> to = element(&target);
+  if (!to) return std::nullopt;
+  for (const Expr* a : args) {
+    if (a == nullptr) continue;
+    std::optional<QualType> from = element(a->getType().getNonReferenceType()->getAsCXXRecordDecl());
+    if (!from || *from == *to) continue;
+    const CXXRecordDecl* base = (*to)->getAsCXXRecordDecl();
+    const CXXDestructorDecl* dtor = base != nullptr && base->hasDefinition() ? base->getDestructor() : nullptr;
+    if (dtor != nullptr && dtor->isVirtual()) continue;
+    PrintingPolicy pp(target.getASTContext().getLangOpts());
+    pp.SuppressTagKeyword = true;
+    return "moves a std::unique_ptr<" + from->getAsString(pp) + "> into a std::unique_ptr<" + to->getAsString(pp) +
+           ">, whose destructor is not virtual (deleting it is undefined)";
+  }
+  return std::nullopt;
+}
+
+// STN-90: `std::unique_ptr<T> t{o.release()}` och `t.reset(o.release())`
+// lämnar över ägandet direkt, som en flytt: samma typ (pekare och
+// deleter), och pekaren passerar ingen annanstans.
+const CXXMemberCallExpr* Checker::handedOver(const CXXMethodDecl& md, const Expr* a) const {
+  const auto* rc = dyn_cast<CXXMemberCallExpr>(a->IgnoreParenImpCasts());
+  if (rc == nullptr || rc->getMethodDecl() == nullptr || rc->getMethodDecl()->getNameAsString() != "release")
+    return nullptr;
+  const CXXRecordDecl* from = rc->getMethodDecl()->getParent();
+  if (from->getQualifiedNameAsString() != "std::unique_ptr") return nullptr;
+  ASTContext& ctx = md.getASTContext();
+  if (ctx.hasSameType(ctx.getCanonicalTagType(from), ctx.getCanonicalTagType(md.getParent()))) return rc;
+  // into a std::unique_ptr<B> or std::shared_ptr<B> (also from a
+  // std::unique_ptr<D>): see releasedInto.
+  const auto* target = dyn_cast<ClassTemplateSpecializationDecl>(md.getParent());
+  if (target == nullptr || target->getTemplateArgs().size() == 0 ||
+      target->getTemplateArgs()[0].getKind() != TemplateArgument::Type || !releasedDefault(*from))
+    return nullptr;
+  std::string cls = target->getQualifiedNameAsString();
+  bool unique = cls == "std::unique_ptr" && releasedDefault(*target);
+  bool shared = cls == "std::shared_ptr" || cls == "std::__shared_ptr";
+  if (!unique && !shared) return nullptr;
+  return releasedInto(*from, target->getTemplateArgs()[0].getAsType()) ? rc : nullptr;
+}
+
+// STN-90: the object a std::unique_ptr<D> with std::default_delete
+// releases may be owned as a `to`: D itself, or a public unambiguous base
+// B of D with a virtual destructor (deleting it as a B is defined, as for
+// STN-90's moves between std::unique_ptr). An array only as itself.
+bool Checker::releasedInto(const CXXRecordDecl& released, QualType to) {
+  const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(&released);
+  if (spec == nullptr || spec->getTemplateArgs().size() == 0 ||
+      spec->getTemplateArgs()[0].getKind() != TemplateArgument::Type)
+    return false;
+  const ASTContext& ctx = released.getASTContext();
+  QualType from = spec->getTemplateArgs()[0].getAsType().getCanonicalType().getUnqualifiedType();
+  to = to.getCanonicalType().getUnqualifiedType();
+  if (ctx.hasSameType(from, to)) return true;
+  if (from->isArrayType() || to->isArrayType()) return false;
+  const CXXRecordDecl* d = from->getAsCXXRecordDecl();
+  const CXXRecordDecl* b = to->getAsCXXRecordDecl();
+  if (d == nullptr || b == nullptr || !d->hasDefinition() || !b->hasDefinition()) return false;
+  const CXXDestructorDecl* dtor = b->getDestructor();
+  if (dtor == nullptr || !dtor->isVirtual()) return false;
+  CXXBasePaths paths(/*FindAmbiguities=*/true, /*RecordPaths=*/true, /*DetectVirtual=*/false);
+  if (!d->isDerivedFrom(b, paths)) return false;
+  if (paths.isAmbiguous(ctx.getCanonicalTagType(b).getUnqualifiedType())) return false;
+  for (const CXXBasePath& path : paths)
+    for (const CXXBasePathElement& e : path)
+      if (e.Base->getAccessSpecifier() != AS_public) return false;
+  return true;
+}
+
+Reason Checker::ownershipTransfer(const CallParts& c) {
+  const FunctionDecl& callee = *c.callee;
+  const auto* md = dyn_cast<CXXMethodDecl>(&callee);
+  if (!callee.getASTContext().getSourceManager().isInSystemHeader(callee.getLocation())) return std::nullopt;
+  if (md == nullptr || (md->getParent()->getQualifiedNameAsString() != "std::unique_ptr" &&
+                        md->getParent()->getQualifiedNameAsString() != "std::shared_ptr" &&
+                        md->getParent()->getQualifiedNameAsString() != "std::__shared_ptr"))
+    return ownershipThroughStd(c);
+  std::string cls = md->getParent()->getQualifiedNameAsString();
+  if (cls != "std::unique_ptr" && cls != "std::shared_ptr" && cls != "std::__shared_ptr") return std::nullopt;
+  return ownerOwnTransfer(c, md, cls);
+}
+
+// std code that builds a std::unique_ptr<T> or std::shared_ptr<T>
+// inside its own templates from a T* argument (`v.emplace_back(&x)`,
+// `o.emplace(&x)`, `std::pair<std::unique_ptr<T>, int>(&x, 1)`,
+// `m.emplace(k, &x)`, `std::make_shared<std::unique_ptr<T>>(&x)`): a T*
+// argument of a std call whose class, result or template arguments hold an
+// owner of T takes ownership of a raw pointer as well.
+Reason Checker::ownershipThroughStd(const CallParts& c) {
+  const FunctionDecl& callee = *c.callee;
+  if (variantConversion(callee)) return std::nullopt;
+  const ASTContext& ctx = callee.getASTContext();
+  std::set<std::string> owned;
+  std::set<const CXXRecordDecl*> seen;
+  if (const auto* md = dyn_cast<CXXMethodDecl>(&callee))
+    collectOwnerTypes(ctx.getCanonicalTagType(md->getParent()), ctx, owned, seen, false);
+  collectOwnerTypes(callee.getReturnType(), ctx, owned, seen, false);
+  if (const TemplateArgumentList* ta = callee.getTemplateSpecializationArgs()) {
+    std::vector<QualType> types;
+    appendTypeArguments(ta->asArray(), types);  // a pack too
+    for (QualType t : types) collectOwnerTypes(t, ctx, owned, seen, false);
+  }
+  if (owned.empty()) return std::nullopt;
+  for (unsigned i = 0; i < c.args.size(); ++i) {
+    const Expr* a = c.args[i];
+    if (a == nullptr || keptAsPointer(callee, i)) continue;
+    for (const OwnedPointee& p : ownedPointees(a->getType(), ctx, owned)) {
+      if (p.direct) {
+        const Expr* x = a->IgnoreParenImpCasts();
+        if (isa<CXXNullPtrLiteralExpr, GNUNullExpr, CXXScalarValueInitExpr, ImplicitValueInitExpr>(x)) continue;
+        if (a->isNullPointerConstant(const_cast<ASTContext&>(ctx), Expr::NPC_ValueDependentIsNotNull)) continue;
+        // STN-90: `o.release()` of a std::unique_ptr<T> straight into
+        // std code that makes the owner of T hands the object over.
+        if (const auto* rc = dyn_cast<CXXMemberCallExpr>(x);
+            rc != nullptr && rc->getMethodDecl() != nullptr && rc->getMethodDecl()->getNameAsString() == "release" &&
+            isUniquePtrType(ctx.getCanonicalTagType(rc->getMethodDecl()->getParent())) &&
+            releasedDefault(*rc->getMethodDecl()->getParent()) &&
+            releasedInto(*rc->getMethodDecl()->getParent(), p.to)) {
+          handedOver_.insert(rc);
+          continue;
+        }
+      }
+      return "takes ownership of a raw pointer (std code makes an owner of it)";
+    }
+  }
+  return std::nullopt;
+}
+
+// The released owner deletes with std::default_delete (a std::unique_ptr<T>).
+bool Checker::releasedDefault(const CXXRecordDecl& rd) {
+  const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(&rd);
+  if (spec == nullptr || spec->getTemplateArgs().size() < 2) return false;
+  const TemplateArgument& d = spec->getTemplateArgs()[1];
+  const CXXRecordDecl* del = d.getKind() == TemplateArgument::Type ? d.getAsType()->getAsCXXRecordDecl() : nullptr;
+  return del != nullptr && del->getQualifiedNameAsString() == "std::default_delete";
+}
+
+Reason Checker::ownerOwnTransfer(const CallParts& c, const CXXMethodDecl* md, const std::string& cls) {
+  const FunctionDecl& callee = *c.callee;
+  if (md->getNameAsString() == "release") {
+    if (c.call != nullptr && handedOver_.contains(stripNoOp(c.call))) return std::nullopt;
+    return "releases ownership to a raw pointer";
+  }
+  if (cls == "std::unique_ptr" && (isa<CXXConstructorDecl>(md) || md->getOverloadedOperator() == OO_Equal))
+    if (Reason r = convertingOwner(*md->getParent(), c.args)) return r;
+  if (!isa<CXXConstructorDecl>(md) && md->getNameAsString() != "reset") return std::nullopt;
+  for (const Expr* a : c.args) {
+    if (a == nullptr || !a->getType()->isPointerType()) continue;
+    const Expr* x = a->IgnoreParenImpCasts();
+    if (const auto* d = dyn_cast<CXXDefaultArgExpr>(x)) x = d->getExpr()->IgnoreParenImpCasts();
+    if (isa<CXXNullPtrLiteralExpr, GNUNullExpr, CXXScalarValueInitExpr, ImplicitValueInitExpr>(x)) continue;
+    if (a->isNullPointerConstant(callee.getASTContext(), Expr::NPC_ValueDependentIsNotNull)) continue;
+    if (cls == "std::unique_ptr" || cls == "std::shared_ptr" || cls == "std::__shared_ptr")
+      if (const CXXMemberCallExpr* rc = handedOver(*md, a)) {
+        handedOver_.insert(rc);
+        continue;
+      }
+    return "takes ownership of a raw pointer";
+  }
+  return std::nullopt;
+}
+
+}  // namespace pork::localcheck
