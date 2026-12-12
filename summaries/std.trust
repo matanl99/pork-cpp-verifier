@@ -30,6 +30,22 @@ type std::map
 std::map::*
 type std::set
 std::set::*
+# [unord], [multimap], [multiset]: the roles in std.txt cover insert,
+# emplace, operator[] and invalidated iterators (rehash). The user's
+# std::hash<K>, operator== and comparators are code the container calls
+# and are checked as callees.
+type std::multimap
+std::multimap::*
+type std::multiset
+std::multiset::*
+type std::unordered_map
+std::unordered_map::*
+type std::unordered_set
+std::unordered_set::*
+type std::unordered_multimap
+std::unordered_multimap::*
+type std::unordered_multiset
+std::unordered_multiset::*
 type std::list
 std::list::*
 type std::less

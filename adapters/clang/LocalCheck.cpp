@@ -2345,7 +2345,12 @@ class Checker {
     std::string tmpl = spec ? spec->getSpecializedTemplate()->getQualifiedNameAsString() : "";
     bool sequence = tmpl == "std::vector" || tmpl == "std::array" || tmpl == "std::list" || tmpl == "std::deque" ||
                     (tmpl == "std::basic_string" && spec->getTemplateArgs()[0].getAsType()->isCharType());
-    bool associative = tmpl == "std::map" || tmpl == "std::set";
+    // the multi and unordered variants as map and set (elements are
+    // pair<const K, V> or K; no element moves while the loop runs).
+    bool mapLike = tmpl == "std::map" || tmpl == "std::multimap" || tmpl == "std::unordered_map" ||
+                   tmpl == "std::unordered_multimap";
+    bool associative = mapLike || tmpl == "std::set" || tmpl == "std::multiset" || tmpl == "std::unordered_set" ||
+                       tmpl == "std::unordered_multiset";
     // STN-75: en ägd array som namnges direkt; loopen går över dess element
     // (inga anrop: början och slut är adresser i arrayen).
     bool array = isOwnedArrayName(range);
@@ -2415,7 +2420,7 @@ class Checker {
       const auto& ctx = types_.context();
       const auto& args = spec->getTemplateArgs();
       bool exact = ctx.hasSameUnqualifiedType(element, args[0].getAsType());
-      if (tmpl == "std::map") {
+      if (mapLike) {
         const auto* pair = dyn_cast_or_null<ClassTemplateSpecializationDecl>(element->getAsCXXRecordDecl());
         exact = pair != nullptr && pair->getSpecializedTemplate()->getQualifiedNameAsString() == "std::pair" &&
                 ctx.hasSameType(pair->getTemplateArgs()[0].getAsType(), args[0].getAsType().withConst()) &&
@@ -2426,7 +2431,7 @@ class Checker {
 
     const auto* bindings = dyn_cast<DecompositionDecl>(var);
     if (bindings != nullptr) {
-      if (!associative || tmpl != "std::map" || ref == nullptr)
+      if (!mapLike || ref == nullptr)
         return "range-for structured bindings require const auto& over std::map";
       for (const BindingDecl* binding : bindings->bindings()) {
         if (auto w = types_.whyNotValue(binding->getType()))

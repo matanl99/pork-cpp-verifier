@@ -943,7 +943,10 @@ part of the loan model (STN-62).
 
 STN-35  Range-for borrows
 A range-for shall be over a std::vector, std::array, std::list, std::deque,
-std::string, std::map, std::set, a view (a loan value such as std::span or std::initializer_list,
+std::string, std::map, std::set, their multi and unordered variants
+(std::multimap, std::multiset, std::unordered_map, std::unordered_set,
+std::unordered_multimap, std::unordered_multiset; "map" and "set" below
+include them), a view (a loan value such as std::span or std::initializer_list,
 STN-71, also a std::string_view that the trust file makes a value type) or
 an owned array (STN-75). The range shall be a path, a constant table
 (STN-75), the result of a call that returns a const reference (STN-98) or a
