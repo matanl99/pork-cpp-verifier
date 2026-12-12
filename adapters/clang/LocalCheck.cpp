@@ -2853,6 +2853,92 @@ class Checker {
     return std::nullopt;
   }
 
+  // The std calls and non-trivial constructions in s, outside lambdas: the
+  // view's own code.
+  static void viewCalls(const Stmt* st, std::vector<const FunctionDecl*>& calls) {
+    if (st == nullptr || isa<LambdaExpr>(st)) return;
+    if (const auto* c = dyn_cast<CallExpr>(st); c != nullptr && c->getDirectCallee() != nullptr)
+      calls.push_back(c->getDirectCallee());
+    if (const auto* c = dyn_cast<CXXConstructExpr>(st); c != nullptr && !c->getConstructor()->isTrivial())
+      calls.push_back(c->getConstructor());
+    if (const auto* ds = dyn_cast<DeclStmt>(st))
+      for (const Decl* d : ds->decls())
+        if (const auto* v = dyn_cast<VarDecl>(d)) viewCalls(v->getInit(), calls);
+    for (const Stmt* k : st->children()) viewCalls(k, calls);
+  }
+
+  // the preconditions of a view, checked when both sides are constants;
+  // otherwise an assumption in the verdict, left to Silver as an index is.
+  Reason viewPreconditions(const ViewChain& vc, const std::string& where) {
+    for (const ViewChain::Precondition& p : vc.preconditions) {
+      Expr::EvalResult lo, hi;
+      bool known = p.hi->EvaluateAsInt(hi, types_.context()) &&
+                   (p.lo == nullptr || p.lo->EvaluateAsInt(lo, types_.context()));
+      if (known) {
+        llvm::APSInt low = p.lo != nullptr ? lo.Val.getInt() : llvm::APSInt::get(0);
+        if (llvm::APSInt::compareValues(low, hi.Val.getInt()) > 0) return where + " against " + p.what;
+        continue;
+      }
+      callees_.emplace("precondition:" + p.what, Callee{p.what, "precondition " + p.what, true, ""});
+    }
+    return std::nullopt;
+  }
+
+  // a view built as an argument of a std call whose result is a
+  // number or a bool (`std::ranges::distance(v | std::views::filter(even))`,
+  // `std::ranges::count_if(v | std::views::take(3), odd)`). The view is a
+  // temporary that lives for the call, as in a range-for: its callables,
+  // preconditions and own code are checked as there, with the trust prefix
+  // view-argument:. Nothing the call returns can point into the view. The
+  // arguments accepted here are skipped by expr.
+  Reason viewArguments(const Expr* e) {
+    const auto* call = dyn_cast<CallExpr>(e);
+    const FunctionDecl* callee = call != nullptr ? call->getDirectCallee() : nullptr;
+    if (callee == nullptr || !inSystemHeader(*callee)) return std::nullopt;
+    QualType rt = call->getType().getCanonicalType();
+    if (!(rt->isIntegerType() || rt->isBooleanType()) || rt->isEnumeralType()) return std::nullopt;
+    for (const Expr* a : call->arguments()) {
+      const auto* temp = dyn_cast<MaterializeTemporaryExpr>(a->IgnoreImpCasts());
+      if (temp == nullptr) continue;
+      ViewChain vc;
+      if (!viewChain(temp, vc)) continue;
+      if (auto r = viewCallables(vc)) return r;
+      if (auto r = viewPreconditions(vc, "a view argument")) return r;
+      // As the range-for variable: the call's own code-running arguments
+      // only read what the view gives them (a filter_view must not be
+      // written through, [range.filter.iterator]).
+      // (A niebloid's object, `std::ranges::distance` itself, is no argument.)
+      unsigned first = isa<CXXOperatorCallExpr>(call) && isa<CXXMethodDecl>(callee) ? 1 : 0;
+      for (unsigned i = first; i < call->getNumArgs(); ++i)
+        if (const Expr* other = call->getArg(i); other != a && !isa<CXXDefaultArgExpr>(other->IgnoreImplicit()) && callable(other) &&
+            !readingCallable(other))
+          return "a view argument with a callable that may write its elements" +
+                 std::string(vc.filter ? ": writes through a filter_view (the predicate must keep holding, "
+                                         "[range.filter.iterator])"
+                                       : "");
+      std::vector<const FunctionDecl*> calls;
+      viewCalls(temp, calls);
+      viewArgument_ = true;
+      for (const FunctionDecl* f : calls) {
+        if (!inSystemHeader(*f)) {
+          viewArgument_ = false;
+          return std::string("a view argument calls the program's code");
+        }
+        if (auto r = recordCallee(*f)) {
+          viewArgument_ = false;
+          return r;
+        }
+      }
+      viewArgument_ = false;
+      if (vc.base != nullptr) {
+        markRead(vc.base);
+        if (auto r = expr(vc.base)) return r;
+      }
+      viewArgs_.insert(temp);
+    }
+    return std::nullopt;
+  }
+
   Reason rangeFor(const CXXForRangeStmt& rf) {
     // STN-35: the init statement (`for (auto v = make(); int x : v)`) runs
     // once before the loop, as a statement of its own in a block around it.
@@ -5806,6 +5892,8 @@ class Checker {
         return "lambda '" + vd->getNameAsString() + "' can only be called";
     }
 
+    // a view argument that viewArguments has checked.
+    if (viewArgs_.contains(e)) return std::nullopt;
     // Generellt skydd: varje uttryck måste ha värdetyp (eller void, för
     // anrop av void-funktioner). Fångar bl.a. pekare/referenser/klasser som
     // smyger in via uttryck vi annars skulle släppa igenom. (Uttryck har
@@ -6169,6 +6257,7 @@ class Checker {
                                                   bc->getDirectCallee()->getQualifiedNameAsString() == "std::bit_cast" &&
                                                   inSystemHeader(*bc->getDirectCallee()))
         if (auto r = punTypes(bc->getType(), bc->getArg(0)->getType(), "std::bit_cast")) return r;
+      if (auto r = viewArguments(e)) return r;
       auto parts = callParts(e);
       if (!parts) return parts.error();
       return callWith(*parts, effectHere);
@@ -7091,7 +7180,9 @@ class Checker {
     Callee called{displayName(callee), trustName(callee), hasAnnotation(callee, "pork::trusted"),
                   trustAlias(callee), inProject(callee), assumptionGroup(callee)};
     called.at = callSite();
-    if (viewTrust(callee)) {
+    if (viewTrust(callee) && viewArgument_) {
+      called.alias = "view-argument:" + trustName(callee);
+    } else if (viewTrust(callee)) {
       if (!viewRangeFor_) {
         called.alias.clear();
         // The same view function inside a range-for, elsewhere in the
@@ -10093,6 +10184,8 @@ class Checker {
   std::map<std::string, Callee>& callees_;
   UserCodeScan userCode_{types_.context().getSourceManager()};  // STN-67
   const VarDecl* initializing_ = nullptr;  // variabeln vars initierare granskas just nu
+  bool viewArgument_ = false;              // inside viewArguments
+  std::set<const Expr*> viewArgs_;         // view temporaries viewArguments accepted
   bool viewRangeFor_ = false;              // inside rangeFor's view block
   bool effectOk_ = false;                  // se expr()/effectAllowed()
   std::set<const VarDecl*> outInitStructs_;  // structar utan initierare som skrivs före läsning

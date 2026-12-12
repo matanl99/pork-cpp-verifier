@@ -1085,9 +1085,15 @@ filter_view can break the predicate, [range.filter.iterator]). The
 preconditions `a <= b` of iota ([range.iota.view]) and `n >= 0` of take and
 drop are checked when both sides are constants; otherwise the verdict
 carries `precondition views::iota(a, b) with a <= b` (or take, drop) and
-leaves it to Silver, as an index. A view in a variable, the pipe syntax
-outside a range-for, iota without a bound and std::counted_iterator are
-rejected.
+leaves it to Silver, as an index. The same view may be built as an
+argument of a std call whose result is an integer or a bool
+(`std::ranges::distance(v | std::views::filter(even))`,
+`std::ranges::count_if(v | std::views::take(3), odd)`): it is a
+temporary that lives for the call, nothing the call returns points into
+it, and it is checked as in a range-for; every other code-running argument
+of the call only reads (STN-156), as the loop variable. A view in a
+variable, the pipe syntax elsewhere, iota without a bound and
+std::counted_iterator are rejected.
 
 STN-98  Range-for over a returned reference
 A range-for may also be over a call that returns `const T&` to one of those

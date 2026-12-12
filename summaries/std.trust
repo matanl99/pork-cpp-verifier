@@ -403,6 +403,13 @@ range-for:std::ranges::take_view::begin
 range-for:std::ranges::take_view::end
 range-for:std::ranges::drop_view::begin
 range-for:std::ranges::drop_view::end
+# the same view built as an argument of a std call whose result
+# is a number or a bool (std::ranges::distance, count_if over a view): a
+# temporary that lives for the call. LocalCheck checks it as in a range-for;
+# the prefix view-argument: is the name it gives these calls there only.
+view-argument:std::ranges::views::__adaptor::operator|
+view-argument:std::ranges::views::__adaptor::_RangeAdaptor::operator()
+view-argument:std::ranges::views::_Iota::operator()
 
 # --- Algoritmer (lambdor: bara överlagringar med `calls` i std.txt) -------
 std::sort
