@@ -2354,6 +2354,18 @@ class LoanChecker {
     return ta == tb && !ta->isArrayType() && ta.isTriviallyCopyableType(fd->getASTContext());
   }
 
+  // a trivial copy or move assignment (implicit or `= default`, with
+  // trivial members) copies the object representation, so `a = a` leaves the
+  // object unchanged, as `x = x` does for an int. It reads the argument's
+  // representation, never what it points to, so a view field (a std::span)
+  // copied in an implicit operator= is no alias of its own elements either.
+  // A user-provided or non-trivial operator= is still checked:
+  // self-assignment is a classic bug there.
+  static bool selfAssignDefined(const FunctionDecl* fd) {
+    const auto* md = dyn_cast_or_null<CXXMethodDecl>(fd);
+    return md != nullptr && (md->isCopyAssignmentOperator() || md->isMoveAssignmentOperator()) && md->isTrivial();
+  }
+
   bool distinctElements(const Expr* a, const Expr* b) const {
     const ASTContext& ctx = fd_.getASTContext();
     bool differ = false;
@@ -3716,6 +3728,7 @@ class LoanChecker {
         // types: a self move assignment, and std may assume an rvalue
         // reference argument is unique ([res.on.arguments]/1.3).
         if (selfSwapDefined(fd, call, oi.e, oj.e)) continue;
+        if (selfAssignDefined(fd)) continue;
         for (const PlaceRef& a : refs[i].places)
           for (const PlaceRef& b : refs[j].places)
             if (mayOverlap(a.place, b.place))

@@ -1774,6 +1774,15 @@ swap is copies of the bits, defined when i == j. For other types a swap
 with itself is a self move assignment, and std may assume that an rvalue
 reference argument is unique ([res.on.arguments]/1.3); for arrays,
 std::swap is swap_ranges, whose ranges shall not overlap ([alg.swap]).
+Likewise, the object and the argument of a trivial copy or move assignment
+(implicit or `= default`, with trivial members) may be the same object
+(`s.roots[i] = s.roots[j]`): it copies the object representation, and a
+self-assignment leaves the object unchanged, as `x = x` does for an int. It
+reads the argument's representation, never what the argument points to, so
+a class with a std::span field has an implicit operator= that Stone
+accepts. A user-provided or otherwise non-trivial operator= is still
+checked, also for a type with a std::string member: self-assignment is a
+classic bug there.
 
 STN-87  Range forms of std::ranges algorithms  [rejects]
 An argument of a std::ranges algorithm (a niebloid) whose type is an array

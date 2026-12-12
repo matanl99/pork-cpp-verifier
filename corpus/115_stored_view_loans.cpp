@@ -75,14 +75,14 @@ void Cursor_reset(Cursor& c, std::span<const char> t) {
 
 // Hela objektet via Cursor::operator=, från en temporär och från en lokal.
 // rules: STN-62
-// expect: not-stone: loans: may store a loan of 't[*]', which does not outlive the function (line 81)
+// expect: not-stone: loans: stores a loan of 't[*]', which does not outlive the function (line 81)
 void bad_assign_whole(Cursor& out) {
   std::string t = "abcdefghijklmnopqrstuvwxyz0123456789";
   out = Cursor{t, 0};
 }
 
 // rules: STN-62
-// expect: not-stone: loans: may store a loan of 't[*]', which does not outlive the function (line 89)
+// expect: not-stone: loans: stores a loan of 't[*]', which does not outlive the function (line 89)
 void bad_assign_local(Cursor& out) {
   std::string t = "abcdefghijklmnopqrstuvwxyz0123456789";
   Cursor l{t, 0};
