@@ -67,6 +67,7 @@ struct VerdictParts {
   Mark mark;
   std::string word;  // domordet, i färg
   std::string rest;  // det som följer, med ": " eller " (" först, eller tomt
+  bool noAnswer = false;  // ⏳ after the verdict's emoji: the prover gave no answer
 };
 
 VerdictParts verdictParts(const Verdict& v, const std::vector<std::string>& requirements, Look look) {
@@ -89,9 +90,9 @@ VerdictParts verdictParts(const Verdict& v, const std::vector<std::string>& requ
       }
       if (!silver && !v.reason.empty()) {
         // ⏳: bevisaren gav inget svar (timeout, minnet, kraschad lösare).
-        bool unknown = look.emojis() && std::string_view(v.reason).starts_with("prover failed");
-        os += (said ? "; " : ": ") + std::string(unknown ? emoji(Mark::timeout) : "") + (unknown ? " " : "") +
-              paint(look.color, kBold, "not silver") + ": " + v.reason;
+        // It stands first on the line after the verdict's emoji (function()).
+        p.noAnswer = look.emojis() && std::string_view(v.reason).starts_with("prover failed");
+        os += (said ? "; " : ": ") + paint(look.color, kBold, "not silver") + ": " + v.reason;
         said = true;
       }
       const char* sep = !said || silver ? ": assuming " : "; assuming ";
@@ -205,6 +206,7 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
     }
   }
   out_ << leading(look, p.mark);
+  if (p.noAnswer) out_ << emoji(Mark::timeout) << ' ';  // `🗿 ⏳ a.cpp:3:5: f: stone: not silver: …`
   where(out_, f.file, f.line, f.column);
   out_ << f.name << ':';
   if (look.words()) out_ << ' ' << p.word << p.rest;

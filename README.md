@@ -112,8 +112,8 @@ before the place, so that the marks stand in one column: `🗿 a.cpp:3:5: f:
 stone`, `🥉 … f: bronze` and `🥈 … f: silver` in green, `👺 … f: not-stone`
 in red and `📦 … f: trusted` in yellow. The emoji shows the level reached,
 and a level that fell after it is bold (`🗿 … f: stone: not bronze: …`); ⏳
-before `not silver` means the prover gave no answer (timeout, out of
-memory). On stderr `🛑 … error:`, `🔶 … warning:` and `💥 pork:` (pork
+after the first emoji (`🥉 ⏳ a.cpp:3:5: f: bronze: not silver: prover
+failed: …`) means the prover gave no answer (timeout, out of memory). On stderr `🛑 … error:`, `🔶 … warning:` and `💥 pork:` (pork
 itself stops). `--verdict=emoji` leaves out the verdict word (`🗿 … f:`,
 `👺 … f: reason`, `🔶 a.cpp:7:9: the condition has no effect`),
 `--verdict=word` leaves out the emojis, and `--verdict=both` (default) shows
@@ -144,7 +144,8 @@ it. The functions Silver got no answer for are named last on stderr, with ⏳
 first when emojis are on.
 
 On a terminal pork shows how far it has come on one line of stderr
-(`pork: [3/9] analysed src/a.cpp`, then the Silver proofs), written over in
+(`pork: [3/9] files analysed, last src/a.cpp`, then the Silver proofs:
+they are counted as programs, and one function can need several), written over in
 place and erased before the verdicts. `--progress=no` turns it off and
 `--progress=yes` on; by default it is on when stderr is a terminal that may
 get escape sequences (not with `--color=never` or `NO_COLOR`). Piped or

@@ -175,7 +175,7 @@ TEST(TextReportColor, RedAndYellowOnlyAroundNotStoneAndTrusted) {
 
 TEST(TextReportColor, HourglassOnlyWhenTheProverGaveNoAnswer) {
   EXPECT_EQ(coloured(notSilver("prover failed: timeout after 10 s")).out,
-            third + " a.cpp:3:5: ns::f: " + green + "bronze" + reset + ": " + hourglass + " " + bold +
+            third + " " + hourglass + " a.cpp:3:5: ns::f: " + green + "bronze" + reset + ": " + bold +
                 "not silver" + reset + ": prover failed: timeout after 10 s\n");
   EXPECT_EQ(coloured(notSilver("overflow")).out.find(hourglass), std::string::npos);
   EXPECT_EQ(coloured(notSilver("cannot translate to C: x")).out.find(hourglass), std::string::npos);
@@ -203,7 +203,7 @@ TEST(TextReportColor, VerdictEmojiLeavesOutTheWord) {
             moai + " a.cpp:3:5: ns::f: " + bold + "not bronze" + reset + ": depends on b\n");
   EXPECT_EQ(coloured(pork::Verdict::notStone("dereferences"), S::emoji).out, goblin + " a.cpp:3:5: ns::f: dereferences\n");
   EXPECT_EQ(coloured(notSilver("prover failed: t"), S::emoji).out,
-            third + " a.cpp:3:5: ns::f: " + hourglass + " " + bold + "not silver" + reset + ": prover failed: t\n");
+            third + " " + hourglass + " a.cpp:3:5: ns::f: " + bold + "not silver" + reset + ": prover failed: t\n");
   std::ostringstream out, err;
   pork::TextReport(out, err, true, true, S::emoji).warning({"a.cpp", 7, 9, "the condition has no effect"});
   EXPECT_EQ(err.str(), diamond + " a.cpp:7:9: the condition has no effect\n");

@@ -460,7 +460,7 @@ int main(int argc, const char** argv) {
                        (progressOpt == "auto" && isatty(2) != 0 && colorFor(2) && !dumb));
   }
   source.setProgress([&report](std::size_t done, std::size_t total, const std::string& file) {
-    report.progress("analysed " + report.displayPath(file), done, total);
+    report.progress("files analysed, last " + report.displayPath(file), done, total);
   });
   report.setFullAssumptions(assumptionsOpt == "full");
   {
