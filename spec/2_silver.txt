@@ -1578,3 +1578,27 @@ fuzzer runs the program, so there it keeps the model's array and sizes up
 to it. A dispatching call (SLV-34) with a std::span<T> parameter is
 declined: `dispatching call with a std::span<T> parameter (not translated
 yet)`; so is a std::span<T> parameter in the runtime oracle.
+
+SLV-130  std::vector of any size  [test: Silver.ModelBProofRemovesTheBound, Silver.ModelBKeepsAnotherBound, Silver.ModelBErrorTakesSilverBack, Silver.ModelBFindingOfTheModelLeavesTheVerdict, Silver.ModelBOnlyWhenEveryPartFits]
+A std::vector of integers (not bool, not an enum) has two models in the C
+program. Model A, the default, keeps the data in the vector's struct, at
+most --vector-bound + --vector-growth elements (SLV-24). Model B
+(PORK_VECTOR_B) keeps it in an object of its own of exactly size elements,
+up to PTRDIFF_MAX / element size, which the provers keep symbolic. A copy of
+the struct in model B shares the data, so model B is used only when every
+function of the proof fits it: every std::vector in it is a reference
+parameter used in place (size, empty, [], at, front and back on it, passed
+by reference to a function of the program, or made a span), and nothing
+makes, copies or resizes a vector (no local or field of a type that holds
+one, no capture by copy, no other parameter or result that holds one, no
+std function given one). A comparison or loop limit with the capacity of
+model A has no limit in model B, so a loop over a vector runs to its true
+size there, and the prover's loop bound stops it: a finding of the model.
+A silver proof with a bound, whose functions all fit and whose one bound is
+the size of such vectors (no other bounded type or state), shall be proved
+again in model B. Proved there, `std::vector size <= N` becomes
+`std::vector size <= PTRDIFF_MAX / element size`, and the verdict has no
+bound (SLV-128); the second proof of SLV-119 is not needed. A run-time error found only in model B is an error: `... (with
+a std::vector of any size)`. A finding of the model there (a loop bound, an
+operation of model A) or no answer leaves the verdict of model A. The fuzzer
+runs model A.

@@ -27,6 +27,12 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   parameters new values, as for a `T&`. In an induction loop a round may
   write a `std::span<T>` part of the data, so a function that writes its
   whole output part by part is proved for every size (SLV-129).
+- **A `std::vector` of any size.** Where every `std::vector` in a proof is
+  a reference parameter used in place, and none is made, copied or
+  resized, a bounded proof is proved again with the vector's data as an
+  object of its own size. Proved there, the verdict has no size bound; an
+  error found there is reported "(with a std::vector of any size)"
+  (SLV-130).
 
 ## 0.12.0
 

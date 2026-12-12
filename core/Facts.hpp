@@ -194,6 +194,13 @@ struct CFunction {
   unsigned wideBound = 0;
   // --vector-bound, when the model is bounded (as widePrefix); 0 otherwise.
   unsigned sizeBound = 0;
+  // SLV-130: every std::vector in the function is a reference parameter used
+  // in place, so the program may be proved in model B (PORK_VECTOR_B), where
+  // such a vector has any size.
+  bool vectorB = false;
+  // SLV-130: the model is bounded also in model B (a bound other than the
+  // size of a std::vector of model B).
+  bool boundedB = false;
   // Ärvda förvillkor (som SPARK:s Pre'Class): makronamn -> metod (usr) vars
   // gränssnittskontrakt gäller. Kärnan definierar makrot som kontraktets
   // __pre, eller som 1 om metoden saknar kontrakt.

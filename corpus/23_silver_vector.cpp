@@ -18,16 +18,16 @@ struct Vec2 { float x; float y; };
 struct Player { Vec2 position; std::optional<Vec2> target; float speed; };
 struct Team { std::vector<Player> players; int score; };
 
-// rules: SLV-24, SLV-22
-// expect: silver: assuming std::vector size <= 8
+// rules: SLV-24, SLV-22, SLV-130
+// expect: silver: assuming std::vector size <= PTRDIFF_MAX / element size
 unsigned long count(const std::vector<int>& v) { return v.size(); }
 
 // rules: SLV-13
 // expect: stone: not silver: precondition of 'std::vector::operator[]'
 int at_any(const std::vector<int>& v, unsigned long i) { return v[i]; }
 
-// rules: SLV-13, SLV-17
-// expect: silver: assuming std::vector size <= 8
+// rules: SLV-13, SLV-17, SLV-130
+// expect: silver: assuming std::vector size <= PTRDIFF_MAX / element size
 int at_checked(const std::vector<int>& v, unsigned long i) { PORK_PRE(i < v.size()); return v[i]; }
 
 // rules: SLV-13

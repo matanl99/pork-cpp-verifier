@@ -798,7 +798,7 @@ class Translator {
         // Arrayen i en omslagsstruct, så att den kan komma från en
         // nondet-funktion (en funktion kan inte returnera en array).
         std::string wrap = "struct pork_arr_" + mangled(ect) + "_" + bound();
-        out_.decls.emplace_back(wrap, wrap + " {\n  " + ect + " v[" + bound() + "];\n};\n");
+        out_.decls.emplace_back(wrap, wrap + " {\n  " + ect + " v[" + arrayCap() + "];\n};\n");
         std::string d = h + "__data";
         std::string k = "pork_k" + std::to_string(++loops_);
         std::string inner = assumeValid(et, d + ".v[" + k + "]");
@@ -831,6 +831,7 @@ class Translator {
           out_.assumptions.insert(std::string(view != nullptr ? "std::string_view" : "std::span") + " size <= " +
                                   std::to_string(options_.vectorBound));
           out_.bounded = true;
+          otherBound_ = true;
         }
         harnessArgs.push_back(h);
         continue;
@@ -1194,7 +1195,11 @@ class Translator {
       out_.decls.insert(out_.decls.begin(),
                         {"pork_bounds", "#ifndef PORK_BOUND\n#define PORK_BOUND " + std::to_string(options_.vectorBound) +
                                             "ul\n#endif\n#ifndef PORK_CAP\n#define PORK_CAP " +
-                                            std::to_string(capacity()) + "ul\n#endif\n"});
+                                            std::to_string(capacity()) + "ul\n#endif\n#ifndef PORK_LIM\n#ifdef PORK_VECTOR_B\n"
+                                            "#define PORK_LIM 9223372036854775807ul\n#else\n#define PORK_LIM PORK_CAP\n"
+                                            "#endif\n#endif\n"});
+      out_.vectorB = modelBFits();
+      out_.boundedB = otherBound_;
       if (out_.bounded || out_.harnessBounded || out_.bodyBounded) {
         out_.wideBound = wide;
         out_.sizeBound = options_.vectorBound;
@@ -1705,8 +1710,9 @@ class Translator {
     std::string N = bound();
     out_.assumptions.insert(n + " size <= " + std::to_string(options_.vectorBound));
     out_.bounded = true;
-    out_.decls.emplace_back(name, name + " {\n  unsigned long size;\n  _Bool used[" + N + "];\n  " + et + " data[" + N +
-                                      "];\n};\n");
+    otherBound_ = true;
+    out_.decls.emplace_back(name, name + " {\n  unsigned long size;\n  _Bool used[" + arrayCap() + "];\n  " + et +
+                                      " data[" + arrayCap() + "];\n};\n");
     std::string h = optionalHelper(name);
     std::string key = assocKeyAt(spec, "o.data[i]");
     // find: platsen med nyckeln k, annars N.
@@ -3345,11 +3351,158 @@ class Translator {
   unsigned capacity() const { return options_.vectorBound + options_.vectorGrowth; }
   // the bounds are macros in the C text (boundsDecl), so that the core
   // can prove the same program again with larger ones (CFunction::widePrefix).
-  std::string bound() const { return "PORK_CAP"; }
+  //
+  // SLV-130: an array of the model has PORK_CAP elements (arrayCap); every
+  // comparison and loop limit with the capacity is PORK_LIM, which is
+  // PORK_CAP in model A and no limit in model B. A loop that model A stops at
+  // the capacity then runs to the true size in model B, and the prover's
+  // loop bound, a finding of the model, stops it instead.
+  std::string bound() const { return "PORK_LIM"; }
+  static std::string arrayCap() { return "PORK_CAP"; }
   // Varje användning är en gräns på indata eller godtyckligt tillstånd.
-  std::string inputBound() {
+  // SLV-130: the size of a std::vector of model B is no bound there; any
+  // other use is (otherBound_).
+  std::string inputBound(bool modelBVector = false) {
     ++inputBounds_;
+    if (!modelBVector) otherBound_ = true;
     return "PORK_BOUND";
+  }
+
+  // SLV-130: a std::vector whose elements are integers (not bool or enum:
+  // they need no assumption of a valid value) can have model B, its data in an
+  // object of its own of exactly size elements.
+  static bool modelBVector(const ClassTemplateSpecializationDecl& spec) {
+    if (sequenceName(spec) != "std::vector") return false;
+    QualType et = optionalValue(spec).getCanonicalType();
+    return et->isIntegerType() && !et->isBooleanType() && !et->isEnumeralType();
+  }
+
+  // SLV-130: a type that holds a std::vector (itself, a field, an element, a
+  // template argument), or one pork does not look through.
+  bool mentionsVector(QualType t, int depth = 0) const {
+    if (depth > 8) return true;
+    t = t.getNonReferenceType().getCanonicalType();
+    if (const auto* at = dyn_cast<ArrayType>(t.getTypePtr())) return mentionsVector(at->getElementType(), depth + 1);
+    if (t->isPointerType()) return mentionsVector(t->getPointeeType(), depth + 1);
+    const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+    if (rd == nullptr) return false;
+    if (vectorSpec(rd) != nullptr) return true;
+    if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd))
+      for (const TemplateArgument& a : spec->getTemplateArgs().asArray())
+        if (a.getKind() == TemplateArgument::Type && mentionsVector(a.getAsType(), depth + 1)) return true;
+    // a closure: a capture by copy is a copy expression of its own, which
+    // modelBFits sees; one by reference holds no vector
+    if (rd->isLambda() || rd->isInStdNamespace() || !rd->hasDefinition()) return false;
+    for (const CXXBaseSpecifier& b : rd->getDefinition()->bases())
+      if (mentionsVector(b.getType(), depth + 1)) return true;
+    for (const FieldDecl* f : rd->getDefinition()->fields())
+      if (mentionsVector(f->getType(), depth + 1)) return true;
+    return false;
+  }
+
+  // SLV-130: a reference parameter of the function to a std::vector of model B.
+  const ParmVarDecl* modelBParam(const Expr* e) const {
+    const auto* d = dyn_cast<DeclRefExpr>(e);
+    const auto* p = d != nullptr ? dyn_cast<ParmVarDecl>(d->getDecl()) : nullptr;
+    if (p == nullptr || p->getDeclContext() != &fd_ || !p->getType()->isLValueReferenceType()) return nullptr;
+    const auto* spec = vectorSpec(p->getType().getNonReferenceType());
+    return spec != nullptr && modelBVector(*spec) ? p : nullptr;
+  }
+
+  // SLV-130: every std::vector in the function is a reference parameter used
+  // in place: size, empty, [], at, front and back on it, or passed on by
+  // reference to a function of the program or as a span. Nothing makes,
+  // copies or resizes a vector, and no loop runs over one by itself, so the
+  // data of each is the caller's object, shared in C only where C++ shares it.
+  bool modelBFits() const {
+    const auto* body = fd_.getBody();
+    if (body == nullptr || mentionsVector(fd_.getReturnType())) return false;
+    if (const auto* md = dyn_cast<CXXMethodDecl>(&fd_);
+        md != nullptr && mentionsVector(ctx_.getCanonicalTagType(md->getParent())))
+      return false;
+    for (const ParmVarDecl* p : fd_.parameters()) {
+      if (!mentionsVector(p->getType())) continue;
+      const auto* spec = vectorSpec(p->getType().getNonReferenceType());
+      if (!p->getType()->isLValueReferenceType() || spec == nullptr || !modelBVector(*spec)) return false;
+    }
+    ParentMap pm(const_cast<Stmt*>(body));
+    auto parent = [&](const Stmt* s) -> const Stmt* { return pm.getParent(const_cast<Stmt*>(s)); };
+    auto inPlace = [&](const DeclRefExpr* d) {
+      const Stmt* c = d;
+      const Stmt* p = parent(c);
+      while (p != nullptr && (isa<ParenExpr>(p) || (isa<ImplicitCastExpr>(p) &&
+                                                    cast<ImplicitCastExpr>(p)->getCastKind() == CK_NoOp))) {
+        c = p;
+        p = parent(c);
+      }
+      if (p == nullptr) return false;
+      if (const auto* m = dyn_cast<MemberExpr>(p); m != nullptr && m->getBase() == c) {
+        const auto* call = dyn_cast_or_null<CXXMemberCallExpr>(parent(m));
+        if (call == nullptr || call->getCallee()->IgnoreParens() != m || call->getMethodDecl() == nullptr) return false;
+        static const std::set<std::string> fine = {"size", "empty", "operator[]", "at", "front", "back"};
+        return fine.contains(memberName(*call->getMethodDecl()));
+      }
+      if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(p))
+        return oc->getOperator() == OO_Subscript && oc->getNumArgs() == 2 && oc->getArg(0) == c;
+      // a capture by reference (PORK_POST's [&]) is no copy
+      if (const auto* le = dyn_cast<LambdaExpr>(p)) {
+        auto capture = le->capture_begin();
+        for (const Expr* init : le->capture_inits()) {
+          if (init == c) return capture->getCaptureKind() == LCK_ByRef;
+          ++capture;
+        }
+        return false;
+      }
+      if (const auto* ce = dyn_cast<CXXConstructExpr>(p))
+        return silverSpanSpec(ce->getType()) != nullptr && ce->getNumArgs() == 1 && ce->getArg(0) == c;
+      if (const auto* call = dyn_cast<CallExpr>(p); call != nullptr && !isa<CXXMemberCallExpr, CXXOperatorCallExpr>(call)) {
+        const FunctionDecl* callee = call->getDirectCallee();
+        if (callee == nullptr || isTrustedCallee(*callee, sm_)) return false;
+        for (unsigned i = 0; i < call->getNumArgs() && i < callee->getNumParams(); ++i)
+          if (call->getArg(i) == c) {
+            QualType pt = callee->getParamDecl(i)->getType();
+            return pt->isLValueReferenceType() &&
+                   ctx_.hasSameUnqualifiedType(pt.getNonReferenceType(), d->getType().getNonReferenceType());
+          }
+      }
+      return false;
+    };
+    bool fits = true;
+    std::function<void(const Stmt*)> walk = [&](const Stmt* s) {
+      if (s == nullptr || !fits) return;
+      if (const auto* ds = dyn_cast<DeclStmt>(s))
+        for (const Decl* d : ds->decls())
+          if (const auto* v = dyn_cast<VarDecl>(d); v != nullptr && mentionsVector(v->getType())) fits = false;
+      if (const auto* e = dyn_cast<Expr>(s); e != nullptr && !e->isTypeDependent() && mentionsVector(e->getType())) {
+        if (isa<ParenExpr>(e) || (isa<ImplicitCastExpr>(e) && cast<ImplicitCastExpr>(e)->getCastKind() == CK_NoOp)) {
+          // checked at the parameter below
+        } else if (const auto* d = dyn_cast<DeclRefExpr>(e); d != nullptr && modelBParam(d) != nullptr) {
+          if (!inPlace(d)) fits = false;
+        } else {
+          fits = false;
+        }
+      }
+      for (const Stmt* c : s->children()) walk(c);
+    };
+    walk(body);
+    return fits;
+  }
+
+  // The macros of model B, once in a program. PORK_VECTOR_B is defined by
+  // the core for the proof in model B; the fuzzer runs model A.
+  void needModelB() {
+    if (std::ranges::any_of(out_.decls, [](const auto& d) { return d.first == "pork_model_b"; })) return;
+    out_.decls.emplace_back("proto:malloc", "void *malloc(unsigned long);\n");
+    out_.decls.emplace_back(
+        "pork_model_b",
+        "#ifdef PORK_VECTOR_B\n"
+        "#define PORK_VB_INPUT(v, T) do { __CPROVER_assume((v).size <= 9223372036854775807ul / sizeof(T)); "
+        "(v).data = (T *)malloc((v).size * sizeof(T)); __CPROVER_assume((v).data != 0); } while (0)\n"
+        "#define PORK_VB_ONLY_A __CPROVER_assert(0, \"pork: an operation of model A in model B\")\n"
+        "#else\n"
+        "#define PORK_VB_INPUT(v, T) __CPROVER_assume((v).size <= PORK_BOUND)\n"
+        "#define PORK_VB_ONLY_A ((void)0)\n"
+        "#endif\n");
   }
 
   // SLV-116: a path is its text, a bounded char sequence like std::string.
@@ -3359,9 +3512,10 @@ class Translator {
     std::string name = "struct pork_path";
     out_.assumptions.insert("std::filesystem::path size <= " + std::to_string(options_.vectorBound));
     out_.bounded = true;
+    otherBound_ = true;
     if (types_.contains(name)) return name;
     types_.insert(name);
-    out_.decls.emplace_back(name, name + " {\n  unsigned long size;\n  char data[" + bound() +
+    out_.decls.emplace_back(name, name + " {\n  unsigned long size;\n  char data[" + arrayCap() +
                                       "];\n};\n");
     return name;
   }
@@ -3374,8 +3528,17 @@ class Translator {
     const std::string seq = sequenceName(spec);
     out_.assumptions.insert(seq + " size <= " + std::to_string(options_.vectorBound));
     out_.bounded = true;
-    out_.decls.emplace_back(name, name + " {\n  unsigned long size;\n  " + et + " data[" +
-                                      bound() + "];\n};\n");
+    // SLV-130: in model B the data is an object of its own (PORK_VB_INPUT).
+    const bool modelB = modelBVector(spec);
+    if (modelB) {
+      needModelB();
+      out_.decls.emplace_back(name, name + " {\n  unsigned long size;\n#ifdef PORK_VECTOR_B\n  " + et +
+                                        " *data;\n#else\n  " + et + " data[" + arrayCap() + "];\n#endif\n};\n");
+    } else {
+      otherBound_ = true;
+      out_.decls.emplace_back(name, name + " {\n  unsigned long size;\n  " + et + " data[" + arrayCap() + "];\n};\n");
+    }
+    const std::string onlyA = modelB ? "  PORK_VB_ONLY_A;\n" : "";
     // Hjälpare för objekt som inte är en väg (t.ex. ett returvärde).
     std::string h = optionalHelper(name);
     auto helper = [&](const std::string& op, const std::string& params, const std::string& cond,
@@ -3395,13 +3558,13 @@ class Translator {
     out_.decls.emplace_back(
         h + "__assign",
         "static void " + h + "__assign(" + name + "* o, unsigned long n, " + et + " x)\n{\n" +
-            "  for (unsigned long i = 0; i < n && i < " + bound() + "; ++i)\n    o->data[i] = x;\n  o->size = n <= " +
+            onlyA + "  for (unsigned long i = 0; i < n && i < " + bound() + "; ++i)\n    o->data[i] = x;\n  o->size = n <= " +
             bound() + " ? n : " + bound() + ";\n}\n");
     // resize(n, x): nya element [size, n) får x. Samma gräns som assign.
     out_.decls.emplace_back(
         h + "__resize",
         "static void " + h + "__resize(" + name + "* o, unsigned long n, " + et + " x)\n{\n" +
-            "  for (unsigned long i = o->size; i < n && i < " + bound() + "; ++i)\n    o->data[i] = x;\n  o->size = n <= " +
+            onlyA + "  for (unsigned long i = o->size; i < n && i < " + bound() + "; ++i)\n    o->data[i] = x;\n  o->size = n <= " +
             bound() + " ? n : " + bound() + ";\n}\n");
     if (seq == "std::string") {
       // replace(pos, count, x) med r = min(count, size - pos) uträknat vid
@@ -6429,6 +6592,15 @@ class Translator {
       return out;
     }
     if (pathDecl(t) != nullptr) return "  __CPROVER_assume(" + path + ".size <= " + inputBound() + ");\n";
+    if (const auto* spec = sequenceSpec(dyn_cast_or_null<CXXRecordDecl>(tag)); spec != nullptr && modelBVector(*spec)) {
+      // SLV-130: size <= the bound in model A; in model B any size, the data
+      // an object of its own. The elements need no assumption.
+      auto et = cType(optionalValue(*spec));
+      if (!et) return "";  // the error is in out_ already (fail)
+      needModelB();
+      inputBound(true);
+      return "  PORK_VB_INPUT(" + path + ", " + *et + ");\n";
+    }
     if (const auto* spec = sequenceSpec(dyn_cast_or_null<CXXRecordDecl>(tag))) {
       std::string k = "pork_k" + std::to_string(++loops_);
       std::string inner = assumeValid(optionalValue(*spec), path + ".data[" + k + "]");
@@ -11109,6 +11281,7 @@ class Translator {
   std::map<const CXXRecordDecl*, bool> holdsShared_;  // SLV-118
   bool allowUnusedPointer_ = false;  // SLV-117: unusedPointerId reads the field
   unsigned inputBounds_ = 0;           // användningar av inputBound()
+  bool otherBound_ = false;            // SLV-130: a bound that model B keeps
 };
 
 #undef TRY

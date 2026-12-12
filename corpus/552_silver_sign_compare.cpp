@@ -26,8 +26,8 @@ bool at_least(unsigned long total, long need) {
   return need <= total;
 }
 
-// rules: SLV-115
-// expect: silver: assuming std::vector size <= 16
+// rules: SLV-115, SLV-130
+// expect: silver: assuming std::vector size <= PTRDIFF_MAX / element size
 bool in_range_checked(const std::vector<int>& slots, int pos) {
   return pos >= 0 && pos < slots.size();
 }

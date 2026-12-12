@@ -66,7 +66,7 @@ int pack_then_divide(std::span<std::uint8_t> out) {
 
 // A part of a vector: the write reaches the vector.
 // rules: SLV-129
-// expect: silver: assuming std::vector size <= 16
+// expect: silver: assuming std::vector size <= PTRDIFF_MAX / element size
 void put_at(std::vector<std::uint8_t>& bytes, std::size_t pos, std::uint32_t word) {
     if (pos <= bytes.size() && bytes.size() - pos >= 4) {
         put_word(std::span(bytes).subspan(pos).first<4>(), word);

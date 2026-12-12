@@ -814,6 +814,12 @@ växa en vektor med `--vector-growth` element till (SLV-85). Utlåtandet säger 
 själv: `silver (up to 16 elements)`, och sammanfattningen räknar dem
 (`61 silver (40 up to a size bound)`). `silver` utan parentes gäller alla indata som
 typerna tillåter (SLV-128).
+En `std::vector` av heltal som funktionen bara tar som referens och använder på plats
+(`size`, `empty`, `[]`, `at`, `front`, `back`, skickad vidare som referens eller som span)
+bevisas en gång till i modell B, där datat är ett eget objekt med exakt `size` element.
+Håller beviset där gäller det alla storlekar: `assuming std::vector size <= PTRDIFF_MAX /
+element size`, utan parentes. En kopia, en ny vector, en ändrad storlek eller en loop över
+vectorn behåller gränsen. Ett fel som bara finns i modell B är ett fel (SLV-130).
 Hur översättningen går till, och ESBMC som alternativ till CBMC: [docs/silver.md](silver.md).
 
 ## Krav (opt-in)

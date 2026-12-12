@@ -688,6 +688,52 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
     }
   }
 
+  // SLV-130: a bounded proof whose functions all fit model B is proved again
+  // with PORK_VECTOR_B, where a std::vector of model B has any size, when
+  // nothing else in the model is bounded. Proved there, the size assumption
+  // says so and the bound goes. A run-time error found there is an error, as in
+  // the second proof below; a finding of the model (a loop bound, an
+  // operation of model A) or no answer leaves the verdict as it is.
+  std::set<std::size_t> unboundedByB;
+  {
+    std::vector<std::size_t> jobB;
+    std::vector<std::string> programsB;
+    for (std::size_t i = 0; i < work.size(); ++i) {
+      if (work[i].verdict->kind != Verdict::Kind::silver || work[i].verdict->sizeBound == 0) continue;
+      if (!run.empty() && !run[work[i].proof]) continue;
+      // Another bound (a string, a map, a span) stays in model B, and its
+      // arrays have no loop limit there: model B is only for proofs whose
+      // one bound is the size of a std::vector of model B.
+      if (!std::ranges::all_of(work[i].parts, [](const CFunction* c) { return c->vectorB && !c->boundedB; })) continue;
+      jobB.push_back(i);
+      programsB.push_back("#define PORK_VECTOR_B\n" + programs[work[i].proof]);
+    }
+    auto proved = proveAll(programsB, prover, jobs);
+    for (std::size_t k = 0; k < jobB.size(); ++k) {
+      Job& job = work[jobB[k]];
+      Verdict& v = *job.verdict;
+      if (!proved[k]) continue;
+      std::vector<ProofFailure> errors;
+      for (const ProofFailure& f : *proved[k])
+        if (!f.description.starts_with(kLoopBoundFailure) && f.description.find("(raise --") == std::string::npos &&
+            !f.description.starts_with("pork: ") && f.missingFunction.empty())
+          errors.push_back(f);
+      if (!errors.empty()) {
+        v.kind = Verdict::Kind::stone;
+        v.reason = reasonFor(errors, job.contracts) + " (with a std::vector of any size)";
+        v.modelInputs = reportedFailure(errors).modelInputs;
+        continue;
+      }
+      if (!proved[k]->empty()) continue;
+      std::set<std::string> kept;
+      for (const std::string& a : v.assumptions)
+        kept.insert(a.starts_with("std::vector size <= ") ? "std::vector size <= PTRDIFF_MAX / element size" : a);
+      v.assumptions = std::move(kept);
+      v.sizeBound = 0;
+      unboundedByB.insert(jobB[k]);
+    }
+  }
+
   // a bounded proof covers inputs up to --vector-bound elements, and an
   // error that needs a few more (a fixed buffer of 20 filled from the input)
   // is not seen. The same program is proved again with twice the bound; a
@@ -699,7 +745,7 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
     std::vector<std::size_t> wideJob;
     std::vector<std::string> widePrograms;
     for (std::size_t i = 0; i < work.size(); ++i) {
-      if (work[i].verdict->kind != Verdict::Kind::silver) continue;
+      if (work[i].verdict->kind != Verdict::Kind::silver || unboundedByB.contains(i)) continue;
       if (!run.empty() && !run[work[i].proof]) continue;
       const CFunction* withBound = nullptr;
       for (const CFunction* c : work[i].parts)

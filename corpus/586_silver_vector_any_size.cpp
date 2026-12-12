@@ -1,0 +1,141 @@
+// pork-args: --silver
+//
+// SLV-130: a std::vector of integers that a function only takes by
+// reference and uses in place (size, empty, [], at, front, back, passed on by
+// reference or as a span) is proved in model B too, where its data is an
+// object of its own of exactly size elements: the proof then holds for every
+// size. A copy, a new vector, a change of size or a loop over the vector keeps
+// the bound of model A. An error found only in model B is an error.
+
+// std-trust: builtin
+#include <cstddef>
+#include <cstdint>
+#include <pork/annotations.hpp>
+#include <span>
+#include <vector>
+
+namespace anysize {
+
+using Bytes = std::vector<std::uint8_t>;
+
+struct Cursor {
+    std::size_t at = 0;
+};
+
+// rules: SLV-130
+// expect: silver: assuming std::vector size <= PTRDIFF_MAX / element size
+void put_two(Bytes& out, std::size_t at) {
+    PORK_PRE(at < out.size() && out.size() - at >= 2);
+    PORK_UNCHANGED(out.size());
+    out[at] = 1;
+    out[at + 1] = 2;
+}
+
+// Passed on by reference, with PORK_POST capturing by reference.
+// rules: SLV-130
+// expect: silver: assuming std::vector size <= PTRDIFF_MAX / element size
+bool put_at(Bytes& out, const Cursor& c) {
+    PORK_POST(bool r, !r || c.at < out.size());
+    if (c.at >= out.size() || out.size() - c.at < 2) {
+        return false;
+    }
+    put_two(out, c.at);
+    return true;
+}
+
+// rules: SLV-130
+// expect: silver: assuming std::vector size <= PTRDIFF_MAX / element size
+std::uint8_t middle_of(const Bytes& v) {
+    return v.empty() ? 0 : v[v.size() / 2];
+}
+
+// rules: SLV-130
+// expect: silver: assuming std::vector size <= PTRDIFF_MAX / element size
+std::uint8_t last_via_span(const Bytes& v) {
+    std::span<const std::uint8_t> s(v);
+    return s.empty() ? 0 : s.back();
+}
+
+// Writing one vector leaves another alone.
+// rules: SLV-130
+// expect: silver: assuming std::vector size <= PTRDIFF_MAX / element size
+int write_one_read_other(Bytes& a, const Bytes& b) {
+    if (a.empty() || b.empty() || b.front() == 0) {
+        return 0;
+    }
+    a[0] = 0;
+    return 10 / b.front();
+}
+
+// The write reaches the caller's vector.
+// rules: SLV-130
+// expect: silver: assuming std::vector size <= PTRDIFF_MAX / element size
+void clear_first(Bytes& v) {
+    if (!v.empty()) {
+        v[0] = 0;
+    }
+}
+
+// rules: SLV-130
+// expect: stone: not silver: division by zero
+int clear_then_divide(Bytes& v) {
+    if (v.empty()) {
+        return 0;
+    }
+    clear_first(v);
+    return 10 / v[0];
+}
+
+// put_two's contract keeps the size but says nothing about the bytes.
+// rules: SLV-130
+// expect: stone: not silver: division by zero
+int contract_then_divide(Bytes& out, std::size_t at) {
+    if (at >= out.size() || out.size() - at < 2) {
+        return 0;
+    }
+    put_two(out, at);
+    return 10 / out[at];
+}
+
+// Fine up to the bound of model A, wrong above 2^31 elements.
+// rules: SLV-130
+// expect: stone: not silver: arithmetic overflow on signed -
+int last_index(const Bytes& v) {
+    return v.empty() ? -1 : static_cast<int>(v.size()) - 1;
+}
+
+// A loop over every element keeps the bound.
+// rules: SLV-130
+// expect: silver: assuming std::vector size <= 16
+unsigned sum_of(const Bytes& v) {
+    unsigned s = 0;
+    for (std::size_t i = 0; i < v.size(); ++i) {
+        s += v[i];
+    }
+    return s;
+}
+
+// A copy keeps the bound (in model B it would share the data).
+// rules: SLV-130
+// expect: silver: assuming std::vector size <= 16
+std::uint8_t first_of_copy(const Bytes& v) {
+    Bytes w = v;
+    return w.empty() ? 0 : w[0];
+}
+
+// So does a capture by copy.
+// rules: SLV-130
+// expect: silver: assuming std::vector size <= 16
+int captured_copy(const Bytes& v) {
+    auto f = [v]() { return v.empty() ? 0 : 1; };
+    return f();
+}
+
+// A vector of bool keeps the bound (its elements need an assumption each).
+// rules: SLV-130
+// expect: silver: assuming std::vector size <= 16
+bool first_flag(const std::vector<bool>& v) {
+    return !v.empty() && v[0];
+}
+
+}  // namespace anysize

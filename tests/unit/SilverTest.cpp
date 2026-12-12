@@ -527,6 +527,96 @@ TEST(Silver, BoundedProofCarriesTheBoundIntoTheVerdict) {
   EXPECT_EQ(verdicts.at("usr:b").sizeBound, 0u);
 }
 
+namespace {
+
+// SLV-130: answers the proof in model B (and the second proof) on their own,
+// and proves the bounded one.
+class ModelBProver : public pork::IProver {
+ public:
+  pork::ProofResult modelB = std::vector<ProofFailure>{};
+  pork::ProofResult wide = std::vector<ProofFailure>{};
+  unsigned modelBRuns = 0;
+  std::string configuration() const override { return "model b"; }
+  pork::ProofResult prove(const std::string& p) override {
+    if (p.starts_with("#define PORK_VECTOR_B\n")) {
+      ++modelBRuns;
+      return modelB;
+    }
+    if (p.starts_with("<wide>")) return wide;
+    return std::vector<ProofFailure>{};
+  }
+};
+
+struct ModelBRun {
+  std::map<std::string, Verdict> verdicts;
+  unsigned modelBRuns = 0;
+};
+
+ModelBRun runModelB(const pork::ProofResult& modelB, bool fits = true, bool otherBound = false) {
+  FunctionFacts a = fn("a");
+  a.c->value().assumptions = {"std::vector size <= 16"};
+  a.c->value().harnessBounded = true;
+  a.c->value().sizeBound = 16;
+  a.c->value().widePrefix = "<wide>";
+  a.c->value().wideBound = 32;
+  a.c->value().vectorB = fits;
+  a.c->value().boundedB = otherBound;
+  FactsMap facts{{a.usr, a}};
+  ModelBRun out;
+  out.verdicts = {{a.usr, Verdict::stone()}};
+  ModelBProver prover;
+  prover.modelB = modelB;
+  // an error in the second proof shows whether it ran
+  prover.wide = std::vector<ProofFailure>{{"division by zero", "x.cpp", 9, ""}};
+  pork::silver(facts, out.verdicts, prover);
+  out.modelBRuns = prover.modelBRuns;
+  return out;
+}
+
+}  // namespace
+
+TEST(Silver, ModelBProofRemovesTheBound) {
+  auto r = runModelB(std::vector<ProofFailure>{});
+  const Verdict& v = r.verdicts.at("usr:a");
+  EXPECT_EQ(r.modelBRuns, 1u);
+  EXPECT_EQ(v.kind, Verdict::Kind::silver);
+  EXPECT_EQ(v.sizeBound, 0u);
+  EXPECT_TRUE(v.assumptions.contains("std::vector size <= PTRDIFF_MAX / element size"));
+  EXPECT_FALSE(v.assumptions.contains("std::vector size <= 16"));
+}
+
+TEST(Silver, ModelBKeepsAnotherBound) {
+  auto r = runModelB(std::vector<ProofFailure>{}, true, true);
+  const Verdict& v = r.verdicts.at("usr:a");
+  // no proof in model B; the second proof runs, and its error takes the verdict back
+  EXPECT_EQ(r.modelBRuns, 0u);
+  EXPECT_EQ(v.kind, Verdict::Kind::stone);
+  EXPECT_NE(v.reason.find("above --vector-bound"), std::string::npos);
+}
+
+TEST(Silver, ModelBErrorTakesSilverBack) {
+  auto r = runModelB(std::vector<ProofFailure>{{"arithmetic overflow on signed -", "x.cpp", 4, ""}});
+  const Verdict& v = r.verdicts.at("usr:a");
+  EXPECT_EQ(v.kind, Verdict::Kind::stone);
+  EXPECT_NE(v.reason.find("(with a std::vector of any size)"), std::string::npos);
+}
+
+TEST(Silver, ModelBFindingOfTheModelLeavesTheVerdict) {
+  for (const std::string& d : {std::string(pork::kLoopBoundFailure) + "64 iterations (raise --unwind)",
+                               std::string("pork: an operation of model A in model B")}) {
+    auto r = runModelB(std::vector<ProofFailure>{{d, "x.cpp", 4, ""}});
+    const Verdict& v = r.verdicts.at("usr:a");
+    // the bounded verdict stands, and the second proof runs as before
+    EXPECT_EQ(v.kind, Verdict::Kind::stone) << d;
+    EXPECT_NE(v.reason.find("above --vector-bound"), std::string::npos) << d;
+  }
+}
+
+TEST(Silver, ModelBOnlyWhenEveryPartFits) {
+  auto r = runModelB(std::vector<ProofFailure>{}, false);
+  EXPECT_EQ(r.modelBRuns, 0u);
+}
+
 TEST(Silver, SecondProofThatHoldsAddsNothing) {
   auto v = runWide(std::vector<ProofFailure>{});
   EXPECT_EQ(v.at("usr:a").kind, Verdict::Kind::silver);
