@@ -2327,7 +2327,10 @@ class Checker {
   }
 
   Reason rangeFor(const CXXForRangeStmt& rf) {
-    if (rf.getInit() != nullptr) return "range-for with an init statement";
+    // STN-35: the init statement (`for (auto v = make(); int x : v)`) runs
+    // once before the loop, as a statement of its own in a block around it.
+    if (const Stmt* init = rf.getInit())
+      if (auto r = stmt(init)) return r;
     if (auto r = destroyed(rf.getLoopVariable()->getType())) return r;  // STN-68: varje varv
     const Expr* range = rf.getRangeInit();
     const CXXRecordDecl* rd = range->getType()->getAsCXXRecordDecl();
@@ -2340,7 +2343,7 @@ class Checker {
     bool span = types_.isLoanValue(range->getType()) &&
                 (!types_.isValueType(range->getType()) || (rd != nullptr && TypeRules::isGslPointerRecord(*rd)));
     std::string tmpl = spec ? spec->getSpecializedTemplate()->getQualifiedNameAsString() : "";
-    bool sequence = tmpl == "std::vector" || tmpl == "std::array" ||
+    bool sequence = tmpl == "std::vector" || tmpl == "std::array" || tmpl == "std::list" || tmpl == "std::deque" ||
                     (tmpl == "std::basic_string" && spec->getTemplateArgs()[0].getAsType()->isCharType());
     bool associative = tmpl == "std::map" || tmpl == "std::set";
     // STN-75: en ägd array som namnges direkt; loopen går över dess element
