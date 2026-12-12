@@ -3098,7 +3098,7 @@ class LoanChecker {
       // en lokal utström (STN-170 del 1): dess dynamiska typ är std:s egen,
       // och den håller inget ur programmet (ovan).
       if (const CXXRecordDecl* rd = type->getAsCXXRecordDecl();
-          rd && rd->hasDefinition() && rd->isPolymorphic() && localAnyStream(o.e).empty())
+          rd && rd->hasDefinition() && rd->isPolymorphic() && localAnyStream(o.e).empty() && !ownedPolymorphic(o.e))
         port = true;
       for (const PlaceRef& r : held)
         if (const auto* f = dyn_cast_or_null<FieldDecl>(r.place.root.decl); f && r.place.root.kind == Root::referent)
@@ -4906,6 +4906,24 @@ class LoanChecker {
     const auto* p = dr != nullptr ? dyn_cast<ParmVarDecl>(dr->getDecl()) : nullptr;
     if (p == nullptr || p->getDeclContext() != &fd_ || !unassignedParam(fd_, *p)) return nullptr;
     return p;
+  }
+
+  // the object a std::unique_ptr<B> owns (`p->f()`, `(*p).f()`). Stone
+  // allows unique_ptr<B> only for a polymorphic base whose fields are value
+  // types, and the conversion from unique_ptr<D> only for a D with value
+  // fields only (LocalCheck): it holds no port, so a call on it reaches none.
+  static bool ownedPolymorphic(const Expr* e) {
+    const auto* oc = dyn_cast<CXXOperatorCallExpr>(e->IgnoreParenImpCasts());
+    if (oc == nullptr || oc->getNumArgs() < 1 ||
+        (oc->getOperator() != OO_Arrow && oc->getOperator() != OO_Star))
+      return false;
+    QualType owner = oc->getArg(0)->getType().getNonReferenceType();
+    if (!isUniquePtr(owner)) return false;
+    const auto* sp = dyn_cast_or_null<ClassTemplateSpecializationDecl>(owner.getCanonicalType()->getAsCXXRecordDecl());
+    if (sp == nullptr || sp->getTemplateArgs().size() < 1) return false;
+    const CXXRecordDecl* b = sp->getTemplateArgs()[0].getAsType()->getAsCXXRecordDecl();
+    const CXXDestructorDecl* d = b != nullptr && b->hasDefinition() ? b->getDefinition()->getDestructor() : nullptr;
+    return d != nullptr && d->isVirtual();
   }
 
   // Ett pekarargument till en funktion som avrefererar det (STN-112): kanske

@@ -575,6 +575,34 @@ class TypeRules {
     return true;
   }
 
+  // a polymorphic base B that a std::unique_ptr<B> may own: a virtual
+  // destructor (delete through B is defined, [expr.delete]/3), no virtual
+  // bases, not in a system header, every field in it and its bases a value
+  // type. B may be abstract. What the pointer owns is a class D made by
+  // make_unique<D> and converted to unique_ptr<B>; that conversion requires D
+  // to be a polymorphic value (polymorphicValue, checked in LocalCheck).
+  bool polymorphicBase(QualType t) {
+    const CXXRecordDecl* rd = t.getCanonicalType()->getAsCXXRecordDecl();
+    if (rd == nullptr || t.getCanonicalType().isVolatileQualified() || !rd->hasDefinition()) return false;
+    rd = rd->getDefinition();
+    const CXXDestructorDecl* d = rd->getDestructor();
+    if (!rd->isPolymorphic() || d == nullptr || !d->isVirtual()) return false;
+    std::vector<const CXXRecordDecl*> todo{rd};
+    while (!todo.empty()) {
+      const CXXRecordDecl* c = todo.back();
+      todo.pop_back();
+      if (c->getASTContext().getSourceManager().isInSystemHeader(c->getLocation())) return false;
+      for (const FieldDecl* f : c->fields())
+        if (whyNotValue(f->getType())) return false;
+      for (const CXXBaseSpecifier& b : c->bases()) {
+        const CXXRecordDecl* base = b.getType()->getAsCXXRecordDecl();
+        if (base == nullptr || !base->hasDefinition() || b.isVirtual()) return false;
+        todo.push_back(base->getDefinition());
+      }
+    }
+    return true;
+  }
+
   // Lånar resultatet av ett std-anrop bara objektet (eller första argumentet
   // för en fri funktion)? Enligt std-sammanfattningarna (summaries/std.txt):
   // effekterna access, writeAccess och insert. Utan sammanfattningar: nej.
@@ -1495,6 +1523,14 @@ class TypeRules {
       QualType element = a.getAsType()->getAsArrayTypeUnsafe()->getElementType();
       if (auto w = whyNotValue(element))
         return "template argument " + typeName(a.getAsType()) + " of " + owner + " is not a value type" + *w;
+      return std::nullopt;
+    }
+    // std::unique_ptr<B> for a polymorphic base B with a virtual
+    // destructor. Destroying it runs the destructor of whatever class D the
+    // pointer owns: "dispatch B::~B".
+    if ((tmpl == "std::unique_ptr" || tmpl == "std::default_delete") && polymorphicBase(a.getAsType())) {
+      const CXXRecordDecl* rd = a.getAsType()->getAsCXXRecordDecl()->getDefinition();
+      assumed_.insert("dispatch " + rd->getDestructor()->getQualifiedNameAsString());
       return std::nullopt;
     }
     // STN-160: en observerande pekare (lånevärde, STN-39/112) som element i
@@ -4701,8 +4737,10 @@ class Checker {
       return std::string("expression of type ") + types_.typeName(e->getType()) + " (" +
              e->getStmtClassName() + ")";
 
-    if (const auto* ce = dyn_cast<CXXConstructExpr>(e))
+    if (const auto* ce = dyn_cast<CXXConstructExpr>(e)) {
       if (auto r = polymorphicCopy(*ce)) return r;
+      if (auto r = polymorphicOwnerConversion(*ce)) return r;
+    }
     if (isa<IntegerLiteral, FloatingLiteral, CXXBoolLiteralExpr, CharacterLiteral,
             ImplicitValueInitExpr, CXXScalarValueInitExpr>(e))
       return std::nullopt;
@@ -7259,6 +7297,32 @@ class Checker {
     const CXXRecordDecl* cls = ctor->getParent();
     if (!ctor->isCopyOrMoveConstructor() || !cls->isPolymorphic() || ce.getNumArgs() < 1) return std::nullopt;
     return polymorphicSource(*cls, ce.getArg(0));
+  }
+
+  // std::unique_ptr<D> converted to std::unique_ptr<B> (also a
+  // converting assignment): D must be a polymorphic value, so the
+  // owned object has value fields only and a virtual destructor.
+  static const CXXRecordDecl* uniquePointee(QualType t) {
+    const auto* sp = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
+        t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
+    if (sp == nullptr || sp->getSpecializedTemplate()->getQualifiedNameAsString() != "std::unique_ptr" ||
+        sp->getTemplateArgs().size() < 1 || sp->getTemplateArgs()[0].getKind() != TemplateArgument::Type)
+      return nullptr;
+    return sp->getTemplateArgs()[0].getAsType()->getAsCXXRecordDecl();
+  }
+  Reason ownerConversion(QualType to, const Expr* from) {
+    const CXXRecordDecl* b = uniquePointee(to);
+    const CXXRecordDecl* d = uniquePointee(from->getType());
+    if (b == nullptr || d == nullptr || b->getCanonicalDecl() == d->getCanonicalDecl() || !b->isPolymorphic())
+      return std::nullopt;
+    if (types_.polymorphicValue(types_.context().getCanonicalTagType(d))) return std::nullopt;
+    return "converts std::unique_ptr<" + d->getQualifiedNameAsString() + "> to std::unique_ptr<" +
+           b->getQualifiedNameAsString() + ">, and " + d->getQualifiedNameAsString() +
+           " is not a polymorphic value (value fields only, a virtual destructor, STN-69)";
+  }
+  Reason polymorphicOwnerConversion(const CXXConstructExpr& ce) {
+    if (ce.getNumArgs() < 1) return std::nullopt;
+    return ownerConversion(ce.getType(), ce.getArg(0));
   }
 
   // The same for an assignment to a local polymorphic value (`s = sq;`).

@@ -268,6 +268,19 @@ rejected unless T has a virtual destructor: the owner later deletes the U
 object as a T ([expr.delete]/3). `std::make_unique` runs T's constructor (STN-67), destruction
 runs T's destructor (STN-68), and `*p`, `p->` and `get()` borrow the owned
 object (STN-62).
+`std::unique_ptr<B>` for a polymorphic class B shall be a value type
+when B has a virtual destructor, no virtual bases, is not in a system header
+and every field of B and its bases is a value type; B may be abstract. The
+verdict carries `dispatch B::~B`: destroying the owner runs the destructor of
+the class it owns. A conversion from `std::unique_ptr<D>` to
+`std::unique_ptr<B>` shall be allowed only when D is a polymorphic value
+(STN-50: value fields only, in it and its bases, a virtual destructor
+or final), so the owned object holds nothing outside itself and a call on it
+(`p->f()`, `(*p).f()`, a dispatch assumption as through a reference)
+reaches no port: the loan model does not treat it as one (STN-54). Without
+a virtual destructor `std::unique_ptr<B>` stays rejected (the template
+argument is not a value type). Emptiness is as for any std::unique_ptr
+(STN-89).
 
 STN-106  RAII: an owning pointer field
 A field `T* f` (or `const T* f`) of a class C shall be an owning field, and
