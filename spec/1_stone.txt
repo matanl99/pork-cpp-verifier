@@ -1035,9 +1035,10 @@ STN-28  Temporaries as reference arguments  [allows]
 A temporary passed to a reference parameter shall not count as aliasing or
 as a side effect.
 
-STN-29  String literal arguments
-A string literal shall be allowed only where it is constant text that the
-callee reads or copies:
+STN-29  String literals
+An ordinary string literal is constant text in static storage, which lives
+for the whole program and is never written. A string literal shall be
+allowed only where it is such text that is read or copied:
 (a) passed directly to a `const char*` parameter. This covers the
     conversions that end in one: a std::string or std::string_view built
     from the literal, `s == "abc"` and `"x: " + s`;
@@ -1055,9 +1056,27 @@ callee reads or copies:
     whose error type is std::string (a string of its own) or `const char*`
     (`std::unexpected("text")`: a pointer to the literal's static
     storage, which outlives every function); a std::expected with a
-    std::string error copies the text.
-No other use of the array a literal denotes (`&"abc"[0]`). Other pointers,
-`nullptr` among them, are loan values (STN-39, STN-19).
+    std::string error copies the text;
+(e) an ordinary literal as the value of a `const char*` (also `auto`): a
+    local variable initialized with it or assigned it, a return value, and
+    a field's initial value (STN-172). The pointer is not null (STN-112)
+    and borrows static storage, so it may outlive the function; after it
+    is assigned something else, that value's loans and nullness apply
+    (`p = nullptr` makes `*p` rejected). Arithmetic and ordering on it
+    stay rejected and `==` compares addresses (STN-39);
+(f) an ordinary literal read by index or with the address of an element
+    (`"0123456789abcdef"[v & 15]`, `&"abc"[0]`): its size is known, and
+    whether the index is inside is Silver's question, as for every other
+    array (STN-75). Silver does not translate a string literal yet
+    (`not silver: cannot translate to C: expression '"abc"' ... is not
+    supported (StringLiteral)`).
+A literal choice (STN-170: `b ? "yes" : "no"`, each branch an ordinary
+literal or a literal choice) is allowed wherever an ordinary literal is
+allowed as a pointer, in (a) and (e): every branch is such text, whatever
+the lengths of the branches. A wide, UTF-8, UTF-16 or UTF-32 literal is
+none of the above: its decay and its indexing are rejected (`unsupported
+cast: ArrayToPointerDecay`). Other pointers, `nullptr` among them, are loan
+values (STN-39, STN-19).
 
 STN-30  Default arguments
 A default argument shall be analysed at the call site, as part of the
@@ -3337,9 +3356,10 @@ an ordinary string literal (`data_("")`, `const char* text = "none";`), or
 a `constexpr const char* const` variable whose initializer is such a
 literal or nullptr (`m_start = s_empty`). The pointer borrows static
 storage that lives for the whole program and is never written.
-Elsewhere a literal is a pointer only as an argument (STN-112); the decay
-of any other array (a local array, a non-const static array) is rejected
-as before (`unsupported cast: ArrayToPointerDecay`).
+A literal as a pointer elsewhere (a local, a return value, an index): STN-29.
+The decay of any other array (a local array, a non-const static array) to
+a pointer is rejected (`unsupported cast: ArrayToPointerDecay`), except a
+char array read as a C string in output (STN-170).
 A field shall not be given a pointer into the object itself (`this`, `&m`
 for a member m, or what a member borrows): a copy would borrow the
 original (`not-stone: initializer of 'f' uses *this`, `stores a loan of
