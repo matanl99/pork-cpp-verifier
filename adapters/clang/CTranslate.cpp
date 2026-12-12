@@ -1048,6 +1048,9 @@ class Translator {
       std::string guard = "PORK_HOLDS_" + out_.name;
       holds = "#ifndef " + guard + "\n#define " + guard + "\n_Bool " + out_.name + "__holds(" + params + ")\n{\n  return " +
               (all.empty() ? "1" : all) + ";\n}\n#endif\n";
+      // Declared with the prototype: a loop calls it before the definition
+      // or contract (ESBMC refuses an implicit declaration).
+      out_.prototype += "_Bool " + out_.name + "__holds(" + params + ");\n";
     }
     out_.definition = lambdaDefs_ + holds + define(out_.name, false);
 
