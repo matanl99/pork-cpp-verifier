@@ -829,6 +829,10 @@ struct State : std::map<const VarDecl*, std::set<int>, SrcLess> {
   // en kontroll, eller en span ur ett icke-tomt objekt). Bara för data(): en
   // ändring av platsen glömmer det (LoanChecker::forgetChanged).
   std::set<Place> nonEmpty;
+  // vector, deque and list whose last element is known non-empty (a
+  // push_back or emplace_back of a non-empty owner, nothing changed since):
+  // `c.back()` is that element. Forgotten like nonEmpty.
+  std::set<Place> backFull;
   bool operator==(const State&) const = default;
 };
 
@@ -910,6 +914,8 @@ class LoanChecker {
             else std::erase_if(s.full, [&](const Place& f) { return !e.full.contains(f); });
             if (first) s.nonEmpty = e.nonEmpty;
             else std::erase_if(s.nonEmpty, [&](const Place& f) { return !e.nonEmpty.contains(f); });
+            if (first) s.backFull = e.backFull;
+            else std::erase_if(s.backFull, [&](const Place& f) { return !e.backFull.contains(f); });
             first = false;
           }
       if (kb && entering) assertEntry_[*kb] = std::move(*entering);
@@ -992,6 +998,7 @@ class LoanChecker {
     s.emptied.insert(old.emptied.begin(), old.emptied.end());
     std::erase_if(s.full, [&](const Place& f) { return !old.full.contains(f); });
     std::erase_if(s.nonEmpty, [&](const Place& f) { return !old.nonEmpty.contains(f); });
+    std::erase_if(s.backFull, [&](const Place& f) { return !old.backFull.contains(f); });
     s.outsideEmpty = s.outsideEmpty || old.outsideEmpty;
     s.externalEmpty = s.externalEmpty || old.externalEmpty;
   }
@@ -3770,6 +3777,9 @@ class LoanChecker {
           if (newEmpty && !args.empty() && !isUniquePtr(el) &&
               std::ranges::none_of(args, [&](const Operand* a) { return containsUnique(a->e->getType()); }))
             parts = constructorEmptyParts(el);
+          // the element appended last is the one just given.
+          if (!newEmpty && appendsAtBack(call, fd))
+            for (const PlaceRef& r : w.places) pushedBack_.push_back(norm(r.place));
           if (newEmpty)
             for (const PlaceRef& r : w.places) {
               Place n = opened(norm(r.place));
@@ -3874,6 +3884,7 @@ class LoanChecker {
       // kontextreferens); en vakt före anropet gäller inte efter det.
       std::erase_if(s.full, [](const Place& f) { return external(f.root); });
       std::erase_if(s.nonEmpty, [](const Place& f) { return external(f.root); });
+      std::erase_if(s.backFull, [](const Place& f) { return external(f.root); });
       s.externalEmpty = true;
     }
     // insert(p, x): skrivningen genom positionen flyttar också bara elementen.
@@ -5222,6 +5233,7 @@ class LoanChecker {
       return knownNonEmpty(mc->getImplicitObjectArgument(), s) ? Null::no : Null::maybe;
     if (const auto* mc = dyn_cast<CXXMemberCallExpr>(e)) {
       if (libraryRuleImpl(ctx_.lib, mc->getMethodDecl()).resultNullIfEmpty) {
+        if (backKnownFull(mc->getImplicitObjectArgument(), s)) return Null::no;
         // Som requireFull: kanske tom = kanske null; varken känd full eller
         // tom (en parameter) = antas inte tom vid ingången, ett krav.
         Null out = Null::no;
@@ -5520,7 +5532,8 @@ class LoanChecker {
     }
     if (const auto* mc = dyn_cast<CXXMemberCallExpr>(x);
         mc != nullptr && libraryRuleImpl(ctx_.lib, mc->getMethodDecl()).resultNullIfEmpty) {
-      requireFull(trackedPlaces(mc->getImplicitObjectArgument(), s), at, s);
+      if (!backKnownFull(mc->getImplicitObjectArgument(), s))
+        requireFull(trackedPlaces(mc->getImplicitObjectArgument(), s), at, s);
       return;
     }
     if (types_.owningFields().owningMember(x) != nullptr) {
@@ -5636,10 +5649,49 @@ class LoanChecker {
   // ur ett icke-tomt objekt är icke-tom (lånet håller objektet oförändrat
   // medan den används, G2).
   std::vector<Place> changed_;
+  std::vector<Place> pushedBack_;  // set by callEffects, applied by afterStmt
+
+  // `c.push_back(x)` or `c.emplace_back(...)` on a std::vector, deque
+  // or list: the new element is c.back().
+  static bool backContainer(const CXXRecordDecl* rd) {
+    if (rd == nullptr) return false;
+    const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd);
+    if (spec == nullptr || !inStd(*rd)) return false;
+    std::string n = spec->getSpecializedTemplate()->getQualifiedNameAsString();
+    return n == "std::vector" || n == "std::deque" || n == "std::list" || n == "std::__cxx11::list";
+  }
+  static bool appendsAtBack(const Expr* call, const FunctionDecl* fd) {
+    const auto* md = dyn_cast_or_null<CXXMethodDecl>(fd);
+    if (md == nullptr || !isa<CXXMemberCallExpr>(call) || !md->getIdentifier()) return false;
+    return (md->getName() == "push_back" || md->getName() == "emplace_back") && backContainer(md->getParent());
+  }
+  // `c.back()` where c's last element is known non-empty.
+  bool backKnownFull(const Expr* e, const State& s) {
+    const auto* mc = dyn_cast<CXXMemberCallExpr>(e->IgnoreParenImpCasts());
+    if (mc == nullptr || mc->getMethodDecl() == nullptr || !mc->getMethodDecl()->getIdentifier() ||
+        mc->getMethodDecl()->getName() != "back" || !backContainer(mc->getMethodDecl()->getParent()))
+      return false;
+    std::vector<Place> ps = trackedPlaces(mc->getImplicitObjectArgument(), s);
+    return !ps.empty() && std::ranges::all_of(ps, [&](const Place& p) { return s.backFull.contains(norm(p)); });
+  }
+
   void afterStmt(const Stmt* st, State& s) {
-    if (s.nonEmpty.empty() && !isa<DeclStmt>(st)) return;
-    auto forget = [&](const Place& c) { std::erase_if(s.nonEmpty, [&](const Place& p) { return overlap(c, p); }); };
+    std::vector<Place> pushed = std::move(pushedBack_);
+    pushedBack_.clear();
+    if (s.nonEmpty.empty() && s.backFull.empty() && pushed.empty() && !isa<DeclStmt>(st)) return;
+    auto forget = [&](const Place& c) {
+      std::erase_if(s.nonEmpty, [&](const Place& p) { return overlap(c, p); });
+      std::erase_if(s.backFull, [&](const Place& p) { return overlap(c, p); });
+    };
     for (const Place& c : changed_) forget(norm(c));
+    // after everything the statement changed is forgotten.
+    struct Pushed {
+      std::vector<Place>& to;
+      State& s;
+      ~Pushed() {
+        for (const Place& p : to) s.backFull.insert(p);
+      }
+    } apply{pushed, s};
     auto operands = [&](const FunctionDecl* fd, const Expr* object, llvm::ArrayRef<const Expr*> args) {
       const LoanRule rule = fd != nullptr ? libraryRuleImpl(ctx_.lib, fd) : LoanRule{};
       bool std = fd != nullptr && (inStd(*fd) || sm_.isInSystemHeader(fd->getLocation()));
@@ -5825,8 +5877,10 @@ class LoanChecker {
     if (it == assertEntry_.end()) {
       e.full.clear();  // ingången inte sedd än (första varvet): inget säkert
       e.nonEmpty.clear();
+      e.backFull.clear();
       return;
     }
+    e.backFull.clear();  // not followed through an assert
     std::erase_if(e.full, [&](const Place& f) { return !it->second.full.contains(f); });
     std::erase_if(e.nonEmpty, [&](const Place& f) { return !it->second.nonEmpty.contains(f); });
     e.empty.insert(it->second.empty.begin(), it->second.empty.end());
@@ -5968,7 +6022,8 @@ class LoanChecker {
       // unique_ptr, resultatets tillstånd.
       const LoanRule lrule = libraryRuleImpl(ctx_.lib, fd);
       const Summary* own = ownSummary(fd);
-      if (lrule.nonEmpty && !ops.empty() && ops.front().object) requireFull(trackedPlaces(ops.front().e, s), st, s);
+      if (lrule.nonEmpty && !ops.empty() && ops.front().object && !backKnownFull(ops.front().e, s))
+        requireFull(trackedPlaces(ops.front().e, s), st, s);
       const auto* assign = dyn_cast<CXXOperatorCallExpr>(c);
       // En implicit kopierings- eller flyttilldelning av en klass med en
       // unique_ptr: som för konstruktorn förs tillståndet över fält för fält,

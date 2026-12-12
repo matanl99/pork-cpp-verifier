@@ -1811,7 +1811,11 @@ are kept, so a function that was accepted without one gets no condition; a std f
 code, so a `std::unique_ptr` argument itself is not checked there. The
 elements of a container are one place (`v[*]`): a check of one element says
 nothing about another, so an element is made non-empty only through a
-reference bound to it (`auto& p = v[i]; if (p) ...`). The library facts are
+reference bound to it (`auto& p = v[i]; if (p) ...`). One more element is known: after
+`c.push_back(x)` or `c.emplace_back(...)` on a std::vector, std::deque or
+std::list with an owner that is not empty, `c.back()` is that owner and is
+non-empty until c is changed again (any call that may change c, a write to
+an element, or a path through an assert). The library facts are
 data in summaries/std.txt (`nonEmpty`, `resultNonEmpty`, `resultNullIfEmpty`,
 `keepsElements`, `insertsArguments`, `swaps`). Observing pointer parameters
 (STN-112) are followed the same way, as "may be null".
