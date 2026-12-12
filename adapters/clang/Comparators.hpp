@@ -194,10 +194,14 @@ inline std::optional<std::string> invalidOrdering(clang::QualType t) {
 
 // Jämförarens plats bland templateargumenten för en ordnad behållare, eller
 // -1: std::set/multiset<K, Compare>, std::map/multimap<K, V, Compare>,
-// std::priority_queue<T, C, Compare>.
+// std::priority_queue<T, C, Compare>, std::flat_set/flat_multiset<K, Compare>,
+// std::flat_map/flat_multimap<K, V, Compare>.
 inline int orderingArgument(const std::string& tmpl) {
-  if (tmpl == "std::set" || tmpl == "std::multiset") return 1;
-  if (tmpl == "std::map" || tmpl == "std::multimap" || tmpl == "std::priority_queue") return 2;
+  if (tmpl == "std::set" || tmpl == "std::multiset" || tmpl == "std::flat_set" || tmpl == "std::flat_multiset")
+    return 1;
+  if (tmpl == "std::map" || tmpl == "std::multimap" || tmpl == "std::priority_queue" || tmpl == "std::flat_map" ||
+      tmpl == "std::flat_multimap")
+    return 2;
   return -1;
 }
 

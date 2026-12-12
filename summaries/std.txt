@@ -54,6 +54,10 @@ owner operator[] operator* operator-> : access
 # rehasha, och då blir bara iteratorerna ogiltiga (STN-95, nedan).
 owner std::map::operator[] : insert
 owner std::unordered_map::operator[] : insert invalidatesIterators
+# [flat.map.access]: operator[] of a flat_map inserts into sorted
+# vectors, which moves every element: the cautious default, as for any
+# other change of a flat container (insert, emplace, erase, try_emplace).
+owner std::flat_map::operator[] std::_Flat_map_impl::operator[] : writeAccess
 owner size empty capacity max_size count contains has_value index length : reads
 owner compare c_str starts_with ends_with get_allocator key_comp value_comp : reads
 # [optional.observe]: value_or läser *this. Raden säger inget om v: U&& skickas

@@ -742,6 +742,8 @@ class TypeRules {
 
   // STN-133: `m[k]` på std::map/unordered_map: en icke-const std-metod som
   // ger T& in i objektet och som std.txt säger sätter in (insert).
+  // std::flat_map (writeAccess: the insert moves the elements, so the loan
+  // model ends every loan into the object).
   bool libraryInsertingAccessor(const FunctionDecl& fd) const {
     const auto* md = dyn_cast<CXXMethodDecl>(&fd);
     if (summaries_ == nullptr || md == nullptr || !md->isInstance() || md->isConst() ||
@@ -749,7 +751,7 @@ class TypeRules {
         !md->getASTContext().getSourceManager().isInSystemHeader(md->getLocation()))
       return false;
     LoanRule rule = libraryRule(*summaries_, &fd);
-    return !rule.origin.empty() && rule.effect == LoanEffect::insert;
+    return !rule.origin.empty() && (rule.effect == LoanEffect::insert || rule.effect == LoanEffect::writeAccess);
   }
 
   // STN-134: resultatet håller argumenten själva (back_inserter).
@@ -2683,8 +2685,11 @@ class Checker {
     // pair<const K, V> or K; no element moves while the loop runs).
     bool mapLike = tmpl == "std::map" || tmpl == "std::multimap" || tmpl == "std::unordered_map" ||
                    tmpl == "std::unordered_multimap";
+    // a flat_set keeps its keys in a sorted container; the loop reads
+    // them through const iterators. (Not flat_map: its elements are pairs of
+    // references, made on the fly.)
     bool associative = mapLike || tmpl == "std::set" || tmpl == "std::multiset" || tmpl == "std::unordered_set" ||
-                       tmpl == "std::unordered_multiset";
+                       tmpl == "std::unordered_multiset" || tmpl == "std::flat_set" || tmpl == "std::flat_multiset";
     // STN-75: en ägd array som namnges direkt; loopen går över dess element
     // (inga anrop: början och slut är adresser i arrayen).
     bool array = isOwnedArrayName(range);
@@ -6480,6 +6485,95 @@ class Checker {
     return names.contains(n) || ((n.ends_with('f') || n.ends_with('l')) && names.contains(n.substr(0, n.size() - 1)));
   }
 
+  // The class template (or class) a method of the library belongs to.
+  static std::string templateOfParent(const CXXMethodDecl& m) {
+    const CXXRecordDecl* cls = m.getParent();
+    if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(cls))
+      return spec->getSpecializedTemplate()->getQualifiedNameAsString();
+    return cls->getQualifiedNameAsString();
+  }
+
+  static QualType bareType(QualType t) { return t.getNonReferenceType().getCanonicalType().getUnqualifiedType(); }
+
+  // std operations in the built-in trust whose contract is narrow (a
+  // precondition that breaks into undefined behaviour), or that would put a
+  // loan where the loan model cannot follow it. The wide forms stay trusted.
+  Reason narrowStdContract(const FunctionDecl& callee) {
+    const auto* m = dyn_cast<CXXMethodDecl>(&callee);
+    const std::string cls = m != nullptr ? templateOfParent(*m) : "";
+    const std::string shown = trustName(callee);
+    // [flat.set.cons], [flat.map.cons], [flat.map.modifiers]: with
+    // sorted_unique or sorted_equivalent, and in replace(), the containers
+    // must already be sorted (and unique); flat_map(keys, values) needs keys
+    // and values of the same length.
+    bool flatMap = cls == "std::flat_map" || cls == "std::flat_multimap" || cls == "std::_Flat_map_impl";
+    bool flat = flatMap || cls == "std::flat_set" || cls == "std::flat_multiset" || cls == "std::_Flat_set_impl";
+    if (flat) {
+      for (const ParmVarDecl* p : callee.parameters())
+        if (const CXXRecordDecl* t = bareType(p->getType())->getAsCXXRecordDecl()) {
+          std::string n = t->getQualifiedNameAsString();
+          if (n == "std::sorted_unique_t" || n == "std::sorted_equivalent_t")
+            return "calls '" + shown + "' with " + n.substr(0, n.size() - 2) +
+                   " (the input must already be sorted; a precondition Stone does not check)";
+        }
+      if (m->getNameAsString() == "replace")
+        return "calls '" + shown + "' (the new containers must be sorted" + (flatMap ? " and of the same length" : "") +
+               "; a precondition Stone does not check)";
+      const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(m->getParent());
+      if (flatMap && isa<CXXConstructorDecl>(m) && spec != nullptr && spec->getTemplateArgs().size() > 4 &&
+          callee.getNumParams() >= 2) {
+        QualType keys = bareType(spec->getTemplateArgs()[3].getAsType());
+        QualType values = bareType(spec->getTemplateArgs()[4].getAsType());
+        if (bareType(callee.getParamDecl(0)->getType()) == keys && bareType(callee.getParamDecl(1)->getType()) == values)
+          return "calls '" + shown + "' with separate keys and values (they must have the same length; a "
+                 "precondition Stone does not check)";
+      }
+    }
+    // [any.nonmembers]: any_cast of a pointer gives a pointer, null on the
+    // wrong type. The type that std::any holds, or that any_cast takes out,
+    // must be a value without loans: the loan model does not follow a loan
+    // into std::any (`a = std::string_view(s)`).
+    std::string fn = callee.getQualifiedNameAsString();
+    bool anyCast = fn == "std::any_cast";
+    if (cls == "std::any" || anyCast || fn == "std::make_any") {
+      if (anyCast)
+        for (const ParmVarDecl* p : callee.parameters())
+          if (p->getType()->isPointerType())
+            return std::string("calls std::any_cast with a pointer (it gives a pointer, null on the wrong type)");
+      if (const TemplateArgumentList* ta = callee.getTemplateSpecializationArgs();
+          ta != nullptr && ta->size() > 0 && (*ta)[0].getKind() == TemplateArgument::Type) {
+        QualType t = bareType((*ta)[0].getAsType());
+        if (const CXXRecordDecl* rd = t->getAsCXXRecordDecl(); rd != nullptr && rd->getQualifiedNameAsString() == "std::any")
+          return std::nullopt;
+        if (types_.isLoanValue(t))
+          return "std::any with " + types_.typeName(t) + ", which borrows (the loan model does not follow a loan into "
+                 "std::any)";
+        if (auto w = types_.whyNotValue(t)) return "std::any with " + types_.typeName(t) + *w;
+        // std::any copies and destroys the value through its manager, a
+        // function pointer that the scan of the library's code does not
+        // follow: the program's copy, move and destructor are callees here.
+        if (auto r = destroyed(t)) return r;
+        if (const CXXRecordDecl* rd = t->getAsCXXRecordDecl(); rd != nullptr && rd->hasDefinition())
+          for (const CXXConstructorDecl* c : rd->getDefinition()->ctors())
+            if ((c->isCopyConstructor() || c->isMoveConstructor()) && !c->isTrivial() && !c->isDeleted())
+              if (auto r = recordUserCode(*c)) return r;
+      }
+    }
+    // [unord.hash]: std::hash of a scalar or a string is std's own code; for
+    // other types it may call the program's hash, which the trust does not
+    // cover.
+    if (m != nullptr && m->getNameAsString() == "operator()" && cls == "std::hash") {
+      const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(m->getParent());
+      QualType t = spec != nullptr && spec->getTemplateArgs().size() > 0 &&
+                           spec->getTemplateArgs()[0].getKind() == TemplateArgument::Type
+                       ? bareType(spec->getTemplateArgs()[0].getAsType())
+                       : QualType();
+      if (t.isNull() || !t->isScalarType())
+        return "calls '" + shown + "' (std::hash is trusted for scalars and strings only)";
+    }
+    return std::nullopt;
+  }
+
   Reason recordCallee(const FunctionDecl& callee, bool dispatch = false) {
     // [time.clock]: now() of steady_clock, system_clock (and
     // high_resolution_clock, an alias of one of them) reads the system's
@@ -6508,6 +6602,8 @@ class Checker {
         return std::nullopt;
       }
     }
+    if (inSystemHeader(callee))
+      if (auto r = narrowStdContract(callee)) return r;
     // Operationer på std-iteratorer och -vyer ([[gsl::Pointer]]: *, ->, ++,
     // ==, ...) registreras inte, som i range-for: deras låneeffekter står i
     // std-sammanfattningarna och kontrolleras av lånemodellen.

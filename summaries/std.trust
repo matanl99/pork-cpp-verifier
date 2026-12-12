@@ -249,6 +249,31 @@ std::chrono::year_month_day_last::*
 std::chrono::year_month_weekday::*
 std::chrono::year_month_weekday_last::*
 std::chrono::last_spec::*
+# [unord.hash]: std::hash of a scalar (LocalCheck checks the type)
+# and of the strings. The program's own specializations are its code.
+std::hash::operator()
+std::__str_hash_base::operator()
+# [any.class]: std::any holds one value; LocalCheck allows only a value
+# without loans in it or out of it, and not any_cast of a pointer. any_cast
+# of the wrong type throws bad_any_cast.
+type std::any
+std::any::*
+std::any_cast
+std::make_any
+# [flat.set], [flat.map]: sorted containers over std::vector (the members
+# are declared in _Flat_set_impl and _Flat_map_impl). The loan model treats
+# them as owners. LocalCheck rejects the narrow forms: sorted_unique and
+# sorted_equivalent, replace(), and flat_map(keys, values).
+type std::flat_set
+std::flat_set::*
+type std::flat_multiset
+std::flat_multiset::*
+std::_Flat_set_impl::*
+type std::flat_map
+std::flat_map::*
+type std::flat_multimap
+std::flat_multimap::*
+std::_Flat_map_impl::*
 
 # --- Iteratorer (libstdc++-namn) -----------------------------------------
 type std::__normal_iterator

@@ -300,8 +300,20 @@ static bool stdSharedPtr(const CXXRecordDecl* rd) {
   return (n == "shared_ptr" || n == "__shared_ptr" || n == "__shared_ptr_access") && inStd(*p) &&
          p->getASTContext().getSourceManager().isInSystemHeader(p->getLocation());
 }
+// [flat.set], [flat.map]: the flat containers own their elements in
+// containers (std::vector) of their own, but clang does not mark them
+// [[gsl::Owner]]. libstdc++ declares the members in the bases _Flat_set_impl
+// and _Flat_map_impl.
+static bool stdFlatContainer(const CXXRecordDecl* rd) {
+  const CXXRecordDecl* p = patternOf(rd);
+  llvm::StringRef n = p->getName();
+  return (n == "flat_set" || n == "flat_multiset" || n == "flat_map" || n == "flat_multimap" ||
+          n == "_Flat_set_impl" || n == "_Flat_map_impl") &&
+         inStd(*p) && p->getASTContext().getSourceManager().isInSystemHeader(p->getLocation());
+}
 bool isGslOwner(const CXXRecordDecl* rd) {
-  return rd->hasAttr<OwnerAttr>() || patternOf(rd)->hasAttr<OwnerAttr>() || stdValarray(rd) || stdSharedPtr(rd);
+  return rd->hasAttr<OwnerAttr>() || patternOf(rd)->hasAttr<OwnerAttr>() || stdValarray(rd) || stdSharedPtr(rd) ||
+         stdFlatContainer(rd);
 }
 bool isGslPointer(const CXXRecordDecl* rd) {
   return rd->hasAttr<PointerAttr>() || patternOf(rd)->hasAttr<PointerAttr>() || isStdIteratorWrapper(*rd);

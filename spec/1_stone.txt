@@ -3135,6 +3135,16 @@ year_month_day and the other combinations, last, the literals `2024y` and
 `ok() == false`, not undefined behaviour. Time zones (`current_zone`,
 `zoned_time`) read the tz database and are not trusted, nor are `parse`,
 `format` and `operator<<` of the calendar types.
+std::hash of a scalar or a string, std::any and the flat containers
+(flat_set, flat_multiset, flat_map, flat_multimap) are trusted where their
+contract is wide. std::any may hold, and any_cast may take out, only a
+value without loans; the program's copy, move and destructor of that value
+are callees. any_cast of a pointer is rejected. The flat containers own
+their elements (every insert or erase may move them all); `m[k]` on a
+flat_map is allowed as for std::map (STN-133), and the loan model ends
+every loan into m. Rejected: sorted_unique and sorted_equivalent, replace()
+(the input must already be sorted) and flat_map(keys, values) (the same
+length); a flat container ordered by <=, >= or == (STN-177).
 STN-172  Observing pointer fields  [allows]
 A field `const T*` or `T*` (also with a top-level const) of a class C
 declared in the project, where T is a value type or a non-polymorphic object type (as
