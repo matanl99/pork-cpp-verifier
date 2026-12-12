@@ -15,17 +15,16 @@ struct Node {
 
 // rules: STN-62, STN-89
 // expect: stone: assuming
-std::unique_ptr<Node> reverse(std::unique_ptr<Node> head) {
-  std::unique_ptr<Node> previous;
-  std::unique_ptr<Node> current = std::move(head);
-  std::unique_ptr<Node> next;
-  while (current) {
-    next = std::move(current->next);
-    current->next = std::move(previous);
-    previous = std::move(current);
-    current = std::move(next);
+std::unique_ptr<Node> reverse(std::unique_ptr<Node> list) {
+  std::unique_ptr<Node> done;
+  std::unique_ptr<Node> rest;
+  while (list) {
+    rest = std::move(list->next);
+    list->next = std::move(done);
+    done = std::move(list);
+    list = std::move(rest);
   }
-  return previous;
+  return done;
 }
 
 // The two statements that made the place grow, without the third variable.

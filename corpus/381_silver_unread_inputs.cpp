@@ -12,66 +12,66 @@
 #include <string>
 #include <vector>
 
-struct Commodity {
-  std::string name;
-  int low = 0;
-  std::vector<int> items;
+struct Part {
+  std::string label;
+  int weight = 0;
+  std::vector<int> codes;
 };
 
-struct Trade {
-  std::vector<Commodity> commodities;
-  std::vector<Commodity> special;
-  int version = 0;
+struct Order {
+  std::vector<Part> parts;
+  std::vector<Part> spares;
+  int revision = 0;
 };
 
-// Läser bara version: inga antaganden om vektorerna i testramen. Listan
+// Läser bara revision: inga antaganden om vektorerna i testramen. Listan
 // "assuming" räknas fortfarande ur typerna (försiktigt: den säger mer än
 // beviset bygger på).
 // rules: SLV-85, SLV-98
 // expect: silver: assuming
-int version(const Trade& t) { return t.version; }
+int revision(const Order& t) { return t.revision; }
 
 // rules: SLV-85, SLV-98
 // expect: silver: assuming
-int count(const Trade& t) { return static_cast<int>(t.commodities.size()); }
+int count(const Order& t) { return static_cast<int>(t.parts.size()); }
 
 // rules: SLV-85, SLV-98
 // expect: silver: assuming
-int first_low(const Trade& t) { return t.commodities.empty() ? 0 : t.commodities[0].low; }
+int first_weight(const Order& t) { return t.parts.empty() ? 0 : t.parts[0].weight; }
 
 // Fyndet finns kvar: elementet läses utan kontroll.
 // rules: SLV-85, SLV-98
 // expect: stone: not silver: precondition of 'std::vector::operator[]': index < size()
-int first_low_unchecked(const Trade& t) { return t.commodities[0].low; }
+int first_weight_unchecked(const Order& t) { return t.parts[0].weight; }
 
-// Namnet läses bara i en anropad funktion. Utan antagandet om dess storlek
+// label läses bara i en anropad funktion. Utan antagandet om dess storlek
 // skulle back() läsa utanför strängens lagring.
 // rules: SLV-85, SLV-98
 // expect: silver: assuming
-char last_of_name(const Commodity& c) { return c.name.empty() ? 'x' : c.name.back(); }
+char last_of_label(const Part& c) { return c.label.empty() ? 'x' : c.label.back(); }
 
 // rules: SLV-85, SLV-98
 // expect: silver: assuming
-char last_name(const Trade& t) { return t.commodities.empty() ? 'x' : last_of_name(t.commodities[0]); }
+char last_label(const Order& t) { return t.parts.empty() ? 'x' : last_of_label(t.parts[0]); }
 
 // Genom en lambda.
 // rules: SLV-85, SLV-98
 // expect: silver: assuming
-char last_name_lambda(const Trade& t) {
-  auto last = [](const Commodity& c) { return c.name.empty() ? 'x' : c.name.back(); };
-  return t.commodities.empty() ? 'x' : last(t.commodities[0]);
+char last_label_lambda(const Order& t) {
+  auto last = [](const Part& c) { return c.label.empty() ? 'x' : c.label.back(); };
+  return t.parts.empty() ? 'x' : last(t.parts[0]);
 }
 
 // Ett nästlat fält som bara når en std-funktion: samma dom som förut.
 // rules: SLV-85, SLV-98
 // expect: silver: assuming
-void add_item(Commodity& c, int x) { c.items.push_back(x); }
+void add_code(Part& c, int x) { c.codes.push_back(x); }
 
 // rules: SLV-85, SLV-98
 // expect: silver: assuming
-int sum_items(const Trade& t) {
+int sum_codes(const Order& t) {
   int s = 0;
-  for (const Commodity& c : t.commodities)
-    for (int x : c.items) s = (s + x % 100) % 100;
+  for (const Part& c : t.parts)
+    for (int x : c.codes) s = (s + x % 100) % 100;
   return s;
 }
