@@ -7,3 +7,10 @@ std::allocator::*
 type std::basic_string
 std::basic_string::*
 type std::char_traits
+type std::error_code
+std::error_code::*
+type std::error_category
+type std::filesystem::path
+std::filesystem::path::*
+std::filesystem::create_directories
+std::filesystem::exists

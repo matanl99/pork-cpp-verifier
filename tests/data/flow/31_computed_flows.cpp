@@ -1,8 +1,10 @@
 // Flows that are computed where pork knows enough. Each part has a
 // counter-case that is still not computed.
+#include <filesystem>
 #include <optional>
 #include <sstream>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -70,3 +72,20 @@ int sum_two(const std::string& t) {
   if (!(in >> a >> b)) return 0;
   return a + b;
 }
+
+// A free function in std::filesystem depends on the file system, which is not
+// a place of the function: the flow is not computed. Before, exists gave
+// `return <- d`, as if the answer depended only on the name.
+// flow: not computed: call of 'std::filesystem::create_directories' depends on the file system, which is not a place of the function
+bool make_dirs(const std::string& d) {
+  std::error_code ec;
+  std::filesystem::create_directories(std::filesystem::path(d), ec);
+  return !ec;
+}
+
+// flow: not computed: call of 'std::filesystem::exists' depends on the file system, which is not a place of the function
+bool exists(const std::string& d) { return std::filesystem::exists(std::filesystem::path(d)); }
+
+// A path alone is a value: no file system.
+// flow: return <- d
+std::string file_name(const std::string& d) { return std::filesystem::path(d).filename().string(); }

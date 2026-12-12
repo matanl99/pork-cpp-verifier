@@ -1331,6 +1331,14 @@ class Builder {
     fc.name = callee->getQualifiedNameAsString();
     fc.library = callee->isInStdNamespace() ||
                  (callee->getDeclContext()->isRecord() && cast<Decl>(callee->getDeclContext())->isInStdNamespace());
+    // [fs.op.funcs]: a free function in std::filesystem reads or changes the
+    // file system, which is not a place of the function. What it returns and
+    // writes depends on it, and the flow has no place to say so: a flow that
+    // depends only on the arguments would be wrong (BRZ-2).
+    if (fileSystemOperation(*callee)) {
+      fail("call of '" + fc.name + "' depends on the file system, which is not a place of the function");
+      return {};
+    }
     std::vector<const Expr*> args(c->arg_begin(), c->arg_end());
     const auto* md = dyn_cast<CXXMethodDecl>(callee);
     if (md != nullptr && md->isInstance()) {
@@ -1521,6 +1529,13 @@ class Builder {
     if (auto p = place(e)) return p;
     if (const Expr* s = returnedStream(e)) return streamPlace(s);
     return std::nullopt;
+  }
+
+  static bool fileSystemOperation(const FunctionDecl& f) {
+    if (isa<CXXMethodDecl>(f)) return false;
+    const auto* ns = dyn_cast<NamespaceDecl>(f.getDeclContext()->getEnclosingNamespaceContext());
+    while (ns != nullptr && ns->isInline()) ns = dyn_cast<NamespaceDecl>(ns->getParent());
+    return ns != nullptr && ns->getName() == "filesystem" && ns->isInStdNamespace();
   }
 
   // `std::move(x)` where x is a local or a by-value parameter (not a
