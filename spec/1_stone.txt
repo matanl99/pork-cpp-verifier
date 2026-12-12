@@ -566,9 +566,13 @@ comparator written in the program (a function, `&` of one, or a lambda, also
 generic, as an argument or as the comparator type of a container) whose body
 is only `return a OP b;` with OP one of <=, >=, == and !=, where the operands
 are the two parameters or the same member of each (`a.level <= b.level`),
-shall be rejected the same way: comp(x, x) holds for it. Any other form
-written in the program is not checked here (a class with operator(), a
-longer body). Such a comparator, given as an argument of a function that
+shall be rejected the same way: comp(x, x) holds for it. So shall
+`return !(b < a);` and `!(a > b)` (a <= b) and their mirror images (a >= b).
+The function that compares is a function, every instance of a lambda's call
+operator, or the call operator of a function object class as name lookup
+finds it (in a base, through a using-declaration, every instance of a
+template). Any other form written in the program is not
+checked here (a longer body). Such a comparator, given as an argument of a function that
 summaries/std.txt marks with `orders`, or as the comparator type of an
 ordered container, shall be an assumption of the caller, named by the
 function that compares (`strict weak order 'by_row'`, `strict weak order

@@ -9024,9 +9024,11 @@ class Checker {
       }
       return out;
     }
-    DeclarationName call = rd->getASTContext().DeclarationNames.getCXXOperatorName(OO_Call);
-    for (const NamedDecl* d : rd->lookup(call))
-      if (const auto* m = dyn_cast<CXXMethodDecl>(d)) out.emplace_back(m, "'" + m->getQualifiedNameAsString() + "'");
+    // inherited, `using` and template call operators too.
+    std::vector<const FunctionDecl*> ops;
+    callOperators(rd, ops);
+    for (const FunctionDecl* m : ops)
+      out.emplace_back(m, "'" + cast<CXXRecordDecl>(m->getDeclContext())->getQualifiedNameAsString() + "::operator()'");
     return out;
   }
 

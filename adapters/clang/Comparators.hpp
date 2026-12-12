@@ -18,6 +18,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace pork {
 
@@ -52,6 +53,25 @@ inline std::optional<std::string> nonStrictBody(const clang::FunctionDecl* fd) {
   const clang::Expr* e = ret->getRetValue()->IgnoreParenImpCasts();
   const clang::Expr *l = nullptr, *r = nullptr;
   std::string op;
+  // `!(b < a)` is a <= b, `!(a > b)` too (and >= for the others).
+  if (const auto* un = llvm::dyn_cast<clang::UnaryOperator>(e); un != nullptr && un->getOpcode() == clang::UO_LNot) {
+    const clang::Expr* in = un->getSubExpr()->IgnoreParenImpCasts();
+    bool less = false;
+    if (const auto* bo = llvm::dyn_cast<clang::BinaryOperator>(in);
+        bo != nullptr && (bo->getOpcode() == clang::BO_LT || bo->getOpcode() == clang::BO_GT))
+      l = bo->getLHS(), r = bo->getRHS(), less = bo->getOpcode() == clang::BO_LT;
+    else if (const auto* oc = llvm::dyn_cast<clang::CXXOperatorCallExpr>(in);
+             oc != nullptr && oc->getNumArgs() == 2 &&
+             (oc->getOperator() == clang::OO_Less || oc->getOperator() == clang::OO_Greater))
+      l = oc->getArg(0), r = oc->getArg(1), less = oc->getOperator() == clang::OO_Less;
+    if (l == nullptr) return std::nullopt;
+    const clang::ParmVarDecl* a = fd->getParamDecl(0);
+    const clang::ParmVarDecl* b = fd->getParamDecl(1);
+    // comp(x, x) is !(x < x): true for every x, so never irreflexive.
+    if (mirrored(l, r, a, b)) return std::string(less ? "!(a < b), that is a >= b" : "!(a > b), that is a <= b");
+    if (mirrored(l, r, b, a)) return std::string(less ? "!(b < a), that is a <= b" : "!(b > a), that is a >= b");
+    return std::nullopt;
+  }
   if (const auto* bo = llvm::dyn_cast<clang::BinaryOperator>(e)) {
     switch (bo->getOpcode()) {
       case clang::BO_LE: case clang::BO_GE: case clang::BO_EQ: case clang::BO_NE: break;
@@ -71,10 +91,30 @@ inline std::optional<std::string> nonStrictBody(const clang::FunctionDecl* fd) {
   const clang::ParmVarDecl* a = fd->getParamDecl(0);
   const clang::ParmVarDecl* b = fd->getParamDecl(1);
   if (!mirrored(l, r, a, b) && !mirrored(l, r, b, a)) return std::nullopt;
-  return op;
+  return "a " + op + " b";
 }
 
 inline std::optional<std::string> nonStrictClosure(const clang::CXXRecordDecl* rd);
+
+// the call operators of a function object class as name lookup
+// finds them: in the class (a `using Base::operator()` included), else in its
+// bases; every instance of a template operator().
+inline void callOperators(const clang::CXXRecordDecl* rd, std::vector<const clang::FunctionDecl*>& out, int depth = 0) {
+  if (rd == nullptr || !rd->hasDefinition() || depth > 8) return;
+  rd = rd->getDefinition();
+  clang::DeclarationName name = rd->getASTContext().DeclarationNames.getCXXOperatorName(clang::OO_Call);
+  bool found = false;
+  for (const clang::NamedDecl* d : rd->lookup(name)) {
+    found = true;
+    if (const auto* u = llvm::dyn_cast<clang::UsingShadowDecl>(d)) d = u->getTargetDecl();
+    if (const auto* m = llvm::dyn_cast<clang::CXXMethodDecl>(d)) out.push_back(m);
+    else if (const auto* t = llvm::dyn_cast<clang::FunctionTemplateDecl>(d))
+      for (const clang::FunctionDecl* spec : t->specializations()) out.push_back(spec);
+  }
+  if (found) return;
+  for (const clang::CXXBaseSpecifier& b : rd->bases())
+    callOperators(b.getType()->getAsCXXRecordDecl(), out, depth + 1);
+}
 
 // En egen jämförare som argument: en funktion (namn eller &namn) eller ett
 // objekt av en lambdas typ. Texten för skälet, eller inget.
@@ -84,7 +124,7 @@ inline std::optional<std::string> nonStrictComparator(const clang::Expr* arg) {
     e = u->getSubExpr()->IgnoreParenImpCasts();
   if (const auto* dr = llvm::dyn_cast<clang::DeclRefExpr>(e))
     if (const auto* fd = llvm::dyn_cast<clang::FunctionDecl>(dr->getDecl()))
-      if (auto op = nonStrictBody(fd)) return "'" + fd->getNameAsString() + "' (a " + *op + " b)";
+      if (auto op = nonStrictBody(fd)) return "'" + fd->getNameAsString() + "' (" + *op + ")";
   return nonStrictClosure(arg->getType().getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
 }
 
@@ -95,26 +135,23 @@ inline std::optional<std::string> nonStrictClosure(const clang::CXXRecordDecl* r
   if (!rd->isLambda()) {
     if (!rd->hasDefinition() || rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation()))
       return std::nullopt;
-    rd = rd->getDefinition();
-    clang::DeclarationName name = rd->getASTContext().DeclarationNames.getCXXOperatorName(clang::OO_Call);
-    for (const clang::NamedDecl* d : rd->lookup(name)) {
-      if (const auto* m = llvm::dyn_cast<clang::CXXMethodDecl>(d)) {
-        if (auto op = nonStrictBody(m)) return "'" + m->getQualifiedNameAsString() + "' (a " + *op + " b)";
-      } else if (const auto* t = llvm::dyn_cast<clang::FunctionTemplateDecl>(d)) {
-        for (const clang::FunctionDecl* spec : t->specializations())
-          if (auto op = nonStrictBody(spec)) return "'" + rd->getQualifiedNameAsString() + "::operator()' (a " + *op + " b)";
+    std::vector<const clang::FunctionDecl*> ops;
+    callOperators(rd, ops);
+    for (const clang::FunctionDecl* m : ops)
+      if (auto op = nonStrictBody(m)) {
+        const auto* cls = llvm::cast<clang::CXXRecordDecl>(m->getDeclContext());
+        return "'" + cls->getQualifiedNameAsString() + "::operator()' (" + *op + ")";
       }
-    }
     return std::nullopt;
   }
   const clang::CXXMethodDecl* call = rd->getLambdaCallOperator();
   if (call == nullptr) return std::nullopt;
   if (const clang::FunctionTemplateDecl* t = call->getDescribedFunctionTemplate()) {
     for (const clang::FunctionDecl* spec : t->specializations())
-      if (auto op = nonStrictBody(spec)) return "a lambda (a " + *op + " b)";
+      if (auto op = nonStrictBody(spec)) return "a lambda (" + *op + ")";
     return std::nullopt;
   }
-  if (auto op = nonStrictBody(call)) return "a lambda (a " + *op + " b)";
+  if (auto op = nonStrictBody(call)) return "a lambda (" + *op + ")";
   return std::nullopt;
 }
 
