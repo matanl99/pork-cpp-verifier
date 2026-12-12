@@ -24,6 +24,10 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   that borrow nothing, and the task itself touches no shared state: no
   input or output, no virtual call, no hidden state in std functions.
   The future must stay alone (STN-190).
+- A local `std::vector` of futures may collect the tasks: built empty,
+  filled only with `push_back` or `emplace_back` of `std::async`, and
+  emptied by one range-for over `auto&`, after which the vector is not
+  named again. Each element is then a future of its own (STN-190).
 - **Positions in an owned array** that Stone sees stay inside it: a
   constant position read through (`*(a + k)` with k < N), one range of
   one array given to a std function (`std::sort(a, a + 4)`), and the loop
