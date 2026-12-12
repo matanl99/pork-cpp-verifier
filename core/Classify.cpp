@@ -186,17 +186,64 @@ std::vector<CalleeProblem> problemsOf(const FactsMap& facts, const TrustList& tr
   return {};
 }
 
+// STN-186: the std::unique_ptr<T> element types that code which is not Stone
+// fills from outside the owner model, with the first such function and how.
+// A conversion std::unique_ptr<D> -> std::unique_ptr<B> anywhere carries D's
+// origins to B.
+struct RawOrigin {
+  std::string usr;
+  std::string how;
+};
+std::map<std::string, RawOrigin> rawOwnerOrigins(const FactsMap& facts, const std::map<std::string, Verdict>& v) {
+  std::map<std::string, RawOrigin> out;
+  for (const auto& [usr, f] : facts) {
+    if (v.at(usr).kind != Kind::notStone) continue;
+    for (const auto& [type, how] : f.rawOwners) out.try_emplace(type, RawOrigin{usr, how});
+  }
+  bool changed = true;
+  while (changed) {
+    changed = false;
+    for (const auto& [usr, f] : facts)
+      for (const auto& [from, to] : f.ownerConversions)
+        if (auto it = out.find(from); it != out.end() && !out.contains(to)) {
+          RawOrigin o = it->second;
+          out.emplace(to, std::move(o));
+          changed = true;
+        }
+  }
+  return out;
+}
+
+Reason rawOwnerProblem(const FactsMap& facts, const std::map<std::string, RawOrigin>& origins,
+                       const FunctionFacts& f) {
+  for (const std::string& t : f.ownerTypes)
+    if (auto it = origins.find(t); it != origins.end()) {
+      const FunctionFacts& o = facts.at(it->second.usr);
+      return "a std::unique_ptr<" + t + "> it receives may own an object from '" + o.name + "' (" + o.file + ":" +
+             std::to_string(o.line) + "), not stone, which " + it->second.how + " (STN-186)";
+    }
+  return std::nullopt;
+}
+
 // Steg 1: degradera Stone-funktioner som anropar något som inte håller. Ett
 // dispatchande anrop håller bara om varje känd implementation håller; okända
 // (utanför källorna) är ett antagande.
 void demote(const FactsMap& facts, const TrustList& trust, const Implementations& impl,
             const std::vector<std::string>& hiddenCode, std::map<std::string, Verdict>& v) {
   const std::vector<std::string> replacements = allocationReplacements(facts);
+  // The origins are not Stone by their own rules (STN-69), so they are known
+  // before the fixpoint.
+  const std::map<std::string, RawOrigin> origins = rawOwnerOrigins(facts, v);
   bool changed = true;
   while (changed) {
     changed = false;
     for (const auto& [usr, f] : facts) {
       if (v.at(usr).kind != Kind::stone) continue;
+      if (Reason r = rawOwnerProblem(facts, origins, f)) {
+        v[usr] = Verdict::notStone(*r);
+        changed = true;
+        continue;
+      }
       for (const auto& [calleeUsr, callee] : f.callees) {
         std::vector<CalleeProblem> why = problemsOf(facts, trust, impl, hiddenCode, replacements, v, calleeUsr, callee);
         if (!why.empty()) {

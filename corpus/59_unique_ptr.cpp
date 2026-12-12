@@ -53,17 +53,22 @@ int head(const List& l) { return l.v; }
 int second(const List& l) { return l.next ? l.next->v : 0; }
 
 // --- ägande från en rå pekare ---
+// Own type: a std::unique_ptr<Vec> filled from a raw pointer would make every
+// Stone function above that receives one not Stone (STN-186).
+struct Loose {
+  int x = 0;
+};
 
 // rules: STN-69
 // expect: not-stone: takes ownership of a raw pointer
-int adopt(Vec& v) {
-  std::unique_ptr<Vec> u(&v);
+int adopt(Loose& v) {
+  std::unique_ptr<Loose> u(&v);
   return u->x;
 }
 
 // rules: STN-69
 // expect: not-stone: takes ownership of a raw pointer
-void adopt_reset(std::unique_ptr<Vec>& u, Vec& v) { u.reset(&v); }
+void adopt_reset(std::unique_ptr<Loose>& u, Loose& v) { u.reset(&v); }
 
 // rules: STN-69
 // expect: not-stone: releases ownership to a raw pointer

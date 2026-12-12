@@ -52,6 +52,9 @@ Reason checkFunction(const clang::FunctionDecl& fd, const TrustList& trust,
 std::map<unsigned, std::string> parameterInitialization(const clang::FunctionDecl& fd,
                                                         const pork::LoanSummaries* lib);
 
+// STN-186: FunctionFacts::ownerTypes, rawOwners and ownerConversions.
+void ownerOrigins(const clang::FunctionDecl& fd, const TrustList& trust, FunctionFacts& f);
+
 // Klassens form för en metod (FunctionFacts::fieldReach m.fl., STN-55).
 void classShape(const clang::CXXMethodDecl& md, const TrustList& trust, FunctionFacts& f);
 

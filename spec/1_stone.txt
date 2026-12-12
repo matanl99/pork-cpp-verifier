@@ -224,6 +224,21 @@ runs the program's own code, which the std contracts do not cover. The
 reason names the replacement. A new- or delete-expression calls the
 replacement directly and follows the call graph.
 
+STN-186  Where a std::unique_ptr gets its object
+A std::unique_ptr<T> that a Stone function receives from outside (a
+parameter, a field of its class, also nested in other types) may own an
+object made by code that is not Stone. When a function in the analysed
+sources that is not Stone fills a std::unique_ptr<T> from outside the owner
+model, every Stone function that can receive a std::unique_ptr<T> from
+outside shall not be Stone; the reason names that function. Outside the
+owner model is: a constructor, `reset` or assignment with a pointer that is
+not a null pointer constant, not `o.release()` of the same type (STN-90) and
+not a new-expression of T (or of T's elements for T[], or of a polymorphic
+value for a polymorphic T); and a conversion from std::unique_ptr<D>
+where D is not a polymorphic value. A conversion from std::unique_ptr<D> to
+std::unique_ptr<B> anywhere carries D's origins to B. Element types are
+compared after removing cv, over the whole program, as for STN-185.
+
 STN-8  Conversion functions
 A user-provided conversion function shall be analysed as a member function
 (STN-7), and each conversion that uses it, explicit (`static_cast<int>(v)`)

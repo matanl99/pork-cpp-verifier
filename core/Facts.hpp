@@ -231,6 +231,16 @@ struct FunctionFacts {
   // STN-185: a replacement of a replaceable global allocation
   // or deallocation function ([replacement.functions]), which std code calls.
   bool replacesAllocation = false;
+  // STN-186: where a std::unique_ptr<T> gets its object. ownerTypes: the T of
+  // every std::unique_ptr<T> the function can receive from outside (its
+  // parameters and, for a method, the fields of its class, also nested).
+  // rawOwners: T -> how this function fills a std::unique_ptr<T> with an object
+  // the owner model does not follow (a raw pointer, a new-expression of another
+  // type, a std::unique_ptr<D> whose D is not a polymorphic value).
+  // ownerConversions: (D, B) for each std::unique_ptr<D> -> std::unique_ptr<B>.
+  std::set<std::string> ownerTypes;
+  std::map<std::string, std::string> rawOwners;
+  std::set<std::pair<std::string, std::string>> ownerConversions;
   // STN-94: the declarations outside the function that it reaches (classes,
   // enums, typedefs, constants), by USR: their name and a hash of their
   // definition in this translation unit, compared across units.

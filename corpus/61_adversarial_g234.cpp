@@ -168,9 +168,10 @@ void bad_opt_uptr(const std::optional<std::unique_ptr<V>>& o) { if (o && *o) (*o
 // rules: STN-69
 // expect: not-stone
 void bad_uptr_array(const std::unique_ptr<int[]>& a) { if (a) a[0] = 1; }
+struct W { int x = 0; };  // own type, see STN-186
 // rules: STN-69
 // expect: not-stone
-void bad_adopt_from_other(std::unique_ptr<V>& a, const std::unique_ptr<V>& b) { a.reset(b.get()); }
+void bad_adopt_from_other(std::unique_ptr<W>& a, const std::unique_ptr<W>& b) { a.reset(b.get()); }
 // rules: STN-69
 // expect: not-stone
 void bad_release_moved(std::unique_ptr<V>& u) { V* p = std::move(u).release(); (void)p; }
@@ -219,7 +220,7 @@ PORK_RUN_CASES(
     {"bad_getter_on_temp", [] { return bad_getter_on_temp(); }},
     {"bad_uptr_get_reset", [] { auto u = std::make_unique<int>(5); return bad_uptr_get_reset(u) == 5 ? 0 : 1; }},
     {"bad_adopt_from_other", [] {
-       auto a = std::make_unique<V>(); auto b = std::make_unique<V>(); bad_adopt_from_other(a, b); return 0; }},
+       auto a = std::make_unique<W>(); auto b = std::make_unique<W>(); bad_adopt_from_other(a, b); return 0; }},
     // Stone: körningen ska vara tyst och ge rätt värde.
     {"Holder::get", [] { Holder h; h.v = 3; return h.get() == 3 ? 0 : 1; }},
     {"make_holder", [] { return make_holder().v; }},

@@ -971,6 +971,7 @@ class Visitor : public RecursiveASTVisitor<Visitor> {
       f.reasons.insert(f.reasons.end(), rules.begin(), rules.end());
     }
     if (!f.trusted) f.paramInit = parameterInitialization(*fd, &loans_.summaries);
+    if (!f.trusted) ownerOrigins(*fd, trust_, f);
     if (const auto* md = dyn_cast<CXXMethodDecl>(fd); md != nullptr && md->isInstance()) classShape(*md, trust_, f);
     if (!f.trusted) {
       // Stone kräver att både reglerna och modellen godkänner (docs/stone_model.md).

@@ -9847,6 +9847,147 @@ const CXXMethodDecl* contractedMethod(const FunctionDecl& fd, std::string* why) 
             "' with this signature (const I& self for a const method)");
 }
 
+// STN-186: where the std::unique_ptr<T> of the program get their objects.
+namespace {
+
+const ClassTemplateSpecializationDecl* uniquePtrSpec(QualType t) {
+  const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
+      t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
+  if (spec == nullptr || spec->getQualifiedNameAsString() != "std::unique_ptr" ||
+      spec->getTemplateArgs().size() == 0 || spec->getTemplateArgs()[0].getKind() != TemplateArgument::Type)
+    return nullptr;
+  return spec;
+}
+
+QualType uniquePtrElement(const ClassTemplateSpecializationDecl& spec) {
+  return spec.getTemplateArgs()[0].getAsType().getCanonicalType().getUnqualifiedType();
+}
+
+std::string ownerTypeName(QualType t, const ASTContext& ctx) {
+  PrintingPolicy pp(ctx.getLangOpts());
+  pp.SuppressTagKeyword = true;
+  return t.getCanonicalType().getUnqualifiedType().getAsString(pp);
+}
+
+// Every std::unique_ptr<T> element type inside t: through references,
+// pointers, arrays, template arguments, and the fields and bases of classes.
+void collectOwnerTypes(QualType t, const ASTContext& ctx, std::set<std::string>& out,
+                       std::set<const CXXRecordDecl*>& seen) {
+  t = t.getNonReferenceType().getCanonicalType();
+  while (t->isPointerType() || t->isArrayType())
+    t = t->isPointerType() ? t->getPointeeType().getCanonicalType()
+                           : QualType(t->getPointeeOrArrayElementType(), 0).getCanonicalType();
+  const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+  if (rd == nullptr || !seen.insert(rd).second) return;
+  if (const auto* spec = uniquePtrSpec(t)) {
+    QualType e = uniquePtrElement(*spec);
+    out.insert(ownerTypeName(e, ctx));
+    collectOwnerTypes(e, ctx, out, seen);
+    return;
+  }
+  if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd))
+    for (const TemplateArgument& a : spec->getTemplateArgs().asArray())
+      if (a.getKind() == TemplateArgument::Type) collectOwnerTypes(a.getAsType(), ctx, out, seen);
+  if (!rd->hasDefinition()) return;
+  rd = rd->getDefinition();
+  for (const FieldDecl* fd : rd->fields()) collectOwnerTypes(fd->getType(), ctx, out, seen);
+  for (const CXXBaseSpecifier& b : rd->bases()) collectOwnerTypes(b.getType(), ctx, out, seen);
+}
+
+class OwnerOriginFinder : public RecursiveASTVisitor<OwnerOriginFinder> {
+ public:
+  OwnerOriginFinder(const ASTContext& ctx, TypeRules& types, FunctionFacts& f) : ctx_(ctx), types_(types), f_(f) {}
+  bool shouldVisitTemplateInstantiations() const { return true; }
+  bool shouldVisitImplicitCode() const { return true; }
+
+  bool VisitCXXConstructExpr(CXXConstructExpr* e) {
+    if (const auto* spec = uniquePtrSpec(e->getType()))
+      for (const Expr* a : e->arguments()) check(*spec, a);
+    return true;
+  }
+  bool VisitCXXMemberCallExpr(CXXMemberCallExpr* e) {
+    const CXXMethodDecl* md = e->getMethodDecl();
+    if (md == nullptr || md->getNameAsString() != "reset") return true;
+    if (const auto* spec = uniquePtrSpec(ctx_.getCanonicalTagType(md->getParent())))
+      for (const Expr* a : e->arguments()) check(*spec, a);
+    return true;
+  }
+  bool VisitCXXOperatorCallExpr(CXXOperatorCallExpr* e) {
+    if (e->getOperator() != OO_Equal || e->getNumArgs() != 2) return true;
+    if (const auto* spec = uniquePtrSpec(e->getArg(0)->getType())) check(*spec, e->getArg(1));
+    return true;
+  }
+
+ private:
+  void raw(QualType to, std::string how) { f_.rawOwners.try_emplace(ownerTypeName(to, ctx_), std::move(how)); }
+
+  void check(const ClassTemplateSpecializationDecl& spec, const Expr* a) {
+    if (a == nullptr) return;
+    QualType to = uniquePtrElement(spec);
+    const Expr* x = a->IgnoreParenImpCasts();
+    if (const auto* d = dyn_cast<CXXDefaultArgExpr>(x)) x = d->getExpr()->IgnoreParenImpCasts();
+    // From another std::unique_ptr: a conversion carries its origins.
+    if (const auto* from = uniquePtrSpec(a->getType())) {
+      QualType d = uniquePtrElement(*from);
+      if (ctx_.hasSameType(d, to)) return;
+      f_.ownerConversions.emplace(ownerTypeName(d, ctx_), ownerTypeName(to, ctx_));
+      if (!types_.polymorphicValue(d))
+        raw(to, "converts a std::unique_ptr<" + ownerTypeName(d, ctx_) + ">, not a polymorphic value");
+      return;
+    }
+    if (!a->getType()->isPointerType()) return;
+    if (isa<CXXNullPtrLiteralExpr, GNUNullExpr, CXXScalarValueInitExpr, ImplicitValueInitExpr>(x)) return;
+    if (a->isNullPointerConstant(const_cast<ASTContext&>(ctx_), Expr::NPC_ValueDependentIsNotNull)) return;
+    // STN-90: o.release() of the same type hands the object over.
+    if (const auto* rc = dyn_cast<CXXMemberCallExpr>(x);
+        rc != nullptr && rc->getMethodDecl() != nullptr && rc->getMethodDecl()->getNameAsString() == "release")
+      if (const auto* from = uniquePtrSpec(ctx_.getCanonicalTagType(rc->getMethodDecl()->getParent()));
+          from != nullptr && ctx_.hasSameType(uniquePtrElement(*from), to))
+        return;
+    // new T(...) for unique_ptr<T>, new T[n] for unique_ptr<T[]>, and
+    // new D(...) of a polymorphic value D for unique_ptr<B>: what default_delete deletes.
+    if (const auto* n = dyn_cast<CXXNewExpr>(x); n != nullptr && n->getNumPlacementArgs() == 0) {
+      QualType made = n->getAllocatedType().getCanonicalType().getUnqualifiedType();
+      if (n->isArray()) {
+        if (to->isIncompleteArrayType() &&
+            ctx_.hasSameType(made, QualType(to->getAsArrayTypeUnsafe()->getElementType()).getCanonicalType()))
+          return;
+        raw(to, "makes it own a new " + ownerTypeName(made, ctx_) + "[]");
+        return;
+      }
+      if (ctx_.hasSameType(made, to)) return;
+      if (types_.polymorphicValue(made)) {
+        f_.ownerConversions.emplace(ownerTypeName(made, ctx_), ownerTypeName(to, ctx_));
+        return;
+      }
+      raw(to, "makes it own a new " + ownerTypeName(made, ctx_) + ", not a polymorphic value");
+      return;
+    }
+    raw(to, "takes ownership of a raw pointer");
+  }
+
+  const ASTContext& ctx_;
+  TypeRules& types_;
+  FunctionFacts& f_;
+};
+
+}  // namespace
+
+void ownerOrigins(const FunctionDecl& fd, const TrustList& trust, FunctionFacts& f) {
+  const ASTContext& ctx = fd.getASTContext();
+  std::set<const CXXRecordDecl*> seen;
+  for (const ParmVarDecl* p : fd.parameters()) collectOwnerTypes(p->getType(), ctx, f.ownerTypes, seen);
+  if (const auto* md = dyn_cast<CXXMethodDecl>(&fd); md != nullptr && md->isInstance())
+    collectOwnerTypes(ctx.getCanonicalTagType(md->getParent()), ctx, f.ownerTypes, seen);
+  std::set<std::string> assumed;
+  TypeRules types(ctx, trust, assumed);
+  OwnerOriginFinder finder(ctx, types, f);
+  if (const auto* ctor = dyn_cast<CXXConstructorDecl>(&fd))
+    for (const CXXCtorInitializer* init : ctor->inits())
+      if (init->getInit() != nullptr) finder.TraverseStmt(const_cast<Expr*>(init->getInit()));
+  if (fd.getBody() != nullptr) finder.TraverseStmt(const_cast<Stmt*>(fd.getBody()));
+}
+
 void classShape(const CXXMethodDecl& md, const TrustList& trust, FunctionFacts& f) {
   std::set<std::string> ignored;
   TypeRules types(md.getASTContext(), trust, ignored);

@@ -154,12 +154,20 @@ int release_of_empty(std::unique_ptr<R>& t) {
   return t->value;
 }
 
-// Pekaren passerar en lokal variabel: inte en direkt överlämning.
+// Pekaren passerar en lokal variabel: inte en direkt överlämning. Own types:
+// the raw pointer fills a std::unique_ptr, which would make the Stone
+// functions above that receive a std::unique_ptr<R> not Stone (STN-186).
+struct LooseR {
+  int value;
+};
+struct LooseOwner {
+  std::unique_ptr<LooseR> r;
+};
 // rules: STN-90, STN-69
 // expect: not-stone: releases ownership to a raw pointer
-int release_through_local(Owner& o) {
-  R* raw = o.r.release();
-  std::unique_ptr<R> t{raw};
+int release_through_local(LooseOwner& o) {
+  LooseR* raw = o.r.release();
+  std::unique_ptr<LooseR> t{raw};
   return t->value;
 }
 
