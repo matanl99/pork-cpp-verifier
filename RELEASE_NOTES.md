@@ -36,6 +36,10 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   of a range or of the loop `for (T* p = v.data(); p != v.data() +
   v.size(); ++p)`. The pointer borrows the container as an iterator does
   (STN-191).
+- `a.end()` of a `std::array` is one past the end: `*a.end()`, or
+  passing it to a function that dereferences it, is no longer Stone.
+  `a.end() - k` with a constant 1 <= k <= N, and `--it` from the end,
+  give an element (STN-191).
 - A `static_cast` or functional cast between pointer types keeps its
   operand's null state: `static_cast<B*>(&d)` and the cast of `begin()`
   are not null, the cast of `nullptr` is (STN-89).
