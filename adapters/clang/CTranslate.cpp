@@ -8712,11 +8712,16 @@ class Translator {
     }
     if (const auto* f = dyn_cast<ForStmt>(s)) {
       if (f->getConditionVariable() != nullptr) return fail("for with a condition variable");
-      if (!unrolling_)
+      if (!unrolling_) {
         if (std::optional<Induction> ind = induction(*f)) {  // SLV-125
           TRY(proof, inductionLoop(*ind, at));
           return orUnrolled(proof, *f);
         }
+        if (std::optional<SearchFor> sf = searchFor(*f)) {  // SLV-127
+          TRY(proof, searchLoop(*f, *sf, at));
+          return orUnrolled(proof, *f, true);
+        }
+      }
       TRY(init, stmt(f->getInit()));
       std::string c, inc;
       if (f->getCond()) {
@@ -9596,18 +9601,30 @@ class Translator {
   // induction fails: induction knows only the last round's postcondition
   // after the loop, unrolling within the model's bounds knows more. If the
   // loop cannot be translated unrolled, there is only the induction loop.
-  Text orUnrolled(const std::string& proof, const Stmt& loop) {
+  //
+  // SLV-127: a search loop (rootOnly) is a model of the loop that is not a
+  // function of its inputs: two calls may take different rounds. That is
+  // sound for the proof of the function itself, but a function called in
+  // another's proof, a type invariant above all (assumed on entry, checked on
+  // exit), shall give the same result for the same state. So the search loop
+  // is used only when the function is the root of the proof (PORK_ROOT_<name>,
+  // defined by Silver); called, the loop is unrolled, and its assumptions
+  // count (CFunction::searchAssumptions).
+  Text orUnrolled(const std::string& proof, const Stmt& loop, bool rootOnly = false) {
     bool was = unrolling_;
     unrolling_ = true;
     std::set<std::string> before = out_.assumptions;
     Text plain = stmt(&loop);
     unrolling_ = was;
     for (const std::string& a : out_.assumptions)
-      if (!before.contains(a)) out_.unrolledAssumptions.insert(a);
+      if (!before.contains(a)) (rootOnly ? out_.searchAssumptions : out_.unrolledAssumptions).insert(a);
     out_.assumptions = std::move(before);
     if (!plain) return proof;
     out_.unrolled = true;
-    return "#ifndef PORK_UNROLL\n" + proof + "#else\n" + *plain + "#endif\n";
+    if (!rootOnly) out_.unrolledInCallers = true;
+    else out_.searchLoops = true;
+    std::string use = rootOnly ? "#if !defined(PORK_UNROLL) && defined(" + rootMacro(out_.name) + ")\n" : "#ifndef PORK_UNROLL\n";
+    return use + proof + "#else\n" + *plain + "#endif\n";
   }
 
   // The state of a round: st and what step writes.
@@ -9702,6 +9719,342 @@ class Translator {
            quoted("loop invariant: the postcondition of '" + displayName(*ind.step) + "' keeps its precondition") +
            ");\n  __CPROVER_assume(0);\n  }\n";
     out += "} while (0);\n}\n";
+    return out;
+  }
+
+  // SLV-127: a search loop. Its rounds carry nothing from one round to the
+  // next: a round that goes on (to the end of its body or by continue) writes
+  // nothing declared outside the round. Only a round that leaves the loop
+  // (return, break, throw) may write such variables, and only in a block that
+  // ends with the leaving statement. Every round therefore starts from the
+  // state before the loop, and the loop is one round at any position, or no
+  // round that leaves.
+  //
+  // The check is on the source, conservative: a write is an assignment, ++,
+  // --, a non-const reference, rvalue reference or pointer to non-const
+  // argument, or a non-const member function, and its target is the
+  // variable the expression starts from (through fields, [], *, at, front,
+  // back, value). That variable shall be declared in the round, and a
+  // variable declared in the round shall not be able to point outside it: a
+  // reference or pointer only to const, a span only of const elements, no
+  // iterator or other type that may hold an address.
+  enum class Root { local, outer };
+
+  Root writeRoot(const Expr* e, const std::set<const VarDecl*>& local) const {
+    // A temporary is the round's own, unless it can reach something else
+    // (`this`, a pointer, a span over outer data).
+    auto temporary = [&](const Expr* t) {
+      return t->isPRValue() && !t->getType()->isPointerType() && roundLocalType(t->getType()) ? Root::local
+                                                                                                : Root::outer;
+    };
+    for (;;) {
+      e = e->IgnoreParenImpCasts();
+      if (isa<CXXThisExpr>(e)) return Root::outer;
+      if (const auto* d = dyn_cast<DeclRefExpr>(e)) {
+        const auto* v = dyn_cast<VarDecl>(d->getDecl());
+        return v != nullptr && local.contains(v) ? Root::local : Root::outer;
+      }
+      if (const auto* m = dyn_cast<MemberExpr>(e)) {
+        if (m->isArrow()) return Root::outer;
+        e = m->getBase();
+        continue;
+      }
+      if (const auto* a = dyn_cast<ArraySubscriptExpr>(e)) {
+        if (!a->getBase()->IgnoreParenImpCasts()->getType()->isArrayType() &&
+            !isa<ImplicitCastExpr>(a->getBase()->IgnoreParens()))
+          return Root::outer;
+        const auto* decay = dyn_cast<ImplicitCastExpr>(a->getBase()->IgnoreParens());
+        if (decay == nullptr || decay->getCastKind() != CK_ArrayToPointerDecay) return Root::outer;
+        e = decay->getSubExpr();
+        continue;
+      }
+      if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(e)) {
+        OverloadedOperatorKind k = oc->getOperator();
+        if ((k == OO_Subscript || k == OO_Star || k == OO_Arrow) && oc->getNumArgs() >= 1) {
+          e = oc->getArg(0);
+          continue;
+        }
+        return temporary(e);
+      }
+      if (const auto* mc = dyn_cast<CXXMemberCallExpr>(e)) {
+        const CXXMethodDecl* md = mc->getMethodDecl();
+        if (md != nullptr && md->getParent()->isInStdNamespace() && accessorName(memberName(*md))) {
+          e = mc->getImplicitObjectArgument();
+          continue;
+        }
+        return temporary(e);
+      }
+      if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(e)) return temporary(m->getSubExpr()->IgnoreImplicit());
+      return temporary(e);
+    }
+  }
+
+  static bool accessorName(const std::string& name) {
+    return name == "operator[]" || name == "at" || name == "front" || name == "back" || name == "value" ||
+           name == "operator*" || name == "operator->";
+  }
+
+  // A type a variable of the round may have: it cannot reach anything outside
+  // the round that it could write.
+  bool roundLocalType(QualType t, unsigned depth = 0) const {
+    if (depth > 8) return false;
+    if (t->isReferenceType() || t->isPointerType())
+      return t->getPointeeType().isConstQualified() && roundLocalType(t->getPointeeType().getUnqualifiedType(), depth + 1);
+    t = t.getCanonicalType();
+    if (t->isScalarType()) return true;
+    if (const auto* at = dyn_cast<ConstantArrayType>(t.getTypePtr())) return roundLocalType(at->getElementType(), depth + 1);
+    const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+    if (rd == nullptr || !rd->hasDefinition()) return false;
+    if (rd->isInStdNamespace()) {
+      const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd);
+      if (viewSpec(t) != nullptr) return true;
+      if (silverSpanSpec(t) != nullptr)
+        return spec != nullptr && spec->getTemplateArgs().size() >= 1 &&
+               spec->getTemplateArgs()[0].getKind() == TemplateArgument::Type &&
+               spec->getTemplateArgs()[0].getAsType().isConstQualified();
+      if (spec == nullptr) return false;
+      static const std::set<std::string> owning = {"optional", "vector", "basic_string", "array", "pair",
+                                                   "tuple",    "variant", "deque",       "list",  "forward_list"};
+      if (!owning.contains(spec->getName().str())) return false;
+      for (const TemplateArgument& a : spec->getTemplateArgs().asArray()) {
+        if (a.getKind() == TemplateArgument::Pack) {
+          for (const TemplateArgument& p : a.pack_elements())
+            if (p.getKind() == TemplateArgument::Type && !roundLocalType(p.getAsType(), depth + 1)) return false;
+          continue;
+        }
+        if (a.getKind() != TemplateArgument::Type) continue;
+        QualType at = a.getAsType();
+        // the allocator of a container
+        if (const CXXRecordDecl* ad = at->getAsCXXRecordDecl(); ad != nullptr && ad->isInStdNamespace() &&
+                                                                 (ad->getName() == "allocator" || ad->getName() == "char_traits"))
+          continue;
+        if (!roundLocalType(at, depth + 1)) return false;
+      }
+      return true;
+    }
+    for (const CXXBaseSpecifier& b : rd->bases())
+      if (!roundLocalType(b.getType(), depth + 1)) return false;
+    for (const FieldDecl* f : rd->fields())
+      if (f->isMutable() || !roundLocalType(f->getType(), depth + 1)) return false;
+    return true;
+  }
+
+  // The round (the body) of a search loop; element: the variable of a
+  // range-for, declared anew in every round.
+  bool searchRound(const Stmt* body, const VarDecl* element) const {
+    std::set<const VarDecl*> local;
+    if (element != nullptr) local.insert(element);
+    bool ok = true;
+    // A write of the argument a to a parameter of type pt (or as the object
+    // of a member function).
+    auto argumentWrite = [&](QualType pt, const Expr* a) {
+      // Nothing reached through the argument may be written: a callee could
+      // write through a pointer held in a const object.
+      if (!roundLocalType(a->getType().getNonReferenceType().getUnqualifiedType())) {
+        ok = false;
+        return;
+      }
+      if (pt->isPointerType()) {
+        if (pt->getPointeeType().isConstQualified()) return;
+        const Expr* x = a->IgnoreParenImpCasts();
+        if (isa<CXXNullPtrLiteralExpr, GNUNullExpr>(x) || x->isNullPointerConstant(ctx_, Expr::NPC_ValueDependentIsNull))
+          return;
+        const auto* addr = dyn_cast<UnaryOperator>(x);
+        if (addr == nullptr || addr->getOpcode() != UO_AddrOf || writeRoot(addr->getSubExpr(), local) != Root::local)
+          ok = false;
+        return;
+      }
+      if (pt->isRValueReferenceType() || (pt->isLValueReferenceType() && !pt->getPointeeType().isConstQualified()))
+        if (writeRoot(a, local) != Root::local) ok = false;
+    };
+    // depth: loops and switches inside the round (a break there does not
+    // leave this loop); loops: the loops alone (for continue).
+    std::function<void(const Stmt*, unsigned, unsigned, bool)> walk;
+    // Does s (outside nested loops) continue this loop?
+    std::function<bool(const Stmt*, unsigned)> continues = [&](const Stmt* s, unsigned loops) -> bool {
+      if (s == nullptr) return false;
+      if (isa<ContinueStmt>(s)) return loops == 0;
+      bool inner = isa<ForStmt, WhileStmt, DoStmt, CXXForRangeStmt>(s);
+      for (const Stmt* c : s->children())
+        if (continues(c, loops + (inner ? 1 : 0))) return true;
+      return false;
+    };
+    auto leaves = [&](const Stmt* last, unsigned depth) {
+      if (last == nullptr) return false;
+      if (isa<ReturnStmt>(last)) return true;
+      if (isa<BreakStmt>(last)) return depth == 0;
+      if (const auto* e = dyn_cast<Expr>(last)) {
+        const Expr* inner = e;
+        if (const auto* fe = dyn_cast<FullExpr>(inner)) inner = fe->getSubExpr();
+        return isa<CXXThrowExpr>(inner->IgnoreParens());
+      }
+      return false;
+    };
+    walk = [&](const Stmt* s, unsigned depth, unsigned loops, bool leaving) {
+      if (s == nullptr || !ok) return;
+      if (isa<LambdaExpr, GotoStmt, IndirectGotoStmt, LabelStmt, AsmStmt, CoreturnStmt, CoroutineBodyStmt,
+              CoawaitExpr, CoyieldExpr, CXXTryStmt, StmtExpr, CXXNewExpr, CXXDeleteExpr, CXXConstCastExpr>(s)) {
+        ok = false;
+        return;
+      }
+      if (const auto* ds = dyn_cast<DeclStmt>(s)) {
+        for (const Decl* d : ds->decls()) {
+          const auto* v = dyn_cast<VarDecl>(d);
+          if (v == nullptr) continue;
+          if (!v->hasLocalStorage() || !roundLocalType(v->getType())) {
+            ok = false;
+            return;
+          }
+          local.insert(v);
+        }
+        for (const Stmt* c : s->children()) walk(c, depth, loops, leaving);
+        return;
+      }
+      if (const auto* cs = dyn_cast<CompoundStmt>(s)) {
+        bool here = leaving || (cs->size() > 0 && leaves(cs->body_back(), depth) && !continues(cs, 0));
+        for (const Stmt* c : cs->body()) walk(c, depth, loops, here);
+        return;
+      }
+      if (const auto* r = dyn_cast<ReturnStmt>(s)) {
+        walk(r->getRetValue(), depth, loops, true);
+        return;
+      }
+      if (isa<ForStmt, WhileStmt, DoStmt, CXXForRangeStmt>(s)) {
+        for (const Stmt* c : s->children()) walk(c, depth + 1, loops + 1, leaving);
+        return;
+      }
+      if (isa<SwitchStmt>(s)) {
+        for (const Stmt* c : s->children()) walk(c, depth + 1, loops, leaving);
+        return;
+      }
+      if (const auto* is = dyn_cast<IfStmt>(s)) {
+        // `if (c) return e;` without a block: the branch leaves.
+        walk(is->getInit(), depth, loops, leaving);
+        walk(is->getConditionVariableDeclStmt(), depth, loops, leaving);
+        walk(is->getCond(), depth, loops, leaving);
+        walk(is->getThen(), depth, loops, leaving || leaves(is->getThen(), depth));
+        walk(is->getElse(), depth, loops, leaving || leaves(is->getElse(), depth));
+        return;
+      }
+      if (!leaving) {
+        if (const auto* u = dyn_cast<UnaryOperator>(s)) {
+          if (u->isIncrementDecrementOp() && writeRoot(u->getSubExpr(), local) != Root::local) ok = false;
+          if (u->getOpcode() == UO_AddrOf && !u->getType()->getPointeeType().isConstQualified() &&
+              writeRoot(u->getSubExpr(), local) != Root::local)
+            ok = false;
+        }
+        if (const auto* b = dyn_cast<BinaryOperator>(s); b != nullptr && b->isAssignmentOp() &&
+                                                         writeRoot(b->getLHS(), local) != Root::local)
+          ok = false;
+        if (const auto* c = dyn_cast<CallExpr>(s)) {
+          const FunctionDecl* fd = c->getDirectCallee();
+          if (fd == nullptr) {
+            ok = false;
+            return;
+          }
+          unsigned first = 0;
+          const auto* md = dyn_cast<CXXMethodDecl>(fd);
+          if (const auto* mc = dyn_cast<CXXMemberCallExpr>(c)) {
+            const Expr* object = mc->getImplicitObjectArgument();
+            QualType ot = object->getType();
+            if (ot->isPointerType()) ot = ot->getPointeeType();
+            if (!roundLocalType(ot.getNonReferenceType().getUnqualifiedType())) ok = false;
+            if (md != nullptr && !md->isConst() && !md->isStatic() &&
+                !(md->getParent()->isInStdNamespace() && accessorName(memberName(*md))) &&
+                (object->getType()->isPointerType() || writeRoot(object, local) != Root::local))
+              ok = false;
+          } else if (md != nullptr && isa<CXXOperatorCallExpr>(c) && md->isInstance()) {
+            // a member operator: the object is the first argument
+            first = 1;
+            if (!md->isConst() && !(md->getParent()->isInStdNamespace() && accessorName(memberName(*md))) &&
+                c->getNumArgs() > 0 && writeRoot(c->getArg(0), local) != Root::local)
+              ok = false;
+          }
+          for (unsigned i = first; i < c->getNumArgs(); ++i) {
+            unsigned p = i - first;
+            if (p < fd->getNumParams()) {
+              argumentWrite(fd->getParamDecl(p)->getType(), c->getArg(i));
+            } else {
+              QualType at = c->getArg(i)->getType();
+              if (at->isPointerType() && !at->getPointeeType().isConstQualified()) ok = false;
+            }
+          }
+        }
+        if (const auto* ce = dyn_cast<CXXConstructExpr>(s)) {
+          const CXXConstructorDecl* cd = ce->getConstructor();
+          for (unsigned i = 0; i < ce->getNumArgs() && cd != nullptr; ++i)
+            if (i < cd->getNumParams()) argumentWrite(cd->getParamDecl(i)->getType(), ce->getArg(i));
+        }
+      }
+      for (const Stmt* c : s->children()) walk(c, depth, loops, leaving);
+    };
+    walk(body, 0, 0, false);
+    return ok;
+  }
+
+  // SLV-127: a range-for search loop: the round at any element i < n, or
+  // every round went on. A round that goes on is the end of that path (the
+  // pass counter is 1 after it); one that leaves by break goes on after the
+  // loop, with pass 0.
+  Text searchRange(const CXXForRangeStmt& rf, const std::string& at, const std::string& i, const std::string& decl,
+                   const std::string& n) {
+    TRY(b, branch(rf.getBody()));
+    std::string pass = i + "__pass";
+    std::string out = "{\n" + at + "unsigned long " + i + ";\nunsigned long " + pass + ";\n";
+    out += "if (" + nondet("_Bool") + ") {\n" + i + " = " + nondet("unsigned long") + ";\n";
+    out += at + "__CPROVER_assume(" + i + " < " + n + ");\n";
+    out += "for (" + pass + " = 0ul; " + pass + " < 1ul; " + pass + "++)\n{\n" + decl + b + "}\n";
+    out += "__CPROVER_assume(" + pass + " == 0ul);\n}\n}\n";
+    return out;
+  }
+
+  // SLV-127: `for (T k = K0; k < E; ++k) <round>` (or k++, k += 1,
+  // k = k + 1), k an integer of the type of E, E a constant, a variable
+  // or x.size() of a path, and the round a search round in which k is
+  // read only (it is declared outside the round).
+  struct SearchFor {
+    const VarDecl* counter = nullptr;
+  };
+  std::optional<SearchFor> searchFor(const ForStmt& f) const {
+    const auto* ds = dyn_cast_or_null<DeclStmt>(f.getInit());
+    if (ds == nullptr || !ds->isSingleDecl()) return std::nullopt;
+    const auto* k = dyn_cast<VarDecl>(ds->getSingleDecl());
+    if (k == nullptr || k->getInit() == nullptr || k->getType().isVolatileQualified() ||
+        k->getType()->isReferenceType() || !k->getType()->isIntegerType() || k->getType()->isBooleanType())
+      return std::nullopt;
+    const auto* cond = dyn_cast_or_null<BinaryOperator>(f.getCond() ? f.getCond()->IgnoreParenImpCasts() : nullptr);
+    if (cond == nullptr || cond->getOpcode() != BO_LT || refTo(cond->getLHS(), k) == nullptr) return std::nullopt;
+    const Expr* limit = cond->getRHS()->IgnoreParenImpCasts();
+    if (!ctx_.hasSameUnqualifiedType(k->getType(), limit->getType())) return std::nullopt;
+    bool plain = limit->isIntegerConstantExpr(ctx_);
+    if (const auto* d = dyn_cast<DeclRefExpr>(limit); d != nullptr && isa<VarDecl>(d->getDecl()) && d->getDecl() != k)
+      plain = true;
+    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(limit);
+        mc != nullptr && mc->getNumArgs() == 0 && mc->getMethodDecl() != nullptr &&
+        memberName(*mc->getMethodDecl()) == "size" && mc->getMethodDecl()->isConst() &&
+        isPath(mc->getImplicitObjectArgument()))
+      plain = true;
+    if (!plain) return std::nullopt;
+    std::optional<std::uint64_t> step = counterStep(f.getInc(), *k);
+    if (!step || *step != 1) return std::nullopt;
+    if (!searchRound(f.getBody(), nullptr)) return std::nullopt;
+    return SearchFor{k};
+  }
+
+  // The round at any k in [K0, E), or every round went on (k is gone after
+  // the loop: it is declared in it).
+  Text searchLoop(const ForStmt& f, const SearchFor& s, const std::string& at) {
+    TRY(init, stmt(f.getInit()));
+    TRY(c, expr(f.getCond()));
+    TRY(b, branch(f.getBody()));
+    TRY(kt, cType(s.counter->getType()));
+    std::string k = varName(*s.counter);
+    std::string k0 = k + "__0", pass = k + "__pass";
+    std::string out = "{\n" + init + kt + " " + k0 + " = " + k + ";\nunsigned long " + pass + ";\n";
+    out += "if (" + nondet("_Bool") + ") {\n" + k + " = " + nondet(kt) + ";\n";
+    out += at + "__CPROVER_assume(" + k + " >= " + k0 + " && (" + c + "));\n";
+    out += "for (" + pass + " = 0ul; " + pass + " < 1ul; " + pass + "++)\n" + b;
+    out += "__CPROVER_assume(" + pass + " == 0ul);\n}\n}\n";
     return out;
   }
 
@@ -9834,11 +10187,16 @@ class Translator {
         decl = ct + " " + x + " = " + element + ";\n";
       }
       std::string n = llvm::toString(arr->getSize(), 10, false) + "ul";
-      if (!unrolling_)
+      if (!unrolling_) {
         if (std::optional<Induction> ind = induction(rf)) {  // SLV-125
           TRY(proof, inductionRange(rf, *ind, at, i, decl, n));
           return orUnrolled(proof, rf);
         }
+        if (roundLocalType(var.getType()) && searchRound(rf.getBody(), &var)) {  // SLV-127
+          TRY(proof, searchRange(rf, at, i, decl, n));
+          return orUnrolled(proof, rf, true);
+        }
+      }
       TRY(b, branch(rf.getBody()));
       LoopCounter c = loopCounter(at, false, arr->getSize().getZExtValue(), rf.getBeginLoc());
       return "{\n" + at + "unsigned long " + i + ";\n" + c.decl + unrollHint(arr->getSize().getZExtValue()) + at +
@@ -9891,11 +10249,16 @@ class Translator {
       TRY(ct, cType(var.getType()));
       decl = ct + " " + x + " = " + element + ";\n";
     }
-    if (!unrolling_)
+    if (!unrolling_) {
       if (std::optional<Induction> ind = induction(rf)) {  // SLV-125
         TRY(proof, inductionRange(rf, *ind, at, i, decl, v + ".size"));
         return orUnrolled(proof, rf);
       }
+      if (roundLocalType(var.getType()) && searchRound(rf.getBody(), &var)) {  // SLV-127
+        TRY(proof, searchRange(rf, at, i, decl, v + ".size"));
+        return orUnrolled(proof, rf, true);
+      }
+    }
     TRY(b, branch(rf.getBody()));
     LoopCounter c = loopCounter(at, false, std::nullopt, {}, sequenceSpec(range->getType()) != nullptr);
     return "{\n" + at + "unsigned long " + i + ";\n" + c.decl + at + "for (" + i + " = 0; " + i + " < " + v + ".size && " + i +

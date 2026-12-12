@@ -291,7 +291,8 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
 
     // Typer och kontraktsprototyper (en gång var, beroendeordningen bevaras),
     // sedan alla prototyper, definitioner och sist rotens ingång.
-    std::string program;
+    // SLV-127: the root's search loops are its proof's; called, they are unrolled.
+    std::string program = parts.front()->searchLoops ? "#define " + rootMacro(parts.front()->name) + " 1\n" : "";
     std::set<std::string> declared;
     std::map<std::string, std::string> contracts;
     for (const CFunction* c : parts) {
@@ -433,7 +434,9 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
       if (!run.empty() && !run[job.proof]) continue;
       bool selfFailed = job.selfTest && !results[*job.selfTest];
       if (selfFailed || !failed(results[job.proof])) continue;
-      if (std::ranges::none_of(job.parts, [&](const CFunction* c) { return c->unrolled && !job.asContract.contains(c); }))
+      if (std::ranges::none_of(job.parts, [&](const CFunction* c) {
+            return c->unrolled && !job.asContract.contains(c) && (c == job.parts.front() || c->unrolledInCallers);
+          }))
         continue;
       std::vector<std::size_t> ids{job.proof};
       if (job.reachTest) ids.push_back(*job.reachTest);
@@ -535,6 +538,9 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
       for (const CFunction* c : work[i].parts) {
         v.assumptions.insert(c->assumptions.begin(), c->assumptions.end());
         if (work[i].unrolled) v.assumptions.insert(c->unrolledAssumptions.begin(), c->unrolledAssumptions.end());
+        // SLV-127: a called function's search loops are unrolled.
+        if (work[i].unrolled || c != work[i].parts.front())
+          v.assumptions.insert(c->searchAssumptions.begin(), c->searchAssumptions.end());
       }
     }
     else {

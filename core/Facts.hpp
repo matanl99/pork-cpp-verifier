@@ -99,6 +99,8 @@ inline bool isProofProgram(std::string_view program) {
          program.find(kOracleMarker) == std::string_view::npos;
 }
 inline std::string reachMacro(const std::string& cname) { return "PORK_REACH_" + cname; }
+// SLV-127: defined in the programs whose root (the function proved) is cname.
+inline std::string rootMacro(const std::string& cname) { return "PORK_ROOT_" + cname; }
 struct ReachPoint {
   unsigned line = 0;  // i C++-källan
   unsigned column = 0;
@@ -147,9 +149,17 @@ struct CFunction {
   // SLV-125: the definition has induction loops, and with PORK_UNROLL defined
   // the same loops unrolled (the proof to fall back on).
   bool unrolled = false;
+  // Some of them also when the function is called in another's proof (the
+  // SLV-125 induction loops; SLV-127 search loops are only the root's).
+  bool unrolledInCallers = false;
+  // SLV-127: it has search loops (used only with PORK_ROOT_<name>).
+  bool searchLoops = false;
   // The assumptions only the unrolled loops make (`loop at line N: K
   // iterations`): they count only when the verdict comes from that proof.
   std::set<std::string> unrolledAssumptions;
+  // SLV-127: those of the unrolled search loops, which are the root's proof
+  // only with PORK_UNROLL, and always in a caller's proof.
+  std::set<std::string> searchAssumptions;
   bool bodyBounded = false;
   // Anrop till egna funktioner som inte är definierade i den här TU:n: C-namn
   // -> kontraktets C-namn (tomt om inget kan finnas, t.ex. för metoder).

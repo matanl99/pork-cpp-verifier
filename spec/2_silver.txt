@@ -1483,3 +1483,35 @@ is an error. An iterator declared with the operation's result (`auto it =
 f.insert_after(p, x);`) is the one iterator SLV-123 allows. Stone (std.txt)
 describes splice, insert_after, emplace_after and erase_after: the position
 points into the list, and erase_after does not consume it.
+
+SLV-127  Search loops
+A loop that SLV-125 does not take shall be a search loop when its rounds
+carry nothing to the next round: a range-for over an owned array, a
+sequence, a span or a view that Silver translates (also a field of a
+parameter or a member), with the element by value or by const reference,
+or
+  for (T k = K0; k < E; ++k) <round>  (or k++, k += 1, k = k + 1)
+with k an integer of the type of E and E a constant, a variable or
+x.size() (a const size()) of a path; and in the round nothing declared
+outside it is written except in a block that ends with return, break (of
+this loop) or throw and has no continue of this loop. A write is an
+assignment, ++ or --, an argument to a non-const reference, rvalue
+reference or pointer to non-const parameter, or a non-const member
+function, of a variable reached through fields, [], *, at, front, back or
+value; operator[], at, front, back, value, * and -> of std types are not
+writes themselves. A variable of the round, every argument and the object of
+a member function shall have a type that holds no reference or pointer to
+non-const (a std::span only of const elements, no iterator, no mutable
+field). Lambdas, goto, try, new, delete, const_cast and asm are declined.
+The loop is then proved as one round at any position (any element, any k
+in [K0, E)), or none that leaves: a round that goes on ends the path, one
+that leaves goes on after the loop with what it wrote, and the state
+before every round is the one before the loop. A run-time error in any
+round is found. Since the rounds before it are not run, the model may
+take a round a real run never reaches (an earlier round left), so the
+proof may fail where unrolling holds: as for SLV-125, a failed proof is
+made again with the loop unrolled. The search model is not a function of
+the state (two calls may take different rounds): it is used only in the
+proof of the function itself (the root, PORK_ROOT_<name>); where the
+function is called in another proof, a type invariant above all, the loop
+is unrolled, and the assumptions of that unrolled loop count there.
