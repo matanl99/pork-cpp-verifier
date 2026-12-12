@@ -1448,7 +1448,9 @@ bounds the state after an unrolled loop is known exactly, not only by the
 last round's postcondition). That proof gives the verdict when it holds or
 finds a run-time error; when it stops at a bound of the model (`loop may
 need more than`, `raise --`) or gives no answer, the finding of the proof
-by induction stays.
+by induction stays. The assumptions that only the unrolled loops make
+(`loop at line N: K iterations`) are reported only with a verdict from
+that proof.
 
 SLV-126  std::list operations and std::forward_list
 std::list's own operations ([list.ops]) shall be translated on the model:

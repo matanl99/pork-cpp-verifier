@@ -9381,8 +9381,12 @@ class Translator {
   Text orUnrolled(const std::string& proof, const Stmt& loop) {
     bool was = unrolling_;
     unrolling_ = true;
+    std::set<std::string> before = out_.assumptions;
     Text plain = stmt(&loop);
     unrolling_ = was;
+    for (const std::string& a : out_.assumptions)
+      if (!before.contains(a)) out_.unrolledAssumptions.insert(a);
+    out_.assumptions = std::move(before);
     if (!plain) return proof;
     out_.unrolled = true;
     return "#ifndef PORK_UNROLL\n" + proof + "#else\n" + *plain + "#endif\n";

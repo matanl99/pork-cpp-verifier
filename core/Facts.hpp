@@ -147,6 +147,9 @@ struct CFunction {
   // SLV-125: the definition has induction loops, and with PORK_UNROLL defined
   // the same loops unrolled (the proof to fall back on).
   bool unrolled = false;
+  // The assumptions only the unrolled loops make (`loop at line N: K
+  // iterations`): they count only when the verdict comes from that proof.
+  std::set<std::string> unrolledAssumptions;
   bool bodyBounded = false;
   // Anrop till egna funktioner som inte är definierade i den här TU:n: C-namn
   // -> kontraktets C-namn (tomt om inget kan finnas, t.ex. för metoder).

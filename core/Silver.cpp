@@ -201,6 +201,8 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
     std::set<const CFunction*> asContract = {};
     // the proof that the root is a strict weak order (CFunction::order).
     std::optional<std::size_t> orderProof = {};
+    // SLV-125: the results are those of the program with its loops unrolled.
+    bool unrolled = false;
   };
   std::vector<Job> work;
   std::vector<std::string> programs;
@@ -444,11 +446,14 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
     std::size_t at = 0;
     for (const std::vector<std::size_t>& ids : again) {
       const ProofResult& proof = second[at];
-      if (!failed(proof) || !onlyModel(proof))
+      if (!failed(proof) || !onlyModel(proof)) {
+        for (Job& job : work)
+          if (job.proof == ids.front()) job.unrolled = true;
         for (std::size_t k = 0; k < ids.size(); ++k) {
           results[ids[k]] = std::move(second[at + k]);
           programs[ids[k]] = std::move(unrolled[at + k]);
         }
+      }
       at += ids.size();
     }
   }
@@ -527,7 +532,10 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
     } else if (failures->empty()) {
       v.kind = Verdict::Kind::silver;
       v.proverNote = note;
-      for (const CFunction* c : work[i].parts) v.assumptions.insert(c->assumptions.begin(), c->assumptions.end());
+      for (const CFunction* c : work[i].parts) {
+        v.assumptions.insert(c->assumptions.begin(), c->assumptions.end());
+        if (work[i].unrolled) v.assumptions.insert(c->unrolledAssumptions.begin(), c->unrolledAssumptions.end());
+      }
     }
     else {
       v.reason = reasonFor(*failures, work[i].contracts);
