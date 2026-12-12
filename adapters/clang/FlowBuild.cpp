@@ -1454,6 +1454,7 @@ class Builder {
       }
       if (writable) {
         auto p = place(args[i]);
+        if (!p && t->isRValueReferenceType()) p = movedLocal(args[i]);
         if (!p) {
           // En temporär bunden till T&& ändras utan att någon ser det.
           if (t->isRValueReferenceType() && !args[i]->IgnoreParenImpCasts()->isGLValue()) {
@@ -1490,6 +1491,22 @@ class Builder {
       block_->stmts.push_back(std::move(set));
     }
     return {FlowValue::result(id)};
+  }
+
+  // `std::move(x)` where x is a local or a by-value parameter (not a
+  // reference): the place x. A T&& parameter may take x's value and leave x in
+  // an unknown state; the call writes x like a T& argument.
+  std::optional<std::string> movedLocal(const Expr* e) {
+    const auto* c = dyn_cast<CallExpr>(e->IgnoreParenImpCasts());
+    const FunctionDecl* callee = c != nullptr ? c->getDirectCallee() : nullptr;
+    if (callee == nullptr || !callee->isInStdNamespace() || callee->getIdentifier() == nullptr ||
+        callee->getName() != "move" || c->getNumArgs() != 1)
+      return std::nullopt;
+    const auto* d = dyn_cast<DeclRefExpr>(c->getArg(0)->IgnoreParenImpCasts());
+    const auto* vd = d != nullptr ? dyn_cast<VarDecl>(d->getDecl()) : nullptr;
+    if (vd == nullptr || !vd->hasLocalStorage() || vd->getType()->isReferenceType() || bindingExpr(d) != nullptr)
+      return std::nullopt;
+    return place(c->getArg(0));
   }
 
   void assign(const Expr* lhs, FlowValues values, bool readOld, bool maybe = false) {

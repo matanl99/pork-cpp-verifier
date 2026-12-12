@@ -35,8 +35,9 @@ void early_return(const std::vector<int>& a, std::vector<int>& out) {
   for (int x : a) out.push_back(x);
 }
 
-// Flytt ur en lokal variabel: källan är inget känt ställe (en gräns, som förut).
-// flow: not computed: call of 'std::vector<int>::operator=' changes an argument that is not a known place
+// A move out of a local: the move assignment may write tmp (a known place),
+// out gets an overestimate.
+// flow: out <- a, out (maybe written)
 void move_from_local(const std::vector<int>& a, std::vector<int>& out) {
   std::vector<int> tmp = a;
   out = std::move(tmp);
