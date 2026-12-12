@@ -4625,8 +4625,8 @@ class Translator {
         // The value first: x may be an element of the deque ([sequence.reqmts]).
         return "({ " + ct + " " + x + " = " + v + "; __CPROVER_assert(" + o + ".size < " + bound() + ", " +
                quoted(vectorGrowMessage(seq)) + "); if (" + o + ".size < " + bound() + ") { for (unsigned long " + i +
-               " = " + o + ".size; " + i + " > 0; --" + i + ") " + o + ".data[" + i + "] = " + o + ".data[" + i +
-               " - 1]; " + o + ".data[0] = " + x + "; " + o + ".size = " + o + ".size + 1; } })";
+               " = " + bound() + " - 1; " + i + " > 0; --" + i + ") if (" + i + " <= " + o + ".size) " + o + ".data[" +
+               i + "] = " + o + ".data[" + i + " - 1]; " + o + ".data[0] = " + x + "; " + o + ".size = " + o + ".size + 1; } })";
       }
       if (member == "pop_front" && nargs == 0)
         return "({ __CPROVER_assert(" + o + ".size > 0, " +
@@ -5237,12 +5237,21 @@ class Translator {
         cond = f + " < " + o + ".size";
         msg = "precondition of '" + seq + "::erase': pos != end()";
       }
+      // One element: the shift runs over the fixed indices 0 .. N + G - 1
+      // and moves where i >= pos, so every read and write is at a known
+      // index (a prover handles that much faster than an index that
+      // depends on pos; the same elements move). A range keeps the loop
+      // from pos, whose distance l - f is not fixed.
+      std::string shift =
+          nargs == 1 ? "for (unsigned long " + i + " = 0; " + i + " + 1 < " + bound() + "; ++" + i + ") if (" + i +
+                           " >= " + f + " && " + i + " + 1 < " + o + ".size) " + o + ".data[" + i + "] = " + o +
+                           ".data[" + i + " + 1]; "
+                     : "for (unsigned long " + i + " = " + f + "; " + i + " + (" + l + " - " + f + ") < " + o +
+                           ".size; ++" + i + ") " + o + ".data[" + i + "] = " + o + ".data[" + i + " + (" + l +
+                           " - " + f + ")]; ";
       return Iter{object, "({ unsigned long " + f + " = " + a.index + "; unsigned long " + l + " = " + last +
-                              "; __CPROVER_assert(" + cond + ", " + quoted(msg) + "); if (" + cond +
-                              ") { for (unsigned long " + i + " = " + f + "; " + i + " + (" + l + " - " + f +
-                              ") < " + o + ".size; ++" + i + ") " + o + ".data[" + i + "] = " + o + ".data[" + i +
-                              " + (" + l + " - " + f + ")]; " + o + ".size = " + o + ".size - (" + l + " - " + f +
-                              "); } " + f + "; })"};
+                              "; __CPROVER_assert(" + cond + ", " + quoted(msg) + "); if (" + cond + ") { " + shift +
+                              o + ".size = " + o + ".size - (" + l + " - " + f + "); } " + f + "; })"};
     }
     auto isList = [](const Expr* e) {
       e = e->IgnoreImplicit();
@@ -5269,8 +5278,9 @@ class Translator {
                               quoted("precondition of '" + seq + "::insert': pos in [begin(), end()]") +
                               "); __CPROVER_assert(" + o + ".size < " + bound() + ", " +
                               quoted(vectorGrowMessage(seq)) + "); if (" + cond + " && " + o + ".size < " + bound() +
-                              ") { for (unsigned long " + i + " = " + o + ".size; " + i + " > " + f + "; --" + i +
-                              ") " + o + ".data[" + i + "] = " + o + ".data[" + i + " - 1]; " + o + ".data[" + f +
+                              ") { for (unsigned long " + i + " = " + bound() + " - 1; " + i + " > 0; --" + i + ") if (" + i +
+                              " > " + f + " && " + i + " <= " + o + ".size) " + o + ".data[" + i + "] = " + o + ".data[" +
+                              i + " - 1]; " + o + ".data[" + f +
                               "] = " + x + "; " + o + ".size = " + o + ".size + 1; } " + f + "; })"};
     }
     // SLV-84: insert(pos, i, j) och insert(pos, {a, b}) ([sequence.reqmts]).

@@ -910,6 +910,11 @@ pos. The translation shall check that pos is in [begin(), end()], that
 [i, j) is a valid range, and that the new size is at most N (as push_back).
 i and j point into another container of the same element type (Stone,
 STN-137); a list is a temporary sequence.
+The translation of a single-element insert or erase (and of push_front)
+moves the elements over the fixed indices 0 .. N + G - 1, each where its
+index is at or after pos, so every read and write is at a known index;
+the elements moved are the same as with a loop from pos, and a prover
+handles known indices much faster.
 The source may also be a whole std::span or a whole std::array (`a.begin(),
 a.end()`, or cbegin and cend, on one variable): its elements, N of them for
 std::array<T, N>. The same insertion gives the range constructor and assign
