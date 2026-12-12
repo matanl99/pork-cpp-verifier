@@ -65,6 +65,28 @@ bool refLike(QualType t) {
   return false;
 }
 
+// Is t, or does it hold (in a field, a base or an element of a class of the
+// program), a std view or iterator class: std::basic_string_view, std::span,
+// std::reference_wrapper or a class with iterator_category? Reading one reads
+// its target inside a std call (v[0], v == w). A raw pointer does not count:
+// a read through it is `*p` or `p->f`, which the flow sees.
+bool holdsView(QualType t, unsigned depth = 0) {
+  t = t.getNonReferenceType().getCanonicalType();
+  while (const ArrayType* at = t->getAsArrayTypeUnsafe()) t = at->getElementType().getCanonicalType();
+  const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+  if (rd == nullptr || !rd->hasDefinition() || depth > 8) return false;
+  rd = rd->getDefinition();
+  std::string name = rd->getQualifiedNameAsString();
+  if (name == "std::basic_string_view" || name == "std::span" || name == "std::reference_wrapper") return true;
+  if (!lookupName(*rd, "iterator_category").empty()) return true;
+  if (rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation())) return false;
+  for (const FieldDecl* f : rd->fields())
+    if (holdsView(f->getType(), depth + 1)) return true;
+  for (const CXXBaseSpecifier& b : rd->bases())
+    if (holdsView(b.getType(), depth + 1)) return true;
+  return false;
+}
+
 // STN-158: håller ett objekt av typen ett referensfält (också i ett fält,
 // en bas eller ett element)? Flödet följer inte vad fältet når: en läsning
 // genom det är en läsning av något annat än objektet.
@@ -911,8 +933,18 @@ class Builder {
     }
     if (const auto* d = dyn_cast<DeclRefExpr>(e)) {
       if (const Expr* bound = bindingExpr(d)) return eval(bound);
-      if (const auto* vd = dyn_cast<VarDecl>(d->getDecl()); vd != nullptr && vd->hasLocalStorage())
+      if (const auto* vd = dyn_cast<VarDecl>(d->getDecl()); vd != nullptr && vd->hasLocalStorage()) {
+        // A local view or iterator the program declared (std::string_view v =
+        // o, auto it = v.begin()) reaches its target as it is when it is read:
+        // `o[0] = 'X'` while v lives (Stone allows it) changes what v[0] reads.
+        // Its value from when it was bound is not enough. (The compiler's own
+        // range-for variables: Stone does not let the range change in the loop.)
+        if (!vd->isImplicit() && !isa<ParmVarDecl>(vd) && holdsView(vd->getType())) {
+          fail("read of a local view or iterator, whose target is not a known place");
+          return {};
+        }
         return {FlowValue::read(localName(vd))};  // en referens som inte är en känd plats: dess värde
+      }
       // Funktioner, enum-konstanter, konstanta globaler: inget att bero på.
       // Allt annat är okänt (tillåtelselista), inte "inget".
       if (isa<FunctionDecl, EnumConstantDecl, VarDecl>(d->getDecl())) return {};
