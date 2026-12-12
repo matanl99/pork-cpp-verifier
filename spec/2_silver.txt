@@ -1590,7 +1590,8 @@ function of the proof fits it: every std::vector in it is a reference
 parameter used in place (size, empty, [], at, front and back on it, passed
 by reference to a function of the program, or made a span), and nothing
 makes, copies or resizes a vector (no local or field of a type that holds
-one, no capture by copy, no other parameter or result that holds one, no
+one, also as an element of std::pair, std::tuple or std::variant, no
+capture by copy, no other parameter or result that holds one, no
 std function given one). A comparison or loop limit with the capacity of
 model A has no limit in model B, so a loop over a vector runs to its true
 size there, and the prover's loop bound stops it: a finding of the model.

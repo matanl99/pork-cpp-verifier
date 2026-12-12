@@ -12,6 +12,8 @@
 #include <cstdint>
 #include <pork/annotations.hpp>
 #include <span>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 namespace anysize {
@@ -136,6 +138,23 @@ int captured_copy(const Bytes& v) {
 // expect: silver: assuming std::vector size <= 16
 bool first_flag(const std::vector<bool>& v) {
     return !v.empty() && v[0];
+}
+
+// A vector as an element of std::tuple (a template parameter pack) is
+// another vector of the function, as in std::pair: the bound stays.
+// rules: SLV-130
+// expect: silver: assuming std::pair::operator=, std::pair::pair, std::vector size <= 16
+void reset_pair(Bytes& out, std::pair<Bytes, int>& other) {
+    PORK_PRE(out.size() >= 1);
+    out[0] = 1;
+    other = std::pair<Bytes, int>{};
+}
+// rules: SLV-130
+// expect: silver: assuming std::tuple::operator=, std::tuple::tuple, std::vector size <= 16
+void reset_tuple(Bytes& out, std::tuple<Bytes, int>& other) {
+    PORK_PRE(out.size() >= 1);
+    out[0] = 1;
+    other = std::tuple<Bytes, int>{};
 }
 
 }  // namespace anysize

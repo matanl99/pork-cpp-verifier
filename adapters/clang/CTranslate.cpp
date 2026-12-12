@@ -10,6 +10,7 @@
 #include "Move.hpp"
 #include "OwningField.hpp"
 #include "PlainAggregate.hpp"
+#include "TemplateArgs.hpp"
 #include "LocalCheck.hpp"
 #include "Span.hpp"
 #include "StdOutput.hpp"
@@ -269,8 +270,7 @@ class InputReads : public RecursiveASTVisitor<InputReads> {
     rd = rd->getDefinition();
     invariantsOf(t);
     if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd))
-      for (const TemplateArgument& a : spec->getTemplateArgs().asArray())
-        if (a.getKind() == TemplateArgument::Type) whole(a.getAsType(), depth + 1);
+      for (QualType a : typeArguments(*spec)) whole(a, depth + 1);  // a pack too: std::tuple<A, B>
     // libstdc++:s egna fält är inte porks modell; mallargumenten räcker.
     if (sm_.isInSystemHeader(rd->getLocation())) return;
     if (rd->isLambda()) {  // fångsterna läses i kroppen, som analyseras
@@ -2327,8 +2327,8 @@ class Translator {
                                                 "greater", "equal_to", "hash", "allocator", "default_delete"};
       const std::string n = spec->getName().str();
       if (!refers.contains(n) && n.find("iterator") == std::string::npos)
-        for (const TemplateArgument& a : spec->getTemplateArgs().asArray())
-          if (a.getKind() == TemplateArgument::Type && holdsShared(a.getAsType())) r = true;
+        for (QualType a : typeArguments(*spec))  // a pack too: std::tuple<std::shared_ptr<T>>
+          if (holdsShared(a)) r = true;
     }
     for (const CXXBaseSpecifier& b : rd->bases())
       if (holdsShared(b.getType())) r = true;
@@ -3388,8 +3388,8 @@ class Translator {
     if (rd == nullptr) return false;
     if (vectorSpec(rd) != nullptr) return true;
     if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd))
-      for (const TemplateArgument& a : spec->getTemplateArgs().asArray())
-        if (a.getKind() == TemplateArgument::Type && mentionsVector(a.getAsType(), depth + 1)) return true;
+      for (QualType a : typeArguments(*spec))  // a pack too: std::tuple<std::vector<int>>
+        if (mentionsVector(a, depth + 1)) return true;
     // a closure: a capture by copy is a copy expression of its own, which
     // modelBFits sees; one by reference holds no vector
     if (rd->isLambda() || rd->isInStdNamespace() || !rd->hasDefinition()) return false;
