@@ -6388,6 +6388,74 @@ class Translator {
   // ec is 0, invalid_argument or result_out_of_range; invalid_argument
   // exactly when no character matched (pos == 0, ptr == first); value is
   // unchanged unless ec is 0, and then unknown. Every real result fits.
+  // SLV-114: std::format(fmt, args...) to a std::string whose text is
+  // not modelled. The format string is checked at compile time
+  // ([format.fmt.string]), so with arguments of arithmetic type, bool, char
+  // or std::string(_view) and no dynamic width or precision the call cannot
+  // throw format_error ([format.err.report]). The result is an unknown
+  // std::string, as long as the fixed text at least, within the bound
+  // (`assuming std::format result unknown`). The arguments are evaluated.
+  static const StringLiteral* formatLiteral(const Stmt* s) {
+    if (s == nullptr) return nullptr;
+    if (const auto* lit = dyn_cast<StringLiteral>(s)) return lit;
+    for (const Stmt* child : s->children())
+      if (const StringLiteral* lit = formatLiteral(child)) return lit;
+    return nullptr;
+  }
+
+  // The length of the fixed text, or nothing for a dynamic width or
+  // precision (`{:{}}`) or a field this model does not read.
+  static std::optional<unsigned long> formatFixedLength(llvm::StringRef f) {
+    unsigned long n = 0;
+    for (std::size_t i = 0; i < f.size(); ++i) {
+      if (f[i] == '{' && i + 1 < f.size() && f[i + 1] == '{') { ++n; ++i; continue; }
+      if (f[i] == '}' && i + 1 < f.size() && f[i + 1] == '}') { ++n; ++i; continue; }
+      if (f[i] == '{') {
+        std::size_t end = f.find('}', i);
+        if (end == llvm::StringRef::npos || f.substr(i + 1, end - i - 1).contains('{')) return std::nullopt;
+        i = end;
+        continue;
+      }
+      ++n;
+    }
+    return n;
+  }
+
+  std::optional<Text> formatCall(const CallExpr& c, const FunctionDecl& callee) {
+    if (callee.getQualifiedNameAsString() != "std::format" || c.getNumArgs() < 1) return std::nullopt;
+    if (sequenceSpec(c.getType()->getAsCXXRecordDecl()) == nullptr ||
+        sequenceName(*sequenceSpec(c.getType()->getAsCXXRecordDecl())) != "std::string")
+      return Text(fail("std::format to another type than std::string (not translated yet)"));
+    const StringLiteral* lit = formatLiteral(c.getArg(0));
+    if (lit == nullptr || !lit->isOrdinary()) return Text(fail("std::format without a literal format string"));
+    std::optional<unsigned long> fixed = formatFixedLength(lit->getString());
+    if (!fixed) return Text(fail("std::format with a dynamic width or precision (not translated yet)"));
+    // A longer fixed text than the bound would make the assumption false
+    // (every proof after it vacuous).
+    if (*fixed > options_.vectorBound)
+      return Text(fail("std::format with more fixed text than the string bound (" +
+                       std::to_string(options_.vectorBound) + "; raise --vector-bound)"));
+    std::string eval;
+    for (unsigned i = 1; i < c.getNumArgs(); ++i) {
+      const Expr* a = c.getArg(i);
+      QualType t = a->getType().getNonReferenceType().getCanonicalType().getUnqualifiedType();
+      const auto* seq = sequenceSpec(t->getAsCXXRecordDecl());
+      bool text = (seq != nullptr && sequenceName(*seq) == "std::string") || viewSpec(t) != nullptr;
+      if (!t->isArithmeticType() && !text)
+        return Text(fail("std::format of " + t.getAsString() + " (not translated yet)"));
+      TRY(x, expr(a));
+      // A variable, not `(void)(x);`: esbmc drops an unused expression
+      // statement with its checks (a division by zero went unseen).
+      std::string v = "pork_fa" + std::to_string(++loops_);
+      eval += "__typeof__(" + x + ") " + v + " = " + x + "; (void)" + v + "; ";
+    }
+    TRY(ct, cType(c.getType()));
+    std::string r = "pork_fmt" + std::to_string(++loops_);
+    out_.assumptions.insert("std::format result unknown");
+    return Text("({ " + eval + ct + " " + r + " = " + nondet(ct) + "; __CPROVER_assume(" + r + ".size >= " +
+                std::to_string(*fixed) + "ul && " + r + ".size <= " + inputBound() + "); " + r + "; })");
+  }
+
   std::optional<Text> fromCharsCall(const CallExpr& c, const FunctionDecl& callee) {
     if (!isFromChars(callee)) return std::nullopt;
     const VarDecl* s = fromCharsText(c);
@@ -6903,6 +6971,7 @@ class Translator {
     const FunctionDecl* callee = c.getDirectCallee();
     if (callee == nullptr) return fail("indirect call");
     if (auto r = fromCharsCall(c, *callee)) return *r;
+    if (auto r = formatCall(c, *callee)) return *r;
     if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(&c); oc != nullptr && oc->getOperator() == OO_Call) {
       const auto* dr = dyn_cast<DeclRefExpr>(oc->getArg(0)->IgnoreParenImpCasts());
       const auto* var = dr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;

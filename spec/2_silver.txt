@@ -1237,3 +1237,17 @@ replaces it. A local reference to *x, x.value() or x.error() of a
 std::expected on a path refers to its value or error, with the same check
 where it is bound. Other members, conversions between different std::expected
 types and operator-> on a temporary are not translated.
+
+SLV-114  std::format as an unknown string
+std::format(fmt, args...) with a literal format string, a std::string
+result, arguments of arithmetic type or std::string or std::string_view,
+and no dynamic width or precision ([format.string.std]) shall be translated
+as an unknown std::string: the arguments are evaluated (with their checks),
+and the result is at least as long as the format string's fixed text and
+at most the string bound (SLV-85). The format string is checked at compile
+time ([format.fmt.string]), so the call cannot throw format_error
+([format.err.report]). The verdict shows `std::format result unknown`. A
+fixed text longer than the string bound is not translated (the assumption
+would be false), nor are other argument types, dynamic widths and
+precisions, wide strings and a format string that is not a literal. A
+proof says nothing about the text itself.
