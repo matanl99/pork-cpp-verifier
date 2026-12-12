@@ -649,6 +649,7 @@ class Translator {
     // uttryckliga destruktoranrop översätts inte.
     if (fd_.hasBody())
       if (std::optional<std::string> why = unsupportedDestruction(fd_.getBody())) return fail(*why);
+    if (fd_.hasBody()) throwOnlyCallees(fd_.getBody());
 
     // SLV-39: en konstruktor är en metod på ett objekt som inte är giltigt än.
     const auto* ctor = dyn_cast<CXXConstructorDecl>(&fd_);
@@ -1849,6 +1850,37 @@ class Translator {
     const auto* b = dyn_cast<CXXBindTemporaryExpr>(e);
     if (b == nullptr || !ctx_.hasSameUnqualifiedType(b->getType(), target)) return nullptr;
     return b->getSubExpr();
+  }
+
+  // STN-83: the functions this one calls only in the operand of a
+  // throw. The operand is never translated (a check that the throw is not
+  // reached, or a jump to a handler after quietConstruction), so Silver
+  // does not need them in the proof.
+  void throwOnlyCallees(const Stmt* body) {
+    std::set<std::string> inside, outside;
+    std::function<void(const Stmt*, bool)> walk = [&](const Stmt* x, bool inThrow) {
+      if (x == nullptr) return;
+      if (isa<CXXThrowExpr>(x)) inThrow = true;
+      std::set<std::string>& into = inThrow ? inside : outside;
+      auto add = [&](const Decl* d) {
+        if (d == nullptr) return;
+        if (std::string u = usrOf(*d); !u.empty()) into.insert(u);
+      };
+      if (const auto* c = dyn_cast<CallExpr>(x)) add(c->getCalleeDecl());
+      if (const auto* c = dyn_cast<CXXConstructExpr>(x)) add(c->getConstructor());
+      if (const auto* c = dyn_cast<CXXInheritedCtorInitExpr>(x)) add(c->getConstructor());
+      if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(x)) add(b->getTemporary()->getDestructor());
+      if (const auto* le = dyn_cast<LambdaExpr>(x)) {
+        walk(le->getBody(), inThrow);
+        return;
+      }
+      for (const Stmt* c : x->children()) walk(c, inThrow);
+    };
+    walk(body, false);
+    if (const auto* ctor = dyn_cast<CXXConstructorDecl>(&fd_))
+      for (const CXXCtorInitializer* init : ctor->inits()) walk(init->getInit(), false);
+    for (const std::string& u : inside)
+      if (!outside.contains(u)) out_.throwOnly.insert(u);
   }
 
   std::optional<std::string> unsupportedDestruction(const Stmt* s) {
@@ -7146,7 +7178,8 @@ class Translator {
         // handler. The exception object is not translated: its arguments
         // shall be literals (nothing in them can fail).
         const CXXRecordDecl* thrownClass = te->getSubExpr() ? te->getSubExpr()->getType()->getAsCXXRecordDecl() : nullptr;
-        if (te->getSubExpr() != nullptr && thrownClass != nullptr && literalArguments(te->getSubExpr()))
+        if (te->getSubExpr() != nullptr && thrownClass != nullptr && literalArguments(te->getSubExpr()) &&
+            quietConstruction(te->getSubExpr()))
           if (std::optional<std::string> jump = catchJump(thrownClass->getQualifiedNameAsString(), thrownClass))
             return "{\n" + at + *jump + "\n}\n";
         // Ett block: som ensam gren i en if gäller antagandet bara där.
@@ -7364,19 +7397,16 @@ class Translator {
   // handler that names it is not supported; neither is a temporary with a
   // destructor of the program in the body (the jump would skip it).
   Text tryStmt(const CXXTryStmt& ts, const std::string& at) {
-    struct Finder : RecursiveASTVisitor<Finder> {
-      bool userTemporary = false;
-      const SourceManager& sm;
-      explicit Finder(const SourceManager& sm) : sm(sm) {}
-      bool VisitCXXBindTemporaryExpr(CXXBindTemporaryExpr* b) {
-        if (const CXXDestructorDecl* d = b->getTemporary()->getDestructor();
-            d != nullptr && !sm.isInSystemHeader(d->getLocation()))
-          userTemporary = true;
-        return true;
-      }
-    } finder(sm_);
-    finder.TraverseStmt(const_cast<CompoundStmt*>(ts.getTryBlock()));
-    if (finder.userTemporary) return fail("a temporary with a destructor of the program in a try block");
+    // The operand of a throw is not translated (a check, or a jump), so its
+    // temporaries do not count.
+    std::function<bool(const Stmt*)> userTemporary = [&](const Stmt* x) {
+      if (x == nullptr || isa<CXXThrowExpr, LambdaExpr>(x)) return false;
+      if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(x); b != nullptr && destroys(b->getType())) return true;
+      for (const Stmt* c : x->children())
+        if (userTemporary(c)) return true;
+      return false;
+    };
+    if (userTemporary(ts.getTryBlock())) return fail("a temporary with a destructor of the program in a try block");
     unsigned id = ++tryCount_;
     tries_.push_back({id, &ts, scopes_.size(), std::vector<bool>(ts.getNumHandlers(), false)});
     Text body = stmt(ts.getTryBlock());
@@ -7404,6 +7434,59 @@ class Translator {
 
   // The operand of a throw whose construction cannot fail: a construction
   // (through conversions and temporaries) whose arguments are literals.
+  // STN-83: the construction of a thrown object that is not
+  // translated cannot fail: a std exception class, or a class of the
+  // program whose constructor inherits a std constructor, or has an empty
+  // body and only passes its parameters (or literals) unchanged to a std
+  // base and to fields of the same type.
+  bool quietConstruction(const Expr* e) const {
+    for (;;) {
+      e = e->IgnoreParenImpCasts();
+      if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(e)) e = m->getSubExpr();
+      else if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(e)) e = b->getSubExpr();
+      else if (const auto* f = dyn_cast<CXXFunctionalCastExpr>(e)) e = f->getSubExpr();
+      else break;
+    }
+    const auto* ce = dyn_cast<CXXConstructExpr>(e);
+    if (ce == nullptr) return false;
+    const CXXConstructorDecl* ctor = ce->getConstructor();
+    if (sm_.isInSystemHeader(sm_.getExpansionLoc(ctor->getLocation()))) return true;
+    if (ctor->isInheritingConstructor()) {
+      const CXXConstructorDecl* from = ctor->getInheritedConstructor().getConstructor();
+      return from != nullptr && sm_.isInSystemHeader(sm_.getExpansionLoc(from->getLocation()));
+    }
+    const auto* body = dyn_cast_or_null<CompoundStmt>(ctor->getBody());
+    if (body == nullptr || !body->body_empty()) return false;
+    auto plain = [&](const Expr* x, QualType to) {
+      x = x->IgnoreParens();
+      if (const auto* ic = dyn_cast<ImplicitCastExpr>(x)) {
+        if (ic->getCastKind() != CK_LValueToRValue && ic->getCastKind() != CK_NoOp) return false;
+        x = ic->getSubExpr()->IgnoreParens();
+      }
+      if (!ctx_.hasSameUnqualifiedType(x->getType().getNonReferenceType(), to.getNonReferenceType())) return false;
+      if (isa<IntegerLiteral, FloatingLiteral, CXXBoolLiteralExpr, CharacterLiteral>(x)) return true;
+      const auto* dr = dyn_cast<DeclRefExpr>(x);
+      return dr != nullptr && isa<ParmVarDecl>(dr->getDecl());
+    };
+    for (const CXXCtorInitializer* init : ctor->inits()) {
+      const Expr* x = init->getInit();
+      if (const auto* ew = dyn_cast<ExprWithCleanups>(x)) x = ew->getSubExpr();
+      if (init->isBaseInitializer()) {
+        const auto* bc = dyn_cast<CXXConstructExpr>(x->IgnoreImplicit());
+        if (bc == nullptr || !sm_.isInSystemHeader(sm_.getExpansionLoc(bc->getConstructor()->getLocation())))
+          return false;
+        for (unsigned i = 0; i < bc->getNumArgs(); ++i)
+          if (!isa<CXXDefaultArgExpr>(bc->getArg(i)) && !plain(bc->getArg(i), bc->getConstructor()->getParamDecl(i)->getType()))
+            return false;
+      } else if (const FieldDecl* fd = init->getMember()) {
+        if (!fd->getType()->isScalarType() || !plain(x, fd->getType())) return false;
+      } else {
+        return false;
+      }
+    }
+    return true;
+  }
+
   static bool literalArguments(const Expr* e) {
     for (;;) {
       e = e->IgnoreParenImpCasts();
@@ -7418,10 +7501,39 @@ class Translator {
       const Expr* x = a->IgnoreParenImpCasts();
       if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(x)) x = m->getSubExpr()->IgnoreParenImpCasts();
       if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(x)) x = b->getSubExpr()->IgnoreParenImpCasts();
-      if (const auto* inner = dyn_cast<CXXConstructExpr>(x); inner != nullptr && inner->getNumArgs() == 1)
+      if (const auto* inner = dyn_cast<CXXConstructExpr>(x); inner != nullptr && inner->getNumArgs() >= 1 &&
+          std::all_of(inner->arg_begin() + 1, inner->arg_end(), [](const Expr* d) { return isa<CXXDefaultArgExpr>(d); }))
         x = inner->getArg(0)->IgnoreParenImpCasts();
-      if (!isa<StringLiteral, IntegerLiteral, CXXDefaultArgExpr>(x)) return false;
+      if (!quietArgument(x)) return false;
     }
+    return true;
+  }
+
+  // an argument of a thrown object's constructor whose evaluation
+  // cannot fail (only std::bad_alloc, assumed as everywhere): a literal, a
+  // variable, std::to_string of one, or + of std::strings and literals.
+  static bool quietArgument(const Expr* x) {
+    x = x->IgnoreParenImpCasts();
+    if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(x)) x = m->getSubExpr()->IgnoreParenImpCasts();
+    if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(x)) x = b->getSubExpr()->IgnoreParenImpCasts();
+    if (const auto* inner = dyn_cast<CXXConstructExpr>(x); inner != nullptr && inner->getNumArgs() >= 1 &&
+        std::all_of(inner->arg_begin() + 1, inner->arg_end(), [](const Expr* d) { return isa<CXXDefaultArgExpr>(d); }))
+      x = inner->getArg(0)->IgnoreParenImpCasts();
+    if (isa<StringLiteral, IntegerLiteral, FloatingLiteral, CXXBoolLiteralExpr, CharacterLiteral, CXXDefaultArgExpr>(x))
+      return true;
+    if (const auto* dr = dyn_cast<DeclRefExpr>(x)) {
+      const auto* vd = dyn_cast<VarDecl>(dr->getDecl());
+      return vd != nullptr && !vd->getType()->isPointerType();
+    }
+    const auto* call = dyn_cast<CallExpr>(x);
+    const FunctionDecl* fn = call != nullptr ? call->getDirectCallee() : nullptr;
+    if (fn == nullptr || !fn->isInStdNamespace()) return false;
+    std::string name = fn->getNameAsString();
+    bool plus = fn->getOverloadedOperator() == OO_Plus;
+    if (name != "to_string" && !plus) return false;
+    if (plus && !call->getType()->isRecordType()) return false;
+    for (const Expr* a : call->arguments())
+      if (!quietArgument(a)) return false;
     return true;
   }
 

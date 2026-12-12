@@ -285,6 +285,21 @@ TEST(Silver, FunctionsTheConditionsCallAreIncludedEvenWithoutABodyCall) {
   EXPECT_NE(it->find("<def inv>"), std::string::npos);
 }
 
+// STN-83: a constructor used only to build a thrown object is not in
+// the C code, so it neither blocks the proof nor is part of it.
+TEST(Silver, CalleesOnlyInAThrowAreLeftOutOfTheProof) {
+  ByContentProver prover;
+  FunctionFacts a = fn("a", {"ctor"});
+  (*a.c)->throwOnly.insert("usr:ctor");
+  FunctionFacts ctor = fn("ctor");
+  ctor.c = std::unexpected(std::string("type std::__cow_string is not supported yet"));
+  auto v = runAll(prover, {a, ctor});
+  EXPECT_EQ(v.at("usr:a").kind, Verdict::Kind::silver);
+  auto it = std::ranges::find_if(prover.programs, [](const std::string& p) { return p.find("<entry a>") != std::string::npos; });
+  ASSERT_NE(it, prover.programs.end());
+  EXPECT_EQ(it->find("<def ctor>"), std::string::npos);
+}
+
 namespace {
 
 // Svarar på självtestet (<sat>) och beviset var för sig.

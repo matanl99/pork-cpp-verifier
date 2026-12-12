@@ -389,7 +389,7 @@ std::domain_error: nu < 0 or x < 0`); the other special math functions have
 no contract yet.
 
 A try block (STN-175) shall be translated with its handlers. A throw
-statement in the body whose operand is constructed from literals, and a std
+statement in the body whose object is constructed quietly (below), and a std
 call that throws (`at` of vector, string, string_view, array and map:
 std::out_of_range; std::cyl_bessel_j: std::domain_error), shall leave for
 the innermost enclosing handler that catches the exception (its class, a
@@ -404,6 +404,18 @@ translated yet: a handler that uses the exception object (`not silver:
 cannot translate to C: the exception object 'e' of a handler is not
 translated`) and a temporary with a destructor of the program in the try
 block.
+
+The object of a throw is never translated: a throw is a check or a jump.
+Its construction is quiet when it cannot fail: a std exception class, or a
+class of the program (STN-83) whose constructor inherits a std
+constructor, or has an empty body and passes its parameters or literals
+unchanged to a std base and to scalar fields of the same type; and every
+argument is a literal, a variable that is not a pointer, std::to_string of
+one, or + of std::strings and such (`"negative " +
+std::to_string(x)`; building the string may only throw std::bad_alloc,
+assumed as elsewhere). A throw whose construction is not quiet stays a
+check. A function that the C code calls only to build a thrown object (the
+constructor of an exception class) is not part of the proof.
 
 SLV-44  Owned arrays
 An owned array `T[N]` (STN-75) shall be translated as a C struct holding a

@@ -84,6 +84,7 @@ std::vector<const FunctionFacts*> closure(const FactsMap& facts, const ContractM
       continue;
     }
     for (const auto& [usr, callee] : order[i]->callees) {
+      if (order[i]->c && *order[i]->c && (*order[i]->c)->throwOnly.contains(usr)) continue;  // STN-83
       if (usr.starts_with(kDispatchPrefix)) {  // gränssnittskontraktet, aldrig en implementation
         if (auto it = contracts.find(usr.substr(kDispatchPrefix.size())); it != contracts.end()) visit(it->second->usr);
         continue;

@@ -155,6 +155,9 @@ struct CFunction {
   // värden). Anropare använder den i stället för koden. Tom = ingen POST.
   std::string contract;
   std::set<std::string> contractCallees;  // USR för funktioner som PRE/POST/invarianter anropar
+  // STN-83: USRs of functions called only in the operand of a throw,
+  // which the C code never contains; Silver leaves them out of the proof.
+  std::set<std::string> throwOnly;
   // Gränssnittskontrakt (kontraktsfilen): `_Bool <name>__pre(...)` och
   // `_Bool <name>__post([resultat,] ...)` för Liskov-bevisen. Tomt annars.
   std::string predicates;
