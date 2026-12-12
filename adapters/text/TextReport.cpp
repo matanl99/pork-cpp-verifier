@@ -82,7 +82,12 @@ VerdictParts verdictParts(const Verdict& v, const std::vector<std::string>& requ
       bool bronze = v.bronze && !notBronze;
       p.mark = silver ? Mark::silver : bronze ? Mark::bronze : Mark::stone;
       p.word = paint(look.color, kGreen, silver ? "silver" : bronze ? "bronze" : "stone");
-      if (silver && !v.proverNote.empty()) os += " (" + v.proverNote + ")";
+      // a proof within the model's bound says so in the verdict, before
+      // the assumptions where `std::vector size <= N` is easy to miss.
+      if (silver && (v.sizeBound != 0 || !v.proverNote.empty())) {
+        std::string bound = v.sizeBound != 0 ? "up to " + std::to_string(v.sizeBound) + " elements" : "";
+        os += " (" + bound + (!bound.empty() && !v.proverNote.empty() ? "; " : "") + v.proverNote + ")";
+      }
       bool said = false;
       if (notBronze) {
         os += ": " + paint(look.color, kBold, "not bronze") + ": " + *v.bronze;
@@ -181,7 +186,10 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
   Look look{colorOut_, style_, fullAssumptions_};
   VerdictParts p = verdictParts(v, f.requirements, look);
   switch (p.mark) {  // sammanfattningen: högsta nivån
-    case Mark::silver: ++counts_[0]; break;
+    case Mark::silver:
+      ++counts_[0];
+      if (v.sizeBound != 0) ++boundedSilver_;
+      break;
     case Mark::bronze: ++counts_[1]; break;
     case Mark::stone: ++counts_[2]; break;
     case Mark::trusted: ++counts_[3]; break;
@@ -398,6 +406,7 @@ void TextReport::finish() {
         if (counts_[i] == 0) continue;
         out_ << emoji(kMarks[i]) << ' ' << counts_[i];
         if (look.words()) out_ << ' ' << paint(colorOut_, kColours[i], kWords[i]);
+        if (i == 0 && boundedSilver_ != 0) out_ << " (" << boundedSilver_ << " up to a size bound)";
         out_ << '\n';
       }
     } else {
@@ -405,6 +414,8 @@ void TextReport::finish() {
       for (int i = 0; i < 5; ++i) {
         if (counts_[i] == 0) continue;
         out_ << sep << counts_[i] << ' ' << paint(colorOut_, kColours[i], kWords[i]);
+        // how many of the silver ones hold only up to --vector-bound.
+        if (i == 0 && boundedSilver_ != 0) out_ << " (" << boundedSilver_ << " up to a size bound)";
         sep = ", ";
       }
       out_ << '\n';

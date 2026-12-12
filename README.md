@@ -126,7 +126,9 @@ is plain text whatever `--verdict` says, so scripts can read it as before.
 
 The last line on stdout counts the functions per highest level reached:
 `pork: 4 functions: 1 silver, 1 bronze, 1 stone, 1 not-stone`, with the
-words coloured as in the verdicts. With emojis it is one level a line under
+words coloured as in the verdicts. A silver proof that holds only for inputs
+up to `--vector-bound` elements says `silver (up to 16 elements)`, and the
+summary counts them: `2 silver (1 up to a size bound)` (SLV-128). With emojis it is one level a line under
 🐷, pork's own mark (as in `--version` and the overview in `--help`), each
 with its emoji first:
 

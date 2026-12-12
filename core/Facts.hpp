@@ -192,6 +192,8 @@ struct CFunction {
   // nothing in the model is bounded.
   std::string widePrefix;
   unsigned wideBound = 0;
+  // --vector-bound, when the model is bounded (as widePrefix); 0 otherwise.
+  unsigned sizeBound = 0;
   // Ärvda förvillkor (som SPARK:s Pre'Class): makronamn -> metod (usr) vars
   // gränssnittskontrakt gäller. Kärnan definierar makrot som kontraktets
   // __pre, eller som 1 om metoden saknar kontrakt.
@@ -454,6 +456,10 @@ struct Verdict {
   // SLV-89: inte silver för att bevisaren inte svarade inom en gräns (tid,
   // minne, konflikter): inget fynd. Räknas i rapportens sista rad.
   bool limitHit = false;
+  // silver whose proof covers inputs of at most this many elements
+  // (--vector-bound): the report says `silver (up to N elements)`. 0: the
+  // proof covers every input the types allow.
+  unsigned sizeBound = 0;
 
   static Verdict stone() { return {}; }
   static Verdict trust() { return {Kind::trusted, {}, {}}; }

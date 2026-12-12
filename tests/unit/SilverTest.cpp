@@ -509,6 +509,24 @@ TEST(Silver, SecondProofStoppedByModelBoundIsNoted) {
             "checked only to a model bound with inputs of up to 32 elements, above --vector-bound");
 }
 
+// a bounded proof carries --vector-bound into the verdict; one that
+// covers every input does not.
+TEST(Silver, BoundedProofCarriesTheBoundIntoTheVerdict) {
+  FunctionFacts a = fn("a");
+  a.c->value().assumptions = {"std::vector size <= 16"};
+  a.c->value().harnessBounded = true;
+  a.c->value().sizeBound = 16;
+  FunctionFacts b = fn("b");
+  FactsMap facts{{a.usr, a}, {b.usr, b}};
+  std::map<std::string, Verdict> verdicts{{a.usr, Verdict::stone()}, {b.usr, Verdict::stone()}};
+  WideProver prover;
+  pork::silver(facts, verdicts, prover);
+  EXPECT_EQ(verdicts.at("usr:a").kind, Verdict::Kind::silver);
+  EXPECT_EQ(verdicts.at("usr:a").sizeBound, 16u);
+  EXPECT_EQ(verdicts.at("usr:b").kind, Verdict::Kind::silver);
+  EXPECT_EQ(verdicts.at("usr:b").sizeBound, 0u);
+}
+
 TEST(Silver, SecondProofThatHoldsAddsNothing) {
   auto v = runWide(std::vector<ProofFailure>{});
   EXPECT_EQ(v.at("usr:a").kind, Verdict::Kind::silver);

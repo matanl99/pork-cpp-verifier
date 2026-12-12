@@ -92,6 +92,34 @@ TEST(TextReport, Silver) {
   EXPECT_EQ(functionLine(v).out, "a.cpp:3:5: ns::f: silver: assuming std::hypot\n");
 }
 
+// a proof within --vector-bound says so in the verdict, and with a
+// prover note in the same parentheses.
+TEST(TextReport, SilverUpToASizeBound) {
+  auto v = pork::Verdict::stone();
+  v.kind = pork::Verdict::Kind::silver;
+  v.assumptions = {"std::vector size <= 16"};
+  v.sizeBound = 16;
+  EXPECT_EQ(functionLine(v).out, "a.cpp:3:5: ns::f: silver (up to 16 elements): assuming std::vector size <= 16\n");
+  v.proverNote = "no answer with inputs of up to 32 elements, above --vector-bound";
+  EXPECT_EQ(functionLine(v).out,
+            "a.cpp:3:5: ns::f: silver (up to 16 elements; no answer with inputs of up to 32 elements, above "
+            "--vector-bound): assuming std::vector size <= 16\n");
+}
+
+TEST(TextReport, SummaryCountsTheSilverUpToASizeBound) {
+  std::ostringstream out, err;
+  pork::TextReport r(out, err);
+  auto silver = pork::Verdict::stone();
+  silver.kind = pork::Verdict::Kind::silver;
+  r.function(fact(), silver);
+  silver.sizeBound = 16;
+  r.function(fact(), silver);
+  r.function(fact(), pork::Verdict::stone());
+  r.finish();
+  std::string s = out.str();
+  EXPECT_EQ(s.substr(s.find("pork:")), "pork: 3 functions: 2 silver (1 up to a size bound), 1 stone\n");
+}
+
 TEST(TextReport, StoneNotSilverPutsAssumptionsLast) {
   auto v = pork::Verdict::stone();
   v.reason = "division by zero in a / b at x.cpp:4";

@@ -593,6 +593,11 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
     } else if (failures->empty()) {
       v.kind = Verdict::Kind::silver;
       v.proverNote = note;
+      // the proof leans on the model's bound as SLV-70 sees it (the
+      // root's inputs, or a bounded type or arbitrary state in any part).
+      if (work[i].parts.front()->harnessBounded ||
+          std::ranges::any_of(work[i].parts, [](const CFunction* c) { return c->bounded || c->bodyBounded; }))
+        for (const CFunction* c : work[i].parts) v.sizeBound = std::max(v.sizeBound, c->sizeBound);
       for (const CFunction* c : work[i].parts) {
         v.assumptions.insert(c->assumptions.begin(), c->assumptions.end());
         if (work[i].unrolled || (work[i].calleesUnrolled && c != work[i].parts.front()))

@@ -1537,3 +1537,19 @@ the state (two calls may take different rounds): it is used only in the
 proof of the function itself (the root, PORK_ROOT_<name>); where the
 function is called in another proof, a type invariant above all, the loop
 is unrolled, and the assumptions of that unrolled loop count there.
+
+SLV-128  The bound in the verdict  [test: TextReport.SilverUpToASizeBound, TextReport.SummaryCountsTheSilverUpToASizeBound, Silver.BoundedProofCarriesTheBoundIntoTheVerdict]
+A silver verdict whose proof leans on the model's bound (the root's inputs
+of at most --vector-bound elements, or a bounded type or arbitrary state in
+any part of the proof, as for SLV-70) holds only for inputs of up to that
+many elements. The verdict shall say so before its assumptions:
+`silver (up to N elements): assuming std::vector size <= N, ...`, with N =
+--vector-bound, and a prover note in the same parentheses after it
+(`silver (up to 16 elements; no answer with inputs of up to 32 elements,
+above --vector-bound)`). A silver verdict without the parentheses covers
+every input its types allow. The summary line shall count them among the
+silver ones: `pork: 63 functions: 61 silver (40 up to a size bound), 2
+stone`. The level is still silver; the bound is a fact about the proof, not
+a level between Bronze and Silver. A function whose bounded type is only a
+local vector, or whose precondition pins a size below the bound, is also
+said to be bounded: pork does not tell those apart.

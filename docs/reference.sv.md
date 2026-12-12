@@ -810,7 +810,10 @@ men inte andra betrodda typer (`std::string`). De ger `cannot translate to C: ..
 `std::vector<T>` modelleras med plats för `--vector-bound` + `--vector-growth` element
 (standard 16 + 8). Indata har högst `--vector-bound` element, så ett bevis gäller bara
 så stora vektorer och redovisas som `assuming std::vector size <= 16`; funktionen får
-växa en vektor med `--vector-growth` element till (SLV-85).
+växa en vektor med `--vector-growth` element till (SLV-85). Utlåtandet säger det också
+själv: `silver (up to 16 elements)`, och sammanfattningen räknar dem
+(`61 silver (40 up to a size bound)`). `silver` utan parentes gäller alla indata som
+typerna tillåter (SLV-128).
 Hur översättningen går till, och ESBMC som alternativ till CBMC: [docs/silver.md](silver.md).
 
 ## Krav (opt-in)

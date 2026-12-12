@@ -1182,6 +1182,7 @@ class Translator {
                                             std::to_string(capacity()) + "ul\n#endif\n"});
       if (out_.bounded || out_.harnessBounded || out_.bodyBounded) {
         out_.wideBound = wide;
+        out_.sizeBound = options_.vectorBound;
         out_.widePrefix = "#define PORK_BOUND " + std::to_string(wide) + "ul\n#define PORK_CAP " +
                           std::to_string(wideCap) + "ul\n" + std::string(kRoundsMarker) +
                           std::to_string(std::max(options_.unwind, wideCap) + 1) + " */\n";

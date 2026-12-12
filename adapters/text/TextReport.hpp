@@ -130,6 +130,7 @@ class TextReport : public IReport {
   void where(std::ostream& os, const std::string& file, unsigned line, unsigned column) const;
   // Antal funktioner per högsta nivå: silver, bronze, stone, trusted, not-stone.
   unsigned counts_[5] = {0, 0, 0, 0, 0};
+  unsigned boundedSilver_ = 0;  // silver up to --vector-bound
 };
 
 }  // namespace pork
