@@ -8,6 +8,7 @@
 
 #include <clang/Tooling/CompilationDatabase.h>
 
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -34,6 +35,10 @@ class ClangFactsSource : public IFactsSource {
         trust_(std::move(trust)), translate_(translate), loans_(std::move(loans)), jobs_(jobs), flow_(flow) {}
 
   std::expected<FactsMap, std::string> collect() override;
+  // Called after each translation unit (done of total, the unit's file),
+  // from the thread that analysed it.
+  using Progress = std::function<void(std::size_t done, std::size_t total, const std::string& file)>;
+  void setProgress(Progress progress) { progress_ = std::move(progress); }
   std::vector<StrayRequirement> strayRequirements() const override { return stray_; }
   std::vector<std::string> hiddenCode() const override { return hidden_; }
   std::vector<std::string> trustWarnings() const override { return trustWarnings_; }
@@ -50,6 +55,7 @@ class ClangFactsSource : public IFactsSource {
   LoanOptions loans_;
   unsigned jobs_;  // översättningsenheter som analyseras samtidigt
   bool flow_;      // --flow: bygg flödesgrafer
+  Progress progress_;
   std::vector<StrayRequirement> stray_;  // collect(): krav utanför funktionskroppar
   std::vector<std::string> hidden_;      // collect(): dold projektkod (STN-128)
   std::vector<std::string> trustWarnings_;  // collect(): `type X` som inte gör något (STN-4)

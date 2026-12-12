@@ -3,6 +3,7 @@
 #include "Ports.hpp"
 
 #include <map>
+#include <mutex>
 #include <ostream>
 #include <set>
 #include <string>
@@ -70,6 +71,11 @@ class TextReport : public IReport {
   // The classes and files that are wholly Stone, before the last line
   // (--summary=units).
   void setUnits(bool on) { units_ = on; }
+  // --progress: one line on err that says how far the run has come, written
+  // over in place and erased before anything else is written. Only for a
+  // terminal (main decides); the other lines are the same with it.
+  void setProgress(bool on) { progress_ = on; }
+  void progress(const std::string& what, std::size_t done, std::size_t total) override;
   void function(const FunctionFacts& f, const Verdict& v) override;
   void violation(const FunctionFacts& f, const Verdict& v) override;
   void strayRequirement(const StrayRequirement& s) override;
@@ -90,6 +96,10 @@ class TextReport : public IReport {
   VerdictStyle style_;
   bool summary_ = true;
   bool units_ = false;
+  bool progress_ = false;
+  bool progressShown_ = false;
+  std::mutex progressMutex_;
+  void clearProgress();
   // A class or a file in the summary per unit: how many of its functions
   // reached Stone, what those rest on, and the names of the others.
   struct Unit {

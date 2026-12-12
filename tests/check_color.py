@@ -145,14 +145,25 @@ def main():
     off = subprocess.run([*cmd[:1], "--summary=no", *cmd[1:]], capture_output=True, text=True, env=env)
     if off.stdout != "\n".join(verdicts) + "\n" or off.stderr != plain.stderr:
         errors.append("--summary=no differs from the output without the summary line")
-    if not styled["both"].stdout.splitlines()[-1].startswith(PIG + f" {total} functions: "):
-        errors.append("the summary with colour does not start with the pig")
-    if "\x1b[31mnot-stone\x1b[0m" not in styled["both"].stdout.splitlines()[-1]:
-        errors.append("the summary's words are not coloured")
+    # With emojis the summary is the pig line and then one line per level,
+    # its emoji first (`🥈 2 silver`); the counts add up to the verdict lines.
+    def emoji_summary(text):
+        lines = text.splitlines()
+        head = [i for i, l in enumerate(lines) if l == PIG + f" {total} functions:"]
+        return lines[head[-1] + 1:] if head else None
+    levels = emoji_summary(styled["both"].stdout)
+    if levels is None:
+        errors.append(f"the summary with colour does not start with the pig:\n{styled['both'].stdout}")
+    else:
+        if sum(int(l.split()[1]) for l in levels) != total:
+            errors.append(f"the summary's levels do not add up to {total}: {levels}")
+        if not any(l.startswith("\U0001F47A ") and "\x1b[31mnot-stone\x1b[0m" in l for l in levels):
+            errors.append(f"the summary's words are not coloured or lack their emoji: {levels}")
     if not styled["word"].stdout.splitlines()[-1].startswith(f"pork: {total} functions: "):
         errors.append("the summary with --verdict=word does not start with 'pork:'")
-    if not styled["emoji"].stdout.splitlines()[-1].startswith(PIG):
-        errors.append("the summary with --verdict=emoji does not start with the pig")
+    levels = emoji_summary(styled["emoji"].stdout)
+    if levels is None or any(len(l.split()) != 2 for l in levels):
+        errors.append(f"the summary with --verdict=emoji lacks the pig or keeps the words:\n{styled['emoji'].stdout}")
     bad = subprocess.run([*cmd[:1], "--summary=x", *cmd[1:]], capture_output=True, text=True, env=env)
     if bad.returncode != 2:
         errors.append("--summary=x does not end with 2")

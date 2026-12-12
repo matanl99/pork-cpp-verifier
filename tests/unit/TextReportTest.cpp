@@ -369,3 +369,61 @@ TEST(TextReport, CommonReasonsCountOwnReasonsByKindAndLeaveOutACalleesPassedOn) 
             "pork:  1  something new about '…'\n"
             "pork: 6 functions: 6 not-stone\n");
 }
+
+// --progress: one line on err, written over in place and erased before the
+// verdicts; without it nothing.
+TEST(TextReport, ProgressIsOneLineOnErrErasedBeforeTheVerdicts) {
+  std::ostringstream out, err;
+  pork::TextReport r(out, err);
+  r.setProgress(true);
+  r.progress("analysed a.cpp", 1, 2);
+  r.progress("analysed b.cpp", 2, 2);
+  r.function(fact(), pork::Verdict::stone());
+  r.finish();
+  EXPECT_EQ(err.str(), "\r\033[Kpork: [1/2] analysed a.cpp\r\033[Kpork: [2/2] analysed b.cpp\r\033[K");
+  EXPECT_EQ(out.str(), "a.cpp:3:5: ns::f: stone\npork: 1 function: 1 stone\n");
+}
+
+TEST(TextReport, NoProgressWithoutTheOption) {
+  std::ostringstream out, err;
+  pork::TextReport r(out, err);
+  r.progress("analysed a.cpp", 1, 1);
+  r.function(fact(), pork::Verdict::stone());
+  EXPECT_EQ(err.str(), "");
+}
+
+// With emojis the summary is the pig line and one line per level, its
+// emoji first; without them the one line as before.
+TEST(TextReportColor, SummaryWithEmojisIsALevelALine) {
+  std::ostringstream out, err;
+  pork::TextReport r(out, err, true, true);
+  auto silver = pork::Verdict::stone();
+  silver.kind = pork::Verdict::Kind::silver;
+  r.function(fact(), silver);
+  r.function(fact(), silver);
+  r.function(fact(), pork::Verdict::stone());
+  r.function(fact(), pork::Verdict::notStone("x"));
+  r.finish();
+  std::string s = out.str();
+  std::string summary = s.substr(s.find("\U0001F437"));
+  EXPECT_EQ(summary, "\U0001F437 4 functions:\n" + second + " 2 " + green + "silver" + reset + "\n" + moai + " 1 " +
+                         green + "stone" + reset + "\n" + goblin + " 1 " + red + "not-stone" + reset + "\n");
+}
+
+TEST(TextReportColor, SummaryWithVerdictEmojiLeavesOutTheWords) {
+  std::ostringstream out, err;
+  pork::TextReport r(out, err, true, true, pork::VerdictStyle::emoji);
+  r.function(fact(), pork::Verdict::stone());
+  r.finish();
+  std::string s = out.str();
+  EXPECT_EQ(s.substr(s.find("\U0001F437")), "\U0001F437 1 function:\n" + moai + " 1\n");
+}
+
+// SLV-89 with emojis: ⏳ before the line, as before `not silver`.
+TEST(TextReportColor, NoAnswerStartsWithTheHourglass) {
+  std::ostringstream out, err;
+  pork::TextReport r(out, err, true, true);
+  r.noAnswer({"f"});
+  r.finish();
+  EXPECT_EQ(err.str().rfind(hourglass + " pork: silver: 1 function without an answer", 0), 0u) << err.str();
+}

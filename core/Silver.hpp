@@ -22,7 +22,8 @@ namespace pork {
 // övriga får ett sparat svar (IProver::saved) eller "not proved in this run".
 void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IProver& prover,
             unsigned jobs = 1, const std::function<bool(const FunctionFacts&)>& wanted = {},
-            const std::function<bool(const FunctionFacts&)>& chosen = {});
+            const std::function<bool(const FunctionFacts&)>& chosen = {},
+            const std::function<void(std::size_t done, std::size_t total)>& progress = {});
 
 // --flow-oracle (docs/bronze.md, steg 3): försöker motbevisa det härledda
 // flödet för Silver-funktioner. För varje del av en utdata körs funktionen två
@@ -31,6 +32,7 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
 // Ett motexempel är ett hål i --flow. Resultaten hamnar i Verdict::flowOracle.
 // selfTest: varje utdata tappar ett beroende innan provet (då ska hål synas).
 void flowOracle(const FactsMap& facts, std::map<std::string, Verdict>& verdicts,
-                const std::map<std::string, FlowSummary>& flows, IProver& prover, unsigned jobs, bool selfTest = false);
+                const std::map<std::string, FlowSummary>& flows, IProver& prover, unsigned jobs, bool selfTest = false,
+                const std::function<void(std::size_t done, std::size_t total)>& progress = {});
 
 }  // namespace pork

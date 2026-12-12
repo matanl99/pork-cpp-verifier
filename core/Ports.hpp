@@ -2,6 +2,7 @@
 
 #include "Facts.hpp"
 
+#include <cstddef>
 #include <expected>
 #include <optional>
 #include <string>
@@ -153,6 +154,11 @@ class IReport {
   // SLV-89: funktionerna (namn, en gång var) som inte fick något svar inom
   // gränserna. Anropas sist, bara om det finns några.
   virtual void noAnswer(const std::vector<std::string>& names) { (void)names; }
+  // How far the run has come (`analysing a.cpp`, 3 of 9). Called from
+  // several threads; nothing in the verdicts depends on it.
+  virtual void progress(const std::string& what, std::size_t done, std::size_t total) {
+    (void)what, (void)done, (void)total;
+  }
   virtual void error(const std::string& message) = 0;
 };
 

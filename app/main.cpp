@@ -32,6 +32,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <string_view>
 #include <iostream>
 #include <map>
 #include <memory>
@@ -304,6 +305,12 @@ int main(int argc, const char** argv) {
                      "never starts with file:line:column. units: before it, the classes and files whose functions "
                      "all reached Stone, with what they assume"),
       llvm::cl::cat(category));
+  llvm::cl::opt<std::string> progressOpt(
+      "progress", llvm::cl::init("auto"), llvm::cl::value_desc("auto|yes|no"),
+      llvm::cl::desc("Show how far the run has come on one line of stderr, written over in place and erased "
+                     "before the verdicts (auto: when stderr is a terminal with colour allowed). stdout is the "
+                     "same either way"),
+      llvm::cl::cat(category));
   llvm::cl::opt<std::string> assumptionsOpt(
       "assumptions", llvm::cl::init("short"), llvm::cl::value_desc("short|full"),
       llvm::cl::desc("How assumptions are written: short (default) groups trusted members by class "
@@ -326,6 +333,10 @@ int main(int argc, const char** argv) {
   }
   if (assumptionsOpt != "short" && assumptionsOpt != "full") {
     llvm::errs() << "pork: --assumptions=" << assumptionsOpt << ": expected short or full\n";
+    return pork::analysisFailed;
+  }
+  if (progressOpt != "auto" && progressOpt != "yes" && progressOpt != "no") {
+    llvm::errs() << "pork: --progress=" << progressOpt << ": expected auto, yes or no\n";
     return pork::analysisFailed;
   }
   if (summaryOpt != "yes" && summaryOpt != "no" && summaryOpt != "units") {
@@ -441,6 +452,16 @@ int main(int argc, const char** argv) {
   pork::TextReport report(std::cout, std::cerr, colorFor(1), colorFor(2), style);
   report.setSummary(summaryOpt != "no");
   report.setUnits(summaryOpt == "units");
+  {
+    const char* term = std::getenv("TERM");
+    bool dumb = term != nullptr && std::string_view(term) == "dumb";
+    // auto: a terminal that may get escape sequences (not --color=never or NO_COLOR).
+    report.setProgress(progressOpt == "yes" ||
+                       (progressOpt == "auto" && isatty(2) != 0 && colorFor(2) && !dumb));
+  }
+  source.setProgress([&report](std::size_t done, std::size_t total, const std::string& file) {
+    report.progress("analysed " + report.displayPath(file), done, total);
+  });
   report.setFullAssumptions(assumptionsOpt == "full");
   {
     // Sökvägen som den gavs (`main.cpp:25:5:`), inte den absoluta som clang

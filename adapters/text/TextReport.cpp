@@ -153,7 +153,23 @@ std::string TextReport::mark(bool color, VerdictStyle style) {
   return Look{color, style}.emojis() ? emoji(Mark::pig) : "";
 }
 
+void TextReport::progress(const std::string& what, std::size_t done, std::size_t total) {
+  if (!progress_) return;
+  std::lock_guard lock(progressMutex_);
+  // \r and erase to the end of the line: the line is written over in place.
+  err_ << "\r\033[K" << "pork: [" << done << '/' << total << "] " << what << std::flush;
+  progressShown_ = true;
+}
+
+void TextReport::clearProgress() {
+  if (!progress_) return;
+  std::lock_guard lock(progressMutex_);
+  if (progressShown_) err_ << "\r\033[K" << std::flush;
+  progressShown_ = false;
+}
+
 void TextReport::function(const FunctionFacts& f, const Verdict& v) {
+  clearProgress();
   Look look{colorOut_, style_, fullAssumptions_};
   VerdictParts p = verdictParts(v, f.requirements, look);
   switch (p.mark) {  // sammanfattningen: högsta nivån
@@ -206,6 +222,7 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
 }
 
 void TextReport::strayRequirement(const StrayRequirement& s) {
+  clearProgress();
   Look look{colorErr_, style_};
   err_ << leading(look, Mark::error);
   where(err_, s.file, s.line, s.column);
@@ -214,6 +231,7 @@ void TextReport::strayRequirement(const StrayRequirement& s) {
 }
 
 void TextReport::violation(const FunctionFacts& f, const Verdict& v) {
+  clearProgress();
   Look look{colorErr_, style_};
   if (v.bronze && !v.bronze->empty()) {  // BRZ-6
     err_ << leading(look, Mark::error);
@@ -231,6 +249,7 @@ void TextReport::violation(const FunctionFacts& f, const Verdict& v) {
 }
 
 void TextReport::warning(const Warning& w) {
+  clearProgress();
   Look look{colorErr_, style_};
   err_ << leading(look, Mark::warning);
   where(err_, w.file, w.line, w.column);
@@ -239,11 +258,15 @@ void TextReport::warning(const Warning& w) {
 
 // En varning från pork själv, utan plats (en trust-post utan verkan).
 void TextReport::notice(const std::string& message) {
+  clearProgress();
   Look look{colorErr_, style_};
   err_ << leading(look, Mark::warning) << "pork: " << keyword(look, "warning:") << message << '\n';
 }
 
-void TextReport::error(const std::string& message) { err_ << porkPrefix(colorErr_, style_) << message << '\n'; }
+void TextReport::error(const std::string& message) {
+  clearProgress();
+  err_ << porkPrefix(colorErr_, style_) << message << '\n';
+}
 
 void TextReport::noAnswer(const std::vector<std::string>& names) { noAnswer_ = names; }
 
@@ -342,6 +365,7 @@ void TextReport::commonReasons() {
 
 // SLV-89: sist, vilka som inte fick något svar och hur de prövas var för sig.
 void TextReport::finish() {
+  clearProgress();
   // Sammanfattningen: antal per högsta nivå, bara de som förekommer, orden i
   // domarnas färger. Börjar aldrig med fil:rad:kolumn.
   unsigned total = counts_[0] + counts_[1] + counts_[2] + counts_[3] + counts_[4];
@@ -353,19 +377,35 @@ void TextReport::finish() {
   if (summary_ && total > 0) {
     static constexpr const char* kWords[] = {"silver", "bronze", "stone", "trusted", "not-stone"};
     static constexpr const char* kColours[] = {kGreen, kGreen, kGreen, kYellow, kRed};
+    static constexpr Mark kMarks[] = {Mark::silver, Mark::bronze, Mark::stone, Mark::trusted, Mark::notStone};
+    Look look{colorOut_, style_};
     std::string pig = mark(colorOut_, style_);
     out_ << (pig.empty() ? "pork:" : pig) << ' ' << total << (total == 1 ? " function" : " functions") << ':';
-    const char* sep = " ";
-    for (int i = 0; i < 5; ++i) {
-      if (counts_[i] == 0) continue;
-      out_ << sep << counts_[i] << ' ' << paint(colorOut_, kColours[i], kWords[i]);
-      sep = ", ";
+    if (look.emojis()) {
+      // With emojis one level a line, under the pig, its emoji first
+      // (`🥈 22 silver`); with --verdict=emoji without the word.
+      out_ << '\n';
+      for (int i = 0; i < 5; ++i) {
+        if (counts_[i] == 0) continue;
+        out_ << emoji(kMarks[i]) << ' ' << counts_[i];
+        if (look.words()) out_ << ' ' << paint(colorOut_, kColours[i], kWords[i]);
+        out_ << '\n';
+      }
+    } else {
+      const char* sep = " ";
+      for (int i = 0; i < 5; ++i) {
+        if (counts_[i] == 0) continue;
+        out_ << sep << counts_[i] << ' ' << paint(colorOut_, kColours[i], kWords[i]);
+        sep = ", ";
+      }
+      out_ << '\n';
     }
-    out_ << '\n';
   }
   const std::vector<std::string>& names = noAnswer_;
   if (names.empty()) return;
   constexpr std::size_t kShown = 10;
+  // ⏳ as before `not silver` in a verdict line: the prover gave no answer.
+  if (Look{colorErr_, style_}.emojis()) err_ << emoji(Mark::timeout) << ' ';
   err_ << "pork: silver: " << names.size() << (names.size() == 1 ? " function" : " functions")
        << " without an answer within the limits: ";
   for (std::size_t i = 0; i < names.size() && i < kShown; ++i) err_ << (i == 0 ? "" : ", ") << names[i];

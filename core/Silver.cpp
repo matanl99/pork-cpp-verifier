@@ -140,14 +140,19 @@ std::string failedText(const ProverError& e, const std::string& where = "") {
 
 // Kör prove() för alla program, upp till `jobs` åt gången. Ett program med
 // run[i] == false bevisas inte: det får ett sparat svar eller notRun (SLV-100).
-std::vector<ProofResult> proveAll(
-    const std::vector<std::string>& programs, IProver& prover, unsigned jobs, const std::vector<bool>& run = {}) {
+// progress: after each program (done of the programs that are proved here).
+std::vector<ProofResult> proveAll(const std::vector<std::string>& programs, IProver& prover, unsigned jobs,
+                                  const std::vector<bool>& run = {},
+                                  const std::function<void(std::size_t, std::size_t)>& progress = {}) {
   std::vector<ProofResult> results(programs.size());
   std::atomic<std::size_t> next{0};
+  std::atomic<std::size_t> done{0};
+  const std::size_t total = run.empty() ? programs.size() : static_cast<std::size_t>(std::ranges::count(run, true));
   auto worker = [&] {
     for (std::size_t i = next++; i < programs.size(); i = next++) {
       if (run.empty() || run[i]) {
         results[i] = prover.prove(programs[i]);
+        if (progress) progress(++done, total);
         continue;
       }
       ProverError none{"not proved in this run"};
@@ -171,7 +176,8 @@ std::vector<ProofResult> proveAll(
 
 void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IProver& prover,
             unsigned jobs, const std::function<bool(const FunctionFacts&)>& wanted,
-            const std::function<bool(const FunctionFacts&)>& chosen) {
+            const std::function<bool(const FunctionFacts&)>& chosen,
+            const std::function<void(std::size_t, std::size_t)>& progress) {
   struct Lsp {
     std::size_t proof;
     std::string method;  // gränssnittsmetoden vars kontrakt bevisas
@@ -404,7 +410,7 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
       if (job.orderProof) run[*job.orderProof] = true;
     }
   }
-  auto results = proveAll(programs, prover, jobs, run);
+  auto results = proveAll(programs, prover, jobs, run, progress);
   // Stone-domens antaganden före beviset.
   // Tas Silver-domen tillbaka gäller de igen, utan modellens gränser.
   std::map<const Verdict*, std::set<std::string>> stoneAssumed;
@@ -709,7 +715,8 @@ std::string plain(const std::string& p) {
 }  // namespace
 
 void flowOracle(const FactsMap& facts, std::map<std::string, Verdict>& verdicts,
-                const std::map<std::string, FlowSummary>& flows, IProver& prover, unsigned jobs, bool selfTest) {
+                const std::map<std::string, FlowSummary>& flows, IProver& prover, unsigned jobs, bool selfTest,
+                const std::function<void(std::size_t, std::size_t)>& progress) {
   struct Probe {
     Verdict* verdict;
     std::string leaf;
@@ -813,7 +820,7 @@ void flowOracle(const FactsMap& facts, std::map<std::string, Verdict>& verdicts,
     if (probes.size() == before) v.flowOracle.push_back("untested: no outputs");
   }
 
-  auto results = proveAll(programs, prover, jobs);
+  auto results = proveAll(programs, prover, jobs, {}, progress);
   std::map<Verdict*, std::pair<unsigned, unsigned>> counts;  // (prövade, hål)
   std::map<Verdict*, unsigned> untested;
   for (const Probe& p : probes) {

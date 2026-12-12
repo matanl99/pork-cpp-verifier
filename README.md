@@ -126,10 +126,29 @@ is plain text whatever `--verdict` says, so scripts can read it as before.
 
 The last line on stdout counts the functions per highest level reached:
 `pork: 4 functions: 1 silver, 1 bronze, 1 stone, 1 not-stone`, with the
-words coloured as in the verdicts. With emojis the line starts with 🐷,
-pork's own mark, as do `--version` and the overview in `--help`.
-`--summary=no` leaves the line out. It never starts with `file:line:column:`,
-so a script that reads the verdict lines does not see it.
+words coloured as in the verdicts. With emojis it is one level a line under
+🐷, pork's own mark (as in `--version` and the overview in `--help`), each
+with its emoji first:
+
+```
+🐷 4 functions:
+🥈 1 silver
+🥉 1 bronze
+🗿 1 stone
+👺 1 not-stone
+```
+
+`--summary=no` leaves the summary out. It never starts with
+`file:line:column:`, so a script that reads the verdict lines does not see
+it. The functions Silver got no answer for are named last on stderr, with ⏳
+first when emojis are on.
+
+On a terminal pork shows how far it has come on one line of stderr
+(`pork: [3/9] analysed src/a.cpp`, then the Silver proofs), written over in
+place and erased before the verdicts. `--progress=no` turns it off and
+`--progress=yes` on; by default it is on when stderr is a terminal that may
+get escape sequences (not with `--color=never` or `NO_COLOR`). Piped or
+redirected, the output is byte for byte the same as without it.
 
 `--summary=units` writes, before that line, the classes and the files whose
 functions all reached Stone (or a higher level), each with the union of what

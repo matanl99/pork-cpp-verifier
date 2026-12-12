@@ -1358,9 +1358,12 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
   std::vector<TypeNames> namesPerFile(files_.size());
   std::vector<char> failed(files_.size(), 0);
   std::atomic<std::size_t> next{0};
+  std::atomic<std::size_t> done{0};
   auto work = [&] {
-    for (std::size_t i; (i = next.fetch_add(1)) < files_.size();)
+    for (std::size_t i; (i = next.fetch_add(1)) < files_.size();) {
       failed[i] = runOne(files_[i], perFile[i], strayPerFile[i], hiddenPerFile[i], namesPerFile[i]) ? 0 : 1;
+      if (progress_) progress_(++done, files_.size(), files_[i]);
+    }
   };
   unsigned n = static_cast<unsigned>(std::min<std::size_t>(std::max(jobs_, 1u), files_.size()));
   if (n <= 1) {

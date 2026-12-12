@@ -132,7 +132,8 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
 
   using Choice = std::function<bool(const FunctionFacts&)>;
   if (prover != nullptr)
-    silver(*facts, verdict, *prover, jobs, inScope, chosenNames.empty() ? Choice{} : Choice(chosen));
+    silver(*facts, verdict, *prover, jobs, inScope, chosenNames.empty() ? Choice{} : Choice(chosen),
+           [&](std::size_t done, std::size_t total) { report.progress("proved (Silver)", done, total); });
 
   // Oraklet prövar flödet: också en funktion vars krav inte håller har ett
   // flöde att pröva (den är Stone, och dess C finns).
@@ -140,7 +141,8 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
     std::map<std::string, FlowSummary> tested;
     for (const auto& [usr, s] : flows)
       if (verdict.at(usr).isStone() && inScope(facts->at(usr))) tested.emplace(usr, s);
-    flowOracle(*facts, verdict, tested, *prover, jobs, oracle == OracleMode::selfTest);
+    flowOracle(*facts, verdict, tested, *prover, jobs, oracle == OracleMode::selfTest,
+               [&](std::size_t done, std::size_t total) { report.progress("tested the flow", done, total); });
     // Ett krav som håller är inte starkare än flödet: säg när oraklet
     // kördes men inte kunde pröva det.
     for (const auto& [usr, s] : tested) {
