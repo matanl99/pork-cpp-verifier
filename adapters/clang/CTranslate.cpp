@@ -420,6 +420,14 @@ const ClassTemplateSpecializationDecl* viewSpec(QualType t) {
   if (!ch->isSpecificBuiltinType(BuiltinType::Char_S) && !ch->isSpecificBuiltinType(BuiltinType::Char_U)) return nullptr;
   return spec;
 }
+// SLV-116: std::filesystem::path (libstdc++: std::filesystem::__cxx11::path).
+const CXXRecordDecl* pathDecl(QualType t) {
+  if (t.isNull()) return nullptr;
+  const auto* rd = t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl();
+  if (rd == nullptr || rd->getName() != "path") return nullptr;
+  const std::string n = rd->getQualifiedNameAsString();
+  return n == "std::filesystem::path" || n == "std::filesystem::__cxx11::path" ? rd : nullptr;
+}
 // Sekvens: std::vector<T> eller std::string, samma modell { size, data[N] }.
 const ClassTemplateSpecializationDecl* sequenceSpec(const CXXRecordDecl* rd) {
   if (const auto* v = vectorSpec(rd)) return v;
@@ -2628,6 +2636,7 @@ class Translator {
     if (const auto* spec = assocSpec(ctx_.getCanonicalTagType(rd))) return assocStruct(*spec);
     if (const auto* spec = silverSpanSpec(ctx_.getCanonicalTagType(rd))) return spanStruct(*spec);
     if (const auto* spec = viewSpec(ctx_.getCanonicalTagType(rd))) return viewStruct(*spec);
+    if (pathDecl(ctx_.getCanonicalTagType(rd)) != nullptr) return pathStruct();
     if (fromCharsResult(ctx_.getCanonicalTagType(rd))) {  // ptr as an index into the text
       std::string name = "struct pork_fcr";
       if (!types_.contains(name)) {
@@ -3062,6 +3071,20 @@ class Translator {
   std::string inputBound() {
     ++inputBounds_;
     return std::to_string(options_.vectorBound) + "ul";
+  }
+
+  // SLV-116: a path is its text, a bounded char sequence like std::string.
+  // Only the representation: copies, moves and members of a class; every
+  // path operation is declined (not translated yet).
+  Text pathStruct() {
+    std::string name = "struct pork_path";
+    out_.assumptions.insert("std::filesystem::path size <= " + std::to_string(options_.vectorBound));
+    out_.bounded = true;
+    if (types_.contains(name)) return name;
+    types_.insert(name);
+    out_.decls.emplace_back(name, name + " {\n  unsigned long size;\n  char data[" + std::to_string(capacity()) +
+                                      "];\n};\n");
+    return name;
   }
 
   Text vectorStruct(const ClassTemplateSpecializationDecl& spec) {
@@ -5684,6 +5707,7 @@ class Translator {
       }
       return out;
     }
+    if (pathDecl(t) != nullptr) return "  __CPROVER_assume(" + path + ".size <= " + inputBound() + ");\n";
     if (const auto* spec = sequenceSpec(dyn_cast_or_null<CXXRecordDecl>(tag))) {
       std::string k = "pork_k" + std::to_string(++loops_);
       std::string inner = assumeValid(optionalValue(*spec), path + ".data[" + k + "]");

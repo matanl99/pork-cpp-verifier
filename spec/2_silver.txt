@@ -1264,3 +1264,13 @@ fixed text longer than the string bound is not translated (the assumption
 would be false), nor are other argument types, dynamic widths and
 precisions, wide strings and a format string that is not a literal. A
 proof says nothing about the text itself.
+
+SLV-116  std::filesystem::path as its text
+A std::filesystem::path shall be translated as its text, a bounded sequence
+of char like std::string (SLV-85): an input path has at most --vector-bound
+characters, and the verdict shows `std::filesystem::path size <= N`. A path
+can be passed, copied, returned and held as a member, so that functions of
+a class with a path member can be proved. No operation on a path is
+translated (explicit construction, assignment, operator/,
+comparison, string(), empty() and the others): a function that uses one
+is not Silver. A proof says nothing about the path's text.
