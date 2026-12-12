@@ -2979,6 +2979,21 @@ whether std throws, as with std::bad_alloc. Silver does not translate a
 `std::ostream&` parameter (with `<<` or as the stream of std::println) or a
 user inserter yet, nor std::format as a
 value.
+A `const char*` inserted with `<<` (or given to printf %s or puts) shall be a
+C string whose source Stone knows: an ordinary string literal or a literal
+choice; `s.c_str()` or `s.data()` of a std::string; `e.what()` of a std
+exception; `typeid(x).name()`; a local `const char*` that only such sources
+are assigned to; a call of the program's own whose every return is such a
+source; a `const char*` parameter, or a
+`const char (&)[N]` parameter (a template `const T&` with T = char[N]),
+that every caller gives such a source (the verdict shows `requires C
+string 'p'`); or a char array initialised from an ordinary string literal
+that is const, or local and only written at constant indices before
+the literal's terminator, read by index, or read through a decay to `const
+char*` (no `char*` to it, no reference, no capture by reference). Anything
+else, a char array of other characters among it, is rejected; so is
+std::min or std::max of C strings, which orders their addresses (STN-39:
+unspecified for unrelated objects), not their text.
 
 
 STN-171  Formatted input  [allows]

@@ -14,7 +14,8 @@ void show(std::ostream& out, int a, int b) {
 }
 
 // rules: STN-170
-// expect: not-stone: inserts a value of type const char * into std::ostream&
+// a `const char (&)[N]` parameter is a C string that every caller gives.
+// expect: stone: assuming output std::ostream&; requires C string 'name'
 void labels(std::ostream& out, const char (&name)[4]) {
   out << name << '=' << name << ',' << name << '=' << name << ',' << name << '=' << name << ',' << name << '='
       << name << ',' << name << '=' << name << ',' << name << '=' << name << ',' << name << '=' << name << '\n';

@@ -42,9 +42,10 @@ const char* text_of_elsewhere();
 // expect: not-stone: inserts a value of type const char * into std::cout
 void branch_is_call(bool b) { std::cout << (b ? "x" : text_of_elsewhere()); }
 
-// One branch is a local array: its storage ends with the function.
+// One branch is a local array: not a literal choice, and its decay inside
+// the choice is not followed (a char array is taken only as it stands).
 // rules: STN-170
-// expect: not-stone: inserts a value of type const char * into std::cout
+// expect: not-stone: unsupported cast: ArrayToPointerDecay
 void branch_is_local_array(bool b) {
   const char a[] = "abc";
   std::cout << (b ? "x" : a);

@@ -3281,8 +3281,10 @@ class Checker {
     const auto* p = dyn_cast<ParmVarDecl>(dr->getDecl());
     if (p == nullptr || effects_ == nullptr || moveFunction_ == nullptr || !moveFunction_->hasBody() ||
         dr->refersToEnclosingVariableOrCapture() || p->getDeclContext() != moveFunction_ ||
-        !constCharPointer(p->getType()) || moveFunction_->isMain() || moveFunction_->isVariadic())
+        !(constCharPointer(p->getType()) || constCharArrayRef(p->getType())) || moveFunction_->isMain() ||
+        moveFunction_->isVariadic())
       return nullptr;
+    bool arrayRef = constCharArrayRef(p->getType());
     if (const auto* md = dyn_cast<CXXMethodDecl>(moveFunction_); md != nullptr && (md->isVirtual() || md->getParent()->isLambda()))
       return nullptr;
     ParentMapContext& pm = p->getASTContext().getParentMapContext();
@@ -3300,7 +3302,18 @@ class Checker {
           up = pp.empty() ? nullptr : pp[0].get<Expr>();
         }
         const auto* ic = dyn_cast_or_null<ImplicitCastExpr>(up);
-        if (ic == nullptr || ic->getCastKind() != CK_LValueToRValue) ok = false;  // p = ..., &p, ++p, T& r = p
+        // a `const char (&)[N]` is only read through its decay to a
+        // `const char*` (the array elements are const).
+        CastKind read = arrayRef ? CK_ArrayToPointerDecay : CK_LValueToRValue;
+        // Handed on to a `const char (&)[N]` parameter: a forward
+        // (cStringArgument), the callee's need becomes this function's.
+        bool forward = false;
+        if (const auto* call = dyn_cast_or_null<CallExpr>(up); arrayRef && call != nullptr)
+          if (const FunctionDecl* callee = call->getDirectCallee())
+            for (unsigned k = 0; k < call->getNumArgs() && k < callee->getNumParams(); ++k)
+              if (call->getArg(k)->IgnoreParens() == ref && constCharArrayRef(callee->getParamDecl(k)->getType()))
+                forward = true;
+        if (!forward && (ic == nullptr || ic->getCastKind() != read)) ok = false;  // p = ..., &p, ++p, T& r = p
       }
       for (const Stmt* k : s->children()) scan(k);
     };
@@ -3310,13 +3323,78 @@ class Checker {
     return ok ? p : nullptr;
   }
 
+  // `const char (&)[N]`, as a template parameter `const T&` with T =
+  // char[N] (`out("text")`).
+  static bool constCharArrayRef(QualType t) {
+    if (!t->isLValueReferenceType()) return false;
+    QualType a = t->getPointeeType();
+    const auto* arr = a->getAsArrayTypeUnsafe();
+    if (arr == nullptr || !isa<ConstantArrayType>(arr)) return false;
+    QualType el = a.getCanonicalType()->getAsArrayTypeUnsafe()->getElementType();
+    return (a.isConstQualified() || el.isConstQualified()) && !el.isVolatileQualified() &&
+           el->isSpecificBuiltinType(BuiltinType::Char_S);
+  }
+
+  // a char array initialised from an ordinary string literal whose
+  // terminator stays: a const array, or a local one whose elements are only
+  // written at constant indices before the literal's NUL, read by index, or
+  // read through its decay to a `const char*`. Not captured by reference.
+  bool literalArray(const VarDecl& v) const {
+    // ASTContext's form carries the array's const on the element type.
+    const ConstantArrayType* arr = v.getASTContext().getAsConstantArrayType(v.getType());
+    if (arr == nullptr || !arr->getElementType()->isSpecificBuiltinType(BuiltinType::Char_S)) return false;
+    const Expr* init = v.getInit();
+    if (init == nullptr) return false;
+    const auto* lit = dyn_cast<StringLiteral>(init->IgnoreParenImpCasts());
+    if (lit == nullptr || !lit->isOrdinary()) return false;
+    if (arr->getElementType().isConstQualified()) return true;
+    if (!v.hasLocalStorage() || moveFunction_ == nullptr || !moveFunction_->hasBody()) return false;
+    uint64_t terminator = lit->getLength();
+    ParentMapContext& pm = v.getASTContext().getParentMapContext();
+    auto parentOf = [&](const Expr* e) {
+      for (;;) {
+        DynTypedNodeList ps = pm.getParents(*e);
+        const Expr* up = ps.empty() ? nullptr : ps[0].get<Expr>();
+        if (const auto* paren = dyn_cast_or_null<ParenExpr>(up)) { e = paren; continue; }
+        return up;
+      }
+    };
+    bool ok = true;
+    std::function<void(const Stmt*)> scan = [&](const Stmt* s) {
+      if (s == nullptr || !ok) return;
+      if (const auto* lam = dyn_cast<LambdaExpr>(s))
+        for (const LambdaCapture& cap : lam->captures())
+          if (cap.capturesVariable() && cap.getCapturedVar() == &v && cap.getCaptureKind() == LCK_ByRef) ok = false;
+      if (const auto* ref = dyn_cast<DeclRefExpr>(s); ref != nullptr && ref->getDecl() == &v) {
+        const auto* decay = dyn_cast_or_null<ImplicitCastExpr>(parentOf(ref));
+        if (decay == nullptr || decay->getCastKind() != CK_ArrayToPointerDecay) {
+          ok = false;  // &s, a reference to s, sizeof is unevaluated but harmless: kept strict
+        } else if (const auto* sub = dyn_cast_or_null<ArraySubscriptExpr>(parentOf(decay)); sub != nullptr && sub->getBase()->IgnoreParenImpCasts() == ref) {
+          Expr::EvalResult idx;
+          bool constant = sub->getIdx()->EvaluateAsInt(idx, v.getASTContext());
+          const auto* read = dyn_cast_or_null<ImplicitCastExpr>(parentOf(sub));
+          bool isRead = read != nullptr && read->getCastKind() == CK_LValueToRValue;
+          if (!isRead && !(constant && idx.Val.getInt().isNonNegative() && idx.Val.getInt().getZExtValue() < terminator))
+            ok = false;
+        } else {
+          const auto* toConst = dyn_cast_or_null<ImplicitCastExpr>(parentOf(decay));
+          bool constView = toConst != nullptr && toConst->getCastKind() == CK_NoOp && constCharPointer(toConst->getType());
+          if (!constView && !constCharPointer(decay->getType())) ok = false;  // a `char*`: may write
+        }
+      }
+      for (const Stmt* k : s->children()) scan(k);
+    };
+    scan(moveFunction_->getBody());
+    return ok;
+  }
+
   // STN-170, the caller's side: an argument for a `const char*` parameter of
   // the program's own. A parameter of this function handed on is a forward
   // (the callee's need becomes this function's); a known C string needs
   // nothing; anything else is rejected if the callee needs a C string there.
   void cStringArgument(const FunctionDecl& callee, unsigned i, const Expr* argument) {
     if (effects_ == nullptr || i >= callee.getNumParams() || inSystemHeader(callee) ||
-        !constCharPointer(callee.getParamDecl(i)->getType()))
+        !(constCharPointer(callee.getParamDecl(i)->getType()) || constCharArrayRef(callee.getParamDecl(i)->getType())))
       return;
     if (const auto* d = dyn_cast<CXXDefaultArgExpr>(argument)) argument = d->getExpr();
     std::string usr = usrOf(callee);
@@ -3396,6 +3474,8 @@ class Checker {
         return true;
       }
       const auto* v = dyn_cast<VarDecl>(dr->getDecl());
+      if (v != nullptr && !isa<ParmVarDecl>(v) && v->getType()->isArrayType() && !dr->refersToEnclosingVariableOrCapture())
+        return literalArray(*v);
       if (v == nullptr || !v->hasLocalStorage() || isa<ParmVarDecl>(v) || v->getType()->isReferenceType() ||
           !v->getType()->isPointerType() || dr->refersToEnclosingVariableOrCapture())
         return false;
@@ -3760,7 +3840,16 @@ class Checker {
         // a `const char*` whose text is known to be terminated and
         // alive (cStringSource); the loan model follows c_str().
         markRead(a);
-        if (auto r = expr(a)) return r;
+        // a char array read through its decay (literalArray, a
+        // `const char (&)[N]` parameter): the array itself is what is used.
+        const Expr* used = a;
+        for (;;) {
+          const auto* ic = dyn_cast<ImplicitCastExpr>(used->IgnoreParens());
+          if (ic == nullptr || (ic->getCastKind() != CK_NoOp && ic->getCastKind() != CK_ArrayToPointerDecay)) break;
+          used = ic->getSubExpr();
+          if (ic->getCastKind() == CK_ArrayToPointerDecay) break;
+        }
+        if (auto r = expr(used)) return r;
         continue;
       }
       if (!insertable(a))
