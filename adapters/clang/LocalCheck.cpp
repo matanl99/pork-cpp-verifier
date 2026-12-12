@@ -208,7 +208,7 @@ std::vector<const CallExpr*> leadingRequirements(const FunctionDecl& fd) {
 namespace {
 // STN-186 (defined further down).
 void collectOwnerTypes(QualType t, const ASTContext& ctx, std::set<std::string>& out,
-                       std::set<const CXXRecordDecl*>& seen);
+                       std::set<const CXXRecordDecl*>& seen, bool intoProgram = true);
 std::string ownerTypeName(QualType t, const ASTContext& ctx);
 struct OwnedPointee {
   QualType to;   // the owner's element type the pointer may become
@@ -7305,11 +7305,11 @@ class Checker {
     std::set<std::string> owned;
     std::set<const CXXRecordDecl*> seen;
     if (const auto* md = dyn_cast<CXXMethodDecl>(&callee))
-      collectOwnerTypes(ctx.getCanonicalTagType(md->getParent()), ctx, owned, seen);
-    collectOwnerTypes(callee.getReturnType(), ctx, owned, seen);
+      collectOwnerTypes(ctx.getCanonicalTagType(md->getParent()), ctx, owned, seen, false);
+    collectOwnerTypes(callee.getReturnType(), ctx, owned, seen, false);
     if (const TemplateArgumentList* ta = callee.getTemplateSpecializationArgs())
       for (const TemplateArgument& t : ta->asArray())
-        if (t.getKind() == TemplateArgument::Type) collectOwnerTypes(t.getAsType(), ctx, owned, seen);
+        if (t.getKind() == TemplateArgument::Type) collectOwnerTypes(t.getAsType(), ctx, owned, seen, false);
     if (owned.empty()) return std::nullopt;
     for (const Expr* a : c.args) {
       if (a == nullptr) continue;
@@ -10120,8 +10120,10 @@ std::string ownerTypeName(QualType t, const ASTContext& ctx) {
 
 // Every std::unique_ptr<T> element type inside t: through references,
 // pointers, arrays, template arguments, and the fields and bases of classes.
+// intoProgram false: only through the std class templates (what std code
+// itself may make an owner in), not the fields of the program's classes.
 void collectOwnerTypes(QualType t, const ASTContext& ctx, std::set<std::string>& out,
-                       std::set<const CXXRecordDecl*>& seen) {
+                       std::set<const CXXRecordDecl*>& seen, bool intoProgram) {
   t = t.getNonReferenceType().getCanonicalType();
   while (t->isPointerType() || t->isArrayType())
     t = t->isPointerType() ? t->getPointeeType().getCanonicalType()
@@ -10131,20 +10133,21 @@ void collectOwnerTypes(QualType t, const ASTContext& ctx, std::set<std::string>&
   if (const auto* spec = uniquePtrSpec(t)) {
     QualType e = uniquePtrElement(*spec);
     out.insert(ownerTypeName(e, ctx));
-    collectOwnerTypes(e, ctx, out, seen);
+    collectOwnerTypes(e, ctx, out, seen, intoProgram);
     return;
   }
   if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd))
     for (const TemplateArgument& a : spec->getTemplateArgs().asArray()) {
-      if (a.getKind() == TemplateArgument::Type) collectOwnerTypes(a.getAsType(), ctx, out, seen);
+      if (a.getKind() == TemplateArgument::Type) collectOwnerTypes(a.getAsType(), ctx, out, seen, intoProgram);
       if (a.getKind() == TemplateArgument::Pack)
         for (const TemplateArgument& p : a.pack_elements())
-          if (p.getKind() == TemplateArgument::Type) collectOwnerTypes(p.getAsType(), ctx, out, seen);
+          if (p.getKind() == TemplateArgument::Type) collectOwnerTypes(p.getAsType(), ctx, out, seen, intoProgram);
     }
   if (!rd->hasDefinition()) return;
   rd = rd->getDefinition();
-  for (const FieldDecl* fd : rd->fields()) collectOwnerTypes(fd->getType(), ctx, out, seen);
-  for (const CXXBaseSpecifier& b : rd->bases()) collectOwnerTypes(b.getType(), ctx, out, seen);
+  if (!intoProgram && !ctx.getSourceManager().isInSystemHeader(rd->getLocation())) return;
+  for (const FieldDecl* fd : rd->fields()) collectOwnerTypes(fd->getType(), ctx, out, seen, intoProgram);
+  for (const CXXBaseSpecifier& b : rd->bases()) collectOwnerTypes(b.getType(), ctx, out, seen, intoProgram);
 }
 
 // the pointers in an argument of type t that std code may make the
@@ -10177,6 +10180,10 @@ void pointeesIn(QualType t, const ASTContext& ctx, const std::set<std::string>& 
   if (rd == nullptr || !rd->hasDefinition() || !seen.insert(rd).second || uniquePtrSpec(t) != nullptr) return;
   rd = rd->getDefinition();
   if (ctx.getSourceManager().isInSystemHeader(rd->getLocation())) {
+    // std::pair and std::tuple convert member by member into the owner;
+    // iterators and other std types hold pointers std code makes no owner of.
+    std::string n = rd->getQualifiedNameAsString();
+    if (n != "std::pair" && n != "std::tuple") return;
     if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd))
       for (const TemplateArgument& a : spec->getTemplateArgs().asArray()) {
         if (a.getKind() == TemplateArgument::Type) pointeesIn(a.getAsType(), ctx, owned, false, out, seen);
@@ -10269,12 +10276,12 @@ class OwnerOriginFinder : public RecursiveASTVisitor<OwnerOriginFinder> {
       return;
     std::set<std::string> owned;
     std::set<const CXXRecordDecl*> seen;
-    if (!object.isNull()) collectOwnerTypes(object, ctx_, owned, seen);
-    if (const auto* md = dyn_cast<CXXMethodDecl>(fd)) collectOwnerTypes(ctx_.getCanonicalTagType(md->getParent()), ctx_, owned, seen);
-    collectOwnerTypes(fd->getReturnType(), ctx_, owned, seen);
+    if (!object.isNull()) collectOwnerTypes(object, ctx_, owned, seen, false);
+    if (const auto* md = dyn_cast<CXXMethodDecl>(fd)) collectOwnerTypes(ctx_.getCanonicalTagType(md->getParent()), ctx_, owned, seen, false);
+    collectOwnerTypes(fd->getReturnType(), ctx_, owned, seen, false);
     if (const TemplateArgumentList* ta = fd->getTemplateSpecializationArgs())
       for (const TemplateArgument& t : ta->asArray())
-        if (t.getKind() == TemplateArgument::Type) collectOwnerTypes(t.getAsType(), ctx_, owned, seen);
+        if (t.getKind() == TemplateArgument::Type) collectOwnerTypes(t.getAsType(), ctx_, owned, seen, false);
     if (owned.empty()) return;
     for (const Expr* a : args) {
       if (a == nullptr) continue;

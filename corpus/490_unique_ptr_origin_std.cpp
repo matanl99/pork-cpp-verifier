@@ -4,6 +4,7 @@
 // model, as a constructor in the function's own body is. A new-expression of
 // T handed over the same way is not.
 // std-trust: builtin
+#include <algorithm>
 #include <map>
 #include <memory>
 #include <optional>
@@ -62,3 +63,13 @@ void add_entry(std::map<int, std::unique_ptr<Entry>>& entries, Entry& e) { entri
 // rules: STN-186
 // expect: not-stone
 void add_fresh(std::vector<std::unique_ptr<Fresh>>& all) { all.emplace_back(new Fresh{}); }
+
+// A std algorithm over a std::vector<int> whose lambda captures an owner of
+// int: the iterators hold int* and the closure holds the owner, but std code
+// makes no owner of the iterators' pointers.
+// rules: STN-69
+// expect: stone: assuming
+int count_above(const std::unique_ptr<int>& limit, const std::vector<int>& v) {
+  if (!limit) return 0;
+  return static_cast<int>(std::count_if(v.begin(), v.end(), [&limit](int x) { return x > *limit; }));
+}
