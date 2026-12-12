@@ -526,3 +526,15 @@ orders std::ranges::max std::ranges::minmax std::ranges::min_element
 orders std::ranges::max_element std::ranges::minmax_element std::ranges::clamp
 orders std::ranges::lexicographical_compare std::ranges::next_permutation
 orders std::ranges::prev_permutation
+
+# --- Vyer i range-for ------------------------------------------------
+# [range.filter.view], [range.transform.view], [range.reverse.view],
+# [range.take.view], [range.drop.view], [range.iota.view]: begin() och end()
+# ger positioner i det vyn går över och ändrar inte det (filter_view och
+# drop_view sparar början i vyn själv, inte i intervallet).
+pointer std::ranges::filter_view::begin std::ranges::filter_view::end : access
+pointer std::ranges::transform_view::begin std::ranges::transform_view::end : access
+pointer std::ranges::reverse_view::begin std::ranges::reverse_view::end : access
+pointer std::ranges::take_view::begin std::ranges::take_view::end : access
+pointer std::ranges::drop_view::begin std::ranges::drop_view::end : access
+pointer std::ranges::iota_view::begin std::ranges::iota_view::end : access

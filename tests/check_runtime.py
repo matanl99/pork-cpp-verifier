@@ -23,6 +23,7 @@ summaries, pork-args):
 
 En Stone-dom som antar en strikt svag ordning ("strict weak order")
 lämnar ordningen åt Silver, som ett index: ett larm där är caught.
+Samma sak för ett vyförvillkor ("precondition views::iota(a, b) with a <= b").
 
 I ett fall med `// pork-args: --silver` godkänns bara `silver`: en funktion som
 är "stone: not silver" (t.ex. för ett indexfel) och vars körning larmar är
@@ -85,7 +86,10 @@ def verdicts(pork, case, files, summaries):
         if m := OUTPUT.match(line):
             # a Stone verdict that assumes a strict weak order leaves the
             # order to Silver, as an index: an alarm there is Silver's.
-            ok = m.group(5) in passing and not (m.group(5) != "silver" and "strict weak order" in line)
+            # the same for a precondition of a view (views::iota(a, b)
+            # with a <= b, views::take(n) with n >= 0).
+            ok = m.group(5) in passing and not (m.group(5) != "silver" and
+                                                ("strict weak order" in line or "precondition views::" in line))
             out.setdefault(m.group(4), []).append((int(m.group(2)), ok))
     return out
 

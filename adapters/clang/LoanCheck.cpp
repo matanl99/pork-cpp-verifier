@@ -2008,6 +2008,13 @@ class LoanChecker {
         out.push_back({{rootOf(vd, Root::staticStorage), {nullptr}}, false, -1});
         continue;
       }
+      // a constexpr object with static storage of a class without
+      // data (the closure std::views::reverse) holds no loans.
+      if (const auto* vd = dyn_cast_or_null<VarDecl>(p.place.root.decl);
+          p.place.root.kind == Root::staticStorage && vd != nullptr && vd->isConstexpr()) {
+        const CXXRecordDecl* rd = vd->getType()->getAsCXXRecordDecl();
+        if (rd != nullptr && rd->hasDefinition() && rd->isEmpty()) continue;
+      }
       // [expr.typeid]: a std::type_info lives until the program ends, and
       // what it holds (the name) is static and never changes.
       if (p.place.root.kind == Root::staticStorage && isa_and_nonnull<CXXTypeidExpr>(p.place.root.stmt)) {
@@ -6229,9 +6236,19 @@ LoanRule libraryRule(const LoanSummaries& lib, const FunctionDecl* fd) { return 
 // libstdc++:s iteratoromslag (vector, string, span) får gsl::Pointer av
 // clang först när en behållarheader är inkluderad; samma typ ska inte bero på
 // vilka headers som finns.
+// the iterators and sentinels of the views in std::ranges
+// (`filter_view<V, P>::_Iterator`), classes nested in the view, which point
+// into the range the view goes over.
 bool isStdIteratorWrapper(const CXXRecordDecl& rd) {
   const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(&rd);
-  return spec != nullptr && spec->getSpecializedTemplate()->getQualifiedNameAsString() == "__gnu_cxx::__normal_iterator";
+  if (spec != nullptr && spec->getSpecializedTemplate()->getQualifiedNameAsString() == "__gnu_cxx::__normal_iterator")
+    return true;
+  llvm::StringRef n = rd.getName();
+  const auto* outer = dyn_cast<CXXRecordDecl>(rd.getDeclContext());
+  if ((n != "_Iterator" && n != "_Sentinel") || outer == nullptr) return false;
+  const auto* ns = dyn_cast<NamespaceDecl>(outer->getDeclContext()->getRedeclContext());
+  return ns != nullptr && ns->getQualifiedNameAsString() == "std::ranges" && outer->getName().ends_with("_view") &&
+         rd.getASTContext().getSourceManager().isInSystemHeader(rd.getLocation());
 }
 
 std::string niebloid(const FunctionDecl& fd) {

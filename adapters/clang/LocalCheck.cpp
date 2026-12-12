@@ -390,10 +390,40 @@ static bool conditionHint(const FunctionDecl& f) {
   return id == Builtin::BI__builtin_expect || id == Builtin::BI__builtin_expect_with_probability;
 }
 
+// a class nested in a std class template (`iota_view<int, int>::
+// _Iterator`, `transform_view<V, F>::_Iterator<true>`) is named by the
+// templates without their arguments (`std::ranges::iota_view::_Iterator`),
+// so one trust line covers every instance. Empty for other classes.
+std::string nestedStdClassName(const CXXRecordDecl& rd) {
+  std::vector<const CXXRecordDecl*> chain;
+  for (const DeclContext* dc = &rd; const auto* r = dyn_cast<CXXRecordDecl>(dc); dc = r->getDeclContext())
+    chain.push_back(r);
+  if (chain.size() < 2 || !chain.back()->isInStdNamespace()) return {};
+  bool templated = false;
+  for (const CXXRecordDecl* r : chain) templated = templated || isa<ClassTemplateSpecializationDecl>(r);
+  if (!templated) return {};
+  auto nameOf = [](const CXXRecordDecl* r, bool qualified) {
+    if (const auto* s = dyn_cast<ClassTemplateSpecializationDecl>(r))
+      return qualified ? s->getSpecializedTemplate()->getQualifiedNameAsString()
+                       : s->getSpecializedTemplate()->getNameAsString();
+    return qualified ? r->getQualifiedNameAsString() : r->getNameAsString();
+  };
+  std::string n = nameOf(chain.back(), true);
+  for (auto it = chain.rbegin() + 1; it != chain.rend(); ++it) n += "::" + nameOf(*it, false);
+  return n;
+}
+
 std::string trustName(const FunctionDecl& fd) {
   if (std::string n = niebloidName(fd); !n.empty()) return n;
   if (reexportedByStd(fd)) return "std::" + fd.getNameAsString();
   if (const auto* md = dyn_cast<CXXMethodDecl>(&fd)) {
+    if (std::string cls = nestedStdClassName(*md->getParent()); !cls.empty()) {
+      std::string last = cls.substr(cls.rfind("::") + 2);
+      std::string member = isa<CXXConstructorDecl>(md)  ? last
+                           : isa<CXXDestructorDecl>(md) ? "~" + last
+                                                        : md->getNameAsString();
+      return cls + "::" + member;
+    }
     if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(md->getParent())) {
       const ClassTemplateDecl* tmpl = spec->getSpecializedTemplate();
       std::string member = isa<CXXConstructorDecl>(md)  ? tmpl->getNameAsString()
@@ -2661,6 +2691,140 @@ class Checker {
     return stmt(rf.getBody());
   }
 
+  // a view built in the range of a range-for: std::views::iota(a, b)
+  // over integers, or a container named by a path followed by views::filter,
+  // transform, reverse, take and drop. The view lives as long as the loop.
+  struct ViewChain {
+    const Expr* base = nullptr;              // the container; null for iota
+    std::vector<const Expr*> callables;      // filter/transform arguments
+    std::vector<const Expr*> counts;         // iota bounds, take/drop counts
+    // preconditions of the view ([range.iota.view]: a <= b;
+    // [range.take.view], [range.drop.view]: n >= 0). lo null means 0.
+    struct Precondition {
+      std::string what;
+      const Expr* lo;
+      const Expr* hi;
+    };
+    std::vector<Precondition> preconditions;
+    bool filter = false;  // a filter_view in the chain
+  };
+
+  static const Expr* peel(const Expr* e) {
+    for (;;) {
+      e = e->IgnoreImplicit();
+      if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(e)) e = m->getSubExpr();
+      else if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(e)) e = b->getSubExpr();
+      else if (const auto* w = dyn_cast<ExprWithCleanups>(e)) e = w->getSubExpr();
+      else return e;
+    }
+  }
+
+  // The std::ranges::views object an expression names (`std::views::filter`).
+  static std::string viewObject(const Expr* e) {
+    const auto* dr = dyn_cast<DeclRefExpr>(peel(e));
+    const auto* vd = dr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+    if (vd == nullptr || !vd->getASTContext().getSourceManager().isInSystemHeader(vd->getLocation())) return "";
+    std::string n = vd->getQualifiedNameAsString();
+    return n.starts_with("std::ranges::views::") ? n.substr(20) : "";
+  }
+
+  static bool integral(const Expr* e) { return e->getType()->isIntegerType() && !e->getType()->isBooleanType(); }
+
+  bool viewChain(const Expr* e, ViewChain& vc) {
+    e = peel(e);
+    const auto* oc = dyn_cast<CXXOperatorCallExpr>(e);
+    if (oc == nullptr) return false;
+    if (oc->getOperator() == OO_Call) {
+      if (viewObject(oc->getArg(0)) != "iota" || oc->getNumArgs() != 3) return false;
+      if (!integral(oc->getArg(1)) || !integral(oc->getArg(2))) return false;
+      vc.counts.push_back(oc->getArg(1));
+      vc.counts.push_back(oc->getArg(2));
+      vc.preconditions.push_back({"views::iota(a, b) with a <= b", oc->getArg(1), oc->getArg(2)});
+      return true;
+    }
+    if (oc->getOperator() != OO_Pipe || oc->getNumArgs() != 2 || oc->getDirectCallee() == nullptr ||
+        !inSystemHeader(*oc->getDirectCallee()))
+      return false;
+    const Expr* adaptor = peel(oc->getArg(1));
+    if (viewObject(adaptor) == "reverse") {
+      // nothing to check
+    } else if (const auto* call = dyn_cast<CXXOperatorCallExpr>(adaptor);
+               call != nullptr && call->getOperator() == OO_Call && call->getNumArgs() == 2) {
+      std::string what = viewObject(call->getArg(0));
+      if (what == "filter" || what == "transform") {
+        vc.callables.push_back(call->getArg(1));
+        vc.filter = vc.filter || what == "filter";
+      } else if ((what == "take" || what == "drop") && integral(call->getArg(1))) {
+        vc.counts.push_back(call->getArg(1));
+        vc.preconditions.push_back({"views::" + what + "(n) with n >= 0", nullptr, call->getArg(1)});
+      }
+      else return false;
+    } else {
+      return false;
+    }
+    const Expr* left = oc->getArg(0);
+    if (viewChain(left, vc)) return vc.base != nullptr;
+    left = left->IgnoreParenImpCasts();
+    if (!left->isGLValue() || !pathOf(left)) return false;
+    vc.base = left;
+    return true;
+  }
+
+  // the callables of a view: a lambda (or a local lambda) that takes its
+  // parameters by value or const&, satisfies STN-40, and writes nothing it
+  // captures by reference. The loop calls it while it runs.
+  Reason viewCallables(const ViewChain& vc) {
+    for (const Expr* a : vc.callables) {
+      const LambdaExpr* le = lambdaArgument(a);
+      if (le == nullptr) {
+        // a function name (`views::transform(twice)`), as for the
+        // algorithms: the function is a callee, and it takes its parameters
+        // by value or const& (it only reads the elements).
+        const Expr* bare = peel(a);
+        const FunctionDecl* named = nullptr;
+        if (const auto* dr = dyn_cast<DeclRefExpr>(bare)) named = dyn_cast<FunctionDecl>(dr->getDecl());
+        else named = functionName(bare);
+        if (named != nullptr && !(isa<CXXMethodDecl>(named) && cast<CXXMethodDecl>(named)->isInstance())) {
+          for (const ParmVarDecl* p : named->parameters()) {
+            const auto* ref = p->getType()->getAs<LValueReferenceType>();
+            if (p->getType()->isRValueReferenceType() || (ref != nullptr && !ref->getPointeeType().isConstQualified()))
+              return "function '" + named->getNameAsString() + "' of a view takes a parameter by non-const reference";
+          }
+          if (auto r = recordCallee(*named)) return r;
+          continue;
+        }
+        const VarDecl* f = lambdaVar(peel(a)->IgnoreImplicit());
+        if (const auto* ce = dyn_cast<CXXConstructExpr>(peel(a)); f == nullptr && ce != nullptr && ce->getNumArgs() == 1)
+          f = lambdaVar(ce->getArg(0));
+        if (f == nullptr) return std::string("view argument that is not a lambda");
+        le = lambdas_.at(f);
+      } else if (auto r = captures(*le)) {
+        return r;
+      }
+      if (!readingLambda(a)) return std::string("lambda of a view takes a parameter by non-const reference");
+      std::vector<const CXXMethodDecl*> ops;
+      const CXXRecordDecl* cls = le->getLambdaClass();
+      if (const FunctionTemplateDecl* t = cls->getDependentLambdaCallOperator()) {
+        for (const FunctionDecl* sp : t->specializations())
+          if (const auto* m = dyn_cast<CXXMethodDecl>(sp)) ops.push_back(m);
+      } else if (const CXXMethodDecl* m = cls->getLambdaCallOperator()) {
+        ops.push_back(m);
+      }
+      if (ops.empty()) return std::string("lambda of a view without an instantiated call operator");
+      for (const CXXMethodDecl* op : ops) {
+        const LambdaBody& body = lambdaBody(*op);
+        if (body.reason) return "in lambda of a view: " + *body.reason;
+        for (const VarDecl* w : body.written)
+          return "lambda of a view writes '" + w->getNameAsString() + "', captured by reference";
+      }
+    }
+    for (const Expr* n : vc.counts) {
+      markRead(n);
+      if (auto r = expr(n)) return r;
+    }
+    return std::nullopt;
+  }
+
   Reason rangeFor(const CXXForRangeStmt& rf) {
     // STN-35: the init statement (`for (auto v = make(); int x : v)`) runs
     // once before the loop, as a statement of its own in a block around it.
@@ -2668,6 +2832,65 @@ class Checker {
       if (auto r = stmt(init)) return r;
     if (auto r = destroyed(rf.getLoopVariable()->getType())) return r;  // STN-68: varje varv
     const Expr* range = rf.getRangeInit();
+    if (ViewChain vc; viewChain(range, vc)) {
+      if (auto r = viewCallables(vc)) return r;
+      // a precondition of a view is checked when both sides are
+      // constants; otherwise it is an assumption in the verdict, left to
+      // Silver as an index is.
+      for (const ViewChain::Precondition& p : vc.preconditions) {
+        Expr::EvalResult lo, hi;
+        bool known = p.hi->EvaluateAsInt(hi, types_.context()) &&
+                     (p.lo == nullptr || p.lo->EvaluateAsInt(lo, types_.context()));
+        if (known) {
+          llvm::APSInt low = p.lo != nullptr ? lo.Val.getInt() : llvm::APSInt::get(0);
+          if (llvm::APSInt::compareValues(low, hi.Val.getInt()) > 0) return "range-for over a view against " + p.what;
+          continue;
+        }
+        callees_.emplace("precondition:" + p.what, Callee{p.what, "precondition " + p.what, true, ""});
+      }
+      // The view's code: building it, begin, end, ++, != and * on its
+      // iterators. Each is a std call that the trust list must name.
+      std::vector<const FunctionDecl*> calls;
+      std::function<void(const Stmt*)> find = [&](const Stmt* st) {
+        if (st == nullptr || isa<LambdaExpr>(st)) return;
+        if (const auto* c = dyn_cast<CallExpr>(st); c != nullptr && c->getDirectCallee() != nullptr)
+          calls.push_back(c->getDirectCallee());
+        if (const auto* c = dyn_cast<CXXConstructExpr>(st); c != nullptr && !c->getConstructor()->isTrivial())
+          calls.push_back(c->getConstructor());
+        if (const auto* ds = dyn_cast<DeclStmt>(st))
+          for (const Decl* d : ds->decls())
+            if (const auto* v = dyn_cast<VarDecl>(d)) find(v->getInit());
+        for (const Stmt* k : st->children()) find(k);
+      };
+      for (const Stmt* part : {static_cast<const Stmt*>(rf.getRangeStmt()), static_cast<const Stmt*>(rf.getBeginStmt()),
+                               static_cast<const Stmt*>(rf.getEndStmt()), static_cast<const Stmt*>(rf.getCond()),
+                               static_cast<const Stmt*>(rf.getInc()), static_cast<const Stmt*>(rf.getLoopVarStmt())})
+        find(part);
+      viewRangeFor_ = true;
+      for (const FunctionDecl* f : calls) {
+        if (!inSystemHeader(*f)) {
+          viewRangeFor_ = false;
+          return std::string("range-for over a view calls the program's code");
+        }
+        if (auto r = recordCallee(*f)) {
+          viewRangeFor_ = false;
+          return r;
+        }
+      }
+      viewRangeFor_ = false;
+      const VarDecl* var = rf.getLoopVariable();
+      QualType vt = var->getType();
+      const auto* ref = vt->getAs<LValueReferenceType>();
+      if (vt->isRValueReferenceType() || (ref != nullptr && !ref->getPointeeType().isConstQualified()))
+        return "range-for variable '" + var->getNameAsString() + "' over a view is not a value or const&" +
+               std::string(vc.filter ? ": writes through a filter_view (the predicate must keep holding, "
+                                       "[range.filter.iterator])"
+                                     : "");
+      if (auto w = types_.whyNotValue(ref ? ref->getPointeeType() : vt))
+        return "range-for variable '" + var->getNameAsString() + "' has type " + types_.typeName(vt) + *w;
+      if (vc.base == nullptr) return stmt(rf.getBody());
+      range = vc.base;
+    }
     const CXXRecordDecl* rd = range->getType()->getAsCXXRecordDecl();
     if (rd != nullptr && directoryIterator(*rd)) return directoryLoop(rf, *rd);
     const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(rd);
@@ -6498,6 +6721,26 @@ class Checker {
   // std operations in the built-in trust whose contract is narrow (a
   // precondition that breaks into undefined behaviour), or that would put a
   // loan where the loan model cannot follow it. The wide forms stay trusted.
+  // the view functions hold only inside the view block of
+  // rangeFor, where the preconditions and the callables are checked. A view
+  // in a variable, or one used with its iterators by hand (`iota(a,
+  // b).begin()` with a > b), is not covered. There they get the alias
+  // "range-for:" + name, which is what the built-in trust names; a user's
+  // trust file that names the function itself still trusts it everywhere.
+  bool viewTrust(const FunctionDecl& callee) const {
+    static const std::set<std::string> names = {
+        "std::ranges::views::__adaptor::operator|",
+        "std::ranges::views::__adaptor::_RangeAdaptor::operator()",
+        "std::ranges::views::_Iota::operator()",
+        "std::ranges::iota_view::begin",       "std::ranges::iota_view::end",
+        "std::ranges::filter_view::begin",     "std::ranges::filter_view::end",
+        "std::ranges::transform_view::begin",  "std::ranges::transform_view::end",
+        "std::ranges::reverse_view::begin",    "std::ranges::reverse_view::end",
+        "std::ranges::take_view::begin",       "std::ranges::take_view::end",
+        "std::ranges::drop_view::begin",       "std::ranges::drop_view::end"};
+    return names.contains(trustName(callee));
+  }
+
   Reason narrowStdContract(const FunctionDecl& callee) {
     const auto* m = dyn_cast<CXXMethodDecl>(&callee);
     const std::string cls = m != nullptr ? templateOfParent(*m) : "";
@@ -6666,6 +6909,16 @@ class Checker {
     Callee called{displayName(callee), trustName(callee), hasAnnotation(callee, "pork::trusted"),
                   trustAlias(callee), inProject(callee), assumptionGroup(callee)};
     called.at = callSite();
+    if (viewTrust(callee)) {
+      if (!viewRangeFor_) {
+        called.alias.clear();
+        // The same view function inside a range-for, elsewhere in the
+        // function, must not lend its alias here: its own key.
+        usr = "view-outside-range-for:" + usr;
+      } else {
+        called.alias = "range-for:" + trustName(callee);
+      }
+    }
     callees_.emplace(usr, called);
     // STN-67: egen kod som std-funktionen kör är också anrop.
     if (types_.context().getSourceManager().isInSystemHeader(callee.getLocation())) return recordUserCode(callee);
@@ -9581,6 +9834,7 @@ class Checker {
   std::map<std::string, Callee>& callees_;
   UserCodeScan userCode_{types_.context().getSourceManager()};  // STN-67
   const VarDecl* initializing_ = nullptr;  // variabeln vars initierare granskas just nu
+  bool viewRangeFor_ = false;              // inside rangeFor's view block
   bool effectOk_ = false;                  // se expr()/effectAllowed()
   std::set<const VarDecl*> outInitStructs_;  // structar utan initierare som skrivs före läsning
   std::set<const Expr*> outArgs_;            // T&-argument som initierar en lokal

@@ -1,6 +1,6 @@
-// Range-adaptrar (std::views::filter, reverse, as_rvalue) är inte Stone: deras
-// typer och uttryck finns inte i tillåtelselistan, också när vytyperna står i
-// trust-filen (en filter_view med en lambda är ingen värdetyp). Fallen är
+// Range-adaptrar (std::views::filter, reverse, as_rvalue) är Stone bara som
+// vy direkt i en range-for med en loopvariabel som bara läser;
+// en vy i en variabel och as_rvalue är det inte. Fallen är
 // gränsfall som ett stöd för adaptrar måste ta ställning till (IDEAS.md,
 // "Range-adaptrar"):
 //  - filter_view::begin() är inte const: första anropet sparar positionen i
@@ -34,7 +34,7 @@ int cached_begin() {
 
 // Odefinierat: varje träff blir udda när den ökas.
 // rules: STN-35
-// expect: not-stone: range-for over
+// expect: not-stone: writes through a filter_view
 void bump_matches(std::vector<int>& v) {
   auto even = [](int n) { return n % 2 == 0; };
   for (int& n : v | std::views::filter(even)) ++n;
@@ -59,7 +59,7 @@ Words move_through_reversed_filter(Words& words) {
 // Ofarligt (längden prövas före flytten), men både reverse_view och flytten
 // ur ett element genom en referens (STN-57) avvisas.
 // rules: STN-35, STN-57
-// expect: not-stone: range-for over
+// expect: not-stone: over a view is not a value or const&
 Words move_long_words_backwards(Words& words) {
   Words result;
   for (auto& word : words | std::views::reverse)

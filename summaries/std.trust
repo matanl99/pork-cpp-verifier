@@ -371,6 +371,35 @@ std::chrono_literals::operator""ms
 std::chrono_literals::operator""us
 std::chrono_literals::operator""ns
 
+# --- Vyer i range-for ----------------------------------------
+# Only where LocalCheck sees a view built in the range of a range-for:
+# views::iota(a, b) over integers, or a container followed by filter,
+# transform, reverse, take and drop. The functions given to filter and
+# transform are checked as callees (lambdas as STN-79 lambdas, writing
+# nothing they capture by reference); the loop variable is a value or a
+# const& (a filter_view must not be written through,
+# [range.filter.iterator]). The preconditions a <= b ([range.iota.view]) and
+# n >= 0 ([range.take.view], [range.drop.view]) are checked for constants
+# and otherwise shown as assumptions for Silver. Out: a view in a variable,
+# pipe syntax outside a range-for, ranges::distance over a view,
+# counted_iterator and iota without a bound. The prefix range-for: is the
+# name LocalCheck gives these calls in that place only.
+range-for:std::ranges::views::__adaptor::operator|
+range-for:std::ranges::views::__adaptor::_RangeAdaptor::operator()
+range-for:std::ranges::views::_Iota::operator()
+range-for:std::ranges::iota_view::begin
+range-for:std::ranges::iota_view::end
+range-for:std::ranges::filter_view::begin
+range-for:std::ranges::filter_view::end
+range-for:std::ranges::transform_view::begin
+range-for:std::ranges::transform_view::end
+range-for:std::ranges::reverse_view::begin
+range-for:std::ranges::reverse_view::end
+range-for:std::ranges::take_view::begin
+range-for:std::ranges::take_view::end
+range-for:std::ranges::drop_view::begin
+range-for:std::ranges::drop_view::end
+
 # --- Algoritmer (lambdor: bara överlagringar med `calls` i std.txt) -------
 std::sort
 std::copy
