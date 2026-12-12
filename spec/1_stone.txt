@@ -980,7 +980,9 @@ reads it (its parameters' and return type, the classes, enums, typedefs,
 aliases and constants it names, their fields' types, transitively): where
 one of them is defined differently in two translation units (a class by
 clang's ODRHash, a class template instance by its pattern and arguments, a
-typedef by its type, a constant by its type and value), every function
+typedef by its type, a constant by its type and value; the constant's
+definition, wherever it stands in the unit, and none where a unit only
+declares it), every function
 that reaches it shall be rejected (`uses 'A', defined differently in the
 translation units ...`), since it is proved against one definition and may
 run with the other.

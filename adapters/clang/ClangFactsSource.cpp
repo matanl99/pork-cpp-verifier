@@ -443,9 +443,15 @@ class CompilerDependence : public RecursiveASTVisitor<CompilerDependence> {
         h = static_cast<unsigned>(
             std::hash<std::string>{}(td->getUnderlyingType().getCanonicalType().getAsString()));
       } else if (const auto* vd = dyn_cast<VarDecl>(d)) {
-        std::string text = vd->getType().getCanonicalType().getAsString();
-        if (const APValue* v = vd->getInit() != nullptr ? vd->evaluateValue() : nullptr)
-          text += "=" + v->getAsString(vd->getASTContext(), vd->getType());
+        // the definition with its initializer, wherever it stands in
+        // the unit (`static const unsigned N;` in the class, `= 12` later in
+        // the .cpp). A unit that only declares the constant has no
+        // definition to compare, and what it proves does not use the value.
+        const VarDecl* def = nullptr;
+        if (vd->getAnyInitializer(def) == nullptr || def == nullptr) continue;
+        std::string text = def->getType().getCanonicalType().getAsString();
+        if (const APValue* v = def->evaluateValue())
+          text += "=" + v->getAsString(def->getASTContext(), def->getType());
         h = static_cast<unsigned>(std::hash<std::string>{}(text));
       }
       if (!h) continue;
