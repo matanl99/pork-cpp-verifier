@@ -47,16 +47,16 @@ unsigned copied(unsigned seed) {
 // rules: STN-171
 // expect: stone: assuming input std::random_device
 unsigned from_os() {
-  std::random_device rd;
-  return rd();
+  std::random_device os;
+  return os();
 }
 // rules: STN-171
 // expect: stone: assuming
 int seeded() {
-  std::random_device rd;
-  unsigned seed = rd();
+  std::random_device os;
+  unsigned seed = os();
   std::mt19937 g(seed);
-  std::uniform_int_distribution<int> d(0, 9);
+  std::uniform_int_distribution<int> d(0, 7);
   return d(g);
 }
 
@@ -65,14 +65,14 @@ int seeded() {
 // rules: STN-171
 // expect: not-stone: expression of type std::random_device
 int draw_os() {
-  std::random_device rd;
+  std::random_device os;
   std::uniform_int_distribution<int> d(1, 6);
-  return d(rd);
+  return d(os);
 }
 // Not Stone: the device as a parameter.
 // rules: STN-4
-// expect: not-stone: parameter 'rd' has type std::random_device &
-unsigned by_ref(std::random_device& rd) { return rd(); }
+// expect: not-stone: parameter 'source' has type std::random_device &
+unsigned by_ref(std::random_device& source) { return source(); }
 
 // Not Stone: a generator the program writes, whose g() writes a global, is
 // code the distribution runs (STN-67).
