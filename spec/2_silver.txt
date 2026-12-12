@@ -1312,9 +1312,12 @@ elements) shall, once it succeeds, be repeated with twice the bound. A
 run-time error found there shall take the verdict back, with the note
 `with inputs of up to N elements, above --vector-bound`. A finding of the
 model itself (a loop bound, a container that may grow beyond the model)
-and a second proof that gives no answer leave the verdict as it is. The
-silver verdict still holds only for inputs within the bound; the second
-proof catches errors just above it, not all of them.
+and a second proof that gives no answer leave the verdict as it is, but
+the verdict shall say so: `silver (no answer with inputs of up to N
+elements, above --vector-bound)` or `silver (checked only to a model bound
+with inputs of up to N elements, above --vector-bound)`. The silver verdict
+still holds only for inputs within the bound; the second proof catches
+errors just above it, not all of them.
 
 SLV-122  std::deque
 std::deque<T> (with the default allocator) shall be translated with the

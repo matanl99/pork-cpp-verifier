@@ -460,3 +460,57 @@ TEST(Silver, AnswerWithinNoLimitIsMarked) {
     EXPECT_EQ(r.verdicts.at("usr:f").kind, Verdict::Kind::stone);
   }
 }
+
+namespace {
+
+// SLV-119: answers the second proof (the program with the wide prefix) on
+// its own, and proves the bounded one.
+class WideProver : public pork::IProver {
+ public:
+  pork::ProofResult wide = std::vector<ProofFailure>{};
+  std::string configuration() const override { return "wide"; }
+  pork::ProofResult prove(const std::string& p) override {
+    if (p.starts_with("<wide>")) return wide;
+    return std::vector<ProofFailure>{};
+  }
+};
+
+std::map<std::string, Verdict> runWide(const pork::ProofResult& wide) {
+  FunctionFacts a = fn("a");
+  a.c->value().assumptions = {"std::vector size <= 16"};
+  a.c->value().widePrefix = "<wide>";
+  a.c->value().wideBound = 32;
+  FactsMap facts{{a.usr, a}};
+  std::map<std::string, Verdict> verdicts{{a.usr, Verdict::stone()}};
+  WideProver prover;
+  prover.wide = wide;
+  pork::silver(facts, verdicts, prover);
+  return verdicts;
+}
+
+}  // namespace
+
+TEST(Silver, SecondProofErrorTakesSilverBack) {
+  auto v = runWide(std::vector<ProofFailure>{{"division by zero", "x.cpp", 3, ""}});
+  EXPECT_EQ(v.at("usr:a").kind, Verdict::Kind::stone);
+  EXPECT_NE(v.at("usr:a").reason.find("(with inputs of up to 32 elements, above --vector-bound)"), std::string::npos);
+}
+
+TEST(Silver, SecondProofWithoutAnswerIsNoted) {
+  auto v = runWide(std::unexpected(pork::ProverError{"cbmc timed out after 10 s"}));
+  EXPECT_EQ(v.at("usr:a").kind, Verdict::Kind::silver);
+  EXPECT_EQ(v.at("usr:a").proverNote, "no answer with inputs of up to 32 elements, above --vector-bound");
+}
+
+TEST(Silver, SecondProofStoppedByModelBoundIsNoted) {
+  auto v = runWide(std::vector<ProofFailure>{{std::string(pork::kLoopBoundFailure) + "64 rounds", "x.cpp", 3, ""}});
+  EXPECT_EQ(v.at("usr:a").kind, Verdict::Kind::silver);
+  EXPECT_EQ(v.at("usr:a").proverNote,
+            "checked only to a model bound with inputs of up to 32 elements, above --vector-bound");
+}
+
+TEST(Silver, SecondProofThatHoldsAddsNothing) {
+  auto v = runWide(std::vector<ProofFailure>{});
+  EXPECT_EQ(v.at("usr:a").kind, Verdict::Kind::silver);
+  EXPECT_TRUE(v.at("usr:a").proverNote.empty());
+}

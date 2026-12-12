@@ -591,17 +591,33 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
     }
     auto wide = proveAll(widePrograms, prover, jobs);
     for (std::size_t k = 0; k < wideJob.size(); ++k) {
-      if (!wide[k]) continue;
-      std::vector<ProofFailure> errors;
-      for (const ProofFailure& f : *wide[k])
-        if (!f.description.starts_with(kLoopBoundFailure) && f.description.find("(raise --") == std::string::npos &&
-            f.missingFunction.empty())
-          errors.push_back(f);
-      if (errors.empty()) continue;
       Job& job = work[wideJob[k]];
       unsigned bound = 0;
       for (const CFunction* c : job.parts) bound = std::max(bound, c->wideBound);
       Verdict& v = *job.verdict;
+      // The verdict stays silver within the bound, but says that the check
+      // above it did not happen (no answer) or stopped at a model bound, so
+      // the protection is not taken for granted.
+      auto noteAbove = [&](const std::string& what) {
+        v.proverNote += (v.proverNote.empty() ? "" : "; ") + what + " with inputs of up to " + std::to_string(bound) +
+                        " elements, above --vector-bound";
+      };
+      if (!wide[k]) {
+        noteAbove("no answer");
+        continue;
+      }
+      std::vector<ProofFailure> errors;
+      bool modelBound = false;
+      for (const ProofFailure& f : *wide[k])
+        if (!f.description.starts_with(kLoopBoundFailure) && f.description.find("(raise --") == std::string::npos &&
+            f.missingFunction.empty())
+          errors.push_back(f);
+        else
+          modelBound = true;
+      if (errors.empty()) {
+        if (modelBound) noteAbove("checked only to a model bound");
+        continue;
+      }
       v.kind = Verdict::Kind::stone;
       v.reason = reasonFor(errors, job.contracts) + " (with inputs of up to " + std::to_string(bound) +
                  " elements, above --vector-bound)";
