@@ -19,6 +19,8 @@
 #include <clang/Lex/MacroInfo.h>
 #include <clang/Lex/PPCallbacks.h>
 #include <clang/Lex/Preprocessor.h>
+#include <clang/Sema/Sema.h>
+#include <clang/Sema/SemaConsumer.h>
 #include <clang/Tooling/ArgumentsAdjusters.h>
 #include <clang/Tooling/Tooling.h>
 #include <llvm/Support/FileSystem.h>
@@ -1128,7 +1130,36 @@ class Visitor : public RecursiveASTVisitor<Visitor> {
   LoanContext loanContext_{loans_.summaries};  // sammanfattningar inom TU:n
 };
 
-class Consumer : public ASTConsumer {
+class Consumer : public SemaConsumer {
+  // SLV-19: a member of a class template is instantiated only where it is
+  // used, and nothing calls pork_invariant. Without its body Silver can
+  // neither assume nor check the invariant of Box<int>. Instantiate it,
+  // and what it calls, in every specialization the program has, as an
+  // explicit instantiation would. An invariant that does not compile for
+  // a specialization is a compilation error.
+  void instantiateInvariants(ASTContext& ctx) {
+    if (sema_ == nullptr) return;
+    struct Specializations : RecursiveASTVisitor<Specializations> {
+      std::vector<ClassTemplateSpecializationDecl*> out;
+      bool shouldVisitTemplateInstantiations() const { return true; }
+      bool VisitClassTemplateSpecializationDecl(ClassTemplateSpecializationDecl* rd) {
+        if (rd->isThisDeclarationADefinition() && !rd->isDependentContext()) out.push_back(rd);
+        return true;
+      }
+    } found;
+    found.TraverseDecl(ctx.getTranslationUnitDecl());
+    bool any = false;
+    for (ClassTemplateSpecializationDecl* rd : found.out)
+      for (CXXMethodDecl* m : rd->methods())
+        if (!m->hasBody() && m->getTemplateInstantiationPattern() != nullptr &&
+            hasAnnotation(*m, "pork::invariant")) {
+          sema_->InstantiateFunctionDefinition(m->getLocation(), m, /*Recursive=*/true,
+                                               /*DefinitionRequired=*/false, /*AtEndOfTU=*/true);
+          any = true;
+        }
+    if (any) sema_->PerformPendingInstantiations();
+  }
+
   // STN-173: en trust-rad `view U S` som U bryter mot är ett fel.
   void checkViewLines(ASTContext& ctx) {
     struct Records : RecursiveASTVisitor<Records> {
@@ -1159,9 +1190,13 @@ class Consumer : public ASTConsumer {
            std::vector<StrayRequirement>& stray, bool flow, const CompilerCode& compiler, TypeNames& names)
       : trust_(trust), translate_(translate), loans_(loans), facts_(facts), stray_(stray), flow_(flow),
         compiler_(compiler), names_(names) {}
+  void InitializeSema(Sema& sema) override { sema_ = &sema; }
+  void ForgetSema() override { sema_ = nullptr; }
   void HandleTranslationUnit(ASTContext& ctx) override {
     // Efter ett kompileringsfel är AST:n ofullständig (typer saknas): den
     // analyseras inte, och körningen slutar med "compilation failed".
+    if (ctx.getDiagnostics().hasErrorOccurred()) return;
+    instantiateInvariants(ctx);
     if (ctx.getDiagnostics().hasErrorOccurred()) return;
     checkViewLines(ctx);
     if (ctx.getDiagnostics().hasErrorOccurred()) return;
@@ -1172,6 +1207,7 @@ class Consumer : public ASTConsumer {
   }
 
  private:
+  Sema* sema_ = nullptr;
   const TrustList& trust_;
   std::optional<TranslateOptions> translate_;
   const LoanOptions& loans_;
