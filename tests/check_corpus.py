@@ -77,6 +77,9 @@ from dataclasses import dataclass, field
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import pork_cache  # noqa: E402
+
 EXPECT = re.compile(
     r"//\s*expect(?:\[(\w+)\])?:\s*(?:(?!(?:silver|bronze|stone|not-stone|trusted)\b)(.+?):\s+)?(silver|bronze|stone|not-stone|trusted)(?::\s*(.+?))?\s*$")
 EXPECT_VIOLATION = re.compile(r"//\s*expect-violation(?::\s*(\S+))?\s*$")
@@ -365,18 +368,23 @@ def with_silver_level(args):
     return [*args, *SILVER_LEVEL] if "--silver" in args and not own else list(args)
 
 
-def run_case(pork, case, files, extra, prover):
+def stone_command(pork, case, files, extra, summaries=None):
+    """The pork command for a case that the corpus tests share (pork_cache):
+    the same command on the same inputs runs once. --assumptions=full: the
+    expect lines name the assumptions as the trust files do
+    (`std::vector::size`), so they can be looked up; the short form is tested
+    in tests/check_short_output.py and AssumptionsTest."""
     include = Path(__file__).resolve().parent.parent / "include"
-    std = std_flag(files)
-    # --assumptions=full: expect-raderna namnger antagandena som i trust-filerna
-    # (`std::vector::size`), så att de går att slå upp; den korta formen prövas i
-    # tests/check_short_output.py och AssumptionsTest.
-    cmd = [pork, "--assumptions=full", *with_silver_level(extra), *trust_file(case), *summaries_file(case), *contracts_file(case),
-           *map(str, files), "--", std,
-           f"-I{include}"]
+    sm = ["--summaries", summaries] if summaries else summaries_file(case)
+    return [str(pork), "--assumptions=full", *extra, *trust_file(case), *sm, *contracts_file(case),
+            *map(str, files), "--", std_flag(files), f"-I{include}"]
+
+
+def run_case(pork, case, files, extra, prover):
+    cmd = stone_command(pork, case, files, with_silver_level(extra))
     if "--silver" in extra:
         cmd = [*memory_cap(), *cmd]
-    proc = subprocess.run(cmd, capture_output=True, text=True)
+    proc = pork_cache.run(cmd)
     want_errors = error_expectations([*files, *header_files(case)])
     if want_errors:
         if proc.returncode != 2:

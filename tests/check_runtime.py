@@ -51,7 +51,8 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from check_corpus import OUTPUT, case_files, extra_args, summaries_file, trust_file  # noqa: E402
+from check_corpus import OUTPUT, case_files, extra_args, stone_command, summaries_file, trust_file  # noqa: E402
+import pork_cache  # noqa: E402
 
 INCLUDE = Path(__file__).resolve().parent.parent / "include"
 MODES = {
@@ -80,8 +81,11 @@ def verdicts(pork, case, files, summaries):
     args = extra_args(files)
     # Bronze är Stone med ett flöde: dess körningar prövas som Stones.
     passing = ("silver",) if "--silver" in args else ("stone", "bronze", "silver")
-    proc = subprocess.run([pork, *with_silver_level(args), *trust_file(case), *sm, *map(str, files), "--",
-                           "-std=c++23", f"-I{INCLUDE}"], capture_output=True, text=True)
+    if "--silver" in args:
+        proc = subprocess.run([pork, *with_silver_level(args), *trust_file(case), *sm, *map(str, files), "--",
+                               "-std=c++23", f"-I{INCLUDE}"], capture_output=True, text=True)
+    else:  # the corpus test's own command: the pass is shared (pork_cache)
+        proc = pork_cache.run(stone_command(pork, case, files, args, summaries))
     out = {}  # namn -> [(rad, stone)]
     for line in proc.stdout.splitlines():
         if m := OUTPUT.match(line):

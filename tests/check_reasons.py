@@ -46,11 +46,12 @@ def stone_args(extra):
 
 
 def run(pork, case, files, extra, reasons=None):
-    include = Path(__file__).resolve().parent.parent / "include"
-    cmd = [pork, "--assumptions=full", *stone_args(extra), *cc.trust_file(case), *cc.summaries_file(case),
-           *([f"--reasons-out={reasons}"] if reasons else []), *map(str, files), "--", cc.std_flag(files),
-           f"-I{include}"]
-    return subprocess.run(cmd, capture_output=True, text=True)
+    # The corpus test's own command, so the run without the flag is shared
+    # (pork_cache; a run with --reasons-out writes a file and is never cached).
+    cmd = cc.stone_command(pork, case, files, stone_args(extra))
+    if reasons:
+        cmd.insert(2, f"--reasons-out={reasons}")
+    return cc.pork_cache.run(cmd)
 
 
 def first_reason(text):

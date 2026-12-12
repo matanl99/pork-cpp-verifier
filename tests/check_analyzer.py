@@ -46,7 +46,8 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from check_corpus import OUTPUT, extra_args, summaries_file, trust_file  # noqa: E402
+from check_corpus import OUTPUT, extra_args, stone_command, summaries_file, trust_file  # noqa: E402
+import pork_cache  # noqa: E402
 
 INCLUDE = Path(__file__).resolve().parent.parent / "include"
 APPROVED = ("stone", "bronze", "silver", "trusted")
@@ -70,8 +71,12 @@ def with_silver_level(args):
 
 def pork_functions(pork, f, flags):
     """[(rad, namn, dom)] för funktioner som pork rapporterar i filen f."""
-    proc = subprocess.run([pork, *with_silver_level(extra_args([f])), *trust_file(f), *summaries_file(f), str(f), "--",
-                           "-std=c++23", f"-I{INCLUDE}", *flags], capture_output=True, text=True)
+    extra = extra_args([f])
+    if flags or "--silver" in extra:
+        proc = subprocess.run([pork, *with_silver_level(extra), *trust_file(f), *summaries_file(f), str(f), "--",
+                               "-std=c++23", f"-I{INCLUDE}", *flags], capture_output=True, text=True)
+    else:  # the corpus test's own command: the pass is shared (pork_cache)
+        proc = pork_cache.run(stone_command(pork, f, [f], extra))
     out = []
     for line in proc.stdout.splitlines():
         if (m := OUTPUT.match(line)) and Path(m.group(1)).resolve() == f.resolve():

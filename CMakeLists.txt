@@ -361,3 +361,19 @@ add_test(NAME summaries_runtime_init_selftest
           --only init. --summaries ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/fills.summaries)
 set_tests_properties(summaries_runtime summaries_runtime_selftest summaries_runtime_init_selftest PROPERTIES LABELS runtime)
 set_tests_properties(summaries_runtime_selftest summaries_runtime_init_selftest PROPERTIES PASS_REGULAR_EXPRESSION "unsound [1-9]")
+
+# Test groups. The tests below use every core themselves (a thread per core),
+# so they run one at a time, also under `ctest -j`: in parallel they only
+# compete. `big`: the corpus tests of every commit; they share one pork pass
+# over the corpus (tests/pork_cache.py). `heavy`: the oracles that compile or
+# analyse every case, for a group of commits:
+#   ctest -LE "silver|slow|heavy" -j8    per commit
+#   ctest -LE "silver|slow" -j8          per group of commits
+set_property(TEST corpus corpus_loans corpus_runtime corpus_reasons jobs_same_verdicts
+  APPEND PROPERTY LABELS big)
+set_property(TEST corpus_constexpr corpus_analyzer summaries_runtime summaries_runtime_selftest
+  summaries_runtime_init_selftest APPEND PROPERTY LABELS heavy)
+set_tests_properties(corpus corpus_loans corpus_runtime corpus_reasons jobs_same_verdicts
+  corpus_constexpr corpus_analyzer summaries_runtime summaries_runtime_selftest summaries_runtime_init_selftest
+  corpus_silver corpus_esbmc flow_oracle flow_oracle_esbmc flow_oracle_selftest jobs_same_verdicts_all
+  PROPERTIES RUN_SERIAL TRUE)
