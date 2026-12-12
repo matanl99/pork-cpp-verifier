@@ -1202,3 +1202,19 @@ same s, when the result is held in a const variable or a structured binding
 of one (`const auto [end, ec] = ...`); the comparison is pos against k. Any
 other form of the call, or another use of ptr, is not translated (a reason
 that names std::from_chars or std::from_chars_result::ptr).
+
+SLV-112  std::transform with one input sequence, std::tolower and std::toupper
+`std::transform(first, last, d_first, op)` over a std::vector or
+std::string with scalar elements, into one with scalar elements, shall be
+translated as [alg.transform] gives it: for each i in [0, last - first),
+the destination's element d_first + i is assigned op(first[i]), converted
+as by an assignment (SLV-71), and the result is d_first + (last - first).
+The preconditions are checked: [first, last) is a valid range and the
+destination holds it. The standard does not fix the order in which op is
+applied, so op is a lambda that is not mutable and captures nothing by
+reference, and in the same container d_first is first itself (allowed by
+the Remarks) or the ranges do not overlap; other forms are not translated.
+std::tolower(int) and std::toupper(int) ([cctype.syn], C 7.4/1) have the
+precondition that the argument is EOF or representable as unsigned char
+(a negative char breaks it), and give EOF for EOF and otherwise an unknown
+value in the unsigned char range: the result depends on the locale.

@@ -4543,6 +4543,7 @@ class Translator {
       if (std::optional<std::expected<Iter, std::string>> f = extremeLoop(*c)) return *f;
       if (std::optional<std::expected<Iter, std::string>> f = findLoop(*c)) return *f;
       if (std::optional<std::expected<Iter, std::string>> f = copyLoop(*c)) return *f;
+      if (std::optional<std::expected<Iter, std::string>> f = transformLoop(*c)) return *f;
       if (std::optional<std::expected<Iter, std::string>> st = iterStep(*c)) return *st;
     }
     return fail("iterator expression (not translated yet)");
@@ -4752,6 +4753,77 @@ class Translator {
                     "for (unsigned long " + i + " = " + r->f + "; " + inRange(*r, i) + " && " + dd + " + (" + i +
                     " - " + r->f + ") < " + dobj + ".size; ++" + i + ") " + dobj + ".data[" + dd + " + (" + i + " - " +
                     r->f + ")] = " + r->o + ".data[" + i + "]; " + dd + " + (" + r->l + " - " + r->f + "); })"};
+  }
+
+  // std::transform(first, last, d_first, op) with one input sequence
+  // ([alg.transform]): out[d + i] = op(in[first + i]) for each i, and the
+  // result d_first + (last - first). The standard does not fix the order in
+  // which op is applied, so op is a lambda that captures nothing by
+  // reference (and is not mutable), and in the same container d_first is
+  // first itself (allowed, [alg.transform] Remarks) or outside [first, last)
+  // with no overlap. op's result is converted to the destination's element
+  // type as by an assignment (SLV-71).
+  std::optional<std::expected<Iter, std::string>> transformLoop(const CallExpr& c) {
+    const FunctionDecl* fd = c.getDirectCallee();
+    if (fd == nullptr || isa<CXXOperatorCallExpr>(c) || fd->getQualifiedNameAsString() != "std::transform")
+      return std::nullopt;
+    const std::string n = "std::transform";
+    if (c.getNumArgs() != 4) return fail(n + " with these arguments (not translated yet)");
+    auto r = algoRange(n, c.getArg(0), c.getArg(1), true);
+    if (!r) return std::unexpected(r.error());
+    auto d = iterOf(c.getArg(2));
+    if (!d) return std::unexpected(n + ": " + d.error());
+    const auto* dspec = sequenceSpec(d->container->getType());
+    if (dspec == nullptr) return fail(n + " into this container (not translated yet)");
+    QualType dt = optionalValue(*dspec).getCanonicalType();
+    if (!dt->isIntegralOrEnumerationType() && !dt->isRealFloatingType())
+      return fail(n + " into a non-scalar element type (not translated yet)");
+    const Expr* p = c.getArg(3);
+    for (;;) {
+      p = p->IgnoreImplicit();
+      if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(p)) p = m->getSubExpr();
+      else if (const auto* ce = dyn_cast<CXXConstructExpr>(p); ce != nullptr && ce->getNumArgs() == 1) p = ce->getArg(0);
+      else break;
+    }
+    const LambdaExpr* le = dyn_cast<LambdaExpr>(p);
+    const VarDecl* var = nullptr;
+    if (le == nullptr) {
+      const auto* dr = dyn_cast<DeclRefExpr>(p->IgnoreParenImpCasts());
+      var = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+      if (var == nullptr || !lambdaVars_.contains(var)) return fail(n + " needs a lambda");
+      le = lambdaVars_.at(var);
+    }
+    for (const LambdaCapture& cap : le->captures())
+      if (cap.capturesThis() || cap.getCaptureKind() == LCK_ByRef)
+        return fail(n + " with a lambda that captures by reference (the order of the calls is not fixed)");
+    QualType et = optionalValue(*r->spec);
+    const CXXMethodDecl* op = callOperatorFor(*le, et);
+    if (op == nullptr || op->getNumParams() != 1) return fail("no lambda call operator for " + et.getAsString());
+    if (!op->isConst()) return fail(n + " with a mutable lambda (the order of the calls is not fixed)");
+    QualType rt = op->getReturnType().getNonReferenceType().getUnqualifiedType().getCanonicalType();
+    if (!rt->isIntegralOrEnumerationType() && !rt->isRealFloatingType())
+      return fail(n + " with a lambda that returns a non-scalar (not translated yet)");
+    TRY(dobj, expr(d->container));
+    std::string k = std::to_string(loops_);
+    std::string dd = "pork_ad" + k, i = "pork_ai" + k, t = "pork_at" + k;
+    std::string elem = r->o + ".data[" + i + "]";
+    std::string arg = viaPointer(op->getParamDecl(0)->getType(), op) ? "&" + elem : elem;
+    TRY(call, lambdaCall(*op, *le, var, {arg}));
+    TRY(rct, cType(rt));
+    TRY(conv, convertedValue(rt, dt, t));
+    std::string overlap = dobj == r->o ? "__CPROVER_assert(" + dd + " == " + r->f + " || " + dd + " + (" + r->l +
+                                             " - " + r->f + ") <= " + r->f + " || " + r->l + " <= " + dd + ", " +
+                                             quoted("precondition of 'std::transform': d_first is first or the "
+                                                    "ranges do not overlap") + "); "
+                                       : "";
+    return Iter{d->container,
+                "({ " + rangeHead(*r, n) + "unsigned long " + dd + " = " + d->index + "; __CPROVER_assert(" + dd +
+                    " <= " + dobj + ".size && " + r->l + " - " + r->f + " <= " + dobj + ".size - " + dd + ", " +
+                    quoted("precondition of 'std::transform': the destination holds [first, last)") + "); " +
+                    overlap + "for (unsigned long " + i + " = " + r->f + "; " + inRange(*r, i) + " && " + dd + " + (" +
+                    i + " - " + r->f + ") < " + dobj + ".size; ++" + i + ") { " + rct + " " + t + " = " + call + "; " +
+                    dobj + ".data[" + dd + " + (" + i + " - " + r->f + ")] = " + conv + "; } " + dd + " + (" + r->l +
+                    " - " + r->f + "); })"};
   }
 
   // std::fill, std::reverse, std::sort (operator<), std::ranges::sort(c),
@@ -5296,6 +5368,10 @@ class Translator {
         return Text((*st)->index);
       }
     if (auto r = copyLoop(c)) {
+      if (!*r) return Text(std::unexpected((*r).error()));
+      return Text((*r)->index);
+    }
+    if (auto r = transformLoop(c)) {
       if (!*r) return Text(std::unexpected((*r).error()));
       return Text((*r)->index);
     }

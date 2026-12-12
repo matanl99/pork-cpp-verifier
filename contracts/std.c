@@ -220,3 +220,26 @@ PORK_CLAMP_FLOAT(double, double)
 PORK_CLAMP(int, int)
 PORK_CLAMP(long, long)
 PORK_CLAMP(unsigned long, unsigned_long)
+
+// --- <cctype>: tolower, toupper ---------------------------------------
+// C 7.4/1: the argument is EOF or representable as unsigned char, otherwise
+// the behaviour is undefined. The result depends on the locale, so it is not
+// a table: EOF for EOF, otherwise some value in the unsigned char range
+// (C 7.4.2: the argument itself or its counterpart, both such values).
+// EOF is -1 in glibc.
+int std__tolower__int(int c) {
+  __CPROVER_assert(c == -1 || (c >= 0 && c <= 255),
+                   "precondition of 'std::tolower': the argument is EOF or an unsigned char");
+  if (c == -1) return -1;
+  int r = nondet_int();
+  __CPROVER_assume(r >= 0 && r <= 255);
+  return r;
+}
+int std__toupper__int(int c) {
+  __CPROVER_assert(c == -1 || (c >= 0 && c <= 255),
+                   "precondition of 'std::toupper': the argument is EOF or an unsigned char");
+  if (c == -1) return -1;
+  int r = nondet_int();
+  __CPROVER_assume(r >= 0 && r <= 255);
+  return r;
+}
