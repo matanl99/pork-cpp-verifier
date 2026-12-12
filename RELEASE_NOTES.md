@@ -1,0 +1,117 @@
+# Release notes
+
+The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
+[`spec/`](spec/).
+
+## Unreleased
+
+### Stone
+
+- A `std::span` member may take part in a self-assignment: `w = w` for a
+  struct of a span and a size is Stone (STN-92).
+
+### Silver
+
+- **Writable `std::span<T>`.** A write through the span writes its source,
+  and a function's contract gives the elements of its `std::span<T>`
+  parameters new values, as for a `T&`. In an induction loop a round may
+  write a `std::span<T>` part of the data, so a function that writes its
+  whole output part by part is proved for every size (SLV-129).
+
+## 0.12.0
+
+Changes since 0.11.0.
+
+### Stone
+
+- **Ownership and loans:**
+  - Where a `std::unique_ptr` gets its object (STN-186).
+  - `std::shared_ptr` and `std::weak_ptr` as shared owners with read
+    access only (STN-88).
+  - `release()`, custom deleters and `std::unique_ptr<T[]>`.
+  - Owners that may be empty, owners in built-in arrays, and loans through
+    iterators and the flat containers.
+- **Composition roots:** a local service may borrow local adapters as its
+  ports (STN-188).
+- **Comparators:** a comparator that is only `a <= b`, or that changes what
+  it compares, is rejected (STN-177).
+- **Wider std trust:**
+  - `<chrono>`, `<random>`, `<cmath>` and `<cctype>`.
+  - `std::complex`, `std::valarray` and `std::bitset`.
+  - `std::multimap`, `std::multiset`, the unordered containers, the flat
+    containers, `std::hash` and `std::any`.
+  - The ranges algorithms and the numeric algorithms.
+- **Output:** streams, the `printf` family with a literal format,
+  manipulators, wide streams, and C strings that are known to be
+  null-terminated (STN-170).
+- **Polymorphism:** the program's own polymorphic classes as values,
+  `dynamic_cast`, and the program's own exception classes, thrown and
+  caught (STN-50, STN-83).
+- **Side effects:** more forms are accepted, for example `&&`, `||` and
+  `?:` with one place per operand, std accessors that only read, and copies
+  that only read (STN-20, STN-21).
+- **Classes:** methods that read or write around bad fields (STN-179,
+  STN-180), and what a Stone verdict says about a class (STN-178).
+- **Compiler-dependent code:** macros, attributes and conditional
+  declarations (STN-131, STN-182, STN-184).
+- **Self-assignment:** a trivial assignment may assign an object to itself
+  (STN-86).
+- **Callables** that shall only read the elements they are given
+  (STN-189).
+
+### Bronze
+
+- **Flows** are computed for `std::string_view` parameters, `std::move`
+  arguments, `->` on a `std::optional`, the streams returned by
+  `std::getline` and `>>`, and empty destructors (BRZ-3).
+- **File system:** a call in `std::filesystem` depends on the file system,
+  so its flow is not computed (BRZ-2, BRZ-3).
+
+### Silver
+
+- **Loops proved by induction.** A loop whose round is one call of a step
+  function with a contract is proved for every size. This covers for,
+  while and range-for loops, nested loops, counting fields, rounds that
+  write state or leave the loop early, and rounds that write the
+  container of the condition or a `std::array`. Where induction does not
+  apply, pork falls back to unrolling (SLV-125). See
+  [docs/provable_code.md](docs/provable_code.md).
+- **Search loops** are proved as one round at any position (SLV-127).
+- **The size bound is stated in the verdict** (SLV-128). A second proof
+  runs with twice the bound (SLV-119), and loops over a container stop
+  after N + G + 1 rounds (SLV-124).
+- **More std types:**
+  - `std::list` and `std::forward_list`, `std::deque`, and sequences built
+    from ranges, `assign` and arrays (SLV-84, SLV-122, SLV-123, SLV-126).
+  - Parts of a large array as `std::span` (SLV-120).
+  - `std::expected` and `std::unexpected` (SLV-113), and `std::from_chars`
+    for integers (SLV-111).
+  - `std::format` as an unknown string, `std::filesystem::path` as its
+    text, `std::transform`, `std::tolower` and `std::toupper`, and
+    `find_first_of` with its relatives.
+  - `std::copy` from a whole `std::array` (SLV-95).
+  - Pointer members and `std::shared_ptr` members as placeholders
+    (SLV-117, SLV-118).
+- **Exceptions:** try and catch blocks are translated, as are the
+  program's own exception classes and `e.what()` in a handler (SLV-43).
+- **Integer conversions:** implicit conversions are checked without
+  `--silver-strict` (SLV-121), and so is the signed operand of a
+  comparison with an unsigned value (SLV-115).
+- **Strict weak ordering:** Silver proves a comparator's ordering, which
+  Stone takes as an assumption (SLV-110).
+- **Assignment:** the right side is evaluated before the left side
+  (SLV-109).
+- **Invariants** of class templates and their specializations (SLV-19).
+- **ESBMC** tries a single query first.
+
+### Other
+
+- `--reasons-out` writes every reason for each function as JSON lines.
+- `--summary=units` shows the classes and files that are wholly Stone, and
+  the three most common reasons for not-stone.
+- Progress is shown on a terminal. The emoji starts each verdict line, the
+  summary gives one level per line, and clang's warnings are printed on
+  lines of their own.
+- The corpus tests share one pork pass and are split into test groups.
+  Silver tests run at pork's default level.
+- The release and debug builds compile without warnings.
