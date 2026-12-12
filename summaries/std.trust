@@ -150,6 +150,63 @@ std::ranges::__find_if_fn::operator()
 std::for_each_n
 std::find_if
 std::ranges::sort
+# The other free functions that std.txt gives roles to (STN-77: which
+# arguments are an interval, where the result points). Their effect is the
+# cautious default unless std.txt says more; code they run (predicates,
+# comparisons, element operations) is checked as calls (STN-67).
+std::adjacent_find
+std::all_of
+std::none_of
+std::binary_search
+std::upper_bound
+std::partition_point
+std::min_element
+std::is_sorted
+std::is_sorted_until
+std::is_heap_until
+std::find_if_not
+std::find_end
+std::find_first_of
+std::search
+std::search_n
+std::mismatch
+std::equal
+std::distance
+std::iota
+std::remove
+std::remove_if
+std::unique
+std::replace
+std::replace_if
+std::stable_sort
+std::partial_sort
+std::nth_element
+std::inplace_merge
+std::rotate
+# libstdc++ declares rotate in the inline namespace std::_V2.
+std::_V2::rotate
+std::swap_ranges
+std::iter_swap
+std::copy_if
+std::copy_n
+std::copy_backward
+std::move_backward
+std::fill_n
+# [iterator.range]: std::begin(c) is c.begin(), and so on.
+std::begin
+std::end
+std::cbegin
+std::cend
+std::rbegin
+std::rend
+std::crbegin
+std::crend
+# [forward], [utility.as.const]: the result is the argument.
+std::forward
+std::as_const
+std::operator<=
+std::operator>
+std::operator>=
 
 # --- Matematik och tecken -------------------------------------------------
 std::abs
