@@ -95,7 +95,7 @@ class LoanContext {
   // `std::unique_ptr<T>&`-parametrarna (index) som funktionen enligt sin
   // sammanfattning aldrig lämnar tomma. Efter en godkänd check().
   std::set<unsigned> keptOwnerParams(const clang::FunctionDecl& fd) const;
-  // the parameters (index) of reference type whose holdings
+  // the parameters (index) of reference or pointer type whose holdings
   // the accepted function requires nothing of (no "requires non-empty").
   std::set<unsigned> unrequiredParams(const clang::FunctionDecl& fd) const;
 

@@ -254,6 +254,16 @@ TEST(Classify, EmptyToCalleeThatRequiresItIsNotStone) {
                               "require it non-empty"));
 }
 
+// the same for a pointer that may be null.
+TEST(Classify, NullToCalleeThatDereferencesItIsNotStone) {
+  FunctionFacts a = fn("a", {"read"});
+  a.unrequiredCalls.push_back({"usr:read", 0, "'g', which may be null, is passed to 'read', defined in another unit, which"});
+  EXPECT_EQ(run({a, requiresNothingOf("read", {})}).at("usr:a"),
+            Verdict::notStone("loans: 'g', which may be null, is passed to 'read', defined in another unit, which may "
+                              "require it non-null"));
+  EXPECT_EQ(run({a, requiresNothingOf("read", {0})}).at("usr:a"), Verdict::stone());
+}
+
 TEST(Classify, EmptyToCalleeNotAnalysedIsNotStone) {
   EXPECT_EQ(run({passesEmpty("a", "gone", 0)}).at("usr:a").kind, Verdict::Kind::notStone);
 }

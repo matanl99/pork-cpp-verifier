@@ -1806,7 +1806,11 @@ fill(s, 3);` with `struct Slot { std::unique_ptr<Item> held; };`), may be
 assumed to be required nothing of; the call may still leave it anything. The
 condition on the function's summary is that it requires nothing of that
 parameter (no "requires non-empty" for it or a part of it), else the caller
-is rejected ("which may require it non-empty"). Only the assumptions the verdict needs
+is rejected ("which may require it non-empty"). A pointer argument that may be null
+(STN-112) to such a function is treated alike, where the assumption that it
+is dereferenced would reject the function: the condition is that the
+function's summary has no "requires non-null" for that parameter, else the
+caller is rejected ("which may require it non-null"). Only the assumptions the verdict needs
 are kept, so a function that was accepted without one gets no condition; a std function only reaches what a container holds through user
 code, so a `std::unique_ptr` argument itself is not checked there. The
 elements of a container are one place (`v[*]`): a check of one element says

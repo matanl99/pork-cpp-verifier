@@ -466,7 +466,9 @@ std::map<std::string, Verdict> classify(const FactsMap& facts, const TrustList& 
         auto it = facts.find(uc.usr);
         std::string why;
         if (it == facts.end()) why = uc.what + " is not analysed";
-        else if (!it->second.unrequiredParams.contains(uc.index)) why = uc.what + " may require it non-empty";
+        else if (!it->second.unrequiredParams.contains(uc.index))
+          why = uc.what + (uc.what.find(", which may be null,") != std::string::npos ? " may require it non-null"
+                                                                                       : " may require it non-empty");
         if (!why.empty()) {
           v[usr] = Verdict::notStone("loans: " + why);
           break;

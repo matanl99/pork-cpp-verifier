@@ -4394,17 +4394,25 @@ class LoanChecker {
   // summary (the core checks it). The call may still leave it anything.
   bool nothingRequiredAssumption(const Expr* call, const FunctionDecl* fd, const Operand& o, std::size_t index,
                                  const Place& m) {
+    return nothingRequiredOf(call, fd, o, index, "'" + text(m) + "', which may be empty,", false);
+  }
+  // the same for a pointer argument that may be null: the callee is
+  // assumed not to dereference it unchecked (no "requires non-null").
+  bool nothingRequiredOf(const Expr* call, const FunctionDecl* fd, const Operand& o, std::size_t index,
+                         const std::string& what, bool pointer) {
     if (kept_ == nullptr || fd == nullptr || o.object || !isa<CallExpr>(call)) return false;
     if (inStd(*fd) || sm_.isInSystemHeader(fd->getLocation()) || fd->getDefinition() != nullptr) return false;
     if (const auto* md = dyn_cast<CXXMethodDecl>(fd); md != nullptr && md->isVirtual()) return false;
     if (index >= fd->getNumParams()) return false;
     QualType t = fd->getParamDecl(static_cast<unsigned>(index))->getType();
-    if (!t->isLValueReferenceType()) return false;
+    if (pointer ? !t->isPointerType() : !t->isLValueReferenceType()) return false;
+    // Trusted code of the program's own (pork::trusted) is not analysed: it
+    // keeps the cautious rule and its reason.
+    if (hasAnnotation(*fd, "pork::trusted")) return false;
     std::pair<const Expr*, unsigned> key{call, static_cast<unsigned>(index)};
     if (!kept_->all && !kept_->allowed.contains(key)) return false;
     kept_->used.emplace(key, KeptOwnerCall{fd, static_cast<unsigned>(index),
-                                           "'" + text(m) + "', which may be empty, is passed to '" + calleeName(fd) +
-                                               "', defined in another unit, which",
+                                           what + " is passed to '" + calleeName(fd) + "', defined in another unit, which",
                                            true});
     return true;
   }
@@ -5160,8 +5168,17 @@ class LoanChecker {
     // regler för pekare står i summaries/std.txt (reset(nullptr) är giltigt).
     if (fd == nullptr || (!inStd(*fd) && !sm_.isInSystemHeader(fd->getLocation()))) {
       std::string callee = calleeName(fd);
-      for (const Operand& o : ops)
-        if (!o.object && o.e->getType()->isPointerType()) requireNonNull(o.e, call, callee, s);
+      const std::size_t first = !ops.empty() && ops.front().object ? 1 : 0;
+      for (std::size_t k = 0; k < ops.size(); ++k) {
+        const Operand& o = ops[k];
+        if (o.object || !o.e->getType()->isPointerType()) continue;
+        // over units, a pointer that may be null to a function that
+        // does not dereference it unchecked (the core checks it).
+        if (k >= first && pointerNull(o.e, s) == Null::maybe &&
+            nothingRequiredOf(call, fd, o, k - first, pointerText(o.e) + ", which may be null,", true))
+          continue;
+        requireNonNull(o.e, call, callee, s);
+      }
     }
     bool stdCallee = fd != nullptr && (inStd(*fd) || sm_.isInSystemHeader(fd->getLocation()));
     bool observer = isa_and_nonnull<CXXMethodDecl>(fd) &&
@@ -5400,15 +5417,16 @@ class LoanChecker {
 
   // Ett pekarargument till en funktion som avrefererar det (STN-112): kanske
   // null avvisas, en pekarparameter som antas inte vara null blir ett krav.
+  std::string pointerText(const Expr* arg) {
+    const Expr* x = arg->IgnoreParenImpCasts();
+    if (x->isNullPointerConstant(fd_.getASTContext(), Expr::NPC_ValueDependentIsNotNull)) return "nullptr";
+    if (const VarDecl* v = localPointer(x)) return name(v);
+    return "the argument";
+  }
   void requireNonNull(const Expr* arg, const Expr* call, const std::string& callee, const State& s) {
     std::vector<Place> assumed;
-    if (pointerNull(arg, s, &assumed) == Null::maybe) {
-      std::string what = "the argument";
-      const Expr* x = arg->IgnoreParenImpCasts();
-      if (x->isNullPointerConstant(fd_.getASTContext(), Expr::NPC_ValueDependentIsNotNull)) what = "nullptr";
-      else if (const VarDecl* v = localPointer(x)) what = name(v);
-      return fail(call, "passes " + what + ", which may be null, to '" + callee + "', which dereferences it");
-    }
+    if (pointerNull(arg, s, &assumed) == Null::maybe)
+      return fail(call, "passes " + pointerText(arg) + ", which may be null, to '" + callee + "', which dereferences it");
     for (const Place& p : assumed) recordRequire(p, false);
   }
 
@@ -6878,7 +6896,8 @@ std::set<unsigned> LoanContext::unrequiredParams(const FunctionDecl& fd) const {
     return out;
   const Summary& s = *it->second;
   for (unsigned i = 0; i < fd.getNumParams(); ++i) {
-    if (!fd.getParamDecl(i)->getType()->isLValueReferenceType()) continue;
+    QualType t = fd.getParamDecl(i)->getType();
+    if (!t->isLValueReferenceType() && !t->isPointerType()) continue;  // pointers too
     auto mentions = [&](const auto& reqs) {
       return std::ranges::any_of(reqs, [&](const auto& r) { return r.first == i + 1; });
     };
