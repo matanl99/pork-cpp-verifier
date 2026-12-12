@@ -37,6 +37,7 @@
 #include <clang/AST/FormatString.h>
 #include <clang/AST/ParentMap.h>
 #include <clang/AST/ParentMapContext.h>
+#include <clang/AST/DynamicRecursiveASTVisitor.h>
 #include <clang/AST/RecursiveASTVisitor.h>
 #include <clang/Analysis/Analyses/LiveVariables.h>
 #include <clang/Analysis/Analyses/PostOrderCFGView.h>
@@ -216,26 +217,25 @@ std::vector<const CallExpr*> leadingRequirements(const FunctionDecl& fd) {
 }
 
 namespace {
-class RequirementFinder : public RecursiveASTVisitor<RequirementFinder> {
+class RequirementFinder : public DynamicRecursiveASTVisitor {
  public:
+  RequirementFinder() { ShouldVisitLambdaBody = true; ShouldVisitImplicitCode = true; }
   std::vector<const CallExpr*> found;
-  bool VisitCallExpr(CallExpr* c) {
+  bool VisitCallExpr(CallExpr* c) override {
     if (isRequirementCall(*c)) found.push_back(c);
     return true;
   }
   // En lokal klass är egna funktioner med egna krav (analyseras för sig).
-  bool TraverseCXXRecordDecl(CXXRecordDecl* rd) {
-    return rd->isLambda() ? RecursiveASTVisitor::TraverseCXXRecordDecl(rd) : true;
+  bool TraverseCXXRecordDecl(CXXRecordDecl* rd) override {
+    return rd->isLambda() ? DynamicRecursiveASTVisitor::TraverseCXXRecordDecl(rd) : true;
   }
   // Ett defaultargument står utanför kroppen: varken funktionen som
   // deklarerar det eller anroparen som använder standardvärdet äger det
   // (ClangFactsSource rapporterar det där det står).
-  bool TraverseCXXDefaultArgExpr(CXXDefaultArgExpr*) { return true; }
+  bool TraverseCXXDefaultArgExpr(CXXDefaultArgExpr*) override { return true; }
   // Samma för en fältinitierare som en konstruktor använder (står vid fältet).
-  bool TraverseCXXDefaultInitExpr(CXXDefaultInitExpr*) { return true; }
-  bool TraverseParmVarDecl(ParmVarDecl*) { return true; }
-  bool shouldVisitLambdaBody() const { return true; }
-  bool shouldVisitImplicitCode() const { return true; }
+  bool TraverseCXXDefaultInitExpr(CXXDefaultInitExpr*) override { return true; }
+  bool TraverseParmVarDecl(ParmVarDecl*) override { return true; }
 };
 }  // namespace
 
@@ -758,30 +758,29 @@ bool iteratorOrigin(const Expr* e, ASTContext& ctx, std::string* retyped = nullp
   return isStdIteratorPointer(e->getType());
 }
 
-class IteratorOrigins : public RecursiveASTVisitor<IteratorOrigins> {
+class IteratorOrigins : public DynamicRecursiveASTVisitor {
  public:
-  IteratorOrigins(ASTContext& ctx, QualType ret) : ctx_(ctx), ret_(ret) {}
+  IteratorOrigins(ASTContext& ctx, QualType ret) : ctx_(ctx), ret_(ret) { ShouldVisitImplicitCode = true; }
   Reason reason;
-  bool shouldVisitImplicitCode() const { return true; }
-  bool VisitVarDecl(VarDecl* v) {
+  bool VisitVarDecl(VarDecl* v) override {
     if (v->hasInit() && isStdIteratorPointer(v->getType()) && !isa<ParmVarDecl>(v)) check(v->getInit());
     return true;
   }
-  bool VisitBinaryOperator(BinaryOperator* b) {
+  bool VisitBinaryOperator(BinaryOperator* b) override {
     if (b->getOpcode() == BO_Assign && isStdIteratorPointer(b->getLHS()->getType())) check(b->getRHS());
     return true;
   }
   // A cast to an iterator type that is used without a variable:
   // `*(static_cast<It>(&x) + 2)`.
-  bool VisitExplicitCastExpr(ExplicitCastExpr* c) {
+  bool VisitExplicitCastExpr(ExplicitCastExpr* c) override {
     if (isStdIteratorPointer(c->getType())) check(c);
     return true;
   }
-  bool VisitReturnStmt(ReturnStmt* r) {
+  bool VisitReturnStmt(ReturnStmt* r) override {
     if (r->getRetValue() != nullptr && isStdIteratorPointer(ret_)) check(r->getRetValue());
     return true;
   }
-  bool VisitCallExpr(CallExpr* c) {
+  bool VisitCallExpr(CallExpr* c) override {
     const FunctionDecl* f = c->getDirectCallee();
     if (f == nullptr) return true;
     unsigned shift = isa<CXXOperatorCallExpr>(c) && isa<CXXMethodDecl>(f) ? 1 : 0;
@@ -789,7 +788,7 @@ class IteratorOrigins : public RecursiveASTVisitor<IteratorOrigins> {
       if (isStdIteratorPointer(f->getParamDecl(i)->getType())) check(c->getArg(i + shift));
     return true;
   }
-  bool VisitCXXConstructExpr(CXXConstructExpr* c) {
+  bool VisitCXXConstructExpr(CXXConstructExpr* c) override {
     const CXXConstructorDecl* f = c->getConstructor();
     for (unsigned i = 0; i < c->getNumArgs() && i < f->getNumParams(); ++i)
       if (isStdIteratorPointer(f->getParamDecl(i)->getType())) check(c->getArg(i));
@@ -841,9 +840,9 @@ Reason streamDirections(const FunctionDecl& fd) {
   };
   bool hasAny = !entry.empty();
   if (!hasAny) {
-    struct Find : RecursiveASTVisitor<Find> {
+    struct Find : DynamicRecursiveASTVisitor {
       bool found = false;
-      bool VisitVarDecl(VarDecl* v) {
+      bool VisitVarDecl(VarDecl* v) override {
         if (v->hasLocalStorage() && localStreamType(v->getType()) == "std::fstream") found = true;
         return true;
       }
@@ -1206,28 +1205,29 @@ namespace {
 // STN-179: does the method touch one of `bad` (read, write, take the address,
 // also through a member pointer, a lambda or a macro), or use `this` as more
 // than the object of a member access (`*this`, `this` passed on or captured)?
-struct FieldUse : RecursiveASTVisitor<FieldUse> {
+struct FieldUse : DynamicRecursiveASTVisitor {
   const std::set<const FieldDecl*>& bad;
   bool touched = false;
   std::set<const CXXThisExpr*> asObject;
   std::vector<const CXXThisExpr*> uses;
-  explicit FieldUse(const std::set<const FieldDecl*>& b) : bad(b) {}
-  bool shouldVisitImplicitCode() const { return true; }
-  bool shouldVisitTemplateInstantiations() const { return true; }
+  explicit FieldUse(const std::set<const FieldDecl*>& b) : bad(b) {
+    ShouldVisitImplicitCode = true;
+    ShouldVisitTemplateInstantiations = true;
+  }
   bool isBad(const ValueDecl* d) const {
     const auto* f = dyn_cast_or_null<FieldDecl>(d);
     return f != nullptr && bad.contains(f);
   }
-  bool VisitMemberExpr(MemberExpr* m) {
+  bool VisitMemberExpr(MemberExpr* m) override {
     if (isBad(m->getMemberDecl())) touched = true;
     if (const auto* t = dyn_cast<CXXThisExpr>(m->getBase()->IgnoreParenImpCasts())) asObject.insert(t);
     return true;
   }
-  bool VisitDeclRefExpr(DeclRefExpr* d) {
+  bool VisitDeclRefExpr(DeclRefExpr* d) override {
     if (isBad(d->getDecl())) touched = true;  // &C::g
     return true;
   }
-  bool VisitCXXThisExpr(CXXThisExpr* t) {
+  bool VisitCXXThisExpr(CXXThisExpr* t) override {
     uses.push_back(t);
     return true;
   }
@@ -1263,13 +1263,14 @@ std::optional<std::set<const FieldDecl*>> readsAroundBadFields(const CXXMethodDe
 // any depth, which reach them as members do. Any friend class counts. Pork
 // does not see a trusted body, and Stone code could reach it.
 bool hasTrustedAccess(const CXXRecordDecl& rd, const TrustList& trust) {
-  struct Finder : RecursiveASTVisitor<Finder> {
+  struct Finder : DynamicRecursiveASTVisitor {
     const TrustList& trust;
     const CXXRecordDecl& rd;
     bool found = false;
-    Finder(const TrustList& t, const CXXRecordDecl& r) : trust(t), rd(r) {}
-    bool shouldVisitTemplateInstantiations() const { return true; }
-    bool shouldVisitImplicitCode() const { return true; }
+    Finder(const TrustList& t, const CXXRecordDecl& r) : trust(t), rd(r) {
+      ShouldVisitTemplateInstantiations = true;
+      ShouldVisitImplicitCode = true;
+    }
     bool trusted(const FunctionDecl* fd) const {
       if (fd == nullptr) return false;
       for (const FunctionDecl* r : fd->redecls())
@@ -1280,14 +1281,14 @@ bool hasTrustedAccess(const CXXRecordDecl& rd, const TrustList& trust) {
       return trust.trustsFunction(fd->getQualifiedNameAsString()) || trust.trustsFunction(trustName(*fd)) ||
              (!alias.empty() && trust.trustsFunction(alias));
     }
-    bool VisitFunctionDecl(FunctionDecl* fd) {
+    bool VisitFunctionDecl(FunctionDecl* fd) override {
       found = found || trusted(fd);
       // A member defined outside the class: its body (local classes) too.
       if (const FunctionDecl* def = fd->getDefinition(); def != nullptr && def != fd && def->isOutOfLine())
         if (def->getBody() != nullptr) TraverseStmt(def->getBody());
       return !found;
     }
-    bool VisitFriendDecl(FriendDecl* f) {
+    bool VisitFriendDecl(FriendDecl* f) override {
       // A friend of a nested class reaches the nested class, not `rd`.
       if (f->getDeclContext() != &rd) return true;
       if (f->getFriendType() != nullptr) found = true;
@@ -1355,10 +1356,10 @@ static std::optional<std::string> promiseAttribute(const FunctionDecl& fd) {
 // also one pork does not see the body of: `nonnull` is a requirement on the
 // caller, the others a promise the caller's code is compiled on.
 static std::optional<std::string> promisingCallee(const FunctionDecl& fd) {
-  struct Finder : RecursiveASTVisitor<Finder> {
+  struct Finder : DynamicRecursiveASTVisitor {
+    Finder() { ShouldVisitImplicitCode = true; }
     std::optional<std::string> out;
-    bool shouldVisitImplicitCode() const { return true; }
-    bool VisitCallExpr(CallExpr* c) {
+    bool VisitCallExpr(CallExpr* c) override {
       const FunctionDecl* f = c->getDirectCallee();
       if (out || f == nullptr || f->getASTContext().getSourceManager().isInSystemHeader(f->getLocation()))
         return true;
@@ -1455,9 +1456,9 @@ static bool passingUse(const DeclRefExpr& d, ASTContext& ctx, TypeRules& types, 
 // not one.
 static std::expected<std::set<const VarDecl*>, std::string> compositionRoots(const FunctionDecl& fd, TypeRules& types) {
   ASTContext& ctx = fd.getASTContext();
-  struct Vars : RecursiveASTVisitor<Vars> {
+  struct Vars : DynamicRecursiveASTVisitor {
     std::vector<const VarDecl*> vars;
-    bool VisitVarDecl(VarDecl* v) {
+    bool VisitVarDecl(VarDecl* v) override {
       vars.push_back(v);
       return true;
     }
@@ -1503,13 +1504,11 @@ static std::expected<std::set<const VarDecl*>, std::string> compositionRoots(con
     for (const RootLoan& l : f.loans) lendings.insert(l.argument->IgnoreParenImpCasts());
   for (const RootForm& f : forms) {
     for (const RootLoan& l : f.loans) {
-      struct Refs : RecursiveASTVisitor<Refs> {
+      struct Refs : DynamicRecursiveASTVisitor {
         const VarDecl* v;
         std::vector<const DeclRefExpr*> refs;
-        explicit Refs(const VarDecl* v) : v(v) {}
-        bool shouldVisitImplicitCode() const { return true; }
-        bool shouldVisitLambdaBody() const { return true; }
-        bool VisitDeclRefExpr(DeclRefExpr* d) {
+        explicit Refs(const VarDecl* v) : v(v) { ShouldVisitImplicitCode = true; ShouldVisitLambdaBody = true; }
+        bool VisitDeclRefExpr(DeclRefExpr* d) override {
           if (d->getDecl() == v) refs.push_back(d);
           return true;
         }
@@ -1535,13 +1534,11 @@ static std::expected<std::set<const VarDecl*>, std::string> compositionRoots(con
   // (`f(root, root.port_)`, a member function that returns a reference),
   // since the loan model does not know which locals the root reaches.
   for (const RootForm& f : forms) {
-    struct Refs : RecursiveASTVisitor<Refs> {
+    struct Refs : DynamicRecursiveASTVisitor {
       const VarDecl* v;
       std::vector<const DeclRefExpr*> refs;
-      explicit Refs(const VarDecl* v) : v(v) {}
-      bool shouldVisitImplicitCode() const { return true; }
-      bool shouldVisitLambdaBody() const { return true; }
-      bool VisitDeclRefExpr(DeclRefExpr* d) {
+      explicit Refs(const VarDecl* v) : v(v) { ShouldVisitImplicitCode = true; ShouldVisitLambdaBody = true; }
+      bool VisitDeclRefExpr(DeclRefExpr* d) override {
         if (d->getDecl() == v) refs.push_back(d);
         return true;
       }
