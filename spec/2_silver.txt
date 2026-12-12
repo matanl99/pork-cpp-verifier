@@ -386,13 +386,24 @@ undefined ([utility.unreachable]), and it is not a statement that SLV-52
 requires to be reached. The contract of std::cyl_bessel_j (double, and
 cyl_bessel_jf) checks the domain of libstdc++ (`std::cyl_bessel_j throws
 std::domain_error: nu < 0 or x < 0`); the other special math functions have
-no contract yet. A try block (STN-175) shall be translated as its body:
-every throw in it, also in a function it calls and in a std call that may
-throw, stays a check that it cannot be reached, so a silver function never
-enters a handler, and the handlers are not translated. A body whose
-exception a handler would catch is still a finding (`not silver:
-std::cyl_bessel_j throws std::domain_error`); a try block around code that
-the preconditions keep from throwing is silver.
+no contract yet.
+
+A try block (STN-175) shall be translated with its handlers. A throw
+statement in the body whose operand is constructed from literals, and a std
+call that throws (`at` of vector, string, string_view, array and map:
+std::out_of_range; std::cyl_bessel_j: std::domain_error), shall leave for
+the innermost enclosing handler that catches the exception (its class, a
+base of it in [std.exceptions], or `catch (...)`), after the try block's
+locals are destroyed; with no such handler it stays a check as above. A
+throw in a function the body calls, or in a lambda, stays a check (the
+call is not followed out of the callee). A handler that nothing can leave
+for is not translated. A handler's statements are checked where it is
+entered, and SLV-52 does not require them to be reached: like a throw,
+entering a handler is what the proof may show does not happen. Not
+translated yet: a handler that uses the exception object (`not silver:
+cannot translate to C: the exception object 'e' of a handler is not
+translated`) and a temporary with a destructor of the program in the try
+block.
 
 SLV-44  Owned arrays
 An owned array `T[N]` (STN-75) shall be translated as a C struct holding a

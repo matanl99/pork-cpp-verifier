@@ -1354,7 +1354,7 @@ class Translator {
   // `(assert((unsigned long long)(i) < N), (i))`: en analysator som snävar in
   // värdet efter kontrollen (Frama-C Eva) snävar då in variabeln, inte en
   // temporär. Samma villkor: ett negativt i blir stort.
-  Text checkedIndex(const Expr* idx, const llvm::APInt& size, const std::string& message) {
+  Text checkedIndex(const Expr* idx, const llvm::APInt& size, const std::string& message, const std::string& thrown = "") {
     TRY(i, expr(idx));
     TRY(it, cType(idx->getType()));
     std::string n = llvm::toString(size, 10, false);
@@ -1363,11 +1363,11 @@ class Translator {
     const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
     bool pure = (vd != nullptr && !vd->getType().isVolatileQualified()) || bare->isIntegerConstantExpr(ctx_);
     if (pure)
-      return "(__CPROVER_assert((unsigned long long)(" + i + ") < " + n + "ULL, " + quoted(message) + "), (" + i + "))";
+      return "(" + check("(unsigned long long)(" + i + ") < " + n + "ULL", message, thrown) + ", (" + i + "))";
     std::string cond = idx->getType()->isSignedIntegerOrEnumerationType()
                            ? "(long long)pork_ix >= 0LL && (long long)pork_ix < " + n + "LL"
                            : "(unsigned long long)pork_ix < " + n + "ULL";
-    return "({ " + it + " pork_ix = " + i + "; __CPROVER_assert(" + cond + ", " + quoted(message) + "); pork_ix; })";
+    return "({ " + it + " pork_ix = " + i + "; " + check(cond, message, thrown) + "; pork_ix; })";
   }
 
   // std::array<T, N>: operator[] och at med kontroll, front/back (N > 0),
@@ -1390,7 +1390,8 @@ class Translator {
     if (member == "back" && nargs == 0) return o + ".v[" + n + "ul - 1]";
     if ((member == "operator[]" || member == "at") && nargs == 1) {
       TRY(k, checkedIndex(c.getArg(first), at->getSize(),
-                          "precondition of 'std::array::" + member + "': index < size()"));
+                          "precondition of 'std::array::" + member + "': index < size()",
+                          member == "at" ? "std::out_of_range" : ""));
       return o + ".v[" + k + "]";
     }
     if (member == "fill" && nargs == 1) {
@@ -1690,9 +1691,9 @@ class Translator {
       if (!isPath(object)) return fail(n + "::at on a temporary");
       TRY(x, assocArg(args[0], k));
       std::string sv = "pork_at" + std::to_string(++loops_);
-      return "(*({ unsigned long " + sv + " = " + h + "__find(" + o + ", " + x + "); __CPROVER_assert(" + sv + " < " +
-             N + ", " + quoted(n + "::at throws std::out_of_range: no such key") + "); &" + o + ".data[" + sv + " < " +
-             N + " ? " + sv + " : 0].second; }))";
+      return "(*({ unsigned long " + sv + " = " + h + "__find(" + o + ", " + x + "); " +
+             check(sv + " < " + N, n + "::at throws std::out_of_range: no such key", "std::out_of_range") + "; &" + o +
+             ".data[" + sv + " < " + N + " ? " + sv + " : 0].second; }))";
     }
     if (!isPath(object)) return fail(n + "::" + member + " on a temporary");
     if (member == "clear" && args.empty()) {
@@ -1913,6 +1914,58 @@ class Translator {
   }
 
   // Destruktoranropen för lokalerna i omfången från `depth` och inåt, i omvänd ordning.
+  // SLV-43, STN-175: a check whose failure throws `thrown` (a std
+  // exception class, or empty for a plain run-time error). Inside a try
+  // block with a handler for it the failure jumps to the handler (after
+  // destroying what the try block declared); otherwise it is an assertion,
+  // a finding when it may fail. An expression of type void.
+  std::string check(const std::string& cond, const std::string& msg, const std::string& thrown = "",
+                    const CXXRecordDecl* thrownClass = nullptr) {
+    if (!thrown.empty() || thrownClass != nullptr)
+      if (std::optional<std::string> jump = catchJump(thrown, thrownClass))
+        return "({ if (!(" + cond + ")) { " + *jump + " } })";
+    return "__CPROVER_assert(" + cond + ", " + quoted(msg) + ")";
+  }
+
+  // The std exception classes a check throws, with their bases
+  // ([std.exceptions]).
+  static std::vector<std::string> stdExceptionChain(const std::string& e) {
+    if (e == "std::out_of_range" || e == "std::domain_error" || e == "std::invalid_argument" ||
+        e == "std::length_error")
+      return {e, "std::logic_error", "std::exception"};
+    if (e == "std::bad_optional_access") return {e, "std::exception"};
+    return {e};
+  }
+
+  // The innermost handler of an enclosing try block (in this function) that
+  // catches the exception: a `catch (...)`, or a handler whose class is the
+  // exception's or a base of it. The code that leaves for it, or nothing.
+  std::optional<std::string> catchJump(const std::string& thrown, const CXXRecordDecl* thrownClass) {
+    if (inContract_) return std::nullopt;
+    std::vector<std::string> names = thrown.empty() ? std::vector<std::string>{} : stdExceptionChain(thrown);
+    for (std::size_t f = tries_.size(); f-- > 0;) {
+      TryFrame& frame = tries_[f];
+      for (unsigned k = 0; k < frame.ts->getNumHandlers(); ++k) {
+        const CXXCatchStmt* h = frame.ts->getHandler(k);
+        bool match = h->getExceptionDecl() == nullptr;  // catch (...)
+        if (!match) {
+          QualType ht = h->getCaughtType().getNonReferenceType().getUnqualifiedType().getCanonicalType();
+          const CXXRecordDecl* hc = ht->getAsCXXRecordDecl();
+          if (hc != nullptr) {
+            std::string hn = hc->getQualifiedNameAsString();
+            match = std::ranges::find(names, hn) != names.end();
+            if (!match && thrownClass != nullptr && thrownClass->hasDefinition())
+              match = thrownClass->getCanonicalDecl() == hc->getCanonicalDecl() || thrownClass->isDerivedFrom(hc);
+          }
+        }
+        if (!match) continue;
+        frame.used[k] = true;
+        return destroyFrom(frame.depth) + "goto pork_catch_" + std::to_string(frame.id) + "_" + std::to_string(k) + ";";
+      }
+    }
+    return std::nullopt;
+  }
+
   std::string destroyFrom(std::size_t depth) const {
     std::string out;
     for (std::size_t i = scopes_.size(); i-- > depth;)
@@ -3749,8 +3802,8 @@ class Translator {
       std::string i = "pork_vi" + k;
       std::string cond = member == "front" || member == "back" ? w + ".size > 0" : i + " < " + w + ".size";
       std::string msg = viewMessage(member, member == "front" || member == "back" ? "!empty()" : "index < size()");
-      return "(*({ " + vt + " " + w + " = " + o + "; unsigned long " + i + " = " + index + "; __CPROVER_assert(" +
-             cond + ", " + quoted(msg) + "); &" + w + ".data[" + i + "]; }))";
+      return "(*({ " + vt + " " + w + " = " + o + "; unsigned long " + i + " = " + index + "; " +
+             check(cond, msg, member == "at" ? "std::out_of_range" : "") + "; &" + w + ".data[" + i + "]; }))";
     }
     if (member == "substr" && nargs <= 2) {
       std::string pos = "0ul";
@@ -3862,16 +3915,18 @@ class Translator {
         cond = ix + " < " + t + ".size";
         slot = ix;
       }
-      return "({ " + decl + "__CPROVER_assert(" + cond + ", " + quoted(vectorMessage(seq, member)) + "); " + t +
-             ".data[" + slot + "]; })";
+      return "({ " + decl + check(cond, vectorMessage(seq, member), member == "at" ? "std::out_of_range" : "") + "; " +
+             t + ".data[" + slot + "]; })";
     }
     // STN-20: ett index med en sidoeffekt (`v[i++]`) räknas ut en gång.
     if (index.find("/*pork_se") != std::string::npos) {
       std::string ix = "pork_seqi" + std::to_string(++loops_);
-      return "(*({ unsigned long " + ix + " = " + index + "; __CPROVER_assert(" + ix + " < " + o + ".size, " +
-             quoted(vectorMessage(seq, member)) + "); &" + o + ".data[" + ix + "]; }))";
+      return "(*({ unsigned long " + ix + " = " + index + "; " +
+             check(ix + " < " + o + ".size", vectorMessage(seq, member), member == "at" ? "std::out_of_range" : "") +
+             "; &" + o + ".data[" + ix + "]; }))";
     }
-    return "(*(__CPROVER_assert(" + cond + ", " + quoted(vectorMessage(seq, member)) + "), &" + o + ".data[" + slot + "]))";
+    return "(*(" + check(cond, vectorMessage(seq, member), member == "at" ? "std::out_of_range" : "") + ", &" + o +
+           ".data[" + slot + "]))";
   }
 
   // SLV-103: std::priority_queue<T, std::vector<T>, Compare> är vektorns
@@ -4248,6 +4303,10 @@ class Translator {
     auto savedScopes = std::exchange(scopes_, {});
     auto savedBreak = std::exchange(breakDepth_, {});
     auto savedContinue = std::exchange(continueDepth_, {});
+    // STN-175: a check in the lambda throws out of the lambda, which is a
+    // call: it stays an assertion (catchJump finds no try block).
+    auto savedTries = std::exchange(tries_, {});
+    auto savedHandler = std::exchange(handlerDepth_, 0u);
     pointers_.clear();
     nullables_.clear();
     self_ = Self::none;
@@ -4260,6 +4319,8 @@ class Translator {
       scopes_ = std::move(savedScopes);
       breakDepth_ = std::move(savedBreak);
       continueDepth_ = std::move(savedContinue);
+      tries_ = std::move(savedTries);
+      handlerDepth_ = savedHandler;
     };
 
     auto build = [&]() -> Text {
@@ -6476,6 +6537,21 @@ class Translator {
         add(o);
       }
     }
+    // STN-175: std::cyl_bessel_j throws std::domain_error for nu < 0
+    // or x < 0 (contracts/std.c). In a try block with a handler for it, the
+    // arguments are computed once and the call jumps to the handler then.
+    if (std::string tn = trustName(*callee); (tn == "std::cyl_bessel_j" || tn == "std::cyl_bessel_jf") &&
+                                              object == nullptr && c.getNumArgs() == 2 && first == 0)
+      if (std::optional<std::string> jump = catchJump("std::domain_error", nullptr)) {
+        TRY(t0, cType(callee->getParamDecl(0)->getType()));
+        TRY(t1, cType(callee->getParamDecl(1)->getType()));
+        TRY(a0, expr(c.getArg(0)));
+        TRY(a1, expr(c.getArg(1)));
+        std::string k = std::to_string(++loops_);
+        std::string n0 = "pork_bj0_" + k, n1 = "pork_bj1_" + k;
+        return "({ " + t0 + " " + n0 + " = " + a0 + "; " + t1 + " " + n1 + " = " + a1 + "; if (" + n0 + " < 0 || " + n1 +
+               " < 0) { " + *jump + " } " + name + "(" + n0 + ", " + n1 + "); })";
+      }
     for (unsigned i = first; i < c.getNumArgs(); ++i) {
       unsigned pi = i - first;
       if (pi >= callee->getNumParams()) return fail("variadic call");
@@ -6931,6 +7007,9 @@ class Translator {
   std::string reached(const Stmt* s) {
     s = withoutHints(s);
     if (s == nullptr || isa<CompoundStmt, NullStmt, SwitchCase>(s)) return "";
+    // SLV-43, STN-175: like a throw, a handler is what the proof may show is
+    // never entered; when it is entered its statements are checked as usual.
+    if (handlerDepth_ > 0) return "";
     if (assertMacro(s, sm_, ctx_.getLangOpts())) return "";
     if (const auto* e = dyn_cast<Expr>(s)) {
       const Expr* inner = e;
@@ -7063,6 +7142,13 @@ class Translator {
         std::string type = "an exception";
         if (const Expr* op = te->getSubExpr())
           if (const CXXRecordDecl* rd = op->getType()->getAsCXXRecordDecl()) type = rd->getQualifiedNameAsString();
+        // STN-175: in a try block with a handler for it, a jump to the
+        // handler. The exception object is not translated: its arguments
+        // shall be literals (nothing in them can fail).
+        const CXXRecordDecl* thrownClass = te->getSubExpr() ? te->getSubExpr()->getType()->getAsCXXRecordDecl() : nullptr;
+        if (te->getSubExpr() != nullptr && thrownClass != nullptr && literalArguments(te->getSubExpr()))
+          if (std::optional<std::string> jump = catchJump(thrownClass->getQualifiedNameAsString(), thrownClass))
+            return "{\n" + at + *jump + "\n}\n";
         // Ett block: som ensam gren i en if gäller antagandet bara där.
         return "{\n" + at + "__CPROVER_assert(0, " + quoted("throw " + type + " is reachable") + ");\n__CPROVER_assume(0);\n}\n";
       }
@@ -7263,14 +7349,80 @@ class Translator {
       return at + "default:\n" + reached(d->getSubStmt()) + b;
     }
     if (const auto* rf = dyn_cast<CXXForRangeStmt>(s)) return rangeFor(*rf, at);
-    // SLV-43, STN-175: a try block is its body. Every throw in it, and every
-    // std call that may throw, is an assertion that it does not happen (as
-    // outside a try), so the proof shows that nothing in the body throws and
-    // the handlers are never entered; they are not translated. A body that
-    // does throw stays not silver, with the throw as the reason.
-    if (const auto* ts = dyn_cast<CXXTryStmt>(s)) return stmt(ts->getTryBlock());
+    // SLV-43, STN-175: a try block (tryStmt).
+    if (const auto* ts = dyn_cast<CXXTryStmt>(s)) return tryStmt(*ts, at);
     return fail("statement " + quotedSource(s->getSourceRange()) + " at " + where(s->getBeginLoc()) +
                 " is not supported (" + s->getStmtClassName() + ")");
+  }
+
+  // SLV-43, STN-175: a try block is its body, and each handler that a check
+  // in the body can jump to (check(), catchJump()) is a block behind a
+  // label after it. A throw statement in the body, a std call that throws
+  // (cyl_bessel_j, at) and nothing else jumps; a throw in a called function
+  // stays an assertion. A handler that nothing jumps to is not translated:
+  // it is never entered. The exception object is not translated, so a
+  // handler that names it is not supported; neither is a temporary with a
+  // destructor of the program in the body (the jump would skip it).
+  Text tryStmt(const CXXTryStmt& ts, const std::string& at) {
+    struct Finder : RecursiveASTVisitor<Finder> {
+      bool userTemporary = false;
+      const SourceManager& sm;
+      explicit Finder(const SourceManager& sm) : sm(sm) {}
+      bool VisitCXXBindTemporaryExpr(CXXBindTemporaryExpr* b) {
+        if (const CXXDestructorDecl* d = b->getTemporary()->getDestructor();
+            d != nullptr && !sm.isInSystemHeader(d->getLocation()))
+          userTemporary = true;
+        return true;
+      }
+    } finder(sm_);
+    finder.TraverseStmt(const_cast<CompoundStmt*>(ts.getTryBlock()));
+    if (finder.userTemporary) return fail("a temporary with a destructor of the program in a try block");
+    unsigned id = ++tryCount_;
+    tries_.push_back({id, &ts, scopes_.size(), std::vector<bool>(ts.getNumHandlers(), false)});
+    Text body = stmt(ts.getTryBlock());
+    std::vector<bool> used = tries_.back().used;
+    tries_.pop_back();
+    if (!body) return body;
+    std::string out = "{\n" + at + *body;
+    std::string end = "pork_try_end_" + std::to_string(id);
+    bool any = std::ranges::find(used, true) != used.end();
+    if (!any) return out + "}\n";
+    out += "goto " + end + ";\n";
+    for (unsigned k = 0; k < ts.getNumHandlers(); ++k) {
+      if (!used[k]) continue;
+      const CXXCatchStmt* h = ts.getHandler(k);
+      if (const VarDecl* e = h->getExceptionDecl(); e != nullptr && e->isUsed())
+        return fail("the exception object '" + e->getNameAsString() + "' of a handler is not translated");
+      ++handlerDepth_;
+      Text hb = stmt(h->getHandlerBlock());
+      --handlerDepth_;
+      if (!hb) return hb;
+      out += "pork_catch_" + std::to_string(id) + "_" + std::to_string(k) + ":;\n" + *hb + "goto " + end + ";\n";
+    }
+    return out + end + ":;\n}\n";
+  }
+
+  // The operand of a throw whose construction cannot fail: a construction
+  // (through conversions and temporaries) whose arguments are literals.
+  static bool literalArguments(const Expr* e) {
+    for (;;) {
+      e = e->IgnoreParenImpCasts();
+      if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(e)) e = m->getSubExpr();
+      else if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(e)) e = b->getSubExpr();
+      else if (const auto* f = dyn_cast<CXXFunctionalCastExpr>(e)) e = f->getSubExpr();
+      else break;
+    }
+    const auto* ce = dyn_cast<CXXConstructExpr>(e);
+    if (ce == nullptr) return false;
+    for (const Expr* a : ce->arguments()) {
+      const Expr* x = a->IgnoreParenImpCasts();
+      if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(x)) x = m->getSubExpr()->IgnoreParenImpCasts();
+      if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(x)) x = b->getSubExpr()->IgnoreParenImpCasts();
+      if (const auto* inner = dyn_cast<CXXConstructExpr>(x); inner != nullptr && inner->getNumArgs() == 1)
+        x = inner->getArg(0)->IgnoreParenImpCasts();
+      if (!isa<StringLiteral, IntegerLiteral, CXXDefaultArgExpr>(x)) return false;
+    }
+    return true;
   }
 
   // SLV-81: varvräknare i while, do, for och range-for: kroppen får köras lika
@@ -7599,7 +7751,8 @@ class Translator {
                          "&" + o + ".data[" + (member == "front" ? "0" : o + ".size - 1") + "]"};
       if ((member == "operator[]" || member == "at") && nargs == 1) {
         TRY(i, expr(c->getArg(first)));
-        return std::pair{"__CPROVER_assert((" + i + ") < " + o + ".size, " + quoted(vectorMessage(seq, member)) + "); ",
+        return std::pair{check("(" + i + ") < " + o + ".size", vectorMessage(seq, member),
+                               member == "at" ? "std::out_of_range" : "") + "; ",
                          "&" + o + ".data[" + i + "]"};
       }
     }
@@ -8165,6 +8318,16 @@ class Translator {
   // SLV-74: destruktoranrop för lokaler med egen destruktor, ett omfång per
   // block; break/continue förstör omfången innanför loopen/switchen.
   std::vector<std::vector<std::string>> scopes_;
+  // SLV-43, STN-175: the try blocks the statement being translated is in.
+  struct TryFrame {
+    unsigned id;
+    const CXXTryStmt* ts;
+    std::size_t depth;        // scopes_.size() at the try block
+    std::vector<bool> used;   // a check jumps to handler k
+  };
+  std::vector<TryFrame> tries_;
+  unsigned tryCount_ = 0;
+  unsigned handlerDepth_ = 0;  // > 0 inside a handler (SLV-52)
   std::vector<std::size_t> breakDepth_, continueDepth_;
   const Stmt* directChild_ = nullptr;  // satsen som står direkt i det innersta blocket
   std::set<std::string> recordsInProgress_;  // record() på väg ner (rekursiva typer, STN-63)
