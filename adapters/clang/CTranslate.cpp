@@ -8693,6 +8693,11 @@ class Translator {
     }
     if (const auto* w = dyn_cast<WhileStmt>(s)) {
       if (w->getConditionVariable() != nullptr) return fail("while with a condition variable");
+      if (!unrolling_)
+        if (std::optional<Induction> ind = induction(*w)) {  // SLV-125
+          TRY(proof, inductionLoop(*ind, at));
+          return orUnrolled(proof, *w);
+        }
       TRY(c, loopCondition(w->getCond()));
       TRY(b, branch(w->getBody()));
       LoopCounter n = loopCounter(at, false, std::nullopt, {}, iteratorCondition(w->getCond()));
@@ -8709,7 +8714,7 @@ class Translator {
       if (f->getConditionVariable() != nullptr) return fail("for with a condition variable");
       if (!unrolling_)
         if (std::optional<Induction> ind = induction(*f)) {  // SLV-125
-          TRY(proof, inductionLoop(*f, *ind, at));
+          TRY(proof, inductionLoop(*ind, at));
           return orUnrolled(proof, *f);
         }
       TRY(init, stmt(f->getInit()));
@@ -9070,6 +9075,13 @@ class Translator {
     uint64_t width = 0;
     const DeclRefExpr* partData = nullptr;  // data in the part, or null
     const VarDecl* element = nullptr;        // x of a range-for (counter is null)
+    // A counted loop: its parts (init null for a while loop; incStmt is the
+    // step of k as the last statement of a while loop's body).
+    const Stmt* init = nullptr;
+    const Expr* cond = nullptr;
+    const Expr* inc = nullptr;
+    const Stmt* round = nullptr;
+    const Stmt* incStmt = nullptr;
   };
 
   // Without implicit nodes, temporaries, copies and conversions between spans.
@@ -9153,46 +9165,107 @@ class Translator {
                              vectorSpec(rd) != nullptr || stringSpec(rd) != nullptr || dequeSpec(rd) != nullptr);
   }
 
-  std::optional<Induction> induction(const ForStmt& f) const {
-    Induction ind;
-    const auto* ds = dyn_cast_or_null<DeclStmt>(f.getInit());
-    if (ds == nullptr || !ds->isSingleDecl()) return std::nullopt;
+  // The counter declared with a constant: `std::size_t k = K0;`.
+  const VarDecl* counterDecl(const Stmt* s) const {
+    const auto* ds = dyn_cast_or_null<DeclStmt>(s);
+    if (ds == nullptr || !ds->isSingleDecl()) return nullptr;
     const auto* k = dyn_cast<VarDecl>(ds->getSingleDecl());
     if (k == nullptr || k->getInit() == nullptr || k->getType().isVolatileQualified() ||
-        !k->getInit()->getIntegerConstantExpr(ctx_))
-      return std::nullopt;
+        k->getType()->isReferenceType() || !k->getInit()->getIntegerConstantExpr(ctx_))
+      return nullptr;
+    return k;
+  }
+
+  // The step of the counter: `k += M`, `k = k + M`, `++k` or `k++` (M = 1).
+  std::optional<std::uint64_t> counterStep(const Expr* inc, const VarDecl& k) const {
+    if (inc == nullptr) return std::nullopt;
+    inc = inc->IgnoreParens();
+    if (const auto* u = dyn_cast<UnaryOperator>(inc))
+      return u->isIncrementOp() && refTo(u->getSubExpr(), &k) != nullptr ? std::optional<std::uint64_t>(1)
+                                                                          : std::nullopt;
+    const Expr* m = nullptr;
+    if (const auto* ca = dyn_cast<CompoundAssignOperator>(inc); ca != nullptr && ca->getOpcode() == BO_AddAssign &&
+                                                                refTo(ca->getLHS(), &k) != nullptr) {
+      m = ca->getRHS();
+    } else if (const auto* a = dyn_cast<BinaryOperator>(inc); a != nullptr && a->getOpcode() == BO_Assign &&
+                                                              refTo(a->getLHS(), &k) != nullptr) {
+      const auto* sum = dyn_cast<BinaryOperator>(a->getRHS()->IgnoreParenImpCasts());
+      if (sum == nullptr || sum->getOpcode() != BO_Add || refTo(sum->getLHS(), &k) == nullptr) return std::nullopt;
+      m = sum->getRHS();
+    }
+    if (m == nullptr) return std::nullopt;
+    auto v = m->IgnoreParenImpCasts()->getIntegerConstantExpr(ctx_);
+    if (!v || v->isNegative() || v->isZero()) return std::nullopt;
+    return v->getZExtValue();
+  }
+
+  std::optional<Induction> induction(const ForStmt& f) const {
+    const VarDecl* k = counterDecl(f.getInit());
+    if (k == nullptr) return std::nullopt;
+    Induction ind;
+    ind.init = f.getInit();
+    ind.round = f.getBody();
+    if (!counted(ind, *k, f.getCond(), f.getInc())) return std::nullopt;
+    return ind;
+  }
+
+  // SLV-125: `std::size_t k = K0; while (<condition>) { <round> <step of k> }`,
+  // the declaration right before the loop, the condition and the step as in a
+  // for loop. k lives on after the loop, with the value it ends with.
+  std::optional<Induction> induction(const WhileStmt& w) const {
+    if (w.getConditionVariable() != nullptr) return std::nullopt;
+    const auto* body = dyn_cast<CompoundStmt>(w.getBody());
+    if (body == nullptr || body->size() != 2) return std::nullopt;
+    DynTypedNodeList ps = ctx_.getParentMapContext().getParents(w);
+    const auto* outer = ps.size() == 1 ? ps[0].get<CompoundStmt>() : nullptr;
+    if (outer == nullptr) return std::nullopt;
+    const Stmt* before = nullptr;
+    for (const Stmt* c : outer->body()) {
+      if (c == &w) break;
+      before = c;
+    }
+    const VarDecl* k = counterDecl(before);
+    if (k == nullptr) return std::nullopt;
+    const auto* inc = dyn_cast<Expr>(body->body_back());
+    Induction ind;
+    ind.round = body->body_front();
+    ind.incStmt = body->body_back();
+    if (inc == nullptr || !counted(ind, *k, w.getCond(), inc)) return std::nullopt;
+    return ind;
+  }
+
+  // The condition, the step of k and the round of a counted loop.
+  bool counted(Induction& ind, const VarDecl& kd, const Expr* condition, const Expr* increment) const {
+    const VarDecl* k = &kd;
     ind.counter = k;
+    ind.cond = condition;
+    ind.inc = increment;
     // k + M <= data.size() or k < data.size(), with k of the type of size().
-    const auto* cond = dyn_cast_or_null<BinaryOperator>(f.getCond() ? f.getCond()->IgnoreParenImpCasts() : nullptr);
-    if (cond == nullptr) return std::nullopt;
+    const auto* cond = dyn_cast_or_null<BinaryOperator>(condition ? condition->IgnoreParenImpCasts() : nullptr);
+    if (cond == nullptr) return false;
     if (cond->getOpcode() == BO_LE) {
       const auto* sum = dyn_cast<BinaryOperator>(cond->getLHS()->IgnoreParenImpCasts());
-      if (sum == nullptr || sum->getOpcode() != BO_Add || refTo(sum->getLHS(), k) == nullptr) return std::nullopt;
+      if (sum == nullptr || sum->getOpcode() != BO_Add || refTo(sum->getLHS(), k) == nullptr) return false;
       auto m = sum->getRHS()->IgnoreParenImpCasts()->getIntegerConstantExpr(ctx_);
-      if (!m || m->isNegative() || m->isZero()) return std::nullopt;
+      if (!m || m->isNegative() || m->isZero()) return false;
       ind.width = m->getZExtValue();
       ind.fits = true;
     } else if (cond->getOpcode() != BO_LT || refTo(cond->getLHS(), k) == nullptr) {
-      return std::nullopt;
+      return false;
     }
     ind.size = dyn_cast<CXXMemberCallExpr>(cond->getRHS()->IgnoreParenImpCasts());
     if (ind.size == nullptr || ind.size->getNumArgs() != 0 || ind.size->getMethodDecl() == nullptr ||
         memberName(*ind.size->getMethodDecl()) != "size" || !sizedContainer(ind.size->getObjectType()))
-      return std::nullopt;
+      return false;
     const auto* dataRef = dyn_cast<DeclRefExpr>(ind.size->getImplicitObjectArgument()->IgnoreParenImpCasts());
     ind.data = dataRef != nullptr ? dyn_cast<VarDecl>(dataRef->getDecl()) : nullptr;
     if (ind.data == nullptr || !ind.data->hasLocalStorage() ||
         !ctx_.hasSameUnqualifiedType(k->getType(), ind.size->getType()))
-      return std::nullopt;
-    // k += M
-    const auto* inc = dyn_cast_or_null<CompoundAssignOperator>(f.getInc());
-    if (inc == nullptr || inc->getOpcode() != BO_AddAssign || refTo(inc->getLHS(), k) == nullptr) return std::nullopt;
-    auto step = inc->getRHS()->IgnoreParenImpCasts()->getIntegerConstantExpr(ctx_);
-    if (!step || step->isNegative() || step->isZero() || (ind.fits && step->getZExtValue() != ind.width))
-      return std::nullopt;
-    ind.width = step->getZExtValue();
-    if (!inductionRound(f.getBody(), ind)) return std::nullopt;
-    return ind;
+      return false;
+    std::optional<std::uint64_t> step = counterStep(increment, *k);
+    if (!step || (ind.fits && *step != ind.width)) return false;
+    ind.width = *step;
+    return inductionRound(ind.round, ind);
   }
 
   // SLV-125: `for (T x : data) <round>` or `for (const T& x : data) <round>`
@@ -9352,11 +9425,13 @@ class Translator {
     bool loop = false;
     std::function<void(const Stmt*)> walk = [&](const Stmt* s) {
       if (s == nullptr) return;
-      if (const auto* f = dyn_cast<ForStmt>(s))
-        if (auto ind = induction(*f); ind && ind->data == &p && ind->partData != nullptr) {
-          fine.insert(ind->partData);
-          loop = true;
-        }
+      std::optional<Induction> ind;
+      if (const auto* f = dyn_cast<ForStmt>(s)) ind = induction(*f);
+      if (const auto* w = dyn_cast<WhileStmt>(s)) ind = induction(*w);
+      if (ind && ind->data == &p && ind->partData != nullptr) {
+        fine.insert(ind->partData);
+        loop = true;
+      }
       if (const auto* mc = dyn_cast<CXXMemberCallExpr>(s);
           mc != nullptr && mc->getNumArgs() == 0 && mc->getMethodDecl() != nullptr &&
           memberName(*mc->getMethodDecl()) == "size")
@@ -9416,11 +9491,12 @@ class Translator {
   // there: every later round is a jump. Otherwise the loop is over with the
   // state of the last round. The rounds terminate: k grows by M and stays
   // below size().
-  Text inductionLoop(const ForStmt& f, const Induction& ind, const std::string& at) {
-    TRY(init, stmt(f.getInit()));
-    TRY(c, expr(f.getCond()));
-    TRY(inc, expr(f.getInc()));
-    TRY(b, branch(f.getBody()));
+  Text inductionLoop(const Induction& ind, const std::string& at) {
+    TRY(init, stmt(ind.init));
+    TRY(c, expr(ind.cond));
+    TRY(incText, expr(ind.inc));
+    TRY(b, branch(ind.round));
+    std::string inc = (ind.incStmt != nullptr ? reached(ind.incStmt) : std::string()) + incText;
     TRY(call, expr(ind.call));
     std::string fn = cFunctionName(*ind.step);
     if (call.rfind(fn + "(", 0) != 0) return fail("loop over the contract of '" + displayName(*ind.step) + "'");

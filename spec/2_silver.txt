@@ -1410,7 +1410,11 @@ SLV-125  Loops proved by induction
 A for loop of the form
   for (std::size_t k = K0; k + M <= data.size(); k += M)  (or k < data.size())
     <round>
-or a range-for
+(the step of k may also be ++k, k++ or k = k + M), the same loop as a
+while loop
+  std::size_t k = K0; while (<condition>) { <round> <step of k>; }
+with the declaration of k right before the loop (k keeps its last value
+after it), or a range-for
   for (T x : data) <round>   or   for (const T& x : data) <round>
 with the round one of
   st = step(args);   step(args);   if (!step(args)) return e;  (or break,
