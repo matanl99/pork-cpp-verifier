@@ -7263,6 +7263,12 @@ class Translator {
       return at + "default:\n" + reached(d->getSubStmt()) + b;
     }
     if (const auto* rf = dyn_cast<CXXForRangeStmt>(s)) return rangeFor(*rf, at);
+    // SLV-43, STN-175: a try block is its body. Every throw in it, and every
+    // std call that may throw, is an assertion that it does not happen (as
+    // outside a try), so the proof shows that nothing in the body throws and
+    // the handlers are never entered; they are not translated. A body that
+    // does throw stays not silver, with the throw as the reason.
+    if (const auto* ts = dyn_cast<CXXTryStmt>(s)) return stmt(ts->getTryBlock());
     return fail("statement " + quotedSource(s->getSourceRange()) + " at " + where(s->getBeginLoc()) +
                 " is not supported (" + s->getStmtClassName() + ")");
   }
