@@ -100,7 +100,10 @@ struct Port {
 };
 struct Impl final : Port {
   int x;
-  // flow: not computed: base or delegating initializer
+  // The implicit Port() writes nothing: no flow of its own. (The oracle
+  // does not run constructors.)
+  // flow oracle: untested
+  // flow: this.x <- v (always written)
   explicit Impl(int v) : x(v) {}
   // flow: return <- this.x
   int get() override { return x; }
@@ -126,3 +129,30 @@ int holds_resets() {
   HoldsResets h;
   return 0;
 }
+
+// Counter-cases for the implicit base initializer: a base with a field, a base
+// with a constructor of its own, and a base initializer written in the code.
+struct Counted {
+  int n = 0;
+};
+struct FromCounted : Counted {
+  int x;
+  // flow: not computed: base or delegating initializer
+  explicit FromCounted(int v) : x(v) {}
+};
+struct OwnCtor {
+  // flow: (none)
+  OwnCtor() {}
+};
+struct FromOwnCtor : OwnCtor {
+  int x;
+  // flow: not computed: base or delegating initializer
+  explicit FromOwnCtor(int v) : x(v) {}
+};
+struct Written : Port {
+  int x;
+  // flow: not computed: base or delegating initializer
+  explicit Written(int v) : Port(), x(v) {}
+  // flow: return <- this.x
+  int get() override { return x; }
+};

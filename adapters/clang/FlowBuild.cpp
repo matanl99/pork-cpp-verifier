@@ -1667,6 +1667,7 @@ class Builder {
     if (auto init = e.getAs<CFGInitializer>()) {
       const CXXCtorInitializer* i = init->getInitializer();
       if (!i->isMemberInitializer()) {
+        if (!i->isWritten() && i->isBaseInitializer() && !i->isBaseVirtual() && emptyBaseInit(i->getInit())) return;
         fail("base or delegating initializer");
         return;
       }
@@ -2007,6 +2008,38 @@ class Builder {
     if (dtor == nullptr || dtor->isTrivial()) return true;
     if (fd_inSystem(dtor)) return false;
     return emptyDestructor(*dtor, seen);
+  }
+
+  // An implicit base initializer that constructs a base without fields (and
+  // whose own bases are such) with a trivial or defaulted constructor: it
+  // writes nothing of the object, so it has no flow. A base with a field, or
+  // with a constructor of its own, keeps "base or delegating initializer".
+  static bool emptyBaseInit(const Expr* init) {
+    const auto* ce = dyn_cast_or_null<CXXConstructExpr>(init != nullptr ? init->IgnoreImplicit() : nullptr);
+    if (ce == nullptr || ce->getNumArgs() != 0) return false;
+    return emptyConstructor(*ce->getConstructor(), 0);
+  }
+  static bool emptyConstructor(const CXXConstructorDecl& c, unsigned depth) {
+    const CXXRecordDecl* rd = c.getParent();
+    if (depth > 8 || rd->isUnion() || !rd->field_empty() || rd->getNumVBases() != 0) return false;
+    if (c.isTrivial()) return true;
+    if (!c.isDefaulted()) return false;
+    for (const CXXBaseSpecifier& b : rd->bases()) {
+      const CXXRecordDecl* base = b.getType()->getAsCXXRecordDecl();
+      if (base == nullptr || !base->hasDefinition() || !base->getDefinition()->field_empty()) return false;
+    }
+    if (rd->getNumBases() == 0) return true;
+    // The bases' initializers exist once the defaulted constructor is defined.
+    if (!c.isThisDeclarationADefinition() && c.getDefinition() == nullptr) return false;
+    const auto* def = cast<CXXConstructorDecl>(c.getDefinition() != nullptr ? c.getDefinition() : &c);
+    unsigned bases = 0;
+    for (const CXXCtorInitializer* i : def->inits()) {
+      if (!i->isBaseInitializer() || i->isBaseVirtual()) return false;
+      const auto* ce = dyn_cast_or_null<CXXConstructExpr>(i->getInit() != nullptr ? i->getInit()->IgnoreImplicit() : nullptr);
+      if (ce == nullptr || ce->getNumArgs() != 0 || !emptyConstructor(*ce->getConstructor(), depth + 1)) return false;
+      ++bases;
+    }
+    return bases == rd->getNumBases();
   }
 
   // Kör förstörelsen av t egen kod? En implicit eller = default-destruktor
