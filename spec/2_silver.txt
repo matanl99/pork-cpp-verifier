@@ -1427,7 +1427,7 @@ PORK_POST, shall be proved by induction over the contract of step instead
 of being unrolled. The arguments of step are k (x in a range-for), the
 state st, variables
 passed to T& parameters (what the round writes; never data, k, x or a
-variable that is also read), other variables and integer constants read
+variable that is also read), x as a span when it is an array, other variables and integer constants read
 as values or const&, and at most one part data.subspan(k).first<M>() or
 data.subspan(k, M) of a std::span parameter (only with k + M <= size()).
 The precondition of step is the loop invariant: it is checked at the start

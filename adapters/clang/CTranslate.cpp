@@ -9385,6 +9385,10 @@ class Translator {
         ++parts;
       } else if (const auto* d = dyn_cast<DeclRefExpr>(stripped(a)); d != nullptr && isa<VarDecl>(d->getDecl())) {
         read.insert(d->getDecl());
+      } else if (const auto* view = dyn_cast<CXXConstructExpr>(stripped(a));
+                 view != nullptr && ind.element != nullptr && view->getNumArgs() == 1 &&
+                 silverSpanSpec(view->getType()) != nullptr && refTo(view->getArg(0), ind.element) != nullptr) {
+        // the element (an array) as a span: read
       } else if (a->IgnoreParenImpCasts()->isIntegerConstantExpr(ctx_)) {
         // a constant
       } else {
