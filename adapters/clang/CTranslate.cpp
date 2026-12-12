@@ -5610,6 +5610,21 @@ class Translator {
         return fail("pointer comparison");
       TRY(l, expr(b->getLHS()));
       TRY(r, expr(b->getRHS()));
+      // [expr.ass]/1: the right operand of every assignment is sequenced
+      // before the left; C leaves them unsequenced. When the right side may
+      // change something (`v[1] = clear_and_seven(v)`), it runs first, into a
+      // local, and the left side's address and checks come after.
+      if (b->isAssignmentOp() && !effectFree(b->getRHS())) {
+        TRY(rt, cType(b->getRHS()->getType()));
+        std::string k = "pork_ar" + std::to_string(++loops_);
+        std::string done = "(" + l + " " + b->getOpcodeStr().str() + " " + k + ")";
+        if (const auto* ca = dyn_cast<CompoundAssignOperator>(b))
+          if (auto narrowed = narrowCompound(*ca, l, k)) {
+            if (!*narrowed) return *narrowed;
+            done = **narrowed;
+          }
+        return "({ " + rt + " " + k + " = " + r + "; " + done + "; })";
+      }
       if (auto shifted = signedShiftLeft(*b, l, r)) return *shifted;
       if (const auto* ca = dyn_cast<CompoundAssignOperator>(b))
         if (auto narrowed = narrowCompound(*ca, l, r)) return *narrowed;
@@ -6013,6 +6028,25 @@ class Translator {
   // ([expr.ass]). Konverteringen syns inte som en cast i AST:n: ett smalare
   // flyttal kontrolleras alltid (SLV-9), ett heltal som kan tappa värdet med
   // --silver-strict (SLV-30). nullopt: ingen kontroll behövs.
+  // An expression that changes nothing and calls nothing: names, literals,
+  // members, built-in subscripts, casts and operators other than assignment,
+  // ++/-- and comma. Anything else may have an effect.
+  static bool effectFree(const Expr* e) {
+    e = e->IgnoreParens();
+    if (isa<DeclRefExpr, IntegerLiteral, FloatingLiteral, CharacterLiteral, CXXBoolLiteralExpr, CXXNullPtrLiteralExpr,
+            StringLiteral, UnaryExprOrTypeTraitExpr>(e))
+      return true;
+    if (const auto* m = dyn_cast<MemberExpr>(e)) return effectFree(m->getBase());
+    if (const auto* a = dyn_cast<ArraySubscriptExpr>(e)) return effectFree(a->getBase()) && effectFree(a->getIdx());
+    if (const auto* c = dyn_cast<CastExpr>(e)) return effectFree(c->getSubExpr());
+    if (const auto* u = dyn_cast<UnaryOperator>(e)) return !u->isIncrementDecrementOp() && effectFree(u->getSubExpr());
+    if (const auto* b = dyn_cast<BinaryOperator>(e))
+      return !b->isAssignmentOp() && b->getOpcode() != BO_Comma && effectFree(b->getLHS()) && effectFree(b->getRHS());
+    if (const auto* c = dyn_cast<ConditionalOperator>(e))
+      return effectFree(c->getCond()) && effectFree(c->getTrueExpr()) && effectFree(c->getFalseExpr());
+    return false;
+  }
+
   std::optional<Text> narrowCompound(const CompoundAssignOperator& ca, const std::string& l, const std::string& r) {
     QualType t = ca.getLHS()->getType(), comp = ca.getComputationResultType();
     bool floating = t->isRealFloatingType() && comp->isRealFloatingType() && ctx_.getFloatingTypeOrder(t, comp) < 0;

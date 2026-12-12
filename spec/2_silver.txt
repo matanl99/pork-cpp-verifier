@@ -1112,3 +1112,11 @@ included: its translation shall keep the expression in a form that a
 front end cannot drop as free of side effects, the initialiser of a local
 (`({ __typeof__(e) d = (e); (void)d; })`). Assignments, increments and
 expressions of type void are kept as they are.
+
+SLV-109  Order of an assignment's operands
+The right operand of an assignment, simple or compound, is sequenced before
+the left ([expr.ass]/1); in C the two are unsequenced. When the right
+operand may have an effect (a call, an assignment, ++ or --, a comma), the
+translation shall evaluate it first, into a local, and the left operand's
+address and its checks (an index within the size, a non-empty owner) after
+it: `v[1] = g(v)` where g empties v shall fail the index check.
