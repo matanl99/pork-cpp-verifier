@@ -334,6 +334,18 @@ const ClassTemplateSpecializationDecl* optionalSpec(const CXXRecordDecl* rd) {
 const ClassTemplateSpecializationDecl* optionalSpec(QualType t) {
   return optionalSpec(t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
 }
+// std::expected<T, E> and std::unexpected<E>.
+const ClassTemplateSpecializationDecl* namedSpec(const CXXRecordDecl* rd, llvm::StringRef name) {
+  const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(rd);
+  if (spec == nullptr || spec->getSpecializedTemplate()->getQualifiedNameAsString() != name) return nullptr;
+  return spec;
+}
+const ClassTemplateSpecializationDecl* expectedSpec(QualType t) {
+  return namedSpec(t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl(), "std::expected");
+}
+const ClassTemplateSpecializationDecl* unexpectedSpec(QualType t) {
+  return namedSpec(t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl(), "std::unexpected");
+}
 // std::unique_ptr<T> med std::default_delete<T> (SLV-57), inte T[].
 const ClassTemplateSpecializationDecl* uniqueSpec(QualType t) {
   if (t.isNull()) return nullptr;
@@ -1966,6 +1978,7 @@ class Translator {
         e == "std::length_error")
       return {e, "std::logic_error", "std::exception"};
     if (e == "std::bad_optional_access") return {e, "std::exception"};
+    if (e == "std::bad_expected_access") return {e, "std::exception"};
     return {e};
   }
 
@@ -2605,6 +2618,8 @@ class Translator {
           return fail("type " + recordName(*rd) + " over " + a.getAsString() +
                       ", whose move runs a user-provided move constructor (not translated yet)");
     if (const auto* spec = optionalSpec(rd)) return optionalStruct(*spec);
+    if (const auto* spec = expectedSpec(ctx_.getCanonicalTagType(rd))) return expectedStruct(*spec);
+    if (const auto* spec = unexpectedSpec(ctx_.getCanonicalTagType(rd))) return unexpectedStruct(*spec);
     if (const auto* spec = sequenceSpec(rd)) return vectorStruct(*spec);
     if (const auto* spec = priorityQueueSpec(rd)) return priorityQueueStruct(*spec);
     if (const auto* spec = variantSpec(rd)) return variantStruct(*spec);
@@ -2831,6 +2846,138 @@ class Translator {
     if (object->getType()->isPointerType() && (arrow == nullptr || arrow->getOperator() != OO_Arrow))
       return "(*" + o + ")";
     return o;
+  }
+
+  // SLV-113: std::expected<T, E> as {has, v, e} ({has, e} for T void),
+  // std::unexpected<E> as {e}.
+  static QualType expectedValue(const ClassTemplateSpecializationDecl& spec) {
+    return spec.getTemplateArgs()[0].getAsType();
+  }
+  static QualType expectedError(const ClassTemplateSpecializationDecl& spec) {
+    return spec.getTemplateArgs()[1].getAsType();
+  }
+
+  Text expectedStruct(const ClassTemplateSpecializationDecl& spec) {
+    std::string name = "struct x_" + ident(recordName(spec)) + "_" + hash8(usrOf(spec));
+    if (types_.contains(name)) return name;
+    QualType vt = expectedValue(spec);
+    std::string fields = "  _Bool has;\n";
+    if (!vt->isVoidType()) {
+      TRY(v, cType(vt));
+      fields += "  " + v + " v;\n";
+    }
+    TRY(e, cType(expectedError(spec)));
+    fields += "  " + e + " e;\n";
+    types_.insert(name);
+    out_.decls.emplace_back(name, name + " {\n" + fields + "};\n");
+    return name;
+  }
+
+  Text unexpectedStruct(const ClassTemplateSpecializationDecl& spec) {
+    std::string name = "struct u_" + ident(recordName(spec)) + "_" + hash8(usrOf(spec));
+    if (types_.contains(name)) return name;
+    TRY(e, cType(spec.getTemplateArgs()[0].getAsType()));
+    types_.insert(name);
+    out_.decls.emplace_back(name, name + " {\n  " + e + " e;\n};\n");
+    return name;
+  }
+
+  Text unexpectedConstruct(const CXXConstructExpr& c, const ClassTemplateSpecializationDecl& spec) {
+    TRY(name, cType(c.getType()));
+    if (c.getNumArgs() != 1) return fail("constructor of " + recordName(spec) + " with these arguments");
+    TRY(e, convertedTo(c.getArg(0), spec.getTemplateArgs()[0].getAsType()));
+    return "(" + name + "){" + e + "}";
+  }
+
+  // A value: from a T, from a std::unexpected<G> (the error, converted to
+  // E), or the default (T value-initialised, for a scalar T or void).
+  Text expectedConstruct(const CXXConstructExpr& c, const ClassTemplateSpecializationDecl& spec) {
+    TRY(name, cType(c.getType()));
+    QualType vt = expectedValue(spec);
+    if (c.getNumArgs() == 0) {
+      if (!vt->isVoidType() && !vt->isScalarType())
+        return fail("default constructor of " + recordName(spec) + " (not translated yet)");
+      return "(" + name + "){1}";
+    }
+    if (c.getNumArgs() != 1) return fail("constructor of " + recordName(spec) + " with these arguments");
+    const Expr* a = c.getArg(0);
+    if (unexpectedSpec(a->getType()) != nullptr) {
+      TRY(u, expr(a));
+      std::string err = "(" + u + ").e";
+      TRY(e, convertedValue(unexpectedSpec(a->getType())->getTemplateArgs()[0].getAsType(), expectedError(spec), err));
+      return "(" + name + "){.has = 0, .e = " + e + "}";
+    }
+    if (expectedSpec(a->getType()) != nullptr)
+      return fail("std::expected converted from another std::expected (not translated yet)");
+    if (vt->isVoidType()) return fail("constructor of " + recordName(spec) + " with these arguments");
+    TRY(v, convertedTo(a, vt));
+    return "(" + name + "){.has = 1, .v = " + v + "}";
+  }
+
+  Text expectedCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first,
+                    const ClassTemplateSpecializationDecl& spec) {
+    TRY(name, cType(ctx_.getCanonicalTagType(&spec)));
+    if (isThis(object)) return fail("std::expected as 'this'");
+    std::string member = memberName(md);
+    unsigned nargs = c.getNumArgs() - first;
+    QualType vt = expectedValue(spec);
+    TRY(o, objectExpr(object));
+    std::string k = std::to_string(++loops_);
+    if ((member == "operator bool" || member == "has_value") && nargs == 0) return "(" + o + ").has";
+    // [expected.object.obs]: operator* and error() have the precondition;
+    // value() throws std::bad_expected_access (SLV-43).
+    auto access = [&](const std::string& cond, const std::string& what, const std::string& thrown) -> std::string {
+      std::string chk = thrown.empty() ? check(cond, "precondition of 'std::expected::" + what + "': " +
+                                                         (cond.find('!') == 0 ? std::string("!has_value()")
+                                                                              : std::string("has_value()")))
+                                       : check(cond, "std::expected::value throws std::bad_expected_access: "
+                                                     "!has_value()",
+                                               thrown);
+      return chk;
+    };
+    if ((member == "operator*" || member == "value") && nargs == 0) {
+      const std::string thrown = member == "value" ? "std::bad_expected_access" : "";
+      if (vt->isVoidType()) {
+        if (!isPath(object)) return "({ " + name + " pork_x" + k + " = " + o + "; " +
+                                    access("pork_x" + k + ".has", member, thrown) + "; (void)0; })";
+        return "({ " + access(o + ".has", member, thrown) + "; (void)0; })";
+      }
+      if (isPath(object)) return "(*(" + access(o + ".has", member, thrown) + ", &" + o + ".v))";
+      return "({ " + name + " pork_x" + k + " = " + o + "; " + access("pork_x" + k + ".has", member, thrown) +
+             "; pork_x" + k + ".v; })";
+    }
+    if (member == "operator->" && nargs == 0 && !vt->isVoidType()) {
+      if (!isPath(object)) return fail("std::expected::operator-> on a temporary (not translated yet)");
+      // The target object, as for the other modelled std types (objectExpr).
+      return "(*(" + access(o + ".has", member, "") + ", &" + o + ".v))";
+    }
+    if (member == "error" && nargs == 0) {
+      if (isPath(object)) return "(*(" + access("!" + o + ".has", "error", "") + ", &" + o + ".e))";
+      return "({ " + name + " pork_x" + k + " = " + o + "; " + access("!pork_x" + k + ".has", "error", "") +
+             "; pork_x" + k + ".e; })";
+    }
+    if (member == "value_or" && nargs == 1 && !vt->isVoidType()) {
+      TRY(d, convertedTo(c.getArg(first), vt));
+      return "({ " + name + " pork_x" + k + " = " + o + "; pork_x" + k + ".has ? pork_x" + k + ".v : " + d + "; })";
+    }
+    if (member == "operator=" && nargs == 1 && isPath(object)) {
+      const Expr* a = c.getArg(first);
+      if (unexpectedSpec(a->getType()) != nullptr) {
+        TRY(u, expr(a));
+        TRY(e, convertedValue(unexpectedSpec(a->getType())->getTemplateArgs()[0].getAsType(), expectedError(spec),
+                              "(" + u + ").e"));
+        return "(" + o + " = (" + name + "){.has = 0, .e = " + e + "})";
+      }
+      if (const auto* from = expectedSpec(a->getType())) {
+        if (from != &spec) return fail("assignment from another std::expected (not translated yet)");
+        TRY(x, movedValue(a));
+        return "(" + o + " = " + x + ")";
+      }
+      if (vt->isVoidType()) return fail("std::expected<void, E>::operator= with these arguments");
+      TRY(v, convertedTo(a, vt));
+      return "(" + o + " = (" + name + "){.has = 1, .v = " + v + "})";
+    }
+    return fail("std::expected::" + member + " is not supported");
   }
 
   // Anrop till en medlem i std::optional, modellerat direkt.
@@ -6815,6 +6962,14 @@ class Translator {
     if (const auto* md = dyn_cast<CXXMethodDecl>(callee); md != nullptr && md->isInstance()) {
       if (const auto* spec = optionalSpec(md->getParent()))
         return optionalCall(c, *md, object, first, *spec);
+      if (const auto* spec = expectedSpec(ctx_.getCanonicalTagType(md->getParent())))
+        return expectedCall(c, *md, object, first, *spec);
+      if (unexpectedSpec(ctx_.getCanonicalTagType(md->getParent())) != nullptr) {
+        if (memberName(*md) != "error" || c.getNumArgs() != first)
+          return fail("std::unexpected::" + memberName(*md) + " is not supported");
+        TRY(o, objectExpr(object));
+        return "(" + o + ").e";
+      }
       if (tupleSpec(md->getParent()) != nullptr) return tupleCall(c, *md, object, first);
       if (uniqueSpec(ctx_.getCanonicalTagType(md->getParent())) != nullptr) return uniqueCall(c, *md, object, first);
       if (const auto* spec = assocSpec(ctx_.getCanonicalTagType(md->getParent())))
@@ -7061,6 +7216,10 @@ class Translator {
     }
     if (const auto* spec = optionalSpec(ctor->getParent()); spec != nullptr && !ctor->isCopyOrMoveConstructor())
       return optionalConstruct(c, *spec);
+    if (const auto* spec = expectedSpec(c.getType()); spec != nullptr && !ctor->isCopyOrMoveConstructor())
+      return expectedConstruct(c, *spec);
+    if (const auto* spec = unexpectedSpec(c.getType()); spec != nullptr && !ctor->isCopyOrMoveConstructor())
+      return unexpectedConstruct(c, *spec);
     if (const auto* spec = tupleSpec(ctor->getParent())) return tupleConstruct(c, *spec);
     if (uniqueSpec(c.getType()) != nullptr) return uniqueConstruct(c);
     // std::array<P, N> a; med P en klass: P:s standardkonstruktor för varje

@@ -1,0 +1,102 @@
+// pork-args: --silver
+//
+// SLV-113: std::expected<T, E> ([expected.expected], [expected.void])
+// and std::unexpected<E>. operator* and error() have the precondition
+// has_value() or !has_value(); value() throws std::bad_expected_access when
+// there is no value (SLV-43).
+
+// std-trust: builtin
+#include <exception>
+#include <expected>
+#include <string>
+
+// rules: SLV-113
+// expect: silver: assuming
+std::expected<int, int> half(int x) {
+  if (x % 2 != 0) return std::unexpected(x);
+  return x / 2;
+}
+
+// The error is the odd number: x % 2 is not 0 there.
+// rules: SLV-113
+// expect: silver: assuming
+int checked(int x) {
+  auto r = half(x);
+  if (!r.has_value()) return 10 / (r.error() % 2);
+  return *r + 1;
+}
+
+// rules: SLV-113
+// expect: stone: not silver: precondition of 'std::expected::operator*': has_value()
+int unchecked(int x) {
+  auto r = half(x);
+  return *r;
+}
+
+// rules: SLV-113
+// expect: stone: not silver: precondition of 'std::expected::error': !has_value()
+int error_of_value(int x) {
+  auto r = half(x);
+  if (r) return r.error();
+  return 0;
+}
+
+// rules: SLV-113
+// expect: stone: not silver: std::expected::value throws std::bad_expected_access: !has_value()
+int value_unchecked(int x) { return half(x).value(); }
+
+// rules: SLV-113
+// expect: silver: assuming
+int value_caught(int x) {
+  try {
+    return half(x).value();
+  } catch (const std::exception&) {
+    return -1;
+  }
+}
+
+// rules: SLV-113
+// expect: silver: assuming
+int with_default(int x) { return half(x).value_or(0); }
+
+// rules: SLV-113
+// expect: silver: assuming
+int from_outside(const std::expected<int, int>& r) { return r.has_value() ? *r : r.error(); }
+
+// rules: SLV-113
+// expect: silver: assuming
+int reassigned(int x) {
+  auto r = half(x);
+  r = std::unexpected(3);
+  return 9 / r.error();
+}
+
+// rules: SLV-113
+// expect: silver: assuming
+std::expected<void, int> nonnegative(int x) {
+  if (x < 0) return std::unexpected(x);
+  return {};
+}
+
+// The error is negative: -1 / e does not overflow.
+// rules: SLV-113
+// expect: silver: assuming
+int void_checked(int x) {
+  auto r = nonnegative(x);
+  if (!r) return -1 / r.error();
+  return 0;
+}
+
+// rules: SLV-113
+// expect: silver: assuming
+std::expected<std::string, std::string> named(int x) {
+  if (x < 0) return std::unexpected(std::string("negative"));
+  return std::string("ok");
+}
+
+// rules: SLV-113
+// expect: silver: assuming
+unsigned long name_length(int x) {
+  auto r = named(x);
+  return r ? r->size() : r.error().size();
+}

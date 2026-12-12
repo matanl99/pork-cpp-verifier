@@ -1218,3 +1218,20 @@ std::tolower(int) and std::toupper(int) ([cctype.syn], C 7.4/1) have the
 precondition that the argument is EOF or representable as unsigned char
 (a negative char breaks it), and give EOF for EOF and otherwise an unknown
 value in the unsigned char range: the result depends on the locale.
+
+SLV-113  std::expected
+std::expected<T, E> ([expected.expected], [expected.void], T a type that
+translates or void) shall be translated as its value or error and whether
+it has a value; std::unexpected<E> as its error. It is made from a T
+(converted as by an assignment, SLV-71), from a std::unexpected<G> (the
+error converted to E), or by default for a scalar T or void (a
+value-initialised T). has_value() and operator bool give whether it has a
+value; operator* and operator-> have the precondition has_value()
+(`precondition of 'std::expected::operator*': has_value()`), error() the
+precondition !has_value(); value() throws std::bad_expected_access when
+there is no value (SLV-43: `std::expected::value throws
+std::bad_expected_access: !has_value()`), caught by a handler of it or of
+std::exception (STN-175); value_or(d) gives the value or d converted to T.
+Assignment from a T, a std::unexpected or the same std::expected on a path
+replaces it. Other members, conversions between different std::expected
+types and operator-> on a temporary are not translated.
