@@ -41,9 +41,9 @@ struct WithPointer {
 };
 
 // Ett pekarfält gör inte längre typen till annat än en värdetyp med lån (STN-172);
-// Silver översätter inte pekarfältet.
-// rules: STN-63, STN-172
-// expect: stone: not silver: cannot translate to C: type int * is not supported
+// Silver translates the pointer field as a placeholder (SLV-117), but the type is recursive.
+// rules: STN-63, STN-172, SLV-117
+// expect: stone: not silver: cannot translate to C: recursive type WithPointer (not translated yet)
 int first(const WithPointer& w) { return static_cast<int>(w.more.size()); }
 
 // Samma typ två gånger utan rekursion är ingen rekursion.

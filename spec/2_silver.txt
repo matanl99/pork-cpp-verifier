@@ -1274,3 +1274,13 @@ a class with a path member can be proved. No operation on a path is
 translated (explicit construction, assignment, operator/,
 comparison, string(), empty() and the others): a function that uses one
 is not Silver. A proof says nothing about the path's text.
+
+SLV-117  Pointer members as placeholders
+A pointer field that does not own its target (STN-106) shall be translated
+as a placeholder that only knows whether the pointer is null, so that the
+other members of its class can be proved and an object of the class can be
+copied. An input's pointer may be null or not. The field can be compared
+with a null pointer constant (==, !=, conversion to bool) and initialized
+to null (default member initializer, member initializer, initializer list).
+Every other use is not translated: initialization from another pointer,
+assignment, comparison of two pointers, and reading through the pointer.

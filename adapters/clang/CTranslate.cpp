@@ -2175,7 +2175,46 @@ class Translator {
   }
 
   // Initieraren för ett fält (standardinitierare, initieringslistan).
+  // SLV-117: a pointer field that is not owning is a placeholder in the C
+  // struct, so that a function that does not use it can be proved. Any use of
+  // the field (read, write, initialization, comparison) is not translated.
+  bool unusedPointer(const FieldDecl* f) {
+    return f != nullptr && f->getType()->isPointerType() && !owning_.owning(f);
+  }
+  std::string unusedPointerStruct() {
+    std::string name = "struct pork_unused_ptr";
+    if (types_.insert(name).second) out_.decls.emplace_back(name, name + " {\n  unsigned long id;\n};\n");
+    return name;
+  }
+  // The field when e reads one (through implicit casts): its identity in C.
+  // Only null matters to the model: id 0 is null, any other id an object
+  // the proof knows nothing about.
+  const FieldDecl* unusedPointerRead(const Expr* e) {
+    const auto* m = dyn_cast<MemberExpr>(e->IgnoreParenImpCasts());
+    const FieldDecl* f = m != nullptr ? asField(m->getMemberDecl()) : nullptr;
+    return unusedPointer(f) ? f : nullptr;
+  }
+  Text unusedPointerId(const Expr* e) {
+    const auto* m = cast<MemberExpr>(e->IgnoreParenImpCasts());
+    allowUnusedPointer_ = true;
+    Text x = member(*m);
+    allowUnusedPointer_ = false;
+    if (!x) return x;
+    return "(" + *x + ").id";
+  }
+  bool nullConstant(const Expr* e) {
+    return e->isNullPointerConstant(ctx_, Expr::NPC_ValueDependentIsNotNull) != Expr::NPCK_NotNull;
+  }
+  Text unusedPointerUse(const FieldDecl& f) {
+    return fail("pointer member '" + f.getNameAsString() + "' of type " + f.getType().getAsString() +
+                " (not translated yet)");
+  }
+
   Text fieldInit(const FieldDecl& f, const Expr* e) {
+    if (unusedPointer(&f)) {
+      if (nullConstant(e)) return std::string("(struct pork_unused_ptr){0}");
+      return unusedPointerUse(f);
+    }
     if (owning_.owning(&f)) return ownedValue(f, e);
     return expr(e);
   }
@@ -2710,6 +2749,8 @@ class Translator {
       } else if (owning_.owning(f)) {
         TRY(t, ownedStruct(*f));
         ft = t;
+      } else if (unusedPointer(f)) {
+        ft = unusedPointerStruct();
       } else {
         TRY(t, cType(f->getType()));
         ft = t;
@@ -6036,6 +6077,14 @@ class Translator {
           return "(" + l + " = " + r + ")";
         }
       }
+      // SLV-117: a pointer member against null.
+      if (b->isEqualityOp() && (unusedPointerRead(b->getLHS()) != nullptr || unusedPointerRead(b->getRHS()) != nullptr)) {
+        const Expr* f = unusedPointerRead(b->getLHS()) != nullptr ? b->getLHS() : b->getRHS();
+        const Expr* other = f == b->getLHS() ? b->getRHS() : b->getLHS();
+        if (!nullConstant(other)) return unusedPointerUse(*unusedPointerRead(f));
+        TRY(id, unusedPointerId(f));
+        return "(" + id + (b->getOpcode() == BO_EQ ? " == 0)" : " != 0)");
+      }
       if (b->isEqualityOp())  // from_chars_result::ptr against S.data() + k
         if (auto r = fromCharsPtrCompare(*b)) return *r;
       // SLV-50: bara jämförelse med null; två objekt är aldrig samma i beviset.
@@ -6119,6 +6168,10 @@ class Translator {
         return "((" + t + ")" + x + ")";
       }
       case CK_PointerToBoolean: {
+        if (unusedPointerRead(sub) != nullptr) {
+          TRY(id, unusedPointerId(sub));
+          return "(" + id + " != 0)";
+        }
         TRY(x, expr(sub));
         if (owningField(sub) != nullptr) return "(" + x + ").has";
         return "(" + x + " != 0)";
@@ -6614,6 +6667,7 @@ class Translator {
     }
     const FieldDecl* f = asField(m.getMemberDecl());
     if (f == nullptr) return fail("member " + m.getMemberDecl()->getNameAsString());
+    if (unusedPointer(f) && !allowUnusedPointer_) return unusedPointerUse(*f);
     std::string name = f->getNameAsString();
     // Basklassens fält via this: C-structen är platt (allFields).
     const Expr* base = m.getBase();
@@ -7578,12 +7632,20 @@ class Translator {
       return fail("initializer list of a class with base classes (not translated yet)");
     // STN-158: ett referensfält är en pekare i C-structen, och listan binder
     // det till ett objekt (inte ett värde). Inte översatt än.
-    for (const FieldDecl* f : t.getCanonicalType()->getAsCXXRecordDecl()->fields())
+    for (const FieldDecl* f : t.getCanonicalType()->getAsCXXRecordDecl()->fields()) {
       if (f->getType()->isReferenceType())
         return fail("initializer list of a class with a reference field (not translated yet)");
+    }
     std::string parts;
-    for (const Expr* i : inits) {
-      TRY(x, expr(i));
+    std::vector<const FieldDecl*> fs(t.getCanonicalType()->getAsCXXRecordDecl()->field_begin(),
+                                     t.getCanonicalType()->getAsCXXRecordDecl()->field_end());
+    for (std::size_t k = 0; k < inits.size(); ++k) {
+      if (k < fs.size() && unusedPointer(fs[k])) {  // SLV-117: only null
+        TRY(x, fieldInit(*fs[k], inits[k]));
+        parts += (parts.empty() ? "" : ", ") + x;
+        continue;
+      }
+      TRY(x, expr(inits[k]));
       parts += (parts.empty() ? "" : ", ") + x;
     }
     return "(" + ct + "){" + parts + "}";
@@ -9125,6 +9187,7 @@ class Translator {
   const Stmt* directChild_ = nullptr;  // satsen som står direkt i det innersta blocket
   std::set<std::string> recordsInProgress_;  // record() på väg ner (rekursiva typer, STN-63)
   unsigned loops_ = 0;                 // unika loopvariabler i harnessen
+  bool allowUnusedPointer_ = false;  // SLV-117: unusedPointerId reads the field
   unsigned inputBounds_ = 0;           // användningar av inputBound()
 };
 
