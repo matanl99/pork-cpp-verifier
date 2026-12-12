@@ -1,0 +1,533 @@
+// The loan model's checker of one function: the class LoanChecker of
+// LoanCheck. Its member functions are defined in the LoanChecker*.cpp files,
+// one file per group (the comments in the class name the file).
+#pragma once
+
+#include "LoanCheck.hpp"
+#include "LoanLiveness.hpp"
+#include "LoanModel.hpp"
+#include "CompositionRoot.hpp"
+#include "MainArgs.hpp"
+#include "OwnException.hpp"
+#include "StdOutput.hpp"
+#include "PortArray.hpp"
+#include "StringLiteralArg.hpp"
+#include "TemplateArgs.hpp"
+#include "Assert.hpp"
+#include "StdIterator.hpp"
+#include "ArrayPositions.hpp"
+
+#include "EnumSwitch.hpp"
+#include "TryPaths.hpp"
+#include "Memset.hpp"
+#include "HintAttributes.hpp"
+#include "LocalCheck.hpp"
+#include "Lookup.hpp"
+#include "OwningField.hpp"
+#include "PlainAggregate.hpp"
+
+#include <clang/AST/ASTContext.h>
+#include <clang/AST/Attr.h>
+#include <clang/AST/DeclCXX.h>
+#include <clang/AST/DeclTemplate.h>
+#include <clang/AST/Expr.h>
+#include <clang/AST/ExprCXX.h>
+#include <clang/AST/ParentMapContext.h>
+#include <clang/AST/RecursiveASTVisitor.h>
+#include <clang/AST/StmtCXX.h>
+#include <clang/Analysis/Analyses/LiveVariables.h>
+#include <clang/Lex/Lexer.h>
+#include <clang/Analysis/Analyses/PostOrderCFGView.h>
+#include <clang/Analysis/AnalysisDeclContext.h>
+#include <clang/Analysis/CFG.h>
+#include <clang/Basic/SourceManager.h>
+
+#include <map>
+#include <set>
+#include <tuple>
+#include <string>
+#include <vector>
+
+namespace pork {
+
+using namespace clang;
+using namespace loancheck;
+
+// Över enheter: ett körläge där ett `std::unique_ptr<T>&`-argument till
+// en egen funktion utan definition i TU:n antas behållet (inte tömt). Varje
+// sådant antagande blir ett villkor som kärnan prövar mot den anropades
+// sammanfattning (keptOwnerParams).
+struct KeptMode {
+  bool all = false;                                         // alla antaganden tillåtna
+  std::set<std::pair<const Expr*, unsigned>, SrcLess> allowed;       // annars bara dessa
+  std::map<std::pair<const Expr*, unsigned>, KeptOwnerCall, SrcLess> used;  // de som gjordes
+};
+
+struct LoanContext::Impl {
+  const LoanSummaries& lib;
+  std::map<const FunctionDecl*, std::optional<Summary>, SrcLess> summaries;  // nullopt: pågår
+  std::map<const FunctionDecl*, Reason, SrcLess> verdicts;
+  // openedIn: har klassen fält eller baser. field_empty() går igenom alla
+  // klassens deklarationer fram till första fältet (nlohmann::basic_json har
+  // hundratals medlemmar före fälten), och frågan ställs för varje anrop.
+  std::map<const CXXRecordDecl*, bool, SrcLess> hasParts{};
+  const Summary* summary(const FunctionDecl& fd);
+  Reason run(const FunctionDecl& fd);
+  Reason runBody(const FunctionDecl& fd, Summary& summary, KeptMode* kept, int* lenient = nullptr);
+  Reason lambdasOf(const FunctionDecl& fd);
+};
+
+namespace loancheck {
+
+// --- Kontrollen --------------------------------------------------------------
+
+// Lånen per lokal variabel, och tomhet (STN-89): platser (std::unique_ptr, en
+// lokal pekare från get()) som kan vara tomma, där en plats också täcker allt
+// under sig, och platser som säkert inte är tomma (kontrollerade eller
+// tilldelade). `outsideEmpty`: det som nås genom referensfält kan vara tomt.
+struct State : std::map<const VarDecl*, std::set<int>, SrcLess> {
+  // Lån som lagrats utanför funktionen (i en parameter, *this): de lever
+  // efter funktionen, så de räknas som använda till slutet. Lån -> målet.
+  std::map<int, Place> heldOutside;
+  std::set<Place> empty;
+  std::set<Place> full;
+  // Platser som funktionen själv kan ha tömt (en flytt, reset, en
+  // tilldelning, ett anrop, konstruktorns okonstruerade fält), till skillnad
+  // från en kontroll (`if (p)`) som bara säger att platsen redan var tom.
+  // Växer bara. Sammanfattningens exitEmpty tar bara med dessa.
+  std::set<Place> emptied;
+  bool outsideEmpty = false;
+  // STN-54: ett anrop som når en port kan tömma allt utanför funktionen
+  // (parametrarnas mål, *this) tills det kontrolleras igen.
+  bool externalEmpty = false;
+  // STN-112: vektorer, spans och vyer som säkert inte är tomma (efter
+  // en kontroll, eller en span ur ett icke-tomt objekt). Bara för data(): en
+  // ändring av platsen glömmer det (LoanChecker::forgetChanged).
+  std::set<Place> nonEmpty;
+  // vector, deque and list whose last element is known non-empty (a
+  // push_back or emplace_back of a non-empty owner, nothing changed since):
+  // `c.back()` is that element. Forgotten like nonEmpty.
+  std::set<Place> backFull;
+  // STN-191: local iterators that are end() of a std::array<T, N> with
+  // N > 0 (assigned so, nothing else done to them since): `--it` gives the
+  // last element.
+  std::set<Place> atEnd;
+  bool operator==(const State&) const = default;
+};
+
+class LoanChecker {
+ public:
+  LoanChecker(const FunctionDecl& fd, std::map<const Stmt*, std::set<const VarDecl*>> live,
+              LoanContext::Impl& ctx, Summary& record, KeptMode* kept = nullptr, int* lenient = nullptr)
+      : fd_(fd), sm_(fd.getASTContext().getSourceManager()), live_(std::move(live)), ctx_(ctx), record_(record),
+        kept_(kept), lenient_(lenient) {}
+
+  // In LoanCheckerState.cpp: the state and the loans, liveness per field, outer objects that may be the same, the
+  // function's summary.
+  Reason run(const CFG& cfg, AnalysisDeclContext& ac);
+
+ private:
+  static void mergeAtEnd(State& s, const State& o);
+  static void join(State& s, const State& old);
+  int issue(Place p, bool exclusive, const std::vector<const FieldDecl*>& slot = {});
+  std::set<int> bind(const std::vector<PlaceRef>& refs);
+  State parameters();
+  void fail(const Stmt* at, std::string why);
+  void unsupported(const Expr* e, const char* what);
+  static std::string declName(const NamedDecl& d);
+  std::string name(const VarDecl* v) const;
+  static std::string fieldName(const FieldDecl& f);
+  std::string text(const Place& p) const;
+  void fieldLiveness(const CFG& cfg);
+  bool deadSlot(const VarDecl* v, int id, const Stmt* at, const State& s,
+                const std::set<const VarDecl*, SrcLess>& live) const;
+  std::set<const VarDecl*, SrcLess> liveAt(const Stmt* at, const State& s) const;
+  void selfLoanOrder(const VarDecl& vd, const Stmt* at, const State& s);
+  void unwinding(const Stmt* at, const State& s);
+  static std::vector<Place> extendedTemporaries(const VarDecl& v);
+  static const MaterializeTemporaryExpr* extendedBy(const VarDecl& v);
+  bool destroyedByUserCode(const VarDecl& v) const;
+  bool userDestruction(QualType t, std::set<const Type*>& seen) const;
+  QualType rootType(const Root& r) const;
+
+  static bool external(const Root& r) { return r.kind == Root::referent || r.kind == Root::self; }
+  static bool memberTarget(const Root& r);
+  const VarDecl* capturedVar(const Root& r) const;
+  static bool distinctCaptures(const VarDecl& a, const VarDecl& b);
+  bool mayAlias(const Root& a, const Root& b);
+  static bool contextReferent(const Root& r);
+  bool closureParamCapture(const Root& r) const;
+  bool ownParameterOrSelf(const Root& r) const;
+  bool mayOverlap(const Place& a, const Place& b);
+  static bool owned(const Place& p);
+  bool mayInvalidate(const Place& changed, const Place& loan);
+  void changeOutside(const Stmt* at, const State& s, const std::string& callee);
+  std::optional<int> slotOf(const Root& r) const;
+  bool throughPointerField(const Path& path) const;
+  void recordWrite(const Place& p, unsigned char keeps);
+  std::optional<Summary::Ret> summaryRef(const PlaceRef& r) const;
+  std::optional<int> holderSlot(const Root& r) const;
+  void recordReturns(const std::vector<PlaceRef>& refs);
+  void recordStores(const std::vector<PlaceRef>& target, const std::vector<PlaceRef>& refs);
+  static bool belowElement(const Place& p, const Place& loan);
+  bool holdsAddress(const VarDecl* v);
+  void change(const Place& p, const Stmt* at, const State& s, bool keepsPointees = false,
+              bool keepsAddresses = false);
+  void change(const std::vector<PlaceRef>& refs, const Stmt* at, const State& s);
+  static bool fixedArray(QualType t);
+  static bool splitsByFields(const CXXRecordDecl* rd);
+  static bool holdsFixedArray(QualType t, unsigned depth = 0);
+  QualType arrayElement(QualType t) const;
+  void changedParts(const Place& p, QualType t, std::vector<Place>& out, unsigned depth = 0) const;
+  void changeParts(const Place& p, QualType t, const Stmt* at, const State& s);
+
+  // In LoanCheckerExpressions.cpp: expressions, operands, the results of calls.
+  static const Expr* strip(const Expr* e);
+  std::vector<PlaceRef> places(const Expr* e, const State& s);
+  std::vector<PlaceRef> held(const std::set<int>& ids, bool exclusive) const;
+  std::vector<PlaceRef> heldBy(const Expr* e, const State& s);
+  const VarDecl* localHolder(const Place& p) const;
+  static bool slotMayHold(const std::vector<const FieldDecl*>& slot, const std::vector<const FieldDecl*>& path);
+  static bool loanField(const FieldDecl* f);
+  bool localPlace(const Place& p) const;
+  Root holderRoot(const Place& p) const;
+  std::vector<PlaceRef> heldIn(const std::vector<PlaceRef>& objects, QualType t, const Expr* e, const State& s);
+  std::vector<PlaceRef> referenceMembers(QualType t, bool& other);
+  bool ownExceptionWithoutLoans(const Expr* op);
+  static bool stdExceptionFromMessage(const Expr* op);
+  std::vector<PlaceRef> values(const Expr* e, const State& s);
+  std::vector<PlaceRef> slottedList(const InitListExpr* l, const State& s);
+  void collectInit(const Expr* i, std::vector<PlaceRef>& out, const State& s);
+
+  // --- Anrop -----------------------------------------------------------------
+  struct Operand {
+    const Expr* e;
+    QualType param;  // null: objektet, eller variadiskt
+    bool object = false;
+  };
+  bool selfSwapDefined(const FunctionDecl* fd, const Stmt* call, const Expr* a, const Expr* b) const;
+  static bool selfAssignDefined(const FunctionDecl* fd);
+  bool distinctElements(const Expr* a, const Expr* b) const;
+  QualType paramType(const FunctionDecl* fd, unsigned i);
+  std::vector<Operand> operands(const CallExpr* c, const FunctionDecl* fd);
+  static bool localStreamCall(const Expr* e);
+  static const Expr* streamOperand(const CallExpr* c);
+  std::vector<PlaceRef> operandPlaces(const Operand& o, const State& s);
+  bool byReference(const Operand& o) const;
+  static QualType operandType(const Operand& o);
+
+  bool operandLoanBearing(const Operand& o) { return types_.loanBearing(operandType(o)); }
+  bool internalStorage(QualType t);
+  static bool viewLike(QualType t);
+  static bool ownsStorage(QualType t);
+  std::vector<Place> openedIn(const Place& p, QualType t, bool nested);
+  bool hasParts(const CXXRecordDecl* rd);
+  static bool ownerOperand(const Operand& o);
+  bool lambdaWritesCaptures(const CXXRecordDecl& rd);
+  const Summary* ownSummary(const FunctionDecl* fd);
+  static const Operand* operandFor(const std::vector<Operand>& ops, unsigned slot);
+  bool pointerLike(const Operand& o) const;
+  std::vector<PlaceRef> heldByOperand(const Operand& o, const State& s);
+  std::vector<PlaceRef> mapSlot(const std::vector<Operand>& ops, unsigned slot, const Path& path, const State& s,
+                                bool* viaHeld = nullptr);
+  std::vector<PlaceRef> mapRet(const std::vector<Operand>& ops, const Summary::Ret& r, const State& s);
+  std::vector<PlaceRef> callResult(const CallExpr* c, const State& s);
+  std::set<const Expr*> copiedIntoBuilt(const FunctionDecl* fd, QualType t, const std::vector<const Expr*>& args);
+  std::set<const Expr*> copiedIntoMadeObject(const CallExpr* c, const FunctionDecl* fd);
+  std::vector<PlaceRef> callResultUncached(const CallExpr* c, const State& s);
+  std::vector<PlaceRef> constructResult(const CXXConstructExpr* c, const State& s);
+  const VarDecl* consumedVariable(const Expr* call, const std::vector<Operand>& ops);
+
+  // In LoanCheckerCalls.cpp: known objects and positions, the effects of calls, what calls and lambdas store.
+  static std::optional<std::vector<const FieldDecl*>> knownContainer(const Place& p);
+
+  // Den kända vägen till ett objekt (en behållare som anropet görs på).
+  static std::optional<std::vector<const FieldDecl*>> knownObject(const Place& p) { return known(p, false); }
+  static std::optional<std::vector<const FieldDecl*>> known(const Place& p, bool elements);
+  static bool sameBinding(const Place& a, const Place& b);
+  static bool mustBeSameObject(const Place& a, const Place& b);
+  static bool mustPointInto(const Place& loan, const Place& object);
+  static bool rangeForBounds(const Expr* a, const Expr* b);
+  static bool endPointer(const BinaryOperator* b);
+  static bool endPointerExpr(const Expr* e);
+  std::optional<std::pair<std::string, std::string>> differentObjects(const std::vector<PlaceRef>& a,
+                                                                       const std::vector<PlaceRef>& b);
+  bool freeStdFunction(const FunctionDecl* fd) const;
+  static bool inInterval(const LoanRule& rule, std::size_t a, std::size_t b, std::size_t firstArg);
+  bool samePosition(const LoanRule& rule, std::size_t a, std::size_t b, std::size_t firstArg,
+                    const std::vector<Operand>& ops) const;
+  bool stdPositionBundle(QualType t) const;
+  bool rangePosition(const LoanRule& rule, std::size_t a, std::size_t b, std::size_t firstArg,
+                     const std::vector<Operand>& ops) const;
+  static const Expr* beginOperand(const Expr* e);
+  bool offsetPosition(const LoanRule& rule, std::size_t a, std::size_t b, std::size_t firstArg,
+                      const std::vector<Operand>& ops) const;
+  bool offsetOf(const Expr* e, const Expr* base, bool plus) const;
+  bool sameExpression(const Expr* a, const Expr* b) const;
+  const Expr* iteratorValue(const Expr* e) const;
+  bool onlyStdCalls(const Stmt* s) const;
+  bool isOwnerMethod(const CXXMethodDecl& md) const;
+  static bool ownIterator(const CXXRecordDecl& owner, QualType param);
+  void callEffects(const Expr* call, const FunctionDecl* fd, const std::vector<Operand>& ops, State& s);
+  std::map<const Expr*, QualType, SrcLess> pairParts(const std::vector<Operand>& ops, const LoanRule& rule) const;
+  std::set<const Expr*> copiedIntoElement(const std::vector<Operand>& ops, const CXXMethodDecl* md);
+  void storedByCall(const std::vector<Operand>& ops, const CXXMethodDecl* md, bool exchanges, const Expr* call,
+                    State& s, const std::map<const Expr*, QualType, SrcLess>& parts = {});
+  void storeIn(const std::vector<PlaceRef>& where, const std::vector<PlaceRef>& incoming, const Expr* call,
+               State& s);
+  std::vector<PlaceRef> atCaller(const Place& m, bool exclusive, const FunctionDecl* fd,
+                                 const std::vector<Operand>& ops, const Expr* call, const State& s);
+  std::vector<Place> atCaller(const Place& m, const FunctionDecl* fd, const std::vector<Operand>& ops,
+                              const Expr* call, const State& s);
+  static const LambdaExpr* lambdaOf(const Expr* e);
+  void storedByLambda(const CXXMethodDecl& op, const std::vector<Operand>& ops, const Expr* call, State& s);
+
+  // In LoanCheckerEmptiness.cpp: statements and elements, emptiness.
+  void assignOrigin(const VarDecl* vd, const Expr* init, const Stmt* at, State& s);
+  void rebinding(const VarDecl* vd, State& s);
+  void escape(const std::vector<PlaceRef>& refs, const Stmt* at, const char* how);
+  bool keptAssumption(const Expr* call, const FunctionDecl* fd, const Operand& o, std::size_t index,
+                      const std::vector<PlaceRef>& places);
+  bool nothingRequiredAssumption(const Expr* call, const FunctionDecl* fd, const Operand& o, std::size_t index,
+                                 const Place& m);
+  bool nothingRequiredOf(const Expr* call, const FunctionDecl* fd, const Operand& o, std::size_t index,
+                         const std::string& what, bool pointer);
+  static bool isUniquePtr(QualType t);
+  bool containsUnique(QualType t);
+  static bool stdOnly(QualType t);
+  static bool emptyStdClass(QualType t);
+  static QualType elementFor(const CXXConstructExpr* c, unsigned i);
+  static bool scalarCopiedInto(QualType arg, QualType built);
+  static bool memberwiseRunsNoUserCode(QualType t, std::set<const CXXRecordDecl*, SrcLess>& seen);
+  bool elementsRunNoUserCode(QualType t) const;
+  static QualType iteratorReferent(QualType t);
+  QualType writableReferent(QualType t);
+  static QualType valueType(QualType t);
+  bool copiesElement(QualType container, QualType arg) const;
+  static QualType elementType(QualType t);
+
+  Place selfPlace() const { return {rootOf(&fd_, Root::self), {}}; }
+  const FieldDecl* captureField(const VarDecl& vd) const;
+
+  // Det ett lånebärande värde (pekare, iterator, vy, lambda) når kan innehålla
+  // en unique_ptr: pekarens mål, operator* i en iterator, elementtypen i en vy,
+  // det en lambda fångar.
+  std::set<const CXXRecordDecl*, SrcLess> reachSeen_;
+  bool reachesUnique(QualType t);
+  static const Expr* creation(const Expr* e);
+
+  static Place tempPlace(const Expr* e) { return {rootOf(creation(e), Root::temporary), {}}; }
+  static Place norm(Place p);
+  std::vector<Place> trackedPlaces(const Expr* e, const State& s);
+
+  // e täcker p: allt under e (och e själv).
+  static bool covers(const Place& e, const Place& p) { return overlap(e, p) && e.path.size() <= p.path.size(); }
+  static bool strong(const Place& p);
+  static bool outsideRoot(const Place& p);
+  static bool constantStatic(const Root& r);
+  bool maybeEmpty(const Place& p, const State& s) const;
+  bool anyEmpty(const Place& p, const State& s) const;
+  static void setEmpty(const Place& p, State& s);
+  static void testedEmpty(const Place& p, State& s);
+  static void setFull(const Place& p, State& s);
+  static void clearUnder(const Place& p, State& s);
+  std::optional<int> emptySlot(const Root& r) const;
+  static Path relPath(const Place& p);
+  void recordRequire(const Place& p, bool all);
+  void recordExit(const State& x);
+  void requireFull(const std::vector<Place>& ps, const Stmt* at, const State& s);
+  std::vector<Path> trackedFields(QualType t, unsigned depth = 0);
+  std::optional<std::vector<Path>> constructorEmptyParts(QualType t);
+  std::vector<Place> emptyParts(const Place& base, QualType t, unsigned depth = 0);
+
+  struct Subobject {
+    const FieldDecl* field;
+  };
+  static std::vector<Subobject> subobjectsOf(const CXXRecordDecl& rd);
+  void copyStates(const Place& dst, const Place& src, QualType t, State& s);
+  void initFrom(const Place& dst, const Expr* e, State& s);
+  bool valueMaybeEmpty(const Expr* e, const State& s);
+  std::optional<Place> releaseKey(const Expr* e);
+  static bool nonEmptyStdArray(const CXXRecordDecl& rd);
+  static bool fixedSize(const CXXRecordDecl& rd);
+  static bool emptyArrayPosition(const Expr* e);
+  static bool endOfNonEmptyArray(const Expr* e);
+  static const VarDecl* decremented(const Stmt* st);
+  std::optional<bool> stepBackFromEnd(const BinaryOperator& b) const;
+  void constructEmptiness(const CXXConstructExpr* c, State& s);
+  void listEmptiness(const InitListExpr* il, State& s);
+  void resultEmptiness(const CallExpr* c, const LoanRule& rule, const Summary* own, State& s);
+  std::vector<Place> targetsFor(const Expr* call, const std::vector<Operand>& ops, unsigned slot, const Path& path,
+                                const State& s);
+  void ownRequirements(const Expr* call, const FunctionDecl* fd, const std::vector<Operand>& ops, const Summary& own,
+                       const State& s);
+  void ownExit(const Expr* call, const FunctionDecl* fd, const std::vector<Operand>& ops, const Summary& own, State& s);
+  bool userCodeIn(QualType t, unsigned depth = 0);
+  void unknownRequirements(const Expr* call, const FunctionDecl* fd, const LoanRule& rule,
+                           const std::vector<Operand>& ops, const State& s);
+
+  // Ett pekarvärde (STN-89, STN-112): inte null, en pekarparameter som
+  // antas inte vara null vid ingången (ett krav om funktionen förlitar sig
+  // på det), eller kanske null. Okända pekarvärden (std::get_if, ett anrop som
+  // returnerar en pekare) kan vara null.
+  enum class Null { no, assumed, maybe };
+
+  // STN-141: p:s null-tillstånd före exchange(p, v), per anrop.
+  struct OldNull {
+    Null null = Null::maybe;
+    std::vector<Place> assumed;
+  };
+  std::map<const CallExpr*, OldNull, SrcLess> exchangedOld_;
+  Null pointerNull(const Expr* e, const State& s, std::vector<Place>* assumed = nullptr);
+
+  bool pointerMaybeNull(const Expr* e, const State& s) { return pointerNull(e, s) == Null::maybe; }
+  static bool ownedPolymorphic(const Expr* e);
+  std::string pointerText(const Expr* arg);
+  void requireNonNull(const Expr* arg, const Expr* call, const std::string& callee, const State& s);
+  const FieldDecl* observingField(const FieldDecl* f);
+  const FieldDecl* observingMember(const Expr* e);
+  bool neverNullField(const FieldDecl& f);
+  void observingPaths(QualType t, std::vector<const FieldDecl*>& path, std::vector<std::vector<const FieldDecl*>>& out,
+                      int depth = 0);
+  const VarDecl* localPointer(const Expr* e) const;
+  std::vector<const VarDecl*> assignedPointers(const Expr* e) const;
+  void assignObserving(const Expr* field, const Expr* value, State& s);
+  void assignPointer(const VarDecl* v, const Expr* value, State& s);
+  const Expr* steppedIterator(const Stmt* st) const;
+  static std::string mayBeNull(const Expr* x);
+  void stepPointer(const Expr* e, const Stmt* at, const State& s);
+  void derefPointer(const Expr* e, const Stmt* at, const State& s);
+
+  // In LoanCheckerData.cpp: data() on a vector, span or view.
+  bool viewData(const CXXMemberCallExpr* mc) const;
+  bool viewType(QualType t) const;
+  static bool fixedNonEmpty(QualType t);
+  bool knownNonEmpty(const Expr* obj, const State& s);
+
+  // `c.empty()`, `c.size() == 0`, `c.size() != 0`, `c.size() > 0` (och
+  // omvänt, `0 < c.size()`) för ett c av en typ med data() ovan.
+  struct EmptinessTest {
+    const Expr* e;
+    bool positive;  // sant villkor = inte tom
+  };
+  std::optional<EmptinessTest> emptinessTest(const Expr* c) const;
+
+  // Efter en sats: det som ändrades kan vara tomt (change() ser varje
+  // skrivning som lånemodellen ser). Försiktigt därtill: ett anrop som får
+  // ändra ett objekt (ett icke-const argument eller objekt, utom där std.txt
+  // säger att det bara läser) glömmer det också. En span eller vy som byggs
+  // ur ett icke-tomt objekt är icke-tom (lånet håller objektet oförändrat
+  // medan den används, G2).
+  std::vector<Place> changed_;
+  std::vector<Place> pushedBack_;
+  static bool backContainer(const CXXRecordDecl* rd);
+  static bool appendsAtBack(const Expr* call, const FunctionDecl* fd);
+  bool backKnownFull(const Expr* e, const State& s);
+  void afterStmt(const Stmt* st, State& s);
+
+  // Villkor: `p`, `!p`, `p != nullptr`, `p.get() == nullptr`, `b` (pekare).
+  struct NullTest {
+    const Expr* e;
+    bool positive;  // sant villkor = inte tom
+  };
+  std::optional<NullTest> nullTest(const Expr* c) const;
+  std::vector<Place> testedPlaces(const Expr* e, const State& s);
+  void refineWith(State& e, const Expr* c, bool truth);
+  bool selfMoveEdge(const CFGBlock& pred, const CFGBlock& b);
+  std::optional<unsigned> assertKey(SourceLocation loc) const;
+  std::optional<unsigned> assertKey(const CFGBlock& b) const;
+  bool touchesAssert(const CFGBlock& b, unsigned key) const;
+
+  struct AssertEntry {
+    std::set<Place> full;
+    std::set<Place> empty;
+    std::set<Place> nonEmpty;
+  };
+  std::map<unsigned, AssertEntry> assertEntry_;
+  void leaveAssert(State& e, unsigned key) const;
+  void refine(State& e, const CFGBlock& pred, const CFGBlock& b);
+  void stmt(const Stmt* st, State& s);
+  static bool withoutLoanEffect(const Stmt* st);
+  std::string temporaryText(const Place& p) const;
+  void growLocal(const VarDecl* vd, const std::vector<PlaceRef>& refs, const Stmt* at, State& s, bool replace);
+  bool storeInLocal(const std::vector<PlaceRef>& target, const std::vector<PlaceRef>& refs, const Stmt* at,
+                    State& s, bool whole = false, QualType assigned = {});
+  bool soleLoanPath(QualType t, const Place& p, QualType assigned);
+  const CXXRecordDecl* rootClass(const Root& r) const;
+  static bool mayContainScalar(const CXXRecordDecl& rd, QualType t, int depth = 0);
+  bool heldScalars(const Root& r, const Root& target) const;
+  void storeOutside(const std::vector<PlaceRef>& target, const std::vector<PlaceRef>& refs, const Stmt* at,
+                    State& s, bool initializing = false);
+  void initializer(const CXXCtorInitializer& init, State& s);
+  void exchangeResult(const CallExpr* c, State& s);
+  void owningInit(const FieldDecl& f, const Expr* init, State& s);
+  void block(const CFGBlock& b, State& s);
+  void lifetimeEnds(const VarDecl& vd, const Stmt* trigger, const std::set<const VarDecl*, SrcLess>& live, const Stmt* last,
+                    const State& s);
+  void leaveTry(const CFGBlock& d, State& s);
+  void toHandler(const CFGBlock& d, const State& s);
+  bool inArgvCopy(const Stmt* st);
+  std::optional<std::set<const Stmt*>> argvParts_;
+  bool isArgvCopy(const VarDecl* vd) const;
+  std::set<const Stmt*, SrcLess> memsetParts_;
+
+  // STN-17: &x i memset över hela x (memsetWhole)
+  const FunctionDecl& fd_;
+  const SourceManager& sm_;
+  TryPaths tries_;
+
+                              // STN-175
+  std::map<const CFGBlock*, State, SrcLess> thrown_;
+
+     // STN-175: tillståndet in i try-blocket d
+  bool thrownChanged_ = false;
+  std::map<const Stmt*, std::set<const VarDecl*>> live_;
+
+  // fieldLiveness.
+  std::set<const VarDecl*, SrcLess> fieldVars_;
+  std::map<const Stmt*, std::set<std::pair<const VarDecl*, const FieldDecl*>, SrcLess>, SrcLess> fieldLiveAfter_;
+  LoanContext::Impl& ctx_;
+  Summary& record_;
+  KeptMode* kept_ = nullptr;
+
+  // över enheter, bara i en omkörning
+  // a move from a place of unknown state into a local makes the local
+  // "may be empty" instead of requiring the place non-empty at entry;
+  // counts how often that was done (nullptr: off, the requirement is made).
+  int* lenient_ = nullptr;
+  const VarDecl* consumed_ = nullptr;
+
+  // under ett `consumes`-anrop
+  mutable Types types_;
+
+  // minne (mutable: används i const-metoder)
+  std::vector<Loan> loans_;
+  unsigned callDepth_ = 0;
+
+  // callResult
+  std::map<std::pair<const CallExpr*, const State*>, std::vector<PlaceRef>> callMemo_;
+
+  // lookups only
+  std::set<std::pair<const CallExpr*, const State*>> callsInProgress_;
+
+  // lookups only
+  std::set<const MaterializeTemporaryExpr*, SrcLess> tmpsInProgress_;
+
+  // heldIn
+  std::map<std::tuple<Place, bool, std::vector<const FieldDecl*>>, int> loanIds_;
+  bool checking_ = false;
+
+  // En lambda som fångar med referens eller fångar this kan ändra ett
+  // objekt när den anropas, utan att anropet nämner objektet. Då följs inte
+  // tomheten för data() i funktionen alls.
+  bool trackViews_ = true;
+  std::set<const Expr*> loopConditions_;
+
+  // STN-191
+  Reason error_;
+  std::map<const CXXRecordDecl*, bool, SrcLess> uniqueMemo_;
+};
+
+}  // namespace loancheck
+
+}  // namespace pork

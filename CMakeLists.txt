@@ -81,6 +81,11 @@ add_library(pork_clang STATIC
   adapters/clang/Initialization.cpp
   adapters/clang/OwnerOrigins.cpp
   adapters/clang/LoanCheck.cpp
+  adapters/clang/LoanCheckerState.cpp
+  adapters/clang/LoanCheckerExpressions.cpp
+  adapters/clang/LoanCheckerCalls.cpp
+  adapters/clang/LoanCheckerEmptiness.cpp
+  adapters/clang/LoanCheckerData.cpp
   adapters/clang/LoanLiveness.cpp
   adapters/clang/CTranslate.cpp
   adapters/clang/TranslatorRun.cpp
