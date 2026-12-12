@@ -161,6 +161,20 @@ a pointer to an array). It is reported as any assumption and follows the
 callers. A failure that breaks it is in a function that is not Stone
 (STN-178). `--assume-fields=all` assumes the line for every class.
 
+STN-181  Pointers to classes the unit cannot see  [allows]
+A pointer `const T*` (not volatile), where T is a class that is declared
+but not defined in the translation unit and is not a class template
+specialization, shall be a loan value (as a pointer to a value type): a
+field of that type is an observing pointer field (STN-172) unless the class
+deletes it, and it may be a parameter, a local variable, a return type and
+an expression. Code in the unit can only copy, compare, test and pass on
+such a pointer: it cannot read through it, call through it or index it,
+since each needs T's definition. A class template specialization may be
+instantiated where it is used, so it is judged as before. Where T is
+defined, the rules judge `const T*` as STN-112 and STN-172 say; a function
+seen in several units (an inline function in a header) is judged in the
+first, as for any other type.
+
 STN-8  Conversion functions
 A user-provided conversion function shall be analysed as a member function
 (STN-7), and each conversion that uses it, explicit (`static_cast<int>(v)`)

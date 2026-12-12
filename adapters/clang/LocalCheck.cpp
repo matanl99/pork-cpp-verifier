@@ -642,6 +642,7 @@ class TypeRules {
       return isValueType(*element) || (initializerListElement(*element) && isLoanValue(*element));
     if (c->isPointerType()) {
       QualType p = c->getPointeeType();
+      if (opaqueClass(p) && p.isConstQualified() && !p.isVolatileQualified()) return true;  // STN-181
       return !p->isFunctionType() && !p->isVoidType() && !whyNotObject(p);
     }
     const CXXRecordDecl* rd = c->getAsCXXRecordDecl();
@@ -1255,9 +1256,26 @@ class TypeRules {
     if (graphReaches(pointee, rd))
       return " (" + typeName(pointee.getUnqualifiedType()) + " reaches " + recordName(rd) +
              ": a link in a graph, not a loan, STN-172)";
+    // STN-181: `const T*` to a class without a definition in the unit: code
+    // here cannot read, call or index through it, only copy, compare and
+    // pass it on. A class template specialization may be completed when it
+    // is used, so it is judged as before.
+    if (opaqueClass(pointee) && pointee.isConstQualified()) {
+      if (deletesField(f, rd)) return " (the class deletes it)";
+      return std::nullopt;
+    }
     if (auto w = whyNotObject(pointee.getUnqualifiedType())) return *w;
     if (deletesField(f, rd)) return " (the class deletes it)";
     return std::nullopt;
+  }
+
+  // STN-181: a class (not a template specialization) declared but not
+  // defined in the unit.
+  static bool opaqueClass(QualType t) {
+    const auto* rt = t.getCanonicalType()->getAs<RecordType>();
+    if (rt == nullptr) return false;
+    const auto* rd = dyn_cast<CXXRecordDecl>(rt->getDecl());
+    return rd != nullptr && !isa<ClassTemplateSpecializationDecl>(rd) && !rd->hasDefinition() && !rd->isUnion();
   }
 
   // Når ett objekt av typen `from` klassen `target` genom fält (också
@@ -8823,6 +8841,8 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
   if (!pointee.isNull() && (ret->isLValueReferenceType() || ret->isPointerType()) && pointee.isConstQualified()) {
     if (const auto* md = dyn_cast<CXXMethodDecl>(&fd); md != nullptr && md->isInstance() && !md->isConst()) {
       if (stop("return type " + types.typeName(ret) + " needs a const method")) return first;
+    } else if (ret->isPointerType() && TypeRules::opaqueClass(pointee) && !pointee.isVolatileQualified()) {
+      // STN-181: `const T*` to a class without a definition in the unit.
     } else if (auto w = types.whyNotValue(pointee.getUnqualifiedType())) {
       if (stop("return type " + types.typeName(ret) + *w)) return first;
     }
