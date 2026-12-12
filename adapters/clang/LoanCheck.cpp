@@ -5009,6 +5009,19 @@ class LoanChecker {
     return spec != nullptr && spec->getSpecializedTemplate()->getName() == "array" && rd.isInStdNamespace();
   }
 
+  // STN-89: begin() and end() on a std::array<T, 0> are the same position,
+  // which no step may leave ([array.zero]); the model treats them as a
+  // pointer that may be null (libstdc++ gives nullptr).
+  static bool emptyArrayPosition(const Expr* e) {
+    const auto* mc = dyn_cast<CXXMemberCallExpr>(e->IgnoreParenImpCasts());
+    const CXXMethodDecl* m = mc != nullptr ? mc->getMethodDecl() : nullptr;
+    if (m == nullptr || !mc->getType()->isPointerType() || !fixedSize(*m->getParent()) ||
+        nonEmptyStdArray(*m->getParent()))
+      return false;
+    std::string n = m->getNameAsString();
+    return n == "begin" || n == "end" || n == "cbegin" || n == "cend";
+  }
+
   void constructEmptiness(const CXXConstructExpr* c, State& s) {
     if (!containsUnique(c->getType())) return;
     Place t = tempPlace(c);
@@ -5368,6 +5381,7 @@ class LoanChecker {
       // Också operatorer (unique_ptr::operator->: tomheten följs för sig,
       // STN-89). En statisk medlemsfunktion är en fri funktion
       // (char_traits::find ger null när tecknet saknas).
+      if (emptyArrayPosition(call)) return Null::maybe;
       if (const auto* m = dyn_cast<CXXMethodDecl>(callee); m != nullptr && m->isInstance()) {
         // data() är null för en tom vektor, vy eller span ([vector.data],
         // [string.view.cons], [span.cons]); en sträng har alltid sin NUL
@@ -5554,6 +5568,40 @@ class LoanChecker {
       for (const Place& a : assumed) recordRequire(a, false);
       s.full.insert(p);
     }
+  }
+
+  // STN-89: a step on a std iterator pointer (STN-39), `++it`, `--it`,
+  // `it += n`, `it - n`, with an offset that is not the constant 0: the
+  // stepped pointer. `nullptr + n` is undefined for n != 0 ([expr.add]/4).
+  const Expr* steppedIterator(const Stmt* st) const {
+    ASTContext& ast = fd_.getASTContext();
+    auto zero = [&](const Expr* n) {
+      Expr::EvalResult r;
+      return !n->isValueDependent() && n->EvaluateAsInt(r, ast) && r.Val.getInt() == 0;
+    };
+    const Expr* p = nullptr;
+    const Expr* n = nullptr;
+    if (const auto* u = dyn_cast<UnaryOperator>(st); u != nullptr && u->isIncrementDecrementOp())
+      p = u->getSubExpr();
+    else if (const auto* b = dyn_cast<BinaryOperator>(st);
+             b != nullptr && (b->isAdditiveOp() || b->getOpcode() == BO_AddAssign || b->getOpcode() == BO_SubAssign)) {
+      bool left = b->getLHS()->getType()->isPointerType();
+      p = left ? b->getLHS() : b->getRHS();
+      n = left ? b->getRHS() : b->getLHS();
+      if (!n->getType()->isIntegerType() || zero(n)) return nullptr;
+    }
+    if (p == nullptr || !isStdIteratorPointer(p->getType())) return nullptr;
+    return p;
+  }
+
+  void stepPointer(const Expr* e, const Stmt* at, const State& s) {
+    const Expr* x = e->IgnoreParenImpCasts();
+    std::vector<Place> assumed;
+    if (pointerNull(x, s, &assumed) == Null::maybe) {
+      const VarDecl* v = localPointer(x);
+      return fail(at, "steps " + (v != nullptr ? name(v) : std::string("a pointer")) + ", which may be null");
+    }
+    for (const Place& p : assumed) recordRequire(p, false);  // STN-112: krav vid ingången
   }
 
   // *b, b->x: en lokal pekare som kan vara null; p.get()->x: p kan vara tom.
@@ -5804,6 +5852,9 @@ class LoanChecker {
     if (l == nullptr) return std::nullopt;
     if (r->isNullPointerConstant(ast, Expr::NPC_ValueDependentIsNotNull)) return NullTest{l, ne};
     if (l->isNullPointerConstant(ast, Expr::NPC_ValueDependentIsNotNull)) return NullTest{r, ne};
+    // `it != a.end()` on a std::array<T, 0>: the end is the null of the model.
+    if (emptyArrayPosition(r)) return NullTest{l, ne};
+    if (emptyArrayPosition(l)) return NullTest{r, ne};
     return std::nullopt;
   }
 
@@ -5970,6 +6021,7 @@ class LoanChecker {
     if (const auto* u = dyn_cast<UnaryOperator>(st); u != nullptr && u->getOpcode() == UO_Deref)
       derefPointer(u->getSubExpr(), st, s);
     if (const auto* m = dyn_cast<MemberExpr>(st); m != nullptr && m->isArrow()) derefPointer(m->getBase(), st, s);
+    if (const Expr* stepped = steppedIterator(st)) stepPointer(stepped, st, s);
     if (const auto* il = dyn_cast<InitListExpr>(st)) listEmptiness(il, s);
     if (const auto* ds = dyn_cast<DeclStmt>(st)) {
       for (const Decl* d : ds->decls()) {

@@ -1311,7 +1311,13 @@ container's own `iterator` or `const_iterator` (std::array<T, N>::iterator
 is `T*`) may be stepped as an iterator class is: `++it`, `--it`, `it += n`,
 `it -= n`, `it + n`, `it - n` with an integer n. The result borrows what it
 borrows and is null only if it is; whether the position exists is a range
-question for Silver. This holds also for a parameter of such a type, an
+question for Silver. A step whose n is not the constant 0 is checked for
+null as a dereference is (STN-89): stepping a pointer that may be null
+(`It it{}; ++it;`) is rejected ([expr.add]/4), and a parameter that is
+stepped is required non-null. begin() and end() of a std::array<T, 0> are
+the same position, which no step may leave ([array.zero]): the model takes
+them as a pointer that may be null, and a comparison with them (`it !=
+a.end()`) is a null test. This holds also for a parameter of such a type, an
 observing pointer (STN-112) whose argument STN-167 restricts. Other pointers
 (a parameter of another pointer type, `&x`, `data()`) keep the rule. Operations of [[gsl::Pointer]] std types
 are not recorded as callees; their effects are summaries (STN-62).

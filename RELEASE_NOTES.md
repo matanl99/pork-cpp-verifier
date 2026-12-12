@@ -15,6 +15,10 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 - An iterator over `std::array<D, N>` converted to an iterator over
   `std::array<B, N>`, B a base of D, is no position: stepping it is
   undefined (STN-167).
+- A step on a std iterator pointer that may be null is rejected, as a
+  dereference is: `It it{}; ++it;`, and `++` from `begin()` of a
+  `std::array<T, 0>`. A stepped parameter is required non-null (STN-39,
+  STN-89).
 
 ### Silver
 
