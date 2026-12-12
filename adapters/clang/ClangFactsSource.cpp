@@ -1150,35 +1150,6 @@ class Visitor : public RecursiveASTVisitor<Visitor> {
 };
 
 class Consumer : public SemaConsumer {
-  // SLV-19: a member of a class template is instantiated only where it is
-  // used, and nothing calls pork_invariant. Without its body Silver can
-  // neither assume nor check the invariant of Box<int>. Instantiate it,
-  // and what it calls, in every specialization the program has, as an
-  // explicit instantiation would. An invariant that does not compile for
-  // a specialization is a compilation error.
-  void instantiateInvariants(ASTContext& ctx) {
-    if (sema_ == nullptr) return;
-    struct Specializations : RecursiveASTVisitor<Specializations> {
-      std::vector<ClassTemplateSpecializationDecl*> out;
-      bool shouldVisitTemplateInstantiations() const { return true; }
-      bool VisitClassTemplateSpecializationDecl(ClassTemplateSpecializationDecl* rd) {
-        if (rd->isThisDeclarationADefinition() && !rd->isDependentContext()) out.push_back(rd);
-        return true;
-      }
-    } found;
-    found.TraverseDecl(ctx.getTranslationUnitDecl());
-    bool any = false;
-    for (ClassTemplateSpecializationDecl* rd : found.out)
-      for (CXXMethodDecl* m : rd->methods())
-        if (!m->hasBody() && m->getTemplateInstantiationPattern() != nullptr &&
-            hasAnnotation(*m, "pork::invariant")) {
-          sema_->InstantiateFunctionDefinition(m->getLocation(), m, /*Recursive=*/true,
-                                               /*DefinitionRequired=*/false, /*AtEndOfTU=*/true);
-          any = true;
-        }
-    if (any) sema_->PerformPendingInstantiations();
-  }
-
   // STN-173: en trust-rad `view U S` som U bryter mot är ett fel.
   void checkViewLines(ASTContext& ctx) {
     struct Records : RecursiveASTVisitor<Records> {
@@ -1211,11 +1182,14 @@ class Consumer : public SemaConsumer {
         compiler_(compiler), names_(names) {}
   void InitializeSema(Sema& sema) override { sema_ = &sema; }
   void ForgetSema() override { sema_ = nullptr; }
-  // SLV-19: queue the invariant of a specialization as soon as the class is
-  // instantiated. Sema instantiates what is queued at the end of the unit,
-  // before it looks for unused functions, so a helper that only the
-  // invariant calls counts as used (-Wunused-function), as with an explicit
-  // instantiation. instantiateInvariants stays for what is not queued here.
+  // SLV-19: a member of a class template is instantiated only where it is
+  // used, and nothing calls pork_invariant; without its body Silver can
+  // neither assume nor check the invariant of Box<int>. Queue it as soon as
+  // a specialization is instantiated. Sema instantiates what is queued (and
+  // what that needs) at the end of the unit, before it looks for unused
+  // functions, so a helper that only the invariant calls counts as used
+  // (-Wunused-function), as with an explicit instantiation. An invariant
+  // that does not compile for a specialization is a compilation error.
   void HandleTagDeclDefinition(TagDecl* d) override {
     auto* rd = dyn_cast<ClassTemplateSpecializationDecl>(d);
     if (sema_ == nullptr || rd == nullptr || rd->isDependentContext()) return;
@@ -1226,8 +1200,6 @@ class Consumer : public SemaConsumer {
   void HandleTranslationUnit(ASTContext& ctx) override {
     // Efter ett kompileringsfel är AST:n ofullständig (typer saknas): den
     // analyseras inte, och körningen slutar med "compilation failed".
-    if (ctx.getDiagnostics().hasErrorOccurred()) return;
-    instantiateInvariants(ctx);
     if (ctx.getDiagnostics().hasErrorOccurred()) return;
     checkViewLines(ctx);
     if (ctx.getDiagnostics().hasErrorOccurred()) return;
