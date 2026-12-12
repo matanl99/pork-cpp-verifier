@@ -1116,13 +1116,15 @@ class TypeRules {
       // inte i en objekttyp som inte är en värdetyp (en polymorf klass).
       if (f->getType()->isPointerType()) {
         if (auto w = whyNotOwningField(*f, *rd)) {
-          // Skälet att ett const T*-fält inte är observerande (en graf).
-          // Med icke-const mål är skälet att fältet inte äger (STN-106)
-          // det som säger mest (klassen ser ut som en ägare).
+          // what stops the field as observing (STN-172: the target is
+          // no object type, a graph, ...) comes first. STN-106 (why it does
+          // not own) when that says nothing, or when the class deletes a
+          // non-const T* field: then it tries to own it (RAII), and that is
+          // what to fix.
           if (owning_.problem(*f) != std::nullopt)
             if (auto ow = whyNotObservingField(*f, *rd))
               return field + " has type " + typeName(f->getType()) +
-                     (f->getType()->getPointeeType().isConstQualified() ? *ow : *w);
+                     (ow->empty() || ownershipAttempt(*f, *rd) ? *w : *ow);
           if (owning_.problem(*f) == std::nullopt)
             return field + " has type " + typeName(f->getType()) + *w;
         }
@@ -1531,9 +1533,9 @@ class TypeRules {
         if (auto w = whyNotOwningField(*o.field, *rd)) {
           if (owning_.problem(*o.field) == std::nullopt)
             return field + " has type " + typeName(o.type()) + *w;
-          if (auto ow = whyNotObservingField(*o.field, *rd))
+          if (auto ow = whyNotObservingField(*o.field, *rd))  // as above
             return field + " has type " + typeName(o.type()) +
-                   (o.field->getType()->getPointeeType().isConstQualified() ? *ow : *w);
+                   (ow->empty() || ownershipAttempt(*o.field, *rd) ? *w : *ow);
         }
         continue;
       }
@@ -1622,6 +1624,11 @@ class TypeRules {
       for (QualType arg : typeArguments(*spec))
         if (graphReaches(arg, target, seen)) return true;
     return false;
+  }
+
+  // a class that deletes its non-const T* field tries to own it.
+  static bool ownershipAttempt(const FieldDecl& f, const CXXRecordDecl& rd) {
+    return !f.getType()->getPointeeType().isConstQualified() && deletesField(f, rd);
   }
 
   // Ett delete-uttryck på fältet i någon av klassens medlemsfunktioner.

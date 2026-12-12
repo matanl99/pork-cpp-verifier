@@ -3338,6 +3338,14 @@ pointer (STN-39, STN-62).
 Bronze does not follow such fields (the function is not computed), and
 Silver does not translate them yet (`not silver: cannot translate to C:
 type const T * is not supported`).
+When a pointer field is neither owning (STN-106) nor observing, the reason
+shall name what stops it as observing first: the target's type and what
+makes it no object type, with the same chain as other type reasons
+(`field 'g_' of Cleaner has type Graph * (field 'next' of Graph has type
+Graph * (Graph reaches Graph: a link in a graph, not a loan, STN-172))`).
+The condition of STN-106 that fails comes first only when that says
+nothing, or when the class deletes a non-const `T*` field, an attempt to
+own it.
 
 STN-173  User view types  [allows]
 A trust file line `view U S`, where U is a class or class template of the

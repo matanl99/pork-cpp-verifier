@@ -14,7 +14,7 @@ class Named {
   // expect: stone
   int number() const { return n_; }
   // rules: STN-179
-  // expect: not-stone: member of non-object type Named (field 'up_' of Named has type Named *)
+  // expect: not-stone: member of non-object type Named (field 'up_' of Named has type Named * (Named reaches Named: a link in a graph, not a loan, STN-172))
   const Named* up() const { return up_; }
 
  private:
@@ -134,7 +134,7 @@ class Two {
   // expect: stone
   int count() const { return n_; }
   // rules: STN-179
-  // expect: not-stone: member of non-object type Two (field 'a_' of Two has type Two *)
+  // expect: not-stone: member of non-object type Two (field 'a_' of Two has type Two * (Two reaches Two: a link in a graph, not a loan, STN-172))
   bool has_second() const { return b_ != nullptr; }
 
  private:
@@ -192,7 +192,7 @@ class Deep {
 
 // Callers still see the bad field (STN-179 is about the method only).
 // rules: STN-179
-// expect: not-stone: parameter 'n' has type const Named & (field 'up_' of Named has type Named *)
+// expect: not-stone: parameter 'n' has type const Named & (field 'up_' of Named has type Named * (Named reaches Named: a link in a graph, not a loan, STN-172))
 int by_ref(const Named& n) { return n.number(); }
 
 #ifdef PORK_RUN
