@@ -40,19 +40,22 @@ inline bool mirrored(const clang::Expr* x, const clang::Expr* y, const clang::Pa
   return false;
 }
 
-// Operatorn i en egen jämförare `return a OP b;` med OP <=, >=, == eller !=
-// mellan speglade uttryck, annars inget.
-inline std::optional<std::string> nonStrictBody(const clang::FunctionDecl* fd) {
-  if (fd == nullptr) return std::nullopt;
-  if (const clang::FunctionDecl* def = fd->getDefinition()) fd = def;
-  if (fd->getNumParams() != 2 || fd->getBody() == nullptr) return std::nullopt;
-  const auto* body = llvm::dyn_cast<clang::CompoundStmt>(fd->getBody());
-  if (body == nullptr || body->size() != 1) return std::nullopt;
-  const auto* ret = llvm::dyn_cast<clang::ReturnStmt>(body->body_front());
-  if (ret == nullptr || ret->getRetValue() == nullptr) return std::nullopt;
-  const clang::Expr* e = ret->getRetValue()->IgnoreParenImpCasts();
+// A body for which comp(x, x) holds for every x (so comp is not irreflexive):
+// `true`, a <= b, a >= b, a == b, !(b < a), !(a > b) (and mirrored) between
+// mirrored operands, or an `||` with such a side (`a < b || a == b`).
+inline std::optional<std::string> reflexiveExpr(const clang::Expr* e, const clang::ParmVarDecl* a,
+                                                const clang::ParmVarDecl* b) {
+  e = e->IgnoreParenImpCasts();
+  if (const auto* t = llvm::dyn_cast<clang::CXXBoolLiteralExpr>(e)) {
+    if (t->getValue()) return std::string("always true");
+    return std::nullopt;
+  }
+  if (const auto* bo = llvm::dyn_cast<clang::BinaryOperator>(e); bo != nullptr && bo->getOpcode() == clang::BO_LOr) {
+    if (auto l = reflexiveExpr(bo->getLHS(), a, b)) return "an || with " + *l;
+    if (auto r = reflexiveExpr(bo->getRHS(), a, b)) return "an || with " + *r;
+    return std::nullopt;
+  }
   const clang::Expr *l = nullptr, *r = nullptr;
-  std::string op;
   // `!(b < a)` is a <= b, `!(a > b)` too (and >= for the others).
   if (const auto* un = llvm::dyn_cast<clang::UnaryOperator>(e); un != nullptr && un->getOpcode() == clang::UO_LNot) {
     const clang::Expr* in = un->getSubExpr()->IgnoreParenImpCasts();
@@ -65,33 +68,52 @@ inline std::optional<std::string> nonStrictBody(const clang::FunctionDecl* fd) {
              (oc->getOperator() == clang::OO_Less || oc->getOperator() == clang::OO_Greater))
       l = oc->getArg(0), r = oc->getArg(1), less = oc->getOperator() == clang::OO_Less;
     if (l == nullptr) return std::nullopt;
-    const clang::ParmVarDecl* a = fd->getParamDecl(0);
-    const clang::ParmVarDecl* b = fd->getParamDecl(1);
-    // comp(x, x) is !(x < x): true for every x, so never irreflexive.
     if (mirrored(l, r, a, b)) return std::string(less ? "!(a < b), that is a >= b" : "!(a > b), that is a <= b");
     if (mirrored(l, r, b, a)) return std::string(less ? "!(b < a), that is a <= b" : "!(b > a), that is a >= b");
     return std::nullopt;
   }
+  std::string op;
   if (const auto* bo = llvm::dyn_cast<clang::BinaryOperator>(e)) {
     switch (bo->getOpcode()) {
-      case clang::BO_LE: case clang::BO_GE: case clang::BO_EQ: case clang::BO_NE: break;
+      case clang::BO_LE: case clang::BO_GE: case clang::BO_EQ: break;
       default: return std::nullopt;
     }
     l = bo->getLHS(), r = bo->getRHS(), op = bo->getOpcodeStr().str();
   } else if (const auto* oc = llvm::dyn_cast<clang::CXXOperatorCallExpr>(e); oc != nullptr && oc->getNumArgs() == 2) {
     switch (oc->getOperator()) {
-      case clang::OO_LessEqual: case clang::OO_GreaterEqual: case clang::OO_EqualEqual: case clang::OO_ExclaimEqual:
-        break;
+      case clang::OO_LessEqual: case clang::OO_GreaterEqual: case clang::OO_EqualEqual: break;
       default: return std::nullopt;
     }
     l = oc->getArg(0), r = oc->getArg(1), op = clang::getOperatorSpelling(oc->getOperator());
   } else {
     return std::nullopt;
   }
-  const clang::ParmVarDecl* a = fd->getParamDecl(0);
-  const clang::ParmVarDecl* b = fd->getParamDecl(1);
   if (!mirrored(l, r, a, b) && !mirrored(l, r, b, a)) return std::nullopt;
   return "a " + op + " b";
+}
+
+// Den egna jämförarens kropp `return E;` när E inte är en strikt svag
+// ordning till formen: reflexive (above), or a != b (not asymmetric).
+inline std::optional<std::string> nonStrictBody(const clang::FunctionDecl* fd) {
+  if (fd == nullptr) return std::nullopt;
+  if (const clang::FunctionDecl* def = fd->getDefinition()) fd = def;
+  if (fd->getNumParams() != 2 || fd->getBody() == nullptr) return std::nullopt;
+  const auto* body = llvm::dyn_cast<clang::CompoundStmt>(fd->getBody());
+  if (body == nullptr || body->size() != 1) return std::nullopt;
+  const auto* ret = llvm::dyn_cast<clang::ReturnStmt>(body->body_front());
+  if (ret == nullptr || ret->getRetValue() == nullptr) return std::nullopt;
+  const clang::ParmVarDecl* a = fd->getParamDecl(0);
+  const clang::ParmVarDecl* b = fd->getParamDecl(1);
+  const clang::Expr* e = ret->getRetValue()->IgnoreParenImpCasts();
+  if (auto r = reflexiveExpr(e, a, b)) return r;
+  const clang::Expr *l = nullptr, *r = nullptr;
+  if (const auto* bo = llvm::dyn_cast<clang::BinaryOperator>(e); bo != nullptr && bo->getOpcode() == clang::BO_NE)
+    l = bo->getLHS(), r = bo->getRHS();
+  else if (const auto* oc = llvm::dyn_cast<clang::CXXOperatorCallExpr>(e);
+           oc != nullptr && oc->getNumArgs() == 2 && oc->getOperator() == clang::OO_ExclaimEqual)
+    l = oc->getArg(0), r = oc->getArg(1);
+  if (l != nullptr && (mirrored(l, r, a, b) || mirrored(l, r, b, a))) return std::string("a != b");
+  return std::nullopt;
 }
 
 inline std::optional<std::string> nonStrictClosure(const clang::CXXRecordDecl* rd);

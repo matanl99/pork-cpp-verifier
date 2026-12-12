@@ -51,3 +51,37 @@ void by_negation(std::vector<int>& v) { std::sort(v.begin(), v.end(), NotAbove{}
 // rules: STN-177
 // expect: stone: assuming
 void by_template(std::vector<int>& v) { std::sort(v.begin(), v.end(), Under{}); }
+
+struct Within {
+  // rules: STN-177
+  // expect: stone
+  bool operator()(int a, int b) const { return a < b || a == b; }
+};
+struct Always {
+  // rules: STN-177
+  // expect: stone
+  bool operator()(int, int) const { return true; }
+};
+struct Strict {
+  // rules: STN-177
+  // expect: stone
+  bool operator()(int lhs, int rhs) const { return lhs < rhs; }
+};
+struct StrictChild : Strict {};
+
+// rules: STN-177
+// expect: not-stone: (an || with a == b), which is not a strict weak ordering
+void by_within(std::vector<int>& v) { std::sort(v.begin(), v.end(), Within{}); }
+
+// rules: STN-177
+// expect: not-stone: (always true), which is not a strict weak ordering
+void by_always(std::vector<int>& v) { std::sort(v.begin(), v.end(), Always{}); }
+
+// rules: STN-177
+// expect: not-stone: with the comparator 'AtMost::operator()' (a <= b)
+void nth_by_child(std::vector<int>& v) { std::nth_element(v.begin(), v.begin(), v.end(), AtMostChild{}); }
+
+// An inherited strict order keeps its assumption.
+// rules: STN-177
+// expect: stone: assuming
+void by_strict_child(std::vector<int>& v) { std::sort(v.begin(), v.end(), StrictChild{}); }

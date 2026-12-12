@@ -17,7 +17,7 @@ struct NotAfter {
 struct Before {
   // rules: STN-177
   // expect: stone
-  bool operator()(int a, int b) const { return a < b; }
+  bool operator()(int lhs, int rhs) const { return lhs < rhs; }
 };
 
 // rules: STN-177

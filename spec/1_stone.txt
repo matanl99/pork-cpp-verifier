@@ -567,7 +567,8 @@ generic, as an argument or as the comparator type of a container) whose body
 is only `return a OP b;` with OP one of <=, >=, == and !=, where the operands
 are the two parameters or the same member of each (`a.level <= b.level`),
 shall be rejected the same way: comp(x, x) holds for it. So shall
-`return !(b < a);` and `!(a > b)` (a <= b) and their mirror images (a >= b).
+`return !(b < a);` and `!(a > b)` (a <= b) and their mirror images (a >= b),
+`return true;`, and an `||` with such a side (`a < b || a == b`).
 The function that compares is a function, every instance of a lambda's call
 operator, or the call operator of a function object class as name lookup
 finds it (in a base, through a using-declaration, every instance of a
