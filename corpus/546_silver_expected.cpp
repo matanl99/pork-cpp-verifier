@@ -151,3 +151,31 @@ int ref_write(int x) {
   v = 7;
   return 70 / *r;
 }
+
+// Conversion between std::expected types: the value or the error converted.
+// rules: SLV-113
+// expect: silver: assuming
+long widened(int x) {
+  std::expected<long, long> w = half(x);
+  if (!w) return 10 / (w.error() % 2);
+  return *w * 3'000'000'000L;
+}
+
+// A value converted to a narrower type keeps the checks of the conversion
+// (float to int out of range is undefined).
+// rules: SLV-113
+// expect: stone: not silver: float
+int narrowed(double d) {
+  std::expected<double, int> a = d;
+  std::expected<int, int> b = a;
+  return b.value_or(0);
+}
+
+// Assignment from another std::expected type.
+// rules: SLV-113
+// expect: silver: assuming
+long reassigned_from_int(int x) {
+  std::expected<long, int> w = 0L;
+  if (x > 100) w = half(x);
+  return w ? *w : 9 / w.error();
+}

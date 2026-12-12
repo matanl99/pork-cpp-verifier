@@ -2907,11 +2907,30 @@ class Translator {
       TRY(e, convertedValue(unexpectedSpec(a->getType())->getTemplateArgs()[0].getAsType(), expectedError(spec), err));
       return "(" + name + "){.has = 0, .e = " + e + "}";
     }
-    if (expectedSpec(a->getType()) != nullptr)
-      return fail("std::expected converted from another std::expected (not translated yet)");
+    if (expectedSpec(a->getType()) != nullptr) return expectedConverted(a, spec);
     if (vt->isVoidType()) return fail("constructor of " + recordName(spec) + " with these arguments");
     TRY(v, convertedTo(a, vt));
     return "(" + name + "){.has = 1, .v = " + v + "}";
+  }
+
+  // An expected<T, E> from an expected<U, G> ([expected.object.cons]): the
+  // value or the error converted, each with its own checks on its own path.
+  Text expectedConverted(const Expr* from, const ClassTemplateSpecializationDecl& to) {
+    const auto* src = expectedSpec(from->getType());
+    QualType fv = expectedValue(*src), tv = expectedValue(to);
+    if (fv->isVoidType() != tv->isVoidType()) return fail("std::expected converted between void and a value");
+    TRY(name, cType(ctx_.getCanonicalTagType(&to)));
+    TRY(x, expr(from));
+    std::string t = "pork_xc" + std::to_string(++loops_);
+    TRY(e, convertedValue(expectedError(*src), expectedError(to), t + ".e"));
+    std::string value = "(" + name + "){.has = 1}";
+    if (!tv->isVoidType()) {
+      TRY(v, convertedValue(fv, tv, t + ".v"));
+      value = "(" + name + "){.has = 1, .v = " + v + "}";
+    }
+    TRY(srcName, cType(from->getType().getNonReferenceType()));
+    return "({ " + srcName + " " + t + " = " + x + "; " + t + ".has ? " + value + " : (" + name +
+           "){.has = 0, .e = " + e + "}; })";
   }
 
   Text expectedCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first,
@@ -2969,7 +2988,10 @@ class Translator {
         return "(" + o + " = (" + name + "){.has = 0, .e = " + e + "})";
       }
       if (const auto* from = expectedSpec(a->getType())) {
-        if (from != &spec) return fail("assignment from another std::expected (not translated yet)");
+        if (from != &spec) {
+          TRY(x, expectedConverted(a, spec));
+          return "(" + o + " = " + x + ")";
+        }
         TRY(x, movedValue(a));
         return "(" + o + " = " + x + ")";
       }

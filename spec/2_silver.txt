@@ -1235,8 +1235,10 @@ std::exception (STN-175); value_or(d) gives the value or d converted to T.
 Assignment from a T, a std::unexpected or the same std::expected on a path
 replaces it. A local reference to *x, x.value() or x.error() of a
 std::expected on a path refers to its value or error, with the same check
-where it is bound. Other members, conversions between different std::expected
-types and operator-> on a temporary are not translated.
+where it is bound. A std::expected<T, E> made or assigned from a std::expected<U, G>
+has U's value converted to T or G's error converted to E (SLV-71), each with
+its checks only on its own path. Other members, conversions between void
+and a value, and operator-> on a temporary are not translated.
 
 SLV-114  std::format as an unknown string
 std::format(fmt, args...) with a literal format string, a std::string
