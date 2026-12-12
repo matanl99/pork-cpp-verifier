@@ -154,6 +154,22 @@ class TrustedDecl {
   TrustedDecl* up_ = nullptr;
 };
 
+// The same in a class template: the trust line names the member without the
+// template's arguments, as for any call to it.
+template <class T>
+class TrustedInTemplate {
+ public:
+  // rules: STN-180
+  // expect: not-stone: member of non-object type TrustedInTemplate<int>
+  void set(int n) { n_ = n; }
+  T raw() const;
+
+ private:
+  int n_ = 0;
+  TrustedInTemplate* up_ = nullptr;
+};
+template class TrustedInTemplate<int>;
+
 // A trusted friend (condition 5).
 class TrustedFriend {
  public:

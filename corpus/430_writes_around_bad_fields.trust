@@ -2,6 +2,7 @@ type std::vector
 type std::allocator
 std::vector::push_back
 TrustedDecl::raw
+TrustedInTemplate::raw
 fields Tagged
 fields Buf2
 fields Pusher
@@ -11,6 +12,7 @@ fields Prot
 fields TrustedMember
 fields TrustedFriend
 fields TrustedDecl
+fields TrustedInTemplate
 fields FriendClass
 fields Locked
 fields Base

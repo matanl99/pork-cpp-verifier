@@ -8863,7 +8863,11 @@ bool hasTrustedAccess(const CXXRecordDecl& rd, const TrustList& trust) {
       if (fd == nullptr) return false;
       for (const FunctionDecl* r : fd->redecls())
         if (hasAnnotation(*r, "pork::trusted")) return true;
-      return trust.trustsFunction(fd->getQualifiedNameAsString());
+      // The names the classification matches trust lines against: a member
+      // of a class template is `lib::Table::get`, not `lib::Table<int>::get`.
+      std::string alias = trustAlias(*fd);
+      return trust.trustsFunction(fd->getQualifiedNameAsString()) || trust.trustsFunction(trustName(*fd)) ||
+             (!alias.empty() && trust.trustsFunction(alias));
     }
     bool VisitFunctionDecl(FunctionDecl* fd) {
       found = found || trusted(fd);
