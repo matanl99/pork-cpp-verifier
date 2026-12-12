@@ -5895,7 +5895,9 @@ class Checker {
     bool ok = true;
     std::function<void(const Stmt*)> scan = [&](const Stmt* s) {
       if (s == nullptr || !ok) return;
-      if (isa<LambdaExpr, CXXNewExpr, CXXThrowExpr, StmtExpr>(s)) ok = false;
+      // A parameter, a local or *this in the initializer of a static local:
+      // the value of the first call, kept for every later one (hidden state).
+      if (isa<LambdaExpr, CXXNewExpr, CXXThrowExpr, StmtExpr, CXXThisExpr>(s)) ok = false;
       const FunctionDecl* fd = nullptr;
       if (const auto* c = dyn_cast<CallExpr>(s)) fd = c->getDirectCallee();
       if (const auto* c = dyn_cast<CXXConstructExpr>(s)) fd = c->getConstructor();
@@ -5903,8 +5905,8 @@ class Checker {
           (fd == nullptr || !fd->getASTContext().getSourceManager().isInSystemHeader(fd->getLocation())))
         ok = false;
       if (const auto* dr = dyn_cast<DeclRefExpr>(s))
-        if (const auto* v = dyn_cast<VarDecl>(dr->getDecl()); v != nullptr && !v->hasLocalStorage() && !v->isConstexpr())
-          ok = false;  // another global: its order is not known
+        if (const auto* v = dyn_cast<VarDecl>(dr->getDecl()); v != nullptr && !v->isConstexpr())
+          ok = false;  // another global (its order is not known), or a parameter or local
       for (const Stmt* k : s->children()) scan(k);
     };
     scan(init);
