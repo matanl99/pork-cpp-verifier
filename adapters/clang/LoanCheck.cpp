@@ -4377,6 +4377,27 @@ class LoanChecker {
     return true;
   }
 
+  // over units, a reference argument to a function of the
+  // program's own without a definition here, that holds an owner which may be
+  // empty: assumed to require nothing of it, as a condition on the callee's
+  // summary (the core checks it). The call may still leave it anything.
+  bool nothingRequiredAssumption(const Expr* call, const FunctionDecl* fd, const Operand& o, std::size_t index,
+                                 const Place& m) {
+    if (kept_ == nullptr || fd == nullptr || o.object || !isa<CallExpr>(call)) return false;
+    if (inStd(*fd) || sm_.isInSystemHeader(fd->getLocation()) || fd->getDefinition() != nullptr) return false;
+    if (const auto* md = dyn_cast<CXXMethodDecl>(fd); md != nullptr && md->isVirtual()) return false;
+    if (index >= fd->getNumParams()) return false;
+    QualType t = fd->getParamDecl(static_cast<unsigned>(index))->getType();
+    if (!t->isLValueReferenceType()) return false;
+    std::pair<const Expr*, unsigned> key{call, static_cast<unsigned>(index)};
+    if (!kept_->all && !kept_->allowed.contains(key)) return false;
+    kept_->used.emplace(key, KeptOwnerCall{fd, static_cast<unsigned>(index),
+                                           "'" + text(m) + "', which may be empty, is passed to '" + calleeName(fd) +
+                                               "', defined in another unit, which",
+                                           true});
+    return true;
+  }
+
   // std::unique_ptr, or std::shared_ptr (STN-88): an owning pointer whose
   // emptiness STN-89 follows.
   static bool isUniquePtr(QualType t) {
@@ -5135,7 +5156,9 @@ class LoanChecker {
     bool observer = isa_and_nonnull<CXXMethodDecl>(fd) &&
                     (rule.effect == Effect::reads || rule.effect == Effect::access) && !rule.origin.empty();
     std::string name = calleeName(fd);
-    for (const Operand& o : ops) {
+    const std::size_t firstArg = !ops.empty() && ops.front().object ? 1 : 0;
+    for (std::size_t k = 0; k < ops.size(); ++k) {
+      const Operand& o = ops[k];
       bool objectPointer = o.object && o.e->getType()->isPointerType();
       QualType t = objectPointer ? o.e->getType()->getPointeeType() : o.e->getType().getNonReferenceType();
       bool loanBearing = operandLoanBearing(o);
@@ -5151,11 +5174,17 @@ class LoanChecker {
         for (const PlaceRef& r : operandPlaces(o, s)) reached.push_back(norm(r.place));
       else
         reached.push_back(tempPlace(o.e));
-      for (const Place& m : reached) {
-        if (anyEmpty(m, s))
+      bool assumed = false;
+      for (const Place& m : reached)
+        if (anyEmpty(m, s)) {
+          if (k >= firstArg && byReference(o) && nothingRequiredAssumption(call, fd, o, k - firstArg, m)) {
+            assumed = true;
+            break;
+          }
           return fail(call, "passes '" + text(m) + "', which may be empty, to '" + name + "'");
-        recordRequire(m, true);
-      }
+        }
+      if (assumed) continue;
+      for (const Place& m : reached) recordRequire(m, true);
     }
   }
 
@@ -6783,6 +6812,23 @@ std::optional<std::vector<KeptOwnerCall>> LoanContext::checkAssumingKept(const F
   std::vector<KeptOwnerCall> out;
   for (const auto& [key, call] : mode.used)
     if (allowed.contains(key)) out.push_back(call);
+  return out;
+}
+
+std::set<unsigned> LoanContext::unrequiredParams(const FunctionDecl& fd) const {
+  std::set<unsigned> out;
+  auto v = impl_->verdicts.find(&fd);
+  auto it = impl_->summaries.find(&fd);
+  if (v == impl_->verdicts.end() || v->second || it == impl_->summaries.end() || !it->second || !it->second->known)
+    return out;
+  const Summary& s = *it->second;
+  for (unsigned i = 0; i < fd.getNumParams(); ++i) {
+    if (!fd.getParamDecl(i)->getType()->isLValueReferenceType()) continue;
+    auto mentions = [&](const auto& reqs) {
+      return std::ranges::any_of(reqs, [&](const auto& r) { return r.first == i + 1; });
+    };
+    if (!mentions(s.requiresFull) && !mentions(s.requiresAll)) out.insert(i);
+  }
   return out;
 }
 

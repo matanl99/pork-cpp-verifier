@@ -459,6 +459,19 @@ std::map<std::string, Verdict> classify(const FactsMap& facts, const TrustList& 
           break;
         }
       }
+    // the loan model assumed that a callee in another unit requires
+    // nothing of a reference argument that may be empty in part.
+    if (v.at(usr).kind == Kind::stone)
+      for (const FunctionFacts::OutCall& uc : f.unrequiredCalls) {
+        auto it = facts.find(uc.usr);
+        std::string why;
+        if (it == facts.end()) why = uc.what + " is not analysed";
+        else if (!it->second.unrequiredParams.contains(uc.index)) why = uc.what + " may require it non-empty";
+        if (!why.empty()) {
+          v[usr] = Verdict::notStone("loans: " + why);
+          break;
+        }
+      }
   }
   demote(facts, trust, impl, hiddenCode, v);
   collectAssumptions(facts, trust, impl, v);

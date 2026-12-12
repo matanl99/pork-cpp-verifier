@@ -293,6 +293,12 @@ struct FunctionFacts {
   // funktion i en annan enhet behålls (`what` inleder skälet). Godkänt bara om
   // den anropade har index i keptOwners.
   std::vector<OutCall> keptCalls;
+  // the reference parameters (index) whose holdings the
+  // function requires nothing of. unrequiredCalls: calls where the loan model
+  // assumed that of a callee in another unit for an argument that may be
+  // empty in part; accepted only if the callee has index in unrequiredParams.
+  std::set<unsigned> unrequiredParams;
+  std::vector<OutCall> unrequiredCalls;
   // STN-170: `const char*` parameters (index -> name) that the
   // function uses as C strings (written out, or handed on to such a
   // parameter): every caller must pass a C string whose source Stone knows.

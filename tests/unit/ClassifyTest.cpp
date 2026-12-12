@@ -227,6 +227,37 @@ TEST(Classify, OwnerToCalleeNotAnalysedIsNotStone) {
   EXPECT_EQ(run({passesOwner("a", "gone", 0)}).at("usr:a").kind, Verdict::Kind::notStone);
 }
 
+// the loan model assumed that a callee in another unit requires nothing
+// of a reference argument that may be empty in part; the callee's
+// unrequiredParams decide.
+namespace {
+FunctionFacts passesEmpty(const std::string& name, const std::string& callee, unsigned index) {
+  FunctionFacts f = fn(name, {callee});
+  f.unrequiredCalls.push_back(
+      {"usr:" + callee, index, "'s', which may be empty, is passed to '" + callee + "', defined in another unit, which"});
+  return f;
+}
+FunctionFacts requiresNothingOf(const std::string& name, std::set<unsigned> params) {
+  FunctionFacts f = fn(name);
+  f.unrequiredParams = std::move(params);
+  return f;
+}
+}  // namespace
+
+TEST(Classify, EmptyToCalleeThatRequiresNothingIsStone) {
+  EXPECT_EQ(run({passesEmpty("a", "fill", 0), requiresNothingOf("fill", {0})}).at("usr:a"), Verdict::stone());
+}
+
+TEST(Classify, EmptyToCalleeThatRequiresItIsNotStone) {
+  EXPECT_EQ(run({passesEmpty("a", "read", 1), requiresNothingOf("read", {0})}).at("usr:a"),
+            Verdict::notStone("loans: 's', which may be empty, is passed to 'read', defined in another unit, which may "
+                              "require it non-empty"));
+}
+
+TEST(Classify, EmptyToCalleeNotAnalysedIsNotStone) {
+  EXPECT_EQ(run({passesEmpty("a", "gone", 0)}).at("usr:a").kind, Verdict::Kind::notStone);
+}
+
 // wide output on a standard FILE next to byte output on the same FILE
 // anywhere in the analysed program is undefined; the wide side is rejected.
 namespace {

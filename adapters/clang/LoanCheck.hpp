@@ -54,6 +54,10 @@ struct KeptOwnerCall {
   const clang::FunctionDecl* callee = nullptr;
   unsigned index = 0;
   std::string what;
+  // instead, the argument (a reference to what holds owners)
+  // may be empty in part, and the callee was assumed to require nothing of
+  // it; it may leave it anything.
+  bool nothingRequired = false;
 };
 
 // En per översättningsenhet: sammanfattningar av egna funktioner (vad de
@@ -91,6 +95,9 @@ class LoanContext {
   // `std::unique_ptr<T>&`-parametrarna (index) som funktionen enligt sin
   // sammanfattning aldrig lämnar tomma. Efter en godkänd check().
   std::set<unsigned> keptOwnerParams(const clang::FunctionDecl& fd) const;
+  // the parameters (index) of reference type whose holdings
+  // the accepted function requires nothing of (no "requires non-empty").
+  std::set<unsigned> unrequiredParams(const clang::FunctionDecl& fd) const;
 
   struct Impl;
 

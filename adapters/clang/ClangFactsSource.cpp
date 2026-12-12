@@ -1012,7 +1012,8 @@ class Visitor : public RecursiveASTVisitor<Visitor> {
       if (model && !f.local)
         if (auto kept = loanContext_.checkAssumingKept(*fd)) {
           model = std::nullopt;
-          for (const KeptOwnerCall& k : *kept) f.keptCalls.push_back({usrOf(*k.callee), k.index, k.what});
+          for (const KeptOwnerCall& k : *kept)
+            (k.nothingRequired ? f.unrequiredCalls : f.keptCalls).push_back({usrOf(*k.callee), k.index, k.what});
         }
       if (loans_.mode == LoanMode::report) {
         f.loans = model;
@@ -1022,6 +1023,7 @@ class Visitor : public RecursiveASTVisitor<Visitor> {
       if (!f.local && model) f.local = "loans: " + *model;
       if (!f.local) f.requirements = loanContext_.requirements(*fd);
       if (!f.local) f.keptOwners = loanContext_.keptOwnerParams(*fd);
+      if (!f.local) f.unrequiredParams = loanContext_.unrequiredParams(*fd);
     }
     if (translate_ && !f.trusted && !f.local && !f.isConsteval) f.c = translateToC(*fd, *translate_, loanContext_.nonNullParams(*fd));
     // Flödet behövs för Bronze-kraven (BRZ-5) också utan --flow.
