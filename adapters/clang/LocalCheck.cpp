@@ -7,6 +7,7 @@
 #include "OwnException.hpp"
 #include "Dispatch.hpp"
 #include "StdIterator.hpp"
+#include "ArrayPositions.hpp"
 #include "HintAttributes.hpp"
 #include "EnumSwitch.hpp"
 #include "TryPaths.hpp"
@@ -851,6 +852,16 @@ class TypeRules {
     LoanRule rule = libraryRule(*summaries_, &fd);
     for (const auto& [i, j] : rule.intervals)
       if (i == k || j == k) return true;
+    return false;
+  }
+
+  // STN-191: arguments i and j (without the object) are a range [first, last)
+  // in std.txt (interval(i,j)).
+  bool libraryInterval(const FunctionDecl& fd, unsigned i, unsigned j) const {
+    if (summaries_ == nullptr) return false;
+    LoanRule rule = libraryRule(*summaries_, &fd);
+    for (const auto& [x, y] : rule.intervals)
+      if (x == i && y == j) return true;
     return false;
   }
 
@@ -2055,6 +2066,11 @@ bool isTemporary(const Expr* e) {
   return isa<MaterializeTemporaryExpr>(e);
 }
 
+// STN-191: appended to the reason when a pointer into an array is rejected.
+constexpr const char* kArrayFormsHint =
+    " (into an array, Stone permits *(a + k) with a constant k < N, one range of the array given to a std "
+    "function, and for (T* p = a; p != a + N; ++p) reading through p: STN-191)";
+
 // ---------------------------------------------------------------------------
 // Satser och uttryck
 // ---------------------------------------------------------------------------
@@ -2087,6 +2103,14 @@ class Checker {
   void allowMemberRef() { memberRef_ = true; }
   // STN-187: the one declaration in main that copies the command line.
   void allowArgvCopy(const VarDecl* v) { argvCopy_ = v; }
+  // STN-191: the decays and steps of positions in an owned array that stay
+  // inside it (ArrayPositions.hpp).
+  void allowArrayPositions(ArrayPositions p) { positions_ = std::move(p); }
+  // `++p` on a local pointer that starts in an array: the reason names STN-191.
+  bool localPointerFromArray(const Expr* e) const {
+    const VarDecl* v = array_positions::localRef(e);
+    return v != nullptr && v->getInit() != nullptr && array_positions::intoArray(v->getInit(), types_.context());
+  }
   // STN-188: locals that compositionRoots has judged as composition roots.
   // STN-188: the name of a composition root (as the object of a call, or an
   // argument); its class was judged by compositionRoots.
@@ -4723,8 +4747,9 @@ class Checker {
     }
     if (const auto* u = dyn_cast<UnaryOperator>(e); u != nullptr && u->isIncrementDecrementOp()) {
       if (u->getSubExpr()->getType()->isPointerType() &&  // STN-39: ++p är pekararitmetik
-          !isStdIteratorPointer(u->getSubExpr()->getType()))
-        return std::string("pointer arithmetic or ordering: ") + (u->isIncrementOp() ? "++" : "--");
+          !isStdIteratorPointer(u->getSubExpr()->getType()) && !positions_.steps.contains(u))
+        return std::string("pointer arithmetic or ordering: ") + (u->isIncrementOp() ? "++" : "--") +
+               (localPointerFromArray(u->getSubExpr()) ? kArrayFormsHint : "");
       if (auto r = written(u->getSubExpr())) return r;
       if (auto p = pathOf(u->getSubExpr())) noteWrite(*p);
       else noteUnknownWrite();
@@ -6385,11 +6410,15 @@ class Checker {
       // Pekare: bara == och != (nullptr eller samma objekt). Aritmetik och
       // ordning (<, >) är inte lån utan adresser.
       if ((b->getLHS()->getType()->isPointerType() || b->getRHS()->getType()->isPointerType()) &&
-          !b->isEqualityOp() &&
+          !b->isEqualityOp() && !positions_.steps.contains(b) &&
           !(b->isAdditiveOp() && b->getType()->isPointerType() &&
             iteratorStep(b->getLHS()->getType()->isPointerType() ? b->getLHS() : b->getRHS(),
-                         b->getLHS()->getType()->isPointerType() ? b->getRHS() : b->getLHS())))
+                         b->getLHS()->getType()->isPointerType() ? b->getRHS() : b->getLHS()))) {
+        if (b->isAdditiveOp() && b->getType()->isPointerType() &&
+            array_positions::intoArray(b, types_.context()))
+          return "pointer arithmetic or ordering: " + b->getOpcodeStr().str() + kArrayFormsHint;
         return "pointer arithmetic or ordering: " + b->getOpcodeStr().str();
+      }
       // STN-106: `this != &o`, vakten i en godkänd flyttilldelning (formen
       // prövades med klassens typ). Annars är this inget uttryck i Stone.
       if (types_.owning().sanctioned(b))
@@ -6892,6 +6921,9 @@ class Checker {
         // type (`b ? "a" : "b"`) decays as a whole; its branches are such
         // text, and only its conditions run code.
         if (literalChoiceDecay(*c)) return choiceConditions(c->getSubExpr());
+        if (positions_.decays.contains(c)) return pass(c->getSubExpr());  // STN-191
+        if (types_.context().getAsConstantArrayType(c->getSubExpr()->getType()))
+          return std::string("unsupported cast: ") + c->getCastKindName() + kArrayFormsHint;
         return std::string("unsupported cast: ") + c->getCastKindName();
       default:
         return std::string("unsupported cast: ") + c->getCastKindName();
@@ -10837,6 +10869,7 @@ class Checker {
   bool thisReturn_ = false;                // STN-73: return *this som C&
   bool memberRef_ = false;                 // STN-76: T& in i *this
   const VarDecl* argvCopy_ = nullptr;      // STN-187: args(argv, argv + argc) in main
+  ArrayPositions positions_;               // STN-191
   std::set<const VarDecl*> roots_;         // STN-188: composition roots
   std::set<const Expr*> rootConstructs_;   // STN-188: their constructor calls
   bool pointerReturn_ = false;             // se allowPointerReturn
@@ -13113,6 +13146,9 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
   if (thisReturn) checker.allowThisReturn();
   if (memberRef) checker.allowMemberRef();
   if (argvCopy != nullptr) checker.allowArgvCopy(argvCopy);
+  checker.allowArrayPositions(arrayPositions(  // STN-191
+      fd.getBody(), fd.getASTContext(),
+      [&types](const FunctionDecl& f, unsigned i, unsigned j) { return types.libraryInterval(f, i, j); }));
   if (!roots.empty()) checker.allowRoots(std::move(roots));
   if (const auto* md = dyn_cast<CXXMethodDecl>(&fd))  // STN-173
     if (auto v = viewOf(*md->getParent(), types.trust())) {

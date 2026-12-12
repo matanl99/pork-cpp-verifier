@@ -719,6 +719,31 @@ callable that takes its elements by value or `const&` is not affected.
 std::for_each and std::for_each_n are not marked: their function may modify
 the elements through the iterator ([alg.foreach]).
 
+STN-191  Positions in an owned array  [allows]
+A pointer into an array whose length N is in its type (a local, a parameter
+`T (&a)[N]`, a field reached through `.` or `this`, a row `m[k]` with a
+constant k) shall be allowed, as an exception to STN-39, in the forms where
+the position can be seen to stay inside the array ([expr.add]/4); `a` as a
+pointer, `std::begin(a)`, `std::cbegin(a)` are position 0, `std::end(a)`
+and `std::cend(a)` position N, and adding or subtracting a constant moves it,
+within [0, N]:
+  - a position read through, `*(a + k)`, `(a + k)->m`, `*(std::begin(a) + k)`,
+    with 0 <= k < N;
+  - one range of one array given to a std function: two pointer arguments
+    next to each other, positions i <= j of the same array, and no other
+    pointer argument (`std::sort(a, a + 4)`, `std::fill(a + 1, std::end(a) - 1,
+    0)`; not `std::copy(a, a + 4, b)`, whose output Stone cannot bound);
+  - the loop `for (T* p = s; p != e; ++p)` (or `p++`, `e != p`) where s and e
+    are positions i <= j of the same array, T is the element type (const
+    added at most: a pointer to a base steps by the base's size,
+    [expr.add]/6), and the body uses p only as `*p` or `p->m`.
+The pointer borrows the array, as indexing does (STN-62). Any other decay,
+step or position stays rejected (STN-39), and the reason names these forms
+when it starts at an array: a constant out of range, a variable offset, two
+arrays in one range or loop, a reversed range, a step in the body, a pointer
+kept in a variable, counting down. A string literal is unchanged (STN-29).
+Whether a variable position is inside is Silver's question.
+
 STN-13  Statements
 The allowed statements shall be: block, return, if (with init statement and
 condition variable), for, range-for, while, do, switch/case/default, break,

@@ -33,6 +33,7 @@
 #include "TemplateArgs.hpp"
 #include "Assert.hpp"
 #include "StdIterator.hpp"
+#include "ArrayPositions.hpp"
 
 #include "EnumSwitch.hpp"
 #include "TryPaths.hpp"
@@ -2273,6 +2274,9 @@ class LoanChecker {
       // som x.data(). Formen (samma x, bara som intervall eller i ==, !=, -)
       // prövar LocalCheck.
       if (endPointer(b)) return values(pointer, s);
+      // STN-191: `a + k` in an owned array (LocalCheck permits only the
+      // forms that stay inside it): the same loan as `a`.
+      if (array_positions::position(b, fd_.getASTContext())) return values(pointer, s);
       // STN-173: `data_ + n` på en vytyps eget pekarfält (LocalCheck
       // godtar det bara i S-medlemmar): samma lån som fältet.
       if (const auto* m = dyn_cast<MemberExpr>(strip(pointer));
@@ -5281,6 +5285,9 @@ class LoanChecker {
         return pointerNull(pointer->IgnoreParenImpCasts(), s, assumed);
     }
     if (const auto* dr = dyn_cast<DeclRefExpr>(e); dr != nullptr && dr->getType()->isArrayType()) return Null::no;
+    // STN-191: an array field or a row (`this->v`, `m[1]`) is never null either;
+    // a `q->v` checks q where it is dereferenced.
+    if (isa<MemberExpr, ArraySubscriptExpr>(e) && e->getType()->isConstantArrayType()) return Null::no;
     if (const auto* u = dyn_cast<UnaryOperator>(e); u != nullptr && u->getOpcode() == UO_AddrOf) return Null::no;
     if (const auto* mc = dyn_cast<CXXMemberCallExpr>(e); viewData(mc))
       return knownNonEmpty(mc->getImplicitObjectArgument(), s) ? Null::no : Null::maybe;
@@ -5405,6 +5412,8 @@ class LoanChecker {
       }
       std::string name = callee->getQualifiedNameAsString();
       if (name == "std::addressof") return Null::no;
+      // STN-191: std::begin(a), std::end(a) on an array: its address, never null.
+      if (array_positions::position(call, fd_.getASTContext())) return Null::no;
       if ((name == "std::to_address" || name == "std::launder") && call->getNumArgs() == 1 &&
           call->getArg(0)->getType()->isPointerType())
         return pointerNull(call->getArg(0)->IgnoreParenImpCasts(), s, assumed);

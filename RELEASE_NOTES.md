@@ -24,6 +24,12 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   that borrow nothing, and the task itself touches no shared state: no
   input or output, no virtual call, no hidden state in std functions.
   The future must stay alone (STN-190).
+- **Positions in an owned array** that Stone sees stay inside it: a
+  constant position read through (`*(a + k)` with k < N), one range of
+  one array given to a std function (`std::sort(a, a + 4)`), and the loop
+  `for (T* p = a; p != a + N; ++p)` that only reads through p. Other
+  pointers into an array stay rejected, and the reason names the
+  permitted forms (STN-191).
 
 ### Silver
 
