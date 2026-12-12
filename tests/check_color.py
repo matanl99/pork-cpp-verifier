@@ -82,8 +82,12 @@ def main():
         errors.append("NO_COLOR=1 with auto on a terminal is coloured")
     always = subprocess.run([*cmd[:1], "--color=always", *cmd[1:]], capture_output=True, text=True,
                             env={**env, "NO_COLOR": "1"})
-    if "\x1b[31mnot-stone" not in always.stdout or "\U0001F536 \x1b[1mwarning:" not in always.stderr:
+    if "\x1b[31mnot-stone" not in always.stdout or not any(
+            l.startswith("\U0001F536 ") and "\x1b[1mwarning:" in l for l in always.stderr.splitlines()):
         errors.append("NO_COLOR=1 --color=always is not coloured")
+    # The emoji stands first on the line, before the place.
+    if not any(l.startswith("\U0001F5FF ") and ": \x1b[32mstone" in l for l in always.stdout.splitlines()):
+        errors.append(f"a Stone verdict line does not start with the moai:\n{always.stdout}")
 
     out, err = run_pty(cmd, env, stdout_tty=True, stderr_tty=False)
     if ESC not in out or ESC in err or err != plain.stderr:

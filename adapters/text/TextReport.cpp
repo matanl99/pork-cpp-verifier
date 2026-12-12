@@ -53,13 +53,14 @@ std::string paint(bool color, const char* sgr, const std::string& text) {
   return color ? sgr + text + kReset : text;
 }
 
-// Ett nyckelord på err (`error:`, `warning:`) med texten efter: fet, med
-// emoji före, eller bara emojin.
-std::string keyword(Look look, Mark m, const std::string& word) {
-  std::string s;
-  if (look.emojis()) s = emoji(m);
-  if (look.words()) s += (s.empty() ? "" : " ") + paint(look.color, kBold, word);
-  return s;
+// The emoji first on a line, before the place (`🗿 a.cpp:3:5: f: stone`,
+// `🔶 a.cpp:7:9: warning: w`), so that the marks stand in one column.
+std::string leading(Look look, Mark m) { return look.emojis() ? std::string(emoji(m)) + " " : ""; }
+
+// Ett nyckelord på err (`error:`, `warning:`) och mellanrummet efter: fett,
+// eller inget med --verdict=emoji (emojin står först på raden).
+std::string keyword(Look look, const std::string& word) {
+  return look.words() ? paint(look.color, kBold, word) + " " : "";
 }
 
 struct VerdictParts {
@@ -187,8 +188,8 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
       ++ownReasons_;
     }
   }
+  out_ << leading(look, p.mark);
   where(out_, f.file, f.line, f.column);
-  if (look.emojis()) out_ << emoji(p.mark) << ' ';
   out_ << f.name << ':';
   if (look.words()) out_ << ' ' << p.word << p.rest;
   else out_ << (p.rest.starts_with(": ") ? p.rest.substr(1) : p.rest);  // `🗿 parse: not bronze: …`
@@ -205,34 +206,41 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
 }
 
 void TextReport::strayRequirement(const StrayRequirement& s) {
+  Look look{colorErr_, style_};
+  err_ << leading(look, Mark::error);
   where(err_, s.file, s.line, s.column);
-  err_ << keyword({colorErr_, style_}, Mark::error, "error:") << " PORK_DEPENDS in " << s.where << ' ' << s.problem
+  err_ << keyword(look, "error:") << "PORK_DEPENDS in " << s.where << ' ' << s.problem
        << '\n';
 }
 
 void TextReport::violation(const FunctionFacts& f, const Verdict& v) {
   Look look{colorErr_, style_};
   if (v.bronze && !v.bronze->empty()) {  // BRZ-6
+    err_ << leading(look, Mark::error);
     where(err_, f.file, f.line, f.column);
-    err_ << keyword(look, Mark::error, "error:") << " '" << f.name << "' does not meet PORK_DEPENDS: " << *v.bronze
+    err_ << keyword(look, "error:") << "'" << f.name << "' does not meet PORK_DEPENDS: " << *v.bronze
          << '\n';
   }
   if (!f.required || v.isStone()) return;  // annars bara PORK_DEPENDS-kravet
+  err_ << leading(look, Mark::error);
   where(err_, f.file, f.line, f.column);
-  err_ << keyword(look, Mark::error, "error:") << " '" << f.name << "' is marked pork::stone but is "
+  err_ << keyword(look, "error:") << "'" << f.name << "' is marked pork::stone but is "
        << verdictText(v, f.requirements, colorErr_, fullAssumptions_);
   if (v.kind == Verdict::Kind::trusted) err_ << " (body not analysed)";
   err_ << '\n';
 }
 
 void TextReport::warning(const Warning& w) {
+  Look look{colorErr_, style_};
+  err_ << leading(look, Mark::warning);
   where(err_, w.file, w.line, w.column);
-  err_ << keyword({colorErr_, style_}, Mark::warning, "warning:") << ' ' << w.message << '\n';
+  err_ << keyword(look, "warning:") << w.message << '\n';
 }
 
 // En varning från pork själv, utan plats (en trust-post utan verkan).
 void TextReport::notice(const std::string& message) {
-  err_ << "pork: " << keyword({colorErr_, style_}, Mark::warning, "warning:") << ' ' << message << '\n';
+  Look look{colorErr_, style_};
+  err_ << leading(look, Mark::warning) << "pork: " << keyword(look, "warning:") << message << '\n';
 }
 
 void TextReport::error(const std::string& message) { err_ << porkPrefix(colorErr_, style_) << message << '\n'; }
