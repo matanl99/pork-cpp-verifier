@@ -11826,20 +11826,36 @@ void classShape(const CXXMethodDecl& md, const TrustList& trust, FunctionFacts& 
 // An explicit cast (static_cast, functional or C cast) and a braced
 // initializer are judged by their operand, as an assignment is: writing the
 // iterator type in a cast does not make `&x` a position either.
-bool iteratorOrigin(const Expr* e, ASTContext& ctx) {
+// A cast between pointers whose pointee types are not similar ([conv.qual]),
+// derived to base above all, leaves a pointer that may not be stepped
+// ([expr.add]/6): `std::array<B, 4>::iterator q = a.begin()` over D.
+// Sets `retyped` to the two pointee types.
+bool changesPointee(const CastExpr& c, ASTContext& ctx, std::string* retyped) {
+  QualType to = c.getType(), from = c.getSubExpr()->getType();
+  if (!to->isPointerType() || !from->isPointerType()) return false;
+  if (ctx.hasSimilarType(to->getPointeeType(), from->getPointeeType())) return false;
+  if (retyped != nullptr)
+    *retyped = from->getPointeeType().getCanonicalType().getUnqualifiedType().getAsString() + " to " +
+               to->getPointeeType().getCanonicalType().getUnqualifiedType().getAsString();
+  return true;
+}
+
+bool iteratorOrigin(const Expr* e, ASTContext& ctx, std::string* retyped = nullptr) {
   e = e->IgnoreParens();
   while (const auto* c = dyn_cast<ImplicitCastExpr>(e)) {
+    if (changesPointee(*c, ctx, retyped)) return false;
     if (c->getCastKind() != CK_NoOp && c->getCastKind() != CK_LValueToRValue) break;
     e = c->getSubExpr()->IgnoreParens();
   }
-  if (const auto* c = dyn_cast<ExplicitCastExpr>(e)) return iteratorOrigin(c->getSubExpr(), ctx);
+  if (const auto* c = dyn_cast<ExplicitCastExpr>(e))
+    return !changesPointee(*c, ctx, retyped) && iteratorOrigin(c->getSubExpr(), ctx, retyped);
   if (const auto* il = dyn_cast<InitListExpr>(e)) {
     if (il->getNumInits() == 0) return true;  // value-initialized: null
-    if (il->getNumInits() == 1) return iteratorOrigin(il->getInit(0), ctx);
+    if (il->getNumInits() == 1) return iteratorOrigin(il->getInit(0), ctx, retyped);
   }
   if (e->isNullPointerConstant(ctx, Expr::NPC_ValueDependentIsNotNull)) return true;
   if (const auto* c = dyn_cast<AbstractConditionalOperator>(e))
-    return iteratorOrigin(c->getTrueExpr(), ctx) && iteratorOrigin(c->getFalseExpr(), ctx);
+    return iteratorOrigin(c->getTrueExpr(), ctx, retyped) && iteratorOrigin(c->getFalseExpr(), ctx, retyped);
   return isStdIteratorPointer(e->getType());
 }
 
@@ -11883,7 +11899,12 @@ class IteratorOrigins : public RecursiveASTVisitor<IteratorOrigins> {
 
  private:
   void check(const Expr* e) {
-    if (reason || iteratorOrigin(e, ctx_)) return;
+    std::string retyped;
+    if (reason || iteratorOrigin(e, ctx_, &retyped)) return;
+    if (!retyped.empty()) {
+      reason = "an iterator's pointer is converted from " + retyped + " (pointer arithmetic needs the element type)";
+      return;
+    }
     reason = "a pointer that is not a container's iterator becomes one (pointer arithmetic): " +
              e->getType().getAsString();
   }

@@ -12,6 +12,9 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 - A cast or a braced initializer to a std iterator type is judged by its
   operand: `static_cast<It>(&x)` is no position in a container
   (STN-167).
+- An iterator over `std::array<D, N>` converted to an iterator over
+  `std::array<B, N>`, B a base of D, is no position: stepping it is
+  undefined (STN-167).
 
 ### Silver
 

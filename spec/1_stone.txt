@@ -3110,7 +3110,12 @@ assignment, argument, return), the value shall itself have such a type
 container, and arithmetic on it is pointer arithmetic. An explicit cast to
 such a type (`static_cast<It>(&x)`, `It(&x)`, a C cast) and a braced
 initializer (`It p{&x}`) are judged by their operand, wherever the cast
-stands: `*(static_cast<It>(&x) + 2)` is rejected as well.
+stands: `*(static_cast<It>(&x) + 2)` is rejected as well. A conversion on
+the way, implicit or explicit, between pointers whose pointee types are not
+similar ([conv.qual]) also makes the value no position: an iterator over
+`std::array<D, 4>` given to an iterator over `std::array<B, 4>`, B a base of
+D, points at the base's size into D, and stepping it is undefined
+([expr.add]/6). Added const and another array size keep the element type.
 
 STN-168  Keys copied into a map
 When a std map (map, multimap, unordered_map, unordered_multimap) gets a new
