@@ -1458,6 +1458,29 @@ class TypeRules {
               if (auto bad = writingParameter(*op))
                 return name + " orders by '" + cmp->getQualifiedNameAsString() + "::operator()' (" + *bad + ")" +
                        kWritingComparator;
+        // ordered by std::less or std::greater (the default), the key
+        // class's own operator< or operator> compares.
+        if (int k = orderingArgument(tmpl); k >= 0 && static_cast<unsigned>(k) < spec->getTemplateArgs().size() &&
+                                            spec->getTemplateArgs()[k].getKind() == TemplateArgument::Type &&
+                                            spec->getTemplateArgs()[0].getKind() == TemplateArgument::Type)
+          if (const CXXRecordDecl* cmp = spec->getTemplateArgs()[k].getAsType()->getAsCXXRecordDecl(); cmp != nullptr) {
+            std::string cn = cmp->getQualifiedNameAsString();
+            bool greater = cn == "std::greater" || cn == "std::ranges::greater";
+            if (greater || cn == "std::less" || cn == "std::ranges::less")
+              for (std::vector<const CXXRecordDecl*> keys = [&] {
+                     std::vector<const CXXRecordDecl*> k;
+                     orderedClasses(spec->getTemplateArgs()[0].getAsType(), k);
+                     return k;
+                   }();
+                   const CXXRecordDecl* key : keys)
+                for (const FunctionDecl* op : userOrdering(key, greater)) {
+                  std::string shown = orderingName(*op);
+                  if (auto bad = nonStrictBody(op) ? nonStrictBody(op) : nonStrictMember(op))
+                    return name + " orders by " + shown + " (" + *bad + "), which is not a strict weak ordering (STN-177, [alg.sorting])";
+                  if (auto bad = writingOrdering(*op)) return name + " orders by " + shown + " (" + *bad + ")" + kWritingComparator;
+                  assumed_.insert("strict weak order " + shown);
+                }
+          }
         // a comparator class from the program is assumed to be a
         // strict weak order (the containers are not translated for Silver
         // with one).
@@ -7173,6 +7196,21 @@ class Checker {
       if (const CallExpr* call = currentCall(callee))
         for (const Expr* arg : call->arguments())
           for (auto& c : programComparators(arg)) cmps.push_back(std::move(c));
+      // with no comparator of the program, the elements' own operator<
+      // (operator> for std::greater) is the function that compares.
+      if (const CallExpr* call = currentCall(callee); call != nullptr && cmps.empty())
+        if (auto own = elementOrdering(*call, callee)) {
+          for (const FunctionDecl* op : *own) {
+            std::string shown = orderingName(*op);
+            if (auto bad = nonStrictBody(op) ? nonStrictBody(op) : nonStrictMember(op))
+              return "calls " + trustName(callee) + ", which compares by " + shown + " (" + *bad +
+                     "), which is not a strict weak ordering (STN-177, [alg.sorting])";
+            if (auto bad = writingOrdering(*op))
+              return "calls " + trustName(callee) + ", which compares by " + shown + " (" + *bad + ")" +
+                     kWritingComparator;
+            cmps.emplace_back(op, shown);
+          }
+        }
       for (const auto& [cmp, shown] : cmps)
         if (std::string u = usrOf(*cmp); !u.empty())
           callees_.emplace(std::string(kOrderPrefix) + u, Callee{shown, "strict weak order " + shown, true, ""});
@@ -9987,6 +10025,38 @@ class Checker {
         return out;
       }
     return comparatorsOfType(arg->getType());
+  }
+
+  // the ordering operators of the class an ordering call compares, when
+  // no argument is a comparator of the program: every argument (after a
+  // niebloid's object) is a default argument, a value or iterator, or one of
+  // std::less, std::greater (operator>), std::ranges::less and greater,
+  // std::identity. Nothing when another callable takes part.
+  std::optional<std::vector<const FunctionDecl*>> elementOrdering(const CallExpr& call,
+                                                                  const FunctionDecl& callee) const {
+    unsigned first = isa<CXXOperatorCallExpr>(call) && isa<CXXMethodDecl>(callee) ? 1 : 0;
+    bool greater = false;
+    std::vector<const CXXRecordDecl*> elements;
+    bool seen = false;
+    for (unsigned i = first; i < call.getNumArgs(); ++i) {
+      const Expr* arg = call.getArg(i);
+      if (isa<CXXDefaultArgExpr>(arg->IgnoreImplicit())) continue;
+      if (callable(arg)) {
+        const CXXRecordDecl* rd = arg->getType().getNonReferenceType()->getAsCXXRecordDecl();
+        if (rd == nullptr || !rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation())) return std::nullopt;
+        std::string n = rd->getQualifiedNameAsString();
+        if (n == "std::greater" || n == "std::ranges::greater") greater = true;
+        else if (n != "std::less" && n != "std::ranges::less" && n != "std::identity") return std::nullopt;
+        continue;
+      }
+      if (!seen) orderedClasses(arg->getType(), elements), seen = true;
+    }
+    std::vector<const FunctionDecl*> ops;
+    for (const CXXRecordDecl* e : elements)
+      for (const FunctionDecl* op : userOrdering(e, greater))
+        if (std::find(ops.begin(), ops.end(), op) == ops.end()) ops.push_back(op);
+    if (ops.empty()) return std::nullopt;
+    return ops;
   }
 
   // the comparator argument, if one of its comparing functions takes an

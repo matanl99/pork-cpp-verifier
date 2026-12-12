@@ -1,5 +1,7 @@
 #pragma once
 
+#include <algorithm>
+
 // STN-177: jämförare som inte är en strikt svag ordning ([alg.sorting]) där
 // standarden kräver en: <=, >=, == och != är aldrig irreflexiva eller ingen
 // ordning alls, så behållaren eller algoritmen är odefinierad oavsett värden.
@@ -9,6 +11,7 @@
 // irreflexiv. Andra egna jämförare prövas inte.
 
 #include <clang/AST/DeclCXX.h>
+#include <clang/AST/DeclFriend.h>
 #include <clang/AST/Expr.h>
 #include <clang/AST/ExprCXX.h>
 #include <clang/AST/Stmt.h>
@@ -167,6 +170,160 @@ inline std::vector<const clang::FunctionDecl*> comparingFunctions(const clang::C
   }
   callOperators(rd, out);
   return out;
+}
+
+// the classes whose values an ordering compares by their own operator<:
+// the type itself (std::min(a, b)), the pointee of a pointer, the value_type
+// of an iterator or a range, and the members of std::pair, std::tuple,
+// std::optional and std::variant (compared member by member). Only classes of
+// the program, not std's.
+inline void orderedClasses(clang::QualType t, std::vector<const clang::CXXRecordDecl*>& out, int depth = 0) {
+  if (t.isNull() || depth > 4) return;
+  t = t.getNonReferenceType().getCanonicalType();
+  if (t->isPointerType()) return orderedClasses(t->getPointeeType(), out, depth + 1);
+  const clang::CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+  if (rd == nullptr || !rd->hasDefinition()) return;
+  rd = rd->getDefinition();
+  const clang::SourceManager& sm = rd->getASTContext().getSourceManager();
+  if (!sm.isInSystemHeader(rd->getLocation())) {
+    if (!rd->isLambda() && std::find(out.begin(), out.end(), rd) == out.end()) out.push_back(rd);
+    return;
+  }
+  std::string name = rd->getQualifiedNameAsString();
+  if (name == "std::pair" || name == "std::tuple" || name == "std::optional" || name == "std::variant") {
+    if (const auto* spec = llvm::dyn_cast<clang::ClassTemplateSpecializationDecl>(rd))
+      for (const clang::TemplateArgument& a : spec->getTemplateArgs().asArray()) {
+        if (a.getKind() == clang::TemplateArgument::Type) orderedClasses(a.getAsType(), out, depth + 1);
+        else if (a.getKind() == clang::TemplateArgument::Pack)
+          for (const clang::TemplateArgument& p : a.pack_elements())
+            if (p.getKind() == clang::TemplateArgument::Type) orderedClasses(p.getAsType(), out, depth + 1);
+      }
+    return;
+  }
+  clang::IdentifierInfo& vt = rd->getASTContext().Idents.get("value_type");
+  for (const clang::NamedDecl* d : rd->lookup(&vt))
+    if (const auto* td = llvm::dyn_cast<clang::TypedefNameDecl>(d)) return orderedClasses(td->getUnderlyingType(), out, depth + 1);
+}
+
+// the operator< (or, for std::greater, operator>) that compares two
+// values of a class of the program: a member (also from a base), a free
+// function in the class's namespace or a friend, taking the class on both
+// sides; else a user-written operator<=> the comparison is rewritten to.
+// A defaulted operator<=> compares the members and gives none.
+inline std::vector<const clang::FunctionDecl*> userOrdering(const clang::CXXRecordDecl* rd, bool greater = false) {
+  std::vector<const clang::FunctionDecl*> out;
+  if (rd == nullptr || !rd->hasDefinition()) return out;
+  rd = rd->getDefinition();
+  clang::ASTContext& ctx = rd->getASTContext();
+  const clang::CXXRecordDecl* canon = rd->getCanonicalDecl();
+  auto isClass = [&](clang::QualType t) {
+    const clang::CXXRecordDecl* r = t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl();
+    return r != nullptr && (r->getCanonicalDecl() == canon || (r->hasDefinition() && rd->isDerivedFrom(r)));
+  };
+  auto take = [&](const clang::NamedDecl* d) {
+    if (const auto* u = llvm::dyn_cast<clang::UsingShadowDecl>(d)) d = u->getTargetDecl();
+    std::vector<const clang::FunctionDecl*> fs;
+    if (const auto* f = llvm::dyn_cast<clang::FunctionDecl>(d)) fs.push_back(f);
+    else if (const auto* t = llvm::dyn_cast<clang::FunctionTemplateDecl>(d))
+      for (const clang::FunctionDecl* sp : t->specializations()) fs.push_back(sp);
+    for (const clang::FunctionDecl* f : fs) {
+      if (f->isDefaulted()) continue;
+      if (const auto* m = llvm::dyn_cast<clang::CXXMethodDecl>(f); m != nullptr && m->isInstance()) {
+        if (f->getNumParams() == 1 && isClass(f->getParamDecl(0)->getType())) out.push_back(f);
+      } else if (f->getNumParams() == 2 && isClass(f->getParamDecl(0)->getType()) &&
+                 isClass(f->getParamDecl(1)->getType())) {
+        out.push_back(f);
+      }
+    }
+  };
+  auto collect = [&](clang::OverloadedOperatorKind op) {
+    clang::DeclarationName name = ctx.DeclarationNames.getCXXOperatorName(op);
+    const clang::CXXRecordDecl* cls = rd;
+    for (int depth = 0; cls != nullptr && depth < 8; ++depth) {
+      bool found = false;
+      for (const clang::NamedDecl* d : cls->lookup(name)) found = true, take(d);
+      if (found || cls->getNumBases() != 1) break;
+      const clang::CXXRecordDecl* b = cls->bases_begin()->getType()->getAsCXXRecordDecl();
+      cls = b != nullptr && b->hasDefinition() ? b->getDefinition() : nullptr;
+    }
+    // The class and its bases: their friends and their namespaces (as
+    // argument-dependent lookup finds a free operator).
+    std::vector<const clang::CXXRecordDecl*> classes{rd};
+    rd->forallBases([&](const clang::CXXRecordDecl* b) {
+      classes.push_back(b);
+      return true;
+    });
+    std::vector<const clang::DeclContext*> spaces;
+    for (const clang::CXXRecordDecl* c : classes) {
+      if (c->hasDefinition())
+        for (const clang::FriendDecl* f : c->getDefinition()->friends())
+          if (const clang::NamedDecl* d = f->getFriendDecl(); d != nullptr && d->getDeclName() == name) take(d);
+      const clang::DeclContext* ns = c->getDeclContext();
+      while (ns != nullptr && !ns->isFileContext()) ns = ns->getParent();
+      if (ns != nullptr && std::find(spaces.begin(), spaces.end(), ns) == spaces.end()) spaces.push_back(ns);
+    }
+    for (const clang::DeclContext* ns : spaces)
+      for (const clang::NamedDecl* d : ns->lookup(name)) take(d);
+  };
+  collect(greater ? clang::OO_Greater : clang::OO_Less);
+  if (out.empty()) collect(clang::OO_Spaceship);
+  std::sort(out.begin(), out.end());
+  out.erase(std::unique(out.begin(), out.end()), out.end());
+  return out;
+}
+
+// a member ordering operator whose body is only `return m OP o.m;` (or
+// `o.m OP m`) with OP one of <=, >=, == and !=: x OP x holds for it, as for
+// a two-parameter comparator (STN-177).
+inline std::optional<std::string> nonStrictMember(const clang::FunctionDecl* fd) {
+  const auto* m = llvm::dyn_cast_or_null<clang::CXXMethodDecl>(fd);
+  if (m == nullptr || !m->isInstance() || m->getNumParams() != 1) return std::nullopt;
+  if (const clang::FunctionDecl* def = m->getDefinition()) fd = def;
+  const auto* body = llvm::dyn_cast_or_null<clang::CompoundStmt>(fd->getBody());
+  if (body == nullptr || body->size() != 1) return std::nullopt;
+  const auto* ret = llvm::dyn_cast<clang::ReturnStmt>(body->body_front());
+  if (ret == nullptr || ret->getRetValue() == nullptr) return std::nullopt;
+  const auto* bo = llvm::dyn_cast<clang::BinaryOperator>(ret->getRetValue()->IgnoreParenImpCasts());
+  if (bo == nullptr) return std::nullopt;
+  std::string op;
+  switch (bo->getOpcode()) {
+    case clang::BO_LE: op = "<="; break;
+    case clang::BO_GE: op = ">="; break;
+    case clang::BO_EQ: op = "=="; break;
+    case clang::BO_NE: op = "!="; break;
+    default: return std::nullopt;
+  }
+  const clang::ParmVarDecl* other = fd->getParamDecl(0);
+  auto field = [&](const clang::Expr* x, bool self) -> const clang::ValueDecl* {
+    const auto* me = llvm::dyn_cast<clang::MemberExpr>(x->IgnoreParenImpCasts());
+    if (me == nullptr) return nullptr;
+    const clang::Expr* base = me->getBase()->IgnoreParenImpCasts();
+    if (self ? llvm::isa<clang::CXXThisExpr>(base)
+             : (llvm::isa<clang::DeclRefExpr>(base) && llvm::cast<clang::DeclRefExpr>(base)->getDecl() == other))
+      return me->getMemberDecl();
+    return nullptr;
+  };
+  const clang::ValueDecl* l = field(bo->getLHS(), true);
+  const clang::ValueDecl* r = field(bo->getRHS(), false);
+  if (l == nullptr || l != r) l = field(bo->getLHS(), false), r = field(bo->getRHS(), true);
+  if (l != nullptr && l == r) return "a " + op + " b";
+  return std::nullopt;
+}
+
+// an operator that orders is like a comparator, and a member one
+// also must not change the object it is called on.
+inline std::optional<std::string> writingOrdering(const clang::FunctionDecl& f) {
+  if (const auto* m = llvm::dyn_cast<clang::CXXMethodDecl>(&f); m != nullptr && m->isInstance() && !m->isConst())
+    return std::string("is not const");
+  return writingParameter(f);
+}
+
+// how a class's ordering operator is named in a reason or an assumption.
+inline std::string orderingName(const clang::FunctionDecl& f) {
+  std::string op = f.getNameAsString();
+  if (const auto* m = llvm::dyn_cast<clang::CXXMethodDecl>(&f)) return "'" + m->getParent()->getQualifiedNameAsString() + "::" + op + "'";
+  return "'" + op + "' of " + f.getParamDecl(0)->getType().getNonReferenceType().getUnqualifiedType().getAsString(
+                                   f.getASTContext().getPrintingPolicy());
 }
 
 // En egen jämförare som argument: en funktion (namn eller &namn) eller ett

@@ -612,6 +612,22 @@ non-const lvalue reference, also an instance of `auto&&` or a template
 `T&`, whether or not the body writes through it: `calls std::sort with
 the comparator 'Drop::operator()' (takes 'b' as a non-const reference),
 which may change the elements it compares`.
+With no comparator of the program among the arguments (none, or std::less,
+std::greater, std::ranges::less, std::ranges::greater, std::identity), and
+for an ordered container whose comparator type is std::less or
+std::greater, the elements' own ordering operator is the function that
+compares: operator< (operator> for std::greater) of a class of the
+program, as a member (also of a base), a friend or a free function in the
+namespace of the class or of a base, taking the class (or a base) on both
+sides; else a user-written operator<=>, which `<` is rewritten to. A
+defaulted operator<=> compares the members and is none. The elements are
+the type of a value argument (std::min), the pointee of a pointer, the
+value_type of an iterator, a range or a container, and the members of
+std::pair, std::tuple, std::optional and std::variant. Such an operator
+is checked as a comparator: rejected for the forms above (also a member
+`return m <= other.m;`), rejected when it takes a non-const reference or is
+a member that is not const, and otherwise an assumption (`strict weak order
+'operator<' of Book`) that Silver proves.
 
 STN-13  Statements
 The allowed statements shall be: block, return, if (with init statement and
