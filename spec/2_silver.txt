@@ -65,6 +65,17 @@ finding and its source line. SLV-16 holds also for a loop without statements
 (`while (k != 0) {}`), which the provers would otherwise turn into an
 assumption that the loop ends.
 
+SLV-115  Signed operand of a comparison with unsigned
+A relational comparison (<, <=, >, >=) in which the usual arithmetic
+conversions turn a signed operand into an unsigned type shall check that the
+operand is not negative: `signed operand of a comparison with unsigned is
+negative`. The comparison is defined, but a negative value compares as a
+large unsigned one (`-1 < 1u` is false; `k < v.size()` is false for k = -1).
+A constant that is not negative is not checked. Equality (==, !=) is not
+checked: `x == -1` against an unsigned x names its maximum value on purpose.
+Where --silver-strict is given, the conversion is checked as an integer
+conversion instead (SLV-30). Stone is unchanged.
+
 == Contracts ==
 
 SLV-17  Preconditions

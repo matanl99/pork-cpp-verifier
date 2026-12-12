@@ -6019,8 +6019,8 @@ class Translator {
           b->getLHS()->isNullPointerConstant(ctx_, Expr::NPC_ValueDependentIsNotNull) == Expr::NPCK_NotNull &&
           b->getRHS()->isNullPointerConstant(ctx_, Expr::NPC_ValueDependentIsNotNull) == Expr::NPCK_NotNull)
         return fail("pointer comparison");
-      TRY(l, expr(b->getLHS()));
-      TRY(r, expr(b->getRHS()));
+      TRY(l, compared(*b, b->getLHS()));
+      TRY(r, compared(*b, b->getRHS()));
       // [expr.ass]/1: the right operand of every assignment is sequenced
       // before the left; C leaves them unsequenced. When the right side may
       // change something (`v[1] = clear_and_seven(v)`), it runs first, into a
@@ -6206,6 +6206,27 @@ class Translator {
                          const std::string& cond, const char* message) {
     return "({ " + f + " pork_cv = " + x + "; __CPROVER_assert(" + cond + ", \"" + message +
            "\"); (" + t + ")pork_cv; })";
+  }
+
+  // SLV-115: an operand of a relational comparison that the usual arithmetic
+  // conversions turn from signed into unsigned (`u < i`, `k < v.size()` with an
+  // int k). Defined in C++, but a negative value compares as a large unsigned
+  // one, so `-1 < 1u` is false. Equality is left alone (`x == -1` names the
+  // maximum value on purpose); --silver-strict checks the conversion itself
+  // (SLV-30), so it is not checked twice.
+  Text compared(const BinaryOperator& b, const Expr* operand) {
+    const auto* ic = dyn_cast<ImplicitCastExpr>(operand);
+    if (!b.isRelationalOp() || options_.strict || ic == nullptr || ic->getCastKind() != CK_IntegralCast)
+      return expr(operand);
+    const Expr* sub = ic->getSubExpr();
+    if (!ic->getType()->isUnsignedIntegerType() || !sub->getType()->isSignedIntegerOrEnumerationType() ||
+        constantFits(*sub, ic->getType()))
+      return expr(operand);
+    TRY(f, cType(sub->getType()));
+    TRY(t, cType(ic->getType()));
+    TRY(x, expr(sub));
+    return checkedConversion(f, t, x, "(long long)pork_cv >= 0LL",
+                             "signed operand of a comparison with unsigned is negative");
   }
 
   // --silver-strict: heltal -> heltal som kan tappa värdet (definierat eller
