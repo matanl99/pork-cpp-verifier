@@ -843,6 +843,7 @@ Text Translator::local(const VarDecl& vd) {
     }
     return out;
   }
+  if (auto t = arrayIterLocal(vd)) return *t;  // SLV-134
   if (vd.getType()->isPointerType()) return getIf(vd);
   if (iterSpec(vd.getType()) != nullptr) {  // SLV-48: ett index
     auto it = iterOf(init);

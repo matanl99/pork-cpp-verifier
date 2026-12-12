@@ -224,10 +224,10 @@ rejected a change of the container while an iterator into it is used later,
 so the index stays valid; Stone also rejects parameters and return values
 of these iterator types (class types), and projections given as member
 pointers. An iterator of std::array is a pointer: as a parameter it is an
-observing pointer (STN-112, STN-167), not an index. Erasing and inserting
-through iterators, std::erase, std::erase_if, std::min_element and
-std::max_element are SLV-55. Other iterator operations are not translated
-yet.
+observing pointer (STN-112, STN-167), not an index; a local one is an index
+(SLV-134). Erasing and inserting through iterators, std::erase,
+std::erase_if, std::min_element and std::max_element are SLV-55. Other
+iterator operations are not translated yet.
 
 SLV-25  std::variant model
 std::variant shall be `{index, union}`; get_if, holds_alternative, get and
@@ -1642,3 +1642,28 @@ that makes the proof hold is named at the end of the reason: `(with
 PORK_PRE(parts > 0) the proof holds)`. Only a tip: the verdict stays stone,
 and nothing is said when neither condition proves it. The tip is the same
 with either prover.
+
+SLV-134  Iterators of a std::array
+A local variable that is an iterator of a std::array<T, N> with N > 0 (a
+pointer, which Stone lets step as an iterator, STN-39) shall be an index
+into the array's elements `v` (SLV-44), when it is initialized with a
+position of an array that is a variable, a field or `*this`: begin(), end(),
+cbegin() and cend() of it, std::begin, std::end, std::cbegin and std::cend
+of it, a local such iterator, and those plus or minus an integer n,
+std::next and std::prev. Forming a position (`it + n`, `it - n`, `it += n`,
+`it -= n`, std::next, std::prev, `++it` and `--it`) shall check that it is
+in [begin(), end()] ([expr.add]/4): `not silver: precondition of
+'std::array::iterator::operator+=': the result is in [begin(), end()]`,
+`it != end()` for ++ and `it != begin()` for --. `*it` and `it->m` shall be
+the element, with the check `it != end()`. `it = x` takes x's index when x is
+a position of the same array. == and != of two positions of the same array
+compare their indexes. A position passed to a pointer parameter of a
+function of the program shall be the address of its element, with the check
+that it is not end(): the function's proof has the parameter point at an
+object (SLV-50). Two positions of one array given to std::sort, std::fill,
+std::reverse or std::accumulate are a range as in SLV-131. Any other use of
+such an iterator (a return value, a capture by a lambda, a comparison with
+a position of another array or with nullptr, a conversion) is not
+translated yet, nor is an iterator that is a parameter: its N is not known
+from its type, since `std::array<T, 4>::iterator` is `T*` and may point into
+any array.

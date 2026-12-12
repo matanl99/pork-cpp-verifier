@@ -93,6 +93,7 @@ add_library(pork_clang STATIC
   adapters/clang/TranslatorVectors.cpp
   adapters/clang/TranslatorViews.cpp
   adapters/clang/TranslatorAlgorithms.cpp
+  adapters/clang/TranslatorArrayIterators.cpp
   adapters/clang/TranslatorExpressions.cpp
   adapters/clang/TranslatorCalls.cpp
   adapters/clang/TranslatorStatements.cpp

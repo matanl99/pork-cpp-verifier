@@ -18,6 +18,12 @@ Text Translator::member(const MemberExpr& m) {
   if (unusedPointer(f) && !allowUnusedPointer_) return unusedPointerUse(*f);
   std::string name = f->getNameAsString();
   if (m.isArrow())
+    if (auto p = arrayPosition(m.getBase())) {  // SLV-134
+      if (!*p) return std::unexpected(p->error());
+      TRY(el, arrayElement(**p, "operator->"));
+      return el + "." + name;
+    }
+  if (m.isArrow())
     if (auto p = readPosition(m.getBase())) {  // STN-191
       TRY(el, positionElement(*p, std::to_string(p->at) + "ul"));
       return el + "." + name;
@@ -87,6 +93,12 @@ Text Translator::unary(const UnaryOperator& u) {
   if (u.getOpcode() == UO_AddrOf) return address(u.getSubExpr());  // SLV-50
   if (u.getOpcode() == UO_Deref && isThis(u.getSubExpr())) return selfValue();
   if (u.getOpcode() == UO_Deref && isa<CXXThisExpr>(strip(u.getSubExpr()))) return selfValue();
+  if (auto t = arrayIterUnary(u)) return *t;  // SLV-134
+  if (u.getOpcode() == UO_Deref)
+    if (auto p = arrayPosition(u.getSubExpr())) {
+      if (!*p) return std::unexpected(p->error());
+      return arrayElement(**p, "operator*");
+    }
   if (u.getOpcode() == UO_Deref)
     if (auto p = readPosition(u.getSubExpr())) return positionElement(*p, std::to_string(p->at) + "ul");
   TRY(x, expr(u.getSubExpr()));
@@ -614,6 +626,9 @@ Text Translator::call(const CallExpr& c) {
     } else if (viaPointer(pt, callee)) {
       TRY(a, pointerArgument(pt, c.getArg(i)));
       add(a);
+    } else if (std::optional<Text> it = pt->isPointerType() ? arrayIterArgument(*callee, c.getArg(i)) : std::nullopt) {
+      if (!*it) return std::unexpected(it->error());  // SLV-134
+      add(**it);
     } else {
       TRY(a, expr(c.getArg(i)));
       add(a);

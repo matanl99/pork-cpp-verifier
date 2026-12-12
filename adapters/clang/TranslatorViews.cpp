@@ -774,6 +774,8 @@ Text Translator::lambdaCall(const CXXMethodDecl& op, const LambdaExpr& le, const
 Text Translator::argument(const FunctionDecl& callee, unsigned i, const Expr* arg) {
   if (i < callee.getNumParams() && viaPointer(callee.getParamDecl(i)->getType(), &callee))
     return pointerArgument(callee.getParamDecl(i)->getType(), arg);
+  if (i < callee.getNumParams() && callee.getParamDecl(i)->getType()->isPointerType())
+    if (auto t = arrayIterArgument(callee, arg)) return *t;  // SLV-134
   return expr(arg);
 }
 

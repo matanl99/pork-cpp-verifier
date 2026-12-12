@@ -256,6 +256,7 @@ Text Translator::unmarkedExpr(const Expr* e) {
   if (const auto* a = dyn_cast<ArraySubscriptExpr>(e)) return subscript(*a);
   if (const auto* u = dyn_cast<UnaryOperator>(e)) return unary(*u);
   if (const auto* b = dyn_cast<BinaryOperator>(e)) {
+    if (auto t = arrayIterBinary(*b)) return *t;  // SLV-134
     if (b->getOpcode() == BO_Cmp && isOrdering(b->getType()) && b->getLHS()->getType()->isIntegralOrEnumerationType() &&
         b->getRHS()->getType()->isIntegralOrEnumerationType()) {  // SLV-60
       TRY(ct, cType(b->getLHS()->getType()));
@@ -625,6 +626,8 @@ Text Translator::declRef(const DeclRefExpr& d) {
   const auto* vd = dyn_cast<VarDecl>(decl);
   if (vd == nullptr) return fail("reference to " + decl->getNameAsString());
   if (iters_.contains(vd)) return fail("iterator '" + vd->getNameAsString() + "' used as a value (not translated yet)");
+  if (arrayIters_.contains(vd))  // SLV-134: only the uses that arrayPosition reads
+    return fail("std::array iterator '" + vd->getNameAsString() + "' used as a pointer (not translated yet)");
   if (vd->hasLocalStorage()) {
     std::string n = varName(*vd);
     return pointers_.contains(vd) ? "(*" + n + ")" : n;

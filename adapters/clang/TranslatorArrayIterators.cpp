@@ -1,0 +1,337 @@
+// The translation to C: iterators of a std::array (SLV-134).
+//
+// std::array<T, N>::iterator is `T*`. Stone lets it be stepped as an
+// iterator class is (STN-39) and leaves whether the position exists to
+// Silver. Here a local iterator is an index into the array's model (`.v`,
+// SLV-44), with the array known from where the position was formed:
+//
+//   - forming a position (`a.begin() + k`, `it += k`, `++it`, `--it`,
+//     std::next, std::prev) checks that it is in [begin(), end()], 0 <= index
+//     <= N ([expr.add]/4: already forming one beyond the end is undefined);
+//   - `*it` and `it->m` check index < N;
+//   - a position passed to a function checks index < N: the function's proof
+//     has its pointer parameter point at an object (SLV-50);
+//   - == and != compare the indexes of positions into the same array.
+//
+// Any other use of such an iterator (a parameter, a return value, a capture
+// by a lambda, a pointer to another array) stays untranslated, so no
+// position leaves the index model unchecked.
+#include "Translator.hpp"
+
+#include "StdIterator.hpp"
+
+using namespace clang;
+
+namespace pork::ctranslate {
+
+namespace {
+
+const Expr* peelPosition(const Expr* e) {
+  for (;;) {
+    e = strip(e);
+    if (const auto* c = dyn_cast<ImplicitCastExpr>(e); c != nullptr && c->getCastKind() == CK_LValueToRValue) {
+      e = c->getSubExpr();
+    } else if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(e)) {
+      e = m->getSubExpr();
+    } else {
+      return e;
+    }
+  }
+}
+
+std::string arrayIterMessage(const std::string& op, const std::string& cond) {
+  return "precondition of 'std::array::iterator::" + op + "': " + cond;
+}
+
+}  // namespace
+
+// a.begin(), a.end(), a.cbegin(), a.cend(), std::begin(a), std::end(a),
+// std::cbegin(a), std::cend(a) on a std::array<T, N>: the array and whether
+// it is the end.
+std::optional<std::pair<const Expr*, bool>> Translator::arrayEnd(const Expr* e) const {
+  e = peelPosition(e);
+  if (!e->getType()->isPointerType()) return std::nullopt;
+  const Expr* object = nullptr;
+  std::string name;
+  if (const auto* mc = dyn_cast<CXXMemberCallExpr>(e)) {
+    const CXXMethodDecl* md = mc->getMethodDecl();
+    if (md == nullptr || mc->getNumArgs() != 0) return std::nullopt;
+    name = md->getNameAsString();
+    object = mc->getImplicitObjectArgument();
+  } else if (const auto* c = dyn_cast<CallExpr>(e); c != nullptr && c->getNumArgs() == 1) {
+    const FunctionDecl* f = c->getDirectCallee();
+    if (f == nullptr || !f->isInStdNamespace()) return std::nullopt;
+    name = f->getNameAsString();
+    object = c->getArg(0);
+  } else {
+    return std::nullopt;
+  }
+  if (name != "begin" && name != "cbegin" && name != "end" && name != "cend") return std::nullopt;
+  if (stdArraySpec(object->getType().getNonReferenceType().getCanonicalType()) == nullptr) return std::nullopt;
+  return std::pair{object, name == "end" || name == "cend"};
+}
+
+// Is e a position that arrayPosition reads? Without translating it.
+bool Translator::isArrayPosition(const Expr* e) const {
+  e = peelPosition(e);
+  if (!e->getType()->isPointerType()) return false;
+  if (const auto* d = dyn_cast<DeclRefExpr>(e)) {
+    const auto* vd = dyn_cast<VarDecl>(d->getDecl());
+    return vd != nullptr && arrayIters_.contains(vd);
+  }
+  if (arrayEnd(e)) return true;
+  if (const auto* b = dyn_cast<BinaryOperator>(e); b != nullptr && (b->getOpcode() == BO_Add || b->getOpcode() == BO_Sub))
+    return b->getLHS()->getType()->isPointerType() ? isArrayPosition(b->getLHS())
+                                                   : b->getOpcode() == BO_Add && isArrayPosition(b->getRHS());
+  if (const auto* c = dyn_cast<CallExpr>(e); c != nullptr && c->getNumArgs() >= 1 && c->getNumArgs() <= 2) {
+    const FunctionDecl* f = c->getDirectCallee();
+    return f != nullptr && f->isInStdNamespace() && (f->getName() == "next" || f->getName() == "prev") &&
+           isArrayPosition(c->getArg(0));
+  }
+  if (const auto* u = dyn_cast<UnaryOperator>(e); u != nullptr && u->isIncrementDecrementOp())
+    return isArrayPosition(u->getSubExpr());
+  if (const auto* b = dyn_cast<BinaryOperator>(e);
+      b != nullptr && (b->getOpcode() == BO_Assign || b->getOpcode() == BO_AddAssign || b->getOpcode() == BO_SubAssign))
+    return isArrayPosition(b->getLHS());
+  return false;
+}
+
+// A position in a std::array: nullopt when e is none (another pointer), an
+// error when it is one that is not translated.
+std::optional<std::expected<Translator::ArrayPos, std::string>> Translator::arrayPosition(const Expr* e) {
+  using Result = std::expected<ArrayPos, std::string>;
+  e = peelPosition(e);
+  if (!e->getType()->isPointerType()) return std::nullopt;
+  if (const auto* d = dyn_cast<DeclRefExpr>(e)) {
+    const auto* vd = dyn_cast<VarDecl>(d->getDecl());
+    auto it = vd != nullptr ? arrayIters_.find(vd) : arrayIters_.end();
+    if (it == arrayIters_.end()) return std::nullopt;
+    return Result(ArrayPos{it->second.first, it->second.second, varName(*vd)});
+  }
+  if (auto end = arrayEnd(e)) {
+    const ConstantArrayType* at = ownedArray(end->first->getType());
+    if (at == nullptr || at->getSize() == 0)
+      return Result(fail("iterator of a std::array of size 0 (not translated yet)"));
+    if (!stablePath(end->first))
+      return Result(fail("iterator into a std::array that is not a variable or field (not translated yet)"));
+    std::uint64_t n = at->getSize().getZExtValue();
+    return Result(ArrayPos{end->first, n, end->second ? std::to_string(n) + "l" : std::string("0l")});
+  }
+  // it + n, n + it, it - n
+  if (const auto* b = dyn_cast<BinaryOperator>(e); b != nullptr && (b->getOpcode() == BO_Add || b->getOpcode() == BO_Sub)) {
+    bool left = b->getLHS()->getType()->isPointerType();
+    if (!left && b->getOpcode() == BO_Sub) return std::nullopt;
+    auto p = arrayPosition(left ? b->getLHS() : b->getRHS());
+    if (!p || !*p) return p;
+    const std::string op = b->getOpcode() == BO_Add ? "operator+" : "operator-";
+    auto moved = arrayMove(**p, left ? b->getRHS() : b->getLHS(), b->getOpcode() == BO_Sub, op);
+    if (!moved) return Result(std::unexpected(moved.error()));
+    return Result(ArrayPos{(*p)->array, (*p)->n, *moved});
+  }
+  // std::next(it, n), std::prev(it, n)
+  if (const auto* c = dyn_cast<CallExpr>(e); c != nullptr && c->getNumArgs() >= 1 && c->getNumArgs() <= 2) {
+    const FunctionDecl* f = c->getDirectCallee();
+    if (f == nullptr || !f->isInStdNamespace() || (f->getName() != "next" && f->getName() != "prev"))
+      return std::nullopt;
+    auto p = arrayPosition(c->getArg(0));
+    if (!p || !*p) return p;
+    const Expr* n = c->getNumArgs() == 2 && !isa<CXXDefaultArgExpr>(c->getArg(1)) ? c->getArg(1) : nullptr;
+    auto moved = arrayMove(**p, n, f->getName() == "prev", "std::" + f->getName().str());
+    if (!moved) return Result(std::unexpected(moved.error()));
+    return Result(ArrayPos{(*p)->array, (*p)->n, *moved});
+  }
+  // ++it, it++, --it, it--, it = x, it += n, it -= n as a value
+  if (const auto* u = dyn_cast<UnaryOperator>(e); u != nullptr && u->isIncrementDecrementOp()) {
+    auto t = arrayIterUnary(*u);
+    if (!t) return std::nullopt;
+    if (!*t) return Result(std::unexpected(t->error()));
+    auto p = arrayPosition(u->getSubExpr());
+    return Result(ArrayPos{(*p)->array, (*p)->n, **t});
+  }
+  if (const auto* b = dyn_cast<BinaryOperator>(e); b != nullptr && b->isAssignmentOp()) {
+    auto t = arrayIterAssign(*b);
+    if (!t) return std::nullopt;
+    if (!*t) return Result(std::unexpected(t->error()));
+    auto p = arrayPosition(b->getLHS());
+    return Result(ArrayPos{(*p)->array, (*p)->n, **t});
+  }
+  return std::nullopt;
+}
+
+// The index of p moved n steps (n null: one), checked to be in [0, N].
+// p's index is in [0, N] already, so n is first checked against N: the sum
+// can then not overflow, also for an n near the limits of its type.
+Text Translator::arrayMove(const ArrayPos& p, const Expr* n, bool back, const std::string& op) {
+  std::string k = std::to_string(++loops_);
+  std::string at = "pork_pa" + k, s = "pork_ps" + k, r = "pork_pr" + k;
+  std::string bound = std::to_string(p.n) + "l";
+  std::string message = quoted(op.starts_with("std::") ? "precondition of '" + op + "': the result is in [begin(), end()]"
+                                                       : arrayIterMessage(op, "the result is in [begin(), end()]"));
+  std::string head = "({ long " + at + " = " + p.index + "; ";
+  std::string sum;
+  if (n == nullptr) {
+    sum = "long " + r + " = " + at + (back ? " - 1" : " + 1") + "; ";
+  } else {
+    if (!n->getType()->isIntegerType()) return fail(op + " with a step that is not an integer");
+    TRY(x, expr(n));
+    if (n->getType()->isUnsignedIntegerType()) {
+      head += "unsigned long long " + s + " = " + x + "; ";
+      sum = "long " + r + " = " + s + " <= (unsigned long long)" + bound + " ? " + at + (back ? " - " : " + ") +
+            "(long)" + s + " : -1l; ";
+    } else {
+      head += "long long " + s + " = " + x + "; ";
+      sum = "long " + r + " = " + s + " >= -" + bound + " && " + s + " <= " + bound + " ? " + at +
+            (back ? " - " : " + ") + "(long)" + s + " : -1l; ";
+    }
+  }
+  return head + sum + "__CPROVER_assert(" + r + " >= 0l && " + r + " <= " + bound + ", " + message + "); " + r + "; })";
+}
+
+// The element at p, checked to exist: an lvalue.
+Text Translator::arrayElement(const ArrayPos& p, const std::string& op) {
+  TRY(a, expr(p.array));
+  std::string k = "pork_pe" + std::to_string(++loops_);
+  std::string n = std::to_string(p.n) + "ul";
+  return "(*({ long " + k + " = " + p.index + "; __CPROVER_assert((unsigned long)" + k + " < " + n + ", " +
+         quoted(arrayIterMessage(op, "it != end()")) + "); &" + a + ".v[(unsigned long)" + k + " < " + n + " ? " +
+         k + " : 0]; }))";
+}
+
+// `auto it = a.begin() + k;`: a local iterator of a std::array is its index.
+// It is not translated when a lambda captures it, since the lambda's C
+// function would take it as a pointer.
+std::optional<Text> Translator::arrayIterLocal(const VarDecl& vd) {
+  if (!isStdIteratorPointer(vd.getType()) || vd.getInit() == nullptr) return std::nullopt;
+  auto p = arrayPosition(vd.getInit());
+  if (!p) return std::nullopt;
+  if (!*p) return Text(std::unexpected(p->error()));
+  bool captured = false;
+  std::function<void(const Stmt*)> scan = [&](const Stmt* s) {
+    if (s == nullptr || captured) return;
+    if (const auto* le = dyn_cast<LambdaExpr>(s))
+      for (const LambdaCapture& cap : le->captures())
+        if (cap.capturesVariable() && cap.getCapturedVar() == &vd) captured = true;
+    for (const Stmt* c : s->children()) scan(c);
+  };
+  scan(fd_.getBody());
+  if (captured)
+    return Text(fail("std::array iterator '" + vd.getNameAsString() + "' captured by a lambda (not translated yet)"));
+  arrayIters_[&vd] = {(*p)->array, (*p)->n};
+  return Text("long " + varName(vd) + " = " + (*p)->index + ";\n");
+}
+
+// ++it, it++, --it, it-- on a local iterator of a std::array.
+std::optional<Text> Translator::arrayIterUnary(const UnaryOperator& u) {
+  if (!u.isIncrementDecrementOp()) return std::nullopt;
+  const auto* d = dyn_cast<DeclRefExpr>(peelPosition(u.getSubExpr()));
+  const auto* vd = d != nullptr ? dyn_cast<VarDecl>(d->getDecl()) : nullptr;
+  if (vd == nullptr || !arrayIters_.contains(vd)) return std::nullopt;
+  auto p = arrayPosition(u.getSubExpr());
+  bool inc = u.isIncrementOp();
+  std::string name = varName(*vd);
+  std::string bound = std::to_string((*p)->n) + "l";
+  std::string check = "__CPROVER_assert(" + name + (inc ? " < " + bound : " > 0l") + ", " +
+                      quoted(arrayIterMessage(inc ? "operator++" : "operator--",
+                                              inc ? "it != end()" : "it != begin()")) + "); ";
+  if (u.isPrefix()) return Text("({ " + check + name + (inc ? " += 1l" : " -= 1l") + "; " + name + "; })");
+  std::string old = "pork_po" + std::to_string(++loops_);
+  return Text("({ long " + old + " = " + name + "; " + check + name + (inc ? " += 1l" : " -= 1l") + "; " + old + "; })");
+}
+
+// it = x, it += n, it -= n on a local iterator of a std::array; x a
+// position into the same array.
+std::optional<Text> Translator::arrayIterAssign(const BinaryOperator& b) {
+  BinaryOperatorKind op = b.getOpcode();
+  if (op != BO_Assign && op != BO_AddAssign && op != BO_SubAssign) return std::nullopt;
+  const auto* d = dyn_cast<DeclRefExpr>(peelPosition(b.getLHS()));
+  const auto* vd = d != nullptr ? dyn_cast<VarDecl>(d->getDecl()) : nullptr;
+  if (vd == nullptr || !arrayIters_.contains(vd)) return std::nullopt;
+  auto p = arrayPosition(b.getLHS());
+  std::string name = varName(*vd);
+  if (op != BO_Assign) {
+    auto moved = arrayMove(**p, b.getRHS(), op == BO_SubAssign, op == BO_AddAssign ? "operator+=" : "operator-=");
+    if (!moved) return Text(std::unexpected(moved.error()));
+    return Text("(" + name + " = " + *moved + ")");
+  }
+  auto x = arrayPosition(b.getRHS());
+  if (!x) return Text(fail("assignment to std::array iterator '" + vd->getNameAsString() + "' (not translated yet)"));
+  if (!*x) return Text(std::unexpected(x->error()));
+  TRY(to, expr((*p)->array));
+  TRY(from, expr((*x)->array));
+  if (to != from) return Text(fail("assignment of an iterator into another std::array (not translated yet)"));
+  return Text("(" + name + " = " + (*x)->index + ")");
+}
+
+// `it == jt`, `it != jt` of positions into the same array: their indexes.
+// Any other operator whose operand is such a position is left untranslated
+// (a comma translates its sides, and a position used as a value fails there).
+std::optional<Text> Translator::arrayIterBinary(const BinaryOperator& b) {
+  if (auto t = arrayIterAssign(b)) return t;
+  if (b.getOpcode() == BO_Comma) return std::nullopt;  // `++it, ++k`: each side on its own
+  if (!b.getLHS()->getType()->isPointerType() && !b.getRHS()->getType()->isPointerType()) return std::nullopt;
+  auto l = arrayPosition(b.getLHS());
+  auto r = arrayPosition(b.getRHS());
+  if (!l && !r) return std::nullopt;
+  if (!b.isEqualityOp() || !l || !r)
+    return Text(fail("std::array iterator used as a pointer (not translated yet)"));
+  if (!*l) return Text(std::unexpected(l->error()));
+  if (!*r) return Text(std::unexpected(r->error()));
+  TRY(la, expr((*l)->array));
+  TRY(ra, expr((*r)->array));
+  if (la != ra) return Text(fail("comparison of iterators into different std::arrays (not translated yet)"));
+  return Text("((" + (*l)->index + ") " + (b.getOpcode() == BO_EQ ? "==" : "!=") + " (" + (*r)->index + "))");
+}
+
+// A position passed to a function's pointer parameter: the address of its
+// element, which must exist.
+std::optional<Text> Translator::arrayIterArgument(const FunctionDecl& callee, const Expr* arg) {
+  auto p = arrayPosition(arg);
+  if (!p) return std::nullopt;
+  if (!*p) return Text(std::unexpected(p->error()));
+  TRY(a, expr((*p)->array));
+  std::string k = "pork_pg" + std::to_string(++loops_);
+  std::string n = std::to_string((*p)->n) + "ul";
+  return Text("({ long " + k + " = " + (*p)->index + "; __CPROVER_assert((unsigned long)" + k + " < " + n + ", " +
+              quoted("precondition of '" + callee.getNameAsString() +
+                     "': an iterator of a std::array passed to it is not end()") +
+              "); &" + a + ".v[(unsigned long)" + k + " < " + n + " ? " + k + " : 0]; })");
+}
+
+// Two positions into the same std::array given to an algorithm as [first,
+// last) (`std::sort(a.begin() + 1, a.end())`): the array's elements, as
+// positionRange does for an owned array; rangeHead asserts first <= last.
+std::optional<std::expected<Translator::AlgoRange, std::string>> Translator::arrayIterRange(const std::string& n,
+                                                                                         const Expr* x, const Expr* y,
+                                                                                         bool scalar) {
+  using Result = std::expected<AlgoRange, std::string>;
+  auto first = arrayPosition(x);
+  auto last = arrayPosition(y);
+  if (!first || !last) return std::nullopt;
+  if (!*first) return Result(std::unexpected(first->error()));
+  if (!*last) return Result(std::unexpected(last->error()));
+  const ConstantArrayType* at = ownedArray((*first)->array->getType());
+  QualType et = at->getElementType().getCanonicalType().getUnqualifiedType();
+  if (!et->isScalarType() || (scalar && !et->isIntegralOrEnumerationType() && !et->isRealFloatingType()))
+    return Result(fail(n + " with a non-scalar element type (not translated yet)"));
+  auto o = expr((*first)->array);
+  if (!o) return Result(std::unexpected(o.error()));
+  auto other = expr((*last)->array);
+  if (!other) return Result(std::unexpected(other.error()));
+  if (*o != *other) return Result(fail(n + " over iterators into different std::arrays (not translated yet)"));
+  auto ct = cType(et);
+  if (!ct) return Result(std::unexpected(ct.error()));
+  std::string k = std::to_string(++loops_);
+  AlgoRange r{{x, "(unsigned long)(" + (*first)->index + ")"},
+              {y, "(unsigned long)(" + (*last)->index + ")"},
+              *o,
+              "pork_af" + k,
+              "pork_al" + k,
+              *ct,
+              nullptr};
+  r.element = et;
+  r.data = ".v";
+  r.size = std::to_string((*first)->n) + "ul";
+  return r;
+}
+
+}  // namespace pork::ctranslate

@@ -470,7 +470,7 @@ std::optional<std::expected<Translator::AlgoRange, std::string>> Translator::pos
                                                                     bool scalar) {
   auto first = array_positions::position(x, ctx_);
   auto last = array_positions::position(y, ctx_);
-  if (!first || !last || first->key != last->key || first->at > last->at) return std::nullopt;
+  if (!first || !last || first->key != last->key || first->at > last->at) return arrayIterRange(n, x, y, scalar);
   QualType et = first->element;
   if (!et->isScalarType() || (scalar && !et->isIntegralOrEnumerationType() && !et->isRealFloatingType()))
     return std::expected<AlgoRange, std::string>(fail(n + " with a non-scalar element type (not translated yet)"));
@@ -1109,7 +1109,7 @@ std::optional<Text> Translator::iteratorCall(const CallExpr& c) {
     involves = involves || iterSpec(mc->getImplicitObjectArgument()->getType()) != nullptr;
   // STN-191: a range of positions in an array or data() (`std::sort(a, a + 4)`).
   if (!involves && c.getNumArgs() >= 2 && c.getArg(0)->getType()->isPointerType() &&
-      array_positions::position(c.getArg(0), ctx_))
+      (array_positions::position(c.getArg(0), ctx_) || isArrayPosition(c.getArg(0))))  // and SLV-134
     if (auto r = algoCall(c)) return *r;
   if (!involves) return std::nullopt;
   const auto* oc = dyn_cast<CXXOperatorCallExpr>(&c);

@@ -562,6 +562,26 @@ class Translator {
   std::optional<std::expected<Iter, std::string>> findLoop(const CallExpr& c);
   std::optional<Text> scanCall(const CallExpr& c);
   std::optional<Text> iteratorCall(const CallExpr& c);
+
+  // In TranslatorArrayIterators.cpp (SLV-134): a local iterator of a
+  // std::array<T, N> (a pointer) is an index into the array's `.v`.
+  struct ArrayPos {
+    const Expr* array;
+    std::uint64_t n;
+    std::string index;  // C text of a long in [0, N]
+  };
+  std::optional<std::pair<const Expr*, bool>> arrayEnd(const Expr* e) const;
+  bool isArrayPosition(const Expr* e) const;
+  std::optional<std::expected<ArrayPos, std::string>> arrayPosition(const Expr* e);
+  Text arrayMove(const ArrayPos& p, const Expr* n, bool back, const std::string& op);
+  Text arrayElement(const ArrayPos& p, const std::string& op);
+  std::optional<Text> arrayIterLocal(const VarDecl& vd);
+  std::optional<Text> arrayIterUnary(const UnaryOperator& u);
+  std::optional<Text> arrayIterAssign(const BinaryOperator& b);
+  std::optional<Text> arrayIterBinary(const BinaryOperator& b);
+  std::optional<Text> arrayIterArgument(const FunctionDecl& callee, const Expr* arg);
+  std::optional<std::expected<AlgoRange, std::string>> arrayIterRange(const std::string& n, const Expr* x,
+                                                                       const Expr* y, bool scalar);
   std::optional<Text> iterRelational(const CXXRewrittenBinaryOperator& rw);
   std::optional<Text> seqRelational(const CXXRewrittenBinaryOperator& rw);
   Text visit(const CallExpr& c);
@@ -888,6 +908,8 @@ class Translator {
   // SLV-51: PORK_OLD -> kopian från ingången
   std::map<const VarDecl*, const LambdaExpr*> lambdaVars_;
   std::map<const VarDecl*, const Expr*> iters_;
+  // SLV-134: std::array iterator variable -> the array and its N
+  std::map<const VarDecl*, std::pair<const Expr*, std::uint64_t>> arrayIters_;
 
   // SLV-48: iteratorvariabel -> behållaren
   std::map<const CXXMethodDecl*, std::string> lambdaNames_;

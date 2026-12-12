@@ -136,8 +136,8 @@ int table(unsigned long i) {
 
 // --- inte än ------------------------------------------------------------------
 
-// rules: SLV-44
-// expect: stone: not silver: cannot translate to C: std::array::begin (not translated yet)
+// rules: SLV-44, SLV-134
+// expect: silver: assuming std::array::begin
 int iterator(const A4& a) { return *a.begin(); }
 
 // N == 0 (SLV-79, korpus 269).
