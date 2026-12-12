@@ -87,6 +87,7 @@ int dots(const std::string& text) {
 int least_after_sort() {
   int r[4] = {8, 3, 9, 5};
   std::sort(r, r + 4);
+  // analyzer: core.DivideZero: the analyzer does not follow std::sort; sorted, r[0] is 3 and the division is not reached
   return r[0] == 3 ? 0 : 1 / (r[0] - r[0]);
 }
 
