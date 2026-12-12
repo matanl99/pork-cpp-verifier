@@ -3188,7 +3188,11 @@ length); a flat container ordered by <=, >= or == (STN-177). The forms
 with a hint (emplace_hint, insert, try_emplace and insert_or_assign with
 a position) take a position in the container itself, as for std::set;
 flat_map's iterator is a position in the map, and an insertion
-ends every loan into it.
+ends every loan into it. Its operator* gives a pair of references into the
+key and value containers, and its operator-> a proxy holding that pair:
+`it->first`, `it->second`, `(*it).first` and `(*it).second` are the
+element the iterator points to, read or written as through a std::map
+iterator, and a reference bound to one borrows the map.
 STN-172  Observing pointer fields  [allows]
 A field `const T*` or `T*` (also with a top-level const) of a class C
 declared in the project, where T is a value type or a non-polymorphic object type (as

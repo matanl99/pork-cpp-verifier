@@ -324,6 +324,40 @@ static bool stdFlatMapIterator(const CXXRecordDecl* rd) {
   return p->getName() == "_Iterator" && outer != nullptr && patternOf(outer)->getName() == "_Flat_map_impl" &&
          inStd(*patternOf(outer)) && p->getASTContext().getSourceManager().isInSystemHeader(p->getLocation());
 }
+// in `it->second` or `(*it).first` on a std::flat_map iterator, the
+// iterator: its operator* gives a pair of references into the key and value
+// containers (operator-> a proxy holding that pair), so the member is the
+// element the iterator points to, as on a std::map iterator; otherwise
+// nullptr.
+static const Expr* flatMapElementIterator(const MemberExpr& m) {
+  const auto* field = dyn_cast<FieldDecl>(m.getMemberDecl());
+  if (field == nullptr || (field->getName() != "first" && field->getName() != "second")) return nullptr;
+  auto strip = [](const Expr* e) {
+    for (;;) {
+      e = e->IgnoreParens();
+      if (const auto* ic = dyn_cast<ImplicitCastExpr>(e); ic != nullptr && ic->getCastKind() == CK_NoOp)
+        e = ic->getSubExpr();
+      else if (const auto* mt = dyn_cast<MaterializeTemporaryExpr>(e))
+        e = mt->getSubExpr();
+      else
+        return e;
+    }
+  };
+  auto onIterator = [](const Expr* e, OverloadedOperatorKind op) -> const Expr* {
+    const auto* oc = dyn_cast<CXXOperatorCallExpr>(e);
+    if (oc == nullptr || oc->getOperator() != op || oc->getNumArgs() != 1) return nullptr;
+    const CXXRecordDecl* rd = oc->getArg(0)->getType().getNonReferenceType()->getAsCXXRecordDecl();
+    return rd != nullptr && stdFlatMapIterator(rd) ? oc->getArg(0) : nullptr;
+  };
+  const Expr* base = strip(m.getBase());
+  if (!m.isArrow()) return onIterator(base, OO_Star);
+  const auto* proxy = dyn_cast<CXXOperatorCallExpr>(base);
+  if (proxy == nullptr || proxy->getOperator() != OO_Arrow || proxy->getNumArgs() != 1) return nullptr;
+  const auto* pmd = dyn_cast_or_null<CXXMethodDecl>(proxy->getDirectCallee());
+  if (pmd == nullptr || pmd->getParent()->getName() != "pointer") return nullptr;
+  return onIterator(strip(proxy->getArg(0)), OO_Arrow);
+}
+
 bool isGslPointer(const CXXRecordDecl* rd) {
   return rd->hasAttr<PointerAttr>() || patternOf(rd)->hasAttr<PointerAttr>() || isStdIteratorWrapper(*rd) ||
          stdFlatMapIterator(rd);
@@ -1806,6 +1840,18 @@ class LoanChecker {
       }
       return {{{rootOf(vd, Root::object), {}}, exclusive}};
     }
+    if (const auto* m = dyn_cast<MemberExpr>(e))
+      if (const Expr* it = flatMapElementIterator(*m)) {
+        // the element the flat_map iterator points to, and its field.
+        std::vector<PlaceRef> base = values(it, s);
+        for (PlaceRef& r : base) {
+          r.place.path.push_back(cast<FieldDecl>(m->getMemberDecl()));
+          widen(r.place);
+          r.loan = -1;
+          r.exclusive = r.exclusive && exclusive;
+        }
+        return base;
+      }
     if (const auto* m = dyn_cast<MemberExpr>(e)) {
       if (const auto* vd = dyn_cast<VarDecl>(m->getMemberDecl())) return {{{rootOf(vd, Root::staticStorage), {}}, exclusive}};
       const auto* f = dyn_cast<FieldDecl>(m->getMemberDecl());

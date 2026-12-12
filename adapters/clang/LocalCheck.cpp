@@ -1009,6 +1009,11 @@ class TypeRules {
 
   static bool isGslPointerRecord(const CXXRecordDecl& rd) {
     if (rd.hasAttr<PointerAttr>() || isStdIteratorWrapper(rd)) return true;
+    // libstdc++'s flat_map iterator, as in the loan model.
+    if (const auto* outer = dyn_cast<CXXRecordDecl>(rd.getDeclContext());
+        rd.getName() == "_Iterator" && outer != nullptr && outer->getName() == "_Flat_map_impl" &&
+        outer->isInStdNamespace() && rd.getASTContext().getSourceManager().isInSystemHeader(rd.getLocation()))
+      return true;
     const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(&rd);
     return spec != nullptr && spec->getSpecializedTemplate()->getTemplatedDecl()->hasAttr<PointerAttr>();
   }
@@ -3188,6 +3193,20 @@ class Checker {
       p->text = exprText(e, p->text);
       return p;
     }
+    // `it->second`, `(*it).first` on a flat_map iterator: an unknown
+    // part of what the iterator points into, as `it->second` on a std::map
+    // iterator (or of c, for `c.find(k)->second`).
+    if (const auto* m = dyn_cast<MemberExpr>(e))
+      if (const CXXOperatorCallExpr* deref = flatMapElementAccess(*m)) {
+        const Expr* object = deref->getArg(0);
+        if (const Expr* source = dereferencedIteratorSource(deref))
+          object = cast<CXXMemberCallExpr>(source)->getImplicitObjectArgument();
+        std::optional<Path> p = pathOf(object);
+        if (!p) return std::nullopt;
+        p->open = true;
+        p->text += "->" + m->getMemberDecl()->getNameAsString();
+        return p;
+      }
     if (const auto* m = dyn_cast<MemberExpr>(e)) {
       const auto* field = dyn_cast<FieldDecl>(m->getMemberDecl());
       if (field == nullptr) return std::nullopt;
@@ -3838,6 +3857,49 @@ class Checker {
       days = r->getTemplateArgs()[0].getAsIntegral() == 86400 && r->getTemplateArgs()[1].getAsIntegral() == 1;
     precondition = !days && rep->isSignedIntegerType() && spec.getASTContext().getTypeSize(rep) >= 64;
     return true;
+  }
+
+  // libstdc++'s std::flat_map iterator (std::_Flat_map_impl<...>::_Iterator).
+  static bool isFlatMapIterator(const CXXRecordDecl* rd) {
+    const auto* outer = dyn_cast<CXXRecordDecl>(rd->getDeclContext());
+    return rd->getName() == "_Iterator" && outer != nullptr && outer->getName() == "_Flat_map_impl" &&
+           outer->isInStdNamespace() &&
+           rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation());
+  }
+
+  // in `it->second` or `(*it).first` on a std::flat_map iterator,
+  // the call of the iterator's operator* or operator-> (through the proxy
+  // that operator-> gives); otherwise nullptr.
+  static const CXXOperatorCallExpr* flatMapElementAccess(const MemberExpr& m) {
+    const auto* field = dyn_cast<FieldDecl>(m.getMemberDecl());
+    if (field == nullptr || (field->getName() != "first" && field->getName() != "second")) return nullptr;
+    auto strip = [](const Expr* e) {
+      for (;;) {
+        e = e->IgnoreParens();
+        if (const auto* ic = dyn_cast<ImplicitCastExpr>(e); ic != nullptr && ic->getCastKind() == CK_NoOp)
+          e = ic->getSubExpr();
+        else if (const auto* mt = dyn_cast<MaterializeTemporaryExpr>(e))
+          e = mt->getSubExpr();
+        else
+          return e;
+      }
+    };
+    auto onIterator = [](const Expr* e, OverloadedOperatorKind op) -> const CXXOperatorCallExpr* {
+      const auto* oc = dyn_cast<CXXOperatorCallExpr>(e);
+      if (oc == nullptr || oc->getOperator() != op || oc->getNumArgs() != 1) return nullptr;
+      const auto* md = dyn_cast_or_null<CXXMethodDecl>(oc->getDirectCallee());
+      if (md == nullptr || !inSystemHeader(*md)) return nullptr;
+      const CXXRecordDecl* rd = oc->getArg(0)->getType().getNonReferenceType()->getAsCXXRecordDecl();
+      return rd != nullptr && isFlatMapIterator(rd) ? oc : nullptr;
+    };
+    const Expr* base = strip(m.getBase());
+    if (!m.isArrow()) return onIterator(base, OO_Star);
+    // it->second: proxy.operator->() on the proxy from it.operator->().
+    const auto* proxy = dyn_cast<CXXOperatorCallExpr>(base);
+    if (proxy == nullptr || proxy->getOperator() != OO_Arrow || proxy->getNumArgs() != 1) return nullptr;
+    const auto* pmd = dyn_cast_or_null<CXXMethodDecl>(proxy->getDirectCallee());
+    if (pmd == nullptr || !inSystemHeader(*pmd) || pmd->getParent()->getName() != "pointer") return nullptr;
+    return onIterator(strip(proxy->getArg(0)), OO_Arrow);
   }
 
   // `wide`: the stream is std::wcout, std::wcerr or std::wclog; it
@@ -5855,6 +5917,16 @@ class Checker {
 
     if (const auto* dr = dyn_cast<DeclRefExpr>(e)) return declRef(dr);
     if (const auto* m = dyn_cast<MemberExpr>(e)) {
+      // `it->first`, `it->second`, `(*it).second` on a flat_map
+      // iterator: its operator* gives a pair of references into the key and
+      // value containers, and operator-> a proxy holding that pair. The
+      // member is the element, as `it->second` on a std::map iterator: the
+      // dereference is checked as a call on the iterator.
+      if (const CXXOperatorCallExpr* deref = flatMapElementAccess(*m)) {
+        auto parts = callParts(deref);
+        if (!parts) return parts.error();
+        return callWith(*parts, effectHere);
+      }
       // STN-97: ett fält i temporären från det yttersta anropet
       // (`m.emplace(k, v).second`) läses efter att anropet körts en gång.
       if (effectHere && !m->isArrow() && isa<FieldDecl>(m->getMemberDecl()) && isTemporary(m->getBase()))
@@ -6356,6 +6428,13 @@ class Checker {
       // Anropet ändrar inte c; att iteratorn är giltig avgör lånemodellen.
       if (const Expr* source = dereferencedIteratorSource(e)) return source;
       if (accessorObject(e) != nullptr) return e;
+      // `it->second` on a flat_map iterator: its operator-> or
+      // operator*, as on a std::map iterator.
+      if (const auto* m = dyn_cast<MemberExpr>(e))
+        if (const CXXOperatorCallExpr* deref = flatMapElementAccess(*m)) {
+          if (const Expr* source = dereferencedIteratorSource(deref)) return source;
+          return deref;
+        }
       if (const auto* m = dyn_cast<MemberExpr>(e)) {
         e = m->getBase();
         continue;
