@@ -6602,6 +6602,13 @@ class Checker {
         e = m->getBase();
         continue;
       }
+      // STN-2: a base is part of the object; a method of a base class
+      // called through `o->` or `*o` reaches the same accessor.
+      if (const auto* c = dyn_cast<ImplicitCastExpr>(e);
+          c != nullptr && (c->getCastKind() == CK_UncheckedDerivedToBase || c->getCastKind() == CK_DerivedToBase)) {
+        e = c->getSubExpr();
+        continue;
+      }
       // STN-75: v[k].data[i] är en del av elementet v[k], som v[k].n.
       if (const auto* s = dyn_cast<ArraySubscriptExpr>(e))
         if (const Expr* base = ownedArrayBase(*s)) {

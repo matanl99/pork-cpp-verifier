@@ -862,8 +862,10 @@ writing): `std::find(v.begin(), v.end(), x) != v.end()`, `v.front() +
 v.back()`, `std::accumulate(v.begin(), v.end(), 0) + 1`. The
 customization point objects std::ranges::begin, end, cbegin and cend are
 such accessors, as std::begin. The same holds in a value inserted into an
-output stream (STN-170). It changes nothing, and the order between
-two of them does not matter. An accessor whose result is written through
+output stream (STN-170). A const method of a base class called on its
+result (`o->read()` with read in a base of the element) is a read of it
+too, as a base is part of the object (STN-2). It changes nothing,
+and the order between two of them does not matter. An accessor whose result is written through
 (handed to an algorithm that writes, assigned, incremented, a `T&`
 argument) stays a call that may modify, and so does one that inserts
 (std::map::operator[], `insert` in std.txt).
