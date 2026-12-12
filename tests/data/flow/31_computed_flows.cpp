@@ -2,8 +2,10 @@
 // counter-case that is still not computed.
 #include <filesystem>
 #include <optional>
+#include <span>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -156,3 +158,32 @@ struct Written : Port {
   // flow: return <- this.x
   int get() override { return x; }
 };
+
+// A std::string_view parameter only reads its characters: input, like a
+// const std::string& (and like a std::span<const T>).
+// flow oracle: ok
+// flow: return <- s
+std::size_t view_len(std::string_view s) { return s.size(); }
+
+// flow: return <- s
+char first_after(std::string_view s) {
+  s.remove_prefix(1);
+  return s.empty() ? '\0' : s[0];
+}
+
+// Counter-case: a local view keeps the old rule. It can see a later write of
+// an element of the string it views (Stone allows `o[0] = 'X'` while it
+// lives), which the flow does not follow (corpus/142_silver_string_view.cpp,
+// edit_seen).
+// flow: not computed: call of 'std::basic_string_view<char>::substr' changes an object that is not a known place
+char local_view(std::string_view s) {
+  std::string_view v = s;
+  v = v.substr(1);
+  return v.empty() ? '\0' : v[0];
+}
+
+// Counter-case: a writable view keeps the old rule.
+// flow: not computed: parameter 's' can write elsewhere (pointer, iterator or view)
+void fill(std::span<int> s, int a) {
+  for (int& x : s) x = a;
+}

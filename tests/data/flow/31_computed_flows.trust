@@ -14,3 +14,7 @@ type std::filesystem::path
 std::filesystem::path::*
 std::filesystem::create_directories
 std::filesystem::exists
+type std::basic_string_view
+std::basic_string_view::*
+type std::span
+std::span::*

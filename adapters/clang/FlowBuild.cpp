@@ -413,7 +413,8 @@ class Builder {
       const ParmVarDecl* p = fd_.getParamDecl(i);
       std::string name = p->getName().empty() ? "#param" + std::to_string(i) : p->getNameAsString();
       QualType t = p->getType();
-      if (refLike(t)) fail("parameter '" + name + "' can write elsewhere (pointer, iterator or view)");
+      if (refLike(t) && !stringViewParameter(t))
+        fail("parameter '" + name + "' can write elsewhere (pointer, iterator or view)");
       g_.params.push_back(name);
       g_.outputs.push_back(t->isReferenceType() && !t->getPointeeType().isConstQualified());
       g_.outside.push_back(t->isReferenceType());
@@ -496,7 +497,8 @@ class Builder {
       // dem. (Iteratorer över behållare: jämförelsen __begin != __end är ett
       // anrop med iteratorargument, som flödet inte godtar än.)
       if (rangeIterator(vd)) return localName(vd);
-      if (refLike(vd->getType())) return std::nullopt;  // pekar någon annanstans: inget mål
+      if (refLike(vd->getType()) && !(isa<ParmVarDecl>(vd) && stringViewParameter(vd->getType())))
+        return std::nullopt;  // pekar någon annanstans: inget mål
       if (vd->getType()->isReferenceType() && !isa<ParmVarDecl>(vd)) {
         if (auto a = aliases_.find(vd); a != aliases_.end()) return a->second;
         return std::nullopt;
@@ -1536,6 +1538,17 @@ class Builder {
     const auto* ns = dyn_cast<NamespaceDecl>(f.getDeclContext()->getEnclosingNamespaceContext());
     while (ns != nullptr && ns->isInline()) ns = dyn_cast<NamespaceDecl>(ns->getParent());
     return ns != nullptr && ns->getName() == "filesystem" && ns->isInStdNamespace();
+  }
+
+  // A std::string_view parameter only reads its characters
+  // ([string.view.template]): input, like a const std::string&. Only as a
+  // parameter: a local or a field that views a local string sees a later
+  // write of an element (`o[0] = 'X'`, which Stone allows while it lives),
+  // and the flow does not follow that.
+  static bool stringViewParameter(QualType t) {
+    const CXXRecordDecl* rd = t.getNonReferenceType()->getAsCXXRecordDecl();
+    return rd != nullptr && rd->isInStdNamespace() && rd->getName() == "basic_string_view" &&
+           (!t->isReferenceType() || t.getNonReferenceType().isConstQualified());
   }
 
   // `std::move(x)` where x is a local or a by-value parameter (not a
