@@ -40,8 +40,10 @@ void set_arrow(std::optional<Row>& r, int a) {
 // rejects a use of v after the move and std::move of anything else.
 struct E1 {
   std::vector<std::string> e;
-  // The oracle runs out of time on the strings' characters at 10 s.
+  // cbmc runs out of time on the strings' characters at 10 s; ESBMC, asked
+  // without --multi-property first, settles them.
   // flow oracle: untested
+  // flow oracle[esbmc]: ok
   // flow: this.e <- this.e, v (maybe written)
   void add(std::string v) { e.push_back(std::move(v)); }
 };

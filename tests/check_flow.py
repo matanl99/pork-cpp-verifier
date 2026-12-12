@@ -34,6 +34,12 @@ from pathlib import Path
 HEAD = re.compile(r"^(.*):(\d+):(\d+): (.+?): (silver|bronze|stone|not-stone|trusted)")
 FLOW = re.compile(r"^\s*//\s*flow:\s*(.+?)\s*$")
 ORACLE = re.compile(r"^\s*//\s*flow oracle:\s*(\S+)")
+
+
+def oracle_for(prover):
+    """`// flow oracle[esbmc]: ok` applies to that prover only, and wins over
+    `// flow oracle:` for it (as `expect[esbmc]:` in check_corpus.py)."""
+    return re.compile(r"^\s*//\s*flow oracle\[" + re.escape(prover) + r"\]:\s*(\S+)")
 INCLUDE = Path(__file__).resolve().parent.parent / "include"
 
 
@@ -108,6 +114,7 @@ def main():
         if oracle:
             sources = files + (sorted(case.glob("*.hpp")) if case.is_dir() else [])
             wanted = {(f.resolve(), ln): e[0] for f in sources for ln, e in expectations(f, ORACLE).items()}
+            wanted |= {(f.resolve(), ln): e[0] for f in sources for ln, e in expectations(f, oracle_for(prover)).items()}
             for key, r in got.items():
                 if not r["oracle"]:
                     continue
