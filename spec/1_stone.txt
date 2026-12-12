@@ -683,6 +683,14 @@ or bool where STN-21 lets a call with a side effect stand (`return
 v.empty() ? -1 : (v.pop_back(), int(v.size()));`, each operand a place of its
 own): inside another expression the analysis shall reject it.
 
+A simple assignment (`=`, not a compound assignment) to a number, bool or
+enumerator whose value is used may stand where STN-21 lets a call with a side effect stand
+(the right-hand side of another assignment, an initializer, a return value;
+not a condition, nor an operand of `&&`, `||` or the condition of `?:`), as
+the outermost operator (through the read of its value and
+conversions between numbers): `a = b = 0;`, `return n = 3;`. Its right
+operand is sequenced before its left operand and the store ([expr.ass]/1),
+so it is analysed as the statement `a = b;` followed by a read of `a`.
 A `++`, `--`, assignment or compound assignment may also stand inside a full
 expression when the object it modifies is a local variable or a value
 parameter of arithmetic or enumeration type (not bool) that nothing in the

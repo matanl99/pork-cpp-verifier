@@ -3036,7 +3036,7 @@ class Checker {
   Reason condition(const Expr* e) {
     if (auto in = inputExpr(e)) return inputStatement(*in);
     if (hasInputOperand(e)) return inputOperands(e);
-    return effectAllowed(e);
+    return effectAllowed(e, false);
   }
 
   static const Expr* logicalOperand(const Expr* e) {
@@ -3457,6 +3457,28 @@ class Checker {
     return effectAllowed(e);
   }
 
+  // the outermost simple assignment of e (=) to a number, bool or
+  // enumerator, through parentheses, the read of its value and conversions
+  // between numbers; otherwise nullptr.
+  static const BinaryOperator* valueAssignment(const Expr* e) {
+    if (e == nullptr) return nullptr;
+    for (;;) {
+      if (const auto* p = dyn_cast<ParenExpr>(e)) e = p->getSubExpr();
+      else if (const auto* w = dyn_cast<ExprWithCleanups>(e)) e = w->getSubExpr();
+      else if (const auto* ic = dyn_cast<ImplicitCastExpr>(e);
+               ic != nullptr && (ic->getCastKind() == CK_LValueToRValue || ic->getCastKind() == CK_NoOp ||
+                                 (ic->getType()->isArithmeticType() && ic->getSubExpr()->isPRValue() &&
+                                  ic->getSubExpr()->getType()->isArithmeticType())))
+        e = ic->getSubExpr();
+      else break;
+    }
+    const auto* b = dyn_cast<BinaryOperator>(e);
+    if (b == nullptr || b->getOpcode() != BO_Assign) return nullptr;  // simple = only
+    QualType t = b->getLHS()->getType();
+    if (!t->isArithmeticType() && !t->isEnumeralType()) return nullptr;
+    return b;
+  }
+
   // the outermost &&, ||, ?: or comma of e, through parentheses and
   // conversions between scalar values, when the operator gives a scalar
   // prvalue; otherwise nullptr.
@@ -3480,21 +3502,34 @@ class Checker {
 
   // Granska e där den yttersta noden (genom genomskinliga omslag som
   // implicita casts och temporärer) får vara ett anrop med sidoeffekt.
-  Reason effectAllowed(const Expr* e) {
+  // assignValue: an assignment whose value is used may be the outermost
+  // node (not in a condition: `if ((a = b))` stays rejected).
+  Reason effectAllowed(const Expr* e, bool assignValue = true) {
     // STN-21: &&, ||, ?: and the comma operator sequence their
     // operands ([expr.log.and], [expr.log.or], [expr.cond], [expr.comma]):
     // each operand is evaluated, side effects included, before the next one
     // starts. At the outermost node of a scalar value each operand is
     // therefore a place of its own for one call with a side effect.
+    // STN-20: `a = b = 0;`, `return n = 3;`: an assignment of a number
+    // whose value is used where a call with a side effect may stand. The
+    // right operand is sequenced before the left and before the store
+    // ([expr.ass]/1), and the value is the left operand after the store: as
+    // the statement `a = b;` followed by a read of a.
+    if (const auto* a = assignValue ? valueAssignment(e) : nullptr) {
+      if (auto r = assignment(a->getLHS(), a->getRHS())) return r;
+      markRead(a->getLHS());
+      return std::nullopt;
+    }
     if (const Expr* seq = sequencedTop(e)) {
       if (const auto* c = dyn_cast<ConditionalOperator>(seq)) {
-        if (auto r = effectAllowed(c->getCond())) return r;
-        if (auto r = effectAllowed(c->getTrueExpr())) return r;
-        return effectAllowed(c->getFalseExpr());
+        if (auto r = effectAllowed(c->getCond(), false)) return r;
+        if (auto r = effectAllowed(c->getTrueExpr(), assignValue)) return r;
+        return effectAllowed(c->getFalseExpr(), assignValue);
       }
       const auto* b = cast<BinaryOperator>(seq);
-      if (auto r = effectAllowed(b->getLHS())) return r;
-      return effectAllowed(b->getRHS());
+      bool logical = b->isLogicalOp();
+      if (auto r = effectAllowed(b->getLHS(), assignValue && !logical)) return r;
+      return effectAllowed(b->getRHS(), assignValue && !logical);
     }
     // STN-21: ett enda anrop med sidoeffekt någon annanstans i det
     // fullständiga uttrycket får den rätt som yttersta noden har. Övriga anrop

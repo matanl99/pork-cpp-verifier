@@ -18,6 +18,7 @@ int unsequenced(int i) { return i++ + i; }
 int assign_in_condition(int a) { if ((a = a - 1)) return 1; return a; }
 
 
+// Only chains of simple assignments are values, not a compound one.
 // rules: STN-20
 // expect: not-stone: side effect inside expression: +=
 int nested_compound(int i) { i = i += 1; return i; }
