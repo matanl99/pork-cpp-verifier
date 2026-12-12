@@ -9082,6 +9082,18 @@ class Translator {
     const Expr* inc = nullptr;
     const Stmt* round = nullptr;
     const Stmt* incStmt = nullptr;
+    const ParmVarDecl* stateParam = nullptr;          // step's parameter for st
+    std::vector<const ParmVarDecl*> writtenParams;    // step's parameters for written
+  };
+
+  // A counting field: an integer field f of the state (or the state itself,
+  // field null) that step's postcondition moves by a constant C each round
+  // (`r.f == st.f + C`, `w.f == PORK_OLD(w.f) + C`). The loop invariant gets
+  // f == f0 + C * rounds, f0 its value before the loop.
+  struct Counting {
+    const Expr* target;       // the state or the written variable
+    const FieldDecl* field;   // null: the integer state itself
+    std::int64_t step;
   };
 
   // Without implicit nodes, temporaries, copies and conversions between spans.
@@ -9356,12 +9368,14 @@ class Translator {
             v == ind.element || !written.insert(v).second)
           return false;
         ind.written.push_back(d);
+        ind.writtenParams.push_back(param);
         stateParams.push_back(param);
         continue;
       }
       if (ind.state != nullptr && refTo(a, ind.state) != nullptr &&
           ctx_.hasSameUnqualifiedType(pt.getNonReferenceType(), ind.state->getType())) {
         stateParams.push_back(param);
+        ind.stateParam = param;
         ++states;
       } else if (k != nullptr && refTo(a, k) != nullptr && pt->isIntegerType()) {
         ++counters;
@@ -9390,6 +9404,131 @@ class Translator {
       for (const ParmVarDecl* sp : stateParams)
         if (preconditionUses(*ind.step, *sp)) return false;
     return true;
+  }
+
+  std::vector<Counting> countingFields(const Induction& ind) const {
+    std::vector<Counting> out;
+    const auto* body = dyn_cast_or_null<CompoundStmt>(ind.step->getBody());
+    if (body == nullptr) return out;
+    // `base.f` or `base` with base a reference to v (through PORK_OLD when old).
+    auto path = [&](const Expr* e, const ValueDecl* v, bool old) -> std::optional<const FieldDecl*> {
+      e = e->IgnoreParenImpCasts();
+      if (old) {
+        if (const Expr* o = oldValue(e)) return [&]() -> std::optional<const FieldDecl*> {
+            const Expr* x = o->IgnoreParenImpCasts();
+            if (const auto* m = dyn_cast<MemberExpr>(x); m != nullptr && !m->isArrow() && refTo(m->getBase(), v) != nullptr)
+              return dyn_cast<FieldDecl>(m->getMemberDecl());
+            if (refTo(x, v) != nullptr) return static_cast<const FieldDecl*>(nullptr);
+            return std::nullopt;
+          }();
+        if (const auto* m = dyn_cast<MemberExpr>(e); m != nullptr && !m->isArrow())
+          if (const Expr* o = oldValue(m->getBase()); o != nullptr && refTo(o, v) != nullptr)
+            return dyn_cast<FieldDecl>(m->getMemberDecl());
+        return std::nullopt;
+      }
+      if (const auto* m = dyn_cast<MemberExpr>(e); m != nullptr && !m->isArrow() && refTo(m->getBase(), v) != nullptr)
+        return dyn_cast<FieldDecl>(m->getMemberDecl());
+      if (refTo(e, v) != nullptr) return static_cast<const FieldDecl*>(nullptr);
+      return std::nullopt;
+    };
+    auto integer = [](const FieldDecl* f, QualType whole) {
+      QualType t = f != nullptr ? f->getType() : whole;
+      return t->isIntegerType() && !t->isBooleanType() && !t->isEnumeralType() && (f == nullptr || !f->isBitField());
+    };
+    auto add = [&](const Expr* target, const FieldDecl* f, std::int64_t c) {
+      for (const Counting& k : out)
+        if (k.target == target && k.field == f) return;
+      out.push_back({target, f, c});
+    };
+    // new == old + C (or C + old, old - C), for one state.
+    auto match = [&](const Expr* lhs, const Expr* rhs, const ValueDecl* now, const ValueDecl* before, bool old,
+                     const Expr* target, QualType whole) {
+      std::optional<const FieldDecl*> f = path(lhs, now, false);
+      if (!f || !integer(*f, whole)) return;
+      const auto* sum = dyn_cast<BinaryOperator>(rhs->IgnoreParenImpCasts());
+      if (sum == nullptr || (sum->getOpcode() != BO_Add && sum->getOpcode() != BO_Sub)) return;
+      for (int side = 0; side < (sum->getOpcode() == BO_Add ? 2 : 1); ++side) {
+        const Expr* x = side == 0 ? sum->getLHS() : sum->getRHS();
+        const Expr* c = side == 0 ? sum->getRHS() : sum->getLHS();
+        auto v = c->IgnoreParenImpCasts()->getIntegerConstantExpr(ctx_);
+        if (!v || v->isZero() || v->getSignificantBits() > 32) continue;
+        std::optional<const FieldDecl*> g = path(x, before, old);
+        if (!g || *g != *f) continue;
+        std::int64_t n = v->getExtValue();
+        add(target, *f, sum->getOpcode() == BO_Sub ? -n : n);
+        return;
+      }
+    };
+    std::function<void(const Expr*, const LambdaExpr&)> conjuncts = [&](const Expr* e, const LambdaExpr& post) {
+      e = e->IgnoreParenImpCasts();
+      if (const auto* b = dyn_cast<BinaryOperator>(e); b != nullptr && b->getOpcode() == BO_LAnd) {
+        conjuncts(b->getLHS(), post);
+        conjuncts(b->getRHS(), post);
+        return;
+      }
+      const auto* eq = dyn_cast<BinaryOperator>(e);
+      if (eq == nullptr || eq->getOpcode() != BO_EQ) return;
+      const CXXMethodDecl* call = post.getCallOperator();
+      const ParmVarDecl* result = call->getNumParams() == 1 ? call->getParamDecl(0) : nullptr;
+      for (int flip = 0; flip < 2; ++flip) {
+        const Expr* l = flip == 0 ? eq->getLHS() : eq->getRHS();
+        const Expr* r = flip == 0 ? eq->getRHS() : eq->getLHS();
+        if (ind.state != nullptr && ind.stateParam != nullptr && result != nullptr)
+          match(l, r, result, ind.stateParam, false, ind.stateRef, ind.state->getType());
+        for (std::size_t j = 0; j < ind.written.size(); ++j)
+          match(l, r, ind.writtenParams[j], ind.writtenParams[j], true, ind.written[j],
+                ind.written[j]->getType().getNonReferenceType());
+      }
+    };
+    for (const Stmt* st : body->body()) {
+      const LambdaExpr* post = postCondition(st);
+      if (post == nullptr) continue;
+      const auto* lb = dyn_cast_or_null<CompoundStmt>(post->getBody());
+      const auto* ret = lb != nullptr && lb->size() == 1 ? dyn_cast<ReturnStmt>(lb->body_front()) : nullptr;
+      if (ret != nullptr && ret->getRetValue() != nullptr) conjuncts(ret->getRetValue(), *post);
+    }
+    return out;
+  }
+
+  // The counting fields in C: their start values before the loop, and the
+  // relation to the rounds done (`rounds`, an expression of the index).
+  struct CountingText {
+    std::string start;
+    std::vector<std::string> relations;  // each with "%R" for the rounds
+    std::vector<std::string> names;      // the field, for the finding
+    // Assumed at a jump, checked when the loop goes on (it follows from the
+    // postcondition; the check keeps the proof from relying on the reading).
+    std::string assume(const std::string& rounds) const {
+      std::string out;
+      for (const std::string& r : relations) out += "  __CPROVER_assume(" + with(r, rounds) + ");\n";
+      return out;
+    }
+    std::string check(const std::string& at, const std::string& rounds) const {
+      std::string out;
+      for (std::size_t j = 0; j < relations.size(); ++j)
+        out += at + "__CPROVER_assert(" + with(relations[j], rounds) + ", " +
+               quoted("loop invariant: '" + names[j] + "' counts the rounds") + ");\n";
+      return out;
+    }
+    static std::string with(std::string r, const std::string& rounds) {
+      std::size_t p = r.find("%R");
+      return r.replace(p, 2, rounds);
+    }
+  };
+  std::expected<CountingText, std::string> countingText(const Induction& ind) {
+    CountingText out;
+    for (const Counting& c : countingFields(ind)) {
+      TRY(base, expr(c.target));
+      std::string value = c.field != nullptr ? "(" + base + ")." + c.field->getNameAsString() : "(" + base + ")";
+      std::string f0 = "pork_f0_" + std::to_string(++loops_);
+      out.start += "unsigned long " + f0 + " = (unsigned long)" + value + ";\n";
+      // Modulo 2^64: exact for fields up to 32 bits, and the same relation
+      // where it is assumed and where it is checked.
+      out.names.push_back(c.field != nullptr ? c.field->getNameAsString() : cast<DeclRefExpr>(c.target)->getDecl()->getNameAsString());
+      out.relations.push_back("(unsigned long)" + value + " - " + f0 + " == (unsigned long)(" +
+                              std::to_string(c.step) + "ll) * (%R)");
+    }
+    return out;
   }
 
   bool preconditionUses(const FunctionDecl& fn, const ParmVarDecl& p) const {
@@ -9507,12 +9646,17 @@ class Translator {
     llvm::APSInt k0 = *ind.counter->getInit()->getIntegerConstantExpr(ctx_);
     std::string from = llvm::toString(k0, 10) + "ul", m = std::to_string(ind.width) + "ul";
     TRY(havoc, inductionHavoc(ind));
-    std::string out = "{\n" + init + "do {\n";
+    auto countingResult = countingText(ind);
+    if (!countingResult) return std::unexpected(countingResult.error());
+    const CountingText& counting = *countingResult;
+    std::string rounds = "((" + k + " - " + from + ") / " + m + ")";
+    std::string out = "{\n" + init + counting.start + "do {\n";
     out += "  if (" + nondet("_Bool") + ") {\n";  // a later round
     out += "  " + k + " = " + nondet(kt) + ";\n" + havoc;
     out += "  __CPROVER_assume(" + k + " >= " + from + " && (" + k + " - " + from + ") % " + m + " == 0);\n";
     // In a round k + M <= size() holds without wrapping (the part checks it).
     if (ind.fits) out += "  __CPROVER_assume(" + m + " <= " + size + " && " + k + " <= " + size + " - " + m + ");\n";
+    out += counting.assume(rounds);
     out += "  __CPROVER_assume(" + c + ");\n  __CPROVER_assume(" + holds + ");\n  }\n";
     out += at + "if (!(" + c + ")) break;\n";
     // k < size() <= the largest size: k + M does not wrap. Checked anyway.
@@ -9520,7 +9664,7 @@ class Translator {
       out += at + "__CPROVER_assert(" + k + " <= 18446744073709551615ul - " + m + ", " +
              quoted("loop counter wraps around") + ");\n";
     out += b + "  " + inc + ";\n";
-    out += at + "if (" + c + ") {\n" + at + "__CPROVER_assert(" + holds + ", " +
+    out += at + "if (" + c + ") {\n" + counting.check(at, rounds) + at + "__CPROVER_assert(" + holds + ", " +
            quoted("loop invariant: the postcondition of '" + displayName(*ind.step) + "' keeps its precondition") +
            ");\n  __CPROVER_assume(0);\n  }\n";
     out += "} while (0);\n}\n";
@@ -9539,13 +9683,18 @@ class Translator {
     if (call.rfind(fn + "(", 0) != 0) return fail("loop over the contract of '" + displayName(*ind.step) + "'");
     std::string holds = fn + "__holds(" + call.substr(fn.size() + 1);
     TRY(havoc, inductionHavoc(ind));
+    auto countingResult = countingText(ind);
+    if (!countingResult) return std::unexpected(countingResult.error());
+    const CountingText& counting = *countingResult;
     std::string jump = i + "__jump";
-    std::string out = "{\n" + at + "unsigned long " + i + " = 0;\n_Bool " + jump + " = " + nondet("_Bool") + ";\n";
-    out += "do {\n  if (" + jump + ") {\n  " + i + " = " + nondet("unsigned long") + ";\n" + havoc + "  __CPROVER_assume(" + i + " < " + n + ");\n  }\n";
+    std::string out = "{\n" + at + "unsigned long " + i + " = 0;\n_Bool " + jump + " = " + nondet("_Bool") + ";\n" +
+                      counting.start;
+    out += "do {\n  if (" + jump + ") {\n  " + i + " = " + nondet("unsigned long") + ";\n" + havoc +
+           counting.assume(i) + "  __CPROVER_assume(" + i + " < " + n + ");\n  }\n";
     out += at + "if (!(" + i + " < " + n + ")) break;\n";
     out += "{\n" + decl + at + "__CPROVER_assume(!" + jump + " || " + holds + ");\n" + b + "}\n";
     out += "  " + i + " = " + i + " + 1ul;\n";
-    out += at + "if (" + i + " < " + n + ") {\n" + decl + at + "__CPROVER_assert(" + holds + ", " +
+    out += at + "if (" + i + " < " + n + ") {\n" + counting.check(at, i) + decl + at + "__CPROVER_assert(" + holds + ", " +
            quoted("loop invariant: the postcondition of '" + displayName(*ind.step) + "' keeps its precondition") +
            ");\n  __CPROVER_assume(0);\n  }\n";
     out += "} while (0);\n}\n";

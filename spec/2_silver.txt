@@ -1441,7 +1441,14 @@ With k < data.size(), `loop counter wraps around` checks that k + M does
 not wrap. A std::span parameter that the function uses only through size()
 and as the data of the parts of such loops shall have any size up to
 PTRDIFF_MAX / element size, the assumption `std::span size <=
-PTRDIFF_MAX / element size`, instead of --vector-bound. With such a part
+PTRDIFF_MAX / element size`, instead of --vector-bound. A counting field
+is an integer field f of st or of a variable the round writes (or st
+itself when it is an integer) that a conjunct of step's postcondition
+moves by a constant C (`r.f == st.f + C`, `w.f == PORK_OLD(w.f) + C`):
+the invariant then also has f == f0 + C * rounds (modulo 2^64), f0 its
+value before the loop, assumed where a round starts by a jump and checked
+when the loop goes on, the finding `loop invariant: 'f' counts the
+rounds`. With such a part
 and without k among the arguments the rule applies only when the
 precondition of step uses none of the state parameters: the invariant
 cannot follow the position then. A loop of another form is unrolled as

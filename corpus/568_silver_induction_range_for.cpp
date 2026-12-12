@@ -91,11 +91,11 @@ Tally note_one(Tally t, std::uint8_t sample) {
     return Tally{t.seen + 1};
 }
 
-// The postcondition does not keep the precondition (the count is not tied
-// to the position): not an invariant, and unrolled the loop needs more
-// rounds than --unwind.
+// The precondition alone is not an invariant, but seen counts the rounds
+// (the postcondition moves it by one), so seen == the elements done: below
+// 1000 with at most --vector-bound elements.
 // rules: SLV-125
-// expect: stone: not silver: loop invariant: the postcondition of 'phase3::note_one' keeps its precondition
+// expect: silver: assuming
 Tally tally_samples(const std::vector<std::uint8_t>& samples) {
     Tally running{0};
     for (std::uint8_t s : samples) running = note_one(running, s);
