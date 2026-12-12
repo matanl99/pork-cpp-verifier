@@ -1185,3 +1185,20 @@ counterexample is the caller's reason, also over another reason
 lambda, a member function, one not translated) keeps the caller from
 silver. The runtime oracle counts an alarm in a function whose Stone
 verdict assumes a strict weak order as Silver's, as for an index.
+
+SLV-111  std::from_chars for an integer
+`std::from_chars(s.data(), s.data() + s.size(), value)`, with value of an
+integer type (not bool, a character type or an enumeration) and the default
+base 10, s a local or parameter of type std::string or std::string_view
+that the function does not change (its type is const, or every use of it
+only reads), shall be translated without modelling the digits
+([charconv.from.chars]): the result's ptr is s.data() + pos with an unknown
+pos in [0, s.size()]; ec is std::errc{}, invalid_argument or
+result_out_of_range, and invalid_argument exactly when pos is 0; value is
+unchanged unless ec is std::errc{}, and then unknown. Every result the
+standard allows fits, so a proof holds for all of them. The result's ptr
+may only be compared with == or != with s.data() or s.data() + k for the
+same s, when the result is held in a const variable or a structured binding
+of one (`const auto [end, ec] = ...`); the comparison is pos against k. Any
+other form of the call, or another use of ptr, is not translated (a reason
+that names std::from_chars or std::from_chars_result::ptr).

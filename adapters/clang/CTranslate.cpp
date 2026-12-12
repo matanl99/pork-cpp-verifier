@@ -2613,6 +2613,14 @@ class Translator {
     if (const auto* spec = assocSpec(ctx_.getCanonicalTagType(rd))) return assocStruct(*spec);
     if (const auto* spec = silverSpanSpec(ctx_.getCanonicalTagType(rd))) return spanStruct(*spec);
     if (const auto* spec = viewSpec(ctx_.getCanonicalTagType(rd))) return viewStruct(*spec);
+    if (fromCharsResult(ctx_.getCanonicalTagType(rd))) {  // ptr as an index into the text
+      std::string name = "struct pork_fcr";
+      if (!types_.contains(name)) {
+        types_.insert(name);
+        out_.decls.emplace_back(name, name + " {\n  unsigned long pos;\n  int ec;\n};\n");
+      }
+      return name;
+    }
     if (sm_.isInSystemHeader(rd->getLocation()))
       return fail("type " + recordName(*rd) + " (trusted type) is not supported yet");
     // SLV-40: i C är en kopia alltid bitvis. En egen kopierings-/flyttfunktion
@@ -5759,6 +5767,8 @@ class Translator {
           return "(" + l + " = " + r + ")";
         }
       }
+      if (b->isEqualityOp())  // from_chars_result::ptr against S.data() + k
+        if (auto r = fromCharsPtrCompare(*b)) return *r;
       // SLV-50: bara jämförelse med null; två objekt är aldrig samma i beviset.
       if (b->isEqualityOp() && b->getLHS()->getType()->isPointerType() &&
           b->getLHS()->isNullPointerConstant(ctx_, Expr::NPC_ValueDependentIsNotNull) == Expr::NPCK_NotNull &&
@@ -6039,8 +6049,211 @@ class Translator {
     return fail("variable '" + vd.getNameAsString() + "' is not a constant");
   }
 
+  // std::from_chars for an integer, [charconv.from.chars].
+  static const Expr* peel(const Expr* e) { return strip(e)->IgnoreParenImpCasts(); }
+
+  static bool fromCharsResult(QualType t) {
+    const auto* rd = t.getNonReferenceType()->getAsCXXRecordDecl();
+    return rd != nullptr && rd->getName() == "from_chars_result" && rd->isInStdNamespace();
+  }
+
+  static bool isFromChars(const FunctionDecl& f) {
+    return f.getName() == "from_chars" && f.isInStdNamespace();
+  }
+
+  // `S.data()`: S, a variable of type std::string or std::string_view (const
+  // or not, a reference or not).
+  const VarDecl* dataOf(const Expr* e) {
+    const auto* mc = dyn_cast<CXXMemberCallExpr>(peel(e));
+    if (mc == nullptr || mc->getNumArgs() != 0 || mc->getMethodDecl() == nullptr ||
+        mc->getMethodDecl()->getName() != "data")
+      return nullptr;
+    QualType ot = mc->getImplicitObjectArgument()->getType().getNonReferenceType().getUnqualifiedType();
+    if (stringSpec(ot) == nullptr && viewSpec(ot) == nullptr) return nullptr;
+    const auto* dr = dyn_cast<DeclRefExpr>(peel(mc->getImplicitObjectArgument()));
+    const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+    return vd != nullptr && vd->hasLocalStorage() ? vd : nullptr;
+  }
+
+  // `S.data()` (k = nullptr) or `S.data() + k`.
+  const VarDecl* dataPlus(const Expr* e, const Expr*& k) {
+    k = nullptr;
+    if (const VarDecl* v = dataOf(e)) return v;
+    const auto* b = dyn_cast<BinaryOperator>(peel(e));
+    if (b == nullptr || b->getOpcode() != BO_Add) return nullptr;
+    k = b->getRHS();
+    return dataOf(b->getLHS());
+  }
+
+  // S cannot change in the function: its type is const, or every use of it
+  // reads (a const member function, a copy, a value read). Then S.data() and
+  // S.size() are the same at the call and at every comparison.
+  bool textUnchanged(const VarDecl& v) {
+    if (v.getType().getNonReferenceType().isConstQualified()) return true;
+    struct Uses : RecursiveASTVisitor<Uses> {
+      const VarDecl& v;
+      ASTContext& ctx;
+      bool changed = false;
+      Uses(const VarDecl& v, ASTContext& ctx) : v(v), ctx(ctx) {}
+      bool VisitDeclRefExpr(DeclRefExpr* d) {
+        if (d->getDecl() != &v) return true;
+        const Stmt* at = d;
+        for (;;) {
+          DynTypedNodeList ps = ctx.getParentMapContext().getParents(*at);
+          const Stmt* p = ps.empty() ? nullptr : ps[0].get<Stmt>();
+          if (p == nullptr) {
+            changed = true;
+            return false;
+          }
+          if (const auto* ic = dyn_cast<ImplicitCastExpr>(p)) {
+            if (ic->getCastKind() == CK_LValueToRValue) return true;
+            if (ic->getCastKind() == CK_NoOp && ic->getType().isConstQualified()) return true;
+            at = p;
+            continue;
+          }
+          if (isa<ParenExpr>(p)) {
+            at = p;
+            continue;
+          }
+          if (const auto* me = dyn_cast<MemberExpr>(p)) {
+            const auto* md = dyn_cast<CXXMethodDecl>(me->getMemberDecl());
+            if (md != nullptr && md->isConst()) return true;
+          }
+          if (const auto* ce = dyn_cast<CXXConstructExpr>(p))
+            if (ce->getConstructor()->isCopyConstructor() && ce->getNumArgs() == 1) return true;
+          changed = true;
+          return false;
+        }
+      }
+    } uses(v, ctx_);
+    uses.TraverseStmt(const_cast<Stmt*>(fd_.getBody()));
+    return !uses.changed;
+  }
+
+  // `std::from_chars(S.data(), S.data() + S.size(), value)`: S, or nullptr
+  // when the call does not have that form.
+  const VarDecl* fromCharsText(const CallExpr& c) {
+    const FunctionDecl* f = c.getDirectCallee();
+    if (f == nullptr || !isFromChars(*f) || c.getNumArgs() < 3) return nullptr;
+    for (unsigned i = 3; i < c.getNumArgs(); ++i)
+      if (!isa<CXXDefaultArgExpr>(c.getArg(i))) return nullptr;  // base 10 only
+    QualType vt = c.getArg(2)->getType().getNonReferenceType().getUnqualifiedType();
+    if (!vt->isIntegerType() || vt->isBooleanType() || vt->isAnyCharacterType() || vt->isEnumeralType())
+      return nullptr;
+    const VarDecl* s = dataOf(c.getArg(0));
+    const Expr* k = nullptr;
+    if (s == nullptr || dataPlus(c.getArg(1), k) != s || k == nullptr) return nullptr;
+    const auto* size = dyn_cast<CXXMemberCallExpr>(peel(k));
+    if (size == nullptr || size->getMethodDecl() == nullptr || size->getMethodDecl()->getName() != "size") return nullptr;
+    const auto* dr = dyn_cast<DeclRefExpr>(peel(size->getImplicitObjectArgument()));
+    if (dr == nullptr || dr->getDecl() != s || !textUnchanged(*s)) return nullptr;
+    return s;
+  }
+
+  // The value of errc's enumerator, from the result type.
+  std::optional<std::string> errcValue(const CallExpr& c, llvm::StringRef name) {
+    const auto* rd = c.getType()->getAsCXXRecordDecl();
+    if (rd == nullptr) return std::nullopt;
+    for (const FieldDecl* f : rd->fields())
+      if (const auto* ed = f->getType()->getAsEnumDecl())
+        for (const EnumConstantDecl* e : ed->enumerators())
+          if (e->getName() == name) return std::to_string(e->getInitVal().getSExtValue());
+    return std::nullopt;
+  }
+
+  // [charconv.from.chars]: the digits are not modelled. pos is in [0, size];
+  // ec is 0, invalid_argument or result_out_of_range; invalid_argument
+  // exactly when no character matched (pos == 0, ptr == first); value is
+  // unchanged unless ec is 0, and then unknown. Every real result fits.
+  std::optional<Text> fromCharsCall(const CallExpr& c, const FunctionDecl& callee) {
+    if (!isFromChars(callee)) return std::nullopt;
+    const VarDecl* s = fromCharsText(c);
+    if (s == nullptr)
+      return Text(fail("std::from_chars other than `std::from_chars(s.data(), s.data() + s.size(), value)` for an "
+                       "integer, with s a string or view that the function does not change"));
+    auto inval = errcValue(c, "invalid_argument");
+    auto range = errcValue(c, "result_out_of_range");
+    if (!inval || !range) return Text(fail("std::errc without invalid_argument or result_out_of_range"));
+    QualType vt = c.getArg(2)->getType().getNonReferenceType().getUnqualifiedType();
+    TRY(ct, cType(vt));
+    TRY(rt, cType(c.getType()));
+    TRY(text, expr(cast<CXXMemberCallExpr>(peel(c.getArg(0)))->getImplicitObjectArgument()));
+    TRY(value, expr(c.getArg(2)));
+    std::string k = std::to_string(++loops_);
+    std::string n = "pork_fn" + k, pos = "pork_fp" + k, ec = "pork_fe" + k;
+    return Text("({ unsigned long " + n + " = (" + text + ").size; unsigned long " + pos + " = " + nondet("unsigned long") +
+                "; int " + ec + " = " + nondet("int") + "; __CPROVER_assume(" + pos + " <= " + n + " && (" + ec +
+                " == 0 || " + ec + " == " + *inval + " || " + ec + " == " + *range + ") && ((" + ec + " == " + *inval +
+                ") == (" + pos + " == 0))); if (" + ec + " == 0) " + value + " = " + nondet(ct) + "; (" + rt + "){" +
+                pos + ", " + ec + "}; })");
+  }
+
+  // `r.ptr == S.data() + k` (or S.data(), !=, either side), where r holds the
+  // result of fromCharsCall on the same S and is never assigned again: the
+  // index pos against k.
+  std::optional<Text> fromCharsPtrCompare(const BinaryOperator& b) {
+    auto ptrOf = [&](const Expr* e) -> const MemberExpr* {
+      const auto* m = dyn_cast<MemberExpr>(peel(e));
+      if (m != nullptr && fromCharsResult(m->getBase()->getType()) && m->getMemberDecl()->getName() == "ptr") return m;
+      // a structured binding `end` of `auto [end, ec] = ...`
+      const auto* dr = dyn_cast<DeclRefExpr>(peel(e));
+      const auto* bd = dr != nullptr ? dyn_cast<BindingDecl>(dr->getDecl()) : nullptr;
+      if (bd != nullptr && bd->getBinding() != nullptr) return ptrOfBinding(bd->getBinding());
+      return nullptr;
+    };
+    const MemberExpr* m = ptrOf(b.getLHS());
+    const Expr* other = b.getRHS();
+    if (m == nullptr) {
+      m = ptrOf(b.getRHS());
+      other = b.getLHS();
+    }
+    if (m == nullptr) return std::nullopt;
+    const auto* dr = dyn_cast<DeclRefExpr>(peel(m->getBase()));
+    const auto* holder = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+    const char* form = "std::from_chars_result::ptr compared with something other than s.data() + k of the text it "
+                       "was parsed from (held in a const variable)";
+    if (holder == nullptr || !holder->getType().isConstQualified() || holder->getInit() == nullptr)
+      return Text(fail(form));
+    const auto* call = dyn_cast<CallExpr>(stripInit(holder->getInit()));
+    const VarDecl* s = call != nullptr ? fromCharsText(*call) : nullptr;
+    const Expr* k = nullptr;
+    if (s == nullptr || dataPlus(other, k) != s) return Text(fail(form));
+    TRY(r, expr(m->getBase()));
+    std::string idx = "0ul";
+    if (k != nullptr) {
+      TRY(x, expr(k));
+      idx = "(unsigned long)(" + x + ")";
+    }
+    return Text("((" + r + ").pos " + (b.getOpcode() == BO_EQ ? "==" : "!=") + " " + idx + ")");
+  }
+
+  static const MemberExpr* ptrOfBinding(const Expr* e) {
+    const auto* m = dyn_cast<MemberExpr>(e->IgnoreParenImpCasts());
+    if (m != nullptr && fromCharsResult(m->getBase()->getType()) && m->getMemberDecl()->getName() == "ptr") return m;
+    return nullptr;
+  }
+
+  static const Expr* stripInit(const Expr* e) {
+    for (;;) {
+      e = e->IgnoreParenImpCasts();
+      if (const auto* w = dyn_cast<ExprWithCleanups>(e)) e = w->getSubExpr();
+      else if (const auto* t = dyn_cast<MaterializeTemporaryExpr>(e)) e = t->getSubExpr();
+      else if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(e)) e = b->getSubExpr();
+      else if (const auto* c = dyn_cast<CXXConstructExpr>(e); c != nullptr && c->getNumArgs() == 1 &&
+                                                               c->getConstructor()->isCopyOrMoveConstructor())
+        e = c->getArg(0);
+      else return e;
+    }
+  }
+
   Text member(const MemberExpr& m) {
     if (const auto* vd = dyn_cast<VarDecl>(m.getMemberDecl())) return constantVar(*vd);
+    if (fromCharsResult(m.getBase()->getType())) {
+      if (m.getMemberDecl()->getName() != "ec")
+        return fail("std::from_chars_result::ptr outside a comparison with the text it was parsed from");
+      TRY(b, expr(m.getBase()));
+      return "(" + b + ").ec";
+    }
     const FieldDecl* f = asField(m.getMemberDecl());
     if (f == nullptr) return fail("member " + m.getMemberDecl()->getNameAsString());
     std::string name = f->getNameAsString();
@@ -6466,6 +6679,7 @@ class Translator {
     }
     const FunctionDecl* callee = c.getDirectCallee();
     if (callee == nullptr) return fail("indirect call");
+    if (auto r = fromCharsCall(c, *callee)) return *r;
     if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(&c); oc != nullptr && oc->getOperator() == OO_Call) {
       const auto* dr = dyn_cast<DeclRefExpr>(oc->getArg(0)->IgnoreParenImpCasts());
       const auto* var = dr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
