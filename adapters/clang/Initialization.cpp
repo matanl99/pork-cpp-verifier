@@ -1,0 +1,771 @@
+// STN-17: which variables and T& parameters are written before they are
+// read, on every path (the initialization analysis of LocalCheck).
+#include "Initialization.hpp"
+#include "Memset.hpp"
+#include "TryPaths.hpp"
+#include "TypeRules.hpp"
+
+#include <clang/AST/ParentMap.h>
+#include <clang/Analysis/Analyses/PostOrderCFGView.h>
+#include <clang/Analysis/Analyses/UninitializedValues.h>
+
+using namespace clang;
+
+namespace pork {
+
+namespace localcheck {
+
+namespace {
+
+class UnassignedUses : public UninitVariablesHandler {
+ public:
+  std::set<const VarDecl*> vars;
+  void handleUseOfUninitVariable(const VarDecl* vd, const UninitUse&) override { vars.insert(vd); }
+  void handleSelfInit(const VarDecl* vd) override { vars.insert(vd); }
+};
+
+}  // namespace
+
+// Lokala variabler i fd som kan läsas innan de tilldelats, på någon väg
+// (clangs analys bakom -Wuninitialized/-Wsometimes-uninitialized). nullopt om
+// CFG:n inte kunde byggas: då krävs en initierare för varje lokal.
+std::optional<std::set<const VarDecl*>> maybeUnassignedLocals(const FunctionDecl& fd) {
+  if (!fd.hasBody()) return std::nullopt;
+  AnalysisDeclContextManager mgr(fd.getASTContext());
+  mgr.getCFGBuildOptions().setAllAlwaysAdd();
+  AnalysisDeclContext* ac = mgr.getContext(&fd);
+  CFG* cfg = ac != nullptr ? ac->getCFG() : nullptr;
+  if (cfg == nullptr) return std::nullopt;
+  prepareCfg(*cfg);
+  UnassignedUses handler;
+  UninitVariablesAnalysisStats stats{};
+  runUninitializedVariablesAnalysis(fd, *cfg, *ac, handler, stats);
+  return std::move(handler.vars);
+}
+
+// STN-17: `&x` för en lokal utan initierare där x inte säkert är tilldelad på
+// varje väg dit. clangs analys räknar `&x` (och `&x` till en `T*`-parameter)
+// som en möjlig initiering och slutar sedan följa x; det gör en pekare
+// till ett oinitierat värde (MSan) möjlig. Framåt i CFG:n: tilldelade = snittet
+// över föregångarna, `x = ...` tilldelar. nullopt om CFG:n inte kunde byggas.
+std::optional<std::set<const UnaryOperator*>> addressBeforeAssigned(const FunctionDecl& fd) {
+  if (!fd.hasBody()) return std::nullopt;
+  AnalysisDeclContextManager mgr(fd.getASTContext());
+  mgr.getCFGBuildOptions().setAllAlwaysAdd();
+  AnalysisDeclContext* ac = mgr.getContext(&fd);
+  CFG* cfg = ac != nullptr ? ac->getCFG() : nullptr;
+  if (cfg == nullptr) return std::nullopt;
+  prepareCfg(*cfg);
+  auto local = [&](const Expr* e) -> const VarDecl* {
+    const auto* dr = dyn_cast<DeclRefExpr>(e->IgnoreParens());
+    const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+    if (vd == nullptr || !vd->hasLocalStorage() || isa<ParmVarDecl>(vd) || vd->getInit() != nullptr) return nullptr;
+    return vd;
+  };
+  using Set = std::set<const VarDecl*>;
+  std::map<const CFGBlock*, Set> out;  // saknas = alla (topp)
+  std::set<const UnaryOperator*> found;
+  // STN-17: `&x` i memset över hela x läses inte (memset skriver x).
+  std::set<const UnaryOperator*> memsetAddresses;
+  std::function<void(const Stmt*)> memsets = [&](const Stmt* st) {
+    if (st == nullptr) return;
+    if (const auto* c = dyn_cast<CallExpr>(st); c != nullptr && wholeWrite(*c))
+      for (unsigned i = 0; i < 2; ++i)  // memcpy: `&y` läses, STN-17 kräver att y har ett värde
+        if (const auto* u = dyn_cast<UnaryOperator>(c->getArg(i)->IgnoreParenImpCasts())) memsetAddresses.insert(u);
+    for (const Stmt* k : st->children()) memsets(k);
+  };
+  memsets(fd.getBody());
+  auto transfer = [&](const CFGBlock& b, Set s, bool record) {
+    for (const CFGElement& el : b) {
+      auto cs = el.getAs<CFGStmt>();
+      if (!cs) continue;
+      const Stmt* st = cs->getStmt();
+      if (const auto* bo = dyn_cast<BinaryOperator>(st); bo != nullptr && bo->getOpcode() == BO_Assign)
+        if (const VarDecl* vd = local(bo->getLHS())) s.insert(vd);
+      if (const auto* c = dyn_cast<CallExpr>(st))  // STN-17: memset över hela x tilldelar x
+        if (auto m = wholeWrite(*c)) s.insert(m->first);
+      if (const auto* u = dyn_cast<UnaryOperator>(st); record && u != nullptr && u->getOpcode() == UO_AddrOf &&
+                                                       !memsetAddresses.contains(u))
+        if (const VarDecl* vd = local(u->getSubExpr()); vd != nullptr && !s.contains(vd)) found.insert(u);
+    }
+    return s;
+  };
+  auto in = [&](const CFGBlock& b) -> std::optional<Set> {
+    if (&b == &cfg->getEntry()) return Set{};
+    std::optional<Set> s;
+    for (const CFGBlock::AdjacentBlock& p : b.preds()) {
+      const CFGBlock* pb = p.getReachableBlock();
+      if (pb == nullptr) continue;
+      auto it = out.find(pb);
+      if (it == out.end()) continue;  // topp
+      if (!s) s = it->second;
+      else std::erase_if(*s, [&](const VarDecl* v) { return !it->second.contains(v); });
+    }
+    return s;  // nullopt = ingen föregångare sedd än (topp)
+  };
+  const auto* order = ac->getAnalysis<PostOrderCFGView>();
+  if (order == nullptr) return std::nullopt;
+  for (bool changed = true; changed;) {
+    changed = false;
+    for (const CFGBlock* b : *order) {
+      std::optional<Set> s = in(*b);
+      if (!s) continue;
+      Set o = transfer(*b, std::move(*s), false);
+      auto it = out.find(b);
+      if (it == out.end() || it->second != o) {
+        out[b] = std::move(o);
+        changed = true;
+      }
+    }
+  }
+  for (const CFGBlock* b : *order)
+    if (std::optional<Set> s = in(*b)) transfer(*b, std::move(*s), true);
+  return found;
+}
+
+namespace {
+
+// STN-17: skrivs varje del av en variabel innan den läses?
+// Delarna: "" för en skalär, fälten för en struct med bara skalära fält (inga
+// baser, ingen union). Andra typer följs inte (nullopt).
+std::optional<std::set<std::string>> initParts(QualType t) {
+  t = t.getCanonicalType().getUnqualifiedType();
+  if (t->isIntegralOrEnumerationType() || t->isRealFloatingType()) return std::set<std::string>{""};
+  // En array av skalärer är en del; bara en loop som fyller den (eller
+  // ett T&-argument) skriver den.
+  if (const auto* at = dyn_cast<ConstantArrayType>(t.getTypePtr())) {
+    QualType e = at->getElementType();
+    if (!e.isConstQualified() && (e->isIntegralOrEnumerationType() || e->isRealFloatingType()))
+      return std::set<std::string>{""};
+    return std::nullopt;
+  }
+  const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+  if (rd == nullptr || !rd->hasDefinition()) return std::nullopt;
+  rd = rd->getDefinition();
+  if (rd->isUnion() || rd->getNumBases() != 0 || rd->isPolymorphic() || !rd->isTriviallyCopyable() || rd->field_empty())
+    return std::nullopt;
+  std::set<std::string> out;
+  for (const FieldDecl* f : rd->fields()) {
+    QualType ft = f->getType();
+    if (!(ft->isIntegralOrEnumerationType() || ft->isRealFloatingType()) || ft.isConstQualified()) return std::nullopt;
+    out.insert(f->getNameAsString());
+  }
+  return out;
+}
+
+// Ett anrop av egen kod där argumentet arg binds direkt till en parameter
+// `T&` (T utan const, samma typ som variabeln): parameterns index, annars nullopt.
+std::optional<unsigned> outArgument(const CallExpr& c, const Expr* arg, QualType varType) {
+  if (isa<CXXOperatorCallExpr>(c)) return std::nullopt;
+  const FunctionDecl* fd = c.getDirectCallee();
+  if (fd == nullptr || fd->getASTContext().getSourceManager().isInSystemHeader(fd->getLocation())) return std::nullopt;
+  if (const auto* md = dyn_cast<CXXMethodDecl>(fd); md != nullptr && md->isVirtual()) return std::nullopt;
+  for (unsigned i = 0; i < c.getNumArgs() && i < fd->getNumParams(); ++i) {
+    if (c.getArg(i) != arg) continue;
+    QualType pt = fd->getParamDecl(i)->getType();
+    const auto* ref = pt->getAs<LValueReferenceType>();
+    if (ref == nullptr || ref->getPointeeType().isConstQualified()) return std::nullopt;
+    ASTContext& ctx = fd->getASTContext();
+    if (!ctx.hasSameUnqualifiedType(ref->getPointeeType(), varType.getNonReferenceType())) return std::nullopt;
+    return i;
+  }
+  return std::nullopt;
+}
+
+struct InitTarget {
+  std::set<std::string> parts;
+  bool local = false;  // lokal utan initierare (anroparen); annars en parameter
+};
+
+struct OutArg {
+  const DeclRefExpr* ref;
+  const CallExpr* call;
+  unsigned index;
+  bool written;  // variabeln var redan helt skriven: inget krav på den anropade
+};
+
+struct InitResult {
+  std::map<const VarDecl*, std::string> violation;  // första användningen före skrivning
+  std::set<const VarDecl*> unwrittenAtExit;          // någon del oskriven vid utgången
+  std::vector<OutArg> outArgs;                       // lokal som T&-argument där den inte är skriven
+  std::set<const VarDecl*> byLoop;                   // skrivs av en loop som alltid går
+  // Undantaget (STN-17): skalärer som får sitt värde genom en lokal pekare (`int* p =
+  // &x; *p = 1;`, adressen `&x`) eller genom en const lokal lambda som fångar
+  // dem med `&` och skriver dem på varje väg (fångsten). Gäller bara om x
+  // saknar violation.
+  std::map<const VarDecl*, std::set<const UnaryOperator*>> viaPointer;
+  std::map<const VarDecl*, std::set<const LambdaExpr*>> viaLambda;
+  bool cfg = true;
+};
+
+}  // namespace
+
+// Framåt i CFG:n: skrivna delar = snittet över föregångarna. En skrivning är
+// `v = e` (hela, skalär), `v.f = e` (fältet) och, för en lokal, ett T&-argument
+// till egen kod (outArgument; om det håller avgör den anropades paramInit).
+// Allt annat som nämner v (en läsning, `v += 1`, `++v`, ett annat argument, en
+// lambdafångst) kräver att det det når är skrivet. En lokals deklaration nollar.
+// Nämner s variabeln v (också i en lambda)?
+bool mentions(const Stmt* s, const VarDecl* v) {
+  if (s == nullptr) return false;
+  if (const auto* d = dyn_cast<DeclRefExpr>(s); d != nullptr && d->getDecl() == v) return true;
+  if (const auto* le = dyn_cast<LambdaExpr>(s)) {
+    for (const LambdaCapture& c : le->captures())
+      if (c.capturesVariable() && c.getCapturedVar() == v) return true;
+    return mentions(le->getBody(), v);
+  }
+  return std::ranges::any_of(s->children(), [&](const Stmt* k) { return mentions(k, v); });
+}
+
+namespace {
+
+// Kan s lämna loopvarvet eller loopen (break, continue, return, goto, throw)?
+bool mayJump(const Stmt* s) {
+  if (s == nullptr || isa<LambdaExpr>(s)) return false;
+  if (isa<BreakStmt, ContinueStmt, ReturnStmt, GotoStmt, IndirectGotoStmt, CXXThrowExpr, CoreturnStmt>(s)) return true;
+  return std::ranges::any_of(s->children(), [](const Stmt* k) { return mayJump(k); });
+}
+
+// i förekommer i s bara som en läsning (lvalue-till-rvalue).
+bool onlyRead(const Stmt* s, const VarDecl* i) {
+  if (s == nullptr) return true;
+  if (const auto* c = dyn_cast<ImplicitCastExpr>(s); c != nullptr && c->getCastKind() == CK_LValueToRValue)
+    if (const auto* d = dyn_cast<DeclRefExpr>(c->getSubExpr()->IgnoreParens()); d != nullptr && d->getDecl() == i)
+      return true;
+  if (const auto* d = dyn_cast<DeclRefExpr>(s); d != nullptr && d->getDecl() == i) return false;
+  if (const auto* le = dyn_cast<LambdaExpr>(s)) {
+    for (const LambdaCapture& c : le->captures())
+      if (c.capturesVariable() && c.getCapturedVar() == i && c.getCaptureKind() == LCK_ByRef) return false;
+    return onlyRead(le->getBody(), i);
+  }
+  return std::ranges::all_of(s->children(), [&](const Stmt* k) { return onlyRead(k, i); });
+}
+
+// `for (int i = c0; i < c1; ++i)` (eller `<=`, `i++`) med heltals-
+// konstanter c0 < c1 (c0 <= c1 för `<=`) och i bara läst i kroppen går minst
+// ett varv. Står en tilldelning `x = e` (x en skalär) eller `a[i] = e` (a en
+// array med N element, c0 == 0, gränsen N) överst i kroppen, utan hopp och
+// utan att x eller a nämns före den eller i e (a inte alls i loopen utom
+// där, och inget hopp alls i kroppen), är variabeln skriven efter loopen. Den räknas då som skriven redan
+// vid loopens initiering: inget läser den i loopen före tilldelningen.
+std::set<const VarDecl*> loopWrites(const ForStmt& f, const std::map<const VarDecl*, InitTarget>& targets,
+                                    ASTContext& ctx) {
+  std::set<const VarDecl*> out;
+  const auto* ds = dyn_cast_or_null<DeclStmt>(f.getInit());
+  const auto* i = ds != nullptr && ds->isSingleDecl() ? dyn_cast<VarDecl>(ds->getSingleDecl()) : nullptr;
+  if (i == nullptr || !i->getType()->isIntegerType() || i->getInit() == nullptr || f.getConditionVariable() != nullptr)
+    return out;
+  std::optional<llvm::APSInt> c0 = i->getInit()->getIntegerConstantExpr(ctx);
+  const auto* cond = dyn_cast_or_null<BinaryOperator>(f.getCond() != nullptr ? f.getCond()->IgnoreParenImpCasts() : nullptr);
+  if (!c0 || cond == nullptr || (cond->getOpcode() != BO_LT && cond->getOpcode() != BO_LE)) return out;
+  const auto* lhs = dyn_cast<DeclRefExpr>(cond->getLHS()->IgnoreParenImpCasts());
+  std::optional<llvm::APSInt> c1 = cond->getRHS()->getIntegerConstantExpr(ctx);
+  if (lhs == nullptr || lhs->getDecl() != i || !c1) return out;
+  int64_t lo = c0->getExtValue(), hi = c1->getExtValue();
+  bool lessThan = cond->getOpcode() == BO_LT;
+  if (lessThan ? !(lo < hi) : !(lo <= hi)) return out;
+  const auto* inc = dyn_cast_or_null<UnaryOperator>(f.getInc() != nullptr ? f.getInc()->IgnoreParens() : nullptr);
+  const auto* incVar = inc != nullptr && inc->isIncrementOp() ? dyn_cast<DeclRefExpr>(inc->getSubExpr()->IgnoreParens()) : nullptr;
+  if (incVar == nullptr || incVar->getDecl() != i || !onlyRead(f.getBody(), i)) return out;
+  std::vector<const Stmt*> body;
+  if (const auto* cs = dyn_cast_or_null<CompoundStmt>(f.getBody())) body.assign(cs->body_begin(), cs->body_end());
+  else if (f.getBody() != nullptr) body.push_back(f.getBody());
+  for (std::size_t k = 0; k < body.size(); ++k) {
+    const auto* e = dyn_cast<Expr>(body[k]);
+    const auto* bo = e != nullptr ? dyn_cast<BinaryOperator>(e->IgnoreParens()) : nullptr;
+    if (bo != nullptr && bo->getOpcode() == BO_Assign) {
+      const Expr* l = bo->getLHS()->IgnoreParens();
+      const VarDecl* v = nullptr;
+      bool ok = false;
+      if (const auto* d = dyn_cast<DeclRefExpr>(l)) {
+        v = dyn_cast<VarDecl>(d->getDecl());
+        ok = v != nullptr && targets.contains(v) && !v->getType()->getAsArrayTypeUnsafe() &&
+             targets.at(v).parts == std::set<std::string>{""};
+      } else if (const auto* as = dyn_cast<ArraySubscriptExpr>(l)) {
+        const auto* base = dyn_cast<DeclRefExpr>(as->getBase()->IgnoreParenImpCasts());
+        const auto* idx = dyn_cast<DeclRefExpr>(as->getIdx()->IgnoreParenImpCasts());
+        v = base != nullptr ? dyn_cast<VarDecl>(base->getDecl()) : nullptr;
+        const auto* at = v != nullptr ? ctx.getAsConstantArrayType(v->getType().getNonReferenceType()) : nullptr;
+        if (at != nullptr && targets.contains(v) && idx != nullptr && idx->getDecl() == i) {
+          int64_t n = static_cast<int64_t>(at->getSize().getZExtValue());
+          ok = lo == 0 && (lessThan ? hi == n : hi == n - 1);
+          // a nämns bara här i loopen.
+          int count = 0;
+          std::function<void(const Stmt*)> c = [&](const Stmt* x) {
+            if (x == nullptr) return;
+            if (const auto* d = dyn_cast<DeclRefExpr>(x); d != nullptr && d->getDecl() == v) ++count;
+            if (const auto* le = dyn_cast<LambdaExpr>(x)) {
+              for (const LambdaCapture& cap : le->captures())
+                if (cap.capturesVariable() && cap.getCapturedVar() == v) count += 2;
+              c(le->getBody());
+              return;
+            }
+            for (const Stmt* y : x->children()) c(y);
+          };
+          c(&f);
+          // Varje varv ska nå tilldelningen och loopen gå till slutet: inget
+          // hopp någonstans i kroppen (ett break efter tilldelningen lämnar resten).
+          ok = ok && count == 1 && !mayJump(f.getBody());
+        }
+      }
+      if (ok && !mentions(bo->getRHS(), v) && !mentions(f.getCond(), v) && !mentions(f.getInc(), v) &&
+          std::ranges::none_of(body.begin(), body.begin() + static_cast<std::ptrdiff_t>(k),
+                               [&](const Stmt* p) { return mentions(p, v); }))
+        out.insert(v);
+    }
+    if (mayJump(body[k])) break;  // efter ett möjligt hopp: inte säkert varje varv
+  }
+  return out;
+}
+
+// Ett anrop som std.txt säger fyller sitt intervall (`fills`) över
+// hela arrayen a: `std::fill(std::begin(a), std::end(a), v)` eller
+// `std::ranges::fill(a, v)`. Ger a och namnen på a i intervallet.
+std::optional<std::pair<const VarDecl*, std::vector<const DeclRefExpr*>>> fillsWhole(
+    const CallExpr& c, const std::map<const VarDecl*, InitTarget>& targets, const LoanSummaries* lib) {
+  const FunctionDecl* fd = c.getDirectCallee();
+  if (lib == nullptr || fd == nullptr || !fd->getASTContext().getSourceManager().isInSystemHeader(fd->getLocation()))
+    return std::nullopt;
+  LoanRule rule = libraryRule(*lib, fd);
+  if (rule.origin.empty() || !rule.fills) return std::nullopt;
+  unsigned off = 0;  // niebloid: operator() på objektet std::ranges::fill
+  if (const auto* md = dyn_cast<CXXMethodDecl>(fd); md != nullptr && md->isInstance() && isa<CXXOperatorCallExpr>(c)) off = 1;
+  auto array = [&](const Expr* e) -> const DeclRefExpr* {
+    const auto* d = dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts());
+    const auto* v = d != nullptr ? dyn_cast<VarDecl>(d->getDecl()) : nullptr;
+    return v != nullptr && targets.contains(v) && v->getType().getNonReferenceType()->isConstantArrayType() ? d : nullptr;
+  };
+  auto ends = [&](const Expr* e, const char* name) -> const DeclRefExpr* {
+    const auto* call = dyn_cast<CallExpr>(e->IgnoreParenImpCasts());
+    const FunctionDecl* f = call != nullptr ? call->getDirectCallee() : nullptr;
+    if (f == nullptr || call->getNumArgs() != 1 || f->getQualifiedNameAsString() != name) return nullptr;
+    return array(call->getArg(0));
+  };
+  if (c.getNumArgs() < off + 1) return std::nullopt;
+  // Intervallformen (range,...): första argumentet är arrayen själv.
+  if (const DeclRefExpr* d = array(c.getArg(off)))
+    return std::pair{cast<VarDecl>(d->getDecl()), std::vector<const DeclRefExpr*>{d}};
+  // Iteratorformen: interval(0,1) är [std::begin(a), std::end(a)).
+  if (c.getNumArgs() < off + 2 || std::ranges::find(rule.intervals, std::pair<unsigned, unsigned>{0, 1}) == rule.intervals.end())
+    return std::nullopt;
+  const DeclRefExpr* b = ends(c.getArg(off), "std::begin");
+  const DeclRefExpr* e = ends(c.getArg(off + 1), "std::end");
+  if (b == nullptr || e == nullptr || b->getDecl() != e->getDecl()) return std::nullopt;
+  return std::pair{cast<VarDecl>(b->getDecl()), std::vector<const DeclRefExpr*>{b, e}};
+}
+
+InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*, InitTarget>& targets,
+                          const LoanSummaries* lib) {
+  InitResult res;
+  if (targets.empty()) return res;
+  AnalysisDeclContextManager mgr(fd.getASTContext());
+  mgr.getCFGBuildOptions().setAllAlwaysAdd();
+  AnalysisDeclContext* ac = mgr.getContext(&fd);
+  CFG* cfg = ac != nullptr ? ac->getCFG() : nullptr;
+  const auto* order = ac != nullptr ? ac->getAnalysis<PostOrderCFGView>() : nullptr;
+  if (cfg == nullptr || order == nullptr) {
+    res.cfg = false;
+    return res;
+  }
+  prepareCfg(*cfg);
+  ParentMap& pm = ac->getParentMap();
+  std::map<const DeclStmt*, std::set<const VarDecl*>> loopInit;
+  std::map<const CallExpr*, const VarDecl*> fillCalls;
+  std::set<const DeclRefExpr*> fillRefs;
+  std::function<void(const Stmt*)> loops = [&](const Stmt* st) {
+    if (st == nullptr || isa<LambdaExpr>(st)) return;
+    if (const auto* c = dyn_cast<CallExpr>(st)) {
+      if (auto w = fillsWhole(*c, targets, lib)) {
+        fillCalls[c] = w->first;
+        fillRefs.insert(w->second.begin(), w->second.end());
+      } else if (auto m = wholeWrite(*c); m && targets.contains(m->first)) {  // STN-17: memset, memcpy
+        fillCalls[c] = m->first;
+        fillRefs.insert(m->second);
+      }
+    }
+    if (const auto* f = dyn_cast<ForStmt>(st))
+      if (auto w = loopWrites(*f, targets, fd.getASTContext()); !w.empty()) {
+        loopInit[cast<DeclStmt>(f->getInit())] = w;
+        res.byLoop.insert(w.begin(), w.end());
+      }
+    for (const Stmt* k : st->children()) loops(k);
+  };
+  loops(fd.getBody());
+  auto up = [&](const Stmt* s) {
+    const Stmt* p = pm.getParent(s);
+    while (p != nullptr && (isa<ParenExpr>(p) || (isa<ImplicitCastExpr>(p) && cast<ImplicitCastExpr>(p)->getCastKind() == CK_NoOp))) {
+      s = p;
+      p = pm.getParent(p);
+    }
+    return std::pair{s, p};
+  };
+  // STN-17, ett medvetet undantag: två snäva former där en lokal skalär x utan
+  // initierare får sitt värde. Pekaren eller lambdan skriver x på varje väg
+  // innan x läses, och det kontrollerar analysen av oinitierade värden.
+  //  - `T* p = &x;` med p en lokal pekare som bara används som `*p = e` och
+  //    som läsningen `*p` (inte pekas om, kopieras, skickas eller fångas).
+  //  - `const auto f = [&x] { ... };` som bara anropas direkt (`f()`), och
+  //    vars kropp skriver x på varje väg innan den läser den.
+  // Allt annat som nämner p eller f gör att formen inte gäller.
+  std::map<const VarDecl*, const VarDecl*> pointerTo;            // p -> x
+  std::map<const VarDecl*, const LambdaExpr*> lambdaOf;          // f -> lambdan
+  std::map<const LambdaExpr*, std::set<const VarDecl*>> lambdaInits;  // lambdan -> x den skriver
+  std::set<const Expr*> aliasRefs;                                // x i `&x` och i fångsten
+  std::map<const UnaryOperator*, const VarDecl*> addrOf;
+  auto scalarTarget = [&](const Expr* e) -> const VarDecl* {
+    const auto* d = dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts());
+    const auto* v = d != nullptr ? dyn_cast<VarDecl>(d->getDecl()) : nullptr;
+    return v != nullptr && targets.contains(v) && targets.at(v).local && targets.at(v).parts == std::set<std::string>{""} &&
+                   !v->getType()->isArrayType()
+               ? v
+               : nullptr;
+  };
+  // Varje förekomst av v i kroppen klarar `ok`; ingen i en lambda.
+  auto usesOnly = [&](const VarDecl* v, const std::function<bool(const DeclRefExpr*)>& ok) {
+    bool good = true;
+    std::function<void(const Stmt*, bool)> walk = [&](const Stmt* st, bool inLambda) {
+      if (st == nullptr || !good) return;
+      if (const auto* le = dyn_cast<LambdaExpr>(st)) {
+        for (const LambdaCapture& c : le->captures())
+          if (c.capturesVariable() && c.getCapturedVar() == v) good = false;
+        walk(le->getBody(), true);
+        return;
+      }
+      if (const auto* d = dyn_cast<DeclRefExpr>(st); d != nullptr && d->getDecl() == v && (inLambda || !ok(d))) good = false;
+      for (const Stmt* k : st->children()) walk(k, inLambda);
+    };
+    walk(fd.getBody(), false);
+    return good;
+  };
+  std::function<void(const Stmt*)> aliases = [&](const Stmt* st) {
+    if (st == nullptr || isa<LambdaExpr>(st)) return;
+    if (const auto* ds = dyn_cast<DeclStmt>(st); ds != nullptr && ds->isSingleDecl())
+      if (const auto* v = dyn_cast<VarDecl>(ds->getSingleDecl()); v != nullptr && v->hasLocalStorage() && v->getInit() != nullptr) {
+        const Expr* init = v->getInit()->IgnoreParenImpCasts();
+        const auto* addr = dyn_cast<UnaryOperator>(init);
+        if (v->getType()->isPointerType() && addr != nullptr && addr->getOpcode() == UO_AddrOf)
+          if (const VarDecl* x = scalarTarget(addr->getSubExpr());
+              x != nullptr && usesOnly(v, [&](const DeclRefExpr* d) {
+                // p bara som operanden till `*`, och `*p` skrivs med = eller läses.
+                auto [pc, pp] = up(d);
+                const auto* cast = dyn_cast_or_null<ImplicitCastExpr>(pp);
+                const Stmt* deref = cast != nullptr && cast->getCastKind() == CK_LValueToRValue ? up(cast).second : nullptr;
+                const auto* u = dyn_cast_or_null<UnaryOperator>(deref);
+                if (u == nullptr || u->getOpcode() != UO_Deref) return false;
+                auto [uc, upar] = up(u);
+                if (const auto* bo = dyn_cast_or_null<BinaryOperator>(upar);
+                    bo != nullptr && bo->getOpcode() == BO_Assign && bo->getLHS()->IgnoreParens() == uc)
+                  return true;
+                const auto* rd = dyn_cast_or_null<ImplicitCastExpr>(upar);
+                return rd != nullptr && rd->getCastKind() == CK_LValueToRValue;
+              })) {
+            pointerTo[v] = x;
+            aliasRefs.insert(addr->getSubExpr()->IgnoreParens());
+            addrOf[addr] = x;
+          }
+        const auto* le = dyn_cast<LambdaExpr>(v->getInit()->IgnoreImplicit());
+        if (le != nullptr && v->getType().isConstQualified() && !le->isMutable() &&
+            usesOnly(v, [&](const DeclRefExpr* d) {
+              // f bara som objektet i ett direkt anrop `f(...)`.
+              auto [fc, fp] = up(d);
+              const auto* oc = dyn_cast_or_null<CXXOperatorCallExpr>(fp);
+              return oc != nullptr && oc->getOperator() == OO_Call && oc->getNumArgs() >= 1 &&
+                     oc->getArg(0)->IgnoreParenImpCasts() == d;
+            })) {
+          std::map<const VarDecl*, InitTarget> inner;
+          for (const LambdaCapture& c : le->captures())
+            if (c.capturesVariable() && c.getCaptureKind() == LCK_ByRef)
+              if (const auto* x = dyn_cast<VarDecl>(c.getCapturedVar()); x != nullptr && targets.contains(x) &&
+                                                                       targets.at(x).local &&
+                                                                       targets.at(x).parts == std::set<std::string>{""} &&
+                                                                       !x->getType()->isArrayType())
+                inner[x] = {{""}, false};
+          if (!inner.empty()) {
+            InitResult body = initialization(*le->getCallOperator(), inner, lib);
+            for (const auto& [x, t] : inner)
+              if (body.cfg && !body.violation.contains(x) && !body.unwrittenAtExit.contains(x)) {
+                lambdaOf[v] = le;
+                lambdaInits[le].insert(x);
+              }
+          }
+        }
+      }
+    for (const Stmt* k : st->children()) aliases(k);
+  };
+  if (std::ranges::any_of(targets, [](const auto& t) { return t.second.local; })) aliases(fd.getBody());
+  // Fångstens initierare (`x` i `[&x]`) i en sådan lambda läser inget.
+  for (const auto& [le, xs] : lambdaInits)
+    for (const Expr* ci : le->capture_inits())
+      if (const auto* d = ci != nullptr ? dyn_cast<DeclRefExpr>(ci->IgnoreParenImpCasts()) : nullptr;
+          d != nullptr && xs.contains(dyn_cast<VarDecl>(d->getDecl())))
+        aliasRefs.insert(d);
+  auto target = [&](const Expr* e) -> const VarDecl* {
+    const auto* d = dyn_cast<DeclRefExpr>(e->IgnoreParens());
+    const auto* v = d != nullptr ? dyn_cast<VarDecl>(d->getDecl()) : nullptr;
+    return v != nullptr && targets.contains(v) ? v : nullptr;
+  };
+  using Part = std::pair<const VarDecl*, std::string>;
+  using Set = std::set<Part>;
+  auto all = [&](Set& s, const VarDecl* v) {
+    for (const std::string& p : targets.at(v).parts) s.insert({v, p});
+  };
+  auto has = [&](const Set& s, const VarDecl* v) {
+    return std::ranges::all_of(targets.at(v).parts, [&](const std::string& p) { return s.contains({v, p}); });
+  };
+  std::map<const CFGBlock*, Set> out;
+  auto transfer = [&](const CFGBlock& b, Set s, bool record) {
+    for (const CFGElement& el : b) {
+      auto cs = el.getAs<CFGStmt>();
+      if (!cs) continue;
+      const Stmt* st = cs->getStmt();
+      if (const auto* ds = dyn_cast<DeclStmt>(st))
+        for (const Decl* d : ds->decls())
+          if (const auto* v = dyn_cast<VarDecl>(d); v != nullptr && targets.contains(v))
+            std::erase_if(s, [&](const Part& p) { return p.first == v; });
+      if (const auto* ds = dyn_cast<DeclStmt>(st))
+        if (auto it = loopInit.find(ds); it != loopInit.end())
+          for (const VarDecl* v : it->second) all(s, v);
+      if (const auto* le = dyn_cast<LambdaExpr>(st))
+        for (const LambdaCapture& c : le->captures())
+          if (c.capturesVariable())
+            if (const auto* v = dyn_cast<VarDecl>(c.getCapturedVar()); v != nullptr && targets.contains(v) && record &&
+                                                                     !res.violation.contains(v)) {
+              if (auto it = lambdaInits.find(le); it != lambdaInits.end() && it->second.contains(v)) {
+                res.viaLambda[v].insert(le);  // pekare/lambda: anropet skriver v
+                continue;
+              }
+              res.violation[v] = "is captured by a lambda";
+            }
+      // Undantaget (STN-17): `f()` för en sådan lambda skriver det den initierar.
+      if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(st); oc != nullptr && oc->getOperator() == OO_Call && oc->getNumArgs() >= 1)
+        if (const auto* d = dyn_cast<DeclRefExpr>(oc->getArg(0)->IgnoreParenImpCasts()))
+          if (auto it = lambdaOf.find(dyn_cast<VarDecl>(d->getDecl())); it != lambdaOf.end())
+            for (const VarDecl* x : lambdaInits.at(it->second)) all(s, x);
+      // Undantaget (STN-17): `*p = e` skriver x; `*p` läst kräver att x är skriven.
+      if (const auto* bo = dyn_cast<BinaryOperator>(st); bo != nullptr && bo->getOpcode() == BO_Assign)
+        if (const auto* u = dyn_cast<UnaryOperator>(bo->getLHS()->IgnoreParens()); u != nullptr && u->getOpcode() == UO_Deref)
+          if (const auto* d = dyn_cast<DeclRefExpr>(u->getSubExpr()->IgnoreParenImpCasts()))
+            if (auto it = pointerTo.find(dyn_cast<VarDecl>(d->getDecl())); it != pointerTo.end()) all(s, it->second);
+      if (const auto* c = dyn_cast<ImplicitCastExpr>(st); c != nullptr && c->getCastKind() == CK_LValueToRValue)
+        if (const auto* u = dyn_cast<UnaryOperator>(c->getSubExpr()->IgnoreParens()); u != nullptr && u->getOpcode() == UO_Deref)
+          if (const auto* d = dyn_cast<DeclRefExpr>(u->getSubExpr()->IgnoreParenImpCasts()))
+            if (auto it = pointerTo.find(dyn_cast<VarDecl>(d->getDecl()));
+                it != pointerTo.end() && record && !has(s, it->second) && !res.violation.contains(it->second))
+              res.violation[it->second] = "reads '" + it->second->getNameAsString() + "' through '" +
+                                          d->getDecl()->getNameAsString() + "' before writing it";
+      if (const auto* u = dyn_cast<UnaryOperator>(st); u != nullptr && record && addrOf.contains(u))
+        res.viaPointer[addrOf.at(u)].insert(u);
+      if (const auto* bo = dyn_cast<BinaryOperator>(st); bo != nullptr && bo->getOpcode() == BO_Assign) {
+        const Expr* lhs = bo->getLHS()->IgnoreParens();
+        if (const VarDecl* v = target(lhs); v != nullptr && targets.at(v).parts.contains("")) all(s, v);
+        if (const auto* m = dyn_cast<MemberExpr>(lhs); m != nullptr && !m->isArrow())
+          if (const VarDecl* v = target(m->getBase()))
+            s.insert({v, m->getMemberDecl()->getNameAsString()});
+      }
+      if (const auto* call = dyn_cast<CallExpr>(st); call != nullptr && fillCalls.contains(call))
+        all(s, fillCalls.at(call));
+      if (const auto* call = dyn_cast<CallExpr>(st))
+        for (const Expr* a : call->arguments())
+          if (const VarDecl* v = target(a); v != nullptr && targets.at(v).local)
+            if (outArgument(*call, a, v->getType())) {
+              if (record)
+                res.outArgs.push_back(
+                    {cast<DeclRefExpr>(a->IgnoreParens()), call, *outArgument(*call, a, v->getType()), has(s, v)});
+              all(s, v);
+            }
+      const auto* d = dyn_cast<DeclRefExpr>(st);
+      const VarDecl* v = d != nullptr ? target(d) : nullptr;
+      if (v == nullptr || fillRefs.contains(d)) continue;  // intervallet i en fill läses inte
+      if (aliasRefs.contains(d)) continue;                // pekare/lambda: `&x`, fångsten `[&x]`
+      auto [child, parent] = up(d);
+      // Skrivningar och utargument hanteras vid sin förälder ovan.
+      if (const auto* bo = dyn_cast_or_null<BinaryOperator>(parent);
+          bo != nullptr && bo->getOpcode() == BO_Assign && bo->getLHS()->IgnoreParens() == child &&
+          targets.at(v).parts.contains(""))
+        continue;
+      if (const auto* call = dyn_cast_or_null<CallExpr>(parent); call != nullptr && targets.at(v).local)
+        if (std::ranges::any_of(call->arguments(), [&](const Expr* a) { return a == child; }) &&
+            outArgument(*call, cast<Expr>(child), v->getType()))
+          continue;
+      std::set<std::string> needed = targets.at(v).parts;
+      if (const auto* m = dyn_cast_or_null<MemberExpr>(parent); m != nullptr && !m->isArrow()) {
+        auto [mchild, mparent] = up(m);
+        std::string field = m->getMemberDecl()->getNameAsString();
+        if (const auto* bo = dyn_cast_or_null<BinaryOperator>(mparent);
+            bo != nullptr && bo->getOpcode() == BO_Assign && bo->getLHS()->IgnoreParens() == mchild)
+          continue;  // v.f = e
+        if (const auto* c = dyn_cast_or_null<ImplicitCastExpr>(mparent); c != nullptr && c->getCastKind() == CK_LValueToRValue)
+          needed = {field};
+      }
+      bool ok = std::ranges::all_of(needed, [&](const std::string& p) { return s.contains({v, p}); });
+      // STN-17 (memset): en struct som följs som en enda del ("") är skriven
+      // helt; läsningen av ett fält i den är då också skriven.
+      if (!ok && targets.at(v).parts.contains("") && s.contains({v, ""})) ok = true;
+      // `a[k] = e` utanför en loop som fyller a skriver ett element.
+      if (const auto* c = dyn_cast_or_null<ImplicitCastExpr>(parent);
+          !ok && record && !res.violation.contains(v) && c != nullptr && c->getCastKind() == CK_ArrayToPointerDecay)
+        if (const auto* as = dyn_cast_or_null<ArraySubscriptExpr>(up(c).second))
+          if (const auto* bo = dyn_cast_or_null<BinaryOperator>(up(as).second);
+              bo != nullptr && bo->getOpcode() == BO_Assign && bo->getLHS()->IgnoreParens() == up(as).first)
+            res.violation[v] = "writes single elements of '" + v->getNameAsString() +
+                               "' (only a loop that fills it counts)";
+      // STN-17: en memset som inte skriver hela v (fel storlek).
+      if (!ok && record && !res.violation.contains(v)) {
+        const Stmt* x = child;
+        const Stmt* above = parent;
+        while (above != nullptr && (isa<ImplicitCastExpr, ParenExpr>(above) ||
+                                    (isa<UnaryOperator>(above) && cast<UnaryOperator>(above)->getOpcode() == UO_AddrOf))) {
+          auto next = up(cast<Expr>(above));
+          x = next.first;
+          above = next.second;
+        }
+        if (const auto* call = dyn_cast_or_null<CallExpr>(above);
+            call != nullptr && byteFunction(*call) && call->getArg(0) == x)
+          res.violation[v] = "writes only part of '" + v->getNameAsString() + "' with " +
+                             call->getDirectCallee()->getName().str() + " (the size shall be sizeof " +
+                             v->getNameAsString() + " or sizeof(T) of its type; STN-17, " +
+                             call->getDirectCallee()->getName().str() + " of a whole object)";
+      }
+      if (!ok && record && !res.violation.contains(v)) {
+        std::string what = needed.size() == 1 && !needed.begin()->empty() ? "'" + v->getNameAsString() + "." + *needed.begin() + "'"
+                                                                          : "'" + v->getNameAsString() + "'";
+        res.violation[v] = "reads " + what + " before writing it";
+      }
+    }
+    return s;
+  };
+  auto in = [&](const CFGBlock& b) -> std::optional<Set> {
+    if (&b == &cfg->getEntry()) return Set{};
+    std::optional<Set> s;
+    for (const CFGBlock::AdjacentBlock& p : b.preds()) {
+      const CFGBlock* pb = p.getReachableBlock();
+      if (pb == nullptr) continue;
+      auto it = out.find(pb);
+      if (it == out.end()) continue;
+      if (!s) s = it->second;
+      else std::erase_if(*s, [&](const Part& x) { return !it->second.contains(x); });
+    }
+    return s;
+  };
+  for (bool changed = true; changed;) {
+    changed = false;
+    for (const CFGBlock* b : *order) {
+      std::optional<Set> s = in(*b);
+      if (!s) continue;
+      Set o = transfer(*b, std::move(*s), false);
+      auto it = out.find(b);
+      if (it == out.end() || it->second != o) {
+        out[b] = std::move(o);
+        changed = true;
+      }
+    }
+  }
+  for (const CFGBlock* b : *order)
+    if (std::optional<Set> s = in(*b)) transfer(*b, std::move(*s), true);
+  if (std::optional<Set> exit = in(cfg->getExit()))
+    for (const auto& [v, t] : targets)
+      if (!has(*exit, v)) res.unwrittenAtExit.insert(v);
+  return res;
+}
+
+}  // namespace
+
+LocalInit localInitialization(const FunctionDecl& fd, const LoanSummaries* lib) {
+  LocalInit li;
+  if (!fd.hasBody()) return li;
+  std::map<const VarDecl*, InitTarget> targets;
+  // STN-17 (memset över hela objektet): en lokal som en memset skriver helt
+  // följs som en enda del också när dess fält inte är skalärer (en struct i
+  // en struct, en array): bara en skrivning av hela objektet räknas.
+  std::set<const VarDecl*> memsetTargets;
+  std::function<void(const Stmt*)> memsets = [&](const Stmt* st) {
+    if (st == nullptr || isa<LambdaExpr>(st)) return;
+    if (const auto* c = dyn_cast<CallExpr>(st))
+      if (auto m = wholeWrite(*c)) memsetTargets.insert(m->first);
+    if (const auto* c = dyn_cast<CallExpr>(st))  // memcpy: källan ska ha ett värde
+      if (auto m = memcpyWhole(*c); m && m->y != nullptr) memsetTargets.insert(m->y);
+    for (const Stmt* k : st->children()) memsets(k);
+  };
+  memsets(fd.getBody());
+  std::function<void(const Stmt*)> walk = [&](const Stmt* st) {
+    if (st == nullptr || isa<LambdaExpr>(st)) return;
+    if (const auto* ds = dyn_cast<DeclStmt>(st))
+      for (const Decl* d : ds->decls())
+        if (const auto* v = dyn_cast<VarDecl>(d);
+            v != nullptr && v->hasLocalStorage() && !isa<ParmVarDecl, DecompositionDecl>(v) && v->getDeclContext() == &fd &&
+            !v->getType()->isReferenceType()) {
+          QualType t = v->getType();
+          bool scalar = t->isIntegralOrEnumerationType() || t->isRealFloatingType();
+          const auto* ce = v->getInit() != nullptr ? dyn_cast<CXXConstructExpr>(v->getInit()->IgnoreImplicit()) : nullptr;
+          bool trivialStruct = ce != nullptr && ce->getConstructor()->isDefaultConstructor() &&
+                               ce->getConstructor()->isTrivial() && !ce->requiresZeroInitialization();
+          bool array = v->getType()->isConstantArrayType() && v->getInit() == nullptr;
+          if ((scalar && v->getInit() == nullptr) || (!scalar && trivialStruct) || array) {
+            if (auto parts = initParts(t)) targets[v] = {*parts, true};
+            else if (memsetTargets.contains(v) && t.isTriviallyCopyableType(fd.getASTContext()))
+              targets[v] = {{""}, true};
+          }
+        }
+    for (const Stmt* k : st->children()) walk(k);
+  };
+  walk(fd.getBody());
+  if (targets.empty()) return li;
+  InitResult r = initialization(fd, targets, lib);
+  li.cfg = r.cfg;
+  for (const auto& [v, t] : targets) {
+    bool scalar = v->getType()->isIntegralOrEnumerationType() || v->getType()->isRealFloatingType();
+    if (!scalar && !r.violation.contains(v)) li.structs.insert(v);
+    if (!scalar && r.violation.contains(v)) li.why[v] = r.violation.at(v);
+    if (scalar && r.byLoop.contains(v) && !r.violation.contains(v)) li.loopScalars.insert(v);
+    if (!scalar || r.violation.contains(v)) continue;
+    if (auto it = r.viaPointer.find(v); it != r.viaPointer.end()) {
+      li.aliasScalars.insert(v);
+      li.aliasAddresses.insert(it->second.begin(), it->second.end());
+    }
+    if (auto it = r.viaLambda.find(v); it != r.viaLambda.end()) {
+      li.aliasScalars.insert(v);
+      for (const LambdaExpr* le : it->second) li.aliasCaptures.insert({le, v});
+    }
+  }
+  for (const OutArg& a : r.outArgs) {
+    li.outArgs.insert(a.ref);
+    if (a.written) continue;
+    const FunctionDecl* callee = a.call->getDirectCallee();
+    li.conditions.push_back({usrOf(*callee), a.index,
+                             "local variable '" + a.ref->getDecl()->getNameAsString() +
+                                 "' without initializer is passed to '" + displayName(*callee) + "', which"});
+  }
+  return li;
+}
+
+}  // namespace localcheck
+
+using namespace localcheck;
+
+std::map<unsigned, std::string> parameterInitialization(const FunctionDecl& fd, const LoanSummaries* lib) {
+  std::map<unsigned, std::string> out;
+  if (!fd.hasBody() || fd.isTemplated()) return out;
+  std::map<const VarDecl*, InitTarget> targets;
+  std::map<const VarDecl*, unsigned> index;
+  for (unsigned i = 0; i < fd.getNumParams(); ++i) {
+    const ParmVarDecl* p = fd.getParamDecl(i);
+    const auto* ref = p->getType()->getAs<LValueReferenceType>();
+    if (ref == nullptr || ref->getPointeeType().isConstQualified()) continue;
+    if (auto parts = initParts(ref->getPointeeType())) {
+      targets[p] = {*parts, false};
+      index[p] = i;
+    }
+  }
+  if (targets.empty()) return out;
+  InitResult r = initialization(fd, targets, lib);
+  for (const auto& [v, i] : index) {
+    std::string name = "'" + v->getNameAsString() + "'";
+    if (!r.cfg) out[i] = "cannot be followed (no CFG)";
+    else if (auto it = r.violation.find(v); it != r.violation.end()) out[i] = it->second;
+    else if (r.unwrittenAtExit.contains(v)) out[i] = "may return without writing all of " + name;
+    else out[i] = "";
+  }
+  return out;
+}
+
+}  // namespace pork

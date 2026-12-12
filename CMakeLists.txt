@@ -71,6 +71,8 @@ endif()
 
 add_library(pork_clang STATIC
   adapters/clang/LocalCheck.cpp
+  adapters/clang/Initialization.cpp
+  adapters/clang/OwnerOrigins.cpp
   adapters/clang/LoanCheck.cpp
   adapters/clang/CTranslate.cpp
   adapters/clang/FlowBuild.cpp
