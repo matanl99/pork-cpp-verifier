@@ -517,6 +517,13 @@ std::runtime_error::*
 type std::out_of_range
 type std::bad_optional_access
 
+# --- typeid ---------------------------------------------------------
+# typeid(x).name(): terminated text with static storage, owned by the
+# runtime; hash_code: a number. LocalCheck allows typeid(x) only as the
+# object of these.
+std::type_info::name
+std::type_info::hash_code
+
 # --- Formaterad utskrift (STN-170) ---------------------------------------
 # Betrodda, men bara för argument som std formaterar utan användarens kod
 # (skalärer utom pekare, std::string, std::string_view, literaler), med en

@@ -99,9 +99,9 @@ int table_first() {
   return t.p != nullptr ? 1 : 0;
 }
 
-// Utanför ett fälts startvärde är en literal ingen pekare.
+// a string literal as const char* also outside a field's initializer.
 // rules: STN-172
-// expect: not-stone: unsupported cast: ArrayToPointerDecay
+// expect: stone
 int local_pointer() {
   const char* p = "abc";
   return p != nullptr ? 1 : 0;

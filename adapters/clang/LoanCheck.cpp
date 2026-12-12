@@ -1950,6 +1950,12 @@ class LoanChecker {
         out.push_back({{rootOf(vd, Root::staticStorage), {nullptr}}, false, -1});
         continue;
       }
+      // [expr.typeid]: a std::type_info lives until the program ends, and
+      // what it holds (the name) is static and never changes.
+      if (p.place.root.kind == Root::staticStorage && isa_and_nonnull<CXXTypeidExpr>(p.place.root.stmt)) {
+        out.push_back({{p.place.root, {nullptr}}, false, -1});
+        continue;
+      }
       unsupported(e, "a stored loan-bearing value");
     }
     return out;
@@ -5699,6 +5705,7 @@ class LoanChecker {
                ExprWithCleanups, CXXDefaultArgExpr, CXXDefaultInitExpr, InitListExpr, ImplicitValueInitExpr,
                CXXScalarValueInitExpr, LambdaExpr, CXXStdInitializerListExpr, UnaryExprOrTypeTraitExpr,
                CXXNoexceptExpr, TypeTraitExpr, ConstantExpr, SubstNonTypeTemplateParmExpr, ArrayInitLoopExpr,
+               CXXTypeidExpr,  // an object with static storage (places); LocalCheck allows only queries
                ArrayInitIndexExpr, CXXRewrittenBinaryOperator, CXXParenListInitExpr, NullStmt>(st) ||
            (isa<AttributedStmt>(st) && isHintOnly(*llvm::cast<AttributedStmt>(st)));
   }

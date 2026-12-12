@@ -3056,6 +3056,147 @@ class Checker {
     return choiceConditions(c->getFalseExpr());
   }
 
+  // `typeid(x)` whose only use is as the object of name() or hash_code()
+  // (through implicit conversions and parentheses).
+  bool typeInfoQuery(const CXXTypeidExpr& ti) const {
+    ParentMapContext& pm = const_cast<ASTContext&>(types_.context()).getParentMapContext();
+    const Stmt* at = &ti;
+    for (;;) {
+      DynTypedNodeList ps = pm.getParents(*at);
+      if (ps.size() != 1) return false;
+      const Stmt* up = ps[0].get<Stmt>();
+      if (up == nullptr) return false;
+      if (isa<ParenExpr, ImplicitCastExpr, MaterializeTemporaryExpr>(up)) {
+        at = up;
+        continue;
+      }
+      if (const auto* m = dyn_cast<MemberExpr>(up)) {
+        const auto* md = dyn_cast<CXXMethodDecl>(m->getMemberDecl());
+        return md != nullptr && md->isConst() && systemStdClass(md->getParent(), "std::type_info") &&
+               (md->getName() == "name" || md->getName() == "hash_code");
+      }
+      return false;
+    }
+  }
+
+  // `"text"` as a `const char*` (the decay of an ordinary string
+  // literal of char, through parentheses).
+  static bool literalDecay(const CastExpr& c) {
+    if (c.getCastKind() != CK_ArrayToPointerDecay) return false;
+    const auto* lit = dyn_cast<StringLiteral>(c.getSubExpr()->IgnoreParens());
+    if (lit == nullptr || !lit->isOrdinary()) return false;
+    QualType to = c.getType();
+    return to->isPointerType() && to->getPointeeType().isConstQualified();
+  }
+
+  static bool charPointer(QualType t) {
+    t = t.getNonReferenceType().getCanonicalType();
+    if (const auto* a = t->getAsArrayTypeUnsafe()) return a->getElementType()->isSpecificBuiltinType(BuiltinType::Char_S);
+    return t->isPointerType() && t->getPointeeType()->isSpecificBuiltinType(BuiltinType::Char_S);
+  }
+
+  static bool systemStdClass(const CXXRecordDecl* rd, const char* name) {
+    if (rd == nullptr || !rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation())) return false;
+    if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd))
+      return spec->getSpecializedTemplate()->getQualifiedNameAsString() == name;
+    return rd->getQualifiedNameAsString() == name;
+  }
+
+  // a C string whose text is terminated and alive where it is used:
+  // - an ordinary string literal, or a `?:` of such sources;
+  // - `s.c_str()` or `s.data()` of a std::string (the loan model follows s);
+  // - `e.what()` of std::exception or a std class derived from it, and
+  //   `typeid(x).name()` (text owned by the library);
+  // - a local `const char*` whose initializer and every assignment is such a
+  //   source, whose address is never taken and that no lambda captures;
+  // - a call of a function of the program's own with a definition, whose
+  //   every return value is such a source (checked as a callee as usual).
+  // Not a parameter, not a char array of the program's own (its terminator
+  // is not known), not std::string_view::data().
+  bool cStringSource(const Expr* e, int depth = 0) const {
+    if (e == nullptr || depth > 8 || !charPointer(e->getType())) return false;
+    const Expr* a = e->IgnoreParenImpCasts();
+    if (const auto* lit = dyn_cast<StringLiteral>(a)) return lit->isOrdinary();
+    if (const auto* c = dyn_cast<ConditionalOperator>(a))
+      return cStringSource(c->getTrueExpr(), depth + 1) && cStringSource(c->getFalseExpr(), depth + 1);
+    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(a)) {
+      const CXXMethodDecl* md = mc->getMethodDecl();
+      if (md == nullptr) return false;
+      std::string n = md->getNameAsString();
+      const CXXRecordDecl* rd = md->getParent();
+      if ((n == "c_str" || n == "data") && systemStdClass(rd, "std::basic_string")) return true;
+      if (n == "name" && systemStdClass(rd, "std::type_info")) return true;
+      if (n == "what" && rd != nullptr && rd->getASTContext().getSourceManager().isInSystemHeader(md->getLocation()) &&
+          rd->getQualifiedNameAsString().rfind("std::", 0) == 0)
+        return true;
+      return false;
+    }
+    if (const auto* call = dyn_cast<CallExpr>(a)) {
+      const FunctionDecl* fd = call->getDirectCallee();
+      const FunctionDecl* def = nullptr;
+      if (fd == nullptr || isa<CXXMethodDecl>(fd) && cast<CXXMethodDecl>(fd)->isVirtual() || !fd->hasBody(def) ||
+          def->getASTContext().getSourceManager().isInSystemHeader(def->getLocation()))
+        return false;
+      if (!cStringFunctions_.contains(def)) {
+        if (cStringPending_.contains(def)) return true;  // recursion: the other returns decide
+        cStringPending_.insert(def);
+        bool ok = true;
+        bool any = false;
+        std::function<void(const Stmt*)> scan = [&](const Stmt* s) {
+          if (s == nullptr || !ok || isa<LambdaExpr>(s)) return;
+          if (const auto* r = dyn_cast<ReturnStmt>(s)) {
+            any = true;
+            ok = r->getRetValue() != nullptr && cStringSource(r->getRetValue(), depth + 1);
+            return;
+          }
+          for (const Stmt* k : s->children()) scan(k);
+        };
+        scan(def->getBody());
+        cStringPending_.erase(def);
+        if (!ok || !any) return false;
+        cStringFunctions_.insert(def);
+      }
+      return true;
+    }
+    if (const auto* dr = dyn_cast<DeclRefExpr>(a)) {
+      const auto* v = dyn_cast<VarDecl>(dr->getDecl());
+      if (v == nullptr || !v->hasLocalStorage() || isa<ParmVarDecl>(v) || v->getType()->isReferenceType() ||
+          !v->getType()->isPointerType() || dr->refersToEnclosingVariableOrCapture())
+        return false;
+      if (v->getInit() == nullptr || !cStringSource(v->getInit(), depth + 1)) return false;
+      if (moveFunction_ == nullptr || !moveFunction_->hasBody()) return false;
+      ParentMapContext& pm = v->getASTContext().getParentMapContext();
+      bool ok = true;
+      std::function<void(const Stmt*)> scan = [&](const Stmt* s) {
+        if (s == nullptr || !ok) return;
+        if (const auto* lam = dyn_cast<LambdaExpr>(s)) {
+          for (const LambdaCapture& cap : lam->captures())
+            if (cap.capturesVariable() && cap.getCapturedVar() == v && cap.getCaptureKind() == LCK_ByRef) ok = false;
+        }
+        if (const auto* ref = dyn_cast<DeclRefExpr>(s); ref != nullptr && ref->getDecl() == v) {
+          DynTypedNodeList ps = pm.getParents(*ref);
+          const Expr* up = ps.empty() ? nullptr : ps[0].get<Expr>();
+          while (const auto* paren = dyn_cast_or_null<ParenExpr>(up)) {
+            DynTypedNodeList pp = pm.getParents(*paren);
+            up = pp.empty() ? nullptr : pp[0].get<Expr>();
+          }
+          if (const auto* ic = dyn_cast_or_null<ImplicitCastExpr>(up); ic != nullptr && ic->getCastKind() == CK_LValueToRValue) {
+            // read
+          } else if (const auto* b = dyn_cast_or_null<BinaryOperator>(up);
+                     b != nullptr && b->getOpcode() == BO_Assign && b->getLHS()->IgnoreParens() == ref) {
+            if (!cStringSource(b->getRHS(), depth + 1)) ok = false;
+          } else {
+            ok = false;  // &p, a reference to p, ++p, p += n ...
+          }
+        }
+        for (const Stmt* k : s->children()) scan(k);
+      };
+      scan(moveFunction_->getBody());
+      return ok;
+    }
+    return false;
+  }
+
   static bool insertable(const Expr* arg) {
     if (literalChoice(arg)) return true;
     const Expr* a = arg->IgnoreParenImpCasts();
@@ -3372,6 +3513,13 @@ class Checker {
           mc != nullptr && mc->getMethodDecl() != nullptr && mc->getMethodDecl()->getNameAsString() == "rdbuf")
         return std::string("inserts the buffer of a stream that is not a local input stream (STN-171: its buffer may be "
                            "the program's own, or the same as the output's)");
+      if (!insertable(a) && cStringSource(a)) {
+        // a `const char*` whose text is known to be terminated and
+        // alive (cStringSource); the loan model follows c_str().
+        markRead(a);
+        if (auto r = expr(a)) return r;
+        continue;
+      }
       if (!insertable(a))
         return "inserts a value of type " + a->getType().getNonReferenceType().getAsString() + " into " + c.stream +
                " (STN-170: only scalars, std::string, std::string_view, literals, manipulators, std::filesystem::path, "
@@ -4817,6 +4965,15 @@ class Checker {
     // entropy(), min() or max(); nowhere else (std code it is passed to would
     // read the operating system unseen).
     if (randomDeviceObject(e)) return std::nullopt;
+    // [expr.typeid]: `typeid(x)` as the object of name() or hash_code()
+    // (`typeid(x).name()`): an object with static storage owned by the
+    // program's runtime. An operand
+    // of polymorphic class type is evaluated and checked as an expression.
+    if (const auto* ti = dyn_cast<CXXTypeidExpr>(e); ti != nullptr && typeInfoQuery(*ti)) {
+      if (ti->isTypeOperand() || !ti->isPotentiallyEvaluated()) return std::nullopt;
+      markRead(ti->getExprOperand());
+      return expr(ti->getExprOperand());
+    }
     // [template.valarray]: the result of an operator on whole valarrays
     // (std::_Expr in libstdc++) holds references to its operands. As an
     // operand inside the full expression it is read by std; a variable, a
@@ -5433,6 +5590,12 @@ class Checker {
       // STN-2: en icke-virtuell bas är en del av objektet (vägen: pathOf).
       case CK_UncheckedDerivedToBase: case CK_DerivedToBase:
         return pass(c->getSubExpr());
+      case CK_ArrayToPointerDecay:
+        // an ordinary string literal as `const char*`: static storage,
+        // terminated, read-only. What may be done with the pointer is
+        // decided where it is used (cStringSource for output).
+        if (literalDecay(*c)) return std::nullopt;
+        return std::string("unsupported cast: ") + c->getCastKindName();
       default:
         return std::string("unsupported cast: ") + c->getCastKindName();
     }
@@ -8265,6 +8428,8 @@ class Checker {
   std::set<const UnaryOperator*> addressBeforeAssigned_;  // &x innan x säkert tilldelats (STN-17)
   std::set<const VarDecl*> constantStatics_;        // STN-99: statiska lokala konstanter
   std::set<const VarDecl*> readViews_;              // STN-153: lokal vy ur en const vy, bara läsning
+  mutable std::set<const FunctionDecl*> cStringFunctions_;  // every return is a C string source
+  mutable std::set<const FunctionDecl*> cStringPending_;
   std::set<const Expr*> readCalls_;        // icke-const anrop vars resultat bara läses (objectMode)
   std::map<const VarDecl*, const LambdaExpr*> lambdas_;  // lokala lambdor
   std::set<const Expr*> lambdaArgs_;       // STN-79: granskade lambdaargument
