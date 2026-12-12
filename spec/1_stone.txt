@@ -2957,7 +2957,20 @@ assumption, as is the buffer. Under it writing runs no user code. The same
 holds for std::format, std::print and std::println with the `L` option,
 which formats with the global locale ([format.string.std]). Anything else on
 the streams is rejected as before: a chain inside another expression, the
-stream as an argument, other members, input, wide streams.
+stream as an argument, other members, input, and the wide streams beyond
+what follows.
+The wide standard streams std::wcout, std::wcerr and std::wclog
+([wide.stream.objects]) are allowed as std::cout is, with the assumption
+`output std::wcout` (and so on). They also take wide string and character
+literals and std::wstring/std::wstring_view; ordinary literals and chars
+are widened ([ostream.inserters.character]). A `const wchar_t*` is
+rejected. Mixing wide and narrow output on the standard streams follows
+the C rules for a FILE's orientation ([iostream.objects.overview]), where
+byte output on a wide-oriented stream is undefined (C 7.21.2): a function
+that writes to a wide standard stream is rejected when any analysed
+function writes bytes to the standard streams (std::cout, std::cerr,
+std::clog, printf, std::print, ...), naming one. Code outside the analysed
+functions is not seen; stdout and stderr are not told apart.
 
 A parameter of type `std::ostream&` (std::basic_ostream<char>, not const)
 is allowed as an output stream: the leftmost operand of such a chain, and

@@ -225,6 +225,38 @@ Reason rawOwnerProblem(const FactsMap& facts, const std::map<std::string, RawOri
   return std::nullopt;
 }
 
+// [iostream.objects.overview]/6 ([narrow.stream.objects],
+// [wide.stream.objects]): mixing operations on a wide stream object
+// (std::wcout, std::wcerr, std::wclog) and on the narrow ones follows the
+// rules for FILEs in C, where byte output on a wide-oriented stream
+// (and wide output on a byte-oriented one) is undefined (C 7.21.2/4).
+// The orientation is the program's: a function that writes to a wide
+// standard stream is Stone only if no analysed function writes bytes to the
+// standard streams (std::cout, printf, std::print, ...). Both kinds go to
+// stdout or stderr; they are not told apart here.
+static bool wideStandardOutput(const std::string& qn) {
+  return qn == "output std::wcout" || qn == "output std::wcerr" || qn == "output std::wclog";
+}
+static bool byteStandardOutput(const std::string& qn) {
+  if (!qn.starts_with("output ") || wideStandardOutput(qn)) return false;
+  static const std::set<std::string> elsewhere = {"output std::ostream&",  "output std::iostream&",
+                                                  "output std::ofstream",  "output std::fstream",
+                                                  "output std::ostringstream", "output std::stringstream"};
+  return !elsewhere.contains(qn);
+}
+static Reason mixedOrientation(const FactsMap& facts, const FunctionFacts& f) {
+  bool wide = false;
+  for (const auto& [calleeUsr, callee] : f.callees) wide = wide || wideStandardOutput(callee.qualifiedName);
+  if (!wide) return std::nullopt;
+  for (const auto& [usr, other] : facts)
+    for (const auto& [calleeUsr, callee] : other.callees)
+      if (byteStandardOutput(callee.qualifiedName))
+        return "writes to a wide standard stream while '" + other.name + "' (" + other.file + ":" +
+               std::to_string(other.line) + ") writes bytes to the standard streams (" +
+               callee.qualifiedName.substr(7) + "); mixing them is undefined ([iostream.objects.overview], C 7.21.2)";
+  return std::nullopt;
+}
+
 // Steg 1: degradera Stone-funktioner som anropar något som inte håller. Ett
 // dispatchande anrop håller bara om varje känd implementation håller; okända
 // (utanför källorna) är ett antagande.
@@ -240,6 +272,11 @@ void demote(const FactsMap& facts, const TrustList& trust, const Implementations
     for (const auto& [usr, f] : facts) {
       if (v.at(usr).kind != Kind::stone) continue;
       if (Reason r = rawOwnerProblem(facts, origins, f)) {
+        v[usr] = Verdict::notStone(*r);
+        changed = true;
+        continue;
+      }
+      if (Reason r = mixedOrientation(facts, f)) {
         v[usr] = Verdict::notStone(*r);
         changed = true;
         continue;

@@ -226,3 +226,26 @@ TEST(Classify, OwnerToCalleeThatMayEmptyItIsNotStone) {
 TEST(Classify, OwnerToCalleeNotAnalysedIsNotStone) {
   EXPECT_EQ(run({passesOwner("a", "gone", 0)}).at("usr:a").kind, Verdict::Kind::notStone);
 }
+
+// wide output on the standard streams next to byte output anywhere in
+// the analysed program is undefined; the wide side is rejected.
+namespace {
+FunctionFacts writes(const std::string& name, const std::string& stream) {
+  FunctionFacts f = fn(name);
+  f.callees.emplace("output:" + stream, Callee{stream, "output " + stream, true});
+  return f;
+}
+}  // namespace
+
+TEST(Classify, WideOutputAloneIsStone) {
+  auto v = run({writes("w", "std::wcout"), writes("f", "std::ofstream")});
+  EXPECT_EQ(v.at("usr:w").kind, Verdict::Kind::stone);
+}
+
+TEST(Classify, WideOutputNextToByteOutputIsNotStone) {
+  auto v = run({writes("w", "std::wcerr"), writes("n", "printf"), fn("caller", {"w"})});
+  EXPECT_EQ(v.at("usr:w").kind, Verdict::Kind::notStone);
+  EXPECT_NE(v.at("usr:w").reason.find("writes bytes to the standard streams (printf)"), std::string::npos);
+  EXPECT_EQ(v.at("usr:n").kind, Verdict::Kind::stone);
+  EXPECT_EQ(v.at("usr:caller").kind, Verdict::Kind::notStone);
+}

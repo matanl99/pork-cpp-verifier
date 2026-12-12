@@ -3804,11 +3804,15 @@ class Checker {
     return false;
   }
 
-  static bool insertable(const Expr* arg) {
+  // `wide`: the stream is std::wcout, std::wcerr or std::wclog; it
+  // also takes wide literals and std::wstring/std::wstring_view, and widens
+  // ordinary text ([ostream.inserters.character]).
+  static bool insertable(const Expr* arg, bool wide = false) {
     if (literalChoice(arg)) return true;
     const Expr* a = arg->IgnoreParenImpCasts();
-    if (const auto* lit = dyn_cast<StringLiteral>(a)) return lit->isOrdinary();
-    if (const auto* ch = dyn_cast<CharacterLiteral>(a)) return ch->getKind() == CharacterLiteralKind::Ascii;
+    if (const auto* lit = dyn_cast<StringLiteral>(a)) return lit->isOrdinary() || (wide && lit->isWide());
+    if (const auto* ch = dyn_cast<CharacterLiteral>(a))
+      return ch->getKind() == CharacterLiteralKind::Ascii || (wide && ch->getKind() == CharacterLiteralKind::Wide);
     QualType t = arg->getType().getNonReferenceType().getCanonicalType().getUnqualifiedType();
     if (t->isBooleanType() || t->isIntegerType()) return !t->isEnumeralType();
     if (t->isRealFloatingType()) return true;
@@ -3853,7 +3857,9 @@ class Checker {
     }
     if (name != "std::basic_string" && name != "std::basic_string_view") return false;
     const TemplateArgument& ch = spec->getTemplateArgs()[0];
-    return ch.getKind() == TemplateArgument::Type && ch.getAsType()->isSpecificBuiltinType(BuiltinType::Char_S);
+    if (ch.getKind() != TemplateArgument::Type) return false;
+    if (wide) return ch.getAsType()->isWideCharType();
+    return ch.getAsType()->isSpecificBuiltinType(BuiltinType::Char_S);
   }
 
   // STN-170: en egen inserterare returnerar sin första parameter, själv eller
@@ -4108,6 +4114,7 @@ class Checker {
   }
 
   Reason outputStatement(const OutputChain& c) {
+    const bool wide = c.stream == "std::wcout" || c.stream == "std::wcerr" || c.stream == "std::wclog";
     for (const OutputStep& step : c.steps) {
       const Expr* a = step.inserted;
       markReadAccesses(a);
@@ -4154,7 +4161,7 @@ class Checker {
           mc != nullptr && mc->getMethodDecl() != nullptr && mc->getMethodDecl()->getNameAsString() == "rdbuf")
         return std::string("inserts the buffer of a stream that is not a local input stream (STN-171: its buffer may be "
                            "the program's own, or the same as the output's)");
-      if (!insertable(a) && cStringSource(a)) {
+      if (!insertable(a, wide) && cStringSource(a)) {
         // a `const char*` whose text is known to be terminated and
         // alive (cStringSource); the loan model follows c_str().
         markRead(a);
@@ -4170,7 +4177,7 @@ class Checker {
         if (auto r = expr(used)) return r;
         continue;
       }
-      if (!insertable(a))
+      if (!insertable(a, wide))
         return "inserts a value of type " + a->getType().getNonReferenceType().getAsString() + " into " + c.stream +
                " (STN-170: only scalars, std::string, std::string_view, literals, manipulators, std::filesystem::path, "
                "std::bitset and std::complex of a floating-point type)";
@@ -4178,6 +4185,10 @@ class Checker {
         if (auto r = choiceConditions(a)) return r;
         continue;
       }
+      // a wide string literal into a wide stream, static text like
+      // an ordinary one.
+      if (const auto* lit = dyn_cast<StringLiteral>(a->IgnoreParenImpCasts()); wide && lit != nullptr && lit->isWide())
+        continue;
       markRead(a);
       if (auto r = expr(a)) return r;
     }

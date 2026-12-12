@@ -78,14 +78,19 @@ inline std::string localStream(const clang::Expr* e) {
   return localOutputStreamType(vd->getType());
 }
 
-// std::cout, std::cerr eller std::clog (namnet ur systemheadern), annars tomt.
+// std::cout, std::cerr eller std::clog, eller de breda std::wcout, std::wcerr
+// och std::wclog (namnet ur systemheadern), annars tomt.
 inline std::string standardStream(const clang::Expr* e) {
   using namespace clang;
   const auto* dr = dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts());
   const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
   if (vd == nullptr || !vd->getASTContext().getSourceManager().isInSystemHeader(vd->getLocation())) return {};
   std::string name = vd->getQualifiedNameAsString();
-  return name == "std::cout" || name == "std::cerr" || name == "std::clog" ? name : std::string();
+  // the wide standard streams, [wide.stream.objects].
+  return name == "std::cout" || name == "std::cerr" || name == "std::clog" || name == "std::wcout" ||
+                 name == "std::wcerr" || name == "std::wclog"
+             ? name
+             : std::string();
 }
 
 // STN-170: a constructor of std::ostream_iterator<T, char> from the library.
