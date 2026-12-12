@@ -68,6 +68,14 @@ Pork has a built-in trust list of std functions and std types
 (`summaries/std.trust`, printed by `--print-std-trust`). It applies without
 any flag, `--trust` files add to it, and `--no-std-trust` turns it off. Its
 entries are reported in the assumptions like any other trust entry.
+The result of an operator on whole std::valarrays (std::_Expr in
+libstdc++, [template.valarray]) holds references to its operands. It is
+allowed as an operand inside the expression that makes it, and nowhere
+else: a variable, a parameter, a field or a result of its type is rejected
+as any type that is not a value type, so it ends with the full expression.
+std::valarray owns its elements as std::vector does (the loan model treats
+it as [[gsl::Owner]], STN-62); its slices and std::bitset::reference point
+into their object and are not trusted.
 
 STN-63  Recursive types
 A struct that contains itself through the type arguments of a trusted type

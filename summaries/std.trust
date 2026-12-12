@@ -137,6 +137,39 @@ type std::normal_distribution
 std::normal_distribution::*
 type std::discrete_distribution
 std::discrete_distribution::*
+# [complex.numbers]: a pair of values of T. With a T other than float,
+# double and long double the effect is unspecified ([complex.numbers.general]);
+# the operations of a T the program writes are code std runs and are checked
+# as callees (STN-67). abs, sqrt, exp, pow and the like are in the
+# mathematics section below; their complex overloads share the names.
+type std::complex
+std::complex::*
+std::conj
+std::norm
+std::arg
+std::polar
+std::proj
+std::real
+std::imag
+std::operator*
+std::operator/
+# [template.valarray]: owns its elements, like std::vector. The operators on
+# whole arrays give std::_Expr (libstdc++), which holds references to its
+# operands: it is allowed only inside an expression, never as a variable, a
+# parameter, a field or a result (STN-4), so it ends with the full
+# expression that made it. Slices (slice_array, gslice_array, mask_array,
+# indirect_array) hold pointers into the array and are not trusted.
+type std::valarray
+std::valarray::*
+# [template.bitset]: N bits in words; test, to_ulong and to_ullong throw
+# out_of_range and overflow_error, operator[] has an index precondition
+# (Silver's). bitset::reference points into the bitset and is not trusted:
+# `b[i] = x` is rejected, b.set(i, x) is the form.
+type std::bitset
+std::bitset::*
+std::operator&
+std::operator|
+std::operator^
 
 # --- Iteratorer (libstdc++-namn) -----------------------------------------
 type std::__normal_iterator

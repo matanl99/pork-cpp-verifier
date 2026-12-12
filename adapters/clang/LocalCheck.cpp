@@ -4466,6 +4466,12 @@ class Checker {
     // entropy(), min() or max(); nowhere else (std code it is passed to would
     // read the operating system unseen).
     if (randomDeviceObject(e)) return std::nullopt;
+    // [template.valarray]: the result of an operator on whole valarrays
+    // (std::_Expr in libstdc++) holds references to its operands. As an
+    // operand inside the full expression it is read by std; a variable, a
+    // parameter, a field or a result of its type is rejected where it is
+    // declared, so it never outlives the operands.
+    if (valarrayExpression(e->getType())) return std::nullopt;
     if (!e->getType()->isVoidType() && !types_.isValueType(e->getType()) && bitElement(e) == nullptr &&
         !returnsLambdaArgument(e) &&
         !(e->isGLValue() && !types_.whyNotObject(e->getType())) && !isLoanValueExpr(e) &&
@@ -5279,6 +5285,11 @@ class Checker {
   }
   // A local std::random_device: built by std's default constructor (or with
   // a token that is a literal), not const or volatile, never a copy.
+  bool valarrayExpression(QualType t) const {
+    const auto* spec = t.isNull() ? nullptr : dyn_cast_or_null<ClassTemplateSpecializationDecl>(t->getAsCXXRecordDecl());
+    return spec != nullptr && spec->getSpecializedTemplate()->getQualifiedNameAsString() == "std::_Expr" &&
+           types_.context().getSourceManager().isInSystemHeader(spec->getLocation());
+  }
   bool randomDeviceObject(const Expr* e) {
     const auto* dr = dyn_cast<DeclRefExpr>(e->IgnoreParens());
     const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;

@@ -280,7 +280,18 @@ const CXXRecordDecl* patternOf(const CXXRecordDecl* rd) {
   return rd;
 }
 
-bool isGslOwner(const CXXRecordDecl* rd) { return rd->hasAttr<OwnerAttr>() || patternOf(rd)->hasAttr<OwnerAttr>(); }
+bool inStd(const Decl& d);
+
+// [template.valarray]: std::valarray owns its elements as std::vector does,
+// but clang does not mark it [[gsl::Owner]].
+static bool stdValarray(const CXXRecordDecl* rd) {
+  const CXXRecordDecl* p = patternOf(rd);
+  return p->getName() == "valarray" && inStd(*p) &&
+         p->getASTContext().getSourceManager().isInSystemHeader(p->getLocation());
+}
+bool isGslOwner(const CXXRecordDecl* rd) {
+  return rd->hasAttr<OwnerAttr>() || patternOf(rd)->hasAttr<OwnerAttr>() || stdValarray(rd);
+}
 bool isGslPointer(const CXXRecordDecl* rd) {
   return rd->hasAttr<PointerAttr>() || patternOf(rd)->hasAttr<PointerAttr>() || isStdIteratorWrapper(*rd);
 }
