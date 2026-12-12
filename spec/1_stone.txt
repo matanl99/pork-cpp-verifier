@@ -954,6 +954,14 @@ int& limit`, `scale_.scale(x) + score_` and `v[0] + grow(v)` are rejected,
 and the message says why: what the call may change and the expression also
 reads, a second side effect (`++`, `--`, an assignment), the second call, or
 an operand the rule does not allow (`*p`, a field, a temporary).
+What reads only that call's result, after it has returned, is no other
+operand: a field of the result, or a call without a side effect on it
+(`h.get().v.size()`, `auto& v = h.get().v;`); the arguments of such a call
+are operands as before (`h.bump().v[h.count]` is rejected). The
+range of a range-for is the whole initialiser of a declaration of its own
+(`auto&& __range = range;`, [stmt.ranged]/1), evaluated before begin(),
+end() and the body: `for (int x : v[0])`, `for (const auto& e :
+r.error().errors)`.
 
 STN-97  Fields of a call result
 Where a call that modifies its arguments may appear (STN-21), a field of the

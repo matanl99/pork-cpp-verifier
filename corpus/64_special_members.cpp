@@ -376,8 +376,10 @@ int add_to_itself(Counter& a) {
   return a.n;
 }
 
-// rules: STN-73, STN-20
-// expect: not-stone: side effect inside expression
+// A field of the call's result is read after the call has returned: no
+// other operand (STN-21).
+// rules: STN-73, STN-21
+// expect: stone
 int result_in_expression() {
   Counter a{1};
   Counter b{2};

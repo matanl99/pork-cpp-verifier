@@ -3128,7 +3128,11 @@ class Checker {
     bool temporary = !container && !table && !returned && temporaryRange(range);
     if (!container && !table && !returned && !temporary)
       return "range-for over a temporary (needs a variable or field)";
-    if (auto r = expr(range)) return r;
+    // STN-21: the range is the initializer of a declaration of its
+    // own, `auto&& __range = range;` ([stmt.ranged]/1), evaluated whole
+    // before begin(), end() and the body: a place for one call with a side
+    // effect, as in `auto& e = v[0];`.
+    if (auto r = effectAllowed(range)) return r;
     if (!span && !array)
       if (auto w = types_.whyNotValue(range->getType())) return "range-for over a non-value type" + *w;
     if (span)  // begin()/end() på spanen är betrodda anrop
@@ -5186,9 +5190,31 @@ class Checker {
       const auto* mc = dyn_cast<CXXMemberCallExpr>(call);
       return mc != nullptr && isa<CXXThisExpr>(memberRoot(mc->getImplicitObjectArgument()));
     };
+    // a field of the call's result, or a call without a side
+    // effect on it (`h.get().v`, `h.get().v.size()`, `r.error().errors`),
+    // reads only what the call returned, after it has returned: no other
+    // operand. The arguments of such a call are operands as before.
+    auto ofResult = [&](const Expr* x) {
+      for (;;) {
+        x = x->IgnoreParenImpCasts();
+        if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(x)) x = m->getSubExpr();
+        else if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(x)) x = b->getSubExpr();
+        else if (const auto* m = dyn_cast<MemberExpr>(x); m != nullptr && isa<FieldDecl>(m->getMemberDecl()))
+          x = m->getBase();
+        else if (const auto* mc = dyn_cast<CXXMemberCallExpr>(x);
+                 mc != nullptr && mc != call && !mayHaveEffect(mc->getDirectCallee()))
+          x = mc->getImplicitObjectArgument();
+        else return x == call;
+      }
+    };
     std::string why;
     std::function<void(const Stmt*)> rest = [&](const Stmt* s) {
       if (s == nullptr || s == call || !why.empty()) return;
+      if (const auto* x = dyn_cast<Expr>(s); x != nullptr && (isa<MemberExpr, CXXMemberCallExpr>(x)) && ofResult(x)) {
+        if (const auto* mc = dyn_cast<CXXMemberCallExpr>(x))
+          for (const Expr* arg : mc->arguments()) rest(arg);
+        return;
+      }
       if (const auto* u = dyn_cast<UnaryOperator>(s); u != nullptr && u->isIncrementDecrementOp()) {
         why = "the expression has a second side effect ('" + std::string(UnaryOperator::getOpcodeStr(u->getOpcode())) +
               "' on '" + text(u->getSubExpr()) + "')";
