@@ -88,9 +88,25 @@ inline std::optional<std::string> nonStrictComparator(const clang::Expr* arg) {
   return nonStrictClosure(arg->getType().getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
 }
 
-// En lambdas typ vars anropsoperator är en sådan jämförare.
+// En lambdas typ vars anropsoperator är en sådan jämförare, or a
+// function object class of the program with such an operator().
 inline std::optional<std::string> nonStrictClosure(const clang::CXXRecordDecl* rd) {
-  if (rd == nullptr || !rd->isLambda()) return std::nullopt;
+  if (rd == nullptr) return std::nullopt;
+  if (!rd->isLambda()) {
+    if (!rd->hasDefinition() || rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation()))
+      return std::nullopt;
+    rd = rd->getDefinition();
+    clang::DeclarationName name = rd->getASTContext().DeclarationNames.getCXXOperatorName(clang::OO_Call);
+    for (const clang::NamedDecl* d : rd->lookup(name)) {
+      if (const auto* m = llvm::dyn_cast<clang::CXXMethodDecl>(d)) {
+        if (auto op = nonStrictBody(m)) return "'" + m->getQualifiedNameAsString() + "' (a " + *op + " b)";
+      } else if (const auto* t = llvm::dyn_cast<clang::FunctionTemplateDecl>(d)) {
+        for (const clang::FunctionDecl* spec : t->specializations())
+          if (auto op = nonStrictBody(spec)) return "'" + rd->getQualifiedNameAsString() + "::operator()' (a " + *op + " b)";
+      }
+    }
+    return std::nullopt;
+  }
   const clang::CXXMethodDecl* call = rd->getLambdaCallOperator();
   if (call == nullptr) return std::nullopt;
   if (const clang::FunctionTemplateDecl* t = call->getDescribedFunctionTemplate()) {
