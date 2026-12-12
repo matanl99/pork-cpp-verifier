@@ -3247,15 +3247,35 @@ calling thread before the task starts, whatever the policy):
     Stone (`calls std::async while 'init' (main.cpp:4) changes the locale
     with std::setlocale, which every thread reads`).
 std::future<R> is then a value type, and only on its own: a local variable,
-a return value or a temporary. Inside another type (a container, a field, a
-capture), as a parameter, or made other than by std::async or a move (a
-default constructor) it may hold no shared state, where get() is undefined
-([futures.unique.future]/3), and is rejected. get(), wait(), valid(), the
+a return value or a temporary. Inside another type (a container other than
+the vector below, a field, a capture), as a parameter, or made other than
+by std::async or a move (a default constructor) it may hold no shared
+state, where get() is undefined ([futures.unique.future]/3), and is
+rejected. get(), wait(), valid(), the
 move constructor, move assignment and the destructor are allowed; share(),
 wait_for(), wait_until() and std::shared_future stay rejected (STN-169).
 get() empties the future: like std::move(f) (STN-57, STN-96), f shall not be
 used after f.get() until it is assigned again (`'f' is used after f.get()`).
 Two get() in one expression are two calls with side effects (STN-21).
+One container is allowed: a local std::vector<std::future<R>> (std's
+allocator), not const or volatile, built empty, whose every use is one of
+(a) v.push_back(std::async(...)) or v.emplace_back(std::async(...)), the
+    call checked as any std::async call above (`gets a future that
+    std::async did not make in push_back`);
+(b) v.size() or v.empty();
+(c) the range of a range-for whose variable is std::future<R>& (`for
+    (auto& f : v)`; `const auto&` is rejected, get() is not const), after
+    which v is not named again on any path: not in the body, not by a later
+    statement, not in the next turn of an enclosing loop unless v is
+    declared anew there (`'v' is used after the range-for that empties its
+    futures`). The loop variable is a new reference each turn, to an element
+    no other turn reaches; get() or std::move empties it once in the turn,
+    as for a local future (`f.get() in a loop` for an inner loop).
+No lambda captures v, and nothing else names it: no index, front() or
+back(), resize, swap, reference, copy, move, argument or return (`is used
+other than by push_back(std::async(...)), ...`). Every element is then a
+future from std::async, emptied at most once; an element the loop leaves
+(break, an exception from get()) is waited for by its destructor.
 The verdict names `std::async` and `std::future::get` as assumptions: that
 the thread can be started (otherwise std::system_error) and that an
 exception from the task is the one get() rethrows.

@@ -954,6 +954,11 @@ Reason Checker::declStmt(const DeclStmt* ds) {
       if (auto r = randomDeviceLocal(*vd)) return r;
       continue;
     }
+    // STN-190: a vector of futures from std::async, emptied by one range-for.
+    if (!futureVectorElement(vd->getType()).isNull()) {
+      if (auto r = futureVectorLocal(*vd)) return r;
+      continue;
+    }
     if (std::string kind = localStreamType(vd->getType()); !kind.empty() && types_.whyNotValue(vd->getType())) {
       if (auto r = streamLocal(*vd, kind)) return r;
       continue;

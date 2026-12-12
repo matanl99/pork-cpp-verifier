@@ -617,6 +617,12 @@ class Checker {
   bool valarrayExpression(QualType t) const;
   bool randomDeviceObject(const Expr* e);
   Reason randomDeviceLocal(const VarDecl& vd);
+  // STN-190: a local std::vector<std::future<R>> filled by std::async and
+  // emptied by one range-for.
+  QualType futureVectorElement(QualType t) const;
+  Reason futureVectorLocal(const VarDecl& vd);
+  bool futureVectorObject(const Expr* e);
+  Reason futureLoop(const CXXForRangeStmt& rf);
   static bool specialMath(const FunctionDecl& f);
   static std::string templateOfParent(const CXXMethodDecl& m);
 
@@ -900,6 +906,10 @@ class Checker {
 
   // pekare/lambda: under lambdaCall
   std::set<const VarDecl*> unassigned_;
+  // STN-190: verdicts on local vectors of futures, and the range-for
+  // variables that walk one (each element emptied at most once).
+  std::map<const VarDecl*, Reason> futureVectors_;
+  std::set<const VarDecl*> futureElements_;
 
              // deklarerade utan initierare
   std::set<const VarDecl*> caughtNames_;

@@ -727,6 +727,15 @@ Reason Checker::movedFrom(const Expr* call, const Expr* arg) {
     return expr(arg);
   }
   const auto* root = p ? dyn_cast_or_null<VarDecl>(p->root) : nullptr;
+  // STN-190: the variable of a range-for over a local vector of futures
+  // (futureLoop) is a new reference each turn, to an element no other turn
+  // reaches: it may be emptied (get(), std::move) once in the turn.
+  if (root != nullptr && p->fields.empty() && !p->open && futureElements_.contains(root)) {
+    noteWrite(*p);
+    if (auto r = sameExpression(call, *p, false)) return r;
+    if (auto r = usedAfterMove(call, *p)) return r;
+    return expr(arg);
+  }
   const auto* parm = dyn_cast_or_null<ParmVarDecl>(root);
   bool moveSource = parm != nullptr && TypeRules::isMoveSource(*parm);  // STN-72: rhs.x i T(T&& rhs)
   if (root == nullptr || (root->getType()->isReferenceType() && !moveSource) || !root->hasLocalStorage())

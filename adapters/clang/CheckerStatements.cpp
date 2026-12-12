@@ -987,6 +987,11 @@ Reason Checker::viewArguments(const Expr* e) {
 }
 
 Reason Checker::rangeFor(const CXXForRangeStmt& rf) {
+  // STN-190: over a local vector of futures (futureVectorLocal).
+  if (const auto* dr = dyn_cast<DeclRefExpr>(rf.getRangeInit()->IgnoreParens());
+      dr != nullptr && isa<VarDecl>(dr->getDecl()) &&
+      !futureVectorElement(cast<VarDecl>(dr->getDecl())->getType()).isNull())
+    return futureLoop(rf);
   // STN-35: the init statement (`for (auto v = make(); int x : v)`) runs
   // once before the loop, as a statement of its own in a block around it.
   if (const Stmt* init = rf.getInit())

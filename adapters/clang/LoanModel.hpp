@@ -461,7 +461,9 @@ class Types {
     // STN-190: a std::future refers to a shared state that holds the result
     // and the task's own copies ([futures.async]/3.1); it borrows only what
     // its result type does (LocalCheck allows only value types).
-    bool future = rd->getQualifiedNameAsString() == "std::future" &&
+    // (std::__basic_future: libstdc++'s base, where wait() and valid() are.)
+    bool future = (rd->getQualifiedNameAsString() == "std::future" ||
+                   rd->getQualifiedNameAsString() == "std::__basic_future") &&
                   rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation());
     if (future) {
       if (const auto* s = dyn_cast<ClassTemplateSpecializationDecl>(rd))

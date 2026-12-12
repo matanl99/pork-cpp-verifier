@@ -204,11 +204,185 @@ long default_future() {
 // expect: not-stone: parameter 'f' has type std::future<long>, which may hold no shared state (STN-190)
 long future_parameter(std::future<long> f) { return f.get(); }
 // rules: STN-190
-// expect: not-stone: inside another type, where it may hold no shared state (STN-190)
+// expect: not-stone: local variable 'tasks' of type std::vector<std::future<long>> is used other than by push_back(std::async(...))
 long future_in_vector(std::vector<int> a) {
   std::vector<std::future<long>> tasks;
   tasks.push_back(std::async(total, a));
   return tasks[0].get();
+}
+
+// A local std::vector<std::future<R>>, built empty, filled only by
+// push_back or emplace_back of std::async, and emptied by one range-for over
+// std::future<R>&, after which it is not named again: each element is reached
+// by one turn of one loop, and get() empties it there once.
+// rules: STN-190
+// expect: stone: assuming std::async
+long futures_in_loop(std::vector<int> a, int n) {
+  std::vector<std::future<long>> tasks;
+  for (int i = 0; i < n; ++i) tasks.push_back(std::async(std::launch::async, total, a));
+  long sum = 0;
+  for (std::future<long>& f : tasks) sum += f.get();
+  return sum;
+}
+// rules: STN-190
+// expect: stone: assuming std::async
+long futures_emplaced(std::vector<int> a, int n) {
+  std::vector<std::future<long>> tasks;
+  for (int i = 0; i < n; ++i) tasks.emplace_back(std::async([a] { return total(a); }));
+  if (tasks.empty()) return 0;
+  long sum = static_cast<long>(tasks.size());
+  for (auto& f : tasks) {
+    f.wait();
+    sum += f.get();
+  }
+  return sum;
+}
+// rules: STN-190
+// expect: stone: assuming std::async
+long futures_break(std::vector<int> a, int n) {
+  std::vector<std::future<long>> tasks;
+  for (int i = 0; i < n; ++i) tasks.push_back(std::async(total, a));
+  long sum = 0;
+  for (auto& f : tasks) {
+    long v = f.get();
+    if (v < 0) break;
+    sum += v;
+  }
+  return sum;
+}
+// rules: STN-190
+// expect: stone: assuming std::async
+long futures_each_turn(std::vector<int> a, int n) {
+  long sum = 0;
+  for (int r = 0; r < n; ++r) {
+    std::vector<std::future<long>> tasks;
+    tasks.push_back(std::async(total, a));
+    for (auto& f : tasks) sum += f.get();
+  }
+  return sum;
+}
+// rules: STN-190
+// expect: stone: assuming std::async
+void futures_void(std::vector<int> a, int n) {
+  std::vector<std::future<void>> tasks;
+  for (int i = 0; i < n; ++i) tasks.push_back(std::async([a] { (void)total(a); }));
+  for (auto& f : tasks) f.get();
+}
+// rules: STN-190
+// expect: not-stone: 'f' is used in the same expression as f.get() (STN-190)
+long futures_get_twice(std::vector<int> a) {
+  std::vector<std::future<long>> tasks;
+  tasks.push_back(std::async(total, a));
+  long sum = 0;
+  for (auto& f : tasks) sum += f.get() + f.get();
+  return sum;
+}
+// rules: STN-190
+// expect: not-stone: f.get() in a loop (STN-190)
+long futures_get_inner_loop(std::vector<int> a) {
+  std::vector<std::future<long>> tasks;
+  tasks.push_back(std::async(total, a));
+  long sum = 0;
+  for (auto& f : tasks)
+    for (int k = 0; k < 2; ++k) sum += f.get();
+  return sum;
+}
+// rules: STN-190
+// expect: not-stone: 'tasks' is used after the range-for that empties its futures (STN-190)
+long futures_two_loops(std::vector<int> a) {
+  std::vector<std::future<long>> tasks;
+  tasks.push_back(std::async(total, a));
+  long sum = 0;
+  for (auto& f : tasks) f.wait();
+  for (auto& f : tasks) sum += f.get();
+  return sum;
+}
+// rules: STN-190
+// expect: not-stone: 'tasks' is used after the range-for that empties its futures (STN-190)
+long futures_outer_loop(std::vector<int> a, int n) {
+  std::vector<std::future<long>> tasks;
+  long sum = 0;
+  for (int r = 0; r < n; ++r) {
+    tasks.push_back(std::async(total, a));
+    for (auto& f : tasks) sum += f.get();
+  }
+  return sum;
+}
+// rules: STN-190
+// expect: not-stone: 'tasks' is used after the range-for that empties its futures (STN-190)
+long futures_nested_same(std::vector<int> a) {
+  std::vector<std::future<long>> tasks;
+  tasks.push_back(std::async(total, a));
+  long sum = 0;
+  for (auto& f : tasks)
+    for (auto& g : tasks) sum += f.get() + g.get();
+  return sum;
+}
+// rules: STN-190
+// expect: not-stone: gets a future that std::async did not make in push_back (STN-190)
+long futures_moved_in(std::vector<int> a) {
+  std::vector<std::future<long>> tasks;
+  std::future<long> g = std::async(total, a);
+  tasks.push_back(std::move(g));
+  long sum = 0;
+  for (auto& f : tasks) sum += f.get();
+  return sum;
+}
+// rules: STN-190
+// expect: not-stone: is not built empty: it may then hold a future that std::async did not make (STN-190)
+long futures_sized() {
+  std::vector<std::future<long>> tasks(3);
+  long sum = 0;
+  for (auto& f : tasks) sum += f.get();
+  return sum;
+}
+// rules: STN-190
+// expect: not-stone: local variable 'tasks' of type std::vector<std::future<long>> is used other than by push_back(std::async(...))
+long futures_resized(std::vector<int> a) {
+  std::vector<std::future<long>> tasks;
+  tasks.push_back(std::async(total, a));
+  tasks.resize(2);
+  long sum = 0;
+  for (auto& f : tasks) sum += f.get();
+  return sum;
+}
+// rules: STN-190
+// expect: not-stone: range-for variable 'f' over 'tasks' is not std::future<long>& (STN-190)
+long futures_const_loop(std::vector<int> a) {
+  std::vector<std::future<long>> tasks;
+  tasks.push_back(std::async(total, a));
+  long n = 0;
+  for (const auto& f : tasks) n += f.valid() ? 1 : 0;
+  return n;
+}
+// rules: STN-190
+// expect: not-stone: local variable 'tasks' of type std::vector<std::future<long>> is captured by a lambda (STN-190)
+long futures_captured(std::vector<int> a) {
+  std::vector<std::future<long>> tasks;
+  auto add = [&tasks, &a] { tasks.push_back(std::async(total, a)); };
+  add();
+  long sum = 0;
+  for (auto& f : tasks) sum += f.get();
+  return sum;
+}
+// rules: STN-190
+// expect: not-stone: local variable 'tasks' of type std::vector<std::future<long>> is used other than by push_back(std::async(...))
+long futures_aliased(std::vector<int> a) {
+  std::vector<std::future<long>> tasks;
+  std::vector<std::future<long>>& alias = tasks;
+  alias.push_back(std::async(total, a));
+  long sum = 0;
+  for (auto& f : tasks) sum += f.get();
+  return sum;
+}
+// rules: STN-190
+// expect: not-stone: calls std::async with std::ref(a), which shares it with the task (STN-190)
+long futures_sharing(std::vector<int> a) {
+  std::vector<std::future<long>> tasks;
+  tasks.push_back(std::async(total_ref, std::ref(a)));
+  long sum = 0;
+  for (auto& f : tasks) sum += f.get();
+  return sum;
 }
 // rules: STN-190
 // expect: not-stone: std::shared_future
@@ -324,7 +498,7 @@ long counted_side() {
   return 1;
 }
 // rules: STN-190
-// expect: not-stone: calls std::async with 'lambda at line 329', which has a default argument for 'b', evaluated in the task's thread (STN-190)
+// expect: not-stone: calls std::async with 'lambda at line 503', which has a default argument for 'b', evaluated in the task's thread (STN-190)
 long lambda_default_argument() {
   auto f = std::async(std::launch::async, [](int a, long b = counted_side()) { return a + b; }, 3);
   return f.get();

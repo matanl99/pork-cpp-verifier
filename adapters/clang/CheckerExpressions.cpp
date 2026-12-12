@@ -159,6 +159,8 @@ Reason Checker::expr(const Expr* e) {
   // entropy(), min() or max(); nowhere else (std code it is passed to would
   // read the operating system unseen).
   if (randomDeviceObject(e)) return std::nullopt;
+  // STN-190: a local vector of futures, its uses checked where it is declared.
+  if (futureVectorObject(e)) return std::nullopt;
   // An ordinary string literal as an array (`larger(s, "Z")` binds it to
   // `const T&` with T = char[2]): static storage, never changed.
   if (const auto* lit = dyn_cast<StringLiteral>(e); lit != nullptr && lit->isOrdinary()) return std::nullopt;
@@ -1176,6 +1178,192 @@ Reason Checker::randomDeviceLocal(const VarDecl& vd) {
   }
   randomDeviceInput();
   return std::nullopt;
+}
+
+// STN-190: the element type of std::vector<std::future<R>> (with std's
+// allocator), or a null type.
+QualType Checker::futureVectorElement(QualType t) const {
+  if (t.isNull() || t->isReferenceType()) return {};
+  const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(t.getCanonicalType()->getAsCXXRecordDecl());
+  if (spec == nullptr || !types_.context().getSourceManager().isInSystemHeader(spec->getLocation()) ||
+      spec->getSpecializedTemplate()->getQualifiedNameAsString() != "std::vector")
+    return {};
+  const TemplateArgumentList& args = spec->getTemplateArgs();
+  if (args.size() != 2 || args[0].getKind() != TemplateArgument::Type || args[1].getKind() != TemplateArgument::Type)
+    return {};
+  QualType element = args[0].getAsType();
+  if (!TypeRules::isFutureType(element)) return {};
+  const auto* alloc = dyn_cast_or_null<ClassTemplateSpecializationDecl>(args[1].getAsType()->getAsCXXRecordDecl());
+  if (alloc == nullptr || alloc->getSpecializedTemplate()->getQualifiedNameAsString() != "std::allocator") return {};
+  return element;
+}
+
+// STN-190: a local std::vector<std::future<R>> holds only futures from
+// std::async, each emptied at most once. It is built empty, and every use of
+// it is one of:
+//  - v.push_back(std::async(...)) or v.emplace_back(std::async(...)), the
+//    call checked as any std::async call;
+//  - v.size() or v.empty();
+//  - the range of a range-for whose variable is std::future<R>&, after
+//    which v is not used again on any path (not in the body, not by a later
+//    statement, not in the next turn of an enclosing loop): every element is
+//    then reached by one turn of one loop, where get() empties it once.
+// No lambda captures it, and nothing else names it: no index, no front(),
+// no reference, no copy, no move, no return.
+Reason Checker::futureVectorLocal(const VarDecl& vd) {
+  if (auto it = futureVectors_.find(&vd); it != futureVectors_.end()) return it->second;
+  Reason& verdict = futureVectors_[&vd];
+  std::string head = "local variable '" + localName(vd) + "' of type " + types_.typeName(vd.getType());
+  QualType element = futureVectorElement(vd.getType());
+  if (vd.getType().isConstQualified() || vd.getType().isVolatileQualified())
+    return verdict = head + " shall not be const or volatile (STN-190)";
+  // The element on its own: R a value type that borrows nothing, or void.
+  if (auto w = types_.whyNotValue(element.getUnqualifiedType()))
+    return verdict = head + *w;
+  const auto* ce = vd.getInit() != nullptr ? dyn_cast<CXXConstructExpr>(vd.getInit()->IgnoreImplicit()) : nullptr;
+  if (ce == nullptr || !ce->getConstructor()->isDefaultConstructor() || ce->getNumArgs() != 0)
+    return verdict = head + " is not built empty: it may then hold a future that std::async did not make (STN-190)";
+  if (moveFunction_ == nullptr || !moveFunction_->hasBody())
+    return verdict = head + ": cannot see the function's body (STN-190)";
+
+  ASTContext& ctx = const_cast<ASTContext&>(types_.context());
+  // The parent statement; through a variable to its declaration statement
+  // (an initializer's parent is the VarDecl).
+  auto parentOf = [&](const Stmt* s) -> const Stmt* {
+    auto ps = ctx.getParents(*s);
+    if (ps.size() != 1) return nullptr;
+    if (const auto* v = ps[0].get<VarDecl>()) {
+      auto vs = ctx.getParents(*v);
+      return vs.size() == 1 ? vs[0].get<DeclStmt>() : nullptr;
+    }
+    return ps[0].get<Stmt>();
+  };
+  auto strip = [](const Expr* e) {
+    for (;;) {
+      e = e->IgnoreImplicit()->IgnoreParens();
+      if (const auto* c = dyn_cast<CXXConstructExpr>(e); c != nullptr && c->getNumArgs() == 1 &&
+                                                          c->getConstructor()->isMoveConstructor()) {
+        e = c->getArg(0);
+        continue;
+      }
+      return e;
+    }
+  };
+  const std::string uses =
+      " is used other than by push_back(std::async(...)), emplace_back(std::async(...)), size(), empty() or as the "
+      "range of one range-for over std::future<R>& (STN-190)";
+  std::vector<const DeclRefExpr*> refs;
+  std::vector<const CXXForRangeStmt*> loops;
+  Reason found;
+  std::function<void(const Stmt*)> walk = [&](const Stmt* s) {
+    if (s == nullptr || found) return;
+    if (const auto* l = dyn_cast<LambdaExpr>(s))
+      for (const LambdaCapture& c : l->captures())
+        if (c.capturesVariable() && c.getCapturedVar() == &vd) {
+          found = head + " is captured by a lambda (STN-190)";
+          return;
+        }
+    if (const auto* dr = dyn_cast<DeclRefExpr>(s); dr != nullptr && dr->getDecl() == &vd) refs.push_back(dr);
+    for (const Stmt* c : s->children()) walk(c);
+  };
+  walk(moveFunction_->getBody());
+  if (found) return verdict = found;
+  for (const DeclRefExpr* dr : refs) {
+    const Stmt* up = parentOf(dr);
+    while (const auto* ic = dyn_cast_or_null<ImplicitCastExpr>(up)) up = parentOf(ic);
+    while (isa_and_nonnull<ParenExpr>(up)) up = parentOf(up);
+    if (const auto* rf = dyn_cast_or_null<DeclStmt>(up)) {
+      // the range of a range-for: `auto&& __range = v;`
+      const CXXForRangeStmt* loop = nullptr;
+      if (const Stmt* top = parentOf(rf))
+        if (const auto* f = dyn_cast<CXXForRangeStmt>(top); f != nullptr && f->getRangeStmt() == rf) loop = f;
+      if (loop == nullptr || loop->getRangeInit()->IgnoreParens() != dr) return verdict = head + uses;
+      const VarDecl* var = loop->getLoopVariable();
+      const auto* ref = var->getType()->getAs<LValueReferenceType>();
+      if (ref == nullptr || ref->getPointeeType().isConstQualified() ||
+          !ctx.hasSameUnqualifiedType(ref->getPointeeType(), element))
+        return verdict = "range-for variable '" + var->getNameAsString() + "' over '" + localName(vd) +
+                         "' is not " + types_.typeName(element) + "& (STN-190)";
+      loops.push_back(loop);
+      continue;
+    }
+    const auto* me = dyn_cast_or_null<MemberExpr>(up);
+    const auto* mc = me != nullptr ? dyn_cast_or_null<CXXMemberCallExpr>(parentOf(me)) : nullptr;
+    const CXXMethodDecl* m = mc != nullptr ? mc->getMethodDecl() : nullptr;
+    if (m == nullptr || mc->getCallee()->IgnoreParens() != me) return verdict = head + uses;
+    std::string n = m->getNameAsString();
+    if ((n == "size" || n == "empty") && mc->getNumArgs() == 0) continue;
+    if ((n == "push_back" || n == "emplace_back") && mc->getNumArgs() == 1) {
+      const auto* call = dyn_cast<CallExpr>(strip(mc->getArg(0)));
+      const FunctionDecl* callee = call != nullptr ? call->getDirectCallee() : nullptr;
+      if (callee != nullptr && trustName(*callee) == "std::async") continue;
+      return verdict = head + " gets a future that std::async did not make in " + n + " (STN-190)";
+    }
+    return verdict = head + uses;
+  }
+  // After the range of a range-for, v is not named again on any path.
+  const CFG* cfg = moveCfg();
+  for (const CXXForRangeStmt* loop : loops) {
+    if (cfg == nullptr) return verdict = head + ": cannot tell whether it is used after the range-for (STN-190)";
+    std::vector<std::pair<const CFGBlock*, unsigned>> todo;
+    for (const CFGBlock* b : *cfg)
+      for (unsigned i = 0; i < b->size(); ++i)
+        if (auto cs = (*b)[i].getAs<CFGStmt>(); cs && cs->getStmt() == loop->getRangeStmt()) todo.push_back({b, i + 1});
+    if (todo.empty()) return verdict = head + ": cannot tell whether it is used after the range-for (STN-190)";
+    std::set<const CFGBlock*> visited;
+    while (!todo.empty()) {
+      auto [b, i] = todo.back();
+      todo.pop_back();
+      bool fresh = false;  // v declared again (the next turn of an enclosing loop)
+      for (; i < b->size() && !fresh; ++i) {
+        const Stmt* s = nullptr;
+        if (auto cs = (*b)[i].getAs<CFGStmt>()) s = cs->getStmt();
+        if (s == nullptr) continue;
+        if (const auto* ds = dyn_cast<DeclStmt>(s); ds != nullptr && llvm::is_contained(ds->decls(), &vd)) {
+          fresh = true;
+          break;
+        }
+        bool named = false;
+        std::function<void(const Stmt*)> look = [&](const Stmt* x) {
+          if (x == nullptr || named) return;
+          if (const auto* dr = dyn_cast<DeclRefExpr>(x); dr != nullptr && dr->getDecl() == &vd) named = true;
+          for (const Stmt* c : x->children()) look(c);
+        };
+        // A CFG element is a whole statement or one of its parts; the parts
+        // come again with the whole, so only the element itself is new.
+        if (const auto* dr = dyn_cast<DeclRefExpr>(s); dr != nullptr && dr->getDecl() == &vd) named = true;
+        if (!isa<Expr>(s)) look(s);
+        if (named)
+          return verdict = "'" + localName(vd) + "' is used after the range-for that empties its futures (STN-190)";
+      }
+      if (fresh) continue;
+      for (const CFGBlock::AdjacentBlock& succ : b->succs())
+        if (const CFGBlock* n = succ.getReachableBlock(); n != nullptr && visited.insert(n).second)
+          todo.push_back({n, 0});
+    }
+  }
+  return verdict = std::nullopt;
+}
+
+// STN-190: the name of an approved local vector of futures, where its use
+// was checked by futureVectorLocal.
+bool Checker::futureVectorObject(const Expr* e) {
+  const auto* dr = dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts());
+  const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+  if (vd == nullptr || !vd->isLocalVarDecl() || futureVectorElement(vd->getType()).isNull()) return false;
+  return !futureVectorLocal(*vd);
+}
+
+// STN-190: `for (std::future<R>& f : v)` over an approved local vector of
+// futures. f is a new variable each turn; get() empties it as std::move
+// would, and f is not used after that in the turn.
+Reason Checker::futureLoop(const CXXForRangeStmt& rf) {
+  const auto* dr = dyn_cast<DeclRefExpr>(rf.getRangeInit()->IgnoreParens());
+  const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+  if (vd == nullptr) return std::string("range-for over a vector of futures that is not a local (STN-190)");
+  if (auto r = futureVectorLocal(*vd)) return r;
+  futureElements_.insert(rf.getLoopVariable());
+  return stmt(rf.getBody());
 }
 
 bool Checker::specialMath(const FunctionDecl& f) {
