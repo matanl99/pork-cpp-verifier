@@ -2,3 +2,5 @@ type std::vector
 std::vector::*
 type std::allocator
 std::allocator::*
+type std::basic_string
+std::basic_string::*

@@ -117,7 +117,7 @@ void touch(Vec2& p, const Team& t) { p.x = t.wind.x; }
 // expect: not-stone: may be the same object
 void alias_element(Team& t, unsigned long i) { Vec2& p = t.players[i]; touch(p, t); }
 
-// --- Lånet slutar vid sista användningen (som Rusts NLL) ---
+// --- Lånet slutar vid sista användningen ---
 // (`// loans: ok` nedan: lånemodellens sammanfattning av reset_team visar att
 // bara t.wind ändras, så referenser in i t.players är giltiga. Modellens
 // livslängdsfall med en funktion som verkligen ogiltigförklarar ligger i

@@ -12,24 +12,25 @@
 
 namespace pork {
 
-// Nåbarhet genom slumpkörning (SLV-52, SLV-88).
+// Reachability by random runs (SLV-52, SLV-88).
 //
-// Ett nåbarhetsprogram (`#define PORK_REACH_<rot> 1` först) frågar vilka av
-// rotfunktionens markörer ("pork: reached <rot> k") som kan nås. Att en markör
-// nås visas med ett enda indata, så programmet kompileras med cc och körs med
-// slumpindata (contracts/pork_fuzz.h, pork_fuzz_rt.c): ett assume som inte
-// håller kastar indatat, en markör som nås noteras.
+// A reach program (`#define PORK_REACH_<root> 1` first, then one line per
+// called function whose body is inlined) asks which of those functions' markers
+// ("pork: reached <name> k") can be reached. One input is enough to show that a
+// marker is reached, so the program is compiled with cc and run on random
+// inputs (contracts/pork_fuzz.h, pork_fuzz_rt.c): an assume that does not hold
+// discards the input, a marker that is reached is noted.
 //
-//  - Når körningen alla rotmarkörer är det svaret (en FAILURE per markör, som
-//    cbmc ger). Ett indata som bryter mot ett assume når aldrig en markör:
-//    assume kontrolleras där det står, före det som följer.
-//  - Annars (någon markör inte nådd, kompilering/länkning misslyckas, t.ex.
-//    en funktion utan kropp, eller fel i körningen) går programmet till
-//    `other`, vars svar gäller. Slumpkörningen kan alltså aldrig säga att en
-//    sats inte nås, och domen kan bara ändras när `other` inte ger svar.
-//  - Andra program än nåbarhetsprogram går direkt till `other`.
+//  - When the runs reach every marker, that is the answer (one FAILURE per
+//    marker, as cbmc gives). An input that breaks an assume never reaches a
+//    marker: the assume is checked where it stands, before what follows.
+//  - Otherwise (a marker not reached, compiling or linking fails, e.g. a
+//    function without a body, or the run fails) the program goes to `other`,
+//    whose answer holds. The random runs can never say that a statement is
+//    unreachable, and the verdict only changes when `other` gives no answer.
+//  - Programs other than reach programs go straight to `other`.
 //
-// Fast frö och fast antal körningar: samma svar varje gång (cachen).
+// Fixed seed and fixed number of runs: the same answer every time (the cache).
 class FuzzReachProver : public IProver {
  public:
   struct Options {
@@ -56,8 +57,10 @@ class FuzzReachProver : public IProver {
 
   // Rotfunktionen i ett nåbarhetsprogram, eller "" om det inte är ett.
   static std::string reachRoot(llvm::StringRef program);
-  // Rotfunktionens markörtexter i programmet.
-  static std::set<std::string> rootMarkers(llvm::StringRef program, llvm::StringRef root);
+  // The functions in the program's leading #define PORK_REACH_ lines, root first.
+  static std::vector<std::string> reachNames(llvm::StringRef program);
+  // The marker texts of all those functions (the root and the called ones).
+  static std::set<std::string> reachMarkers(llvm::StringRef program);
   // Definitioner av programmets nondet-funktioner (slumpvärden från körmiljön).
   static std::string nondetDefinitions(llvm::StringRef program);
   // Markörtexter som körmiljön skrev ("reached <körning> <text>").

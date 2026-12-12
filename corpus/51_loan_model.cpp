@@ -274,7 +274,7 @@ void self_copy(Squad& s) { copy_wind(s, s); }
 // (h.list kan peka på v), så anropet får standarden.
 struct Holder {
   std::vector<P>* list;
-  // Pekarfältet kan vara null (STN-120); typreglerna avvisar det redan (S3).
+  // Pekarfältet kan vara null (STN-120); typreglerna avvisar det redan.
   // rules: STN-62, STN-120
   // expect: not-stone
   // loans: rejected: dereferences a pointer, which may be null

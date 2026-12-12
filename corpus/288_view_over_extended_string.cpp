@@ -1,5 +1,5 @@
 // En vy över en temporär sträng i en range-for (C++23, P2718): både vyn och
-// strängen lever loopen ut, så det vyn pekar på lever lika länge (S22).
+// strängen lever loopen ut, så det vyn pekar på lever lika länge.
 // Det som något i en temporär håller (ett element, det en förlängd sträng
 // äger) är det temporären håller.
 #include <string>

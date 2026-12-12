@@ -43,9 +43,15 @@ TEST(FuzzReachProver, RootAndMarkers) {
       "__CPROVER_assert(0, \"pork: reached f_a 1\"); __CPROVER_assert(0, \"pork: reached f_a 1\");\n";
   EXPECT_EQ(FuzzReachProver::reachRoot(p), "f_a");
   EXPECT_EQ(FuzzReachProver::reachRoot("int x;"), "");
-  // Bara rotens markörer (f_b:s står under en annan #ifdef och kompileras inte).
-  EXPECT_EQ(FuzzReachProver::rootMarkers(p, "f_a"),
+  // Only the defined functions' markers (f_b's sit under an #ifdef that does
+  // not hold and are not compiled).
+  EXPECT_EQ(FuzzReachProver::reachMarkers(p),
             (std::set<std::string>{"pork: reached f_a 0", "pork: reached f_a 1"}));
+  // A called function whose body is inlined has its own line after the root (SLV-52).
+  std::string q = "#define PORK_REACH_f_a 1\n#define PORK_REACH_f_b 1\n" + p.substr(p.find('\n') + 1);
+  EXPECT_EQ(FuzzReachProver::reachNames(q), (std::vector<std::string>{"f_a", "f_b"}));
+  EXPECT_EQ(FuzzReachProver::reachMarkers(q),
+            (std::set<std::string>{"pork: reached f_a 0", "pork: reached f_a 1", "pork: reached f_b 0"}));
 }
 
 TEST(FuzzReachProver, NondetDefinitions) {
@@ -132,6 +138,49 @@ TEST(FuzzReachProver, AssumeIsRespected) {
   q.replace(q.find("k > -5"), 6, "k > 2147483646 && k < 0");
   EXPECT_EQ(p.prove(q), kNoneReached);
   EXPECT_EQ(cbmc.calls, 1);
+}
+
+// A called function's markers count too (SLV-52, SLV-88): the runs used to
+// answer with the root's only, and the caller failed on the callee's statements.
+const char* kCallee =
+    "#define PORK_REACH_f_s 1\n"
+    "#define PORK_REACH_f_h 1\n"
+    "unsigned long __VERIFIER_nondet_pork_ulong(void);\n"
+    "_Bool f_h(unsigned long n) {\n"
+    "#ifdef PORK_REACH_f_h\n__CPROVER_assert(0, \"pork: reached f_h 0\");\n#endif\n"
+    "%CALLEE%"
+    "  return n == 3;\n}\n"
+    "_Bool f_s(unsigned long n) {\n"
+    "#ifdef PORK_REACH_f_s\n__CPROVER_assert(0, \"pork: reached f_s 0\");\n#endif\n"
+    "  return f_h(n);\n}\n"
+    "void pork_harness(void) {\n  unsigned long n = __VERIFIER_nondet_pork_ulong();\n  __CPROVER_assume(n <= 16);\n"
+    "  f_s(n);\n}\n";
+
+std::string callee(const std::string& extra) {
+  std::string p = kCallee;
+  return p.replace(p.find("%CALLEE%"), 8, extra);
+}
+
+TEST(FuzzReachProver, CalleeMarkersAreAnswered) {
+  Fake cbmc(std::unexpected(ProverError{"cbmc timed out", true}));
+  FuzzReachProver p(options(), cbmc);
+  auto r = p.prove(callee(""));
+  ASSERT_TRUE(r);
+  std::set<std::string> got;
+  for (const auto& f : *r) got.insert(f.description);
+  EXPECT_EQ(got, (std::set<std::string>{"pork: reached f_h 0", "pork: reached f_s 0"}));
+  EXPECT_EQ(cbmc.calls, 0);
+}
+
+// A marker in the callee that is not reached: to cbmc, as for the root.
+TEST(FuzzReachProver, MissingCalleeMarkerGoesToOther) {
+  Fake cbmc(kNoneReached);
+  FuzzReachProver p(options(), cbmc);
+  EXPECT_EQ(p.prove(callee("  if (n > 20) {\n#ifdef PORK_REACH_f_h\n__CPROVER_assert(0, \"pork: reached f_h 1\");\n"
+                           "#endif\n  }\n")),
+            kNoneReached);
+  EXPECT_EQ(cbmc.calls, 1);
+  EXPECT_EQ(p.allReached(), 0u);
 }
 
 }  // namespace

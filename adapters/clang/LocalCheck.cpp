@@ -1097,7 +1097,7 @@ class TypeRules {
         }
         continue;
       }
-      // S3: ett referensfält i ett aggregat är ett lånefält som aldrig är
+      // ett referensfält i ett aggregat är ett lånefält som aldrig är
       // null och aldrig byts (`struct R { const std::string& s; }`), som en
       // pekare som lånemodellen följer (STN-158).
       if (o.type()->isLValueReferenceType()) {
@@ -4875,7 +4875,7 @@ class Checker {
     // kopia, eller en vy som lånemodellen följer): bibliotekets egen effekt.
     // Användarkod som konstruktorn når (T(U&), U::operator T()) kan skriva
     // argumentet, och den avgör: då är det en skrivning.
-    // std::make_unique<T>(args...) bygger T av argumenten på samma sätt (S17).
+    // std::make_unique<T>(args...) bygger T av argumenten på samma sätt.
     if (isTrustedForwarding(callee, i) &&
         (isa<CXXConstructorDecl>(callee) || callee.getQualifiedNameAsString() == "std::make_unique") &&
         !userCodeMayWrite(callee, ref->getPointeeType()))

@@ -4,7 +4,7 @@
 // lagra något i den: argumentet räknas som en läsning (STN-25). Tidigare
 // räknades det som ett anrop som kan lagra lån i vyn, bland annat ett lån av
 // temporären `1`, och `std::pair<std::string_view, int> p{sv, 1};`
-// underkändes med "'p' borrows a temporary" (S39).
+// underkändes med "'p' borrows a temporary".
 // pork-args: --no-warnings
 #include <string>
 #include <string_view>

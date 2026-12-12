@@ -181,7 +181,7 @@ void widen(Place& p) {
   p.extra = kMaxExtra;
 }
 
-// S3:1: `slot` är fältvägen i hållaren (den lokala variabeln) där lånet
+// `slot` är fältvägen i hållaren (den lokala variabeln) där lånet
 // ligger, satt bara där den är känd (en klammerlista för variabelns egen typ,
 // en lagring i ett fält). Tom = hela objektet, som för allt annat.
 struct Loan {
@@ -196,7 +196,7 @@ struct PlaceRef {
   Place place;
   bool exclusive = false;
   int loan = -1;
-  std::vector<const FieldDecl*> slot;  // S3:1, se Loan
+  std::vector<const FieldDecl*> slot;  // se Loan
 };
 
 // --- Typer -------------------------------------------------------------------
@@ -908,7 +908,7 @@ class LoanChecker {
     return s;
   }
 
-  // --- S3:1: liveness per fält -----------------------------------------------
+  // --- liveness per fält -----------------------------------------------
 
   // Lokaler (inte referenser) som bara nämns som `v.f` (fält direkt i v, inte
   // genom en bas eller `->`), aldrig fångas av en lambda och vars varje sådan
@@ -999,7 +999,7 @@ class LoanChecker {
     }
   }
 
-  // S3:1: lånet `id` som `v` håller ligger i ett fält som inte används efter
+  // lånet `id` som `v` håller ligger i ett fält som inte används efter
   // `at`, och inget annat levande håller v (en referens, en pekare in i v).
   bool deadSlot(const VarDecl* v, int id, const Stmt* at, const State& s,
                 const std::set<const VarDecl*>& live) const {
@@ -1214,7 +1214,7 @@ class LoanChecker {
     return r.kind == Root::referent && (outsideUnknown(r) || isa_and_nonnull<FieldDecl>(r.decl));
   }
 
-  // S32/STN-155: variabeln som ett referensfält i den här lambdans closure
+  // STN-155: variabeln som ett referensfält i den här lambdans closure
   // fångar med referens (fältets mål är den variabeln, eller det den är en
   // referens till, i den ram där lambdan skapades).
   const VarDecl* capturedVar(const Root& r) const {
@@ -1744,7 +1744,7 @@ class LoanChecker {
     return vd;
   }
 
-  // S3:1: kan ett lån i fältvägen `slot` ligga i (eller under) delobjektet
+  // kan ett lån i fältvägen `slot` ligga i (eller under) delobjektet
   // `path` (båda från samma lokal)? Tomt slot: okänt fält, alltid. Ett element
   // ([*]) i vägen: allt under det.
   static bool slotMayHold(const std::vector<const FieldDecl*>& slot, const std::vector<const FieldDecl*>& path) {
@@ -1784,7 +1784,7 @@ class LoanChecker {
     for (const PlaceRef& p : objects) {
       const VarDecl* vd = p.place.path.empty() ? rootVar(p.place) : localHolder(p.place);
       if (vd != nullptr) {
-        // S3:1: ett fält i lokalen håller bara lånen som ligger i fältet (eller
+        // ett fält i lokalen håller bara lånen som ligger i fältet (eller
         // vars fält är okänt).
         if (auto it = s.find(vd); it != s.end())
           for (const PlaceRef& r : held(it->second, true))
@@ -1793,12 +1793,12 @@ class LoanChecker {
       }
       // En temporär, eller något i den (ett element, det en förlängd sträng
       // äger): det temporären håller, för hela objektet som för en lokal
-      // (S22: `std::string_view(make_string())` i en range-for, C++23).
-      // Något inuti bara för en livstidsförlängd temporär (det S22 gällde), och
+      // (`std::string_view(make_string())` i en range-for, C++23).
+      // Något inuti bara för en livstidsförlängd temporär, och
       // inte när den redan räknas ut: en operand kan peka in i anropets eget
       // resultat, och frågan gick då runt utan slut (stacköverflöd i
       // nlohmann/json med doctest, hittat 2026-12-04). Där gäller det
-      // som gällde före S22.
+      // som gäller för en temporär utan förlängd livstid.
       const auto* tmp = p.place.root.kind == Root::temporary || p.place.root.kind == Root::extended
                             ? cast<MaterializeTemporaryExpr>(p.place.root.stmt)
                             : nullptr;
@@ -1994,7 +1994,7 @@ class LoanChecker {
 
   // Initierare av ett fält/en fångst: referens = lån av platsen, lånebärande
   // värde = dess lån, annars inget.
-  // S3:1: lånen i klammerlistan för en lokal av listans egen typ, som
+  // lånen i klammerlistan för en lokal av listans egen typ, som
   // values() ger dem, märkta med fältet (fältvägen i nästlade listor) där de
   // hamnar. Bara en vanlig klass utan baser där listan har ett element per
   // fält; annars omärkta (hela objektet).
@@ -2094,7 +2094,7 @@ class LoanChecker {
   // användarkod, så det är en läsning (`const T&`, STN-25). Likaså när T är ett
   // lånevärde av bara std-typer (string_view, en iterator) och klassen består av
   // bara std-typer (pair<string_view, int>): konstruktorn kopierar vyn, och
-  // det vyn lånar följer med i resultatet (`constructResult`, S39).
+  // det vyn lånar följer med i resultatet (`constructResult`).
   QualType paramType(const FunctionDecl* fd, unsigned i) {
     if (fd == nullptr || i >= fd->getNumParams()) return {};
     QualType t = fd->getParamDecl(i)->getType();
@@ -2542,7 +2542,7 @@ class LoanChecker {
       } else if (inStd(*ctor) && scalarCopiedInto(a->getType(), c->getType()))
         continue;  // `std::pair<const int, std::string_view>{1, s}`: en kopia av talet
       else if (inStd(*ctor) && (emptyStdClass(a->getType()) || scalarCopiedInto(a->getType(), elementFor(c, i))))
-        continue;  // S39: en allokator kopieras; pair/tuple: argument i bygger element i
+        continue;  // en allokator kopieras; pair/tuple: argument i bygger element i
       else if (!param.isNull() && param->isReferenceType())
         for (const PlaceRef& r : places(a, s))
           for (Place& p : openedIn(r.place, a->getType(), true)) {
@@ -3012,7 +3012,7 @@ class LoanChecker {
         }
         // En implicit eller defaulted operator= kopierar eller flyttar fält för
         // fält: lånebärande fält (vyer, pekare) får nya värden, men inget skrivs
-        // genom det de pekar på, om ingen användarkod körs (S8).
+        // genom det de pekar på, om ingen användarkod körs.
         if (md != nullptr && (md->isCopyAssignmentOperator() || md->isMoveAssignmentOperator()) &&
             !md->isUserProvided()) {
           std::set<const CXXRecordDecl*> seen;
@@ -3246,7 +3246,7 @@ class LoanChecker {
                        !fd_.getASTContext().hasSameUnqualifiedType(args[0]->e->getType().getNonReferenceType(), el) ||
                        valueMaybeEmpty(args[0]->e, s);
           }
-          // S15: ett element som std bygger med en egen konstruktor ur argument
+          // ett element som std bygger med en egen konstruktor ur argument
           // utan unique_ptr: bara de delar som någon konstruktor kan lämna tomma.
           std::optional<std::vector<Path>> parts;
           if (newEmpty && !args.empty() && !isUniquePtr(el) &&
@@ -3836,14 +3836,14 @@ class LoanChecker {
     return true;
   }
 
-  // S39: en tom std-klass (std::allocator) har inget tillstånd att låna; en
+  // en tom std-klass (std::allocator) har inget tillstånd att låna; en
   // std-konstruktor tar den som kopia.
   static bool emptyStdClass(QualType t) {
     const CXXRecordDecl* rd = t.getNonReferenceType()->getAsCXXRecordDecl();
     return rd != nullptr && rd->hasDefinition() && rd->getDefinition()->isEmpty() && inStd(*rd);
   }
 
-  // S39: elementet som argument i bygger i en std::pair eller std::tuple med
+  // elementet som argument i bygger i en std::pair eller std::tuple med
   // lika många argument som element ([pairs.pair], [tuple.cnstr]); annars null.
   static QualType elementFor(const CXXConstructExpr* c, unsigned i) {
     const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(c->getType()->getAsCXXRecordDecl());
@@ -4192,7 +4192,7 @@ class LoanChecker {
     return out;
   }
 
-  // S15: delarna av ett objekt av typen `t` som någon av dess konstruktorer
+  // delarna av ett objekt av typen `t` som någon av dess konstruktorer
   // (utom kopiering och flytt) kan lämna tomma, enligt deras sammanfattningar;
   // nullopt om någon saknar en sammanfattning eller når något utanför.
   std::optional<std::vector<Path>> constructorEmptyParts(QualType t) {
@@ -4622,7 +4622,7 @@ class LoanChecker {
     // `b_second(PP{&a, nullptr})` och `p.first = nullptr` efter ett test
     // ett krav på anroparen). Ett test räknas inte: modellen följer inte
     // fältets värde genom tilldelning av fältet eller hela objektet.
-    // Ett pekarfält i en egen typ avvisar typreglerna redan (S3); där gäller
+    // Ett pekarfält i en egen typ avvisar typreglerna redan; där gäller
     // det gamla (krav vid ingången), så att lånemodellens egna skäl syns.
     if (const auto* m = dyn_cast<MemberExpr>(e); m != nullptr && !m->isArrow() && e->isGLValue()) {
       std::vector<PlaceRef> at = places(e, s);
@@ -4862,7 +4862,7 @@ class LoanChecker {
     }
     // STN-89/112: varje pekaruttryck, inte bara en variabel (`*(c ? nullptr : &x)`,
     // `f()->v` med en egen funktion som kan ge null).
-    // Pekarfält (S3) och pekararitmetik avvisar typreglerna; aritmetiken
+    // Pekarfält och pekararitmetik avvisar typreglerna; aritmetiken
     // följs till sin pekare.
     while (const auto* b = dyn_cast<BinaryOperator>(x)) {
       if (!b->isAdditiveOp()) break;
@@ -5578,7 +5578,7 @@ class LoanChecker {
     if (target.size() != 1) return false;
     const VarDecl* vd = localHolder(target.front().place);
     if (vd == nullptr || target.front().place.path.empty()) return false;
-    // S3:1: lånen ligger i fältet som lagringen går till (fälten fram till
+    // lånen ligger i fältet som lagringen går till (fälten fram till
     // första elementet).
     std::vector<const FieldDecl*> slot;
     for (const FieldDecl* f : target.front().place.path) {
@@ -5822,7 +5822,7 @@ class LoanChecker {
   std::map<const CFGBlock*, State> thrown_;     // STN-175: tillståndet in i try-blocket d
   bool thrownChanged_ = false;
   std::map<const Stmt*, std::set<const VarDecl*>> live_;
-  // S3:1: fieldLiveness.
+  // fieldLiveness.
   std::set<const VarDecl*> fieldVars_;
   std::map<const Stmt*, std::set<std::pair<const VarDecl*, const FieldDecl*>>> fieldLiveAfter_;
   LoanContext::Impl& ctx_;
@@ -5834,7 +5834,7 @@ class LoanChecker {
   unsigned callDepth_ = 0;  // callResult
   std::map<std::pair<const CallExpr*, const State*>, std::vector<PlaceRef>> callMemo_;
   std::set<std::pair<const CallExpr*, const State*>> callsInProgress_;
-  std::set<const MaterializeTemporaryExpr*> tmpsInProgress_;  // heldIn, S22
+  std::set<const MaterializeTemporaryExpr*> tmpsInProgress_;  // heldIn
   std::map<std::tuple<Place, bool, std::vector<const FieldDecl*>>, int> loanIds_;
   bool checking_ = false;
   // En lambda som fångar med referens eller fångar this kan ändra ett
@@ -5849,7 +5849,7 @@ class LoanChecker {
 
 LoanRule libraryRule(const LoanSummaries& lib, const FunctionDecl* fd) { return libraryRuleImpl(lib, fd); }
 
-// S28: libstdc++:s iteratoromslag (vector, string, span) får gsl::Pointer av
+// libstdc++:s iteratoromslag (vector, string, span) får gsl::Pointer av
 // clang först när en behållarheader är inkluderad; samma typ ska inte bero på
 // vilka headers som finns.
 bool isStdIteratorWrapper(const CXXRecordDecl& rd) {
@@ -5861,7 +5861,7 @@ std::string niebloid(const FunctionDecl& fd) {
   const auto* md = dyn_cast<CXXMethodDecl>(&fd);
   if (md == nullptr || md->getOverloadedOperator() != OO_Call || !inStd(*md)) return {};
   llvm::StringRef name = md->getParent()->getName();
-  // S28: libstdc++:s anpassningspunkter (CPO) i std::ranges, som
+  // libstdc++:s anpassningspunkter (CPO) i std::ranges, som
   // `std::ranges::__access::_Size` för std::ranges::size.
   if (const auto* ns = dyn_cast<NamespaceDecl>(md->getParent()->getDeclContext()->getRedeclContext());
       ns != nullptr && (ns->getName() == "__access" || ns->getName() == "__cust_access") && name.consume_front("_") &&

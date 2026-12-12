@@ -861,8 +861,10 @@ SLV-88  Random runs for reachability (--silver-fuzz-reach)
 With --silver-fuzz-reach, a reachability program (SLV-52) shall first be
 compiled with a C compiler and run with random inputs, with a fixed seed
 and number of runs. An input that breaks an assumption shall be discarded
-where the assumption stands. When the runs reach every marker, that shall
-be the answer; otherwise the program goes to the prover, whose answer
+where the assumption stands. The markers are those of every function whose
+statements the program asks about: the root and each called function whose
+body is part of the proof (SLV-52). When the runs reach every marker, that
+shall be the answer; otherwise the program goes to the prover, whose answer
 holds. Random runs shall never show that a statement is unreachable.
 
 SLV-89  Effort levels (--silver-effort)  [test: TextReport.NoAnswerIsWrittenLastAndNamesTheCommand, Silver.AnswerWithinNoLimitIsMarked]

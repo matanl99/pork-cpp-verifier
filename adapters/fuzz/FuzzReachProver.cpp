@@ -21,13 +21,27 @@ std::string FuzzReachProver::reachRoot(llvm::StringRef program) {
   return rest.take_until([](char c) { return c == ' ' || c == '\n'; }).str();
 }
 
-std::set<std::string> FuzzReachProver::rootMarkers(llvm::StringRef program, llvm::StringRef root) {
+std::vector<std::string> FuzzReachProver::reachNames(llvm::StringRef program) {
+  // The program starts with one #define per function whose statements must be
+  // reached: the root first, then each called function whose body is inlined (SLV-52).
+  std::vector<std::string> out;
+  llvm::StringRef prefix = "#define PORK_REACH_";
+  while (program.consume_front(prefix)) {
+    out.push_back(program.take_until([](char c) { return c == ' ' || c == '\n'; }).str());
+    program = program.drop_until([](char c) { return c == '\n'; }).drop_front();
+  }
+  return out;
+}
+
+std::set<std::string> FuzzReachProver::reachMarkers(llvm::StringRef program) {
   std::set<std::string> out;
-  std::string prefix = "\"" + std::string(kReachMarker) + " " + root.str() + " ";
-  for (size_t at = program.find(prefix); at != llvm::StringRef::npos; at = program.find(prefix, at + 1)) {
-    size_t end = program.find('"', at + 1);
-    if (end == llvm::StringRef::npos) break;
-    out.insert(program.slice(at + 1, end).str());
+  for (const auto& name : reachNames(program)) {
+    std::string prefix = "\"" + std::string(kReachMarker) + " " + name + " ";
+    for (size_t at = program.find(prefix); at != llvm::StringRef::npos; at = program.find(prefix, at + 1)) {
+      size_t end = program.find('"', at + 1);
+      if (end == llvm::StringRef::npos) break;
+      out.insert(program.slice(at + 1, end).str());
+    }
   }
   return out;
 }
@@ -70,7 +84,7 @@ std::set<std::string> FuzzReachProver::parseReached(llvm::StringRef output) {
 ProofResult FuzzReachProver::prove(const std::string& program) {
   std::string root = reachRoot(program);
   if (root.empty()) return other_.prove(program);
-  std::set<std::string> markers = rootMarkers(program, root);
+  std::set<std::string> markers = reachMarkers(program);
   if (markers.empty()) return other_.prove(program);
   ++tried_;
 

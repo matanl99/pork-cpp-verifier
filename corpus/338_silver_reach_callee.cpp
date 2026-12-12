@@ -3,10 +3,11 @@
 // anroparens indata. Förut räknades bara anroparens egna satser, så
 // `100 / helper(v)` var silver fast helper ger 0 för fler än 20 element.
 // pork-args: --silver --no-warnings
+#include <string>
 #include <vector>
 
 // rules: SLV-52
-// expect: stone: not silver: line 12 is never reached in the proof
+// expect: stone: not silver: line 13 is never reached in the proof
 int helper(const std::vector<int>& v) {
   if (v.size() > 20) {
     return 0;
@@ -15,7 +16,7 @@ int helper(const std::vector<int>& v) {
 }
 
 // rules: SLV-52
-// expect: stone: not silver: line 12 of 'helper' is never reached in the proof of this caller
+// expect: stone: not silver: line 13 of 'helper' is never reached in the proof of this caller
 int via_helper(const std::vector<int>& v) { return 100 / helper(v); }
 
 // Den anropade är själv silver (n har ingen gräns), men anroparens indata har det.
@@ -27,7 +28,7 @@ int by_count(unsigned long n) {
 }
 
 // rules: SLV-52
-// expect: stone: not silver: line 25 of 'by_count' is never reached in the proof of this caller
+// expect: stone: not silver: line 26 of 'by_count' is never reached in the proof of this caller
 int via_count(const std::vector<int>& v) { return 100 / by_count(v.size()); }
 
 // Utan gränser på indata täcker beviset allt: grenen nås aldrig härifrån.
@@ -45,11 +46,26 @@ int own_vector() {
 
 // Två nivåer.
 // rules: SLV-52
-// expect: stone: not silver: line 12 of 'helper' is never reached in the proof of this caller
+// expect: stone: not silver: line 13 of 'helper' is never reached in the proof of this caller
 int outer(const std::vector<int>& v) { return helper(v) + 1; }
 // rules: SLV-52
-// expect: stone: not silver: line 12 of 'helper' is never reached in the proof of this caller
+// expect: stone: not silver: line 13 of 'helper' is never reached in the proof of this caller
 int via_outer(const std::vector<int>& v) { return 100 / outer(v); }
+
+// The called function's statements are reached for every input: silver,
+// also when the random runs (SLV-88) answer the reach question.
+// rules: SLV-52, SLV-88
+// expect: silver
+bool is_three(unsigned long n) {
+  const bool x = n == 3;
+  return x;
+}
+// rules: SLV-52, SLV-88
+// expect: silver: assuming
+bool string_size(const std::string& s) { return is_three(s.size()); }
+// rules: SLV-52, SLV-88
+// expect: silver: assuming
+bool vector_size(const std::vector<int>& v) { return is_three(v.size()); }
 
 #ifdef PORK_RUN
 #include <pork/run.hpp>

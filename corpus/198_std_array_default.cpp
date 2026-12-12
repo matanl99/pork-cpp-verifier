@@ -123,8 +123,7 @@ unsigned zero_array() {
   return static_cast<unsigned>(a.size());
 }
 
-// Alla element är samma plats a[*] (STN-89): förlorad precision, sund dom
-// (notes S7).
+// Alla element är samma plats a[*] (STN-89): förlorad precision, sund dom.
 // rules: STN-121, STN-89
 // expect: not-stone: loans: dereferences 'a[*]', which may be empty
 unsigned filled() {

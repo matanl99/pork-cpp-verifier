@@ -1837,7 +1837,7 @@ A pointer reached as a field (`pr.first` of a `std::pair<const Item*,
 unsigned>`, a pointer field reached through `this` or another pointer) shall
 count as possibly null when it is dereferenced (`not-stone: loans:
 dereferences a pointer, which may be null`), unless the loan model knows it
-is not null. Pointer fields of own types are rejected by the type rules (S3),
+is not null. Pointer fields of own types are rejected by the type rules,
 except owning fields (STN-106) and observing pointer fields (STN-172), whose
 null state the model follows;
 pointers inside std types are loan values (STN-39) whose null state the model

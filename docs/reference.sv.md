@@ -168,8 +168,8 @@ En funktionsdefinition är Stone om
       Medan lånet lever underkänns varje ändring av behållaren eller av något som innehåller
       den, utom skrivningar genom referensen själv (`push_back`, ett andra icke-const
       `t.players[j]`, `reset_team(t)`, `t = other`). Lånet slutar vid sista användningen av
-      referensen eller ett alias till den, enligt kontrollflödet (clangs liveness-analys, som
-      Rusts NLL); en range-for lånar hela loopen.
+      referensen eller ett alias till den, enligt kontrollflödet (clangs liveness-analys);
+      en range-for lånar hela loopen.
       För betrodda `std::map` och `std::set` kan loopen läsa element via
       `const auto&` eller kopiera dem. För map stöds även `const auto& [key, value]`.
       Silver saknar en modell för de här behållarna.
