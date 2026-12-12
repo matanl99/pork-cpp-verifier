@@ -95,8 +95,10 @@ bool copy_chunk(const std::vector<std::uint8_t>& input, std::size_t start, std::
     return true;
 }
 
+// By induction the invariant fails; unrolled (the proof Silver falls back
+// on) the second call's precondition fails, which is the finding.
 // rules: SLV-125
-// expect: stone: not silver: loop invariant: the postcondition of 'phase2::copy_chunk' keeps its precondition
+// expect: stone: not silver: precondition of 'phase2::copy_chunk'
 bool copy_all(const std::vector<std::uint8_t>& input, std::vector<std::uint8_t>& output) {
     PORK_PRE(output.size() == input.size());
     for (std::size_t start = 0; start < input.size(); start += chunk) {

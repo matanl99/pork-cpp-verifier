@@ -144,6 +144,9 @@ struct CFunction {
   // eller en dispatch) har det. En inlinad funktions egen testram är inte med
   // i anroparens bevis.
   bool harnessBounded = false;
+  // SLV-125: the definition has induction loops, and with PORK_UNROLL defined
+  // the same loops unrolled (the proof to fall back on).
+  bool unrolled = false;
   bool bodyBounded = false;
   // Anrop till egna funktioner som inte är definierade i den här TU:n: C-namn
   // -> kontraktets C-namn (tomt om inget kan finnas, t.ex. för metoder).

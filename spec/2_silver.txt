@@ -1410,32 +1410,45 @@ SLV-125  Loops proved by induction
 A for loop of the form
   for (std::size_t k = K0; k + M <= data.size(); k += M)  (or k < data.size())
     <round>
+or a range-for
+  for (T x : data) <round>   or   for (const T& x : data) <round>
 with the round one of
   st = step(args);   step(args);   if (!step(args)) return e;  (or break,
   or without the !)
 where data is a local variable or parameter of type std::span,
-std::string_view, std::array, std::vector, std::string or std::deque, M a
+std::string_view, std::array, std::vector, std::string or std::deque (for
+a range-for also any sequence and an owned array), M a
 constant above zero, and step a free function of the same TU with
 PORK_POST, shall be proved by induction over the contract of step instead
-of being unrolled. The arguments of step are k, the state st, variables
-passed to T& parameters (what the round writes; never data, k or a
+of being unrolled. The arguments of step are k (x in a range-for), the
+state st, variables
+passed to T& parameters (what the round writes; never data, k, x or a
 variable that is also read), other variables and integer constants read
 as values or const&, and at most one part data.subspan(k).first<M>() or
 data.subspan(k, M) of a std::span parameter (only with k + M <= size()).
 The precondition of step is the loop invariant: it is checked at the start
 of every round (by the call; at K0 that is the base case), a round that
-starts from any k and state where the condition and the invariant hold
-shall keep the invariant when the loop goes on, which is the finding `loop
+starts from any k (any element x) and state where the condition and the
+invariant hold shall keep the invariant when the loop goes on (for the
+next element), which is the finding `loop
 invariant: the postcondition of 'step' keeps its precondition`, and after
 the loop the state is the one the last round leaves (its postcondition).
 With k < data.size(), `loop counter wraps around` checks that k + M does
 not wrap. A std::span parameter that the function uses only through size()
 and as the data of the parts of such loops shall have any size up to
 PTRDIFF_MAX / element size, the assumption `std::span size <=
-PTRDIFF_MAX / element size`, instead of --vector-bound. Without k among
-the arguments the rule applies only when the precondition of step uses
-none of the state parameters: the invariant cannot follow the position
-then. A loop of another form is unrolled as before.
+PTRDIFF_MAX / element size`, instead of --vector-bound. With such a part
+and without k among the arguments the rule applies only when the
+precondition of step uses none of the state parameters: the invariant
+cannot follow the position then. A loop of another form is unrolled as
+before.
+When the proof by induction fails, the function shall be proved again with
+its induction loops unrolled as without this rule (inside the model's
+bounds the state after an unrolled loop is known exactly, not only by the
+last round's postcondition). That proof gives the verdict when it holds or
+finds a run-time error; when it stops at a bound of the model (`loop may
+need more than`, `raise --`) or gives no answer, the finding of the proof
+by induction stays.
 
 SLV-126  std::list operations and std::forward_list
 std::list's own operations ([list.ops]) shall be translated on the model:

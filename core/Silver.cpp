@@ -411,6 +411,47 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
     }
   }
   auto results = proveAll(programs, prover, jobs, run, progress);
+  // SLV-125: a proof by induction that fails is made again with the loops
+  // unrolled (PORK_UNROLL), as without SLV-125: after an induction loop only
+  // the last round's postcondition is known. A proved unrolled program is
+  // the verdict; so is one that finds a run-time error. When it stops at a
+  // bound of the model or gives no answer, the induction proof's finding
+  // stays.
+  {
+    auto failed = [&](const ProofResult& r) { return !r || !r->empty(); };
+    auto onlyModel = [](const ProofResult& r) {
+      return !r || std::ranges::all_of(*r, [](const ProofFailure& f) {
+        return f.description.starts_with(kLoopBoundFailure) || f.description.find("(raise --") != std::string::npos ||
+               !f.missingFunction.empty();
+      });
+    };
+    std::vector<std::vector<std::size_t>> again;
+    std::vector<std::string> unrolled;
+    for (const Job& job : work) {
+      if (!run.empty() && !run[job.proof]) continue;
+      bool selfFailed = job.selfTest && !results[*job.selfTest];
+      if (selfFailed || !failed(results[job.proof])) continue;
+      if (std::ranges::none_of(job.parts, [&](const CFunction* c) { return c->unrolled && !job.asContract.contains(c); }))
+        continue;
+      std::vector<std::size_t> ids{job.proof};
+      if (job.reachTest) ids.push_back(*job.reachTest);
+      for (const Lsp& l : job.lsp) ids.push_back(l.proof);
+      if (job.orderProof) ids.push_back(*job.orderProof);
+      for (std::size_t id : ids) unrolled.push_back("#define PORK_UNROLL 1\n" + programs[id]);
+      again.push_back(std::move(ids));
+    }
+    auto second = proveAll(unrolled, prover, jobs);
+    std::size_t at = 0;
+    for (const std::vector<std::size_t>& ids : again) {
+      const ProofResult& proof = second[at];
+      if (!failed(proof) || !onlyModel(proof))
+        for (std::size_t k = 0; k < ids.size(); ++k) {
+          results[ids[k]] = std::move(second[at + k]);
+          programs[ids[k]] = std::move(unrolled[at + k]);
+        }
+      at += ids.size();
+    }
+  }
   // Stone-domens antaganden före beviset.
   // Tas Silver-domen tillbaka gäller de igen, utan modellens gränser.
   std::map<const Verdict*, std::set<std::string>> stoneAssumed;
