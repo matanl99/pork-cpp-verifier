@@ -2276,6 +2276,14 @@ from the call graph. Other conditions on the language (`__cplusplus`), the
 platform or the build's own macros are decided by the compile command and
 are the same in the analysis and the build. STN-182 lets through macros
 whose every definition gives the same program.
+A group that only provides the fixed-width integer types is no such code:
+every line of it is a conditional directive, `#include` of <stdint.h>,
+<inttypes.h>, <cstdint> or <cinttypes>, `typedef [signed|unsigned] __intN
+[u]intN_t;` with the width and sign the name says (N = 8, 16, 32, 64), or
+`#define [U]INTN_MAX _[U]IN_MAX` / `#define INTN_MIN _IN_MIN`, and it has both
+a typedef and an include (an old MSVC fallback, libzmq's stdint.hpp). It
+shall be the outermost such group; what it declares and defines is then not
+code chosen by the compiler.
 
 STN-182  Macros that are the same in every branch  [allows]
 A macro defined under a condition on the compiler (STN-131) does not reject

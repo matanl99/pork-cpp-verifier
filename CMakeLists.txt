@@ -179,7 +179,8 @@ add_executable(pork_unit_tests
   tests/unit/PorkStringTest.cpp
   tests/unit/MathContractsTest.cpp
   tests/unit/ProverProcessTest.cpp
-  tests/unit/MacroFormsTest.cpp)
+  tests/unit/MacroFormsTest.cpp
+  tests/unit/StdintGroupTest.cpp)
 target_link_libraries(pork_unit_tests PRIVATE pork_core pork_text pork_cache pork_cbmc pork_esbmc pork_eva pork_fuzz pork_process LLVM GTest::gtest_main)
 target_compile_definitions(pork_unit_tests PRIVATE PORK_CONTRACTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/contracts")
 target_include_directories(pork_unit_tests SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})

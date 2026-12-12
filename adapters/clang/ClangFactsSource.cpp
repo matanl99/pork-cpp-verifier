@@ -6,6 +6,7 @@
 #include "FlowBuild.hpp"
 #include "LocalCheck.hpp"
 #include "MacroForms.hpp"
+#include "StdintGroup.hpp"
 #include "ViewType.hpp"
 
 #include <clang/AST/ASTConsumer.h>
@@ -106,12 +107,21 @@ class CompilerMacros : public PPCallbacks {
     SourceLocation b = sm_.getExpansionLoc(o.at), e = sm_.getExpansionLoc(loc);
     if (sm_.getFileID(b) != sm_.getFileID(e)) return;
     PresumedLoc p = sm_.getPresumedLoc(b);
-    out_.groups.push_back({sm_.getFileID(b), sm_.getFileOffset(b), sm_.getFileOffset(e),
-                           std::string(p.getFilename()) + ":" + std::to_string(p.getLine()), o.macro});
+    std::string where = std::string(p.getFilename()) + ":" + std::to_string(p.getLine());
+    // STN-131: an outermost group that only provides the fixed-width integer
+    // types (StdintGroup.hpp) is no code chosen by the compiler: forget what
+    // it defined and named.
+    if (innerCompilerGroup() == nullptr && fixedWidthGroup(b, e)) {
+      std::erase_if(defined_, [&](const auto& kv) { return kv.second.where == where; });
+      for (std::size_t k = o.configMark; k < configLog_.size(); ++k) config_.erase(configLog_[k]);
+      configLog_.resize(o.configMark);
+      return;
+    }
+    out_.groups.push_back({sm_.getFileID(b), sm_.getFileOffset(b), sm_.getFileOffset(e), where, o.macro});
   }
   void MacroDefined(const Token& name, const MacroDirective* md) override {
     if (innerCompilerGroup() != nullptr && name.getIdentifierInfo() != nullptr)
-      config_.insert(name.getIdentifierInfo()->getName().str());
+      addConfig(name.getIdentifierInfo()->getName().str());
     // STN-182: the text of the definition in a group.
     if (const IdentifierInfo* id = name.getIdentifierInfo(); id != nullptr && md != nullptr && project(name.getLocation()))
       if (innerCompilerGroup() != nullptr) {
@@ -148,7 +158,7 @@ class CompilerMacros : public PPCallbacks {
   // kompilatorgrupper (transitivt, eftersom grupper på det också räknas).
   void MacroUndefined(const Token& name, const MacroDefinition&, const MacroDirective*) override {
     if (const Open* o = innerCompilerGroup(); o != nullptr && name.getIdentifierInfo() != nullptr)
-      config_.insert(name.getIdentifierInfo()->getName().str());
+      addConfig(name.getIdentifierInfo()->getName().str());
   }
   void SourceRangeSkipped(SourceRange range, SourceLocation) override {
     bool closed = justClosed_;
@@ -175,7 +185,7 @@ class CompilerMacros : public PPCallbacks {
               out_.definitions[d->name].push_back(std::move(d));
           std::size_t n = 0;
           while (n < line.size() && (std::isalnum(static_cast<unsigned char>(line[n])) || line[n] == '_')) ++n;
-          if (n > 0) config_.insert(line.take_front(n).str());
+          if (n > 0) addConfig(line.take_front(n).str());
         }
       }
       if (eol == llvm::StringRef::npos) break;
@@ -236,7 +246,21 @@ class CompilerMacros : public PPCallbacks {
   struct Open {
     SourceLocation at;
     std::string macro;
+    std::size_t configMark = 0;  // configLog_'s size when it opened
   };
+  void addConfig(std::string name) {
+    if (config_.insert(name).second) configLog_.push_back(std::move(name));
+  }
+  // The group's text, from its `#if` through `#endif`, is StdintGroup's form.
+  bool fixedWidthGroup(SourceLocation b, SourceLocation e) const {
+    bool bad = false;
+    llvm::StringRef buf = sm_.getBufferData(sm_.getFileID(b), &bad);
+    unsigned lo = sm_.getFileOffset(b), hi = sm_.getFileOffset(e);
+    if (bad || hi > buf.size() || lo >= hi) return false;
+    while (lo > 0 && buf[lo - 1] != '\n') --lo;  // from the start of the #if line
+    std::size_t end = buf.find('\n', hi);
+    return stdint_group::fixedWidthIntegers(buf.slice(lo, end == llvm::StringRef::npos ? buf.size() : end));
+  }
   struct Def {
     std::string where, macro, name;
   };
@@ -288,7 +312,7 @@ class CompilerMacros : public PPCallbacks {
     }
     return flush();
   }
-  void open(SourceLocation at, std::string macro) { open_.push_back({at, std::move(macro)}); }
+  void open(SourceLocation at, std::string macro) { open_.push_back({at, std::move(macro), configLog_.size()}); }
   void mark(std::string macro) {
     if (!open_.empty() && open_.back().macro.empty()) open_.back().macro = std::move(macro);
   }
@@ -297,6 +321,7 @@ class CompilerMacros : public PPCallbacks {
   std::vector<Open> open_;
   std::map<const MacroInfo*, Def> defined_;
   std::set<std::string> config_;  // CF3: namn som kompilatorgrupper definierar
+  std::vector<std::string> configLog_;  // config_'s names in the order added
   bool justClosed_ = false;       // Endif stängde nyss en kompilatorgrupp
 };
 
