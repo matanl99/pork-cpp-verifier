@@ -10,6 +10,7 @@
 #include <iostream>
 #include <utility>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 // rules: STN-20
@@ -66,10 +67,11 @@ std::vector<int> swapped_heads(std::vector<int> left, std::vector<int> right) {
   return left;
 }
 
-// The first and the last element of one vector may be the same element.
+// The first and the last element of one vector may be the same element (a
+// std::string: a swap with itself is not defined for it).
 // rules: STN-21
 // expect: not-stone: loans
-void swap_ends(std::vector<int>& v) { std::swap(v.front(), v.back()); }
+void swap_ends(std::vector<std::string>& v) { std::swap(v.front(), v.back()); }
 
 // A range of the vector itself inserted into it: the accessors are no
 // side effect, but the loan model sees the insertion while they borrow it.

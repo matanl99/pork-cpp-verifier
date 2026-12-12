@@ -2223,6 +2223,18 @@ class LoanChecker {
   // skiljer sig. Ett index utanför arrayen är UB som Silver ska fånga, inte
   // lånemodellen. Allt annat (ett variabelt index, en referens, std::array) är
   // samma plats.
+  // std::swap of two lvalues of a trivially copyable (non-class or
+  // trivially copyable class) type: a swap with itself is defined.
+  bool selfSwapDefined(const FunctionDecl* fd, const Stmt* call, const Expr* a, const Expr* b) const {
+    if (fd == nullptr || !sm_.isInSystemHeader(fd->getLocation()) || fd->getQualifiedNameAsString() != "std::swap")
+      return false;
+    const auto* c = dyn_cast<CallExpr>(call);
+    if (c == nullptr || c->getNumArgs() != 2 || a == nullptr || b == nullptr) return false;
+    QualType ta = a->getType().getNonReferenceType().getCanonicalType().getUnqualifiedType();
+    QualType tb = b->getType().getNonReferenceType().getCanonicalType().getUnqualifiedType();
+    return ta == tb && !ta->isArrayType() && ta.isTriviallyCopyableType(fd->getASTContext());
+  }
+
   bool distinctElements(const Expr* a, const Expr* b) const {
     const ASTContext& ctx = fd_.getASTContext();
     bool differ = false;
@@ -3449,6 +3461,11 @@ class LoanChecker {
             (copiedIn(refs[j].operand) && mayPointIntoObject(refs[i].operand)))
           continue;
         if (distinctElements(oi.e, oj.e)) continue;  // STN-86: values[0], values[1]
+        // [utility.swap]: std::swap(v[i], v[j]) of a trivially copyable
+        // type is copies of the bits, defined when i == j. Not for other
+        // types: a self move assignment, and std may assume an rvalue
+        // reference argument is unique ([res.on.arguments]/1.3).
+        if (selfSwapDefined(fd, call, oi.e, oj.e)) continue;
         for (const PlaceRef& a : refs[i].places)
           for (const PlaceRef& b : refs[j].places)
             if (mayOverlap(a.place, b.place))

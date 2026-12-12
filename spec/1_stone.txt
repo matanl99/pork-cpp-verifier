@@ -1571,6 +1571,12 @@ loan model. A variable index, the same constant index, a different form (a
 whole row and an element of it), an element reached through a local
 reference and `std::array` (operator[] is a call) are the same place
 (`values[*]`).
+The two arguments of std::swap may be the same object when their type is
+trivially copyable and not an array (`std::swap(v[i], v[j])`): the
+swap is copies of the bits, defined when i == j. For other types a swap
+with itself is a self move assignment, and std may assume that an rvalue
+reference argument is unique ([res.on.arguments]/1.3); for arrays,
+std::swap is swap_ranges, whose ranges shall not overlap ([alg.swap]).
 
 STN-87  Range forms of std::ranges algorithms  [rejects]
 An argument of a std::ranges algorithm (a niebloid) whose type is an array
