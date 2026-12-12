@@ -1748,7 +1748,9 @@ STN-83  throw as leaving the function
 statement of a branch), where E is one of the <stdexcept> types
 (std::logic_error, domain_error, invalid_argument, length_error, out_of_range,
 runtime_error, range_error, overflow_error, underflow_error) and the argument
-is a string literal. The function then ends without returning. The verdict
+is a string literal or a std::string (`E(msg)`, `E("n: " + std::to_string(n))`;
+the constructor copies it, [std.exceptions], and the argument is checked as
+an expression). The function then ends without returning. The verdict
 shall carry the assumption `throws E` (the constructor and destructor of E are
 std code), and it spreads to callers like other assumptions. `throw` inside an
 expression (`c ? x : throw ...`), rethrow, other types and other arguments
@@ -1757,7 +1759,8 @@ shall be rejected. A handler may catch it (STN-175).
   live locals, and a local's destructor is accounted where it is declared
   (STN-68), also on a path that only throws.
 - G2: no code of the function runs after the throw except destructors; the
-  exception object may only borrow string literals.
+  exception object may only borrow string literals (a std::string message is
+  copied into it).
 - G4: a throw can leave `T&` parameters and `*this` partly changed. A caller
   outside Stone that catches sees that state, which is within the effects
   the signature shows. A Bronze flow describes normal return only.

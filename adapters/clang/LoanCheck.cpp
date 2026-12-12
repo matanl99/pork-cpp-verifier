@@ -1984,6 +1984,23 @@ class LoanChecker {
     return out;
   }
 
+  static bool stdExceptionFromMessage(const Expr* op) {
+    static const std::set<std::string> types = {
+        "std::logic_error",  "std::domain_error", "std::invalid_argument", "std::length_error",
+        "std::out_of_range", "std::runtime_error", "std::range_error",     "std::overflow_error",
+        "std::underflow_error"};
+    const auto* ce = dyn_cast<CXXConstructExpr>(op);
+    if (ce == nullptr || ce->getNumArgs() != 1) return false;
+    const CXXRecordDecl* rd = ce->getConstructor()->getParent();
+    if (!types.contains(rd->getQualifiedNameAsString()) ||
+        !rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation()))
+      return false;
+    QualType param = ce->getConstructor()->getParamDecl(0)->getType().getNonReferenceType();
+    if (param->isPointerType()) return isa<StringLiteral>(ce->getArg(0)->IgnoreParenImpCasts());
+    const CXXRecordDecl* str = param->getAsCXXRecordDecl();
+    return str != nullptr && inStd(*str) && str->getName() == "basic_string";
+  }
+
   // Det ett lånebärande värde pekar på (lånen värdet håller).
   std::vector<PlaceRef> values(const Expr* e, const State& s) {
     e = strip(e);
@@ -5594,7 +5611,10 @@ class LoanChecker {
         else if (const auto* x = dyn_cast<MaterializeTemporaryExpr>(op)) op = x->getSubExpr();
         else break;
       }
-      if (types_.loanBearing(op->getType()))
+      // [std.exceptions]: a <stdexcept> object built from a string literal or
+      // a std::string holds a copy of the message, no loan (LocalCheck allows
+      // no other argument, STN-83).
+      if (types_.loanBearing(op->getType()) && !stdExceptionFromMessage(op))
         for (const PlaceRef& r : values(op, s))
           if (r.place.root.kind != Root::staticStorage || r.place.root.decl != nullptr) {
             fail(st, "throws an object that borrows '" + text(r.place) + "'");

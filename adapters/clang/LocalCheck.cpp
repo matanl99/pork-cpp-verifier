@@ -2217,6 +2217,17 @@ class Checker {
   // avslutas utan att returnera. Bara undantagstyperna i <stdexcept> med en
   // strängliteral; konstruktorn registreras som antagandet "throws <typ>".
   // `throw` i ett uttryck, omkastning och egna typer avvisas (STN-13).
+  // std::string (std::basic_string of char) from a system header, cv ignored.
+  static bool stdString(QualType t) {
+    t = t.getNonReferenceType().getCanonicalType().getUnqualifiedType();
+    const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(t->getAsCXXRecordDecl());
+    if (spec == nullptr || spec->getSpecializedTemplate()->getQualifiedNameAsString() != "std::basic_string" ||
+        !spec->getASTContext().getSourceManager().isInSystemHeader(spec->getLocation()))
+      return false;
+    const TemplateArgument& ch = spec->getTemplateArgs()[0];
+    return ch.getKind() == TemplateArgument::Type && ch.getAsType()->isSpecificBuiltinType(BuiltinType::Char_S);
+  }
+
   Reason throwStmt(const CXXThrowExpr& te) {
     static const std::set<std::string> allowed = {
         "std::logic_error",  "std::domain_error", "std::invalid_argument", "std::length_error",
@@ -2237,8 +2248,17 @@ class Checker {
     std::string type = rd != nullptr ? rd->getQualifiedNameAsString() : "";
     if (!allowed.contains(type))
       return std::string("throws something other than a <stdexcept> type with a string literal");
-    if (ce->getNumArgs() != 1 || !isa<StringLiteral>(ce->getArg(0)->IgnoreParenImpCasts()))
-      return "the argument of " + type + " must be a string literal";
+    if (ce->getNumArgs() != 1) return "the argument of " + type + " must be a string literal or a std::string";
+    // [std.exceptions]: the constructor from const string& copies the
+    // message; building or copying it may throw std::bad_alloc, as any string
+    // operation. The argument is an ordinary expression.
+    if (!isa<StringLiteral>(ce->getArg(0)->IgnoreParenImpCasts())) {
+      QualType param = ce->getConstructor()->getParamDecl(0)->getType().getNonReferenceType();
+      if (!stdString(param) || !stdString(ce->getArg(0)->getType()))
+        return "the argument of " + type + " must be a string literal or a std::string";
+      markRead(ce->getArg(0));
+      if (auto r = expr(ce->getArg(0))) return r;
+    }
     std::string usr = usrOf(*ce->getConstructor());
     if (usr.empty()) return std::string("throws (no USR)");
     callees_.emplace(usr, Callee{type + "::" + rd->getNameAsString(), "throws " + type, true, ""});

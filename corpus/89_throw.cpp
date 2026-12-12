@@ -1,5 +1,5 @@
-// STN-83: throw av en <stdexcept>-typ med en strängliteral avslutar
-// funktionen.
+// STN-83: throw av en <stdexcept>-typ med en strängliteral eller en std::string
+// avslutar funktionen.
 // Silver (SLV-43): kastet ska inte kunna nås.
 #include <stdexcept>
 #include <string>
@@ -68,10 +68,19 @@ int bad_int(int x) {
   return x;
 }
 
+// The message is copied into the exception ([std.exceptions]).
 // rules: STN-83
-// expect: not-stone: the argument of std::length_error must be a string literal
-int bad_message(int x, const std::string& why) {
+// expect: stone: assuming throws std::length_error
+int given_message(int x, const std::string& why) {
   if (x < 0) throw std::length_error(why);
+  return x;
+}
+
+// A pointer may lack its terminator, or point anywhere.
+// rules: STN-83
+// expect: not-stone: the argument of std::runtime_error must be a string literal or a std::string
+int pointer_message(int x, const char* why) {
+  if (x < 0) throw std::runtime_error(why);
   return x;
 }
 
