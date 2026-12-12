@@ -241,7 +241,8 @@ compared after removing cv, over the whole program, as for STN-185.
 A std::shared_ptr<T> (STN-88) owns its object in the same way: its last
 owner, which may be a Stone function, deletes it. It counts as a
 std::unique_ptr<T> here, both where it is received and where it is filled,
-and the two share T's origins.
+and the two share T's origins. A pointer argument of a std call that may
+make such an owner (as in STN-69) fills it as well.
 
 STN-8  Conversion functions
 A user-provided conversion function shall be analysed as a member function
@@ -281,7 +282,11 @@ the index is Silver's. Everything below holds for it too. A raw pointer in Stone
 always a loan (there is no `new`), so a call that takes ownership of a raw
 pointer shall be rejected: a `std::unique_ptr` or `std::shared_ptr`
 constructor or `reset` with a pointer argument other than a null pointer,
-and `release` (except as in STN-90). A `std::unique_ptr<T>` constructor or assignment from a
+and `release` (except as in STN-90). So shall a call of std code that makes
+such an owner inside its own templates from a pointer argument: an argument
+of type T* (not a null pointer) in a call whose class, result or template
+arguments hold a std::unique_ptr<T> or std::shared_ptr<T> (`emplace_back`,
+`emplace`, a `std::pair` constructor). A `std::unique_ptr<T>` constructor or assignment from a
 `std::unique_ptr<U>` where U is another type than T (ignoring cv) shall be
 rejected unless T has a virtual destructor: the owner later deletes the U
 object as a T ([expr.delete]/3). `std::make_unique` runs T's constructor (STN-67), destruction
