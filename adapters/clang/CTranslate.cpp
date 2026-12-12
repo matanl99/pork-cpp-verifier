@@ -1992,6 +1992,7 @@ class Translator {
         }
         if (!match) continue;
         frame.used[k] = true;
+        if (ownWhat(thrownClass)) frame.ownWhat[k] = true;
         return destroyFrom(frame.depth) + "goto pork_catch_" + std::to_string(frame.id) + "_" + std::to_string(k) + ";";
       }
     }
@@ -4339,6 +4340,7 @@ class Translator {
     // call: it stays an assertion (catchJump finds no try block).
     auto savedTries = std::exchange(tries_, {});
     auto savedHandler = std::exchange(handlerDepth_, 0u);
+    auto savedCaught = std::exchange(caught_, {});  // a capture of e is not translated
     pointers_.clear();
     nullables_.clear();
     self_ = Self::none;
@@ -4353,6 +4355,7 @@ class Translator {
       continueDepth_ = std::move(savedContinue);
       tries_ = std::move(savedTries);
       handlerDepth_ = savedHandler;
+      caught_ = std::move(savedCaught);
     };
 
     auto build = [&]() -> Text {
@@ -5655,6 +5658,8 @@ class Translator {
   }
 
   Text unmarkedExpr(const Expr* e) {
+    if (!caught_.empty())
+      if (std::optional<Text> t = caughtObject(e)) return *t;
     // vector<bool>: proxyn är elementet (se VectorBool.hpp).
     if (const Expr* el = bitRead(e)) return expr(el);
     if (auto [el, x] = bitWrite(e); el != nullptr) {
@@ -7388,14 +7393,54 @@ class Translator {
                 " is not supported (" + s->getStmtClassName() + ")");
   }
 
+  // SLV-43, STN-175: the exception object of a handler (`e`), which Stone
+  // lets a handler use only as `e.what()`. Its text is the implementation's
+  // ([exception]/what: an implementation-defined NTBS), so it is a valid,
+  // non-null pointer to a char with an unknown value, made when the handler
+  // is entered; nothing in Stone reaches past that char (no pointer
+  // arithmetic, STN-39). Any other use is not translated.
+  const VarDecl* caughtWhat(const Expr* e) const {
+    const auto* mc = dyn_cast<CXXMemberCallExpr>(e->IgnoreParens());
+    if (mc == nullptr || mc->getNumArgs() != 0) return nullptr;
+    const CXXMethodDecl* md = mc->getMethodDecl();
+    const auto* dr = dyn_cast<DeclRefExpr>(mc->getImplicitObjectArgument()->IgnoreParenImpCasts());
+    const auto* vd = dr == nullptr ? nullptr : dyn_cast<VarDecl>(dr->getDecl());
+    if (vd == nullptr || !caught_.contains(vd) || md == nullptr || md->getNameAsString() != "what") return nullptr;
+    return vd;
+  }
+
+  std::optional<Text> caughtObject(const Expr* e) {
+    const Expr* x = e->IgnoreParens();
+    if (const VarDecl* vd = caughtWhat(x)) return Text("((const char*)&" + caught_.at(vd) + ")");
+    if (const auto* dr = dyn_cast<DeclRefExpr>(x))
+      if (const auto* vd = dyn_cast<VarDecl>(dr->getDecl()); vd != nullptr && caught_.contains(vd))
+        return Text(fail("the exception object '" + vd->getNameAsString() +
+                         "' of a handler is translated only in e.what()"));
+    return std::nullopt;
+  }
+
+  // Does a class of the program override std::exception::what on the way
+  // from `c` up to std? Then the handler would run its code.
+  bool ownWhat(const CXXRecordDecl* c) const {
+    if (c == nullptr || !c->hasDefinition()) return false;
+    c = c->getDefinition();
+    if (sm_.isInSystemHeader(c->getLocation())) return false;
+    for (const CXXMethodDecl* m : c->methods())
+      if (m->getNameAsString() == "what" && m->getNumParams() == 0 && !m->isImplicit()) return true;
+    for (const CXXBaseSpecifier& b : c->bases())
+      if (ownWhat(b.getType()->getAsCXXRecordDecl())) return true;
+    return false;
+  }
+
   // SLV-43, STN-175: a try block is its body, and each handler that a check
   // in the body can jump to (check(), catchJump()) is a block behind a
   // label after it. A throw statement in the body, a std call that throws
   // (cyl_bessel_j, at) and nothing else jumps; a throw in a called function
   // stays an assertion. A handler that nothing jumps to is not translated:
-  // it is never entered. The exception object is not translated, so a
-  // handler that names it is not supported; neither is a temporary with a
-  // destructor of the program in the body (the jump would skip it).
+  // it is never entered. The exception object is translated only in
+  // e.what() (caughtObject), and not when a class that overrides what() may
+  // reach the handler; a temporary with a destructor of the program in the
+  // body is not supported (the jump would skip it).
   Text tryStmt(const CXXTryStmt& ts, const std::string& at) {
     // The operand of a throw is not translated (a check, or a jump), so its
     // temporaries do not count.
@@ -7408,9 +7453,11 @@ class Translator {
     };
     if (userTemporary(ts.getTryBlock())) return fail("a temporary with a destructor of the program in a try block");
     unsigned id = ++tryCount_;
-    tries_.push_back({id, &ts, scopes_.size(), std::vector<bool>(ts.getNumHandlers(), false)});
+    tries_.push_back({id, &ts, scopes_.size(), std::vector<bool>(ts.getNumHandlers(), false),
+                      std::vector<bool>(ts.getNumHandlers(), false)});
     Text body = stmt(ts.getTryBlock());
     std::vector<bool> used = tries_.back().used;
+    std::vector<bool> ownWhatAt = tries_.back().ownWhat;
     tries_.pop_back();
     if (!body) return body;
     std::string out = "{\n" + at + *body;
@@ -7421,13 +7468,24 @@ class Translator {
     for (unsigned k = 0; k < ts.getNumHandlers(); ++k) {
       if (!used[k]) continue;
       const CXXCatchStmt* h = ts.getHandler(k);
-      if (const VarDecl* e = h->getExceptionDecl(); e != nullptr && e->isUsed())
-        return fail("the exception object '" + e->getNameAsString() + "' of a handler is not translated");
+      std::string enter;
+      const VarDecl* e = h->getExceptionDecl();
+      bool named = e != nullptr && e->isUsed();
+      if (named) {
+        if (ownWhatAt[k])
+          return fail("the exception object '" + e->getNameAsString() +
+                      "' of a handler may be of a class that overrides what() (not translated yet)");
+        std::string w = "pork_what_" + std::to_string(id) + "_" + std::to_string(k);
+        enter = "char " + w + " = " + nondet("char") + ";\n";
+        caught_[e] = w;
+      }
       ++handlerDepth_;
       Text hb = stmt(h->getHandlerBlock());
       --handlerDepth_;
+      if (named) caught_.erase(e);
       if (!hb) return hb;
-      out += "pork_catch_" + std::to_string(id) + "_" + std::to_string(k) + ":;\n" + *hb + "goto " + end + ";\n";
+      out += "pork_catch_" + std::to_string(id) + "_" + std::to_string(k) + ":;\n{\n" + enter + *hb + "}\n" +
+             "goto " + end + ";\n";
     }
     return out + end + ":;\n}\n";
   }
@@ -8353,6 +8411,13 @@ class Translator {
   Text getIf(const VarDecl& vd) {
     // `const T* x = f(...)`, f returnerar const T* (nullableStruct): värdet i
     // en dold lokal, x pekar in i den (eller är null), som en get_if-pekare.
+    // STN-175: `const char* w = e.what();` is an observing pointer.
+    if (!caught_.empty() && caughtWhat(vd.getInit()->IgnoreParenImpCasts()) != nullptr) {
+      TRY(pt, pointerCType(vd.getType()));
+      TRY(x, expr(vd.getInit()));
+      observing_.insert(&vd);
+      return pt + varName(vd) + " = " + x + ";\n";
+    }
     const auto* uget = dyn_cast<CXXMemberCallExpr>(vd.getInit()->IgnoreParenImpCasts());
     if (uget != nullptr && uget->getMethodDecl() != nullptr &&
         uniqueSpec(ctx_.getCanonicalTagType(uget->getMethodDecl()->getParent())) != nullptr) {
@@ -8436,7 +8501,11 @@ class Translator {
     const CXXTryStmt* ts;
     std::size_t depth;        // scopes_.size() at the try block
     std::vector<bool> used;   // a check jumps to handler k
+    std::vector<bool> ownWhat;  // ... with a class that overrides what()
   };
+  // The exception objects of the handlers being translated, with the C
+  // name of the char that e.what() points to (caughtObject).
+  std::map<const VarDecl*, std::string> caught_;
   std::vector<TryFrame> tries_;
   unsigned tryCount_ = 0;
   unsigned handlerDepth_ = 0;  // > 0 inside a handler (SLV-52)

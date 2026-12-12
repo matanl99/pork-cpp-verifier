@@ -399,11 +399,18 @@ throw in a function the body calls, or in a lambda, stays a check (the
 call is not followed out of the callee). A handler that nothing can leave
 for is not translated. A handler's statements are checked where it is
 entered, and SLV-52 does not require them to be reached: like a throw,
-entering a handler is what the proof may show does not happen. Not
-translated yet: a handler that uses the exception object (`not silver:
-cannot translate to C: the exception object 'e' of a handler is not
-translated`) and a temporary with a destructor of the program in the try
-block.
+entering a handler is what the proof may show does not happen.
+In a handler, `e.what()` of the exception object (the only use STN-175
+allows) shall be a valid, non-null pointer to a char with an arbitrary
+value, made when the handler is entered: the text is the implementation's
+([exception]/what: an implementation-defined NTBS), so no proof may depend
+on it, and Stone reaches no further than its first char (STN-39). When a
+class of the program that overrides what() may reach the handler, its own
+code would run there, and the handler is not translated yet (`not silver:
+cannot translate to C: the exception object 'e' of a handler may be of a
+class that overrides what() (not translated yet)`); neither is any other
+use of `e` (the fields of an own exception class) or a temporary with a
+destructor of the program in the try block.
 
 The object of a throw is never translated: a throw is a check or a jump.
 Its construction is quiet when it cannot fail: a std exception class, or a
