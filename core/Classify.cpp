@@ -126,8 +126,17 @@ namespace {
 // implementations of a dispatch that are not Stone (one per implementation),
 // then STN-174, STN-128, STN-169, a missing definition and last a called
 // function that is not Stone. Empty: the call holds.
+// STN-185: the program's own replacements of operator new and delete.
+std::vector<std::string> allocationReplacements(const FactsMap& facts) {
+  std::vector<std::string> out;
+  for (const auto& [usr, f] : facts)
+    if (f.replacesAllocation) out.push_back(usr);
+  return out;
+}
+
 std::vector<CalleeProblem> problemsOf(const FactsMap& facts, const TrustList& trust, const Implementations& impl,
                                       const std::vector<std::string>& hiddenCode,
+                                      const std::vector<std::string>& replacements,
                                       const std::map<std::string, Verdict>& v, const std::string& calleeUsr,
                                       const Callee& callee) {
   std::vector<CalleeProblem> out;
@@ -161,6 +170,16 @@ std::vector<CalleeProblem> problemsOf(const FactsMap& facts, const TrustList& tr
                                                      "' in a trust file)"),
              ""}};
   if (it != v.end() && it->second.kind == Kind::notStone) return {{"calls non-stone '" + callee.name + "'", calleeUsr}};
+  // STN-185: code without a definition here (std, a trusted function) may
+  // allocate or free, and then runs the program's own operator new or delete.
+  if (it == v.end())
+    for (const std::string& r : replacements)
+      if (v.at(r).kind == Kind::notStone) {
+        const FunctionFacts& rf = facts.at(r);
+        return {{"calls '" + callee.name + "', which may allocate or free with the program's own '" + rf.name +
+                     "' (" + rf.file + ":" + std::to_string(rf.line) + "), not stone (STN-185)",
+                 r}};
+      }
   return {};
 }
 
@@ -169,13 +188,14 @@ std::vector<CalleeProblem> problemsOf(const FactsMap& facts, const TrustList& tr
 // (utanför källorna) är ett antagande.
 void demote(const FactsMap& facts, const TrustList& trust, const Implementations& impl,
             const std::vector<std::string>& hiddenCode, std::map<std::string, Verdict>& v) {
+  const std::vector<std::string> replacements = allocationReplacements(facts);
   bool changed = true;
   while (changed) {
     changed = false;
     for (const auto& [usr, f] : facts) {
       if (v.at(usr).kind != Kind::stone) continue;
       for (const auto& [calleeUsr, callee] : f.callees) {
-        std::vector<CalleeProblem> why = problemsOf(facts, trust, impl, hiddenCode, v, calleeUsr, callee);
+        std::vector<CalleeProblem> why = problemsOf(facts, trust, impl, hiddenCode, replacements, v, calleeUsr, callee);
         if (!why.empty()) {
           v[usr] = Verdict::notStone(why.front().text);
           changed = true;
@@ -226,13 +246,14 @@ std::map<std::string, std::vector<CalleeProblem>> calleeProblems(const FactsMap&
                                                                 const std::vector<std::string>& hiddenCode,
                                                                 const std::map<std::string, Verdict>& v) {
   Implementations impl = implementationsOf(facts);
+  const std::vector<std::string> replacements = allocationReplacements(facts);
   std::map<std::string, std::vector<CalleeProblem>> out;
   for (const auto& [usr, f] : facts) {
     std::vector<CalleeProblem>& mine = out[usr];
     for (const auto* calls : {&f.callees, &f.laterCallees})
       for (const auto& [calleeUsr, callee] : *calls) {
         if (calls == &f.laterCallees && f.callees.contains(calleeUsr)) continue;
-        for (CalleeProblem& p : problemsOf(facts, trust, impl, hiddenCode, v, calleeUsr, callee))
+        for (CalleeProblem& p : problemsOf(facts, trust, impl, hiddenCode, replacements, v, calleeUsr, callee))
           mine.push_back(std::move(p));
       }
   }

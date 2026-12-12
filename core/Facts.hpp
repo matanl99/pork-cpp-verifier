@@ -218,6 +218,9 @@ struct FunctionFacts {
   std::map<std::string, Callee> callees;  // usr -> anropad funktion, direkta anrop
   bool trusted = false;                  // märkt pork::trusted: kroppen analyseras inte
   bool isConsteval = false;              // SLV-62: körs aldrig vid körning, ingen Silver-dom
+  // STN-185: a replacement of a replaceable global allocation
+  // or deallocation function ([replacement.functions]), which std code calls.
+  bool replacesAllocation = false;
   bool required = false;                 // märkt pork::stone: måste bli Stone
   bool declaresDepends = false;          // PORK_DEPENDS någonstans i funktionen (BRZ-6)
   bool misplacedDepends = false;         // ett PORK_DEPENDS utanför kontraktsinledningen

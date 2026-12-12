@@ -206,6 +206,16 @@ promise is no error that a sanitizer sees but a wrong result at -O2 (`const`
 reading through a reference: the second call gives the first call's
 value; `nonnull`: the null test in the body is dropped).
 
+STN-185  A program's own operator new and delete
+When the analysed sources define a replacement of a replaceable global
+allocation or deallocation function (`operator new`, `new[]`, `delete`,
+`delete[]` in every form, [replacement.functions]) that is not Stone, a call
+to a function without a definition in the analysed sources (std code, a
+trusted function) shall not be Stone: it may allocate or free, and then
+runs the program's own code, which the std contracts do not cover. The
+reason names the replacement. A new- or delete-expression calls the
+replacement directly and follows the call graph.
+
 STN-8  Conversion functions
 A user-provided conversion function shall be analysed as a member function
 (STN-7), and each conversion that uses it, explicit (`static_cast<int>(v)`)

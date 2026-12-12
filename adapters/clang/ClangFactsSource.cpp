@@ -767,6 +767,7 @@ class Visitor : public RecursiveASTVisitor<Visitor> {
     f.required = hasAnnotation(*fd, "pork::stone");
     f.trusted = hasAnnotation(*fd, "pork::trusted");
     f.isConsteval = fd->isConsteval();
+    f.replacesAllocation = fd->isReplaceableGlobalAllocationFunction();
     if ((isa<CXXConstructorDecl>(fd) || isa<CXXDestructorDecl>(fd)) && fd->hasBody())
       f.warnings = constructionCallWarnings(*fd, sm);
     if (const auto* md = dyn_cast<CXXMethodDecl>(fd)) {
