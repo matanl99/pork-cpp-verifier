@@ -67,7 +67,25 @@ computed: ...`), its requirements shall not hold. Among the reasons: a read
 or write through a pointer whose target is not one known local, such as an
 element of a container of pointers (STN-160: `*v[0]`, `for (const int* p :
 v) s += *p;`, `not computed: read through a pointer`), a write through an
-iterator or view, and an object with a reference field (STN-158).
+iterator or view other than begin() or end() of a local or a by-value
+parameter, a read of a local view or iterator the program declares (`std::
+string_view v = o; o[0] = 'X'; return v[0];`: the view reads o as it is
+then, `not computed: read of a local view or iterator, whose target is not
+a known place`), an object with a reference field (STN-158), and a call in
+std::filesystem, which depends on the file system (`not computed: call of
+'std::filesystem::exists' depends on the file system, which is not a place
+of the function`).
+
+These are not reasons, since pork knows enough to compute the flow:
+`o->f` on a std::optional (like `(*o).f`); `push_back(std::move(v))` with a
+local or a by-value parameter v (the call may write v); `while
+(std::getline(in, l))` and `in >> a >> b` (both return their stream); a
+std::string_view parameter, and an argument to one (it only reads, like a
+std::span<const T>); `std::transform(s.begin(), s.end(), s.begin(), f)` on
+a local s (writes s's elements); a defaulted or empty destructor whose
+bases and fields have trivial destructors or such ones (an empty flow); and
+the implicit base initializer of a base without fields whose constructor is
+trivial or defaulted.
 
 BRZ-4  Bronze is between Stone and Silver
 A Stone function whose requirements hold shall be reported as `bronze`
