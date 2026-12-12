@@ -12,7 +12,6 @@
 
 // rules: SLV-124
 // expect: silver: assuming
-// expect[esbmc]: stone: not silver: prover failed: esbmc timed out
 std::size_t drop_negative(std::vector<int>& v) {
   for (auto it = v.begin(); it != v.end();) {
     if (*it < 0)
@@ -25,7 +24,6 @@ std::size_t drop_negative(std::vector<int>& v) {
 
 // rules: SLV-124
 // expect: silver: assuming
-// expect[esbmc]: stone: not silver: prover failed: esbmc timed out
 std::size_t drop_negative_deque(std::deque<int>& d) {
   for (auto it = d.begin(); it != d.end();) {
     if (*it < 0)
@@ -38,7 +36,6 @@ std::size_t drop_negative_deque(std::deque<int>& d) {
 
 // rules: SLV-124
 // expect: silver: assuming
-// expect[esbmc]: stone: not silver: prover failed: esbmc timed out
 std::size_t drop_negative_list(std::list<int>& l) {
   for (auto it = l.begin(); it != l.end();) {
     if (*it < 0)
@@ -73,7 +70,6 @@ int copy_into_twenty(const std::vector<int>& v) {
 // Walking the container twice needs more rounds than the limit.
 // rules: SLV-124
 // expect: stone: not silver: loop may need more than 25 iterations (a loop over a container; raise --vector-growth)
-// expect[esbmc]: stone: not silver: prover failed: esbmc timed out
 int walk_twice(const std::vector<int>& v) {
   int s = 0;
   bool again = false;

@@ -10,11 +10,10 @@
 #include <string_view>
 
 // Trimming: both ends, then the indices bound a substring. cbmc proves it
-// in about 2 s; esbmc needs 30 to 40 s for the two searches with the substr
-// after them (more than the corpus's 10 s), though each part alone is fast.
+// in about 2 s; esbmc too, with its single query first (it needed 30 to 40
+// s with one query per property).
 // rules: SLV-54
 // expect: silver: assuming
-// expect[esbmc]: stone: not silver: prover failed: esbmc timed out
 std::string trim(const std::string& s) {
   auto b = s.find_first_not_of(" \t\r\n");
   if (b == std::string::npos) return std::string();

@@ -30,8 +30,14 @@ constexpr const char* kCompat = R"(/* pork: CBMC builtins mapped to ESBMC */
 )";
 
 // Flaggorna till esbmc (följt av antalet varv för --unwind).
+// --multi-property checks each assertion on its own, so that every failing
+// one is listed; a program whose assertions all hold is proved in one
+// query without it, often much faster (an erase loop: 1 s against 20 s).
+// prove() runs without it first and repeats with it only when that run
+// does not prove the program.
 constexpr const char* kFlags[] = {"--function",     "pork_harness",     "--overflow-check", "--nan-check",
                                   "--ub-shift-check", "--multi-property", "--quiet",          "--unwind"};
+constexpr const char* kMultiProperty = "--multi-property";
 
 constexpr const char* kSolvers[] = {"bitwuzla", "z3", "boolector", "cvc5", "yices", "mathsat"};
 
@@ -180,6 +186,7 @@ std::string EsbmcProver::configuration() const {
     std::string out = "esbmc " + process::versionOf(options_.esbmc);
     for (const char* f : kFlags) out += std::string(" ") + f;
     out += " " + std::to_string(options_.proverUnwind()) + " --" + options_.solver;
+    out += " (first without --multi-property)";
     if (options_.proverUnwind() != options_.unwind) out += " (pork " + std::to_string(options_.unwind) + ")";
     if (options_.strict) out += " --unsigned-overflow-check";
     out += "\n";  // tids- och minnesgränsen ingår inte (SLV-99)
@@ -221,12 +228,26 @@ ProofResult EsbmcProver::prove(const std::string& program) {
 
   std::optional<llvm::StringRef> redirects[] = {std::nullopt, llvm::StringRef(output.path),
                                                 llvm::StringRef(errors.path)};
-  auto run = process::run("esbmc", *esbmc, args, redirects, {options_.timeoutSeconds, options_.memoryLimitMB});
-  if (!run) return std::unexpected(run.error());
-
-  auto text = process::readOutputs(output, errors);
-  if (!text) return std::unexpected(ProverError{"cannot read esbmc output"});
-  return parseOutput(*text, *run, options_.unwind, options_.memoryLimitMB, options_.strict);
+  auto once = [&](bool multi) -> ProofResult {
+    std::vector<llvm::StringRef> a;
+    for (llvm::StringRef x : args)
+      if (multi || x != kMultiProperty) a.push_back(x);
+    auto run = process::run("esbmc", *esbmc, a, redirects, {options_.timeoutSeconds, options_.memoryLimitMB});
+    if (!run) return std::unexpected(run.error());
+    auto text = process::readOutputs(output, errors);
+    if (!text) return std::unexpected(ProverError{"cannot read esbmc output"});
+    return parseOutput(*text, *run, options_.unwind, options_.memoryLimitMB, options_.strict);
+  };
+  // One query first: no failure means every assertion holds. A failure, a
+  // limit or an error is decided by the run that lists them all.
+  ProofResult single = once(false);
+  if (single && single->empty()) return single;
+  if (!single && single.error().timedOut) return single;
+  ProofResult all = once(true);
+  // The full list did not come within the limits: the first run's
+  // failures are still findings.
+  if (!all && hitLimit(all.error()) && single && !single->empty()) return single;
+  return all;
 }
 
 }  // namespace pork

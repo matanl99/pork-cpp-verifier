@@ -4,13 +4,13 @@
 // SLV-104: sökpasset (4 varv, också för loopar med känt antal varv) hittar
 // ett fel tidigt i en lång loop utan att beviset behöver rulla ut hela loopen.
 // Ett fel som först kommer i varv 100 hittar passet inte; då gäller beviset.
-// ESBMC har inget sökpass: där tar de två första fallen slut på tid.
+// ESBMC has no search pass, but its single query (first, without
+// --multi-property) finds these errors as well.
 #include <pork/annotations.hpp>
 
 // Division med noll i första varvet (d == 0) av en loop med 1000 varv.
 // rules: SLV-104
 // expect: stone: not silver: division by zero
-// expect[esbmc]: stone: not silver: prover failed: esbmc timed out
 int first_round_of_1000(int d) {
   PORK_PRE(d >= 0 && d < 100);
   int s = 0;
@@ -21,7 +21,6 @@ int first_round_of_1000(int d) {
 // Samma i en loop med 256 varv (känt antal varv, kapas ändå vid 4).
 // rules: SLV-104
 // expect: stone: not silver: division by zero
-// expect[esbmc]: stone: not silver: prover failed: esbmc timed out
 int first_round_of_256(int d) {
   PORK_PRE(d >= 0 && d < 100);
   int s = 0;
@@ -33,7 +32,6 @@ int first_round_of_256(int d) {
 // beviset gör det.
 // rules: SLV-104
 // expect: stone: not silver: division by zero
-// expect[esbmc]: stone: not silver: prover failed: esbmc timed out
 int error_in_round_101(int k) {
   PORK_PRE(k >= 0 && k < 10);
   int s = 0;
