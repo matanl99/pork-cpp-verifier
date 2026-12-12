@@ -89,3 +89,40 @@ bool exists(const std::string& d) { return std::filesystem::exists(std::filesyst
 // A path alone is a value: no file system.
 // flow: return <- d
 std::string file_name(const std::string& d) { return std::filesystem::path(d).filename().string(); }
+
+
+// A defaulted destructor whose bases and fields run no user code changes
+// nothing: an empty flow (also tests/data/flow/11_destructors.cpp).
+struct Port {
+  // flow: (none)
+  virtual ~Port() = default;
+  virtual int get() = 0;
+};
+struct Impl final : Port {
+  int x;
+  // flow: not computed: base or delegating initializer
+  explicit Impl(int v) : x(v) {}
+  // flow: return <- this.x
+  int get() override { return x; }
+};
+
+// Counter-cases: a destructor with its own code, and a defaulted one with a
+// field whose destructor has user code.
+struct Resets {
+  int x;
+  // flow: not computed: destructor
+  ~Resets() { x = 0; }
+};
+struct HoldsResets {
+  Resets r;
+  // flow: not computed: destructor
+  virtual ~HoldsResets() = default;
+  // flow: return <- this.r.x
+  virtual int get() { return r.x; }
+};
+// The defaulted destructor is only defined where it is used (Stone rejects
+// the local of a polymorphic type, but the destructor is analysed).
+int holds_resets() {
+  HoldsResets h;
+  return 0;
+}

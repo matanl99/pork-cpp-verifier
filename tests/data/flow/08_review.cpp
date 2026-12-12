@@ -6,7 +6,7 @@
 struct Shape {
   // flow: return <- nothing
   virtual int value(int) const { return 0; }
-  // flow: not computed: destructor
+  // flow: (none)
   virtual ~Shape() = default;
 };
 struct Echo : Shape {

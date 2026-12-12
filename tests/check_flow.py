@@ -8,6 +8,8 @@ flödet, en rad per utdata, i samma form som pork skriver det:
     // flow: return <- discounted, price
     // flow: audit <- price (always written)
 
+A function that writes nothing (no flow lines from pork) has `// flow: (none)`.
+
 Trust: `<fall>.trust` bredvid en fil eller `trust.txt` i en katalog. Testet
 fallerar om en Stone-funktion saknar `// flow:`-rader, om raderna skiljer sig
 från porks, eller om en förväntan står vid en funktion som pork inte
@@ -135,6 +137,8 @@ def main():
             if r["verdict"] in ("stone", "bronze", "silver"):
                 if want is None:
                     bad.append(f"{r['name']}: no // flow: lines (pork: {r['flow']})")
+                elif want == ["(none)"] and not r["flow"]:
+                    pass  # an empty flow: the function writes nothing
                 elif sorted(want) != sorted(r["flow"]):
                     bad.append(f"{r['name']}: expected {want}, got {r['flow']}")
             elif want is not None:

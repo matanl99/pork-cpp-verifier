@@ -141,7 +141,7 @@ class Builder {
 
   FlowGraph run() {
     if (!fd_.hasBody()) return fail("no body");
-    if (isa<CXXDestructorDecl>(fd_)) return fail("destructor");
+    if (const auto* d = dyn_cast<CXXDestructorDecl>(&fd_); d != nullptr && !emptyDestructor(*d)) return fail("destructor");
     params();
     requirements();
     if (!g_.unsupported.empty()) return g_;
@@ -1972,6 +1972,41 @@ class Builder {
   FlowNote initNote(const VarDecl& vd) const {
     if (vd.isCXXForRangeDecl() || vd.isImplicit() || isa<DecompositionDecl>(vd)) return {};
     return noteAt("the initialisation of '" + vd.getNameAsString() + "'", vd.getInit());
+  }
+
+  // A defaulted or empty destructor whose bases and fields have trivial
+  // destructors, or destructors that are themselves such: it changes nothing,
+  // so its flow is empty. (A std::vector field is not: its destructor frees
+  // the elements, which the flow would have to show as a write.)
+  static bool emptyDestructor(const CXXDestructorDecl& d) {
+    std::set<const CXXRecordDecl*> seen;
+    return emptyDestructor(d, seen);
+  }
+  static bool emptyDestructor(const CXXDestructorDecl& d, std::set<const CXXRecordDecl*>& seen) {
+    const auto* body = dyn_cast_or_null<CompoundStmt>(d.getBody());
+    if (!d.isDefaulted() && (body == nullptr || !body->body_empty())) return false;
+    const CXXRecordDecl* rd = d.getParent();
+    if (!seen.insert(rd).second) return false;
+    for (const CXXBaseSpecifier& b : rd->bases())
+      if (!emptyDestruction(b.getType(), seen)) return false;
+    for (const CXXBaseSpecifier& b : rd->vbases())
+      if (!emptyDestruction(b.getType(), seen)) return false;
+    for (const FieldDecl* f : rd->fields())
+      if (!emptyDestruction(f->getType(), seen)) return false;
+    return true;
+  }
+  static bool emptyDestruction(QualType t, std::set<const CXXRecordDecl*>& seen) {
+    t = t.getCanonicalType();
+    while (const ArrayType* at = t->getAsArrayTypeUnsafe()) t = at->getElementType().getCanonicalType();
+    if (t->isReferenceType()) return true;
+    const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+    if (rd == nullptr) return true;
+    if (!rd->hasDefinition()) return false;
+    rd = rd->getDefinition();
+    const CXXDestructorDecl* dtor = rd->getDestructor();
+    if (dtor == nullptr || dtor->isTrivial()) return true;
+    if (fd_inSystem(dtor)) return false;
+    return emptyDestructor(*dtor, seen);
   }
 
   // Kör förstörelsen av t egen kod? En implicit eller = default-destruktor

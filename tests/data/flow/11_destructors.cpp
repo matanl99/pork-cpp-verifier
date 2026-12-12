@@ -1,7 +1,9 @@
-// Förstörelse av lokaler och temporärer. En implicit eller = default-
-// destruktor förstör bara baser och fält, och följs ner i dem: en struct
-// med std::vector är inte egen kod. En destruktor med egen kropp kan göra
-// vad som helst som flödet inte ser: not computed.
+// Destruction of locals and temporaries. An implicit or = default destructor
+// only destroys bases and fields, and is followed down into them: a struct
+// with a std::vector is not user code. A destructor with its own body can do
+// anything the flow does not see. A destructor's own flow is empty when it is
+// defaulted or empty and its bases and fields have trivial destructors (or
+// such ones); a std::vector field frees its elements.
 #include <optional>
 #include <variant>
 #include <vector>
@@ -23,7 +25,7 @@ struct Defaulted {
   ~Defaulted() = default;
 };
 // flow: return <- x
-// flow: no effect: the initialisation of 'd' at line 28
+// flow: no effect: the initialisation of 'd' at line 30
 int defaulted_dtor(int x) {
   Defaulted d;
   return x;
@@ -36,7 +38,7 @@ struct OutOfLine {
 // flow: not computed: destructor
 OutOfLine::~OutOfLine() = default;
 // flow: return <- x
-// flow: no effect: the initialisation of 'o' at line 41
+// flow: no effect: the initialisation of 'o' at line 43
 int out_of_line_default(int x) {
   OutOfLine o;
   return x;
@@ -44,7 +46,7 @@ int out_of_line_default(int x) {
 
 struct Guard {
   int v = 0;
-  // flow: not computed: destructor
+  // flow: (none)
   ~Guard() {}
 };
 // flow: not computed: destructor with user code
@@ -109,7 +111,7 @@ int user_dtor_in_variant(int x) {
 }
 // Utan egen kod i typargumenten: flödet räknas.
 // flow: return <- x
-// flow: no effect: the initialisation of 'b' at line 114
+// flow: no effect: the initialisation of 'b' at line 116
 int optional_of_plain(int x) {
   std::optional<Bag> b;
   return x;
