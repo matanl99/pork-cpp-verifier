@@ -1297,3 +1297,13 @@ class, or calls a library function that may change one (a non-const member
 function other than an accessor such as operator[], at, front or begin, or
 a function taking it by non-const reference). A function of the program
 that does so is found when it is translated itself.
+
+SLV-119  A second proof above the bound
+A proof whose model is bounded (SLV-85: inputs of at most --vector-bound
+elements) shall, once it succeeds, be repeated with twice the bound. A
+run-time error found there shall take the verdict back, with the note
+`with inputs of up to N elements, above --vector-bound`. A finding of the
+model itself (a loop bound, a container that may grow beyond the model)
+and a second proof that gives no answer leave the verdict as it is. The
+silver verdict still holds only for inputs within the bound; the second
+proof catches errors just above it, not all of them.

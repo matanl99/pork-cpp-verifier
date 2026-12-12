@@ -569,6 +569,46 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
     }
   }
 
+  // a bounded proof covers inputs up to --vector-bound elements, and an
+  // error that needs a few more (a fixed buffer of 20 filled from the input)
+  // is not seen. The same program is proved again with twice the bound; a
+  // run-time error found there takes the verdict back. Not a guarantee for
+  // all sizes: an error above the second bound is still not seen. A finding
+  // of the model itself (a loop or growth bound, "raise --...") and a
+  // prover that gives no answer leave the verdict as it is.
+  {
+    std::vector<std::size_t> wideJob;
+    std::vector<std::string> widePrograms;
+    for (std::size_t i = 0; i < work.size(); ++i) {
+      if (work[i].verdict->kind != Verdict::Kind::silver) continue;
+      if (!run.empty() && !run[work[i].proof]) continue;
+      const CFunction* withBound = nullptr;
+      for (const CFunction* c : work[i].parts)
+        if (!c->widePrefix.empty()) withBound = c;
+      if (withBound == nullptr) continue;
+      wideJob.push_back(i);
+      widePrograms.push_back(withBound->widePrefix + programs[work[i].proof]);
+    }
+    auto wide = proveAll(widePrograms, prover, jobs);
+    for (std::size_t k = 0; k < wideJob.size(); ++k) {
+      if (!wide[k]) continue;
+      std::vector<ProofFailure> errors;
+      for (const ProofFailure& f : *wide[k])
+        if (!f.description.starts_with(kLoopBoundFailure) && f.description.find("(raise --") == std::string::npos &&
+            f.missingFunction.empty())
+          errors.push_back(f);
+      if (errors.empty()) continue;
+      Job& job = work[wideJob[k]];
+      unsigned bound = 0;
+      for (const CFunction* c : job.parts) bound = std::max(bound, c->wideBound);
+      Verdict& v = *job.verdict;
+      v.kind = Verdict::Kind::stone;
+      v.reason = reasonFor(errors, job.contracts) + " (with inputs of up to " + std::to_string(bound) +
+                 " elements, above --vector-bound)";
+      v.modelInputs = reportedFailure(errors).modelInputs;
+    }
+  }
+
   // a caller that orders by a comparator from the program. A proved
   // order changes nothing. A counterexample is the reason, also over another
   // (a std algorithm that is not translated). A comparator whose order was

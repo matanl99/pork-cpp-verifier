@@ -170,6 +170,12 @@ struct CFunction {
   // order (irreflexive, asymmetric, transitive, incomparability transitive).
   // Empty for other functions.
   std::string order;
+  // for a bounded model, macros that set larger bounds (twice
+  // --vector-bound) and enough loop rounds, put before the proof program for
+  // a second proof. An error found only there is still an error. Empty when
+  // nothing in the model is bounded.
+  std::string widePrefix;
+  unsigned wideBound = 0;
   // Ärvda förvillkor (som SPARK:s Pre'Class): makronamn -> metod (usr) vars
   // gränssnittskontrakt gäller. Kärnan definierar makrot som kontraktets
   // __pre, eller som 1 om metoden saknar kontrakt.

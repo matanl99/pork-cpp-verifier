@@ -1100,6 +1100,20 @@ class Translator {
     out_.entry = define(out_.name + "__entry", true) + "void pork_harness(void)\n{\n" + harness +
                  traceInputs + "  " + out_.name + "__entry(" + args + ");\n}\n";
     buildOracle(harness, harnessArgs, ret);
+    // the bounds first, and the larger ones for the second proof.
+    {
+      const unsigned wide = 2 * options_.vectorBound, wideCap = wide + options_.vectorGrowth;
+      out_.decls.insert(out_.decls.begin(),
+                        {"pork_bounds", "#ifndef PORK_BOUND\n#define PORK_BOUND " + std::to_string(options_.vectorBound) +
+                                            "ul\n#endif\n#ifndef PORK_CAP\n#define PORK_CAP " +
+                                            std::to_string(capacity()) + "ul\n#endif\n"});
+      if (out_.bounded || out_.harnessBounded || out_.bodyBounded) {
+        out_.wideBound = wide;
+        out_.widePrefix = "#define PORK_BOUND " + std::to_string(wide) + "ul\n#define PORK_CAP " +
+                          std::to_string(wideCap) + "ul\n" + std::string(kRoundsMarker) +
+                          std::to_string(std::max(options_.unwind, wideCap) + 1) + " */\n";
+      }
+    }
     // Självtestet behövs inte när de enda förvillkoren är ärvda (kärnan avgör
     // om kontraktet finns: CFunction::inheritsOnly).
     out_.inheritsOnly = std::ranges::all_of(pre, [](const Cond& c) { return c.text.find("__inh(") != std::string::npos; });
@@ -1595,7 +1609,7 @@ class Translator {
     TRY(eq, keyEq(k, "a", "b"));
     TRY(kt, cType(k));
     types_.insert(name);
-    std::string N = std::to_string(capacity());
+    std::string N = bound();
     out_.assumptions.insert(n + " size <= " + std::to_string(options_.vectorBound));
     out_.bounded = true;
     out_.decls.emplace_back(name, name + " {\n  unsigned long size;\n  _Bool used[" + N + "];\n  " + et + " data[" + N +
@@ -3228,11 +3242,13 @@ class Translator {
 
   // SLV-85: kapaciteten (plats i modellen) och största storleken för indata.
   unsigned capacity() const { return options_.vectorBound + options_.vectorGrowth; }
-  std::string bound() const { return std::to_string(capacity()) + "ul"; }
+  // the bounds are macros in the C text (boundsDecl), so that the core
+  // can prove the same program again with larger ones (CFunction::widePrefix).
+  std::string bound() const { return "PORK_CAP"; }
   // Varje användning är en gräns på indata eller godtyckligt tillstånd.
   std::string inputBound() {
     ++inputBounds_;
-    return std::to_string(options_.vectorBound) + "ul";
+    return "PORK_BOUND";
   }
 
   // SLV-116: a path is its text, a bounded char sequence like std::string.
@@ -3244,7 +3260,7 @@ class Translator {
     out_.bounded = true;
     if (types_.contains(name)) return name;
     types_.insert(name);
-    out_.decls.emplace_back(name, name + " {\n  unsigned long size;\n  char data[" + std::to_string(capacity()) +
+    out_.decls.emplace_back(name, name + " {\n  unsigned long size;\n  char data[" + bound() +
                                       "];\n};\n");
     return name;
   }
@@ -3258,7 +3274,7 @@ class Translator {
     out_.assumptions.insert(seq + " size <= " + std::to_string(options_.vectorBound));
     out_.bounded = true;
     out_.decls.emplace_back(name, name + " {\n  unsigned long size;\n  " + et + " data[" +
-                                      std::to_string(capacity()) + "];\n};\n");
+                                      bound() + "];\n};\n");
     // Hjälpare för objekt som inte är en väg (t.ex. ett returvärde).
     std::string h = optionalHelper(name);
     auto helper = [&](const std::string& op, const std::string& params, const std::string& cond,
