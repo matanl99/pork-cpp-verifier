@@ -47,24 +47,33 @@ int statement_comma(int n) {
 
 // --- avvisas ------------------------------------------------------------------
 
-// rules: STN-18
-// expect: not-stone: comma operator inside an expression
+// The comma sequences its operands: as the outermost operator of a number
+// or bool it is a place for side effects of its own (STN-21).
+// rules: STN-18, STN-20, STN-21
+// expect: stone
 int comma_in_return(int n) {
   return (static_cast<void>(n), 2);
 }
 
-// rules: STN-18
-// expect: not-stone: comma operator inside an expression
+// rules: STN-18, STN-20, STN-21
+// expect: stone
 int comma_in_initializer(int n) {
   int k = (static_cast<void>(n), n + 1);
   return k;
 }
 
-// rules: STN-18
-// expect: not-stone: comma operator inside an expression
+// rules: STN-18, STN-20, STN-21
+// expect: stone
 int comma_in_condition(int n) {
   if ((void)n, n > 0) return 1;
   return 0;
+}
+
+// Inside another expression the comma is still rejected.
+// rules: STN-18, STN-20
+// expect: not-stone: comma operator inside an expression
+int comma_inside(int n) {
+  return 1 + (static_cast<void>(n), 2);
 }
 
 #ifdef PORK_RUN

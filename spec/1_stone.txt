@@ -678,8 +678,10 @@ only appear as an expression statement, a for step, or a statement-level
 comma chain, never inside another expression. The object expression of a
 call to a static member function is evaluated ([expr.ref]) and is analysed as
 part of the call (`Version{++counter}.format()`). The comma operator itself
-shall only appear as such a chain: inside another expression (`return (a,
-b);`, an initializer, a condition) the analysis shall reject it.
+shall only appear as such a chain, or as the outermost operator of a number
+or bool where STN-21 lets a call with a side effect stand (`return
+v.empty() ? -1 : (v.pop_back(), int(v.size()));`, each operand a place of its
+own): inside another expression the analysis shall reject it.
 
 A `++`, `--`, assignment or compound assignment may also stand inside a full
 expression when the object it modifies is a local variable or a value
@@ -714,6 +716,15 @@ two of them does not matter. An accessor whose result is written through
 (handed to an algorithm that writes, assigned, incremented, a `T&`
 argument) stays a call that may modify, and so does one that inserts
 (std::map::operator[], `insert` in std.txt).
+Where such a call may stand (the places listed below), an outermost `&&`,
+`||`, `?:` or comma operator whose value is a number or bool (through
+parentheses and conversions between numbers) makes each of its operands
+such a place of its own: the language sequences the operands
+([expr.log.and], [expr.log.or], [expr.cond], [expr.comma]), so one operand
+with its side effects is complete before the next one starts. `return
+s.empty() ? 0 : s.pop();`, `return a.pop() > 0 && b.pop() > 0;`. The
+operands of other operators are not sequenced and stay one place:
+`s.pop() + (s.empty() ? 0 : 1)` is rejected.
 A call with a `T&` argument or a non-const object shall only appear as an
 expression statement, the whole right-hand side of an assignment, the whole
 initialiser, the whole return value, or the whole condition of an if or a

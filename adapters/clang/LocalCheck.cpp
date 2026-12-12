@@ -3457,9 +3457,45 @@ class Checker {
     return effectAllowed(e);
   }
 
+  // the outermost &&, ||, ?: or comma of e, through parentheses and
+  // conversions between scalar values, when the operator gives a scalar
+  // prvalue; otherwise nullptr.
+  static const Expr* sequencedTop(const Expr* e) {
+    if (e == nullptr) return nullptr;
+    for (;;) {
+      if (const auto* p = dyn_cast<ParenExpr>(e)) e = p->getSubExpr();
+      else if (const auto* w = dyn_cast<ExprWithCleanups>(e)) e = w->getSubExpr();
+      else if (const auto* ic = dyn_cast<ImplicitCastExpr>(e);
+               ic != nullptr && ic->getSubExpr()->isPRValue() && ic->getType()->isArithmeticType() &&
+               ic->getSubExpr()->getType()->isArithmeticType())
+        e = ic->getSubExpr();
+      else break;
+    }
+    if (!e->isPRValue() || !e->getType()->isArithmeticType()) return nullptr;
+    if (const auto* b = dyn_cast<BinaryOperator>(e); b != nullptr && (b->isLogicalOp() || b->getOpcode() == BO_Comma))
+      return b;
+    if (isa<ConditionalOperator>(e)) return e;
+    return nullptr;
+  }
+
   // Granska e där den yttersta noden (genom genomskinliga omslag som
   // implicita casts och temporärer) får vara ett anrop med sidoeffekt.
   Reason effectAllowed(const Expr* e) {
+    // STN-21: &&, ||, ?: and the comma operator sequence their
+    // operands ([expr.log.and], [expr.log.or], [expr.cond], [expr.comma]):
+    // each operand is evaluated, side effects included, before the next one
+    // starts. At the outermost node of a scalar value each operand is
+    // therefore a place of its own for one call with a side effect.
+    if (const Expr* seq = sequencedTop(e)) {
+      if (const auto* c = dyn_cast<ConditionalOperator>(seq)) {
+        if (auto r = effectAllowed(c->getCond())) return r;
+        if (auto r = effectAllowed(c->getTrueExpr())) return r;
+        return effectAllowed(c->getFalseExpr());
+      }
+      const auto* b = cast<BinaryOperator>(seq);
+      if (auto r = effectAllowed(b->getLHS())) return r;
+      return effectAllowed(b->getRHS());
+    }
     // STN-21: ett enda anrop med sidoeffekt någon annanstans i det
     // fullständiga uttrycket får den rätt som yttersta noden har. Övriga anrop
     // granskas som förut (utan rätten), så ett andra anrop med sidoeffekt

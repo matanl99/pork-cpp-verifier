@@ -41,9 +41,9 @@ int bumped(int& x) {
   return bump(x).after;
 }
 
-// Inte det yttersta ledet: anropet ändrar sitt objekt inne i ett uttryck.
+// && sequences its operands: the call is complete before `also` is read.
 // rules: STN-21, STN-97
-// expect: not-stone: side effect inside expression
+// expect: stone: assuming
 bool inserted_and(std::map<int, int>& owners, int method, bool also) {
   return owners.emplace(method, 0).second && also;
 }

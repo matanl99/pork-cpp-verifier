@@ -7,7 +7,7 @@
 // Med std.txt: Stone. Utan raden kan v.front() skriva v.
 // rules: STN-37
 // expect: not-stone: side effect inside expression
-int first_plus(std::vector<int>& v) { return v.empty() ? 0 : v.front() + 1; }
+int first_plus(std::vector<int>& v) { return v.empty() ? 0 : v.front() + v.front(); }
 
 // En const-metod läser alltid.
 // rules: STN-37
