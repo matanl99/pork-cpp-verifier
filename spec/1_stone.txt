@@ -970,6 +970,16 @@ range of a range-for is the whole initialiser of a declaration of its own
 (`auto&& __range = range;`, [stmt.ranged]/1), evaluated before begin(),
 end() and the body: `for (int x : v[0])`, `for (const auto& e :
 r.error().errors)`.
+A copy constructor that only reads its source is no call with a side
+effect: one of std (std::vector, std::string, std::optional, std::array),
+or one the compiler defines (implicit or `= default`) whose bases and
+members are copied by such constructors. Stone has no globals, so the
+copy changes nothing but the new object; it is a read of its source, an
+operand as any other. A copy into a by-value parameter of the call is
+part of that call's arguments, complete before its body runs ([expr.call]),
+so the copy cannot see what the call changes: `return !put(pos, code);`
+with `bool put(int&, Code)` is allowed. A user-written copy constructor and a move constructor
+stay calls.
 
 STN-97  Fields of a call result
 Where a call that modifies its arguments may appear (STN-21), a field of the

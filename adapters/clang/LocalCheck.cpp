@@ -5072,6 +5072,44 @@ class Checker {
            to->getSpecializedTemplate()->getCanonicalDecl() == from->getSpecializedTemplate()->getCanonicalDecl();
   }
 
+  // a copy constructor that only reads its source (const T&): one
+  // from a system header (std::vector, std::string, std::optional, ...),
+  // or one the compiler defines (implicit or `= default`) whose bases and
+  // members are copied by such constructors as well. Stone has no globals,
+  // so such a copy changes nothing outside the new object: it is a read of
+  // its source, which the rest of the rule checks like any other operand.
+  // A user-written copy constructor still counts as a call.
+  static bool plainCopy(const CXXConstructorDecl* ctor, int depth = 0) {
+    if (ctor == nullptr || depth > 16 || !ctor->isCopyConstructor()) return false;
+    if (ctor->getNumParams() < 1 ||
+        !ctor->getParamDecl(0)->getType().getNonReferenceType().isConstQualified())
+      return false;
+    if (ctor->getASTContext().getSourceManager().isInSystemHeader(ctor->getLocation())) return true;
+    if (!ctor->isDefaulted()) return false;
+    const CXXRecordDecl* rd = ctor->getParent();
+    auto copies = [&](QualType t) {
+      t = t.getCanonicalType();
+      while (const ArrayType* at = t->getAsArrayTypeUnsafe()) t = at->getElementType().getCanonicalType();
+      if (t->isReferenceType()) return true;  // copies the binding
+      const CXXRecordDecl* m = t->getAsCXXRecordDecl();
+      if (m == nullptr) return true;  // scalar
+      if (!m->hasDefinition()) return false;
+      bool any = false;
+      for (const CXXConstructorDecl* c : m->getDefinition()->ctors()) {
+        if (!c->isCopyConstructor()) continue;
+        if (!plainCopy(c, depth + 1)) return false;
+        any = true;
+      }
+      // An implicit copy constructor not declared yet: trivial ones only.
+      return any || m->hasTrivialCopyConstructor();
+    };
+    for (const CXXBaseSpecifier& b : rd->bases())
+      if (!copies(b.getType())) return false;
+    for (const FieldDecl* f : rd->fields())
+      if (!copies(f->getType())) return false;
+    return true;
+  }
+
   // Does e (outside lambdas) assign, or apply ++ or --, anywhere?
   static bool writesInside(const Stmt* s) {
     if (s == nullptr || isa<LambdaExpr>(s)) return false;
@@ -5119,8 +5157,8 @@ class Checker {
         access.push_back(c);
       else if (c != nullptr && (mayHaveEffect(c->getDirectCallee()) || (c != top && argumentReachesPort(*c))))
         calls.push_back(c);
-      if (const auto* c = dyn_cast<CXXConstructExpr>(s);
-          c != nullptr && mayHaveEffect(c->getConstructor()) && !iteratorConversion(*c))
+      if (const auto* c = dyn_cast<CXXConstructExpr>(s); c != nullptr && mayHaveEffect(c->getConstructor()) &&
+                                                         !iteratorConversion(*c) && !plainCopy(c->getConstructor()))
         calls.push_back(c);
       for (const Stmt* k : s->children()) find(k);
     };
