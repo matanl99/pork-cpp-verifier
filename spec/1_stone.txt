@@ -3129,6 +3129,12 @@ verdict carries `input std::chrono::steady_clock::now` (or system_clock).
 Durations, time points and std::ratio are value types in the built-in std
 trust, with their arithmetic, comparisons and casts (overflow is Silver's);
 std::this_thread::sleep_for and sleep_until only wait.
+The calendar types of [time.cal] (day, month, year, weekday,
+year_month_day and the other combinations, last, the literals `2024y` and
+`29d`) are trusted values too: an invalid date is a value with
+`ok() == false`, not undefined behaviour. Time zones (`current_zone`,
+`zoned_time`) read the tz database and are not trusted, nor are `parse`,
+`format` and `operator<<` of the calendar types.
 STN-172  Observing pointer fields  [allows]
 A field `const T*` or `T*` (also with a top-level const) of a class C
 declared in the project, where T is a value type or a non-polymorphic object type (as

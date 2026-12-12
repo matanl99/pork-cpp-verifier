@@ -222,6 +222,33 @@ std::chrono::operator>=
 std::chrono::operator<=>
 std::this_thread::sleep_for
 std::this_thread::sleep_until
+# [time.cal]: the calendar types are small integer values with a wide
+# contract: an invalid date is a value with ok() == false, and a field out
+# of range (year{40000}, weekday{9}, sys_days of 31 February) is an
+# unspecified value, not undefined behaviour. The operators / + - and the
+# comparisons are the std::chrono:: lines above; the constants (January,
+# Monday, last) are constexpr variables. Overflow of the day count inside
+# std (days{INT_MAX} + days{1}) is Silver's, as for the durations.
+# Not here: time zones (current_zone, locate_zone, zoned_time, tzdb) read
+# the tz database and are input; parse, format and operator<< of the
+# calendar types; hh_mm_ss, whose constructor takes abs(d) (overflows for
+# duration::min()).
+std::chrono::day::*
+std::chrono::month::*
+std::chrono::year::*
+std::chrono::weekday::*
+std::chrono::weekday_indexed::*
+std::chrono::weekday_last::*
+std::chrono::month_day::*
+std::chrono::month_day_last::*
+std::chrono::month_weekday::*
+std::chrono::month_weekday_last::*
+std::chrono::year_month::*
+std::chrono::year_month_day::*
+std::chrono::year_month_day_last::*
+std::chrono::year_month_weekday::*
+std::chrono::year_month_weekday_last::*
+std::chrono::last_spec::*
 
 # --- Iteratorer (libstdc++-namn) -----------------------------------------
 type std::__normal_iterator
@@ -304,6 +331,11 @@ std::operator""ns
 std::operator""i
 std::operator""if
 std::operator""il
+# [time.cal.day.nonmembers], [time.cal.year.nonmembers]: 29d and 2024y
+# build a std::chrono::day or year from the number (out of range is an
+# unspecified value).
+std::operator""d
+std::operator""y
 # The integer forms of the duration operators are templates over the
 # literal's characters (`2s` is operator""s<'2'>) and keep the name of their
 # namespace.
