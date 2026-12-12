@@ -5582,6 +5582,7 @@ class Translator {
     if (fd == nullptr || isa<CXXOperatorCallExpr>(c) || fd->getQualifiedNameAsString() != "std::copy") return std::nullopt;
     const std::string n = "std::copy";
     if (c.getNumArgs() != 3) return fail(n + " with these arguments (not translated yet)");
+    if (const Expr* a = wholeArray(c.getArg(0), c.getArg(1))) return copyFromArray(*a, c.getArg(2));
     auto r = algoRange(n, c.getArg(0), c.getArg(1), false);
     if (!r) return std::unexpected(r.error());
     auto d = iterOf(c.getArg(2));
@@ -5602,6 +5603,34 @@ class Translator {
                     "for (unsigned long " + i + " = " + r->f + "; " + inRange(*r, i) + " && " + dd + " + (" + i +
                     " - " + r->f + ") < " + dobj + ".size; ++" + i + ") " + dobj + ".data[" + dd + " + (" + i + " - " +
                     r->f + ")] = " + r->o + ".data[" + i + "]; " + dd + " + (" + r->l + " - " + r->f + "); })"};
+  }
+
+  // SLV-95: std::copy(a.begin(), a.end(), d_first) with a a whole std::array:
+  // its N elements go to d_first + i, and the result is d_first + N.
+  // a is another object than the destination (Stone), so there is no
+  // overlap to check; the destination must hold N elements from d_first.
+  std::expected<Iter, std::string> copyFromArray(const Expr& a, const Expr* dFirst) {
+    const std::string n = "std::copy";
+    const ConstantArrayType* at = ownedArray(a.getType().getNonReferenceType());
+    if (at == nullptr) return fail(n + " from this array (not translated yet)");
+    auto d = iterOf(dFirst);
+    if (!d) return std::unexpected(n + ": " + d.error());
+    const auto* dspec = sequenceSpec(d->container->getType());
+    QualType et = at->getElementType().getCanonicalType().getUnqualifiedType();
+    if (dspec == nullptr || !ctx_.hasSameType(et, optionalValue(*dspec).getCanonicalType()))
+      return fail(n + " into another element type (not translated yet)");
+    if (!et->isScalarType()) return fail(n + " with a non-scalar element type (not translated yet)");
+    TRY(ca, expr(&a));
+    TRY(dobj, expr(d->container));
+    std::string k = std::to_string(++loops_);
+    std::string dd = "pork_ad" + k, i = "pork_ai" + k;
+    std::string size = std::to_string(at->getSize().getZExtValue()) + "ul";
+    return Iter{d->container,
+                "({ unsigned long " + dd + " = " + d->index + "; __CPROVER_assert(" + dd + " <= " + dobj +
+                    ".size && " + size + " <= " + dobj + ".size - " + dd + ", " +
+                    quoted("precondition of 'std::copy': the destination holds [first, last)") + "); for (unsigned long " +
+                    i + " = 0ul; " + i + " < " + size + " && " + dd + " + " + i + " < " + dobj + ".size; ++" + i + ") " +
+                    dobj + ".data[" + dd + " + " + i + "] = (" + ca + ").v[" + i + "]; " + dd + " + " + size + "; })"};
   }
 
   // std::transform(first, last, d_first, op) with one input sequence

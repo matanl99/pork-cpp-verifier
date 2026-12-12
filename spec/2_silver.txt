@@ -1046,6 +1046,12 @@ overflow is a finding of the call. The conversions inside std are checked
 as in SLV-71, at each assignment: fill converts v to the element type for
 each element, accumulate converts each sum init + *it (of the common
 arithmetic type) to the type of init; an empty range converts nothing.
+The source of std::copy may also be the whole of a std::array<T, N>
+(`a.begin(), a.end()`, or cbegin and cend, on one variable),
+copied into a std::vector or std::string of the same element type: its N
+elements, with the check that the destination holds N elements from
+d_first. The array is another object than the destination (Stone), so
+there is no overlap to check.
 
 SLV-96  Local spans
 size(), empty(), front(), back(), operator[] and range-for on a local
