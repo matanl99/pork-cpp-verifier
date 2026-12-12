@@ -2398,7 +2398,7 @@ class Checker {
   // element (öppen väg via x) eller en kopia.
   // En variabel med statisk lagring som staticVariable godtar (constexpr
   // eller const med konstant initiering).
-  static bool constantTable(const Expr* e) {
+  bool constantTable(const Expr* e) const {
     const auto* dr = dyn_cast<DeclRefExpr>(e->IgnoreParens());
     const auto* vd = dr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
     return vd != nullptr && !vd->hasLocalStorage() && !staticVariable(*vd);
@@ -2518,6 +2518,13 @@ class Checker {
     std::optional<Path> container = pathOf(range);
     // En konstant tabell (statisk lagring, const) har ingen väg, men ändras aldrig.
     bool table = array && !container && constantTable(range);
+    // A const container with static storage built by the library's code
+    // (dynamicConstGlobal, a static local in constantStatics_): read-only.
+    if (!table && !container)
+      if (const auto* dr = dyn_cast<DeclRefExpr>(range->IgnoreParens()))
+        if (const auto* vd = dyn_cast<VarDecl>(dr->getDecl());
+            vd != nullptr && (dynamicConstGlobal(*vd) || constantStatics_.contains(vd)))
+          table = true;
     // STN-98: ett anrop som returnerar const T& är ingen temporär. Det lånade
     // (och i C++23 temporärer i intervallet, P2718) håller lånemodellen levande.
     bool returned = !container && !table && returnsConstRef(range);
@@ -4519,6 +4526,10 @@ class Checker {
         // aldrig ändrad. Destruktorn körs vid programmets slut.
         bool sentinel = !constant && !t->isReferenceType() && t.isConstQualified() &&
                         types_.isValueType(t) && vd->hasConstantInitialization();
+        // A const table of a value type built on first use by the library's
+        // code only (libraryInitializedConstant): initialized once, never
+        // changed, and its initializer cannot come back to this function.
+        if (!constant && !sentinel && libraryInitializedConstant(*vd)) sentinel = true;
         if (!constant && !sentinel) return "local variable '" + localName(*vd) + "' has static storage";
         if (sentinel) {
           if (auto r = destroyed(t)) return r;
@@ -5631,7 +5642,47 @@ class Checker {
     return vd != nullptr && staticStringConstant(*vd);
   }
 
-  static Reason staticVariable(const VarDecl& vd) {
+  // A const variable of a value type (std::string, std::vector, std::map,
+  // ...) with static storage whose initializer runs code, but only the
+  // library's (constructors, literals; no function of the program's own):
+  // `const std::string whitespace = " \t";`. It never changes. At namespace
+  // scope it is initialized before main starts; a read during the dynamic
+  // initialization of another variable in another translation unit could
+  // come first, which the analysis cannot see: the caller gets the
+  // assumption "initialized global" (declRef). A static local is
+  // initialized on first use, once (staticLocal).
+  bool dynamicConstGlobal(const VarDecl& vd) const {
+    if (vd.hasLocalStorage() || vd.isStaticLocal() || vd.getTLSKind() != VarDecl::TLS_None) return false;
+    if (vd.getASTContext().getSourceManager().isInSystemHeader(vd.getLocation())) return false;
+    return libraryInitializedConstant(vd);
+  }
+
+  bool libraryInitializedConstant(const VarDecl& vd) const {
+    QualType t = vd.getType();
+    if (t->isReferenceType() || !t.isConstQualified() || !types_.isValueType(t)) return false;
+    const VarDecl* def = nullptr;
+    const Expr* init = vd.getAnyInitializer(def);
+    if (init == nullptr) return false;
+    bool ok = true;
+    std::function<void(const Stmt*)> scan = [&](const Stmt* s) {
+      if (s == nullptr || !ok) return;
+      if (isa<LambdaExpr, CXXNewExpr, CXXThrowExpr, StmtExpr>(s)) ok = false;
+      const FunctionDecl* fd = nullptr;
+      if (const auto* c = dyn_cast<CallExpr>(s)) fd = c->getDirectCallee();
+      if (const auto* c = dyn_cast<CXXConstructExpr>(s)) fd = c->getConstructor();
+      if ((isa<CallExpr>(s) || isa<CXXConstructExpr>(s)) &&
+          (fd == nullptr || !fd->getASTContext().getSourceManager().isInSystemHeader(fd->getLocation())))
+        ok = false;
+      if (const auto* dr = dyn_cast<DeclRefExpr>(s))
+        if (const auto* v = dyn_cast<VarDecl>(dr->getDecl()); v != nullptr && !v->hasLocalStorage() && !v->isConstexpr())
+          ok = false;  // another global: its order is not known
+      for (const Stmt* k : s->children()) scan(k);
+    };
+    scan(init);
+    return ok;
+  }
+
+  Reason staticVariable(const VarDecl& vd) const {
     if (vd.hasLocalStorage()) return std::nullopt;
     if (!holdsNoAddress(vd.getType()))
       return "uses variable '" + vd.getQualifiedNameAsString() + "' with static storage";
@@ -5662,7 +5713,14 @@ class Checker {
       if (vd == initializing_)
         return "local variable '" + vd->getNameAsString() + "' is used in its own initializer";
       if (constantStatics_.contains(vd)) return std::nullopt;  // STN-99
-      return staticVariable(*vd);
+      Reason r = staticVariable(*vd);
+      if (r && dynamicConstGlobal(*vd)) {
+        callees_.emplace("global:" + vd->getQualifiedNameAsString(),
+                         Callee{vd->getQualifiedNameAsString(), "initialized global " + vd->getQualifiedNameAsString(),
+                                true, ""});
+        return std::nullopt;
+      }
+      return r;
     }
     return "unsupported reference to " + d->getQualifiedNameAsString() + " (" +
            d->getDeclKindName() + ")";

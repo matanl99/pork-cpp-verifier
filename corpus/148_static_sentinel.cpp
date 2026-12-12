@@ -37,9 +37,11 @@ int cached(int x) {
   return static_cast<int>(cache.size());
 }
 
-// Inte konstant initierad: allokeringen körs vid första anropet.
+// Not constantly initialized: the allocation runs on the first call. A const
+// table built by the library's code alone is allowed (built once, never
+// changed); here the trust file does not hold the allocator.
 // rules: STN-99
-// expect: not-stone: local variable 'primes' has static storage
+// expect: not-stone: calls 'std::allocator<int>::allocator'
 int first_prime() {
   static const std::vector<int> primes{2, 3, 5};
   return primes[0];
