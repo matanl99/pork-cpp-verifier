@@ -14,7 +14,7 @@
 #include <clang/AST/ASTConsumer.h>
 #include <clang/AST/ODRHash.h>
 #include <clang/AST/ParentMapContext.h>
-#include <clang/AST/RecursiveASTVisitor.h>
+#include <clang/AST/DynamicRecursiveASTVisitor.h>
 #include <clang/Frontend/CompilerInstance.h>
 #include <clang/Frontend/FrontendAction.h>
 #include <clang/Frontend/TextDiagnosticPrinter.h>
@@ -332,7 +332,7 @@ class CompilerMacros : public PPCallbacks {
 
 // STN-131: funktionen innehåller kod som beror på kompilatorn, använder ett
 // makro som definieras sådan kod, eller nämner en deklaration som står där.
-class CompilerDependence : public RecursiveASTVisitor<CompilerDependence> {
+class CompilerDependence : public DynamicRecursiveASTVisitor {
  public:
   CompilerDependence(const SourceManager& sm, const CompilerCode& code) : sm_(sm), code_(code) {}
   // --reasons-out: every finding, the one of() returns first.
@@ -466,12 +466,12 @@ class CompilerDependence : public RecursiveASTVisitor<CompilerDependence> {
     return out;
   }
 
-  bool VisitDeclRefExpr(DeclRefExpr* e) { note(e->getDecl()); return true; }
-  bool VisitMemberExpr(MemberExpr* e) { note(e->getMemberDecl()); return true; }
-  bool VisitCXXConstructExpr(CXXConstructExpr* e) { note(e->getConstructor()); return true; }
-  bool VisitVarDecl(VarDecl* v) { note(declOfType(v->getType())); return true; }
+  bool VisitDeclRefExpr(DeclRefExpr* e) override { note(e->getDecl()); return true; }
+  bool VisitMemberExpr(MemberExpr* e) override { note(e->getMemberDecl()); return true; }
+  bool VisitCXXConstructExpr(CXXConstructExpr* e) override { note(e->getConstructor()); return true; }
+  bool VisitVarDecl(VarDecl* v) override { note(declOfType(v->getType())); return true; }
   // CF6: varje typ som skrivs i koden (kast, sizeof, new, mallargument).
-  bool VisitTypeLoc(TypeLoc tl) { note(declOfType(tl.getType())); return true; }
+  bool VisitTypeLoc(TypeLoc tl) override { note(declOfType(tl.getType())); return true; }
 
  private:
   static const Decl* declOfType(QualType t) {
@@ -603,7 +603,7 @@ class CompilerDependence : public RecursiveASTVisitor<CompilerDependence> {
   // (transitively) may ask whether they run in a constant evaluation; std
   // gives the same result either way.
   bool evaluatesConstantly(const FunctionDecl& fd) const {
-    struct Finder : RecursiveASTVisitor<Finder> {
+    struct Finder : DynamicRecursiveASTVisitor {
       const SourceManager& sm;
       bool found = false;
       std::set<const FunctionDecl*> seen;
@@ -615,11 +615,11 @@ class CompilerDependence : public RecursiveASTVisitor<CompilerDependence> {
           return;
         TraverseStmt(def->getBody());
       }
-      bool VisitIfStmt(IfStmt* s) {
+      bool VisitIfStmt(IfStmt* s) override {
         found = found || s->isConsteval();
         return !found;
       }
-      bool VisitCallExpr(CallExpr* c) {
+      bool VisitCallExpr(CallExpr* c) override {
         if (const FunctionDecl* f = c->getDirectCallee()) {
           std::string n = f->getNameAsString();
           found = found || n == "is_constant_evaluated" || n == "__builtin_is_constant_evaluated" ||
@@ -628,7 +628,7 @@ class CompilerDependence : public RecursiveASTVisitor<CompilerDependence> {
         }
         return !found;
       }
-      bool VisitCXXConstructExpr(CXXConstructExpr* c) {
+      bool VisitCXXConstructExpr(CXXConstructExpr* c) override {
         if (!found) body(*c->getConstructor());
         return !found;
       }
@@ -642,7 +642,7 @@ class CompilerDependence : public RecursiveASTVisitor<CompilerDependence> {
   // (transitively) may ask: no sizeof/alignof/offsetof, no == or != on
   // pointers. std code gives the same behaviour either way.
   bool observesLayout(const FunctionDecl& fd) const {
-    struct Finder : RecursiveASTVisitor<Finder> {
+    struct Finder : DynamicRecursiveASTVisitor {
       const SourceManager& sm;
       bool found = false;
       std::set<const FunctionDecl*> seen;
@@ -657,23 +657,23 @@ class CompilerDependence : public RecursiveASTVisitor<CompilerDependence> {
           for (const CXXCtorInitializer* init : ctor->inits())
             if (init->getInit() != nullptr) TraverseStmt(init->getInit());
       }
-      bool VisitUnaryExprOrTypeTraitExpr(UnaryExprOrTypeTraitExpr*) {
+      bool VisitUnaryExprOrTypeTraitExpr(UnaryExprOrTypeTraitExpr*) override {
         found = true;
         return false;
       }
-      bool VisitOffsetOfExpr(OffsetOfExpr*) {
+      bool VisitOffsetOfExpr(OffsetOfExpr*) override {
         found = true;
         return false;
       }
-      bool VisitBinaryOperator(BinaryOperator* b) {
+      bool VisitBinaryOperator(BinaryOperator* b) override {
         if (b->isEqualityOp() && b->getLHS()->getType()->isPointerType()) found = true;
         return !found;
       }
-      bool VisitCallExpr(CallExpr* c) {
+      bool VisitCallExpr(CallExpr* c) override {
         if (const FunctionDecl* f = c->getDirectCallee()) body(*f);
         return !found;
       }
-      bool VisitCXXConstructExpr(CXXConstructExpr* c) {
+      bool VisitCXXConstructExpr(CXXConstructExpr* c) override {
         if (!found) body(*c->getConstructor());
         return !found;
       }
@@ -684,7 +684,7 @@ class CompilerDependence : public RecursiveASTVisitor<CompilerDependence> {
   // The places of macro expansions that are a whole condition: the condition
   // of if, while, do, for and ?:, an operand of &&, || and !.
   std::set<unsigned> wholeConditions(const FunctionDecl& fd) const {
-    struct Finder : RecursiveASTVisitor<Finder> {
+    struct Finder : DynamicRecursiveASTVisitor {
       const SourceManager& sm;
       std::set<unsigned> out;
       explicit Finder(const SourceManager& s) : sm(s) {}
@@ -699,19 +699,19 @@ class CompilerDependence : public RecursiveASTVisitor<CompilerDependence> {
         if (sm.getExpansionRange(b).getAsRange() != sm.getExpansionRange(en).getAsRange()) return;
         out.insert(sm.getExpansionLoc(mb).getRawEncoding());
       }
-      bool VisitIfStmt(IfStmt* s) { add(s->getCond()); return true; }
-      bool VisitWhileStmt(WhileStmt* s) { add(s->getCond()); return true; }
-      bool VisitDoStmt(DoStmt* s) { add(s->getCond()); return true; }
-      bool VisitForStmt(ForStmt* s) { add(s->getCond()); return true; }
-      bool VisitConditionalOperator(ConditionalOperator* c) { add(c->getCond()); return true; }
-      bool VisitBinaryOperator(BinaryOperator* b) {
+      bool VisitIfStmt(IfStmt* s) override { add(s->getCond()); return true; }
+      bool VisitWhileStmt(WhileStmt* s) override { add(s->getCond()); return true; }
+      bool VisitDoStmt(DoStmt* s) override { add(s->getCond()); return true; }
+      bool VisitForStmt(ForStmt* s) override { add(s->getCond()); return true; }
+      bool VisitConditionalOperator(ConditionalOperator* c) override { add(c->getCond()); return true; }
+      bool VisitBinaryOperator(BinaryOperator* b) override {
         if (b->isLogicalOp()) {
           add(b->getLHS());
           add(b->getRHS());
         }
         return true;
       }
-      bool VisitUnaryOperator(UnaryOperator* u) {
+      bool VisitUnaryOperator(UnaryOperator* u) override {
         if (u->getOpcode() == UO_LNot) add(u->getSubExpr());
         return true;
       }
@@ -824,13 +824,13 @@ class CompilerDependence : public RecursiveASTVisitor<CompilerDependence> {
 // härledda klasser inte anropas (C++ Core Guidelines C.82). Inte när klassen
 // eller metoden är final: då finns inga sådana overrides.
 std::vector<Warning> constructionCallWarnings(const FunctionDecl& fd, const SourceManager& sm) {
-  struct Calls : RecursiveASTVisitor<Calls> {
+  struct Calls : DynamicRecursiveASTVisitor {
     const FunctionDecl& fd;
     const SourceManager& sm;
     std::vector<Warning> out;
     Calls(const FunctionDecl& f, const SourceManager& s) : fd(f), sm(s) {}
-    bool TraverseLambdaExpr(LambdaExpr*) { return true; }
-    bool VisitCXXMemberCallExpr(CXXMemberCallExpr* c) {
+    bool TraverseLambdaExpr(LambdaExpr*) override { return true; }
+    bool VisitCXXMemberCallExpr(CXXMemberCallExpr* c) override {
       const CXXMethodDecl* md = c->getMethodDecl();
       const auto* me = dyn_cast<MemberExpr>(c->getCallee()->IgnoreParens());
       if (md == nullptr || me == nullptr || me->hasQualifier() || !constructionCall(*c, *md, me->getBase()))
@@ -850,20 +850,21 @@ std::vector<Warning> constructionCallWarnings(const FunctionDecl& fd, const Sour
   return calls.out;
 }
 
-class Visitor : public RecursiveASTVisitor<Visitor> {
+class Visitor : public DynamicRecursiveASTVisitor {
  public:
   Visitor(ASTContext& ctx, const TrustList& trust, std::optional<TranslateOptions> translate, const LoanOptions& loans, FactsMap& facts, std::vector<StrayRequirement>& stray, bool flow, const CompilerCode& compiler)
       : ctx_(ctx), trust_(trust), translate_(translate), loans_(loans), facts_(facts), stray_(stray), flow_(flow),
-        compiler_(compiler) {}
+        compiler_(compiler) {
+    ShouldVisitTemplateInstantiations = true;
+  }
 
   // Templates klassas per instans (som generics i SPARK): identity<int> och
   // identity<Vec2> är olika funktioner med egna besked.
-  bool shouldVisitTemplateInstantiations() const { return true; }
 
   // BRZ-6: varje PORK_DEPENDS i TU:n, och de som en funktionskropp äger
   // (allRequirements, för varje definition: också mallmönster och
   // kontraktsfunktioner). Resten står utanför varje kropp (finish()).
-  bool VisitCallExpr(CallExpr* c) {
+  bool VisitCallExpr(CallExpr* c) override {
     if (isRequirementCall(*c)) everyRequirement_.push_back(c);
     return true;
   }
@@ -872,7 +873,7 @@ class Visitor : public RecursiveASTVisitor<Visitor> {
   // code that runs, but no function. When it fills a std::unique_ptr<T> or
   // std::shared_ptr<T> outside the owner model, it is reported as an entry of
   // its own, not stone, and is an origin of T.
-  bool VisitVarDecl(VarDecl* v) {
+  bool VisitVarDecl(VarDecl* v) override {
     if (!v->hasGlobalStorage() || v->isStaticLocal() || v->getInit() == nullptr || v->isTemplated() ||
         v->getDeclContext()->isDependentContext() || isa<VarTemplateSpecializationDecl>(v))
       return true;
@@ -899,7 +900,7 @@ class Visitor : public RecursiveASTVisitor<Visitor> {
     return true;
   }
 
-  bool VisitFunctionDecl(FunctionDecl* fd) {
+  bool VisitFunctionDecl(FunctionDecl* fd) override {
     if (fd->doesThisDeclarationHaveABody())
       for (const CallExpr* c : allRequirements(*fd)) owned_.insert(c);
     // BRZ-6: placeringen går att pröva på ett mallmönster, också om mallen
@@ -953,9 +954,9 @@ class Visitor : public RecursiveASTVisitor<Visitor> {
     if (const auto* ctor = dyn_cast<CXXConstructorDecl>(fd); ctor != nullptr && fd->hasBody())
       f.rootBinding = rootConstructorProblem(*ctor).value_or("");
     if (fd->hasBody()) {
-      struct Vars : RecursiveASTVisitor<Vars> {
+      struct Vars : DynamicRecursiveASTVisitor {
         std::vector<const VarDecl*> vars;
-        bool VisitVarDecl(VarDecl* v) {
+        bool VisitVarDecl(VarDecl* v) override {
           vars.push_back(v);
           return true;
         }
@@ -1152,10 +1153,10 @@ class Visitor : public RecursiveASTVisitor<Visitor> {
 class Consumer : public SemaConsumer {
   // STN-173: en trust-rad `view U S` som U bryter mot är ett fel.
   void checkViewLines(ASTContext& ctx) {
-    struct Records : RecursiveASTVisitor<Records> {
+    struct Records : DynamicRecursiveASTVisitor {
+      Records() { ShouldVisitTemplateInstantiations = true; }
       std::vector<CXXRecordDecl*> out;
-      bool shouldVisitTemplateInstantiations() const { return true; }
-      bool VisitCXXRecordDecl(CXXRecordDecl* rd) {
+      bool VisitCXXRecordDecl(CXXRecordDecl* rd) override {
         if (rd->isThisDeclarationADefinition() && !rd->isDependentContext()) out.push_back(rd);
         return true;
       }
@@ -1225,16 +1226,16 @@ class Consumer : public SemaConsumer {
   // projektet noteras för varningens text.
   void collectTypeNames(ASTContext& ctx) {
     if (trust_.userTypes.empty()) return;
-    struct Names : RecursiveASTVisitor<Names> {
+    struct Names : DynamicRecursiveASTVisitor {
       const SourceManager& sm;
       const std::set<std::string>& wanted;
       TypeNames& out;
       Names(const SourceManager& s, const std::set<std::string>& w, TypeNames& o) : sm(s), wanted(w), out(o) {}
-      bool VisitClassTemplateDecl(ClassTemplateDecl* t) {
+      bool VisitClassTemplateDecl(ClassTemplateDecl* t) override {
         note(t->getQualifiedNameAsString(), t->getLocation());
         return true;
       }
-      bool VisitCXXRecordDecl(CXXRecordDecl* rd) {
+      bool VisitCXXRecordDecl(CXXRecordDecl* rd) override {
         if (!isa<ClassTemplateSpecializationDecl>(rd) && rd->getDescribedClassTemplate() == nullptr)
           note(rd->getQualifiedNameAsString(), rd->getLocation());
         return true;

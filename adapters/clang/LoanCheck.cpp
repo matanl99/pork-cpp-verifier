@@ -54,7 +54,7 @@
 #include <clang/AST/Expr.h>
 #include <clang/AST/ExprCXX.h>
 #include <clang/AST/ParentMapContext.h>
-#include <clang/AST/RecursiveASTVisitor.h>
+#include <clang/AST/DynamicRecursiveASTVisitor.h>
 #include <clang/AST/StmtCXX.h>
 #include <clang/Analysis/Analyses/LiveVariables.h>
 #include <clang/Lex/Lexer.h>
@@ -114,12 +114,11 @@ namespace {
 // STN-125: lambdorna som skrivs i en funktionskropp (inte i nästlade lambdor,
 // de prövas med sin egen omslutande lambda). Varje instans av en generisk
 // lambdas anropsoperator.
-struct LambdaOperators : RecursiveASTVisitor<LambdaOperators> {
+struct LambdaOperators : DynamicRecursiveASTVisitor {
+  LambdaOperators() { ShouldVisitTemplateInstantiations = true; ShouldVisitImplicitCode = true; }
   std::vector<std::pair<const LambdaExpr*, const CXXMethodDecl*>> found;
-  bool shouldVisitTemplateInstantiations() const { return true; }
   // En initieringslistas semantiska form (där CXXDefaultInitExpr står).
-  bool shouldVisitImplicitCode() const { return true; }
-  bool TraverseLambdaExpr(LambdaExpr* le) {
+  bool TraverseLambdaExpr(LambdaExpr* le) override {
     const CXXMethodDecl* op = le->getCallOperator();
     if (const FunctionTemplateDecl* t = op->getDescribedFunctionTemplate()) {
       for (const FunctionDecl* spec : t->specializations())
@@ -136,18 +135,18 @@ struct LambdaOperators : RecursiveASTVisitor<LambdaOperators> {
   // det används; uttrycket är inget barn i AST:n. En gång per deklaration
   // (ett standardargument kan anropa sin egen funktion).
   std::set<const Decl*, SrcLess> defaults;
-  bool TraverseCXXDefaultInitExpr(CXXDefaultInitExpr* e) {
+  bool TraverseCXXDefaultInitExpr(CXXDefaultInitExpr* e) override {
     if (defaults.insert(e->getField()).second && e->getExpr() != nullptr) return TraverseStmt(e->getExpr());
     return true;
   }
-  bool TraverseCXXDefaultArgExpr(CXXDefaultArgExpr* e) {
+  bool TraverseCXXDefaultArgExpr(CXXDefaultArgExpr* e) override {
     if (defaults.insert(e->getParam()).second && e->getExpr() != nullptr) return TraverseStmt(e->getExpr());
     return true;
   }
   // En standardkonstruktor som inte är skriven av användaren, i egen
   // kod, granskas i anroparen (LocalCheck defaultInit): dess initierare
   // (fältens standardinitierare) körs där objektet byggs.
-  bool VisitCXXConstructExpr(CXXConstructExpr* ce) {
+  bool VisitCXXConstructExpr(CXXConstructExpr* ce) override {
     const CXXConstructorDecl* ctor = ce->getConstructor();
     if (ctor == nullptr || !ctor->isDefaultConstructor() || ctor->isUserProvided() ||
         ctor->getASTContext().getSourceManager().isInSystemHeader(ctor->getLocation()))
@@ -159,7 +158,7 @@ struct LambdaOperators : RecursiveASTVisitor<LambdaOperators> {
     return true;
   }
   // Lokala klasser är egna funktioner (VisitFunctionDecl).
-  bool TraverseCXXRecordDecl(CXXRecordDecl*) { return true; }
+  bool TraverseCXXRecordDecl(CXXRecordDecl*) override { return true; }
 };
 
 }  // namespace

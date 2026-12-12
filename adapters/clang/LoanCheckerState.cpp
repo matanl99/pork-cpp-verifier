@@ -1,6 +1,8 @@
 // The loan model's checker: the state and the loans, liveness per field, outer objects that may be the same, the function's summary.
 #include "LoanChecker.hpp"
 
+#include <clang/AST/DynamicRecursiveASTVisitor.h>
+
 using namespace clang;
 
 namespace pork::loancheck {
@@ -293,14 +295,14 @@ std::string LoanChecker::text(const Place& p) const {
 // Allt annat (en kopia av v, ett anrop med v, `&v`, en metod på v) gör v
 // olämplig: dess lån lever då som hela objektets.
 void LoanChecker::fieldLiveness(const CFG& cfg) {
-  struct Uses : RecursiveASTVisitor<Uses> {
+  struct Uses : DynamicRecursiveASTVisitor {
+    Uses() { ShouldVisitImplicitCode = true; }
     const FunctionDecl* fd;
     std::map<const DeclRefExpr*, std::pair<const VarDecl*, const FieldDecl*>, SrcLess> viaField;
     std::map<const MemberExpr*, std::pair<const VarDecl*, const FieldDecl*>, SrcLess> members;
     std::vector<const DeclRefExpr*> refs;
     std::set<const VarDecl*, SrcLess> captured;
-    bool shouldVisitImplicitCode() const { return true; }
-    bool VisitMemberExpr(MemberExpr* m) {
+    bool VisitMemberExpr(MemberExpr* m) override {
       const auto* f = dyn_cast<FieldDecl>(m->getMemberDecl());
       const auto* d = dyn_cast<DeclRefExpr>(m->getBase()->IgnoreParens());
       if (f == nullptr || d == nullptr || m->isArrow()) return true;
@@ -310,11 +312,11 @@ void LoanChecker::fieldLiveness(const CFG& cfg) {
       }
       return true;
     }
-    bool VisitDeclRefExpr(DeclRefExpr* d) {
+    bool VisitDeclRefExpr(DeclRefExpr* d) override {
       refs.push_back(d);
       return true;
     }
-    bool VisitLambdaExpr(LambdaExpr* l) {
+    bool VisitLambdaExpr(LambdaExpr* l) override {
       for (const LambdaCapture& c : l->captures())
         if (c.capturesVariable())
           if (const auto* v = dyn_cast<VarDecl>(c.getCapturedVar())) captured.insert(v);
@@ -492,15 +494,15 @@ void LoanChecker::unwinding(const Stmt* at, const State& s) {
 std::vector<Place> LoanChecker::extendedTemporaries(const VarDecl& v) {
   std::vector<Place> out;
   if (v.getInit() == nullptr) return out;
-  struct Find : RecursiveASTVisitor<Find> {
+  struct Find : DynamicRecursiveASTVisitor {
+    Find() { ShouldVisitImplicitCode = true; }
     const VarDecl* v;
     std::vector<Place>* out;
-    bool shouldVisitImplicitCode() const { return true; }
-    bool VisitMaterializeTemporaryExpr(MaterializeTemporaryExpr* m) {
+    bool VisitMaterializeTemporaryExpr(MaterializeTemporaryExpr* m) override {
       if (m->getExtendingDecl() == v) out->push_back(Place{rootOf(m, Root::extended), {}});
       return true;
     }
-    bool TraverseLambdaExpr(LambdaExpr*) { return true; }
+    bool TraverseLambdaExpr(LambdaExpr*) override { return true; }
   } find;
   find.v = &v;
   find.out = &out;

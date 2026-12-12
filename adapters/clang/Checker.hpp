@@ -41,7 +41,6 @@
 #include <clang/AST/FormatString.h>
 #include <clang/AST/ParentMap.h>
 #include <clang/AST/ParentMapContext.h>
-#include <clang/AST/RecursiveASTVisitor.h>
 #include <clang/Analysis/Analyses/LiveVariables.h>
 #include <clang/Analysis/Analyses/PostOrderCFGView.h>
 #include <clang/Analysis/Analyses/UninitializedValues.h>

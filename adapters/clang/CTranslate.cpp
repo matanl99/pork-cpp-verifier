@@ -28,7 +28,7 @@
 #include <clang/AST/ExprCXX.h>
 #include <clang/AST/ParentMap.h>
 #include <clang/AST/ParentMapContext.h>
-#include <clang/AST/RecursiveASTVisitor.h>
+#include <clang/AST/DynamicRecursiveASTVisitor.h>
 #include <clang/AST/Stmt.h>
 #include <clang/AST/StmtCXX.h>
 #include <clang/Basic/SourceManager.h>
@@ -100,9 +100,9 @@ const CXXMethodDecl* invariantOf(QualType t) {
 // Invarianten och allt den anropar, transitivt (kanoniska deklarationer).
 // De får inte själva invarianten som villkor: det blir rekursion.
 bool invariantHelper(const CXXMethodDecl& inv, const FunctionDecl& fd) {
-  struct Calls : RecursiveASTVisitor<Calls> {
+  struct Calls : DynamicRecursiveASTVisitor {
     std::vector<const FunctionDecl*> found;
-    bool VisitCallExpr(CallExpr* c) {
+    bool VisitCallExpr(CallExpr* c) override {
       if (const FunctionDecl* f = c->getDirectCallee()) found.push_back(f);
       return true;
     }

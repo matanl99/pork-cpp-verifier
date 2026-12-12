@@ -1,7 +1,7 @@
 // Silver: recognising std types and paths in the C translation.
 #include "CStdTypes.hpp"
 
-#include <clang/AST/RecursiveASTVisitor.h>
+#include <clang/AST/ExprCXX.h>
 
 using namespace clang;
 using llvm::dyn_cast;

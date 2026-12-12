@@ -2,7 +2,7 @@
 #include "OwnerOrigins.hpp"
 #include "TypeRules.hpp"
 
-#include <clang/AST/RecursiveASTVisitor.h>
+#include <clang/AST/DynamicRecursiveASTVisitor.h>
 
 using namespace clang;
 
@@ -136,13 +136,14 @@ std::vector<OwnedPointee> ownedPointees(QualType t, const ASTContext& ctx, const
 
 namespace {
 
-class OwnerOriginFinder : public RecursiveASTVisitor<OwnerOriginFinder> {
+class OwnerOriginFinder : public DynamicRecursiveASTVisitor {
  public:
-  OwnerOriginFinder(const ASTContext& ctx, TypeRules& types, FunctionFacts& f) : ctx_(ctx), types_(types), f_(f) {}
-  bool shouldVisitTemplateInstantiations() const { return true; }
-  bool shouldVisitImplicitCode() const { return true; }
+  OwnerOriginFinder(const ASTContext& ctx, TypeRules& types, FunctionFacts& f) : ctx_(ctx), types_(types), f_(f) {
+    ShouldVisitTemplateInstantiations = true;
+    ShouldVisitImplicitCode = true;
+  }
 
-  bool VisitCXXConstructExpr(CXXConstructExpr* e) {
+  bool VisitCXXConstructExpr(CXXConstructExpr* e) override {
     if (const auto* spec = uniquePtrSpec(e->getType()))
       for (const Expr* a : e->arguments()) {
         // only the first argument is the object; a deleter given to a
@@ -171,7 +172,7 @@ class OwnerOriginFinder : public RecursiveASTVisitor<OwnerOriginFinder> {
   // `o.emplace(raw)`, `std::pair<std::unique_ptr<T>, int>(raw, 1)`,
   // `m.emplace(k, raw)`): a T* argument of a std call whose object, class,
   // result or template arguments hold an owner of T counts as filling one.
-  bool VisitCallExpr(CallExpr* e) {
+  bool VisitCallExpr(CallExpr* e) override {
     QualType object;
     if (const auto* m = dyn_cast<CXXMemberCallExpr>(e); m != nullptr && m->getImplicitObjectArgument() != nullptr)
       object = m->getImplicitObjectArgument()->getType();
@@ -181,7 +182,7 @@ class OwnerOriginFinder : public RecursiveASTVisitor<OwnerOriginFinder> {
     stdCall(e->getDirectCallee(), object, {e->getArgs(), e->getNumArgs()});
     return true;
   }
-  bool VisitCXXMemberCallExpr(CXXMemberCallExpr* e) {
+  bool VisitCXXMemberCallExpr(CXXMemberCallExpr* e) override {
     const CXXMethodDecl* md = e->getMethodDecl();
     if (md == nullptr || md->getNameAsString() != "reset") return true;
     if (const auto* spec = uniquePtrSpec(ctx_.getCanonicalTagType(md->getParent())))
@@ -194,7 +195,7 @@ class OwnerOriginFinder : public RecursiveASTVisitor<OwnerOriginFinder> {
       }
     return true;
   }
-  bool VisitCXXOperatorCallExpr(CXXOperatorCallExpr* e) {
+  bool VisitCXXOperatorCallExpr(CXXOperatorCallExpr* e) override {
     if (e->getOperator() != OO_Equal || e->getNumArgs() != 2) return true;
     if (const auto* spec = uniquePtrSpec(e->getArg(0)->getType())) check(*spec, e->getArg(1));
     return true;
@@ -318,20 +319,20 @@ bool judgedOnItsOwn(const FunctionDecl* callee, const ASTContext& ctx) {
 // Each use of a parameter or of `this` is followed up through field accesses
 // (`r.a.b`, `this->a`, `p->a`); the type reached there is touched, unless the
 // value is only the object or an argument of a call judged on its own.
-class TouchedOwners : public RecursiveASTVisitor<TouchedOwners> {
+class TouchedOwners : public DynamicRecursiveASTVisitor {
  public:
   TouchedOwners(const FunctionDecl& fd, const ASTContext& ctx, std::set<std::string>& out)
       : ctx_(ctx), pm_(const_cast<ASTContext&>(ctx).getParentMapContext()), out_(out) {
+    ShouldVisitTemplateInstantiations = true;
+    ShouldVisitImplicitCode = true;
     for (const ParmVarDecl* p : fd.parameters()) params_.insert(p);
   }
-  bool shouldVisitTemplateInstantiations() const { return true; }
-  bool shouldVisitImplicitCode() const { return true; }
 
-  bool VisitDeclRefExpr(DeclRefExpr* e) {
+  bool VisitDeclRefExpr(DeclRefExpr* e) override {
     if (const auto* p = dyn_cast<ParmVarDecl>(e->getDecl()); p != nullptr && params_.contains(p)) touch(e);
     return true;
   }
-  bool VisitCXXThisExpr(CXXThisExpr* e) {
+  bool VisitCXXThisExpr(CXXThisExpr* e) override {
     touch(e);
     return true;
   }

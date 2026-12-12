@@ -665,9 +665,9 @@ Text Translator::constructorCall(const CXXConstructorDecl& ctor, const CXXConstr
 // SLV-77: konstruktorn som std::make_unique<T>(args...) kör: new T(...) i
 // den instansierade kroppen.
 const CXXConstructExpr* Translator::makeUniqueConstruct(const FunctionDecl& callee) {
-  struct Find : RecursiveASTVisitor<Find> {
+  struct Find : DynamicRecursiveASTVisitor {
     const CXXConstructExpr* found = nullptr;
-    bool VisitCXXNewExpr(CXXNewExpr* n) {
+    bool VisitCXXNewExpr(CXXNewExpr* n) override {
       if (found == nullptr) found = n->getConstructExpr();
       return true;
     }

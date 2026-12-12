@@ -34,7 +34,6 @@
 #include <clang/AST/ParentMap.h>
 #include <clang/AST/ParentMapContext.h>
 #include <clang/AST/DynamicRecursiveASTVisitor.h>
-#include <clang/AST/RecursiveASTVisitor.h>
 #include <clang/AST/Stmt.h>
 #include <clang/AST/StmtCXX.h>
 #include <clang/Basic/SourceManager.h>

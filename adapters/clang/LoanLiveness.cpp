@@ -4,7 +4,7 @@
 #include "LoanModel.hpp"
 #include "TryPaths.hpp"
 
-#include <clang/AST/RecursiveASTVisitor.h>
+#include <clang/AST/DynamicRecursiveASTVisitor.h>
 #include <clang/Analysis/Analyses/LiveVariables.h>
 #include <clang/Analysis/AnalysisDeclContext.h>
 #include <clang/Analysis/CFG.h>
@@ -37,11 +37,11 @@ void referencesWrittenThrough(AnalysisDeclContext& ac, std::map<const Stmt*, std
     if (const auto* b = dyn_cast<BindingDecl>(dr->getDecl())) vd = dyn_cast_or_null<VarDecl>(b->getDecomposedDecl());
     return vd != nullptr && vd->getType()->isReferenceType() ? vd : nullptr;
   };
-  struct Find : RecursiveASTVisitor<Find> {
+  struct Find : DynamicRecursiveASTVisitor {
     std::set<const VarDecl*, SrcLess> found;
     decltype(carrier)& of;
     explicit Find(decltype(carrier)& c) : of(c) {}
-    bool VisitBinaryOperator(BinaryOperator* b) {
+    bool VisitBinaryOperator(BinaryOperator* b) override {
       if (!b->isAssignmentOp()) return true;
       if (const auto* dr = dyn_cast<DeclRefExpr>(b->getLHS()->IgnoreParenImpCasts()))
         if (const VarDecl* vd = of(dr)) found.insert(vd);

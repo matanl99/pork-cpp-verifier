@@ -677,12 +677,12 @@ const VarDecl* Translator::dataPlus(const Expr* e, const Expr*& k) {
 // S.size() are the same at the call and at every comparison.
 bool Translator::textUnchanged(const VarDecl& v) {
   if (v.getType().getNonReferenceType().isConstQualified()) return true;
-  struct Uses : RecursiveASTVisitor<Uses> {
+  struct Uses : DynamicRecursiveASTVisitor {
     const VarDecl& v;
     ASTContext& ctx;
     bool changed = false;
     Uses(const VarDecl& v, ASTContext& ctx) : v(v), ctx(ctx) {}
-    bool VisitDeclRefExpr(DeclRefExpr* d) {
+    bool VisitDeclRefExpr(DeclRefExpr* d) override {
       if (d->getDecl() != &v) return true;
       const Stmt* at = d;
       for (;;) {
