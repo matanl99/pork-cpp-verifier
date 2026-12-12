@@ -63,6 +63,37 @@ static unsigned long pork_s_rfind(const char* d, unsigned long n, const char* s,
   }
 }
 
+/* Is c one of set[0, m)? */
+static int pork_s_in_set(char c, const char* set, unsigned long m) {
+  for (unsigned long k = 0; k < m; ++k)
+    if (set[k] == c) return 1;
+  return 0;
+}
+
+/* find_first_of / find_first_not_of(set, pos) [string.find]: the least
+ * i >= pos with i < n whose d[i] is (not) in set. An empty set: first_of
+ * finds nothing, first_not_of finds pos if pos < n. */
+static unsigned long pork_s_find_first_in(const char* d, unsigned long n, const char* set, unsigned long m,
+                                          unsigned long pos, int want) {
+  for (unsigned long i = pos; i < n; ++i)
+    if (pork_s_in_set(d[i], set, m) == want) return i;
+  return PORK_NPOS;
+}
+
+/* find_last_of / find_last_not_of(set, pos): the greatest i <= pos with
+ * i < n whose d[i] is (not) in set; the search starts at min(pos, n - 1).
+ * An empty string finds nothing. */
+static unsigned long pork_s_find_last_in(const char* d, unsigned long n, const char* set, unsigned long m,
+                                         unsigned long pos, int want) {
+  if (n == 0) return PORK_NPOS;
+  unsigned long i = pos < n - 1 ? pos : n - 1;
+  for (;;) {
+    if (pork_s_in_set(d[i], set, m) == want) return i;
+    if (i == 0) return PORK_NPOS;
+    --i;
+  }
+}
+
 /* Lexikografisk ordning ([string.compare], [string.view.ops]): < 0, 0 eller > 0.
  * Bara tecknet används (relationsoperatorerna); compare() och <=> har ett
  * ospecificerat belopp och översätts inte med den här funktionen. */

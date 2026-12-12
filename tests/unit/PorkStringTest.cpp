@@ -77,6 +77,26 @@ TEST(PorkString, Rfind) {
             << "'" << h << "'.rfind('" << s << "', " << p << ")";
 }
 
+// find_first_of, find_first_not_of, find_last_of, find_last_not_of,
+// every set up to length 3 (the empty set included); a char argument is a
+// set of one in the translation, covered by the sets of length 1.
+TEST(PorkString, FindOfSets) {
+  for (const std::string& h : haystacks())
+    for (const std::string& set : needles())
+      for (std::size_t p : positions(h.size())) {
+        std::string_view v(h);
+        ASSERT_EQ(pork_s_find_first_in(h.data(), h.size(), set.data(), set.size(), p, 1), v.find_first_of(set, p))
+            << "'" << h << "'.find_first_of('" << set << "', " << p << ")";
+        ASSERT_EQ(pork_s_find_first_in(h.data(), h.size(), set.data(), set.size(), p, 0),
+                  v.find_first_not_of(set, p))
+            << "'" << h << "'.find_first_not_of('" << set << "', " << p << ")";
+        ASSERT_EQ(pork_s_find_last_in(h.data(), h.size(), set.data(), set.size(), p, 1), v.find_last_of(set, p))
+            << "'" << h << "'.find_last_of('" << set << "', " << p << ")";
+        ASSERT_EQ(pork_s_find_last_in(h.data(), h.size(), set.data(), set.size(), p, 0), v.find_last_not_of(set, p))
+            << "'" << h << "'.find_last_not_of('" << set << "', " << p << ")";
+      }
+}
+
 TEST(PorkString, CompareSign) {
   for (const std::string& a : haystacks())
     for (const std::string& b : haystacks())

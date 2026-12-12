@@ -3053,7 +3053,8 @@ class Translator {
                 " < 0 ? " + r + " < 0 : " + sign + " > 0 ? " + r + " > 0 : " + r + " == 0); " + r + "; })");
   }
 
-  // find, rfind, contains, starts_with, ends_with på en sträng eller en vy
+  // find, rfind, find_first_of, find_first_not_of, find_last_of,
+  // find_last_not_of, contains, starts_with, ends_with på en sträng eller en vy
   // ([string.find], [string.view.find], [string.starts.with] ...): ett tecken
   // eller en teckenföljd, och en position (standard 0, för rfind npos). Inga
   // förvillkor. nullopt för andra medlemmar och överlagringar.
@@ -3061,11 +3062,15 @@ class Translator {
                                  const ClassTemplateSpecializationDecl* spec) {
     std::string member = memberName(md);
     if (member == "compare") return compareCall(c, object, first, spec);
-    static const std::set<std::string> members = {"find", "rfind", "contains", "starts_with", "ends_with"};
+    static const std::set<std::string> members = {"find",          "rfind",           "find_first_of",
+                                                  "find_first_not_of", "find_last_of", "find_last_not_of",
+                                                  "contains",      "starts_with",     "ends_with"};
+    bool ofSet = member.starts_with("find_first_") || member.starts_with("find_last_");
+    bool fromBack = member == "rfind" || member.starts_with("find_last_");
     if (!members.contains(member)) return std::nullopt;
     unsigned nargs = c.getNumArgs() - first;
     auto given = [&](unsigned i) { return i < nargs && !isa<CXXDefaultArgExpr>(c.getArg(first + i)); };
-    bool takesPos = member == "find" || member == "rfind";
+    bool takesPos = member == "find" || member == "rfind" || ofSet;
     if (nargs < 1 || nargs > (takesPos ? 2u : 1u)) return std::nullopt;
     QualType ot = object->getType().getNonReferenceType().getUnqualifiedType();
     QualType viewType = viewSpec(ot) != nullptr ? ot : QualType();
@@ -3087,7 +3092,7 @@ class Translator {
       if (!d) return d;
       decl = *d;
     }
-    std::string pos = member == "rfind" ? "PORK_NPOS" : "0ul";
+    std::string pos = fromBack ? "PORK_NPOS" : "0ul";
     if (given(1)) {
       auto v = expr(c.getArg(first + 1));
       if (!v) return v;
@@ -3101,6 +3106,13 @@ class Translator {
       call = isChar ? "(" + w + ".size > 0 && " + w + ".data[" + (member == "starts_with" ? "0" : w + ".size - 1") +
                           "] == " + x + ")"
                     : "(_Bool)pork_s_" + member + "(" + hay + needle + ")";
+    } else if (ofSet) {
+      // A single char is a set of one ([string.find]: the char overloads
+      // search for basic_string(1, c)).
+      std::string set = isChar ? "&" + x + ", 1ul" : needle;
+      bool want = !member.ends_with("_not_of");
+      call = std::string(fromBack ? "pork_s_find_last_in(" : "pork_s_find_first_in(") + hay + set + ", " + pv +
+             ", " + (want ? "1" : "0") + ")";
     } else {
       std::string fn = std::string("pork_s_") + (member == "rfind" ? "rfind" : "find") + (isChar ? "_char" : "");
       call = fn + "(" + hay + needle + ", " + pv + ")";

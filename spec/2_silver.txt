@@ -593,7 +593,11 @@ and valid elements. Iteration costs N steps per ++ in the proof; raise
 SLV-54  Search, order and substr on strings and views
 On a std::string or a std::string_view, find and rfind (a character, or a
 string, view or literal, with an optional position; rfind's default is
-npos), contains, starts_with and ends_with shall give the result of
+npos), find_first_of, find_first_not_of, find_last_of and
+find_last_not_of (a set as a character, a string, a view or a literal,
+with an optional position; the find_last_ default is npos, and the search
+starts at min(pos, size() - 1)), contains, starts_with and ends_with shall
+give the result of
 [string.find] / [string.view.find] exactly, and a < b, a <= b, a > b,
 a >= b (two strings, two views, or one of them and a literal, also through
 the C++20 rewrite to <=>) the lexicographic order with characters compared
