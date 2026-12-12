@@ -108,6 +108,27 @@ std::operator-
 std::move
 std::swap
 std::exchange
+# [pairs.spec], [tuple.creation]: make_pair and make_tuple build a value
+# from copies (or moves) of their arguments, decayed; std::ref arguments are
+# not trusted, so no reference element comes from here.
+std::make_pair
+std::make_tuple
+# [numeric.ops.gcd], [numeric.ops.lcm]: values only. An unrepresentable
+# result is undefined, like signed overflow in `a * b`: Silver's (STN-4 does
+# not look at values).
+std::gcd
+std::lcm
+# [string.conversions]: sto* read the string and throw std::invalid_argument
+# or std::out_of_range (<stdexcept>, as vector::at). The optional
+# size_t* idx is a pointer that the caller's own code would have to make.
+std::stoi
+std::stol
+std::stoll
+std::stoul
+std::stoull
+std::stof
+std::stod
+std::stold
 std::get
 std::get_if
 std::holds_alternative
