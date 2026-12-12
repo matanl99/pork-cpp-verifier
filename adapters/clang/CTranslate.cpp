@@ -670,6 +670,7 @@ class Translator {
     if (fd_.hasBody())
       if (std::optional<std::string> why = unsupportedDestruction(fd_.getBody())) return fail(*why);
     if (fd_.hasBody()) throwOnlyCallees(fd_.getBody());
+    if (std::optional<std::string> why = sharedLifetime()) return fail(*why);
 
     // SLV-39: en konstruktor är en metod på ett objekt som inte är giltigt än.
     const auto* ctor = dyn_cast<CXXConstructorDecl>(&fd_);
@@ -2179,7 +2180,125 @@ class Translator {
   // struct, so that a function that does not use it can be proved. Any use of
   // the field (read, write, initialization, comparison) is not translated.
   bool unusedPointer(const FieldDecl* f) {
-    return f != nullptr && f->getType()->isPointerType() && !owning_.owning(f);
+    if (f == nullptr) return false;
+    if (sharedSpec(f->getType())) return true;  // SLV-118
+    return f->getType()->isPointerType() && !owning_.owning(f);
+  }
+
+  // SLV-118: std::shared_ptr<T>.
+  static bool sharedSpec(QualType t) {
+    if (t.isNull()) return false;
+    const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
+        t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
+    return spec != nullptr && spec->getName() == "shared_ptr" && spec->isInStdNamespace();
+  }
+  // A type whose objects hold a std::shared_ptr: in a field, a base, or a
+  // template argument (std::vector<T>, std::optional<T>, ...).
+  bool holdsShared(QualType t) {
+    t = t.getNonReferenceType().getCanonicalType().getUnqualifiedType();
+    if (sharedSpec(t)) return true;
+    if (const auto* at = ctx_.getAsArrayType(t)) return holdsShared(at->getElementType());
+    const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+    if (rd == nullptr || (rd = rd->getDefinition()) == nullptr) return false;
+    if (auto it = holdsShared_.find(rd); it != holdsShared_.end()) return it->second;
+    holdsShared_[rd] = false;  // a recursive type is found through its other parts
+    bool r = false;
+    // A std template may hold its arguments' objects through pointers the
+    // fields do not show (std::vector<T>): its type arguments count, except
+    // for templates that only refer to objects. The fields of any other
+    // template show what it holds.
+    if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd); spec != nullptr && rd->isInStdNamespace()) {
+      static const std::set<std::string> refers{"span", "basic_string_view", "reference_wrapper", "less",
+                                                "greater", "equal_to", "hash", "allocator", "default_delete"};
+      const std::string n = spec->getName().str();
+      if (!refers.contains(n) && n.find("iterator") == std::string::npos)
+        for (const TemplateArgument& a : spec->getTemplateArgs().asArray())
+          if (a.getKind() == TemplateArgument::Type && holdsShared(a.getAsType())) r = true;
+    }
+    for (const CXXBaseSpecifier& b : rd->bases())
+      if (holdsShared(b.getType())) r = true;
+    for (const FieldDecl* f : rd->fields())
+      if (holdsShared(f->getType())) r = true;
+    holdsShared_[rd] = r;
+    return r;
+  }
+  // SLV-118: a std::shared_ptr member is a placeholder, and nothing may drop
+  // a reference: the last one runs the target's destructor or a deleter the
+  // type does not show. So no object that holds a shared_ptr is created,
+  // copied, assigned or destroyed by the function.
+  std::optional<std::string> sharedLifetime() {
+    const std::string why = " of type holding a std::shared_ptr (not translated yet)";
+    if (const auto* md = dyn_cast<CXXMethodDecl>(&fd_);
+        md != nullptr && (isa<CXXConstructorDecl>(md) || isa<CXXDestructorDecl>(md)) &&
+        holdsShared(ctx_.getCanonicalTagType(md->getParent())))
+      return std::string(isa<CXXConstructorDecl>(md) ? "constructor" : "destructor") + why;
+    for (const ParmVarDecl* p : fd_.parameters())
+      if (!p->getType()->isReferenceType() && holdsShared(p->getType())) return "parameter by value" + why;
+    if (holdsShared(fd_.getReturnType())) return "return value" + why;
+    if (!fd_.hasBody()) return std::nullopt;
+    std::optional<std::string> out;
+    std::function<void(const Stmt*)> walk = [&](const Stmt* st) {
+      if (st == nullptr || out) return;
+      if (const auto* ds = dyn_cast<DeclStmt>(st))
+        for (const Decl* d : ds->decls())
+          if (const auto* vd = dyn_cast<VarDecl>(d); vd != nullptr && !vd->getType()->isReferenceType() &&
+                                                       holdsShared(vd->getType()))
+            out = "local variable '" + vd->getNameAsString() + "'" + why;
+      if (const auto* e = dyn_cast<Expr>(st)) {
+        if ((isa<CXXConstructExpr>(e) || isa<MaterializeTemporaryExpr>(e) || isa<CXXBindTemporaryExpr>(e) ||
+             isa<InitListExpr>(e) || isa<CXXNewExpr>(e) || isa<CXXDeleteExpr>(e)) &&
+            holdsShared(e->getType()))
+          out = "object" + why;
+        if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(e);
+            oc != nullptr && oc->isAssignmentOp() && holdsShared(oc->getArg(0)->getType()))
+          out = "assignment to an object" + why;
+        if (const auto* b = dyn_cast<BinaryOperator>(e); b != nullptr && b->isAssignmentOp() &&
+                                                         holdsShared(b->getLHS()->getType()))
+          out = "assignment to an object" + why;
+        if (const auto* mc = dyn_cast<CXXMemberCallExpr>(e))
+          if (const CXXMethodDecl* m = mc->getMethodDecl();
+              m != nullptr && isa<CXXDestructorDecl>(m) && holdsShared(mc->getImplicitObjectArgument()->getType()))
+            out = "destructor call" + why;
+        // A library function that may change such an object (pop_back,
+        // clear, erase, std::swap, sorting) may drop a reference. A function
+        // of the program is checked when it is translated itself.
+        if (const auto* c = dyn_cast<CallExpr>(e)) {
+          const FunctionDecl* callee = c->getDirectCallee();
+          // Accessors give a reference and change nothing: a change through
+          // it is an assignment or call of its own, checked here.
+          static const std::set<std::string> accessors{"operator[]", "at", "front", "back", "begin", "end",
+                                                       "rbegin", "rend", "data", "find", "value", "operator*",
+                                                       "operator->"};
+          if (callee != nullptr && sm_.isInSystemHeader(callee->getLocation()) &&
+              !(isa<CXXMethodDecl>(callee) && accessors.contains(memberName(*cast<CXXMethodDecl>(callee))))) {
+            const auto* m = dyn_cast<CXXMethodDecl>(callee);
+            unsigned first = 0;
+            if (const auto* mc = dyn_cast<CXXMemberCallExpr>(c)) {
+              if (m != nullptr && !m->isConst() && holdsShared(mc->getImplicitObjectArgument()->getType()))
+                out = "call to '" + callee->getQualifiedNameAsString() + "' on an object" + why;
+            } else if (isa<CXXOperatorCallExpr>(c) && m != nullptr && m->isInstance()) {
+              first = 1;
+              if (!m->isConst() && holdsShared(c->getArg(0)->getType()))
+                out = "call to '" + callee->getQualifiedNameAsString() + "' on an object" + why;
+            }
+            for (unsigned i = first; i < c->getNumArgs(); ++i) {
+              QualType at = c->getArg(i)->getType();
+              QualType pt = i - first < callee->getNumParams() ? callee->getParamDecl(i - first)->getType() : QualType();
+              bool mutRef = !pt.isNull() && (pt->isReferenceType() || pt->isPointerType()) &&
+                            !pt->getPointeeType().isConstQualified();
+              if ((mutRef || pt.isNull()) && holdsShared(at))
+                out = "call to '" + callee->getQualifiedNameAsString() + "' with an object" + why;
+            }
+          }
+        }
+      }
+      if (const auto* lam = dyn_cast<LambdaExpr>(st)) walk(lam->getBody());
+      for (const Stmt* c : st->children()) walk(c);
+    };
+    walk(fd_.getBody());
+    if (const auto* ctor = dyn_cast<CXXConstructorDecl>(&fd_))
+      for (const CXXCtorInitializer* init : ctor->inits()) walk(init->getInit());
+    return out;
   }
   std::string unusedPointerStruct() {
     std::string name = "struct pork_unused_ptr";
@@ -9187,6 +9306,7 @@ class Translator {
   const Stmt* directChild_ = nullptr;  // satsen som står direkt i det innersta blocket
   std::set<std::string> recordsInProgress_;  // record() på väg ner (rekursiva typer, STN-63)
   unsigned loops_ = 0;                 // unika loopvariabler i harnessen
+  std::map<const CXXRecordDecl*, bool> holdsShared_;  // SLV-118
   bool allowUnusedPointer_ = false;  // SLV-117: unusedPointerId reads the field
   unsigned inputBounds_ = 0;           // användningar av inputBound()
 };

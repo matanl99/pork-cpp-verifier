@@ -1284,3 +1284,16 @@ with a null pointer constant (==, !=, conversion to bool) and initialized
 to null (default member initializer, member initializer, initializer list).
 Every other use is not translated: initialization from another pointer,
 assignment, comparison of two pointers, and reading through the pointer.
+
+SLV-118  std::shared_ptr members as placeholders
+A std::shared_ptr field shall be translated as a placeholder (SLV-117),
+and every use of the field shall not be translated, null tests included.
+Dropping the last reference runs the target's destructor or a deleter that
+the type does not show, so a function that may drop one is not translated:
+one that creates, copies, assigns or destroys an object holding a
+shared_ptr (in a field, a base, or as an element of a standard container),
+takes or returns one by value, is a constructor or destructor of such a
+class, or calls a library function that may change one (a non-const member
+function other than an accessor such as operator[], at, front or begin, or
+a function taking it by non-const reference). A function of the program
+that does so is found when it is translated itself.
