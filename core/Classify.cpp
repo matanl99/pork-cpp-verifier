@@ -260,6 +260,21 @@ std::map<std::string, std::vector<CalleeProblem>> calleeProblems(const FactsMap&
   return out;
 }
 
+void propagateCStringParams(FactsMap& facts) {
+  for (bool changed = true; changed;) {
+    changed = false;
+    for (auto& [usr, f] : facts)
+      for (const FunctionFacts::CStringForward& fw : f.cStringForwards) {
+        auto it = facts.find(fw.usr);
+        if (it == facts.end() || !it->second.cStringParams.contains(fw.index)) continue;
+        if (f.cStringParams.emplace(fw.param, fw.name).second) changed = true;
+      }
+  }
+  for (auto& [usr, f] : facts)
+    if (!f.local)
+      for (const auto& [index, name] : f.cStringParams) f.requirements.push_back("C string '" + name + "'");
+}
+
 std::map<std::string, Verdict> classify(const FactsMap& facts, const TrustList& trust,
                                          const std::vector<std::string>& hiddenCode) {
   std::map<std::string, Verdict> v;
@@ -323,6 +338,15 @@ std::map<std::string, Verdict> classify(const FactsMap& facts, const TrustList& 
           v[usr] = Verdict::notStone(why);
           break;
         }
+      }
+    // a `const char*` argument that is no known C string, for a
+    // parameter the callee uses as one.
+    if (v.at(usr).kind == Kind::stone)
+      for (const FunctionFacts::OutCall& cc : f.cStringCalls) {
+        auto it = facts.find(cc.usr);
+        if (it == facts.end() || !it->second.cStringParams.contains(cc.index)) continue;
+        v[usr] = Verdict::notStone(cc.what + " must be a C string whose source Stone knows (a literal, c_str(), ...; STN-170)");
+        break;
       }
     // Över enheter (STN-89): lånemodellen antog att den anropade behåller
     // ett `std::unique_ptr<T>&`-argument; dess sammanfattning avgör.

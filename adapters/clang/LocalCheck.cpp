@@ -2856,6 +2856,10 @@ class Checker {
   struct Effects {
     bool writesHidden = false;
     std::map<std::string, std::string> readOnlyCalls;  // usr -> skäl om den skriver dolt
+    // see FunctionFacts::cStringParams.
+    std::map<unsigned, std::string> cStringParams;
+    std::vector<FunctionFacts::OutCall> cStringCalls;
+    std::vector<FunctionFacts::CStringForward> cStringForwards;
   };
   void recordEffects(Effects* e) { effects_ = e; }
 
@@ -3140,6 +3144,75 @@ class Checker {
     return rd->getQualifiedNameAsString() == name;
   }
 
+  static bool constCharPointer(QualType t) {
+    t = t.getCanonicalType();
+    if (!t->isPointerType()) return false;
+    QualType pointee = t->getPointeeType();
+    return pointee.isConstQualified() && !pointee.isVolatileQualified() &&
+           pointee->isSpecificBuiltinType(BuiltinType::Char_S);
+  }
+
+  // a `const char*` value parameter of the function being checked
+  // that is only read (never assigned, its address never taken, no lambda
+  // captures it by reference), when every call of the function is one that
+  // Stone sees: not a lambda, not a virtual function (a call through the
+  // base would not check the argument), not main. Its callers must give a
+  // C string (FunctionFacts::cStringParams, Classify).
+  const ParmVarDecl* cStringParam(const DeclRefExpr* dr) const {
+    const auto* p = dyn_cast<ParmVarDecl>(dr->getDecl());
+    if (p == nullptr || effects_ == nullptr || moveFunction_ == nullptr || !moveFunction_->hasBody() ||
+        dr->refersToEnclosingVariableOrCapture() || p->getDeclContext() != moveFunction_ ||
+        !constCharPointer(p->getType()) || moveFunction_->isMain() || moveFunction_->isVariadic())
+      return nullptr;
+    if (const auto* md = dyn_cast<CXXMethodDecl>(moveFunction_); md != nullptr && (md->isVirtual() || md->getParent()->isLambda()))
+      return nullptr;
+    ParentMapContext& pm = p->getASTContext().getParentMapContext();
+    bool ok = true;
+    std::function<void(const Stmt*)> scan = [&](const Stmt* s) {
+      if (s == nullptr || !ok) return;
+      if (const auto* lam = dyn_cast<LambdaExpr>(s))
+        for (const LambdaCapture& cap : lam->captures())
+          if (cap.capturesVariable() && cap.getCapturedVar() == p && cap.getCaptureKind() == LCK_ByRef) ok = false;
+      if (const auto* ref = dyn_cast<DeclRefExpr>(s); ref != nullptr && ref->getDecl() == p) {
+        DynTypedNodeList ps = pm.getParents(*ref);
+        const Expr* up = ps.empty() ? nullptr : ps[0].get<Expr>();
+        while (const auto* paren = dyn_cast_or_null<ParenExpr>(up)) {
+          DynTypedNodeList pp = pm.getParents(*paren);
+          up = pp.empty() ? nullptr : pp[0].get<Expr>();
+        }
+        const auto* ic = dyn_cast_or_null<ImplicitCastExpr>(up);
+        if (ic == nullptr || ic->getCastKind() != CK_LValueToRValue) ok = false;  // p = ..., &p, ++p, T& r = p
+      }
+      for (const Stmt* k : s->children()) scan(k);
+    };
+    scan(moveFunction_->getBody());
+    if (const auto* ctor = dyn_cast<CXXConstructorDecl>(moveFunction_))
+      for (const CXXCtorInitializer* init : ctor->inits()) scan(init->getInit());
+    return ok ? p : nullptr;
+  }
+
+  // STN-170, the caller's side: an argument for a `const char*` parameter of
+  // the program's own. A parameter of this function handed on is a forward
+  // (the callee's need becomes this function's); a known C string needs
+  // nothing; anything else is rejected if the callee needs a C string there.
+  void cStringArgument(const FunctionDecl& callee, unsigned i, const Expr* argument) {
+    if (effects_ == nullptr || i >= callee.getNumParams() || inSystemHeader(callee) ||
+        !constCharPointer(callee.getParamDecl(i)->getType()))
+      return;
+    if (const auto* d = dyn_cast<CXXDefaultArgExpr>(argument)) argument = d->getExpr();
+    std::string usr = usrOf(callee);
+    if (const auto* dr = dyn_cast<DeclRefExpr>(argument->IgnoreParenImpCasts()))
+      if (const ParmVarDecl* p = cStringParam(dr)) {
+        effects_->cStringForwards.push_back({usr, i, p->getFunctionScopeIndex(), p->getNameAsString()});
+        return;
+      }
+    // A known source needs nothing. (A parameter of this function inside a
+    // `?:` becomes a need of this function: stricter, never weaker.)
+    if (cStringSource(argument)) return;
+    effects_->cStringCalls.push_back(
+        {usr, i, "argument " + std::to_string(i + 1) + " of the call to '" + displayName(callee) + "'"});
+  }
+
   // a C string whose text is terminated and alive where it is used:
   // - an ordinary string literal, or a `?:` of such sources;
   // - `s.c_str()` or `s.data()` of a std::string (the loan model follows s);
@@ -3197,6 +3270,12 @@ class Checker {
       return true;
     }
     if (const auto* dr = dyn_cast<DeclRefExpr>(a)) {
+      // A `const char*` parameter that every caller must give a C string
+      // (FunctionFacts::cStringParams; the requirement is shown).
+      if (const ParmVarDecl* p = cStringParam(dr)) {
+        effects_->cStringParams.emplace(p->getFunctionScopeIndex(), p->getNameAsString());
+        return true;
+      }
       const auto* v = dyn_cast<VarDecl>(dr->getDecl());
       if (v == nullptr || !v->hasLocalStorage() || isa<ParmVarDecl>(v) || v->getType()->isReferenceType() ||
           !v->getType()->isPointerType() || dr->refersToEnclosingVariableOrCapture())
@@ -6888,6 +6967,7 @@ class Checker {
 
   Reason callArgument(const CallParts& c, unsigned i) {
     const Expr* argument = c.args[i];
+    cStringArgument(*c.callee, i, argument);
     // STN-79: a function name handed to a std function that calls it
     // before it returns (count_if(b, e, is_even)) is a lambda without
     // captures that calls the function: the function is a callee. A pointer
@@ -6895,6 +6975,13 @@ class Checker {
     if (const FunctionDecl* named = functionName(argument)) {
       if (!inSystemHeader(*c.callee)) return std::string("function name as an argument of a user function");
       if (auto r = callsNow(*c.callee)) return r;
+      // the std function calls it with arguments Stone does not see.
+      if (effects_ != nullptr)
+        for (unsigned j = 0; j < named->getNumParams(); ++j)
+          if (constCharPointer(named->getParamDecl(j)->getType()))
+            effects_->cStringCalls.push_back({usrOf(*named), j,
+                                              "'" + displayName(*named) + "' is called by '" + displayName(*c.callee) +
+                                                  "' with arguments Stone does not see"});
       return recordCallee(*named);
     }
     // STN-170 del 1: en lokal utström till en std::ostream&-parameter i egen
@@ -10184,7 +10271,7 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
                      std::vector<DispatchCall>* dispatchCalls, const LoanSummaries* summaries,
                      bool* writesHidden, std::map<std::string, std::string>* readOnlyCalls,
                      std::vector<FunctionFacts::OutCall>* outCalls, std::vector<std::string>* all,
-                     SelfUse selfUse) {
+                     SelfUse selfUse, FunctionFacts* cStrings) {
   // Mönstret (beroende kod) klassas inte; instanserna klassas var för sig.
   if (fd.isTemplated()) return "template pattern (classified per instantiation)";
   if (isInterfaceContract(fd)) {
@@ -10341,6 +10428,11 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
     if (writesHidden != nullptr) *writesHidden = effects.writesHidden;
     if (readOnlyCalls != nullptr) *readOnlyCalls = std::move(effects.readOnlyCalls);
     if (outCalls != nullptr && init.cfg) *outCalls = std::move(init.conditions);
+    if (cStrings != nullptr) {
+      cStrings->cStringParams = std::move(effects.cStringParams);
+      cStrings->cStringCalls = std::move(effects.cStringCalls);
+      cStrings->cStringForwards = std::move(effects.cStringForwards);
+    }
   }
   return r;
 }

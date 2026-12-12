@@ -270,6 +270,24 @@ struct FunctionFacts {
   // funktion i en annan enhet behålls (`what` inleder skälet). Godkänt bara om
   // den anropade har index i keptOwners.
   std::vector<OutCall> keptCalls;
+  // STN-170: `const char*` parameters (index -> name) that the
+  // function uses as C strings (written out, or handed on to such a
+  // parameter): every caller must pass a C string whose source Stone knows.
+  // The caller's side: cStringCalls are the arguments for a `const char*`
+  // parameter of the program's own that are no known source (`what` begins
+  // the reason; rejected only if the callee needs a C string there), and
+  // cStringForwards the parameters of the caller handed on as such an
+  // argument (the caller needs a C string there if the callee does).
+  std::map<unsigned, std::string> cStringParams;
+  std::vector<OutCall> cStringCalls;
+  struct CStringForward {
+    std::string usr;
+    unsigned index = 0;  // the callee's parameter
+    unsigned param = 0;  // the caller's parameter
+    std::string name;
+    bool operator==(const CStringForward&) const = default;
+  };
+  std::vector<CStringForward> cStringForwards;
   std::string contractFor;    // gränssnittskontrakt (PORK_INTERFACE_CONTRACT): metodens usr
   bool declContract = false;  // metod med egna PORK_PRE/PORK_POST i kroppen
   // --flow (Bronze steg 1): kroppen som flödesgraf. nullopt = inte begärd/betrodd.

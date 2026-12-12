@@ -44,8 +44,9 @@ int caller(int w, int h) { return area_logged(w, h); }
 
 // --- underkänns ---
 
+// a parameter: every caller must give a C string (9zh).
 // rules: STN-170
-// expect: not-stone: inserts a value of type const char * into std::cout (STN-170
+// expect: stone: assuming output std::cout; requires C string 's'
 void c_string(const char* s) { std::cout << s << '\n'; }
 
 // x is a value parameter that nothing borrows: the call cannot see it (STN-20).

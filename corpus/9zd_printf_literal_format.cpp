@@ -5,6 +5,7 @@
 // text (a literal, c_str()). puts takes such a C string, putchar a number.
 // std-trust: builtin
 
+#include <array>
 #include <cstdio>
 #include <string>
 
@@ -43,8 +44,9 @@ void wrong_width(long x) { std::printf("%d\n", x); }
 // expect: not-stone: %n
 void counts_written(int* where) { std::printf("abc%n", where); }
 
+// A parameter for %s: the caller must give a C string (9zh).
 // rules: STN-170
-// expect: not-stone: which its conversion does not take
+// expect: stone: assuming output printf; requires C string 'text'
 void unknown_text(const char* text) { std::printf("%s\n", text); }
 
 // rules: STN-170
@@ -60,8 +62,13 @@ void missing_argument() { std::printf("%d %d\n", 1); }
 void to_stdin(int x) { std::fprintf(stdin, "%d\n", x); }
 
 // rules: STN-170
-// expect: not-stone: whose text is not known to end
+// expect: stone: assuming output puts; requires C string 'text'
 void puts_pointer(const char* text) { std::puts(text); }
+
+// The bytes of an array have no terminator that Stone knows.
+// rules: STN-170
+// expect: not-stone: whose text is not known to end
+void puts_bytes(const std::array<char, 4>& bytes) { std::puts(bytes.data()); }
 
 // rules: STN-170, STN-21
 // expect: not-stone: side effect inside expression

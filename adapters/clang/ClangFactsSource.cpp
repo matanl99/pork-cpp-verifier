@@ -884,7 +884,7 @@ class Visitor : public RecursiveASTVisitor<Visitor> {
       std::vector<std::string> rules;
       f.local = checkFunction(*fd, trust_, f.callees, f.assumedTypes, &f.dispatchCalls, &loans_.summaries,
                               &f.writesHidden, &f.readOnlyCalls, &f.outCalls, loans_.allReasons ? &rules : nullptr,
-                              selfUse);
+                              selfUse, &f);
       f.reasons.insert(f.reasons.end(), rules.begin(), rules.end());
     } else if (!f.trusted && loans_.allReasons) {
       // The preprocessor rejected it: the rules run only for the list, with

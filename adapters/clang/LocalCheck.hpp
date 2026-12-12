@@ -34,7 +34,9 @@ Reason checkFunction(const clang::FunctionDecl& fd, const TrustList& trust,
                      std::map<std::string, std::string>* readOnlyCalls = nullptr,
                      std::vector<pork::FunctionFacts::OutCall>* outCalls = nullptr,
                      std::vector<std::string>* all = nullptr,
-                     SelfUse selfUse = SelfUse::unknown);
+                     SelfUse selfUse = SelfUse::unknown,
+                     pork::FunctionFacts* cStrings = nullptr);
+// `cStrings`: gets cStringParams, cStringCalls and cStringForwards.
 // `selfUse`: what the loan model says the method does with *this. A method of
 // a class that only bad fields keep from being an object type, which does not
 // touch them, is checked as if they were not there when it writes nothing in

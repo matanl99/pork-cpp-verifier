@@ -65,6 +65,7 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
       std::swap(f.path, in->path);
     }
 
+  propagateCStringParams(*facts);
   auto verdict = classify(*facts, trust, source.hiddenCode());
   // --reasons-out: every reason, from the Stone verdicts (docs/reasons.md).
   if (reasonsJson != nullptr) *reasonsJson = pork::reasonsJson(*facts, verdict, trust, source.hiddenCode());
