@@ -26,6 +26,7 @@
 #include "Assumptions.hpp"
 
 #include <clang/AST/Attr.h>
+#include <clang/AST/FormatString.h>
 #include <clang/AST/ParentMap.h>
 #include <clang/AST/ParentMapContext.h>
 #include <clang/AST/RecursiveASTVisitor.h>
@@ -7506,7 +7507,107 @@ class Checker {
     return std::nullopt;
   }
 
+  // printf, fprintf, puts and putchar of the C library.
+  static std::string cOutputName(const FunctionDecl& fd) {
+    if (!inSystemHeader(fd) || fd.getIdentifier() == nullptr) return "";
+    const DeclContext* dc = fd.getDeclContext()->getRedeclContext();
+    if (!dc->isTranslationUnit() && !(dc->isNamespace() && cast<NamespaceDecl>(dc)->getName() == "std")) return "";
+    StringRef n = fd.getName();
+    if (n == "printf" || n == "fprintf" || n == "puts" || n == "putchar") return n.str();
+    return "";
+  }
+
+  // STN-170: printf and fprintf(stdout|stderr) with an ordinary string
+  // literal as the format, which clang's format analysis reads: every
+  // conversion takes one argument whose type matches it exactly (or after
+  // the default promotions), no %n (it writes), no %p, no `*` and no
+  // positional arguments, and %s only with a C string of known text
+  // (cStringSource). puts takes such a C string, putchar a number. Each
+  // argument is read; the call writes the output and nothing else, so it
+  // must have the right to a side effect.
+  Reason cOutput(const CallParts& c, const std::string& name, bool effectHere) {
+    if (!effectHere) return "side effect inside expression: call to '" + name + "' writes output";
+    auto readArg = [&](const Expr* a) -> Reason {
+      markRead(a);
+      return expr(a);
+    };
+    if (name == "putchar") {
+      if (c.args.size() != 1) return "'putchar' with " + std::to_string(c.args.size()) + " arguments";
+      if (auto r = readArg(c.args[0])) return r;
+    } else if (name == "puts") {
+      if (c.args.size() != 1 || !cStringSource(c.args[0]))
+        return std::string("'puts' of a C string whose text is not known to end (STN-170: a literal or c_str())");
+      if (auto r = readArg(c.args[0])) return r;
+    } else {
+      unsigned i = 0;
+      if (name == "fprintf") {
+        if (c.args.empty() || !standardFile(c.args[0]))
+          return std::string("'fprintf' to a FILE* other than stdout and stderr (STN-170)");
+        i = 1;
+      }
+      const auto* lit = i < c.args.size() ? dyn_cast<StringLiteral>(c.args[i]->IgnoreParenImpCasts()) : nullptr;
+      if (lit == nullptr || !lit->isOrdinary())
+        return "'" + name + "' without a literal format string (STN-170)";
+      ++i;
+      struct Spec {
+        analyze_format_string::ArgType type;
+        bool string;
+      };
+      struct Handler : analyze_format_string::FormatStringHandler {
+        ASTContext& ctx;
+        std::vector<Spec> specs;
+        std::string bad;
+        explicit Handler(ASTContext& c) : ctx(c) {}
+        bool HandleInvalidPrintfConversionSpecifier(const analyze_printf::PrintfSpecifier&, const char*, unsigned) override {
+          bad = "an invalid conversion";
+          return false;
+        }
+        void HandleIncompleteSpecifier(const char*, unsigned) override { bad = "an incomplete conversion"; }
+        void HandleNullChar(const char*) override { bad = "a null character"; }
+        bool HandlePrintfSpecifier(const analyze_printf::PrintfSpecifier& fs, const char*, unsigned,
+                                   const TargetInfo&) override {
+          using CS = analyze_format_string::ConversionSpecifier;
+          CS::Kind k = fs.getConversionSpecifier().getKind();
+          if (fs.usesPositionalArg()) bad = "a positional argument";
+          else if (fs.getFieldWidth().getHowSpecified() == analyze_format_string::OptionalAmount::Arg ||
+                   fs.getPrecision().getHowSpecified() == analyze_format_string::OptionalAmount::Arg)
+            bad = "a width or precision from an argument ('*')";
+          else if (k == CS::nArg) bad = "%n (it writes through a pointer)";
+          else if (k == CS::pArg) bad = "%p";
+          if (!bad.empty()) return false;
+          if (!fs.consumesDataArgument()) return true;
+          specs.push_back({fs.getArgType(ctx, false), k == CS::sArg});
+          return true;
+        }
+      };
+      ASTContext& ctx = c.callee->getASTContext();
+      Handler h(ctx);
+      StringRef text = lit->getString();
+      analyze_format_string::ParsePrintfString(h, text.begin(), text.end(), ctx.getLangOpts(), ctx.getTargetInfo(),
+                                               false);
+      if (!h.bad.empty()) return "'" + name + "' with " + h.bad + " in the format (STN-170)";
+      if (h.specs.size() != c.args.size() - i)
+        return "'" + name + "' with " + std::to_string(c.args.size() - i) + " arguments for " +
+               std::to_string(h.specs.size()) + " conversions (STN-170)";
+      for (std::size_t k = 0; k < h.specs.size(); ++k, ++i) {
+        const Expr* a = c.args[i];
+        if (!h.specs[k].type.isValid()) return "'" + name + "' with a conversion of unknown type (STN-170)";
+        auto m = h.specs[k].type.matchesType(ctx, a->getType());
+        bool ok = m == analyze_format_string::ArgType::Match || m == analyze_format_string::ArgType::MatchPromotion;
+        if (h.specs[k].string) ok = ok && cStringSource(a);
+        else ok = ok && !a->getType()->isPointerType() && a->getType()->isScalarType();
+        if (!ok)
+          return "argument " + std::to_string(i + 1) + " of '" + name + "' has type " + a->getType().getAsString() +
+                 ", which its conversion does not take (STN-170: matching scalars, %s with a literal or c_str())";
+        if (auto r = readArg(a)) return r;
+      }
+    }
+    callees_.emplace("output:" + name, Callee{name, "output " + name, true, ""});
+    return std::nullopt;
+  }
+
   Reason callWith(const CallParts& c, bool effectHere) {
+    if (std::string out = cOutputName(*c.callee); !out.empty()) return cOutput(c, out, effectHere);
     if (auto r = forOverwrite(*c.callee)) return r;
     if (auto r = formatArguments(c)) return r;
     std::size_t before = handedOver_.size();

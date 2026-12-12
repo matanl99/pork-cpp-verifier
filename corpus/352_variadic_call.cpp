@@ -9,8 +9,10 @@
 
 extern "C" void my_log(const char* fmt, ...);
 
-// rules: STN-5
-// expect: not-stone: calls the variadic function 'printf' (the arguments for '...' have no declared types)
+// printf reads its format with clang's format analysis; %s with an
+// int does not match.
+// rules: STN-5, STN-170
+// expect: not-stone: argument 2 of 'printf' has type int, which its conversion does not take
 void bad_s(int v) {
   std::printf("%s\n", v);
 }
@@ -22,8 +24,9 @@ int caller(int v) {
   return v;
 }
 
-// rules: STN-5
-// expect: not-stone: calls the variadic function 'printf' (the arguments for '...' have no declared types)
+// a literal format whose conversions match their arguments.
+// rules: STN-5, STN-170
+// expect: stone: assuming output printf
 void right_format(int v) {
   std::printf("%d\n", v);
 }
