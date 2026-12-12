@@ -3801,9 +3801,23 @@ class Checker {
     return Reason(std::nullopt);
   }
 
+  // as in oneEffectCall, an accessor whose result is only
+  // read (`v.begin()` handed to std::accumulate) is a read of its object
+  // in an inserted value too.
+  void markReadAccesses(const Expr* e) {
+    std::function<void(const Stmt*)> find = [&](const Stmt* s) {
+      if (s == nullptr || isa<LambdaExpr>(s)) return;
+      if (const auto* c = dyn_cast<CallExpr>(s); c != nullptr && mayHaveEffect(c->getDirectCallee()) && readAccess(*c))
+        readCalls_.insert(c);
+      for (const Stmt* k : s->children()) find(k);
+    };
+    find(e);
+  }
+
   Reason outputStatement(const OutputChain& c) {
     for (const OutputStep& step : c.steps) {
       const Expr* a = step.inserted;
+      markReadAccesses(a);
       // STN-171 (2b): `out << in.rdbuf();` kopierar resten av en lokal
       // inström. Bara som enda insättning, och pekaren lämnar aldrig
       // uttrycket. `in` är en lokal av en annan typ än varje utström, så
@@ -4288,6 +4302,15 @@ class Checker {
     if (!fd->getASTContext().getSourceManager().isInSystemHeader(fd->getLocation())) return false;
     if (const auto* md = dyn_cast<CXXMethodDecl>(fd)) {
       if (!md->isInstance() || md->isVirtual()) return false;
+      // [range.access]: std::ranges::begin(r), end, cbegin, cend
+      // (customization point objects) give an iterator into r, as
+      // std::begin(r) (std.txt `free begin ...: access`).
+      if (md->getOverloadedOperator() == OO_Call) {
+        std::string cls = md->getParent()->getQualifiedNameAsString();
+        for (const char* cpo : {"_Begin", "_End", "_CBegin", "_CEnd"})
+          if (cls == std::string("std::ranges::__access::") + cpo || cls == std::string("std::ranges::__cust_access::") + cpo)
+            return true;
+      }
     } else {
       // A free function: its arguments are only the object (std::begin(c)).
       for (const ParmVarDecl* p : fd->parameters())
@@ -4319,7 +4342,9 @@ class Checker {
         if (!ce->getConstructor()->isCopyOrMoveConstructor()) return false;
       } else if (const auto* bo = dyn_cast<BinaryOperator>(p)) {
         return bo->isComparisonOp() || bo->getOpcode() == BO_Sub;
-      } else if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(p)) {
+      } else if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(p);
+                 oc != nullptr && !(oc->getOperator() == OO_Call && oc->getDirectCallee() != nullptr &&
+                                    !niebloid(*oc->getDirectCallee()).empty())) {
         const FunctionDecl* f = oc->getDirectCallee();
         if (f == nullptr || !f->getASTContext().getSourceManager().isInSystemHeader(f->getLocation())) return false;
         switch (oc->getOperator()) {
@@ -4331,8 +4356,12 @@ class Checker {
         }
       } else if (const auto* call = dyn_cast<CallExpr>(p)) {
         const FunctionDecl* f = call->getDirectCallee();
-        return f != nullptr && !isa<CXXMethodDecl>(f) && call->getCallee() != child &&
-               f->getASTContext().getSourceManager().isInSystemHeader(f->getLocation()) && types_.libraryReads(*f);
+        // A std function that only reads, and no argument that can run code
+        // writing what it is given (STN-153, STN-156): `count_if(b, e, f)`
+        // with f taking `int&` writes through the iterators.
+        // A niebloid (std::ranges::distance) is a free function too.
+        return f != nullptr && (!isa<CXXMethodDecl>(f) || !niebloid(*f).empty()) && call->getCallee() != child &&
+               f->getASTContext().getSourceManager().isInSystemHeader(f->getLocation()) && readingStdCall(*call, *f);
       } else if (!isa<ParenExpr, MaterializeTemporaryExpr, CXXBindTemporaryExpr, ExprWithCleanups>(p)) {
         return false;
       }
@@ -6813,7 +6842,11 @@ class Checker {
     for (unsigned i = 0; i < c.args.size(); ++i) {
       if (literalArg(c, i)) continue;
       // std::begin(v) som v.begin() (STN-78): det fria anropets behållare läses.
-      Mode m = i == 0 && c.object == nullptr && c.call != nullptr && readCalls_.contains(c.call)
+      // std::ranges::begin(v) likewise (the object is the
+      // customization point object, the range its first argument).
+      bool freeForm = c.object == nullptr || (isa_and_nonnull<CXXOperatorCallExpr>(c.call) &&
+                                              llvm::cast<CXXOperatorCallExpr>(c.call)->getOperator() == OO_Call);
+      Mode m = i == 0 && freeForm && c.call != nullptr && readCalls_.contains(c.call)
                    ? Mode::constRef
                    : paramMode(*c.callee, i);
       // STN-170: std::format and the print functions take their arguments as

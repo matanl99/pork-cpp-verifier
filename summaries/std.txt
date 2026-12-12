@@ -303,6 +303,8 @@ free is_sorted(range,...) binary_search(range,...) : reads
 # [range.prim.size], [range.prim.ssize], [range.prim.empty]: ranges::size,
 # ranges::ssize och ranges::empty läser intervallet och ger ett tal eller en bool.
 free size(range,...) ssize(range,...) empty(range,...) : reads
+# [range.iter.op.distance]: ranges::distance(r) counts the range.
+free distance(range,...) : reads
 free copy(range,...) copy_if(range,...) copy_backward(range,...) move(range,...) move_backward(range,...) : default
 free equal(range,range,...) : default
 # [alg.transform] p8: "result may be equal to first1 or first2"; in a
@@ -349,16 +351,20 @@ free from_chars to_chars : default interval(0,1) resultIn(0)
 # [iterator.operations] (distance): läser [first, last), skriver inget,
 # resultatet är ett tal eller en bool.
 free count count_if all_of any_of none_of is_sorted binary_search distance : reads interval(0,1)
-# [accumulate]: resultatet byggs ur init och elementen (init + *i) och kan
-# bära lån, så raden ger bara roller.
-free iota accumulate : default interval(0,1)
-# [reduce], [inner.product], [alg.permutation.generators], [alg.is.permutation]:
-# like accumulate, the result is built from init and the elements. Only the
-# forms without an execution policy (the first argument is an iterator).
-# inner_product and is_permutation read first2 alone.
-free reduce(iterator,...) inner_product : default interval(0,1)
-free is_permutation : reads interval(0,1)
+# [numeric.iota]: iota writes ++value into each element of [first, last).
+free iota : default interval(0,1)
+# [accumulate], [reduce], [inner.product]: they read [first, last)
+# (and first2) and write nothing through them; the operation shall not
+# modify the elements ([accumulate]/1). The result is built from init and
+# the elements (init + *i) and may carry loans: with `reads` the result
+# borrows what the arguments reach, as with `default`. Only the forms
+# without an execution policy (the first argument is an iterator).
+# inner_product reads first2 alone.
+free accumulate : reads interval(0,1)
+free reduce(iterator,...) inner_product : reads interval(0,1)
+# [alg.permutation.generators]: they permute [first, last) in place.
 free next_permutation prev_permutation : default interval(0,1)
+free is_permutation : reads interval(0,1)
 # [partial.sum] p1, [adjacent.difference] p1: "result may be equal to first",
 # no other position in [first, last).
 free partial_sum adjacent_difference : default interval(0,1) sameAs(0,2)

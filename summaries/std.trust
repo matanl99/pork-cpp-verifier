@@ -853,6 +853,15 @@ std::ranges::is_heap_until
 std::ranges::minmax
 std::ranges::find_end
 std::ranges::empty
+# [range.iter.op.distance]: counts [first, last) or the range.
+std::ranges::distance
+# [range.access]: ranges::begin(r) and ranges::end(r) give an iterator into
+# r, as std::begin(r) (std.txt `free begin ...: access`; the loan model
+# follows the iterator).
+std::ranges::begin
+std::ranges::end
+std::ranges::cbegin
+std::ranges::cend
 # [utility.unreachable]: reaching it is undefined; Silver has to prove it is
 # not reached (until it translates it, not silver).
 std::unreachable

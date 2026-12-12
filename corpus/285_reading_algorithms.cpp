@@ -52,9 +52,9 @@ bool ranges_any(const H& h) { return std::ranges::any_of(h.s, [](const auto& v) 
 
 // --- avvisas ------------------------------------------------------------------
 
-// accumulate: resultatet byggs ur init och elementen, raden ger bara roller.
+// accumulate läser intervallet (`reads`); resultatet är ett tal.
 // rules: STN-153
-// expect: not-stone: writable view through a const std::span<int>
+// expect: stone: assuming std::accumulate
 int accumulate(const H& h) { return std::accumulate(h.s.begin(), h.s.end(), 0); }
 
 // Predikatet skriver genom sin int&-parameter.
