@@ -1,0 +1,63 @@
+// Silver: recognising std types and paths in the C translation
+// (CStdTypes.cpp): which std class template a type is, its arguments, and
+// whether an expression is a stable path.
+#pragma once
+
+#include <clang/AST/DeclTemplate.h>
+#include <clang/AST/Expr.h>
+#include <clang/AST/Type.h>
+#include <llvm/ADT/StringRef.h>
+
+#include <cstddef>
+#include <string>
+#include <vector>
+
+namespace pork::ctranslate {
+
+using namespace clang;
+
+const Expr* strip(const Expr* e);
+const ClassTemplateSpecializationDecl* optionalSpec(const CXXRecordDecl* rd);
+const ClassTemplateSpecializationDecl* optionalSpec(QualType t);
+const ClassTemplateSpecializationDecl* namedSpec(const CXXRecordDecl* rd, llvm::StringRef name);
+const ClassTemplateSpecializationDecl* expectedSpec(QualType t);
+const ClassTemplateSpecializationDecl* unexpectedSpec(QualType t);
+const ClassTemplateSpecializationDecl* uniqueSpec(QualType t);
+const ClassTemplateSpecializationDecl* tupleSpec(const CXXRecordDecl* rd);
+const ClassTemplateSpecializationDecl* tupleSpec(QualType t);
+std::vector<QualType> tupleElements(const ClassTemplateSpecializationDecl& spec);
+std::string tupleField(const ClassTemplateSpecializationDecl& spec, std::size_t i);
+const ClassTemplateSpecializationDecl* vectorSpec(const CXXRecordDecl* rd);
+const ClassTemplateSpecializationDecl* vectorSpec(QualType t);
+const ClassTemplateSpecializationDecl* stdArraySpec(QualType t);
+const ClassTemplateSpecializationDecl* stringSpec(const CXXRecordDecl* rd);
+const ClassTemplateSpecializationDecl* stringSpec(QualType t);
+const ClassTemplateSpecializationDecl* viewSpec(QualType t);
+const CXXRecordDecl* pathDecl(QualType t);
+const ClassTemplateSpecializationDecl* dequeSpec(const CXXRecordDecl* rd);
+const ClassTemplateSpecializationDecl* dequeSpec(QualType t);
+const ClassTemplateSpecializationDecl* listSpec(const CXXRecordDecl* rd);
+bool forwardList(QualType t);
+const ClassTemplateSpecializationDecl* listSpec(QualType t);
+const ClassTemplateSpecializationDecl* sequenceSpec(const CXXRecordDecl* rd);
+const ClassTemplateSpecializationDecl* sequenceSpec(QualType t);
+const ClassTemplateSpecializationDecl* assocSpec(QualType t);
+bool assocOrdered(const ClassTemplateSpecializationDecl& spec);
+bool assocIsMap(const ClassTemplateSpecializationDecl& spec);
+bool assocIterType(QualType t);
+const ClassTemplateSpecializationDecl* iterSpec(QualType t);
+const Expr* withoutBaseCasts(const Expr* e);
+bool stablePath(const Expr* e);
+const ClassTemplateSpecializationDecl* priorityQueueSpec(const CXXRecordDecl* rd);
+std::string sequenceName(const ClassTemplateSpecializationDecl& spec);
+const ClassTemplateSpecializationDecl* variantSpec(const CXXRecordDecl* rd);
+const ClassTemplateSpecializationDecl* variantSpec(QualType t);
+std::string memberName(const CXXMethodDecl& md);
+QualType optionalValue(const ClassTemplateSpecializationDecl& spec);
+bool isOrdering(QualType t);
+bool isLiteralZero(QualType t);
+bool isNullopt(QualType t);
+bool thisPointerField(const Expr* e);
+bool isPath(const Expr* e);
+
+}  // namespace pork::ctranslate

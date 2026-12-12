@@ -75,6 +75,7 @@ add_library(pork_clang STATIC
   adapters/clang/OwnerOrigins.cpp
   adapters/clang/LoanCheck.cpp
   adapters/clang/CTranslate.cpp
+  adapters/clang/CStdTypes.cpp
   adapters/clang/FlowBuild.cpp
   adapters/clang/ClangFactsSource.cpp)
 target_include_directories(pork_clang PUBLIC adapters/clang)
