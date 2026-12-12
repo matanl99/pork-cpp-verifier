@@ -8798,11 +8798,29 @@ class Checker {
         unsigned first = isa<CXXOperatorCallExpr>(call) && isa<CXXMethodDecl>(f) ? 1 : 0;
         for (unsigned i = first; i < call->getNumArgs(); ++i)
           if (call->getArg(i) == cur)
-            return i - first < f->getNumParams() && f->getParamDecl(i - first)->getType().isConstQualified();
+            return (i - first < f->getNumParams() && f->getParamDecl(i - first)->getType().isConstQualified()) ||
+                   positionCopy(*call, *f, i - first);
         return false;
       }
       return false;
     }
+  }
+
+  // STN-123: a copy of a const iterator given as the position of a std
+  // member function of a container that is not const (`c.erase(it)`,
+  // `c.insert(it, x)`; `position`, or `range` for every iterator, in
+  // std.txt). The function uses it only to find the place; what it writes, it
+  // writes through the container, which already gives write access.
+  bool positionCopy(const CallExpr& call, const FunctionDecl& f, unsigned k) const {
+    const auto* mc = dyn_cast<CXXMemberCallExpr>(&call);
+    const auto* md = dyn_cast<CXXMethodDecl>(&f);
+    if (mc == nullptr || md == nullptr || !md->isInstance() || md->isConst() ||
+        !f.getASTContext().getSourceManager().isInSystemHeader(f.getLocation()))
+      return false;
+    const Expr* object = mc->getImplicitObjectArgument();
+    if (object == nullptr || object->getType().getNonReferenceType().isConstQualified()) return false;
+    auto [position, range] = types_.positionArgs(f);
+    return (position && k == 0) || range;
   }
 
   // STN-123: en kopia av ett const-objekt av en skrivbar vytyp till något som

@@ -2417,6 +2417,11 @@ access through a const std::span<unsigned int>`);
 local, a structured binding, a by-value parameter, a field, a return value,
 an assignment (`copy of a const std::span<unsigned int> gives write access`);
 a const local or a const by-value parameter keeps the rule for the copy;
+a copy given as the position of a std member function of a container that
+is not const (`c.erase(it)`, `c.insert(it, x)`; `position` or `range` in
+summaries/std.txt) is allowed: the function writes through the container,
+which already gives write access, and the loan model checks that the
+position points into it;
 (d) it shall not be passed by reference to a std function or an implicit
 member function, which may copy it or write through it (`passes a const
 std::span<unsigned int> to 'std::ranges::fill', which may copy it or write

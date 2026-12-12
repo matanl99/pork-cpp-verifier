@@ -53,7 +53,11 @@ TEST(LoanSummariesTest, InsertionThatInvalidatesOnlyIterators) {
   }
   // Mitt i en deque, och skrivning av ett befintligt element: vanlig rad.
   EXPECT_FALSE(find(s, Cat::owner, "std::deque::insert", "insert", {true})->invalidatesIterators);
-  EXPECT_FALSE(find(s, Cat::owner, "std::unordered_map::insert_or_assign", "insert_or_assign", {false}));
+  // insert_or_assign writes an existing element: writeAccess, not insert.
+  auto ioa = find(s, Cat::owner, "std::unordered_map::insert_or_assign", "insert_or_assign", {false});
+  ASSERT_TRUE(ioa);
+  EXPECT_EQ(ioa->effect, LoanEffect::writeAccess);
+  EXPECT_FALSE(ioa->invalidatesIterators);
   EXPECT_EQ(s.parse("owner f : default invalidatesIterators\n", "f").error(),
             "f:1: invalidatesIterators needs the effect insert");
 }

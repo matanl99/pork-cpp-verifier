@@ -131,6 +131,14 @@ owner std::set::insert std::set::emplace : insert insertsArguments
 owner std::multiset::insert std::multiset::emplace : insert insertsArguments
 owner std::map::insert(iterator,...) : insert position insertsArguments
 owner std::map::emplace_hint(iterator,...) std::map::try_emplace(iterator,...) : insert position insertsArguments pairArguments
+# [map.modifiers]: insert_or_assign(k, obj) inserts pair(k, obj) when
+# the key is absent, and otherwise assigns obj to the mapped value of the
+# existing element, which ends what that value held: writeAccess (every loan
+# into the map ends; more cautious than needed for the other elements). The
+# result is a position in the map and holds nothing of the arguments.
+# [unord.map.modifiers]: the same, and an insertion may rehash.
+owner std::map::insert_or_assign std::unordered_map::insert_or_assign : writeAccess insertsArguments pairArguments
+owner std::map::insert_or_assign(iterator,...) std::unordered_map::insert_or_assign(iterator,...) : writeAccess position insertsArguments pairArguments
 owner std::multimap::insert(iterator,...) : insert position insertsArguments
 owner std::multimap::emplace_hint(iterator,...) : insert position insertsArguments pairArguments
 owner std::set::insert(iterator,...) std::set::emplace_hint(iterator,...) : insert position insertsArguments
@@ -154,7 +162,7 @@ owner std::forward_list::sort std::forward_list::reverse : insert keepsElements
 # ogiltigförklarar iteratorer men inte referenser eller pekare till element,
 # och insert, emplace, try_emplace, operator[], reserve och rehash kan
 # rehasha ([unord.req], "rehashing ... may occur"). insert_or_assign skriver
-# ett befintligt element och får ingen rad.
+# ett befintligt element och får ingen sådan rad (writeAccess, vid map ovan).
 owner std::deque::push_back std::deque::push_front : insert copies insertsArguments keepsValues invalidatesIterators
 owner std::deque::emplace_back std::deque::emplace_front : insert insertsArguments keepsValues invalidatesIterators
 owner std::unordered_map::insert : insert insertsArguments invalidatesIterators
