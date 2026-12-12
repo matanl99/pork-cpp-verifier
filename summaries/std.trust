@@ -290,6 +290,15 @@ std::operator""ns
 std::operator""i
 std::operator""if
 std::operator""il
+# The integer forms of the duration operators are templates over the
+# literal's characters (`2s` is operator""s<'2'>) and keep the name of their
+# namespace.
+std::chrono_literals::operator""h
+std::chrono_literals::operator""min
+std::chrono_literals::operator""s
+std::chrono_literals::operator""ms
+std::chrono_literals::operator""us
+std::chrono_literals::operator""ns
 
 # --- Algoritmer (lambdor: bara överlagringar med `calls` i std.txt) -------
 std::sort
