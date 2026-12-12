@@ -1,5 +1,5 @@
 // STN-188: a composition root, a local of a polymorphic class that borrows
-// earlier locals of the same block as ports. While the root
+// earlier locals of its block or an enclosing one as ports. While the root
 // lives the borrowed locals are not used (a const port lets them be read), and the root keeps no other borrow.
 // Each case is its own function: the rule is not only for main.
 
@@ -251,14 +251,15 @@ int root_used_while_chained() {
 
 // A temporary would dangle.
 // rules: STN-188
-// expect: not-stone: each reference argument of its constructor shall name a local declared alone before it in the same block
+// expect: not-stone: each reference argument of its constructor shall name a local declared alone before it in its block or an enclosing one
 int temporary_port() {
   Capped a(Limits{});
   return a.run(1);
 }
 
+// An adapter of an enclosing block outlives the root (corpus 551).
 // rules: STN-188
-// expect: not-stone: each reference argument of its constructor shall name a local declared alone before it in the same block
+// expect: stone: assuming dispatch Sink::put, dispatch Source::take
 int adapter_in_outer_block() {
   Last out;
   {
@@ -269,7 +270,7 @@ int adapter_in_outer_block() {
 }
 
 // rules: STN-188
-// expect: not-stone: each reference argument of its constructor shall name a local declared alone before it in the same block
+// expect: not-stone: each reference argument of its constructor shall name a local declared alone before it in its block or an enclosing one
 int adapter_as_parameter(Counter& in) {
   Last out;
   Pipe pipe(in, out);

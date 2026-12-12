@@ -190,21 +190,21 @@ class ViewedThroughBase final : public ViewBase {
   Screen& s_;
 };
 // rules: STN-188
-// expect: not-stone: local variable 'n' is no composition root: each reference argument of its constructor shall name a local declared alone before it in the same block (STN-188)
+// expect: not-stone: local variable 'n' is no composition root: each reference argument of its constructor shall name a local declared alone before it in its block or an enclosing one (STN-188)
 int viewed() {
   Term t;
   Viewed n("Idle", t);
   return n.show();
 }
 // rules: STN-188
-// expect: not-stone: local variable 'n' is no composition root: each reference argument of its constructor shall name a local declared alone before it in the same block (STN-188)
+// expect: not-stone: local variable 'n' is no composition root: each reference argument of its constructor shall name a local declared alone before it in its block or an enclosing one (STN-188)
 int referred() {
   Term t;
   Referred n("Idle", t);
   return n.show();
 }
 // rules: STN-188
-// expect: not-stone: local variable 'n' is no composition root: each reference argument of its constructor shall name a local declared alone before it in the same block (STN-188)
+// expect: not-stone: local variable 'n' is no composition root: each reference argument of its constructor shall name a local declared alone before it in its block or an enclosing one (STN-188)
 int viewed_through_base() {
   Term t;
   ViewedThroughBase n("Idle", t);

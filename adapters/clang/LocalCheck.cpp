@@ -12486,7 +12486,7 @@ static std::expected<std::set<const VarDecl*>, std::string> compositionRoots(con
       return rule("local variable " + name + " is no composition root: " + *w);
     if (!rootLoans(*form))
       return rule("local variable " + name + " is no composition root: each reference argument of its "
-                  "constructor shall name a local declared alone before it in the same block");
+                  "constructor shall name a local declared alone before it in its block or an enclosing one");
     // Defined in another unit: the whole program checks it (rootConstructors).
     if (form->construct->getConstructor()->getDefinition() != nullptr)
       if (auto w = rootConstructorProblem(*form->construct->getConstructor()))
@@ -12530,7 +12530,9 @@ static std::expected<std::set<const VarDecl*>, std::string> compositionRoots(con
       SourceManager& sm = ctx.getSourceManager();
       for (const DeclRefExpr* d : refs.refs) {
         if (lendings.contains(d)) continue;
-        bool during = !sm.isBeforeInTranslationUnit(d->getBeginLoc(), f.decl->getBeginLoc());
+        // The root lives from its declaration to the end of its block.
+        bool during = !sm.isBeforeInTranslationUnit(d->getBeginLoc(), f.decl->getBeginLoc()) &&
+                      sm.isBeforeInTranslationUnit(d->getBeginLoc(), f.block->getEndLoc());
         std::string local = "'" + l.local->getNameAsString() + "'", root = "'" + f.root->getNameAsString() + "'";
         if (during && (l.writable || !passingUse(*d, ctx, types, true)))
           return rule("uses " + local + " while the composition root " + root + " borrows it" +

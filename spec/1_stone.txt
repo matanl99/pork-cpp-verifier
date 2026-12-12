@@ -292,8 +292,9 @@ A local of a polymorphic class whose fields (also in its bases) are value
 types or references (ports), not abstract, with a virtual destructor or
 final, no virtual base and not std's, shall be allowed when it is made by a
 constructor whose every reference argument names a local declared alone,
-before it, directly in the same block (not a parameter, a temporary or a
-local of an outer block): `FileReader reader; Service service(reader);`.
+directly in the root's block or an enclosing block of the same function
+(not across a lambda), before the statement that holds the root (not a
+parameter or a temporary): `FileReader reader; Service service(reader);`.
 A parameter `const T&`, T a class that is not polymorphic or a number,
 holding no reference, pointer, view, iterator or std::function (also in
 its fields, bases and std type arguments: std::string, std::vector<int>),
@@ -309,8 +310,8 @@ checks it, and a root whose constructor has no definition in the analysed
 sources is rejected. A local is lent to at most one port through a
 reference to non-const, and then not also through a reference to const
 (`Service s(x, x)` is rejected). While the root
-lives (from its declaration to the end of the block, where it is destroyed
-before the locals it borrows), a local lent through a reference to non-const
+lives (from its declaration to the end of its block, where it is destroyed
+before the locals it borrows; after that block they are free again), a local lent through a reference to non-const
 is not used at all, and one lent only through references to const is only
 read (a const member function returning a value, a field read). Before the
 root, a lent local is only used in ways that keep no borrow: a member

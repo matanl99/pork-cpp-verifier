@@ -159,8 +159,36 @@ inline bool copiedValueParam(const CXXConstructorDecl& ctor, const ParmVarDecl& 
   return borrowFree(t) && rootHoldsOnlyPorts(*ctor.getParent());
 }
 
+// Is v declared alone directly in the root's block or in an enclosing block
+// of the same function, before the statement that holds the root? Such a
+// local outlives the root (it is destroyed after the root's block ends). A
+// lambda body is a boundary.
+inline bool declaredBefore(const RootForm& form, const VarDecl& v) {
+  ASTContext& ctx = v.getASTContext();
+  const Stmt* child = form.decl;
+  const Stmt* block = form.block;
+  for (int depth = 0; depth < 64; ++depth) {
+    if (const auto* cs = dyn_cast<CompoundStmt>(block)) {
+      for (const Stmt* st : cs->body()) {
+        if (st == child) break;
+        if (const auto* ds = dyn_cast<DeclStmt>(st); ds != nullptr && ds->isSingleDecl() && ds->getSingleDecl() == &v)
+          return true;
+      }
+    }
+    // Up to the next enclosing statement; stop at the function or a lambda
+    // (a lambda body's parent is its call operator, a declaration).
+    DynTypedNodeList parents = ctx.getParents(*block);
+    if (parents.size() != 1) return false;
+    const Stmt* up = parents[0].get<Stmt>();
+    if (up == nullptr || isa<LambdaExpr>(up)) return false;
+    child = block;
+    block = up;
+  }
+  return false;
+}
+
 // The locals passed to the constructor's reference parameters, each a named
-// local of the same block declared alone before the root; nullopt when an
+// local declared alone before the root (declaredBefore); false when an
 // argument to a reference parameter is anything else.
 inline bool rootLoans(RootForm& form) {
   if (form.block == nullptr || !form.decl->isSingleDecl()) return false;
@@ -175,13 +203,7 @@ inline bool rootLoans(RootForm& form) {
     const auto* lv = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
     if (lv == nullptr || !lv->hasLocalStorage() || isa<ParmVarDecl>(lv) || lv->getType()->isReferenceType())
       return false;
-    bool before = false;  // declared alone directly in the block, before the root
-    for (const Stmt* st : form.block->body()) {
-      if (st == form.decl) break;
-      if (const auto* ds = dyn_cast<DeclStmt>(st); ds != nullptr && ds->isSingleDecl() && ds->getSingleDecl() == lv)
-        before = true;
-    }
-    if (!before) return false;
+    if (!declaredBefore(form, *lv)) return false;
     form.loans.push_back({lv, form.construct->getArg(i), !pt->getPointeeType().isConstQualified()});
   }
   return !form.loans.empty();
