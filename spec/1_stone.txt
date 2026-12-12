@@ -991,7 +991,19 @@ loans (`std::pair<int, int> p{n, n};`, not `std::reference_wrapper<int>`),
 and where T is a loan value and both T and the constructed class consist of
 std types only (`std::pair<std::string_view, int> p{sv, 1};`): the
 constructor copies the view, and the result holds what it holds; other
-arguments count as possibly written there.
+arguments count as possibly written there. The owner that `std::make_unique<T>(args...)`
+returns, the element that emplace_back, emplace_front and emplace(pos,
+args...) of vector, deque, list and forward_list and optional::emplace
+construct, and `std::optional<T>(std::in_place, args...)` borrow only the
+arguments that T's construction can keep. pork finds, in the
+instantiated std code, the one construction of T from the forwarded
+arguments (`T(std::forward<Args>(args)...)`): an argument that initializes
+a by-value parameter of that constructor, or a field of an aggregate T,
+whose type cannot carry a loan is copied, so `std::make_unique<Q>(7)` with
+`Q(int)` does not borrow the temporary even when Q has a pointer field. A
+reference parameter, and a pointer, view or class holding one, still lends
+the argument; so does every argument when no such construction, or more
+than one constructor, is found.
 
 STN-26  Reference arguments are paths
 An argument for a `T&` parameter, or the object of a non-const method, shall

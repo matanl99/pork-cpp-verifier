@@ -2709,6 +2709,104 @@ class LoanChecker {
     return out;
   }
 
+  // std code that constructs a T from forwarded arguments
+  // (std::make_unique<T>, emplace_back, optional(in_place, ...)) reaches,
+  // through its instantiated bodies, one construction of T whose n
+  // arguments are all std::forward(...): `::new (p) T(std::forward<Args>(
+  // args)...)`. An argument that initializes a by-value parameter of T's
+  // constructor there, or (parenthesized aggregate initialization) a field
+  // of T, whose type cannot carry a loan is copied: what is built cannot
+  // borrow it. Of `args` (the n arguments, in order), those that are copied.
+  // Nothing when no such construction, or more than one constructor, is
+  // found.
+  std::set<const Expr*> copiedIntoBuilt(const FunctionDecl* fd, QualType t, const std::vector<const Expr*>& args) {
+    std::set<const Expr*> out;
+    if (fd == nullptr || t.isNull() || args.empty() || !inStd(*fd)) return out;
+    const unsigned n = static_cast<unsigned>(args.size());
+    t = t.getCanonicalType().getUnqualifiedType();
+    // std::forward<A>(x) with A the type of the call's argument i (the
+    // forwarded pack, not a move of an element when the storage grows).
+    auto bare = [](QualType q) { return q.getNonReferenceType().getCanonicalType().getUnqualifiedType(); };
+    auto forwardedAt = [&](const Expr* a, unsigned i) {
+      const auto* call = dyn_cast<CallExpr>(a->IgnoreImplicit());
+      const FunctionDecl* f = call != nullptr ? call->getDirectCallee() : nullptr;
+      return f != nullptr && inStd(*f) && f->getNameAsString() == "forward" &&
+             bare(call->getType()) == bare(args[i]->getType());
+    };
+    auto allForwarded = [&](auto first, auto last) {
+      unsigned i = 0;
+      for (auto it = first; it != last; ++it, ++i)
+        if (!forwardedAt(*it, i)) return false;
+      return true;
+    };
+    std::vector<const Expr*> found;
+    std::set<const FunctionDecl*> seen;
+    std::function<void(const FunctionDecl*, int)> visit;
+    std::function<void(const Stmt*, int)> walk = [&](const Stmt* x, int depth) {
+      if (x == nullptr) return;
+      if (const auto* ce = dyn_cast<CXXConstructExpr>(x)) {
+        if (ce->getType().getCanonicalType().getUnqualifiedType() == t && ce->getNumArgs() == n &&
+            allForwarded(ce->arg_begin(), ce->arg_end()))
+          found.push_back(ce);
+        visit(ce->getConstructor(), depth + 1);
+      }
+      if (const auto* pl = dyn_cast<CXXParenListInitExpr>(x)) {
+        auto inits = pl->getUserSpecifiedInitExprs();
+        if (pl->getType().getCanonicalType().getUnqualifiedType() == t && inits.size() == n &&
+            allForwarded(inits.begin(), inits.end()))
+          found.push_back(pl);
+      }
+      if (const auto* call = dyn_cast<CallExpr>(x)) visit(call->getDirectCallee(), depth + 1);
+      for (const Stmt* k : x->children()) walk(k, depth);
+    };
+    visit = [&](const FunctionDecl* f, int depth) {
+      if (f == nullptr || depth > 10 || !inStd(*f) || !f->hasBody() || !seen.insert(f).second) return;
+      if (const auto* ctor = dyn_cast<CXXConstructorDecl>(f)) {
+        if (ctor->isInheritingConstructor()) visit(ctor->getInheritedConstructor().getConstructor(), depth + 1);
+        for (const CXXCtorInitializer* init : ctor->inits()) walk(init->getInit(), depth);
+      }
+      walk(f->getBody(), depth);
+    };
+    visit(fd, 0);
+    if (found.empty()) return out;
+    // One constructor (or aggregate initialization) for all of them.
+    for (const Expr* e : found) {
+      const auto* a = dyn_cast<CXXConstructExpr>(e);
+      const auto* b = dyn_cast<CXXConstructExpr>(found.front());
+      if ((a == nullptr) != (b == nullptr)) return out;
+      if (a != nullptr && a->getConstructor()->getCanonicalDecl() != b->getConstructor()->getCanonicalDecl()) return out;
+    }
+    auto copied = [&](QualType p) { return !p->isReferenceType() && !types_.loanBearing(p); };
+    if (const auto* ce = dyn_cast<CXXConstructExpr>(found.front())) {
+      const CXXConstructorDecl* ctor = ce->getConstructor();
+      if (ctor->getNumParams() != n) return out;  // a parameter pack in T's constructor: not followed
+      for (unsigned i = 0; i < n; ++i) {
+        if (copied(ctor->getParamDecl(i)->getType())) out.insert(args[i]);
+      }
+    } else {
+      const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+      if (rd == nullptr || rd->getNumBases() != 0) return out;
+      unsigned i = 0;
+      for (const FieldDecl* f : rd->fields()) {
+        if (i >= n) break;
+        if (copied(f->getType())) out.insert(args[i]);
+        ++i;
+      }
+    }
+    return out;
+  }
+
+  // std::make_unique<T>(args...): the arguments copied into the T.
+  std::set<const Expr*> copiedIntoMadeObject(const CallExpr* c, const FunctionDecl* fd) {
+    if (fd == nullptr || !inStd(*fd) || fd->getNameAsString() != "make_unique") return {};
+    const TemplateArgumentList* targs = fd->getTemplateSpecializationArgs();
+    if (targs == nullptr || targs->size() == 0 || targs->get(0).getKind() != TemplateArgument::Type) return {};
+    QualType t = targs->get(0).getAsType();
+    if (t->isArrayType()) return {};
+    std::vector<const Expr*> args(c->arg_begin(), c->arg_end());
+    return copiedIntoBuilt(fd, t, args);
+  }
+
   std::vector<PlaceRef> callResultUncached(const CallExpr* c, const State& s) {
     const FunctionDecl* fd = c->getDirectCallee();
     const LoanRule rule = libraryRuleImpl(ctx_.lib, fd);
@@ -2763,7 +2861,9 @@ class LoanChecker {
                        : rt->isPointerType() ? rt->getPointeeType().isConstQualified()
                                              : false;
     std::vector<PlaceRef> out;
+    const std::set<const Expr*> copied = copiedIntoMadeObject(c, fd);
     for (const Operand& o : ops) {
+      if (copied.contains(o.e)) continue;
       std::vector<PlaceRef> got;
       // En behållare med lånebärande element (gsl::Owner) är ingen pekare:
       // resultatet (vs[0], vs.begin()) lånar dess ägda lagring, inte det
@@ -2839,8 +2939,18 @@ class LoanChecker {
     // STN-170: std::ostream_iterator<T>(std::cout, "sep") holds the stream
     // and the literal: neither is a place in the program's data.
     if (ostreamIteratorCtor(*ctor)) return out;
+    // std::optional<T>(std::in_place, args...) constructs its T from
+    // args; the in_place tag borrows nothing.
+    std::set<const Expr*> copied;
+    if (inStd(*ctor) && ctor->getParent()->getName() == "optional" && c->getNumArgs() >= 2 &&
+        emptyStdClass(c->getArg(0)->getType()))
+      if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(ctor->getParent());
+          spec != nullptr && spec->getTemplateArgs().size() == 1)
+        copied = copiedIntoBuilt(ctor, spec->getTemplateArgs()[0].getAsType(),
+                                 std::vector<const Expr*>(c->arg_begin() + 1, c->arg_end()));
     for (unsigned i = 0; i < c->getNumArgs(); ++i) {
       const Expr* a = c->getArg(i);
+      if (copied.contains(a)) continue;
       QualType param = i < ctor->getNumParams() ? ctor->getParamDecl(i)->getType() : QualType();
       std::vector<PlaceRef> got;
       if (types_.loanBearing(a->getType())) {
@@ -3743,8 +3853,14 @@ class LoanChecker {
       // STN-170, STN-171: std:s `<<`, `>>` och getline på en lokal ström
       // kopierar tecken och lagrar inget lån i strömmen
       // ([ostream.formatted.reqmts], [istream.formatted.reqmts], [string.io]).
-      if ((effect == Effect::standard || effect == Effect::insert) && !localStreamCall(call))
-        storedByCall(ops, md, rule.exchanges || rule.copiesIn, call, s, pairParts(ops, rule));
+      if ((effect == Effect::standard || effect == Effect::insert) && !localStreamCall(call)) {
+        // emplace_back(args...) and the like construct the element
+        // from args; an argument copied into it is not stored as a loan.
+        std::vector<Operand> stored = ops;
+        if (std::set<const Expr*> copied = copiedIntoElement(ops, md); !copied.empty())
+          std::erase_if(stored, [&](const Operand& o) { return !o.object && copied.contains(o.e); });
+        storedByCall(stored, md, rule.exchanges || rule.copiesIn, call, s, pairParts(stored, rule));
+      }
     }
     if (md != nullptr && md->getParent()->isLambda() && !ops.empty() && ops.front().object) {
       storedByLambda(*md, ops, call, s);
@@ -3797,6 +3913,31 @@ class LoanChecker {
         pair->getTemplateArgs()[1].getKind() != TemplateArgument::Type)
       return {};
     return {{args[0], pair->getTemplateArgs()[0].getAsType()}, {args[1], pair->getTemplateArgs()[1].getAsType()}};
+  }
+
+  // emplace_back/emplace_front(args...) of vector, deque, list and
+  // forward_list, emplace(pos, args...) of the first three, and
+  // optional::emplace(args...): the arguments copied into the new element.
+  std::set<const Expr*> copiedIntoElement(const std::vector<Operand>& ops, const CXXMethodDecl* md) {
+    if (md == nullptr || !inStd(*md) || ops.empty() || !ops.front().object) return {};
+    std::string cls = md->getParent()->getNameAsString();
+    std::string name = md->getNameAsString();
+    bool sequence = cls == "vector" || cls == "deque" || cls == "list" || cls == "forward_list";
+    unsigned skip = 0;
+    if (sequence && (name == "emplace_back" || name == "emplace_front")) skip = 0;
+    else if (sequence && cls != "forward_list" && name == "emplace") skip = 1;
+    else if (cls == "optional" && name == "emplace") skip = 0;
+    else return {};
+    const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(md->getParent());
+    if (spec == nullptr || spec->getTemplateArgs().size() == 0 ||
+        spec->getTemplateArgs()[0].getKind() != TemplateArgument::Type)
+      return {};
+    std::vector<const Expr*> args;
+    for (const Operand& o : ops)
+      if (!o.object) args.push_back(o.e);
+    if (args.size() <= skip) return {};
+    args.erase(args.begin(), args.begin() + skip);
+    return copiedIntoBuilt(md, spec->getTemplateArgs()[0].getAsType(), args);
   }
 
   void storedByCall(const std::vector<Operand>& ops, const CXXMethodDecl* md, bool exchanges, const Expr* call,
