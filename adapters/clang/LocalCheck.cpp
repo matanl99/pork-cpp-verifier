@@ -823,6 +823,17 @@ class TypeRules {
   std::optional<std::string> objectReason(const CXXRecordDecl& decl) {
     auto valueReason = recordReason(decl);
     if (!valueReason) return std::nullopt;
+    // A cycle back to a class whose answer is being worked out (`struct S {
+    // std::atomic<S*> n; }`: the reason for the template argument S* asks
+    // whether S is an object type): assumed, as in structuralRecordReason.
+    // The outer call gives the answer.
+    const auto* key = decl.getCanonicalDecl();
+    if (!objectInProgress_.insert(key).second) return std::nullopt;
+    struct Leave {
+      std::set<const CXXRecordDecl*>& s;
+      const CXXRecordDecl* k;
+      ~Leave() { s.erase(k); }
+    } leave{objectInProgress_, key};
     // STN-170: en ström bakom en referens (`std::istream&`): skälet säger vad
     // som gäller för strömmar, inte att typen har virtuella baser.
     if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(&decl);
@@ -1466,6 +1477,7 @@ class TypeRules {
   std::set<std::string>& assumed_;
   const LoanSummaries* summaries_;
   std::set<const CXXRecordDecl*> inProgress_;  // recordReason på väg ner (STN-63)
+  std::set<const CXXRecordDecl*> objectInProgress_;  // objectReason on the way down
   OwningFields owning_;                         // STN-106
 };
 
