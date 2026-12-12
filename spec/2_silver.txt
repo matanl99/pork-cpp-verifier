@@ -435,6 +435,15 @@ bounds the function's inputs, or arbitrary state in the proof: `line <n> of
 (`return 100 / helper(s);` where helper returns 0 only for s.size() > 20).
 Without such bounds the proof covers every input, and a statement of the
 called function that is not reached is not reached from this caller.
+A statement of a called function X that this proof does not reach shall
+not count when it is dead one level up: every function in the proof that
+calls X directly (or in its contracts) is not the function itself, and has a
+proof of its own that holds, that covers every input (no bound in its model
+or its inputs) and that does not reach the statement either (`edge()`
+returns `kDirection > 0 ? right_edge() : left_edge()` with a constant
+kDirection: no input reaches left_edge through edge). If the function calls
+X itself, or any such caller lacks a proof of its own in the run (for
+example under --silver-function), the statement counts.
 
 SLV-53  List constructors, emplace_back and reserve
 `std::vector<T>{a, b, c}` and `std::string{'a', 'b'}` (the

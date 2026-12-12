@@ -67,6 +67,38 @@ bool string_size(const std::string& s) { return is_three(s.size()); }
 // expect: silver: assuming
 bool vector_size(const std::vector<int>& v) { return is_three(v.size()); }
 
+// A branch on a constant one level up: `edge` never calls `left_edge`, for
+// any input. That is dead code in `edge` (its own proof covers every input),
+// not a bound of the model, so the caller is not failed for it.
+constexpr int kDirection = 1;
+// rules: SLV-52
+// expect: silver
+int left_edge() { return 7; }
+// rules: SLV-52
+// expect: silver
+int right_edge() { return 9; }
+// rules: SLV-52, SLV-70
+// expect: silver
+int edge() { return kDirection > 0 ? right_edge() : left_edge(); }
+// rules: SLV-52
+// expect: silver: assuming
+int edge_of_vector(const std::vector<int>& v) { return v.empty() ? 0 : edge(); }
+
+// The caller itself calls `left_edge` in a branch that needs more elements
+// than the model has: a bound, so the caller still fails.
+// rules: SLV-52
+// expect: stone: not silver: line 76 of 'left_edge' is never reached in the proof of this caller
+int left_when_long(const std::vector<int>& v) { return v.size() > 20 ? left_edge() : edge(); }
+
+// The function between them has bounded inputs of its own: its proof does
+// not cover every input, so nothing is excused.
+// rules: SLV-52
+// expect: stone: not silver: line 76 of 'left_edge' is never reached in the proof of this caller
+int edge_by_size(const std::vector<int>& v) { return v.size() > 20 ? left_edge() : right_edge(); }
+// rules: SLV-52
+// expect: stone: not silver: line 76 of 'left_edge' is never reached in the proof of this caller
+int via_edge_by_size(const std::vector<int>& v) { return edge_by_size(v); }
+
 #ifdef PORK_RUN
 #include <pork/run.hpp>
 PORK_RUN_CASES(

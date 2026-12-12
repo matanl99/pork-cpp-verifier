@@ -190,6 +190,8 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
     std::optional<std::size_t> reachTest = {};  // självtestet av räckvidden
     // Anropade funktioner vars kropp ingår i beviset (inte som kontrakt).
     std::vector<std::pair<const CFunction*, std::string>> inlined = {};  // med C++-namnet
+    // Parts that are in the proof only as a contract: their bodies do not run there.
+    std::set<const CFunction*> asContract = {};
   };
   std::vector<Job> work;
   std::vector<std::string> programs;
@@ -353,7 +355,7 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
     }
     program += parts.front()->entry;
     work.push_back({&v, std::move(parts), std::move(contracts), std::move(relies), programs.size(), selfTest,
-                    std::move(lsp), std::move(impls), &f, reachTest, std::move(inlined)});
+                    std::move(lsp), std::move(impls), &f, reachTest, std::move(inlined), asContract});
     programs.push_back(std::move(program));
   }
 
@@ -387,6 +389,53 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
   // Tas Silver-domen tillbaka gäller de igen, utan modellens gränser.
   std::map<const Verdict*, std::set<std::string>> stoneAssumed;
   for (const Job& job : work) stoneAssumed.emplace(job.verdict, job.verdict->assumptions);
+
+  // SLV-52, SLV-70: a statement in a called function X that the caller's
+  // bounded proof does not reach may be dead code one level up (a branch on a
+  // constant never calls X). It is excused only when every function in the
+  // proof that calls X directly has a proof of its own that covers every
+  // input (proved, no bound in the model or its inputs) and does not reach
+  // the statement either: then no input reaches it through any of them. When
+  // the root calls X itself, its inputs are bounded and nothing is excused.
+  std::map<const CFunction*, const FunctionFacts*> factsOf;
+  for (const auto& [usr, g] : facts)
+    if (g.c && *g.c) factsOf.emplace(&**g.c, &g);
+  std::map<std::string, std::size_t> jobOfUsr;
+  for (std::size_t j = 0; j < work.size(); ++j) jobOfUsr.emplace(work[j].root->usr, j);
+  auto reachedIn = [&](const ProofResult& r, const CFunction& c) {
+    const std::string pre = std::string(kReachMarker) + " " + c.name + " ";
+    std::set<std::size_t> got;
+    for (const ProofFailure& f : *r)
+      if (f.description.starts_with(pre)) got.insert(std::stoul(f.description.substr(pre.size())));
+    return got;
+  };
+  auto coversEveryInput = [&](const Job& q) {
+    const ProofResult& proof = results[q.proof];
+    if (!proof || !proof->empty() || !q.reachTest || !results[*q.reachTest]) return false;
+    return !q.parts.front()->harnessBounded &&
+           std::ranges::none_of(q.parts, [](const CFunction* c) { return c->bounded || c->bodyBounded; });
+  };
+  auto deadAbove = [&](const Job& job, const CFunction& x, std::size_t k) {
+    auto xf = factsOf.find(&x);
+    if (xf == factsOf.end()) return false;
+    bool anyCaller = false;
+    for (const CFunction* p : job.parts) {
+      if (job.asContract.contains(p)) continue;
+      auto pf = factsOf.find(p);
+      if (pf == factsOf.end()) return false;
+      if (!pf->second->callees.contains(xf->second->usr) && !p->contractCallees.contains(xf->second->usr)) continue;
+      if (p == job.parts.front()) return false;
+      auto j = jobOfUsr.find(pf->second->usr);
+      if (j == jobOfUsr.end()) return false;
+      const Job& q = work[j->second];
+      if (!coversEveryInput(q)) return false;
+      if (std::ranges::none_of(q.inlined, [&](const auto& in) { return in.first == &x; })) return false;
+      if (reachedIn(results[*q.reachTest], x).contains(k)) return false;
+      anyCaller = true;
+    }
+    return anyCaller;
+  };
+
   for (std::size_t i = 0; i < work.size(); ++i) {
     Verdict& v = *work[i].verdict;
     if (work[i].selfTest) {
@@ -462,13 +511,11 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
                              std::ranges::any_of(work[i].parts, [](const CFunction* c) { return c->bodyBounded; });
         if (why.empty() && inputsBounded)
           for (const auto& [c, cname] : work[i].inlined) {
-            const std::string pre = std::string(kReachMarker) + " " + c->name + " ";
-            std::set<std::size_t> got;
-            for (const ProofFailure& f : *r)
-              if (f.description.starts_with(pre)) got.insert(std::stoul(f.description.substr(pre.size())));
+            std::set<std::size_t> got = reachedIn(r, *c);
             std::optional<unsigned> at;
             for (std::size_t k = 0; k < c->reach.size(); ++k)
-              if (!got.contains(k) && (!at || c->reach[k].line < *at)) at = c->reach[k].line;
+              if (!got.contains(k) && !deadAbove(work[i], *c, k) && (!at || c->reach[k].line < *at))
+                at = c->reach[k].line;
             if (!at) continue;
             why = "line " + std::to_string(*at) + " of '" + cname + "' is never reached in the proof of this caller: " +
                   "it needs more than the model's bounds (--vector-bound, --unwind)";
