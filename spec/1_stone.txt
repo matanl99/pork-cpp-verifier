@@ -2110,7 +2110,40 @@ __GNUC__`), or names a declaration (function, variable, type) written in one
 (`another compiler may see other code than the analysis`). Callers follow
 from the call graph. Other conditions on the language (`__cplusplus`), the
 platform or the build's own macros are decided by the compile command and
-are the same in the analysis and the build.
+are the same in the analysis and the build. STN-182 lets through macros
+whose every definition gives the same program.
+
+STN-182  Macros that are the same in every branch  [allows]
+A macro defined under a condition on the compiler (STN-131) does not reject
+a function that uses it when every definition of the macro gives the same
+program. Every definition in such a group counts: the one the analysis
+sees and those in the branches not taken (read as text); a fallback under
+`#ifndef NAME` is in such a group too.
+A definition that cannot be read, a stringized or pasted body, or any other
+form rejects, as before. Each definition shall be one of the following, and
+all of them of the same kind:
+- Attributes only: empty, or only `inline` (`__inline`, `__forceinline`),
+  `constexpr` and attributes that change no meaning and promise nothing
+  about the program: `[[nodiscard]]`, `[[maybe_unused]]`, `[[deprecated]]`,
+  `[[clang::lifetimebound]]`, and in `__attribute__((...))`, `[[gnu::...]]`
+  or `__declspec(...)` `always_inline`, `noinline`, `visibility`,
+  `dllexport`, `dllimport`, `cold`, `hot`, `used`, `unused`,
+  `warn_unused_result` and `deprecated`, with string literals as their
+  only arguments. Not `noreturn`, `nonnull`, `returns_nonnull`, `pure`,
+  `const`, `malloc`, `alloc_size`, `assume`, `no_unique_address`, `packed`
+  or `aligned`, nor any other. When some definition has `constexpr`, a
+  call may be constant-evaluated in one build only: the function, and the
+  functions of the program it calls (transitively), shall not use
+  `std::is_constant_evaluated()` or `if consteval`.
+- A hint about a condition: a function-like macro of one parameter x whose
+  body is x (in parentheses, or converted to bool with `!!`, `(bool)` or
+  `static_cast<bool>`), or `__builtin_expect(E, c)` where E is x converted
+  to bool and c a constant (`#define LIKELY(x) __builtin_expect(!!(x), 1)`
+  against `#define LIKELY(x) (x)`). Each such use shall be a whole
+  condition: of if, while, do, for or `?:`, or an operand of `&&`, `||` or
+  `!`, where every definition gives the same truth value.
+`__builtin_expect(e, c)` itself gives e and is not a call: its arguments are
+checked as any expression, and Silver translates it as e.
 
 STN-132  Std classes that own through their own pointers
 Where a std class is neither [[gsl::Owner]] nor [[gsl::Pointer]], has a

@@ -301,6 +301,13 @@ std::string trustAlias(const FunctionDecl& fd) {
   return reexportedByStd(fd) ? fd.getQualifiedNameAsString() : std::string();
 }
 
+// STN-182: `__builtin_expect(e, c)` gives e; the compiler defines it, and
+// the arguments are checked as any expression.
+static bool conditionHint(const FunctionDecl& f) {
+  unsigned id = f.getBuiltinID();
+  return id == Builtin::BI__builtin_expect || id == Builtin::BI__builtin_expect_with_probability;
+}
+
 std::string trustName(const FunctionDecl& fd) {
   if (std::string n = niebloidName(fd); !n.empty()) return n;
   if (reexportedByStd(fd)) return "std::" + fd.getNameAsString();
@@ -4955,6 +4962,7 @@ class Checker {
     // ==, ...) registreras inte, som i range-for: deras låneeffekter står i
     // std-sammanfattningarna och kontrolleras av lånemodellen.
     if (stdLoanOperation(callee)) return std::nullopt;
+    if (conditionHint(callee)) return std::nullopt;
     // STN-5: ett anrop av en C-variadisk funktion (`...`), också en
     // betrodd. En trust-post gäller argument av de deklarerade typerna; för
     // `...` finns inga (printf läser dem ur formatsträngen). Variadiska mallar
@@ -8462,7 +8470,7 @@ Reason cfgAccounting(const FunctionDecl& fd, const std::map<std::string, Callee>
   // namespace pork följs som all annan kod.
   auto contract = [](const FunctionDecl& f) { return isContractHelper(f); };
   auto runs = [&](const FunctionDecl* f) -> Reason {
-    if (f == nullptr || f->isConsteval() || contract(*f)) return std::nullopt;
+    if (f == nullptr || f->isConsteval() || contract(*f) || conditionHint(*f)) return std::nullopt;
     // Redovisad själv: dess egen analys (transitivt i anropsgrafen) gäller.
     if (std::string u = usrOf(*f); callees.contains(u) || callees.contains(std::string(kDispatchPrefix) + u))
       return std::nullopt;

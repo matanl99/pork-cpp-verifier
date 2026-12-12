@@ -5,6 +5,7 @@
 #include "Dispatch.hpp"
 #include "FlowBuild.hpp"
 #include "LocalCheck.hpp"
+#include "MacroForms.hpp"
 #include "ViewType.hpp"
 
 #include <clang/AST/ASTConsumer.h>
@@ -62,6 +63,10 @@ struct CompilerCode {
     std::string where, macro, name;
   };
   std::vector<Use> uses;  // makron definierade i en grupp, där de används
+  // STN-182: every definition of a macro in a group, the branches not taken
+  // included (nullopt: one that could not be read). A fallback under
+  // `#ifndef NAME` is in a group too (CF3).
+  std::map<std::string, std::vector<std::optional<macro_forms::Definition>>> definitions;
 
   // CF4 (granskning 2026-12-04): också en plats i en fil som inkluderas
   // inne i en grupp (uppåt genom inkluderingskedjan).
@@ -106,6 +111,15 @@ class CompilerMacros : public PPCallbacks {
   void MacroDefined(const Token& name, const MacroDirective* md) override {
     if (innerCompilerGroup() != nullptr && name.getIdentifierInfo() != nullptr)
       config_.insert(name.getIdentifierInfo()->getName().str());
+    // STN-182: the text of the definition in a group.
+    if (const IdentifierInfo* id = name.getIdentifierInfo(); id != nullptr && md != nullptr && project(name.getLocation()))
+      if (innerCompilerGroup() != nullptr) {
+        const MacroInfo* mi = md->getMacroInfo();
+        bool bad = false;
+        llvm::StringRef text = Lexer::getSourceText(
+            CharSourceRange::getTokenRange(mi->getDefinitionLoc(), mi->getDefinitionEndLoc()), sm_, LangOptions(), &bad);
+        out_.definitions[id->getName().str()].push_back(bad ? std::nullopt : macro_forms::parse(joined(text)));
+      }
     for (const Open& o : open_)
       if (!o.macro.empty() && md != nullptr && project(o.at)) {
         PresumedLoc p = sm_.getPresumedLoc(sm_.getExpansionLoc(o.at));
@@ -143,14 +157,21 @@ class CompilerMacros : public PPCallbacks {
     llvm::StringRef text = Lexer::getSourceText(CharSourceRange::getCharRange(range), sm_, LangOptions(), &bad);
     if (bad) return;
     // `#define NAME` och `#undef NAME` i det överhoppade blocket.
+    std::string all = joined(text);
+    text = all;
     std::size_t i = 0;
     while (i < text.size()) {
       std::size_t eol = text.find('\n', i);
       llvm::StringRef line = text.slice(i, eol == llvm::StringRef::npos ? text.size() : eol).ltrim();
       if (line.consume_front("#")) {
         line = line.ltrim();
+        bool define = line.starts_with("define");
         if (line.consume_front("define") || line.consume_front("undef")) {
           line = line.ltrim();
+          // STN-182: the definition in the branch not taken.
+          if (define)
+            if (std::optional<macro_forms::Definition> d = macro_forms::parse(line))
+              out_.definitions[d->name].push_back(std::move(d));
           std::size_t n = 0;
           while (n < line.size() && (std::isalnum(static_cast<unsigned char>(line[n])) || line[n] == '_')) ++n;
           if (n > 0) config_.insert(line.take_front(n).str());
@@ -159,6 +180,20 @@ class CompilerMacros : public PPCallbacks {
       if (eol == llvm::StringRef::npos) break;
       i = eol + 1;
     }
+  }
+
+  // A definition's text without line continuations.
+  static std::string joined(llvm::StringRef text) {
+    std::string out;
+    for (std::size_t k = 0; k < text.size(); ++k) {
+      if (text[k] == '\\' && k + 1 < text.size() && (text[k + 1] == '\n' || text[k + 1] == '\r')) {
+        k += text[k + 1] == '\r' && k + 2 < text.size() && text[k + 2] == '\n' ? 2 : 1;
+        out += ' ';
+        continue;
+      }
+      out += text[k];
+    }
+    return out;
   }
 
   // Kompilatorns identitet och förmågor; språk och plattform styrs av
@@ -278,7 +313,8 @@ class CompilerDependence : public RecursiveASTVisitor<CompilerDependence> {
         if (g.file == f && g.begin <= hi && lo <= g.end)
           if (auto r = keep(said(g, "is written in"))) return r;
       for (const CompilerCode::Use& u : code_.uses)
-        if (sm_.getFileID(u.at) == f && lo <= sm_.getFileOffset(u.at) && sm_.getFileOffset(u.at) <= hi)
+        if (sm_.getFileID(u.at) == f && lo <= sm_.getFileOffset(u.at) && sm_.getFileOffset(u.at) <= hi &&
+            !sameInEveryBranch(u, fd))
           if (auto r = keep(u.name == u.macro
                                 ? "uses the compiler macro '" + u.name + "' (" + u.where +
                                       "): another compiler may see another value than the analysis"
@@ -346,6 +382,94 @@ class CompilerDependence : public RecursiveASTVisitor<CompilerDependence> {
       if (!found_) found_ = why;
       if (all_ && std::ranges::find(*all_, why) == all_->end()) all_->push_back(why);
     }
+  }
+  // STN-182: a macro whose every definition is attributes only (`inline`,
+  // `constexpr`, attributes that change no meaning), or a hint about a
+  // condition used as a whole condition.
+  bool sameInEveryBranch(const CompilerCode::Use& u, const FunctionDecl& fd) const {
+    if (u.name == u.macro) return false;  // a compiler macro itself (CF8)
+    auto it = code_.definitions.find(u.name);
+    if (it == code_.definitions.end()) return false;
+    macro_forms::Shape shape = macro_forms::shapeOf(it->second);
+    if (shape.form == macro_forms::Form::attributes) return !shape.constexprInSome || !evaluatesConstantly(fd);
+    if (shape.form == macro_forms::Form::hint) return wholeConditions(fd).contains(u.at.getRawEncoding());
+    return false;
+  }
+  // `constexpr` in one branch: a call may be constant-evaluated in one build
+  // only. Neither the function nor the program's own functions it calls
+  // (transitively) may ask whether they run in a constant evaluation; std
+  // gives the same result either way.
+  bool evaluatesConstantly(const FunctionDecl& fd) const {
+    struct Finder : RecursiveASTVisitor<Finder> {
+      const SourceManager& sm;
+      bool found = false;
+      std::set<const FunctionDecl*> seen;
+      explicit Finder(const SourceManager& s) : sm(s) {}
+      void body(const FunctionDecl& f) {
+        const FunctionDecl* def = f.getDefinition();
+        if (def == nullptr || def->getBody() == nullptr || sm.isInSystemHeader(def->getLocation()) ||
+            !seen.insert(def).second)
+          return;
+        TraverseStmt(def->getBody());
+      }
+      bool VisitIfStmt(IfStmt* s) {
+        found = found || s->isConsteval();
+        return !found;
+      }
+      bool VisitCallExpr(CallExpr* c) {
+        if (const FunctionDecl* f = c->getDirectCallee()) {
+          std::string n = f->getNameAsString();
+          found = found || n == "is_constant_evaluated" || n == "__builtin_is_constant_evaluated" ||
+                  f->getBuiltinID() == Builtin::BI__builtin_is_constant_evaluated;
+          if (!found) body(*f);
+        }
+        return !found;
+      }
+      bool VisitCXXConstructExpr(CXXConstructExpr* c) {
+        if (!found) body(*c->getConstructor());
+        return !found;
+      }
+    } finder(sm_);
+    finder.body(fd);
+    return finder.found;
+  }
+  // The places of macro expansions that are a whole condition: the condition
+  // of if, while, do, for and ?:, an operand of &&, || and !.
+  std::set<unsigned> wholeConditions(const FunctionDecl& fd) const {
+    struct Finder : RecursiveASTVisitor<Finder> {
+      const SourceManager& sm;
+      std::set<unsigned> out;
+      explicit Finder(const SourceManager& s) : sm(s) {}
+      void add(const Expr* e) {
+        if (e == nullptr) return;
+        e = e->IgnoreImpCasts();
+        SourceLocation b = e->getBeginLoc(), en = e->getEndLoc(), mb, me;
+        if (!b.isMacroID() || !en.isMacroID()) return;
+        if (!Lexer::isAtStartOfMacroExpansion(b, sm, LangOptions(), &mb) ||
+            !Lexer::isAtEndOfMacroExpansion(en, sm, LangOptions(), &me))
+          return;
+        if (sm.getExpansionRange(b).getAsRange() != sm.getExpansionRange(en).getAsRange()) return;
+        out.insert(sm.getExpansionLoc(mb).getRawEncoding());
+      }
+      bool VisitIfStmt(IfStmt* s) { add(s->getCond()); return true; }
+      bool VisitWhileStmt(WhileStmt* s) { add(s->getCond()); return true; }
+      bool VisitDoStmt(DoStmt* s) { add(s->getCond()); return true; }
+      bool VisitForStmt(ForStmt* s) { add(s->getCond()); return true; }
+      bool VisitConditionalOperator(ConditionalOperator* c) { add(c->getCond()); return true; }
+      bool VisitBinaryOperator(BinaryOperator* b) {
+        if (b->isLogicalOp()) {
+          add(b->getLHS());
+          add(b->getRHS());
+        }
+        return true;
+      }
+      bool VisitUnaryOperator(UnaryOperator* u) {
+        if (u->getOpcode() == UO_LNot) add(u->getSubExpr());
+        return true;
+      }
+    } finder(sm_);
+    if (fd.getBody() != nullptr) finder.TraverseStmt(const_cast<Stmt*>(fd.getBody()));
+    return finder.out;
   }
   static std::string said(const CompilerCode::Group& g, const char* how) {
     return std::string(how) + " code under a condition on " + g.macro + " (" + g.where +

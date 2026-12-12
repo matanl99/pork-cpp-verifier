@@ -6249,6 +6249,15 @@ class Translator {
     if (preCondition(&c) != nullptr) return fail("PORK_PRE inside the body");
     if (auto r = byteCall(c)) return *r;  // STN-17, STN-39
     if (const Expr* a = moveArg(&c)) return expr(a);  // en kopia; x används inte igen (Stone)
+    // STN-182: `__builtin_expect(e, c)` gives e.
+    if (const FunctionDecl* f = c.getDirectCallee();
+        f != nullptr && (f->getBuiltinID() == Builtin::BI__builtin_expect ||
+                         f->getBuiltinID() == Builtin::BI__builtin_expect_with_probability)) {
+      for (unsigned i = 1; i < c.getNumArgs(); ++i)
+        if (c.getArg(i)->HasSideEffects(f->getASTContext())) return fail("__builtin_expect with side effects in its hint");
+      TRY(e, expr(c.getArg(0)));
+      return "(" + e + ")";
+    }
     if (auto r = iteratorCall(c)) return *r;
     if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(&c); oc != nullptr && isMemberwiseAssign(*oc) &&
                                                           uniqueSpec(oc->getArg(0)->getType()) != nullptr)
