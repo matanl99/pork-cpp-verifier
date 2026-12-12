@@ -118,6 +118,20 @@ inline std::optional<std::string> nonStrictBody(const clang::FunctionDecl* fd) {
 
 inline std::optional<std::string> nonStrictClosure(const clang::CXXRecordDecl* rd);
 
+// [alg.sorting]/2: a comparator shall not apply a non-constant function
+// through the dereferenced iterator. A comparing function that takes an
+// element as a non-const lvalue reference may change it: the parameter, or nothing.
+inline const char* const kWritingComparator =
+    ", which may change the elements it compares (STN-177, [alg.sorting])";
+inline std::optional<std::string> writingParameter(const clang::FunctionDecl& f) {
+  for (const clang::ParmVarDecl* p : f.parameters()) {
+    clang::QualType t = p->getType();
+    if (t->isLValueReferenceType() && !t.getNonReferenceType().isConstQualified())
+      return "takes '" + p->getNameAsString() + "' as a non-const reference";
+  }
+  return std::nullopt;
+}
+
 // the call operators of a function object class as name lookup
 // finds them: in the class (a `using Base::operator()` included), else in its
 // bases; every instance of a template operator().
@@ -136,6 +150,23 @@ inline void callOperators(const clang::CXXRecordDecl* rd, std::vector<const clan
   if (found) return;
   for (const clang::CXXBaseSpecifier& b : rd->bases())
     callOperators(b.getType()->getAsCXXRecordDecl(), out, depth + 1);
+}
+
+// the comparing functions of a class: a lambda's call operator (every
+// instance), or the call operators as name lookup finds them.
+inline std::vector<const clang::FunctionDecl*> comparingFunctions(const clang::CXXRecordDecl* rd) {
+  std::vector<const clang::FunctionDecl*> out;
+  if (rd == nullptr || !rd->hasDefinition()) return out;
+  if (rd->isLambda()) {
+    if (const clang::FunctionTemplateDecl* t = rd->getDependentLambdaCallOperator()) {
+      for (const clang::FunctionDecl* sp : t->specializations()) out.push_back(sp);
+    } else if (const clang::CXXMethodDecl* op = rd->getLambdaCallOperator()) {
+      out.push_back(op);
+    }
+    return out;
+  }
+  callOperators(rd, out);
+  return out;
 }
 
 // En egen jämförare som argument: en funktion (namn eller &namn) eller ett

@@ -604,6 +604,14 @@ proves the order (SLV-110). The standard function objects (std::less<>,
 std::greater<int>, std::ranges::less) give no assumption. The comparator is
 found among the arguments also when the call is a statement of its own
 (`std::ranges::sort(v, le);`).
+A comparator shall not change what it compares ([alg.sorting]/2: it applies
+no non-constant function through the dereferenced iterator). The analysis
+shall reject such a call or container when a function that compares (as
+found above, or a function pointer argument) takes a parameter as a
+non-const lvalue reference, also an instance of `auto&&` or a template
+`T&`, whether or not the body writes through it: `calls std::sort with
+the comparator 'Drop::operator()' (takes 'b' as a non-const reference),
+which may change the elements it compares`.
 
 STN-13  Statements
 The allowed statements shall be: block, return, if (with init statement and

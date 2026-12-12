@@ -1449,6 +1449,15 @@ class TypeRules {
                                             spec->getTemplateArgs()[k].getKind() == TemplateArgument::Type)
           if (auto bad = invalidOrdering(spec->getTemplateArgs()[k].getAsType()))
             return name + " orders by " + *bad + ", which is not a strict weak ordering (STN-177, [alg.sorting])";
+        // a comparator class that may change the elements it compares.
+        if (int k = orderingArgument(tmpl); k >= 0 && static_cast<unsigned>(k) < spec->getTemplateArgs().size() &&
+                                            spec->getTemplateArgs()[k].getKind() == TemplateArgument::Type)
+          if (const CXXRecordDecl* cmp = spec->getTemplateArgs()[k].getAsType()->getAsCXXRecordDecl();
+              cmp != nullptr && !decl.getASTContext().getSourceManager().isInSystemHeader(cmp->getLocation()))
+            for (const FunctionDecl* op : comparingFunctions(cmp))
+              if (auto bad = writingParameter(*op))
+                return name + " orders by '" + cmp->getQualifiedNameAsString() + "::operator()' (" + *bad + ")" +
+                       kWritingComparator;
         // a comparator class from the program is assumed to be a
         // strict weak order (the containers are not translated for Silver
         // with one).
@@ -7062,6 +7071,11 @@ class Checker {
           if (auto bad = nonStrictComparator(arg))
             return "calls " + trustName(callee) + " with the comparator " + *bad +
                    ", which is not a strict weak ordering (STN-177, [alg.sorting])";
+      // a comparator that may change the elements it compares.
+      if (const CallExpr* call = currentCall(callee))
+        for (const Expr* arg : call->arguments())
+          if (auto bad = writingComparator(arg))
+            return "calls " + trustName(callee) + " with the comparator " + *bad + kWritingComparator;
       // a comparator from the program is assumed to be a strict weak
       // order; Silver proves it on the function that compares.
       std::vector<std::pair<const FunctionDecl*, std::string>> cmps;
@@ -9882,6 +9896,23 @@ class Checker {
         return out;
       }
     return comparatorsOfType(arg->getType());
+  }
+
+  // the comparator argument, if one of its comparing functions takes an
+  // element as a non-const reference: a function, a lambda or a class of the
+  // program (as programComparators finds them), or a function pointer.
+  static std::optional<std::string> writingComparator(const Expr* arg) {
+    for (const auto& [op, shown] : programComparators(arg))
+      if (auto bad = writingParameter(*op)) return shown + " (" + *bad + ")";
+    QualType t = arg->getType().getNonReferenceType();
+    if (t->isFunctionPointerType() || t->isFunctionReferenceType() || t->isFunctionType()) {
+      QualType ft = t->isFunctionType() ? t : t->getPointeeType();
+      if (const auto* fp = ft->getAs<FunctionProtoType>())
+        for (unsigned i = 0; i < fp->getNumParams(); ++i)
+          if (QualType p = fp->getParamType(i); p->isLValueReferenceType() && !p.getNonReferenceType().isConstQualified())
+            return "a function pointer (parameter " + std::to_string(i + 1) + " is a non-const reference)";
+    }
+    return std::nullopt;
   }
 
   static std::vector<std::pair<const FunctionDecl*, std::string>> comparatorsOfType(QualType t) {
