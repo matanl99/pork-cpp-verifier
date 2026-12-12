@@ -517,8 +517,13 @@ is not a strict weak ordering`) and as an argument of such an algorithm
 (`calls std::sort with the comparator std::greater_equal<int>, ...`).
 Where std requires an equality predicate (std::equal, std::unique, the
 unordered containers) std::equal_to is right and is not rejected. A
-comparator written in the program (a lambda, a class with operator()) is
-not checked.
+comparator written in the program (a function, `&` of one, or a lambda, also
+generic, as an argument or as the comparator type of a container) whose body
+is only `return a OP b;` with OP one of <=, >=, == and !=, where the operands
+are the two parameters or the same member of each (`a.level <= b.level`),
+shall be rejected the same way: comp(x, x) holds for it. Any other form
+written in the program is not checked here (a class with operator(), a
+longer body).
 
 STN-13  Statements
 The allowed statements shall be: block, return, if (with init statement and

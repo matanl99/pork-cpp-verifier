@@ -5426,11 +5426,17 @@ class Checker {
       return recordUserCode(callee);
     }
     // STN-177: en sorterande algoritm med <=, >=, == eller != som jämförare.
-    if (orderingAlgorithm(trustName(callee)))
+    if (orderingAlgorithm(trustName(callee))) {
       for (const ParmVarDecl* p : callee.parameters())
         if (auto bad = invalidOrdering(p->getType()))
           return "calls " + trustName(callee) + " with the comparator " + *bad +
                  ", which is not a strict weak ordering (STN-177, [alg.sorting])";
+      if (const auto* call = dyn_cast_or_null<CallExpr>(currentExpr_))
+        for (const Expr* arg : call->arguments())
+          if (auto bad = nonStrictComparator(arg))
+            return "calls " + trustName(callee) + " with the comparator " + *bad +
+                   ", which is not a strict weak ordering (STN-177, [alg.sorting])";
+    }
     Callee called{displayName(callee), trustName(callee), hasAnnotation(callee, "pork::trusted"),
                   trustAlias(callee), inProject(callee), assumptionGroup(callee)};
     called.at = callSite();
