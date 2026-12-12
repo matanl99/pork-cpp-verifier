@@ -4001,12 +4001,72 @@ class Translator {
   // Metoder på en span (SLV-96): en parameter eller lokal är en väg; annars (ett
   // anropsresultat, `s.subspan(1)[0]`) en kopia i en statement expression.
   // subspan/first/last ger en ny {size, data} med förvillkoren i [span.sub].
+  bool innerPart_ = false;  // SLV-120: translating the inner part of a chain
+
+  // SLV-120: `std::span<const T>(a)` over an owned array larger than the
+  // model (SLV-68 declines it), when it is only the object of subspan, first
+  // or last: the array, else nullptr.
+  const Expr* largeArraySpan(const Expr* object, uint64_t& n) const {
+    const Expr* e = object;
+    for (;;) {
+      e = e->IgnoreImplicit()->IgnoreParens();
+      if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(e)) e = m->getSubExpr();
+      else if (const auto* f = dyn_cast<CXXFunctionalCastExpr>(e)) e = f->getSubExpr();
+      else if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(e)) e = b->getSubExpr();
+      else break;
+    }
+    const auto* ce = dyn_cast<CXXConstructExpr>(e);
+    if (ce == nullptr || ce->getNumArgs() != 1 || silverSpanSpec(ce->getType()) == nullptr) return nullptr;
+    const Expr* src = ce->getArg(0)->IgnoreParenImpCasts();
+    const ConstantArrayType* at = ownedArray(src->getType());
+    if (at == nullptr || !isPath(src) ||
+        !ctx_.hasSameUnqualifiedType(at->getElementType(), spanElement(*silverSpanSpec(ce->getType()))))
+      return nullptr;
+    n = at->getSize().getZExtValue();
+    return n > capacity() ? src : nullptr;
+  }
+
   Text spanCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first) {
     std::string member = memberName(md);
     bool named = silverSpanParam(object) != nullptr || silverSpanLocal(object) != nullptr;
     if (!named && silverSpanSpec(object->getType()) == nullptr)
       return fail("std::span::" + member + " on something else than a span of const elements");
-    TRY(value, objectExpr(object));
+    // SLV-120: a part of a large owned array. The whole span exists only in
+    // this call; the part it gives is a span like any other, so it has at
+    // most --vector-bound elements (the size every proof of a span assumes).
+    uint64_t arrayN = 0;
+    bool narrowing = member == "subspan" || member == "first" || member == "last";
+    const Expr* array = narrowing ? largeArraySpan(object, arrayN) : nullptr;
+    // A chain (`std::span(a).subspan(k).first<16>()`): the inner part may be
+    // large, only the part this call gives is bounded.
+    bool chained = false;
+    if (narrowing && array == nullptr)
+      if (const auto* inner = dyn_cast<CXXMemberCallExpr>(object->IgnoreImplicit()->IgnoreParens()))
+        if (const auto* imd = inner->getMethodDecl(); imd != nullptr && silverSpanSpec(inner->getType()) != nullptr) {
+          std::string im = memberName(*imd);
+          uint64_t ignored = 0;
+          chained = (im == "subspan" || im == "first" || im == "last") &&
+                    largeArraySpan(inner->getImplicitObjectArgument(), ignored) != nullptr;
+        }
+    bool bounded = (array != nullptr || chained) && !innerPart_;
+    std::string value;
+    if (array != nullptr) {
+      TRY(st, cType(object->getType().getNonReferenceType().getUnqualifiedType()));
+      TRY(a, expr(array));
+      value = "((" + st + "){" + std::to_string(arrayN) + "ul, (" + a + ").v})";
+    } else {
+      bool outer = innerPart_;
+      innerPart_ = chained;
+      auto v = objectExpr(object);
+      innerPart_ = outer;
+      if (!v) return v;
+      value = *v;
+    }
+    auto partBound = [&](const std::string& size) -> std::string {
+      if (!bounded) return "";
+      return "__CPROVER_assert(" + size + " <= " + inputBound() + ", " +
+             quoted("a part of an array as a std::span has at most --vector-bound elements") + "); ";
+    };
     std::string o = value, pre;
     if (!named) {
       TRY(st, cType(object->getType().getNonReferenceType().getUnqualifiedType()));
@@ -4021,12 +4081,23 @@ class Translator {
     auto result = [&](const std::string& body) { return pre.empty() ? body : "({ " + pre + body + "; })"; };
     if (member == "size" && nargs == 0) return result(o + ".size");
     if (member == "empty" && nargs == 0) return result("(" + o + ".size == 0)");
-    if ((member == "subspan" && (nargs == 1 || nargs == 2)) || ((member == "first" || member == "last") && nargs == 1)) {
+    // first<N>() and last<N>(): the count is the template argument.
+    std::optional<std::string> fixedCount;
+    if ((member == "first" || member == "last") && nargs == 0)
+      if (const TemplateArgumentList* ta = md.getTemplateSpecializationArgs();
+          ta != nullptr && ta->size() == 1 && ta->get(0).getKind() == TemplateArgument::Integral)
+        fixedCount = llvm::toString(ta->get(0).getAsIntegral(), 10) + "ul";
+    if ((member == "subspan" && (nargs == 1 || nargs == 2)) ||
+        ((member == "first" || member == "last") && (nargs == 1 || fixedCount))) {
       TRY(rt, cType(c.getType()));
       std::string k = "pork_sk" + std::to_string(++loops_);
       std::string decl = pre, cond, size, data;
-      TRY(a, expr(args[0]));
-      decl += "unsigned long " + k + " = " + a + "; ";
+      if (fixedCount) {
+        decl += "unsigned long " + k + " = " + *fixedCount + "; ";
+      } else {
+        TRY(a, expr(args[0]));
+        decl += "unsigned long " + k + " = " + a + "; ";
+      }
       if (member == "subspan") {
         cond = k + " <= " + o + ".size";
         std::string message = "precondition of 'std::span::subspan': offset <= size()";
@@ -4041,14 +4112,14 @@ class Translator {
           size = o + ".size - " + k;
         }
         data = o + ".data + " + k;
-        return "({ " + decl + "__CPROVER_assert(" + cond + ", " + quoted(message) + "); (" + rt + "){" + size + ", " +
-               data + "}; })";
+        return "({ " + decl + "__CPROVER_assert(" + cond + ", " + quoted(message) + "); " + partBound(size) + "(" + rt +
+               "){" + size + ", " + data + "}; })";
       }
       cond = k + " <= " + o + ".size";
       data = member == "first" ? o + ".data" : o + ".data + (" + o + ".size - " + k + ")";
       return "({ " + decl + "__CPROVER_assert(" + cond + ", " +
-             quoted("precondition of 'std::span::" + member + "': count <= size()") + "); (" + rt + "){" + k + ", " + data +
-             "}; })";
+             quoted("precondition of 'std::span::" + member + "': count <= size()") + "); " + partBound(k) + "(" + rt +
+             "){" + k + ", " + data + "}; })";
     }
     std::string cond, slot;
     if ((member == "front" || member == "back") && nargs == 0) {

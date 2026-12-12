@@ -713,7 +713,8 @@ When a std::span<const T> or std::span<const T, N> is created at a call from
 an owned array (T[N] or std::array<T, N>) that is a path, the translation
 shall point the span into the array with size N. An array with N above
 --vector-bound shall not be translated, since the called function's proof
-assumes a size within the bound.
+assumes a size within the bound. A part of such an array is translated
+(SLV-120).
 
 SLV-69  Contracts for <cmath> classification and rounding
 contracts/std.c shall give std::floor, std::trunc and std::round (float and
@@ -1318,6 +1319,18 @@ elements, above --vector-bound)` or `silver (checked only to a model bound
 with inputs of up to N elements, above --vector-bound)`. The silver verdict
 still holds only for inputs within the bound; the second proof catches
 errors just above it, not all of them.
+
+SLV-120  Parts of a large array
+`std::span<const T>(a)` over an owned array a with more elements than
+--vector-bound + --vector-growth (declined by SLV-68) shall be translated
+when it is only the object of subspan, first or last (also first<N>() and
+last<N>(), and a chain such as `.subspan(k).first<16>()`). The span points
+into the array with its size; the call checks its precondition
+([span.sub]), and the part it gives shall have at most --vector-bound
+elements: `a part of an array as a std::span has at most --vector-bound
+elements`. The part is then a span like any other (SLV-96), so a function
+proved for spans within the bound covers it, and a caller can walk a large
+array part by part. The whole span is still declined.
 
 SLV-122  std::deque
 std::deque<T> (with the default allocator) shall be translated with the
