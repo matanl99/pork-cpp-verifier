@@ -4,6 +4,8 @@
 #include <atomic>
 #include <optional>
 #include <set>
+#include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -116,6 +118,20 @@ const ProofFailure& reportedFailure(const std::vector<ProofFailure>& all) {
   return first != all.end() ? *first : all.front();
 }
 
+// SLV-132: an index that may be out of range in a container with at(): at()
+// throws std::out_of_range there, a defined error at run time instead of
+// undefined behaviour. A tip, not a way to silver (a reachable throw is a
+// run-time error too, SLV-43).
+std::string atTip(const std::string& description) {
+  static constexpr std::string_view kContainers[] = {"std::vector", "std::array", "std::string", "std::deque",
+                                                     "std::string_view"};
+  for (std::string_view c : kContainers)
+    if (description == "precondition of '" + std::string(c) + "::operator[]': index < size()" ||
+        description == "precondition of '" + std::string(c) + "::operator[]': index <= size()")  // std::string
+      return " (prove it, or use at() to throw std::out_of_range instead)";
+  return "";
+}
+
 std::string reasonFor(const std::vector<ProofFailure>& all,
                       const std::map<std::string, std::string>& contracts) {
   // SLV-81: varvräknaren och bevisarens unwinding assertion kan ge samma fynd
@@ -137,6 +153,7 @@ std::string reasonFor(const std::vector<ProofFailure>& all,
   } else {
     r = f.description;
     if (!f.file.empty()) r += " at " + basename(f.file) + ":" + std::to_string(f.line);
+    r += atTip(f.description);
   }
   if (failures.size() > 1) r += " (+" + std::to_string(failures.size() - 1) + " more)";
   return r;

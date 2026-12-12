@@ -1620,3 +1620,13 @@ std::vector (SLV-58 and the algorithms there), with N as the size of an
 owned array or a std::array: `std::sort(a, a + 4)` sorts the elements, and
 the precondition that [first, last) is a valid range is asserted. Other
 algorithms over pointers are not translated yet.
+
+SLV-132  A tip: at() for an index  [test: Silver.IndexOutOfRangeTipsAt, Silver.NoAtTipWithoutAt]
+When the reported finding of a silver proof is the index precondition of
+operator[] on a container that has at() (std::vector, std::array,
+std::string, std::deque, std::string_view), the reason ends with `(prove it,
+or use at() to throw std::out_of_range instead)`. at() checks the index at
+run time and throws, a defined error instead of undefined behaviour. It is a
+tip, not a way to silver: with at() the throw is reachable, a run-time error
+(SLV-43), and the function stays stone. No tip for std::span (no at() before
+C++26), for at() itself, for front and back, or when the finding is another.

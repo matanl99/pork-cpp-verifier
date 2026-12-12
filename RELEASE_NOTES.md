@@ -62,6 +62,9 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   as indexes: `*(a + k)`, the loop `for (T* p = a; p != a + N; ++p)`, and
   a range given to `std::sort`, `std::fill`, `std::reverse` or
   `std::accumulate` (SLV-131).
+- When an index into a container with `at()` is not proved, the reason
+  ends with a tip: prove it, or use `at()` to throw `std::out_of_range`
+  instead (SLV-132).
 
 ## 0.12.0
 

@@ -820,6 +820,10 @@ bevisas en gång till i modell B, där datat är ett eget objekt med exakt `size
 Håller beviset där gäller det alla storlekar: `assuming std::vector size <= PTRDIFF_MAX /
 element size`, utan parentes. En kopia, en ny vector, en ändrad storlek eller en loop över
 vectorn behåller gränsen. Ett fel som bara finns i modell B är ett fel (SLV-130).
+När Silver inte kan bevisa ett index till `operator[]` på en behållare som har `at()`
+(`std::vector`, `std::array`, `std::string`, `std::deque`, `std::string_view`) slutar skälet med
+`(prove it, or use at() to throw std::out_of_range instead)`. `at()` gör ett fel till ett definierat
+undantag i stället för odefinierat beteende, men funktionen förblir stone: kastet kan nås (SLV-132).
 Hur översättningen går till, och ESBMC som alternativ till CBMC: [docs/silver.md](silver.md).
 
 ## Krav (opt-in)

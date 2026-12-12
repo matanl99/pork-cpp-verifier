@@ -83,6 +83,32 @@ TEST(Silver, FailureKeepsStoneWithReasonAndLocation) {
   EXPECT_EQ(v.reason, "overflow in a + b at x.cpp:7 (+1 more)");
 }
 
+TEST(Silver, IndexOutOfRangeTipsAt) {
+  Fixture r;
+  r.prover.answer = std::vector<ProofFailure>{
+      {"precondition of 'std::vector::operator[]': index < size()", "/src/x.cpp", 7, ""}};
+  run(r, {fn("a")});
+  EXPECT_EQ(r.verdicts.at("usr:a").reason,
+            "precondition of 'std::vector::operator[]': index < size() at x.cpp:7 (prove it, or use at() to throw "
+            "std::out_of_range instead)");
+  Fixture s;
+  s.prover.answer = std::vector<ProofFailure>{
+      {"precondition of 'std::string::operator[]': index <= size()", "/src/x.cpp", 7, ""}};
+  run(s, {fn("a")});
+  EXPECT_TRUE(s.verdicts.at("usr:a").reason.ends_with("(prove it, or use at() to throw std::out_of_range instead)"));
+}
+
+TEST(Silver, NoAtTipWithoutAt) {
+  for (const char* d : {"precondition of 'std::span::operator[]': index < size()",
+                        "precondition of 'std::vector::front': !empty()",
+                        "precondition of 'std::vector::at': index < size()", "array index out of bounds"}) {
+    Fixture r;
+    r.prover.answer = std::vector<ProofFailure>{{d, "/src/x.cpp", 7, ""}};
+    run(r, {fn("a")});
+    EXPECT_EQ(r.verdicts.at("usr:a").reason, std::string(d) + " at x.cpp:7");
+  }
+}
+
 TEST(Silver, MissingBodyIsReportedAsMissingContractWithCppName) {
   Fixture r;
   FunctionFacts a = fn("a");
