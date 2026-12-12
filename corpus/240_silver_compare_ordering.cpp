@@ -1,4 +1,4 @@
-// pork-args: --silver
+// pork-args: --silver --silver-timeout=30
 //
 // compare() på std::string och std::string_view (SLV-54) och <=> med
 // std::strong_ordering (SLV-60). Bevisen med `10 / z` hänger på att modellen

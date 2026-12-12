@@ -1,4 +1,4 @@
-// pork-args: --silver
+// pork-args: --silver --silver-timeout=30
 //
 // Antal-konstruktorer och std::string::replace i Silver (SLV-47). Värdena
 // kontrolleras med assert; samma assert håller med libstdc++.

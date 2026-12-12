@@ -33,6 +33,7 @@ int first_round_of_256(int d) {
 // beviset gör det.
 // rules: SLV-104
 // expect: stone: not silver: division by zero
+// expect[esbmc]: stone: not silver: prover failed: esbmc timed out
 int error_in_round_101(int k) {
   PORK_PRE(k >= 0 && k < 10);
   int s = 0;

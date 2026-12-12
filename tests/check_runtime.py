@@ -57,9 +57,10 @@ MODES = {
 ENV = dict(os.environ, ASAN_OPTIONS="detect_leaks=0", UBSAN_OPTIONS="print_stacktrace=1")
 
 
-# SLV-89: utan nivå kör --silver snabbläget (10 s, Eva och slumpkörningar om
-# de finns). Testerna sätter sin nivå uttryckligen: som före snabbläget.
-SILVER_LEVEL = ["--silver-timeout=120", "--silver-eva=false", "--silver-fuzz-reach=false"]
+# SLV-89: the tests run pork's default level (quick: search pass, Eva and random
+# reachability runs where their tools are found, the prover for 10 s), as a user
+# does. A case that needs more sets its own limits in pork-args.
+SILVER_LEVEL = []
 
 
 def with_silver_level(args):

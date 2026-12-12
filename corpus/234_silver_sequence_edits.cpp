@@ -1,4 +1,4 @@
-// pork-args: --silver --vector-growth=0
+// pork-args: --silver --vector-growth=0 --silver-timeout=30
 // (--vector-growth=0: fallen prövar själva gränsen --vector-bound, SLV-85)
 //
 // SLV-55: erase och insert med iteratorer, std::erase, std::erase_if,

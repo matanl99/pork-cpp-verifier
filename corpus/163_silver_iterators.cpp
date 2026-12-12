@@ -1,4 +1,4 @@
-// pork-args: --silver --vector-growth=0
+// pork-args: --silver --vector-growth=0 --silver-timeout=30
 // (--vector-growth=0: fallen prövar själva gränsen --vector-bound, SLV-85)
 //
 // Iteratorer i std::vector i Silver (SLV-48): ett index i behållaren. find och
