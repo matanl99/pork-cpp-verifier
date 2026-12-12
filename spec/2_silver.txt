@@ -380,7 +380,14 @@ be reached under the preconditions (like `raise` in SPARK): a reachable
 throw makes the function stone but not silver, with the throw as the
 reason. A silver function shall not carry the assumption `throws E`. The
 path ends at the throw and nowhere else: what follows `if (c) throw ...;`
-is checked as usual.
+is checked as usual. A call of std::unreachable() is translated the same
+way (`not silver: std::unreachable may be reached`): reaching it is
+undefined ([utility.unreachable]), and it is not a statement that SLV-52
+requires to be reached. The contract of std::cyl_bessel_j (double, and
+cyl_bessel_jf) checks the domain of libstdc++ (`std::cyl_bessel_j throws
+std::domain_error: nu < 0 or x < 0`); the other special math functions have
+no contract yet. A try block (STN-175) is not translated yet, so a call
+whose exception a handler would catch is still a finding.
 
 SLV-44  Owned arrays
 An owned array `T[N]` (STN-75) shall be translated as a C struct holding a

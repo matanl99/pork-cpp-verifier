@@ -57,6 +57,30 @@ double std__hypot__double__double(double x, double y) {
 }
 #endif
 
+// --- cyl_bessel_j ([sf.cmath.cyl.bessel.j]) ----------------------------------
+// libstdc++ throws std::domain_error for nu < 0 or x < 0 (SLV-43: the
+// proof shows it is not thrown) and gives NaN for a NaN argument. For finite
+// nu >= 0 and x >= 0 the value is finite (|J_nu(x)| <= 1); nothing more is
+// assumed. libstdc++'s std::runtime_error for a continued fraction that does
+// not converge (__bessel_jn, only for 2 <= x <= 1000) is assumed not to
+// happen, as the rest of what the library computes.
+
+double std__cyl_bessel_j__double__double(double nu, double x) {
+  __CPROVER_assert(!(nu < 0.0 || x < 0.0), "std::cyl_bessel_j throws std::domain_error: nu < 0 or x < 0");
+  double r = nondet_double();
+  if (nu != nu || x != x) __CPROVER_assume(r != r);
+  else if (PORK_FINITE_D(nu) && PORK_FINITE_D(x)) __CPROVER_assume(PORK_FINITE_D(r));
+  return r;
+}
+
+float std__cyl_bessel_jf__float__float(float nu, float x) {
+  __CPROVER_assert(!(nu < 0.0f || x < 0.0f), "std::cyl_bessel_j throws std::domain_error: nu < 0 or x < 0");
+  float r = nondet_float();
+  if (nu != nu || x != x) __CPROVER_assume(r != r);
+  else if (PORK_FINITE_F(nu) && PORK_FINITE_F(x)) __CPROVER_assume(PORK_FINITE_F(r));
+  return r;
+}
+
 // --- sqrt ------------------------------------------------------------------
 
 float std__sqrt__float(float x) {

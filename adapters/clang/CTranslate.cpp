@@ -6922,6 +6922,12 @@ class Translator {
   // (PORK_REACH_<namn>): en markör som inte nås fäller Silver. Inte före
   // block, etiketter, assert eller throw (beviset ska visa att de senare
   // inte nås).
+  static bool unreachableCall(const Expr* e) {
+    const auto* c = dyn_cast<CallExpr>(e->IgnoreParenImpCasts());
+    const FunctionDecl* f = c != nullptr ? c->getDirectCallee() : nullptr;
+    return f != nullptr && f->getQualifiedNameAsString() == "std::unreachable";
+  }
+
   std::string reached(const Stmt* s) {
     s = withoutHints(s);
     if (s == nullptr || isa<CompoundStmt, NullStmt, SwitchCase>(s)) return "";
@@ -6929,7 +6935,7 @@ class Translator {
     if (const auto* e = dyn_cast<Expr>(s)) {
       const Expr* inner = e;
       if (const auto* fe = dyn_cast<FullExpr>(inner)) inner = fe->getSubExpr();
-      if (isa<CXXThrowExpr>(inner->IgnoreParens())) return "";
+      if (isa<CXXThrowExpr>(inner->IgnoreParens()) || unreachableCall(inner)) return "";
     }
     PresumedLoc p = sm_.getPresumedLoc(sm_.getExpansionLoc(s->getBeginLoc()));
     if (p.isInvalid()) return "";
@@ -7060,6 +7066,10 @@ class Translator {
         // Ett block: som ensam gren i en if gäller antagandet bara där.
         return "{\n" + at + "__CPROVER_assert(0, " + quoted("throw " + type + " is reachable") + ");\n__CPROVER_assume(0);\n}\n";
       }
+      // [utility.unreachable]: reaching std::unreachable() is
+      // undefined; the proof shows it is not reached, as for a throw.
+      if (unreachableCall(inner))
+        return "{\n" + at + "__CPROVER_assert(0, " + quoted("std::unreachable may be reached") + ");\n__CPROVER_assume(0);\n}\n";
       if (auto out = outputStatement(inner)) {
         if (!*out) return *out;
         return at + **out;

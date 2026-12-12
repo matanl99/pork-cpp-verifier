@@ -1922,6 +1922,10 @@ shall carry the assumption `throws E` (the constructor and destructor of E are
 std code), and it spreads to callers like other assumptions. `throw` inside an
 expression (`c ? x : throw ...`), rethrow, other types and other arguments
 shall be rejected. A handler may catch it (STN-175).
+A call of a special math function of [sf.cmath] (std::cyl_bessel_j,
+std::legendre, ..., also the f and l forms) shall carry the assumption
+`throws std::domain_error`: libstdc++ throws it for an argument
+outside the domain, as std::string::at throws std::out_of_range.
 - G1: the destructors that run while the exception leaves are those of the
   live locals, and a local's destructor is accounted where it is declared
   (STN-68), also on a path that only throws.

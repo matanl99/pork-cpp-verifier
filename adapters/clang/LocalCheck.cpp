@@ -6280,6 +6280,20 @@ class Checker {
     return std::nullopt;
   }
 
+  static bool specialMath(const FunctionDecl& f) {
+    if (!f.getDeclContext()->getRedeclContext()->isStdNamespace() && f.getQualifiedNameAsString().rfind("std::", 0) != 0)
+      return false;
+    if (!inSystemHeader(f)) return false;
+    std::string n = f.getNameAsString();
+    static const std::set<std::string> names = {
+        "assoc_laguerre", "assoc_legendre", "beta", "comp_ellint_1", "comp_ellint_2", "comp_ellint_3",
+        "cyl_bessel_i", "cyl_bessel_j", "cyl_bessel_k", "cyl_neumann", "ellint_1", "ellint_2", "ellint_3",
+        "expint", "hermite", "laguerre", "legendre", "riemann_zeta", "sph_bessel", "sph_legendre",
+        "sph_neumann"};
+    // The float and long double forms end in f and l (cyl_bessel_jf).
+    return names.contains(n) || ((n.ends_with('f') || n.ends_with('l')) && names.contains(n.substr(0, n.size() - 1)));
+  }
+
   Reason recordCallee(const FunctionDecl& callee, bool dispatch = false) {
     // [time.clock]: now() of steady_clock, system_clock (and
     // high_resolution_clock, an alias of one of them) reads the system's
@@ -6294,6 +6308,11 @@ class Checker {
           return std::nullopt;
         }
     }
+    // [sf.cmath]: libstdc++'s special math functions throw
+    // std::domain_error outside their domain, an assumption Silver proves is
+    // not thrown (SLV-43), as for std::string::at.
+    if (specialMath(callee))
+      callees_.emplace("throws:std::domain_error", Callee{"std::domain_error", "throws std::domain_error", true, ""});
     // [rand.device]: g(), entropy(), min() and max() on a std::random_device
     // read the operating system (as input, like std::cin).
     if (const auto* m = dyn_cast<CXXMethodDecl>(&callee); m != nullptr && randomDevice(m->getParent())) {

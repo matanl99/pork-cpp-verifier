@@ -733,3 +733,126 @@ type std::error_condition
 std::error_condition::*
 std::make_error_code
 std::make_error_condition
+
+# --- the rest of the std tail ------------------------------------------
+# [c.math]: INFINITY, NAN and HUGE_VAL are the compiler's constant builtins
+# (__builtin_nan reads a string literal).
+__builtin_inf
+__builtin_inff
+__builtin_infl
+__builtin_huge_val
+__builtin_huge_valf
+__builtin_huge_vall
+__builtin_nan
+__builtin_nanf
+__builtin_nanl
+# [cmp.categories]: the conversions between comparison categories, and the
+# literal 0 that a category is compared with (`x <=> y < 0`).
+type std::strong_ordering
+std::strong_ordering::*
+type std::weak_ordering
+std::weak_ordering::*
+type std::partial_ordering
+std::partial_ordering::*
+std::__cmp_cat::__literal_zero::*
+# [bit.pow.two], [bit.count], [bit.rotate]: values of an unsigned integer.
+# bit_ceil(x) whose result does not fit is undefined: Silver has to prove it
+# fits, and until it translates bit_ceil it is not silver.
+std::has_single_bit
+std::bit_ceil
+std::bit_floor
+std::bit_width
+std::rotl
+std::rotr
+std::countl_zero
+std::countl_one
+std::countr_zero
+std::countr_one
+std::popcount
+# [intseq.intseq], [meta.help]: compile-time values.
+std::integer_sequence::size
+std::integral_constant::*
+# [sf.cmath]: the special math functions. libstdc++ throws
+# std::domain_error for arguments outside the domain; the verdict carries
+# `throws std::domain_error` (as std::string::at), which Silver has to prove
+# is not thrown (SLV-43).
+std::assoc_laguerre
+std::assoc_laguerref
+std::assoc_laguerrel
+std::assoc_legendre
+std::assoc_legendref
+std::assoc_legendrel
+std::beta
+std::betaf
+std::betal
+std::comp_ellint_1
+std::comp_ellint_1f
+std::comp_ellint_1l
+std::comp_ellint_2
+std::comp_ellint_2f
+std::comp_ellint_2l
+std::comp_ellint_3
+std::comp_ellint_3f
+std::comp_ellint_3l
+std::cyl_bessel_i
+std::cyl_bessel_if
+std::cyl_bessel_il
+std::cyl_bessel_j
+std::cyl_bessel_jf
+std::cyl_bessel_jl
+std::cyl_bessel_k
+std::cyl_bessel_kf
+std::cyl_bessel_kl
+std::cyl_neumann
+std::cyl_neumannf
+std::cyl_neumannl
+std::ellint_1
+std::ellint_1f
+std::ellint_1l
+std::ellint_2
+std::ellint_2f
+std::ellint_2l
+std::ellint_3
+std::ellint_3f
+std::ellint_3l
+std::expint
+std::expintf
+std::expintl
+std::hermite
+std::hermitef
+std::hermitel
+std::laguerre
+std::laguerref
+std::laguerrel
+std::legendre
+std::legendref
+std::legendrel
+std::riemann_zeta
+std::riemann_zetaf
+std::riemann_zetal
+std::sph_bessel
+std::sph_besself
+std::sph_bessell
+std::sph_legendre
+std::sph_legendref
+std::sph_legendrel
+std::sph_neumann
+std::sph_neumannf
+std::sph_neumannl
+# [tuple.apply]: calls f with the tuple's elements (std.txt `calls`).
+std::apply
+# [alg.heap.operations], [alg.min.max], [alg.find.end], [range.prim.empty]:
+# range forms with roles in std.txt. minmax of an empty range is undefined
+# ([alg.min.max]), as front() of an empty vector: Silver's.
+std::ranges::make_heap
+std::ranges::push_heap
+std::ranges::pop_heap
+std::ranges::sort_heap
+std::ranges::is_heap
+std::ranges::is_heap_until
+std::ranges::minmax
+std::ranges::find_end
+std::ranges::empty
+# [utility.unreachable]: reaching it is undefined; Silver has to prove it is
+# not reached (until it translates it, not silver).
+std::unreachable
