@@ -247,6 +247,8 @@ struct CFunction {
   // SLV-130: the model is bounded also in model B (a bound other than the
   // size of a std::vector of model B).
   bool boundedB = false;
+  // SLV-133: C names of integer value parameters the function divides by
+  std::vector<std::string> divisors;
   // Ärvda förvillkor (som SPARK:s Pre'Class): makronamn -> metod (usr) vars
   // gränssnittskontrakt gäller. Kärnan definierar makrot som kontraktets
   // __pre, eller som 1 om metoden saknar kontrakt.

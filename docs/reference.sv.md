@@ -824,6 +824,10 @@ När Silver inte kan bevisa ett index till `operator[]` på en behållare som ha
 (`std::vector`, `std::array`, `std::string`, `std::deque`, `std::string_view`) slutar skälet med
 `(prove it, or use at() to throw std::out_of_range instead)`. `at()` gör ett fel till ett definierat
 undantag i stället för odefinierat beteende, men funktionen förblir stone: kastet kan nås (SLV-132).
+Faller beviset på en division och funktionen dividerar med sina egna heltalsparametrar, bevisar
+Silver den en gång till med `!= 0` och sedan `> 0` på dem antaget vid ingången, som `PORK_PRE`.
+Håller det första som lyckas står det sist i skälet: `(with PORK_PRE(parts > 0) the proof holds)`
+(SLV-133). Utlåtandet ändras inte.
 Hur översättningen går till, och ESBMC som alternativ till CBMC: [docs/silver.md](silver.md).
 
 ## Krav (opt-in)

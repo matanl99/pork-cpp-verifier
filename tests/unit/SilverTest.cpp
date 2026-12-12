@@ -557,6 +557,73 @@ namespace {
 
 // SLV-130: answers the proof in model B (and the second proof) on their own,
 // and proves the bounded one.
+// SLV-133: the proof fails with a division; a tried precondition answers
+// from `tips` (by the condition), or proves nothing when it is not there.
+class TipProver : public pork::IProver {
+ public:
+  std::string failure = "division by zero in total / parts";
+  std::map<std::string, pork::ProofResult> tips;
+  std::vector<std::string> tried;
+  std::string configuration() const override { return "tip"; }
+  pork::ProofResult prove(const std::string& p) override {
+    static const std::string kTry = "#define PORK_TRY_PRE (";
+    if (p.starts_with(kTry)) {
+      std::string cond = p.substr(kTry.size(), p.find(")\n") - kTry.size());
+      tried.push_back(cond);
+      auto it = tips.find(cond);
+      return it != tips.end() ? it->second : std::vector<ProofFailure>{{"still", "/src/x.cpp", 2, ""}};
+    }
+    return std::vector<ProofFailure>{{failure, "/src/x.cpp", 2, ""}, {"overflow", "/src/x.cpp", 2, ""}};
+  }
+};
+
+std::string tipReason(TipProver& prover, std::vector<std::string> divisors = {"parts"}) {
+  FactsMap facts;
+  FunctionFacts a = fn("a");
+  a.c->value().divisors = std::move(divisors);
+  facts.emplace(a.usr, a);
+  std::map<std::string, Verdict> verdicts{{a.usr, Verdict::stone()}};
+  pork::silver(facts, verdicts, prover);
+  return verdicts.at(a.usr).reason;
+}
+
+TEST(Silver, DivisionTipsTheWeakestPreconditionThatProves) {
+  TipProver p;
+  p.tips = {{"parts != 0", std::vector<ProofFailure>{}}, {"parts > 0", std::vector<ProofFailure>{}}};
+  EXPECT_EQ(tipReason(p), "division by zero in total / parts at x.cpp:2 (+1 more) (with PORK_PRE(parts != 0) the proof holds)");
+  TipProver q;
+  q.tips = {{"parts > 0", std::vector<ProofFailure>{}}};
+  EXPECT_EQ(tipReason(q), "division by zero in total / parts at x.cpp:2 (+1 more) (with PORK_PRE(parts > 0) the proof holds)");
+}
+
+TEST(Silver, NoDivisionTipWhenNoPreconditionProves) {
+  TipProver p;
+  p.tips = {{"parts > 0", std::unexpected(pork::ProverError{"no answer"})}};
+  EXPECT_EQ(tipReason(p), "division by zero in total / parts at x.cpp:2 (+1 more)");
+  EXPECT_EQ(p.tried, (std::vector<std::string>{"parts != 0", "parts > 0"}));
+}
+
+TEST(Silver, DivisionTipForEveryDivisorAndEitherProver) {
+  TipProver p;
+  p.failure = "arithmetic overflow on signed /";  // esbmc's words
+  p.tips = {{"a > 0 && b > 0", std::vector<ProofFailure>{}}};
+  EXPECT_EQ(tipReason(p, {"a", "b"}),
+            "arithmetic overflow on signed / at x.cpp:2 (+1 more) (with PORK_PRE(a > 0 && b > 0) the proof holds)");
+  EXPECT_EQ(p.tried, (std::vector<std::string>{"a != 0 && b != 0", "a > 0 && b > 0"}));
+}
+
+TEST(Silver, NoDivisionTipWithoutDivisorsOrDivision) {
+  TipProver p;
+  p.tips = {{"parts != 0", std::vector<ProofFailure>{}}};
+  EXPECT_EQ(tipReason(p, {}), "division by zero in total / parts at x.cpp:2 (+1 more)");
+  TipProver q;
+  q.failure = "arithmetic overflow on signed + in a + b";
+  q.tips = {{"parts != 0", std::vector<ProofFailure>{}}};
+  EXPECT_EQ(tipReason(q), "arithmetic overflow on signed + in a + b at x.cpp:2 (+1 more)");
+  EXPECT_TRUE(p.tried.empty());
+  EXPECT_TRUE(q.tried.empty());
+}
+
 class ModelBProver : public pork::IProver {
  public:
   pork::ProofResult modelB = std::vector<ProofFailure>{};

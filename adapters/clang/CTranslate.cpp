@@ -1058,6 +1058,8 @@ class Translator {
       for (const Cond& c : pre)
         text += c.line + (assume ? "__CPROVER_assume(" + c.text + ");\n"
                                  : "__CPROVER_assert(" + c.text + ", " + quoted(c.what) + ");\n");
+      // SLV-133: a precondition that Silver tries for a tip.
+      if (assume) text += "#ifdef PORK_TRY_PRE\n__CPROVER_assume(PORK_TRY_PRE);\n#endif\n";
       for (const auto& [name, decl] : shadows_) text += decl;
       return text + rest + "}\n";
     };
@@ -1200,6 +1202,7 @@ class Translator {
                                             "#define PORK_LIM 9223372036854775807ul\n#else\n#define PORK_LIM PORK_CAP\n"
                                             "#endif\n#endif\n"});
       out_.vectorB = modelBFits();
+      out_.divisors = divisorParams();
       out_.boundedB = otherBound_;
       if (out_.bounded || out_.harnessBounded || out_.bodyBounded) {
         out_.wideBound = wide;
@@ -3430,6 +3433,33 @@ class Translator {
   // reference to a function of the program or as a span. Nothing makes,
   // copies or resizes a vector, and no loop runs over one by itself, so the
   // data of each is the caller's object, shared in C only where C++ shares it.
+  // SLV-133: the integer value parameters that the body divides by (`/`, `%`,
+  // `/=`, `%=` with the parameter itself as the divisor), as C names.
+  std::vector<std::string> divisorParams() {
+    std::vector<std::string> names;
+    if (!fd_.hasBody()) return names;
+    std::vector<const Stmt*> todo{fd_.getBody()};
+    while (!todo.empty()) {
+      const Stmt* s = todo.back();
+      todo.pop_back();
+      if (s == nullptr) continue;
+      if (isa<LambdaExpr>(s)) continue;
+      if (const auto* b = dyn_cast<BinaryOperator>(s)) {
+        BinaryOperatorKind op = b->getOpcode();
+        if (op == BO_Div || op == BO_Rem || op == BO_DivAssign || op == BO_RemAssign)
+          if (const auto* r = dyn_cast<DeclRefExpr>(b->getRHS()->IgnoreParenImpCasts()))
+            if (const auto* p = dyn_cast<ParmVarDecl>(r->getDecl());
+                p != nullptr && p->getDeclContext() == &fd_ && p->getType()->isIntegerType() &&
+                !p->getType()->isBooleanType() && !p->getType()->isEnumeralType()) {
+              std::string n = varName(*p, p->getFunctionScopeIndex());
+              if (std::ranges::find(names, n) == names.end()) names.push_back(n);
+            }
+      }
+      for (const Stmt* c : s->children()) todo.push_back(c);
+    }
+    return names;
+  }
+
   bool modelBFits() const {
     const auto* body = fd_.getBody();
     if (body == nullptr || mentionsVector(fd_.getReturnType())) return false;

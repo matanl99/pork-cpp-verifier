@@ -65,6 +65,10 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 - When an index into a container with `at()` is not proved, the reason
   ends with a tip: prove it, or use `at()` to throw `std::out_of_range`
   instead (SLV-132).
+- When a division may fail and the function divides by its own integer
+  parameters, Silver tries `!= 0` and then `> 0` on them as a
+  precondition; if one proves the function, the reason ends with it:
+  "(with PORK_PRE(parts > 0) the proof holds)" (SLV-133).
 
 ## 0.12.0
 

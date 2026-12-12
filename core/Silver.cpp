@@ -1,6 +1,7 @@
 #include "Silver.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <atomic>
 #include <optional>
 #include <set>
@@ -130,6 +131,13 @@ std::string atTip(const std::string& description) {
         description == "precondition of '" + std::string(c) + "::operator[]': index <= size()")  // std::string
       return " (prove it, or use at() to throw std::out_of_range instead)";
   return "";
+}
+
+// SLV-133: a division that may fail (by zero, or INT_MIN / -1), in the words
+// of either prover.
+bool divisionFailure(const std::string& d) {
+  return d.starts_with("division by zero") || d.starts_with("arithmetic overflow on signed /") ||
+         d.starts_with("arithmetic overflow on signed %") || d.starts_with("arithmetic overflow on modulus");
 }
 
 std::string reasonFor(const std::vector<ProofFailure>& all,
@@ -805,6 +813,39 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
                  " elements, above --vector-bound)";
       v.modelInputs = reportedFailure(errors).modelInputs;
     }
+  }
+
+  // SLV-133: a division that may fail, in a function that divides by its
+  // own integer parameters. The proof is tried again with them assumed
+  // non-zero on entry, then positive, as PORK_PRE would have it; when it then
+  // holds, the reason says so. Only a tip: the verdict stays as it is.
+  {
+    std::vector<std::size_t> tipJob;
+    std::vector<std::string> tipPrograms, tipConds;
+    for (std::size_t i = 0; i < work.size(); ++i) {
+      Verdict& v = *work[i].verdict;
+      if (v.kind != Verdict::Kind::stone || (!run.empty() && !run[work[i].proof])) continue;
+      const ProofResult& failures = results[work[i].proof];
+      if (!failures || failures->empty()) continue;
+      const ProofFailure& f = reportedFailure(*failures);
+      if (!f.missingFunction.empty() || !v.reason.starts_with(f.description)) continue;
+      const std::vector<std::string>& divisors = work[i].parts.front()->divisors;
+      if (divisors.empty() || !divisionFailure(f.description)) continue;
+      // the weaker first; a signed division also overflows at INT_MIN / -1,
+      // which a positive divisor rules out
+      for (const char* op : {" != 0", " > 0"}) {
+        std::string cond;
+        for (const std::string& d : divisors) cond += (cond.empty() ? "" : " && ") + d + op;
+        tipJob.push_back(i);
+        tipConds.push_back(cond);
+        tipPrograms.push_back("#define PORK_TRY_PRE (" + cond + ")\n" + programs[work[i].proof]);
+      }
+    }
+    auto tried = proveAll(tipPrograms, prover, jobs);
+    std::set<std::size_t> tipped;
+    for (std::size_t k = 0; k < tipJob.size(); ++k)
+      if (tried[k] && tried[k]->empty() && tipped.insert(tipJob[k]).second)
+        work[tipJob[k]].verdict->reason += " (with PORK_PRE(" + tipConds[k] + ") the proof holds)";
   }
 
   // a caller that orders by a comparator from the program. A proved
