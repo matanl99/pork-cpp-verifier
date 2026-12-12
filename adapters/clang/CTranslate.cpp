@@ -5445,8 +5445,8 @@ class Translator {
     // STN-191: a range of pointers into an owned array or a std::array has
     // its elements in `.v` and its size N in the type; no spec.
     std::string data = ".data";
-    std::string size;  // empty: o.size
-    QualType element;  // null: the spec's value type
+    std::string size{};  // empty: o.size
+    QualType element{};  // null: the spec's value type
   };
   static std::string sizeOf(const AlgoRange& r) { return r.size.empty() ? r.o + ".size" : r.size; }
   QualType elementOf(const AlgoRange& r) { return r.element.isNull() ? optionalValue(*r.spec) : r.element; }
