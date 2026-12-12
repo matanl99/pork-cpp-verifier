@@ -73,6 +73,11 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   parameters, Silver tries `!= 0` and then `> 0` on them as a
   precondition; if one proves the function, the reason ends with it:
   "(with PORK_PRE(parts > 0) the proof holds)" (SLV-133).
+- A local iterator of a `std::array` is an index into the array: each
+  step is proved to stay within [begin(), end()], and `*it`, `it->m` and
+  passing it on are proved to be before end(). `std::sort`, `std::fill`,
+  `std::reverse` and `std::accumulate` over two such positions of one
+  array are translated too (SLV-134).
 
 ## 0.12.0
 
