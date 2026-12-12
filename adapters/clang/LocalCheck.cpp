@@ -340,6 +340,24 @@ static std::string niebloidName(const FunctionDecl& fd) {
   return ns != nullptr ? ns->getQualifiedNameAsString() + "::" + algorithm : std::string();
 }
 
+// std::variant's converting constructor and assignment ([variant.ctor]/14,
+// [variant.assign]) copy-initialise the chosen alternative: an owner whose
+// constructor from a raw pointer is explicit (std::unique_ptr,
+// std::shared_ptr) is never chosen for a pointer argument. Not the
+// in_place forms or emplace, which direct-initialise.
+static bool variantConversion(const FunctionDecl& fd) {
+  const auto* md = dyn_cast<CXXMethodDecl>(&fd);
+  if (md == nullptr) return false;
+  const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(md->getParent());
+  if (spec == nullptr || spec->getSpecializedTemplate()->getQualifiedNameAsString() != "std::variant") return false;
+  if (const auto* ctor = dyn_cast<CXXConstructorDecl>(md)) {
+    if (ctor->getNumParams() == 0) return false;
+    const CXXRecordDecl* tag = ctor->getParamDecl(0)->getType().getNonReferenceType()->getAsCXXRecordDecl();
+    return tag == nullptr || !tag->getName().starts_with("in_place");
+  }
+  return md->getOverloadedOperator() == OO_Equal;
+}
+
 std::string trustAlias(const FunctionDecl& fd) {
   if (!niebloidName(fd).empty()) return fd.getQualifiedNameAsString();
   return reexportedByStd(fd) ? fd.getQualifiedNameAsString() : std::string();
@@ -7509,6 +7527,7 @@ class Checker {
   // owner of T takes ownership of a raw pointer as well.
   Reason ownershipThroughStd(const CallParts& c) {
     const FunctionDecl& callee = *c.callee;
+    if (variantConversion(callee)) return std::nullopt;
     const ASTContext& ctx = callee.getASTContext();
     std::set<std::string> owned;
     std::set<const CXXRecordDecl*> seen;
@@ -10506,6 +10525,7 @@ class OwnerOriginFinder : public RecursiveASTVisitor<OwnerOriginFinder> {
  private:
   void stdCall(const FunctionDecl* fd, QualType object, llvm::ArrayRef<const Expr*> args) {
     if (fd == nullptr || !ctx_.getSourceManager().isInSystemHeader(fd->getLocation())) return;
+    if (variantConversion(*fd)) return;
     if (!object.isNull() && uniquePtrSpec(object) != nullptr) return;  // reset and the like: VisitCXXMemberCallExpr
     if (const auto* md = dyn_cast<CXXMethodDecl>(fd); md != nullptr && uniquePtrSpec(ctx_.getCanonicalTagType(md->getParent())))
       return;

@@ -9,6 +9,7 @@
 #include <memory>
 #include <optional>
 #include <utility>
+#include <variant>
 #include <vector>
 
 struct Cell { int mark = 1; };
@@ -72,4 +73,33 @@ void add_fresh(std::vector<std::unique_ptr<Fresh>>& all) { all.emplace_back(new 
 int count_above(const std::unique_ptr<int>& limit, const std::vector<int>& v) {
   if (!limit) return 0;
   return static_cast<int>(std::count_if(v.begin(), v.end(), [&limit](int x) { return x > *limit; }));
+}
+
+// std::variant's converting constructor copy-initialises an alternative,
+// and std::shared_ptr's constructor from a pointer is explicit: the pointer
+// goes into the `const Lamp*` alternative and nothing owns it.
+struct Lamp {
+  int watts = 40;
+};
+struct LampSlot {
+  std::variant<std::shared_ptr<Lamp>, const Lamp*> held;
+  // rules: STN-186
+  // expect: stone: assuming
+  explicit LampSlot(const Lamp* borrowed) : held{borrowed} {}
+};
+
+// in_place and emplace direct-initialise: the std::shared_ptr takes the
+// pointer.
+struct Fuse {
+  int amps = 10;
+};
+// rules: STN-186
+// expect: not-stone: may own an object from 'fuse_in_place'
+int fuse_amps(std::shared_ptr<Fuse> f) { return f ? f->amps : 0; }
+// rules: STN-186
+// expect: not-stone: takes ownership of a raw pointer (std code makes an owner of it)
+int fuse_in_place() {
+  Fuse local;
+  std::variant<std::shared_ptr<Fuse>, int> slot(std::in_place_index<0>, &local);
+  return fuse_amps(std::get<0>(std::move(slot)));
 }
