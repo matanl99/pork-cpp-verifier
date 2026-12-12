@@ -456,8 +456,14 @@ int main(int argc, const char** argv) {
     const char* term = std::getenv("TERM");
     bool dumb = term != nullptr && std::string_view(term) == "dumb";
     // auto: a terminal that may get escape sequences (not --color=never or NO_COLOR).
-    report.setProgress(progressOpt == "yes" ||
-                       (progressOpt == "auto" && isatty(2) != 0 && colorFor(2) && !dumb));
+    bool showProgress =
+        progressOpt == "yes" || (progressOpt == "auto" && isatty(2) != 0 && colorFor(2) && !dumb);
+    report.setProgress(showProgress);
+    // clang's warnings would otherwise land on the progress line. Without
+    // it they go to stderr as clang writes them, as before.
+    if (showProgress)
+      source.setDiagnostics([&report](const std::string& text) { report.compilerOutput(text); },
+                            llvm::errs().has_colors());
   }
   source.setProgress([&report](std::size_t done, std::size_t total, const std::string& file) {
     report.progress("files analysed, last " + report.displayPath(file), done, total);

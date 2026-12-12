@@ -162,6 +162,13 @@ void TextReport::progress(const std::string& what, std::size_t done, std::size_t
   progressShown_ = true;
 }
 
+void TextReport::compilerOutput(const std::string& text) {
+  std::lock_guard lock(progressMutex_);
+  if (progressShown_) err_ << "\r\033[K";
+  progressShown_ = false;
+  err_ << text << std::flush;
+}
+
 void TextReport::clearProgress() {
   if (!progress_) return;
   std::lock_guard lock(progressMutex_);

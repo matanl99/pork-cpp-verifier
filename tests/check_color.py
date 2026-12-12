@@ -176,6 +176,27 @@ def main():
     if not any(l.startswith("pork: files: ") for l in ulines):  # the data has no classes
         errors.append(f"--summary=units lacks the files:\n{units.stdout}")
 
+    # --progress on a terminal: clang's warnings start a line of their own
+    # (the progress line is erased first), and redirected they are as with
+    # --progress=no.
+    prog = data.parent / "color_progress"
+    # One unit at a time, the warning in the second: the first one's line
+    # stands when clang warns.
+    pcmd = [pork, "--progress=yes", "--jobs=1", str(prog / "other.cpp"), str(prog / "warning.cpp"), "--",
+            "-std=c++23", "-Wunused-function"]
+    _, err = run_pty(pcmd, env)
+    at = err.find("warning.cpp:3:12:")
+    start = err.rfind(ESC + "1m", 0, at) if at >= 0 else -1
+    before = err[:start if start >= 0 else at]
+    if at < 0 or "unused_helper" not in err:
+        errors.append(f"--progress on a terminal lacks clang's warning:\n{err!r}")
+    elif not (before == "" or before.endswith("\n") or before.endswith("\r" + ESC + "K")):
+        errors.append(f"--progress: clang's warning does not start a line:\n{err!r}")
+    quiet = subprocess.run([*pcmd[:1], "--progress=no", *pcmd[2:]], capture_output=True, text=True, env=env)
+    piped = subprocess.run([*pcmd[:1], *pcmd[2:]], capture_output=True, text=True, env=env)
+    if (piped.stdout, piped.stderr) != (quiet.stdout, quiet.stderr) or "unused_helper" not in piped.stderr:
+        errors.append("--progress=auto redirected differs from --progress=no")
+
     for e in errors:
         print("FAIL", e)
     print("color: ok" if not errors else f"color: {len(errors)} failed")

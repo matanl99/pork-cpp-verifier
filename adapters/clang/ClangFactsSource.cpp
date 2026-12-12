@@ -16,6 +16,7 @@
 #include <clang/AST/RecursiveASTVisitor.h>
 #include <clang/Frontend/CompilerInstance.h>
 #include <clang/Frontend/FrontendAction.h>
+#include <clang/Frontend/TextDiagnosticPrinter.h>
 #include <clang/Lex/Lexer.h>
 #include <clang/Lex/MacroInfo.h>
 #include <clang/Lex/PPCallbacks.h>
@@ -1342,12 +1343,35 @@ class HiddenCode : public PPCallbacks {
   bool last_ = false;       // villkoret som senast nåddes av ett direktiv
 };
 
+// Before the unit is parsed: clang's diagnostics and its "N warnings
+// generated" go to `out` instead of stderr, formatted with the unit's own
+// diagnostic options (-fdiagnostics-show-option and the like) and colours
+// resolved against stderr, as clang would write them there.
+struct DiagnosticsTo {
+  llvm::raw_ostream& out;
+  bool colors;
+  std::unique_ptr<DiagnosticOptions> options;  // outlives the compiler instance
+  void begin(CompilerInstance& ci) {
+    options = std::make_unique<DiagnosticOptions>(ci.getDiagnosticOpts());
+    bool show = options->showColors(colors);
+    options->setShowColors(show ? ShowColorsKind::On : ShowColorsKind::Off);
+    out.enable_colors(show);
+    ci.getDiagnostics().setClient(new TextDiagnosticPrinter(out, *options), /*ShouldOwnClient=*/true);
+    ci.setVerboseOutputStream(out);
+  }
+};
+
 class Action : public ASTFrontendAction {
  public:
   Action(const TrustList& trust, std::optional<TranslateOptions> translate, const LoanOptions& loans, FactsMap& facts,
-         std::vector<StrayRequirement>& stray, std::vector<std::string>& hidden, bool flow, TypeNames& names)
+         std::vector<StrayRequirement>& stray, std::vector<std::string>& hidden, bool flow, TypeNames& names,
+         DiagnosticsTo* diagnostics)
       : trust_(trust), translate_(translate), loans_(loans), facts_(facts), stray_(stray), hidden_(hidden),
-        flow_(flow), names_(names) {}
+        flow_(flow), names_(names), diagnostics_(diagnostics) {}
+  bool BeginInvocation(CompilerInstance& ci) override {
+    if (diagnostics_ != nullptr) diagnostics_->begin(ci);
+    return true;
+  }
   bool BeginSourceFileAction(CompilerInstance& ci) override {
     ci.getPreprocessor().addPPCallbacks(std::make_unique<HiddenCode>(ci.getSourceManager(), hidden_));
     ci.getPreprocessor().addPPCallbacks(std::make_unique<CompilerMacros>(ci.getSourceManager(), compiler_));
@@ -1367,16 +1391,18 @@ class Action : public ASTFrontendAction {
   bool flow_;
   CompilerCode compiler_;  // STN-131, per översättningsenhet
   TypeNames& names_;
+  DiagnosticsTo* diagnostics_;
 };
 
 class Factory : public FrontendActionFactory {
  public:
   Factory(const TrustList& trust, std::optional<TranslateOptions> translate, const LoanOptions& loans, FactsMap& facts,
-          std::vector<StrayRequirement>& stray, std::vector<std::string>& hidden, bool flow, TypeNames& names)
+          std::vector<StrayRequirement>& stray, std::vector<std::string>& hidden, bool flow, TypeNames& names,
+          DiagnosticsTo* diagnostics)
       : trust_(trust), translate_(translate), loans_(loans), facts_(facts), stray_(stray), hidden_(hidden),
-        flow_(flow), names_(names) {}
+        flow_(flow), names_(names), diagnostics_(diagnostics) {}
   std::unique_ptr<FrontendAction> create() override {
-    return std::make_unique<Action>(trust_, translate_, loans_, facts_, stray_, hidden_, flow_, names_);
+    return std::make_unique<Action>(trust_, translate_, loans_, facts_, stray_, hidden_, flow_, names_, diagnostics_);
   }
 
  private:
@@ -1388,6 +1414,7 @@ class Factory : public FrontendActionFactory {
   std::vector<std::string>& hidden_;
   bool flow_;
   TypeNames& names_;
+  DiagnosticsTo* diagnostics_;
 };
 
 }  // namespace
@@ -1546,8 +1573,28 @@ bool ClangFactsSource::runOne(const std::string& file, FactsMap& facts, std::vec
   tool.appendArgumentsAdjuster(
       getInsertArgumentAdjuster("-DPORK_ANALYSIS", ArgumentInsertPosition::END));
 
-  Factory factory(trust_, translate_, loans_, facts, stray, hidden, flow_, names);
-  return tool.run(&factory) == 0;
+  if (!diagnostics_) {
+    Factory factory(trust_, translate_, loans_, facts, stray, hidden, flow_, names, nullptr);
+    return tool.run(&factory) == 0;
+  }
+  std::string text;
+  llvm::raw_string_ostream os(text);
+  DiagnosticsTo to{os, diagnosticColors_, nullptr};
+  bool ok;
+  {
+    Factory factory(trust_, translate_, loans_, facts, stray, hidden, flow_, names, &to);
+    // ClangTool's own line for a unit that fails, in the same place.
+    tool.setPrintErrorMessage(false);
+    ok = tool.run(&factory) == 0;
+  }
+  if (!ok) {
+    llvm::SmallString<256> path(file);
+    llvm::sys::fs::make_absolute(path);
+    os << "Error while processing " << path << ".\n";
+  }
+  os.flush();
+  if (!text.empty()) diagnostics_(text);
+  return ok;
 }
 
 }  // namespace pork

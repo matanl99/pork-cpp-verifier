@@ -39,6 +39,15 @@ class ClangFactsSource : public IFactsSource {
   // from the thread that analysed it.
   using Progress = std::function<void(std::size_t done, std::size_t total, const std::string& file)>;
   void setProgress(Progress progress) { progress_ = std::move(progress); }
+  // Set: clang's own diagnostics for a unit (warnings in the analysed code)
+  // are collected while it is parsed and handed over whole after it, from
+  // the thread that analysed it, instead of written to stderr as they come
+  // (where --progress keeps a line). colors: as clang's own on a terminal.
+  using Diagnostics = std::function<void(const std::string& text)>;
+  void setDiagnostics(Diagnostics diagnostics, bool colors) {
+    diagnostics_ = std::move(diagnostics);
+    diagnosticColors_ = colors;
+  }
   std::vector<StrayRequirement> strayRequirements() const override { return stray_; }
   std::vector<std::string> hiddenCode() const override { return hidden_; }
   std::vector<std::string> trustWarnings() const override { return trustWarnings_; }
@@ -56,6 +65,8 @@ class ClangFactsSource : public IFactsSource {
   unsigned jobs_;  // översättningsenheter som analyseras samtidigt
   bool flow_;      // --flow: bygg flödesgrafer
   Progress progress_;
+  Diagnostics diagnostics_;
+  bool diagnosticColors_ = false;
   std::vector<StrayRequirement> stray_;  // collect(): krav utanför funktionskroppar
   std::vector<std::string> hidden_;      // collect(): dold projektkod (STN-128)
   std::vector<std::string> trustWarnings_;  // collect(): `type X` som inte gör något (STN-4)

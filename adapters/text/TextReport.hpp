@@ -76,6 +76,9 @@ class TextReport : public IReport {
   // terminal (main decides); the other lines are the same with it.
   void setProgress(bool on) { progress_ = on; }
   void progress(const std::string& what, std::size_t done, std::size_t total) override;
+  // Text from the compiler (clang's warnings for a unit), written to err
+  // after the progress line is erased; the next progress() writes it again.
+  void compilerOutput(const std::string& text);
   void function(const FunctionFacts& f, const Verdict& v) override;
   void violation(const FunctionFacts& f, const Verdict& v) override;
   void strayRequirement(const StrayRequirement& s) override;

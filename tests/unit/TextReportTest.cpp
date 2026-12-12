@@ -384,6 +384,20 @@ TEST(TextReport, ProgressIsOneLineOnErrErasedBeforeTheVerdicts) {
   EXPECT_EQ(out.str(), "a.cpp:3:5: ns::f: stone\npork: 1 function: 1 stone\n");
 }
 
+// The compiler's warnings for a unit start on a line of their own: the
+// progress line is erased first and written again by the next progress().
+TEST(TextReport, CompilerOutputErasesTheProgressLineFirst) {
+  std::ostringstream out, err;
+  pork::TextReport r(out, err);
+  r.setProgress(true);
+  r.progress("analysed a.cpp", 1, 2);
+  r.compilerOutput("b.cpp:1:1: warning: w\n");
+  r.progress("analysed b.cpp", 2, 2);
+  r.finish();
+  EXPECT_EQ(err.str(), "\r\033[Kpork: [1/2] analysed a.cpp\r\033[Kb.cpp:1:1: warning: w\n"
+                       "\r\033[Kpork: [2/2] analysed b.cpp\r\033[K");
+}
+
 TEST(TextReport, NoProgressWithoutTheOption) {
   std::ostringstream out, err;
   pork::TextReport r(out, err);
