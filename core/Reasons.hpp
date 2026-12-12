@@ -27,6 +27,16 @@ struct ReasonInfo {
 };
 ReasonInfo describeReason(const std::string& text);
 
+// A not-stone reason that only passes on a callee's ("calls non-stone 'f'",
+// "dispatches to non-stone 'f'").
+bool demotedByCallee(const std::string& reason);
+
+// A reason with its names left out, for counting alike reasons together:
+// every quoted name becomes '…' and the text ends before its first " (".
+// "calls 'f<int>' with no definition in the analysed sources (trust it ...)"
+// -> "calls '…' with no definition in the analysed sources".
+std::string reasonShape(const std::string& text);
+
 // The file: one line per function in `facts`, sorted by place and name.
 std::string reasonsJson(const FactsMap& facts, const std::map<std::string, Verdict>& verdicts, const TrustList& trust,
                         const std::vector<std::string>& hiddenCode);

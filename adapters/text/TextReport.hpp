@@ -22,10 +22,14 @@ namespace pork {
 // With --summary=units, before that line, the classes and the files in
 // which every function reached Stone (or higher), with what they assume:
 //   pork: classes: 1 of 2 wholly stone
-//   pork:   stone 3/3  ns::Ring; assuming std::array
-//   pork:         1/2  ns::Parser; all but ns::Parser::feed
+//   pork:  stone 3/3  ns::Ring; assuming std::array
+//   pork:        1/2  ns::Parser; all but ns::Parser::feed
 //   pork: files: 0 of 1 wholly stone
-//   pork:         4/5  a.cpp
+//   pork:        4/5  a.cpp
+//   pork: reasons: 1 own not-stone reason
+//   pork:  1  global (STN-22): uses variable '…' with static storage
+// (the three most common kinds of the functions' own not-stone reasons; a
+// callee's passed on, "calls non-stone 'f'", is not counted).
 // With emojis 🐷 stands for `pork:` and 🗿 for `stone`, as in the verdicts.
 // err, varningar och brutna krav:
 //   fil:rad:kolumn: warning: the condition has no effect
@@ -97,6 +101,16 @@ class TextReport : public IReport {
   std::map<std::string, Unit> classes_;
   std::map<std::string, Unit> files_;
   void units(const char* what, const std::map<std::string, Unit>& units);
+  // The not-stone reasons of the functions themselves (not passed on from
+  // a callee), by kind (core/Reasons.hpp), with the shapes of their texts.
+  struct ReasonCount {
+    unsigned count = 0;
+    std::string rule;
+    std::map<std::string, unsigned> shapes;
+  };
+  std::map<std::string, ReasonCount> reasons_;
+  unsigned ownReasons_ = 0;
+  void commonReasons();
   bool fullAssumptions_ = false;
   std::string cwd_;
   std::map<std::string, std::string> given_;

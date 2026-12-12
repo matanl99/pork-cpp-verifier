@@ -140,12 +140,18 @@ pork:  stone 3/3  ns::Ring; assuming std::array
 pork:        1/2  ns::Parser; all but ns::Parser::feed
 pork: files: 0 of 1 wholly stone
 pork:        4/5  ring.cpp; all but ns::Parser::feed
+pork: reasons: 1 own not-stone reason
+pork:  1  global (STN-22): uses variable '…' with static storage
 pork: 5 functions: 4 stone, 1 not-stone
 ```
 
 With emojis 🗿 marks a wholly Stone unit. A class template counts all its
 analysed instances together; a trusted function is not Stone (its body is
-not analysed). These lines start with `pork:` too.
+not analysed). After the files come the three most common kinds of
+not-stone reason (the kinds of `--reasons-out`), counting only the functions'
+own reasons: `calls non-stone 'f'` only passes one on. Each kind shows its
+most common text with the names left out (`'…'`) and without the
+explanation in parentheses. These lines start with `pork:` too.
 
 A line starts with the file path as it was given on the command line, as in
 compiler diagnostics. Assumptions are written per class: trusted members of

@@ -1,3 +1,4 @@
+#include "Reasons.hpp"
 #include "TextReport.hpp"
 
 #include <gtest/gtest.h>
@@ -320,6 +321,8 @@ TEST(TextReport, UnitsListWhollyStoneClassesAndFilesFirstWithWhatTheyAssume) {
             "pork:  stone 2/2  ring.hpp; assuming std::array\n"
             "pork:        2/3  parser.cpp; all but ns::Parser::feed\n"
             "pork:        0/1  io.cpp; all but ns::Io::read\n"
+            "pork: reasons: 1 own not-stone reason\n"
+            "pork:  1  reads '\u2026'\n"
             "pork: 6 functions: 4 stone, 1 trusted, 1 not-stone\n");
 }
 
@@ -333,4 +336,36 @@ TEST(TextReportColor, UnitsMarkAWhollyStoneUnitWithTheMoai) {
   EXPECT_NE(out.find(pig + "  " + moai + " " + green + "stone" + reset + " 2/2  ns::Ring;"), std::string::npos) << out;
   // As many columns as `🗿 stone` (2 + 1 + 5) where a unit is not whole.
   EXPECT_NE(out.find(pig + "           1/2  ns::Parser;"), std::string::npos) << out;
+}
+
+// --summary=units: the three most common kinds of the functions' own
+// not-stone reasons, with names left out.
+TEST(TextReport, ReasonShapeLeavesOutNamesAndTheExplanation) {
+  EXPECT_EQ(pork::reasonShape("calls 'f<int>' with no definition in the analysed sources (trust it with 'f')"),
+            "calls '…' with no definition in the analysed sources");
+  // A parenthesis inside a type's template arguments is part of the type.
+  EXPECT_EQ(pork::reasonShape("parameter 'h' has type std::function<int (int)> (not a value)"),
+            "parameter '…' has type std::function<int (int)>");
+}
+
+TEST(TextReport, CommonReasonsCountOwnReasonsByKindAndLeaveOutACalleesPassedOn) {
+  std::ostringstream out, err;
+  pork::TextReport r(out, err);
+  r.setUnits(true);
+  auto no = [](const std::string& why) { return pork::Verdict::notStone(why); };
+  r.function(member("", "a", "a.cpp"), no("uses variable 'g' with static storage"));
+  r.function(member("", "b", "a.cpp"), no("uses variable 'h' with static storage"));
+  r.function(member("", "c", "a.cpp"), no("loans: 'it' borrows a temporary (line 3)"));
+  r.function(member("", "d", "a.cpp"), no("calls non-stone 'a'"));
+  r.function(member("", "e", "a.cpp"), no("pointer arithmetic or ordering: ++"));
+  r.function(member("", "f", "a.cpp"), no("something new about 'x'"));
+  r.finish();
+  std::string all = out.str();
+  std::string reasons = all.substr(all.find("pork: reasons:"));
+  EXPECT_EQ(reasons,
+            "pork: reasons: 5 own not-stone reasons, the 3 most common of 4 kinds\n"
+            "pork:  2  global (STN-22): uses variable '…' with static storage\n"
+            "pork:  1  loans (STN-62): loans: '…' borrows a temporary\n"
+            "pork:  1  something new about '…'\n"
+            "pork: 6 functions: 6 not-stone\n");
 }

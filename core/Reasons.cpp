@@ -75,10 +75,6 @@ std::string verdictWord(const Verdict& v) {
   }
 }
 
-bool demotedByCallee(const std::string& reason) {
-  return reason.starts_with("calls non-stone '") || reason.starts_with("dispatches to non-stone '");
-}
-
 void add(std::vector<std::string>& list, const std::string& text) {
   if (std::ranges::find(list, text) == list.end()) list.push_back(text);
 }
@@ -90,6 +86,31 @@ constexpr const char* kBetweenFunctions =
     "STN-55 aliasing in dispatching calls, STN-109 hidden writes, STN-89 kept owners)";
 
 }  // namespace
+
+bool demotedByCallee(const std::string& reason) {
+  return reason.starts_with("calls non-stone '") || reason.starts_with("dispatches to non-stone '");
+}
+
+std::string reasonShape(const std::string& text) {
+  std::string out;
+  int depth = 0;  // inside a type's template arguments (`std::function<int (int)>`)
+  for (std::size_t i = 0; i < text.size(); ++i) {
+    if (text[i] == '\'') {
+      std::size_t end = text.find('\'', i + 1);
+      if (end != std::string::npos) {
+        out += "'\u2026'";
+        i = end;
+        continue;
+      }
+    }
+    bool afterWord = i > 0 && text[i - 1] != ' ';
+    if (text[i] == '<' && afterWord) ++depth;
+    if (text[i] == '>' && depth > 0) --depth;
+    if (depth == 0 && text.compare(i, 2, " (") == 0) break;
+    out += text[i];
+  }
+  return out;
+}
 
 ReasonInfo describeReason(const std::string& text) {
   static const std::vector<std::regex> patterns = [] {

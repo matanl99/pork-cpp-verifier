@@ -1,6 +1,7 @@
 #include "TextReport.hpp"
 
 #include "Assumptions.hpp"
+#include "Reasons.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -175,6 +176,16 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
     };
     if (!f.record.empty()) add(classes_[f.record]);
     add(files_[displayPath(f.file)]);
+    if (v.kind == Verdict::Kind::notStone && !demotedByCallee(v.reason)) {
+      ReasonInfo info = describeReason(v.reason);
+      std::string shape = reasonShape(v.reason);
+      // A reason of no known kind is counted with those of the same text.
+      ReasonCount& r = reasons_[info.kind == "other" ? "other: " + shape : info.kind];
+      ++r.count;
+      r.rule = info.rule;
+      ++r.shapes[shape];
+      ++ownReasons_;
+    }
   }
   where(out_, f.file, f.line, f.column);
   if (look.emojis()) out_ << emoji(p.mark) << ' ';
@@ -283,6 +294,44 @@ void TextReport::units(const char* what, const std::map<std::string, Unit>& unit
   }
 }
 
+// --summary=units: the three most common kinds of not-stone reason among
+// the functions' own (a callee's passed on is not counted), each with its
+// rule and its most common text, names left out.
+void TextReport::commonReasons() {
+  if (ownReasons_ == 0) return;
+  std::string pig = mark(colorOut_, style_);
+  const std::string lead = pig.empty() ? "pork:" : pig;
+  std::vector<const std::pair<const std::string, ReasonCount>*> order;
+  for (const auto& entry : reasons_) order.push_back(&entry);
+  std::stable_sort(order.begin(), order.end(),
+                   [](const auto* a, const auto* b) { return a->second.count > b->second.count; });
+  constexpr std::size_t kShown = 3;
+  out_ << lead << " reasons: " << ownReasons_ << " own not-stone " << (ownReasons_ == 1 ? "reason" : "reasons");
+  if (order.size() > kShown) {
+    out_ << ", the " << kShown << " most common of " << order.size() << " kinds";
+    order.resize(kShown);
+  }
+  out_ << '\n';
+  const std::size_t digits = std::to_string(order.front()->second.count).size();
+  for (const auto* entry : order) {
+    const ReasonCount& r = entry->second;
+    const std::string* shape = nullptr;
+    unsigned most = 0;
+    for (const auto& [text, n] : r.shapes)
+      if (n > most) {
+        most = n;
+        shape = &text;
+      }
+    std::string count = std::to_string(r.count);
+    // A kind is named with its rule; a text of no known kind stands alone.
+    std::string kind = entry->first.starts_with("other: ") ? "" : entry->first;
+    std::string rule = r.rule == "?" ? "" : r.rule;
+    std::string label = kind.empty() ? rule : rule.empty() ? kind : kind + " (" + rule + ")";
+    out_ << lead << "  " << std::string(digits - count.size(), ' ') << count << "  "
+         << (label.empty() ? "" : label + ": ") << *shape << '\n';
+  }
+}
+
 // SLV-89: sist, vilka som inte fick något svar och hur de prövas var för sig.
 void TextReport::finish() {
   // Sammanfattningen: antal per högsta nivå, bara de som förekommer, orden i
@@ -291,6 +340,7 @@ void TextReport::finish() {
   if (summary_ && units_ && total > 0) {
     units("classes", classes_);
     units("files", files_);
+    commonReasons();
   }
   if (summary_ && total > 0) {
     static constexpr const char* kWords[] = {"silver", "bronze", "stone", "trusted", "not-stone"};
