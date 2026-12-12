@@ -781,6 +781,15 @@ different `-D` or `NDEBUG` per file; compared with clang's ODRHash), the
 program breaks the one definition rule ([basic.def.odr]) and the linker
 chooses one of them: the function shall be rejected, whichever order the
 translation units are given in, and so shall its callers (STN-23).
+The same holds for what the function reaches outside its body, as STN-131
+reads it (its parameters' and return type, the classes, enums, typedefs,
+aliases and constants it names, their fields' types, transitively): where
+one of them is defined differently in two translation units (a class by
+clang's ODRHash, a class template instance by its pattern and arguments, a
+typedef by its type, a constant by its type and value), every function
+that reaches it shall be rejected (`uses 'A', defined differently in the
+translation units ...`), since it is proved against one definition and may
+run with the other.
 
 STN-67  User code inside std
 A call to a function in a system header shall also be a call (STN-23) to

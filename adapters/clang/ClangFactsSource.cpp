@@ -315,7 +315,13 @@ class CompilerDependence : public RecursiveASTVisitor<CompilerDependence> {
     return out;
   }
   std::optional<std::string> of(const FunctionDecl& fd) {
-    if (code_.groups.empty()) return std::nullopt;
+    if (code_.groups.empty()) {
+      // No compiler groups: nothing to find, but the declarations the
+      // function reaches are still wanted (declHashes, STN-94).
+      found_.reset();
+      reach(fd);
+      return std::nullopt;
+    }
     // With all_, a finding is recorded and the search goes on.
     auto keep = [&](std::string why) -> std::optional<std::string> {
       if (!all_) return why;
@@ -359,6 +365,12 @@ class CompilerDependence : public RecursiveASTVisitor<CompilerDependence> {
             return r;
     }
     found_.reset();
+    reach(fd);
+    return first_ ? first_ : found_;  // first_ is only set with all_
+  }
+  // The body, the member initializers, the parameters' and the return type:
+  // every declaration outside the function they reach (texts_).
+  void reach(const FunctionDecl& fd) {
     seen_.clear();
     texts_.clear();
     const_cast<FunctionDecl&>(fd).getBody() ? TraverseStmt(const_cast<FunctionDecl&>(fd).getBody()) : true;
@@ -368,8 +380,55 @@ class CompilerDependence : public RecursiveASTVisitor<CompilerDependence> {
         if (init->getInit() != nullptr) TraverseStmt(init->getInit());
     for (const ParmVarDecl* p : fd.parameters()) note(declOfType(p->getType()));
     note(declOfType(fd.getReturnType()));
-    return first_ ? first_ : found_;  // first_ is only set with all_
   }
+  // STN-94: the declarations outside the function that the last of() or
+  // all() reached, with a hash of their definition here: a class, a C
+  // struct or an enum by clang's ODR hash, a typedef by its type, a constant
+  // by its type and value. System headers are left out.
+  std::map<std::string, std::pair<std::string, unsigned>> declHashes() const {
+    std::map<std::string, std::pair<std::string, unsigned>> out;
+    for (const Decl* d : texts_) {
+      if (sm_.isInSystemHeader(d->getLocation())) continue;
+      const auto* nd = dyn_cast<NamedDecl>(d);
+      if (nd == nullptr || nd->getDeclName().isEmpty()) continue;
+      std::optional<unsigned> h;
+      if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(d)) {
+        // An instance: its pattern's definition and the arguments. The
+        // instance's own members depend on what the unit instantiated.
+        const CXXRecordDecl* pattern = spec->getTemplateInstantiationPattern();
+        if (pattern != nullptr && pattern->getDefinition() != nullptr) {
+          std::string args;
+          for (const TemplateArgument& a : spec->getTemplateArgs().asArray()) {
+            llvm::raw_string_ostream os(args);
+            a.print(PrintingPolicy(spec->getASTContext().getLangOpts()), os, true);
+            args += ",";
+          }
+          h = const_cast<CXXRecordDecl*>(pattern->getDefinition())->getODRHash() ^
+              static_cast<unsigned>(std::hash<std::string>{}(args));
+        }
+      } else if (const auto* rd = dyn_cast<CXXRecordDecl>(d)) {
+        if (const CXXRecordDecl* def = rd->getDefinition(); def != nullptr && !def->isLambda())
+          h = const_cast<CXXRecordDecl*>(def)->getODRHash();
+      } else if (const auto* rd = dyn_cast<RecordDecl>(d)) {
+        if (const RecordDecl* def = rd->getDefinition()) h = const_cast<RecordDecl*>(def)->getODRHash();
+      } else if (const auto* ed = dyn_cast<EnumDecl>(d)) {
+        if (const EnumDecl* def = ed->getDefinition()) h = const_cast<EnumDecl*>(def)->getODRHash();
+      } else if (const auto* td = dyn_cast<TypedefNameDecl>(d)) {
+        h = static_cast<unsigned>(
+            std::hash<std::string>{}(td->getUnderlyingType().getCanonicalType().getAsString()));
+      } else if (const auto* vd = dyn_cast<VarDecl>(d)) {
+        std::string text = vd->getType().getCanonicalType().getAsString();
+        if (const APValue* v = vd->getInit() != nullptr ? vd->evaluateValue() : nullptr)
+          text += "=" + v->getAsString(vd->getASTContext(), vd->getType());
+        h = static_cast<unsigned>(std::hash<std::string>{}(text));
+      }
+      if (!h) continue;
+      std::string usr = usrOf(*d);
+      if (!usr.empty()) out[usr] = {nd->getQualifiedNameAsString(), *h};
+    }
+    return out;
+  }
+
   bool VisitDeclRefExpr(DeclRefExpr* e) { note(e->getDecl()); return true; }
   bool VisitMemberExpr(MemberExpr* e) { note(e->getMemberDecl()); return true; }
   bool VisitCXXConstructExpr(CXXConstructExpr* e) { note(e->getConstructor()); return true; }
@@ -802,10 +861,16 @@ class Visitor : public RecursiveASTVisitor<Visitor> {
       f.misplacedDepends = !f.misplacedAt.empty();
     }
     // STN-131: kod som en annan kompilator ser annorlunda.
-    if (!f.trusted && !loans_.allReasons) f.local = CompilerDependence(ctx_.getSourceManager(), compiler_).of(*fd);
+    if (!f.trusted && !loans_.allReasons) {
+      CompilerDependence dep(ctx_.getSourceManager(), compiler_);
+      f.local = dep.of(*fd);
+      f.declHashes = dep.declHashes();
+    }
     if (!f.trusted && loans_.allReasons) {
-      f.reasons = CompilerDependence(ctx_.getSourceManager(), compiler_).all(*fd);
+      CompilerDependence dep(ctx_.getSourceManager(), compiler_);
+      f.reasons = dep.all(*fd);
       if (!f.reasons.empty()) f.local = f.reasons.front();
+      f.declHashes = dep.declHashes();
     }
     // STN-179, STN-180: what the method does with *this is the loan model's.
     const auto* selfMethod = dyn_cast<CXXMethodDecl>(fd);
@@ -1190,8 +1255,23 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
   // flera TU:er): samma resultat som en körning i en tråd.
   FactsMap facts;
   std::map<std::string, std::size_t> firstFile;
+  // STN-94: a class, enum, typedef or constant defined differently in two
+  // units (another array bound under another -D). A function that reaches
+  // it is proved against one definition and runs with the other.
+  struct DeclSeen {
+    unsigned hash;
+    std::size_t file;
+  };
+  std::map<std::string, DeclSeen> declSeen;
+  std::map<std::string, std::string> declDiffers;  // usr -> reason
   for (std::size_t i = 0; i < perFile.size(); ++i)
     for (auto& [usr, f] : perFile[i]) {
+      for (const auto& [d, nameHash] : f.declHashes) {
+        auto [s, fresh] = declSeen.try_emplace(d, DeclSeen{nameHash.second, i});
+        if (!fresh && s->second.hash != nameHash.second && !declDiffers.contains(d))
+          declDiffers[d] = "uses '" + nameHash.first + "', defined differently in the translation units " +
+                           files_[s->second.file] + " and " + files_[i] + " (one definition rule)";
+      }
       auto [it, added] = facts.try_emplace(usr, std::move(f));
       if (added) {
         firstFile[usr] = i;
@@ -1208,6 +1288,16 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
       if (kept.definitionHash != f.definitionHash && !kept.trusted && !f.trusted)
         kept.local = "defined differently in the translation units " + files_[firstFile[usr]] + " and " + files_[i] +
                      " (one definition rule)";
+    }
+  // STN-94: every function that reaches a declaration defined differently.
+  if (!declDiffers.empty())
+    for (auto& [usr, f] : facts) {
+      if (f.trusted || f.local) continue;
+      for (const auto& [d, nameHash] : f.declHashes)
+        if (auto it = declDiffers.find(d); it != declDiffers.end()) {
+          f.local = it->second;
+          break;
+        }
     }
   // En header ses i flera TU:er (och en mall per instans): en gång per plats.
   // Sorterat: mönstret ("Tmpl::v") före instanserna ("Tmpl<int>::v").

@@ -221,6 +221,10 @@ struct FunctionFacts {
   // STN-185: a replacement of a replaceable global allocation
   // or deallocation function ([replacement.functions]), which std code calls.
   bool replacesAllocation = false;
+  // STN-94: the declarations outside the function that it reaches (classes,
+  // enums, typedefs, constants), by USR: their name and a hash of their
+  // definition in this translation unit, compared across units.
+  std::map<std::string, std::pair<std::string, unsigned>> declHashes;
   bool required = false;                 // märkt pork::stone: måste bli Stone
   bool declaresDepends = false;          // PORK_DEPENDS någonstans i funktionen (BRZ-6)
   bool misplacedDepends = false;         // ett PORK_DEPENDS utanför kontraktsinledningen
