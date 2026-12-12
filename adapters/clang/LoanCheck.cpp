@@ -2293,6 +2293,12 @@ class LoanChecker {
           (fd->getQualifiedNameAsString() == "std::print" || fd->getQualifiedNameAsString() == "std::println" ||
            fd->getQualifiedNameAsString() == "fmt::print" || fd->getQualifiedNameAsString() == "fmt::println"))
         continue;
+      // std::cout, std::cerr, std::clog or std::cin for a stream
+      // parameter is no place in the program's data either.
+      if (fd != nullptr && p < fd->getNumParams() &&
+          (isOutputStreamRef(fd->getParamDecl(p)->getType()) || isInputStreamRef(fd->getParamDecl(p)->getType())) &&
+          (!standardStream(c->getArg(i)).empty() || inputStream(c->getArg(i)) == "std::cin"))
+        continue;
       out.push_back({i == 0 ? streamOperand(c) : c->getArg(i), paramType(fd, p), false});
     }
     return out;

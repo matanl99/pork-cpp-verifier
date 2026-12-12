@@ -2921,6 +2921,13 @@ std::fstream` and `output std::fstream` (or `input std::iostream&`,
 content comes from outside); a std::iostream& is followed as a parameter.
 `tellg` and `tellp` are not allowed: std::fpos is not a value type.
 
+std::cout, std::cerr and std::clog may be passed to a std::ostream&
+parameter of the program's own function, and std::cin or a local input
+stream (std::istringstream, std::ifstream) to a std::istream& parameter:
+the caller carries `output std::cout` (or the stream named) or
+`input std::cin`; the standard stream is no place in the program's data,
+and the local stream is written (its position moves).
+
 A local std::random_device ([rand.device]) is input as std::cin is: it
 reads the operating system. It is built by std's default constructor or
 with a token that is a literal, is not const or volatile, and is used only

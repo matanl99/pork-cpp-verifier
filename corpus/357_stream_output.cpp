@@ -56,12 +56,12 @@ void effect(int x) { std::cout << ++x << '\n'; }
 // expect: not-stone: expression of type
 bool in_expression(int x) { return (std::cout << x).good(); }
 
-// En std::ostream&-parameter (358); strömmen som argument underkänns ändå.
+// En std::ostream&-parameter (358); std::cout som argument (korpus 465).
 // rules: STN-170
 // expect: stone: assuming output std::ostream&
 void sink(std::ostream& o) { o << 0; }
 // rules: STN-170
-// expect: not-stone: expression of type ostream (DeclRefExpr)
+// expect: stone: assuming output std::cout, output std::ostream&
 void pass_stream() { sink(std::cout); }
 
 // Inläsning (STN-171, korpus 391).

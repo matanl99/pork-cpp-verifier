@@ -6502,6 +6502,26 @@ class Checker {
     if (i < c.callee->getNumParams() && isOutputStreamRef(c.callee->getParamDecl(i)->getType()) &&
         !inSystemHeader(*c.callee) && !localStream(argument).empty())
       return std::nullopt;
+    // STN-170, STN-171: std::cout, std::cerr or std::clog for a
+    // std::ostream& parameter, std::cin or a local input stream for a
+    // std::istream& parameter of the program's own function; the caller
+    // carries the standard stream's assumption.
+    if (i < c.callee->getNumParams() && !inSystemHeader(*c.callee)) {
+      QualType pt = c.callee->getParamDecl(i)->getType();
+      std::string standard = standardStream(argument);
+      if (isOutputStreamRef(pt) && (standard == "std::cout" || standard == "std::cerr" || standard == "std::clog")) {
+        callees_.emplace("output:" + standard, Callee{standard, "output " + standard, true, ""});
+        return std::nullopt;
+      }
+      if (isInputStreamRef(pt) && inputStream(argument) == "std::cin") {
+        callees_.emplace("input:std::cin", Callee{"std::cin", "input std::cin", true, ""});
+        return std::nullopt;
+      }
+      if (isInputStreamRef(pt) && !localInStream(argument).empty()) {
+        markWrite(argument);  // the callee reads from it: its position moves
+        return std::nullopt;
+      }
+    }
     const Expr* init = argument->IgnoreImplicit();
     const auto* list = dyn_cast<CXXStdInitializerListExpr>(init);
     const auto* empty = dyn_cast<CXXConstructExpr>(init);
@@ -7623,6 +7643,11 @@ class Checker {
 
     for (std::size_t i = 0; i < uses.size(); ++i) {
       if (uses[i].mode != Mode::mutRef || temporary(uses[i])) continue;
+      // a standard stream for a stream parameter is no place in the
+      // program's data (its assumption is recorded at the argument).
+      if (uses[i].e != nullptr &&
+          (!standardStream(uses[i].e).empty() || inputStream(uses[i].e) == "std::cin"))
+        continue;
       // STN-26: målet för en skrivning ska vara känt (G4). Överlapp mellan
       // argumenten (G3) avgör lånemodellen.
       std::optional<Path> p = pathOfUse(uses[i]);
