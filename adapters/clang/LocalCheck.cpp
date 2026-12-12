@@ -2681,6 +2681,17 @@ class Checker {
     return isOwnedArrayName(array) ? array : nullptr;
   }
 
+  const Expr* constTableBase(const ArraySubscriptExpr& subscript) const {
+    const auto* cast = dyn_cast<ImplicitCastExpr>(stripNoOp(subscript.getBase()));
+    if (cast == nullptr || cast->getCastKind() != CK_ArrayToPointerDecay) return nullptr;
+    const Expr* array = cast->getSubExpr()->IgnoreParens();
+    if (const auto* lit = dyn_cast<StringLiteral>(array)) return lit->isOrdinary() ? lit : nullptr;
+    const auto* dr = dyn_cast<DeclRefExpr>(stripNoOp(array));
+    const auto* vd = dr == nullptr ? nullptr : dyn_cast<VarDecl>(dr->getDecl());
+    if (vd == nullptr || !vd->getASTContext().getAsConstantArrayType(vd->getType())) return nullptr;
+    return dynamicConstGlobal(*vd) ? dr : nullptr;
+  }
+
   bool isOwnedArrayName(const Expr* e) const {
     e = stripNoOp(e);
     if (!e->isGLValue() || !types_.isOwnedArray(e->getType())) return false;
@@ -5113,6 +5124,16 @@ class Checker {
     }
     if (const auto* subscript = dyn_cast<ArraySubscriptExpr>(e))
       if (const Expr* base = ownedArrayBase(*subscript)) return all(expr(base), expr(subscript->getIdx()));
+    // A table that never changes, read by index: a const array of value
+    // types at namespace scope built by the library's code (`names[i]` with
+    // `const std::string names[] = {...};`), or a string literal
+    // (`"CDHS"[i]`). Its size is known; that the index is inside it is
+    // Silver's, as for every array.
+    if (const auto* subscript = dyn_cast<ArraySubscriptExpr>(e))
+      if (const Expr* table = constTableBase(*subscript)) {
+        if (isa<StringLiteral>(table)) return expr(subscript->getIdx());
+        return all(declRef(cast<DeclRefExpr>(table)), expr(subscript->getIdx()));
+      }
     // STN-173: `data_[i]` i en vytyps S-medlem; indexet är inom vyn
     // (antagandet `view U S`, som S:s förvillkor).
     if (const auto* subscript = dyn_cast<ArraySubscriptExpr>(e);
@@ -5698,6 +5719,12 @@ class Checker {
 
   bool libraryInitializedConstant(const VarDecl& vd) const {
     QualType t = vd.getType();
+    // A table of them (`const std::string names[] = {...};`): every element
+    // is one, read by index (constTableSubscript).
+    if (const auto* at = vd.getASTContext().getAsConstantArrayType(t)) {
+      t = vd.getASTContext().getBaseElementType(at->getElementType());
+      if (!vd.getASTContext().getBaseElementType(vd.getType()).isConstQualified()) return false;
+    }
     if (t->isReferenceType() || !t.isConstQualified() || !types_.isValueType(t)) return false;
     const VarDecl* def = nullptr;
     const Expr* init = vd.getAnyInitializer(def);
