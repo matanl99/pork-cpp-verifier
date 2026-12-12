@@ -148,6 +148,12 @@ std::expected<void, std::string> LoanSummaries::parse(std::string_view text, con
       else if (unsigned i = 0, j = 0; std::sscanf(m->c_str(), "sameAs(%u,%u)", &i, &j) == 2 &&
                                       *m == "sameAs(" + std::to_string(i) + "," + std::to_string(j) + ")" && i < j)
         rule.sameAs.emplace_back(i, j);
+      else if (unsigned i = 0, j = 0; std::sscanf(m->c_str(), "positionIn(%u,%u)", &i, &j) == 2 &&
+                                      *m == "positionIn(" + std::to_string(i) + "," + std::to_string(j) + ")" && i < j)
+        rule.positionIn.emplace_back(i, j);
+      else if (unsigned i = 0, j = 0; std::sscanf(m->c_str(), "beginOf(%u,%u)", &i, &j) == 2 &&
+                                      *m == "beginOf(" + std::to_string(i) + "," + std::to_string(j) + ")" && i < j)
+        rule.beginOf.emplace_back(i, j);
       else if (unsigned i = 0, j = 0; std::sscanf(m->c_str(), "before(%u,%u)", &i, &j) == 2 &&
                                       *m == "before(" + std::to_string(i) + "," + std::to_string(j) + ")" && i < j)
         rule.before.emplace_back(i, j);
@@ -158,7 +164,7 @@ std::expected<void, std::string> LoanSummaries::parse(std::string_view text, con
                                *m == "resultIn(" + std::to_string(i) + ")")
         rule.resultIn = i;
       else return fail("unknown modifier '" + *m +
-                       "' (position, range, consumes, forwards, copies, interval(i,j) with i < j, sameAs(i,j) with i < j, before(i,j) and after(i,j) with i < j, resultIn(i), "
+                       "' (position, range, consumes, forwards, copies, interval(i,j) with i < j, sameAs(i,j), positionIn(i,j) and beginOf(i,j) with i < j, before(i,j) and after(i,j) with i < j, resultIn(i), "
                        "nonEmpty, resultNonEmpty, resultNullIfEmpty, keepsElements, insertsArguments, pairArguments, swaps, exchanges, copiesIn, keepsValues, invalidatesIterators, resets, holdsWhole, fills)");
     }
     if (rule.pairArguments && !rule.insertsArguments) return fail("pairArguments needs insertsArguments");
@@ -177,7 +183,7 @@ std::expected<void, std::string> LoanSummaries::parse(std::string_view text, con
     // Största parameterindex som en modifierare nämner.
     std::optional<unsigned> highest = rule.resultIn;
     auto note = [&](unsigned j) { highest = std::max(highest.value_or(0), j); };
-    for (const auto& v : {rule.intervals, rule.sameAs, rule.before, rule.after})
+    for (const auto& v : {rule.intervals, rule.sameAs, rule.positionIn, rule.beginOf, rule.before, rule.after})
       for (const auto& [i, j] : v) note(j);
     for (auto n = w.begin() + 1; n != colon; ++n) {
       auto split = splitShape(*n);

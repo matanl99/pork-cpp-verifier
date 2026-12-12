@@ -182,9 +182,9 @@ TEST(LoanSummariesTest, ResultIn) {
   EXPECT_FALSE(sort->resultIn.has_value());
   LoanSummaries s;
   EXPECT_EQ(s.parse("free f : default resultIn(x)\n", "f").error(),
-            "f:1: unknown modifier 'resultIn(x)' (position, range, consumes, forwards, copies, interval(i,j) with i < j, sameAs(i,j) with i < j, before(i,j) and after(i,j) with i < j, resultIn(i), nonEmpty, resultNonEmpty, resultNullIfEmpty, keepsElements, insertsArguments, pairArguments, swaps, exchanges, copiesIn, keepsValues, invalidatesIterators, resets, holdsWhole, fills)");
+            "f:1: unknown modifier 'resultIn(x)' (position, range, consumes, forwards, copies, interval(i,j) with i < j, sameAs(i,j), positionIn(i,j) and beginOf(i,j) with i < j, before(i,j) and after(i,j) with i < j, resultIn(i), nonEmpty, resultNonEmpty, resultNullIfEmpty, keepsElements, insertsArguments, pairArguments, swaps, exchanges, copiesIn, keepsValues, invalidatesIterators, resets, holdsWhole, fills)");
   EXPECT_EQ(s.parse("free f : default resultIn(1)y\n", "f").error(),
-            "f:1: unknown modifier 'resultIn(1)y' (position, range, consumes, forwards, copies, interval(i,j) with i < j, sameAs(i,j) with i < j, before(i,j) and after(i,j) with i < j, resultIn(i), nonEmpty, resultNonEmpty, resultNullIfEmpty, keepsElements, insertsArguments, pairArguments, swaps, exchanges, copiesIn, keepsValues, invalidatesIterators, resets, holdsWhole, fills)");
+            "f:1: unknown modifier 'resultIn(1)y' (position, range, consumes, forwards, copies, interval(i,j) with i < j, sameAs(i,j), positionIn(i,j) and beginOf(i,j) with i < j, before(i,j) and after(i,j) with i < j, resultIn(i), nonEmpty, resultNonEmpty, resultNullIfEmpty, keepsElements, insertsArguments, pairArguments, swaps, exchanges, copiesIn, keepsValues, invalidatesIterators, resets, holdsWhole, fills)");
 }
 
 TEST(LoanSummariesTest, SameAs) {
@@ -235,7 +235,13 @@ TEST(LoanSummariesTest, RangeForm) {
   ASSERT_TRUE(move.has_value());
   EXPECT_EQ(move->effect, LoanEffect::standard);
   EXPECT_EQ(query("move", {P::other})->effect, LoanEffect::identity);
-  EXPECT_FALSE(query("rotate", {P::range, P::iterator}).has_value());
+  // the range form has its own line: the iterator is a position in r.
+  auto rotate = query("rotate", {P::range, P::iterator});
+  ASSERT_TRUE(rotate.has_value());
+  EXPECT_TRUE(rotate->intervals.empty());
+  EXPECT_EQ(rotate->positionIn, (std::vector<std::pair<unsigned, unsigned>>{{0, 1}}));
+  EXPECT_EQ(query("transform", {P::range, P::iterator, P::other})->beginOf,
+            (std::vector<std::pair<unsigned, unsigned>>{{0, 1}}));
   EXPECT_EQ(query("rotate", {P::iterator, P::iterator, P::iterator})->intervals.size(), 3u);
   // En form utan range gäller inte heller.
   LoanSummaries s;
@@ -252,13 +258,13 @@ TEST(LoanSummariesTest, Errors) {
   EXPECT_EQ(s.parse("tree size : reads\n", "f").error(), "f:1: unknown category 'tree' (owner, pointer, free, calls)");
   EXPECT_EQ(s.parse("owner size : read\n", "f").error(), "f:1: unknown effect 'read'");
   EXPECT_EQ(s.parse("owner size : reads fast\n", "f").error(),
-            "f:1: unknown modifier 'fast' (position, range, consumes, forwards, copies, interval(i,j) with i < j, sameAs(i,j) with i < j, before(i,j) and after(i,j) with i < j, resultIn(i), nonEmpty, resultNonEmpty, resultNullIfEmpty, keepsElements, insertsArguments, pairArguments, swaps, exchanges, copiesIn, keepsValues, invalidatesIterators, resets, holdsWhole, fills)");
+            "f:1: unknown modifier 'fast' (position, range, consumes, forwards, copies, interval(i,j) with i < j, sameAs(i,j), positionIn(i,j) and beginOf(i,j) with i < j, before(i,j) and after(i,j) with i < j, resultIn(i), nonEmpty, resultNonEmpty, resultNullIfEmpty, keepsElements, insertsArguments, pairArguments, swaps, exchanges, copiesIn, keepsValues, invalidatesIterators, resets, holdsWhole, fills)");
   EXPECT_EQ(s.parse("free sort : default interval(1,0)\n", "f").error(),
-            "f:1: unknown modifier 'interval(1,0)' (position, range, consumes, forwards, copies, interval(i,j) with i < j, sameAs(i,j) with i < j, before(i,j) and after(i,j) with i < j, resultIn(i), nonEmpty, resultNonEmpty, resultNullIfEmpty, keepsElements, insertsArguments, pairArguments, swaps, exchanges, copiesIn, keepsValues, invalidatesIterators, resets, holdsWhole, fills)");
+            "f:1: unknown modifier 'interval(1,0)' (position, range, consumes, forwards, copies, interval(i,j) with i < j, sameAs(i,j), positionIn(i,j) and beginOf(i,j) with i < j, before(i,j) and after(i,j) with i < j, resultIn(i), nonEmpty, resultNonEmpty, resultNullIfEmpty, keepsElements, insertsArguments, pairArguments, swaps, exchanges, copiesIn, keepsValues, invalidatesIterators, resets, holdsWhole, fills)");
   EXPECT_EQ(s.parse("free sort : default interval(0, 1)\n", "f").error(),
-            "f:1: unknown modifier 'interval(0,' (position, range, consumes, forwards, copies, interval(i,j) with i < j, sameAs(i,j) with i < j, before(i,j) and after(i,j) with i < j, resultIn(i), nonEmpty, resultNonEmpty, resultNullIfEmpty, keepsElements, insertsArguments, pairArguments, swaps, exchanges, copiesIn, keepsValues, invalidatesIterators, resets, holdsWhole, fills)");
+            "f:1: unknown modifier 'interval(0,' (position, range, consumes, forwards, copies, interval(i,j) with i < j, sameAs(i,j), positionIn(i,j) and beginOf(i,j) with i < j, before(i,j) and after(i,j) with i < j, resultIn(i), nonEmpty, resultNonEmpty, resultNullIfEmpty, keepsElements, insertsArguments, pairArguments, swaps, exchanges, copiesIn, keepsValues, invalidatesIterators, resets, holdsWhole, fills)");
   EXPECT_EQ(s.parse("free sort : default interval(0,1)x\n", "f").error(),
-            "f:1: unknown modifier 'interval(0,1)x' (position, range, consumes, forwards, copies, interval(i,j) with i < j, sameAs(i,j) with i < j, before(i,j) and after(i,j) with i < j, resultIn(i), nonEmpty, resultNonEmpty, resultNullIfEmpty, keepsElements, insertsArguments, pairArguments, swaps, exchanges, copiesIn, keepsValues, invalidatesIterators, resets, holdsWhole, fills)");
+            "f:1: unknown modifier 'interval(0,1)x' (position, range, consumes, forwards, copies, interval(i,j) with i < j, sameAs(i,j), positionIn(i,j) and beginOf(i,j) with i < j, before(i,j) and after(i,j) with i < j, resultIn(i), nonEmpty, resultNonEmpty, resultNullIfEmpty, keepsElements, insertsArguments, pairArguments, swaps, exchanges, copiesIn, keepsValues, invalidatesIterators, resets, holdsWhole, fills)");
   EXPECT_EQ(s.parse("# c\nowner size size : reads\n", "f").error(), "f:2: 'size' is listed twice for owner");
   EXPECT_EQ(s.parse("owner erase(key) : reads\n", "f").error(),
             "f:1: unknown parameter shape in 'erase(key)' (iterator, range, any, ..., ending with '...')");

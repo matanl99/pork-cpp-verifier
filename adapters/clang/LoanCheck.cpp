@@ -1896,7 +1896,13 @@ class LoanChecker {
       const auto* tmp = p.place.root.kind == Root::temporary || p.place.root.kind == Root::extended
                             ? cast<MaterializeTemporaryExpr>(p.place.root.stmt)
                             : nullptr;
-      if (tmp != nullptr && (p.place.path.empty() ||
+      // a member of a std result that bundles positions (std::pair of
+      // iterators from minmax_element or mismatch, ranges::in_in_result,
+      // min_max_result, in_fun_result ...): at most what the whole temporary
+      // holds.
+      bool stdResult = tmp != nullptr && !p.place.path.empty() && !tmpsInProgress_.contains(tmp) &&
+                       stdPositionBundle(tmp->getType());
+      if (tmp != nullptr && (p.place.path.empty() || stdResult ||
                              (p.place.root.kind == Root::extended && !tmpsInProgress_.contains(tmp)))) {
         tmpsInProgress_.insert(tmp);
         for (const PlaceRef& r : values(tmp->getSubExpr(), s)) out.push_back(r);
@@ -2575,6 +2581,19 @@ class LoanChecker {
     if (rule.resultIn && ownSummary(fd) == nullptr) {
       const Operand* o = operandFor(ops, *rule.resultIn + 1);
       if (o != nullptr && operandLoanBearing(*o) && !o->object) return values(o->e, s);
+      // a range form (ranges::remove(v, x)): the position is in the
+      // container's owned storage, and borrows nothing else.
+      const CXXRecordDecl* range = o != nullptr ? o->e->getType().getNonReferenceType()->getAsCXXRecordDecl() : nullptr;
+      if (o != nullptr && !o->object && range != nullptr && isGslOwner(range) && o->e->isGLValue()) {
+        std::vector<PlaceRef> in;
+        for (PlaceRef r : operandPlaces(*o, s)) {
+          Place p = opened(r.place);
+          if (p != r.place) r.loan = -1;
+          r.place = std::move(p);
+          in.push_back(std::move(r));
+        }
+        return in;
+      }
     }
     // Resultatet pekar bara in i objektet (eller arg0): åtkomst, insättning
     // (iteratorn/referensen till det insatta elementet).
@@ -2877,6 +2896,63 @@ class LoanChecker {
       if (b == ay && inInterval(rule, a, ax, firstArg)) return true;
     }
     return false;
+  }
+
+  // a std class template from a system header that only groups
+  // results of an algorithm: std::pair, or a std::ranges::*_result.
+  bool stdPositionBundle(QualType t) const {
+    const auto* sp = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
+        t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
+    if (sp == nullptr || !sm_.isInSystemHeader(sp->getLocation())) return false;
+    std::string n = sp->getSpecializedTemplate()->getQualifiedNameAsString();
+    return n == "std::pair" || (n.starts_with("std::ranges::") && n.ends_with("_result"));
+  }
+
+  // positionIn(x,y) or beginOf(x,y) for the operands a and b. The
+  // range argument is an lvalue naming the object (a variable or a field
+  // path): the iterator then points into what the algorithm sees as the range.
+  bool rangePosition(const LoanRule& rule, std::size_t a, std::size_t b, std::size_t firstArg,
+                     const std::vector<Operand>& ops) const {
+    if (a < firstArg || b < firstArg) return false;
+    auto pair = [&](unsigned x, unsigned y) {
+      std::size_t ax = x + firstArg, ay = y + firstArg;
+      return ax < ops.size() && ay < ops.size() && ((a == ax && b == ay) || (a == ay && b == ax));
+    };
+    for (const auto& [x, y] : rule.positionIn)
+      if (pair(x, y) && ops[x + firstArg].e->isGLValue()) return true;
+    for (const auto& [x, y] : rule.beginOf)
+      if (pair(x, y))
+        if (const Expr* of = beginOperand(ops[y + firstArg].e); of != nullptr && sameExpression(of, ops[x + firstArg].e))
+          return true;
+    return false;
+  }
+
+  // `r.begin()`, `std::begin(r)` or `std::ranges::begin(r)`: r, else nullptr.
+  static const Expr* beginOperand(const Expr* e) {
+    e = e->IgnoreParenImpCasts();
+    if (const auto* t = dyn_cast<MaterializeTemporaryExpr>(e)) e = t->getSubExpr()->IgnoreParenImpCasts();
+    if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(e)) e = b->getSubExpr()->IgnoreParenImpCasts();
+    if (const auto* c = dyn_cast<CXXConstructExpr>(e); c != nullptr && c->getNumArgs() == 1)
+      e = c->getArg(0)->IgnoreParenImpCasts();
+    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(e)) {
+      const CXXMethodDecl* md = mc->getMethodDecl();
+      if (md != nullptr && md->getName() == "begin" && mc->getNumArgs() == 0) return mc->getImplicitObjectArgument();
+      return nullptr;
+    }
+    if (const auto* call = dyn_cast<CallExpr>(e); call != nullptr && call->getNumArgs() >= 1) {
+      const FunctionDecl* f = call->getDirectCallee();
+      if (f != nullptr && f->getName() == "begin" && f->isInStdNamespace()) return call->getArg(call->getNumArgs() - 1);
+      // std::ranges::begin is a customization point object: operator() of it.
+      if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(call); oc != nullptr && oc->getOperator() == OO_Call &&
+                                                               oc->getNumArgs() == 2) {
+        const auto* md = dyn_cast_or_null<CXXMethodDecl>(oc->getDirectCallee());
+        if (md != nullptr && md->getParent()->isInStdNamespace() &&
+            md->getParent()->getQualifiedNameAsString().find("ranges::") != std::string::npos &&
+            md->getParent()->getQualifiedNameAsString().find("_Begin") != std::string::npos)
+          return oc->getArg(1);
+      }
+    }
+    return nullptr;
   }
 
   // STN-157: before(x,y)/after(x,y) och argumentet x är argumentet y plus
@@ -3295,6 +3371,9 @@ class LoanChecker {
       for (std::size_t j = i + 1; j < refs.size(); ++j) {
         if (!refs[i].written && !refs[j].written) continue;
         if (refs[i].operand == refs[j].operand) continue;  // samma operand
+        // a position in a range argument (positionIn), or its begin
+        // (beginOf), of a range form of a std::ranges algorithm.
+        if (own == nullptr && rangePosition(rule, refs[i].operand, refs[j].operand, firstArg, ops)) continue;
         // STN-112: två pekare till en egen funktion är som två referenser
         // (copy(&a, &a)); bara std-iteratorer och -vyer bildar intervall.
         // LC11 (granskning 2026-12-04): likaså två vyer eller iteratorer

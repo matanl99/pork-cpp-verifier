@@ -253,6 +253,8 @@ free find_end find_first_of search : access interval(0,1) interval(2,3) resultIn
 free mismatch : access interval(0,1) interval(2,3)
 free lower_bound upper_bound partition_point min_element max_element : access interval(0,1) resultIn(0)
 free is_sorted_until is_heap_until : access interval(0,1) resultIn(0)
+# [alg.min.max]: minmax_element gives a pair of positions in [first, last).
+free minmax_element : access interval(0,1) resultIn(0)
 
 # --- Intervallformer av std::ranges-algoritmerna (STN-87) ------------------
 # [algorithms.requirements]: en överlagring med intervallargument gör som den
@@ -267,6 +269,8 @@ free is_sorted_until is_heap_until : access interval(0,1) resultIn(0)
 free find(range,...) find_if(range,...) find_if_not(range,...) adjacent_find(range,...) search_n(range,...) : access
 free lower_bound(range,...) upper_bound(range,...) equal_range(range,...) partition_point(range,...) : access
 free min_element(range,...) max_element(range,...) is_sorted_until(range,...) is_heap_until(range,...) : access
+free minmax_element(range,...) : access
+free mismatch(range,range,...) : access
 free find_end(range,range,...) find_first_of(range,range,...) search(range,range,...) : access
 # [alg.remove], [alg.unique]: resultatet är {i, last}, ett delintervall av r (STN-85).
 free remove(range,...) remove_if(range,...) unique(range,...) : default resultIn(0)
@@ -289,7 +293,22 @@ free is_sorted(range,...) binary_search(range,...) : reads
 # ranges::ssize och ranges::empty läser intervallet och ger ett tal eller en bool.
 free size(range,...) ssize(range,...) empty(range,...) : reads
 free copy(range,...) copy_if(range,...) copy_backward(range,...) move(range,...) move_backward(range,...) : default
-free transform(range,...) transform(range,range,...) equal(range,range,...) : default
+free equal(range,range,...) : default
+# [alg.transform] p8: "result may be equal to first1 or first2"; in a
+# range form first1 is ranges::begin(r), written as the same expression.
+free transform(range,...) : default beginOf(0,1)
+free transform(range,range,...) : default beginOf(0,2) beginOf(1,2)
+# [algorithms.requirements], [partial.sort], [alg.nth.element],
+# [alg.rotate], [alg.merge]: in the range forms (r, middle) the iterator is a
+# position in r ([begin(r), middle) and [middle, end(r)) are valid ranges).
+# The result is a position (or a subrange) in r.
+free partial_sort(range,...) nth_element(range,...) inplace_merge(range,...) : default positionIn(0,1) resultIn(0)
+free rotate(range,...) : default positionIn(0,1) resultIn(0)
+# [alg.contains], [alg.is.permutation]: read the ranges, give a bool.
+free contains(range,...) is_permutation(range,range,...) : reads
+# [alg.permutation.generators]: permute r in place; the result is
+# {last, found}, a position in r.
+free next_permutation(range,...) prev_permutation(range,...) : default resultIn(0)
 
 # --- Argumentroller för övriga algoritmer (STN-77) --------------------------
 # interval(i,j): [first, last) i samma objekt ([iterator.requirements.general]:

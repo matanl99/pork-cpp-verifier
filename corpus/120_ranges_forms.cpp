@@ -80,9 +80,9 @@ void transform_into_itself(std::vector<int>& v) {
   std::ranges::transform(s, s.begin() + 1, [](int x) { return x + 1; });
 }
 
-// Ingen rad för intervallformen av rotate: rollerna är okända.
+// Intervallformen av rotate: middle är en position i r (positionIn).
 // rules: STN-87, STN-77
-// expect: not-stone: loans: the iterator arguments of 'std::ranges::rotate' have no roles
+// expect: stone: assuming std::ranges::rotate
 void rotate_span(std::vector<int>& v) {
   std::span<int> s(v);
   std::ranges::rotate(s, s.begin() + 1);

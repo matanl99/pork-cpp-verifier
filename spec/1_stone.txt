@@ -1515,6 +1515,20 @@ the function may write through one, is rejected as for STN-77
 (`std::ranges::copy(s, s.begin() + 1)` on a std::span s). A range form with
 no line gets the cautious default, and with two or more loan-bearing
 arguments it is rejected (STN-77).
+Two roles name the exceptions: `positionIn(i,j)`, argument j is a
+position in the range argument i (partial_sort, nth_element, rotate and
+inplace_merge take (r, middle), [algorithms.requirements]), and
+`beginOf(i,j)`, argument j may be ranges::begin of the range argument i,
+written as `r.begin()`, `std::begin(r)` or `std::ranges::begin(r)` with r
+the same expression ([alg.transform]: result may be equal to first1); any
+other position, as in `std::ranges::transform(v, v.begin() + 1, f)`, stays
+rejected. `resultIn(i)` on a range argument that is a container makes the
+result a position in its owned storage, borrowing nothing else
+(`std::ranges::remove(v, 0)`). A member of a temporary std::pair or
+std::ranges::*_result (`std::minmax_element(b, e).first`,
+`std::ranges::mismatch(a, b).in1`) holds at most what the temporary holds.
+The result of `std::ranges::for_each` ({last, f}) may be discarded, as
+std::for_each's f.
 
 STN-88  Shared ownership  [rejects]
 `std::shared_ptr<T>` and `std::weak_ptr<T>` (also their libstdc++ bases and

@@ -8588,6 +8588,13 @@ class Checker {
   static bool returnsLambdaArgument(const Expr* e) {
     const auto* call = dyn_cast<CallExpr>(e->IgnoreImplicit());
     const CXXRecordDecl* rd = e->getType()->getAsCXXRecordDecl();
+    // std::ranges::for_each returns {last, f} (in_fun_result): the
+    // lambda argument and a position in the range. Its value is discarded
+    // or rejected where it is bound (the result is no value type).
+    if (const auto* sp = dyn_cast_or_null<ClassTemplateSpecializationDecl>(rd);
+        sp != nullptr && sp->getSpecializedTemplate()->getQualifiedNameAsString() == "std::ranges::in_fun_result" &&
+        sp->getTemplateArgs().size() == 2 && sp->getTemplateArgs()[1].getKind() == TemplateArgument::Type)
+      rd = sp->getTemplateArgs()[1].getAsType()->getAsCXXRecordDecl();
     if (call == nullptr || rd == nullptr || !rd->isLambda() || call->getDirectCallee() == nullptr ||
         !inSystemHeader(*call->getDirectCallee()))
       return false;

@@ -347,10 +347,32 @@ std::ranges::reverse
 std::ranges::fill
 std::ranges::replace
 std::ranges::replace_if
+std::ranges::remove
+std::ranges::for_each
 std::ranges::remove_if
 std::ranges::unique
 std::ranges::copy
 std::ranges::copy_if
+# range forms with a position in the range (positionIn) or the range's
+# begin as output (beginOf) in std.txt.
+std::ranges::partial_sort
+std::ranges::nth_element
+std::ranges::rotate
+std::ranges::inplace_merge
+std::ranges::transform
+# read the ranges, or permute the one range in place.
+std::ranges::contains
+std::ranges::mismatch
+std::ranges::minmax_element
+std::minmax_element
+std::ranges::is_permutation
+std::ranges::next_permutation
+std::ranges::prev_permutation
+# [container.erasure]: std::erase(c, value) and std::erase_if(c, pred)
+# remove elements of the container; the predicate runs as a call (std.txt
+# `calls`).
+std::erase
+std::erase_if
 # The other free functions that std.txt gives roles to (STN-77: which
 # arguments are an interval, where the result points). Their effect is the
 # cautious default unless std.txt says more; code they run (predicates,

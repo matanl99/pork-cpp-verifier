@@ -62,6 +62,10 @@ namespace pork {
 //                       (inte en annan position i samma objekt); godtas bara
 //                       när pork ser samma uttryck ([alg.transform]: result
 //                       får vara lika med first1 eller first2)
+//             positionIn(i,j)  (intervallform) parameter j är en position i
+//                       intervallet i (ranges::partial_sort(r, middle))
+//             beginOf(i,j)  (intervallform) parameter j får vara begin av
+//                       intervallet i, skrivet som samma uttryck (r.begin())
 //             resultIn(i)  resultatet är en position i det parameter i pekar
 //                       in i, och lånar inget annat ([alg.remove], [alg.unique]:
 //                       slutet på det nya intervallet). För iteratorer, och
@@ -133,6 +137,13 @@ struct LoanRule {
   // sameAs(i,j): parametern j får vara samma position som parametern i (inte
   // en annan i samma objekt): [alg.transform] result == first1.
   std::vector<std::pair<unsigned, unsigned>> sameAs;
+  // positionIn(i,j): parameter j is a position in the range parameter i (a
+  // range form: ranges::partial_sort(r, middle)). beginOf(i,j): parameter j
+  // may be ranges::begin of the range parameter i, written as `r.begin()`,
+  // `std::begin(r)` or `std::ranges::begin(r)` with r the same expression
+  // ([alg.transform]: result may be equal to first1).
+  std::vector<std::pair<unsigned, unsigned>> positionIn;
+  std::vector<std::pair<unsigned, unsigned>> beginOf;
   // before(i,j): parametern j får peka in i samma objekt som parametern i om
   // den är en position före i (i = j + k, k > 0): [alg.copy] result inte i
   // [first, last). after(i,j): j efter i (i = j - k): [alg.copy]
