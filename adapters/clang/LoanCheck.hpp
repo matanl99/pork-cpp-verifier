@@ -78,6 +78,10 @@ class LoanContext {
   // loan of a part of *this, returned or stored)? True without a known
   // summary. Calls check() if it has not run.
   bool writesSelf(const clang::FunctionDecl& fd);
+  // STN-180: does the method hand out a way to write in *this (a non-const
+  // loan of a part of *this, returned or stored)? True without a known
+  // summary. Calls check() if it has not run.
+  bool lendsSelf(const clang::FunctionDecl& fd);
 
   // Över enheter, efter en check() som underkände: samma kontroll där
   // `std::unique_ptr<T>&`-argument till egna funktioner utan definition i TU:n

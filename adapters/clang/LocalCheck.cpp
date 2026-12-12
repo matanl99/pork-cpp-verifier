@@ -8674,18 +8674,62 @@ struct FieldUse : RecursiveASTVisitor<FieldUse> {
 // STN-179: a method of a class kept from being an object type only by bad
 // fields, which does not touch them and does not use the object as a whole.
 // That it writes nothing in *this is the loan model's (ClangFactsSource).
-bool readsAroundBadFields(const CXXMethodDecl& md, TypeRules& types) {
+std::optional<std::set<const FieldDecl*>> readsAroundBadFields(const CXXMethodDecl& md, TypeRules& types) {
   if (!md.isInstance() || !md.hasBody() || isa<CXXConstructorDecl, CXXDestructorDecl>(md) ||
       md.isCopyAssignmentOperator() || md.isMoveAssignmentOperator())
-    return false;
+    return std::nullopt;
   const CXXRecordDecl* rd = md.getParent()->getDefinition();
-  if (rd == nullptr) return false;
+  if (rd == nullptr) return std::nullopt;
   std::optional<std::set<const FieldDecl*>> bad = types.badFieldsOnly(*rd);
-  if (!bad) return false;
-  if (types.reachesConcurrency(md.getASTContext().getCanonicalTagType(rd))) return false;
+  if (!bad) return std::nullopt;
+  if (types.reachesConcurrency(md.getASTContext().getCanonicalTagType(rd))) return std::nullopt;
   FieldUse use(*bad);
   use.TraverseStmt(const_cast<Stmt*>(md.getBody()));
-  return use.clean();
+  if (!use.clean()) return std::nullopt;
+  return bad;
+}
+
+// STN-180 (condition 5): a trusted member (also a member template) or friend
+// function of `rd`, or any friend class: it may rely on what the method breaks,
+// and Stone code could reach it.
+bool hasTrustedAccess(const CXXRecordDecl& rd, const TrustList& trust) {
+  auto trusted = [&](const FunctionDecl* fd) {
+    if (fd == nullptr) return false;
+    for (const FunctionDecl* r : fd->redecls())
+      if (hasAnnotation(*r, "pork::trusted")) return true;
+    return trust.trustsFunction(fd->getQualifiedNameAsString());
+  };
+  for (const Decl* d : rd.decls()) {
+    if (const auto* fd = dyn_cast<FunctionDecl>(d); fd != nullptr && trusted(fd)) return true;
+    if (const auto* ft = dyn_cast<FunctionTemplateDecl>(d); ft != nullptr && trusted(ft->getTemplatedDecl()))
+      return true;
+  }
+  for (const FriendDecl* f : rd.friends()) {
+    if (f->getFriendType() != nullptr) return true;
+    const NamedDecl* nd = f->getFriendDecl();
+    if (const auto* ft = dyn_cast_or_null<FunctionTemplateDecl>(nd)) nd = ft->getTemplatedDecl();
+    if (const auto* fd = dyn_cast_or_null<FunctionDecl>(nd); fd != nullptr && trusted(fd)) return true;
+  }
+  return false;
+}
+
+// STN-180: the `fields X` assumptions a method that writes around `bad` needs,
+// or nullopt when the rule does not apply (a bad field that is not private,
+// a class without the assumption, trusted access).
+std::optional<std::set<std::string>> fieldsAssumptions(const std::set<const FieldDecl*>& bad,
+                                                       const TrustList& trust) {
+  std::set<std::string> out;
+  std::set<const CXXRecordDecl*> owners;
+  for (const FieldDecl* f : bad) {
+    if (f->getAccess() != AS_private) return std::nullopt;
+    owners.insert(cast<CXXRecordDecl>(f->getParent()));
+  }
+  for (const CXXRecordDecl* r : owners) {
+    std::string name = r->getQualifiedNameAsString();
+    if (!trust.assumesFields(name) || hasTrustedAccess(*r, trust)) return std::nullopt;
+    out.insert("fields " + name);
+  }
+  return out;
 }
 
 }  // namespace
@@ -8696,7 +8740,7 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
                      std::vector<DispatchCall>* dispatchCalls, const LoanSummaries* summaries,
                      bool* writesHidden, std::map<std::string, std::string>* readOnlyCalls,
                      std::vector<FunctionFacts::OutCall>* outCalls, std::vector<std::string>* all,
-                     bool readsSelfOnly) {
+                     SelfUse selfUse) {
   // Mönstret (beroende kod) klassas inte; instanserna klassas var för sig.
   if (fd.isTemplated()) return "template pattern (classified per instantiation)";
   if (isInterfaceContract(fd)) {
@@ -8741,7 +8785,15 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
   TypeRules types(fd.getASTContext(), trust, assumedTypes, summaries);
   if (const auto* md = dyn_cast<CXXMethodDecl>(&fd)) {
     Reason mr = types.methodReason(*md);
-    if (mr && readsSelfOnly && readsAroundBadFields(*md, types)) mr.reset();  // STN-179
+    if (mr && selfUse != SelfUse::unknown)
+      if (auto bad = readsAroundBadFields(*md, types)) {
+        if (selfUse == SelfUse::readsOnly) {
+          mr.reset();  // STN-179
+        } else if (auto assumed = fieldsAssumptions(*bad, trust)) {
+          mr.reset();  // STN-180
+          assumedTypes.insert(assumed->begin(), assumed->end());
+        }
+      }
     if (stop(mr)) return first;
   }
 

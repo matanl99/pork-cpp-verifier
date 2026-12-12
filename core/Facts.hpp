@@ -317,6 +317,12 @@ struct TrustList {
   // STN-4: `type X` ur användarens trust-filer (inte den inbyggda): en rad
   // som inte namnger någon bibliotekstyp i de analyserade källorna ger en varning.
   std::set<std::string> userTypes;
+  // STN-180: `fields C`: methods of C that write fields it may assume do not
+  // break what the users of C's bad fields rely on. `allFields`
+  // (--assume-fields=all): every class, for measuring.
+  std::set<std::string> fields;
+  bool allFields = false;
+  bool assumesFields(const std::string& qualifiedName) const { return allFields || fields.contains(qualifiedName); }
   // Rader som inte går att tolka ("view U" utan S); loadTrustList ger fel.
   std::vector<std::string> problems;
 

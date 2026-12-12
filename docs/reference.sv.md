@@ -314,6 +314,12 @@ på funktionen utan att analysera den och redovisar det som ett **antagande**.
     genom sina argument, som en std-funktion (STN-152). Utan det antas en betrodd funktion
     utanför std kunna skriva genom en dold referens, så ett anrop av en metod som når den är en
     sidoeffekt i ett uttryck (STN-109). Antagandet redovisas som `arguments lib::lookup`.
+  - `fields lib::Table`: en metod i `lib::Table` som inte rör klassens dåliga fält får skriva
+    dess andra fält (STN-180). Antagandet är att de som använder de dåliga fälten inte litar
+    på det metoden skriver (en tagg bredvid en union, en storlek bredvid en pekare). Det
+    redovisas som `fields lib::Table`. Raden verkar inte om ett dåligt fält inte är privat,
+    eller om klassen har en betrodd medlem, en betrodd vän eller en vänklass.
+    `--assume-fields=all` gör som om raden stod för varje klass, till för mätning.
 
   Funktionsposter gäller **bara funktioner utan definition** i de analyserade källorna. Har
   funktionen en definition analyseras den ändå.

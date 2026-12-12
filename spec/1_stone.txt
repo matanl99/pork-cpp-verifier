@@ -92,10 +92,10 @@ A template shall be classified per instantiation; the pattern itself shall
 not be reported.
 
 STN-7  Member functions
-A member function shall be Stone only if it is static, or a member of a
-value type or an object type (STN-50), or a method that reads around its
-class's bad fields (STN-179); virtual functions per STN-52. In a const
-method `*this` is a `const T&`, otherwise a `T&`.
+A member function shall be Stone only if it is static, a member of a value
+type or an object type (STN-50), or a method that reads (STN-179) or,
+assumed, writes (STN-180) around its class's bad fields; virtual functions
+per STN-52. In a const method `*this` is a `const T&`, otherwise a `T&`.
 
 STN-178  What Stone says about a class
 Stone is a verdict on a function: with valid arguments and a valid `*this`,
@@ -138,6 +138,26 @@ a bad field is not Stone, and neither is its caller. The rule is about the
 method only: a parameter, variable or return value of type C is judged as
 before. No assumption is reported: a method that touches nothing that may
 be invalid and changes nothing cannot break an invariant of C (STN-178).
+
+STN-180  Methods that write around bad fields  [allows]
+With the line `fields C` in a trust file, a member function of C that meets
+STN-179 except that it writes in *this shall be checked as STN-179 says,
+when all of these hold:
+1. It hands out no way to write in *this: no non-const loan of a part of
+   *this is returned or stored (a write the caller would do).
+2. Every bad field is private: a bad field that a derived class or other
+   code can see may have users that rely on what the method writes.
+3. No member function of the class that declares a bad field (a member
+   template included) and no friend function of it is trusted (STN-24, by
+   the annotation or a trust file line), and it has no friend class. Pork
+   does not see a trusted body, and Stone code can reach it after the
+   method broke what it relies on.
+The assumption is `fields X` for each class X that declares a bad field,
+and each of them needs the line: that the users of X's bad fields do not
+rely on the fields the method writes (a tag next to a union, a size next to
+a pointer to an array). It is reported as any assumption and follows the
+callers. A failure that breaks it is in a function that is not Stone
+(STN-178). `--assume-fields=all` assumes the line for every class.
 
 STN-8  Conversion functions
 A user-provided conversion function shall be analysed as a member function

@@ -6072,20 +6072,28 @@ Reason LoanContext::check(const FunctionDecl& fd) {
   return impl_->run(fd);
 }
 
-bool LoanContext::writesSelf(const FunctionDecl& fd) {
+bool LoanContext::lendsSelf(const FunctionDecl& fd) {
   if (check(fd)) return true;
   auto it = impl_->summaries.find(&fd);
   if (it == impl_->summaries.end() || !it->second || !it->second->known) return true;
   const Summary& s = *it->second;
   // Slot 0 is *this (as `selfWritten` for lambdas above).
+  for (const Summary::Store& st : s.stores)
+    if (st.src.slot == 0 && st.src.exclusive) return true;
+  for (const Summary::Ret& r : s.returns)
+    if (r.slot == 0 && r.exclusive) return true;
+  return false;
+}
+
+bool LoanContext::writesSelf(const FunctionDecl& fd) {
+  if (lendsSelf(fd)) return true;
+  const Summary& s = *impl_->summaries.at(&fd);
   for (const auto& [slot, path] : s.writes)
     if (slot == 0) return true;
   for (const auto& [slot, path] : s.heldWrites)
     if (slot == 0) return true;
   for (const Summary::Store& st : s.stores)
-    if (st.slot == 0 || (st.src.slot == 0 && st.src.exclusive)) return true;
-  for (const Summary::Ret& r : s.returns)
-    if (r.slot == 0 && r.exclusive) return true;
+    if (st.slot == 0) return true;
   return false;
 }
 

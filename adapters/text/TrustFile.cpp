@@ -27,6 +27,14 @@ TrustList parseTrustList(std::istream& in) {
         list.problems.push_back("'" + entry + "': S must be std::basic_string_view or std::span");
       else
         list.views[u] = v;
+    } else if (entry.starts_with("fields ")) {  // STN-180
+      std::istringstream words(entry.substr(7));
+      std::string c, extra;
+      words >> c >> extra;
+      if (c.empty() || !extra.empty())
+        list.problems.push_back("'" + entry + "': expected 'fields C'");
+      else
+        list.fields.insert(c);
     } else if (entry.starts_with("arguments ")) {
       auto name = entry.find_first_not_of(" \t", 10);
       if (name != std::string::npos) {
@@ -54,6 +62,8 @@ void mergeTrustList(TrustList& into, const TrustList& more) {
   into.userTypes.insert(more.types.begin(), more.types.end());
   into.argumentsOnly.insert(more.argumentsOnly.begin(), more.argumentsOnly.end());
   into.views.insert(more.views.begin(), more.views.end());
+  into.fields.insert(more.fields.begin(), more.fields.end());
+  into.allFields = into.allFields || more.allFields;
 }
 
 TrustList builtinStdTrust() {

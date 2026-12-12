@@ -47,6 +47,10 @@ llvm::cl::list<std::string> trustFiles(
 llvm::cl::opt<bool> noStdTrust(
     "no-std-trust", llvm::cl::desc("Do not use the built-in std trust list (only the --trust files apply)"),
     llvm::cl::cat(category));
+llvm::cl::opt<std::string> assumeFields(
+    "assume-fields",
+    llvm::cl::desc("all: assume 'fields C' (STN-180) for every class, as a trust file line would for C (for measuring)"),
+    llvm::cl::value_desc("all"), llvm::cl::cat(category));
 llvm::cl::opt<bool> printStdTrust(
     "print-std-trust", llvm::cl::desc("Print the built-in std trust list and exit"),
     llvm::cl::cat(category));
@@ -408,6 +412,13 @@ int main(int argc, const char** argv) {
       return pork::analysisFailed;
     }
     pork::mergeTrustList(trust, *loaded);
+  }
+  if (!assumeFields.empty()) {
+    if (assumeFields != "all") {
+      llvm::errs() << fatal << "--assume-fields: expected 'all'\n";
+      return pork::analysisFailed;
+    }
+    trust.allFields = true;
   }
 
   pork::ClangFactsSource source(parser->getCompilations(), parser->getSourcePathList(),

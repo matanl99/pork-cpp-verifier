@@ -18,6 +18,9 @@ namespace pork {
 //   type std::optional     std::optional<T> är en värdetyp när T är det
 //   arguments lib::lookup  betrodd, och skriver bara genom sina argument
 //                          (STN-152): antagandet heter `arguments lib::lookup`
+//   fields lib::Table      methods of lib::Table that do not touch its bad
+//                          fields may write the others (STN-180): the
+//                          assumption is `fields lib::Table`
 TrustList parseTrustList(std::istream& in);
 
 std::expected<TrustList, std::string> loadTrustList(const std::string& path);

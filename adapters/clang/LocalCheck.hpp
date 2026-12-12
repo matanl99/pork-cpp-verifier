@@ -22,6 +22,9 @@ namespace pork {
 //
 // `trust.types` avgör vilka klasstemplates som räknas som värdetyper; de som
 // används läggs i `assumedTypes` ("type std::optional").
+// STN-179, STN-180: what a method does with *this, as the loan model says.
+enum class SelfUse { unknown, writesOnly, readsOnly };
+
 Reason checkFunction(const clang::FunctionDecl& fd, const TrustList& trust,
                      std::map<std::string, Callee>& callees,
                      std::set<std::string>& assumedTypes,
@@ -31,11 +34,12 @@ Reason checkFunction(const clang::FunctionDecl& fd, const TrustList& trust,
                      std::map<std::string, std::string>* readOnlyCalls = nullptr,
                      std::vector<pork::FunctionFacts::OutCall>* outCalls = nullptr,
                      std::vector<std::string>* all = nullptr,
-                     bool readsSelfOnly = false);
-// `readsSelfOnly` (STN-179): the loan model says the method writes nothing in
-// *this. Then a method of a class that only bad fields keep from being an
-// object type, which does not touch them, is checked as if they were not
-// there.
+                     SelfUse selfUse = SelfUse::unknown);
+// `selfUse`: what the loan model says the method does with *this. A method of
+// a class that only bad fields keep from being an object type, which does not
+// touch them, is checked as if they were not there when it writes nothing in
+// *this (STN-179), or when it lends nothing of *this and `fields C` is assumed
+// (STN-180, the assumption is added to `assumedTypes`).
 // `all` (--reasons-out): every reason the checks find, the returned one first
 // (the steps after the first obstacle run too). The return value is the same
 // with and without it.

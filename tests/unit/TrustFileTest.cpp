@@ -93,3 +93,34 @@ TEST(TrustFile, MalformedViewLinesAreProblems) {
   EXPECT_TRUE(list.views.empty());
   EXPECT_EQ(list.problems.size(), 3u);
 }
+
+// STN-180: `fields C`, one class per line; not a trusted function.
+TEST(TrustFile, FieldsLinesGoToFields) {
+  std::istringstream in(
+      "fields Json::Value\n"
+      "fields  fmt::detail::buffer  # tag\n");
+  pork::TrustList list = pork::parseTrustList(in);
+  EXPECT_EQ(list.fields, (std::set<std::string>{"Json::Value", "fmt::detail::buffer"}));
+  EXPECT_TRUE(list.names.empty());
+  EXPECT_TRUE(list.problems.empty());
+  EXPECT_TRUE(list.assumesFields("Json::Value"));
+  EXPECT_FALSE(list.assumesFields("Json::Reader"));
+  list.allFields = true;
+  EXPECT_TRUE(list.assumesFields("Json::Reader"));
+}
+
+TEST(TrustFile, MalformedFieldsLinesAreProblems) {
+  std::istringstream in("fields A B\n");
+  pork::TrustList list = pork::parseTrustList(in);
+  EXPECT_TRUE(list.fields.empty());
+  EXPECT_EQ(list.problems.size(), 1u);
+}
+
+TEST(TrustFile, MergeAddsFields) {
+  pork::TrustList into, more;
+  more.fields.insert("C");
+  more.allFields = true;
+  pork::mergeTrustList(into, more);
+  EXPECT_EQ(into.fields, (std::set<std::string>{"C"}));
+  EXPECT_TRUE(into.allFields);
+}

@@ -1,0 +1,17 @@
+type std::vector
+type std::allocator
+std::vector::push_back
+TrustedDecl::raw
+fields Tagged
+fields Buf2
+fields Pusher
+fields Leak
+fields Whole
+fields Prot
+fields TrustedMember
+fields TrustedFriend
+fields TrustedDecl
+fields FriendClass
+fields Locked
+fields Base
+fields Derived
