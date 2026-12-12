@@ -151,10 +151,11 @@ int slot_by_lambda(const std::vector<int>& slots, std::size_t i) {
   }
 }
 
-// A division by zero is not an exception.
+// A division by zero is not an exception (unsigned: no other error, so every
+// prover finds the same one).
 // rules: SLV-43
 // expect: stone: not silver: division by zero
-int ratio(int a, int b) {
+unsigned ratio(unsigned a, unsigned b) {
   try {
     return a / b;
   } catch (...) {
