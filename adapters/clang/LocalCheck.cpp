@@ -26,6 +26,7 @@
 #include "Assumptions.hpp"
 
 #include <clang/AST/Attr.h>
+#include <clang/AST/CXXInheritance.h>
 #include <clang/AST/FormatString.h>
 #include <clang/AST/ParentMap.h>
 #include <clang/AST/ParentMapContext.h>
@@ -8236,8 +8237,46 @@ class Checker {
     const CXXRecordDecl* from = rc->getMethodDecl()->getParent();
     if (from->getQualifiedNameAsString() != "std::unique_ptr") return nullptr;
     ASTContext& ctx = md.getASTContext();
-    if (!ctx.hasSameType(ctx.getCanonicalTagType(from), ctx.getCanonicalTagType(md.getParent()))) return nullptr;
-    return rc;
+    if (ctx.hasSameType(ctx.getCanonicalTagType(from), ctx.getCanonicalTagType(md.getParent()))) return rc;
+    // into a std::unique_ptr<B> or std::shared_ptr<B> (also from a
+    // std::unique_ptr<D>): see releasedInto.
+    const auto* target = dyn_cast<ClassTemplateSpecializationDecl>(md.getParent());
+    if (target == nullptr || target->getTemplateArgs().size() == 0 ||
+        target->getTemplateArgs()[0].getKind() != TemplateArgument::Type || !releasedDefault(*from))
+      return nullptr;
+    std::string cls = target->getQualifiedNameAsString();
+    bool unique = cls == "std::unique_ptr" && releasedDefault(*target);
+    bool shared = cls == "std::shared_ptr" || cls == "std::__shared_ptr";
+    if (!unique && !shared) return nullptr;
+    return releasedInto(*from, target->getTemplateArgs()[0].getAsType()) ? rc : nullptr;
+  }
+
+  // STN-90: the object a std::unique_ptr<D> with std::default_delete
+  // releases may be owned as a `to`: D itself, or a public unambiguous base
+  // B of D with a virtual destructor (deleting it as a B is defined, as for
+  // STN-90's moves between std::unique_ptr). An array only as itself.
+  static bool releasedInto(const CXXRecordDecl& released, QualType to) {
+    const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(&released);
+    if (spec == nullptr || spec->getTemplateArgs().size() == 0 ||
+        spec->getTemplateArgs()[0].getKind() != TemplateArgument::Type)
+      return false;
+    const ASTContext& ctx = released.getASTContext();
+    QualType from = spec->getTemplateArgs()[0].getAsType().getCanonicalType().getUnqualifiedType();
+    to = to.getCanonicalType().getUnqualifiedType();
+    if (ctx.hasSameType(from, to)) return true;
+    if (from->isArrayType() || to->isArrayType()) return false;
+    const CXXRecordDecl* d = from->getAsCXXRecordDecl();
+    const CXXRecordDecl* b = to->getAsCXXRecordDecl();
+    if (d == nullptr || b == nullptr || !d->hasDefinition() || !b->hasDefinition()) return false;
+    const CXXDestructorDecl* dtor = b->getDestructor();
+    if (dtor == nullptr || !dtor->isVirtual()) return false;
+    CXXBasePaths paths(/*FindAmbiguities=*/true, /*RecordPaths=*/true, /*DetectVirtual=*/false);
+    if (!d->isDerivedFrom(b, paths)) return false;
+    if (paths.isAmbiguous(ctx.getCanonicalTagType(b).getUnqualifiedType())) return false;
+    for (const CXXBasePath& path : paths)
+      for (const CXXBasePathElement& e : path)
+        if (e.Base->getAccessSpecifier() != AS_public) return false;
+    return true;
   }
 
   Reason ownershipTransfer(const CallParts& c) {
@@ -8286,9 +8325,7 @@ class Checker {
               rc != nullptr && rc->getMethodDecl() != nullptr && rc->getMethodDecl()->getNameAsString() == "release" &&
               isUniquePtrType(ctx.getCanonicalTagType(rc->getMethodDecl()->getParent())) &&
               releasedDefault(*rc->getMethodDecl()->getParent()) &&
-              ctx.hasSameType(cast<ClassTemplateSpecializationDecl>(rc->getMethodDecl()->getParent())
-                                  ->getTemplateArgs()[0].getAsType().getCanonicalType().getUnqualifiedType(),
-                              p.to.getCanonicalType().getUnqualifiedType())) {
+              releasedInto(*rc->getMethodDecl()->getParent(), p.to)) {
             handedOver_.insert(rc);
             continue;
           }
@@ -8323,7 +8360,7 @@ class Checker {
       if (const auto* d = dyn_cast<CXXDefaultArgExpr>(x)) x = d->getExpr()->IgnoreParenImpCasts();
       if (isa<CXXNullPtrLiteralExpr, GNUNullExpr, CXXScalarValueInitExpr, ImplicitValueInitExpr>(x)) continue;
       if (a->isNullPointerConstant(callee.getASTContext(), Expr::NPC_ValueDependentIsNotNull)) continue;
-      if (cls == "std::unique_ptr")
+      if (cls == "std::unique_ptr" || cls == "std::shared_ptr" || cls == "std::__shared_ptr")
         if (const CXXMemberCallExpr* rc = handedOver(*md, a)) {
           handedOver_.insert(rc);
           continue;

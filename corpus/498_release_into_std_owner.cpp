@@ -2,8 +2,8 @@
 // straight to std code that makes the owner of T (emplace_back, a map's
 // emplace, optional's emplace, a pair constructor, make_shared of the owner)
 // hands the object over, as `std::unique_ptr<T> t{o.release()}` does. A
-// released pointer kept in a variable, or one of a derived class, stays
-// rejected. std::nullptr_t is a value type.
+// released pointer kept in a variable stays rejected. One of a derived class
+// is handed over when the base's destructor is virtual (corpus 532). std::nullptr_t is a value type.
 // std-trust: builtin
 #include <cstddef>
 #include <map>
@@ -71,8 +71,8 @@ bool none_is_none() {
   return none == nullptr;
 }
 
-// rules: STN-69
-// expect: not-stone: takes ownership of a raw pointer (std code makes an owner of it)
+// rules: STN-90
+// expect: stone: assuming
 std::size_t queue_leaf(std::vector<std::unique_ptr<Holder>>& out, std::unique_ptr<Leaf> l) {
   out.emplace_back(l.release());
   return out.size();

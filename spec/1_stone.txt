@@ -233,7 +233,7 @@ sources that is not Stone fills a std::unique_ptr<T> from outside the owner
 model, every Stone function that can receive a std::unique_ptr<T> from
 outside shall not be Stone; the reason names that function. Outside the
 owner model is: a constructor, `reset` or assignment with a pointer that is
-not a null pointer constant, not `o.release()` of the same type (STN-90) and
+not a null pointer constant, not `o.release()` handed over (STN-90) and
 not a new-expression of T (or of T's elements for T[], or of a polymorphic
 value for a polymorphic T); and a conversion from std::unique_ptr<D>
 where D is not a polymorphic value. A conversion from std::unique_ptr<D> to
@@ -1844,8 +1844,13 @@ and STN-89 follows that state, so for an argument of type `std::unique_ptr`:
     STN-57: the order of evaluation is unspecified).
 `std::unique_ptr<T> t{o.release()}` and `t.reset(o.release())` shall be
 allowed where o and t have the same type: the ownership passes directly, as
-in a move, and t is empty exactly where o was. Any other use of `release()`
-shall be rejected (STN-69). A std function given a value only reaches its
+in a move, and t is empty exactly where o was. So shall they where o is a
+std::unique_ptr<D> with std::default_delete and t a std::shared_ptr<D>, or
+a std::unique_ptr<B> with std::default_delete or a std::shared_ptr<B>
+where B is a public unambiguous base of D with a virtual destructor
+(deleting the object as a B is defined); D[] only to an owner of D[]. The
+same holds for std code that makes such an owner. Any other use of
+`release()` shall be rejected (STN-69). A std function given a value only reaches its
 own classes through user code (copying, comparison, a callable); through a
 `std::unique_ptr` it reaches only the pointer value and the destructor, which
 assumes nothing about *this. Such a call is therefore not assumed to
