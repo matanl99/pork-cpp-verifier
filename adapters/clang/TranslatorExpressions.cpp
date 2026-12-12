@@ -645,7 +645,7 @@ bool Translator::fromCharsResult(QualType t) {
 }
 
 bool Translator::isFromChars(const FunctionDecl& f) {
-  return f.getName() == "from_chars" && f.isInStdNamespace();
+  return f.getIdentifier() != nullptr && f.getName() == "from_chars" && f.isInStdNamespace();
 }
 
 // `S.data()`: S, a variable of type std::string or std::string_view (const

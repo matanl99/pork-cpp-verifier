@@ -169,12 +169,14 @@ const Expr* LoanChecker::beginOperand(const Expr* e) {
     e = c->getArg(0)->IgnoreParenImpCasts();
   if (const auto* mc = dyn_cast<CXXMemberCallExpr>(e)) {
     const CXXMethodDecl* md = mc->getMethodDecl();
-    if (md != nullptr && md->getName() == "begin" && mc->getNumArgs() == 0) return mc->getImplicitObjectArgument();
+    if (md != nullptr && md->getIdentifier() != nullptr && md->getName() == "begin" && mc->getNumArgs() == 0)
+      return mc->getImplicitObjectArgument();
     return nullptr;
   }
   if (const auto* call = dyn_cast<CallExpr>(e); call != nullptr && call->getNumArgs() >= 1) {
     const FunctionDecl* f = call->getDirectCallee();
-    if (f != nullptr && f->getName() == "begin" && f->isInStdNamespace()) return call->getArg(call->getNumArgs() - 1);
+    if (f != nullptr && f->getIdentifier() != nullptr && f->getName() == "begin" && f->isInStdNamespace())
+      return call->getArg(call->getNumArgs() - 1);
     // std::ranges::begin is a customization point object: operator() of it.
     if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(call); oc != nullptr && oc->getOperator() == OO_Call &&
                                                              oc->getNumArgs() == 2) {
