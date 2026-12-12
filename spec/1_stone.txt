@@ -21,7 +21,8 @@ reject X" means X gives `not-stone` with a reason naming X.
 
 STN-1  Scalar value types  [allows]
 Integers (including bool and char), floating-point types and enums shall be
-value types.
+value types. So shall std::nullptr_t: it has one value and points at nothing
+(`std::make_pair(1, nullptr)`).
 
 STN-2  Struct value types
 A struct shall be a value type if it has no virtual base classes, no
@@ -290,7 +291,9 @@ the index is Silver's. Everything below holds for it too. A raw pointer in Stone
 always a loan (there is no `new`), so a call that takes ownership of a raw
 pointer shall be rejected: a `std::unique_ptr` or `std::shared_ptr`
 constructor or `reset` with a pointer argument other than a null pointer,
-and `release` (except as in STN-90). So shall a call of std code that makes
+and `release` (except as in STN-90; `o.release()` of a std::unique_ptr<T>
+given straight to std code that makes the owner of T, as below, is handed
+over the same way). So shall a call of std code that makes
 such an owner inside its own templates from a pointer argument: an argument
 of type T* (not a null pointer) in a call whose class, result or template
 arguments hold a std::unique_ptr<T> or std::shared_ptr<T> (`emplace_back`,

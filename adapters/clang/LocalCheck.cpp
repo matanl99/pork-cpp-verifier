@@ -582,7 +582,9 @@ class TypeRules {
     QualType c = t.getCanonicalType();
     if (c.isVolatileQualified()) return "";
     if (const auto* b = dyn_cast<BuiltinType>(c.getTypePtr()))
-      return (b->isInteger() || b->isFloatingPoint()) ? std::nullopt : std::optional<std::string>("");
+      // std::nullptr_t has one value and points at nothing.
+      return (b->isInteger() || b->isFloatingPoint() || b->isNullPtrType()) ? std::nullopt
+                                                                            : std::optional<std::string>("");
     if (c->isEnumeralType()) return std::nullopt;
     if (const CXXRecordDecl* rd = c->getAsCXXRecordDecl()) {
       if (auto r = recordReason(*rd)) return " (" + *r + ")";
@@ -7316,11 +7318,32 @@ class Checker {
           const Expr* x = a->IgnoreParenImpCasts();
           if (isa<CXXNullPtrLiteralExpr, GNUNullExpr, CXXScalarValueInitExpr, ImplicitValueInitExpr>(x)) continue;
           if (a->isNullPointerConstant(const_cast<ASTContext&>(ctx), Expr::NPC_ValueDependentIsNotNull)) continue;
+          // STN-90: `o.release()` of a std::unique_ptr<T> straight into
+          // std code that makes the owner of T hands the object over.
+          if (const auto* rc = dyn_cast<CXXMemberCallExpr>(x);
+              rc != nullptr && rc->getMethodDecl() != nullptr && rc->getMethodDecl()->getNameAsString() == "release" &&
+              isUniquePtrType(ctx.getCanonicalTagType(rc->getMethodDecl()->getParent())) &&
+              releasedDefault(*rc->getMethodDecl()->getParent()) &&
+              ctx.hasSameType(cast<ClassTemplateSpecializationDecl>(rc->getMethodDecl()->getParent())
+                                  ->getTemplateArgs()[0].getAsType().getCanonicalType().getUnqualifiedType(),
+                              p.to.getCanonicalType().getUnqualifiedType())) {
+            handedOver_.insert(rc);
+            continue;
+          }
         }
         return "takes ownership of a raw pointer (std code makes an owner of it)";
       }
     }
     return std::nullopt;
+  }
+
+  // The released owner deletes with std::default_delete (a std::unique_ptr<T>).
+  static bool releasedDefault(const CXXRecordDecl& rd) {
+    const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(&rd);
+    if (spec == nullptr || spec->getTemplateArgs().size() < 2) return false;
+    const TemplateArgument& d = spec->getTemplateArgs()[1];
+    const CXXRecordDecl* del = d.getKind() == TemplateArgument::Type ? d.getAsType()->getAsCXXRecordDecl() : nullptr;
+    return del != nullptr && del->getQualifiedNameAsString() == "std::default_delete";
   }
 
   Reason ownerOwnTransfer(const CallParts& c, const CXXMethodDecl* md, const std::string& cls) {
@@ -8132,10 +8155,12 @@ class Checker {
     if (auto r = ownershipTransfer(c)) return r;
     if (auto r = sharedAccess(c)) return r;
     // Överlämningen är en del av den nya ägarens sidoeffekt (som en flytt).
+    // also into std code that makes the owner (emplace_back).
     if (handedOver_.size() != before && effectHere)
       for (const Expr* a : c.args)
-        if (const auto* md = dyn_cast<CXXMethodDecl>(c.callee))
-          if (const CXXMemberCallExpr* rc = a != nullptr ? handedOver(*md, a) : nullptr) effectGranted_.insert(rc);
+        if (const auto* rc = a != nullptr ? dyn_cast<CXXMemberCallExpr>(a->IgnoreParenImpCasts()) : nullptr;
+            rc != nullptr && handedOver_.contains(rc))
+          effectGranted_.insert(rc);
     if (auto r = shallowConst(c)) return r;
     if (auto r = viewArgument(c)) return r;  // STN-123
     if (effectHere)
