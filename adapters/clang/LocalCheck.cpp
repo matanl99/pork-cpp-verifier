@@ -6556,7 +6556,8 @@ class Checker {
       return fiter && types_.libraryReads(*fd) ? fc : nullptr;
     }
     const auto* mc = dyn_cast<CXXMemberCallExpr>(e);
-    if (mc == nullptr) return nullptr;
+    // getMethodDecl() is null for a call through a member pointer, `(s.*pm)(x)`.
+    if (mc == nullptr || mc->getMethodDecl() == nullptr) return nullptr;
     const CXXMethodDecl* md = mc->getMethodDecl();
     QualType rt = md->getReturnType();
     const CXXRecordDecl* result = rt->getAsCXXRecordDecl();
