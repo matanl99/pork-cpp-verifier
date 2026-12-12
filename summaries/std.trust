@@ -210,6 +210,12 @@ std::signbit
 std::fpclassify
 tolower
 std::tolower
+# glibc's toupper, like tolower, looks up its table only for -128 <= c < 256
+# and returns c otherwise. The classification functions (isalpha, isdigit,
+# ...) index the table without that check: isalpha(1000) reads outside it,
+# so they are left out.
+toupper
+std::toupper
 
 # std::numeric_limits<T> for a built-in arithmetic T ([numeric.limits]):
 # constexpr, no arguments, no side effects. For another T (the primary
