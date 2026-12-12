@@ -932,6 +932,13 @@ class TypeRules {
       if (o.base != nullptr) {
         const CXXRecordDecl* base = o.type()->getAsCXXRecordDecl();
         if (base == nullptr) return name + " has a dependent base class";
+        // [locale.facet]: std::locale::facet and the library's facets
+        // (std::numpunct<char>) hold the reference count of the locales that
+        // use the facet and caches, all private to std and read and written
+        // only by the library's locale code. A facet of the
+        // program's own (`struct yes_no : std::numpunct<char>`) is judged by
+        // its own members; the calls into std are checked as calls.
+        if (localeFacet(*base)) continue;
         if (auto r = objectReason(*base)) return name + " has base " + recordName(*base) + " (" + *r + ")";
         continue;
       }
@@ -1486,6 +1493,18 @@ class TypeRules {
     }
     if (auto w = whyNotValue(t)) return head + *w;
     return std::nullopt;
+  }
+
+  // std::locale::facet or a facet of the library's (std::numpunct<char>):
+  // its state is private to the library's locale code.
+  static bool localeFacet(const CXXRecordDecl& rd) {
+    if (!rd.getASTContext().getSourceManager().isInSystemHeader(rd.getLocation())) return false;
+    if (rd.getQualifiedNameAsString() == "std::locale::facet") return true;
+    const CXXRecordDecl* def = rd.getDefinition();
+    if (def == nullptr) return false;
+    return !def->forallBases([](const CXXRecordDecl* b) {
+      return b->getQualifiedNameAsString() != "std::locale::facet";
+    });
   }
 
   // Parametern T&& i T(T&&) eller T::operator=(T&&).
@@ -4520,6 +4539,9 @@ class Checker {
       // STN-81: `using std::swap;`, `using namespace std;`: bara namnuppslagning;
       // anropen granskas med den funktion clang valde.
       if (isa<UsingDecl, UsingDirectiveDecl>(d)) continue;
+      // a local enumeration or namespace alias is only names; an
+      // enumerator's value is a constant.
+      if (isa<EnumDecl, NamespaceAliasDecl, UsingEnumDecl>(d)) continue;
       if (localDataStruct(*d)) continue;  // STN-14: en lokal struct som bara är data
       const auto* vd = dyn_cast<VarDecl>(d);
       if (vd == nullptr)
@@ -4987,6 +5009,9 @@ class Checker {
     // entropy(), min() or max(); nowhere else (std code it is passed to would
     // read the operating system unseen).
     if (randomDeviceObject(e)) return std::nullopt;
+    // An ordinary string literal as an array (`larger(s, "Z")` binds it to
+    // `const T&` with T = char[2]): static storage, never changed.
+    if (const auto* lit = dyn_cast<StringLiteral>(e); lit != nullptr && lit->isOrdinary()) return std::nullopt;
     // [expr.typeid]: `typeid(x)` as the object of name() or hash_code()
     // (`typeid(x).name()`): an object with static storage owned by the
     // program's runtime. An operand
@@ -5255,7 +5280,10 @@ class Checker {
                                                 c->getDirectCallee()->getQualifiedNameAsString() == "std::visit")
       return visit(*c, effectHere);
     if (const Expr* a = moveArg(e)) return movedFrom(e, a);
-    if (isa<CXXMemberCallExpr, CXXOperatorCallExpr>(e) || e->getStmtClass() == Stmt::CallExprClass) {
+    // a user-defined literal (`"abc"s`, `10ms`, `1.5_km`) is a call of
+    // its literal operator, checked as one.
+    if (isa<CXXMemberCallExpr, CXXOperatorCallExpr, UserDefinedLiteral>(e) ||
+        e->getStmtClass() == Stmt::CallExprClass) {
       // Medlemsvis tilldelning (a = b för structar) är en sidoeffekt: bara
       // tillåten som egen sats (se exprStmt).
       if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(e); oc != nullptr && isMemberwiseAssign(oc))
@@ -6171,6 +6199,13 @@ class Checker {
       if (const auto* me = dyn_cast<MemberExpr>(c->getCallee()->IgnoreParenImpCasts()))
         return CallParts{callee, me->getBase(), me->isArrow(), Mode::constRef, argList(c->arguments())};
       return CallParts{callee, nullptr, false, Mode::value, argList(c->arguments())};
+    }
+    // a user-defined literal calls its literal operator with the
+    // literal's value (or characters) as arguments.
+    if (const auto* udl = dyn_cast<UserDefinedLiteral>(e)) {
+      const FunctionDecl* callee = udl->getDirectCallee();
+      if (callee == nullptr) return std::unexpected("indirect call");
+      return CallParts{callee, nullptr, false, Mode::value, argList(udl->arguments())};
     }
     return std::unexpected(std::string("not a call: ") + e->getStmtClassName());
   }

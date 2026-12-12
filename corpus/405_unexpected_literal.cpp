@@ -48,9 +48,10 @@ std::expected<int, std::string> in_handler(const std::string& s) {
   }
 }
 
-// En vy är ingen kopia och ingen pekare till char: underkänns som förut.
+// A view of a literal: the literal has static storage and is never
+// changed, so the view may outlive the function.
 // rules: STN-29
-// expect: not-stone: expression of type const char[6] (StringLiteral)
+// expect: stone: assuming
 std::expected<int, std::string_view> as_view(int x) {
   if (x < 0) return std::unexpected<std::string_view>("small");
   return x;

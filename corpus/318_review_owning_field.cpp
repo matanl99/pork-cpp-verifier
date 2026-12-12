@@ -22,8 +22,8 @@ class Par {
   R* f_;
 };
 
-// 4: en lokal enum är ingen lokal klass (klassen förblir ägande; enumen
-// avvisas av LocalCheck i funktionen själv).
+// 4: en lokal enum är ingen lokal klass (klassen förblir ägande:
+// enumen är bara namn även i funktionen själv).
 class Enm {
  public:
   // rules: STN-106
@@ -34,7 +34,7 @@ class Enm {
   ~Enm() { delete f_; }
   Enm(Enm&&) = delete;
   // rules: STN-106
-  // expect: not-stone: unsupported local declaration: Enum
+  // expect: stone
   int w() const {
     enum E { a, b };
     return f_ ? f_->value + b : 0;
