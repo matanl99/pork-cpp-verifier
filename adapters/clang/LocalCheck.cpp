@@ -18,6 +18,7 @@
 
 #include "Span.hpp"
 #include "StdOutput.hpp"
+#include "PortArray.hpp"
 #include "StringLiteralArg.hpp"
 #include "VectorBool.hpp"
 
@@ -804,6 +805,16 @@ class TypeRules {
     return rd != nullptr && isInterface(*rd);
   }
 
+  // A field `std::array<std::reference_wrapper<I>, N>` where I is an
+  // interface: N port references chosen by index (`states_[i].get()`). Each
+  // element is a port as `I&` is; the elements are not rebound outside the
+  // constructor (reference_wrapper's operator= is no allowed call).
+  bool isPortArray(QualType t) const {
+    QualType target = portArrayTarget(t);
+    const CXXRecordDecl* rd = target.isNull() ? nullptr : target->getAsCXXRecordDecl();
+    return rd != nullptr && isInterface(*rd);
+  }
+
   // Objekttyp: får vara *this och stå bakom en referens, men inte kopieras
   // (en polymorf klass skulle skäras av). En värdetyp är också en objekttyp.
   // Utöver värdetyperna: polymorfa klasser och klasser med baser, där
@@ -841,6 +852,7 @@ class TypeRules {
       std::string field = "field '" + f->getNameAsString() + "' of " + name;
       if (f->isMutable()) return field + " is mutable";
       if (isPortReference(f->getType())) continue;
+      if (isPortArray(f->getType())) continue;
       if (isContextReference(f->getType())) continue;
       // STN-106: ett ägande fält bara i en värdetyp (då godtogs klassen ovan),
       // inte i en objekttyp som inte är en värdetyp (en polymorf klass).
@@ -886,7 +898,7 @@ class TypeRules {
     for (const CXXBaseSpecifier& b : rd->bases())
       if (reachesPort(b.getType(), true)) return true;
     for (const FieldDecl* f : rd->fields())
-      if (isPortReference(f->getType())) return true;
+      if (isPortReference(f->getType()) || isPortArray(f->getType())) return true;
     return false;
   }
 
@@ -1009,6 +1021,10 @@ class TypeRules {
                " is not supported here: output goes to std::cout, std::cerr, std::clog, a std::ostream& parameter "
                "or a local std::ofstream or std::ostringstream (STN-170); input comes from std::cin, a "
                "std::istream& parameter or a local std::ifstream or std::istringstream (STN-171)";
+      // A trust line helps only when the template arguments are value types:
+      // otherwise the reason after it is the argument, so say that now.
+      for (const TemplateArgument& arg : cast<ClassTemplateSpecializationDecl>(decl).getTemplateArgs().asArray())
+        if (auto r = templateArgReason(arg, recordName(decl))) return r;
       return recordName(decl) + " is not a trusted type (add 'type " + *tmpl + "' to a trust file)";
     }
     return why;
@@ -1217,6 +1233,11 @@ class TypeRules {
   Reason paramReason(const ParmVarDecl& p) {
     QualType t = p.getType();
     std::string head = "parameter '" + p.getNameAsString() + "' has type " + typeName(t);
+    // STN-51: a port array by value or const&: N port references from the
+    // caller. A non-const reference could rebind the caller's elements.
+    if (isPortArray(t.getNonReferenceType()) &&
+        (!t->isReferenceType() || t.getNonReferenceType().isConstQualified()))
+      return std::nullopt;
     // std::span<const T> som värde: en läsvy, som const std::vector<T>& (Span.hpp).
     if (const auto* spec = constSpanSpec(t); spec != nullptr && !t->isReferenceType()) {
       if (auto w = whyNotValue(spanElement(*spec))) return head + *w;
@@ -1616,6 +1637,17 @@ class Checker {
       } else if (types_.isOwnedArray(f->getType())) {
         if (auto r = arrayElements(e)) return r;
       } else if (staticStringInit(e, f->getType())) {
+      } else if (types_.isPortArray(f->getType())) {
+        // STN-51: a port array, like a port reference, is set only from a
+        // parameter of the same type: a copy of the caller's references.
+        const Expr* src = e;
+        if (const auto* ce = dyn_cast<CXXConstructExpr>(src->IgnoreParenImpCasts());
+            ce != nullptr && ce->getNumArgs() == 1 && ce->getConstructor()->isCopyOrMoveConstructor())
+          src = ce->getArg(0);
+        const auto* ref = dyn_cast<DeclRefExpr>(src->IgnoreParenImpCasts());
+        const auto* p = ref == nullptr ? nullptr : dyn_cast<ParmVarDecl>(ref->getDecl());
+        if (p == nullptr || !types_.isPortArray(p->getType().getNonReferenceType()))
+          return "port array " + name + " must be copied from a parameter of its type";
       } else if (auto r = effectAllowed(e)) {  // en egen initiering, som `T x = f(y);`
         return r;
       }
@@ -3834,6 +3866,14 @@ class Checker {
   }
 
   Reason expr(const Expr* e) {
+    if (e != nullptr)
+      if (auto pe = portElement(e); pe && types_.isPortArray(pe->field->getType())) {
+        for (const CallExpr* c : {static_cast<const CallExpr*>(pe->subscript), static_cast<const CallExpr*>(pe->unwrap)})
+          if (const FunctionDecl* fd = c->getDirectCallee())
+            callees_.emplace(usrOf(*fd), Callee{displayName(*fd), trustName(*fd), true, ""});
+        markRead(pe->index());
+        return expr(pe->index());
+      }
     CurrentExpr current(currentExpr_, e);
     // Får just den här noden vara ett anrop med sidoeffekt? Genomskinliga
     // omslag skickar rätten vidare (`pass`); alla andra deluttryck får den inte.

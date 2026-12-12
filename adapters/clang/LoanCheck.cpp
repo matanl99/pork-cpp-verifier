@@ -25,6 +25,7 @@
 
 #include "LoanCheck.hpp"
 #include "StdOutput.hpp"
+#include "PortArray.hpp"
 #include "StringLiteralArg.hpp"
 #include "TemplateArgs.hpp"
 #include "Assert.hpp"
@@ -1196,6 +1197,7 @@ class LoanChecker {
     }
     if (r.kind != Root::referent || r.held) return {};
     if (const auto* f = dyn_cast_or_null<FieldDecl>(r.decl)) {
+      if (QualType target = portArrayTarget(f->getType()); !target.isNull()) return target;  // STN-51
       QualType t = f->getType().getNonReferenceType();
       return t->isPointerType() ? t->getPointeeType() : t;  // pekarfält: det det pekar på
     }
@@ -1618,6 +1620,9 @@ class LoanChecker {
 
   // Det ett glvalue-uttryck betecknar.
   std::vector<PlaceRef> places(const Expr* e, const State& s) {
+    // STN-51: an element of a port array refers out of the object, like a
+    // port reference field: the referent of the array field.
+    if (auto pe = portElement(e)) return {{{rootOf(pe->field, Root::referent), {}}, true}};
     e = strip(e);
     bool exclusive = !e->getType().isConstQualified();
     if (const auto* dr = dyn_cast<DeclRefExpr>(e)) {

@@ -974,6 +974,18 @@ An interface shall be a polymorphic class without fields whose bases are
 interfaces. A field of type `I&` or `const I&`, I an interface, shall be a
 port reference: an object the analysis cannot see into. Reference fields to
 anything else shall be rejected (not supported yet).
+A field of type `std::array<std::reference_wrapper<I>, N>`, I an interface,
+shall be a port array: N port references chosen by index. It shall be set
+only in a constructor's initializer list, as a copy of a parameter of its
+type (by value or const&), and used only as `ports_[i].get()` or `ports_[i]`
+converted to `I&` on *this, where the index is an expression of its own.
+The element refers to an object outside the class, as a port reference
+does; `std::array::operator[]` and `std::reference_wrapper::get` (or its
+conversion) are reported as assumptions. Anything else on the array is
+rejected, so its elements are not rebound after construction.
+When a std template that is not trusted has a template argument that is not
+a value type, the reason shall name the argument, not suggest a trust line
+that would not help.
 
 STN-52  Virtual functions and dispatching calls
 A virtual function (also an override or a pure virtual's implementation)
