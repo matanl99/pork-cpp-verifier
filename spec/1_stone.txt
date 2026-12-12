@@ -3159,7 +3159,11 @@ their elements (every insert or erase may move them all); `m[k]` on a
 flat_map is allowed as for std::map (STN-133), and the loan model ends
 every loan into m. Rejected: sorted_unique and sorted_equivalent, replace()
 (the input must already be sorted) and flat_map(keys, values) (the same
-length); a flat container ordered by <=, >= or == (STN-177).
+length); a flat container ordered by <=, >= or == (STN-177). The forms
+with a hint (emplace_hint, insert, try_emplace and insert_or_assign with
+a position) take a position in the container itself, as for std::set;
+flat_map's iterator is a position in the map, and an insertion
+ends every loan into it.
 STN-172  Observing pointer fields  [allows]
 A field `const T*` or `T*` (also with a top-level const) of a class C
 declared in the project, where T is a value type or a non-polymorphic object type (as

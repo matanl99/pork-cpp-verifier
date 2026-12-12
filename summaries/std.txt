@@ -58,6 +58,14 @@ owner std::unordered_map::operator[] : insert invalidatesIterators
 # vectors, which moves every element: the cautious default, as for any
 # other change of a flat container (insert, emplace, erase, try_emplace).
 owner std::flat_map::operator[] std::_Flat_map_impl::operator[] : writeAccess
+# [flat.set.modifiers], [flat.map.modifiers], [associative.reqmts.general]:
+# the forms with a hint take a position in the container (as for std::set);
+# the elements live in a std::vector, so an insertion moves them and every
+# other loan into the container ends (as std::vector::insert). The result
+# is a position in the container. libstdc++ declares the members in
+# std::_Flat_set_impl and std::_Flat_map_impl.
+owner std::_Flat_set_impl::emplace_hint(iterator,...) std::_Flat_set_impl::insert(iterator,...) : default position copies insertsArguments keepsValues resultIn(0)
+owner std::_Flat_map_impl::emplace_hint(iterator,...) std::_Flat_map_impl::insert(iterator,...) std::_Flat_map_impl::try_emplace(iterator,...) std::_Flat_map_impl::insert_or_assign(iterator,...) std::flat_map::try_emplace(iterator,...) std::flat_map::insert_or_assign(iterator,...) : default position copies insertsArguments keepsValues pairArguments resultIn(0)
 owner size empty capacity max_size count contains has_value index length : reads
 owner compare c_str starts_with ends_with get_allocator key_comp value_comp : reads
 # [optional.observe]: value_or läser *this. Raden säger inget om v: U&& skickas

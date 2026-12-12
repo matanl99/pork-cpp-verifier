@@ -378,6 +378,20 @@ static bool keptAsPointer(const FunctionDecl& fd, unsigned param) {
   return fd.getParamDecl(param)->getType().getNonReferenceType()->isPointerType();
 }
 
+// The qualified name of a template nested in a class template specialization
+// carries the enclosing class's arguments (`std::_Flat_map_impl<int, ...>::
+// _Iterator`); trust lists name it without them (`std::_Flat_map_impl::_Iterator`).
+static std::string withoutTemplateArgs(const std::string& qn) {
+  std::string out;
+  int depth = 0;
+  for (char c : qn) {
+    if (c == '<') ++depth;
+    else if (c == '>' && depth > 0) --depth;
+    else if (depth == 0) out += c;
+  }
+  return out;
+}
+
 std::string trustAlias(const FunctionDecl& fd) {
   if (!niebloidName(fd).empty()) return fd.getQualifiedNameAsString();
   return reexportedByStd(fd) ? fd.getQualifiedNameAsString() : std::string();
@@ -879,7 +893,7 @@ class TypeRules {
     if (spec == nullptr || isGslOwnerRecord(*rd)) return false;
     // Betrodd, eller utan något att äga: trivial destruktor (std::pair av en
     // iterator och en bool).
-    std::string tmpl = spec->getSpecializedTemplate()->getQualifiedNameAsString();
+    std::string tmpl = withoutTemplateArgs(spec->getSpecializedTemplate()->getQualifiedNameAsString());
     if (sharedOwnership(tmpl)) return false;  // STN-88
     bool trusted = trust_.types.contains(tmpl);
     if (!trusted && !rd->getDefinition()->hasTrivialDestructor()) return false;
@@ -1378,7 +1392,7 @@ class TypeRules {
     const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(&decl);
     if (spec == nullptr) return std::nullopt;
     if (!decl.getASTContext().getSourceManager().isInSystemHeader(decl.getLocation())) return std::nullopt;
-    std::string tmpl = spec->getSpecializedTemplate()->getQualifiedNameAsString();
+    std::string tmpl = withoutTemplateArgs(spec->getSpecializedTemplate()->getQualifiedNameAsString());
     if (!tmpl.starts_with("std::") || tmpl.find("::_") != std::string::npos) return std::nullopt;
     if (trust_.types.contains(tmpl) || tmpl == "std::initializer_list" || sharedOwnership(tmpl)) return std::nullopt;
     return tmpl;
@@ -1407,7 +1421,7 @@ class TypeRules {
       ~Leave() { s.erase(k); }
     } leave{inProgress_, key};
     if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(&decl)) {
-      std::string tmpl = spec->getSpecializedTemplate()->getQualifiedNameAsString();
+      std::string tmpl = withoutTemplateArgs(spec->getSpecializedTemplate()->getQualifiedNameAsString());
       // STN-71: en vy av en temporär array, aldrig en värdetyp (inte heller
       // med `type std::initializer_list` i trust-filen).
       if (tmpl == "std::initializer_list") return name + " is a view of a temporary array";

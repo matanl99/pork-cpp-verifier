@@ -286,6 +286,10 @@ type std::_Rb_tree_const_iterator
 std::_Rb_tree_iterator::*
 std::_Rb_tree_const_iterator::*
 std::_List_iterator::*
+# [flat.map.overview]: flat_map's iterator is a position (the
+# containers and an index); the loan model keeps it a loan of the map.
+type std::_Flat_map_impl::_Iterator
+std::_Flat_map_impl::_Iterator::*
 
 # --- Fria operatorer och hjälpfunktioner ---------------------------------
 std::operator==

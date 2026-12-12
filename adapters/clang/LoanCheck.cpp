@@ -315,8 +315,18 @@ bool isGslOwner(const CXXRecordDecl* rd) {
   return rd->hasAttr<OwnerAttr>() || patternOf(rd)->hasAttr<OwnerAttr>() || stdValarray(rd) || stdSharedPtr(rd) ||
          stdFlatContainer(rd);
 }
+// [flat.map.overview]: flat_map's iterator (libstdc++:
+// _Flat_map_impl::_Iterator) is a position in the map, as a std::map
+// iterator; clang does not mark it [[gsl::Pointer]].
+static bool stdFlatMapIterator(const CXXRecordDecl* rd) {
+  const CXXRecordDecl* p = patternOf(rd);
+  const auto* outer = dyn_cast<CXXRecordDecl>(p->getDeclContext());
+  return p->getName() == "_Iterator" && outer != nullptr && patternOf(outer)->getName() == "_Flat_map_impl" &&
+         inStd(*patternOf(outer)) && p->getASTContext().getSourceManager().isInSystemHeader(p->getLocation());
+}
 bool isGslPointer(const CXXRecordDecl* rd) {
-  return rd->hasAttr<PointerAttr>() || patternOf(rd)->hasAttr<PointerAttr>() || isStdIteratorWrapper(*rd);
+  return rd->hasAttr<PointerAttr>() || patternOf(rd)->hasAttr<PointerAttr>() || isStdIteratorWrapper(*rd) ||
+         stdFlatMapIterator(rd);
 }
 
 bool inStd(const Decl& d) {
