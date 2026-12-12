@@ -1458,7 +1458,9 @@ class Builder {
       const ParmVarDecl* param = i < callee->getNumParams() ? callee->getParamDecl(i) : nullptr;
       QualType t = param != nullptr ? param->getType() : QualType();
       bool writable = !t.isNull() && t->isReferenceType() && !t->getPointeeType().isConstQualified();
-      if (!t.isNull() && !writable && refLike(t)) {
+      // A std::string_view parameter of the callee only reads (as for the
+      // function's own parameters): the argument is read, nothing is written.
+      if (!t.isNull() && !writable && refLike(t) && !stringViewParameter(t)) {
         // x.begin() or x.end() of a local or a by-value parameter, to a std
         // function (std::transform(s.begin(), s.end(), s.begin(), f)): it can
         // write x's elements and nothing else, with values from all arguments.

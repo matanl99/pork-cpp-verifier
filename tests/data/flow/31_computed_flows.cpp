@@ -219,3 +219,8 @@ std::vector<int> copied(const std::vector<int>& a, std::vector<int> b) {
 void lower_in_place(std::string& s) {
   std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
 }
+
+// A call with a std::string_view parameter: the callee only reads the
+// characters, so the argument is read and nothing is written.
+// flow: return <- t
+std::size_t length_of(const std::string& t) { return view_len(t); }
