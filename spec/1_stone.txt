@@ -2408,8 +2408,9 @@ reason that names STN-170:
 (a) the format string is an ordinary string literal (STN-29 c): the
     compiler checks it against the arguments;
 (b) each formatted argument is a scalar other than a pointer or an
-    enumeration, an ordinary string literal, or a std::string or
-    std::string_view of char. These are formatted by std's own formatters;
+    enumeration, an ordinary string literal, a literal choice, or a
+    std::string or std::string_view of char. These are formatted by std's
+    own formatters;
     a pointer (`const char*`) must point to a terminated string, and any
     other type needs a formatter that runs other code, a user
     std::formatter among them;
@@ -2421,6 +2422,11 @@ reason that names STN-170:
     the program's data; a stream carries its own assumption (`output
     std::cout`, `output std::ostream&`) next to `output std::println`.
 The arguments are read, and the loan rules apply to them as to any read.
+A literal choice is a conditional expression whose two branches are each
+an ordinary string literal or a literal choice, through parentheses
+(`out << (home ? " (home)" : " (away)")`): every branch is terminated text
+with static storage, like the literal itself. Its conditions are checked as
+expressions of their own (they are read, and STN-20 applies to them).
 The same holds for fmt::format, fmt::print and fmt::println of the fmt
 library (fmtlib) when a trust file names them: the format string shall be
 a literal (fmt::fstring, checked at compile time; `fmt::runtime(...)` is
@@ -2437,8 +2443,8 @@ A chain of insertions `s << a << b ...;` into std::cout, std::cerr or
 std::clog is allowed as a whole expression statement (STN-20, STN-21; the
 names are excepted from STN-22 here), when each operator<< is std's and
 each inserted value is a scalar other than a pointer or an enumeration, an
-ordinary string or character literal, a std::string or std::string_view of
-char, one of the manipulators std::endl, std::flush, std::ends, std::hex,
+ordinary string or character literal, a literal choice, a std::string or
+std::string_view of char, one of the manipulators std::endl, std::flush, std::ends, std::hex,
 std::dec, std::oct, std::boolalpha, std::noboolalpha, std::fixed,
 std::scientific, or a call of std::setw, std::setfill or std::setprecision.
 Each step returns its left operand ([ostream.formatted.reqmts]); the chain

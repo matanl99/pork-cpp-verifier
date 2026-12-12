@@ -2530,7 +2530,30 @@ class Checker {
   }
 
   // Ett insatt värde som strömmen skriver med sin egen kod (STN-170).
+  // STN-170: an ordinary string literal, or a `?:` whose branches are each
+  // one (recursively, through parentheses): `b ? " (home)" : " (away)"`.
+  // Every branch is static, terminated text, like the literal itself.
+  static bool literalChoice(const Expr* arg) {
+    const Expr* a = arg->IgnoreParenImpCasts();
+    if (const auto* lit = dyn_cast<StringLiteral>(a)) return lit->isOrdinary();
+    if (const auto* c = dyn_cast<ConditionalOperator>(a))
+      return literalChoice(c->getTrueExpr()) && literalChoice(c->getFalseExpr());
+    return false;
+  }
+
+  // The conditions of a literalChoice run code: each is checked as an
+  // expression of its own, the branches are constant text.
+  Reason choiceConditions(const Expr* arg) {
+    const auto* c = dyn_cast<ConditionalOperator>(arg->IgnoreParenImpCasts());
+    if (c == nullptr) return std::nullopt;
+    markRead(c->getCond());
+    if (auto r = expr(c->getCond())) return r;
+    if (auto r = choiceConditions(c->getTrueExpr())) return r;
+    return choiceConditions(c->getFalseExpr());
+  }
+
   static bool insertable(const Expr* arg) {
+    if (literalChoice(arg)) return true;
     const Expr* a = arg->IgnoreParenImpCasts();
     if (const auto* lit = dyn_cast<StringLiteral>(a)) return lit->isOrdinary();
     if (const auto* ch = dyn_cast<CharacterLiteral>(a)) return ch->getKind() == CharacterLiteralKind::Ascii;
@@ -2793,7 +2816,10 @@ class Checker {
       if (!insertable(a))
         return "inserts a value of type " + a->getType().getNonReferenceType().getAsString() + " into " + c.stream +
                " (STN-170: only scalars, std::string, std::string_view, literals and manipulators)";
-      if (isa<StringLiteral>(a->IgnoreParenImpCasts())) continue;
+      if (literalChoice(a)) {
+        if (auto r = choiceConditions(a)) return r;
+        continue;
+      }
       markRead(a);
       if (auto r = expr(a)) return r;
     }
@@ -4969,8 +4995,7 @@ class Checker {
         (standardFile(c.args[i]) ||
          (i == 0 && c.callee->getNumParams() > 0 && isOutputStreamRef(c.callee->getParamDecl(0)->getType()) &&
           (!standardStream(c.args[i]).empty() || !streamParameter(c.args[i]).empty())) ||
-         (isa<StringLiteral>(c.args[i]->IgnoreParenImpCasts()) &&
-                                     cast<StringLiteral>(c.args[i]->IgnoreParenImpCasts())->isOrdinary())))
+         literalChoice(c.args[i])))
       return true;
     if (i >= c.callee->getNumParams()) return false;
     if (stringLiteralArg(c.args[i], c.callee->getParamDecl(i)->getType()) != nullptr) return true;
@@ -6190,7 +6215,7 @@ class Checker {
 
   // Ett formaterat argument som std::formatter för char klarar själv.
   static bool formattable(const Expr* arg) {
-    if (const auto* lit = dyn_cast<StringLiteral>(arg->IgnoreParenImpCasts())) return lit->isOrdinary();
+    if (literalChoice(arg)) return true;
     QualType t = arg->getType().getNonReferenceType().getCanonicalType().getUnqualifiedType();
     if (t->isBooleanType() || t->isIntegerType()) return !t->isEnumeralType();
     if (t->isRealFloatingType()) return true;
@@ -6224,11 +6249,13 @@ class Checker {
     if (i >= c.args.size() || !formatStringFromLiteral(withoutConversions(c.args[i])))
       return "'" + name + "' without a literal format string (STN-170)";
     ++i;
-    for (; i < c.args.size(); ++i)
+    for (; i < c.args.size(); ++i) {
       if (!formattable(c.args[i]))
         return "argument " + std::to_string(i + 1) + " of '" + name + "' has type " +
                c.args[i]->getType().getNonReferenceType().getAsString() +
                " (STN-170: only scalars, std::string, std::string_view and literals)";
+      if (auto r = choiceConditions(c.args[i])) return r;  // literalArg skips the argument itself
+    }
     return std::nullopt;
   }
 
