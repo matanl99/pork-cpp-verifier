@@ -13,6 +13,12 @@
 //     std::end too, start <= end <= N), in whose body p is only read
 //     through (`*p`, `p->m`).
 //
+// `c.data()` of a std::array<T, N> is a position as `a` is. Of a std::vector,
+// std::basic_string or std::span only the start `c.data()` and the end
+// `c.data() + c.size()` are known, so only the range and the loop take them.
+// That c stays valid (no push_back while p is used) is the loan model's
+// (p borrows c[*], as an iterator does).
+//
 // The pass only permits: it collects the decays of the arrays and the steps
 // (`a + k`, `++p`) of these forms, and LocalCheck lets exactly those nodes
 // through. Any other decay or arithmetic is rejected as before (STN-39).
@@ -38,6 +44,9 @@ namespace pork {
 struct ArrayPositions {
   std::set<const clang::CastExpr*> decays;  // `a` as a pointer
   std::set<const clang::Expr*> steps;       // `a + k`, `++p`
+  // `p != e` of a permitted loop: on its true branch p is no null pointer
+  // (an empty container's start is its end), for the loan model.
+  std::set<const clang::Expr*> loopConditions;
 };
 
 namespace array_positions {
@@ -85,6 +94,10 @@ inline std::optional<std::string> pathKey(const Expr* e, ASTContext& ctx) {
 struct Position {
   std::string key;
   std::uint64_t n = 0;
+  // `c.data()` of a container whose size is not in its type (std::vector,
+  // std::basic_string, std::span): only position 0 and the end
+  // `c.data() + c.size()` (at 0 and 1); nothing is read through by position.
+  bool sized = false;
   QualType element;
   std::uint64_t at = 0;
   std::vector<const CastExpr*> decays;
@@ -100,6 +113,42 @@ inline std::optional<Position> arrayOf(const Expr* e, ASTContext& ctx) {
   p.key = *key;
   p.n = t->getSize().getZExtValue();
   p.element = t->getElementType().getCanonicalType().getUnqualifiedType();
+  return p;
+}
+
+// `c.data()` on std::vector, std::basic_string, std::span or std::array: the
+// object c.
+inline const Expr* dataObject(const Expr* e, const char* method) {
+  const auto* mc = dyn_cast<CXXMemberCallExpr>(e->IgnoreParens());
+  const CXXMethodDecl* m = mc != nullptr ? mc->getMethodDecl() : nullptr;
+  if (m == nullptr || m->getNameAsString() != method || mc->getNumArgs() != 0) return nullptr;
+  const CXXRecordDecl* rd = m->getParent();
+  if (rd == nullptr || !rd->isInStdNamespace()) return nullptr;
+  std::string n = rd->getNameAsString();
+  if (n != "vector" && n != "basic_string" && n != "span" && n != "array") return nullptr;
+  return mc->getImplicitObjectArgument();
+}
+
+// STN-191 (data()): position 0 of c's elements.
+inline std::optional<Position> dataStart(const Expr* e, ASTContext& ctx) {
+  const Expr* obj = dataObject(e, "data");
+  if (obj == nullptr) return std::nullopt;
+  auto key = pathKey(obj, ctx);
+  if (!key) return std::nullopt;
+  QualType r = e->IgnoreParens()->getType();
+  if (!r->isPointerType()) return std::nullopt;
+  Position p;
+  p.key = *key + ".data";
+  p.element = r->getPointeeType().getCanonicalType().getUnqualifiedType();
+  const auto* rd = obj->getType().getNonReferenceType()->getAsCXXRecordDecl();
+  const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(rd);
+  if (spec != nullptr && spec->getSpecializedTemplate()->getName() == "array" && spec->getTemplateArgs().size() >= 2 &&
+      spec->getTemplateArgs()[1].getKind() == TemplateArgument::Integral) {
+    p.n = spec->getTemplateArgs()[1].getAsIntegral().getZExtValue();
+  } else {
+    p.sized = true;
+    p.n = 1;
+  }
   return p;
 }
 
@@ -123,6 +172,7 @@ inline std::optional<Position> position(const Expr* e, ASTContext& ctx) {
     if (c->getCastKind() != CK_NoOp) return std::nullopt;
     e = c->getSubExpr()->IgnoreParens();
   }
+  if (auto d = dataStart(e, ctx)) return d;
   if (const auto* call = dyn_cast<CallExpr>(e); call != nullptr && call->getNumArgs() == 1) {
     const FunctionDecl* f = call->getDirectCallee();
     if (f == nullptr || !f->isInStdNamespace()) return std::nullopt;
@@ -137,6 +187,18 @@ inline std::optional<Position> position(const Expr* e, ASTContext& ctx) {
     bool left = b->getLHS()->getType()->isPointerType();
     if (!left && b->getOpcode() == BO_Sub) return std::nullopt;
     auto p = position(left ? b->getLHS() : b->getRHS(), ctx);
+    if (p && p->sized) {
+      // only `c.data() + c.size()`, the same c
+      const Expr* size = dataObject(left ? b->getRHS() : b->getLHS(), "size");
+      const Expr* other = left ? b->getRHS() : b->getLHS();
+      if (const auto* ic = dyn_cast<ImplicitCastExpr>(other->IgnoreParens()); size == nullptr && ic != nullptr)
+        size = dataObject(ic->getSubExpr(), "size");
+      auto key = size != nullptr ? pathKey(size, ctx) : std::nullopt;
+      if (b->getOpcode() != BO_Add || p->at != 0 || !key || *key + ".data" != p->key) return std::nullopt;
+      p->at = 1;
+      p->steps.push_back(b);
+      return p;
+    }
     auto k = constant(left ? b->getRHS() : b->getLHS(), ctx);
     if (!p || !k) return std::nullopt;
     std::int64_t at = static_cast<std::int64_t>(p->at) + (b->getOpcode() == BO_Add ? *k : -*k);
@@ -152,6 +214,7 @@ inline std::optional<Position> position(const Expr* e, ASTContext& ctx) {
 // those: a pointer into an array, whether or not a permitted form.
 inline bool intoArray(const Expr* e, const ASTContext& ctx) {
   e = e->IgnoreParens();
+  if (dataObject(e, "data") != nullptr) return true;
   while (const auto* c = dyn_cast<ImplicitCastExpr>(e)) {
     if (c->getCastKind() == CK_ArrayToPointerDecay) return ctx.getAsConstantArrayType(c->getSubExpr()->getType());
     e = c->getSubExpr()->IgnoreParens();
@@ -265,13 +328,14 @@ class Finder : public RecursiveASTVisitor<Finder> {
     commit(*start);
     commit(*end);
     out.steps.insert(inc);
+    out.loopConditions.insert(cond);
     return true;
   }
 
  private:
   void readThrough(const Expr* e) {
     auto p = position(e, ctx_);
-    if (p && p->at < p->n) commit(*p);
+    if (p && !p->sized && p->at < p->n) commit(*p);
   }
   void commit(const Position& p) {
     out.decays.insert(p.decays.begin(), p.decays.end());

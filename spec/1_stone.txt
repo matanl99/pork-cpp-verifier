@@ -743,6 +743,16 @@ when it starts at an array: a constant out of range, a variable offset, two
 arrays in one range or loop, a reversed range, a step in the body, a pointer
 kept in a variable, counting down. A string literal is unchanged (STN-29).
 Whether a variable position is inside is Silver's question.
+`c.data()` of a std::array<T, N> is a position as `a` is. Of a std::vector,
+std::basic_string or std::span, whose size is not in the type, only the
+start `c.data()` and the end `c.data() + c.size()` (the same c) are
+positions: they may be the range given to a std function and the start
+and end of the loop above, and nothing is read through by position
+(`*(v.data() + 2)` stays rejected). That c stays valid while the pointer
+is used is the loan model's: the pointer borrows c[*] as an iterator
+does, so `v.push_back(x)` in the loop is rejected (STN-62). An empty
+container's data() may be null (STN-112); in the loop, `p != e` holds only
+when the elements are not empty, so p is no null pointer in the body.
 
 STN-13  Statements
 The allowed statements shall be: block, return, if (with init statement and
@@ -3138,7 +3148,8 @@ pointer (`std::array<int, 4>::iterator`, STN-39) gets a value (initializer,
 assignment, argument, return), the value shall itself have such a type
 (begin()/end(), another iterator, `it + n`) or be a null pointer: spelling
 `&x` or `a.data()` as an iterator does not make it a position in a
-container, and arithmetic on it is pointer arithmetic. An explicit cast to
+container, and arithmetic on it is pointer arithmetic (a pointer from
+`a.data()` that is not an iterator type has the forms of STN-191). An explicit cast to
 such a type (`static_cast<It>(&x)`, `It(&x)`, a C cast) and a braced
 initializer (`It p{&x}`) are judged by their operand, wherever the cast
 stands: `*(static_cast<It>(&x) + 2)` is rejected as well. A conversion on

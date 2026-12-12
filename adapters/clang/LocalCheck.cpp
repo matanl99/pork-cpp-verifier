@@ -2069,7 +2069,8 @@ bool isTemporary(const Expr* e) {
 // STN-191: appended to the reason when a pointer into an array is rejected.
 constexpr const char* kArrayFormsHint =
     " (into an array, Stone permits *(a + k) with a constant k < N, one range of the array given to a std "
-    "function, and for (T* p = a; p != a + N; ++p) reading through p: STN-191)";
+    "function, and for (T* p = a; p != a + N; ++p) reading through p; of c.data() on a vector, string or span "
+    "only the range [c.data(), c.data() + c.size()) and that loop: STN-191)";
 
 // ---------------------------------------------------------------------------
 // Satser och uttryck

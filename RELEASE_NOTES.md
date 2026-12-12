@@ -30,6 +30,11 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   `for (T* p = a; p != a + N; ++p)` that only reads through p. Other
   pointers into an array stay rejected, and the reason names the
   permitted forms (STN-191).
+- `c.data()` is a position as well: of a `std::array` as the array's
+  own decay, and of a `std::vector`, string or `std::span` as the start
+  of a range or of the loop `for (T* p = v.data(); p != v.data() +
+  v.size(); ++p)`. The pointer borrows the container as an iterator does
+  (STN-191).
 
 ### Silver
 

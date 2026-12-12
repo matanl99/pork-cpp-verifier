@@ -864,6 +864,10 @@ class LoanChecker {
       return std::ranges::any_of(st->children(), refLambda);
     };
     trackViews_ = !refLambda(fd_.getBody());
+    // STN-191: the conditions of the permitted loops over an array or data().
+    loopConditions_ = arrayPositions(fd_.getBody(), fd_.getASTContext(),
+                                     [](const FunctionDecl&, unsigned, unsigned) { return false; })
+                          .loopConditions;
     std::function<void(const Stmt*)> memsets = [&](const Stmt* st) {
       if (st == nullptr) return;
       if (const auto* c = dyn_cast<CallExpr>(st); c != nullptr && wholeWrite(*c)) {
@@ -5856,6 +5860,13 @@ class LoanChecker {
         mc != nullptr && isa_and_nonnull<CXXConversionDecl>(mc->getMethodDecl()) &&
         isUniquePtr(mc->getImplicitObjectArgument()->IgnoreParenImpCasts()->getType()))
       return NullTest{mc->getImplicitObjectArgument(), true};
+    // STN-191: `p != e` of a permitted loop, p from the start of the same
+    // elements: p is e only when the elements are empty, so p is no null
+    // pointer while the condition holds.
+    if (const auto* b = dyn_cast<BinaryOperator>(c); b != nullptr && loopConditions_.contains(b)) {
+      const VarDecl* l = array_positions::localRef(b->getLHS());
+      return NullTest{l != nullptr && l->getType()->isPointerType() ? b->getLHS() : b->getRHS(), true};
+    }
     const Expr* l = nullptr;
     const Expr* r = nullptr;
     bool ne = false;
@@ -6793,6 +6804,7 @@ class LoanChecker {
   // objekt när den anropas, utan att anropet nämner objektet. Då följs inte
   // tomheten för data() i funktionen alls.
   bool trackViews_ = true;
+  std::set<const Expr*> loopConditions_;  // STN-191
   Reason error_;
   std::map<const CXXRecordDecl*, bool, SrcLess> uniqueMemo_;
 };
