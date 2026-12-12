@@ -71,10 +71,29 @@ conversions turn a signed operand into an unsigned type shall check that the
 operand is not negative: `signed operand of a comparison with unsigned is
 negative`. The comparison is defined, but a negative value compares as a
 large unsigned one (`-1 < 1u` is false; `k < v.size()` is false for k = -1).
-A constant that is not negative is not checked. Equality (==, !=) is not
-checked: `x == -1` against an unsigned x names its maximum value on purpose.
-Where --silver-strict is given, the conversion is checked as an integer
-conversion instead (SLV-30). Stone is unchanged.
+A constant that is not negative is not checked. Equality (==, !=) gets no
+finding of its own: its conversion is an implicit conversion (SLV-121), and
+`x == -1` against an unsigned x, a constant, names its maximum value on
+purpose. Stone is unchanged.
+
+SLV-121  Implicit integer conversions
+An implicit integer conversion whose value may not fit the target type shall
+be a finding, `integer conversion out of range`, also without
+--silver-strict: initialization, assignment, an argument, a return value, an
+operand of the usual arithmetic conversions, and the conversions inside the
+std models that a call implies (a std::pair constructor, std::fill,
+std::transform's result, SLV-71). A conversion that may lose the
+value has to be written out; an explicit conversion (static_cast, a
+functional or C-style cast) is checked only with --silver-strict (SLV-30).
+Not checked without --silver-strict:
+- an integer constant expression (`unsigned all = -1;`): its value does not
+  depend on the input;
+- a conversion between char, signed char, unsigned char and char8_t, which
+  are bytes; a wider value converted to one of them shall fit signed char
+  or unsigned char (`char c = std::tolower(u);`);
+- the conversion back after ++, -- and x op= y on a type narrower than int
+  (SLV-30), and the same in std::accumulate (`acc = acc + x`), which is
+  arithmetic on the narrower type.
 
 == Contracts ==
 
@@ -281,7 +300,8 @@ be a finding.
 
 SLV-30  Lossy integer conversions
 Where --silver-strict is given, an integer conversion (implicit or explicit)
-whose value may not fit the target type shall be a finding:
+whose value may not fit the target type shall be a finding (implicit ones
+are checked in every Silver run, SLV-121, with less for bytes and constants):
 `integer conversion out of range`. This includes the conversion back after ++,
 -- and x op= y on a type narrower than its computation type (`char c; c++`
 is computed in int); without --silver-strict that conversion is defined

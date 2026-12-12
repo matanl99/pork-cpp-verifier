@@ -3017,7 +3017,10 @@ class Translator {
   }
 
   // Samma för ett värde i C (`constant` = uttrycket, om det kan vara en konstant).
-  Text convertedValue(QualType from, QualType to, const std::string& x, const Expr* constant = nullptr) {
+  // `accumulated`: the sum in std::accumulate converted back to the init
+  // type, which is `acc += x`; as for op= only --silver-strict checks it.
+  Text convertedValue(QualType from, QualType to, const std::string& x, const Expr* constant = nullptr,
+                      bool accumulated = false) {
     to = to.getNonReferenceType().getUnqualifiedType().getCanonicalType();
     if (to->getAsCXXRecordDecl() != nullptr) return x;
     from = from.getNonReferenceType().getUnqualifiedType().getCanonicalType();
@@ -3029,6 +3032,11 @@ class Translator {
     if (options_.strict && from->isIntegralOrEnumerationType() && to->isIntegralOrEnumerationType() &&
         !to->isBooleanType() && !fits(from, to) && (constant == nullptr || !constantFits(*constant, to)))
       return intToInt(from, to, x);
+    // SLV-121: these conversions happen inside std, without a cast written by
+    // the caller, so they are implicit and checked in every Silver run.
+    if (!accumulated && from->isIntegralOrEnumerationType() && to->isIntegralOrEnumerationType() &&
+        !to->isBooleanType() && !fits(from, to) && (constant == nullptr || !constant->isIntegerConstantExpr(ctx_)))
+      return implicitIntToInt(from, to, x);
     TRY(t, cType(to));
     return "((" + t + ")" + x + ")";
   }
@@ -5488,7 +5496,7 @@ class Translator {
       TRY(init, expr(c.getArg(2)));
       TRY(sct, cType(arithmeticCommon(rt, et)));
       TRY(sum, convertedValue(arithmeticCommon(rt, et), rt,
-                              "((" + sct + ")" + t + " + (" + sct + ")" + r.o + ".data[" + i + "])"));
+                              "((" + sct + ")" + t + " + (" + sct + ")" + r.o + ".data[" + i + "])", nullptr, true));
       return Text("({ " + head + rct + " " + t + " = " + init + "; for (unsigned long " + i + " = " + r.f + "; " +
                   inRange(r, i) + "; ++" + i + ") " + t + " = " + sum + "; " + t + "; })");
     }
@@ -6524,6 +6532,16 @@ class Translator {
           TRY(x, expr(sub));
           return intToInt(sub->getType(), c.getType(), x);
         }
+        // SLV-121: an implicit conversion is checked in every Silver run; an
+        // explicit one (static_cast, also the implicit node clang
+        // puts inside it) only with --silver-strict. So is a constant that
+        // does not fit: `unsigned all = -1;` means that, whatever the input.
+        if (const auto* ic = dyn_cast<ImplicitCastExpr>(&c);
+            ic != nullptr && !ic->isPartOfExplicitCast() && !sub->isIntegerConstantExpr(ctx_) &&
+            !fits(sub->getType(), c.getType())) {
+          TRY(x, expr(sub));
+          return implicitIntToInt(sub->getType(), c.getType(), x);
+        }
         [[fallthrough]];
       case CK_FloatingCast:
         if (c.getCastKind() == CK_FloatingCast && ctx_.getFloatingTypeOrder(c.getType(), sub->getType()) < 0) {
@@ -6660,11 +6678,11 @@ class Translator {
   // conversions turn from signed into unsigned (`u < i`, `k < v.size()` with an
   // int k). Defined in C++, but a negative value compares as a large unsigned
   // one, so `-1 < 1u` is false. Equality is left alone (`x == -1` names the
-  // maximum value on purpose); --silver-strict checks the conversion itself
-  // (SLV-30), so it is not checked twice.
+  // maximum value on purpose). It comes before the general check of implicit
+  // conversions (SLV-121), which would otherwise give a less precise finding.
   Text compared(const BinaryOperator& b, const Expr* operand) {
     const auto* ic = dyn_cast<ImplicitCastExpr>(operand);
-    if (!b.isRelationalOp() || options_.strict || ic == nullptr || ic->getCastKind() != CK_IntegralCast)
+    if (!b.isRelationalOp() || ic == nullptr || ic->getCastKind() != CK_IntegralCast)
       return expr(operand);
     const Expr* sub = ic->getSubExpr();
     if (!ic->getType()->isUnsignedIntegerType() || !sub->getType()->isSignedIntegerOrEnumerationType() ||
@@ -6699,6 +6717,28 @@ class Translator {
     } else {
       cond = "(unsigned long long)pork_cv <= " + hi + "ULL";
     }
+    return checkedConversion(f, t, x, cond, "integer conversion out of range");
+  }
+
+  // SLV-121: an implicit integer conversion without --silver-strict. As
+  // intToInt, except that a char type (char, signed char, unsigned char,
+  // char8_t) is a byte: between two of them nothing is checked, and a wider
+  // value fits a byte when it fits signed or unsigned char. `char c =
+  // std::tolower(u);` and a `[](unsigned char c)` over a std::string are
+  // the usual way to write byte code, not a lost value.
+  bool isByte(QualType t) const {
+    t = t.getCanonicalType();
+    return (t->isCharType() || t->isChar8Type()) && ctx_.getIntWidth(t) == 8;
+  }
+
+  Text implicitIntToInt(QualType from, QualType to, const std::string& x) {
+    if (!isByte(to)) return intToInt(from, to, x);
+    TRY(t, cType(to));
+    if (isByte(from)) return "((" + t + ")" + x + ")";
+    TRY(f, cType(from));
+    std::string cond = from->isSignedIntegerOrEnumerationType()
+                           ? "(long long)pork_cv >= -128LL && (long long)pork_cv <= 255LL"
+                           : "(unsigned long long)pork_cv <= 255ULL";
     return checkedConversion(f, t, x, cond, "integer conversion out of range");
   }
 
