@@ -2,6 +2,7 @@
 
 #include "Assert.hpp"
 #include "Comparators.hpp"
+#include "OwnException.hpp"
 #include "Dispatch.hpp"
 #include "StdIterator.hpp"
 #include "HintAttributes.hpp"
@@ -2094,7 +2095,9 @@ class Checker {
         "std::exception",    "std::bad_alloc",     "std::logic_error",      "std::domain_error",
         "std::invalid_argument", "std::length_error", "std::out_of_range", "std::runtime_error",
         "std::range_error",  "std::overflow_error", "std::underflow_error"};
-    return rd.getASTContext().getSourceManager().isInSystemHeader(rd.getLocation()) && allowed.contains(rd.getQualifiedNameAsString());
+    if (rd.getASTContext().getSourceManager().isInSystemHeader(rd.getLocation()) && allowed.contains(rd.getQualifiedNameAsString()))
+      return true;
+    return ownException(&rd);  // the thrower checked the class
   }
 
   // STN-175: std::exception i översättningsenheten (för catch (...)), eller
@@ -2154,7 +2157,7 @@ class Checker {
         caught = e->getAsCXXRecordDecl();
         std::string name = e.getUnqualifiedType().getAsString();
         if (caught == nullptr || !catchableType(*caught))
-          return "catches " + name + " (STN-175: only std::exception, the <stdexcept> types and std::bad_alloc)";
+          return "catches " + name + " (STN-175: only std::exception, the <stdexcept> types, std::bad_alloc and classes derived from them)";
         if (ref == nullptr) return "catches " + name + " by value (STN-175: catch (const E&) or catch (...))";
         if (!e.isConstQualified() || e.isVolatileQualified())
           return "catches " + name + " by non-const reference (STN-175: catch (const E&) or catch (...))";
@@ -2228,6 +2231,69 @@ class Checker {
     return ch.getKind() == TemplateArgument::Type && ch.getAsType()->isSpecificBuiltinType(BuiltinType::Char_S);
   }
 
+  // The argument of a <stdexcept> constructor: a string literal, or a
+  // std::string when the parameter is one (the message is copied).
+  Reason messageArgument(const CXXConstructorDecl& ctor, const Expr* arg, const std::string& type) {
+    if (isa<StringLiteral>(arg->IgnoreParenImpCasts())) return std::nullopt;
+    QualType param = ctor.getParamDecl(0)->getType().getNonReferenceType();
+    if (!stdString(param) || !stdString(arg->getType()))
+      return "the argument of " + type + " must be a string literal or a std::string";
+    markRead(arg);
+    return expr(arg);
+  }
+
+  // `throw E(args);` with E an exception class of the program's own
+  // (OwnException.hpp). Its fields are value types; its constructor,
+  // destructor and what() are calls (Stone only if they are); an inherited
+  // <stdexcept> constructor takes a message as above.
+  Reason throwOwn(const CXXConstructExpr& ce, const CXXRecordDecl& rd) {
+    std::string type = rd.getQualifiedNameAsString();
+    Reason bad;
+    forOwnClasses(&rd, [&](const CXXRecordDecl& c) {
+      if (bad) return;
+      for (const FieldDecl* f : c.fields())
+        if (auto w = types_.whyNotValue(f->getType())) {
+          bad = "throws " + type + ", whose field '" + f->getNameAsString() + "' is not a value type" + *w;
+          return;
+        }
+      for (const CXXMethodDecl* m : c.methods())
+        if (m->getNameAsString() == "what" && m->isUserProvided())
+          if (auto r = recordCallee(*m)) {
+            bad = r;
+            return;
+          }
+    });
+    if (bad) return bad;
+    const CXXConstructorDecl* ctor = ce.getConstructor();
+    if (ctor->isInheritingConstructor()) {
+      const CXXConstructorDecl* base = ctor->getInheritedConstructor().getConstructor();
+      if (base == nullptr || !stdExceptionType(*base->getParent()) || ce.getNumArgs() != 1)
+        return "throws " + type + " with an inherited constructor that does not take a message (STN-83)";
+      if (auto r = messageArgument(*base, ce.getArg(0), type)) return r;
+      for (const CXXConstructorDecl* c : {base, ctor})
+        if (std::string usr = usrOf(*c); !usr.empty())
+          callees_.emplace(usr, Callee{displayName(*c), "throws " + type, true, ""});
+      if (auto r = recordUserCode(*ctor)) return r;  // default member initialisers
+    } else {
+      if (ctor->isCopyOrMoveConstructor()) return "throws a copy of " + type + " (STN-83: construct it in the throw)";
+      if (auto r = recordCallee(*ctor)) return r;
+      for (const Expr* arg : ce.arguments()) {
+        markRead(arg);
+        if (auto r = expr(arg)) return r;
+      }
+    }
+    if (const CXXDestructorDecl* d = rd.getDestructor()) {
+      if (d->isUserProvided()) {
+        if (auto r = recordCallee(*d)) return r;
+      } else {
+        if (std::string usr = usrOf(*d); !usr.empty()) callees_.emplace(usr, Callee{displayName(*d), "throws " + type, true, ""});
+        if (auto r = recordUserCode(*d)) return r;  // the fields' destructors
+      }
+    }
+    callees_.emplace("throws:" + type, Callee{type, "throws " + type, true, ""});
+    return std::nullopt;
+  }
+
   Reason throwStmt(const CXXThrowExpr& te) {
     static const std::set<std::string> allowed = {
         "std::logic_error",  "std::domain_error", "std::invalid_argument", "std::length_error",
@@ -2246,19 +2312,14 @@ class Checker {
     const auto* ce = dyn_cast<CXXConstructExpr>(op);
     const CXXRecordDecl* rd = ce != nullptr ? ce->getConstructor()->getParent() : nullptr;
     std::string type = rd != nullptr ? rd->getQualifiedNameAsString() : "";
+    if (rd != nullptr && ownException(rd)) return throwOwn(*ce, *rd);
     if (!allowed.contains(type))
       return std::string("throws something other than a <stdexcept> type with a string literal");
     if (ce->getNumArgs() != 1) return "the argument of " + type + " must be a string literal or a std::string";
     // [std.exceptions]: the constructor from const string& copies the
     // message; building or copying it may throw std::bad_alloc, as any string
     // operation. The argument is an ordinary expression.
-    if (!isa<StringLiteral>(ce->getArg(0)->IgnoreParenImpCasts())) {
-      QualType param = ce->getConstructor()->getParamDecl(0)->getType().getNonReferenceType();
-      if (!stdString(param) || !stdString(ce->getArg(0)->getType()))
-        return "the argument of " + type + " must be a string literal or a std::string";
-      markRead(ce->getArg(0));
-      if (auto r = expr(ce->getArg(0))) return r;
-    }
+    if (auto r = messageArgument(*ce->getConstructor(), ce->getArg(0), type)) return r;
     std::string usr = usrOf(*ce->getConstructor());
     if (usr.empty()) return std::string("throws (no USR)");
     callees_.emplace(usr, Callee{type + "::" + rd->getNameAsString(), "throws " + type, true, ""});
@@ -4403,6 +4464,15 @@ class Checker {
     };
 
     if (e == nullptr) return std::nullopt;
+    // a field of an own exception class, read through the handler's
+    // const reference (the fields are value types, checked at the throw).
+    if (const auto* me = dyn_cast<MemberExpr>(e)) {
+      const auto* base = dyn_cast<DeclRefExpr>(me->getBase()->IgnoreParenImpCasts());
+      const auto* f = dyn_cast<FieldDecl>(me->getMemberDecl());
+      if (base != nullptr && f != nullptr && caughtNames_.contains(dyn_cast<VarDecl>(base->getDecl())) &&
+          !types_.context().getSourceManager().isInSystemHeader(f->getLocation()))
+        return std::nullopt;
+    }
     // STN-175: undantagsobjektet bara i e.what() (caughtWhat).
     if (const auto* dr = dyn_cast<DeclRefExpr>(e); dr != nullptr && caughtNames_.contains(dyn_cast<VarDecl>(dr->getDecl())))
       return "uses the caught exception '" + dr->getDecl()->getNameAsString() +

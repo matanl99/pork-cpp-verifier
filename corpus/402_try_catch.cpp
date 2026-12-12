@@ -170,7 +170,7 @@ int catch_nonconst(const std::string& s) {
 struct MyError { int code; };
 // En egen typ: kan bara kastas av kod utanför Stone.
 // rules: STN-175
-// expect: not-stone: catches MyError (STN-175: only std::exception, the <stdexcept> types and std::bad_alloc)
+// expect: not-stone: catches MyError (STN-175: only std::exception, the <stdexcept> types, std::bad_alloc and classes derived from them)
 int catch_own_type(const std::string& s) {
   try {
     return parse(s);

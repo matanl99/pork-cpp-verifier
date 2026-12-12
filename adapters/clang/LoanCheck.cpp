@@ -24,6 +24,7 @@
 // kommer från sammanfattningar, inte från fler regler här.
 
 #include "LoanCheck.hpp"
+#include "OwnException.hpp"
 #include "StdOutput.hpp"
 #include "PortArray.hpp"
 #include "StringLiteralArg.hpp"
@@ -1982,6 +1983,19 @@ class LoanChecker {
       }
     }
     return out;
+  }
+
+  // an own exception class whose fields bear no loans; its <stdexcept>
+  // base copies the message. What the constructor reads is checked at the
+  // call (the constructor is a Stone function of its own).
+  bool ownExceptionWithoutLoans(const Expr* op) {
+    const auto* ce = dyn_cast<CXXConstructExpr>(op);
+    if (ce == nullptr || !ownException(ce->getConstructor()->getParent())) return false;
+    bool loans = false;
+    forOwnClasses(ce->getConstructor()->getParent(), [&](const CXXRecordDecl& c) {
+      for (const FieldDecl* f : c.fields()) loans = loans || f->getType()->isReferenceType() || types_.loanBearing(f->getType());
+    });
+    return !loans;
   }
 
   static bool stdExceptionFromMessage(const Expr* op) {
@@ -5614,7 +5628,7 @@ class LoanChecker {
       // [std.exceptions]: a <stdexcept> object built from a string literal or
       // a std::string holds a copy of the message, no loan (LocalCheck allows
       // no other argument, STN-83).
-      if (types_.loanBearing(op->getType()) && !stdExceptionFromMessage(op))
+      if (types_.loanBearing(op->getType()) && !stdExceptionFromMessage(op) && !ownExceptionWithoutLoans(op))
         for (const PlaceRef& r : values(op, s))
           if (r.place.root.kind != Root::staticStorage || r.place.root.decl != nullptr) {
             fail(st, "throws an object that borrows '" + text(r.place) + "'");

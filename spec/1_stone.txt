@@ -1755,7 +1755,17 @@ statement of a branch), where E is one of the <stdexcept> types
 runtime_error, range_error, overflow_error, underflow_error) and the argument
 is a string literal or a std::string (`E(msg)`, `E("n: " + std::to_string(n))`;
 the constructor copies it, [std.exceptions], and the argument is checked as
-an expression). The function then ends without returning. The verdict
+an expression). The function then ends without returning.
+`throw E(args);` shall also be allowed where E is an exception class of the
+program's own: it derives, publicly and singly, step by step, from
+std::exception or a <stdexcept> type, is not abstract, and every field of it
+and of the own classes between is a value type (STN-4). Its constructor
+(user code: a call, Stone only if the constructor is), its destructor and an
+own what() are calls of the thrower; an inherited <stdexcept> constructor
+(`using std::logic_error::logic_error;`) takes a literal or a std::string as
+above, and its default member initialisers are the thrower's. A copy of an
+existing object is not thrown. The verdict carries `throws E`, and the loan
+model takes the object as holding no loan when no field bears one. The verdict
 shall carry the assumption `throws E` (the constructor and destructor of E are
 std code), and it spreads to callers like other assumptions. `throw` inside an
 expression (`c ? x : throw ...`), rethrow, other types and other arguments
@@ -3069,7 +3079,9 @@ STN-175  Try and catch  [allows]
 A try block (not a function-try-block, nor one around a constructor's
 member initializers) shall be allowed when each handler is `catch (...)` or
 `catch (const E&)`, with or without a name, where E is std::exception, a
-type of <stdexcept> (STN-83) or std::bad_alloc. A handler by value, by
+type of <stdexcept> (STN-83), std::bad_alloc or an exception class of the
+program's own (STN-83); a handler for an own class may read its fields
+(`e.column`). A handler by value, by
 non-const reference or for any other type, a function-try-block and a
 rethrow (`throw;`) are rejected with a reason that names STN-175. The try
 block and the handlers are checked as any block; a handler may leave by
