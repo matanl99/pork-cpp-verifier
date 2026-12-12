@@ -422,6 +422,22 @@ free transform(iterator,iterator,iterator,iterator,...) : default interval(0,1) 
 free transform(iterator,iterator,iterator,iterator,iterator,...) : default interval(0,1) interval(2,3)
 # Algoritmen std::move(first, last, result), inte std::move(x) ([forward]).
 free move(iterator,...) : default interval(0,1) before(0,2)
+# [alg.copy] p4, p11, p19, [alg.move] p5, p20, [alg.transform] p7, [partial.sum]
+# p4, [adjacent.difference] p6: "Returns: result + N" (copy_backward,
+# move_backward: "result - N"), a position in what result points into
+# (resultIn), so it borrows nothing from [first, last). Only the std::
+# iterator forms: the same lines above serve std::ranges::copy(first, last,
+# result) too, whose result ({in, out}) also points into [first, last).
+# Exact shapes: an execution policy first moves the result argument, and
+# std::move(x) on one iterator is the identity line above.
+free std::copy(iterator,iterator,iterator) : default interval(0,1) before(0,2) resultIn(2)
+free std::copy_if(iterator,iterator,iterator,any) : default interval(0,1) resultIn(2)
+free std::copy_backward(iterator,iterator,iterator) std::move_backward(iterator,iterator,iterator) : default interval(0,1) after(1,2) resultIn(2)
+free std::move(iterator,iterator,iterator) : default interval(0,1) before(0,2) resultIn(2)
+free std::transform(iterator,iterator,iterator,any) : default interval(0,1) sameAs(0,2) resultIn(2)
+free std::transform(iterator,iterator,iterator,iterator,any) : default interval(0,1) sameAs(0,3) sameAs(2,3) resultIn(3)
+free std::partial_sum(iterator,iterator,iterator) std::adjacent_difference(iterator,iterator,iterator) : default interval(0,1) sameAs(0,2) resultIn(2)
+free std::partial_sum(iterator,iterator,iterator,any) std::adjacent_difference(iterator,iterator,iterator,any) : default interval(0,1) sameAs(0,2) resultIn(2)
 # [alg.equal], [alg.swap]: två intervall (swap_ranges: first2 ensam).
 free equal swap_ranges : default interval(0,1) interval(2,3)
 # [alg.rotate], [alg.nth.element], [partial.sort], [alg.merge]: (first, middle, last).

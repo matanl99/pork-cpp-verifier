@@ -1718,7 +1718,16 @@ and then j is i also in pairs with the other end of i's range.
 `std::transform(v.begin(), v.end() - 1, v.begin() + 1, f)` stays rejected.
 `resultIn(i)` says that the result is a position in what parameter i
 points into: where that is a pointer, the result is null only if the
-argument may be (STN-112: `std::find` on a std::array).
+argument may be (STN-112: `std::find` on a std::array). The std iterator
+forms of copy, copy_if, copy_backward, move (the algorithm),
+move_backward, transform, partial_sum and adjacent_difference return a
+position in what the result argument points into ([alg.copy], [alg.move],
+[alg.transform], [partial.sum], [adjacent.difference]: "Returns: result +
+N", or "result - N" backward), so it borrows that object and nothing from
+[first, last): `std::copy(src.begin(), src.end(), out.begin()) -
+out.begin()` is allowed, and changing src does not invalidate it. The
+std::ranges forms return {in, out}, where in points into [first, last), and
+keep the cautious default.
 
 STN-78  Iterators to std algorithms
 An iterator from `v.begin()`/`v.end()` (and `+ n`, `- n` on it) on a

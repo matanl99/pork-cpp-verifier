@@ -208,6 +208,28 @@ TEST(LoanSummariesTest, SameAs) {
   EXPECT_FALSE(s.parse("free f : default sameAs(0,0)\n", "f").has_value());
 }
 
+TEST(LoanSummariesTest, CopyResultInDestination) {
+  // [alg.copy], [alg.transform]: "Returns: result + N", only for the exact
+  // std:: iterator forms.
+  LoanSummaries s = builtin();
+  auto copy = find(s, Cat::free, "std::copy", "copy", {true, true, true});
+  ASSERT_TRUE(copy.has_value());
+  EXPECT_EQ(copy->resultIn, 2U);
+  EXPECT_EQ(copy->before, (std::vector<std::pair<unsigned, unsigned>>{{0, 2}}));
+  auto binary = find(s, Cat::free, "std::transform", "transform", {true, true, true, true, false});
+  ASSERT_TRUE(binary.has_value());
+  EXPECT_EQ(binary->resultIn, 3U);
+  // An execution policy first: the result is argument 3, not 2.
+  auto policy = find(s, Cat::free, "std::copy", "copy", {false, true, true, true});
+  EXPECT_FALSE(policy.has_value() && policy->resultIn.has_value());
+  // std::ranges::copy(first, last, result) returns {in, out}.
+  auto ranges = find(s, Cat::free, "std::ranges::copy", "copy", {true, true, true});
+  ASSERT_TRUE(ranges.has_value());
+  EXPECT_FALSE(ranges->resultIn.has_value());
+  // std::move(x) on one iterator stays the identity.
+  EXPECT_EQ(find(s, Cat::free, "std::move", "move", {true})->effect, LoanEffect::identity);
+}
+
 TEST(LoanSummariesTest, BeforeAfter) {
   // [alg.copy]: result får ligga före first (copy) eller efter last (copy_backward).
   using Pairs = std::vector<std::pair<unsigned, unsigned>>;
