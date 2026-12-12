@@ -1,0 +1,959 @@
+// Silver's translation of a function to C: the class Translator of
+// CTranslate. Its member functions are defined in the Translator*.cpp files,
+// one file per group (the comments in the class name the file).
+#pragma once
+
+#include "CTranslate.hpp"
+#include "CStdTypes.hpp"
+#include "Memset.hpp"
+#include "ArrayPositions.hpp"
+#include "PorkStringText.inc"
+#include "FieldId.hpp"
+#include "Ports.hpp"
+
+#include "Assert.hpp"
+#include "Dispatch.hpp"
+#include "HintAttributes.hpp"
+#include "Move.hpp"
+#include "OwningField.hpp"
+#include "PlainAggregate.hpp"
+#include "TemplateArgs.hpp"
+#include "LocalCheck.hpp"
+#include "Span.hpp"
+#include "StdOutput.hpp"
+#include "StringLiteralArg.hpp"
+#include "VectorBool.hpp"
+
+#include <cctype>
+#include <clang/AST/ASTContext.h>
+#include <clang/AST/Attr.h>
+#include <clang/AST/DeclCXX.h>
+#include <clang/AST/DeclTemplate.h>
+#include <clang/AST/Expr.h>
+#include <clang/AST/ExprCXX.h>
+#include <clang/AST/ParentMap.h>
+#include <clang/AST/ParentMapContext.h>
+#include <clang/AST/RecursiveASTVisitor.h>
+#include <clang/AST/Stmt.h>
+#include <clang/AST/StmtCXX.h>
+#include <clang/Basic/SourceManager.h>
+#include <clang/Lex/Lexer.h>
+
+#include <algorithm>
+#include <cstdint>
+#include <cstdio>
+#include <functional>
+#include <regex>
+#include <set>
+
+namespace pork::ctranslate {
+
+using namespace clang;
+using llvm::dyn_cast;
+using llvm::isa;
+
+// __int128 is a GCC and Clang extension: __extension__ keeps -Wpedantic quiet.
+__extension__ typedef __int128 Int128;
+
+using Text = std::expected<std::string, std::string>;
+
+// Sprid fel uppåt: TRY(x, uttryck) ger std::string x eller returnerar felet.
+#define PORK_CAT2(a, b) a##b
+#define PORK_CAT(a, b) PORK_CAT2(a, b)
+#define TRY(var, ...)                                                  \
+  auto PORK_CAT(var, _r) = (__VA_ARGS__);                              \
+  if (!PORK_CAT(var, _r)) return std::unexpected(PORK_CAT(var, _r).error()); \
+  std::string var = std::move(*PORK_CAT(var, _r))
+
+// From CTranslate.cpp.
+std::unexpected<std::string> fail(std::string why);
+std::string hash8(const std::string& s);
+std::string ident(const std::string& s);
+std::string quoted(const std::string& s);
+const CXXMethodDecl* invariantOf(QualType t);
+bool invariantHelper(const CXXMethodDecl& inv, const FunctionDecl& fd);
+std::string interfaceContractName(const CXXMethodDecl& md);
+std::string cFunctionName(const FunctionDecl& fd);
+const FieldDecl* asField(const ValueDecl* d);
+bool isMemberwiseAssign(const CXXOperatorCallExpr& oc);
+
+// SLV-98, SLV-85: fälten som programmet kan läsa. Testramen antar giltighet
+// (storleksgränser, bool 0/1, enums, flyttal) bara för dem: ett antagande som
+// tas bort gör mängden indata större, aldrig mindre, så ett bevis gäller
+// fortfarande; det som inget läser kan inte ge ett fynd.
+//
+// Läst är ett fält som funktionen, något den anropar (transitivt, kroppar i
+// den här TU:n), en invariant eller ett förvillkor/eftervillkor nämner
+// (MemberExpr). Ett värde som når kod pork inte ser in i (en std-funktion som
+// inte bara läser storlek eller väljer ut ett element, en funktion utan kropp
+// här, en virtuell metod, en funktionspekare) räknas som läst helt: alla fält
+// i typen och i allt den innehåller (mallargument, element, pekarmål).
+// Nycklarna är fälten, inte vägarna: läses Commodity::low någonstans antas
+// det överallt.
+class InputReads : public RecursiveASTVisitor<InputReads> {
+ public:
+  explicit InputReads(const SourceManager& sm) : sm_(sm) {}
+  bool shouldVisitImplicitCode() const { return true; }
+  bool shouldVisitTemplateInstantiations() const { return true; }
+
+  void function(const FunctionDecl* fd) {
+    if (fd != nullptr) todo_.push_back(fd);
+  }
+  void type(QualType t) { invariantsOf(t); }
+
+  std::set<const FieldDecl*> run() {
+    while (!todo_.empty()) {
+      const FunctionDecl* fd = todo_.back();
+      todo_.pop_back();
+      const FunctionDecl* def = nullptr;
+      if (!fd->hasBody(def)) def = fd->getDefinition();
+      if (def == nullptr || !done_.insert(def->getCanonicalDecl()).second) continue;
+      if (const auto* md = dyn_cast<CXXMethodDecl>(def); md != nullptr && md->isInstance())
+        invariantsOf(def->getASTContext().getCanonicalTagType(md->getParent()));
+      for (const ParmVarDecl* p : def->parameters()) invariantsOf(p->getType());
+      invariantsOf(def->getReturnType());
+      TraverseDecl(const_cast<FunctionDecl*>(def));
+    }
+    return std::move(fields_);
+  }
+
+  bool VisitMemberExpr(MemberExpr* m) {
+    if (const auto* f = dyn_cast<FieldDecl>(m->getMemberDecl())) fields_.insert(f);
+    return true;
+  }
+  bool VisitCXXDefaultArgExpr(CXXDefaultArgExpr* e) { return TraverseStmt(e->getExpr()); }
+  bool VisitCXXDefaultInitExpr(CXXDefaultInitExpr* e) { return TraverseStmt(e->getExpr()); }
+  bool VisitVarDecl(VarDecl* v) {
+    // SLV-74: en egen destruktor körs i slutet av blocket och kan läsa fälten.
+    QualType t = v->getType().getCanonicalType();
+    while (const auto* a = dyn_cast<ArrayType>(t.getTypePtr())) t = a->getElementType().getCanonicalType();
+    if (const auto* rd = t->getAsCXXRecordDecl(); rd != nullptr && rd->hasDefinition())
+      if (const CXXDestructorDecl* d = rd->getDefinition()->getDestructor(); d != nullptr && d->isUserProvided())
+        function(d);
+    return true;
+  }
+
+  bool VisitCallExpr(CallExpr* c) {
+    const FunctionDecl* fd = c->getDirectCallee();
+    std::vector<const Expr*> operands(c->arguments().begin(), c->arguments().end());
+    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(c)) operands.push_back(mc->getImplicitObjectArgument());
+    if (fd == nullptr) return wholeAll(operands);  // funktionspekare, beroende anrop
+    if (system(*fd)) return transparent(*fd, c) ? true : wholeAll(operands);
+    // En virtuell metod: vilken kropp som körs är okänt.
+    if (const auto* md = dyn_cast<CXXMethodDecl>(fd); md != nullptr && md->isVirtual()) return wholeAll(operands);
+    const FunctionDecl* def = nullptr;
+    if (!fd->hasBody(def)) return wholeAll(operands);  // en annan TU, betrodd, utan definition
+    function(def);
+    return true;
+  }
+
+  bool VisitCXXConstructExpr(CXXConstructExpr* c) {
+    const CXXConstructorDecl* ctor = c->getConstructor();
+    std::vector<const Expr*> operands(c->arguments().begin(), c->arguments().end());
+    if (ctor == nullptr) return wholeAll(operands);
+    if (system(*ctor)) return ctor->isCopyOrMoveConstructor() || c->getNumArgs() == 0 ? true : wholeAll(operands);
+    if (ctor->isTrivial()) return true;  // en ren kopia eller ingenting
+    const FunctionDecl* def = nullptr;
+    if (ctor->hasBody(def) || (def = ctor->getDefinition()) != nullptr) {
+      function(def);
+      return true;
+    }
+    // En implicit kopiering som inte definierats än: varje fält kopieras med
+    // sin egen konstruktor, som kan läsa.
+    if (ctor->isDefaulted() && ctor->isCopyOrMoveConstructor()) return true;
+    return wholeAll(operands);
+  }
+
+ private:
+  bool system(const FunctionDecl& fd) const {
+    return fd.isInStdNamespace() || sm_.isInSystemHeader(fd.getLocation());
+  }
+
+  // std-anrop som bara läser storleken, väljer ut ett element eller flyttar
+  // en iterator: det de ger tillbaka analyseras där det används.
+  bool transparent(const FunctionDecl& fd, const CallExpr* c) const {
+    static const std::set<std::string> casts{"move", "forward", "as_const", "addressof", "move_if_noexcept"};
+    std::string name = fd.getNameAsString();
+    if (!isa<CXXMethodDecl>(&fd) && casts.contains(name)) return true;
+    // Iteratorernas fria operatorer (==, !=, -, <) i __gnu_cxx och std.
+    if (fd.isOverloadedOperator() && !isa<CXXMethodDecl>(&fd))
+      return std::ranges::all_of(c->arguments(), [&](const Expr* a) {
+        return iteratorType(a->getType()) || a->getType()->isIntegralOrEnumerationType();
+      });
+    const auto* md = dyn_cast<CXXMethodDecl>(&fd);
+    if (md == nullptr) return false;
+    const CXXRecordDecl* rd = md->getParent();
+    if (rd->getNameAsString().find("iterator") != std::string::npos) return true;
+    static const std::set<std::string> sequences{"vector", "basic_string", "basic_string_view", "span", "array",
+                                                 "optional", "unique_ptr"};
+    if (!sequences.contains(rd->getNameAsString())) return false;
+    if (isa<CXXConversionDecl>(md)) return md->getReturnType()->isBooleanType();
+    static const std::set<std::string> observers{
+        "size",  "empty", "length", "capacity", "max_size", "operator[]", "at",   "front",     "back",
+        "begin", "end",   "cbegin", "cend",     "rbegin",   "rend",       "data", "has_value", "value",
+        "operator*", "operator->", "get"};
+    return observers.contains(name);
+  }
+
+  static bool iteratorType(QualType t) {
+    const CXXRecordDecl* rd = t.getNonReferenceType()->getAsCXXRecordDecl();
+    return rd != nullptr && rd->getNameAsString().find("iterator") != std::string::npos;
+  }
+
+  bool wholeAll(const std::vector<const Expr*>& operands) {
+    for (const Expr* e : operands) whole(e->getType());
+    return true;
+  }
+
+  void whole(QualType t, unsigned depth = 0) {
+    if (t.isNull() || depth > 32) return;
+    t = t.getNonReferenceType().getCanonicalType().getUnqualifiedType();
+    if (const auto* p = t->getAs<PointerType>()) return whole(p->getPointeeType(), depth + 1);
+    if (const auto* a = dyn_cast<ArrayType>(t.getTypePtr())) return whole(a->getElementType(), depth + 1);
+    if (!wholeTypes_.insert(t.getTypePtr()).second) return;
+    const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+    if (rd == nullptr || !rd->hasDefinition()) return;
+    rd = rd->getDefinition();
+    invariantsOf(t);
+    if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd))
+      for (QualType a : typeArguments(*spec)) whole(a, depth + 1);  // a pack too: std::tuple<A, B>
+    // libstdc++:s egna fält är inte porks modell; mallargumenten räcker.
+    if (sm_.isInSystemHeader(rd->getLocation())) return;
+    if (rd->isLambda()) {  // fångsterna läses i kroppen, som analyseras
+      if (const CXXMethodDecl* op = rd->getLambdaCallOperator()) function(op);
+      return;
+    }
+    for (const CXXBaseSpecifier& b : rd->bases()) whole(b.getType(), depth + 1);
+    for (const FieldDecl* f : rd->fields()) {
+      fields_.insert(f);
+      whole(f->getType(), depth + 1);
+    }
+  }
+
+  void invariantsOf(QualType t) {
+    if (const CXXMethodDecl* inv = invariantOf(t)) function(inv);
+  }
+
+  const SourceManager& sm_;
+  std::vector<const FunctionDecl*> todo_;
+  std::set<const FunctionDecl*> done_;
+  std::set<const Type*> wholeTypes_;
+  std::set<const FieldDecl*> fields_;
+};
+
+class Translator {
+ public:
+  Translator(const FunctionDecl& fd, const TranslateOptions& options, const std::set<unsigned>& nonNullParams)
+      : fd_(fd), ctx_(fd.getASTContext()), sm_(ctx_.getSourceManager()), options_(options),
+        nonNullParams_(nonNullParams) {}
+
+  // In TranslatorRun.cpp: the harness, run, the flow oracle, C types, arrays, associative containers.
+  std::string orderHarness(const std::string& harness, const std::vector<std::size_t>& starts,
+                           const std::vector<std::string>& harnessArgs);
+  std::expected<CFunction, std::string> run();
+
+ private:
+
+  // constPointer: *this i en const-metod på en klass som innehåller en
+  // std::string (SLV-59), en pekare som inte skriver.
+  enum class Self { none, value, pointer, constPointer };
+  bool selfIsPointer() const { return self_ == Self::pointer || self_ == Self::constPointer; }
+  static std::string forAll(const std::string& k, const std::string& limit, const std::string& cond);
+  std::optional<std::string> sameValue(QualType t, const std::string& a, const std::string& b, bool compare);
+  bool oracleLeaves(QualType t, const std::string& path, const std::string& a, const std::string& b, bool output,
+                    std::vector<OracleLeaf>& out);
+  static std::string renamedForB(const std::string& text);
+  void buildOracle(const std::string& harness, const std::vector<std::string>& harnessArgs, const std::string& ret);
+  Text cType(QualType t);
+  const ConstantArrayType* ownedArray(QualType t) const;
+  Text checkedIndex(const Expr* idx, const llvm::APInt& size, const std::string& message, const std::string& thrown = "");
+  Text arrayCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first);
+  Text swapPaths(const Expr* a, const Expr* b, const std::string& what);
+  std::optional<Text> arrayFunction(const CallExpr& c, const FunctionDecl& callee);
+  Text arrayCompare(const Expr* a, const Expr* b, const ConstantArrayType& at, bool order);
+  std::optional<Text> arrayRelational(const CXXRewrittenBinaryOperator& rw);
+  Text arrayStruct(const ConstantArrayType& at);
+  Text positionElement(const array_positions::Position& p, const std::string& index);
+  std::optional<array_positions::Position> readPosition(const Expr* e);
+  Text subscript(const ArraySubscriptExpr& s);
+  QualType assocValue(const ClassTemplateSpecializationDecl& spec);
+  QualType assocKey(const ClassTemplateSpecializationDecl& spec) { return spec.getTemplateArgs()[0].getAsType(); }
+  std::string assocName(const ClassTemplateSpecializationDecl& spec) { return "std::" + spec.getName().str(); }
+  std::string assocKeyAt(const ClassTemplateSpecializationDecl& spec, const std::string& slot);
+  Text keyLess(QualType k, const std::string& a, const std::string& b);
+  Text keyEq(QualType k, const std::string& a, const std::string& b);
+  Text assocStruct(const ClassTemplateSpecializationDecl& spec);
+  std::string assocValid(const ClassTemplateSpecializationDecl& spec, const std::string& path);
+  std::string assocGrowMessage(const ClassTemplateSpecializationDecl& spec) const;
+  Text assocPlace(const ClassTemplateSpecializationDecl& spec, const std::string& o, const std::string& key,
+                  const std::function<Text(const std::string&)>& init, const std::string& insertedVar);
+  Text assocFill(const ClassTemplateSpecializationDecl& spec, const std::string& slot, const std::string& key,
+                 const std::string& mapped);
+  Text assocArg(const Expr* e, QualType t);
+  Text assocCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first,
+                 const ClassTemplateSpecializationDecl& spec);
+
+  // In TranslatorOwners.cpp: std::unique_ptr, owning pointer fields, shared owners, pair and tuple, records, optional
+  // and expected.
+  bool runsUserDestructor(QualType t, std::set<const CXXRecordDecl*>& seen);
+  bool destroys(QualType t);
+  bool userMove(QualType t, int depth = 0);
+  const CXXDestructorDecl* directDestructor(QualType t);
+  const Expr* elidedTemporary(const Expr* init, QualType target);
+  void throwOnlyCallees(const Stmt* body);
+  std::optional<std::string> unsupportedDestruction(const Stmt* s);
+  std::string destructorCall(const CXXDestructorDecl& d, const std::string& self);
+  Text ownedDestruction(QualType t, const std::string& o);
+  std::string check(const std::string& cond, const std::string& msg, const std::string& thrown = "",
+                    const CXXRecordDecl* thrownClass = nullptr);
+  static std::vector<std::string> stdExceptionChain(const std::string& e);
+  std::optional<std::string> catchJump(const std::string& thrown, const CXXRecordDecl* thrownClass);
+  std::string destroyFrom(std::size_t depth) const;
+  std::optional<std::string> destroysInStd(const CallExpr& c, const FunctionDecl& callee);
+  bool destroysOnAssign(QualType t);
+  const FieldDecl* owningField(const Expr* e);
+  Text ownedStruct(const FieldDecl& f);
+  std::string ownedDeref(const std::string& o, const FieldDecl& f);
+  Text ownedValue(const FieldDecl& f, const Expr* e);
+  bool unusedPointer(const FieldDecl* f);
+  static bool sharedSpec(QualType t);
+  bool holdsShared(QualType t);
+  std::optional<std::string> sharedLifetime();
+  std::string unusedPointerStruct();
+  const FieldDecl* unusedPointerRead(const Expr* e);
+  Text unusedPointerId(const Expr* e);
+  bool nullConstant(const Expr* e);
+  Text unusedPointerUse(const FieldDecl& f);
+  Text fieldInit(const FieldDecl& f, const Expr* e);
+  Text uniqueStruct(const ClassTemplateSpecializationDecl& spec);
+  bool hasUniqueParts(QualType t, int depth = 0);
+  Text clearMoved(QualType t, const std::string& path, int depth = 0);
+  const Expr* movedPath(const Expr* arg);
+  Text movedValue(const Expr* arg);
+  static std::string uniqueDeref(const std::string& o, const std::string& member);
+  Text uniqueFrom(const Expr* x);
+  Text uniqueConstruct(const CXXConstructExpr& c);
+  Text uniqueCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first);
+  std::optional<Text> uniqueFunction(const CallExpr& c, const FunctionDecl& callee);
+  Text tupleStruct(const ClassTemplateSpecializationDecl& spec);
+  Text tupleOf(QualType t, const std::vector<const Expr*>& args);
+  Text tupleConstruct(const CXXConstructExpr& c, const ClassTemplateSpecializationDecl& spec);
+  std::optional<std::size_t> tupleIndex(const FunctionDecl& callee, const ClassTemplateSpecializationDecl& spec);
+  Text elementEq(QualType t, const std::string& a, const std::string& b);
+  Text elementOrder(QualType t, const std::string& a, const std::string& b);
+  std::optional<Text> tupleFunction(const CallExpr& c, const FunctionDecl& callee);
+  std::optional<Text> tupleRelational(const CXXRewrittenBinaryOperator& rw);
+  Text tupleCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first);
+  Text record(const CXXRecordDecl& decl);
+  static std::vector<const FieldDecl*> allFields(const CXXRecordDecl& rd);
+  std::optional<std::string> baseConstructorProblem(const CXXRecordDecl& rd);
+  Text optionalStruct(const ClassTemplateSpecializationDecl& spec);
+  static std::string optionalDeref(const std::string& o, const std::string& member);
+  static std::string optionalHelper(const std::string& structName);
+  Text optionalPayload(const Expr* arg, QualType valueType);
+  Text convertedTo(const Expr* arg, QualType to);
+  QualType arithmeticCommon(QualType a, QualType b) const;
+  Text convertedValue(QualType from, QualType to, const std::string& x, const Expr* constant = nullptr,
+                      bool accumulated = false);
+  Text optionalConstruct(const CXXConstructExpr& c, const ClassTemplateSpecializationDecl& spec);
+  Text objectExpr(const Expr* object);
+  static QualType expectedValue(const ClassTemplateSpecializationDecl& spec);
+  static QualType expectedError(const ClassTemplateSpecializationDecl& spec);
+  Text expectedStruct(const ClassTemplateSpecializationDecl& spec);
+  Text unexpectedStruct(const ClassTemplateSpecializationDecl& spec);
+  Text unexpectedConstruct(const CXXConstructExpr& c, const ClassTemplateSpecializationDecl& spec);
+  Text expectedConstruct(const CXXConstructExpr& c, const ClassTemplateSpecializationDecl& spec);
+  Text expectedConverted(const Expr* from, const ClassTemplateSpecializationDecl& to);
+  Text expectedCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first,
+                    const ClassTemplateSpecializationDecl& spec);
+  Text optionalCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first,
+                    const ClassTemplateSpecializationDecl& spec);
+
+  // --- std::vector<T> ---------------------------------------------------------
+  // SLV-85: kapaciteten (plats i modellen) och största storleken för indata.
+  unsigned capacity() const { return options_.vectorBound + options_.vectorGrowth; }
+
+  // the bounds are macros in the C text (boundsDecl), so that the core
+  // can prove the same program again with larger ones (CFunction::widePrefix).
+  //
+  // SLV-130: an array of the model has PORK_CAP elements (arrayCap); every
+  // comparison and loop limit with the capacity is PORK_LIM, which is
+  // PORK_CAP in model A and no limit in model B. A loop that model A stops at
+  // the capacity then runs to the true size in model B, and the prover's
+  // loop bound, a finding of the model, stops it instead.
+  std::string bound() const { return "PORK_LIM"; }
+  static std::string arrayCap() { return "PORK_CAP"; }
+
+  // In TranslatorVectors.cpp: std::vector, strings, span.
+  std::string inputBound(bool modelBVector = false);
+  static bool modelBVector(const ClassTemplateSpecializationDecl& spec);
+  bool mentionsVector(QualType t, int depth = 0) const;
+  const ParmVarDecl* modelBParam(const Expr* e) const;
+  std::vector<std::string> divisorParams();
+  bool modelBFits() const;
+  void needModelB();
+  Text pathStruct();
+  Text vectorStruct(const ClassTemplateSpecializationDecl& spec);
+  Text stringLiteral(const ClassTemplateSpecializationDecl& spec, const StringLiteral& lit);
+  Text stringArg(const ClassTemplateSpecializationDecl& spec, const Expr* e);
+  Text stringAppend(const ClassTemplateSpecializationDecl& spec, const std::string& o, const std::string& x);
+  void needStringHelpers();
+  Text seqDecl(const Expr* e, const ClassTemplateSpecializationDecl* spec, QualType viewType, const std::string& var);
+  std::optional<Text> compareCall(const CallExpr& c, const Expr* object, unsigned first,
+                                  const ClassTemplateSpecializationDecl* spec);
+  std::optional<Text> searchCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first,
+                                 const ClassTemplateSpecializationDecl* spec);
+  Text stringSubstr(const CallExpr& c, const Expr* object, unsigned first, const ClassTemplateSpecializationDecl& spec);
+  Text substrValue(const std::string& name, const std::string& z, const std::string& o, const std::string& pos,
+                   const std::string& count, const std::string& message);
+  Text seqOrder(OverloadedOperatorKind op, const std::string& ct, const std::string& x, const std::string& y);
+  Text stringReplace(const ClassTemplateSpecializationDecl& spec, const Expr* object, const std::string& pos,
+                     const std::string& cnt, const std::string& x, const std::string& member);
+  Text stringFilled(const ClassTemplateSpecializationDecl& spec, const Expr* n, const Expr* ch);
+  Text stringIterReplace(const CallExpr& c, const Expr* object, const ClassTemplateSpecializationDecl& spec);
+  Text replacement(const ClassTemplateSpecializationDecl& spec, const CallExpr& c, unsigned from, unsigned to);
+  Text literalPrefix(const ClassTemplateSpecializationDecl& spec, const StringLiteral& lit, const Expr* n);
+  Text iterString(const ClassTemplateSpecializationDecl& spec, const Expr* j1, const Expr* j2);
+  Text stringCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first,
+                  const ClassTemplateSpecializationDecl& spec);
+  std::optional<Text> listConstruct(const CXXConstructExpr& c, const ClassTemplateSpecializationDecl& spec);
+  Text listSequence(const InitListExpr& lst, QualType type, const ClassTemplateSpecializationDecl& spec);
+  std::optional<Text> countConstruct(const CXXConstructExpr& c, const ClassTemplateSpecializationDecl& spec);
+  std::optional<Text> orderingFunction(const CallExpr& c);
+  std::optional<Text> stringFunction(const CallExpr& c);
+  Text valueInit(QualType t);
+  Text spanStruct(const ClassTemplateSpecializationDecl& spec);
+  static std::string spanMessage(const std::string& op);
+
+  // Metoder på en span (SLV-96): en parameter eller lokal är en väg; annars (ett
+  // anropsresultat, `s.subspan(1)[0]`) en kopia i en statement expression.
+  // subspan/first/last ger en ny {size, data} med förvillkoren i [span.sub].
+  bool innerPart_ = false;
+  const Expr* largeArraySpan(const Expr* object, uint64_t& n) const;
+  Text spanCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first);
+  Text spanFrom(QualType spanType, const Expr* src);
+
+  // In TranslatorViews.cpp: std::string_view, vector elements, priority_queue, variant, lambdas.
+  Text viewStruct(const ClassTemplateSpecializationDecl& spec);
+  static std::string viewMessage(const std::string& op, const std::string& cond);
+  Text viewLiteral(QualType viewType, const StringLiteral& lit);
+  std::optional<std::string> viewSourceProblem(const Expr* e) const;
+  Text viewFromString(QualType viewType, const Expr* object);
+  Text viewConstruct(const CXXConstructExpr& c);
+  Text stringFromView(QualType stringType, const Expr* view);
+  Text viewCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first);
+  std::optional<Text> viewFunction(const CallExpr& c);
+  std::optional<std::string> tooLarge(const std::string& seq, std::uint64_t count, SourceLocation at) const;
+  std::optional<std::string> tooLarge(const std::string& seq, const Expr* n) const;
+  std::string vectorGrowMessage(const std::string& seq = "std::vector") const;
+  static std::string vectorMessage(const std::string& seq, const std::string& op);
+  Text vectorElement(const std::string& seq, const std::string& member, const std::string& o, bool path,
+                     const std::string& index, const std::string& helper);
+
+  // SLV-103: std::priority_queue<T, std::vector<T>, Compare> är vektorns
+  // struct ({ size, data[N] }), elementen i den ordning de kom. top() är ett
+  // största element enligt jämföraren (det första av dem; vilket av flera
+  // lika som C++ ger är ospecificerat men de är lika i ordningen), pop() tar
+  // bort det genom att flytta det sista elementet dit. Ingen heap: bara
+  // värdena och storleken syns utåt. Jämföraren: std::less eller
+  // std::greater (<T>, <>, std::ranges::) på heltal, enum och std::pair av
+  // dem; annat avböjs.
+  struct QueueOrder {
+    QualType element;
+    bool greater;
+  };
+  Text queueOrderLess(QualType t, const std::string& a, const std::string& b);
+  std::expected<QueueOrder, std::string> queueOrder(const ClassTemplateSpecializationDecl& spec);
+  Text priorityQueueStruct(const ClassTemplateSpecializationDecl& spec);
+  Text priorityQueueCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first,
+                         const ClassTemplateSpecializationDecl& spec);
+  Text vectorCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first,
+                  const ClassTemplateSpecializationDecl& spec);
+  Text postText(const std::vector<const LambdaExpr*>& posts, const std::string& result);
+  Text variantStruct(const ClassTemplateSpecializationDecl& spec);
+  std::expected<std::size_t, std::string> altIndex(const ClassTemplateSpecializationDecl& spec, QualType t);
+  Text variantOf(const ClassTemplateSpecializationDecl& spec, std::size_t k, const std::string& value);
+  Text variantDefault(const ClassTemplateSpecializationDecl& spec);
+  static std::string variantAlt(const std::string& v, std::size_t k, const std::string& what);
+  std::optional<Text> variantFunction(const CallExpr& c, const FunctionDecl& callee);
+  Text variantCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first,
+                   const ClassTemplateSpecializationDecl& spec);
+  std::optional<Text> optionalCompare(const CallExpr& c, const FunctionDecl& callee);
+  Text lambdaFunction(const CXXMethodDecl& op, const LambdaExpr& le);
+  std::string captureArgs(const LambdaExpr& le, const VarDecl* lambdaVar);
+  Text lambdaCall(const CXXMethodDecl& op, const LambdaExpr& le, const VarDecl* lambdaVar,
+                  const std::vector<std::string>& args);
+  Text argument(const FunctionDecl& callee, unsigned i, const Expr* arg);
+
+  // SLV-48: en iterator i en std::vector/std::string är ett index i
+  // behållaren, som är en stabil väg (stablePath). begin() är 0, end() är size;
+  // Stones lånemodell har visat att behållaren inte ändras så att iteratorn
+  // blir ogiltig medan den används.
+  struct Iter {
+    const Expr* container;
+    std::string index;
+  };
+  bool convertible(QualType from, QualType to) const;
+  const Expr* wholeSpan(const Expr* first, const Expr* last) const;
+  bool elementHeld(const Expr* object) const;
+
+  // In TranslatorAlgorithms.cpp: list edits, iterators, std algorithms, scans, valid inputs.
+  Text listOperation(const CallExpr& c, const Expr* object, unsigned first, const ClassTemplateSpecializationDecl& spec,
+                     const std::string& o, const std::string& seq, const std::string& member);
+  std::optional<std::string> listMoves(const Expr* object, const Expr* call, const std::string& seq,
+                                       const std::string& member);
+  const Expr* wholeArray(const Expr* first, const Expr* last) const;
+  std::expected<Iter, std::string> iterOf(const Expr* e);
+  std::expected<Iter, std::string> seqEdit(const CXXMemberCallExpr& mc, const CXXMethodDecl& md, const Expr* object);
+  std::expected<std::string, std::string> rangeInsert(const std::string& o, const ClassTemplateSpecializationDecl& spec,
+                                                     const std::string& seq, const std::string& member,
+                                                     const std::string& pos, const Expr* first, const Expr* last);
+
+  // Algoritmer som skriver eller tar ett
+  // delintervall, över std::vector/std::string med skalära element. Förvillkoren
+  // ([alg.copy], [alg.fill], [alg.reverse], [alg.sort], [accumulate]): [first,
+  // last) ett giltigt intervall, målet rymmer det, och för copy att d_first
+  // inte ligger i [first, last).
+  struct AlgoRange {
+    Iter first, last;
+    std::string o, f, l, et;
+    const ClassTemplateSpecializationDecl* spec;
+    // STN-191: a range of pointers into an owned array or a std::array has
+    // its elements in `.v` and its size N in the type; no spec.
+    std::string data = ".data";
+    std::string size{};  // empty: o.size
+    QualType element{};  // null: the spec's value type
+  };
+  static std::string sizeOf(const AlgoRange& r) { return r.size.empty() ? r.o + ".size" : r.size; }
+  QualType elementOf(const AlgoRange& r) { return r.element.isNull() ? optionalValue(*r.spec) : r.element; }
+  std::expected<AlgoRange, std::string> algoRange(const std::string& n, const Expr* x, const Expr* y, bool scalar);
+  std::optional<std::expected<AlgoRange, std::string>> positionRange(const std::string& n, const Expr* x, const Expr* y,
+                                                                      bool scalar);
+  std::string rangeHead(const AlgoRange& r, const std::string& n) const;
+  std::string inRange(const AlgoRange& r, const std::string& i) const;
+  std::optional<std::expected<Iter, std::string>> copyLoop(const CallExpr& c);
+  std::expected<Iter, std::string> copyFromArray(const Expr& a, const Expr* dFirst);
+  std::optional<std::expected<Iter, std::string>> transformLoop(const CallExpr& c);
+  std::optional<Text> algoCall(const CallExpr& c);
+  std::optional<std::expected<Iter, std::string>> extremeLoop(const CallExpr& c);
+  std::optional<std::expected<Iter, std::string>> assocIter(const CXXMemberCallExpr& mc, const CXXMethodDecl& md,
+                                                            const Expr* object);
+  Text iterDeref(const Expr* e);
+  std::string iterMessage(const Iter& it, const std::string& op, const std::string& cond);
+  Text iterMove(const Iter& it, const std::string& n, const std::string& op);
+  std::expected<std::pair<Iter, Iter>, std::string> iterPair(const Expr* x, const Expr* y);
+  const VarDecl* iterVar(const Expr* e);
+  Text countArg(const Expr* e);
+  std::optional<std::expected<Iter, std::string>> iterStep(const CallExpr& c);
+
+  // Genomsökning av [start, end) i en behållare: find, find_if, find_if_not,
+  // any_of, all_of, none_of, count, count_if; std:: med iteratorer i samma
+  // behållare (first <= last är ett förvillkor) och std::ranges:: över en
+  // behållare utan projektion.
+  struct Scan {
+    std::string algo;
+    const Expr* container;
+    std::string start, end, pre, match;
+  };
+  std::optional<std::expected<Scan, std::string>> scan(const CallExpr& c);
+  std::string scanText(const Scan& sc, const std::string& body);
+  std::string scanFirst(const Scan& sc, const std::string& hit);
+  std::optional<std::expected<Iter, std::string>> findLoop(const CallExpr& c);
+  std::optional<Text> scanCall(const CallExpr& c);
+  std::optional<Text> iteratorCall(const CallExpr& c);
+  std::optional<Text> iterRelational(const CXXRewrittenBinaryOperator& rw);
+  std::optional<Text> seqRelational(const CXXRewrittenBinaryOperator& rw);
+  Text visit(const CallExpr& c);
+  Text zero(QualType t);
+  std::string assumeValid(QualType t, const std::string& path);
+
+  // In TranslatorExpressions.cpp: literals, expressions, casts, conversions, from_chars, format.
+  Text intLiteral(const llvm::APSInt& v, QualType t);
+  Text floatLiteral(const llvm::APFloat& v, QualType t);
+  Text constant(const APValue& v, QualType t);
+  std::string varName(const VarDecl& vd, unsigned index = 0);
+
+  std::string selfValue() const { return selfIsPointer() ? "(*self)" : "self"; }
+  std::string selfPointer() const { return selfIsPointer() ? "self" : "&self"; }
+  static bool isThis(const Expr* e);
+  Text expr(const Expr* e);
+  Text markedSideEffect(const Expr* e);
+  bool atStatementLevel(const Expr* e) const;
+  static bool keepsItself(const Expr* e);
+  std::string discarded(const Expr* e, const std::string& t);
+  Text unmarkedExpr(const Expr* e);
+  Text castExpr(const CastExpr& c);
+  Text baseCopy(const CastExpr& c, const Expr& sub, bool constTarget = false);
+  bool constantFits(const Expr& e, QualType to) const;
+  static const EnumDecl* unfixedEnum(QualType t);
+  static std::optional<std::pair<long long, long long>> enumRange(const EnumDecl& ed);
+  bool constantInEnum(const Expr& e, const EnumDecl& ed) const;
+  Text intToEnum(QualType from, QualType to, const EnumDecl& ed, const std::string& x);
+  bool fits(QualType from, QualType to) const;
+  Text checkedConversion(const std::string& f, const std::string& t, const std::string& x,
+                         const std::string& cond, const char* message);
+  Text compared(const BinaryOperator& b, const Expr* operand);
+  Text intToInt(QualType from, QualType to, const std::string& x);
+
+  // SLV-121: an implicit integer conversion without --silver-strict. As
+  // intToInt, except that a char type (char, signed char, unsigned char,
+  // char8_t) is a byte: between two of them nothing is checked, and a wider
+  // value fits a byte when it fits signed or unsigned char. `char c =
+  // std::tolower(u);` and a `[](unsigned char c)` over a std::string are
+  // the usual way to write byte code, not a lost value.
+  // The index of a bounds-checked operator[] or at() that turns from signed
+  // into an unsigned type at least as wide: a negative value becomes at
+  // least 2^(width - 1), above any size, so the bounds check (`index <
+  // size()`) finds it. Checking the conversion too only doubles the work.
+  std::set<const ImplicitCastExpr*> checkedIndex_;
+  bool indexCheckedBySize(const ImplicitCastExpr& ic) const;
+  bool isByte(QualType t) const;
+  Text implicitIntToInt(QualType from, QualType to, const std::string& x);
+  Text narrowFloat(QualType from, QualType to, const std::string& x);
+  Text floatToInt(QualType from, QualType to, const std::string& x);
+  Text declRef(const DeclRefExpr& d);
+  Text constantVar(const VarDecl& vd);
+
+  // std::from_chars for an integer, [charconv.from.chars].
+  static const Expr* peel(const Expr* e) { return strip(e)->IgnoreParenImpCasts(); }
+  static bool fromCharsResult(QualType t);
+  static bool isFromChars(const FunctionDecl& f);
+  const VarDecl* dataOf(const Expr* e);
+  const VarDecl* dataPlus(const Expr* e, const Expr*& k);
+  bool textUnchanged(const VarDecl& v);
+  const VarDecl* fromCharsText(const CallExpr& c);
+  std::optional<std::string> errcValue(const CallExpr& c, llvm::StringRef name);
+  static const StringLiteral* formatLiteral(const Stmt* s);
+  static std::optional<unsigned long> formatFixedLength(llvm::StringRef f);
+  std::optional<Text> formatCall(const CallExpr& c, const FunctionDecl& callee);
+  std::optional<Text> fromCharsCall(const CallExpr& c, const FunctionDecl& callee);
+  std::optional<Text> fromCharsPtrCompare(const BinaryOperator& b);
+  static const MemberExpr* ptrOfBinding(const Expr* e);
+  static const Expr* stripInit(const Expr* e);
+
+  // In TranslatorCalls.cpp: members, unary operators, bytes, calls, construction, initialization.
+  Text member(const MemberExpr& m);
+  Text unary(const UnaryOperator& u);
+  Text narrowIncrement(const UnaryOperator& u, QualType t, const std::string& x);
+  std::optional<Text> signedShiftLeft(const BinaryOperator& b, const std::string& l, const std::string& r);
+  static bool effectFree(const Expr* e);
+  std::optional<Text> narrowCompound(const CompoundAssignOperator& ca, const std::string& l, const std::string& r);
+  void byteDecls();
+  Text validBits(QualType t, const std::string& lv, const std::string& src, const std::string& at = "0");
+  std::optional<Text> byteCall(const CallExpr& c);
+  Text address(const Expr* e);
+  bool viaPointer(QualType param, const FunctionDecl* callee) const;
+  bool constSelfPointer(const CXXMethodDecl& md) const;
+  bool holdsString(QualType t, std::set<const CXXRecordDecl*>& seen) const;
+  Text pointerArgument(QualType param, const Expr* arg);
+  static bool isTrustedCallee(const FunctionDecl& callee, const SourceManager& sm);
+  Text contractFor(const FunctionDecl& callee);
+  Text call(const CallExpr& c);
+  Text constructEach(const CXXConstructExpr& c, const ConstantArrayType& at, const CXXConstructorDecl& ctor);
+  Text constructorCall(const CXXConstructorDecl& ctor, const CXXConstructExpr& c, const std::string& self);
+  const CXXConstructExpr* makeUniqueConstruct(const FunctionDecl& callee);
+  Text makeUniqueCall(const CXXConstructorDecl& ctor, const CallExpr& c, const std::string& self);
+  Text ctorInits(const CXXConstructorDecl& ctor);
+  Text construct(const CXXConstructExpr& c);
+  Text defaultValue(const CXXRecordDecl& rd);
+  Text initList(const InitListExpr& il);
+  Text parenListInit(const CXXParenListInitExpr& pl);
+  Text aggregateInit(QualType t, const std::vector<const Expr*>& inits, const Expr* filler);
+
+  // In TranslatorStatements.cpp: statements, try, loop trips, induction.
+  std::string quotedSource(SourceRange range);
+  std::string where(SourceLocation loc);
+  std::string sourceText(const Expr& e);
+  std::string lineOf(SourceLocation loc);
+  static bool unreachableCall(const Expr* e);
+  std::string reached(const Stmt* s);
+  bool harmless(const Stmt* s) const;
+  Text branch(const Stmt* s);
+  std::optional<Text> outputStatement(const Expr* e);
+  Text stmt(const Stmt* s);
+  const VarDecl* caughtWhat(const Expr* e) const;
+  std::optional<Text> caughtObject(const Expr* e);
+  bool ownWhat(const CXXRecordDecl* c) const;
+  Text tryStmt(const CXXTryStmt& ts, const std::string& at);
+  bool quietConstruction(const Expr* e) const;
+  static bool literalArguments(const Expr* e);
+  static bool quietArgument(const Expr* x);
+  std::string unrollHint(std::uint64_t trips) const;
+  std::optional<std::uint64_t> constantTrips(const ForStmt& f) const;
+  std::optional<std::uint64_t> fixedTrips(const ForStmt& f) const;
+
+  // SLV-125: a loop proven by induction over the contract of its step:
+  //   for (std::size_t k = K0; k + M <= data.size(); k += M)     (or k < data.size())
+  //     <round>
+  // where the round is one of
+  //   st = step(args);   step(args);   if (!step(args)) return e;   (or break,
+  //   or without the !). step is a free function of this TU with PORK_POST.
+  // Its arguments are k, the state st, variables passed to T& parameters (the
+  // state the round writes), other variables and constants read as values or
+  // const&, and at most one part `data.subspan(k).first<M>()` or
+  // `data.subspan(k, M)` of a std::span parameter. step's precondition is the
+  // loop invariant.
+  struct Induction {
+    const VarDecl* counter = nullptr;
+    const VarDecl* data = nullptr;           // the container of the condition
+    const CXXMemberCallExpr* size = nullptr;  // data.size()
+    bool fits = false;                        // k + M <= size() (else k < size())
+    const VarDecl* state = nullptr;           // st in `st = step(...)`, or null
+    const Expr* stateRef = nullptr;
+    std::vector<const DeclRefExpr*> written;  // arguments to T& parameters
+    const FunctionDecl* step = nullptr;
+    const CallExpr* call = nullptr;
+    uint64_t width = 0;
+    const DeclRefExpr* partData = nullptr;  // data in the part, or null
+    const VarDecl* element = nullptr;        // x of a range-for (counter is null)
+    // A counted loop: its parts (init null for a while loop; incStmt is the
+    // step of k as the last statement of a while loop's body).
+    const Stmt* init = nullptr;
+    const Expr* cond = nullptr;
+    const Expr* inc = nullptr;
+    const Stmt* round = nullptr;
+    const Stmt* incStmt = nullptr;
+    const ParmVarDecl* stateParam = nullptr;          // step's parameter for st
+    std::vector<const ParmVarDecl*> writtenParams;    // step's parameters for written
+    bool dataWritten = false;                         // data among written (keepsSize)
+    bool partWritten = false;                         // the part is a std::span<T>
+  };
+
+  // A counting field: an integer field f of the state (or the state itself,
+  // field null) that step's postcondition moves by a constant C each round
+  // (`r.f == st.f + C`, `w.f == PORK_OLD(w.f) + C`). The loop invariant gets
+  // f == f0 + C * rounds, f0 its value before the loop.
+  struct Counting {
+    const Expr* target;       // the state or the written variable
+    const FieldDecl* field;   // null: the integer state itself
+    std::int64_t step;
+  };
+  const Expr* stripped(const Expr* e) const;
+  const DeclRefExpr* refTo(const Expr* e, const ValueDecl* v) const;
+  bool hasPost(const FunctionDecl& fn) const;
+  const DeclRefExpr* inductionPart(const Expr* e, const VarDecl& k, uint64_t m) const;
+  bool sizedContainer(QualType t) const;
+  const VarDecl* counterDecl(const Stmt* s) const;
+  std::optional<std::uint64_t> counterStep(const Expr* inc, const VarDecl& k) const;
+  std::optional<Induction> induction(const ForStmt& f) const;
+  std::optional<Induction> induction(const WhileStmt& w) const;
+  bool counted(Induction& ind, const VarDecl& kd, const Expr* condition, const Expr* increment) const;
+  std::optional<Induction> induction(const CXXForRangeStmt& rf) const;
+  bool inductionRound(const Stmt* body, Induction& ind) const;
+  std::vector<Counting> countingFields(const Induction& ind) const;
+
+  // The counting fields in C: their start values before the loop, and the
+  // relation to the rounds done (`rounds`, an expression of the index).
+  struct CountingText {
+    std::string start;
+    std::vector<std::string> relations;  // each with "%R" for the rounds
+    std::vector<std::string> names;      // the field, for the finding
+    // Assumed at a jump, checked when the loop goes on (it follows from the
+    // postcondition; the check keeps the proof from relying on the reading).
+    std::string assume(const std::string& rounds) const {
+      std::string out;
+      for (const std::string& r : relations) out += "  __CPROVER_assume(" + with(r, rounds) + ");\n";
+      return out;
+    }
+    std::string check(const std::string& at, const std::string& rounds) const {
+      std::string out;
+      for (std::size_t j = 0; j < relations.size(); ++j)
+        out += at + "__CPROVER_assert(" + with(relations[j], rounds) + ", " +
+               quoted("loop invariant: '" + names[j] + "' counts the rounds") + ");\n";
+      return out;
+    }
+    static std::string with(std::string r, const std::string& rounds) {
+      std::size_t p = r.find("%R");
+      return r.replace(p, 2, rounds);
+    }
+  };
+  std::expected<CountingText, std::string> countingText(const Induction& ind);
+  bool preconditionUses(const FunctionDecl& fn, const ParmVarDecl& p) const;
+  bool keepsSize(const FunctionDecl& fn, const ParmVarDecl& p) const;
+  bool sizeOnly(const ParmVarDecl& p) const;
+  Text orUnrolled(const std::string& proof, const Stmt& loop, bool rootOnly = false);
+  Text inductionHavoc(const Induction& ind);
+  Text inductionLoop(const Induction& ind, const std::string& at);
+  Text inductionRange(const CXXForRangeStmt& rf, const Induction& ind, const std::string& at, const std::string& i,
+                      const std::string& decl, const std::string& n);
+
+  // SLV-127: a search loop. Its rounds carry nothing from one round to the
+  // next: a round that goes on (to the end of its body or by continue) writes
+  // nothing declared outside the round. Only a round that leaves the loop
+  // (return, break, throw) may write such variables, and only in a block that
+  // ends with the leaving statement. Every round therefore starts from the
+  // state before the loop, and the loop is one round at any position, or no
+  // round that leaves.
+  //
+  // The check is on the source, conservative: a write is an assignment, ++,
+  // --, a non-const reference, rvalue reference or pointer to non-const
+  // argument, or a non-const member function, and its target is the
+  // variable the expression starts from (through fields, [], *, at, front,
+  // back, value). That variable shall be declared in the round, and a
+  // variable declared in the round shall not be able to point outside it: a
+  // reference or pointer only to const, a span only of const elements, no
+  // iterator or other type that may hold an address.
+  enum class Root { local, outer };
+
+  // In TranslatorLoops.cpp: search rounds, loops, range for, element addresses, copies, locals, havoc, dispatch,
+  // returned values.
+  Root writeRoot(const Expr* e, const std::set<const VarDecl*>& local) const;
+  static bool accessorName(const std::string& name);
+  bool roundLocalType(QualType t, unsigned depth = 0) const;
+  bool searchRound(const Stmt* body, const VarDecl* element) const;
+  Text searchRange(const CXXForRangeStmt& rf, const std::string& at, const std::string& i, const std::string& decl,
+                   const std::string& n);
+
+  // SLV-127: `for (T k = K0; k < E; ++k) <round>` (or k++, k += 1,
+  // k = k + 1), k an integer of the type of E, E a constant, a variable
+  // or x.size() of a path, and the round a search round in which k is
+  // read only (it is declared outside the round).
+  struct SearchFor {
+    const VarDecl* counter = nullptr;
+  };
+  std::optional<SearchFor> searchFor(const ForStmt& f) const;
+  Text searchLoop(const ForStmt& f, const SearchFor& s, const std::string& at);
+  std::optional<llvm::APSInt> constantBound(const Expr* e) const;
+  static bool onlyRead(const VarDecl& v, const Stmt* body);
+  static bool iteratorCondition(const Stmt* s);
+
+  struct LoopCounter {
+    std::string decl;
+    std::string check;
+  };
+  LoopCounter loopCounter(const std::string& at, bool doLoop, std::optional<std::uint64_t> trips = std::nullopt,
+                          SourceLocation loc = {}, bool container = false);
+  static std::string loopBody(const std::string& body);
+  Text positionLoop(const ForStmt& f, const array_positions::Loop& loop, const std::string& at);
+  Text rangeFor(const CXXForRangeStmt& rf, const std::string& at);
+  Text loopCondition(const Expr* cond);
+  bool isVectorSize(const Expr* e) const;
+  std::expected<std::pair<std::string, std::string>, std::string> elementAddress(const Expr* e);
+  std::optional<std::string> copyChangesMeaning(const VarDecl& ref, const Expr& object);
+  std::optional<std::string> copyChangesMeaning(const VarDecl& ref, const CallExpr& call);
+  std::optional<std::string> copyChangesMeaning(const VarDecl& ref, const CallExpr* callp, const Expr* object);
+  Text local(const VarDecl& vd);
+  std::string nondet(const std::string& ct);
+  static std::string mangled(const std::string& ct);
+  bool hasRefFields(const CXXRecordDecl* rd, int depth = 0);
+  Text havocSpan(const ClassTemplateSpecializationDecl& spec, const std::string& target);
+  Text havocInto(QualType t, const std::string& target, bool writable);
+  Text dispatchCall(const CallExpr& c, const CXXMethodDecl& md, unsigned first);
+  static bool returnsOwnClass(const FunctionDecl& fd);
+  Text pointerCType(QualType t);
+  Text returnCType();
+  Text nullableStruct(QualType pointee);
+  Text returnValue(const Expr* e);
+  std::expected<std::pair<std::string, std::string>, std::string> getIfSlot(const CallExpr& c, QualType pointee);
+  Text getIf(const VarDecl& vd);
+
+  const FunctionDecl& fd_;
+
+  // SLV-94: funktionen vars return översätts just nu: fd_, eller operator()
+  // i en lambda (lambdaFunction).
+  const FunctionDecl* returnOf_ = &fd_;
+  const CXXMethodDecl* contractOf_ = nullptr;
+
+  // fd_ är gränssnittskontraktet för den här metoden
+  ASTContext& ctx_;
+  const SourceManager& sm_;
+  TranslateOptions options_;
+
+  // Under testramens antaganden, fälten som programmet kan läsa (annars nullptr: allt).
+  const std::set<const FieldDecl*>* reads_ = nullptr;
+  unsigned sideEffectMarks_ = 0;
+
+           // STN-20: markörer för inre sidoeffekter
+  std::vector<std::string> issuedMarks_;
+  CFunction out_;
+  Self self_ = Self::none;
+  std::set<const VarDecl*> pointers_;
+
+  // T&-parametrar och lokala referenser: pekare i C
+  std::map<std::string, std::string> shadows_;
+
+  // pork_sh_<param>: kopior efter gränssnittsanrop (SLV-59)
+  std::set<const VarDecl*> nullables_;
+
+  // get_if-pekare: pekare i C, används som pekare
+  std::set<const VarDecl*> observing_;
+
+  // SLV-50: pekarparametrar och lokala pekare, pekare i C
+  std::set<unsigned> nonNullParams_;
+
+    // STN-112: pekarparametrar som inte är null
+  std::map<const CallExpr*, std::string> olds_;
+
+  // SLV-51: PORK_OLD -> kopian från ingången
+  std::map<const VarDecl*, const LambdaExpr*> lambdaVars_;
+  std::map<const VarDecl*, const Expr*> iters_;
+
+  // SLV-48: iteratorvariabel -> behållaren
+  std::map<const CXXMethodDecl*, std::string> lambdaNames_;
+  std::string lambdaDefs_;
+
+  // lambdornas C-funktioner, före definitionen
+  std::map<const ValueDecl*, std::string> overrides_;
+
+  // namn som ersätts (PORK_POST)
+  std::string postCheck_;
+
+   // assert av eftervillkoret vid return (tomt = inget)
+  bool inContract_ = false;
+
+  // översätter PRE/POST: anrop noteras i contractCallees
+  std::set<std::string> types_;
+
+        // deklarerade structar och hjälpfunktioner
+  OwningFields owning_;
+
+                // SLV-75: ägande pekarfält (STN-106)
+  // SLV-74: destruktoranrop för lokaler med egen destruktor, ett omfång per
+  // block; break/continue förstör omfången innanför loopen/switchen.
+  std::vector<std::vector<std::string>> scopes_;
+
+  // SLV-43, STN-175: the try blocks the statement being translated is in.
+  struct TryFrame {
+    unsigned id;
+    const CXXTryStmt* ts;
+    std::size_t depth;        // scopes_.size() at the try block
+    std::vector<bool> used;   // a check jumps to handler k
+    std::vector<bool> ownWhat;  // ... with a class that overrides what()
+  };
+
+  // The exception objects of the handlers being translated, with the C
+  // name of the char that e.what() points to (caughtObject).
+  std::map<const VarDecl*, std::string> caught_;
+  std::vector<TryFrame> tries_;
+  unsigned tryCount_ = 0;
+  unsigned handlerDepth_ = 0;
+
+  // > 0 inside a handler (SLV-52)
+  std::vector<std::size_t> breakDepth_, continueDepth_;
+  const Stmt* directChild_ = nullptr;
+
+  // satsen som står direkt i det innersta blocket
+  std::set<std::string> recordsInProgress_;
+
+  // record() på väg ner (rekursiva typer, STN-63)
+  unsigned loops_ = 0;
+
+                 // unika loopvariabler i harnessen
+  // SLV-125: translating the unrolled variant of an induction loop.
+  bool unrolling_ = false;
+
+  // A statement's reach marker, kept when the statement is translated again.
+  std::map<const Stmt*, unsigned> reachIds_;
+  std::map<const CXXRecordDecl*, bool> holdsShared_;
+
+  // SLV-118
+  bool allowUnusedPointer_ = false;
+
+  // SLV-117: unusedPointerId reads the field
+  unsigned inputBounds_ = 0;
+
+           // användningar av inputBound()
+  bool otherBound_ = false;
+};
+
+}  // namespace pork::ctranslate

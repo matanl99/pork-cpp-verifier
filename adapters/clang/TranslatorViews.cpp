@@ -1,0 +1,857 @@
+// The translation to C: std::string_view, vector elements, priority_queue, variant, lambdas.
+#include "Translator.hpp"
+
+using namespace clang;
+
+namespace pork::ctranslate {
+
+// --- std::string_view (SLV-45) -----------------------------------------------
+// { size, const char* data }, som en span<const char>. size <= N gäller
+// alltid: en vy kommer från en sträng (size <= N), en literal som
+// kontrolleras vid skapandet, en del av en annan vy eller testramen.
+Text Translator::viewStruct(const ClassTemplateSpecializationDecl& spec) {
+  std::string name = "struct p_" + ident(recordName(spec)) + "_" + hash8(usrOf(spec));
+  if (types_.contains(name)) return name;
+  types_.insert(name);
+  out_.decls.emplace_back(name, name + " {\n  unsigned long size;\n  const char *data;\n};\n");
+  std::string h = optionalHelper(name);
+  out_.decls.emplace_back(h + "__eq", "static _Bool " + h + "__eq(" + name + " a, " + name + " b)\n{\n" +
+                                          "  if (a.size != b.size) return 0;\n  for (unsigned long i = 0; i < a.size && i < " +
+                                          bound() + "; ++i)\n    if (a.data[i] != b.data[i]) return 0;\n  return 1;\n}\n");
+  return name;
+}
+
+std::string Translator::viewMessage(const std::string& op, const std::string& cond) {
+  return "precondition of 'std::string_view::" + op + "': " + cond;
+}
+
+// "abc" som vy: tecknen fram till första NUL (konstruktorn tar const char*
+// och räknar med traits::length) i en statisk array, som i C++ lever hela
+// programmet. Längre än N: ett fynd, och bara de första N tecknen.
+Text Translator::viewLiteral(QualType viewType, const StringLiteral& lit) {
+  TRY(name, cType(viewType));
+  llvm::StringRef bytes = lit.getBytes();
+  bytes = bytes.take_until([](char ch) { return ch == '\0'; });
+  std::size_t n = std::min<std::size_t>(bytes.size(), capacity());
+  std::string data;
+  for (std::size_t i = 0; i < n; ++i) data += std::to_string(static_cast<int>(static_cast<signed char>(bytes[i]))) + ", ";
+  std::string array = "pork_lit_" + hash8(bytes.take_front(n).str()) + "_" + std::to_string(n);
+  out_.decls.emplace_back(array, "static const char " + array + "[] = {" + data + "0};\n");
+  std::string value = "((" + name + "){" + std::to_string(n) + "ul, " + array + "})";
+  if (bytes.size() <= capacity()) return value;
+  return "(__CPROVER_assert(0, " +
+         quoted("std::string_view longer than " + std::to_string(capacity()) +
+                " characters (raise --vector-growth)") +
+         "), " + value + ")";
+}
+
+// Varför en vy in i e (en std::string som är en väg) skulle peka på en
+// kopia i C, eller nullopt. `const T&`-parametrar och *this i en const-metod
+// är värden i C; en lokal const-referens kan vara en kopia (SLV-42).
+std::optional<std::string> Translator::viewSourceProblem(const Expr* e) const {
+  for (;;) {
+    e = strip(e);
+    if (const auto* c = dyn_cast<ImplicitCastExpr>(e);
+        c != nullptr && (c->getCastKind() == CK_LValueToRValue || c->getCastKind() == CK_NoOp ||
+                         c->getCastKind() == CK_UncheckedDerivedToBase || c->getCastKind() == CK_DerivedToBase)) {
+      e = c->getSubExpr();
+      continue;
+    }
+    if (const auto* dr = dyn_cast<DeclRefExpr>(e)) {
+      const auto* vd = dyn_cast<VarDecl>(dr->getDecl());
+      if (vd == nullptr || !vd->hasLocalStorage()) return "std::string_view into a variable with static storage";
+      if (const auto* ref = vd->getType()->getAs<ReferenceType>()) {
+        if (pointers_.contains(vd)) return std::nullopt;
+        if (isa<ParmVarDecl>(vd) && ref->getPointeeType().isConstQualified())
+          return "std::string_view into a const std::string& parameter";
+        return "std::string_view into a local const reference";
+      }
+      return std::nullopt;
+    }
+    if (isa<CXXThisExpr>(e)) {
+      if (selfIsPointer()) return std::nullopt;
+      return "std::string_view into *this of a const method";
+    }
+    if (const auto* u = dyn_cast<UnaryOperator>(e); u != nullptr && u->getOpcode() == UO_Deref) {
+      e = u->getSubExpr();
+      continue;
+    }
+    if (const auto* m = dyn_cast<MemberExpr>(e)) {
+      const auto* f = dyn_cast<FieldDecl>(m->getMemberDecl());
+      if (f == nullptr) return "std::string_view into this expression";
+      if (f->getType()->isReferenceType()) return std::nullopt;  // en pekare i C (kontextreferens)
+      e = m->getBase();
+      continue;
+    }
+    if (const auto* c = dyn_cast<CXXMemberCallExpr>(e)) {  // v[i], front(), value(): elementet i objektet
+      e = c->getImplicitObjectArgument();
+      continue;
+    }
+    if (const auto* c = dyn_cast<CXXOperatorCallExpr>(e); c != nullptr && c->getNumArgs() >= 1 &&
+                                                          (c->getOperator() == OO_Subscript || c->getOperator() == OO_Star)) {
+      e = c->getArg(0);
+      continue;
+    }
+    return "std::string_view into this expression";
+  }
+}
+
+// std::string -> std::string_view (operator basic_string_view): en vy in i
+// strängens data. Strängen ska vara en väg vars lagring är densamma i C.
+Text Translator::viewFromString(QualType viewType, const Expr* object) {
+  if (!isPath(object)) return fail("std::string_view into a temporary std::string");
+  if (auto why = viewSourceProblem(object)) return fail(*why);
+  TRY(t, cType(viewType));
+  TRY(o, expr(object));
+  return "((" + t + "){" + o + ".size, " + o + ".data})";
+}
+
+Text Translator::viewConstruct(const CXXConstructExpr& c) {
+  const CXXConstructorDecl* ctor = c.getConstructor();
+  if (ctor->isCopyOrMoveConstructor() && c.getNumArgs() == 1) return expr(c.getArg(0));
+  if (c.getNumArgs() == 0) return zero(c.getType());
+  if (c.getNumArgs() == 1 && ctor->getNumParams() == 1)
+    if (const StringLiteral* lit = stringLiteralArg(c.getArg(0), ctor->getParamDecl(0)->getType()))
+      return viewLiteral(c.getType(), *lit);
+  return fail("constructor of std::string_view");
+}
+
+// std::string(v): tecknen kopieras; längre än N är ett fynd (som +=).
+Text Translator::stringFromView(QualType stringType, const Expr* view) {
+  TRY(st, cType(stringType));
+  TRY(vt, cType(view->getType().getNonReferenceType().getUnqualifiedType()));
+  TRY(v, expr(view));
+  TRY(z, zero(stringType));
+  std::string k = std::to_string(++loops_);
+  std::string fv = "pork_fv" + k, fs = "pork_fs" + k, fi = "pork_fi" + k;
+  return "({ " + vt + " " + fv + " = " + v + "; " + st + " " + fs + " = " + z + "; __CPROVER_assert(" + fv +
+         ".size <= " + bound() + ", " + quoted(vectorGrowMessage("std::string")) + "); for (unsigned long " + fi +
+         " = 0; " + fi + " < " + fv + ".size && " + fi + " < " + bound() + "; ++" + fi + ") " + fs + ".data[" + fi +
+         "] = " + fv + ".data[" + fi + "]; " + fs + ".size = " + fv + ".size <= " + bound() + " ? " + fv + ".size : " +
+         bound() + "; " + fs + "; })";
+}
+
+// Metoder på en vy. Objektet utvärderas en gång (en temporär), utom där
+// metoden ändrar vyn (remove_prefix/suffix, =): där är det en väg.
+Text Translator::viewCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first) {
+  if (auto r = searchCall(c, md, object, first, nullptr)) return *r;
+  std::string member = memberName(md);
+  unsigned nargs = c.getNumArgs() - first;
+  auto given = [&](unsigned i) { return i < nargs && !isa<CXXDefaultArgExpr>(c.getArg(first + i)); };
+  TRY(vt, cType(object->getType().getNonReferenceType().getUnqualifiedType()));
+  TRY(o, objectExpr(object));
+  std::string k = std::to_string(++loops_);
+  std::string w = "pork_vw" + k;
+  if ((member == "size" || member == "length") && nargs == 0) return "(" + o + ").size";
+  if (member == "empty" && nargs == 0) return "((" + o + ").size == 0)";
+  if ((member == "operator[]" || member == "at" || member == "front" || member == "back") &&
+      nargs == (member == "operator[]" || member == "at" ? 1u : 0u)) {
+    std::string index = member == "front" ? "0ul" : member == "back" ? w + ".size - 1" : "";
+    if (index.empty()) {
+      TRY(i, expr(c.getArg(first)));
+      index = "(unsigned long)(" + i + ")";
+    }
+    std::string i = "pork_vi" + k;
+    std::string cond = member == "front" || member == "back" ? w + ".size > 0" : i + " < " + w + ".size";
+    std::string msg = viewMessage(member, member == "front" || member == "back" ? "!empty()" : "index < size()");
+    return "(*({ " + vt + " " + w + " = " + o + "; unsigned long " + i + " = " + index + "; " +
+           check(cond, msg, member == "at" ? "std::out_of_range" : "") + "; &" + w + ".data[" + i + "]; }))";
+  }
+  if (member == "substr" && nargs <= 2) {
+    std::string pos = "0ul";
+    if (given(0)) {
+      TRY(x, expr(c.getArg(first)));
+      pos = "(unsigned long)(" + x + ")";
+    }
+    std::string pv = "pork_vp" + k, rv = "pork_vr" + k;
+    std::string limit;
+    if (given(1)) {
+      TRY(x, expr(c.getArg(first + 1)));
+      limit = "if ((unsigned long)(" + x + ") < " + rv + ") " + rv + " = (unsigned long)(" + x + "); ";
+    }
+    // pos > size() kastar std::out_of_range ([string.view.ops]): ett fynd (SLV-43).
+    return "({ " + vt + " " + w + " = " + o + "; unsigned long " + pv + " = " + pos + "; __CPROVER_assert(" + pv +
+           " <= " + w + ".size, " + quoted(viewMessage("substr", "pos <= size()")) + "); if (" + pv + " > " + w +
+           ".size) " + pv + " = " + w + ".size; unsigned long " + rv + " = " + w + ".size - " + pv + "; " + limit +
+           "(" + vt + "){" + rv + ", " + w + ".data + " + pv + "}; })";
+  }
+  if ((member == "remove_prefix" || member == "remove_suffix") && nargs == 1) {
+    if (!isPath(object)) return fail("std::string_view::" + member + " on a temporary");
+    TRY(x, expr(c.getArg(first)));
+    std::string nv = "pork_vn" + k;
+    std::string move = member == "remove_prefix" ? o + ".data = " + o + ".data + " + nv + "; " : "";
+    return "({ unsigned long " + nv + " = (unsigned long)(" + x + "); __CPROVER_assert(" + nv + " <= " + o +
+           ".size, " + quoted(viewMessage(member, "n <= size()")) + "); if (" + nv + " <= " + o + ".size) { " + move +
+           o + ".size = " + o + ".size - " + nv + "; } })";
+  }
+  if (member == "operator=" && nargs == 1) {
+    if (!isPath(object)) return fail("std::string_view::operator= on a temporary");
+    TRY(x, expr(c.getArg(first)));
+    return "(" + o + " = " + x + ")";
+  }
+  return fail("std::string_view::" + member + " is not supported");
+}
+
+// Fria funktioner på vyer: == och !=.
+std::optional<Text> Translator::viewFunction(const CallExpr& c) {
+  const auto* oc = dyn_cast<CXXOperatorCallExpr>(&c);
+  if (oc == nullptr || c.getNumArgs() != 2) return std::nullopt;
+  if (viewSpec(c.getArg(0)->getType()) == nullptr || viewSpec(c.getArg(1)->getType()) == nullptr) return std::nullopt;
+  OverloadedOperatorKind op = oc->getOperator();
+  bool order = op == OO_Less || op == OO_LessEqual || op == OO_Greater || op == OO_GreaterEqual || op == OO_Spaceship;
+  if (op != OO_EqualEqual && op != OO_ExclaimEqual && !order) return std::nullopt;
+  auto name = cType(c.getArg(0)->getType().getNonReferenceType().getUnqualifiedType());
+  if (!name) return Text(std::unexpected(name.error()));
+  auto x = expr(c.getArg(0));
+  if (!x) return x;
+  auto y = expr(c.getArg(1));
+  if (!y) return y;
+  if (order) return seqOrder(op, *name, *x, *y);
+  return Text(std::string(op == OO_ExclaimEqual ? "!" : "") + optionalHelper(*name) + "__eq(" + *x + ", " + *y + ")");
+}
+
+// Statisk kontroll av modellens plats: en sekvens med ett konstant antal
+// element större än platsen (--vector-bound + --vector-growth) kan aldrig
+// byggas i modellen, så Silver avböjs utan bevisaren, med raden och den gräns
+// som räcker. Ett antal som inte är konstant prövas av bevisaren som förut.
+std::optional<std::string> Translator::tooLarge(const std::string& seq, std::uint64_t count, SourceLocation at) const {
+  if (count <= capacity()) return std::nullopt;
+  PresumedLoc p = sm_.getPresumedLoc(sm_.getExpansionLoc(at));
+  std::string where = p.isValid() ? " at " + llvm::sys::path::filename(p.getFilename()).str() + ":" +
+                                        std::to_string(p.getLine())
+                                  : "";
+  return std::string(kModelLimit) + seq + " of " + std::to_string(count) + " elements" + where +
+         " is larger than the model (" + std::to_string(capacity()) + "; raise --vector-bound to " +
+         std::to_string(count) + ")";
+}
+
+std::optional<std::string> Translator::tooLarge(const std::string& seq, const Expr* n) const {
+  Expr::EvalResult r;
+  if (n->isValueDependent() || !n->EvaluateAsInt(r, ctx_)) return std::nullopt;
+  const llvm::APSInt& v = r.Val.getInt();
+  if (v.isNegative() || v.getActiveBits() > 64) return std::nullopt;
+  return tooLarge(seq, v.getZExtValue(), n->getExprLoc());
+}
+
+std::string Translator::vectorGrowMessage(const std::string& seq) const {
+  return seq + " may grow beyond " + std::to_string(capacity()) + " elements (raise --vector-growth)";
+}
+
+std::string Translator::vectorMessage(const std::string& seq, const std::string& op) {
+  if (op == "front" || op == "back") return "precondition of '" + seq + "::" + op + "': !empty()";
+  return "precondition of '" + seq + "::" + op + "': index < size()";
+}
+
+// Elementets uttryck (o, i) -> (kontroll, o.data[i]) för v[i], at, front, back.
+// `object` är objektets C-text, `path` om den får utvärderas två gånger.
+Text Translator::vectorElement(const std::string& seq, const std::string& member, const std::string& o, bool path,
+                   const std::string& index, const std::string& helper) {
+  std::string cond, slot;
+  if (member == "front" || member == "back") {
+    cond = o + ".size > 0";
+    slot = member == "front" ? "0" : o + ".size - 1";
+  } else {
+    cond = index + " < " + o + ".size";
+    slot = index;
+  }
+  if (!path) {
+    // Ett värde (t.ex. ett returvärde): en kopia, och kontrollen vid anropet
+    // (inte i en hjälpfunktion), så att fyndet får källraden.
+    std::string t = "pork_seq" + std::to_string(++loops_);
+    std::string ix = "pork_seqi" + std::to_string(loops_);
+    std::string decl = "struct " + helper + " " + t + " = " + o + "; ";
+    if (member == "front" || member == "back") {
+      cond = t + ".size > 0";
+      slot = member == "front" ? "0" : t + ".size - 1";
+    } else {
+      decl += "unsigned long " + ix + " = " + index + "; ";
+      cond = ix + " < " + t + ".size";
+      slot = ix;
+    }
+    return "({ " + decl + check(cond, vectorMessage(seq, member), member == "at" ? "std::out_of_range" : "") + "; " +
+           t + ".data[" + slot + "]; })";
+  }
+  // STN-20: ett index med en sidoeffekt (`v[i++]`) räknas ut en gång.
+  if (index.find("/*pork_se") != std::string::npos) {
+    std::string ix = "pork_seqi" + std::to_string(++loops_);
+    return "(*({ unsigned long " + ix + " = " + index + "; " +
+           check(ix + " < " + o + ".size", vectorMessage(seq, member), member == "at" ? "std::out_of_range" : "") +
+           "; &" + o + ".data[" + ix + "]; }))";
+  }
+  return "(*(" + check(cond, vectorMessage(seq, member), member == "at" ? "std::out_of_range" : "") + ", &" + o +
+         ".data[" + slot + "]))";
+}
+
+Text Translator::queueOrderLess(QualType t, const std::string& a, const std::string& b) {
+  t = t.getCanonicalType().getUnqualifiedType();
+  if (t->isIntegralOrEnumerationType()) return "(" + a + " < " + b + ")";
+  if (const auto* spec = tupleSpec(t); spec != nullptr && spec->getName() == "pair") {
+    std::vector<QualType> el = tupleElements(*spec);
+    TRY(f, queueOrderLess(el[0], a + ".first", b + ".first"));
+    TRY(r, queueOrderLess(el[0], b + ".first", a + ".first"));
+    TRY(g, queueOrderLess(el[1], a + ".second", b + ".second"));
+    return "(" + f + " || (!" + r + " && " + g + "))";
+  }
+  return fail("std::priority_queue of " + t.getAsString() +
+              " (the model orders integers, enumerations and std::pair of them; not translated yet)");
+}
+
+std::expected<Translator::QueueOrder, std::string> Translator::queueOrder(const ClassTemplateSpecializationDecl& spec) {
+  const TemplateArgumentList& args = spec.getTemplateArgs();
+  QualType element = args[0].getAsType();
+  if (vectorSpec(args[1].getAsType()) == nullptr)
+    return std::unexpected("std::priority_queue over " + args[1].getAsType().getAsString() +
+                           " (the model is over std::vector; not translated yet)");
+  QualType cmp = args[2].getAsType().getCanonicalType();
+  const CXXRecordDecl* rd = cmp->getAsCXXRecordDecl();
+  std::string name = rd != nullptr ? rd->getQualifiedNameAsString() : "";
+  std::string shown = rd != nullptr ? recordName(*rd) : cmp.getAsString();
+  if (name == "std::less" || name == "std::ranges::less") return QueueOrder{element, false};
+  if (name == "std::greater" || name == "std::ranges::greater") return QueueOrder{element, true};
+  // [alg.sorting]: jämföraren ska vara en strikt svag ordning; <=, >=, == och
+  // != är inte det (a <= a är sant), så kön är odefinierad.
+  for (const char* bad : {"less_equal", "greater_equal", "equal_to", "not_equal_to"})
+    if (name == std::string("std::") + bad || name == std::string("std::ranges::") + bad)
+      return std::unexpected("std::priority_queue with the comparator " + shown +
+                             ", which is not a strict weak ordering ([alg.sorting])");
+  return std::unexpected("std::priority_queue with the comparator " + shown +
+                         " (the model knows std::less and std::greater; not translated yet)");
+}
+
+Text Translator::priorityQueueStruct(const ClassTemplateSpecializationDecl& spec) {
+  auto order = queueOrder(spec);
+  if (!order) return fail(order.error());
+  TRY(name, cType(spec.getTemplateArgs()[1].getAsType()));
+  std::string h = optionalHelper(name);
+  if (types_.contains(h + "__best")) return name;
+  types_.insert(h + "__best");
+  out_.assumptions.insert("std::priority_queue size <= " + std::to_string(options_.vectorBound));
+  TRY(et, cType(order->element));
+  // Index för ett största element: det första b där inget senare är större.
+  TRY(lt, order->greater ? queueOrderLess(order->element, "o->data[i]", "o->data[b]")
+                         : queueOrderLess(order->element, "o->data[b]", "o->data[i]"));
+  out_.decls.emplace_back(h + "__best", "static unsigned long " + h + "__best(const " + name +
+                                            "* o)\n{\n  unsigned long b = 0;\n  for (unsigned long i = 1; i < o->size && i < " +
+                                            bound() + "; ++i)\n    if (" + lt + ") b = i;\n  return b;\n}\n");
+  return name;
+}
+
+Text Translator::priorityQueueCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first,
+                       const ClassTemplateSpecializationDecl& spec) {
+  TRY(name, cType(ctx_.getCanonicalTagType(&spec)));
+  std::string h = optionalHelper(name);
+  std::string member = memberName(md);
+  const std::string q = "std::priority_queue";
+  QualType vt = spec.getTemplateArgs()[0].getAsType();
+  if (isThis(object)) return fail(q + " as 'this'");
+  TRY(o, objectExpr(object));
+  unsigned nargs = c.getNumArgs() - first;
+  if (member == "size" && nargs == 0) return o + ".size";
+  if (member == "empty" && nargs == 0) return "(" + o + ".size == 0)";
+  if (!isPath(object)) return fail(q + "::" + member + " on a temporary");
+  std::string nonEmpty = "__CPROVER_assert(" + o + ".size > 0, " + quoted("precondition of '" + q + "::" + member + "': !empty()") + ")";
+  if (member == "top" && nargs == 0) return "(*({ " + nonEmpty + "; &" + o + ".data[" + h + "__best(&" + o + ")]; }))";
+  if (member == "pop" && nargs == 0)
+    return "({ " + nonEmpty + "; " + o + ".data[" + h + "__best(&" + o + ")] = " + o + ".data[" + o + ".size - 1]; " + o +
+           ".size = " + o + ".size - 1; (void)0; })";
+  std::string x;
+  if (member == "push" && nargs == 1) {
+    TRY(v, optionalPayload(c.getArg(first), vt));
+    x = v;
+  } else if (member == "emplace" && nargs == 1 &&
+             (ctx_.hasSameType(c.getArg(first)->getType().getNonReferenceType().getUnqualifiedType().getCanonicalType(),
+                               vt.getCanonicalType()) ||
+              (c.getArg(first)->getType()->isArithmeticType() && vt->isArithmeticType() && !vt->isEnumeralType()))) {
+    TRY(v, optionalPayload(c.getArg(first), vt));
+    x = v;
+  } else if (const auto* pair = tupleSpec(vt); member == "emplace" && nargs == 2 && pair != nullptr &&
+                                               pair->getName() == "pair") {
+    // emplace(a, b) för ett std::pair: pair(a, b), med konverteringarna (SLV-71).
+    std::vector<QualType> el = tupleElements(*pair);
+    TRY(ct, cType(vt));
+    TRY(a, convertedTo(c.getArg(first), el[0]));
+    TRY(b, convertedTo(c.getArg(first + 1), el[1]));
+    x = "(" + ct + "){" + a + ", " + b + "}";
+  } else {
+    return fail(q + "::" + member + " with these arguments (not translated yet)");
+  }
+  return "(__CPROVER_assert(" + o + ".size < " + bound() + ", " + quoted(vectorGrowMessage(q)) + "), " + o + ".data[" +
+         o + ".size] = " + x + ", " + o + ".size = " + o + ".size + 1)";
+}
+
+Text Translator::vectorCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first,
+                const ClassTemplateSpecializationDecl& spec) {
+  TRY(name, cType(ctx_.getCanonicalTagType(&spec)));
+  std::string h = optionalHelper(name);
+  std::string member = memberName(md);
+  const std::string seq = sequenceName(spec);
+  if (isThis(object)) return fail(seq + " as 'this'");
+  TRY(o, objectExpr(object));
+  bool path = isPath(object);
+  unsigned nargs = c.getNumArgs() - first;
+  if (member == "size" && nargs == 0) return o + ".size";
+  if (member == "empty" && nargs == 0) return "(" + o + ".size == 0)";
+  if ((member == "front" || member == "back") && nargs == 0) return vectorElement(seq, member, o, path, "", h);
+  if ((member == "operator[]" || member == "at") && nargs == 1) {
+    TRY(i, expr(c.getArg(first)));
+    return vectorElement(seq, member, o, path, "(" + i + ")", h);
+  }
+  if (!path) return fail(seq + "::" + member + " on a temporary");
+  if (member == "push_back" && nargs == 1) {
+    TRY(x, optionalPayload(c.getArg(first), optionalValue(spec)));
+    return "(__CPROVER_assert(" + o + ".size < " + bound() + ", " + quoted(vectorGrowMessage(seq)) + "), " + o +
+           ".data[" + o + ".size] = " + x + ", " + o + ".size = " + o + ".size + 1)";
+  }
+  // std::deque::push_front(x) and emplace_front(x) (one argument of
+  // the element type): the elements move one place towards the end, then
+  // x is the first; pop_front() requires !empty() and moves them back.
+  const bool list = listSpec(ctx_.getCanonicalTagType(&spec)) != nullptr;
+  if (list && (member == "operator[]" || member == "at" || member == "data" || member == "reserve" ||
+               member == "capacity"))
+    return fail(seq + "::" + member + " is not supported");
+  if (list && (member == "push_front" || member == "emplace_front" || member == "pop_front"))
+    if (auto why = listMoves(object, &c, seq, member)) return fail(*why);
+  if (list && (member == "sort" || member == "reverse" || member == "remove" || member == "unique" ||
+               member == "splice" || member == "merge"))
+    return listOperation(c, object, first, spec, o, seq, member);
+  if (dequeSpec(ctx_.getCanonicalTagType(&spec)) != nullptr || list) {
+    std::string k = std::to_string(++loops_);
+    std::string i = "pork_di" + k, x = "pork_dx" + k;
+    if ((member == "push_front" || member == "emplace_front") && nargs == 1) {
+      // A reference or pointer to an element stays valid across push_front
+      // ([deque.modifiers]/1) and Stone allows it, but the model moves the
+      // elements: it would see the new first element in its place.
+      if (elementHeld(object))
+        return fail(seq + "::" + member + " while a reference or pointer to an element is held (not translated yet)");
+      TRY(ct, cType(optionalValue(spec)));
+      TRY(v, optionalPayload(c.getArg(first), optionalValue(spec)));
+      // The value first: x may be an element of the deque ([sequence.reqmts]).
+      return "({ " + ct + " " + x + " = " + v + "; __CPROVER_assert(" + o + ".size < " + bound() + ", " +
+             quoted(vectorGrowMessage(seq)) + "); if (" + o + ".size < " + bound() + ") { for (unsigned long " + i +
+             " = " + bound() + " - 1; " + i + " > 0; --" + i + ") if (" + i + " <= " + o + ".size) " + o + ".data[" +
+             i + "] = " + o + ".data[" + i + " - 1]; " + o + ".data[0] = " + x + "; " + o + ".size = " + o + ".size + 1; } })";
+    }
+    if (member == "pop_front" && nargs == 0)
+      return "({ __CPROVER_assert(" + o + ".size > 0, " +
+             quoted("precondition of '" + seq + "::pop_front': !empty()") + "); if (" + o +
+             ".size > 0) { for (unsigned long " + i + " = 1; " + i + " < " + o + ".size; ++" + i + ") " + o +
+             ".data[" + i + " - 1] = " + o + ".data[" + i + "]; " + o + ".size = " + o + ".size - 1; } })";
+  }
+  // assign(antal, värde); inte iterator- eller initieringslistvarianterna.
+  if (member == "assign" && nargs == 2 && c.getArg(first)->getType()->isIntegerType()) {
+    if (auto big = tooLarge(seq, c.getArg(first))) return fail(*big);
+    TRY(n, expr(c.getArg(first)));
+    TRY(x, optionalPayload(c.getArg(first + 1), optionalValue(spec)));
+    std::string count = "(unsigned long)(" + n + ")";
+    return "(__CPROVER_assert(" + count + " <= " + bound() + ", " + quoted(vectorGrowMessage(seq)) + "), " + h +
+           "__assign(&" + o + ", " + count + ", " + x + "))";
+  }
+  // assign(first, last) is clear() then insert(begin(), first,
+  // last) ([sequence.reqmts]); the range is not one of o (Stone, and
+  // rangeInsert declines a range of o).
+  if (member == "assign" && nargs == 2 && !c.getArg(first)->getType()->isIntegerType() && path) {
+    TRY(ins, rangeInsert(o, spec, seq, member, "0ul", c.getArg(first), c.getArg(first + 1)));
+    return "(" + o + ".size = 0, (void)" + ins + ")";
+  }
+  // resize(n) och resize(n, x).
+  if (member == "resize" && (nargs == 1 || nargs == 2)) {
+    if (auto big = tooLarge(seq, c.getArg(first))) return fail(*big);
+    TRY(n, expr(c.getArg(first)));
+    std::string x;
+    if (nargs == 2) {
+      TRY(v, optionalPayload(c.getArg(first + 1), optionalValue(spec)));
+      x = v;
+    } else {
+      TRY(v, valueInit(optionalValue(spec)));
+      x = v;
+    }
+    std::string count = "(unsigned long)(" + n + ")";
+    return "(__CPROVER_assert(" + count + " <= " + bound() + ", " + quoted(vectorGrowMessage(seq)) + "), " + h +
+           "__resize(&" + o + ", " + count + ", " + x + "))";
+  }
+  // emplace_back: elementet byggs ur argumenten. Inga argument (värde-
+  // initierat), ett av elementets egen typ, ett aritmetiskt argument till ett
+  // aritmetiskt element (konverteringen sker inne i std, kontrolleras som
+  // SLV-71), eller en strängliteral till ett std::string-element; annat avböjs.
+  // Resultatet är referensen till det nya elementet.
+  if (member == "emplace_back" && nargs <= 1) {
+    QualType vt = optionalValue(spec);
+    std::string x;
+    if (nargs == 0) {
+      TRY(v, valueInit(vt));
+      x = v;
+    } else {
+      const Expr* arg = c.getArg(first);
+      const auto* lit = dyn_cast<StringLiteral>(arg->IgnoreParenImpCasts());
+      const ClassTemplateSpecializationDecl* str = stringSpec(vt);
+      if (lit != nullptr && lit->isOrdinary() && str != nullptr) {
+        TRY(v, stringLiteral(*str, *lit));
+        x = v;
+      } else if (QualType at = arg->getType().getNonReferenceType().getUnqualifiedType().getCanonicalType();
+                 ctx_.hasSameType(at, vt.getCanonicalType()) ||
+                 (at->isArithmeticType() && vt->isArithmeticType() && !vt->isEnumeralType())) {
+        TRY(v, optionalPayload(arg, vt));
+        x = v;
+      } else {
+        return fail(seq + "::emplace_back with an argument of type " + arg->getType().getAsString());
+      }
+    }
+    return "(*(__CPROVER_assert(" + o + ".size < " + bound() + ", " + quoted(vectorGrowMessage(seq)) + "), " + o +
+           ".data[" + o + ".size] = " + x + ", " + o + ".size = " + o + ".size + 1, &" + o + ".data[" + o +
+           ".size - 1]))";
+  }
+  // reserve(n) ändrar varken storlek eller element; bara n utvärderas.
+  // (length_error för n > max_size() modelleras inte, som bad_alloc.)
+  if (member == "reserve" && nargs == 1) {
+    TRY(n, expr(c.getArg(first)));
+    return discarded(c.getArg(first), n);
+  }
+  if (member == "pop_back" && nargs == 0)
+    return "(__CPROVER_assert(" + o + ".size > 0, " + quoted("precondition of '" + seq + "::pop_back': !empty()") + "), " +
+           o + ".size = " + o + ".size - 1)";
+  if (member == "clear" && nargs == 0) return "(" + o + ".size = 0)";
+  if (member == "operator=" && nargs == 1 && sequenceSpec(c.getArg(first)->getType())) {
+    TRY(x, expr(c.getArg(first)));
+    return "(" + o + " = " + x + ")";
+  }
+  return fail(seq + "::" + member + " is not supported");
+}
+
+// PORK_POST-villkoren som ett C-uttryck, med resultatet som `result`.
+// overrides_ avgör vad parametrarna betyder (ingångsvärden i funktionen).
+Text Translator::postText(const std::vector<const LambdaExpr*>& posts, const std::string& result) {
+  std::string all;
+  for (const LambdaExpr* le : posts) {
+    const CXXMethodDecl* op = le->getCallOperator();
+    if (op->getNumParams() == 1) overrides_[op->getParamDecl(0)] = result;
+    const Expr* cond = postConditionExpr(*le);
+    if (cond == nullptr) return fail("unsupported PORK_POST");
+    inContract_ = true;
+    auto translated = expr(cond);
+    inContract_ = false;
+    TRY(c, std::move(translated));
+    all += (all.empty() ? "" : " && ") + std::string("(") + c + ")";
+  }
+  return all;
+}
+
+// --- std::variant<A, B, ...> -------------------------------------------------
+Text Translator::variantStruct(const ClassTemplateSpecializationDecl& spec) {
+  std::string name = "struct x_" + ident(recordName(spec)) + "_" + hash8(usrOf(spec));
+  if (types_.contains(name)) return name;
+  std::string members;
+  std::vector<QualType> alts = variantAlternatives(spec);
+  for (std::size_t k = 0; k < alts.size(); ++k) {
+    TRY(at, cType(alts[k]));
+    members += "    " + at + " a" + std::to_string(k) + ";\n";
+  }
+  types_.insert(name);
+  out_.decls.emplace_back(name, name + " {\n  unsigned long index;\n  union {\n" + members + "  } u;\n};\n");
+  return name;
+}
+
+// Alternativets nummer, eller fel om typen inte finns exakt en gång.
+std::expected<std::size_t, std::string> Translator::altIndex(const ClassTemplateSpecializationDecl& spec, QualType t) {
+  std::vector<QualType> alts = variantAlternatives(spec);
+  std::optional<std::size_t> found;
+  for (std::size_t k = 0; k < alts.size(); ++k)
+    if (ctx_.hasSameUnqualifiedType(alts[k], t.getNonReferenceType())) {
+      if (found) return fail("std::variant with " + t.getAsString() + " more than once");
+      found = k;
+    }
+  if (!found) return fail(t.getAsString() + " is not an alternative of " + recordName(spec));
+  return *found;
+}
+
+Text Translator::variantOf(const ClassTemplateSpecializationDecl& spec, std::size_t k, const std::string& value) {
+  TRY(name, cType(ctx_.getCanonicalTagType(&spec)));
+  return "(" + name + "){" + std::to_string(k) + "ul, {.a" + std::to_string(k) + " = " + value + "}}";
+}
+
+// Standardvärdet: första alternativet, värdeinitierat.
+Text Translator::variantDefault(const ClassTemplateSpecializationDecl& spec) {
+  QualType a0 = variantAlternatives(spec).front();
+  std::string v;
+  if (const CXXRecordDecl* rd = a0->getAsCXXRecordDecl(); rd != nullptr && rd->hasDefinition() &&
+                                                           !sm_.isInSystemHeader(rd->getLocation())) {
+    TRY(x, defaultValue(*rd->getDefinition()));
+    v = x;
+  } else {
+    TRY(x, zero(a0));
+    v = x;
+  }
+  return variantOf(spec, 0, v);
+}
+
+// Alternativ k i v (en väg): ett lvalue med kontroll att k är aktivt.
+std::string Translator::variantAlt(const std::string& v, std::size_t k, const std::string& what) {
+  return "(*(__CPROVER_assert(" + v + ".index == " + std::to_string(k) + "ul, " +
+         quoted("precondition of '" + what + "': holds_alternative") + "), &" + v + ".u.a" + std::to_string(k) + "))";
+}
+
+// Fria funktioner för std::variant: holds_alternative, get, visit.
+std::optional<Text> Translator::variantFunction(const CallExpr& c, const FunctionDecl& callee) {
+  std::string name = callee.getQualifiedNameAsString();
+  if (name == "std::visit") return visit(c);
+  if (name != "std::holds_alternative" && name != "std::get") return std::nullopt;
+  if (c.getNumArgs() != 1) return std::nullopt;
+  const Expr* object = c.getArg(0);
+  const auto* spec = variantSpec(object->getType());
+  if (spec == nullptr) return std::nullopt;
+  QualType alt;
+  if (name == "std::holds_alternative") {
+    const TemplateArgumentList* targs = callee.getTemplateSpecializationArgs();
+    if (targs == nullptr || targs->size() < 1 || targs->get(0).getKind() != TemplateArgument::Type)
+      return fail("std::holds_alternative without a type");
+    alt = targs->get(0).getAsType();
+  } else {
+    alt = callee.getReturnType().getNonReferenceType();
+  }
+  auto k = altIndex(*spec, alt);
+  if (!k) return std::unexpected(k.error());
+  TRY(v, expr(object));
+  if (name == "std::holds_alternative") return Text("(" + v + ".index == " + std::to_string(*k) + "ul)");
+  if (!isPath(object)) return fail("std::get on a temporary");
+  return Text(variantAlt(v, *k, "std::get"));
+}
+
+Text Translator::variantCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first,
+                 const ClassTemplateSpecializationDecl& spec) {
+  std::string member = memberName(md);
+  if (isThis(object)) return fail("std::variant as 'this'");
+  TRY(o, objectExpr(object));
+  unsigned nargs = c.getNumArgs() - first;
+  if (member == "index" && nargs == 0) return o + ".index";
+  if (member == "operator=" && nargs == 1 && isPath(object)) {
+    const Expr* arg = c.getArg(first);
+    TRY(x, expr(arg));
+    if (variantSpec(arg->getType())) return "(" + o + " = " + x + ")";
+    auto k = altIndex(spec, arg->getType());
+    if (!k) return std::unexpected(k.error());
+    TRY(v, variantOf(spec, *k, x));
+    return "(" + o + " = " + v + ")";
+  }
+  return fail("std::variant::" + member + " is not supported");
+}
+
+// o == x, o != x, o == p för std::optional (fria operatorer i <optional>).
+std::optional<Text> Translator::optionalCompare(const CallExpr& c, const FunctionDecl& callee) {
+  const auto* oc = dyn_cast<CXXOperatorCallExpr>(&c);
+  if (oc == nullptr || c.getNumArgs() != 2) return std::nullopt;
+  OverloadedOperatorKind op = oc->getOperator();
+  if (op != OO_EqualEqual && op != OO_ExclaimEqual) return std::nullopt;
+  const Expr* a = c.getArg(0);
+  const Expr* b = c.getArg(1);
+  bool ao = optionalSpec(a->getType()) != nullptr, bo = optionalSpec(b->getType()) != nullptr;
+  if (!ao && !bo) return std::nullopt;
+  if (isNullopt(a->getType()) || isNullopt(b->getType())) {
+    const Expr* o = ao ? a : b;
+    TRY(x, expr(o));
+    return Text(op == OO_EqualEqual ? "(!" + x + ".has)" : x + ".has");
+  }
+  TRY(x, expr(a));
+  TRY(y, expr(b));
+  std::string eq;
+  if (ao && bo) {
+    if (optionalValue(*optionalSpec(a->getType()))->getAsCXXRecordDecl() != nullptr)
+      return fail("std::optional comparison of structs");
+    eq = "(" + x + ".has == " + y + ".has && (!" + x + ".has || " + x + ".v == " + y + ".v))";
+  } else if (ao) {
+    eq = "(" + x + ".has && " + x + ".v == " + y + ")";
+  } else {
+    eq = "(" + y + ".has && " + y + ".v == " + x + ")";
+  }
+  (void)callee;
+  return Text(op == OO_EqualEqual ? eq : "(!" + eq + ")");
+}
+
+// --- Lambdor ---------------------------------------------------------------
+// En instans av operator() blir en C-funktion: fångster med referens som
+// pekare, kopior som värden, sedan parametrarna.
+Text Translator::lambdaFunction(const CXXMethodDecl& op, const LambdaExpr& le) {
+  if (auto it = lambdaNames_.find(&op); it != lambdaNames_.end()) return it->second;
+  std::string name = out_.name + "__l" + std::to_string(lambdaNames_.size());
+  lambdaNames_[&op] = name;
+
+  auto savedPointers = pointers_;
+  auto savedNullables = nullables_;
+  Self savedSelf = self_;
+  const FunctionDecl* savedReturnOf = std::exchange(returnOf_, &op);
+  std::string savedPost = std::exchange(postCheck_, std::string());
+  // SLV-74: lambdakroppen är en egen funktion: dess return förstör inte den
+  // omgivande funktionens lokaler.
+  auto savedScopes = std::exchange(scopes_, {});
+  auto savedBreak = std::exchange(breakDepth_, {});
+  auto savedContinue = std::exchange(continueDepth_, {});
+  // STN-175: a check in the lambda throws out of the lambda, which is a
+  // call: it stays an assertion (catchJump finds no try block).
+  auto savedTries = std::exchange(tries_, {});
+  auto savedHandler = std::exchange(handlerDepth_, 0u);
+  auto savedCaught = std::exchange(caught_, {});  // a capture of e is not translated
+  pointers_.clear();
+  nullables_.clear();
+  self_ = Self::none;
+  auto restore = [&] {
+    pointers_ = savedPointers;
+    nullables_ = savedNullables;
+    self_ = savedSelf;
+    returnOf_ = savedReturnOf;
+    postCheck_ = savedPost;
+    scopes_ = std::move(savedScopes);
+    breakDepth_ = std::move(savedBreak);
+    continueDepth_ = std::move(savedContinue);
+    tries_ = std::move(savedTries);
+    handlerDepth_ = savedHandler;
+    caught_ = std::move(savedCaught);
+  };
+
+  auto build = [&]() -> Text {
+    std::string params;
+    auto add = [&](const std::string& p) { params += (params.empty() ? "" : ", ") + p; };
+    for (const LambdaCapture& cap : le.captures()) {
+      const auto* vd = llvm::cast<VarDecl>(cap.getCapturedVar());
+      TRY(ct, cType(vd->getType().getNonReferenceType()));
+      bool byRef = cap.getCaptureKind() == LCK_ByRef;
+      if (byRef) pointers_.insert(vd);
+      add(ct + (byRef ? " *" : " ") + varName(*vd));
+    }
+    for (unsigned i = 0; i < op.getNumParams(); ++i) {
+      const ParmVarDecl* p = op.getParamDecl(i);
+      QualType t = p->getType();
+      bool pointer = viaPointer(t, &op);
+      if (const auto* ref = t->getAs<ReferenceType>()) t = ref->getPointeeType();
+      TRY(ct, cType(t));
+      if (pointer) pointers_.insert(p);
+      add(ct + (pointer ? " *" : " ") + varName(*p, i));
+    }
+    std::string ret = "void";
+    if (!op.getReturnType()->isVoidType()) {
+      TRY(r, cType(op.getReturnType()));
+      ret = r;
+    }
+    const auto* body = dyn_cast_or_null<CompoundStmt>(op.getBody());
+    if (body == nullptr) return fail("lambda body is not a block");
+    for (const Stmt* s : body->body())
+      if (preCondition(s) != nullptr) return fail("PORK_PRE in a lambda");
+    TRY(b, stmt(body));
+    lambdaDefs_ += lineOf(le.getBeginLoc()) + "static " + ret + " " + name + "(" + (params.empty() ? "void" : params) +
+                   ")\n" + b;
+    return name;
+  };
+  Text r = build();
+  restore();
+  return r;
+}
+
+// Argument för fångsterna vid ett anrop. `snapshot`: kopiorna som togs när
+// lambdavariabeln skapades (namn), annars värdet nu.
+std::string Translator::captureArgs(const LambdaExpr& le, const VarDecl* lambdaVar) {
+  std::string args;
+  for (const LambdaCapture& cap : le.captures()) {
+    const auto* vd = llvm::cast<VarDecl>(cap.getCapturedVar());
+    std::string n = varName(*vd);
+    std::string a;
+    if (cap.getCaptureKind() == LCK_ByRef)
+      a = pointers_.contains(vd) ? n : "&" + n;
+    else if (lambdaVar != nullptr)
+      a = varName(*lambdaVar) + "__" + n;
+    else
+      a = pointers_.contains(vd) ? "(*" + n + ")" : n;
+    args += (args.empty() ? "" : ", ") + a;
+  }
+  return args;
+}
+
+Text Translator::lambdaCall(const CXXMethodDecl& op, const LambdaExpr& le, const VarDecl* lambdaVar,
+                const std::vector<std::string>& args) {
+  TRY(name, lambdaFunction(op, le));
+  std::string all = captureArgs(le, lambdaVar);
+  for (const std::string& a : args) all += (all.empty() ? "" : ", ") + a;
+  return name + "(" + all + ")";
+}
+
+// Ett argument till en lambda/funktion: adress för T&, annars värdet.
+Text Translator::argument(const FunctionDecl& callee, unsigned i, const Expr* arg) {
+  if (i < callee.getNumParams() && viaPointer(callee.getParamDecl(i)->getType(), &callee))
+    return pointerArgument(callee.getParamDecl(i)->getType(), arg);
+  return expr(arg);
+}
+
+// Samma typ, eller heltal till ett unsigned heltal (definierad
+// konvertering, [conv.integral]: char till std::uint8_t).
+bool Translator::convertible(QualType from, QualType to) const {
+  from = from.getCanonicalType().getUnqualifiedType();
+  to = to.getCanonicalType().getUnqualifiedType();
+  if (ctx_.hasSameType(from, to)) return true;
+  return from->isIntegerType() && !from->isBooleanType() && to->isUnsignedIntegerType() && !to->isBooleanType();
+}
+
+// `s.begin(), s.end()` på samma span (en stabil väg): spannet, annars nullptr.
+const Expr* Translator::wholeSpan(const Expr* first, const Expr* last) const {
+  auto call = [&](const Expr* e, llvm::StringRef name) -> const Expr* {
+    for (;;) {
+      e = strip(e);
+      if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(e)) e = m->getSubExpr();
+      else if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(e)) e = b->getSubExpr();
+      else if (const auto* ce = dyn_cast<CXXConstructExpr>(e); ce != nullptr && ce->getNumArgs() == 1) e = ce->getArg(0);
+      else if (const auto* ic = dyn_cast<ImplicitCastExpr>(e); ic != nullptr && ic->getCastKind() == CK_NoOp) e = ic->getSubExpr();
+      else break;
+    }
+    const auto* mc = dyn_cast<CXXMemberCallExpr>(e);
+    if (mc == nullptr || mc->getNumArgs() != 0 || mc->getMethodDecl() == nullptr ||
+        memberName(*mc->getMethodDecl()) != name)
+      return nullptr;
+    const Expr* object = mc->getImplicitObjectArgument();
+    if (silverSpanSpec(object->getType().getNonReferenceType()) == nullptr || !stablePath(object)) return nullptr;
+    return object;
+  };
+  const Expr* a = call(first, "begin");
+  const Expr* b = call(last, "end");
+  if (a == nullptr || b == nullptr) return nullptr;
+  const auto* da = dyn_cast<DeclRefExpr>(strip(a));
+  const auto* db = dyn_cast<DeclRefExpr>(strip(b));
+  if (da == nullptr || db == nullptr || da->getDecl() != db->getDecl()) return nullptr;  // samma span-variabel
+  return a;
+}
+
+// does the function declare a local reference or pointer whose
+// initializer names the variable or field of object (`int& r = d[0];`)?
+// Then it may still refer to an element of the container.
+bool Translator::elementHeld(const Expr* object) const {
+  std::set<const ValueDecl*> roots;
+  std::function<void(const Stmt*, std::set<const ValueDecl*>&)> names = [&](const Stmt* st,
+                                                                          std::set<const ValueDecl*>& out) {
+    if (st == nullptr) return;
+    if (const auto* d = dyn_cast<DeclRefExpr>(st)) out.insert(d->getDecl());
+    if (const auto* m = dyn_cast<MemberExpr>(st)) out.insert(m->getMemberDecl());
+    if (isa<CXXThisExpr>(st)) out.insert(nullptr);
+    for (const Stmt* k : st->children()) names(k, out);
+  };
+  names(object, roots);
+  bool held = false;
+  std::function<void(const Stmt*)> scan = [&](const Stmt* st) {
+    if (st == nullptr || held) return;
+    if (const auto* ds = dyn_cast<DeclStmt>(st))
+      for (const Decl* d : ds->decls())
+        if (const auto* vd = dyn_cast<VarDecl>(d);
+            vd != nullptr && vd->getInit() != nullptr &&
+            (vd->getType()->isReferenceType() || vd->getType()->isPointerType())) {
+          std::set<const ValueDecl*> used;
+          names(vd->getInit(), used);
+          for (const ValueDecl* r : roots)
+            if (r != nullptr && used.contains(r)) held = true;
+          if (roots.contains(nullptr) && used.contains(nullptr)) held = true;
+        }
+    if (const auto* rf = dyn_cast<CXXForRangeStmt>(st)) {
+      std::set<const ValueDecl*> used;
+      names(rf->getRangeInit(), used);
+      for (const ValueDecl* r : roots)
+        if (r != nullptr && used.contains(r)) held = true;
+    }
+    for (const Stmt* k : st->children()) scan(k);
+  };
+  scan(fd_.getBody());
+  return held;
+}
+
+}  // namespace pork::ctranslate

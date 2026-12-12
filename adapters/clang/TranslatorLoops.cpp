@@ -1,0 +1,1208 @@
+// The translation to C: search rounds, loops, range for, element addresses, copies, locals, havoc, dispatch, returned values.
+#include "Translator.hpp"
+
+using namespace clang;
+
+namespace pork::ctranslate {
+
+Translator::Root Translator::writeRoot(const Expr* e, const std::set<const VarDecl*>& local) const {
+  // A temporary is the round's own, unless it can reach something else
+  // (`this`, a pointer, a span over outer data).
+  auto temporary = [&](const Expr* t) {
+    return t->isPRValue() && !t->getType()->isPointerType() && roundLocalType(t->getType()) ? Root::local
+                                                                                              : Root::outer;
+  };
+  for (;;) {
+    e = e->IgnoreParenImpCasts();
+    if (isa<CXXThisExpr>(e)) return Root::outer;
+    if (const auto* d = dyn_cast<DeclRefExpr>(e)) {
+      const auto* v = dyn_cast<VarDecl>(d->getDecl());
+      return v != nullptr && local.contains(v) ? Root::local : Root::outer;
+    }
+    if (const auto* m = dyn_cast<MemberExpr>(e)) {
+      if (m->isArrow()) return Root::outer;
+      e = m->getBase();
+      continue;
+    }
+    if (const auto* a = dyn_cast<ArraySubscriptExpr>(e)) {
+      if (!a->getBase()->IgnoreParenImpCasts()->getType()->isArrayType() &&
+          !isa<ImplicitCastExpr>(a->getBase()->IgnoreParens()))
+        return Root::outer;
+      const auto* decay = dyn_cast<ImplicitCastExpr>(a->getBase()->IgnoreParens());
+      if (decay == nullptr || decay->getCastKind() != CK_ArrayToPointerDecay) return Root::outer;
+      e = decay->getSubExpr();
+      continue;
+    }
+    if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(e)) {
+      OverloadedOperatorKind k = oc->getOperator();
+      if ((k == OO_Subscript || k == OO_Star || k == OO_Arrow) && oc->getNumArgs() >= 1) {
+        e = oc->getArg(0);
+        continue;
+      }
+      return temporary(e);
+    }
+    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(e)) {
+      const CXXMethodDecl* md = mc->getMethodDecl();
+      if (md != nullptr && md->getParent()->isInStdNamespace() && accessorName(memberName(*md))) {
+        e = mc->getImplicitObjectArgument();
+        continue;
+      }
+      return temporary(e);
+    }
+    if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(e)) return temporary(m->getSubExpr()->IgnoreImplicit());
+    return temporary(e);
+  }
+}
+
+bool Translator::accessorName(const std::string& name) {
+  return name == "operator[]" || name == "at" || name == "front" || name == "back" || name == "value" ||
+         name == "operator*" || name == "operator->";
+}
+
+// A type a variable of the round may have: it cannot reach anything outside
+// the round that it could write.
+bool Translator::roundLocalType(QualType t, unsigned depth) const {
+  if (depth > 8) return false;
+  if (t->isReferenceType() || t->isPointerType())
+    return t->getPointeeType().isConstQualified() && roundLocalType(t->getPointeeType().getUnqualifiedType(), depth + 1);
+  t = t.getCanonicalType();
+  if (t->isScalarType()) return true;
+  if (const auto* at = dyn_cast<ConstantArrayType>(t.getTypePtr())) return roundLocalType(at->getElementType(), depth + 1);
+  const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+  if (rd == nullptr || !rd->hasDefinition()) return false;
+  if (rd->isInStdNamespace()) {
+    const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd);
+    if (viewSpec(t) != nullptr) return true;
+    if (silverSpanSpec(t) != nullptr)
+      return spec != nullptr && spec->getTemplateArgs().size() >= 1 &&
+             spec->getTemplateArgs()[0].getKind() == TemplateArgument::Type &&
+             spec->getTemplateArgs()[0].getAsType().isConstQualified();
+    if (spec == nullptr) return false;
+    static const std::set<std::string> owning = {"optional", "vector", "basic_string", "array", "pair",
+                                                 "tuple",    "variant", "deque",       "list",  "forward_list"};
+    if (!owning.contains(spec->getName().str())) return false;
+    for (const TemplateArgument& a : spec->getTemplateArgs().asArray()) {
+      if (a.getKind() == TemplateArgument::Pack) {
+        for (const TemplateArgument& p : a.pack_elements())
+          if (p.getKind() == TemplateArgument::Type && !roundLocalType(p.getAsType(), depth + 1)) return false;
+        continue;
+      }
+      if (a.getKind() != TemplateArgument::Type) continue;
+      QualType at = a.getAsType();
+      // the allocator of a container
+      if (const CXXRecordDecl* ad = at->getAsCXXRecordDecl(); ad != nullptr && ad->isInStdNamespace() &&
+                                                               (ad->getName() == "allocator" || ad->getName() == "char_traits"))
+        continue;
+      if (!roundLocalType(at, depth + 1)) return false;
+    }
+    return true;
+  }
+  for (const CXXBaseSpecifier& b : rd->bases())
+    if (!roundLocalType(b.getType(), depth + 1)) return false;
+  for (const FieldDecl* f : rd->fields())
+    if (f->isMutable() || !roundLocalType(f->getType(), depth + 1)) return false;
+  return true;
+}
+
+// The round (the body) of a search loop; element: the variable of a
+// range-for, declared anew in every round.
+bool Translator::searchRound(const Stmt* body, const VarDecl* element) const {
+  std::set<const VarDecl*> local;
+  if (element != nullptr) local.insert(element);
+  bool ok = true;
+  // A write of the argument a to a parameter of type pt (or as the object
+  // of a member function).
+  auto argumentWrite = [&](QualType pt, const Expr* a) {
+    // Nothing reached through the argument may be written: a callee could
+    // write through a pointer held in a const object.
+    if (!roundLocalType(a->getType().getNonReferenceType().getUnqualifiedType())) {
+      ok = false;
+      return;
+    }
+    if (pt->isPointerType()) {
+      if (pt->getPointeeType().isConstQualified()) return;
+      const Expr* x = a->IgnoreParenImpCasts();
+      if (isa<CXXNullPtrLiteralExpr, GNUNullExpr>(x) || x->isNullPointerConstant(ctx_, Expr::NPC_ValueDependentIsNull))
+        return;
+      const auto* addr = dyn_cast<UnaryOperator>(x);
+      if (addr == nullptr || addr->getOpcode() != UO_AddrOf || writeRoot(addr->getSubExpr(), local) != Root::local)
+        ok = false;
+      return;
+    }
+    if (pt->isRValueReferenceType() || (pt->isLValueReferenceType() && !pt->getPointeeType().isConstQualified()))
+      if (writeRoot(a, local) != Root::local) ok = false;
+  };
+  // depth: loops and switches inside the round (a break there does not
+  // leave this loop); loops: the loops alone (for continue).
+  std::function<void(const Stmt*, unsigned, unsigned, bool)> walk;
+  // Does s (outside nested loops) continue this loop?
+  std::function<bool(const Stmt*, unsigned)> continues = [&](const Stmt* s, unsigned loops) -> bool {
+    if (s == nullptr) return false;
+    if (isa<ContinueStmt>(s)) return loops == 0;
+    bool inner = isa<ForStmt, WhileStmt, DoStmt, CXXForRangeStmt>(s);
+    for (const Stmt* c : s->children())
+      if (continues(c, loops + (inner ? 1 : 0))) return true;
+    return false;
+  };
+  auto leaves = [&](const Stmt* last, unsigned depth) {
+    if (last == nullptr) return false;
+    if (isa<ReturnStmt>(last)) return true;
+    if (isa<BreakStmt>(last)) return depth == 0;
+    if (const auto* e = dyn_cast<Expr>(last)) {
+      const Expr* inner = e;
+      if (const auto* fe = dyn_cast<FullExpr>(inner)) inner = fe->getSubExpr();
+      return isa<CXXThrowExpr>(inner->IgnoreParens());
+    }
+    return false;
+  };
+  walk = [&](const Stmt* s, unsigned depth, unsigned loops, bool leaving) {
+    if (s == nullptr || !ok) return;
+    if (isa<LambdaExpr, GotoStmt, IndirectGotoStmt, LabelStmt, AsmStmt, CoreturnStmt, CoroutineBodyStmt,
+            CoawaitExpr, CoyieldExpr, CXXTryStmt, StmtExpr, CXXNewExpr, CXXDeleteExpr, CXXConstCastExpr>(s)) {
+      ok = false;
+      return;
+    }
+    if (const auto* ds = dyn_cast<DeclStmt>(s)) {
+      for (const Decl* d : ds->decls()) {
+        const auto* v = dyn_cast<VarDecl>(d);
+        if (v == nullptr) continue;
+        if (!v->hasLocalStorage() || !roundLocalType(v->getType())) {
+          ok = false;
+          return;
+        }
+        local.insert(v);
+      }
+      for (const Stmt* c : s->children()) walk(c, depth, loops, leaving);
+      return;
+    }
+    if (const auto* cs = dyn_cast<CompoundStmt>(s)) {
+      bool here = leaving || (cs->size() > 0 && leaves(cs->body_back(), depth) && !continues(cs, 0));
+      for (const Stmt* c : cs->body()) walk(c, depth, loops, here);
+      return;
+    }
+    if (const auto* r = dyn_cast<ReturnStmt>(s)) {
+      walk(r->getRetValue(), depth, loops, true);
+      return;
+    }
+    if (isa<ForStmt, WhileStmt, DoStmt, CXXForRangeStmt>(s)) {
+      for (const Stmt* c : s->children()) walk(c, depth + 1, loops + 1, leaving);
+      return;
+    }
+    if (isa<SwitchStmt>(s)) {
+      for (const Stmt* c : s->children()) walk(c, depth + 1, loops, leaving);
+      return;
+    }
+    if (const auto* is = dyn_cast<IfStmt>(s)) {
+      // `if (c) return e;` without a block: the branch leaves.
+      walk(is->getInit(), depth, loops, leaving);
+      walk(is->getConditionVariableDeclStmt(), depth, loops, leaving);
+      walk(is->getCond(), depth, loops, leaving);
+      walk(is->getThen(), depth, loops, leaving || leaves(is->getThen(), depth));
+      walk(is->getElse(), depth, loops, leaving || leaves(is->getElse(), depth));
+      return;
+    }
+    if (!leaving) {
+      if (const auto* u = dyn_cast<UnaryOperator>(s)) {
+        if (u->isIncrementDecrementOp() && writeRoot(u->getSubExpr(), local) != Root::local) ok = false;
+        if (u->getOpcode() == UO_AddrOf && !u->getType()->getPointeeType().isConstQualified() &&
+            writeRoot(u->getSubExpr(), local) != Root::local)
+          ok = false;
+      }
+      if (const auto* b = dyn_cast<BinaryOperator>(s); b != nullptr && b->isAssignmentOp() &&
+                                                       writeRoot(b->getLHS(), local) != Root::local)
+        ok = false;
+      if (const auto* c = dyn_cast<CallExpr>(s)) {
+        const FunctionDecl* fd = c->getDirectCallee();
+        if (fd == nullptr) {
+          ok = false;
+          return;
+        }
+        unsigned first = 0;
+        const auto* md = dyn_cast<CXXMethodDecl>(fd);
+        if (const auto* mc = dyn_cast<CXXMemberCallExpr>(c)) {
+          const Expr* object = mc->getImplicitObjectArgument();
+          QualType ot = object->getType();
+          if (ot->isPointerType()) ot = ot->getPointeeType();
+          if (!roundLocalType(ot.getNonReferenceType().getUnqualifiedType())) ok = false;
+          if (md != nullptr && !md->isConst() && !md->isStatic() &&
+              !(md->getParent()->isInStdNamespace() && accessorName(memberName(*md))) &&
+              (object->getType()->isPointerType() || writeRoot(object, local) != Root::local))
+            ok = false;
+        } else if (md != nullptr && isa<CXXOperatorCallExpr>(c) && md->isInstance()) {
+          // a member operator: the object is the first argument
+          first = 1;
+          if (!md->isConst() && !(md->getParent()->isInStdNamespace() && accessorName(memberName(*md))) &&
+              c->getNumArgs() > 0 && writeRoot(c->getArg(0), local) != Root::local)
+            ok = false;
+        }
+        for (unsigned i = first; i < c->getNumArgs(); ++i) {
+          unsigned p = i - first;
+          if (p < fd->getNumParams()) {
+            argumentWrite(fd->getParamDecl(p)->getType(), c->getArg(i));
+          } else {
+            QualType at = c->getArg(i)->getType();
+            if (at->isPointerType() && !at->getPointeeType().isConstQualified()) ok = false;
+          }
+        }
+      }
+      if (const auto* ce = dyn_cast<CXXConstructExpr>(s)) {
+        const CXXConstructorDecl* cd = ce->getConstructor();
+        for (unsigned i = 0; i < ce->getNumArgs() && cd != nullptr; ++i)
+          if (i < cd->getNumParams()) argumentWrite(cd->getParamDecl(i)->getType(), ce->getArg(i));
+      }
+    }
+    for (const Stmt* c : s->children()) walk(c, depth, loops, leaving);
+  };
+  walk(body, 0, 0, false);
+  return ok;
+}
+
+// SLV-127: a range-for search loop: the round at any element i < n, or
+// every round went on. A round that goes on is the end of that path (the
+// pass counter is 1 after it); one that leaves by break goes on after the
+// loop, with pass 0.
+Text Translator::searchRange(const CXXForRangeStmt& rf, const std::string& at, const std::string& i, const std::string& decl,
+                 const std::string& n) {
+  TRY(b, branch(rf.getBody()));
+  std::string pass = i + "__pass";
+  std::string out = "{\n" + at + "unsigned long " + i + ";\nunsigned long " + pass + ";\n";
+  out += "if (" + nondet("_Bool") + ") {\n" + i + " = " + nondet("unsigned long") + ";\n";
+  out += at + "__CPROVER_assume(" + i + " < " + n + ");\n";
+  out += "for (" + pass + " = 0ul; " + pass + " < 1ul; " + pass + "++)\n{\n" + decl + b + "}\n";
+  out += "__CPROVER_assume(" + pass + " == 0ul);\n}\n}\n";
+  return out;
+}
+
+std::optional<Translator::SearchFor> Translator::searchFor(const ForStmt& f) const {
+  const auto* ds = dyn_cast_or_null<DeclStmt>(f.getInit());
+  if (ds == nullptr || !ds->isSingleDecl()) return std::nullopt;
+  const auto* k = dyn_cast<VarDecl>(ds->getSingleDecl());
+  if (k == nullptr || k->getInit() == nullptr || k->getType().isVolatileQualified() ||
+      k->getType()->isReferenceType() || !k->getType()->isIntegerType() || k->getType()->isBooleanType())
+    return std::nullopt;
+  const auto* cond = dyn_cast_or_null<BinaryOperator>(f.getCond() ? f.getCond()->IgnoreParenImpCasts() : nullptr);
+  if (cond == nullptr || cond->getOpcode() != BO_LT || refTo(cond->getLHS(), k) == nullptr) return std::nullopt;
+  const Expr* limit = cond->getRHS()->IgnoreParenImpCasts();
+  if (!ctx_.hasSameUnqualifiedType(k->getType(), limit->getType())) return std::nullopt;
+  bool plain = limit->isIntegerConstantExpr(ctx_);
+  if (const auto* d = dyn_cast<DeclRefExpr>(limit); d != nullptr && isa<VarDecl>(d->getDecl()) && d->getDecl() != k)
+    plain = true;
+  if (const auto* mc = dyn_cast<CXXMemberCallExpr>(limit);
+      mc != nullptr && mc->getNumArgs() == 0 && mc->getMethodDecl() != nullptr &&
+      memberName(*mc->getMethodDecl()) == "size" && mc->getMethodDecl()->isConst() &&
+      isPath(mc->getImplicitObjectArgument()))
+    plain = true;
+  if (!plain) return std::nullopt;
+  std::optional<std::uint64_t> step = counterStep(f.getInc(), *k);
+  if (!step || *step != 1) return std::nullopt;
+  if (!searchRound(f.getBody(), nullptr)) return std::nullopt;
+  return SearchFor{k};
+}
+
+// The round at any k in [K0, E), or every round went on (k is gone after
+// the loop: it is declared in it).
+Text Translator::searchLoop(const ForStmt& f, const SearchFor& s, const std::string& at) {
+  TRY(init, stmt(f.getInit()));
+  TRY(c, expr(f.getCond()));
+  TRY(b, branch(f.getBody()));
+  TRY(kt, cType(s.counter->getType()));
+  std::string k = varName(*s.counter);
+  std::string k0 = k + "__0", pass = k + "__pass";
+  std::string out = "{\n" + init + kt + " " + k0 + " = " + k + ";\nunsigned long " + pass + ";\n";
+  out += "if (" + nondet("_Bool") + ") {\n" + k + " = " + nondet(kt) + ";\n";
+  out += at + "__CPROVER_assume(" + k + " >= " + k0 + " && (" + c + "));\n";
+  out += "for (" + pass + " = 0ul; " + pass + " < 1ul; " + pass + "++)\n" + b;
+  out += "__CPROVER_assume(" + pass + " == 0ul);\n}\n}\n";
+  return out;
+}
+
+// En heltalskonstant eller `a.size()` av en std::array. Inte std::size(a):
+// Silver modellerar inte dess resultat exakt.
+std::optional<llvm::APSInt> Translator::constantBound(const Expr* e) const {
+  if (auto c = e->getIntegerConstantExpr(ctx_)) return c;
+  const Expr* of = nullptr;
+  if (const auto* mc = dyn_cast<CXXMemberCallExpr>(e); mc != nullptr && mc->getNumArgs() == 0 &&
+                                                        mc->getMethodDecl()->getName() == "size" &&
+                                                        stdArraySpec(mc->getImplicitObjectArgument()->getType()) != nullptr)
+    of = mc->getImplicitObjectArgument();
+  if (of == nullptr) return std::nullopt;
+  const ConstantArrayType* arr = ownedArray(of->getType());
+  if (arr == nullptr) return std::nullopt;
+  return llvm::APSInt(arr->getSize(), true);
+}
+
+// Varje förekomst av v i kroppen läses bara (en lvalue-till-rvalue-omvandling).
+bool Translator::onlyRead(const VarDecl& v, const Stmt* body) {
+  if (body == nullptr) return true;
+  ParentMap pm(const_cast<Stmt*>(body));
+  std::function<bool(const Stmt*)> ok = [&](const Stmt* s) {
+    if (s == nullptr) return true;
+    if (const auto* le = dyn_cast<LambdaExpr>(s))  // en fångst med referens kan skriva
+      for (const LambdaCapture& c : le->captures())
+        if (c.capturesVariable() && c.getCapturedVar() == &v && c.getCaptureKind() == LCK_ByRef) return false;
+    if (const auto* dr = dyn_cast<DeclRefExpr>(s); dr != nullptr && dr->getDecl() == &v) {
+      const auto* ic = dyn_cast_or_null<ImplicitCastExpr>(pm.getParentIgnoreParens(const_cast<DeclRefExpr*>(dr)));
+      if (ic == nullptr || ic->getCastKind() != CK_LValueToRValue) return false;
+    }
+    return std::ranges::all_of(s->children(), ok);
+  };
+  return ok(body);
+}
+
+// Does the condition use an iterator of a sequence or an associative
+// container (`it != v.end()`)?
+bool Translator::iteratorCondition(const Stmt* s) {
+  if (s == nullptr) return false;
+  if (const auto* e = dyn_cast<Expr>(s); e != nullptr && iterSpec(e->getType()) != nullptr) return true;
+  for (const Stmt* k : s->children())
+    if (iteratorCondition(k)) return true;
+  return false;
+}
+
+// `check` står först i kroppen (continue hoppar inte över den), med
+// loopens #line. Gränsen är kroppens antal varv hos cbmc: --unwind - 1
+// för while, for och range-for, --unwind för do.
+//
+// En loop vars antal varv K står i koden (fixedTrips, range-for över
+// en ägd array) får gränsen K i stället för --unwind - 1, upp till
+// --max-array-unwind. Räknaren finns kvar: räknar pork fel och loopen går
+// fler varv blir det fyndet, aldrig ett bevis. Bevisaren behöver K + 1 varv
+// (markören, programRounds).
+//
+// A loop over a container (container: a range-for over a sequence or an
+// associative container, or a for or while whose condition uses an
+// iterator of one) gets the limit N + G + 1 (PORK_CAP + 1, so it follows
+// the second proof's bound, SLV-119) when that is below --unwind - 1,
+// with an assumption after the check: the prover stops there instead of
+// unwinding to --unwind. The check stays, so a loop that needs more is a
+// finding of the model, never a proof.
+Translator::LoopCounter Translator::loopCounter(const std::string& at, bool doLoop, std::optional<std::uint64_t> trips,
+                        SourceLocation loc, bool container) {
+  std::string n = "pork_ln" + std::to_string(++loops_);
+  unsigned k = options_.unwind;
+  std::uint64_t body = doLoop ? k : (k == 0 ? 0 : k - 1);
+  if (container && !trips && !doLoop && capacity() + 1 < body) {
+    std::string cond = n + " < " + bound() + " + 1ul";
+    std::string msg = std::string(kLoopBoundFailure) + std::to_string(capacity() + 1) +
+                      " iterations (a loop over a container; raise --vector-growth)";
+    return {"unsigned long " + n + " = 0;\n", at + "__CPROVER_assert(" + cond + ", " + quoted(msg) +
+                                                 "); __CPROVER_assume(" + cond + "); " + n + " = " + n + " + 1;\n"};
+  }
+  std::string msg = loopBoundFailure(options_.unwind);
+  std::string marker;
+  if (trips && *trips > body) {
+    if (*trips <= options_.maxArrayUnwind) {
+      body = *trips;
+      msg = loopBoundFailure(static_cast<unsigned>(*trips));
+      marker = std::string(kRoundsMarker) + std::to_string(*trips + 1) + " */\n";
+      unsigned line = loc.isValid() ? sm_.getPresumedLineNumber(sm_.getExpansionLoc(loc)) : 0;
+      out_.assumptions.insert("loop at line " + std::to_string(line) + ": " + std::to_string(*trips) + " iterations");
+    } else {
+      msg = std::string(kLoopBoundFailure) + std::to_string(options_.unwind) +
+            " iterations (raise --unwind or --max-array-unwind)";
+    }
+  }
+  std::string limit = std::to_string(body) + "ul";
+  std::string cond = n + " < " + limit;
+  return {marker + "unsigned long " + n + " = 0;\n",
+          at + "__CPROVER_assert(" + cond + ", " + quoted(msg) + "); " + n + " = " + n + " + 1;\n"};
+}
+
+// SLV-16: cbmc och ESBMC gör en loop utan satser (`while (k != 0) {}`) till
+// ett antagande (cbmc: self-loops-to-assumptions), så att en loop som aldrig
+// slutar blev Silver. En deklaration i kroppen gör den till en vanlig loop.
+std::string Translator::loopBody(const std::string& body) {
+  return "{\n_Bool pork_loop = 1;\n(void)pork_loop;\n" + body + "}\n";
+}
+
+// for (T& x : v) -> indexloop till v.size. Stone garanterar att v är en väg
+// som inte ändras i loopen; x är en pekare till elementet eller en kopia.
+// STN-191: `for (T* p = s; p != e; ++p)` over an array or data(), as Stone
+// permits it: an index loop from s to e with p the address of the element,
+// an observing pointer (the body uses only `*p` and `p->m`). For data()
+// the end is the size (bounded by PORK_CAP, as in a range-for).
+Text Translator::positionLoop(const ForStmt& f, const array_positions::Loop& loop, const std::string& at) {
+  const VarDecl& p = *loop.pointer;
+  std::string x = varName(p);
+  std::string i = x + "__i";
+  TRY(element, positionElement(loop.start, i));
+  QualType pointee = p.getType()->getPointeeType();
+  TRY(ct, cType(pointee.getUnqualifiedType()));
+  std::string decl = std::string(pointee.isConstQualified() ? "const " : "") + ct + " *" + x + " = &" + element + ";\n";
+  observing_.insert(&p);
+  std::string from = loop.start.sized ? std::string("0ul") : std::to_string(loop.start.at) + "ul";
+  std::string to;
+  std::optional<std::uint64_t> trips;
+  if (loop.start.sized) {
+    TRY(a, expr(loop.start.array));
+    to = loop.end.at == 0 ? std::string("0ul") : a + ".size";
+  } else {
+    to = std::to_string(loop.end.at) + "ul";
+    trips = loop.end.at - loop.start.at;
+  }
+  std::string cond = i + " < " + to + (loop.start.sized ? " && " + i + " < " + bound() : std::string());
+  TRY(b, branch(f.getBody()));
+  LoopCounter c = loopCounter(at, false, trips, f.getBeginLoc(), loop.start.sized);
+  std::string hint = trips ? unrollHint(*trips) : std::string();
+  return "{\n" + at + "unsigned long " + i + ";\n" + c.decl + hint + at + "for (" + i + " = " + from + "; " + cond +
+         "; " + i + "++)\n{\n" + c.check + decl + b + "}\n}\n";
+}
+
+Text Translator::rangeFor(const CXXForRangeStmt& rf, const std::string& at) {
+  const Expr* range = rf.getRangeInit();
+  if (QualType lt = rf.getLoopVariable()->getType(); !lt->isReferenceType() && destroys(lt))  // SLV-74
+    return fail("range-for variable whose destruction runs a user-provided destructor (not translated yet)");
+  // SLV-44: en ägd array (variabel, parameter, fält, konstant tabell, rad i
+  // en nästlad array). Antalet varv är N ur typen.
+  if (const ConstantArrayType* arr = ownedArray(range->getType())) {
+    if (!isPath(range)) return fail("range-for over this expression");
+    TRY(v, expr(range));
+    const VarDecl& var = *rf.getLoopVariable();
+    std::string x = varName(var);
+    std::string i = x + "__i";
+    std::string element = v + ".v[" + i + "]";
+    std::string decl;
+    if (const auto* ref = var.getType()->getAs<ReferenceType>()) {
+      TRY(ct, cType(ref->getPointeeType()));
+      decl = std::string(ref->getPointeeType().isConstant(ctx_) ? "const " : "") + ct + " *" + x + " = &" + element +
+             ";\n";
+      pointers_.insert(&var);
+    } else {
+      TRY(ct, cType(var.getType()));
+      decl = ct + " " + x + " = " + element + ";\n";
+    }
+    std::string n = llvm::toString(arr->getSize(), 10, false) + "ul";
+    if (!unrolling_) {
+      if (std::optional<Induction> ind = induction(rf)) {  // SLV-125
+        TRY(proof, inductionRange(rf, *ind, at, i, decl, n));
+        return orUnrolled(proof, rf);
+      }
+      if (roundLocalType(var.getType()) && searchRound(rf.getBody(), &var)) {  // SLV-127
+        TRY(proof, searchRange(rf, at, i, decl, n));
+        return orUnrolled(proof, rf, true);
+      }
+    }
+    TRY(b, branch(rf.getBody()));
+    LoopCounter c = loopCounter(at, false, arr->getSize().getZExtValue(), rf.getBeginLoc());
+    return "{\n" + at + "unsigned long " + i + ";\n" + c.decl + unrollHint(arr->getSize().getZExtValue()) + at +
+           "for (" + i + " = 0; " + i + " < " + n + "; " + i + "++)\n{\n" + c.check + decl + b + "}\n}\n";
+  }
+  if (const auto* as = assocSpec(range->getType())) {  // SLV-58: i nyckelordning
+    if (!assocOrdered(*as)) return fail("range-for over " + assocName(*as) + " (its order is unspecified; not translated yet)");
+    if (!stablePath(range)) return fail("range-for over this expression");
+    TRY(v, expr(range));
+    TRY(name, cType(range->getType().getNonReferenceType().getUnqualifiedType()));
+    std::string h = optionalHelper(name);
+    const VarDecl& var = *rf.getLoopVariable();
+    std::string x = varName(var);
+    std::string i = x + "__i";
+    std::string element = v + ".data[" + i + "]";
+    std::string decl;
+    if (const auto* ref = var.getType()->getAs<ReferenceType>()) {
+      TRY(ct, cType(ref->getPointeeType()));
+      decl = std::string(ref->getPointeeType().isConstant(ctx_) ? "const " : "") + ct + " *" + x + " = &" +
+             element + ";\n";
+      pointers_.insert(&var);
+    } else {
+      TRY(ct, cType(var.getType()));
+      decl = ct + " " + x + " = " + element + ";\n";
+    }
+    TRY(b, branch(rf.getBody()));
+    // Varvräknaren ändrar inget (nycklarna växer strikt, högst size <= N
+    // varv) men låter cbmc se gränsen.
+    std::string cnt = x + "__n";
+    LoopCounter c = loopCounter(at, false, std::nullopt, {}, true);
+    return "{\n" + at + "unsigned long " + i + ", " + cnt + ";\n" + c.decl + at + "for (" + i + " = " + h + "__after(" + v +
+           ", " + bound() + "), " + cnt + " = 0; " + i + " < " + bound() + " && " + cnt + " < " + bound() + "; " + i +
+           " = " + h + "__after(" + v + ", " + i + "), ++" + cnt + ")\n{\n" + c.check + decl + b + "}\n}\n";
+  }
+  if ((!sequenceSpec(range->getType()) || !isPath(range)) && silverSpanParam(range) == nullptr &&
+      silverSpanLocal(range) == nullptr &&
+      (viewSpec(range->getType()) == nullptr || !isPath(range)))
+    return fail("range-for over this expression");
+  TRY(v, expr(range));
+  const VarDecl& var = *rf.getLoopVariable();
+  std::string x = varName(var);
+  std::string i = x + "__i";
+  std::string element = v + ".data[" + i + "]";
+  std::string decl;
+  if (const auto* ref = var.getType()->getAs<ReferenceType>()) {
+    TRY(ct, cType(ref->getPointeeType()));
+    decl = std::string(ref->getPointeeType().isConstant(ctx_) ? "const " : "") + ct + " *" + x + " = &" + element + ";\n";
+    pointers_.insert(&var);
+  } else {
+    TRY(ct, cType(var.getType()));
+    decl = ct + " " + x + " = " + element + ";\n";
+  }
+  if (!unrolling_) {
+    if (std::optional<Induction> ind = induction(rf)) {  // SLV-125
+      TRY(proof, inductionRange(rf, *ind, at, i, decl, v + ".size"));
+      return orUnrolled(proof, rf);
+    }
+    if (roundLocalType(var.getType()) && searchRound(rf.getBody(), &var)) {  // SLV-127
+      TRY(proof, searchRange(rf, at, i, decl, v + ".size"));
+      return orUnrolled(proof, rf, true);
+    }
+  }
+  TRY(b, branch(rf.getBody()));
+  LoopCounter c = loopCounter(at, false, std::nullopt, {}, sequenceSpec(range->getType()) != nullptr);
+  return "{\n" + at + "unsigned long " + i + ";\n" + c.decl + at + "for (" + i + " = 0; " + i + " < " + v + ".size && " + i +
+         " < " + bound() + "; " + i + "++)\n{\n" + c.check + decl + b + "}\n}\n";
+}
+
+// Loopvillkor. `i < v.size()` (i size_t) får tillägget `&& i < N`
+// (N = --vector-bound). Det följer av v.size <= N och ändrar inget, men
+// när i är känt i varje varv ser cbmc att loopen slutar efter N varv.
+// Annars rullas den ut till --unwind, eftersom storleken är okänd.
+Text Translator::loopCondition(const Expr* cond) {
+  TRY(c, expr(cond));
+  const auto* b = dyn_cast<BinaryOperator>(cond->IgnoreParens());
+  if (b == nullptr || (b->getOpcode() != BO_LT && b->getOpcode() != BO_GT)) return c;
+  const Expr* counter = b->getOpcode() == BO_LT ? b->getLHS() : b->getRHS();
+  const Expr* limit = b->getOpcode() == BO_LT ? b->getRHS() : b->getLHS();
+  if (!isa<DeclRefExpr>(counter->IgnoreParenImpCasts()) || !isVectorSize(limit->IgnoreParenImpCasts())) return c;
+  auto unsignedLong = [&](const Expr* e) {
+    return e->getType().getCanonicalType().getUnqualifiedType() == ctx_.UnsignedLongTy;
+  };
+  if (!unsignedLong(counter) || !unsignedLong(limit)) return c;
+  TRY(i, expr(counter));
+  return "(" + c + ") && (" + i + ") < " + bound();
+}
+
+bool Translator::isVectorSize(const Expr* e) const {
+  const auto* mc = dyn_cast<CXXMemberCallExpr>(e);
+  if (mc == nullptr || mc->getNumArgs() != 0) return false;
+  const CXXMethodDecl* md = mc->getMethodDecl();
+  QualType t = mc->getImplicitObjectArgument()->getType();
+  return md != nullptr && md->getName() == "size" &&
+         (vectorSpec(t) || dequeSpec(t) || silverSpanSpec(t) || viewSpec(t));
+}
+
+// Referens till ett element: (kontrollsats, adress). v[i], v.at(i), front,
+// back i en std::vector, *o / o.value() i en std::optional. Objektet är en
+// väg (Stones lån), så adressen är stabil så länge referensen lever.
+std::expected<std::pair<std::string, std::string>, std::string> Translator::elementAddress(const Expr* e) {
+  // SLV-44: `int& r = a[i]` i en ägd array; kontrollen sitter i indexet.
+  if (const auto* sub = dyn_cast<ArraySubscriptExpr>(e)) {
+    const auto* decay = dyn_cast<ImplicitCastExpr>(sub->getBase()->IgnoreParens());
+    if (decay == nullptr || !isPath(decay->getSubExpr())) return fail("local reference into a temporary");
+    TRY(x, subscript(*sub));
+    return std::pair{std::string(), "&" + x};
+  }
+  const auto* c = dyn_cast<CallExpr>(e);
+  const auto* md = c ? dyn_cast_or_null<CXXMethodDecl>(c->getDirectCallee()) : nullptr;
+  if (md == nullptr || !md->isInstance()) return fail("local reference to this expression is not supported");
+  const Expr* object = nullptr;
+  unsigned first = 0;
+  if (const auto* mc = dyn_cast<CXXMemberCallExpr>(c)) {
+    object = mc->getImplicitObjectArgument();
+  } else {
+    object = c->getArg(0);
+    first = 1;
+  }
+  if (!isPath(object)) return fail("local reference into a temporary");
+  TRY(o, expr(object));
+  std::string member = memberName(*md);
+  unsigned nargs = c->getNumArgs() - first;
+  if (optionalSpec(md->getParent()) && (member == "operator*" || member == "value") && nargs == 0)
+    return std::pair{"__CPROVER_assert(" + o + ".has, " +
+                         quoted("precondition of 'std::optional::" + member + "': has_value()") + "); ",
+                     "&" + o + ".v"};
+  // SLV-113: a reference to the value or the error of a std::expected.
+  if (const auto* xs = expectedSpec(ctx_.getCanonicalTagType(md->getParent())); xs != nullptr && nargs == 0) {
+    bool hasValue = !expectedValue(*xs)->isVoidType();
+    if (hasValue && member == "operator*")
+      return std::pair{check(o + ".has", "precondition of 'std::expected::operator*': has_value()") + "; ",
+                       "&" + o + ".v"};
+    if (hasValue && member == "value")
+      return std::pair{check(o + ".has", "std::expected::value throws std::bad_expected_access: !has_value()",
+                             "std::bad_expected_access") +
+                           "; ",
+                       "&" + o + ".v"};
+    if (member == "error")
+      return std::pair{check("!" + o + ".has", "precondition of 'std::expected::error': !has_value()") + "; ",
+                       "&" + o + ".e"};
+  }
+  if (stdArraySpec(ctx_.getCanonicalTagType(md->getParent())) != nullptr &&
+      (member == "operator[]" || member == "at" || member == "front" || member == "back")) {
+    TRY(x, arrayCall(*c, *md, object, first));
+    return std::pair{std::string(), "&" + x};
+  }
+  // SLV-58: m[k], m.at(k): platsen flyttas aldrig, så adressen är stabil.
+  if (const auto* as = assocSpec(ctx_.getCanonicalTagType(md->getParent()));
+      as != nullptr && (member == "operator[]" || member == "at") && nargs == 1) {
+    TRY(x, assocCall(*c, *md, object, first, *as));
+    return std::pair{std::string(), "&" + x};
+  }
+  if (const auto* seqSpec = sequenceSpec(md->getParent())) {
+    const std::string seq = sequenceName(*seqSpec);
+    if ((member == "front" || member == "back") && nargs == 0)
+      return std::pair{"__CPROVER_assert(" + o + ".size > 0, " + quoted(vectorMessage(seq, member)) + "); ",
+                       "&" + o + ".data[" + (member == "front" ? "0" : o + ".size - 1") + "]"};
+    if ((member == "operator[]" || member == "at") && nargs == 1) {
+      TRY(i, expr(c->getArg(first)));
+      return std::pair{check("(" + i + ") < " + o + ".size", vectorMessage(seq, member),
+                             member == "at" ? "std::out_of_range" : "") + "; ",
+                       "&" + o + ".data[" + i + "]"};
+    }
+  }
+  return fail("local reference to " + displayName(*md) + " is not supported");
+}
+
+// SLV-42: kan det `ref` (bunden till `call`) refererar ändras mellan
+// bindningen och en senare användning av `ref`? Konservativt, i källordning:
+// en skrivning (tilldelning, ++/--, icke-const metod, icke-const
+// referens- eller pekarargument, lambda som fångar med referens) av en rot
+// i anropets objekt eller referensargument; ett anrop av en lambda; och,
+// när en rot ligger utanför funktionen (parameter, *this, referens), varje
+// anrop av användarkod (en port eller kontextreferens kan nå den). En
+// skrivning i en loop som inte innehåller bindningen räknas om ref används
+// någonstans i loopen. Svar: orsaken, eller inget om kopian är samma sak.
+// `const Base& b = d;` som en kopia av basdelen: samma fråga, med d
+// som enda rot.
+std::optional<std::string> Translator::copyChangesMeaning(const VarDecl& ref, const Expr& object) {
+  return copyChangesMeaning(ref, nullptr, &object);
+}
+
+std::optional<std::string> Translator::copyChangesMeaning(const VarDecl& ref, const CallExpr& call) {
+  return copyChangesMeaning(ref, &call, nullptr);
+}
+
+std::optional<std::string> Translator::copyChangesMeaning(const VarDecl& ref, const CallExpr* callp, const Expr* object) {
+  struct Root {
+    const Decl* decl;  // nullptr: *this
+    bool outside;
+  };
+  auto rootOf = [](const Expr* e) -> std::optional<Root> {
+    for (;;) {
+      e = e->IgnoreParenImpCasts();
+      if (const auto* m = dyn_cast<MemberExpr>(e)) {
+        e = m->getBase();
+        continue;
+      }
+      if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(e); oc != nullptr && oc->getNumArgs() > 0 &&
+                                                              (oc->getOperator() == OO_Subscript || oc->getOperator() == OO_Star ||
+                                                               oc->getOperator() == OO_Arrow)) {
+        e = oc->getArg(0);
+        continue;
+      }
+      if (const auto* u = dyn_cast<UnaryOperator>(e); u != nullptr && u->getOpcode() == UO_Deref) {
+        e = u->getSubExpr();
+        continue;
+      }
+      if (isa<CXXThisExpr>(e)) return Root{nullptr, true};
+      if (const auto* dr = dyn_cast<DeclRefExpr>(e))
+        if (const auto* v = dyn_cast<VarDecl>(dr->getDecl()); v != nullptr && v->hasLocalStorage())
+          return Root{v, v->getType()->isReferenceType() || v->getType()->isPointerType()};
+      return std::nullopt;
+    }
+  };
+  std::vector<Root> roots;
+  auto addRoot = [&](const Expr* e) -> bool {
+    auto r = rootOf(e);
+    if (!r) return false;
+    roots.push_back(*r);
+    return true;
+  };
+  if (object != nullptr && !addRoot(object)) return "and it is not a variable or *this";
+  const FunctionDecl* callee = callp != nullptr ? callp->getDirectCallee() : nullptr;
+  if (const auto* mc = dyn_cast_or_null<CXXMemberCallExpr>(callp)) {
+    if (!addRoot(mc->getImplicitObjectArgument())) return "and its object is not a variable or *this";
+  }
+  for (unsigned i = 0; callp != nullptr && i < callp->getNumArgs() && callee != nullptr; ++i) {
+    const CallExpr& call = *callp;
+    unsigned pi = isa<CXXOperatorCallExpr>(call) && isa<CXXMethodDecl>(callee) ? i - 1 : i;
+    if (isa<CXXOperatorCallExpr>(call) && isa<CXXMethodDecl>(callee) && i == 0) {
+      if (!addRoot(call.getArg(0))) return "and its object is not a variable or *this";
+      continue;
+    }
+    if (pi < callee->getNumParams() && callee->getParamDecl(pi)->getType()->isReferenceType() &&
+        !isa<MaterializeTemporaryExpr>(call.getArg(i)->IgnoreParenImpCasts()) && !addRoot(call.getArg(i)))
+      return "and an argument is not a variable";
+  }
+  bool anyOutside = std::ranges::any_of(roots, [](const Root& r) { return r.outside; });
+  auto hits = [&](const Expr* e) {
+    auto r = rootOf(e);
+    if (!r) return true;  // okänt mål: försiktigt
+    return std::ranges::any_of(roots, [&](const Root& x) { return x.decl == r->decl || (x.outside && r->outside); });
+  };
+  struct Event {
+    const Stmt* at;
+    std::vector<const Stmt*> loops;
+    std::string what;
+  };
+  std::vector<Event> writes;
+  std::vector<std::pair<const Stmt*, std::vector<const Stmt*>>> uses;
+  std::vector<const Stmt*> loops;
+  std::vector<const Stmt*> declLoops;
+  bool afterDecl = false;
+  auto userCode = [&](const FunctionDecl* f) { return f == nullptr || !isTrustedCallee(*f, sm_); };
+  std::function<void(const Stmt*)> walk = [&](const Stmt* st) {
+    if (st == nullptr) return;
+    if (const auto* ds = dyn_cast<DeclStmt>(st))
+      for (const Decl* d : ds->decls())
+        if (d == &ref) {
+          afterDecl = true;
+          declLoops = loops;
+        }
+    bool loop = isa<ForStmt, WhileStmt, DoStmt, CXXForRangeStmt>(st);
+    if (loop) loops.push_back(st);
+    for (const Stmt* c : st->children()) walk(c);
+    if (loop) loops.pop_back();
+    auto write = [&](std::string what) { writes.push_back({st, loops, std::move(what)}); };
+    if (const auto* dr = dyn_cast<DeclRefExpr>(st); dr != nullptr && dr->getDecl() == &ref) uses.push_back({st, loops});
+    if (const auto* b = dyn_cast<BinaryOperator>(st); b != nullptr && b->isAssignmentOp() && hits(b->getLHS()))
+      write("and an assignment may change what it refers to");
+    if (const auto* u = dyn_cast<UnaryOperator>(st); u != nullptr && u->isIncrementDecrementOp() && hits(u->getSubExpr()))
+      write("and an increment may change what it refers to");
+    if (const auto* le = dyn_cast<LambdaExpr>(st))
+      for (const LambdaCapture& c : le->captures())
+        if (c.capturesThis() || (c.capturesVariable() && c.getCaptureKind() == LCK_ByRef))
+          write("and a lambda captures what it refers to");
+    const FunctionDecl* f = nullptr;
+    if (const auto* c = dyn_cast<CallExpr>(st)) {
+      f = c->getDirectCallee();
+      if (const auto* md = dyn_cast_or_null<CXXMethodDecl>(f); md != nullptr && md->getParent()->isLambda())
+        write("and a lambda call may change what it refers to");
+      if (const auto* mc = dyn_cast<CXXMemberCallExpr>(c))
+        if (const auto* md = mc->getMethodDecl(); md != nullptr && !md->isConst() && hits(mc->getImplicitObjectArgument()))
+          write("and '" + md->getNameAsString() + "' may change what it refers to");
+      if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(c))
+        if (const auto* md = dyn_cast_or_null<CXXMethodDecl>(f);
+            md != nullptr && md->isInstance() && !md->isConst() && oc->getNumArgs() > 0 && hits(oc->getArg(0)))
+          write("and '" + md->getNameAsString() + "' may change what it refers to");
+      for (unsigned i = 0; i < c->getNumArgs() && f != nullptr; ++i) {
+        unsigned pi = isa<CXXOperatorCallExpr>(c) && isa<CXXMethodDecl>(f) ? i - 1 : i;
+        if (isa<CXXOperatorCallExpr>(c) && isa<CXXMethodDecl>(f) && i == 0) continue;
+        if (pi >= f->getNumParams()) continue;
+        QualType pt = f->getParamDecl(pi)->getType();
+        bool mut = (pt->isReferenceType() || pt->isPointerType()) && !pt->getPointeeType().isConstant(ctx_);
+        if (mut && hits(c->getArg(i))) write("and a call may change what it refers to");
+      }
+      if (anyOutside && userCode(f) && c != callp) write("and a call to user code may change what it refers to");
+    }
+    if (const auto* ce = dyn_cast<CXXConstructExpr>(st); ce != nullptr && anyOutside && userCode(ce->getConstructor()))
+      write("and a constructor may change what it refers to");
+  };
+  walk(fd_.getBody());
+  SourceLocation declAt = ref.getBeginLoc();
+  auto before = [&](const Stmt* a, const Stmt* b) {
+    return sm_.isBeforeInTranslationUnit(a->getBeginLoc(), b->getBeginLoc());
+  };
+  auto atOrAfterDecl = [&](const Stmt* a) { return !sm_.isBeforeInTranslationUnit(a->getBeginLoc(), declAt); };
+  for (const Event& w : writes) {
+    bool afterBinding = atOrAfterDecl(w.at);
+    for (const auto& [u, uloops] : uses) {
+      if (afterBinding && before(w.at, u)) return w.what + " while it is used later";
+      // En loop som innehåller skrivningen och en användning men inte
+      // bindningen: nästa varv använder referensen efter skrivningen.
+      for (const Stmt* l : w.loops)
+        if (std::ranges::find(declLoops, l) == declLoops.end() && std::ranges::find(uloops, l) != uloops.end())
+          return w.what + " in a loop that uses it";
+    }
+  }
+  return std::nullopt;
+}
+
+Text Translator::local(const VarDecl& vd) {
+  std::string name = varName(vd);
+  const Expr* init = vd.getInit();
+  // En statisk lokal konstant (STN-75) läses genom sitt värde (constantVar).
+  if (vd.isStaticLocal()) {
+    if (vd.getType().isConstant(ctx_) && vd.evaluateValue() != nullptr) return std::string();
+    return fail("static local '" + name + "'");
+  }
+  if (init == nullptr) {
+    // Skalär utan initierare: Stone har visat att den tilldelas före varje
+    // läsning (clangs analys), så värdet i C (godtyckligt för cbmc) läses aldrig.
+    QualType t = vd.getType();
+    // SLV-97: en array av skalärer som Stone har visat skrivs helt
+    // före varje läsning (en loop som fyller den, en utparameter) börjar med
+    // ett godtyckligt värde, aldrig ett oinitierat C-objekt.
+    if (const auto* at = ctx_.getAsConstantArrayType(t);
+        at != nullptr && (at->getElementType()->isIntegralOrEnumerationType() || at->getElementType()->isRealFloatingType())) {
+      TRY(ct, cType(t));
+      return ct + " " + name + " = " + nondet(ct) + ";\n";
+    }
+    if (t->isReferenceType() || t->isPointerType() || !(t->isIntegralOrEnumerationType() || t->isRealFloatingType()))
+      return fail("uninitialized local '" + name + "'");
+    TRY(ct, cType(t));
+    return ct + " " + name + ";\n";
+  }
+  if (const CXXRecordDecl* rd = vd.getType()->getAsCXXRecordDecl(); rd != nullptr && rd->isLambda()) {
+    const auto* le = dyn_cast<LambdaExpr>(init->IgnoreImplicit());
+    if (le == nullptr) return fail("lambda variable '" + name + "'");
+    lambdaVars_[&vd] = le;
+    std::string out;  // kopiorna tas nu
+    for (const LambdaCapture& cap : le->captures()) {
+      if (cap.getCaptureKind() == LCK_ByRef) continue;
+      const auto* cv = llvm::cast<VarDecl>(cap.getCapturedVar());
+      TRY(ct, cType(cv->getType().getNonReferenceType()));
+      std::string n = varName(*cv);
+      out += ct + " " + name + "__" + n + " = " + (pointers_.contains(cv) ? "(*" + n + ")" : n) + ";\n";
+    }
+    return out;
+  }
+  if (vd.getType()->isPointerType()) return getIf(vd);
+  if (iterSpec(vd.getType()) != nullptr) {  // SLV-48: ett index
+    auto it = iterOf(init);
+    if (!it) return std::unexpected(it.error());
+    iters_[&vd] = it->container;
+    return "unsigned long " + name + " = " + it->index + ";\n";
+  }
+  if (const auto* ref = vd.getType()->getAs<ReferenceType>()) {
+    QualType t = ref->getPointeeType();
+    TRY(ct, cType(t));
+    const Expr* target = strip(init);
+    if (isa<MaterializeTemporaryExpr>(target)) {  // livslängden förlängs: ett värde
+      TRY(x, expr(target));
+      return ct + " " + name + " = " + x + ";\n";
+    }
+    std::string decl = std::string(t.isConstant(ctx_) ? "const " : "") + ct + " *" + name + " = ";
+    // Egen funktion som returnerar const T&: C-funktionen ger värdet, så
+    // referensen blir en kopia. Det är samma program bara om det den
+    // refererar inte kan ändras mellan bindningen och en senare användning
+    // (SLV-42; Stone kräver det inte, lånemodellen ser bara döda lån).
+    if (const auto* call = dyn_cast<CallExpr>(target)) {
+      const FunctionDecl* callee = call->getDirectCallee();
+      if (callee != nullptr && t.isConstant(ctx_) && callee->getReturnType()->isLValueReferenceType() &&
+          !isTrustedCallee(*callee, sm_)) {
+        if (auto why = copyChangesMeaning(vd, *call))
+          return fail("const reference '" + vd.getNameAsString() + "' to the result of '" +
+                      callee->getNameAsString() + "' would be a copy in C, " + *why);
+        TRY(x, expr(target));
+        return "const " + ct + " " + name + " = " + x + ";\n";
+      }
+    }
+    // `const Base& b = d;` med d av en härledd klass: en kopia av
+    // basdelen (SLV-46, som ett const Base&-argument). Det är samma program
+    // bara om inget kan ändra d medan b används; lånemodellen kräver det
+    // inte (`d.n = 3; return b.n;` är Stone), så som för SLV-42.
+    if (const auto* bc = dyn_cast<ImplicitCastExpr>(target);
+        bc != nullptr && t.isConstant(ctx_) &&
+        (bc->getCastKind() == CK_UncheckedDerivedToBase || bc->getCastKind() == CK_DerivedToBase)) {
+      if (auto why = copyChangesMeaning(vd, *bc->getSubExpr()))
+        return fail("const reference '" + vd.getNameAsString() + "' to a base would be a copy in C, " + *why);
+      TRY(x, baseCopy(*bc, *bc->getSubExpr(), true));
+      return "const " + ct + " " + name + " = " + x + ";\n";
+    }
+    if (!isa<DeclRefExpr, MemberExpr, UnaryOperator>(target)) {
+      auto e = elementAddress(target);
+      if (!e) return std::unexpected(e.error());
+      pointers_.insert(&vd);
+      return e->first + decl + e->second + ";\n";
+    }
+    TRY(a, address(target));
+    pointers_.insert(&vd);
+    return decl + a + ";\n";
+  }
+  TRY(ct, cType(vd.getType()));
+  TRY(x, expr(init));
+  return ct + " " + name + " = " + x + ";\n";
+}
+
+// T* x = std::get_if<A>(&v) -> T *x = v.index == k ? &v.u.ak : 0;
+// Returtypen i C: `const T&` som värde, `const T*` som nullableStruct.
+// Nya godtyckliga (giltiga) värden för det ett anrop kan ändra i `target`
+// (ett C-lvalue av typen t). `writable`: värdena själva; kontextreferensernas
+// mål alltid (utom const T&), pekarna i structen aldrig.
+// Ett godtyckligt värde av C-typen ct: ett anrop av en funktion utan kropp
+// med prefixet __VERIFIER_nondet_. cbmc och ESBMC ger ett eget godtyckligt
+// värde per anrop, fast mellan läsningar av variabeln, utan varningen
+// "no body". Indata är aldrig oinitierade variabler: att läsa en sådan är
+// odefinierat beteende i C.
+std::string Translator::nondet(const std::string& ct) {
+  std::string type = ct;
+  for (std::string::size_type at; (at = type.find("const ")) != std::string::npos;) type.erase(at, 6);
+  std::string fn = "__VERIFIER_nondet_pork_" + mangled(type);
+  out_.decls.emplace_back(fn, type + " " + fn + "(void);\n");
+  return fn + "()";
+}
+
+std::string Translator::mangled(const std::string& ct) {
+  std::string out;
+  for (char c : ct) out += std::isalnum(static_cast<unsigned char>(c)) ? c : '_';
+  return out;
+}
+
+// Har en egen klass ett referensfält, direkt eller i ett fält som är en egen
+// klass? En referens byter aldrig mål: ett nytt värde för hela objektet
+// (och assumeValid, som pekar referensen på ett eget objekt i blocket)
+// vore fel och dinglar efter blocket.
+bool Translator::hasRefFields(const CXXRecordDecl* rd, int depth) {
+  if (rd == nullptr || !rd->hasDefinition() || depth > 16 || sequenceSpec(rd) || optionalSpec(rd) || variantSpec(rd))
+    return false;
+  // Ett fält av std-typ: dess C-struct är porks modell, inte fälten i libstdc++.
+  if (depth > 0 && sm_.isInSystemHeader(rd->getDefinition()->getLocation())) return false;
+  for (const FieldDecl* f : allFields(*rd->getDefinition()))
+    if (f->getType()->isReferenceType() ||
+        hasRefFields(f->getType().getCanonicalType()->getAsCXXRecordDecl(), depth + 1))
+      return true;
+  return false;
+}
+
+// new values for the elements of a std::span<T> (at most the model's
+// capacity of them: a span has at most that many, SLV-67).
+Text Translator::havocSpan(const ClassTemplateSpecializationDecl& spec, const std::string& target) {
+  QualType et = spanElement(spec);
+  TRY(ect, cType(et));
+  std::string k = "pork_hk" + std::to_string(++loops_), h = "pork_h" + std::to_string(loops_);
+  std::string check;
+  if (!spanExtent(spec))
+    check = "__CPROVER_assert(" + target + ".size <= " + bound() + ", " +
+            quoted("a std::span<T> whose elements get new values has at most --vector-bound + --vector-growth elements") +
+            ");\n";
+  return check + "for (unsigned long " + k + " = 0; " + k + " < " + target + ".size && " + k + " < " + bound() + "; ++" + k +
+         ") {\n  " + ect + " " + h + " = " + nondet(ect) + ";\n" + assumeValid(et, h) + "  " + target + ".data[" + k +
+         "] = " + h + ";\n}\n";
+}
+
+Text Translator::havocInto(QualType t, const std::string& target, bool writable) {
+  t = t.getCanonicalType().getUnqualifiedType();
+  const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+  bool hasRefs = hasRefFields(rd);
+  if (!hasRefs) {
+    if (!writable) return std::string();
+    TRY(ct, cType(t));
+    std::string h = "pork_h" + std::to_string(++loops_);
+    return "{\n  " + ct + " " + h + " = " + nondet(ct) + ";\n" + assumeValid(t, h) + "  " + target + " = " + h + ";\n}\n";
+  }
+  std::string out;
+  for (const FieldDecl* f : allFields(*rd->getDefinition())) {
+    std::string field = target + "." + f->getNameAsString();
+    if (const auto* ref = f->getType()->getAs<LValueReferenceType>()) {
+      QualType pt = ref->getPointeeType();
+      const CXXRecordDecl* prd = pt->getAsCXXRecordDecl();
+      if (prd != nullptr && prd->hasDefinition() && prd->getDefinition()->isPolymorphic()) continue;  // port
+      TRY(h, havocInto(pt, "(*" + field + ")", !pt.isConstant(ctx_)));
+      out += h;
+    } else if (writable) {
+      TRY(h, havocInto(f->getType(), field, true));
+      out += h;
+    }
+  }
+  return out;
+}
+
+// Ett dispatchande anrop (SLV-34): gränssnittskontraktets kontraktsversion
+// (förvillkoret kontrolleras, eftervillkoret antas, T&-argument får nya
+// värden), sedan nya värden för allt utanför funktionen som implementationen
+// kan nå (STN-54): *this, kontexten och referensparametrarna. Saknas
+// kontraktet: "no contract for 'I::f (interface contract)'".
+Text Translator::dispatchCall(const CallExpr& c, const CXXMethodDecl& md, unsigned first) {
+  std::string name = interfaceContractName(md);
+  out_.contracts.emplace(name, displayName(md) + " (interface contract)");
+  out_.externals.emplace(name, std::string());
+  TRY(it, cType(ctx_.getCanonicalTagType(md.getParent())));
+  std::string ret = "void";
+  if (!md.getReturnType()->isVoidType()) {
+    if (md.getReturnType()->isPointerType()) return fail("dispatching call returning a pointer");
+    TRY(r, cType(md.getReturnType().getNonReferenceType()));
+    ret = r;
+  }
+  std::string plist = md.isConst() ? it : it + "*";
+  for (const ParmVarDecl* p : md.parameters()) {
+    QualType t = p->getType();
+    // the implementation may write through a std::span<T>; the havoc
+    // below covers references only.
+    if (const auto* ss = silverSpanSpec(t.getNonReferenceType()); ss != nullptr && writableSpan(*ss))
+      return fail("dispatching call with a std::span<T> parameter (not translated yet)");
+    bool pointer = viaPointer(t, &md);
+    if (const auto* ref = t->getAs<LValueReferenceType>()) t = ref->getPointeeType();
+    TRY(ct, cType(t));
+    plist += ", " + ct + (pointer ? "*" : "");
+  }
+  out_.decls.emplace_back("proto:" + name, ret + " " + name + "(" + plist + ");\n");
+
+  std::string k = std::to_string(++loops_);
+  std::string selfArg = md.isConst() ? "((" + it + "){0})" : "&pork_if" + k;
+  std::string args = selfArg;
+  for (unsigned i = first; i < c.getNumArgs(); ++i) {
+    unsigned pi = i - first;
+    if (pi >= md.getNumParams()) return fail("variadic call");
+    QualType pt = md.getParamDecl(pi)->getType();
+    if (const StringLiteral* lit = stringLiteralArg(c.getArg(i), pt)) {
+      args += ", " + cStringLiteral(*lit);
+    } else if (viaPointer(pt, &md)) {
+      TRY(a, pointerArgument(pt, c.getArg(i)));
+      args += ", " + a;
+    } else {
+      TRY(a, expr(c.getArg(i)));
+      args += ", " + a;
+    }
+  }
+  std::string havoc;
+  if (self_ == Self::constPointer) {  // som const std::string& nedan (SLV-59)
+    QualType st = ctx_.getCanonicalTagType(llvm::cast<CXXMethodDecl>(fd_).getParent());
+    TRY(ct, cType(st));
+    shadows_.emplace("pork_sh_self", "  " + ct + " pork_sh_self = *self;\n");
+    TRY(h, havocInto(st, "pork_sh_self", true));
+    havoc += h + "  self = &pork_sh_self;\n";
+  } else if (self_ != Self::none) {
+    TRY(h, havocInto(ctx_.getCanonicalTagType(llvm::cast<CXXMethodDecl>(fd_).getParent()),
+                     self_ == Self::pointer ? "(*self)" : "self", true));
+    havoc += h;
+  }
+  for (unsigned i = 0; i < fd_.getNumParams(); ++i) {
+    const ParmVarDecl* p = fd_.getParamDecl(i);
+    if (!p->getType()->isReferenceType()) continue;
+    bool pointer = pointers_.contains(p);
+    QualType pt = p->getType().getNonReferenceType();
+    if (pointer && pt.isConstant(ctx_)) {
+      // const std::string& (SLV-59): anroparens objekt ändras inte, som när
+      // parametern var en kopia; parametern pekar efteråt på en egen
+      // godtycklig kopia. Ingen vy in i den lever över anropet (Stone, STN-54).
+      std::string n = varName(*p, i), sh = "pork_sh_" + n;
+      TRY(ct, cType(pt.getUnqualifiedType()));
+      shadows_.emplace(sh, "  " + ct + " " + sh + " = *" + n + ";\n");
+      TRY(h, havocInto(pt, sh, true));
+      havoc += h + "  " + n + " = &" + sh + ";\n";
+      continue;
+    }
+    TRY(h, havocInto(pt, pointer ? "(*" + varName(*p, i) + ")" : varName(*p, i), true));
+    havoc += h;
+  }
+  std::string pre = md.isConst() ? "" : it + " pork_if" + k + " = {0}; ";
+  std::string call = name + "(" + args + ")";
+  // På en rad, så att resten av uttrycket (`s.scale(x) + 1`) behåller
+  // sin #line (havoc har inga #line-rader).
+  std::ranges::replace(havoc, '\n', ' ');
+  if (ret == "void") return "({ " + pre + call + "; " + havoc + " })";
+  return "({ " + pre + ret + " pork_dr" + k + " = " + call + "; " + havoc + " pork_dr" + k + "; })";
+}
+
+bool Translator::returnsOwnClass(const FunctionDecl& fd) {
+  const auto* md = dyn_cast<CXXMethodDecl>(&fd);
+  if (md == nullptr) return false;
+  const ASTContext& ctx = md->getASTContext();
+  return ctx.hasSameType(md->getReturnType().getNonReferenceType().getUnqualifiedType().getCanonicalType(),
+                         ctx.getCanonicalTagType(md->getParent()));
+}
+
+// SLV-50: C-typen för en observerande pekare, "const struct T *".
+Text Translator::pointerCType(QualType t) {
+  QualType pointee = t->getPointeeType();
+  TRY(ct, cType(pointee.getUnqualifiedType()));
+  return std::string(pointee.isConstQualified() ? "const " : "") + ct + " *";
+}
+
+Text Translator::returnCType() {
+  QualType rt = returnOf_->getReturnType();
+  if (rt->isPointerType()) return nullableStruct(rt->getPointeeType());
+  // SLV-41: T& in i *this (STN-76) är en väg som anroparen skriver genom;
+  // ett returnerat värde vore inte samma program. (`return *this` som C&,
+  // STN-73, översätts redan.)
+  if (const auto* ref = rt->getAs<LValueReferenceType>(); ref != nullptr && !ref->getPointeeType().isConstant(ctx_) &&
+      !returnsOwnClass(*returnOf_))
+    return fail("return type " + rt.getAsString() + " (a non-const reference, not translated yet)");
+  return cType(rt.getNonReferenceType());
+}
+
+// `const T*` som returvärde (Stone: null eller ett lån in i *this/en
+// const&-parameter): `struct { _Bool has; T v; }`. En const&-parameter är
+// en kopia i C, så en C-pekare in i den skulle hänga; värdet är detsamma
+// eftersom lånet hindrar ändringar medan anroparen använder pekaren.
+Text Translator::nullableStruct(QualType pointee) {
+  TRY(vt, cType(pointee));
+  std::string name = "struct np_" + ident(vt) + "_" + hash8(pointee.getCanonicalType().getUnqualifiedType().getAsString());
+  if (types_.insert(name).second) out_.decls.emplace_back(name, name + " {\n  _Bool has;\n  " + vt + " v;\n};\n");
+  return name;
+}
+
+Text Translator::returnValue(const Expr* e) {
+  QualType rt = returnOf_->getReturnType();
+  if (!rt->isPointerType()) return expr(e);
+  if (returnOf_ != &fd_) return fail("pointer returned from a lambda (not translated yet)");
+  TRY(st, nullableStruct(rt->getPointeeType()));
+  std::string none = "((" + st + "){0})";
+  if (e->isNullPointerConstant(ctx_, Expr::NPC_ValueDependentIsNotNull) != Expr::NPCK_NotNull) return none;
+  const Expr* x = e->IgnoreParenImpCasts();
+  if (const auto* w = dyn_cast<ExprWithCleanups>(x)) x = w->getSubExpr()->IgnoreParenImpCasts();
+  if (const auto* dr = dyn_cast<DeclRefExpr>(x)) {
+    const auto* vd = dyn_cast<VarDecl>(dr->getDecl());
+    if (vd == nullptr || (!nullables_.contains(vd) && !observing_.contains(vd)))
+      return fail("returned pointer is not a get_if pointer");
+    std::string n = varName(*vd);
+    return "(" + n + " ? ((" + st + "){1, *" + n + "}) : " + none + ")";
+  }
+  if (const auto* c = dyn_cast<CallExpr>(x); c != nullptr && c->getDirectCallee() != nullptr) {
+    if (c->getDirectCallee()->getQualifiedNameAsString() == "std::get_if") {
+      auto slot = getIfSlot(*c, rt->getPointeeType());
+      if (!slot) return std::unexpected(slot.error());
+      return "(" + slot->first + " ? ((" + st + "){1, " + slot->second + "}) : " + none + ")";
+    }
+    return expr(c);  // en annan funktion som returnerar samma struct
+  }
+  return fail("returned pointer");
+}
+
+// std::get_if<A>(&v): (villkor, alternativets lvalue).
+std::expected<std::pair<std::string, std::string>, std::string> Translator::getIfSlot(const CallExpr& c, QualType pointee) {
+  const auto* u = c.getNumArgs() == 1 ? dyn_cast<UnaryOperator>(c.getArg(0)->IgnoreParenImpCasts()) : nullptr;
+  if (u == nullptr || u->getOpcode() != UO_AddrOf) return fail("std::get_if without &");
+  const Expr* object = u->getSubExpr();
+  const auto* spec = variantSpec(object->getType());
+  if (spec == nullptr || !isPath(object)) return fail("std::get_if on this expression");
+  auto k = altIndex(*spec, pointee);
+  if (!k) return std::unexpected(k.error());
+  TRY(v, expr(object));
+  std::string slot = std::to_string(*k);
+  return std::pair{v + ".index == " + slot + "ul", v + ".u.a" + slot};
+}
+
+Text Translator::getIf(const VarDecl& vd) {
+  // `const T* x = f(...)`, f returnerar const T* (nullableStruct): värdet i
+  // en dold lokal, x pekar in i den (eller är null), som en get_if-pekare.
+  // STN-175: `const char* w = e.what();` is an observing pointer.
+  if (!caught_.empty() && caughtWhat(vd.getInit()->IgnoreParenImpCasts()) != nullptr) {
+    TRY(pt, pointerCType(vd.getType()));
+    TRY(x, expr(vd.getInit()));
+    observing_.insert(&vd);
+    return pt + varName(vd) + " = " + x + ";\n";
+  }
+  const auto* uget = dyn_cast<CXXMemberCallExpr>(vd.getInit()->IgnoreParenImpCasts());
+  if (uget != nullptr && uget->getMethodDecl() != nullptr &&
+      uniqueSpec(ctx_.getCanonicalTagType(uget->getMethodDecl()->getParent())) != nullptr) {
+    // SLV-57: p.get() är en observerande pekare in i p (eller null).
+    TRY(pt, pointerCType(vd.getType()));
+    TRY(x, expr(vd.getInit()));
+    observing_.insert(&vd);
+    return pt + varName(vd) + " = " + x + ";\n";
+  }
+  if (const auto* call = dyn_cast<CallExpr>(vd.getInit()->IgnoreParenImpCasts());
+      call != nullptr && call->getDirectCallee() != nullptr &&
+      call->getDirectCallee()->getQualifiedNameAsString() != "std::get_if") {
+    QualType pointee = vd.getType()->getPointeeType();
+    TRY(st, nullableStruct(pointee));
+    TRY(ct, cType(pointee));
+    TRY(x, expr(call));
+    std::string n = varName(vd), hidden = "pork_np_" + n;
+    nullables_.insert(&vd);
+    return st + " " + hidden + " = " + x + ";\nconst " + ct + " *" + n + " = " + hidden + ".has ? &" + hidden +
+           ".v : 0;\n";
+  }
+  const auto* c = dyn_cast<CallExpr>(vd.getInit()->IgnoreImplicit());
+  // SLV-50: en observerande lokal pekare (&x, nullptr, en annan pekare, ?:).
+  if (c == nullptr) {
+    TRY(pt, pointerCType(vd.getType()));
+    TRY(x, expr(vd.getInit()));
+    observing_.insert(&vd);
+    return pt + varName(vd) + " = " + x + ";\n";
+  }
+  const auto* u = c && c->getNumArgs() == 1 ? dyn_cast<UnaryOperator>(c->getArg(0)->IgnoreParenImpCasts()) : nullptr;
+  if (u == nullptr || u->getOpcode() != UO_AddrOf) return fail("pointer variable '" + varName(vd) + "'");
+  const Expr* object = u->getSubExpr();
+  const auto* spec = variantSpec(object->getType());
+  if (spec == nullptr || !isPath(object)) return fail("std::get_if on this expression");
+  QualType pointee = vd.getType()->getPointeeType();
+  auto k = altIndex(*spec, pointee);
+  if (!k) return std::unexpected(k.error());
+  TRY(ct, cType(pointee));
+  TRY(v, expr(object));
+  nullables_.insert(&vd);
+  std::string slot = std::to_string(*k);
+  return std::string(pointee.isConstant(ctx_) ? "const " : "") + ct + " *" + varName(vd) + " = " + v +
+         ".index == " + slot + "ul ? &" + v + ".u.a" + slot + " : 0;\n";
+}
+
+}  // namespace pork::ctranslate

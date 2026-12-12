@@ -1,0 +1,1371 @@
+// The translation to C: statements, try, loop trips, induction.
+#include "Translator.hpp"
+
+using namespace clang;
+
+namespace pork::ctranslate {
+
+// --- Satser ---------------------------------------------------------------
+// Meddelanden (SLV-106): källtexten inom '' på en
+// rad, förkortad till 40 tecken, och platsen som "fil:rad" (filnamnet utan
+// katalog, som bevisarens platser).
+std::string Translator::quotedSource(SourceRange range) {
+  CharSourceRange r = clang::Lexer::makeFileCharRange(CharSourceRange::getTokenRange(range), sm_, ctx_.getLangOpts());
+  std::string text = clang::Lexer::getSourceText(r, sm_, ctx_.getLangOpts()).str();
+  std::string flat;
+  for (char ch : text) {
+    bool space = ch == ' ' || ch == '\n' || ch == '\t' || ch == '\r';
+    if (space && (flat.empty() || flat.back() == ' ')) continue;
+    flat += space ? ' ' : ch;
+  }
+  while (!flat.empty() && flat.back() == ' ') flat.pop_back();
+  if (flat.size() > 40) flat = flat.substr(0, 37) + "...";
+  return "'" + flat + "'";
+}
+
+std::string Translator::where(SourceLocation loc) {
+  PresumedLoc p = sm_.getPresumedLoc(sm_.getExpansionLoc(loc));
+  if (p.isInvalid()) return "an unknown place";
+  return llvm::sys::path::filename(p.getFilename()).str() + ":" + std::to_string(p.getLine());
+}
+
+// Uttryckets text i källan (för meddelanden), också inne i ett makroargument.
+std::string Translator::sourceText(const Expr& e) {
+  CharSourceRange r = clang::Lexer::makeFileCharRange(CharSourceRange::getTokenRange(e.getSourceRange()), sm_,
+                                                      ctx_.getLangOpts());
+  return clang::Lexer::getSourceText(r, sm_, ctx_.getLangOpts()).str();
+}
+
+std::string Translator::lineOf(SourceLocation loc) {
+  PresumedLoc p = sm_.getPresumedLoc(sm_.getExpansionLoc(loc));
+  if (p.isInvalid()) return "";
+  return "#line " + std::to_string(p.getLine()) + " " + quoted(p.getFilename()) + "\n";
+}
+
+// Självtestet att varje sats nås inom modellens gränser
+// (--vector-bound). En markör före satsen, bara i självtestets program
+// (PORK_REACH_<namn>): en markör som inte nås fäller Silver. Inte före
+// block, etiketter, assert eller throw (beviset ska visa att de senare
+// inte nås).
+bool Translator::unreachableCall(const Expr* e) {
+  const auto* c = dyn_cast<CallExpr>(e->IgnoreParenImpCasts());
+  const FunctionDecl* f = c != nullptr ? c->getDirectCallee() : nullptr;
+  return f != nullptr && f->getQualifiedNameAsString() == "std::unreachable";
+}
+
+std::string Translator::reached(const Stmt* s) {
+  s = withoutHints(s);
+  if (s == nullptr || isa<CompoundStmt, NullStmt, SwitchCase>(s)) return "";
+  // SLV-43, STN-175: like a throw, a handler is what the proof may show is
+  // never entered; when it is entered its statements are checked as usual.
+  if (handlerDepth_ > 0) return "";
+  if (assertMacro(s, sm_, ctx_.getLangOpts())) return "";
+  if (const auto* e = dyn_cast<Expr>(s)) {
+    const Expr* inner = e;
+    if (const auto* fe = dyn_cast<FullExpr>(inner)) inner = fe->getSubExpr();
+    if (isa<CXXThrowExpr>(inner->IgnoreParens()) || unreachableCall(inner)) return "";
+  }
+  PresumedLoc p = sm_.getPresumedLoc(sm_.getExpansionLoc(s->getBeginLoc()));
+  if (p.isInvalid()) return "";
+  auto [it, fresh] = reachIds_.try_emplace(s, static_cast<unsigned>(out_.reach.size()));
+  unsigned id = it->second;
+  if (fresh) out_.reach.push_back({p.getLine(), p.getColumn(), harmless(s)});
+  return "#ifdef " + reachMacro(out_.name) + "\n" + lineOf(s->getBeginLoc()) + "__CPROVER_assert(0, " +
+         quoted(std::string(kReachMarker) + " " + out_.name + " " + std::to_string(id)) + ");\n#endif\n";
+}
+
+// SLV-70: en sats som inte kan ge ett körtidsfel: `return;` eller `return`
+// av en konstant utan sidoeffekter, vars värde ryms i returtypen.
+bool Translator::harmless(const Stmt* s) const {
+  const auto* r = dyn_cast<ReturnStmt>(s);
+  if (r == nullptr) return false;
+  const Expr* v = r->getRetValue();
+  if (v == nullptr) return true;
+  if (v->HasSideEffects(ctx_)) return false;
+  Expr::EvalResult outer;
+  if (!v->EvaluateAsRValue(outer, ctx_) || outer.HasSideEffects || outer.HasUndefinedBehavior) return false;
+  if (!outer.Val.isInt()) return outer.Val.isFloat();
+  Expr::EvalResult inner;
+  if (!v->IgnoreParenImpCasts()->EvaluateAsRValue(inner, ctx_) || !inner.Val.isInt()) return false;
+  return llvm::APSInt::isSameValue(inner.Val.getInt(), outer.Val.getInt());
+}
+
+// En gren eller loopkropp: en ensam sats får block, så att markören hör till grenen.
+Text Translator::branch(const Stmt* s) {
+  if (s == nullptr) return std::string();
+  TRY(b, stmt(s));
+  std::string mark = reached(s);
+  return mark.empty() ? b : "{\n" + mark + b + "}\n";
+}
+
+// STN-170 (Silver): en utskriftssats har inget eget körtidsfel. Det som
+// skrivs är ingenting i programmets data; argumenten utvärderas och bevisas
+// som andra uttryck (SLV-108: `({ int d = (w * h); ... })`). Att skrivningen lyckas och inte
+// kastar (std::println: std::system_error) ingår i antagandet `output ...`
+// och i betron på std::println. Inte en std::ostream&-parameter eller en
+// egen inserterare än. nullopt: ingen utskriftssats.
+std::optional<Text> Translator::outputStatement(const Expr* e) {
+  e = e->IgnoreParenImpCasts();
+  std::vector<const Expr*> values;
+  if (insertionStep(e) != nullptr) {
+    std::string stream = insertionStream(e);
+    if (stream.empty()) return std::nullopt;
+    if (stream == "std::ostream&")
+      return Text(fail("output to a std::ostream& parameter is not translated yet (STN-170)"));
+    if (stream == "std::iostream&")
+      return Text(fail("output to a std::iostream& parameter is not translated yet (STN-171)"));
+    if (stream == "std::ofstream" || stream == "std::ostringstream" || stream == "std::stringstream" ||
+        stream == "std::fstream")
+      return Text(fail("output to a local " + stream + " is not translated yet (STN-170)"));
+    for (const Expr* x = e; const CXXOperatorCallExpr* oc = insertionStep(x->IgnoreParenImpCasts());
+         x = oc->getArg(0)) {
+      const FunctionDecl* fd = oc->getDirectCallee();
+      if (!sm_.isInSystemHeader(fd->getLocation()))
+        return Text(fail("a user inserter '" + displayName(*fd) + "' is not translated yet (STN-170)"));
+      values.push_back(oc->getArg(1));
+    }
+    std::reverse(values.begin(), values.end());
+  } else if (const auto* call = dyn_cast<CallExpr>(e)) {
+    const FunctionDecl* fd = call->getDirectCallee();
+    if (fd == nullptr || !sm_.isInSystemHeader(fd->getLocation())) return std::nullopt;
+    std::string n = fd->getQualifiedNameAsString();
+    if (n != "std::print" && n != "std::println" && n != "fmt::print" && n != "fmt::println") return std::nullopt;
+    if (call->getNumArgs() > 0 && !streamParameter(call->getArg(0)).empty())
+      return Text(fail("output to a std::ostream& parameter is not translated yet (STN-170)"));
+    for (const Expr* a : call->arguments()) {
+      // std::println(std::cout, ...): strömmen är ingenting i programmets data.
+      if (standardFile(a) || !standardStream(a).empty() || formatStringFromLiteral(withoutConversions(a))) continue;
+      values.push_back(a);
+    }
+  } else {
+    return std::nullopt;
+  }
+  std::string out;
+  for (const Expr* v : values) {
+    const Expr* x = v->IgnoreParenImpCasts();
+    if (const auto* dr = dyn_cast<DeclRefExpr>(x); dr != nullptr && isa<FunctionDecl>(dr->getDecl())) continue;
+    if (isa<StringLiteral, CharacterLiteral>(x)) continue;
+    if (const auto* m = dyn_cast<CallExpr>(v->IgnoreImplicit()); m != nullptr && m->getNumArgs() == 1)
+      if (const FunctionDecl* fd = m->getDirectCallee(); fd != nullptr && sm_.isInSystemHeader(fd->getLocation())) {
+        std::string mn = fd->getQualifiedNameAsString();
+        if (mn == "std::setw" || mn == "std::setfill" || mn == "std::setprecision") x = m->getArg(0);
+      }
+    TRY(t, expr(x));
+    out += discarded(x, t) + ";\n";  // SLV-108
+  }
+  return Text(out.empty() ? std::string(";\n") : out);
+}
+
+Text Translator::stmt(const Stmt* s) {
+  s = withoutHints(s);
+  if (s == nullptr) return std::string();
+  // SLV-74: break och continue lämnar omfången innanför loopen/switchen.
+  bool loop = isa<WhileStmt, DoStmt, ForStmt, CXXForRangeStmt>(s), sw = isa<SwitchStmt>(s);
+  struct Depths {
+    std::vector<std::size_t>* b = nullptr;
+    std::vector<std::size_t>* c = nullptr;
+    ~Depths() {
+      if (b != nullptr) b->pop_back();
+      if (c != nullptr) c->pop_back();
+    }
+  } depths;
+  if (loop || sw) {
+    breakDepth_.push_back(scopes_.size());
+    depths.b = &breakDepth_;
+  }
+  if (loop) {
+    continueDepth_.push_back(scopes_.size());
+    depths.c = &continueDepth_;
+  }
+  std::string at = lineOf(s->getBeginLoc());
+  if (auto a = assertMacro(s, sm_, ctx_.getLangOpts())) {  // som SPARK:s pragma Assert
+    TRY(c, expr(a->condition));
+    return at + "__CPROVER_assert(" + c + ", " + quoted("assertion '" + a->text + "'") + ");\n";
+  }
+  if (const auto* e = dyn_cast<Expr>(s)) {
+    // SLV-43: ett kast (STN-83) är ett körtidsfel i Silver: beviset ska visa
+    // att satsen inte nås under förvillkoren (som raise i SPARK). Vägen
+    // slutar där.
+    const Expr* inner = e;
+    if (const auto* fe = dyn_cast<FullExpr>(inner)) inner = fe->getSubExpr();
+    if (const auto* te = dyn_cast<CXXThrowExpr>(inner->IgnoreParens())) {
+      std::string type = "an exception";
+      if (const Expr* op = te->getSubExpr())
+        if (const CXXRecordDecl* rd = op->getType()->getAsCXXRecordDecl()) type = rd->getQualifiedNameAsString();
+      // STN-175: in a try block with a handler for it, a jump to the
+      // handler. The exception object is not translated: its arguments
+      // shall be literals (nothing in them can fail).
+      const CXXRecordDecl* thrownClass = te->getSubExpr() ? te->getSubExpr()->getType()->getAsCXXRecordDecl() : nullptr;
+      if (te->getSubExpr() != nullptr && thrownClass != nullptr && literalArguments(te->getSubExpr()) &&
+          quietConstruction(te->getSubExpr()))
+        if (std::optional<std::string> jump = catchJump(thrownClass->getQualifiedNameAsString(), thrownClass))
+          return "{\n" + at + *jump + "\n}\n";
+      // Ett block: som ensam gren i en if gäller antagandet bara där.
+      return "{\n" + at + "__CPROVER_assert(0, " + quoted("throw " + type + " is reachable") + ");\n__CPROVER_assume(0);\n}\n";
+    }
+    // [utility.unreachable]: reaching std::unreachable() is
+    // undefined; the proof shows it is not reached, as for a throw.
+    if (unreachableCall(inner))
+      return "{\n" + at + "__CPROVER_assert(0, " + quoted("std::unreachable may be reached") + ");\n__CPROVER_assume(0);\n}\n";
+    if (auto out = outputStatement(inner)) {
+      if (!*out) return *out;
+      return at + **out;
+    }
+    TRY(x, expr(e));
+    return at + (keepsItself(e) ? x : discarded(e, x)) + ";\n";  // SLV-108
+  }
+  if (const auto* cs = dyn_cast<CompoundStmt>(s)) {
+    std::string out = "{\n";
+    scopes_.emplace_back();
+    struct Leave {
+      std::vector<std::vector<std::string>>& s;
+      ~Leave() { s.pop_back(); }
+    } leave{scopes_};
+    for (const Stmt* child : cs->body()) {
+      directChild_ = withoutHints(child);
+      TRY(c, stmt(child));
+      out += reached(child) + c;
+    }
+    return out + destroyFrom(scopes_.size() - 1) + "}\n";  // SLV-74: blockets slut
+  }
+  if (isa<NullStmt>(s)) return at + ";\n";
+  if (isa<BreakStmt>(s)) {
+    std::string d = breakDepth_.empty() ? "" : destroyFrom(breakDepth_.back());
+    return d.empty() ? at + "break;\n" : "{\n" + d + at + "break;\n}\n";
+  }
+  if (isa<ContinueStmt>(s)) {
+    std::string d = continueDepth_.empty() ? "" : destroyFrom(continueDepth_.back());
+    return d.empty() ? at + "continue;\n" : "{\n" + d + at + "continue;\n}\n";
+  }
+  // SLV-76: med NRVO kan kompilatorn hoppa över flyttkonstruktorn eller köra den.
+  if (const auto* r = dyn_cast<ReturnStmt>(s);
+      r != nullptr && r->getNRVOCandidate() != nullptr && userMove(r->getNRVOCandidate()->getType()))
+    return fail("return of a local whose type has a user-provided move constructor (elision is optional)");
+  if (const auto* r = dyn_cast<ReturnStmt>(s); r != nullptr && !destroyFrom(0).empty()) {
+    // SLV-74: värdet räknas ut, sedan förstörs lokalerna, sedan eftervillkoret.
+    // En lokal med egen destruktor som returneras kan vara elided (NRVO) eller
+    // kopierad och förstörd: översätts inte.
+    if (const Expr* v = r->getRetValue()) {
+      const Expr* e = v->IgnoreImplicit();
+      if (const auto* ce = dyn_cast<CXXConstructExpr>(e); ce != nullptr && ce->getNumArgs() == 1)
+        e = ce->getArg(0)->IgnoreImplicit();  // kopia eller flytt av en lokal
+      const auto* dr = dyn_cast<DeclRefExpr>(e);
+      const VarDecl* nrvo = r->getNRVOCandidate();
+      if ((nrvo != nullptr && destroys(nrvo->getType())) ||
+          (dr != nullptr && isa<VarDecl>(dr->getDecl()) && destroys(dr->getType())))
+        return fail("return of a local whose destruction runs a user-provided destructor (not translated yet)");
+    }
+    std::string d = destroyFrom(0);
+    if (r->getRetValue() == nullptr) return "{\n" + d + at + postCheck_ + "\nreturn;\n}\n";
+    TRY(rt, returnCType());
+    TRY(x, returnValue(r->getRetValue()));
+    return "{\n" + at + rt + " pork_result = " + x + ";\n" + d + at + postCheck_ + "\nreturn pork_result;\n}\n";
+  }
+  if (const auto* r = dyn_cast<ReturnStmt>(s)) {
+    if (postCheck_.empty()) {
+      if (r->getRetValue() == nullptr) return at + "return;\n";
+      TRY(x, returnValue(r->getRetValue()));
+      return at + "return " + x + ";\n";
+    }
+    if (r->getRetValue() == nullptr) return "{\n" + at + postCheck_ + "\nreturn;\n}\n";
+    TRY(rt, returnCType());
+    TRY(x, returnValue(r->getRetValue()));
+    return "{\n" + at + rt + " pork_result = " + x + ";\n" + at + postCheck_ + "\nreturn pork_result;\n}\n";
+  }
+  if (const auto* d = dyn_cast<DeclStmt>(s)) {
+    std::string out;
+    for (const Decl* decl : d->decls()) {
+      if (isa<StaticAssertDecl>(decl)) continue;  // STN-64
+      if (isa<UsingDecl, UsingDirectiveDecl>(decl)) continue;  // STN-81: bara namnuppslagning
+      if (localDataStruct(*decl)) continue;  // STN-14: typen skrivs av cType som andra structar
+      // SLV-102: `using T = ...;`, `typedef ... T;`: ingen C-kod, cType ser
+      // igenom aliaset där det används. (En variabel längd har Stone avböjt.)
+      if (isa<TypedefNameDecl>(decl)) continue;
+      const auto* vd = dyn_cast<VarDecl>(decl);
+      if (vd == nullptr)
+        return fail("local declaration of " + std::string(decl->getDeclKindName()) + " " +
+                    (isa<NamedDecl>(decl) ? "'" + cast<NamedDecl>(decl)->getNameAsString() + "' " : "") + "at " +
+                    where(decl->getLocation()) + " is not supported; move it out of the function");
+      TRY(v, local(*vd));
+      out += at + v;
+      // SLV-74: en lokal med egen destruktor förstörs vid blockets slut.
+      if (!vd->getType()->isReferenceType() && destroys(vd->getType())) {
+        std::string n = varName(*vd);
+        const CXXDestructorDecl* dd = directDestructor(vd->getType());
+        const auto* uspec = uniqueSpec(vd->getType());
+        if (dd == nullptr && uspec == nullptr)
+          return fail("local '" + n + "' whose destruction runs a user-provided destructor of a member or base (not translated yet)");
+        if (vd->isStaticLocal() || scopes_.empty() || s != directChild_)
+          return fail("local '" + n + "' with a user-provided destructor outside a block (not translated yet)");
+        if (dd != nullptr) {
+          scopes_.back().push_back(destructorCall(*dd, "&" + n));
+        } else {  // SLV-77: en unique_ptr förstör det den äger
+          TRY(destroy, ownedDestruction(uspec->getTemplateArgs()[0].getAsType(), n));
+          scopes_.back().push_back(destroy + ";\n");
+        }
+      }
+    }
+    return out;
+  }
+  if (const auto* i = dyn_cast<IfStmt>(s)) {
+    // SLV-61: vid körning tas else-grenen i `if consteval` och then-grenen i
+    // `if !consteval` ([stmt.if]); bara den översätts och bevisas.
+    if (i->isConsteval()) {
+      const Stmt* run = i->isNegatedConsteval() ? i->getThen() : i->getElse();
+      if (run == nullptr) return std::string();
+      TRY(b, branch(run));
+      return at + "{\n" + b + "}\n";
+    }
+    // SLV-63: i `if constexpr` finns bara den valda grenen ([stmt.if]); den
+    // bortvalda är ingen kod vid körning och räknas inte som död (SLV-52).
+    // Init-satsen och villkorsvariabeln körs ändå.
+    if (std::optional<const Stmt*> kept = i->getNondiscardedCase(ctx_);
+        kept && i->getConditionVariableDeclStmt() == nullptr) {
+      std::string out;
+      if (i->getInit() != nullptr) {
+        TRY(x, stmt(i->getInit()));
+        out += x;
+      }
+      if (*kept != nullptr) {
+        TRY(b, branch(*kept));
+        out += b;
+      }
+      return at + "{\n" + out + "}\n";
+    }
+    std::string init;
+    if (i->getInit() != nullptr) {
+      TRY(x, stmt(i->getInit()));
+      init = x;
+    }
+    if (i->getConditionVariableDeclStmt() != nullptr) {
+      TRY(x, stmt(i->getConditionVariableDeclStmt()));
+      init += x;
+    }
+    TRY(c, expr(i->getCond()));
+    TRY(t, branch(i->getThen()));
+    TRY(e, branch(i->getElse()));
+    std::string out = at + "if (" + c + ")\n" + t + (i->getElse() ? "else\n" + e : "");
+    return init.empty() ? out : "{\n" + init + out + "}\n";
+  }
+  if (const auto* w = dyn_cast<WhileStmt>(s)) {
+    if (w->getConditionVariable() != nullptr) return fail("while with a condition variable");
+    if (!unrolling_)
+      if (std::optional<Induction> ind = induction(*w)) {  // SLV-125
+        TRY(proof, inductionLoop(*ind, at));
+        return orUnrolled(proof, *w);
+      }
+    TRY(c, loopCondition(w->getCond()));
+    TRY(b, branch(w->getBody()));
+    LoopCounter n = loopCounter(at, false, std::nullopt, {}, iteratorCondition(w->getCond()));
+    return "{\n" + n.decl + at + "while (" + c + ")\n" + loopBody(n.check + b) + "}\n";
+  }
+  if (const auto* d = dyn_cast<DoStmt>(s)) {
+    TRY(b, branch(d->getBody()));
+    TRY(c, expr(d->getCond()));
+    std::string condAt = lineOf(d->getCond()->getBeginLoc());  // villkoret står efter kroppen
+    LoopCounter n = loopCounter(condAt, true);
+    return "{\n" + n.decl + at + "do\n" + loopBody(n.check + b) + condAt + "while (" + c + ");\n}\n";
+  }
+  if (const auto* f = dyn_cast<ForStmt>(s)) {
+    if (f->getConditionVariable() != nullptr) return fail("for with a condition variable");
+    if (auto loop = array_positions::permittedLoop(*f, ctx_)) return positionLoop(*f, *loop, at);  // STN-191
+    if (!unrolling_) {
+      if (std::optional<Induction> ind = induction(*f)) {  // SLV-125
+        TRY(proof, inductionLoop(*ind, at));
+        return orUnrolled(proof, *f);
+      }
+      if (std::optional<SearchFor> sf = searchFor(*f)) {  // SLV-127
+        TRY(proof, searchLoop(*f, *sf, at));
+        return orUnrolled(proof, *f, true);
+      }
+    }
+    TRY(init, stmt(f->getInit()));
+    std::string c, inc;
+    if (f->getCond()) {
+      TRY(x, loopCondition(f->getCond()));
+      c = x;
+    }
+    if (f->getInc()) {
+      TRY(x, expr(f->getInc()));
+      inc = x;
+    }
+    TRY(b, branch(f->getBody()));
+    std::optional<std::uint64_t> trips = fixedTrips(*f);
+    LoopCounter n = loopCounter(at, false, trips, f->getBeginLoc(), f->getCond() != nullptr && iteratorCondition(f->getCond()));
+    std::string hint = constantTrips(*f) ? unrollHint(*constantTrips(*f)) : std::string();
+    return "{\n" + init + n.decl + hint + at + "for (; " + c + "; " + inc + ")\n" + loopBody(n.check + b) + "}\n";
+  }
+  if (const auto* sw = dyn_cast<SwitchStmt>(s)) {
+    if (sw->getConditionVariable() != nullptr) return fail("switch with a condition variable");
+    TRY(init, stmt(sw->getInit()));
+    TRY(c, expr(sw->getCond()));
+    TRY(b, stmt(sw->getBody()));
+    std::string out = at + "switch (" + c + ")\n" + b;
+    return init.empty() ? out : "{\n" + init + out + "}\n";
+  }
+  if (const auto* c = dyn_cast<CaseStmt>(s)) {
+    if (c->caseStmtIsGNURange()) return fail("case range");
+    Expr::EvalResult r;
+    if (!c->getLHS()->EvaluateAsInt(r, ctx_)) return fail("non-constant case label");
+    TRY(k, intLiteral(r.Val.getInt(), c->getLHS()->getType()));
+    TRY(b, stmt(c->getSubStmt()));
+    return at + "case " + k + ":\n" + reached(c->getSubStmt()) + b;
+  }
+  if (const auto* d = dyn_cast<DefaultStmt>(s)) {
+    TRY(b, stmt(d->getSubStmt()));
+    return at + "default:\n" + reached(d->getSubStmt()) + b;
+  }
+  if (const auto* rf = dyn_cast<CXXForRangeStmt>(s)) return rangeFor(*rf, at);
+  // SLV-43, STN-175: a try block (tryStmt).
+  if (const auto* ts = dyn_cast<CXXTryStmt>(s)) return tryStmt(*ts, at);
+  return fail("statement " + quotedSource(s->getSourceRange()) + " at " + where(s->getBeginLoc()) +
+              " is not supported (" + s->getStmtClassName() + ")");
+}
+
+// SLV-43, STN-175: the exception object of a handler (`e`), which Stone
+// lets a handler use only as `e.what()`. Its text is the implementation's
+// ([exception]/what: an implementation-defined NTBS), so it is a valid,
+// non-null pointer to a char with an unknown value, made when the handler
+// is entered; nothing in Stone reaches past that char (no pointer
+// arithmetic, STN-39). Any other use is not translated.
+const VarDecl* Translator::caughtWhat(const Expr* e) const {
+  const auto* mc = dyn_cast<CXXMemberCallExpr>(e->IgnoreParens());
+  if (mc == nullptr || mc->getNumArgs() != 0) return nullptr;
+  const CXXMethodDecl* md = mc->getMethodDecl();
+  const auto* dr = dyn_cast<DeclRefExpr>(mc->getImplicitObjectArgument()->IgnoreParenImpCasts());
+  const auto* vd = dr == nullptr ? nullptr : dyn_cast<VarDecl>(dr->getDecl());
+  if (vd == nullptr || !caught_.contains(vd) || md == nullptr || md->getNameAsString() != "what") return nullptr;
+  return vd;
+}
+
+std::optional<Text> Translator::caughtObject(const Expr* e) {
+  const Expr* x = e->IgnoreParens();
+  if (const VarDecl* vd = caughtWhat(x)) return Text("((const char*)&" + caught_.at(vd) + ")");
+  if (const auto* dr = dyn_cast<DeclRefExpr>(x))
+    if (const auto* vd = dyn_cast<VarDecl>(dr->getDecl()); vd != nullptr && caught_.contains(vd))
+      return Text(fail("the exception object '" + vd->getNameAsString() +
+                       "' of a handler is translated only in e.what()"));
+  return std::nullopt;
+}
+
+// Does a class of the program override std::exception::what on the way
+// from `c` up to std? Then the handler would run its code.
+bool Translator::ownWhat(const CXXRecordDecl* c) const {
+  if (c == nullptr || !c->hasDefinition()) return false;
+  c = c->getDefinition();
+  if (sm_.isInSystemHeader(c->getLocation())) return false;
+  for (const CXXMethodDecl* m : c->methods())
+    if (m->getNameAsString() == "what" && m->getNumParams() == 0 && !m->isImplicit()) return true;
+  for (const CXXBaseSpecifier& b : c->bases())
+    if (ownWhat(b.getType()->getAsCXXRecordDecl())) return true;
+  return false;
+}
+
+// SLV-43, STN-175: a try block is its body, and each handler that a check
+// in the body can jump to (check(), catchJump()) is a block behind a
+// label after it. A throw statement in the body, a std call that throws
+// (cyl_bessel_j, at) and nothing else jumps; a throw in a called function
+// stays an assertion. A handler that nothing jumps to is not translated:
+// it is never entered. The exception object is translated only in
+// e.what() (caughtObject), and not when a class that overrides what() may
+// reach the handler; a temporary with a destructor of the program in the
+// body is not supported (the jump would skip it).
+Text Translator::tryStmt(const CXXTryStmt& ts, const std::string& at) {
+  // The operand of a throw is not translated (a check, or a jump), so its
+  // temporaries do not count.
+  std::function<bool(const Stmt*)> userTemporary = [&](const Stmt* x) {
+    if (x == nullptr || isa<CXXThrowExpr, LambdaExpr>(x)) return false;
+    if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(x); b != nullptr && destroys(b->getType())) return true;
+    for (const Stmt* c : x->children())
+      if (userTemporary(c)) return true;
+    return false;
+  };
+  if (userTemporary(ts.getTryBlock())) return fail("a temporary with a destructor of the program in a try block");
+  unsigned id = ++tryCount_;
+  tries_.push_back({id, &ts, scopes_.size(), std::vector<bool>(ts.getNumHandlers(), false),
+                    std::vector<bool>(ts.getNumHandlers(), false)});
+  Text body = stmt(ts.getTryBlock());
+  std::vector<bool> used = tries_.back().used;
+  std::vector<bool> ownWhatAt = tries_.back().ownWhat;
+  tries_.pop_back();
+  if (!body) return body;
+  std::string out = "{\n" + at + *body;
+  std::string end = "pork_try_end_" + std::to_string(id);
+  bool any = std::ranges::find(used, true) != used.end();
+  if (!any) return out + "}\n";
+  out += "goto " + end + ";\n";
+  for (unsigned k = 0; k < ts.getNumHandlers(); ++k) {
+    if (!used[k]) continue;
+    const CXXCatchStmt* h = ts.getHandler(k);
+    std::string enter;
+    const VarDecl* e = h->getExceptionDecl();
+    bool named = e != nullptr && e->isUsed();
+    if (named) {
+      if (ownWhatAt[k])
+        return fail("the exception object '" + e->getNameAsString() +
+                    "' of a handler may be of a class that overrides what() (not translated yet)");
+      std::string w = "pork_what_" + std::to_string(id) + "_" + std::to_string(k);
+      enter = "char " + w + " = " + nondet("char") + ";\n";
+      caught_[e] = w;
+    }
+    ++handlerDepth_;
+    Text hb = stmt(h->getHandlerBlock());
+    --handlerDepth_;
+    if (named) caught_.erase(e);
+    if (!hb) return hb;
+    out += "pork_catch_" + std::to_string(id) + "_" + std::to_string(k) + ":;\n{\n" + enter + *hb + "}\n" +
+           "goto " + end + ";\n";
+  }
+  return out + end + ":;\n}\n";
+}
+
+// The operand of a throw whose construction cannot fail: a construction
+// (through conversions and temporaries) whose arguments are literals.
+// STN-83: the construction of a thrown object that is not
+// translated cannot fail: a std exception class, or a class of the
+// program whose constructor inherits a std constructor, or has an empty
+// body and only passes its parameters (or literals) unchanged to a std
+// base and to fields of the same type.
+bool Translator::quietConstruction(const Expr* e) const {
+  for (;;) {
+    e = e->IgnoreParenImpCasts();
+    if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(e)) e = m->getSubExpr();
+    else if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(e)) e = b->getSubExpr();
+    else if (const auto* f = dyn_cast<CXXFunctionalCastExpr>(e)) e = f->getSubExpr();
+    else break;
+  }
+  const auto* ce = dyn_cast<CXXConstructExpr>(e);
+  if (ce == nullptr) return false;
+  const CXXConstructorDecl* ctor = ce->getConstructor();
+  if (sm_.isInSystemHeader(sm_.getExpansionLoc(ctor->getLocation()))) return true;
+  if (ctor->isInheritingConstructor()) {
+    const CXXConstructorDecl* from = ctor->getInheritedConstructor().getConstructor();
+    return from != nullptr && sm_.isInSystemHeader(sm_.getExpansionLoc(from->getLocation()));
+  }
+  const auto* body = dyn_cast_or_null<CompoundStmt>(ctor->getBody());
+  if (body == nullptr || !body->body_empty()) return false;
+  auto plain = [&](const Expr* x, QualType to) {
+    x = x->IgnoreParens();
+    if (const auto* ic = dyn_cast<ImplicitCastExpr>(x)) {
+      if (ic->getCastKind() != CK_LValueToRValue && ic->getCastKind() != CK_NoOp) return false;
+      x = ic->getSubExpr()->IgnoreParens();
+    }
+    if (!ctx_.hasSameUnqualifiedType(x->getType().getNonReferenceType(), to.getNonReferenceType())) return false;
+    if (isa<IntegerLiteral, FloatingLiteral, CXXBoolLiteralExpr, CharacterLiteral>(x)) return true;
+    const auto* dr = dyn_cast<DeclRefExpr>(x);
+    return dr != nullptr && isa<ParmVarDecl>(dr->getDecl());
+  };
+  for (const CXXCtorInitializer* init : ctor->inits()) {
+    const Expr* x = init->getInit();
+    if (const auto* ew = dyn_cast<ExprWithCleanups>(x)) x = ew->getSubExpr();
+    if (init->isBaseInitializer()) {
+      const auto* bc = dyn_cast<CXXConstructExpr>(x->IgnoreImplicit());
+      if (bc == nullptr || !sm_.isInSystemHeader(sm_.getExpansionLoc(bc->getConstructor()->getLocation())))
+        return false;
+      for (unsigned i = 0; i < bc->getNumArgs(); ++i)
+        if (!isa<CXXDefaultArgExpr>(bc->getArg(i)) && !plain(bc->getArg(i), bc->getConstructor()->getParamDecl(i)->getType()))
+          return false;
+    } else if (const FieldDecl* fd = init->getMember()) {
+      if (!fd->getType()->isScalarType() || !plain(x, fd->getType())) return false;
+    } else {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool Translator::literalArguments(const Expr* e) {
+  for (;;) {
+    e = e->IgnoreParenImpCasts();
+    if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(e)) e = m->getSubExpr();
+    else if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(e)) e = b->getSubExpr();
+    else if (const auto* f = dyn_cast<CXXFunctionalCastExpr>(e)) e = f->getSubExpr();
+    else break;
+  }
+  const auto* ce = dyn_cast<CXXConstructExpr>(e);
+  if (ce == nullptr) return false;
+  for (const Expr* a : ce->arguments()) {
+    const Expr* x = a->IgnoreParenImpCasts();
+    if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(x)) x = m->getSubExpr()->IgnoreParenImpCasts();
+    if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(x)) x = b->getSubExpr()->IgnoreParenImpCasts();
+    if (const auto* inner = dyn_cast<CXXConstructExpr>(x); inner != nullptr && inner->getNumArgs() >= 1 &&
+        std::all_of(inner->arg_begin() + 1, inner->arg_end(), [](const Expr* d) { return isa<CXXDefaultArgExpr>(d); }))
+      x = inner->getArg(0)->IgnoreParenImpCasts();
+    if (!quietArgument(x)) return false;
+  }
+  return true;
+}
+
+// an argument of a thrown object's constructor whose evaluation
+// cannot fail (only std::bad_alloc, assumed as everywhere): a literal, a
+// variable, std::to_string of one, or + of std::strings and literals.
+bool Translator::quietArgument(const Expr* x) {
+  x = x->IgnoreParenImpCasts();
+  if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(x)) x = m->getSubExpr()->IgnoreParenImpCasts();
+  if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(x)) x = b->getSubExpr()->IgnoreParenImpCasts();
+  if (const auto* inner = dyn_cast<CXXConstructExpr>(x); inner != nullptr && inner->getNumArgs() >= 1 &&
+      std::all_of(inner->arg_begin() + 1, inner->arg_end(), [](const Expr* d) { return isa<CXXDefaultArgExpr>(d); }))
+    x = inner->getArg(0)->IgnoreParenImpCasts();
+  if (isa<StringLiteral, IntegerLiteral, FloatingLiteral, CXXBoolLiteralExpr, CharacterLiteral, CXXDefaultArgExpr>(x))
+    return true;
+  if (const auto* dr = dyn_cast<DeclRefExpr>(x)) {
+    const auto* vd = dyn_cast<VarDecl>(dr->getDecl());
+    return vd != nullptr && !vd->getType()->isPointerType();
+  }
+  const auto* call = dyn_cast<CallExpr>(x);
+  const FunctionDecl* fn = call != nullptr ? call->getDirectCallee() : nullptr;
+  if (fn == nullptr || !fn->isInStdNamespace()) return false;
+  std::string name = fn->getNameAsString();
+  bool plus = fn->getOverloadedOperator() == OO_Plus;
+  if (name != "to_string" && !plus) return false;
+  if (plus && !call->getType()->isRecordType()) return false;
+  for (const Expr* a : call->arguments())
+    if (!quietArgument(a)) return false;
+  return true;
+}
+
+// SLV-81: varvräknare i while, do, for och range-for: kroppen får köras lika
+// många gånger som cbmc tillåter med --unwinding-assertions (K - 1 varv för
+// while/for, K för do). Kontrollen står först
+// i kroppen, på loopens rad (#line; för do villkorets rad, där bevisarnas
+// unwinding assertion står), med cbmc:s text för samma fynd. Bevisarens egen
+// unwinding assertion kan ge samma fynd en gång till; reasonFor räknar dem
+// som ett. Mätt på korpus 163 med ESBMC: kontrollen i villkoret
+// (`c && ({...})`) gjorde räknaren symbolisk vid varje sammanslagning
+// (2,4 gånger minnet), och ett assume efter kontrollen kostade 1,7 gånger
+// (ESBMC lägger det i vakten för allt som följer); utan assume samma som före.
+// Räknaren gör gränsen till en vanlig kontroll som varje bevisare ser: en
+// analysator som inte visar terminering (Frama-C Eva) får därmed med SLV-16.
+// Porks egna loopar (testramen, jämförelser, fill) har ingen räknare:
+// gränsen står i villkoret och indexet rörs inte. När antalet varv är känt
+// får Frama-C en anvisning att rulla ut loopen (`loop unroll`). Den påverkar
+// bara Evas precision och tid, inte vad som kontrolleras (räknaren gör
+// det), och syns inte för cbmc/ESBMC. Bara under --unwind: annars är
+// loopen ett fynd ändå.
+std::string Translator::unrollHint(std::uint64_t trips) const {
+  if (trips == 0 || trips >= options_.unwind) return std::string();
+  return "#ifdef __FRAMAC__\n/*@ loop unroll " + std::to_string(trips) + "; */\n#endif\n";
+}
+
+// for (v = C1; v < C2 / v <= C2; ++v / v++) med heltalskonstanter: antalet
+// varv om kroppen inte skriver v. Används bara för unrollHint, så en kropp
+// som skriver v gör bara anvisningen fel, inte beviset.
+std::optional<std::uint64_t> Translator::constantTrips(const ForStmt& f) const {
+  const VarDecl* v = nullptr;
+  llvm::APSInt from;
+  if (const auto* ds = dyn_cast_or_null<DeclStmt>(f.getInit()); ds != nullptr && ds->isSingleDecl()) {
+    v = dyn_cast<VarDecl>(ds->getSingleDecl());
+    if (v == nullptr || v->getInit() == nullptr) return std::nullopt;
+    auto c = v->getInit()->getIntegerConstantExpr(ctx_);
+    if (!c) return std::nullopt;
+    from = *c;
+  } else {
+    return std::nullopt;
+  }
+  const auto* cond = dyn_cast_or_null<BinaryOperator>(f.getCond() != nullptr ? f.getCond()->IgnoreParenImpCasts() : nullptr);
+  if (cond == nullptr || (cond->getOpcode() != BO_LT && cond->getOpcode() != BO_LE)) return std::nullopt;
+  const auto* lhs = dyn_cast<DeclRefExpr>(cond->getLHS()->IgnoreParenImpCasts());
+  if (lhs == nullptr || lhs->getDecl() != v) return std::nullopt;
+  auto to = cond->getRHS()->getIntegerConstantExpr(ctx_);
+  if (!to) return std::nullopt;
+  const auto* inc = dyn_cast_or_null<UnaryOperator>(f.getInc());
+  if (inc == nullptr || !inc->isIncrementOp()) return std::nullopt;
+  const auto* iv = dyn_cast<DeclRefExpr>(inc->getSubExpr()->IgnoreParenImpCasts());
+  if (iv == nullptr || iv->getDecl() != v) return std::nullopt;
+  Int128 a = from.isSigned() ? Int128(from.getExtValue()) : Int128(from.getZExtValue());
+  Int128 b = to->isSigned() ? Int128(to->getExtValue()) : Int128(to->getZExtValue());
+  Int128 n = b - a + (cond->getOpcode() == BO_LE ? 1 : 0);
+  if (n <= 0 || n > 1'000'000) return std::nullopt;
+  return static_cast<std::uint64_t>(n);
+}
+
+// SLV-81: `for (I i = c0; i < c1; ++i)` (också i++, <=, !=) med
+// heltalskonstanter, där c1 också får vara `a.size()` av en std::array
+// (översatt exakt, N ur typen), och kroppen bara läser i (ingen
+// skrivning, ingen adress, ingen referens). Antalet varv K = c1 - c0
+// (+ 1 för <=). Ett fel här ger ett onödigt fynd, aldrig ett bevis:
+// räknaren står kvar.
+std::optional<std::uint64_t> Translator::fixedTrips(const ForStmt& f) const {
+  const auto* ds = dyn_cast_or_null<DeclStmt>(f.getInit());
+  if (ds == nullptr || !ds->isSingleDecl()) return std::nullopt;
+  const auto* v = dyn_cast<VarDecl>(ds->getSingleDecl());
+  if (v == nullptr || v->getInit() == nullptr || !v->getType()->isIntegerType() || v->getType().isVolatileQualified())
+    return std::nullopt;
+  auto from = v->getInit()->getIntegerConstantExpr(ctx_);
+  if (!from) return std::nullopt;
+  const auto* cond =
+      dyn_cast_or_null<BinaryOperator>(f.getCond() != nullptr ? f.getCond()->IgnoreParenImpCasts() : nullptr);
+  if (cond == nullptr || (cond->getOpcode() != BO_LT && cond->getOpcode() != BO_LE && cond->getOpcode() != BO_NE))
+    return std::nullopt;
+  const auto* lhs = dyn_cast<DeclRefExpr>(cond->getLHS()->IgnoreParenImpCasts());
+  if (lhs == nullptr || lhs->getDecl() != v) return std::nullopt;
+  std::optional<llvm::APSInt> to = constantBound(cond->getRHS()->IgnoreParenImpCasts());
+  if (!to) return std::nullopt;
+  const auto* inc = dyn_cast_or_null<UnaryOperator>(f.getInc());
+  if (inc == nullptr || !inc->isIncrementOp()) return std::nullopt;
+  const auto* iv = dyn_cast<DeclRefExpr>(inc->getSubExpr()->IgnoreParenImpCasts());
+  if (iv == nullptr || iv->getDecl() != v) return std::nullopt;
+  Int128 a = from->isSigned() ? Int128(from->getExtValue()) : Int128(from->getZExtValue());
+  Int128 b = to->isSigned() ? Int128(to->getExtValue()) : Int128(to->getZExtValue());
+  Int128 n = b - a + (cond->getOpcode() == BO_LE ? 1 : 0);
+  if (n <= 0 || n > 1'000'000'000) return std::nullopt;
+  if (!onlyRead(*v, f.getBody())) return std::nullopt;
+  return static_cast<std::uint64_t>(n);
+}
+
+// Without implicit nodes, temporaries, copies and conversions between spans.
+const Expr* Translator::stripped(const Expr* e) const {
+  for (;;) {
+    e = e->IgnoreImplicit()->IgnoreParens();
+    if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(e)) {
+      e = m->getSubExpr();
+    } else if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(e)) {
+      e = b->getSubExpr();
+    } else if (const auto* c = dyn_cast<CXXConstructExpr>(e);
+               c != nullptr && c->getNumArgs() == 1 && !isa<CXXTemporaryObjectExpr>(c) &&
+               (c->getConstructor()->isCopyOrMoveConstructor() ||
+                (silverSpanSpec(c->getType()) != nullptr && silverSpanSpec(c->getArg(0)->getType()) != nullptr))) {
+      e = c->getArg(0);
+    } else {
+      return e;
+    }
+  }
+}
+
+const DeclRefExpr* Translator::refTo(const Expr* e, const ValueDecl* v) const {
+  const auto* d = dyn_cast<DeclRefExpr>(stripped(e));
+  return d != nullptr && d->getDecl() == v ? d : nullptr;
+}
+
+// PORK_POST among the leading statements of the body.
+bool Translator::hasPost(const FunctionDecl& fn) const {
+  const auto* body = dyn_cast_or_null<CompoundStmt>(fn.getBody());
+  if (body == nullptr) return false;
+  for (const Stmt* s : body->body()) {
+    if (postCondition(s) != nullptr) return true;
+    if (preCondition(s) == nullptr && !assertMacro(s, sm_, ctx_.getLangOpts()) &&
+        !disabledAssert(s, sm_, ctx_.getLangOpts()) && unchangedValue(s) == nullptr && flowRequirement(s) == nullptr)
+      return false;
+  }
+  return false;
+}
+
+// The part `data.subspan(k).first<M>()` or `data.subspan(k, M)`: data in it.
+const DeclRefExpr* Translator::inductionPart(const Expr* e, const VarDecl& k, uint64_t m) const {
+  auto args = [](const CXXMemberCallExpr& c) {
+    std::vector<const Expr*> out;
+    for (const Expr* a : c.arguments())
+      if (!isa<CXXDefaultArgExpr>(a)) out.push_back(a);
+    return out;
+  };
+  auto named = [](const CXXMemberCallExpr* c, llvm::StringRef n) {
+    return c != nullptr && c->getMethodDecl() != nullptr && c->getMethodDecl()->getDeclName().isIdentifier() &&
+           c->getMethodDecl()->getName() == n && silverSpanSpec(c->getObjectType()) != nullptr;
+  };
+  auto isM = [&](const Expr* a) {
+    auto v = a->IgnoreParenImpCasts()->getIntegerConstantExpr(ctx_);
+    return v && !v->isNegative() && v->getZExtValue() == m;
+  };
+  const auto* call = dyn_cast<CXXMemberCallExpr>(stripped(e));
+  const CXXMemberCallExpr* sub = nullptr;
+  if (named(call, "first") && args(*call).empty()) {
+    const TemplateArgumentList* ta = call->getMethodDecl()->getTemplateSpecializationArgs();
+    if (ta == nullptr || ta->size() != 1 || ta->get(0).getKind() != TemplateArgument::Integral ||
+        ta->get(0).getAsIntegral().getZExtValue() != m)
+      return nullptr;
+    sub = dyn_cast<CXXMemberCallExpr>(stripped(call->getImplicitObjectArgument()));
+    if (!named(sub, "subspan") || args(*sub).size() != 1) return nullptr;
+  } else if (named(call, "subspan") && args(*call).size() == 2 && isM(args(*call)[1])) {
+    sub = call;
+  } else {
+    return nullptr;
+  }
+  if (sub->getMethodDecl()->getTemplateSpecializationArgs() != nullptr || refTo(args(*sub)[0], &k) == nullptr)
+    return nullptr;
+  const auto* d = dyn_cast<DeclRefExpr>(sub->getImplicitObjectArgument()->IgnoreParenImpCasts());
+  return d != nullptr && silverSpanParam(d) != nullptr ? d : nullptr;
+}
+
+// A container whose size() a loop may run up to.
+bool Translator::sizedContainer(QualType t) const {
+  t = t.getNonReferenceType().getCanonicalType();
+  const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+  return rd != nullptr && (silverSpanSpec(t) != nullptr || viewSpec(t) != nullptr || stdArraySpec(t) != nullptr ||
+                           vectorSpec(rd) != nullptr || stringSpec(rd) != nullptr || dequeSpec(rd) != nullptr);
+}
+
+// The counter declared with a constant: `std::size_t k = K0;`.
+const VarDecl* Translator::counterDecl(const Stmt* s) const {
+  const auto* ds = dyn_cast_or_null<DeclStmt>(s);
+  if (ds == nullptr || !ds->isSingleDecl()) return nullptr;
+  const auto* k = dyn_cast<VarDecl>(ds->getSingleDecl());
+  if (k == nullptr || k->getInit() == nullptr || k->getType().isVolatileQualified() ||
+      k->getType()->isReferenceType() || !k->getInit()->getIntegerConstantExpr(ctx_))
+    return nullptr;
+  return k;
+}
+
+// The step of the counter: `k += M`, `k = k + M`, `++k` or `k++` (M = 1).
+std::optional<std::uint64_t> Translator::counterStep(const Expr* inc, const VarDecl& k) const {
+  if (inc == nullptr) return std::nullopt;
+  inc = inc->IgnoreParens();
+  if (const auto* u = dyn_cast<UnaryOperator>(inc))
+    return u->isIncrementOp() && refTo(u->getSubExpr(), &k) != nullptr ? std::optional<std::uint64_t>(1)
+                                                                        : std::nullopt;
+  const Expr* m = nullptr;
+  if (const auto* ca = dyn_cast<CompoundAssignOperator>(inc); ca != nullptr && ca->getOpcode() == BO_AddAssign &&
+                                                              refTo(ca->getLHS(), &k) != nullptr) {
+    m = ca->getRHS();
+  } else if (const auto* a = dyn_cast<BinaryOperator>(inc); a != nullptr && a->getOpcode() == BO_Assign &&
+                                                            refTo(a->getLHS(), &k) != nullptr) {
+    const auto* sum = dyn_cast<BinaryOperator>(a->getRHS()->IgnoreParenImpCasts());
+    if (sum == nullptr || sum->getOpcode() != BO_Add || refTo(sum->getLHS(), &k) == nullptr) return std::nullopt;
+    m = sum->getRHS();
+  }
+  if (m == nullptr) return std::nullopt;
+  auto v = m->IgnoreParenImpCasts()->getIntegerConstantExpr(ctx_);
+  if (!v || v->isNegative() || v->isZero()) return std::nullopt;
+  return v->getZExtValue();
+}
+
+std::optional<Translator::Induction> Translator::induction(const ForStmt& f) const {
+  const VarDecl* k = counterDecl(f.getInit());
+  if (k == nullptr) return std::nullopt;
+  Induction ind;
+  ind.init = f.getInit();
+  ind.round = f.getBody();
+  if (!counted(ind, *k, f.getCond(), f.getInc())) return std::nullopt;
+  return ind;
+}
+
+// SLV-125: `std::size_t k = K0; while (<condition>) { <round> <step of k> }`,
+// the declaration right before the loop, the condition and the step as in a
+// for loop. k lives on after the loop, with the value it ends with.
+std::optional<Translator::Induction> Translator::induction(const WhileStmt& w) const {
+  if (w.getConditionVariable() != nullptr) return std::nullopt;
+  const auto* body = dyn_cast<CompoundStmt>(w.getBody());
+  if (body == nullptr || body->size() != 2) return std::nullopt;
+  DynTypedNodeList ps = ctx_.getParentMapContext().getParents(w);
+  const auto* outer = ps.size() == 1 ? ps[0].get<CompoundStmt>() : nullptr;
+  if (outer == nullptr) return std::nullopt;
+  const Stmt* before = nullptr;
+  for (const Stmt* c : outer->body()) {
+    if (c == &w) break;
+    before = c;
+  }
+  const VarDecl* k = counterDecl(before);
+  if (k == nullptr) return std::nullopt;
+  const auto* inc = dyn_cast<Expr>(body->body_back());
+  Induction ind;
+  ind.round = body->body_front();
+  ind.incStmt = body->body_back();
+  if (inc == nullptr || !counted(ind, *k, w.getCond(), inc)) return std::nullopt;
+  return ind;
+}
+
+// The condition, the step of k and the round of a counted loop.
+bool Translator::counted(Induction& ind, const VarDecl& kd, const Expr* condition, const Expr* increment) const {
+  const VarDecl* k = &kd;
+  ind.counter = k;
+  ind.cond = condition;
+  ind.inc = increment;
+  // k + M <= data.size() or k < data.size(), with k of the type of size().
+  const auto* cond = dyn_cast_or_null<BinaryOperator>(condition ? condition->IgnoreParenImpCasts() : nullptr);
+  if (cond == nullptr) return false;
+  if (cond->getOpcode() == BO_LE) {
+    const auto* sum = dyn_cast<BinaryOperator>(cond->getLHS()->IgnoreParenImpCasts());
+    if (sum == nullptr || sum->getOpcode() != BO_Add || refTo(sum->getLHS(), k) == nullptr) return false;
+    auto m = sum->getRHS()->IgnoreParenImpCasts()->getIntegerConstantExpr(ctx_);
+    if (!m || m->isNegative() || m->isZero()) return false;
+    ind.width = m->getZExtValue();
+    ind.fits = true;
+  } else if (cond->getOpcode() != BO_LT || refTo(cond->getLHS(), k) == nullptr) {
+    return false;
+  }
+  ind.size = dyn_cast<CXXMemberCallExpr>(cond->getRHS()->IgnoreParenImpCasts());
+  if (ind.size == nullptr || ind.size->getNumArgs() != 0 || ind.size->getMethodDecl() == nullptr ||
+      memberName(*ind.size->getMethodDecl()) != "size" || !sizedContainer(ind.size->getObjectType()))
+    return false;
+  const auto* dataRef = dyn_cast<DeclRefExpr>(ind.size->getImplicitObjectArgument()->IgnoreParenImpCasts());
+  ind.data = dataRef != nullptr ? dyn_cast<VarDecl>(dataRef->getDecl()) : nullptr;
+  if (ind.data == nullptr || !ind.data->hasLocalStorage() ||
+      !ctx_.hasSameUnqualifiedType(k->getType(), ind.size->getType()))
+    return false;
+  std::optional<std::uint64_t> step = counterStep(increment, *k);
+  if (!step || (ind.fits && *step != ind.width)) return false;
+  ind.width = *step;
+  return inductionRound(ind.round, ind);
+}
+
+// SLV-125: `for (T x : data) <round>` or `for (const T& x : data) <round>`
+// over a local variable or parameter: a sequence, span, view or owned
+// array. The round passes x to step as a value; there is no counter, so
+// step's precondition shall leave the state alone.
+std::optional<Translator::Induction> Translator::induction(const CXXForRangeStmt& rf) const {
+  Induction ind;
+  const VarDecl* x = rf.getLoopVariable();
+  if (x == nullptr || x->getType().isVolatileQualified() ||
+      (x->getType()->isReferenceType() && !x->getType().getNonReferenceType().isConstQualified()))
+    return std::nullopt;
+  ind.element = x;
+  const auto* dataRef = dyn_cast<DeclRefExpr>(rf.getRangeInit()->IgnoreParenImpCasts());
+  ind.data = dataRef != nullptr ? dyn_cast<VarDecl>(dataRef->getDecl()) : nullptr;
+  if (ind.data == nullptr || !ind.data->hasLocalStorage()) return std::nullopt;
+  QualType t = ind.data->getType().getNonReferenceType();
+  if (ownedArray(t) == nullptr && sequenceSpec(t) == nullptr && silverSpanSpec(t) == nullptr && viewSpec(t) == nullptr)
+    return std::nullopt;
+  if (!inductionRound(rf.getBody(), ind)) return std::nullopt;
+  return ind;
+}
+
+// The round of an induction loop: one call of step, its result assigned to
+// the state or tested to leave the loop.
+bool Translator::inductionRound(const Stmt* body, Induction& ind) const {
+  const VarDecl* k = ind.counter;
+  if (const auto* cs = dyn_cast_or_null<CompoundStmt>(body)) body = cs->size() == 1 ? cs->body_front() : nullptr;
+  if (body == nullptr) return false;
+  const Expr* round = nullptr;
+  if (const auto* is = dyn_cast<IfStmt>(body)) {
+    // if (!step(...)) return e;  or break
+    if (is->getElse() != nullptr || is->getInit() != nullptr || is->getConditionVariable() != nullptr ||
+        is->isConstexpr() || is->isConsteval())
+      return false;
+    const Stmt* then = is->getThen();
+    if (const auto* cs = dyn_cast<CompoundStmt>(then)) then = cs->size() == 1 ? cs->body_front() : nullptr;
+    if (!isa_and_nonnull<ReturnStmt, BreakStmt>(then)) return false;
+    const Expr* c = is->getCond()->IgnoreParenImpCasts();
+    if (const auto* u = dyn_cast<UnaryOperator>(c); u != nullptr && u->getOpcode() == UO_LNot)
+      c = u->getSubExpr()->IgnoreParenImpCasts();
+    round = c;
+  } else if (const auto* e = dyn_cast<Expr>(body)) {
+    round = e->IgnoreImplicit()->IgnoreParens();
+  } else {
+    return false;
+  }
+  const Expr *lhs = nullptr, *rhs = round;
+  if (const auto* bo = dyn_cast<BinaryOperator>(round); bo != nullptr && bo->getOpcode() == BO_Assign) {
+    lhs = bo->getLHS();
+    rhs = bo->getRHS();
+  } else if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(round);
+             oc != nullptr && oc->getOperator() == OO_Equal && oc->getNumArgs() == 2) {
+    lhs = oc->getArg(0);
+    rhs = oc->getArg(1);
+  }
+  if (lhs != nullptr) {
+    if (isa<IfStmt>(body)) return false;
+    const auto* sd = dyn_cast<DeclRefExpr>(lhs->IgnoreParenImpCasts());
+    ind.state = sd != nullptr ? dyn_cast<VarDecl>(sd->getDecl()) : nullptr;
+    if (ind.state == nullptr || !ind.state->hasLocalStorage() || ind.state->getType()->isReferenceType() ||
+        ind.state == k || ind.state == ind.data || ind.state == ind.element)
+      return false;
+    ind.stateRef = sd;
+  }
+  ind.call = dyn_cast<CallExpr>(stripped(rhs));
+  if (ind.call == nullptr || isa<CXXMemberCallExpr, CXXOperatorCallExpr>(ind.call)) return false;
+  ind.step = ind.call->getDirectCallee();
+  if (ind.step == nullptr || isa<CXXMethodDecl>(ind.step) || ind.step->isVariadic() || !ind.step->isDefined() ||
+      isTrustedCallee(*ind.step, sm_) || !hasPost(*ind.step) || ind.call->getNumArgs() != ind.step->getNumParams() ||
+      (ind.state != nullptr && !ctx_.hasSameUnqualifiedType(ind.step->getReturnType(), ind.state->getType())))
+    return false;
+  if (isa<IfStmt>(body) && !ind.step->getReturnType()->isBooleanType()) return false;
+  // The arguments. Variables read by value or const& are not written by
+  // the round, so none of them may also be passed to a T& parameter.
+  unsigned states = 0, counters = 0, parts = 0;
+  std::vector<const ParmVarDecl*> stateParams;
+  std::set<const ValueDecl*> read, written;
+  for (unsigned i = 0; i < ind.call->getNumArgs(); ++i) {
+    const ParmVarDecl* param = ind.step->getParamDecl(i);
+    QualType pt = param->getType();
+    const Expr* a = ind.call->getArg(i);
+    if (pt->isPointerType() || pt->isRValueReferenceType()) return false;
+    // a std::span<T> argument only as the part of data: the round
+    // writes the elements of the part.
+    const auto* writablePart = silverSpanSpec(pt.getNonReferenceType());
+    if (writablePart != nullptr && !writableSpan(*writablePart)) writablePart = nullptr;
+    if (writablePart != nullptr && (k == nullptr || inductionPart(a, *k, ind.width) == nullptr)) return false;
+    if (pt->isLValueReferenceType() && !pt->getPointeeType().isConstQualified()) {
+      const auto* d = dyn_cast<DeclRefExpr>(a->IgnoreParenImpCasts());
+      const auto* v = d != nullptr ? dyn_cast<VarDecl>(d->getDecl()) : nullptr;
+      // data itself only in a counted loop whose step keeps its size: the
+      // round writes elements, the condition stays the same. A std::array
+      // keeps its size by its type, with no contract.
+      const bool data = v != nullptr && v == ind.data;
+      const bool sizeKept = data && (stdArraySpec(pt.getNonReferenceType()) != nullptr || keepsSize(*ind.step, *param));
+      if (v == nullptr || !v->hasLocalStorage() || v == k || (data && (k == nullptr || !sizeKept)) ||
+          v == ind.state || v == ind.element || !written.insert(v).second)
+        return false;
+      if (data) ind.dataWritten = true;
+      ind.written.push_back(d);
+      ind.writtenParams.push_back(param);
+      stateParams.push_back(param);
+      continue;
+    }
+    if (ind.state != nullptr && refTo(a, ind.state) != nullptr &&
+        ctx_.hasSameUnqualifiedType(pt.getNonReferenceType(), ind.state->getType())) {
+      stateParams.push_back(param);
+      ind.stateParam = param;
+      ++states;
+    } else if (k != nullptr && refTo(a, k) != nullptr && pt->isIntegerType()) {
+      ++counters;
+    } else if (const DeclRefExpr* d = k != nullptr ? inductionPart(a, *k, ind.width) : nullptr;
+               d != nullptr && ind.fits && d->getDecl() == ind.data && silverSpanSpec(pt.getNonReferenceType()) != nullptr) {
+      ind.partData = d;
+      ind.partWritten = writablePart != nullptr;
+      ++parts;
+    } else if (const auto* d = dyn_cast<DeclRefExpr>(stripped(a)); d != nullptr && isa<VarDecl>(d->getDecl())) {
+      read.insert(d->getDecl());
+    } else if (const auto* view = dyn_cast<CXXConstructExpr>(stripped(a));
+               view != nullptr && ind.element != nullptr && view->getNumArgs() == 1 &&
+               silverSpanSpec(view->getType()) != nullptr && refTo(view->getArg(0), ind.element) != nullptr) {
+      // the element (an array) as a span: read
+    } else if (a->IgnoreParenImpCasts()->isIntegerConstantExpr(ctx_)) {
+      // a constant
+    } else {
+      return false;
+    }
+  }
+  if ((ind.state != nullptr && states != 1) || parts > 1 || counters > 1) return false;
+  if (ind.dataWritten && parts > 0) return false;
+  for (const ValueDecl* v : read)
+    if (written.contains(v) || v == ind.state) return false;
+  // Without k the invariant cannot follow the position: a precondition on
+  // the state (`st.k <= ...`, a count kept in the state) would not be
+  // inductive. Silver then falls back on the loop unrolled, except over a
+  // part of a span of any size (sizeOnly), which unrolling cannot cover:
+  // there only a precondition that leaves the state alone (xor, a flag)
+  // goes by induction.
+  if (counters == 0 && parts > 0)
+    for (const ParmVarDecl* sp : stateParams)
+      if (preconditionUses(*ind.step, *sp)) return false;
+  return true;
+}
+
+std::vector<Translator::Counting> Translator::countingFields(const Induction& ind) const {
+  std::vector<Counting> out;
+  const auto* body = dyn_cast_or_null<CompoundStmt>(ind.step->getBody());
+  if (body == nullptr) return out;
+  // `base.f` or `base` with base a reference to v (through PORK_OLD when old).
+  auto path = [&](const Expr* e, const ValueDecl* v, bool old) -> std::optional<const FieldDecl*> {
+    e = e->IgnoreParenImpCasts();
+    if (old) {
+      if (const Expr* o = oldValue(e)) return [&]() -> std::optional<const FieldDecl*> {
+          const Expr* x = o->IgnoreParenImpCasts();
+          if (const auto* m = dyn_cast<MemberExpr>(x); m != nullptr && !m->isArrow() && refTo(m->getBase(), v) != nullptr)
+            return dyn_cast<FieldDecl>(m->getMemberDecl());
+          if (refTo(x, v) != nullptr) return static_cast<const FieldDecl*>(nullptr);
+          return std::nullopt;
+        }();
+      if (const auto* m = dyn_cast<MemberExpr>(e); m != nullptr && !m->isArrow())
+        if (const Expr* o = oldValue(m->getBase()); o != nullptr && refTo(o, v) != nullptr)
+          return dyn_cast<FieldDecl>(m->getMemberDecl());
+      return std::nullopt;
+    }
+    if (const auto* m = dyn_cast<MemberExpr>(e); m != nullptr && !m->isArrow() && refTo(m->getBase(), v) != nullptr)
+      return dyn_cast<FieldDecl>(m->getMemberDecl());
+    if (refTo(e, v) != nullptr) return static_cast<const FieldDecl*>(nullptr);
+    return std::nullopt;
+  };
+  auto integer = [](const FieldDecl* f, QualType whole) {
+    QualType t = f != nullptr ? f->getType() : whole;
+    return t->isIntegerType() && !t->isBooleanType() && !t->isEnumeralType() && (f == nullptr || !f->isBitField());
+  };
+  auto add = [&](const Expr* target, const FieldDecl* f, std::int64_t c) {
+    for (const Counting& k : out)
+      if (k.target == target && k.field == f) return;
+    out.push_back({target, f, c});
+  };
+  // new == old + C (or C + old, old - C), for one state.
+  auto match = [&](const Expr* lhs, const Expr* rhs, const ValueDecl* now, const ValueDecl* before, bool old,
+                   const Expr* target, QualType whole) {
+    std::optional<const FieldDecl*> f = path(lhs, now, false);
+    if (!f || !integer(*f, whole)) return;
+    const auto* sum = dyn_cast<BinaryOperator>(rhs->IgnoreParenImpCasts());
+    if (sum == nullptr || (sum->getOpcode() != BO_Add && sum->getOpcode() != BO_Sub)) return;
+    for (int side = 0; side < (sum->getOpcode() == BO_Add ? 2 : 1); ++side) {
+      const Expr* x = side == 0 ? sum->getLHS() : sum->getRHS();
+      const Expr* c = side == 0 ? sum->getRHS() : sum->getLHS();
+      auto v = c->IgnoreParenImpCasts()->getIntegerConstantExpr(ctx_);
+      if (!v || v->isZero() || v->getSignificantBits() > 32) continue;
+      std::optional<const FieldDecl*> g = path(x, before, old);
+      if (!g || *g != *f) continue;
+      std::int64_t n = v->getExtValue();
+      add(target, *f, sum->getOpcode() == BO_Sub ? -n : n);
+      return;
+    }
+  };
+  std::function<void(const Expr*, const LambdaExpr&)> conjuncts = [&](const Expr* e, const LambdaExpr& post) {
+    e = e->IgnoreParenImpCasts();
+    if (const auto* b = dyn_cast<BinaryOperator>(e); b != nullptr && b->getOpcode() == BO_LAnd) {
+      conjuncts(b->getLHS(), post);
+      conjuncts(b->getRHS(), post);
+      return;
+    }
+    const auto* eq = dyn_cast<BinaryOperator>(e);
+    if (eq == nullptr || eq->getOpcode() != BO_EQ) return;
+    const CXXMethodDecl* call = post.getCallOperator();
+    const ParmVarDecl* result = call->getNumParams() == 1 ? call->getParamDecl(0) : nullptr;
+    for (int flip = 0; flip < 2; ++flip) {
+      const Expr* l = flip == 0 ? eq->getLHS() : eq->getRHS();
+      const Expr* r = flip == 0 ? eq->getRHS() : eq->getLHS();
+      if (ind.state != nullptr && ind.stateParam != nullptr && result != nullptr)
+        match(l, r, result, ind.stateParam, false, ind.stateRef, ind.state->getType());
+      for (std::size_t j = 0; j < ind.written.size(); ++j)
+        match(l, r, ind.writtenParams[j], ind.writtenParams[j], true, ind.written[j],
+              ind.written[j]->getType().getNonReferenceType());
+    }
+  };
+  for (const Stmt* st : body->body()) {
+    const LambdaExpr* post = postCondition(st);
+    if (post == nullptr) continue;
+    const auto* lb = dyn_cast_or_null<CompoundStmt>(post->getBody());
+    const auto* ret = lb != nullptr && lb->size() == 1 ? dyn_cast<ReturnStmt>(lb->body_front()) : nullptr;
+    if (ret != nullptr && ret->getRetValue() != nullptr) conjuncts(ret->getRetValue(), *post);
+  }
+  return out;
+}
+
+std::expected<Translator::CountingText, std::string> Translator::countingText(const Induction& ind) {
+  CountingText out;
+  for (const Counting& c : countingFields(ind)) {
+    TRY(base, expr(c.target));
+    std::string value = c.field != nullptr ? "(" + base + ")." + c.field->getNameAsString() : "(" + base + ")";
+    std::string f0 = "pork_f0_" + std::to_string(++loops_);
+    out.start += "unsigned long " + f0 + " = (unsigned long)" + value + ";\n";
+    // Modulo 2^64: exact for fields up to 32 bits, and the same relation
+    // where it is assumed and where it is checked.
+    out.names.push_back(c.field != nullptr ? c.field->getNameAsString() : cast<DeclRefExpr>(c.target)->getDecl()->getNameAsString());
+    out.relations.push_back("(unsigned long)" + value + " - " + f0 + " == (unsigned long)(" +
+                            std::to_string(c.step) + "ll) * (%R)");
+  }
+  return out;
+}
+
+bool Translator::preconditionUses(const FunctionDecl& fn, const ParmVarDecl& p) const {
+  const auto* body = dyn_cast_or_null<CompoundStmt>(fn.getBody());
+  if (body == nullptr) return true;
+  std::function<bool(const Stmt*)> uses = [&](const Stmt* s) {
+    if (s == nullptr) return false;
+    if (const auto* d = dyn_cast<DeclRefExpr>(s); d != nullptr && d->getDecl() == &p) return true;
+    for (const Stmt* c : s->children())
+      if (uses(c)) return true;
+    return false;
+  };
+  for (const Stmt* s : body->body()) {
+    if (const Expr* c = preCondition(s)) {
+      if (uses(c)) return true;
+    } else if (auto a = assertMacro(s, sm_, ctx_.getLangOpts())) {
+      if (uses(a->condition)) return true;
+    } else if (postCondition(s) == nullptr && !disabledAssert(s, sm_, ctx_.getLangOpts()) &&
+               unchangedValue(s) == nullptr && flowRequirement(s) == nullptr) {
+      break;
+    }
+  }
+  return false;
+}
+
+// SLV-125: whether fn's contract keeps p.size(): PORK_UNCHANGED(p.size())
+// or a conjunct p.size() == PORK_OLD(p.size()) of PORK_POST. A round may
+// then write the container of the loop's condition: its elements change,
+// the condition does not, and k still runs up to the same size.
+bool Translator::keepsSize(const FunctionDecl& fn, const ParmVarDecl& p) const {
+  const auto* body = dyn_cast_or_null<CompoundStmt>(fn.getBody());
+  if (body == nullptr) return false;
+  auto isSize = [&](const Expr* e) {
+    const auto* mc = e != nullptr ? dyn_cast<CXXMemberCallExpr>(e->IgnoreParenImpCasts()) : nullptr;
+    return mc != nullptr && mc->getNumArgs() == 0 && mc->getMethodDecl() != nullptr &&
+           memberName(*mc->getMethodDecl()) == "size" && refTo(mc->getImplicitObjectArgument(), &p) != nullptr;
+  };
+  std::function<bool(const Expr*)> conjunct = [&](const Expr* e) {
+    e = e->IgnoreParenImpCasts();
+    if (const auto* b = dyn_cast<BinaryOperator>(e); b != nullptr && b->getOpcode() == BO_LAnd)
+      return conjunct(b->getLHS()) || conjunct(b->getRHS());
+    const auto* eq = dyn_cast<BinaryOperator>(e);
+    if (eq == nullptr || eq->getOpcode() != BO_EQ) return false;
+    return (isSize(eq->getLHS()) && isSize(oldValue(eq->getRHS()))) ||
+           (isSize(eq->getRHS()) && isSize(oldValue(eq->getLHS())));
+  };
+  for (const Stmt* s : body->body()) {
+    if (const Expr* u = unchangedValue(s)) {
+      if (isSize(u)) return true;
+    } else if (const LambdaExpr* post = postCondition(s)) {
+      const auto* lb = dyn_cast_or_null<CompoundStmt>(post->getBody());
+      const auto* ret = lb != nullptr && lb->size() == 1 ? dyn_cast<ReturnStmt>(lb->body_front()) : nullptr;
+      if (ret != nullptr && ret->getRetValue() != nullptr && conjunct(ret->getRetValue())) return true;
+    } else if (preCondition(s) == nullptr && !assertMacro(s, sm_, ctx_.getLangOpts()) &&
+               !disabledAssert(s, sm_, ctx_.getLangOpts()) && flowRequirement(s) == nullptr) {
+      break;
+    }
+  }
+  return false;
+}
+
+// SLV-125: a span parameter of dynamic extent that the body uses only
+// through size() and as the data of induction loops: its elements are never
+// read, so its size needs no bound.
+bool Translator::sizeOnly(const ParmVarDecl& p) const {
+  if (fd_.getBody() == nullptr) return false;
+  std::set<const DeclRefExpr*> fine;
+  std::vector<const DeclRefExpr*> refs;
+  bool loop = false;
+  std::function<void(const Stmt*)> walk = [&](const Stmt* s) {
+    if (s == nullptr) return;
+    std::optional<Induction> ind;
+    if (const auto* f = dyn_cast<ForStmt>(s)) ind = induction(*f);
+    if (const auto* w = dyn_cast<WhileStmt>(s)) ind = induction(*w);
+    if (ind && ind->data == &p && ind->partData != nullptr) {
+      fine.insert(ind->partData);
+      loop = true;
+    }
+    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(s);
+        mc != nullptr && mc->getNumArgs() == 0 && mc->getMethodDecl() != nullptr &&
+        memberName(*mc->getMethodDecl()) == "size")
+      if (const auto* d = dyn_cast<DeclRefExpr>(mc->getImplicitObjectArgument()->IgnoreParenImpCasts());
+          d != nullptr && d->getDecl() == &p)
+        fine.insert(d);
+    if (const auto* d = dyn_cast<DeclRefExpr>(s); d != nullptr && d->getDecl() == &p) refs.push_back(d);
+    for (const Stmt* c : s->children()) walk(c);
+  };
+  walk(fd_.getBody());
+  if (!loop) return false;
+  for (const DeclRefExpr* d : refs)
+    if (!fine.contains(d)) return false;
+  return true;
+}
+
+// SLV-125: the induction loop, and with PORK_UNROLL the loop unrolled as
+// without SLV-125. Silver proves the unrolled program when the proof by
+// induction fails: induction knows only the last round's postcondition
+// after the loop, unrolling within the model's bounds knows more. If the
+// loop cannot be translated unrolled, there is only the induction loop.
+//
+// SLV-127: a search loop (rootOnly) is a model of the loop that is not a
+// function of its inputs: two calls may take different rounds. That is
+// sound for the proof of the function itself, but a function called in
+// another's proof, a type invariant above all (assumed on entry, checked on
+// exit), shall give the same result for the same state. So the search loop
+// is used only when the function is the root of the proof (PORK_ROOT_<name>,
+// defined by Silver); called, the loop is unrolled, and its assumptions
+// count (CFunction::searchAssumptions).
+Text Translator::orUnrolled(const std::string& proof, const Stmt& loop, bool rootOnly) {
+  bool was = unrolling_;
+  unrolling_ = true;
+  std::set<std::string> before = out_.assumptions;
+  Text plain = stmt(&loop);
+  unrolling_ = was;
+  for (const std::string& a : out_.assumptions)
+    if (!before.contains(a)) (rootOnly ? out_.searchAssumptions : out_.unrolledAssumptions).insert(a);
+  out_.assumptions = std::move(before);
+  if (!plain) return proof;
+  out_.unrolled = true;
+  if (!rootOnly) out_.unrolledInCallers = true;
+  else out_.searchLoops = true;
+  // SLV-125: with PORK_CALLEES_UNROLLED only the root keeps its induction loops.
+  std::string root = "defined(" + rootMacro(out_.name) + ")";
+  std::string use = rootOnly ? "#if !defined(PORK_UNROLL) && " + root + "\n"
+                             : "#if !defined(PORK_UNROLL) && (!defined(PORK_CALLEES_UNROLLED) || " + root + ")\n";
+  return use + proof + "#else\n" + *plain + "#endif\n";
+}
+
+// The state of a round: st and what step writes.
+Text Translator::inductionHavoc(const Induction& ind) {
+  std::string havoc;
+  if (ind.state != nullptr) {
+    TRY(st, expr(ind.stateRef));
+    TRY(h, havocInto(ind.state->getType(), st, true));
+    havoc += h;
+  }
+  for (const DeclRefExpr* w : ind.written) {
+    TRY(target, expr(w));
+    TRY(h, havocInto(w->getType().getNonReferenceType(), target, true));
+    havoc += h;
+  }
+  // earlier rounds wrote parts of data. A span of any size (sizeOnly)
+  // needs nothing: the body never reads its elements, they are any values.
+  if (ind.partWritten && !sizeOnly(*cast<ParmVarDecl>(ind.data))) {
+    TRY(target, expr(ind.partData));
+    TRY(h, havocSpan(*silverSpanSpec(ind.data->getType().getNonReferenceType()), target));
+    havoc += h;
+  }
+  return havoc;
+}
+
+// The loop without unrolling it. A round starts either at K0 or, by a
+// jump, from any k and state where the condition and the invariant (the
+// precondition of step) hold. The round runs through step's contract, which
+// checks the invariant at its start (at K0 that is the base case). If the
+// loop goes on after it, the invariant shall hold again, and the path ends
+// there: every later round is a jump. Otherwise the loop is over with the
+// state of the last round. The rounds terminate: k grows by M and stays
+// below size().
+Text Translator::inductionLoop(const Induction& ind, const std::string& at) {
+  TRY(init, stmt(ind.init));
+  TRY(c, expr(ind.cond));
+  TRY(incText, expr(ind.inc));
+  TRY(b, branch(ind.round));
+  std::string inc = (ind.incStmt != nullptr ? reached(ind.incStmt) : std::string()) + incText;
+  TRY(call, expr(ind.call));
+  std::string fn = cFunctionName(*ind.step);
+  if (call.rfind(fn + "(", 0) != 0) return fail("loop over the contract of '" + displayName(*ind.step) + "'");
+  std::string holds = fn + "__holds(" + call.substr(fn.size() + 1);
+  TRY(kt, cType(ind.counter->getType()));
+  TRY(size, expr(ind.size));
+  std::string k = varName(*ind.counter);
+  llvm::APSInt k0 = *ind.counter->getInit()->getIntegerConstantExpr(ctx_);
+  std::string from = llvm::toString(k0, 10) + "ul", m = std::to_string(ind.width) + "ul";
+  TRY(havoc, inductionHavoc(ind));
+  auto countingResult = countingText(ind);
+  if (!countingResult) return std::unexpected(countingResult.error());
+  const CountingText& counting = *countingResult;
+  std::string rounds = "((" + k + " - " + from + ") / " + m + ")";
+  std::string out = "{\n" + init + counting.start + "do {\n";
+  out += "  if (" + nondet("_Bool") + ") {\n";  // a later round
+  out += "  " + k + " = " + nondet(kt) + ";\n" + havoc;
+  out += "  __CPROVER_assume(" + k + " >= " + from + " && (" + k + " - " + from + ") % " + m + " == 0);\n";
+  // In a round k + M <= size() holds without wrapping (the part checks it).
+  if (ind.fits) out += "  __CPROVER_assume(" + m + " <= " + size + " && " + k + " <= " + size + " - " + m + ");\n";
+  out += counting.assume(rounds);
+  out += "  __CPROVER_assume(" + c + ");\n  __CPROVER_assume(" + holds + ");\n  }\n";
+  out += at + "if (!(" + c + ")) break;\n";
+  // k < size() <= the largest size: k + M does not wrap. Checked anyway.
+  if (!ind.fits)
+    out += at + "__CPROVER_assert(" + k + " <= 18446744073709551615ul - " + m + ", " +
+           quoted("loop counter wraps around") + ");\n";
+  out += b + "  " + inc + ";\n";
+  out += at + "if (" + c + ") {\n" + counting.check(at, rounds) + at + "__CPROVER_assert(" + holds + ", " +
+         quoted("loop invariant: the postcondition of '" + displayName(*ind.step) + "' keeps its precondition") +
+         ");\n  __CPROVER_assume(0);\n  }\n";
+  out += "} while (0);\n}\n";
+  return out;
+}
+
+// SLV-125: a range-for by induction, as inductionLoop with the hidden
+// index i of the element x. A round starts at i = 0 or, by a jump, at any
+// i < n with any state where the invariant holds for x = data[i]. After the
+// round the invariant shall hold for the next element.
+Text Translator::inductionRange(const CXXForRangeStmt& rf, const Induction& ind, const std::string& at, const std::string& i,
+                    const std::string& decl, const std::string& n) {
+  TRY(b, branch(rf.getBody()));
+  TRY(call, expr(ind.call));
+  std::string fn = cFunctionName(*ind.step);
+  if (call.rfind(fn + "(", 0) != 0) return fail("loop over the contract of '" + displayName(*ind.step) + "'");
+  std::string holds = fn + "__holds(" + call.substr(fn.size() + 1);
+  TRY(havoc, inductionHavoc(ind));
+  auto countingResult = countingText(ind);
+  if (!countingResult) return std::unexpected(countingResult.error());
+  const CountingText& counting = *countingResult;
+  std::string jump = i + "__jump";
+  std::string out = "{\n" + at + "unsigned long " + i + " = 0;\n_Bool " + jump + " = " + nondet("_Bool") + ";\n" +
+                    counting.start;
+  out += "do {\n  if (" + jump + ") {\n  " + i + " = " + nondet("unsigned long") + ";\n" + havoc +
+         counting.assume(i) + "  __CPROVER_assume(" + i + " < " + n + ");\n  }\n";
+  out += at + "if (!(" + i + " < " + n + ")) break;\n";
+  out += "{\n" + decl + at + "__CPROVER_assume(!" + jump + " || " + holds + ");\n" + b + "}\n";
+  out += "  " + i + " = " + i + " + 1ul;\n";
+  out += at + "if (" + i + " < " + n + ") {\n" + counting.check(at, i) + decl + at + "__CPROVER_assert(" + holds + ", " +
+         quoted("loop invariant: the postcondition of '" + displayName(*ind.step) + "' keeps its precondition") +
+         ");\n  __CPROVER_assume(0);\n  }\n";
+  out += "} while (0);\n}\n";
+  return out;
+}
+
+}  // namespace pork::ctranslate
