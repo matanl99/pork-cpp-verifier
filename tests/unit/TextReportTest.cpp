@@ -270,3 +270,67 @@ TEST(TextReport, NothingIsWrittenWithoutFunctionsThatHadNoAnswer) {
   r.finish();
   EXPECT_EQ(err.str(), "");
 }
+
+// --summary=units: classes and files whose functions all reached Stone.
+namespace {
+
+pork::FunctionFacts member(const std::string& record, const std::string& name, const std::string& file) {
+  pork::FunctionFacts f = fact();
+  f.record = record;
+  f.name = name;
+  f.file = file;
+  return f;
+}
+
+std::string unitsSummary(bool units, bool color = false) {
+  std::ostringstream out, err;
+  pork::TextReport r(out, err, color, false);
+  r.setUnits(units);
+  auto withArray = pork::Verdict::stone();
+  withArray.assumptions = {"type std::array"};
+  r.function(member("ns::Ring", "ns::Ring::get", "ring.hpp"), withArray);
+  r.function(member("ns::Ring", "ns::Ring::put", "ring.hpp"), pork::Verdict::stone());
+  r.function(member("ns::Parser", "ns::Parser::count", "parser.cpp"), pork::Verdict::stone());
+  r.function(member("ns::Parser", "ns::Parser::feed", "parser.cpp"), pork::Verdict::notStone("reads 'g'"));
+  r.function(member("", "helper", "parser.cpp"), pork::Verdict::stone());
+  // A trusted function is not Stone: its body is not analysed.
+  r.function(member("ns::Io", "ns::Io::read", "io.cpp"), pork::Verdict::trust());
+  r.finish();
+  return out.str();
+}
+
+std::string summaryLines(const std::string& out) {
+  std::string tail;
+  std::istringstream lines(out);
+  for (std::string line; std::getline(lines, line);)
+    if (!line.starts_with("ring.hpp") && !line.starts_with("parser.cpp") && !line.starts_with("io.cpp"))
+      tail += line + "\n";
+  return tail;
+}
+
+}  // namespace
+
+TEST(TextReport, UnitsListWhollyStoneClassesAndFilesFirstWithWhatTheyAssume) {
+  EXPECT_EQ(summaryLines(unitsSummary(true)),
+            "pork: classes: 1 of 3 wholly stone\n"
+            "pork:  stone 2/2  ns::Ring; assuming std::array\n"
+            "pork:        1/2  ns::Parser; all but ns::Parser::feed\n"
+            "pork:        0/1  ns::Io; all but ns::Io::read\n"
+            "pork: files: 1 of 3 wholly stone\n"
+            "pork:  stone 2/2  ring.hpp; assuming std::array\n"
+            "pork:        2/3  parser.cpp; all but ns::Parser::feed\n"
+            "pork:        0/1  io.cpp; all but ns::Io::read\n"
+            "pork: 6 functions: 4 stone, 1 trusted, 1 not-stone\n");
+}
+
+TEST(TextReport, UnitsOnlyWhenAskedFor) {
+  EXPECT_EQ(summaryLines(unitsSummary(false)), "pork: 6 functions: 4 stone, 1 trusted, 1 not-stone\n");
+}
+
+TEST(TextReportColor, UnitsMarkAWhollyStoneUnitWithTheMoai) {
+  std::string out = summaryLines(unitsSummary(true, true));
+  const std::string pig = "\U0001F437", moai = "\U0001F5FF", green = "\033[32m", reset = "\033[0m";
+  EXPECT_NE(out.find(pig + "  " + moai + " " + green + "stone" + reset + " 2/2  ns::Ring;"), std::string::npos) << out;
+  // As many columns as `🗿 stone` (2 + 1 + 5) where a unit is not whole.
+  EXPECT_NE(out.find(pig + "           1/2  ns::Parser;"), std::string::npos) << out;
+}

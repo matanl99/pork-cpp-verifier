@@ -198,6 +198,10 @@ struct FunctionFacts {
   unsigned definitionHash = 0;
   std::string name;  // kvalificerat namn med templateargument, för utskrift
   std::string file;  // visningsläget, som clang skriver det (kan vara relativt)
+  // The class the function is a member of, qualified, a class template
+  // without its arguments ("ns::Stack"); empty for a free function and a
+  // lambda. Only for the summary per class (--summary=units).
+  std::string record;
   unsigned line = 0;
   unsigned column = 0;
   // `file` gjord absolut mot kompileringskommandots katalog: det --only

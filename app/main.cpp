@@ -299,9 +299,10 @@ int main(int argc, const char** argv) {
                      "plain one"),
       llvm::cl::cat(category));
   llvm::cl::opt<std::string> summaryOpt(
-      "summary", llvm::cl::init("yes"), llvm::cl::value_desc("yes|no"),
+      "summary", llvm::cl::init("yes"), llvm::cl::value_desc("yes|no|units"),
       llvm::cl::desc("Write a last line on stdout with the number of functions per highest level (yes); the line "
-                     "never starts with file:line:column"),
+                     "never starts with file:line:column. units: before it, the classes and files whose functions "
+                     "all reached Stone, with what they assume"),
       llvm::cl::cat(category));
   llvm::cl::opt<std::string> assumptionsOpt(
       "assumptions", llvm::cl::init("short"), llvm::cl::value_desc("short|full"),
@@ -327,8 +328,8 @@ int main(int argc, const char** argv) {
     llvm::errs() << "pork: --assumptions=" << assumptionsOpt << ": expected short or full\n";
     return pork::analysisFailed;
   }
-  if (summaryOpt != "yes" && summaryOpt != "no") {
-    llvm::errs() << "pork: --summary=" << summaryOpt << ": expected yes or no\n";
+  if (summaryOpt != "yes" && summaryOpt != "no" && summaryOpt != "units") {
+    llvm::errs() << "pork: --summary=" << summaryOpt << ": expected yes, no or units\n";
     return pork::analysisFailed;
   }
   // no-color.org: NO_COLOR satt och inte tom stänger av färgen, utom med --color=always.
@@ -438,7 +439,8 @@ int main(int argc, const char** argv) {
     only.emplace_back(abs);
   }
   pork::TextReport report(std::cout, std::cerr, colorFor(1), colorFor(2), style);
-  report.setSummary(summaryOpt == "yes");
+  report.setSummary(summaryOpt != "no");
+  report.setUnits(summaryOpt == "units");
   report.setFullAssumptions(assumptionsOpt == "full");
   {
     // Sökvägen som den gavs (`main.cpp:25:5:`), inte den absoluta som clang

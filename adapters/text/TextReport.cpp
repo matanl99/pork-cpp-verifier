@@ -2,6 +2,8 @@
 
 #include "Assumptions.hpp"
 
+#include <algorithm>
+#include <cstdint>
 #include <string_view>
 
 namespace pork {
@@ -159,6 +161,21 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
     case Mark::trusted: ++counts_[3]; break;
     default: ++counts_[4]; break;
   }
+  if (units_) {
+    // Stone or higher; trusted is not (its body is not analysed).
+    bool stone = p.mark == Mark::stone || p.mark == Mark::bronze || p.mark == Mark::silver;
+    auto add = [&](Unit& u) {
+      ++u.total;
+      if (stone) {
+        ++u.stone;
+        u.assumptions.insert(v.assumptions.begin(), v.assumptions.end());
+      } else {
+        u.others.push_back(f.name);
+      }
+    };
+    if (!f.record.empty()) add(classes_[f.record]);
+    add(files_[displayPath(f.file)]);
+  }
   where(out_, f.file, f.line, f.column);
   if (look.emojis()) out_ << emoji(p.mark) << ' ';
   out_ << f.name << ':';
@@ -211,11 +228,70 @@ void TextReport::error(const std::string& message) { err_ << porkPrefix(colorErr
 
 void TextReport::noAnswer(const std::vector<std::string>& names) { noAnswer_ = names; }
 
+// --summary=units: one line per class or file, wholly Stone first, then by
+// the share of functions that reached Stone, then by name. A wholly Stone
+// unit shows what its functions assume, as a verdict line does; one that
+// lacks a single function names it.
+void TextReport::units(const char* what, const std::map<std::string, Unit>& units) {
+  if (units.empty()) return;
+  Look look{colorOut_, style_, fullAssumptions_};
+  std::string pig = mark(colorOut_, style_);
+  const std::string lead = pig.empty() ? "pork:" : pig;
+  std::vector<const std::pair<const std::string, Unit>*> order;
+  unsigned whole = 0;
+  unsigned widest = 0;
+  for (const auto& entry : units) {
+    order.push_back(&entry);
+    whole += entry.second.stone == entry.second.total ? 1 : 0;
+    widest = std::max(widest, entry.second.total);
+  }
+  std::stable_sort(order.begin(), order.end(), [](const auto* a, const auto* b) {
+    // a.stone / a.total > b.stone / b.total, without division.
+    return std::uint64_t{a->second.stone} * b->second.total > std::uint64_t{b->second.stone} * a->second.total;
+  });
+  out_ << lead << ' ' << what << ": " << whole << " of " << units.size() << " wholly stone\n";
+  // The mark of a wholly Stone unit, and as many spaces (in columns) for one
+  // that is not: 🗿 is two columns wide.
+  std::string tag;
+  std::size_t tagWidth = 0;
+  if (look.emojis()) {
+    tag = emoji(Mark::stone);
+    tagWidth = 2;
+  }
+  if (look.words()) {
+    tag += std::string(tag.empty() ? "" : " ") + paint(look.color, kGreen, "stone");
+    tagWidth += (tagWidth == 0 ? 0 : 1) + 5;
+  }
+  const std::size_t digits = std::to_string(widest).size();
+  auto pad = [](std::string s, std::size_t width) { return std::string(width > s.size() ? width - s.size() : 0, ' ') + s; };
+  for (const auto* entry : order) {
+    const Unit& u = entry->second;
+    bool all = u.stone == u.total;
+    std::string count = pad(std::to_string(u.stone), digits) + "/" + std::to_string(u.total);
+    out_ << lead << "  " << (all ? tag : std::string(tagWidth, ' ')) << ' ' << count
+         << std::string(2 * digits + 1 - count.size() + 2, ' ') << entry->first;
+    if (all) {
+      const char* sep = "; assuming ";
+      for (const auto& a : look.fullAssumptions ? fullAssumptions(u.assumptions) : shortAssumptions(u.assumptions)) {
+        out_ << sep << a;
+        sep = ", ";
+      }
+    } else if (u.others.size() == 1) {
+      out_ << "; all but " << u.others.front();
+    }
+    out_ << '\n';
+  }
+}
+
 // SLV-89: sist, vilka som inte fick något svar och hur de prövas var för sig.
 void TextReport::finish() {
   // Sammanfattningen: antal per högsta nivå, bara de som förekommer, orden i
   // domarnas färger. Börjar aldrig med fil:rad:kolumn.
   unsigned total = counts_[0] + counts_[1] + counts_[2] + counts_[3] + counts_[4];
+  if (summary_ && units_ && total > 0) {
+    units("classes", classes_);
+    units("files", files_);
+  }
   if (summary_ && total > 0) {
     static constexpr const char* kWords[] = {"silver", "bronze", "stone", "trusted", "not-stone"};
     static constexpr const char* kColours[] = {kGreen, kGreen, kGreen, kYellow, kRed};

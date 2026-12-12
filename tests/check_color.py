@@ -152,6 +152,14 @@ def main():
     bad = subprocess.run([*cmd[:1], "--summary=x", *cmd[1:]], capture_output=True, text=True, env=env)
     if bad.returncode != 2:
         errors.append("--summary=x does not end with 2")
+    # --summary=units: the classes and files come before the last line, the
+    # verdict lines are unchanged, and no summary line starts with a path.
+    units = subprocess.run([*cmd[:1], "--summary=units", *cmd[1:]], capture_output=True, text=True, env=env)
+    ulines = units.stdout.splitlines()
+    if [l for l in ulines if not l.startswith("pork:")] != verdicts or not ulines or ulines[-1] != lines[-1]:
+        errors.append(f"--summary=units changes the verdict lines or the last line:\n{units.stdout}")
+    if not any(l.startswith("pork: files: ") for l in ulines):  # the data has no classes
+        errors.append(f"--summary=units lacks the files:\n{units.stdout}")
 
     for e in errors:
         print("FAIL", e)

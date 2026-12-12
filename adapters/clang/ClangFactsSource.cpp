@@ -929,6 +929,12 @@ class Visitor : public RecursiveASTVisitor<Visitor> {
     f.line = p.getLine();
     f.column = p.getColumn();
     f.path = scopePath(sm, p.getFilename());
+    if (const auto* md = dyn_cast<CXXMethodDecl>(fd); md != nullptr && !md->getParent()->isLambda()) {
+      const CXXRecordDecl* rd = md->getParent();
+      const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd);
+      f.record = spec != nullptr ? spec->getSpecializedTemplate()->getQualifiedNameAsString()
+                                 : rd->getQualifiedNameAsString();
+    }
     f.required = hasAnnotation(*fd, "pork::stone");
     f.trusted = hasAnnotation(*fd, "pork::trusted");
     f.isConsteval = fd->isConsteval();

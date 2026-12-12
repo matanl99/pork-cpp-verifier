@@ -4,6 +4,7 @@
 
 #include <map>
 #include <ostream>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -18,6 +19,14 @@ namespace pork {
 //   fil:rad:kolumn: namn: trusted
 //   fil:rad:kolumn: namn: not-stone: orsak
 //   pork: 4 functions: 1 silver, 1 stone, 2 not-stone   (sist, utan --summary=no)
+// With --summary=units, before that line, the classes and the files in
+// which every function reached Stone (or higher), with what they assume:
+//   pork: classes: 1 of 2 wholly stone
+//   pork:   stone 3/3  ns::Ring; assuming std::array
+//   pork:         1/2  ns::Parser; all but ns::Parser::feed
+//   pork: files: 0 of 1 wholly stone
+//   pork:         4/5  a.cpp
+// With emojis 🐷 stands for `pork:` and 🗿 for `stone`, as in the verdicts.
 // err, varningar och brutna krav:
 //   fil:rad:kolumn: warning: the condition has no effect
 //   fil:rad:kolumn: error: 'namn' is marked pork::stone but is not-stone: orsak
@@ -54,6 +63,9 @@ class TextReport : public IReport {
   void setFullAssumptions(bool on) { fullAssumptions_ = on; }
   // Sammanfattningen sist på out (--summary, standard på).
   void setSummary(bool on) { summary_ = on; }
+  // The classes and files that are wholly Stone, before the last line
+  // (--summary=units).
+  void setUnits(bool on) { units_ = on; }
   void function(const FunctionFacts& f, const Verdict& v) override;
   void violation(const FunctionFacts& f, const Verdict& v) override;
   void strayRequirement(const StrayRequirement& s) override;
@@ -73,6 +85,18 @@ class TextReport : public IReport {
   bool colorErr_;
   VerdictStyle style_;
   bool summary_ = true;
+  bool units_ = false;
+  // A class or a file in the summary per unit: how many of its functions
+  // reached Stone, what those rest on, and the names of the others.
+  struct Unit {
+    unsigned stone = 0;
+    unsigned total = 0;
+    std::set<std::string> assumptions;
+    std::vector<std::string> others;
+  };
+  std::map<std::string, Unit> classes_;
+  std::map<std::string, Unit> files_;
+  void units(const char* what, const std::map<std::string, Unit>& units);
   bool fullAssumptions_ = false;
   std::string cwd_;
   std::map<std::string, std::string> given_;

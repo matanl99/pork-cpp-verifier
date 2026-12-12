@@ -130,6 +130,23 @@ pork's own mark, as do `--version` and the overview in `--help`.
 `--summary=no` leaves the line out. It never starts with `file:line:column:`,
 so a script that reads the verdict lines does not see it.
 
+`--summary=units` writes, before that line, the classes and the files whose
+functions all reached Stone (or a higher level), each with the union of what
+they assume; a unit that lacks a single function names it:
+
+```
+pork: classes: 1 of 2 wholly stone
+pork:  stone 3/3  ns::Ring; assuming std::array
+pork:        1/2  ns::Parser; all but ns::Parser::feed
+pork: files: 0 of 1 wholly stone
+pork:        4/5  ring.cpp; all but ns::Parser::feed
+pork: 5 functions: 4 stone, 1 not-stone
+```
+
+With emojis 🗿 marks a wholly Stone unit. A class template counts all its
+analysed instances together; a trusted function is not Stone (its body is
+not analysed). These lines start with `pork:` too.
+
 A line starts with the file path as it was given on the command line, as in
 compiler diagnostics. Assumptions are written per class: trusted members of
 `std::basic_string<char>` become `std::string`, and `std::allocator` or
