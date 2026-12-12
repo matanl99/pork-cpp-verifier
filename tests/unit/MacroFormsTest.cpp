@@ -70,8 +70,18 @@ TEST(MacroForms, EveryBranchCounts) {
 TEST(MacroForms, ConditionHints) {
   EXPECT_EQ(shape({"L(x) __builtin_expect(!!(x), 1)", "L(x) (x)"}).form, mf::Form::hint);
   EXPECT_EQ(shape({"L(x) __builtin_expect(static_cast<bool>(x), 0)", "L(x) !!(x)"}).form, mf::Form::hint);
-  EXPECT_EQ(shape({"L(x) __builtin_expect((bool)(x), true)", "L(x) x"}).form, mf::Form::hint);
+  EXPECT_EQ(shape({"L(x) __builtin_expect((bool)(x), true)", "L(x) (bool)(x)"}).form, mf::Form::hint);
   EXPECT_EQ(shape({"L(e) __builtin_expect(!!(e), 1L)", "L(e) ((e))"}).form, mf::Form::hint);
+  // Inside __builtin_expect the call's parentheses enclose the argument.
+  EXPECT_EQ(shape({"L(x) __builtin_expect(!!x, 1)", "L(x) (x)"}).form, mf::Form::hint);
+}
+
+TEST(MacroForms, HintParameterOutsideParenthesesRejects) {
+  // `L(a || b) && c` is `a || (b && c)` with these: not the same condition.
+  EXPECT_EQ(shape({"L(x) __builtin_expect(!!(x), 1)", "L(x) x"}).form, mf::Form::other);
+  EXPECT_EQ(shape({"L(x) (x)", "L(x) !!x"}).form, mf::Form::other);
+  EXPECT_EQ(shape({"L(x) (x)", "L(x) (bool)x"}).form, mf::Form::other);
+  EXPECT_EQ(shape({"L(x) (x)", "L(x) ((bool)x)"}).form, mf::Form::other);
 }
 
 TEST(MacroForms, OtherHintsReject) {

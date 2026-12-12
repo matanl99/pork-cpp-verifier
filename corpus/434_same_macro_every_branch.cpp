@@ -21,6 +21,7 @@
 #define M_FALLBACK inline
 #define M_SKIPPED_BAD
 #define M_CONSTEXPR_ASK constexpr
+#define M_BARE(x) __builtin_expect(!!(x), 1)
 #else
 #define M_INLINE inline
 #define M_GNU_INLINE inline
@@ -35,6 +36,7 @@
 #define M_MIXED(x) (x)
 #define M_SKIPPED_BAD __attribute__((nonnull))
 #define M_CONSTEXPR_ASK
+#define M_BARE(x) x
 #endif
 // Another compiler gets the fallback.
 #ifndef M_FALLBACK
@@ -108,6 +110,15 @@ M_SKIPPED_BAD int first(const int& x) { return x; }
 // rules: STN-131
 // expect: not-stone: uses macro 'M_RAW_EXPECT', defined under a condition on __GNUC__
 int raw(double d) { return M_RAW_EXPECT(d) ? 1 : 0; }
+
+// A hint whose parameter is not in parentheses in one branch: there
+// `M_BARE(a || b) && c` is `a || (b && c)`, another condition.
+// rules: STN-182
+// expect: not-stone: uses macro 'M_BARE', defined under a condition on __GNUC__
+int bare(bool a, bool b, bool c) {
+  if (M_BARE(a || b) && c) return 1;
+  return 0;
+}
 
 // A hint whose value is used, not as a condition.
 // rules: STN-131

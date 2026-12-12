@@ -216,11 +216,14 @@ namespace detail {
 
 // The tokens [b, e) are the parameter `p`, in parentheses or not, possibly
 // converted to bool (`!!`, `(bool)`, `static_cast<bool>`). `toBool` tells
-// whether a conversion was there.
+// whether a conversion was there. With `enclosed`, p itself must be in
+// parentheses: the argument may be `a || b`, and `x` or `!!x` would then not
+// be one operand (`L(a || b) && c` is `a || (b && c)` with `#define L(x) x`).
 inline bool argument(const std::vector<std::string>& t, std::size_t b, std::size_t e, const std::string& p,
-                     bool& toBool) {
+                     bool& toBool, bool enclosed) {
+  bool inParens = false;
   while (true) {
-    if (e - b == 1) return t[b] == p;
+    if (e - b == 1) return t[b] == p && (inParens || !enclosed);
     if (e - b >= 2 && t[b] == "(" && t[e - 1] == ")") {
       int depth = 0;
       bool outer = true;
@@ -231,11 +234,13 @@ inline bool argument(const std::vector<std::string>& t, std::size_t b, std::size
       if (outer) {
         ++b;
         --e;
+        inParens = true;
         continue;
       }
       if (e - b >= 4 && t[b + 1] == "bool" && t[b + 2] == ")") {  // (bool) x
         toBool = true;
         b += 3;
+        inParens = false;
         continue;
       }
       return false;
@@ -243,11 +248,13 @@ inline bool argument(const std::vector<std::string>& t, std::size_t b, std::size
     if (e - b >= 3 && t[b] == "!" && t[b + 1] == "!") {
       toBool = true;
       b += 2;
+      inParens = false;
       continue;
     }
     if (e - b >= 4 && t[b] == "(" && t[b + 1] == "bool" && t[b + 2] == ")") {
       toBool = true;
       b += 3;
+      inParens = false;
       continue;
     }
     if (e - b >= 7 && t[b] == "static_cast" && t[b + 1] == "<" && t[b + 2] == "bool" && t[b + 3] == ">" &&
@@ -255,6 +262,7 @@ inline bool argument(const std::vector<std::string>& t, std::size_t b, std::size
       toBool = true;
       b += 5;
       --e;
+      inParens = true;
       continue;
     }
     return false;
@@ -271,8 +279,10 @@ inline bool constant(const std::string& c) {
 
 }  // namespace detail
 
-// A hint about a condition: `x` (also in parentheses or converted to bool),
-// or `__builtin_expect(E, c)` where E is x converted to bool and c a constant.
+// A hint about a condition: `(x)` (also converted to bool: `!!(x)`,
+// `(bool)(x)`, `static_cast<bool>(x)`), or `__builtin_expect(E, c)` where E is
+// x converted to bool and c a constant (there the call's parentheses enclose
+// the argument, so `!!x` is enough).
 // In a condition every such branch gives the same truth value.
 inline bool hintForm(const Definition& d) {
   if (!d.params || d.params->size() != 1) return false;
@@ -280,7 +290,7 @@ inline bool hintForm(const Definition& d) {
   const std::vector<std::string>& t = d.body;
   if (t.empty()) return false;
   bool toBool = false;
-  if (detail::argument(t, 0, t.size(), p, toBool)) return true;
+  if (detail::argument(t, 0, t.size(), p, toBool, true)) return true;
   if (t.size() >= 6 && t[0] == "__builtin_expect" && t[1] == "(" && t.back() == ")") {
     std::size_t comma = 0;
     int depth = 0;
@@ -293,7 +303,7 @@ inline bool hintForm(const Definition& d) {
     }
     if (comma == 0 || comma + 2 != t.size() - 1 || !detail::constant(t[comma + 1])) return false;
     bool converted = false;
-    return detail::argument(t, 2, comma, p, converted) && converted;
+    return detail::argument(t, 2, comma, p, converted, false) && converted;
   }
   return false;
 }

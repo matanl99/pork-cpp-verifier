@@ -2162,8 +2162,9 @@ all of them of the same kind:
   functions of the program it calls (transitively), shall not use
   `std::is_constant_evaluated()` or `if consteval`.
 - A hint about a condition: a function-like macro of one parameter x whose
-  body is x (in parentheses, or converted to bool with `!!`, `(bool)` or
-  `static_cast<bool>`), or `__builtin_expect(E, c)` where E is x converted
+  body is `(x)`, also converted to bool with `!!`, `(bool)` or
+  `static_cast<bool>` (`!!(x)`; x itself in parentheses, since the argument
+  may be `a || b` and the use an operand of `&&`), or `__builtin_expect(E, c)` where E is x converted
   to bool and c a constant (`#define LIKELY(x) __builtin_expect(!!(x), 1)`
   against `#define LIKELY(x) (x)`). Each such use shall be a whole
   condition: of if, while, do, for or `?:`, or an operand of `&&`, `||` or
