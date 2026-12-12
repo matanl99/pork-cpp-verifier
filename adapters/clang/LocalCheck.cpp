@@ -8689,28 +8689,44 @@ std::optional<std::set<const FieldDecl*>> readsAroundBadFields(const CXXMethodDe
   return bad;
 }
 
-// STN-180 (condition 5): a trusted member (also a member template) or friend
-// function of `rd`, or any friend class: it may rely on what the method breaks,
-// and Stone code could reach it.
+// STN-180 (condition 3): a trusted function with access to the private
+// fields of `rd`: a member (also a member template), a friend function, or a
+// function of a nested class or of a local class in a member function, at
+// any depth, which reach them as members do. Any friend class counts. Pork
+// does not see a trusted body, and Stone code could reach it.
 bool hasTrustedAccess(const CXXRecordDecl& rd, const TrustList& trust) {
-  auto trusted = [&](const FunctionDecl* fd) {
-    if (fd == nullptr) return false;
-    for (const FunctionDecl* r : fd->redecls())
-      if (hasAnnotation(*r, "pork::trusted")) return true;
-    return trust.trustsFunction(fd->getQualifiedNameAsString());
-  };
-  for (const Decl* d : rd.decls()) {
-    if (const auto* fd = dyn_cast<FunctionDecl>(d); fd != nullptr && trusted(fd)) return true;
-    if (const auto* ft = dyn_cast<FunctionTemplateDecl>(d); ft != nullptr && trusted(ft->getTemplatedDecl()))
-      return true;
-  }
-  for (const FriendDecl* f : rd.friends()) {
-    if (f->getFriendType() != nullptr) return true;
-    const NamedDecl* nd = f->getFriendDecl();
-    if (const auto* ft = dyn_cast_or_null<FunctionTemplateDecl>(nd)) nd = ft->getTemplatedDecl();
-    if (const auto* fd = dyn_cast_or_null<FunctionDecl>(nd); fd != nullptr && trusted(fd)) return true;
-  }
-  return false;
+  struct Finder : RecursiveASTVisitor<Finder> {
+    const TrustList& trust;
+    const CXXRecordDecl& rd;
+    bool found = false;
+    Finder(const TrustList& t, const CXXRecordDecl& r) : trust(t), rd(r) {}
+    bool shouldVisitTemplateInstantiations() const { return true; }
+    bool shouldVisitImplicitCode() const { return true; }
+    bool trusted(const FunctionDecl* fd) const {
+      if (fd == nullptr) return false;
+      for (const FunctionDecl* r : fd->redecls())
+        if (hasAnnotation(*r, "pork::trusted")) return true;
+      return trust.trustsFunction(fd->getQualifiedNameAsString());
+    }
+    bool VisitFunctionDecl(FunctionDecl* fd) {
+      found = found || trusted(fd);
+      // A member defined outside the class: its body (local classes) too.
+      if (const FunctionDecl* def = fd->getDefinition(); def != nullptr && def != fd && def->isOutOfLine())
+        if (def->getBody() != nullptr) TraverseStmt(def->getBody());
+      return !found;
+    }
+    bool VisitFriendDecl(FriendDecl* f) {
+      // A friend of a nested class reaches the nested class, not `rd`.
+      if (f->getDeclContext() != &rd) return true;
+      if (f->getFriendType() != nullptr) found = true;
+      const NamedDecl* nd = f->getFriendDecl();
+      if (const auto* ft = dyn_cast_or_null<FunctionTemplateDecl>(nd)) nd = ft->getTemplatedDecl();
+      found = found || trusted(dyn_cast_or_null<FunctionDecl>(nd));
+      return !found;
+    }
+  } finder(trust, rd);
+  finder.TraverseDecl(const_cast<CXXRecordDecl*>(&rd));
+  return finder.found;
 }
 
 // STN-180: the `fields X` assumptions a method that writes around `bad` needs,

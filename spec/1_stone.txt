@@ -147,11 +147,13 @@ when all of these hold:
    *this is returned or stored (a write the caller would do).
 2. Every bad field is private: a bad field that a derived class or other
    code can see may have users that rely on what the method writes.
-3. No member function of the class that declares a bad field (a member
-   template included) and no friend function of it is trusted (STN-24, by
-   the annotation or a trust file line), and it has no friend class. Pork
-   does not see a trusted body, and Stone code can reach it after the
-   method broke what it relies on.
+3. No function with access to the private fields of the class that
+   declares a bad field is trusted (STN-24, by the annotation or a trust
+   file line): a member function (a member template included), a friend
+   function, or a function of a nested class or of a local class in a member
+   function, at any depth. The class has no friend class. Pork does not see
+   a trusted body, and Stone code can reach it after the method broke what
+   it relies on.
 The assumption is `fields X` for each class X that declares a bad field,
 and each of them needs the line: that the users of X's bad fields do not
 rely on the fields the method writes (a tag next to a union, a size next to

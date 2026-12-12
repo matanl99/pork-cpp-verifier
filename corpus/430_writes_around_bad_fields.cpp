@@ -170,6 +170,74 @@ class TrustedFriend {
 // expect: trusted
 [[clang::annotate("pork::trusted")]] int peek(const TrustedFriend& t) { return t.up_ != nullptr ? t.n_ : 0; }
 
+// A nested class reaches the private fields as a friend does: its trusted
+// function counts (condition 5), also at depth.
+class NestedTrust {
+ public:
+  // rules: STN-180
+  // expect: not-stone: member of non-object type NestedTrust
+  void set_kind(int k) { kind_ = k; }
+  struct Outer {
+    struct Reader {
+      // rules: STN-180
+      // expect: trusted
+      [[clang::annotate("pork::trusted")]] static int read(const NestedTrust& o) {
+        return o.kind_ == 0 ? o.u_.i : 0;
+      }
+    };
+  };
+
+ private:
+  int kind_ = 0;
+  union {
+    int i;
+    float f;
+  } u_{};
+};
+
+// A friend of a nested class reaches the nested class only: it does not count.
+class NestedFriend {
+ public:
+  // rules: STN-180
+  // expect: stone: assuming fields NestedFriend
+  void set_width(int w) { width_ = w; }
+
+ private:
+  class Word {
+    int x_ = 0;
+    friend class NestedFriend;
+  };
+  int width_ = 0;
+  const NestedFriend* up_ = nullptr;
+  NestedFriend* other_ = nullptr;
+};
+
+// So does a local class in a member function defined outside the class.
+class LocalTrust {
+ public:
+  // rules: STN-180
+  // expect: not-stone: member of non-object type LocalTrust
+  void set_kind(int k) { kind_ = k; }
+  int read() const;
+
+ private:
+  int kind_ = 0;
+  union {
+    int i;
+    float f;
+  } u_{};
+};
+// rules: STN-180
+// expect: not-stone
+int LocalTrust::read() const {
+  struct Reader {
+    // rules: STN-180
+    // expect: trusted
+    [[clang::annotate("pork::trusted")]] static int get(const LocalTrust& o) { return o.kind_ == 0 ? o.u_.i : 0; }
+  };
+  return Reader::get(*this);
+}
+
 // Any friend class (condition 5).
 class Other;
 class FriendClass {

@@ -318,7 +318,8 @@ på funktionen utan att analysera den och redovisar det som ett **antagande**.
     dess andra fält (STN-180). Antagandet är att de som använder de dåliga fälten inte litar
     på det metoden skriver (en tagg bredvid en union, en storlek bredvid en pekare). Det
     redovisas som `fields lib::Table`. Raden verkar inte om ett dåligt fält inte är privat,
-    eller om klassen har en betrodd medlem, en betrodd vän eller en vänklass.
+    eller om klassen har en betrodd medlem, en betrodd vän, en betrodd funktion i en nästlad
+    eller lokal klass, eller en vänklass.
     `--assume-fields=all` gör som om raden stod för varje klass, till för mätning.
 
   Funktionsposter gäller **bara funktioner utan definition** i de analyserade källorna. Har
