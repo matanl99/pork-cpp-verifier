@@ -118,6 +118,10 @@ std::make_tuple
 # not look at values).
 std::gcd
 std::lcm
+# [numeric.ops.midpoint]: midpoint(a, b) of integers or floating-point values
+# does not overflow. The pointer overload needs pointers, which Stone rejects
+# where they are made.
+std::midpoint
 # [string.conversions]: sto* read the string and throw std::invalid_argument
 # or std::out_of_range (<stdexcept>, as vector::at). The optional
 # size_t* idx is a pointer that the caller's own code would have to make.
@@ -297,11 +301,36 @@ std::fpclassify
 tolower
 std::tolower
 # glibc's toupper, like tolower, looks up its table only for -128 <= c < 256
-# and returns c otherwise. The classification functions (isalpha, isdigit,
-# ...) index the table without that check: isalpha(1000) reads outside it,
-# so they are left out.
+# and returns c otherwise.
 toupper
 std::toupper
+# [cctype.syn] (C 7.4): the argument shall be EOF or a value of unsigned
+# char. glibc indexes its table without a check, so another value reads
+# outside it: an index precondition like v[i], which is Silver's.
+isalnum
+isalpha
+isblank
+iscntrl
+isdigit
+isgraph
+islower
+isprint
+ispunct
+isspace
+isupper
+isxdigit
+std::isalnum
+std::isalpha
+std::isblank
+std::iscntrl
+std::isdigit
+std::isgraph
+std::islower
+std::isprint
+std::ispunct
+std::isspace
+std::isupper
+std::isxdigit
 
 # std::numeric_limits<T> for a built-in arithmetic T ([numeric.limits]):
 # constexpr, no arguments, no side effects. For another T (the primary

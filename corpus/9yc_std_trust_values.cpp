@@ -22,6 +22,11 @@ std::tuple<int, double, std::string> record(int a, const std::string& s) { retur
 // expect: stone: assuming std::gcd, std::lcm
 int divisors(int a, int b) { return std::gcd(a, b) + std::lcm(a, b); }
 
+// midpoint does not overflow ([numeric.ops.midpoint]).
+// rules: STN-4
+// expect: stone: assuming std::midpoint
+int middle(int a, int b) { return std::midpoint(a, b); }
+
 // rules: STN-4
 // expect: stone: assuming std::stod, std::stoi
 int parse(const std::string& s) { return std::stoi(s) + static_cast<int>(std::stod(s)); }
