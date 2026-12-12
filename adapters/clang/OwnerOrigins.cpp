@@ -2,6 +2,8 @@
 #include "OwnerOrigins.hpp"
 #include "TypeRules.hpp"
 
+#include <clang/AST/RecursiveASTVisitor.h>
+
 using namespace clang;
 
 namespace pork {

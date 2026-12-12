@@ -33,6 +33,7 @@
 #include <clang/AST/ExprCXX.h>
 #include <clang/AST/ParentMap.h>
 #include <clang/AST/ParentMapContext.h>
+#include <clang/AST/DynamicRecursiveASTVisitor.h>
 #include <clang/AST/RecursiveASTVisitor.h>
 #include <clang/AST/Stmt.h>
 #include <clang/AST/StmtCXX.h>
@@ -90,11 +91,12 @@ bool isMemberwiseAssign(const CXXOperatorCallExpr& oc);
 // i typen och i allt den innehåller (mallargument, element, pekarmål).
 // Nycklarna är fälten, inte vägarna: läses Commodity::low någonstans antas
 // det överallt.
-class InputReads : public RecursiveASTVisitor<InputReads> {
+class InputReads : public DynamicRecursiveASTVisitor {
  public:
-  explicit InputReads(const SourceManager& sm) : sm_(sm) {}
-  bool shouldVisitImplicitCode() const { return true; }
-  bool shouldVisitTemplateInstantiations() const { return true; }
+  explicit InputReads(const SourceManager& sm) : sm_(sm) {
+    ShouldVisitImplicitCode = true;
+    ShouldVisitTemplateInstantiations = true;
+  }
 
   void function(const FunctionDecl* fd) {
     if (fd != nullptr) todo_.push_back(fd);
@@ -117,13 +119,13 @@ class InputReads : public RecursiveASTVisitor<InputReads> {
     return std::move(fields_);
   }
 
-  bool VisitMemberExpr(MemberExpr* m) {
+  bool VisitMemberExpr(MemberExpr* m) override {
     if (const auto* f = dyn_cast<FieldDecl>(m->getMemberDecl())) fields_.insert(f);
     return true;
   }
-  bool VisitCXXDefaultArgExpr(CXXDefaultArgExpr* e) { return TraverseStmt(e->getExpr()); }
-  bool VisitCXXDefaultInitExpr(CXXDefaultInitExpr* e) { return TraverseStmt(e->getExpr()); }
-  bool VisitVarDecl(VarDecl* v) {
+  bool VisitCXXDefaultArgExpr(CXXDefaultArgExpr* e) override { return TraverseStmt(e->getExpr()); }
+  bool VisitCXXDefaultInitExpr(CXXDefaultInitExpr* e) override { return TraverseStmt(e->getExpr()); }
+  bool VisitVarDecl(VarDecl* v) override {
     // SLV-74: en egen destruktor körs i slutet av blocket och kan läsa fälten.
     QualType t = v->getType().getCanonicalType();
     while (const auto* a = dyn_cast<ArrayType>(t.getTypePtr())) t = a->getElementType().getCanonicalType();
@@ -133,7 +135,7 @@ class InputReads : public RecursiveASTVisitor<InputReads> {
     return true;
   }
 
-  bool VisitCallExpr(CallExpr* c) {
+  bool VisitCallExpr(CallExpr* c) override {
     const FunctionDecl* fd = c->getDirectCallee();
     std::vector<const Expr*> operands(c->arguments().begin(), c->arguments().end());
     if (const auto* mc = dyn_cast<CXXMemberCallExpr>(c)) operands.push_back(mc->getImplicitObjectArgument());
@@ -147,7 +149,7 @@ class InputReads : public RecursiveASTVisitor<InputReads> {
     return true;
   }
 
-  bool VisitCXXConstructExpr(CXXConstructExpr* c) {
+  bool VisitCXXConstructExpr(CXXConstructExpr* c) override {
     const CXXConstructorDecl* ctor = c->getConstructor();
     std::vector<const Expr*> operands(c->arguments().begin(), c->arguments().end());
     if (ctor == nullptr) return wholeAll(operands);

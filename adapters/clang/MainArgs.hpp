@@ -7,7 +7,7 @@
 #include <clang/AST/DeclTemplate.h>
 #include <clang/AST/Expr.h>
 #include <clang/AST/ExprCXX.h>
-#include <clang/AST/RecursiveASTVisitor.h>
+#include <clang/AST/DynamicRecursiveASTVisitor.h>
 #include <clang/AST/Stmt.h>
 
 #include <expected>
@@ -91,16 +91,17 @@ inline std::expected<const VarDecl*, std::string> argvCopyOf(const FunctionDecl&
                cast<DeclRefExpr>(end->getRHS()->IgnoreParenImpCasts())};
   }
   if (copy == nullptr) return std::unexpected(form);
-  struct Uses : RecursiveASTVisitor<Uses> {
+  struct Uses : DynamicRecursiveASTVisitor {
     const ParmVarDecl* a;
     const ParmVarDecl* b;
     const std::set<const DeclRefExpr*>& allowed;
     bool other = false;
     Uses(const ParmVarDecl* a, const ParmVarDecl* b, const std::set<const DeclRefExpr*>& allowed)
-        : a(a), b(b), allowed(allowed) {}
-    bool shouldVisitImplicitCode() const { return true; }
-    bool shouldVisitLambdaBody() const { return true; }
-    bool VisitDeclRefExpr(DeclRefExpr* d) {
+        : a(a), b(b), allowed(allowed) {
+      ShouldVisitImplicitCode = true;
+      ShouldVisitLambdaBody = true;
+    }
+    bool VisitDeclRefExpr(DeclRefExpr* d) override {
       if ((d->getDecl() == a || d->getDecl() == b) && !allowed.contains(d)) other = true;
       return true;
     }

@@ -19,6 +19,8 @@
 
 #include "Assumptions.hpp"
 
+#include <clang/AST/DynamicRecursiveASTVisitor.h>
+
 #include <map>
 #include <optional>
 #include <set>
@@ -1126,11 +1128,11 @@ class TypeRules {
 
   // Ett delete-uttryck på fältet i någon av klassens medlemsfunktioner.
   static bool deletesField(const FieldDecl& f, const CXXRecordDecl& rd) {
-    struct Finder : RecursiveASTVisitor<Finder> {
+    struct Finder : DynamicRecursiveASTVisitor {
       const FieldDecl& f;
       bool found = false;
       explicit Finder(const FieldDecl& f) : f(f) {}
-      bool VisitCXXDeleteExpr(CXXDeleteExpr* d) {
+      bool VisitCXXDeleteExpr(CXXDeleteExpr* d) override {
         if (const auto* m = dyn_cast<MemberExpr>(d->getArgument()->IgnoreParenImpCasts()); m != nullptr && m->getMemberDecl() == &f)
           found = true;
         return true;

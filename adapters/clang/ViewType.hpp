@@ -15,7 +15,7 @@
 #include <clang/AST/DeclTemplate.h>
 #include <clang/AST/ExprCXX.h>
 #include <clang/AST/ParentMapContext.h>
-#include <clang/AST/RecursiveASTVisitor.h>
+#include <clang/AST/DynamicRecursiveASTVisitor.h>
 #include <clang/Basic/SourceManager.h>
 
 #include <optional>
@@ -64,11 +64,11 @@ inline std::string viewName(const clang::CXXRecordDecl& rd) {
   return rd.getQualifiedNameAsString();
 }
 
-class Allocation : public clang::RecursiveASTVisitor<Allocation> {
+class Allocation : public clang::DynamicRecursiveASTVisitor {
  public:
-  bool VisitCXXNewExpr(clang::CXXNewExpr*) { return found("a new-expression"); }
-  bool VisitCXXDeleteExpr(clang::CXXDeleteExpr*) { return found("a delete-expression"); }
-  bool VisitCallExpr(clang::CallExpr* c) {
+  bool VisitCXXNewExpr(clang::CXXNewExpr*) override { return found("a new-expression"); }
+  bool VisitCXXDeleteExpr(clang::CXXDeleteExpr*) override { return found("a delete-expression"); }
+  bool VisitCallExpr(clang::CallExpr* c) override {
     if (const clang::FunctionDecl* f = c->getDirectCallee()) {
       std::string n = f->getQualifiedNameAsString();
       for (const char* a : {"malloc", "calloc", "realloc", "free", "std::malloc", "std::calloc", "std::realloc",
@@ -246,12 +246,12 @@ inline const clang::ParmVarDecl* paramRef(const clang::Expr* e) {
 // (under en LValueToRValue-konvertering, genom parenteser). Allt annat (=,
 // op=, ++, &, en referens) räknas som en skrivning; de tillåtna formerna
 // känns igen på sina satser.
-struct Uses : clang::RecursiveASTVisitor<Uses> {
+struct Uses : clang::DynamicRecursiveASTVisitor {
   const ViewInfo& v;
   clang::ASTContext& ctx;
   std::vector<std::pair<const clang::Expr*, const clang::NamedDecl*>> writes;
   explicit Uses(const ViewInfo& view, clang::ASTContext& c) : v(view), ctx(c) {}
-  bool TraverseLambdaExpr(clang::LambdaExpr*) { return true; }
+  bool TraverseLambdaExpr(clang::LambdaExpr*) override { return true; }
   bool read(const clang::Expr* e) {
     using namespace clang;
     DynTypedNode n = DynTypedNode::create(*e);
@@ -273,11 +273,11 @@ struct Uses : clang::RecursiveASTVisitor<Uses> {
       return c != nullptr && c->getCastKind() == CK_LValueToRValue;
     }
   }
-  bool VisitMemberExpr(clang::MemberExpr* m) {
+  bool VisitMemberExpr(clang::MemberExpr* m) override {
     if (const clang::FieldDecl* f = ownField(m, v); f != nullptr && !read(m)) writes.push_back({m, f});
     return true;
   }
-  bool VisitDeclRefExpr(clang::DeclRefExpr* d) {
+  bool VisitDeclRefExpr(clang::DeclRefExpr* d) override {
     if (const auto* p = clang::dyn_cast<clang::ParmVarDecl>(d->getDecl()); p != nullptr && !read(d))
       writes.push_back({d, p});
     return true;

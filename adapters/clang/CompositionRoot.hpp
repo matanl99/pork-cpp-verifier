@@ -14,7 +14,7 @@
 #include <clang/AST/Expr.h>
 #include <clang/AST/ExprCXX.h>
 #include <clang/AST/ParentMapContext.h>
-#include <clang/AST/RecursiveASTVisitor.h>
+#include <clang/AST/DynamicRecursiveASTVisitor.h>
 #include <clang/AST/Stmt.h>
 #include <clang/Basic/SourceManager.h>
 
@@ -229,13 +229,14 @@ inline std::optional<std::string> rootConstructorProblem(const CXXConstructorDec
         refs.contains(dyn_cast<ParmVarDecl>(dr->getDecl())))
       bound.insert(dr);
   }
-  struct Uses : RecursiveASTVisitor<Uses> {
+  struct Uses : DynamicRecursiveASTVisitor {
     const std::set<const ParmVarDecl*>& refs;
     const std::set<const DeclRefExpr*>& bound;
     const ParmVarDecl* other = nullptr;
-    Uses(const std::set<const ParmVarDecl*>& r, const std::set<const DeclRefExpr*>& b) : refs(r), bound(b) {}
-    bool shouldVisitImplicitCode() const { return true; }
-    bool VisitDeclRefExpr(DeclRefExpr* d) {
+    Uses(const std::set<const ParmVarDecl*>& r, const std::set<const DeclRefExpr*>& b) : refs(r), bound(b) {
+      ShouldVisitImplicitCode = true;
+    }
+    bool VisitDeclRefExpr(DeclRefExpr* d) override {
       const auto* p = dyn_cast<ParmVarDecl>(d->getDecl());
       if (p != nullptr && refs.contains(p) && !bound.contains(d) && other == nullptr) other = p;
       return true;

@@ -27,7 +27,7 @@
 #include <clang/AST/Expr.h>
 #include <clang/AST/ExprCXX.h>
 #include <clang/AST/ParentMapContext.h>
-#include <clang/AST/RecursiveASTVisitor.h>
+#include <clang/AST/DynamicRecursiveASTVisitor.h>
 #include <clang/AST/Stmt.h>
 #include <clang/AST/StmtCXX.h>
 #include <clang/Basic/SourceManager.h>
@@ -238,12 +238,11 @@ inline const VarDecl* localRef(const Expr* e) {
 }
 
 // p is used in the body only as `*p` or `p->m`.
-class OnlyReadThrough : public RecursiveASTVisitor<OnlyReadThrough> {
+class OnlyReadThrough : public DynamicRecursiveASTVisitor {
  public:
-  OnlyReadThrough(const VarDecl* p, ASTContext& ctx) : p_(p), ctx_(ctx) {}
+  OnlyReadThrough(const VarDecl* p, ASTContext& ctx) : p_(p), ctx_(ctx) { ShouldVisitImplicitCode = true; }
   bool ok = true;
-  bool shouldVisitImplicitCode() const { return true; }
-  bool VisitDeclRefExpr(DeclRefExpr* d) {
+  bool VisitDeclRefExpr(DeclRefExpr* d) override {
     if (d->getDecl() != p_) return true;
     const Stmt* at = d;
     DynTypedNodeList ps = ctx_.getParents(*at);
@@ -281,20 +280,20 @@ struct Loop {
 
 inline std::optional<Loop> permittedLoop(const ForStmt& f, ASTContext& ctx);
 
-class Finder : public RecursiveASTVisitor<Finder> {
+class Finder : public DynamicRecursiveASTVisitor {
  public:
   Finder(ASTContext& ctx, IsRange isRange) : ctx_(ctx), isRange_(std::move(isRange)) {}
   ArrayPositions out;
 
-  bool VisitUnaryOperator(UnaryOperator* u) {
+  bool VisitUnaryOperator(UnaryOperator* u) override {
     if (u->getOpcode() == UO_Deref) readThrough(u->getSubExpr());
     return true;
   }
-  bool VisitMemberExpr(MemberExpr* m) {
+  bool VisitMemberExpr(MemberExpr* m) override {
     if (m->isArrow()) readThrough(m->getBase());
     return true;
   }
-  bool VisitCallExpr(CallExpr* call) {
+  bool VisitCallExpr(CallExpr* call) override {
     const FunctionDecl* f = call->getDirectCallee();
     if (f == nullptr || !f->isInStdNamespace() || !ctx_.getSourceManager().isInSystemHeader(f->getLocation()))
       return true;
@@ -310,7 +309,7 @@ class Finder : public RecursiveASTVisitor<Finder> {
     commit(*last);
     return true;
   }
-  bool VisitForStmt(ForStmt* f) {
+  bool VisitForStmt(ForStmt* f) override {
     auto loop = permittedLoop(*f, ctx_);
     if (!loop) return true;
     commit(loop->start);

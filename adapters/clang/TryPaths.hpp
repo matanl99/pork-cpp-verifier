@@ -21,7 +21,7 @@
 
 #include "EnumSwitch.hpp"
 
-#include <clang/AST/RecursiveASTVisitor.h>
+#include <clang/AST/DynamicRecursiveASTVisitor.h>
 #include <clang/AST/StmtCXX.h>
 #include <clang/Analysis/CFG.h>
 
@@ -55,15 +55,15 @@ inline const clang::CXXTryStmt* tryOf(const clang::CFGBlock& b) {
 inline TryPaths tryPaths(const clang::CFG& cfg) {
   using namespace clang;
   TryPaths out;
-  struct Collect : RecursiveASTVisitor<Collect> {
+  struct Collect : DynamicRecursiveASTVisitor {
+    Collect() { ShouldVisitLambdaBody = false; }
     std::vector<const Stmt*> stmts;
     std::set<const VarDecl*> locals;
-    bool shouldVisitLambdaBody() const { return false; }
-    bool VisitStmt(Stmt* s) {
+    bool VisitStmt(Stmt* s) override {
       stmts.push_back(s);
       return true;
     }
-    bool VisitVarDecl(VarDecl* v) {
+    bool VisitVarDecl(VarDecl* v) override {
       if (v->hasLocalStorage()) locals.insert(v);
       return true;
     }
