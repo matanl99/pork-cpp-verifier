@@ -114,8 +114,9 @@ int local_struct_loan_ended(std::vector<int>& v) {
   return x;
 }
 
+// A local class is allowed (STN-14); Silver does not translate it.
 // rules: STN-14
-// expect: not-stone: unsupported local declaration: CXXRecord
+// expect: stone: not silver: cannot translate to C: local declaration of CXXRecord 'Q'
 int local_struct_method() {
   struct Q {
     int a;
@@ -128,8 +129,9 @@ int local_struct_method() {
   return q.get();
 }
 
+// A local class is allowed (STN-14); Silver does not translate it.
 // rules: STN-14
-// expect: not-stone: unsupported local declaration: CXXRecord
+// expect: stone: not silver: cannot translate to C: local declaration of CXXRecord 'Q'
 int local_struct_default_member() {
   struct Q {
     int a = 4;
@@ -138,8 +140,9 @@ int local_struct_default_member() {
   return q.a;
 }
 
+// A local class is allowed (STN-14); Silver does not translate it.
 // rules: STN-14
-// expect: not-stone: unsupported local declaration: CXXRecord
+// expect: stone: not silver: cannot translate to C: local declaration of CXXRecord 'Q'
 int local_struct_base() {
   struct Q : P {
     int z;

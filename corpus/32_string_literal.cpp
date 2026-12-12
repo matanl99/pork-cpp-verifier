@@ -48,9 +48,11 @@ void own_print(const char* s) { (void)s; }
 // expect-warning: the call of 'own_print' has no effect
 void via_own() { own_print("hello"); }
 
-// Pekaren som värde: inte bara som argument.
-// rules: STN-29
-// expect: not-stone
+// The pointer as a value, not only as an argument: a local const char* that
+// only a literal is assigned to is a known C string (STN-170). Silver does
+// not translate the decay yet.
+// rules: STN-170
+// expect: stone: not silver: cannot translate to C: cast ArrayToPointerDecay is not supported
 void pointer_local() {
   const char* p = "hello";
   print_line(p);
@@ -60,10 +62,13 @@ void pointer_local() {
 // expect: not-stone
 void pointer_arithmetic() { print_line("hello" + 1); }
 
-// rules: STN-29
-// expect: not-stone
+// A literal choice (STN-170).
+// rules: STN-170
+// expect: stone: not silver: cannot translate to C: cast ArrayToPointerDecay is not supported
 void pointer_choice(bool b) { print_line(b ? "yes" : "no"); }
 
-// rules: STN-29
-// expect: not-stone
+// == between pointers (STN-39); whether the two literals are one object is
+// unspecified, not undefined.
+// rules: STN-39
+// expect: stone: not silver: cannot translate to C: pointer comparison
 bool same_literal() { return "a" == "a"; }

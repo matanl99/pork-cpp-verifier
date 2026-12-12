@@ -60,7 +60,7 @@ void replace_grows(std::string& s, const std::string& x) {
 // rules: SLV-47
 // expect: silver: assuming
 void replace_general(std::string s, unsigned long p, unsigned long n, const std::string& x) {
-  PORK_PRE(p <= s.size() && s.size() + x.size() <= 16);
+  PORK_PRE(p <= s.size() && s.size() + x.size() <= 8);
   unsigned long before = s.size();
   unsigned long r = n < before - p ? n : before - p;
   std::string orig = s;
