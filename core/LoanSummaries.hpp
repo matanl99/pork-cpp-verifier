@@ -128,28 +128,28 @@ struct LoanRule {
   bool range = false;
   bool consumes = false;
   bool forwards = false;
-  std::string origin;  // "std.txt:12", för felsökning
+  std::string origin{};  // "std.txt:12", för felsökning
   // interval(i,j): parametrarna i och j är ett intervall [first, last) i
   // samma objekt (STN-77); i och j får överlappa varandra.
-  std::vector<std::pair<unsigned, unsigned>> intervals;
+  std::vector<std::pair<unsigned, unsigned>> intervals{};
   bool copies = false;
-  std::optional<unsigned> resultIn;  // resultIn(i): resultatet pekar dit parameter i pekar
+  std::optional<unsigned> resultIn{};  // resultIn(i): resultatet pekar dit parameter i pekar
   // sameAs(i,j): parametern j får vara samma position som parametern i (inte
   // en annan i samma objekt): [alg.transform] result == first1.
-  std::vector<std::pair<unsigned, unsigned>> sameAs;
+  std::vector<std::pair<unsigned, unsigned>> sameAs{};
   // positionIn(i,j): parameter j is a position in the range parameter i (a
   // range form: ranges::partial_sort(r, middle)). beginOf(i,j): parameter j
   // may be ranges::begin of the range parameter i, written as `r.begin()`,
   // `std::begin(r)` or `std::ranges::begin(r)` with r the same expression
   // ([alg.transform]: result may be equal to first1).
-  std::vector<std::pair<unsigned, unsigned>> positionIn;
-  std::vector<std::pair<unsigned, unsigned>> beginOf;
+  std::vector<std::pair<unsigned, unsigned>> positionIn{};
+  std::vector<std::pair<unsigned, unsigned>> beginOf{};
   // before(i,j): parametern j får peka in i samma objekt som parametern i om
   // den är en position före i (i = j + k, k > 0): [alg.copy] result inte i
   // [first, last). after(i,j): j efter i (i = j - k): [alg.copy]
   // copy_backward, result inte i (first, last].
-  std::vector<std::pair<unsigned, unsigned>> before;
-  std::vector<std::pair<unsigned, unsigned>> after;
+  std::vector<std::pair<unsigned, unsigned>> before{};
+  std::vector<std::pair<unsigned, unsigned>> after{};
   // Tomhet (STN-89): objektet får inte vara tomt (`*p`), resultatet är inte tomt
   // (make_unique), resultatet är null om objektet är tomt (get), befintliga
   // element behålls (erase), nya element kommer ur argumenten (push_back).

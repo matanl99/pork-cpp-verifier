@@ -46,6 +46,9 @@ namespace pork {
 
 namespace {
 
+// __int128 is a GCC and Clang extension: __extension__ keeps -Wpedantic quiet.
+__extension__ typedef __int128 Int128;
+
 using Text = std::expected<std::string, std::string>;
 
 // Sprid fel uppåt: TRY(x, uttryck) ger std::string x eller returnerar felet.
@@ -549,9 +552,6 @@ const ClassTemplateSpecializationDecl* priorityQueueSpec(const CXXRecordDecl* rd
   if (spec == nullptr || spec->getSpecializedTemplate()->getQualifiedNameAsString() != "std::priority_queue")
     return nullptr;
   return spec;
-}
-const ClassTemplateSpecializationDecl* priorityQueueSpec(QualType t) {
-  return priorityQueueSpec(t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
 }
 // Namnet i meddelanden: "std::vector" eller "std::string".
 std::string sequenceName(const ClassTemplateSpecializationDecl& spec) {
@@ -9015,9 +9015,9 @@ class Translator {
     if (inc == nullptr || !inc->isIncrementOp()) return std::nullopt;
     const auto* iv = dyn_cast<DeclRefExpr>(inc->getSubExpr()->IgnoreParenImpCasts());
     if (iv == nullptr || iv->getDecl() != v) return std::nullopt;
-    __int128 a = from.isSigned() ? __int128(from.getExtValue()) : __int128(from.getZExtValue());
-    __int128 b = to->isSigned() ? __int128(to->getExtValue()) : __int128(to->getZExtValue());
-    __int128 n = b - a + (cond->getOpcode() == BO_LE ? 1 : 0);
+    Int128 a = from.isSigned() ? Int128(from.getExtValue()) : Int128(from.getZExtValue());
+    Int128 b = to->isSigned() ? Int128(to->getExtValue()) : Int128(to->getZExtValue());
+    Int128 n = b - a + (cond->getOpcode() == BO_LE ? 1 : 0);
     if (n <= 0 || n > 1'000'000) return std::nullopt;
     return static_cast<std::uint64_t>(n);
   }
@@ -9048,9 +9048,9 @@ class Translator {
     if (inc == nullptr || !inc->isIncrementOp()) return std::nullopt;
     const auto* iv = dyn_cast<DeclRefExpr>(inc->getSubExpr()->IgnoreParenImpCasts());
     if (iv == nullptr || iv->getDecl() != v) return std::nullopt;
-    __int128 a = from->isSigned() ? __int128(from->getExtValue()) : __int128(from->getZExtValue());
-    __int128 b = to->isSigned() ? __int128(to->getExtValue()) : __int128(to->getZExtValue());
-    __int128 n = b - a + (cond->getOpcode() == BO_LE ? 1 : 0);
+    Int128 a = from->isSigned() ? Int128(from->getExtValue()) : Int128(from->getZExtValue());
+    Int128 b = to->isSigned() ? Int128(to->getExtValue()) : Int128(to->getZExtValue());
+    Int128 n = b - a + (cond->getOpcode() == BO_LE ? 1 : 0);
     if (n <= 0 || n > 1'000'000'000) return std::nullopt;
     if (!onlyRead(*v, f.getBody())) return std::nullopt;
     return static_cast<std::uint64_t>(n);

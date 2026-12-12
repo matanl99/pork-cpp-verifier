@@ -3938,7 +3938,7 @@ class Checker {
     if (const auto* call = dyn_cast<CallExpr>(a)) {
       const FunctionDecl* fd = call->getDirectCallee();
       const FunctionDecl* def = nullptr;
-      if (fd == nullptr || isa<CXXMethodDecl>(fd) && cast<CXXMethodDecl>(fd)->isVirtual() || !fd->hasBody(def) ||
+      if (fd == nullptr || (isa<CXXMethodDecl>(fd) && cast<CXXMethodDecl>(fd)->isVirtual()) || !fd->hasBody(def) ||
           def->getASTContext().getSourceManager().isInSystemHeader(def->getLocation()))
         return false;
       if (!cStringFunctions_.contains(def)) {
@@ -5003,7 +5003,7 @@ class Checker {
   struct OneCall {
     const Expr* call = nullptr;  // anropet som får rätten
     std::string why;             // varför inget får den (tomt: inget att säga)
-    std::vector<const Expr*> access;  // accessor calls that need no right of their own
+    std::vector<const Expr*> access{};  // accessor calls that need no right of their own
   };
 
   // An accessor whose only non-const operand is its object: every
@@ -10884,7 +10884,7 @@ InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*,
   std::set<const DeclRefExpr*> fillRefs;
   std::function<void(const Stmt*)> loops = [&](const Stmt* st) {
     if (st == nullptr || isa<LambdaExpr>(st)) return;
-    if (const auto* c = dyn_cast<CallExpr>(st))
+    if (const auto* c = dyn_cast<CallExpr>(st)) {
       if (auto w = fillsWhole(*c, targets, lib)) {
         fillCalls[c] = w->first;
         fillRefs.insert(w->second.begin(), w->second.end());
@@ -10892,6 +10892,7 @@ InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*,
         fillCalls[c] = m->first;
         fillRefs.insert(m->second);
       }
+    }
     if (const auto* f = dyn_cast<ForStmt>(st))
       if (auto w = loopWrites(*f, targets, fd.getASTContext()); !w.empty()) {
         loopInit[cast<DeclStmt>(f->getInit())] = w;
@@ -11223,10 +11224,11 @@ LocalInit localInitialization(const FunctionDecl& fd, const LoanSummaries* lib) 
           bool trivialStruct = ce != nullptr && ce->getConstructor()->isDefaultConstructor() &&
                                ce->getConstructor()->isTrivial() && !ce->requiresZeroInitialization();
           bool array = v->getType()->isConstantArrayType() && v->getInit() == nullptr;
-          if ((scalar && v->getInit() == nullptr) || (!scalar && trivialStruct) || array)
+          if ((scalar && v->getInit() == nullptr) || (!scalar && trivialStruct) || array) {
             if (auto parts = initParts(t)) targets[v] = {*parts, true};
             else if (memsetTargets.contains(v) && t.isTriviallyCopyableType(fd.getASTContext()))
               targets[v] = {{""}, true};
+          }
         }
     for (const Stmt* k : st->children()) walk(k);
   };

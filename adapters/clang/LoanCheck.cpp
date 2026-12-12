@@ -272,7 +272,7 @@ struct PlaceRef {
   Place place;
   bool exclusive = false;
   int loan = -1;
-  std::vector<const FieldDecl*> slot;  // se Loan
+  std::vector<const FieldDecl*> slot{};  // se Loan
 };
 
 // --- Typer -------------------------------------------------------------------
@@ -707,7 +707,7 @@ struct LoanContext::Impl {
   // openedIn: har klassen fält eller baser. field_empty() går igenom alla
   // klassens deklarationer fram till första fältet (nlohmann::basic_json har
   // hundratals medlemmar före fälten), och frågan ställs för varje anrop.
-  std::map<const CXXRecordDecl*, bool, SrcLess> hasParts;
+  std::map<const CXXRecordDecl*, bool, SrcLess> hasParts{};
   const Summary* summary(const FunctionDecl& fd);
   Reason run(const FunctionDecl& fd);
   Reason runBody(const FunctionDecl& fd, Summary& summary, KeptMode* kept, int* lenient = nullptr);

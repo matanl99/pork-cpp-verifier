@@ -38,13 +38,13 @@ struct Callee {
   std::string qualifiedName;  // utan templateargument, matchas mot trust-listan och
                               // redovisas som antagande: "std::clamp", "std::optional::reset"
   bool trusted = false;       // deklarationen är märkt pork::trusted
-  std::string alias;          // ett annat namn som trust-listan också kan betro:
+  std::string alias{};        // ett annat namn som trust-listan också kan betro:
                               // "sqrt" för "std::sqrt" (glibc:s ::sqrt via using i std),
                               // "std::ranges::__find_if_fn::operator()" för "std::ranges::find_if"
   bool inProject = false;     // deklarerad utanför systemheaders (STN-128)
-  std::string group;          // en medlem i en betrodd klass: klassen i den korta formen
+  std::string group{};        // en medlem i en betrodd klass: klassen i den korta formen
                               // av antagandena, med standardens alias ("std::string")
-  std::string at;             // första anropets plats, "fil:rad", för meddelanden ("" = okänd)
+  std::string at{};           // första anropets plats, "fil:rad", för meddelanden ("" = okänd)
 };
 
 // Aliasfrågor mellan en port och dess implementationer (STN-55), som inte går

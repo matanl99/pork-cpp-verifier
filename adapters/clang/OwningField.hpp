@@ -232,15 +232,16 @@ class UseScan {
   void walk(const Stmt* s, bool lambda, bool unevaluated) {
     if (s == nullptr || problem_) return;
     if (const auto* d = dyn_cast<DeclStmt>(s))
-      for (const Decl* x : d->decls())
+      for (const Decl* x : d->decls()) {
         if (isa<RecordDecl>(x)) return fail(where() + " declares a local class");  // en enum når inte f
         // 6 (granskning 2026-12-04): en uppdelning av klassen namnger f utan
         // MemberExpr i kroppen (`auto& [p] = *this;`).
-        else if (const auto* dd = dyn_cast<DecompositionDecl>(x)) {
+        if (const auto* dd = dyn_cast<DecompositionDecl>(x)) {
           const CXXRecordDecl* of = dd->getType().getNonReferenceType()->getAsCXXRecordDecl();
           if (of != nullptr && of->getCanonicalDecl() == cast<CXXRecordDecl>(f_.getParent())->getCanonicalDecl())
             return fail(where() + " decomposes the class of " + name());
         }
+      }
     if (const auto* l = dyn_cast<LambdaExpr>(s)) {
       stack_.push_back(s);
       // 8: fångstinitierarna här, kroppen en gång och som lambda.

@@ -361,7 +361,7 @@ class CompilerDependence : public RecursiveASTVisitor<CompilerDependence> {
     first_.reset();
     current_ = &fd;
     SourceRange r = fd.getSourceRange();
-    SourceLocation b = sm_.getExpansionLoc(r.getBegin()), e = sm_.getExpansionLoc(r.getEnd());
+    SourceLocation b = sm_.getExpansionLoc(r.getBegin());
     if (const CompilerCode::Group* g = code_.groupAt(sm_, b))
       if (auto r = keep(said(*g, "is written in"))) return r;
     // Every declaration of the function, from the end of what comes before
