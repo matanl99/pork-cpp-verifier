@@ -1352,6 +1352,13 @@ class LoanChecker {
     // är olika objekt, som två referensparametrar.
     // Bara när parameterns typ når T: ett argument inuti ett T (`Player&` när
     // Game innehåller Player) fångar anroparens regel inte.
+    // what a closure parameter captures by reference, and a parameter
+    // or *this (or the closure itself): the caller counts the captures as
+    // arguments of the call (STN-79), and its aliasing rule keeps a written
+    // one apart from every other argument.
+    if ((closureParamCapture(a) && (ownParameterOrSelf(b) || closureParamCapture(b))) ||
+        (closureParamCapture(b) && ownParameterOrSelf(a)))
+      return a == b;
     QualType ta = rootType(a), tb = rootType(b);
     if (ta.isNull() || tb.isNull()) return true;
     if ((contextReferent(a) && ownParameterOrSelf(b) && types_.reaches(tb, ta)) ||
@@ -1371,6 +1378,20 @@ class LoanChecker {
   }
 
   // *this eller målet för en av den här funktionens parametrar.
+  // the target of a reference capture of a lambda whose closure type
+  // is the type of a parameter of this function (not the lambda's own call
+  // operator).
+  bool closureParamCapture(const Root& r) const {
+    if (r.kind != Root::referent || r.held) return false;
+    const auto* f = dyn_cast_or_null<FieldDecl>(r.decl);
+    const auto* cls = f != nullptr ? dyn_cast<CXXRecordDecl>(f->getParent()) : nullptr;
+    if (cls == nullptr || !cls->isLambda() || !f->getType()->isReferenceType()) return false;
+    if (const auto* md = dyn_cast<CXXMethodDecl>(&fd_); md != nullptr && md->getParent() == cls) return false;
+    for (const ParmVarDecl* p : fd_.parameters())
+      if (p->getType().getNonReferenceType()->getAsCXXRecordDecl() == cls) return true;
+    return false;
+  }
+
   bool ownParameterOrSelf(const Root& r) const {
     if (r.kind == Root::self) return true;
     if (r.kind != Root::referent || r.held) return false;
@@ -3354,7 +3375,7 @@ class LoanChecker {
         if (!r.direct) continue;
         for (const Place& aw : own->absoluteWrites)
           for (const Place& w : atCaller(aw, fd, ops, call, s))
-            for (const PlaceRef& a : r.places)
+            for (const PlaceRef& a : r.places) {
               // Ett objekt utanför funktionen (en parameter) kan självt ligga i
               // det referensfältet når (`other(s, q)` med q ett element i
               // s.game_.players): inte bara lån i ägd lagring.
@@ -3364,6 +3385,7 @@ class LoanChecker {
                                       (calleeName(fd)) + "' may be changed by the call " +
                                       (w == aw ? "through a reference field" : "through what the lambda captures by reference") +
                                       " ('" + text(w) + "')");
+            }
       }
     // G3: två operander som kan nå samma objekt, där en skrivs. Två
     // lånebärande värden får överlappa (ett iteratorpar är ett intervall).
@@ -3770,15 +3792,33 @@ class LoanChecker {
                                  const std::vector<Operand>& ops, const Expr* call, const State& s) {
     const auto* f = dyn_cast_or_null<FieldDecl>(m.root.decl);
     const auto* md = dyn_cast_or_null<CXXMethodDecl>(fd);
-    if (m.root.kind != Root::referent || m.root.held || f == nullptr || md == nullptr ||
-        !md->getParent()->isLambda() || f->getParent() != md->getParent())
+    const auto* cls = f != nullptr ? dyn_cast<CXXRecordDecl>(f->getParent()) : nullptr;
+    if (m.root.kind != Root::referent || m.root.held || cls == nullptr || !cls->isLambda())
       return {{m, exclusive, -1}};
-    const LambdaExpr* le = !ops.empty() && ops.front().object ? lambdaOf(ops.front().e) : nullptr;
+
+    bool callOfLambda = md != nullptr && md->getParent() == cls;
+    // the closure as the lambda's own object, or as an argument of a
+    // user function that calls it (a closure parameter).
+    const Operand* closure = nullptr;
+    if (callOfLambda) {
+      if (!ops.empty() && ops.front().object) closure = &ops.front();
+    } else {
+      for (const Operand& o : ops)
+        if (o.e->getType().getNonReferenceType()->getAsCXXRecordDecl() == cls) closure = &o;
+      if (closure == nullptr) return {{m, exclusive, -1}};
+    }
+    // Through a closure parameter: what its capture refers to, here as there
+    // (closureParamCapture).
+    if (closure != nullptr)
+      if (const auto* dr = dyn_cast<DeclRefExpr>(closure->e->IgnoreParenImpCasts());
+          dr != nullptr && isa<ParmVarDecl>(dr->getDecl()))
+        return {{m, exclusive, -1}};
+    const LambdaExpr* le = closure != nullptr ? lambdaOf(closure->e) : nullptr;
     const Expr* init = nullptr;
     if (le != nullptr) {
       llvm::DenseMap<const ValueDecl*, FieldDecl*> fields;
       FieldDecl* thisField = nullptr;
-      md->getParent()->getCaptureFields(fields, thisField);
+      cls->getCaptureFields(fields, thisField);
       auto it = le->capture_init_begin();
       for (const LambdaCapture& c : le->captures()) {
         const Expr* e = it != le->capture_init_end() ? *it : nullptr;
@@ -3841,6 +3881,25 @@ class LoanChecker {
       refCapture = refCapture || c.getCaptureKind() == LCK_ByRef;
     if (!refCapture) return;
     const LambdaExpr* le = lambdaOf(closure.e);
+    // called through a closure parameter. Nothing it captures by
+    // reference can take a loan or be emptied, and no argument can take one
+    // of what it captures: then it stores nothing.
+    if (const auto* dr = dyn_cast<DeclRefExpr>(closure.e->IgnoreParenImpCasts());
+        le == nullptr && dr != nullptr && isa<ParmVarDecl>(dr->getDecl())) {
+      bool stores = false;
+      for (const FieldDecl* f : cls->fields()) {
+        QualType t = f->getType();
+        if (!t->isReferenceType()) continue;
+        QualType pt = t.getNonReferenceType();
+        stores = stores || (!pt.isConstQualified() && (types_.loanBearing(pt) || containsUnique(pt)));
+      }
+      for (std::size_t j = 1; j < ops.size(); ++j) {
+        const Operand& a = ops[j];
+        stores = stores || (!a.param.isNull() && a.param->isLValueReferenceType() &&
+                            !a.param->getPointeeType().isConstQualified() && types_.loanBearing(a.param->getPointeeType()));
+      }
+      if (!stores) return;
+    }
     if (le == nullptr) {
       fail(call, "cannot follow the loans the lambda may store in what it captures by reference");
       return;

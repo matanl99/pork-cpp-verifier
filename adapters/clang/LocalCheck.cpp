@@ -576,6 +576,33 @@ class TypeRules {
     return true;
   }
 
+  // a closure whose every capture is a copy of a value type (no
+  // reference, no `this`) and whose call operator is const (not mutable): it
+  // owns its state like a struct of those values, so it is a value type
+  // (`auto make_adder(int n) { return [n](int x) { return x + n; }; }`).
+  bool valueClosure(const CXXRecordDecl& rd) {
+    if (!rd.isLambda()) return false;
+    for (const LambdaCapture& c : rd.captures())
+      if (c.capturesThis() || c.capturesVLAType() || !c.capturesVariable() || c.getCaptureKind() != LCK_ByCopy)
+        return false;
+    for (const FieldDecl* f : rd.fields())
+      if (f->getType()->isReferenceType() || whyNotValue(f->getType())) return false;
+    const CXXMethodDecl* op = rd.getLambdaCallOperator();
+    return op != nullptr && op->isConst();
+  }
+
+  // a closure whose captures are references or copies of values,
+  // with a const call operator, and at least one reference.
+  bool borrowingClosure(const CXXRecordDecl& rd) {
+    if (!rd.isLambda() || valueClosure(rd)) return false;
+    for (const LambdaCapture& c : rd.captures())
+      if (c.capturesThis() || c.capturesVLAType() || !c.capturesVariable()) return false;
+    for (const FieldDecl* f : rd.fields())
+      if (whyNotValue(f->getType().getNonReferenceType())) return false;
+    const CXXMethodDecl* op = rd.getLambdaCallOperator();
+    return op != nullptr && op->isConst();
+  }
+
   // a polymorphic base B that a std::unique_ptr<B> may own: a virtual
   // destructor (delete through B is defined, [expr.delete]/3), no virtual
   // bases, not in a system header, every field in it and its bases a value
@@ -1280,7 +1307,10 @@ class TypeRules {
     }
     const CXXRecordDecl* rd = decl.getDefinition();
     if (rd == nullptr) return name + " is incomplete";
-    if (rd->isLambda()) return "lambda closure type";
+    if (rd->isLambda()) {
+      if (valueClosure(*rd)) return std::nullopt;
+      return "lambda closure type";
+    }
     if (rd->isUnion()) return name + " is a union";
     if (rd->isPolymorphic()) return name + " is polymorphic";
     // STN-2: icke-virtuella baser som själva är värdetyper (deras fält är en
@@ -1447,6 +1477,14 @@ class TypeRules {
   Reason paramReason(const ParmVarDecl& p) {
     QualType t = p.getType();
     std::string head = "parameter '" + p.getNameAsString() + "' has type " + typeName(t);
+    // a closure that captures by reference, as a parameter (value,
+    // const& or forwarding reference): the caller counts the captures as
+    // arguments of the call. Inside, the closure can only be called or passed
+    // on as such a parameter: it is no value type, so it cannot be kept in a
+    // local, a field or a global, or returned.
+    if (const CXXRecordDecl* rd = t.getNonReferenceType()->getAsCXXRecordDecl();
+        rd != nullptr && borrowingClosure(*rd))
+      return std::nullopt;
     // STN-51: a port array by value or const&: N port references from the
     // caller. A non-const reference could rebind the caller's elements.
     if (isPortArray(t.getNonReferenceType()) &&
@@ -1536,6 +1574,11 @@ class TypeRules {
       return std::nullopt;
     }
     if (a.getKind() != TemplateArgument::Type) return std::nullopt;  // heltal o.d.
+    // a closure type, even a value one, is no argument of a std class
+    // template: std code may call it (a comparator, a hash) where no lambda
+    // body is checked (`std::set<int, decltype(cmp)>` default-constructs one).
+    if (const CXXRecordDecl* rd = a.getAsType()->getAsCXXRecordDecl(); rd != nullptr && rd->isLambda())
+      return "template argument " + typeName(a.getAsType()) + " of " + owner + " is a lambda closure type";
     // [unique.ptr.runtime]: std::unique_ptr<T[]> owns an array of T on the
     // heap, made by new T[n] or make_unique<T[]>(n); its deleter is
     // default_delete<T[]>. The array is T's: a value type when T is one.
@@ -4680,7 +4723,10 @@ class Checker {
         continue;
       }
       if (auto r = destroyed(vd->getType())) return r;  // STN-68: vid blockets slut
-      if (const CXXRecordDecl* rd = vd->getType()->getAsCXXRecordDecl(); rd != nullptr && rd->isLambda()) {
+      if (const CXXRecordDecl* rd = vd->getType()->getAsCXXRecordDecl();
+          rd != nullptr && rd->isLambda() &&
+          !(types_.valueClosure(*rd) && vd->getInit() != nullptr &&
+            !isa<LambdaExpr>(vd->getInit()->IgnoreImplicit()))) {  // an ordinary value
         if (auto r = lambdaVariable(*vd)) return r;
         continue;
       }
@@ -5072,6 +5118,16 @@ class Checker {
     if (const auto* mc = dyn_cast<CXXMemberCallExpr>(e); mc != nullptr && isa<CXXDestructorDecl>(mc->getMethodDecl()))
       return std::string("explicit destructor call (the destructor runs again where the object is destroyed)");
     if (lambdaArgs_.contains(e)) return std::nullopt;  // STN-79, se lambdaArguments
+    // a lambda that captures only copies of values is itself a value
+    // (returned, passed to a user function, kept in a local). Its body is
+    // checked where it is called.
+    if (const auto* le = dyn_cast<LambdaExpr>(e); le != nullptr && types_.valueClosure(*le->getLambdaClass())) {
+      if (auto r = captures(*le)) return r;
+      for (const Expr* init : le->capture_inits())
+        if (init != nullptr)
+          if (auto r = expr(init)) return r;
+      return std::nullopt;
+    }
     if (const Expr* value = oldValue(e)) return oldReason(value);  // SLV-51
     if (const auto* dr = dyn_cast<DeclRefExpr>(e)) {
       if (const auto* vd = dyn_cast<VarDecl>(dr->getDecl()); vd != nullptr && lambdas_.contains(vd))
@@ -5363,6 +5419,34 @@ class Checker {
         std::vector<const Expr*> rest = argList(oc->arguments());
         rest.erase(rest.begin());
         return lambdaCall(*op, *lambdas_.at(f), rest, effectHere, "lambda '" + f->getNameAsString() + "'");
+      }
+      // a call through an object of value closure type (a parameter
+      // of a function template, a returned lambda kept in a local): the body
+      // as for a local lambda; the object is read.
+      if (const CXXRecordDecl* rd = oc->getArg(0)->getType().getNonReferenceType()->getAsCXXRecordDecl();
+          rd != nullptr && rd->isLambda() && immediateLambda(oc->getArg(0)) == nullptr &&
+          (types_.valueClosure(*rd) || types_.borrowingClosure(*rd))) {
+        const auto* op = dyn_cast_or_null<CXXMethodDecl>(oc->getDirectCallee());
+        if (op == nullptr) return "indirect lambda call";
+        markRead(oc->getArg(0));
+        if (types_.valueClosure(*rd)) {
+          if (auto r = expr(oc->getArg(0))) return r;
+        } else if (const auto* dr = dyn_cast<DeclRefExpr>(oc->getArg(0)->IgnoreParenImpCasts());
+                   dr == nullptr || !isa<ParmVarDecl>(dr->getDecl())) {
+          return std::string("call of a lambda that captures by reference, other than through a parameter");
+        }
+        const LambdaBody& body = lambdaBody(*op);
+        if (body.reason) return "in the lambda: " + *body.reason;
+        std::vector<const Expr*> rest = argList(oc->arguments());
+        rest.erase(rest.begin());
+        std::vector<Use> uses;
+        for (unsigned i = 0; i < rest.size(); ++i) uses.push_back({rest[i], paramMode(*op, i)});
+        for (const Use& u : uses) {
+          if (u.mode == Mode::mutRef) markWrite(u.e);
+          else markRead(u.e);
+        }
+        if (auto r = args(rest)) return r;
+        return checkUses(uses, effectHere, "the lambda");
       }
       // STN-147: en lambda som anropas där den skapas (`[&v] { ... }()`):
       // fångsterna som för en lokal lambda, anropet som ett anrop av den.
@@ -8639,6 +8723,35 @@ class Checker {
     return "lambda argument of '" + name + "', which may call it after it returns or in another thread (STN-79)";
   }
 
+  // the argument a binds a parameter of callee whose type is the
+  // closure type itself (F, const F&, F&& deduced from the lambda).
+  bool closureParameter(const FunctionDecl& callee, const Expr* a) const {
+    const CXXRecordDecl* rd = a->getType().getNonReferenceType()->getAsCXXRecordDecl();
+    for (const ParmVarDecl* p : callee.parameters())
+      if (p->getType().getNonReferenceType()->getAsCXXRecordDecl() == rd) return rd != nullptr;
+    return false;
+  }
+
+  Reason closureValueArgument(const CallParts& c, const Expr* a) {
+    const CXXRecordDecl* cls = a->getType().getNonReferenceType()->getAsCXXRecordDecl();
+    if (cls == nullptr || !cls->isLambda() || !inSystemHeader(*c.callee)) return std::nullopt;
+    if (!types_.valueClosure(*cls)) return std::string("lambda argument that captures by reference, not a lambda expression");
+    if (auto r = callsNow(*c.callee)) return r;
+    std::vector<const CXXMethodDecl*> ops;
+    if (const FunctionTemplateDecl* t = cls->getDependentLambdaCallOperator()) {
+      for (const FunctionDecl* s : t->specializations())
+        if (const auto* m = dyn_cast<CXXMethodDecl>(s)) ops.push_back(m);
+    } else if (const CXXMethodDecl* m = cls->getLambdaCallOperator()) {
+      ops.push_back(m);
+    }
+    if (ops.empty()) return std::string("lambda argument without an instantiated call operator");
+    for (const CXXMethodDecl* op : ops) {
+      const LambdaBody& body = lambdaBody(*op);
+      if (body.reason) return "in lambda argument: " + *body.reason;
+    }
+    return std::nullopt;
+  }
+
   Reason lambdaArguments(const CallParts& c, std::vector<Use>& captured) {
     for (const Expr* a : c.args) {
       const LambdaExpr* le = lambdaArgument(a);
@@ -8649,12 +8762,29 @@ class Checker {
         if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(a->IgnoreImplicit()))
           ce = dyn_cast<CXXConstructExpr>(m->getSubExpr()->IgnoreImplicit());
         const VarDecl* f = ce != nullptr && ce->getNumArgs() == 1 ? lambdaVar(ce->getArg(0)) : nullptr;
-        if (f == nullptr) continue;
+        if (f == nullptr) {
+          // another value of closure type (`C{}`, a call that returns a
+          // lambda, a parameter): to a std function, which may call it, its
+          // body is checked like a lambda argument's. The value itself is
+          // checked as an expression.
+          if (auto r = closureValueArgument(c, a)) return r;
+          continue;
+        }
         le = lambdas_.at(f);
         variable = true;
       }
-      if (!inSystemHeader(*c.callee)) return std::string("lambda as an argument of a user function");
-      if (auto r = callsNow(*c.callee)) return r;
+      // a value closure is an ordinary value argument; its body is
+      // checked where the callee calls it.
+      if (!inSystemHeader(*c.callee) && !variable && types_.valueClosure(*le->getLambdaClass())) continue;
+      // a closure that borrows, to a parameter of its own type in a
+      // user function: it cannot escape there (borrowingClosure), so the call
+      // runs it now, as for a std algorithm.
+      if (!inSystemHeader(*c.callee)) {
+        if (variable || !types_.borrowingClosure(*le->getLambdaClass()) || !closureParameter(*c.callee, a))
+          return std::string("lambda as an argument of a user function");
+      } else if (auto r = callsNow(*c.callee)) {
+        return r;
+      }
       if (!variable)
         if (auto r = captures(*le)) return r;
       std::vector<const CXXMethodDecl*> ops;

@@ -1750,7 +1750,21 @@ thread (STN-79)`). A by-reference capture counts as a `const&` argument of the c
 aliasing rules see it), and the loan model follows the lambda's loans
 (STN-62). Every instance of its call operator (a generic lambda has one per type
 the std function uses) is checked as a lambda body. A lambda as an argument
-of a user function, or bound to anything else, is still rejected.
+of a user function, or bound to anything else, is still rejected, except
+as follows. A lambda whose captures are all copies of value types,
+with a const call operator, is a value type: it may be returned, kept in a
+local initialised by a call, and passed to a user function, and each call of
+it is checked as a call of a local lambda
+(`auto make_adder(int n) { return [n](int x) { return x + n; }; }`). A lambda
+that also captures by reference may be passed directly to a user function
+whose parameter has its closure type (`F`, `const F&`, `F&&`): such a type is
+no value type, so the function can only call it (through the parameter),
+not keep, copy or return it. The captures count as arguments of the call to
+the user function, as for a std function; inside it, what a capture refers
+to is an object apart from its parameters and *this, and the loan model maps
+what the function changes through the capture back to the captured variable
+at the call. A lambda that could store a loan in what it captures, or give
+one to a reference argument, is rejected when called through a parameter.
 
 STN-80  Consteval calls  [allows]
 A call to a consteval function (an immediate invocation) whose result is of

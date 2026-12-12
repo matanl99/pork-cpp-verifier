@@ -656,6 +656,10 @@ class Translator {
         harnessArgs.push_back(h);
         continue;
       }
+      // a closure parameter (a lambda passed to a function template)
+      // has no C form here.
+      if (const CXXRecordDecl* rd = t.getNonReferenceType()->getAsCXXRecordDecl(); rd != nullptr && rd->isLambda())
+        return fail("lambda closure parameter");
       bool pointer = false;
       if (const auto* ref = t->getAs<ReferenceType>()) {
         // SLV-76: källan i en egen flyttkonstruktor är en pekare, som T&.

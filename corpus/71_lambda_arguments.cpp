@@ -176,15 +176,15 @@ struct Holder {
   }
 };
 
-// --- avvisas: inte till std ----------------------------------------------------
+// --- till en egen funktion: en lambda utan fångster är en värdetyp ------
 
 template <class F>
 // rules: STN-79
-// expect: not-stone
+// expect: stone
 int apply(F f) {
   return f(1);
 }
 
 // rules: STN-79
-// expect: not-stone
+// expect: stone
 int to_user() { return apply([](int x) { return x + 1; }); }
