@@ -9042,21 +9042,28 @@ class Translator {
   }
 
   // SLV-125: a loop proven by induction over the contract of its step:
-  //   for (std::size_t k = K0; k + M <= data.size(); k += M)
-  //     st = step(st, k, data.subspan(k).first<M>());
-  // (or data.subspan(k, M); k may be left out of the arguments, which come in
-  // any order). data is a std::span parameter, st a variable of the type step
-  // returns, and step a free function of this TU with PORK_POST whose
-  // parameters are all values. step's precondition is the loop invariant.
+  //   for (std::size_t k = K0; k + M <= data.size(); k += M)     (or k < data.size())
+  //     <round>
+  // where the round is one of
+  //   st = step(args);   step(args);   if (!step(args)) return e;   (or break,
+  //   or without the !). step is a free function of this TU with PORK_POST.
+  // Its arguments are k, the state st, variables passed to T& parameters (the
+  // state the round writes), other variables and constants read as values or
+  // const&, and at most one part `data.subspan(k).first<M>()` or
+  // `data.subspan(k, M)` of a std::span parameter. step's precondition is the
+  // loop invariant.
   struct Induction {
     const VarDecl* counter = nullptr;
-    const ParmVarDecl* data = nullptr;
-    const VarDecl* state = nullptr;
+    const VarDecl* data = nullptr;           // the container of the condition
+    const CXXMemberCallExpr* size = nullptr;  // data.size()
+    bool fits = false;                        // k + M <= size() (else k < size())
+    const VarDecl* state = nullptr;           // st in `st = step(...)`, or null
     const Expr* stateRef = nullptr;
+    std::vector<const DeclRefExpr*> written;  // arguments to T& parameters
     const FunctionDecl* step = nullptr;
     const CallExpr* call = nullptr;
     uint64_t width = 0;
-    const DeclRefExpr* partData = nullptr;  // data in the part
+    const DeclRefExpr* partData = nullptr;  // data in the part, or null
   };
 
   // Without implicit nodes, temporaries, copies and conversions between spans.
@@ -9132,6 +9139,14 @@ class Translator {
     return d != nullptr && silverSpanParam(d) != nullptr ? d : nullptr;
   }
 
+  // A container whose size() a loop may run up to.
+  bool sizedContainer(QualType t) const {
+    t = t.getNonReferenceType().getCanonicalType();
+    const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+    return rd != nullptr && (silverSpanSpec(t) != nullptr || viewSpec(t) != nullptr || stdArraySpec(t) != nullptr ||
+                             vectorSpec(rd) != nullptr || stringSpec(rd) != nullptr || dequeSpec(rd) != nullptr);
+  }
+
   std::optional<Induction> induction(const ForStmt& f) const {
     Induction ind;
     const auto* ds = dyn_cast_or_null<DeclStmt>(f.getInit());
@@ -9141,82 +9156,131 @@ class Translator {
         !k->getInit()->getIntegerConstantExpr(ctx_))
       return std::nullopt;
     ind.counter = k;
-    // k + M <= data.size(), with k of the type of size(): k + M cannot wrap
-    // in a round, since the part asserts M <= size() - k.
+    // k + M <= data.size() or k < data.size(), with k of the type of size().
     const auto* cond = dyn_cast_or_null<BinaryOperator>(f.getCond() ? f.getCond()->IgnoreParenImpCasts() : nullptr);
-    if (cond == nullptr || cond->getOpcode() != BO_LE) return std::nullopt;
-    const auto* sum = dyn_cast<BinaryOperator>(cond->getLHS()->IgnoreParenImpCasts());
-    if (sum == nullptr || sum->getOpcode() != BO_Add || refTo(sum->getLHS(), k) == nullptr) return std::nullopt;
-    auto m = sum->getRHS()->IgnoreParenImpCasts()->getIntegerConstantExpr(ctx_);
-    if (!m || m->isNegative() || m->isZero()) return std::nullopt;
-    ind.width = m->getZExtValue();
-    const auto* size = dyn_cast<CXXMemberCallExpr>(cond->getRHS()->IgnoreParenImpCasts());
-    if (size == nullptr || size->getNumArgs() != 0 || size->getMethodDecl() == nullptr ||
-        memberName(*size->getMethodDecl()) != "size")
+    if (cond == nullptr) return std::nullopt;
+    if (cond->getOpcode() == BO_LE) {
+      const auto* sum = dyn_cast<BinaryOperator>(cond->getLHS()->IgnoreParenImpCasts());
+      if (sum == nullptr || sum->getOpcode() != BO_Add || refTo(sum->getLHS(), k) == nullptr) return std::nullopt;
+      auto m = sum->getRHS()->IgnoreParenImpCasts()->getIntegerConstantExpr(ctx_);
+      if (!m || m->isNegative() || m->isZero()) return std::nullopt;
+      ind.width = m->getZExtValue();
+      ind.fits = true;
+    } else if (cond->getOpcode() != BO_LT || refTo(cond->getLHS(), k) == nullptr) {
       return std::nullopt;
-    ind.data = silverSpanParam(size->getImplicitObjectArgument());
-    if (ind.data == nullptr || !ctx_.hasSameUnqualifiedType(k->getType(), size->getType())) return std::nullopt;
+    }
+    ind.size = dyn_cast<CXXMemberCallExpr>(cond->getRHS()->IgnoreParenImpCasts());
+    if (ind.size == nullptr || ind.size->getNumArgs() != 0 || ind.size->getMethodDecl() == nullptr ||
+        memberName(*ind.size->getMethodDecl()) != "size" || !sizedContainer(ind.size->getObjectType()))
+      return std::nullopt;
+    const auto* dataRef = dyn_cast<DeclRefExpr>(ind.size->getImplicitObjectArgument()->IgnoreParenImpCasts());
+    ind.data = dataRef != nullptr ? dyn_cast<VarDecl>(dataRef->getDecl()) : nullptr;
+    if (ind.data == nullptr || !ind.data->hasLocalStorage() ||
+        !ctx_.hasSameUnqualifiedType(k->getType(), ind.size->getType()))
+      return std::nullopt;
     // k += M
     const auto* inc = dyn_cast_or_null<CompoundAssignOperator>(f.getInc());
     if (inc == nullptr || inc->getOpcode() != BO_AddAssign || refTo(inc->getLHS(), k) == nullptr) return std::nullopt;
     auto step = inc->getRHS()->IgnoreParenImpCasts()->getIntegerConstantExpr(ctx_);
-    if (!step || step->isNegative() || step->getZExtValue() != ind.width) return std::nullopt;
-    // st = step(...)
+    if (!step || step->isNegative() || step->isZero() || (ind.fits && step->getZExtValue() != ind.width))
+      return std::nullopt;
+    ind.width = step->getZExtValue();
+    // The round.
     const Stmt* body = f.getBody();
     if (const auto* cs = dyn_cast_or_null<CompoundStmt>(body)) body = cs->size() == 1 ? cs->body_front() : nullptr;
-    const auto* be = dyn_cast_or_null<Expr>(body);
-    if (be == nullptr) return std::nullopt;
-    be = be->IgnoreImplicit()->IgnoreParens();
-    const Expr *lhs = nullptr, *rhs = nullptr;
-    if (const auto* bo = dyn_cast<BinaryOperator>(be); bo != nullptr && bo->getOpcode() == BO_Assign) {
-      lhs = bo->getLHS();
-      rhs = bo->getRHS();
-    } else if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(be);
-               oc != nullptr && oc->getOperator() == OO_Equal && oc->getNumArgs() == 2) {
-      lhs = oc->getArg(0);
-      rhs = oc->getArg(1);
+    if (body == nullptr) return std::nullopt;
+    const Expr* round = nullptr;
+    if (const auto* is = dyn_cast<IfStmt>(body)) {
+      // if (!step(...)) return e;  or break
+      if (is->getElse() != nullptr || is->getInit() != nullptr || is->getConditionVariable() != nullptr ||
+          is->isConstexpr() || is->isConsteval())
+        return std::nullopt;
+      const Stmt* then = is->getThen();
+      if (const auto* cs = dyn_cast<CompoundStmt>(then)) then = cs->size() == 1 ? cs->body_front() : nullptr;
+      if (!isa_and_nonnull<ReturnStmt, BreakStmt>(then)) return std::nullopt;
+      const Expr* c = is->getCond()->IgnoreParenImpCasts();
+      if (const auto* u = dyn_cast<UnaryOperator>(c); u != nullptr && u->getOpcode() == UO_LNot)
+        c = u->getSubExpr()->IgnoreParenImpCasts();
+      round = c;
+    } else if (const auto* e = dyn_cast<Expr>(body)) {
+      round = e->IgnoreImplicit()->IgnoreParens();
     } else {
       return std::nullopt;
     }
-    const auto* sd = dyn_cast<DeclRefExpr>(lhs->IgnoreParenImpCasts());
-    ind.state = sd != nullptr ? dyn_cast<VarDecl>(sd->getDecl()) : nullptr;
-    if (ind.state == nullptr || !ind.state->hasLocalStorage() || ind.state->getType()->isReferenceType() ||
-        ind.state == k)
-      return std::nullopt;
-    ind.stateRef = sd;
+    const Expr *lhs = nullptr, *rhs = round;
+    if (const auto* bo = dyn_cast<BinaryOperator>(round); bo != nullptr && bo->getOpcode() == BO_Assign) {
+      lhs = bo->getLHS();
+      rhs = bo->getRHS();
+    } else if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(round);
+               oc != nullptr && oc->getOperator() == OO_Equal && oc->getNumArgs() == 2) {
+      lhs = oc->getArg(0);
+      rhs = oc->getArg(1);
+    }
+    if (lhs != nullptr) {
+      if (isa<IfStmt>(body)) return std::nullopt;
+      const auto* sd = dyn_cast<DeclRefExpr>(lhs->IgnoreParenImpCasts());
+      ind.state = sd != nullptr ? dyn_cast<VarDecl>(sd->getDecl()) : nullptr;
+      if (ind.state == nullptr || !ind.state->hasLocalStorage() || ind.state->getType()->isReferenceType() ||
+          ind.state == k || ind.state == ind.data)
+        return std::nullopt;
+      ind.stateRef = sd;
+    }
     ind.call = dyn_cast<CallExpr>(stripped(rhs));
     if (ind.call == nullptr || isa<CXXMemberCallExpr, CXXOperatorCallExpr>(ind.call)) return std::nullopt;
     ind.step = ind.call->getDirectCallee();
     if (ind.step == nullptr || isa<CXXMethodDecl>(ind.step) || ind.step->isVariadic() || !ind.step->isDefined() ||
-        isTrustedCallee(*ind.step, sm_) || !hasPost(*ind.step) ||
-        !ctx_.hasSameUnqualifiedType(ind.step->getReturnType(), ind.state->getType()) ||
-        ind.call->getNumArgs() != ind.step->getNumParams())
+        isTrustedCallee(*ind.step, sm_) || !hasPost(*ind.step) || ind.call->getNumArgs() != ind.step->getNumParams() ||
+        (ind.state != nullptr && !ctx_.hasSameUnqualifiedType(ind.step->getReturnType(), ind.state->getType())))
       return std::nullopt;
+    if (isa<IfStmt>(body) && !ind.step->getReturnType()->isBooleanType()) return std::nullopt;
+    // The arguments. Variables read by value or const& are not written by
+    // the round, so none of them may also be passed to a T& parameter.
     unsigned states = 0, counters = 0, parts = 0;
-    const ParmVarDecl* stateParam = nullptr;
+    std::vector<const ParmVarDecl*> stateParams;
+    std::set<const ValueDecl*> read, written;
     for (unsigned i = 0; i < ind.call->getNumArgs(); ++i) {
-      QualType pt = ind.step->getParamDecl(i)->getType();
-      if (pt->isReferenceType() || pt->isPointerType()) return std::nullopt;
+      const ParmVarDecl* param = ind.step->getParamDecl(i);
+      QualType pt = param->getType();
       const Expr* a = ind.call->getArg(i);
-      if (refTo(a, ind.state) != nullptr && ctx_.hasSameUnqualifiedType(pt, ind.state->getType())) {
-        stateParam = ind.step->getParamDecl(i);
+      if (pt->isPointerType() || pt->isRValueReferenceType()) return std::nullopt;
+      if (pt->isLValueReferenceType() && !pt->getPointeeType().isConstQualified()) {
+        const auto* d = dyn_cast<DeclRefExpr>(a->IgnoreParenImpCasts());
+        const auto* v = d != nullptr ? dyn_cast<VarDecl>(d->getDecl()) : nullptr;
+        if (v == nullptr || !v->hasLocalStorage() || v == k || v == ind.data || v == ind.state ||
+            !written.insert(v).second)
+          return std::nullopt;
+        ind.written.push_back(d);
+        stateParams.push_back(param);
+        continue;
+      }
+      if (ind.state != nullptr && refTo(a, ind.state) != nullptr &&
+          ctx_.hasSameUnqualifiedType(pt.getNonReferenceType(), ind.state->getType())) {
+        stateParams.push_back(param);
         ++states;
       } else if (refTo(a, k) != nullptr && pt->isIntegerType()) {
         ++counters;
       } else if (const DeclRefExpr* d = inductionPart(a, *k, ind.width);
-                 d != nullptr && d->getDecl() == ind.data && silverSpanSpec(pt) != nullptr) {
+                 d != nullptr && ind.fits && d->getDecl() == ind.data && silverSpanSpec(pt.getNonReferenceType()) != nullptr) {
         ind.partData = d;
         ++parts;
+      } else if (const auto* d = dyn_cast<DeclRefExpr>(stripped(a)); d != nullptr && isa<VarDecl>(d->getDecl())) {
+        read.insert(d->getDecl());
+      } else if (a->IgnoreParenImpCasts()->isIntegerConstantExpr(ctx_)) {
+        // a constant
       } else {
         return std::nullopt;
       }
     }
-    if (states != 1 || parts != 1 || counters > 1) return std::nullopt;
+    if ((ind.state != nullptr && states != 1) || parts > 1 || counters > 1) return std::nullopt;
+    for (const ValueDecl* v : read)
+      if (written.contains(v) || v == ind.state) return std::nullopt;
     // Without k the invariant cannot follow the position: a precondition on
     // the state (`st.k <= ...`, a count kept in the state) would not be
     // inductive, and unrolling within the bound proves more. Only a
     // precondition that leaves the state alone (xor, a flag) goes by induction.
-    if (counters == 0 && preconditionUses(*ind.step, *stateParam)) return std::nullopt;
+    if (counters == 0)
+      for (const ParmVarDecl* sp : stateParams)
+        if (preconditionUses(*ind.step, *sp)) return std::nullopt;
     return ind;
   }
 
@@ -9254,7 +9318,7 @@ class Translator {
     std::function<void(const Stmt*)> walk = [&](const Stmt* s) {
       if (s == nullptr) return;
       if (const auto* f = dyn_cast<ForStmt>(s))
-        if (auto ind = induction(*f); ind && ind->data == &p) {
+        if (auto ind = induction(*f); ind && ind->data == &p && ind->partData != nullptr) {
           fine.insert(ind->partData);
           loop = true;
         }
@@ -9274,11 +9338,14 @@ class Translator {
     return true;
   }
 
-  // The loop as three checks without unrolling it: the invariant (the
-  // precondition of step) holds before the first round (step's contract
-  // checks it), a round from any state where it holds and the condition holds
-  // keeps it, and after the loop the state is any valid value. The rounds
-  // terminate: k grows by M and k + M <= size() holds without wrapping.
+  // The loop without unrolling it. A round starts either at K0 or, by a
+  // jump, from any k and state where the condition and the invariant (the
+  // precondition of step) hold. The round runs through step's contract, which
+  // checks the invariant at its start (at K0 that is the base case). If the
+  // loop goes on after it, the invariant shall hold again, and the path ends
+  // there: every later round is a jump. Otherwise the loop is over with the
+  // state of the last round. The rounds terminate: k grows by M and stays
+  // below size().
   Text inductionLoop(const ForStmt& f, const Induction& ind, const std::string& at) {
     TRY(init, stmt(f.getInit()));
     TRY(c, expr(f.getCond()));
@@ -9289,25 +9356,39 @@ class Translator {
     if (call.rfind(fn + "(", 0) != 0) return fail("loop over the contract of '" + displayName(*ind.step) + "'");
     std::string holds = fn + "__holds(" + call.substr(fn.size() + 1);
     TRY(kt, cType(ind.counter->getType()));
-    TRY(stt, cType(ind.state->getType()));
-    TRY(st, expr(ind.stateRef));
+    TRY(size, expr(ind.size));
     std::string k = varName(*ind.counter);
     llvm::APSInt k0 = *ind.counter->getInit()->getIntegerConstantExpr(ctx_);
     std::string from = llvm::toString(k0, 10) + "ul", m = std::to_string(ind.width) + "ul";
-    std::string valid = assumeValid(ind.state->getType(), st);
-    std::string out = "{\n" + init;
-    out += "  if (" + nondet("_Bool") + ") {\n";  // a round from any state where the invariant holds
-    out += "  " + k + " = " + nondet(kt) + ";\n  " + st + " = " + nondet(stt) + ";\n" + valid;
-    // Every round checks the preconditions of its part, so k <= size() - M there.
-    std::string data = varName(*ind.data);
-    out += "  __CPROVER_assume(" + k + " >= " + from + " && (" + k + " - " + from + ") % " + m + " == 0 && " + m +
-           " <= " + data + ".size && " + k + " <= " + data + ".size - " + m + ");\n";
+    // The state of a round: st and what step writes.
+    std::string havoc;
+    if (ind.state != nullptr) {
+      TRY(st, expr(ind.stateRef));
+      TRY(h, havocInto(ind.state->getType(), st, true));
+      havoc += h;
+    }
+    for (const DeclRefExpr* w : ind.written) {
+      TRY(target, expr(w));
+      TRY(h, havocInto(w->getType().getNonReferenceType(), target, true));
+      havoc += h;
+    }
+    std::string out = "{\n" + init + "do {\n";
+    out += "  if (" + nondet("_Bool") + ") {\n";  // a later round
+    out += "  " + k + " = " + nondet(kt) + ";\n" + havoc;
+    out += "  __CPROVER_assume(" + k + " >= " + from + " && (" + k + " - " + from + ") % " + m + " == 0);\n";
+    // In a round k + M <= size() holds without wrapping (the part checks it).
+    if (ind.fits) out += "  __CPROVER_assume(" + m + " <= " + size + " && " + k + " <= " + size + " - " + m + ");\n";
     out += "  __CPROVER_assume(" + c + ");\n  __CPROVER_assume(" + holds + ");\n  }\n";
-    out += at + "if (" + c + ") {\n" + b + "  " + inc + ";\n";
-    out += at + "if (" + c + ") __CPROVER_assert(" + holds + ", " +
+    out += at + "if (!(" + c + ")) break;\n";
+    // k < size() <= the largest size: k + M does not wrap. Checked anyway.
+    if (!ind.fits)
+      out += at + "__CPROVER_assert(" + k + " <= 18446744073709551615ul - " + m + ", " +
+             quoted("loop counter wraps around") + ");\n";
+    out += b + "  " + inc + ";\n";
+    out += at + "if (" + c + ") {\n" + at + "__CPROVER_assert(" + holds + ", " +
            quoted("loop invariant: the postcondition of '" + displayName(*ind.step) + "' keeps its precondition") +
-           ");\n  }\n";
-    out += "  " + st + " = " + nondet(stt) + ";\n" + valid + "}\n";
+           ");\n  __CPROVER_assume(0);\n  }\n";
+    out += "} while (0);\n}\n";
     return out;
   }
 

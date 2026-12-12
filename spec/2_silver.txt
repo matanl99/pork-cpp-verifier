@@ -1408,23 +1408,33 @@ proof. With the second proof (SLV-119) the limit follows its bound.
 
 SLV-125  Loops proved by induction
 A for loop of the form
-  for (std::size_t k = K0; k + M <= data.size(); k += M)
-    st = step(st, k, data.subspan(k).first<M>());
-(or with data.subspan(k, M); the arguments in any order, k optional) where
-data is a std::span parameter, st a variable of the type step returns, M a
+  for (std::size_t k = K0; k + M <= data.size(); k += M)  (or k < data.size())
+    <round>
+with the round one of
+  st = step(args);   step(args);   if (!step(args)) return e;  (or break,
+  or without the !)
+where data is a local variable or parameter of type std::span,
+std::string_view, std::array, std::vector, std::string or std::deque, M a
 constant above zero, and step a free function of the same TU with
-PORK_POST whose parameters are all values, shall be proved by induction
-over the contract of step instead of being unrolled. The precondition of
-step is the loop invariant: it is checked before the first round (by the
-call), a round from any state where the invariant and the condition hold
-(and the part is in range) shall keep it, which is the finding `loop
+PORK_POST, shall be proved by induction over the contract of step instead
+of being unrolled. The arguments of step are k, the state st, variables
+passed to T& parameters (what the round writes; never data, k or a
+variable that is also read), other variables and integer constants read
+as values or const&, and at most one part data.subspan(k).first<M>() or
+data.subspan(k, M) of a std::span parameter (only with k + M <= size()).
+The precondition of step is the loop invariant: it is checked at the start
+of every round (by the call; at K0 that is the base case), a round that
+starts from any k and state where the condition and the invariant hold
+shall keep the invariant when the loop goes on, which is the finding `loop
 invariant: the postcondition of 'step' keeps its precondition`, and after
-the loop the state is any valid value. A std::span parameter that the
-function uses only through size() and as the data of such loops shall have
-any size up to PTRDIFF_MAX / element size, the assumption `std::span size
-<= PTRDIFF_MAX / element size`, instead of --vector-bound. Without k
-among the arguments the rule applies only when the precondition of step
-does not use the state parameter: the invariant cannot follow the position
+the loop the state is the one the last round leaves (its postcondition).
+With k < data.size(), `loop counter wraps around` checks that k + M does
+not wrap. A std::span parameter that the function uses only through size()
+and as the data of the parts of such loops shall have any size up to
+PTRDIFF_MAX / element size, the assumption `std::span size <=
+PTRDIFF_MAX / element size`, instead of --vector-bound. Without k among
+the arguments the rule applies only when the precondition of step uses
+none of the state parameters: the invariant cannot follow the position
 then. A loop of another form is unrolled as before.
 
 SLV-126  std::list operations and std::forward_list
