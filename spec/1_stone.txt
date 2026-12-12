@@ -93,8 +93,9 @@ not be reported.
 
 STN-7  Member functions
 A member function shall be Stone only if it is static, or a member of a
-value type or an object type (STN-50); virtual functions per STN-52. In a
-const method `*this` is a `const T&`, otherwise a `T&`.
+value type or an object type (STN-50), or a method that reads around its
+class's bad fields (STN-179); virtual functions per STN-52. In a const
+method `*this` is a `const T&`, otherwise a `T&`.
 
 STN-178  What Stone says about a class
 Stone is a verdict on a function: with valid arguments and a valid `*this`,
@@ -112,6 +113,31 @@ invariant is not Stone and neither is its caller. A trusted function
 and the fields: a trusted member function that relies on such an invariant
 of its class can be reached from Stone code that broke it, so trusting it
 says that it does not.
+
+STN-179  Methods that read around bad fields  [allows]
+A bad field of a class C is a field, of C or of one of its bases, that
+keeps C from being an object type: a field whose type is not allowed there,
+or a mutable field. When only bad fields keep C from being an object type, a
+non-static member function of C shall be checked as if they were not there
+when all of these hold:
+1. It does not touch a bad field: no access to one, also through a member
+   pointer (`&C::g`), in a lambda or from a macro.
+2. It does not use the object as a whole: `this` appears only as the object
+   of a member access, so `*this`, `this` passed on or captured, copies,
+   moves and assignments of the object count as touching every field.
+   Constructors, destructors and assignment operators are never accepted.
+3. It writes nothing in *this, as the loan model summarises the function
+   (not as `const` says): no write to a part of *this, also through a call,
+   and no non-const loan of a part of *this returned or stored.
+4. C does not contain a thread or lock type (`std::mutex`, `std::atomic`,
+   `std::thread`, `std::condition_variable`, `std::future` and the like),
+   also deeper in a field: such a field says the object is shared between
+   threads, which STN-169 does not allow for.
+A call to another member function is checked as any call: one that touches
+a bad field is not Stone, and neither is its caller. The rule is about the
+method only: a parameter, variable or return value of type C is judged as
+before. No assumption is reported: a method that touches nothing that may
+be invalid and changes nothing cannot break an invariant of C (STN-178).
 
 STN-8  Conversion functions
 A user-provided conversion function shall be analysed as a member function

@@ -30,7 +30,12 @@ Reason checkFunction(const clang::FunctionDecl& fd, const TrustList& trust,
                      bool* writesHidden = nullptr,
                      std::map<std::string, std::string>* readOnlyCalls = nullptr,
                      std::vector<pork::FunctionFacts::OutCall>* outCalls = nullptr,
-                     std::vector<std::string>* all = nullptr);
+                     std::vector<std::string>* all = nullptr,
+                     bool readsSelfOnly = false);
+// `readsSelfOnly` (STN-179): the loan model says the method writes nothing in
+// *this. Then a method of a class that only bad fields keep from being an
+// object type, which does not touch them, is checked as if they were not
+// there.
 // `all` (--reasons-out): every reason the checks find, the returned one first
 // (the steps after the first obstacle run too). The return value is the same
 // with and without it.

@@ -163,9 +163,13 @@ struct Account {
 
 struct Widget {
   void* data;
+  // Does not touch 'data' (STN-179).
+  // rules: STN-7, STN-179
+  // expect: stone
+  int first() const { return 0; }
   // rules: STN-7
   // expect: not-stone: member of non-object type Widget (field 'data' of Widget has type void *)
-  int first() const { return 0; }
+  bool empty() const { return data == nullptr; }
 };
 
 // rules: STN-7, STN-23

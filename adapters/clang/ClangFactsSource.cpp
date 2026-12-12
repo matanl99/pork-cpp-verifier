@@ -490,10 +490,15 @@ class Visitor : public RecursiveASTVisitor<Visitor> {
       f.reasons = CompilerDependence(ctx_.getSourceManager(), compiler_).all(*fd);
       if (!f.reasons.empty()) f.local = f.reasons.front();
     }
+    // STN-179: whether the method writes nothing in *this is the loan model's.
+    const auto* selfMethod = dyn_cast<CXXMethodDecl>(fd);
+    bool readsSelfOnly = !f.trusted && selfMethod != nullptr && selfMethod->isInstance() &&
+                         !isa<CXXConstructorDecl, CXXDestructorDecl>(selfMethod) && !loanContext_.writesSelf(*fd);
     if (!f.trusted && !f.local) {  // betrodd: kroppen ignoreras
       std::vector<std::string> rules;
       f.local = checkFunction(*fd, trust_, f.callees, f.assumedTypes, &f.dispatchCalls, &loans_.summaries,
-                              &f.writesHidden, &f.readOnlyCalls, &f.outCalls, loans_.allReasons ? &rules : nullptr);
+                              &f.writesHidden, &f.readOnlyCalls, &f.outCalls, loans_.allReasons ? &rules : nullptr,
+                              readsSelfOnly);
       f.reasons.insert(f.reasons.end(), rules.begin(), rules.end());
     } else if (!f.trusted && loans_.allReasons) {
       // The preprocessor rejected it: the rules run only for the list, with
@@ -501,7 +506,7 @@ class Visitor : public RecursiveASTVisitor<Visitor> {
       std::vector<std::string> rules;
       std::set<std::string> types;
       (void)checkFunction(*fd, trust_, f.laterCallees, types, nullptr, &loans_.summaries, nullptr, nullptr, nullptr,
-                          &rules);
+                          &rules, readsSelfOnly);
       f.reasons.insert(f.reasons.end(), rules.begin(), rules.end());
     }
     if (!f.trusted) f.paramInit = parameterInitialization(*fd, &loans_.summaries);

@@ -884,6 +884,109 @@ class TypeRules {
     return std::nullopt;
   }
 
+  // STN-179: the fields that keep a class from being an object type, when
+  // they are all that does: every field (of the class and of its bases) that
+  // is not a value type or an object type's port or context reference, and
+  // every mutable field. nullopt when something else keeps it from being one
+  // (a virtual base, a union class, a base twice, two reference fields that
+  // may be one object), or when there are no such fields.
+  std::optional<std::set<const FieldDecl*>> badFieldsOnly(const CXXRecordDecl& decl) {
+    std::set<const FieldDecl*> bad;
+    if (!collectBadFields(decl, bad) || bad.empty()) return std::nullopt;
+    return bad;
+  }
+
+  // STN-179 (condition 5): a thread or lock type in the class, also deeper in
+  // a field, says that the object is shared between threads.
+  bool reachesConcurrency(QualType t) {
+    std::set<const Type*> seen;
+    return reachesConcurrency(t, seen);
+  }
+
+ private:
+  bool collectBadFields(const CXXRecordDecl& decl, std::set<const FieldDecl*>& bad) {
+    const CXXRecordDecl* rd = decl.getDefinition();
+    if (rd == nullptr || rd->isLambda() || rd->isUnion() || rd->getNumVBases() != 0) return false;
+    if (ctx_.getSourceManager().isInSystemHeader(rd->getLocation())) return false;
+    if (repeatedBase(*rd)) return false;
+    // Without the bad fields the class is at most an object type when it is
+    // polymorphic or has port or context references: then owning and
+    // observing pointer fields (parts of a value type, STN-106, STN-172) are
+    // bad fields too.
+    bool valueShape = !rd->isPolymorphic();
+    for (const FieldDecl* f : rd->fields())
+      if (isPortReference(f->getType()) || isPortArray(f->getType()) || isContextReference(f->getType()))
+        valueShape = false;
+    for (const Subobject& o : subobjects(*rd)) {
+      if (o.base != nullptr) {
+        const CXXRecordDecl* base = o.type()->getAsCXXRecordDecl();
+        if (base == nullptr || o.base->isVirtual()) return false;
+        if (!objectReason(*base)) continue;
+        if (!collectBadFields(*base, bad)) return false;
+        continue;
+      }
+      const FieldDecl* f = o.field;
+      if (!fieldFits(*f, *rd, valueShape)) bad.insert(f);
+    }
+    std::vector<HiddenRef> refs = hiddenRefs(ctx_.getCanonicalTagType(rd));
+    for (std::size_t i = 0; i < refs.size(); ++i)
+      for (std::size_t j = i + 1; j < refs.size(); ++j)
+        if (reaches(refs[i].type, refs[j].type) || reaches(refs[j].type, refs[i].type)) return false;
+    return true;
+  }
+
+  // A field as objectReason and structuralRecordReason accept it.
+  bool fieldFits(const FieldDecl& f, const CXXRecordDecl& rd, bool valueShape) {
+    if (f.isMutable()) return false;
+    QualType t = f.getType();
+    if (isPortReference(t) || isPortArray(t) || isContextReference(t)) return true;
+    if (t->isPointerType()) {
+      if (!valueShape) return false;
+      if (!whyNotOwningField(f, rd)) return true;
+      if (owning_.problem(f) == std::nullopt) return false;
+      return !whyNotObservingField(f, rd);
+    }
+    if (t->isReferenceType()) return t->isLValueReferenceType() && valueShape && !whyNotReferenceField(t, rd);
+    return !whyNotFieldType(t);
+  }
+
+  bool reachesConcurrency(QualType t, std::set<const Type*>& seen) {
+    if (t.isNull()) return false;
+    QualType c = t.getNonReferenceType().getCanonicalType().getUnqualifiedType();
+    while (c->isPointerType() || c->isArrayType())
+      c = (c->isPointerType() ? c->getPointeeType() : QualType(c->getArrayElementTypeNoTypeQual(), 0))
+              .getCanonicalType()
+              .getUnqualifiedType();
+    if (!seen.insert(c.getTypePtr()).second) return false;
+    const CXXRecordDecl* rd = c->getAsCXXRecordDecl();
+    if (rd == nullptr || (rd = rd->getDefinition()) == nullptr) return false;
+    std::string name = rd->getQualifiedNameAsString();
+    if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd)) {
+      name = spec->getSpecializedTemplate()->getQualifiedNameAsString();
+      for (const TemplateArgument& a : spec->getTemplateArgs().asArray())
+        if (a.getKind() == TemplateArgument::Type && reachesConcurrency(a.getAsType(), seen)) return true;
+    }
+    static const char* const kConcurrency[] = {
+        "std::mutex", "std::recursive_mutex", "std::timed_mutex", "std::recursive_timed_mutex",
+        "std::shared_mutex", "std::shared_timed_mutex", "std::atomic", "std::atomic_flag", "std::atomic_ref",
+        "std::thread", "std::jthread", "std::condition_variable", "std::condition_variable_any", "std::future",
+        "std::shared_future", "std::promise", "std::packaged_task", "std::counting_semaphore", "std::latch",
+        "std::barrier", "std::stop_source", "std::stop_token", "std::lock_guard", "std::unique_lock",
+        "std::scoped_lock", "std::shared_lock"};
+    for (const char* n : kConcurrency)
+      if (name == n) return true;
+    if (name.starts_with("std::__") || name.find("::__") != std::string::npos) return false;
+    if (ctx_.getSourceManager().isInSystemHeader(rd->getLocation())) {
+      // A library class: its private fields are the library's (std::vector's
+      // pointers); only the types it names above and its arguments count.
+      return false;
+    }
+    for (const Subobject& o : subobjects(*rd))
+      if (reachesConcurrency(o.type(), seen)) return true;
+    return false;
+  }
+
+ public:
   // Når ett objekt av typen en port? Ett gränssnitt, eller en objekttyp med
   // en portreferens (i sig eller i en bas). Värdetyper gör det aldrig.
   // `asObject`: objektet i ett anrop som inte dispatchar; då körs klassens
@@ -8530,12 +8633,70 @@ static bool lambdaFallsOff(const Stmt* s) {
   return false;
 }
 
+namespace {
+
+// STN-179: does the method touch one of `bad` (read, write, take the address,
+// also through a member pointer, a lambda or a macro), or use `this` as more
+// than the object of a member access (`*this`, `this` passed on or captured)?
+struct FieldUse : RecursiveASTVisitor<FieldUse> {
+  const std::set<const FieldDecl*>& bad;
+  bool touched = false;
+  std::set<const CXXThisExpr*> asObject;
+  std::vector<const CXXThisExpr*> uses;
+  explicit FieldUse(const std::set<const FieldDecl*>& b) : bad(b) {}
+  bool shouldVisitImplicitCode() const { return true; }
+  bool shouldVisitTemplateInstantiations() const { return true; }
+  bool isBad(const ValueDecl* d) const {
+    const auto* f = dyn_cast_or_null<FieldDecl>(d);
+    return f != nullptr && bad.contains(f);
+  }
+  bool VisitMemberExpr(MemberExpr* m) {
+    if (isBad(m->getMemberDecl())) touched = true;
+    if (const auto* t = dyn_cast<CXXThisExpr>(m->getBase()->IgnoreParenImpCasts())) asObject.insert(t);
+    return true;
+  }
+  bool VisitDeclRefExpr(DeclRefExpr* d) {
+    if (isBad(d->getDecl())) touched = true;  // &C::g
+    return true;
+  }
+  bool VisitCXXThisExpr(CXXThisExpr* t) {
+    uses.push_back(t);
+    return true;
+  }
+  bool clean() const {
+    if (touched) return false;
+    for (const CXXThisExpr* t : uses)
+      if (!asObject.contains(t)) return false;
+    return true;
+  }
+};
+
+// STN-179: a method of a class kept from being an object type only by bad
+// fields, which does not touch them and does not use the object as a whole.
+// That it writes nothing in *this is the loan model's (ClangFactsSource).
+bool readsAroundBadFields(const CXXMethodDecl& md, TypeRules& types) {
+  if (!md.isInstance() || !md.hasBody() || isa<CXXConstructorDecl, CXXDestructorDecl>(md) ||
+      md.isCopyAssignmentOperator() || md.isMoveAssignmentOperator())
+    return false;
+  const CXXRecordDecl* rd = md.getParent()->getDefinition();
+  if (rd == nullptr) return false;
+  std::optional<std::set<const FieldDecl*>> bad = types.badFieldsOnly(*rd);
+  if (!bad) return false;
+  if (types.reachesConcurrency(md.getASTContext().getCanonicalTagType(rd))) return false;
+  FieldUse use(*bad);
+  use.TraverseStmt(const_cast<Stmt*>(md.getBody()));
+  return use.clean();
+}
+
+}  // namespace
+
 Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
                      std::map<std::string, Callee>& callees,
                      std::set<std::string>& assumedTypes,
                      std::vector<DispatchCall>* dispatchCalls, const LoanSummaries* summaries,
                      bool* writesHidden, std::map<std::string, std::string>* readOnlyCalls,
-                     std::vector<FunctionFacts::OutCall>* outCalls, std::vector<std::string>* all) {
+                     std::vector<FunctionFacts::OutCall>* outCalls, std::vector<std::string>* all,
+                     bool readsSelfOnly) {
   // Mönstret (beroende kod) klassas inte; instanserna klassas var för sig.
   if (fd.isTemplated()) return "template pattern (classified per instantiation)";
   if (isInterfaceContract(fd)) {
@@ -8578,8 +8739,11 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
     return all == nullptr;
   };
   TypeRules types(fd.getASTContext(), trust, assumedTypes, summaries);
-  if (const auto* md = dyn_cast<CXXMethodDecl>(&fd))
-    if (stop(types.methodReason(*md))) return first;
+  if (const auto* md = dyn_cast<CXXMethodDecl>(&fd)) {
+    Reason mr = types.methodReason(*md);
+    if (mr && readsSelfOnly && readsAroundBadFields(*md, types)) mr.reset();  // STN-179
+    if (stop(mr)) return first;
+  }
 
   // Returtyp: värdetyp, eller `const T&` (T värdetyp) som pekar in i *this
   // (const metod) eller en const&-parameter, se Checker::refReturnSource.

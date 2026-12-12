@@ -74,6 +74,10 @@ class LoanContext {
   std::vector<std::string> requirements(const clang::FunctionDecl& fd) const;
   // Pekarparametrarna (index) som funktionen kräver inte är null (STN-112).
   std::set<unsigned> nonNullParams(const clang::FunctionDecl& fd) const;
+  // STN-179: may the method write in *this, or hand out a way to (a non-const
+  // loan of a part of *this, returned or stored)? True without a known
+  // summary. Calls check() if it has not run.
+  bool writesSelf(const clang::FunctionDecl& fd);
 
   // Över enheter, efter en check() som underkände: samma kontroll där
   // `std::unique_ptr<T>&`-argument till egna funktioner utan definition i TU:n

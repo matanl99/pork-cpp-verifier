@@ -6072,6 +6072,23 @@ Reason LoanContext::check(const FunctionDecl& fd) {
   return impl_->run(fd);
 }
 
+bool LoanContext::writesSelf(const FunctionDecl& fd) {
+  if (check(fd)) return true;
+  auto it = impl_->summaries.find(&fd);
+  if (it == impl_->summaries.end() || !it->second || !it->second->known) return true;
+  const Summary& s = *it->second;
+  // Slot 0 is *this (as `selfWritten` for lambdas above).
+  for (const auto& [slot, path] : s.writes)
+    if (slot == 0) return true;
+  for (const auto& [slot, path] : s.heldWrites)
+    if (slot == 0) return true;
+  for (const Summary::Store& st : s.stores)
+    if (st.slot == 0 || (st.src.slot == 0 && st.src.exclusive)) return true;
+  for (const Summary::Ret& r : s.returns)
+    if (r.slot == 0 && r.exclusive) return true;
+  return false;
+}
+
 std::set<unsigned> LoanContext::nonNullParams(const FunctionDecl& fd) const {
   std::set<unsigned> out;
   auto it = impl_->summaries.find(&fd);
