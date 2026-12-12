@@ -191,6 +191,44 @@ std::ranges::__find_if_fn::operator()
 std::for_each_n
 std::find_if
 std::ranges::sort
+# Numeric and permutation algorithms with roles in std.txt (only the forms
+# without an execution policy get roles).
+std::reduce
+std::inner_product
+std::partial_sum
+std::adjacent_difference
+std::is_permutation
+std::next_permutation
+std::prev_permutation
+# The std::ranges algorithms (niebloids) whose range forms std.txt gives
+# roles to (STN-87: `(range,...)`) and marks `calls`. Left out: those
+# without roles (ranges::is_permutation, ranges::next_permutation, contains,
+# minmax_element, mismatch: results with several iterators) and the view adaptors.
+std::ranges::all_of
+std::ranges::any_of
+std::ranges::none_of
+std::ranges::count
+std::ranges::count_if
+std::ranges::find
+std::ranges::find_if_not
+std::ranges::adjacent_find
+std::ranges::search
+std::ranges::equal
+std::ranges::lower_bound
+std::ranges::upper_bound
+std::ranges::binary_search
+std::ranges::min_element
+std::ranges::max_element
+std::ranges::is_sorted
+std::ranges::stable_sort
+std::ranges::reverse
+std::ranges::fill
+std::ranges::replace
+std::ranges::replace_if
+std::ranges::remove_if
+std::ranges::unique
+std::ranges::copy
+std::ranges::copy_if
 # The other free functions that std.txt gives roles to (STN-77: which
 # arguments are an interval, where the result points). Their effect is the
 # cautious default unless std.txt says more; code they run (predicates,
