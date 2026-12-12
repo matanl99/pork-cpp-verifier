@@ -1,4 +1,5 @@
 #include "LocalCheck.hpp"
+#include "CompositionRoot.hpp"
 #include "MainArgs.hpp"
 
 #include "Assert.hpp"
@@ -2027,6 +2028,21 @@ class Checker {
   void allowMemberRef() { memberRef_ = true; }
   // STN-187: the one declaration in main that copies the command line.
   void allowArgvCopy(const VarDecl* v) { argvCopy_ = v; }
+  // STN-188: locals that compositionRoots has judged as composition roots.
+  // STN-188: the name of a composition root (as the object of a call, or an
+  // argument); its class was judged by compositionRoots.
+  bool rootName(const Expr* e) const {
+    const auto* d = dyn_cast<DeclRefExpr>(e->IgnoreParens());
+    return d != nullptr && roots_.contains(dyn_cast<VarDecl>(d->getDecl()));
+  }
+  void allowRoots(std::set<const VarDecl*> roots) {
+    roots_ = std::move(roots);
+    for (const VarDecl* v : roots_) {
+      const Expr* init = v->getInit();
+      if (const auto* w = dyn_cast<ExprWithCleanups>(init)) init = w->getSubExpr();
+      rootConstructs_.insert(init->IgnoreImplicit());
+    }
+  }
   // STN-173: en medlem i en vytyp U (`view U S`) med samma namn och
   // form som en i S: U:s eget pekarfält får indexeras och flyttas.
   void allowViewField(const CXXMethodDecl& m, const ViewInfo& v) {
@@ -5584,7 +5600,7 @@ class Checker {
       if (ref != nullptr) value = ref->getPointeeType();
       if (auto w = ref != nullptr && value->isConstantArrayType() ? types_.whyNotOwnedArray(value)
                                                                   : types_.whyNotValue(value);
-          w && !(ref == nullptr && types_.polymorphicValue(value)))
+          w && !(ref == nullptr && (types_.polymorphicValue(value) || roots_.contains(vd))))
         return "local variable '" + localName(*vd) + "' has type " +
                types_.typeName(vd->getType()) + *w;
       if (!isInitialized(*vd)) {
@@ -6009,7 +6025,7 @@ class Checker {
     // declared, so it never outlives the operands.
     if (valarrayExpression(e->getType())) return std::nullopt;
     if (!e->getType()->isVoidType() && !types_.isValueType(e->getType()) && bitElement(e) == nullptr &&
-        !returnsLambdaArgument(e) && !types_.polymorphicValue(e->getType()) &&
+        !returnsLambdaArgument(e) && !types_.polymorphicValue(e->getType()) && !rootConstructs_.contains(e) && !rootName(e) &&
         !(e->isGLValue() && !types_.whyNotObject(e->getType())) && !isLoanValueExpr(e) &&
         !isOwnedArrayName(e) &&
         !e->getType()->isNullPtrType())
@@ -10419,6 +10435,8 @@ class Checker {
   bool thisReturn_ = false;                // STN-73: return *this som C&
   bool memberRef_ = false;                 // STN-76: T& in i *this
   const VarDecl* argvCopy_ = nullptr;      // STN-187: args(argv, argv + argc) in main
+  std::set<const VarDecl*> roots_;         // STN-188: composition roots
+  std::set<const Expr*> rootConstructs_;   // STN-188: their constructor calls
   bool pointerReturn_ = false;             // se allowPointerReturn
   const ParmVarDecl* streamReturn_ = nullptr;  // se allowStreamReturn
   const FunctionDecl* analysed_ = nullptr;          // allowUnassigned
@@ -12335,6 +12353,189 @@ static std::optional<std::string> promisingCallee(const FunctionDecl& fd) {
   return finder.out;
 }
 
+// STN-188: the class of a composition root: polymorphic, not abstract, a
+// virtual destructor or final, no virtual base, not std's; every field, also
+// in the bases, a value type or a reference (a port).
+static std::optional<std::string> rootTypeProblem(const CXXRecordDecl& rd, TypeRules& types) {
+  const CXXRecordDecl* def = rd.getDefinition();
+  std::string name = def->getNameAsString();
+  if (def->isAbstract()) return name + " is abstract";
+  const CXXDestructorDecl* d = def->getDestructor();
+  if (!def->hasAttr<FinalAttr>() && (d == nullptr || !d->isVirtual())) return name + " has no virtual destructor";
+  std::vector<const CXXRecordDecl*> todo{def};
+  while (!todo.empty()) {
+    const CXXRecordDecl* c = todo.back();
+    todo.pop_back();
+    if (c->getASTContext().getSourceManager().isInSystemHeader(c->getLocation())) return name + " derives from std";
+    for (const FieldDecl* f : c->fields()) {
+      if (f->getType()->isLValueReferenceType()) continue;  // a port
+      if (auto w = types.whyNotValue(f->getType())) return "field '" + f->getNameAsString() + "' of " + name + *w;
+    }
+    for (const CXXBaseSpecifier& b : c->bases()) {
+      const CXXRecordDecl* base = b.getType()->getAsCXXRecordDecl();
+      if (base == nullptr || !base->hasDefinition() || b.isVirtual()) return name + " has a virtual base";
+      todo.push_back(base->getDefinition());
+    }
+  }
+  return std::nullopt;
+}
+
+// STN-188: a use of a local that keeps no borrow after its full expression:
+// a member call or a call that returns a value type or nothing, a read of a
+// field or of the whole value. `onlyConst` also requires a const member
+// function (a const port may read the local while the root lives).
+static bool passingUse(const DeclRefExpr& d, ASTContext& ctx, TypeRules& types, bool onlyConst) {
+  if (d.refersToEnclosingVariableOrCapture()) return false;  // a lambda's capture
+  auto returnsValue = [&](QualType t) {
+    return t->isVoidType() || (!t->isReferenceType() && !t->isPointerType() && types.isValueType(t));
+  };
+  const Stmt* at = &d;
+  for (;;) {
+    DynTypedNodeList ps = ctx.getParentMapContext().getParents(*at);
+    const Stmt* p = ps.empty() ? nullptr : ps[0].get<Stmt>();
+    if (p == nullptr) return false;
+    if (isa<ParenExpr>(p)) {
+      at = p;
+      continue;
+    }
+    if (const auto* ic = dyn_cast<ImplicitCastExpr>(p)) {
+      if (ic->getCastKind() == CK_LValueToRValue) return true;
+      if (ic->getCastKind() == CK_NoOp || ic->getCastKind() == CK_DerivedToBase ||
+          ic->getCastKind() == CK_UncheckedDerivedToBase) {
+        at = p;
+        continue;
+      }
+      return false;
+    }
+    if (const auto* me = dyn_cast<MemberExpr>(p)) {
+      if (const auto* md = dyn_cast<CXXMethodDecl>(me->getMemberDecl())) {
+        if (onlyConst && !md->isConst()) return false;
+        DynTypedNodeList cs = ctx.getParentMapContext().getParents(*me);
+        const auto* call = cs.empty() ? nullptr : cs[0].get<CXXMemberCallExpr>();
+        return call != nullptr && returnsValue(call->getType());
+      }
+      // a field: read as a value; before the root also assigned
+      // (`reader.next = 5;`, ++, --), which keeps no borrow either
+      DynTypedNodeList fs = ctx.getParentMapContext().getParents(*me);
+      if (fs.empty()) return false;
+      if (const auto* ic = fs[0].get<ImplicitCastExpr>()) return ic->getCastKind() == CK_LValueToRValue;
+      if (onlyConst) return false;
+      if (const auto* b = fs[0].get<BinaryOperator>())
+        return b->isAssignmentOp() && b->getLHS()->IgnoreParens() == me && returnsValue(me->getType());
+      if (const auto* u = fs[0].get<UnaryOperator>()) return u->isIncrementDecrementOp() && returnsValue(me->getType());
+      return false;
+    }
+    if (const auto* call = dyn_cast<CallExpr>(p); call != nullptr && !onlyConst) {
+      if (call->getCallee()->IgnoreParenImpCasts() == at) return false;
+      return returnsValue(call->getType());
+    }
+    return false;
+  }
+}
+
+// STN-188: the composition roots of the function, or the first reason why a
+// candidate (a local of a polymorphic class with ports, rootCandidate) is
+// not one.
+static std::expected<std::set<const VarDecl*>, std::string> compositionRoots(const FunctionDecl& fd, TypeRules& types) {
+  ASTContext& ctx = fd.getASTContext();
+  struct Vars : RecursiveASTVisitor<Vars> {
+    std::vector<const VarDecl*> vars;
+    bool VisitVarDecl(VarDecl* v) {
+      vars.push_back(v);
+      return true;
+    }
+  } vars;
+  vars.TraverseStmt(fd.getBody());
+  std::set<const VarDecl*> roots;
+  std::vector<RootForm> forms;
+  auto rule = [](const std::string& why) { return std::unexpected(why + " (STN-188)"); };
+  for (const VarDecl* v : vars.vars) {
+    std::optional<RootForm> form = rootCandidate(*v, ctx);
+    if (!form) continue;
+    std::string name = "'" + v->getNameAsString() + "'";
+    if (auto w = rootTypeProblem(*v->getType()->getAsCXXRecordDecl(), types))
+      return rule("local variable " + name + " is no composition root: " + *w);
+    if (!rootLoans(*form))
+      return rule("local variable " + name + " is no composition root: each reference argument of its "
+                  "constructor shall name a local declared alone before it in the same block");
+    // Defined in another unit: the whole program checks it (rootConstructors).
+    if (form->construct->getConstructor()->getDefinition() != nullptr)
+      if (auto w = rootConstructorProblem(*form->construct->getConstructor()))
+        return rule("local variable " + name + " is no composition root: " + *w);
+    for (const RootLoan& l : form->loans) {
+      QualType t = l.local->getType();
+      if (!types.isValueType(t) && !types.polymorphicValue(t) && !roots.contains(l.local))
+        return rule("local variable " + name + " borrows '" + l.local->getNameAsString() +
+                    "', which is not a value, a polymorphic value or a composition root");
+    }
+    roots.insert(v);
+    forms.push_back(*form);
+  }
+  // Each local is lent writable at most once, and then not also as const.
+  std::map<const VarDecl*, std::pair<int, int>> lent;
+  for (const RootForm& f : forms)
+    for (const RootLoan& l : f.loans) (l.writable ? lent[l.local].first : lent[l.local].second) += 1;
+  for (const auto& [local, n] : lent)
+    if (n.first > 1 || (n.first == 1 && n.second > 0))
+      return rule("'" + local->getNameAsString() + "' is lent to more than one port, one of them writable");
+  // Every other use of a lent local: before the root it keeps no borrow;
+  // while the root lives (to the end of the block) none, or only reads for a
+  // const port.
+  std::set<const Expr*> lendings;  // every root's lending arguments
+  for (const RootForm& f : forms)
+    for (const RootLoan& l : f.loans) lendings.insert(l.argument->IgnoreParenImpCasts());
+  for (const RootForm& f : forms) {
+    for (const RootLoan& l : f.loans) {
+      struct Refs : RecursiveASTVisitor<Refs> {
+        const VarDecl* v;
+        std::vector<const DeclRefExpr*> refs;
+        explicit Refs(const VarDecl* v) : v(v) {}
+        bool shouldVisitImplicitCode() const { return true; }
+        bool shouldVisitLambdaBody() const { return true; }
+        bool VisitDeclRefExpr(DeclRefExpr* d) {
+          if (d->getDecl() == v) refs.push_back(d);
+          return true;
+        }
+      } refs(l.local);
+      refs.TraverseStmt(fd.getBody());
+      SourceManager& sm = ctx.getSourceManager();
+      for (const DeclRefExpr* d : refs.refs) {
+        if (lendings.contains(d)) continue;
+        bool during = !sm.isBeforeInTranslationUnit(d->getBeginLoc(), f.decl->getBeginLoc());
+        std::string local = "'" + l.local->getNameAsString() + "'", root = "'" + f.root->getNameAsString() + "'";
+        if (during && (l.writable || !passingUse(*d, ctx, types, true)))
+          return rule("uses " + local + " while the composition root " + root + " borrows it" +
+                      (l.writable ? "" : " (only const member functions and reads)"));
+        if (!during && !passingUse(*d, ctx, types, false))
+          return rule("uses " + local + " before the composition root " + root +
+                      " borrows it in a way that may keep a borrow");
+      }
+    }
+  }
+  // The root itself: no use may keep a borrow of it or reach its ports
+  // (`f(root, root.port_)`, a member function that returns a reference),
+  // since the loan model does not know which locals the root reaches.
+  for (const RootForm& f : forms) {
+    struct Refs : RecursiveASTVisitor<Refs> {
+      const VarDecl* v;
+      std::vector<const DeclRefExpr*> refs;
+      explicit Refs(const VarDecl* v) : v(v) {}
+      bool shouldVisitImplicitCode() const { return true; }
+      bool shouldVisitLambdaBody() const { return true; }
+      bool VisitDeclRefExpr(DeclRefExpr* d) {
+        if (d->getDecl() == v) refs.push_back(d);
+        return true;
+      }
+    } refs(f.root);
+    refs.TraverseStmt(fd.getBody());
+    for (const DeclRefExpr* d : refs.refs)
+      if (!lendings.contains(d) && !passingUse(*d, ctx, types, false))
+        return rule("uses the composition root '" + f.root->getNameAsString() +
+                    "' in a way that may keep a borrow of it or reach its ports");
+  }
+  return roots;
+}
+
 Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
                      std::map<std::string, Callee>& callees,
                      std::set<std::string>& assumedTypes,
@@ -12442,6 +12643,15 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
       argvCopy = *copy;
     }
   }
+  std::set<const VarDecl*> roots;
+  if (fd.hasBody()) {
+    auto r = compositionRoots(fd, types);
+    if (!r) {
+      if (stop(r.error())) return first;
+    } else {
+      roots = std::move(*r);
+    }
+  }
   for (const ParmVarDecl* p : fd.parameters()) {
     if (argvCopy != nullptr) break;  // STN-187: both parameters are the command line
     if (isOutputStreamRef(p->getType())) continue;  // STN-170: en utström
@@ -12462,6 +12672,7 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
   if (thisReturn) checker.allowThisReturn();
   if (memberRef) checker.allowMemberRef();
   if (argvCopy != nullptr) checker.allowArgvCopy(argvCopy);
+  if (!roots.empty()) checker.allowRoots(std::move(roots));
   if (const auto* md = dyn_cast<CXXMethodDecl>(&fd))  // STN-173
     if (auto v = viewOf(*md->getParent(), types.trust())) {
       if (stop(viewMemberProblem(*md, *v))) return first;

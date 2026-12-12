@@ -1,4 +1,5 @@
 #include "ClangFactsSource.hpp"
+#include "CompositionRoot.hpp"
 
 #include "Assert.hpp"
 #include "CTranslate.hpp"
@@ -947,6 +948,23 @@ class Visitor : public RecursiveASTVisitor<Visitor> {
     f.trusted = hasAnnotation(*fd, "pork::trusted");
     f.isConsteval = fd->isConsteval();
     f.replacesAllocation = fd->isReplaceableGlobalAllocationFunction();
+    // STN-188: what the whole program checks about composition roots.
+    if (const auto* ctor = dyn_cast<CXXConstructorDecl>(fd); ctor != nullptr && fd->hasBody())
+      f.rootBinding = rootConstructorProblem(*ctor).value_or("");
+    if (fd->hasBody()) {
+      struct Vars : RecursiveASTVisitor<Vars> {
+        std::vector<const VarDecl*> vars;
+        bool VisitVarDecl(VarDecl* v) {
+          vars.push_back(v);
+          return true;
+        }
+      } vars;
+      vars.TraverseStmt(fd->getBody());
+      for (const VarDecl* v : vars.vars)
+        if (std::optional<RootForm> form = rootCandidate(*v, ctx_); form && rootLoans(*form))
+          if (const CXXConstructorDecl* c = form->construct->getConstructor(); c->getDefinition() == nullptr)
+            if (std::string u = usrOf(*c); !u.empty()) f.rootConstructors.insert(u);
+    }
     if ((isa<CXXConstructorDecl>(fd) || isa<CXXDestructorDecl>(fd)) && fd->hasBody())
       f.warnings = constructionCallWarnings(*fd, sm);
     if (const auto* md = dyn_cast<CXXMethodDecl>(fd)) {

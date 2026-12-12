@@ -287,6 +287,33 @@ verdict carries the assumption `input argv`. Bronze: args is input, `not
 computed`, as for std::cin (STN-171). Silver does not translate main with
 these parameters.
 
+STN-188  Composition roots  [allows]
+A local of a polymorphic class whose fields (also in its bases) are value
+types or references (ports), not abstract, with a virtual destructor or
+final, no virtual base and not std's, shall be allowed when it is made by a
+constructor whose every reference argument names a local declared alone,
+before it, directly in the same block (not a parameter, a temporary or a
+local of an outer block): `FileReader reader; Service service(reader);`.
+The borrowed locals are values, polymorphic values (STN-50) or composition
+roots themselves (a chain: `Driver driver(service);`). The constructor
+binds its reference parameters to reference fields and uses them nowhere
+else (`reader_(r)`); when it is defined in another unit, the whole program
+checks it, and a root whose constructor has no definition in the analysed
+sources is rejected. A local is lent to at most one port through a
+reference to non-const, and then not also through a reference to const
+(`Service s(x, x)` is rejected). While the root
+lives (from its declaration to the end of the block, where it is destroyed
+before the locals it borrows), a local lent through a reference to non-const
+is not used at all, and one lent only through references to const is only
+read (a const member function returning a value, a field read). Before the
+root, a lent local is only used in ways that keep no borrow: a member
+function or a call that returns nothing or a value type, a field read or
+assignment; a reference, a pointer or a lambda capture is rejected. The
+root itself is only used in the same ways or lent to a later root, so its
+ports are not reached from outside (`f(root, root.port_)`). The loan model
+does not follow these borrows; this rule keeps them. The
+borrows end when the root is destroyed. A reason names STN-188.
+
 STN-8  Conversion functions
 A user-provided conversion function shall be analysed as a member function
 (STN-7), and each conversion that uses it, explicit (`static_cast<int>(v)`)

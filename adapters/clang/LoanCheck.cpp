@@ -24,6 +24,7 @@
 // kommer från sammanfattningar, inte från fler regler här.
 
 #include "LoanCheck.hpp"
+#include "CompositionRoot.hpp"
 #include "MainArgs.hpp"
 #include "OwnException.hpp"
 #include "StdOutput.hpp"
@@ -5969,6 +5970,11 @@ class LoanChecker {
         // STN-187: `std::vector<std::string> args(argv, argv + argc);` in main
         // copies the command line and borrows nothing.
         if (isArgvCopy(vd)) continue;
+        // STN-188: a composition root's borrows are kept by the rules
+        // (LocalCheck: the borrowed locals are not used while it lives, and
+        // the root is only used in ways that keep no borrow); the loan model
+        // does not follow them.
+        if (std::optional<RootForm> form = rootCandidate(*vd, fd_.getASTContext()); form && rootLoans(*form)) continue;
         if (vd->hasLocalStorage()) {
           assignOrigin(vd, init, st, s);
           if (vd->getType()->isPointerType()) assignPointer(vd, init, s);

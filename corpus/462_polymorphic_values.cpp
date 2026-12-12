@@ -131,9 +131,10 @@ struct Forwarder : Sink {
   void put(int x) override { next.put(x); }
 };
 
-// A port reference is not a value.
-// rules: STN-50
-// expect: not-stone: local variable 'f' has type Forwarder
+// A port reference is not a value; a local with one is only a composition
+// root when the port names a local of the same block (STN-188), not a parameter.
+// rules: STN-50, STN-188
+// expect: not-stone: local variable 'f' is no composition root
 void forward_once(Sink& s) {
   Forwarder f(s);
   f.put(1);

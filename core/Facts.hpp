@@ -268,6 +268,12 @@ struct FunctionFacts {
   std::vector<RefShape> contextRefs;
   bool hasPorts = false;
   bool constMethod = false;
+  // STN-188: for a constructor, why it does more than bind its reference
+  // parameters to reference fields ("" = it only binds them). For a function
+  // with composition roots whose constructor is defined in another unit, the
+  // usrs of those constructors (the whole program checks them).
+  std::string rootBinding;
+  std::set<std::string> rootConstructors;
   std::vector<DispatchCall> dispatchCalls;  // dispatchande anrop med referensargument
   // STN-109: kan funktionen själv skriva genom en dold referens (ett referens-
   // eller pekarfält, ett okänt mål)? Sant tills reglerna har godkänt kroppen.

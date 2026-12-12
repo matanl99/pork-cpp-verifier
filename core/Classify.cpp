@@ -186,6 +186,20 @@ std::vector<CalleeProblem> problemsOf(const FactsMap& facts, const TrustList& tr
   return {};
 }
 
+// STN-188: a composition root whose constructor is defined in another unit:
+// the constructor shall be in the analysed sources and only bind its
+// reference parameters to reference fields.
+static Reason rootConstructorProblem(const FactsMap& facts, const FunctionFacts& f) {
+  for (const std::string& c : f.rootConstructors) {
+    auto it = facts.find(c);
+    if (it == facts.end())
+      return std::string("the constructor of a composition root has no definition in the analysed sources (STN-188)");
+    if (!it->second.rootBinding.empty())
+      return "local variable of a composition root: " + it->second.rootBinding + " (STN-188)";
+  }
+  return std::nullopt;
+}
+
 // STN-186: the std::unique_ptr<T> element types that code which is not Stone
 // fills from outside the owner model, with the first such function and how.
 // A conversion std::unique_ptr<D> -> std::unique_ptr<B> anywhere carries D's
@@ -283,6 +297,11 @@ void demote(const FactsMap& facts, const TrustList& trust, const Implementations
     for (const auto& [usr, f] : facts) {
       if (v.at(usr).kind != Kind::stone) continue;
       if (Reason r = rawOwnerProblem(facts, origins, f)) {
+        v[usr] = Verdict::notStone(*r);
+        changed = true;
+        continue;
+      }
+      if (Reason r = rootConstructorProblem(facts, f)) {
         v[usr] = Verdict::notStone(*r);
         changed = true;
         continue;
