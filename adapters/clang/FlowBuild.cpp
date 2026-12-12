@@ -1459,6 +1459,14 @@ class Builder {
       QualType t = param != nullptr ? param->getType() : QualType();
       bool writable = !t.isNull() && t->isReferenceType() && !t->getPointeeType().isConstQualified();
       if (!t.isNull() && !writable && refLike(t)) {
+        // x.begin() or x.end() of a local or a by-value parameter, to a std
+        // function (std::transform(s.begin(), s.end(), s.begin(), f)): it can
+        // write x's elements and nothing else, with values from all arguments.
+        if (auto p = fc.library ? elementsOfLocal(args[i]) : std::nullopt) {
+          fc.args.push_back(eval(args[i]));
+          fc.refs.push_back(*p);
+          continue;
+        }
         fail("call of '" + fc.name + "' can write through an iterator, pointer or view argument");
         return {};
       }
@@ -1549,6 +1557,35 @@ class Builder {
     const CXXRecordDecl* rd = t.getNonReferenceType()->getAsCXXRecordDecl();
     return rd != nullptr && rd->isInStdNamespace() && rd->getName() == "basic_string_view" &&
            (!t->isReferenceType() || t.getNonReferenceType().isConstQualified());
+  }
+
+  // `x.begin()` or `x.end()` (also cbegin, cend) where x is a local or a
+  // by-value parameter and its elements are the place x[*] (a std::vector,
+  // std::array, std::deque or std::string): the place x[*]. Otherwise nullopt.
+  std::optional<std::string> elementsOfLocal(const Expr* e) {
+    e = e->IgnoreParenImpCasts();
+    if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(e)) e = m->getSubExpr()->IgnoreParenImpCasts();
+    if (const auto* c = dyn_cast<CXXConstructExpr>(e); c != nullptr && c->getNumArgs() == 1 &&
+                                                       c->getConstructor()->isCopyOrMoveConstructor())
+      e = c->getArg(0)->IgnoreParenImpCasts();
+    const auto* mc = dyn_cast<CXXMemberCallExpr>(e);
+    const CXXMethodDecl* md = mc != nullptr ? mc->getMethodDecl() : nullptr;
+    if (md == nullptr || md->getIdentifier() == nullptr || mc->getNumArgs() != 0) return std::nullopt;
+    StringRef n = md->getName();
+    if (n != "begin" && n != "end" && n != "cbegin" && n != "cend") return std::nullopt;
+    const CXXRecordDecl* rd = md->getParent();
+    if (!rd->isInStdNamespace() ||
+        (rd->getName() != "vector" && rd->getName() != "array" && rd->getName() != "deque" &&
+         rd->getName() != "basic_string"))
+      return std::nullopt;
+    const Expr* object = mc->getImplicitObjectArgument()->IgnoreParenImpCasts();
+    const auto* d = dyn_cast<DeclRefExpr>(object);
+    const auto* vd = d != nullptr ? dyn_cast<VarDecl>(d->getDecl()) : nullptr;
+    if (vd == nullptr || !vd->hasLocalStorage() || vd->getType()->isReferenceType() || bindingExpr(d) != nullptr)
+      return std::nullopt;
+    auto p = place(object);
+    if (!p) return std::nullopt;
+    return *p + "[*]";
   }
 
   // `std::move(x)` where x is a local or a by-value parameter (not a

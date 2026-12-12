@@ -1,5 +1,7 @@
 // Flows that are computed where pork knows enough. Each part has a
 // counter-case that is still not computed.
+#include <algorithm>
+#include <cctype>
 #include <filesystem>
 #include <optional>
 #include <span>
@@ -186,4 +188,34 @@ char local_view(std::string_view s) {
 // flow: not computed: parameter 's' can write elsewhere (pointer, iterator or view)
 void fill(std::span<int> s, int a) {
   for (int& x : s) x = a;
+}
+
+// s.begin() or s.end() of a local or a by-value parameter, to a std
+// algorithm: it can write s's elements (s[*]) and nothing else.
+// flow: return <- s
+std::string lower(std::string s) {
+  std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  return s;
+}
+
+// The written values come from all arguments, also the lambda's captures.
+// flow: return <- k, v
+std::vector<int> shifted(std::vector<int> v, int k) {
+  std::transform(v.begin(), v.end(), v.begin(), [k](int x) { return x + k; });
+  return v;
+}
+
+// flow oracle: ok
+// flow: return <- a, b
+std::vector<int> copied(const std::vector<int>& a, std::vector<int> b) {
+  if (b.size() < a.size()) return b;
+  std::copy(a.begin(), a.end(), b.begin());
+  return b;
+}
+
+// Counter-case: an output iterator into a reference parameter keeps the old
+// rule.
+// flow: not computed: call of 'std::transform' can write through an iterator, pointer or view argument
+void lower_in_place(std::string& s) {
+  std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
 }
