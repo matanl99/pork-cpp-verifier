@@ -129,6 +129,10 @@ struct State : std::map<const VarDecl*, std::set<int>, SrcLess> {
   // push_back or emplace_back of a non-empty owner, nothing changed since):
   // `c.back()` is that element. Forgotten like nonEmpty.
   std::set<Place> backFull;
+  // STN-191: local iterators that are end() of a std::array<T, N> with
+  // N > 0 (assigned so, nothing else done to them since): `--it` gives the
+  // last element.
+  std::set<Place> atEnd;
   bool operator==(const State&) const = default;
 };
 
@@ -210,6 +214,8 @@ class LoanChecker {
             s.outsideEmpty = s.outsideEmpty || e.outsideEmpty;
             s.externalEmpty = s.externalEmpty || e.externalEmpty;
             s.heldOutside.insert(e.heldOutside.begin(), e.heldOutside.end());
+            if (first) s.atEnd = e.atEnd;
+            else mergeAtEnd(s, e);
             if (first) s.full = e.full;
             else std::erase_if(s.full, [&](const Place& f) { return !e.full.contains(f); });
             if (first) s.nonEmpty = e.nonEmpty;
@@ -291,11 +297,24 @@ class LoanChecker {
   // ändligt många, så fixpunkten nås också när en väg växer på ett ställe som
   // inte vidgar själv.
   // `s` blir minst lika försiktigt som `old`.
+  // atEnd after a join: the end on one path and the end or an element on
+  // every other (`for (it = a.end(); it != a.begin();) { --it; ... }`).
+  // Call before full is joined.
+  static void mergeAtEnd(State& s, const State& o) {
+    std::set<Place> keep;
+    for (const std::set<Place>* from : {static_cast<const std::set<Place>*>(&s.atEnd), &o.atEnd})
+      for (const Place& p : *from)
+        if ((s.atEnd.contains(p) || s.full.contains(p)) && (o.atEnd.contains(p) || o.full.contains(p)))
+          keep.insert(p);
+    s.atEnd = std::move(keep);
+  }
+
   static void join(State& s, const State& old) {
     for (const auto& [v, ids] : old) s[v].insert(ids.begin(), ids.end());
     s.heldOutside.insert(old.heldOutside.begin(), old.heldOutside.end());
     s.empty.insert(old.empty.begin(), old.empty.end());
     s.emptied.insert(old.emptied.begin(), old.emptied.end());
+    mergeAtEnd(s, old);
     std::erase_if(s.full, [&](const Place& f) { return !old.full.contains(f); });
     std::erase_if(s.nonEmpty, [&](const Place& f) { return !old.nonEmpty.contains(f); });
     std::erase_if(s.backFull, [&](const Place& f) { return !old.backFull.contains(f); });
@@ -4312,15 +4331,46 @@ class LoanChecker {
 
   // STN-89: begin() and end() on a std::array<T, 0> are the same position,
   // which no step may leave ([array.zero]); the model treats them as a
-  // pointer that may be null (libstdc++ gives nullptr).
+  // pointer that may be null (libstdc++ gives nullptr). STN-191: end() and
+  // cend() of any std::array are one past the end, no element either: the
+  // same "may be null" of the model, and `it != a.end()` tests it.
   static bool emptyArrayPosition(const Expr* e) {
     const auto* mc = dyn_cast<CXXMemberCallExpr>(e->IgnoreParenImpCasts());
     const CXXMethodDecl* m = mc != nullptr ? mc->getMethodDecl() : nullptr;
-    if (m == nullptr || !mc->getType()->isPointerType() || !fixedSize(*m->getParent()) ||
-        nonEmptyStdArray(*m->getParent()))
-      return false;
+    if (m == nullptr || !mc->getType()->isPointerType() || !fixedSize(*m->getParent())) return false;
     std::string n = m->getNameAsString();
-    return n == "begin" || n == "end" || n == "cbegin" || n == "cend";
+    if (n == "end" || n == "cend") return true;
+    return !nonEmptyStdArray(*m->getParent()) && (n == "begin" || n == "cbegin");
+  }
+
+  static bool endOfNonEmptyArray(const Expr* e) {
+    if (!emptyArrayPosition(e)) return false;
+    const auto* mc = cast<CXXMemberCallExpr>(e->IgnoreParenImpCasts());
+    return nonEmptyStdArray(*mc->getMethodDecl()->getParent());
+  }
+
+  // `--it`, `it--` on a local iterator: the local.
+  static const VarDecl* decremented(const Stmt* st) {
+    const auto* u = dyn_cast<UnaryOperator>(st);
+    if (u == nullptr || !u->isDecrementOp()) return nullptr;
+    const auto* dr = dyn_cast<DeclRefExpr>(u->getSubExpr()->IgnoreParenImpCasts());
+    return dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+  }
+
+  // STN-191: `a.end() - k` on a std::array<T, N> with a constant 1 <= k <= N
+  // is element N - k.
+  std::optional<bool> stepBackFromEnd(const BinaryOperator& b) const {
+    if (b.getOpcode() != BO_Sub || !emptyArrayPosition(b.getLHS())) return std::nullopt;
+    const auto* mc = cast<CXXMemberCallExpr>(b.getLHS()->IgnoreParenImpCasts());
+    const auto* spec = cast<ClassTemplateSpecializationDecl>(mc->getMethodDecl()->getParent());
+    const TemplateArgumentList& args = spec->getTemplateArgs();
+    Expr::EvalResult k;
+    if (args.size() < 2 || args[1].getKind() != TemplateArgument::Integral || b.getRHS()->isValueDependent() ||
+        !b.getRHS()->EvaluateAsInt(k, fd_.getASTContext()))
+      return false;
+    llvm::APSInt n = args[1].getAsIntegral();
+    llvm::APSInt v = k.Val.getInt();
+    return v.isStrictlyPositive() && v.getZExtValue() <= n.getZExtValue();
   }
 
   void constructEmptiness(const CXXConstructExpr* c, State& s) {
@@ -4587,6 +4637,7 @@ class LoanChecker {
     if (const auto* b = dyn_cast<BinaryOperator>(e); b != nullptr && b->isAdditiveOp() && b->getType()->isPointerType()) {
       const Expr* pointer = b->getLHS()->getType()->isPointerType() ? b->getLHS() : b->getRHS();
       const Expr* offset = pointer == b->getLHS() ? b->getRHS() : b->getLHS();
+      if (auto back = stepBackFromEnd(*b)) return *back ? Null::no : Null::maybe;
       if (isStdIteratorPointer(pointer->getType()) && offset->getType()->isIntegerType())
         return pointerNull(pointer->IgnoreParenImpCasts(), s, assumed);
     }
@@ -4780,7 +4831,8 @@ class LoanChecker {
   void requireNonNull(const Expr* arg, const Expr* call, const std::string& callee, const State& s) {
     std::vector<Place> assumed;
     if (pointerNull(arg, s, &assumed) == Null::maybe)
-      return fail(call, "passes " + pointerText(arg) + ", which may be null, to '" + callee + "', which dereferences it");
+      return fail(call, "passes " + pointerText(arg) + mayBeNull(arg->IgnoreParenImpCasts()) + ", to '" + callee +
+                            "', which dereferences it");
     for (const Place& p : assumed) recordRequire(p, false);
   }
 
@@ -4885,8 +4937,10 @@ class LoanChecker {
     Null null = pointerNull(value, s, &assumed);
     s.empty.erase(p);
     s.full.erase(p);
+    s.atEnd.erase(p);
     if (null == Null::maybe) s.empty.insert(p), s.emptied.insert(p);
     if (null == Null::no) s.full.insert(p);
+    if (endOfNonEmptyArray(value)) s.atEnd.insert(p);
     // STN-112: en okontrollerad pekarparameter som kopieras: kravet gäller
     // källan (försiktigt: också om kopian aldrig avrefereras).
     if (null == Null::assumed) {
@@ -4919,12 +4973,22 @@ class LoanChecker {
     return p;
   }
 
+  // A std iterator that is a pointer is null in the model only as the end
+  // of a std::array (STN-89, STN-191): say so.
+  static std::string mayBeNull(const Expr* x) {
+    return isStdIteratorPointer(x->getType()) ? ", which may be null or one past the end" : ", which may be null";
+  }
+
   void stepPointer(const Expr* e, const Stmt* at, const State& s) {
     const Expr* x = e->IgnoreParenImpCasts();
+    // STN-191: `a.end() - k` back into the array, `--it` from the end.
+    if (const auto* b = dyn_cast<BinaryOperator>(at); b != nullptr && stepBackFromEnd(*b).value_or(false)) return;
+    if (const VarDecl* v = decremented(at); v != nullptr && s.atEnd.contains(Place{rootOf(v, Root::object), {}}))
+      return;
     std::vector<Place> assumed;
     if (pointerNull(x, s, &assumed) == Null::maybe) {
       const VarDecl* v = localPointer(x);
-      return fail(at, "steps " + (v != nullptr ? name(v) : std::string("a pointer")) + ", which may be null");
+      return fail(at, "steps " + (v != nullptr ? name(v) : std::string("a pointer")) + mayBeNull(x));
     }
     for (const Place& p : assumed) recordRequire(p, false);  // STN-112: krav vid ingången
   }
@@ -4959,7 +5023,7 @@ class LoanChecker {
     std::vector<Place> assumed;
     if (pointerNull(x, s, &assumed) == Null::maybe) {
       const VarDecl* v = localPointer(x);
-      return fail(at, "dereferences " + (v != nullptr ? name(v) : std::string("a pointer")) + ", which may be null");
+      return fail(at, "dereferences " + (v != nullptr ? name(v) : std::string("a pointer")) + mayBeNull(x));
     }
     for (const Place& p : assumed) recordRequire(p, false);  // STN-112: krav vid ingången
   }
@@ -5295,9 +5359,11 @@ class LoanChecker {
       e.full.clear();  // ingången inte sedd än (första varvet): inget säkert
       e.nonEmpty.clear();
       e.backFull.clear();
+      e.atEnd.clear();
       return;
     }
     e.backFull.clear();  // not followed through an assert
+    e.atEnd.clear();
     std::erase_if(e.full, [&](const Place& f) { return !it->second.full.contains(f); });
     std::erase_if(e.nonEmpty, [&](const Place& f) { return !it->second.nonEmpty.contains(f); });
     e.empty.insert(it->second.empty.begin(), it->second.empty.end());
@@ -5354,7 +5420,19 @@ class LoanChecker {
     if (const auto* u = dyn_cast<UnaryOperator>(st); u != nullptr && u->getOpcode() == UO_Deref)
       derefPointer(u->getSubExpr(), st, s);
     if (const auto* m = dyn_cast<MemberExpr>(st); m != nullptr && m->isArrow()) derefPointer(m->getBase(), st, s);
-    if (const Expr* stepped = steppedIterator(st)) stepPointer(stepped, st, s);
+    if (const Expr* stepped = steppedIterator(st)) {
+      stepPointer(stepped, st, s);
+      // A step leaves the end; `--it` from the end of a non-empty array is
+      // its last element (STN-191).
+      if (const VarDecl* v = localPointer(stepped->IgnoreParenImpCasts())) {
+        Place p{rootOf(v, Root::object), {}};
+        if (decremented(st) == v && s.atEnd.contains(p)) {
+          s.empty.erase(p);
+          s.full.insert(p);
+        }
+        s.atEnd.erase(p);
+      }
+    }
     if (const auto* il = dyn_cast<InitListExpr>(st)) listEmptiness(il, s);
     if (const auto* ds = dyn_cast<DeclStmt>(st)) {
       for (const Decl* d : ds->decls()) {

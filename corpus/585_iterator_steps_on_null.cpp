@@ -72,11 +72,11 @@ int skip_one(Cursor c) {
 }
 
 // rules: STN-39, STN-89
-// expect: not-stone: loans: passes the argument, which may be null, to 'skip_one'
+// expect: not-stone: loans: passes the argument, which may be null or one past the end, to 'skip_one'
 int skip_unset() { return skip_one(Cursor{}); }
 
 // rules: STN-39, STN-89
-// expect: not-stone: loans: passes the argument, which may be null, to 'skip_one'
+// expect: not-stone: loans: passes the argument, which may be null or one past the end, to 'skip_one'
 int skip_empty(std::array<int, 0>& none) { return skip_one(none.begin()); }
 
 // rules: STN-39, STN-89

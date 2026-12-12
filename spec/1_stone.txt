@@ -748,6 +748,16 @@ of STN-39: only a bound of a range or loop above, an operand of ==, != or
 -, or the start of a step back into the array (`*(std::end(a) - 1)`);
 passed to a function or kept in a variable they are rejected (`the end
 position 'std::end(a)' may be one past the end`).
+The end of a std::array<T, N>, `a.end()` and `a.cend()`, is one past the
+end too. Its iterators may be stepped and kept (STN-39), so it follows the
+null model of STN-89 as the end of a std::array<T, 0> does: it may be a
+bound and be compared (`it != a.end()` tests it), and read through or
+passed to a function that reads through its parameter it is rejected
+(`which may be null or one past the end`). `a.end() - k` with a constant
+1 <= k <= N, and `--it` on a local that holds the end of a std::array with
+N > 0 (assigned so, with nothing else done to it since, on every path),
+are an element. Other steps of std::array iterators are not bounded by
+Stone.
 Whether a variable position is inside is Silver's question.
 `c.data()` of a std::array<T, N> is a position as `a` is. Of a std::vector,
 std::basic_string or std::span, whose size is not in the type, only the
