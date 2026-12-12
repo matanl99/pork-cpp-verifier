@@ -213,6 +213,13 @@ free get_if : access
 free get : access forwards
 # [iterator.range]: std::begin(c) returnerar c.begin(), std::end(c) c.end() osv.
 free begin end cbegin cend rbegin rend crbegin crend : access
+# [iterator.operations]: next(i, n) and prev(i, n) return a copy of i advanced
+# n steps: a position in what i points into, and nothing else. advance(i, n)
+# writes i itself (the cautious default).
+free next prev : reads resultIn(0)
+# [iterator.range]: size(c), ssize(c) and empty(c) return c.size() and
+# c.empty() (a number or a bool for an array).
+free size ssize empty : reads
 # [back.insert.iter], [front.insert.iter], [insert.iterator]: iteratorn håller
 # en pekare till behållaren; *it = x gör push_back/push_front/insert på den.
 # Anropet ändrar inget, men skrivningar genom resultatet ändrar hela behållaren.

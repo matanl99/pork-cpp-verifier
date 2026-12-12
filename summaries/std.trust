@@ -201,6 +201,14 @@ std::rbegin
 std::rend
 std::crbegin
 std::crend
+# [iterator.operations], [iterator.range]: next, prev and advance step an
+# iterator; size, ssize and empty ask the container (roles in std.txt).
+std::next
+std::prev
+std::advance
+std::size
+std::ssize
+std::empty
 # [forward], [utility.as.const]: the result is the argument.
 std::forward
 std::as_const
