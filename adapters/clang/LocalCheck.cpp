@@ -122,6 +122,38 @@ bool sharedOwnership(const std::string& tmpl) {
          tmpl == "std::__weak_ptr" || tmpl == "std::enable_shared_from_this";
 }
 
+// STN-88: a shared owner, its own category (not a plain value type): copies
+// share one object, which only reads reach. enable_shared_from_this is not
+// one (it stays rejected).
+bool sharedOwnerTemplate(const std::string& tmpl) {
+  return sharedOwnership(tmpl) && tmpl != "std::enable_shared_from_this";
+}
+
+// STN-88: std::shared_ptr<T> or std::weak_ptr<T> (also the libstdc++ bases).
+bool isSharedOwnerType(QualType t) {
+  const auto* rd = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
+      t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
+  return rd != nullptr && sharedOwnerTemplate(rd->getSpecializedTemplate()->getQualifiedNameAsString());
+}
+
+// STN-88: libstdc++ declares operator*, operator->, get() and operator bool
+// of std::shared_ptr in its bases, so clang converts the object to the base
+// first. The base subobject is the owner itself: the object before the
+// conversion, which paths and the side-effect rule know as for
+// std::unique_ptr.
+const Expr* sharedOwnerObject(const Expr* e) {
+  if (e == nullptr) return e;
+  const Expr* x = e->IgnoreParens();
+  bool base = false;
+  while (const auto* ic = dyn_cast<ImplicitCastExpr>(x)) {
+    CastKind k = ic->getCastKind();
+    if (k == CK_DerivedToBase || k == CK_UncheckedDerivedToBase) base = true;
+    else if (k != CK_NoOp) break;
+    x = ic->getSubExpr()->IgnoreParens();
+  }
+  return base && isSharedOwnerType(x->getType()) ? x : e;
+}
+
 // Den anropade (eller, före instansiering, någon kandidat i uppslagningen)
 // bär en av annoteringarna.
 bool calls(const CallExpr& c, std::initializer_list<const char*> annotations) {
@@ -1270,6 +1302,19 @@ class TypeRules {
     return tmpl;
   }
 
+  // STN-88: why std::shared_ptr<T> / std::weak_ptr<T> is not a shared owner.
+  std::optional<std::string> sharedOwnerReason(const ClassTemplateSpecializationDecl& spec, const std::string& name) {
+    const TemplateArgumentList& args = spec.getTemplateArgs();
+    if (args.size() == 0 || args[0].getKind() != TemplateArgument::Type)
+      return name + " shares ownership (two values may be the same object)";
+    QualType t = args[0].getAsType();
+    if (t->isArrayType()) return name + " shares ownership of an array (not supported)";
+    if (auto w = whyNotValue(t.getUnqualifiedType()))
+      return name + " shares ownership (two values may be the same object) of " + typeName(t) +
+             ", which is not a value type: " + *w;
+    return std::nullopt;
+  }
+
   std::optional<std::string> structuralRecordReason(const CXXRecordDecl& decl) {
     std::string name = recordName(decl);
     const auto* key = decl.getCanonicalDecl();
@@ -1284,9 +1329,15 @@ class TypeRules {
       // STN-71: en vy av en temporär array, aldrig en värdetyp (inte heller
       // med `type std::initializer_list` i trust-filen).
       if (tmpl == "std::initializer_list") return name + " is a view of a temporary array";
-      // STN-88: delat ägande, aldrig en värdetyp (inte heller med `type
-      // std::shared_ptr` i trust-filen): två olika vägar kan vara samma objekt.
-      if (sharedOwnership(tmpl)) return name + " shares ownership (two values may be the same object)";
+      // STN-88: delat ägande. enable_shared_from_this är aldrig en värdetyp.
+      // std::shared_ptr<T> och std::weak_ptr<T> är delade ägare (en egen
+      // kategori) när T är en värdetyp och inte en array: två vägar kan vara
+      // samma objekt, och det når bara läsningar (shallowConst). Utan trust
+      // gäller den vanliga regeln nedan.
+      if (tmpl == "std::enable_shared_from_this") return name + " shares ownership (two values may be the same object)";
+      if (sharedOwnerTemplate(tmpl)) {
+        if (auto r = sharedOwnerReason(*spec, name)) return r;
+      }
       // STN-4: `type X` gäller bibliotekstyper (i en systemheader), vars
       // fält pork inte ska tolka. En typ i projektet prövas på sina fält som
       // vilken typ som helst: trust-filen kan inte göra ett handtag
@@ -5745,7 +5796,7 @@ class Checker {
       return nullptr;
     if (!md->getASTContext().getSourceManager().isInSystemHeader(md->getLocation())) return nullptr;
     if (!md->isConst() && !types_.libraryReads(*md)) return nullptr;
-    return object;
+    return sharedOwnerObject(object);
   }
 
   // Text för en accessor-väg i meddelanden: "v[...]", "*o", "o.value()".
@@ -6400,7 +6451,8 @@ class Checker {
       const CXXMethodDecl* md = mc->getMethodDecl();
       const auto* callee = dyn_cast<MemberExpr>(mc->getCallee()->IgnoreParens());
       if (md == nullptr || callee == nullptr) return std::unexpected("indirect member call");
-      CallParts parts{md, callee->getBase(), callee->isArrow(), objectMode(*md, e), argList(mc->arguments())};
+      CallParts parts{md, sharedOwnerObject(callee->getBase()), callee->isArrow(), objectMode(*md, e),
+                      argList(mc->arguments())};
       parts.dispatch = isDispatch(*mc, *md, callee->getBase());
       return parts;
     }
@@ -6412,7 +6464,7 @@ class Checker {
       std::vector<const Expr*> all = argList(oc->arguments());
       // Medlemsoperator: argument 0 är objektet.
       if (const auto* md = dyn_cast<CXXMethodDecl>(callee); md != nullptr && !md->isStatic()) {
-        const Expr* object = all.front();
+        const Expr* object = sharedOwnerObject(all.front());
         all.erase(all.begin());
         CallParts parts{md, object, false, objectMode(*md, e), all};
         parts.dispatch = isDispatch(*oc, *md, object);
@@ -7291,6 +7343,57 @@ class Checker {
            " (its const is shallow; only reads are allowed)";
   }
 
+  // STN-88: the object behind a std::shared_ptr is shared by every copy, so
+  // `*p`, `p->` and `p.get()` give read access only, whether p is const or
+  // not (as through a const std::unique_ptr, STN-70). A conversion from
+  // another std::shared_ptr or std::unique_ptr shall keep the type (ignoring
+  // cv): no casts between classes yet.
+  Reason sharedAccess(const CallParts& c) {
+    const auto* md = dyn_cast<CXXMethodDecl>(c.callee);
+    if (md == nullptr || !md->getASTContext().getSourceManager().isInSystemHeader(md->getLocation()))
+      return std::nullopt;
+    if (const auto* ctor = dyn_cast<CXXConstructorDecl>(md); ctor != nullptr || md->getOverloadedOperator() == OO_Equal) {
+      if (!isSharedOwnerType(md->getASTContext().getCanonicalTagType(md->getParent()))) return std::nullopt;
+      QualType to = sharedElement(md->getASTContext().getCanonicalTagType(md->getParent()));
+      for (const Expr* a : c.args) {
+        if (a == nullptr) continue;
+        QualType from = a->getType().getNonReferenceType();
+        if (!isSharedOwnerType(from) && !isUniquePtrType(from)) continue;
+        QualType el = sharedElement(from);
+        if (to.isNull() || el.isNull() ||
+            !md->getASTContext().hasSameUnqualifiedType(to.getCanonicalType(), el.getCanonicalType()) ||
+            (el.isConstQualified() && !to.isConstQualified()))
+          return "converts the owned object of " + types_.typeName(from.getUnqualifiedType()) + " to " +
+                 types_.typeName(to) + " (STN-88: only the same type, or adding const)";
+      }
+      return std::nullopt;
+    }
+    if (c.object == nullptr || c.call == nullptr) return std::nullopt;
+    // libstdc++ declares operator* and get() in the bases: the object
+    // before clang's conversion to the base.
+    QualType ot = c.object->IgnoreParenImpCasts()->getType();
+    if (c.arrow && ot->isPointerType()) ot = ot->getPointeeType();
+    if (!isSharedOwnerType(ot)) return std::nullopt;
+    std::string n = md->getNameAsString();
+    if (md->getOverloadedOperator() != OO_Star && md->getOverloadedOperator() != OO_Arrow && n != "get")
+      return std::nullopt;
+    QualType rt = md->getReturnType();
+    if (!(rt->isLValueReferenceType() || rt->isPointerType()) || rt->getPointeeType().isConstQualified())
+      return std::nullopt;
+    if (readOnlyUse(c.call)) return std::nullopt;
+    return "writes through shared ownership (" + types_.typeName(ot.getUnqualifiedType()) +
+           ": other owners may read the object; only reads are allowed, STN-88)";
+  }
+
+  // T in std::shared_ptr<T>, std::weak_ptr<T> or std::unique_ptr<T> (cv kept).
+  static QualType sharedElement(QualType t) {
+    const auto* rd = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
+        t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
+    if (rd == nullptr || rd->getTemplateArgs().size() == 0 || rd->getTemplateArgs()[0].getKind() != TemplateArgument::Type)
+      return {};
+    return rd->getTemplateArgs()[0].getAsType();
+  }
+
   // STN-123: e är ett const-objekt (inte en temporär) av en skrivbar vytyp:
   // en const-referensparameter, ett fält genom const *this, en const lokal.
   // Typen för meddelandet, annars nullopt.
@@ -7937,6 +8040,7 @@ class Checker {
     if (auto r = formatArguments(c)) return r;
     std::size_t before = handedOver_.size();
     if (auto r = ownershipTransfer(c)) return r;
+    if (auto r = sharedAccess(c)) return r;
     // Överlämningen är en del av den nya ägarens sidoeffekt (som en flytt).
     if (handedOver_.size() != before && effectHere)
       for (const Expr* a : c.args)

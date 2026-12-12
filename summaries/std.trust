@@ -7,7 +7,8 @@
 # Medvetet utelämnat (testet BuiltinStdTrust spärrar de första):
 #   std::function, std::thread, std::jthread, std::async, std::execution:
 #     lagrade lambdor och trådar (STN-169) ska fortsätta underkännas.
-#   std::shared_ptr, std::make_shared: delat ägande, inte prövat i lånemodellen.
+#   std::enable_shared_from_this, std::allocate_shared, std::*_pointer_cast,
+#   atomic shared_ptr: delat ägande utöver STN-88 (bara läsning, samma typ).
 #   std::ranges::* som joker: också vyadaptrar; niebloider läggs till en i taget.
 #   strömmar (utom de som STN-170/171 tillåter), operator new/delete.
 #   std::filesystem::path kom in 2026-12-06 (STN-174), se nedan.
@@ -87,6 +88,19 @@ std::unique_ptr::*
 type std::default_delete
 std::default_delete::*
 std::make_unique
+# STN-88: delat ägande, bara läsning genom ägaren (LocalCheck sharedAccess).
+# Konstruktorer från en rå pekare och aliaskonstruktorn underkänns (STN-69),
+# liksom konvertering till en annan typ. libstdc++ har metoderna i baserna.
+type std::shared_ptr
+std::shared_ptr::*
+type std::__shared_ptr
+std::__shared_ptr::*
+std::__shared_ptr_access::*
+type std::weak_ptr
+std::weak_ptr::*
+type std::__weak_ptr
+std::__weak_ptr::*
+std::make_shared
 type std::basic_string
 std::basic_string::*
 type std::basic_string_view

@@ -290,8 +290,18 @@ static bool stdValarray(const CXXRecordDecl* rd) {
   return p->getName() == "valarray" && inStd(*p) &&
          p->getASTContext().getSourceManager().isInSystemHeader(p->getLocation());
 }
+// STN-88: std::shared_ptr owns its object as std::unique_ptr does (for the
+// loan model the copies are separate owners; only reads reach the object).
+// libstdc++ gives operator* and get() in its bases __shared_ptr_access and
+// __shared_ptr.
+static bool stdSharedPtr(const CXXRecordDecl* rd) {
+  const CXXRecordDecl* p = patternOf(rd);
+  llvm::StringRef n = p->getName();
+  return (n == "shared_ptr" || n == "__shared_ptr" || n == "__shared_ptr_access") && inStd(*p) &&
+         p->getASTContext().getSourceManager().isInSystemHeader(p->getLocation());
+}
 bool isGslOwner(const CXXRecordDecl* rd) {
-  return rd->hasAttr<OwnerAttr>() || patternOf(rd)->hasAttr<OwnerAttr>() || stdValarray(rd);
+  return rd->hasAttr<OwnerAttr>() || patternOf(rd)->hasAttr<OwnerAttr>() || stdValarray(rd) || stdSharedPtr(rd);
 }
 bool isGslPointer(const CXXRecordDecl* rd) {
   return rd->hasAttr<PointerAttr>() || patternOf(rd)->hasAttr<PointerAttr>() || isStdIteratorWrapper(*rd);
@@ -402,7 +412,10 @@ class Types {
         rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation()) &&
         (n == "std::error_code" || n == "std::error_condition" || n == "std::filesystem::directory_iterator" ||
          n == "std::filesystem::recursive_directory_iterator" || n == "std::filesystem::__cxx11::directory_iterator" ||
-         n == "std::filesystem::__cxx11::recursive_directory_iterator")) {
+         n == "std::filesystem::__cxx11::recursive_directory_iterator" ||
+         // STN-88: a weak owner borrows nothing: lock() gives a new owner
+         // (or an empty one), never a reference into what it watches.
+         n == "std::weak_ptr" || n == "std::__weak_ptr")) {
       active.erase(rd);
       return memo_[rd] = false;
     }
@@ -4069,10 +4082,14 @@ class LoanChecker {
     return true;
   }
 
+  // std::unique_ptr, or std::shared_ptr (STN-88): an owning pointer whose
+  // emptiness STN-89 follows.
   static bool isUniquePtr(QualType t) {
     const auto* rd = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
         t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
-    return rd != nullptr && rd->getSpecializedTemplate()->getQualifiedNameAsString() == "std::unique_ptr";
+    if (rd == nullptr) return false;
+    std::string n = rd->getSpecializedTemplate()->getQualifiedNameAsString();
+    return n == "std::unique_ptr" || n == "std::shared_ptr";
   }
 
   // Typen kan innehålla en unique_ptr som den äger (fält, baser, element i en
@@ -4608,7 +4625,7 @@ class LoanChecker {
     const auto* mc = dyn_cast<CXXMemberCallExpr>(e->IgnoreParenImpCasts());
     const CXXMethodDecl* md = mc != nullptr ? mc->getMethodDecl() : nullptr;
     if (md == nullptr || md->isConst() || !libraryRuleImpl(ctx_.lib, md).resultNullIfEmpty) return std::nullopt;
-    if (!isUniquePtr(mc->getImplicitObjectArgument()->getType())) return std::nullopt;
+    if (!isUniquePtr(mc->getImplicitObjectArgument()->IgnoreParenImpCasts()->getType())) return std::nullopt;
     return Place{rootOf(mc, Root::temporary), {}};
   }
 
@@ -5192,7 +5209,7 @@ class LoanChecker {
   // ursprung gör den icke-tom, och varje ändring glömmer det.
   bool viewData(const CXXMemberCallExpr* mc) const {
     return mc != nullptr && libraryRuleImpl(ctx_.lib, mc->getMethodDecl()).resultNullIfEmpty &&
-           !isUniquePtr(mc->getImplicitObjectArgument()->getType().getNonReferenceType());
+           !isUniquePtr(mc->getImplicitObjectArgument()->IgnoreParenImpCasts()->getType().getNonReferenceType());
   }
 
   // Typen har ett data() som ovan.
@@ -5345,7 +5362,7 @@ class LoanChecker {
     }
     if (const auto* mc = dyn_cast<CXXMemberCallExpr>(c);
         mc != nullptr && isa_and_nonnull<CXXConversionDecl>(mc->getMethodDecl()) &&
-        isUniquePtr(mc->getImplicitObjectArgument()->getType()))
+        isUniquePtr(mc->getImplicitObjectArgument()->IgnoreParenImpCasts()->getType()))
       return NullTest{mc->getImplicitObjectArgument(), true};
     const Expr* l = nullptr;
     const Expr* r = nullptr;
@@ -5639,7 +5656,7 @@ class LoanChecker {
       // reset(o.release()): den nya ägaren ärver källans tillstånd.
       std::optional<Place> handed;
       if (const auto* mc = dyn_cast<CXXMemberCallExpr>(c);
-          mc != nullptr && mc->getNumArgs() == 1 && isUniquePtr(mc->getImplicitObjectArgument()->getType()))
+          mc != nullptr && mc->getNumArgs() == 1 && isUniquePtr(mc->getImplicitObjectArgument()->IgnoreParenImpCasts()->getType()))
         handed = releaseKey(mc->getArg(0));
       // swap: tillstånden byter plats ([unique.ptr.single.modifiers], [utility.swap]).
       std::vector<Place> swapped;

@@ -1,7 +1,8 @@
-// Delat ägande (STN-88): std::shared_ptr och std::weak_ptr är aldrig värde-
-// typer eller lånevärden, inte heller med `type std::shared_ptr` i trust-filen.
-// Två kopior är samma objekt, så aliasregeln (G3) och lånen per väg gäller inte:
-// keep(a, b) med b = a skriver genom a medan r lånar genom b.
+// Shared ownership (STN-88) with an explicit trust file: std::shared_ptr<T>
+// and std::weak_ptr<T> are shared owners when T is a value type. Two copies
+// are the same object, so the object is read only: keep(a, b) with b = a
+// would write through a while r borrows through b, and the write is what is
+// rejected. A loan value as T is not a value type.
 #include <memory>
 #include <vector>
 
@@ -19,7 +20,7 @@ struct Plain {
 int unique_owner(const Plain& x) { return x.p ? *x.p : 0; }
 
 // rules: STN-88
-// expect: not-stone: field 'v' of Box has type std::shared_ptr<std::vector<int>> (std::shared_ptr<std::vector<int>> shares ownership
+// expect: not-stone: writes through shared ownership
 int keep(Box& a, Box& b) {
   const int& r = (*b.v)[0];
   a.v->push_back(1);
@@ -27,11 +28,11 @@ int keep(Box& a, Box& b) {
 }
 
 // rules: STN-88
-// expect: not-stone: shares ownership
+// expect: stone: assuming
 int read_only(const std::shared_ptr<const int>& p) { return p ? *p : 0; }
 
 // rules: STN-88
-// expect: not-stone: shares ownership
+// expect: stone: assuming
 int local_copy() {
   auto p = std::make_shared<int>(3);
   auto q = p;
@@ -44,7 +45,7 @@ int local_copy() {
 int shared_pointer_to_loan(const std::shared_ptr<int*>& p) { return **p; }
 
 // rules: STN-88
-// expect: not-stone: shares ownership
+// expect: stone: assuming
 bool expired(const std::weak_ptr<int>& w) { return w.expired(); }
 
 #ifdef PORK_RUN

@@ -1555,14 +1555,44 @@ The result of `std::ranges::for_each` ({last, f}) may be discarded, as
 std::for_each's f.
 
 STN-88  Shared ownership  [rejects]
-`std::shared_ptr<T>` and `std::weak_ptr<T>` (also their libstdc++ bases and
-`std::enable_shared_from_this`) shall never be value types, object types or
-loan values, also when the trust file lists them as types: two copies share
-one object, so two different paths may be the same object, which the aliasing
-rule at calls (G3) and the loans per path (STN-62) assume they are not
-(`keep(a, b)` with `Box b = a` writes through a.v while a reference into
-*b.v lives). A type argument that is a loan value does not make one
-(`std::shared_ptr<int*>`).
+`std::shared_ptr<T>` and `std::weak_ptr<T>` (trusted as `type
+std::shared_ptr`, `type std::weak_ptr` with their libstdc++ bases) shall be
+shared owners when T is a value type (STN-4) and not an array: a category
+of its own, accepted where a value type is. Two copies share one object, so
+two different paths may be the same object, which the aliasing rule at calls
+(G3) and the loans per path (STN-62) assume they are not; the object behind
+a shared owner is therefore only read:
+  - `*p`, `p->` and `p.get()` give read access only, whether p is const or
+    not (as through a const std::unique_ptr, STN-70): an assignment, ++, a
+    non-const member function, a `T&` argument or a move through them shall
+    be rejected (`not-stone: writes through shared ownership
+    (std::shared_ptr<Tally>: other owners may read the object; only reads
+    are allowed, STN-88)`), also when only one copy exists;
+  - the object comes from `std::make_shared<T>(args...)` (T's constructor,
+    STN-67) or from a `std::unique_ptr<T>`; a constructor or `reset` with a
+    raw pointer, the aliasing constructor (STN-69) and a conversion from a
+    shared or unique owner of another type than T (adding const is allowed)
+    shall be rejected; `std::const_pointer_cast`, the other pointer casts,
+    `std::allocate_shared` and custom deleters are not trusted;
+  - copying, moving, assigning, `reset()`, `swap` and destroying a shared
+    owner change the owner only; the last owner to go runs T's destructor
+    (STN-68). `*p`, `p->` and `p.get()` borrow the object from the path p as
+    for std::unique_ptr (STN-62): p shall not be written (reset, assigned,
+    moved from, cleared with its container) while the loan lives, and another
+    owner of the same object may go, since p keeps it;
+  - emptiness is followed as for std::unique_ptr (STN-89, STN-91):
+    std::make_shared gives a full owner; default construction, nullptr, a
+    move from it, `reset()` and a value-initialised element give one that
+    may be empty, and so does `w.lock()` on a `std::weak_ptr` until its
+    result is checked;
+  - a `std::weak_ptr<T>` borrows nothing: `lock()` gives a new owner, never
+    a reference into what it watches; `expired()` reads.
+`std::enable_shared_from_this` shall never be a value type or an object
+type. A type argument that is not a value type does not make a shared owner
+(`std::shared_ptr<int*>`, a polymorphic class): `not-stone: ... shares
+ownership (two values may be the same object) of T, which is not a value
+type`. Writes from several places (a uniquely owned object, regions per T)
+are not part of this rule.
 
 STN-89  Empty std::unique_ptr  [rejects]
 `*p`, `p->` and `p[i]` on a `std::unique_ptr` (and `*b`, `b->` on a local pointer
