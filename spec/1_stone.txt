@@ -2864,6 +2864,15 @@ std::fstream` and `output std::fstream` (or `input std::iostream&`,
 `output std::iostream&`). Bronze gives no flow for a std::fstream (its
 content comes from outside); a std::iostream& is followed as a parameter.
 `tellg` and `tellp` are not allowed: std::fpos is not a value type.
+
+A local std::random_device ([rand.device]) is input as std::cin is: it
+reads the operating system. It is built by std's default constructor or
+with a token that is a literal, is not const or volatile, and is used only
+as the object of `g()`, `entropy()`, `min()` and `max()`; anything else
+(an argument, a std algorithm or distribution it is passed to, which would
+read it unseen, a reference, a parameter) is rejected. The verdict carries
+`input std::random_device`. The engines and distributions of [rand] are
+value types in the built-in std trust: `d(g)` changes d and g.
 STN-172  Observing pointer fields  [allows]
 A field `const T*` or `T*` (also with a top-level const) of a class C
 declared in the project, where T is a value type or a non-polymorphic object type (as

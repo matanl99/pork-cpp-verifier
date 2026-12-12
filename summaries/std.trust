@@ -101,6 +101,42 @@ type std::ranges::subrange
 std::ranges::subrange::*
 type std::initializer_list
 std::initializer_list::*
+# [rand.eng], [rand.dist]: engines and distributions are values with a
+# deterministic state and no pointers into anything else. g() and d(g)
+# change the engine and the distribution (the cautious default in std.txt:
+# everything non-const they reach). A generator the program writes itself is
+# code the distribution runs and is checked as a callee (STN-67). The
+# parameters' preconditions (a <= b, stddev > 0) are Silver's, like an index.
+type std::linear_congruential_engine
+std::linear_congruential_engine::*
+type std::mersenne_twister_engine
+std::mersenne_twister_engine::*
+type std::subtract_with_carry_engine
+std::subtract_with_carry_engine::*
+type std::discard_block_engine
+std::discard_block_engine::*
+type std::independent_bits_engine
+std::independent_bits_engine::*
+type std::shuffle_order_engine
+std::shuffle_order_engine::*
+type std::uniform_int_distribution
+std::uniform_int_distribution::*
+type std::uniform_real_distribution
+std::uniform_real_distribution::*
+type std::bernoulli_distribution
+std::bernoulli_distribution::*
+type std::binomial_distribution
+std::binomial_distribution::*
+type std::geometric_distribution
+std::geometric_distribution::*
+type std::poisson_distribution
+std::poisson_distribution::*
+type std::exponential_distribution
+std::exponential_distribution::*
+type std::normal_distribution
+std::normal_distribution::*
+type std::discrete_distribution
+std::discrete_distribution::*
 
 # --- Iteratorer (libstdc++-namn) -----------------------------------------
 type std::__normal_iterator

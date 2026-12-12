@@ -4047,6 +4047,13 @@ class Checker {
       // Bara när typen inte redan är en värdetyp genom en trust-fil (`type
       // std::basic_ostringstream`): då gäller de vanliga reglerna, och
       // lånemodellen följer t.ex. `view()`.
+      // [rand.device]: a local std::random_device reads the operating system,
+      // like std::cin: its construction and its members are input, not a
+      // value type.
+      if (randomDevice(vd->getType())) {
+        if (auto r = randomDeviceLocal(*vd)) return r;
+        continue;
+      }
       if (std::string kind = localStreamType(vd->getType()); !kind.empty() && types_.whyNotValue(vd->getType())) {
         if (auto r = streamLocal(*vd, kind)) return r;
         continue;
@@ -4455,6 +4462,10 @@ class Checker {
     // Ett glvalue av objekttyp (en port, *this, en parameter T&) får användas
     // som objekt eller referensargument; en kopia av det är en konstruktor och
     // underkänns där.
+    // [rand.device]: a local std::random_device as the object of g(),
+    // entropy(), min() or max(); nowhere else (std code it is passed to would
+    // read the operating system unseen).
+    if (randomDeviceObject(e)) return std::nullopt;
     if (!e->getType()->isVoidType() && !types_.isValueType(e->getType()) && bitElement(e) == nullptr &&
         !returnsLambdaArgument(e) &&
         !(e->isGLValue() && !types_.whyNotObject(e->getType())) && !isLoanValueExpr(e) &&
@@ -5254,7 +5265,78 @@ class Checker {
     return out;
   }
 
+  // [rand.device]: std::random_device as std declares it.
+  bool randomDevice(QualType t) const {
+    return !t.isNull() && randomDevice(t->getAsCXXRecordDecl());
+  }
+  bool randomDevice(const CXXRecordDecl* rd) const {
+    return rd != nullptr && rd->getQualifiedNameAsString() == "std::random_device" &&
+           types_.context().getSourceManager().isInSystemHeader(rd->getLocation());
+  }
+  void randomDeviceInput() {
+    callees_.emplace("input:std::random_device",
+                     Callee{"std::random_device", "input std::random_device", true, ""});
+  }
+  // A local std::random_device: built by std's default constructor (or with
+  // a token that is a literal), not const or volatile, never a copy.
+  bool randomDeviceObject(const Expr* e) {
+    const auto* dr = dyn_cast<DeclRefExpr>(e->IgnoreParens());
+    const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+    if (vd == nullptr || !vd->isLocalVarDecl() || !randomDevice(vd->getType())) return false;
+    ASTContext& ctx = const_cast<ASTContext&>(types_.context());
+    const Expr* child = e;
+    for (int up = 0; up < 4; ++up) {
+      auto parents = ctx.getParents(*child);
+      if (parents.size() != 1) return false;
+      const auto* p = parents[0].get<Expr>();
+      if (p == nullptr) return false;
+      const CXXMethodDecl* m = nullptr;
+      if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(p); oc != nullptr && oc->getOperator() == OO_Call &&
+                                                             oc->getNumArgs() == 1 && oc->getArg(0) == child)
+        m = dyn_cast_or_null<CXXMethodDecl>(oc->getDirectCallee());
+      if (const auto* me = dyn_cast<MemberExpr>(p); me != nullptr && me->getBase() == child) {
+        auto pp = ctx.getParents(*me);
+        const auto* mc = pp.size() == 1 ? pp[0].get<CXXMemberCallExpr>() : nullptr;
+        if (mc != nullptr) m = mc->getMethodDecl();
+        else return false;
+      }
+      if (m != nullptr) {
+        std::string n = m->getNameAsString();
+        return randomDevice(m->getParent()) && (n == "operator()" || n == "entropy" || n == "min" || n == "max");
+      }
+      if (!isa<ImplicitCastExpr, ParenExpr>(p)) return false;
+      child = p;
+    }
+    return false;
+  }
+  Reason randomDeviceLocal(const VarDecl& vd) {
+    std::string head = "local variable '" + localName(vd) + "' of type std::random_device";
+    if (vd.getType().isConstQualified() || vd.getType().isVolatileQualified())
+      return head + " shall not be const or volatile";
+    const auto* ce = vd.getInit() != nullptr ? dyn_cast<CXXConstructExpr>(vd.getInit()->IgnoreImplicit()) : nullptr;
+    if (ce == nullptr || !inSystemHeader(*ce->getConstructor()) || ce->getConstructor()->isCopyOrMoveConstructor())
+      return head + " is not constructed by std";
+    for (const Expr* a : ce->arguments()) {
+      if (isa<CXXDefaultArgExpr>(a)) continue;
+      const Expr* in = a->IgnoreImplicit();
+      if (const auto* c = dyn_cast<CXXConstructExpr>(in); c != nullptr && c->getNumArgs() >= 1)
+        in = c->getArg(0)->IgnoreImplicit();
+      if (!isa<StringLiteral>(in->IgnoreParenImpCasts())) return head + " is constructed with a token that is not a literal";
+    }
+    randomDeviceInput();
+    return std::nullopt;
+  }
+
   Reason recordCallee(const FunctionDecl& callee, bool dispatch = false) {
+    // [rand.device]: g(), entropy(), min() and max() on a std::random_device
+    // read the operating system (as input, like std::cin).
+    if (const auto* m = dyn_cast<CXXMethodDecl>(&callee); m != nullptr && randomDevice(m->getParent())) {
+      std::string n = m->getNameAsString();
+      if (n == "operator()" || n == "entropy" || n == "min" || n == "max") {
+        randomDeviceInput();
+        return std::nullopt;
+      }
+    }
     // Operationer på std-iteratorer och -vyer ([[gsl::Pointer]]: *, ->, ++,
     // ==, ...) registreras inte, som i range-for: deras låneeffekter står i
     // std-sammanfattningarna och kontrolleras av lånemodellen.
