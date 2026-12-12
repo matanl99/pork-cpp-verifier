@@ -88,6 +88,32 @@ const char* choice_returned(bool b) { return b ? "on" : "off"; }
 // rules: STN-29, STN-170
 // expect: stone
 int choice_argument(bool b) { return first_char(b ? "yes" : "no"); }
+// Branches of the same length decay as a whole.
+// rules: STN-29, STN-170
+// expect: stone
+int same_length_value(bool b) {
+  const char* p = b ? "up" : "on";
+  return *p;
+}
+// rules: STN-29, STN-170
+// expect: stone
+const char* same_length_returned(int i) { return i > 1 ? "a" : (i > 0 ? "b" : "c"); }
+// rules: STN-29, STN-170
+// expect: stone
+int same_length_argument(bool b) { return first_char(b ? "x" : "y"); }
+// The conditions run code and are checked.
+int counter = 0;
+// rules: STN-29, STN-20
+// expect: not-stone: side effect inside expression
+int same_length_counted() { return first_char(++counter > 1 ? "x" : "y"); }
+// Arrays that are not literals stay rejected.
+// rules: STN-29, STN-172
+// expect: not-stone: unsupported cast: ArrayToPointerDecay
+int array_choice(bool b) {
+  const char x[] = "ab";
+  const char y[] = "cd";
+  return first_char(b ? x : y);
+}
 
 // Other literal kinds do not decay, not even as an argument.
 // rules: STN-112

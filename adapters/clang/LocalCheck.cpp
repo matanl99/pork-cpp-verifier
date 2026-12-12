@@ -3700,6 +3700,15 @@ class Checker {
     return to->isPointerType() && to->getPointeeType().isConstQualified();
   }
 
+  // the decay of a literal choice as a whole, to a pointer to const.
+  static bool literalChoiceDecay(const CastExpr& c) {
+    if (c.getCastKind() != CK_ArrayToPointerDecay) return false;
+    const Expr* sub = c.getSubExpr()->IgnoreParens();
+    if (!isa<ConditionalOperator>(sub) || !literalChoice(sub)) return false;
+    QualType to = c.getType();
+    return to->isPointerType() && to->getPointeeType().isConstQualified();
+  }
+
   static bool charPointer(QualType t) {
     t = t.getNonReferenceType().getCanonicalType();
     if (const auto* a = t->getAsArrayTypeUnsafe()) return a->getElementType()->isSpecificBuiltinType(BuiltinType::Char_S);
@@ -6689,6 +6698,10 @@ class Checker {
         // terminated, read-only. What may be done with the pointer is
         // decided where it is used (cStringSource for output).
         if (literalDecay(*c)) return std::nullopt;
+        // STN-29: a literal choice whose branches have the same array
+        // type (`b ? "a" : "b"`) decays as a whole; its branches are such
+        // text, and only its conditions run code.
+        if (literalChoiceDecay(*c)) return choiceConditions(c->getSubExpr());
         return std::string("unsupported cast: ") + c->getCastKindName();
       default:
         return std::string("unsupported cast: ") + c->getCastKindName();
