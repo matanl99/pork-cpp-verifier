@@ -1595,11 +1595,11 @@ class TypeRules {
     }
     // STN-112: en observerande pekare till en värde- eller (icke-polymorf)
     // objekttyp; lånen och null följer lånemodellen.
+    // a pointer to a polymorphic type is a reference that may be null;
+    // arithmetic and indexing stay rejected for every pointer (STN-39), so a
+    // Base* cannot step into an array of Derived ([expr.add]/6).
     if (t->isPointerType()) {
       QualType pointee = t->getPointeeType();
-      if (const CXXRecordDecl* rd = pointee->getAsCXXRecordDecl();
-          rd != nullptr && rd->hasDefinition() && rd->getDefinition()->isPolymorphic())
-        return head + " (pointer to a polymorphic type)";
       if (isLoanValue(t)) return std::nullopt;
       if (pointee->isVoidType() || pointee->isFunctionType()) return head;
       if (auto w = whyNotObject(pointee)) return head + *w;
@@ -5345,6 +5345,10 @@ class Checker {
     if (const auto* ice = dyn_cast<ImplicitCastExpr>(e)) return castExpr(ice, pass);
     if (isa<CStyleCastExpr, CXXStaticCastExpr, CXXFunctionalCastExpr>(e))
       return castExpr(llvm::cast<CastExpr>(e), [&](const Expr* sub) { return expr(sub); });
+    if (const auto* dc = dyn_cast<CXXDynamicCastExpr>(e)) {
+      if (auto r = dynamicCast(*dc)) return r;
+      return expr(dc->getSubExpr());
+    }
 
     if (const auto* dr = dyn_cast<DeclRefExpr>(e)) return declRef(dr);
     if (const auto* m = dyn_cast<MemberExpr>(e)) {
@@ -5891,6 +5895,39 @@ class Checker {
       if (from.isConstQualified() && !to.isConstQualified()) return true;
     }
     return false;
+  }
+
+  // dynamic_cast<T*>(p) gives null when the dynamic type does not fit
+  // (null is a value, followed by STN-89), and the result borrows p's object;
+  // dynamic_cast<T&>(r) throws std::bad_cast then, an assumption Silver
+  // proves (SLV-43), like a throw. [class.cdtor]/6: in a constructor or
+  // destructor of C, the object under construction may be the operand, and
+  // an operand whose static type is not C or a base of C is undefined.
+  Reason dynamicCast(const CXXDynamicCastExpr& dc) {
+    QualType to = dc.getTypeAsWritten();  // dynamic_cast<void*>: no loan value, rejected as such
+    const ASTContext& ctx = types_.context();
+    const FunctionDecl* fn = nullptr;
+    DynTypedNodeList parents = const_cast<ASTContext&>(ctx).getParents(dc);
+    for (int guard = 0; !parents.empty() && guard < 256 && fn == nullptr; ++guard) {
+      if (const auto* f = parents[0].get<FunctionDecl>()) fn = f;
+      else if (const auto* l = parents[0].get<LambdaExpr>()) fn = l->getCallOperator();
+      else parents = const_cast<ASTContext&>(ctx).getParents(parents[0]);
+    }
+    if (isa_and_nonnull<CXXConstructorDecl, CXXDestructorDecl>(fn)) {
+      const CXXRecordDecl* cls = cast<CXXMethodDecl>(fn)->getParent();
+      QualType from = dc.getSubExpr()->getType();
+      if (from->isPointerType()) from = from->getPointeeType();
+      const CXXRecordDecl* op = from->getAsCXXRecordDecl();
+      if (op == nullptr || cls == nullptr ||
+          (op->getCanonicalDecl() != cls->getCanonicalDecl() && !cls->isDerivedFrom(op)))
+        return "dynamic_cast in a constructor or destructor of " + cls->getNameAsString() +
+               " of an operand of type " + types_.typeName(from.getUnqualifiedType()) +
+               ", which is not that class or a base: undefined while the object is constructed or destroyed "
+               "([class.cdtor]/6)";
+    }
+    if (to->isReferenceType())
+      callees_.emplace("throws:std::bad_cast", Callee{"std::bad_cast", "throws std::bad_cast", true, ""});
+    return std::nullopt;
   }
 
   template <typename Pass>
@@ -8627,6 +8664,26 @@ class Checker {
     return out;
   }
 
+  // The use is the object a loan-value pointer points to: `p` as the object of
+  // `p->m()`, `*p`, or a field of either (`p->f`, `(*p).f`).
+  bool throughLoanPointer(const Use& u) {
+    if (u.e == nullptr) return false;
+    if (u.pointer) return types_.isLoanValue(u.e->getType());
+    const Expr* e = stripNoOp(u.e);
+    // The object of `p->m()` is the pointer itself (the call's arrow).
+    if (e->getType()->isPointerType()) return types_.isLoanValue(e->getType());
+    for (;;) {
+      if (const auto* m = dyn_cast<MemberExpr>(e); m != nullptr && isa<FieldDecl>(m->getMemberDecl())) {
+        if (m->isArrow()) return types_.isLoanValue(m->getBase()->getType());
+        e = stripNoOp(m->getBase());
+        continue;
+      }
+      if (const auto* d = dyn_cast<UnaryOperator>(e); d != nullptr && d->getOpcode() == UO_Deref)
+        return types_.isLoanValue(d->getSubExpr()->getType());
+      return false;
+    }
+  }
+
   // Sidoeffekt- och aliasingreglerna för ett anrops referensargument.
   Reason checkUses(const std::vector<Use>& uses, bool effectHere, const std::string& callee,
                    const FunctionDecl* direct = nullptr) {
@@ -8654,6 +8711,13 @@ class Checker {
       // STN-26: målet för en skrivning ska vara känt (G4). Överlapp mellan
       // argumenten (G3) avgör lånemodellen.
       std::optional<Path> p = pathOfUse(uses[i]);
+      // STN-112: the object behind an observing pointer (`p->m()`,
+      // `(*p).m()`), written as through an assignment `p->f = v`: the loan
+      // model follows what p borrows.
+      if (!p && throughLoanPointer(uses[i])) {
+        noteUnknownWrite();
+        continue;
+      }
       if (!p) return std::string("argument for a non-const reference must be a variable or a field");
       noteWrite(*p);
     }

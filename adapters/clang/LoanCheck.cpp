@@ -1730,6 +1730,12 @@ class LoanChecker {
       // `std::span<const int>(v)`, `static_cast<std::string_view>(s)`: den
       // konstruktor eller konverteringsfunktion castet innehåller, som implicit
       // (NoOp: samma värde, t.ex. runt en implicit konvertering).
+      // dynamic_cast's result is the operand's object (or null, which
+      // pointerNull says): the same loans.
+      if (const auto* x = dyn_cast<CXXDynamicCastExpr>(e)) {
+        e = x->getSubExpr();
+        continue;
+      }
       if (const auto* x = dyn_cast<ExplicitCastExpr>(e);
           x != nullptr && isa<CXXFunctionalCastExpr, CXXStaticCastExpr>(x) &&
           (x->getCastKind() == CK_NoOp || x->getCastKind() == CK_ConstructorConversion ||
@@ -4864,6 +4870,8 @@ class LoanChecker {
   Null pointerNull(const Expr* e, const State& s, std::vector<Place>* assumed = nullptr) {
     e = e->IgnoreParenImpCasts();
     if (e->isNullPointerConstant(fd_.getASTContext(), Expr::NPC_ValueDependentIsNotNull)) return Null::maybe;
+    // dynamic_cast<T*> is null when the dynamic type does not fit.
+    if (isa<CXXDynamicCastExpr>(e)) return Null::maybe;
     if (const auto* c = dyn_cast<AbstractConditionalOperator>(e)) {
       Null a = pointerNull(c->getTrueExpr(), s, assumed), b = pointerNull(c->getFalseExpr(), s, assumed);
       return std::max(a, b);
@@ -5864,7 +5872,7 @@ class LoanChecker {
       }
     }
     if (const auto* c = dyn_cast<ExplicitCastExpr>(st))
-      return isa<CStyleCastExpr, CXXStaticCastExpr, CXXFunctionalCastExpr>(c) &&
+      return isa<CStyleCastExpr, CXXStaticCastExpr, CXXFunctionalCastExpr, CXXDynamicCastExpr>(c) &&
              c->getCastKind() != CK_BitCast && c->getCastKind() != CK_IntegralToPointer &&
              c->getCastKind() != CK_LValueBitCast;
     return isa<IntegerLiteral, FloatingLiteral, CharacterLiteral, StringLiteral, CXXBoolLiteralExpr,

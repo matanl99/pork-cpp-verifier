@@ -155,8 +155,9 @@ struct Shape {
   virtual int area() const = 0;
 };
 
+// a pointer to a polymorphic type is an observing pointer as well.
 // rules: STN-112
-// expect: not-stone: parameter 's' has type const Shape * (pointer to a polymorphic type)
+// expect: stone
 int polymorphic(const Shape* s) { return s != nullptr; }
 
 // Aritmetik, index och delete stannar utanför (STN-39).

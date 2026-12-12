@@ -501,12 +501,25 @@ source of a move constructor or move assignment (STN-72).
 
 STN-112  Observing pointer parameters  [allows]
 A parameter of type `T*` or `const T*` (also with a top-level const), where T
-is a value type or a non-polymorphic object type (STN-50), shall be allowed
-as an observing pointer: a loan value (STN-39) that may be null. Not allowed:
+is a value type or an object type (STN-50), polymorphic or not, shall
+be allowed as an observing pointer: a loan value (STN-39) that may be null.
+A virtual call through it is a dispatching call as through a reference. A
+non-const member function called through it (`p->m()`, `(*p).m()`) writes
+the object as an assignment `p->f = v` does: the loan model follows what p
+borrows (aliasing at the call, the loan's lifetime). Not allowed:
 `void*`, a pointer to a pointer, to a function, to a member, to an owned
 array or to a type that is neither a value type nor an object type.
 Arithmetic, indexing and ordering stay rejected (STN-39), and so does
-`delete p` (STN-62). The loan model (STN-62) follows its loans as those of a
+`delete p` (STN-62); for a polymorphic T that is [expr.add]/6 (a Base* into
+an array of Derived).
+`dynamic_cast<T*>(p)` gives a pointer that borrows what p borrows and
+may be null when the dynamic type does not fit (STN-89); `dynamic_cast<T&>(r)`
+gives a reference to r's object and throws std::bad_cast when it does not
+fit, the assumption `throws std::bad_cast` (as a throw, STN-83; Silver
+proves it is not thrown, SLV-43). `dynamic_cast<void*>` shall be rejected.
+In a constructor or destructor of a class C, a dynamic_cast whose operand's
+static type is not C or a base of C shall be rejected: the operand may be
+the object under construction or destruction ([class.cdtor]/6). The loan model (STN-62) follows its loans as those of a
 reference parameter of the same constness: what the argument borrows at the
 call, the aliasing rule at calls (G3: `copy(&a, &a)` with `T* dst` and
 `const T* src` is rejected as `copy(a, a)` with references), and no loan of
