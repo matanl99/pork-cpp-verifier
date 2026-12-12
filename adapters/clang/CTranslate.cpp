@@ -6789,7 +6789,7 @@ class Translator {
         // does not fit: `unsigned all = -1;` means that, whatever the input.
         if (const auto* ic = dyn_cast<ImplicitCastExpr>(&c);
             ic != nullptr && !ic->isPartOfExplicitCast() && !sub->isIntegerConstantExpr(ctx_) &&
-            !fits(sub->getType(), c.getType())) {
+            !fits(sub->getType(), c.getType()) && !indexCheckedBySize(*ic)) {
           TRY(x, expr(sub));
           return implicitIntToInt(sub->getType(), c.getType(), x);
         }
@@ -6977,6 +6977,17 @@ class Translator {
   // value fits a byte when it fits signed or unsigned char. `char c =
   // std::tolower(u);` and a `[](unsigned char c)` over a std::string are
   // the usual way to write byte code, not a lost value.
+  // The index of a bounds-checked operator[] or at() that turns from signed
+  // into an unsigned type at least as wide: a negative value becomes at
+  // least 2^(width - 1), above any size, so the bounds check (`index <
+  // size()`) finds it. Checking the conversion too only doubles the work.
+  std::set<const ImplicitCastExpr*> checkedIndex_;
+  bool indexCheckedBySize(const ImplicitCastExpr& ic) const {
+    QualType from = ic.getSubExpr()->getType().getCanonicalType(), to = ic.getType().getCanonicalType();
+    return checkedIndex_.contains(&ic) && from->isSignedIntegerType() && to->isUnsignedIntegerType() &&
+           ctx_.getIntWidth(to) >= ctx_.getIntWidth(from);
+  }
+
   bool isByte(QualType t) const {
     t = t.getCanonicalType();
     return (t->isCharType() || t->isChar8Type()) && ctx_.getIntWidth(t) == 8;
@@ -7812,6 +7823,15 @@ class Translator {
       return dispatchCall(c, *md, first);
 
     if (const auto* md = dyn_cast<CXXMethodDecl>(callee); md != nullptr && md->isInstance()) {
+      // SLV-121: the index of a bounds-checked operator[] or at().
+      if (std::string m = memberName(*md); (m == "operator[]" || m == "at") && c.getNumArgs() == first + 1) {
+        QualType owner = ctx_.getCanonicalTagType(md->getParent());
+        if (stdArraySpec(owner) != nullptr || vectorSpec(md->getParent()) != nullptr ||
+            dequeSpec(md->getParent()) != nullptr || stringSpec(md->getParent()) != nullptr ||
+            silverSpanSpec(owner) != nullptr || viewSpec(owner) != nullptr)
+          if (const auto* ic = dyn_cast<ImplicitCastExpr>(c.getArg(first)->IgnoreParens()))
+            checkedIndex_.insert(ic);
+      }
       if (const auto* spec = optionalSpec(md->getParent()))
         return optionalCall(c, *md, object, first, *spec);
       if (const auto* spec = expectedSpec(ctx_.getCanonicalTagType(md->getParent())))

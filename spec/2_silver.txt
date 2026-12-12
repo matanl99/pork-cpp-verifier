@@ -94,6 +94,11 @@ Not checked without --silver-strict:
 - the conversion back after ++, -- and x op= y on a type narrower than int
   (SLV-30), and the same in std::accumulate (`acc = acc + x`), which is
   arithmetic on the narrower type.
+- the index of operator[] or at() on std::array, std::vector, std::deque,
+  std::string, std::string_view and std::span, when it turns from signed
+  into an unsigned type at least as wide: a negative index becomes a value
+  above any size, and the bounds check of the call (`index < size()`) is
+  the finding.
 
 == Contracts ==
 
