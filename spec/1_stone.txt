@@ -1556,8 +1556,10 @@ arguments above applies once they have one.
 STN-75  Owned arrays
 An owned array is a built-in array of positive constant length whose
 element type is an arithmetic or enum value type, a trivially copyable
-value type (no own copy, move or destructor code), or itself an owned
-array (`int m[2][3]`, `P p[4]`). An owned array is owned storage. It may be:
+value type (no own copy, move or destructor code), a std::unique_ptr or
+std::shared_ptr allowed as a value (their only code is std's moves and
+destructor; the elements are followed as c[*], as those of a std::array),
+or itself an owned array (`int m[2][3]`, `P p[4]`). An owned array is owned storage. It may be:
   - a non-mutable field (STN-2, STN-50),
   - a local variable (STN-14), initialized in its declaration: a list (the
     implicit fill is checked too), a string literal for a character array,

@@ -842,9 +842,19 @@ class TypeRules {
     QualType element = array->getElementType();
     if (element->isConstantArrayType()) return whyNotOwnedArray(element);
     if (auto w = whyNotValue(element)) return " (element type " + typeName(element) + *w + ")";
-    if (!element.isTriviallyCopyableType(ctx_))
+    // std::unique_ptr and std::shared_ptr own the only code they run
+    // (moves and the destructor); the loan model follows them as elements
+    // c[*], as in a std::array.
+    if (!element.isTriviallyCopyableType(ctx_) && !isElementOwner(element))
       return " (element type " + typeName(element) + " is not trivially copyable)";
     return std::nullopt;
+  }
+
+  static bool isElementOwner(QualType t) {
+    const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+    if (rd == nullptr) return false;
+    std::string name = rd->getQualifiedNameAsString();
+    return name == "std::unique_ptr" || name == "std::shared_ptr";
   }
 
   bool isOwnedArray(QualType t) { return t->isConstantArrayType() && !whyNotOwnedArray(t); }
