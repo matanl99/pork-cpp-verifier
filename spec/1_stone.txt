@@ -1576,7 +1576,10 @@ a shared owner is therefore only read:
     non-const member function, a `T&` argument or a move through them shall
     be rejected (`not-stone: writes through shared ownership
     (std::shared_ptr<Tally>: other owners may read the object; only reads
-    are allowed, STN-88)`), also when only one copy exists;
+    are allowed, STN-88)`), also when only one copy exists. A member of
+    that object (`p->m`, `(*p).m`) is read only in the same way: a const
+    member function of it that gives writable access (STN-70, such as
+    operator-> of a std::unique_ptr member) is allowed only for reads;
   - the object comes from `std::make_shared<T>(args...)` (T's constructor,
     STN-67) or from a `std::unique_ptr<T>`; a constructor or `reset` with a
     raw pointer, the aliasing constructor (STN-69) and a conversion from a

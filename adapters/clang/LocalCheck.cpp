@@ -7365,7 +7365,10 @@ class Checker {
       obj = ic->getSubExpr()->IgnoreParens();
     QualType ot = obj->getType();
     if (c.arrow && ot->isPointerType()) ot = ot->getPointeeType();
-    if (!ot.isConstQualified() && !readView(obj)) return std::nullopt;
+    // a member of the object behind a std::shared_ptr (`p->u`,
+    // `(*p).u`) is read only as well (STN-88): its const is as shallow.
+    bool shared = !ot.isConstQualified() && throughSharedOwner(obj);
+    if (!ot.isConstQualified() && !readView(obj) && !shared) return std::nullopt;
     // Ett tomt objekt (niebloiden std::ranges::sort, vars resultat för en
     // std::array är en pekare) har inget som resultatet kan peka in i.
     if (const CXXRecordDecl* ord = ot->getAsCXXRecordDecl(); ord != nullptr && ord->hasDefinition() && ord->isEmpty())
@@ -7379,10 +7382,47 @@ class Checker {
              " (its const is shallow; only reads are allowed)";
     }
     if (readOnlyUse(c.call)) return std::nullopt;
+    if (shared)
+      return "writable access through " + types_.typeName(ot.getUnqualifiedType()) +
+             " in an object of shared ownership (only reads are allowed, STN-88)";
     if (!ot.isConstQualified())
       return "writable access through a view read from a const object (only reads are allowed)";
     return "writable access through a const " + types_.typeName(ot.getUnqualifiedType()) +
            " (its const is shallow; only reads are allowed)";
+  }
+
+  // e is a member (or an element of an array member) of the object
+  // behind a std::shared_ptr: `p->m`, `(*p).m`, `p.get()->m`, nested.
+  static bool sharedDeref(const Expr* e) {
+    e = e->IgnoreParenImpCasts();
+    auto owner = [](const Expr* o) {
+      return o != nullptr && (isSharedOwnerType(o->IgnoreParenImpCasts()->getType().getNonReferenceType()) ||
+                              isSharedOwnerType(sharedOwnerObject(o)->getType().getNonReferenceType()));
+    };
+    if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(e);
+        oc != nullptr && (oc->getOperator() == OO_Arrow || oc->getOperator() == OO_Star) && oc->getNumArgs() >= 1)
+      return owner(oc->getArg(0));
+    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(e);
+        mc != nullptr && mc->getMethodDecl() != nullptr && mc->getMethodDecl()->getNameAsString() == "get")
+      return owner(mc->getImplicitObjectArgument());
+    return false;
+  }
+  static bool throughSharedOwner(const Expr* e) {
+    for (;;) {
+      e = e->IgnoreParenImpCasts();
+      if (const auto* m = dyn_cast<MemberExpr>(e)) {
+        if (m->isArrow()) return sharedDeref(m->getBase());
+        e = m->getBase();
+      } else if (const auto* a = dyn_cast<ArraySubscriptExpr>(e); a != nullptr && !a->getBase()->getType()->isPointerType()) {
+        e = a->getBase();
+      } else if (const auto* a = dyn_cast<ArraySubscriptExpr>(e)) {
+        const auto* ic = dyn_cast<ImplicitCastExpr>(a->getBase());
+        if (ic == nullptr || ic->getCastKind() != CK_ArrayToPointerDecay) return false;
+        e = ic->getSubExpr();
+      } else {
+        return sharedDeref(e);
+      }
+    }
   }
 
   // STN-88: the object behind a std::shared_ptr is shared by every copy, so
