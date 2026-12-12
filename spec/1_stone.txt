@@ -96,6 +96,23 @@ A member function shall be Stone only if it is static, or a member of a
 value type or an object type (STN-50); virtual functions per STN-52. In a
 const method `*this` is a `const T&`, otherwise a `T&`.
 
+STN-178  What Stone says about a class
+Stone is a verdict on a function: with valid arguments and a valid `*this`,
+the function itself has no error, and what it leaves in `*this` and its
+arguments is valid for the types the rules know (the fields as values,
+loans as the loan model follows them). It says nothing about invariants
+that other member functions of the class rely on and the rules do not know
+(`i_ < v_.size()`, a tag next to a union, a size next to a pointer to an
+array, a pointer into the object's own storage). A Stone member function may
+break such an invariant, and a member function that is not Stone may then
+fail: the error is in the function that is not Stone. A program whose code
+is all Stone has no such failure, since a function that relies on the
+invariant is not Stone and neither is its caller. A trusted function
+(STN-24) is trusted for every value that Stone code can give its arguments
+and the fields: a trusted member function that relies on such an invariant
+of its class can be reached from Stone code that broke it, so trusting it
+says that it does not.
+
 STN-8  Conversion functions
 A user-provided conversion function shall be analysed as a member function
 (STN-7), and each conversion that uses it, explicit (`static_cast<int>(v)`)
