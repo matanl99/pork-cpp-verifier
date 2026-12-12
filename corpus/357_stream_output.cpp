@@ -44,8 +44,10 @@ int caller(int w, int h) { return area_logged(w, h); }
 
 // --- underkänns ---
 
+// En const char*-parameter godtas med kravet att den är en C-sträng
+// (korpus 464); anroparna kontrolleras.
 // rules: STN-170
-// expect: not-stone: inserts a value of type const char * into std::cout (STN-170
+// expect: stone: assuming output std::cout; requires a NUL-terminated string 's'
 void c_string(const char* s) { std::cout << s << '\n'; }
 
 // rules: STN-170

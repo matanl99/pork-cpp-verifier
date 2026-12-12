@@ -8,6 +8,7 @@
 #include <stdexcept>
 #include <string>
 #include <typeinfo>
+#include <utility>
 
 enum class Signal { stop, go, wait };
 
@@ -67,14 +68,72 @@ const char* mixed(bool first, const std::string& other) {
 // expect: not-stone: inserts a value of type const char *
 void show_mixed(const std::string& other) { std::cout << mixed(false, other) << '\n'; }
 
+// A const char* parameter the function never replaces may be inserted; the
+// function requires a NUL-terminated string, and its callers are checked.
+// rules: STN-170, STN-112
+// expect: stone: assuming output std::cout; requires a NUL-terminated string 'words'
+void show_pointer(const char* words) { std::cout << words << '\n'; }
+
+// rules: STN-170
+// expect: stone: assuming
+void show_known(const std::string& text) {
+  show_pointer("fixed");
+  show_pointer(label(Signal::stop));
+  show_pointer(text.c_str());
+}
+
+// The requirement passes on to the caller.
+// rules: STN-170, STN-112
+// expect: stone: assuming output std::cout; requires a NUL-terminated string 'heading'
+void titled(const char* heading, int amount) {
+  show_pointer(heading);
+  std::cout << amount << '\n';
+}
+
+// A const char* parameter only kept or moved needs no C string (STN-112).
+class Cursor {
+ public:
+  // rules: STN-112
+  // expect: stone
+  Cursor(const char* from, const char* to) : from_(from), to_(std::move(to)) {}
+  // rules: STN-112
+  // expect: stone
+  bool empty() const { return from_ == to_; }
+
+ private:
+  const char* from_;
+  const char* to_;
+};
+// rules: STN-112
+// expect: stone
+Cursor make_cursor(const char* from, const char* to) { return Cursor(std::move(from), std::move(to)); }
+// rules: STN-112
+// expect: stone
+bool at_char(const char& c) { return make_cursor(&c, &c).empty(); }
+
+// A single character is no NUL-terminated string.
+// rules: STN-170
+// expect: not-stone: passes an argument that may not be a NUL-terminated string to 'show_pointer'
+void show_char(char c) { show_pointer(&c); }
+
+// A pointer into the caller's string that is not known to be a C string.
+// rules: STN-170
+// expect: not-stone: passes an argument that may not be a NUL-terminated string to 'show_pointer'
+void show_mixed_pointer(const std::string& other) { show_pointer(mixed(true, other)); }
+
+// A replaced parameter is not the caller's string any more.
 // rules: STN-170
 // expect: not-stone: inserts a value of type const char *
-void show_pointer(const char* p) { std::cout << p << '\n'; }
+void show_replaced(const char* first, const char* second, bool swap) {
+  if (swap) first = second;
+  std::cout << first << '\n';
+}
 
 #ifdef PORK_RUN
 #include <pork/run.hpp>
 PORK_RUN_CASES(
     {"label_text", [] { return label_text(Signal::go) == "go" ? 0 : 1; }},
     {"announce", [] { announce(Signal::wait); return 0; }},
-    {"report", [] { report(-1); return 0; }});
+    {"report", [] { report(-1); return 0; }},
+    {"show_known", [] { show_known("text"); titled("t", 1); return 0; }});
 #endif

@@ -2882,42 +2882,6 @@ class Checker {
     return expr(e);
   }
 
-  // An ordinary string literal, decayed to a pointer (also through a no-op
-  // cast to const).
-  static const StringLiteral* ordinaryLiteral(const Expr* e) {
-    for (;;) {
-      e = e->IgnoreParens();
-      const auto* c = dyn_cast<ImplicitCastExpr>(e);
-      if (c == nullptr || (c->getCastKind() != CK_NoOp && c->getCastKind() != CK_ArrayToPointerDecay)) break;
-      e = c->getSubExpr();
-    }
-    const auto* lit = dyn_cast<StringLiteral>(e);
-    return lit != nullptr && lit->isOrdinary() ? lit : nullptr;
-  }
-
-  // a function whose every return is an ordinary string literal
-  // (`const char* name(Color c) { switch ... return "red"; }`): its result is a
-  // NUL-terminated string of static storage. Not virtual, defined here.
-  static bool literalFunction(const FunctionDecl* fd) {
-    if (fd == nullptr || !isConstCharPointer(fd->getReturnType())) return false;
-    if (const auto* md = dyn_cast<CXXMethodDecl>(fd); md != nullptr && md->isVirtual()) return false;
-    const FunctionDecl* def = fd->getDefinition();
-    if (def == nullptr || def->getBody() == nullptr) return false;
-    bool any = false, all = true;
-    std::function<void(const Stmt*)> walk = [&](const Stmt* x) {
-      if (x == nullptr || !all) return;
-      if (isa<LambdaExpr>(x)) return;
-      if (const auto* r = dyn_cast<ReturnStmt>(x)) {
-        any = true;
-        all = r->getRetValue() != nullptr && ordinaryLiteral(r->getRetValue()) != nullptr;
-        return;
-      }
-      for (const Stmt* c : x->children()) walk(c);
-    };
-    walk(def->getBody());
-    return any && all;
-  }
-
   // STN-170: a const char* that is surely a NUL-terminated string that
   // outlives the full expression: a literal, a call of a literal function,
   // e.what() on a handler's exception, typeid(x).name() with x not
@@ -2926,6 +2890,16 @@ class Checker {
     if (!isConstCharPointer(a->getType())) return std::nullopt;
     if (ordinaryLiteral(a) != nullptr) return Reason(std::nullopt);
     const Expr* e = a->IgnoreParenImpCasts();
+    // a const char* parameter the function never reassigns;
+    // the loan model records "requires a NUL-terminated string" for it and
+    // checks the callers.
+    if (const auto* dr = dyn_cast<DeclRefExpr>(e))
+      if (const auto* pv = dyn_cast<ParmVarDecl>(dr->getDecl()))
+        if (const auto* owner = dyn_cast<FunctionDecl>(pv->getDeclContext());
+            owner != nullptr && unassignedParam(*owner, *pv)) {
+          markRead(a);
+          return Reason(std::nullopt);
+        }
     if (const auto* call = dyn_cast<CallExpr>(e); call != nullptr && literalFunction(call->getDirectCallee())) {
       markRead(a);
       return Reason(expr(a));
