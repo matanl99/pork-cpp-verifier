@@ -2828,9 +2828,15 @@ class Checker {
     const auto* dr = dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts());
     const auto* fd = dr != nullptr ? dyn_cast<FunctionDecl>(dr->getDecl()) : nullptr;
     if (fd == nullptr || !inSystemHeader(*fd)) return false;
-    static const std::set<std::string> names = {"std::endl", "std::flush", "std::ends", "std::hex", "std::dec",
-                                                "std::oct", "std::boolalpha", "std::noboolalpha", "std::fixed",
-                                                "std::scientific"};
+    // [basefield.manip], [adjustfield.manip], [floatfield.manip],
+    // [fmtflags.manip]: each sets or clears format flags of the stream and
+    // returns it, like std::hex.
+    static const std::set<std::string> names = {
+        "std::endl",      "std::flush",       "std::ends",        "std::hex",          "std::dec",
+        "std::oct",       "std::boolalpha",   "std::noboolalpha", "std::fixed",        "std::scientific",
+        "std::hexfloat",  "std::defaultfloat", "std::left",       "std::right",        "std::internal",
+        "std::showbase",  "std::noshowbase",  "std::showpoint",   "std::noshowpoint",  "std::showpos",
+        "std::noshowpos", "std::uppercase",   "std::nouppercase", "std::unitbuf",      "std::nounitbuf"};
     return names.contains(fd->getQualifiedNameAsString());
   }
 
@@ -2840,7 +2846,25 @@ class Checker {
     const FunctionDecl* fd = call != nullptr ? call->getDirectCallee() : nullptr;
     if (fd == nullptr || !inSystemHeader(*fd) || call->getNumArgs() != 1) return nullptr;
     std::string n = fd->getQualifiedNameAsString();
-    return n == "std::setw" || n == "std::setfill" || n == "std::setprecision" ? call : nullptr;
+    return n == "std::setw" || n == "std::setfill" || n == "std::setprecision" || n == "std::setbase" ||
+                   n == "std::setiosflags" || n == "std::resetiosflags"
+               ? call
+               : nullptr;
+  }
+
+  // [quoted.manip]: `out << std::quoted(s)` writes s between delimiters,
+  // escaping delimiters and escape characters in it. The object returned holds
+  // a reference to s (or the pointer of a literal) and is used up by the
+  // insertion: s is read, as when inserted itself. s shall be insertable as a
+  // string; the delimiter and the escape are characters, read.
+  static const CallExpr* quotedCall(const Expr* e) {
+    const auto* call = dyn_cast<CallExpr>(e->IgnoreImplicit());
+    const FunctionDecl* fd = call != nullptr ? call->getDirectCallee() : nullptr;
+    if (fd == nullptr || !inSystemHeader(*fd) || call->getNumArgs() < 1 || call->getNumArgs() > 3) return nullptr;
+    if (fd->getQualifiedNameAsString() != "std::quoted") return nullptr;
+    const Expr* text = call->getArg(0);
+    if (text->getType()->isCharType() || !insertable(text)) return nullptr;
+    return call;
   }
 
   // Ett insatt värde som strömmen skriver med sin egen kod (STN-170).
@@ -2874,6 +2898,13 @@ class Checker {
     QualType t = arg->getType().getNonReferenceType().getCanonicalType().getUnqualifiedType();
     if (t->isBooleanType() || t->isIntegerType()) return !t->isEnumeralType();
     if (t->isRealFloatingType()) return true;
+    // STN-174, [fs.path.io]: a std::filesystem::path is written as
+    // std::quoted(p.string()).
+    if (const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+        rd != nullptr && rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation())) {
+      std::string n = rd->getQualifiedNameAsString();
+      if (n == "std::filesystem::path" || n == "std::filesystem::__cxx11::path") return true;
+    }
     const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(t->getAsCXXRecordDecl());
     if (spec == nullptr || spec->getTemplateArgs().size() == 0) return false;
     std::string name = spec->getSpecializedTemplate()->getQualifiedNameAsString();
@@ -3121,6 +3152,17 @@ class Checker {
       if (manipulator(a)) continue;
       if (const CallExpr* m = manipulatorCall(a)) {
         if (auto r = expr(m->getArg(0))) return r;
+        continue;
+      }
+      if (const CallExpr* q = quotedCall(a)) {
+        for (const Expr* arg : q->arguments()) {
+          if (literalChoice(arg)) {
+            if (auto r = choiceConditions(arg)) return r;
+            continue;
+          }
+          markRead(arg);
+          if (auto r = expr(arg)) return r;
+        }
         continue;
       }
       if (const auto* mc = dyn_cast<CXXMemberCallExpr>(a->IgnoreParenImpCasts());

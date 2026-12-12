@@ -2636,9 +2636,19 @@ std::clog is allowed as a whole expression statement (STN-20, STN-21; the
 names are excepted from STN-22 here), when each operator<< is std's and
 each inserted value is a scalar other than a pointer or an enumeration, an
 ordinary string or character literal, a literal choice, a std::string or
-std::string_view of char, one of the manipulators std::endl, std::flush, std::ends, std::hex,
-std::dec, std::oct, std::boolalpha, std::noboolalpha, std::fixed,
-std::scientific, or a call of std::setw, std::setfill or std::setprecision.
+std::string_view of char, a std::filesystem::path (STN-174; written as
+std::quoted(p.string()), [fs.path.io]), one of the manipulators std::endl,
+std::flush, std::ends, std::hex, std::dec, std::oct, std::boolalpha,
+std::noboolalpha, std::fixed, std::scientific, std::hexfloat,
+std::defaultfloat, std::left, std::right, std::internal, std::showbase,
+std::noshowbase, std::showpoint, std::noshowpoint, std::showpos,
+std::noshowpos, std::uppercase, std::nouppercase, std::unitbuf and
+std::nounitbuf (each sets or clears format flags of the stream), a call of
+std::setw, std::setfill, std::setprecision, std::setbase, std::setiosflags
+or std::resetiosflags, or a call std::quoted(s), std::quoted(s, delim) or
+std::quoted(s, delim, escape) where s is one of the strings above
+([quoted.manip]: the result refers to s and is used up by the insertion,
+so s is read).
 Each step returns its left operand ([ostream.formatted.reqmts]); the chain
 changes only the stream, which is no place in the program's data, and reads
 the inserted values (the loan rules apply). The verdict carries the
