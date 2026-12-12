@@ -44,7 +44,7 @@ void wrong_width(long x) { std::printf("%d\n", x); }
 // expect: not-stone: %n
 void counts_written(int* where) { std::printf("abc%n", where); }
 
-// A parameter for %s: the caller must give a C string (9zh).
+// A parameter for %s: the caller must give a C string (474).
 // rules: STN-170
 // expect: stone: assuming output printf; requires C string 'text'
 void unknown_text(const char* text) { std::printf("%s\n", text); }

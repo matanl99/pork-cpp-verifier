@@ -44,7 +44,7 @@ int caller(int w, int h) { return area_logged(w, h); }
 
 // --- underkänns ---
 
-// a parameter: every caller must give a C string (9zh).
+// a parameter: every caller must give a C string (474).
 // rules: STN-170
 // expect: stone: assuming output std::cout; requires C string 's'
 void c_string(const char* s) { std::cout << s << '\n'; }

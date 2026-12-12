@@ -60,13 +60,13 @@ void report(int code) {
 void kind_of(double value) { std::cout << typeid(value).name() << '\n'; }
 
 // The pointer comes from the caller: its end is not known here, so the
-// caller must give a C string (9zh).
+// caller must give a C string (474).
 // rules: STN-170
 // expect: stone: assuming output std::cout; requires C string 'text'
 void show_pointer(const char* text) { std::cout << text << '\n'; }
 
 // Once assigned from a parameter, the local is only literals or what the
-// caller gave: the caller must give a C string (9zh).
+// caller gave: the caller must give a C string (474).
 // rules: STN-170
 // expect: stone: assuming output std::cout; requires non-null 'given', C string 'given'
 void mixed(const char* given, bool use) {
