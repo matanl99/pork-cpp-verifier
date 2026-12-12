@@ -254,6 +254,20 @@ the first argument of a constructor or `reset` is the object; a deleter
 given to a std::shared_ptr<T> fills it outside the owner model, and so
 does a std::unique_ptr<T, Del> with such a deleter given to a
 std::shared_ptr<T> by construction or assignment.
+What a function receives is what it touches. Each use of a parameter
+or of `this` is followed through field accesses (`r.a.b`, `this->a`,
+`p->a`); the owners reachable from the type reached there are received,
+unless that value is only the object or an argument of a call to a
+user-provided, non-virtual function of the program with its body in the
+unit and not marked pork::trusted, which is judged on its own (a caller of
+a function that is not Stone is not Stone). A use in any other way (returned, bound to a reference or a pointer, passed to std code,
+to an implicit or defaulted member, to a virtual function or through a
+pointer) receives all that the type reaches. An object parameter (not a
+reference or a pointer) is destroyed at the end and receives all its type
+reaches. Constructors, destructors, assignment operators, lambdas and
+functions without a body receive all that the types of their parameters and
+class reach. So a member that reads a field beside the owners does not
+receive them.
 
 STN-8  Conversion functions
 A user-provided conversion function shall be analysed as a member function

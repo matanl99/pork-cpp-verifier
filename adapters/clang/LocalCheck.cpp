@@ -11452,6 +11452,114 @@ class OwnerOriginFinder : public RecursiveASTVisitor<OwnerOriginFinder> {
   std::set<const CXXConstructorDecl*> implicitCtors_;
 };
 
+// a call that gets an object of the caller's and is judged on its own:
+// a user-provided, non-virtual function of the program. What it does with the
+// object is in its own ownerTypes, and a caller of a function that is not
+// Stone is not Stone. Anything else (std code, implicit or defaulted members,
+// virtual dispatch, calls through pointers) counts as touching the whole object.
+bool judgedOnItsOwn(const FunctionDecl* callee, const ASTContext& ctx) {
+  if (callee == nullptr || callee->isDefaulted() || !callee->isUserProvided()) return false;
+  // A body that is not analysed here (none in the unit, or pork::trusted) has
+  // no owner types of its own.
+  if (!callee->hasBody() || hasAnnotation(*callee, "pork::trusted")) return false;
+  if (const auto* md = dyn_cast<CXXMethodDecl>(callee); md != nullptr && (md->isVirtual() || md->getParent()->isLambda()))
+    return false;
+  return !ctx.getSourceManager().isInSystemHeader(callee->getLocation());
+}
+
+// STN-186: the owners a function receives are those reachable from what
+// it touches of its parameters and of *this, not from every type they reach.
+// Each use of a parameter or of `this` is followed up through field accesses
+// (`r.a.b`, `this->a`, `p->a`); the type reached there is touched, unless the
+// value is only the object or an argument of a call judged on its own.
+class TouchedOwners : public RecursiveASTVisitor<TouchedOwners> {
+ public:
+  TouchedOwners(const FunctionDecl& fd, const ASTContext& ctx, std::set<std::string>& out)
+      : ctx_(ctx), pm_(const_cast<ASTContext&>(ctx).getParentMapContext()), out_(out) {
+    for (const ParmVarDecl* p : fd.parameters()) params_.insert(p);
+  }
+  bool shouldVisitTemplateInstantiations() const { return true; }
+  bool shouldVisitImplicitCode() const { return true; }
+
+  bool VisitDeclRefExpr(DeclRefExpr* e) {
+    if (const auto* p = dyn_cast<ParmVarDecl>(e->getDecl()); p != nullptr && params_.contains(p)) touch(e);
+    return true;
+  }
+  bool VisitCXXThisExpr(CXXThisExpr* e) {
+    touch(e);
+    return true;
+  }
+
+ private:
+  void collect(QualType t) {
+    std::set<const CXXRecordDecl*> seen;
+    collectOwnerTypes(t, ctx_, out_, seen);
+  }
+  const Expr* parent(const Expr* e) const {
+    DynTypedNodeList ps = pm_.getParents(*e);
+    return ps.size() == 1 ? ps[0].get<Expr>() : nullptr;
+  }
+  void touch(const Expr* cur) {
+    for (;;) {
+      const Expr* up = parent(cur);
+      if (up == nullptr) return collect(cur->getType());  // returned, stored, a condition ...
+      if (isa<ParenExpr>(up)) {
+        cur = up;
+        continue;
+      }
+      if (const auto* ic = dyn_cast<ImplicitCastExpr>(up)) {
+        // Adding const, or loading a pointer only to reach through it with `->`.
+        const auto* m = dyn_cast_or_null<MemberExpr>(parent(ic));
+        if (ic->getCastKind() == CK_NoOp ||
+            (ic->getCastKind() == CK_LValueToRValue && cur->getType()->isPointerType() && m != nullptr && m->isArrow() &&
+             m->getBase() == ic)) {
+          cur = up;
+          continue;
+        }
+        return collect(cur->getType());
+      }
+      if (const auto* m = dyn_cast<MemberExpr>(up); m != nullptr && m->getBase() == cur) {
+        if (isa<FieldDecl>(m->getMemberDecl())) {
+          cur = up;
+          continue;
+        }
+        if (const auto* md = dyn_cast<CXXMethodDecl>(m->getMemberDecl())) {
+          const auto* call = dyn_cast_or_null<CXXMemberCallExpr>(parent(m));
+          if (call != nullptr && call->getCallee()->IgnoreParens() == m && judgedOnItsOwn(md, ctx_)) return;
+          return collect(cur->getType());
+        }
+        return;  // a static member or an enumerator: the object is not used
+      }
+      if (const auto* call = dyn_cast<CallExpr>(up)) {
+        if (call->getCallee()->IgnoreParenImpCasts() != cur && judgedOnItsOwn(call->getDirectCallee(), ctx_)) return;
+        return collect(cur->getType());
+      }
+      if (const auto* ctor = dyn_cast<CXXConstructExpr>(up)) {
+        if (judgedOnItsOwn(ctor->getConstructor(), ctx_)) return;
+        return collect(cur->getType());
+      }
+      return collect(cur->getType());
+    }
+  }
+
+  const ASTContext& ctx_;
+  ParentMapContext& pm_;
+  std::set<std::string>& out_;
+  std::set<const ParmVarDecl*> params_;
+};
+
+// the functions whose owners still come from the whole types of their
+// parameters and class: constructors, destructors and assignments (they touch
+// every field, also implicitly), lambdas (their captures are fields of the
+// closure), and functions without a body.
+bool ownersFromWholeTypes(const FunctionDecl& fd) {
+  if (fd.getBody() == nullptr || fd.isDefaulted()) return true;
+  if (isa<CXXConstructorDecl, CXXDestructorDecl>(fd)) return true;
+  if (const auto* md = dyn_cast<CXXMethodDecl>(&fd))
+    return md->isCopyAssignmentOperator() || md->isMoveAssignmentOperator() || md->getParent()->isLambda();
+  return false;
+}
+
 }  // namespace
 
 void staticOwnerOrigins(const VarDecl& v, const TrustList& trust, FunctionFacts& f) {
@@ -11466,9 +11574,18 @@ void staticOwnerOrigins(const VarDecl& v, const TrustList& trust, FunctionFacts&
 void ownerOrigins(const FunctionDecl& fd, const TrustList& trust, FunctionFacts& f) {
   const ASTContext& ctx = fd.getASTContext();
   std::set<const CXXRecordDecl*> seen;
-  for (const ParmVarDecl* p : fd.parameters()) collectOwnerTypes(p->getType(), ctx, f.ownerTypes, seen);
-  if (const auto* md = dyn_cast<CXXMethodDecl>(&fd); md != nullptr && md->isInstance())
-    collectOwnerTypes(ctx.getCanonicalTagType(md->getParent()), ctx, f.ownerTypes, seen);
+  if (ownersFromWholeTypes(fd)) {
+    for (const ParmVarDecl* p : fd.parameters()) collectOwnerTypes(p->getType(), ctx, f.ownerTypes, seen);
+    if (const auto* md = dyn_cast<CXXMethodDecl>(&fd); md != nullptr && md->isInstance())
+      collectOwnerTypes(ctx.getCanonicalTagType(md->getParent()), ctx, f.ownerTypes, seen);
+  } else {
+    // An object passed by value is destroyed at the end: all of it is touched.
+    // A pointer or a reference is followed where it is used.
+    for (const ParmVarDecl* p : fd.parameters())
+      if (!p->getType()->isReferenceType() && !p->getType()->isPointerType())
+        collectOwnerTypes(p->getType(), ctx, f.ownerTypes, seen);
+    TouchedOwners(fd, ctx, f.ownerTypes).TraverseStmt(const_cast<Stmt*>(fd.getBody()));
+  }
   std::set<std::string> assumed;
   TypeRules types(ctx, trust, assumed);
   OwnerOriginFinder finder(ctx, types, f);
