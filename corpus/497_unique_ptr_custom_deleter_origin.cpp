@@ -5,6 +5,7 @@
 // other type runs Del, which is checked as a callee.
 // std-trust: builtin
 #include <memory>
+#include <utility>
 
 struct Coil {
   int turns = 2;
@@ -37,4 +38,30 @@ int unwound_turns(std::unique_ptr<Coil, Unwinder>& c) {
   int t = c ? c->turns : 0;
   c.reset();
   return t;
+}
+
+// such an owner given to a std::shared_ptr<T> (construction or
+// assignment) is an origin of T outside the owner model: the shared owner
+// ends the object with the deleter.
+struct Spring {
+  int coils = 5;
+};
+struct Snap {
+  // rules: STN-106
+  // expect: not-stone: delete-expression
+  void operator()(Spring* s) const { delete s; }
+};
+
+// rules: STN-186
+// expect: not-stone: which takes a std::unique_ptr with a deleter of its own (STN-186)
+int spring_coils(std::shared_ptr<Spring> s) { return s ? s->coils : 0; }
+
+// rules: STN-186
+// expect: not-stone
+int loose_spring() {
+  Spring local;
+  std::unique_ptr<Spring, Snap> held(&local);
+  std::shared_ptr<Spring> shared;
+  shared = std::move(held);
+  return spring_coils(std::move(shared));
 }

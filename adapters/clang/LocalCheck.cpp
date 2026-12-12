@@ -10297,6 +10297,16 @@ class OwnerOriginFinder : public RecursiveASTVisitor<OwnerOriginFinder> {
   void check(const ClassTemplateSpecializationDecl& spec, const Expr* a) {
     if (a == nullptr) return;
     QualType to = uniquePtrElement(spec);
+    // a std::unique_ptr<T, Del> with a deleter of its own given to a
+    // std::shared_ptr<T>: the shared owner ends the object with Del, and the
+    // origins of that owner (kept apart, STN-186) are not followed here.
+    if (spec.getQualifiedNameAsString() == "std::shared_ptr")
+      if (const auto* from = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
+              a->getType().getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
+          from != nullptr && from->getQualifiedNameAsString() == "std::unique_ptr" && uniquePtrSpec(a->getType()) == nullptr) {
+        raw(to, "takes a std::unique_ptr with a deleter of its own");
+        return;
+      }
     // From another std::unique_ptr: a conversion carries its origins.
     if (const auto* from = uniquePtrSpec(a->getType())) {
       QualType d = uniquePtrElement(*from);
