@@ -2733,9 +2733,17 @@ argument (`std::count_if(h.s.begin(), h.s.end(), [](int v) { ... })`)
 when every parameter of every instance of the lambda's call operator is
 taken by value or by const lvalue reference and its type is not a writable
 view: the lambda cannot write what the std function gives it. Its body and
-captures are checked as for any lambda argument (STN-79, STN-154). Any
-other code-running argument (a function pointer, a function object, a
-lambda taking `T&`) still makes the call writing.
+captures are checked as for any lambda argument (STN-79, STN-154). The
+same holds for a function (a pointer or reference to one) and for a
+function object class of the program whose call operators, as name lookup
+finds them (also in a base class, every instance of a template), all take
+their parameters that way; and for std's comparison objects (std::less,
+std::greater, std::less_equal, std::greater_equal, std::equal_to,
+std::not_equal_to, their std::ranges forms and std::compare_three_way) when
+every instance of the call operator compares scalars. Their bodies are
+checked as callees. Any other code-running argument (a member function
+pointer, a callable taking `T&`, including one whose call operator is
+inherited) still makes the call writing.
 
 STN-157  Overlapping copy with the result before or after the source
 When std::copy or std::move (the algorithm) is called with a result that

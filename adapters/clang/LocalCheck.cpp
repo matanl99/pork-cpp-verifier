@@ -8334,8 +8334,23 @@ class Checker {
     const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
     if (rd == nullptr || !rd->hasDefinition()) return false;
     if (rd->isLambda()) return true;
+    // a call operator also from a base, as name lookup finds it.
     DeclarationName call = rd->getASTContext().DeclarationNames.getCXXOperatorName(OO_Call);
-    return !rd->lookup(call).empty();
+    if (!rd->lookup(call).empty()) return true;
+    return !rd->forallBases([&](const CXXRecordDecl* b) { return b->lookup(call).empty(); });
+  }
+
+  // STN-156: parameter types through which a callable cannot write what it is
+  // given: each by value or const&, and not a writable view (STN-123).
+  bool readingParams(const std::vector<QualType>& params) const {
+    for (QualType t : params) {
+      if (t->isReferenceType()) {
+        if (!t->isLValueReferenceType() || !t.getNonReferenceType().isConstQualified()) return false;
+        t = t.getNonReferenceType();
+      }
+      if (types_.writableView(t)) return false;
+    }
+    return true;
   }
 
   // STN-156: en lambda som inte kan skriva det den får: varje parameter i varje
@@ -8351,27 +8366,72 @@ class Checker {
       ops.push_back(op);
     }
     if (ops.empty()) return false;
+    for (const FunctionDecl* op : ops) {
+      std::vector<QualType> params;
+      for (const ParmVarDecl* p : op->parameters()) params.push_back(p->getType());
+      if (!readingParams(params)) return false;
+    }
+    return true;
+  }
+
+  // STN-156: std's comparison function objects (std::less<>,
+  // std::ranges::less, ...) compare only. Accepted when every instance of the
+  // call operator compares scalars, so no user operator runs: std::less<>
+  // forwards its arguments (`int&`) to a built-in comparison.
+  static bool stdComparisonObject(const CXXRecordDecl* rd, const std::vector<const FunctionDecl*>& ops) {
+    static const std::set<std::string> names = {
+        "std::less",        "std::greater",        "std::less_equal",        "std::greater_equal",
+        "std::equal_to",    "std::not_equal_to",   "std::ranges::less",      "std::ranges::greater",
+        "std::ranges::less_equal", "std::ranges::greater_equal", "std::ranges::equal_to",
+        "std::ranges::not_equal_to", "std::compare_three_way"};
+    if (!rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation()) ||
+        !names.contains(rd->getQualifiedNameAsString()))
+      return false;
     for (const FunctionDecl* op : ops)
-      for (const ParmVarDecl* p : op->parameters()) {
-        QualType t = p->getType();
-        if (t->isReferenceType()) {
-          if (!t->isLValueReferenceType() || !t.getNonReferenceType().isConstQualified()) return false;
-          t = t.getNonReferenceType();
-        }
-        if (types_.writableView(t)) return false;
-      }
+      for (const ParmVarDecl* p : op->parameters())
+        if (!p->getType().getNonReferenceType()->isScalarType()) return false;
+    return true;
+  }
+
+  // STN-156: a code-running argument that cannot write what the std
+  // function gives it: a lambda as above, a function (pointer or reference)
+  // or a function object class of the program whose call operators (as name
+  // lookup finds them, every instance of a template) take each
+  // parameter by value or const&, or one of std's comparison objects over
+  // scalars. Bodies are checked as callees, as before.
+  bool readingCallable(const Expr* a) const {
+    if (readingLambda(a)) return true;
+    QualType t = a->getType().getNonReferenceType();
+    if (t->isFunctionPointerType() || t->isFunctionType()) {
+      const auto* fp = (t->isFunctionType() ? t : t->getPointeeType())->getAs<FunctionProtoType>();
+      if (fp == nullptr) return false;
+      return readingParams(std::vector<QualType>(fp->getParamTypes().begin(), fp->getParamTypes().end()));
+    }
+    const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+    if (rd == nullptr || rd->isLambda() || !rd->hasDefinition()) return false;
+    std::vector<const FunctionDecl*> ops;
+    callOperators(rd, ops);
+    if (ops.empty()) return false;
+    if (stdComparisonObject(rd, ops)) return true;
+    if (rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation())) return false;
+    for (const FunctionDecl* op : ops) {
+      std::vector<QualType> params;
+      for (const ParmVarDecl* p : op->parameters()) params.push_back(p->getType());
+      if (!readingParams(params)) return false;
+    }
     return true;
   }
 
   // STN-153: en std-funktion som enligt std.txt bara läser (reads, access) och
   // inte får något argument som kan köra kod (std::find, std::ranges::find),
-  // utom en lambda som bara får läsa (STN-156).
+  // utom en lambda, funktion eller ett funktionsobjekt som bara får läsa
+  // (STN-156).
   bool readingStdCall(const CallExpr& call, const FunctionDecl& f) const {
     if (!inSystemHeader(f) || !types_.libraryReads(f)) return false;
     unsigned first = isa<CXXOperatorCallExpr>(call) && isa<CXXMethodDecl>(f) ? 1 : 0;
     for (unsigned i = first; i < call.getNumArgs(); ++i)  // ett standardargument är std:s eget (std::identity)
       if (!isa<CXXDefaultArgExpr>(call.getArg(i)->IgnoreImplicit()) && callable(call.getArg(i)) &&
-          !readingLambda(call.getArg(i)))
+          !readingCallable(call.getArg(i)))
         return false;
     return true;
   }
