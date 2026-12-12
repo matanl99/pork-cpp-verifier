@@ -1390,3 +1390,14 @@ into it, which then takes the operation's result (`it = l.erase(it);`,
 initializer names (an assignment from another container is declined).
 The list's own operations (sort, splice, merge, remove, unique, reverse)
 are not translated yet.
+
+SLV-124  Loops over a container
+A loop over a container (a range-for over a sequence or an associative
+container, or a for or while whose condition uses an iterator of one)
+shall have the limit N + G + 1 rounds instead of --unwind - 1 when that is
+smaller, followed by an assumption, so that the prover stops there instead
+of unwinding to --unwind. Such a loop sees at most N + G elements in the
+model. The check stays: a loop that needs more rounds (one that walks the
+container twice) is the finding `loop may need more than N + G + 1
+iterations (a loop over a container; raise --vector-growth)`, never a
+proof. With the second proof (SLV-119) the limit follows its bound.

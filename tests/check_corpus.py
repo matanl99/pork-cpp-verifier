@@ -93,7 +93,9 @@ WARNING = re.compile(r"^(.*):(\d+):(\d+): warning: (.+?)$")
 CLANG_WARNING = re.compile(r"\[-W[^\]]*\]$")
 # Sammanfattningen sist på stdout (`pork: 4 functions: 1 silver, 3 stone`).
 SUMMARY = re.compile(r"^pork: (\d+) functions?: (.*)$")
-OUTPUT = re.compile(r"^(.*):(\d+):(\d+): (.+?): (silver|bronze|stone|not-stone|trusted)(?:: (.*))?$")
+# A verdict may carry a note in parentheses (SLV-119: "silver (no answer
+# with inputs of up to 32 elements, above --vector-bound)").
+OUTPUT = re.compile(r"^(.*):(\d+):(\d+): (.+?): (silver|bronze|stone|not-stone|trusted)(?: \([^)]*\))?(?:: (.*))?$")
 PORK_ARGS = re.compile(r"//\s*pork-args:\s*(.+?)\s*$")
 STD = re.compile(r"//\s*std:\s*(c\+\+\d\d)\s*$")
 RULES = re.compile(r"//\s*rules:\s*(.+?)\s*$")

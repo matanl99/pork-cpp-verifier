@@ -8516,7 +8516,7 @@ class Translator {
       if (w->getConditionVariable() != nullptr) return fail("while with a condition variable");
       TRY(c, loopCondition(w->getCond()));
       TRY(b, branch(w->getBody()));
-      LoopCounter n = loopCounter(at, false);
+      LoopCounter n = loopCounter(at, false, std::nullopt, {}, iteratorCondition(w->getCond()));
       return "{\n" + n.decl + at + "while (" + c + ")\n" + loopBody(n.check + b) + "}\n";
     }
     if (const auto* d = dyn_cast<DoStmt>(s)) {
@@ -8540,7 +8540,7 @@ class Translator {
       }
       TRY(b, branch(f->getBody()));
       std::optional<std::uint64_t> trips = fixedTrips(*f);
-      LoopCounter n = loopCounter(at, false, trips, f->getBeginLoc());
+      LoopCounter n = loopCounter(at, false, trips, f->getBeginLoc(), f->getCond() != nullptr && iteratorCondition(f->getCond()));
       std::string hint = constantTrips(*f) ? unrollHint(*constantTrips(*f)) : std::string();
       return "{\n" + init + n.decl + hint + at + "for (; " + c + "; " + inc + ")\n" + loopBody(n.check + b) + "}\n";
     }
@@ -8895,6 +8895,16 @@ class Translator {
     return ok(body);
   }
 
+  // Does the condition use an iterator of a sequence or an associative
+  // container (`it != v.end()`)?
+  static bool iteratorCondition(const Stmt* s) {
+    if (s == nullptr) return false;
+    if (const auto* e = dyn_cast<Expr>(s); e != nullptr && iterSpec(e->getType()) != nullptr) return true;
+    for (const Stmt* k : s->children())
+      if (iteratorCondition(k)) return true;
+    return false;
+  }
+
   struct LoopCounter {
     std::string decl;
     std::string check;
@@ -8908,11 +8918,26 @@ class Translator {
   // --max-array-unwind. Räknaren finns kvar: räknar pork fel och loopen går
   // fler varv blir det fyndet, aldrig ett bevis. Bevisaren behöver K + 1 varv
   // (markören, programRounds).
+  //
+  // A loop over a container (container: a range-for over a sequence or an
+  // associative container, or a for or while whose condition uses an
+  // iterator of one) gets the limit N + G + 1 (PORK_CAP + 1, so it follows
+  // the second proof's bound, SLV-119) when that is below --unwind - 1,
+  // with an assumption after the check: the prover stops there instead of
+  // unwinding to --unwind. The check stays, so a loop that needs more is a
+  // finding of the model, never a proof.
   LoopCounter loopCounter(const std::string& at, bool doLoop, std::optional<std::uint64_t> trips = std::nullopt,
-                          SourceLocation loc = {}) {
+                          SourceLocation loc = {}, bool container = false) {
     std::string n = "pork_ln" + std::to_string(++loops_);
     unsigned k = options_.unwind;
     std::uint64_t body = doLoop ? k : (k == 0 ? 0 : k - 1);
+    if (container && !trips && !doLoop && capacity() + 1 < body) {
+      std::string cond = n + " < " + bound() + " + 1ul";
+      std::string msg = std::string(kLoopBoundFailure) + std::to_string(capacity() + 1) +
+                        " iterations (a loop over a container; raise --vector-growth)";
+      return {"unsigned long " + n + " = 0;\n", at + "__CPROVER_assert(" + cond + ", " + quoted(msg) +
+                                                   "); __CPROVER_assume(" + cond + "); " + n + " = " + n + " + 1;\n"};
+    }
     std::string msg = loopBoundFailure(options_.unwind);
     std::string marker;
     if (trips && *trips > body) {
@@ -8995,7 +9020,7 @@ class Translator {
       // Varvräknaren ändrar inget (nycklarna växer strikt, högst size <= N
       // varv) men låter cbmc se gränsen.
       std::string cnt = x + "__n";
-      LoopCounter c = loopCounter(at, false);
+      LoopCounter c = loopCounter(at, false, std::nullopt, {}, true);
       return "{\n" + at + "unsigned long " + i + ", " + cnt + ";\n" + c.decl + at + "for (" + i + " = " + h + "__after(" + v +
              ", " + bound() + "), " + cnt + " = 0; " + i + " < " + bound() + " && " + cnt + " < " + bound() + "; " + i +
              " = " + h + "__after(" + v + ", " + i + "), ++" + cnt + ")\n{\n" + c.check + decl + b + "}\n}\n";
@@ -9019,7 +9044,7 @@ class Translator {
       decl = ct + " " + x + " = " + element + ";\n";
     }
     TRY(b, branch(rf.getBody()));
-    LoopCounter c = loopCounter(at, false);
+    LoopCounter c = loopCounter(at, false, std::nullopt, {}, sequenceSpec(range->getType()) != nullptr);
     return "{\n" + at + "unsigned long " + i + ";\n" + c.decl + at + "for (" + i + " = 0; " + i + " < " + v + ".size && " + i +
            " < " + bound() + "; " + i + "++)\n{\n" + c.check + decl + b + "}\n}\n";
   }
