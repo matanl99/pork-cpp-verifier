@@ -1315,3 +1315,20 @@ model itself (a loop bound, a container that may grow beyond the model)
 and a second proof that gives no answer leave the verdict as it is. The
 silver verdict still holds only for inputs within the bound; the second
 proof catches errors just above it, not all of them.
+
+SLV-122  std::deque
+std::deque<T> (with the default allocator) shall be translated with the
+model of a sequence (SLV-85: { size, data[N + G] }, inputs of at most N
+elements), and its operations shared with std::vector with the same
+meaning and checks: size, empty, operator[], at, front, back, push_back,
+emplace_back, pop_back, insert, erase, assign, resize, clear, iterators
+(begin, end, it + n, *it) and the algorithms over them, the range
+constructor and a list. push_front(x) and emplace_front(x) move the
+elements one place towards the end and put x first, checking the size as
+push_back; pop_front() requires !empty() ([deque.modifiers]) and moves them
+back. A reference or pointer to an element stays valid across push_front
+([deque.modifiers]/1), and Stone allows that, but in the model the element
+moves: a function that declares a local reference or pointer from the
+deque, or ranges over it, is not translated when it calls push_front or
+emplace_front on it. std::list and std::forward_list are not
+translated yet.

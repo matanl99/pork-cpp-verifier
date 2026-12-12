@@ -429,8 +429,22 @@ const CXXRecordDecl* pathDecl(QualType t) {
   return n == "std::filesystem::path" || n == "std::filesystem::__cxx11::path" ? rd : nullptr;
 }
 // Sekvens: std::vector<T> eller std::string, samma modell { size, data[N] }.
+// std::deque<T> with the default allocator. Its operations that
+// Silver translates (index, front, back, push and pop at either end,
+// insert, erase, assign, resize, clear) have a vector's meaning on the
+// sequence of elements, so it shares the model { size, data[N + G] }.
+// Push and pop at the front move the elements one place.
+const ClassTemplateSpecializationDecl* dequeSpec(const CXXRecordDecl* rd) {
+  const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(rd);
+  if (spec == nullptr || spec->getSpecializedTemplate()->getQualifiedNameAsString() != "std::deque") return nullptr;
+  return spec;
+}
+const ClassTemplateSpecializationDecl* dequeSpec(QualType t) {
+  return dequeSpec(t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
+}
 const ClassTemplateSpecializationDecl* sequenceSpec(const CXXRecordDecl* rd) {
   if (const auto* v = vectorSpec(rd)) return v;
+  if (const auto* d = dequeSpec(rd)) return d;
   return stringSpec(rd);
 }
 const ClassTemplateSpecializationDecl* sequenceSpec(QualType t) {
@@ -468,6 +482,9 @@ const ClassTemplateSpecializationDecl* iterSpec(QualType t) {
     return dyn_cast<ClassTemplateSpecializationDecl>(t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
   const auto* spec =
       dyn_cast_or_null<ClassTemplateSpecializationDecl>(t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
+  // std::_Deque_iterator<T, Ref, Ptr>: its own specialization, whose
+  // first argument is the element type (every caller only tests for null).
+  if (spec != nullptr && spec->getSpecializedTemplate()->getQualifiedNameAsString() == "std::_Deque_iterator") return spec;
   if (spec == nullptr || spec->getSpecializedTemplate()->getQualifiedNameAsString() != "__gnu_cxx::__normal_iterator" ||
       spec->getTemplateArgs().size() != 2 || spec->getTemplateArgs()[1].getKind() != TemplateArgument::Type)
     return nullptr;
@@ -510,7 +527,9 @@ const ClassTemplateSpecializationDecl* priorityQueueSpec(QualType t) {
 }
 // Namnet i meddelanden: "std::vector" eller "std::string".
 std::string sequenceName(const ClassTemplateSpecializationDecl& spec) {
-  return stringSpec(&spec) != nullptr ? "std::string" : "std::vector";
+  if (stringSpec(&spec) != nullptr) return "std::string";
+  const std::string n = spec.getSpecializedTemplate()->getQualifiedNameAsString();
+  return n == "std::deque" || n == "std::_Deque_iterator" ? "std::deque" : "std::vector";
 }
 
 const ClassTemplateSpecializationDecl* variantSpec(const CXXRecordDecl* rd) {
@@ -4485,6 +4504,32 @@ class Translator {
       return "(__CPROVER_assert(" + o + ".size < " + bound() + ", " + quoted(vectorGrowMessage(seq)) + "), " + o +
              ".data[" + o + ".size] = " + x + ", " + o + ".size = " + o + ".size + 1)";
     }
+    // std::deque::push_front(x) and emplace_front(x) (one argument of
+    // the element type): the elements move one place towards the end, then
+    // x is the first; pop_front() requires !empty() and moves them back.
+    if (dequeSpec(ctx_.getCanonicalTagType(&spec)) != nullptr) {
+      std::string k = std::to_string(++loops_);
+      std::string i = "pork_di" + k, x = "pork_dx" + k;
+      if ((member == "push_front" || member == "emplace_front") && nargs == 1) {
+        // A reference or pointer to an element stays valid across push_front
+        // ([deque.modifiers]/1) and Stone allows it, but the model moves the
+        // elements: it would see the new first element in its place.
+        if (elementHeld(object))
+          return fail(seq + "::" + member + " while a reference or pointer to an element is held (not translated yet)");
+        TRY(ct, cType(optionalValue(spec)));
+        TRY(v, optionalPayload(c.getArg(first), optionalValue(spec)));
+        // The value first: x may be an element of the deque ([sequence.reqmts]).
+        return "({ " + ct + " " + x + " = " + v + "; __CPROVER_assert(" + o + ".size < " + bound() + ", " +
+               quoted(vectorGrowMessage(seq)) + "); if (" + o + ".size < " + bound() + ") { for (unsigned long " + i +
+               " = " + o + ".size; " + i + " > 0; --" + i + ") " + o + ".data[" + i + "] = " + o + ".data[" + i +
+               " - 1]; " + o + ".data[0] = " + x + "; " + o + ".size = " + o + ".size + 1; } })";
+      }
+      if (member == "pop_front" && nargs == 0)
+        return "({ __CPROVER_assert(" + o + ".size > 0, " +
+               quoted("precondition of '" + seq + "::pop_front': !empty()") + "); if (" + o +
+               ".size > 0) { for (unsigned long " + i + " = 1; " + i + " < " + o + ".size; ++" + i + ") " + o +
+               ".data[" + i + " - 1] = " + o + ".data[" + i + "]; " + o + ".size = " + o + ".size - 1; } })";
+    }
     // assign(antal, värde); inte iterator- eller initieringslistvarianterna.
     if (member == "assign" && nargs == 2 && c.getArg(first)->getType()->isIntegerType()) {
       if (auto big = tooLarge(seq, c.getArg(first))) return fail(*big);
@@ -4872,6 +4917,46 @@ class Translator {
     if (da == nullptr || db == nullptr || da->getDecl() != db->getDecl()) return nullptr;  // samma span-variabel
     return a;
   }
+  // does the function declare a local reference or pointer whose
+  // initializer names the variable or field of object (`int& r = d[0];`)?
+  // Then it may still refer to an element of the container.
+  bool elementHeld(const Expr* object) const {
+    std::set<const ValueDecl*> roots;
+    std::function<void(const Stmt*, std::set<const ValueDecl*>&)> names = [&](const Stmt* st,
+                                                                            std::set<const ValueDecl*>& out) {
+      if (st == nullptr) return;
+      if (const auto* d = dyn_cast<DeclRefExpr>(st)) out.insert(d->getDecl());
+      if (const auto* m = dyn_cast<MemberExpr>(st)) out.insert(m->getMemberDecl());
+      if (isa<CXXThisExpr>(st)) out.insert(nullptr);
+      for (const Stmt* k : st->children()) names(k, out);
+    };
+    names(object, roots);
+    bool held = false;
+    std::function<void(const Stmt*)> scan = [&](const Stmt* st) {
+      if (st == nullptr || held) return;
+      if (const auto* ds = dyn_cast<DeclStmt>(st))
+        for (const Decl* d : ds->decls())
+          if (const auto* vd = dyn_cast<VarDecl>(d);
+              vd != nullptr && vd->getInit() != nullptr &&
+              (vd->getType()->isReferenceType() || vd->getType()->isPointerType())) {
+            std::set<const ValueDecl*> used;
+            names(vd->getInit(), used);
+            for (const ValueDecl* r : roots)
+              if (r != nullptr && used.contains(r)) held = true;
+            if (roots.contains(nullptr) && used.contains(nullptr)) held = true;
+          }
+      if (const auto* rf = dyn_cast<CXXForRangeStmt>(st)) {
+        std::set<const ValueDecl*> used;
+        names(rf->getRangeInit(), used);
+        for (const ValueDecl* r : roots)
+          if (r != nullptr && used.contains(r)) held = true;
+      }
+      for (const Stmt* k : st->children()) scan(k);
+    };
+    scan(fd_.getBody());
+    return held;
+  }
+
   // `a.begin(), a.end()` (or cbegin, cend) on the same std::array
   // variable: the array, otherwise nullptr.
   const Expr* wholeArray(const Expr* first, const Expr* last) const {
@@ -7386,6 +7471,8 @@ class Translator {
         return stringCall(c, *md, object, first, *spec);
       if (const auto* spec = vectorSpec(md->getParent()))
         return vectorCall(c, *md, object, first, *spec);
+      if (const auto* spec = dequeSpec(md->getParent()))
+        return vectorCall(c, *md, object, first, *spec);
       if (const auto* spec = priorityQueueSpec(md->getParent()))
         return priorityQueueCall(c, *md, object, first, *spec);
       if (silverSpanSpec(ctx_.getCanonicalTagType(md->getParent())) != nullptr)
@@ -8755,7 +8842,8 @@ class Translator {
     if (mc == nullptr || mc->getNumArgs() != 0) return false;
     const CXXMethodDecl* md = mc->getMethodDecl();
     QualType t = mc->getImplicitObjectArgument()->getType();
-    return md != nullptr && md->getName() == "size" && (vectorSpec(t) || silverSpanSpec(t) || viewSpec(t));
+    return md != nullptr && md->getName() == "size" &&
+           (vectorSpec(t) || dequeSpec(t) || silverSpanSpec(t) || viewSpec(t));
   }
 
   // Referens till ett element: (kontrollsats, adress). v[i], v.at(i), front,
