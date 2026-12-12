@@ -950,7 +950,8 @@ That a loan lives until the last use of the reference or an alias of it is
 part of the loan model (STN-62).
 
 STN-35  Range-for borrows
-A range-for shall be over a std::vector, std::array, std::list, std::deque,
+A range-for shall be over a std::vector, std::array, std::list,
+std::forward_list, std::deque,
 std::string, std::map, std::set, their multi and unordered variants
 (std::multimap, std::multiset, std::unordered_map, std::unordered_set,
 std::unordered_multimap, std::unordered_multiset; "map" and "set" below

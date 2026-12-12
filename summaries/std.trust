@@ -48,6 +48,11 @@ type std::unordered_multiset
 std::unordered_multiset::*
 type std::list
 std::list::*
+# [forward.list]: a singly linked list, like std::list. Members without a
+# line in std.txt (push_front, insert_after, erase_after ...) get the
+# cautious default: they change the list and end every loan of it.
+type std::forward_list
+std::forward_list::*
 type std::less
 std::less::*
 # Jämförelseobjekt (<functional>): `std::greater<int>` och de genomskinliga

@@ -1,9 +1,11 @@
-// STN-35: a range-for may be over std::list and std::deque, and may have an
+// STN-35: a range-for may be over std::list, std::forward_list and std::deque,
+// and may have an
 // init statement, which is checked as a statement before the loop. What the
 // body may change while the loop runs is the loan model's (STN-62).
 // std-trust: builtin
 
 #include <deque>
+#include <forward_list>
 #include <list>
 #include <vector>
 
@@ -29,6 +31,21 @@ int sum_deque(const std::deque<int>& d) {
   int s = 0;
   for (const int& x : d) s += x;
   return s;
+}
+
+// rules: STN-35
+// expect: stone: assuming
+int sum_forward(const std::forward_list<int>& l) {
+  int s = 0;
+  for (const int x : l) s += x;
+  return s;
+}
+
+// The body grows the forward_list the loop iterates.
+// rules: STN-62
+// expect: not-stone: loans: changes 'l' while the range-for iterator borrows 'l[*]'
+void grow_forward(std::forward_list<int>& l) {
+  for (const int x : l) l.push_front(x);
 }
 
 // rules: STN-35
@@ -93,6 +110,7 @@ int uninitialised_init(const std::vector<int>& v) {
 #include <pork/run.hpp>
 PORK_RUN_CASES(
     {"sum_list", [] { return sum_list(std::list<int>{1, 2, 3}) == 6 ? 0 : 1; }},
+    {"sum_forward", [] { return sum_forward(std::forward_list<int>{1, 2, 3}) == 6 ? 0 : 1; }},
     {"double_list", [] {
        std::list<int> l{1, 2};
        double_list(l);

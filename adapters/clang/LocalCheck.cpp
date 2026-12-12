@@ -2344,6 +2344,7 @@ class Checker {
                 (!types_.isValueType(range->getType()) || (rd != nullptr && TypeRules::isGslPointerRecord(*rd)));
     std::string tmpl = spec ? spec->getSpecializedTemplate()->getQualifiedNameAsString() : "";
     bool sequence = tmpl == "std::vector" || tmpl == "std::array" || tmpl == "std::list" || tmpl == "std::deque" ||
+                    tmpl == "std::forward_list" ||
                     (tmpl == "std::basic_string" && spec->getTemplateArgs()[0].getAsType()->isCharType());
     // the multi and unordered variants as map and set (elements are
     // pair<const K, V> or K; no element moves while the loop runs).
@@ -2356,7 +2357,8 @@ class Checker {
     bool array = isOwnedArrayName(range);
     if (!span && !sequence && !associative && !array)
       return "range-for over " + types_.typeName(range->getType()) +
-             " (expected std::vector, std::array, std::string, std::map, std::set, a view or an array)";
+             " (expected std::vector, std::array, std::list, std::forward_list, std::deque, std::string, std::map, "
+             "std::set, a view or an array)";
     std::optional<Path> container = pathOf(range);
     // En konstant tabell (statisk lagring, const) har ingen väg, men ändras aldrig.
     bool table = array && !container && constantTable(range);
