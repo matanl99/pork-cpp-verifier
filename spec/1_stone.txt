@@ -2924,7 +2924,13 @@ std::quoted(p.string()), [fs.path.io]), a std::bitset (its bits as '0' and
 (`(re,im)`, [complex.ops]), a calendar value of std::chrono (day, month,
 year, weekday and their combinations: written through std::format
 with a fixed specification, an invalid value with " is not a valid ...",
-[time.cal]), one of the manipulators std::endl,
+[time.cal]), a std::chrono::sys_time or local_time with an integer count
+([time.clock.system.nonmembers], [time.clock.local]: written as
+"{:L%F %T}", a sys_days as its date; other clocks stay out; with a signed
+64-bit count finer than days the library converts the start of the day
+back to the count, which overflows near the count's minimum, so the
+verdict assumes "precondition operator<<(sys_time) with the start of its
+day in range"), one of the manipulators std::endl,
 std::flush, std::ends, std::hex, std::dec, std::oct, std::boolalpha,
 std::noboolalpha, std::fixed, std::scientific, std::hexfloat,
 std::defaultfloat, std::left, std::right, std::internal, std::showbase,

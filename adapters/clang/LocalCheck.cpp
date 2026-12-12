@@ -3804,6 +3804,42 @@ class Checker {
     return false;
   }
 
+  // [time.clock.system.nonmembers], [time.clock.local]: a sys_time (or a
+  // local_time, written as the sys_time) with an integer count is written as
+  // std::format("{:L%F %T}", tp), and a sys_days as its year_month_day; only
+  // integer fields, no code of the program's own runs. Other clocks
+  // (utc_clock needs the leap-second database) stay out. `precondition`:
+  // the count is signed and 64 bits or more, and not in days, so the start
+  // of its day (floor<days>, converted back to the count) may not fit: near
+  // the count's minimum it overflows in the library.
+  static bool outputTimePoint(const clang::ClassTemplateSpecializationDecl& spec, bool& precondition) {
+    using namespace clang;
+    if (spec.getTemplateArgs().size() != 2) return false;
+    const TemplateArgument& clock = spec.getTemplateArgs()[0];
+    const TemplateArgument& dur = spec.getTemplateArgs()[1];
+    if (clock.getKind() != TemplateArgument::Type || dur.getKind() != TemplateArgument::Type) return false;
+    const CXXRecordDecl* c = clock.getAsType()->getAsCXXRecordDecl();
+    std::string cn = c != nullptr ? c->getQualifiedNameAsString() : "";
+    if (cn != "std::chrono::system_clock" && cn != "std::chrono::_V2::system_clock" && cn != "std::chrono::local_t")
+      return false;
+    const auto* d = dyn_cast_or_null<ClassTemplateSpecializationDecl>(dur.getAsType()->getAsCXXRecordDecl());
+    if (d == nullptr || d->getSpecializedTemplate()->getQualifiedNameAsString() != "std::chrono::duration" ||
+        d->getTemplateArgs().size() != 2 || d->getTemplateArgs()[0].getKind() != TemplateArgument::Type ||
+        d->getTemplateArgs()[1].getKind() != TemplateArgument::Type)
+      return false;
+    QualType rep = d->getTemplateArgs()[0].getAsType().getCanonicalType();
+    if (!rep->isIntegerType() || rep->isEnumeralType() || rep->isBooleanType()) return false;
+    bool days = false;
+    if (const auto* r = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
+            d->getTemplateArgs()[1].getAsType()->getAsCXXRecordDecl());
+        r != nullptr && r->getTemplateArgs().size() == 2 &&
+        r->getTemplateArgs()[0].getKind() == TemplateArgument::Integral &&
+        r->getTemplateArgs()[1].getKind() == TemplateArgument::Integral)
+      days = r->getTemplateArgs()[0].getAsIntegral() == 86400 && r->getTemplateArgs()[1].getAsIntegral() == 1;
+    precondition = !days && rep->isSignedIntegerType() && spec.getASTContext().getTypeSize(rep) >= 64;
+    return true;
+  }
+
   // `wide`: the stream is std::wcout, std::wcerr or std::wclog; it
   // also takes wide literals and std::wstring/std::wstring_view, and widens
   // ordinary text ([ostream.inserters.character]).
@@ -3854,6 +3890,10 @@ class Checker {
       const TemplateArgument& v = spec->getTemplateArgs()[0];
       return v.getKind() == TemplateArgument::Type && v.getAsType()->isArithmeticType() &&
              !v.getAsType()->isEnumeralType();
+    }
+    if (name == "std::chrono::time_point" && system) {
+      bool unused = false;
+      return outputTimePoint(*spec, unused);
     }
     if (name != "std::basic_string" && name != "std::basic_string_view") return false;
     const TemplateArgument& ch = spec->getTemplateArgs()[0];
@@ -4184,6 +4224,17 @@ class Checker {
       if (literalChoice(a)) {
         if (auto r = choiceConditions(a)) return r;
         continue;
+      }
+      // a sys_time near the minimum of a 64-bit count overflows in
+      // the library; an assumption in the verdict, as a view's bounds are.
+      if (const auto* tp = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
+              a->getType().getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl())) {
+        bool pre = false;
+        if (tp->getSpecializedTemplate()->getQualifiedNameAsString() == "std::chrono::time_point" &&
+            outputTimePoint(*tp, pre) && pre) {
+          const std::string what = "operator<<(sys_time) with the start of its day in range";
+          callees_.emplace("precondition:" + what, Callee{what, "precondition " + what, true, ""});
+        }
       }
       // a wide string literal into a wide stream, static text like
       // an ordinary one.
