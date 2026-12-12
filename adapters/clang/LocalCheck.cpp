@@ -1201,7 +1201,7 @@ class TypeRules {
           if (auto bad = invalidOrdering(spec->getTemplateArgs()[k].getAsType()))
             return name + " orders by " + *bad + ", which is not a strict weak ordering (STN-177, [alg.sorting])";
         for (const TemplateArgument& a : spec->getTemplateArgs().asArray())
-          if (auto r = templateArgReason(a, name)) return r;
+          if (auto r = templateArgReason(a, name, tmpl)) return r;
         assumed_.insert(typeAssumption(decl, tmpl));
         return std::nullopt;
       }
@@ -1450,13 +1450,23 @@ class TypeRules {
   }
 
  private:
-  std::optional<std::string> templateArgReason(const TemplateArgument& a, const std::string& owner) {
+  std::optional<std::string> templateArgReason(const TemplateArgument& a, const std::string& owner,
+                                              const std::string& tmpl = "") {
     if (a.getKind() == TemplateArgument::Pack) {
       for (const TemplateArgument& p : a.pack_elements())
-        if (auto r = templateArgReason(p, owner)) return r;
+        if (auto r = templateArgReason(p, owner, tmpl)) return r;
       return std::nullopt;
     }
     if (a.getKind() != TemplateArgument::Type) return std::nullopt;  // heltal o.d.
+    // [unique.ptr.runtime]: std::unique_ptr<T[]> owns an array of T on the
+    // heap, made by new T[n] or make_unique<T[]>(n); its deleter is
+    // default_delete<T[]>. The array is T's: a value type when T is one.
+    if ((tmpl == "std::unique_ptr" || tmpl == "std::default_delete") && a.getAsType()->isIncompleteArrayType()) {
+      QualType element = a.getAsType()->getAsArrayTypeUnsafe()->getElementType();
+      if (auto w = whyNotValue(element))
+        return "template argument " + typeName(a.getAsType()) + " of " + owner + " is not a value type" + *w;
+      return std::nullopt;
+    }
     // STN-160: en observerande pekare (lånevärde, STN-39/112) som element i
     // en betrodd std-mall (`std::vector<const Pass*>`): lånen och null följer
     // lånemodellen, som för en behållare av vyer (STN-93).

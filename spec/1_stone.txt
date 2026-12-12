@@ -255,7 +255,10 @@ call (`x.~I()` for a scalar type) is an indirect call (STN-23).
 
 STN-69  Owning smart pointers
 `std::unique_ptr<T>` (trusted as `type std::unique_ptr`) shall be a value
-type when T is (STN-4), also recursively (STN-63). A raw pointer in Stone is
+type when T is (STN-4), also recursively (STN-63). `std::unique_ptr<T[]>`
+([unique.ptr.runtime]) owns an array of T, made by `std::make_unique<T[]>(n)`,
+and shall be a value type when T is; `p[i]` borrows an element like `*p`, and
+the index is Silver's. Everything below holds for it too. A raw pointer in Stone is
 always a loan (there is no `new`), so a call that takes ownership of a raw
 pointer shall be rejected: a `std::unique_ptr` or `std::shared_ptr`
 constructor or `reset` with a pointer argument other than a null pointer,
@@ -1495,7 +1498,7 @@ rule at calls (G3) and the loans per path (STN-62) assume they are not
 (`std::shared_ptr<int*>`).
 
 STN-89  Empty std::unique_ptr  [rejects]
-`*p` and `p->` on a `std::unique_ptr` (and `*b`, `b->` on a local pointer
+`*p`, `p->` and `p[i]` on a `std::unique_ptr` (and `*b`, `b->` on a local pointer
 from `p.get()` or `nullptr`) shall not be reached where p may be empty
 ([unique.ptr.single.observers]: the precondition is get() != nullptr). The
 loan model (STN-62) follows, per place, whether it may be empty:
