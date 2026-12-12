@@ -18,8 +18,8 @@ int inc(int a) { return a + 1; }
 void binary(std::vector<int>& a, std::vector<int>& b) {
   std::transform(a.begin(), a.end(), b.begin(), b.begin() + 1, add);
 }
-// Unär transform på plats: som med en lambda.
-// rules: STN-77
-// expect: not-stone
+// Unary transform in place: as with a lambda (STN-79, a function name).
+// rules: STN-77, STN-79
+// expect: stone: assuming std::transform
 // loans: ok
 void unary(std::vector<int>& a) { std::transform(a.begin(), a.end(), a.begin(), inc); }

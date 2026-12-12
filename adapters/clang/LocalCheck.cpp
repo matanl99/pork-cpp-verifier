@@ -6104,8 +6104,33 @@ class Checker {
   // av en temporär backing array som finns kvar under anropet. Granska
   // elementen utan att göra initializer_list till en värdetyp som får
   // sparas eller returneras (den är varken värde eller lånevärde).
+  // STN-79: the name of a function, decayed to a pointer (`good`,
+  // `::toupper`, `&good`); otherwise nullptr. Not a member function.
+  static const FunctionDecl* functionName(const Expr* e) {
+    e = e->IgnoreParens();
+    if (const auto* ic = dyn_cast<ImplicitCastExpr>(e); ic != nullptr && ic->getCastKind() == CK_FunctionToPointerDecay)
+      e = ic->getSubExpr()->IgnoreParens();
+    else if (const auto* u = dyn_cast<UnaryOperator>(e); u != nullptr && u->getOpcode() == UO_AddrOf)
+      e = u->getSubExpr()->IgnoreParens();
+    else
+      return nullptr;
+    const auto* dr = dyn_cast<DeclRefExpr>(e);
+    const auto* fd = dr != nullptr ? dyn_cast<FunctionDecl>(dr->getDecl()) : nullptr;
+    if (fd == nullptr || (isa<CXXMethodDecl>(fd) && cast<CXXMethodDecl>(fd)->isInstance())) return nullptr;
+    return fd;
+  }
+
   Reason callArgument(const CallParts& c, unsigned i) {
     const Expr* argument = c.args[i];
+    // STN-79: a function name handed to a std function that calls it
+    // before it returns (count_if(b, e, is_even)) is a lambda without
+    // captures that calls the function: the function is a callee. A pointer
+    // in a variable or parameter is an indirect call and stays rejected.
+    if (const FunctionDecl* named = functionName(argument)) {
+      if (!inSystemHeader(*c.callee)) return std::string("function name as an argument of a user function");
+      if (auto r = callsNow(*c.callee)) return r;
+      return recordCallee(*named);
+    }
     // STN-170 del 1: en lokal utström till en std::ostream&-parameter i egen
     // kod; den anropade har antagandet `output std::ostream&`.
     if (i < c.callee->getNumParams() && isOutputStreamRef(c.callee->getParamDecl(i)->getType()) &&

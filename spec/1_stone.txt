@@ -1666,6 +1666,13 @@ every change it makes to the container is such an insertion (its summary
 says so per changed place, as for STN-91).
 
 STN-79  Lambdas as arguments to std
+The name of a function (not a member function), decayed to a pointer or with
+`&`, shall be allowed as such an argument too (`std::count_if(b, e,
+is_even)`, `std::transform(b, e, b, ::toupper)`): it is a lambda without
+captures that calls the function, so the function is a callee and its
+verdict counts (STN-23). A function pointer in a variable or parameter is an
+indirect call and stays rejected, and so does a function name as an argument
+of a user function or of a std function that is not marked `calls`.
 A lambda shall also be allowed directly as an argument of a call to a std
 function that summaries/std.txt marks as calling its callable arguments
 before it returns, in the calling thread and one call at a time (`calls`;
