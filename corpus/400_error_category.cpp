@@ -9,8 +9,9 @@
 
 class MyCategory : public std::error_category {
  public:
-  // rules: STN-39
-  // expect: not-stone
+  // Returning a string literal as const char* is allowed.
+  // rules: STN-170
+  // expect: stone
   const char* name() const noexcept override { return "my"; }
   // rules: STN-174
   // expect: stone: assuming std::allocator::allocator, std::basic_string::basic_string, type std::allocator, type std::basic_string, type std::char_traits

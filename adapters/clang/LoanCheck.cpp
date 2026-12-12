@@ -2254,7 +2254,9 @@ class LoanChecker {
     std::vector<Operand> out;
     unsigned first = 0;
     if (const auto* mc = dyn_cast<CXXMemberCallExpr>(c)) {
-      if (!formatStateOutsideProgram(mc)) out.push_back({mc->getImplicitObjectArgument(), {}, true});
+      const auto* tid = dyn_cast<CXXTypeidExpr>(mc->getImplicitObjectArgument()->IgnoreParenImpCasts());
+      bool staticTypeInfo = tid != nullptr && !tid->isPotentiallyEvaluated();  // static storage
+      if (!formatStateOutsideProgram(mc) && !staticTypeInfo) out.push_back({mc->getImplicitObjectArgument(), {}, true});
     } else if (isa_and_nonnull<CXXMethodDecl>(fd) && cast<CXXMethodDecl>(fd)->isExplicitObjectMemberFunction()) {
       // LC1 (granskning 2026-12-04): `this E& self` är parameter 0 och
       // objektet argument 0: argument och parametrar i samma ordning.
@@ -5655,6 +5657,9 @@ class LoanChecker {
   // Noder som bara läser eller räknar: de skapar, flyttar eller ändrar inga
   // lån. Det de betecknar följs när en hanterad nod använder dem.
   static bool withoutLoanEffect(const Stmt* st) {
+    // [expr.typeid]: unevaluated for a type or a non-polymorphic operand; the
+    // std::type_info it names has static storage.
+    if (const auto* t = dyn_cast<CXXTypeidExpr>(st)) return !t->isPotentiallyEvaluated();
     if (const auto* u = dyn_cast<UnaryOperator>(st)) {
       switch (u->getOpcode()) {
         case UO_Deref: case UO_AddrOf: case UO_Plus: case UO_Minus: case UO_Not: case UO_LNot:
