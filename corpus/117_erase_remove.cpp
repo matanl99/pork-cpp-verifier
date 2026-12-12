@@ -77,9 +77,10 @@ void other_end(std::vector<int>& v, std::vector<int>& w) {
   v.erase(std::remove(v.begin(), v.end(), 0), w.end());
 }
 
-// Bara remove, remove_if och unique: en annan algoritm är inte idiomet.
+// Another algorithm is not the erase-remove idiom, but find only reads and
+// its result goes straight to erase: the accessors need no right (STN-21).
 // rules: STN-85, STN-21
-// expect: not-stone: side effect inside expression
+// expect: stone: assuming
 void other_algorithm(std::vector<int>& v) { v.erase(std::find(v.begin(), v.end(), 0), v.end()); }
 
 // Bara hela intervallet: c.begin() + n ingår inte i formen.

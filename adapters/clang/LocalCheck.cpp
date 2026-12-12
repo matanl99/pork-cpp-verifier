@@ -3577,7 +3577,12 @@ class Checker {
         call != nullptr && !types_.isValueType(call->getType()) && types_.isLoanValue(call->getType())) {
       auto parts = callParts(call);
       if (!parts) return parts.error();
-      return callWith(*parts, true);
+      // STN-21: the accessors among its arguments, as in effectAllowed.
+      std::vector<const Expr*> access = oneEffectCall(e).access;
+      for (const Expr* a : access) effectGranted_.insert(a);
+      Reason r = callWith(*parts, true);
+      for (const Expr* a : access) effectGranted_.erase(a);
+      return r;
     }
     return effectAllowed(e);
   }
@@ -3744,15 +3749,19 @@ class Checker {
     std::string savedWhy = std::move(oneCallWhy_);
     oneCallWhy_.clear();
     const Expr* granted = nullptr;
+    std::vector<const Expr*> access;
     if (e != nullptr) {
       OneCall one = oneEffectCall(e);
       if (one.call != nullptr) effectGranted_.insert(granted = one.call);
       else oneCallWhy_ = std::move(one.why);
+      access = std::move(one.access);
+      for (const Expr* a : access) effectGranted_.insert(a);
     }
     effectOk_ = true;
     Reason r = expr(e);
     effectOk_ = false;
     if (granted != nullptr) effectGranted_.erase(granted);
+    for (const Expr* a : access) effectGranted_.erase(a);
     oneCallWhy_ = std::move(savedWhy);
     return r;
   }
@@ -3869,7 +3878,85 @@ class Checker {
   struct OneCall {
     const Expr* call = nullptr;  // anropet som får rätten
     std::string why;             // varför inget får den (tomt: inget att säga)
+    std::vector<const Expr*> access;  // accessor calls that need no right of their own
   };
+
+  // An accessor whose only non-const operand is its object: every
+  // parameter is a value or a const reference (not `value_or(U&&)`).
+  static bool onlyObjectChanges(const FunctionDecl& fd) {
+    for (const ParmVarDecl* p : fd.parameters()) {
+      QualType t = p->getType();
+      if (t->isRValueReferenceType()) return false;
+      if (t->isLValueReferenceType() && !t.getNonReferenceType().isConstQualified()) return false;
+      if (t->isPointerType() && !t->getPointeeType().isConstQualified()) return false;
+    }
+    return true;
+  }
+
+  // Is the result of c handed straight to top, as an argument or as its
+  // object, through conversions, temporaries, copies and the conversion of
+  // an iterator to its const form? Then only top can write through it.
+  static bool argumentOf(const CallExpr& c, const Expr* top) {
+    if (top == nullptr) return false;
+    ParentMapContext& pm = c.getDirectCallee()->getASTContext().getParentMapContext();
+    const Stmt* at = &c;
+    for (;;) {
+      DynTypedNodeList ps = pm.getParents(*at);
+      if (ps.size() != 1) return false;
+      const Stmt* up = ps[0].get<Stmt>();
+      if (up == nullptr) return false;
+      if (up == top) {
+        // An argument or the object of top, not its callee.
+        if (const auto* tc = dyn_cast<CallExpr>(top)) return tc->getCallee() != at;
+        return isa<CXXConstructExpr>(top);
+      }
+      if (const auto* ce = dyn_cast<CXXConstructExpr>(up)) {
+        if (!(ce->getConstructor()->isCopyOrMoveConstructor() || iteratorConversion(*ce))) return false;
+      } else if (const auto* ic = dyn_cast<ImplicitCastExpr>(up)) {
+        if (ic->getCastKind() != CK_NoOp && ic->getCastKind() != CK_LValueToRValue &&
+            ic->getCastKind() != CK_ConstructorConversion &&
+            ic->getCastKind() != CK_UncheckedDerivedToBase && ic->getCastKind() != CK_DerivedToBase)
+          return false;
+      } else if (const auto* m = dyn_cast<MemberExpr>(up)) {
+        // The object of a member call: allowed only when the member call is top.
+        DynTypedNodeList mp = pm.getParents(*m);
+        if (mp.size() != 1 || mp[0].get<Stmt>() != top) return false;
+      } else if (!isa<ParenExpr, MaterializeTemporaryExpr, CXXBindTemporaryExpr, CXXFunctionalCastExpr,
+                      ExprWithCleanups>(up)) {
+        return false;
+      }
+      at = up;
+    }
+  }
+
+  // A std iterator converted to its const form (iterator to const_iterator
+  // for `v.insert(v.end(), ...)`): a constructor in a system header of the
+  // same class template as its one argument. It copies the position and
+  // changes nothing.
+  static bool iteratorConversion(const CXXConstructExpr& c) {
+    const CXXConstructorDecl* ctor = c.getConstructor();
+    if (ctor == nullptr || c.getNumArgs() != 1 ||
+        !ctor->getASTContext().getSourceManager().isInSystemHeader(ctor->getLocation()))
+      return false;
+    const auto* to = dyn_cast<ClassTemplateSpecializationDecl>(ctor->getParent());
+    const auto* from = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
+        c.getArg(0)->getType()->getAsCXXRecordDecl());
+    return to != nullptr && from != nullptr && to != from &&
+           to->getSpecializedTemplate()->getCanonicalDecl() == from->getSpecializedTemplate()->getCanonicalDecl();
+  }
+
+  // Does e (outside lambdas) assign, or apply ++ or --, anywhere?
+  static bool writesInside(const Stmt* s) {
+    if (s == nullptr || isa<LambdaExpr>(s)) return false;
+    if (const auto* u = dyn_cast<UnaryOperator>(s); u != nullptr && u->isIncrementDecrementOp()) return true;
+    if (const auto* b = dyn_cast<BinaryOperator>(s); b != nullptr && b->isAssignmentOp()) return true;
+    if (const auto* o = dyn_cast<CXXOperatorCallExpr>(s); o != nullptr && (o->isAssignmentOp() ||
+        o->getOperator() == OO_PlusPlus || o->getOperator() == OO_MinusMinus))
+      return true;
+    for (const Stmt* k : s->children())
+      if (writesInside(k)) return true;
+    return false;
+  }
 
   // Det fullständiga uttrycket e: exakt ett anrop som kan ha sidoeffekt, inte
   // e självt (genom genomskinliga omslag), och resten läser bara sådant som
@@ -3887,6 +3974,7 @@ class Checker {
       else break;
     }
     std::vector<const Expr*> calls;
+    std::vector<const Expr*> access;
     bool opaque = false;
     std::function<void(const Stmt*)> find = [&](const Stmt* s) {
       if (s == nullptr) return;
@@ -3897,13 +3985,38 @@ class Checker {
       if (const auto* c = dyn_cast<CallExpr>(s);
           c != nullptr && mayHaveEffect(c->getDirectCallee()) && readAccess(*c))
         readCalls_.insert(c);  // objectMode gives const
+      else if (c != nullptr && c != top && mayHaveEffect(c->getDirectCallee()) &&
+               accessorCall(c->getDirectCallee()) && onlyObjectChanges(*c->getDirectCallee()) &&
+               !argumentReachesPort(*c) && argumentOf(*c, top))
+        access.push_back(c);
       else if (c != nullptr && (mayHaveEffect(c->getDirectCallee()) || (c != top && argumentReachesPort(*c))))
         calls.push_back(c);
-      if (const auto* c = dyn_cast<CXXConstructExpr>(s); c != nullptr && mayHaveEffect(c->getConstructor()))
+      if (const auto* c = dyn_cast<CXXConstructExpr>(s);
+          c != nullptr && mayHaveEffect(c->getConstructor()) && !iteratorConversion(*c))
         calls.push_back(c);
       for (const Stmt* k : s->children()) find(k);
     };
     find(e);
+    // STN-21: an accessor (begin, end, operator[], top, ...; accessorCall)
+    // changes nothing by itself, also on a non-const object; it hands out
+    // access, and what writes through it is the call it is an argument of.
+    // When the only call with a side effect is the outermost node, every
+    // accessor is evaluated before that call starts, and nothing else in the
+    // expression writes (no assignment, ++ or --): the order between the
+    // accessors does not matter (`a.insert(a.end(), b.begin(), b.end())`).
+    // They keep their mutable borrow, so the loan model still sees the
+    // writes of the outermost call (a range of a inserted into a).
+    // Otherwise they count as calls with a side effect, as before.
+    if (!opaque && !access.empty()) {
+      bool others = false;
+      for (const Expr* c : calls) others = others || c != top;
+      if (!others && !writesInside(e)) {
+        OneCall out;
+        out.access = std::move(access);
+        return out;
+      }
+      calls.insert(calls.end(), access.begin(), access.end());
+    }
     if (opaque || calls.empty()) return {};
     if (calls.size() > 1)
       return {nullptr, "two calls with side effects in one expression: " + callName(calls[0]) + " and " +
@@ -4099,7 +4212,14 @@ class Checker {
     };
     scan(full);
     if (occurs > 1) return base + " ('" + v->getNameAsString() + "' also occurs elsewhere in the expression)";
-    if (!call.empty()) return base + " (the expression also has a call with a side effect: " + call + ")";
+    // A call with a side effect cannot reach v: v is a local number that
+    // nothing borrows (unreachedBy), its name stands only here, and the
+    // result of the operator is only read, so the call gets a copy at most
+    // (`std::cout << n++`). The order between the call and the store is then
+    // not visible, except to a handler that catches what the call throws and
+    // reads v: inside a try block the rule stays as before.
+    if (!call.empty() && insideTry(*op, pm))
+      return base + " (the expression also has a call with a side effect: " + call + ", inside a try block)";
     if (value != nullptr) {
       markRead(value);
       if (auto r = expr(value)) return r;
@@ -4107,6 +4227,23 @@ class Checker {
     if (std::optional<Path> p = pathOf(target)) noteWrite(*p);
     else noteUnknownWrite();
     return std::nullopt;
+  }
+
+  // Is e inside the try block of a try statement (not its handlers) in the
+  // function? A lambda or a block in between ends the search.
+  static bool insideTry(const Expr& e, ParentMapContext& pm) {
+    DynTypedNode at = DynTypedNode::create(e);
+    for (;;) {
+      DynTypedNodeList ps = pm.getParents(at);
+      if (ps.empty()) return false;
+      const Stmt* p = ps[0].get<Stmt>();
+      if (p == nullptr || isa<LambdaExpr, BlockExpr>(p)) return false;
+      if (const auto* t = dyn_cast<CXXTryStmt>(p)) {
+        const Stmt* child = at.get<Stmt>();
+        if (child == t->getTryBlock()) return true;
+      }
+      at = ps[0];
+    }
   }
 
   // Kan inget anrop i uttrycket nå v? En konstant, eller en lokal

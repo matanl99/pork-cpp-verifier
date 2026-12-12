@@ -238,8 +238,9 @@ int address_of_assign(int n) {
   return *p;
 }
 
+// push_back gets a copy of the old value; nothing else can reach i.
 // rules: STN-20
-// expect: not-stone: the expression also has a call with a side effect
+// expect: stone: assuming
 int push_back_arg(std::vector<int>& v, int n) {
   int i = n;
   v.push_back(i++);

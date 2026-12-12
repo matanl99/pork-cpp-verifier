@@ -50,8 +50,9 @@ void branch_is_local_array(bool b) {
   std::cout << (b ? "x" : a);
 }
 
+// n is a value parameter that nothing borrows: the call cannot see it.
 // rules: STN-170, STN-20
-// expect: not-stone: side effect inside expression: ++
+// expect: stone: assuming output std::cout
 void condition_with_effect(int n) { std::cout << (++n > 1 ? "a" : "b"); }
 
 // rules: STN-170

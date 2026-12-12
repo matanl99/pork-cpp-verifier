@@ -48,8 +48,9 @@ int caller(int w, int h) { return area_logged(w, h); }
 // expect: not-stone: inserts a value of type const char * into std::cout (STN-170
 void c_string(const char* s) { std::cout << s << '\n'; }
 
-// rules: STN-170
-// expect: not-stone: side effect inside expression: ++
+// x is a value parameter that nothing borrows: the call cannot see it (STN-20).
+// rules: STN-170, STN-20
+// expect: stone: assuming output std::cout
 void effect(int x) { std::cout << ++x << '\n'; }
 
 // rules: STN-170

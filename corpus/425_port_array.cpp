@@ -69,8 +69,9 @@ class Ports : public IPort {
   // rules: STN-51
   // expect: not-stone: expression of type std::array<std::reference_wrapper<IPort>, 2>
   void rebind(IPort& other) { s_[0] = other; }
+  // i is a value parameter that nothing borrows: poke cannot see it.
   // rules: STN-51, STN-20
-  // expect: not-stone: side effect inside expression: ++
+  // expect: stone: assuming dispatch IPort::poke
   void index_effect(std::size_t i) { s_[i++].get().poke(); }
 
  private:
