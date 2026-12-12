@@ -5276,6 +5276,10 @@ class LoanChecker {
     if (e->isNullPointerConstant(fd_.getASTContext(), Expr::NPC_ValueDependentIsNotNull)) return Null::maybe;
     // dynamic_cast<T*> is null when the dynamic type does not fit.
     if (isa<CXXDynamicCastExpr>(e)) return Null::maybe;
+    // STN-191: a step to an element of an owned array (`a + 1`,
+    // `std::end(a) - 1`) is that element's address, never null.
+    if (const auto* b = dyn_cast<BinaryOperator>(e); b != nullptr && b->isAdditiveOp())
+      if (auto p = array_positions::position(b, fd_.getASTContext()); p && !p->sized && p->at < p->n) return Null::no;
     // STN-89: a static_cast or functional cast from one pointer type to
     // another keeps a null pointer null and any other pointer non-null
     // ([conv.ptr]/3, [expr.static.cast]/11 and /14): the operand's state.
@@ -5429,8 +5433,10 @@ class LoanChecker {
       }
       std::string name = callee->getQualifiedNameAsString();
       if (name == "std::addressof") return Null::no;
-      // STN-191: std::begin(a), std::end(a) on an array: its address, never null.
-      if (array_positions::position(call, fd_.getASTContext())) return Null::no;
+      // STN-191: std::begin(a) on an array is its address, never null.
+      // std::end(a) is one past the end: no element to dereference
+      // (LocalCheck permits it only as a bound).
+      if (auto p = array_positions::position(call, fd_.getASTContext())) return p->at < p->n ? Null::no : Null::maybe;
       if ((name == "std::to_address" || name == "std::launder") && call->getNumArgs() == 1 &&
           call->getArg(0)->getType()->isPointerType())
         return pointerNull(call->getArg(0)->IgnoreParenImpCasts(), s, assumed);
@@ -5661,6 +5667,7 @@ class LoanChecker {
     // följs till sin pekare.
     while (const auto* b = dyn_cast<BinaryOperator>(x)) {
       if (!b->isAdditiveOp()) break;
+      if (pointerNull(b, s) == Null::no) return;  // STN-191: an element of an owned array
       x = (b->getLHS()->getType()->isPointerType() ? b->getLHS() : b->getRHS())->IgnoreParenImpCasts();
     }
     if (!x->getType()->isPointerType()) return;

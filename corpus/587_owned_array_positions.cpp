@@ -224,6 +224,37 @@ int kept_start() {
   return *p;
 }
 
+// One past the end is no element: std::end(a) passed to a function that
+// reads through its parameter, or kept in a variable, is rejected.
+// rules: STN-112
+// expect: stone: requires non-null 'p'
+int read_one(const int* p) { return *p; }
+
+// rules: STN-191, STN-39
+// expect: not-stone: the end position 'std::end(r)' may be one past the end
+int reads_the_end() {
+  int r[4] = {1, 2, 3, 4};
+  return read_one(std::end(r));
+}
+
+// rules: STN-191, STN-39
+// expect: not-stone: the end position 'std::cend(r)' may be one past the end
+int keeps_the_end() {
+  const int r[4] = {1, 2, 3, 4};
+  const int* e = std::cend(r);
+  return *e;
+}
+
+// The last element, a step back from the end, may be read and passed.
+// rules: STN-191
+// expect: stone: assuming std::begin, std::end
+int last_one() {
+  const int r[4] = {1, 2, 3, 4};
+  int last = *(std::end(r) - 1);
+  int first = read_one(std::begin(r));
+  return last + first - 1;
+}
+
 // Not an array: unchanged.
 // rules: STN-191
 // expect: not-stone: pointer arithmetic or ordering: +
@@ -235,6 +266,7 @@ int past_a_scalar() {
 #ifdef PORK_RUN
 #include <pork/run.hpp>
 PORK_RUN_CASES({"third_reading", [] { return third_reading() == 7 ? 0 : 1; }},
+               {"last_one", [] { return last_one() == 4 ? 0 : 1; }},
                {"last_level", [] { return last_level() == 3 ? 0 : 1; }},
                {"corner", [] {
                   const int grid[2][3] = {{1, 2, 3}, {4, 5, 6}};

@@ -743,6 +743,11 @@ step or position stays rejected (STN-39), and the reason names these forms
 when it starts at an array: a constant out of range, a variable offset, two
 arrays in one range or loop, a reversed range, a step in the body, a pointer
 kept in a variable, counting down. A string literal is unchanged (STN-29).
+`std::end(a)` and `std::cend(a)` are one past the end, as the end pointer
+of STN-39: only a bound of a range or loop above, an operand of ==, != or
+-, or the start of a step back into the array (`*(std::end(a) - 1)`);
+passed to a function or kept in a variable they are rejected (`the end
+position 'std::end(a)' may be one past the end`).
 Whether a variable position is inside is Silver's question.
 `c.data()` of a std::array<T, N> is a position as `a` is. Of a std::vector,
 std::basic_string or std::span, whose size is not in the type, only the

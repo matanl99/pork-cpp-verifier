@@ -29,7 +29,8 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   one array given to a std function (`std::sort(a, a + 4)`), and the loop
   `for (T* p = a; p != a + N; ++p)` that only reads through p. Other
   pointers into an array stay rejected, and the reason names the
-  permitted forms (STN-191).
+  permitted forms. `std::end(a)` is one past the end: it may bound a
+  range or a loop, but is not read through (STN-191).
 - `c.data()` is a position as well: of a `std::array` as the array's
   own decay, and of a `std::vector`, string or `std::span` as the start
   of a range or of the loop `for (T* p = v.data(); p != v.data() +

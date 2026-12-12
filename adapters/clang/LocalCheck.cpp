@@ -5956,6 +5956,9 @@ class Checker {
           b != nullptr && (b->isEqualityOp() || b->getOpcode() == BO_Sub) &&
           b->getLHS()->getType()->isPointerType() && b->getRHS()->getType()->isPointerType())
         return std::nullopt;
+      // STN-191: a step from the end that Stone permits (`std::end(a) - 1`).
+      if (const auto* b = dyn_cast<BinaryOperator>(up); b != nullptr && positions_.steps.contains(b))
+        return std::nullopt;
       if (const auto* c = dyn_cast<CallExpr>(up); c != nullptr && !isa<CXXOperatorCallExpr>(c)) {
         const FunctionDecl* fd = c->getDirectCallee();
         for (unsigned k = 0; fd != nullptr && k < c->getNumArgs(); ++k)
@@ -6030,6 +6033,12 @@ class Checker {
     };
 
     if (e == nullptr) return std::nullopt;
+    // STN-191: std::end(a) on an owned array is one past the end, like the
+    // end pointer of STN-39: only a bound of a range, or with ==, != or -
+    // (or a step back into the array that Stone permits).
+    if (const auto* c = dyn_cast<CallExpr>(e); c != nullptr && !isa<CXXOperatorCallExpr, CXXMemberCallExpr>(c))
+      if (auto p = array_positions::position(c, const_cast<ASTContext&>(types_.context())); p && !p->sized && p->at == p->n)
+        if (auto r = boundaryUse(c, "the end position '" + sourceOf(c) + "'")) return r;
     if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(e))
       if (auto r = polymorphicAssignment(*oc)) return r;
     // a field of an own exception class, read through the handler's
