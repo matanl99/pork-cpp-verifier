@@ -210,6 +210,11 @@ namespace {
 void collectOwnerTypes(QualType t, const ASTContext& ctx, std::set<std::string>& out,
                        std::set<const CXXRecordDecl*>& seen);
 std::string ownerTypeName(QualType t, const ASTContext& ctx);
+struct OwnedPointee {
+  QualType to;   // the owner's element type the pointer may become
+  bool direct;   // the argument itself is the pointer (not one inside a pair, tuple, aggregate)
+};
+std::vector<OwnedPointee> ownedPointees(QualType t, const ASTContext& ctx, const std::set<std::string>& owned);
 
 class RequirementFinder : public RecursiveASTVisitor<RequirementFinder> {
  public:
@@ -7305,12 +7310,15 @@ class Checker {
         if (t.getKind() == TemplateArgument::Type) collectOwnerTypes(t.getAsType(), ctx, owned, seen);
     if (owned.empty()) return std::nullopt;
     for (const Expr* a : c.args) {
-      if (a == nullptr || !a->getType()->isPointerType()) continue;
-      if (owned.count(ownerTypeName(a->getType()->getPointeeType(), ctx)) == 0) continue;
-      const Expr* x = a->IgnoreParenImpCasts();
-      if (isa<CXXNullPtrLiteralExpr, GNUNullExpr, CXXScalarValueInitExpr, ImplicitValueInitExpr>(x)) continue;
-      if (a->isNullPointerConstant(const_cast<ASTContext&>(ctx), Expr::NPC_ValueDependentIsNotNull)) continue;
-      return "takes ownership of a raw pointer (std code makes an owner of it)";
+      if (a == nullptr) continue;
+      for (const OwnedPointee& p : ownedPointees(a->getType(), ctx, owned)) {
+        if (p.direct) {
+          const Expr* x = a->IgnoreParenImpCasts();
+          if (isa<CXXNullPtrLiteralExpr, GNUNullExpr, CXXScalarValueInitExpr, ImplicitValueInitExpr>(x)) continue;
+          if (a->isNullPointerConstant(const_cast<ASTContext&>(ctx), Expr::NPC_ValueDependentIsNotNull)) continue;
+        }
+        return "takes ownership of a raw pointer (std code makes an owner of it)";
+      }
     }
     return std::nullopt;
   }
@@ -10093,12 +10101,66 @@ void collectOwnerTypes(QualType t, const ASTContext& ctx, std::set<std::string>&
     return;
   }
   if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd))
-    for (const TemplateArgument& a : spec->getTemplateArgs().asArray())
+    for (const TemplateArgument& a : spec->getTemplateArgs().asArray()) {
       if (a.getKind() == TemplateArgument::Type) collectOwnerTypes(a.getAsType(), ctx, out, seen);
+      if (a.getKind() == TemplateArgument::Pack)
+        for (const TemplateArgument& p : a.pack_elements())
+          if (p.getKind() == TemplateArgument::Type) collectOwnerTypes(p.getAsType(), ctx, out, seen);
+    }
   if (!rd->hasDefinition()) return;
   rd = rd->getDefinition();
   for (const FieldDecl* fd : rd->fields()) collectOwnerTypes(fd->getType(), ctx, out, seen);
   for (const CXXBaseSpecifier& b : rd->bases()) collectOwnerTypes(b.getType(), ctx, out, seen);
+}
+
+// the pointers in an argument of type t that std code may make the
+// object of an owner of a type in `owned`: a pointer to T, to a class
+// derived from T, or to an element of T[] (for std::unique_ptr<T[]>), the
+// argument itself or inside the std class templates (pair, tuple) and the
+// aggregates of the program it holds.
+void pointeesIn(QualType t, const ASTContext& ctx, const std::set<std::string>& owned, bool direct,
+                std::vector<OwnedPointee>& out, std::set<const CXXRecordDecl*>& seen) {
+  t = t.getNonReferenceType().getCanonicalType();
+  // An array (forwarded by reference, `v.emplace_back(a)`) decays in the std code.
+  if (const auto* at = dyn_cast<ArrayType>(t.getTypePtr())) t = ctx.getPointerType(at->getElementType()).getCanonicalType();
+  if (t->isPointerType()) {
+    QualType u = t->getPointeeType().getCanonicalType().getUnqualifiedType();
+    if (u->isFunctionType()) return;
+    std::vector<QualType> candidates{u, ctx.getIncompleteArrayType(u, ArraySizeModifier::Normal, 0)};
+    if (const CXXRecordDecl* rd = u->getAsCXXRecordDecl(); rd != nullptr && rd->hasDefinition())
+      rd->getDefinition()->forallBases([&](const CXXRecordDecl* b) {
+        candidates.push_back(ctx.getCanonicalTagType(b));
+        return true;
+      });
+    for (QualType c : candidates)
+      if (owned.count(ownerTypeName(c, ctx)) != 0) {
+        out.push_back({c, direct});
+        return;
+      }
+    return;
+  }
+  const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+  if (rd == nullptr || !rd->hasDefinition() || !seen.insert(rd).second || uniquePtrSpec(t) != nullptr) return;
+  rd = rd->getDefinition();
+  if (ctx.getSourceManager().isInSystemHeader(rd->getLocation())) {
+    if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd))
+      for (const TemplateArgument& a : spec->getTemplateArgs().asArray()) {
+        if (a.getKind() == TemplateArgument::Type) pointeesIn(a.getAsType(), ctx, owned, false, out, seen);
+        if (a.getKind() == TemplateArgument::Pack)  // std::tuple<Ts...>
+          for (const TemplateArgument& p : a.pack_elements())
+            if (p.getKind() == TemplateArgument::Type) pointeesIn(p.getAsType(), ctx, owned, false, out, seen);
+      }
+    return;
+  }
+  if (rd->isAggregate())
+    for (const FieldDecl* f : rd->fields()) pointeesIn(f->getType(), ctx, owned, false, out, seen);
+}
+
+std::vector<OwnedPointee> ownedPointees(QualType t, const ASTContext& ctx, const std::set<std::string>& owned) {
+  std::vector<OwnedPointee> out;
+  std::set<const CXXRecordDecl*> seen;
+  pointeesIn(t, ctx, owned, true, out, seen);
+  return out;
 }
 
 class OwnerOriginFinder : public RecursiveASTVisitor<OwnerOriginFinder> {
@@ -10165,9 +10227,11 @@ class OwnerOriginFinder : public RecursiveASTVisitor<OwnerOriginFinder> {
         if (t.getKind() == TemplateArgument::Type) collectOwnerTypes(t.getAsType(), ctx_, owned, seen);
     if (owned.empty()) return;
     for (const Expr* a : args) {
-      if (a == nullptr || !a->getType()->isPointerType()) continue;
-      QualType to = a->getType()->getPointeeType().getCanonicalType().getUnqualifiedType();
-      if (owned.count(ownerTypeName(to, ctx_)) != 0) pointer(to, a);
+      if (a == nullptr) continue;
+      for (const OwnedPointee& p : ownedPointees(a->getType(), ctx_, owned)) {
+        if (p.direct) pointer(p.to, a);
+        else raw(p.to, "takes ownership of a raw pointer");
+      }
     }
   }
 

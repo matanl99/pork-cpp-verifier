@@ -291,7 +291,10 @@ and `release` (except as in STN-90). So shall a call of std code that makes
 such an owner inside its own templates from a pointer argument: an argument
 of type T* (not a null pointer) in a call whose class, result or template
 arguments hold a std::unique_ptr<T> or std::shared_ptr<T> (`emplace_back`,
-`emplace`, a `std::pair` constructor). A `std::unique_ptr<T>` constructor or assignment from a
+`emplace`, a `std::pair` constructor). The pointer may also be one to
+a class derived from T, an array of T's elements for T[] (an array argument
+decays in the std code), or inside a std class template (std::pair,
+std::tuple) or an aggregate of the program in the argument. A `std::unique_ptr<T>` constructor or assignment from a
 `std::unique_ptr<U>` where U is another type than T (ignoring cv) shall be
 rejected unless T has a virtual destructor: the owner later deletes the U
 object as a T ([expr.delete]/3). `std::make_unique` runs T's constructor (STN-67), destruction
