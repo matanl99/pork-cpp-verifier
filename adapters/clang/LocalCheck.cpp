@@ -650,6 +650,10 @@ class TypeRules {
   bool ordersBy(const std::string& qualified) const {
     return summaries_ != nullptr && summaries_->ordersBy(qualified);
   }
+  // STN-189: summaries/std.txt marks the function with `reads`.
+  bool readsThrough(const std::string& qualified) const {
+    return summaries_ != nullptr && summaries_->readsThrough(qualified);
+  }
   TypeRules(const ASTContext& ctx, const TrustList& trust, std::set<std::string>& assumed,
             const LoanSummaries* summaries = nullptr)
       : ctx_(ctx), policy_(ctx.getPrintingPolicy()), trust_(trust), assumed_(assumed), summaries_(summaries) {
@@ -7380,6 +7384,16 @@ class Checker {
         if (std::string u = usrOf(*cmp); !u.empty())
           callees_.emplace(std::string(kOrderPrefix) + u, Callee{shown, "strict weak order " + shown, true, ""});
     }
+    // STN-189: a predicate, transform's op or accumulate's binary_op
+    // shall not modify the elements it is given ([algorithms.requirements],
+    // [alg.transform], [accumulate]); one that takes an element as a non-const
+    // reference may, as a comparator may.
+    if (types_.readsThrough(trustName(callee)) || types_.readsThrough(trustAlias(callee)))
+      if (const CallExpr* call = currentCall(callee))
+        for (const Expr* arg : call->arguments())
+          if (auto bad = writingComparator(arg))
+            return "calls " + trustName(callee) + " with " + *bad +
+                   ", which may change the elements it is given (STN-189, [algorithms.requirements])";
     Callee called{displayName(callee), trustName(callee), hasAnnotation(callee, "pork::trusted"),
                   trustAlias(callee), inProject(callee), assumptionGroup(callee)};
     called.at = callSite();

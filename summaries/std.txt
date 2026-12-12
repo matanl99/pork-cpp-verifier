@@ -571,6 +571,42 @@ orders std::ranges::max_element std::ranges::minmax_element std::ranges::clamp
 orders std::ranges::lexicographical_compare std::ranges::next_permutation
 orders std::ranges::prev_permutation
 
+# --- Callables that shall only read (STN-189) ----------------------
+# `reads`: std functions whose callable arguments shall not modify the
+# elements they are given. [algorithms.requirements]: a Predicate or
+# BinaryPredicate shall not apply any non-constant function through its
+# argument. [alg.transform]/2: op and binary_op do not modify elements in the
+# ranges. [accumulate], [reduce], [inner.product], [transform.reduce],
+# [partial.sum], [exclusive.scan], [inclusive.scan], [transform.exclusive.scan],
+# [transform.inclusive.scan], [adjacent.difference]: binary_op (and unary_op)
+# modify no elements. A violated precondition is undefined
+# ([res.on.required]/2). Not for_each and for_each_n ([alg.foreach]: f may
+# modify through the iterator) or generate. A function left out keeps the
+# hole it had, nothing more.
+reads std::transform std::find_if std::find_if_not std::count_if
+reads std::all_of std::any_of std::none_of std::adjacent_find std::equal
+reads std::mismatch std::search std::search_n std::find_end std::find_first_of
+reads std::unique std::unique_copy std::remove_if std::remove_copy_if
+reads std::replace_if std::replace_copy_if std::copy_if std::partition
+reads std::stable_partition std::partition_copy std::partition_point
+reads std::is_partitioned std::erase_if
+reads std::accumulate std::reduce std::inner_product std::transform_reduce
+reads std::partial_sum std::adjacent_difference std::exclusive_scan
+reads std::inclusive_scan std::transform_exclusive_scan
+reads std::transform_inclusive_scan
+reads std::list::remove_if std::list::unique std::forward_list::remove_if
+reads std::forward_list::unique
+reads std::ranges::transform std::ranges::find_if std::ranges::find_if_not
+reads std::ranges::count_if std::ranges::all_of std::ranges::any_of
+reads std::ranges::none_of std::ranges::adjacent_find std::ranges::equal
+reads std::ranges::mismatch std::ranges::search std::ranges::search_n
+reads std::ranges::find_end std::ranges::find_first_of std::ranges::unique
+reads std::ranges::unique_copy std::ranges::remove_if std::ranges::remove_copy_if
+reads std::ranges::replace_if std::ranges::replace_copy_if std::ranges::copy_if
+reads std::ranges::partition std::ranges::stable_partition
+reads std::ranges::partition_copy std::ranges::partition_point
+reads std::ranges::is_partitioned
+
 # --- Vyer i range-for ------------------------------------------------
 # [range.filter.view], [range.transform.view], [range.reverse.view],
 # [range.take.view], [range.drop.view], [range.iota.view]: begin() och end()

@@ -214,10 +214,14 @@ class LoanSummaries {
   // STN-177: the function orders by its comparator, which must be a
   // strict weak order ([alg.sorting]).
   bool ordersBy(const std::string& qualified) const { return orders_.contains(qualified); }
+  // STN-189: the function's callable arguments shall not modify the elements
+  // they are given (a predicate, transform's op, accumulate's binary_op).
+  bool readsThrough(const std::string& qualified) const { return reads_.contains(qualified); }
 
  private:
   std::set<std::string> calls_;
   std::set<std::string> orders_;
+  std::set<std::string> reads_;
   using Key = std::tuple<Category, std::string, Shape>;
   std::map<Key, LoanRule> rules_;
 };

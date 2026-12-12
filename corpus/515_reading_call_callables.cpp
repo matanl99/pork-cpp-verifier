@@ -56,18 +56,18 @@ static bool reset(int& length) {
   return true;
 }
 
-// rules: STN-21
-// expect: not-stone: side effect inside expression
+// rules: STN-21, STN-189
+// expect: not-stone: which may change the elements it is given (STN-189
 int resets(std::vector<int>& lengths) {
   return static_cast<int>(std::count_if(lengths.begin(), lengths.end(), Reset{})) + lengths[0];
 }
-// rules: STN-21
-// expect: not-stone: side effect inside expression
+// rules: STN-21, STN-189
+// expect: not-stone: which may change the elements it is given (STN-189
 int resets_inherited(std::vector<int>& lengths) {
   return static_cast<int>(std::count_if(lengths.begin(), lengths.end(), ResetToo{})) + lengths[0];
 }
-// rules: STN-21
-// expect: not-stone: side effect inside expression
+// rules: STN-21, STN-189
+// expect: not-stone: which may change the elements it is given (STN-189
 int resets_by_function(std::vector<int>& lengths) {
   return static_cast<int>(std::count_if(lengths.begin(), lengths.end(), reset)) + lengths[0];
 }

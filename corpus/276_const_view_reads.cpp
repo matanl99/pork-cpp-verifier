@@ -110,8 +110,8 @@ void lambda_ref(const H& h) {
 }
 
 // Ett predikat kan skriva genom sitt argument: find_if läser inte bara.
-// rules: STN-153
-// expect: not-stone: writable view through a const std::span<int>
+// rules: STN-153, STN-189
+// expect: not-stone: which may change the elements it is given (STN-189
 bool find_if_writes(const H& h) {
   return std::find_if(h.s.begin(), h.s.end(), [](int& x) {
            x = 0;

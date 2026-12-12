@@ -278,10 +278,23 @@ TEST(LoanSummariesTest, RangeForm) {
   EXPECT_FALSE(s.find({Cat::free, "", "h", {P::iterator}, false}).has_value());
 }
 
+// STN-189: `reads` marks std functions whose callables shall only read.
+TEST(LoanSummariesTest, Reads) {
+  LoanSummaries s;
+  ASSERT_TRUE(s.parse("reads std::transform std::count_if\n", "f").has_value());
+  EXPECT_TRUE(s.readsThrough("std::transform"));
+  EXPECT_TRUE(s.readsThrough("std::count_if"));
+  EXPECT_FALSE(s.readsThrough("std::for_each"));
+  LoanSummaries t;
+  EXPECT_EQ(t.parse("reads\n", "f").error(), "f:1: no names after 'reads'");
+  EXPECT_EQ(t.parse("reads std::find_if std::find_if\n", "f").error(), "f:1: 'std::find_if' is listed twice for reads");
+  EXPECT_EQ(t.parse("reads std::f : default\n", "f").error(), "f:1: 'reads' takes only qualified names");
+}
+
 TEST(LoanSummariesTest, Errors) {
   LoanSummaries s;
   EXPECT_EQ(s.parse("owner size reads\n", "f").error(), "f:1: missing ':' before the effect");
-  EXPECT_EQ(s.parse("tree size : reads\n", "f").error(), "f:1: unknown category 'tree' (owner, pointer, free, calls, orders)");
+  EXPECT_EQ(s.parse("tree size : reads\n", "f").error(), "f:1: unknown category 'tree' (owner, pointer, free, calls, orders, reads)");
   EXPECT_EQ(s.parse("owner size : read\n", "f").error(), "f:1: unknown effect 'read'");
   EXPECT_EQ(s.parse("owner size : reads fast\n", "f").error(),
             "f:1: unknown modifier 'fast' (position, range, consumes, forwards, copies, interval(i,j) with i < j, sameAs(i,j), positionIn(i,j) and beginOf(i,j) with i < j, before(i,j) and after(i,j) with i < j, resultIn(i), nonEmpty, resultNonEmpty, resultNullIfEmpty, keepsElements, insertsArguments, pairArguments, swaps, exchanges, copiesIn, keepsValues, invalidatesIterators, resets, holdsWhole, fills)");

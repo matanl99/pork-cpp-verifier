@@ -696,6 +696,29 @@ is checked as a comparator: rejected for the forms above (also a member
 a member that is not const, and otherwise an assumption (`strict weak order
 'operator<' of Book`) that Silver proves.
 
+STN-189  Callables that shall only read  [rejects]
+A predicate, a binary predicate, the operation of std::transform and the
+operation of the numeric algorithms shall not modify the elements they are
+given: [algorithms.requirements] (a Predicate or BinaryPredicate applies no
+non-constant function through its argument), [alg.transform]/2, and
+[accumulate], [reduce], [inner.product], [transform.reduce], [partial.sum],
+[adjacent.difference] and the scans for their operations. A violated
+precondition is undefined ([res.on.required]/2), also when the algorithm
+runs sequentially. summaries/std.txt marks these functions with `reads`
+(std::transform, find_if, count_if, any_of, equal, unique, remove_if,
+copy_if, partition, erase_if, accumulate, reduce, ..., and their std::ranges::
+forms; std::list::remove_if and unique). As for a comparator (STN-177),
+the analysis shall reject a call of such a function when a callable argument
+(a function, `&` of one, a function pointer, a lambda, every instance of a
+generic lambda's call operator, or the call operator of a function object
+class as name lookup finds it) takes a parameter as a non-const lvalue
+reference, also `auto&&` or a template `T&`, whether or not the body writes
+through it: `calls std::transform with 'lambda at line 5' (takes 'x' as a
+non-const reference), which may change the elements it is given`. A
+callable that takes its elements by value or `const&` is not affected.
+std::for_each and std::for_each_n are not marked: their function may modify
+the elements through the iterator ([alg.foreach]).
+
 STN-13  Statements
 The allowed statements shall be: block, return, if (with init statement and
 condition variable), for, range-for, while, do, switch/case/default, break,

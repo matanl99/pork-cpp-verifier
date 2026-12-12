@@ -40,8 +40,8 @@ int numbered(std::vector<int>& slots) { return (std::iota(slots.begin(), slots.e
 
 // A lambda taking the element by reference may write it: the count is a
 // write of the vector, next to a read of it.
-// rules: STN-21, STN-156
-// expect: not-stone: side effect inside expression
+// rules: STN-21, STN-156, STN-189
+// expect: not-stone: which may change the elements it is given (STN-189
 long reset_and_count(std::vector<int>& flags) {
   if (flags.empty()) return 0;
   return std::count_if(flags.begin(), flags.end(), [](int& f) { f = 0; return true; }) + flags[0];

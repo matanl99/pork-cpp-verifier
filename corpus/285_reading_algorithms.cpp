@@ -58,8 +58,8 @@ bool ranges_any(const H& h) { return std::ranges::any_of(h.s, [](const auto& v) 
 int accumulate(const H& h) { return std::accumulate(h.s.begin(), h.s.end(), 0); }
 
 // Predikatet skriver genom sin int&-parameter.
-// rules: STN-156
-// expect: not-stone: writable view through a const std::span<int>
+// rules: STN-156, STN-189
+// expect: not-stone: which may change the elements it is given (STN-189
 long writes_element(const H& h) {
   return std::count_if(h.s.begin(), h.s.end(), [](int& v) {
     v = 0;
@@ -68,8 +68,8 @@ long writes_element(const H& h) {
 }
 
 // En generisk lambda som härleder int&.
-// rules: STN-156
-// expect: not-stone: writable view through a const std::span<int>
+// rules: STN-156, STN-189
+// expect: not-stone: which may change the elements it is given (STN-189
 long generic_ref(const H& h) {
   return std::count_if(h.s.begin(), h.s.end(), [](auto& v) {
     v = 0;
