@@ -1572,7 +1572,22 @@ may write through one, are rejected: `std::copy(b, e, d)` with d in [b, e)
 violates [alg.copy] ("result is not in the range [first, last)"). A std
 free function with two or more iterator or pointer arguments and no line in
 summaries/std.txt is rejected (its roles are unknown), so a missing line
-makes the analysis stricter, never unsound. `sameAs(i,j)` says that
+makes the analysis stricter, never unsound.
+A function of the program may take std iterators by value
+(`template <class It> void my_sort(It first, It last)`): a parameter whose
+type is a std iterator class (it has iterator_category; a view is not
+one) is a position in the caller's object, as a local iterator. Inside the
+function, the parameters of one iterator type point into one object: the
+same root, so they may be compared, subtracted and given as a range, and
+everything reached through one may be what is reached through another.
+A caller shall give such arguments that point into the same object, by the
+rule above for a range (`my_sort(a.begin(), b.end())` is rejected:
+"the iterator arguments 1 and 2 of 'my_sort' are 'a[*]' and 'b[*]', which
+are not known to be the same object"); they are then a range, not two
+operands that may be the same object. An iterator parameter of a type no
+other parameter has is a position of its own, and another operand that may
+point into the same object is aliasing as before
+(`append_twice(v, v.begin())`). Returning an iterator stays rejected. `sameAs(i,j)` says that
 parameter j may be the same iterator as parameter i, and no other position
 in that object ([alg.transform]: "result may be equal to first1 or
 first2"); it holds only where both arguments are the same expression whose

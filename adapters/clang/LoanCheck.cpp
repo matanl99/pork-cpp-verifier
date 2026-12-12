@@ -363,6 +363,37 @@ bool isGslPointer(const CXXRecordDecl* rd) {
          stdFlatMapIterator(rd);
 }
 
+static bool stdIteratorParam(QualType t) {
+  if (t->isReferenceType()) return false;
+  const CXXRecordDecl* rd = t.getCanonicalType()->getAsCXXRecordDecl();
+  if (rd == nullptr || !rd->hasDefinition() || !isGslPointer(rd)) return false;
+  if (!rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation())) return false;
+  std::string n = rd->getQualifiedNameAsString();
+  if (!n.starts_with("std::") && !n.starts_with("__gnu_cxx::")) return false;
+  return !rd->lookup(&rd->getASTContext().Idents.get("iterator_category")).empty();
+}
+
+const ParmVarDecl* iteratorGroup(const FunctionDecl& fd, const ParmVarDecl* p) {
+  if (p == nullptr || !stdIteratorParam(p->getType())) return nullptr;
+  if (fd.getASTContext().getSourceManager().isInSystemHeader(fd.getLocation()) || inStd(fd)) return nullptr;
+  const ParmVarDecl* first = nullptr;
+  unsigned count = 0;
+  for (const ParmVarDecl* q : fd.parameters())
+    if (fd.getASTContext().hasSameType(q->getType().getCanonicalType().getUnqualifiedType(),
+                                       p->getType().getCanonicalType().getUnqualifiedType())) {
+      if (first == nullptr) first = q;
+      ++count;
+    }
+  return count >= 2 ? first : nullptr;
+}
+
+// a by-value parameter of a std iterator type (a std::vector or
+// std::string iterator, a flat_map iterator, ...) of a function of the
+// program, when another parameter has the same type: the first such
+// parameter, which all of them share as the object they point into (the
+// callers check that they do). Otherwise nullptr.
+const ParmVarDecl* iteratorGroup(const FunctionDecl& fd, const ParmVarDecl* p);
+
 bool inStd(const Decl& d) {
   for (const DeclContext* dc = d.getDeclContext(); dc != nullptr; dc = dc->getParent())
     // `extern "C++" { namespace std {` (libstdc++:s <cmath>/<math.h>
@@ -991,7 +1022,9 @@ class LoanChecker {
       } else if (types_.loanBearing(t)) {
         // Det ett lånebärande värde pekar på finns utanför funktionen.
         bool exclusive = !t->isPointerType() || !t->getPointeeType().isConstQualified();
-        s[p] = {issue({rootOf(p, Root::referent), {nullptr}}, exclusive)};
+        // iterator parameters of one type point into one object.
+        const ParmVarDecl* holder = iteratorGroup(fd_, p);
+        s[p] = {issue({rootOf(holder != nullptr ? holder : p, Root::referent), {nullptr}}, exclusive)};
       }
     }
     return s;
@@ -3497,6 +3530,27 @@ class LoanChecker {
     // lånebärande värden får överlappa (ett iteratorpar är ett intervall).
     for (std::size_t i = 0; i < refs.size(); ++i)
       for (std::size_t j = i + 1; j < refs.size(); ++j) {
+        // two iterator parameters of one type of the program's own
+        // function point into one object (the callee takes them so); the
+        // arguments must, and then they are a range, not an alias.
+        if (fd != nullptr && !inStd(*fd) && !sm_.isInSystemHeader(fd->getLocation()) && refs[i].loanSet && refs[j].loanSet && refs[i].operand >= firstArg &&
+            refs[j].operand >= firstArg) {
+          unsigned pi = static_cast<unsigned>(refs[i].operand - firstArg);
+          unsigned pj = static_cast<unsigned>(refs[j].operand - firstArg);
+          if (pi < fd->getNumParams() && pj < fd->getNumParams()) {
+            const ParmVarDecl* gi = iteratorGroup(*fd, fd->getParamDecl(pi));
+            if (gi != nullptr && gi == iteratorGroup(*fd, fd->getParamDecl(pj))) {
+              if (refs[i].places.empty() || refs[j].places.empty())
+                return fail(call, "the iterator arguments " + std::to_string(pi + 1) + " and " + std::to_string(pj + 1) +
+                                      " of '" + calleeName(fd) + "' must point into the same object");
+              if (auto d = differentObjects(refs[i].places, refs[j].places))
+                return fail(call, "the iterator arguments " + std::to_string(pi + 1) + " and " + std::to_string(pj + 1) +
+                                      " of '" + calleeName(fd) + "' are '" + d->first + "' and '" + d->second +
+                                      "', which are not known to be the same object");
+              continue;
+            }
+          }
+        }
         if (!refs[i].written && !refs[j].written) continue;
         if (refs[i].operand == refs[j].operand) continue;  // samma operand
         // a position in a range argument (positionIn), or its begin

@@ -1726,8 +1726,23 @@ class TypeRules {
       if (auto w = whyNotObject(pointee)) return head + *w;
       return head;
     }
+    // a std iterator by value (`template <class It> void
+    // my_sort(It first, It last)`): a position in the caller's object, as a
+    // local iterator. Iterator parameters of one type point into one object;
+    // the loan model has the callers show it.
+    if (stdIteratorType(t) && isLoanValue(t)) return std::nullopt;
     if (auto w = whyNotValue(t)) return head + *w;
     return std::nullopt;
+  }
+
+  // a std iterator class (it has iterator_category), not a view.
+  static bool stdIteratorType(QualType t) {
+    const CXXRecordDecl* rd = t.getCanonicalType()->getAsCXXRecordDecl();
+    if (rd == nullptr || !rd->hasDefinition() || !isGslPointerRecord(*rd)) return false;
+    if (!rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation())) return false;
+    std::string n = rd->getQualifiedNameAsString();
+    if (!n.starts_with("std::") && !n.starts_with("__gnu_cxx::")) return false;
+    return !rd->lookup(&rd->getASTContext().Idents.get("iterator_category")).empty();
   }
 
   // std::locale::facet or a facet of the library's (std::numpunct<char>):
