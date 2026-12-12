@@ -19,6 +19,11 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   dereference is: `It it{}; ++it;`, and `++` from `begin()` of a
   `std::array<T, 0>`. A stepped parameter is required non-null (STN-39,
   STN-89).
+- **`std::async` that shares nothing with its task.** A call of
+  `std::async` is Stone when the task gets only copies of value types
+  that borrow nothing, and the task itself touches no shared state: no
+  input or output, no virtual call, no hidden state in std functions.
+  The future must stay alone (STN-190).
 
 ### Silver
 

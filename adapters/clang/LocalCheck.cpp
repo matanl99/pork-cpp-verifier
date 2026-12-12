@@ -713,6 +713,38 @@ class TypeRules {
     return true;
   }
 
+  // STN-190: std::future<T> (libstdc++ declares it in std).
+  // libstdc++ declares wait() and valid() in its base std::__basic_future.
+  static bool isFutureRecord(const CXXRecordDecl* rd) {
+    const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(rd);
+    if (spec == nullptr) return false;
+    std::string n = spec->getSpecializedTemplate()->getQualifiedNameAsString();
+    return n == "std::future" || n == "std::__basic_future";
+  }
+  // STN-190: a type whose value may borrow (a pointer, a reference, a type
+  // marked [[gsl::Pointer]] such as std::span or an iterator), also inside a
+  // template argument or a field: the task would share what it borrows.
+  bool borrows(QualType t, int depth = 0) {
+    t = t.getCanonicalType();
+    if (depth > 8 || t->isPointerType() || t->isReferenceType() || t->isMemberPointerType()) return true;
+    if (const auto* a = t->getAsArrayTypeUnsafe()) return borrows(a->getElementType(), depth + 1);
+    const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+    if (rd == nullptr || !rd->hasDefinition()) return false;
+    rd = rd->getDefinition();
+    if (isGslPointerRecord(*rd)) return true;
+    if (const auto* s = dyn_cast<ClassTemplateSpecializationDecl>(rd))
+      for (QualType a : typeArguments(*s))  // a pack too: std::tuple<long*>
+        if (borrows(a, depth + 1)) return true;
+    if (!rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation())) {
+      for (const FieldDecl* f : rd->fields())
+        if (borrows(f->getType(), depth + 1)) return true;
+      for (const CXXBaseSpecifier& b : rd->bases())
+        if (borrows(b.getType(), depth + 1)) return true;
+    }
+    return false;
+  }
+  static bool isFutureType(QualType t) { return isFutureRecord(t.getCanonicalType()->getAsCXXRecordDecl()); }
+
   // a closure whose every capture is a copy of a value type (no
   // reference, no `this`) and whose call operator is const (not mutable): it
   // owns its state like a struct of those values, so it is a value type
@@ -1393,7 +1425,7 @@ class TypeRules {
     // En obetrodd std-mall: dess interna fält (`_M_t`) säger inget för
     // användaren. Domen är densamma, bara skälet pekar på trust-filen.
     if (std::optional<std::string> tmpl = untrustedStdTemplate(decl)) {
-      if (threadName(*tmpl)) return std::string(threadsNotSupported);
+      if (threadName(*tmpl)) return *tmpl == "std::future" ? why : std::string(threadsNotSupported);
       // Strömmar: en trust-rad hjälper inte (STN-170 godtar bara de tre
       // standardströmmarna och en std::ostream&-parameter), så tipset pekar dit.
       if (streamTemplate(*tmpl))
@@ -1449,6 +1481,25 @@ class TypeRules {
       // STN-71: en vy av en temporär array, aldrig en värdetyp (inte heller
       // med `type std::initializer_list` i trust-filen).
       if (tmpl == "std::initializer_list") return name + " is a view of a temporary array";
+      // STN-190: std::future<T> from std::async, T a value type or void. It
+      // is a value only on its own (a local, a return value, a temporary):
+      // inside another type (a container, a field, a capture) or default
+      // constructed it may hold no shared state, and get() is then undefined
+      // ([futures.unique.future]/3).
+      if ((tmpl == "std::future" || tmpl == "std::__basic_future") &&
+          decl.getASTContext().getSourceManager().isInSystemHeader(decl.getLocation())) {
+        if (inProgress_.size() > 1)
+          return name + " inside another type, where it may hold no shared state (STN-190)";
+        const TemplateArgumentList& args = spec->getTemplateArgs();
+        if (args.size() != 1 || args[0].getKind() != TemplateArgument::Type)
+          return name + " is not supported (STN-190)";
+        QualType r = args[0].getAsType();
+        if (!r->isVoidType())
+          if (auto w = whyNotValue(r)) return name + " of " + typeName(r) + ", which is not a value type" + *w;
+        if (borrows(r)) return name + " of " + typeName(r) + ", which may borrow (STN-190)";
+        assumed_.insert("type std::future");
+        return std::nullopt;
+      }
       // STN-88: delat ägande. enable_shared_from_this är aldrig en värdetyp.
       // std::shared_ptr<T> och std::weak_ptr<T> är delade ägare (en egen
       // kategori) när T är en värdetyp och inte en array: två vägar kan vara
@@ -1698,6 +1749,10 @@ class TypeRules {
   Reason paramReason(const ParmVarDecl& p) {
     QualType t = p.getType();
     std::string head = "parameter '" + p.getNameAsString() + "' has type " + typeName(t);
+    // STN-190: a std::future parameter may hold no shared state (the caller
+    // need not be Stone); only a local from std::async is known to.
+    if (isFutureType(t.getNonReferenceType()))
+      return head + ", which may hold no shared state (STN-190)";
     // a closure that captures by reference, as a parameter (value,
     // const& or forwarding reference): the caller counts the captures as
     // arguments of the call. Inside, the closure can only be called or passed
@@ -6099,9 +6154,14 @@ class Checker {
         !returnsLambdaArgument(e) && !types_.polymorphicValue(e->getType()) && !rootConstructs_.contains(e) && !rootName(e) &&
         !(e->isGLValue() && !types_.whyNotObject(e->getType())) && !isLoanValueExpr(e) &&
         !isOwnedArrayName(e) &&
-        !e->getType()->isNullPtrType())
+        !e->getType()->isNullPtrType()) {
+      // STN-190: say why a std::future is not allowed (its result type).
+      if (TypeRules::isFutureType(e->getType()))
+        if (auto w = types_.whyNotValue(e->getType()); w && !w->empty())
+          return "expression of type " + types_.typeName(e->getType()) + *w;
       return std::string("expression of type ") + types_.typeName(e->getType()) + " (" +
              e->getStmtClassName() + ")";
+    }
 
     if (const auto* ce = dyn_cast<CXXConstructExpr>(e)) {
       if (auto r = polymorphicCopy(*ce)) return r;
@@ -6400,6 +6460,21 @@ class Checker {
                                                 c->getDirectCallee()->getQualifiedNameAsString() == "std::visit")
       return visit(*c, effectHere);
     if (const Expr* a = moveArg(e)) return movedFrom(e, a);
+    // STN-190: get() empties a std::future (valid() is false after it, and
+    // another get() is undefined, [futures.unique.future]/3): like
+    // std::move(f), f shall not be used after it until it is assigned again.
+    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(e);
+        mc != nullptr && mc->getMethodDecl() != nullptr && mc->getMethodDecl()->getNameAsString() == "get" &&
+        TypeRules::isFutureType(mc->getImplicitObjectArgument()->getType()))
+      if (std::optional<Path> p = pathOf(mc->getImplicitObjectArgument())) {
+        std::string moved = "std::move(" + p->text + ")";
+        if (auto r = movedFrom(e, mc->getImplicitObjectArgument())) {
+          std::string s = *r;
+          for (std::size_t at; (at = s.find(moved)) != std::string::npos;) s.replace(at, moved.size(), p->text + ".get()");
+          for (std::size_t at; (at = s.find("std::move")) != std::string::npos;) s.replace(at, 9, "get()");
+          return s + " (STN-190)";
+        }
+      }
     // a user-defined literal (`"abc"s`, `10ms`, `1.5_km`) is a call of
     // its literal operator, checked as one.
     if (isa<CXXMemberCallExpr, CXXOperatorCallExpr, UserDefinedLiteral>(e) ||
@@ -7256,6 +7331,201 @@ class Checker {
     return std::nullopt;
   }
 
+  // STN-190: std::async(f, args...) or std::async(policy, f, args...) that
+  // shares nothing with the task: f is a function of the program (by name)
+  // or a lambda expression whose captures are copies of value types and that
+  // is not mutable, every argument is a value type (copied in the calling
+  // thread, [futures.async]/3.1: no std::ref, std::cref, pointer, view or
+  // iterator), and the result is a value type or void. tasks: the functions
+  // that run in the other thread.
+  Reason asyncCall(const CallExpr& call, std::vector<std::pair<const FunctionDecl*, std::string>>& tasks) {
+    unsigned i = 0;
+    if (call.getNumArgs() > 0) {
+      QualType p = call.getArg(0)->getType().getCanonicalType().getUnqualifiedType();
+      if (const auto* et = p->getAs<EnumType>(); et != nullptr && et->getDecl()->getQualifiedNameAsString() == "std::launch")
+        i = 1;
+    }
+    if (i >= call.getNumArgs()) return std::string("std::async without a function (STN-190)");
+    const Expr* f = call.getArg(i);
+    std::string who;                     // the callable, as messages name it
+    std::vector<QualType> copied;        // types whose special members run in the task's thread
+    // F&& binds a function lvalue without decay: `std::async(sum, v)`.
+    const FunctionDecl* named = functionName(f);
+    if (const auto* dr = dyn_cast<DeclRefExpr>(f->IgnoreParenImpCasts()); named == nullptr && dr != nullptr)
+      if (const auto* fd = dyn_cast<FunctionDecl>(dr->getDecl());
+          fd != nullptr && !(isa<CXXMethodDecl>(fd) && cast<CXXMethodDecl>(fd)->isInstance()))
+        named = fd;
+    if (named != nullptr) {
+      if (inSystemHeader(*named)) return "calls std::async with the std function '" + displayName(*named) + "' (STN-190)";
+      who = "'" + named->getNameAsString() + "'";
+      tasks.emplace_back(named, who);
+      // The stored copy initializes the parameter in the task's thread: a
+      // converting constructor of the parameter's type may run there.
+      for (const ParmVarDecl* p : named->parameters()) copied.push_back(p->getType().getNonReferenceType());
+      if (!named->getReturnType()->isVoidType()) copied.push_back(named->getReturnType().getNonReferenceType());
+    } else if (const LambdaExpr* le = lambdaArgument(f)) {
+      const CXXRecordDecl* cls = le->getLambdaClass();
+      if (!types_.valueClosure(*cls))
+        return std::string("calls std::async with a lambda that captures by reference, captures this or a type "
+                           "that is not a value type, or is mutable: the task would share it (STN-190)");
+      for (const FieldDecl* fd : cls->fields())
+        if (types_.borrows(fd->getType()))
+          return "calls std::async with a lambda that captures a " + types_.typeName(fd->getType()) +
+                 ", which borrows: the task would share what it borrows (STN-190)";
+      std::string shown = "'lambda at line " +
+                          std::to_string(cls->getASTContext().getSourceManager().getPresumedLineNumber(cls->getLocation())) + "'";
+      who = shown;
+      // The closure is moved into the shared state and destroyed in the
+      // task's thread, with every capture.
+      for (const FieldDecl* fd : cls->fields()) copied.push_back(fd->getType());
+      std::vector<const CXXMethodDecl*> ops;
+      if (const FunctionTemplateDecl* tmpl = cls->getDependentLambdaCallOperator()) {
+        for (const FunctionDecl* s : tmpl->specializations())
+          if (const auto* m = dyn_cast<CXXMethodDecl>(s)) ops.push_back(m);
+      } else if (const CXXMethodDecl* op = cls->getLambdaCallOperator()) {
+        ops.push_back(op);
+      }
+      if (ops.empty()) return std::string("calls std::async with a lambda without an instantiated call operator (STN-190)");
+      // The body is checked as part of this function; what it calls runs in
+      // the other thread: std there is checked here, the program's own
+      // functions transitively where the verdicts are known (Classify).
+      for (const CXXMethodDecl* op : ops) {
+        // A default argument is evaluated where std::async's invoke calls the
+        // lambda, in the task's thread, and is no part of the body.
+        for (const ParmVarDecl* p : op->parameters())
+          if (p->hasDefaultArg())
+            return "calls std::async with " + shown + ", which has a default argument for '" +
+                   p->getNameAsString() + "', evaluated in the task's thread (STN-190)";
+        // As for a named function: the stored copies initialize the call
+        // operator's parameters in the task's thread (a converting
+        // constructor may run there), and the result is moved from there.
+        for (const ParmVarDecl* p : op->parameters()) copied.push_back(p->getType().getNonReferenceType());
+        if (!op->getReturnType()->isVoidType()) copied.push_back(op->getReturnType().getNonReferenceType());
+        const LambdaBody& body = lambdaBody(*op);
+        if (body.reason) return "in lambda argument: " + *body.reason;
+        for (const auto& [key, c] : body.callees) {
+          if (key.starts_with(kAsyncPrefix) || key.starts_with(kOrderPrefix)) continue;
+          bool leaf = !key.starts_with("c:") || c.qualifiedName.starts_with("std::") ||
+                      c.qualifiedName.starts_with("__gnu_cxx::") || c.qualifiedName.find(' ') != std::string::npos;
+          if (leaf) {
+            if (auto r = asyncLeafProblem(key, c))
+              return "calls std::async with " + shown + ", which runs in another thread and " + *r + " (STN-190)";
+          } else {
+            tasks.emplace_back(nullptr, shown + "|" + key);
+          }
+        }
+      }
+    } else {
+      return std::string("calls std::async with something other than the name of a function or a lambda "
+                         "expression (STN-190)");
+    }
+    for (unsigned j = i + 1; j < call.getNumArgs(); ++j) {
+      const Expr* a = call.getArg(j);
+      QualType at = a->getType().getNonReferenceType().getUnqualifiedType();
+      if (const CXXRecordDecl* rd = at->getAsCXXRecordDecl();
+          rd != nullptr && rd->getQualifiedNameAsString() == "std::reference_wrapper")
+        return "calls std::async with " + sourceOf(a) + ", which shares it with the task (STN-190)";
+      if (auto w = types_.whyNotValue(at))
+        return "calls std::async with the argument " + sourceOf(a) + " of type " + types_.typeName(at) +
+               ", which is not a value type" + *w + " (STN-190)";
+      if (types_.borrows(at))
+        return "calls std::async with the argument " + sourceOf(a) + " of type " + types_.typeName(at) +
+               ", which borrows: the task would share what it borrows (STN-190)";
+      copied.push_back(at);
+    }
+    // The result is moved into the shared state in the task's thread.
+    if (const auto* fs = dyn_cast_or_null<ClassTemplateSpecializationDecl>(call.getType()->getAsCXXRecordDecl());
+        fs != nullptr && fs->getTemplateArgs().size() == 1 && fs->getTemplateArgs()[0].getKind() == TemplateArgument::Type &&
+        !fs->getTemplateArgs()[0].getAsType()->isVoidType())
+      copied.push_back(fs->getTemplateArgs()[0].getAsType().getNonReferenceType());
+    // The copies are moved (or converted) and destroyed in the task's thread:
+    // the program's constructors, destructors and conversion functions of
+    // those types, through fields, bases and template arguments, are tasks too.
+    std::set<const CXXRecordDecl*> seen;
+    Reason bad;
+    std::function<void(QualType, int)> special;
+    // An expression evaluated in the task's thread (a default member
+    // initializer, a default argument): the program's functions it calls are
+    // tasks, std there is checked here, and a lambda in it is not followed.
+    std::function<void(const Expr*, const std::string&)> evaluatedInTask = [&](const Expr* e,
+                                                                               const std::string& what) {
+      std::function<void(const Stmt*)> walk = [&](const Stmt* s) {
+        if (s == nullptr || bad) return;
+        if (isa<LambdaExpr>(s)) {
+          bad = "calls std::async with " + who + ", whose thread evaluates " + what +
+                ", which holds a lambda (STN-190)";
+          return;
+        }
+        const FunctionDecl* fn = nullptr;
+        if (const auto* c = dyn_cast<CallExpr>(s)) fn = c->getDirectCallee();
+        else if (const auto* c = dyn_cast<CXXConstructExpr>(s)) fn = c->getConstructor();
+        if (fn != nullptr) {
+          if (inSystemHeader(*fn)) {
+            Callee c{displayName(*fn), trustName(*fn), true, ""};
+            if (auto r = asyncLeafProblem(usrOf(*fn), c))
+              bad = "calls std::async with " + who + ", whose thread evaluates " + what + ", which " + *r + " (STN-190)";
+          } else if (!fn->isImplicit() && !fn->isDefaulted()) {
+            const FunctionDecl* def = fn->getDefinition() != nullptr ? fn->getDefinition() : fn;
+            tasks.emplace_back(def, who + " (whose thread evaluates " + what + ")");
+          }
+          if (const auto* ctor = dyn_cast<CXXConstructorDecl>(fn)) special(types_.context().getCanonicalTagType(ctor->getParent()), 1);
+        }
+        if (const auto* d = dyn_cast<CXXDefaultArgExpr>(s)) walk(d->getExpr());
+        if (const auto* d = dyn_cast<CXXDefaultInitExpr>(s)) walk(d->getExpr());
+        for (const Stmt* c : s->children()) walk(c);
+      };
+      walk(e);
+    };
+    special = [&](QualType ty, int depth) {
+      ty = ty.getCanonicalType();
+      if (depth > 8) return;
+      if (const auto* arr = ty->getAsArrayTypeUnsafe()) return special(arr->getElementType(), depth + 1);
+      const CXXRecordDecl* rd = ty->getAsCXXRecordDecl();
+      if (rd == nullptr || !rd->hasDefinition()) return;
+      rd = rd->getDefinition();
+      if (!seen.insert(rd).second) return;
+      if (const auto* s = dyn_cast<ClassTemplateSpecializationDecl>(rd))
+        for (QualType a : typeArguments(*s)) special(a, depth + 1);  // a pack too: std::tuple<int, M>
+      if (rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation())) return;
+      std::string of = " (whose thread runs '";
+      // An implicit or defaulted special member is made of the members' and
+      // bases' ones (followed below) and the fields' default member
+      // initializers (walked below).
+      auto add = [&](const FunctionDecl* m) {
+        if (m == nullptr || m->isImplicit() || m->isDefaulted()) return;
+        const FunctionDecl* def = m->getDefinition() != nullptr ? m->getDefinition() : m;
+        tasks.emplace_back(def, who + of + displayName(*def) + "')");
+        for (const ParmVarDecl* p : def->parameters())  // a default argument is evaluated there too
+          if (p->hasDefaultArg() && !p->hasUninstantiatedDefaultArg() && !p->hasUnparsedDefaultArg())
+            evaluatedInTask(p->getDefaultArg(), "a default argument of '" + displayName(*def) + "'");
+      };
+      for (const CXXConstructorDecl* c : rd->ctors()) add(c);
+      for (const Decl* d : rd->decls())
+        if (const auto* ft = dyn_cast<FunctionTemplateDecl>(d))
+          for (const FunctionDecl* s : ft->specializations())
+            // A specialization that overload resolution only declared is
+            // never called: not used, implicit, without a body. One that is
+            // used stays, with or without a body here (`extern template`
+            // keeps the body in another translation unit).
+            if (isa<CXXConstructorDecl, CXXConversionDecl>(s) &&
+                (s->isDefined() || s->isUsed() || s->getTemplateSpecializationKind() != TSK_ImplicitInstantiation))
+              add(s);
+      add(rd->getDestructor());
+      for (const CXXMethodDecl* m : rd->methods())
+        if (isa<CXXConversionDecl>(m)) add(m);
+      for (const FieldDecl* fd : rd->fields()) {
+        // `long v = side();`: run by any constructor that does not set v,
+        // an implicit, defaulted or inherited one too.
+        if (const Expr* init = fd->getInClassInitializer())
+          evaluatedInTask(init, "the initializer of '" + fd->getNameAsString() + "'");
+        special(fd->getType(), depth + 1);
+      }
+      for (const CXXBaseSpecifier& b : rd->bases()) special(b.getType(), depth + 1);
+    };
+    for (QualType ty : copied) special(ty, 0);
+    return bad;
+  }
+
   Reason recordCallee(const FunctionDecl& callee, bool dispatch = false) {
     // remove_prefix(n) and remove_suffix(n) of
     // std::basic_string_view and of a view type (STN-173), and a member of a
@@ -7328,6 +7598,35 @@ class Checker {
         callees_.emplace(std::string(kNoOverridePrefix) + u, Callee{displayName(callee), trustName(callee), true, ""});
     if (dispatch) {
       callees_.emplace(std::string(kDispatchPrefix) + usr, Callee{displayName(callee), "dispatch " + trustName(callee), true, ""});
+      return std::nullopt;
+    }
+    // STN-190: std::async in the form that shares nothing with the task, and
+    // the members of std::future that such a call needs.
+    if (trustName(callee) == "std::async") {
+      const CallExpr* call = currentCall(callee);
+      if (call == nullptr) return std::string("std::async other than in a call (STN-190)");
+      std::vector<std::pair<const FunctionDecl*, std::string>> tasks;
+      if (auto r = asyncCall(*call, tasks)) return r;
+      for (const auto& [task, shown] : tasks) {
+        // A lambda's task is what its body calls of the program ("shown|usr").
+        std::string u = task != nullptr ? usrOf(*task) : shown.substr(shown.find('|') + 1);
+        std::string s = task != nullptr ? shown : shown.substr(0, shown.find('|'));
+        if (!u.empty()) callees_.emplace(std::string(kAsyncPrefix) + u, Callee{s, "std::async task", true, ""});
+      }
+      Callee called{displayName(callee), "std::async", true, ""};
+      called.at = callSite();
+      callees_.emplace(usr, called);
+      return recordUserCode(callee);
+    }
+    if (const auto* m = dyn_cast<CXXMethodDecl>(&callee);
+        m != nullptr && inSystemHeader(*m) && TypeRules::isFutureRecord(m->getParent())) {
+      if (const auto* ctor = dyn_cast<CXXConstructorDecl>(m); ctor != nullptr && !ctor->isMoveConstructor())
+        return std::string("a std::future that std::async did not make holds no shared state (STN-190)");
+      std::string n = m->getNameAsString();
+      bool known = isa<CXXConstructorDecl>(m) || isa<CXXDestructorDecl>(m) || n == "get" || n == "wait" ||
+                   n == "valid" || (n == "operator=" && m->isMoveAssignmentOperator());
+      if (!known) return "calls std::future::" + n + " (" + std::string(threadsNotSupported) + ")";
+      callees_.emplace(usr, Callee{displayName(callee), "std::future::" + n, true, ""});
       return std::nullopt;
     }
     // STN-170: utskrifter redovisas som `output std::println` (som `output
@@ -7730,6 +8029,10 @@ class Checker {
       // Args&&, but format a value that std's own formatter handles (a scalar,
       // a string) by reading it: `std::cout << std::format("{}", x) << '\n'`.
       if (m == Mode::mutRef && formatOutput(*c.callee) && formattable(c.args[i])) m = Mode::constRef;
+      // STN-190: std::async copies an lvalue argument (decay-copy in the
+      // calling thread, [futures.async]/3.1) and never writes it; an xvalue
+      // (std::move) is moved from, which STN-57 checks.
+      if (m == Mode::mutRef && trustName(*c.callee) == "std::async" && c.args[i]->isLValue()) m = Mode::constRef;
       uses.push_back({c.args[i], m});
     }
     return uses;
@@ -8254,7 +8557,15 @@ class Checker {
     // before it returns (count_if(b, e, is_even)) is a lambda without
     // captures that calls the function: the function is a callee. A pointer
     // in a variable or parameter is an indirect call and stays rejected.
-    if (const FunctionDecl* named = functionName(argument)) {
+    const FunctionDecl* named = functionName(argument);
+    // STN-190: std::async takes F&&, which binds a function lvalue without
+    // decay; asyncCall has checked the form.
+    if (const auto* dr = dyn_cast<DeclRefExpr>(argument->IgnoreParens());
+        named == nullptr && dr != nullptr && trustName(*c.callee) == "std::async")
+      if (const auto* fd = dyn_cast<FunctionDecl>(dr->getDecl());
+          fd != nullptr && !(isa<CXXMethodDecl>(fd) && cast<CXXMethodDecl>(fd)->isInstance()))
+        named = fd;
+    if (named != nullptr) {
       if (!inSystemHeader(*c.callee)) return std::string("function name as an argument of a user function");
       if (auto r = callsNow(*c.callee)) return r;
       // the std function calls it with arguments Stone does not see.
@@ -9867,6 +10178,8 @@ class Checker {
 
     for (std::size_t i = 0; i < uses.size(); ++i) {
       if (uses[i].mode != Mode::mutRef || temporary(uses[i])) continue;
+      // STN-190: a function bound to F&& (`std::async(sum, v)`) is no place.
+      if (uses[i].e != nullptr && uses[i].e->getType()->isFunctionType()) continue;
       // a standard stream for a stream parameter is no place in the
       // program's data (its assumption is recorded at the argument).
       if (uses[i].e != nullptr &&
@@ -10135,16 +10448,22 @@ class Checker {
   struct LambdaBody {
     Reason reason;
     std::set<const VarDecl*> written;  // fångade variabler som kroppen skriver till
+    std::map<std::string, Callee> callees;  // STN-190: what the body calls (also in the function's)
   };
 
   // Kroppen granskas en gång per instans av operator(), som en egen funktion.
   const LambdaBody& lambdaBody(const CXXMethodDecl& op) {
+    const LambdaBody& b = checkLambdaBody(op);
+    callees_.insert(b.callees.begin(), b.callees.end());
+    return b;
+  }
+  const LambdaBody& checkLambdaBody(const CXXMethodDecl& op) {
     if (auto it = lambdaBodies_->find(&op); it != lambdaBodies_->end()) return it->second;
     // a lambda that reaches its own operator() again (a generic lambda
     // applied to itself, `self(self, k)`) is recursion through a parameter:
     // rejected, not followed.
     if (activeLambdas_->count(&op) != 0) {
-      static const LambdaBody recursive{Reason{"lambda calls itself through a parameter"}, {}};
+      static const LambdaBody recursive{Reason{"lambda calls itself through a parameter"}, {}, {}};
       return recursive;
     }
     struct Active {
@@ -10164,7 +10483,7 @@ class Checker {
     for (const ParmVarDecl* p : op.parameters())
       if (!out.reason) out.reason = types_.paramReason(*p);
     if (!out.reason) {
-      Checker inner(types_, callees_, out.written);
+      Checker inner(types_, out.callees, out.written);
       inner.recordEffects(effects_);
       inner.activeLambdas_ = activeLambdas_;
       inner.lambdaBodies_ = lambdaBodies_;  // lambdas returning lambdas, checked once
@@ -10228,6 +10547,8 @@ class Checker {
   Reason callsNow(const FunctionDecl& callee) const {
     std::string name = trustName(callee);
     // STN-169 före STN-79: utan trust-post är skälet att trådar inte stöds.
+    // STN-190: the lambda of a std::async call; recordCallee checks the form.
+    if (name == "std::async" && currentCall(callee) != nullptr) return std::nullopt;
     if (threadName(name) && !types_.trustsFunction(name)) return std::string(threadsNotSupported);
     bool policy = callee.getNumParams() > 0 && executionPolicy(callee.getParamDecl(0)->getType());
     if (!policy && types_.callsNow(name)) return std::nullopt;

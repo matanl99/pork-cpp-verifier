@@ -32,6 +32,11 @@ inline constexpr std::string_view kFilesystemKey = "filesystem:";
 // ([alg.sorting]). The key is kOrderPrefix + the usr of the function that
 // compares; the assumption names it, and Silver proves the order on it.
 inline constexpr std::string_view kOrderPrefix = "order:";
+// STN-190: the function that std::async runs as a task (a function of the
+// program or a lambda's call operator). The key is kAsyncPrefix + its usr.
+// It runs in another thread, so everything it reaches transitively shall be
+// code of the program or std, without output, dispatch or std's shared state.
+inline constexpr std::string_view kAsyncPrefix = "async:";
 
 struct Callee {
   std::string name;           // med templateargument, för utskrift: "std::clamp<float>"
@@ -46,6 +51,47 @@ struct Callee {
                               // av antagandena, med standardens alias ("std::string")
   std::string at{};           // första anropets plats, "fil:rad", för meddelanden ("" = okänd)
 };
+
+// STN-190: std functions that read or write state shared by every thread
+// (a hidden static buffer, the C locale, the environment, the random state,
+// the program's exit). A task of std::async shall not reach them.
+inline bool sharedStateStd(const std::string& qn) {
+  static const char* const names[] = {
+      "rand", "srand", "strtok", "setlocale", "localeconv", "localtime", "gmtime", "ctime", "asctime",
+      "getenv", "setenv", "putenv", "unsetenv", "tmpnam", "mblen", "mbtowc", "wctomb", "mbrlen", "mbrtowc",
+      "wcrtomb", "strerror", "signal", "raise", "exit", "quick_exit", "abort", "atexit", "at_quick_exit",
+      "system", "srandom", "random", "drand48", "srand48", "lrand48"};
+  std::string n = qn.starts_with("std::") ? qn.substr(5) : qn;
+  for (const char* s : names)
+    if (n == s) return true;
+  return qn.starts_with("std::locale") || qn.starts_with("std::random_device");
+}
+
+// STN-190: a call that changes the C or C++ global locale.
+inline bool changesLocale(const std::string& qn) {
+  return qn == "setlocale" || qn == "std::setlocale" || qn == "std::locale::global" || qn == "_wsetlocale";
+}
+
+// STN-190: what is wrong when a task of std::async calls c, which has no
+// definition in the analysed sources (std, a trusted function, an
+// assumption): input or output, a virtual call, the filesystem, std's shared
+// state, or a function trusted outside std. `name` is how to show it.
+inline std::optional<std::string> asyncLeafProblem(const std::string& key, const Callee& c) {
+  const std::string& q = c.qualifiedName;
+  if (key.starts_with(kDispatchPrefix))
+    return "makes a virtual call ('" + c.name + "'), which may reach any override";
+  if (key.starts_with(kNoOverridePrefix) || key.starts_with(kFilesystemKey))
+    return "calls '" + c.name + "', which reaches state shared by every thread";
+  if (q.starts_with("output ") || q.starts_with("input ")) return "does input or output ('" + q.substr(q.find(' ') + 1) + "')";
+  if (q.starts_with("precondition ") || q.starts_with("throws ") || q.starts_with("strict weak order ") ||
+      q == "std::async task")
+    return std::nullopt;
+  if (!q.starts_with("std::") && !q.starts_with("__gnu_cxx::"))
+    return "calls '" + c.name + "', which has no definition in the analysed sources (a trusted function may reach "
+           "state shared by every thread)";
+  if (sharedStateStd(q)) return "calls '" + c.name + "', which uses state shared by every thread";
+  return std::nullopt;
+}
 
 // Aliasfrågor mellan en port och dess implementationer (STN-55), som inte går
 // att avgöra i en TU: implementationerna kan ligga i andra. Typer anges med

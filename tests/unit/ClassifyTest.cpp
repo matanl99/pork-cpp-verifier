@@ -304,3 +304,63 @@ TEST(Classify, WideOutputNextToUnknownFileIsNotStone) {
   EXPECT_EQ(v.at("usr:e").kind, Verdict::Kind::notStone);
   EXPECT_NE(v.at("usr:e").reason.find("writes bytes to stderr (fprintf)"), std::string::npos);
 }
+
+// STN-190: a task of std::async is followed transitively: the program's own
+// functions, then what has no definition (std, output, a trust file).
+namespace {
+FunctionFacts startsTask(const std::string& name, const std::string& task) {
+  FunctionFacts f = fn(name);
+  f.callees.emplace(std::string(pork::kAsyncPrefix) + "usr:" + task, Callee{"'" + task + "'", "std::async task", true});
+  f.callees.emplace("usr:std::async", Callee{"std::async", "std::async", true});
+  return f;
+}
+}  // namespace
+
+TEST(Classify, AsyncTaskOfStdOnlyIsStone) {
+  FunctionFacts task = fn("work");
+  task.callees.emplace("usr:std::vector::size", Callee{"std::vector::size", "std::vector::size", true});
+  auto v = run({startsTask("a", "work"), task});
+  EXPECT_EQ(v.at("usr:a").kind, Verdict::Kind::stone);
+  EXPECT_TRUE(v.at("usr:a").assumptions.contains("std::async"));
+  EXPECT_FALSE(v.at("usr:a").assumptions.contains("std::async task"));
+}
+
+TEST(Classify, AsyncTaskReachingOutputIsNotStone) {
+  FunctionFacts leaf = fn("say");
+  leaf.callees.emplace("usr:out", Callee{"std::cout", "output std::cout", true});
+  auto v = run({startsTask("a", "work"), fn("work", {"say"}), leaf});
+  EXPECT_EQ(v.at("usr:work").kind, Verdict::Kind::stone);  // only the task is the problem
+  EXPECT_EQ(v.at("usr:a"), Verdict::notStone("calls std::async with 'work', which runs in another thread and does "
+                                              "input or output ('std::cout') (STN-190)"));
+}
+
+TEST(Classify, AsyncTaskReachingTrustFileOrSharedStdIsNotStone) {
+  TrustList trust;
+  trust.names.insert("ext");
+  auto v = run({startsTask("a", "work"), fn("work", {"ext"})}, trust);
+  EXPECT_EQ(v.at("usr:work").kind, Verdict::Kind::stone);
+  EXPECT_EQ(v.at("usr:a").kind, Verdict::Kind::notStone);
+  EXPECT_NE(v.at("usr:a").reason.find("calls 'ext', which has no definition"), std::string::npos);
+  FunctionFacts dice = fn("dice");
+  dice.callees.emplace("usr:rand", Callee{"rand", "std::rand", true});
+  auto w = run({startsTask("b", "dice"), dice});
+  EXPECT_EQ(w.at("usr:b"), Verdict::notStone("calls std::async with 'dice', which runs in another thread and calls "
+                                              "'rand', which uses state shared by every thread (STN-190)"));
+}
+
+TEST(Classify, AsyncTaskThatIsNotStoneIsNamed) {
+  auto v = run({startsTask("a", "work"), fn("work", {}, "uses global")});
+  EXPECT_EQ(v.at("usr:a").kind, Verdict::Kind::notStone);
+}
+
+TEST(Classify, AsyncWhileTheProgramChangesTheLocaleIsNotStone) {
+  FunctionFacts init = fn("init");
+  init.callees.emplace("usr:setlocale", Callee{"setlocale", "std::setlocale", true});
+  TrustList trust;
+  trust.names.insert("std::setlocale");
+  auto v = run({startsTask("a", "work"), fn("work"), init}, trust);
+  EXPECT_EQ(v.at("usr:init").kind, Verdict::Kind::stone);
+  EXPECT_EQ(v.at("usr:a").kind, Verdict::Kind::notStone);
+  EXPECT_NE(v.at("usr:a").reason.find("changes the locale with std::setlocale"), std::string::npos);
+  EXPECT_EQ(run({startsTask("b", "work"), fn("work")}).at("usr:b").kind, Verdict::Kind::stone);
+}

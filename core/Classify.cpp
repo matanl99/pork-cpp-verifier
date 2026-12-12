@@ -107,7 +107,7 @@ std::set<std::string> hiddenWriters(const FactsMap& facts, const TrustList& trus
       for (const auto& [calleeUsr, callee] : f.callees) {
         // an assumption about a comparator, not a call (the std
         // function that calls it is the callee).
-        if (calleeUsr.starts_with(kOrderPrefix)) continue;
+        if (calleeUsr.starts_with(kOrderPrefix) || calleeUsr.starts_with(kAsyncPrefix)) continue;
         bool writes = calleeUsr.starts_with(kDispatchPrefix) ||
                       (facts.contains(calleeUsr) ? out.contains(calleeUsr) : writesHiddenWithoutDefinition(callee, trust));
         if (writes) {
@@ -137,12 +137,62 @@ std::vector<std::string> allocationReplacements(const FactsMap& facts) {
   return out;
 }
 
+// STN-190: what is wrong with the task of a std::async call: the function
+// itself (not Stone) or anything it reaches transitively.
+static Reason asyncTaskProblem(const FactsMap& facts, const std::map<std::string, Verdict>& v,
+                               const std::string& task, const std::string& shown) {
+  std::string head = "calls std::async with " + shown + ", which runs in another thread and ";
+  std::set<std::string> seen;
+  std::vector<std::string> todo{task};
+  while (!todo.empty()) {
+    std::string u = todo.back();
+    todo.pop_back();
+    if (!seen.insert(u).second) continue;
+    auto f = facts.find(u);
+    if (f == facts.end())
+      return head + (u == task ? "has" : "calls a function that has") +
+             " no definition in the analysed sources (a trusted function may reach state shared by every thread) (STN-190)";
+    if (auto it = v.find(u); it != v.end() && it->second.kind == Kind::notStone)
+      return head + (u == task ? "is" : "calls '" + f->second.name + "', which is") + " not stone (STN-190)";
+    if (auto it = v.find(u); it != v.end() && it->second.kind == Kind::trusted)
+      return head + "calls '" + f->second.name + "', trusted with pork::trusted (STN-190)";
+    for (const auto& [cu, c] : f->second.callees) {
+      if (cu.starts_with(kAsyncPrefix)) continue;  // its own task, checked where it is started
+      if (cu.starts_with(kOrderPrefix)) {  // a lambda comparator's body is in this function's callees
+        if (facts.contains(cu.substr(kOrderPrefix.size()))) todo.push_back(cu.substr(kOrderPrefix.size()));
+        continue;
+      }
+      if (facts.contains(cu)) {
+        todo.push_back(cu);
+        continue;
+      }
+      if (auto r = asyncLeafProblem(cu, c)) return head + *r + " (STN-190)";
+    }
+  }
+  return std::nullopt;
+}
+
 std::vector<CalleeProblem> problemsOf(const FactsMap& facts, const TrustList& trust, const Implementations& impl,
                                       const std::vector<std::string>& hiddenCode,
                                       const std::vector<std::string>& replacements,
                                       const std::map<std::string, Verdict>& v, const std::string& calleeUsr,
                                       const Callee& callee) {
   std::vector<CalleeProblem> out;
+  if (calleeUsr.starts_with(kAsyncPrefix)) {
+    // [clocale.data.races]: setlocale may race with every function that
+    // reads the locale, in any thread. If the program changes the locale
+    // anywhere, no task is started.
+    for (const auto& [usr, f] : facts)
+      for (const auto& [cu, c] : f.callees)
+        if (changesLocale(c.qualifiedName))
+          return {{"calls std::async while '" + f.name + "' (" + f.file + ":" + std::to_string(f.line) +
+                       ") changes the locale with " + c.qualifiedName +
+                       ", which every thread reads ([clocale.data.races]) (STN-190)",
+                   ""}};
+    std::string task = calleeUsr.substr(kAsyncPrefix.size());
+    if (Reason r = asyncTaskProblem(facts, v, task, callee.name)) return {{*r, facts.contains(task) ? task : ""}};
+    return {};
+  }
   for (const std::string& target : dispatchTargets(impl, calleeUsr))
     if (v.at(target).kind == Kind::notStone)
       out.push_back({"dispatches to non-stone '" + facts.at(target).name + "'", target});
@@ -334,6 +384,7 @@ void collectAssumptions(const FactsMap& facts, const TrustList& trust, const Imp
       if (v.at(usr).kind != Kind::stone) continue;
       std::set<std::string> found = f.assumedTypes;
       for (const auto& [calleeUsr, callee] : f.callees) {
+        if (calleeUsr.starts_with(kAsyncPrefix)) continue;  // STN-190: the task is also an ordinary callee
         for (const std::string& target : dispatchTargets(impl, calleeUsr)) {
           const Verdict& t = v.at(target);
           if (t.kind == Kind::trusted) found.insert(facts.at(target).name);

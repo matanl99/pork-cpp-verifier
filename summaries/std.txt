@@ -571,6 +571,13 @@ orders std::ranges::max_element std::ranges::minmax_element std::ranges::clamp
 orders std::ranges::lexicographical_compare std::ranges::next_permutation
 orders std::ranges::prev_permutation
 
+# --- std::async (STN-190) ---------------------------------------------------
+# [futures.async]/3.1: the function and the arguments are copied (decay-copy)
+# in the calling thread, and the future refers to a shared state that holds
+# the result: it borrows nothing from the arguments. STN-190 allows only
+# arguments of value types (no std::ref, std::cref), so nothing is shared.
+free std::async : reads
+
 # --- Callables that shall only read (STN-189) ----------------------
 # `reads`: std functions whose callable arguments shall not modify the
 # elements they are given. [algorithms.requirements]: a Predicate or

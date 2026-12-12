@@ -3139,11 +3139,69 @@ not check code outside the analysis that calls Stone functions from several
 threads, or from a signal handler. A trusted function (STN-24) is trusted
 to be safe to call, not to run user code after it returns or in another
 thread (STN-79). A call to, or a type from, std::thread, std::jthread,
-std::async or std::future that the trust file does not cover is rejected
+std::async or std::future that the trust file does not cover, outside the
+form STN-190 allows, is rejected
 with `threads are not supported (STN-169)`, not with a hint to trust it;
 this reason comes before STN-79 for the same call. An OpenMP directive is
 rejected (STN-13; with `-fopenmp` it is a statement of its own, without it
 the pragma is ignored and the code is sequential).
+
+STN-190  std::async that shares nothing  [allows]
+A call `std::async(f, args...)` or `std::async(policy, f, args...)`, policy
+of type std::launch, shall be allowed when the task shares nothing with the
+calling thread ([futures.async]/3.1: f and the arguments are copied in the
+calling thread before the task starts, whatever the policy):
+(a) f is the name of a function of the program (not a member function) or a
+    lambda expression whose captures are all copies of value types that
+    borrow nothing, with a const call operator (not mutable) and no default
+    argument (it is evaluated in the task's thread). Any other
+    callable is rejected (`calls std::async with something other than the
+    name of a function or a lambda expression`);
+(b) every argument after f is a value type that borrows nothing: no
+    std::ref or std::cref (`calls std::async with std::ref(a), which shares
+    it with the task`), no pointer, reference, std::span, string view,
+    iterator or other type marked [[gsl::Pointer]], also inside a template
+    argument (each element of a pack: std::tuple<long*> borrows) or a
+    field;
+(c) the task, and everything it reaches transitively, is Stone code of the
+    program or std without state shared by every thread: no input or
+    output, no virtual call, no filesystem, no function trusted outside std
+    (a trust file, pork::trusted), and none of std's functions on hidden
+    shared state (rand, strtok, setlocale, localtime, getenv, exit, ...).
+    The first such call is named: `calls std::async with 'noisy', which
+    runs in another thread and does input or output ('std::cout')`.
+    The copies are moved into the task's parameters, the closure and the
+    result into the shared state, and destroyed, in the task's thread: the
+    program's constructors, destructors and conversion functions of the
+    parameter types, the argument types, the captures and the result type,
+    through fields, bases and template arguments (each element of a pack:
+    std::tuple<int, M>, std::variant<int, M>), are part of the task
+    (`calls std::async with 'take' (whose thread runs 'Counted::Counted'),
+    which ...`). An implicit, defaulted or inherited one is made of those of
+    the members and bases and of the fields' default member initializers,
+    which are evaluated in the task's thread, as are the default arguments
+    of those constructors: the calls in them are part of the task too, and
+    one that holds a lambda is rejected;
+(d) the result std::future<R> has R void or a value type that borrows
+    nothing;
+(e) no analysed function changes the locale (std::setlocale,
+    std::locale::global): that may race with every function that reads it,
+    in any thread ([clocale.data.races]), so then no std::async call is
+    Stone (`calls std::async while 'init' (main.cpp:4) changes the locale
+    with std::setlocale, which every thread reads`).
+std::future<R> is then a value type, and only on its own: a local variable,
+a return value or a temporary. Inside another type (a container, a field, a
+capture), as a parameter, or made other than by std::async or a move (a
+default constructor) it may hold no shared state, where get() is undefined
+([futures.unique.future]/3), and is rejected. get(), wait(), valid(), the
+move constructor, move assignment and the destructor are allowed; share(),
+wait_for(), wait_until() and std::shared_future stay rejected (STN-169).
+get() empties the future: like std::move(f) (STN-57, STN-96), f shall not be
+used after f.get() until it is assigned again (`'f' is used after f.get()`).
+Two get() in one expression are two calls with side effects (STN-21).
+The verdict names `std::async` and `std::future::get` as assumptions: that
+the thread can be started (otherwise std::system_error) and that an
+exception from the task is the one get() rethrows.
 
 STN-170  Formatted output  [allows]
 std::format, std::print and std::println are trusted (STN-24, the built-in

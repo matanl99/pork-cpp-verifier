@@ -508,7 +508,15 @@ class Types {
       active.erase(rd);
       return memo_[rd] = false;
     }
-    if (isGslPointer(rd)) {
+    // STN-190: a std::future refers to a shared state that holds the result
+    // and the task's own copies ([futures.async]/3.1); it borrows only what
+    // its result type does (LocalCheck allows only value types).
+    bool future = rd->getQualifiedNameAsString() == "std::future" &&
+                  rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation());
+    if (future) {
+      if (const auto* s = dyn_cast<ClassTemplateSpecializationDecl>(rd))
+        for (QualType a : typeArguments(*s)) result = result || (!a->isVoidType() && loanBearing(a, active));
+    } else if (isGslPointer(rd)) {
       result = true;
     } else if (isGslOwner(rd) || storesAlternatives(rd)) {
       // En behållare äger sina element; den bär lån om elementen gör det.
