@@ -860,6 +860,11 @@ Exit-koder: 0 = inga brutna krav, 1 = minst ett brutet krav, 2 = analysen kunde 
   `string_view`-fält, korpus 125). I Silver: `{size, const T* data}`, från en vektor pekar `data`
   in i vektorns array; i harnessen en egen array med N element. Se `corpus/17_span.cpp`,
   `corpus/29_silver_span.cpp` och `adapters/clang/Span.hpp`.
+- `std::span<T>` (skrivbara element, SLV-129): samma modell utan `const`, så en skrivning
+  genom spanen ändrar källan. Ett steg som tar `std::span<T, N>` och en loop som ger det
+  `out.subspan(k).first<N>()` bevisas för alla storlekar på `out` (SLV-125): skriv
+  utdata i delar så, i stället för `std::vector<T>&` plus en position. Se
+  `corpus/580_silver_writable_span.cpp`.
 - `(void)f(x)` som sats är samma som `f(x)`.
 - Range-for bara över en `std::vector` som är en väg. Behållaren är lånad under hela
   loopen (ingen `push_back` i den); `T&`-variabeln är ett element. I Silver en indexloop.

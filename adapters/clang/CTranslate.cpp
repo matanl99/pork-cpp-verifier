@@ -813,8 +813,16 @@ class Translator {
           harness += "  __CPROVER_assume(" + h + ".size " +
                      (extent ? "== " + std::to_string(*extent) + "ul" : "<= " + inputBound()) + ");\n";
         } else {
-          // An object has at most PTRDIFF_MAX bytes.
+          // An object has at most PTRDIFF_MAX bytes. The data is an
+          // object of that size, which the provers keep symbolic (an array
+          // in a struct would be flattened), so a step may also write in a
+          // part far from the start. The fuzzer runs the program: it keeps
+          // the array of the model and looks for findings among sizes up to it.
           harness += "  __CPROVER_assume(" + h + ".size <= 9223372036854775807ul / sizeof(" + ect + "));\n";
+          out_.decls.emplace_back("proto:malloc", "void *malloc(unsigned long);\n");
+          harness += "#ifdef PORK_FUZZ_H\n  __CPROVER_assume(" + h + ".size <= " + bound() + ");\n#else\n  " + h +
+                     ".data = (" + ect + " *)malloc(" + h + ".size * sizeof(" + ect + "));\n  __CPROVER_assume(" + h +
+                     ".data != 0);\n#endif\n";
           out_.assumptions.insert("std::span size <= PTRDIFF_MAX / element size");
         }
         // SLV-67: en span med fast storlek har exakt N element (inget antagande);
@@ -1088,6 +1096,13 @@ class Translator {
       }
       for (unsigned i = 0; i < fd_.getNumParams(); ++i) {
         const ParmVarDecl* p = fd_.getParamDecl(i);
+        // the elements of a std::span<T> parameter get new values, as
+        // the object behind a T&: the function may have written them.
+        if (const auto* ss = silverSpanSpec(p->getType().getNonReferenceType()); ss != nullptr && writableSpan(*ss)) {
+          TRY(h, havocSpan(*ss, pointers_.contains(p) ? "(*" + varName(*p, i) + ")" : varName(*p, i)));
+          c += h;
+          continue;
+        }
         // SLV-50: objektet bakom en T* som inte är null får nya värden.
         if (p->getType()->isPointerType()) {
           QualType pointee = p->getType()->getPointeeType();
@@ -1350,6 +1365,10 @@ class Translator {
       bool output = t->isReferenceType() && !t->getPointeeType().isConstant(ctx_);
       std::string a = "pork_a" + std::to_string(i), b = "pork_b" + std::to_string(i);
       const auto* oracleSpan = silverSpanSpec(t.getNonReferenceType());
+      if (oracleSpan != nullptr && writableSpan(*oracleSpan)) {  // an output the oracle does not compare yet
+        out_.oracleWhy = "writable std::span '" + path + "'";
+        return;
+      }
       if (oracleSpan != nullptr || viewSpec(t) != nullptr) {
         std::string k = "pork_q" + std::to_string(++loops_);
         auto v = sameValue(oracleSpan != nullptr ? spanElement(*oracleSpan) : ctx_.CharTy, a + ".data[" + k + "]",
@@ -4052,7 +4071,8 @@ class Translator {
       return fail(recordName(spec) + " with extent " + std::to_string(*n) + " above --vector-bound + --vector-growth");
     TRY(et, cType(spanElement(spec)));
     types_.insert(name);
-    out_.decls.emplace_back(name, name + " {\n  unsigned long size;\n  const " + et + " *data;\n};\n");
+    out_.decls.emplace_back(name, name + " {\n  unsigned long size;\n  " + (writableSpan(spec) ? "" : "const ") + et +
+                                      " *data;\n};\n");
     return name;
   }
 
@@ -4093,7 +4113,7 @@ class Translator {
     std::string member = memberName(md);
     bool named = silverSpanParam(object) != nullptr || silverSpanLocal(object) != nullptr;
     if (!named && silverSpanSpec(object->getType()) == nullptr)
-      return fail("std::span::" + member + " on something else than a span of const elements");
+      return fail("std::span::" + member + " on something else than a span");
     // SLV-120: a part of a large owned array. The whole span exists only in
     // this call; the part it gives is a span like any other, so it has at
     // most --vector-bound elements (the size every proof of a span assumes).
@@ -8159,6 +8179,29 @@ class Translator {
     if (viewSpec(c.getType()) != nullptr) return viewConstruct(c);
     if (silverSpanSpec(c.getType()) != nullptr) {
       if (const Expr* src = spanSource(&c, ctx_)) return spanFrom(c.getType(), src);
+      // a span from a std::vector that is a path points into its data
+      // (also std::span<T>, whose writes then change the vector), and a span
+      // parameter or local becomes a span of const elements or of dynamic
+      // extent with the same data.
+      if (c.getNumArgs() == 1) {
+        const auto* to = silverSpanSpec(c.getType());
+        const Expr* src = c.getArg(0)->IgnoreParenImpCasts();
+        if (isStdVectorOf(src->getType(), spanElement(*to), ctx_) && isPath(src) && !spanExtent(*to)) {
+          TRY(t, cType(c.getType()));
+          TRY(v, expr(src));
+          return "((" + t + "){" + v + ".size, " + v + ".data})";
+        }
+        const Expr* arg = c.getArg(0);
+        if (const auto* from = silverSpanSpec(arg->getType());
+            from != nullptr && (silverSpanParam(arg) != nullptr || silverSpanLocal(arg) != nullptr) &&
+            ctx_.hasSameUnqualifiedType(spanElement(*from), spanElement(*to)) && (writableSpan(*from) || !writableSpan(*to)) &&
+            (!spanExtent(*to) || spanExtent(*to) == spanExtent(*from))) {
+          if (ctx_.hasSameUnqualifiedType(arg->getType(), c.getType())) return expr(arg);
+          TRY(t, cType(c.getType()));
+          TRY(v, expr(arg));
+          return "((" + t + "){" + v + ".size, " + v + ".data})";
+        }
+      }
       // SLV-96: kopia av en annan lokal span (`u = t`), till samma typ eller
       // till dynamisk storlek. Källan skapades bara på sätten i SLV-96, så
       // size <= gränsen gäller också för kopian, och Stone håller det den
@@ -9120,6 +9163,7 @@ class Translator {
     const ParmVarDecl* stateParam = nullptr;          // step's parameter for st
     std::vector<const ParmVarDecl*> writtenParams;    // step's parameters for written
     bool dataWritten = false;                         // data among written (keepsSize)
+    bool partWritten = false;                         // the part is a std::span<T>
   };
 
   // A counting field: an integer field f of the state (or the state itself,
@@ -9397,6 +9441,11 @@ class Translator {
       QualType pt = param->getType();
       const Expr* a = ind.call->getArg(i);
       if (pt->isPointerType() || pt->isRValueReferenceType()) return false;
+      // a std::span<T> argument only as the part of data: the round
+      // writes the elements of the part.
+      const auto* writablePart = silverSpanSpec(pt.getNonReferenceType());
+      if (writablePart != nullptr && !writableSpan(*writablePart)) writablePart = nullptr;
+      if (writablePart != nullptr && (k == nullptr || inductionPart(a, *k, ind.width) == nullptr)) return false;
       if (pt->isLValueReferenceType() && !pt->getPointeeType().isConstQualified()) {
         const auto* d = dyn_cast<DeclRefExpr>(a->IgnoreParenImpCasts());
         const auto* v = d != nullptr ? dyn_cast<VarDecl>(d->getDecl()) : nullptr;
@@ -9424,6 +9473,7 @@ class Translator {
       } else if (const DeclRefExpr* d = k != nullptr ? inductionPart(a, *k, ind.width) : nullptr;
                  d != nullptr && ind.fits && d->getDecl() == ind.data && silverSpanSpec(pt.getNonReferenceType()) != nullptr) {
         ind.partData = d;
+        ind.partWritten = writablePart != nullptr;
         ++parts;
       } else if (const auto* d = dyn_cast<DeclRefExpr>(stripped(a)); d != nullptr && isa<VarDecl>(d->getDecl())) {
         read.insert(d->getDecl());
@@ -9715,6 +9765,13 @@ class Translator {
     for (const DeclRefExpr* w : ind.written) {
       TRY(target, expr(w));
       TRY(h, havocInto(w->getType().getNonReferenceType(), target, true));
+      havoc += h;
+    }
+    // earlier rounds wrote parts of data. A span of any size (sizeOnly)
+    // needs nothing: the body never reads its elements, they are any values.
+    if (ind.partWritten && !sizeOnly(*cast<ParmVarDecl>(ind.data))) {
+      TRY(target, expr(ind.partData));
+      TRY(h, havocSpan(*silverSpanSpec(ind.data->getType().getNonReferenceType()), target));
       havoc += h;
     }
     return havoc;
@@ -10731,6 +10788,22 @@ class Translator {
     return false;
   }
 
+  // new values for the elements of a std::span<T> (at most the model's
+  // capacity of them: a span has at most that many, SLV-67).
+  Text havocSpan(const ClassTemplateSpecializationDecl& spec, const std::string& target) {
+    QualType et = spanElement(spec);
+    TRY(ect, cType(et));
+    std::string k = "pork_hk" + std::to_string(++loops_), h = "pork_h" + std::to_string(loops_);
+    std::string check;
+    if (!spanExtent(spec))
+      check = "__CPROVER_assert(" + target + ".size <= " + bound() + ", " +
+              quoted("a std::span<T> whose elements get new values has at most --vector-bound + --vector-growth elements") +
+              ");\n";
+    return check + "for (unsigned long " + k + " = 0; " + k + " < " + target + ".size && " + k + " < " + bound() + "; ++" + k +
+           ") {\n  " + ect + " " + h + " = " + nondet(ect) + ";\n" + assumeValid(et, h) + "  " + target + ".data[" + k +
+           "] = " + h + ";\n}\n";
+  }
+
   Text havocInto(QualType t, const std::string& target, bool writable) {
     t = t.getCanonicalType().getUnqualifiedType();
     const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
@@ -10777,6 +10850,10 @@ class Translator {
     std::string plist = md.isConst() ? it : it + "*";
     for (const ParmVarDecl* p : md.parameters()) {
       QualType t = p->getType();
+      // the implementation may write through a std::span<T>; the havoc
+      // below covers references only.
+      if (const auto* ss = silverSpanSpec(t.getNonReferenceType()); ss != nullptr && writableSpan(*ss))
+        return fail("dispatching call with a std::span<T> parameter (not translated yet)");
       bool pointer = viaPointer(t, &md);
       if (const auto* ref = t->getAs<LValueReferenceType>()) t = ref->getPointeeType();
       TRY(ct, cType(t));

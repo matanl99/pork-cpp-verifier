@@ -1440,7 +1440,8 @@ parameter for data; a std::array keeps its size by its type and needs no
 contract; the round then writes elements and the condition
 stays), x as a span when it is an array, other variables and integer constants read
 as values or const&, and at most one part data.subspan(k).first<M>() or
-data.subspan(k, M) of a std::span parameter (only with k + M <= size()).
+data.subspan(k, M) of a std::span parameter (only with k + M <= size();
+a part of a std::span<T> is written, SLV-129).
 The precondition of step is the loop invariant: it is checked at the start
 of every round (by the call; at K0 that is the base case), a round that
 starts from any k (any element x) and state where the condition and the
@@ -1553,3 +1554,27 @@ stone`. The level is still silver; the bound is a fact about the proof, not
 a level between Bronze and Silver. A function whose bounded type is only a
 local vector, or whose precondition pins a size below the bound, is also
 said to be bounded: pork does not tell those apart.
+
+SLV-129  Writable spans
+A std::span<T> or std::span<T, N> (elements that may be written) shall be
+translated as a std::span<const T> (SLV-26, SLV-67): `{size, data}` with
+data pointing at the source, so that a write through it is a write to the
+source. It shall be made from a std::vector<T> that is a path, from an
+owned array (SLV-68) or as a part of another span (subspan, first, last),
+and it becomes a std::span<const T>, or a span of dynamic extent, with the
+same data. The contract version of a function (SLV-18) shall give the
+elements of its std::span<T> parameters new values, as it does to the object
+behind a T&; a span of dynamic extent there shall have at most
+--vector-bound + --vector-growth elements, the finding `a std::span<T>
+whose elements get new values has at most --vector-bound +
+--vector-growth elements`. In an induction loop (SLV-125) a std::span<T>
+argument is allowed only as the part of data: the round then writes
+elements of data, so a round that starts by a jump gives the elements of
+data new values first, unless data is a span of any size (its elements
+are never read, so they are any values already). The data of a span
+parameter of any size shall be an object of exactly size elements, which
+the provers keep symbolic: a part far from the start can be written. The
+fuzzer runs the program, so there it keeps the model's array and sizes up
+to it. A dispatching call (SLV-34) with a std::span<T> parameter is
+declined: `dispatching call with a std::span<T> parameter (not translated
+yet)`; so is a std::span<T> parameter in the runtime oracle.

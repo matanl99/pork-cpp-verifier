@@ -33,7 +33,8 @@ inline const clang::ClassTemplateSpecializationDecl* constSpanSpec(clang::QualTy
 }
 
 // SLV-67: std::span<const T, N> med vilken storlek som helst (bara Silver;
-// Stone och constSpanSpec gäller den dynamiska), annars nullptr.
+// Stone och constSpanSpec gäller den dynamiska), annars nullptr. Also
+// std::span<T, N>, whose elements may be written (writableSpan).
 inline const clang::ClassTemplateSpecializationDecl* silverSpanSpec(clang::QualType t) {
   using namespace clang;
   if (t.isNull()) return nullptr;
@@ -43,8 +44,12 @@ inline const clang::ClassTemplateSpecializationDecl* silverSpanSpec(clang::QualT
   const TemplateArgumentList& args = spec->getTemplateArgs();
   if (args.size() != 2 || args[0].getKind() != TemplateArgument::Type || args[1].getKind() != TemplateArgument::Integral)
     return nullptr;
-  if (!args[0].getAsType().isConstQualified()) return nullptr;
   return spec;
+}
+
+// a std::span whose elements may be written (std::span<T>, not <const T>).
+inline bool writableSpan(const clang::ClassTemplateSpecializationDecl& spec) {
+  return !spec.getTemplateArgs()[0].getAsType().isConstQualified();
 }
 
 // Den fasta storleken N, eller nullopt för dynamic_extent.
