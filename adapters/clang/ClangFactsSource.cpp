@@ -1211,6 +1211,18 @@ class Consumer : public SemaConsumer {
         compiler_(compiler), names_(names) {}
   void InitializeSema(Sema& sema) override { sema_ = &sema; }
   void ForgetSema() override { sema_ = nullptr; }
+  // SLV-19: queue the invariant of a specialization as soon as the class is
+  // instantiated. Sema instantiates what is queued at the end of the unit,
+  // before it looks for unused functions, so a helper that only the
+  // invariant calls counts as used (-Wunused-function), as with an explicit
+  // instantiation. instantiateInvariants stays for what is not queued here.
+  void HandleTagDeclDefinition(TagDecl* d) override {
+    auto* rd = dyn_cast<ClassTemplateSpecializationDecl>(d);
+    if (sema_ == nullptr || rd == nullptr || rd->isDependentContext()) return;
+    for (CXXMethodDecl* m : rd->methods())
+      if (!m->hasBody() && m->getTemplateInstantiationPattern() != nullptr && hasAnnotation(*m, "pork::invariant"))
+        sema_->PendingInstantiations.emplace_back(m, m->getLocation());
+  }
   void HandleTranslationUnit(ASTContext& ctx) override {
     // Efter ett kompileringsfel är AST:n ofullständig (typer saknas): den
     // analyseras inte, och körningen slutar med "compilation failed".
