@@ -8911,6 +8911,54 @@ std::optional<std::set<std::string>> fieldsAssumptions(const std::set<const Fiel
 
 }  // namespace
 
+// STN-184: an attribute on any declaration of fd that promises the compiler
+// something about fd or its callers, which it optimizes on and Stone does not
+// check (`const` reads through a reference, `nonnull` drops a null test).
+// Only attributes written in the source: the compiler marks builtins
+// (`__builtin_expect` is `const`) itself.
+static std::optional<std::string> promiseAttribute(const FunctionDecl& fd) {
+  if (fd.getBuiltinID() != 0) return std::nullopt;
+  auto written = [](const Decl& d) -> std::optional<std::string> {
+    for (const Attr* a : d.attrs()) {
+      if (a->isImplicit()) continue;
+      if (isa<ConstAttr>(a)) return "const";
+      if (isa<PureAttr>(a)) return "pure";
+      if (isa<NonNullAttr>(a)) return "nonnull";
+      if (isa<ReturnsNonNullAttr>(a)) return "returns_nonnull";
+      if (isa<AssumeAlignedAttr>(a)) return "assume_aligned";
+      if (isa<AllocAlignAttr>(a)) return "alloc_align";
+      if (isa<AllocSizeAttr>(a)) return "alloc_size";
+      if (isa<RestrictAttr>(a)) return "malloc";
+    }
+    return std::nullopt;
+  };
+  for (const FunctionDecl* r : fd.redecls()) {
+    if (auto w = written(*r)) return w;
+    for (const ParmVarDecl* p : r->parameters())
+      if (auto w = written(*p)) return w;
+  }
+  return std::nullopt;
+}
+
+// STN-184: a call to a function in the project that promises one of them,
+// also one pork does not see the body of: `nonnull` is a requirement on the
+// caller, the others a promise the caller's code is compiled on.
+static std::optional<std::string> promisingCallee(const FunctionDecl& fd) {
+  struct Finder : RecursiveASTVisitor<Finder> {
+    std::optional<std::string> out;
+    bool shouldVisitImplicitCode() const { return true; }
+    bool VisitCallExpr(CallExpr* c) {
+      const FunctionDecl* f = c->getDirectCallee();
+      if (out || f == nullptr || f->getASTContext().getSourceManager().isInSystemHeader(f->getLocation()))
+        return true;
+      if (auto a = promiseAttribute(*f)) out = "calls '" + f->getQualifiedNameAsString() + "', declared " + *a;
+      return true;
+    }
+  } finder;
+  if (fd.getBody() != nullptr) finder.TraverseStmt(const_cast<Stmt*>(fd.getBody()));
+  return finder.out;
+}
+
 Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
                      std::map<std::string, Callee>& callees,
                      std::set<std::string>& assumedTypes,
@@ -8960,6 +9008,10 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
     return all == nullptr;
   };
   TypeRules types(fd.getASTContext(), trust, assumedTypes, summaries);
+  if (auto a = promiseAttribute(fd))
+    if (stop("attribute '" + *a + "' promises the compiler what Stone does not check (STN-184)")) return first;
+  if (auto c = promisingCallee(fd))
+    if (stop(*c + ", which promises the compiler what Stone does not check (STN-184)")) return first;
   if (const auto* md = dyn_cast<CXXMethodDecl>(&fd)) {
     Reason mr = types.methodReason(*md);
     if (mr && selfUse != SelfUse::unknown)

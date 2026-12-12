@@ -193,6 +193,19 @@ body and still may not read the array (STN-66). Silver translates such a
 constructor as written; an element not filled would be a value the prover
 does not know, so no proof rests on it.
 
+STN-184  Attributes that promise the compiler something
+A function shall not be Stone when any declaration of it has an attribute
+that promises the compiler something it may optimize on and Stone does not
+check: `const`, `pure`, `nonnull` (on the function or a parameter),
+`returns_nonnull`, `assume_aligned`, `alloc_align`, `alloc_size` or
+`malloc` (as `__attribute__((...))` or `[[gnu::...]]`). Nor shall a function
+that calls a function declared in the project with one of them, also one
+pork does not see the body of: `nonnull` is a requirement on the caller,
+and the others promise what the caller's code is compiled on. A broken
+promise is no error that a sanitizer sees but a wrong result at -O2 (`const`
+reading through a reference: the second call gives the first call's
+value; `nonnull`: the null test in the body is dropped).
+
 STN-8  Conversion functions
 A user-provided conversion function shall be analysed as a member function
 (STN-7), and each conversion that uses it, explicit (`static_cast<int>(v)`)
