@@ -619,9 +619,19 @@ class Builder {
   // Posten vars standardinitierare evalueras under en initieringslista (B1).
   const RecordDecl* listRecord_ = nullptr;
 
-  // `*p`, `p->f` eller `p[i]` där p är en pekare (inte this, inte en
-  // namngiven array som omvandlats till pekare, inte kompilatorns egna
-  // range-for-pekare).
+  // `o->` on a std::optional: the call of operator->, like `*o` a call that
+  // reads o (and gives access to the value in o). The pointer it gives points
+  // into o, nowhere else.
+  static bool optionalArrow(const Expr* e) {
+    const auto* oc = dyn_cast<CXXOperatorCallExpr>(e->IgnoreParenImpCasts());
+    if (oc == nullptr || oc->getOperator() != OO_Arrow || oc->getNumArgs() != 1) return false;
+    const auto* rd = oc->getArg(0)->getType().getNonReferenceType()->getAsCXXRecordDecl();
+    return rd != nullptr && rd->isInStdNamespace() && rd->getName() == "optional";
+  }
+
+  // `*p`, `p->f` or `p[i]` where p is a pointer (not this, not a named array
+  // decayed to a pointer, not the compiler's own range-for pointers, not
+  // `o->` on a std::optional).
   bool readsThroughPointer(const Expr* e) const {
     const Expr* base = nullptr;
     if (const auto* u = dyn_cast<UnaryOperator>(e); u != nullptr && u->getOpcode() == UO_Deref) base = u->getSubExpr();
@@ -632,7 +642,7 @@ class Builder {
         c != nullptr && c->getCastKind() == CK_ArrayToPointerDecay)
       return false;
     base = base->IgnoreParenImpCasts();
-    if (isa<CXXThisExpr>(base)) return false;
+    if (isa<CXXThisExpr>(base) || optionalArrow(base)) return false;
     if (const auto* dr = dyn_cast<DeclRefExpr>(base))
       if (const auto* vd = dyn_cast<VarDecl>(dr->getDecl()); vd != nullptr && rangeIterator(vd)) return false;
     return base->getType()->isPointerType();
@@ -1384,7 +1394,7 @@ class Builder {
       FlowValues self = eval(object);
       // q->get(): metoden läser objektet q pekar på nu, inte bara pekaren
       // (hål före 2026-12-05: `x.v = b; return q->get();` räknades bara som q).
-      if (arrow && !isa<CXXThisExpr>(object->IgnoreParenImpCasts())) {
+      if (arrow && !isa<CXXThisExpr>(object->IgnoreParenImpCasts()) && !optionalArrow(object)) {
         const auto* dr = dyn_cast<DeclRefExpr>(object->IgnoreParenImpCasts());
         const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
         auto targets = vd != nullptr ? pointerTargets(vd) : std::nullopt;
