@@ -1,8 +1,11 @@
 // STN-170: the format manipulators that set or clear flags of the stream,
 // std::setbase and std::(re)setiosflags, std::quoted of a string, and a
-// std::filesystem::path (written as std::quoted(p.string())).
+// std::filesystem::path (written as std::quoted(p.string())), a std::bitset and
+// a std::complex of a floating-point type.
 // std-trust: builtin
 
+#include <bitset>
+#include <complex>
 #include <filesystem>
 #include <iomanip>
 #include <iostream>
@@ -31,6 +34,19 @@ void quote(const std::string& s) {
 // rules: STN-170, STN-174
 // expect: stone: assuming output std::cout
 void show_path(const std::filesystem::path& p) { std::cout << p << '\n'; }
+
+// rules: STN-170
+// expect: stone: assuming output std::cout
+void show_bits(unsigned x) { std::cout << std::bitset<8>(x) << '\n'; }
+
+// rules: STN-170
+// expect: stone: assuming output std::cout
+void show_complex(const std::complex<double>& z) { std::cout << z << '\n'; }
+
+// A complex of int is unspecified ([complex.numbers.general]).
+// rules: STN-170
+// expect: not-stone: inserts a value of type const std::complex<int> into std::cout
+void show_complex_int(const std::complex<int>& z) { std::cout << z << '\n'; }
 
 // The pointer may lack its terminator.
 // rules: STN-170

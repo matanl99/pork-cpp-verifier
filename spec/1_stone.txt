@@ -2692,7 +2692,9 @@ names are excepted from STN-22 here), when each operator<< is std's and
 each inserted value is a scalar other than a pointer or an enumeration, an
 ordinary string or character literal, a literal choice, a std::string or
 std::string_view of char, a std::filesystem::path (STN-174; written as
-std::quoted(p.string()), [fs.path.io]), one of the manipulators std::endl,
+std::quoted(p.string()), [fs.path.io]), a std::bitset (its bits as '0' and
+'1', [bitset.operators]), a std::complex of float, double or long double
+(`(re,im)`, [complex.ops]), one of the manipulators std::endl,
 std::flush, std::ends, std::hex, std::dec, std::oct, std::boolalpha,
 std::noboolalpha, std::fixed, std::scientific, std::hexfloat,
 std::defaultfloat, std::left, std::right, std::internal, std::showbase,

@@ -2918,6 +2918,15 @@ class Checker {
     const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(t->getAsCXXRecordDecl());
     if (spec == nullptr || spec->getTemplateArgs().size() == 0) return false;
     std::string name = spec->getSpecializedTemplate()->getQualifiedNameAsString();
+    bool system = spec->getASTContext().getSourceManager().isInSystemHeader(spec->getLocation());
+    // [bitset.operators]: the bits as characters '0' and '1'.
+    if (name == "std::bitset" && system) return true;
+    // [complex.ops]: "(re,im)" with the stream's flags; only for float,
+    // double and long double, so no code of the program's own runs.
+    if (name == "std::complex" && system) {
+      const TemplateArgument& v = spec->getTemplateArgs()[0];
+      return v.getKind() == TemplateArgument::Type && v.getAsType()->isRealFloatingType();
+    }
     if (name != "std::basic_string" && name != "std::basic_string_view") return false;
     const TemplateArgument& ch = spec->getTemplateArgs()[0];
     return ch.getKind() == TemplateArgument::Type && ch.getAsType()->isSpecificBuiltinType(BuiltinType::Char_S);
@@ -3181,7 +3190,8 @@ class Checker {
                            "the program's own, or the same as the output's)");
       if (!insertable(a))
         return "inserts a value of type " + a->getType().getNonReferenceType().getAsString() + " into " + c.stream +
-               " (STN-170: only scalars, std::string, std::string_view, literals and manipulators)";
+               " (STN-170: only scalars, std::string, std::string_view, literals, manipulators, std::filesystem::path, "
+               "std::bitset and std::complex of a floating-point type)";
       if (literalChoice(a)) {
         if (auto r = choiceConditions(a)) return r;
         continue;
