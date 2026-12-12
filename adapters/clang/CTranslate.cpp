@@ -2182,6 +2182,8 @@ class Translator {
   bool unusedPointer(const FieldDecl* f) {
     if (f == nullptr) return false;
     if (sharedSpec(f->getType())) return true;  // SLV-118
+    // std::from_chars_result::ptr has its own model.
+    if (fromCharsResult(ctx_.getCanonicalTagType(f->getParent()))) return false;
     return f->getType()->isPointerType() && !owning_.owning(f);
   }
 
