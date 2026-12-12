@@ -61,6 +61,7 @@ struct CompilerCode {
   struct Use {
     SourceLocation at;  // expansionsplatsen
     std::string where, macro, name;
+    bool directive = false;  // in a preprocessor directive (`#if __GNUC__`)
   };
   std::vector<Use> uses;  // makron definierade i en grupp, där de används
   // STN-182: every definition of a macro in a group, the branches not taken
@@ -135,12 +136,12 @@ class CompilerMacros : public PPCallbacks {
     if (const IdentifierInfo* id = name.getIdentifierInfo(); id != nullptr && compilerMacro(id->getName()) && project(at)) {
       PresumedLoc p = sm_.getPresumedLoc(at);
       out_.uses.push_back({at, std::string(p.getFilename()) + ":" + std::to_string(p.getLine()), id->getName().str(),
-                           id->getName().str()});
+                           id->getName().str(), inDirective(at)});
       return;
     }
     auto it = defined_.find(md.getMacroInfo());
     if (it == defined_.end()) return;
-    out_.uses.push_back({at, it->second.where, it->second.macro, it->second.name});
+    out_.uses.push_back({at, it->second.where, it->second.macro, it->second.name, inDirective(at)});
   }
   // CF3: ett namn som definieras eller tas bort i en kompilatorgrupp, tagen
   // eller överhoppad, är självt kompilatorberoende: villkor på det är
@@ -179,6 +180,27 @@ class CompilerMacros : public PPCallbacks {
       }
       if (eol == llvm::StringRef::npos) break;
       i = eol + 1;
+    }
+  }
+
+  // The place is on a directive's line, or a continuation of one.
+  bool inDirective(SourceLocation at) const {
+    if (at.isInvalid() || at.isMacroID()) return false;
+    bool bad = false;
+    llvm::StringRef buf = sm_.getBufferData(sm_.getFileID(at), &bad);
+    if (bad) return false;
+    std::size_t i = sm_.getFileOffset(at);
+    while (true) {
+      std::size_t start = buf.rfind('\n', i == 0 ? 0 : i - 1);
+      start = start == llvm::StringRef::npos ? 0 : start + 1;
+      llvm::StringRef line = buf.slice(start, buf.find('\n', start)).ltrim();
+      if (line.starts_with("#")) return true;
+      // The line before ends with a backslash: the same logical line.
+      if (start < 2) return false;
+      std::size_t prevEnd = start - 1;  // '\n'
+      if (prevEnd > 0 && buf[prevEnd - 1] == '\r') --prevEnd;
+      if (prevEnd == 0 || buf[prevEnd - 1] != '\\') return false;
+      i = prevEnd - 1;
     }
   }
 
@@ -306,15 +328,29 @@ class CompilerDependence : public RecursiveASTVisitor<CompilerDependence> {
     SourceLocation b = sm_.getExpansionLoc(r.getBegin()), e = sm_.getExpansionLoc(r.getEnd());
     if (const CompilerCode::Group* g = code_.groupAt(sm_, b))
       if (auto r = keep(said(*g, "is written in"))) return r;
-    if (sm_.getFileID(b) == sm_.getFileID(e)) {
-      FileID f = sm_.getFileID(b);
-      unsigned lo = sm_.getFileOffset(b), hi = sm_.getFileOffset(e);
+    // Every declaration of the function, from the end of what comes before
+    // it: attributes and an empty macro stand before the declaration's range,
+    // and a declaration in a header may carry attributes the definition has.
+    const FunctionDecl* base = fd.getTemplateInstantiationPattern();
+    if (base == nullptr) base = &fd;
+    for (const FunctionDecl* d : base->redecls()) {
+      SourceRange dr = d->getSourceRange();
+      SourceLocation db = sm_.getExpansionLoc(dr.getBegin()), de = sm_.getExpansionLoc(dr.getEnd());
+      if (db.isInvalid() || sm_.isInSystemHeader(db) || sm_.getFileID(db) != sm_.getFileID(de)) continue;
+      FileID f = sm_.getFileID(db);
+      unsigned lo = sm_.getFileOffset(db), hi = sm_.getFileOffset(de), from = leadOf(*d, f, lo);
       for (const CompilerCode::Group& g : code_.groups)
         if (g.file == f && g.begin <= hi && lo <= g.end)
           if (auto r = keep(said(g, "is written in"))) return r;
+      // Before the declaration: a group with code that belongs to the
+      // declaration (an attribute, `inline`, in a branch taken or not). Whole
+      // declarations (ending in `;` or `}`) and directives do not.
+      for (const CompilerCode::Group& g : code_.groups)
+        if (g.file == f && g.begin < lo && from < g.end && codeIn(f, std::max(g.begin, from), std::min(g.end, lo)))
+          if (auto r = keep(said(g, "is written before it in"))) return r;
       for (const CompilerCode::Use& u : code_.uses)
-        if (sm_.getFileID(u.at) == f && lo <= sm_.getFileOffset(u.at) && sm_.getFileOffset(u.at) <= hi &&
-            !sameInEveryBranch(u, fd))
+        if (sm_.getFileID(u.at) == f && from <= sm_.getFileOffset(u.at) && sm_.getFileOffset(u.at) <= hi &&
+            !(u.directive && sm_.getFileOffset(u.at) < lo) && !sameInEveryBranch(u, fd))
           if (auto r = keep(u.name == u.macro
                                 ? "uses the compiler macro '" + u.name + "' (" + u.where +
                                       "): another compiler may see another value than the analysis"
@@ -470,6 +506,92 @@ class CompilerDependence : public RecursiveASTVisitor<CompilerDependence> {
     } finder(sm_);
     if (fd.getBody() != nullptr) finder.TraverseStmt(const_cast<Stmt*>(fd.getBody()));
     return finder.out;
+  }
+  // Code in [b, e) of the file that does not end, at the group's own
+  // #elif, #else or #endif or at e, in `;` or `}`: it goes on into what
+  // follows. Directives, comments and space are not code, and neither are
+  // attributes that change no meaning (STN-182's list, without constexpr).
+  bool codeIn(FileID f, unsigned b, unsigned e) const {
+    bool bad = false;
+    llvm::StringRef buf = sm_.getBufferData(f, &bad);
+    if (bad || e > buf.size() || b >= e) return false;
+    // A group starts at the word after `#`: from the start of its line.
+    while (b > 0 && buf[b - 1] != '\n' && (buf[b - 1] == '#' || buf[b - 1] == ' ' || buf[b - 1] == '\t')) --b;
+    llvm::StringRef t = buf.slice(b, e);
+    std::string tail;  // code since the last `;` or `}`
+    auto dangling = [&] {
+      auto toks = macro_forms::tokens(tail);
+      if (!toks) return true;
+      macro_forms::Definition d{"", std::nullopt, std::move(*toks)};
+      bool sawConstexpr = false;
+      return !macro_forms::attributesOnly(d, sawConstexpr) || sawConstexpr;
+    };
+    int depth = 0;  // nested groups inside the region
+    std::size_t i = 0;
+    while (i < t.size()) {
+      // One logical line.
+      std::string line;
+      while (i < t.size() && t[i] != '\n') {
+        if (t[i] == '\\' && i + 1 < t.size() && (t[i + 1] == '\n' || t[i + 1] == '\r')) {
+          i += t[i + 1] == '\r' && i + 2 < t.size() && t[i + 2] == '\n' ? 3 : 2;
+          line += ' ';
+          continue;
+        }
+        if (t[i] == '/' && i + 1 < t.size() && t[i + 1] == '/') {
+          while (i < t.size() && t[i] != '\n') ++i;
+          break;
+        }
+        if (t[i] == '/' && i + 1 < t.size() && t[i + 1] == '*') {
+          std::size_t end = t.find("*/", i + 2);
+          if (end == llvm::StringRef::npos) return true;
+          i = end + 2;
+          line += ' ';
+          continue;
+        }
+        line += t[i++];
+      }
+      ++i;
+      llvm::StringRef l = llvm::StringRef(line).trim();
+      if (l.consume_front("#")) {
+        l = l.ltrim();
+        bool opens = l.starts_with("if");
+        bool other = l.starts_with("el") || l.starts_with("endif");
+        if (other && depth <= 0) {  // a branch of the group ends
+          if (dangling()) return true;
+          tail.clear();
+        }
+        if (opens) ++depth;
+        if (l.starts_with("endif")) --depth;
+        continue;
+      }
+      for (char c : l) {
+        if (c == ';' || c == '}') tail.clear();
+        else tail += c;
+      }
+      tail += ' ';
+    }
+    return dangling();
+  }
+  // Where the text that belongs to a declaration starts: after the end of
+  // the declaration before it in the same context and file, or at the start
+  // of the context.
+  unsigned leadOf(const FunctionDecl& d, FileID f, unsigned lo) const {
+    const Decl* outer = &d;
+    if (const FunctionTemplateDecl* t = d.getDescribedFunctionTemplate()) outer = t;
+    const DeclContext* dc = outer->getLexicalDeclContext();
+    unsigned lead = 0;
+    if (const auto* owner = dyn_cast<Decl>(dc); owner != nullptr && !isa<TranslationUnitDecl>(owner)) {
+      SourceLocation b = sm_.getExpansionLoc(owner->getBeginLoc());
+      if (b.isValid() && sm_.getFileID(b) == f && sm_.getFileOffset(b) <= lo) lead = sm_.getFileOffset(b);
+    }
+    for (const Decl* o : dc->decls()) {
+      if (o == outer || o->isImplicit()) continue;
+      SourceLocation e = sm_.getExpansionRange(o->getEndLoc()).getEnd();
+      if (e.isInvalid() || sm_.getFileID(e) != f) continue;
+      unsigned off = sm_.getFileOffset(e) + Lexer::MeasureTokenLength(e, sm_, LangOptions());
+      if (off <= lo && off > lead) lead = off;
+    }
+    return lead;
   }
   static std::string said(const CompilerCode::Group& g, const char* how) {
     return std::string(how) + " code under a condition on " + g.macro + " (" + g.where +

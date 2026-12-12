@@ -19,6 +19,7 @@
 #define M_RAW_EXPECT(x) __builtin_expect((x), 1)
 #define M_MIXED inline
 #define M_FALLBACK inline
+#define M_SKIPPED_BAD
 #define M_CONSTEXPR_ASK constexpr
 #else
 #define M_INLINE inline
@@ -32,6 +33,7 @@
 #define M_NORETURN
 #define M_RAW_EXPECT(x) (x)
 #define M_MIXED(x) (x)
+#define M_SKIPPED_BAD __attribute__((nonnull))
 #define M_CONSTEXPR_ASK
 #endif
 // Another compiler gets the fallback.
@@ -95,6 +97,11 @@ M_PURE int bump(int& x) { return ++x; }
 // rules: STN-131
 // expect: not-stone
 M_NORETURN void stop(int& x) { x = 0; }
+
+// The branch not taken has an attribute outside the list.
+// rules: STN-131
+// expect: not-stone: uses macro 'M_SKIPPED_BAD', defined under a condition on __GNUC__
+M_SKIPPED_BAD int first(const int& x) { return x; }
 
 // __builtin_expect of x not converted to bool: for 0.5 it gives 0, and
 // `if (0.5)` is true.

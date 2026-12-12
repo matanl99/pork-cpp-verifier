@@ -2107,7 +2107,15 @@ the build than in the analysis. So may a macro defined inside such a group
 (`#define USE_REFLECTION 1` under `#if __cpp_consteval`). A function shall not be Stone when it is written in such a group or
 contains one, uses a macro defined in one or such a macro directly (`x +
 __GNUC__`), or names a declaration (function, variable, type) written in one
-(`another compiler may see other code than the analysis`). Callers follow
+(`another compiler may see other code than the analysis`). What belongs to a
+declaration starts after the end of the declaration before it in the same
+context: an attribute or an empty macro before it counts, and so does every
+declaration of the function (one in a header may carry an attribute the
+definition has). A group there rejects when a branch of it, taken or not,
+ends in code that goes on into the declaration (not in `;` or `}`, and
+other than attributes on STN-182's list); a group of directives only, or of
+whole declarations, does not. Uses of such macros in directives there
+(`#if __GNUC__`) do not count. Callers follow
 from the call graph. Other conditions on the language (`__cplusplus`), the
 platform or the build's own macros are decided by the compile command and
 are the same in the analysis and the build. STN-182 lets through macros
