@@ -39,10 +39,18 @@ int lambda_reference_parameter(int& a) {
   return f();
 }
 
+// The position points into a (std.txt describes splice); a and b
+// may not be the same list, which the caller is held to.
 // rules: STN-74
-// expect: not-stone: loans: operands 'a' and 'a[*]' of the call to 'std::list<int>::splice' may be the same object and one is changed (line 45)
+// expect: stone: assuming
 void splice_all(std::list<int>& a, std::list<int>& b) {
   a.splice(a.begin(), b);
+}
+
+// rules: STN-74
+// expect: not-stone: loans: operands 'a' and 'a' of the call to 'splice_all' may be the same object and one is changed (line 53)
+void splice_into_itself(std::list<int>& a) {
+  splice_all(a, a);
 }
 
 // rules: STN-62

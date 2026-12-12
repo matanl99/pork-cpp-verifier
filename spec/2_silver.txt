@@ -1372,7 +1372,7 @@ back. A reference or pointer to an element stays valid across push_front
 moves: a function that declares a local reference or pointer from the
 deque, or ranges over it, is not translated when it calls push_front or
 emplace_front on it. std::list follows in SLV-123; std::forward_list
-is not translated yet.
+follows in SLV-126.
 
 SLV-123  std::list
 std::list<T> (with the default allocator) shall be translated as a deque
@@ -1388,8 +1388,7 @@ pointer from it, no range-for over it, and at most one iterator variable
 into it, which then takes the operation's result (`it = l.erase(it);`,
 `it = l.insert(it, x);`). An iterator variable stays in the container its
 initializer names (an assignment from another container is declined).
-The list's own operations (sort, splice, merge, remove, unique, reverse)
-are not translated yet.
+The list's own operations follow in SLV-126.
 
 SLV-124  Loops over a container
 A loop over a container (a range-for over a sequence or an associative
@@ -1422,3 +1421,24 @@ any size up to PTRDIFF_MAX / element size, the assumption `std::span size
 among the arguments the rule applies only when the precondition of step
 does not use the state parameter: the invariant cannot follow the position
 then. A loop of another form is unrolled as before.
+
+SLV-126  std::list operations and std::forward_list
+std::list's own operations ([list.ops]) shall be translated on the model:
+sort() as std::sort over the whole list (insertion sort, stable; for
+floating point no NaN), reverse() as std::reverse, remove(x) and unique()
+by packing the elements that stay towards the front (giving the number
+removed), splice(pos, x) by inserting all of x at pos and emptying x, and
+merge(x) by requiring both lists sorted ([list.ops]: `*this is sorted`,
+`x is sorted`), merging stably (equal elements of *this first) and emptying
+x. All of them move elements, so SLV-123's rule applies to the list and to
+x. sort, merge, remove and unique compare numbers and enumerations;
+comparators, predicates (remove_if) and other element types are declined.
+splice with an element or a range of x is declined.
+std::forward_list shall be translated as a list, with before_begin() the
+index -1: insert_after(p, ...) and emplace_after are insert at p + 1, and
+erase_after(p) is erase at p + 1, whose precondition is that the iterator
+after p is dereferenceable; ++ from before_begin() gives begin(); *before_begin()
+is an error. An iterator declared with the operation's result (`auto it =
+f.insert_after(p, x);`) is the one iterator SLV-123 allows. Stone (std.txt)
+describes splice, insert_after, emplace_after and erase_after: the position
+points into the list, and erase_after does not consume it.

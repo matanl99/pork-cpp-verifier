@@ -150,11 +150,23 @@ owner std::set::insert(iterator,iterator) std::multiset::insert(iterator,iterato
 owner std::list::push_back std::list::push_front std::list::emplace_back std::list::emplace_front : insert insertsArguments
 owner std::list::insert(iterator,...) std::list::emplace(iterator,...) : insert position insertsArguments
 owner std::list::insert(iterator,iterator,iterator) : insert position insertsArguments interval(1,2)
+# [list.ops] splice(position, x, ...): position points into the list (as
+# insert); x is another list (&x == this is undefined for the whole-list
+# form), whose elements move in; iterators to them stay valid.
+owner std::list::splice(iterator,...) : insert position
 # [list.ops], [forward.list.ops]: sort och reverse länkar om noderna och
 # påverkar inte giltigheten hos iteratorer och referenser; inga element
 # skapas eller förstörs.
 owner std::list::sort std::list::reverse : insert keepsElements
 owner std::forward_list::sort std::forward_list::reverse : insert keepsElements
+# [forward.list.modifiers]: insert_after(p, ...) and emplace_after(p, ...)
+# insert after p, which points into the list (as list::insert); erase_after(p)
+# erases the element after p, and p stays valid (not consumed, unlike
+# erase(q)); erase_after(first, last) erases (first, last).
+owner std::forward_list::insert_after(iterator,...) std::forward_list::emplace_after(iterator,...) : insert position insertsArguments
+owner std::forward_list::insert_after(iterator,iterator,iterator) : insert position insertsArguments interval(1,2)
+owner std::forward_list::erase_after(iterator) : default position keepsElements
+owner std::forward_list::erase_after(iterator,iterator) : default range keepsElements
 
 # STN-95. [deque.modifiers]: insättning i någon av ändarna ogiltigförklarar
 # alla iteratorer men inga referenser till element (insättning mitt i, resize

@@ -450,7 +450,16 @@ const ClassTemplateSpecializationDecl* listSpec(const CXXRecordDecl* rd) {
   const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(rd);
   if (spec == nullptr) return nullptr;
   const std::string n = spec->getSpecializedTemplate()->getQualifiedNameAsString();
-  return n == "std::list" || n == "std::__cxx11::list" ? spec : nullptr;
+  // std::forward_list too: its iterators keep the same validity, and its
+  // own operations are a list's ([forward.list.ops]).
+  return n == "std::list" || n == "std::__cxx11::list" || n == "std::forward_list" ? spec : nullptr;
+}
+// std::forward_list. before_begin() is the index -1 (~0ul), so that
+// insert_after(p) and erase_after(p) work at p + 1 with unsigned arithmetic.
+bool forwardList(QualType t) {
+  const auto* spec =
+      dyn_cast_or_null<ClassTemplateSpecializationDecl>(t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
+  return spec != nullptr && spec->getSpecializedTemplate()->getQualifiedNameAsString() == "std::forward_list";
 }
 const ClassTemplateSpecializationDecl* listSpec(QualType t) {
   return listSpec(t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
@@ -500,7 +509,9 @@ const ClassTemplateSpecializationDecl* iterSpec(QualType t) {
   // first argument is the element type (every caller only tests for null).
   if (spec != nullptr) {
     const std::string n = spec->getSpecializedTemplate()->getQualifiedNameAsString();
-    if (n == "std::_Deque_iterator" || n == "std::_List_iterator" || n == "std::_List_const_iterator") return spec;
+    if (n == "std::_Deque_iterator" || n == "std::_List_iterator" || n == "std::_List_const_iterator" ||
+        n == "std::_Fwd_list_iterator" || n == "std::_Fwd_list_const_iterator")
+      return spec;
   }
   if (spec == nullptr || spec->getSpecializedTemplate()->getQualifiedNameAsString() != "__gnu_cxx::__normal_iterator" ||
       spec->getTemplateArgs().size() != 2 || spec->getTemplateArgs()[1].getKind() != TemplateArgument::Type)
@@ -548,6 +559,8 @@ std::string sequenceName(const ClassTemplateSpecializationDecl& spec) {
   const std::string n = spec.getSpecializedTemplate()->getQualifiedNameAsString();
   if (n == "std::list" || n == "std::__cxx11::list" || n == "std::_List_iterator" || n == "std::_List_const_iterator")
     return "std::list";
+  if (n == "std::forward_list" || n == "std::_Fwd_list_iterator" || n == "std::_Fwd_list_const_iterator")
+    return "std::forward_list";
   return n == "std::deque" || n == "std::_Deque_iterator" ? "std::deque" : "std::vector";
 }
 
@@ -4633,6 +4646,9 @@ class Translator {
       return fail(seq + "::" + member + " is not supported");
     if (list && (member == "push_front" || member == "emplace_front" || member == "pop_front"))
       if (auto why = listMoves(object, &c, seq, member)) return fail(*why);
+    if (list && (member == "sort" || member == "reverse" || member == "remove" || member == "unique" ||
+                 member == "splice" || member == "merge"))
+      return listOperation(c, object, first, spec, o, seq, member);
     if (dequeSpec(ctx_.getCanonicalTagType(&spec)) != nullptr || list) {
       std::string k = std::to_string(++loops_);
       std::string i = "pork_di" + k, x = "pork_dx" + k;
@@ -5083,6 +5099,100 @@ class Translator {
     return held;
   }
 
+  // std::list's own operations ([list.ops]) on the model: sort() and
+  // reverse() as std::sort and std::reverse over the whole list; remove(x)
+  // and unique() pack the elements that stay towards the front and give the
+  // number removed; splice(pos, other) inserts all of other at pos and
+  // empties it; merge(other) requires both lists sorted, merges them
+  // stably (equal elements of *this first) and empties other. Every one
+  // moves elements, so listMoves applies to the list and to other. The
+  // comparisons are those of numbers and enumerations; other element types,
+  // comparators and predicates are not translated yet.
+  Text listOperation(const CallExpr& c, const Expr* object, unsigned first, const ClassTemplateSpecializationDecl& spec,
+                     const std::string& o, const std::string& seq, const std::string& member) {
+    unsigned nargs = c.getNumArgs() - first;
+    if (auto why = listMoves(object, &c, seq, member)) return fail(*why);
+    QualType et = optionalValue(spec).getCanonicalType();
+    const bool scalar = et->isIntegralOrEnumerationType() || et->isRealFloatingType();
+    TRY(ct, cType(et));
+    std::string k = std::to_string(++loops_);
+    std::string i = "pork_li" + k, j = "pork_lj" + k, t = "pork_lt" + k, n = "pork_ln" + k + "x";
+    auto sortedCheck = [&](const std::string& v, const std::string& what) {
+      return "for (unsigned long " + i + " = 1; " + i + " < " + v + ".size && " + i + " < " + bound() + "; ++" + i +
+             ") __CPROVER_assert(!(" + v + ".data[" + i + "] < " + v + ".data[" + i + " - 1]), " +
+             quoted("precondition of '" + seq + "::merge': " + what + " is sorted") + "); ";
+    };
+    auto noNaN = [&](const std::string& v) {
+      if (!et->isRealFloatingType()) return std::string();
+      return "for (unsigned long " + i + " = 0; " + i + " < " + v + ".size && " + i + " < " + bound() + "; ++" + i +
+             ") __CPROVER_assert(" + v + ".data[" + i + "] == " + v + ".data[" + i + "], " +
+             quoted("precondition of '" + seq + "::" + member + "': operator< is a strict weak ordering (no NaN)") +
+             "); ";
+    };
+    if (member == "reverse" && nargs == 0)
+      return "({ for (unsigned long " + i + " = 0; " + i + " < " + o + ".size / 2; ++" + i + ") { " + ct + " " + t +
+             " = " + o + ".data[" + i + "]; " + o + ".data[" + i + "] = " + o + ".data[" + o + ".size - 1 - " + i +
+             "]; " + o + ".data[" + o + ".size - 1 - " + i + "] = " + t + "; } })";
+    if (!scalar) return fail(seq + "::" + member + " over a non-scalar element type (not translated yet)");
+    if (member == "sort" && nargs == 0)
+      // Insertion sort: stable, as list::sort ([list.ops]/28).
+      return "({ " + noNaN(o) + "for (unsigned long " + i + " = 1; " + i + " < " + o + ".size; ++" + i + ") { " + ct +
+             " " + t + " = " + o + ".data[" + i + "]; unsigned long " + j + " = " + i + "; while (" + j + " > 0 && " +
+             t + " < " + o + ".data[" + j + " - 1]) { " + o + ".data[" + j + "] = " + o + ".data[" + j + " - 1]; " + j +
+             " = " + j + " - 1; } " + o + ".data[" + j + "] = " + t + "; } })";
+    if (member == "remove" && nargs == 1) {
+      TRY(x, optionalPayload(c.getArg(first), optionalValue(spec)));
+      // The value first: it may be an element of the list.
+      return "({ " + ct + " " + t + " = " + x + "; unsigned long " + j + " = 0; for (unsigned long " + i + " = 0; " +
+             i + " < " + o + ".size; ++" + i + ") if (!(" + o + ".data[" + i + "] == " + t + ")) { " + o + ".data[" +
+             j + "] = " + o + ".data[" + i + "]; " + j + " = " + j + " + 1; } unsigned long " + n + " = " + o +
+             ".size - " + j + "; " + o + ".size = " + j + "; " + n + "; })";
+    }
+    if (member == "unique" && nargs == 0)
+      return "({ unsigned long " + j + " = " + o + ".size > 0 ? 1ul : 0ul; for (unsigned long " + i + " = 1; " + i +
+             " < " + o + ".size; ++" + i + ") if (!(" + o + ".data[" + i + "] == " + o + ".data[" + j + " - 1])) { " +
+             o + ".data[" + j + "] = " + o + ".data[" + i + "]; " + j + " = " + j + " + 1; } unsigned long " + n +
+             " = " + o + ".size - " + j + "; " + o + ".size = " + j + "; " + n + "; })";
+    if ((member == "splice" && nargs == 2) || (member == "merge" && nargs == 1)) {
+      const Expr* other = c.getArg(first + (member == "splice" ? 1 : 0));
+      if (!stablePath(other) || listSpec(other->getType()) == nullptr)
+        return fail(seq + "::" + member + " from an expression that is not a list variable (not translated yet)");
+      TRY(ot, expr(other));
+      if (ot == o) return fail(seq + "::" + member + " of a list into itself");
+      if (auto why = listMoves(other, &c, seq, member)) return fail(*why);
+      std::string pos = "0ul";
+      if (member == "splice") {
+        auto px = iterOf(c.getArg(first));
+        if (!px) return fail(px.error());
+        TRY(pc, expr(px->container));
+        if (pc != o) return fail(seq + "::splice with a position in another list");
+        pos = px->index;
+      }
+      std::string f = "pork_lf" + k;
+      std::string grow = "__CPROVER_assert(" + o + ".size + " + ot + ".size <= " + bound() + ", " +
+                         quoted(vectorGrowMessage(seq)) + "); ";
+      std::string fits = o + ".size + " + ot + ".size <= " + bound();
+      if (member == "splice")
+        return "({ unsigned long " + f + " = " + pos + "; __CPROVER_assert(" + f + " <= " + o + ".size, " +
+               quoted("precondition of '" + seq + "::splice': pos in [begin(), end()]") + "); " + grow + "if (" + f +
+               " <= " + o + ".size && " + fits + ") { for (unsigned long " + i + " = " + o + ".size; " + i + " > " +
+               f + "; --" + i + ") " + o + ".data[" + i + " - 1 + " + ot + ".size] = " + o + ".data[" + i +
+               " - 1]; for (unsigned long " + i + " = 0; " + i + " < " + ot + ".size; ++" + i + ") " + o +
+               ".data[" + f + " + " + i + "] = " + ot + ".data[" + i + "]; " + o + ".size = " + o + ".size + " + ot +
+               ".size; " + ot + ".size = 0; } })";
+      // merge: from the back, so that *this needs no copy; equal elements
+      // of *this come first ([list.ops]/24, stable).
+      return "({ " + noNaN(o) + noNaN(ot) + sortedCheck(o, "*this") + sortedCheck(ot, "x") + grow + "if (" + fits +
+             ") { unsigned long " + i + " = " + o + ".size, " + j + " = " + ot + ".size, " + f + " = " + o +
+             ".size + " + ot + ".size; while (" + j + " > 0) { if (" + i + " > 0 && " + ot + ".data[" + j +
+             " - 1] < " + o + ".data[" + i + " - 1]) { " + o + ".data[" + f + " - 1] = " + o + ".data[" + i +
+             " - 1]; " + i + " = " + i + " - 1; } else { " + o + ".data[" + f + " - 1] = " + ot + ".data[" + j +
+             " - 1]; " + j + " = " + j + " - 1; } " + f + " = " + f + " - 1; } " + o + ".size = " + o + ".size + " +
+             ot + ".size; " + ot + ".size = 0; } })";
+    }
+    return fail(seq + "::" + member + " with these arguments (not translated yet)");
+  }
+
   // an operation that moves the elements of the std::list object
   // (insert, erase, push_front, pop_front) is translated only when the
   // function holds nothing into it that C++ keeps valid across the
@@ -5119,6 +5229,10 @@ class Translator {
     scan(fd_.getBody());
     if (iters.empty()) return std::nullopt;
     if (iters.size() > 1) return no;
+    // The one iterator is declared with the operation's result
+    // (`auto it = l.insert_after(p, x);`).
+    if (const Expr* init = (*iters.begin())->getInit(); init != nullptr && stripped(init) == stripped(call))
+      return std::nullopt;
     // The one iterator takes the result: `it = l.erase(it)`.
     const Stmt* at = call;
     for (;;) {
@@ -5194,6 +5308,11 @@ class Translator {
       if (md != nullptr && sequenceSpec(md->getParent()) != nullptr && mc->getNumArgs() == 0) {
         std::string member = memberName(*md);
         bool begin = member == "begin" || member == "cbegin";
+        if ((member == "before_begin" || member == "cbefore_begin") && forwardList(object->getType())) {
+          if (!stablePath(object))
+            return fail("iterator into a container that is not a variable or field (not translated yet)");
+          return Iter{object, "(~0ul)"};
+        }
         if (begin || member == "end" || member == "cend") {
           if (!stablePath(object))
             return fail("iterator into a container that is not a variable or field (not translated yet)");
@@ -5207,7 +5326,8 @@ class Translator {
       if (md != nullptr && sequenceSpec(md->getParent()) != nullptr && mc->getNumArgs() >= 1 &&
           iterSpec(mc->getArg(0)->getType()) != nullptr) {
         std::string member = memberName(*md);
-        if (member == "erase" || member == "insert") return seqEdit(*mc, *md, object);
+        if (member == "erase" || member == "insert" || member == "erase_after" || member == "insert_after")
+          return seqEdit(*mc, *md, object);
       }
     }
     if (const auto* c = dyn_cast<CallExpr>(e)) {
@@ -5226,6 +5346,10 @@ class Translator {
   // eller för det insatta. Elementen flyttas i en loop som stannar vid N.
   std::expected<Iter, std::string> seqEdit(const CXXMemberCallExpr& mc, const CXXMethodDecl& md, const Expr* object) {
     std::string member = memberName(md);
+    // forward_list's insert_after(p, ...) is insert at p + 1, and
+    // erase_after(p) erase at p + 1; erase_after(p, last) erases (p, last).
+    // p must not be end(): p + 1 <= size() (insert) or < size() (erase).
+    const bool after = member == "insert_after" || member == "erase_after";
     const ClassTemplateSpecializationDecl* spec = sequenceSpec(md.getParent());
     std::string seq = sequenceName(*spec);
     if (!stablePath(object)) return fail(seq + "::" + member + " on a container that is not a variable or field");
@@ -5239,11 +5363,17 @@ class Translator {
     };
     if (listSpec(ctx_.getCanonicalTagType(spec)) != nullptr)
       if (auto why = listMoves(object, &mc, seq, member)) return fail(*why);
+    if (after) member = member == "insert_after" ? "insert" : "erase";
+    auto atPos = [&](const Expr* it) -> std::expected<Iter, std::string> {
+      auto r = inThis(it);
+      if (r && after) r->index = "(" + r->index + " + 1ul)";
+      return r;
+    };
     std::string k = std::to_string(++loops_);
     std::string f = "pork_ef" + k, l = "pork_el" + k, i = "pork_ei" + k, x = "pork_ex" + k;
     unsigned nargs = mc.getNumArgs();
     if (member == "erase" && (nargs == 1 || nargs == 2)) {
-      auto ax = inThis(mc.getArg(0));
+      auto ax = atPos(mc.getArg(0));
       if (!ax) return std::unexpected(ax.error());
       const Iter& a = *ax;
       std::string last, cond, msg;
@@ -5257,7 +5387,8 @@ class Translator {
       } else {
         last = f + " + 1";
         cond = f + " < " + o + ".size";
-        msg = "precondition of '" + seq + "::erase': pos != end()";
+        msg = after ? "precondition of '" + seq + "::erase_after': the iterator after pos is dereferenceable"
+                    : "precondition of '" + seq + "::erase': pos != end()";
       }
       // One element: the shift runs over the fixed indices 0 .. N + G - 1
       // and moves where i >= pos, so every read and write is at a known
@@ -5288,7 +5419,7 @@ class Translator {
       if (!ctx_.hasSameType(at.getCanonicalType(), et.getCanonicalType()) && !isa<StringLiteral>(arg->IgnoreParenImpCasts()) &&
           !(et->isArithmeticType() && at->isArithmeticType()))
         return fail(seq + "::insert of a " + arg->getType().getAsString() + " (not translated yet)");
-      auto ax = inThis(mc.getArg(0));
+      auto ax = atPos(mc.getArg(0));
       if (!ax) return std::unexpected(ax.error());
       const Iter& a = *ax;
       TRY(ct, cType(et));
@@ -5307,7 +5438,7 @@ class Translator {
     }
     // SLV-84: insert(pos, i, j) och insert(pos, {a, b}) ([sequence.reqmts]).
     if (member == "insert" && (nargs == 3 || nargs == 2)) {
-      auto px = inThis(mc.getArg(0));
+      auto px = atPos(mc.getArg(0));
       if (!px) return std::unexpected(px.error());
       TRY(text, rangeInsert(o, *spec, seq, member, px->index, mc.getArg(1), nargs == 3 ? mc.getArg(2) : nullptr));
       return Iter{object, text};
@@ -5797,7 +5928,10 @@ class Translator {
         }
         return Iter{v->second.container, "({ " + check + next + "; " + n + "; })"};
       }
-      std::string check = "__CPROVER_assert(" + (inc ? n + " < " + *o + ".size" : n + " > 0") + ", " +
+      const bool fwd = forwardList(v->second.container->getType());  // ++ from before_begin()
+      std::string check = "__CPROVER_assert(" +
+                          (inc ? (fwd ? "(" + n + " < " + *o + ".size || " + n + " == ~0ul)" : n + " < " + *o + ".size")
+                               : n + " > 0") + ", " +
                           quoted(iterMessage(v->second, inc ? "operator++" : "operator--",
                                              inc ? "it != end()" : "it != begin()")) + "); ";
       std::string next = n + " = " + n + (inc ? " + 1" : " - 1");
@@ -6070,7 +6204,7 @@ class Translator {
                                                           sequenceSpec(mc->getMethodDecl()->getParent()) != nullptr &&
                                                           iterSpec(c.getType()) != nullptr) {
       std::string member = memberName(*mc->getMethodDecl());
-      if (member == "erase" || member == "insert") {
+      if (member == "erase" || member == "insert" || member == "erase_after" || member == "insert_after") {
         auto it = iterOf(&c);
         if (!it) return Text(std::unexpected(it.error()));
         return Text(it->index);
@@ -6078,11 +6212,13 @@ class Translator {
     }
     // assign(first, last) with iterators of a sequence.
     if (const auto* mc = dyn_cast<CXXMemberCallExpr>(&c);
-        mc != nullptr && mc->getMethodDecl() != nullptr && memberName(*mc->getMethodDecl()) == "assign" &&
-        mc->getNumArgs() == 2)
+        mc != nullptr && mc->getMethodDecl() != nullptr &&
+        ((memberName(*mc->getMethodDecl()) == "assign" && mc->getNumArgs() == 2) ||
+         (memberName(*mc->getMethodDecl()) == "splice" && listSpec(mc->getMethodDecl()->getParent()) != nullptr)))
       if (const auto* spec = sequenceSpec(mc->getMethodDecl()->getParent())) {
         if (!stablePath(mc->getImplicitObjectArgument()))
-          return Text(fail(sequenceName(*spec) + "::assign on a container that is not a variable or field"));
+          return Text(fail(sequenceName(*spec) + "::" + memberName(*mc->getMethodDecl()) +
+                           " on a container that is not a variable or field"));
         return vectorCall(c, *mc->getMethodDecl(), mc->getImplicitObjectArgument(), 0, *spec);
       }
     if (const auto* mc = dyn_cast<CXXMemberCallExpr>(&c);
