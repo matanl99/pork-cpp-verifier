@@ -157,6 +157,57 @@ std::__abs
 std::fabs
 std::hypot
 std::ceil
+# [c.math] (C 7.12, Annex F): floating-point functions of their values only.
+# A domain, pole or range error gives NaN, an infinity or zero and may set
+# errno (math_errhandling); errno is thread-local and Stone code cannot read
+# it (std::__errno_location is not trusted), so the write is not seen. Integer
+# arguments are converted to double. Left out: frexp, modf, remquo, nan
+# (pointer arguments), lgamma (writes the global signgam in glibc).
+std::sqrt
+std::cbrt
+std::pow
+std::exp
+std::exp2
+std::expm1
+std::log
+std::log2
+std::log10
+std::log1p
+std::floor
+std::round
+std::trunc
+std::lround
+std::llround
+std::nearbyint
+std::rint
+std::fmod
+std::remainder
+std::fmin
+std::fmax
+std::fdim
+std::copysign
+std::sin
+std::cos
+std::tan
+std::asin
+std::acos
+std::atan
+std::atan2
+std::sinh
+std::cosh
+std::tanh
+std::asinh
+std::acosh
+std::atanh
+std::erf
+std::erfc
+std::tgamma
+std::isnan
+std::isinf
+std::isfinite
+std::isnormal
+std::signbit
+std::fpclassify
 tolower
 std::tolower
 
