@@ -708,7 +708,7 @@ struct LoanContext::Impl {
   std::map<const CXXRecordDecl*, bool, SrcLess> hasParts;
   const Summary* summary(const FunctionDecl& fd);
   Reason run(const FunctionDecl& fd);
-  Reason runBody(const FunctionDecl& fd, Summary& summary, KeptMode* kept);
+  Reason runBody(const FunctionDecl& fd, Summary& summary, KeptMode* kept, int* lenient = nullptr);
   Reason lambdasOf(const FunctionDecl& fd);
 };
 
@@ -835,9 +835,9 @@ struct State : std::map<const VarDecl*, std::set<int>, SrcLess> {
 class LoanChecker {
  public:
   LoanChecker(const FunctionDecl& fd, std::map<const Stmt*, std::set<const VarDecl*>> live,
-              LoanContext::Impl& ctx, Summary& record, KeptMode* kept = nullptr)
+              LoanContext::Impl& ctx, Summary& record, KeptMode* kept = nullptr, int* lenient = nullptr)
       : fd_(fd), sm_(fd.getASTContext().getSourceManager()), live_(std::move(live)), ctx_(ctx), record_(record),
-        kept_(kept) {}
+        kept_(kept), lenient_(lenient) {}
 
   Reason run(const CFG& cfg, AnalysisDeclContext& ac) {
     fieldLiveness(cfg);
@@ -4810,6 +4810,11 @@ class LoanChecker {
   std::vector<Place> emptyParts(const Place& base, QualType t, unsigned depth = 0) {
     t = t.getNonReferenceType().getCanonicalType();
     const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+    // STN-121: a default-constructed std container has no elements to
+    // dereference, unless its size is fixed by its type (std::array).
+    if (rd != nullptr && rd->hasDefinition() && inStd(*rd) && isGslOwner(rd) && !valueType(t).isNull() &&
+        !fixedSize(*rd))
+      return {};
     if (isUniquePtr(t) || depth > 4 || rd == nullptr || !rd->hasDefinition() || inStd(*rd)) return {base};
     std::vector<Place> out;
     for (const Subobject& o : subobjectsOf(*rd->getDefinition())) {
@@ -4876,6 +4881,15 @@ class LoanChecker {
     for (const Place& e : empties) s.empty.insert(e), s.emptied.insert(e);
     if (strong(dst))
       for (const Place& f : fulls) setFull(f, s);
+    // (Only from a place a requirement is made for, and into a local, a
+    // temporary or a lifetime-extended temporary: nothing outside the
+    // function sees the destination.)
+    if (assumed && lenient_ != nullptr && emptySlot(src.root) &&
+        (dst.root.kind == Root::object || dst.root.kind == Root::temporary || dst.root.kind == Root::extended)) {
+      ++*lenient_;
+      testedEmpty(dst, s);  // drops what was just set full from the source
+      return;
+    }
     if (assumed) recordRequire(src, true);
   }
 
@@ -6522,6 +6536,10 @@ class LoanChecker {
   LoanContext::Impl& ctx_;
   Summary& record_;
   KeptMode* kept_ = nullptr;  // över enheter, bara i en omkörning
+  // a move from a place of unknown state into a local makes the local
+  // "may be empty" instead of requiring the place non-empty at entry;
+  // counts how often that was done (nullptr: off, the requirement is made).
+  int* lenient_ = nullptr;
   const VarDecl* consumed_ = nullptr;  // under ett `consumes`-anrop
   mutable Types types_;  // minne (mutable: används i const-metoder)
   std::vector<Loan> loans_;
@@ -6630,7 +6648,7 @@ struct LambdaOperators : RecursiveASTVisitor<LambdaOperators> {
 
 }  // namespace
 
-Reason LoanContext::Impl::runBody(const FunctionDecl& fd, Summary& summary, KeptMode* kept) {
+Reason LoanContext::Impl::runBody(const FunctionDecl& fd, Summary& summary, KeptMode* kept, int* lenient) {
   if (fd.isTemplated() || !fd.hasBody()) return std::nullopt;
   AnalysisDeclContextManager mgr(fd.getASTContext());
   CFG::BuildOptions& opts = mgr.getCFGBuildOptions();
@@ -6641,7 +6659,7 @@ Reason LoanContext::Impl::runBody(const FunctionDecl& fd, Summary& summary, Kept
   CFG* cfg = ac != nullptr ? ac->getCFG() : nullptr;
   if (cfg == nullptr) return std::string("cannot build the control-flow graph");
   prepareCfg(*cfg);
-  LoanChecker checker(fd, liveAfter(*ac), *this, summary, kept);
+  LoanChecker checker(fd, liveAfter(*ac), *this, summary, kept, lenient);
   return checker.run(*cfg, *ac);
 }
 
@@ -6665,8 +6683,15 @@ Reason LoanContext::Impl::lambdasOf(const FunctionDecl& fd) {
 }
 
 Reason LoanContext::Impl::run(const FunctionDecl& fd) {
+  // first without requirements for moves out of places of unknown
+  // state; only if that rejects the function is it run again with them.
   Summary summary;
-  Reason verdict = runBody(fd, summary, nullptr);
+  int lenient = 0;
+  Reason verdict = runBody(fd, summary, nullptr, &lenient);
+  if (verdict && lenient > 0) {
+    summary = Summary();
+    verdict = runBody(fd, summary, nullptr);
+  }
   summaries[&fd] = summary;
   verdicts[&fd] = verdict;
   if (!verdict) {

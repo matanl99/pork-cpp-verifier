@@ -1817,6 +1817,15 @@ own classes through user code (copying, comparison, a callable); through a
 assumes nothing about *this. Such a call is therefore not assumed to
 dereference a `std::unique_ptr` it reaches (`v.erase(v.begin())` after
 moving `v[0]` out).
+The state of x when it is moved is the state of the destination: a move out
+of a place whose state at entry is not known (a parameter, a part of one, an
+element) into a local or a temporary makes the local "may be empty", and the
+function requires nothing of the place (`auto q = std::move(v[0]); return q ?
+q->value : 0;`). Only where the function would then be rejected is the place
+instead required non-empty at entry, with all it holds (`auto q =
+std::move(p); return q->value;` gets `requires non-empty 'p' (and all it
+holds)`). The choice is made for the function as a whole: either no such
+move requires anything, or each of them does.
 
 STN-108  Moving a class with only owning fields
 Where every field of a class C is an owning field (STN-106) and C has no
@@ -2332,6 +2341,10 @@ value-initializes its parts: a std::unique_ptr in it is empty (STN-89). A
 default-constructed container has no elements, so its elements are not
 marked, unless its size is fixed by its type: `std::array<P, 2> a;` has two
 default-initialized elements (`dereferences 'a[*]', which may be empty`).
+The same holds for such a container as a part of an object whose implicit
+default constructor runs (`struct Scene { std::vector<P> items; }; Scene s;`):
+its elements are not marked, so `s.items.push_back(...)` makes them
+non-empty, while an owning field next to it is empty.
 
 STN-122  Implicit default constructors run by std code  [rejects]
 When std code constructs an object of a user class with an implicit default
