@@ -4089,7 +4089,9 @@ class LoanChecker {
         t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
     if (rd == nullptr) return false;
     std::string n = rd->getSpecializedTemplate()->getQualifiedNameAsString();
-    return n == "std::unique_ptr" || n == "std::shared_ptr";
+    // libstdc++ declares reset() and swap() in the base
+    // std::__shared_ptr; the call's object is the conversion to it.
+    return n == "std::unique_ptr" || n == "std::shared_ptr" || n == "std::__shared_ptr";
   }
 
   // Typen kan innehålla en unique_ptr som den äger (fält, baser, element i en
