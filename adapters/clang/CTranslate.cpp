@@ -9400,9 +9400,11 @@ class Translator {
         const auto* d = dyn_cast<DeclRefExpr>(a->IgnoreParenImpCasts());
         const auto* v = d != nullptr ? dyn_cast<VarDecl>(d->getDecl()) : nullptr;
         // data itself only in a counted loop whose step keeps its size: the
-        // round writes elements, the condition stays the same.
+        // round writes elements, the condition stays the same. A std::array
+        // keeps its size by its type, with no contract.
         const bool data = v != nullptr && v == ind.data;
-        if (v == nullptr || !v->hasLocalStorage() || v == k || (data && (k == nullptr || !keepsSize(*ind.step, *param))) ||
+        const bool sizeKept = data && (stdArraySpec(pt.getNonReferenceType()) != nullptr || keepsSize(*ind.step, *param));
+        if (v == nullptr || !v->hasLocalStorage() || v == k || (data && (k == nullptr || !sizeKept)) ||
             v == ind.state || v == ind.element || !written.insert(v).second)
           return false;
         if (data) ind.dataWritten = true;
