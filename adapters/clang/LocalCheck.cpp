@@ -5462,6 +5462,10 @@ class Checker {
       Mode m = i == 0 && c.object == nullptr && c.call != nullptr && readCalls_.contains(c.call)
                    ? Mode::constRef
                    : paramMode(*c.callee, i);
+      // STN-170: std::format and the print functions take their arguments as
+      // Args&&, but format a value that std's own formatter handles (a scalar,
+      // a string) by reading it: `std::cout << std::format("{}", x) << '\n'`.
+      if (m == Mode::mutRef && formatOutput(*c.callee) && formattable(c.args[i])) m = Mode::constRef;
       uses.push_back({c.args[i], m});
     }
     return uses;

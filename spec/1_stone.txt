@@ -2616,6 +2616,9 @@ reason that names STN-170:
     the program's data; a stream carries its own assumption (`output
     std::cout`, `output std::ostream&`) next to `output std::println`.
 The arguments are read, and the loan rules apply to them as to any read.
+Although they are taken as `Args&&`, a formatted argument is no write for
+STN-20, so a call may be part of a larger expression
+(`std::cout << std::format("{}", x) << '\n'`).
 A literal choice is a conditional expression whose two branches are each
 an ordinary string literal or a literal choice, through parentheses
 (`out << (home ? " (home)" : " (away)")`): every branch is terminated text
