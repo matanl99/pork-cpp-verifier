@@ -10112,6 +10112,13 @@ class OwnerOriginFinder : public RecursiveASTVisitor<OwnerOriginFinder> {
       for (const Expr* a : e->arguments()) check(*spec, a);
     else
       stdCall(e->getConstructor(), e->getType(), {e->getArgs(), e->getNumArgs()});
+    // an implicit constructor of the program runs the default member
+    // initializers (`std::shared_ptr<T> p{&x};`) where the object is made.
+    if (const CXXConstructorDecl* ctor = e->getConstructor();
+        ctor != nullptr && ctor->isImplicit() && !ctx_.getSourceManager().isInSystemHeader(ctor->getLocation()) &&
+        implicitCtors_.insert(ctor).second)
+      for (const CXXCtorInitializer* init : ctor->inits())
+        if (init->getInit() != nullptr) TraverseStmt(const_cast<Expr*>(init->getInit()));
     return true;
   }
   // a raw pointer handed to std code that builds a std::unique_ptr<T>
@@ -10219,9 +10226,19 @@ class OwnerOriginFinder : public RecursiveASTVisitor<OwnerOriginFinder> {
   const ASTContext& ctx_;
   TypeRules& types_;
   FunctionFacts& f_;
+  std::set<const CXXConstructorDecl*> implicitCtors_;
 };
 
 }  // namespace
+
+void staticOwnerOrigins(const VarDecl& v, const TrustList& trust, FunctionFacts& f) {
+  if (v.getInit() == nullptr) return;
+  const ASTContext& ctx = v.getASTContext();
+  std::set<std::string> assumed;
+  TypeRules types(ctx, trust, assumed);
+  OwnerOriginFinder finder(ctx, types, f);
+  finder.TraverseStmt(const_cast<Expr*>(v.getInit()));
+}
 
 void ownerOrigins(const FunctionDecl& fd, const TrustList& trust, FunctionFacts& f) {
   const ASTContext& ctx = fd.getASTContext();

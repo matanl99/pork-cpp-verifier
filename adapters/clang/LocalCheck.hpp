@@ -54,6 +54,10 @@ std::map<unsigned, std::string> parameterInitialization(const clang::FunctionDec
 
 // STN-186: FunctionFacts::ownerTypes, rawOwners and ownerConversions.
 void ownerOrigins(const clang::FunctionDecl& fd, const TrustList& trust, FunctionFacts& f);
+// the same for the initializer of a variable with static storage
+// (namespace scope, a static data member), lambdas it runs and the implicit
+// constructors it calls included.
+void staticOwnerOrigins(const clang::VarDecl& v, const TrustList& trust, FunctionFacts& f);
 
 // Klassens form för en metod (FunctionFacts::fieldReach m.fl., STN-55).
 void classShape(const clang::CXXMethodDecl& md, const TrustList& trust, FunctionFacts& f);

@@ -242,7 +242,12 @@ A std::shared_ptr<T> (STN-88) owns its object in the same way: its last
 owner, which may be a Stone function, deletes it. It counts as a
 std::unique_ptr<T> here, both where it is received and where it is filled,
 and the two share T's origins. A pointer argument of a std call that may
-make such an owner (as in STN-69) fills it as well.
+make such an owner (as in STN-69) fills it as well. The initializer of a
+variable with static storage (namespace scope, a static data member), with
+the lambdas it runs and the implicit constructors it calls, is code that
+fills owners too: when it fills one outside the owner model it is reported
+as an entry of its own (`initializer of 'name'`), not Stone, and is an
+origin like a function.
 
 STN-8  Conversion functions
 A user-provided conversion function shall be analysed as a member function

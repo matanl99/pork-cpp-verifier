@@ -858,6 +858,37 @@ class Visitor : public RecursiveASTVisitor<Visitor> {
     return true;
   }
 
+  // STN-186: the initializer of a variable with static storage is
+  // code that runs, but no function. When it fills a std::unique_ptr<T> or
+  // std::shared_ptr<T> outside the owner model, it is reported as an entry of
+  // its own, not stone, and is an origin of T.
+  bool VisitVarDecl(VarDecl* v) {
+    if (!v->hasGlobalStorage() || v->isStaticLocal() || v->getInit() == nullptr || v->isTemplated() ||
+        v->getDeclContext()->isDependentContext() || isa<VarTemplateSpecializationDecl>(v))
+      return true;
+    const SourceManager& sm = ctx_.getSourceManager();
+    SourceLocation loc = sm.getExpansionLoc(v->getLocation());
+    if (sm.isInSystemHeader(loc)) return true;
+    std::string usr = usrOf(*v);
+    if (usr.empty()) return true;
+    usr = "init:" + usr;
+    if (facts_.contains(usr)) return true;
+    FunctionFacts f;
+    staticOwnerOrigins(*v, trust_, f);
+    if (f.rawOwners.empty() && f.ownerConversions.empty()) return true;
+    PresumedLoc p = sm.getPresumedLoc(loc);
+    f.usr = usr;
+    f.name = "initializer of '" + v->getQualifiedNameAsString() + "'";
+    f.file = p.getFilename();
+    f.line = p.getLine();
+    f.column = p.getColumn();
+    f.path = scopePath(sm, p.getFilename());
+    f.local = f.rawOwners.empty() ? std::string("the initializer of a variable with static storage is no function")
+                                  : f.rawOwners.begin()->second;
+    facts_.emplace(usr, std::move(f));
+    return true;
+  }
+
   bool VisitFunctionDecl(FunctionDecl* fd) {
     if (fd->doesThisDeclarationHaveABody())
       for (const CallExpr* c : allRequirements(*fd)) owned_.insert(c);
