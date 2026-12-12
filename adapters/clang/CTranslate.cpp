@@ -442,9 +442,23 @@ const ClassTemplateSpecializationDecl* dequeSpec(const CXXRecordDecl* rd) {
 const ClassTemplateSpecializationDecl* dequeSpec(QualType t) {
   return dequeSpec(t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
 }
+// std::list<T>, the same model as a deque. Its iterators and
+// references stay valid across insert and erase of other elements
+// ([list.modifiers]/1), which the model does not keep: listMoves declines
+// the operations that move elements while the function holds one.
+const ClassTemplateSpecializationDecl* listSpec(const CXXRecordDecl* rd) {
+  const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(rd);
+  if (spec == nullptr) return nullptr;
+  const std::string n = spec->getSpecializedTemplate()->getQualifiedNameAsString();
+  return n == "std::list" || n == "std::__cxx11::list" ? spec : nullptr;
+}
+const ClassTemplateSpecializationDecl* listSpec(QualType t) {
+  return listSpec(t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
+}
 const ClassTemplateSpecializationDecl* sequenceSpec(const CXXRecordDecl* rd) {
   if (const auto* v = vectorSpec(rd)) return v;
   if (const auto* d = dequeSpec(rd)) return d;
+  if (const auto* l = listSpec(rd)) return l;
   return stringSpec(rd);
 }
 const ClassTemplateSpecializationDecl* sequenceSpec(QualType t) {
@@ -484,7 +498,10 @@ const ClassTemplateSpecializationDecl* iterSpec(QualType t) {
       dyn_cast_or_null<ClassTemplateSpecializationDecl>(t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
   // std::_Deque_iterator<T, Ref, Ptr>: its own specialization, whose
   // first argument is the element type (every caller only tests for null).
-  if (spec != nullptr && spec->getSpecializedTemplate()->getQualifiedNameAsString() == "std::_Deque_iterator") return spec;
+  if (spec != nullptr) {
+    const std::string n = spec->getSpecializedTemplate()->getQualifiedNameAsString();
+    if (n == "std::_Deque_iterator" || n == "std::_List_iterator" || n == "std::_List_const_iterator") return spec;
+  }
   if (spec == nullptr || spec->getSpecializedTemplate()->getQualifiedNameAsString() != "__gnu_cxx::__normal_iterator" ||
       spec->getTemplateArgs().size() != 2 || spec->getTemplateArgs()[1].getKind() != TemplateArgument::Type)
     return nullptr;
@@ -529,6 +546,8 @@ const ClassTemplateSpecializationDecl* priorityQueueSpec(QualType t) {
 std::string sequenceName(const ClassTemplateSpecializationDecl& spec) {
   if (stringSpec(&spec) != nullptr) return "std::string";
   const std::string n = spec.getSpecializedTemplate()->getQualifiedNameAsString();
+  if (n == "std::list" || n == "std::__cxx11::list" || n == "std::_List_iterator" || n == "std::_List_const_iterator")
+    return "std::list";
   return n == "std::deque" || n == "std::_Deque_iterator" ? "std::deque" : "std::vector";
 }
 
@@ -4586,7 +4605,13 @@ class Translator {
     // std::deque::push_front(x) and emplace_front(x) (one argument of
     // the element type): the elements move one place towards the end, then
     // x is the first; pop_front() requires !empty() and moves them back.
-    if (dequeSpec(ctx_.getCanonicalTagType(&spec)) != nullptr) {
+    const bool list = listSpec(ctx_.getCanonicalTagType(&spec)) != nullptr;
+    if (list && (member == "operator[]" || member == "at" || member == "data" || member == "reserve" ||
+                 member == "capacity"))
+      return fail(seq + "::" + member + " is not supported");
+    if (list && (member == "push_front" || member == "emplace_front" || member == "pop_front"))
+      if (auto why = listMoves(object, &c, seq, member)) return fail(*why);
+    if (dequeSpec(ctx_.getCanonicalTagType(&spec)) != nullptr || list) {
       std::string k = std::to_string(++loops_);
       std::string i = "pork_di" + k, x = "pork_dx" + k;
       if ((member == "push_front" || member == "emplace_front") && nargs == 1) {
@@ -5036,6 +5061,62 @@ class Translator {
     return held;
   }
 
+  // an operation that moves the elements of the std::list object
+  // (insert, erase, push_front, pop_front) is translated only when the
+  // function holds nothing into it that C++ keeps valid across the
+  // operation but the model would move: no local reference or pointer from
+  // it, no range-for over it, and at most one iterator variable into it,
+  // which then takes the operation's result (`it = l.erase(it);`,
+  // `it = l.insert(it, x);`). Otherwise the reason, else nullopt.
+  std::optional<std::string> listMoves(const Expr* object, const Expr* call, const std::string& seq,
+                                       const std::string& member) {
+    std::string no = seq + "::" + member + " while an iterator, reference or pointer into the list is held (not translated yet)";
+    if (elementHeld(object)) return no;
+    std::set<const ValueDecl*> roots;
+    std::function<void(const Stmt*, std::set<const ValueDecl*>&)> names = [&](const Stmt* st,
+                                                                            std::set<const ValueDecl*>& out) {
+      if (st == nullptr) return;
+      if (const auto* d = dyn_cast<DeclRefExpr>(st)) out.insert(d->getDecl());
+      if (const auto* m = dyn_cast<MemberExpr>(st)) out.insert(m->getMemberDecl());
+      for (const Stmt* k : st->children()) names(k, out);
+    };
+    names(object, roots);
+    std::set<const VarDecl*> iters;
+    std::function<void(const Stmt*)> scan = [&](const Stmt* st) {
+      if (st == nullptr) return;
+      if (const auto* ds = dyn_cast<DeclStmt>(st))
+        for (const Decl* d : ds->decls())
+          if (const auto* vd = dyn_cast<VarDecl>(d); vd != nullptr && iterSpec(vd->getType()) != nullptr) {
+            std::set<const ValueDecl*> used;
+            if (vd->getInit() != nullptr) names(vd->getInit(), used);
+            for (const ValueDecl* r : roots)
+              if (used.contains(r)) iters.insert(vd);
+          }
+      for (const Stmt* k : st->children()) scan(k);
+    };
+    scan(fd_.getBody());
+    if (iters.empty()) return std::nullopt;
+    if (iters.size() > 1) return no;
+    // The one iterator takes the result: `it = l.erase(it)`.
+    const Stmt* at = call;
+    for (;;) {
+      auto ps = ctx_.getParents(*at);
+      if (ps.size() != 1 || ps[0].get<Stmt>() == nullptr) return no;
+      const Stmt* up = ps[0].get<Stmt>();
+      if (isa<ImplicitCastExpr, MaterializeTemporaryExpr, CXXBindTemporaryExpr, ParenExpr, ExprWithCleanups>(up) ||
+          (isa<CXXConstructExpr>(up) && cast<CXXConstructExpr>(up)->getNumArgs() == 1)) {
+        at = up;
+        continue;
+      }
+      const auto* op = dyn_cast<CXXOperatorCallExpr>(up);
+      if (op == nullptr || op->getOperator() != OO_Equal || op->getNumArgs() != 2 || op->getArg(1) != at)
+        return no;
+      const auto* lhs = dyn_cast<DeclRefExpr>(op->getArg(0)->IgnoreParenImpCasts());
+      if (lhs == nullptr || lhs->getDecl() != *iters.begin()) return no;
+      return std::nullopt;
+    }
+  }
+
   // `a.begin(), a.end()` (or cbegin, cend) on the same std::array
   // variable: the array, otherwise nullptr.
   const Expr* wholeArray(const Expr* first, const Expr* last) const {
@@ -5134,6 +5215,8 @@ class Translator {
       if (c != o) return fail(seq + "::" + member + " with an iterator into another container");
       return r;
     };
+    if (listSpec(ctx_.getCanonicalTagType(spec)) != nullptr)
+      if (auto why = listMoves(object, &mc, seq, member)) return fail(*why);
     std::string k = std::to_string(++loops_);
     std::string f = "pork_ef" + k, l = "pork_el" + k, i = "pork_ei" + k, x = "pork_ex" + k;
     unsigned nargs = mc.getNumArgs();
@@ -7583,6 +7666,8 @@ class Translator {
       if (const auto* spec = vectorSpec(md->getParent()))
         return vectorCall(c, *md, object, first, *spec);
       if (const auto* spec = dequeSpec(md->getParent()))
+        return vectorCall(c, *md, object, first, *spec);
+      if (const auto* spec = listSpec(md->getParent()))
         return vectorCall(c, *md, object, first, *spec);
       if (const auto* spec = priorityQueueSpec(md->getParent()))
         return priorityQueueCall(c, *md, object, first, *spec);

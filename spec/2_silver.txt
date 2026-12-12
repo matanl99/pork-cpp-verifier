@@ -1366,5 +1366,22 @@ back. A reference or pointer to an element stays valid across push_front
 ([deque.modifiers]/1), and Stone allows that, but in the model the element
 moves: a function that declares a local reference or pointer from the
 deque, or ranges over it, is not translated when it calls push_front or
-emplace_front on it. std::list and std::forward_list are not
-translated yet.
+emplace_front on it. std::list follows in SLV-123; std::forward_list
+is not translated yet.
+
+SLV-123  std::list
+std::list<T> (with the default allocator) shall be translated as a deque
+(SLV-122) with bidirectional iterators: ++, --, std::next, std::prev, *it,
+comparison, and the algorithms over them; operator[], at, data, reserve and
+capacity do not exist on a list and are declined. Iterators and references
+to a list's elements stay valid across insert and erase of other elements
+([list.modifiers]/1), and Stone allows using them, but in the model the
+elements move. An operation that moves the elements (insert, erase,
+push_front, emplace_front, pop_front) shall therefore be translated only
+when the function holds nothing into the list: no local reference or
+pointer from it, no range-for over it, and at most one iterator variable
+into it, which then takes the operation's result (`it = l.erase(it);`,
+`it = l.insert(it, x);`). An iterator variable stays in the container its
+initializer names (an assignment from another container is declined).
+The list's own operations (sort, splice, merge, remove, unique, reverse)
+are not translated yet.
