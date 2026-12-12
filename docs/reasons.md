@@ -5,6 +5,9 @@ function in real code often has several, so the report does not show what a
 change of one rule would give. `--reasons-out=FILE` writes every reason it can
 find, one JSON object per line, for measuring that. The report, the verdicts and
 the exit status are the same with and without the flag (`tests/check_reasons.py`).
+The file is the same in every run, with and without `--jobs`: where several
+loans break a rule, the loan model names the one first in the source, not the
+one first in memory.
 Only Stone: the file says nothing about Bronze or Silver.
 
 ## A line

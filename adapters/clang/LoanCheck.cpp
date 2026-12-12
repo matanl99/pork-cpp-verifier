@@ -68,6 +68,64 @@ namespace pork {
 
 namespace {
 
+// --- A stable order -----------------------------------------------------------
+
+// Places and the containers of the loan model are ordered by position in the
+// source, not by address: the order of iteration decides which loan a reason
+// names, and addresses differ between runs. The address only breaks a tie
+// (two implicit declarations at the same place).
+std::strong_ordering order(SourceLocation a, SourceLocation b) { return a.getRawEncoding() <=> b.getRawEncoding(); }
+std::strong_ordering order(unsigned a, unsigned b) { return a <=> b; }
+
+std::strong_ordering order(const Decl* a, const Decl* b) {
+  if (a == b) return std::strong_ordering::equal;
+  if (a == nullptr || b == nullptr) return a == nullptr ? std::strong_ordering::less : std::strong_ordering::greater;
+  if (auto c = order(a->getLocation(), b->getLocation()); c != 0) return c;
+  if (auto c = order(a->getBeginLoc(), b->getBeginLoc()); c != 0) return c;
+  if (auto c = a->getKind() <=> b->getKind(); c != 0) return c;
+  const auto* na = dyn_cast<NamedDecl>(a);
+  const auto* nb = dyn_cast<NamedDecl>(b);
+  if (na != nullptr && nb != nullptr)
+    if (auto c = na->getNameAsString() <=> nb->getNameAsString(); c != 0) return c;
+  return std::compare_three_way{}(a, b);
+}
+
+std::strong_ordering order(const Stmt* a, const Stmt* b) {
+  if (a == b) return std::strong_ordering::equal;
+  if (a == nullptr || b == nullptr) return a == nullptr ? std::strong_ordering::less : std::strong_ordering::greater;
+  if (auto c = order(a->getBeginLoc(), b->getBeginLoc()); c != 0) return c;
+  if (auto c = order(a->getEndLoc(), b->getEndLoc()); c != 0) return c;
+  if (auto c = a->getStmtClass() <=> b->getStmtClass(); c != 0) return c;
+  return std::compare_three_way{}(a, b);
+}
+
+std::strong_ordering order(const CFGBlock* a, const CFGBlock* b) {
+  if (a == b) return std::strong_ordering::equal;
+  if (auto c = a->getBlockID() <=> b->getBlockID(); c != 0) return c;
+  return std::compare_three_way{}(a, b);
+}
+
+std::strong_ordering order(const std::vector<const FieldDecl*>& a, const std::vector<const FieldDecl*>& b) {
+  for (std::size_t i = 0; i < a.size() && i < b.size(); ++i)
+    if (auto c = order(a[i], b[i]); c != 0) return c;
+  return a.size() <=> b.size();
+}
+
+template <class A, class B>
+std::strong_ordering order(const std::pair<A, B>& a, const std::pair<A, B>& b) {
+  if (auto c = order(a.first, b.first); c != 0) return c;
+  return order(a.second, b.second);
+}
+
+// For std::set and std::map keyed by declarations, statements, blocks and
+// field paths.
+struct SrcLess {
+  template <class T>
+  bool operator()(const T& a, const T& b) const {
+    return order(a, b) < 0;
+  }
+};
+
 // --- Platser och lån ---------------------------------------------------------
 
 struct Root {
@@ -85,7 +143,13 @@ struct Root {
   // *this när `decl` är funktionen) håller i sina lånefält. Hos anroparen:
   // lånen som operanden håller (STN-93). Utanför sammanfattningar som kOutside.
   bool held = false;
-  auto operator<=>(const Root&) const = default;
+  std::strong_ordering operator<=>(const Root& o) const {  // a stable order (order() above)
+    if (auto c = kind <=> o.kind; c != 0) return c;
+    if (auto c = order(decl, o.decl); c != 0) return c;
+    if (auto c = order(stmt, o.stmt); c != 0) return c;
+    return held <=> o.held;
+  }
+  bool operator==(const Root&) const = default;
 };
 
 Root rootOf(const Decl* d, Root::Kind k) { return {k, d, nullptr}; }
@@ -111,7 +175,15 @@ struct Place {
   const VarDecl* via = nullptr;
   unsigned char viaDepth = 0;
   unsigned char viaExtra = 0;
-  auto operator<=>(const Place&) const = default;
+  std::strong_ordering operator<=>(const Place& o) const {  // a stable order (order() above)
+    if (auto c = root <=> o.root; c != 0) return c;
+    if (auto c = order(path, o.path); c != 0) return c;
+    if (auto c = extra <=> o.extra; c != 0) return c;
+    if (auto c = order(via, o.via); c != 0) return c;
+    if (auto c = viaDepth <=> o.viaDepth; c != 0) return c;
+    return viaExtra <=> o.viaExtra;
+  }
+  bool operator==(const Place&) const = default;
 };
 
 // Den absoluta formen (för sammanfattningar): det ett objekt håller är okänt.
@@ -239,7 +311,7 @@ class Types {
   // Kan ett objekt av typen `outer` innehålla ett objekt av typen `inner`
   // (samma typ, fält, baser, element i en ägande behållare)?
   bool reaches(QualType outer, QualType inner) {
-    std::set<const CXXRecordDecl*> active;
+    std::set<const CXXRecordDecl*, SrcLess> active;
     return reaches(outer, inner.getCanonicalType().getUnqualifiedType(), active);
   }
 
@@ -249,7 +321,7 @@ class Types {
   // ovanför (A) som inte är avgjord än. Sparat gav det fel svar på en senare
   // fråga om B (eller en typ som når B) i samma funktion: en falsk Stone i
   // mayAlias. Därför sparas false bara överst; true är alltid slutgiltigt.
-  bool reaches(QualType outer, QualType inner, std::set<const CXXRecordDecl*>& active) {
+  bool reaches(QualType outer, QualType inner, std::set<const CXXRecordDecl*, SrcLess>& active) {
     outer = outer.getCanonicalType().getUnqualifiedType();
     if (outer == inner) return true;
     const CXXRecordDecl* rd = outer->getAsCXXRecordDecl();
@@ -285,7 +357,7 @@ class Types {
   }
 
   bool loanBearing(QualType t) {
-    std::set<const CXXRecordDecl*> active;
+    std::set<const CXXRecordDecl*, SrcLess> active;
     return loanBearing(t, active);
   }
 
@@ -297,7 +369,7 @@ class Types {
   // och sparat gjorde det svaret beroende av i vilken ordning typerna frågades.
   // Därför sparas false bara överst, där hela grafen under typen är
   // genomgången; true är alltid slutgiltigt.
-  bool loanBearing(QualType t, std::set<const CXXRecordDecl*>& active) {
+  bool loanBearing(QualType t, std::set<const CXXRecordDecl*, SrcLess>& active) {
     t = t.getCanonicalType().getUnqualifiedType();
     if (t->isReferenceType()) return true;
     if (t->isPointerType() || t->isBlockPointerType()) return true;
@@ -345,7 +417,7 @@ class Types {
   OwningFields& owningFields() { return owning_; }
 
  private:
-  std::map<const CXXRecordDecl*, bool> memo_;
+  std::map<const CXXRecordDecl*, bool, SrcLess> memo_;
   std::map<std::pair<const CXXRecordDecl*, const void*>, bool> reach_;
   OwningFields owning_;
 };
@@ -459,16 +531,16 @@ using Path = std::vector<const FieldDecl*>;
 
 struct Summary {
   bool known = false;
-  std::set<std::pair<unsigned, Path>> writes;
+  std::set<std::pair<unsigned, Path>, SrcLess> writes;
   // Vad som gäller för alla skrivningar till en plats i `writes` (bitar, se
   // kKeepsPointees/kKeepsAddresses): saknas platsen här är det en vanlig
   // skrivning. Anroparen ändrar platsen på samma sätt (STN-91, STN-95).
-  std::map<std::pair<unsigned, Path>, unsigned char> keeps;
+  std::map<std::pair<unsigned, Path>, unsigned char, SrcLess> keeps;
   std::set<Place> absoluteWrites;
   // Skrivningar genom det plats `slot` håller (ett pekarfält i en parameter
   // eller *this): vägen börjar med [*], som Ret::held. Anroparen ändrar det
   // operanden håller, och aliasregeln (G3) ser skrivningen.
-  std::set<std::pair<unsigned, Path>> heldWrites;
+  std::set<std::pair<unsigned, Path>, SrcLess> heldWrites;
   struct Ret {
     int slot;     // -1: `place` är absolut
     Place place;  // slot >= 0: bara vägen används
@@ -483,13 +555,18 @@ struct Summary {
     unsigned slot;
     Path path;
     Ret src;
-    auto operator<=>(const Store&) const = default;
+    std::strong_ordering operator<=>(const Store& o) const {  // a stable order (order() above)
+      if (auto c = slot <=> o.slot; c != 0) return c;
+      if (auto c = order(path, o.path); c != 0) return c;
+      return src <=> o.src;
+    }
+    bool operator==(const Store&) const = default;
   };
   std::set<Store> stores;
   // Tomhet (STN-89), vägar relativt platserna som i `writes`: antas inte tomma
   // vid ingången (exakt platsen, eller allt under den), kan vara tomma eller är
   // säkert inte tomma efteråt; absoluta platser för det referensfält når.
-  std::set<std::pair<unsigned, Path>> requiresFull, requiresAll, exitEmpty, exitFull;
+  std::set<std::pair<unsigned, Path>, SrcLess> requiresFull, requiresAll, exitEmpty, exitFull;
   std::set<Place> requiresFullAbs, requiresAllAbs, exitEmptyAbs;
   bool exitOutsideEmpty = false;
   bool returnsMaybeEmpty = false;
@@ -505,18 +582,18 @@ struct Summary {
 // sammanfattning (keptOwnerParams).
 struct KeptMode {
   bool all = false;                                         // alla antaganden tillåtna
-  std::set<std::pair<const Expr*, unsigned>> allowed;       // annars bara dessa
-  std::map<std::pair<const Expr*, unsigned>, KeptOwnerCall> used;  // de som gjordes
+  std::set<std::pair<const Expr*, unsigned>, SrcLess> allowed;       // annars bara dessa
+  std::map<std::pair<const Expr*, unsigned>, KeptOwnerCall, SrcLess> used;  // de som gjordes
 };
 
 struct LoanContext::Impl {
   const LoanSummaries& lib;
-  std::map<const FunctionDecl*, std::optional<Summary>> summaries;  // nullopt: pågår
-  std::map<const FunctionDecl*, Reason> verdicts;
+  std::map<const FunctionDecl*, std::optional<Summary>, SrcLess> summaries;  // nullopt: pågår
+  std::map<const FunctionDecl*, Reason, SrcLess> verdicts;
   // openedIn: har klassen fält eller baser. field_empty() går igenom alla
   // klassens deklarationer fram till första fältet (nlohmann::basic_json har
   // hundratals medlemmar före fälten), och frågan ställs för varje anrop.
-  std::map<const CXXRecordDecl*, bool> hasParts;
+  std::map<const CXXRecordDecl*, bool, SrcLess> hasParts;
   const Summary* summary(const FunctionDecl& fd);
   Reason run(const FunctionDecl& fd);
   Reason runBody(const FunctionDecl& fd, Summary& summary, KeptMode* kept);
@@ -544,7 +621,7 @@ void referencesWrittenThrough(AnalysisDeclContext& ac, std::map<const Stmt*, std
     return vd != nullptr && vd->getType()->isReferenceType() ? vd : nullptr;
   };
   struct Find : RecursiveASTVisitor<Find> {
-    std::set<const VarDecl*> found;
+    std::set<const VarDecl*, SrcLess> found;
     decltype(carrier)& of;
     explicit Find(decltype(carrier)& c) : of(c) {}
     bool VisitBinaryOperator(BinaryOperator* b) {
@@ -556,12 +633,12 @@ void referencesWrittenThrough(AnalysisDeclContext& ac, std::map<const Stmt*, std
   } find(carrier);
   find.TraverseStmt(body->getBody());
   if (find.found.empty()) return;
-  const std::set<const VarDecl*>& refs = find.found;
-  std::map<const CFGBlock*, std::set<const VarDecl*>> liveIn;
+  const std::set<const VarDecl*, SrcLess>& refs = find.found;
+  std::map<const CFGBlock*, std::set<const VarDecl*, SrcLess>, SrcLess> liveIn;
   for (bool changed = true; changed;) {
     changed = false;
     for (const CFGBlock* b : *cfg) {
-      std::set<const VarDecl*> live;
+      std::set<const VarDecl*, SrcLess> live;
       for (const CFGBlock::AdjacentBlock& succ : b->succs())
         if (const CFGBlock* sb = succ.getReachableBlock())
           if (auto it = liveIn.find(sb); it != liveIn.end()) live.insert(it->second.begin(), it->second.end());
@@ -576,7 +653,7 @@ void referencesWrittenThrough(AnalysisDeclContext& ac, std::map<const Stmt*, std
         if (const auto* dr = dyn_cast<DeclRefExpr>(st))
           if (const VarDecl* vd = carrier(dr); vd && refs.contains(vd)) live.insert(vd);
       }
-      std::set<const VarDecl*>& in = liveIn[b];
+      std::set<const VarDecl*, SrcLess>& in = liveIn[b];
       if (in != live) {
         in = std::move(live);
         changed = true;
@@ -621,7 +698,7 @@ std::map<const Stmt*, std::set<const VarDecl*>> liveAfter(AnalysisDeclContext& a
 // lokal pekare från get()) som kan vara tomma, där en plats också täcker allt
 // under sig, och platser som säkert inte är tomma (kontrollerade eller
 // tilldelade). `outsideEmpty`: det som nås genom referensfält kan vara tomt.
-struct State : std::map<const VarDecl*, std::set<int>> {
+struct State : std::map<const VarDecl*, std::set<int>, SrcLess> {
   // Lån som lagrats utanför funktionen (i en parameter, *this): de lever
   // efter funktionen, så de räknas som använda till slutet. Lån -> målet.
   std::map<int, Place> heldOutside;
@@ -687,7 +764,7 @@ class LoanChecker {
         entry.empty.insert(p), entry.emptied.insert(p);
     const auto* order = ac.getAnalysis<PostOrderCFGView>();
     tries_ = tryPaths(cfg);
-    std::map<const CFGBlock*, State> out;
+    std::map<const CFGBlock*, State, SrcLess> out;
     auto in = [&](const CFGBlock* b) {
       if (b == &cfg.getEntry()) return entry;
       State s;
@@ -919,10 +996,10 @@ class LoanChecker {
   void fieldLiveness(const CFG& cfg) {
     struct Uses : RecursiveASTVisitor<Uses> {
       const FunctionDecl* fd;
-      std::map<const DeclRefExpr*, std::pair<const VarDecl*, const FieldDecl*>> viaField;
-      std::map<const MemberExpr*, std::pair<const VarDecl*, const FieldDecl*>> members;
+      std::map<const DeclRefExpr*, std::pair<const VarDecl*, const FieldDecl*>, SrcLess> viaField;
+      std::map<const MemberExpr*, std::pair<const VarDecl*, const FieldDecl*>, SrcLess> members;
       std::vector<const DeclRefExpr*> refs;
-      std::set<const VarDecl*> captured;
+      std::set<const VarDecl*, SrcLess> captured;
       bool shouldVisitImplicitCode() const { return true; }
       bool VisitMemberExpr(MemberExpr* m) {
         const auto* f = dyn_cast<FieldDecl>(m->getMemberDecl());
@@ -948,8 +1025,8 @@ class LoanChecker {
     uses.fd = &fd_;
     if (fd_.getBody() == nullptr) return;
     uses.TraverseStmt(fd_.getBody());
-    std::set<const VarDecl*> bad = uses.captured;
-    std::set<const VarDecl*> seen;
+    std::set<const VarDecl*, SrcLess> bad = uses.captured;
+    std::set<const VarDecl*, SrcLess> seen;
     for (const DeclRefExpr* d : uses.refs) {
       const auto* v = dyn_cast<VarDecl>(d->getDecl());
       if (v == nullptr) continue;
@@ -957,7 +1034,7 @@ class LoanChecker {
       if (!uses.viaField.contains(d) || d->refersToEnclosingVariableOrCapture()) bad.insert(v);
     }
     // Användningarna som CFG:n har som element.
-    std::map<const Stmt*, std::pair<const VarDecl*, const FieldDecl*>> gen;
+    std::map<const Stmt*, std::pair<const VarDecl*, const FieldDecl*>, SrcLess> gen;
     for (const CFGBlock* b : cfg)
       for (const CFGElement& e : *b)
         if (auto cs = e.getAs<CFGStmt>())
@@ -974,8 +1051,8 @@ class LoanChecker {
     // Bakåt till fixpunkt: (v, f) lever efter ett element om v.f används på
     // någon väg efter det. Inget dödar (en tilldelning v.f = ... räknas som
     // användning): bara fler levande, aldrig färre.
-    using Set = std::set<std::pair<const VarDecl*, const FieldDecl*>>;
-    std::map<const CFGBlock*, Set> in;
+    using Set = std::set<std::pair<const VarDecl*, const FieldDecl*>, SrcLess>;
+    std::map<const CFGBlock*, Set, SrcLess> in;
     for (bool changed = true; changed;) {
       changed = false;
       for (const CFGBlock* b : cfg) {
@@ -1003,7 +1080,7 @@ class LoanChecker {
   // lånet `id` som `v` håller ligger i ett fält som inte används efter
   // `at`, och inget annat levande håller v (en referens, en pekare in i v).
   bool deadSlot(const VarDecl* v, int id, const Stmt* at, const State& s,
-                const std::set<const VarDecl*>& live) const {
+                const std::set<const VarDecl*, SrcLess>& live) const {
     const std::vector<const FieldDecl*>& slot = loans_[id].slot;
     if (slot.empty() || at == nullptr || !fieldVars_.contains(v)) return false;
     auto it = fieldLiveAfter_.find(at);
@@ -1022,14 +1099,14 @@ class LoanChecker {
 
   // Variabler som lever efter `at`, inklusive variabler som lånas av en
   // levande variabel (en referens till en iterator håller iteratorn vid liv).
-  std::set<const VarDecl*> liveAt(const Stmt* at, const State& s) const {
-    std::set<const VarDecl*> live;
+  std::set<const VarDecl*, SrcLess> liveAt(const Stmt* at, const State& s) const {
+    std::set<const VarDecl*, SrcLess> live;
     auto it = at ? live_.find(at) : live_.end();
     if (it == live_.end()) {
       for (const auto& [v, ids] : s) live.insert(v);  // okänt: allt lever
       return live;
     }
-    live = it->second;
+    live.insert(it->second.begin(), it->second.end());
     // Ett objekt vars förstörelse kör egen kod använder sina lån när det
     // förstörs (en destruktor kan läsa dem): det lever tills det går ur
     // räckvidd (tas bort ur s vid CFGLifetimeEnds), en värdeparameter till
@@ -1038,7 +1115,7 @@ class LoanChecker {
       if (!ids.empty() && destroyedByUserCode(*v)) live.insert(v);
     for (bool grew = true; grew;) {
       grew = false;
-      for (const VarDecl* v : std::set<const VarDecl*>(live))
+      for (const VarDecl* v : std::set<const VarDecl*, SrcLess>(live))
         if (auto st = s.find(v); st != s.end())
           for (int id : st->second)
             if (const VarDecl* r = rootVar(loans_[id].place)) grew = live.insert(r).second || grew;
@@ -1490,7 +1567,7 @@ class LoanChecker {
           !(keepsPointees && loans_[id].place.root == p.root && belowElement(p, loans_[id].place)))
         return fail(at, "changes '" + text(p) + "' while '" + text(holder) + "' holds a loan of '" +
                             text(loans_[id].place) + "', which outlives the function");
-    std::set<const VarDecl*> live = liveAt(at, s);
+    std::set<const VarDecl*, SrcLess> live = liveAt(at, s);
     for (const VarDecl* v : live) {
       if (v == consumed_) continue;  // skrivs över av anropets resultat
       if (keepsAddresses && holdsAddress(v)) continue;
@@ -3020,7 +3097,7 @@ class LoanChecker {
         // genom det de pekar på, om ingen användarkod körs.
         if (md != nullptr && (md->isCopyAssignmentOperator() || md->isMoveAssignmentOperator()) &&
             !md->isUserProvided()) {
-          std::set<const CXXRecordDecl*> seen;
+          std::set<const CXXRecordDecl*, SrcLess> seen;
           if (memberwiseRunsNoUserCode(fd_.getASTContext().getCanonicalTagType(md->getParent()), seen)) writesThrough = false;
         }
         // STN-154: en lambda som skriver det den fångar med referens skriver
@@ -3376,7 +3453,7 @@ class LoanChecker {
   // argument efter en eventuell position, och inte piecewise_construct:
   // elementet är pair(k, v) ([pairs.pair]). Svaret: argumentet -> den del av
   // value_type det initierar. Tomt = okänt, hela elementet (som förut).
-  std::map<const Expr*, QualType> pairParts(const std::vector<Operand>& ops, const LoanRule& rule) const {
+  std::map<const Expr*, QualType, SrcLess> pairParts(const std::vector<Operand>& ops, const LoanRule& rule) const {
     if (!rule.pairArguments || ops.empty() || !ops.front().object) return {};
     std::vector<const Expr*> args;
     for (const Operand& o : ops)
@@ -3399,7 +3476,7 @@ class LoanChecker {
   }
 
   void storedByCall(const std::vector<Operand>& ops, const CXXMethodDecl* md, bool exchanges, const Expr* call,
-                    State& s, const std::map<const Expr*, QualType>& parts = {}) {
+                    State& s, const std::map<const Expr*, QualType, SrcLess>& parts = {}) {
     for (std::size_t k = 0; k < ops.size(); ++k) {
       const Operand& o = ops[k];
       QualType target;
@@ -3876,7 +3953,7 @@ class LoanChecker {
   // användarens? Skalärer och pekare; std-mallar med sådana typargument
   // (utom reference_wrapper); egna klasser utan egna specialmedlemmar vars
   // baser och fält uppfyller samma sak. En rekursiv typ räknas koinduktivt.
-  static bool memberwiseRunsNoUserCode(QualType t, std::set<const CXXRecordDecl*>& seen) {
+  static bool memberwiseRunsNoUserCode(QualType t, std::set<const CXXRecordDecl*, SrcLess>& seen) {
     if (t.isNull()) return false;
     t = t.getCanonicalType();
     if (t->isReferenceType()) return false;
@@ -3916,7 +3993,7 @@ class LoanChecker {
     // Också en klass vars kopiering, flytt och destruktion fält för fält bara
     // kör std-kod (`struct Deep { std::vector<Deep> kids; std::string_view
     // name; }`), samma villkor som för medlemsvis tilldelning (STN-105).
-    std::set<const CXXRecordDecl*> seen;
+    std::set<const CXXRecordDecl*, SrcLess> seen;
     return memberwiseRunsNoUserCode(t, seen);
   }
 
@@ -3986,7 +4063,7 @@ class LoanChecker {
   // Det ett lånebärande värde (pekare, iterator, vy, lambda) når kan innehålla
   // en unique_ptr: pekarens mål, operator* i en iterator, elementtypen i en vy,
   // det en lambda fångar.
-  std::set<const CXXRecordDecl*> reachSeen_;
+  std::set<const CXXRecordDecl*, SrcLess> reachSeen_;
   bool reachesUnique(QualType t) {
     t = t.getNonReferenceType().getCanonicalType();
     if (t->isPointerType()) return containsUnique(t->getPointeeType());
@@ -4203,7 +4280,7 @@ class LoanChecker {
   std::optional<std::vector<Path>> constructorEmptyParts(QualType t) {
     const CXXRecordDecl* rd = t.getNonReferenceType()->getAsCXXRecordDecl();
     if (rd == nullptr || !rd->hasDefinition() || inStd(*rd)) return std::nullopt;
-    std::set<Path> out;
+    std::set<Path, SrcLess> out;
     bool any = false;
     for (const CXXConstructorDecl* c : rd->getDefinition()->ctors()) {
       if (c->isDeleted() || c->isCopyOrMoveConstructor()) continue;
@@ -4556,7 +4633,7 @@ class LoanChecker {
     Null null = Null::maybe;
     std::vector<Place> assumed;
   };
-  std::map<const CallExpr*, OldNull> exchangedOld_;
+  std::map<const CallExpr*, OldNull, SrcLess> exchangedOld_;
   Null pointerNull(const Expr* e, const State& s, std::vector<Place>* assumed = nullptr) {
     e = e->IgnoreParenImpCasts();
     if (e->isNullPointerConstant(fd_.getASTContext(), Expr::NPC_ValueDependentIsNotNull)) return Null::maybe;
@@ -5417,7 +5494,7 @@ class LoanChecker {
         // LC9 (granskning 2026-12-04): en egen operator= (också i ett fält
         // eller element) kan lämna lånebärande delar orörda: målet behåller
         // då sina gamla lån, och högerledets läggs till.
-        std::set<const CXXRecordDecl*> seenAssign;
+        std::set<const CXXRecordDecl*, SrcLess> seenAssign;
         bool replaces = sameType && memberwiseRunsNoUserCode(oc->getArg(0)->getType().getNonReferenceType(), seenAssign);
         std::vector<PlaceRef> rhs;
         if (types_.loanBearing(rhsExpr->getType()))
@@ -5754,7 +5831,7 @@ class LoanChecker {
         const VarDecl* vd = le->getVarDecl();
         if (vd == nullptr) continue;
         if (checking_ && !error_) {
-          std::set<const VarDecl*> live = last ? liveAt(last, s) : std::set<const VarDecl*>{};
+          std::set<const VarDecl*, SrcLess> live = last ? liveAt(last, s) : std::set<const VarDecl*, SrcLess>{};
           if (last == nullptr)
             for (const auto& [v, ids] : s) live.insert(v);
           lifetimeEnds(*vd, le->getTriggerStmt(), live, last, s);
@@ -5766,7 +5843,7 @@ class LoanChecker {
 
   // vd går ur räckvidd vid `trigger`: inget som lever (`live`) får låna det.
   // `last`: satsen före (för fält som inte används efter den), eller nullptr.
-  void lifetimeEnds(const VarDecl& vd, const Stmt* trigger, const std::set<const VarDecl*>& live, const Stmt* last,
+  void lifetimeEnds(const VarDecl& vd, const Stmt* trigger, const std::set<const VarDecl*, SrcLess>& live, const Stmt* last,
                     const State& s) {
     Place dead{rootOf(&vd, Root::object), {}};
     // Temporärer som vd förlänger livstiden för dör med vd (en referens
@@ -5792,13 +5869,14 @@ class LoanChecker {
   // STN-175: in i hanterarna. Try-blockets lokala variabler förstörs före
   // hanteraren: det som lever i hanterarna får inte låna dem.
   void leaveTry(const CFGBlock& d, State& s) {
-    const std::set<const VarDecl*>& locals = tries_.localsOf.at(&d);
+    const std::set<const VarDecl*>& found = tries_.localsOf.at(&d);
+    const std::set<const VarDecl*, SrcLess> locals(found.begin(), found.end());
     if (checking_ && !error_) {
-      std::set<const VarDecl*> live;
+      std::set<const VarDecl*, SrcLess> live;
       for (const CFGBlock::AdjacentBlock& h : d.succs())
         if (const CFGBlock* hb = h.getReachableBlock())
           if (const Stmt* label = hb->getLabel(); label != nullptr && isa<CXXCatchStmt>(label)) {
-            std::set<const VarDecl*> l = liveAt(label, s);
+            std::set<const VarDecl*, SrcLess> l = liveAt(label, s);
             live.insert(l.begin(), l.end());
           }
       std::erase_if(live, [&](const VarDecl* v) { return locals.contains(v); });
@@ -5820,16 +5898,16 @@ class LoanChecker {
     if (it->second != before) thrownChanged_ = true;
   }
 
-  std::set<const Stmt*> memsetParts_;  // STN-17: &x i memset över hela x (memsetWhole)
+  std::set<const Stmt*, SrcLess> memsetParts_;  // STN-17: &x i memset över hela x (memsetWhole)
   const FunctionDecl& fd_;
   const SourceManager& sm_;
   TryPaths tries_;                              // STN-175
-  std::map<const CFGBlock*, State> thrown_;     // STN-175: tillståndet in i try-blocket d
+  std::map<const CFGBlock*, State, SrcLess> thrown_;     // STN-175: tillståndet in i try-blocket d
   bool thrownChanged_ = false;
   std::map<const Stmt*, std::set<const VarDecl*>> live_;
   // fieldLiveness.
-  std::set<const VarDecl*> fieldVars_;
-  std::map<const Stmt*, std::set<std::pair<const VarDecl*, const FieldDecl*>>> fieldLiveAfter_;
+  std::set<const VarDecl*, SrcLess> fieldVars_;
+  std::map<const Stmt*, std::set<std::pair<const VarDecl*, const FieldDecl*>, SrcLess>, SrcLess> fieldLiveAfter_;
   LoanContext::Impl& ctx_;
   Summary& record_;
   KeptMode* kept_ = nullptr;  // över enheter, bara i en omkörning
@@ -5837,9 +5915,9 @@ class LoanChecker {
   mutable Types types_;  // minne (mutable: används i const-metoder)
   std::vector<Loan> loans_;
   unsigned callDepth_ = 0;  // callResult
-  std::map<std::pair<const CallExpr*, const State*>, std::vector<PlaceRef>> callMemo_;
-  std::set<std::pair<const CallExpr*, const State*>> callsInProgress_;
-  std::set<const MaterializeTemporaryExpr*> tmpsInProgress_;  // heldIn
+  std::map<std::pair<const CallExpr*, const State*>, std::vector<PlaceRef>> callMemo_;  // lookups only
+  std::set<std::pair<const CallExpr*, const State*>> callsInProgress_;  // lookups only
+  std::set<const MaterializeTemporaryExpr*, SrcLess> tmpsInProgress_;  // heldIn
   std::map<std::tuple<Place, bool, std::vector<const FieldDecl*>>, int> loanIds_;
   bool checking_ = false;
   // En lambda som fångar med referens eller fångar this kan ändra ett
@@ -5847,7 +5925,7 @@ class LoanChecker {
   // tomheten för data() i funktionen alls.
   bool trackViews_ = true;
   Reason error_;
-  std::map<const CXXRecordDecl*, bool> uniqueMemo_;
+  std::map<const CXXRecordDecl*, bool, SrcLess> uniqueMemo_;
 };
 
 }  // namespace
@@ -5902,7 +5980,7 @@ struct LambdaOperators : RecursiveASTVisitor<LambdaOperators> {
   // En standardmedlemsinitierare eller ett standardargument körs där
   // det används; uttrycket är inget barn i AST:n. En gång per deklaration
   // (ett standardargument kan anropa sin egen funktion).
-  std::set<const Decl*> defaults;
+  std::set<const Decl*, SrcLess> defaults;
   bool TraverseCXXDefaultInitExpr(CXXDefaultInitExpr* e) {
     if (defaults.insert(e->getField()).second && e->getExpr() != nullptr) return TraverseStmt(e->getExpr());
     return true;
@@ -6015,7 +6093,7 @@ std::optional<std::vector<KeptOwnerCall>> LoanContext::checkAssumingKept(const F
   if (im.runBody(fd, summary, &mode) || mode.used.empty()) return std::nullopt;
   // Bara de antaganden som behövs: ett i taget prövas bort (en funktion som
   // klarar sig utan ett antagande får inget villkor för det).
-  std::set<std::pair<const Expr*, unsigned>> allowed;
+  std::set<std::pair<const Expr*, unsigned>, SrcLess> allowed;
   for (const auto& [key, call] : mode.used) allowed.insert(key);
   for (const auto& key : std::set(allowed)) {
     KeptMode fewer;
