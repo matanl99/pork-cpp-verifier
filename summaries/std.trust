@@ -160,6 +160,22 @@ std::ceil
 tolower
 std::tolower
 
+# std::numeric_limits<T> for a built-in arithmetic T ([numeric.limits]):
+# constexpr, no arguments, no side effects. For another T (the primary
+# template returns T(), a user class runs its constructor) the function is
+# named with its type argument (`std::numeric_limits<Foo>::max`), so these
+# lines do not cover it; a specialization in the project has a definition and
+# is analysed.
+std::numeric_limits::max
+std::numeric_limits::min
+std::numeric_limits::lowest
+std::numeric_limits::epsilon
+std::numeric_limits::round_error
+std::numeric_limits::infinity
+std::numeric_limits::quiet_NaN
+std::numeric_limits::signaling_NaN
+std::numeric_limits::denorm_min
+
 # --- Undantag (STN-83) ----------------------------------------------------
 type std::exception
 type std::logic_error

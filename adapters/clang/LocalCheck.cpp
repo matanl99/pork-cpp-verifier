@@ -310,6 +310,15 @@ std::string trustName(const FunctionDecl& fd) {
       std::string member = isa<CXXConstructorDecl>(md)  ? tmpl->getNameAsString()
                            : isa<CXXDestructorDecl>(md) ? "~" + tmpl->getNameAsString()
                                                         : md->getNameAsString();
+      // std::numeric_limits: the trust line without arguments covers the
+      // specializations the standard gives, for built-in arithmetic types.
+      // For another T the name keeps the argument, so a line must name it.
+      if (tmpl->getQualifiedNameAsString() == "std::numeric_limits" && spec->getTemplateArgs().size() == 1 &&
+          spec->getTemplateArgs()[0].getKind() == TemplateArgument::Type) {
+        QualType t = spec->getTemplateArgs()[0].getAsType().getCanonicalType().getUnqualifiedType();
+        if (!isa<BuiltinType>(t) || !(t->isIntegerType() || t->isRealFloatingType()))
+          return "std::numeric_limits<" + t.getAsString(fd.getASTContext().getPrintingPolicy()) + ">::" + member;
+      }
       return tmpl->getQualifiedNameAsString() + "::" + member;
     }
   }
