@@ -5,6 +5,7 @@
 #include "CTranslate.hpp"
 #include "Dispatch.hpp"
 #include "FlowBuild.hpp"
+#include "TemplateArgs.hpp"
 #include "LocalCheck.hpp"
 #include "MacroForms.hpp"
 #include "StdintGroup.hpp"
@@ -502,8 +503,7 @@ class CompilerDependence : public RecursiveASTVisitor<CompilerDependence> {
       if (found_ && !all_) return;
     }
     if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(d))
-      for (const TemplateArgument& a : spec->getTemplateArgs().asArray())
-        if (a.getKind() == TemplateArgument::Type) note(declOfType(a.getAsType()));
+      for (QualType a : typeArguments(*spec)) note(declOfType(a));  // a pack too
     if (found_ && !all_) return;
     // A declaration outside the function whose text uses such a macro
     // (an array bound, a field's type, a typedef, a constant, an enumerator,

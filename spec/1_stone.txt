@@ -140,7 +140,8 @@ when all of these hold:
    and no non-const loan of a part of *this returned or stored.
 4. C does not contain a thread or lock type (`std::mutex`, `std::atomic`,
    `std::thread`, `std::condition_variable`, `std::future` and the like),
-   also deeper in a field: such a field says the object is shared between
+   also deeper in a field or a template argument (each element of a pack:
+   `std::tuple<std::mutex, int>`): such a field says the object is shared between
    threads, which STN-169 does not allow for.
 A call to another member function is checked as any call: one that touches
 a bad field is not Stone, and neither is its caller. The rule is about the

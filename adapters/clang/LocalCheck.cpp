@@ -1283,8 +1283,8 @@ class TypeRules {
     std::string name = rd->getQualifiedNameAsString();
     if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd)) {
       name = spec->getSpecializedTemplate()->getQualifiedNameAsString();
-      for (const TemplateArgument& a : spec->getTemplateArgs().asArray())
-        if (a.getKind() == TemplateArgument::Type && reachesConcurrency(a.getAsType(), seen)) return true;
+      for (QualType a : typeArguments(*spec))  // a pack too: std::tuple<std::mutex, int>
+        if (reachesConcurrency(a, seen)) return true;
     }
     static const char* const kConcurrency[] = {
         "std::mutex", "std::recursive_mutex", "std::timed_mutex", "std::recursive_timed_mutex",
@@ -8775,9 +8775,11 @@ class Checker {
     if (const auto* md = dyn_cast<CXXMethodDecl>(&callee))
       collectOwnerTypes(ctx.getCanonicalTagType(md->getParent()), ctx, owned, seen, false);
     collectOwnerTypes(callee.getReturnType(), ctx, owned, seen, false);
-    if (const TemplateArgumentList* ta = callee.getTemplateSpecializationArgs())
-      for (const TemplateArgument& t : ta->asArray())
-        if (t.getKind() == TemplateArgument::Type) collectOwnerTypes(t.getAsType(), ctx, owned, seen, false);
+    if (const TemplateArgumentList* ta = callee.getTemplateSpecializationArgs()) {
+      std::vector<QualType> types;
+      appendTypeArguments(ta->asArray(), types);  // a pack too
+      for (QualType t : types) collectOwnerTypes(t, ctx, owned, seen, false);
+    }
     if (owned.empty()) return std::nullopt;
     for (unsigned i = 0; i < c.args.size(); ++i) {
       const Expr* a = c.args[i];
@@ -11920,9 +11922,11 @@ class OwnerOriginFinder : public RecursiveASTVisitor<OwnerOriginFinder> {
     if (!object.isNull()) collectOwnerTypes(object, ctx_, owned, seen, false);
     if (const auto* md = dyn_cast<CXXMethodDecl>(fd)) collectOwnerTypes(ctx_.getCanonicalTagType(md->getParent()), ctx_, owned, seen, false);
     collectOwnerTypes(fd->getReturnType(), ctx_, owned, seen, false);
-    if (const TemplateArgumentList* ta = fd->getTemplateSpecializationArgs())
-      for (const TemplateArgument& t : ta->asArray())
-        if (t.getKind() == TemplateArgument::Type) collectOwnerTypes(t.getAsType(), ctx_, owned, seen, false);
+    if (const TemplateArgumentList* ta = fd->getTemplateSpecializationArgs()) {
+      std::vector<QualType> types;
+      appendTypeArguments(ta->asArray(), types);  // a pack too
+      for (QualType t : types) collectOwnerTypes(t, ctx_, owned, seen, false);
+    }
     if (owned.empty()) return;
     // An operator called as a member has its object as the first argument.
     unsigned shift = isa<CXXMethodDecl>(fd) && !isa<CXXConstructorDecl>(fd) && args.size() == fd->getNumParams() + 1 ? 1 : 0;

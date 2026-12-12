@@ -2,6 +2,7 @@
 #include "Memset.hpp"
 #include "StdOutput.hpp"
 #include "StringLiteralArg.hpp"
+#include "TemplateArgs.hpp"
 
 #include "Dispatch.hpp"
 #include "EnumSwitch.hpp"
@@ -99,8 +100,8 @@ bool holdsReference(QualType t, std::set<const CXXRecordDecl*>& seen) {
   if (!seen.insert(rd).second || rd->isLambda()) return false;  // lambdor: egen hantering
   if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd);
       spec != nullptr && rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation())) {
-    for (const TemplateArgument& a : spec->getTemplateArgs().asArray())
-      if (a.getKind() == TemplateArgument::Type && holdsReference(a.getAsType(), seen)) return true;
+    for (QualType a : typeArguments(*spec))  // a pack too: std::tuple<R, int>
+      if (holdsReference(a, seen)) return true;
     return false;
   }
   for (const FieldDecl* f : rd->fields())
@@ -1250,8 +1251,8 @@ class Builder {
     rd = rd->getDefinition();
     if (rd->isInStdNamespace()) {
       if (const auto* sp = dyn_cast<ClassTemplateSpecializationDecl>(rd))
-        for (const TemplateArgument& a : sp->getTemplateArgs().asArray())
-          if (a.getKind() == TemplateArgument::Type && userCopyCode(a.getAsType(), depth + 1)) return true;
+        for (QualType a : typeArguments(*sp))  // a pack too: std::tuple<P, int>
+          if (userCopyCode(a, depth + 1)) return true;
       return false;
     }
     for (const CXXMethodDecl* m : rd->methods())

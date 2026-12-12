@@ -5,6 +5,9 @@
 #include <atomic>
 #include <cstddef>
 #include <mutex>
+#include <thread>
+#include <tuple>
+#include <variant>
 #include <vector>
 
 // A getter that does not touch the pointer field.
@@ -188,6 +191,52 @@ class Deep {
   Counter c_;
   int v_ = 0;
   Deep* up_ = nullptr;
+};
+
+// A lock or thread type as an element of std::tuple or std::variant (a
+// template parameter pack), in a class with a bad field.
+class SharedInTuple {
+ public:
+  // rules: STN-179
+  // expect: not-stone: member of non-object type SharedInTuple
+  std::size_t size() const { return n_; }
+
+ private:
+  std::tuple<std::mutex, int> m_;
+  std::size_t n_ = 0;
+};
+class ThreadInTuple {
+ public:
+  // rules: STN-179
+  // expect: not-stone: member of non-object type ThreadInTuple
+  int value() const { return v_; }
+
+ private:
+  std::tuple<std::thread> t_;
+  int v_ = 0;
+  ThreadInTuple* up_ = nullptr;
+};
+class AtomicInVariant {
+ public:
+  // rules: STN-179
+  // expect: not-stone: member of non-object type AtomicInVariant
+  int value() const { return v_; }
+
+ private:
+  std::variant<int, std::atomic<int>> a_;
+  int v_ = 0;
+  AtomicInVariant* up_ = nullptr;
+};
+
+class PointerInTuple {
+ public:
+  // rules: STN-179
+  // expect: not-stone: member of non-object type PointerInTuple
+  long value() const { return v_; }
+
+ private:
+  std::tuple<int, std::mutex*> m_;
+  long v_ = 0;
 };
 
 // Callers still see the bad field (STN-179 is about the method only).

@@ -38,6 +38,11 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 - A `static_cast` or functional cast between pointer types keeps its
   operand's null state: `static_cast<B*>(&d)` and the cast of `begin()`
   are not null, the cast of `nullptr` is (STN-89).
+- The elements of a `std::tuple` or `std::variant` are seen one by one in
+  the type checks: a mutex or thread in a tuple field marks the class as
+  shared between threads (STN-179), and Bronze follows the old value
+  through a tuple assignment whose element has its own `operator=`
+  (BRZ-8).
 
 ### Silver
 

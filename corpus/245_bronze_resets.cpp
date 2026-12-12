@@ -3,6 +3,7 @@
 // PORK_DEPENDS behöver inte nämna utdatan själv.
 // pork-args: --no-warnings
 #include <pork/annotations.hpp>
+#include <tuple>
 #include <vector>
 
 // rules: BRZ-8
@@ -77,6 +78,16 @@ struct Keep {
 // expect: stone: not bronze: out depends on out, which PORK_DEPENDS does not allow
 // expect-violation
 void assign_keep(const std::vector<Keep>& a, std::vector<Keep>& out) {
+  PORK_DEPENDS(out, a);
+  out = a;
+}
+
+// Likaså för ett element i en std::tuple (ett parameterpack): tuple::operator=
+// använder Keeps operator=, så out beror på out.
+// rules: BRZ-8
+// expect: stone: not bronze: out depends on out, which PORK_DEPENDS does not allow
+// expect-violation
+void assign_keep_tuple(const std::tuple<Keep, int>& a, std::tuple<Keep, int>& out) {
   PORK_DEPENDS(out, a);
   out = a;
 }
