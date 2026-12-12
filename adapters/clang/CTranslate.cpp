@@ -9623,7 +9623,10 @@ class Translator {
     out_.unrolled = true;
     if (!rootOnly) out_.unrolledInCallers = true;
     else out_.searchLoops = true;
-    std::string use = rootOnly ? "#if !defined(PORK_UNROLL) && defined(" + rootMacro(out_.name) + ")\n" : "#ifndef PORK_UNROLL\n";
+    // SLV-125: with PORK_CALLEES_UNROLLED only the root keeps its induction loops.
+    std::string root = "defined(" + rootMacro(out_.name) + ")";
+    std::string use = rootOnly ? "#if !defined(PORK_UNROLL) && " + root + "\n"
+                               : "#if !defined(PORK_UNROLL) && (!defined(PORK_CALLEES_UNROLLED) || " + root + ")\n";
     return use + proof + "#else\n" + *plain + "#endif\n";
   }
 

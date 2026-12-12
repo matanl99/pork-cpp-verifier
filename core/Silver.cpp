@@ -215,6 +215,8 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
     std::optional<std::size_t> orderProof = {};
     // SLV-125: the results are those of the program with its loops unrolled.
     bool unrolled = false;
+    // SLV-125: the called functions' induction loops are unrolled in the results.
+    bool calleesUnrolled = false;
   };
   std::vector<Job> work;
   std::vector<std::string> programs;
@@ -432,6 +434,17 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
   // the verdict; so is one that finds a run-time error. When it stops at a
   // bound of the model or gives no answer, the induction proof's finding
   // stays.
+  //
+  // An induction loop in a called function makes that function's result
+  // depend on the round the proof jumps to, not only on its inputs: a type
+  // invariant assumed on entry and checked on exit may then take different
+  // rounds, a finding no real run has. So when a called function has
+  // induction loops, the proof is first made with those unrolled and the
+  // root's kept (PORK_CALLEES_UNROLLED with PORK_ROOT_<root>). Its findings
+  // replace the first proof's: only the root's induction is left in them.
+  // It is the verdict when it holds, or when the root has no loops of its
+  // own (then it is the unrolled program); otherwise the unrolled program
+  // follows as above.
   {
     auto failed = [&](const ProofResult& r) { return !r || !r->empty(); };
     auto onlyModel = [](const ProofResult& r) {
@@ -440,37 +453,70 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
                !f.missingFunction.empty();
       });
     };
-    std::vector<std::vector<std::size_t>> again;
-    std::vector<std::string> unrolled;
-    for (const Job& job : work) {
-      if (!run.empty() && !run[job.proof]) continue;
+    auto inlined = [](const Job& job, const CFunction* c) { return !job.asContract.contains(c); };
+    auto calleeInduction = [&](const Job& job) {
+      return std::ranges::any_of(job.parts, [&](const CFunction* c) {
+        return c != job.parts.front() && inlined(job, c) && c->unrolledInCallers;
+      });
+    };
+    auto pending = [&](const Job& job) {
+      if (!run.empty() && !run[job.proof]) return false;
       bool selfFailed = job.selfTest && !results[*job.selfTest];
-      if (selfFailed || !failed(results[job.proof])) continue;
-      if (std::ranges::none_of(job.parts, [&](const CFunction* c) {
-            return c->unrolled && !job.asContract.contains(c) && (c == job.parts.front() || c->unrolledInCallers);
-          }))
-        continue;
-      std::vector<std::size_t> ids{job.proof};
-      if (job.reachTest) ids.push_back(*job.reachTest);
-      for (const Lsp& l : job.lsp) ids.push_back(l.proof);
-      if (job.orderProof) ids.push_back(*job.orderProof);
-      for (std::size_t id : ids) unrolled.push_back(withDefines("#define PORK_UNROLL 1\n", programs[id]));
-      again.push_back(std::move(ids));
-    }
-    auto second = proveAll(unrolled, prover, jobs);
-    std::size_t at = 0;
-    for (const std::vector<std::size_t>& ids : again) {
-      const ProofResult& proof = second[at];
-      if (!failed(proof) || !onlyModel(proof)) {
-        for (Job& job : work)
-          if (job.proof == ids.front()) job.unrolled = true;
-        for (std::size_t k = 0; k < ids.size(); ++k) {
-          results[ids[k]] = std::move(second[at + k]);
-          programs[ids[k]] = std::move(unrolled[at + k]);
-        }
+      return !selfFailed && failed(results[job.proof]);
+    };
+    // The job's programs again with `defines`; keep(job, proof) says whether
+    // the new results replace the old ones.
+    auto retry = [&](auto defines, auto select, auto keep) {
+      std::vector<std::vector<std::size_t>> again;
+      std::vector<std::string> variant;
+      std::vector<Job*> who;
+      for (Job& job : work) {
+        if (!pending(job) || !select(job)) continue;
+        std::vector<std::size_t> ids{job.proof};
+        if (job.reachTest) ids.push_back(*job.reachTest);
+        for (const Lsp& l : job.lsp) ids.push_back(l.proof);
+        if (job.orderProof) ids.push_back(*job.orderProof);
+        for (std::size_t id : ids) variant.push_back(withDefines(defines(job), programs[id]));
+        again.push_back(std::move(ids));
+        who.push_back(&job);
       }
-      at += ids.size();
-    }
+      auto second = proveAll(variant, prover, jobs);
+      std::size_t at = 0;
+      for (std::size_t w = 0; w < again.size(); ++w) {
+        const std::vector<std::size_t>& ids = again[w];
+        if (keep(*who[w], second[at]))
+          for (std::size_t k = 0; k < ids.size(); ++k) {
+            results[ids[k]] = std::move(second[at + k]);
+            programs[ids[k]] = std::move(variant[at + k]);
+          }
+        at += ids.size();
+      }
+    };
+    std::set<const Job*> calleesTried;
+    retry(
+        [](const Job& job) {
+          return "#define PORK_CALLEES_UNROLLED 1\n#define " + rootMacro(job.parts.front()->name) + " 1\n";
+        },
+        calleeInduction,
+        [&](Job& job, const ProofResult&) {
+          job.calleesUnrolled = true;
+          calleesTried.insert(&job);
+          return true;
+        });
+    retry(
+        [](const Job&) { return std::string("#define PORK_UNROLL 1\n"); },
+        [&](const Job& job) {
+          // Without loops of its own the root's proof above was the unrolled one.
+          if (calleesTried.contains(&job) && !job.parts.front()->unrolled) return false;
+          return std::ranges::any_of(job.parts, [&](const CFunction* c) {
+            return c->unrolled && inlined(job, c) && (c == job.parts.front() || c->unrolledInCallers);
+          });
+        },
+        [&](Job& job, const ProofResult& proof) {
+          if (failed(proof) && onlyModel(proof)) return false;
+          job.unrolled = true;
+          return true;
+        });
   }
   // Stone-domens antaganden före beviset.
   // Tas Silver-domen tillbaka gäller de igen, utan modellens gränser.
@@ -549,7 +595,8 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
       v.proverNote = note;
       for (const CFunction* c : work[i].parts) {
         v.assumptions.insert(c->assumptions.begin(), c->assumptions.end());
-        if (work[i].unrolled) v.assumptions.insert(c->unrolledAssumptions.begin(), c->unrolledAssumptions.end());
+        if (work[i].unrolled || (work[i].calleesUnrolled && c != work[i].parts.front()))
+          v.assumptions.insert(c->unrolledAssumptions.begin(), c->unrolledAssumptions.end());
         // SLV-127: a called function's search loops are unrolled.
         if (work[i].unrolled || c != work[i].parts.front())
           v.assumptions.insert(c->searchAssumptions.begin(), c->searchAssumptions.end());

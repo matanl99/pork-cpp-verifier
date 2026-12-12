@@ -533,3 +533,41 @@ TEST(Silver, UnrolledRetryKeepsReachPrefix) {
     }
   EXPECT_TRUE(found);
 }
+
+// SLV-125: a failed proof with induction loops in a called function is made
+// again with those unrolled and the root's kept, then (the root has loops of
+// its own) with everything unrolled.
+TEST(Silver, CalleesUnrolledBeforeAllUnrolled) {
+  Fixture r;
+  r.prover.answer = std::vector<ProofFailure>{{"overflow in a + b", "/src/x.cpp", 7, ""}};
+  FunctionFacts a = fn("a", {"b"});
+  FunctionFacts b = fn("b");
+  (*a.c)->unrolled = true;
+  (*a.c)->unrolledInCallers = true;
+  (*b.c)->unrolled = true;
+  (*b.c)->unrolledInCallers = true;
+  run(r, {a, b});
+  std::vector<std::string> mine;
+  for (const std::string& p : r.prover.programs)
+    if (p.find("<entry a>") != std::string::npos) mine.push_back(p);
+  ASSERT_EQ(mine.size(), 3u);
+  EXPECT_TRUE(mine[1].starts_with("#define PORK_CALLEES_UNROLLED 1\n#define PORK_ROOT_c_a 1\n")) << mine[1];
+  EXPECT_TRUE(mine[2].starts_with("#define PORK_UNROLL 1\n")) << mine[2];
+}
+
+// Without loops of its own the root's proof with the callees unrolled is the
+// unrolled program: no third proof.
+TEST(Silver, CalleesUnrolledIsTheUnrolledProofWithoutRootLoops) {
+  Fixture r;
+  r.prover.answer = std::vector<ProofFailure>{{"overflow in a + b", "/src/x.cpp", 7, ""}};
+  FunctionFacts a = fn("a", {"b"});
+  FunctionFacts b = fn("b");
+  (*b.c)->unrolled = true;
+  (*b.c)->unrolledInCallers = true;
+  run(r, {a, b});
+  std::vector<std::string> mine;
+  for (const std::string& p : r.prover.programs)
+    if (p.find("<entry a>") != std::string::npos) mine.push_back(p);
+  ASSERT_EQ(mine.size(), 2u);
+  EXPECT_TRUE(mine[1].starts_with("#define PORK_CALLEES_UNROLLED 1\n")) << mine[1];
+}

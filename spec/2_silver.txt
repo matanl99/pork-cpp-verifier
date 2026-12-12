@@ -1462,6 +1462,17 @@ need more than`, `raise --`) or gives no answer, the finding of the proof
 by induction stays. The assumptions that only the unrolled loops make
 (`loop at line N: K iterations`) are reported only with a verdict from
 that proof.
+An induction loop in a called function (one whose body is in the proof)
+makes its result depend on the round the proof jumps to: the same
+predicate assumed in one place and checked in another may disagree. So
+when a called function has induction loops, the failed proof shall first
+be made again with those loops unrolled and the root's kept
+(PORK_CALLEES_UNROLLED, with PORK_ROOT_<root>); its findings replace the
+first proof's. It gives the verdict when it holds, or when the root has
+no loops of its own (it is then the unrolled program); otherwise the
+unrolled program follows as above, with this proof's findings kept when
+that one stops at a bound. The called functions' unrolled assumptions
+count with a verdict from it.
 
 SLV-126  std::list operations and std::forward_list
 std::list's own operations ([list.ops]) shall be translated on the model:
