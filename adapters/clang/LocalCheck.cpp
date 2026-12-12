@@ -2039,6 +2039,9 @@ class Checker {
     roots_ = std::move(roots);
     for (const VarDecl* v : roots_) {
       const Expr* init = v->getInit();
+      // a temporary among the arguments (a value parameter) wraps the
+      // construction in its cleanups; the wrapper is the root's too.
+      rootConstructs_.insert(init);
       if (const auto* w = dyn_cast<ExprWithCleanups>(init)) init = w->getSubExpr();
       rootConstructs_.insert(init->IgnoreImplicit());
     }

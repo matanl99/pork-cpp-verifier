@@ -294,6 +294,13 @@ final, no virtual base and not std's, shall be allowed when it is made by a
 constructor whose every reference argument names a local declared alone,
 before it, directly in the same block (not a parameter, a temporary or a
 local of an outer block): `FileReader reader; Service service(reader);`.
+A parameter `const T&`, T a class that is not polymorphic or a number,
+holding no reference, pointer, view, iterator or std::function (also in
+its fields, bases and std type arguments: std::string, std::vector<int>),
+of a constructor whose class (with its bases) holds only port references
+and such values, is no borrow: the constructor can only copy or read it
+(a name, a path), and its argument is checked as any argument, a literal
+or a temporary included (`Idle idle("Idle", renderer);`).
 The borrowed locals are values, polymorphic values (STN-50) or composition
 roots themselves (a chain: `Driver driver(service);`). The constructor
 binds its reference parameters to reference fields and uses them nowhere

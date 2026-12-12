@@ -8,6 +8,7 @@
 #pragma once
 
 #include <clang/AST/ASTContext.h>
+#include <clang/AST/Attr.h>
 #include <clang/AST/Decl.h>
 #include <clang/AST/DeclCXX.h>
 #include <clang/AST/Expr.h>
@@ -15,6 +16,7 @@
 #include <clang/AST/ParentMapContext.h>
 #include <clang/AST/RecursiveASTVisitor.h>
 #include <clang/AST/Stmt.h>
+#include <clang/Basic/SourceManager.h>
 
 #include <optional>
 #include <set>
@@ -79,6 +81,84 @@ inline std::optional<RootForm> rootCandidate(const VarDecl& vd, ASTContext& ctx)
   return form;
 }
 
+// a type that cannot keep a borrow of anything: numbers, enums,
+// arrays of them, and classes whose fields (and bases) are such, or a std
+// class that is no view (gsl::Pointer, an iterator) and whose type arguments
+// are such (std::string, std::vector<int>). No reference, pointer, view or
+// std::function.
+inline bool borrowFree(QualType t, int depth = 0) {
+  if (depth > 16) return false;
+  t = t.getCanonicalType();
+  if (t->isReferenceType() || t->isAnyPointerType() || t->isMemberPointerType()) return false;
+  if (t->isArithmeticType() || t->isEnumeralType()) return true;
+  if (const ArrayType* a = t->getAsArrayTypeUnsafe()) return borrowFree(a->getElementType(), depth + 1);
+  const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+  if (rd == nullptr || !rd->hasDefinition()) return false;
+  rd = rd->getDefinition();
+  if (rd->isLambda()) return false;
+  auto pointerAttr = [](const CXXRecordDecl& r) {
+    if (r.hasAttr<PointerAttr>()) return true;
+    const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(&r);
+    return spec != nullptr && spec->getSpecializedTemplate()->getTemplatedDecl()->hasAttr<PointerAttr>();
+  };
+  if (pointerAttr(*rd)) return false;
+  if (rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation())) {
+    std::string name = rd->getQualifiedNameAsString();
+    if (name.find("iterator") != std::string::npos || name.find("Iterator") != std::string::npos ||
+        name == "std::function" || name == "std::move_only_function" || name == "std::reference_wrapper" ||
+        name == "std::span" || name == "std::basic_string_view")
+      return false;
+    if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd))
+      for (const TemplateArgument& a : spec->getTemplateArgs().asArray()) {
+        if (a.getKind() == TemplateArgument::Type && !borrowFree(a.getAsType(), depth + 1)) return false;
+        if (a.getKind() == TemplateArgument::Pack) return false;
+      }
+    return true;
+  }
+  for (const FieldDecl* f : rd->fields())
+    if (!borrowFree(f->getType(), depth + 1)) return false;
+  for (const CXXBaseSpecifier& b : rd->bases())
+    if (b.isVirtual() || !borrowFree(b.getType(), depth + 1)) return false;
+  return true;
+}
+
+// the root's class (and its bases) holds nothing that could keep a
+// borrow of a value it is given: every field is a port reference (to a
+// polymorphic class) or borrow-free.
+inline bool rootHoldsOnlyPorts(const CXXRecordDecl& rd, int depth = 0) {
+  if (depth > 16 || !rd.hasDefinition()) return false;
+  const CXXRecordDecl* def = rd.getDefinition();
+  for (const FieldDecl* f : def->fields()) {
+    QualType t = f->getType();
+    if (t->isLValueReferenceType()) {
+      const CXXRecordDecl* to = t->getPointeeType()->getAsCXXRecordDecl();
+      if (to != nullptr && to->hasDefinition() && to->getDefinition()->isPolymorphic()) continue;
+      return false;
+    }
+    if (!borrowFree(t)) return false;
+  }
+  for (const CXXBaseSpecifier& b : def->bases()) {
+    const CXXRecordDecl* base = b.getType()->getAsCXXRecordDecl();
+    if (base == nullptr || b.isVirtual() || !rootHoldsOnlyPorts(*base, depth + 1)) return false;
+  }
+  return true;
+}
+
+// a `const T&` parameter, T a borrow-free class or number that is not
+// polymorphic, of a constructor whose class holds only ports and
+// borrow-free values: the constructor can only copy or read it (a name, a
+// path), so the root keeps no borrow of the argument, which is checked as
+// any argument (a temporary or a literal included).
+inline bool copiedValueParam(const CXXConstructorDecl& ctor, const ParmVarDecl& p) {
+  QualType pt = p.getType();
+  if (!pt->isLValueReferenceType() || !pt->getPointeeType().isConstQualified()) return false;
+  QualType t = pt->getPointeeType();
+  if (const CXXRecordDecl* rd = t->getAsCXXRecordDecl(); rd != nullptr && rd->hasDefinition() &&
+                                                         rd->getDefinition()->isPolymorphic())
+    return false;
+  return borrowFree(t) && rootHoldsOnlyPorts(*ctor.getParent());
+}
+
 // The locals passed to the constructor's reference parameters, each a named
 // local of the same block declared alone before the root; nullopt when an
 // argument to a reference parameter is anything else.
@@ -89,6 +169,7 @@ inline bool rootLoans(RootForm& form) {
     if (i >= ctor->getNumParams()) return false;  // a variadic constructor
     QualType pt = ctor->getParamDecl(i)->getType();
     if (!pt->isLValueReferenceType()) continue;  // a value: checked as any argument
+    if (copiedValueParam(*ctor, *ctor->getParamDecl(i))) continue;  // as a value
     const Expr* a = form.construct->getArg(i)->IgnoreParenImpCasts();  // also to a base
     const auto* dr = dyn_cast<DeclRefExpr>(a);
     const auto* lv = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
@@ -117,7 +198,7 @@ inline std::optional<std::string> rootConstructorProblem(const CXXConstructorDec
   if (def->isDelegatingConstructor()) return "the constructor of " + name + " delegates";
   std::set<const ParmVarDecl*> refs;
   for (const ParmVarDecl* p : def->parameters())
-    if (p->getType()->isLValueReferenceType()) refs.insert(p);
+    if (p->getType()->isLValueReferenceType() && !copiedValueParam(*def, *p)) refs.insert(p);
   std::set<const DeclRefExpr*> bound;
   for (const CXXCtorInitializer* in : def->inits()) {
     if (!in->isWritten() || !in->isMemberInitializer()) continue;
