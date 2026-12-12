@@ -5519,6 +5519,19 @@ class Checker {
   }
 
   Reason recordCallee(const FunctionDecl& callee, bool dispatch = false) {
+    // [time.clock]: now() of steady_clock, system_clock (and
+    // high_resolution_clock, an alias of one of them) reads the system's
+    // clock: input, like std::cin.
+    if (const auto* m = dyn_cast<CXXMethodDecl>(&callee); m != nullptr && m->getNameAsString() == "now" &&
+                                                          inSystemHeader(*m)) {
+      std::string clock = m->getParent()->getQualifiedNameAsString();
+      for (const char* known : {"steady_clock", "system_clock"})
+        if (clock == std::string("std::chrono::") + known || clock == std::string("std::chrono::_V2::") + known) {
+          std::string name = "std::chrono::" + std::string(known) + "::now";
+          callees_.emplace("input:" + name, Callee{name, "input " + name, true, ""});
+          return std::nullopt;
+        }
+    }
     // [rand.device]: g(), entropy(), min() and max() on a std::random_device
     // read the operating system (as input, like std::cin).
     if (const auto* m = dyn_cast<CXXMethodDecl>(&callee); m != nullptr && randomDevice(m->getParent())) {

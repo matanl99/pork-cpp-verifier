@@ -175,6 +175,39 @@ std::bitset::*
 std::operator&
 std::operator|
 std::operator^
+# [time.duration], [time.point]: a count of ticks of an integer or
+# floating-point type, and a duration since a clock's epoch; arithmetic,
+# comparison and the casts work on the counts (overflow is Silver's). A
+# std::ratio is a compile-time fraction. now() of the clocks reads the
+# system's clock: it is input (LocalCheck), not a trusted call.
+# [thread.thread.this]: sleep_for and sleep_until only wait.
+type std::ratio
+type std::chrono::duration
+std::chrono::duration::*
+type std::chrono::time_point
+std::chrono::time_point::*
+type std::chrono::steady_clock
+type std::chrono::system_clock
+std::chrono::duration_cast
+std::chrono::time_point_cast
+std::chrono::floor
+std::chrono::ceil
+std::chrono::round
+std::chrono::abs
+std::chrono::operator+
+std::chrono::operator-
+std::chrono::operator*
+std::chrono::operator/
+std::chrono::operator%
+std::chrono::operator==
+std::chrono::operator!=
+std::chrono::operator<
+std::chrono::operator>
+std::chrono::operator<=
+std::chrono::operator>=
+std::chrono::operator<=>
+std::this_thread::sleep_for
+std::this_thread::sleep_until
 
 # --- Iteratorer (libstdc++-namn) -----------------------------------------
 type std::__normal_iterator

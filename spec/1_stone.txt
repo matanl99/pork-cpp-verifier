@@ -2921,6 +2921,12 @@ as the object of `g()`, `entropy()`, `min()` and `max()`; anything else
 read it unseen, a reference, a parameter) is rejected. The verdict carries
 `input std::random_device`. The engines and distributions of [rand] are
 value types in the built-in std trust: `d(g)` changes d and g.
+`now()` of std::chrono::steady_clock and std::chrono::system_clock
+([time.clock]) reads the system's clock and is input in the same way: the
+verdict carries `input std::chrono::steady_clock::now` (or system_clock).
+Durations, time points and std::ratio are value types in the built-in std
+trust, with their arithmetic, comparisons and casts (overflow is Silver's);
+std::this_thread::sleep_for and sleep_until only wait.
 STN-172  Observing pointer fields  [allows]
 A field `const T*` or `T*` (also with a top-level const) of a class C
 declared in the project, where T is a value type or a non-polymorphic object type (as
