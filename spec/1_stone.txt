@@ -2751,14 +2751,6 @@ or std::resetiosflags, or a call std::quoted(s), std::quoted(s, delim) or
 std::quoted(s, delim, escape) where s is one of the strings above
 ([quoted.manip]: the result refers to s and is used up by the insertion,
 so s is read).
-A const char* that is surely a NUL-terminated string of static storage may
-also be inserted: a call of a function whose every return is an
-ordinary string literal (not virtual, defined in the unit), `e.what()` on a
-handler's exception (STN-175), and `typeid(x).name()` where the operand is
-not evaluated ([expr.typeid]). Such a function may return the literals: a
-function returning const char* may return an ordinary string literal. Any
-other pointer to char (a parameter, a pointer into a string) is not
-inserted.
 The format-state members `precision`, `width`, `fill`, `setf`, `unsetf` and
 `flags` of std::ios_base and std::basic_ios, called as a statement on such
 a stream (not std::cin), shall be allowed with the same assumption: they set

@@ -2912,72 +2912,7 @@ class Checker {
   // värdeparametrar och temporärer avvisas).
   Reason pointerReturnSource(const Expr* e) {
     if (e == nullptr) return std::string("return without value");
-    // a function returning const char* may return a string literal
-    // (static storage, NUL-terminated, never null).
-    if (isConstCharPointer(e->getType()) && ordinaryLiteral(e) != nullptr) return std::nullopt;
     return expr(e);
-  }
-
-  // An ordinary string literal, decayed to a pointer (also through a no-op
-  // cast to const).
-  static const StringLiteral* ordinaryLiteral(const Expr* e) {
-    for (;;) {
-      e = e->IgnoreParens();
-      const auto* c = dyn_cast<ImplicitCastExpr>(e);
-      if (c == nullptr || (c->getCastKind() != CK_NoOp && c->getCastKind() != CK_ArrayToPointerDecay)) break;
-      e = c->getSubExpr();
-    }
-    const auto* lit = dyn_cast<StringLiteral>(e);
-    return lit != nullptr && lit->isOrdinary() ? lit : nullptr;
-  }
-
-  // a function whose every return is an ordinary string literal
-  // (`const char* name(Color c) { switch ... return "red"; }`): its result is a
-  // NUL-terminated string of static storage. Not virtual, defined here.
-  static bool literalFunction(const FunctionDecl* fd) {
-    if (fd == nullptr || !isConstCharPointer(fd->getReturnType())) return false;
-    if (const auto* md = dyn_cast<CXXMethodDecl>(fd); md != nullptr && md->isVirtual()) return false;
-    const FunctionDecl* def = fd->getDefinition();
-    if (def == nullptr || def->getBody() == nullptr) return false;
-    bool any = false, all = true;
-    std::function<void(const Stmt*)> walk = [&](const Stmt* x) {
-      if (x == nullptr || !all) return;
-      if (isa<LambdaExpr>(x)) return;
-      if (const auto* r = dyn_cast<ReturnStmt>(x)) {
-        any = true;
-        all = r->getRetValue() != nullptr && ordinaryLiteral(r->getRetValue()) != nullptr;
-        return;
-      }
-      for (const Stmt* c : x->children()) walk(c);
-    };
-    walk(def->getBody());
-    return any && all;
-  }
-
-  // STN-170: a const char* that is surely a NUL-terminated string that
-  // outlives the full expression: a literal, a call of a literal function,
-  // e.what() on a handler's exception, typeid(x).name() with x not
-  // polymorphic. Checked here (calls recorded); nullopt: not such a value.
-  std::optional<Reason> knownCString(const Expr* a) {
-    if (!isConstCharPointer(a->getType())) return std::nullopt;
-    if (ordinaryLiteral(a) != nullptr) return Reason(std::nullopt);
-    const Expr* e = a->IgnoreParenImpCasts();
-    if (const auto* call = dyn_cast<CallExpr>(e); call != nullptr && literalFunction(call->getDirectCallee())) {
-      markRead(a);
-      return Reason(expr(a));
-    }
-    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(e); mc != nullptr && mc->getMethodDecl() != nullptr) {
-      if (auto r = caughtWhat(mc)) return r;
-      const CXXMethodDecl* md = mc->getMethodDecl();
-      const auto* tid = dyn_cast<CXXTypeidExpr>(mc->getImplicitObjectArgument()->IgnoreParenImpCasts());
-      if (tid != nullptr && md->getNameAsString() == "name" && mc->getNumArgs() == 0 && inSystemHeader(*md) &&
-          !tid->isPotentiallyEvaluated()) {
-        // [expr.typeid]: unevaluated for a type or a non-polymorphic operand.
-        callees_.emplace("std::type_info::name", Callee{"std::type_info::name", "std::type_info::name", true, ""});
-        return Reason(std::nullopt);
-      }
-    }
-    return std::nullopt;
   }
 
   // Första icke-tomma orsaken, i ordning (till skillnad från all()).
@@ -3437,10 +3372,6 @@ class Checker {
           mc != nullptr && mc->getMethodDecl() != nullptr && mc->getMethodDecl()->getNameAsString() == "rdbuf")
         return std::string("inserts the buffer of a stream that is not a local input stream (STN-171: its buffer may be "
                            "the program's own, or the same as the output's)");
-      if (auto known = knownCString(a)) {
-        if (*known) return *known;
-        continue;
-      }
       if (!insertable(a))
         return "inserts a value of type " + a->getType().getNonReferenceType().getAsString() + " into " + c.stream +
                " (STN-170: only scalars, std::string, std::string_view, literals, manipulators, std::filesystem::path, "
