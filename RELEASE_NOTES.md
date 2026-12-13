@@ -3,7 +3,9 @@
 The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 [`spec/`](spec/).
 
-## Unreleased
+## 0.13.0
+
+Changes since 0.12.0.
 
 ### Report and documentation
 
