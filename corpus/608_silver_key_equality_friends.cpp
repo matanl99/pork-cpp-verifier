@@ -45,7 +45,7 @@ struct Ratio {
 // A key equality that divides: the lookup's divisor may be zero.
 // rules: SLV-139
 // expect: stone: not silver: division by zero in a.num / a.den
-// expect[esbmc]: stone: not silver: division by zero
+// expect[esbmc]: stone: not silver: arithmetic overflow on signed / at 608_silver_key_equality_friends.cpp:49
 bool operator==(Ratio a, Ratio b) { return a.num / a.den == b.num / b.den; }
 
 }  // namespace geo
@@ -82,5 +82,5 @@ int height_of(const std::unordered_map<geo::Place, int>& heights, const geo::Pla
 
 // rules: SLV-139
 // expect: stone: not silver: division by zero in a.num / a.den
-// expect[esbmc]: stone: not silver: division by zero
+// expect[esbmc]: stone: not silver: arithmetic overflow on signed / at 608_silver_key_equality_friends.cpp:49
 bool has_ratio(const std::unordered_set<geo::Ratio>& ratios, geo::Ratio r) { return ratios.contains(r); }
