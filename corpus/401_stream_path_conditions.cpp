@@ -204,7 +204,7 @@ int effect_operand(std::istream& in, std::vector<int>& v) {
 
 // En vy av målet används efter inläsningen.
 // rules: STN-171
-// expect: not-stone: loans: changes 's' while 'w' borrows 's[*]' and is used later (line 211)
+// expect: not-stone: loans: changes 's' while 'w' borrows 's[*]' and is used later (changed at line 211, used at line 211)
 std::size_t view_after_read(std::istream& in) {
   std::string s = "abc";
   std::string_view w = s;

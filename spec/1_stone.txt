@@ -2361,8 +2361,13 @@ A function shall be Stone only if both the rules and the loan model accept
 it (the model always runs; --loans=report additionally prints both verdicts
 separately). The loan model shall reject a function
   - when a place changes while a live variable holds a loan in owned storage
-    under it (G2), or a place goes out of scope while a live variable holds a
-    loan of it; the reason names the line where the place stops existing
+    under it (G2); the reason names the line of the change and the first
+    read of the borrower after it in the source (`changes 'v' while 'first'
+    borrows 'v[*]' and is used later (changed at line 5, used at line 7)`),
+    or, with none after it, a read earlier in a loop around the change that
+    the next iteration reaches (`used at line 6 in the next iteration`);
+  - when a place goes out of scope while a live variable holds a loan of it;
+    the reason names the line where the place stops existing
     (the closing brace of its block, if or loop, the end of a try block for
     its locals) and the first read of the borrower after it in the source
     (`'p' borrows 'x', which goes out of scope at line 22 while 'p' is used

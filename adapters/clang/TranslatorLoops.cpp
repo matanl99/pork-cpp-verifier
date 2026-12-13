@@ -790,15 +790,20 @@ std::optional<std::string> Translator::copyChangesMeaning(const VarDecl& ref, co
     return sm_.isBeforeInTranslationUnit(a->getBeginLoc(), b->getBeginLoc());
   };
   auto atOrAfterDecl = [&](const Stmt* a) { return !sm_.isBeforeInTranslationUnit(a->getBeginLoc(), declAt); };
+  auto line = [&](const Stmt* a) { return std::to_string(sm_.getPresumedLineNumber(sm_.getExpansionLoc(a->getBeginLoc()))); };
+  // The lines of the change and of the use, as in the loan reasons.
+  auto lines = [&](const Stmt* w, const Stmt* u, const char* tail) {
+    return " (changed at line " + line(w) + ", used at line " + line(u) + tail + ")";
+  };
   for (const Event& w : writes) {
     bool afterBinding = atOrAfterDecl(w.at);
     for (const auto& [u, uloops] : uses) {
-      if (afterBinding && before(w.at, u)) return w.what + " while it is used later";
+      if (afterBinding && before(w.at, u)) return w.what + " while it is used later" + lines(w.at, u, "");
       // En loop som innehåller skrivningen och en användning men inte
       // bindningen: nästa varv använder referensen efter skrivningen.
       for (const Stmt* l : w.loops)
         if (std::ranges::find(declLoops, l) == declLoops.end() && std::ranges::find(uloops, l) != uloops.end())
-          return w.what + " in a loop that uses it";
+          return w.what + " in a loop that uses it" + lines(w.at, u, " in the next iteration");
     }
   }
   return std::nullopt;

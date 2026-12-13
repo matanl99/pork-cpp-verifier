@@ -44,7 +44,7 @@ void bad_point_at_local(Cursor& c) {
 }
 
 // rules: STN-62
-// expect: not-stone: loans: changes 'b' while 'c' borrows 'b[*]' and is used later (line 51)
+// expect: not-stone: loans: changes 'b' while 'c' borrows 'b[*]' and is used later (changed at line 51, used at line 52)
 char bad_change_after(const std::string& a, std::string& b) {
   Cursor c{a, 0};
   point_at(c, b);

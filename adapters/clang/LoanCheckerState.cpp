@@ -226,23 +226,22 @@ void LoanChecker::fail(const Stmt* at, std::string why) {
   error_ = why + (line ? " (line " + std::to_string(line) + ")" : "");
 }
 
+// A change while v borrows: the lines of the change and of the use after it
+// (changeUse) in place of the line of the change alone.
+void LoanChecker::failChange(const Stmt* at, const std::string& why, const VarDecl* v) {
+  std::string lines = changeUse(v, at);
+  if (lines.empty()) return fail(at, why);
+  fail(nullptr, why + lines);
+}
+
 unsigned LoanChecker::lineOf(SourceLocation l) const {
   PresumedLoc loc = l.isValid() ? sm_.getPresumedLoc(l) : PresumedLoc();
   return loc.isValid() ? loc.getLine() : 0;
 }
 
-// For a place that goes out of scope at `trigger` while `v` still borrows
-// it: " at line E<sep>'v' is used at line U". E is where the scope ends (the
-// closing brace, the end of the statement); U is the first read of v after
-// it in the source, if there is one; else, for a v whose destruction runs
-// user code, "<sep>'v''s destructor may use it later"; else "<sep>it is
-// used later".
-std::string LoanChecker::scopeEndUse(const VarDecl* v, const Stmt* trigger, const char* sep) const {
-  SourceLocation end;
-  if (const auto* t = dyn_cast_or_null<CXXTryStmt>(trigger)) end = t->getTryBlock()->getRBracLoc();
-  else if (trigger != nullptr) end = trigger->getEndLoc();
-  unsigned endLine = lineOf(end);
-  if (endLine == 0) return std::string(sep) + "it is used later";
+// The reads of v in the body, in source order; a plain assignment to v is
+// not a read.
+std::vector<SourceLocation> LoanChecker::readsOf(const VarDecl* v) const {
   struct Reads : DynamicRecursiveASTVisitor {
     Reads() { ShouldVisitImplicitCode = true; }
     const VarDecl* v;
@@ -260,17 +259,79 @@ std::string LoanChecker::scopeEndUse(const VarDecl* v, const Stmt* trigger, cons
   } reads;
   reads.v = v;
   if (fd_.getBody() != nullptr) reads.TraverseStmt(fd_.getBody());
-  const DeclRefExpr* first = nullptr;
-  for (const DeclRefExpr* d : reads.refs) {
-    SourceLocation at = sm_.getExpansionLoc(d->getBeginLoc());
-    if (reads.written.contains(d) || !sm_.isBeforeInTranslationUnit(sm_.getExpansionLoc(end), at)) continue;
-    if (first == nullptr || sm_.isBeforeInTranslationUnit(at, sm_.getExpansionLoc(first->getBeginLoc()))) first = d;
-  }
+  std::vector<SourceLocation> out;
+  for (const DeclRefExpr* d : reads.refs)
+    if (!reads.written.contains(d)) out.push_back(sm_.getExpansionLoc(d->getBeginLoc()));
+  std::ranges::sort(out, [&](SourceLocation a, SourceLocation b) { return sm_.isBeforeInTranslationUnit(a, b); });
+  return out;
+}
+
+// The first read of v after `after` in the source, or an invalid location.
+SourceLocation LoanChecker::readAfter(const VarDecl* v, SourceLocation after) const {
+  after = sm_.getExpansionLoc(after);
+  for (SourceLocation at : readsOf(v))
+    if (sm_.isBeforeInTranslationUnit(after, at)) return at;
+  return {};
+}
+
+// For a place that goes out of scope at `trigger` while `v` still borrows
+// it: " at line E<sep>'v' is used at line U". E is where the scope ends (the
+// closing brace, the end of the statement); U is the first read of v after
+// it in the source, if there is one; else, for a v whose destruction runs
+// user code, "<sep>'v''s destructor may use it later"; else "<sep>it is
+// used later".
+std::string LoanChecker::scopeEndUse(const VarDecl* v, const Stmt* trigger, const char* sep) const {
+  SourceLocation end;
+  if (const auto* t = dyn_cast_or_null<CXXTryStmt>(trigger)) end = t->getTryBlock()->getRBracLoc();
+  else if (trigger != nullptr) end = trigger->getEndLoc();
+  unsigned endLine = lineOf(end);
+  if (endLine == 0) return std::string(sep) + "it is used later";
   std::string out = " at line " + std::to_string(endLine) + sep;
-  unsigned use = first != nullptr ? lineOf(first->getBeginLoc()) : 0;
+  unsigned use = lineOf(readAfter(v, end));
   if (use != 0) return out + name(v) + " is used at line " + std::to_string(use);
   if (destroyedByUserCode(*v)) return out + name(v) + "'s destructor may use it later";
   return out + "it is used later";
+}
+
+// For a change at `at` while `v` borrows what it changes: " (changed at line
+// C, used at line U)". U is the first read of v after the change in the
+// source; when there is none, a read earlier in a loop around the change,
+// which the next iteration reaches ("used at line U in the next
+// iteration"); otherwise only the change's line. Empty when the change has
+// no place in the source.
+std::string LoanChecker::changeUse(const VarDecl* v, const Stmt* at) const {
+  unsigned changed = at != nullptr ? lineOf(at->getBeginLoc()) : 0;
+  if (changed == 0) return "";
+  std::string out = " (changed at line " + std::to_string(changed);
+  if (unsigned use = lineOf(readAfter(v, at->getEndLoc())); use != 0)
+    return out + ", used at line " + std::to_string(use) + ")";
+  // The outermost loop around the change: its next iteration runs the
+  // reads before the change.
+  SourceLocation from = sm_.getExpansionLoc(at->getBeginLoc());
+  struct Loops : DynamicRecursiveASTVisitor {
+    const SourceManager* sm;
+    SourceLocation at;
+    SourceLocation begin;
+    bool visit(const Stmt* s) {
+      SourceLocation b = sm->getExpansionLoc(s->getBeginLoc()), e = sm->getExpansionLoc(s->getEndLoc());
+      if (b.isValid() && e.isValid() && sm->isBeforeInTranslationUnit(b, at) && !sm->isBeforeInTranslationUnit(e, at) &&
+          (begin.isInvalid() || sm->isBeforeInTranslationUnit(b, begin)))
+        begin = b;
+      return true;
+    }
+    bool VisitForStmt(ForStmt* s) override { return visit(s); }
+    bool VisitWhileStmt(WhileStmt* s) override { return visit(s); }
+    bool VisitDoStmt(DoStmt* s) override { return visit(s); }
+    bool VisitCXXForRangeStmt(CXXForRangeStmt* s) override { return visit(s); }
+  } loops;
+  loops.sm = &sm_;
+  loops.at = from;
+  if (fd_.getBody() != nullptr) loops.TraverseStmt(fd_.getBody());
+  if (loops.begin.isValid())
+    for (SourceLocation r : readsOf(v))
+      if (!sm_.isBeforeInTranslationUnit(r, loops.begin) && sm_.isBeforeInTranslationUnit(r, from))
+        return out + ", used at line " + std::to_string(lineOf(r)) + " in the next iteration)";
+  return out + ")";
 }
 
 void LoanChecker::unsupported(const Expr* e, const char* what) {
@@ -764,8 +825,8 @@ void LoanChecker::changeOutside(const Stmt* at, const State& s, const std::strin
                             text(loans_[id].place) + "' while the task of " + name(v) + " may read it (STN-192)");
     for (int id : st->second)
       if (external(loans_[id].place.root) && owned(loans_[id].place))
-        return fail(at, "calls '" + callee + "', which reaches a polymorphic object and may change '" +
-                            text(loans_[id].place) + "' while " + name(v) + " borrows it and is used later");
+        return failChange(at, "calls '" + callee + "', which reaches a polymorphic object and may change '" +
+                                  text(loans_[id].place) + "' while " + name(v) + " borrows it and is used later", v);
   }
 }
 
@@ -955,8 +1016,8 @@ void LoanChecker::change(const Place& p, const Stmt* at, const State& s, bool ke
     for (int id : st->second)
       if (mayInvalidate(p, loans_[id].place) && !deadSlot(v, id, at, s, live) &&
           !(keepsPointees && loans_[id].place.root == p.root && belowElement(p, loans_[id].place)))
-        return fail(at, "changes '" + text(p) + "' while " + name(v) + " borrows '" +
-                            text(loans_[id].place) + "' and is used later");
+        return failChange(at, "changes '" + text(p) + "' while " + name(v) + " borrows '" +
+                                  text(loans_[id].place) + "' and is used later", v);
   }
 }
 

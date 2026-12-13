@@ -8,7 +8,7 @@
 #include <vector>
 
 // rules: STN-62
-// expect: not-stone: loans: changes 'v' while 'b' borrows 'v[*]' and is used later (line 16)
+// expect: not-stone: loans: changes 'v' while 'b' borrows 'v[*]' and is used later (changed at line 16, used at line 17)
 int first_declared_is_named(std::vector<int>& v) {
   if (v.size() < 2) return 0;
   int& b = v[1];
@@ -18,7 +18,7 @@ int first_declared_is_named(std::vector<int>& v) {
 }
 
 // rules: STN-62
-// expect: not-stone: loans: changes 'v' while 'a' borrows 'v[*]' and is used later (line 26)
+// expect: not-stone: loans: changes 'v' while 'a' borrows 'v[*]' and is used later (changed at line 26, used at line 27)
 int also_when_the_names_swap(std::vector<int>& v) {
   if (v.size() < 2) return 0;
   int& a = v[0];

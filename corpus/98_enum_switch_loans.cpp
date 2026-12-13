@@ -6,7 +6,7 @@
 enum class Scoped : int { A, B };
 
 // rules: STN-13, STN-62
-// expect: not-stone: loans: changes 'v' while 'r' borrows 'v[*]' and is used later (line 16)
+// expect: not-stone: loans: changes 'v' while 'r' borrows 'v[*]' and is used later (changed at line 16, used at line 17)
 int bad_after(Scoped s, std::vector<int>& v) {
   const int& r = v[0];
   switch (s) {

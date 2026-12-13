@@ -33,7 +33,7 @@ int bump_id(Team& t) {
 }
 
 // rules: STN-37, STN-62
-// expect: not-stone: loans: changes 'vec' while 'v' borrows 'vec[*].age_' and is used later (line 40)
+// expect: not-stone: loans: changes 'vec' while 'v' borrows 'vec[*].age_' and is used later (changed at line 40, used at line 42)
 int bad_grow(std::vector<A>& vec) {
   if (vec.size() < 2) return 0;
   int& v = vec[1].age_;

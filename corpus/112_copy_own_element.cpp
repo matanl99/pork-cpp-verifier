@@ -31,7 +31,7 @@ void bad_assign_own(std::vector<int>& v) {
 }
 
 // rules: STN-62
-// expect: not-stone: loans: changes 'v' while 'r' borrows 'v[*]' and is used later (line 38)
+// expect: not-stone: loans: changes 'v' while 'r' borrows 'v[*]' and is used later (changed at line 38, used at line 39)
 int bad_keep(std::vector<int>& v) {
   if (v.empty()) return 0;
   int& r = v[0];

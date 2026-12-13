@@ -175,7 +175,7 @@ int read_after_scope(bool c) {
 ```
 
 ```
-👺 dangling.cpp:4:5: first_then_grow: not-stone: loans: changes 'v' while 'first' borrows 'v[*]' and is used later (line 6)
+👺 dangling.cpp:4:5: first_then_grow: not-stone: loans: changes 'v' while 'first' borrows 'v[*]' and is used later (changed at line 6, used at line 7)
 🥈 dangling.cpp:10:5: first_then_grow_safe: silver (up to 16 elements): assuming std::vector size <= 16, std::vector
 👺 dangling.cpp:17:5: read_after_scope: not-stone: loans: 'p' borrows 'x', which goes out of scope at line 22 while 'p' is used at line 23
 🐷 3 functions:

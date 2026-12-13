@@ -21,7 +21,7 @@ struct S {
 };
 
 // rules: STN-76, STN-62
-// expect: not-stone: loans: changes 's.v' while 'r' borrows 's.v[*]' and is used later (line 27)
+// expect: not-stone: loans: changes 's.v' while 'r' borrows 's.v[*]' and is used later (changed at line 27, used at line 29)
 int bad_keep(S& s) {
   int& r = s.pick(false);
   s.grow();

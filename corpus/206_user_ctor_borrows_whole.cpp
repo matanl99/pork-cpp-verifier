@@ -41,7 +41,7 @@ int self_grow_iter(std::vector<int>& v) {
 }
 
 // rules: STN-4
-// expect: not-stone: loans: changes 'v' while 'h' borrows 'v[*]' and is used later (line 47)
+// expect: not-stone: loans: changes 'v' while 'h' borrows 'v[*]' and is used later (changed at line 47, used at line 49)
 int direct_grow(std::vector<int>& v) {
   const H h{v};
   v.push_back(1);

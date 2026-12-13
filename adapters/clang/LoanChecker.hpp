@@ -470,6 +470,10 @@ class LoanChecker {
   void lifetimeEnds(const VarDecl& vd, const Stmt* trigger, const std::set<const VarDecl*, SrcLess>& live, const Stmt* last,
                     const State& s);
   std::string scopeEndUse(const VarDecl* v, const Stmt* trigger, const char* sep) const;
+  std::vector<SourceLocation> readsOf(const VarDecl* v) const;
+  SourceLocation readAfter(const VarDecl* v, SourceLocation after) const;
+  std::string changeUse(const VarDecl* v, const Stmt* at) const;
+  void failChange(const Stmt* at, const std::string& why, const VarDecl* v);
   unsigned lineOf(SourceLocation l) const;
   void leaveTry(const CFGBlock& d, State& s);
   void toHandler(const CFGBlock& d, const State& s);

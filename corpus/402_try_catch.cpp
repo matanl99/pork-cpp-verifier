@@ -137,7 +137,7 @@ std::size_t what_escapes(const std::string& s) {
 }
 // Hanteraren kan nås efter push_back (bad_alloc), när it kan vara ogiltig.
 // rules: STN-175
-// expect: not-stone: loans: changes 'v' while 'it' borrows 'v[*]' and is used later (line 144)
+// expect: not-stone: loans: changes 'v' while 'it' borrows 'v[*]' and is used later (changed at line 144, used at line 146)
 int loan_across(std::vector<int>& v, const std::string& s) {
   auto it = v.begin();
   try {
@@ -207,7 +207,7 @@ int g(int x) {
 }
 // lån som skapas och tas bort mitt i blocket, med en konstruktor emellan
 // rules: STN-175
-// expect: not-stone: loans: changes 's' while 'w' borrows 's[*]' and is used later (line 219)
+// expect: not-stone: loans: changes 's' while 'w' borrows 's[*]' and is used later (changed at line 219, used at line 220)
 std::size_t mid_block(std::string s, const std::string& a, int x) {
   std::string_view w = a;
   try {
@@ -251,7 +251,7 @@ std::size_t moved_in_try(std::string s, int x) {
 }
 // vyn används bara i hanteraren; ändring i try
 // rules: STN-175
-// expect: not-stone: loans: changes 's' while 'w' borrows 's[*]' and is used later (line 258)
+// expect: not-stone: loans: changes 's' while 'w' borrows 's[*]' and is used later (changed at line 258, used at line 261)
 std::size_t live_in_handler(std::string s, int x) {
   std::string_view w = s;
   try {

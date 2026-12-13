@@ -81,28 +81,28 @@ void sort_descending(std::vector<int>& v) {
 // --- underkänns
 
 // rules: STN-4, STN-62
-// expect: not-stone: loans: changes 'q' while 't' borrows 'q[*]' and is used later (line 87)
+// expect: not-stone: loans: changes 'q' while 't' borrows 'q[*]' and is used later (changed at line 87, used at line 88)
 int top_then_pop(std::priority_queue<int>& q) {
   const int& t = q.top();
   q.pop();
   return t;
 }
 // rules: STN-4, STN-62
-// expect: not-stone: loans: changes 'q' while 't' borrows 'q[*]' and is used later (line 94)
+// expect: not-stone: loans: changes 'q' while 't' borrows 'q[*]' and is used later (changed at line 94, used at line 95)
 int top_then_push(std::priority_queue<int>& q) {
   const int& t = q.top();
   q.push(t + 1);
   return t;
 }
 // rules: STN-4, STN-62
-// expect: not-stone: loans: changes 'q' while 'f' borrows 'q[*]' and is used later (line 101)
+// expect: not-stone: loans: changes 'q' while 'f' borrows 'q[*]' and is used later (changed at line 101, used at line 102)
 int front_then_push(std::queue<int>& q) {
   const int& f = q.front();
   q.push(3);
   return f;
 }
 // rules: STN-4, STN-62
-// expect: not-stone: loans: changes 's' while 't' borrows 's[*]' and is used later (line 108)
+// expect: not-stone: loans: changes 's' while 't' borrows 's[*]' and is used later (changed at line 108, used at line 109)
 int stack_top_then_pop(std::stack<int>& s) {
   int& t = s.top();
   s.pop();
