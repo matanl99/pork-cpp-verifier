@@ -7,6 +7,10 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 - `PORK_POST` with a named result that the condition does not use no
   longer gives a `-Wunused-parameter` warning, with clang or gcc.
+- `--silver-findings=all` lists every finding of a function that is not
+  silver under its verdict, `  finding: file:line: …`, not only the first
+  and `(+n more)`. The default, `first`, keeps the output as before
+  (SLV-145).
 
 ## 0.13.0
 
