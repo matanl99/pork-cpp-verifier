@@ -15,6 +15,8 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   marks. New `docs/quick_start.md`, the way to write new code for Stone,
   Bronze and Silver; `docs/provable_code.md` on induction and search
   loops, speed and preconditions.
+- `docs/help/HLP-OPTIONAL-1.md`: a value that may be missing is a
+  `std::optional`, not a reserved value.
 
 ### Stone
 
@@ -163,6 +165,14 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 - A note on stderr for a loop whose step does nothing once a flag is
   set but still runs every round: `if (!step(...)) break;` may be faster.
   A note changes no verdict; `--hints=no` leaves it out (SLV-142).
+- The `operator==` of a class key of an unordered container may be a
+  hidden friend or a function in the key's namespace (SLV-139).
+- A local `std::map`, `std::set`, `std::unordered_map` or
+  `std::unordered_set` constructed empty is translated (SLV-58).
+- **Invariants inside inputs.** The `PORK_INVARIANT` of an object in a
+  field, an element of a `std::array` or `std::vector`, or the value of a
+  `std::optional` is assumed on entry and checked on return, as for a
+  parameter (SLV-19).
 
 ## 0.12.0
 
