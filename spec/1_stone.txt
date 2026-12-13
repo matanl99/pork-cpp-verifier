@@ -2790,8 +2790,9 @@ own. STN-182's attributes give the same declaration in every branch, unless
 one of them is `constexpr`. Callers follow
 from the call graph. Other conditions on the language (`__cplusplus`), the
 platform or the build's own macros are decided by the compile command and
-are the same in the analysis and the build. STN-182 lets through macros
-whose every definition gives the same program.
+are the same in the analysis and the build; STN-194 reads
+`defined(_MSC_VER) || defined(_WIN32)` as one on the platform. STN-182 lets
+through macros whose every definition gives the same program.
 A group that only provides the fixed-width integer types is no such code:
 every line of it is a conditional directive, `#include` of <stdint.h>,
 <inttypes.h>, <cstdint> or <cinttypes>, `typedef [signed|unsigned] __intN
@@ -2800,6 +2801,19 @@ every line of it is a conditional directive, `#include` of <stdint.h>,
 a typedef and an include (an old MSVC fallback, libzmq's stdint.hpp). It
 shall be the outermost such group; what it declares and defines is then not
 code chosen by the compiler.
+
+STN-194  _MSC_VER beside _WIN32  [allows]
+Only compilers for Windows targets define `_MSC_VER` (MSVC, clang-cl, clang
+with a `*-windows-msvc` target), and each of them defines `_WIN32`. In the
+condition of an `#if` or `#elif` whose top level is a disjunction (`||`, the
+whole condition may be in parentheses) with a term `defined(_WIN32)`, a term
+`defined(_MSC_VER)` therefore changes nothing and shall not count as a
+condition on the compiler (STN-131): `#if defined(_MSC_VER) ||
+defined(_WIN32) || defined(__CYGWIN__)` is a condition on the platform. Each
+term is exactly `defined NAME` or `defined(NAME)`. The other terms count as
+before (`|| defined(__GNUC__)` still rejects). `_MSC_VER` in any other form
+(a version test `_MSC_VER >= 1900`, a negation, a conjunction, beside
+`_WIN64` without `_WIN32`) stays a condition on the compiler.
 
 STN-182  Macros that are the same in every branch  [allows]
 A macro defined under a condition on the compiler (STN-131) does not reject

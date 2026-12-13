@@ -9,6 +9,7 @@
 #include "LocalCheck.hpp"
 #include "MacroForms.hpp"
 #include "StdintGroup.hpp"
+#include "WindowsCondition.hpp"
 #include "ViewType.hpp"
 
 #include <clang/AST/ASTConsumer.h>
@@ -301,6 +302,9 @@ class CompilerMacros : public PPCallbacks {
       if (*p == '\n') break;
       text += *p;
     }
+    // STN-194: `defined(_MSC_VER)` beside `defined(_WIN32)`.
+    llvm::StringRef cond = llvm::StringRef(text).ltrim();
+    if (cond.consume_front("elif") || cond.consume_front("if")) text = windows_condition::platformPart(cond);
     std::string word;
     auto flush = [&]() -> std::string {
       std::string w;
