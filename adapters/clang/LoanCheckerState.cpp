@@ -712,6 +712,10 @@ void LoanChecker::changeOutside(const Stmt* at, const State& s, const std::strin
     auto st = s.find(v);
     if (st == s.end()) continue;
     for (int id : st->second)
+      if (futureLocal(v) && external(loans_[id].place.root))  // STN-192
+        return fail(at, "calls '" + callee + "', which reaches a polymorphic object and may change '" +
+                            text(loans_[id].place) + "' while the task of " + name(v) + " may read it (STN-192)");
+    for (int id : st->second)
       if (external(loans_[id].place.root) && owned(loans_[id].place))
         return fail(at, "calls '" + callee + "', which reaches a polymorphic object and may change '" +
                             text(loans_[id].place) + "' while " + name(v) + " borrows it and is used later");
@@ -894,6 +898,13 @@ void LoanChecker::change(const Place& p, const Stmt* at, const State& s, bool ke
     if (keepsAddresses && holdsAddress(v)) continue;
     auto st = s.find(v);
     if (st == s.end()) continue;
+    // STN-192: the task of a future reads what it borrows in another
+    // thread: any write to it races, not only one that invalidates.
+    if (futureLocal(v))
+      for (int id : st->second)
+        if (mayOverlap(p, loans_[id].place))
+          return fail(at, "changes '" + text(p) + "' while the task of " + name(v) + " may read '" +
+                              text(loans_[id].place) + "' (STN-192)");
     for (int id : st->second)
       if (mayInvalidate(p, loans_[id].place) && !deadSlot(v, id, at, s, live) &&
           !(keepsPointees && loans_[id].place.root == p.root && belowElement(p, loans_[id].place)))

@@ -339,6 +339,7 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
   // STN-175: catch-satsen binder undantagsobjektet, som inte är något i
   // programmets data och inte lånar något.
   if (isa<CXXCatchStmt>(st)) return;
+  if (const auto* d = dyn_cast<DeclRefExpr>(st)) futureUse(*d, s);  // STN-192
   // STN-17 (memset över hela objektet): en skrivning av hela x. Argumentet
   // `&x` och dess omvandling till void* läses inte.
   if (memsetParts_.contains(st)) return;
@@ -404,6 +405,10 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
       // the root is only used in ways that keep no borrow); the loan model
       // does not follow them.
       if (std::optional<RootForm> form = rootCandidate(*vd, fd_.getASTContext()); form && rootLoans(*form)) continue;
+      if (const CallExpr* async = futureLocal(vd) ? asyncInit(init) : nullptr) {
+        futureInit(vd, *async, st, s);  // STN-192
+        continue;
+      }
       if (vd->hasLocalStorage()) {
         assignOrigin(vd, init, st, s);
         if (vd->getType()->isPointerType()) assignPointer(vd, init, s);
@@ -1109,6 +1114,79 @@ bool LoanChecker::isArgvCopy(const VarDecl* vd) const {
   if (!isMainWithArgv(fd_)) return false;
   auto copy = argvCopyOf(fd_);
   return copy && *copy == vd;
+}
+
+// --- STN-192: std::async with const loans ------------------------------------
+
+// A local variable of type std::future (not a reference).
+bool LoanChecker::futureLocal(const VarDecl* vd) {
+  if (vd == nullptr || !vd->hasLocalStorage() || vd->getType()->isReferenceType()) return false;
+  const CXXRecordDecl* rd = vd->getType()->getAsCXXRecordDecl();
+  return rd != nullptr && rd->getQualifiedNameAsString() == "std::future" &&
+         rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation());
+}
+
+// The std::async call that initializes a variable, if it is one.
+const CallExpr* LoanChecker::asyncInit(const Expr* init) {
+  for (;;) {
+    init = init->IgnoreParens();
+    if (const auto* w = dyn_cast<ExprWithCleanups>(init)) init = w->getSubExpr();
+    else if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(init)) init = b->getSubExpr();
+    else if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(init)) init = m->getSubExpr();
+    else if (const auto* c = dyn_cast<ImplicitCastExpr>(init); c != nullptr && c->getCastKind() == CK_NoOp) init = c->getSubExpr();
+    else if (const auto* ce = dyn_cast<CXXConstructExpr>(init); ce != nullptr && ce->getNumArgs() == 1 &&
+                                                                 ce->getConstructor()->isMoveConstructor())
+      init = ce->getArg(0);
+    else break;
+  }
+  const auto* c = dyn_cast<CallExpr>(init);
+  const FunctionDecl* f = c != nullptr ? c->getDirectCallee() : nullptr;
+  return f != nullptr && f->isInStdNamespace() && f->getQualifiedNameAsString() == "std::async" ? c : nullptr;
+}
+
+// `auto f = std::async(task, std::cref(v));`: f holds the task's loans of v
+// (shared) until f.get() returns or f ends, whose destructor waits for the
+// task ([futures.async]/5); the liveness keeps f live to its end. A loan of
+// a temporary would end with the full-expression, while the task reads it.
+void LoanChecker::futureInit(const VarDecl* vd, const CallExpr& async, const Stmt* at, State& s) {
+  std::vector<PlaceRef> refs = asyncLoans(async, s);
+  if (refs.empty()) {
+    s.erase(vd);
+    return;
+  }
+  s[vd] = bind(refs);
+  if (!checking_ || error_) return;
+  for (int id : s[vd])
+    if (loans_[id].place.root.kind == Root::temporary || loans_[id].place.root.kind == Root::extended)
+      return fail(at, name(vd) + " borrows a temporary for its task, which may still read it after the "
+                                 "full-expression" + temporaryText(loans_[id].place));
+}
+
+// A future that holds loans is only waited for: get(), wait() or valid() on
+// it. Anything else (a move, a return, an argument) could take the task
+// away from the loans' end.
+void LoanChecker::futureUse(const DeclRefExpr& d, State& s) {
+  const auto* vd = dyn_cast<VarDecl>(d.getDecl());
+  if (!checking_ || error_ || vd == nullptr || !futureLocal(vd)) return;
+  auto it = s.find(vd);
+  if (it == s.end() || it->second.empty()) return;
+  ASTContext& ctx = fd_.getASTContext();
+  const Stmt* at = &d;
+  for (DynTypedNodeList ps = ctx.getParents(*at); !ps.empty(); ps = ctx.getParents(*at)) {
+    const auto* x = ps[0].get<Expr>();
+    if (x != nullptr && (isa<ParenExpr>(x) || (isa<ImplicitCastExpr>(x) && cast<ImplicitCastExpr>(x)->getCastKind() == CK_NoOp))) {
+      at = x;
+      continue;
+    }
+    if (const auto* m = dyn_cast_or_null<MemberExpr>(x))
+      if (const auto* mc = ctx.getParents(*m).empty() ? nullptr : ctx.getParents(*m)[0].get<CXXMemberCallExpr>();
+          mc != nullptr && mc->getMethodDecl() != nullptr) {
+        std::string n = mc->getMethodDecl()->getNameAsString();
+        if (n == "get" || n == "wait" || n == "valid") return;
+      }
+    break;
+  }
+  fail(&d, name(vd) + " holds loans of its task, so it may only be waited for with get() or wait() (STN-192)");
 }
 
 }  // namespace pork::loancheck

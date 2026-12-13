@@ -1029,6 +1029,22 @@ std::set<const Expr*> LoanChecker::copiedIntoMadeObject(const CallExpr* c, const
   return copiedIntoBuilt(fd, t, args);
 }
 
+// STN-192: std::async copies the callable and every argument into the task
+// in the calling thread ([futures.async]/3.1). The task borrows only what an
+// argument that is itself a loan (std::cref, a span, a view, a pointer to
+// const) borrows, and only to read it (LocalCheck): shared loans.
+std::vector<PlaceRef> LoanChecker::asyncLoans(const CallExpr& c, const State& s) {
+  std::vector<PlaceRef> out;
+  for (const Expr* a : c.arguments()) {
+    if (!types_.loanBearing(a->getType().getNonReferenceType())) continue;
+    for (PlaceRef r : values(a, s)) {
+      r.exclusive = false;
+      out.push_back(std::move(r));
+    }
+  }
+  return out;
+}
+
 std::vector<PlaceRef> LoanChecker::callResultUncached(const CallExpr* c, const State& s) {
   const FunctionDecl* fd = c->getDirectCallee();
   const LoanRule rule = libraryRuleImpl(ctx_.lib, fd);
