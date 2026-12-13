@@ -106,6 +106,14 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 - A parameter or variable whose name is a keyword in C, such as
   `restrict` or `typeof`, can be proved, and the reasons show its C++
   name (SLV-107).
+- The `PORK_PRE` tip after a failed division also knows an overflow,
+  `INT_MIN / -1` or `INT_MIN % -1`: it tries `d != -1` last, with
+  `d != 0` before it when a division by zero is also possible (SLV-133).
+- A line that no vector within `--vector-bound` reaches, such as
+  `if (v.size() >= 64) return v[64];`, is decided in the model where a
+  vector has any size, in the function itself or in a function it calls:
+  the error there is the reason, or the function is silver with no size
+  bound. Before, the reason was that the line is never reached (SLV-130).
 
 ## 0.12.0
 
