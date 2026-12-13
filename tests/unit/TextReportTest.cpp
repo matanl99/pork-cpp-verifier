@@ -553,6 +553,9 @@ TEST(HelpFor, EachEntryHasTheTextsItQuotes) {
   EXPECT_EQ(pork::helpFor("precondition of 'std::span::operator[]': index < size() at a.cpp:3 (with PORK_PRE(k <= n "
                           "&& n - k >= 4) in place of k + 4 <= n, which wraps around, the proof holds)"),
             "HLP-PRE-WRAP-1");
+  EXPECT_EQ(pork::helpFor("precondition of 'room' at a.cpp:14 (+1 more) (with the body of 'reset' in place of its "
+                          "contract the proof holds: its postcondition says too little)"),
+            "HLP-POST-1");
 }
 
 TEST(HelpFor, NoEntryRatherThanTheWrongOne) {

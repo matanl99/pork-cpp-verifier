@@ -886,8 +886,11 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
     // it assumed too, still finds an input), and the statements on the
     // failing line that the proof reached are still reached.
     // SLV-136 uses the same: a precondition `a + c <= b` that wraps
-    // around is tried in the form that does not. A group is one kind of
-    // tip: the first candidate of a group that holds is named.
+    // around is tried in the form that does not. SLV-143: the proof is
+    // tried with the body of a called function in place of its contract
+    // (PORK_POST, PORK_UNCHANGED); when it then holds, the postcondition says too little for
+    // this caller. A group is one kind of tip: the first candidate of a
+    // group that holds is named.
     struct Tip {
       std::size_t job;
       std::string text;  // the end of the reason
@@ -909,20 +912,53 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
       // whether the tip contradicts them is not known
       if (!work[i].parts.front()->satisfiable.empty() && !work[i].selfTest) continue;
       if (work[i].reachTest && !results[*work[i].reachTest]) continue;
-      auto candidate = [&](const std::string& cond, const std::string& text, int group) {
-        std::string define = "#define PORK_TRY_PRE (" + cond + ")\n";
+      auto tryWith = [&](const std::function<std::string(const std::string&)>& make, const std::string& text,
+                         int group) {
         Tip t{i, text, group, tipPrograms.size(), std::nullopt, std::nullopt, f.line};
-        tipPrograms.push_back(define + programs[work[i].proof]);
+        tipPrograms.push_back(make(programs[work[i].proof]));
         if (work[i].selfTest) {
           t.sat = tipPrograms.size();
-          tipPrograms.push_back(define + programs[*work[i].selfTest]);
+          tipPrograms.push_back(make(programs[*work[i].selfTest]));
         }
         if (work[i].reachTest) {
           t.reach = tipPrograms.size();
-          tipPrograms.push_back(define + programs[*work[i].reachTest]);
+          tipPrograms.push_back(make(programs[*work[i].reachTest]));
         }
         tips.push_back(std::move(t));
       };
+      auto candidate = [&](const std::string& cond, const std::string& text, int group) {
+        std::string define = "#define PORK_TRY_PRE (" + cond + ")\n";
+        tryWith([&](const std::string& p) { return define + p; }, text, group);
+      };
+      // SLV-143: each function the proof takes as its contract, one at a
+      // time, as its body (the first one that holds is named). Not a body
+      // that calls a function of the program that the proof does not have.
+      for (const FunctionFacts* g : work[i].relies) {
+        const CFunction& gc = **g->c;
+        if (gc.definition.empty() || gc.contract.empty()) continue;
+        bool whole = true;
+        for (const auto& [usr, callee] : g->callees) {
+          auto it = facts.find(usr);
+          if (it == facts.end() || it->second.trusted || gc.throwOnly.contains(usr)) continue;
+          whole = whole && it->second.c && *it->second.c &&
+                  std::ranges::find(work[i].parts, &**it->second.c) != work[i].parts.end();
+        }
+        if (!whole) continue;
+        auto once = [&](const std::string& p) {
+          std::size_t at = p.find(gc.contract);
+          return at != std::string::npos && p.find(gc.contract, at + 1) == std::string::npos;
+        };
+        if (!once(programs[work[i].proof])) continue;
+        tryWith(
+            [&gc](const std::string& p) {
+              std::string out = p;
+              std::size_t at = out.find(gc.contract);
+              if (at != std::string::npos) out.replace(at, gc.contract.size(), gc.definition);
+              return out;
+            },
+            " (with the body of '" + g->name + "' in place of its contract the proof holds: its postcondition says too little)",
+            2);
+      }
       // SLV-136: every wrapping part at once, whatever the finding.
       if (const auto& wraps = work[i].parts.front()->wraps; !wraps.empty()) {
         std::string cond, shown, instead;

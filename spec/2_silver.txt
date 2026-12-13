@@ -1732,6 +1732,19 @@ and no tip is given when the preconditions are only inherited ones. A
 comparison whose operands are signed is not tried: there the addition's
 overflow is a finding of its own.
 
+SLV-143  A tip: a postcondition that says too little  [test: Silver.PostTipWhenTheCalleesBodyProves, Silver.NoPostTipWhenTheBodyDoesNotProveEither]
+A caller of a function with PORK_POST or PORK_UNCHANGED is proved with its
+contract in place of its body (SLV-18). When the reported finding of such a proof is any
+finding, Silver proves it again with the body of one called function in
+place of its contract, one at a time. When the proof then holds, the reason
+ends with `(with the body of 'g' in place of its contract the proof holds:
+its postcondition says too little)`, for the first one that holds. Only a tip,
+given as for SLV-133: the verdict stays stone, nothing is said when the
+proof still fails, the preconditions' self-test must still find an input
+and the failing line stay reached, and no tip is given when the
+preconditions are only inherited ones. A body that calls a function the
+caller's proof does not have is not tried.
+
 SLV-142  A note: a loop that runs on when its step does nothing  [test: TextReport.NoteGoesToErrAtItsPlace]
 When a loop proved by induction (SLV-125) has a round that is a plain call
 of its step function (not `if (!step(...)) break;` or return), and the

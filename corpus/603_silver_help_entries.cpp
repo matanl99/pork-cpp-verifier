@@ -112,3 +112,32 @@ std::uint32_t length_of(std::span<const std::uint8_t> in) {
   for (std::size_t k = 0; k + 4 <= in.size(); k += 4) scan_block(k, in.subspan(k).first<4>(), s);
   return s.count;
 }
+
+struct Counter {
+  int count;
+  int limit;
+};
+
+// rules: SLV-18
+// expect: silver
+void reset(Counter& c) {
+  PORK_POST(void, c.limit == PORK_OLD(c.limit));
+  c.count = 0;
+}
+
+// rules: SLV-18
+// expect: silver
+int room(const Counter& c) {
+  PORK_PRE(c.count == 0 && c.limit >= 0);
+  return c.limit - c.count;
+}
+
+// help: HLP-POST-1
+// rules: SLV-143
+// expect: stone: not silver: precondition of 'room' at
+// expect: stone: (with the body of 'reset' in place of its contract the proof holds: its postcondition says too little)
+int fresh_room(Counter& c) {
+  PORK_PRE(c.limit >= 0);
+  reset(c);
+  return room(c);
+}

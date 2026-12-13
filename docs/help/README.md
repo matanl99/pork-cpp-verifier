@@ -21,6 +21,7 @@ more work than it needs, is a `note:` on stderr that names its entry.
 | [HLP-DEPENDS-1](HLP-DEPENDS-1.md) | an output depends on more than `PORK_DEPENDS` allows | remove the dependence, or widen the declaration on purpose |
 | [HLP-RELIES-1](HLP-RELIES-1.md) | relies on an unproven postcondition | fix the called function first |
 | [HLP-LOOPINV-1](HLP-LOOPINV-1.md) | the loop invariant of an induction loop does not hold | state the bound in terms of the loop counter |
+| [HLP-POST-1](HLP-POST-1.md) | a postcondition that says too little for its caller | say more in `PORK_POST` or `PORK_UNCHANGED` |
 | [HLP-PRE-WRAP-1](HLP-PRE-WRAP-1.md) | a precondition `a + c <= b` that wraps around | `a <= b && b - a >= c` |
 | [HLP-FAST-BREAK-1](HLP-FAST-BREAK-1.md) | a note: a loop that runs on once its step does nothing | `if (!step(...)) break;` |
 | [HLP-TIMEOUT-1](HLP-TIMEOUT-1.md) | the prover timed out | a smaller proof: one loop per function, contracts, induction form |

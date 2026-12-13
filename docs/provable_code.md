@@ -300,6 +300,12 @@ The same applies to every fact a caller relies on after the call: sizes,
 counts, identifiers, which element is active. If the contract does not say it,
 it does not hold for the caller.
 
+Silver looks for this itself (SLV-143): when a caller's proof fails, it tries
+again with the body of a called function in place of its contract. When that
+holds, the reason ends with `(with the body of 'record' in place of its
+contract the proof holds: its postcondition says too little)`
+([HLP-POST-1](help/HLP-POST-1.md)).
+
 ## 10. Type invariants are checked at every call
 
 A `PORK_INVARIANT` is assumed and checked like a precondition and a

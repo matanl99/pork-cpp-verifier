@@ -709,6 +709,58 @@ TEST(Silver, DivisionTipRulesOutMinusOneWhenNothingPositiveIsLeft) {
   EXPECT_EQ(r.tried, (std::vector<std::string>{"parts != 0", "parts > 0"}));
 }
 
+namespace {
+
+// SLV-143: a's proof fails with b as its contract; with b's body in its
+// place it answers `body`.
+class BodyProver : public pork::IProver {
+ public:
+  pork::ProofResult body = std::vector<ProofFailure>{};
+  std::vector<std::string> programs;
+  std::string configuration() const override { return "body"; }
+  pork::ProofResult prove(const std::string& p) override {
+    programs.push_back(p);
+    if (p.find("<entry a>") == std::string::npos) return std::vector<ProofFailure>{};
+    if (p.find("<contract b>") != std::string::npos)
+      return std::vector<ProofFailure>{{"precondition of 'c'", "/src/x.cpp", 2, ""}};
+    return body;
+  }
+};
+
+std::string bodyReason(BodyProver& prover) {
+  FunctionFacts a = fn("a", {"b"});
+  FunctionFacts b = fn("b");
+  (*b.c)->contract = "<contract b>";
+  FactsMap facts{{a.usr, a}, {b.usr, b}};
+  std::map<std::string, Verdict> verdicts{{a.usr, Verdict::stone()}, {b.usr, Verdict::stone()}};
+  pork::silver(facts, verdicts, prover);
+  EXPECT_EQ(verdicts.at(b.usr).kind, Verdict::Kind::silver);
+  return verdicts.at(a.usr).reason;
+}
+
+}  // namespace
+
+TEST(Silver, PostTipWhenTheCalleesBodyProves) {
+  BodyProver p;
+  EXPECT_EQ(bodyReason(p),
+            "precondition of 'c' at x.cpp:2 (with the body of 'b' in place of its contract the proof holds: its "
+            "postcondition says too little)");
+  // the try is a's program with b's body where its contract was
+  EXPECT_TRUE(std::ranges::any_of(p.programs, [](const std::string& s) {
+    return s.find("<entry a>") != std::string::npos && s.find("<def b>") != std::string::npos &&
+           s.find("<contract b>") == std::string::npos;
+  }));
+}
+
+TEST(Silver, NoPostTipWhenTheBodyDoesNotProveEither) {
+  BodyProver p;
+  p.body = std::vector<ProofFailure>{{"precondition of 'c'", "/src/x.cpp", 2, ""}};
+  EXPECT_EQ(bodyReason(p), "precondition of 'c' at x.cpp:2");
+  BodyProver q;
+  q.body = std::unexpected(pork::ProverError{"does not compile"});
+  EXPECT_EQ(bodyReason(q), "precondition of 'c' at x.cpp:2");
+}
+
 TEST(Silver, NoDivisionTipWithoutDivisorsOrDivision) {
   TipProver p;
   p.tips = {{"parts != 0", std::vector<ProofFailure>{}}};
