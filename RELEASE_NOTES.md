@@ -7,6 +7,12 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ### Report and documentation
 
+- **The summary counts each level with the ones above it**: a function
+  counted as silver is also counted as bronze and stone. Each count in
+  parentheses says what it is part of, `(31 of them only up to a size
+  bound; no answer for 9 more)`, and the functions without an answer
+  stand on the silver line. Not-stone is always shown, also `0
+  not-stone`. Stone, trusted and not-stone together are all functions.
 - **Help entries.** A reason that an entry in `docs/help/` explains names
   it last on the line, `[HLP-SPAN-1]`, and in `--reasons-out` as
   `"help"`; `pork --explain HLP-n` writes the entry. Ten entries for
