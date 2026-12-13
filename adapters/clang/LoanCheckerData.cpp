@@ -1053,13 +1053,14 @@ void LoanChecker::lifetimeEnds(const VarDecl& vd, const Stmt* trigger, const std
     if (auto st = s.find(v); st != s.end())
       for (int id : st->second) {
         if (ends(dead, loans_[id].place) && !deadSlot(v, id, last, s, live))
-          fail(trigger, name(v) + " borrows '" + text(loans_[id].place) +
-                            "', which goes out of scope while it is used later");
+          fail(nullptr, name(v) + " borrows '" + text(loans_[id].place) + "', which goes out of scope" +
+                            scopeEndUse(v, trigger, " while "));
         // Range-for:s egna __begin/__end dör med __range.
         for (const Place& t : deadTemporaries)
           if (!(v->isImplicit() && vd.isImplicit()) && ends(t, loans_[id].place))
-            fail(trigger, name(v) + " borrows " + text(loans_[id].place) + temporaryText(t) + ", which " +
-                              name(&vd) + " keeps alive only until it goes out of scope, while it is used later");
+            fail(nullptr, name(v) + " borrows " + text(loans_[id].place) + temporaryText(t) + ", which " +
+                              name(&vd) + " keeps alive only until it goes out of scope" +
+                              scopeEndUse(v, trigger, ", while "));
       }
   }
   selfLoanOrder(vd, trigger, s);

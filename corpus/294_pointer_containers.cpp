@@ -47,7 +47,7 @@ int other_element(const std::vector<const int*>& v) {
 }
 
 // rules: STN-160, STN-62
-// expect: not-stone: loans: 'v' borrows 't', which goes out of scope while it is used later
+// expect: not-stone: loans: 'v' borrows 't', which goes out of scope at line 56 while 'v' is used at line 57
 int dangling() {
   std::vector<const int*> v;
   {

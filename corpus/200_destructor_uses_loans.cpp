@@ -44,7 +44,7 @@ struct Sink {
 };
 
 // rules: STN-62, STN-68
-// expect: not-stone: loans: 'w' borrows 'd[*]', which goes out of scope while it is used later
+// expect: not-stone: loans: 'w' borrows 'd[*]', which goes out of scope at line 52 while 'w''s destructor may use it later
 unsigned local_order() {
   Watch w;
   std::vector<unsigned> d{1, 2, 3};

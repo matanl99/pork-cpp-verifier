@@ -125,7 +125,7 @@ int uninit_in_try(const std::string& s) {
 }
 // what() lånar undantagsobjektet, som dör när hanteraren slutar.
 // rules: STN-175
-// expect: not-stone: loans: 'w' borrows 'e[*]', which goes out of scope while it is used later (line 133)
+// expect: not-stone: loans: 'w' borrows 'e[*]', which goes out of scope at line 135 while 'w' is used at line 136
 std::size_t what_escapes(const std::string& s) {
   std::string_view w;
   try {
@@ -223,7 +223,7 @@ std::size_t mid_block(std::string s, const std::string& a, int x) {
 }
 // lån av en lokal i try-blocket, kvar i hanteraren
 // rules: STN-175
-// expect: not-stone: loans: 'w' borrows 't[*]', which goes out of scope while it is used later (line 229)
+// expect: not-stone: loans: 'w' borrows 't[*]', which goes out of scope at line 234 while 'w' is used at line 235
 std::size_t local_dies(const std::string& a, int x) {
   std::string_view w = a;
   try {

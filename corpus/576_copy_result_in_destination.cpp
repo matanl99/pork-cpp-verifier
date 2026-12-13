@@ -93,7 +93,7 @@ long wrong_object(Bytes& out, const Bytes& src) {
 
 // The result borrows out: out goes away while it is used.
 // rules: STN-77
-// expect: not-stone: loans: 'it' borrows 'out[*]', which goes out of scope while it is used later
+// expect: not-stone: loans: 'it' borrows 'out[*]', which goes out of scope at line 103 while 'it' is used at line 104
 std::uint8_t dangling(const Bytes& src) {
   Bytes keep(1);
   Bytes::iterator it = keep.begin();

@@ -33,7 +33,7 @@ int view_then_grow() {
 }
 
 // rules: STN-132, STN-62
-// expect: not-stone: loans: 'v' borrows 'os[*]', which goes out of scope while it is used later
+// expect: not-stone: loans: 'v' borrows 'os[*]', which goes out of scope at line 43 while 'v' is used at line 44
 int view_outlives() {
   std::string_view v;
   {

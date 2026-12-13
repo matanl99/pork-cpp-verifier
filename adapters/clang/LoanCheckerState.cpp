@@ -226,6 +226,53 @@ void LoanChecker::fail(const Stmt* at, std::string why) {
   error_ = why + (line ? " (line " + std::to_string(line) + ")" : "");
 }
 
+unsigned LoanChecker::lineOf(SourceLocation l) const {
+  PresumedLoc loc = l.isValid() ? sm_.getPresumedLoc(l) : PresumedLoc();
+  return loc.isValid() ? loc.getLine() : 0;
+}
+
+// For a place that goes out of scope at `trigger` while `v` still borrows
+// it: " at line E<sep>'v' is used at line U". E is where the scope ends (the
+// closing brace, the end of the statement); U is the first read of v after
+// it in the source, if there is one; else, for a v whose destruction runs
+// user code, "<sep>'v''s destructor may use it later"; else "<sep>it is
+// used later".
+std::string LoanChecker::scopeEndUse(const VarDecl* v, const Stmt* trigger, const char* sep) const {
+  SourceLocation end;
+  if (const auto* t = dyn_cast_or_null<CXXTryStmt>(trigger)) end = t->getTryBlock()->getRBracLoc();
+  else if (trigger != nullptr) end = trigger->getEndLoc();
+  unsigned endLine = lineOf(end);
+  if (endLine == 0) return std::string(sep) + "it is used later";
+  struct Reads : DynamicRecursiveASTVisitor {
+    Reads() { ShouldVisitImplicitCode = true; }
+    const VarDecl* v;
+    std::set<const DeclRefExpr*> written;
+    std::vector<const DeclRefExpr*> refs;
+    bool VisitBinaryOperator(BinaryOperator* b) override {
+      if (b->getOpcode() == BO_Assign)
+        if (const auto* d = dyn_cast<DeclRefExpr>(b->getLHS()->IgnoreParens())) written.insert(d);
+      return true;
+    }
+    bool VisitDeclRefExpr(DeclRefExpr* d) override {
+      if (d->getDecl() == v) refs.push_back(d);
+      return true;
+    }
+  } reads;
+  reads.v = v;
+  if (fd_.getBody() != nullptr) reads.TraverseStmt(fd_.getBody());
+  const DeclRefExpr* first = nullptr;
+  for (const DeclRefExpr* d : reads.refs) {
+    SourceLocation at = sm_.getExpansionLoc(d->getBeginLoc());
+    if (reads.written.contains(d) || !sm_.isBeforeInTranslationUnit(sm_.getExpansionLoc(end), at)) continue;
+    if (first == nullptr || sm_.isBeforeInTranslationUnit(at, sm_.getExpansionLoc(first->getBeginLoc()))) first = d;
+  }
+  std::string out = " at line " + std::to_string(endLine) + sep;
+  unsigned use = first != nullptr ? lineOf(first->getBeginLoc()) : 0;
+  if (use != 0) return out + name(v) + " is used at line " + std::to_string(use);
+  if (destroyedByUserCode(*v)) return out + name(v) + "'s destructor may use it later";
+  return out + "it is used later";
+}
+
 void LoanChecker::unsupported(const Expr* e, const char* what) {
   fail(e, std::string("cannot follow the loans of ") + what + " (" + e->getStmtClassName() + ")");
 }

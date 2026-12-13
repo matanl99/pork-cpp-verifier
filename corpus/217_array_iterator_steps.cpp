@@ -68,7 +68,7 @@ int step_dangles(std::vector<A>& w) {
 }
 
 // rules: STN-39, STN-62
-// expect: not-stone: loans: 'it' borrows 'a[*]', which goes out of scope while it is used later
+// expect: not-stone: loans: 'it' borrows 'a[*]', which goes out of scope at line 78 while 'it' is used at line 79
 int step_out_of_scope() {
   A::iterator it = nullptr;
   {

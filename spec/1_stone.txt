@@ -2362,7 +2362,12 @@ it (the model always runs; --loans=report additionally prints both verdicts
 separately). The loan model shall reject a function
   - when a place changes while a live variable holds a loan in owned storage
     under it (G2), or a place goes out of scope while a live variable holds a
-    loan of it;
+    loan of it; the reason names the line where the place stops existing
+    (the closing brace of its block, if or loop, the end of a try block for
+    its locals) and the first read of the borrower after it in the source
+    (`'p' borrows 'x', which goes out of scope at line 22 while 'p' is used
+    at line 23`), or that the borrower's destructor may use it, or else
+    that it is used later;
   - when a live variable borrows a temporary that is destroyed at the end of
     the full-expression;
   - when it returns or stores a loan of a local variable, value parameter or
@@ -2677,7 +2682,7 @@ it is destroyed:
 (a) a local is live until it goes out of scope, a by-value parameter until
 after the function's locals, a reference that extends a temporary's lifetime
 until the reference goes out of scope (`loans: 'w' borrows 'd[*]', which goes
-out of scope while it is used later`);
+out of scope at line 52 while 'w''s destructor may use it later`);
 (b) an object that borrows from itself: fields are destroyed in reverse
 declaration order and bases last, so a field declared before the borrowed
 one, or a base, whose destruction runs user code may use it after it died;

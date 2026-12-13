@@ -95,7 +95,7 @@ char copy_keeps(std::string& a, const std::string& b) {
 }
 
 // rules: STN-159, STN-62
-// expect: not-stone: loans: 'c' borrows 't[*]', which goes out of scope while it is used later
+// expect: not-stone: loans: 'c' borrows 't[*]', which goes out of scope at line 104 while 'c' is used at line 105
 char retarget_local(std::string& a) {
   Cursor c{a, 0};
   {

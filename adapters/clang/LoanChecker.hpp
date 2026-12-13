@@ -469,6 +469,8 @@ class LoanChecker {
   void block(const CFGBlock& b, State& s);
   void lifetimeEnds(const VarDecl& vd, const Stmt* trigger, const std::set<const VarDecl*, SrcLess>& live, const Stmt* last,
                     const State& s);
+  std::string scopeEndUse(const VarDecl* v, const Stmt* trigger, const char* sep) const;
+  unsigned lineOf(SourceLocation l) const;
   void leaveTry(const CFGBlock& d, State& s);
   void toHandler(const CFGBlock& d, const State& s);
   bool inArgvCopy(const Stmt* st);

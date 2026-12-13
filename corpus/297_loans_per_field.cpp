@@ -142,7 +142,7 @@ int stored_same(std::vector<int>& x, std::vector<int>& y) {
 }
 
 // rules: STN-162
-// expect: not-stone: loans: 'p' borrows 't[*]', which goes out of scope while it is used later
+// expect: not-stone: loans: 'p' borrows 't[*]', which goes out of scope at line 151 while 'p' is used at line 152
 int scope_same(std::vector<int>& x) {
   Two p{x, x};
   {

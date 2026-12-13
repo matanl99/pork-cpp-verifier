@@ -15,7 +15,7 @@ struct Name {
 };
 
 // rules: STN-116
-// expect: not-stone: loans: 'w' borrows 'v', which goes out of scope while it is used later
+// expect: not-stone: loans: 'w' borrows 'v', which goes out of scope at line 25 while 'w' is used at line 26
 unsigned out_of_scope() {
   View w{};
   {

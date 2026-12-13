@@ -127,7 +127,7 @@ int grow_through_const(std::vector<int>& a) {
 }
 
 // rules: STN-158, STN-62
-// expect: not-stone: loans: 'v' borrows 't', which goes out of scope while it is used later
+// expect: not-stone: loans: 'v' borrows 't', which goes out of scope at line 136 while 'v' is used at line 137
 int holder_in_vector() {
   std::vector<RefHolder> v;
   {

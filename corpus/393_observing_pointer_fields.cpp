@@ -116,7 +116,7 @@ Drawable copied() {
 }
 
 // rules: STN-172
-// expect: not-stone: loans: 'd' borrows 's[*]', which goes out of scope while it is used later
+// expect: not-stone: loans: 'd' borrows 's[*]', which goes out of scope at line 125 while 'd' is used at line 126
 int after_free() {
   Drawable d;
   {
@@ -226,7 +226,7 @@ void stored(std::vector<Ref>& out) {
 }
 
 // rules: STN-172
-// expect: not-stone: loans: 'r' borrows 'x[*]', which goes out of scope while it is used later
+// expect: not-stone: loans: 'r' borrows 'x[*]', which goes out of scope at line 235 while 'r' is used at line 236
 int ref_after_free() {
   Ref r{nullptr, 0};
   {
