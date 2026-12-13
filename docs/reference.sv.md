@@ -793,9 +793,9 @@ och samma C-modell, med samma kontrakt och gränser, kan då skickas till både 
   är snabbläget (10 s). Rapporten slutar med funktionerna som inte fick något svar inom
   gränserna och kommandot som bevisar en av dem ensam med mer tid eller minne. Har
   bevisaren inte svarat är funktionen varken bevisad eller underkänd, så summeringen
-  räknar dem vid den nivå de nådde och säger på silver-raden hur många fler som kan bli
-  silver (`pork: 2 functions: 2 stone, 0 silver (no answer for 1), 0 not-stone`),
-  och med emojier står 🚨 först på raden med namnen:
+  räknar dem vid den nivå de nådde. Silver-raden räknar bara bevisade funktioner
+  (`pork: 2 functions: 2 stone, 0 not-stone`). Raden med namnen på stderr säger hur
+  många som inte fick svar, och med emojier står 🚨 först på den:
 
   ```
   pork --silver ...                                         # snabbt pass

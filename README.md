@@ -240,10 +240,11 @@ with its emoji first:
 `--summary=no` leaves the summary out. It never starts with
 `file:line:column:`, so a script that reads the verdict lines does not see
 it. A function Silver got no answer for is not proved either way: it
-counts at the level it reached, and the silver count says how many more
-might be silver (`12 silver (no answer for 21 more)`). They are named last
-on stderr, out of all the functions (`21 of the 60 functions got no answer
-within the limits: …`), with 🚨 first when emojis are on.
+counts at the level it reached, and the silver count is the proved
+functions only. Those without an answer are counted and named last on
+stderr, out of all the functions (`21 of the 60 functions got no answer
+within the limits: …`), with 🚨 first when emojis are on, and each of
+their verdict lines has ⏳.
 
 On a terminal pork shows how far it has come on one line of stderr
 (`pork: [3/9] files analysed, last src/a.cpp`, then the Silver proofs:

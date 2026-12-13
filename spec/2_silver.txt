@@ -1000,7 +1000,7 @@ body is part of the proof (SLV-52). When the runs reach every marker, that
 shall be the answer; otherwise the program goes to the prover, whose answer
 holds. Random runs shall never show that a statement is unreachable.
 
-SLV-89  Effort levels (--silver-effort)  [test: TextReport.NoAnswerIsWrittenLastAndNamesTheCommand, Silver.AnswerWithinNoLimitIsMarked, TextReport.SummaryCountsTheFunctionsWithoutAnAnswer, TextReportColor.NoAnswerStartsWithTheSiren, TextReportColor.SummaryCountsTheFunctionsWithoutAnAnswer]
+SLV-89  Effort levels (--silver-effort)  [test: TextReport.NoAnswerIsWrittenLastAndNamesTheCommand, Silver.AnswerWithinNoLimitIsMarked, TextReport.SummaryCountsTheFunctionsWithoutAnAnswerAtTheirLevel, TextReportColor.NoAnswerStartsWithTheSiren, TextReportColor.SummaryCountsTheFunctionsWithoutAnAnswerAtTheirLevel]
 --silver-effort=quick, normal or thorough shall set the prover's time limit
 to 10, 30 or 120 seconds, and shall run Eva first (SLV-87, 5 seconds) and
 random reachability runs (SLV-88) when frama-c and a C compiler are found,
@@ -1018,10 +1018,11 @@ limits: f, g`, at most ten names), and the option that
 proves one of them alone with more time or memory (`--silver-function=f
 --silver-effort=thorough`, SLV-100). With emojis that line shall start with
 🚨 and its count shall be bold yellow, not red: no answer is no finding.
-The summary of levels shall count them at the level they reached and say on
-the silver count how many more got no answer, so that a reader of stdout
-alone can tell them from a finding (`pork: 3 functions: 3 stone, 1 bronze, 0
-silver (no answer for 2), 0 not-stone`).
+The summary of levels shall count them at the level they reached; the
+silver count is the proved functions only, and the line above on stderr
+says how many got no answer and which (`pork: 3 functions: 3 stone, 1
+bronze, 0 not-stone`). Each of their verdict lines marks the missing answer (⏳ with
+emojis, `prover failed` in the reason).
 
 SLV-90  Conflict limit (--silver-conflicts)
 With --silver-conflicts=N, cbmc shall run cadical with at most N conflicts

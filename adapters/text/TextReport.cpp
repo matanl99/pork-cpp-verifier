@@ -70,7 +70,7 @@ struct VerdictParts {
   std::string word;  // domordet, i färg
   std::string rest;  // det som följer, med ": " eller " (" först, eller tomt
   bool noAnswer = false;  // ⏳ after the verdict's emoji: the prover gave no answer
-  bool unanswered = false;  // the same, with or without emojis: counted in the summary
+  bool unanswered = false;  // the same, with or without emojis
 };
 
 VerdictParts verdictParts(const Verdict& v, const std::vector<std::string>& requirements, Look look) {
@@ -215,14 +215,8 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
       ++counts_[0];
       if (v.sizeBound != 0) ++boundedSilver_;
       break;
-    case Mark::bronze:
-      ++counts_[1];
-      if (p.unanswered) ++unanswered_[1];
-      break;
-    case Mark::stone:
-      ++counts_[2];
-      if (p.unanswered) ++unanswered_[2];
-      break;
+    case Mark::bronze: ++counts_[1]; break;
+    case Mark::stone: ++counts_[2]; break;
     case Mark::trusted: ++counts_[3]; break;
     default: ++counts_[4]; break;
   }
@@ -445,17 +439,13 @@ void TextReport::finish() {
     static constexpr Mark kMarks[] = {Mark::stone, Mark::bronze, Mark::silver, Mark::trusted, Mark::notStone};
     const unsigned reached[] = {counts_[0] + counts_[1] + counts_[2], counts_[0] + counts_[1], counts_[0], counts_[3],
                                 counts_[4]};
-    // SLV-89: no answer means not proved either way (not a finding); those
-    // functions are the ones that might still be silver.
-    const unsigned unanswered = unanswered_[1] + unanswered_[2];
+    // SLV-89: the silver line counts the proved functions only; those the
+    // prover gave no answer for are counted and named on the 🚨 line.
     auto note = [&](int i) {
-      if (i != 2) return std::string();
-      std::string bound = boundedSilver_ != 0 ? std::to_string(boundedSilver_) + " of them only up to a size bound" : "";
-      std::string none = unanswered != 0 ? "no answer for " + std::to_string(unanswered) + (reached[2] != 0 ? " more" : "") : "";
-      if (bound.empty() && none.empty()) return std::string();
-      return " (" + bound + (!bound.empty() && !none.empty() ? "; " : "") + none + ")";
+      if (i != 2 || boundedSilver_ == 0) return std::string();
+      return " (" + std::to_string(boundedSilver_) + " of them only up to a size bound)";
     };
-    auto shown = [&](int i) { return reached[i] != 0 || i == 4 || (i == 2 && unanswered != 0); };
+    auto shown = [&](int i) { return reached[i] != 0 || i == 4; };
     Look look{colorOut_, style_};
     std::string pig = mark(colorOut_, style_);
     out_ << (pig.empty() ? "pork:" : pig) << ' ' << total << (total == 1 ? " function" : " functions") << ':';
