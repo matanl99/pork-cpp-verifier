@@ -48,6 +48,14 @@ on `PATH`.
 | [CBMC](https://github.com/diffblue/cbmc) 6.x (default) | CaDiCaL when `cadical` is on `PATH`, otherwise CBMC's built-in MiniSAT, which requires no separate installation. | Use `--silver-solver minisat`, `z3`, or `cvc5` with the corresponding executable on `PATH`. |
 | [ESBMC](https://github.com/esbmc/esbmc) (`--silver-prover=esbmc`) | Use an ESBMC build with Bitwuzla support. | Use `--silver-solver z3`, for example, with an ESBMC build that includes Z3 support. |
 
+Two more tools are used when they are on `PATH`. Silver works without
+them; they save prover time.
+
+| Tool | What Silver uses it for |
+|---|---|
+| [Frama-C](https://frama-c.com) with its Eva plug-in (`frama-c`) | Abstract interpretation, tried before the prover. Eva can only prove: what it cannot prove goes to the prover, and its alarms are never findings. `--silver-eva` sets it explicitly. |
+| A C compiler (`cc`) | Random reachability runs. Silver also checks that every statement can be reached under the model, so that no proof holds only because code is never entered. That check is compiled and run with random inputs first; when the runs reach every statement, the prover is not needed for it. The runs never look for errors and never show that something cannot be reached. `--silver-fuzz-reach` sets it explicitly. |
+
 ### Silver runtime
 
 Silver can take several minutes on a larger project, especially with an
