@@ -18,6 +18,9 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 - A loan reason for a change while the borrower is used later names both
   lines: `(changed at line 5, used at line 7)`, or the use in the next
   iteration of a loop, where it named only the change (STN-62).
+- The silver line of the summary counts proved functions only, and is left
+  out when none is proved. Functions without an answer are counted at the
+  level they reached; the 🚨 line on stderr counts and names them (SLV-89).
 - `std::unique_ptr<T[]>` is translated in Silver: `std::make_unique<T[]>(n)`
   makes n elements, and `buf[i]` is proved to have an array and an index
   below n. A parameter of the type may hold any size, so `buf[i]` on it
