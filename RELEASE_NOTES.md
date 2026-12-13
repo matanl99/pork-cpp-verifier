@@ -28,6 +28,11 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   filled only with `push_back` or `emplace_back` of `std::async`, and
   emptied by one range-for over `auto&`, after which the vector is not
   named again. Each element is then a future of its own (STN-190).
+- `std::async` may lend its task what only reads: `std::cref(x)`,
+  `std::span<const T>`, `std::string_view` and `const T*` of a value
+  type. The local future that the call initializes holds those loans
+  until `get()` returns or the future ends, and nothing may write to
+  what they borrow meanwhile (STN-192).
 - **Positions in an owned array** that Stone sees stay inside it: a
   constant position read through (`*(a + k)` with k < N), one range of
   one array given to a std function (`std::sort(a, a + 4)`), and the loop
