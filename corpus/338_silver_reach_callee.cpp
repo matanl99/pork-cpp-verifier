@@ -45,6 +45,7 @@ int fixed() { return 100 / by_count(3); }
 // expect: silver: assuming
 int own_vector() {
   std::vector<int> v{1, 2, 3};
+  // analyzer: core.DivideZero: the analyzer does not follow the size of v; with 3 elements helper gives 2
   return 100 / helper(v);
 }
 
@@ -107,7 +108,7 @@ int via_edge_by_size(const std::vector<int>& v) { return edge_by_size(v); }
 // A std::string keeps the bound of model A (SLV-130): the lines that need
 // more than --vector-bound characters are never reached.
 // rules: SLV-52
-// expect: stone: not silver: line 113 is never reached in the proof
+// expect: stone: not silver: line 114 is never reached in the proof
 int helper_text(const std::string& s) {
   if (s.size() > 20) {
     return 0;
@@ -115,10 +116,10 @@ int helper_text(const std::string& s) {
   return 2;
 }
 // rules: SLV-52
-// expect: stone: not silver: line 113 of 'helper_text' is never reached in the proof of this caller
+// expect: stone: not silver: line 114 of 'helper_text' is never reached in the proof of this caller
 int via_helper_text(const std::string& s) { return 100 / helper_text(s); }
 // rules: SLV-52
-// expect: stone: not silver: line 80 of 'left_edge' is never reached in the proof of this caller
+// expect: stone: not silver: line 81 of 'left_edge' is never reached in the proof of this caller
 int left_when_long_text(const std::string& s) { return s.size() > 20 ? left_edge() : edge(); }
 
 #ifdef PORK_RUN
