@@ -130,6 +130,14 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   also for a call that writes to the value (`o->push_back(x)`) (SLV-23).
 - The summary counts the functions the prover gave no answer for apart
   at their level: `5 stone (2 without an answer)` (SLV-89).
+- `std::numeric_limits<T>::max()`, `min()`, `lowest()`, `epsilon()` and
+  the other members for an arithmetic T are constants in a proof: an
+  overflow check `a <= std::numeric_limits<int>::max() - b` is proved as
+  with a literal (SLV-137).
+- **Output through `std::ostream&`.** A function with a `std::ostream&`
+  parameter, a user inserter (`operator<<` that returns its stream), and
+  `std::println` to such a parameter are proved as the values they
+  write (SLV-138).
 
 ## 0.12.0
 
