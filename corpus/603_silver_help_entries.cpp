@@ -9,6 +9,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <pork/annotations.hpp>
 #include <span>
@@ -171,3 +172,24 @@ int slot_value(const std::optional<Slot>& s) { return s->v; }
 // rules: SLV-23
 // expect: stone: not silver: precondition of 'std::optional::value': has_value()
 int count_or_fail(const std::optional<int>& n) { return n.value(); }
+
+struct Samples {
+  std::unique_ptr<int[]> data;
+  std::size_t count = 0;
+  // help: HLP-UARRAY-1
+  // rules: SLV-146
+  // expect: stone: not silver: precondition of 'std::unique_ptr<T[]>::operator[]': get() != nullptr
+  int at(std::size_t i) const {
+    PORK_PRE(i < count);
+    return data[i];
+  }
+};
+
+// help: HLP-UARRAY-1
+// rules: SLV-146
+// expect: stone: not silver: precondition of 'std::unique_ptr<T[]>::operator[]': index < number of elements
+int last_of(int n) {
+  PORK_PRE(n >= 1 && n <= 16);
+  auto buf = std::make_unique<int[]>(static_cast<std::size_t>(n));
+  return buf[n];
+}

@@ -603,7 +603,7 @@ translated yet: construction from another pair or tuple of other types,
 std::tie and std::forward_as_tuple.
 
 SLV-57  std::unique_ptr
-std::unique_ptr<T> (with std::default_delete, T not an array and not
+std::unique_ptr<T> (with std::default_delete, T not an array (SLV-146) and not
 polymorphic) shall be `{has, v}`, as std::optional: ownership is not
 visible in C, and Stone has shown the lifetimes. T shall not run a
 user-provided destructor when destroyed (its own, or one of a field, a base
@@ -1746,6 +1746,24 @@ the preconditions' self-test an input and keep the failing line reached,
 and no tip is given when the preconditions are only inherited ones. A
 comparison whose operands are signed is not tried: there the addition's
 overflow is a finding of its own.
+
+SLV-146  std::unique_ptr<T[]>
+std::unique_ptr<T[]> (with std::default_delete, elements that run no
+destructor) shall be `{has, size, data[N + G]}`: the number of elements,
+which the C++ type does not carry, is part of the model.
+`std::make_unique<T[]>(n)` shall hold n value-initialized elements; n
+greater than N + G is a finding (`std::unique_ptr<T[]> may grow beyond N + G
+elements`), as for a std::vector of n elements. `buf[i]` shall check
+`get() != nullptr` and `i < n` (`precondition of
+'std::unique_ptr<T[]>::operator[]': index < number of elements`). `buf` in
+a condition, `buf == nullptr`, the default constructor, `reset()`,
+`= nullptr`, swap and a move (which leaves the source empty) are as in
+SLV-57. An input std::unique_ptr<T[]> may be empty and has at most N
+elements (`assuming std::unique_ptr<T[]> size <= N`); a function cannot
+state its number of elements in a precondition, so `buf[i]` on it is a
+finding: a std::span<T> or a std::vector<T> parameter carries its size. Not
+translated yet: get, release, make_unique_for_overwrite and elements of
+class types with a user-provided destructor.
 
 SLV-145  Every finding: --silver-findings=all  [test: Silver.EveryFindingIsKeptWithItsPlace, Silver.NoFindingsWhenSilver, TextReport.AllFindingsUnderTheVerdictOnlyWhenAsked, silver_findings]
 The reason of a function that is not silver names the first finding of

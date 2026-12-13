@@ -1403,6 +1403,16 @@ std::string Translator::assumeValid(QualType t, const std::string& path) {
   if (const auto* spec = optionalSpec(dyn_cast_or_null<CXXRecordDecl>(tag)))
     return assumeValid(optionalValue(*spec), path + ".v");
   if (const auto* spec = assocSpec(t)) return assocValid(*spec, path);
+  if (const auto* spec = uniqueSpec(t); spec != nullptr && uniqueArrayElement(*spec) != nullptr) {
+    // SLV-146: an array of at most the bound elements, like a std::vector.
+    QualType et(uniqueArrayElement(*spec), 0);
+    std::string k = "pork_k" + std::to_string(++loops_);
+    std::string inner = assumeValid(et, path + ".data[" + k + "]");
+    std::string out = "  __CPROVER_assume(" + path + ".size <= " + inputBound() + ");\n";
+    if (!inner.empty())
+      out += "  for (unsigned long " + k + " = 0; " + k + " < " + bound() + "; ++" + k + ") {\n" + inner + "  }\n";
+    return out;
+  }
   if (const auto* spec = uniqueSpec(t)) {
     std::string inner = assumeValid(spec->getTemplateArgs()[0].getAsType(), path + ".v");
     if (inner.empty()) return "";

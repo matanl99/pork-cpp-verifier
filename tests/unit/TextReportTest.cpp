@@ -610,6 +610,10 @@ TEST(HelpFor, EachEntryHasTheTextsItQuotes) {
   EXPECT_EQ(pork::helpFor("local variable 'w' has type W (field 'l' of W has type L (field 'out' of L has type "
                           "int &))"),
             "HLP-REFFIELD-1");
+  EXPECT_EQ(pork::helpFor("precondition of 'std::unique_ptr<T[]>::operator[]': get() != nullptr at a.cpp:4 (+1 more)"),
+            "HLP-UARRAY-1");
+  EXPECT_EQ(pork::helpFor("precondition of 'std::unique_ptr<T[]>::operator[]': index < number of elements at a.cpp:4"),
+            "HLP-UARRAY-1");
   EXPECT_EQ(pork::helpFor("new-expression outside the initializer of an owning field (STN-106)"), "HLP-OWN-1");
   EXPECT_EQ(pork::helpFor("the result depends on log_level, which PORK_DEPENDS does not allow"), "HLP-DEPENDS-1");
   EXPECT_EQ(pork::helpFor("audit depends on discount, which PORK_DEPENDS does not allow (+1 more)"),

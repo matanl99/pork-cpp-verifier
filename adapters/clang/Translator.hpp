@@ -349,6 +349,11 @@ class Translator {
   Text unusedPointerUse(const FieldDecl& f);
   Text fieldInit(const FieldDecl& f, const Expr* e);
   Text uniqueStruct(const ClassTemplateSpecializationDecl& spec);
+  static constexpr const char* kUniqueArray = "std::unique_ptr<T[]>";
+  static const Type* uniqueArrayElement(const ClassTemplateSpecializationDecl& spec);
+  Text uniqueArrayStruct(const ClassTemplateSpecializationDecl& spec);
+  Text uniqueArrayIndex(const std::string& o, const Expr* index);
+  Text uniqueArrayMake(const CallExpr& c, QualType elem);
   bool hasUniqueParts(QualType t, int depth = 0);
   Text clearMoved(QualType t, const std::string& path, int depth = 0);
   const Expr* movedPath(const Expr* arg);

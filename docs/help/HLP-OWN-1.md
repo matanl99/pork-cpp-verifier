@@ -22,6 +22,10 @@ int v = n->v;
 
 Many objects of one kind belong in a `std::vector<Node>`, not in separate allocations.
 
+An array from `new int[n]` becomes `std::make_unique<int[]>(n)` in the function that uses it,
+or a `std::vector<int>(n)` when the elements go elsewhere, because a vector knows its size
+([HLP-UARRAY-1](HLP-UARRAY-1.md)).
+
 **Not a fix:** a trust entry for the function.
 
 **See also:** STN-69, STN-106, [quick start](../quick_start.md) section 3.

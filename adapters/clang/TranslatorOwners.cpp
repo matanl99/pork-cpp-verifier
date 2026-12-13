@@ -568,7 +568,7 @@ Text Translator::uniqueStruct(const ClassTemplateSpecializationDecl& spec) {
   const TemplateArgumentList& args = spec.getTemplateArgs();
   if (args.size() != 2 || args[0].getKind() != TemplateArgument::Type) return fail("type " + recordName(spec));
   QualType t = args[0].getAsType();
-  if (t->isArrayType()) return fail("std::unique_ptr<T[]> (not translated yet)");
+  if (t->isArrayType()) return uniqueArrayStruct(spec);
   const auto* del = dyn_cast_or_null<ClassTemplateSpecializationDecl>(args[1].getAsType()->getAsCXXRecordDecl());
   if (del == nullptr || del->getSpecializedTemplate()->getQualifiedNameAsString() != "std::default_delete")
     return fail("std::unique_ptr with a custom deleter (not translated yet)");
@@ -584,6 +584,69 @@ Text Translator::uniqueStruct(const ClassTemplateSpecializationDecl& spec) {
   types_.insert(name);
   out_.decls.emplace_back(name, name + " {\n  _Bool has;\n  " + vt + " v;\n};\n");
   return name;
+}
+
+// SLV-146: std::unique_ptr<T[]> owns an array whose number of elements the
+// type does not carry. The model carries it: has, size and the elements, at
+// most the bound like a std::vector. Element types that run no destructor.
+const Type* Translator::uniqueArrayElement(const ClassTemplateSpecializationDecl& spec) {
+  const TemplateArgumentList& args = spec.getTemplateArgs();
+  if (args.size() != 2 || args[0].getKind() != TemplateArgument::Type) return nullptr;
+  const auto* at = dyn_cast<IncompleteArrayType>(args[0].getAsType().getCanonicalType().getTypePtr());
+  return at == nullptr ? nullptr : at->getElementType().getTypePtr();
+}
+
+Text Translator::uniqueArrayStruct(const ClassTemplateSpecializationDecl& spec) {
+  const TemplateArgumentList& args = spec.getTemplateArgs();
+  const auto* at = dyn_cast<IncompleteArrayType>(args[0].getAsType().getCanonicalType().getTypePtr());
+  if (at == nullptr) return fail("std::unique_ptr to an array of known bound");
+  const auto* del = dyn_cast_or_null<ClassTemplateSpecializationDecl>(args[1].getAsType()->getAsCXXRecordDecl());
+  if (del == nullptr || del->getSpecializedTemplate()->getQualifiedNameAsString() != "std::default_delete")
+    return fail("std::unique_ptr with a custom deleter (not translated yet)");
+  QualType et = at->getElementType();
+  if (destroys(et) || et->isArrayType())
+    return fail("std::unique_ptr<T[]> with elements of type " + et.getAsString() + " (not translated yet)");
+  std::string name = "struct ua_" + ident(recordName(spec)) + "_" + hash8(usrOf(spec));
+  if (types_.contains(name)) return name;
+  TRY(ect, cType(et));
+  types_.insert(name);
+  out_.assumptions.insert(std::string(kUniqueArray) + " size <= " + std::to_string(options_.vectorBound));
+  out_.bounded = true;
+  otherBound_ = true;
+  out_.decls.emplace_back(name, name + " {\n  _Bool has;\n  unsigned long size;\n  " + ect + " data[" + arrayCap() +
+                                    "];\n};\n");
+  return name;
+}
+
+// buf[i] ([unique.ptr.runtime.observers]): get() != nullptr, and i less than
+// the number of elements of the array. The index is computed once; after a
+// failed check (the prover goes on) the slot stays inside the C array.
+Text Translator::uniqueArrayIndex(const std::string& o, const Expr* index) {
+  TRY(i, expr(index));
+  std::string ix = "pork_uai" + std::to_string(++loops_);
+  std::string op = std::string(kUniqueArray) + "::operator[]";
+  return "(*({ unsigned long " + ix + " = (unsigned long)(" + i + "); " +
+         check(o + ".has", "precondition of '" + op + "': get() != nullptr") + "; " +
+         check(ix + " < " + o + ".size && " + ix + " < " + arrayCap(),
+               "precondition of '" + op + "': index < number of elements") +
+         "; &" + o + ".data[" + ix + " < " + arrayCap() + " ? " + ix + " : 0]; }))";
+}
+
+// std::make_unique<T[]>(n): n value-initialized elements; n more than the
+// bound is a finding, as for a std::vector of n elements.
+Text Translator::uniqueArrayMake(const CallExpr& c, QualType elem) {
+  if (c.getNumArgs() != 1) return fail("std::make_unique<T[]> with these arguments (not translated yet)");
+  if (auto big = tooLarge(kUniqueArray, c.getArg(0))) return fail(*big);
+  TRY(ct, cType(c.getType()));
+  TRY(n, expr(c.getArg(0)));
+  TRY(v, valueInit(elem));
+  std::string k = std::to_string(++loops_);
+  std::string t = "pork_ua" + k, count = "pork_uan" + k, i = "pork_uak" + k;
+  return "({ unsigned long " + count + " = (unsigned long)(" + n + "); " + ct + " " + t + " = ((" + ct + "){0}); " +
+         "__CPROVER_assert(" + count + " <= " + bound() + ", " + quoted(vectorGrowMessage(kUniqueArray)) + "); " +
+         "for (unsigned long " + i + " = 0; " + i + " < " + count + " && " + i + " < " + bound() + "; ++" + i + ") " +
+         t + ".data[" + i + "] = " + v + "; " + t + ".has = 1; " + t + ".size = " + count + " <= " + bound() + " ? " +
+         count + " : " + bound() + "; " + t + "; })";
 }
 
 // Har en flyttad T delar med ett bestämt värde efteråt? En flyttad
@@ -707,6 +770,11 @@ Text Translator::uniqueCall(const CallExpr& c, const CXXMethodDecl& md, const Ex
   TRY(o, objectExpr(object));
   if (member == "operator bool" && nargs == 0) return "(" + o + ").has";
   if (!isPath(object)) return fail("std::unique_ptr::" + member + " on a temporary");
+  if (uniqueArrayElement(*uniqueSpec(object->getType())) != nullptr) {  // SLV-146
+    if (member == "operator[]" && nargs == 1) return uniqueArrayIndex(o, c.getArg(first));
+    if (member == "get" || member == "release" || member == "operator*" || member == "operator->")
+      return fail(std::string(kUniqueArray) + "::" + member + " (not translated yet)");
+  }
   if (member == "operator*" && nargs == 0) return uniqueDeref(o, member);
   // p->f(): objektet för f är *p (ett lvalue i C, med kontrollen).
   if (member == "operator->" && nargs == 0) return uniqueDeref(o, member);
@@ -743,6 +811,8 @@ std::optional<Text> Translator::uniqueFunction(const CallExpr& c, const Function
   std::string n = callee.getQualifiedNameAsString();
   if (n == "std::make_unique" && uniqueSpec(c.getType()) != nullptr) {
     QualType t = uniqueSpec(c.getType())->getTemplateArgs()[0].getAsType();
+    if (const Type* et = uniqueArrayElement(*uniqueSpec(c.getType())))  // SLV-146
+      return uniqueArrayMake(c, QualType(et, 0));
     auto ct = cType(c.getType());
     if (!ct) return Text(std::unexpected(ct.error()));
     // SLV-77: en egen konstruktor av T med argumenten.
