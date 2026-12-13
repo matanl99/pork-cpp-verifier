@@ -26,25 +26,6 @@ QualType Checker::readOnlyLoanTarget(QualType t) const {
   return QualType();
 }
 
-// A mutable member in t, its bases, fields, elements and template arguments.
-bool Checker::hasMutable(QualType t, int depth) const {
-  if (depth > 12) return true;
-  t = t.getCanonicalType();
-  if (const auto* at = t->getAsArrayTypeUnsafe()) return hasMutable(at->getElementType(), depth + 1);
-  const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
-  if (rd == nullptr || !rd->hasDefinition()) return false;
-  rd = rd->getDefinition();
-  if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd))
-    for (const TemplateArgument& a : spec->getTemplateArgs().asArray())
-      if (a.getKind() == TemplateArgument::Type && hasMutable(a.getAsType(), depth + 1)) return true;
-  if (types_.context().getSourceManager().isInSystemHeader(rd->getLocation())) return false;
-  for (const FieldDecl* f : rd->fields())
-    if (f->isMutable() || hasMutable(f->getType(), depth + 1)) return true;
-  for (const CXXBaseSpecifier& b : rd->bases())
-    if (hasMutable(b.getType(), depth + 1)) return true;
-  return false;
-}
-
 // The std::async call initializes a local std::future variable (not a
 // reference), or get() or wait() is called on its result right away: the
 // loan model then keeps the loans until the task is waited for.
@@ -172,12 +153,12 @@ Reason Checker::asyncCall(const CallExpr& call, std::vector<std::pair<const Func
     // reads too (the loan model): std::cref, std::span<const T>,
     // std::string_view, const T*.
     if (QualType target = readOnlyLoanTarget(at); !target.isNull()) {
+      // A value type has no mutable member (STN-2), so a const access
+      // changes nothing the other thread reads.
       if (auto w = types_.whyNotValue(target); w || types_.borrows(target))
         return "calls std::async with the argument " + sourceOf(a) + ", which lends the task a " +
-               types_.typeName(target) + ", which is not a value type that borrows nothing (STN-192)";
-      if (hasMutable(target))
-        return "calls std::async with the argument " + sourceOf(a) + ", which lends the task a " +
-               types_.typeName(target) + " with a mutable member, which a const access may change (STN-192)";
+               types_.typeName(target) + ", which is not a value type that borrows nothing" + w.value_or("") +
+               " (STN-192)";
       if (!waitedForHere(call))
         return "calls std::async with the argument " + sourceOf(a) +
                ", which lends the task what it borrows: only a local std::future initialized by the call, or "

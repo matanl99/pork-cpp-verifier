@@ -3284,10 +3284,9 @@ STN-192  std::async with const loans  [allows]
 An argument of a std::async call (STN-190 (b)) may be a loan that only
 reads: std::cref(x) (std::reference_wrapper<const T>), std::span<const T>,
 std::basic_string_view or const T*, when T is a value type that borrows
-nothing and has no mutable member, also in its fields, bases, elements and
-template arguments (`calls std::async with the argument std::cref(c), which
-lends the task a Cache with a mutable member, ...`). std::ref, a std::span<T>
-and a T* stay rejected. The call shall initialize a local std::future
+nothing: it has no mutable member anywhere (STN-2), so a const access in
+either thread changes nothing the other reads. std::ref, a std::span<T> and
+a T* stay rejected. The call shall initialize a local std::future
 variable (not a reference), or get() or wait() shall be called on its
 result right away; otherwise `... which lends the task what it borrows:
 only a local std::future initialized by the call, or get() or wait() on the

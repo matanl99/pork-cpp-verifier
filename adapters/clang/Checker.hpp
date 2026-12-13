@@ -634,7 +634,6 @@ class Checker {
   Reason asyncCall(const CallExpr& call, std::vector<std::pair<const FunctionDecl*, std::string>>& tasks);
   // STN-192: const loans to a task.
   QualType readOnlyLoanTarget(QualType t) const;
-  bool hasMutable(QualType t, int depth = 0) const;
   bool waitedForHere(const CallExpr& call) const;
   Reason recordCallee(const FunctionDecl& callee, bool dispatch = false);
 

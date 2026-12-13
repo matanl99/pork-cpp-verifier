@@ -1,9 +1,9 @@
 // STN-190: std::async that shares nothing with the task. The function and
 // the arguments are copied in the calling thread ([futures.async]/3.1), so a
 // task that gets only copies of value types, and reaches only Stone code and
-// std without shared state, cannot race with its caller. std::ref, std::cref,
-// a capture by reference, output, a function from the trust file and a
-// virtual call are rejected. A std::future is allowed only on its own, made
+// std without shared state, cannot race with its caller. std::ref, a capture
+// by reference, output, a function from the trust file and a virtual call
+// are rejected (std::cref and other loans that only read: STN-192, 595). A std::future is allowed only on its own, made
 // by std::async, and get() empties it, as std::move does.
 // std-trust: builtin
 #include <cstdlib>
