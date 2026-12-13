@@ -25,6 +25,10 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   non-owning pointers, such as a `std::span` member, stays valid when that
   object or another of its fields changes: `t.head += n` while
   `t.cells.subspan(…)` is in use is Stone (STN-193).
+- `#if defined(_MSC_VER) || defined(_WIN32)` is a condition on the
+  platform, not on the compiler: every compiler that defines `_MSC_VER`
+  also defines `_WIN32`. Other compiler macros in the same condition still
+  reject (STN-194).
 - `std::unique_ptr<T[]>` is translated in Silver: `std::make_unique<T[]>(n)`
   makes n elements, and `buf[i]` is proved to have an array and an index
   below n. A parameter of the type may hold any size, so `buf[i]` on it
