@@ -1193,6 +1193,22 @@ bool Checker::endPointer(const BinaryOperator& b) const {
   return x && y && !x->open && !y->open && x->root == y->root && x->fields == y->fields;
 }
 
+// STN-191: `a.data() + k` or `a.data() - k` with an integer k, a.data() of
+// a std::array: a position in a, as `a.data() + a.size()` is its end. The
+// call reads a; the bounds are Silver's.
+bool Checker::arrayDataStep(const BinaryOperator& b) const {
+  if ((b.getOpcode() != BO_Add && b.getOpcode() != BO_Sub) || !b.getType()->isPointerType() ||
+      !b.getRHS()->getType()->isIntegerType())
+    return false;
+  if (const auto* inner = dyn_cast<BinaryOperator>(stripNoOp(b.getLHS()))) return arrayDataStep(*inner);
+  const auto* d = dyn_cast<CXXMemberCallExpr>(stripNoOp(b.getLHS()));
+  if (d == nullptr || d->getMethodDecl() == nullptr || d->getMethodDecl()->getNameAsString() != "data" ||
+      d->getNumArgs() != 0 || !inSystemHeader(*d->getMethodDecl()))
+    return false;
+  const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(d->getMethodDecl()->getParent());
+  return spec != nullptr && spec->getSpecializedTemplate()->getQualifiedNameAsString() == "std::array";
+}
+
 std::string Checker::sourceOf(const Expr* e) const {
   const ASTContext& ctx = types_.context();
   return Lexer::getSourceText(CharSourceRange::getTokenRange(e->getSourceRange()), ctx.getSourceManager(),

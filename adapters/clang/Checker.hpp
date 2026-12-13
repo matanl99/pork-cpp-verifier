@@ -495,6 +495,7 @@ class Checker {
   Reason declStmt(const DeclStmt* ds);
   Reason decomposition(const DecompositionDecl& dd);
   Reason bindReference(const VarDecl& vd);
+  bool arrayDataStep(const BinaryOperator& b) const;
   bool endPointer(const BinaryOperator& b) const;
   std::string sourceOf(const Expr* e) const;
   static bool charsResultPtr(const Expr* e);

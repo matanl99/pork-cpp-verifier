@@ -146,6 +146,8 @@ const Expr* Checker::iteratorSource(const Expr* e) const {
       e = oc->getArg(0);
     else if (const auto* b = dyn_cast<BinaryOperator>(e); b != nullptr && endPointer(*b))
       e = b->getLHS();
+    else if (const auto* b = dyn_cast<BinaryOperator>(e); b != nullptr && arrayDataStep(*b))
+      e = b->getLHS();
     else
       break;
   }

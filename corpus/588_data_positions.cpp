@@ -111,6 +111,25 @@ int every_other(const std::string& word) {
 // expect: not-stone: pointer arithmetic or ordering: + (into an array
 int past_loads(const std::array<int, 4>& loads) { return *(loads.data() + 4); }
 
+// data() of a std::array that is not const reads it, also as the start
+// of a step to a constant end: the call changes nothing.
+// rules: STN-191
+// expect: stone: assuming std::array::data, std::sort, type std::array
+void sort_loads(std::array<int, 4>& loads) { std::sort(loads.data(), loads.data() + 4); }
+// rules: STN-191
+// expect: stone: assuming std::array::data, std::sort, type std::array
+void sort_middle(std::array<int, 4>& loads) { std::sort(loads.data() + 1, loads.data() + 4 - 1); }
+// rules: STN-191
+// expect: stone: assuming std::array
+int sum_loads(std::array<int, 4>& loads) {
+  int s = 0;
+  for (int* p = loads.data(); p != loads.data() + 4; ++p) s += *p % 1000;
+  return s;
+}
+// rules: STN-191
+// expect: not-stone: pointer arithmetic or ordering: + (into an array
+void sort_past(std::array<int, 4>& loads) { std::sort(loads.data(), loads.data() + 5); }
+
 #ifdef PORK_RUN
 #include <pork/run.hpp>
 PORK_RUN_CASES({"weight", [] { return weight({1, 2, 3}) == 6 && weight({}) == 0 ? 0 : 1; }},
@@ -132,6 +151,20 @@ PORK_RUN_CASES({"weight", [] { return weight({1, 2, 3}) == 6 && weight({}) == 0 
                   return v[0] == 1 && v[2] == 3 ? 0 : 1;
                 }},
                {"third_load", [] { return third_load({1, 2, 3, 4}) == 3 ? 0 : 1; }},
+               {"sort_loads", [] {
+                  std::array<int, 4> a{4, 3, 2, 1};
+                  sort_loads(a);
+                  return a[0] == 1 && a[3] == 4 ? 0 : 1;
+                }},
+               {"sort_middle", [] {
+                  std::array<int, 4> a{9, 3, 2, 0};
+                  sort_middle(a);
+                  return a[0] == 9 && a[1] == 2 && a[2] == 3 && a[3] == 0 ? 0 : 1;
+                }},
+               {"sum_loads", [] {
+                  std::array<int, 4> a{1, 2, 3, 4};
+                  return sum_loads(a) == 10 ? 0 : 1;
+                }},
                {"Crate::heaviest", [] {
                   Crate c{{4, 9, 2}};
                   return c.heaviest() == 9 && Crate{}.heaviest() == 0 ? 0 : 1;

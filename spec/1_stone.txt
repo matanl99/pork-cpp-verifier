@@ -759,7 +759,9 @@ N > 0 (assigned so, with nothing else done to it since, on every path),
 are an element. Other steps of std::array iterators are not bounded by
 Stone.
 Whether a variable position is inside is Silver's question.
-`c.data()` of a std::array<T, N> is a position as `a` is. Of a std::vector,
+`c.data()` of a std::array<T, N> is a position as `a` is; the call reads c
+also when c is not const, so `std::sort(a.data(), a.data() + 4)` is no
+second call with a side effect (STN-21). Of a std::vector,
 std::basic_string or std::span, whose size is not in the type, only the
 start `c.data()` and the end `c.data() + c.size()` (the same c) are
 positions: they may be the range given to a std function and the start
