@@ -139,6 +139,9 @@ the inputs of `add`. The exit status is still 0: a verdict only fails the
 run when the function carries a requirement such as `PORK_STONE` or
 `PORK_DEPENDS`.
 
+[Writing code that Silver can prove](docs/provable_code.md) shows how to
+write code that Silver proves, and proves fast: contracts, loops and bounds.
+
 Change the return statement in `ratio` to `return 100 / x + log_level;` and
 run the first command again:
 
@@ -416,7 +419,8 @@ Use a fresh output directory to retain files from multiple runs.
 - [Help entries](docs/help/README.md): what to write instead, for common verdicts.
 - [Writing code that Silver can prove](docs/provable_code.md): contracts,
   loops and bounds that keep proofs fast, hot loops proved by induction
-  without losing speed, also as rules for a code generator.
+  without losing speed, preconditions that cannot wrap around, lengths from
+  data you do not trust, also as rules for a code generator.
 - [Stone's loan model](docs/stone_model.md), [Bronze data flow](docs/bronze.md),
   and [the Silver implementation](docs/silver.md) (in Swedish).
 - [Svensk dokumentation och mätresultat](docs/reference.sv.md).
