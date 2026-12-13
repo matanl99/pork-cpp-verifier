@@ -120,7 +120,7 @@ TEST(TextReport, SummaryCountsTheSilverUpToASizeBound) {
   r.function(fact(), pork::Verdict::stone());
   r.finish();
   std::string s = out.str();
-  EXPECT_EQ(s.substr(s.find("pork:")), "pork: 3 functions: 2 silver (1 up to a size bound), 1 stone\n");
+  EXPECT_EQ(s.substr(s.find("pork:")), "pork: 3 functions: 2 silver (1 up to a size bound), 1 stone, 0 not-stone\n");
 }
 
 // SLV-89: a function the prover gave no answer for is counted with its level,
@@ -153,7 +153,7 @@ TEST(TextReport, SummaryWithoutUnansweredFunctionsSaysNothingOfThem) {
   r.function(fact(), found);
   r.finish();
   std::string s = out.str();
-  EXPECT_EQ(s.substr(s.find("pork:")), "pork: 1 function: 1 stone\n");
+  EXPECT_EQ(s.substr(s.find("pork:")), "pork: 1 function: 1 stone, 0 not-stone\n");
 }
 
 TEST(TextReport, StoneNotSilverPutsAssumptionsLast) {
@@ -445,7 +445,7 @@ TEST(TextReport, ProgressIsOneLineOnErrErasedBeforeTheVerdicts) {
   r.function(fact(), pork::Verdict::stone());
   r.finish();
   EXPECT_EQ(err.str(), "\r\033[Kpork: [1/2] analysed a.cpp\r\033[Kpork: [2/2] analysed b.cpp\r\033[K");
-  EXPECT_EQ(out.str(), "a.cpp:3:5: ns::f: stone\npork: 1 function: 1 stone\n");
+  EXPECT_EQ(out.str(), "a.cpp:3:5: ns::f: stone\npork: 1 function: 1 stone, 0 not-stone\n");
 }
 
 // The compiler's warnings for a unit start on a line of their own: the
@@ -488,13 +488,23 @@ TEST(TextReportColor, SummaryWithEmojisIsALevelALine) {
                          green + "stone" + reset + "\n" + goblin + " 1 " + red + "not-stone" + reset + "\n");
 }
 
+// Not-stone always stands in the summary, also 0; trusted only when there is one.
+TEST(TextReport, SummaryAlwaysCountsNotStone) {
+  std::ostringstream out, err;
+  pork::TextReport r(out, err);
+  r.function(fact(), pork::Verdict::stone());
+  r.function(fact(), pork::Verdict::stone());
+  r.finish();
+  EXPECT_EQ(out.str().substr(out.str().find("pork:")), "pork: 2 functions: 2 stone, 0 not-stone\n");
+}
+
 TEST(TextReportColor, SummaryWithVerdictEmojiLeavesOutTheWords) {
   std::ostringstream out, err;
   pork::TextReport r(out, err, true, true, pork::VerdictStyle::emoji);
   r.function(fact(), pork::Verdict::stone());
   r.finish();
   std::string s = out.str();
-  EXPECT_EQ(s.substr(s.find("\U0001F437")), "\U0001F437 1 function:\n" + moai + " 1\n");
+  EXPECT_EQ(s.substr(s.find("\U0001F437")), "\U0001F437 1 function:\n" + moai + " 1\n" + goblin + " 0\n");
 }
 
 // SLV-89 with emojis: 🚨 before the line and its count in bold yellow (not
@@ -520,7 +530,7 @@ TEST(TextReportColor, SummaryCountsTheFunctionsWithoutAnAnswer) {
   std::string s = out.str();
   EXPECT_EQ(s.substr(s.find("\U0001F437")), "\U0001F437 2 functions:\n" + third + " 1 " + green + "bronze" + reset +
                                                 " (1 without an answer)\n" + moai + " 1 " + green + "stone" + reset +
-                                                "\n");
+                                                "\n" + goblin + " 0 " + red + "not-stone" + reset + "\n");
 }
 
 // Help entries (docs/help/): a reason text that only one case gives names

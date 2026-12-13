@@ -438,7 +438,8 @@ def run_case(pork, case, files, extra, prover):
         if sm := SUMMARY.match(line):
             # `61 silver (40 up to a size bound)`: the note is no level.
             levels = re.sub(r" \([^)]*\)", "", sm.group(2))
-            summary = {w: int(n) for n, w in re.findall(r"(\d+) ([a-z-]+)", levels)}
+            # `0 not-stone` always stands there: a level with none is no count.
+            summary = {w: int(n) for n, w in re.findall(r"(\d+) ([a-z-]+)", levels) if int(n) > 0}
             if sum(summary.values()) != int(sm.group(1)):
                 errors.append(f"summary does not add up: {line}")
             continue

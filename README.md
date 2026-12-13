@@ -157,7 +157,8 @@ read it as before.
 
 The last line on stdout counts the functions per highest level reached:
 `pork: 4 functions: 1 silver, 1 bronze, 1 stone, 1 not-stone`, with the
-words coloured as in the verdicts. A silver proof that holds only for inputs
+words coloured as in the verdicts. A level no function reached is left out,
+except not-stone, which always stands there: `0 not-stone` is the news. A silver proof that holds only for inputs
 up to `--vector-bound` elements says `silver (up to 16 elements)`, and the
 summary counts them: `2 silver (1 up to a size bound)` (SLV-128). A
 `std::vector` of integers that the proof only takes by reference and uses in

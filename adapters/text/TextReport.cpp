@@ -425,7 +425,8 @@ void TextReport::commonReasons() {
 void TextReport::finish() {
   clearProgress();
   // Sammanfattningen: antal per högsta nivå, bara de som förekommer, orden i
-  // domarnas färger. Börjar aldrig med fil:rad:kolumn.
+  // domarnas färger. Börjar aldrig med fil:rad:kolumn. Not-stone står alltid
+  // med, också 0: att ingen funktion är not-stone är beskedet.
   unsigned total = counts_[0] + counts_[1] + counts_[2] + counts_[3] + counts_[4];
   if (summary_ && units_ && total > 0) {
     units("classes", classes_);
@@ -444,7 +445,7 @@ void TextReport::finish() {
       // (`🥈 22 silver`); with --verdict=emoji without the word.
       out_ << '\n';
       for (int i = 0; i < 5; ++i) {
-        if (counts_[i] == 0) continue;
+        if (counts_[i] == 0 && i != 4) continue;
         out_ << emoji(kMarks[i]) << ' ' << counts_[i];
         if (look.words()) out_ << ' ' << paint(colorOut_, kColours[i], kWords[i]);
         if (i == 0 && boundedSilver_ != 0) out_ << " (" << boundedSilver_ << " up to a size bound)";
@@ -454,7 +455,7 @@ void TextReport::finish() {
     } else {
       const char* sep = " ";
       for (int i = 0; i < 5; ++i) {
-        if (counts_[i] == 0) continue;
+        if (counts_[i] == 0 && i != 4) continue;
         out_ << sep << counts_[i] << ' ' << paint(colorOut_, kColours[i], kWords[i]);
         // how many of the silver ones hold only up to --vector-bound.
         if (i == 0 && boundedSilver_ != 0) out_ << " (" << boundedSilver_ << " up to a size bound)";

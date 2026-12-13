@@ -1019,7 +1019,8 @@ proves one of them alone with more time or memory (`--silver-function=f
 🚨 and its count shall be bold yellow, not red: no answer is no finding.
 The summary of levels shall count these functions apart at their level, so
 that a reader of stdout alone can tell them from a finding (`pork: 3
-functions: 1 bronze (1 without an answer), 2 stone (1 without an answer)`).
+functions: 1 bronze (1 without an answer), 2 stone (1 without an answer), 0
+not-stone`).
 
 SLV-90  Conflict limit (--silver-conflicts)
 With --silver-conflicts=N, cbmc shall run cadical with at most N conflicts
@@ -1620,7 +1621,7 @@ many elements. The verdict shall say so before its assumptions:
 above --vector-bound)`). A silver verdict without the parentheses covers
 every input its types allow. The summary line shall count them among the
 silver ones: `pork: 63 functions: 61 silver (40 up to a size bound), 2
-stone`. The level is still silver; the bound is a fact about the proof, not
+stone, 0 not-stone`. The level is still silver; the bound is a fact about the proof, not
 a level between Bronze and Silver. A function whose bounded type is only a
 local vector, or whose precondition pins a size below the bound, is also
 said to be bounded: pork does not tell those apart.

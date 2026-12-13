@@ -793,7 +793,7 @@ och samma C-modell, med samma kontrakt och gränser, kan då skickas till både 
   är snabbläget (10 s). Rapporten slutar med funktionerna som inte fick något svar inom
   gränserna och kommandot som bevisar en av dem ensam med mer tid eller minne. Har
   bevisaren inte svarat är funktionen varken bevisad eller underkänd, så summeringen
-  räknar dem för sig vid sin nivå (`pork: 2 functions: 2 stone (1 without an answer)`),
+  räknar dem för sig vid sin nivå (`pork: 2 functions: 2 stone (1 without an answer), 0 not-stone`),
   och med emojier står 🚨 först på raden med namnen:
 
   ```
