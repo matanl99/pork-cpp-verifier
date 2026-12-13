@@ -11,6 +11,10 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   silver under its verdict, `  finding: file:line: …`, not only the first
   and `(+n more)`. The default, `first`, keeps the output as before
   (SLV-145).
+- A loan whose target goes out of scope names where the scope ends and
+  where the borrower is used next: "'p' borrows 'x', which goes out of
+  scope at line 22 while 'p' is used at line 23", no longer the line
+  where the block starts (STN-62).
 
 ## 0.13.0
 
