@@ -2,12 +2,15 @@
 
 Silver hands each Stone function, with everything it calls, to a bounded model
 checker (CBMC or ESBMC). The checker unrolls loops up to `--unwind` iterations
-and turns the program into one formula. Arithmetic, especially floating point,
+(a loop in the forms of sections 12 and 13 is proved without unrolling) and
+turns the program into one formula. Arithmetic, especially floating point,
 is encoded bit by bit, so the cost of that formula depends on how the code is
 written, not just on what it computes. Two functions that do the same thing can
 differ by minutes in proof time, or one can run out of memory.
 
-This page lists what has worked on real code, most effective first. The
+For the order of work when writing new code, start with
+[the quick start](quick_start.md). This page lists what has worked on real
+code, most effective first. The
 advice comes from making the loops in the simulation core of a rugby game
 provable (an unpublished project, see
 [Mätning mot riktig kod](reference.sv.md#mätning-mot-riktig-kod-rugby-srccorecpp)):
@@ -110,8 +113,9 @@ and the proof of `run` covers the real program (SLV-18). The cost is
 information: `run` knows only that the result is within the ranges. That is
 enough to rule out runtime errors here, but a claim such as "x increases on
 every iteration" could not be proved, because the contract does not say it.
-The loop is still unrolled: 600 iterations would be 600 cheap steps, not an
-induction proof.
+This loop is still unrolled: 600 iterations would be 600 cheap steps. A loop
+over a container in the form of section 12 is proved by induction instead,
+for any number of rounds.
 
 A function with two loops pays for both in one formula. Split it so that each
 proof contains one loop.
@@ -165,6 +169,11 @@ A precondition that bounds the input, for example
 `PORK_PRE(commands.size() <= 16)`, keeps the unrolling small and also states
 the limit the caller has to respect.
 
+The bound does not apply to an induction loop over parts of a `std::span`
+(section 12): such a span has any size, and the verdict says
+`assuming std::span size <= PTRDIFF_MAX / element size` instead of a small
+bound. Section 15 lists which buffers are proved for every size today.
+
 ## 6. Bounds the prover cannot see: contract first, guard last
 
 Sometimes a proof fails because a bound that holds is not visible to the
@@ -208,6 +217,12 @@ Comparing a value with a constant is cheap. Comparing two floating-point sums,
 such as `r <= std::abs(x) + std::abs(y)` in a postcondition, can take a minute
 on its own. Prefer bounds in terms of constants, and keep sums out of
 contracts unless the caller needs them.
+
+The same holds for integers. A multiplication of two 64-bit values is a large
+circuit, a shift by a constant is almost free. The step in section 12 with
+`s.total <= k * 255` in its contract timed out after 10 s; with
+`s.total <= (k << 8)` it is proved at once. A slightly weaker bound that is
+cheap to compute is usually enough.
 
 ## 8. assert and PORK_PRE
 
@@ -303,13 +318,167 @@ did not finish in 600 s. A first pass with a short `--silver-timeout` finds most
 errors cheaply; the cache keeps the results, and a second pass with a higher
 limit retries only the functions that timed out.
 
+## 12. Hot loops: proof by induction
+
+A loop over a container whose body is one call of a step function is proved
+by induction over the step's contract, not unrolled (SLV-125). The cost of the
+proof no longer depends on the number of rounds, and the loop is proved for
+every size of the data, not just up to a bound. This is the form to use for
+the loops where a program spends its time.
+
+```cpp
+struct Sum {
+  std::uint64_t total;
+};
+
+// One round: the four bytes at k. Returns false at a zero byte.
+bool add_block(std::size_t k, std::span<const std::uint8_t, 4> block, Sum& s) {
+  PORK_PRE(k <= kMax && s.total <= (k << 8));
+  PORK_POST(bool, s.total <= ((k + 4) << 8));
+  for (std::uint8_t b : block) {
+    if (b == 0) return false;
+    s.total += b;
+  }
+  return true;
+}
+
+std::uint64_t sum_blocks(std::span<const std::uint8_t> in) {
+  PORK_PRE(in.size() <= kMax);
+  Sum s{0};
+  for (std::size_t k = 0; k + 4 <= in.size(); k += 4)
+    if (!add_block(k, in.subspan(k).first<4>(), s)) break;
+  return s.total;
+}
+```
+
+Both are Silver; `sum_blocks` with `assuming std::span size <= PTRDIFF_MAX /
+element size`, so for every input. The rules of the form (the full text is
+SLV-125 in `spec/2_silver.txt`):
+
+- **The loop:** `for (std::size_t k = K0; k + M <= data.size(); k += M)` or
+  `k < data.size()` with `++k`, the same as a `while` loop, or a range-for
+  over `data`. `data` is a local variable or parameter: a span, string_view,
+  array, vector, string or deque.
+- **The round:** `st = step(args);`, `step(args);`, or
+  `if (!step(args)) return e;` or `break;`. Nothing else in the body.
+- **The step:** a free function in the same file with a `PORK_POST`. It gets
+  `k` (or the element), the state as a value or through `T&`, other values,
+  and at most one part `data.subspan(k).first<M>()` or `data.subspan(k, M)`
+  of a span parameter.
+- **The step's precondition is the loop invariant.** It must hold at `K0`,
+  and the step's postcondition, with `k` moved on, must give it back. When it
+  does not, the finding is `loop invariant: the postcondition of 'step' keeps
+  its precondition`.
+
+Three things decide whether the invariant holds:
+
+1. **Say how far the state moves, in terms of k.** In `add_block`, the bound
+   on `total` grows with `k`, so the postcondition for `k` is the
+   precondition for `k + 4`. A postcondition that says only `s.total <= kMax
+   << 8` would hold, but the next precondition could not be proved from it.
+   The same goes for a position in the output: a contract that says the
+   writer is at most `8 * (k + M)` bytes in carries through the loop. A
+   postcondition such as `r.f == st.f + C` with a constant `C` gives the
+   invariant `f == f0 + C * rounds` for free (`loop invariant: 'f' counts the
+   rounds`, [corpus 570](../corpus/570_silver_induction_counting.cpp)).
+2. **Write the container of the condition only if the size stays.** A round
+   may write elements of `data` itself (`out[k] = ...`) when the step's
+   contract has `PORK_UNCHANGED(d.size())` or `d.size() ==
+   PORK_OLD(d.size())`; otherwise `k < data.size()` is lost after the first
+   round ([corpus 574](../corpus/574_silver_induction_fill.cpp)).
+3. **Stop with the return value, not with a flag.** `if (!step(...)) break;`
+   is part of the form ([corpus 567](../corpus/567_silver_induction_rounds.cpp)).
+   See section 14 for why a flag is slow.
+
+When the proof by induction fails, pork tries again with the loop unrolled,
+inside the usual bounds. A loop of any other form is unrolled as before.
+More examples: [corpus 564](../corpus/564_silver_induction_loops.cpp) (span
+parts), [568](../corpus/568_silver_induction_range_for.cpp) (range-for),
+[569](../corpus/569_silver_induction_while.cpp) (while),
+[571](../corpus/571_silver_induction_nested.cpp) (nested).
+
+## 13. Search loops: one round anywhere
+
+A loop whose rounds carry nothing to the next round, and leave with `return`
+or `break` when they find something, is a search loop (SLV-127): the loop
+over an array or a span, or `for (T k = K0; k < E; ++k)`, where a round writes
+nothing declared outside it except in a block that leaves the loop. Silver
+proves one round at an arbitrary position, not every round.
+[Corpus 572](../corpus/572_silver_search_loops.cpp) has the forms. A search
+loop needs no step function and no contract, but the model is used only in
+the function's own proof: where the function is called in another proof,
+the loop is unrolled there.
+
+## 14. Fast and provable
+
+A form that the prover accepts is not always a form the processor likes. In
+the cases measured so far, the cost of Silver in a hot loop came from the
+form of the code, not from the guarantee: written with the points below, a
+Huffman coder proved Silver ran as fast as, and with clang faster than,
+an unproved version of the same algorithm. Written without them, the same
+algorithm became several times slower.
+
+- **Do not turn a search into fixed work.** A loop that goes through all
+  elements, with a step that does nothing once it has found what it looks
+  for, is easy to prove but does the full work every time. In one Huffman
+  decoder, a walk over all 512 nodes of the tree for every symbol made
+  decoding 6 to 14 times slower than the walk that stops. Use
+  `if (!step(...)) break;` (section 12) or a search loop (section 13).
+- **Keep the state of a hot loop in local variables.** Pass a local copy to
+  the step by `T&` and write it back after the loop, rather than writing
+  fields of an object reached through a reference. A store of a
+  `std::uint8_t` may alias any object, so the compiler otherwise reloads the
+  state from memory after every byte it writes. The local copy also gives
+  the prover a simpler program.
+- **No guards for unsigned wraparound.** Unsigned arithmetic that wraps is
+  defined in C++ and is not a finding in Silver (only with
+  `--silver-strict`, SLV-29). `freq[b] += 1` on a `std::uint32_t` counter is
+  Silver as it is; a check `if (freq[b] < UINT32_MAX)` costs a comparison per
+  byte for nothing. Signed overflow, indices and division are still checked.
+- **Measure against an unproved version.** Write the hot loop the plain way
+  first, keep it, and measure the provable version against it. Every
+  difference that remains is either a guard the proof needs (section 6) or
+  something pork cannot prove yet; it should be a decision, not an accident.
+
+## 15. Preconditions that cannot wrap around
+
+A precondition is an ordinary C++ expression, and unsigned arithmetic in it
+wraps. `k + 4 <= v.size()` also holds for `k` close to `SIZE_MAX`, where
+`k + 4` wraps to a small number:
+
+```cpp
+std::uint32_t word_at(const std::vector<std::uint8_t>& v, std::size_t k) {
+  PORK_PRE(k + 4 <= v.size());              // not silver: index < size()
+  PORK_POST(std::uint32_t, true);
+  return v[k] | (std::uint32_t{v[k + 3]} << 24);
+}
+```
+
+Silver finds the index error. Write the bound so that nothing can wrap:
+`PORK_PRE(k <= v.size() && v.size() - k >= 4)`, and the function is Silver.
+The finding is real: a caller that computes `k` from untrusted data can pass
+such a value.
+
 ## What does not help yet
 
-- A loop that grows several containers on every iteration still unrolls
-  completely. In the rugby turn, recording each player's path (15 samples for
-  up to 16 players) did not finish in 600 s, also in chunks. Pork has no loop
-  invariants yet. `PORK_OLD` (section 9) lets a per-sample function say "grew
-  by at most one", but the loop around it still unrolls.
+- **Loops of other forms** still unroll completely. In the rugby turn,
+  recording each player's path (15 samples for up to 16 players) did not
+  finish in 600 s, also in chunks; that was measured before sections 12 and
+  13 existed and has not been tried in those forms.
+- **Which buffers are proved for every size** (measured
+  2026-12-12):
+
+  | buffer | proved |
+  |---|---|
+  | `std::span<const T>`, the step gets `subspan(k, M)` or `.first<M>()` | for every size |
+  | `std::array` read in an induction loop | for every size, also 64 KiB |
+  | a span or vector passed whole to the step | up to `--vector-bound` |
+  | a `std::vector` written in place, its size kept | up to `--vector-bound` |
+  | a `std::array` written in the loop | unrolled: 256 bytes yes, 4 KiB times out |
+
+  So read large inputs as `std::span<const std::uint8_t>` and give the step
+  parts. The verdict `silver` is the same word in both cases; only the
+  assumption `std::vector size <= N` in the verdict shows the bound.
 - `--unwind` is global. Raising it for one function makes every proof more
   expensive, and it is part of the cache key. The time and memory limits are
   not: a slow but provable function can be proved alone with
@@ -347,3 +516,23 @@ Pork to prove:
    loop calls that function.
 10. Type invariants are cheap: no loops over containers unless every caller
     needs them.
+11. Hot loops have the induction form: `for (std::size_t k = 0; k + M <=
+    data.size(); k += M) if (!step(k, data.subspan(k).first<M>(), state))
+    break;`, with the step a free function with `PORK_PRE` and `PORK_POST`.
+    The step's precondition is the loop invariant; its postcondition says how
+    far the state moves in terms of `k`, so that it gives the precondition
+    for the next `k`.
+12. A loop stops with `break` or `return` when it is done. Never a step that
+    does nothing after a flag is set.
+13. Preconditions cannot wrap: `k <= n && n - k >= 4`, not `k + 4 <= n`.
+14. No guards against unsigned wraparound; it is not a finding. Contracts use
+    shifts and additions with constants, not products of two variables.
+15. State of a hot loop lives in local variables, passed to the step by
+    `T&`, not in fields reached through a reference. Large inputs are
+    `std::span<const std::uint8_t>`.
+16. Never weaken a check to make a proof pass: no trust files to silence a
+    finding, no preconditions the caller cannot meet, no raised bounds
+    without asking.
+    A Silver verdict means no run-time errors for inputs that meet the
+    preconditions, not that the function computes the right thing; it still
+    needs tests.
