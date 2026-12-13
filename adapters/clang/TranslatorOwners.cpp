@@ -1028,6 +1028,7 @@ Text Translator::record(const CXXRecordDecl& decl) {
     }
     return name;
   }
+  if (isOutputStreamRecord(*rd)) return streamStruct();  // SLV-138
   if (sm_.isInSystemHeader(rd->getLocation()))
     return fail("type " + recordName(*rd) + " (trusted type) is not supported yet");
   // SLV-40: i C är en kopia alltid bitvis. En egen kopierings-/flyttfunktion

@@ -3483,10 +3483,9 @@ Silver translates it as the evaluation of its arguments, which are proved as
 any expression: an overflow or a division by zero in an argument is a
 run-time error. That writing succeeds and throws nothing is part of the
 assumption (`output ...`): pork cannot know
-whether std throws, as with std::bad_alloc. Silver does not translate a
-`std::ostream&` parameter (with `<<` or as the stream of std::println) or a
-user inserter yet, nor std::format as a
-value.
+whether std throws, as with std::bad_alloc. A `std::ostream&` parameter
+and a user inserter are translated by SLV-138; std::format as a value is
+not translated yet.
 A `const char*` inserted with `<<` (or given to printf %s or puts) shall be a
 C string whose source Stone knows: an ordinary string literal or a literal
 choice; `s.c_str()` or `s.data()` of a std::string; `e.what()` of a std

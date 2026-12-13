@@ -703,6 +703,12 @@ class Translator {
   bool harmless(const Stmt* s) const;
   Text branch(const Stmt* s);
   std::optional<Text> outputStatement(const Expr* e);
+  // SLV-138: a std::ostream (std::basic_ostream<char>) holds nothing of the
+  // program's data: in C an empty struct, passed by pointer.
+  static bool isOutputStreamRecord(const CXXRecordDecl& rd);
+  Text streamStruct();
+  Text streamPointer(const Expr* e);
+  Text insertedValue(const Expr* v);
   Text stmt(const Stmt* s);
   const VarDecl* caughtWhat(const Expr* e) const;
   std::optional<Text> caughtObject(const Expr* e);

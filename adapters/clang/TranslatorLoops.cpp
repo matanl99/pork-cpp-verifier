@@ -1090,6 +1090,10 @@ Text Translator::pointerCType(QualType t) {
 Text Translator::returnCType() {
   QualType rt = returnOf_->getReturnType();
   if (rt->isPointerType()) return nullableStruct(rt->getPointeeType());
+  if (isOutputStreamRef(rt)) {  // SLV-138: the stream it was given
+    TRY(st, streamStruct());
+    return st + " *";
+  }
   // SLV-41: T& in i *this (STN-76) är en väg som anroparen skriver genom;
   // ett returnerat värde vore inte samma program. (`return *this` som C&,
   // STN-73, översätts redan.)
@@ -1112,6 +1116,7 @@ Text Translator::nullableStruct(QualType pointee) {
 
 Text Translator::returnValue(const Expr* e) {
   QualType rt = returnOf_->getReturnType();
+  if (isOutputStreamRef(rt)) return streamPointer(e);  // SLV-138
   if (!rt->isPointerType()) return expr(e);
   if (returnOf_ != &fd_) return fail("pointer returned from a lambda (not translated yet)");
   TRY(st, nullableStruct(rt->getPointeeType()));

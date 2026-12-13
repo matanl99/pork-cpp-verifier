@@ -104,37 +104,94 @@ Text Translator::branch(const Stmt* s) {
 // kastar (std::println: std::system_error) ingår i antagandet `output ...`
 // och i betron på std::println. Inte en std::ostream&-parameter eller en
 // egen inserterare än. nullopt: ingen utskriftssats.
+bool Translator::isOutputStreamRecord(const CXXRecordDecl& rd) {
+  const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(&rd);
+  if (spec == nullptr || spec->getSpecializedTemplate()->getQualifiedNameAsString() != "std::basic_ostream" ||
+      spec->getTemplateArgs().size() == 0)
+    return false;
+  const TemplateArgument& ch = spec->getTemplateArgs()[0];
+  return ch.getKind() == TemplateArgument::Type && ch.getAsType()->isSpecificBuiltinType(BuiltinType::Char_S);
+}
+
+// SLV-138: the stream type, and one object of it for std::cout, std::cerr
+// and std::clog. Nothing reads it: what is written leaves the program.
+Text Translator::streamStruct() {
+  std::string name = "struct pork_ostream";
+  if (types_.insert(name).second) {
+    out_.decls.emplace_back(name, name + " {\n  char pork_unused;\n};\n");
+    out_.decls.emplace_back("pork_std_stream", name + " pork_std_stream;\n");
+  }
+  return name;
+}
+
+// One inserted value of a chain, as statements: what is read is evaluated
+// (and proved), a literal or a manipulator gives nothing.
+Text Translator::insertedValue(const Expr* v) {
+  const Expr* x = v->IgnoreParenImpCasts();
+  if (const auto* dr = dyn_cast<DeclRefExpr>(x); dr != nullptr && isa<FunctionDecl>(dr->getDecl()))
+    return std::string();
+  if (isa<StringLiteral, CharacterLiteral>(x)) return std::string();
+  if (const auto* m = dyn_cast<CallExpr>(v->IgnoreImplicit()); m != nullptr && m->getNumArgs() == 1)
+    if (const FunctionDecl* fd = m->getDirectCallee(); fd != nullptr && sm_.isInSystemHeader(fd->getLocation())) {
+      std::string mn = fd->getQualifiedNameAsString();
+      if (mn == "std::setw" || mn == "std::setfill" || mn == "std::setprecision") x = m->getArg(0);
+    }
+  TRY(t, expr(x));
+  return discarded(x, t) + "; ";  // SLV-108
+}
+
+// SLV-138: the stream an expression names, as a `struct pork_ostream *`:
+// a standard stream is pork_std_stream, a std::ostream& parameter its
+// pointer. A step of std's operator<< evaluates its value and gives its
+// left operand ([ostream.formatted.reqmts]); a user inserter is a call of
+// its translation, which returns its stream parameter (STN-170 allows no
+// other return).
+Text Translator::streamPointer(const Expr* e) {
+  e = e->IgnoreParenImpCasts();
+  if (const CXXOperatorCallExpr* oc = insertionStep(e)) {
+    if (userInserter(*oc->getDirectCallee())) return call(*oc);
+    TRY(s, streamPointer(oc->getArg(0)));
+    TRY(v, insertedValue(oc->getArg(1)));
+    if (v.empty()) return s;
+    std::string k = "pork_os" + std::to_string(++loops_);
+    return "({ struct pork_ostream *" + k + " = " + s + "; " + v + k + "; })";
+  }
+  if (std::string st = standardStream(e); !st.empty()) {
+    if (st != "std::cout" && st != "std::cerr" && st != "std::clog")
+      return fail("output to " + st + " is not translated yet (STN-170)");
+    TRY(t, streamStruct());
+    return std::string("(&pork_std_stream)");
+  }
+  if (streamParameter(e) == "std::ostream&") return address(e);
+  if (std::string l = localStream(e); !l.empty()) return fail("output to a local " + l + " is not translated yet (STN-170)");
+  return fail("stream " + quotedSource(e->getSourceRange()) + " at " + where(e->getBeginLoc()) +
+              " is not translated yet (STN-170)");
+}
+
 std::optional<Text> Translator::outputStatement(const Expr* e) {
   e = e->IgnoreParenImpCasts();
   std::vector<const Expr*> values;
   if (insertionStep(e) != nullptr) {
     std::string stream = insertionStream(e);
     if (stream.empty()) return std::nullopt;
-    if (stream == "std::ostream&")
-      return Text(fail("output to a std::ostream& parameter is not translated yet (STN-170)"));
     if (stream == "std::iostream&")
       return Text(fail("output to a std::iostream& parameter is not translated yet (STN-171)"));
-    if (stream == "std::ofstream" || stream == "std::ostringstream" || stream == "std::stringstream" ||
-        stream == "std::fstream")
-      return Text(fail("output to a local " + stream + " is not translated yet (STN-170)"));
-    for (const Expr* x = e; const CXXOperatorCallExpr* oc = insertionStep(x->IgnoreParenImpCasts());
-         x = oc->getArg(0)) {
-      const FunctionDecl* fd = oc->getDirectCallee();
-      if (!sm_.isInSystemHeader(fd->getLocation()))
-        return Text(fail("a user inserter '" + displayName(*fd) + "' is not translated yet (STN-170)"));
-      values.push_back(oc->getArg(1));
-    }
-    std::reverse(values.begin(), values.end());
-  } else if (const auto* call = dyn_cast<CallExpr>(e)) {
+    TRY(p, streamPointer(e));
+    return Text("(void)" + p + ";\n");
+  }
+  if (const auto* call = dyn_cast<CallExpr>(e)) {
     const FunctionDecl* fd = call->getDirectCallee();
     if (fd == nullptr || !sm_.isInSystemHeader(fd->getLocation())) return std::nullopt;
     std::string n = fd->getQualifiedNameAsString();
     if (n != "std::print" && n != "std::println" && n != "fmt::print" && n != "fmt::println") return std::nullopt;
-    if (call->getNumArgs() > 0 && !streamParameter(call->getArg(0)).empty())
-      return Text(fail("output to a std::ostream& parameter is not translated yet (STN-170)"));
+    if (call->getNumArgs() > 0 && streamParameter(call->getArg(0)) == "std::iostream&")
+      return Text(fail("output to a std::iostream& parameter is not translated yet (STN-171)"));
     for (const Expr* a : call->arguments()) {
-      // std::println(std::cout, ...): strömmen är ingenting i programmets data.
-      if (standardFile(a) || !standardStream(a).empty() || formatStringFromLiteral(withoutConversions(a))) continue;
+      // std::println(std::cout, ...), std::println(out, ...): the stream is
+      // nothing in the program's data (SLV-138).
+      if (standardFile(a) || !standardStream(a).empty() || !streamParameter(a).empty() ||
+          formatStringFromLiteral(withoutConversions(a)))
+        continue;
       values.push_back(a);
     }
   } else {
@@ -142,16 +199,8 @@ std::optional<Text> Translator::outputStatement(const Expr* e) {
   }
   std::string out;
   for (const Expr* v : values) {
-    const Expr* x = v->IgnoreParenImpCasts();
-    if (const auto* dr = dyn_cast<DeclRefExpr>(x); dr != nullptr && isa<FunctionDecl>(dr->getDecl())) continue;
-    if (isa<StringLiteral, CharacterLiteral>(x)) continue;
-    if (const auto* m = dyn_cast<CallExpr>(v->IgnoreImplicit()); m != nullptr && m->getNumArgs() == 1)
-      if (const FunctionDecl* fd = m->getDirectCallee(); fd != nullptr && sm_.isInSystemHeader(fd->getLocation())) {
-        std::string mn = fd->getQualifiedNameAsString();
-        if (mn == "std::setw" || mn == "std::setfill" || mn == "std::setprecision") x = m->getArg(0);
-      }
-    TRY(t, expr(x));
-    out += discarded(x, t) + ";\n";  // SLV-108
+    TRY(t, insertedValue(v));
+    if (!t.empty()) out += t + "\n";
   }
   return Text(out.empty() ? std::string(";\n") : out);
 }

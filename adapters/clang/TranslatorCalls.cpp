@@ -369,6 +369,7 @@ bool Translator::holdsString(QualType t, std::set<const CXXRecordDecl*>& seen) c
 // det fullständiga uttrycket; Stone har underkänt lån som lever längre).
 Text Translator::pointerArgument(QualType param, const Expr* arg) {
   QualType t = param->getPointeeType();
+  if (isOutputStreamRef(param)) return streamPointer(arg);  // SLV-138
   // SLV-76: T&& från std::move(x): x själv (flyttkonstruktorn ändrar källan).
   if (param->isRValueReferenceType())
     if (const Expr* src = movedPath(arg)) return address(src);

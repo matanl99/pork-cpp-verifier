@@ -48,20 +48,21 @@ void overflow(int w, int h) { std::cout << w * h << '\n'; }
 // expect[esbmc]: stone: not silver: division by zero
 void divide(int x) { std::println("{}", 100 / x); }
 
-// En std::ostream&-parameter och egna inserterare översätts inte än.
+// SLV-138: a std::ostream& parameter and a user inserter are translated;
+// the stream itself holds nothing.
 struct Age {
   int value;
 };
-// rules: STN-170
-// expect: stone: not silver: cannot translate to C: type std::basic_ostream<char> (trusted type) is not supported yet
+// rules: STN-170, SLV-138
+// expect: silver: assuming output std::ostream&
 std::ostream& operator<<(std::ostream& out, const Age& g) { return out << g.value; }
 
-// rules: STN-170
-// expect: stone: not silver: cannot translate to C: a user inserter
+// rules: STN-170, SLV-138
+// expect: silver: assuming output std::cout, output std::ostream&
 void print_age(const Age& g) { std::cout << g << '\n'; }
 
-// std::println till std::cout blir argumentens utvärdering, som till
-// stdout; till en std::ostream&-parameter översätts den inte än (som `<<`).
+// std::println to std::cout is the evaluation of its arguments, as to
+// stdout; so it is to a std::ostream& parameter (SLV-138).
 // rules: STN-170
 // expect: stone: not silver: arithmetic overflow on signed * in w * h
 // expect[esbmc]: stone: not silver: arithmetic overflow on signed *
@@ -73,6 +74,7 @@ void ratio_to_cerr(int x) {
   if (x != 0) std::println(std::cerr, "ratio {}", 100 / x);
 }
 
-// rules: STN-170
-// expect: stone: not silver: cannot translate to C: type std::basic_ostream<char> (trusted type) is not supported yet
+// rules: STN-170, SLV-138
+// expect: stone: not silver: arithmetic overflow on signed * in w * h
+// expect[esbmc]: stone: not silver: arithmetic overflow on signed *
 void area_to_os(std::ostream& out, int w, int h) { std::println(out, "{}", w * h); }

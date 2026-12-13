@@ -1738,3 +1738,19 @@ a position of another array or with nullptr, a conversion) is not
 translated yet, nor is an iterator that is a parameter: its N is not known
 from its type, since `std::array<T, 4>::iterator` is `T*` and may point into
 any array.
+
+SLV-138  std::ostream& parameters and user inserters
+A std::ostream (std::basic_ostream<char>) holds nothing of the program's
+data (STN-170: its buffer and its locale's facets are std's), so it shall be
+translated as an empty struct, and a `std::ostream&` parameter or return
+value as a pointer to one; std::cout, std::cerr and std::clog are one
+object of it. A step `s << x` of std's operator<< evaluates x as in an
+output statement and gives s ([ostream.formatted.reqmts]); a step of a user
+inserter (STN-170) is a call of its translation, which returns the stream
+it was given, the only return STN-170 allows. So a chain into a
+`std::ostream&` parameter, a chain with a user inserter, an inserter
+itself, std::println to a `std::ostream&` parameter, and a call that passes
+std::cout or a `std::ostream&` parameter on, are proved as their inserted
+values are. A local std::ofstream or std::ostringstream and a
+`std::iostream&` parameter are not translated yet (a reason that names
+STN-170 or STN-171).
