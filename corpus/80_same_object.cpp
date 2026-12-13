@@ -82,7 +82,8 @@ void bad_cube(Cube& c) {
 // rules: STN-77
 // expect: not-stone: not known to be the same object
 void bad_stale(Rows& m) {
-  std::vector<int>::iterator first;
+  std::vector<int> none;
+  std::vector<int>::iterator first = none.begin();
   bool have = false;
   for (auto& row : m) {
     if (have) std::sort(first, row.end());
@@ -94,7 +95,8 @@ void bad_stale(Rows& m) {
 // rules: STN-74
 // expect: not-stone: must point into
 void bad_stale_erase(Rows& m) {
-  std::vector<int>::iterator first;
+  std::vector<int> none;
+  std::vector<int>::iterator first = none.begin();
   bool have = false;
   for (auto& row : m) {
     if (have) row.erase(first);
@@ -106,7 +108,8 @@ void bad_stale_erase(Rows& m) {
 // rules: STN-62
 // expect: not-stone: not known to be the same object
 bool bad_compare_stale(Rows& m) {
-  std::vector<int>::iterator first;
+  std::vector<int> none;
+  std::vector<int>::iterator first = none.begin();
   bool have = false, eq = false;
   for (auto& row : m) {
     if (have) eq = eq || first == row.end();

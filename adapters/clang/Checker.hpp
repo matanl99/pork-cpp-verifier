@@ -729,6 +729,7 @@ class Checker {
   Reason ownerConversion(QualType to, const Expr* from);
   Reason polymorphicOwnerConversion(const CXXConstructExpr& ce);
   Reason polymorphicAssignment(const CXXOperatorCallExpr& oc);
+  static Reason singularIterator(const CXXConstructExpr& ce);
   Reason polymorphicSource(const CXXRecordDecl& klass, const Expr* a);
   Reason portEffect(const CallParts& c, const std::vector<Use>& uses, bool effectHere);
 

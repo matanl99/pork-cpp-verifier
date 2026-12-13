@@ -95,7 +95,8 @@ long wrong_object(Bytes& out, const Bytes& src) {
 // rules: STN-77
 // expect: not-stone: loans: 'it' borrows 'out[*]', which goes out of scope while it is used later
 std::uint8_t dangling(const Bytes& src) {
-  Bytes::iterator it;
+  Bytes keep(1);
+  Bytes::iterator it = keep.begin();
   {
     Bytes out(src.size() + 1);
     it = std::copy(src.begin(), src.end(), out.begin());

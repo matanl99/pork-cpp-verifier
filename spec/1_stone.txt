@@ -1369,7 +1369,15 @@ stepped is required non-null. begin() and end() of a std::array<T, 0> are
 the same position, which no step may leave ([array.zero]): the model takes
 them as a pointer that may be null, and a comparison with them (`it !=
 a.end()`) is a null test. This holds also for a parameter of such a type, an
-observing pointer (STN-112) whose argument STN-167 restricts. Other pointers
+observing pointer (STN-112) whose argument STN-167 restricts. An iterator of
+a std container that is a class has no null in the model: making one with
+no position (`It it;`, `It{}`, `It()`, also a reverse_iterator of one) is
+rejected where it is made (`makes a std::vector<int>::iterator with no
+position, a singular iterator, ...`), since dereferencing, stepping or
+comparing a singular iterator is undefined ([iterator.requirements.general]/7);
+istream_iterator, istreambuf_iterator, regex_iterator, regex_token_iterator,
+directory_iterator and recursive_directory_iterator, whose default is an
+end, keep it. Other pointers
 (a parameter of another pointer type, `&x`, `data()`) keep the rule. Operations of [[gsl::Pointer]] std types
 are not recorded as callees; their effects are summaries (STN-62).
 Reinterpreting bits: `std::bit_cast<To>(from)` (trusted, `std::bit_cast`)

@@ -5,6 +5,30 @@ using namespace clang;
 
 namespace pork::localcheck {
 
+// STN-89: a std iterator class made with no position (`It it;`, `It{}`,
+// `It()`) is singular ([iterator.requirements.general]/7): dereferencing,
+// stepping or comparing it is undefined, and the loan model has no null for
+// an iterator class. The iterators whose default is a real end (of a stream,
+// a regex search or a directory walk) keep it.
+Reason Checker::singularIterator(const CXXConstructExpr& ce) {
+  const CXXConstructorDecl* ctor = ce.getConstructor();
+  if (ctor == nullptr || !ctor->isDefaultConstructor()) return std::nullopt;
+  const CXXRecordDecl* rd = ce.getType().getCanonicalType()->getAsCXXRecordDecl();
+  if (rd == nullptr || !rd->hasDefinition() ||
+      !rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation()))
+    return std::nullopt;
+  std::string n = rd->getQualifiedNameAsString();
+  if (!n.starts_with("std::") && !n.starts_with("__gnu_cxx::")) return std::nullopt;
+  if (rd->lookup(&rd->getASTContext().Idents.get("iterator_category")).empty()) return std::nullopt;
+  for (const char* end : {"istream_iterator", "istreambuf_iterator", "regex_iterator", "regex_token_iterator",
+                          "directory_iterator", "recursive_directory_iterator"})
+    if (rd->getName() == end) return std::nullopt;
+  QualType shown = ce.getType().getUnqualifiedType();
+  return "makes a " + shown.getAsString(rd->getASTContext().getPrintingPolicy()) +
+         " with no position, a singular iterator, which may not be dereferenced, stepped or compared "
+         "([iterator.requirements.general]/7, STN-89)";
+}
+
 Reason Checker::expr(const Expr* e) {
   if (e != nullptr)
     if (auto pe = portElement(e); pe && types_.isPortArray(pe->field->getType())) {
@@ -33,6 +57,8 @@ Reason Checker::expr(const Expr* e) {
       if (auto r = boundaryUse(c, "the end position '" + sourceOf(c) + "'")) return r;
   if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(e))
     if (auto r = polymorphicAssignment(*oc)) return r;
+  if (const auto* ce = dyn_cast<CXXConstructExpr>(e))
+    if (auto r = singularIterator(*ce)) return r;
   // a field of an own exception class, read through the handler's
   // const reference (the fields are value types, checked at the throw).
   if (const auto* me = dyn_cast<MemberExpr>(e)) {
