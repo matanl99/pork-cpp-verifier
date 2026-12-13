@@ -56,4 +56,33 @@ int share_checked(int total, int parts) {
   return total / parts;
 }
 
+// A tip that contradicts the precondition would be an empty proof: parts <
+// 1 && parts > 0 holds for no input, and parts == 0 && parts != 0 neither.
+// The tip is given only when the preconditions and it can hold together and
+// the failing line is still reached.
+// rules: SLV-133
+// expect: stone: not silver: division by zero in total % parts at 591_silver_precondition_tip.cpp:68 (+1 more)
+// expect[esbmc]: stone: not silver: arithmetic overflow on modulus at 591_silver_precondition_tip.cpp:68 (+1 more)
+int below_one(int total, int parts) {
+  PORK_PRE(parts < 1);
+  return total % parts;
+}
+
+// rules: SLV-133
+// expect: stone: not silver: division by zero in total / parts at 591_silver_precondition_tip.cpp:76
+// expect[esbmc]: stone: not silver: division by zero at 591_silver_precondition_tip.cpp:76
+int only_zero(int total, int parts) {
+  PORK_PRE(parts == 0);
+  return total / parts;
+}
+
+// A precondition that leaves room: the tip stands.
+// rules: SLV-133
+// expect: stone: not silver: division by zero in total / parts at 591_silver_precondition_tip.cpp:85 (+1 more) (with PORK_PRE(parts > 0) the proof holds)
+// expect[esbmc]: stone: not silver: arithmetic overflow on signed / at 591_silver_precondition_tip.cpp:85 (+1 more) (with PORK_PRE(parts > 0) the proof holds)
+int below_hundred(int total, int parts) {
+  PORK_PRE(parts < 100);
+  return total / parts;
+}
+
 }  // namespace pretip

@@ -563,10 +563,17 @@ class TipProver : public pork::IProver {
  public:
   std::string failure = "division by zero in total / parts";
   std::map<std::string, pork::ProofResult> tips;
+  std::set<std::string> satisfiable;  // conditions the preconditions allow
   std::vector<std::string> tried;
   std::string configuration() const override { return "tip"; }
   pork::ProofResult prove(const std::string& p) override {
     static const std::string kTry = "#define PORK_TRY_PRE (";
+    if (p.ends_with("<sat>")) {  // the precondition self-test, with a tip or not
+      bool tip = p.starts_with(kTry);
+      std::string cond = tip ? p.substr(kTry.size(), p.find(")\n") - kTry.size()) : "";
+      if (!tip || satisfiable.contains(cond)) return std::vector<ProofFailure>{{pork::kSatisfiableMarker, "x.cpp", 1, ""}};
+      return std::vector<ProofFailure>{};
+    }
     if (p.starts_with(kTry)) {
       std::string cond = p.substr(kTry.size(), p.find(")\n") - kTry.size());
       tried.push_back(cond);
@@ -577,10 +584,11 @@ class TipProver : public pork::IProver {
   }
 };
 
-std::string tipReason(TipProver& prover, std::vector<std::string> divisors = {"parts"}) {
+std::string tipReason(TipProver& prover, std::vector<std::string> divisors = {"parts"}, bool pre = false) {
   FactsMap facts;
   FunctionFacts a = fn("a");
   a.c->value().divisors = std::move(divisors);
+  if (pre) a.c->value().satisfiable = "<sat>";
   facts.emplace(a.usr, a);
   std::map<std::string, Verdict> verdicts{{a.usr, Verdict::stone()}};
   pork::silver(facts, verdicts, prover);
@@ -610,6 +618,19 @@ TEST(Silver, DivisionTipForEveryDivisorAndEitherProver) {
   EXPECT_EQ(tipReason(p, {"a", "b"}),
             "arithmetic overflow on signed / at x.cpp:2 (+1 more) (with PORK_PRE(a > 0 && b > 0) the proof holds)");
   EXPECT_EQ(p.tried, (std::vector<std::string>{"a != 0 && b != 0", "a > 0 && b > 0"}));
+}
+
+TEST(Silver, NoDivisionTipThatContradictsThePreconditions) {
+  // PORK_PRE(parts < 1): parts > 0 proves the division only because no
+  // input is left. The self-test with it assumed finds no input: no tip.
+  TipProver p;
+  p.tips = {{"parts > 0", std::vector<ProofFailure>{}}};
+  EXPECT_EQ(tipReason(p, {"parts"}, true), "division by zero in total / parts at x.cpp:2 (+1 more)");
+  TipProver q;
+  q.tips = {{"parts > 0", std::vector<ProofFailure>{}}};
+  q.satisfiable = {"parts > 0"};
+  EXPECT_EQ(tipReason(q, {"parts"}, true),
+            "division by zero in total / parts at x.cpp:2 (+1 more) (with PORK_PRE(parts > 0) the proof holds)");
 }
 
 TEST(Silver, NoDivisionTipWithoutDivisorsOrDivision) {

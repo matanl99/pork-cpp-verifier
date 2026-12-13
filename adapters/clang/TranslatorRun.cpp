@@ -560,6 +560,8 @@ std::expected<CFunction, std::string> Translator::run() {
   if (!pre.empty()) {
     std::string sat = where + "void " + out_.name + "__sat(" + params + ")\n{\n";
     for (const Cond& c : pre) sat += c.line + "__CPROVER_assume(" + c.text + ");\n";
+    // SLV-133: a tip's precondition shall be satisfiable with these.
+    sat += "#ifdef PORK_TRY_PRE\n__CPROVER_assume(PORK_TRY_PRE);\n#endif\n";
     sat += where + "__CPROVER_assert(0, " + quoted(kSatisfiableMarker) + ");\n}\n";
     out_.satisfiable = sat + "void pork_harness(void)\n{\n" + harness + "  " + out_.name + "__sat(" + args + ");\n}\n";
   }

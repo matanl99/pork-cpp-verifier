@@ -820,8 +820,19 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
   // non-zero on entry, then positive, as PORK_PRE would have it; when it then
   // holds, the reason says so. Only a tip: the verdict stays as it is.
   {
-    std::vector<std::size_t> tipJob;
-    std::vector<std::string> tipPrograms, tipConds;
+    // The tip holds only if it leaves the proof something to prove: the
+    // condition is satisfiable with the preconditions (their self-test, with
+    // it assumed too, still finds an input), and the statements on the
+    // failing line that the proof reached are still reached.
+    struct Tip {
+      std::size_t job;
+      std::string cond;
+      std::size_t proof;
+      std::optional<std::size_t> sat, reach;
+      unsigned line;
+    };
+    std::vector<Tip> tips;
+    std::vector<std::string> tipPrograms;
     for (std::size_t i = 0; i < work.size(); ++i) {
       Verdict& v = *work[i].verdict;
       if (v.kind != Verdict::Kind::stone || (!run.empty() && !run[work[i].proof])) continue;
@@ -831,21 +842,52 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
       if (!f.missingFunction.empty() || !v.reason.starts_with(f.description)) continue;
       const std::vector<std::string>& divisors = work[i].parts.front()->divisors;
       if (divisors.empty() || !divisionFailure(f.description)) continue;
+      // preconditions whose self-test is not run (only inherited ones):
+      // whether the tip contradicts them is not known
+      if (!work[i].parts.front()->satisfiable.empty() && !work[i].selfTest) continue;
+      if (work[i].reachTest && !results[*work[i].reachTest]) continue;
       // the weaker first; a signed division also overflows at INT_MIN / -1,
       // which a positive divisor rules out
       for (const char* op : {" != 0", " > 0"}) {
         std::string cond;
         for (const std::string& d : divisors) cond += (cond.empty() ? "" : " && ") + d + op;
-        tipJob.push_back(i);
-        tipConds.push_back(cond);
-        tipPrograms.push_back("#define PORK_TRY_PRE (" + cond + ")\n" + programs[work[i].proof]);
+        std::string define = "#define PORK_TRY_PRE (" + cond + ")\n";
+        Tip t{i, cond, tipPrograms.size(), std::nullopt, std::nullopt, f.line};
+        tipPrograms.push_back(define + programs[work[i].proof]);
+        if (work[i].selfTest) {
+          t.sat = tipPrograms.size();
+          tipPrograms.push_back(define + programs[*work[i].selfTest]);
+        }
+        if (work[i].reachTest) {
+          t.reach = tipPrograms.size();
+          tipPrograms.push_back(define + programs[*work[i].reachTest]);
+        }
+        tips.push_back(std::move(t));
       }
     }
     auto tried = proveAll(tipPrograms, prover, jobs);
     std::set<std::size_t> tipped;
-    for (std::size_t k = 0; k < tipJob.size(); ++k)
-      if (tried[k] && tried[k]->empty() && tipped.insert(tipJob[k]).second)
-        work[tipJob[k]].verdict->reason += " (with PORK_PRE(" + tipConds[k] + ") the proof holds)";
+    for (const Tip& t : tips) {
+      if (!tried[t.proof] || !tried[t.proof]->empty() || tipped.contains(t.job)) continue;
+      if (t.sat && (!tried[*t.sat] || std::ranges::none_of(*tried[*t.sat], [](const ProofFailure& f) {
+                      return f.description == kSatisfiableMarker;
+                    })))
+        continue;
+      if (t.reach) {
+        if (!tried[*t.reach]) continue;
+        const CFunction& root = *work[t.job].parts.front();
+        std::set<std::size_t> before = reachedIn(results[*work[t.job].reachTest], root);
+        std::set<std::size_t> now = reachedIn(tried[*t.reach], root);
+        std::set<std::size_t> onLine;
+        for (std::size_t k : before)
+          if (root.reach[k].line == t.line) onLine.insert(k);
+        bool kept = onLine.empty() ? std::ranges::any_of(before, [&](std::size_t k) { return now.contains(k); })
+                                   : std::ranges::all_of(onLine, [&](std::size_t k) { return now.contains(k); });
+        if (!before.empty() && !kept) continue;
+      }
+      tipped.insert(t.job);
+      work[t.job].verdict->reason += " (with PORK_PRE(" + t.cond + ") the proof holds)";
+    }
   }
 
   // a caller that orders by a comparator from the program. A proved
