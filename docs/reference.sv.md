@@ -852,6 +852,23 @@ funktionerna för ett aritmetiskt `T` är konstanter i beviset, så en överflö
 `quiet_NaN()` och `long double` förblir anrop utan kontrakt.
 Hur översättningen går till, och ESBMC som alternativ till CBMC: [docs/silver.md](silver.md).
 
+## Alla fynd: `--silver-findings=all`
+
+Domen för en funktion som inte är silver nämner beviset första fynd och räknar resten,
+`(+2 more)`. Med `--silver-findings=all` står varje fynd på en egen indragen rad under domen,
+med fil och rad (SLV-145):
+
+```
+cache.cpp:2:14: cache_hit_rate: stone: not silver: arithmetic overflow on signed * in hits * 100 at cache.cpp:3 (+2 more)
+  finding: cache.cpp:3: arithmetic overflow on signed * in hits * 100
+  finding: cache.cpp:3: division by zero in (hits * 100) / lookups
+  finding: cache.cpp:3: arithmetic overflow on signed division in (hits * 100) / lookups
+```
+
+Listan är fynden från det bevis som gav svaret. Kom svaret från sökpasset, som bara kör
+några varv av varje loop, kan ett fel längre in i en loop saknas. Svaren i cachen har alla
+fynd, så alternativet kräver ingen ny körning.
+
 ## Krav (opt-in)
 
 `PORK_STONE` (`[[clang::annotate("pork::stone")]]`) på en funktion betyder att den **måste**

@@ -68,6 +68,9 @@ class TextReport : public IReport {
   void setFullAssumptions(bool on) { fullAssumptions_ = on; }
   // --hints: the help entry for a reason last on its line (` [HLP-SPAN-1]`).
   void setHints(bool on) { hints_ = on; }
+  // --silver-findings=all (SLV-145): every finding of a function that is not
+  // silver on a line of its own under the verdict (`  finding: a.cpp:4: …`).
+  void setAllFindings(bool on) { allFindings_ = on; }
   // Sammanfattningen sist på out (--summary, standard på).
   void setSummary(bool on) { summary_ = on; }
   // The classes and files that are wholly Stone, before the last line
@@ -129,6 +132,7 @@ class TextReport : public IReport {
   void commonReasons();
   bool fullAssumptions_ = false;
   bool hints_ = true;
+  bool allFindings_ = false;
   std::string cwd_;
   std::map<std::string, std::string> given_;
   void where(std::ostream& os, const std::string& file, unsigned line, unsigned column) const;

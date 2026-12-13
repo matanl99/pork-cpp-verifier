@@ -265,6 +265,8 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
     else out_ << "ok";
     out_ << (f.rulesRejected ? "; local: rejected\n" : "; local: ok\n");
   }
+  if (allFindings_ && v.kind == Verdict::Kind::stone)
+    for (const std::string& line : v.findings) out_ << "  finding: " << line << '\n';
   for (const std::string& line : v.flow) out_ << "  flow: " << line << '\n';
   for (const std::string& line : v.flowOracle) out_ << "  flow oracle: " << line << '\n';
   if (!v.modelInputs.empty()) out_ << "  counterexample (scalar inputs in Silver's model):\n" << v.modelInputs;

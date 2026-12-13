@@ -83,6 +83,27 @@ TEST(Silver, FailureKeepsStoneWithReasonAndLocation) {
   EXPECT_EQ(v.reason, "overflow in a + b at x.cpp:7 (+1 more)");
 }
 
+// SLV-145: every finding is kept, with its place, in the prover's order;
+// the loop counter and the unwinding assertion of the same bound are one.
+TEST(Silver, EveryFindingIsKeptWithItsPlace) {
+  Fixture r;
+  r.prover.answer = std::vector<ProofFailure>{{"overflow in a + b", "/src/x.cpp", 7, ""},
+                                              {pork::loopBoundFailure(4), "/src/x.cpp", 9, ""},
+                                              {pork::loopBoundFailure(4), "/src/x.cpp", 9, ""},
+                                              {"NaN", "/src/x.cpp", 8, ""}};
+  run(r, {fn("a")});
+  const Verdict& v = r.verdicts.at("usr:a");
+  EXPECT_EQ(v.reason, "overflow in a + b at x.cpp:7 (+2 more)");
+  EXPECT_EQ(v.findings, (std::vector<std::string>{"x.cpp:7: overflow in a + b",
+                                                  "x.cpp:9: " + pork::loopBoundFailure(4), "x.cpp:8: NaN"}));
+}
+
+TEST(Silver, NoFindingsWhenSilver) {
+  Fixture r;
+  run(r, {fn("a")});
+  EXPECT_TRUE(r.verdicts.at("usr:a").findings.empty());
+}
+
 // SLV-107: cbmc names a call's value by the called function's C name; the
 // reason names the C++ call. A longer name is not a function of the program.
 TEST(Silver, ReasonNamesTheCallNotItsCValue) {

@@ -42,6 +42,23 @@ TEST(TextReport, StoneWithAssumptionsSorted) {
   EXPECT_EQ(functionLine(v).out, "a.cpp:3:5: ns::f: stone: assuming hypot, std::fabs\n");
 }
 
+// SLV-145: --silver-findings=all writes every finding under the verdict;
+// without it the line alone.
+TEST(TextReport, AllFindingsUnderTheVerdictOnlyWhenAsked) {
+  auto v = pork::Verdict::stone();
+  v.reason = "overflow in a + b at x.cpp:7 (+1 more)";
+  v.findings = {"x.cpp:7: overflow in a + b", "x.cpp:8: division by zero in a / b"};
+  EXPECT_EQ(functionLine(v).out, "a.cpp:3:5: ns::f: stone: not silver: overflow in a + b at x.cpp:7 (+1 more)\n");
+  std::ostringstream out, err;
+  pork::TextReport report(out, err);
+  report.setAllFindings(true);
+  report.function(fact(), v);
+  EXPECT_EQ(out.str(),
+            "a.cpp:3:5: ns::f: stone: not silver: overflow in a + b at x.cpp:7 (+1 more)\n"
+            "  finding: x.cpp:7: overflow in a + b\n"
+            "  finding: x.cpp:8: division by zero in a / b\n");
+}
+
 TEST(TextReport, Trusted) {
   EXPECT_EQ(functionLine(pork::Verdict::trust()).out, "a.cpp:3:5: ns::f: trusted\n");
 }

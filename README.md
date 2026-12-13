@@ -70,6 +70,10 @@ Silver. `--silver-hunt=N` sets the iterations (0 turns the pass off) and
 `--silver-hunt-timeout` its time. With `--silver-prover=esbmc` there is no
 search pass.
 
+A verdict names the first finding of a proof and counts the others,
+`(+2 more)`. `--silver-findings=all` writes each one on a line of its own
+under the verdict (`  finding: cache.cpp:30: division by zero in …`).
+
 A vector or string built with a constant size larger than the model
 (`std::vector<int> v(256)` with the default 16 + 8 elements) is declined
 without running the prover, with the `--vector-bound` that would fit it.

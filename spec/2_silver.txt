@@ -1747,6 +1747,26 @@ and no tip is given when the preconditions are only inherited ones. A
 comparison whose operands are signed is not tried: there the addition's
 overflow is a finding of its own.
 
+SLV-145  Every finding: --silver-findings=all  [test: Silver.EveryFindingIsKeptWithItsPlace, Silver.NoFindingsWhenSilver, TextReport.AllFindingsUnderTheVerdictOnlyWhenAsked, silver_findings]
+The reason of a function that is not silver names the first finding of
+the proof that gave the answer and counts the others: `(+2 more)`. With
+--silver-findings=all, each finding stands on a line of its own under the
+verdict, in the prover's order, with its file and line:
+
+  a.cpp:2:14: rate: stone: not silver: arithmetic overflow on signed * in hits * 100 at a.cpp:3 (+2 more)
+    finding: a.cpp:3: arithmetic overflow on signed * in hits * 100
+    finding: a.cpp:3: division by zero in (hits * 100) / lookups
+    finding: a.cpp:3: arithmetic overflow on signed division in (hits * 100) / lookups
+
+The lines are indented and start with `finding:`, so a script that reads
+the verdict lines does not take them for verdicts. The list is the
+findings of that one proof: of the search pass when it found an error (it
+runs few rounds of each loop, so an error deeper in a loop may be left
+out), of model B or the wider bound when they gave the reason (SLV-130),
+otherwise of the full proof. A reason that is not a finding (a time
+limit, a comparator, a contract) has no list. The default,
+--silver-findings=first, writes the verdict line alone.
+
 SLV-143  A tip: a postcondition that says too little  [test: Silver.PostTipWhenTheCalleesBodyProves, Silver.NoPostTipWhenTheBodyDoesNotProveEither]
 A caller of a function with PORK_POST or PORK_UNCHANGED is proved with its
 contract in place of its body (SLV-18). When the reported finding of such a proof is any

@@ -521,6 +521,9 @@ struct Verdict {
   std::string proverNote{};           // silver: hur beviset kom till, om inte som vanligt
 
   std::string modelInputs{};
+  // SLV-145: every finding of the proof that gave the answer, as
+  // "file:line: description" (the reason names the first and counts the rest).
+  std::vector<std::string> findings{};
   std::vector<ReachPoint> deadCode{};  // SLV-70: död kod som inte kan ge ett körtidsfel (varning)
   std::vector<LineNote> notes{};       // hints about the code (note:), HLP-FAST-BREAK-1
   std::vector<std::string> flow{};  // --flow: härlett flöde för en Stone-funktion (ingen dom)

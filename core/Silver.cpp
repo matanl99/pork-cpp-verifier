@@ -145,17 +145,42 @@ bool divisionFailure(const std::string& d) {
   return d.starts_with("division by zero") || divisionOverflow(d);
 }
 
-std::string reasonFor(const std::vector<ProofFailure>& all,
-                      const std::map<std::string, std::string>& contracts) {
-  // SLV-81: varvräknaren och bevisarens unwinding assertion kan ge samma fynd
-  // om loopgränsen (samma rad): ett fynd. Ett körtidsfel redovisas före
-  // loopgränsen (räknaren står först i kroppen, unwinding assertion efter loopen).
+// SLV-81: varvräknaren och bevisarens unwinding assertion kan ge samma fynd
+// om loopgränsen (samma rad): ett fynd.
+std::vector<ProofFailure> distinctFailures(const std::vector<ProofFailure>& all) {
   std::vector<ProofFailure> failures;
   for (const ProofFailure& f : all)
     if (!f.description.starts_with(kLoopBoundFailure) || std::ranges::none_of(failures, [&](const ProofFailure& g) {
           return g.description == f.description && g.file == f.file && g.line == f.line;
         }))
       failures.push_back(f);
+  return failures;
+}
+
+std::string findingText(const ProofFailure& f, const std::map<std::string, std::string>& contracts) {
+  if (!f.missingFunction.empty()) {
+    auto it = contracts.find(f.missingFunction);
+    return "no contract for '" + (it != contracts.end() ? it->second : f.missingFunction) + "'";
+  }
+  return f.description + atTip(f.description);
+}
+
+// SLV-145: every finding, "file:line: description", in the prover's order.
+std::vector<std::string> findingsFor(const std::vector<ProofFailure>& all,
+                                     const std::map<std::string, std::string>& contracts) {
+  std::vector<std::string> out;
+  for (const ProofFailure& f : distinctFailures(all))
+    out.push_back((f.file.empty() || !f.missingFunction.empty() ? std::string()
+                                                                 : basename(f.file) + ":" + std::to_string(f.line) + ": ") +
+                  findingText(f, contracts));
+  return out;
+}
+
+std::string reasonFor(const std::vector<ProofFailure>& all,
+                      const std::map<std::string, std::string>& contracts) {
+  // Ett körtidsfel redovisas före loopgränsen (räknaren står först i
+  // kroppen, unwinding assertion efter loopen).
+  std::vector<ProofFailure> failures = distinctFailures(all);
   auto first = std::ranges::find_if(
       failures, [](const ProofFailure& f) { return !f.description.starts_with(kLoopBoundFailure); });
   const ProofFailure& f = first != failures.end() ? *first : failures.front();
@@ -666,6 +691,7 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
     }
     else {
       v.reason = reasonFor(*failures, work[i].contracts);
+      v.findings = findingsFor(*failures, work[i].contracts);
       if (!note.empty()) v.reason += " (" + note + ")";
       v.modelInputs = reportedFailure(*failures).modelInputs;
     }
@@ -794,6 +820,7 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
       if (!errors.empty()) {
         v.kind = Verdict::Kind::stone;
         v.reason = reasonFor(errors, job.contracts) + " (with a std::vector of any size)";
+        v.findings = findingsFor(errors, job.contracts);
         v.modelInputs = reportedFailure(errors).modelInputs;
         continue;
       }
@@ -872,6 +899,7 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
       v.kind = Verdict::Kind::stone;
       v.reason = reasonFor(errors, job.contracts) + " (with inputs of up to " + std::to_string(bound) +
                  " elements, above --vector-bound)";
+      v.findings = findingsFor(errors, job.contracts);
       v.modelInputs = reportedFailure(errors).modelInputs;
     }
   }
@@ -1039,6 +1067,7 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
       if (r && r->empty()) continue;
       if (!r && v.kind != Verdict::Kind::silver) continue;
       v.kind = Verdict::Kind::stone;
+      v.findings.clear();
       v.reason = "the comparator " + shown + " is not shown to be a strict weak order: " +
                  (r ? reasonFor(*r, job->contracts) : failedText(r.error()));
       break;

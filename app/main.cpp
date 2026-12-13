@@ -345,6 +345,11 @@ int main(int argc, const char** argv) {
       llvm::cl::desc("Write the help entry for a reason last on its line (` [HLP-SPAN-1]`, see "
                      "--explain); no: the lines without it"),
       llvm::cl::cat(category));
+  llvm::cl::opt<std::string> silverFindingsOpt(
+      "silver-findings", llvm::cl::init("first"), llvm::cl::value_desc("first|all"),
+      llvm::cl::desc("For a function that is not silver: first (default) names the first finding and counts the "
+                     "rest (+n more); all also writes every finding on a line of its own under the verdict"),
+      llvm::cl::cat(category));
   llvm::cl::opt<std::string> explainOpt(
       "explain", llvm::cl::value_desc("HLP-n"),
       llvm::cl::desc("Write the help entry HLP-n (what a reason means and what to write instead) and stop; "
@@ -366,6 +371,10 @@ int main(int argc, const char** argv) {
   }
   if (assumptionsOpt != "short" && assumptionsOpt != "full") {
     llvm::errs() << "pork: --assumptions=" << assumptionsOpt << ": expected short or full\n";
+    return pork::analysisFailed;
+  }
+  if (silverFindingsOpt != "first" && silverFindingsOpt != "all") {
+    llvm::errs() << "pork: --silver-findings=" << silverFindingsOpt << ": expected first or all\n";
     return pork::analysisFailed;
   }
   if (hintsOpt != "yes" && hintsOpt != "no") {
@@ -507,6 +516,7 @@ int main(int argc, const char** argv) {
   });
   report.setFullAssumptions(assumptionsOpt == "full");
   report.setHints(hintsOpt == "yes");
+  report.setAllFindings(silverFindingsOpt == "all");
   {
     // Sökvägen som den gavs (`main.cpp:25:5:`), inte den absoluta som clang
     // arbetar med; annan fil under arbetskatalogen relativt den.
