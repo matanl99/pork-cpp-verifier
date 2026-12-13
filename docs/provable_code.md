@@ -385,7 +385,9 @@ Three things decide whether the invariant holds:
    may write elements of `data` itself (`out[k] = ...`) when the step's
    contract has `PORK_UNCHANGED(d.size())` or `d.size() ==
    PORK_OLD(d.size())`; otherwise `k < data.size()` is lost after the first
-   round ([corpus 574](../corpus/574_silver_induction_fill.cpp)).
+   round ([corpus 574](../corpus/574_silver_induction_fill.cpp)). A
+   `std::array` keeps its size by its type and needs no such contract
+   ([corpus 578](../corpus/578_silver_induction_std_array.cpp)).
 3. **Stop with the return value, not with a flag.** `if (!step(...)) break;`
    is part of the form ([corpus 567](../corpus/567_silver_induction_rounds.cpp)).
    See section 14 for why a flag is slow.
@@ -474,7 +476,7 @@ such a value.
   | `std::array` read in an induction loop | for every size, also 64 KiB |
   | a span or vector passed whole to the step | up to `--vector-bound` |
   | a `std::vector` written in place, its size kept | up to `--vector-bound` |
-  | a `std::array` written in the loop | unrolled: 256 bytes yes, 4 KiB times out |
+  | a `std::array` written in an induction loop | for every size |
 
   So read large inputs as `std::span<const std::uint8_t>` and give the step
   parts. The verdict `silver` is the same word in both cases; only the
