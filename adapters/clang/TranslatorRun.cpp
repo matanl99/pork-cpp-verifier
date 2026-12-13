@@ -1047,27 +1047,49 @@ Text Translator::keyEq(QualType k, const std::string& a, const std::string& b) {
   k = k.getCanonicalType().getUnqualifiedType();
   if (k->isIntegralOrEnumerationType()) return "(" + a + " == " + b + ")";
   if (stringSpec(k) != nullptr) return elementEq(k, a, b);
-  if (const CXXMethodDecl* eq = keyEqualOperator(k)) {  // SLV-139
-    if (eq->isDefaulted())
+  if (const FunctionDecl* eq = keyEqualOperator(k)) {  // SLV-139
+    // A defaulted member compares field by field without a call; a friend
+    // or free one is in the proof as a callee (Stone sees it called), so it
+    // is called and its lines are reached.
+    if (eq->isDefaulted() && isa<CXXMethodDecl>(eq))
       if (std::optional<std::string> m = memberwiseEq(k, a, b)) return *m;
-    TRY(call, keyMethodCall(*eq, a, {b}));
+    TRY(call, isa<CXXMethodDecl>(eq) ? keyMethodCall(*eq, a, {b}) : keyMethodCall(*eq, "", {a, b}));
     return "(" + call + ")";
   }
   return fail("key type " + k.getAsString() + " (not translated yet)");
 }
 
-// SLV-139: the program's `bool operator==(const K&) const` of a class key
-// (defaulted or its own), which std::equal_to<K> calls ([comparisons.equal_to]).
-const CXXMethodDecl* Translator::keyEqualOperator(QualType k) const {
+// A parameter that reads a key: K by value or const K&.
+bool Translator::readsKey(QualType param, QualType k) const {
+  if (!ctx_.hasSameUnqualifiedType(param.getNonReferenceType(), k)) return false;
+  return !param->isReferenceType() || param.getNonReferenceType().isConstQualified();
+}
+
+// SLV-139: the program's operator== of a class key (defaulted or its own),
+// which std::equal_to<K> calls as `a == b` ([comparisons.equal_to]): a
+// member `bool operator==(const K&) const`, a friend declared in K (a hidden
+// friend, found by argument-dependent lookup) or a function in K's
+// namespace, each taking two keys. Not a template.
+const FunctionDecl* Translator::keyEqualOperator(QualType k) const {
   const CXXRecordDecl* rd = k->getAsCXXRecordDecl();
   if (rd == nullptr || !rd->hasDefinition() || sm_.isInSystemHeader(rd->getLocation())) return nullptr;
-  for (const CXXMethodDecl* m : rd->getDefinition()->methods())
+  rd = rd->getDefinition();
+  auto twoKeys = [&](const FunctionDecl* f) {
+    return f != nullptr && f->getOverloadedOperator() == OO_EqualEqual && !isa<CXXMethodDecl>(f) &&
+           f->getNumParams() == 2 && f->getReturnType()->isBooleanType() &&
+           readsKey(f->getParamDecl(0)->getType(), k) && readsKey(f->getParamDecl(1)->getType(), k);
+  };
+  for (const CXXMethodDecl* m : rd->methods())
     if (m->getOverloadedOperator() == OO_EqualEqual && m->isConst() && m->getNumParams() == 1 &&
-        m->getReturnType()->isBooleanType() &&
-        ctx_.hasSameUnqualifiedType(m->getParamDecl(0)->getType().getNonReferenceType(), k) &&
-        (!m->getParamDecl(0)->getType()->isReferenceType() ||
-         m->getParamDecl(0)->getType().getNonReferenceType().isConstQualified()))
+        m->getReturnType()->isBooleanType() && readsKey(m->getParamDecl(0)->getType(), k))
       return m;
+  for (const FriendDecl* fr : rd->friends())
+    if (const auto* f = dyn_cast_or_null<FunctionDecl>(fr->getFriendDecl()); twoKeys(f))
+      return f->getDefinition() != nullptr ? f->getDefinition() : f;
+  DeclarationName eq = ctx_.DeclarationNames.getCXXOperatorName(OO_EqualEqual);
+  for (const NamedDecl* d : rd->getDeclContext()->getRedeclContext()->lookup(eq))
+    if (const auto* f = dyn_cast<FunctionDecl>(d); twoKeys(f))
+      return f->getDefinition() != nullptr ? f->getDefinition() : f;
   return nullptr;
 }
 
@@ -1087,7 +1109,8 @@ std::optional<std::string> Translator::memberwiseEq(QualType k, const std::strin
       auto e = elementEq(ft, fa, fb);
       if (!e) return std::nullopt;
       out += " && " + *e;
-    } else if (const CXXMethodDecl* inner = keyEqualOperator(ft); inner != nullptr && inner->isDefaulted()) {
+    } else if (const FunctionDecl* inner = keyEqualOperator(ft);
+               inner != nullptr && inner->isDefaulted() && isa<CXXMethodDecl>(inner)) {
       std::optional<std::string> e = memberwiseEq(ft, fa, fb);
       if (!e) return std::nullopt;
       out += " && " + *e;
@@ -1111,33 +1134,40 @@ const CXXMethodDecl* Translator::keyHashOperator(const ClassTemplateSpecializati
   return nullptr;
 }
 
-// A call of the program's const method md on the C lvalues `self` and
-// `args`, passed as a call in the program would pass them (SLV-59).
-Text Translator::keyMethodCall(const CXXMethodDecl& md, const std::string& self, const std::vector<std::string>& args) {
-  if (!md.isConst() || md.getNumParams() != args.size() || isTrustedCallee(md, sm_))
-    return fail("'" + displayName(md) + "' (not translated yet)");
-  if (!md.isDefined()) return fail("'" + displayName(md) + "' without a definition here (not translated yet)");
+// A call of the program's function fd on C lvalues, passed as a call in
+// the program would pass them (SLV-59): a const method on `self` and
+// `args`, a free function (or friend) on `args`.
+Text Translator::keyMethodCall(const FunctionDecl& fd, const std::string& self, const std::vector<std::string>& args) {
+  const auto* md = dyn_cast<CXXMethodDecl>(&fd);
+  if ((md != nullptr && (!md->isInstance() || !md->isConst())) || fd.getNumParams() != args.size() ||
+      isTrustedCallee(fd, sm_) || fd.isVariadic())
+    return fail("'" + displayName(fd) + "' (not translated yet)");
+  if (!fd.isDefined()) return fail("'" + displayName(fd) + "' without a definition here (not translated yet)");
   // In the proof although Stone sees std's code call it, not the function.
-  out_.contractCallees.insert(usrOf(md));
+  out_.contractCallees.insert(usrOf(fd));
   // Its prototype before the model's helpers that call it (Eva rejects an
   // implicit declaration; the definition comes later).
-  std::string fn = cFunctionName(md);
+  std::string fn = cFunctionName(fd);
   if (!types_.contains("proto " + fn)) {
-    TRY(rt, cType(md.getReturnType()));
-    TRY(st, cType(ctx_.getCanonicalTagType(md.getParent())));
-    std::string proto = rt + " " + fn + "(" + st + (constSelfPointer(md) ? " *" : " ");
-    for (unsigned i = 0; i < md.getNumParams(); ++i) {
-      QualType pt = md.getParamDecl(i)->getType();
+    TRY(rt, cType(fd.getReturnType()));
+    std::string params;
+    if (md != nullptr) {
+      TRY(st, cType(ctx_.getCanonicalTagType(md->getParent())));
+      params = st + (constSelfPointer(*md) ? " *" : " ");
+    }
+    for (unsigned i = 0; i < fd.getNumParams(); ++i) {
+      QualType pt = fd.getParamDecl(i)->getType();
       TRY(ct, cType(pt.getNonReferenceType().getUnqualifiedType()));
-      proto += ", " + ct + (viaPointer(pt, &md) ? " *" : " ");
+      params += (params.empty() ? "" : ", ") + ct + (viaPointer(pt, &fd) ? " *" : " ");
     }
     types_.insert("proto " + fn);
-    out_.decls.emplace_back("proto " + fn, proto + ");\n");
+    out_.decls.emplace_back("proto " + fn, rt + " " + fn + "(" + params + ");\n");
   }
-  std::string out = fn + "(" + (constSelfPointer(md) ? "&" + self : self);
+  std::string out;
+  if (md != nullptr) out = constSelfPointer(*md) ? "&" + self : self;
   for (unsigned i = 0; i < args.size(); ++i)
-    out += ", " + (viaPointer(md.getParamDecl(i)->getType(), &md) ? "&" + args[i] : args[i]);
-  return out + ")";
+    out += (out.empty() ? "" : ", ") + (viaPointer(fd.getParamDecl(i)->getType(), &fd) ? "&" + args[i] : args[i]);
+  return fn + "(" + out + ")";
 }
 
 Text Translator::assocStruct(const ClassTemplateSpecializationDecl& spec) {

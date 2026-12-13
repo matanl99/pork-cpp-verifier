@@ -285,10 +285,11 @@ class Translator {
   Text keyEq(QualType k, const std::string& a, const std::string& b);
   // SLV-139: a class key of an unordered container, compared by its own
   // operator== and hashed by the program's std::hash<K>.
-  const CXXMethodDecl* keyEqualOperator(QualType k) const;
+  const FunctionDecl* keyEqualOperator(QualType k) const;
+  bool readsKey(QualType param, QualType k) const;
   std::optional<std::string> memberwiseEq(QualType k, const std::string& a, const std::string& b);
   const CXXMethodDecl* keyHashOperator(const ClassTemplateSpecializationDecl& spec) const;
-  Text keyMethodCall(const CXXMethodDecl& md, const std::string& self, const std::vector<std::string>& args);
+  Text keyMethodCall(const FunctionDecl& fd, const std::string& self, const std::vector<std::string>& args);
   std::optional<Text> stdHashCall(const CallExpr& c, const FunctionDecl& callee, const Expr* object, unsigned first);
   Text assocStruct(const ClassTemplateSpecializationDecl& spec);
   std::string assocValid(const ClassTemplateSpecializationDecl& spec, const std::string& path);

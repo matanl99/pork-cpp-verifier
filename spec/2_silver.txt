@@ -1804,14 +1804,18 @@ A call of std::hash<T>::operator() of std's (T a scalar or a string, the
 ones Stone trusts, [unord.hash]) has no run-time error and no value the
 model needs: it shall be translated as the evaluation of its argument and
 an unknown size_t. A std::unordered_map or std::unordered_set (SLV-58)
-whose key K is a class of the program, with a member `bool operator==(const
-K&) const` (defaulted or its own; std::equal_to<K> calls it,
-[comparisons.equal_to]) and the program's specialization std::hash<K>
+whose key K is a class of the program, with an operator== that takes two
+keys (K or const K&; defaulted or its own; std::equal_to<K> calls `a == b`,
+[comparisons.equal_to]) and is a member `bool operator==(const K&) const`,
+a friend declared in K (a hidden friend, found by argument-dependent
+lookup, [basic.lookup.argdep]) or a function in K's namespace, not a
+template, and with the program's specialization std::hash<K>
 (its `operator()(const K&) const`), shall be modelled as SLV-58 models a
 std::string key: keys are equal when K's operator== says so. A defaulted
-operator== whose fields are scalars, strings or classes with a defaulted
-operator== of their own is the comparison of the fields ([class.eq]);
-another is a call of its translation. Each lookup (find, contains, count,
+member operator== whose fields are scalars, strings or classes with a
+defaulted member operator== of their own is the comparison of the fields
+([class.eq]); another is a call of its translation (a friend or free one
+always: Stone counts it as a callee, so its lines are to be reached). Each lookup (find, contains, count,
 at, operator[], insert, emplace, try_emplace, insert_or_assign, erase by
 key) first calls the translation of std::hash<K>::operator() on a copy of
 the key ([unord.req.general]: the hash of the key is taken), so a run-time
