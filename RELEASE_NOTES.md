@@ -57,6 +57,18 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   shared between threads (STN-179), and Bronze follows the old value
   through a tuple assignment whose element has its own `operator=`
   (BRZ-8).
+- A `std::thread` or `std::jthread` as an element of a container or as a
+  field is rejected: clearing a `std::vector<std::thread>` with a
+  joinable thread ends in `std::terminate` (STN-169).
+- A std iterator of class type made with no position (`It it;`,
+  `It{}`) is rejected where it is made. Iterators whose default value is
+  an end, such as stream, regex and directory iterators, are not
+  affected (STN-89).
+- `std::sort(a.data(), a.data() + 4)` on a `std::array` that is not
+  const is Stone: `a.data() + k` reads the array as `a.data() +
+  a.size()` did (STN-191).
+- A comparator written mirrored, `return y >= x;`, is named by its order
+  in the reason: (a <= b) (STN-177).
 
 ### Silver
 
@@ -87,6 +99,13 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   passing it on are proved to be before end(). `std::sort`, `std::fill`,
   `std::reverse` and `std::accumulate` over two such positions of one
   array are translated too (SLV-134).
+- The `PORK_PRE` tip after a failed division is not given when it would
+  contradict an existing precondition and leave the proof no input, nor
+  when it would name an element of a parameter pack by its C name
+  (SLV-133).
+- A parameter or variable whose name is a keyword in C, such as
+  `restrict` or `typeof`, can be proved, and the reasons show its C++
+  name (SLV-107).
 
 ## 0.12.0
 
