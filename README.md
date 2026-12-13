@@ -140,6 +140,54 @@ run the first command again:
 
 Pork exits with status 1.
 
+Stone also stops dangling references and pointers. Save this as
+`dangling.cpp`:
+
+```cpp
+#include <pork/annotations.hpp>
+#include <vector>
+
+int first_then_grow(std::vector<int>& v) {
+  const int& first = v[0];
+  v.push_back(42);        // may reallocate: first dangles
+  return first;
+}
+
+int first_then_grow_safe(std::vector<int>& v) {
+  PORK_PRE(!v.empty());
+  const int first = v[0]; // a copy
+  v.push_back(42);
+  return first;
+}
+
+int read_after_scope(bool c) {
+  const int* p = nullptr;
+  {
+    int x = c ? 1 : 2;
+    p = &x;
+  }
+  return *p;              // x is gone
+}
+```
+
+```sh
+./build/pork --silver dangling.cpp -- -std=c++20 -Iinclude
+```
+
+```
+👺 dangling.cpp:4:5: first_then_grow: not-stone: loans: changes 'v' while 'first' borrows 'v[*]' and is used later (line 6)
+🥈 dangling.cpp:10:5: first_then_grow_safe: silver (up to 16 elements): assuming std::vector size <= 16, std::vector
+👺 dangling.cpp:17:5: read_after_scope: not-stone: loans: 'p' borrows 'x', which goes out of scope at line 22 while 'p' is used at line 23
+🐷 3 functions:
+🗿 1 stone
+🥉 1 bronze
+🥈 1 silver (1 of them only up to a size bound)
+👺 2 not-stone
+```
+
+The copy in `first_then_grow_safe` borrows nothing, and its precondition
+rules out `v[0]` on an empty vector, which Silver found as well.
+
 The mark first on each line shows what the function reached:
 
 | Mark | Means |
