@@ -63,9 +63,10 @@ signed char dead_narrowing(unsigned char c) {
   return 1;
 }
 
-// Gränsen i modellen: grenen nås med fler än --vector-bound element.
-// rules: SLV-70, SLV-52
-// expect: stone: not silver: line 70 is never reached in the proof
+// Gränsen i modellen: grenen nås med fler än --vector-bound element. Modell B
+// (SLV-130), där vectorn har vilken storlek som helst, når den.
+// rules: SLV-70, SLV-52, SLV-130
+// expect: silver: assuming std::vector size <= PTRDIFF_MAX / element size
 int bounded(const std::vector<int>& v) {
   if (v.size() > 16) return 0;
   return static_cast<int>(v.size());

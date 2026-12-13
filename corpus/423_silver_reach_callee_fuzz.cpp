@@ -23,8 +23,9 @@ bool vector_size(const std::vector<int>& v) { return is_three(v.size()); }
 
 // A statement that needs more than the model's bounds: the runs never reach
 // it, so the program goes on to cbmc, whose answer holds.
-// rules: SLV-52, SLV-88
-// expect: stone: not silver: line 30 is never reached in the proof
+// Model B (SLV-130), where the vector has any size, reaches it.
+// rules: SLV-52, SLV-88, SLV-130
+// expect: silver: assuming std::vector size <= PTRDIFF_MAX / element size
 int helper(const std::vector<int>& v) {
   if (v.size() > 20) {
     return 0;
@@ -32,6 +33,20 @@ int helper(const std::vector<int>& v) {
   return 2;
 }
 
-// rules: SLV-52, SLV-88
-// expect: stone: not silver: line 30 of 'helper' is never reached in the proof of this caller
+// rules: SLV-52, SLV-88, SLV-130
+// expect: stone: not silver: division by zero in 100 / 
+// expect[esbmc]: stone: not silver: division by zero at 423_silver_reach_callee_fuzz.cpp:
 int via_helper(const std::vector<int>& v) { return 100 / helper(v); }
+
+// A std::string keeps the bound of model A: never reached, as cbmc says.
+// rules: SLV-52, SLV-88
+// expect: stone: not silver: line 46 is never reached in the proof
+int helper_text(const std::string& s) {
+  if (s.size() > 20) {
+    return 0;
+  }
+  return 2;
+}
+// rules: SLV-52, SLV-88
+// expect: stone: not silver: line 46 of 'helper_text' is never reached in the proof of this caller
+int via_helper_text(const std::string& s) { return 100 / helper_text(s); }

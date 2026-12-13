@@ -157,4 +157,37 @@ void reset_tuple(Bytes& out, std::tuple<Bytes, int>& other) {
     other = std::tuple<Bytes, int>{};
 }
 
+// A line that only a vector above the bound of model A reaches is proved
+// in model B: the error there is found, and without one the function is
+// silver for every size.
+// rules: SLV-130, SLV-70
+// expect: stone: not silver: precondition of 'std::vector::operator[]': index < size() at 586_silver_vector_any_size.cpp:166 (prove it, or use at() to throw std::out_of_range instead) (+1 more) (with a std::vector of any size)
+int big_only(const Bytes& v) {
+    if (v.size() >= 64) return v[64];
+    return 0;
+}
+// rules: SLV-130, SLV-70
+// expect: silver: assuming std::vector size <= PTRDIFF_MAX / element size
+int big_last(const Bytes& v) {
+    if (v.size() >= 64) return v[63];
+    return 0;
+}
+// rules: SLV-130, SLV-70
+// expect: stone: not silver: division by zero in 7 / zero at 586_silver_vector_any_size.cpp:180 (with a std::vector of any size)
+// expect[esbmc]: stone: not silver: division by zero at 586_silver_vector_any_size.cpp:180 (with a std::vector of any size)
+int exactly_300(const Bytes& v) {
+    int zero = 0;
+    if (v.size() == 300) return 7 / zero;
+    return 1;
+}
+// A loop over the vector keeps model A: the reason stays.
+// rules: SLV-130, SLV-70
+// expect: stone: not silver: line 189 is never reached in the proof
+int big_sum(const Bytes& v) {
+    int s = 0;
+    if (v.size() < 64) return 0;
+    for (std::size_t i = 0; i < v.size(); ++i) s += v[i] & 1;
+    return s;
+}
+
 }  // namespace anysize

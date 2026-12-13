@@ -617,6 +617,13 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
     return anyCaller;
   };
 
+  // SLV-130: a proof that holds in model A but has a line (of the root or
+  // of a function whose body is in the proof) that its bounded inputs never
+  // reach, when model B could take it: model B decides below.
+  std::set<std::size_t> unreachedInA;
+  auto fitsModelB = [&](const Job& job) {
+    return std::ranges::all_of(job.parts, [](const CFunction* c) { return c->vectorB && !c->boundedB; });
+  };
   for (std::size_t i = 0; i < work.size(); ++i) {
     Verdict& v = *work[i].verdict;
     if (work[i].selfTest) {
@@ -693,10 +700,12 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
           v.deadCode = std::move(dead);
           line.reset();
         }
-        if (line)
+        if (line) {
           why = "line " + std::to_string(*line) +
                 " is never reached in the proof: it needs more than the model's bounds (--vector-bound, --unwind) "
                 "or is dead code";
+          if (v.sizeBound > 0 && work[i].lsp.empty() && fitsModelB(work[i])) unreachedInA.insert(i);
+        }
         // En sats i en anropad funktion som beviset inte når. Utan
         // gränser i modellen täcker beviset alla indata, så den nås aldrig
         // från den här funktionen; med gränser kan den nås vid körning.
@@ -712,6 +721,7 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
             if (!at) continue;
             why = "line " + std::to_string(*at) + " of '" + cname + "' is never reached in the proof of this caller: " +
                   "it needs more than the model's bounds (--vector-bound, --unwind)";
+            if (v.sizeBound > 0 && work[i].lsp.empty() && fitsModelB(work[i])) unreachedInA.insert(i);
             break;
           }
       }
@@ -742,27 +752,40 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
   // says so and the bound goes. A run-time error found there is an error, as in
   // the second proof below; a finding of the model (a loop bound, an
   // operation of model A) or no answer leaves the verdict as it is.
+  // So is a proof with a line the bounded inputs never reach (a branch on
+  // size() >= 64): there model B also runs the reachability program, and
+  // the verdict is silver only if every statement is reached.
   std::set<std::size_t> unboundedByB;
   {
     std::vector<std::size_t> jobB;
     std::vector<std::string> programsB;
+    std::map<std::size_t, std::size_t> reachB;  // index in jobB -> its reachability program
     for (std::size_t i = 0; i < work.size(); ++i) {
-      if (work[i].verdict->kind != Verdict::Kind::silver || work[i].verdict->sizeBound == 0) continue;
+      bool unreached = unreachedInA.contains(i);
+      if (!unreached && (work[i].verdict->kind != Verdict::Kind::silver || work[i].verdict->sizeBound == 0)) continue;
       if (!run.empty() && !run[work[i].proof]) continue;
       // Another bound (a string, a map, a span) stays in model B, and its
       // arrays have no loop limit there: model B is only for proofs whose
       // one bound is the size of a std::vector of model B.
-      if (!std::ranges::all_of(work[i].parts, [](const CFunction* c) { return c->vectorB && !c->boundedB; })) continue;
+      if (!fitsModelB(work[i])) continue;
       jobB.push_back(i);
       programsB.push_back("#define PORK_VECTOR_B\n" + programs[work[i].proof]);
+      if (unreached) {
+        reachB.emplace(jobB.size() - 1, programsB.size());
+        programsB.push_back(withDefines("#define PORK_VECTOR_B\n", programs[*work[i].reachTest]));
+      }
     }
     auto proved = proveAll(programsB, prover, jobs);
+    std::size_t at = 0;
     for (std::size_t k = 0; k < jobB.size(); ++k) {
       Job& job = work[jobB[k]];
       Verdict& v = *job.verdict;
-      if (!proved[k]) continue;
+      auto rb = reachB.find(k);
+      const ProofResult& provedB = proved[at];
+      at += rb != reachB.end() ? 2 : 1;
+      if (!provedB) continue;
       std::vector<ProofFailure> errors;
-      for (const ProofFailure& f : *proved[k])
+      for (const ProofFailure& f : *provedB)
         if (!f.description.starts_with(kLoopBoundFailure) && f.description.find("(raise --") == std::string::npos &&
             !f.description.starts_with("pork: ") && f.missingFunction.empty())
           errors.push_back(f);
@@ -772,7 +795,20 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
         v.modelInputs = reportedFailure(errors).modelInputs;
         continue;
       }
-      if (!proved[k]->empty()) continue;
+      if (!provedB->empty()) continue;
+      if (rb != reachB.end()) {
+        // every statement of the root, and of each function whose body is
+        // in the proof, is reached in model B; otherwise the reason of
+        // model A stands
+        const ProofResult& r = proved[rb->second];
+        if (!r) continue;
+        auto all = [&](const CFunction& c) { return reachedIn(r, c).size() == c.reach.size(); };
+        if (!all(*job.parts.front()) ||
+            !std::ranges::all_of(job.inlined, [&](const auto& in) { return all(*in.first); }))
+          continue;
+        v.kind = Verdict::Kind::silver;
+        v.reason.clear();
+      }
       std::set<std::string> kept;
       for (const std::string& a : v.assumptions)
         kept.insert(a.starts_with("std::vector size <= ") ? "std::vector size <= PTRDIFF_MAX / element size" : a);

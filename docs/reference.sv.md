@@ -819,7 +819,9 @@ En `std::vector` av heltal som funktionen bara tar som referens och använder p�
 bevisas en gång till i modell B, där datat är ett eget objekt med exakt `size` element.
 Håller beviset där gäller det alla storlekar: `assuming std::vector size <= PTRDIFF_MAX /
 element size`, utan parentes. En kopia, en ny vector, en ändrad storlek eller en loop över
-vectorn behåller gränsen. Ett fel som bara finns i modell B är ett fel (SLV-130).
+vectorn behåller gränsen. Ett fel som bara finns i modell B är ett fel (SLV-130). En rad som
+gränsen i modell A aldrig når (`if (v.size() >= 64) return v[64];`) prövas också i modell B:
+där hittas felet, eller nås raden och funktionen blir silver.
 När Silver inte kan bevisa ett index till `operator[]` på en behållare som har `at()`
 (`std::vector`, `std::array`, `std::string`, `std::deque`, `std::string_view`) slutar skälet med
 `(prove it, or use at() to throw std::out_of_range instead)`. `at()` gör ett fel till ett definierat

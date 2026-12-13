@@ -1583,7 +1583,7 @@ to it. A dispatching call (SLV-34) with a std::span<T> parameter is
 declined: `dispatching call with a std::span<T> parameter (not translated
 yet)`; so is a std::span<T> parameter in the runtime oracle.
 
-SLV-130  std::vector of any size  [test: Silver.ModelBProofRemovesTheBound, Silver.ModelBKeepsAnotherBound, Silver.ModelBErrorTakesSilverBack, Silver.ModelBFindingOfTheModelLeavesTheVerdict, Silver.ModelBOnlyWhenEveryPartFits]
+SLV-130  std::vector of any size  [test: Silver.ModelBProofRemovesTheBound, Silver.ModelBKeepsAnotherBound, Silver.ModelBErrorTakesSilverBack, Silver.ModelBFindingOfTheModelLeavesTheVerdict, Silver.ModelBOnlyWhenEveryPartFits, Silver.ModelBDecidesALineModelANeverReaches]
 A std::vector of integers (not bool, not an enum) has two models in the C
 program. Model A, the default, keeps the data in the vector's struct, at
 most --vector-bound + --vector-growth elements (SLV-24). Model B
@@ -1605,8 +1605,14 @@ again in model B. Proved there, `std::vector size <= N` becomes
 `std::vector size <= PTRDIFF_MAX / element size`, and the verdict has no
 bound (SLV-128); the second proof of SLV-119 is not needed. A run-time error found only in model B is an error: `... (with
 a std::vector of any size)`. A finding of the model there (a loop bound, an
-operation of model A) or no answer leaves the verdict of model A. The fuzzer
-runs model A.
+operation of model A) or no answer leaves the verdict of model A. A proof
+that holds in model A but whose function has a statement its bounded inputs
+never reach (SLV-70: `if (v.size() >= 64) return v[64];`) shall be proved
+the same way in model B, with its reachability program too: a run-time error
+there is the reason, as above, and when the proof holds and every statement
+of the function and of the functions whose bodies are in the proof is
+reached, the verdict is silver with no bound. Otherwise the reason of model
+A stands. The fuzzer runs model A.
 
 SLV-131  Positions in an array
 The positions in an array that Stone permits (STN-191) shall be translated

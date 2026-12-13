@@ -3,8 +3,10 @@
 // pork-args: --silver --no-warnings
 #include <vector>
 
-// rules: SLV-52
-// expect: stone: not silver: line 10 is never reached in the proof
+// Above --vector-bound the line is proved in model B (SLV-130), where the
+// vector has any size: the error is found there.
+// rules: SLV-52, SLV-130
+// expect: stone: not silver: precondition of 'std::vector::operator[]': index < size() at 223_silver_reach.cpp:12 (prove it, or use at() to throw std::out_of_range instead) (+1 more) (with a std::vector of any size)
 int beyond_bound(const std::vector<int>& v) {
   if (v.size() <= 16) return 0;
   return v[100];
@@ -21,7 +23,7 @@ int dead_branch(int x) {
 
 // Död kod som kunde ge ett fel.
 // rules: SLV-52, SLV-70
-// expect: stone: not silver: line 27 is never reached in the proof
+// expect: stone: not silver: line 29 is never reached in the proof
 int dead_failing_branch(int x, int z) {
   const int y = x * 0;
   if (y != 0) return x / z;

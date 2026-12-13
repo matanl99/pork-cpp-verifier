@@ -760,6 +760,76 @@ TEST(Silver, ModelBOnlyWhenEveryPartFits) {
   EXPECT_EQ(r.modelBRuns, 0u);
 }
 
+namespace {
+
+// SLV-130: model A proves the function but never reaches its second
+// statement (a branch on size() >= 64); model B answers from its own proof
+// and reachability program.
+class UnreachedInAProver : public pork::IProver {
+ public:
+  pork::ProofResult modelB = std::vector<ProofFailure>{};
+  std::vector<std::size_t> reachedInB = {0, 1};
+  unsigned modelBRuns = 0;
+  std::string configuration() const override { return "unreached in a"; }
+  pork::ProofResult prove(const std::string& p) override {
+    bool reach = p.starts_with("#define PORK_REACH_");
+    if (p.find("#define PORK_VECTOR_B\n") != std::string::npos) {
+      ++modelBRuns;
+      if (!reach) return modelB;
+      return markers(reachedInB);
+    }
+    return reach ? markers({0}) : std::vector<ProofFailure>{};
+  }
+  static std::vector<ProofFailure> markers(const std::vector<std::size_t>& ids) {
+    std::vector<ProofFailure> out;
+    for (std::size_t k : ids) out.push_back({std::string(pork::kReachMarker) + " c_a " + std::to_string(k), "x.cpp", 3, ""});
+    return out;
+  }
+};
+
+Verdict runUnreachedInA(UnreachedInAProver& prover, bool fits = true) {
+  FunctionFacts a = fn("a");
+  a.c->value().assumptions = {"std::vector size <= 16"};
+  a.c->value().harnessBounded = true;
+  a.c->value().bounded = true;
+  a.c->value().sizeBound = 16;
+  a.c->value().vectorB = fits;
+  a.c->value().reach = {{2, 1, false}, {3, 1, false}};
+  FactsMap facts{{a.usr, a}};
+  std::map<std::string, Verdict> verdicts{{a.usr, Verdict::stone()}};
+  pork::silver(facts, verdicts, prover);
+  return verdicts.at(a.usr);
+}
+
+}  // namespace
+
+TEST(Silver, ModelBDecidesALineModelANeverReaches) {
+  // reached and proved in model B: silver for every size
+  UnreachedInAProver p;
+  Verdict v = runUnreachedInA(p);
+  EXPECT_EQ(p.modelBRuns, 2u);
+  EXPECT_EQ(v.kind, Verdict::Kind::silver) << v.reason;
+  EXPECT_EQ(v.sizeBound, 0u);
+  EXPECT_TRUE(v.assumptions.contains("std::vector size <= PTRDIFF_MAX / element size"));
+  // an error there is the reason
+  UnreachedInAProver q;
+  q.modelB = std::vector<ProofFailure>{{"division by zero in 7 / zero", "x.cpp", 3, ""}};
+  v = runUnreachedInA(q);
+  EXPECT_EQ(v.kind, Verdict::Kind::stone);
+  EXPECT_EQ(v.reason, "division by zero in 7 / zero at x.cpp:3 (with a std::vector of any size)");
+  // still not reached in model B: the reason of model A stands
+  UnreachedInAProver r;
+  r.reachedInB = {0};
+  v = runUnreachedInA(r);
+  EXPECT_EQ(v.kind, Verdict::Kind::stone);
+  EXPECT_TRUE(v.reason.starts_with("line 3 is never reached in the proof")) << v.reason;
+  // model B does not fit: not tried
+  UnreachedInAProver n;
+  v = runUnreachedInA(n, false);
+  EXPECT_EQ(n.modelBRuns, 0u);
+  EXPECT_TRUE(v.reason.starts_with("line 3 is never reached in the proof")) << v.reason;
+}
+
 TEST(Silver, SecondProofThatHoldsAddsNothing) {
   auto v = runWide(std::vector<ProofFailure>{});
   EXPECT_EQ(v.at("usr:a").kind, Verdict::Kind::silver);
