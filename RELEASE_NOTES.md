@@ -15,6 +15,11 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   where the borrower is used next: "'p' borrows 'x', which goes out of
   scope at line 22 while 'p' is used at line 23", no longer the line
   where the block starts (STN-62).
+- `std::unique_ptr<T[]>` is translated in Silver: `std::make_unique<T[]>(n)`
+  makes n elements, and `buf[i]` is proved to have an array and an index
+  below n. A parameter of the type may hold any size, so `buf[i]` on it
+  is a finding; the help entry HLP-UARRAY-1 points to `std::vector` or
+  `std::span`, whose size a precondition can name (SLV-146).
 
 ## 0.13.0
 
