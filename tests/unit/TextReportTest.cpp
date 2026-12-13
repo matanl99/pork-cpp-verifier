@@ -120,6 +120,39 @@ TEST(TextReport, SummaryCountsTheSilverUpToASizeBound) {
   EXPECT_EQ(s.substr(s.find("pork:")), "pork: 3 functions: 2 silver (1 up to a size bound), 1 stone\n");
 }
 
+// SLV-89: a function the prover gave no answer for is counted with its level,
+// so the last line on stdout tells it from a finding.
+TEST(TextReport, SummaryCountsTheFunctionsWithoutAnAnswer) {
+  std::ostringstream out, err;
+  pork::TextReport r(out, err);
+  auto timedOut = pork::Verdict::stone();
+  timedOut.reason = "prover failed: cbmc timed out after 10 s (raise --silver-timeout)";
+  auto found = pork::Verdict::stone();
+  found.reason = "division by zero in a / b at x.cpp:4";
+  auto bronzeTimedOut = timedOut;
+  bronzeTimedOut.bronze = std::string();
+  r.function(fact(), timedOut);
+  r.function(fact(), timedOut);
+  r.function(fact(), found);
+  r.function(fact(), bronzeTimedOut);
+  r.function(fact(), pork::Verdict::notStone("x"));
+  r.finish();
+  std::string s = out.str();
+  EXPECT_EQ(s.substr(s.find("pork:")),
+            "pork: 5 functions: 1 bronze (1 without an answer), 3 stone (2 without an answer), 1 not-stone\n");
+}
+
+TEST(TextReport, SummaryWithoutUnansweredFunctionsSaysNothingOfThem) {
+  std::ostringstream out, err;
+  pork::TextReport r(out, err);
+  auto found = pork::Verdict::stone();
+  found.reason = "division by zero in a / b at x.cpp:4";
+  r.function(fact(), found);
+  r.finish();
+  std::string s = out.str();
+  EXPECT_EQ(s.substr(s.find("pork:")), "pork: 1 function: 1 stone\n");
+}
+
 TEST(TextReport, StoneNotSilverPutsAssumptionsLast) {
   auto v = pork::Verdict::stone();
   v.reason = "division by zero in a / b at x.cpp:4";
@@ -149,7 +182,7 @@ Printed coloured(const pork::Verdict& v, pork::VerdictStyle style = pork::Verdic
 const std::string green = "\033[32m", red = "\033[31m", yellow = "\033[33m", bold = "\033[1m", reset = "\033[0m";
 const std::string moai = "\U0001F5FF", third = "\U0001F949", second = "\U0001F948", goblin = "\U0001F47A",
                   box = "\U0001F4E6", hourglass = "\u23F3", stop = "\U0001F6D1", diamond = "\U0001F536",
-                  boom = "\U0001F4A5";
+                  boom = "\U0001F4A5", siren = "\U0001F6A8";
 
 pork::Verdict bronze() {
   auto v = pork::Verdict::stone();
@@ -461,11 +494,28 @@ TEST(TextReportColor, SummaryWithVerdictEmojiLeavesOutTheWords) {
   EXPECT_EQ(s.substr(s.find("\U0001F437")), "\U0001F437 1 function:\n" + moai + " 1\n");
 }
 
-// SLV-89 with emojis: ⏳ before the line, as before `not silver`.
-TEST(TextReportColor, NoAnswerStartsWithTheHourglass) {
+// SLV-89 with emojis: 🚨 before the line and its count in bold yellow (not
+// red: no answer is no finding); ⏳ stays on each verdict line.
+TEST(TextReportColor, NoAnswerStartsWithTheSiren) {
   std::ostringstream out, err;
   pork::TextReport r(out, err, true, true);
   r.noAnswer({"f"});
   r.finish();
-  EXPECT_EQ(err.str().rfind(hourglass + " pork: silver: 1 function without an answer", 0), 0u) << err.str();
+  EXPECT_EQ(err.str().rfind(siren + " pork: silver: " + bold + yellow + "1 function without an answer within the limits" +
+                                reset + ": f\n",
+                            0),
+            0u)
+      << err.str();
+}
+
+TEST(TextReportColor, SummaryCountsTheFunctionsWithoutAnAnswer) {
+  std::ostringstream out, err;
+  pork::TextReport r(out, err, true, true);
+  r.function(fact(), notSilver("prover failed: t"));
+  r.function(fact(), pork::Verdict::stone());
+  r.finish();
+  std::string s = out.str();
+  EXPECT_EQ(s.substr(s.find("\U0001F437")), "\U0001F437 2 functions:\n" + third + " 1 " + green + "bronze" + reset +
+                                                " (1 without an answer)\n" + moai + " 1 " + green + "stone" + reset +
+                                                "\n");
 }

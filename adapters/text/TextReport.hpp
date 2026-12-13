@@ -131,6 +131,9 @@ class TextReport : public IReport {
   // Antal funktioner per högsta nivå: silver, bronze, stone, trusted, not-stone.
   unsigned counts_[5] = {0, 0, 0, 0, 0};
   unsigned boundedSilver_ = 0;  // silver up to --vector-bound
+  // Of those, the ones the prover gave no answer for (SLV-89), per level as
+  // counts_; only bronze and stone can have any.
+  unsigned unanswered_[5] = {0, 0, 0, 0, 0};
 };
 
 }  // namespace pork

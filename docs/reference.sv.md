@@ -791,7 +791,10 @@ och samma C-modell, med samma kontrakt och gränser, kan då skickas till både 
   det inte. Tidsgränsen gäller fortfarande, som nödbroms.
 - **Snabbt pass, sedan en funktion i taget (SLV-89, SLV-100).** `--silver` utan nivå
   är snabbläget (10 s). Rapporten slutar med funktionerna som inte fick något svar inom
-  gränserna och kommandot som bevisar en av dem ensam med mer tid eller minne:
+  gränserna och kommandot som bevisar en av dem ensam med mer tid eller minne. Har
+  bevisaren inte svarat är funktionen varken bevisad eller underkänd, så summeringen
+  räknar dem för sig vid sin nivå (`pork: 2 functions: 2 stone (1 without an answer)`),
+  och med emojier står 🚨 först på raden med namnen:
 
   ```
   pork --silver ...                                         # snabbt pass

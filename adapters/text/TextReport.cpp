@@ -12,7 +12,8 @@ namespace pork {
 namespace {
 
 // Färg (--color): ANSI SGR runt domordet och nyckelorden, återställt direkt
-// efter. Röd och gul bara runt domorden not-stone och trusted. Av: texten är
+// efter. Röd och gul bara runt domorden not-stone och trusted, och gul fetstil
+// på raden om funktioner utan svar (SLV-89). Av: texten är
 // byte för byte som utan färg.
 constexpr const char* kGreen = "\033[32m";
 constexpr const char* kRed = "\033[31m";
@@ -22,7 +23,7 @@ constexpr const char* kReset = "\033[0m";
 
 // Emojis med färgen på: bara kodpunkter, utan variant-väljare (två
 // teckenrutor). En tabell, så att de är lätta att byta.
-enum class Mark { stone, bronze, silver, notStone, trusted, timeout, error, warning, pork, pig };
+enum class Mark { stone, bronze, silver, notStone, trusted, timeout, unanswered, error, warning, pork, pig };
 
 const char* emoji(Mark m) {
   switch (m) {
@@ -32,6 +33,7 @@ const char* emoji(Mark m) {
     case Mark::notStone: return "\U0001F47A";  // 👺
     case Mark::trusted: return "\U0001F4E6";   // 📦
     case Mark::timeout: return "⏳";       // ⏳
+    case Mark::unanswered: return "\U0001F6A8";  // 🚨 the line that counts them
     case Mark::error: return "\U0001F6D1";     // 🛑
     case Mark::warning: return "\U0001F536";   // 🔶
     case Mark::pork: return "\U0001F4A5";      // 💥
@@ -68,6 +70,7 @@ struct VerdictParts {
   std::string word;  // domordet, i färg
   std::string rest;  // det som följer, med ": " eller " (" först, eller tomt
   bool noAnswer = false;  // ⏳ after the verdict's emoji: the prover gave no answer
+  bool unanswered = false;  // the same, with or without emojis: counted in the summary
 };
 
 VerdictParts verdictParts(const Verdict& v, const std::vector<std::string>& requirements, Look look) {
@@ -96,7 +99,8 @@ VerdictParts verdictParts(const Verdict& v, const std::vector<std::string>& requ
       if (!silver && !v.reason.empty()) {
         // ⏳: bevisaren gav inget svar (timeout, minnet, kraschad lösare).
         // It stands first on the line after the verdict's emoji (function()).
-        p.noAnswer = look.emojis() && std::string_view(v.reason).starts_with("prover failed");
+        p.unanswered = std::string_view(v.reason).starts_with("prover failed");
+        p.noAnswer = look.emojis() && p.unanswered;
         os += (said ? "; " : ": ") + paint(look.color, kBold, "not silver") + ": " + v.reason;
         said = true;
       }
@@ -190,8 +194,14 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
       ++counts_[0];
       if (v.sizeBound != 0) ++boundedSilver_;
       break;
-    case Mark::bronze: ++counts_[1]; break;
-    case Mark::stone: ++counts_[2]; break;
+    case Mark::bronze:
+      ++counts_[1];
+      if (p.unanswered) ++unanswered_[1];
+      break;
+    case Mark::stone:
+      ++counts_[2];
+      if (p.unanswered) ++unanswered_[2];
+      break;
     case Mark::trusted: ++counts_[3]; break;
     default: ++counts_[4]; break;
   }
@@ -407,6 +417,7 @@ void TextReport::finish() {
         out_ << emoji(kMarks[i]) << ' ' << counts_[i];
         if (look.words()) out_ << ' ' << paint(colorOut_, kColours[i], kWords[i]);
         if (i == 0 && boundedSilver_ != 0) out_ << " (" << boundedSilver_ << " up to a size bound)";
+        if (unanswered_[i] != 0) out_ << " (" << unanswered_[i] << " without an answer)";
         out_ << '\n';
       }
     } else {
@@ -416,6 +427,8 @@ void TextReport::finish() {
         out_ << sep << counts_[i] << ' ' << paint(colorOut_, kColours[i], kWords[i]);
         // how many of the silver ones hold only up to --vector-bound.
         if (i == 0 && boundedSilver_ != 0) out_ << " (" << boundedSilver_ << " up to a size bound)";
+        // SLV-89: not proved either way, so not counted as a finding.
+        if (unanswered_[i] != 0) out_ << " (" << unanswered_[i] << " without an answer)";
         sep = ", ";
       }
       out_ << '\n';
@@ -424,10 +437,12 @@ void TextReport::finish() {
   const std::vector<std::string>& names = noAnswer_;
   if (names.empty()) return;
   constexpr std::size_t kShown = 10;
-  // ⏳ as before `not silver` in a verdict line: the prover gave no answer.
-  if (Look{colorErr_, style_}.emojis()) err_ << emoji(Mark::timeout) << ' ';
-  err_ << "pork: silver: " << names.size() << (names.size() == 1 ? " function" : " functions")
-       << " without an answer within the limits: ";
+  // 🚨: the line to look at. In bold yellow, not red: no answer is not a
+  // finding (⏳ marks each verdict line).
+  if (Look{colorErr_, style_}.emojis()) err_ << emoji(Mark::unanswered) << ' ';
+  std::string count = std::to_string(names.size()) + (names.size() == 1 ? " function" : " functions") +
+                      " without an answer within the limits";
+  err_ << "pork: silver: " << (colorErr_ ? std::string(kBold) + kYellow + count + kReset : count) << ": ";
   for (std::size_t i = 0; i < names.size() && i < kShown; ++i) err_ << (i == 0 ? "" : ", ") << names[i];
   if (names.size() > kShown) err_ << " (+" << names.size() - kShown << " more)";
   err_ << "\npork: silver: prove one alone with more time or memory: --silver-function=" << names.front()

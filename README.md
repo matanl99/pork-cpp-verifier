@@ -144,8 +144,9 @@ with its emoji first:
 
 `--summary=no` leaves the summary out. It never starts with
 `file:line:column:`, so a script that reads the verdict lines does not see
-it. The functions Silver got no answer for are named last on stderr, with ⏳
-first when emojis are on.
+it. A function Silver got no answer for is not proved either way, so the
+summary counts those apart, with their level (`35 stone (21 without an
+answer)`), and names them last on stderr, with 🚨 first when emojis are on.
 
 On a terminal pork shows how far it has come on one line of stderr
 (`pork: [3/9] files analysed, last src/a.cpp`, then the Silver proofs:

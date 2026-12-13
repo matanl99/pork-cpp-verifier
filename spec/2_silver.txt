@@ -988,7 +988,7 @@ body is part of the proof (SLV-52). When the runs reach every marker, that
 shall be the answer; otherwise the program goes to the prover, whose answer
 holds. Random runs shall never show that a statement is unreachable.
 
-SLV-89  Effort levels (--silver-effort)  [test: TextReport.NoAnswerIsWrittenLastAndNamesTheCommand, Silver.AnswerWithinNoLimitIsMarked]
+SLV-89  Effort levels (--silver-effort)  [test: TextReport.NoAnswerIsWrittenLastAndNamesTheCommand, Silver.AnswerWithinNoLimitIsMarked, TextReport.SummaryCountsTheFunctionsWithoutAnAnswer, TextReportColor.NoAnswerStartsWithTheSiren, TextReportColor.SummaryCountsTheFunctionsWithoutAnAnswer]
 --silver-effort=quick, normal or thorough shall set the prover's time limit
 to 10, 30 or 120 seconds, and shall run Eva first (SLV-87, 5 seconds) and
 random reachability runs (SLV-88) when frama-c and a C compiler are found,
@@ -1003,7 +1003,11 @@ reason starts with `prover failed`. The report shall end with the names of
 these functions, once per name (`pork: silver: 2 functions without an
 answer within the limits: f, g`, at most ten names), and the option that
 proves one of them alone with more time or memory (`--silver-function=f
---silver-effort=thorough`, SLV-100).
+--silver-effort=thorough`, SLV-100). With emojis that line shall start with
+🚨 and its count shall be bold yellow, not red: no answer is no finding.
+The summary of levels shall count these functions apart at their level, so
+that a reader of stdout alone can tell them from a finding (`pork: 3
+functions: 1 bronze (1 without an answer), 2 stone (1 without an answer)`).
 
 SLV-90  Conflict limit (--silver-conflicts)
 With --silver-conflicts=N, cbmc shall run cadical with at most N conflicts
