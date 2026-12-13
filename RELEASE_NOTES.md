@@ -121,6 +121,15 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   digits as a `std::string(b.data(), ptr)`, and an exact proof that N is
   large enough (SLV-135). `std::from_chars` also reads a `float` or
   `double` (SLV-111).
+- A `std::string_view` or `std::span` of const elements inside an input
+  (an element of a `std::vector`, a member of a `std::pair`, a field)
+  gets data of its own in the proof, as a view parameter does:
+  `w[6].front()` after a check of `empty()` is no longer a false null
+  dereference (SLV-45).
+- `o->m(args)` on a `std::optional` is translated as `(*o).m(args)`,
+  also for a call that writes to the value (`o->push_back(x)`) (SLV-23).
+- The summary counts the functions the prover gave no answer for apart
+  at their level: `5 stone (2 without an answer)` (SLV-89).
 
 ## 0.12.0
 
