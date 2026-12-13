@@ -1276,10 +1276,48 @@ Text Translator::zero(QualType t) {
   return compound ? "(" + ct + "){0}" : "((" + ct + ")0)";
 }
 
+// SLV-45: a std::string_view or a std::span of const elements inside an
+// input (an element of a vector, a member of a pair, a field) has data of
+// its own, as a view that is a parameter has (SLV-45, SLV-67): an object
+// of the model's capacity, which outlives the call (it may be the value of
+// a contract), with size at most the bound or the span's extent. Views
+// that read the same characters in the program are separate here, which
+// changes nothing as nothing is written through them. The fuzzer runs the
+// program and makes such a view empty. A span of elements that may be
+// written is left as it was. Nothing for another type.
+std::optional<std::string> Translator::viewInInput(QualType t, const std::string& path) {
+  const auto* spanSpec = silverSpanSpec(t);
+  const auto* view = viewSpec(t);
+  if (spanSpec == nullptr && view == nullptr) return std::nullopt;
+  QualType et = spanSpec != nullptr ? spanElement(*spanSpec) : ctx_.CharTy;
+  if (spanSpec != nullptr && !spanSpec->getTemplateArgs()[0].getAsType().isConstQualified()) return std::string();
+  auto ect = cType(et.getUnqualifiedType());
+  if (!ect) return std::string();  // the error is in out_ already (fail)
+  std::optional<uint64_t> extent = spanSpec != nullptr ? spanExtent(*spanSpec) : std::nullopt;
+  std::string room = extent ? std::to_string(*extent) + "ul" : arrayCap();
+  std::string size = extent ? "== " + std::to_string(*extent) + "ul" : "<= " + inputBound();
+  if (!extent) {
+    out_.assumptions.insert(std::string(view != nullptr ? "std::string_view" : "std::span") + " size <= " +
+                            std::to_string(options_.vectorBound));
+    out_.bounded = true;
+    otherBound_ = true;
+  }
+  out_.decls.emplace_back("proto:malloc", "void *malloc(unsigned long);\n");
+  std::string out = "#ifdef PORK_FUZZ_H\n  " + path + ".size = 0;\n  " + path + ".data = 0;\n#else\n  __CPROVER_assume(" +
+                    path + ".size " + size + ");\n  " + path + ".data = (" + *ect + " *)malloc(" + room + " * sizeof(" +
+                    *ect + "));\n  __CPROVER_assume(" + path + ".data != 0);\n";
+  std::string k = "pork_k" + std::to_string(++loops_);
+  std::string inner = assumeValid(et, "((" + *ect + " *)" + path + ".data)[" + k + "]");
+  if (!inner.empty())
+    out += "  for (unsigned long " + k + " = 0; " + k + " < " + room + "; ++" + k + ") {\n" + inner + "  }\n";
+  return out + "#endif\n";
+}
+
 // Antaganden om godtyckliga indata: flyttal ändliga, enums inom sitt intervall.
 std::string Translator::assumeValid(QualType t, const std::string& path) {
   t = t.getCanonicalType();
   if (isOrdering(t)) return "  __CPROVER_assume(" + path + " >= -1 && " + path + " <= 1);\n";
+  if (std::optional<std::string> view = viewInInput(t, path)) return *view;
   if (const auto* at = ownedArray(t)) {
     std::string k = "pork_k" + std::to_string(++loops_);
     std::string inner = assumeValid(at->getElementType(), path + ".v[" + k + "]");

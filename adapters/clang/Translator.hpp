@@ -586,6 +586,7 @@ class Translator {
   std::optional<Text> seqRelational(const CXXRewrittenBinaryOperator& rw);
   Text visit(const CallExpr& c);
   Text zero(QualType t);
+  std::optional<std::string> viewInInput(QualType t, const std::string& path);
   std::string assumeValid(QualType t, const std::string& path);
 
   // In TranslatorExpressions.cpp: literals, expressions, casts, conversions, from_chars, format.

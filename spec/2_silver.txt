@@ -261,6 +261,15 @@ path shall run size() times. std::string(v) shall copy the characters
 (longer than N + G is a finding). find, rfind, contains, starts_with,
 ends_with, <, <=, >, >= and compare are SLV-54, <=> is SLV-60. Other
 members (data, copy, ...) are not translated yet.
+A view, or a std::span of const elements, inside an input (an element of a
+std::vector or a std::span, a member of a std::pair, std::tuple or
+std::optional, a field of a class, also the value of a contract) shall
+have data of its own as a view that is a parameter has: an object of
+N + G elements that outlives the call, size <= N (or the span's extent) and
+each element valid as an input is. Views that read the same characters in
+the program are separate objects then, which changes nothing, as nothing
+is written through them. A std::span of elements that may be written keeps
+the plain model of its struct.
 
 SLV-50  Observing pointers
 A pointer parameter (STN-112) and a local pointer variable shall be
