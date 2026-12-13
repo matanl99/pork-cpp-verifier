@@ -704,6 +704,7 @@ class Translator {
   std::string quotedSource(SourceRange range);
   std::string where(SourceLocation loc);
   std::string sourceText(const Expr& e);
+  void wrapBounds(const Expr* cond);
   std::string lineOf(SourceLocation loc);
   static bool unreachableCall(const Expr* e);
   std::string reached(const Stmt* s);

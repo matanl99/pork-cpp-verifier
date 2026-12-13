@@ -595,10 +595,12 @@ class TipProver : public pork::IProver {
   }
 };
 
-std::string tipReason(TipProver& prover, std::vector<std::string> divisors = {"parts"}, bool pre = false) {
+std::string tipReason(TipProver& prover, std::vector<std::string> divisors = {"parts"}, bool pre = false,
+                      std::vector<pork::CFunction::WrapBound> wraps = {}) {
   FactsMap facts;
   FunctionFacts a = fn("a");
   a.c->value().divisors = std::move(divisors);
+  a.c->value().wraps = std::move(wraps);
   if (pre) a.c->value().satisfiable = "<sat>";
   facts.emplace(a.usr, a);
   std::map<std::string, Verdict> verdicts{{a.usr, Verdict::stone()}};
@@ -642,6 +644,41 @@ TEST(Silver, NoDivisionTipThatContradictsThePreconditions) {
   q.satisfiable = {"parts > 0"};
   EXPECT_EQ(tipReason(q, {"parts"}, true),
             "division by zero in total / parts at x.cpp:2 (+1 more) (with PORK_PRE(parts > 0) the proof holds)");
+}
+
+// SLV-136: a precondition `k + 4 <= n` that wraps around, tried in the
+// form that does not, whatever the finding.
+const pork::CFunction::WrapBound kWrap{"(k <= n && n - k >= 4ul)", "k <= n && n - k >= 4", "k + 4 <= n"};
+
+TEST(Silver, WrapTipNamesTheFormThatDoesNotWrap) {
+  TipProver p;
+  p.failure = "precondition of 'std::span::operator[]': index < size()";
+  p.tips = {{kWrap.cond, std::vector<ProofFailure>{}}};
+  EXPECT_EQ(tipReason(p, {}, false, {kWrap}),
+            "precondition of 'std::span::operator[]': index < size() at x.cpp:2 (+1 more) (with PORK_PRE(k <= n && "
+            "n - k >= 4) in place of k + 4 <= n, which wraps around, the proof holds)");
+  EXPECT_EQ(p.tried, (std::vector<std::string>{kWrap.cond}));
+}
+
+TEST(Silver, NoWrapTipWhenTheProofStillFailsOrNoInputIsLeft) {
+  TipProver p;
+  p.failure = "precondition of 'std::span::operator[]': index < size()";
+  EXPECT_EQ(tipReason(p, {}, false, {kWrap}), "precondition of 'std::span::operator[]': index < size() at x.cpp:2 (+1 more)");
+  TipProver q;
+  q.failure = p.failure;
+  q.tips = {{kWrap.cond, std::vector<ProofFailure>{}}};
+  EXPECT_EQ(tipReason(q, {}, true, {kWrap}), "precondition of 'std::span::operator[]': index < size() at x.cpp:2 (+1 more)");
+}
+
+TEST(Silver, WrapTipAndDivisionTipAreTriedApart) {
+  // Two parts at once; and a division tip beside it, each with its own text.
+  const pork::CFunction::WrapBound other{"(a < b && b - a > c)", "a < b && b - a > c", "a + c < b"};
+  TipProver p;
+  p.tips = {{kWrap.cond + " && " + other.cond, std::vector<ProofFailure>{}}, {"parts > 0", std::vector<ProofFailure>{}}};
+  EXPECT_EQ(tipReason(p, {"parts"}, false, {kWrap, other}),
+            "division by zero in total / parts at x.cpp:2 (+1 more) (with PORK_PRE(k <= n && n - k >= 4 && a < b && "
+            "b - a > c) in place of k + 4 <= n && a + c < b, which wraps around, the proof holds) (with "
+            "PORK_PRE(parts > 0) the proof holds)");
 }
 
 TEST(Silver, DivisionTipRulesOutMinusOneWhenNothingPositiveIsLeft) {

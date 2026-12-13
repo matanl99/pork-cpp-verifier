@@ -65,3 +65,18 @@ std::uint32_t total_from_one(std::span<const std::uint8_t> in) {
     if (!add_block(k, in.subspan(k).first<4>(), s)) break;
   return s.total;
 }
+
+// help: HLP-PRE-WRAP-1
+// rules: SLV-136
+// expect: stone: not silver: precondition of 'std::span::operator[]': index < size()
+int last_of(std::span<const int> s, std::size_t off, std::size_t len) {
+  PORK_PRE(len > 0 && off + len <= s.size());
+  return s[off + len - 1];
+}
+
+// rules: SLV-136
+// expect: silver: assuming
+int last_of_fixed(std::span<const int> s, std::size_t off, std::size_t len) {
+  PORK_PRE(len > 0 && off <= s.size() && s.size() - off >= len);
+  return s[off + len - 1];
+}

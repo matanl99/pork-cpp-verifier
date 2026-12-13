@@ -1714,6 +1714,24 @@ failing line that the proof reached are still reached (`PORK_PRE(parts <
 preconditions are only inherited ones, whose self-test is not run, no tip
 is given. The tip is the same with either prover.
 
+SLV-136  A tip: a precondition that wraps around  [test: Silver.WrapTipNamesTheFormThatDoesNotWrap, Silver.NoWrapTipWhenTheProofStillFailsOrNoInputIsLeft, Silver.WrapTipAndDivisionTipAreTriedApart]
+A part `a + c <= b` of a PORK_PRE (also `a + c < b`, `b >= a + c` and
+`b > a + c`), where a + c and b are unsigned and a is not a constant, holds
+also when a + c wraps around to a small value: `k + 4 <= v.size()` holds
+for k = SIZE_MAX - 1. When the reported finding of a silver proof is any
+finding, and the function's PORK_PRE has such parts, Silver proves it again
+with every one of them in the form that does not wrap, `a <= b && b - a >=
+c` (`a < b && b - a > c` for <), assumed on entry. That form implies the
+original, so it is the same as writing it in its place. When the proof then
+holds, the reason ends with `(with PORK_PRE(k <= v.size() && v.size() - k >=
+4) in place of k + 4 <= v.size(), which wraps around, the proof holds)`,
+in the source's words. Only a tip, given as for SLV-133: the verdict stays
+stone, nothing is said when the proof still fails, the condition must leave
+the preconditions' self-test an input and keep the failing line reached,
+and no tip is given when the preconditions are only inherited ones. A
+comparison whose operands are signed is not tried: there the addition's
+overflow is a finding of its own.
+
 SLV-134  Iterators of a std::array
 A local variable that is an iterator of a std::array<T, N> with N > 0 (a
 pointer, which Stone lets step as an iterator, STN-39) shall be an index

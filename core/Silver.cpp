@@ -885,9 +885,13 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
     // condition is satisfiable with the preconditions (their self-test, with
     // it assumed too, still finds an input), and the statements on the
     // failing line that the proof reached are still reached.
+    // SLV-136 uses the same: a precondition `a + c <= b` that wraps
+    // around is tried in the form that does not. A group is one kind of
+    // tip: the first candidate of a group that holds is named.
     struct Tip {
       std::size_t job;
-      std::string cond;
+      std::string text;  // the end of the reason
+      int group;
       std::size_t proof;
       std::optional<std::size_t> sat, reach;
       unsigned line;
@@ -901,12 +905,37 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
       if (!failures || failures->empty()) continue;
       const ProofFailure& f = reportedFailure(*failures);
       if (!f.missingFunction.empty() || !v.reason.starts_with(f.description)) continue;
-      const std::vector<std::string>& divisors = work[i].parts.front()->divisors;
-      if (divisors.empty() || !divisionFailure(f.description)) continue;
       // preconditions whose self-test is not run (only inherited ones):
       // whether the tip contradicts them is not known
       if (!work[i].parts.front()->satisfiable.empty() && !work[i].selfTest) continue;
       if (work[i].reachTest && !results[*work[i].reachTest]) continue;
+      auto candidate = [&](const std::string& cond, const std::string& text, int group) {
+        std::string define = "#define PORK_TRY_PRE (" + cond + ")\n";
+        Tip t{i, text, group, tipPrograms.size(), std::nullopt, std::nullopt, f.line};
+        tipPrograms.push_back(define + programs[work[i].proof]);
+        if (work[i].selfTest) {
+          t.sat = tipPrograms.size();
+          tipPrograms.push_back(define + programs[*work[i].selfTest]);
+        }
+        if (work[i].reachTest) {
+          t.reach = tipPrograms.size();
+          tipPrograms.push_back(define + programs[*work[i].reachTest]);
+        }
+        tips.push_back(std::move(t));
+      };
+      // SLV-136: every wrapping part at once, whatever the finding.
+      if (const auto& wraps = work[i].parts.front()->wraps; !wraps.empty()) {
+        std::string cond, shown, instead;
+        for (const CFunction::WrapBound& w : wraps) {
+          cond += (cond.empty() ? "" : " && ") + w.cond;
+          shown += (shown.empty() ? "" : " && ") + w.shown;
+          instead += (instead.empty() ? "" : " && ") + w.instead;
+        }
+        candidate(cond, " (with PORK_PRE(" + shown + ") in place of " + instead + ", which wraps around, the proof holds)",
+                  1);
+      }
+      const std::vector<std::string>& divisors = work[i].parts.front()->divisors;
+      if (divisors.empty() || !divisionFailure(f.description)) continue;
       // the weaker first; a signed division also overflows at INT_MIN / -1,
       // which a positive divisor rules out. When the preconditions leave no
       // positive divisor, d != -1 (with d != 0 if zero may still come) is
@@ -921,24 +950,13 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
         std::string cond;
         for (const std::string& d : divisors)
           for (const std::string& o : op) cond += (cond.empty() ? "" : " && ") + d + o;
-        std::string define = "#define PORK_TRY_PRE (" + cond + ")\n";
-        Tip t{i, cond, tipPrograms.size(), std::nullopt, std::nullopt, f.line};
-        tipPrograms.push_back(define + programs[work[i].proof]);
-        if (work[i].selfTest) {
-          t.sat = tipPrograms.size();
-          tipPrograms.push_back(define + programs[*work[i].selfTest]);
-        }
-        if (work[i].reachTest) {
-          t.reach = tipPrograms.size();
-          tipPrograms.push_back(define + programs[*work[i].reachTest]);
-        }
-        tips.push_back(std::move(t));
+        candidate(cond, " (with PORK_PRE(" + cond + ") the proof holds)", 0);
       }
     }
     auto tried = proveAll(tipPrograms, prover, jobs);
-    std::set<std::size_t> tipped;
+    std::set<std::pair<std::size_t, int>> tipped;
     for (const Tip& t : tips) {
-      if (!tried[t.proof] || !tried[t.proof]->empty() || tipped.contains(t.job)) continue;
+      if (!tried[t.proof] || !tried[t.proof]->empty() || tipped.contains({t.job, t.group})) continue;
       if (t.sat && (!tried[*t.sat] || std::ranges::none_of(*tried[*t.sat], [](const ProofFailure& f) {
                       return f.description == kSatisfiableMarker;
                     })))
@@ -955,8 +973,8 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
                                    : std::ranges::all_of(onLine, [&](std::size_t k) { return now.contains(k); });
         if (!before.empty() && !kept) continue;
       }
-      tipped.insert(t.job);
-      work[t.job].verdict->reason += " (with PORK_PRE(" + t.cond + ") the proof holds)";
+      tipped.insert({t.job, t.group});
+      work[t.job].verdict->reason += t.text;
     }
   }
 

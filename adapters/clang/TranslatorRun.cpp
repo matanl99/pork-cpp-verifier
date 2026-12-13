@@ -225,6 +225,7 @@ std::expected<CFunction, std::string> Translator::run() {
     if (const Expr* cond = preCondition(*it)) {
       inContract_ = true;
       auto c = expr(cond);
+      if (c) wrapBounds(cond);
       inContract_ = false;
       if (!c) return std::unexpected(c.error());
       pre.push_back({lineOf(cond->getBeginLoc()), *c, precondition});

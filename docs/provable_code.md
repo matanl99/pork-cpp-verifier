@@ -459,7 +459,9 @@ std::uint32_t word_at(const std::vector<std::uint8_t>& v, std::size_t k) {
 Silver finds the index error. Write the bound so that nothing can wrap:
 `PORK_PRE(k <= v.size() && v.size() - k >= 4)`, and the function is Silver.
 The finding is real: a caller that computes `k` from untrusted data can pass
-such a value.
+such a value. Silver tries that form itself (SLV-136): when it proves the
+function, the reason ends with `(with PORK_PRE(k <= v.size() && v.size() - k
+>= 4) in place of k + 4 <= v.size(), which wraps around, the proof holds)`.
 
 ## What does not help yet
 

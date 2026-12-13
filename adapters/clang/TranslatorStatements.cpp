@@ -36,6 +36,48 @@ std::string Translator::sourceText(const Expr& e) {
   return clang::Lexer::getSourceText(r, sm_, ctx_.getLangOpts()).str();
 }
 
+// SLV-136: each part `a + c <= b` (or <, or b >= a + c) of a PORK_PRE,
+// with a + c unsigned: it also holds when a + c wraps around to a small
+// value. The form that does not wrap, `a <= b && b - a >= c`, is kept for a
+// tip. Not when both a and c are constants (nothing wraps) or one of them
+// or b is signed (an addition that overflows is then a finding of its own).
+void Translator::wrapBounds(const Expr* cond) {
+  const auto* b = dyn_cast<BinaryOperator>(cond->IgnoreParenImpCasts());
+  if (b == nullptr) return;
+  if (b->getOpcode() == BO_LAnd) {
+    wrapBounds(b->getLHS());
+    wrapBounds(b->getRHS());
+    return;
+  }
+  BinaryOperatorKind op = b->getOpcode();
+  if (op != BO_LE && op != BO_LT && op != BO_GE && op != BO_GT) return;
+  bool strict = op == BO_LT || op == BO_GT;
+  const Expr* sum = op == BO_LE || op == BO_LT ? b->getLHS() : b->getRHS();
+  const Expr* bound = op == BO_LE || op == BO_LT ? b->getRHS() : b->getLHS();
+  const auto* add = dyn_cast<BinaryOperator>(sum->IgnoreParenImpCasts());
+  if (add == nullptr || add->getOpcode() != BO_Add || !add->getType()->isUnsignedIntegerType()) return;
+  const Expr* a = add->getLHS();
+  const Expr* c = add->getRHS();
+  auto literal = [](const Expr* x) { return isa<IntegerLiteral>(x->IgnoreParenImpCasts()); };
+  auto fits = [&](const Expr* x) { return literal(x) || x->IgnoreParenImpCasts()->getType()->isUnsignedIntegerType(); };
+  if (literal(a)) std::swap(a, c);
+  if (literal(a) || !fits(a) || !fits(c) || !bound->IgnoreParenImpCasts()->getType()->isUnsignedIntegerType()) return;
+  auto ca = expr(a);
+  auto cb = expr(bound);
+  auto cc = expr(c);
+  if (!ca || !cb || !cc) return;
+  // the source's text, in parentheses where it is not a single term
+  auto shown = [&](const Expr* x) {
+    std::string t = sourceText(*x->IgnoreParenImpCasts());
+    return isa<BinaryOperator, ConditionalOperator>(x->IgnoreParenImpCasts()) ? "(" + t + ")" : t;
+  };
+  const char* lt = strict ? " < " : " <= ";
+  const char* gt = strict ? " > " : " >= ";
+  out_.wraps.push_back({"((" + *ca + ")" + lt + "(" + *cb + ") && (" + *cb + ") - (" + *ca + ")" + gt + "(" + *cc + "))",
+                        shown(a) + lt + shown(bound) + " && " + shown(bound) + " - " + shown(a) + gt + shown(c),
+                        sourceText(*b)});
+}
+
 std::string Translator::lineOf(SourceLocation loc) {
   PresumedLoc p = sm_.getPresumedLoc(sm_.getExpansionLoc(loc));
   if (p.isInvalid()) return "";

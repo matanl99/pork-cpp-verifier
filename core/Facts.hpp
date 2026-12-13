@@ -249,6 +249,16 @@ struct CFunction {
   bool boundedB = false;
   // SLV-133: C names of integer value parameters the function divides by
   std::vector<std::string> divisors;
+  // SLV-136: a precondition `a + c <= b` on unsigned values, which wraps
+  // around for a large a, and the form that does not: `a <= b && b - a >= c`
+  // in C (`cond`) and as the source writes it (`shown`), and the original
+  // (`instead`).
+  struct WrapBound {
+    std::string cond;
+    std::string shown;
+    std::string instead;
+  };
+  std::vector<WrapBound> wraps;
   // Ärvda förvillkor (som SPARK:s Pre'Class): makronamn -> metod (usr) vars
   // gränssnittskontrakt gäller. Kärnan definierar makrot som kontraktets
   // __pre, eller som 1 om metoden saknar kontrakt.

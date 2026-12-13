@@ -20,6 +20,7 @@ none rather than the wrong one.
 | [HLP-DEPENDS-1](HLP-DEPENDS-1.md) | an output depends on more than `PORK_DEPENDS` allows | remove the dependence, or widen the declaration on purpose |
 | [HLP-RELIES-1](HLP-RELIES-1.md) | relies on an unproven postcondition | fix the called function first |
 | [HLP-LOOPINV-1](HLP-LOOPINV-1.md) | the loop invariant of an induction loop does not hold | state the bound in terms of the loop counter |
+| [HLP-PRE-WRAP-1](HLP-PRE-WRAP-1.md) | a precondition `a + c <= b` that wraps around | `a <= b && b - a >= c` |
 | [HLP-TIMEOUT-1](HLP-TIMEOUT-1.md) | the prover timed out | a smaller proof: one loop per function, contracts, induction form |
 
 For the order of work when writing new code, see the [quick start](../quick_start.md). For

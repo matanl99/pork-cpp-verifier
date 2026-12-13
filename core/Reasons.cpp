@@ -49,6 +49,7 @@ struct HelpRule {
   const char* pattern;
 };
 const HelpRule kHelp[] = {
+    {"HLP-PRE-WRAP-1", ", which wraps around, the proof holds\\)"},
     {"HLP-SPAN-1", "^unsupported expression: ArraySubscriptExpr on a pointer|^pointer arithmetic or ordering"},
     {"HLP-GLOBAL-1", "^uses variable '[^']*' with static storage|^side effect inside expression: .*'[^']*' is not "
                      "a local variable"},
