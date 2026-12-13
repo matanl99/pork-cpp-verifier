@@ -424,9 +424,12 @@ void TextReport::commonReasons() {
 // SLV-89: sist, vilka som inte fick något svar och hur de prövas var för sig.
 void TextReport::finish() {
   clearProgress();
-  // Sammanfattningen: antal per högsta nivå, bara de som förekommer, orden i
-  // domarnas färger. Börjar aldrig med fil:rad:kolumn. Not-stone står alltid
-  // med, också 0: att ingen funktion är not-stone är beskedet.
+  // The summary: per level the functions that reached it or a higher one
+  // (stone, bronze, silver: a silver function is also bronze and stone),
+  // then trusted and not-stone, which no level includes. A level no
+  // function reached is left out, except not-stone: that none is not-stone
+  // is the news. The words in the verdicts' colours. Never starts with
+  // file:line:column.
   unsigned total = counts_[0] + counts_[1] + counts_[2] + counts_[3] + counts_[4];
   if (summary_ && units_ && total > 0) {
     units("classes", classes_);
@@ -434,9 +437,23 @@ void TextReport::finish() {
     commonReasons();
   }
   if (summary_ && total > 0) {
-    static constexpr const char* kWords[] = {"silver", "bronze", "stone", "trusted", "not-stone"};
+    // stone, bronze, silver, trusted, not-stone
+    static constexpr const char* kWords[] = {"stone", "bronze", "silver", "trusted", "not-stone"};
     static constexpr const char* kColours[] = {kGreen, kGreen, kGreen, kYellow, kRed};
-    static constexpr Mark kMarks[] = {Mark::silver, Mark::bronze, Mark::stone, Mark::trusted, Mark::notStone};
+    static constexpr Mark kMarks[] = {Mark::stone, Mark::bronze, Mark::silver, Mark::trusted, Mark::notStone};
+    const unsigned reached[] = {counts_[0] + counts_[1] + counts_[2], counts_[0] + counts_[1], counts_[0], counts_[3],
+                                counts_[4]};
+    // SLV-89: no answer means not proved either way (not a finding); those
+    // functions are the ones that might still be silver.
+    const unsigned unanswered = unanswered_[1] + unanswered_[2];
+    auto note = [&](int i) {
+      if (i != 2) return std::string();
+      std::string bound = boundedSilver_ != 0 ? std::to_string(boundedSilver_) + " of them only up to a size bound" : "";
+      std::string none = unanswered != 0 ? "no answer for " + std::to_string(unanswered) + (reached[2] != 0 ? " more" : "") : "";
+      if (bound.empty() && none.empty()) return std::string();
+      return " (" + bound + (!bound.empty() && !none.empty() ? "; " : "") + none + ")";
+    };
+    auto shown = [&](int i) { return reached[i] != 0 || i == 4 || (i == 2 && unanswered != 0); };
     Look look{colorOut_, style_};
     std::string pig = mark(colorOut_, style_);
     out_ << (pig.empty() ? "pork:" : pig) << ' ' << total << (total == 1 ? " function" : " functions") << ':';
@@ -445,22 +462,16 @@ void TextReport::finish() {
       // (`🥈 22 silver`); with --verdict=emoji without the word.
       out_ << '\n';
       for (int i = 0; i < 5; ++i) {
-        if (counts_[i] == 0 && i != 4) continue;
-        out_ << emoji(kMarks[i]) << ' ' << counts_[i];
+        if (!shown(i)) continue;
+        out_ << emoji(kMarks[i]) << ' ' << reached[i];
         if (look.words()) out_ << ' ' << paint(colorOut_, kColours[i], kWords[i]);
-        if (i == 0 && boundedSilver_ != 0) out_ << " (" << boundedSilver_ << " of them only up to a size bound)";
-        if (unanswered_[i] != 0) out_ << " (" << unanswered_[i] << " of them: no answer from the prover)";
-        out_ << '\n';
+        out_ << note(i) << '\n';
       }
     } else {
       const char* sep = " ";
       for (int i = 0; i < 5; ++i) {
-        if (counts_[i] == 0 && i != 4) continue;
-        out_ << sep << counts_[i] << ' ' << paint(colorOut_, kColours[i], kWords[i]);
-        // how many of the silver ones hold only up to --vector-bound.
-        if (i == 0 && boundedSilver_ != 0) out_ << " (" << boundedSilver_ << " of them only up to a size bound)";
-        // SLV-89: not proved either way, so not counted as a finding.
-        if (unanswered_[i] != 0) out_ << " (" << unanswered_[i] << " of them: no answer from the prover)";
+        if (!shown(i)) continue;
+        out_ << sep << reached[i] << ' ' << paint(colorOut_, kColours[i], kWords[i]) << note(i);
         sep = ", ";
       }
       out_ << '\n';

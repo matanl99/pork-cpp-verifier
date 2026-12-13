@@ -440,7 +440,9 @@ def run_case(pork, case, files, extra, prover):
             levels = re.sub(r" \([^)]*\)", "", sm.group(2))
             # `0 not-stone` always stands there: a level with none is no count.
             summary = {w: int(n) for n, w in re.findall(r"(\d+) ([a-z-]+)", levels) if int(n) > 0}
-            if sum(summary.values()) != int(sm.group(1)):
+            # stone counts bronze and silver too: stone, trusted and
+            # not-stone are all the functions.
+            if sum(summary.get(w, 0) for w in ("stone", "trusted", "not-stone")) != int(sm.group(1)):
                 errors.append(f"summary does not add up: {line}")
             continue
         m = OUTPUT.match(line)
@@ -464,7 +466,14 @@ def run_case(pork, case, files, extra, prover):
             errors.append(f"expected {verdict} without detail: {line}")
         elif reason and reason not in (actual or ""):
             errors.append(f"expected detail containing '{reason}': {line}")
-    if counted and summary != counted:
+    # the summary counts a level with every higher one (a silver function is
+    # also bronze and stone); the verdict lines say the highest
+    reached = dict(counted)
+    for level, higher in (("stone", ("bronze", "silver")), ("bronze", ("silver",))):
+        n = counted.get(level, 0) + sum(counted.get(h, 0) for h in higher)
+        if n:
+            reached[level] = n
+    if counted and summary != reached:
         errors.append(f"summary {summary} differs from the verdict lines {counted}")
     for key in exp.keys() - seen:
         name = f" ({key[2]})" if key[2] else ""

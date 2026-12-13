@@ -15,6 +15,7 @@ Användning: check_color.py <pork> <katalog>
 """
 import os
 import pty
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -139,7 +140,11 @@ def main():
     total = len([l for l in verdicts if ": " in l and not l.startswith("  ")])
     if not lines or not lines[-1].startswith(f"pork: {total} functions: "):
         errors.append(f"no summary for {total} functions last on stdout:\n{plain.stdout}")
-    counted = sum(int(part.split()[0]) for part in lines[-1].split(": ", 2)[2].split(", ")) if lines else -1
+    # stone counts bronze and silver too: stone, trusted and not-stone are
+    # all the functions.
+    whole = ("stone", "trusted", "not-stone")
+    counted = sum(int(part.split()[0]) for part in lines[-1].split(": ", 2)[2].split(", ")
+                  if part.split()[1] in whole) if lines else -1
     if counted != total:
         errors.append(f"the summary counts {counted}, the verdict lines are {total}")
     off = subprocess.run([*cmd[:1], "--summary=no", *cmd[1:]], capture_output=True, text=True, env=env)
@@ -155,7 +160,8 @@ def main():
     if levels is None:
         errors.append(f"the summary with colour does not start with the pig:\n{styled['both'].stdout}")
     else:
-        if sum(int(l.split()[1]) for l in levels) != total:
+        plain_word = lambda l: re.sub(r"\x1b\[[0-9;]*m", "", l).split()[2]
+        if sum(int(l.split()[1]) for l in levels if plain_word(l) in whole) != total:
             errors.append(f"the summary's levels do not add up to {total}: {levels}")
         if not any(l.startswith("\U0001F47A ") and "\x1b[31mnot-stone\x1b[0m" in l for l in levels):
             errors.append(f"the summary's words are not coloured or lack their emoji: {levels}")

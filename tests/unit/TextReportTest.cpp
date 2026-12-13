@@ -120,7 +120,7 @@ TEST(TextReport, SummaryCountsTheSilverUpToASizeBound) {
   r.function(fact(), pork::Verdict::stone());
   r.finish();
   std::string s = out.str();
-  EXPECT_EQ(s.substr(s.find("pork:")), "pork: 3 functions: 2 silver (1 of them only up to a size bound), 1 stone, 0 not-stone\n");
+  EXPECT_EQ(s.substr(s.find("pork:")), "pork: 3 functions: 3 stone, 2 bronze, 2 silver (1 of them only up to a size bound), 0 not-stone\n");
 }
 
 // SLV-89: a function the prover gave no answer for is counted with its level,
@@ -142,8 +142,7 @@ TEST(TextReport, SummaryCountsTheFunctionsWithoutAnAnswer) {
   r.finish();
   std::string s = out.str();
   EXPECT_EQ(s.substr(s.find("pork:")),
-            "pork: 5 functions: 1 bronze (1 of them: no answer from the prover), 3 stone (2 of them: no answer from the "
-            "prover), 1 not-stone\n");
+            "pork: 5 functions: 4 stone, 1 bronze, 0 silver (no answer for 3), 1 not-stone\n");
 }
 
 TEST(TextReport, SummaryWithoutUnansweredFunctionsSaysNothingOfThem) {
@@ -505,8 +504,10 @@ TEST(TextReportColor, SummaryWithEmojisIsALevelALine) {
   r.finish();
   std::string s = out.str();
   std::string summary = s.substr(s.find("\U0001F437"));
-  EXPECT_EQ(summary, "\U0001F437 4 functions:\n" + second + " 2 " + green + "silver" + reset + "\n" + moai + " 1 " +
-                         green + "stone" + reset + "\n" + goblin + " 1 " + red + "not-stone" + reset + "\n");
+  // stone, bronze, silver: each counts the functions that reached it or a higher level
+  EXPECT_EQ(summary, "\U0001F437 4 functions:\n" + moai + " 3 " + green + "stone" + reset + "\n" + third + " 2 " +
+                         green + "bronze" + reset + "\n" + second + " 2 " + green + "silver" + reset + "\n" + goblin +
+                         " 1 " + red + "not-stone" + reset + "\n");
 }
 
 // Not-stone always stands in the summary, also 0; trusted only when there is one.
@@ -517,6 +518,23 @@ TEST(TextReport, SummaryAlwaysCountsNotStone) {
   r.function(fact(), pork::Verdict::stone());
   r.finish();
   EXPECT_EQ(out.str().substr(out.str().find("pork:")), "pork: 2 functions: 2 stone, 0 not-stone\n");
+}
+
+// The functions without an answer stand on the silver line: they might
+// still be silver.
+TEST(TextReport, SummaryNamesTheUnansweredOnTheSilverLine) {
+  std::ostringstream out, err;
+  pork::TextReport r(out, err);
+  auto silver = pork::Verdict::stone();
+  silver.kind = pork::Verdict::Kind::silver;
+  silver.sizeBound = 16;
+  r.function(fact(), silver);
+  r.function(fact(), notSilver("prover failed: t"));
+  r.function(fact(), pork::Verdict::trust());
+  r.finish();
+  EXPECT_EQ(out.str().substr(out.str().find("pork:")),
+            "pork: 3 functions: 2 stone, 2 bronze, 1 silver (1 of them only up to a size bound; no answer for 1 more), "
+            "1 trusted, 0 not-stone\n");
 }
 
 TEST(TextReportColor, SummaryWithVerdictEmojiLeavesOutTheWords) {
@@ -549,9 +567,10 @@ TEST(TextReportColor, SummaryCountsTheFunctionsWithoutAnAnswer) {
   r.function(fact(), pork::Verdict::stone());
   r.finish();
   std::string s = out.str();
-  EXPECT_EQ(s.substr(s.find("\U0001F437")), "\U0001F437 2 functions:\n" + third + " 1 " + green + "bronze" + reset +
-                                                " (1 of them: no answer from the prover)\n" + moai + " 1 " + green + "stone" + reset +
-                                                "\n" + goblin + " 0 " + red + "not-stone" + reset + "\n");
+  EXPECT_EQ(s.substr(s.find("\U0001F437")), "\U0001F437 2 functions:\n" + moai + " 2 " + green + "stone" + reset +
+                                                "\n" + third + " 1 " + green + "bronze" + reset + "\n" + second + " 0 " +
+                                                green + "silver" + reset + " (no answer for 1)\n" + goblin + " 0 " + red +
+                                                "not-stone" + reset + "\n");
 }
 
 // Help entries (docs/help/): a reason text that only one case gives names

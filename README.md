@@ -155,13 +155,17 @@ same effect as `never` unless `--color=always` is given. Redirected to a file
 or a pipe, the output is plain text whatever `--verdict` says, so scripts can
 read it as before.
 
-The last line on stdout counts the functions per highest level reached:
-`pork: 4 functions: 1 silver, 1 bronze, 1 stone, 1 not-stone`, with the
-words coloured as in the verdicts. A level no function reached is left out,
-except not-stone, which always stands there: `0 not-stone` is the news. A
-silver proof that holds only for inputs up to `--vector-bound` elements says
-`silver (up to 16 elements)`, and the summary says how many of the silver
-ones that is: `2 silver (1 of them only up to a size bound)` (SLV-128). A
+The last line on stdout counts, for each level, the functions that reached
+it or a higher one: a silver function is also bronze and stone, so
+`pork: 4 functions: 3 stone, 2 bronze, 1 silver, 1 not-stone` means three
+of the four are stone, two of those at least bronze, one silver. Trusted and
+not-stone are counted apart, so stone, trusted and not-stone add up to all
+the functions. The words are coloured as in the verdicts. A level no
+function reached is left out, except not-stone, which always stands there:
+`0 not-stone` is the news. A silver proof that holds only for inputs up to
+`--vector-bound` elements says `silver (up to 16 elements)`, and the summary
+says how many of the silver ones that is: `2 silver (1 of them only up to a
+size bound)` (SLV-128). A
 `std::vector` of integers that the proof only takes by reference and uses in
 place is proved for every size (SLV-130). With emojis it is one level a line under
 🐷, pork's own mark (as in `--version` and the overview in `--help`), each
@@ -169,19 +173,19 @@ with its emoji first:
 
 ```
 🐷 4 functions:
+🗿 3 stone
+🥉 2 bronze
 🥈 1 silver
-🥉 1 bronze
-🗿 1 stone
 👺 1 not-stone
 ```
 
 `--summary=no` leaves the summary out. It never starts with
 `file:line:column:`, so a script that reads the verdict lines does not see
-it. A function Silver got no answer for is not proved either way, so the
-summary counts those apart, with their level (`35 stone (21 of them: no
-answer from the prover)`), and names them last on stderr, out of all the
-functions (`21 of the 60 functions got no answer within the limits: …`),
-with 🚨 first when emojis are on.
+it. A function Silver got no answer for is not proved either way: it
+counts at the level it reached, and the silver count says how many more
+might be silver (`12 silver (no answer for 21 more)`). They are named last
+on stderr, out of all the functions (`21 of the 60 functions got no answer
+within the limits: …`), with 🚨 first when emojis are on.
 
 On a terminal pork shows how far it has come on one line of stderr
 (`pork: [3/9] files analysed, last src/a.cpp`, then the Silver proofs:
