@@ -1249,22 +1249,44 @@ lambda, a member function, one not translated) keeps the caller from
 silver. The runtime oracle counts an alarm in a function whose Stone
 verdict assumes a strict weak order as Silver's, as for an index.
 
-SLV-111  std::from_chars for an integer
+SLV-111  std::from_chars for an integer or a floating-point value
 `std::from_chars(s.data(), s.data() + s.size(), value)`, with value of an
 integer type (not bool, a character type or an enumeration) and the default
-base 10, s a local or parameter of type std::string or std::string_view
+base 10, or of a floating-point type and the default chars_format::general,
+s a local or parameter of type std::string or std::string_view
 that the function does not change (its type is const, or every use of it
 only reads), shall be translated without modelling the digits
 ([charconv.from.chars]): the result's ptr is s.data() + pos with an unknown
 pos in [0, s.size()]; ec is std::errc{}, invalid_argument or
 result_out_of_range, and invalid_argument exactly when pos is 0; value is
-unchanged unless ec is std::errc{}, and then unknown. Every result the
+unchanged unless ec is std::errc{}, and then unknown (for a floating-point
+type also an infinity or a NaN, which "inf" and "nan" give). Every result the
 standard allows fits, so a proof holds for all of them. The result's ptr
 may only be compared with == or != with s.data() or s.data() + k for the
 same s, when the result is held in a const variable or a structured binding
 of one (`const auto [end, ec] = ...`); the comparison is pos against k. Any
 other form of the call, or another use of ptr, is not translated (a reason
 that names std::from_chars or std::from_chars_result::ptr).
+
+SLV-135  std::to_chars into a std::array of char
+`std::to_chars(b.data(), b.data() + b.size(), value)` (or `b.data() + N`),
+with b a local std::array<char, N> (not a reference or a parameter), and
+value of an integer type (not bool, a character type or an enumeration) in
+the default base 10, or a float or double in the shortest form (no format
+argument), shall be translated without modelling the characters
+([charconv.to.chars]): on success ec is std::errc{} and ptr is b.data() +
+pos with pos in [1, min(N, L)], where L is the most characters the shortest
+form of the type has (the digits of its largest magnitude and a sign for an
+integer, 15 for float and 24 for double); otherwise, which is possible
+only when L > N, ec is value_too_large and ptr is b.data() + N. Every character of b is unknown after the call.
+The verdict shows `std::to_chars text unknown`. ec may be read; ptr only in
+`std::string(b.data(), ptr)` for the same b, when the result is held in a
+const variable or a structured binding of one, which is the string of the
+pos characters (not translated when min(N, L) is above --vector-bound +
+--vector-growth). Other forms, other types, a format or precision
+argument, and other uses of ptr are not translated (a reason that names
+std::to_chars or std::to_chars_result::ptr). A proof says nothing about
+the text itself.
 
 SLV-112  std::transform with one input sequence, std::tolower and std::toupper
 `std::transform(first, last, d_first, op)` over a std::vector or

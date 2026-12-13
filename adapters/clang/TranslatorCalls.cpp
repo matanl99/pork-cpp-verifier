@@ -7,6 +7,8 @@ namespace pork::ctranslate {
 
 Text Translator::member(const MemberExpr& m) {
   if (const auto* vd = dyn_cast<VarDecl>(m.getMemberDecl())) return constantVar(*vd);
+  if (toCharsResult(m.getBase()->getType()) && m.getMemberDecl()->getName() != "ec")
+    return fail("std::to_chars_result::ptr outside std::string(b.data(), ptr) of the array it wrote");
   if (fromCharsResult(m.getBase()->getType())) {
     if (m.getMemberDecl()->getName() != "ec")
       return fail("std::from_chars_result::ptr outside a comparison with the text it was parsed from");
@@ -460,6 +462,7 @@ Text Translator::call(const CallExpr& c) {
   const FunctionDecl* callee = c.getDirectCallee();
   if (callee == nullptr) return fail("indirect call");
   if (auto r = fromCharsCall(c, *callee)) return *r;
+  if (auto r = toCharsCall(c, *callee)) return *r;
   if (auto r = formatCall(c, *callee)) return *r;
   if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(&c); oc != nullptr && oc->getOperator() == OO_Call) {
     const auto* dr = dyn_cast<DeclRefExpr>(oc->getArg(0)->IgnoreParenImpCasts());
@@ -903,6 +906,9 @@ Text Translator::construct(const CXXConstructExpr& c) {
     if (stringSpec(spec) != nullptr && c.getNumArgs() >= 1 && viewSpec(c.getArg(0)->getType()) != nullptr &&
         (c.getNumArgs() == 1 || isa<CXXDefaultArgExpr>(c.getArg(1))))
       return stringFromView(c.getType(), c.getArg(0));
+    // SLV-135: std::string(b.data(), r.ptr) after std::to_chars into b.
+    if (stringSpec(spec) != nullptr)
+      if (std::optional<Text> written = toCharsString(c)) return *written;
     // SLV-47: basic_string(n, c) och vector(n, x): n kopior; vector(n): n
     // värdeinitierade element. Allokatorn som standardargument.
     if (std::optional<Text> filled = countConstruct(c, *spec)) return *filled;

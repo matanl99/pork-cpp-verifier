@@ -1169,6 +1169,15 @@ std::string Translator::optionalHelper(const std::string& structName) {
 // Värde av typen T i en optional<T>: skalärer castas (int -> long), structar inte.
 Text Translator::optionalPayload(const Expr* arg, QualType valueType) {
   if (optionalSpec(arg->getType())) return fail("std::optional converted from another std::optional");
+  // std::optional<std::variant<A, B>> from a B: the variant holding it
+  // ([optional.ctor]/23 constructs the value from the argument).
+  if (const auto* spec = variantSpec(valueType);
+      spec != nullptr && !ctx_.hasSameUnqualifiedType(arg->getType().getNonReferenceType(), valueType)) {
+    auto k = altIndex(*spec, arg->getType());
+    if (!k) return std::unexpected(k.error());
+    TRY(x, expr(arg));
+    return variantOf(*spec, *k, x);
+  }
   return convertedTo(arg, valueType);
 }
 

@@ -113,3 +113,26 @@ float scaled(Vec2 v) {
   k = 1e30F;  // fångsten är en kopia från när lambdan skapades
   return f(v.x) + f(v.y);
 }
+
+// A std::optional of a variant made from one of its alternatives holds the
+// variant with that alternative.
+// rules: SLV-25
+// expect: silver: assuming
+std::optional<Command> parsed_pass(int player, int receiver) {
+  if (player == receiver) return std::nullopt;
+  return PassTo{.player = player, .receiver = receiver};
+}
+// rules: SLV-25
+// expect: silver: assuming
+int receiver_of(int player, int receiver) {
+  const auto c = parsed_pass(player, receiver);
+  if (!c) return -1;
+  return std::get<PassTo>(*c).receiver;
+}
+// rules: SLV-25
+// expect: stone: not silver: precondition of 'std::get'
+int wrong_alternative(int player, int receiver) {
+  const auto c = parsed_pass(player, receiver);
+  if (!c) return -1;
+  return std::get<RunTo>(*c).player;
+}

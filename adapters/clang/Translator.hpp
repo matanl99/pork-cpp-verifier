@@ -650,6 +650,13 @@ class Translator {
   std::optional<Text> fromCharsCall(const CallExpr& c, const FunctionDecl& callee);
   std::optional<Text> fromCharsPtrCompare(const BinaryOperator& b);
   static const MemberExpr* ptrOfBinding(const Expr* e);
+  // std::to_chars into a local std::array<char, N>, [charconv.to.chars] (SLV-135).
+  static bool toCharsResult(QualType t);
+  static bool isToChars(const FunctionDecl& f);
+  std::optional<std::pair<const VarDecl*, std::uint64_t>> charArrayData(const Expr* e);
+  std::optional<std::uint64_t> toCharsLength(QualType value);
+  std::optional<Text> toCharsCall(const CallExpr& c, const FunctionDecl& callee);
+  std::optional<Text> toCharsString(const CXXConstructExpr& c);
   static const Expr* stripInit(const Expr* e);
 
   // In TranslatorCalls.cpp: members, unary operators, bytes, calls, construction, initialization.

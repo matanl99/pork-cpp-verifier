@@ -1,6 +1,7 @@
 // pork-args: --silver
 //
-// SLV-111: std::from_chars for an integer ([charconv.from.chars]) on the
+// SLV-111: std::from_chars for an integer or a floating-point value
+// ([charconv.from.chars]) on the
 // whole of a string or view, `std::from_chars(s.data(), s.data() +
 // s.size(), value)`. The digits are not modelled: the result is any one that
 // the standard allows. The cases below only prove if each part of that is
@@ -107,4 +108,31 @@ int mutable_result(const std::string& text) {
   int value = 0;
   std::from_chars_result r = std::from_chars(text.data(), text.data() + text.size(), value);
   return r.ptr == text.data() ? 0 : value;
+}
+
+// A float: the same model, and the value may be any float, an infinity or
+// a NaN included ("inf", "nan").
+// rules: SLV-111
+// expect: silver: assuming
+int float_unchanged_on_error(std::string_view word) {
+  float value = 7.0f;
+  const auto [end, ec] = std::from_chars(word.data(), word.data() + word.size(), value);
+  if (ec != std::errc{}) return value == 7.0f ? 1 : 100 / 0;
+  return end == word.data() + word.size() ? 2 : 3;
+}
+// rules: SLV-111
+// expect: stone: not silver: float-to-integer conversion out of range
+int float_to_int(std::string_view word) {
+  double value = 0;
+  const auto [end, ec] = std::from_chars(word.data(), word.data() + word.size(), value);
+  if (ec != std::errc{}) return 0;
+  return static_cast<int>(value);
+}
+// Another format than the default is not translated.
+// rules: SLV-111
+// expect: stone: not silver: cannot translate to C: std::from_chars other than
+int fixed_format(std::string_view word) {
+  double value = 0;
+  const auto [end, ec] = std::from_chars(word.data(), word.data() + word.size(), value, std::chars_format::fixed);
+  return ec == std::errc{} ? 1 : 0;
 }

@@ -642,9 +642,162 @@ Text Translator::constantVar(const VarDecl& vd) {
   return fail("variable '" + vd.getNameAsString() + "' is not a constant");
 }
 
+// from_chars_result, and to_chars_result (SLV-135), which has the same model.
 bool Translator::fromCharsResult(QualType t) {
   const auto* rd = t.getNonReferenceType()->getAsCXXRecordDecl();
-  return rd != nullptr && rd->getName() == "from_chars_result" && rd->isInStdNamespace();
+  return rd != nullptr && (rd->getName() == "from_chars_result" || rd->getName() == "to_chars_result") &&
+         rd->isInStdNamespace();
+}
+
+bool Translator::toCharsResult(QualType t) {
+  const auto* rd = t.getNonReferenceType()->getAsCXXRecordDecl();
+  return rd != nullptr && rd->getName() == "to_chars_result" && rd->isInStdNamespace();
+}
+
+bool Translator::isToChars(const FunctionDecl& f) {
+  return f.getIdentifier() != nullptr && f.getName() == "to_chars" && f.isInStdNamespace();
+}
+
+// `b.data()` of a local std::array<char, N> (not a reference): b and N.
+std::optional<std::pair<const VarDecl*, std::uint64_t>> Translator::charArrayData(const Expr* e) {
+  const auto* mc = dyn_cast<CXXMemberCallExpr>(peel(e));
+  if (mc == nullptr || mc->getNumArgs() != 0 || mc->getMethodDecl() == nullptr ||
+      mc->getMethodDecl()->getName() != "data")
+    return std::nullopt;
+  QualType ot = mc->getImplicitObjectArgument()->getType().getNonReferenceType().getCanonicalType();
+  const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(ot->getAsCXXRecordDecl());
+  if (spec == nullptr || spec->getName() != "array" || !spec->isInStdNamespace()) return std::nullopt;
+  const TemplateArgumentList& args = spec->getTemplateArgs();
+  if (args.size() != 2 || args[0].getKind() != TemplateArgument::Type ||
+      args[1].getKind() != TemplateArgument::Integral)
+    return std::nullopt;
+  QualType el = args[0].getAsType().getCanonicalType();
+  if (!el->isSpecificBuiltinType(BuiltinType::Char_S) && !el->isSpecificBuiltinType(BuiltinType::Char_U))
+    return std::nullopt;
+  const auto* dr = dyn_cast<DeclRefExpr>(peel(mc->getImplicitObjectArgument()));
+  const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+  if (vd == nullptr || !vd->hasLocalStorage() || vd->getType()->isReferenceType() || isa<ParmVarDecl>(vd))
+    return std::nullopt;
+  return std::pair{vd, args[1].getAsIntegral().getZExtValue()};
+}
+
+// The most characters std::to_chars writes for a value of the type in its
+// shortest form, base 10 ([charconv.to.chars]): the digits of the largest
+// magnitude and a sign; for float and double (IEEE binary32 and binary64)
+// a sign, 9 or 17 significant digits, a point and an exponent of at most 2
+// or 3 digits with its sign ("-1.17549435e-38", 15; 24). Nothing for
+// another floating type.
+std::optional<std::uint64_t> Translator::toCharsLength(QualType value) {
+  value = value.getCanonicalType().getUnqualifiedType();
+  if (value->isSpecificBuiltinType(BuiltinType::Float) && ctx_.getTypeSize(value) == 32) return 15;
+  if (value->isSpecificBuiltinType(BuiltinType::Double) && ctx_.getTypeSize(value) == 64) return 24;
+  if (!value->isIntegerType()) return std::nullopt;
+  unsigned bits = static_cast<unsigned>(ctx_.getTypeSize(value));
+  llvm::SmallString<48> digits;
+  if (value->isSignedIntegerType())
+    llvm::APInt::getSignedMinValue(bits).toString(digits, 10, true);
+  else
+    llvm::APInt::getMaxValue(bits).toString(digits, 10, false);
+  return digits.size();
+}
+
+// SLV-135: `std::to_chars(b.data(), b.data() + b.size(), value)` (or `+ N`),
+// b a local std::array<char, N>, value an integer (base 10) or a float or
+// double (the shortest form): the characters are not modelled. On success
+// ptr is b.data() + pos with pos in [1, min(N, length)] (toCharsLength);
+// otherwise, possible only when length > N, ec is value_too_large and ptr
+// is b.data() + N. b's characters are unknown after the call.
+std::optional<Text> Translator::toCharsCall(const CallExpr& c, const FunctionDecl& callee) {
+  if (!isToChars(callee)) return std::nullopt;
+  const char* form = "std::to_chars other than `std::to_chars(b.data(), b.data() + b.size(), value)` into a local "
+                     "std::array<char, N>, for an integer in base 10 or a float or double in the shortest form";
+  if (c.getNumArgs() < 3) return Text(fail(form));
+  for (unsigned i = 3; i < c.getNumArgs(); ++i)
+    if (!isa<CXXDefaultArgExpr>(c.getArg(i))) return Text(fail(form));
+  auto b = charArrayData(c.getArg(0));
+  if (!b) return Text(fail(form));
+  const auto* add = dyn_cast<BinaryOperator>(peel(c.getArg(1)));
+  if (add == nullptr || add->getOpcode() != BO_Add) return Text(fail(form));
+  auto end = charArrayData(add->getLHS());
+  if (!end || end->first != b->first) return Text(fail(form));
+  bool whole = false;
+  if (const auto* size = dyn_cast<CXXMemberCallExpr>(peel(add->getRHS()));
+      size != nullptr && size->getMethodDecl() != nullptr && size->getMethodDecl()->getName() == "size") {
+    const auto* dr = dyn_cast<DeclRefExpr>(peel(size->getImplicitObjectArgument()));
+    whole = dr != nullptr && dr->getDecl() == b->first;
+  } else if (std::optional<llvm::APSInt> k = add->getRHS()->getIntegerConstantExpr(ctx_)) {
+    whole = k->getZExtValue() == b->second;
+  }
+  if (!whole) return Text(fail(form));
+  QualType vt = c.getArg(2)->getType().getNonReferenceType().getUnqualifiedType();
+  if (vt->isBooleanType() || vt->isAnyCharacterType() || vt->isEnumeralType()) return Text(fail(form));
+  std::optional<std::uint64_t> length = toCharsLength(vt);
+  if (!length) return Text(fail(form));
+  auto tooLarge = errcValue(c, "value_too_large");
+  if (!tooLarge) return Text(fail("std::errc without value_too_large"));
+  TRY(rt, cType(c.getType()));
+  TRY(at, cType(b->first->getType()));
+  TRY(array, expr(cast<CXXMemberCallExpr>(peel(c.getArg(0)))->getImplicitObjectArgument()));
+  TRY(value, expr(c.getArg(2)));
+  const std::string n = std::to_string(b->second) + "ul";
+  const std::string most = std::to_string(std::min<std::uint64_t>(*length, b->second)) + "ul";
+  std::string k = std::to_string(++loops_);
+  std::string pos = "pork_tp" + k, ec = "pork_te" + k, v = "pork_tv" + k;
+  out_.assumptions.insert("std::to_chars text unknown");
+  // value_too_large only when the longest text does not fit
+  std::string failed = *length > b->second ? " || (" + ec + " == " + *tooLarge + " && " + pos + " == " + n + ")" : "";
+  return Text("({ __typeof__(" + value + ") " + v + " = " + value + "; (void)" + v + "; unsigned long " + pos +
+              " = " + nondet("unsigned long") + "; int " + ec + " = " + nondet("int") + "; __CPROVER_assume((" + ec +
+              " == 0 && " + pos + " >= 1ul && " + pos + " <= " + most + ")" + failed + "); " + array + " = " +
+              nondet(at) + "; (" + rt + "){" + pos + ", " + ec + "}; })");
+}
+
+// SLV-135: `std::string(b.data(), r.ptr)`, r the result of toCharsCall on
+// the same b held in a const variable or a structured binding of one: the
+// pos characters of b that it wrote. Nothing when the call has another form.
+std::optional<Text> Translator::toCharsString(const CXXConstructExpr& c) {
+  if (c.getNumArgs() < 2) return std::nullopt;
+  for (unsigned i = 2; i < c.getNumArgs(); ++i)
+    if (!isa<CXXDefaultArgExpr>(c.getArg(i))) return std::nullopt;
+  auto b = charArrayData(c.getArg(0));
+  if (!b) return std::nullopt;
+  const MemberExpr* m = dyn_cast<MemberExpr>(peel(c.getArg(1)));
+  if (m == nullptr || !toCharsResult(m->getBase()->getType())) {
+    const auto* dr = dyn_cast<DeclRefExpr>(peel(c.getArg(1)));
+    const auto* bd = dr != nullptr ? dyn_cast<BindingDecl>(dr->getDecl()) : nullptr;
+    m = bd != nullptr && bd->getBinding() != nullptr ? ptrOfBinding(bd->getBinding()) : nullptr;
+  }
+  if (m == nullptr || !toCharsResult(m->getBase()->getType()) || m->getMemberDecl()->getName() != "ptr")
+    return std::nullopt;
+  const char* form = "std::string(b.data(), r.ptr) other than with r the result of std::to_chars into b, held in a "
+                     "const variable";
+  const auto* dr = dyn_cast<DeclRefExpr>(peel(m->getBase()));
+  const auto* holder = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+  if (holder == nullptr || !holder->getType().isConstQualified() || holder->getInit() == nullptr)
+    return Text(fail(form));
+  const auto* call = dyn_cast<CallExpr>(stripInit(holder->getInit()));
+  const FunctionDecl* callee = call != nullptr ? call->getDirectCallee() : nullptr;
+  if (callee == nullptr || !isToChars(*callee) || call->getNumArgs() < 3) return Text(fail(form));
+  auto written = charArrayData(call->getArg(0));
+  if (!written || written->first != b->first) return Text(fail(form));
+  QualType vt = call->getArg(2)->getType().getNonReferenceType().getUnqualifiedType();
+  std::optional<std::uint64_t> length = toCharsLength(vt);
+  if (!length) return Text(fail(form));
+  std::uint64_t most = std::min<std::uint64_t>(*length, b->second);
+  if (most > capacity())
+    return Text(fail("std::string(b.data(), r.ptr) of up to " + std::to_string(most) +
+                     " characters, above --vector-bound + --vector-growth"));
+  TRY(st, cType(c.getType()));
+  TRY(z, zero(c.getType()));
+  TRY(r, expr(m->getBase()));
+  TRY(array, expr(cast<CXXMemberCallExpr>(peel(c.getArg(0)))->getImplicitObjectArgument()));
+  std::string t = "pork_ts" + std::to_string(++loops_);
+  std::string body = "({ " + st + " " + t + " = " + z + "; " + t + ".size = (" + r + ").pos; ";
+  // [1, most] by toCharsCall: no loop, one copy per possible character
+  for (std::uint64_t i = 0; i < most; ++i)
+    body += "if (" + std::to_string(i) + "ul < " + t + ".size) " + t + ".data[" + std::to_string(i) + "] = (" +
+            array + ").v[" + std::to_string(i) + "]; ";
+  return Text(body + t + "; })");
 }
 
 bool Translator::isFromChars(const FunctionDecl& f) {
@@ -726,10 +879,10 @@ const VarDecl* Translator::fromCharsText(const CallExpr& c) {
   const FunctionDecl* f = c.getDirectCallee();
   if (f == nullptr || !isFromChars(*f) || c.getNumArgs() < 3) return nullptr;
   for (unsigned i = 3; i < c.getNumArgs(); ++i)
-    if (!isa<CXXDefaultArgExpr>(c.getArg(i))) return nullptr;  // base 10 only
+    if (!isa<CXXDefaultArgExpr>(c.getArg(i))) return nullptr;  // base 10, or chars_format::general
   QualType vt = c.getArg(2)->getType().getNonReferenceType().getUnqualifiedType();
-  if (!vt->isIntegerType() || vt->isBooleanType() || vt->isAnyCharacterType() || vt->isEnumeralType())
-    return nullptr;
+  bool integer = vt->isIntegerType() && !vt->isBooleanType() && !vt->isAnyCharacterType() && !vt->isEnumeralType();
+  if (!integer && !vt->isRealFloatingType()) return nullptr;
   const VarDecl* s = dataOf(c.getArg(0));
   const Expr* k = nullptr;
   if (s == nullptr || dataPlus(c.getArg(1), k) != s || k == nullptr) return nullptr;
@@ -828,7 +981,7 @@ std::optional<Text> Translator::fromCharsCall(const CallExpr& c, const FunctionD
   const VarDecl* s = fromCharsText(c);
   if (s == nullptr)
     return Text(fail("std::from_chars other than `std::from_chars(s.data(), s.data() + s.size(), value)` for an "
-                     "integer, with s a string or view that the function does not change"));
+                     "integer or a floating-point value, with s a string or view that the function does not change"));
   auto inval = errcValue(c, "invalid_argument");
   auto range = errcValue(c, "result_out_of_range");
   if (!inval || !range) return Text(fail("std::errc without invalid_argument or result_out_of_range"));
