@@ -1305,6 +1305,18 @@ argument, and other uses of ptr are not translated (a reason that names
 std::to_chars or std::to_chars_result::ptr). A proof says nothing about
 the text itself.
 
+SLV-137  std::numeric_limits as constants
+A call of a static member function of std::numeric_limits<T> with T an
+arithmetic type (max(), min(), lowest(), epsilon(), round_error(),
+denorm_min(), ...) is a constant expression ([numeric.limits.members]) and
+shall be translated as its value, as clang evaluates it: an integer, or a
+finite float or double. An overflow check written with them
+(`a <= std::numeric_limits<int>::max() - b`) is then proved as with a
+literal. A value without such a constant (infinity(), quiet_NaN(),
+signaling_NaN(), a long double) stays a call of a trusted function
+without a contract. The static data members (digits, is_signed, ...) are
+constant variables already. The assumption `std::numeric_limits` stays.
+
 SLV-112  std::transform with one input sequence, std::tolower and std::toupper
 `std::transform(first, last, d_first, op)` over a std::vector or
 std::string with scalar elements, into one with scalar elements, shall be

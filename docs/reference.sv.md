@@ -835,6 +835,10 @@ Silver den en gång till med `!= 0` och sedan `> 0` på dem antaget vid ingånge
 förvillkoren håller negativ.
 Håller det första som lyckas står det sist i skälet: `(with PORK_PRE(parts > 0) the proof holds)`
 (SLV-133). Utlåtandet ändras inte.
+`std::numeric_limits<T>::max()`, `min()`, `lowest()`, `epsilon()` och de andra statiska
+funktionerna för ett aritmetiskt `T` är konstanter i beviset, så en överflödskontroll som
+`a <= std::numeric_limits<int>::max() - b` bevisas som med en siffra (SLV-137). `infinity()`,
+`quiet_NaN()` och `long double` förblir anrop utan kontrakt.
 Hur översättningen går till, och ESBMC som alternativ till CBMC: [docs/silver.md](silver.md).
 
 ## Krav (opt-in)

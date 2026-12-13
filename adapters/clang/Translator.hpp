@@ -650,6 +650,9 @@ class Translator {
   static std::optional<unsigned long> formatFixedLength(llvm::StringRef f);
   std::optional<Text> formatCall(const CallExpr& c, const FunctionDecl& callee);
   std::optional<Text> fromCharsCall(const CallExpr& c, const FunctionDecl& callee);
+  // std::numeric_limits<T>::max() and the other constexpr members, as
+  // constants (SLV-137).
+  std::optional<Text> limitsCall(const CallExpr& c, const FunctionDecl& callee);
   std::optional<Text> fromCharsPtrCompare(const BinaryOperator& b);
   static const MemberExpr* ptrOfBinding(const Expr* e);
   // std::to_chars into a local std::array<char, N>, [charconv.to.chars] (SLV-135).
