@@ -104,8 +104,9 @@ The first command reports:
 🗿 example.cpp:3:5: add: stone
 🥉 example.cpp:7:5: ratio: bronze
 🐷 2 functions:
+🗿 2 stone
 🥉 1 bronze
-🗿 1 stone
+👺 0 not-stone
 ```
 
 Both functions are Stone, and the result of `ratio` depends only on `x`, as
@@ -115,8 +116,10 @@ Both functions are Stone, and the result of `ratio` depends only on `x`, as
 🗿 example.cpp:3:5: add: stone: not silver: arithmetic overflow on signed + in a + b at example.cpp:4
 🥈 example.cpp:7:5: ratio: silver
 🐷 2 functions:
+🗿 2 stone
+🥉 1 bronze
 🥈 1 silver
-🗿 1 stone
+👺 0 not-stone
 ```
 
 The precondition rules out division by zero in `ratio`, but nothing limits
