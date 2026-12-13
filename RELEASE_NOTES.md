@@ -5,6 +5,17 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ## Unreleased
 
+### Report and documentation
+
+- **Help entries.** A reason that an entry in `docs/help/` explains names
+  it last on the line, `[HLP-SPAN-1]`, and in `--reasons-out` as
+  `"help"`; `pork --explain HLP-n` writes the entry. Ten entries for
+  common verdicts, and entries for the new tips and notes.
+- README: what each level aims for, the real output, and a legend of the
+  marks. New `docs/quick_start.md`, the way to write new code for Stone,
+  Bronze and Silver; `docs/provable_code.md` on induction and search
+  loops, speed and preconditions.
+
 ### Stone
 
 - A `std::span` member may take part in a self-assignment: `w = w` for a
@@ -143,6 +154,15 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   the program, with `operator==` and the program's `std::hash`
   specialization, is modelled as a string key is; a run-time error in
   the hash is found where the container is used (SLV-139).
+- A `PORK_PRE` part `a + c <= b` with unsigned values, which wraps
+  around, is tried as `a <= b && b - a >= c`; when that proves the
+  function, the reason says so (SLV-136).
+- When a caller's proof fails with a called function's `PORK_POST`, and
+  holds with its body instead, the reason says the postcondition says too
+  little (SLV-143).
+- A note on stderr for a loop whose step does nothing once a flag is
+  set but still runs every round: `if (!step(...)) break;` may be faster.
+  A note changes no verdict; `--hints=no` leaves it out (SLV-142).
 
 ## 0.12.0
 
