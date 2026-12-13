@@ -9,11 +9,16 @@ draws on the
 [SPARK assurance levels](https://docs.adacore.com/spark2014-docs/html/ug/en/usage_scenarios.html).
 Pork is not affiliated with AdaCore or the SPARK project.
 
-| Level | What Pork checks |
-|---|---|
-| **Pork Stone** | The function and its callees meet rules for the analyzable C++ subset, including initialization, side effects, aliasing, and lifetimes. [Specification](spec/1_stone.txt) |
-| **Pork Bronze** | A Stone function satisfies its declared data-flow requirements. Use `PORK_DEPENDS` to specify which inputs an output may depend on. [Specification](spec/3_bronze.txt) |
-| **Pork Silver** | Pork translates the function to C and checks for runtime errors such as division by zero, signed overflow, and out-of-bounds access. The proof depends on the translation, the function's preconditions, and any reported assumptions. A failed Bronze requirement or an execution that can exceed the unwinding limit prevents a Silver verdict. [Specification](spec/2_silver.txt) |
+| | Level | Aims for |
+|---|---|---|
+| 🗿 | **Stone** | Code you can reason about: every value initialized, side effects visible, no hidden aliasing, no dangling references. Memory safe except for bounds, which Silver proves. [Specification](spec/1_stone.txt) |
+| 🥉 | **Bronze** | Each output depends only on the inputs declared with `PORK_DEPENDS`. [Specification](spec/3_bronze.txt) |
+| 🥈 | **Silver** | No runtime errors (signed overflow, division by zero, out-of-bounds access) for any input that meets the preconditions, proved by a model checker. [Specification](spec/2_silver.txt) |
+
+Bronze and Silver require Stone, and a `PORK_DEPENDS` that does not hold
+prevents Silver too. A Silver proof rests on the translation to C, the
+function's preconditions and the assumptions the verdict lists. A proof that
+holds only up to a size bound says so in the verdict.
 
 What each verdict promises, and how that promise is tested, is described in
 [Verification confidence](docs/verification-confidence.md).
@@ -93,36 +98,62 @@ int ratio(int x, int log_level) {
 ./build/pork --silver example.cpp -- -std=c++20 -Iinclude
 ```
 
-The first command reports `add: stone` and `ratio: bronze`. Both functions
-are Stone, and the result of `ratio` depends only on `x`, as
-`PORK_DEPENDS_RESULT` requires. The second command reports `ratio: silver`:
-the precondition rules out division by zero. For `add` it reports
-`add: stone: not silver: arithmetic overflow on signed + in a + b`, because
-nothing limits the inputs. The exit status is still 0: a verdict only fails
-the run when the function carries a requirement such as `PORK_STONE` or
+The first command reports:
+
+```
+🗿 example.cpp:3:5: add: stone
+🥉 example.cpp:7:5: ratio: bronze
+🐷 2 functions:
+🥉 1 bronze
+🗿 1 stone
+```
+
+Both functions are Stone, and the result of `ratio` depends only on `x`, as
+`PORK_DEPENDS_RESULT` requires. The second command reports:
+
+```
+🗿 example.cpp:3:5: add: stone: not silver: arithmetic overflow on signed + in a + b at example.cpp:4
+🥈 example.cpp:7:5: ratio: silver
+🐷 2 functions:
+🥈 1 silver
+🗿 1 stone
+```
+
+The precondition rules out division by zero in `ratio`, but nothing limits
+the inputs of `add`. The exit status is still 0: a verdict only fails the
+run when the function carries a requirement such as `PORK_STONE` or
 `PORK_DEPENDS`.
 
-Change the return statement in `ratio` to `return 100 / x + log_level;` and run the
-first command again. Pork reports `ratio: stone: not bronze: the result
-depends on log_level, which PORK_DEPENDS does not allow` and exits with
-status 1.
+Change the return statement in `ratio` to `return 100 / x + log_level;` and
+run the first command again:
 
-On a terminal the verdict words are coloured and an emoji starts the line,
-before the place, so that the marks stand in one column: `🗿 a.cpp:3:5: f:
-stone`, `🥉 … f: bronze` and `🥈 … f: silver` in green, `👺 … f: not-stone`
-in red and `📦 … f: trusted` in yellow. The emoji shows the level reached,
-and a level that fell after it is bold (`🗿 … f: stone: not bronze: …`); ⏳
-after the first emoji (`🥉 ⏳ a.cpp:3:5: f: bronze: not silver: prover
-failed: …`) means the prover gave no answer (timeout, out of memory). On stderr `🛑 … error:`, `🔶 … warning:` and `💥 pork:` (pork
-itself stops). `--verdict=emoji` leaves out the verdict word (`🗿 … f:`,
-`👺 … f: reason`, `🔶 a.cpp:7:9: the condition has no effect`),
-`--verdict=word` leaves out the emojis, and `--verdict=both` (default) shows
-both. `--color=never` turns colour and emojis off and `--color=always` turns
-them on also when the output is not a terminal; stdout and stderr are
-decided each on its own. Setting `NO_COLOR`
-([no-color.org](https://no-color.org)) has the same effect as `never`
-unless `--color=always` is given. Redirected to a file or a pipe, the output
-is plain text whatever `--verdict` says, so scripts can read it as before.
+```
+🗿 example.cpp:7:5: ratio: stone: not bronze: the result depends on log_level, which PORK_DEPENDS does not allow
+```
+
+Pork exits with status 1.
+
+The mark first on each line shows what the function reached:
+
+| Mark | Means |
+|---|---|
+| 🗿 🥉 🥈 | the highest level reached, Stone, Bronze or Silver (green) |
+| 👺 | not Stone (red) |
+| 📦 | trusted: the body is not analysed (yellow) |
+| ⏳ | after the first mark: the prover gave no answer (timeout, out of memory) |
+| 🛑 🔶 💥 | on stderr: an error, a warning, pork itself stopped |
+| 🚨 | on stderr: the functions Silver got no answer for, listed last |
+| 🐷 | pork's own mark, before the summary |
+
+A level that fell after the one reached is bold (`🗿 … f: stone: not
+bronze: …`). `--verdict=emoji` leaves out the verdict word, `--verdict=word`
+leaves out the marks, and `--verdict=both` (default) shows both.
+`--color=never` turns colour and marks off and `--color=always` turns them on
+also when the output is not a terminal; stdout and stderr are decided each on
+its own. Setting `NO_COLOR` ([no-color.org](https://no-color.org)) has the
+same effect as `never` unless `--color=always` is given. Redirected to a file
+or a pipe, the output is plain text whatever `--verdict` says, so scripts can
+read it as before.
 
 The last line on stdout counts the functions per highest level reached:
 `pork: 4 functions: 1 silver, 1 bronze, 1 stone, 1 not-stone`, with the
