@@ -3,6 +3,11 @@
 The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 [`spec/`](spec/).
 
+## Unreleased
+
+- `PORK_POST` with a named result that the condition does not use no
+  longer gives a `-Wunused-parameter` warning, with clang or gcc.
+
 ## 0.13.0
 
 Changes since 0.12.0.
