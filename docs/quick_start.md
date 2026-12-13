@@ -179,6 +179,9 @@ write instead, with code before and after.
   `precondition of 'f'` after a call of `g` usually means that `g`'s
   postcondition says too little. Strengthen it there.
 - **`relies on the unproven postcondition of 'f'`** means: fix `f` first.
+- **Lengths and offsets from the input are checked at both ends.** A
+  length that is only checked from above lets a negative value through
+  ([provable_code.md, section 16](provable_code.md#16-lengths-from-data-you-do-not-trust)).
 - **A real error is a real error.** Unproved preconditions with wraparound,
   overflow on `a + b` and an index one past the end have all been found this
   way in code that passed its tests.

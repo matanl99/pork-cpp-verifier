@@ -469,6 +469,53 @@ such a value. Silver tries that form itself (SLV-136): when it proves the
 function, the reason ends with `(with PORK_PRE(k <= v.size() && v.size() - k
 >= 4) in place of k + 4 <= v.size(), which wraps around, the proof holds)`.
 
+## 16. Lengths from data you do not trust
+
+A parser reads a length from its input and then takes that many bytes. A
+check that only looks from above lets a negative length through, and the
+cast to `std::size_t` turns it into a huge count. Save this as `fields.cpp`:
+
+```cpp
+#include <pork/annotations.hpp>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <span>
+
+struct Cursor {
+  std::span<const std::byte> bytes;
+  std::size_t at = 0;
+};
+
+std::optional<std::span<const std::byte>> take(Cursor& c, std::int32_t len) {
+  PORK_PRE(c.at <= c.bytes.size() && c.bytes.size() <= 1000);
+  if (len > static_cast<std::int32_t>(c.bytes.size() - c.at)) return std::nullopt;
+  auto field = c.bytes.subspan(c.at, static_cast<std::size_t>(len));
+  c.at += static_cast<std::size_t>(len);
+  return field;
+}
+```
+
+`pork --silver --silver-counterexample fields.cpp` finds it and shows the
+input:
+
+```
+fields.cpp:12:43: take: stone: not silver: precondition of 'std::span::subspan': offset <= size() && count <= size() - offset at fields.cpp:15; assuming std::optional, std::span
+  counterexample (scalar inputs in Silver's model):
+    len = -2147483648
+```
+
+Check both ends, and the function is Silver (up to the model's size of the
+span):
+
+```cpp
+  if (len < 0 || len > static_cast<std::int32_t>(c.bytes.size() - c.at)) return std::nullopt;
+```
+
+Return `std::optional` for a malformed input rather than throwing: a `throw`
+that the input can reach is not Silver. The cursor may move on while
+`field` lives: `field` borrows the bytes, not the cursor (STN-193).
+
 ## What does not help yet
 
 - **Loops of other forms** still unroll completely. In the rugby turn,
