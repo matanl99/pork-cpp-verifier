@@ -461,6 +461,8 @@ class LoanChecker {
   const CXXRecordDecl* rootClass(const Root& r) const;
   static bool mayContainScalar(const CXXRecordDecl& rd, QualType t, int depth = 0);
   bool heldScalars(const Root& r, const Root& target) const;
+  bool holderOfViews(const Root& changed, const Root& loan) const;
+  bool viewsOnly(const CXXRecordDecl& rd, int depth = 0) const;
   void storeOutside(const std::vector<PlaceRef>& target, const std::vector<PlaceRef>& refs, const Stmt* at,
                     State& s, bool initializing = false);
   void initializer(const CXXCtorInitializer& init, State& s);

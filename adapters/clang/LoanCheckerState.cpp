@@ -807,6 +807,7 @@ bool LoanChecker::owned(const Place& p) {
 
 bool LoanChecker::mayInvalidate(const Place& changed, const Place& loan) {
   if (changed.root == loan.root) return invalidates(changed, loan);
+  if (holderOfViews(changed.root, loan.root)) return false;  // STN-193
   return mayAlias(changed.root, loan.root) && owned(loan);
 }
 

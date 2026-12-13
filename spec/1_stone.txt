@@ -2151,6 +2151,21 @@ std::string_view name; }`);
 for other arguments (given to an element's constructor, as in `emplace_back`)
 it is built only of std types. Otherwise such a call may write through them.
 
+STN-193  Changing an object that only holds views  [allows]
+A loan of what a reference parameter or `*this` holds in its loan fields
+(a view taken from a std::span or std::string_view member, also through a
+copy of the member: `auto s = t.cells.subspan(t.head, n);`) shall not be
+invalidated (STN-62 G2) by a change of that same object or of a field of it
+(`t.head += n;`, `t.cells = other;`, `t = T{};`), when the object's class
+has no base, no virtual function and only fields that are scalars, pointers
+that are not owning (STN-106), std::spans, std::basic_string_views, arrays of
+these, or classes of the same kind. Such an object owns no storage, so writing
+it frees nothing: the view still points at the same elements. An object with
+any other field (`std::vector`, `std::string`, a reference) keeps STN-62:
+`t.buf.push_back(c)` while a view of what t holds is used later is
+rejected, as is a change of another object that may own what the view
+points at.
+
 STN-95  References that survive insertion
 A loan of an element, or of what an element owns, that a local reference or
 pointer holds (`int& r = d.front();`, `int* p = &r;`; not a reference to an

@@ -894,6 +894,43 @@ bool LoanChecker::heldScalars(const Root& r, const Root& target) const {
   return true;
 }
 
+// STN-193: `changed` is the object outside the function (a reference
+// parameter or *this) whose loan fields hold `loan` (what it holds), and
+// its class has only scalar fields and std::span / std::basic_string_view
+// fields, also in nested classes and arrays. Such an object owns no storage,
+// so writing it, or a field of it, frees nothing: a view taken from one of
+// its views still points at the same elements.
+bool LoanChecker::holderOfViews(const Root& changed, const Root& loan) const {
+  if (!loan.held || loan.decl == nullptr || changed.held) return false;
+  bool same = loan.decl == &fd_ ? changed.kind == Root::self
+                                : changed.kind == Root::referent && changed.decl == loan.decl &&
+                                      isa<ParmVarDecl>(changed.decl);
+  const CXXRecordDecl* rd = same ? rootClass(changed) : nullptr;
+  return rd != nullptr && viewsOnly(*rd);
+}
+
+bool LoanChecker::viewsOnly(const CXXRecordDecl& rd, int depth) const {
+  if (depth > 8 || rd.isUnion() || rd.isLambda() || rd.getNumBases() != 0 || rd.isPolymorphic()) return false;
+  for (const FieldDecl* f : rd.fields()) {
+    QualType ft = f->getType().getCanonicalType();
+    while (const ArrayType* at = ft->getAsArrayTypeUnsafe()) ft = at->getElementType().getCanonicalType();
+    if (ft->isReferenceType() || ft->isMemberPointerType()) return false;
+    if (ft->isPointerType()) {
+      if (types_.owning(f)) return false;  // STN-106
+      continue;
+    }
+    if (ft->isScalarType()) continue;
+    const CXXRecordDecl* fr = ft->getAsCXXRecordDecl();
+    if (fr == nullptr) return false;
+    if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(fr)) {
+      std::string n = spec->getSpecializedTemplate()->getQualifiedNameAsString();
+      if (n == "std::span" || n == "std::basic_string_view") continue;
+    }
+    if (!fr->hasDefinition() || !viewsOnly(*fr->getDefinition(), depth + 1)) return false;
+  }
+  return true;
+}
+
 // `initializing`: en medlemsinitierare. Objektet finns inte före
 // konstruktorn, så bara lån rotade i *this kan vara självreferens.
 void LoanChecker::storeOutside(const std::vector<PlaceRef>& target, const std::vector<PlaceRef>& refs, const Stmt* at,
