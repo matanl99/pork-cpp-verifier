@@ -114,6 +114,8 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   vector has any size, in the function itself or in a function it calls:
   the error there is the reason, or the function is silver with no size
   bound. Before, the reason was that the line is never reached (SLV-130).
+- A reason names a call by its C++ name, `100 / zero_of(...)`, not by
+  the name of its value in the C program (SLV-107).
 
 ## 0.12.0
 
