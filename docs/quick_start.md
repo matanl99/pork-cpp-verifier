@@ -171,6 +171,10 @@ write instead, with code before and after.
   cannot meet. Do not remove `PORK_STONE` or `PORK_DEPENDS`. Do not raise
   `--unwind`, `--vector-bound` or the timeouts without asking. Each of these
   turns a finding into an unstated assumption.
+- **A verdict names the first finding of a proof.** `(+2 more)` counts
+  the others; `--silver-findings=all` lists each on a line of its own under
+  the verdict. Fix them together: a precondition that rules out one often
+  rules out the next.
 - **A finding in a caller may come from a weak contract in the callee.**
   `precondition of 'f'` after a call of `g` usually means that `g`'s
   postcondition says too little. Strengthen it there.
