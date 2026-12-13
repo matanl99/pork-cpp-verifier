@@ -30,6 +30,7 @@ int add_checked(int a, int b) {
 // The value is the real one: below min() is still an overflow.
 // rules: SLV-137
 // expect: stone: not silver: arithmetic overflow on signed - in
+// expect[esbmc]: stone: not silver: arithmetic overflow on signed - at 605_silver_numeric_limits.cpp:34
 int below_min(int a) { return std::numeric_limits<int>::min() - a; }
 
 // rules: SLV-137

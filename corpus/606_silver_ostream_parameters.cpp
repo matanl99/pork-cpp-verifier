@@ -32,12 +32,12 @@ struct Fraction {
 // function that inserts a Fraction.
 // rules: SLV-138
 // expect: stone: not silver: division by zero in f.num / f.den
-// expect[esbmc]: stone: not silver: division by zero
+// expect[esbmc]: stone: not silver: arithmetic overflow on signed / at 606_silver_ostream_parameters.cpp:36
 std::ostream& operator<<(std::ostream& out, const Fraction& f) { return out << f.num / f.den; }
 
 // rules: SLV-138
 // expect: stone: not silver: division by zero in f.num / f.den
-// expect[esbmc]: stone: not silver: division by zero
+// expect[esbmc]: stone: not silver: arithmetic overflow on signed / at 606_silver_ostream_parameters.cpp:36
 void show_fraction(const Fraction& f) { std::cout << f << '\n'; }
 
 // rules: SLV-138
