@@ -3199,6 +3199,9 @@ thread (STN-79). A call to, or a type from, std::thread, std::jthread,
 std::async or std::future that the trust file does not cover, outside the
 form STN-190 allows, is rejected
 with `threads are not supported (STN-169)`, not with a hint to trust it;
+std::thread and std::jthread so also as an element of a container, a
+template argument or a field (`std::vector<std::thread>&`: clearing it may
+destroy a joinable thread, which is std::terminate, [thread.thread.destr]);
 this reason comes before STN-79 for the same call. An OpenMP directive is
 rejected (STN-13; with `-fopenmp` it is a statement of its own, without it
 the pragma is ignored and the code is sequential).

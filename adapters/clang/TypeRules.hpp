@@ -554,6 +554,9 @@ class TypeRules {
     if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(&decl);
         spec != nullptr && streamTemplate(spec->getSpecializedTemplate()->getQualifiedNameAsString()))
       return valueReason;
+    // STN-169: a thread, also as an element or a field, behind a reference
+    // too; the reason says so, not what the library's fields are.
+    if (valueReason->find(threadsNotSupported) != std::string::npos) return valueReason;
     // STN-88: inte heller en objekttyp bakom en referens.
     if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(&decl);
         spec != nullptr && sharedOwnership(spec->getSpecializedTemplate()->getQualifiedNameAsString()))
@@ -903,6 +906,14 @@ class TypeRules {
       const CXXRecordDecl* k;
       ~Leave() { s.erase(k); }
     } leave{inProgress_, key};
+    // STN-169: std::thread and std::jthread are no templates, and their one
+    // field is an id: structurally a value. Anywhere (a container element,
+    // a field) destroying or replacing a joinable one is std::terminate.
+    // Only a trust file's `type std::thread` covers it.
+    if (std::string qn = decl.getQualifiedNameAsString();
+        (qn == "std::thread" || qn == "std::jthread") && !trust_.types.contains(qn) &&
+        decl.getASTContext().getSourceManager().isInSystemHeader(decl.getLocation()))
+      return std::string(threadsNotSupported);
     if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(&decl)) {
       std::string tmpl = withoutTemplateArgs(spec->getSpecializedTemplate()->getQualifiedNameAsString());
       // STN-71: en vy av en temporär array, aldrig en värdetyp (inte heller
