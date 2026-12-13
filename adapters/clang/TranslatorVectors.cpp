@@ -79,6 +79,10 @@ std::vector<std::string> Translator::divisorParams() {
               p != nullptr && p->getDeclContext() == &fd_ && p->getType()->isIntegerType() &&
               !p->getType()->isBooleanType() && !p->getType()->isEnumeralType()) {
             std::string n = varName(*p, p->getFunctionScopeIndex());
+            // SLV-133: the tip is C++ the program can write. An element of a
+            // parameter pack (`t_pork1` in C) has no name of its own there,
+            // and a PORK_PRE in a template holds for every instance.
+            if (n != p->getNameAsString()) continue;
             if (std::ranges::find(names, n) == names.end()) names.push_back(n);
           }
     }

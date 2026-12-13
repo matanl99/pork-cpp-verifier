@@ -85,4 +85,16 @@ int below_hundred(int total, int parts) {
   return total / parts;
 }
 
+// The elements of a parameter pack have no names of their own in C++ (in C
+// they are t_pork0, t_pork1, ...), and a PORK_PRE in a template holds for
+// every instance: no tip names them.
+// rules: SLV-133
+// expect: stone: not silver: division by zero in x / t_pork1 at 591_silver_precondition_tip.cpp:65 (+3 more)
+// expect[esbmc]: stone: not silver: arithmetic overflow on signed / at 591_silver_precondition_tip.cpp:65 (+3 more)
+template <class... T> int divide_all(int x, T... t) { return (x / ... / t); }
+// rules: SLV-133
+// expect: stone: not silver: division by zero in (x / t_pork1) / t_pork2 at 591_silver_precondition_tip.cpp:65
+// expect[esbmc]: stone: not silver: division by zero at 591_silver_precondition_tip.cpp:65
+int divide_some() { return divide_all(10, 2, 0); }
+
 }  // namespace pretip
