@@ -147,6 +147,15 @@ inline bool isProofProgram(std::string_view program) {
 inline std::string reachMacro(const std::string& cname) { return "PORK_REACH_" + cname; }
 // SLV-127: defined in the programs whose root (the function proved) is cname.
 inline std::string rootMacro(const std::string& cname) { return "PORK_ROOT_" + cname; }
+// A hint about the code, not about its safety (a `note:` on stderr), at a
+// place in the function's own file. It names its help entry.
+struct LineNote {
+  unsigned line = 0;
+  unsigned column = 0;
+  std::string text;
+  bool operator==(const LineNote&) const = default;
+};
+
 struct ReachPoint {
   unsigned line = 0;  // i C++-källan
   unsigned column = 0;
@@ -259,6 +268,9 @@ struct CFunction {
     std::string instead;
   };
   std::vector<WrapBound> wraps;
+  // HLP-FAST-BREAK-1: notes found while translating (an induction loop
+  // whose step does nothing once a flag is set).
+  std::vector<LineNote> notes;
   // Ärvda förvillkor (som SPARK:s Pre'Class): makronamn -> metod (usr) vars
   // gränssnittskontrakt gäller. Kärnan definierar makrot som kontraktets
   // __pre, eller som 1 om metoden saknar kontrakt.
@@ -510,6 +522,7 @@ struct Verdict {
 
   std::string modelInputs{};
   std::vector<ReachPoint> deadCode{};  // SLV-70: död kod som inte kan ge ett körtidsfel (varning)
+  std::vector<LineNote> notes{};       // hints about the code (note:), HLP-FAST-BREAK-1
   std::vector<std::string> flow{};  // --flow: härlett flöde för en Stone-funktion (ingen dom)
   std::vector<std::string> flowOracle{};  // --flow-oracle: beroendeoraklets utfall
   // Bronze (spec/3_bronze.txt): nullopt = inga flödeskrav, "" = kraven håller,

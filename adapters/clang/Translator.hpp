@@ -821,6 +821,7 @@ class Translator {
   Text orUnrolled(const std::string& proof, const Stmt& loop, bool rootOnly = false);
   Text inductionHavoc(const Induction& ind);
   Text inductionLoop(const Induction& ind, const std::string& at);
+  void fastBreakNote(const Induction& ind);
   Text inductionRange(const CXXForRangeStmt& rf, const Induction& ind, const std::string& at, const std::string& i,
                       const std::string& decl, const std::string& n);
 

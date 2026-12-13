@@ -182,6 +182,13 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
     for (const FunctionFacts* f : order) found.insert(f->warnings.begin(), f->warnings.end());
     for (const Warning& w : found) report.warning(w);
   }
+  {
+    std::set<Warning> notes;
+    for (const FunctionFacts* f : order)
+      for (const LineNote& n : verdict.at(f->usr).notes)
+        notes.insert({notesFile.contains(f->usr) ? notesFile.at(f->usr) : f->file, n.line, n.column, n.text});
+    for (const Warning& n : notes) report.note(n);
+  }
   for (const std::string& w : source.trustWarnings()) report.notice(w);  // STN-4
 
   int rc = ok;

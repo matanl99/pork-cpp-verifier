@@ -149,6 +149,9 @@ class IReport {
   virtual void strayRequirement(const StrayRequirement& s) = 0;
   // En varning (BRZ-7). Efter alla function(), före violation().
   virtual void warning(const Warning& w) = 0;
+  // A hint about the code, not about its safety (`note:`, a help entry).
+  // After the warnings.
+  virtual void note(const Warning& n) { (void)n; }
   // En varning utan plats i källan (trust-filen, STN-4).
   virtual void notice(const std::string&) {}
   // SLV-89: funktionerna (namn, en gång var) som inte fick något svar inom

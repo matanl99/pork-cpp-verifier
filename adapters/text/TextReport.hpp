@@ -85,6 +85,7 @@ class TextReport : public IReport {
   void violation(const FunctionFacts& f, const Verdict& v) override;
   void strayRequirement(const StrayRequirement& s) override;
   void warning(const Warning& w) override;
+  void note(const Warning& n) override;
   void notice(const std::string& message) override;
   void noAnswer(const std::vector<std::string>& names) override;
   // Skriver det som ska stå sist (sammanfattningen på out, noAnswer på err);

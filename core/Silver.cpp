@@ -1093,6 +1093,9 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
     v.deadCode.clear();
   }
 
+  // HLP-FAST-BREAK-1: the translation's notes, whatever the verdict.
+  for (const Job& job : work) job.verdict->notes = job.parts.front()->notes;
+
   // SLV-43: beviset visar att inget kast nås (också i anropade funktioner,
   // som antingen ingår i programmet eller själva är Silver): antagandet att
   // funktionen kan kasta gäller inte längre.

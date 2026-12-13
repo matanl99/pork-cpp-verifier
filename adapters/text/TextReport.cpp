@@ -305,6 +305,15 @@ void TextReport::warning(const Warning& w) {
   err_ << keyword(look, "warning:") << w.message << '\n';
 }
 
+// A hint (`a.cpp:12:5: note: ... [HLP-FAST-BREAK-1]`); none with --hints=no.
+void TextReport::note(const Warning& n) {
+  if (!hints_) return;
+  clearProgress();
+  Look look{colorErr_, style_};
+  where(err_, n.file, n.line, n.column);
+  err_ << keyword(look, "note:") << n.message << '\n';
+}
+
 // En varning från pork själv, utan plats (en trust-post utan verkan).
 void TextReport::notice(const std::string& message) {
   clearProgress();

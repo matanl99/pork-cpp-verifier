@@ -1388,7 +1388,58 @@ Text Translator::inductionHavoc(const Induction& ind) {
 // there: every later round is a jump. Otherwise the loop is over with the
 // state of the last round. The rounds terminate: k grows by M and stays
 // below size().
+// HLP-FAST-BREAK-1: a round that is a plain call of step (not `if
+// (!step(...)) break;`), where step's first statement after its contract
+// is `if (c) return ...;` with c reading the state it is given: once c
+// holds, every further round does nothing, but the loop still runs them.
+// A note, not a finding: the proof is not concerned, and whether it is
+// slow is the program's affair.
+void Translator::fastBreakNote(const Induction& ind) {
+  const Stmt* round = ind.round;
+  if (const auto* cs = dyn_cast_or_null<CompoundStmt>(round); cs != nullptr && cs->size() == 1) round = cs->body_front();
+  if (round == nullptr || isa<IfStmt>(round) || ind.step == nullptr) return;
+  const auto* body = dyn_cast_or_null<CompoundStmt>(ind.step->getBody());
+  if (body == nullptr) return;
+  const Stmt* first = nullptr;
+  for (const Stmt* s : body->body()) {
+    if (preCondition(s) != nullptr || postCondition(s) != nullptr || unchangedValue(s) != nullptr ||
+        flowRequirement(s) != nullptr || assertMacro(s, sm_, ctx_.getLangOpts()) ||
+        disabledAssert(s, sm_, ctx_.getLangOpts()))
+      continue;
+    first = s;
+    break;
+  }
+  const auto* is = dyn_cast_or_null<IfStmt>(first);
+  if (is == nullptr || is->getElse() != nullptr || is->getInit() != nullptr || is->getConditionVariable() != nullptr)
+    return;
+  const Stmt* then = is->getThen();
+  if (const auto* cs = dyn_cast<CompoundStmt>(then)) then = cs->size() == 1 ? cs->body_front() : nullptr;
+  if (!isa_and_nonnull<ReturnStmt>(then)) return;
+  // the condition reads the state: step's parameter for st, or one for a
+  // variable the round writes
+  std::set<const ParmVarDecl*> state(ind.writtenParams.begin(), ind.writtenParams.end());
+  if (ind.stateParam != nullptr) state.insert(ind.stateParam);
+  bool reads = false;
+  std::function<void(const Stmt*)> walk = [&](const Stmt* s) {
+    if (s == nullptr || reads) return;
+    if (const auto* d = dyn_cast<DeclRefExpr>(s))
+      if (const auto* p = dyn_cast<ParmVarDecl>(d->getDecl()); p != nullptr && state.contains(p)) reads = true;
+    for (const Stmt* k : s->children()) walk(k);
+  };
+  walk(is->getCond());
+  if (!reads) return;
+  PresumedLoc p = sm_.getPresumedLoc(sm_.getExpansionLoc(ind.call->getBeginLoc()));
+  if (p.isInvalid()) return;
+  std::string step = displayName(*ind.step);
+  LineNote n{p.getLine(), p.getColumn(),
+             "'" + step + "' does nothing once " + quotedSource(is->getCond()->getSourceRange()) +
+                 " holds, but the loop still runs every round; letting it return false then, with 'if (!" +
+                 step + "(...)) break;', may be faster [HLP-FAST-BREAK-1]"};
+  if (std::ranges::find(out_.notes, n) == out_.notes.end()) out_.notes.push_back(n);
+}
+
 Text Translator::inductionLoop(const Induction& ind, const std::string& at) {
+  fastBreakNote(ind);
   TRY(init, stmt(ind.init));
   TRY(c, expr(ind.cond));
   TRY(incText, expr(ind.inc));
@@ -1435,6 +1486,7 @@ Text Translator::inductionLoop(const Induction& ind, const std::string& at) {
 // round the invariant shall hold for the next element.
 Text Translator::inductionRange(const CXXForRangeStmt& rf, const Induction& ind, const std::string& at, const std::string& i,
                     const std::string& decl, const std::string& n) {
+  fastBreakNote(ind);
   TRY(b, branch(rf.getBody()));
   TRY(call, expr(ind.call));
   std::string fn = cFunctionName(*ind.step);

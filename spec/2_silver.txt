@@ -1732,6 +1732,19 @@ and no tip is given when the preconditions are only inherited ones. A
 comparison whose operands are signed is not tried: there the addition's
 overflow is a finding of its own.
 
+SLV-142  A note: a loop that runs on when its step does nothing  [test: TextReport.NoteGoesToErrAtItsPlace]
+When a loop proved by induction (SLV-125) has a round that is a plain call
+of its step function (not `if (!step(...)) break;` or return), and the
+step's first statement after its contract is `if (c) return ...;` with c
+reading the state the round passes it (the parameter for st, or one for a
+variable the round writes), Silver shall write a note on stderr at the
+call: `note: 'step' does nothing once 'c' holds, but the loop still runs
+every round; letting it return false then, with 'if (!step(...)) break;',
+may be faster [HLP-FAST-BREAK-1]`. Once c holds, the rest of the rounds do
+nothing. A note, not a finding: it changes no verdict and no exit status,
+whatever the verdict, and --hints=no leaves it out. It is written once per
+place.
+
 SLV-134  Iterators of a std::array
 A local variable that is an iterator of a std::array<T, N> with N > 0 (a
 pointer, which Stone lets step as an iterator, STN-39) shall be an index

@@ -80,3 +80,35 @@ int last_of_fixed(std::span<const int> s, std::size_t off, std::size_t len) {
   PORK_PRE(len > 0 && off <= s.size() && s.size() - off >= len);
   return s[off + len - 1];
 }
+
+struct Scan {
+  bool done;
+  std::uint32_t count;
+};
+
+// rules: SLV-125
+// expect: silver: assuming
+void scan_block(std::size_t k, std::span<const std::uint8_t, 4> block, Scan& s) {
+  PORK_PRE(k <= kMax && s.count <= k);
+  PORK_POST(void, s.count <= k + 4);
+  if (s.done) return;
+  for (std::uint8_t b : block) {
+    if (b == 0) {
+      s.done = true;
+      return;
+    }
+    s.count += 1;
+  }
+}
+
+// Silver, with a note on stderr at the call.
+// help: HLP-FAST-BREAK-1 (not named)
+// rules: SLV-142
+// expect: silver: assuming
+std::uint32_t length_of(std::span<const std::uint8_t> in) {
+  PORK_PRE(in.size() <= kMax);
+  Scan s{false, 0};
+  // expect-note: 'scan_block' does nothing once 's.done' holds
+  for (std::size_t k = 0; k + 4 <= in.size(); k += 4) scan_block(k, in.subspan(k).first<4>(), s);
+  return s.count;
+}

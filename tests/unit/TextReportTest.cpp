@@ -606,3 +606,17 @@ TEST(TextReport, ReasonsFileNamesTheHelpEntry) {
   EXPECT_EQ(pork::describeReason("pointer arithmetic or ordering: ++").help, "HLP-SPAN-1");
   EXPECT_EQ(pork::describeReason("calls non-stone 'g'").help, "");
 }
+
+// SLV-142: a note is a hint on stderr at its place; --hints=no leaves it out.
+TEST(TextReport, NoteGoesToErrAtItsPlace) {
+  std::ostringstream out, err;
+  pork::TextReport r(out, err);
+  r.note({"a.cpp", 12, 5, "'step' does nothing once 's.done' holds [HLP-FAST-BREAK-1]"});
+  EXPECT_EQ(out.str(), "");
+  EXPECT_EQ(err.str(), "a.cpp:12:5: note: 'step' does nothing once 's.done' holds [HLP-FAST-BREAK-1]\n");
+  std::ostringstream out2, err2;
+  pork::TextReport q(out2, err2);
+  q.setHints(false);
+  q.note({"a.cpp", 12, 5, "'step' does nothing once 's.done' holds [HLP-FAST-BREAK-1]"});
+  EXPECT_EQ(err2.str(), "");
+}

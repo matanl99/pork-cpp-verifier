@@ -3,6 +3,8 @@
 
     check_help.py <pork> <repo> <case> ... [--all] [--without-case HLP-n ...]
 
+A quote `note: …` is a note on stderr (`a.cpp:3:5: note: … [HLP-X]`): it is
+checked against the notes the cases give that name the entry.
 A case is a corpus file whose functions carry a line `// help: HLP-X` (the
 verdict names the entry, ` [… HLP-X …]` last on the line), `// help: HLP-X
 (not named)` (the entry quotes the verdict, but the line names no entry) or
@@ -25,7 +27,8 @@ import check_corpus as cc  # noqa: E402
 MARK = re.compile(r"^\s*// help: (none|HLP-[A-Z-]+-\d+)( \(not named\))?\s*$")
 LINE = re.compile(r"^(.*?):(\d+):(\d+): (.+?): (.*)$")
 NAMED = re.compile(r" \[(HLP-[A-Z0-9-]+(?:, HLP-[A-Z0-9-]+)*)\]$")
-VERDICT = ("not-stone: ", "not bronze: ", "not silver: ")
+VERDICT = ("not-stone: ", "not bronze: ", "not silver: ", "note: ")
+NOTE = re.compile(r"^(.*?):(\d+):(\d+): note: (.+ \[(HLP-[A-Z0-9-]+)\])$")
 
 
 def quotes(entry):
@@ -82,6 +85,7 @@ def main():
     entries = {e.stem: e for e in sorted((repo / "docs" / "help").glob("HLP-*.md"))}
     failures = []
     lines_for = {}  # entry -> the verdict lines of the functions marked for it
+    notes_for = {}  # entry -> the notes that name it
     for case in cases:
         files = cc.case_files(case)
         extra = cc.extra_args(files)
@@ -89,6 +93,9 @@ def main():
         if "--silver" in extra:
             cmd = [*cc.memory_cap(), *cmd]
         proc = cc.pork_cache.run(cmd)
+        for line in proc.stderr.splitlines():
+            if m := NOTE.match(line):
+                notes_for.setdefault(m.group(5), []).append("note: " + m.group(4))
         by_line = {}
         for line in proc.stdout.splitlines():
             if (m := LINE.match(line)) and Path(m.group(1)).resolve() == case.resolve():
@@ -114,12 +121,13 @@ def main():
         if qs is None:
             failures.append(f"{path.name}: no \"When you see it\" section")
             continue
-        if name not in lines_for:
+        if name not in lines_for and name not in notes_for:
             if want_all and name not in without:
                 failures.append(f"{path.name}: no case is marked `// help: {name}`")
             continue
         for q in qs:
-            if not any(has_pieces(line, q) for line in lines_for[name]):
+            where = notes_for.get(name, []) if q[0].startswith("note: ") else lines_for.get(name, [])
+            if not any(has_pieces(line, q) for line in where):
                 failures.append(f"{path.name}: the quote `{' … '.join(q)}` is on no line marked for it")
 
     for f in failures:

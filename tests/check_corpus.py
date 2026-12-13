@@ -32,6 +32,8 @@ fel men beskriver det olika:
                                       för ett krav utanför en funktionskropp: raden före kravet
     // expect-warning: <meddelande>      varning på raden under (BRZ-7, t.ex. "the condition has no effect"; SLV-70);
                                       också inuti en funktionskropp
+    // expect-note: <delsträng>          porks not (en hjälppost, `note: ... [HLP-…]` på stderr) på raden under;
+                                      en not som inget expect-note väntar fäller fallet
 
 Kontrakt för betrodda funktioner (Silver): `NN_namn.contracts.c` bredvid fallet
 (`contracts.c` i en katalog), skickas som `--contracts`.
@@ -84,12 +86,15 @@ EXPECT = re.compile(
     r"//\s*expect(?:\[(\w+)\])?:\s*(?:(?!(?:silver|bronze|stone|not-stone|trusted)\b)(.+?):\s+)?(silver|bronze|stone|not-stone|trusted)(?::\s*(.+?))?\s*$")
 EXPECT_VIOLATION = re.compile(r"//\s*expect-violation(?::\s*(\S+))?\s*$")
 EXPECT_WARNING = re.compile(r"//\s*expect-warning:\s*(.+?)\s*$")
+EXPECT_NOTE = re.compile(r"//\s*expect-note:\s*(.+?)\s*$")
 # Ett fel som stoppar körningen (STN-173: en trust-rad som typen bryter mot):
 # pork slutar med 2 och skriver `fil:rad:kol: error: ...` för raden under.
 EXPECT_ERROR = re.compile(r"//\s*expect-error:\s*(.+?)\s*$")
 ERROR = re.compile(r"^(.*):(\d+):(\d+): error: (.+?)$")
 # porks egna varningar (BRZ-7, SLV-70); clangs slutar med [-W...] och räknas inte.
 WARNING = re.compile(r"^(.*):(\d+):(\d+): warning: (.+?)$")
+# pork's own notes name a help entry; clang's notes (after its diagnostics) do not
+NOTE = re.compile(r"^(.*):(\d+):(\d+): note: (.+ \[HLP-[A-Z0-9-]+\])$")
 CLANG_WARNING = re.compile(r"\[-W[^\]]*\]$")
 # Sammanfattningen sist på stdout (`pork: 4 functions: 1 silver, 3 stone`).
 SUMMARY = re.compile(r"^pork: (\d+) functions?: (.*)$")
@@ -122,6 +127,22 @@ def error_expectations(files):
             for p in pending:
                 out.add((f.resolve(), n, p))
             pending = []
+    return out
+
+
+def note_expectations(files):
+    """(fil, rad) -> [delsträng] för `// expect-note:` (raden under, som
+    expect-warning)."""
+    out = {}
+    for f in files:
+        pending = []
+        for n, line in enumerate(f.read_text().splitlines(), start=1):
+            if m := EXPECT_NOTE.search(line):
+                pending.append(m.group(1))
+                continue
+            if pending and not line.strip().startswith("//"):
+                out.setdefault((f.resolve(), n), []).extend(pending)
+                pending = []
     return out
 
 
@@ -474,6 +495,21 @@ def run_case(pork, case, files, extra, prover):
                 errors.append(f"unexpected warning: {line}")
     for key in warnings - got_w:
         errors.append(f"no warning at {key[0]}:{key[1]}: {key[2]}")
+
+    want_n = note_expectations([*files, *header_files(case)])
+    got_n = set()
+    for line in proc.stderr.splitlines():
+        if not (m := NOTE.match(line)):
+            continue
+        where = (Path(m.group(1)).resolve(), int(m.group(2)))
+        hit = [s for s in want_n.get(where, []) if s in m.group(4)]
+        if not hit:
+            errors.append(f"unexpected note: {line}")
+        got_n.update((*where, s) for s in hit)
+    for where, subs in want_n.items():
+        for s in subs:
+            if (*where, s) not in got_n:
+                errors.append(f"no note at {where[0]}:{where[1]}: {s}")
     return errors
 
 
