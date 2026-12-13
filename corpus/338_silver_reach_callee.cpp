@@ -18,7 +18,7 @@ int helper(const std::vector<int>& v) {
 }
 
 // rules: SLV-52, SLV-130
-// expect: stone: not silver: division by zero in 100 / 
+// expect: stone: not silver: division by zero in 100 / helper(...) at 338_silver_reach_callee.cpp:23
 // expect[esbmc]: stone: not silver: division by zero at 338_silver_reach_callee.cpp:
 int via_helper(const std::vector<int>& v) { return 100 / helper(v); }
 
@@ -31,7 +31,7 @@ int by_count(unsigned long n) {
 }
 
 // rules: SLV-52, SLV-130
-// expect: stone: not silver: division by zero in 100 / 
+// expect: stone: not silver: division by zero in 100 / by_count(...) at 338_silver_reach_callee.cpp:36
 // expect[esbmc]: stone: not silver: division by zero at 338_silver_reach_callee.cpp:
 int via_count(const std::vector<int>& v) { return 100 / by_count(v.size()); }
 

@@ -34,7 +34,7 @@ int helper(const std::vector<int>& v) {
 }
 
 // rules: SLV-52, SLV-88, SLV-130
-// expect: stone: not silver: division by zero in 100 / 
+// expect: stone: not silver: division by zero in 100 / helper(...) at 423_silver_reach_callee_fuzz.cpp:39
 // expect[esbmc]: stone: not silver: division by zero at 423_silver_reach_callee_fuzz.cpp:
 int via_helper(const std::vector<int>& v) { return 100 / helper(v); }
 

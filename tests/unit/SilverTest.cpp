@@ -83,6 +83,16 @@ TEST(Silver, FailureKeepsStoneWithReasonAndLocation) {
   EXPECT_EQ(v.reason, "overflow in a + b at x.cpp:7 (+1 more)");
 }
 
+// SLV-107: cbmc names a call's value by the called function's C name; the
+// reason names the C++ call. A longer name is not a function of the program.
+TEST(Silver, ReasonNamesTheCallNotItsCValue) {
+  Fixture r;
+  r.prover.answer = std::vector<ProofFailure>{
+      {"division by zero in 100 / (return_value_c_b + return_value_c_bx)", "/src/x.cpp", 7, ""}};
+  run(r, {fn("a", {"b"}), fn("b")});
+  EXPECT_EQ(r.verdicts.at("usr:a").reason, "division by zero in 100 / (b(...) + return_value_c_bx) at x.cpp:7");
+}
+
 TEST(Silver, IndexOutOfRangeTipsAt) {
   Fixture r;
   r.prover.answer = std::vector<ProofFailure>{

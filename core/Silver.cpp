@@ -185,16 +185,18 @@ std::string failedText(const ProverError& e, const std::string& where = "") {
 // progress: after each program (done of the programs that are proved here).
 // The translation renames C++ names that are keywords in C (`restrict` is
 // `restrict_pork` in the program): a finding says the C++ name again.
-std::string cxxNames(std::string d) {
-  for (const char* w : {"restrict", "typeof_unqual", "typeof"}) {
-    const std::string c = std::string(w) + "_pork";
-    for (std::size_t at = d.find(c); at != std::string::npos; at = d.find(c, at)) {
-      auto word = [&](std::size_t k) { return std::isalnum(static_cast<unsigned char>(d[k])) || d[k] == '_'; };
-      bool alone = (at == 0 || !word(at - 1)) && (at + c.size() == d.size() || !word(at + c.size()));
-      if (alone) d.replace(at, c.size(), w);
-      at += alone ? std::string(w).size() : c.size();
-    }
+// Replaces the word c (not part of a longer name) by w everywhere in d.
+void replaceWord(std::string& d, const std::string& c, const std::string& w) {
+  auto word = [&](std::size_t k) { return std::isalnum(static_cast<unsigned char>(d[k])) || d[k] == '_'; };
+  for (std::size_t at = d.find(c); at != std::string::npos; at = d.find(c, at)) {
+    bool alone = (at == 0 || !word(at - 1)) && (at + c.size() == d.size() || !word(at + c.size()));
+    if (alone) d.replace(at, c.size(), w);
+    at += alone ? w.size() : c.size();
   }
+}
+
+std::string cxxNames(std::string d) {
+  for (const char* w : {"restrict", "typeof_unqual", "typeof"}) replaceWord(d, std::string(w) + "_pork", w);
   return d;
 }
 
@@ -1079,6 +1081,16 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
   for (const Job& job : work)
     if (job.verdict->kind == Verdict::Kind::silver)
       std::erase_if(job.verdict->assumptions, [](const std::string& a) { return a.starts_with("throws "); });
+
+  // SLV-107: cbmc names the value that a called function returns by the
+  // function's C name (`100 / return_value_f_zero_of_c69618ed`); the reason
+  // names the C++ call instead (`100 / zero_of(...)`).
+  std::vector<std::pair<std::string, std::string>> calls;
+  for (const auto& [usr, g] : facts)
+    if (g.c && *g.c && !(*g.c)->name.empty()) calls.emplace_back("return_value_" + (*g.c)->name, g.name + "(...)");
+  for (const Job& job : work)
+    if (job.verdict->reason.find("return_value_") != std::string::npos)
+      for (const auto& [c, cxx] : calls) replaceWord(job.verdict->reason, c, cxx);
 }
 
 namespace {
