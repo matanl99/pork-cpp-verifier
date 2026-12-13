@@ -63,6 +63,13 @@ names a rule (`STN-62`, `SLV-125`) points to `spec/1_stone.txt`,
   pointers, no unions.
 - **Fixed sizes where the problem has them.** A table of 256 entries is a
   `std::array<T, 256>`, not a vector. A fixed size keeps proofs small.
+- **A value that may be missing is `std::optional<T>`, not a sentinel.** A
+  `-1` or `0` for "not found" looks like a real value: Silver then reports
+  the error where the value is used, such as an index out of range, far from
+  where it came from. With `std::optional` the signature says where a value
+  may be missing, and Silver reports every `*o`, `o->` and `o.value()`
+  without a check as `has_value()` at that line
+  ([HLP-OPTIONAL-1](help/HLP-OPTIONAL-1.md)).
 - **Large inputs as `std::span<const std::uint8_t>`.** A span that the hot
   loop takes in parts is proved for every size. A vector is proved only up
   to `--vector-bound` (provable_code.md, "What does not help yet").
