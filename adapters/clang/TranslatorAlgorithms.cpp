@@ -1313,6 +1313,57 @@ std::optional<std::string> Translator::viewInInput(QualType t, const std::string
   return out + "#endif\n";
 }
 
+// SLV-19: the invariants of the objects inside an object of type t (not
+// its own): in its fields, the elements of a std::array or std::vector, the
+// value of an engaged std::optional, at any depth. A C condition ("" when
+// there are none); `types` gets the names of the types whose invariants it
+// calls. The elements of a vector are those below its size.
+std::string Translator::nestedInvariants(QualType t, const std::string& value, std::set<std::string>& types,
+                                         unsigned depth) {
+  if (depth > 8) return "";
+  t = t.getNonReferenceType().getCanonicalType().getUnqualifiedType();
+  // the object itself, at a deeper level
+  auto whole = [&](QualType et, const std::string& v) {
+    std::string out;
+    if (const CXXMethodDecl* inv = invariantOf(et); inv != nullptr && !invariantHelper(*inv, fd_)) {
+      out_.contractCallees.insert(usrOf(*inv));
+      types.insert(inv->getParent()->getQualifiedNameAsString());
+      out = cFunctionName(*inv) + "(" + (constSelfPointer(*inv) ? "&(" + v + ")" : v) + ")";
+    }
+    std::string inner = nestedInvariants(et, v, types, depth + 1);
+    if (inner.empty()) return out;
+    return out.empty() ? inner : out + " && " + inner;
+  };
+  auto each = [&](QualType et, const std::string& data, const std::string& n) {
+    std::string k = "pork_i" + std::to_string(++loops_);
+    std::string inner = whole(et, data + "[" + k + "]");
+    if (inner.empty()) return std::string();
+    return "({ _Bool pork_ok = 1; for (unsigned long " + k + " = 0; pork_ok && " + k + " < " + n + "; ++" + k +
+           ") pork_ok = " + inner + "; pork_ok; })";
+  };
+  if (const auto* at = ownedArray(t))
+    return each(at->getElementType(), "(" + value + ").v", llvm::toString(at->getSize(), 10, false) + "ul");
+  const auto* rd = t->getAsCXXRecordDecl();
+  if (rd == nullptr || !rd->hasDefinition()) return "";
+  if (const auto* spec = optionalSpec(rd)) {
+    std::string inner = whole(optionalValue(*spec), "(" + value + ").v");
+    return inner.empty() ? "" : "(!(" + value + ").has || " + inner + ")";
+  }
+  if (const auto* spec = sequenceSpec(rd)) {
+    auto et = cType(optionalValue(*spec));
+    if (!et) return "";
+    return each(optionalValue(*spec), "((" + *et + " *)(" + value + ").data)", "(" + value + ").size");
+  }
+  if (sm_.isInSystemHeader(rd->getLocation())) return "";
+  std::string out;
+  for (const FieldDecl* f : allFields(*rd->getDefinition())) {
+    if (f->getType()->isReferenceType() || owning_.owning(f)) continue;
+    std::string inner = whole(f->getType(), "(" + value + ")." + f->getNameAsString());
+    if (!inner.empty()) out += (out.empty() ? "" : " && ") + inner;
+  }
+  return out;
+}
+
 // Antaganden om godtyckliga indata: flyttal ändliga, enums inom sitt intervall.
 std::string Translator::assumeValid(QualType t, const std::string& path) {
   t = t.getCanonicalType();

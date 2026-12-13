@@ -145,6 +145,15 @@ PORK_PRE and checked before PORK_POST, so that a contract may call a method
 on the object. In a class template the invariant shall hold for every
 specialization the program has, also when nothing in the program calls
 pork_invariant (which C++ would then leave uninstantiated).
+The same holds for every object of a type with an invariant inside such a
+value, at any depth: in a field, an element of a std::array, an element of
+a std::vector below its size, and the value of an engaged std::optional.
+They are assumed on entry and checked on exit with the value that holds
+them (`invariant of 'T' inside 'p' on entry to 'f'`, `... on exit from
+'f'`; `*this` and `the result` for the object and the result), so a write
+to a field, an element or an optional's value that breaks one is found
+where the function hands the value back. Elements of other containers
+(maps, std::deque, std::list) are neither assumed nor checked.
 
 SLV-20  Satisfiable preconditions
 If no input satisfies the preconditions and invariants together, the

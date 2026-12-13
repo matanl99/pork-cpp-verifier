@@ -231,8 +231,22 @@ class InputReads : public DynamicRecursiveASTVisitor {
     }
   }
 
-  void invariantsOf(QualType t) {
+  // SLV-19: also the invariants of the objects inside (fields, elements)
+  void invariantsOf(QualType t, unsigned depth = 0) {
+    if (t.isNull() || depth > 8) return;
+    t = t.getNonReferenceType().getCanonicalType().getUnqualifiedType();
+    if (const auto* a = dyn_cast<ArrayType>(t.getTypePtr())) return invariantsOf(a->getElementType(), depth + 1);
     if (const CXXMethodDecl* inv = invariantOf(t)) function(inv);
+    const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+    if (rd == nullptr || !rd->hasDefinition()) return;
+    rd = rd->getDefinition();
+    if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd); spec != nullptr && sm_.isInSystemHeader(rd->getLocation())) {
+      for (QualType a : typeArguments(*spec)) invariantsOf(a, depth + 1);
+      return;
+    }
+    if (sm_.isInSystemHeader(rd->getLocation())) return;
+    for (const FieldDecl* f : rd->fields())
+      if (!f->getType()->isReferenceType()) invariantsOf(f->getType(), depth + 1);
   }
 
   const SourceManager& sm_;
@@ -597,6 +611,7 @@ class Translator {
   Text zero(QualType t);
   std::optional<std::string> viewInInput(QualType t, const std::string& path);
   std::string assumeValid(QualType t, const std::string& path);
+  std::string nestedInvariants(QualType t, const std::string& value, std::set<std::string>& types, unsigned depth = 0);
 
   // In TranslatorExpressions.cpp: literals, expressions, casts, conversions, from_chars, format.
   Text intLiteral(const llvm::APSInt& v, QualType t);

@@ -254,7 +254,19 @@ std::expected<CFunction, std::string> Translator::run() {
   // objektet förutsätter invarianten, och metoden kontrollerar den vid inträdet.
   std::vector<Cond> invPost;
   std::size_t invariantsAt = 0;  // invarianterna först i `pre`, i parameterordning
-  auto invariant = [&](QualType t, const std::string& value, bool before, bool after) {
+  auto invariant = [&](QualType t, const std::string& value, bool before, bool after, const std::string& name) {
+    // SLV-19: the objects inside it (fields, elements, an optional's value)
+    std::set<std::string> types;
+    if (std::string nested = hasAnnotation(fd_, "pork::invariant") ? "" : nestedInvariants(t, value, types);
+        !nested.empty()) {
+      std::string which;
+      for (const std::string& n : types) which += (which.empty() ? "'" : ", '") + n + "'";
+      std::string what = "invariant of " + which + " inside '" + name + "'";
+      if (before)
+        pre.insert(pre.begin() + static_cast<std::ptrdiff_t>(invariantsAt++),
+                   {lineOf(fd_.getLocation()), nested, what + " on entry to '" + displayName(fd_) + "'"});
+      if (after) invPost.push_back({"", nested, what + " on exit from '" + displayName(fd_) + "'"});
+    }
     const CXXMethodDecl* inv = invariantOf(t);
     if (inv == nullptr || invariantHelper(*inv, fd_)) return;
     out_.contractCallees.insert(usrOf(*inv));
@@ -269,16 +281,16 @@ std::expected<CFunction, std::string> Translator::run() {
     // SLV-93: en destruktor avslutar objektets livstid: invarianten gäller
     // vid ingången men behöver inte återställas.
     invariant(ctx_.getCanonicalTagType(md->getParent()), selfIsPointer() ? "*self" : "self", ctor == nullptr,
-              self_ == Self::pointer && !isa<CXXDestructorDecl>(fd_));
+              self_ == Self::pointer && !isa<CXXDestructorDecl>(fd_), "*this");
   for (unsigned i = 0; i < fd_.getNumParams(); ++i) {
     const ParmVarDecl* p = fd_.getParamDecl(i);
     bool pointer = pointers_.contains(p);
     invariant(p->getType(), (pointer ? "*" : "") + varName(*p, i), true,
-              pointer && !p->getType()->getPointeeType().isConstant(ctx_));
+              pointer && !p->getType()->getPointeeType().isConstant(ctx_), p->getNameAsString());
   }
   if (!fd_.getReturnType()->isVoidType() && !fd_.getReturnType()->isReferenceType() &&
       !fd_.getReturnType()->isPointerType())
-    invariant(fd_.getReturnType(), "pork_result", false, true);
+    invariant(fd_.getReturnType(), "pork_result", false, true, "the result");
 
   // En override (eller en definierad virtuell metod) ärver gränssnittets
   // förvillkor: antas i beviset, kontrolleras vid direkta anrop.
