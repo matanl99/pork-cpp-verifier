@@ -42,6 +42,7 @@ char first_char(double d) {
 int digits_of(int x) {
   std::array<char, 12> b{};
   const auto [end, ec] = std::to_chars(b.data(), b.data() + b.size(), x);
+  // analyzer: core.DivideZero: the analyzer does not model std::to_chars; an int needs at most 11 characters, so ec is std::errc{}
   return 100 / (ec == std::errc{} ? 1 : 0) + static_cast<int>(std::string(b.data(), end).size());
 }
 

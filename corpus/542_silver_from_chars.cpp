@@ -117,6 +117,7 @@ int mutable_result(const std::string& text) {
 int float_unchanged_on_error(std::string_view word) {
   float value = 7.0f;
   const auto [end, ec] = std::from_chars(word.data(), word.data() + word.size(), value);
+  // analyzer: core.DivideZero: the analyzer does not model std::from_chars, which leaves value unchanged on an error ([charconv.from.chars])
   if (ec != std::errc{}) return value == 7.0f ? 1 : 100 / 0;
   return end == word.data() + word.size() ? 2 : 3;
 }
