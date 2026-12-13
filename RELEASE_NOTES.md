@@ -116,6 +116,11 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   bound. Before, the reason was that the line is never reached (SLV-130).
 - A reason names a call by its C++ name, `100 / zero_of(...)`, not by
   the name of its value in the C program (SLV-107).
+- `std::to_chars` into a local `std::array<char, N>` is translated, for
+  integers, `float` and `double`: the result's `ec` and `ptr`, the
+  digits as a `std::string(b.data(), ptr)`, and an exact proof that N is
+  large enough (SLV-135). `std::from_chars` also reads a `float` or
+  `double` (SLV-111).
 
 ## 0.12.0
 
