@@ -51,6 +51,7 @@ struct HelpRule {
 const HelpRule kHelp[] = {
     {"HLP-PRE-WRAP-1", ", which wraps around, the proof holds\\)"},
     {"HLP-POST-1", " in place of its contract the proof holds: its postcondition says too little\\)"},
+    {"HLP-OPTIONAL-1", "^precondition of 'std::optional::(operator\\*|operator->|value)': has_value\\(\\)"},
     {"HLP-SPAN-1", "^unsupported expression: ArraySubscriptExpr on a pointer|^pointer arithmetic or ordering"},
     {"HLP-GLOBAL-1", "^uses variable '[^']*' with static storage|^side effect inside expression: .*'[^']*' is not "
                      "a local variable"},

@@ -4,6 +4,8 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <set>
 #include <sstream>
 
 namespace {
@@ -556,6 +558,10 @@ TEST(HelpFor, EachEntryHasTheTextsItQuotes) {
   EXPECT_EQ(pork::helpFor("precondition of 'room' at a.cpp:14 (+1 more) (with the body of 'reset' in place of its "
                           "contract the proof holds: its postcondition says too little)"),
             "HLP-POST-1");
+  EXPECT_EQ(pork::helpFor("precondition of 'std::optional::operator->': has_value() at a.cpp:3"), "HLP-OPTIONAL-1");
+  EXPECT_EQ(pork::helpFor("precondition of 'std::optional::operator*': has_value() at a.cpp:4 (+1 more)"),
+            "HLP-OPTIONAL-1");
+  EXPECT_EQ(pork::helpFor("precondition of 'std::optional::value': has_value() at a.cpp:5"), "HLP-OPTIONAL-1");
 }
 
 TEST(HelpFor, NoEntryRatherThanTheWrongOne) {
@@ -577,6 +583,17 @@ TEST(HelpFor, EveryEntryItNamesIsBuiltIn) {
     std::optional<std::string_view> text = pork::helpEntry(id);
     ASSERT_TRUE(text.has_value()) << id;
     EXPECT_TRUE(text->starts_with("# " + id + ": ")) << id;
+  }
+}
+
+// The other way: every built-in entry is named by a reason (helpFor), or
+// is a note's, whose text names it where the note is made.
+TEST(HelpFor, EveryBuiltInEntryIsNamed) {
+  static const std::set<std::string> kNotes{"HLP-FAST-BREAK-1"};  // SLV-142
+  std::vector<std::string> named = pork::helpIds();
+  for (const pork::HelpEntry& e : pork::helpEntries()) {
+    std::string id(e.id);
+    EXPECT_TRUE(std::ranges::find(named, id) != named.end() || kNotes.contains(id)) << id << " is named by no reason";
   }
 }
 

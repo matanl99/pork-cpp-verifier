@@ -6,8 +6,10 @@
 // reason is one that other cases give too, so the line names no entry.
 
 // std-trust: builtin
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <pork/annotations.hpp>
 #include <span>
 
@@ -141,3 +143,31 @@ int fresh_room(Counter& c) {
   reset(c);
   return room(c);
 }
+
+// rules: SLV-125
+// expect: silver: std::span size <= 16
+std::optional<std::size_t> find(std::span<const int> a, int x) {
+  PORK_PRE(a.size() <= kMax);
+  for (std::size_t i = 0; i < a.size(); ++i)
+    if (a[i] == x) return i;
+  return std::nullopt;
+}
+
+// help: HLP-OPTIONAL-1
+// rules: SLV-23
+// expect: stone: not silver: precondition of 'std::optional::operator*': has_value()
+int use(const std::array<int, 4>& a, int x) { return a[*find(a, x)]; }
+
+struct Slot {
+  int v;
+};
+
+// help: HLP-OPTIONAL-1
+// rules: SLV-23
+// expect: stone: not silver: precondition of 'std::optional::operator->': has_value()
+int slot_value(const std::optional<Slot>& s) { return s->v; }
+
+// help: HLP-OPTIONAL-1
+// rules: SLV-23
+// expect: stone: not silver: precondition of 'std::optional::value': has_value()
+int count_or_fail(const std::optional<int>& n) { return n.value(); }
