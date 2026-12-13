@@ -138,6 +138,11 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   parameter, a user inserter (`operator<<` that returns its stream), and
   `std::println` to such a parameter are proved as the values they
   write (SLV-138).
+- A call of `std::hash<T>` for a scalar or a string is translated, and
+  a `std::unordered_map` or `std::unordered_set` whose key is a class of
+  the program, with `operator==` and the program's `std::hash`
+  specialization, is modelled as a string key is; a run-time error in
+  the hash is found where the container is used (SLV-139).
 
 ## 0.12.0
 
