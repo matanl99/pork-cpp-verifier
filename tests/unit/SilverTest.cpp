@@ -562,6 +562,7 @@ namespace {
 class TipProver : public pork::IProver {
  public:
   std::string failure = "division by zero in total / parts";
+  std::string second = "overflow";  // the other finding
   std::map<std::string, pork::ProofResult> tips;
   std::set<std::string> satisfiable;  // conditions the preconditions allow
   std::vector<std::string> tried;
@@ -580,7 +581,7 @@ class TipProver : public pork::IProver {
       auto it = tips.find(cond);
       return it != tips.end() ? it->second : std::vector<ProofFailure>{{"still", "/src/x.cpp", 2, ""}};
     }
-    return std::vector<ProofFailure>{{failure, "/src/x.cpp", 2, ""}, {"overflow", "/src/x.cpp", 2, ""}};
+    return std::vector<ProofFailure>{{failure, "/src/x.cpp", 2, ""}, {second, "/src/x.cpp", 2, ""}};
   }
 };
 
@@ -617,7 +618,7 @@ TEST(Silver, DivisionTipForEveryDivisorAndEitherProver) {
   p.tips = {{"a > 0 && b > 0", std::vector<ProofFailure>{}}};
   EXPECT_EQ(tipReason(p, {"a", "b"}),
             "arithmetic overflow on signed / at x.cpp:2 (+1 more) (with PORK_PRE(a > 0 && b > 0) the proof holds)");
-  EXPECT_EQ(p.tried, (std::vector<std::string>{"a != 0 && b != 0", "a > 0 && b > 0"}));
+  EXPECT_EQ(p.tried, (std::vector<std::string>{"a != 0 && b != 0", "a > 0 && b > 0", "a != -1 && b != -1"}));
 }
 
 TEST(Silver, NoDivisionTipThatContradictsThePreconditions) {
@@ -631,6 +632,34 @@ TEST(Silver, NoDivisionTipThatContradictsThePreconditions) {
   q.satisfiable = {"parts > 0"};
   EXPECT_EQ(tipReason(q, {"parts"}, true),
             "division by zero in total / parts at x.cpp:2 (+1 more) (with PORK_PRE(parts > 0) the proof holds)");
+}
+
+TEST(Silver, DivisionTipRulesOutMinusOneWhenNothingPositiveIsLeft) {
+  // PORK_PRE(parts < 0): zero is ruled out, only INT_MIN / -1 is left, in
+  // cbmc's words and esbmc's; parts > 0 would leave no input.
+  for (const char* words : {"arithmetic overflow on signed division in total / parts",
+                            "result of signed mod is not representable in total % parts",
+                            "arithmetic overflow on modulus"}) {
+    TipProver p;
+    p.failure = words;
+    p.tips = {{"parts > 0", std::vector<ProofFailure>{}}, {"parts != -1", std::vector<ProofFailure>{}}};
+    p.satisfiable = {"parts != 0", "parts != -1"};
+    EXPECT_EQ(tipReason(p, {"parts"}, true),
+              std::string(words) + " at x.cpp:2 (+1 more) (with PORK_PRE(parts != -1) the proof holds)");
+    EXPECT_EQ(p.tried, (std::vector<std::string>{"parts != 0", "parts > 0", "parts != -1"}));
+  }
+  // PORK_PRE(parts < 1): zero may still come, so it is ruled out too.
+  TipProver q;
+  q.failure = "division by zero in total % parts";
+  q.second = "result of signed mod is not representable in total % parts";
+  q.tips = {{"parts > 0", std::vector<ProofFailure>{}}, {"parts != 0 && parts != -1", std::vector<ProofFailure>{}}};
+  q.satisfiable = {"parts != 0", "parts != 0 && parts != -1"};
+  EXPECT_EQ(tipReason(q, {"parts"}, true),
+            "division by zero in total % parts at x.cpp:2 (+1 more) (with PORK_PRE(parts != 0 && parts != -1) the proof holds)");
+  // No overflow among the findings (an unsigned divisor): no third try.
+  TipProver r;
+  EXPECT_EQ(tipReason(r), "division by zero in total / parts at x.cpp:2 (+1 more)");
+  EXPECT_EQ(r.tried, (std::vector<std::string>{"parts != 0", "parts > 0"}));
 }
 
 TEST(Silver, NoDivisionTipWithoutDivisorsOrDivision) {

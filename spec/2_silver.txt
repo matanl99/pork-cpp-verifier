@@ -1634,13 +1634,16 @@ tip, not a way to silver: with at() the throw is reachable, a run-time error
 (SLV-43), and the function stays stone. No tip for std::span (no at() before
 C++26), for at() itself, for front and back, or when the finding is another.
 
-SLV-133  A tip: a precondition on a divisor  [test: Silver.DivisionTipsTheWeakestPreconditionThatProves, Silver.NoDivisionTipWhenNoPreconditionProves, Silver.DivisionTipForEveryDivisorAndEitherProver, Silver.NoDivisionTipWithoutDivisorsOrDivision, Silver.NoDivisionTipThatContradictsThePreconditions]
+SLV-133  A tip: a precondition on a divisor  [test: Silver.DivisionTipsTheWeakestPreconditionThatProves, Silver.NoDivisionTipWhenNoPreconditionProves, Silver.DivisionTipForEveryDivisorAndEitherProver, Silver.NoDivisionTipWithoutDivisorsOrDivision, Silver.NoDivisionTipThatContradictsThePreconditions, Silver.DivisionTipRulesOutMinusOneWhenNothingPositiveIsLeft]
 When the reported finding of a silver proof is a division that may fail (by
 zero, or a signed overflow of / or %), and the function divides by its own
 integer value parameters (`/`, `%`, `/=`, `%=` with the parameter itself as
 the divisor), Silver proves it again with a condition on those parameters
 assumed on entry, as PORK_PRE would assume it: first every one `!= 0`, then
-every one `> 0` (a positive divisor also rules out INT_MIN / -1). The first
+every one `> 0` (a positive divisor also rules out INT_MIN / -1), and, when
+one of the proof's findings is such an overflow, last every one `!= -1`
+(with `!= 0` before it when division by zero is also a finding), for a
+divisor the preconditions keep negative. The first
 that makes the proof hold is named at the end of the reason: `(with
 PORK_PRE(parts > 0) the proof holds)`. Only a tip: the verdict stays stone,
 and nothing is said when neither condition proves it. A condition proves

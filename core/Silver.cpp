@@ -135,9 +135,14 @@ std::string atTip(const std::string& description) {
 
 // SLV-133: a division that may fail (by zero, or INT_MIN / -1), in the words
 // of either prover.
+bool divisionOverflow(const std::string& d) {
+  return d.starts_with("arithmetic overflow on signed /") || d.starts_with("arithmetic overflow on signed %") ||
+         d.starts_with("arithmetic overflow on modulus") || d.starts_with("arithmetic overflow on signed division") ||
+         d.starts_with("result of signed mod is not representable");
+}
+
 bool divisionFailure(const std::string& d) {
-  return d.starts_with("division by zero") || d.starts_with("arithmetic overflow on signed /") ||
-         d.starts_with("arithmetic overflow on signed %") || d.starts_with("arithmetic overflow on modulus");
+  return d.starts_with("division by zero") || divisionOverflow(d);
 }
 
 std::string reasonFor(const std::vector<ProofFailure>& all,
@@ -865,10 +870,19 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
       if (!work[i].parts.front()->satisfiable.empty() && !work[i].selfTest) continue;
       if (work[i].reachTest && !results[*work[i].reachTest]) continue;
       // the weaker first; a signed division also overflows at INT_MIN / -1,
-      // which a positive divisor rules out
-      for (const char* op : {" != 0", " > 0"}) {
+      // which a positive divisor rules out. When the preconditions leave no
+      // positive divisor, d != -1 (with d != 0 if zero may still come) is
+      // tried last.
+      std::vector<std::vector<std::string>> ops{{" != 0"}, {" > 0"}};
+      if (std::ranges::any_of(*failures, [](const ProofFailure& g) { return divisionOverflow(g.description); })) {
+        bool zero = std::ranges::any_of(
+            *failures, [](const ProofFailure& g) { return g.description.starts_with("division by zero"); });
+        ops.push_back(zero ? std::vector<std::string>{" != 0", " != -1"} : std::vector<std::string>{" != -1"});
+      }
+      for (const std::vector<std::string>& op : ops) {
         std::string cond;
-        for (const std::string& d : divisors) cond += (cond.empty() ? "" : " && ") + d + op;
+        for (const std::string& d : divisors)
+          for (const std::string& o : op) cond += (cond.empty() ? "" : " && ") + d + o;
         std::string define = "#define PORK_TRY_PRE (" + cond + ")\n";
         Tip t{i, cond, tipPrograms.size(), std::nullopt, std::nullopt, f.line};
         tipPrograms.push_back(define + programs[work[i].proof]);
