@@ -1046,7 +1046,97 @@ Text Translator::keyEq(QualType k, const std::string& a, const std::string& b) {
   k = k.getCanonicalType().getUnqualifiedType();
   if (k->isIntegralOrEnumerationType()) return "(" + a + " == " + b + ")";
   if (stringSpec(k) != nullptr) return elementEq(k, a, b);
+  if (const CXXMethodDecl* eq = keyEqualOperator(k)) {  // SLV-139
+    if (eq->isDefaulted())
+      if (std::optional<std::string> m = memberwiseEq(k, a, b)) return *m;
+    TRY(call, keyMethodCall(*eq, a, {b}));
+    return "(" + call + ")";
+  }
   return fail("key type " + k.getAsString() + " (not translated yet)");
+}
+
+// SLV-139: the program's `bool operator==(const K&) const` of a class key
+// (defaulted or its own), which std::equal_to<K> calls ([comparisons.equal_to]).
+const CXXMethodDecl* Translator::keyEqualOperator(QualType k) const {
+  const CXXRecordDecl* rd = k->getAsCXXRecordDecl();
+  if (rd == nullptr || !rd->hasDefinition() || sm_.isInSystemHeader(rd->getLocation())) return nullptr;
+  for (const CXXMethodDecl* m : rd->getDefinition()->methods())
+    if (m->getOverloadedOperator() == OO_EqualEqual && m->isConst() && m->getNumParams() == 1 &&
+        m->getReturnType()->isBooleanType() &&
+        ctx_.hasSameUnqualifiedType(m->getParamDecl(0)->getType().getNonReferenceType(), k) &&
+        (!m->getParamDecl(0)->getType()->isReferenceType() ||
+         m->getParamDecl(0)->getType().getNonReferenceType().isConstQualified()))
+      return m;
+  return nullptr;
+}
+
+// A defaulted operator== compares the subobjects in order with ==
+// ([class.eq]): with fields that are scalars, strings or classes with a
+// defaulted operator== of their own, that is the comparison of each field,
+// without a call. Otherwise nothing, and the operator is called.
+std::optional<std::string> Translator::memberwiseEq(QualType k, const std::string& a, const std::string& b) {
+  const CXXRecordDecl* rd = k->getAsCXXRecordDecl();
+  if (rd == nullptr || !rd->hasDefinition()) return std::nullopt;
+  std::string out = "1";
+  for (const FieldDecl* f : allFields(*rd->getDefinition())) {
+    if (f->isBitField()) return std::nullopt;
+    QualType ft = f->getType().getCanonicalType().getUnqualifiedType();
+    std::string fa = a + "." + f->getNameAsString(), fb = b + "." + f->getNameAsString();
+    if (ft->isArithmeticType() || ft->isEnumeralType() || stringSpec(ft) != nullptr) {
+      auto e = elementEq(ft, fa, fb);
+      if (!e) return std::nullopt;
+      out += " && " + *e;
+    } else if (const CXXMethodDecl* inner = keyEqualOperator(ft); inner != nullptr && inner->isDefaulted()) {
+      std::optional<std::string> e = memberwiseEq(ft, fa, fb);
+      if (!e) return std::nullopt;
+      out += " && " + *e;
+    } else {
+      return std::nullopt;
+    }
+  }
+  return "(" + out + ")";
+}
+
+// SLV-139: the program's std::hash<K>::operator()(const K&) const of an
+// unordered container's hash (the explicit specialization is the program's).
+const CXXMethodDecl* Translator::keyHashOperator(const ClassTemplateSpecializationDecl& spec) const {
+  unsigned at = assocIsMap(spec) ? 2 : 1;
+  const TemplateArgumentList& args = spec.getTemplateArgs();
+  if (at >= args.size() || args[at].getKind() != TemplateArgument::Type) return nullptr;
+  const CXXRecordDecl* h = args[at].getAsType()->getAsCXXRecordDecl();
+  if (h == nullptr || !h->hasDefinition() || sm_.isInSystemHeader(h->getLocation())) return nullptr;
+  for (const CXXMethodDecl* m : h->getDefinition()->methods())
+    if (m->getOverloadedOperator() == OO_Call && m->isConst() && m->getNumParams() == 1) return m;
+  return nullptr;
+}
+
+// A call of the program's const method md on the C lvalues `self` and
+// `args`, passed as a call in the program would pass them (SLV-59).
+Text Translator::keyMethodCall(const CXXMethodDecl& md, const std::string& self, const std::vector<std::string>& args) {
+  if (!md.isConst() || md.getNumParams() != args.size() || isTrustedCallee(md, sm_))
+    return fail("'" + displayName(md) + "' (not translated yet)");
+  if (!md.isDefined()) return fail("'" + displayName(md) + "' without a definition here (not translated yet)");
+  // In the proof although Stone sees std's code call it, not the function.
+  out_.contractCallees.insert(usrOf(md));
+  // Its prototype before the model's helpers that call it (Eva rejects an
+  // implicit declaration; the definition comes later).
+  std::string fn = cFunctionName(md);
+  if (!types_.contains("proto " + fn)) {
+    TRY(rt, cType(md.getReturnType()));
+    TRY(st, cType(ctx_.getCanonicalTagType(md.getParent())));
+    std::string proto = rt + " " + fn + "(" + st + (constSelfPointer(md) ? " *" : " ");
+    for (unsigned i = 0; i < md.getNumParams(); ++i) {
+      QualType pt = md.getParamDecl(i)->getType();
+      TRY(ct, cType(pt.getNonReferenceType().getUnqualifiedType()));
+      proto += ", " + ct + (viaPointer(pt, &md) ? " *" : " ");
+    }
+    types_.insert("proto " + fn);
+    out_.decls.emplace_back("proto " + fn, proto + ");\n");
+  }
+  std::string out = fn + "(" + (constSelfPointer(md) ? "&" + self : self);
+  for (unsigned i = 0; i < args.size(); ++i)
+    out += ", " + (viaPointer(md.getParamDecl(i)->getType(), &md) ? "&" + args[i] : args[i]);
+  return out + ")";
 }
 
 Text Translator::assocStruct(const ClassTemplateSpecializationDecl& spec) {
@@ -1066,9 +1156,26 @@ Text Translator::assocStruct(const ClassTemplateSpecializationDecl& spec) {
   QualType vt = assocValue(spec);
   if (vt.isNull()) return fail("value type of " + n);
   TRY(et, cType(vt));
-  TRY(lt, keyLess(k, "a", "b"));
+  if (assocOrdered(spec)) {
+    TRY(lt, keyLess(k, "a", "b"));
+  }
   TRY(eq, keyEq(k, "a", "b"));
   TRY(kt, cType(k));
+  // SLV-139: a lookup hashes its key with the program's std::hash<K> first
+  // ([unord.req.general]); the elements' hashes were taken when they were
+  // inserted. The value does not matter to the model: only what the call
+  // may do wrong.
+  std::string hashing;
+  if (!assocOrdered(spec) && keyEqualOperator(k) != nullptr) {
+    const CXXMethodDecl* hm = keyHashOperator(spec);
+    if (hm == nullptr) return fail(n + " with a class key and std's hash of it (not translated yet)");
+    TRY(ht, cType(ctx_.getCanonicalTagType(hm->getParent())));
+    // A copy of b: its address would make b address-taken in the search
+    // loop, which cbmc then follows through memory (much slower).
+    TRY(hc, keyMethodCall(*hm, "pork_hash", {"pork_hkey"}));
+    hashing = "  {\n    " + ht + " pork_hash = " + nondet(ht) + ";\n    " + kt + " pork_hkey = b;\n    (void)" + hc +
+              ";\n  }\n";
+  }
   types_.insert(name);
   std::string N = bound();
   out_.assumptions.insert(n + " size <= " + std::to_string(options_.vectorBound));
@@ -1080,7 +1187,7 @@ Text Translator::assocStruct(const ClassTemplateSpecializationDecl& spec) {
   std::string key = assocKeyAt(spec, "o.data[i]");
   // find: platsen med nyckeln k, annars N.
   out_.decls.emplace_back(h + "__find", "static unsigned long " + h + "__find(" + name + " o, " + kt + " b)\n{\n" +
-                                            "  for (unsigned long i = 0; i < " + bound() + "; ++i) {\n    " + kt +
+                                            hashing + "  for (unsigned long i = 0; i < " + bound() + "; ++i) {\n    " + kt +
                                             " a = " + key + ";\n    if (o.used[i] && " + eq +
                                             ") return i;\n  }\n  return " + bound() + ";\n}\n");
   // free: första lediga platsen, annars N.

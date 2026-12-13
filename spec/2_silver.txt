@@ -1754,3 +1754,26 @@ std::cout or a `std::ostream&` parameter on, are proved as their inserted
 values are. A local std::ofstream or std::ostringstream and a
 `std::iostream&` parameter are not translated yet (a reason that names
 STN-170 or STN-171).
+
+SLV-139  std::hash calls, and class keys of the unordered containers
+A call of std::hash<T>::operator() of std's (T a scalar or a string, the
+ones Stone trusts, [unord.hash]) has no run-time error and no value the
+model needs: it shall be translated as the evaluation of its argument and
+an unknown size_t. A std::unordered_map or std::unordered_set (SLV-58)
+whose key K is a class of the program, with a member `bool operator==(const
+K&) const` (defaulted or its own; std::equal_to<K> calls it,
+[comparisons.equal_to]) and the program's specialization std::hash<K>
+(its `operator()(const K&) const`), shall be modelled as SLV-58 models a
+std::string key: keys are equal when K's operator== says so. A defaulted
+operator== whose fields are scalars, strings or classes with a defaulted
+operator== of their own is the comparison of the fields ([class.eq]);
+another is a call of its translation. Each lookup (find, contains, count,
+at, operator[], insert, emplace, try_emplace, insert_or_assign, erase by
+key) first calls the translation of std::hash<K>::operator() on a copy of
+the key ([unord.req.general]: the hash of the key is taken), so a run-time
+error in the program's hash is a finding of the function that looks up.
+The value is not used: the model finds the key by comparing it with every
+element. The elements' hashes were taken when they were inserted, which is
+not part of this proof. Both functions are in the proof although Stone
+sees std's code call them. An ordered container with a class key is not
+translated yet.

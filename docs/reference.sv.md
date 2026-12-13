@@ -825,6 +825,10 @@ element size`, utan parentes. En kopia, en ny vector, en ändrad storlek eller e
 vectorn behåller gränsen. Ett fel som bara finns i modell B är ett fel (SLV-130). En rad som
 gränsen i modell A aldrig når (`if (v.size() >= 64) return v[64];`) prövas också i modell B:
 där hittas felet, eller nås raden och funktionen blir silver.
+`std::hash<T>{}(x)` för en skalär eller sträng är ett okänt `size_t` i beviset, och
+`std::unordered_map`/`std::unordered_set` med en egen klass som nyckel (med `operator==` och en
+egen `std::hash`-specialisering) översätts. Varje uppslag anropar programmets hash på nyckeln, så
+ett fel i hashen blir ett fynd i funktionen som slår upp (SLV-139).
 En `std::ostream&`-parameter och en egen `operator<<` översätts: strömmen håller inget av
 programmets data, och det som skrivs ut bevisas som andra uttryck, också inne i en egen
 inserterare och genom ett anrop som skickar `std::cout` vidare (SLV-138).

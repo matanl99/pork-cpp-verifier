@@ -450,6 +450,27 @@ std::optional<Text> Translator::limitsCall(const CallExpr& c, const FunctionDecl
   return std::nullopt;
 }
 
+// SLV-139: std::hash<T>::operator() of std's (T a scalar or a string,
+// [unord.hash]) has no run-time error and the model needs no particular
+// value: the argument is evaluated and the hash is an unknown size_t.
+std::optional<Text> Translator::stdHashCall(const CallExpr& c, const FunctionDecl& callee, const Expr* object,
+                                            unsigned first) {
+  const auto* md = dyn_cast<CXXMethodDecl>(&callee);
+  if (md == nullptr || object == nullptr || md->getOverloadedOperator() != OO_Call ||
+      !sm_.isInSystemHeader(md->getLocation()) || c.getNumArgs() != first + 1)
+    return std::nullopt;
+  const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
+      object->IgnoreParenImpCasts()->getType().getNonReferenceType()->getAsCXXRecordDecl());  // past a base (libstdc++)
+  if (spec == nullptr || spec->getSpecializedTemplate()->getQualifiedNameAsString() != "std::hash" ||
+      !sm_.isInSystemHeader(spec->getLocation()))
+    return std::nullopt;
+  auto t = cType(c.getType());
+  if (!t) return Text(std::unexpected(t.error()));
+  auto x = expr(c.getArg(first));
+  if (!x) return x;
+  return Text("({ " + discarded(c.getArg(first), *x) + "; " + nondet(*t) + "; })");
+}
+
 Text Translator::call(const CallExpr& c) {
   if (oldValue(&c) != nullptr) {  // SLV-51: kopian från ingången
     auto it = olds_.find(&c);
@@ -541,6 +562,7 @@ Text Translator::call(const CallExpr& c) {
     first = 1;  // STN-164: static operator(): argument 0 är objektet, ingen parameter
   }
 
+  if (auto r = stdHashCall(c, *callee, object, first)) return *r;  // SLV-139
   // Ett dispatchande anrop får aldrig bindas till en av implementationerna
   // (t.ex. basens kropp om den råkar finnas i programmet).
   if (const auto* md = dyn_cast<CXXMethodDecl>(callee); md != nullptr && isDispatch(c, *md, object))
