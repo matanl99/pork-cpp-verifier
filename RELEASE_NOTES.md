@@ -16,7 +16,8 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   Bronze and Silver; `docs/provable_code.md` on induction and search
   loops, speed and preconditions.
 - `docs/help/HLP-OPTIONAL-1.md`: a value that may be missing is a
-  `std::optional`, not a reserved value.
+  `std::optional`, not a reserved value. The `has_value()` precondition
+  of `*o`, `o->` and `o.value()` names it.
 
 ### Stone
 
