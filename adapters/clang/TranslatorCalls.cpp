@@ -939,6 +939,16 @@ Text Translator::construct(const CXXConstructExpr& c) {
     }
     return fail("constructor of " + recordName(*ctor->getParent()));
   }
+  // SLV-58: a std::map, std::set or unordered container from nothing (the
+  // comparison, hash, equality, bucket count and allocator as default
+  // arguments) is empty: no slot used, size 0.
+  if (assocSpec(c.getType()) != nullptr) {
+    if (ctor->isCopyOrMoveConstructor() && c.getNumArgs() == 1) return expr(c.getArg(0));
+    bool defaults = true;
+    for (const Expr* a : c.arguments()) defaults = defaults && isa<CXXDefaultArgExpr>(a);
+    if (defaults) return zero(c.getType());
+    return fail("constructor of " + recordName(*ctor->getParent()) + " with arguments (not translated yet)");
+  }
   if (priorityQueueSpec(ctor->getParent()) != nullptr) {
     if (ctor->isCopyOrMoveConstructor() && c.getNumArgs() == 1) return expr(c.getArg(0));
     // Utan argument (jämföraren och behållaren som standardargument): tom.

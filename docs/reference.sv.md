@@ -829,6 +829,9 @@ där hittas felet, eller nås raden och funktionen blir silver.
 `std::unordered_map`/`std::unordered_set` med en egen klass som nyckel (med `operator==` som
 medlem, hidden friend eller fri funktion, och en egen `std::hash`-specialisering) översätts. Varje uppslag anropar programmets hash på nyckeln, så
 ett fel i hashen blir ett fynd i funktionen som slår upp (SLV-139).
+En lokal `std::map`, `std::set`, `std::unordered_map` eller `std::unordered_set` som skapas tom
+(`std::map<int, int> m;`) översätts, och det som sätts in och frågas efteråt bevisas som för en
+parameter (SLV-58).
 En `std::ostream&`-parameter och en egen `operator<<` översätts: strömmen håller inget av
 programmets data, och det som skrivs ut bevisas som andra uttryck, också inne i en egen
 inserterare och genom ett anrop som skickar `std::cout` vidare (SLV-138).

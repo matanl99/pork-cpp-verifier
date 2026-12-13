@@ -637,7 +637,10 @@ try_emplace(k, v) and insert_or_assign(k, v) shall be modelled exactly; the
 is not translated yet. `*it` and `it->` shall check `it != end()`; more
 than N + G elements is a finding (`std::map may grow beyond N + G elements
 (raise --vector-growth)`). Input containers have at most N elements, distinct keys
-and valid elements. Iteration costs N steps per ++ in the proof; raise
+and valid elements. A container constructed from nothing (its comparison,
+hash, equality, bucket count and allocator as default arguments, `T m;` or
+`T m{};`) is empty: no slot used and size 0; a copy or move is the value;
+another constructor is not translated yet. Iteration costs N steps per ++ in the proof; raise
 --silver-timeout or lower --vector-bound for loops over large maps.
 
 SLV-54  Search, order and substr on strings and views
