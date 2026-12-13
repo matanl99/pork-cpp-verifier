@@ -311,6 +311,10 @@ set_tests_properties(corpus_analyzer_selftest PROPERTIES PASS_REGULAR_EXPRESSION
 add_test(NAME invariant_unused
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_invariant_unused.py
           $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/invariant_unused)
+# PORK_POST(T r, cond) utan r i villkoret: ingen -Wunused-parameter från makrot.
+add_test(NAME post_unused
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_post_unused.py
+          $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/post_unused)
 # --color: färg bara på en terminal, per ström, NO_COLOR, never/always (pty).
 add_test(NAME color
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_color.py

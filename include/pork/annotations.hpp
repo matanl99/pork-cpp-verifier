@@ -82,6 +82,19 @@
 #define PORK_INTERFACE_CONTRACT
 #endif
 
+// PORK_POST(T r, cond) blir en lambda med parametern r. Använder villkoret
+// inte r ska -Wunused-parameter inte varna i makrot. clang: en pragma runt
+// lambdan (den varnar för [[maybe_unused]] på en void-parameter, PORK_POST(void,
+// ...)); gcc och andra: [[maybe_unused]] på parametern. Andra parametrar varnas
+// som förut.
+#if defined(__clang__)
+#define PORK_DETAIL_POST_LAMBDA(result, ...)                                                       \
+  _Pragma("clang diagnostic push") _Pragma("clang diagnostic ignored \"-Wunused-parameter\"")    \
+      [&](result) -> bool { return (__VA_ARGS__); } _Pragma("clang diagnostic pop")
+#else
+#define PORK_DETAIL_POST_LAMBDA(result, ...) [&]([[maybe_unused]] result) -> bool { return (__VA_ARGS__); }
+#endif
+
 #if defined(PORK_ANALYSIS)
 namespace pork {
 [[clang::annotate("pork::pre")]] constexpr void pre(bool) noexcept {}
@@ -100,7 +113,7 @@ template <typename... T>
 // Bronze (spec/3_bronze.txt): utdatan får bara bero på de tillåtna platserna.
 #define PORK_DEPENDS(output, ...) ::pork::depends(output __VA_OPT__(, ) __VA_ARGS__)
 #define PORK_DEPENDS_RESULT(...) ::pork::depends_result(__VA_ARGS__)
-#define PORK_POST(result, ...) ::pork::post([&](result) -> bool { return (__VA_ARGS__); })
+#define PORK_POST(result, ...) ::pork::post(PORK_DETAIL_POST_LAMBDA(result, __VA_ARGS__))
 #define PORK_UNCHANGED(...) ::pork::unchanged(__VA_ARGS__)
 #define PORK_OLD(...) ::pork::old(__VA_ARGS__)
 #define PORK_INVARIANT(...)                                                              \
@@ -114,7 +127,7 @@ int names(const T&...);  // bara i sizeof: kompilatorn kontrollerar namnen, inge
 }  // namespace pork::detail
 #define PORK_DEPENDS(output, ...) static_cast<void>(sizeof(::pork::detail::names(output __VA_OPT__(, ) __VA_ARGS__)))
 #define PORK_DEPENDS_RESULT(...) static_cast<void>(sizeof(::pork::detail::names(__VA_ARGS__)))
-#define PORK_POST(result, ...) static_cast<void>([&](result) -> bool { return (__VA_ARGS__); })
+#define PORK_POST(result, ...) static_cast<void>(PORK_DETAIL_POST_LAMBDA(result, __VA_ARGS__))
 #define PORK_UNCHANGED(...) static_cast<void>(sizeof(__VA_ARGS__))
 #define PORK_OLD(...) (__VA_ARGS__)
 #define PORK_INVARIANT(...)                                     \
