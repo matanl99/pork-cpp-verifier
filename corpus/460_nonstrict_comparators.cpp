@@ -37,6 +37,29 @@ void sort_function(std::vector<int>& xs) { std::stable_sort(xs.begin(), xs.end()
 // expect: not-stone: calls std::sort with the comparator 'at_most' (a <= b)
 void sort_address(std::vector<int>& xs) { std::sort(xs.begin(), xs.end(), &at_most); }
 
+// The operands in the other order: `q >= p` with the parameters (p, q) is
+// a <= b, and the reason says so.
+// rules: STN-177
+// expect: not-stone: calls std::sort with the comparator a lambda (a <= b), which is not a strict weak ordering
+void sort_mirrored(std::vector<int>& xs) {
+  std::sort(xs.begin(), xs.end(), [](int p, int q) { return q >= p; });
+}
+// rules: STN-177
+// expect: not-stone: calls std::sort with the comparator a lambda (a >= b)
+void sort_mirrored_member(std::vector<Reading>& rs) {
+  std::sort(rs.begin(), rs.end(), [](const Reading& p, const Reading& q) { return q.stamp <= p.stamp; });
+}
+
+struct Slot {
+  int at;
+  // rules: STN-177
+  // expect: stone
+  bool operator<(const Slot& o) const { return o.at >= at; }
+};
+// rules: STN-177
+// expect: not-stone: calls std::sort, which compares by 'Slot::operator<' (a <= b), which is not a strict weak ordering
+void sort_slots(std::vector<Slot>& ss) { std::sort(ss.begin(), ss.end()); }
+
 // The same member on both sides.
 // rules: STN-177
 // expect: not-stone: calls std::sort with the comparator a lambda (a >= b)

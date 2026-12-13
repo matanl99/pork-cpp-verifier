@@ -25,6 +25,15 @@
 
 namespace pork {
 
+// The operator with its operands swapped: `b <= a` is `a >= b`.
+inline std::string turned(const std::string& op) {
+  if (op == "<=") return ">=";
+  if (op == ">=") return "<=";
+  if (op == "<") return ">";
+  if (op == ">") return "<";
+  return op;  // ==, !=
+}
+
 // Samma uttryck om parameter a och b byter plats: a mot b, och samma
 // medlemmar på dem.
 inline bool mirrored(const clang::Expr* x, const clang::Expr* y, const clang::ParmVarDecl* a,
@@ -92,7 +101,8 @@ inline std::optional<std::string> reflexiveExpr(const clang::Expr* e, const clan
     return std::nullopt;
   }
   if (!mirrored(l, r, a, b) && !mirrored(l, r, b, a)) return std::nullopt;
-  return "a " + op + " b";
+  // `y >= x` with the parameters (x, y) is a <= b: the operands say which.
+  return "a " + (mirrored(l, r, a, b) ? op : turned(op)) + " b";
 }
 
 // Den egna jämförarens kropp `return E;` när E inte är en strikt svag
@@ -305,8 +315,9 @@ inline std::optional<std::string> nonStrictMember(const clang::FunctionDecl* fd)
   };
   const clang::ValueDecl* l = field(bo->getLHS(), true);
   const clang::ValueDecl* r = field(bo->getRHS(), false);
-  if (l == nullptr || l != r) l = field(bo->getLHS(), false), r = field(bo->getRHS(), true);
-  if (l != nullptr && l == r) return "a " + op + " b";
+  bool swapped = l == nullptr || l != r;  // `o.m OP m`: other is b, *this is a
+  if (swapped) l = field(bo->getLHS(), false), r = field(bo->getRHS(), true);
+  if (l != nullptr && l == r) return "a " + (swapped ? turned(op) : op) + " b";
   return std::nullopt;
 }
 
