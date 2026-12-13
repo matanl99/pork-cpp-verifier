@@ -358,6 +358,7 @@ class Translator {
                       bool accumulated = false);
   Text optionalConstruct(const CXXConstructExpr& c, const ClassTemplateSpecializationDecl& spec);
   Text objectExpr(const Expr* object);
+  QualType objectType(const Expr* object);
   static QualType expectedValue(const ClassTemplateSpecializationDecl& spec);
   static QualType expectedError(const ClassTemplateSpecializationDecl& spec);
   Text expectedStruct(const ClassTemplateSpecializationDecl& spec);

@@ -178,6 +178,10 @@ fixed-extent spans (SLV-67) and the size of every sequence and container
 
 SLV-23  std::optional model  [allows]
 std::optional<T> shall be `{has, v}`, its operations modelled exactly.
+`o->m` and `o->m(args)` on an optional that is a path shall be `(*o).m` and
+`(*o).m(args)`: the check of SLV-14 at the call, then the member or the
+call on the value itself, also when T is a modelled std type (a view, a
+std::string, a std::vector, a std::span) and the call writes to it.
 
 SLV-24  std::vector model
 std::vector<T> shall be `{size, data[N + G]}`, N = --vector-bound and G =

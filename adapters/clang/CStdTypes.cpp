@@ -342,7 +342,8 @@ bool isPath(const Expr* e) {
     if (unique) {  // *p, p-> (SLV-57)
       if (member != "operator*" && member != "operator->") return false;
     } else if (member != "operator*" && member != "value" && member != "operator[]" && member != "at" &&
-               member != "front" && member != "back") {
+               member != "front" && member != "back" &&
+               !(member == "operator->" && optionalSpec(md->getParent()) != nullptr)) {
       return false;
     }
     const Expr* object = isa<CXXMemberCallExpr>(c) ? llvm::cast<CXXMemberCallExpr>(c)->getImplicitObjectArgument()

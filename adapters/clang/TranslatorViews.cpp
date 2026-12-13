@@ -138,7 +138,9 @@ Text Translator::viewCall(const CallExpr& c, const CXXMethodDecl& md, const Expr
   std::string member = memberName(md);
   unsigned nargs = c.getNumArgs() - first;
   auto given = [&](unsigned i) { return i < nargs && !isa<CXXDefaultArgExpr>(c.getArg(first + i)); };
-  TRY(vt, cType(object->getType().getNonReferenceType().getUnqualifiedType()));
+  // The view's own type: the object may be a pointer to it (o-> of a
+  // std::optional, objectExpr).
+  TRY(vt, cType(ctx_.getCanonicalTagType(md.getParent())));
   TRY(o, objectExpr(object));
   std::string k = std::to_string(++loops_);
   std::string w = "pork_vw" + k;

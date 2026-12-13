@@ -1251,6 +1251,13 @@ Text Translator::optionalConstruct(const CXXConstructExpr& c, const ClassTemplat
 // Objektet i ett anrop till en modellerad std-typ. Genom en pekare
 // (`p->size()`, `p->has_value()`) är objektet pekarens mål.
 // `u->push_back(x)` med en unique_ptr: operator-> översätts redan till målet.
+// The type of that object: the pointer's target through a pointer.
+QualType Translator::objectType(const Expr* object) {
+  QualType t = object->getType().getNonReferenceType();
+  if (t->isPointerType()) t = t->getPointeeType();
+  return t.getUnqualifiedType();
+}
+
 Text Translator::objectExpr(const Expr* object) {
   TRY(o, expr(object));
   const auto* arrow = dyn_cast<CXXOperatorCallExpr>(strip(object));
@@ -1436,6 +1443,14 @@ Text Translator::optionalCall(const CallExpr& c, const CXXMethodDecl& md, const 
       return "({ " + name + " " + t + " = " + o + "; __CPROVER_assert(" + t + ".has, " +
              quoted("precondition of 'std::optional::" + member + "': has_value()") + "); " + t + ".v; })";
     }
+    return optionalDeref(o, member);
+  }
+  // o->m(...): the value, as (*o).m(...), with the same check
+  // ([optional.observe]: operator-> has the precondition has_value()). The
+  // call on it takes it as its object (objectExpr), as a unique_ptr's.
+  if (member == "operator->" && c.getNumArgs() == first) {
+    if (!isPath(object)) return fail("std::optional::operator-> on a temporary");
+    TRY(o, objectValue());
     return optionalDeref(o, member);
   }
   if (member == "value_or" && c.getNumArgs() == first + 1) {

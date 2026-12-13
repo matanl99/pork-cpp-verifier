@@ -340,7 +340,7 @@ std::optional<Text> Translator::compareCall(const CallExpr& c, const Expr* objec
                                 const ClassTemplateSpecializationDecl* spec) {
   unsigned nargs = c.getNumArgs() - first;
   if (nargs != 1 && nargs != 3) return std::nullopt;
-  QualType ot = object->getType().getNonReferenceType().getUnqualifiedType();
+  QualType ot = objectType(object);
   QualType viewType = viewSpec(ot) != nullptr ? ot : QualType();
   std::string type = viewType.isNull() ? "std::string" : "std::string_view";
   auto ct = cType(ot);
@@ -391,7 +391,7 @@ std::optional<Text> Translator::searchCall(const CallExpr& c, const CXXMethodDec
   auto given = [&](unsigned i) { return i < nargs && !isa<CXXDefaultArgExpr>(c.getArg(first + i)); };
   bool takesPos = member == "find" || member == "rfind" || ofSet;
   if (nargs < 1 || nargs > (takesPos ? 2u : 1u)) return std::nullopt;
-  QualType ot = object->getType().getNonReferenceType().getUnqualifiedType();
+  QualType ot = objectType(object);
   QualType viewType = viewSpec(ot) != nullptr ? ot : QualType();
   auto ct = cType(ot);
   if (!ct) return Text(std::unexpected(ct.error()));
@@ -948,7 +948,7 @@ const Expr* Translator::largeArraySpan(const Expr* object, uint64_t& n) const {
 Text Translator::spanCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first) {
   std::string member = memberName(md);
   bool named = silverSpanParam(object) != nullptr || silverSpanLocal(object) != nullptr;
-  if (!named && silverSpanSpec(object->getType()) == nullptr)
+  if (!named && silverSpanSpec(objectType(object)) == nullptr)
     return fail("std::span::" + member + " on something else than a span");
   // SLV-120: a part of a large owned array. The whole span exists only in
   // this call; the part it gives is a span like any other, so it has at
@@ -970,7 +970,7 @@ Text Translator::spanCall(const CallExpr& c, const CXXMethodDecl& md, const Expr
   bool bounded = (array != nullptr || chained) && !innerPart_;
   std::string value;
   if (array != nullptr) {
-    TRY(st, cType(object->getType().getNonReferenceType().getUnqualifiedType()));
+    TRY(st, cType(objectType(object)));
     TRY(a, expr(array));
     value = "((" + st + "){" + std::to_string(arrayN) + "ul, (" + a + ").v})";
   } else {
@@ -988,7 +988,7 @@ Text Translator::spanCall(const CallExpr& c, const CXXMethodDecl& md, const Expr
   };
   std::string o = value, pre;
   if (!named) {
-    TRY(st, cType(object->getType().getNonReferenceType().getUnqualifiedType()));
+    TRY(st, cType(objectType(object)));
     o = "pork_sp" + std::to_string(++loops_);
     pre = st + " " + o + " = " + value + "; ";
   }
