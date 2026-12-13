@@ -327,6 +327,7 @@ Use a fresh output directory to retain files from multiple runs.
   with examples for Stone, Bronze, and Silver.
 - [Quick start for new code](docs/quick_start.md): the order of work that
   reaches Stone, Bronze and Silver fastest, for a person or an AI assistant.
+- [Help entries](docs/help/README.md): what to write instead, for common verdicts.
 - [Writing code that Silver can prove](docs/provable_code.md): contracts,
   loops and bounds that keep proofs fast, hot loops proved by induction
   without losing speed, also as rules for a code generator.

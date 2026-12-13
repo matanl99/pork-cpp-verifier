@@ -156,6 +156,9 @@ std::uint32_t word_at(std::span<const std::uint8_t> in, std::size_t k) {
 
 ## 6. When a verdict says no
 
+For the common verdicts, the [help entries](help/README.md) show what to
+write instead, with code before and after.
+
 - **Fix the code or the contract, never the check.** Do not add trust
   entries to silence a finding. Do not add a `PORK_PRE` that the caller
   cannot meet. Do not remove `PORK_STONE` or `PORK_DEPENDS`. Do not raise

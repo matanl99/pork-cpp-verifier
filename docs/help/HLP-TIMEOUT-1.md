@@ -1,0 +1,36 @@
+# HLP-TIMEOUT-1: the prover gave no answer
+
+**When you see it:**
+
+- `not silver: prover failed: cbmc timed out after 10 s (raise --silver-timeout)`, with ⏳
+  after the first mark on a terminal
+- the function is listed last on stderr among those without an answer
+
+**Why:** no answer is neither a proof nor an error (SLV-89). The proof was too large for the
+time or memory given.
+
+**Instead:** make the proof smaller before raising the limits.
+
+- One loop per function, with the loop body in a function of its own with a contract.
+- A contract on every function that is called, so the caller does not prove its body again.
+- The induction form for long loops (SLV-125), so the loop is not unrolled.
+- Cheap contracts: a shift instead of a multiplication, for example.
+
+```cpp
+// before: timed out after 10 s
+PORK_PRE(k <= kMax && s.total <= k * 255);
+PORK_POST(bool, s.total <= (k + 4) * 255);
+
+// after: proved at once
+PORK_PRE(k <= kMax && s.total <= (k << 8));
+PORK_POST(bool, s.total <= ((k + 4) << 8));
+```
+
+Then try once with more time for that function alone:
+`--silver-function=add_block --silver-effort=thorough`.
+
+**Not a fix:** a precondition that only narrows the inputs to make the proof small, when the
+callers need the wider range.
+
+**See also:** SLV-89, SLV-125,
+[Writing code that Silver can prove](../provable_code.md) sections 2, 7 and 12.
