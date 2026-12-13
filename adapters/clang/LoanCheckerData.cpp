@@ -339,7 +339,13 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
   // STN-175: catch-satsen binder undantagsobjektet, som inte är något i
   // programmets data och inte lånar något.
   if (isa<CXXCatchStmt>(st)) return;
-  if (const auto* d = dyn_cast<DeclRefExpr>(st)) futureUse(*d, s);  // STN-192
+  // STN-192: a local future's task may read what it borrows until get()
+  // returns (the call is here after its object and arguments).
+  if (const auto* d = dyn_cast<DeclRefExpr>(st)) futureUse(*d, s);
+  if (const auto* mc = dyn_cast<CXXMemberCallExpr>(st);
+      mc != nullptr && mc->getMethodDecl() != nullptr && mc->getMethodDecl()->getNameAsString() == "get")
+    if (const auto* d = dyn_cast<DeclRefExpr>(mc->getImplicitObjectArgument()->IgnoreParenImpCasts()))
+      if (const auto* vd = dyn_cast<VarDecl>(d->getDecl()); vd != nullptr && futureLocal(vd)) s.erase(vd);
   // STN-17 (memset över hela objektet): en skrivning av hela x. Argumentet
   // `&x` och dess omvandling till void* läses inte.
   if (memsetParts_.contains(st)) return;

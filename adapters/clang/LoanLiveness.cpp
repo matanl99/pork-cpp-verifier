@@ -79,6 +79,53 @@ void referencesWrittenThrough(AnalysisDeclContext& ac, std::map<const Stmt*, std
   }
 }
 
+// STN-192: a local std::future's destructor waits for its task
+// ([futures.async]/5), so the loans it holds for the task live to the end
+// of its lifetime, used or not: it is live from its declaration to every
+// end of its scope (CFGLifetimeEnds), as if read there.
+void futuresLiveToTheirEnd(AnalysisDeclContext& ac, std::map<const Stmt*, std::set<const VarDecl*>>& out) {
+  CFG* cfg = ac.getCFG();
+  if (cfg == nullptr) return;
+  auto future = [](const VarDecl* vd) {
+    if (vd == nullptr || !vd->hasLocalStorage() || vd->getType()->isReferenceType()) return false;
+    const CXXRecordDecl* rd = vd->getType()->getAsCXXRecordDecl();
+    return rd != nullptr && rd->getQualifiedNameAsString() == "std::future";
+  };
+  bool any = false;
+  for (const CFGBlock* b : *cfg)
+    for (const CFGElement& e : *b)
+      if (std::optional<CFGLifetimeEnds> le = e.getAs<CFGLifetimeEnds>(); le && future(le->getVarDecl())) any = true;
+  if (!any) return;
+  std::map<const CFGBlock*, std::set<const VarDecl*, SrcLess>, SrcLess> liveIn;
+  for (bool changed = true; changed;) {
+    changed = false;
+    for (const CFGBlock* b : *cfg) {
+      std::set<const VarDecl*, SrcLess> live;
+      for (const CFGBlock::AdjacentBlock& succ : b->succs())
+        if (const CFGBlock* sb = succ.getReachableBlock())
+          if (auto it = liveIn.find(sb); it != liveIn.end()) live.insert(it->second.begin(), it->second.end());
+      for (auto e = b->rbegin(); e != b->rend(); ++e) {
+        if (std::optional<CFGLifetimeEnds> le = e->getAs<CFGLifetimeEnds>()) {
+          if (future(le->getVarDecl())) live.insert(le->getVarDecl());
+          continue;
+        }
+        std::optional<CFGStmt> cs = e->getAs<CFGStmt>();
+        if (!cs) continue;
+        const Stmt* st = cs->getStmt();
+        out[st].insert(live.begin(), live.end());
+        if (const auto* ds = dyn_cast<DeclStmt>(st))
+          for (const Decl* d : ds->decls())
+            if (const auto* vd = dyn_cast<VarDecl>(d)) live.erase(vd);
+      }
+      std::set<const VarDecl*, SrcLess>& in = liveIn[b];
+      if (in != live) {
+        in = std::move(live);
+        changed = true;
+      }
+    }
+  }
+}
+
 }  // namespace
 
 // Levande variabler efter varje uttryck (värdet efter satsen). En
@@ -107,6 +154,7 @@ std::map<const Stmt*, std::set<const VarDecl*>> liveAfter(AnalysisDeclContext& a
   } collect(out);
   lv->runOnAllBlocks(collect);
   referencesWrittenThrough(ac, out);
+  futuresLiveToTheirEnd(ac, out);
   if (ac.getCFG() != nullptr) addHandlerLiveness(*ac.getCFG(), out, true);  // STN-175
   return out;
 }
