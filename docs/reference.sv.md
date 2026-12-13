@@ -793,12 +793,12 @@ och samma C-modell, med samma kontrakt och gränser, kan då skickas till både 
   är snabbläget (10 s). Rapporten slutar med funktionerna som inte fick något svar inom
   gränserna och kommandot som bevisar en av dem ensam med mer tid eller minne. Har
   bevisaren inte svarat är funktionen varken bevisad eller underkänd, så summeringen
-  räknar dem för sig vid sin nivå (`pork: 2 functions: 2 stone (1 without an answer), 0 not-stone`),
+  räknar dem för sig vid sin nivå (`pork: 2 functions: 2 stone (1 of them: no answer from the prover), 0 not-stone`),
   och med emojier står 🚨 först på raden med namnen:
 
   ```
   pork --silver ...                                         # snabbt pass
-  pork: silver: 1 function without an answer within the limits: solve_pass
+  pork: silver: 1 of the 2 functions got no answer within the limits: solve_pass
   pork: silver: prove one alone with more time or memory: --silver-function=solve_pass --silver-effort=thorough (or a higher --silver-timeout or --silver-memory)
   pork --silver --silver-function=solve_pass --silver-effort=thorough --silver-memory=16384 ...
   ```
@@ -815,7 +815,7 @@ men inte andra betrodda typer (`std::string`). De ger `cannot translate to C: ..
 så stora vektorer och redovisas som `assuming std::vector size <= 16`; funktionen får
 växa en vektor med `--vector-growth` element till (SLV-85). Utlåtandet säger det också
 själv: `silver (up to 16 elements)`, och sammanfattningen räknar dem
-(`61 silver (40 up to a size bound)`). `silver` utan parentes gäller alla indata som
+(`61 silver (40 of them only up to a size bound)`). `silver` utan parentes gäller alla indata som
 typerna tillåter (SLV-128).
 En `std::vector` av heltal som funktionen bara tar som referens och använder på plats
 (`size`, `empty`, `[]`, `at`, `front`, `back`, skickad vidare som referens eller som span)

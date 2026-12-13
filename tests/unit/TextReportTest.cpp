@@ -120,7 +120,7 @@ TEST(TextReport, SummaryCountsTheSilverUpToASizeBound) {
   r.function(fact(), pork::Verdict::stone());
   r.finish();
   std::string s = out.str();
-  EXPECT_EQ(s.substr(s.find("pork:")), "pork: 3 functions: 2 silver (1 up to a size bound), 1 stone, 0 not-stone\n");
+  EXPECT_EQ(s.substr(s.find("pork:")), "pork: 3 functions: 2 silver (1 of them only up to a size bound), 1 stone, 0 not-stone\n");
 }
 
 // SLV-89: a function the prover gave no answer for is counted with its level,
@@ -142,7 +142,8 @@ TEST(TextReport, SummaryCountsTheFunctionsWithoutAnAnswer) {
   r.finish();
   std::string s = out.str();
   EXPECT_EQ(s.substr(s.find("pork:")),
-            "pork: 5 functions: 1 bronze (1 without an answer), 3 stone (2 without an answer), 1 not-stone\n");
+            "pork: 5 functions: 1 bronze (1 of them: no answer from the prover), 3 stone (2 of them: no answer from the "
+            "prover), 1 not-stone\n");
 }
 
 TEST(TextReport, SummaryWithoutUnansweredFunctionsSaysNothingOfThem) {
@@ -311,10 +312,30 @@ TEST(TextReport, NoAnswerIsWrittenLastAndNamesTheCommand) {
   EXPECT_EQ(err.str(), "");
   r.finish();
   EXPECT_EQ(err.str(),
-            "pork: silver: 2 functions without an answer within the limits: fibonacci_recursive, Box::get\n"
+            "pork: silver: 2 functions got no answer within the limits: fibonacci_recursive, Box::get\n"
             "pork: silver: prove one alone with more time or memory: --silver-function=fibonacci_recursive "
             "--silver-effort=thorough (or a higher --silver-timeout or --silver-memory)\n");
   EXPECT_EQ(out.str(), "");
+}
+
+// With verdicts the line says of how many: `2 of the 3 functions`.
+TEST(TextReport, NoAnswerSaysOfHowManyFunctions) {
+  std::ostringstream out, err;
+  pork::TextReport r(out, err);
+  r.function(fact(), pork::Verdict::stone());
+  r.function(fact(), pork::Verdict::stone());
+  r.function(fact(), pork::Verdict::stone());
+  r.noAnswer({"f", "g"});
+  r.finish();
+  EXPECT_EQ(err.str().rfind("pork: silver: 2 of the 3 functions got no answer within the limits: f, g\n", 0), 0u)
+      << err.str();
+  std::ostringstream out1, err1;
+  pork::TextReport one(out1, err1);
+  one.function(fact(), pork::Verdict::stone());
+  one.noAnswer({"f"});
+  one.finish();
+  EXPECT_EQ(err1.str().rfind("pork: silver: 1 of 1 function got no answer within the limits: f\n", 0), 0u)
+      << err1.str();
 }
 
 TEST(TextReport, NoAnswerShowsTenNames) {
@@ -324,7 +345,7 @@ TEST(TextReport, NoAnswerShowsTenNames) {
   for (int i = 0; i < 12; ++i) names.push_back("f" + std::to_string(i));
   r.noAnswer(names);
   r.finish();
-  EXPECT_NE(err.str().find("12 functions without an answer within the limits: f0, f1"), std::string::npos);
+  EXPECT_NE(err.str().find("12 functions got no answer within the limits: f0, f1"), std::string::npos);
   EXPECT_NE(err.str().find(", f9 (+2 more)\n"), std::string::npos);
   EXPECT_EQ(err.str().find("f10,"), std::string::npos);
 }
@@ -514,7 +535,7 @@ TEST(TextReportColor, NoAnswerStartsWithTheSiren) {
   pork::TextReport r(out, err, true, true);
   r.noAnswer({"f"});
   r.finish();
-  EXPECT_EQ(err.str().rfind(siren + " pork: silver: " + bold + yellow + "1 function without an answer within the limits" +
+  EXPECT_EQ(err.str().rfind(siren + " pork: silver: " + bold + yellow + "1 function got no answer within the limits" +
                                 reset + ": f\n",
                             0),
             0u)
@@ -529,7 +550,7 @@ TEST(TextReportColor, SummaryCountsTheFunctionsWithoutAnAnswer) {
   r.finish();
   std::string s = out.str();
   EXPECT_EQ(s.substr(s.find("\U0001F437")), "\U0001F437 2 functions:\n" + third + " 1 " + green + "bronze" + reset +
-                                                " (1 without an answer)\n" + moai + " 1 " + green + "stone" + reset +
+                                                " (1 of them: no answer from the prover)\n" + moai + " 1 " + green + "stone" + reset +
                                                 "\n" + goblin + " 0 " + red + "not-stone" + reset + "\n");
 }
 

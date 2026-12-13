@@ -436,7 +436,7 @@ def run_case(pork, case, files, extra, prover):
         # Sammanfattningen sist (`pork: 4 functions: 1 stone, 3 not-stone`):
         # ingen dom, men dess tal ska stämma med domraderna.
         if sm := SUMMARY.match(line):
-            # `61 silver (40 up to a size bound)`: the note is no level.
+            # `61 silver (40 of them only up to a size bound)`: the note is no level.
             levels = re.sub(r" \([^)]*\)", "", sm.group(2))
             # `0 not-stone` always stands there: a level with none is no count.
             summary = {w: int(n) for n, w in re.findall(r"(\d+) ([a-z-]+)", levels) if int(n) > 0}

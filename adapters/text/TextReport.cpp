@@ -448,8 +448,8 @@ void TextReport::finish() {
         if (counts_[i] == 0 && i != 4) continue;
         out_ << emoji(kMarks[i]) << ' ' << counts_[i];
         if (look.words()) out_ << ' ' << paint(colorOut_, kColours[i], kWords[i]);
-        if (i == 0 && boundedSilver_ != 0) out_ << " (" << boundedSilver_ << " up to a size bound)";
-        if (unanswered_[i] != 0) out_ << " (" << unanswered_[i] << " without an answer)";
+        if (i == 0 && boundedSilver_ != 0) out_ << " (" << boundedSilver_ << " of them only up to a size bound)";
+        if (unanswered_[i] != 0) out_ << " (" << unanswered_[i] << " of them: no answer from the prover)";
         out_ << '\n';
       }
     } else {
@@ -458,9 +458,9 @@ void TextReport::finish() {
         if (counts_[i] == 0 && i != 4) continue;
         out_ << sep << counts_[i] << ' ' << paint(colorOut_, kColours[i], kWords[i]);
         // how many of the silver ones hold only up to --vector-bound.
-        if (i == 0 && boundedSilver_ != 0) out_ << " (" << boundedSilver_ << " up to a size bound)";
+        if (i == 0 && boundedSilver_ != 0) out_ << " (" << boundedSilver_ << " of them only up to a size bound)";
         // SLV-89: not proved either way, so not counted as a finding.
-        if (unanswered_[i] != 0) out_ << " (" << unanswered_[i] << " without an answer)";
+        if (unanswered_[i] != 0) out_ << " (" << unanswered_[i] << " of them: no answer from the prover)";
         sep = ", ";
       }
       out_ << '\n';
@@ -472,8 +472,12 @@ void TextReport::finish() {
   // 🚨: the line to look at. In bold yellow, not red: no answer is not a
   // finding (⏳ marks each verdict line).
   if (Look{colorErr_, style_}.emojis()) err_ << emoji(Mark::unanswered) << ' ';
-  std::string count = std::to_string(names.size()) + (names.size() == 1 ? " function" : " functions") +
-                      " without an answer within the limits";
+  // `9 of the 164 functions`: of all the functions the report counts.
+  std::string count = std::to_string(names.size()) +
+                      (total >= names.size() && total > 0
+                           ? (total == 1 ? std::string(" of 1 function") : " of the " + std::to_string(total) + " functions")
+                           : (names.size() == 1 ? " function" : " functions")) +
+                      " got no answer within the limits";
   err_ << "pork: silver: " << (colorErr_ ? std::string(kBold) + kYellow + count + kReset : count) << ": ";
   for (std::size_t i = 0; i < names.size() && i < kShown; ++i) err_ << (i == 0 ? "" : ", ") << names[i];
   if (names.size() > kShown) err_ << " (+" << names.size() - kShown << " more)";

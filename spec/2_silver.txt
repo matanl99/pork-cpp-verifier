@@ -1012,15 +1012,16 @@ shared between levels.
 A function that is not Silver because the prover gave no answer within a
 limit (time, memory, SLV-99, or conflicts, SLV-90) has no finding: its
 reason starts with `prover failed`. The report shall end with the names of
-these functions, once per name (`pork: silver: 2 functions without an
-answer within the limits: f, g`, at most ten names), and the option that
+these functions, once per name, out of all the functions the report
+counts (`pork: silver: 2 of the 9 functions got no answer within the
+limits: f, g`, at most ten names), and the option that
 proves one of them alone with more time or memory (`--silver-function=f
 --silver-effort=thorough`, SLV-100). With emojis that line shall start with
 🚨 and its count shall be bold yellow, not red: no answer is no finding.
 The summary of levels shall count these functions apart at their level, so
 that a reader of stdout alone can tell them from a finding (`pork: 3
-functions: 1 bronze (1 without an answer), 2 stone (1 without an answer), 0
-not-stone`).
+functions: 1 bronze (1 of them: no answer from the prover), 2 stone (1 of
+them: no answer from the prover), 0 not-stone`).
 
 SLV-90  Conflict limit (--silver-conflicts)
 With --silver-conflicts=N, cbmc shall run cadical with at most N conflicts
@@ -1620,8 +1621,9 @@ many elements. The verdict shall say so before its assumptions:
 (`silver (up to 16 elements; no answer with inputs of up to 32 elements,
 above --vector-bound)`). A silver verdict without the parentheses covers
 every input its types allow. The summary line shall count them among the
-silver ones: `pork: 63 functions: 61 silver (40 up to a size bound), 2
-stone, 0 not-stone`. The level is still silver; the bound is a fact about the proof, not
+silver ones, saying how many of them hold only up to the bound: `pork: 63
+functions: 61 silver (40 of them only up to a size bound), 2 stone, 0
+not-stone`. The level is still silver; the bound is a fact about the proof, not
 a level between Bronze and Silver. A function whose bounded type is only a
 local vector, or whose precondition pins a size below the bound, is also
 said to be bounded: pork does not tell those apart.
