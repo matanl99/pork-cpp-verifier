@@ -18,8 +18,10 @@ Only Stone: the file says nothing about Bronze or Silver.
    {"rule": "STN-7", "kind": "field-type",
     "text": "member of non-object type Cache (field 'hits' of Cache is mutable)",
     "field": "hits", "class": "Cache", "inner_field": "hits", "inner_class": "Cache"},
-   {"rule": "STN-39", "kind": "pointer-arithmetic", "text": "pointer arithmetic or ordering: +"},
-   {"rule": "STN-22", "kind": "global", "text": "uses variable 'counter' with static storage"},
+   {"rule": "STN-39", "kind": "pointer-arithmetic", "text": "pointer arithmetic or ordering: +",
+    "help": "HLP-SPAN-1"},
+   {"rule": "STN-22", "kind": "global", "text": "uses variable 'counter' with static storage",
+    "help": "HLP-GLOBAL-1"},
    {"rule": "STN-62", "kind": "loans", "text": "loans: ..."},
    {"rule": "?", "kind": "not-analysed", "text": "checks between functions not run: ..."}],
  "callees": ["bump@src/cache.cpp:31:5"],
@@ -75,6 +77,9 @@ Only Stone: the file says nothing about Bronze or Silver.
   type.
 - **`macro`**: in a preprocessor reason, the macro of the condition (`under a
   condition on X`, `the compiler macro 'X'`).
+- **`help`**: the [help entry](help/README.md) for the reason, as the report
+  writes it last on the line (` [HLP-SPAN-1]`); left out when no entry fits
+  that text for certain. `pork --explain HLP-SPAN-1` writes the entry.
 
 ## Counting what a change would give
 

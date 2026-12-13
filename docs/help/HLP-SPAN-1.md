@@ -2,7 +2,7 @@
 
 **When you see it:**
 
-- `not-stone: unsupported expression: ArraySubscriptExpr` on `p[i]` with a pointer `p`
+- `not-stone: unsupported expression: ArraySubscriptExpr on a pointer` on `p[i]` with a pointer `p`
 - `not-stone: pointer arithmetic or ordering: ++` (or `+`, `-`, `<`) on a pointer
 
 **Why:** a pointer does not carry its length, so pork cannot tell whether `p[i]` or `++p`

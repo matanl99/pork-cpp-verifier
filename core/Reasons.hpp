@@ -24,8 +24,18 @@ struct ReasonInfo {
   std::string innerField;  // the field deepest in the explanation (the one that is not a value type)
   std::string innerClass;
   std::string macro;       // "under a condition on X", "the compiler macro 'X'"
+  std::string help;        // the help entry for the reason (helpFor), or empty
 };
 ReasonInfo describeReason(const std::string& text);
+
+// The help entry (docs/help/HLP-*.md) that says what to write instead, for a
+// reason text of a not-stone, not bronze or not silver verdict: "HLP-SPAN-1",
+// or empty when no entry fits that text for certain. No entry rather than the
+// wrong one: a text that more than one case can give has none.
+std::string helpFor(const std::string& reason);
+
+// Every id helpFor can give, in the order of its table.
+std::vector<std::string> helpIds();
 
 // A not-stone reason that only passes on a callee's ("calls non-stone 'f'",
 // "dispatches to non-stone 'f'").

@@ -1,3 +1,4 @@
+#include "Help.hpp"
 #include "Reasons.hpp"
 #include "TextReport.hpp"
 
@@ -518,4 +519,87 @@ TEST(TextReportColor, SummaryCountsTheFunctionsWithoutAnAnswer) {
   EXPECT_EQ(s.substr(s.find("\U0001F437")), "\U0001F437 2 functions:\n" + third + " 1 " + green + "bronze" + reset +
                                                 " (1 without an answer)\n" + moai + " 1 " + green + "stone" + reset +
                                                 "\n");
+}
+
+// Help entries (docs/help/): a reason text that only one case gives names
+// its entry; a text that more than one case can give names none.
+TEST(HelpFor, EachEntryHasTheTextsItQuotes) {
+  EXPECT_EQ(pork::helpFor("unsupported expression: ArraySubscriptExpr on a pointer"), "HLP-SPAN-1");
+  EXPECT_EQ(pork::helpFor("pointer arithmetic or ordering: ++"), "HLP-SPAN-1");
+  EXPECT_EQ(pork::helpFor("uses variable 'counter' with static storage"), "HLP-GLOBAL-1");
+  EXPECT_EQ(pork::helpFor("side effect inside expression: ++ (only a local variable or value parameter of "
+                          "arithmetic type may change inside an expression; 'counter' is not a local variable)"),
+            "HLP-GLOBAL-1");
+  EXPECT_EQ(pork::helpFor("side effect inside expression: ++ ('i' also occurs elsewhere in the expression)"),
+            "HLP-EFFECT-1");
+  EXPECT_EQ(pork::helpFor("loans: operands 's' and 's.items[*]' of the call to 'update' may be the same object "
+                          "and one is changed"),
+            "HLP-ALIAS-1");
+  EXPECT_EQ(pork::helpFor("local variable 'l' has type Logger (field 'out' of Logger has type "
+                          "std::vector<std::string> &)"),
+            "HLP-REFFIELD-1");
+  EXPECT_EQ(pork::helpFor("local variable 'w' has type W (field 'l' of W has type L (field 'out' of L has type "
+                          "int &))"),
+            "HLP-REFFIELD-1");
+  EXPECT_EQ(pork::helpFor("new-expression outside the initializer of an owning field (STN-106)"), "HLP-OWN-1");
+  EXPECT_EQ(pork::helpFor("the result depends on log_level, which PORK_DEPENDS does not allow"), "HLP-DEPENDS-1");
+  EXPECT_EQ(pork::helpFor("audit depends on discount, which PORK_DEPENDS does not allow (+1 more)"),
+            "HLP-DEPENDS-1");
+  EXPECT_EQ(pork::helpFor("relies on the unproven postcondition of 'clamp'"), "HLP-RELIES-1");
+  EXPECT_EQ(pork::helpFor("loop invariant: the postcondition of 'add_block' keeps its precondition at a.cpp:9"),
+            "HLP-LOOPINV-1");
+  EXPECT_EQ(pork::helpFor("prover failed: cbmc timed out after 10 s (raise --silver-timeout)"), "HLP-TIMEOUT-1");
+  EXPECT_EQ(pork::helpFor("prover failed: esbmc timed out after 10 s (raise --silver-timeout)"), "HLP-TIMEOUT-1");
+}
+
+TEST(HelpFor, NoEntryRatherThanTheWrongOne) {
+  // An element of an array with static storage: a global, not a pointer.
+  EXPECT_EQ(pork::helpFor("unsupported expression: ArraySubscriptExpr"), "");
+  // A structured binding may change in a statement of its own: the entry
+  // for a change inside an expression, not the one for a global.
+  EXPECT_EQ(pork::helpFor("side effect inside expression: ++ (only a local variable or value parameter of "
+                          "arithmetic type may change inside an expression; 'a' is a structured binding)"),
+            "HLP-EFFECT-1");
+  // A field that is a value: the type does not end in &.
+  EXPECT_EQ(pork::helpFor("local variable 'l' has type L (field 'p' of L has type int *)"), "");
+  EXPECT_EQ(pork::helpFor("calls non-stone 'f'"), "");
+  EXPECT_EQ(pork::helpFor("prover failed: cbmc ran out of memory"), "");
+}
+
+TEST(HelpFor, EveryEntryItNamesIsBuiltIn) {
+  for (const std::string& id : pork::helpIds()) {
+    std::optional<std::string_view> text = pork::helpEntry(id);
+    ASSERT_TRUE(text.has_value()) << id;
+    EXPECT_TRUE(text->starts_with("# " + id + ": ")) << id;
+  }
+}
+
+TEST(TextReport, HelpEntryStandsLastOnTheLine) {
+  EXPECT_EQ(functionLine(pork::Verdict::notStone("pointer arithmetic or ordering: ++")).out,
+            "a.cpp:3:5: ns::f: not-stone: pointer arithmetic or ordering: ++ [HLP-SPAN-1]\n");
+  // After the assumptions; one entry for each reason on the line.
+  auto v = pork::Verdict::stone();
+  v.bronze = "the result depends on k, which PORK_DEPENDS does not allow";
+  v.reason = "prover failed: cbmc timed out after 10 s (raise --silver-timeout)";
+  v.assumptions = {"std::vector"};
+  EXPECT_EQ(functionLine(v).out,
+            "a.cpp:3:5: ns::f: stone: not bronze: the result depends on k, which PORK_DEPENDS does not allow; "
+            "not silver: prover failed: cbmc timed out after 10 s (raise --silver-timeout); assuming std::vector "
+            "[HLP-DEPENDS-1, HLP-TIMEOUT-1]\n");
+  // A callee's reason passed on: the callee's line has it.
+  EXPECT_EQ(functionLine(pork::Verdict::notStone("calls non-stone 'g'")).out,
+            "a.cpp:3:5: ns::f: not-stone: calls non-stone 'g'\n");
+}
+
+TEST(TextReport, NoHelpEntryWithHintsOff) {
+  std::ostringstream out, err;
+  pork::TextReport r(out, err);
+  r.setHints(false);
+  r.function(fact(), pork::Verdict::notStone("pointer arithmetic or ordering: ++"));
+  EXPECT_EQ(out.str(), "a.cpp:3:5: ns::f: not-stone: pointer arithmetic or ordering: ++\n");
+}
+
+TEST(TextReport, ReasonsFileNamesTheHelpEntry) {
+  EXPECT_EQ(pork::describeReason("pointer arithmetic or ordering: ++").help, "HLP-SPAN-1");
+  EXPECT_EQ(pork::describeReason("calls non-stone 'g'").help, "");
 }

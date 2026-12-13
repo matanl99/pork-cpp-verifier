@@ -19,6 +19,7 @@
 #include "WithEvaProver.hpp"
 #include "EvaProver.hpp"
 #include "ClangFactsSource.hpp"
+#include "Help.hpp"
 #include "TextReport.hpp"
 #include "TrustFile.hpp"
 
@@ -35,6 +36,7 @@
 #include <string_view>
 #include <iostream>
 #include <map>
+#include <optional>
 #include <memory>
 #include <thread>
 
@@ -263,6 +265,27 @@ int main(int argc, const char** argv) {
       std::cout << pork::builtinStdTrustText();
       return 0;
     }
+  // --explain HLP-n (or --explain=HLP-n) writes a help entry and needs no
+  // source files: before the parser, as --print-std-trust.
+  for (int i = 1; i < argc; ++i) {
+    std::string_view a(argv[i]);
+    if (a == "--") break;
+    std::optional<std::string_view> id;
+    for (std::string_view flag : {"--explain", "-explain"}) {
+      if (a == flag) id = i + 1 < argc ? std::string_view(argv[i + 1]) : std::string_view();
+      else if (a.starts_with(std::string(flag) + "=")) id = a.substr(flag.size() + 1);
+    }
+    if (!id) continue;
+    if (std::optional<std::string_view> text = pork::helpEntry(*id)) {
+      std::cout << *text;
+      return 0;
+    }
+    std::cerr << "pork: --explain: " << (id->empty() ? "expected a help entry" : "no help entry '" + std::string(*id) + "'")
+              << "; the entries are:";
+    for (const pork::HelpEntry& e : pork::helpEntries()) std::cerr << ' ' << e.id;
+    std::cerr << '\n';
+    return pork::analysisFailed;
+  }
   // --color styr också clangs egna diagnoser: never (eller NO_COLOR med auto)
   // stänger av dem, always slår på dem; auto låter clang avgöra själv.
   std::vector<const char*> args(argv, argv + argc);
@@ -317,6 +340,16 @@ int main(int argc, const char** argv) {
                      "(std::string, std::vector) and leaves out types that only follow another "
                      "(std::allocator); full lists every trusted name as in the trust files"),
       llvm::cl::cat(category));
+  llvm::cl::opt<std::string> hintsOpt(
+      "hints", llvm::cl::init("yes"), llvm::cl::value_desc("yes|no"),
+      llvm::cl::desc("Write the help entry for a reason last on its line (` [HLP-SPAN-1]`, see "
+                     "--explain); no: the lines without it"),
+      llvm::cl::cat(category));
+  llvm::cl::opt<std::string> explainOpt(
+      "explain", llvm::cl::value_desc("HLP-n"),
+      llvm::cl::desc("Write the help entry HLP-n (what a reason means and what to write instead) and stop; "
+                     "needs no source files"),
+      llvm::cl::cat(category));
   auto parser =
       clang::tooling::CommonOptionsParser::create(argc, argv, category, llvm::cl::OneOrMore, overview.c_str());
   if (!parser) {
@@ -333,6 +366,10 @@ int main(int argc, const char** argv) {
   }
   if (assumptionsOpt != "short" && assumptionsOpt != "full") {
     llvm::errs() << "pork: --assumptions=" << assumptionsOpt << ": expected short or full\n";
+    return pork::analysisFailed;
+  }
+  if (hintsOpt != "yes" && hintsOpt != "no") {
+    llvm::errs() << "pork: --hints=" << hintsOpt << ": expected yes or no\n";
     return pork::analysisFailed;
   }
   if (progressOpt != "auto" && progressOpt != "yes" && progressOpt != "no") {
@@ -469,6 +506,7 @@ int main(int argc, const char** argv) {
     report.progress("files analysed, last " + report.displayPath(file), done, total);
   });
   report.setFullAssumptions(assumptionsOpt == "full");
+  report.setHints(hintsOpt == "yes");
   {
     // Sökvägen som den gavs (`main.cpp:25:5:`), inte den absoluta som clang
     // arbetar med; annan fil under arbetskatalogen relativt den.

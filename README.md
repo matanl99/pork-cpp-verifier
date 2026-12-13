@@ -219,6 +219,17 @@ assumption, such as `output std::cout` or `throws E`, come first.
 `--assumptions=full` lists every trusted name as it stands in the trust files
 (`std::basic_string::size, type std::allocator`).
 
+A reason that has a [help entry](docs/help/README.md), saying what to write
+instead, names it last on the line:
+
+```
+src/sum.cpp:4:5: sum: not-stone: pointer arithmetic or ordering: ++ [HLP-SPAN-1]
+```
+
+`pork --explain HLP-SPAN-1` writes the entry (it needs no source files), and
+`--hints=no` leaves the names out. A reason that more than one case can give
+names no entry, rather than a wrong one.
+
 Flags after `--` apply to the source being analyzed. Use the C++ standard
 your source actually builds with. In particular, `PORK_DEPENDS` uses
 `__VA_OPT__`, which was standardized in C++20.

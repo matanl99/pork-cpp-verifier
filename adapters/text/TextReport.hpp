@@ -66,6 +66,8 @@ class TextReport : public IReport {
   // Antagandena namn för namn som i trust-filerna (--assumptions=full), i
   // stället för den korta formen per klass (core/Assumptions.hpp).
   void setFullAssumptions(bool on) { fullAssumptions_ = on; }
+  // --hints: the help entry for a reason last on its line (` [HLP-SPAN-1]`).
+  void setHints(bool on) { hints_ = on; }
   // Sammanfattningen sist på out (--summary, standard på).
   void setSummary(bool on) { summary_ = on; }
   // The classes and files that are wholly Stone, before the last line
@@ -125,6 +127,7 @@ class TextReport : public IReport {
   unsigned ownReasons_ = 0;
   void commonReasons();
   bool fullAssumptions_ = false;
+  bool hints_ = true;
   std::string cwd_;
   std::map<std::string, std::string> given_;
   void where(std::ostream& os, const std::string& file, unsigned line, unsigned column) const;

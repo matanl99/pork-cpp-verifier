@@ -131,6 +131,27 @@ VerdictParts verdictParts(const Verdict& v, const std::vector<std::string>& requ
   return p;
 }
 
+// The help entries for the reasons on a verdict's line, last on it:
+// ` [HLP-SPAN-1]`, or ` [HLP-DEPENDS-1, HLP-TIMEOUT-1]` for a line that is
+// not bronze and not silver. Nothing for a reason that only passes on a
+// callee's: the callee's own line has the entry.
+std::string helpSuffix(const Verdict& v) {
+  std::vector<std::string> reasons;
+  if (v.kind == Verdict::Kind::notStone) {
+    if (!demotedByCallee(v.reason)) reasons.push_back(v.reason);
+  } else if (v.kind == Verdict::Kind::stone || v.kind == Verdict::Kind::silver) {
+    if (v.bronze && !v.bronze->empty()) reasons.push_back(*v.bronze);
+    if (v.kind != Verdict::Kind::silver && !v.reason.empty()) reasons.push_back(v.reason);
+  }
+  std::vector<std::string> ids;
+  for (const std::string& r : reasons)
+    if (std::string id = helpFor(r); !id.empty() && std::ranges::find(ids, id) == ids.end()) ids.push_back(id);
+  if (ids.empty()) return "";
+  std::string out = " [";
+  for (std::size_t i = 0; i < ids.size(); ++i) out += (i == 0 ? "" : ", ") + ids[i];
+  return out + "]";
+}
+
 // Domen inne i en mening (error: ... is marked pork::stone but is <dom>):
 // alltid med ord, utan emoji.
 std::string verdictText(const Verdict& v, const std::vector<std::string>& requirements, bool color, bool full) {
@@ -236,6 +257,7 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
   out_ << f.name << ':';
   if (look.words()) out_ << ' ' << p.word << p.rest;
   else out_ << (p.rest.starts_with(": ") ? p.rest.substr(1) : p.rest);  // `🗿 parse: not bronze: …`
+  if (hints_) out_ << helpSuffix(v);
   out_ << '\n';
   if (f.loans) {
     out_ << "  loans: ";

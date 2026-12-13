@@ -54,9 +54,13 @@ def run(pork, case, files, extra, reasons=None):
     return cc.pork_cache.run(cmd)
 
 
+HELP = re.compile(r" \[HLP-[A-Z0-9-]+(?:, HLP-[A-Z0-9-]+)*\]$")
+
+
 def first_reason(text):
-    """Today's reason without the assumptions ("...; assuming ...")."""
-    return text.split("; assuming ")[0] if text else ""
+    """Today's reason without the help entries last on the line (` [HLP-…]`)
+    and the assumptions ("...; assuming ...")."""
+    return HELP.sub("", text).split("; assuming ")[0] if text else ""
 
 
 REASONS = re.compile(r"^\s*// reasons:(.*)$")

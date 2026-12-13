@@ -37,8 +37,20 @@ target_compile_options(pork_core PRIVATE -Wall -Wextra -Wpedantic)
 configure_file(summaries/std.trust ${CMAKE_CURRENT_BINARY_DIR}/generated/std.trust COPYONLY)
 file(READ ${CMAKE_CURRENT_SOURCE_DIR}/summaries/std.trust PORK_STD_TRUST)
 configure_file(adapters/text/StdTrust.cpp.in ${CMAKE_CURRENT_BINARY_DIR}/generated/StdTrust.cpp @ONLY)
+# docs/help/HLP-*.md byggs in i binären (pork --explain). Each file is
+# copied as well, so that a change of it configures again.
+file(GLOB PORK_HELP_FILES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/docs/help/HLP-*.md)
+list(SORT PORK_HELP_FILES)
+set(PORK_HELP_ENTRIES "")
+foreach(help ${PORK_HELP_FILES})
+  get_filename_component(help_id ${help} NAME_WE)
+  configure_file(${help} ${CMAKE_CURRENT_BINARY_DIR}/generated/help/${help_id}.md COPYONLY)
+  file(READ ${help} help_text)
+  string(APPEND PORK_HELP_ENTRIES "      {\"${help_id}\", R\"pork_help(${help_text})pork_help\"},\n")
+endforeach()
+configure_file(adapters/text/HelpEntries.cpp.in ${CMAKE_CURRENT_BINARY_DIR}/generated/HelpEntries.cpp @ONLY)
 add_library(pork_text STATIC adapters/text/TextReport.cpp adapters/text/TrustFile.cpp
-  ${CMAKE_CURRENT_BINARY_DIR}/generated/StdTrust.cpp)
+  ${CMAKE_CURRENT_BINARY_DIR}/generated/StdTrust.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/HelpEntries.cpp)
 target_include_directories(pork_text PUBLIC adapters/text)
 target_link_libraries(pork_text PUBLIC pork_core)
 target_compile_options(pork_text PRIVATE -Wall -Wextra -Wpedantic)
@@ -238,6 +250,18 @@ add_test(NAME corpus_loans
 add_test(NAME corpus_reasons
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_reasons.py
           $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR}/corpus)
+
+# The help entries (docs/help/): each verdict an entry quotes is on a line
+# that names the entry. help: the Stone and Bronze cases; help_silver: all,
+# and every entry has a case (a timeout has none it gives for certain).
+add_test(NAME help
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_help.py
+          $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/corpus/602_help_entries.cpp)
+add_test(NAME help_silver
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_help.py
+          $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/corpus/602_help_entries.cpp
+          ${CMAKE_CURRENT_SOURCE_DIR}/corpus/603_silver_help_entries.cpp --all --without-case HLP-TIMEOUT-1)
+set_tests_properties(help_silver PROPERTIES LABELS silver)
 
 # --jobs: TU:er analyseras parallellt, domarna ska vara desamma som i en tråd.
 # Ett urval (fallen med flera TU:er och var åttonde fil, sekunder); hela

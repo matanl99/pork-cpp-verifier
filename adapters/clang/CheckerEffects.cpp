@@ -710,7 +710,8 @@ Reason Checker::innerSideEffect(const Expr* op, const Expr* target, const Expr* 
   const std::string n = "'" + v->getNameAsString() + "'";
   if (v->getType()->isReferenceType()) return notAllowed(n + " is a reference");
   if (t->isPointerType()) return notAllowed(n + " is a pointer");
-  if (!v->hasLocalStorage() || isa<DecompositionDecl>(v)) return notAllowed(n + " is not a local variable");
+  if (isa<DecompositionDecl>(v)) return notAllowed(n + " is a structured binding");
+  if (!v->hasLocalStorage()) return notAllowed(n + " is not a local variable");
   if (!(t->isIntegralOrEnumerationType() || t->isRealFloatingType()) || t->isBooleanType())
     return notAllowed(n + " is not a number");
   if (dr->refersToEnclosingVariableOrCapture()) return notAllowed(n + " is captured by a lambda");

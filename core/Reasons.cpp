@@ -40,6 +40,28 @@ const KindRule kKinds[] = {
     {"unsupported", "^unsupported ", "?"},
 };
 
+// Reason text -> help entry. Ordered: the first pattern found in the text
+// gives the entry. Each pattern is a text only that case gives (the entry
+// quotes it under "When you see it"); tests/check_help.py checks that each
+// entry's quotes occur in a corpus expect line that names the entry.
+struct HelpRule {
+  const char* id;
+  const char* pattern;
+};
+const HelpRule kHelp[] = {
+    {"HLP-SPAN-1", "^unsupported expression: ArraySubscriptExpr on a pointer|^pointer arithmetic or ordering"},
+    {"HLP-GLOBAL-1", "^uses variable '[^']*' with static storage|^side effect inside expression: .*'[^']*' is not "
+                     "a local variable"},
+    {"HLP-EFFECT-1", "^side effect inside expression: "},
+    {"HLP-ALIAS-1", "^loans: operands .* may be the same object and one is changed"},
+    {"HLP-REFFIELD-1", "\\(field '[^']*' of [^()]* has type [^()]*&\\)+$"},
+    {"HLP-OWN-1", "^new-expression outside the initializer of an owning field"},
+    {"HLP-DEPENDS-1", " depends on .*, which PORK_DEPENDS does not allow"},
+    {"HLP-RELIES-1", "^relies on the unproven postcondition of '"},
+    {"HLP-LOOPINV-1", "^loop invariant: the postcondition of '[^']*' keeps its precondition"},
+    {"HLP-TIMEOUT-1", "^prover failed: [a-z]+ timed out"},
+};
+
 std::string jsonString(const std::string& s) {
   std::string out = "\"";
   for (unsigned char c : s) {
@@ -112,6 +134,24 @@ std::string reasonShape(const std::string& text) {
   return out;
 }
 
+std::string helpFor(const std::string& reason) {
+  static const std::vector<std::regex> patterns = [] {
+    std::vector<std::regex> out;
+    for (const HelpRule& h : kHelp) out.emplace_back(h.pattern);
+    return out;
+  }();
+  for (std::size_t i = 0; i < std::size(kHelp); ++i)
+    if (std::regex_search(reason, patterns[i])) return kHelp[i].id;
+  return "";
+}
+
+std::vector<std::string> helpIds() {
+  std::vector<std::string> out;
+  for (const HelpRule& h : kHelp)
+    if (std::ranges::find(out, h.id) == out.end()) out.emplace_back(h.id);
+  return out;
+}
+
 ReasonInfo describeReason(const std::string& text) {
   static const std::vector<std::regex> patterns = [] {
     std::vector<std::regex> out;
@@ -144,6 +184,7 @@ ReasonInfo describeReason(const std::string& text) {
   static const std::regex compilerMacro("the compiler macro '([A-Za-z_][A-Za-z_0-9]*)'");
   if (std::smatch m; std::regex_search(text, m, condition) || std::regex_search(text, m, compilerMacro))
     info.macro = m[1];
+  info.help = helpFor(text);
   return info;
 }
 
@@ -201,6 +242,7 @@ std::string reasonsJson(const FactsMap& facts, const std::map<std::string, Verdi
         out += ", \"field\": " + jsonString(info.field) + ", \"class\": " + jsonString(info.cls) +
                ", \"inner_field\": " + jsonString(info.innerField) + ", \"inner_class\": " + jsonString(info.innerClass);
       if (!info.macro.empty()) out += ", \"macro\": " + jsonString(info.macro);
+      if (!info.help.empty()) out += ", \"help\": " + jsonString(info.help);
       out += "}";
     }
     out += "], \"callees\": [";

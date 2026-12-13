@@ -578,6 +578,11 @@ Reason Checker::expr(const Expr* e) {
     return expr(d->getArgument());
   }
 
+  // p[i] through a pointer says so: the help entry for it (std::span) is
+  // not the one for an array with static storage (STN-22).
+  if (const auto* a = dyn_cast<ArraySubscriptExpr>(e);
+      a != nullptr && a->getBase()->IgnoreParenImpCasts()->getType()->isPointerType())
+    return std::string("unsupported expression: ArraySubscriptExpr on a pointer");
   return std::string("unsupported expression: ") + e->getStmtClassName();
 }
 

@@ -4,9 +4,14 @@ Each entry explains one common verdict: when you see it, why pork says it, what 
 instead, what is not a fix, and where to read more. The ids are stable: an entry is never
 renumbered, and a removed entry stays as "(removed)".
 
+pork names the entry last on the verdict's line (` [HLP-SPAN-1]`), and in the `help` field of
+[`--reasons-out`](../reasons.md). `pork --explain HLP-SPAN-1` writes an entry, and
+`--hints=no` leaves the names out. A reason that more than one case can give names no entry:
+none rather than the wrong one.
+
 | Id | When you see it | Instead |
 |---|---|---|
-| [HLP-SPAN-1](HLP-SPAN-1.md) | a pointer used as an array: `ArraySubscriptExpr`, pointer arithmetic | `std::span` |
+| [HLP-SPAN-1](HLP-SPAN-1.md) | a pointer used as an array: `ArraySubscriptExpr on a pointer`, pointer arithmetic | `std::span` |
 | [HLP-GLOBAL-1](HLP-GLOBAL-1.md) | a variable with static storage | the state as a parameter, constants as `constexpr` |
 | [HLP-EFFECT-1](HLP-EFFECT-1.md) | a side effect inside an expression | separate statements |
 | [HLP-ALIAS-1](HLP-ALIAS-1.md) | two operands of a call may be the same object | a local copy, or two separate objects |
