@@ -1206,8 +1206,11 @@ prover's places.
 SLV-107  Parameter packs and scalar value-initialisation
 The parameters of an expanded parameter pack (`template <typename... T>
 int f(T... t)`) share a name in C++; in C each shall get a name of its
-own, so that each use reads the parameter it names. `T()` for a scalar T
-(`int()`, `bool()`) shall be translated as zero of T.
+own, so that each use reads the parameter it names. A name that is a
+keyword in C but not in C++ (`restrict`, `typeof`, `typeof_unqual`) shall
+stay a name in C (the program renames it to `restrict_pork`); a finding or a
+tip says the C++ name (`division by zero in total / restrict`). `T()` for a
+scalar T (`int()`, `bool()`) shall be translated as zero of T.
 
 SLV-108  Discarded values
 A value that is discarded (an expression statement, a cast to void, the

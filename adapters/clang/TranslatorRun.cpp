@@ -5,6 +5,12 @@ using namespace clang;
 
 namespace pork::ctranslate {
 
+namespace {
+// C11 `restrict`, C23 `typeof` and `typeof_unqual`: identifiers in C++.
+constexpr const char* kCKeywords =
+    "#define restrict restrict_pork\n#define typeof typeof_pork\n#define typeof_unqual typeof_unqual_pork\n";
+}  // namespace
+
 // the strict weak order of a comparator bool(T, T) ([alg.sorting]):
 // the harness's two arguments a and b, a third c made as the first, and
 // the four properties for those values.
@@ -534,6 +540,10 @@ std::expected<CFunction, std::string> Translator::run() {
   out_.entry = define(out_.name + "__entry", true) + "void pork_harness(void)\n{\n" + harness +
                traceInputs + "  " + out_.name + "__entry(" + args + ");\n}\n";
   buildOracle(harness, harnessArgs, ret);
+  // Words that are keywords in C but names in C++ (`int restrict`): in
+  // every program, before any translated text, so that the C keeps them
+  // as names. The C++ name stays what C++ says; the C one gets `_pork`.
+  out_.decls.insert(out_.decls.begin(), {"pork_c_keywords", std::string(kCKeywords)});
   // the bounds first, and the larger ones for the second proof.
   {
     const unsigned wide = 2 * options_.vectorBound, wideCap = wide + options_.vectorGrowth;

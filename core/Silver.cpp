@@ -178,6 +178,21 @@ std::string failedText(const ProverError& e, const std::string& where = "") {
 // Kör prove() för alla program, upp till `jobs` åt gången. Ett program med
 // run[i] == false bevisas inte: det får ett sparat svar eller notRun (SLV-100).
 // progress: after each program (done of the programs that are proved here).
+// The translation renames C++ names that are keywords in C (`restrict` is
+// `restrict_pork` in the program): a finding says the C++ name again.
+std::string cxxNames(std::string d) {
+  for (const char* w : {"restrict", "typeof_unqual", "typeof"}) {
+    const std::string c = std::string(w) + "_pork";
+    for (std::size_t at = d.find(c); at != std::string::npos; at = d.find(c, at)) {
+      auto word = [&](std::size_t k) { return std::isalnum(static_cast<unsigned char>(d[k])) || d[k] == '_'; };
+      bool alone = (at == 0 || !word(at - 1)) && (at + c.size() == d.size() || !word(at + c.size()));
+      if (alone) d.replace(at, c.size(), w);
+      at += alone ? std::string(w).size() : c.size();
+    }
+  }
+  return d;
+}
+
 std::vector<ProofResult> proveAll(const std::vector<std::string>& programs, IProver& prover, unsigned jobs,
                                   const std::vector<bool>& run = {},
                                   const std::function<void(std::size_t, std::size_t)>& progress = {}) {
@@ -206,6 +221,9 @@ std::vector<ProofResult> proveAll(const std::vector<std::string>& programs, IPro
     for (std::size_t t = 1; t < n; ++t) threads.emplace_back(worker);
     worker();
   }
+  for (ProofResult& r : results)
+    if (r)
+      for (ProofFailure& f : *r) f.description = cxxNames(std::move(f.description));
   return results;
 }
 
