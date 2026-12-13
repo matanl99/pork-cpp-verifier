@@ -306,6 +306,10 @@ std::exchange
 # not trusted, so no reference element comes from here.
 std::make_pair
 std::make_tuple
+# [refwrap.helpers]: cref(t) wraps a const reference to t; the loan model
+# follows it (std.txt). STN-192 lends it to a std::async task to read.
+# std::ref is not trusted.
+std::cref
 # [numeric.ops.gcd], [numeric.ops.lcm]: values only. An unrepresentable
 # result is undefined, like signed overflow in `a * b`: Silver's (STN-4 does
 # not look at values).

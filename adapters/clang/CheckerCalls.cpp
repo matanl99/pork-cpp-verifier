@@ -5,6 +5,78 @@ using namespace clang;
 
 namespace pork::localcheck {
 
+// STN-192: what a loan that only reads lends: T for
+// std::reference_wrapper<const T>, std::span<const T, E>, const T*, and the
+// characters of a std::basic_string_view. Null for any other type.
+QualType Checker::readOnlyLoanTarget(QualType t) const {
+  t = t.getCanonicalType().getUnqualifiedType();
+  if (t->isPointerType()) {
+    QualType p = t->getPointeeType();
+    return p.isConstQualified() && !p->isFunctionType() ? p.getUnqualifiedType() : QualType();
+  }
+  const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(t->getAsCXXRecordDecl());
+  if (spec == nullptr || !spec->isInStdNamespace() || spec->getTemplateArgs().size() < 1 ||
+      spec->getTemplateArgs()[0].getKind() != TemplateArgument::Type ||
+      !types_.context().getSourceManager().isInSystemHeader(spec->getLocation()))
+    return QualType();
+  std::string n = spec->getSpecializedTemplate()->getQualifiedNameAsString();
+  QualType a = spec->getTemplateArgs()[0].getAsType();
+  if (n == "std::basic_string_view") return a;
+  if ((n == "std::reference_wrapper" || n == "std::span") && a.isConstQualified()) return a.getUnqualifiedType();
+  return QualType();
+}
+
+// A mutable member in t, its bases, fields, elements and template arguments.
+bool Checker::hasMutable(QualType t, int depth) const {
+  if (depth > 12) return true;
+  t = t.getCanonicalType();
+  if (const auto* at = t->getAsArrayTypeUnsafe()) return hasMutable(at->getElementType(), depth + 1);
+  const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+  if (rd == nullptr || !rd->hasDefinition()) return false;
+  rd = rd->getDefinition();
+  if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd))
+    for (const TemplateArgument& a : spec->getTemplateArgs().asArray())
+      if (a.getKind() == TemplateArgument::Type && hasMutable(a.getAsType(), depth + 1)) return true;
+  if (types_.context().getSourceManager().isInSystemHeader(rd->getLocation())) return false;
+  for (const FieldDecl* f : rd->fields())
+    if (f->isMutable() || hasMutable(f->getType(), depth + 1)) return true;
+  for (const CXXBaseSpecifier& b : rd->bases())
+    if (hasMutable(b.getType(), depth + 1)) return true;
+  return false;
+}
+
+// The std::async call initializes a local std::future variable (not a
+// reference), or get() or wait() is called on its result right away: the
+// loan model then keeps the loans until the task is waited for.
+bool Checker::waitedForHere(const CallExpr& call) const {
+  auto& ctx = const_cast<ASTContext&>(types_.context());
+  const Stmt* cur = &call;
+  for (;;) {
+    auto parents = ctx.getParents(*cur);
+    if (parents.size() != 1) return false;
+    if (const auto* vd = parents[0].get<VarDecl>())
+      return vd->hasLocalStorage() && !vd->getType()->isReferenceType() && TypeRules::isFutureType(vd->getType());
+    const auto* x = parents[0].get<Expr>();
+    if (x == nullptr) return false;
+    if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(x)) {
+      if (m->getExtendingDecl() != nullptr) return false;
+      auto up = ctx.getParents(*m);
+      const auto* me = up.size() == 1 ? up[0].get<MemberExpr>() : nullptr;
+      auto upper = me != nullptr ? ctx.getParents(*me) : DynTypedNodeList(DynTypedNode());
+      const auto* mc = me != nullptr && upper.size() == 1 ? upper[0].get<CXXMemberCallExpr>() : nullptr;
+      if (mc == nullptr || mc->getMethodDecl() == nullptr) return false;
+      std::string n = mc->getMethodDecl()->getNameAsString();
+      return n == "get" || n == "wait";
+    }
+    if (isa<ExprWithCleanups, CXXBindTemporaryExpr, ParenExpr>(x) ||
+        (isa<ImplicitCastExpr>(x) && cast<ImplicitCastExpr>(x)->getCastKind() == CK_NoOp)) {
+      cur = x;
+      continue;
+    }
+    return false;
+  }
+}
+
 // STN-190: std::async(f, args...) or std::async(policy, f, args...) that
 // shares nothing with the task: f is a function of the program (by name)
 // or a lambda expression whose captures are copies of value types and that
@@ -96,6 +168,23 @@ Reason Checker::asyncCall(const CallExpr& call, std::vector<std::pair<const Func
   for (unsigned j = i + 1; j < call.getNumArgs(); ++j) {
     const Expr* a = call.getArg(j);
     QualType at = a->getType().getNonReferenceType().getUnqualifiedType();
+    // STN-192: a loan the task only reads through, while the caller only
+    // reads too (the loan model): std::cref, std::span<const T>,
+    // std::string_view, const T*.
+    if (QualType target = readOnlyLoanTarget(at); !target.isNull()) {
+      if (auto w = types_.whyNotValue(target); w || types_.borrows(target))
+        return "calls std::async with the argument " + sourceOf(a) + ", which lends the task a " +
+               types_.typeName(target) + ", which is not a value type that borrows nothing (STN-192)";
+      if (hasMutable(target))
+        return "calls std::async with the argument " + sourceOf(a) + ", which lends the task a " +
+               types_.typeName(target) + " with a mutable member, which a const access may change (STN-192)";
+      if (!waitedForHere(call))
+        return "calls std::async with the argument " + sourceOf(a) +
+               ", which lends the task what it borrows: only a local std::future initialized by the call, or "
+               "get() or wait() on the call, may hold the task (STN-192)";
+      copied.push_back(at);
+      continue;
+    }
     if (const CXXRecordDecl* rd = at->getAsCXXRecordDecl();
         rd != nullptr && rd->getQualifiedNameAsString() == "std::reference_wrapper")
       return "calls std::async with " + sourceOf(a) + ", which shares it with the task (STN-190)";

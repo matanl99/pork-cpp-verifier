@@ -574,8 +574,10 @@ orders std::ranges::prev_permutation
 # --- std::async (STN-190) ---------------------------------------------------
 # [futures.async]/3.1: the function and the arguments are copied (decay-copy)
 # in the calling thread, and the future refers to a shared state that holds
-# the result: it borrows nothing from the arguments. STN-190 allows only
-# arguments of value types (no std::ref, std::cref), so nothing is shared.
+# the result: it borrows nothing that is copied. An argument that is a loan
+# that only reads (std::cref, std::span<const T>, a view, const T*; STN-192)
+# lends the task what it borrows: the loan model gives a local future those
+# loans (LoanCheck, not this line).
 free std::async : reads
 
 # --- Callables that shall only read (STN-189) ----------------------

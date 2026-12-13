@@ -121,8 +121,8 @@ void shared_ref(std::vector<int>& a) {
   auto f = std::async(std::launch::async, fill, std::ref(a), 1);
   f.get();
 }
-// rules: STN-190
-// expect: not-stone: calls std::async with std::cref(a), which shares it with the task (STN-190)
+// rules: STN-190, STN-192
+// expect: stone: assuming std::async, std::cref
 long shared_cref(const std::vector<int>& a) { return std::async(total_ref, std::cref(a)).get(); }
 // rules: STN-190
 // expect: not-stone: calls std::async with a lambda that captures by reference
@@ -143,8 +143,8 @@ long pointer_argument(std::vector<int>& values) {
   auto f = std::async([](const int* p) { return *p + 0L; }, values.data());
   return f.get();
 }
-// rules: STN-190
-// expect: not-stone: calls std::async with the argument std::span<const int>(values) of type std::span<const int>, which borrows: the task would share what it borrows (STN-190)
+// rules: STN-190, STN-192
+// expect: stone: assuming std::async
 long span_argument(const std::vector<int>& values) {
   auto f = std::async([](std::span<const int> s) { return s.size(); }, std::span<const int>(values));
   return static_cast<long>(f.get());
