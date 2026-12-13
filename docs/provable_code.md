@@ -500,7 +500,9 @@ std::optional<std::span<const std::byte>> take(Cursor& c, std::int32_t len) {
 input:
 
 ```
-fields.cpp:12:43: take: stone: not silver: precondition of 'std::span::subspan': offset <= size() && count <= size() - offset at fields.cpp:15; assuming std::optional, std::span
+fields.cpp:12:43: take: stone: not silver: precondition of 'std::span::subspan':
+     offset <= size() && count <= size() - offset at fields.cpp:15;
+     assuming std::optional, std::span
   counterexample (scalar inputs in Silver's model):
     len = -2147483648
 ```
