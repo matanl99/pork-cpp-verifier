@@ -1091,7 +1091,7 @@ LoanChecker::Null LoanChecker::pointerNull(const Expr* e, const State& s, std::v
     if (at.empty()) return Null::maybe;
     for (const PlaceRef& r : at) {
       Place p = norm(r.place);
-      if (s.full.contains(p)) continue;
+      if (s.full.contains(p) || elementKnownNonNull(p, s)) continue;
       return Null::maybe;
     }
     return Null::no;

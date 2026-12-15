@@ -3156,7 +3156,12 @@ elements as for a container of views (STN-93): an insertion adds what the
 inserted pointer borrows. An element is a pointer that may be null: a call
 that gives a reference to a stored pointer (`v[0]`, `*it`) may be null
 unless that place is known to be non-null, so a dereference needs a test
-first (`for (const Pass* p : positive) if (p != nullptr) ...`).
+first (`for (const Pass* p : positive) if (p != nullptr) ...`). Every
+element of a local std::vector, std::deque or std::list is known non-null
+when it was declared without arguments (or emptied by `clear()`) and since
+then only `push_back(p)` or `emplace_back(p)` with p known non-null changed
+it (`positive.push_back(&p)`); any other change, a join with a path where
+that does not hold, and an assert forget it.
 
 STN-161  Context references are distinct from own reference parameters
 Inside a function, the object a context reference (STN-53) refers to

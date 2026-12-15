@@ -70,8 +70,75 @@ int grows(std::vector<int>& a) {
   return p != nullptr ? *p : 0;
 }
 
+// --- elements known non-null ---------------------------------------------------
+// A local container declared empty, since then only push_back or
+// emplace_back of pointers known non-null (or emptied by clear()): every
+// element is non-null, so no test is needed.
+
+// rules: STN-160, STN-112
+// expect: stone: assuming
+int sum_positive_unchecked(const std::vector<Pass>& passes) {
+  std::vector<const Pass*> positive;
+  for (const Pass& p : passes)
+    if (p.to > 0) positive.push_back(&p);
+  int n = 0;
+  for (const Pass* p : positive) n += p->to;
+  return n;
+}
+
+// rules: STN-160, STN-112
+// expect: stone: assuming
+int first_after_clear(const Pass& a) {
+  std::vector<const Pass*> v;
+  v.push_back(nullptr);
+  v.clear();
+  v.emplace_back(&a);
+  return v[0]->to;
+}
+
+// A pointer parameter may be null: the element may be too.
+// rules: STN-160, STN-112
+// expect: not-stone: loans: dereferences a pointer, which may be null
+int unchecked_parameter(const Pass* a) {
+  std::vector<const Pass*> v;
+  v.push_back(a);
+  return v[0]->to;
+}
+
+// resize() adds null elements.
+// rules: STN-160, STN-112
+// expect: not-stone: loans: dereferences a pointer, which may be null
+int after_resize(const Pass& a) {
+  std::vector<const Pass*> v;
+  v.push_back(&a);
+  v.resize(2);
+  return v[1]->to;
+}
+
+// A write to an element forgets what was known.
+// rules: STN-160, STN-112
+// expect: not-stone: loans: dereferences a pointer, which may be null
+int element_written(const Pass& a) {
+  std::vector<const Pass*> v;
+  v.push_back(&a);
+  v[0] = nullptr;
+  return v[0]->to;
+}
+
+// Only on one path: after the join it may be null.
+// rules: STN-160, STN-112
+// expect: not-stone: loans: dereferences a pointer, which may be null
+int null_on_one_path(const Pass& a, bool more) {
+  std::vector<const Pass*> v;
+  v.push_back(&a);
+  if (more) v.push_back(nullptr);
+  return v.back()->to;
+}
+
 #ifdef PORK_RUN
 #include <pork/run.hpp>
 PORK_RUN_CASES({"sum_positive", [] { return sum_positive({{1}, {-2}, {3}}) == 4 ? 0 : 1; }},
-               {"bump_all", [] { int a = 1; std::vector<int*> ps{&a, nullptr}; bump_all(ps); return a == 2 ? 0 : 1; }})
+               {"bump_all", [] { int a = 1; std::vector<int*> ps{&a, nullptr}; bump_all(ps); return a == 2 ? 0 : 1; }},
+               {"sum_positive_unchecked", [] { return sum_positive_unchecked({{1}, {-2}, {3}}) == 4 ? 0 : 1; }},
+               {"first_after_clear", [] { return first_after_clear(Pass{5}) == 5 ? 0 : 1; }})
 #endif

@@ -853,6 +853,7 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
     std::erase_if(s.full, [](const Place& f) { return external(f.root); });
     std::erase_if(s.nonEmpty, [](const Place& f) { return external(f.root); });
     std::erase_if(s.backFull, [](const Place& f) { return external(f.root); });
+    std::erase_if(s.elementsFull, [](const Place& f) { return external(f.root); });
     s.externalEmpty = true;
   }
   // insert(p, x): skrivningen genom positionen flyttar också bara elementen.

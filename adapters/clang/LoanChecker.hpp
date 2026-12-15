@@ -107,6 +107,11 @@ struct State : std::map<const VarDecl*, std::set<int>, SrcLess> {
   // push_back or emplace_back of a non-empty owner, nothing changed since):
   // `c.back()` is that element. Forgotten like nonEmpty.
   std::set<Place> backFull;
+  // STN-160: local std::vector, std::deque and std::list of observing
+  // pointers whose elements are all known non-null: declared empty, and
+  // since then only push_back or emplace_back of a non-null pointer. Any
+  // other change forgets it, as for nonEmpty and backFull.
+  std::set<Place> elementsFull;
   // STN-191: local iterators that are end() of a std::array<T, N> with
   // N > 0 (assigned so, nothing else done to them since): `--it` gives the
   // last element.
@@ -390,6 +395,10 @@ class LoanChecker {
   std::string pointerText(const Expr* arg);
   void requireNonNull(const Expr* arg, const Expr* call, const std::string& callee, const State& s);
   const FieldDecl* observingField(const FieldDecl* f);
+  bool declaredEmptyOfPointers(const VarDecl& v) const;
+  std::vector<Place> appendsNonNull(const Stmt* st, State& s);
+  std::vector<Place> clearsPointers(const Stmt* st, State& s);
+  bool elementKnownNonNull(const Place& p, const State& s) const;
   const FieldDecl* observingMember(const Expr* e);
   bool neverNullField(const FieldDecl& f);
   void observingPaths(QualType t, std::vector<const FieldDecl*>& path, std::vector<std::vector<const FieldDecl*>>& out,

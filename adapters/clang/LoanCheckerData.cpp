@@ -111,23 +111,92 @@ bool LoanChecker::backKnownFull(const Expr* e, const State& s) {
   return !ps.empty() && std::ranges::all_of(ps, [&](const Place& p) { return s.backFull.contains(norm(p)); });
 }
 
+// STN-160: a local std::vector, std::deque or std::list of pointers,
+// declared without arguments: it has no elements, so none is null.
+bool LoanChecker::declaredEmptyOfPointers(const VarDecl& v) const {
+  if (!v.hasLocalStorage() || isa<ParmVarDecl>(v) || v.getType()->isReferenceType()) return false;
+  if (!backContainer(v.getType()->getAsCXXRecordDecl())) return false;
+  QualType el = elementType(v.getType());
+  if (el.isNull() || !el->isPointerType()) return false;
+  const Expr* init = v.getInit();
+  if (init == nullptr) return false;
+  if (const auto* w = dyn_cast<ExprWithCleanups>(init)) init = w->getSubExpr();
+  const auto* ce = dyn_cast<CXXConstructExpr>(init->IgnoreParenImpCasts());
+  return ce != nullptr && ce->getNumArgs() == 0;
+}
+
+// STN-160: `c.push_back(p)` or `c.emplace_back(p)` with p known non-null,
+// on a container whose elements are all known non-null: they stay so.
+std::vector<Place> LoanChecker::appendsNonNull(const Stmt* st, State& s) {
+  const auto* e = dyn_cast<Expr>(st);
+  if (e == nullptr) return {};
+  if (const auto* w = dyn_cast<ExprWithCleanups>(e)) e = w->getSubExpr();
+  const auto* mc = dyn_cast<CXXMemberCallExpr>(e->IgnoreParens());
+  if (mc == nullptr || mc->getNumArgs() != 1 || !appendsAtBack(mc, mc->getMethodDecl())) return {};
+  QualType el = elementType(mc->getImplicitObjectArgument()->getType());
+  if (el.isNull() || !el->isPointerType()) return {};
+  std::vector<Place> ps = trackedPlaces(mc->getImplicitObjectArgument(), s);
+  if (ps.empty()) return {};
+  for (Place& p : ps) {
+    p = norm(p);
+    if (!s.elementsFull.contains(p)) return {};
+  }
+  if (pointerNull(mc->getArg(0), s) != Null::no) return {};
+  return ps;
+}
+
+// STN-160: `c.clear()` on a local std::vector, std::deque or std::list of
+// pointers: it has no elements afterwards, so none is null.
+std::vector<Place> LoanChecker::clearsPointers(const Stmt* st, State& s) {
+  const auto* e = dyn_cast<Expr>(st);
+  if (e == nullptr) return {};
+  if (const auto* w = dyn_cast<ExprWithCleanups>(e)) e = w->getSubExpr();
+  const auto* mc = dyn_cast<CXXMemberCallExpr>(e->IgnoreParens());
+  if (mc == nullptr || mc->getNumArgs() != 0 || mc->getMethodDecl() == nullptr ||
+      !mc->getMethodDecl()->getIdentifier() || mc->getMethodDecl()->getName() != "clear" ||
+      !backContainer(mc->getMethodDecl()->getParent()))
+    return {};
+  const auto* dr = dyn_cast<DeclRefExpr>(mc->getImplicitObjectArgument()->IgnoreParenImpCasts());
+  const auto* v = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+  if (v == nullptr || !v->hasLocalStorage() || isa<ParmVarDecl>(v) || v->getType()->isReferenceType()) return {};
+  QualType el = elementType(v->getType());
+  if (el.isNull() || !el->isPointerType()) return {};
+  return {Place{rootOf(v, Root::object), {}}};
+}
+
+// STN-160: the place is an element of a container whose elements are all
+// known non-null.
+bool LoanChecker::elementKnownNonNull(const Place& p, const State& s) const {
+  return std::ranges::any_of(s.elementsFull, [&](const Place& c) { return opened(c) == p; });
+}
+
 void LoanChecker::afterStmt(const Stmt* st, State& s) {
   std::vector<Place> pushed = std::move(pushedBack_);
   pushedBack_.clear();
-  if (s.nonEmpty.empty() && s.backFull.empty() && pushed.empty() && !isa<DeclStmt>(st)) return;
+  // STN-160: push_back or emplace_back of a non-null pointer keeps the
+  // container's elements known non-null, and clear() makes them so; decided
+  // before the call's change is forgotten below.
+  std::vector<Place> keepElements = appendsNonNull(st, s);
+  for (const Place& c : clearsPointers(st, s)) keepElements.push_back(c);
+  if (s.nonEmpty.empty() && s.backFull.empty() && s.elementsFull.empty() && pushed.empty() && keepElements.empty() &&
+      !isa<DeclStmt>(st))
+    return;
   auto forget = [&](const Place& c) {
     std::erase_if(s.nonEmpty, [&](const Place& p) { return overlap(c, p); });
     std::erase_if(s.backFull, [&](const Place& p) { return overlap(c, p); });
+    std::erase_if(s.elementsFull, [&](const Place& p) { return overlap(c, p); });
   };
   for (const Place& c : changed_) forget(norm(c));
   // after everything the statement changed is forgotten.
   struct Pushed {
     std::vector<Place>& to;
     State& s;
+    std::vector<Place>& keep;
     ~Pushed() {
       for (const Place& p : to) s.backFull.insert(p);
+      for (const Place& p : keep) s.elementsFull.insert(p);
     }
-  } apply{pushed, s};
+  } apply{pushed, s, keepElements};
   auto operands = [&](const FunctionDecl* fd, const Expr* object, llvm::ArrayRef<const Expr*> args) {
     const LoanRule rule = fd != nullptr ? libraryRuleImpl(ctx_.lib, fd) : LoanRule{};
     bool std = fd != nullptr && (inStd(*fd) || sm_.isInSystemHeader(fd->getLocation()));
@@ -151,6 +220,10 @@ void LoanChecker::afterStmt(const Stmt* st, State& s) {
   } else if (const auto* ce = dyn_cast<CXXConstructExpr>(st)) {
     operands(ce->getConstructor(), nullptr, {ce->getArgs(), ce->getNumArgs()});
   }
+  if (const auto* ds = dyn_cast<DeclStmt>(st))
+    for (const Decl* d : ds->decls())
+      if (const auto* v = dyn_cast<VarDecl>(d); v != nullptr && declaredEmptyOfPointers(*v))
+        s.elementsFull.insert(Place{rootOf(v, Root::object), {}});
   if (const auto* ds = dyn_cast<DeclStmt>(st))
     for (const Decl* d : ds->decls()) {
       const auto* v = dyn_cast<VarDecl>(d);
@@ -312,10 +385,12 @@ void LoanChecker::leaveAssert(State& e, unsigned key) const {
     e.full.clear();  // ingången inte sedd än (första varvet): inget säkert
     e.nonEmpty.clear();
     e.backFull.clear();
+    e.elementsFull.clear();
     e.atEnd.clear();
     return;
   }
   e.backFull.clear();  // not followed through an assert
+  e.elementsFull.clear();
   e.atEnd.clear();
   std::erase_if(e.full, [&](const Place& f) { return !it->second.full.contains(f); });
   std::erase_if(e.nonEmpty, [&](const Place& f) { return !it->second.nonEmpty.contains(f); });
