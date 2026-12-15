@@ -8,17 +8,25 @@ sammanslagningen per TU och delat tillstånd mellan trådarna prövas. Tar
 sekunder. `--all`: hela korpusen (minuter, ctest jobs_same_verdicts_all).
 
 Användning: check_jobs.py <pork> <corpus> [--all]"""
-import pathlib, subprocess, sys
+import pathlib, re, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from check_corpus import std_flag  # noqa: E402
 
 args = [a for a in sys.argv[1:] if a != "--all"]
 pork, corpus = args[0], pathlib.Path(args[1])
+def compiles_as_cxx23(p):
+    """All files go to one run with -std=c++23: a file whose `// std:` line asks
+    for a later standard (c++26) does not compile there and is left out."""
+    m = re.fullmatch(r"-std=c\+\+(\d+)", std_flag([p]))
+    return m is None or int(m.group(1)) <= 23
+
 if "--all" in sys.argv:
-    files = sorted(str(p) for p in corpus.rglob("*.cpp"))
+    files = sorted(str(p) for p in corpus.rglob("*.cpp") if compiles_as_cxx23(p))
     least = 500
 else:
     multi = sorted(str(p) for d in sorted(corpus.iterdir()) if d.is_dir() for p in d.rglob("*.cpp"))
-    files = multi + sorted(str(p) for p in corpus.glob("*.cpp"))[::8]
+    files = [f for f in multi + sorted(str(p) for p in corpus.glob("*.cpp"))[::8] if compiles_as_cxx23(pathlib.Path(f))]
     least = 300
 def run(jobs):
     args = ["--", "-std=c++23", f"-I{corpus.parent / 'include'}"]
