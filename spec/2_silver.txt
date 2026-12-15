@@ -406,10 +406,20 @@ A conversion of a derived class to a const base class (an argument for a
 each field of B (its own bases' fields first, as in the flat struct of the
 derived class) taken from the derived value. `const T&` is a value in C
 already, so the copy has the same meaning. A conversion to a non-const base
-class (`B&` argument, a non-const member function of B on a derived object)
-would be a pointer into the derived struct, a conversion between different
-struct types, and shall not be translated yet: `not silver: cannot translate
-to C: conversion to the non-const base class B (not translated yet)`.
+class in a call (a `B&` argument, a non-const member function of B on a
+derived object, also on `*this` in a member function of the derived class)
+shall be translated as a temporary `struct B` with the base part, declared
+before the call, passed by its address, and written back field by field to
+the derived object after the call. That is the same program as long as the
+call reaches the derived object no other way, which the aliasing rule of
+Stone (STN-53) ensures; a reference or pointer into the temporary that
+outlives the call is a dead object for the prover, a finding, not a proof.
+A pointer into the derived struct instead would be a conversion between
+different struct types (SLV-2). A conversion to a non-const polymorphic
+base (an interface: a call through it may change the derived part, which
+the copy leaves out), or one outside a call, shall not be translated yet:
+`not silver: cannot translate to C: conversion to the non-const base class
+B (not translated yet)`.
 
 SLV-40  User-provided copy and move  [rejects]
 A type with a user-provided copy constructor, copy assignment operator or

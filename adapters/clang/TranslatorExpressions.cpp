@@ -423,13 +423,18 @@ Text Translator::castExpr(const CastExpr& c) {
 // SLV-46: en härledd klass som const-bas (`const Base&`-argument, objektet i
 // en const-metod, slicing `Base b = d;`) är en kopia av basdelen, fält för
 // fält ur den platta structen (allFields): `const T&` är redan ett värde i C.
-// En icke-const bas skulle vara en pekare in i den härledda structen, en
-// konvertering mellan olika structtyper som inte är exakt C (SLV-2).
+// En icke-const bas som argument eller objekt i ett anrop (SLV-46): en
+// temporär B med basdelen före anropet, som skrivs tillbaka efter det
+// (call). En pekare in i den härledda structen vore en konvertering mellan
+// olika structtyper, som inte är exakt C (SLV-2).
 Text Translator::baseCopy(const CastExpr& c, const Expr& sub, bool constTarget) {
-  const CXXRecordDecl* base = c.getType()->getAsCXXRecordDecl();
+  bool pointer = c.getType()->isPointerType();
+  QualType baseType = pointer ? c.getType()->getPointeeType() : c.getType();
+  const CXXRecordDecl* base = baseType->getAsCXXRecordDecl();
   if (base == nullptr || !base->hasDefinition()) return fail("conversion to an incomplete base class");
-  if (c.isGLValue() && !c.getType().isConstQualified() && !constTarget)
-    return fail("conversion to the non-const base class " + recordName(*base) + " (not translated yet)");
+  if ((pointer || c.isGLValue()) && !baseType.isConstQualified() && !constTarget)
+    return basePart(c, sub, pointer);
+  if (pointer) return fail("conversion to a pointer to the const base class " + recordName(*base));
   TRY(bt, cType(c.getType().getUnqualifiedType()));
   TRY(dt, cType(sub.getType().getUnqualifiedType()));
   TRY(x, expr(&sub));
@@ -441,6 +446,35 @@ Text Translator::baseCopy(const CastExpr& c, const Expr& sub, bool constTarget) 
     init += "." + f->getNameAsString() + " = " + t + "." + f->getNameAsString();
   }
   return "({ " + dt + " " + t + " = " + x + "; (" + bt + "){" + init + "}; })";
+}
+
+// SLV-46: a derived object as a non-const base in a call: a temporary B
+// with the fields of the base part, declared before the call and written
+// back to the derived object after it. The same program as long as the call
+// reaches the derived object no other way, which Stone's aliasing rule
+// (STN-53) ensures. The value is the temporary (its address for `pointer`).
+Text Translator::basePart(const CastExpr& c, const Expr& sub, bool pointer) {
+  QualType baseType = pointer ? c.getType()->getPointeeType() : c.getType();
+  const CXXRecordDecl* base = baseType->getAsCXXRecordDecl();
+  // A polymorphic base (an interface): a call through it dispatches to the
+  // derived class, which may change the derived part the copy leaves out.
+  if (base->getDefinition()->isPolymorphic())
+    return fail("conversion to the non-const base class " + recordName(*base) + " (not translated yet)");
+  if (baseParts_ == nullptr)
+    return fail("conversion to the non-const base class " + recordName(*base) + " outside a call (not translated yet)");
+  QualType derived = pointer ? sub.getType()->getPointeeType() : sub.getType();
+  TRY(bt, cType(baseType.getUnqualifiedType()));
+  TRY(dt, cType(derived.getUnqualifiedType()));
+  TRY(px, pointer ? (isThis(&sub) ? address(&sub) : expr(&sub)) : address(&sub));
+  std::string k = std::to_string(++loops_);
+  std::string p = "pork_dp" + k, t = "pork_bp" + k, init, back;
+  for (const FieldDecl* f : allFields(*base->getDefinition())) {
+    std::string n = f->getNameAsString();
+    init += (init.empty() ? "" : ", ") + ("." + n + " = " + p + "->" + n);
+    back += p + "->" + n + " = " + t + "." + n + "; ";
+  }
+  baseParts_->push_back({dt + " *" + p + " = " + px + "; " + bt + " " + t + " = (" + bt + "){" + init + "}; ", back});
+  return pointer ? "(&" + t + ")" : t;
 }
 
 // Heltalskonstant (t.ex. 1 i `x - 1` med unsigned long x) vars värde ryms i

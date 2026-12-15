@@ -1,7 +1,8 @@
 // pork-args: --silver
 //
 // Härledd klass som const-bas i Silver (SLV-46): en kopia av basdelen, fält
-// för fält ur den platta C-structen. Icke-const bas översätts inte än.
+// för fält ur den platta C-structen. A non-const base in a call: the base
+// part in a temporary, written back after the call.
 
 #include <cassert>
 
@@ -19,6 +20,16 @@ struct Base {
   // rules: SLV-46
   // expect: stone: not silver: arithmetic overflow
   void bump() { a = a + 1; }
+  // rules: SLV-46
+  // expect: silver
+  void set(int v) { a = v; }
+  // rules: SLV-46
+  // expect: silver
+  int swap_out(int v) {
+    int old = b;
+    b = v;
+    return old;
+  }
 };
 
 struct Derived : Base {
@@ -131,10 +142,95 @@ int wrong_field(const Multi& m) {
 // expect: silver
 void take_mut(Base& x) { x.a = 1; }
 
+// A non-const base: the base part is copied into a temporary before the
+// call and back after it; the derived part is kept.
 // rules: SLV-46
-// expect: stone: not silver: cannot translate to C: conversion to the non-const base class Base (not translated yet)
-void by_mut_ref(Derived& d) { take_mut(d); }
+// expect: silver
+void by_mut_ref(Derived& d) {
+  d.c = 3;
+  take_mut(d);
+  assert(d.a == 1 && d.c == 3);
+}
 
 // rules: SLV-46
-// expect: stone: not silver: cannot translate to C: conversion to the non-const base class Base (not translated yet)
+// expect: stone: not silver: arithmetic overflow
 void mut_method(Derived& d) { d.bump(); }
+
+// rules: SLV-46
+// expect: silver
+void mut_method_known(Derived& d) {
+  PORK_PRE(d.a < 1000 && d.a >= 0);
+  d.c = 9;
+  d.bump();
+  assert(d.a >= 1 && d.c == 9);
+}
+
+struct Counted : Base {
+  int c;
+  // `this` as a pointer to the base.
+  // rules: SLV-46
+  // expect: silver
+  int set_from_c() {
+    set(c);
+    return swap_out(c);
+  }
+};
+
+// rules: SLV-46
+// expect: silver
+int through_this(Counted& k) {
+  k.c = 2;
+  int r = k.set_from_c();
+  assert(k.a == 2 && k.b == 2 && k.c == 2);
+  return r;
+}
+
+// rules: SLV-46
+// expect: silver
+void put_second(Second& s) { s.s = 5; }
+
+// rules: SLV-46
+// expect: silver
+void second_mut(Multi& m) {
+  m.a = 1;
+  m.m = 2;
+  put_second(m);
+  assert(m.s == 5 && m.a == 1 && m.m == 2);
+}
+
+// rules: SLV-46
+// expect: silver
+void deep_mut(Deep& x) {
+  x.d = 8;
+  take_mut(x);
+  assert(x.a == 1 && x.d == 8);
+}
+
+// The write is copied back: a wrong claim about it is a finding.
+// rules: SLV-46
+// expect: stone: not silver: assertion 'd.a == 2'
+void wrong_write(Derived& d) {
+  take_mut(d);
+  assert(d.a == 2);
+}
+
+// An interface stays as before: a call through it may change the derived
+// part, which a copy of the base part would leave out.
+struct Port {
+  // rules: SLV-46
+  // expect: silver
+  virtual ~Port() = default;
+  virtual void ping() = 0;
+};
+struct Pinger final : Port {
+  int n = 0;
+  // rules: SLV-46
+  // expect: silver
+  void ping() override { n = 1; }
+};
+// rules: SLV-46
+// expect: stone: not silver: no contract for 'Port::ping (interface contract)'
+void use_port(Port& p) { p.ping(); }
+// rules: SLV-46
+// expect: stone: not silver: cannot translate to C: conversion to the non-const base class Port (not translated yet)
+void port_caller(Pinger& p) { use_port(p); }

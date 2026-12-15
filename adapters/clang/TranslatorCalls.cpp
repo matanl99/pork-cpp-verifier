@@ -630,6 +630,14 @@ Text Translator::call(const CallExpr& c) {
 
   std::string args;
   auto add = [&](const std::string& a) { args += (args.empty() ? "" : ", ") + a; };
+  // SLV-46: base parts made for the object and the arguments.
+  std::vector<BasePart> parts;
+  struct Restore {
+    std::vector<BasePart>*& slot;
+    std::vector<BasePart>* old;
+    ~Restore() { slot = old; }
+  } restore{baseParts_, baseParts_};
+  baseParts_ = &parts;
   if (object != nullptr) {
     const auto* md = llvm::cast<CXXMethodDecl>(callee);
     if (constSelfPointer(*md)) {  // SLV-59
@@ -648,6 +656,11 @@ Text Translator::call(const CallExpr& c) {
         TRY(o, expr(object));
         add(o);
       }
+    } else if (const auto* bc = dyn_cast<ImplicitCastExpr>(strip(object));
+               bc != nullptr && object->getType()->isPointerType() &&
+               (bc->getCastKind() == CK_DerivedToBase || bc->getCastKind() == CK_UncheckedDerivedToBase)) {
+      TRY(o, expr(object));  // SLV-46: `this` as a pointer to a base: the base part's address
+      add(o);
     } else {
       TRY(o, address(object));
       add(o);
@@ -685,7 +698,16 @@ Text Translator::call(const CallExpr& c) {
       add(a);
     }
   }
-  return name + "(" + args + ")";
+  if (parts.empty()) return name + "(" + args + ")";
+  std::string before, after;
+  for (const BasePart& b : parts) {
+    before += b.before;
+    after += b.after;
+  }
+  if (c.getType()->isVoidType()) return "({ " + before + name + "(" + args + "); " + after + "})";
+  std::string r = "pork_br" + std::to_string(++loops_);
+  return "({ " + before + "__typeof__(" + name + "(" + args + ")) " + r + " = " + name + "(" + args + "); " + after + r +
+         "; })";
 }
 
 // Anrop till en egen konstruktor med objektet `self` (en pekare) först.

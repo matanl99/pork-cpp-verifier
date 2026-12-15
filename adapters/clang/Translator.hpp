@@ -635,6 +635,7 @@ class Translator {
   Text unmarkedExpr(const Expr* e);
   Text castExpr(const CastExpr& c);
   Text baseCopy(const CastExpr& c, const Expr& sub, bool constTarget = false);
+  Text basePart(const CastExpr& c, const Expr& sub, bool pointer);
   bool constantFits(const Expr& e, QualType to) const;
   static const EnumDecl* unfixedEnum(QualType t);
   static std::optional<std::pair<long long, long long>> enumRange(const EnumDecl& ed);
@@ -1008,6 +1009,13 @@ class Translator {
 
   // record() på väg ner (rekursiva typer, STN-63)
   unsigned loops_ = 0;
+  // SLV-46: the base parts of derived objects passed to a call as a
+  // non-const base: declared before the call, written back after it.
+  struct BasePart {
+    std::string before;
+    std::string after;
+  };
+  std::vector<BasePart>* baseParts_ = nullptr;
 
                  // unika loopvariabler i harnessen
   // SLV-125: translating the unrolled variant of an induction loop.
