@@ -8,8 +8,8 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 - `examples/showcase` has three short files, one bug per level with the
   fix next to it: a reference that dangles after `push_back` (Stone), a
   login delay that depends on the password (Bronze, `PORK_DEPENDS`) and
-  an index out of bounds with its counterexample (Silver). The README
-  links to them.
+  an index out of bounds with its counterexample (Silver). Silver proves
+  each fix, free of undefined behaviour too. The README links to them.
 - `PORK_POST` with a named result that the condition does not use no
   longer gives a `-Wunused-parameter` warning, with clang or gcc.
 - `--silver-findings=all` lists every finding of a function that is not
