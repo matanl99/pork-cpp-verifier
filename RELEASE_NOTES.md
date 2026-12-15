@@ -5,6 +5,20 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ## Unreleased
 
+- `std::indirect<T>` (C++26) in Stone and Silver: a trusted value type
+  and an owner like `std::unique_ptr`, valueless only after a move from
+  it, with `valueless_after_move()` as the check. Silver translates it as
+  `{has, v}` with copies, moves, swap and `==`/`!=` (STN-196, SLV-148).
+- `std::polymorphic<T>` (C++26) in Stone, followed as `std::indirect`;
+  virtual calls through it dispatch as through `std::unique_ptr<T>`. A
+  derived class it holds must be copyable as a polymorphic value. Silver
+  does not translate it yet (STN-197).
+- An element that a std container constructs in place of either type owns
+  its object, where before one made without arguments was taken as
+  possibly valueless (STN-196, STN-197).
+- A type that contains itself, such as a tree of `std::vector<Node>`,
+  names the new help entry HLP-RECURSIVE-1: the nodes in one
+  `std::vector`, linked by index, which Silver proves (SLV-24).
 - A function-try-block on a function that is not a constructor or a
   destructor, such as `int main() try { ... } catch (...) { ... }`, is
   checked in Stone as a try block around the body and translated in
