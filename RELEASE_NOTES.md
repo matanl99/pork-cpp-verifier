@@ -5,6 +5,18 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ## Unreleased
 
+- A function may return a writable reference into one of several
+  reference parameters, or a writable pointer from what a parameter holds
+  (STN-10, STN-11, corpus 664 and 665).
+- A writable pointer taken from what a const parameter holds counts as a
+  write for the aliasing rule when a call writes through it, so `h(*q, q)`
+  is rejected as `h(x, &x)` is (STN-93, corpus 662).
+- A std::span over an owned array larger than the vector bound can be
+  passed to a function with PORK_POST; the caller's proof takes the
+  contract (SLV-68, corpus 663).
+- A run without --silver says once, last on stderr, what Stone leaves to
+  Silver: values such as indexes, overflow, division by zero and std
+  preconditions (STN-198).
 - A function may return a writable reference or `T*` into its parameters;
   the caller's loan follows the argument it came from (STN-10, STN-11,
   corpus 658 and 659).
