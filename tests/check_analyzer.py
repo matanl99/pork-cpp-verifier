@@ -46,7 +46,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from check_corpus import OUTPUT, extra_args, stone_command, summaries_file, trust_file  # noqa: E402
+from check_corpus import OUTPUT, extra_args, std_flag, stone_command, summaries_file, trust_file  # noqa: E402
 import pork_cache  # noqa: E402
 
 INCLUDE = Path(__file__).resolve().parent.parent / "include"
@@ -69,12 +69,17 @@ def with_silver_level(args):
     return [*args, *SILVER_LEVEL] if "--silver" in args and not own else list(args)
 
 
+def cxx_std(f):
+    """-std for the file: its `// std: ...` line (as in the corpus test), else c++23; C files as before."""
+    return "-std=c++23" if f.suffix == ".c" else std_flag([f])
+
+
 def pork_functions(pork, f, flags):
     """[(rad, namn, dom)] för funktioner som pork rapporterar i filen f."""
     extra = extra_args([f])
     if flags or "--silver" in extra:
         proc = subprocess.run([pork, *with_silver_level(extra), *trust_file(f), *summaries_file(f), str(f), "--",
-                               "-std=c++23", f"-I{INCLUDE}", *flags], capture_output=True, text=True)
+                               cxx_std(f), f"-I{INCLUDE}", *flags], capture_output=True, text=True)
     else:  # the corpus test's own command: the pass is shared (pork_cache)
         proc = pork_cache.run(stone_command(pork, f, [f], extra))
     out = []
@@ -87,7 +92,7 @@ def pork_functions(pork, f, flags):
 def csa_warnings(f, flags):
     with tempfile.TemporaryDirectory() as d:
         plist = Path(d) / "out.plist"
-        subprocess.run(["clang++", "--analyze", "-Xanalyzer", "-analyzer-output=plist", "-std=c++23",
+        subprocess.run(["clang++", "--analyze", "-Xanalyzer", "-analyzer-output=plist", cxx_std(f),
                         f"-I{INCLUDE}", *flags, str(f), "-o", str(plist)], capture_output=True, text=True)
         if not plist.exists():
             return None
