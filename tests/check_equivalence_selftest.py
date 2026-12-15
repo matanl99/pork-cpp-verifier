@@ -2,7 +2,8 @@
 """Self-test of tests/check_equivalence.py, positive and negative:
 
   - plus_one is compared and equal, and the summary counts it;
-  - its C translation changed to x + 2 is DIFFERENT;
+  - its C translation changed to x + 2 is DIFFERENT, with ESBMC's inputs
+    bit-exact and the difference confirmed by running them (gcc, g++);
   - the reachability version of a C program (its marker would end every
     path) is not compared, and an equality no path reaches is vacuous;
   - twice_clamped calls clamp_to_ten through its contract: trusted, not
@@ -95,6 +96,8 @@ def main():
             verdict, name, detail = check_equivalence.compare_c_file(mutant, DATA / "plus_one.cpp", opts)
             expect(verdict == "DIFFERENT" and name == "plus_one", f"x + 2 in {c_file.name} is DIFFERENT",
                    f"{verdict}: {detail}")
+            expect(re.search(r"^input [0-9a-f]+$", detail or "", re.M) and "confirmed natively" in detail,
+                   "with its inputs bit-exact, and confirmed by running them (gcc, g++)", f"{verdict}: {detail}")
             changed += 1
         expect(changed > 0, "a C translation of plus_one to change")
 

@@ -18,8 +18,9 @@ version passed is a finding too.
 
 Outcomes per function:
   same        N inputs, no difference
-  DIFFERENT   a difference; the inputs follow (hex, one value per nondet call),
-              and --replay repeats them
+  DIFFERENT   a difference; the inputs follow (hex, one value per nondet call,
+              the bytes of the value), and --replay repeats them; so do the
+              inputs check_equivalence.py takes from an ESBMC counterexample
   crashed     the original failed (sanitizer, exception, signal) where the C
               version passed
   no-input    every input was rejected (assumptions too narrow for random bytes)
@@ -146,6 +147,20 @@ extern "C" void pork_fz_fill(void* p, unsigned long n) {
              : static_cast<unsigned char>(pork_next());
       }
     }
+  }
+  pork_record(p, n);
+}
+
+// A float, double or long double (n bytes): its own bytes when replayed
+// (ESBMC's counterexamples are bit-exact), else as pork_fz_double.
+extern "C" double pork_fz_double(void);
+extern "C" void pork_eq_real(void* p, unsigned long n) {
+  if (!pork_from_replay(p, n)) {
+    double d = pork_fz_double();
+    pork_values.pop_back();
+    if (n == sizeof(float)) { float f = float(d); std::memcpy(p, &f, n); }
+    else if (n == sizeof(double)) std::memcpy(p, &d, n);
+    else { long double l = d; std::memcpy(p, &l, n); }
   }
   pork_record(p, n);
 }
@@ -310,10 +325,10 @@ def nondet_definitions(c_text):
         if t in ("_Bool", "bool"):
             out.append(f"{t} {name}(void) {{ unsigned char b; pork_fz_fill(&b, 1); return b & 1; }}")
         elif t in ("float", "double", "long double"):
-            out.append(f"{t} {name}(void) {{ return ({t})pork_fz_double(); }}")
+            out.append(f"{t} {name}(void) {{ {t} r; pork_eq_real(&r, sizeof r); return r; }}")
         else:
             out.append(f"{t} {name}(void) {{ {t} r; pork_fz_fill(&r, sizeof r); return r; }}")
-    return "\n".join(out) + "\n"
+    return "void pork_eq_real(void* p, unsigned long n);\n" + "\n".join(out) + "\n"
 
 
 # Model B's inputs (PORK_VB_INPUT) malloc their size, up to 2^63 elements:

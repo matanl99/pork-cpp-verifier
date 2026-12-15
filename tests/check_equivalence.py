@@ -17,7 +17,14 @@ testram som ESBMC (med sin C++-frontend) verifierar:
 
 Resultat per funktion:
   equal       bevisat lika inom gränserna, och slutet av jämförelsen nås
-  DIFFERENT   motexempel: översättningen skiljer sig (eller ESBMC:s std-modell)
+  DIFFERENT   ESBMC:s motexempel, och skillnaden finns kvar när samma indata
+              (bitexakt) körs med gcc och g++ (check_native.py)
+  unconfirmed ESBMC:s motexempel, men samma resultat på riktigt: ESBMC:s
+              std-modell eller testramen, inte översättningen
+  candidate   ESBMC:s motexempel som inte gick att köra om (indata som inte
+              går att läsa bitexakt, drivprogram som inte byggs, avvisat indata)
+  crashed     ESBMC:s motexempel där originalet fallerar på riktigt (sanitizer,
+              undantag) men C-versionen klarar sig
   bounded     en loop rullades inte ut helt (öka --unwind)
   trusted     C-versionen anropar betrodda funktioner, eller egna genom
               sitt kontrakt (PORK_POST: havoc + antaget eftervillkor): en
@@ -25,15 +32,18 @@ Resultat per funktion:
   esbmc       ESBMC larmar i originalet eller sin std-modell, inte i
               jämförelsen (t.ex. kopiering av std::optional<struct med
               struct-fält> gav "object out of bounds" med ESBMC 8.6)
-  skipped     testramen kompilerar inte (metoder, överlagringar, typer som
-              ännu inte har en omvandling) eller ESBMC gav inget svar
+  harness     testramen kompilerar inte i ESBMC (metoder, överlagringar,
+              typer som ännu inte har en omvandling)
+  timeout     ESBMC gav inget svar inom --timeout
   vacuous     ESBMC fann ingen väg till slutet av jämförelsen: antagandena
               (pork:s kontroller, förvillkor) utesluter allt, så "equal" vore tomt
   error       pork skrev inga C-program (kompileringsfel, timeout, systemd-run)
 
 Sammanfattningen börjar med antalet jämförda funktioner (equal, DIFFERENT,
-bounded). Status: 1 vid DIFFERENT, 2 vid error eller när ingenting jämfördes,
-annars 0.
+unconfirmed, candidate, crashed, bounded). Status: 1 vid DIFFERENT, candidate
+eller crashed, 2 vid error eller när ingenting jämfördes, annars 0. Varje
+motexempel skrivs med raden `input <hex>,...`, som check_native.py --replay
+tar.
 
 Användning:
   check_equivalence.py <pork> <fil.cpp>... [--vector-bound N] [--unwind N]
@@ -68,6 +78,7 @@ CONVERT = r"""
 #include <string>
 #include <tuple>
 #include <type_traits>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -193,6 +204,19 @@ SANITIZE = r"""template <class T> void sanitize(T& x) {
 }
 """
 
+# An input of pork_harness: `T pork_a0 = __VERIFIER_nondet_...();`.
+NONDET_INPUT = re.compile(r"^(\s*)((?:struct\s+)?[\w ]+?\s+(pork_a\w*)\s*=\s*__VERIFIER_nondet_\w+\(\);)", re.M)
+# Byte for byte without a loop (a loop would need --unwind sizeof(T)).
+RAW = r"""template <class T> struct raw_bytes { unsigned char b[sizeof(T)]; };
+template <class T, std::size_t... I> raw_bytes<T> raw_at(const T& v, std::index_sequence<I...>) {
+  raw_bytes<T> r;
+  const unsigned char* p = reinterpret_cast<const unsigned char*>(&v);
+  ((r.b[I] = p[I]), ...);
+  return r;
+}
+template <class T> raw_bytes<T> raw(const T& v) { return raw_at(v, std::make_index_sequence<sizeof(T)>{}); }
+"""
+
 STRUCT = re.compile(r"^struct (\w+) \{\n(.*?)^\};", re.S | re.M)
 FIELD = re.compile(r"^\s+(?:const\s+)?[\w\s]+?[\s*](\w+)(?:\[\d+\])?;\s*$")
 ALTERNATIVE = re.compile(r"^\s+struct \w+ (a\d+);\s*$|^\s+[\w\s]+? (a\d+);\s*$", re.M)
@@ -301,12 +325,14 @@ def cpp_name(c_function):
     return m.group(1).replace("__", "::") if m else None
 
 
-def make_harness(c_file, source, c_text, reach_end=False, native=None):
+def make_harness(c_file, source, c_text, reach_end=False, native=None, raw=False):
     """C++-testramen, C++-namnet och varför ingen testram, för ett C-program.
     Med reach_end slutar main med ett larm, så att ESBMC visar att slutet nås.
     native: (förspann, header) för en körning med gcc och g++ (check_native.py):
     då inkluderas headern (C-programmet utan funktionskroppar) i stället för
-    C-programmet, och jämförelsen blir funktionen pork_eq_sample()."""
+    C-programmet, och jämförelsen blir funktionen pork_eq_sample().
+    raw: varje indata kopieras byte för byte efter sitt nondet-anrop
+    (pork_raw_<namn>), så att ESBMC:s motexempel kan köras om bitexakt."""
     if re.search(r"^#define PORK_REACH_\w+", c_text, re.M):
         # Nåbarhetsversionen: dess `__CPROVER_assert(0, "pork: reached ...")`
         # blir ett antagande här, så varje väg tar slut och allt vore "equal".
@@ -356,6 +382,9 @@ def make_harness(c_file, source, c_text, reach_end=False, native=None):
         gen.append(f"template <class Cpp> bool eq_struct(const {vname}& c, const Cpp& x) {{\n"
                    f"  return c.index == x.index() && ({compares or 'false'});\n}}\n")
 
+    if raw:
+        decls.append(RAW)
+        setup = re.sub(NONDET_INPUT, r"\1\2 auto pork_raw_\3 = pork_eq::raw(\3);", setup)
     if native:
         # Random bytes are no valid bool: make every bool field 0 or 1 right
         # after the nondet call, as CBMC's values are.
@@ -364,8 +393,7 @@ def make_harness(c_file, source, c_text, reach_end=False, native=None):
             decls.append(f"void sanitize_struct({sname}& c);\n")
             gen.append(f"void sanitize_struct({sname}& c) {{\n" + "".join(f"  sanitize(c.{f});\n" for f in fields) + "}\n")
         decls.append(SANITIZE)
-        setup = re.sub(r"^(\s*)((?:struct\s+)?[\w ]+?\s+(pork_a\w*)\s*=\s*__VERIFIER_nondet_\w+\(\);)",
-                       r"\1\2 pork_eq::sanitize(\3);", setup, flags=re.M)
+        setup = re.sub(NONDET_INPUT, r"\1\2 pork_eq::sanitize(\3);", setup)
         lines = [native[0], 'extern "C" {', f'#include "{native[1]}"', "}", f'#include "{source}"']
     else:
         lines = [COMPAT, 'extern "C" {', f'#include "{c_file}"', "}", f'#include "{source}"']
@@ -401,12 +429,14 @@ def make_harness(c_file, source, c_text, reach_end=False, native=None):
     return "\n".join(lines) + "\n", name, None
 
 
-def run_esbmc(harness, unwind, timeout):
+def run_esbmc(harness, unwind, timeout, extra=(), keep_output=None):
     cmd = ["systemd-run", "--user", "--scope", "-q", "-p", "MemoryMax=4G", "-p", "MemorySwapMax=0",
            "timeout", str(timeout), "esbmc", str(harness), "--std", "c++20", "-I", str(ROOT / "include"),
-           "--unwind", str(unwind)]
+           "--unwind", str(unwind), *extra]
     p = subprocess.run(cmd, capture_output=True, text=True)
     out = p.stdout + p.stderr
+    if keep_output is not None:
+        keep_output.append(out)
     if "VERIFICATION SUCCESSFUL" in out:
         return "equal", ""
     if "VERIFICATION FAILED" in out:
@@ -422,8 +452,10 @@ def run_esbmc(harness, unwind, timeout):
         return "esbmc", " ".join(violated.split())[:200]
     m = re.search(r"error: (.*)", out)
     if m:
-        return "skipped", m.group(1).strip()[:200]
-    return "skipped", "no verdict (timeout or crash)"
+        return "harness", m.group(1).strip()[:200]
+    if p.returncode == 124:
+        return "timeout", f"no answer within {timeout} s"
+    return "timeout", f"no verdict (exit {p.returncode})"
 
 
 def main():
@@ -458,8 +490,9 @@ def main():
             if verdict is None:
                 continue
             counts[verdict] = counts.get(verdict, 0) + 1
-            print(f"{verdict:9} {src.name}: {name}" + (f"  ({detail})" if detail and verdict != "DIFFERENT" else ""))
-            if verdict == "DIFFERENT":
+            multi = verdict in ("DIFFERENT", "unconfirmed", "candidate", "crashed")
+            print(f"{verdict:11} {src.name}: {name}" + (f"  ({detail})" if detail and not multi else ""))
+            if multi:
                 print("    " + detail.replace("\n", "\n    "))
             sys.stdout.flush()
     print(summary(counts))
@@ -516,10 +549,76 @@ def compare_c_file(c_file, src, opts):
         if reached != "end reached":
             return "vacuous", name, "no path reaches the end of the comparison" if reached == "equal" else \
                 f"the end of the comparison not shown reachable ({reached})"
+    if verdict == "DIFFERENT":
+        return _replay(c_file, src, c_text, opts, name, detail)
     return verdict, name, detail
 
 
-COMPARED = ("equal", "DIFFERENT", "bounded")
+def witness(c_file, src, c_text, opts):
+    """ESBMC:s motexempel som indata för check_native.py --replay: ett hexvärde
+    per indata i pork_harness, bitexakt (en andra körning, --no-slice, med
+    varje indata kopierat byte för byte), med den körningens detalj; annars
+    en text om varför inte."""
+    setup = HARNESS.search(c_text).group(1)
+    inputs = [m.group(3) for m in NONDET_INPUT.finditer(setup)]
+    if len(inputs) != len(re.findall(r"__VERIFIER_nondet_\w+\(", setup)):
+        return "inputs not of the form `T pork_aN = nondet();`"  # ordningen går inte att följa
+    wfile = c_file.with_suffix(".witness.cpp")
+    wfile.write_text(make_harness(c_file, src, c_text, raw=True)[0])
+    outs = []
+    # --no-slice keeps pork_raw_* in the trace; it also keeps loops ESBMC
+    # sliced away before, so no unwinding assertions: the inputs are only a
+    # candidate, which the run with gcc and g++ decides.
+    verdict, detail = run_esbmc(wfile, opts.unwind, opts.timeout, ["--no-slice", "--no-unwinding-assertions"], outs)
+    if verdict != "DIFFERENT":
+        return verdict
+    values = []
+    for name in inputs:
+        # `{ .b={ 1, 0, 128 } }`, `{ .b = { 0 } }` (ESBMC leaves out trailing
+        # zeros; the replay fills the rest with zeros), possibly over lines.
+        found = re.findall(r"^  pork_raw_" + name + r" = \{\s*\.b\s*=\s*\{([^}]*)\}\s*\}", outs[0], re.M)
+        if not found or not re.fullmatch(r"[\s\d,-]*", found[-1]):
+            return f"no pork_raw_{name} in the trace"
+        values.append("".join(f"{int(b) & 255:02x}" for b in found[-1].split(",") if b.strip()))
+    # Den här körningen kan ha valt ett annat motexempel än den första: dess
+    # värden hör till indata.
+    return ",".join(values), detail
+
+
+def _replay(c_file, src, c_text, opts, name, detail):
+    """Ett DIFFERENT från ESBMC körs om med gcc och g++ (check_native.py) på
+    samma indata: DIFFERENT när skillnaden finns kvar, crashed när originalet
+    fallerar där C-versionen klarar sig, unconfirmed när båda ger samma
+    (ESBMC:s std-modell eller testram), candidate när det inte gick att köra om."""
+    if shutil.which("gcc") is None or shutil.which("g++") is None:
+        return "candidate", name, detail + "\n(no gcc/g++ to replay it)"
+    found = witness(c_file, src, c_text, opts)
+    if isinstance(found, str):
+        return "candidate", name, detail + f"\n(no bit-exact inputs from ESBMC to replay: {found})"
+    hexes, detail = found
+    sys.path.insert(0, str(Path(__file__).resolve().parent))  # python3 -I tar inte med skriptets katalog
+    import check_native  # här: check_native importerar den här filen
+    exe, _, why = check_native.build(c_file, src, c_text, contracts_of(src))
+    if exe is None:
+        return "candidate", name, detail + f"\ninput {hexes}\n(the replay does not build: {why})"
+    native, how = check_native.compare(exe, 1, 1, hexes)
+    detail += f"\ninput {hexes}"
+    if native == "DIFFERENT":
+        return "DIFFERENT", name, detail + "\nconfirmed natively (gcc and g++): " + how.splitlines()[0]
+    if native == "crashed":
+        return "crashed", name, detail + "\nthe original fails natively where the C version passes: " + how
+    if native == "same":
+        return "unconfirmed", name, detail + "\nthe same natively (gcc and g++) with these inputs"
+    return "candidate", name, detail + f"\n(replay: {native}: {how})"
+
+
+def contracts_of(src):
+    c = src.with_suffix(".contracts.c")
+    return c if c.exists() else None
+
+
+# Utfall där ESBMC gav ett svar om likheten.
+COMPARED = ("equal", "DIFFERENT", "unconfirmed", "candidate", "crashed", "bounded")
 
 
 def summary(counts):
@@ -529,8 +628,9 @@ def summary(counts):
 
 
 def exit_status(counts):
-    """1 vid motexempel, 2 när genereringen misslyckades eller ingenting jämfördes."""
-    if counts.get("DIFFERENT"):
+    """1 vid en skillnad som körningen bekräftar (eller inte kunde pröva),
+    2 när genereringen misslyckades eller ingenting jämfördes."""
+    if counts.get("DIFFERENT") or counts.get("candidate") or counts.get("crashed"):
         return 1
     if counts.get("error") or not sum(counts.get(k, 0) for k in COMPARED):
         return 2
