@@ -139,7 +139,12 @@ delar av ett värde. Kod som aldrig nås rapporteras inte.
    `tests/data/flow/` (de 16 exemplen + sundhetsfall), `tests/check_flow.py`.
    Rugby: 49 av 58 Stone-funktioner får flöde. En väg som slutar i `throw`
    (STN-83) leder inte till utgången; villkoret före kastet räknas som ett
-   styrberoende för det som följer (en överskattning).
+   styrberoende för det som följer (en överskattning). Utdata där den kastar
+   räknas ändå: kastet och varje anrop av en egen funktion som kan kasta
+   (`FlowSummary::mayThrow`) är utgångar, vars tillstånd slås ihop med
+   utgångens (BRZ-2, `tests/data/flow/33_throw_exits.cpp`). En skrivning efter
+   ett sådant anrop beror på anropets argument (`State::passed`), som efter
+   `if (c) throw`.
 2. **Korpus:** de 16 exemplen i `pork_stone_bronze_silver/examples` med
    förväntat flöde, plus kryss som saknas där: skrivning genom lån (`v[i] = x`,
    `*it = x` är svaga uppdateringar), returnerade referenser, lambdor med

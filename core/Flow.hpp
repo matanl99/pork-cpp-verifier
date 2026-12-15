@@ -154,6 +154,9 @@ struct FlowSummary {
   // (betrodd), en port eller ett kast: verkan utanför programmets objekt.
   // Ett anrop av den gör en oanvänd initiering av resultatet meningsfull.
   bool outside = false;
+  // BRZ-2: the function may throw (a throw, or a call of a function of the
+  // program that may): the outputs' flow includes those exits.
+  bool mayThrow = false;
   // BRZ-7: satser och villkor vars värde inte når någon utdata. Räknas efter
   // fixpunkten (inte en del av den).
   std::vector<FlowNote> noEffect;

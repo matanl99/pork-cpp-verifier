@@ -70,6 +70,10 @@ struct State {
   std::map<std::string, Deps> vals;
   std::set<std::string> written;
   std::set<std::string> always;
+  // BRZ-2: what decided that the calls that may throw so far did not
+  // (their arguments, and what led to them): a later write happens only
+  // then, as a write after `if (c) throw` depends on c.
+  Deps passed;
   bool operator==(const State&) const = default;
 };
 
@@ -97,6 +101,7 @@ class Analysis {
     for (int round = 0; round < 100; ++round) {
       Deps ret;
       out.assign(n, State{});
+      throwStates_.clear();
       std::deque<unsigned> work{g_.entry};
       std::vector<State> in(n);
       in[g_.entry].reached = true;
@@ -131,7 +136,20 @@ class Analysis {
           }
       }
       if (nextCtl == ctl) {
-        FlowSummary s = summary(in[g_.exit], ret);
+        // BRZ-2, BRZ-7: a caller that catches an exception sees the outputs
+        // as they are where it is thrown, by a throw of the function or by a
+        // call of a function of the program that may throw. Those places are
+        // exits too: the outputs' flow is that of all exits.
+        State exits = in[g_.exit];
+        bool throws = !throwStates_.empty();
+        for (unsigned b = 0; b < n; ++b)
+          if (out[b].reached && b != g_.exit && g_.blocks[b].succs.empty()) {
+            exits = merge(exits, out[b]);
+            throws = true;
+          }
+        for (const State& t : throwStates_) exits = merge(exits, t);
+        FlowSummary s = summary(exits, ret);
+        s.mayThrow = throws;
         // Ett kast: ett block som nås men inte leder någonstans (inte utgången).
         for (unsigned b = 0; b < n; ++b)
           if (out[b].reached && b != g_.exit && g_.blocks[b].succs.empty()) {
@@ -149,7 +167,7 @@ class Analysis {
         if (sinkExternal_) s.external = true;
         if (outside_) s.outside = true;
         s.port = port_;
-        if (markers_) collectNoEffect(out, outputs(in[g_.exit]), ret);
+        if (markers_) collectNoEffect(out, outputs(exits), ret);
         return s;
       }
       ctl = std::move(nextCtl);
@@ -314,6 +332,7 @@ class Analysis {
     };
     for (const FlowStmt& st : b.stmts) {
       ctl = ctl0;
+      ctl.insert(s.passed);
       if (markers_) ctl.mark(stmtMarker(bi, index));
       ++index;
       switch (st.kind) {
@@ -333,10 +352,26 @@ class Analysis {
           break;
         }
         case FlowStmt::Kind::call:
-          call(s, st.call, ctl);
+          if (mayThrow(st.call)) {
+            Deps decides = ctl;
+            for (const FlowValues& a : st.call.args) decides.insert(resolve(s, a));
+            for (const std::string& r : st.call.refs)
+              if (!r.empty()) decides.insert(read(s, r));
+            call(s, st.call, ctl);
+            throwStates_.push_back(s);
+            s.passed.insert(decides);
+          } else {
+            call(s, st.call, ctl);
+          }
           break;
       }
     }
+  }
+
+  // A call of a function of the program that may throw (its summary).
+  bool mayThrow(const FlowCall& c) const {
+    auto it = c.usr.empty() ? callees_.end() : callees_.find(c.usr);
+    return it != callees_.end() && it->second.known && it->second.mayThrow;
   }
 
   void call(State& s, const FlowCall& c, const Deps& ctl) {
@@ -474,6 +509,8 @@ class Analysis {
     }
     std::set_union(a.written.begin(), a.written.end(), b.written.begin(), b.written.end(),
                    std::inserter(m.written, m.written.end()));
+    m.passed = a.passed;
+    m.passed.insert(b.passed);
     for (const std::string& p : a.always)
       if (std::ranges::any_of(b.always, [&](const std::string& q) { return within(p, q); })) m.always.insert(p);
     for (const std::string& p : b.always)
@@ -565,6 +602,7 @@ class Analysis {
   bool outside_ = false;       // BRZ-7, F4: ett anrop med verkan utanför programmets objekt
   bool port_ = false;          // BRZ-2: ett anrop som når en port finns
   std::vector<FlowNote> noEffect_;
+  std::vector<State> throwStates_;  // the state after each call that may throw
 };
 
 }  // namespace

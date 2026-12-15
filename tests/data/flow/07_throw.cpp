@@ -1,15 +1,16 @@
-// Ett kast (STN-83) är ingen normal retur: vägen räknas inte vid utgången.
+// A throw (STN-83) is an exit too (BRZ-2, BRZ-7): a caller that catches the
+// exception sees the outputs as they are there.
 #include <stdexcept>
 
-// Bara den normala vägen når retur. x styr om funktionen returnerar och
-// räknas med (en överskattning: sunt, inte exakt som SPARK).
-// flow: out <- a, x (always written)
+// x decides whether the function returns. When it throws, out keeps its
+// entry value: out may keep it.
+// flow: out <- a, out, x (maybe written)
 void write_after_check(int x, int a, int& out) {
   if (x < 0) throw std::length_error("negative");
   out = a;
 }
 
-// Skrivningen före kastet syns bara på den normala vägen, där den alltid sker.
+// The write comes before the throw: out is written on every exit.
 // flow: return <- x
 // flow: out <- x (always written)
 int write_before(int x, int& out) {
@@ -18,8 +19,9 @@ int write_before(int x, int& out) {
   return x;
 }
 
-// Ingen normal retur alls.
+// No normal return; out is written where it throws.
 // flow: return <- nothing
+// flow: out <- x (always written)
 int never_returns(int x, int& out) {
   out = x;
   throw std::runtime_error("always");

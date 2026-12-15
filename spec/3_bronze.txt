@@ -39,7 +39,15 @@ A requirement shall hold when every dependency in the derived flow of the
 output and of every part of it lies within an allowed place. A place covers
 its parts (`world.pitch` covers `world.pitch.length`). An output that may
 keep its value on some normal return depends on its own entry value, which
-must then be allowed explicitly. A struct is written as a whole when each of
+must then be allowed explicitly. A throw is an exit too (STN-83): a caller
+that catches the exception sees the outputs as they are where it is thrown,
+by a throw of the function or in a call of a function of the program that
+may throw, so their flow there counts as at a return (`out = a; check(c);
+out = 0;` with check throwing for c: out depends on a and c). A write after
+such a throw or call happens only when it did not throw, and depends on what
+decided that, as a write after `if (c) throw ...` depends on c; an output not
+yet written there may keep its entry value. A call of a std function that
+may throw (std::vector::at) is not such a call. A struct is written as a whole when each of
 its fields is (recursively, the fields of its base classes included), so
 `out.x = a; out.y = a;` on every normal return leaves no dependency on the
 entry value of `out`; this does not hold for a union, a struct with a

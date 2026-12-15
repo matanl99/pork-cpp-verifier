@@ -110,6 +110,7 @@ int quiet_call(int x) {
 }
 
 // flow: return <- nothing
+// flow: out <- x (always written)
 int written_before_throw(int x, int& out) {
   out = x;
   throw std::runtime_error("always");
