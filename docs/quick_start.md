@@ -20,6 +20,10 @@ below, and look up a rule only when a verdict names it. The details are in
 [Writing code that Silver can prove](provable_code.md). Read that page once
 before the first loop that matters for speed.
 
+The [appendix](#appendix-forms-that-work) shows forms that work for the
+things every program does: the command line, parameters, loops, references
+and copies, ownership, recursion, copying data and integer arithmetic.
+
 ## 1. Set up the check before writing code
 
 Pork reads a compilation database. For a CMake project:
@@ -208,3 +212,260 @@ accident (provable_code.md, section 14).
 
 None of them says that the function computes the right thing. Tests are
 still needed.
+
+## Appendix: forms that work
+
+Each form below was run through Pork. The verdicts are kept in
+`corpus/649_quick_start_forms.cpp`, so they stay true when the rules change.
+
+### main and the command line
+
+Copy the arguments into strings in the first declaration of `main`, and use
+only the copy after that:
+
+```cpp
+int main(int argc, char** argv) {
+  std::vector<std::string> args(argv, argv + argc);
+  if (args.size() < 2) {
+    std::cerr << "usage: tool FILE\n";
+    return 2;
+  }
+  std::ifstream in(args[1]);
+  ...
+}
+```
+
+Any other use of `argc` or `argv` (an index, `argv + 1`, passing them on)
+rejects `main` (STN-187). The verdict lists `input argv`. Keep `main` thin:
+parse the arguments, open the files, and call the core with values, spans and
+streams (`std::istream&`, `std::ostream&`). Silver does not translate `main`,
+so nothing in it is proved.
+
+Read input with `std::getline(in, line)` or `in >> x` in the loop condition,
+and turn text into numbers with `std::from_chars`, which reports errors
+instead of throwing:
+
+```cpp
+std::expected<int, std::string> parse_int(std::string_view s) {
+  int v = 0;
+  auto [ptr, ec] = std::from_chars(s.data(), s.data() + s.size(), v);
+  if (ec != std::errc{} || ptr != s.data() + s.size())
+    return std::unexpected(std::string("not a number"));
+  return v;
+}
+```
+
+### Parameters and results
+
+| Passing | Write | Example |
+|---|---|---|
+| a small value (number, enum, small struct) | by value | `int square(int x)` |
+| something to read | `const T&` | `std::size_t count_long(const std::vector<std::string>& words)` |
+| something to change | `T&` | `void append_twice(std::vector<int>& out, int x)` |
+| a sequence to read | `std::span<const T>` | `int sum(std::span<const int> xs)` |
+| text to read | `std::string_view` | `std::size_t vowels(std::string_view s)` |
+| more than one result | a struct, returned by value | `Stats stats(std::span<const int> xs)` |
+| a result that may be missing | `std::optional<T>` | `std::optional<std::size_t> find_index(...)` |
+| a result or an error | `std::expected<T, E>` | `parse_int` above |
+| a value to keep | by value, then `std::move` | `void add(std::vector<Item>& items, std::string name)` |
+
+Return containers and strings by value; the copy is elided. A function may
+return a reference or a `const T*` into a parameter
+(`const std::string& first(const std::vector<std::string>& v)`), and the
+caller's loan model follows it. Returning a view of a local or of a
+temporary is rejected:
+
+```cpp
+std::string_view name() { std::string s = "x"; return s; }   // rejected
+std::string name() { std::string s = "x"; return s; }        // fine
+```
+
+### References, copies and indices into containers
+
+A reference, pointer, iterator or view into a container dies when the
+container may reallocate or erase. Stone rejects using it after that:
+
+```cpp
+const int& first = v[0];
+v.push_back(1);
+return first;                // rejected: v changed while 'first' borrows v[*]
+```
+
+Three ways that work:
+
+```cpp
+int first = v[0];            // a copy, for small values
+v.push_back(1);
+return first;
+
+std::size_t i = 0;           // an index, which stays valid
+v.push_back(1);
+return v[i];
+
+std::string s = v[0];        // a copy of a larger element, before the change
+v.push_back(s);
+```
+
+The same holds for a `const T*` found in a container
+(`const Item* p = find(items, 3);` and then `items.push_back(...)`), and for
+a `std::string_view` of a string that changes.
+
+Passing an element by value next to its container is fine
+(`append_twice(v, v[0])` with `int x`). Passing it by reference to a
+function that writes the container is rejected, because the callee might
+see one object through two names.
+
+### Loops
+
+All of these are Stone:
+
+```cpp
+for (const std::string& w : words) ...                // read each element
+for (int& x : v) x *= 2;                               // change elements in place
+for (std::size_t i = 0; i < v.size(); ++i) ...         // with an index
+for (std::size_t i = v.size(); i-- > 0;) ...           // backwards, without i >= 0
+for (auto it = v.begin(); it != v.end();)              // erase while walking
+  if (*it < 0) it = v.erase(it); else ++it;
+std::erase_if(v, [](int x) { return x < 0; });         // simpler, the same
+```
+
+- **Growing a vector while walking it** is rejected in a range-for (the
+  iterator dies). Walk the old part by index instead:
+  `std::size_t n = v.size(); for (std::size_t i = 0; i < n; ++i) if (v[i] < 0) v.push_back(-v[i]);`.
+- **A map or set** is read with `for (const auto& [key, value] : m)`. A
+  range-for with a writable element reference is rejected; change values
+  through an iterator: `for (auto it = m.begin(); it != m.end(); ++it) it->second += 1;`.
+  Look keys up with `auto it = m.find(k); if (it != m.end()) ...`.
+  `m[k]` inserts the key when it is missing.
+- **std algorithms with lambdas** are fine: `std::sort` with a comparator,
+  `std::find`, `std::erase_if`. A comparator is assumed to be a strict weak
+  order, and the verdict says so; `a.price <= b.price` is rejected.
+- **For Silver** a loop over a span or vector is proved up to
+  `--vector-bound` elements; a loop that must be proved for every size takes
+  the induction form in section 5.
+
+### Ownership and pointers
+
+- **Owning:** `std::unique_ptr<T>`, made with `std::make_unique<T>()`, and
+  std containers. `new` and `delete` are rejected outside an owning field.
+- **A struct with a `std::unique_ptr` field** is made empty and filled in
+  afterwards: `auto n = std::make_unique<Node>(); n->value = v;`.
+  `std::make_unique<Node>(Node{v, nullptr})` is rejected.
+- **Using an owner after `reset()`, a move or `nullptr`** is rejected until
+  it is filled again or checked: `if (p) use(*p);`.
+- **Not owning:** prefer an index or a reference. A `const T*` parameter or
+  field may be null, so test it before use (`p != nullptr ? *p : 0`).
+- **Linked structures** (`std::unique_ptr<Node> next`) are hard to check
+  when they are walked. Keep the nodes in a `std::vector<Node>` and link
+  them by index.
+
+### Recursion
+
+Recursion is Stone, also between two functions (`is_even` calls `is_odd`,
+which calls `is_even`), and a function may take a recursive type such as
+`struct Tree { int value; std::vector<Tree> kids; };` by `const&`.
+
+For Silver the prover unrolls each call a limited number of times. A
+recursion whose depth depends on an input without a bound does not get an
+answer (a timeout, [HLP-TIMEOUT-1](help/HLP-TIMEOUT-1.md)); the same holds
+for a loop whose count depends on the input, such as Euclid's algorithm. A
+precondition that bounds the input gives the proof its end:
+
+```cpp
+unsigned gcd(unsigned a, unsigned b) {
+  PORK_PRE(a <= 1000 && b <= 1000);
+  return b == 0 ? a : gcd(b, a % b);
+}
+
+int fact(int n) {
+  PORK_PRE(n >= 0 && n <= 12);      // 13! does not fit in an int
+  PORK_POST(int r, r >= 1);         // the recursive call needs it
+  return n <= 1 ? 1 : n * fact(n - 1);
+}
+```
+
+The postcondition is what the call `fact(n - 1)` knows about its result:
+without `r >= 1` the multiplication could not be bounded. A recursion over
+a span (`xs.subspan(1)`) is proved up to `--vector-bound` elements, as a
+loop over it. When the depth is not small, prefer a loop: it is cheaper to
+prove and cannot overflow the stack.
+
+### Copying data
+
+| To copy | Write | Stone | Silver |
+|---|---|---|---|
+| a whole container or array | `dst = src;` | yes | yes (a vector up to `--vector-bound`) |
+| a sequence into a container | `dst.assign(src.begin(), src.end())`, `dst.insert(dst.end(), ...)` | yes | |
+| a span into a span | a loop with an index, `PORK_PRE(dst.size() >= src.size())` | yes | yes |
+| a span into a span | `std::copy`, `std::ranges::copy` | yes | not translated yet |
+| bytes into an integer | shifts: `std::uint32_t{in[0]} \| std::uint32_t{in[1]} << 8 \| ...` | yes | yes |
+| the bits of a float | `std::bit_cast<std::uint32_t>(f)` | yes | yes |
+| fill with a value | `std::fill(xs.begin(), xs.end(), 0)` | yes | |
+
+A copy within one vector is rejected when the two ranges may
+overlap: `std::copy(v.begin(), v.end(), v.begin() + 1)`. Moving elements
+towards the front (`std::copy(v.begin() + 1, v.end(), v.begin())`) is
+allowed (STN-157).
+
+`std::memcpy`, `std::memmove` and `std::memset` are allowed only on whole
+objects (STN-17): the target is `&x` for a local or a reference parameter
+`x`, the size is `sizeof x`, and the type holds only numbers, characters,
+bools, enumerations and arrays of them (no pointers). Between two objects of
+the same type, memcpy is the assignment `x = y`; write that instead. Between
+different types it reinterprets bits and follows the rules of
+`std::bit_cast` (STN-39): the target is a number or an array of numbers,
+never a struct.
+
+```cpp
+std::memset(&h, 0, sizeof h);                        // fine: h is a local struct of numbers
+std::memcpy(&u, &f, sizeof u);                       // fine: float to std::uint32_t
+std::memcpy(dst.data(), src.data(), src.size());     // rejected: not a whole object
+std::memcpy(&hdr, raw, sizeof hdr);                  // rejected: a struct from bytes
+```
+
+To read a struct from bytes, read each field with shifts, and check the
+length first.
+
+### Classes
+
+A class with private fields, member functions and default member
+initializers is a value type:
+
+```cpp
+class Counter {
+ public:
+  void add(int x) { total_ += x; ++count_; }
+  int total() const { return total_; }
+ private:
+  int total_ = 0;
+  int count_ = 0;
+};
+```
+
+Virtual functions belong to ports at the edge, not to the core
+(STN-51). A class may hold a `T&` to a value type (section 3).
+
+### Integer arithmetic
+
+Stone does not look at values; Silver does. `int add(int a, int b) { return a + b; }`
+is Stone, but Silver reports the overflow. Three ways that Silver proves:
+
+```cpp
+std::int64_t add_wide(int a, int b) { return static_cast<std::int64_t>(a) + b; }
+
+std::optional<int> add_checked(int a, int b) {
+  if ((b > 0 && a > INT_MAX - b) || (b < 0 && a < INT_MIN - b)) return std::nullopt;
+  return a + b;
+}
+
+int add_small(int a, int b) {
+  PORK_PRE(a >= 0 && a <= 1000 && b >= 0 && b <= 1000);
+  ...
+}
+```
+
+Unsigned arithmetic wraps by definition and is not reported. `__builtin_add_overflow`
+is rejected (a variadic builtin). Index arithmetic follows the same rule:
+`v[v.size() - 1]` is reported for an empty `v`; write
+`v.empty() ? 0 : v.back()`. Use `std::size_t` for sizes and indices, and
+`static_cast` where a size becomes an `int`.
