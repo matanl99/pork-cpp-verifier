@@ -1144,7 +1144,14 @@ Reason Checker::rangeFor(const CXXForRangeStmt& rf) {
   // förlänger till loopens slut; temporärer inuti förlänger C++23 (P2718).
   // Om något dinglar avgör lånemodellen, som ser vilka clang förlänger.
   bool temporary = !container && !table && !returned && temporaryRange(range);
-  if (!container && !table && !returned && !temporary)
+  // `*p` with p a pointer variable (an observing pointer, STN-112): an
+  // lvalue, as `const auto& r = *p; for (... : r)`; the loan model requires
+  // p non-null where the range is made (STN-160).
+  bool deref = false;
+  if (const auto* u = dyn_cast<UnaryOperator>(range->IgnoreParens()); u != nullptr && u->getOpcode() == UO_Deref)
+    if (const auto* dr = dyn_cast<DeclRefExpr>(u->getSubExpr()->IgnoreParenImpCasts()))
+      deref = isa<VarDecl>(dr->getDecl()) && dr->getType()->isPointerType();
+  if (!container && !table && !returned && !temporary && !deref)
     return "range-for over a temporary (needs a variable or field)";
   // STN-21: the range is the initializer of a declaration of its
   // own, `auto&& __range = range;` ([stmt.ranged]/1), evaluated whole

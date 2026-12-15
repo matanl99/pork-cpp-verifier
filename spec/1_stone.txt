@@ -3073,6 +3073,11 @@ decides from the lifetimes the compiler gives: a loan of a temporary that
 does not live through the loop shall be rejected. The compiler's own
 `__begin != __end` compares iterators from the same __range, so they point
 into the same object also when __range may be one of several (STN-136).
+The range may also be `*p`, p a pointer variable (STN-112): an lvalue, not
+a temporary, as `const auto& r = *p; for (... : r)`. It is bound once, so
+reseating p in the body does not change it; p shall be non-null where the
+loop starts (STN-160), and the loan model keeps the container unchanged
+while the loop runs.
 
 STN-152  Trusted functions that write only through their arguments
 A line `arguments f` in the trust file shall trust f like a line `f`, and

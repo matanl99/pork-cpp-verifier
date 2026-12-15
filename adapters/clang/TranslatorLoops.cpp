@@ -487,10 +487,35 @@ Text Translator::rangeFor(const CXXForRangeStmt& rf, const std::string& at) {
     return "{\n" + at + "unsigned long " + i + ";\n" + c.decl + unrollHint(arr->getSize().getZExtValue()) + at +
            "for (" + i + " = 0; " + i + " < " + n + "; " + i + "++)\n{\n" + c.check + decl + b + "}\n}\n";
   }
+  // `*p` with p a pointer variable (STN-151): the range is bound once
+  // ([stmt.ranged]: `auto&& __range = *p;`), so the C pointer is copied
+  // before the loop and the loop goes over what it points to then; *p is
+  // checked there (null: a finding of the prover).
+  std::string rangeAt;
+  std::optional<std::string> derefRange;
+  if (const auto* u = dyn_cast<UnaryOperator>(range->IgnoreParens()); u != nullptr && u->getOpcode() == UO_Deref)
+    if (const auto* dr = dyn_cast<DeclRefExpr>(u->getSubExpr()->IgnoreParenImpCasts());
+        dr != nullptr && isa<VarDecl>(dr->getDecl()) && dr->getType()->isPointerType() &&
+        (assocSpec(range->getType()) != nullptr || sequenceSpec(range->getType()) != nullptr)) {
+      TRY(pv, expr(u->getSubExpr()));
+      QualType pointee = dr->getType()->getPointeeType();
+      TRY(ct, cType(pointee.getUnqualifiedType()));
+      std::string name = "pork_range" + std::to_string(++loops_);
+      rangeAt = at + std::string(pointee.isConstQualified() ? "const " : "") + ct + " *" + name + " = " + pv + ";\n" +
+                at + "(void)(*" + name + ").size;\n";
+      derefRange = "(*" + name + ")";
+    }
+  auto inBlock = [&](const std::string& loop) { return rangeAt.empty() ? loop : "{\n" + rangeAt + loop + "}\n"; };
   if (const auto* as = assocSpec(range->getType())) {  // SLV-58: i nyckelordning
     if (!assocOrdered(*as)) return fail("range-for over " + assocName(*as) + " (its order is unspecified; not translated yet)");
-    if (!stablePath(range)) return fail("range-for over this expression");
-    TRY(v, expr(range));
+    if (!derefRange && !stablePath(range)) return fail("range-for over this expression");
+    std::string v;
+    if (derefRange) {
+      v = *derefRange;
+    } else {
+      TRY(rv, expr(range));
+      v = rv;
+    }
     TRY(name, cType(range->getType().getNonReferenceType().getUnqualifiedType()));
     std::string h = optionalHelper(name);
     const VarDecl& var = *rf.getLoopVariable();
@@ -512,15 +537,22 @@ Text Translator::rangeFor(const CXXForRangeStmt& rf, const std::string& at) {
     // varv) men låter cbmc se gränsen.
     std::string cnt = x + "__n";
     LoopCounter c = loopCounter(at, false, std::nullopt, {}, true);
-    return "{\n" + at + "unsigned long " + i + ", " + cnt + ";\n" + c.decl + at + "for (" + i + " = " + h + "__after(" + v +
-           ", " + bound() + "), " + cnt + " = 0; " + i + " < " + bound() + " && " + cnt + " < " + bound() + "; " + i +
-           " = " + h + "__after(" + v + ", " + i + "), ++" + cnt + ")\n{\n" + c.check + decl + b + "}\n}\n";
+    return inBlock("{\n" + at + "unsigned long " + i + ", " + cnt + ";\n" + c.decl + at + "for (" + i + " = " + h +
+                   "__after(" + v + ", " + bound() + "), " + cnt + " = 0; " + i + " < " + bound() + " && " + cnt +
+                   " < " + bound() + "; " + i + " = " + h + "__after(" + v + ", " + i + "), ++" + cnt + ")\n{\n" +
+                   c.check + decl + b + "}\n}\n");
   }
-  if ((!sequenceSpec(range->getType()) || !isPath(range)) && silverSpanParam(range) == nullptr &&
+  if (!derefRange && (!sequenceSpec(range->getType()) || !isPath(range)) && silverSpanParam(range) == nullptr &&
       silverSpanLocal(range) == nullptr &&
       (viewSpec(range->getType()) == nullptr || !isPath(range)))
     return fail("range-for over this expression");
-  TRY(v, expr(range));
+  std::string v;
+  if (derefRange) {
+    v = *derefRange;
+  } else {
+    TRY(rv, expr(range));
+    v = rv;
+  }
   const VarDecl& var = *rf.getLoopVariable();
   std::string x = varName(var);
   std::string i = x + "__i";
@@ -534,7 +566,7 @@ Text Translator::rangeFor(const CXXForRangeStmt& rf, const std::string& at) {
     TRY(ct, cType(var.getType()));
     decl = ct + " " + x + " = " + element + ";\n";
   }
-  if (!unrolling_) {
+  if (!unrolling_ && !derefRange) {
     if (std::optional<Induction> ind = induction(rf)) {  // SLV-125
       TRY(proof, inductionRange(rf, *ind, at, i, decl, v + ".size"));
       return orUnrolled(proof, rf);
@@ -546,8 +578,8 @@ Text Translator::rangeFor(const CXXForRangeStmt& rf, const std::string& at) {
   }
   TRY(b, branch(rf.getBody()));
   LoopCounter c = loopCounter(at, false, std::nullopt, {}, sequenceSpec(range->getType()) != nullptr);
-  return "{\n" + at + "unsigned long " + i + ";\n" + c.decl + at + "for (" + i + " = 0; " + i + " < " + v + ".size && " + i +
-         " < " + bound() + "; " + i + "++)\n{\n" + c.check + decl + b + "}\n}\n";
+  return inBlock("{\n" + at + "unsigned long " + i + ";\n" + c.decl + at + "for (" + i + " = 0; " + i + " < " + v +
+                 ".size && " + i + " < " + bound() + "; " + i + "++)\n{\n" + c.check + decl + b + "}\n}\n");
 }
 
 // Loopvillkor. `i < v.size()` (i size_t) får tillägget `&& i < N`

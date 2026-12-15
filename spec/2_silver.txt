@@ -312,7 +312,9 @@ SLV-50  Observing pointers
 A pointer parameter (STN-112) and a local pointer variable shall be
 translated to a C pointer to the translated type; `&x`, `nullptr`, `*p`,
 `p->m`, assignment and `p == nullptr` / `p != nullptr` (also `if (p)`, `!p`)
-as in C. A comparison of two pointers where neither is a null pointer
+as in C. A range-for over `*p` (STN-151) over a sequence or an ordered
+map or set copies the pointer once before the loop and goes over what it
+points to. A comparison of two pointers where neither is a null pointer
 constant is not translated yet (`not silver: cannot translate to C: pointer
 comparison`), so a proof does not depend on whether two objects are the
 same. Therefore `&x` of a const& parameter, of *this in a const method or of
