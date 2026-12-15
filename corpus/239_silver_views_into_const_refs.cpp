@@ -159,19 +159,58 @@ int after_port(const Port& p, const std::string& s) {
   return s.size() == 2 && k < 10 ? 1 : 10 / z;
 }
 
-// Kvar: en lokal const-referens till ett anropsresultat är en kopia i C
-// (SLV-41), så en vy in i den avböjs fortfarande.
+// A local const reference to a call's result is a copy in C (SLV-42); a
+// view into it reads the same characters while the copy lives.
 // rules: SLV-41
 // expect: silver: assuming
 const std::string& shorter(const std::string& a, const std::string& b) { return a.size() < b.size() ? a : b; }
 
 // rules: SLV-59, SLV-45
-// expect: stone: not silver: cannot translate to C: std::string_view into a local const reference
+// expect: silver: assuming
 int shorter_view(const std::string& a) {
   std::string b = "x";
   const std::string& r = shorter(a, b);
   std::string_view v = r;
   return static_cast<int>(v.size() % 9);
+}
+
+// rules: SLV-45
+// expect: silver: assuming
+char first_of_shorter(const std::string& a) {
+  std::string b = "xy";
+  const std::string& r = shorter(a, b);
+  std::string_view v = r;
+  return v.empty() ? '-' : v[0];
+}
+
+// The view is returned: it would outlive the copy in C.
+// rules: SLV-45
+// expect: stone: not silver: cannot translate to C: std::string_view into a local const reference
+std::string_view shorter_returned(const std::string& a, const std::string& b) {
+  const std::string& r = shorter(a, b);
+  std::string_view v = r;
+  return v;
+}
+
+// The reference in an inner block: the copy ends there.
+// rules: SLV-45
+// expect: stone: not silver: cannot translate to C: std::string_view into a local const reference
+std::size_t shorter_inner(const std::string& a, const std::string& b) {
+  std::string_view v;
+  {
+    const std::string& r = shorter(a, b);
+    v = r;
+  }
+  return v.size();
+}
+
+// The copy has the original's size: v.size() - a.size() is 0.
+// rules: SLV-45
+// expect: stone: not silver: division by zero
+int shorter_wrong(const std::string& a) {
+  const std::string& r = shorter(a, a);
+  std::string_view v = r;
+  return 10 / static_cast<int>(v.size() - a.size());
 }
 
 #ifdef PORK_RUN
@@ -190,5 +229,8 @@ PORK_RUN_CASES(
     {"Name::initial", [] { return Name{"ab"}.initial() == 'a' ? 0 : 1; }},
     {"ask_keeps", [] { return ask_keeps(Fixed{}) == 1 ? 0 : 1; }},
     {"after_port", [] { return after_port(Fixed{}, "ab") == 1 ? 0 : 1; }},
-    {"shorter_view", [] { return shorter_view("abc") == 1 ? 0 : 1; }})
+    {"shorter_view", [] { return shorter_view("abc") == 1 ? 0 : 1; }},
+    {"first_of_shorter", [] { return first_of_shorter("q") == 'q' ? 0 : 1; }},
+    {"shorter_returned", [] { std::string a = "ab", b = "c"; return shorter_returned(a, b) == "c" ? 0 : 1; }},
+    {"shorter_inner", [] { return shorter_inner("ab", "c") == 1 ? 0 : 1; }})
 #endif

@@ -64,6 +64,13 @@ std::optional<std::string> Translator::viewSourceProblem(const Expr* e) const {
         if (pointers_.contains(vd)) return std::nullopt;
         if (isa<ParmVarDecl>(vd) && ref->getPointeeType().isConstQualified())
           return "std::string_view into a const std::string& parameter";
+        // A local const reference that is a value in C (a copy of a call's
+        // result, SLV-42, of a base part, SLV-46, or an extended temporary):
+        // the copy has the same characters for as long as the view is used,
+        // since Stone keeps the original from changing while the view
+        // borrows it; a view used after the copy's scope reads a dead object,
+        // a finding.
+        if (ref->getPointeeType().isConstQualified() && viewStaysWithCopy(*vd)) return std::nullopt;
         return "std::string_view into a local const reference";
       }
       return std::nullopt;
@@ -94,6 +101,56 @@ std::optional<std::string> Translator::viewSourceProblem(const Expr* e) const {
     }
     return "std::string_view into this expression";
   }
+}
+
+// Can a value of type t hold a view (a pointer, reference, std::span or
+// std::basic_string_view, also in a field, element or type argument)?
+static bool mayHoldView(QualType t, int depth = 0) {
+  if (depth > 8) return true;
+  t = t.getCanonicalType().getNonReferenceType();
+  if (t->isReferenceType() || t->isPointerType() || t->isMemberPointerType()) return true;
+  while (const ArrayType* at = t->getAsArrayTypeUnsafe()) t = at->getElementType().getCanonicalType();
+  const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+  if (rd == nullptr) return false;
+  if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd)) {
+    std::string n = spec->getSpecializedTemplate()->getQualifiedNameAsString();
+    if (n == "std::basic_string_view" || n == "std::span") return true;
+    if (n == "std::basic_string") return false;
+    for (const TemplateArgument& a : spec->getTemplateArgs().asArray())
+      if (a.getKind() == TemplateArgument::Type && mayHoldView(a.getAsType(), depth + 1)) return true;
+  }
+  if (!rd->hasDefinition()) return true;
+  for (const CXXBaseSpecifier& b : rd->getDefinition()->bases())
+    if (mayHoldView(b.getType(), depth + 1)) return true;
+  for (const FieldDecl* f : rd->getDefinition()->fields())
+    if (mayHoldView(f->getType(), depth + 1)) return true;
+  return false;
+}
+
+// A view into the C copy that a local const reference `r` is (SLV-42,
+// SLV-46) is the same program while the copy lives. It lives as long as
+// the function when r is declared in the outermost block of the body, and
+// a view into it cannot leave the function when nothing the function gives
+// back may hold a view: the return value, what a non-const reference or
+// pointer parameter refers to, and *this of a non-const member function.
+bool Translator::viewStaysWithCopy(const VarDecl& r) const {
+  const auto* body = dyn_cast_or_null<CompoundStmt>(fd_.getBody());
+  if (body == nullptr) return false;
+  bool outermost = false;
+  for (const Stmt* s : body->body())
+    if (const auto* ds = dyn_cast<DeclStmt>(s))
+      for (const Decl* d : ds->decls()) outermost = outermost || d == &r;
+  if (!outermost) return false;
+  if (!fd_.getReturnType()->isVoidType() && mayHoldView(fd_.getReturnType())) return false;
+  for (const ParmVarDecl* p : fd_.parameters()) {
+    QualType t = p->getType();
+    if ((t->isReferenceType() || t->isPointerType()) && !t->getPointeeType().isConstQualified() &&
+        mayHoldView(t->getPointeeType()))
+      return false;
+  }
+  if (const auto* md = dyn_cast<CXXMethodDecl>(&fd_); md != nullptr && md->isInstance() && !md->isConst())
+    if (mayHoldView(fd_.getASTContext().getCanonicalTagType(md->getParent()))) return false;
+  return true;
 }
 
 // std::string -> std::string_view (operator basic_string_view): en vy in i

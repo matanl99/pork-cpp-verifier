@@ -263,8 +263,14 @@ a value parameter, a non-const reference parameter, a context reference or
 *this of a non-const method. A `const std::string&` parameter, *this of a
 const method and a local const reference are values in C, so a view into
 them would point at the copy. Since SLV-59 a `const T&` parameter and *this
-of a const method are pointers when T holds a std::string; what is left is
-a local const reference bound to a call result: `not silver: cannot
+of a const method are pointers when T holds a std::string. A local const
+reference bound to a call result (SLV-42) is a copy in C; a view into it
+reads the same characters, as for a pointer (SLV-50), since the loan model
+keeps the original unchanged while the view lives, as long as the copy
+lives as long as the view: the reference is declared in the outermost block
+of the function, and nothing the function gives back may hold a view (its
+return value, what a non-const reference or pointer parameter refers to,
+*this of a non-const member function). Otherwise: `not silver: cannot
 translate to C: std::string_view into a local const reference`. size, length,
 empty, ==, !=, copy and assignment shall be modelled exactly; operator[],
 front and back shall check `index < size()` or `!empty()`

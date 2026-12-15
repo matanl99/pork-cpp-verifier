@@ -470,6 +470,7 @@ class Translator {
   bool cStringPointer(QualType t) const;
   Text viewFromCString(QualType viewType, const Expr* arg);
   bool cStringParameter(const ParmVarDecl& p) const;
+  bool viewStaysWithCopy(const VarDecl& r) const;
   Text viewFromString(QualType viewType, const Expr* object);
   Text viewConstruct(const CXXConstructExpr& c);
   Text stringFromView(QualType stringType, const Expr* view);
