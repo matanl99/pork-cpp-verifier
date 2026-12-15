@@ -565,8 +565,12 @@ that changes the parameter, as the whole result may (`return v[i];` with a
 `std::vector<int>&` parameter). The result shall come from what the
 function may write: a loan it only reads through, also where a const is
 shallow (`return u.get();` with a `const std::unique_ptr<V>&`), is rejected
-(`loans: returns a writable pointer to 'u[*]', which it may only read`); a
-stream or port result is not such a result (STN-170). The caller holds a
+(`loans: returns a writable pointer to 'u[*]', which it may only read`). What
+the parameter holds in its loans is not its own and may be returned: a
+pointer element of a `const std::vector<int*>&`, the elements of a
+`std::span<int>` field of a const object (whoever stored the writable
+pointer gave that access already). A stream or port result is not such a
+result (STN-170). The caller holds a
 writable loan of what the argument refers to: as long as the result is used, changing the argument (a
 `push_back`) is rejected, and so is passing both to one call where one is
 written (`grow(v, r)`; STN-62, G3). When the function has exactly one

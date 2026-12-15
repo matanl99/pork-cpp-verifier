@@ -776,14 +776,17 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
     // STN-10, STN-11: a writable result (`T&`, `T*`, not const) gives the
     // caller write access: it may only come from what the function itself
     // may write, not from a loan it only reads through (`return u.get();`
-    // with a `const std::unique_ptr<V>&`: its const is shallow).
+    // with a `const std::unique_ptr<V>&`: its const is shallow). What a
+    // parameter holds in its loans (`return v[0];` with a
+    // `const std::vector<int*>&`) is not its own: whoever stored the
+    // writable pointer there gave that access already.
     if (QualType pointee = rt->getPointeeType();
         !pointee.isNull() && (rt->isLValueReferenceType() || rt->isPointerType()) && !pointee.isConstQualified() &&
         // a stream or a port (polymorphic, never a value type; STN-170)
         !(pointee->getAsCXXRecordDecl() != nullptr && pointee->getAsCXXRecordDecl()->hasDefinition() &&
           pointee->getAsCXXRecordDecl()->isPolymorphic()))
       for (const PlaceRef& ref : refs)
-        if (!ref.exclusive) {
+        if (!ref.exclusive && !ref.place.root.held) {
           fail(st, "returns a writable " + std::string(rt->isPointerType() ? "pointer" : "reference") + " to '" +
                        text(ref.place) + "', which it may only read");
           break;
