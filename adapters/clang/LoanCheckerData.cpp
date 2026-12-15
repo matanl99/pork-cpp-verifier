@@ -262,6 +262,11 @@ std::optional<LoanChecker::NullTest> LoanChecker::nullTest(const Expr* c) const 
       mc != nullptr && isa_and_nonnull<CXXConversionDecl>(mc->getMethodDecl()) &&
       isUniquePtr(mc->getImplicitObjectArgument()->IgnoreParenImpCasts()->getType()))
     return NullTest{mc->getImplicitObjectArgument(), true};
+  // STN-196: `p.valueless_after_move()` holds exactly when p is empty.
+  if (const auto* mc = dyn_cast<CXXMemberCallExpr>(c);
+      mc != nullptr && mc->getMethodDecl() != nullptr && mc->getMethodDecl()->getName() == "valueless_after_move" &&
+      isIndirect(mc->getImplicitObjectArgument()->IgnoreParenImpCasts()->getType()))
+    return NullTest{mc->getImplicitObjectArgument(), false};
   // STN-191: `p != e` of a permitted loop, p from the start of the same
   // elements: p is e only when the elements are empty, so p is no null
   // pointer while the condition holds.
@@ -566,7 +571,10 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
     // unique_ptr, resultatets tillstånd.
     const LoanRule lrule = libraryRuleImpl(ctx_.lib, fd);
     const Summary* own = ownSummary(fd);
-    if (lrule.nonEmpty && !ops.empty() && ops.front().object && !backKnownFull(ops.front().e, s))
+    // `this Self&& self` (libstdc++'s std::indirect::operator*): argument 0
+    // is the object, though operands() keeps it as parameter 0.
+    bool explicitObject = isa_and_nonnull<CXXMethodDecl>(fd) && cast<CXXMethodDecl>(fd)->isExplicitObjectMemberFunction();
+    if (lrule.nonEmpty && !ops.empty() && (ops.front().object || explicitObject) && !backKnownFull(ops.front().e, s))
       requireFull(trackedPlaces(ops.front().e, s), st, s);
     const auto* assign = dyn_cast<CXXOperatorCallExpr>(c);
     // En implicit kopierings- eller flyttilldelning av en klass med en

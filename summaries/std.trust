@@ -95,6 +95,11 @@ std::unique_ptr::*
 type std::default_delete
 std::default_delete::*
 std::make_unique
+# STN-196, [indirect]: one owned object on the heap with value semantics (a
+# copy is deep, const reaches the object). Valueless only after a move from
+# it; the loan model follows that as for std::unique_ptr (STN-89).
+type std::indirect
+std::indirect::*
 # STN-88: delat ägande, bara läsning genom ägaren (LocalCheck sharedAccess).
 # Konstruktorer från en rå pekare och aliaskonstruktorn underkänns (STN-69),
 # liksom konvertering till en annan typ. libstdc++ har metoderna i baserna.

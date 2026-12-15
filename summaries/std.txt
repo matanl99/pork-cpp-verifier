@@ -222,6 +222,11 @@ owner std::unique_ptr::swap : default swaps
 owner std::__shared_ptr_access::operator* std::__shared_ptr_access::operator-> : access nonEmpty
 owner std::__shared_ptr::get : default resultNullIfEmpty
 owner std::__shared_ptr::swap std::shared_ptr::swap : default swaps
+# STN-196, [indirect.obs]: operator* and operator-> have the precondition
+# that *this is not valueless; valueless_after_move() reads the state.
+# [indirect.swap]: swap(other) exchanges the states.
+owner std::indirect::operator* std::indirect::operator-> : access nonEmpty
+owner std::indirect::swap : default swaps
 # [sequence.reqmts], [vector.modifiers], [deque.modifiers]: emplace_back(args)
 # konstruerar elementet ur args (utan args värdeinitierat: en tom unique_ptr);
 # pop_back, pop_front och clear tar bort element, reserve och shrink_to_fit

@@ -135,8 +135,8 @@ bool LoanChecker::nothingRequiredOf(const Expr* call, const FunctionDecl* fd, co
   return true;
 }
 
-// std::unique_ptr, or std::shared_ptr (STN-88): an owning pointer whose
-// emptiness STN-89 follows.
+// std::unique_ptr, std::shared_ptr (STN-88) or std::indirect (STN-196): an
+// owner whose emptiness STN-89 follows.
 bool LoanChecker::isUniquePtr(QualType t) {
   const auto* rd = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
       t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
@@ -144,7 +144,15 @@ bool LoanChecker::isUniquePtr(QualType t) {
   std::string n = rd->getSpecializedTemplate()->getQualifiedNameAsString();
   // libstdc++ declares reset() and swap() in the base
   // std::__shared_ptr; the call's object is the conversion to it.
-  return n == "std::unique_ptr" || n == "std::shared_ptr" || n == "std::__shared_ptr";
+  return n == "std::unique_ptr" || n == "std::shared_ptr" || n == "std::__shared_ptr" || n == "std::indirect";
+}
+
+// STN-196: std::indirect is empty (valueless) only after a move from it;
+// every other constructor makes its object ([indirect.ctor]).
+bool LoanChecker::isIndirect(QualType t) {
+  const auto* rd = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
+      t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
+  return rd != nullptr && rd->getSpecializedTemplate()->getQualifiedNameAsString() == "std::indirect";
 }
 
 // Typen kan innehålla en unique_ptr som den äger (fält, baser, element i en
@@ -603,6 +611,8 @@ std::vector<Place> LoanChecker::emptyParts(const Place& base, QualType t, unsign
   if (rd != nullptr && rd->hasDefinition() && inStd(*rd) && isGslOwner(rd) && !valueType(t).isNull() &&
       !fixedSize(*rd))
     return {};
+  // STN-196: a default-constructed std::indirect owns a value-initialised object.
+  if (isIndirect(t)) return containsUnique(elementType(t)) ? std::vector<Place>{opened(base)} : std::vector<Place>{};
   if (isUniquePtr(t) || depth > 4 || rd == nullptr || !rd->hasDefinition() || inStd(*rd)) return {base};
   std::vector<Place> out;
   for (const Subobject& o : subobjectsOf(*rd->getDefinition())) {
@@ -788,6 +798,14 @@ void LoanChecker::constructEmptiness(const CXXConstructExpr* c, State& s) {
   Place t = tempPlace(c);
   clearUnder(t, s);
   const CXXConstructorDecl* ctor = c->getConstructor();
+  if (isIndirect(c->getType())) {
+    // [indirect.ctor]: a copy or a move has the state of its source (a copy
+    // of a valueless one is valueless); every other constructor makes the
+    // object from its arguments, whose own owners may be empty.
+    if (ctor->isCopyOrMoveConstructor() && c->getNumArgs() >= 1) return initFrom(t, c->getArg(0), s);
+    if (containsUnique(elementType(c->getType()))) setEmpty(opened(t), s);
+    return;
+  }
   if (isUniquePtr(c->getType())) {
     // [unique.ptr.single.ctor]: standardkonstruktion och nullptr ger en tom.
     if (c->getNumArgs() == 0 ||
@@ -931,11 +949,12 @@ void LoanChecker::ownExit(const Expr* call, const FunctionDecl* fd, const std::v
 // genom egna klasser i typen (deras kopiering, jämförelser, operator()).
 // Genom en unique_ptr når std-kod bara pekarvärdet och destruktorn, och en
 // destruktor antar ingenting om *this (STN-89).
+// STN-196: a std::indirect is copied deeply, through T's copy.
 bool LoanChecker::userCodeIn(QualType t, unsigned depth) {
   t = t.getNonReferenceType().getCanonicalType();
   while (t->isPointerType() || t->isArrayType())
     t = t->isPointerType() ? t->getPointeeType() : QualType(t->getArrayElementTypeNoTypeQual(), 0);
-  if (isUniquePtr(t)) return false;
+  if (isUniquePtr(t) && !isIndirect(t)) return false;
   const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
   if (rd == nullptr) return false;
   if (depth > 6 || !inStd(*rd)) return true;

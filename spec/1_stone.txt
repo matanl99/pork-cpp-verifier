@@ -2858,6 +2858,23 @@ over std::vector. An index or a push_back past N is not checked by Stone:
 try_push_back and try_emplace_back return std::optional<T&>, which is not a
 value type, and are rejected.
 
+STN-196  std::indirect  [allows]
+std::indirect<T> (C++26, [indirect]) is a trusted value type when T is one
+(STN-4): it owns one object on the heap, a copy copies that object, and
+const reaches it (`*p` on a const std::indirect gives a `const T&`). The
+loan model shall treat it as an owner like std::unique_ptr: `*p` and `p->`
+borrow the owned object from the path p, and an assignment, a move from it,
+a swap or its destruction ends those loans. Its emptiness is followed as for
+std::unique_ptr (STN-89), with the differences of [indirect.ctor]: every
+constructor other than copy and move makes the object (default construction
+value-initialises it), so only a move from it makes it valueless; a copy, a
+move and a copy assignment carry the state of their source, and
+`p.valueless_after_move()` is the check. `*p` and `p->` shall not be reached
+where p may be valueless. A std::indirect may be used after a move from it,
+as a std::unique_ptr may. An element that a std container constructs without
+arguments (`v.emplace_back()`, `v.resize(n)`) is assumed to be possibly
+valueless, which is stricter than [indirect.ctor].
+
 STN-182  Macros that are the same in every branch  [allows]
 A macro defined under a condition on the compiler (STN-131) does not reject
 a function that uses it when every definition of the macro gives the same

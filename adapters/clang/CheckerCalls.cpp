@@ -790,7 +790,8 @@ Reason Checker::movedFrom(const Expr* call, const Expr* arg) {
   // i samma fullständiga uttryck får ingen överlappande väg förekomma.
   // STN-108: en klass med bara ägande fält, som en unique_ptr: lånemodellen
   // följer tomheten genom klassens flyttkonstruktor och flyttilldelning.
-  if (p && (isUniquePtrType(arg->getType()) || types_.owning().ownerOnly(arg->getType()))) {
+  // STN-196: a std::indirect moved from is valueless, followed the same way.
+  if (p && (isUniquePtrType(arg->getType()) || isIndirectType(arg->getType()) || types_.owning().ownerOnly(arg->getType()))) {
     noteWrite(*p);
     markWrite(arg);  // v[0], v.front(): skrivningen är flytten, som i `v[0] = x`
     if (auto r = sameExpression(call, *p, true)) return r;
