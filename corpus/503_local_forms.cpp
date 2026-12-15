@@ -106,7 +106,7 @@ int weighted() {
 }
 
 // rules: STN-97
-// expect: not-stone: range-for structured bindings require const auto&
+// expect: stone: assuming std::get
 int clear_starts(std::vector<std::pair<int, int>>& ranges) {
   int total = 0;
   for (auto& [lo, hi] : ranges) {

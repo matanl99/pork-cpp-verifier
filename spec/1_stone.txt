@@ -1283,12 +1283,16 @@ STN-71, also a std::string_view that the trust file makes a value type) or
 an owned array (STN-75). The range shall be a path, a constant table
 (STN-75), the result of a call that returns a const reference (STN-98) or a
 temporary (STN-151). What the loop body may change while the iteration
-lives is decided by the loan model (STN-62). Iteration over std::map and std::set shall use copies
-or const element references. Const reference structured bindings
-(`const auto& [a, b]`) are permitted over any of these ranges when
-the element is a std::pair or std::tuple (they use std::get) or an
-aggregate (they name its fields); the bindings are value types and borrow
-the element. An init statement
+lives is decided by the loan model (STN-62). Iteration over std::map and
+std::set shall use the container's element type, by copy or by reference;
+the key is const in the element (std::pair<const K, V>, a set's element is
+const), so a reference writes only a map's value, as `it->second` does.
+Reference structured bindings (`const auto& [a, b]` or `auto& [a, b]`) are
+permitted over any of these ranges when the element is a std::pair or
+std::tuple (they use std::get) or an aggregate (they name its fields); the
+bindings are value types, name parts of the element and borrow it, and a
+write through one is a write to the element. Bindings by copy
+(`auto [a, b]`) are rejected. An init statement
 (`for (auto v = make(); int x : v)`, [stmt.ranged]) runs once before the
 loop and is checked as a statement of its own, as in a block around the loop.
 A range-for may also be over a view built in its range:

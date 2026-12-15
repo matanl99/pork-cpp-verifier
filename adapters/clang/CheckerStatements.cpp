@@ -1198,8 +1198,10 @@ Reason Checker::rangeFor(const CXXForRangeStmt& rf) {
     return "range-for variable '" + var->getNameAsString() + "' has type " + types_.typeName(vt) + *w;
   }
 
-  if (associative && ref != nullptr && !ref->getPointeeType().isConstQualified())
-    return "range-for over std::map or std::set requires a read-only element reference";
+  // STN-35: a reference to an element of a map or a set: the key is const
+  // in the element (std::pair<const K, V>, a set's element is const), so
+  // only a map's value can be written, as through `it->second`. What the
+  // body may change while the reference lives is the loan model's (STN-62).
 
   if (associative) {
     // Bara behållarens egen elementtyp: en implicit konvertering skulle
@@ -1219,12 +1221,12 @@ Reason Checker::rangeFor(const CXXForRangeStmt& rf) {
 
   const auto* bindings = dyn_cast<DecompositionDecl>(var);
   if (bindings != nullptr) {
-    // `const auto& [a, b]` over any range: the element is a
-    // std::pair or std::tuple (std::get) or an aggregate (its fields), and
-    // the bindings name parts of the element, read only.
-    if (ref == nullptr || !ref->getPointeeType().isConstQualified())
-      return mapLike ? std::string("range-for structured bindings require const auto& over std::map")
-                     : std::string("range-for structured bindings require const auto&");
+    // `const auto& [a, b]` or `auto& [a, b]` over any range: the element is
+    // a std::pair or std::tuple (std::get) or an aggregate (its fields), and
+    // the bindings name parts of the element.
+    // `auto& [k, v]` names parts of the element as `auto& e` names the
+    // element: writes go to the element, and the loan model sees them.
+    if (ref == nullptr) return std::string("range-for structured bindings require auto& or const auto&");
     for (const BindingDecl* binding : bindings->bindings()) {
       if (auto w = types_.whyNotValue(binding->getType()))
         return "range-for binding '" + binding->getNameAsString() + "' has type " +
