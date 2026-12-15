@@ -46,7 +46,7 @@ owner front back data at find lower_bound upper_bound equal_range value : access
 # vara null bara när objektet är tomt; lånemodellen följer tomheten
 # (kontroller, span/vy ur ett icke-tomt objekt). [string.accessors]: en
 # std::string har alltid sin NUL, så dess data() är aldrig null (ingen rad).
-owner std::vector::data : access resultNullIfEmpty
+owner std::vector::data std::inplace_vector::data : access resultNullIfEmpty
 pointer std::span::data std::basic_string_view::data : access resultNullIfEmpty
 owner operator[] operator* operator-> : access
 # [map.access], [unord.map.elem]: operator[] sätter in om nyckeln saknas.
@@ -88,13 +88,13 @@ owner operator== operator!= operator< operator> operator<= operator>= operator<=
 # C4 (granskning 2026-12-04): kvalificerat per sekvensbehållare. Okvalificerat
 # träffade raden också optional/variant/any::emplace(first, last), som inte
 # tar en position.
-owner std::vector::insert(iterator,...) std::vector::emplace(iterator,...) : default position copies insertsArguments keepsValues resultIn(0)
+owner std::vector::insert(iterator,...) std::vector::emplace(iterator,...) std::inplace_vector::insert(iterator,...) std::inplace_vector::emplace(iterator,...) : default position copies insertsArguments keepsValues resultIn(0)
 owner std::deque::insert(iterator,...) std::deque::emplace(iterator,...) : default position copies insertsArguments keepsValues resultIn(0)
 owner std::basic_string::insert(iterator,...) : default position copies insertsArguments keepsValues resultIn(0)
 # STN-137, [sequence.reqmts] a.insert(p, i, j): [i, j) är ett intervall
 # (och får inte peka in i a, vilket den försiktiga regeln för övriga
 # argument redan kräver).
-owner std::vector::insert(iterator,iterator,iterator) std::deque::insert(iterator,iterator,iterator) std::basic_string::insert(iterator,iterator,iterator) : default position copies insertsArguments keepsValues interval(1,2) resultIn(0)
+owner std::vector::insert(iterator,iterator,iterator) std::inplace_vector::insert(iterator,iterator,iterator) std::deque::insert(iterator,iterator,iterator) std::basic_string::insert(iterator,iterator,iterator) : default position copies insertsArguments keepsValues interval(1,2) resultIn(0)
 # STN-142, [forward.list.modifiers]: insert_after(p, i, j) som insert;
 # before_begin() är en position i listan (ändrar inget).
 owner insert_after(iterator,iterator,iterator) : default position copies insertsArguments keepsValues interval(1,2) resultIn(0)

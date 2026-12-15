@@ -104,6 +104,16 @@ int owners(const std::inplace_vector<std::unique_ptr<int>, 4>& v) {
   return s;
 }
 
+// insert and emplace at a position have the summaries of std::vector.
+// rules: STN-195
+// expect: stone: assuming
+void insert_at(Row& v, int x) {
+  if (v.size() + 2 <= v.capacity()) {
+    v.insert(v.begin(), x);
+    v.emplace(v.end(), x);
+  }
+}
+
 // rules: STN-195
 // expect: not-stone: loans: changes 'v' while 'r' borrows
 int after_pop(Row& v) {
