@@ -203,7 +203,11 @@ std::string, a std::vector, a std::span) and the call writes to it.
 SLV-24  std::vector model
 std::vector<T> shall be `{size, data[N + G]}`, N = --vector-bound and G =
 --vector-growth (SLV-85); an operation that would grow it beyond N + G shall
-be a finding (raise --vector-growth).
+be a finding (raise --vector-growth). A type that contains a container of
+itself (`std::vector<Node>` in Node, also through a std::variant,
+std::optional or std::map) has no such C struct: it is not translated
+(`recursive type Node (not translated yet)`), and the verdict names the help
+entry HLP-RECURSIVE-1, a table of nodes linked by index.
 
 SLV-35  std::string model
 std::string (std::basic_string<char>, a trusted type, STN-4) shall be a

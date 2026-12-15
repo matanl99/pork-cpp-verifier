@@ -13,6 +13,7 @@
 #include <optional>
 #include <pork/annotations.hpp>
 #include <span>
+#include <vector>
 
 // rules: SLV-18
 // expect: stone: not silver: postcondition
@@ -192,4 +193,57 @@ int last_of(int n) {
   PORK_PRE(n >= 1 && n <= 16);
   auto buf = std::make_unique<int[]>(static_cast<std::size_t>(n));
   return buf[n];
+}
+
+struct Node {
+  int value = 0;
+  std::vector<Node> kids;
+};
+
+// help: HLP-RECURSIVE-1
+// rules: SLV-24
+// expect: stone: not silver: cannot translate to C: recursive type Node (not translated yet)
+long tree_total(const Node& n) {
+  long s = n.value;
+  for (const Node& k : n.kids) s += tree_total(k);
+  return s;
+}
+
+// The entry's "after": the nodes in one table, linked by index.
+struct TableNode {
+  int value = 0;
+  std::size_t parent = 0;
+};
+struct Table {
+  std::vector<TableNode> nodes;
+};
+
+// rules: SLV-24
+// expect: silver: std::vector size <= 16
+long table_total(const Table& t) {
+  long s = 0;
+  for (const TableNode& n : t.nodes) s += n.value;
+  return s;
+}
+
+// rules: SLV-24
+// expect: silver: std::vector size <= 16
+std::size_t table_add(Table& t, std::size_t parent, int value) {
+  PORK_PRE(parent < t.nodes.size());
+  t.nodes.push_back(TableNode{value, parent});
+  return t.nodes.size() - 1;
+}
+
+// rules: SLV-24
+// expect: silver: std::vector size <= 16
+std::size_t table_depth(const Table& t, std::size_t i) {
+  PORK_PRE(i < t.nodes.size());
+  std::size_t d = 0;
+  while (i != 0) {
+    const std::size_t p = t.nodes[i].parent;
+    if (p >= i) break;
+    i = p;
+    ++d;
+  }
+  return d;
 }

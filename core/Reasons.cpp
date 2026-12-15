@@ -65,6 +65,7 @@ const HelpRule kHelp[] = {
     {"HLP-RELIES-1", "^relies on the unproven postcondition of '"},
     {"HLP-LOOPINV-1", "^loop invariant: the postcondition of '[^']*' keeps its precondition"},
     {"HLP-TIMEOUT-1", "^prover failed: [a-z]+ timed out"},
+    {"HLP-RECURSIVE-1", "^cannot translate to C: recursive type [^ ]+ \\(not translated yet\\)"},
 };
 
 std::string jsonString(const std::string& s) {
