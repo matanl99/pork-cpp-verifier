@@ -982,6 +982,16 @@ class Builder {
           for (const std::string& t : *pointerTargets(vd)) v.push_back(FlowValue::read(t));
         return v;
       }
+    // A local view or iterator into const elements (auto r = v.cbegin(),
+    // std::cref(v[0]), std::span<const int> s = v) is a place of its own too,
+    // but a read through it reads its target as it is then: `v[0] = b`
+    // after the binding changes what `*r` gives. Its value from the binding
+    // is not enough, as below.
+    if (const auto* d = dyn_cast<DeclRefExpr>(e); d != nullptr && bindingExpr(d) == nullptr)
+      if (const auto* vd = dyn_cast<VarDecl>(d->getDecl()); vd != nullptr && localView(*vd)) {
+        fail("read of a local view or iterator, whose target is not a known place");
+        return {};
+      }
     if (isa<DeclRefExpr, MemberExpr>(e) || (isa<UnaryOperator>(e) && cast<UnaryOperator>(e)->getOpcode() == UO_Deref)) {
       if (auto p = place(e)) {
         FlowValues v = indexOf(e);
@@ -997,7 +1007,7 @@ class Builder {
         // `o[0] = 'X'` while v lives (Stone allows it) changes what v[0] reads.
         // Its value from when it was bound is not enough. (The compiler's own
         // range-for variables: Stone does not let the range change in the loop.)
-        if (!vd->isImplicit() && !isa<ParmVarDecl>(vd) && holdsView(vd->getType())) {
+        if (localView(*vd)) {
           fail("read of a local view or iterator, whose target is not a known place");
           return {};
         }
@@ -1610,6 +1620,12 @@ class Builder {
     llvm::StringRef n = md->getName();
     if (n != "use_count" && n != "expired" && n != "lock" && n != "unique") return std::nullopt;
     return "std::" + cls.str() + "::" + n.str();
+  }
+
+  // A view or iterator the program declares as a local (not the compiler's
+  // range-for variables: Stone does not let the range change in the loop).
+  static bool localView(const VarDecl& vd) {
+    return vd.hasLocalStorage() && !vd.isImplicit() && !isa<ParmVarDecl>(vd) && holdsView(vd.getType());
   }
 
   static bool fileSystemOperation(const FunctionDecl& f) {
