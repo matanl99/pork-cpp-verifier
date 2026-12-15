@@ -34,6 +34,15 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   below n. A parameter of the type may hold any size, so `buf[i]` on it
   is a finding; the help entry HLP-UARRAY-1 points to `std::vector` or
   `std::span`, whose size a precondition can name (SLV-146).
+- When cbmc stops with "too many addressed objects", as in a loop that
+  copies a word into a local array of its bytes in every round, Silver
+  proves the same program once more with room for 4096 objects
+  (`--object-bits 12`). Such functions now get an answer where they got
+  "prover failed" (SLV-144).
+- A `memcpy` into or out of part of a buffer names the new help entry
+  HLP-MEMCPY-1: a fixed-size `std::span` part copied through a local
+  array, which is Stone and Silver and compiles to one 8-byte load or
+  store.
 
 ## 0.13.0
 
