@@ -5,6 +5,13 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ## Unreleased
 
+- A function may return a writable reference or `T*` into its parameters;
+  the caller's loan follows the argument it came from (STN-10, STN-11,
+  corpus 658 and 659).
+- A std class can be assigned through a call that is a path, such as
+  `entry(m, k) = "one";` (STN-76, corpus 660).
+- A call that is a path can be the writable argument of another call
+  (STN-145, corpus 661).
 - A contract (PORK_DEPENDS, PORK_POST) borrows none of the places it
   names, so the same body gets the same Stone verdict with and without it
   (STN-21, corpus 656).
