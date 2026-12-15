@@ -727,7 +727,7 @@ TEST(HelpFor, EveryEntryItNamesIsBuiltIn) {
 // The other way: every built-in entry is named by a reason (helpFor), or
 // is a note's, whose text names it where the note is made.
 TEST(HelpFor, EveryBuiltInEntryIsNamed) {
-  static const std::set<std::string> kNotes{"HLP-FAST-BREAK-1"};  // SLV-142
+  static const std::set<std::string> kNotes{"HLP-FAST-BREAK-1", "HLP-WHOLE-SPAN-1"};  // SLV-142, SLV-125
   std::vector<std::string> named = pork::helpIds();
   for (const pork::HelpEntry& e : pork::helpEntries()) {
     std::string id(e.id);

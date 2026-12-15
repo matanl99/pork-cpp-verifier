@@ -477,6 +477,7 @@ Text Translator::stmt(const Stmt* s) {
         TRY(proof, searchLoop(*f, *sf, at));
         return orUnrolled(proof, *f, true);
       }
+      wholeSpanNote(*f);
     }
     TRY(init, stmt(f->getInit()));
     std::string c, inc;
@@ -1081,7 +1082,18 @@ bool Translator::inductionRound(const Stmt* body, Induction& ind) const {
     // writes the elements of the part.
     const auto* writablePart = silverSpanSpec(pt.getNonReferenceType());
     if (writablePart != nullptr && !writableSpan(*writablePart)) writablePart = nullptr;
-    if (writablePart != nullptr && (k == nullptr || inductionPart(a, *k, ind.width) == nullptr)) return false;
+    if (writablePart != nullptr && (k == nullptr || inductionPart(a, *k, ind.width) == nullptr)) {
+      // data itself, a std::span<T> passed by value: the round writes its
+      // elements; the copy keeps the caller's span, and with it the size
+      // the condition reads.
+      const auto* d = dyn_cast<DeclRefExpr>(stripped(a));
+      if (k == nullptr || pt->isReferenceType() || d == nullptr || d->getDecl() != ind.data ||
+          silverSpanSpec(ind.data->getType().getNonReferenceType()) == nullptr || !written.insert(ind.data).second)
+        return false;
+      ind.dataWritten = true;
+      ind.spanWritten = d;
+      continue;
+    }
     if (pt->isLValueReferenceType() && !pt->getPointeeType().isConstQualified()) {
       const auto* d = dyn_cast<DeclRefExpr>(a->IgnoreParenImpCasts());
       const auto* v = d != nullptr ? dyn_cast<VarDecl>(d->getDecl()) : nullptr;
@@ -1378,6 +1390,12 @@ Text Translator::inductionHavoc(const Induction& ind) {
     TRY(h, havocInto(w->getType().getNonReferenceType(), target, true));
     havoc += h;
   }
+  // earlier rounds wrote elements of data, passed whole as a span
+  if (ind.spanWritten != nullptr) {
+    TRY(target, expr(ind.spanWritten));
+    TRY(h, havocSpan(*silverSpanSpec(ind.data->getType().getNonReferenceType()), target));
+    havoc += h;
+  }
   // earlier rounds wrote parts of data. A span of any size (sizeOnly)
   // needs nothing: the body never reads its elements, they are any values.
   if (ind.partWritten && !sizeOnly(*cast<ParmVarDecl>(ind.data))) {
@@ -1444,6 +1462,47 @@ void Translator::fastBreakNote(const Induction& ind) {
                  " holds, but the loop still runs every round; letting it return false then, with 'if (!" +
                  step + "(...)) break;', may be faster [HLP-FAST-BREAK-1]"};
   if (std::ranges::find(out_.notes, n) == out_.notes.end()) out_.notes.push_back(n);
+}
+
+// SLV-125: a round whose step gets a std::span<T> that is not the
+// container of the condition, or by reference, whole: the loop is unrolled,
+// which is easy to miss (it shows only as a bound on its rounds). A note
+// says why and what form is taken.
+void Translator::wholeSpanNote(const ForStmt& f) {
+  const Stmt* body = f.getBody();
+  if (const auto* cs = dyn_cast_or_null<CompoundStmt>(body)) body = cs->size() == 1 ? cs->body_front() : nullptr;
+  const Expr* round = nullptr;
+  if (const auto* is = dyn_cast_or_null<IfStmt>(body)) {
+    round = is->getCond()->IgnoreParenImpCasts();
+    if (const auto* u = dyn_cast<UnaryOperator>(round); u != nullptr && u->getOpcode() == UO_LNot)
+      round = u->getSubExpr();
+  } else if (const auto* e = dyn_cast_or_null<Expr>(body)) {
+    round = e;
+    if (const auto* bo = dyn_cast<BinaryOperator>(e->IgnoreImplicit()); bo != nullptr && bo->getOpcode() == BO_Assign)
+      round = bo->getRHS();
+  }
+  const auto* call = round != nullptr ? dyn_cast<CallExpr>(stripped(round)) : nullptr;
+  const FunctionDecl* step = call != nullptr ? call->getDirectCallee() : nullptr;
+  if (call == nullptr || isa<CXXMemberCallExpr, CXXOperatorCallExpr>(call) || step == nullptr ||
+      isa<CXXMethodDecl>(step) || !step->isDefined() || isTrustedCallee(*step, sm_) || !hasPost(*step))
+    return;
+  for (unsigned i = 0; i < call->getNumArgs() && i < step->getNumParams(); ++i) {
+    QualType pt = step->getParamDecl(i)->getType();
+    const auto* spec = silverSpanSpec(pt.getNonReferenceType());
+    if (spec == nullptr || !writableSpan(*spec)) continue;
+    const auto* d = dyn_cast<DeclRefExpr>(stripped(call->getArg(i)));
+    if (d == nullptr) continue;  // a part, or something else: not this note
+    PresumedLoc p = sm_.getPresumedLoc(sm_.getExpansionLoc(call->getArg(i)->getBeginLoc()));
+    if (p.isInvalid()) return;
+    std::string name = d->getDecl()->getNameAsString();
+    LineNote n{p.getLine(), p.getColumn(),
+               "the loop is unrolled, not proved by induction (SLV-125): '" + name +
+                   "', a std::span whose elements '" + displayName(*step) +
+                   "' may write, is passed whole; pass the container of the loop's condition by value, or a part "
+                   "of it ('" + name + ".subspan(k).first<M>()') [HLP-WHOLE-SPAN-1]"};
+    if (std::ranges::find(out_.notes, n) == out_.notes.end()) out_.notes.push_back(n);
+    return;
+  }
 }
 
 Text Translator::inductionLoop(const Induction& ind, const std::string& at) {

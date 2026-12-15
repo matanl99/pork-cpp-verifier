@@ -25,6 +25,7 @@ more work than it needs, is a `note:` on stderr that names its entry.
 | [HLP-POST-1](HLP-POST-1.md) | a postcondition that says too little for its caller | say more in `PORK_POST` or `PORK_UNCHANGED` |
 | [HLP-PRE-WRAP-1](HLP-PRE-WRAP-1.md) | a precondition `a + c <= b` that wraps around | `a <= b && b - a >= c` |
 | [HLP-FAST-BREAK-1](HLP-FAST-BREAK-1.md) | a note: a loop that runs on once its step does nothing | `if (!step(...)) break;` |
+| [HLP-WHOLE-SPAN-1](HLP-WHOLE-SPAN-1.md) | a note: a writable span passed whole keeps a loop from induction | loop over that span, or pass a part |
 | [HLP-OPTIONAL-1](HLP-OPTIONAL-1.md) | `has_value()` on `*o`, `o->` or `o.value()` | check first, or `value_or`; never a sentinel |
 | [HLP-UARRAY-1](HLP-UARRAY-1.md) | `buf[i]` on a `std::unique_ptr<T[]>` | the count next to the array; from a caller, `std::span` or `std::vector` |
 | [HLP-TIMEOUT-1](HLP-TIMEOUT-1.md) | the prover timed out | a smaller proof: one loop per function, contracts, induction form |

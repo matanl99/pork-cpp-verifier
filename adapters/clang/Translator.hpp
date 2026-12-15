@@ -812,6 +812,7 @@ class Translator {
     std::vector<const ParmVarDecl*> writtenParams;    // step's parameters for written
     bool dataWritten = false;                         // data among written (keepsSize)
     bool partWritten = false;                         // the part is a std::span<T>
+    const DeclRefExpr* spanWritten = nullptr;         // data, a std::span<T>, passed whole by value
   };
 
   // A counting field: an integer field f of the state (or the state itself,
@@ -870,6 +871,7 @@ class Translator {
   Text inductionHavoc(const Induction& ind);
   Text inductionLoop(const Induction& ind, const std::string& at);
   void fastBreakNote(const Induction& ind);
+  void wholeSpanNote(const ForStmt& f);
   Text inductionRange(const CXXForRangeStmt& rf, const Induction& ind, const std::string& at, const std::string& i,
                       const std::string& decl, const std::string& n);
 

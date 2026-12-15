@@ -247,3 +247,25 @@ std::size_t table_depth(const Table& t, std::size_t i) {
   }
   return d;
 }
+
+// HLP-WHOLE-SPAN-1: the loop runs over src, the step writes out whole.
+// rules: SLV-17
+// expect: silver: assuming std::span size <= 16
+bool put_copy(std::size_t k, std::span<const std::uint8_t> src, std::span<std::uint8_t> out) {
+  PORK_PRE(true);
+  PORK_POST(bool, true);
+  if (k >= src.size() || k >= out.size()) return false;
+  out[k] = src[k];
+  return true;
+}
+
+// Unrolled within the model, with a note on stderr at the argument.
+// help: HLP-WHOLE-SPAN-1 (not named)
+// rules: SLV-125
+// expect: silver: assuming std::span size <= 16
+bool copy_over(std::span<const std::uint8_t> src, std::span<std::uint8_t> out) {
+  for (std::size_t k = 0; k < src.size(); ++k)
+    // expect-note: the loop is unrolled, not proved by induction (SLV-125): 'out', a std::span whose elements 'put_copy' may write, is passed whole
+    if (!put_copy(k, src, out)) return false;
+  return true;
+}
