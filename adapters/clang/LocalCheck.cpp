@@ -1005,6 +1005,7 @@ Reason cfgAccounting(const FunctionDecl& fd, const std::map<std::string, Callee>
       return std::nullopt;
     for (const FunctionDecl* user : scan.from(*f)) {
       if (user->getCanonicalDecl() == fd.getCanonicalDecl()) continue;  // rekursion
+      if (contract(*user)) continue;  // a misplaced requirement is not run (BRZ-4)
       std::string u = usrOf(*user);
       if (callees.contains(u) || callees.contains(std::string(kDispatchPrefix) + u)) continue;
       return "G1: '" + displayName(*user) + "' runs here (control-flow graph) but no rule accounted for it";

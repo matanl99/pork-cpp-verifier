@@ -186,8 +186,10 @@ void not_a_place(int price, int& audit) {
   PORK_DEPENDS(audit, price + 1);
   audit = price;
 }
-// rules: BRZ-1, BRZ-6
-// expect: not-stone: PORK_DEPENDS must come before all other statements
+// A misplaced requirement does not hold, but it is not run either: the
+// function stays Stone (BRZ-1, BRZ-4).
+// rules: BRZ-1, BRZ-4, BRZ-6
+// expect: stone: not bronze: PORK_DEPENDS must come before all other statements
 // expect-violation
 void late(int price, int& audit) {
   audit = price;
@@ -197,8 +199,8 @@ void late(int price, int& audit) {
 // ser det (BRZ-6): i en konstruktorinitierare, i sizeof, i en lambda.
 struct Box {
   int v;
-  // rules: BRZ-1, BRZ-6
-  // expect: not-stone: PORK_DEPENDS must come before all other statements
+  // rules: BRZ-1, BRZ-4, BRZ-6
+  // expect: stone: not bronze: PORK_DEPENDS must come before all other statements
   // expect-violation
   explicit Box(int x) : v((PORK_DEPENDS_RESULT(x), x)) {}
 };
@@ -210,8 +212,8 @@ int unevaluated(int x, int y) {
   (void)sizeof(PORK_DEPENDS_RESULT(y), 0);
   return 2 * x;
 }
-// rules: BRZ-1, BRZ-6
-// expect: not-stone: in lambda 'f': PORK_DEPENDS in a lambda
+// rules: BRZ-1, BRZ-4, BRZ-6
+// expect: stone: not bronze: PORK_DEPENDS must come before all other statements
 // expect-violation
 int in_lambda(int x) {
   auto f = [](int y) {
@@ -231,7 +233,7 @@ int after_assert(int x) {
 // Ett krav utanför varje funktionskropp hör inte till någon funktion: felet
 // står där kravet står (BRZ-6), inte på funktionen som deklarerar
 // defaultargumentet eller på anroparen som använder det. Anroparen kör
-// uttrycket och är inte Stone, men har inget kravbrott.
+// uttrycket men inte kravet: den är Stone och har inget kravbrott.
 // rules: BRZ-6
 // expect: stone
 // expect-violation
@@ -245,8 +247,9 @@ struct Settings {
   // expect-violation
   int b = (PORK_DEPENDS_RESULT(a), 2);
 };
-// rules: BRZ-1
-// expect: not-stone: PORK_DEPENDS must come before all other statements
+// The initializer runs here, the requirement in it does not (BRZ-4).
+// rules: BRZ-1, BRZ-4
+// expect: stone
 int uses_settings() {
   Settings s;
   return s.a;
@@ -304,8 +307,8 @@ struct UnusedBox {
 };
 // En instansierad mall: felet står på instansen, inte på mönstret.
 template <class T>
-// rules: BRZ-6
-// expect: not-stone: PORK_DEPENDS must come before all other statements
+// rules: BRZ-4, BRZ-6
+// expect: stone: not bronze: PORK_DEPENDS must come before all other statements
 // expect-violation
 T used_late(T x) {
   T copy = x;
@@ -333,18 +336,18 @@ struct Counted {
   // rules: BRZ-6
   // expect-violation
   int count = (PORK_DEPENDS_RESULT(), 3);
-  // rules: BRZ-1
-  // expect: not-stone: PORK_DEPENDS must come before all other statements
+  // rules: BRZ-1, BRZ-4
+  // expect: stone
   Counted() {}
 };
-// rules: BRZ-1
-// expect: not-stone: calls non-stone 'Counted::Counted'
+// rules: BRZ-1, BRZ-4
+// expect: stone
 int makes_counted() {
   Counted c;
   return c.count;
 }
-// rules: BRZ-1
-// expect: not-stone: PORK_DEPENDS must come before all other statements
+// rules: BRZ-1, BRZ-4
+// expect: stone
 int scaled_default(int x) { return scaled(x); }
 // Ett krav i en lokal klass hör till metoden, inte till den omslutande
 // funktionen (en lokal klass är en vanlig klass; den omslutande

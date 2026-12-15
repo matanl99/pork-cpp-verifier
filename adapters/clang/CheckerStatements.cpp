@@ -354,8 +354,9 @@ Reason Checker::body(const Stmt* s, const FunctionDecl* fd) {
       markRead(value);  // STN-144: som PORK_OLD
       if (auto r = expr(value)) return r;
     } else if (flowRequirement(*it) != nullptr) {
-      // BRZ-1: platserna granskas mot flödet (FlowBuild), inget körs.
-      if (fd == nullptr) return std::string("PORK_DEPENDS in a lambda");
+      // BRZ-1: the places are checked against the flow (FlowBuild); nothing
+      // runs. In a lambda it does not hold (BRZ-6), which Bronze reports for
+      // the enclosing function; the Stone verdict is not changed (BRZ-4).
     } else {
       break;
     }

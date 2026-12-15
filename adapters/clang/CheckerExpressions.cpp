@@ -431,6 +431,9 @@ Reason Checker::expr(const Expr* e) {
     // Operanderna först: deras skäl (en sidoeffekt) säger mer.
     if (b->getOpcode() == BO_Comma) {
       if (auto r = all(expr(b->getLHS()), expr(b->getRHS()))) return r;
+      // `(PORK_DEPENDS_RESULT(x), x)`: the requirement is not run (BRZ-4),
+      // so only the right operand is evaluated.
+      if (flowRequirement(b->getLHS()) != nullptr) return {};
       return std::string("comma operator inside an expression");
     }
     // STN-39, del c: `r.ptr - x.data()`, antalet tecken
@@ -478,7 +481,9 @@ Reason Checker::expr(const Expr* e) {
   if (preCondition(e) != nullptr) return "PORK_PRE must come before all other statements";
   if (postCondition(e) != nullptr) return "PORK_POST must come before all other statements";
   if (unchangedValue(e) != nullptr) return "PORK_UNCHANGED must come before all other statements";
-  if (flowRequirement(e) != nullptr) return "PORK_DEPENDS must come before all other statements";
+  // BRZ-4, BRZ-6: a misplaced requirement is not run and does not change
+  // the Stone verdict; it does not hold, which Bronze reports.
+  if (flowRequirement(e) != nullptr) return {};
   if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(e); oc != nullptr && oc->getOperator() == OO_Call) {
     if (const VarDecl* f = lambdaVar(oc->getArg(0))) {
       const auto* op = dyn_cast_or_null<CXXMethodDecl>(oc->getDirectCallee());
@@ -604,7 +609,7 @@ Reason Checker::expr(const Expr* e) {
 // Använder uttrycket *this (fält, metoder, this), även via standardinitierare
 // och standardargument?
 bool Checker::usesThis(const Stmt* s) {
-  if (s == nullptr) return false;
+  if (s == nullptr || flowRequirement(s) != nullptr) return false;  // not run (BRZ-4)
   if (isa<CXXThisExpr>(s)) return true;
   if (const auto* d = dyn_cast<CXXDefaultInitExpr>(s)) return usesThis(d->getExpr());
   if (const auto* d = dyn_cast<CXXDefaultArgExpr>(s)) return usesThis(d->getExpr());
@@ -629,7 +634,7 @@ std::set<const FieldDecl*> Checker::earlierFields(const FieldDecl& f) {
 // implicit this (`y(x + 1)`), räknas inte: det är en kopia av ett värde.
 bool Checker::usesThisExceptInitialized(const Stmt* s, const CXXRecordDecl& rd,
                                       const std::set<const FieldDecl*>& initialized) {
-  if (s == nullptr) return false;
+  if (s == nullptr || flowRequirement(s) != nullptr) return false;  // not run (BRZ-4)
   if (const auto* c = dyn_cast<ImplicitCastExpr>(s); c != nullptr && c->getCastKind() == CK_LValueToRValue)
     if (const auto* m = dyn_cast<MemberExpr>(c->getSubExpr()->IgnoreParens()))
       if (const auto* t = dyn_cast<CXXThisExpr>(m->getBase()); t != nullptr && t->isImplicit())

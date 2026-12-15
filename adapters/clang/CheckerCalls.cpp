@@ -462,6 +462,7 @@ Reason Checker::recordCallee(const FunctionDecl& callee, bool dispatch) {
 // användaren, annars det som dess kropp, implicita medlemmar och std når).
 Reason Checker::recordUserCode(const FunctionDecl& f) {
   for (const FunctionDecl* user : userCode_.from(f)) {
+    if (isContractHelper(*user)) continue;  // a misplaced requirement is not run (BRZ-4)
     std::string u = usrOf(*user);
     if (u.empty()) return "calls '" + user->getNameAsString() + "' (no USR)";
     callees_.emplace(u, Callee{displayName(*user), trustName(*user), hasAnnotation(*user, "pork::trusted"),
