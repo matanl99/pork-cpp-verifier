@@ -25,6 +25,7 @@ const ClassTemplateSpecializationDecl* namedSpec(const CXXRecordDecl* rd, llvm::
 const ClassTemplateSpecializationDecl* expectedSpec(QualType t);
 const ClassTemplateSpecializationDecl* unexpectedSpec(QualType t);
 const ClassTemplateSpecializationDecl* uniqueSpec(QualType t);
+const ClassTemplateSpecializationDecl* indirectSpec(QualType t);
 const ClassTemplateSpecializationDecl* tupleSpec(const CXXRecordDecl* rd);
 const ClassTemplateSpecializationDecl* tupleSpec(QualType t);
 std::vector<QualType> tupleElements(const ClassTemplateSpecializationDecl& spec);

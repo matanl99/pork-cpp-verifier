@@ -53,6 +53,14 @@ const ClassTemplateSpecializationDecl* uniqueSpec(QualType t) {
   if (spec == nullptr || spec->getSpecializedTemplate()->getQualifiedNameAsString() != "std::unique_ptr") return nullptr;
   return spec;
 }
+// SLV-148: std::indirect<T> (any allocator; the C model has none).
+const ClassTemplateSpecializationDecl* indirectSpec(QualType t) {
+  if (t.isNull()) return nullptr;
+  const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
+      t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
+  if (spec == nullptr || spec->getSpecializedTemplate()->getQualifiedNameAsString() != "std::indirect") return nullptr;
+  return spec;
+}
 // std::pair<A, B> och std::tuple<T...> (SLV-56): en C-struct med ett fält
 // per element.
 const ClassTemplateSpecializationDecl* tupleSpec(const CXXRecordDecl* rd) {

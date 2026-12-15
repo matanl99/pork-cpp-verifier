@@ -656,7 +656,7 @@ Text Translator::uniqueArrayMake(const CallExpr& c, QualType elem) {
 bool Translator::hasUniqueParts(QualType t, int depth) {
   t = t.getCanonicalType().getNonReferenceType().getUnqualifiedType();
   if (depth > 16) return false;
-  if (uniqueSpec(t) != nullptr) return true;
+  if (uniqueSpec(t) != nullptr || indirectSpec(t) != nullptr) return true;
   if (const auto* at = ownedArray(t)) return hasUniqueParts(at->getElementType(), depth + 1);
   if (const auto* spec = optionalSpec(t)) return hasUniqueParts(optionalValue(*spec), depth + 1);
   if (const auto* spec = tupleSpec(t)) {
@@ -681,7 +681,7 @@ bool Translator::hasUniqueParts(QualType t, int depth) {
 Text Translator::clearMoved(QualType t, const std::string& path, int depth) {
   t = t.getCanonicalType().getNonReferenceType().getUnqualifiedType();
   if (depth > 16) return fail("move of a deeply nested type");
-  if (uniqueSpec(t) != nullptr) return path + ".has = 0; ";
+  if (uniqueSpec(t) != nullptr || indirectSpec(t) != nullptr) return path + ".has = 0; ";
   if (const auto* at = ownedArray(t)) {
     if (!hasUniqueParts(at->getElementType())) return std::string();
     std::string k = "pork_mk" + std::to_string(++loops_);
@@ -857,6 +857,98 @@ std::optional<Text> Translator::uniqueFunction(const CallExpr& c, const Function
   auto o = expr(a);
   if (!o) return o;
   return Text(std::string(op == OO_EqualEqual ? "!" : "") + "(" + *o + ").has");
+}
+
+// --- std::indirect (SLV-148) ------------------------------------------------
+// `{has, v}` as std::unique_ptr: has is false exactly when the object is
+// valueless (after a move from it, [indirect.ctor]). A copy copies v (C
+// copies are bitwise; types with a user-provided copy are not translated,
+// SLV-40). T may not run a user-provided destructor (not translated yet).
+Text Translator::indirectStruct(const ClassTemplateSpecializationDecl& spec) {
+  const TemplateArgumentList& args = spec.getTemplateArgs();
+  if (args.size() < 1 || args[0].getKind() != TemplateArgument::Type) return fail("type " + recordName(spec));
+  QualType t = args[0].getAsType();
+  if (destroys(t))
+    return fail("std::indirect to " + t.getAsString() + ", which runs a user-provided destructor (not translated yet)");
+  std::string name = "struct ind_" + ident(recordName(spec)) + "_" + hash8(usrOf(spec));
+  if (types_.contains(name)) return name;
+  TRY(vt, cType(t));
+  types_.insert(name);
+  out_.decls.emplace_back(name, name + " {\n  _Bool has;\n  " + vt + " v;\n};\n");
+  return name;
+}
+
+std::string Translator::indirectDeref(const std::string& o, const std::string& member) {
+  return "(*(__CPROVER_assert(" + o + ".has, " +
+         quoted("precondition of 'std::indirect::" + member + "': !valueless_after_move()") + "), &" + o + ".v))";
+}
+
+// [indirect.ctor]: a copy has the state of its source, a move takes it and
+// leaves the source valueless; otherwise the object is made: value-initialised
+// without arguments, from a value of T (or a number), or in place from one.
+Text Translator::indirectConstruct(const CXXConstructExpr& c) {
+  std::vector<const Expr*> args;
+  for (const Expr* a : c.arguments())
+    if (!isa<CXXDefaultArgExpr>(a)) args.push_back(a);
+  TRY(ct, cType(c.getType()));
+  QualType t = indirectSpec(c.getType())->getTemplateArgs()[0].getAsType();
+  if (args.empty()) {
+    TRY(v, valueInit(t));
+    return "((" + ct + "){1, " + v + "})";
+  }
+  if (c.getConstructor()->isCopyOrMoveConstructor() && args.size() == 1) return movedValue(args[0]);
+  const Expr* a = args.back();
+  const CXXRecordDecl* tag = args[0]->getType().getNonReferenceType()->getAsCXXRecordDecl();
+  bool inPlace = args.size() == 2 && tag != nullptr && tag->getQualifiedNameAsString() == "std::in_place_t";
+  QualType at = a->getType().getNonReferenceType().getUnqualifiedType();
+  if ((args.size() == 1 || inPlace) && (ctx_.hasSameType(at.getCanonicalType(), t.getCanonicalType()) ||
+                                        (t->isArithmeticType() && at->isArithmeticType()))) {
+    TRY(v, optionalPayload(a, t));
+    return "((" + ct + "){1, " + v + "})";
+  }
+  return fail("constructor of " + recordName(*indirectSpec(c.getType())) + " with these arguments (not translated yet)");
+}
+
+Text Translator::indirectCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first) {
+  std::string member = memberName(md);
+  unsigned nargs = c.getNumArgs() - first;
+  TRY(o, objectExpr(object));
+  if (member == "valueless_after_move" && nargs == 0) return "(!(" + o + ").has)";
+  if (!isPath(object)) return fail("std::indirect::" + member + " on a temporary");
+  if ((member == "operator*" || member == "operator->") && nargs == 0) return indirectDeref(o, member);
+  if (member == "operator=" && nargs == 1) {
+    const Expr* a = c.getArg(first);
+    if (indirectSpec(a->getType()) != indirectSpec(object->getType()))
+      return fail("std::indirect::operator= from " + a->getType().getAsString() + " (not translated yet)");
+    // [indirect.assign]: self-assignment changes nothing; otherwise the
+    // state of the source (a move leaves it valueless).
+    TRY(x, movedValue(a));
+    return "(" + o + " = " + x + ")";
+  }
+  if (member == "swap" && nargs == 1) return swapPaths(object, c.getArg(first), "std::indirect::swap");
+  return fail("std::indirect::" + member + " (not translated yet)");
+}
+
+// [indirect.relops]: two valueless ones are equal, one valueless is not
+// equal to one that is not, otherwise the objects are compared.
+std::optional<Text> Translator::indirectFunction(const CallExpr& c, const FunctionDecl& callee) {
+  const auto* oc = dyn_cast<CXXOperatorCallExpr>(&c);
+  if (oc == nullptr || c.getNumArgs() != 2 || isa<CXXMethodDecl>(callee)) return std::nullopt;
+  OverloadedOperatorKind op = oc->getOperator();
+  const Expr* a = c.getArg(0);
+  const Expr* b = c.getArg(1);
+  if (indirectSpec(a->getType()) == nullptr) return std::nullopt;
+  if ((op != OO_EqualEqual && op != OO_ExclaimEqual) || indirectSpec(b->getType()) != indirectSpec(a->getType()))
+    return Text(fail("std::indirect " + callee.getNameAsString() + " (not translated yet)"));
+  if (!isPath(a) || !isPath(b)) return Text(fail("comparison of a temporary std::indirect (not translated yet)"));
+  auto x = expr(a);
+  if (!x) return x;
+  auto y = expr(b);
+  if (!y) return y;
+  auto eq = elementEq(indirectSpec(a->getType())->getTemplateArgs()[0].getAsType(), *x + ".v", *y + ".v");
+  if (!eq) return eq;
+  std::string r = "((" + *x + ").has && (" + *y + ").has ? (" + *eq + ") : (" + *x + ").has == (" + *y + ").has)";
+  return Text(op == OO_EqualEqual ? r : "!" + r);
 }
 
 // --- std::pair och std::tuple (SLV-56) -------------------------------------
@@ -1086,6 +1178,7 @@ Text Translator::record(const CXXRecordDecl& decl) {
   if (const auto* spec = variantSpec(rd)) return variantStruct(*spec);
   if (const auto* spec = tupleSpec(rd)) return tupleStruct(*spec);
   if (const auto* spec = uniqueSpec(ctx_.getCanonicalTagType(rd))) return uniqueStruct(*spec);
+  if (const auto* spec = indirectSpec(ctx_.getCanonicalTagType(rd))) return indirectStruct(*spec);
   if (const auto* spec = assocSpec(ctx_.getCanonicalTagType(rd))) return assocStruct(*spec);
   if (const auto* spec = silverSpanSpec(ctx_.getCanonicalTagType(rd))) return spanStruct(*spec);
   if (const auto* spec = viewSpec(ctx_.getCanonicalTagType(rd))) return viewStruct(*spec);

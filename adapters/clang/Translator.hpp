@@ -363,6 +363,11 @@ class Translator {
   Text uniqueConstruct(const CXXConstructExpr& c);
   Text uniqueCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first);
   std::optional<Text> uniqueFunction(const CallExpr& c, const FunctionDecl& callee);
+  Text indirectStruct(const ClassTemplateSpecializationDecl& spec);
+  static std::string indirectDeref(const std::string& o, const std::string& member);
+  Text indirectConstruct(const CXXConstructExpr& c);
+  Text indirectCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first);
+  std::optional<Text> indirectFunction(const CallExpr& c, const FunctionDecl& callee);
   Text tupleStruct(const ClassTemplateSpecializationDecl& spec);
   Text tupleOf(QualType t, const std::vector<const Expr*>& args);
   Text tupleConstruct(const CXXConstructExpr& c, const ClassTemplateSpecializationDecl& spec);

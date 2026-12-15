@@ -64,6 +64,11 @@ Text Translator::member(const MemberExpr& m) {
       TRY(d, iterDeref(oc->getArg(0)));
       return d + "." + name;
     }
+    if (oc != nullptr && oc->getOperator() == OO_Arrow && indirectSpec(oc->getArg(0)->getType()) != nullptr) {
+      if (!isPath(oc->getArg(0))) return fail("std::indirect::operator-> on a temporary");
+      TRY(o, expr(oc->getArg(0)));
+      return indirectDeref(o, "operator->") + "." + name;
+    }
     if (oc != nullptr && oc->getOperator() == OO_Arrow && uniqueSpec(oc->getArg(0)->getType()) != nullptr) {
       if (!isPath(oc->getArg(0))) return fail("std::unique_ptr::operator-> on a temporary");
       TRY(o, expr(oc->getArg(0)));
@@ -547,6 +552,7 @@ Text Translator::call(const CallExpr& c) {
     if (auto r = arrayFunction(c, *callee)) return *r;
     if (auto r = tupleFunction(c, *callee)) return *r;
     if (auto r = uniqueFunction(c, *callee)) return *r;
+    if (auto r = indirectFunction(c, *callee)) return *r;
   }
 
   const Expr* object = nullptr;
@@ -608,6 +614,7 @@ Text Translator::call(const CallExpr& c) {
     }
     if (tupleSpec(md->getParent()) != nullptr) return tupleCall(c, *md, object, first);
     if (uniqueSpec(ctx_.getCanonicalTagType(md->getParent())) != nullptr) return uniqueCall(c, *md, object, first);
+    if (indirectSpec(ctx_.getCanonicalTagType(md->getParent())) != nullptr) return indirectCall(c, *md, object, first);
     if (const auto* spec = assocSpec(ctx_.getCanonicalTagType(md->getParent())))
       return assocCall(c, *md, object, first, *spec);
     if (const auto* conv = dyn_cast<CXXConversionDecl>(md);
@@ -889,6 +896,7 @@ Text Translator::construct(const CXXConstructExpr& c) {
     return unexpectedConstruct(c, *spec);
   if (const auto* spec = tupleSpec(ctor->getParent())) return tupleConstruct(c, *spec);
   if (uniqueSpec(c.getType()) != nullptr) return uniqueConstruct(c);
+  if (indirectSpec(c.getType()) != nullptr) return indirectConstruct(c);
   // std::array<P, N> a; med P en klass: P:s standardkonstruktor för varje
   // element (den egna i tur och ordning, annars fältinitierarna).
   if (const ConstantArrayType* at = ownedArray(c.getType());
@@ -1083,6 +1091,9 @@ Text Translator::defaultValue(const CXXRecordDecl& rd) {
       v = z;
     } else if (const auto* spec = variantSpec(f->getType())) {
       TRY(x, variantDefault(*spec));
+      v = x;
+    } else if (indirectSpec(f->getType()) != nullptr) {  // SLV-148: [indirect.ctor] T()
+      TRY(x, valueInit(f->getType()));
       v = x;
     } else if (const CXXRecordDecl* sub = f->getType()->getAsCXXRecordDecl(); sub != nullptr && sub->hasDefinition()) {
       TRY(x, defaultValue(*sub->getDefinition()));

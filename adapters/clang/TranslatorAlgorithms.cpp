@@ -1428,6 +1428,11 @@ std::string Translator::assumeValid(QualType t, const std::string& path) {
       out += "  for (unsigned long " + k + " = 0; " + k + " < " + bound() + "; ++" + k + ") {\n" + inner + "  }\n";
     return out;
   }
+  if (const auto* spec = indirectSpec(t)) {  // SLV-148: as std::unique_ptr
+    std::string inner = assumeValid(spec->getTemplateArgs()[0].getAsType(), path + ".v");
+    if (inner.empty()) return "";
+    return "  if (" + path + ".has) {\n" + inner + "  }\n";
+  }
   if (const auto* spec = uniqueSpec(t)) {
     std::string inner = assumeValid(spec->getTemplateArgs()[0].getAsType(), path + ".v");
     if (inner.empty()) return "";

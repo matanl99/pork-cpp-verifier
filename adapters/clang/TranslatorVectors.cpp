@@ -953,6 +953,11 @@ std::optional<Text> Translator::stringFunction(const CallExpr& c) {
 Text Translator::valueInit(QualType t) {
   t = t.getCanonicalType().getUnqualifiedType();
   if (optionalSpec(t) || sequenceSpec(t) || uniqueSpec(t) || assocSpec(t)) return zero(t);
+  if (const auto* spec = indirectSpec(t)) {  // SLV-148: [indirect.ctor] value-initialises T
+    TRY(ct, cType(t));
+    TRY(v, valueInit(spec->getTemplateArgs()[0].getAsType()));
+    return "((" + ct + "){1, " + v + "})";
+  }
   if (const auto* spec = variantSpec(t)) return variantDefault(*spec);
   if (const auto* spec = tupleSpec(t)) {
     TRY(ct, cType(t));

@@ -1816,6 +1816,23 @@ way the model grows past N writes past the data array, which the prover
 reports too. capacity() and max_size() are N. try_push_back and
 try_emplace_back (std::optional<T&>), and N == 0, are not translated yet.
 
+SLV-148  std::indirect  [allows]
+std::indirect<T> (C++26, STN-196) shall be translated like std::unique_ptr
+(SLV-57): a C struct `{has, v}`, where has is false exactly when the object
+is valueless. `*p` and `p->` check that it is not valueless ([indirect.obs]:
+`precondition of 'std::indirect::operator*': !valueless_after_move()`), so a
+parameter that may be valueless is a finding unless a precondition excludes
+it (`PORK_PRE(!p.valueless_after_move())`), as for an empty std::unique_ptr.
+Construction without arguments value-initialises the object, also for a
+field without an initializer; construction from a value of T (or a number),
+or `std::in_place` with one, makes it; a copy and a copy assignment copy the
+state and the object (types with a user-provided copy are not translated,
+SLV-40); a move and a move assignment take it and leave the source valueless.
+`valueless_after_move()`, `swap`, and `==` / `!=` between two of the same
+type ([indirect.relops]: two valueless ones are equal) are translated. Other
+constructors, comparisons and a T that runs a user-provided destructor are
+"not translated yet".
+
 SLV-146  std::unique_ptr<T[]>
 std::unique_ptr<T[]> (with std::default_delete, elements that run no
 destructor) shall be `{has, size, data[N + G]}`: the number of elements,
