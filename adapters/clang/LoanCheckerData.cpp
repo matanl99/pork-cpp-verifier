@@ -1031,6 +1031,26 @@ void LoanChecker::storeOutside(const std::vector<PlaceRef>& target, const std::v
 
 void LoanChecker::initializer(const CXXCtorInitializer& init, State& s) {
   const FieldDecl* f = init.getMember();
+  // STN-93: a base or delegating initializer stores in *this what the
+  // object it builds holds (`Derived(const Names& h) : Base(h.s)`), so that
+  // the summary's stores cover every loan the constructor gives the object.
+  if (f == nullptr && init.getInit() != nullptr && (init.isBaseInitializer() || init.isDelegatingInitializer())) {
+    const Expr* e = init.getInit()->IgnoreParenImpCasts();
+    if (const auto* w = dyn_cast<ExprWithCleanups>(e)) e = w->getSubExpr()->IgnoreParenImpCasts();
+    // As for a field: only a part of a type that bears loans holds any
+    // (not a std::runtime_error built from a string).
+    if (!types_.loanBearing(e->getType())) return;
+    std::vector<PlaceRef> refs;
+    if (const auto* ce = dyn_cast<CXXConstructExpr>(e)) refs = constructResult(ce, s);
+    else refs = values(e, s);
+    escape(refs, init.getInit(), "stores");
+    if (!error_ && !refs.empty()) {
+      PlaceRef target;
+      target.place = Place{rootOf(&fd_, Root::self), {}};
+      storeOutside({target}, refs, init.getInit(), s, true);
+    }
+    return;
+  }
   if (f == nullptr || init.getInit() == nullptr) return;
   if (types_.owning(f)) return owningInit(*f, init.getInit(), s);
   std::vector<PlaceRef> refs;

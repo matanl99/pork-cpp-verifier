@@ -250,6 +250,7 @@ class LoanChecker {
   std::set<const Expr*> copiedIntoMadeObject(const CallExpr* c, const FunctionDecl* fd);
   std::vector<PlaceRef> callResultUncached(const CallExpr* c, const State& s);
   std::vector<PlaceRef> constructResult(const CXXConstructExpr* c, const State& s);
+  std::vector<PlaceRef> heldByEveryArgument(const CXXConstructExpr* c, const State& s);
   const VarDecl* consumedVariable(const Expr* call, const std::vector<Operand>& ops);
 
   // In LoanCheckerCalls.cpp: known objects and positions, the effects of calls, what calls and lambdas store.

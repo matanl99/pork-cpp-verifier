@@ -879,6 +879,11 @@ bool LoanChecker::owned(const Place& p) {
 bool LoanChecker::mayInvalidate(const Place& changed, const Place& loan) {
   if (changed.root == loan.root) return invalidates(changed, loan);
   if (holderOfViews(changed.root, loan.root)) return false;  // STN-193
+  // STN-193: a scalar field (not an owning pointer, STN-106) owns no
+  // storage: writing it frees nothing another object's loan points into.
+  if (!changed.path.empty() && changed.path.back() != nullptr && changed.extra == 0 &&
+      changed.path.back()->getType()->isScalarType() && !types_.owning(changed.path.back()))
+    return false;
   return mayAlias(changed.root, loan.root) && owned(loan);
 }
 

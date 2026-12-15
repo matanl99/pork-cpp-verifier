@@ -1177,6 +1177,47 @@ std::vector<PlaceRef> LoanChecker::constructResult(const CXXConstructExpr* c, co
   // STN-170: std::ostream_iterator<T>(std::cout, "sep") holds the stream
   // and the literal: neither is a place in the program's data.
   if (ostreamIteratorCtor(*ctor)) return out;
+  // STN-93: a constructor of the project with a summary: the object holds
+  // the loans the constructor stores in *this, and nothing else (not every
+  // field of an argument).
+  if (const Summary* own = ownSummary(ctor); own != nullptr && own->known) {
+    std::vector<Operand> ops;
+    for (unsigned i = 0; i < c->getNumArgs(); ++i) ops.push_back({c->getArg(i), paramType(ctor, i), false});
+    for (const Summary::Store& st : own->stores) {
+      if (st.slot != 0) continue;
+      if (st.src.slot < 0) {
+        for (PlaceRef m : atCaller(st.src.place, st.src.exclusive, ctor, ops, c, s)) out.push_back(std::move(m));
+        continue;
+      }
+      if (st.src.slot == 0) return heldByEveryArgument(c, s);  // *this's own loans: not followed
+      for (PlaceRef& m : mapRet(ops, st.src, s)) {
+        m.exclusive = m.exclusive && st.src.exclusive;
+        out.push_back(m);
+      }
+    }
+    return out;
+  }
+  return heldByEveryArgument(c, s);
+}
+
+// The loans an object built by `c` may hold when the constructor's stores
+// are not known: what every argument holds, and for a reference parameter
+// what it refers to (any field of it).
+std::vector<PlaceRef> LoanChecker::heldByEveryArgument(const CXXConstructExpr* c, const State& s) {
+  const CXXConstructorDecl* ctor = c->getConstructor();
+  std::vector<PlaceRef> out;
+  // [std.exceptions]: a std exception type keeps a copy of its message
+  // (what() equals the argument after the constructor), not a reference.
+  if (inStd(*ctor)) {
+    const CXXRecordDecl* rd = ctor->getParent()->getDefinition();
+    bool exception = rd != nullptr && rd->getQualifiedNameAsString() == "std::exception";
+    if (rd != nullptr && !exception)
+      rd->forallBases([&](const CXXRecordDecl* b) {
+        exception = exception || b->getQualifiedNameAsString() == "std::exception";
+        return true;
+      });
+    if (exception) return out;
+  }
   // std::optional<T>(std::in_place, args...) constructs its T from
   // args; the in_place tag borrows nothing.
   std::set<const Expr*> copied;

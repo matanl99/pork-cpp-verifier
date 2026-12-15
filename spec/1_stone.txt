@@ -2119,7 +2119,14 @@ a variable that is used after the full-expression shall be rejected. A
 function in the translation unit that stores a loan in a parameter or in
 `*this` shall have that in its summary (the loan of what argument j reaches,
 stored in argument k), and the caller shall follow it as if it had stored
-the loan itself (STN-92 when the target is outside the caller). A loan of a
+the loan itself (STN-92 when the target is outside the caller). An object
+built by such a constructor holds what the constructor stores in `*this`
+(in a member initializer, a base or delegating initializer, or its body),
+and nothing else of its arguments: `FirstV f(h);` with
+`FirstV(const Names& h) : v(h.names[0])` borrows what h.names holds, not
+every field of h. A constructor without a summary gives the object what
+every argument holds and every part of what a reference argument refers to.
+A loan of a
 local object's own storage may be stored in the object (`x.v = x.t;` on a
 local x): the loan model follows it, so a copy of x borrows x.t, and changing
 x.t while x is used later is rejected. A loan that a function returns or
@@ -2164,7 +2171,9 @@ it frees nothing: the view still points at the same elements. An object with
 any other field (`std::vector`, `std::string`, a reference) keeps STN-62:
 `t.buf.push_back(c)` while a view of what t holds is used later is
 rejected, as is a change of another object that may own what the view
-points at.
+points at. A change of a scalar field of any object (`h.n = 2;`; not an
+owning pointer, STN-106) frees nothing either: it invalidates no loan of
+the storage of another object, also when that object may be the same one.
 
 STN-95  References that survive insertion
 A loan of an element, or of what an element owns, that a local reference or
