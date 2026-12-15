@@ -8,7 +8,10 @@
   - twice_clamped calls clamp_to_ten through its contract: trusted, not
     compared; clamp_to_ten itself is compared;
   - a source that does not compile is an error, with exit status 2, as is a
-    run in which nothing was compared.
+    run in which nothing was compared;
+  - natively (check_native.py, gcc and g++): plus_one is the same for every
+    input, its translation changed to x + 2 is DIFFERENT with the inputs
+    printed, and --replay of those inputs gives the difference again.
 
 Usage: check_equivalence_selftest.py <pork>. Exit 77 without esbmc.
 """
@@ -24,12 +27,19 @@ HERE = Path(__file__).resolve().parent
 DATA = HERE / "data" / "equivalence"
 sys.path.insert(0, str(HERE))
 import check_equivalence  # noqa: E402
+import check_native  # noqa: E402
 
 
 def run(pork, keep, *sources):
     p = subprocess.run([sys.executable, "-I", str(HERE / "check_equivalence.py"), pork,
                         *map(str, sources), "--keep", str(keep), "--timeout", "120"],
                        capture_output=True, text=True)
+    return p.returncode, p.stdout + p.stderr
+
+
+def run_native(pork, keep, *sources):
+    p = subprocess.run([sys.executable, "-I", str(HERE / "check_native.py"), pork, *map(str, sources),
+                        "--keep", str(keep)], capture_output=True, text=True)
     return p.returncode, p.stdout + p.stderr
 
 
@@ -87,6 +97,27 @@ def main():
                    f"{verdict}: {detail}")
             changed += 1
         expect(changed > 0, "a C translation of plus_one to change")
+
+        # Natively: the same C programs, built with gcc and run against g++.
+        status, out = run_native(pork, work / "n", DATA / "plus_one.cpp")
+        expect(re.search(r"^same\s+plus_one\.cpp: plus_one\s+\(2000 inputs", out, re.M) and status == 0,
+               "natively, plus_one is the same for 2000 inputs", out)
+        for c_file in sorted((work / "n" / "plus_one" / "c").glob("silver_*.c")):
+            text = c_file.read_text()
+            if ".native" in c_file.name or "#define PORK_REACH_" in text or "(x + ((unsigned int)1))" not in text:
+                continue
+            mutant = c_file.with_name("mutant_" + c_file.name)
+            mutant.write_text(text.replace("(x + ((unsigned int)1))", "(x + ((unsigned int)2))"))
+            exe, name, why = check_native.build(mutant, DATA / "plus_one.cpp", mutant.read_text(), None)
+            verdict, detail = check_native.compare(exe, 200, 1) if exe else ("unbuilt", why)
+            expect(verdict == "DIFFERENT" and "pork-eq: result" in detail,
+                   f"natively, x + 2 in {c_file.name} is DIFFERENT", f"{verdict}: {detail}")
+            m = re.search(r"^input (\S+)$", detail, re.M)
+            again = check_native.compare(exe, 1, 1, m.group(1)) if exe and m else ("none", "")
+            expect(again[0] == "DIFFERENT", "and --replay of its inputs gives it again", f"{again}")
+            break
+        else:
+            expect(False, "a C translation of plus_one to change natively")
 
         status, out = run(pork, work / "b", DATA / "broken.cpp")
         expect(re.search(r"^error\s+broken\.cpp: generating the C programs failed", out, re.M) and status == 2,

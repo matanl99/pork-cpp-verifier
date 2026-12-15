@@ -55,6 +55,7 @@ COMPAT = r"""// pork: C-översättningen kompilerad som C++ (check_equivalence.p
 #define _Bool bool
 #define __CPROVER_assert(c, msg) __ESBMC_assume(c)
 #define __CPROVER_assume(c) __ESBMC_assume(c)
+#define PORK_EQ_ASSERT(c, msg) __ESBMC_assert(c, msg)
 #define __CPROVER_isnanf(x) __builtin_isnan(x)
 #define __CPROVER_isinff(x) __builtin_isinf(x)
 #define __CPROVER_isnand(x) __builtin_isnan(x)
@@ -76,6 +77,13 @@ template <class T, class A> struct is_vector<std::vector<T, A>> : std::true_type
 template <class T> struct is_optional : std::false_type {};
 template <class T> struct is_optional<std::optional<T>> : std::true_type {};
 template <class T> constexpr bool is_string = std::is_same_v<T, std::string>;
+#ifndef PORK_EQ_TOO_BIG
+#define PORK_EQ_TOO_BIG(n) false
+#endif
+#ifdef PORK_EQ_SPAN
+template <class T> struct is_span : std::false_type {};
+template <class T, std::size_t E> struct is_span<std::span<T, E>> : std::true_type {};
+#endif
 
 // Parametrarna: arg<0> är objektet för en metod (C: första argumentet).
 template <class F> struct params;
@@ -111,12 +119,25 @@ template <class Cpp, class C> void fill(Cpp& out, const C& c) {
   if constexpr (std::is_arithmetic_v<Cpp> || std::is_enum_v<Cpp>) {
     out = static_cast<Cpp>(c);
   } else if constexpr (is_vector<Cpp>::value || is_string<Cpp>) {
+    if (PORK_EQ_TOO_BIG(c.size)) __CPROVER_assume(0);
     out.clear();
     for (unsigned long i = 0; i < c.size; ++i) {
       typename Cpp::value_type e{};
       fill(e, c.data[i]);
       out.push_back(e);
     }
+#ifdef PORK_EQ_SPAN
+  } else if constexpr (is_span<Cpp>::value) {
+    // Elements of their own, kept until the next input (pork_eq_release).
+    if (PORK_EQ_TOO_BIG(c.size)) __CPROVER_assume(0);
+    auto& v = pork_eq_keep<std::remove_cv_t<typename Cpp::element_type>>();
+    v.emplace_back();
+    for (unsigned long i = 0; i < c.size; ++i) {
+      v.back().emplace_back();
+      fill(v.back().back(), c.data[i]);
+    }
+    out = Cpp(v.back().data(), c.size);
+#endif
   } else if constexpr (is_optional<Cpp>::value) {
     if (!c.has) {
       out.reset();
@@ -141,11 +162,35 @@ template <class C, class Cpp> bool eq(const C& c, const Cpp& x) {
   } else if constexpr (is_optional<Cpp>::value) {
     if (bool(c.has) != x.has_value()) return false;
     return !c.has || eq(c.v, *x);
+#ifdef PORK_EQ_SPAN
+  } else if constexpr (is_span<Cpp>::value) {
+    if (c.size != x.size()) return false;
+    for (unsigned long i = 0; i < c.size; ++i)
+      if (!eq(c.data[i], x[i])) return false;
+    return true;
+#endif
   } else {
     return eq_struct(c, x);  // genererad per C-struktur
   }
 }
 }  // namespace pork_eq
+"""
+
+# Only for the native run (check_native.py): a bool from random bytes is made
+# 0 or 1, through every struct field and array element.
+SANITIZE_DECL = "template <class T> void sanitize_struct(T&) {}\n"
+SANITIZE = r"""template <class T> void sanitize(T& x) {
+  if constexpr (std::is_same_v<T, bool>) {
+    unsigned char b;
+    std::memcpy(&b, &x, 1);
+    b &= 1;
+    std::memcpy(&x, &b, 1);
+  } else if constexpr (std::is_array_v<T>) {
+    for (auto& e : x) sanitize(e);
+  } else if constexpr (std::is_class_v<T>) {
+    sanitize_struct(x);
+  }
+}
 """
 
 STRUCT = re.compile(r"^struct (\w+) \{\n(.*?)^\};", re.S | re.M)
@@ -167,6 +212,24 @@ def structs_of(c_text):
             alts = [a or b for a, b in ALTERNATIVE.findall(body)]
             variants.append((name, alts))
     return users, variants
+
+
+def all_fields(c_text):
+    """Every struct of the C program with its fields (not those inside a union:
+    a variant's alternatives are sanitized one at a time)."""
+    out = []
+    for name, body in STRUCT.findall(c_text):
+        fields, depth = [], 0
+        for line in body.splitlines():
+            if line.lstrip().startswith("#"):
+                continue
+            if depth == 0:
+                m = re.match(r"^\s+[^;(){}]*?\b(\w+)\s*(?:\[[^\]]*\])?;\s*$", line)
+                if m and m.group(1) not in fields:
+                    fields.append(m.group(1))
+            depth += line.count("{") - line.count("}")
+        out.append((name, fields))
+    return out
 
 
 def function_bodies(c_text):
@@ -238,9 +301,12 @@ def cpp_name(c_function):
     return m.group(1).replace("__", "::") if m else None
 
 
-def make_harness(c_file, source, c_text, reach_end=False):
+def make_harness(c_file, source, c_text, reach_end=False, native=None):
     """C++-testramen, C++-namnet och varför ingen testram, för ett C-program.
-    Med reach_end slutar main med ett larm, så att ESBMC visar att slutet nås."""
+    Med reach_end slutar main med ett larm, så att ESBMC visar att slutet nås.
+    native: (förspann, header) för en körning med gcc och g++ (check_native.py):
+    då inkluderas headern (C-programmet utan funktionskroppar) i stället för
+    C-programmet, och jämförelsen blir funktionen pork_eq_sample()."""
     if re.search(r"^#define PORK_REACH_\w+", c_text, re.M):
         # Nåbarhetsversionen: dess `__CPROVER_assert(0, "pork: reached ...")`
         # blir ett antagande här, så varje väg tar slut och allt vore "equal".
@@ -278,21 +344,35 @@ def make_harness(c_file, source, c_text, reach_end=False):
         gen.append(f"template <class Cpp> void fill_struct(Cpp& out, const {sname}& c) {{\n{fills}}}\n")
         gen.append(f"template <class Cpp> bool eq_struct(const {sname}& c, const Cpp& x) {{ return {compares}; }}\n")
     for vname, alts in variants:
-        cases = "".join(f"  if (c.index == {i}ul) {{ std::remove_cvref_t<decltype(std::get<{i}>(out))> v{{}}; fill(v, c.u.{a}); out = v; }}\n"
+        cases = "".join(f"  if (c.index == {i}ul) {{ std::remove_cvref_t<decltype(std::get<{i}>(out))> v{{}}; "
+                        + (f"auto alt = c.u.{a}; sanitize(alt); fill(v, alt); " if native else f"fill(v, c.u.{a}); ")
+                        + "out = v; }\n"
                         for i, a in enumerate(alts))
         compares = " || ".join(f"(c.index == {i}ul && eq(c.u.{a}, std::get<{i}>(x)))" for i, a in enumerate(alts))
         decls.append(f"template <class Cpp> void fill_struct(Cpp& out, const {vname}& c);\n"
                      f"template <class Cpp> bool eq_struct(const {vname}& c, const Cpp& x);\n")
         gen.append(f"template <class Cpp> void fill_struct(Cpp& out, const {vname}& c) {{\n"
-                   f"  __ESBMC_assume(c.index < {len(alts)}ul);\n{cases}}}\n")
+                   f"  __CPROVER_assume(c.index < {len(alts)}ul);\n{cases}}}\n")
         gen.append(f"template <class Cpp> bool eq_struct(const {vname}& c, const Cpp& x) {{\n"
                    f"  return c.index == x.index() && ({compares or 'false'});\n}}\n")
 
-    lines = [COMPAT, 'extern "C" {', f'#include "{c_file}"', "}", f'#include "{source}"']
+    if native:
+        # Random bytes are no valid bool: make every bool field 0 or 1 right
+        # after the nondet call, as CBMC's values are.
+        decls.append(SANITIZE_DECL)
+        for sname, fields in all_fields(c_text):
+            decls.append(f"void sanitize_struct({sname}& c);\n")
+            gen.append(f"void sanitize_struct({sname}& c) {{\n" + "".join(f"  sanitize(c.{f});\n" for f in fields) + "}\n")
+        decls.append(SANITIZE)
+        setup = re.sub(r"^(\s*)((?:struct\s+)?[\w ]+?\s+(pork_a\w*)\s*=\s*__VERIFIER_nondet_\w+\(\);)",
+                       r"\1\2 pork_eq::sanitize(\3);", setup, flags=re.M)
+        lines = [native[0], 'extern "C" {', f'#include "{native[1]}"', "}", f'#include "{source}"']
+    else:
+        lines = [COMPAT, 'extern "C" {', f'#include "{c_file}"', "}", f'#include "{source}"']
     convert = CONVERT.replace("namespace pork_eq {\n", "namespace pork_eq {\n" + "".join(decls), 1)
     convert = convert.replace("}  // namespace pork_eq\n", "".join(gen) + "}  // namespace pork_eq\n")
     lines.append(convert)
-    lines.append("int main() {")
+    lines.append("void pork_eq_sample() {" if native else "int main() {")
     lines.append("  using namespace pork_eq;")
     lines.append(f"  using P = params<decltype(&{name})>;")
     lines.append(setup)
@@ -310,11 +390,11 @@ def make_harness(c_file, source, c_text, reach_end=False):
     else:
         lines.append(f"  auto pork_rc = {c_call};")
         lines.append(f"  auto pork_rv = {cpp_call};")
-        lines.append(f'  __ESBMC_assert(eq(pork_rc, pork_rv), "pork-eq: result");')
+        lines.append(f'  PORK_EQ_ASSERT(eq(pork_rc, pork_rv), "pork-eq: result");')
     for i, a in enumerate(args):
         if a.startswith("&"):
             var = a.lstrip("&").strip()
-            lines.append(f'  __ESBMC_assert(eq({var}, pork_cpp{i}), "pork-eq: argument {i} after the call");')
+            lines.append(f'  PORK_EQ_ASSERT(eq({var}, pork_cpp{i}), "pork-eq: argument {i} after the call");')
     if reach_end:
         lines.append('  __ESBMC_assert(0, "pork-eq: end reached");')
     lines.append("}")
@@ -368,17 +448,7 @@ def main():
         cdir = work / src.stem / "c"
         shutil.rmtree(cdir, ignore_errors=True)
         cdir.mkdir(parents=True)
-        cmd = [opts.pork, "--silver", "--no-silver-cache", "--no-std-trust", "--vector-bound", str(opts.vector_bound),
-               "--keep-c", str(cdir), "--silver-timeout=120", "--silver-eva=false", "--silver-fuzz-reach=false"]
-        for extra in (src.with_suffix(".trust"),):
-            if extra.exists():
-                cmd += ["--trust", str(extra)]
-        if src.with_suffix(".contracts.c").exists():
-            cmd += ["--contracts", str(src.with_suffix(".contracts.c"))]
-        cmd += [str(src), "--", "-std=c++23", f"-I{ROOT / 'include'}"]
-        p = subprocess.run(["systemd-run", "--user", "--scope", "-q", "-p", "MemoryMax=8G", "-p", "MemorySwapMax=0",
-                            "timeout", "900", *cmd], capture_output=True, text=True)
-        why = generation_failure(p)
+        why = generate(opts.pork, src, cdir, opts.vector_bound)
         if why:
             counts["error"] = counts.get("error", 0) + 1
             print(f"{'error':9} {src.name}: {why}")
@@ -396,6 +466,21 @@ def main():
     if opts.keep is None:
         shutil.rmtree(work, ignore_errors=True)
     return exit_status(counts)
+
+
+def generate(pork, src, cdir, vector_bound):
+    """Skriv C-programmen för src i cdir (pork --silver --keep-c); None, eller
+    varför det misslyckades."""
+    cmd = [pork, "--silver", "--no-silver-cache", "--no-std-trust", "--vector-bound", str(vector_bound),
+           "--keep-c", str(cdir), "--silver-timeout=120", "--silver-eva=false", "--silver-fuzz-reach=false"]
+    if src.with_suffix(".trust").exists():
+        cmd += ["--trust", str(src.with_suffix(".trust"))]
+    if src.with_suffix(".contracts.c").exists():
+        cmd += ["--contracts", str(src.with_suffix(".contracts.c"))]
+    cmd += [str(src), "--", "-std=c++23", f"-I{ROOT / 'include'}"]
+    p = subprocess.run(["systemd-run", "--user", "--scope", "-q", "-p", "MemoryMax=8G", "-p", "MemorySwapMax=0",
+                        "timeout", "900", *cmd], capture_output=True, text=True)
+    return generation_failure(p)
 
 
 def generation_failure(p):

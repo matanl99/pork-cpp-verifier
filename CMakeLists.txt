@@ -288,6 +288,17 @@ add_test(NAME equivalence_selftest
           $<TARGET_FILE:pork>)
 set_tests_properties(equivalence_selftest PROPERTIES LABELS silver SKIP_RETURN_CODE 77)
 
+# The C translation built with gcc against the original built with g++
+# (UBSan, ASan, _GLIBCXX_ASSERTIONS), with random inputs from the proof
+# harness (tests/check_native.py): a difference, or the original failing
+# where the C version passed, fails the test.
+file(GLOB PORK_NATIVE_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/corpus/2[0-9]_silver*.cpp
+     ${CMAKE_CURRENT_SOURCE_DIR}/corpus/38_silver_string.cpp)
+add_test(NAME equivalence_native
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_native.py
+          $<TARGET_FILE:pork> ${PORK_NATIVE_SOURCES})
+set_tests_properties(equivalence_native PROPERTIES LABELS slow SKIP_RETURN_CODE 77)
+
 # Körningsorakel (P-e): korpusfall med körningar (#ifdef PORK_RUN) körs med
 # ASan/UBSan/_GLIBCXX_DEBUG och MSan. Stone + larm = hål.
 add_test(NAME corpus_runtime
