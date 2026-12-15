@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "Facts.hpp"
+#include "Lookup.hpp"
 
 namespace pork {
 
@@ -379,7 +380,7 @@ inline std::optional<std::string> viewMemberProblem(const clang::CXXMethodDecl& 
       // U(x) : data_(x.data()), size_(x.size()) med samma parameter x av std-typ.
       auto call = [&](const Expr* e, StringRef want) -> const ParmVarDecl* {
         const auto* mc = dyn_cast<CXXMemberCallExpr>(e->IgnoreParenImpCasts());
-        if (mc == nullptr || mc->getMethodDecl() == nullptr || mc->getMethodDecl()->getName() != want) return nullptr;
+        if (mc == nullptr || !hasName(mc->getMethodDecl(), want)) return nullptr;
         if (!ctx.getSourceManager().isInSystemHeader(mc->getMethodDecl()->getLocation())) return nullptr;
         return paramRef(mc->getImplicitObjectArgument());
       };

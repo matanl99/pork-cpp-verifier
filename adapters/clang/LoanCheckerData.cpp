@@ -1,5 +1,6 @@
 // The loan model's checker: data() on a vector, span or view.
 #include "LoanChecker.hpp"
+#include "Lookup.hpp"
 
 using namespace clang;
 
@@ -264,7 +265,7 @@ std::optional<LoanChecker::NullTest> LoanChecker::nullTest(const Expr* c) const 
     return NullTest{mc->getImplicitObjectArgument(), true};
   // STN-196, STN-197: `p.valueless_after_move()` holds exactly when p is empty.
   if (const auto* mc = dyn_cast<CXXMemberCallExpr>(c);
-      mc != nullptr && mc->getMethodDecl() != nullptr && mc->getMethodDecl()->getName() == "valueless_after_move" &&
+      mc != nullptr && hasName(mc->getMethodDecl(), "valueless_after_move") &&
       isValuelessOwner(mc->getImplicitObjectArgument()->IgnoreParenImpCasts()->getType()))
     return NullTest{mc->getImplicitObjectArgument(), false};
   // STN-191: `p != e` of a permitted loop, p from the start of the same

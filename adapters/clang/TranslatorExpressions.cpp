@@ -1,5 +1,6 @@
 // The translation to C: literals, expressions, casts, conversions, from_chars, format.
 #include "Translator.hpp"
+#include "Lookup.hpp"
 
 using namespace clang;
 
@@ -704,8 +705,7 @@ bool Translator::isToChars(const FunctionDecl& f) {
 // `b.data()` of a local std::array<char, N> (not a reference): b and N.
 std::optional<std::pair<const VarDecl*, std::uint64_t>> Translator::charArrayData(const Expr* e) {
   const auto* mc = dyn_cast<CXXMemberCallExpr>(peel(e));
-  if (mc == nullptr || mc->getNumArgs() != 0 || mc->getMethodDecl() == nullptr ||
-      mc->getMethodDecl()->getName() != "data")
+  if (mc == nullptr || mc->getNumArgs() != 0 || !hasName(mc->getMethodDecl(), "data"))
     return std::nullopt;
   QualType ot = mc->getImplicitObjectArgument()->getType().getNonReferenceType().getCanonicalType();
   const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(ot->getAsCXXRecordDecl());
@@ -765,7 +765,7 @@ std::optional<Text> Translator::toCharsCall(const CallExpr& c, const FunctionDec
   if (!end || end->first != b->first) return Text(fail(form));
   bool whole = false;
   if (const auto* size = dyn_cast<CXXMemberCallExpr>(peel(add->getRHS()));
-      size != nullptr && size->getMethodDecl() != nullptr && size->getMethodDecl()->getName() == "size") {
+      size != nullptr && hasName(size->getMethodDecl(), "size")) {
     const auto* dr = dyn_cast<DeclRefExpr>(peel(size->getImplicitObjectArgument()));
     whole = dr != nullptr && dr->getDecl() == b->first;
   } else if (std::optional<llvm::APSInt> k = add->getRHS()->getIntegerConstantExpr(ctx_)) {
@@ -851,8 +851,7 @@ bool Translator::isFromChars(const FunctionDecl& f) {
 // or not, a reference or not).
 const VarDecl* Translator::dataOf(const Expr* e) {
   const auto* mc = dyn_cast<CXXMemberCallExpr>(peel(e));
-  if (mc == nullptr || mc->getNumArgs() != 0 || mc->getMethodDecl() == nullptr ||
-      mc->getMethodDecl()->getName() != "data")
+  if (mc == nullptr || mc->getNumArgs() != 0 || !hasName(mc->getMethodDecl(), "data"))
     return nullptr;
   QualType ot = mc->getImplicitObjectArgument()->getType().getNonReferenceType().getUnqualifiedType();
   if (stringSpec(ot) == nullptr && viewSpec(ot) == nullptr) return nullptr;
@@ -930,7 +929,7 @@ const VarDecl* Translator::fromCharsText(const CallExpr& c) {
   const Expr* k = nullptr;
   if (s == nullptr || dataPlus(c.getArg(1), k) != s || k == nullptr) return nullptr;
   const auto* size = dyn_cast<CXXMemberCallExpr>(peel(k));
-  if (size == nullptr || size->getMethodDecl() == nullptr || size->getMethodDecl()->getName() != "size") return nullptr;
+  if (size == nullptr || !hasName(size->getMethodDecl(), "size")) return nullptr;
   const auto* dr = dyn_cast<DeclRefExpr>(peel(size->getImplicitObjectArgument()));
   if (dr == nullptr || dr->getDecl() != s || !textUnchanged(*s)) return nullptr;
   return s;

@@ -1,5 +1,6 @@
 // Checker's rules for output, C strings, streams, input, memset and memcpy.
 #include "Checker.hpp"
+#include "Lookup.hpp"
 
 using namespace clang;
 
@@ -108,7 +109,7 @@ bool Checker::typeInfoQuery(const CXXTypeidExpr& ti) const {
     if (const auto* m = dyn_cast<MemberExpr>(up)) {
       const auto* md = dyn_cast<CXXMethodDecl>(m->getMemberDecl());
       return md != nullptr && md->isConst() && systemStdClass(md->getParent(), "std::type_info") &&
-             (md->getName() == "name" || md->getName() == "hash_code");
+             (hasName(md, "name") || hasName(md, "hash_code"));
     }
     return false;
   }

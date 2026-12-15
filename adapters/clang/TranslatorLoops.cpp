@@ -1,5 +1,6 @@
 // The translation to C: search rounds, loops, range for, element addresses, copies, locals, havoc, dispatch, returned values.
 #include "Translator.hpp"
+#include "Lookup.hpp"
 
 using namespace clang;
 
@@ -322,7 +323,7 @@ std::optional<llvm::APSInt> Translator::constantBound(const Expr* e) const {
   if (auto c = e->getIntegerConstantExpr(ctx_)) return c;
   const Expr* of = nullptr;
   if (const auto* mc = dyn_cast<CXXMemberCallExpr>(e); mc != nullptr && mc->getNumArgs() == 0 &&
-                                                        mc->getMethodDecl()->getName() == "size" &&
+                                                        hasName(mc->getMethodDecl(), "size") &&
                                                         stdArraySpec(mc->getImplicitObjectArgument()->getType()) != nullptr)
     of = mc->getImplicitObjectArgument();
   if (of == nullptr) return std::nullopt;
@@ -606,7 +607,7 @@ bool Translator::isVectorSize(const Expr* e) const {
   if (mc == nullptr || mc->getNumArgs() != 0) return false;
   const CXXMethodDecl* md = mc->getMethodDecl();
   QualType t = mc->getImplicitObjectArgument()->getType();
-  return md != nullptr && md->getName() == "size" &&
+  return hasName(md, "size") &&
          (vectorSpec(t) || dequeSpec(t) || silverSpanSpec(t) || viewSpec(t));
 }
 

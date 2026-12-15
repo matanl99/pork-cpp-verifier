@@ -39,6 +39,8 @@
 #include <string>
 #include <vector>
 
+#include "Lookup.hpp"
+
 namespace pork {
 
 struct ArrayPositions {
@@ -227,7 +229,7 @@ inline bool intoArray(const Expr* e, const ASTContext& ctx) {
   if (const auto* call = dyn_cast<CallExpr>(e); call != nullptr && call->getNumArgs() == 1) {
     const FunctionDecl* f = call->getDirectCallee();
     return f != nullptr && f->isInStdNamespace() && ctx.getAsConstantArrayType(call->getArg(0)->getType()) &&
-           (f->getName() == "begin" || f->getName() == "end" || f->getName() == "cbegin" || f->getName() == "cend");
+           (hasName(f, "begin") || hasName(f, "end") || hasName(f, "cbegin") || hasName(f, "cend"));
   }
   return false;
 }

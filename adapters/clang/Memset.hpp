@@ -8,6 +8,8 @@
 #include <optional>
 #include <utility>
 
+#include "Lookup.hpp"
+
 namespace pork {
 
 using namespace clang;
@@ -19,7 +21,7 @@ using namespace clang;
 inline const clang::FunctionDecl* memsetFunction(const CallExpr& c) {
   const FunctionDecl* fd = c.getDirectCallee();
   if (fd == nullptr || isa<CXXMethodDecl>(fd) || fd->getNumParams() != 3 || c.getNumArgs() != 3 ||
-      fd->getName() != "memset" || !fd->getASTContext().getSourceManager().isInSystemHeader(fd->getLocation()))
+      !hasName(fd, "memset") || !fd->getASTContext().getSourceManager().isInSystemHeader(fd->getLocation()))
     return nullptr;
   return fd;
 }
@@ -89,7 +91,7 @@ struct ByteCopy {
 inline const clang::FunctionDecl* memcpyFunction(const CallExpr& c) {
   const FunctionDecl* fd = c.getDirectCallee();
   if (fd == nullptr || isa<CXXMethodDecl>(fd) || fd->getNumParams() != 3 || c.getNumArgs() != 3 ||
-      (fd->getName() != "memcpy" && fd->getName() != "memmove") ||
+      (!hasName(fd, "memcpy") && !hasName(fd, "memmove")) ||
       !fd->getASTContext().getSourceManager().isInSystemHeader(fd->getLocation()))
     return nullptr;
   return fd;
@@ -99,7 +101,7 @@ inline std::optional<ByteCopy> memcpyWhole(const CallExpr& c) {
   if (fd == nullptr) return std::nullopt;
   auto dst = byteObject(c.getArg(0), false);
   if (!dst) return std::nullopt;
-  ByteCopy b{dst->first, dst->second, nullptr, nullptr, nullptr, fd->getName() == "memmove"};
+  ByteCopy b{dst->first, dst->second, nullptr, nullptr, nullptr, hasName(fd, "memmove")};
   if (const auto* lit = dyn_cast<StringLiteral>(c.getArg(1)->IgnoreParenImpCasts())) {
     b.literal = lit;
   } else {

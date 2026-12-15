@@ -84,7 +84,7 @@ Text Translator::member(const MemberExpr& m) {
   // SLV-58: m.insert(x).second: assocCall ger `inserted` direkt. Bara de
   // anrop som ger pair<iterator, bool> (inte m.at(k).second, ett fält).
   if (const auto* mc = dyn_cast<CXXMemberCallExpr>(strip(m.getBase()->IgnoreImplicit()));
-      mc != nullptr && mc->getMethodDecl() != nullptr &&
+      mc != nullptr && mc->getMethodDecl() != nullptr && mc->getMethodDecl()->getIdentifier() != nullptr &&
       assocSpec(ctx_.getCanonicalTagType(mc->getMethodDecl()->getParent())) != nullptr &&
       llvm::is_contained(std::initializer_list<llvm::StringRef>{"insert", "emplace", "try_emplace", "insert_or_assign"},
                          mc->getMethodDecl()->getName())) {

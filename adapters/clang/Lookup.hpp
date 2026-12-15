@@ -1,6 +1,7 @@
 #pragma once
 
 #include <clang/AST/ASTContext.h>
+#include <clang/AST/Decl.h>
 #include <clang/AST/DeclBase.h>
 
 #include <llvm/ADT/StringRef.h>
@@ -19,6 +20,12 @@ inline clang::DeclContextLookupResult lookupName(const clang::DeclContext& dc, l
   auto it = ids.find(name);
   if (it == ids.end()) return {};
   return dc.lookup(clang::DeclarationName(it->getValue()));
+}
+
+// d is named `name`. A conversion function, an operator or a constructor has
+// no simple identifier, and NamedDecl::getName() asserts on those.
+inline bool hasName(const clang::NamedDecl* d, llvm::StringRef name) {
+  return d != nullptr && d->getIdentifier() != nullptr && d->getName() == name;
 }
 
 }  // namespace pork

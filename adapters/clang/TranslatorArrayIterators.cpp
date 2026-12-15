@@ -17,6 +17,7 @@
 // by a lambda, a pointer to another array) stays untranslated, so no
 // position leaves the index model unchecked.
 #include "Translator.hpp"
+#include "Lookup.hpp"
 
 #include "StdIterator.hpp"
 
@@ -85,7 +86,7 @@ bool Translator::isArrayPosition(const Expr* e) const {
                                                    : b->getOpcode() == BO_Add && isArrayPosition(b->getRHS());
   if (const auto* c = dyn_cast<CallExpr>(e); c != nullptr && c->getNumArgs() >= 1 && c->getNumArgs() <= 2) {
     const FunctionDecl* f = c->getDirectCallee();
-    return f != nullptr && f->isInStdNamespace() && (f->getName() == "next" || f->getName() == "prev") &&
+    return f != nullptr && f->isInStdNamespace() && (hasName(f, "next") || hasName(f, "prev")) &&
            isArrayPosition(c->getArg(0));
   }
   if (const auto* u = dyn_cast<UnaryOperator>(e); u != nullptr && u->isIncrementDecrementOp())
@@ -131,7 +132,7 @@ std::optional<std::expected<Translator::ArrayPos, std::string>> Translator::arra
   // std::next(it, n), std::prev(it, n)
   if (const auto* c = dyn_cast<CallExpr>(e); c != nullptr && c->getNumArgs() >= 1 && c->getNumArgs() <= 2) {
     const FunctionDecl* f = c->getDirectCallee();
-    if (f == nullptr || !f->isInStdNamespace() || (f->getName() != "next" && f->getName() != "prev"))
+    if (f == nullptr || !f->isInStdNamespace() || (!hasName(f, "next") && !hasName(f, "prev")))
       return std::nullopt;
     auto p = arrayPosition(c->getArg(0));
     if (!p || !*p) return p;
