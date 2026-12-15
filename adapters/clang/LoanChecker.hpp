@@ -158,11 +158,15 @@ class LoanChecker {
   static bool memberTarget(const Root& r);
   const VarDecl* capturedVar(const Root& r) const;
   static bool distinctCaptures(const VarDecl& a, const VarDecl& b);
-  bool mayAlias(const Root& a, const Root& b);
+  bool mayAlias(const Root& a, const Root& b, bool ownBody = true);
   static bool contextReferent(const Root& r);
+  bool pointerFieldReferent(const Root& r);
+  bool makesHolder(const CXXRecordDecl* c);
+  std::map<const CXXRecordDecl*, bool> holderMade_;
   bool closureParamCapture(const Root& r) const;
   bool ownParameterOrSelf(const Root& r) const;
-  bool mayOverlap(const Place& a, const Place& b);
+  bool mayOverlap(const Place& a, const Place& b, bool ownBody = true);
+  bool pointerFieldsDistinct() const;
   static bool owned(const Place& p);
   bool mayInvalidate(const Place& changed, const Place& loan);
   void changeOutside(const Stmt* at, const State& s, const std::string& callee);

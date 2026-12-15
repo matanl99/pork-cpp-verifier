@@ -1020,7 +1020,7 @@ void LoanChecker::storeOutside(const std::vector<PlaceRef>& target, const std::v
     // STN-92: självreferens. En kopia av objektet skulle låna originalet,
     // och en flytt eller ändring av objektet gör lånet ogiltigt.
     for (const PlaceRef& t : target)
-      if ((t.place.root == r.place.root || (!initializing && mayAlias(t.place.root, r.place.root))) &&
+      if ((t.place.root == r.place.root || (!initializing && mayAlias(t.place.root, r.place.root, false))) &&
           !heldScalars(r.place.root, t.place.root))
         return fail(at, "stores a loan of '" + text(r.place) + "' in '" + text(t.place) +
                             "', which may be the same object (a copy would borrow the original)");

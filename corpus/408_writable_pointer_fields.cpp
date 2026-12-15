@@ -191,10 +191,11 @@ int element_across_lambda(std::vector<int>& v) {
   return e;
 }
 
-// Objektet och dess mål i samma anrop (G3). I anropade funktionen kan b:s
-// mål vara v (försiktigt, se PRECISION).
+// The object and its target in one call (G3). In the callee b's target is
+// distinct from v: a caller that passes b with what it points to is
+// rejected (alias_call).
 // rules: STN-172, STN-62
-// expect: not-stone: loans: changes 'out_' while 'e' borrows 'v[*]'
+// expect: stone: assuming
 int add_and_read(Builder& b, std::vector<int>& v) {
   if (v.empty()) return 0;
   const int& e = v[0];
@@ -202,7 +203,7 @@ int add_and_read(Builder& b, std::vector<int>& v) {
   return e;
 }
 // rules: STN-172, STN-62
-// expect: not-stone: loans: operands 'v' and 'v' of the call to 'wp::add_and_read' may be the same object
+// expect: not-stone: loans: operand 'v' of the call to 'wp::add_and_read' may be changed by the call
 int alias_call(std::vector<int>& v) {
   Builder b(&v);
   return add_and_read(b, v);
@@ -223,6 +224,58 @@ Builder escaped() {
   auto v = std::make_unique<std::vector<int>>();
   Builder b(v.get());
   return b;
+}
+
+// The same through a member function: *this's target is distinct from v.
+struct Log {
+  Builder b;
+  // rules: STN-172, STN-62
+  // expect: stone: assuming
+  int AddAndRead(std::vector<int>& v) {
+    if (v.empty()) return 0;
+    const int& e = v[0];
+    for (int i = 0; i < 64; ++i) b.Add(i);
+    return e;
+  }
+};
+// rules: STN-172, STN-62
+// expect: not-stone: loans: operand 'v' of the call to 'wp::Log::AddAndRead' may be changed by the call
+int alias_member_call(std::vector<int>& v) {
+  Log l{Builder(&v)};
+  return l.AddAndRead(v);
+}
+
+// Behind another pointer field (b's pointer field, reached through o).
+struct Outer {
+  Builder* b;
+};
+// rules: STN-172, STN-62
+// expect: stone: assuming
+int add_through_outer(Outer& o, std::vector<int>& v) {
+  if (v.empty() || o.b == nullptr) return 0;
+  const int& e = v[0];
+  for (int i = 0; i < 64; ++i) o.b->Add(i);
+  return e;
+}
+// rules: STN-172, STN-62
+// expect: not-stone: loans: operand 'v' of the call to 'wp::add_through_outer' may be changed by the call
+int alias_outer_call(std::vector<int>& v) {
+  Builder b(&v);
+  Outer o{&b};
+  return add_through_outer(o, v);
+}
+
+// The function makes a Builder itself: its target may be v, so the target
+// of every Builder's field is not taken to be distinct here.
+// rules: STN-172, STN-62
+// expect: not-stone: loans: changes 'out_' while 'e' borrows 'v[*]'
+int add_with_local(Builder& b, std::vector<int>& v) {
+  if (v.empty()) return 0;
+  Builder mine(&v);
+  const int& e = v[0];
+  for (int i = 0; i < 64; ++i) b.Add(i);
+  mine.Add(0);
+  return e;
 }
 
 // Pekararitmetik genom fältet.
@@ -256,7 +309,13 @@ PORK_RUN_CASES(
     {"wp::element_across_swap", [] { V return wp::element_across_swap(v) == 7 ? 0 : 1; }},
     {"wp::iterator_across_write", [] { V return wp::iterator_across_write(v) == 7 ? 0 : 1; }},
     {"wp::element_across_lambda", [] { V return wp::element_across_lambda(v) == 7 ? 0 : 1; }},
+    {"wp::add_and_read", [] { V std::vector<int> w; wp::Builder b(&w); return wp::add_and_read(b, v) == 7 && w.size() == 64 ? 0 : 1; }},
     {"wp::alias_call", [] { V return wp::alias_call(v) == 7 ? 0 : 1; }},
+    {"wp::Log::AddAndRead", [] { V std::vector<int> w; wp::Log l{wp::Builder(&w)}; return l.AddAndRead(v) == 7 ? 0 : 1; }},
+    {"wp::alias_member_call", [] { V return wp::alias_member_call(v) == 7 ? 0 : 1; }},
+    {"wp::add_through_outer", [] { V std::vector<int> w; wp::Builder b(&w); wp::Outer o{&b}; return wp::add_through_outer(o, v) == 7 ? 0 : 1; }},
+    {"wp::alias_outer_call", [] { V return wp::alias_outer_call(v) == 7 ? 0 : 1; }},
+    {"wp::add_with_local", [] { V wp::Builder b(&v); return wp::add_with_local(b, v) == 7 ? 0 : 1; }},
     {"wp::stored_in_this", [] { wp::Counter c(nullptr); wp::stored_in_this(c); return c.Read(); }},
     {"wp::escaped", [] { wp::Builder b = wp::escaped(); b.Add(1); return 0; }},
     {"wp::next", [] { int a[1] = {0}; wp::Cursor c{a}; return wp::next(c); }})

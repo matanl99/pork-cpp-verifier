@@ -605,7 +605,7 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
             // det referensfältet når (`other(s, q)` med q ett element i
             // s.game_.players): inte bara lån i ägd lagring.
             if (mayInvalidate(w, a.place) || overlap(w, a.place) ||
-                (external(a.place.root) && !(a.place.root == w.root) && mayAlias(w.root, a.place.root)))
+                (external(a.place.root) && !(a.place.root == w.root) && mayAlias(w.root, a.place.root, false)))
               return fail(call, "operand '" + text(a.place) + "' of the call to '" +
                                     (calleeName(fd)) + "' may be changed by the call " +
                                     (w == aw ? "through a reference field" : "through what the lambda captures by reference") +
@@ -658,7 +658,7 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
             !offsetPosition(rule, refs[i].operand, refs[j].operand, firstArg, ops))
           for (const PlaceRef& a : refs[i].places)
             for (const PlaceRef& b : refs[j].places)
-              if (mayOverlap(a.place, b.place))
+              if (mayOverlap(a.place, b.place, false))
                 return fail(call, "iterator arguments " + std::to_string(refs[i].operand + 1) + " and " +
                                       std::to_string(refs[j].operand + 1) + " of '" + calleeName(fd) +
                                       "' may point into the same object ('" + text(a.place) +
@@ -684,7 +684,7 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
       if (selfAssignDefined(fd)) continue;
       for (const PlaceRef& a : refs[i].places)
         for (const PlaceRef& b : refs[j].places)
-          if (mayOverlap(a.place, b.place))
+          if (mayOverlap(a.place, b.place, false))
             return fail(call, "operands '" + text(a.place) + "' and '" + text(b.place) + "' of the call to '" +
                                   (calleeName(fd)) +
                                   "' may be the same object and one is changed");

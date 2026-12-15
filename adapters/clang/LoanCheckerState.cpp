@@ -733,7 +733,7 @@ bool LoanChecker::distinctCaptures(const VarDecl& a, const VarDecl& b) {
   return isa<ParmVarDecl>(ref) && own.hasLocalStorage() && ref.getDeclContext()->Encloses(own.getDeclContext());
 }
 
-bool LoanChecker::mayAlias(const Root& a, const Root& b) {
+bool LoanChecker::mayAlias(const Root& a, const Root& b, bool ownBody) {
   if (a == b) return true;
   if (!external(a) || !external(b) || (!memberTarget(a) && !memberTarget(b))) return false;
   // Två referensfångster av variabler som säkert är olika objekt; en
@@ -762,6 +762,16 @@ bool LoanChecker::mayAlias(const Root& a, const Root& b) {
   if ((contextReferent(a) && ownParameterOrSelf(b) && types_.reaches(tb, ta)) ||
       (contextReferent(b) && ownParameterOrSelf(a) && types_.reaches(ta, tb)))
     return false;
+  // STN-172: the target of an observing pointer field, likewise: a caller
+  // that passes the object with the field together with the object it points
+  // to is rejected by its own aliasing rule (the object borrows its target).
+  // Only for this function's own body: the check at a call (whether two
+  // arguments may be one object) is what keeps the assumption true, so it
+  // asks without it.
+  if (ownBody && pointerFieldsDistinct() &&
+      ((pointerFieldReferent(a) && ownParameterOrSelf(b) && types_.reaches(tb, ta)) ||
+       (pointerFieldReferent(b) && ownParameterOrSelf(a) && types_.reaches(ta, tb))))
+    return false;
   return types_.reaches(ta, tb) || types_.reaches(tb, ta);
 }
 
@@ -773,6 +783,57 @@ bool LoanChecker::contextReferent(const Root& r) {
   if (f == nullptr || !f->getType()->isLValueReferenceType() || loanField(f)) return false;
   const auto* rd = dyn_cast<CXXRecordDecl>(f->getParent());
   return rd != nullptr && !rd->isLambda();
+}
+
+// The target of an observing pointer field (STN-172) of a class, not a
+// lambda's capture. Taken to be distinct from the function's own reference
+// parameters and *this, like a context reference (STN-161).
+bool LoanChecker::pointerFieldReferent(const Root& r) {
+  if (r.kind != Root::referent || r.held) return false;
+  const auto* f = dyn_cast_or_null<FieldDecl>(r.decl);
+  if (f == nullptr || !f->getType()->isPointerType() || observingField(f) == nullptr) return false;
+  const auto* rd = dyn_cast<CXXRecordDecl>(f->getParent());
+  return rd != nullptr && !rd->isLambda() && !makesHolder(rd);
+}
+
+// Whether this function makes an object that may hold a C: a local or a
+// value parameter, a temporary or any other prvalue of a type that reaches
+// C. Its field may point to an object of the function (`Builder b(&v)`),
+// which nothing at a call keeps apart, so the target is not distinct then.
+bool LoanChecker::makesHolder(const CXXRecordDecl* c) {
+  if (auto it = holderMade_.find(c); it != holderMade_.end()) return it->second;
+  struct Finder : DynamicRecursiveASTVisitor {
+    Finder() { ShouldVisitImplicitCode = true; ShouldVisitLambdaBody = true; }
+    LoanChecker* self = nullptr;
+    QualType cls;
+    bool found = false;
+    bool holds(QualType t) {
+      if (t.isNull()) return false;
+      t = t.getNonReferenceType();
+      while (t->isPointerType()) t = t->getPointeeType();
+      return t->isRecordType() && self->types_.reaches(t, cls);
+    }
+    bool VisitVarDecl(VarDecl* v) override {
+      if (holds(v->getType())) found = true;
+      return !found;
+    }
+    bool VisitExpr(Expr* e) override {
+      // `this` and a pointer value name an object, they do not make one.
+      if (e->isPRValue() && !e->isTypeDependent() && e->getType()->isRecordType() && holds(e->getType()))
+        found = true;
+      return !found;
+    }
+  } finder;
+  finder.self = this;
+  finder.cls = fd_.getASTContext().getCanonicalTagType(c);
+  for (const ParmVarDecl* p : fd_.parameters())
+    if (!p->getType()->isReferenceType() && finder.holds(p->getType())) finder.found = true;
+  if (!finder.found && fd_.getBody() != nullptr) finder.TraverseStmt(fd_.getBody());
+  if (const auto* ctor = dyn_cast<CXXConstructorDecl>(&fd_); ctor != nullptr && !finder.found)
+    for (const CXXCtorInitializer* init : ctor->inits())
+      if (init->getInit() != nullptr) finder.TraverseStmt(init->getInit());
+  holderMade_[c] = finder.found;
+  return finder.found;
 }
 
 // *this eller målet för en av den här funktionens parametrar.
@@ -797,9 +858,16 @@ bool LoanChecker::ownParameterOrSelf(const Root& r) const {
   return p != nullptr && p->getDeclContext() == &fd_;
 }
 
-bool LoanChecker::mayOverlap(const Place& a, const Place& b) {
+bool LoanChecker::mayOverlap(const Place& a, const Place& b, bool ownBody) {
   if (a.root == b.root) return overlap(a, b);
-  return mayAlias(a.root, b.root);
+  return mayAlias(a.root, b.root, ownBody);
+}
+
+// STN-172: the function's callers are checked by the aliasing rule at the
+// call (not a virtual method, whose calls dispatch, nor a lambda's body).
+bool LoanChecker::pointerFieldsDistinct() const {
+  const auto* md = dyn_cast<CXXMethodDecl>(&fd_);
+  return md == nullptr || (!md->isVirtual() && !md->getParent()->isLambda());
 }
 
 bool LoanChecker::owned(const Place& p) {

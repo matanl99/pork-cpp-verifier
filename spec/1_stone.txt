@@ -3699,6 +3699,14 @@ that loan in `*this`, and at a call (`d.Set(&s)`, `Drawable d(&s)`,
 `return Drawable(&s)`) the object borrows what the argument borrows for as
 long as it lives; a callee without a summary (no definition in the analysed
 sources) stores every pointer argument's loan in the object.
+In a function's own body, what the field of an object reached through a
+reference parameter or *this points to is a different object from the
+function's other reference parameters and *this, like the target of a
+context reference (STN-161): a call that passes the object together with
+what its field points to is rejected by the aliasing rule (STN-62)
+(`add_and_read(b, v)` with `Builder b(&v)`). Not in a function that makes
+an object of a type that may hold such a field (a local, a value
+parameter, a temporary), in a virtual member function or in a lambda.
 Null: the field may be null wherever it is read, also at entry to a member
 function and in a parameter, and no requirement on callers is made for it.
 A test (`f != nullptr`, `if (f)`) or an assignment of a pointer that is not
