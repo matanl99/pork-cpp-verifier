@@ -648,9 +648,33 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
   // of a function whose body is in the proof) that its bounded inputs never
   // reach, when model B could take it: model B decides below.
   std::set<std::size_t> unreachedInA;
+  // SLV-130: preconditions that cannot hold in model A, when model B could
+  // take the function: model B runs the self-test too, and decides below.
+  std::set<std::size_t> unsatisfiableInA;
   auto fitsModelB = [&](const Job& job) {
     return std::ranges::all_of(job.parts, [](const CFunction* c) { return c->vectorB && !c->boundedB; });
   };
+  // the proof leans on the model's bound as SLV-70 sees it (the root's
+  // inputs, or a bounded type or arbitrary state in any part): the bound, or 0.
+  auto boundOf = [&](const Job& job) {
+    unsigned bound = 0;
+    if (job.parts.front()->harnessBounded ||
+        std::ranges::any_of(job.parts, [](const CFunction* c) { return c->bounded || c->bodyBounded; }))
+      for (const CFunction* c : job.parts) bound = std::max(bound, c->sizeBound);
+    return bound;
+  };
+  auto addAssumptions = [&](const Job& job, Verdict& v) {
+    for (const CFunction* c : job.parts) {
+      v.assumptions.insert(c->assumptions.begin(), c->assumptions.end());
+      if (job.unrolled || (job.calleesUnrolled && c != job.parts.front()))
+        v.assumptions.insert(c->unrolledAssumptions.begin(), c->unrolledAssumptions.end());
+      // SLV-127: a called function's search loops are unrolled.
+      if (job.unrolled || c != job.parts.front())
+        v.assumptions.insert(c->searchAssumptions.begin(), c->searchAssumptions.end());
+    }
+  };
+  const std::string neverHold =
+      "preconditions can never hold (PORK_PRE, leading asserts and invariants contradict each other)";
   for (std::size_t i = 0; i < work.size(); ++i) {
     Verdict& v = *work[i].verdict;
     if (work[i].selfTest) {
@@ -662,7 +686,14 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
         continue;
       }
       if (std::ranges::none_of(*sat, [](const ProofFailure& f) { return f.description == kSatisfiableMarker; })) {
-        v.reason = "preconditions can never hold (PORK_PRE, leading asserts and invariants contradict each other)";
+        // With a bound in the model, the preconditions may only ask for more
+        // than it holds (s.size() >= 54 with --vector-bound 16).
+        unsigned bound = boundOf(work[i]);
+        v.reason = bound == 0 ? neverHold
+                              : "preconditions cannot hold within the model's bounds (--vector-bound " +
+                                    std::to_string(bound) +
+                                    "): they need larger inputs (raise --vector-bound), or contradict each other";
+        if (bound > 0 && work[i].lsp.empty() && fitsModelB(work[i])) unsatisfiableInA.insert(i);
         continue;
       }
     }
@@ -675,19 +706,8 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
     } else if (failures->empty()) {
       v.kind = Verdict::Kind::silver;
       v.proverNote = note;
-      // the proof leans on the model's bound as SLV-70 sees it (the
-      // root's inputs, or a bounded type or arbitrary state in any part).
-      if (work[i].parts.front()->harnessBounded ||
-          std::ranges::any_of(work[i].parts, [](const CFunction* c) { return c->bounded || c->bodyBounded; }))
-        for (const CFunction* c : work[i].parts) v.sizeBound = std::max(v.sizeBound, c->sizeBound);
-      for (const CFunction* c : work[i].parts) {
-        v.assumptions.insert(c->assumptions.begin(), c->assumptions.end());
-        if (work[i].unrolled || (work[i].calleesUnrolled && c != work[i].parts.front()))
-          v.assumptions.insert(c->unrolledAssumptions.begin(), c->unrolledAssumptions.end());
-        // SLV-127: a called function's search loops are unrolled.
-        if (work[i].unrolled || c != work[i].parts.front())
-          v.assumptions.insert(c->searchAssumptions.begin(), c->searchAssumptions.end());
-      }
+      v.sizeBound = boundOf(work[i]);
+      addAssumptions(work[i], v);
     }
     else {
       v.reason = reasonFor(*failures, work[i].contracts);
@@ -782,35 +802,54 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
   // operation of model A) or no answer leaves the verdict as it is.
   // So is a proof with a line the bounded inputs never reach (a branch on
   // size() >= 64): there model B also runs the reachability program, and
-  // the verdict is silver only if every statement is reached.
+  // the verdict is silver only if every statement is reached. And so are
+  // preconditions that cannot hold in model A (s.size() >= 54): model B runs
+  // the self-test first; they cannot hold there either, they contradict
+  // each other; they can, model B decides as for an unreached line.
   std::set<std::size_t> unboundedByB;
   {
-    std::vector<std::size_t> jobB;
+    struct ProgramsB {
+      std::size_t job;
+      std::size_t proof;
+      std::optional<std::size_t> reach;
+      std::optional<std::size_t> self;
+    };
+    std::vector<ProgramsB> jobB;
     std::vector<std::string> programsB;
-    std::map<std::size_t, std::size_t> reachB;  // index in jobB -> its reachability program
     for (std::size_t i = 0; i < work.size(); ++i) {
-      bool unreached = unreachedInA.contains(i);
+      bool unsat = unsatisfiableInA.contains(i);
+      bool unreached = unsat || unreachedInA.contains(i);
       if (!unreached && (work[i].verdict->kind != Verdict::Kind::silver || work[i].verdict->sizeBound == 0)) continue;
       if (!run.empty() && !run[work[i].proof]) continue;
       // Another bound (a string, a map, a span) stays in model B, and its
       // arrays have no loop limit there: model B is only for proofs whose
       // one bound is the size of a std::vector of model B.
       if (!fitsModelB(work[i])) continue;
-      jobB.push_back(i);
+      ProgramsB b{i, programsB.size(), std::nullopt, std::nullopt};
       programsB.push_back("#define PORK_VECTOR_B\n" + programs[work[i].proof]);
-      if (unreached) {
-        reachB.emplace(jobB.size() - 1, programsB.size());
+      if (unreached && work[i].reachTest) {
+        b.reach = programsB.size();
         programsB.push_back(withDefines("#define PORK_VECTOR_B\n", programs[*work[i].reachTest]));
       }
+      if (unsat) {
+        b.self = programsB.size();
+        programsB.push_back("#define PORK_VECTOR_B\n" + programs[*work[i].selfTest]);
+      }
+      jobB.push_back(b);
     }
     auto proved = proveAll(programsB, prover, jobs);
-    std::size_t at = 0;
-    for (std::size_t k = 0; k < jobB.size(); ++k) {
-      Job& job = work[jobB[k]];
+    for (const ProgramsB& b : jobB) {
+      Job& job = work[b.job];
       Verdict& v = *job.verdict;
-      auto rb = reachB.find(k);
-      const ProofResult& provedB = proved[at];
-      at += rb != reachB.end() ? 2 : 1;
+      if (b.self) {
+        const ProofResult& sat = proved[*b.self];
+        if (!sat) continue;
+        if (std::ranges::none_of(*sat, [](const ProofFailure& f) { return f.description == kSatisfiableMarker; })) {
+          v.reason = neverHold;
+          continue;
+        }
+      }
+      const ProofResult& provedB = proved[b.proof];
       if (!provedB) continue;
       std::vector<ProofFailure> errors;
       for (const ProofFailure& f : *provedB)
@@ -825,16 +864,19 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
         continue;
       }
       if (!provedB->empty()) continue;
-      if (rb != reachB.end()) {
+      if (b.reach) {
         // every statement of the root, and of each function whose body is
         // in the proof, is reached in model B; otherwise the reason of
         // model A stands
-        const ProofResult& r = proved[rb->second];
+        const ProofResult& r = proved[*b.reach];
         if (!r) continue;
         auto all = [&](const CFunction& c) { return reachedIn(r, c).size() == c.reach.size(); };
         if (!all(*job.parts.front()) ||
             !std::ranges::all_of(job.inlined, [&](const auto& in) { return all(*in.first); }))
           continue;
+      }
+      if (b.reach || b.self) {
+        if (b.self) addAssumptions(job, v);
         v.kind = Verdict::Kind::silver;
         v.reason.clear();
       }
@@ -843,7 +885,7 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
         kept.insert(a.starts_with("std::vector size <= ") ? "std::vector size <= PTRDIFF_MAX / element size" : a);
       v.assumptions = std::move(kept);
       v.sizeBound = 0;
-      unboundedByB.insert(jobB[k]);
+      unboundedByB.insert(b.job);
     }
   }
 

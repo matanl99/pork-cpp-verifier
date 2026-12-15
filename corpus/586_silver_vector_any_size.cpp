@@ -190,4 +190,44 @@ int big_sum(const Bytes& v) {
     return s;
 }
 
+// Preconditions that ask for more elements than model A holds (SLV-20):
+// model B tests them and proves the function.
+// rules: SLV-20, SLV-130
+// expect: silver: assuming std::vector size <= PTRDIFF_MAX / element size
+int at_least_54(const std::vector<int>& s) {
+    PORK_PRE(s.size() >= 54);
+    return s[53];
+}
+
+// rules: SLV-20, SLV-130
+// expect: stone: not silver: precondition of 'std::vector::operator[]': index < size()
+int at_least_54_wrong(const std::vector<int>& s) {
+    PORK_PRE(s.size() >= 54);
+    return s[54];
+}
+
+// Not satisfiable in model B either: they contradict each other.
+// rules: SLV-20, SLV-130
+// expect: stone: not silver: preconditions can never hold
+int at_least_54_contradiction(const std::vector<int>& s) {
+    PORK_PRE(s.size() >= 54 && s.size() < 10);
+    return s[0];
+}
+
+// A copy does not fit model B, nor does a span: the reason names the bound.
+// rules: SLV-20, SLV-130
+// expect: stone: not silver: preconditions cannot hold within the model's bounds (--vector-bound 16)
+int at_least_54_copy(std::vector<int> s) {
+    PORK_PRE(s.size() >= 54);
+    s.push_back(1);
+    return s[53];
+}
+
+// rules: SLV-20, SLV-130
+// expect: stone: not silver: preconditions cannot hold within the model's bounds (--vector-bound 16)
+int at_least_54_span(std::span<const int> s) {
+    PORK_PRE(s.size() >= 54);
+    return s[53];
+}
+
 }  // namespace anysize

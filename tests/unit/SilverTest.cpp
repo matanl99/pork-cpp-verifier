@@ -950,6 +950,79 @@ TEST(Silver, ModelBDecidesALineModelANeverReaches) {
   EXPECT_TRUE(v.reason.starts_with("line 3 is never reached in the proof")) << v.reason;
 }
 
+namespace {
+
+// SLV-130: preconditions that need more elements than model A holds
+// (s.size() >= 54): the self-test fails to find them satisfiable there.
+class UnsatisfiableInAProver : public pork::IProver {
+ public:
+  bool satisfiableInB = true;
+  pork::ProofResult modelB = std::vector<ProofFailure>{};
+  unsigned modelBRuns = 0;
+  std::string configuration() const override { return "unsatisfiable in a"; }
+  pork::ProofResult prove(const std::string& p) override {
+    bool b = p.find("#define PORK_VECTOR_B\n") != std::string::npos;
+    modelBRuns += b ? 1 : 0;
+    if (p.find("<sat>") != std::string::npos) {
+      if (!b || !satisfiableInB) return std::vector<ProofFailure>{};
+      return std::vector<ProofFailure>{{pork::kSatisfiableMarker, "x.cpp", 1, ""}};
+    }
+    if (p.starts_with("#define PORK_REACH_") || p.find("\n#define PORK_REACH_") != std::string::npos)
+      return UnreachedInAProver::markers({0, 1});
+    return b ? modelB : std::vector<ProofFailure>{};
+  }
+};
+
+Verdict runUnsatisfiableInA(UnsatisfiableInAProver& prover, bool fits = true, bool bounded = true) {
+  FunctionFacts a = fn("a");
+  a.c->value().assumptions = {"std::vector size <= 16"};
+  a.c->value().harnessBounded = bounded;
+  a.c->value().bounded = bounded;
+  a.c->value().sizeBound = bounded ? 16 : 0;
+  a.c->value().vectorB = fits;
+  a.c->value().satisfiable = "<sat>";
+  a.c->value().reach = {{2, 1, false}, {3, 1, false}};
+  FactsMap facts{{a.usr, a}};
+  std::map<std::string, Verdict> verdicts{{a.usr, Verdict::stone()}};
+  pork::silver(facts, verdicts, prover);
+  return verdicts.at(a.usr);
+}
+
+}  // namespace
+
+TEST(Silver, ModelBDecidesPreconditionsModelACannotHold) {
+  // satisfiable and proved in model B: silver for every size
+  UnsatisfiableInAProver p;
+  Verdict v = runUnsatisfiableInA(p);
+  EXPECT_EQ(p.modelBRuns, 3u);
+  EXPECT_EQ(v.kind, Verdict::Kind::silver) << v.reason;
+  EXPECT_EQ(v.sizeBound, 0u);
+  EXPECT_TRUE(v.assumptions.contains("std::vector size <= PTRDIFF_MAX / element size"));
+  // an error there is the reason
+  UnsatisfiableInAProver q;
+  q.modelB = std::vector<ProofFailure>{{"division by zero in 7 / zero", "x.cpp", 3, ""}};
+  v = runUnsatisfiableInA(q);
+  EXPECT_EQ(v.kind, Verdict::Kind::stone);
+  EXPECT_EQ(v.reason, "division by zero in 7 / zero at x.cpp:3 (with a std::vector of any size)");
+  // not satisfiable in model B either: they contradict each other
+  UnsatisfiableInAProver r;
+  r.satisfiableInB = false;
+  v = runUnsatisfiableInA(r);
+  EXPECT_EQ(v.kind, Verdict::Kind::stone);
+  EXPECT_TRUE(v.reason.starts_with("preconditions can never hold")) << v.reason;
+  // model B does not fit: the reason names the bound
+  UnsatisfiableInAProver n;
+  v = runUnsatisfiableInA(n, false);
+  EXPECT_EQ(n.modelBRuns, 0u);
+  EXPECT_TRUE(v.reason.starts_with("preconditions cannot hold within the model's bounds (--vector-bound 16)"))
+      << v.reason;
+  // no bound in the model: they contradict each other
+  UnsatisfiableInAProver u;
+  v = runUnsatisfiableInA(u, true, false);
+  EXPECT_EQ(u.modelBRuns, 0u);
+  EXPECT_TRUE(v.reason.starts_with("preconditions can never hold")) << v.reason;
+}
+
 TEST(Silver, SecondProofThatHoldsAddsNothing) {
   auto v = runWide(std::vector<ProofFailure>{});
   EXPECT_EQ(v.at("usr:a").kind, Verdict::Kind::silver);

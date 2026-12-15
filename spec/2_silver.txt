@@ -157,7 +157,13 @@ where the function hands the value back. Elements of other containers
 
 SLV-20  Satisfiable preconditions
 If no input satisfies the preconditions and invariants together, the
-function shall not be Silver: `preconditions can never hold`.
+function shall not be Silver: `preconditions can never hold`. When the model
+has a bound (SLV-70: a std::vector, std::string or std::span of at most N
+elements), no input within it may only mean that the preconditions ask for
+more (`s.size() >= 54` with --vector-bound 16): model B decides when the
+function fits it (SLV-130); otherwise the reason is `preconditions cannot
+hold within the model's bounds (--vector-bound N): they need larger inputs
+(raise --vector-bound), or contradict each other`.
 
 SLV-21  Trusted functions need contracts
 A call of a trusted function shall use its C contract (contracts/std.c or
@@ -1685,7 +1691,7 @@ to it. A dispatching call (SLV-34) with a std::span<T> parameter is
 declined: `dispatching call with a std::span<T> parameter (not translated
 yet)`; so is a std::span<T> parameter in the runtime oracle.
 
-SLV-130  std::vector of any size  [test: Silver.ModelBProofRemovesTheBound, Silver.ModelBKeepsAnotherBound, Silver.ModelBErrorTakesSilverBack, Silver.ModelBFindingOfTheModelLeavesTheVerdict, Silver.ModelBOnlyWhenEveryPartFits, Silver.ModelBDecidesALineModelANeverReaches]
+SLV-130  std::vector of any size  [test: Silver.ModelBProofRemovesTheBound, Silver.ModelBKeepsAnotherBound, Silver.ModelBErrorTakesSilverBack, Silver.ModelBFindingOfTheModelLeavesTheVerdict, Silver.ModelBOnlyWhenEveryPartFits, Silver.ModelBDecidesALineModelANeverReaches, Silver.ModelBDecidesPreconditionsModelACannotHold]
 A std::vector of integers (not bool, not an enum) has two models in the C
 program. Model A, the default, keeps the data in the vector's struct, at
 most --vector-bound + --vector-growth elements (SLV-24). Model B
@@ -1714,7 +1720,12 @@ the same way in model B, with its reachability program too: a run-time error
 there is the reason, as above, and when the proof holds and every statement
 of the function and of the functions whose bodies are in the proof is
 reached, the verdict is silver with no bound. Otherwise the reason of model
-A stands. The fuzzer runs model A.
+A stands. Preconditions that no input satisfies in model A (SLV-20) shall
+be tested again in model B when the function fits it: satisfiable there,
+the function is proved there as such a statement, without the
+reachability program when it has none; not satisfiable there either, they
+contradict each other (`preconditions can never hold`). The fuzzer runs
+model A.
 
 SLV-131  Positions in an array
 The positions in an array that Stone permits (STN-191) shall be translated
