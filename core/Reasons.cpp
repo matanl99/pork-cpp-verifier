@@ -66,6 +66,8 @@ const HelpRule kHelp[] = {
     {"HLP-LOOPINV-1", "^loop invariant: the postcondition of '[^']*' keeps its precondition"},
     {"HLP-TIMEOUT-1", "^prover failed: [a-z]+ timed out"},
     {"HLP-RECURSIVE-1", "^cannot translate to C: recursive type [^ ]+ \\(not translated yet\\)"},
+    {"HLP-BINARY-1", "^calls '(read|readsome|get|seekg|tellg)' on input stream |^calls '(write|put)' on output stream "
+                     "|^expression of type std::(istreambuf_iterator|istream_iterator)<|has type [^ ]+ \\(.*std::fpos<"},
 };
 
 std::string jsonString(const std::string& s) {

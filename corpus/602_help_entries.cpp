@@ -10,7 +10,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <fstream>
+#include <ios>
+#include <iterator>
 #include <memory>
+#include <optional>
 #include <span>
 #include <pork/annotations.hpp>
 #include <string>
@@ -136,3 +140,93 @@ std::uint64_t load_at(std::span<const std::uint8_t> in, std::size_t i) {
 // rules: STN-17
 // expect: not-stone: calls non-stone 'sum_walk'
 int sum_two(const int* b) { return sum_walk(b, b); }
+
+// Binary files: the "before" forms of HLP-BINARY-1, and the form that is
+// Stone.
+
+// help: HLP-BINARY-1
+// rules: STN-171
+// expect: not-stone: calls 'read' on input stream 'in' (STN-171: only >>, std::getline, close, is_open and the state queries) [HLP-BINARY-1]
+long binary_read(const std::string& name) {
+  std::ifstream in(name, std::ios::binary);
+  std::vector<char> bytes(64);
+  in.read(bytes.data(), 64);
+  return in.gcount();
+}
+
+// help: HLP-BINARY-1
+// rules: STN-171
+// expect: not-stone: calls 'get' on input stream 'in'
+int binary_get(const std::string& name) {
+  std::ifstream in(name, std::ios::binary);
+  return in.get();
+}
+
+// help: HLP-BINARY-1
+// rules: STN-171
+// expect: not-stone: calls 'seekg' on input stream 'in'
+bool binary_seek(const std::string& name) {
+  std::ifstream in(name, std::ios::binary);
+  in.seekg(0, std::ios::end);
+  return in.good();
+}
+
+// help: HLP-BINARY-1
+// rules: STN-2
+// expect: not-stone: local variable 'size' has type pos_type
+bool binary_size(const std::string& name) {
+  std::ifstream in(name, std::ios::binary | std::ios::ate);
+  auto size = in.tellg();
+  return size > 0;
+}
+
+// help: HLP-BINARY-1
+// rules: STN-171
+// expect: not-stone: expression of type std::istreambuf_iterator<char> (CXXFunctionalCastExpr) [HLP-BINARY-1]
+std::vector<unsigned char> binary_iterators(const std::string& name) {
+  std::ifstream in(name, std::ios::binary);
+  return std::vector<unsigned char>(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
+// help: HLP-BINARY-1
+// rules: STN-170
+// expect: not-stone: calls 'write' on output stream 'out'
+bool binary_write(const std::string& name, const std::string& bytes) {
+  std::ofstream out(name, std::ios::binary);
+  out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+  return !out.fail();
+}
+
+// help: HLP-BINARY-1
+// rules: STN-170
+// expect: not-stone: calls 'put' on output stream 'out'
+bool binary_put(const std::string& name, unsigned char b) {
+  std::ofstream out(name, std::ios::binary);
+  out.put(static_cast<char>(b));
+  return !out.fail();
+}
+
+// rules: STN-171
+// expect: stone: assuming input std::ifstream
+std::optional<std::vector<unsigned char>> read_file(const std::string& name, std::size_t limit) {
+  std::ifstream in(name, std::ios::binary);
+  if (!in.is_open()) return std::nullopt;
+  in >> std::noskipws;
+  std::vector<unsigned char> out;
+  char c = 0;
+  while (in >> c) {
+    if (out.size() == limit) return std::nullopt;
+    out.push_back(static_cast<unsigned char>(c));
+  }
+  if (!in.eof()) return std::nullopt;
+  return out;
+}
+
+// rules: STN-170
+// expect: stone: assuming output std::ofstream
+bool write_file(const std::string& name, std::span<const unsigned char> bytes) {
+  std::ofstream out(name, std::ios::binary);
+  for (unsigned char b : bytes) out << static_cast<char>(b);
+  out.close();
+  return !out.fail();
+}

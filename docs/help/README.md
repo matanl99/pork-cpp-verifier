@@ -29,6 +29,7 @@ more work than it needs, is a `note:` on stderr that names its entry.
 | [HLP-UARRAY-1](HLP-UARRAY-1.md) | `buf[i]` on a `std::unique_ptr<T[]>` | the count next to the array; from a caller, `std::span` or `std::vector` |
 | [HLP-TIMEOUT-1](HLP-TIMEOUT-1.md) | the prover timed out | a smaller proof: one loop per function, contracts, induction form |
 | [HLP-RECURSIVE-1](HLP-RECURSIVE-1.md) | `recursive type Node (not translated yet)`: a type holding a container of itself | a table of nodes linked by index |
+| [HLP-BINARY-1](HLP-BINARY-1.md) | `read`, `write`, `tellg` or a stream iterator on a file | `>>` and `<<` a byte at a time, after `std::noskipws` |
 
 For the order of work when writing new code, see the [quick start](../quick_start.md). For
 Silver in depth, see [Writing code that Silver can prove](../provable_code.md).
