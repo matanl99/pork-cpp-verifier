@@ -2871,9 +2871,32 @@ value-initialises it), so only a move from it makes it valueless; a copy, a
 move and a copy assignment carry the state of their source, and
 `p.valueless_after_move()` is the check. `*p` and `p->` shall not be reached
 where p may be valueless. A std::indirect may be used after a move from it,
-as a std::unique_ptr may. An element that a std container constructs without
-arguments (`v.emplace_back()`, `v.resize(n)`) is assumed to be possibly
-valueless, which is stricter than [indirect.ctor].
+as a std::unique_ptr may. An element that a std container constructs in place
+(`v.emplace_back()`, `v.emplace_back(3)`) owns its object, unless an argument
+is a std::indirect that may be valueless or T holds an owner that may be
+empty (then the element is possibly valueless as a whole); an element made by
+`v.resize(n)` is assumed to be possibly valueless, which is stricter than
+[indirect.ctor].
+
+STN-197  std::polymorphic  [allows]
+std::polymorphic<T> (C++26, [polymorphic]) is a trusted value type when T
+is a value type (STN-4) or a polymorphic base that a std::unique_ptr<T> may
+own (a virtual destructor, value fields, no virtual bases): it owns one
+object of T or of a class derived from T on the heap, copies it as that
+class, and const reaches it. The loan model and emptiness follow it as
+std::indirect (STN-196): `*p` and `p->` borrow the object, only a move makes
+it valueless, `p.valueless_after_move()` is the check. A call of a virtual
+member through it dispatches as through a std::unique_ptr<T> (`dispatch
+T::f`). The object is made where the std::polymorphic is constructed: of T
+without arguments, of U from `std::in_place_type<U>` or from a value of U.
+When U is derived from T, U shall be a polymorphic value (STN-69; for a T
+that is not polymorphic, a value type) whose copy constructor and those of
+its bases are not user-provided, since the owner copies the object as a U:
+`std::in_place_type<U>` of a polymorphic U that is not a polymorphic value
+shall be rejected where it is written, and a std::polymorphic<T> made of
+another U, also by std code (`v.emplace_back(std::in_place_type<U>)`), is
+an origin outside the owner model for STN-186, as a conversion from
+std::unique_ptr<U> is. Silver does not translate it yet.
 
 STN-182  Macros that are the same in every branch  [allows]
 A macro defined under a condition on the compiler (STN-131) does not reject

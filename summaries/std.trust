@@ -100,6 +100,10 @@ std::make_unique
 # it; the loan model follows that as for std::unique_ptr (STN-89).
 type std::indirect
 std::indirect::*
+# STN-197, [polymorphic]: as std::indirect, the object of a class derived
+# from T (a polymorphic value, STN-186), copied as that class.
+type std::polymorphic
+std::polymorphic::*
 # STN-88: delat ägande, bara läsning genom ägaren (LocalCheck sharedAccess).
 # Konstruktorer från en rå pekare och aliaskonstruktorn underkänns (STN-69),
 # liksom konvertering till en annan typ. libstdc++ har metoderna i baserna.

@@ -263,11 +263,12 @@ inline bool stdFlatContainer(const CXXRecordDecl* rd) {
           n == "_Flat_set_impl" || n == "_Flat_map_impl") &&
          inStd(*p) && p->getASTContext().getSourceManager().isInSystemHeader(p->getLocation());
 }
-// STN-196, [indirect]: std::indirect owns one object on the heap, but clang
-// does not mark it [[gsl::Owner]].
-inline bool stdIndirect(const CXXRecordDecl* rd) {
+// STN-196, STN-197, [indirect], [polymorphic]: std::indirect and
+// std::polymorphic own one object on the heap, but clang does not mark them
+// [[gsl::Owner]].
+inline bool stdValuelessOwner(const CXXRecordDecl* rd) {
   const CXXRecordDecl* p = patternOf(rd);
-  return p->getName() == "indirect" && inStd(*p) &&
+  return (p->getName() == "indirect" || p->getName() == "polymorphic") && inStd(*p) &&
          p->getASTContext().getSourceManager().isInSystemHeader(p->getLocation());
 }
 // [inplace.vector]: std::inplace_vector owns its elements, kept inside the
@@ -279,7 +280,7 @@ inline bool stdInplaceVector(const CXXRecordDecl* rd) {
 }
 inline bool isGslOwner(const CXXRecordDecl* rd) {
   return rd->hasAttr<OwnerAttr>() || patternOf(rd)->hasAttr<OwnerAttr>() || stdValarray(rd) || stdSharedPtr(rd) ||
-         stdFlatContainer(rd) || stdInplaceVector(rd) || stdIndirect(rd);
+         stdFlatContainer(rd) || stdInplaceVector(rd) || stdValuelessOwner(rd);
 }
 // [flat.map.overview]: flat_map's iterator (libstdc++:
 // _Flat_map_impl::_Iterator) is a position in the map, as a std::map

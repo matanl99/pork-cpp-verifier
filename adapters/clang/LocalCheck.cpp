@@ -126,11 +126,14 @@ bool isUniquePtrType(QualType t) {
   return rd != nullptr && rd->getSpecializedTemplate()->getQualifiedNameAsString() == "std::unique_ptr";
 }
 
-// STN-196: std::indirect, empty (valueless) only after a move from it.
-bool isIndirectType(QualType t) {
+// STN-196, STN-197: std::indirect and std::polymorphic, empty (valueless)
+// only after a move from them.
+bool isValuelessOwnerType(QualType t) {
   const auto* rd = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
       t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
-  return rd != nullptr && rd->getSpecializedTemplate()->getQualifiedNameAsString() == "std::indirect";
+  if (rd == nullptr) return false;
+  std::string n = rd->getSpecializedTemplate()->getQualifiedNameAsString();
+  return n == "std::indirect" || n == "std::polymorphic";
 }
 
 // STN-88: std-mallar med delat ägande (libstdc++ har baserna __shared_ptr och __weak_ptr).

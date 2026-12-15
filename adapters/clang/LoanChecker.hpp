@@ -314,7 +314,7 @@ class LoanChecker {
   bool nothingRequiredOf(const Expr* call, const FunctionDecl* fd, const Operand& o, std::size_t index,
                          const std::string& what, bool pointer);
   static bool isUniquePtr(QualType t);
-  static bool isIndirect(QualType t);
+  static bool isValuelessOwner(QualType t);
   bool containsUnique(QualType t);
   static bool stdOnly(QualType t);
   static bool emptyStdClass(QualType t);

@@ -732,7 +732,14 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
         for (const Operand& a : ops)
           if (!a.object && !operandLoanBearing(a)) args.push_back(&a);
         bool newEmpty = args.empty();
-        if (!newEmpty && isUniquePtr(el)) {
+        if (isValuelessOwner(el)) {
+          // STN-196, STN-197: every constructor makes the object (T() without
+          // arguments); only a copy or a move of one that may be valueless
+          // gives one, and an owner inside T may still be empty.
+          newEmpty = containsUnique(elementType(el));
+          for (const Operand* a : args)
+            if (isValuelessOwner(a->e->getType())) newEmpty = newEmpty || valueMaybeEmpty(a->e, s);
+        } else if (!newEmpty && isUniquePtr(el)) {
           for (const Operand* a : args) newEmpty = newEmpty || valueMaybeEmpty(a->e, s);
         } else if (!newEmpty) {
           newEmpty = args.size() != 1 ||

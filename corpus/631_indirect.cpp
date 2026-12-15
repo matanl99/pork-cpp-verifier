@@ -190,14 +190,23 @@ int in_vector() {
   return *v[0];
 }
 
-// Stricter than [indirect.ctor]: an element constructed without arguments
-// is taken as possibly valueless.
+// An element constructed without arguments owns a value-initialised object.
 // rules: STN-196, STN-89
-// expect: not-stone: loans: dereferences 'v[*]', which may be empty
+// expect: stone: assuming
 int in_vector_defaulted() {
   std::vector<std::indirect<int>> v;
   v.emplace_back();
   return *v[0];
+}
+
+// A copy of one that may be valueless may be valueless.
+// rules: STN-196, STN-89
+// expect: not-stone: loans: dereferences 'v[*]', which may be empty
+int in_vector_valueless(std::indirect<int> p) {
+  std::indirect<int> q = std::move(p);
+  std::vector<std::indirect<int>> v;
+  v.emplace_back(p);
+  return *v[0] + *q;
 }
 
 // The owned object's own owners are followed: Slot() leaves value empty.

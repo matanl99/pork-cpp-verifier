@@ -262,10 +262,10 @@ std::optional<LoanChecker::NullTest> LoanChecker::nullTest(const Expr* c) const 
       mc != nullptr && isa_and_nonnull<CXXConversionDecl>(mc->getMethodDecl()) &&
       isUniquePtr(mc->getImplicitObjectArgument()->IgnoreParenImpCasts()->getType()))
     return NullTest{mc->getImplicitObjectArgument(), true};
-  // STN-196: `p.valueless_after_move()` holds exactly when p is empty.
+  // STN-196, STN-197: `p.valueless_after_move()` holds exactly when p is empty.
   if (const auto* mc = dyn_cast<CXXMemberCallExpr>(c);
       mc != nullptr && mc->getMethodDecl() != nullptr && mc->getMethodDecl()->getName() == "valueless_after_move" &&
-      isIndirect(mc->getImplicitObjectArgument()->IgnoreParenImpCasts()->getType()))
+      isValuelessOwner(mc->getImplicitObjectArgument()->IgnoreParenImpCasts()->getType()))
     return NullTest{mc->getImplicitObjectArgument(), false};
   // STN-191: `p != e` of a permitted loop, p from the start of the same
   // elements: p is e only when the elements are empty, so p is no null

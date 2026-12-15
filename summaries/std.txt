@@ -227,6 +227,9 @@ owner std::__shared_ptr::swap std::shared_ptr::swap : default swaps
 # [indirect.swap]: swap(other) exchanges the states.
 owner std::indirect::operator* std::indirect::operator-> : access nonEmpty
 owner std::indirect::swap : default swaps
+# STN-197, [polymorphic.obs], [polymorphic.swap]: the same for std::polymorphic.
+owner std::polymorphic::operator* std::polymorphic::operator-> : access nonEmpty
+owner std::polymorphic::swap : default swaps
 # [sequence.reqmts], [vector.modifiers], [deque.modifiers]: emplace_back(args)
 # konstruerar elementet ur args (utan args värdeinitierat: en tom unique_ptr);
 # pop_back, pop_front och clear tar bort element, reserve och shrink_to_fit

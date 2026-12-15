@@ -72,7 +72,7 @@ using namespace clang;
 
 // From LocalCheck.cpp.
 bool isUniquePtrType(QualType t);
-bool isIndirectType(QualType t);
+bool isValuelessOwnerType(QualType t);
 bool isSharedOwnerType(QualType t);
 const Expr* sharedOwnerObject(const Expr* e);
 std::string niebloidName(const FunctionDecl& fd);

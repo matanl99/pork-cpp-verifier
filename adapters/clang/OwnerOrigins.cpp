@@ -18,8 +18,10 @@ const ClassTemplateSpecializationDecl* uniquePtrSpec(QualType t) {
       t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
   // STN-88: a std::shared_ptr<T> owns its object as well (its last owner
   // deletes it); its origins are T's, shared with std::unique_ptr<T>.
+  // STN-197: so does a std::polymorphic<T>, whose object it makes itself.
   if (spec == nullptr ||
-      (spec->getQualifiedNameAsString() != "std::unique_ptr" && spec->getQualifiedNameAsString() != "std::shared_ptr") ||
+      (spec->getQualifiedNameAsString() != "std::unique_ptr" && spec->getQualifiedNameAsString() != "std::shared_ptr" &&
+       spec->getQualifiedNameAsString() != "std::polymorphic") ||
       spec->getTemplateArgs().size() == 0 || spec->getTemplateArgs()[0].getKind() != TemplateArgument::Type)
     return nullptr;
   // a std::unique_ptr<T, Del> with a deleter of its own is another type
@@ -34,6 +36,39 @@ const ClassTemplateSpecializationDecl* uniquePtrSpec(QualType t) {
 
 QualType uniquePtrElement(const ClassTemplateSpecializationDecl& spec) {
   return spec.getTemplateArgs()[0].getAsType().getCanonicalType().getUnqualifiedType();
+}
+
+bool isPolymorphicOwner(const ClassTemplateSpecializationDecl& spec) {
+  return spec.getQualifiedNameAsString() == "std::polymorphic";
+}
+
+// STN-197: U in `std::in_place_type_t<U>`, or a null type.
+QualType inPlaceType(QualType t) {
+  const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
+      t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
+  if (spec == nullptr || spec->getQualifiedNameAsString() != "std::in_place_type_t" ||
+      spec->getTemplateArgs().size() != 1 || spec->getTemplateArgs()[0].getKind() != TemplateArgument::Type)
+    return {};
+  return spec->getTemplateArgs()[0].getAsType().getCanonicalType().getUnqualifiedType();
+}
+
+// STN-197: the element types T of the std::polymorphic<T> inside t, through
+// the std class templates (what std code may construct one in).
+void collectPolymorphicTypes(QualType t, std::vector<QualType>& out, std::set<const CXXRecordDecl*>& seen) {
+  const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
+      t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
+  if (spec == nullptr || !seen.insert(spec).second || !spec->isInStdNamespace()) return;
+  if (spec->getQualifiedNameAsString() == "std::polymorphic" && spec->getTemplateArgs().size() > 0 &&
+      spec->getTemplateArgs()[0].getKind() == TemplateArgument::Type) {
+    out.push_back(uniquePtrElement(*spec));
+    return;
+  }
+  for (const TemplateArgument& a : spec->getTemplateArgs().asArray()) {
+    if (a.getKind() == TemplateArgument::Type) collectPolymorphicTypes(a.getAsType(), out, seen);
+    if (a.getKind() == TemplateArgument::Pack)
+      for (const TemplateArgument& p : a.pack_elements())
+        if (p.getKind() == TemplateArgument::Type) collectPolymorphicTypes(p.getAsType(), out, seen);
+  }
 }
 
 }  // namespace
@@ -144,7 +179,10 @@ class OwnerOriginFinder : public DynamicRecursiveASTVisitor {
   }
 
   bool VisitCXXConstructExpr(CXXConstructExpr* e) override {
-    if (const auto* spec = uniquePtrSpec(e->getType()))
+    const auto* owner = uniquePtrSpec(e->getType());
+    if (owner != nullptr && isPolymorphicOwner(*owner))
+      polymorphicConstruct(*owner, *e);
+    else if (const auto* spec = owner)
       for (const Expr* a : e->arguments()) {
         // only the first argument is the object; a deleter given to a
         // std::shared_ptr (program code that ends the object) is an origin
@@ -219,6 +257,20 @@ class OwnerOriginFinder : public DynamicRecursiveASTVisitor {
       for (QualType t : types) collectOwnerTypes(t, ctx_, owned, seen, false);
     }
     if (owned.empty()) return;
+    // STN-197: a std::polymorphic<T> that std code constructs in place from
+    // the arguments (`v.emplace_back(std::in_place_type<D>)`, `o.emplace(D{})`).
+    std::vector<QualType> poly;
+    std::set<const CXXRecordDecl*> polySeen;
+    if (!object.isNull()) collectPolymorphicTypes(object, poly, polySeen);
+    if (const auto* md = dyn_cast<CXXMethodDecl>(fd)) collectPolymorphicTypes(ctx_.getCanonicalTagType(md->getParent()), poly, polySeen);
+    collectPolymorphicTypes(fd->getReturnType(), poly, polySeen);
+    for (QualType to : poly)
+      for (const Expr* a : args)
+        if (a != nullptr) {
+          QualType u = inPlaceType(a->getType());
+          if (u.isNull()) u = a->getType().getNonReferenceType().getCanonicalType().getUnqualifiedType();
+          madeFrom(to, u);
+        }
     // An operator called as a member has its object as the first argument.
     unsigned shift = isa<CXXMethodDecl>(fd) && !isa<CXXConstructorDecl>(fd) && args.size() == fd->getNumParams() + 1 ? 1 : 0;
     for (unsigned i = 0; i < args.size(); ++i) {
@@ -229,6 +281,57 @@ class OwnerOriginFinder : public DynamicRecursiveASTVisitor {
         else raw(p.to, "takes ownership of a raw pointer");
       }
     }
+  }
+
+  // STN-197: std::polymorphic<T> makes its object itself: of T without
+  // arguments, of U from `std::in_place_type<U>` or from a value of U (after
+  // `std::allocator_arg, a`); a copy or a move carries the object.
+  void polymorphicConstruct(const ClassTemplateSpecializationDecl& spec, const CXXConstructExpr& e) {
+    QualType to = uniquePtrElement(spec);
+    std::vector<const Expr*> args;
+    for (const Expr* a : e.arguments())
+      if (!isa<CXXDefaultArgExpr>(a)) args.push_back(a);
+    std::size_t i = 0;
+    if (i < args.size())
+      if (const CXXRecordDecl* rd = args[i]->getType().getNonReferenceType()->getAsCXXRecordDecl();
+          rd != nullptr && rd->getQualifiedNameAsString() == "std::allocator_arg_t")
+        i += 2;
+    if (i >= args.size()) return;  // T()
+    if (uniquePtrSpec(args[i]->getType()) != nullptr) return;  // a copy or a move: same type
+    QualType u = inPlaceType(args[i]->getType());
+    if (u.isNull()) u = args[i]->getType().getNonReferenceType().getCanonicalType().getUnqualifiedType();
+    madeFrom(to, u);
+  }
+
+  // an object of class u made for a std::polymorphic<to>, when u is a class
+  // derived from to: a polymorphic value (or, for a class that is not
+  // polymorphic, a value type) whose copy constructor (and its bases') is not
+  // user-provided, since the owner copies it as a u.
+  void madeFrom(QualType to, QualType u) {
+    const CXXRecordDecl* d = u->getAsCXXRecordDecl();
+    const CXXRecordDecl* b = to->getAsCXXRecordDecl();
+    if (d == nullptr || b == nullptr || !d->hasDefinition() || !b->hasDefinition() || ctx_.hasSameType(u, to)) return;
+    if (!d->getDefinition()->isDerivedFrom(b->getDefinition())) return;
+    std::string name = ownerTypeName(u, ctx_);
+    if (d->getDefinition()->isPolymorphic() ? !types_.polymorphicValue(u) : !types_.isValueType(u)) {
+      raw(to, "makes it own a " + name + ", not a polymorphic value");
+      return;
+    }
+    bool userCopy = false;
+    std::vector<const CXXRecordDecl*> todo{d->getDefinition()};
+    while (!todo.empty() && !userCopy) {
+      const CXXRecordDecl* c = todo.back();
+      todo.pop_back();
+      for (const CXXConstructorDecl* ctor : c->ctors()) userCopy = userCopy || (ctor->isCopyConstructor() && ctor->isUserProvided());
+      for (const CXXBaseSpecifier& s : c->bases())
+        if (const CXXRecordDecl* base = s.getType()->getAsCXXRecordDecl(); base != nullptr && base->hasDefinition())
+          todo.push_back(base->getDefinition());
+    }
+    if (userCopy) {
+      raw(to, "makes it own a " + name + ", whose copy constructor is user-provided");
+      return;
+    }
+    f_.ownerConversions.emplace(name, ownerTypeName(to, ctx_));
   }
 
   void raw(QualType to, std::string how) { f_.rawOwners.try_emplace(ownerTypeName(to, ctx_), std::move(how)); }

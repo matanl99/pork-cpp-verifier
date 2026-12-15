@@ -222,6 +222,18 @@ Reason Checker::expr(const Expr* e) {
     if (auto r = polymorphicCopy(*ce)) return r;
     if (auto r = polymorphicOwnerConversion(*ce)) return r;
   }
+  // STN-197: `std::in_place_type<U>` of a polymorphic class U makes a U
+  // (std::polymorphic, std::any): U must be a polymorphic value.
+  if (const auto* ip = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
+          e->getType().getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
+      ip != nullptr && ip->getQualifiedNameAsString() == "std::in_place_type_t" && ip->getTemplateArgs().size() == 1 &&
+      ip->getTemplateArgs()[0].getKind() == TemplateArgument::Type) {
+    QualType u = ip->getTemplateArgs()[0].getAsType();
+    if (const CXXRecordDecl* rd = u->getAsCXXRecordDecl();
+        rd != nullptr && rd->hasDefinition() && rd->getDefinition()->isPolymorphic() && !types_.polymorphicValue(u))
+      return "std::in_place_type<" + types_.typeName(u) + ">: " + types_.typeName(u) +
+             " is not a polymorphic value (value fields only, a virtual destructor or final, STN-197)";
+  }
   if (isa<IntegerLiteral, FloatingLiteral, CXXBoolLiteralExpr, CharacterLiteral,
           ImplicitValueInitExpr, CXXScalarValueInitExpr>(e))
     return std::nullopt;

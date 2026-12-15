@@ -1324,6 +1324,21 @@ class TypeRules {
       assumed_.insert("dispatch " + rd->getDestructor()->getQualifiedNameAsString());
       return std::nullopt;
     }
+    // STN-197: std::polymorphic<B> (and its std::allocator<B>) for a
+    // polymorphic base B, as std::unique_ptr<B>: the object is of a class D
+    // derived from B, destroyed and copied as a D.
+    if (tmpl == "std::polymorphic") {
+      QualType b = a.getAsType();
+      if (const auto* al = dyn_cast_or_null<ClassTemplateSpecializationDecl>(b->getAsCXXRecordDecl());
+          al != nullptr && al->getQualifiedNameAsString() == "std::allocator" && al->getTemplateArgs().size() == 1 &&
+          al->getTemplateArgs()[0].getKind() == TemplateArgument::Type)
+        b = al->getTemplateArgs()[0].getAsType();
+      if (polymorphicBase(b)) {
+        const CXXRecordDecl* rd = b->getAsCXXRecordDecl()->getDefinition();
+        assumed_.insert("dispatch " + rd->getDestructor()->getQualifiedNameAsString());
+        return std::nullopt;
+      }
+    }
     // STN-160: en observerande pekare (lånevärde, STN-39/112) som element i
     // en betrodd std-mall (`std::vector<const Pass*>`): lånen och null följer
     // lånemodellen, som för en behållare av vyer (STN-93).
