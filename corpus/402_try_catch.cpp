@@ -188,13 +188,13 @@ int rethrow(const std::string& s) {
     throw;
   }
 }
-// Function-try-block.
+// Function-try-block: a try block around the body, the handler sees the parameters.
 // rules: STN-175
-// expect: not-stone: a function-try-block (STN-175: only a try block in the body)
-int function_try(const std::string& s) try {
+// expect: stone: assuming
+int function_try(const std::string& s, int fallback) try {
   return parse(s);
 } catch (...) {
-  return -1;
+  return fallback;
 }
 
 
@@ -386,3 +386,34 @@ int other_assigned(int x) {
   }
   return v + w;
 }
+
+// ---- function-try-block (not of a constructor or destructor)
+
+// The handler runs with the state after a move in the try block.
+// rules: STN-175, STN-17
+// expect: not-stone: 's' is used after std::move(s)
+void function_try_moved(std::string s, std::vector<std::string>& out) try {
+  out.push_back(std::move(s));
+  static_cast<void>(parse(out.back()));
+} catch (...) {
+  out.push_back(s);
+}
+
+// Flowing off the handler is flowing off the function ([except.handle]).
+// rules: STN-175
+// expect: not-stone: the end of the function can be reached without a return
+int function_try_falls_off(const std::string& s) try {
+  return parse(s);
+} catch (...) {
+  static_cast<void>(s);
+}
+
+// A constructor's handler rethrows when it ends: still rejected.
+struct FromText {
+  int value;
+  // rules: STN-175
+  // expect: not-stone: a function-try-block (STN-175: only a try block in the body)
+  explicit FromText(const std::string& s) try : value(parse(s)) {
+  } catch (...) {
+  }
+};

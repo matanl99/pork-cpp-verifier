@@ -231,10 +231,19 @@ std::expected<CFunction, std::string> Translator::run() {
   // Testramen är klar; gränser efter det gäller kropp och kontrakt.
   out_.harnessBounded = inputBounds_ > 0;
   const unsigned harnessBounds = inputBounds_;
+  // STN-175: a function-try-block (not of a constructor or destructor) is a
+  // try block around the body, with no contract at its start.
+  const auto* fnTry = dyn_cast_or_null<CXXTryStmt>(fd_.getBody());
   const auto* body = dyn_cast_or_null<CompoundStmt>(fd_.getBody());
-  if (body == nullptr) return fail("function body is not a block");
-  auto it = body->body_begin();
-  for (; it != body->body_end(); ++it) {
+  if (body == nullptr && fnTry == nullptr) return fail("function body is not a block");
+  std::vector<const Stmt*> stmts;
+  if (body != nullptr) stmts.assign(body->body_begin(), body->body_end());
+  else stmts.push_back(fnTry);
+  SourceLocation bodyEnd = body != nullptr
+                               ? body->getRBracLoc()
+                               : fnTry->getHandler(fnTry->getNumHandlers() - 1)->getHandlerBlock()->getEndLoc();
+  auto it = stmts.begin();
+  for (; body != nullptr && it != stmts.end(); ++it) {
     if (const Expr* cond = preCondition(*it)) {
       inContract_ = true;
       auto c = expr(cond);
@@ -406,7 +415,7 @@ std::expected<CFunction, std::string> Translator::run() {
     rest += inits;
   }
   scopes_.emplace_back();  // SLV-74: funktionskroppens lokaler
-  for (; it != body->body_end(); ++it) {
+  for (; it != stmts.end(); ++it) {
     directChild_ = withoutHints(*it);
     TRY(s, stmt(*it));
     rest += reached(*it) + s;
@@ -414,7 +423,7 @@ std::expected<CFunction, std::string> Translator::run() {
   rest += destroyFrom(0);  // slutet av en void-funktion (efter return: död C)
   scopes_.pop_back();
   if (!postCheck_.empty() && fd_.getReturnType()->isVoidType())
-    rest += lineOf(body->getRBracLoc()) + postCheck_ + "\n";  // slutet av en void-funktion
+    rest += lineOf(bodyEnd) + postCheck_ + "\n";  // slutet av en void-funktion
   rest = old + rest;
   postCheck_.clear();
   for (const std::string& m : issuedMarks_) {

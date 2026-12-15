@@ -482,7 +482,8 @@ cyl_bessel_jf) checks the domain of libstdc++ (`std::cyl_bessel_j throws
 std::domain_error: nu < 0 or x < 0`); the other special math functions have
 no contract yet.
 
-A try block (STN-175) shall be translated with its handlers. A throw
+A try block (STN-175) shall be translated with its handlers, also a
+function-try-block, as a try block around the body. A throw
 statement in the body whose object is constructed quietly (below), and a std
 call that throws (`at` of vector, string, string_view, array and map:
 std::out_of_range; std::cyl_bessel_j: std::domain_error), shall leave for

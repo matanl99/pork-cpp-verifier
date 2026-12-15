@@ -313,7 +313,16 @@ std::set<const FieldDecl*> Checker::bodyFills(const CXXConstructorDecl& ctor) co
 }
 
 Reason Checker::body(const Stmt* s, const FunctionDecl* fd) {
-  if (isa_and_nonnull<CXXTryStmt>(s)) return std::string("a function-try-block (STN-175: only a try block in the body)");
+  // A function-try-block of a function that is not a constructor or a
+  // destructor is a try block around the body ([except.pre]/4,
+  // [except.handle]/16): its handlers see the parameters, and flowing off
+  // one is flowing off the function. A constructor's or destructor's
+  // handler rethrows: rejected.
+  if (const auto* ts = dyn_cast_or_null<CXXTryStmt>(s)) {
+    if (fd == nullptr || isa<CXXConstructorDecl, CXXDestructorDecl>(fd))
+      return std::string("a function-try-block (STN-175: only a try block in the body)");
+    return stmt(ts);
+  }
   const auto* cs = dyn_cast_or_null<CompoundStmt>(s);
   if (cs == nullptr) return stmt(s);
   auto it = cs->body_begin();

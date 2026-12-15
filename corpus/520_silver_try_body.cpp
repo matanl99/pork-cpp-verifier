@@ -162,3 +162,21 @@ unsigned ratio(unsigned a, unsigned b) {
     return 0;
   }
 }
+
+// A function-try-block (STN-175) is a try block around the body: at()
+// leaves for its handler, which sees the parameters.
+// rules: SLV-43, STN-175
+// expect: silver: assuming
+int element_or(const std::vector<int>& v, std::size_t i, int fallback) try {
+  return v.at(i);
+} catch (const std::out_of_range&) {
+  return fallback;
+}
+
+// rules: SLV-43, STN-175
+// expect: stone: not silver: division by zero
+int element_ratio(const std::vector<int>& v, int d) try {
+  return v.at(0) % 2 + 10 / d;
+} catch (...) {
+  return 0;
+}

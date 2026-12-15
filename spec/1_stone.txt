@@ -3914,16 +3914,22 @@ analysed sources overrides one of them (the program's own category); without
 such a class it is allowed. value() and the conversion to bool call nothing.
 
 STN-175  Try and catch  [allows]
-A try block (not a function-try-block, nor one around a constructor's
-member initializers) shall be allowed when each handler is `catch (...)` or
+A try block (not one around a constructor's member initializers) shall be
+allowed when each handler is `catch (...)` or
 `catch (const E&)`, with or without a name, where E is std::exception, a
 type of <stdexcept> (STN-83), std::bad_alloc or an exception class of the
 program's own (STN-83); a handler for an own class may read its fields
 (`e.column`). A handler by value, by
-non-const reference or for any other type, a function-try-block and a
-rethrow (`throw;`) are rejected with a reason that names STN-175. The try
+non-const reference or for any other type, a function-try-block of a
+constructor or destructor and a rethrow (`throw;`) are rejected with a reason that names STN-175. The try
 block and the handlers are checked as any block; a handler may leave by
 return, by falling through, by break or continue, or by a throw of STN-83.
+A function-try-block of a function that is not a constructor or a
+destructor is such a try block around the body ([except.pre],
+[except.handle]: its handlers see the parameters, and flowing off one is
+flowing off the function); it has no contract at its start (PORK_PRE and
+the others stand at the start of a body). One of a constructor or a
+destructor rethrows when its handler ends, and is rejected.
 - Paths. An exception may leave the try block at every point in it, with
   the state there, and reach every handler. Every analysis that follows the
   control-flow graph shall include these paths: the state at a handler is
