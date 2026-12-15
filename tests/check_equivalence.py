@@ -316,7 +316,13 @@ def trusted_calls(c_text):
         if not re.search(r"^[^\n#;]*\b" + name + r"\([^;{}]*\)\n\{", c_text, re.M):
             declared.append(name)
     bodies = "\n".join(function_bodies(c_text))
-    return [name for name in dict.fromkeys(declared) if re.search(r"\b" + name + r"\s*\(", bodies)]
+    # A trusted function may be called through a name of its own:
+    # `#define f_outside_20c67f6a outside__int`.
+    aliases = {}
+    for a, b in re.findall(r"^#define (\w+) (\w+)\s*$", c_text, re.M):
+        aliases.setdefault(b, []).append(a)
+    return [name for name in dict.fromkeys(declared)
+            if any(re.search(r"\b" + n + r"\s*\(", bodies) for n in [name, *aliases.get(name, [])])]
 
 
 def cpp_name(c_function):

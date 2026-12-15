@@ -8,6 +8,7 @@
     path) is not compared, and an equality no path reaches is vacuous;
   - twice_clamped calls clamp_to_ten through its contract: trusted, not
     compared; clamp_to_ten itself is compared;
+  - use_outside calls a trusted function through a macro: trusted;
   - a source that does not compile is an error, with exit status 2, as is a
     run in which nothing was compared;
   - natively (check_native.py, gcc and g++): plus_one is the same for every
@@ -63,12 +64,14 @@ def main():
 
     work = Path(tempfile.mkdtemp(prefix="pork-eq-self-"))
     try:
-        status, out = run(pork, work / "a", DATA / "plus_one.cpp", DATA / "contract.cpp")
+        status, out = run(pork, work / "a", DATA / "plus_one.cpp", DATA / "contract.cpp", DATA / "trusted.cpp")
         expect(re.search(r"^equal\s+plus_one\.cpp: plus_one$", out, re.M), "plus_one is equal", out)
         expect(re.search(r"^equal\s+contract\.cpp: clamp_to_ten$", out, re.M), "clamp_to_ten is equal", out)
         expect(re.search(r"^trusted\s+contract\.cpp: twice_clamped\b", out, re.M)
                and not re.search(r"^(?:equal|DIFFERENT)\s+contract\.cpp: twice_clamped", out, re.M),
                "twice_clamped is trusted (contract), not compared", out)
+        expect(re.search(r"^trusted\s+trusted\.cpp: use_outside\s+\(calls trusted functions \(contracts\): outside__",
+                         out, re.M), "use_outside calls a trusted function through its macro: trusted", out)
         expect("__VERIFIER_nondet" not in re.sub(r".*twice_clamped.*", "", out),
                "inputs made by pork_harness do not make a function trusted", out)
         m = re.search(r"^summary: compared (\d+)", out, re.M)
