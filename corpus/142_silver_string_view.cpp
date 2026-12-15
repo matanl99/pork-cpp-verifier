@@ -200,6 +200,62 @@ int grow_while_iterating(std::string& s) {
   return n;
 }
 
+// SLV-45: std::string_view(p) from a `const char*` ([string.view.cons]):
+// p is not null and points at a C string. In the proof of the function, a
+// `const char*` parameter that it views is a C string of at most N
+// characters, or null; the length is counted up to the capacity.
+// rules: SLV-45
+// expect: stone: not silver: precondition of 'std::string_view::basic_string_view': s != nullptr
+std::size_t c_string_unchecked(const char* p) {
+  const std::string_view s{p};
+  return s.size();
+}
+
+// rules: SLV-45
+// expect: silver: assuming
+std::size_t c_string_length(const char* p) {
+  if (p == nullptr) return 0;
+  const std::string_view s{p};
+  return s.size();
+}
+
+// rules: SLV-45
+// expect: silver: assuming
+char c_string_first(const char* p) {
+  if (p == nullptr) return 0;
+  const std::string_view s{p};
+  return s.empty() ? '-' : s[0];
+}
+
+// rules: SLV-45
+// expect: silver: assuming
+std::size_t c_string_literal() { return c_string_length("ab"); }
+
+// A single char is a C string only when it is '\0'.
+// rules: SLV-45
+// expect: stone: not silver: dereference failure: pointer outside object bounds
+// expect[esbmc]: stone: not silver: dereference failure: Access to object out of bounds
+std::size_t c_string_one_char() {
+  const char c = 'x';
+  return c_string_length(&c);
+}
+
+// rules: SLV-45
+// expect: silver: assuming
+std::size_t c_string_empty() {
+  const char c = 0;
+  return c_string_length(&c);
+}
+
+// The length is at most N - 1 here (the capacity is N, with the '\0').
+// rules: SLV-45
+// expect: stone: not silver: division by zero
+int c_string_wrong(const char* p) {
+  if (p == nullptr) return 0;
+  const std::string_view s{p};
+  return 10 / static_cast<int>(s.size() - 2);
+}
+
 #ifdef PORK_RUN
 #include <pork/run.hpp>
 PORK_RUN_CASES(
@@ -220,6 +276,13 @@ PORK_RUN_CASES(
     {"borrow", [] { std::string s = "abc"; return borrow(s) == "abc" ? 0 : 1; }},
     {"view_of_const_ref", [] { return view_of_const_ref("abc") == 6 ? 0 : 1; }},
     {"caller", [] { return caller(); }},
+    {"c_string_unchecked", [] { return static_cast<int>(c_string_unchecked(nullptr)); }},
+    {"c_string_length", [] { return c_string_length("abc") == 3 && c_string_length(nullptr) == 0 ? 0 : 1; }},
+    {"c_string_first", [] { return c_string_first("q") == 'q' && c_string_first("") == '-' ? 0 : 1; }},
+    {"c_string_literal", [] { return c_string_literal() == 2 ? 0 : 1; }},
+    {"c_string_one_char", [] { return static_cast<int>(c_string_one_char()); }},
+    {"c_string_empty", [] { return static_cast<int>(c_string_empty()); }},
+    {"c_string_wrong", [] { return c_string_wrong("ab"); }},
     {"checked_caller", [] { return checked_caller(); }},
     {"count_in_literal", [] { return count_in_literal() == 2 ? 0 : 1; }},
     {"prefix_length", [] { return prefix_length("abcdef") == 3 && prefix_length("a") == 1 ? 0 : 1; }},

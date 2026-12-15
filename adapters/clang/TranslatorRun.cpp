@@ -113,8 +113,21 @@ std::expected<CFunction, std::string> Translator::run() {
       add(pt + name);
       observing_.insert(p);
       std::string h = "pork_a" + std::to_string(i);
-      harness += "  " + ot + " " + h + "__obj = " + nondet(ot) + ";\n" + assumeValid(pointee, h + "__obj") + "  " +
-                 pt + h + " = &" + h + "__obj;\n";
+      if (cStringParameter(*p)) {
+        // SLV-45: a C string of at most N characters in an object of its
+        // own (the '\0' at index N at the latest), or null.
+        std::string wrap = "struct pork_arr_char_" + bound();
+        out_.decls.emplace_back(wrap, wrap + " {\n  char v[" + arrayCap() + "];\n};\n");
+        harness += "  " + wrap + " " + h + "__obj = " + nondet(wrap) + ";\n  " + h + "__obj.v[" + inputBound() + " < " + arrayCap() +
+                   " ? " + inputBound() + " : " + arrayCap() + " - 1] = 0;\n  " + pt + h + " = " + h + "__obj.v;\n";
+        out_.assumptions.insert("const char* parameter a C string of size <= " +
+                                std::to_string(std::min<unsigned>(options_.vectorBound, capacity() - 1)));
+        out_.bounded = true;
+        otherBound_ = true;
+      } else {
+        harness += "  " + ot + " " + h + "__obj = " + nondet(ot) + ";\n" + assumeValid(pointee, h + "__obj") + "  " +
+                   pt + h + " = &" + h + "__obj;\n";
+      }
       if (!nonNullParams_.contains(i)) harness += "  if (" + nondet("_Bool") + ") " + h + " = 0;\n";
       harnessArgs.push_back(h);
       continue;

@@ -113,7 +113,52 @@ Text Translator::viewConstruct(const CXXConstructExpr& c) {
   if (c.getNumArgs() == 1 && ctor->getNumParams() == 1)
     if (const StringLiteral* lit = stringLiteralArg(c.getArg(0), ctor->getParamDecl(0)->getType()))
       return viewLiteral(c.getType(), *lit);
+  if (c.getNumArgs() == 1 && ctor->getNumParams() == 1 && cStringPointer(ctor->getParamDecl(0)->getType()))
+    return viewFromCString(c.getType(), c.getArg(0));
   return fail("constructor of std::string_view");
+}
+
+// `const char*`: the type of a C string ([string.view.cons]).
+bool Translator::cStringPointer(QualType t) const {
+  if (!t->isPointerType()) return false;
+  QualType pointee = t->getPointeeType();
+  return pointee.isConstQualified() && ctx_.hasSameType(pointee.getUnqualifiedType(), ctx_.CharTy);
+}
+
+// std::string_view(p) with p a `const char*` ([string.view.cons]): the
+// precondition is that [p, p + traits::length(p)) is a valid range, so p is
+// not null and its characters up to the first '\0' are in its object. The
+// length is counted up to the capacity: a read past the object is a finding
+// (no '\0' in it), a longer string as well (raise --vector-growth).
+Text Translator::viewFromCString(QualType viewType, const Expr* arg) {
+  TRY(vt, cType(viewType));
+  TRY(p, expr(arg));
+  std::string k = std::to_string(++loops_);
+  std::string q = "pork_cs" + k, n = "pork_cn" + k;
+  return "({ const char *" + q + " = " + p + "; __CPROVER_assert(" + q + " != 0, " +
+         quoted(viewMessage("basic_string_view", "s != nullptr")) + "); unsigned long " + n + " = 0; while (" + n +
+         " < " + arrayCap() + " && " + q + "[" + n + "] != 0) ++" + n + "; __CPROVER_assert(" + n + " < " + arrayCap() +
+         ", " + quoted("std::string_view longer than " + std::to_string(capacity() - 1) +
+                       " characters (raise --vector-growth)") +
+         "); (" + vt + "){" + n + ", " + q + "}; })";
+}
+
+// SLV-45: is the `const char*` parameter p the argument of a
+// std::string_view(const char*) constructor in the body? Then the harness
+// gives it a C string.
+bool Translator::cStringParameter(const ParmVarDecl& p) const {
+  if (!cStringPointer(p.getType()) || fd_.getBody() == nullptr) return false;
+  bool found = false;
+  std::function<void(const Stmt*)> scan = [&](const Stmt* s) {
+    if (s == nullptr || found) return;
+    if (const auto* c = dyn_cast<CXXConstructExpr>(s); c != nullptr && c->getNumArgs() == 1 &&
+                                                       viewSpec(c->getType()) != nullptr)
+      if (const auto* d = dyn_cast<DeclRefExpr>(c->getArg(0)->IgnoreParenImpCasts()); d != nullptr && d->getDecl() == &p)
+        found = true;
+    for (const Stmt* k : s->children()) scan(k);
+  };
+  scan(fd_.getBody());
+  return found;
 }
 
 // std::string(v): tecknen kopieras; längre än N är ett fynd (som +=).

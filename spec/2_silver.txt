@@ -276,6 +276,16 @@ path shall run size() times. std::string(v) shall copy the characters
 (longer than N + G is a finding). find, rfind, contains, starts_with,
 ends_with, <, <=, >, >= and compare are SLV-54, <=> is SLV-60. Other
 members (data, copy, ...) are not translated yet.
+std::string_view(p) with p a `const char*` ([string.view.cons]: [p, p +
+traits::length(p)) a valid range) shall check `p != nullptr`
+(`precondition of 'std::string_view::basic_string_view': s != nullptr`)
+and count the length up to the first '\0', reading p[0], p[1], ... in p's
+object (a read past it is a finding: no '\0' in it); a string of the
+capacity N + G or longer is a finding (raise --vector-growth). In the proof
+of a function, a `const char*` parameter that is the argument of such a
+constructor in the body points at a C string of its own, of at most N
+characters (N + G - 1 when that is smaller), or is null, with the
+assumption `const char* parameter a C string of size <= N`.
 A view, or a std::span of const elements, inside an input (an element of a
 std::vector or a std::span, a member of a std::pair, std::tuple or
 std::optional, a field of a class, also the value of a contract) shall
