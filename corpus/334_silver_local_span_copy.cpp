@@ -91,8 +91,7 @@ int default_index() {
 int assign_local(int a) {
   const int two[2] = {a, 1};
   const std::span<const int> t{two};
-  // expect-warning: the initialisation of 'u' has no effect
-  std::span<const int> u;
+  std::span<const int> u;  // a local view: no flow, so no warning (BRZ-3)
   u = t;
   return u[1];
 }
@@ -102,8 +101,7 @@ int assign_local(int a) {
 int assign_local_past(int a) {
   const int two[2] = {a, 1};
   const std::span<const int> t{two};
-  // expect-warning: the initialisation of 'u' has no effect
-  std::span<const int> u;
+  std::span<const int> u;  // a local view: no flow, so no warning (BRZ-3)
   u = t;
   return u[2];
 }

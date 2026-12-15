@@ -52,6 +52,7 @@ int reset_to_null(int k) {
 // rules: SLV-25
 // expect: stone: not silver: division by zero
 int set_from_null(int k) {
+  // expect-warning: the initialisation of 'j' has no effect
   Json j = nullptr;
   j = Json{k};
   return j.index() == 0 ? 0 : 10 / k;

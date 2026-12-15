@@ -59,6 +59,7 @@ void clear_nullopt(std::optional<int>& o) { o = std::nullopt; }
 
 // rules: SLV-23
 // expect: silver: assuming
+// expect-warning: the initialisation of 'o' has no effect
 int empty_then_set(int v) { std::optional<int> o; o = v; return *o; }
 
 // rules: SLV-23
