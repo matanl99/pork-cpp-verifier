@@ -168,6 +168,8 @@ SLV-32  Leading asserts are preconditions
 An assert before any other statement than PORK_PRE/PORK_POST (STN-49) shall
 be a precondition, like PORK_PRE (as GNAT's pragma Precondition at the start
 of a body): `precondition of 'f': assert(c)` at the call.
+For a class with a conversion to bool (`assert(o)` on a std::optional,
+std::unique_ptr or an own type), the condition is that conversion.
 
 SLV-33  Other asserts are checks
 Any other assert shall be proved to hold, like SPARK's pragma Assert:

@@ -70,6 +70,41 @@ inline const clang::Expr* firstArgumentExpr(const clang::Stmt* s, const clang::S
   return nullptr;
 }
 
+// Whether `x` reaches `arg` through only parentheses and implicit casts.
+inline bool reachesThroughImplicit(const clang::Expr* x, const clang::Expr* arg) {
+  using namespace clang;
+  while (x != nullptr) {
+    if (x == arg) return true;
+    if (const auto* p = dyn_cast<ParenExpr>(x))
+      x = p->getSubExpr();
+    else if (const auto* c = dyn_cast<ImplicitCastExpr>(x))
+      x = c->getSubExpr();
+    else
+      return false;
+  }
+  return false;
+}
+
+// The conversion of `arg` to bool that the macro adds around it, for a class
+// with `operator bool` (std::optional, std::unique_ptr, an own type):
+// ImplicitCastExpr<UserDefinedConversion> over a call of the conversion
+// function whose object is `arg`. The parentheses and the cast are written in
+// the libc header, so `firstArgumentExpr` stops at `arg` itself, which is not
+// a condition in C.
+inline const clang::Expr* conversionToBool(const clang::Stmt* s, const clang::Expr* arg, const clang::CallExpr* fail) {
+  using namespace clang;
+  if (s == nullptr || s == fail || isa<UnaryExprOrTypeTraitExpr>(s)) return nullptr;
+  if (const auto* cast = dyn_cast<ImplicitCastExpr>(s); cast != nullptr && cast->getCastKind() == CK_UserDefinedConversion) {
+    const auto* call = dyn_cast<CXXMemberCallExpr>(cast->getSubExpr()->IgnoreParens());
+    if (call != nullptr && isa_and_nonnull<CXXConversionDecl>(call->getMethodDecl()) &&
+        call->getType()->isBooleanType() && reachesThroughImplicit(call->getImplicitObjectArgument(), arg))
+      return cast;
+  }
+  for (const Stmt* child : s->children())
+    if (const Expr* e = conversionToBool(child, arg, fail)) return e;
+  return nullptr;
+}
+
 }  // namespace detail
 
 // assert(...) med NDEBUG: ((void)0) från makrot assert (också genom ett
@@ -120,6 +155,7 @@ inline std::optional<AssertMacro> assertMacro(const clang::Stmt* s, const clang:
   if (!sm.isInSystemHeader(sm.getSpellingLoc(fail->getBeginLoc()))) return std::nullopt;
   const Expr* cond = detail::firstArgumentExpr(e, sm, fail);
   if (cond == nullptr) return std::nullopt;
+  if (const Expr* converted = detail::conversionToBool(e, cond, fail)) cond = converted;
   return AssertMacro{cond, *detail::assertFailText(*fail)};
 }
 
