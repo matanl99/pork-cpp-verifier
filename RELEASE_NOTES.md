@@ -5,6 +5,18 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ## Unreleased
 
+- `std::inplace_vector` (C++26) in Stone and Silver, as a sequence with a
+  fixed capacity (STN-195, SLV-147).
+- An element that std builds from arguments (`emplace_back(args...)`)
+  takes the emptiness of the constructors std actually runs, not of every
+  constructor of the class (STN-89).
+- A precondition that only the model's size bound rules out
+  (`PORK_PRE(v.size() >= 54)`) is proved in the model of any size when the
+  function fits it, and otherwise says that the bound is the reason
+  ("cannot hold within the model's bounds"), not that the preconditions
+  contradict each other (SLV-20, SLV-130).
+- A debug build no longer stops on an assertion for an operator called by
+  name, such as `operator<<(std::cout, "...")`.
 - In its own body, a function sees the target of an observing pointer
   field as distinct from its reference parameters and `*this`, as for a
   context reference: `b.Add()` writing through `b`'s pointer field no
