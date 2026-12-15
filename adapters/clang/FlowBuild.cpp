@@ -1027,7 +1027,7 @@ class Builder {
       for (unsigned i = 0; i < c->getNumArgs(); ++i) {
         const ParmVarDecl* p = i < c->getConstructor()->getNumParams() ? c->getConstructor()->getParamDecl(i) : nullptr;
         if (p != nullptr && p->getType()->isReferenceType() && !p->getType()->getPointeeType().isConstQualified() &&
-            !p->getType()->isRValueReferenceType()) {
+            !p->getType()->isRValueReferenceType() && !forwardedToValue(*c->getConstructor(), i)) {
           fail("constructor writes its argument");
           return {};
         }
@@ -1626,6 +1626,35 @@ class Builder {
   // range-for variables: Stone does not let the range change in the loop).
   static bool localView(const VarDecl& vd) {
     return vd.hasLocalStorage() && !vd.isImplicit() && !isa<ParmVarDecl>(vd) && holdsView(vd.getType());
+  }
+
+  // `std::pair<int, int> v{a, a}`: pair's converting constructor takes
+  // `U1&&`, a forwarding reference, which an lvalue makes `int&`. A value
+  // type of std (pair, tuple, optional, variant, expected) makes its own
+  // copy of such an argument ([pairs.pair], [tuple.cnstr], [optional.ctor],
+  // [variant.ctor], [expected.object.cons]): it reads it as `const U&`
+  // would. Not a type that holds a reference to it (std::reference_wrapper,
+  // a view), and not a constructor of the program.
+  static bool forwardedToValue(const CXXConstructorDecl& ctor, unsigned i) {
+    const CXXRecordDecl* rd = ctor.getParent();
+    if (!rd->isInStdNamespace() || rd->getIdentifier() == nullptr) return false;
+    llvm::StringRef n = rd->getName();
+    if (n != "pair" && n != "tuple" && n != "optional" && n != "variant" && n != "expected") return false;
+    const FunctionTemplateDecl* tmpl = ctor.getPrimaryTemplate();
+    const auto* pattern = tmpl != nullptr ? dyn_cast<CXXConstructorDecl>(tmpl->getTemplatedDecl()) : nullptr;
+    if (pattern == nullptr) return false;
+    // A pack (`UTypes&&... u`) expands to several parameters of the
+    // instantiation: the pattern's last parameter stands for the rest.
+    unsigned k = std::min(i, pattern->getNumParams() == 0 ? 0U : pattern->getNumParams() - 1);
+    if (k >= pattern->getNumParams()) return false;
+    const ParmVarDecl* pp = pattern->getParamDecl(k);
+    if (k < i && !pp->isParameterPack()) return false;
+    QualType t = pp->getType();
+    if (const auto* pe = t->getAs<PackExpansionType>()) t = pe->getPattern();
+    const auto* rr = t->getAs<RValueReferenceType>();
+    if (rr == nullptr || rr->getPointeeType().hasQualifiers()) return false;
+    const auto* parm = rr->getPointeeType()->getAs<TemplateTypeParmType>();
+    return parm != nullptr && parm->getDepth() == tmpl->getTemplateParameters()->getDepth();
   }
 
   static bool fileSystemOperation(const FunctionDecl& f) {

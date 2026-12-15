@@ -94,7 +94,11 @@ std::span<const T>); `std::transform(s.begin(), s.end(), s.begin(), f)` on
 a local s (writes s's elements); a defaulted or empty destructor whose
 bases and fields have trivial destructors or such ones (an empty flow); and
 the implicit base initializer of a base without fields whose constructor is
-trivial or defaulted.
+trivial or defaulted; a constructor of std::pair, std::tuple,
+std::optional, std::variant or std::expected whose parameter is a
+forwarding reference (`U&&`), given an lvalue (`std::pair<int, int> v{a,
+a}`): the object holds its own copy, so the argument is read, as by `const
+U&`.
 
 BRZ-4  Bronze is between Stone and Silver
 A Stone function whose requirements hold shall be reported as `bronze`
