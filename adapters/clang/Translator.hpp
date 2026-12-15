@@ -581,7 +581,12 @@ class Translator {
                                                                       bool scalar);
   std::string rangeHead(const AlgoRange& r, const std::string& n) const;
   std::string inRange(const AlgoRange& r, const std::string& i) const;
-  std::optional<std::expected<Iter, std::string>> copyLoop(const CallExpr& c);
+  std::optional<std::expected<Iter, std::string>> copyLoop(const CallExpr& c, bool indexOnly = false);
+  std::expected<AlgoRange, std::string> spanRange(const std::string& n, const Expr* span, bool scalar);
+  std::expected<AlgoRange, std::string> wholeRange(const std::string& n, const Expr* whole);
+  const Expr* spanBegin(const Expr* e) const;
+  bool spanIterator(QualType t) const;
+  bool discarded(const Expr& e);
   std::expected<Iter, std::string> copyFromArray(const Expr& a, const Expr* dFirst);
   std::optional<std::expected<Iter, std::string>> transformLoop(const CallExpr& c);
   std::optional<Text> algoCall(const CallExpr& c);

@@ -519,33 +519,143 @@ std::string Translator::inRange(const AlgoRange& r, const std::string& i) const 
   return i + " < " + r.l + " && " + i + " < " + sizeOf(r) + " && " + i + " < " + bound();
 }
 
+// SLV-95: the whole of a std::span, `s.begin(), s.end()` on one span
+// variable (wholeSpan): its model has the elements in `.data` and the size
+// in `.size`, as a sequence's.
+std::expected<Translator::AlgoRange, std::string> Translator::spanRange(const std::string& n, const Expr* span,
+                                                                      bool scalar) {
+  const auto* spec = silverSpanSpec(span->getType().getNonReferenceType());
+  if (spec == nullptr) return fail(n + " over this span (not translated yet)");
+  QualType et = spanElement(*spec).getCanonicalType();
+  if (!et->isScalarType() || (scalar && !et->isIntegralOrEnumerationType() && !et->isRealFloatingType()))
+    return fail(n + " with a non-scalar element type (not translated yet)");
+  TRY(o, expr(span));
+  TRY(ct, cType(et));
+  std::string k = std::to_string(++loops_);
+  AlgoRange r{{span, "0ul"}, {span, "(" + o + ").size"}, o, "pork_af" + k, "pork_al" + k, ct, nullptr};
+  r.element = et;
+  return r;
+}
+
+// The range of std::ranges::copy(r, out): a std::span or a sequence that is
+// a variable or field, all of it.
+std::expected<Translator::AlgoRange, std::string> Translator::wholeRange(const std::string& n, const Expr* whole) {
+  const Expr* w = strip(whole);
+  if (silverSpanSpec(w->getType().getNonReferenceType()) != nullptr && stablePath(w)) return spanRange(n, w, false);
+  const auto* spec = sequenceSpec(w->getType());
+  if (spec == nullptr || !stablePath(w)) return fail(n + " over this range (not translated yet)");
+  QualType et = optionalValue(*spec).getCanonicalType();
+  if (!et->isScalarType()) return fail(n + " with a non-scalar element type (not translated yet)");
+  TRY(o, expr(w));
+  TRY(ct, cType(et));
+  std::string k = std::to_string(++loops_);
+  return AlgoRange{{w, "0ul"}, {w, "(" + o + ").size"}, o, "pork_af" + k, "pork_al" + k, ct, spec};
+}
+
+// `s.begin()` on a std::span<T> (writable) that is a variable or field: the
+// span, otherwise nullptr.
+const Expr* Translator::spanBegin(const Expr* e) const {
+  for (;;) {
+    e = strip(e);
+    if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(e)) e = m->getSubExpr();
+    else if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(e)) e = b->getSubExpr();
+    else if (const auto* ce = dyn_cast<CXXConstructExpr>(e); ce != nullptr && ce->getNumArgs() == 1) e = ce->getArg(0);
+    else if (const auto* ic = dyn_cast<ImplicitCastExpr>(e); ic != nullptr && ic->getCastKind() == CK_NoOp) e = ic->getSubExpr();
+    else break;
+  }
+  const auto* mc = dyn_cast<CXXMemberCallExpr>(e);
+  if (mc == nullptr || mc->getNumArgs() != 0 || mc->getMethodDecl() == nullptr ||
+      memberName(*mc->getMethodDecl()) != "begin")
+    return nullptr;
+  const Expr* object = mc->getImplicitObjectArgument();
+  const auto* spec = silverSpanSpec(object->getType().getNonReferenceType());
+  if (spec == nullptr || !writableSpan(*spec) || !stablePath(object)) return nullptr;
+  return object;
+}
+
+// libstdc++'s iterator of a std::span: __normal_iterator<T*, span::__iter_tag>.
+bool Translator::spanIterator(QualType t) const {
+  const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
+      t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
+  if (spec == nullptr || spec->getSpecializedTemplate()->getQualifiedNameAsString() != "__gnu_cxx::__normal_iterator" ||
+      spec->getTemplateArgs().size() != 2 || spec->getTemplateArgs()[1].getKind() != TemplateArgument::Type)
+    return false;
+  const CXXRecordDecl* tag = spec->getTemplateArgs()[1].getAsType()->getAsCXXRecordDecl();
+  const auto* parent = tag != nullptr ? dyn_cast<ClassTemplateSpecializationDecl>(tag->getParent()) : nullptr;
+  return parent != nullptr && silverSpanSpec(ctx_.getCanonicalTagType(parent)) != nullptr;
+}
+
+// A call whose value is not used: an expression statement in a block.
+bool Translator::discarded(const Expr& e) {
+  DynTypedNodeList ps = ctx_.getParents(e);
+  if (ps.size() == 1)
+    if (const auto* w = ps[0].get<ExprWithCleanups>()) ps = ctx_.getParents(*w);
+  return ps.size() == 1 && ps[0].get<CompoundStmt>() != nullptr;
+}
+
 // std::copy(first, last, d_first): resultatet är d_first + (last - first).
-std::optional<std::expected<Translator::Iter, std::string>> Translator::copyLoop(const CallExpr& c) {
+// SLV-95: the source may be a whole std::span (`s.begin(), s.end()`) and
+// d_first `d.begin()` on a writable std::span; std::ranges::copy(r, out)
+// copies all of r, a span or a sequence, as a statement. With a span as
+// the destination only the index is given (indexOnly): no iterator into a
+// span is followed further.
+std::optional<std::expected<Translator::Iter, std::string>> Translator::copyLoop(const CallExpr& c, bool indexOnly) {
   const FunctionDecl* fd = c.getDirectCallee();
-  if (fd == nullptr || isa<CXXOperatorCallExpr>(c) || fd->getQualifiedNameAsString() != "std::copy") return std::nullopt;
-  const std::string n = "std::copy";
-  if (c.getNumArgs() != 3) return fail(n + " with these arguments (not translated yet)");
-  if (const Expr* a = wholeArray(c.getArg(0), c.getArg(1))) return copyFromArray(*a, c.getArg(2));
-  auto r = algoRange(n, c.getArg(0), c.getArg(1), false);
+  if (fd == nullptr) return std::nullopt;
+  std::string n = "std::copy";
+  const Expr* whole = nullptr;
+  if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(&c)) {
+    if (oc->getOperator() != OO_Call || fd->getQualifiedNameAsString() != "std::ranges::__copy_fn::operator()")
+      return std::nullopt;
+    n = "std::ranges::copy";
+    if (c.getNumArgs() != 3) return fail(n + " with these arguments (not translated yet)");
+    if (!indexOnly || !discarded(c)) return fail(n + " whose result is used (not translated yet)");
+    whole = c.getArg(1);
+  } else if (fd->getQualifiedNameAsString() != "std::copy") {
+    return std::nullopt;
+  } else if (c.getNumArgs() != 3) {
+    return fail(n + " with these arguments (not translated yet)");
+  }
+  const Expr* out = c.getArg(2);
+  if (whole == nullptr)
+    if (const Expr* a = wholeArray(c.getArg(0), c.getArg(1)); a != nullptr && spanBegin(out) == nullptr)
+      return copyFromArray(*a, out);
+  std::expected<AlgoRange, std::string> r = std::unexpected(std::string());
+  if (whole != nullptr) r = wholeRange(n, whole);
+  else if (const Expr* s = wholeSpan(c.getArg(0), c.getArg(1))) r = spanRange(n, s, false);
+  else r = algoRange(n, c.getArg(0), c.getArg(1), false);
   if (!r) return std::unexpected(r.error());
-  auto d = iterOf(c.getArg(2));
-  if (!d) return std::unexpected(n + ": " + d.error());
-  const auto* dspec = sequenceSpec(d->container->getType());
-  if (dspec == nullptr || !ctx_.hasSameType(optionalValue(*dspec).getCanonicalType(), optionalValue(*r->spec).getCanonicalType()))
+  Iter d;
+  QualType delement;
+  if (const Expr* s = spanBegin(out)) {
+    if (!indexOnly) return fail(n + " into a std::span, with the resulting iterator used (not translated yet)");
+    d = Iter{s, "0ul"};
+    delement = spanElement(*silverSpanSpec(s->getType().getNonReferenceType()));
+  } else {
+    auto it = iterOf(out);
+    if (!it) return std::unexpected(n + ": " + it.error());
+    const auto* dspec = sequenceSpec(it->container->getType());
+    if (dspec == nullptr) return fail(n + " into this container (not translated yet)");
+    d = *it;
+    delement = optionalValue(*dspec);
+  }
+  if (!ctx_.hasSameType(delement.getCanonicalType().getUnqualifiedType(),
+                        elementOf(*r).getCanonicalType().getUnqualifiedType()))
     return fail(n + " into another element type (not translated yet)");
-  TRY(dobj, expr(d->container));
+  TRY(dobj, expr(d.container));
   std::string k = std::to_string(loops_);
   std::string dd = "pork_ad" + k, i = "pork_ai" + k;
+  const std::string pre = "precondition of '" + n + "': ";
   std::string overlap = dobj == r->o ? "__CPROVER_assert(!(" + r->f + " <= " + dd + " && " + dd + " < " + r->l + "), " +
-                                           quoted("precondition of 'std::copy': d_first is not in [first, last)") + "); "
+                                           quoted(pre + "d_first is not in [first, last)") + "); "
                                      : "";
-  return Iter{d->container,
-              "({ " + rangeHead(*r, n) + "unsigned long " + dd + " = " + d->index + "; __CPROVER_assert(" + dd +
+  return Iter{d.container,
+              "({ " + rangeHead(*r, n) + "unsigned long " + dd + " = " + d.index + "; __CPROVER_assert(" + dd +
                   " <= " + dobj + ".size && " + r->l + " - " + r->f + " <= " + dobj + ".size - " + dd + ", " +
-                  quoted("precondition of 'std::copy': the destination holds [first, last)") + "); " + overlap +
+                  quoted(pre + "the destination holds [first, last)") + "); " + overlap +
                   "for (unsigned long " + i + " = " + r->f + "; " + inRange(*r, i) + " && " + dd + " + (" + i +
                   " - " + r->f + ") < " + dobj + ".size; ++" + i + ") " + dobj + ".data[" + dd + " + (" + i + " - " +
-                  r->f + ")] = " + r->o + ".data[" + i + "]; " + dd + " + (" + r->l + " - " + r->f + "); })"};
+                  r->f + ")] = " + r->o + r->data + "[" + i + "]; " + dd + " + (" + r->l + " - " + r->f + "); })"};
 }
 
 // SLV-95: std::copy(a.begin(), a.end(), d_first) with a a whole std::array:
@@ -682,6 +792,10 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
     TRY(ct, cType(et));
     std::string k = std::to_string(++loops_);
     r = AlgoRange{{whole, "0ul"}, {whole, "(" + o + ").size"}, o, "pork_af" + k, "pork_al" + k, ct, spec};
+  } else if (const Expr* s = wholeSpan(first, last)) {  // SLV-95: all of a std::span
+    auto sr = spanRange(n, s, n != "std::fill");
+    if (!sr) return Text(std::unexpected(sr.error()));
+    r = *sr;
   } else if (auto pr = positionRange(n, first, last, n != "std::fill")) {  // STN-191
     if (!*pr) return Text(std::unexpected(pr->error()));
     r = **pr;
@@ -1126,6 +1240,18 @@ std::optional<Text> Translator::iteratorCall(const CallExpr& c) {
   if (!involves && c.getNumArgs() >= 2 && c.getArg(0)->getType()->isPointerType() &&
       (array_positions::position(c.getArg(0), ctx_) || isArrayPosition(c.getArg(0))))  // and SLV-134
     if (auto r = algoCall(c)) return *r;
+  // SLV-95: std::copy, std::ranges::copy and the algorithms of algoCall
+  // over the whole of a std::span or into one.
+  if (!involves && std::ranges::any_of(c.arguments(), [&](const Expr* a) {
+        return spanIterator(a->getType()) || silverSpanSpec(a->getType().getNonReferenceType()) != nullptr;
+      })) {
+    if (auto r = copyLoop(c, true)) {
+      if (!*r) return Text(std::unexpected((*r).error()));
+      return Text((*r)->index);
+    }
+    if (std::ranges::any_of(c.arguments(), [&](const Expr* a) { return spanIterator(a->getType()); }))
+      if (auto r = algoCall(c)) return *r;
+  }
   if (!involves) return std::nullopt;
   const auto* oc = dyn_cast<CXXOperatorCallExpr>(&c);
   OverloadedOperatorKind op = oc != nullptr ? oc->getOperator() : OO_None;
@@ -1201,7 +1327,7 @@ std::optional<Text> Translator::iteratorCall(const CallExpr& c) {
       if (!*st) return Text(std::unexpected((*st).error()));
       return Text((*st)->index);
     }
-  if (auto r = copyLoop(c)) {
+  if (auto r = copyLoop(c, true)) {
     if (!*r) return Text(std::unexpected((*r).error()));
     return Text((*r)->index);
   }

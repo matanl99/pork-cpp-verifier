@@ -1149,6 +1149,19 @@ copied into a std::vector or std::string of the same element type: its N
 elements, with the check that the destination holds N elements from
 d_first. The array is another object than the destination (Stone), so
 there is no overlap to check.
+A std::span (SLV-26, SLV-129) takes part in the same way when the
+iterators are `s.begin(), s.end()` on one span variable, all of it: the
+source of std::copy, and the range of std::fill, std::reverse, std::sort
+and std::accumulate. `d.begin()` on a std::span<T> variable may be the
+destination of std::copy, from a span, a std::vector or a std::string.
+std::ranges::copy(r, out) with r a whole span or sequence that is a variable or
+field is std::copy(r.begin(), r.end(), out), as an expression statement
+only (its result, an in_out_result, is not translated). An iterator into a
+span is followed no further: the result of std::copy into a span, a span
+iterator in a variable, a step or a comparison of one stay
+`not supported`. Two spans the function receives do not overlap: Stone
+rejects the call that would make them (a std::span<T> borrows its source
+exclusively, STN-62).
 
 SLV-96  Local spans
 size(), empty(), front(), back(), operator[] and range-for on a local
