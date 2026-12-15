@@ -27,7 +27,7 @@ int optional_negated(std::optional<int> o) { assert(!o); return 0; }
 int optional_and(std::optional<int> o, int x) { assert(o && x > 0); return *o / x; }
 
 // rules: SLV-33
-// expect: stone: not silver: assertion 'e' at 901_silver_assert_conversion.cpp:31
+// expect: stone: not silver: assertion 'e' at 621_silver_assert_conversion.cpp:31
 int optional_check_fails(std::optional<int> o) { assert(o); std::optional<int> e; assert(e); return *o; }
 
 // rules: SLV-32
