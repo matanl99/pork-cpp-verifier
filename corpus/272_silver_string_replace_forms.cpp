@@ -6,6 +6,7 @@
 // pork-args: --silver --vector-growth=0
 // (--vector-growth=0: fallen prövar själva gränsen --vector-bound, SLV-85)
 #include <cassert>
+#include <cstddef>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -134,6 +135,75 @@ void wrong_count() {
   assert(s == "aXYd");
 }
 
+// The replacement from str.c_str() or str.data() of another string: (p)
+// takes the characters up to the first '\0', (p, n) the first n of
+// str[0], ..., str[size()], where str[size()] is '\0'.
+// rules: STN-150, SLV-82
+// expect: silver: assuming
+void c_str_whole() {
+  std::string t = "xy";
+  t.push_back('\0');
+  t.push_back('z');
+  std::string s = "abc";
+  s.replace(1, 1, t.c_str());
+  assert(s == "axyc");
+}
+
+// rules: STN-150, SLV-80, SLV-82
+// expect: silver: assuming
+void c_str_count() {
+  const std::string t = "xyz";
+  std::string s = "abcd";
+  s.replace(s.begin() + 1, s.begin() + 3, t.c_str(), 2);
+  assert(s == "axyd");
+}
+
+// rules: STN-150, SLV-82
+// expect: silver: assuming
+void data_with_nul() {
+  const std::string t = "xy";
+  std::string s = "a";
+  s.replace(0, 1, t.data(), t.size() + 1);
+  assert(s.size() == 3 && s[0] == 'x' && s[2] == '\0');
+}
+
+// rules: STN-150, SLV-82
+// expect: silver: assuming
+unsigned c_str_param(const std::string& t, std::size_t n) {
+  PORK_PRE(n <= t.size());
+  std::string s = "a";
+  s.replace(0, 1, t.c_str(), n);
+  return static_cast<unsigned>(s.size());
+}
+
+// rules: STN-150, SLV-82
+// expect: stone: not silver: precondition of 'std::string::replace': [s, s + n) is a valid range
+unsigned c_str_past_end() {
+  const std::string t = "xy";
+  std::string s = "ab";
+  s.replace(0, 1, t.c_str(), 4);
+  return static_cast<unsigned>(s.size());
+}
+
+// rules: STN-150, SLV-82
+// expect: stone: not silver: assertion 's == "axyc"'
+void c_str_wrong() {
+  std::string t = "xy";
+  t.push_back('\0');
+  std::string s = "abc";
+  s.replace(1, 1, t.c_str());
+  s.push_back('\0');
+  assert(s == "axyc");
+}
+
+// A pointer into the string itself is rejected by Stone (STN-150).
+// rules: STN-150
+// expect: not-stone: loans: operands 's' and 's[*]' of the call to 'std::basic_string<char>::replace' may be the same object and one is changed
+void c_str_self() {
+  std::string s = "ab";
+  s.replace(0, 1, s.c_str());
+}
+
 #ifdef PORK_RUN
 #include <pork/run.hpp>
 PORK_RUN_CASES(
@@ -145,5 +215,9 @@ PORK_RUN_CASES(
     {"iter_iters", [] { iter_iters("xyz"); return 0; }},
     {"iter_vector", [] { iter_vector({'x', 'y', 'z'}); return 0; }},
     {"pos_literal_n", [] { pos_literal_n(); return 0; }},
-    {"pos_view", [] { pos_view("xyz"); return 0; }})
+    {"pos_view", [] { pos_view("xyz"); return 0; }},
+    {"c_str_whole", [] { c_str_whole(); return 0; }},
+    {"c_str_count", [] { c_str_count(); return 0; }},
+    {"data_with_nul", [] { data_with_nul(); return 0; }},
+    {"c_str_param", [] { return c_str_param("xyz", 2) == 2u ? 0 : 1; }})
 #endif

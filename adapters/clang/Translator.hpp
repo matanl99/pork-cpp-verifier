@@ -442,6 +442,8 @@ class Translator {
   Text stringIterReplace(const CallExpr& c, const Expr* object, const ClassTemplateSpecializationDecl& spec);
   Text replacement(const ClassTemplateSpecializationDecl& spec, const CallExpr& c, unsigned from, unsigned to);
   Text literalPrefix(const ClassTemplateSpecializationDecl& spec, const StringLiteral& lit, const Expr* n);
+  const Expr* cStringOf(const Expr* e);
+  Text stringFromCString(const ClassTemplateSpecializationDecl& spec, const Expr* str, const Expr* n);
   Text iterString(const ClassTemplateSpecializationDecl& spec, const Expr* j1, const Expr* j2);
   Text stringCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first,
                   const ClassTemplateSpecializationDecl& spec);

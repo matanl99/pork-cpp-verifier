@@ -45,9 +45,9 @@ unsigned empty_range(const std::string& t) {
   return static_cast<unsigned>(s.size());
 }
 
-// Pekaren s i (i1, i2, s, n) är Stone men översätts inte.
-// rules: STN-150
-// expect: stone: not silver: cannot translate to C: std::string::replace with these arguments
+// The pointer t.c_str() in (i1, i2, s, n): 1 <= t.size() + 1 always holds (SLV-82).
+// rules: STN-150, SLV-82
+// expect: silver: assuming
 unsigned from_pointer(const std::string& t) {
   std::string s = "ab";
   s.replace(s.begin(), s.end(), t.c_str(), 1);

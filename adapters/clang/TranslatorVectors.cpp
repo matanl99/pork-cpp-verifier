@@ -555,6 +555,7 @@ Text Translator::replacement(const ClassTemplateSpecializationDecl& spec, const 
     if (isa<StringLiteral>(a->IgnoreParenImpCasts()) || stringSpec(a->getType()) != nullptr)
       return stringArg(spec, a);
     if (viewSpec(a->getType()) != nullptr) return stringFromView(ctx_.getCanonicalTagType(&spec), a);
+    if (const Expr* str = cStringOf(a)) return stringFromCString(spec, str, nullptr);
     if (const auto* sl = dyn_cast<CXXStdInitializerListExpr>(a->IgnoreImplicit())) {
       const auto* il = dyn_cast<InitListExpr>(sl->getSubExpr()->IgnoreImplicit());
       if (il == nullptr) return no;
@@ -570,7 +571,47 @@ Text Translator::replacement(const ClassTemplateSpecializationDecl& spec, const 
       lit != nullptr && b->getType()->isIntegerType() && !b->getType()->isAnyCharacterType())
     return literalPrefix(spec, *lit, b);
   if (iterSpec(a->getType()) != nullptr && iterSpec(b->getType()) != nullptr) return iterString(spec, a, b);
+  if (const Expr* str = cStringOf(a); str != nullptr && b->getType()->isIntegerType() && !b->getType()->isAnyCharacterType())
+    return stringFromCString(spec, str, b);
   return no;
+}
+
+// `str.c_str()` or `str.data()` of a std::string str: the string whose
+// array the pointer points at, else nullptr.
+const Expr* Translator::cStringOf(const Expr* e) {
+  const auto* mc = dyn_cast<CXXMemberCallExpr>(e->IgnoreParenImpCasts());
+  if (mc == nullptr || mc->getNumArgs() != 0 || mc->getMethodDecl() == nullptr) return nullptr;
+  std::string m = memberName(*mc->getMethodDecl());
+  if (m != "c_str" && m != "data") return nullptr;
+  const Expr* str = mc->getImplicitObjectArgument();
+  if (str == nullptr || stringSpec(str->getType()) == nullptr) return nullptr;
+  return str;
+}
+
+// The replacement from p = str.c_str() or str.data(), whose array is
+// str[0], ..., str[size()] with str[size()] == '\0' ([string.accessors]):
+// (p) takes the characters up to the first '\0' (traits::length(p)),
+// (p, n) the first n, with the precondition that [p, p + n) is a valid
+// range: n <= size() + 1. The value is taken before the change, so a
+// pointer into the string itself reads its old characters.
+Text Translator::stringFromCString(const ClassTemplateSpecializationDecl& spec, const Expr* str, const Expr* n) {
+  TRY(name, cType(ctx_.getCanonicalTagType(&spec)));
+  TRY(z, zero(ctx_.getCanonicalTagType(&spec)));
+  TRY(sx, expr(str));
+  std::string k = std::to_string(++loops_);
+  std::string s = "pork_cs" + k, t = "pork_ct" + k, i = "pork_ci" + k, m = "pork_cm" + k;
+  std::string head = "({ " + name + " " + s + " = " + sx + "; " + name + " " + t + " = " + z + "; ";
+  if (n == nullptr)
+    return head + "unsigned long " + i + " = 0; while (" + i + " < " + s + ".size && " + s + ".data[" + i +
+           "] != 0) { " + t + ".data[" + i + "] = " + s + ".data[" + i + "]; ++" + i + "; } " + t + ".size = " + i +
+           "; " + t + "; })";
+  TRY(nx, expr(n));
+  return head + "unsigned long " + m + " = (unsigned long)(" + nx + "); __CPROVER_assert(" + m + " <= " + s +
+         ".size + 1, " + quoted("precondition of 'std::string::replace': [s, s + n) is a valid range") +
+         "); __CPROVER_assert(" + m + " <= " + bound() + ", " + quoted(vectorGrowMessage("std::string")) +
+         "); for (unsigned long " + i + " = 0; " + i + " < " + m + " && " + i + " < " + bound() + "; ++" + i + ") " +
+         t + ".data[" + i + "] = " + i + " < " + s + ".size ? " + s + ".data[" + i + "] : 0; " + t + ".size = " + m +
+         " <= " + bound() + " ? " + m + " : 0ul; " + t + "; })";
 }
 
 // ("literal", n): de första n tecknen i literalens array, som slutar med
@@ -715,9 +756,10 @@ Text Translator::stringCall(const CallExpr& c, const CXXMethodDecl& md, const Ex
     return "({ unsigned long " + q + " = (unsigned long)(" + pos + "); __CPROVER_assert(" + q + " <= " + o +
            ".size, " + quoted("std::string::replace throws std::out_of_range: pos > size()") + "); " + rep + "; })";
   }
-  // SLV-82: replace(pos, count, "literal", n).
+  // SLV-82: replace(pos, count, "literal", n), and (pos, count, str.c_str(), n).
   if (member == "replace" && nargs == 4 && isInt(0) && isInt(1) &&
-      isa<StringLiteral>(c.getArg(first + 2)->IgnoreParenImpCasts()) && isInt(3) && !isChar(3)) {
+      (isa<StringLiteral>(c.getArg(first + 2)->IgnoreParenImpCasts()) || cStringOf(c.getArg(first + 2)) != nullptr) &&
+      isInt(3) && !isChar(3)) {
     if (!isPath(object)) return fail("std::string::replace on a temporary");
     TRY(pos, expr(c.getArg(first)));
     TRY(cnt, expr(c.getArg(first + 1)));
