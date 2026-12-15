@@ -3893,7 +3893,9 @@ return, by falling through, by break or continue, or by a throw of STN-83.
 - Locals without a value. A local declared without an initializer outside
   the try block and assigned in it may be read unassigned in a handler or
   after the try statement (an exception may come before the assignment); a
-  use there is rejected (STN-17).
+  use there is rejected (STN-17). It has a value when `v = e;` stands as a
+  whole statement before the try statement in the block that holds it, with
+  no label or case between them (a jump to one would skip the assignment).
 - The exception object. A named handler parameter `e` is the caught object,
   which lives until the handler ends ([except.throw]); `e` may only be used
   as `e.what()`, and what borrows from it shall not be used after the

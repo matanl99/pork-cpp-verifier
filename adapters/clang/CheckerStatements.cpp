@@ -548,6 +548,37 @@ Reason Checker::tryStmt(const CXXTryStmt& ts) {
   return std::nullopt;
 }
 
+// STN-175: `v = e;` as a whole statement in the block that holds the try
+// statement, before it, gives v a value on every path into the try block,
+// unless a label or a case between them lets a jump in skip the assignment.
+// Only that form: other ways of assigning before the try are not looked at.
+bool Checker::assignedBeforeTry(const CXXTryStmt& ts, const VarDecl& vd) const {
+  auto parents = const_cast<ASTContext&>(types_.context()).getParents(ts);
+  if (parents.size() != 1) return false;
+  const auto* block = parents[0].get<CompoundStmt>();
+  if (block == nullptr) return false;
+  std::function<bool(const Stmt*)> hasLabel = [&](const Stmt* x) {
+    if (x == nullptr) return false;
+    if (isa<LabelStmt>(x) || isa<SwitchCase>(x)) return true;
+    for (const Stmt* c : x->children())
+      if (hasLabel(c)) return true;
+    return false;
+  };
+  bool assigned = false;
+  for (const Stmt* s : block->body()) {
+    if (s == &ts) return assigned;
+    if (hasLabel(s)) {
+      assigned = false;  // a jump to the label skips what came before it
+      continue;
+    }
+    const auto* bo = dyn_cast<BinaryOperator>(s);
+    if (bo != nullptr && bo->getOpcode() == BO_Assign)
+      if (const auto* dr = dyn_cast<DeclRefExpr>(bo->getLHS()->IgnoreParens()); dr != nullptr && dr->getDecl() == &vd)
+        assigned = true;
+  }
+  return false;
+}
+
 // STN-17, STN-175: en lokal utan värde som tilldelas i try-blocket kan
 // vara otilldelad i hanteraren och efter try-satsen (ett undantag kan komma
 // före tilldelningen). Den får inte användas där.
@@ -566,6 +597,7 @@ Reason Checker::unassignedAcrossTry(const CXXTryStmt& ts) const {
     const SourceManager& sm = types_.context().getSourceManager();
     return !sm.isBeforeInTranslationUnit(vd->getLocation(), ts.getBeginLoc());
   });
+  std::erase_if(inTry, [&](const VarDecl* vd) { return assignedBeforeTry(ts, *vd); });
   if (inTry.empty() || analysed_ == nullptr || analysed_->getBody() == nullptr) return std::nullopt;
   const SourceManager& sm = types_.context().getSourceManager();
   std::optional<std::string> found;

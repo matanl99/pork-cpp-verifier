@@ -285,6 +285,7 @@ class Checker {
   std::optional<Reason> caughtWhat(const Expr* e);
   Reason tryStmt(const CXXTryStmt& ts);
   Reason unassignedAcrossTry(const CXXTryStmt& ts) const;
+  bool assignedBeforeTry(const CXXTryStmt& ts, const VarDecl& vd) const;
   static bool stdString(QualType t);
   Reason messageArgument(const CXXConstructorDecl& ctor, const Expr* arg, const std::string& type);
   Reason throwOwn(const CXXConstructExpr& ce, const CXXRecordDecl& rd);

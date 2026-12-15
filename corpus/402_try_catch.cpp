@@ -340,3 +340,49 @@ std::size_t local_dies_unused(const std::string& a, int x) {
   return w.size();
 }
 
+// v = 0; as a whole statement before the try, in the same block: v has a
+// value on every path into the try block.
+// rules: STN-175
+// expect: stone
+int assigned_by_statement(int x) {
+  int v;
+  v = 0;
+  try {
+    v = g(x);
+  } catch (...) {
+  }
+  return v;
+}
+// A case label between the assignment and the try: a jump to it skips
+// v = 0;, so v may be unassigned after the try.
+// rules: STN-175
+// expect: not-stone: local variable 'v' may be read before it is assigned
+int case_between(int x, int k) {
+  int v;
+  switch (k) {
+    case 0:;
+      v = 0;
+      [[fallthrough]];
+    case 1:;
+      try {
+        v = g(x);
+      } catch (...) {
+      }
+      return v;
+    default:
+      return 0;
+  }
+}
+// The assignment before the try is to another variable.
+// rules: STN-175
+// expect: not-stone: local variable 'v' may be read before it is assigned
+int other_assigned(int x) {
+  int v;
+  int w;
+  w = 0;
+  try {
+    v = g(x);
+  } catch (...) {
+  }
+  return v + w;
+}
