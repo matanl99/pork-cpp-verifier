@@ -6,8 +6,10 @@
     bit-exact and the difference confirmed by running them (gcc, g++);
   - the reachability version of a C program (its marker would end every
     path) is not compared, and an equality no path reaches is vacuous;
-  - twice_clamped calls clamp_to_ten through its contract: trusted, not
-    compared; clamp_to_ten itself is compared;
+  - twice_clamped calls clamp_to_ten through its contract: the comparison
+    calls the original there and is equal; three_of_one calls one, whose
+    postcondition does not hold, and is unproved-contract; a proven contract
+    (clamp_to_ten made silver here) that the original breaks is DIFFERENT;
   - use_outside calls a trusted function through a macro: trusted;
   - a source that does not compile is an error, with exit status 2, as is a
     run in which nothing was compared;
@@ -67,15 +69,38 @@ def main():
         status, out = run(pork, work / "a", DATA / "plus_one.cpp", DATA / "contract.cpp", DATA / "trusted.cpp")
         expect(re.search(r"^equal\s+plus_one\.cpp: plus_one$", out, re.M), "plus_one is equal", out)
         expect(re.search(r"^equal\s+contract\.cpp: clamp_to_ten$", out, re.M), "clamp_to_ten is equal", out)
-        expect(re.search(r"^trusted\s+contract\.cpp: twice_clamped\b", out, re.M)
-               and not re.search(r"^(?:equal|DIFFERENT)\s+contract\.cpp: twice_clamped", out, re.M),
-               "twice_clamped is trusted (contract), not compared", out)
+        expect(re.search(r"^equal\s+contract\.cpp: twice_clamped$", out, re.M),
+               "twice_clamped, through clamp_to_ten's contract, is equal", out)
+        expect(re.search(r"^unproved-contract\s+contract\.cpp: three_of_one\s+\(the original breaks the contract of "
+                         r"'one', which pork does not prove \(stone\)\)", out, re.M),
+               "three_of_one breaks one's unproven contract: unproved-contract", out)
         expect(re.search(r"^trusted\s+trusted\.cpp: use_outside\s+\(calls trusted functions \(contracts\): outside__",
                          out, re.M), "use_outside calls a trusted function through its macro: trusted", out)
-        expect("__VERIFIER_nondet" not in re.sub(r".*twice_clamped.*", "", out),
-               "inputs made by pork_harness do not make a function trusted", out)
+        expect("__VERIFIER_nondet" not in out, "inputs made by pork_harness do not make a function trusted", out)
         m = re.search(r"^summary: compared (\d+)", out, re.M)
-        expect(m and int(m.group(1)) >= 2 and status == 0, "summary counts the compared functions, exit 0", out)
+        expect(m and int(m.group(1)) >= 4 and status == 0, "summary counts the compared functions, exit 0", out)
+
+        # clamp_to_ten's stub, its postcondition narrowed to r <= 5 in the C
+        # program, with clamp_to_ten taken as silver: the original's 10 breaks
+        # a proven contract, a DIFFERENT.
+        opts = type("Opts", (), {"only": None, "unwind": 6, "timeout": 120})
+        for c_file in sorted((work / "a" / "contract" / "c").glob("silver_*.c")):
+            text = c_file.read_text()
+            if (".native" in c_file.name or ".contract" in c_file.name or "#define PORK_REACH_" in text
+                    or "f_twice_clamped_" not in text.split("void pork_harness")[-1]):
+                continue
+            narrowed = re.sub(r"\(pork_result <= 10\)", "(pork_result <= 5)", text)
+            if narrowed == text:
+                continue
+            mutant = c_file.with_name("narrow_" + c_file.name)
+            mutant.write_text(narrowed)
+            check_equivalence.VERDICTS["clamp_to_ten"] = "silver"
+            verdict, _, detail = check_equivalence.compare_c_file(mutant, DATA / "contract.cpp", opts)
+            expect(verdict == "DIFFERENT" and "'clamp_to_ten' is silver" in (detail or ""),
+                   "a proven contract the original breaks is DIFFERENT", f"{verdict}: {detail}")
+            break
+        else:
+            expect(False, "a C program of twice_clamped with clamp_to_ten's postcondition", out)
 
         expect(len(re.findall(r"^\w+\s+plus_one\.cpp: plus_one\b", out, re.M)) == 1,
                "plus_one is compared once (not its reachability version)", out)
@@ -105,9 +130,12 @@ def main():
         expect(changed > 0, "a C translation of plus_one to change")
 
         # Natively: the same C programs, built with gcc and run against g++.
-        status, out = run_native(pork, work / "n", DATA / "plus_one.cpp")
+        status, out = run_native(pork, work / "n", DATA / "plus_one.cpp", DATA / "contract.cpp")
         expect(re.search(r"^same\s+plus_one\.cpp: plus_one\s+\(2000 inputs", out, re.M) and status == 0,
                "natively, plus_one is the same for 2000 inputs", out)
+        expect(re.search(r"^same\s+contract\.cpp: twice_clamped\s", out, re.M)
+               and re.search(r"^unproved-contract\s+contract\.cpp: three_of_one\s", out, re.M),
+               "natively, twice_clamped is the same and three_of_one unproved-contract", out)
         for c_file in sorted((work / "n" / "plus_one" / "c").glob("silver_*.c")):
             text = c_file.read_text()
             if ".native" in c_file.name or "#define PORK_REACH_" in text or "(x + ((unsigned int)1))" not in text:

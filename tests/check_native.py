@@ -25,7 +25,12 @@ Outcomes per function:
               version passed
   no-input    every input was rejected (assumptions too narrow for random bytes)
   unbuilt     the driver does not build (types the conversion lacks, overloads)
-  trusted     as in check_equivalence.py: an abstraction, not compared
+  unproved-contract
+              the original breaks the contract of a function called through
+              it, and pork does not prove that contract (as pork says)
+  trusted     as in check_equivalence.py: an abstraction, not compared (a
+              function called through its contract is compared: the stub
+              calls the original and checks its values against the contract)
   error       pork wrote no C programs
 
 Usage:
@@ -347,13 +352,15 @@ def run(cmd, timeout):
         return None, "", "timeout"
 
 
-def build(c_file, src, c_text, contracts):
-    """(program, None) or (None, why)."""
+def build(c_file, src, c_text, contracts, stubs=()):
+    """(program, name, None) or (None, name, why). With stubs, c_file and
+    c_text are the copy whose contract stubs call the original
+    (check_equivalence.with_contracts)."""
     stem = c_file.with_suffix("")
     header = stem.with_suffix(".native.h")
     header.write_text(header_of(c_text))
     prelude = NATIVE_COMPAT.replace("PORK_FUZZ_H", str(FUZZ_H))
-    harness, name, why = eqv.make_harness(c_file, src, c_text, native=(prelude, header))
+    harness, name, why = eqv.make_harness(c_file, src, c_text, native=(prelude, header), stubs=stubs)
     if harness is None:
         return None, name, why
     cpp = stem.with_suffix(".native.cpp")
@@ -428,14 +435,15 @@ def main():
             continue
         contracts = src.with_suffix(".contracts.c") if src.with_suffix(".contracts.c").exists() else None
         for c_file in sorted(cdir.glob("*.c"), key=lambda p: (len(p.name), p.name)):
-            if ".native" in c_file.name:
+            if ".native" in c_file.name or c_file.name.endswith(".contract.c"):
                 continue
             c_text = c_file.read_text()
             h = eqv.HARNESS.search(c_text)
             t = eqv.TARGET.search(h.group(1)) if h else None
             if opts.only and (t is None or eqv.cpp_name(t.group(2)) != opts.only):
                 continue
-            exe, name, why = build(c_file, src, c_text, contracts)
+            c_file, c_text, stubs = eqv.through_originals(c_file)
+            exe, name, why = build(c_file, src, c_text, contracts, stubs)
             if name is None:
                 continue  # no function (the reachability version, a self-test of preconditions)
             if exe is None:
@@ -443,12 +451,13 @@ def main():
                 detail = why
             else:
                 verdict, detail = compare(exe, opts.samples, opts.seed, opts.replay)
+                verdict, name, detail = eqv.judge_contracts(verdict, name, detail, stubs, opts)
             counts[verdict] = counts.get(verdict, 0) + 1
             print(f"{verdict:9} {src.name}: {name}" + (f"  ({detail})" if verdict not in ("DIFFERENT",) else ""))
             if verdict == "DIFFERENT":
                 print("    " + detail.replace("\n", "\n    "))
             sys.stdout.flush()
-    compared = counts.get("same", 0) + counts.get("DIFFERENT", 0) + counts.get("crashed", 0)
+    compared = sum(counts.get(k, 0) for k in ("same", "DIFFERENT", "crashed", "unproved-contract"))
     print(f"summary: compared {compared}" + "".join(f", {k} {v}" for k, v in sorted(counts.items())))
     if opts.keep is None:
         shutil.rmtree(work, ignore_errors=True)

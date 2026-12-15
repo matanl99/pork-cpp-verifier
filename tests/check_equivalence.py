@@ -25,10 +25,16 @@ Resultat per funktion:
               går att läsa bitexakt, drivprogram som inte byggs, avvisat indata)
   crashed     ESBMC:s motexempel där originalet fallerar på riktigt (sanitizer,
               undantag) men C-versionen klarar sig
+  unproved-contract
+              originalets värde bryter kontraktet (eftervillkor, invariant)
+              hos en funktion som anropas genom det, och pork bevisar inte
+              det kontraktet (funktionen är inte silver): som porks besked
   bounded     en loop rullades inte ut helt (öka --unwind)
-  trusted     C-versionen anropar betrodda funktioner, eller egna genom
-              sitt kontrakt (PORK_POST: havoc + antaget eftervillkor): en
-              abstraktion, ingen jämförelse
+  trusted     C-versionen anropar betrodda funktioner (std, externa): en
+              abstraktion, ingen jämförelse. En egen funktion som anropas
+              genom sitt kontrakt (PORK_POST) jämförs däremot: stubben anropar
+              originalet, och originalets värden kontrolleras mot de
+              antaganden stubben gjorde
   esbmc       ESBMC larmar i originalet eller sin std-modell, inte i
               jämförelsen (t.ex. kopiering av std::optional<struct med
               struct-fält> gav "object out of bounds" med ESBMC 8.6)
@@ -74,6 +80,7 @@ COMPAT = r"""// pork: C-översättningen kompilerad som C++ (check_equivalence.p
 
 # Omvandling C-struktur -> C++-typ och jämförelse, styrd av C++-typen.
 CONVERT = r"""
+#include <cstdlib>
 #include <optional>
 #include <string>
 #include <tuple>
@@ -120,6 +127,7 @@ template <class F> decltype(auto) call(F f) { return f(); }
 // lästes med fel typ (float som int).
 template <class Cpp, class C> void fill(Cpp& out, const C& c);
 template <class C, class Cpp> bool eq(const C& c, const Cpp& x);
+template <class C, class Cpp> void back(C& out, const Cpp& x);
 
 template <class T> bool same(const T& a, const T& b) {
   if constexpr (std::is_floating_point_v<T>) return a == b || (a != a && b != b);
@@ -159,6 +167,26 @@ template <class Cpp, class C> void fill(Cpp& out, const C& c) {
     }
   } else {
     fill_struct(out, c);  // genererad per C-struktur
+  }
+}
+
+// Tillbaka C++ -> C (originalets resultat och T& vid ett kontraktsanrop).
+template <class C, class Cpp> void back(C& out, const Cpp& x) {
+  if constexpr (std::is_arithmetic_v<Cpp> || std::is_enum_v<Cpp>) {
+    out = static_cast<C>(x);
+  } else if constexpr (is_vector<Cpp>::value || is_string<Cpp>) {
+    if constexpr (std::is_array_v<decltype(out.data)>) {
+      if (x.size() > sizeof out.data / sizeof out.data[0]) __CPROVER_assume(0);
+    } else {
+      out.data = static_cast<decltype(out.data)>(malloc(x.size() * sizeof *out.data + 1));
+    }
+    out.size = x.size();
+    for (unsigned long i = 0; i < x.size(); ++i) back(out.data[i], x[i]);
+  } else if constexpr (is_optional<Cpp>::value) {
+    out.has = x.has_value();
+    if (x) back(out.v, *x);
+  } else {
+    back_struct(out, x);  // genererad per C-struktur
   }
 }
 
@@ -303,6 +331,133 @@ def function_bodies(c_text):
     return bodies
 
 
+def function_spans(c_text):
+    """(början, öppnande klammer, stängande klammer) för varje funktion i
+    C-programmet; början är där deklarationen börjar (efter föregående `;`,
+    `}` eller preprocessorrad)."""
+    spans, depth, start, open_at, i, n = [], 0, 0, None, 0, len(c_text)
+    while i < n:
+        ch = c_text[i]
+        if ch in "\"'":
+            j = i + 1
+            while j < n and c_text[j] != ch:
+                j += 2 if c_text[j] == "\\" else 1
+            i = j + 1
+            continue
+        if c_text.startswith("//", i) or (ch == "#" and (i == 0 or c_text[i - 1] == "\n")):
+            j = c_text.find("\n", i)
+            i = n if j < 0 else j + 1
+            if depth == 0:
+                start = i
+            continue
+        if ch == "{":
+            if depth == 0:
+                open_at = i
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                if re.search(r"\)\s*$", c_text[start:open_at]):
+                    spans.append((start, open_at, i))
+                start = i + 1
+        elif ch == ";" and depth == 0:
+            start = i + 1
+        i += 1
+    return spans
+
+
+# En kontraktsstubbe: förvillkor, ett godtyckligt resultat eller havoc av
+# T&-parametrar och *this, antagna eftervillkor och invarianter.
+STUB_LINE = re.compile(r"^\s*(?:#.*|\{|\}|__CPROVER_assert\(.*\);|__CPROVER_assume\((?P<post>.*)\);"
+                       r"|(?:struct\s+)?[\w ]+?\s+pork_(?:result|h\d+)\s*=\s*__VERIFIER_nondet_\w+\(\);"
+                       r"|\(\*\w+\)\s*=\s*pork_h\d+;|return pork_result;)?\s*$")
+
+
+def contract_stubs(c_text):
+    """Kontraktsstubbarna som kan ersättas av originalet: [(början, slut,
+    C-namn, C++-namn, returtyp, [(typ, namn)], ny kropp)]. Bara stubbar vars
+    parametrar är värden eller pekare (T&, *this)."""
+    out = []
+    for start, open_at, close in function_spans(c_text):
+        body = c_text[open_at + 1:close]
+        if "__VERIFIER_nondet_" not in body:
+            continue
+        head = "\n".join(l for l in c_text[start:open_at].splitlines() if not l.lstrip().startswith("#")).strip()
+        m = re.fullmatch(r"(?:static\s+)?(.*?)\b(f_\w+_[0-9a-f]{8})\(([^()]*)\)", head, re.S)
+        if not m or cpp_name(m.group(2)) is None or not all(STUB_LINE.match(l) for l in body.splitlines()):
+            continue
+        params = []
+        for p in filter(None, (x.strip() for x in m.group(3).split(","))):
+            if p == "void":
+                continue
+            pm = re.fullmatch(r"(.*?[\s*])(\w+)", p)
+            if not pm:
+                break
+            params.append((pm.group(1).strip(), pm.group(2)))
+        else:
+            ret = m.group(1).strip()
+            fn = m.group(2)
+            args = ", ".join(n for _, n in params)
+            new, called = [], False
+            for line in body.splitlines():
+                st = line.strip()
+                post = STUB_LINE.match(line).group("post")
+                if st.startswith("#") or st.startswith("__CPROVER_assert("):
+                    new.append(line)
+                elif "__VERIFIER_nondet_" in st and not called:
+                    new.append(f"  {ret} pork_result = pork_contract_{fn}({args});" if "pork_result" in st
+                               else f"  pork_contract_{fn}({args});")
+                    called = True
+                elif post is not None:
+                    new.append(f"  pork_eq_post_{fn}({post});")
+                elif st == "return pork_result;":
+                    new.append(line)
+            out.append((start, close + 1, fn, cpp_name(fn), ret, params, "\n".join(new)))
+    return out
+
+
+def with_contracts(c_text):
+    """C-programmet där varje kontraktsstubbe anropar originalet
+    (pork_contract_<f>, definierad i testramen) i stället för att ge ett
+    godtyckligt resultat, och kontrollerar originalets värden mot de
+    antaganden (eftervillkor, invarianter) stubben gjorde; och stubbarna."""
+    stubs = contract_stubs(c_text)
+    for start, end, fn, _, ret, params, body in reversed(stubs):
+        plist = ", ".join(f"{t} {n}" for t, n in params) or "void"
+        decl = f"\n{ret} pork_contract_{fn}({plist});\nvoid pork_eq_post_{fn}(int holds);\n"
+        open_at = c_text.index("{", c_text.index(fn + "(", start))
+        c_text = c_text[:start] + decl + c_text[start:open_at] + "{\n" + body + "\n}" + c_text[end:]
+    return c_text, stubs
+
+
+def contract_definitions(stubs):
+    """C++-definitionerna till with_contracts: argumenten fylls över till
+    originalets typer, originalet anropas, och resultatet och varje T&
+    (pekare i C) förs tillbaka."""
+    out = []
+    for _, _, fn, name, ret, params, _ in stubs:
+        plist = ", ".join(f"{t} {n}" for t, n in params) or "void"
+        lines = [f'extern "C" {ret} pork_contract_{fn}({plist}) {{', "  using namespace pork_eq;",
+                 f"  using Q = params<decltype(&{name})>;"]
+        for i, (t, n) in enumerate(params):
+            lines.append(f"  Q::arg<{i}> pork_c{i}{{}};")
+            lines.append(f"  fill(pork_c{i}, {'*' if t.endswith('*') else ''}{n});")
+        call = f"call({', '.join([f'&{name}'] + [f'pork_c{i}' for i in range(len(params))])})"
+        lines.append(f"  {call};" if ret == "void" else f"  auto pork_r = {call};")
+        for i, (t, n) in enumerate(params):
+            if t.endswith("*") and not t.startswith("const "):
+                lines.append(f"  back(*{n}, pork_c{i});")
+        if ret != "void":
+            lines.append(f"  {ret} pork_out{{}};")
+            lines.append("  back(pork_out, pork_r);")
+            lines.append("  return pork_out;")
+        lines.append("}")
+        lines.append(f'extern "C" void pork_eq_post_{fn}(int holds) {{\n'
+                     f'  PORK_EQ_ASSERT(holds, "pork-eq: the original breaks the contract of \'{name}\'");\n}}')
+        out.append("\n".join(lines))
+    return "\n".join(out) + "\n"
+
+
 def trusted_calls(c_text):
     """Funktioner som bara deklareras och som anropas i en översatt funktion
     (inte bara i pork_harness): ESBMC ger dem ett godtyckligt resultat, så
@@ -317,12 +472,14 @@ def trusted_calls(c_text):
             declared.append(name)
     bodies = "\n".join(function_bodies(c_text))
     # A trusted function may be called through a name of its own:
-    # `#define f_outside_20c67f6a outside__int`.
+    # `#define f_outside_20c67f6a outside__int`. pork_contract_* and
+    # pork_eq_post_* (with_contracts) are defined in the harness.
     aliases = {}
     for a, b in re.findall(r"^#define (\w+) (\w+)\s*$", c_text, re.M):
         aliases.setdefault(b, []).append(a)
     return [name for name in dict.fromkeys(declared)
-            if any(re.search(r"\b" + n + r"\s*\(", bodies) for n in [name, *aliases.get(name, [])])]
+            if any(re.search(r"\b" + n + r"\s*\(", bodies) for n in [name, *aliases.get(name, [])])
+            and not name.startswith(("pork_contract_", "pork_eq_post_"))]
 
 
 def cpp_name(c_function):
@@ -331,14 +488,16 @@ def cpp_name(c_function):
     return m.group(1).replace("__", "::") if m else None
 
 
-def make_harness(c_file, source, c_text, reach_end=False, native=None, raw=False):
+def make_harness(c_file, source, c_text, reach_end=False, native=None, raw=False, stubs=()):
     """C++-testramen, C++-namnet och varför ingen testram, för ett C-program.
     Med reach_end slutar main med ett larm, så att ESBMC visar att slutet nås.
     native: (förspann, header) för en körning med gcc och g++ (check_native.py):
     då inkluderas headern (C-programmet utan funktionskroppar) i stället för
     C-programmet, och jämförelsen blir funktionen pork_eq_sample().
     raw: varje indata kopieras byte för byte efter sitt nondet-anrop
-    (pork_raw_<namn>), så att ESBMC:s motexempel kan köras om bitexakt."""
+    (pork_raw_<namn>), så att ESBMC:s motexempel kan köras om bitexakt.
+    stubs: kontraktsstubbarna som with_contracts har ersatt med originalet
+    (c_file och c_text är då den omskrivna kopian)."""
     if re.search(r"^#define PORK_REACH_\w+", c_text, re.M):
         # Nåbarhetsversionen: dess `__CPROVER_assert(0, "pork: reached ...")`
         # blir ett antagande här, så varje väg tar slut och allt vore "equal".
@@ -375,6 +534,9 @@ def make_harness(c_file, source, c_text, reach_end=False, native=None, raw=False
                      f"template <class Cpp> bool eq_struct(const {sname}& c, const Cpp& x);\n")
         gen.append(f"template <class Cpp> void fill_struct(Cpp& out, const {sname}& c) {{\n{fills}}}\n")
         gen.append(f"template <class Cpp> bool eq_struct(const {sname}& c, const Cpp& x) {{ return {compares}; }}\n")
+        backs = "".join(f"  back(out.{f}, x.{f});\n" for f in fields)
+        decls.append(f"template <class Cpp> void back_struct({sname}& out, const Cpp& x);\n")
+        gen.append(f"template <class Cpp> void back_struct({sname}& out, const Cpp& x) {{\n{backs}}}\n")
     for vname, alts in variants:
         cases = "".join(f"  if (c.index == {i}ul) {{ std::remove_cvref_t<decltype(std::get<{i}>(out))> v{{}}; "
                         + (f"auto alt = c.u.{a}; sanitize(alt); fill(v, alt); " if native else f"fill(v, c.u.{a}); ")
@@ -385,6 +547,10 @@ def make_harness(c_file, source, c_text, reach_end=False, native=None, raw=False
                      f"template <class Cpp> bool eq_struct(const {vname}& c, const Cpp& x);\n")
         gen.append(f"template <class Cpp> void fill_struct(Cpp& out, const {vname}& c) {{\n"
                    f"  __CPROVER_assume(c.index < {len(alts)}ul);\n{cases}}}\n")
+        backs = "".join(f"  if (x.index() == {i}) back(out.u.{a}, std::get<{i}>(x));\n" for i, a in enumerate(alts))
+        decls.append(f"template <class Cpp> void back_struct({vname}& out, const Cpp& x);\n")
+        gen.append(f"template <class Cpp> void back_struct({vname}& out, const Cpp& x) {{\n"
+                   f"  out.index = x.index();\n{backs}}}\n")
         gen.append(f"template <class Cpp> bool eq_struct(const {vname}& c, const Cpp& x) {{\n"
                    f"  return c.index == x.index() && ({compares or 'false'});\n}}\n")
 
@@ -406,6 +572,8 @@ def make_harness(c_file, source, c_text, reach_end=False, native=None, raw=False
     convert = CONVERT.replace("namespace pork_eq {\n", "namespace pork_eq {\n" + "".join(decls), 1)
     convert = convert.replace("}  // namespace pork_eq\n", "".join(gen) + "}  // namespace pork_eq\n")
     lines.append(convert)
+    if stubs:
+        lines.append(contract_definitions(stubs))
     lines.append("void pork_eq_sample() {" if native else "int main() {")
     lines.append("  using namespace pork_eq;")
     lines.append(f"  using P = params<decltype(&{name})>;")
@@ -492,6 +660,8 @@ def main():
             print(f"{'error':9} {src.name}: {why}")
             continue
         for c_file in sorted(cdir.glob("*.c"), key=lambda p: (len(p.name), p.name)):
+            if c_file.name.endswith((".contract.c", ".native.c")):
+                continue
             verdict, name, detail = compare_c_file(c_file, src, opts)
             if verdict is None:
                 continue
@@ -519,6 +689,8 @@ def generate(pork, src, cdir, vector_bound):
     cmd += [str(src), "--", "-std=c++23", f"-I{ROOT / 'include'}"]
     p = subprocess.run(["systemd-run", "--user", "--scope", "-q", "-p", "MemoryMax=8G", "-p", "MemorySwapMax=0",
                         "timeout", "900", *cmd], capture_output=True, text=True)
+    for m in re.finditer(r"^.*?:\d+:\d+: (.+?): (silver|bronze|stone|not-stone|trusted)\b", p.stdout, re.M):
+        VERDICTS[m.group(1)] = m.group(2)
     return generation_failure(p)
 
 
@@ -537,8 +709,8 @@ def compare_c_file(c_file, src, opts):
     """(utfall, C++-namn, detalj) för ett C-program; utfall None när programmet
     inte hör till en funktion (t.ex. självtest av förvillkor) eller --only
     väljer bort den."""
-    c_text = c_file.read_text()
-    harness, name, why = make_harness(c_file, src, c_text)
+    c_file, c_text, stubs = through_originals(c_file)
+    harness, name, why = make_harness(c_file, src, c_text, stubs=stubs)
     if name is None or (opts.only and name != opts.only):
         return None, name, why
     if harness is None:
@@ -550,17 +722,17 @@ def compare_c_file(c_file, src, opts):
         # Antagandena (pork:s kontroller, förvillkor) får inte stänga varje väg:
         # då vore likheten tom. Slutet av main ska gå att nå.
         rfile = c_file.with_suffix(".reach.cpp")
-        rfile.write_text(make_harness(c_file, src, c_text, reach_end=True)[0])
+        rfile.write_text(make_harness(c_file, src, c_text, reach_end=True, stubs=stubs)[0])
         reached, _ = run_esbmc(rfile, opts.unwind, opts.timeout)
         if reached != "end reached":
             return "vacuous", name, "no path reaches the end of the comparison" if reached == "equal" else \
                 f"the end of the comparison not shown reachable ({reached})"
     if verdict == "DIFFERENT":
-        return _replay(c_file, src, c_text, opts, name, detail)
-    return verdict, name, detail
+        verdict, name, detail = _replay(c_file, src, c_text, opts, name, detail, stubs)
+    return judge_contracts(verdict, name, detail, stubs, opts)
 
 
-def witness(c_file, src, c_text, opts):
+def witness(c_file, src, c_text, opts, stubs=()):
     """ESBMC:s motexempel som indata för check_native.py --replay: ett hexvärde
     per indata i pork_harness, bitexakt (en andra körning, --no-slice, med
     varje indata kopierat byte för byte), med den körningens detalj; annars
@@ -570,7 +742,7 @@ def witness(c_file, src, c_text, opts):
     if len(inputs) != len(re.findall(r"__VERIFIER_nondet_\w+\(", setup)):
         return "inputs not of the form `T pork_aN = nondet();`"  # ordningen går inte att följa
     wfile = c_file.with_suffix(".witness.cpp")
-    wfile.write_text(make_harness(c_file, src, c_text, raw=True)[0])
+    wfile.write_text(make_harness(c_file, src, c_text, raw=True, stubs=stubs)[0])
     outs = []
     # --no-slice keeps pork_raw_* in the trace; it also keeps loops ESBMC
     # sliced away before, so no unwinding assertions: the inputs are only a
@@ -591,20 +763,20 @@ def witness(c_file, src, c_text, opts):
     return ",".join(values), detail
 
 
-def _replay(c_file, src, c_text, opts, name, detail):
+def _replay(c_file, src, c_text, opts, name, detail, stubs=()):
     """Ett DIFFERENT från ESBMC körs om med gcc och g++ (check_native.py) på
     samma indata: DIFFERENT när skillnaden finns kvar, crashed när originalet
     fallerar där C-versionen klarar sig, unconfirmed när båda ger samma
     (ESBMC:s std-modell eller testram), candidate när det inte gick att köra om."""
     if shutil.which("gcc") is None or shutil.which("g++") is None:
         return "candidate", name, detail + "\n(no gcc/g++ to replay it)"
-    found = witness(c_file, src, c_text, opts)
+    found = witness(c_file, src, c_text, opts, stubs)
     if isinstance(found, str):
         return "candidate", name, detail + f"\n(no bit-exact inputs from ESBMC to replay: {found})"
     hexes, detail = found
     sys.path.insert(0, str(Path(__file__).resolve().parent))  # python3 -I tar inte med skriptets katalog
     import check_native  # här: check_native importerar den här filen
-    exe, _, why = check_native.build(c_file, src, c_text, contracts_of(src))
+    exe, _, why = check_native.build(c_file, src, c_text, contracts_of(src), stubs)
     if exe is None:
         return "candidate", name, detail + f"\ninput {hexes}\n(the replay does not build: {why})"
     native, how = check_native.compare(exe, 1, 1, hexes)
@@ -618,13 +790,43 @@ def _replay(c_file, src, c_text, opts, name, detail):
     return "candidate", name, detail + f"\n(replay: {native}: {how})"
 
 
+def through_originals(c_file):
+    """C-programmet, eller en kopia (.contract.c) där kontraktsstubbarna
+    anropar originalet; (fil, text, stubbar)."""
+    c_text = c_file.read_text()
+    new_text, stubs = with_contracts(c_text)
+    if not stubs:
+        return c_file, c_text, []
+    copy = c_file.with_suffix(".contract.c")
+    copy.write_text(new_text)
+    return copy, new_text, stubs
+
+
+VERDICTS = {}  # C++-namn -> porks nivå (från genereringen), för judge_contracts
+
+
+def judge_contracts(verdict, name, detail, stubs, opts):
+    """Ett brutet kontrakt (originalets värde uppfyller inte eftervillkoret
+    eller invarianten som anroparen antog) är en skillnad bara om pork har
+    bevisat kontraktet (funktionen är silver): annars stämmer det med porks
+    besked, och utfallet är unproved-contract."""
+    m = re.search(r"pork-eq: the original breaks the contract of '([^']+)'", detail or "")
+    if not m or verdict not in ("DIFFERENT", "unconfirmed", "candidate"):
+        return verdict, name, detail
+    level = VERDICTS.get(m.group(1))
+    if level == "silver":
+        return verdict, name, detail + f"\n'{m.group(1)}' is silver: its proven contract does not hold for the original"
+    return "unproved-contract", name, f"the original breaks the contract of '{m.group(1)}', " \
+        f"which pork does not prove ({level or 'no verdict'})"
+
+
 def contracts_of(src):
     c = src.with_suffix(".contracts.c")
     return c if c.exists() else None
 
 
 # Utfall där ESBMC gav ett svar om likheten.
-COMPARED = ("equal", "DIFFERENT", "unconfirmed", "candidate", "crashed", "bounded")
+COMPARED = ("equal", "DIFFERENT", "unconfirmed", "candidate", "crashed", "unproved-contract", "bounded")
 
 
 def summary(counts):
