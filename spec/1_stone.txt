@@ -2578,13 +2578,24 @@ since they cannot run there; Silver translates it as a direct call. Unless C
 or the function is final, pork warns about such a call, since the code is
 correct but often not what was meant (`warning: calls virtual 'f' in a
 constructor; overrides in derived classes are not called (C.82)`, C++ Core
-Guidelines C.82); the warning does not change the verdict. When the object goes to
-a function whose body is not in the translation unit (another TU, or none),
-or as an argument to a dispatching call (`o.notify(*this)`: the
-implementations are not known here), what is done with the object is not
-known, and the constructor or destructor is not Stone (`passes the object
-under construction or destruction to 'read', whose body is not in this
-translation unit`, `... to the dispatching call 'Observer::notify'`).
+Guidelines C.82); the warning does not change the verdict. As an argument to a dispatching
+call (`o.notify(*this)`: the implementations are not known here) what is
+done with the object is not known, and the constructor or destructor is not
+Stone (`passes the object under construction or destruction to the
+dispatching call 'Observer::notify'`). When the object goes to a function
+whose body is in another translation unit, the check continues there, with
+a summary of that function made in its own unit: per parameter (and *this)
+the virtual functions it calls on the object through dispatch and the
+functions it hands the object on to, followed through every unit of the run
+(also in a cycle). Such a virtual call reaches the final overrider in C as
+above: a pure one rejects the constructor or destructor (`calls pure
+virtual 'Port::get' on the object under construction or destruction
+(through 'read')`), a defined one is followed in its own unit. A function
+whose body pork does not analyse (none in the run, a trusted function, or
+one that is not Stone) rejects it (`passes the object under construction or
+destruction to 'read', whose body pork does not analyse`), and so does one
+that hands the object to a dispatching call (`..., which hands it to the
+dispatching call 'Observer::notify'`).
 STN-116  Loans stored by a call of a lambda  [rejects]
 A call of a lambda that captures by reference (a local lambda, a lambda
 called at once, also inside another lambda) may store loans in what it

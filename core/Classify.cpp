@@ -443,6 +443,52 @@ void propagateCStringParams(FactsMap& facts) {
       for (const auto& [index, name] : f.cStringParams) f.requirements.push_back("C string '" + name + "'");
 }
 
+// STN-115 across units: a constructor or destructor of a polymorphic class C
+// hands the object to functions whose bodies are in other units. Follow
+// what they do with it (FunctionFacts::objectUses): a virtual call reaches
+// the final overrider in C, which is followed in turn; a pure one is
+// undefined ([class.abstract]/6). A function pork has no summary of (no
+// body analysed, trusted, or rejected) or one that does something with the
+// object that pork does not follow is a reason too.
+static Reason objectUnderConstruction(const FactsMap& facts, const FunctionFacts& f) {
+  const std::string what = "the object under construction or destruction";
+  std::set<std::pair<std::string, unsigned>> seen;
+  // (usr, index, name, the function the constructor hands it to)
+  struct Step {
+    std::string usr;
+    unsigned index;
+    std::string name;
+    std::string via;
+  };
+  std::vector<Step> todo;
+  for (const FunctionFacts::ObjectCall& c : f.cdtorCalls) todo.push_back({c.usr, c.index, c.name, c.name});
+  while (!todo.empty()) {
+    Step st = std::move(todo.back());
+    todo.pop_back();
+    if (!seen.emplace(st.usr, st.index).second) continue;
+    std::string through = st.name == st.via ? "" : " (through '" + st.via + "')";
+    auto it = facts.find(st.usr);
+    const FunctionFacts::ObjectUse* use = nullptr;
+    if (it != facts.end() && !it->second.trusted && !it->second.local)
+      if (auto u = it->second.objectUses.find(st.index); u != it->second.objectUses.end()) use = &u->second;
+    if (use == nullptr)
+      return "passes " + what + " to '" + st.name + "'" + through + ", whose body pork does not analyse";
+    if (!use->unknown.empty()) return "passes " + what + " to '" + st.name + "'" + through + ", which " + use->unknown;
+    for (const auto& [vusr, vname] : use->virtualCalls) {
+      auto o = f.finalOverriders.find(vusr);
+      if (o == f.finalOverriders.end())
+        return "passes " + what + " to '" + st.name + "'" + through + ", which calls virtual '" + vname +
+               "', not a function of its class";
+      if (o->second.empty())
+        return "calls pure virtual '" + vname + "' on " + what + " (through '" + st.via + "')";
+      auto ov = facts.find(o->second);
+      todo.push_back({o->second, FunctionFacts::kThisObject, ov != facts.end() ? ov->second.name : vname, st.via});
+    }
+    for (const FunctionFacts::ObjectCall& c : use->handedTo) todo.push_back({c.usr, c.index, c.name, st.via});
+  }
+  return std::nullopt;
+}
+
 std::map<std::string, Verdict> classify(const FactsMap& facts, const TrustList& trust,
                                          const std::vector<std::string>& hiddenCode) {
   std::map<std::string, Verdict> v;
@@ -516,6 +562,9 @@ std::map<std::string, Verdict> classify(const FactsMap& facts, const TrustList& 
         v[usr] = Verdict::notStone(cc.what + " must be a C string whose source Stone knows (a literal, c_str(), ...; STN-170)");
         break;
       }
+    // STN-115 across units.
+    if (v.at(usr).kind == Kind::stone && !f.cdtorCalls.empty())
+      if (Reason r = objectUnderConstruction(facts, f)) v[usr] = Verdict::notStone(*r);
     // Över enheter (STN-89): lånemodellen antog att den anropade behåller
     // ett `std::unique_ptr<T>&`-argument; dess sammanfattning avgör.
     if (v.at(usr).kind == Kind::stone)

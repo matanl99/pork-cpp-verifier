@@ -432,6 +432,36 @@ struct FunctionFacts {
     bool operator==(const CStringForward&) const = default;
   };
   std::vector<CStringForward> cStringForwards;
+  // STN-115 across units. objectUses: for each parameter (index;
+  // kThisObject = the object of a member function) what the function does
+  // with the object it gets there, should that be an object under
+  // construction or destruction: the virtual functions it calls on it
+  // through dispatch (usr -> name, as named in the call), and the functions
+  // with no body in its unit that it hands the object to (usr, index). A
+  // non-empty `unknown` says what else it does with it that pork does not
+  // follow ("hands it to the dispatching call 'Observer::notify'").
+  // Only for a function without reasons.
+  static constexpr unsigned kThisObject = ~0u;
+  struct ObjectCall {
+    std::string usr;
+    unsigned index = 0;
+    std::string name;
+    bool operator==(const ObjectCall&) const = default;
+  };
+  struct ObjectUse {
+    std::map<std::string, std::string> virtualCalls;
+    std::vector<ObjectCall> handedTo;
+    std::string unknown;
+    bool operator==(const ObjectUse&) const = default;
+  };
+  std::map<unsigned, ObjectUse> objectUses;
+  // The other side, for a constructor or destructor of a polymorphic class
+  // C: the functions with no body in its unit that get the object
+  // (cdtorCalls), and for every virtual function of C and its bases (usr)
+  // the final overrider in C (usr, "" when it is pure virtual), which a
+  // virtual call on the object reaches there ([class.cdtor]/4).
+  std::vector<ObjectCall> cdtorCalls;
+  std::map<std::string, std::string> finalOverriders;
   std::string contractFor;    // gränssnittskontrakt (PORK_INTERFACE_CONTRACT): metodens usr
   bool declContract = false;  // metod med egna PORK_PRE/PORK_POST i kroppen
   // --flow (Bronze steg 1): kroppen som flödesgraf. nullopt = inte begärd/betrodd.

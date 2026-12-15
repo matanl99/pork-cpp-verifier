@@ -1,18 +1,18 @@
-// STN-115 över TU-gränsen: när objektet under konstruktion går till en
-// funktion vars kropp inte finns i TU:n syns inte vad den gör med det, och
-// read anropar get() (ren virtuell under konstruktionen). Hittat i en
-// granskning (stödmatrisen, tu/pure_virtual).
+// STN-115 across translation units: the object under construction goes to
+// a function whose body is in another unit (read.cpp), and that function
+// calls get(), pure virtual during the construction. The summary of read
+// says so. Found in a review (support matrix, tu/pure_virtual).
 #include "port.hpp"
 
 struct ViaOtherTu : Port {
   unsigned cached;
   // rules: STN-115
-  // expect: not-stone: passes the object under construction or destruction to 'read', whose body is not in this translation unit
+  // expect: not-stone: calls pure virtual 'Port::get' on the object under construction or destruction (through 'read')
   ViaOtherTu() : cached(0) { cached = read(*this); }
 };
 
 // rules: STN-115
-// expect: not-stone: passes the object under construction or destruction to 'ViaMember::helper', whose body is not in this translation unit
+// expect: not-stone: calls pure virtual 'Port::get' on the object under construction or destruction (through 'ViaMember::helper')
 ViaMember::ViaMember() : cached(0) { cached = helper(); }
 
 // Ett annat objekt än det som byggs går bra.

@@ -1114,74 +1114,143 @@ static bool isSelf(const Expr* e, const VarDecl* self) {
   const auto* dr = dyn_cast<DeclRefExpr>(e);
   return dr != nullptr && dr->getDecl() == self;
 }
-static std::optional<std::string> pureCallOnSelf(const Stmt* s, const CXXRecordDecl& cls, const VarDecl* self,
-                                                 SelfSeen& seen);
-static std::optional<std::string> pureCallIn(const FunctionDecl* fn, const CXXRecordDecl& cls, const VarDecl* self,
-                                             SelfSeen& seen) {
-  if (fn == nullptr) return std::nullopt;
-  const FunctionDecl* def = fn->getDefinition();
-  // Kroppen i en annan TU (eller ingen): vad den gör med objektet syns inte.
-  if (def == nullptr)
-    return "passes the object under construction or destruction to '" + fn->getQualifiedNameAsString() +
-           "', whose body is not in this translation unit";
-  if (!seen.insert({def, self}).second) return std::nullopt;
-  return pureCallOnSelf(def->getBody(), cls, self, seen);
+// The walk over what is done with the object. With `cls` (a constructor or
+// destructor of cls), a virtual call on the object reaches the final
+// overrider in cls: a pure one is a reason, a defined one is followed.
+// Without `cls` (a summary, FunctionFacts::objectUses), the virtual call is
+// recorded in `out`. A function with no body in this unit that gets the
+// object is recorded in `out` (Classify follows it in the unit that has its
+// body); with no `out` it is a reason.
+struct ObjectWalk {
+  const CXXRecordDecl* cls = nullptr;
+  FunctionFacts::ObjectUse* out = nullptr;
+  SelfSeen seen;
+
+  std::optional<std::string> in(const FunctionDecl* fn, const VarDecl* self) {
+    if (fn == nullptr) return std::nullopt;
+    const FunctionDecl* def = fn->getDefinition();
+    if (def == nullptr) {
+      if (out == nullptr)
+        return "passes the object under construction or destruction to '" + fn->getQualifiedNameAsString() +
+               "', whose body is not in this translation unit";
+      unsigned index = FunctionFacts::kThisObject;
+      if (const auto* p = dyn_cast_or_null<ParmVarDecl>(self)) index = p->getFunctionScopeIndex();
+      FunctionFacts::ObjectCall call{usrOf(*fn), index, fn->getQualifiedNameAsString()};
+      if (!std::ranges::contains(out->handedTo, call)) out->handedTo.push_back(std::move(call));
+      return std::nullopt;
+    }
+    if (!seen.insert({def, self}).second) return std::nullopt;
+    return on(def->getBody(), self);
+  }
+
+  std::optional<std::string> on(const Stmt* s, const VarDecl* self) {
+    if (s == nullptr) return std::nullopt;
+    if (const auto* call = dyn_cast<CallExpr>(s)) {
+      const FunctionDecl* callee = call->getDirectCallee();
+      const auto* md = dyn_cast_or_null<CXXMethodDecl>(callee);
+      // The object and the explicit arguments (an operator that is a method has the object first).
+      const Expr* object = nullptr;
+      unsigned first = 0;
+      if (const auto* mc = dyn_cast<CXXMemberCallExpr>(call)) {
+        object = mc->getImplicitObjectArgument();
+      } else if (isa<CXXOperatorCallExpr>(call) && md != nullptr && md->isInstance() && call->getNumArgs() > 0) {
+        object = call->getArg(0);
+        first = 1;
+      }
+      bool qualified = false;
+      if (const auto* me = dyn_cast<MemberExpr>(call->getCallee()->IgnoreParens())) qualified = me->hasQualifier();
+      bool dispatch = md != nullptr && md->isVirtual() && !qualified && object != nullptr;
+      bool onSelf = isSelf(object, self);
+      auto passesSelf = [&] {
+        for (unsigned a = first; a < call->getNumArgs(); ++a)
+          if (isSelf(call->getArg(a), self)) return true;
+        return false;
+      };
+      const FunctionDecl* target = callee;
+      if (dispatch && onSelf && cls == nullptr) {
+        out->virtualCalls.emplace(usrOf(*md), md->getQualifiedNameAsString());
+        target = nullptr;  // Classify follows the final overrider
+      } else if (dispatch && onSelf) {
+        // During construction the call reaches the final overrider in C.
+        const CXXMethodDecl* final = md->getCorrespondingMethodInClass(cls);
+        if (final == nullptr || final->isPureVirtual())
+          return "calls pure virtual '" + md->getQualifiedNameAsString() +
+                 "' on the object under construction or destruction";
+        target = final;
+      } else if (dispatch && passesSelf()) {
+        return "passes the object under construction or destruction to the dispatching call '" +
+               md->getQualifiedNameAsString() + "'";
+      } else if (dispatch) {
+        target = nullptr;  // does not reach the object
+      }
+      if (target != nullptr) {
+        if (onSelf)
+          if (auto r = in(target, nullptr)) return r;
+        for (unsigned a = first; a < call->getNumArgs() && a - first < target->getNumParams(); ++a)
+          if (isSelf(call->getArg(a), self))
+            if (auto r = in(target, target->getParamDecl(a - first))) return r;
+      }
+    }
+    if (const auto* ce = dyn_cast<CXXConstructExpr>(s)) {
+      const CXXConstructorDecl* ctor = ce->getConstructor();
+      for (unsigned a = 0; ctor != nullptr && a < ce->getNumArgs() && a < ctor->getNumParams(); ++a)
+        if (isSelf(ce->getArg(a), self))
+          if (auto r = in(ctor, ctor->getParamDecl(a))) return r;
+    }
+    for (const Stmt* c : s->children())
+      if (auto r = on(c, self)) return r;
+    return std::nullopt;
+  }
+};
+
+// STN-115 across units: the final overrider in cls of every virtual function
+// of cls and its bases (usr -> usr, "" when pure).
+static std::map<std::string, std::string> finalOverriders(const CXXRecordDecl& cls) {
+  std::map<std::string, std::string> out;
+  std::vector<const CXXRecordDecl*> todo{&cls};
+  std::set<const CXXRecordDecl*> done;
+  while (!todo.empty()) {
+    const CXXRecordDecl* rd = todo.back();
+    todo.pop_back();
+    if (rd == nullptr || (rd = rd->getDefinition()) == nullptr || !done.insert(rd).second) continue;
+    for (const CXXMethodDecl* m : rd->methods()) {
+      if (!m->isVirtual() || isa<CXXDestructorDecl>(m)) continue;
+      const CXXMethodDecl* final = m->getCorrespondingMethodInClass(&cls);
+      out.emplace(usrOf(*m), final == nullptr || final->isPureVirtual() ? std::string() : usrOf(*final));
+    }
+    for (const CXXBaseSpecifier& b : rd->bases()) todo.push_back(b.getType()->getAsCXXRecordDecl());
+  }
+  return out;
 }
-static std::optional<std::string> pureCallOnSelf(const Stmt* s, const CXXRecordDecl& cls, const VarDecl* self,
-                                                 SelfSeen& seen) {
-  if (s == nullptr) return std::nullopt;
-  if (const auto* call = dyn_cast<CallExpr>(s)) {
-    const FunctionDecl* callee = call->getDirectCallee();
-    const auto* md = dyn_cast_or_null<CXXMethodDecl>(callee);
-    // Objektet och de uttryckliga argumenten (en operator som är metod har objektet först).
-    const Expr* object = nullptr;
-    unsigned first = 0;
-    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(call)) {
-      object = mc->getImplicitObjectArgument();
-    } else if (isa<CXXOperatorCallExpr>(call) && md != nullptr && md->isInstance() && call->getNumArgs() > 0) {
-      object = call->getArg(0);
-      first = 1;
-    }
-    bool qualified = false;
-    if (const auto* me = dyn_cast<MemberExpr>(call->getCallee()->IgnoreParens())) qualified = me->hasQualifier();
-    bool dispatch = md != nullptr && md->isVirtual() && !qualified && object != nullptr;
-    bool onSelf = isSelf(object, self);
-    auto passesSelf = [&] {
-      for (unsigned a = first; a < call->getNumArgs(); ++a)
-        if (isSelf(call->getArg(a), self)) return true;
-      return false;
-    };
-    const FunctionDecl* target = callee;
-    if (dispatch && onSelf) {
-      // Under konstruktionen når anropet den slutliga överskuggningen i C.
-      const CXXMethodDecl* final = md->getCorrespondingMethodInClass(&cls);
-      if (final == nullptr || final->isPureVirtual())
-        return "calls pure virtual '" + md->getQualifiedNameAsString() +
-               "' on the object under construction or destruction";
-      target = final;
-    } else if (dispatch && passesSelf()) {
-      return "passes the object under construction or destruction to the dispatching call '" +
-             md->getQualifiedNameAsString() + "'";
-    } else if (dispatch) {
-      target = nullptr;  // når inte objektet
-    }
-    if (target != nullptr) {
-      if (onSelf)
-        if (auto r = pureCallIn(target, cls, nullptr, seen)) return r;
-      for (unsigned a = first; a < call->getNumArgs() && a - first < target->getNumParams(); ++a)
-        if (isSelf(call->getArg(a), self))
-          if (auto r = pureCallIn(target, cls, target->getParamDecl(a - first), seen)) return r;
-    }
+
+// STN-115 across units: what the function does with each parameter that
+// may be an object under construction (a reference or pointer to a class)
+// and, for a member function, with *this.
+static std::map<unsigned, FunctionFacts::ObjectUse> objectUses(const FunctionDecl& fd) {
+  std::map<unsigned, FunctionFacts::ObjectUse> out;
+  if (!fd.hasBody()) return out;
+  auto walk = [&](const VarDecl* self, unsigned index) {
+    FunctionFacts::ObjectUse use;
+    ObjectWalk w{nullptr, &use, {{&fd, self}}};
+    // The only reason the walk gives without a class: a dispatching call.
+    const std::string prefix = "passes the object under construction or destruction to ";
+    auto unknown = [&](const std::string& r) { use.unknown = "hands it to " + r.substr(r.starts_with(prefix) ? prefix.size() : 0); };
+    if (const auto* ctor = dyn_cast<CXXConstructorDecl>(&fd))
+      for (const CXXCtorInitializer* init : ctor->inits())
+        if (use.unknown.empty())
+          if (auto r = w.on(init->getInit(), self)) unknown(*r);
+    if (use.unknown.empty())
+      if (auto r = w.on(fd.getBody(), self)) unknown(*r);
+    out.emplace(index, std::move(use));
+  };
+  if (const auto* md = dyn_cast<CXXMethodDecl>(&fd); md != nullptr && md->isInstance())
+    walk(nullptr, FunctionFacts::kThisObject);
+  for (const ParmVarDecl* p : fd.parameters()) {
+    QualType t = p->getType();
+    QualType pointee = t->isReferenceType() || t->isPointerType() ? t->getPointeeType() : QualType();
+    if (!pointee.isNull() && pointee->getAsCXXRecordDecl() != nullptr) walk(p, p->getFunctionScopeIndex());
   }
-  if (const auto* ce = dyn_cast<CXXConstructExpr>(s)) {
-    const CXXConstructorDecl* ctor = ce->getConstructor();
-    for (unsigned a = 0; ctor != nullptr && a < ce->getNumArgs() && a < ctor->getNumParams(); ++a)
-      if (isSelf(ce->getArg(a), self))
-        if (auto r = pureCallIn(ctor, cls, ctor->getParamDecl(a), seen)) return r;
-  }
-  for (const Stmt* c : s->children())
-    if (auto r = pureCallOnSelf(c, cls, self, seen)) return r;
-  return std::nullopt;
+  return out;
 }
 
 // STN-114 för lambdor i kroppen: varje lambdas operator() (och instanserna av
@@ -1580,13 +1649,17 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
         return std::string("an interface contract may only contain PORK_PRE and PORK_POST");
   }
   if (fd.isVariadic()) return "variadic function";
+  // STN-115: the functions in other units that get the object under construction.
+  FunctionFacts::ObjectUse cdtorUse;
+  const CXXRecordDecl* cdtorClass = nullptr;
   if (const auto* md = dyn_cast<CXXMethodDecl>(&fd);
       md != nullptr && isa<CXXConstructorDecl, CXXDestructorDecl>(md) && md->getParent()->isPolymorphic()) {
-    SelfSeen seen{{&fd, nullptr}};
+    ObjectWalk w{md->getParent(), cStrings != nullptr ? &cdtorUse : nullptr, {{&fd, nullptr}}};
     if (const auto* ctor = dyn_cast<CXXConstructorDecl>(md))
       for (const CXXCtorInitializer* init : ctor->inits())
-        if (auto r = pureCallOnSelf(init->getInit(), *md->getParent(), nullptr, seen)) return r;
-    if (auto r = pureCallOnSelf(fd.getBody(), *md->getParent(), nullptr, seen)) return r;
+        if (auto r = w.on(init->getInit(), nullptr)) return r;
+    if (auto r = w.on(fd.getBody(), nullptr)) return r;
+    cdtorClass = md->getParent();
   }
   // STN-113: [[noreturn]] som når sitt slut; STN-114: en funktion med
   // returvärde som når slutet av kroppen utan return ([stmt.return]: odefinierat).
@@ -1754,6 +1827,11 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
       cStrings->cStringParams = std::move(effects.cStringParams);
       cStrings->cStringCalls = std::move(effects.cStringCalls);
       cStrings->cStringForwards = std::move(effects.cStringForwards);
+      cStrings->objectUses = objectUses(fd);
+      if (cdtorClass != nullptr && !cdtorUse.handedTo.empty()) {
+        cStrings->cdtorCalls = std::move(cdtorUse.handedTo);
+        cStrings->finalOverriders = finalOverriders(*cdtorClass);
+      }
     }
   }
   return r;
