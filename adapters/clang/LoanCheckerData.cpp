@@ -40,6 +40,21 @@ bool LoanChecker::fixedNonEmpty(QualType t) {
   return n != 0 && !n.isMaxValue();  // dynamic_extent är size_t(-1)
 }
 
+// `std::vector<int> v{a}`: the constructor from a std::initializer_list
+// with elements makes as many ([sequence.reqmts]), so data() is not null.
+// Only a list written in place, whose size the program states.
+bool LoanChecker::nonEmptyList(const Expr* e) {
+  if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(e)) e = m->getSubExpr()->IgnoreParenImpCasts();
+  const auto* l = dyn_cast<CXXStdInitializerListExpr>(e);
+  if (l == nullptr) return false;
+  const auto* il = dyn_cast<InitListExpr>(l->getSubExpr()->IgnoreParenImpCasts());
+  if (il == nullptr) {
+    if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(l->getSubExpr()))
+      il = dyn_cast<InitListExpr>(m->getSubExpr()->IgnoreParenImpCasts());
+  }
+  return il != nullptr && il->getNumInits() > 0;
+}
+
 bool LoanChecker::knownNonEmpty(const Expr* obj, const State& s) {
   if (fixedNonEmpty(obj->getType())) return true;
   if (!trackViews_ || !obj->isGLValue()) return false;
@@ -241,9 +256,15 @@ void LoanChecker::afterStmt(const Stmt* st, State& s) {
         else if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(init)) init = m->getSubExpr(), more = true;
       }
       const auto* ce = dyn_cast_or_null<CXXConstructExpr>(init);
-      if (ce == nullptr || ce->getNumArgs() != 1 || !trackViews_) continue;
+      if (ce == nullptr || ce->getNumArgs() == 0 || !trackViews_) continue;
       const Expr* src = ce->getArg(0)->IgnoreParenImpCasts();
-      if (fixedNonEmpty(src->getType()) || (src->isGLValue() && knownNonEmpty(src, s))) s.nonEmpty.insert(p);
+      // vector(initializer_list, const Allocator& = Allocator()).
+      bool restDefault = std::all_of(ce->arg_begin() + 1, ce->arg_end(),
+                                     [](const Expr* a) { return isa<CXXDefaultArgExpr>(a); });
+      if (ce->getNumArgs() == 1 && (fixedNonEmpty(src->getType()) || (src->isGLValue() && knownNonEmpty(src, s))))
+        s.nonEmpty.insert(p);
+      else if (restDefault && nonEmptyList(src))
+        s.nonEmpty.insert(p);
     }
 }
 

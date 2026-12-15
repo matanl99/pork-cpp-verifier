@@ -431,6 +431,7 @@ class LoanChecker {
   bool viewType(QualType t) const;
   static bool fixedNonEmpty(QualType t);
   bool knownNonEmpty(const Expr* obj, const State& s);
+  static bool nonEmptyList(const Expr* e);
 
   // `c.empty()`, `c.size() == 0`, `c.size() != 0`, `c.size() > 0` (och
   // omvänt, `0 < c.size()`) för ett c av en typ med data() ovan.

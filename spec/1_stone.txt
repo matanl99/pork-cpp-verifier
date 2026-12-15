@@ -605,7 +605,10 @@ conversion], [ptr.launder]); a static member function (`std::char_traits::
 find`) is a free function. `data()` may be null, except on a std::string
 and on a std::array<T, N> with N > 0, whose elements are in the object,
 initialized or not ([vector.data], [string.view.cons], [span.cons],
-[string.accessors], [array.overview]), and
+[string.accessors], [array.overview]), and on a local container declared
+from an initializer list with elements (`std::vector<int> v{a};`, also `=
+{a}`), which has as many ([sequence.reqmts]), until anything may change it
+(a call with it, a write to an element), and
 `u.get()` is null when u may be empty, so a copy of it requires u non-empty
 like `u.get()->m` (STN-89). Another std member function returning a pointer
 gives an iterator (`xs.begin()` on a std::initializer_list), whose validity
