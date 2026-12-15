@@ -41,6 +41,6 @@ struct Cursor {
 #ifdef PORK_RUN
 #include <pork/run.hpp>
 PORK_RUN_CASES(
-    {"space", [] { Cursor c{" \t\r\nx"}; c.space(); return c.pos == 4 ? 0 : 1; }},
-    {"count_spaces", [] { Cursor c{"  x"}; return c.count_spaces(0) == 2 ? 0 : 1; }})
+    {"Cursor::space", [] { Cursor c{" \t\r\nx"}; c.space(); return c.pos == 4 ? 0 : 1; }},
+    {"Cursor::count_spaces", [] { Cursor c{"  x"}; return c.count_spaces(0) == 2 ? 0 : 1; }})
 #endif

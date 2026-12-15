@@ -71,6 +71,7 @@ int moved_from(std::polymorphic<Shape> p) {
 // expect: stone: assuming
 int checked(std::polymorphic<Point> p) {
   std::polymorphic<Point> q = std::move(p);
+  // analyzer: cplusplus.Move: valueless_after_move() is the query for a moved-from polymorphic ([polymorphic.obs])
   if (p.valueless_after_move()) return q->x;
   return p->x;
 }

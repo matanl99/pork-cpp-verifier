@@ -86,6 +86,7 @@ int moved_from(std::indirect<int> p) {
 // expect: stone: assuming
 int checked(std::indirect<int> p) {
   std::indirect<int> q = std::move(p);
+  // analyzer: cplusplus.Move: valueless_after_move() is the query for a moved-from indirect ([indirect.obs])
   if (p.valueless_after_move()) return *q;
   return *p;
 }
