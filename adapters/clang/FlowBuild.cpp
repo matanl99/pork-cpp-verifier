@@ -71,6 +71,17 @@ bool refLike(QualType t) {
 // std::reference_wrapper or a class with iterator_category? Reading one reads
 // its target inside a std call (v[0], v == w). A raw pointer does not count:
 // a read through it is `*p` or `p->f`, which the flow sees.
+// Is t itself (not a class that holds one) a std view or iterator class?
+bool isView(QualType t) {
+  t = t.getNonReferenceType().getCanonicalType();
+  const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+  if (rd == nullptr || !rd->hasDefinition()) return false;
+  rd = rd->getDefinition();
+  std::string name = rd->getQualifiedNameAsString();
+  if (name == "std::basic_string_view" || name == "std::span" || name == "std::reference_wrapper") return true;
+  return !lookupName(*rd, "iterator_category").empty();
+}
+
 bool holdsView(QualType t, unsigned depth = 0) {
   t = t.getNonReferenceType().getCanonicalType();
   while (const ArrayType* at = t->getAsArrayTypeUnsafe()) t = at->getElementType().getCanonicalType();
@@ -988,7 +999,8 @@ class Builder {
     // after the binding changes what `*r` gives. Its value from the binding
     // is not enough, as below.
     if (const auto* d = dyn_cast<DeclRefExpr>(e); d != nullptr && bindingExpr(d) == nullptr)
-      if (const auto* vd = dyn_cast<VarDecl>(d->getDecl()); vd != nullptr && localView(*vd)) {
+      if (const auto* vd = dyn_cast<VarDecl>(d->getDecl());
+          vd != nullptr && localView(*vd) && isView(vd->getType())) {
         fail("read of a local view or iterator, whose target is not a known place");
         return {};
       }
