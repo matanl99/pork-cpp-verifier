@@ -60,7 +60,7 @@ const HelpRule kHelp[] = {
                      "a local variable"},
     {"HLP-EFFECT-1", "^side effect inside expression: "},
     {"HLP-ALIAS-1", "^loans: operands .* may be the same object and one is changed"},
-    {"HLP-REFFIELD-1", "\\(field '[^']*' of [^()]* has type [^()]*&\\)+$"},
+    {"HLP-REFFIELD-1", "\\(field '[^']*' of [^()]* has type [^()]*&( \\(.*\\))?\\)+$"},
     {"HLP-OWN-1", "^new-expression outside the initializer of an owning field"},
     {"HLP-DEPENDS-1", " depends on .*, which PORK_DEPENDS does not allow"},
     {"HLP-RELIES-1", "^relies on the unproven postcondition of '"},

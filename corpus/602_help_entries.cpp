@@ -87,18 +87,24 @@ void update_first(Store& s) {
   if (!s.items.empty()) update(s, s.items[0]);
 }
 
+class Sink {
+ public:
+  virtual ~Sink() = default;
+  virtual void put(const std::string& s) = 0;
+};
+
 struct Logger {
-  std::vector<std::string>& out;
-  // rules: STN-7
+  Sink& out;
+  // rules: STN-53, STN-52
   // expect: stone: assuming
-  void log(const std::string& s) { out.push_back(s); }
+  void log(const std::string& s) { out.put(s); }
 };
 
 // help: HLP-REFFIELD-1
 // rules: STN-14
-// expect: not-stone: local variable 'l' has type Logger (field 'out' of Logger has type std::vector<std::string> &) [HLP-REFFIELD-1]
-void log_one(std::vector<std::string>& lines) {
-  Logger l{lines};
+// expect: not-stone: local variable 'l' has type Logger (field 'out' of Logger has type Sink & (Sink is polymorphic)) [HLP-REFFIELD-1]
+void log_one(Sink& sink) {
+  Logger l{sink};
   l.log("x");
 }
 

@@ -161,9 +161,11 @@ int holder_in_pair() {
   return static_cast<int>(p.first.s.size());
 }
 
+// A class with member functions and a reference field is a value type too:
+// the local holds the loan of a, and add writes a.
 // rules: STN-158, STN-53
-// expect: not-stone: local variable 'c' has type Ctx (field 'v' of Ctx has type std::vector<int> &)
-void context_is_not_a_value(std::vector<int>& a) {
+// expect: stone: assuming
+void context_is_a_value(std::vector<int>& a) {
   Ctx c{a};
   c.add();
 }
@@ -177,5 +179,6 @@ PORK_RUN_CASES({"length", [] { return length("abc") == 3 ? 0 : 1; }},
                {"cleared", [] { return cleared("abc") == 0 ? 0 : 1; }},
                {"two_holders", [] { return two_holders({1}) == 2 ? 0 : 1; }},
                {"two_fields", [] { std::vector<int> a, b; return two_fields(a, b) == 2 ? 0 : 1; }},
-               {"grow", [] { std::vector<int> a; grow(MutRef{a}); return a.size() == 1 ? 0 : 1; }})
+               {"grow", [] { std::vector<int> a; grow(MutRef{a}); return a.size() == 1 ? 0 : 1; }},
+               {"context_is_a_value", [] { std::vector<int> a; context_is_a_value(a); return a.size() == 1 ? 0 : 1; }})
 #endif

@@ -43,7 +43,9 @@ element is not translated (SLV-2).
 STN-3  Non-value types  [rejects]
 Pointers, references, arrays and volatile-qualified types shall not be
 value types. Owned arrays (STN-75) are storage, not values. A class with a pointer field is a value type only when the field
-is an owning field (STN-106) or an observing pointer field (STN-172).
+is an owning field (STN-106) or an observing pointer field (STN-172). A class with a reference
+field is a value type only when the field refers to a value type in a class
+of the program (STN-158).
 
 STN-4  Trusted types
 Where the trust file contains `type X`, an instance of class template X
@@ -3208,22 +3210,40 @@ v.begin(), v.end() - 1, v.end())`, or `std::prev(v.end())`). In summaries/std.tx
 (STN-77), and std::copy_if, whose ranges shall not overlap at all, has no
 such role.
 
-STN-158  Reference fields in plain data aggregates
-A field `T&` or `const T&`, where T is a value type, in a plain data
-aggregate (an aggregate with no base classes and no member functions of
-its own, `struct R { const std::string& s; }`) shall be a loan field: the
-aggregate is a value type that bears loans (STN-39), and the loan model
-shall treat the field as a pointer that is never null and never rebound.
-Braced initialization binds the field to the object it names (a loan of
-that object); a copy of the aggregate holds the same loans; the field of a
-local object or temporary is what that object holds (STN-93), and the field
-of a parameter or `*this` is what the holder holds, so at the caller it is
-what the operand holds. A reference returned through such a field is checked
-by the loan model, not by the rule for returned references (STN-10). A class
-with member functions and reference fields is a context reference (STN-53)
-as before. Bronze does not follow such fields: a function with an object
-that has one is not computed. Silver does not translate the braced
-initialization yet.
+STN-158  Reference fields
+A field `T&` or `const T&`, where T is a value type, in a class of the
+program (not a lambda's closure type and not a union) shall make the class
+a value type that bears loans (STN-39), and the loan model shall treat the
+field as a pointer that is never null and never rebound. A local object,
+a temporary and a result of such a class are allowed;
+what the field refers to is what the object holds (STN-93).
+In a plain data aggregate (an aggregate with no base classes and no member
+functions of its own, `struct R { const std::string& s; }`) the field is a
+loan field: braced initialization binds the field to the object it names
+(a loan of that object); a copy of the aggregate holds the same loans; the
+field of a local object or temporary is what that object holds, and the
+field of a parameter or `*this` is what the holder holds, so at the caller
+it is what the operand holds. A reference returned through such a field is
+checked by the loan model, not by the rule for returned references (STN-10).
+In a class with member functions the field is also a context reference
+(STN-53) in its member functions, and in any function that reaches it
+through a parameter or `*this`: it refers to an object of its own, kept
+apart from the function's reference parameters as STN-161 says, and a
+function's summary names that object. A constructor that binds the field
+(`C(std::vector<int>& v) : v_(v) {}`) stores the loan of its argument in
+the object (STN-93). At a call with an operand that is a local object or a
+temporary (also an element of one) of a type that reaches the class
+(`C c(v); c.add(1);`, `c.first()`), the object of such a context reference
+in the callee's summary is what that operand holds, with the path below it,
+so a write through the field changes it, a reference returned through the
+field borrows it, and the aliasing rule (STN-62) sees both; for every other
+operand it stays the context reference's own object. A copy holds the same
+loans, and no assignment rebinds a reference field.
+Bronze does not follow such fields: a function with an object that has one
+is not computed. Silver translates the field as a pointer in the C struct
+and a constructor that binds it to a non-const reference parameter; the
+braced initialization and a binding to a const reference parameter are not
+translated yet.
 
 STN-159  Strong update of the only loan-bearing field
 When a field of a local object is assigned as a whole (built-in `=`, or a

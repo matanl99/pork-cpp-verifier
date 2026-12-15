@@ -81,9 +81,10 @@ practice, new code stays Stone if it follows these rules:
 
 - **No mutable globals.** Constants (`constexpr`, `const` with a constant
   initializer) are fine. State goes in as parameters.
-- **References are parameters, not fields.** A struct that stores a `T&` or a
-  pointer to something it does not own makes every call harder to check.
-  Pass the object as a parameter to each call instead.
+- **A reference field is a loan.** A class that stores a `T&` to a value type
+  (`Recorder(std::vector<int>& out) : out_(out) {}`) can be a local: it holds
+  the loan of what it refers to, and the loan model follows it. A reference to
+  a port or a stream as a field cannot: pass that to each call instead.
 - **Side effects as statements.** `x = f(y);`, `v.push_back(a);` and
   `buf[n++] = x;` with a local counter are fine. An expression that changes a
   variable and also reads it again (`v[i] = i++`, `i++ + i`), or a call that

@@ -405,7 +405,10 @@ SLV-36  Context references  [allows]
 A context reference (STN-53) shall be a pointer in the C struct; the proof
 shall let it point to a separate object with arbitrary (valid) content,
 distinct from every other input (STN-53 ensures this at every call). Fields
-of base classes shall be part of the struct.
+of base classes shall be part of the struct. In an object the function
+makes itself (a local, STN-158), the constructor sets the pointer to the
+object it binds (`Counter c(t);` points to t), so a write through the field
+is a write of that object.
 
 SLV-39  Constructors
 A Stone constructor (STN-66) shall be translated as a function of a pointer

@@ -17,7 +17,7 @@ more work than it needs, is a `note:` on stderr that names its entry.
 | [HLP-GLOBAL-1](HLP-GLOBAL-1.md) | a variable with static storage | the state as a parameter, constants as `constexpr` |
 | [HLP-EFFECT-1](HLP-EFFECT-1.md) | a side effect inside an expression | separate statements |
 | [HLP-ALIAS-1](HLP-ALIAS-1.md) | two operands of a call may be the same object | a local copy, or two separate objects |
-| [HLP-REFFIELD-1](HLP-REFFIELD-1.md) | a field of reference type | the object as a parameter of each call |
+| [HLP-REFFIELD-1](HLP-REFFIELD-1.md) | a reference to a port or stream as a field | the port as a parameter of each call |
 | [HLP-OWN-1](HLP-OWN-1.md) | `new` outside an owning field | `std::make_unique`, a container |
 | [HLP-DEPENDS-1](HLP-DEPENDS-1.md) | an output depends on more than `PORK_DEPENDS` allows | remove the dependence, or widen the declaration on purpose |
 | [HLP-RELIES-1](HLP-RELIES-1.md) | relies on an unproven postcondition | fix the called function first |

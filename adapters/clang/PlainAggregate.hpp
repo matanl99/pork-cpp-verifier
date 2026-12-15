@@ -19,6 +19,17 @@ inline bool plainAggregate(const clang::CXXRecordDecl& decl) {
   return true;
 }
 
+// STN-158: a class in which a reference field to a value type keeps the
+// class a value type: a class of the program (not a lambda, whose captures
+// have their own rules, not a union). In a plain data aggregate the field is
+// a loan field; in a class with member functions it is a context reference
+// there (STN-53), and at a call on a local object what the object holds.
+inline bool referenceFieldClass(const clang::CXXRecordDecl& decl) {
+  const clang::CXXRecordDecl* rd = decl.getDefinition();
+  return rd != nullptr && !rd->isLambda() && !rd->isUnion() &&
+         !rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation());
+}
+
 // STN-14: en lokal klassdefinition (`int f() { struct Q { P p; int z; }; ... }`)
 // som bara är data: ett rent dataaggregat (STN-158) som inte är en union, där
 // varje medlem är ett fält utan standardinitierare (de implicita medlemmarna

@@ -1,33 +1,34 @@
-# HLP-REFFIELD-1: a reference as a field
+# HLP-REFFIELD-1: a reference to a port as a field
 
 **When you see it:**
 
-- `not-stone: local variable 'l' has type Logger (field 'out' of Logger has type
-  std::vector<std::string> &)`, at the function that creates or uses the object
+- `not-stone: local variable 'l' has type Logger (field 'out' of Logger has type Sink & (Sink is
+  polymorphic))`, at the function that creates the object
 
-**Why:** a reference is not a value (STN-3). The object may outlive what the field refers to,
-and the loan is hidden in the field instead of visible at the call.
+**Why:** a reference field to a value type is a loan (STN-158): a local object of the class holds
+it, and the loan model follows what it refers to. A reference to something that is not a value
+type (a polymorphic class, a port, a stream) is not a loan. A class with such a field is an object
+type (STN-3, STN-53): a function may get it as a parameter, but cannot create it as a local.
 
-**Instead:** pass the object as a parameter to each call that needs it.
+**Instead:** pass the port as a parameter to each call that needs it.
 
 ```cpp
 // before
 struct Logger {
-  std::vector<std::string>& out;
-  void log(const std::string& s) { out.push_back(s); }
+  Sink& out;
+  void log(const std::string& s) { out.put(s); }
 };
 
 // after
 struct Logger {
-  void log(std::vector<std::string>& out, const std::string& s) const {
-    out.push_back(s);
-  }
+  void log(Sink& out, const std::string& s) const { out.put(s); }
 };
 ```
 
-The loan is now visible at each call (`logger.log(lines, "x")`) and lasts only for that
-call.
+The port is now visible at each call (`logger.log(sink, "x")`) and is used only for that call.
+A field `std::vector<std::string>& out` needs no change: a local `Logger l{lines};` holds the
+loan of `lines`.
 
 **Not a fix:** a trust entry for the class.
 
-**See also:** STN-3, STN-14, [quick start](../quick_start.md) section 3.
+**See also:** STN-3, STN-14, STN-53, STN-158, [quick start](../quick_start.md) section 3.

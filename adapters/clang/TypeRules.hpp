@@ -1118,6 +1118,12 @@ class TypeRules {
       }
       if (auto w = whyNotFieldType(o.type())) return field + " has type " + typeName(o.type()) + *w;
     }
+    // STN-53, STN-158: two reference fields that may refer to the same
+    // object, as for an object type. Writes through one change the other,
+    // which the class's member functions cannot see. A plain data aggregate
+    // whose reference fields are all its own is exempt: they are loan fields
+    // (STN-158), followed per field.
+    if (auto two = aliasingReferenceFields(*rd)) return name + *two;
     // STN-72: egna kopierings-/flyttfunktioner gör inte typen till en
     // icke-värdetyp (fälten är värden, så en kopia kan inte dela minne). De
     // är funktioner som granskas, och varje implicit anrop av dem är ett
@@ -1219,11 +1225,28 @@ class TypeRules {
     return finder.found;
   }
 
-  // STN-158: ett referensfält godtas i ett rent dataaggregat (inga egna
-  // medlemsfunktioner, inga baser) när målet är en värdetyp. Klasser med
-  // metoder och referensfält är kontextreferenser (STN-53).
+  // STN-53, STN-158: " has reference fields 'a' and 'b' that may refer to
+  // the same object" for a value type whose context references (also those
+  // of its fields) may share their target, unless it is a plain data
+  // aggregate and every one of them is its own field.
+  std::optional<std::string> aliasingReferenceFields(const CXXRecordDecl& rd) {
+    std::vector<HiddenRef> refs = hiddenRefs(ctx_.getCanonicalTagType(&rd));
+    if (refs.size() < 2) return std::nullopt;
+    if (plainAggregate(rd) &&
+        std::ranges::all_of(refs, [&](const HiddenRef& h) { return h.field->getParent() == rd.getDefinition(); }))
+      return std::nullopt;
+    for (std::size_t i = 0; i < refs.size(); ++i)
+      for (std::size_t j = i + 1; j < refs.size(); ++j)
+        if (reaches(refs[i].type, refs[j].type) || reaches(refs[j].type, refs[i].type))
+          return " has reference fields '" + refs[i].field->getNameAsString() + "' and '" +
+                 refs[j].field->getNameAsString() + "' that may refer to the same object";
+    return std::nullopt;
+  }
+
+  // STN-158: a reference field keeps a class of the program a value type
+  // when its target is a value type (referenceFieldClass).
   std::optional<std::string> whyNotReferenceField(QualType t, const CXXRecordDecl& rd) {
-    if (!plainAggregate(rd)) return "";
+    if (!referenceFieldClass(rd)) return "";
     QualType pointee = t->getPointeeType();
     if (pointee.isVolatileQualified()) return "";
     if (auto w = whyNotValue(pointee.getUnqualifiedType())) return *w;

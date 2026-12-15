@@ -674,6 +674,9 @@ TEST(HelpFor, EachEntryHasTheTextsItQuotes) {
   EXPECT_EQ(pork::helpFor("local variable 'w' has type W (field 'l' of W has type L (field 'out' of L has type "
                           "int &))"),
             "HLP-REFFIELD-1");
+  EXPECT_EQ(pork::helpFor("local variable 'l' has type Logger (field 'out' of Logger has type Sink & (Sink is "
+                          "polymorphic))"),
+            "HLP-REFFIELD-1");
   EXPECT_EQ(pork::helpFor("precondition of 'std::unique_ptr<T[]>::operator[]': get() != nullptr at a.cpp:4 (+1 more)"),
             "HLP-UARRAY-1");
   EXPECT_EQ(pork::helpFor("precondition of 'std::unique_ptr<T[]>::operator[]': index < number of elements at a.cpp:4"),

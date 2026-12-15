@@ -321,7 +321,7 @@ void Poker::poke() { d.Set(nullptr); }
 int pass_both(Drawn& d, Poker& h) { return d.Use(h); }
 
 // rules: STN-172, STN-53
-// expect: not-stone: local variable 'h' has type Poker (field 'd' of Poker has type Drawn &)
+// expect: not-stone: argument 'd' may refer to the same object as reference field 'Poker::d' of 'h'
 int aliased() {
   Drawn d;
   Frames s{1};

@@ -382,6 +382,10 @@ bara läser). Ett anrop som kan skriva genom en dold icke-const referens är en 
 const-metod (försiktigt: pork ser inte om metoden faktiskt skriver). Silver: fältet är en pekare till ett
 eget objekt med godtyckligt innehåll. Se `corpus/39_context_refs.cpp`.
 
+Klassen är samtidigt en värdetyp som bär lån (STN-158): en lokal eller temporär (`Recorder r(v);`)
+håller lånet av `v`, och ett anrop med den som operand skriver, returnerar och kräver det den håller
+(`r.add(1)` ändrar `v`, `r.first()` lånar `v[*]`). Se `corpus/637_reference_field_objects.cpp`.
+
 ## Anrop som når en port
 
 Implementationen bakom en port kan hålla referenser till parametrarna, `*this` eller kontexten (satta i

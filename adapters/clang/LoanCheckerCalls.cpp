@@ -300,6 +300,13 @@ bool LoanChecker::ownIterator(const CXXRecordDecl& owner, QualType param) {
   return false;
 }
 
+// A place whose root is a lambda's reference capture.
+static bool capturedByLambda(const Place& p) {
+  const auto* f = dyn_cast_or_null<FieldDecl>(p.root.decl);
+  const auto* cls = f != nullptr ? dyn_cast<CXXRecordDecl>(f->getParent()) : nullptr;
+  return cls != nullptr && cls->isLambda();
+}
+
 // Effekter av ett anrop: vad skrivs, och överlappar referensoperanderna (G3)?
 void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const std::vector<Operand>& ops, State& s) {
   const LoanRule rule = libraryRuleImpl(ctx_.lib, fd);
@@ -608,7 +615,8 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
                 (external(a.place.root) && !(a.place.root == w.root) && mayAlias(w.root, a.place.root, false)))
               return fail(call, "operand '" + text(a.place) + "' of the call to '" +
                                     (calleeName(fd)) + "' may be changed by the call " +
-                                    (w == aw ? "through a reference field" : "through what the lambda captures by reference") +
+                                    (w == aw || !capturedByLambda(aw) ? "through a reference field"
+                                                                      : "through what the lambda captures by reference") +
                                     " ('" + text(w) + "')");
           }
     }
@@ -1088,6 +1096,9 @@ std::vector<PlaceRef> LoanChecker::atCaller(const Place& m, bool exclusive, cons
   const auto* f = dyn_cast_or_null<FieldDecl>(m.root.decl);
   const auto* md = dyn_cast_or_null<CXXMethodDecl>(fd);
   const auto* cls = f != nullptr ? dyn_cast<CXXRecordDecl>(f->getParent()) : nullptr;
+  if (m.root.kind == Root::referent && !m.root.held && cls != nullptr && !cls->isLambda() &&
+      f->getType()->isLValueReferenceType())
+    return contextAtCaller(m, exclusive, *cls, ops, s);
   if (m.root.kind != Root::referent || m.root.held || cls == nullptr || !cls->isLambda())
     return {{m, exclusive, -1}};
 
@@ -1135,6 +1146,37 @@ std::vector<PlaceRef> LoanChecker::atCaller(const Place& m, bool exclusive, cons
     r.loan = -1;
     out.push_back(r);
   }
+  return out;
+}
+
+// STN-158: what a context reference (STN-53) of class C refers to, at the
+// caller. For an operand that is a local object or a temporary of a type
+// that reaches C, that is what the object holds (the loan its reference
+// field took, `C c(v)`), with the place's path below it. The context
+// reference's own root stays as well: it stands for every other object of
+// type C the call may reach (a parameter of the caller, an object a local
+// one borrows), whose target the caller's callers keep apart (STN-161).
+std::vector<PlaceRef> LoanChecker::contextAtCaller(const Place& m, bool exclusive, const CXXRecordDecl& cls,
+                                                   const std::vector<Operand>& ops, const State& s) {
+  std::vector<PlaceRef> out;
+  QualType target = fd_.getASTContext().getCanonicalTagType(&cls);
+  for (const Operand& o : ops) {
+    QualType t = operandType(o).getNonReferenceType();
+    if (!types_.reaches(t, target)) continue;
+    for (const PlaceRef& p : operandPlaces(o, s)) {
+      if (!localPlace(p.place)) continue;
+      for (PlaceRef r : heldIn({p}, t, o.e, s)) {
+        for (unsigned i = 0; i < r.place.extra; ++i) r.place.path.push_back(nullptr);
+        r.place.extra = 0;
+        r.place.path.insert(r.place.path.end(), m.path.begin(), m.path.end());
+        r.place.extra = m.extra;
+        r.exclusive = r.exclusive && exclusive;
+        r.loan = -1;
+        out.push_back(r);
+      }
+    }
+  }
+  out.push_back({m, exclusive, -1});  // last: a message names the local target first
   return out;
 }
 
