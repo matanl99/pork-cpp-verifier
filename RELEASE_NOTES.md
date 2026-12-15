@@ -5,6 +5,12 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ## Unreleased
 
+- A loop whose bound pork cannot see but that ends within the model's
+  sizes, such as `while (take(' ') || take('\t'))` over a `std::string`
+  field, is first proved with the model's largest size + 1 rounds instead
+  of unrolled to `--unwind`, with cbmc and esbmc. A proof or a timeout of
+  that pass is the answer; a finding comes from the full run as before
+  (SLV-81).
 - `std::indirect<T>` (C++26) in Stone and Silver: a trusted value type
   and an owner like `std::unique_ptr`, valueless only after a move from
   it, with `valueless_after_move()` as the check. Silver translates it as
