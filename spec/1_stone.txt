@@ -2015,7 +2015,15 @@ is dereferenced would reject the function: the condition is that the
 function's summary has no "requires non-null" for that parameter, else the
 caller is rejected ("which may require it non-null"). Only the assumptions the verdict needs
 are kept, so a function that was accepted without one gets no condition; a std function only reaches what a container holds through user
-code, so a `std::unique_ptr` argument itself is not checked there. The
+code, so a `std::unique_ptr` argument itself is not checked there.
+`std::make_unique<T>(args)` is `new T(std::forward<Args>(args)...)`: when the
+argument is a T, or T is an aggregate without constructors of its own, and
+copying or moving T and the argument runs no user code (no user-provided copy
+or move constructor in T, its bases or fields, recursively, no union or
+polymorphic class, no reference field), an argument that may be empty in
+parts is allowed (`std::make_unique<Node>(Node{v, nullptr})`): the new object
+holds the parts as they were, and its parts may be empty after the call as
+after any other construction. The
 elements of a container are one place (`v[*]`): a check of one element says
 nothing about another, so an element is made non-empty only through a
 reference bound to it (`auto& p = v[i]; if (p) ...`). One more element is known: after

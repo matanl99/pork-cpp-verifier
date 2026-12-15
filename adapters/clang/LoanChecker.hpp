@@ -387,6 +387,8 @@ class LoanChecker {
                        const State& s);
   void ownExit(const Expr* call, const FunctionDecl* fd, const std::vector<Operand>& ops, const Summary& own, State& s);
   bool userCodeIn(QualType t, unsigned depth = 0);
+  bool copiedImplicitly(QualType t, unsigned depth = 0);
+  bool madeImplicitly(const CallExpr* call, QualType argument);
   void unknownRequirements(const Expr* call, const FunctionDecl* fd, const LoanRule& rule,
                            const std::vector<Operand>& ops, const State& s);
 

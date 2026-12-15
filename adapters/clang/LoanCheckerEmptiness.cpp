@@ -970,6 +970,50 @@ bool LoanChecker::userCodeIn(QualType t, unsigned depth) {
   return false;
 }
 
+// A copy or a move of a value of type `t` runs no user code that could
+// rely on a part being non-empty: its class and the classes of its bases
+// and fields (recursively) have no user-provided copy or move constructor,
+// and std types in it reach no user code (userCodeIn). An implicit copy or
+// move carries each part's state, an empty one too (STN-89).
+bool LoanChecker::copiedImplicitly(QualType t, unsigned depth) {
+  t = t.getNonReferenceType().getCanonicalType();
+  while (t->isArrayType()) t = QualType(t->getArrayElementTypeNoTypeQual(), 0);
+  if (t->isScalarType()) return true;
+  const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+  if (rd == nullptr || depth > 6) return false;
+  if (inStd(*rd)) return !userCodeIn(t);
+  rd = rd->getDefinition();
+  if (rd == nullptr || rd->isUnion() || rd->isPolymorphic()) return false;
+  for (const CXXConstructorDecl* c : rd->ctors())
+    if ((c->isCopyConstructor() || c->isMoveConstructor()) && c->isUserProvided()) return false;
+  for (const CXXBaseSpecifier& b : rd->bases())
+    if (!copiedImplicitly(b.getType(), depth + 1)) return false;
+  for (const FieldDecl* f : rd->fields())
+    if (f->getType()->isReferenceType() || !copiedImplicitly(f->getType(), depth + 1)) return false;
+  return true;
+}
+
+// STN-89: std::make_unique<T>(args) is `new T(std::forward<Args>(args)...)`
+// ([unique.ptr.create]). An argument of type T is copied or moved into the
+// new object; an aggregate T without constructors of its own is built from
+// its arguments field by field ([dcl.init.general]/16.6.2.2). When that
+// runs no user code (copiedImplicitly), the argument may be empty in parts:
+// the new object holds them as they were, and the result's object may be
+// empty in its parts (resultNonEmpty) as after any other construction.
+bool LoanChecker::madeImplicitly(const CallExpr* call, QualType argument) {
+  const FunctionDecl* fd = call->getDirectCallee();
+  if (fd == nullptr || fd->getQualifiedNameAsString() != "std::make_unique") return false;
+  QualType rt = call->getCallReturnType(fd_.getASTContext());
+  if (!isUniquePtr(rt)) return false;
+  QualType made = elementType(rt).getCanonicalType().getUnqualifiedType();
+  const CXXRecordDecl* rd = made->getAsCXXRecordDecl();
+  if (rd == nullptr || (rd = rd->getDefinition()) == nullptr) return false;
+  QualType a = argument.getNonReferenceType().getCanonicalType().getUnqualifiedType();
+  bool same = fd_.getASTContext().hasSameType(a, made);
+  bool aggregate = rd->isAggregate() && !rd->hasUserDeclaredConstructor();
+  return (same || aggregate) && copiedImplicitly(made) && copiedImplicitly(a);
+}
+
 // Anrop utan egen sammanfattning: allt som kan nås ska vara icke-tomt (den
 // anropade antar det), och det anropet kan ändra kan vara tomt efteråt.
 // std-kod avrefererar aldrig själv en unique_ptr den får; den kan anropa
@@ -1009,6 +1053,7 @@ void LoanChecker::unknownRequirements(const Expr* call, const FunctionDecl* fd, 
     if (stdCallee && o.object && (rule.keepsElements || rule.insertsArguments) && isUniquePtr(elementType(t)))
       continue;
     if (stdCallee && !userCodeIn(t)) continue;
+    if (stdCallee && !o.object && isa<CallExpr>(call) && madeImplicitly(cast<CallExpr>(call), t)) continue;
     std::vector<Place> reached;
     if (loanBearing)
       for (const PlaceRef& r : heldByOperand(o, s)) reached.push_back(norm(r.place));
