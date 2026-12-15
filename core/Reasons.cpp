@@ -56,6 +56,7 @@ const HelpRule kHelp[] = {
     {"HLP-UARRAY-1", "^precondition of 'std::unique_ptr<T\\[\\]>::operator\\[\\]': "},
     {"HLP-SPAN-1", "^unsupported expression: ArraySubscriptExpr on a pointer|^pointer arithmetic or ordering"},
     {"HLP-MEMCPY-1", "^memcpy other than between whole objects"},
+    {"HLP-VLA-1", "^local variable '[^']*' of type .* is a variable length array \\(a compiler extension, not C\\+\\+\\)"},
     {"HLP-GLOBAL-1", "^uses variable '[^']*' with static storage|^side effect inside expression: .*'[^']*' is not "
                      "a local variable"},
     {"HLP-EFFECT-1", "^side effect inside expression: "},

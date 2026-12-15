@@ -916,6 +916,20 @@ Reason Checker::declStmt(const DeclStmt* ds) {
     const auto* vd = dyn_cast<VarDecl>(d);
     if (vd == nullptr)
       return std::string("unsupported local declaration: ") + d->getDeclKindName();
+    // STN-14: a variable length array (`int a[n];`, a GNU extension in
+    // C++; [dcl.array]/1 asks for a constant bound). Its size is decided
+    // when execution reaches it and may be zero, negative or too large for
+    // the stack; std::vector, or std::array with a bound, says the same
+    // with a size the program can check.
+    // In C it is the language's own (optional since C11), with the same
+    // run-time size.
+    if (vd->getType()->isVariablyModifiedType())
+      return "local variable '" + localName(*vd) + "' of type " + types_.typeName(vd->getType()) +
+             (types_.context().getLangOpts().CPlusPlus
+                  ? " is a variable length array (a compiler extension, not C++): its size is decided at run time; "
+                    "use std::vector, or std::array with a bound"
+                  : " is a variable length array: its size is decided at run time; use an array of constant size "
+                    "with a bound");
     // STN-75: en statisk lokal konstant (`static constexpr int t[3] = {...};`)
     // initieras av kompilatorn och ändras aldrig: som en konstant global.
     // Bara med trivial destruktor (inget körs vid programmets slut).

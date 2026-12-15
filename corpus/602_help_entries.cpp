@@ -20,6 +20,15 @@
 #include <string>
 #include <vector>
 
+// help: HLP-VLA-1
+// rules: STN-14
+// expect: not-stone: local variable 'buf' of type int[n] is a variable length array (a compiler extension, not C++): its size is decided at run time; use std::vector, or std::array with a bound [HLP-VLA-1]
+int last_square(int n) {
+  int buf[n];
+  for (int i = 0; i < n; ++i) buf[i] = i * i;
+  return buf[n - 1];
+}
+
 // help: HLP-SPAN-1
 // rules: STN-3
 // expect: not-stone: unsupported expression: ArraySubscriptExpr on a pointer [HLP-SPAN-1]

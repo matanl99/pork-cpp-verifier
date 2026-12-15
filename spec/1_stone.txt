@@ -796,6 +796,11 @@ A local variable shall be of a value type (or a reference, STN-31..36, a
 loan value, STN-39, a lambda, STN-40, or an owned array, STN-75) and
 not static or thread_local (except a constant, STN-75),
 and shall not have a cleanup function (`__attribute__((cleanup(f)))`).
+A local variable of a variably modified type (`int a[n];`, a variable length
+array, a GNU extension in C++, optional in C since C11) shall be rejected
+with that reason: its size is decided when execution reaches it and may be
+zero, negative or too large for the stack. In C++ the reason points to
+std::vector, or std::array with a bound.
 A local typedef or using-alias shall be allowed unless its type has a
 variable length array bound (also behind a pointer): the bound is evaluated
 when execution reaches the declaration (C17 6.7.8p3; a GNU extension in

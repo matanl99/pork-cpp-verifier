@@ -28,6 +28,7 @@ more work than it needs, is a `note:` on stderr that names its entry.
 | [HLP-WHOLE-SPAN-1](HLP-WHOLE-SPAN-1.md) | a note: a writable span passed whole keeps a loop from induction | loop over that span, or pass a part |
 | [HLP-OPTIONAL-1](HLP-OPTIONAL-1.md) | `has_value()` on `*o`, `o->` or `o.value()` | check first, or `value_or`; never a sentinel |
 | [HLP-UARRAY-1](HLP-UARRAY-1.md) | `buf[i]` on a `std::unique_ptr<T[]>` | the count next to the array; from a caller, `std::span` or `std::vector` |
+| [HLP-VLA-1](HLP-VLA-1.md) | `int buf[n]`: an array whose length is decided at run time | `std::vector`, or `std::array` with a bound and a precondition |
 | [HLP-TIMEOUT-1](HLP-TIMEOUT-1.md) | the prover timed out | a smaller proof: one loop per function, contracts, induction form |
 | [HLP-TIMEOUT-2](HLP-TIMEOUT-2.md) | the prover timed out on a loop or recursion that runs as often as the inputs say | a precondition that bounds the inputs to what the callers need |
 | [HLP-RECURSIVE-1](HLP-RECURSIVE-1.md) | `recursive type Node (not translated yet)`: a type holding a container of itself | a table of nodes linked by index |

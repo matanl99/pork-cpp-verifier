@@ -24,3 +24,29 @@ unsigned fixed_row(unsigned& count) {
   using Row = unsigned[4];
   return count;
 }
+
+// A local variable length array: its size is decided at run time.
+// rules: STN-14
+// expect: not-stone: local variable 'row' of type unsigned int[count] is a variable length array (a compiler extension, not C++): its size is decided at run time; use std::vector, or std::array with a bound
+unsigned local_row(unsigned count) {
+  unsigned row[count];
+  row[0] = count;
+  return row[0];
+}
+
+// The bound with a side effect, as in the alias above.
+// rules: STN-14
+// expect: not-stone: local variable 'row' of type unsigned int[++count] is a variable length array
+unsigned counted_row(unsigned count) {
+  unsigned row[++count];
+  row[0] = count;
+  return row[0];
+}
+
+// A pointer to a variable length array is variably modified too.
+// rules: STN-14
+// expect: not-stone: is a variable length array
+unsigned row_pointer(unsigned count, unsigned (&fixed)[4]) {
+  unsigned (*rows)[count] = nullptr;
+  return rows == nullptr ? fixed[0] : count;
+}
