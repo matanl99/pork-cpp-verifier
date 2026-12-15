@@ -1501,6 +1501,19 @@ Reason Checker::refReturnSource(const Expr* e) const {
   // längre än avgör lånemodellen.
   if (const auto* sub = dyn_cast<ArraySubscriptExpr>(e); sub != nullptr && ownViewField(sub->getBase()))
     return std::nullopt;
+  // STN-10: `return pick(x, y, c);`, the result is one of the arguments:
+  // each of them shall be a source.
+  if (const auto* call = dyn_cast<CallExpr>(e); call != nullptr && call->getDirectCallee() != nullptr &&
+                                                !isa<CXXMemberCallExpr>(call) && !pathOf(e)) {
+    std::vector<unsigned> all = returnsParamsRefChecked(*call->getDirectCallee());
+    if (all.size() > 1) {
+      for (unsigned i : all) {
+        if (i >= call->getNumArgs()) return std::string("returns a reference that is not a field of *this or a const& parameter");
+        if (auto r = refReturnSource(call->getArg(i))) return r;
+      }
+      return std::nullopt;
+    }
+  }
   std::optional<Path> p = pathOf(e);
   if (!p) return std::string("returns a reference that is not a field of *this or a const& parameter");
   // STN-103: genom en lokal iterator (`it->second`, `*it`): vad den pekar in

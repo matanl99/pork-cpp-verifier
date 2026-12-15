@@ -32,8 +32,7 @@ Reason Checker::exprStmt(const Expr* e) {
       return std::string("pointer arithmetic or ordering: ") + (u->isIncrementOp() ? "++" : "--") +
              (localPointerFromArray(u->getSubExpr()) ? kArrayFormsHint : "");
     if (auto r = written(u->getSubExpr())) return r;
-    if (auto p = pathOf(u->getSubExpr())) noteWrite(*p);
-    else noteUnknownWrite();
+    noteWrites(u->getSubExpr());
     return std::nullopt;
   }
   if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(e); oc != nullptr && pathCallAssign(oc))
@@ -74,7 +73,35 @@ bool Checker::pathCallAssign(const CXXOperatorCallExpr* oc) const {
     return false;
   const auto* call = dyn_cast<CallExpr>(stripNoOp(oc->getArg(0)));
   const FunctionDecl* f = call != nullptr ? call->getDirectCallee() : nullptr;
-  return f != nullptr && (returnsMemberRefChecked(*f) || returnsParamRefChecked(*f));
+  return f != nullptr && (returnsMemberRefChecked(*f) || !returnsParamsRefChecked(*f).empty());
+}
+
+// STN-10: a call of a function whose result is one of several writable
+// reference arguments (`pick(a, b, c)`), each of them a path: those paths.
+std::vector<Path> Checker::pathsOfCall(const Expr* e) const {
+  const auto* call = dyn_cast<CallExpr>(stripNoOp(e));
+  if (call == nullptr || call->getDirectCallee() == nullptr || isa<CXXMemberCallExpr>(call)) return {};
+  std::vector<unsigned> all = returnsParamsRefChecked(*call->getDirectCallee());
+  if (all.size() < 2) return {};
+  std::vector<Path> out;
+  for (unsigned i : all) {
+    std::optional<Path> p = i < call->getNumArgs() ? pathOf(call->getArg(i)) : std::nullopt;
+    if (!p) return {};
+    out.push_back(*p);
+  }
+  return out;
+}
+
+// The target of a write through lhs: its path, or each of the paths of
+// pathsOfCall; otherwise unknown.
+void Checker::noteWrites(const Expr* lhs) const {
+  if (std::optional<Path> target = pathOf(lhs)) {
+    noteWrite(*target);
+    return;
+  }
+  std::vector<Path> all = pathsOfCall(lhs);
+  for (const Path& p : all) noteWrite(p);
+  if (all.empty()) noteUnknownWrite();
 }
 
 // As the built-in assignment (`written`, then the right side as a
@@ -86,8 +113,7 @@ bool Checker::pathCallAssign(const CXXOperatorCallExpr* oc) const {
 // new value (a temporary, a number) is always fine.
 Reason Checker::pathCallAssignment(const Expr* lhs, const Expr* rhs) {
   if (auto r = written(lhs)) return r;
-  if (std::optional<Path> target = pathOf(lhs)) noteWrite(*target);
-  else noteUnknownWrite();
+  noteWrites(lhs);
   const Expr* value = rhs->IgnoreParenImpCasts();
   if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(value)) value = m->getSubExpr()->IgnoreParenImpCasts();
   if (value->isGLValue() && !isa<StringLiteral>(value)) {
@@ -115,8 +141,7 @@ Reason Checker::assignment(const Expr* lhs, const Expr* rhs) {
       return "copy of a const " + types_.typeName(*t) +
              " gives write access (its const is shallow; only reads are allowed)";
   if (auto r = written(lhs)) return r;
-  if (std::optional<Path> target = pathOf(lhs)) noteWrite(*target);
-  else noteUnknownWrite();
+  noteWrites(lhs);
   markRead(rhs);  // a = v[i] för structar: rhs binds till const T&, ingen lvalue->rvalue
   Reason r = effectAllowed(rhs);
   return r;
@@ -139,6 +164,15 @@ Reason Checker::written(const Expr* lhs) {
                                                               returnsParamRefChecked(*call->getDirectCallee())) {
     if (auto r = effectAllowed(lhs)) return r;
     if (!pathOf(lhs)) return "assignment through a function needs a variable or field as argument";
+    return std::nullopt;
+  }
+  // STN-10: pick(a, b, c) = 9 with `int& pick(int& a, int& b, bool c)`: the
+  // result is one of the arguments, so each of them is written.
+  if (const auto* call = dyn_cast<CallExpr>(stripNoOp(lhs)); call != nullptr && call->getDirectCallee() != nullptr &&
+                                                              !isa<CXXMemberCallExpr>(call) &&
+                                                              returnsParamsRefChecked(*call->getDirectCallee()).size() > 1) {
+    if (auto r = effectAllowed(lhs)) return r;
+    if (pathsOfCall(lhs).empty()) return "assignment through a function needs a variable or field as argument";
     return std::nullopt;
   }
   // STN-133: m[k] = v, ++m[w], m[k].f = v: insättningen och skrivningen

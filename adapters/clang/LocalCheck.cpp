@@ -568,26 +568,34 @@ bool returnsMemberRefChecked(const FunctionDecl& fd) {
 }
 
 // STN-10: a function of the program that is not a member function of an
-// object and returns `T&` (not const) to its only parameter that is a
-// writable reference (`int& first(std::vector<int>& v)`), with no writable
-// pointer parameter: the index of that parameter. A call of it is a path to
-// the whole argument, written when the result is written (as STN-76).
-std::optional<unsigned> returnsParamRefChecked(const FunctionDecl& fd) {
+// object and returns `T&` (not const) to a value type, with writable
+// reference parameters and no writable pointer parameter: their indices.
+// The result points into one of them. A call of it is a path to each of
+// those arguments, written when the result is written (as STN-76).
+std::vector<unsigned> returnsParamsRefChecked(const FunctionDecl& fd) {
   if (isInstanceMethod(fd) || fd.getASTContext().getSourceManager().isInSystemHeader(fd.getLocation()) ||
       hasAnnotation(fd, "pork::trusted"))
-    return std::nullopt;
+    return {};
   const auto* ref = fd.getReturnType()->getAs<LValueReferenceType>();
   if (ref == nullptr || ref->getPointeeType().isConstQualified() || ref->getPointeeType().isVolatileQualified())
-    return std::nullopt;
-  std::optional<unsigned> only;
+    return {};
+  std::vector<unsigned> out;
   for (const ParmVarDecl* p : fd.parameters()) {
     QualType t = p->getType();
     bool writable = (t->isLValueReferenceType() || t->isPointerType()) && !t->getPointeeType().isConstQualified();
     if (!writable) continue;
-    if (only || t->isPointerType()) return std::nullopt;
-    only = p->getFunctionScopeIndex();
+    if (t->isPointerType()) return {};
+    out.push_back(p->getFunctionScopeIndex());
   }
-  return only;
+  return out;
+}
+
+// The same with exactly one such parameter (`int& first(std::vector<int>& v)`):
+// its index. A call of it is a path to that whole argument.
+std::optional<unsigned> returnsParamRefChecked(const FunctionDecl& fd) {
+  std::vector<unsigned> all = returnsParamsRefChecked(fd);
+  if (all.size() != 1) return std::nullopt;
+  return all.front();
 }
 
 // STN-10: en egen const-metod som returnerar const T& och inte har några

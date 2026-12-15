@@ -358,6 +358,11 @@ Reason Checker::checkUses(const std::vector<Use>& uses, bool effectHere, const s
       noteUnknownWrite();
       continue;
     }
+    // STN-10: `inc(pick(a, b, c))`: each argument pick may return.
+    if (!p && uses[i].e != nullptr && !pathsOfCall(uses[i].e).empty()) {
+      noteWrites(uses[i].e);
+      continue;
+    }
     if (!p) return std::string("argument for a non-const reference must be a variable or a field");
     noteWrite(*p);
   }

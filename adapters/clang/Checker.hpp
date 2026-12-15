@@ -82,6 +82,7 @@ bool returnsThis(const FunctionDecl& fd);
 bool returnsMemberRef(const FunctionDecl& fd);
 bool returnsMemberRefChecked(const FunctionDecl& fd);
 std::optional<unsigned> returnsParamRefChecked(const FunctionDecl& fd);
+std::vector<unsigned> returnsParamsRefChecked(const FunctionDecl& fd);
 bool returnsConstRefIntoThis(const FunctionDecl& fd);
 bool returnsThisChecked(const FunctionDecl& fd);
 const Expr* stripNoOp(const Expr* e);
@@ -404,6 +405,8 @@ class Checker {
   }
   static bool isMemberwiseAssign(const CXXOperatorCallExpr* oc);
   bool pathCallAssign(const CXXOperatorCallExpr* oc) const;
+  void noteWrites(const Expr* lhs) const;
+  std::vector<Path> pathsOfCall(const Expr* e) const;
   Reason pathCallAssignment(const Expr* lhs, const Expr* rhs);
   static bool isMemberwiseCopy(const CXXConstructorDecl& c);
 

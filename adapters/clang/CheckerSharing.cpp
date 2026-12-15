@@ -921,7 +921,7 @@ Reason Checker::callWith(const CallParts& c, bool effectHere) {
       if (!pt->isLValueReferenceType() || pt.getNonReferenceType().isConstQualified()) continue;
       const auto* inner = dyn_cast<CallExpr>(stripNoOp(c.args[i]));
       const FunctionDecl* f = inner != nullptr ? inner->getDirectCallee() : nullptr;
-      if (f == nullptr || !(returnsParamRefChecked(*f) || returnsMemberRefChecked(*f) ||
+      if (f == nullptr || !(!returnsParamsRefChecked(*f).empty() || returnsMemberRefChecked(*f) ||
                             (isa<CXXMemberCallExpr>(inner) && returnsThisChecked(*f))))
         continue;
       std::set<const VarDecl*> named;

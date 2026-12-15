@@ -219,9 +219,9 @@ void grow_from_borrowed(std::vector<int>& v) {
 // expect: not-stone: side effect inside expression: call to 'first' modifies its arguments
 void grow_from_call(std::vector<int>& v) { grow(v, first(v)); }
 
-// Two writable reference parameters: the call is not a path.
-// rules: STN-21
-// expect: not-stone: side effect inside expression: call to 'pick' modifies its arguments
+// Two writable reference parameters: the call is a path to both.
+// rules: STN-10
+// expect: stone
 int pick_and_write(int a, int b) {
   pick(a, b, true) = 9;
   return a + b;
