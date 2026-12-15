@@ -2,6 +2,7 @@
 
 #include "Flow.hpp"
 
+#include <cstdint>
 #include <expected>
 #include <map>
 #include <optional>
@@ -230,6 +231,10 @@ struct CFunction {
   // värden). Anropare använder den i stället för koden. Tom = ingen POST.
   std::string contract;
   std::set<std::string> contractCallees;  // USR för funktioner som PRE/POST/invarianter anropar
+  // SLV-68: callees given a std::span over an owned array larger than the
+  // model's capacity (USR -> its number of elements). The proof takes their
+  // contract; it holds only if each is silver for every size.
+  std::map<std::string, std::uint64_t> largeSpanCallees;
   // STN-83: USRs of functions called only in the operand of a throw,
   // which the C code never contains; Silver leaves them out of the proof.
   std::set<std::string> throwOnly;

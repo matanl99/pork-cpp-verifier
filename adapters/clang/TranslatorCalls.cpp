@@ -391,6 +391,53 @@ bool Translator::isTrustedCallee(const FunctionDecl& callee, const SourceManager
 }
 
 // std::hypot(float, float) -> std__hypot__float__float
+// SLV-68: a std::span from an owned array larger than the model's capacity,
+// given straight to a function that callers know by its contract
+// (PORK_POST, SLV-18). The caller's proof checks the precondition with the
+// real size and, for a std::span<T>, the contract gives the elements new
+// values (havocSpan, any size when every bit pattern of T is a value). The
+// span is used nowhere else, so no loop of the caller runs over it.
+bool Translator::largeSpanArgument(const CXXConstructExpr& c, const FunctionDecl*& withoutPost) {
+  const auto* spec = silverSpanSpec(c.getType());
+  if (spec == nullptr || (writableSpan(*spec) && !everyBitPatternIsAValue(spanElement(*spec)))) return false;
+  const Expr* at = &c;
+  for (;;) {
+    DynTypedNodeList ps = ctx_.getParents(*at);
+    if (ps.size() != 1) return false;
+    const auto* e = ps[0].get<Expr>();
+    if (e == nullptr) return false;
+    if (isa<MaterializeTemporaryExpr, CXXBindTemporaryExpr, ParenExpr>(e) ||
+        (isa<ImplicitCastExpr>(e) && (cast<ImplicitCastExpr>(e)->getCastKind() == CK_NoOp ||
+                                      cast<ImplicitCastExpr>(e)->getCastKind() == CK_ConstructorConversion))) {
+      at = e;
+      continue;
+    }
+    const auto* call = dyn_cast<CallExpr>(e);
+    if (call == nullptr || isa<CXXOperatorCallExpr>(call)) return false;
+    const FunctionDecl* callee = call->getDirectCallee();
+    if (callee == nullptr || isTrustedCallee(*callee, sm_) || !callee->isDefined()) return false;
+    if (!hasPost(*callee->getDefinition())) {
+      withoutPost = callee;
+      return false;
+    }
+    for (unsigned i = 0; i < call->getNumArgs(); ++i)
+      if (call->getArg(i) == at) {
+        const ConstantArrayType* arr = ownedArray(c.getArg(0)->IgnoreParenImpCasts()->getType());
+        std::uint64_t& n = out_.largeSpanCallees[usrOf(*callee)];
+        n = std::max(n, arr->getSize().getZExtValue());
+        return true;
+      }
+    return false;
+  }
+}
+
+// An integer or character type other than bool: every bit pattern is a
+// value, so its bytes may be given new values at once.
+bool Translator::everyBitPatternIsAValue(QualType t) {
+  t = t.getCanonicalType();
+  return t->isIntegerType() && !t->isBooleanType() && !t->isEnumeralType();
+}
+
 Text Translator::contractFor(const FunctionDecl& callee) {
   if (const auto* md = dyn_cast<CXXMethodDecl>(&callee); md != nullptr && md->isInstance())
     return fail("call to trusted member function '" + displayName(callee) + "'");
@@ -983,8 +1030,13 @@ Text Translator::construct(const CXXConstructExpr& c) {
           at != nullptr && isPath(src) &&
           ctx_.hasSameUnqualifiedType(at->getElementType(), spanElement(*silverSpanSpec(c.getType())))) {
         uint64_t n = at->getSize().getZExtValue();
-        if (n > capacity())
-          return fail("std::span from an array of " + std::to_string(n) + " elements above --vector-bound + --vector-growth");
+        const FunctionDecl* withoutPost = nullptr;
+        if (n > capacity() && !largeSpanArgument(c, withoutPost))
+          return fail("std::span from an array of " + std::to_string(n) +
+                      " elements above --vector-bound + --vector-growth" +
+                      (withoutPost != nullptr ? " (with PORK_POST, '" + withoutPost->getNameAsString() +
+                                                    "' would take it by its contract, SLV-68)"
+                                              : std::string()));
         TRY(t, cType(c.getType()));
         TRY(a, expr(src));
         return "((" + t + "){" + std::to_string(n) + "ul, (" + a + ").v})";

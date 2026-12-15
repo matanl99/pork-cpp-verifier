@@ -547,6 +547,7 @@ that the input can reach is not Silver. The cursor may move on while
   | another span or vector passed whole to the step | up to `--vector-bound` |
   | a `std::vector` written in place, its size kept | up to `--vector-bound` |
   | a `std::array` written in an induction loop | for every size |
+  | a large `std::array` given as a `std::span` to a function with `PORK_POST` that is proved for every size | for every size (SLV-68) |
 
   So read large inputs as `std::span<const std::uint8_t>` and give the step
   parts. When the step has to read the input at a position it computes (a
@@ -557,6 +558,12 @@ that the input can reach is not Silver. The cursor may move on while
   verdict `silver` is the same word in both cases; only the assumption
   `std::vector size <= N` or `std::span size <= N` in the verdict shows the
   bound.
+  A caller with the data in a large `std::array` (a 64 KiB image) passes
+  it whole as a span to such a function; the function needs `PORK_POST`,
+  so that the caller's proof takes its contract and not its loop. A span
+  of integers written there gets new values, any size; a span of `bool` or
+  of structs above the bound is not translated
+  ([corpus 658](../corpus/663_silver_large_array_span_contract.cpp)).
 - `--unwind` is global. Raising it for one function makes every proof more
   expensive, and it is part of the cache key. The time and memory limits are
   not: a slow but provable function can be proved alone with

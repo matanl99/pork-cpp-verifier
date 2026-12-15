@@ -818,6 +818,16 @@ shall point the span into the array with size N. An array with N above
 --vector-bound shall not be translated, since the called function's proof
 assumes a size within the bound. A part of such an array is translated
 (SLV-120).
+Where the span is an argument, and nothing else, of a call to a function of
+the program defined in the translation unit with PORK_POST (SLV-18), the
+call shall be translated with any N: the caller's proof takes the contract,
+so it checks the precondition with the real size N and, for a std::span<T>,
+gives the elements new values. That needs every bit pattern of T to be a
+value (an integer or character type other than bool); for other element
+types a writable span is not translated. The caller shall not be silver
+unless the called function is silver for every size (not `silver (up to N
+elements)`); otherwise the reason names it. Without PORK_POST the reason
+says that one would let the call take it by its contract.
 
 SLV-69  Contracts for <cmath> classification and rounding
 contracts/std.c shall give std::floor, std::trunc and std::round (float and

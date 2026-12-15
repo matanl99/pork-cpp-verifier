@@ -1220,6 +1220,20 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
         break;
       }
       if (v.kind != Verdict::Kind::silver) continue;
+      // SLV-68: a std::span over a large array goes only to a function
+      // proved for every size.
+      for (const auto& [usr, n] : job.parts.front()->largeSpanCallees) {
+        auto it = verdicts.find(usr);
+        if (it == verdicts.end() || it->second.kind != Verdict::Kind::silver || it->second.sizeBound == 0) continue;
+        auto f = facts.find(usr);
+        v.kind = Verdict::Kind::stone;
+        v.reason = "std::span from an array of " + std::to_string(n) + " elements above --vector-bound + " +
+                   "--vector-growth to '" + (f != facts.end() ? f->second.name : usr) + "', which is silver only up to " +
+                   std::to_string(it->second.sizeBound) + " elements";
+        changed = true;
+        break;
+      }
+      if (v.kind != Verdict::Kind::silver) continue;
       for (const auto& [g, method] : job.implementations) {
         if (verdicts.at(g->usr).kind == Verdict::Kind::silver) continue;
         v.kind = Verdict::Kind::stone;

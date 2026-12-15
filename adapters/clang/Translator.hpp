@@ -740,6 +740,8 @@ class Translator {
   Text pointerArgument(QualType param, const Expr* arg);
   static bool isTrustedCallee(const FunctionDecl& callee, const SourceManager& sm);
   Text contractFor(const FunctionDecl& callee);
+  bool largeSpanArgument(const CXXConstructExpr& c, const FunctionDecl*& withoutPost);
+  static bool everyBitPatternIsAValue(QualType t);
   Text call(const CallExpr& c);
   Text constructEach(const CXXConstructExpr& c, const ConstantArrayType& at, const CXXConstructorDecl& ctor);
   Text constructorCall(const CXXConstructorDecl& ctor, const CXXConstructExpr& c, const std::string& self);

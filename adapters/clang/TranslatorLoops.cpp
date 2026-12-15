@@ -997,10 +997,19 @@ Text Translator::havocSpan(const ClassTemplateSpecializationDecl& spec, const st
   TRY(ect, cType(et));
   std::string k = "pork_hk" + std::to_string(++loops_), h = "pork_h" + std::to_string(loops_);
   std::string check;
-  if (!spanExtent(spec))
+  // SLV-68: a span of integers larger than the capacity (from a large
+  // owned array, largeSpanArgument) gets new bytes at once from a local
+  // array of any contents; every bit pattern is a value there.
+  if (!spanExtent(spec) && everyBitPatternIsAValue(et)) {
+    byteDecls();
+    std::string b = "pork_hb" + std::to_string(loops_);
+    check = "if (" + target + ".size > " + bound() + ") { unsigned char " + b + "[" + target + ".size * sizeof(" + ect +
+            ")]; memcpy(" + target + ".data, " + b + ", " + target + ".size * sizeof(" + ect + ")); } else\n";
+  } else if (!spanExtent(spec)) {
     check = "PORK_LIMIT(" + target + ".size <= " + bound() + ", " +
             quoted("a std::span<T> whose elements get new values has at most --vector-bound + --vector-growth elements") +
             ");\n";
+  }
   return check + "for (unsigned long " + k + " = 0; " + k + " < " + target + ".size && " + k + " < " + bound() + "; ++" + k +
          ") {\n  " + ect + " " + h + " = " + nondet(ect) + ";\n" + assumeValid(et, h) + "  " + target + ".data[" + k +
          "] = " + h + ";\n}\n";
