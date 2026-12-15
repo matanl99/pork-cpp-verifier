@@ -93,10 +93,74 @@ class TypeRules {
                                                                             : std::optional<std::string>("");
     if (c->isEnumeralType()) return std::nullopt;
     if (const CXXRecordDecl* rd = c->getAsCXXRecordDecl()) {
-      if (auto r = recordReason(*rd)) return " (" + *r + ")";
+      if (auto r = recordReason(*rd)) {
+        if (r->ends_with(" is a union") || r->find(" is a union)") != std::string::npos ||
+            r->find(", which holds a union (") != std::string::npos)
+          if (auto inner = libraryInnerCause(*rd)) return " (" + *inner + ")";
+        return " (" + *r + ")";
+      }
       return std::nullopt;
     }
     return "";
+  }
+
+  // A library type (one declared in a system header) that is no value type
+  // for a union it holds inside, out of the program's sight: std::streampos
+  // is std::fpos<__mbstate_t>, and __mbstate_t holds a union. The reason
+  // says first what the type holds and then the way there, so that the line
+  // starts near the user's code: "std::fpos<__mbstate_t>, which holds a
+  // union (not supported in Stone; inside it: template argument __mbstate_t
+  // of std::fpos<__mbstate_t>, field '__value' of __mbstate_t)". nullopt
+  // when the type is the program's, or no union is reached through library
+  // types only. A pointer or a reference the program gives as a template
+  // argument (std::vector<int*>) keeps its own reason.
+  std::optional<std::string> libraryInnerCause(const CXXRecordDecl& rd) {
+    if (!inSystemHeader(rd)) return std::nullopt;
+    std::vector<std::string> path;
+    std::set<const CXXRecordDecl*> seen;
+    std::set<std::string> assumed = assumed_;  // the walk assumes nothing
+    bool found = unionInside(rd, path, seen);
+    assumed_ = std::move(assumed);
+    if (!found || path.empty()) return std::nullopt;
+    std::string way;
+    for (const std::string& step : path) way += (way.empty() ? "" : ", ") + step;
+    return recordName(rd) + ", which holds a union (not supported in Stone; inside it: " + way + ")";
+  }
+
+  static bool inSystemHeader(const CXXRecordDecl& rd) {
+    return rd.getASTContext().getSourceManager().isInSystemHeader(rd.getLocation());
+  }
+
+  // Whether a union makes the library type `rd` no value type, through its
+  // template arguments, bases and fields that are library types; `path`
+  // gets the steps there. A trusted type (std::optional, whose payload is a
+  // union) is not looked into: its own fields are no reason.
+  bool unionInside(const CXXRecordDecl& rd, std::vector<std::string>& path, std::set<const CXXRecordDecl*>& seen) {
+    const CXXRecordDecl* def = rd.getDefinition();
+    if (def == nullptr || !inSystemHeader(*def) || !seen.insert(def->getCanonicalDecl()).second) return false;
+    if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(def);
+        spec != nullptr &&
+        trust_.types.contains(withoutTemplateArgs(spec->getSpecializedTemplate()->getQualifiedNameAsString())))
+      return false;
+    std::string name = recordName(*def);
+    auto through = [&](QualType t, std::string step) {
+      const CXXRecordDecl* inner = t.getCanonicalType()->getAsCXXRecordDecl();
+      if (inner == nullptr || !whyNotValue(t.getCanonicalType())) return false;
+      path.push_back(std::move(step));
+      if (inner->isUnion() || unionInside(*inner, path, seen)) return true;
+      path.pop_back();
+      return false;
+    };
+    if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(def))
+      for (const TemplateArgument& a : spec->getTemplateArgs().asArray())
+        if (a.getKind() == TemplateArgument::Type &&
+            through(a.getAsType(), "template argument " + typeName(a.getAsType()) + " of " + name))
+          return true;
+    for (const CXXBaseSpecifier& b : def->bases())
+      if (through(b.getType(), "base " + typeName(b.getType()) + " of " + name)) return true;
+    for (const FieldDecl* f : def->fields())
+      if (through(f->getType(), "field '" + f->getNameAsString() + "' of " + name)) return true;
+    return false;
   }
 
   bool isValueType(QualType t) { return !whyNotValue(t); }
