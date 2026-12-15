@@ -310,7 +310,7 @@ Text Translator::stringLiteral(const ClassTemplateSpecializationDecl& spec, cons
     data += (i ? ", " : "") + std::to_string(static_cast<int>(static_cast<signed char>(bytes[i])));
   std::string value = "((" + name + "){" + std::to_string(n) + "ul, {" + (data.empty() ? "0" : data) + "}})";
   if (bytes.size() <= capacity()) return value;
-  return "(__CPROVER_assert(0, " + quoted(vectorGrowMessage("std::string")) + "), " + value + ")";
+  return "(PORK_LIMIT(0, " + quoted(vectorGrowMessage("std::string")) + "), " + value + ")";
 }
 
 // Ett argument som std::string: en sträng, eller en literal (till const char*).
@@ -324,7 +324,7 @@ Text Translator::stringArg(const ClassTemplateSpecializationDecl& spec, const Ex
 Text Translator::stringAppend(const ClassTemplateSpecializationDecl& spec, const std::string& o, const std::string& x) {
   TRY(name, cType(ctx_.getCanonicalTagType(&spec)));
   std::string h = optionalHelper(name);
-  return "({ " + name + " pork_sx = " + x + "; __CPROVER_assert(" + o + ".size + pork_sx.size <= " + bound() +
+  return "({ " + name + " pork_sx = " + x + "; PORK_LIMIT(" + o + ".size + pork_sx.size <= " + bound() +
          ", " + quoted(vectorGrowMessage("std::string")) + "); " + h + "__append(&" + o + ", pork_sx); })";
 }
 
@@ -529,7 +529,7 @@ Text Translator::stringReplace(const ClassTemplateSpecializationDecl& spec, cons
          cnt + "); " + name + " " + v + " = " + x + "; __CPROVER_assert(" + p + " <= " + o + ".size, " +
          quoted("std::string::" + member + " throws std::out_of_range: pos > size()") + "); unsigned long " + r +
          " = " + p + " <= " + o + ".size ? (" + n + " < " + o + ".size - " + p + " ? " + n + " : " + o + ".size - " +
-         p + ") : 0; __CPROVER_assert(" + o + ".size - " + r + " + " + v + ".size <= " + bound() + ", " +
+         p + ") : 0; PORK_LIMIT(" + o + ".size - " + r + " + " + v + ".size <= " + bound() + ", " +
          quoted(vectorGrowMessage("std::string")) + "); " + optionalHelper(name) + "__replace(&" + o + ", " + p +
          ", " + r + ", " + v + "); " + o + "; })";
 }
@@ -542,7 +542,7 @@ Text Translator::stringFilled(const ClassTemplateSpecializationDecl& spec, const
   TRY(nx, expr(n));
   TRY(cx, expr(ch));
   std::string k = std::to_string(++loops_), t = "pork_ft" + k, m = "pork_fn" + k;
-  return "({ unsigned long " + m + " = (unsigned long)(" + nx + "); __CPROVER_assert(" + m + " <= " + bound() +
+  return "({ unsigned long " + m + " = (unsigned long)(" + nx + "); PORK_LIMIT(" + m + " <= " + bound() +
          ", " + quoted(vectorGrowMessage("std::string")) + "); " + name + " " + t + " = " + z + "; " +
          optionalHelper(name) + "__assign(&" + t + ", " + m + ", " + cx + "); " + t + "; })";
 }
@@ -636,7 +636,7 @@ Text Translator::stringFromCString(const ClassTemplateSpecializationDecl& spec, 
   TRY(nx, expr(n));
   return head + "unsigned long " + m + " = (unsigned long)(" + nx + "); __CPROVER_assert(" + m + " <= " + s +
          ".size + 1, " + quoted("precondition of 'std::string::replace': [s, s + n) is a valid range") +
-         "); __CPROVER_assert(" + m + " <= " + bound() + ", " + quoted(vectorGrowMessage("std::string")) +
+         "); PORK_LIMIT(" + m + " <= " + bound() + ", " + quoted(vectorGrowMessage("std::string")) +
          "); for (unsigned long " + i + " = 0; " + i + " < " + m + " && " + i + " < " + bound() + "; ++" + i + ") " +
          t + ".data[" + i + "] = " + i + " < " + s + ".size ? " + s + ".data[" + i + "] : 0; " + t + ".size = " + m +
          " <= " + bound() + " ? " + m + " : 0ul; " + t + "; })";
@@ -657,7 +657,7 @@ Text Translator::literalPrefix(const ClassTemplateSpecializationDecl& spec, cons
   std::string k = std::to_string(++loops_);
   std::string m = "pork_pn" + k, a = "pork_pa" + k, t = "pork_pt" + k, i = "pork_pi" + k;
   return "({ unsigned long " + m + " = (unsigned long)(" + nx + "); __CPROVER_assert(" + m + " <= " + len + ", " +
-         quoted("precondition of 'std::string::replace': [s, s + n) is a valid range") + "); __CPROVER_assert(" +
+         quoted("precondition of 'std::string::replace': [s, s + n) is a valid range") + "); PORK_LIMIT(" +
          m + " <= " + bound() + ", " + quoted(vectorGrowMessage("std::string")) + "); static const char " + a +
          "[] = {" + data + "}; " + name + " " + t + " = " + z + "; for (unsigned long " + i + " = 0; " + i + " < " +
          m + " && " + i + " < " + len + " && " + i + " < " + bound() + "; ++" + i + ") " + t + ".data[" + i +
@@ -681,7 +681,7 @@ Text Translator::iterString(const ClassTemplateSpecializationDecl& spec, const E
   return "({ unsigned long " + b + " = " + p->first.index + "; unsigned long " + e + " = " + p->second.index +
          "; __CPROVER_assert(" + b + " <= " + e + ", " +
          quoted("precondition of 'std::string::replace': [j1, j2) is a valid range") + "); unsigned long " + n +
-         " = " + b + " <= " + e + " ? " + e + " - " + b + " : 0ul; __CPROVER_assert(" + n + " <= " + bound() +
+         " = " + b + " <= " + e + " ? " + e + " - " + b + " : 0ul; PORK_LIMIT(" + n + " <= " + bound() +
          ", " + quoted(vectorGrowMessage("std::string")) + "); " + name + " " + t + " = " + z +
          "; for (unsigned long " + i + " = 0; " + i + " < " + n + " && " + i + " < " + bound() + "; ++" + i + ") " +
          t + ".data[" + i + "] = " + o + ".data[" + b + " + " + i + "]; " + t + ".size = " + n + " <= " + bound() +
@@ -706,7 +706,7 @@ Text Translator::stringCall(const CallExpr& c, const CXXMethodDecl& md, const Ex
     TRY(o, objectExpr(object));
     if (member == "operator+=" && a->getType()->isAnyCharacterType()) {  // s += 'c': push_back
       TRY(x, expr(a));
-      return "(__CPROVER_assert(" + o + ".size < " + bound() + ", " + quoted(vectorGrowMessage("std::string")) +
+      return "(PORK_LIMIT(" + o + ".size < " + bound() + ", " + quoted(vectorGrowMessage("std::string")) +
              "), " + o + ".data[" + o + ".size] = " + x + ", " + o + ".size = " + o + ".size + 1)";
     }
     TRY(x, stringArg(spec, a));
@@ -895,7 +895,7 @@ std::optional<Text> Translator::countConstruct(const CXXConstructExpr& c, const 
                quoted("std::inplace_vector::inplace_vector throws std::bad_alloc: n > capacity()") +
                "); __CPROVER_assume(" + count + " <= " + std::to_string(*cap) + "ul); ";
   return Text("({ unsigned long " + count + " = (unsigned long)(" + *n + "); " + capCheck + *name + " " + t + " = " + *empty +
-              "; __CPROVER_assert(" + count + " <= " + bound() + ", " + quoted(vectorGrowMessage(sequenceName(spec))) +
+              "; PORK_LIMIT(" + count + " <= " + bound() + ", " + quoted(vectorGrowMessage(sequenceName(spec))) +
               "); " + optionalHelper(*name) + "__assign(&" + t + ", " + count + ", " + *x + "); " + t + "; })");
 }
 

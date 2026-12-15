@@ -39,7 +39,7 @@ Text Translator::viewLiteral(QualType viewType, const StringLiteral& lit) {
   out_.decls.emplace_back(array, "static const char " + array + "[] = {" + data + "0};\n");
   std::string value = "((" + name + "){" + std::to_string(n) + "ul, " + array + "})";
   if (bytes.size() <= capacity()) return value;
-  return "(__CPROVER_assert(0, " +
+  return "(PORK_LIMIT(0, " +
          quoted("std::string_view longer than " + std::to_string(capacity()) +
                 " characters (raise --vector-growth)") +
          "), " + value + ")";
@@ -194,7 +194,7 @@ Text Translator::viewFromCString(QualType viewType, const Expr* arg) {
   std::string q = "pork_cs" + k, n = "pork_cn" + k;
   return "({ const char *" + q + " = " + p + "; __CPROVER_assert(" + q + " != 0, " +
          quoted(viewMessage("basic_string_view", "s != nullptr")) + "); unsigned long " + n + " = 0; while (" + n +
-         " < " + arrayCap() + " && " + q + "[" + n + "] != 0) ++" + n + "; __CPROVER_assert(" + n + " < " + arrayCap() +
+         " < " + arrayCap() + " && " + q + "[" + n + "] != 0) ++" + n + "; PORK_LIMIT(" + n + " < " + arrayCap() +
          ", " + quoted("std::string_view longer than " + std::to_string(capacity() - 1) +
                        " characters (raise --vector-growth)") +
          "); (" + vt + "){" + n + ", " + q + "}; })";
@@ -226,7 +226,7 @@ Text Translator::stringFromView(QualType stringType, const Expr* view) {
   TRY(z, zero(stringType));
   std::string k = std::to_string(++loops_);
   std::string fv = "pork_fv" + k, fs = "pork_fs" + k, fi = "pork_fi" + k;
-  return "({ " + vt + " " + fv + " = " + v + "; " + st + " " + fs + " = " + z + "; __CPROVER_assert(" + fv +
+  return "({ " + vt + " " + fv + " = " + v + "; " + st + " " + fs + " = " + z + "; PORK_LIMIT(" + fv +
          ".size <= " + bound() + ", " + quoted(vectorGrowMessage("std::string")) + "); for (unsigned long " + fi +
          " = 0; " + fi + " < " + fv + ".size && " + fi + " < " + bound() + "; ++" + fi + ") " + fs + ".data[" + fi +
          "] = " + fv + ".data[" + fi + "]; " + fs + ".size = " + fv + ".size <= " + bound() + " ? " + fv + ".size : " +
@@ -479,7 +479,7 @@ Text Translator::priorityQueueCall(const CallExpr& c, const CXXMethodDecl& md, c
   } else {
     return fail(q + "::" + member + " with these arguments (not translated yet)");
   }
-  return "(__CPROVER_assert(" + o + ".size < " + bound() + ", " + quoted(vectorGrowMessage(q)) + "), " + o + ".data[" +
+  return "(PORK_LIMIT(" + o + ".size < " + bound() + ", " + quoted(vectorGrowMessage(q)) + "), " + o + ".data[" +
          o + ".size] = " + x + ", " + o + ".size = " + o + ".size + 1)";
 }
 
@@ -544,7 +544,7 @@ Text Translator::vectorCall(const CallExpr& c, const CXXMethodDecl& md, const Ex
   if (!path) return fail(seq + "::" + member + " on a temporary");
   if (member == "push_back" && nargs == 1) {
     TRY(x, optionalPayload(c.getArg(first), optionalValue(spec)));
-    return "(__CPROVER_assert(" + o + ".size < " + bound() + ", " + quoted(vectorGrowMessage(seq)) + "), " + o +
+    return "(PORK_LIMIT(" + o + ".size < " + bound() + ", " + quoted(vectorGrowMessage(seq)) + "), " + o +
            ".data[" + o + ".size] = " + x + ", " + o + ".size = " + o + ".size + 1)";
   }
   // std::deque::push_front(x) and emplace_front(x) (one argument of
@@ -571,7 +571,7 @@ Text Translator::vectorCall(const CallExpr& c, const CXXMethodDecl& md, const Ex
       TRY(ct, cType(optionalValue(spec)));
       TRY(v, optionalPayload(c.getArg(first), optionalValue(spec)));
       // The value first: x may be an element of the deque ([sequence.reqmts]).
-      return "({ " + ct + " " + x + " = " + v + "; __CPROVER_assert(" + o + ".size < " + bound() + ", " +
+      return "({ " + ct + " " + x + " = " + v + "; PORK_LIMIT(" + o + ".size < " + bound() + ", " +
              quoted(vectorGrowMessage(seq)) + "); if (" + o + ".size < " + bound() + ") { for (unsigned long " + i +
              " = " + bound() + " - 1; " + i + " > 0; --" + i + ") if (" + i + " <= " + o + ".size) " + o + ".data[" +
              i + "] = " + o + ".data[" + i + " - 1]; " + o + ".data[0] = " + x + "; " + o + ".size = " + o + ".size + 1; } })";
@@ -588,7 +588,7 @@ Text Translator::vectorCall(const CallExpr& c, const CXXMethodDecl& md, const Ex
     TRY(n, expr(c.getArg(first)));
     TRY(x, optionalPayload(c.getArg(first + 1), optionalValue(spec)));
     std::string count = "(unsigned long)(" + n + ")";
-    return "(__CPROVER_assert(" + count + " <= " + bound() + ", " + quoted(vectorGrowMessage(seq)) + "), " + h +
+    return "(PORK_LIMIT(" + count + " <= " + bound() + ", " + quoted(vectorGrowMessage(seq)) + "), " + h +
            "__assign(&" + o + ", " + count + ", " + x + "))";
   }
   // assign(first, last) is clear() then insert(begin(), first,
@@ -611,7 +611,7 @@ Text Translator::vectorCall(const CallExpr& c, const CXXMethodDecl& md, const Ex
       x = v;
     }
     std::string count = "(unsigned long)(" + n + ")";
-    return "(__CPROVER_assert(" + count + " <= " + bound() + ", " + quoted(vectorGrowMessage(seq)) + "), " + h +
+    return "(PORK_LIMIT(" + count + " <= " + bound() + ", " + quoted(vectorGrowMessage(seq)) + "), " + h +
            "__resize(&" + o + ", " + count + ", " + x + "))";
   }
   // emplace_back: elementet byggs ur argumenten. Inga argument (värde-
@@ -641,7 +641,7 @@ Text Translator::vectorCall(const CallExpr& c, const CXXMethodDecl& md, const Ex
         return fail(seq + "::emplace_back with an argument of type " + arg->getType().getAsString());
       }
     }
-    return "(*(__CPROVER_assert(" + o + ".size < " + bound() + ", " + quoted(vectorGrowMessage(seq)) + "), " + o +
+    return "(*(PORK_LIMIT(" + o + ".size < " + bound() + ", " + quoted(vectorGrowMessage(seq)) + "), " + o +
            ".data[" + o + ".size] = " + x + ", " + o + ".size = " + o + ".size + 1, &" + o + ".data[" + o +
            ".size - 1]))";
   }

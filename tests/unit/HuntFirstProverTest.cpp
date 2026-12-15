@@ -32,6 +32,8 @@ const ProofResult kProved = std::vector<ProofFailure>{};
 const ProofResult kFinding = std::vector<ProofFailure>{ProofFailure{"division by zero", "a.cpp", 3, ""}};
 const ProofResult kLoopBound =
     std::vector<ProofFailure>{ProofFailure{pork::loopBoundFailure(4), "a.cpp", 5, ""}};
+const ProofResult kGrowth = std::vector<ProofFailure>{
+    ProofFailure{"std::vector may grow beyond 24 elements (raise --vector-growth)", "a.cpp", 7, ""}};
 const ProofResult kTimeout = std::unexpected(ProverError{"cbmc timed out after 3 s", true});
 const std::string kProgram = "void pork_harness(void) {}\n";
 
@@ -59,6 +61,17 @@ TEST(HuntFirstProver, LoopBoundsAreDroppedFromAFinding) {
   Fake hunt(both), rest(kProved);
   HuntFirstProver p(hunt, rest);
   EXPECT_EQ(p.prove(kProgram), kFinding);
+}
+
+// The pass cuts executions off at a few rounds: past a finding of the model
+// (a container that may grow beyond it) an error may be left out, so such
+// a finding is no answer and the proof runs.
+TEST(HuntFirstProver, AFindingOfTheModelIsNoAnswer) {
+  Fake hunt(kGrowth), rest(kFinding);
+  HuntFirstProver p(hunt, rest);
+  EXPECT_EQ(p.prove(kProgram), kFinding);
+  EXPECT_EQ(rest.calls, 1);
+  EXPECT_EQ(p.found(), 0u);
 }
 
 TEST(HuntFirstProver, OnlyProofProgramsAreHunted) {

@@ -112,9 +112,15 @@ std::vector<const FunctionFacts*> closure(const FactsMap& facts, const ContractM
   return order;
 }
 
-// Fyndet som redovisas: det första som inte är en loopgräns (SLV-81).
-// reasonFor och motexemplet (granskning 2026-12-04) tar samma.
+// The finding that is reported: the first run-time error, before a finding
+// of the model (a loop bound, SLV-81; a container that may grow beyond the
+// model): with both in one proof, the error is the program's and the limit
+// only says where the model ends (SLV-145). Then the first loop bound
+// before another finding of the model. reasonFor and the counterexample
+// take the same one.
 const ProofFailure& reportedFailure(const std::vector<ProofFailure>& all) {
+  auto error = std::ranges::find_if(all, [](const ProofFailure& f) { return !modelFinding(f.description); });
+  if (error != all.end()) return *error;
   auto first = std::ranges::find_if(all, [](const ProofFailure& f) { return !f.description.starts_with(kLoopBoundFailure); });
   return first != all.end() ? *first : all.front();
 }
@@ -181,9 +187,7 @@ std::string reasonFor(const std::vector<ProofFailure>& all,
   // Ett körtidsfel redovisas före loopgränsen (räknaren står först i
   // kroppen, unwinding assertion efter loopen).
   std::vector<ProofFailure> failures = distinctFailures(all);
-  auto first = std::ranges::find_if(
-      failures, [](const ProofFailure& f) { return !f.description.starts_with(kLoopBoundFailure); });
-  const ProofFailure& f = first != failures.end() ? *first : failures.front();
+  const ProofFailure& f = reportedFailure(failures);
   std::string r;
   if (!f.missingFunction.empty()) {
     auto it = contracts.find(f.missingFunction);

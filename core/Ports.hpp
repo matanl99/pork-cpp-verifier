@@ -39,6 +39,19 @@ inline std::string loopBoundFailure(unsigned unwind) {
   return std::string(kLoopBoundFailure) + std::to_string(unwind) + " iterations (raise --unwind)";
 }
 
+// A finding about the model rather than the program: a loop bound, a
+// container that may grow beyond the model (raise --vector-growth), a span
+// whose elements get new values above --vector-bound + --vector-growth, an
+// operation of model A in model B (SLV-130). Such a finding says where the
+// model ends, not that the program has an error there; a run-time error
+// found in the same proof is reported before it (SLV-145), and the search
+// pass does not take it for the answer (SLV-104).
+inline bool modelFinding(std::string_view d) {
+  return d.starts_with(kLoopBoundFailure) || d.find("raise --") != std::string_view::npos ||
+         d.find("--vector-bound + --vector-growth") != std::string_view::npos ||
+         d.find("an operation of model A in model B") != std::string_view::npos;
+}
+
 // SLV-81, SLV-86: en loop med ett konstant antal varv K över --unwind
 // får gränsen K, och programmet säger hur många varv bevisaren behöver med
 // markören `/* pork: rounds K+1 */` (i texten: också i cachens nyckel).

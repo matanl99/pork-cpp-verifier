@@ -75,7 +75,7 @@ Text Translator::listOperation(const CallExpr& c, const Expr* object, unsigned f
       pos = px->index;
     }
     std::string f = "pork_lf" + k;
-    std::string grow = "__CPROVER_assert(" + o + ".size + " + ot + ".size <= " + bound() + ", " +
+    std::string grow = "PORK_LIMIT(" + o + ".size + " + ot + ".size <= " + bound() + ", " +
                        quoted(vectorGrowMessage(seq)) + "); ";
     std::string fits = o + ".size + " + ot + ".size <= " + bound();
     if (member == "splice")
@@ -336,7 +336,7 @@ std::expected<Translator::Iter, std::string> Translator::seqEdit(const CXXMember
     return Iter{object, "({ " + ct + " " + x + " = " + v + "; unsigned long " + f + " = " + a.index +
                             "; __CPROVER_assert(" + cond + ", " +
                             quoted("precondition of '" + seq + "::insert': pos in [begin(), end()]") + "); " +
-                            inplaceGrow(*spec, o + ".size < ", member) + "__CPROVER_assert(" + o + ".size < " +
+                            inplaceGrow(*spec, o + ".size < ", member) + "PORK_LIMIT(" + o + ".size < " +
                             bound() + ", " +
                             quoted(vectorGrowMessage(seq)) + "); if (" + cond + " && " + o + ".size < " + bound() +
                             ") { for (unsigned long " + i + " = " + bound() + " - 1; " + i + " > 0; --" + i + ") if (" + i +
@@ -443,7 +443,7 @@ std::expected<std::string, std::string> Translator::rangeInsert(const std::strin
                           " = " + from + "; unsigned long " + x + " = " + to + "; __CPROVER_assert(" + f + " <= " + o +
                           ".size, " + quoted("precondition of '" + seq + "::insert': pos in [begin(), end()]") +
                           "); " + range + inplaceGrow(spec, l + " > " + x + " || " + o + ".size + " + n + " <= ", member) +
-                          "__CPROVER_assert(" + l + " > " + x + " || " + o + ".size + " + n + " <= " +
+                          "PORK_LIMIT(" + l + " > " + x + " || " + o + ".size + " + n + " <= " +
                           bound() + ", " + quoted(vectorGrowMessage(seq)) + "); if (" + ok + ") { for (unsigned long " +
                           i + " = " + o + ".size; " + i + " > " + f + "; --" + i + ") " + o + ".data[" + i + " - 1 + " +
                           n + "] = " + o + ".data[" + i + " - 1]; for (unsigned long " + i + " = 0; " + i + " < " + n +

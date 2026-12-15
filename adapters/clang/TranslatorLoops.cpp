@@ -987,7 +987,7 @@ Text Translator::havocSpan(const ClassTemplateSpecializationDecl& spec, const st
   std::string k = "pork_hk" + std::to_string(++loops_), h = "pork_h" + std::to_string(loops_);
   std::string check;
   if (!spanExtent(spec))
-    check = "__CPROVER_assert(" + target + ".size <= " + bound() + ", " +
+    check = "PORK_LIMIT(" + target + ".size <= " + bound() + ", " +
             quoted("a std::span<T> whose elements get new values has at most --vector-bound + --vector-growth elements") +
             ");\n";
   return check + "for (unsigned long " + k + " = 0; " + k + " < " + target + ".size && " + k + " < " + bound() + "; ++" + k +

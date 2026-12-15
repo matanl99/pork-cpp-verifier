@@ -643,7 +643,7 @@ Text Translator::uniqueArrayMake(const CallExpr& c, QualType elem) {
   std::string k = std::to_string(++loops_);
   std::string t = "pork_ua" + k, count = "pork_uan" + k, i = "pork_uak" + k;
   return "({ unsigned long " + count + " = (unsigned long)(" + n + "); " + ct + " " + t + " = ((" + ct + "){0}); " +
-         "__CPROVER_assert(" + count + " <= " + bound() + ", " + quoted(vectorGrowMessage(kUniqueArray)) + "); " +
+         "PORK_LIMIT(" + count + " <= " + bound() + ", " + quoted(vectorGrowMessage(kUniqueArray)) + "); " +
          "for (unsigned long " + i + " = 0; " + i + " < " + count + " && " + i + " < " + bound() + "; ++" + i + ") " +
          t + ".data[" + i + "] = " + v + "; " + t + ".has = 1; " + t + ".size = " + count + " <= " + bound() + " ? " +
          count + " : " + bound() + "; " + t + "; })";

@@ -7,8 +7,14 @@ namespace pork::ctranslate {
 
 namespace {
 // C11 `restrict`, C23 `typeof` and `typeof_unqual`: identifiers in C++.
+// PORK_LIMIT(c, m): a check of the model's limit (a container that may grow
+// beyond it), also assumed after it, so that no execution goes on past the
+// limit (SLV-104, SLV-145): a write past the model's array after it is no
+// error of the program. Eva and the fuzzer define it as the check alone
+// (their assume is a statement).
 constexpr const char* kCKeywords =
-    "#define restrict restrict_pork\n#define typeof typeof_pork\n#define typeof_unqual typeof_unqual_pork\n";
+    "#define restrict restrict_pork\n#define typeof typeof_pork\n#define typeof_unqual typeof_unqual_pork\n"
+    "#ifndef PORK_LIMIT\n#define PORK_LIMIT(c, m) (__CPROVER_assert((c), (m)), __CPROVER_assume(c))\n#endif\n";
 }  // namespace
 
 // the strict weak order of a comparator bool(T, T) ([alg.sorting]):
@@ -1319,7 +1325,7 @@ Text Translator::assocPlace(const ClassTemplateSpecializationDecl& spec, const s
   TRY(fill, init(o + ".data[" + sv + "]"));
   return "({ " + kt + " " + kv + " = " + key + "; unsigned long " + sv + " = " + h + "__find(" + o + ", " + kv +
          "); " + (insertedVar.empty() ? "" : insertedVar + " = " + sv + " == " + bound() + "; ") + "if (" + sv +
-         " == " + bound() + ") { __CPROVER_assert(" + o + ".size < " + bound() + ", " +
+         " == " + bound() + ") { PORK_LIMIT(" + o + ".size < " + bound() + ", " +
          quoted(assocGrowMessage(spec)) + "); " + sv + " = " + h + "__free(" + o + "); if (" + sv + " < " + bound() +
          ") { " + fill + o + ".used[" + sv + "] = 1; " + o + ".size = " + o + ".size + 1; } } " + sv + "; })";
 }

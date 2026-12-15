@@ -9,7 +9,9 @@ ProofResult HuntFirstProver::prove(const std::string& program) {
   ++programs_;
   ProofResult h = hunt_.prove(program);
   if (h) {
-    std::erase_if(*h, [](const ProofFailure& f) { return f.description.starts_with(kLoopBoundFailure); });
+    // A finding of the model is no answer: the pass cuts executions off,
+    // so an error past the model's limit is not looked for (SLV-104).
+    std::erase_if(*h, [](const ProofFailure& f) { return modelFinding(f.description); });
     if (!h->empty()) {
       ++found_;
       std::lock_guard lock(mutex_);

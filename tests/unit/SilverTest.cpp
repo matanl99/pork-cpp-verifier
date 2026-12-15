@@ -98,6 +98,21 @@ TEST(Silver, EveryFindingIsKeptWithItsPlace) {
                                                   "x.cpp:9: " + pork::loopBoundFailure(4), "x.cpp:8: NaN"}));
 }
 
+// SLV-145: a run-time error is reported before a finding of the model
+// (a container that may grow beyond it), which only says where the model
+// ends, also when the prover gives the limit first.
+TEST(Silver, AnErrorIsReportedBeforeAFindingOfTheModel) {
+  Fixture r;
+  r.prover.answer = std::vector<ProofFailure>{
+      {"std::vector may grow beyond 24 elements (raise --vector-growth)", "/src/x.cpp", 21, ""},
+      {"precondition of 'std::span::subspan': offset <= size()", "/src/x.cpp", 24, ""}};
+  run(r, {fn("a")});
+  const Verdict& v = r.verdicts.at("usr:a");
+  EXPECT_EQ(v.reason, "precondition of 'std::span::subspan': offset <= size() at x.cpp:24 (+1 more)");
+  // the list keeps the prover's order
+  EXPECT_EQ(v.findings.front(), "x.cpp:21: std::vector may grow beyond 24 elements (raise --vector-growth)");
+}
+
 TEST(Silver, NoFindingsWhenSilver) {
   Fixture r;
   run(r, {fn("a")});
