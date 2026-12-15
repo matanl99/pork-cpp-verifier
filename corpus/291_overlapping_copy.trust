@@ -7,3 +7,5 @@ std::copy_backward
 std::move
 std::move_backward
 std::copy_if
+std::next
+std::prev
