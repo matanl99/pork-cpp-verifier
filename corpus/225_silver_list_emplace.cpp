@@ -54,7 +54,6 @@ int emplace_long_string() {
 
 // rules: SLV-53
 // expect: stone: not silver: std::vector may grow beyond 16 elements
-// expect[esbmc]: stone: not silver: dereference failure: array bounds violated
 int emplace_over(int n) {
   PORK_PRE(n >= 0 && n <= 20);
   std::vector<int> v;
