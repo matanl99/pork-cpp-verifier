@@ -813,6 +813,11 @@ bool Checker::unreachedBy(const VarDecl& v, const std::set<const VarDecl*>& name
   ParentMapContext& pm = v.getASTContext().getParentMapContext();
   std::function<void(const Stmt*)> scan = [&](const Stmt* s) {
     if (s == nullptr || borrowed) return;
+    // A contract (PORK_PRE, PORK_POST, PORK_DEPENDS ...) is not run: the
+    // reference its helper takes (`depends_result(const T&...)`, a
+    // capture by reference in PORK_POST) lends v to nothing (BRZ-4).
+    if (const auto* c = dyn_cast<CallExpr>(s))
+      if (const FunctionDecl* f = c->getDirectCallee(); f != nullptr && isContractHelper(*f)) return;
     if (const auto* l = dyn_cast<LambdaExpr>(s))
       for (const LambdaCapture& c : l->captures())
         if (c.capturesVariable() && c.getCaptureKind() == LCK_ByRef && c.getCapturedVar() == &v) borrowed = true;

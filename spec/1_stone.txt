@@ -1038,7 +1038,9 @@ enumerators, constants with a constant initializer, and local variables or
 value parameters of arithmetic or enumeration type that the call does not
 name and that nothing in the function borrows (each occurrence is read,
 also as a returned local, `return k;`, assigned or incremented, and no
-lambda captures it by reference): no
+lambda captures it by reference; a contract, PORK_PRE, PORK_POST,
+PORK_UNCHANGED, PORK_OLD or PORK_DEPENDS, borrows nothing, since it is not
+run as code): no
 member, `this`, reference, pointer, object or temporary of class type, and
 no assignment, `++`, `--`, `&` or `*`. C++ does not order the parts of an
 expression ([intro.execution]), but with one side effect and nothing else
