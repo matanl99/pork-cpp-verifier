@@ -1194,6 +1194,19 @@ bool Checker::endPointer(const BinaryOperator& b) const {
   return x && y && !x->open && !y->open && x->root == y->root && x->fields == y->fields;
 }
 
+// STN-39: a local pointer initialised with an end pointer (`auto end =
+// s.data() + s.size();`); its uses are checked where it is made
+// (boundaryUse).
+bool Checker::namedEndPointer(const Expr* e) const {
+  const auto* dr = dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts());
+  const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+  if (vd == nullptr || isa<ParmVarDecl>(vd) || !vd->hasLocalStorage() || !vd->getType()->isPointerType() ||
+      vd->getInit() == nullptr)
+    return false;
+  const auto* b = dyn_cast<BinaryOperator>(vd->getInit()->IgnoreParenImpCasts());
+  return b != nullptr && endPointer(*b);
+}
+
 // STN-191: `a.data() + k` or `a.data() - k` with an integer k, a.data() of
 // a std::array: a position in a, as `a.data() + a.size()` is its end. The
 // call reads a; the bounds are Silver's.
@@ -1266,6 +1279,44 @@ Reason Checker::boundaryUse(const Expr* e, const std::string& what) {
             types_.libraryIntervalArg(*c->getConstructor(), k))
           return std::nullopt;
     break;
+  }
+  // A local pointer initialised with it (`auto end = s.data() + s.size();`)
+  // is the same end, when every use of the variable reads its value where
+  // the end itself is allowed: no assignment, step, address or capture.
+  if (at == e || isa<ParenExpr, ImplicitCastExpr>(at)) {
+    DynTypedNodeList ps = pm.getParents(*at);
+    const auto* vd = ps.empty() ? nullptr : ps[0].get<VarDecl>();
+    const auto* fn = vd != nullptr ? dyn_cast_or_null<FunctionDecl>(vd->getParentFunctionOrMethod()) : nullptr;
+    if (vd != nullptr && fn != nullptr && fn->hasBody() && vd->hasLocalStorage() && !isa<ParmVarDecl>(vd) &&
+        vd->getType()->isPointerType() && !vd->getType()->isReferenceType() && vd->getInit() != nullptr &&
+        vd->getInit()->IgnoreParenImpCasts() == e->IgnoreParenImpCasts()) {
+      struct Uses : DynamicRecursiveASTVisitor {
+        const VarDecl* v;
+        std::vector<const DeclRefExpr*> found;
+        explicit Uses(const VarDecl* v) : v(v) { ShouldVisitLambdaBody = true; }
+        bool VisitDeclRefExpr(DeclRefExpr* d) override {
+          if (d->getDecl() == v) found.push_back(d);
+          return true;
+        }
+      } uses(vd);
+      uses.TraverseStmt(const_cast<Stmt*>(fn->getBody()));
+      Reason bad;
+      for (const DeclRefExpr* d : uses.found) {
+        DynTypedNodeList up = pm.getParents(*d);
+        const auto* read = up.empty() ? nullptr : up[0].get<ImplicitCastExpr>();
+        if (read == nullptr || read->getCastKind() != CK_LValueToRValue) {
+          bad = "'" + vd->getNameAsString() + "' holds " + what +
+                ": it may only be read as the start or end of a range, or with ==, != or - (STN-39)";
+          break;
+        }
+        if (auto r = boundaryUse(read, "'" + vd->getNameAsString() + "' (" + what + ")")) {
+          bad = r;
+          break;
+        }
+      }
+      if (!bad) return std::nullopt;
+      return bad;
+    }
   }
   return what + " may be one past the end: it is allowed only as the start or end of a range, or with ==, != or - "
                 "(STN-39)";

@@ -238,7 +238,7 @@ int reads_the_end() {
 }
 
 // rules: STN-191, STN-39
-// expect: not-stone: the end position 'std::cend(r)' may be one past the end
+// expect: not-stone: 'e' (the end position 'std::cend(r)') may be one past the end
 int keeps_the_end() {
   const int r[4] = {1, 2, 3, 4};
   const int* e = std::cend(r);

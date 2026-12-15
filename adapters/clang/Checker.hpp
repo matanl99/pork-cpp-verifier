@@ -498,6 +498,7 @@ class Checker {
   Reason bindReference(const VarDecl& vd);
   bool arrayDataStep(const BinaryOperator& b) const;
   bool endPointer(const BinaryOperator& b) const;
+  bool namedEndPointer(const Expr* e) const;
   std::string sourceOf(const Expr* e) const;
   static bool charsResultPtr(const Expr* e);
   Reason boundaryUse(const Expr* e, const std::string& what);

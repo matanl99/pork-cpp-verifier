@@ -428,7 +428,7 @@ Reason Checker::expr(const Expr* e) {
       auto boundary = [&](const Expr* x) {
         x = x->IgnoreParenImpCasts();
         const auto* xb = dyn_cast<BinaryOperator>(x);
-        return charsResultPtr(x) || (xb != nullptr && endPointer(*xb));
+        return charsResultPtr(x) || (xb != nullptr && endPointer(*xb)) || namedEndPointer(x);
       };
       if (boundary(b->getLHS()) || boundary(b->getRHS())) return all(expr(b->getLHS()), expr(b->getRHS()));
     }

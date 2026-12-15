@@ -1409,7 +1409,14 @@ interval argument of a std function or constructor (`interval(i,j)` in
 summaries/std.txt, STN-77), as an operand of `==` or `!=`, or as an operand
 of `-` with another pointer; the loan model requires that the other operand
 points into the same object (STN-136). They are never dereferenced,
-indexed, offset, stored in a variable, returned or passed elsewhere. Any
+indexed, offset, returned or passed elsewhere. They may initialise a local
+pointer variable (`auto end = s.data() + s.size();`, also with `ptr` or an
+end position, STN-191) when every use of the variable reads its value where
+the end itself is allowed: the variable is then the same end, and the loan
+model follows its loan of x (a change of x before a use is rejected). An
+assignment to the variable, its address, a capture or a dereference is
+rejected (`'end' holds the end pointer ...: it may only be read ...`,
+`'end' (the end pointer ...) may be one past the end`). Any
 other arithmetic on a pointer remains rejected. std::from_chars and
 std::to_chars are in the built-in trust; from_chars writes its value
 argument only on success, which STN-17 already requires to be assigned.

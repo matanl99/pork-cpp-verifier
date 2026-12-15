@@ -99,9 +99,9 @@ char deref_binding(const std::string_view t) {
   return *e;
 }
 
-// Kopian i en lokal är en vanlig pekare: den får inte finnas.
+// A copy in a local is the same position: it may not be dereferenced.
 // rules: STN-39
-// expect: not-stone: the pointer 'r.ptr' of a from_chars or to_chars result may be one past the end
+// expect: not-stone: 'p' (the pointer 'r.ptr' of a from_chars or to_chars result) may be one past the end
 char copy_ptr(const std::string_view t) {
   int v = 0;
   const std::from_chars_result r = std::from_chars(t.data(), t.data() + t.size(), v);
@@ -122,7 +122,7 @@ char to_user(const std::string_view t) {
 }
 
 // rules: STN-39
-// expect: not-stone: the end pointer 't.data() + t.size()' may be one past the end
+// expect: not-stone: 'e' (the end pointer 't.data() + t.size()') may be one past the end
 char saved_end(const std::string_view t) {
   const char* e = t.data() + t.size();
   return *e;
@@ -210,6 +210,46 @@ int uninitialized(const std::string_view text) {
   return value;
 }
 
+// A local pointer that holds the end pointer is the same end, when every
+// use reads it where the end is allowed; the loan of s goes with it.
+// rules: STN-39
+// expect: stone: assuming
+int named_end(std::string_view s) {
+  int v = 0;
+  const char* end = s.data() + s.size();
+  const auto result = std::from_chars(s.data(), end, v);
+  if (result.ptr != end || result.ec != std::errc{}) return -1;
+  return v;
+}
+
+// rules: STN-39
+// expect: stone: assuming
+long named_length(std::string_view s) {
+  const char* end = s.data() + s.size();
+  return end - s.data();
+}
+
+// rules: STN-39, STN-62
+// expect: not-stone: loans: changes 's' while 'end' borrows 's[*]'
+int named_end_changed(std::string& s) {
+  int v = 0;
+  const std::string& c = s;
+  const char* end = c.data() + c.size();
+  s += "1";
+  const auto result = std::from_chars(c.data(), end, v);
+  return result.ec == std::errc{} ? v : -1;
+}
+
+// rules: STN-39
+// expect: not-stone: 'end' holds the end pointer 's.data() + s.size()': it may only be read
+int named_end_reassigned(std::string_view s, std::string_view t) {
+  int v = 0;
+  const char* end = s.data() + s.size();
+  end = t.data();
+  const auto result = std::from_chars(s.data(), end, v);
+  return result.ec == std::errc{} ? v : -1;
+}
+
 #ifdef PORK_RUN
 #include <pork/run.hpp>
 PORK_RUN_CASES(
@@ -223,5 +263,7 @@ PORK_RUN_CASES(
     {"next_is_comma", [] { std::vector<char> v{'1', '2'}; return next_is_comma({v.data(), v.size()}) ? 1 : 0; }},
     {"deref_binding", [] { std::vector<char> v{'1'}; return deref_binding({v.data(), v.size()}) == 0 ? 0 : 0; }},
     {"saved_end", [] { std::vector<char> v{'1'}; return saved_end({v.data(), v.size()}) == 0 ? 0 : 0; }},
-    {"fill_past", [] { std::array<char, 4> a{}; fill_past(a); return 0; }})
+    {"fill_past", [] { std::array<char, 4> a{}; fill_past(a); return 0; }},
+    {"named_end", [] { return named_end("42") == 42 && named_end("4x") == -1 ? 0 : 1; }},
+    {"named_length", [] { return named_length("abc") == 3 ? 0 : 1; }})
 #endif
