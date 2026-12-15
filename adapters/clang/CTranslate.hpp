@@ -41,6 +41,10 @@ struct TranslateOptions {
   unsigned unwind = 64;
   // SLV-81: en loop med konstant antal varv K får gränsen K, upp till detta.
   unsigned maxArrayUnwind = 1024;
+  // SLV-59: a const T& to an object of at least 1024 bytes is a pointer in C.
+  // cbmc proves it much faster than a copy; esbmc keeps the copy, which it
+  // proves faster than the pointer.
+  bool largeByPointer = true;
 };
 
 // nonNullParams: pekarparametrar (index) som funktionen kräver inte är null

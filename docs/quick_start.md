@@ -399,13 +399,49 @@ Three more things:
   function, not a member function.
 - **The same file:** the step must be in the same file as the loop. Callers
   in other files are fine: they use the looping function's contract.
-- **Time:** the proof of each step takes longer as the array grows, about
-  10 to 25 seconds alone at 64 KiB, and much less with 4 KiB. At the default
-  `--silver-effort=quick` a step can time out when many proofs run at once;
-  prove it alone with `--silver-function=<name> --silver-effort=thorough`.
-  An array of 1 MiB does not fit in the prover's memory. For data larger
-  than that, or of any size, take a `std::span` parameter and give the step
-  parts, as in provable_code.md, section 12.
+- **Size:** a step that gets the whole array has the whole array in its
+  proof, also when it reads one element, so its proof grows with the array:
+  about 5 seconds and 0.5 GB at 64 KiB, 2 to 3 GB at 128 to 256 KiB, and
+  more memory than the prover gets at 1 MiB. Up to some tens of KiB this
+  form is the simplest; above that, split the work in the code, as below.
+
+**Larger arrays: a span, and the step gets parts.** Silver proves one
+function at a time, with every parameter in full, so the array cannot be
+split by how Silver is run; it is split by what each function gets. The
+loop takes a `std::span`, whose size the prover keeps symbolic, and gives
+the step a part of fixed size. The owner of the array passes the array
+itself at the call (not through a local span):
+
+```cpp
+using Recording = std::array<std::uint8_t, 1 << 20>;  // 1 MiB
+
+bool invert_block(std::size_t k, std::span<std::uint8_t, 16> part) {
+  PORK_PRE(k <= kMax);
+  PORK_POST(bool, true);
+  for (std::uint8_t& b : part) b = static_cast<std::uint8_t>(255 - b);
+  return true;
+}
+
+void invert_all(std::span<std::uint8_t> bytes) {
+  PORK_PRE(bytes.size() <= kMax);
+  PORK_POST(void, true);
+  for (std::size_t k = 0; k + 16 <= bytes.size(); k += 16)
+    if (!invert_block(k, bytes.subspan(k).first<16>())) break;
+}
+
+void invert(Recording& rec) { invert_all(rec); }
+```
+
+Each proof sees only what its function gets: `invert_block` 16 bytes,
+`invert_all` a span of any size, and `invert` only the precondition of the
+call. All three are Silver for 1 MiB in a few seconds, also when the array
+is a member (`void invert() { invert_all(bytes_); }`), and the cost is the
+same for any size. Reading works the same way with `std::span<const
+std::uint8_t>` and parts of `std::span<const std::uint8_t, 16>` with a
+state, as in provable_code.md, section 12. A `std::vector` parameter can be
+passed the same way when the span only reads; a `std::vector` written
+through a span, a `std::vector` member and a `std::deque` are proved only up
+to `--vector-bound` elements so far.
 
 Not proved for 64 KiB yet:
 
@@ -413,9 +449,9 @@ Not proved for 64 KiB yet:
   lengths, variable-length codes): with a `std::array` the step's proof runs
   out of time above about 4 KiB, and a `std::span` output passed whole has
   at most `--vector-bound` elements.
-- **A local `std::span` over the array** (`std::span all(img);`) and a span
-  made from it at a call: `std::span from an array of 65536 elements above
-  --vector-bound + --vector-growth`.
+- **A local `std::span` over the array** (`std::span all(img);`): `std::span
+  from an array of 65536 elements above --vector-bound + --vector-growth`.
+  Pass the array at the call instead, as above.
 
 ### Ownership and pointers
 

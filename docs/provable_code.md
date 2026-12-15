@@ -549,9 +549,11 @@ that the input can reach is not Silver. The cursor may move on while
   | a `std::array` written in an induction loop | for every size |
   | a large `std::array` given as a `std::span` to a function with `PORK_POST` that is proved for every size | for every size (SLV-68) |
 
-  An owned array is still a fixed object in the model: each step's proof
-  takes longer as it grows (about 10 to 25 seconds at 64 KiB, out of memory
-  at 1 MiB). The quick start's
+  An owned array is still a fixed object in the model: a step that gets the
+  whole array has all of it in its proof (about 0.5 GB at 64 KiB, 2 to 3 GB
+  at 256 KiB, out of memory at 1 MiB). A step that gets a part of a span
+  does not: pass the array to a function that takes a `std::span`, and it
+  is proved for any size. The quick start's
   [Large arrays in Silver](quick_start.md#large-arrays-in-silver) shows how
   to write the loops a 64 KiB array needs (a length, rows and columns,
   backwards, a stencil, a member array) in this form.

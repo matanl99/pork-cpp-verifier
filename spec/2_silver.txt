@@ -730,12 +730,16 @@ substr(pos, n) of a, and an arbitrary magnitude ([string.compare] leaves
 it unspecified); pos > size() throws std::out_of_range (SLV-43:
 `std::string::compare throws std::out_of_range: pos > size()`).
 
-SLV-59  Pointers for const references to strings
+SLV-59  Pointers for const references to strings and large objects
 When a function is translated, a `const T&` parameter where T holds a
 std::string (T is std::string, or has one as a field, base or array
 element, or as a type argument of a std type other than
-std::string_view), and *this of a const method of such a class, shall be
-a pointer in C, as a T& parameter is (SLV-45). The caller shall pass the
+std::string_view) or where T takes at least 1024 bytes (a std::array of
+64 KiB, a struct that holds one), and *this of a const method of such a
+class, shall be a pointer in C, as a T& parameter is (SLV-45): a copy of a
+large object in every call and every postcondition makes each proof grow
+with its size. With --silver-prover=esbmc such an object stays a copy,
+which esbmc proves faster than the pointer. The caller shall pass the
 address of its object when the argument is a path, and otherwise the
 address of a copy that lives in the caller's block (a C++ temporary lives
 to the end of the full expression; Stone rejects loans that outlive it).

@@ -6,13 +6,15 @@
 // Loops whose bound is not the array's size (a length n, a half, the
 // neighbours of a stencil, rows and columns, backwards) are written over the
 // whole array, and the step decides what a round does. A plain loop is
-// unrolled and stops at --unwind.
+// unrolled and stops at --unwind. Last, a 1 MiB array through a span whose
+// step gets parts: each proof sees only what its function gets.
 
 // std-trust: builtin
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <pork/annotations.hpp>
+#include <span>
 
 namespace large {
 
@@ -179,6 +181,43 @@ class Frame {
     }
 
     Image pixels_{};
+};
+
+// --- larger arrays: a span, and the step gets parts --------------------
+
+constexpr std::size_t kMax = std::size_t{1} << 24;
+using Recording = std::array<std::uint8_t, std::size_t{1} << 20>;  // 1 MiB
+
+// rules: SLV-17
+// expect: silver: assuming
+bool invert_block(std::size_t k, std::span<std::uint8_t, 16> part) {
+    PORK_PRE(k <= kMax);
+    PORK_POST(bool, true);
+    for (std::uint8_t& b : part) b = static_cast<std::uint8_t>(255 - b);
+    return true;
+}
+
+// rules: SLV-125, SLV-129
+// expect: silver: assuming std::span size <= PTRDIFF_MAX / element size
+void invert_all(std::span<std::uint8_t> bytes) {
+    PORK_PRE(bytes.size() <= kMax);
+    PORK_POST(void, true);
+    for (std::size_t k = 0; k + 16 <= bytes.size(); k += 16)
+        if (!invert_block(k, bytes.subspan(k).first<16>())) break;
+}
+
+// rules: SLV-68
+// expect: silver: assuming
+void invert_recording(Recording& rec) { invert_all(rec); }
+
+class Recorder {
+  public:
+    // rules: SLV-68
+    // expect: silver: assuming
+    void invert() { invert_all(bytes_); }
+
+  private:
+    Recording bytes_{};
 };
 
 }  // namespace large

@@ -737,6 +737,8 @@ class Translator {
   bool viaPointer(QualType param, const FunctionDecl* callee) const;
   bool constSelfPointer(const CXXMethodDecl& md) const;
   bool holdsString(QualType t, std::set<const CXXRecordDecl*>& seen) const;
+  static constexpr long long kLargeObjectBytes = 1024;
+  bool large(QualType t) const;
   Text pointerArgument(QualType param, const Expr* arg);
   static bool isTrustedCallee(const FunctionDecl& callee, const SourceManager& sm);
   Text contractFor(const FunctionDecl& callee);

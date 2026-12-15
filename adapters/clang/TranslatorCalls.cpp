@@ -330,7 +330,17 @@ bool Translator::viaPointer(QualType param, const FunctionDecl* callee) const {
   QualType t = ref->getPointeeType();
   if (!t.isConstant(ctx_)) return true;
   std::set<const CXXRecordDecl*> seen;
-  return callee != nullptr && !isTrustedCallee(*callee, sm_) && holdsString(t, seen);
+  return callee != nullptr && !isTrustedCallee(*callee, sm_) && (holdsString(t, seen) || large(t));
+}
+
+// SLV-59: an object of at least kLargeObjectBytes (a std::array of 64 KiB,
+// a struct with one): copying it in C costs the prover in every call and
+// every postcondition, so a const T& to it is a pointer, as T& is.
+bool Translator::large(QualType t) const {
+  if (!options_.largeByPointer) return false;
+  t = t.getCanonicalType().getNonReferenceType();
+  if (t->isIncompleteType() || t->isDependentType()) return false;
+  return ctx_.getTypeSizeInChars(t).getQuantity() >= kLargeObjectBytes;
 }
 
 // *this i en const-metod: en pekare om klassen innehåller en std::string och
@@ -338,7 +348,8 @@ bool Translator::viaPointer(QualType param, const FunctionDecl* callee) const {
 bool Translator::constSelfPointer(const CXXMethodDecl& md) const {
   if (!md.isConst() || !md.isInstance() || isTrustedCallee(md, sm_)) return false;
   std::set<const CXXRecordDecl*> seen;
-  return holdsString(ctx_.getCanonicalTagType(md.getParent()), seen);
+  QualType self = ctx_.getCanonicalTagType(md.getParent());
+  return holdsString(self, seen) || large(self);
 }
 
 // Innehåller ett T en std::string (fält, baser, arrayelement, typargument
