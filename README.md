@@ -20,6 +20,9 @@ prevents Silver too. A Silver proof rests on the translation to C, the
 function's preconditions and the assumptions the verdict lists. A proof that
 holds only up to a size bound says so in the verdict.
 
+To see one bug found at each level, with the fix next to it, run the three
+short files in [examples/showcase](examples/showcase/).
+
 What each verdict promises, and how that promise is tested, is described in
 [Verification confidence](docs/verification-confidence.md).
 
