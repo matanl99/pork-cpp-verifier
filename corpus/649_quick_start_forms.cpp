@@ -244,7 +244,7 @@ void print_map(const std::map<std::string, int>& m) {
 }
 
 // rules: STN-35
-// expect: not-stone: range-for over std::map or std::set requires a read-only element reference
+// expect: stone: assuming
 void bump_range_for(std::map<std::string, int>& m) {
   for (auto& [key, value] : m) value += 1;
 }
@@ -290,7 +290,7 @@ std::unique_ptr<Node> make_node(int v) {
 }
 
 // rules: STN-89
-// expect: not-stone: loans: passes 'a temporary', which may be empty, to 'std::make_unique'
+// expect: stone: assuming
 std::unique_ptr<Node> make_node_braced(int v) { return std::make_unique<Node>(Node{v, nullptr}); }
 
 // rules: STN-89
@@ -406,8 +406,9 @@ void copy_bytes(std::span<const std::uint8_t> src, std::span<std::uint8_t> dst) 
 void zero_with_memset(std::span<std::uint8_t> xs) { std::memset(xs.data(), 0, xs.size()); }
 
 // rules: STN-17, STN-39
-// expect: not-stone: memcpy into 'h' gives a value of type Hdr
+// expect: stone: assuming
 Hdr header_from(const std::uint8_t (&raw)[4]) {
+  // expect-warning: the initialisation of 'h' has no effect
   Hdr h{};
   std::memcpy(&h, raw, sizeof h);
   return h;

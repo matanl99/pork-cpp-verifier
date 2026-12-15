@@ -332,9 +332,10 @@ std::erase_if(v, [](int x) { return x < 0; });         // simpler, the same
 - **Growing a vector while walking it** is rejected in a range-for (the
   iterator dies). Walk the old part by index instead:
   `std::size_t n = v.size(); for (std::size_t i = 0; i < n; ++i) if (v[i] < 0) v.push_back(-v[i]);`.
-- **A map or set** is read with `for (const auto& [key, value] : m)`. A
-  range-for with a writable element reference is rejected; change values
-  through an iterator: `for (auto it = m.begin(); it != m.end(); ++it) it->second += 1;`.
+- **A map or set** is read with `for (const auto& [key, value] : m)`, and
+  a map's values are changed with `for (auto& [key, value] : m) value += 1;`
+  (the key is const in the element) or through an iterator:
+  `for (auto it = m.begin(); it != m.end(); ++it) it->second += 1;`.
   Look keys up with `auto it = m.find(k); if (it != m.end()) ...`.
   `m[k]` inserts the key when it is missing.
 - **std algorithms with lambdas** are fine: `std::sort` with a comparator,
@@ -349,8 +350,8 @@ std::erase_if(v, [](int x) { return x < 0; });         // simpler, the same
 - **Owning:** `std::unique_ptr<T>`, made with `std::make_unique<T>()`, and
   std containers. `new` and `delete` are rejected outside an owning field.
 - **A struct with a `std::unique_ptr` field** is made empty and filled in
-  afterwards: `auto n = std::make_unique<Node>(); n->value = v;`.
-  `std::make_unique<Node>(Node{v, nullptr})` is rejected.
+  afterwards, `auto n = std::make_unique<Node>(); n->value = v;`, or made
+  whole: `std::make_unique<Node>(Node{v, nullptr})`.
 - **Using an owner after `reset()`, a move or `nullptr`** is rejected until
   it is filled again or checked: `if (p) use(*p);`.
 - **Not owning:** prefer an index or a reference. A `const T*` parameter or
@@ -413,18 +414,19 @@ objects (STN-17): the target is `&x` for a local or a reference parameter
 bools, enumerations and arrays of them (no pointers). Between two objects of
 the same type, memcpy is the assignment `x = y`; write that instead. Between
 different types it reinterprets bits and follows the rules of
-`std::bit_cast` (STN-39): the target is a number or an array of numbers,
-never a struct.
+`std::bit_cast` (STN-39): each side is a number, an array of numbers, or a
+struct of integers without padding (no bool, enumeration, floating-point
+value, pointer or bit-field), so that every bit pattern is a value.
 
 ```cpp
 std::memset(&h, 0, sizeof h);                        // fine: h is a local struct of numbers
 std::memcpy(&u, &f, sizeof u);                       // fine: float to std::uint32_t
 std::memcpy(dst.data(), src.data(), src.size());     // rejected: not a whole object
-std::memcpy(&hdr, raw, sizeof hdr);                  // rejected: a struct from bytes
+std::memcpy(&hdr, raw, sizeof hdr);                  // fine: hdr holds only integers, no padding
 ```
 
-To read a struct from bytes, read each field with shifts, and check the
-length first.
+A struct with a bool, an enumeration or padding is read from bytes field by
+field, with shifts, after checking the length.
 
 ### Classes
 
