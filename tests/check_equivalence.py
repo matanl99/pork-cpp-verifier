@@ -16,7 +16,7 @@ testram som ESBMC (med sin C++-frontend) verifierar:
     (T&) jämförs efteråt.
 
 Resultat per funktion:
-  equal       bevisat lika inom gränserna
+  equal       bevisat lika inom gränserna, och slutet av jämförelsen nås
   DIFFERENT   motexempel: översättningen skiljer sig (eller ESBMC:s std-modell)
   bounded     en loop rullades inte ut helt (öka --unwind)
   trusted     C-versionen anropar betrodda funktioner, eller egna genom
@@ -27,6 +27,13 @@ Resultat per funktion:
               struct-fält> gav "object out of bounds" med ESBMC 8.6)
   skipped     testramen kompilerar inte (metoder, överlagringar, typer som
               ännu inte har en omvandling) eller ESBMC gav inget svar
+  vacuous     ESBMC fann ingen väg till slutet av jämförelsen: antagandena
+              (pork:s kontroller, förvillkor) utesluter allt, så "equal" vore tomt
+  error       pork skrev inga C-program (kompileringsfel, timeout, systemd-run)
+
+Sammanfattningen börjar med antalet jämförda funktioner (equal, DIFFERENT,
+bounded). Status: 1 vid DIFFERENT, 2 vid error eller när ingenting jämfördes,
+annars 0.
 
 Användning:
   check_equivalence.py <pork> <fil.cpp>... [--vector-bound N] [--unwind N]
@@ -162,15 +169,67 @@ def structs_of(c_text):
     return users, variants
 
 
+def function_bodies(c_text):
+    """Kropparna i C-programmet, utom pork_harness: texten innanför varje
+    funktions yttersta klamrar, med sträng- och teckenliteraler och kommentarer
+    bortplockade. Klamrar räknas, eftersom en inre `}` kan stå i kolumn 0."""
+    bodies, depth, head, cur, i, n = [], 0, [], [], 0, len(c_text)
+    while i < n:
+        ch = c_text[i]
+        if ch in "\"'":
+            j = i + 1
+            while j < n and c_text[j] != ch:
+                j += 2 if c_text[j] == "\\" else 1
+            i = j + 1
+            (cur if depth else head).append(" ")
+            continue
+        if c_text.startswith("//", i) or (ch == "#" and (i == 0 or c_text[i - 1] == "\n")):
+            j = c_text.find("\n", i)
+            i = n if j < 0 else j
+            continue
+        if c_text.startswith("/*", i):
+            j = c_text.find("*/", i + 2)
+            i = n if j < 0 else j + 2
+            continue
+        if ch == "{":
+            depth += 1
+            if depth == 1:
+                cur = []
+                i += 1
+                continue
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                header = "".join(head)
+                # En funktion har en parameterlista före sin kropp; en struct inte.
+                if re.search(r"\)\s*$", header) and not re.search(r"\bpork_harness\s*\(", header):
+                    bodies.append("".join(cur))
+                head = []
+                i += 1
+                continue
+        elif ch == ";" and depth == 0:
+            head = []
+            i += 1
+            continue
+        (cur if depth else head).append(ch)
+        i += 1
+    return bodies
+
+
 def trusted_calls(c_text):
-    """Funktioner som bara deklareras (betrodda, kontrakt): ESBMC ger dem ett
-    godtyckligt resultat, så C-versionen är en abstraktion, inte en översättning."""
-    out = []
+    """Funktioner som bara deklareras och som anropas i en översatt funktion
+    (inte bara i pork_harness): ESBMC ger dem ett godtyckligt resultat, så
+    C-versionen är en abstraktion, inte en översättning. Dit hör betrodda
+    funktioner och kontrakt (en kropp som ger __VERIFIER_nondet_*). pork_harness
+    skapar indata med __VERIFIER_nondet_*; det är ingen abstraktion, och en
+    deklaration som ingen anropar inte heller."""
+    declared = []
     for m in DECLARATION.finditer(c_text):
         name = m.group(1)
         if not re.search(r"^[^\n#;]*\b" + name + r"\([^;{}]*\)\n\{", c_text, re.M):
-            out.append(name)
-    return out
+            declared.append(name)
+    bodies = "\n".join(function_bodies(c_text))
+    return [name for name in dict.fromkeys(declared) if re.search(r"\b" + name + r"\s*\(", bodies)]
 
 
 def cpp_name(c_function):
@@ -179,7 +238,13 @@ def cpp_name(c_function):
     return m.group(1).replace("__", "::") if m else None
 
 
-def make_harness(c_file, source, c_text):
+def make_harness(c_file, source, c_text, reach_end=False):
+    """C++-testramen, C++-namnet och varför ingen testram, för ett C-program.
+    Med reach_end slutar main med ett larm, så att ESBMC visar att slutet nås."""
+    if re.search(r"^#define PORK_REACH_\w+", c_text, re.M):
+        # Nåbarhetsversionen: dess `__CPROVER_assert(0, "pork: reached ...")`
+        # blir ett antagande här, så varje väg tar slut och allt vore "equal".
+        return None, None, "reachability version"
     h = HARNESS.search(c_text)
     if not h:
         return None, None, "no pork_harness"
@@ -250,6 +315,8 @@ def make_harness(c_file, source, c_text):
         if a.startswith("&"):
             var = a.lstrip("&").strip()
             lines.append(f'  __ESBMC_assert(eq({var}, pork_cpp{i}), "pork-eq: argument {i} after the call");')
+    if reach_end:
+        lines.append('  __ESBMC_assert(0, "pork-eq: end reached");')
     lines.append("}")
     return "\n".join(lines) + "\n", name, None
 
@@ -265,6 +332,8 @@ def run_esbmc(harness, unwind, timeout):
     if "VERIFICATION FAILED" in out:
         m = re.search(r"Violated property:\n(.*?)\n\n", out, re.S)
         violated = m.group(1).strip() if m else "?"
+        if "pork-eq: end reached" in violated:
+            return "end reached", ""
         if "pork-eq" in violated:
             values = re.findall(r"^  (pork_\w+(?:\.\w+)*(?:\[\d+\])?(?:\.\w+)* = .*?)(?: \(|$)", out, re.M)
             return "DIFFERENT", violated.splitlines()[-1] + "\n" + "\n".join(values[-12:])
@@ -307,31 +376,80 @@ def main():
         if src.with_suffix(".contracts.c").exists():
             cmd += ["--contracts", str(src.with_suffix(".contracts.c"))]
         cmd += [str(src), "--", "-std=c++23", f"-I{ROOT / 'include'}"]
-        subprocess.run(["systemd-run", "--user", "--scope", "-q", "-p", "MemoryMax=8G", "-p", "MemorySwapMax=0",
-                        "timeout", "900", *cmd], capture_output=True, text=True)
+        p = subprocess.run(["systemd-run", "--user", "--scope", "-q", "-p", "MemoryMax=8G", "-p", "MemorySwapMax=0",
+                            "timeout", "900", *cmd], capture_output=True, text=True)
+        why = generation_failure(p)
+        if why:
+            counts["error"] = counts.get("error", 0) + 1
+            print(f"{'error':9} {src.name}: {why}")
+            continue
         for c_file in sorted(cdir.glob("*.c"), key=lambda p: (len(p.name), p.name)):
-            c_text = c_file.read_text()
-            harness, name, why = make_harness(c_file, src, c_text)
-            if name is None:
-                continue  # t.ex. självtest av förvillkor (ingen funktion att jämföra)
-            if opts.only and name != opts.only:
+            verdict, name, detail = compare_c_file(c_file, src, opts)
+            if verdict is None:
                 continue
-            if harness is None:
-                counts["trusted"] = counts.get("trusted", 0) + 1
-                print(f"{'trusted':9} {src.name}: {name}  ({why})")
-                continue
-            hfile = c_file.with_suffix(".eq.cpp")
-            hfile.write_text(harness)
-            verdict, detail = run_esbmc(hfile, opts.unwind, opts.timeout)
             counts[verdict] = counts.get(verdict, 0) + 1
             print(f"{verdict:9} {src.name}: {name}" + (f"  ({detail})" if detail and verdict != "DIFFERENT" else ""))
             if verdict == "DIFFERENT":
                 print("    " + detail.replace("\n", "\n    "))
             sys.stdout.flush()
-    print("summary: " + ", ".join(f"{k} {v}" for k, v in sorted(counts.items())))
+    print(summary(counts))
     if opts.keep is None:
         shutil.rmtree(work, ignore_errors=True)
-    return 1 if counts.get("DIFFERENT") else 0
+    return exit_status(counts)
+
+
+def generation_failure(p):
+    """Varför pork inte skrev några C-program, eller None. pork skriver
+    `pork: N functions: ...` sist och slutar med 0, eller 1 när en funktion
+    märkt pork::stone inte är det (STN-45); allt annat (pork 2, timeout,
+    systemd-run som inte når användarbussen) är ett fel, inte ett tomt urval."""
+    if p.returncode in (0, 1) and re.search(r"^pork: \d+ functions?:", p.stdout, re.M):
+        return None
+    tail = " | ".join((p.stderr or p.stdout).strip().splitlines()[-3:])
+    return f"generating the C programs failed (exit {p.returncode}): {tail or 'no output'}"
+
+
+def compare_c_file(c_file, src, opts):
+    """(utfall, C++-namn, detalj) för ett C-program; utfall None när programmet
+    inte hör till en funktion (t.ex. självtest av förvillkor) eller --only
+    väljer bort den."""
+    c_text = c_file.read_text()
+    harness, name, why = make_harness(c_file, src, c_text)
+    if name is None or (opts.only and name != opts.only):
+        return None, name, why
+    if harness is None:
+        return "trusted", name, why
+    hfile = c_file.with_suffix(".eq.cpp")
+    hfile.write_text(harness)
+    verdict, detail = run_esbmc(hfile, opts.unwind, opts.timeout)
+    if verdict == "equal":
+        # Antagandena (pork:s kontroller, förvillkor) får inte stänga varje väg:
+        # då vore likheten tom. Slutet av main ska gå att nå.
+        rfile = c_file.with_suffix(".reach.cpp")
+        rfile.write_text(make_harness(c_file, src, c_text, reach_end=True)[0])
+        reached, _ = run_esbmc(rfile, opts.unwind, opts.timeout)
+        if reached != "end reached":
+            return "vacuous", name, "no path reaches the end of the comparison" if reached == "equal" else \
+                f"the end of the comparison not shown reachable ({reached})"
+    return verdict, name, detail
+
+
+COMPARED = ("equal", "DIFFERENT", "bounded")
+
+
+def summary(counts):
+    """Sammanfattningen: antalet jämförda (ESBMC gav ett svar om likheten) först."""
+    compared = sum(counts.get(k, 0) for k in COMPARED)
+    return f"summary: compared {compared}" + "".join(f", {k} {v}" for k, v in sorted(counts.items()))
+
+
+def exit_status(counts):
+    """1 vid motexempel, 2 när genereringen misslyckades eller ingenting jämfördes."""
+    if counts.get("DIFFERENT"):
+        return 1
+    if counts.get("error") or not sum(counts.get(k, 0) for k in COMPARED):
+        return 2
+    return 0
 
 
 if __name__ == "__main__":

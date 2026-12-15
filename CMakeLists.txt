@@ -279,6 +279,15 @@ add_test(NAME corpus_esbmc
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_corpus.py
           $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR}/corpus --silver-prover=esbmc)
 
+# Self-test of the equivalence check (tests/check_equivalence.py): an equal
+# function is compared and counted, a changed translation is DIFFERENT, a
+# call through a contract is trusted, the reachability version is skipped,
+# an equality no path reaches is vacuous, and a failed generation is an error.
+add_test(NAME equivalence_selftest
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_equivalence_selftest.py
+          $<TARGET_FILE:pork>)
+set_tests_properties(equivalence_selftest PROPERTIES LABELS silver SKIP_RETURN_CODE 77)
+
 # Körningsorakel (P-e): korpusfall med körningar (#ifdef PORK_RUN) körs med
 # ASan/UBSan/_GLIBCXX_DEBUG och MSan. Stone + larm = hål.
 add_test(NAME corpus_runtime
