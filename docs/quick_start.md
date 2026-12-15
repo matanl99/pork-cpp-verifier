@@ -21,8 +21,9 @@ below, and look up a rule only when a verdict names it. The details are in
 before the first loop that matters for speed.
 
 The [appendix](#appendix-forms-that-work) shows forms that work for the
-things every program does: the command line, parameters, loops, references
-and copies, ownership, recursion, copying data and integer arithmetic.
+things every program does: the command line, parameters, loops, large
+arrays in Silver, references and copies, ownership, recursion, copying data
+and integer arithmetic.
 
 ## 1. Set up the check before writing code
 
@@ -155,7 +156,9 @@ std::uint32_t word_at(std::span<const std::uint8_t> in, std::size_t k) {
 
    The step's precondition is the loop invariant. Its postcondition says how
    far the state has moved in terms of `k`, so that it gives the
-   precondition for the next round. See provable_code.md, section 12.
+   precondition for the next round. See provable_code.md, section 12, and
+   for a large `std::array` the appendix,
+   [Large arrays in Silver](#large-arrays-in-silver).
 4. **One loop per function.** A loop body that computes something goes into
    its own function with a contract.
 5. **Cheap contracts.** Compare with constants. Use shifts rather than
@@ -348,7 +351,71 @@ std::erase_if(v, [](int x) { return x < 0; });         // simpler, the same
   order, and the verdict says so; `a.price <= b.price` is rejected.
 - **For Silver** a loop over a span or vector is proved up to
   `--vector-bound` elements; a loop that must be proved for every size takes
-  the induction form in section 5.
+  the induction form in section 5. For a large `std::array`, see the next
+  section.
+
+### Large arrays in Silver
+
+A `std::array` of 64 KiB (an image, a sample buffer, a table) is proved only
+when each loop over it is in induction form: the body is one call of a step
+function that gets the array and `k`. Any other loop is unrolled and stops at
+`--unwind`: `stone: not silver (model limit): loop may need more than 64
+iterations`. All the forms below are Silver for 65536 bytes; the verdicts
+are kept in `corpus/666_silver_large_arrays.cpp`.
+
+```cpp
+using Image = std::array<std::uint8_t, 65536>;
+
+void invert_at(Image& img, std::size_t k) {
+  PORK_PRE(k < img.size());
+  PORK_POST(void, true);
+  img[k] = static_cast<std::uint8_t>(255 - img[k]);
+}
+
+void invert(Image& img) {
+  for (std::size_t k = 0; k < img.size(); ++k) invert_at(img, k);
+}
+```
+
+The loop's condition is `k < img.size()` (or `k + M <= img.size()` with
+`k += M`). A loop that needs another bound keeps that condition, and the step
+decides what a round does:
+
+| loop you want | write instead (the step gets `img` and `k`) |
+|---|---|
+| reading with a running total | the state as `Sum&`, its bound in terms of `k`: `PORK_PRE(s.total <= (k << 8))`, `PORK_POST(bool, s.total <= ((k + 1) << 8))` |
+| the first `n` elements, `k < n` | the step returns `false` when `k >= n`, and the loop is `if (!step(img, k, n)) break;` |
+| rows and columns, `y < H` and `x < W` | one loop over all `k`; the step computes `y = k / W` and `x = k % W` |
+| backwards, `k-- > 0` | the step works on `img.size() - 1 - k` |
+| half the array, `k < img.size() / 2` (reverse) | the step returns `false` from `img.size() / 2` on, with `break` |
+| neighbours `k - 1` and `k + 1` (a stencil) | the loop runs over all `k`; the step handles `k == 0` and the last `k` itself |
+| source and destination | both arrays to the step: `blur_at(src, dst, k)` |
+
+Three more things:
+
+- **A member array:** the loop must name a parameter or a local variable,
+  not a member. Put the loop in a static member or a free function and pass
+  the member: `void invert() { invert_all(pixels_); }`. The step is a free
+  function, not a member function.
+- **The same file:** the step must be in the same file as the loop. Callers
+  in other files are fine: they use the looping function's contract.
+- **Time:** the proof of each step takes longer as the array grows, about
+  10 to 25 seconds alone at 64 KiB, and much less with 4 KiB. At the default
+  `--silver-effort=quick` a step can time out when many proofs run at once;
+  prove it alone with `--silver-function=<name> --silver-effort=thorough`.
+  An array of 1 MiB does not fit in the prover's memory. For data larger
+  than that, or of any size, take a `std::span` parameter and give the step
+  parts, as in provable_code.md, section 12.
+
+Not proved for 64 KiB yet:
+
+- **Output at a position that moves** by a varying amount (escaping, run
+  lengths, variable-length codes): with a `std::array` the step's proof runs
+  out of time above about 4 KiB, and a `std::span` output passed whole has
+  at most `--vector-bound` elements.
+- **A local `std::span` over the array** (`std::span all(img);`) and a span
+  made from it at a call: `std::span from an array of 65536 elements above
+  --vector-bound + --vector-growth`.
 
 ### Ownership and pointers
 
