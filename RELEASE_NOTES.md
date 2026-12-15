@@ -5,6 +5,31 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ## Unreleased
 
+- `std::copy` and the range algorithms between whole `std::span`s are
+  translated in Silver (SLV-95).
+- `std::make_unique<T>(T{..., nullptr})` is Stone, as the same object made
+  and then filled is (STN-89).
+- `for (auto& [key, value] : m) value += 1;` over a std::map is Stone: the
+  key is const in the element, so the reference writes only the value
+  (STN-35).
+- A timeout in a loop or recursion that runs as often as its inputs say
+  (Euclid's gcd without a precondition) names the loop and points to a
+  precondition, not to a higher --silver-timeout (SLV-16).
+- `std::memcpy` and `std::bit_cast` between bytes and a struct of integers
+  are Stone (STN-39).
+- A function that hands the object under construction to a function in
+  another translation unit is followed there, so a constructor is no
+  longer rejected only for that; a pure virtual call it reaches is named
+  (STN-115).
+- A variable length array names the form and the way out, with the new
+  help entry HLP-VLA-1 (STN-14).
+- Bronze: the outputs where a function throws are part of its flow, so a
+  write before a throw counts in PORK_DEPENDS (BRZ-2).
+- Bronze: only a std view, iterator or std::reference_wrapper itself is
+  read at its target; a class of the program that holds one keeps its
+  flow and its "no effect" warnings.
+- docs/quick_start.md has an appendix of forms that work, each a case in
+  corpus 649 and 650.
 - **Visible output change:** a `not silver` verdict says what kind of
   answer it is, `not silver (error): …`, with error, contradiction,
   model limit, no answer, not supported or callee. stderr counts them
