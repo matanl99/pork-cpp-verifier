@@ -109,3 +109,70 @@ int reference_to_target(int a, int b) {
   x = b;
   return r;
 }
+
+// A `const T*` from a function of the program points into its arguments
+// (STN-11): the targets are those arguments, *this or what a pointer
+// argument points to.
+struct Box {
+  int v;
+  int w;
+  // rules: STN-11
+  // expect: stone
+  const int* first() const { return &v; }
+};
+
+// rules: STN-11
+// expect: stone
+const int* pick(const Box& b) { return &b.w; }
+
+// rules: STN-11
+// expect: stone
+const int* same(const int* p) { return p; }
+
+// rules: BRZ-2
+// expect: bronze
+int through_call(const Box& x, int b) {
+  PORK_DEPENDS_RESULT(x);
+  static_cast<void>(b);
+  const int* q = pick(x);
+  return q != nullptr ? *q : 0;
+}
+
+// rules: BRZ-2
+// expect: bronze
+int through_method(const Box& x, int b) {
+  PORK_DEPENDS_RESULT(x);
+  static_cast<void>(b);
+  const int* q = x.first();
+  return *q;
+}
+
+// rules: BRZ-2
+// expect: bronze
+int through_pointer_argument(const int* p, int b) {
+  PORK_DEPENDS_RESULT(p);
+  static_cast<void>(b);
+  const int* q = same(p);
+  return q != nullptr ? *q : 0;
+}
+
+// The read takes the target's value when it happens.
+// rules: BRZ-2
+// expect: stone: not bronze: the result depends on b, which PORK_DEPENDS does not allow
+// expect-violation
+int through_call_changed(int a, int b) {
+  PORK_DEPENDS_RESULT(a);
+  Box x{a, a};
+  const int* q = pick(x);
+  x.w = b;
+  return *q;
+}
+
+// rules: BRZ-2
+// expect: stone
+int call_reseat(const Box& x, const Box& y) {
+  // expect-warning: the initialisation of 'q' has no effect
+  const int* q = pick(x);
+  q = pick(y);
+  return *q;
+}

@@ -91,3 +91,38 @@ int passed_on(int a, int b) {
   x = b;
   return read_via(q);
 }
+
+// A `const T*` from a function of the program points into its arguments
+// (STN-11): the read takes the arguments' values when it happens.
+struct Box {
+  int v;
+  int w;
+  // flow: return <- this.v
+  const int* first() const { return &v; }
+};
+
+// flow: return <- b.w
+const int* pick_w(const Box& b) { return &b.w; }
+
+// flow: return <- x, x.w
+int through_call(Box x) {
+  const int* q = pick_w(x);
+  return *q;
+}
+
+// The pointer's value from the call counts what pick_w read (x.w = a):
+// more than which object, never less.
+// flow: return <- a, b
+int through_call_changed(int a, int b) {
+  Box x{a, a};
+  const int* q = pick_w(x);
+  x.w = b;
+  return *q;
+}
+
+// flow: return <- x, x.v
+int through_method(Box x) {
+  const int* q = x.first();
+  x.w = 3;
+  return *q;
+}

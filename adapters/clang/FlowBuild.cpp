@@ -735,6 +735,7 @@ class Builder {
     if (isa<CXXNullPtrLiteralExpr>(e)) return true;
     if (const auto* co = dyn_cast<ConditionalOperator>(e))
       return addTargets(co->getTrueExpr(), out) && addTargets(co->getFalseExpr(), out);
+    if (const auto* c = dyn_cast<CallExpr>(e)) return addResultTargets(*c, out);
     if (const auto* u = dyn_cast<UnaryOperator>(e); u != nullptr && u->getOpcode() == UO_AddrOf) {
       const Expr* sub = u->getSubExpr()->IgnoreParens();
       // En lokal referens binds en gång, men aliaset beror på när: inte här.
@@ -748,6 +749,50 @@ class Builder {
       return true;
     }
     return false;
+  }
+
+  // STN-11: a `const T*` returned by a function of the program points into
+  // *this, into what a reference parameter refers to or into the target of
+  // a pointer parameter (the loan model rules out locals, value parameters
+  // and temporaries), or is null. The targets are those of every such
+  // argument: more than the result may point to, so reads through it are
+  // never missed.
+  bool addResultTargets(const CallExpr& c, std::vector<std::string>& out) {
+    const FunctionDecl* f = c.getDirectCallee();
+    if (f == nullptr || !f->getReturnType()->isPointerType() ||
+        !f->getReturnType()->getPointeeType().isConstQualified())
+      return false;
+    const FunctionDecl* def = f->getDefinition();
+    if (def == nullptr || !def->hasBody() || hasAnnotation(*def, "pork::trusted") ||
+        def->getASTContext().getSourceManager().isInSystemHeader(def->getLocation()))
+      return false;
+    auto object = [&](const Expr* o) {
+      if (o->getType()->isPointerType()) return addTargets(o, out);
+      auto p = place(o);
+      if (!p) return false;
+      out.push_back(*p);
+      return true;
+    };
+    unsigned first = 0;
+    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(&c)) {
+      if (!object(mc->getImplicitObjectArgument())) return false;
+    } else if (const auto* md = dyn_cast<CXXMethodDecl>(f); md != nullptr && md->isInstance()) {
+      if (c.getNumArgs() == 0 || !object(c.getArg(0))) return false;
+      first = 1;
+    }
+    for (unsigned i = first; i < c.getNumArgs(); ++i) {
+      unsigned pi = i - first;
+      if (pi >= f->getNumParams()) return false;
+      QualType pt = f->getParamDecl(pi)->getType();
+      if (pt->isReferenceType()) {
+        auto p = place(c.getArg(i));
+        if (!p) return false;
+        out.push_back(*p);
+      } else if (pt->isPointerType()) {
+        if (!addTargets(c.getArg(i), out)) return false;
+      }
+    }
+    return true;
   }
 
   // En lokal const T*-variabel med kända mål (inte en parameter).

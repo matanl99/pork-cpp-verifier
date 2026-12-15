@@ -49,7 +49,11 @@ is one part. A read through a local `const T*` whose targets are known
 index, a condition) and on the targets' values when the read happens, not
 on a target's value when its address was taken; where the pointer's value is
 passed on (an argument, a copy, a return) it carries the targets' values at
-that moment. An overestimate in the derived flow counts
+that moment. A `const T*` returned by a function of the program (STN-11)
+has as targets what it may point into: the call's object, what each
+reference argument refers to and the targets of each pointer argument (so
+`const Pass* p = as_pass(a); p = as_pass(b);` leaves the first value
+unused). An overestimate in the derived flow counts
 as a dependency: pork cannot tell it from a real one. A call through a
 port or interface reference (STN-51, STN-52) depends on the reference; an
 allowed port covers everything it can reach, also through the references its
