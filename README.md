@@ -377,11 +377,12 @@ against the original C++.
 A Silver verdict relies on the translation preserving the behavior relevant
 to the checks. Use `--keep-c` to inspect the prover's input.
 
-The [equivalence prototype](tests/check_equivalence.py) runs separately
-from Silver. It builds a `.eq.cpp` harness containing the original C++
-function and its generated C translation, then runs ESBMC with
-`--std c++20`. It compares return values and changes to reference arguments
-to look for differences between the two versions.
+Two checks run separately from Silver and compare the translation with
+the original, function by function: [check_equivalence.py](tests/check_equivalence.py)
+with ESBMC over every input within the bounds, and
+[check_native.py](tests/check_native.py) with the C version built by gcc and
+the original by g++ against libstdc++, on random inputs. Each ESBMC
+counterexample is replayed natively before it counts as a difference.
 
 [Silver guide](docs/silver.md) · [Equivalence notes](docs/equivalence.md)
 
