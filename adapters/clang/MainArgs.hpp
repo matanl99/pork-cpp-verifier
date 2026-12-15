@@ -55,7 +55,8 @@ inline bool vectorOfStrings(QualType t) {
 }
 
 // STN-187: the declaration `std::vector<std::string> args(argv, argv + argc);`
-// at the top level of main's body, and no other use of argc or argv.
+// at the top level of main's body (or of its function-try-block's try
+// block), and no other use of argc or argv.
 inline std::expected<const VarDecl*, std::string> argvCopyOf(const FunctionDecl& fd) {
   const ParmVarDecl* argc = fd.getParamDecl(0);
   const ParmVarDecl* argv = fd.getParamDecl(1);
@@ -65,7 +66,10 @@ inline std::expected<const VarDecl*, std::string> argvCopyOf(const FunctionDecl&
     const auto* d = e != nullptr ? dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts()) : nullptr;
     return d != nullptr && d->getDecl() == p;
   };
+  // With a function-try-block (STN-175) the top of the body is the top of
+  // its try block; a handler may not use argc or argv (checked below).
   const auto* body = dyn_cast_or_null<CompoundStmt>(fd.getBody());
+  if (const auto* ts = dyn_cast_or_null<CXXTryStmt>(fd.getBody())) body = ts->getTryBlock();
   if (body == nullptr) return std::unexpected(form);
   const VarDecl* copy = nullptr;
   std::set<const DeclRefExpr*> allowed;

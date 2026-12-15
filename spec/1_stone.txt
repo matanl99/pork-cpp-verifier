@@ -274,7 +274,8 @@ STN-187  Command-line arguments  [allows]
 A function `main` with exactly the parameters `(int argc, char** argv)`
 (argv also as `char* argv[]`, `const char**` or `const char* argv[]`) shall be
 allowed when argc and argv are used only in one declaration at the top level
-of its body: `std::vector<std::string> args(argv, argv + argc);` (a
+of its body (with a function-try-block, STN-175, of its try block; the
+handlers do not use them): `std::vector<std::string> args(argv, argv + argc);` (a
 std::vector of std::string with std's allocators, that range, nothing else).
 Any other use of argc or argv (an index, a condition, another range such as
 `argv + 1`, passing them on, a capture, a second copy, a copy in a nested
