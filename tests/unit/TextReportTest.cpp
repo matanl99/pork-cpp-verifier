@@ -48,13 +48,13 @@ TEST(TextReport, AllFindingsUnderTheVerdictOnlyWhenAsked) {
   auto v = pork::Verdict::stone();
   v.reason = "overflow in a + b at x.cpp:7 (+1 more)";
   v.findings = {"x.cpp:7: overflow in a + b", "x.cpp:8: division by zero in a / b"};
-  EXPECT_EQ(functionLine(v).out, "a.cpp:3:5: ns::f: stone: not silver: overflow in a + b at x.cpp:7 (+1 more)\n");
+  EXPECT_EQ(functionLine(v).out, "a.cpp:3:5: ns::f: stone: not silver (error): overflow in a + b at x.cpp:7 (+1 more)\n");
   std::ostringstream out, err;
   pork::TextReport report(out, err);
   report.setAllFindings(true);
   report.function(fact(), v);
   EXPECT_EQ(out.str(),
-            "a.cpp:3:5: ns::f: stone: not silver: overflow in a + b at x.cpp:7 (+1 more)\n"
+            "a.cpp:3:5: ns::f: stone: not silver (error): overflow in a + b at x.cpp:7 (+1 more)\n"
             "  finding: x.cpp:7: overflow in a + b\n"
             "  finding: x.cpp:8: division by zero in a / b\n");
 }
@@ -174,12 +174,73 @@ TEST(TextReport, SummaryWithoutUnansweredFunctionsSaysNothingOfThem) {
   EXPECT_EQ(s.substr(s.find("pork:")), "pork: 1 function: 1 stone, 0 not-stone\n");
 }
 
+// SLV-149: the kind of a not silver answer, from its reason.
+TEST(TextReport, NotSilverKindFromTheReason) {
+  using pork::notSilverKind;
+  EXPECT_EQ(notSilverKind("division by zero in a / b at x.cpp:4"), "error");
+  EXPECT_EQ(notSilverKind("precondition of 'std::span::subspan': offset <= size() at a.cpp:24 (+1 more)"), "error");
+  EXPECT_EQ(notSilverKind("postcondition of 'f' at a.cpp:3"), "error");
+  EXPECT_EQ(notSilverKind("preconditions can never hold (PORK_PRE, leading asserts and invariants contradict each "
+                          "other)"),
+            "contradiction");
+  EXPECT_EQ(notSilverKind("preconditions cannot hold within the model's bounds (--vector-bound 16): they need larger "
+                          "inputs (raise --vector-bound), or contradict each other"),
+            "model limit");
+  EXPECT_EQ(notSilverKind("std::vector may grow beyond 24 elements (raise --vector-growth) at a.cpp:21"), "model limit");
+  EXPECT_EQ(notSilverKind("loop may need more than 64 iterations (raise --unwind) at a.cpp:5"), "model limit");
+  EXPECT_EQ(notSilverKind("line 7 is never reached in the proof: it needs more than the model's bounds (--vector-bound, "
+                          "--unwind) or is dead code"),
+            "model limit");
+  EXPECT_EQ(notSilverKind("std::vector of 100 elements at a.cpp:3 is larger than the model (24; raise --vector-bound "
+                          "to 100)"),
+            "model limit");
+  EXPECT_EQ(notSilverKind("'g' does not fit the model (called at a.cpp:9)"), "model limit");
+  EXPECT_EQ(notSilverKind("prover failed: cbmc timed out after 10 s (raise --silver-timeout)"), "no answer");
+  EXPECT_EQ(notSilverKind("not proved in this run (not chosen by --silver-function)"), "no answer");
+  EXPECT_EQ(notSilverKind("cannot translate to C: std::to_chars other than (first, last, value)"), "not supported");
+  EXPECT_EQ(notSilverKind("not translated to C 'g'"), "not supported");
+  EXPECT_EQ(notSilverKind("no contract for 'g'"), "not supported");
+  EXPECT_EQ(notSilverKind("relies on the unproven postcondition of 'g'"), "callee");
+  EXPECT_EQ(notSilverKind("the comparator 'Less' is not shown to be a strict weak order (its order is not proved)"),
+            "callee");
+  // what the proof of a contract or a comparator found
+  EXPECT_EQ(notSilverKind("does not satisfy the contract of 'Shape::area': division by zero at a.cpp:4"), "error");
+  EXPECT_EQ(notSilverKind("does not satisfy the contract of 'Shape::area': prover failed: cbmc timed out"),
+            "no answer");
+  EXPECT_EQ(notSilverKind("the comparator 'Less' is not shown to be a strict weak order: assertion 'irreflexive' at "
+                          "a.cpp:3"),
+            "error");
+}
+
+TEST(TextReport, NotSilverNamesItsKind) {
+  auto v = pork::Verdict::stone();
+  v.reason = "std::vector may grow beyond 24 elements (raise --vector-growth) at x.cpp:21";
+  EXPECT_EQ(functionLine(v).out,
+            "a.cpp:3:5: ns::f: stone: not silver (model limit): std::vector may grow beyond 24 elements (raise "
+            "--vector-growth) at x.cpp:21\n");
+}
+
+TEST(TextReport, SummaryCountsTheKindsOfNotSilver) {
+  std::ostringstream out, err;
+  pork::TextReport r(out, err);
+  for (const char* reason : {"division by zero in a / b at x.cpp:4", "overflow at x.cpp:5",
+                             "std::vector may grow beyond 24 elements (raise --vector-growth) at x.cpp:6",
+                             "prover failed: cbmc timed out after 10 s (raise --silver-timeout)"}) {
+    auto v = pork::Verdict::stone();
+    v.reason = reason;
+    r.function(fact(), v);
+  }
+  r.function(fact(), pork::Verdict::stone());  // not tried: no kind
+  r.finish();
+  EXPECT_EQ(err.str(), "pork: silver: 4 not silver: 2 errors, 1 model limit, 1 no answer\n");
+}
+
 TEST(TextReport, StoneNotSilverPutsAssumptionsLast) {
   auto v = pork::Verdict::stone();
   v.reason = "division by zero in a / b at x.cpp:4";
   v.assumptions = {"std::hypot"};
   EXPECT_EQ(functionLine(v).out,
-            "a.cpp:3:5: ns::f: stone: not silver: division by zero in a / b at x.cpp:4; "
+            "a.cpp:3:5: ns::f: stone: not silver (error): division by zero in a / b at x.cpp:4; "
             "assuming std::hypot\n");
 }
 
@@ -243,7 +304,7 @@ TEST(TextReportColor, FallenLevelAfterAPassingOneIsBoldWithTheReachedLevelsEmoji
   EXPECT_EQ(coloured(notBronze()).out, moai + " a.cpp:3:5: ns::f: " + green + "stone" + reset + ": " + bold +
                                            "not bronze" + reset + ": depends on b\n");
   EXPECT_EQ(coloured(notSilver("overflow")).out, third + " a.cpp:3:5: ns::f: " + green + "bronze" + reset +
-                                                     ": " + bold + "not silver" + reset + ": overflow\n");
+                                                     ": " + bold + "not silver" + reset + " (error): overflow\n");
 }
 
 TEST(TextReportColor, RedAndYellowOnlyAroundNotStoneAndTrusted) {
@@ -258,7 +319,7 @@ TEST(TextReportColor, RedAndYellowOnlyAroundNotStoneAndTrusted) {
 TEST(TextReportColor, HourglassOnlyWhenTheProverGaveNoAnswer) {
   EXPECT_EQ(coloured(notSilver("prover failed: timeout after 10 s")).out,
             third + " " + hourglass + " a.cpp:3:5: ns::f: " + green + "bronze" + reset + ": " + bold +
-                "not silver" + reset + ": prover failed: timeout after 10 s\n");
+                "not silver" + reset + " (no answer): prover failed: timeout after 10 s\n");
   EXPECT_EQ(coloured(notSilver("overflow")).out.find(hourglass), std::string::npos);
   EXPECT_EQ(coloured(notSilver("cannot translate to C: x")).out.find(hourglass), std::string::npos);
   EXPECT_EQ(coloured(notSilver("prover failed: timeout"), pork::VerdictStyle::word).out.find(hourglass),
@@ -285,7 +346,7 @@ TEST(TextReportColor, VerdictEmojiLeavesOutTheWord) {
             moai + " a.cpp:3:5: ns::f: " + bold + "not bronze" + reset + ": depends on b\n");
   EXPECT_EQ(coloured(pork::Verdict::notStone("dereferences"), S::emoji).out, goblin + " a.cpp:3:5: ns::f: dereferences\n");
   EXPECT_EQ(coloured(notSilver("prover failed: t"), S::emoji).out,
-            third + " " + hourglass + " a.cpp:3:5: ns::f: " + bold + "not silver" + reset + ": prover failed: t\n");
+            third + " " + hourglass + " a.cpp:3:5: ns::f: " + bold + "not silver" + reset + " (no answer): prover failed: t\n");
   std::ostringstream out, err;
   pork::TextReport(out, err, true, true, S::emoji).warning({"a.cpp", 7, 9, "the condition has no effect"});
   EXPECT_EQ(err.str(), diamond + " a.cpp:7:9: the condition has no effect\n");
@@ -681,7 +742,7 @@ TEST(TextReport, HelpEntryStandsLastOnTheLine) {
   v.assumptions = {"std::vector"};
   EXPECT_EQ(functionLine(v).out,
             "a.cpp:3:5: ns::f: stone: not bronze: the result depends on k, which PORK_DEPENDS does not allow; "
-            "not silver: prover failed: cbmc timed out after 10 s (raise --silver-timeout); assuming std::vector "
+            "not silver (no answer): prover failed: cbmc timed out after 10 s (raise --silver-timeout); assuming std::vector "
             "[HLP-DEPENDS-1, HLP-TIMEOUT-1]\n");
   // A callee's reason passed on: the callee's line has it.
   EXPECT_EQ(functionLine(pork::Verdict::notStone("calls non-stone 'g'")).out,

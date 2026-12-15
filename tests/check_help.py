@@ -99,7 +99,8 @@ def main():
         by_line = {}
         for line in proc.stdout.splitlines():
             if (m := LINE.match(line)) and Path(m.group(1)).resolve() == case.resolve():
-                by_line[int(m.group(2))] = line
+                # an entry quotes `not silver: …` without the kind (SLV-149)
+                by_line[int(m.group(2))] = cc.NOT_SILVER_KIND.sub("not silver: ", line)
         for at, entry, named in marks(case):
             line = by_line.get(at)
             if line is None:

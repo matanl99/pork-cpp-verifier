@@ -100,6 +100,7 @@ CLANG_WARNING = re.compile(r"\[-W[^\]]*\]$")
 SUMMARY = re.compile(r"^pork: (\d+) functions?: (.*)$")
 # A verdict may carry a note in parentheses (SLV-119: "silver (no answer
 # with inputs of up to 32 elements, above --vector-bound)").
+NOT_SILVER_KIND = re.compile(r"not silver \((?:error|contradiction|model limit|no answer|not supported|callee)\): ")
 OUTPUT = re.compile(r"^(.*):(\d+):(\d+): (.+?): (silver|bronze|stone|not-stone|trusted)(?: \([^)]*\))?(?:: (.*))?$")
 PORK_ARGS = re.compile(r"//\s*pork-args:\s*(.+?)\s*$")
 STD = re.compile(r"//\s*std:\s*(c\+\+\d\d)\s*$")
@@ -460,6 +461,10 @@ def run_case(pork, case, files, extra, prover):
         seen.add(key)
         verdict, reason = exp[key]
         actual = m.group(6)
+        # SLV-149: `not silver (model limit): ...`. An expectation that
+        # names no kind is read against the line without it.
+        if actual and reason and "not silver (" not in reason:
+            actual = NOT_SILVER_KIND.sub("not silver: ", actual)
         if m.group(5) != verdict:
             errors.append(f"expected {verdict}: {line}")
         elif verdict in ("stone", "bronze", "silver") and not reason and actual:

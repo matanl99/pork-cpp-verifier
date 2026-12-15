@@ -139,6 +139,7 @@ class TextReport : public IReport {
   // Antal funktioner per högsta nivå: silver, bronze, stone, trusted, not-stone.
   unsigned counts_[5] = {0, 0, 0, 0, 0};
   unsigned boundedSilver_ = 0;  // silver up to --vector-bound
+  std::map<std::string, unsigned> notSilverKinds_;  // SLV-149: not silver per kind
 };
 
 }  // namespace pork

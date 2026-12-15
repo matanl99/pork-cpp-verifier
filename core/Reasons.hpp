@@ -41,6 +41,25 @@ std::vector<std::string> helpIds();
 // "dispatches to non-stone 'f'").
 bool demotedByCallee(const std::string& reason);
 
+// SLV-149: the kind of a not silver reason, the word in `not silver
+// (model limit): ...`, one of kNotSilverKinds:
+//  - "error": the prover found an execution with a run-time error or a
+//    failed contract (a counterexample);
+//  - "contradiction": the preconditions can never hold;
+//  - "model limit": the proof reached a bound of the model (--vector-bound,
+//    --vector-growth, --unwind) and found nothing else, or a line it never
+//    reaches within those bounds;
+//  - "no answer": the prover gave none within a limit (time, memory), or
+//    the proof was not run here (--silver-function);
+//  - "not supported": a form that is not translated to C, or a call with no
+//    contract and no body;
+//  - "callee": the proof holds on the contract of another function, which
+//    is not proved (relies on its postcondition, an interface, a comparator).
+std::string notSilverKind(const std::string& reason);
+
+// The kinds in the order the summary counts them.
+std::vector<std::string> notSilverKinds();
+
 // A reason with its names left out, for counting alike reasons together:
 // every quoted name becomes '…' and the text ends before its first " (".
 // "calls 'f<int>' with no definition in the analysed sources (trust it ...)"

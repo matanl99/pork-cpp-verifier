@@ -101,7 +101,9 @@ VerdictParts verdictParts(const Verdict& v, const std::vector<std::string>& requ
         // It stands first on the line after the verdict's emoji (function()).
         p.unanswered = std::string_view(v.reason).starts_with("prover failed");
         p.noAnswer = look.emojis() && p.unanswered;
-        os += (said ? "; " : ": ") + paint(look.color, kBold, "not silver") + ": " + v.reason;
+        // SLV-149: the kind of answer first (error, model limit, ...).
+        os += (said ? "; " : ": ") + paint(look.color, kBold, "not silver") + " (" + notSilverKind(v.reason) +
+              "): " + v.reason;
         said = true;
       }
       const char* sep = !said || silver ? ": assuming " : "; assuming ";
@@ -220,6 +222,7 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
     case Mark::trusted: ++counts_[3]; break;
     default: ++counts_[4]; break;
   }
+  if (v.kind == Verdict::Kind::stone && !v.reason.empty()) ++notSilverKinds_[notSilverKind(v.reason)];
   if (units_) {
     // Stone or higher; trusted is not (its body is not analysed).
     bool stone = p.mark == Mark::stone || p.mark == Mark::bronze || p.mark == Mark::silver;
@@ -468,6 +471,20 @@ void TextReport::finish() {
       }
       out_ << '\n';
     }
+  }
+  // SLV-149: the functions that are not silver, per kind of answer:
+  // `pork: silver: 5 not silver: 2 errors, 1 model limit, 2 no answer`.
+  if (summary_ && !notSilverKinds_.empty()) {
+    unsigned all = 0;
+    std::string parts;
+    for (const std::string& k : notSilverKinds()) {
+      auto it = notSilverKinds_.find(k);
+      if (it == notSilverKinds_.end()) continue;
+      all += it->second;
+      bool plural = it->second != 1 && (k == "error" || k == "contradiction" || k == "model limit" || k == "callee");
+      parts += (parts.empty() ? "" : ", ") + std::to_string(it->second) + " " + k + (plural ? "s" : "");
+    }
+    err_ << "pork: silver: " << all << " not silver: " << parts << '\n';
   }
   const std::vector<std::string>& names = noAnswer_;
   if (names.empty()) return;

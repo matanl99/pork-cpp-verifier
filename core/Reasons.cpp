@@ -1,6 +1,7 @@
 #include "Reasons.hpp"
 
 #include "Classify.hpp"
+#include "Ports.hpp"
 
 #include <algorithm>
 #include <regex>
@@ -116,6 +117,32 @@ constexpr const char* kBetweenFunctions =
     "STN-55 aliasing in dispatching calls, STN-109 hidden writes, STN-89 kept owners)";
 
 }  // namespace
+
+std::string notSilverKind(const std::string& reason) {
+  std::string_view r(reason);
+  // the reason of the proof that answered, after what it is about
+  for (std::string_view prefix : {"does not satisfy the contract of '"})
+    if (r.starts_with(prefix))
+      if (std::size_t colon = r.find("': ", prefix.size()); colon != std::string_view::npos)
+        return notSilverKind(std::string(r.substr(colon + 3)));
+  if (r.starts_with("the comparator ") && !r.contains(" (its order is not proved)"))
+    if (std::size_t colon = r.find("strict weak order: "); colon != std::string_view::npos)
+      return notSilverKind(std::string(r.substr(colon + 19)));
+  if (r.starts_with("prover failed") || r.starts_with("not proved in this run")) return "no answer";
+  if (r.starts_with("preconditions can never hold")) return "contradiction";
+  if (r.starts_with("preconditions cannot hold within the model's bounds") || r.contains(" is never reached in the proof") ||
+      r.contains(" does not fit the model") || r.contains(" is larger than the model (") || modelFinding(r))
+    return "model limit";
+  if (r.starts_with("cannot translate") || r.starts_with("not translated to C") || r.starts_with("no contract for '"))
+    return "not supported";
+  if (r.starts_with("relies on ") || r.starts_with("the interface contract '") || r.starts_with("the comparator "))
+    return "callee";
+  return "error";
+}
+
+std::vector<std::string> notSilverKinds() {
+  return {"error", "contradiction", "model limit", "no answer", "not supported", "callee"};
+}
 
 bool demotedByCallee(const std::string& reason) {
   return reason.starts_with("calls non-stone '") || reason.starts_with("dispatches to non-stone '");

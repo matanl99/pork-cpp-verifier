@@ -1894,6 +1894,33 @@ otherwise of the full proof. A reason that is not a finding (a time
 limit, a comparator, a contract) has no list. The default,
 --silver-findings=first, writes the verdict line alone.
 
+SLV-149  The kind of a not silver answer  [test: TextReport.NotSilverKindFromTheReason, TextReport.NotSilverNamesItsKind, TextReport.SummaryCountsTheKindsOfNotSilver]
+A function that is Stone but not silver shall say what kind of answer the
+reason is, in parentheses after `not silver`, the same words on every line:
+
+  a.cpp:8:6: convert: stone: not silver (model limit): std::vector may grow beyond 24 elements (raise --vector-growth) at a.cpp:21
+
+- `error`: the proof found an execution with a run-time error or a failed
+  check (a counterexample), as findings (SLV-145);
+- `contradiction`: the preconditions can never hold;
+- `model limit`: the proof reached a bound of the model (a loop bound of
+  --unwind, a container that may grow beyond --vector-bound +
+  --vector-growth, a constant size larger than the model, preconditions
+  that cannot hold within --vector-bound) and found nothing else, or a line
+  that its bounded inputs never reach; whether the program can do it
+  beyond the model is not known;
+- `no answer`: the prover gave none within a limit (time, memory,
+  conflicts, SLV-89), or the proof was not run here (SLV-100);
+- `not supported`: a form or a type that is not translated to C, or a
+  called function with neither contract nor body;
+- `callee`: the proof holds on another function's contract that is not
+  proved (relies on its postcondition, an interface contract, a
+  comparator's order).
+The proof of a contract or a comparator (`does not satisfy the contract of
+'f': ...`) has the kind of what that proof found. After the summary of
+levels, stderr shall count them, in that order, those with none left out:
+`pork: silver: 5 not silver: 2 errors, 1 model limit, 2 no answer`.
+
 SLV-144  Room for more objects in the proof
 cbmc splits a pointer into an object number and an offset, and by default
 leaves room for 256 objects. A loop that the prover unrolls many rounds and
