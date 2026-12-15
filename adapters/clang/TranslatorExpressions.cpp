@@ -402,8 +402,17 @@ Text Translator::castExpr(const CastExpr& c) {
       if (owningField(sub) != nullptr) return "(" + x + ").has";
       return "(" + x + " != 0)";
     }
-    case CK_NullToPointer:
-      return std::string("0");
+    case CK_NullToPointer: {
+      // SLV-25: a std::nullptr_t value from an expression (`std::get<
+      // std::nullptr_t>(v) == nullptr`) is evaluated for its checks; the
+      // value is the null pointer.
+      const Expr* s = sub->IgnoreParens();
+      if (isa<CXXNullPtrLiteralExpr, GNUNullExpr, IntegerLiteral>(s) || !sub->getType()->isNullPtrType()) return std::string("0");
+      if (c.getType()->isPointerType())
+        return fail("a std::nullptr_t value converted to a pointer (not translated yet)");
+      TRY(x, expr(sub));
+      return "((void)(" + x + "), 0)";
+    }
     case CK_ToVoid: {
       TRY(x, expr(sub));
       return discarded(sub, x);

@@ -166,6 +166,14 @@ Text Translator::streamStruct() {
   return name;
 }
 
+// SLV-25: std::nullptr_t and std::monostate have one value; in C a struct
+// with a byte that is never read.
+Text Translator::unitStruct() {
+  std::string name = "struct pork_unit";
+  if (types_.insert(name).second) out_.decls.emplace_back(name, name + " {\n  char pork_empty;\n};\n");
+  return name;
+}
+
 // One inserted value of a chain, as statements: what is read is evaluated
 // (and proved), a literal or a manipulator gives nothing.
 Text Translator::insertedValue(const Expr* v) {

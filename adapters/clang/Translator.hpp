@@ -750,6 +750,7 @@ class Translator {
   // program's data: in C an empty struct, passed by pointer.
   static bool isOutputStreamRecord(const CXXRecordDecl& rd);
   Text streamStruct();
+  Text unitStruct();
   Text streamPointer(const Expr* e);
   Text insertedValue(const Expr* v);
   Text stmt(const Stmt* s);

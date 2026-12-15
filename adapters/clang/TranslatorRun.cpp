@@ -841,6 +841,9 @@ Text Translator::cType(QualType t) {
           if (width == bits && sign == isSigned) return std::string(name);
         break;
       }
+      // SLV-25: std::nullptr_t has one value; it is read only as the null
+      // pointer (CK_NullToPointer), so the byte stored is never read.
+      case BuiltinType::NullPtr: return std::string("unsigned char");
       default: break;
     }
     return fail("type " + t.getAsString() + " is not supported");

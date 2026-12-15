@@ -252,7 +252,12 @@ iterator operations are not translated yet.
 
 SLV-25  std::variant model
 std::variant shall be `{index, union}`; get_if, holds_alternative, get and
-visit with lambdas modelled exactly.
+visit with lambdas modelled exactly. std::nullptr_t and std::monostate have
+one value each, as alternatives or elsewhere: in C a byte that is never
+read (nullptr_t, read only as the null pointer) and a struct with one such
+byte (monostate). An expression of type std::nullptr_t that is not a
+literal (`std::get<std::nullptr_t>(v) == nullptr`) is evaluated for its
+checks; one converted to a pointer is not translated yet.
 
 SLV-26  std::span model  [allows]
 std::span<const T> shall be `{size, data}` pointing at the source.
