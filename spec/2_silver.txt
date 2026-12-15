@@ -1087,6 +1087,13 @@ silver count is the proved functions only, and the line above on stderr
 says how many got no answer and which (`pork: 3 functions: 3 stone, 1
 bronze, 0 not-stone`). Each of their verdict lines marks the missing answer (⏳ with
 emojis, `prover failed` in the reason).
+When the proof that got no answer holds a loop or a recursive call that
+runs as often as the inputs say (SLV-16: a loop whose bound pork does not
+see, unrolled to --unwind, or a call of the function itself), the reason
+shall name it and point to a precondition instead of more time: `prover
+failed: cbmc timed out after 10 s; the loop at line 2 runs as often as the
+inputs say: a precondition that bounds them makes the proof smaller
+(SLV-16)` (at most two named, `and N more` for the rest).
 
 SLV-90  Conflict limit (--silver-conflicts)
 With --silver-conflicts=N, cbmc shall run cadical with at most N conflicts

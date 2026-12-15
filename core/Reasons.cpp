@@ -65,6 +65,7 @@ const HelpRule kHelp[] = {
     {"HLP-DEPENDS-1", " depends on .*, which PORK_DEPENDS does not allow"},
     {"HLP-RELIES-1", "^relies on the unproven postcondition of '"},
     {"HLP-LOOPINV-1", "^loop invariant: the postcondition of '[^']*' keeps its precondition"},
+    {"HLP-TIMEOUT-2", "^prover failed: .* as often as the inputs say"},
     {"HLP-TIMEOUT-1", "^prover failed: [a-z]+ timed out"},
     {"HLP-RECURSIVE-1", "^cannot translate to C: recursive type [^ ]+ \\(not translated yet\\)"},
     {"HLP-BINARY-1", "^calls '(read|readsome|get|seekg|tellg)' on input stream |^calls '(write|put)' on output stream "

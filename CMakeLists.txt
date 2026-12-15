@@ -261,7 +261,7 @@ add_test(NAME help
 add_test(NAME help_silver
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_help.py
           $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/corpus/602_help_entries.cpp
-          ${CMAKE_CURRENT_SOURCE_DIR}/corpus/603_silver_help_entries.cpp --all --without-case HLP-TIMEOUT-1)
+          ${CMAKE_CURRENT_SOURCE_DIR}/corpus/603_silver_help_entries.cpp --all --without-case HLP-TIMEOUT-1 --without-case HLP-TIMEOUT-2)
 set_tests_properties(help_silver PROPERTIES LABELS silver)
 
 # --jobs: TU:er analyseras parallellt, domarna ska vara desamma som i en tråd.

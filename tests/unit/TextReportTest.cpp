@@ -690,6 +690,9 @@ TEST(HelpFor, EachEntryHasTheTextsItQuotes) {
             "HLP-LOOPINV-1");
   EXPECT_EQ(pork::helpFor("prover failed: cbmc timed out after 10 s (raise --silver-timeout)"), "HLP-TIMEOUT-1");
   EXPECT_EQ(pork::helpFor("prover failed: esbmc timed out after 10 s (raise --silver-timeout)"), "HLP-TIMEOUT-1");
+  EXPECT_EQ(pork::helpFor("prover failed: cbmc timed out after 10 s; the loop at line 2 runs as often as the inputs "
+                          "say: a precondition that bounds them makes the proof smaller (SLV-16)"),
+            "HLP-TIMEOUT-2");
   EXPECT_EQ(pork::helpFor("precondition of 'std::span::operator[]': index < size() at a.cpp:3 (with PORK_PRE(k <= n "
                           "&& n - k >= 4) in place of k + 4 <= n, which wraps around, the proof holds)"),
             "HLP-PRE-WRAP-1");

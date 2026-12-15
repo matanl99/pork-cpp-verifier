@@ -533,6 +533,48 @@ TEST(Silver, AnswerWithinNoLimitIsMarked) {
   }
 }
 
+// SLV-16, SLV-89: a timeout of a proof with a loop or a recursion that
+// runs as often as the inputs say names it and points to a precondition,
+// not to more time.
+TEST(Silver, TimeoutNamesTheLoopThatRunsAsTheInputsSay) {
+  Fixture r;
+  r.prover.answer = std::unexpected(pork::ProverError{"cbmc timed out after 10 s (raise --silver-timeout)", true});
+  FunctionFacts f = fn("f");
+  f.c->value().openRounds = {"the loop at line 2"};
+  run(r, {f});
+  EXPECT_EQ(r.verdicts.at("usr:f").reason,
+            "prover failed: cbmc timed out after 10 s; the loop at line 2 runs as often as the inputs say: a "
+            "precondition that bounds them makes the proof smaller (SLV-16)");
+  EXPECT_TRUE(r.verdicts.at("usr:f").limitHit);
+}
+
+TEST(Silver, TimeoutWithoutSuchALoopKeepsItsAdvice) {
+  Fixture r;
+  r.prover.answer = std::unexpected(pork::ProverError{"cbmc timed out after 10 s (raise --silver-timeout)", true});
+  run(r, {fn("f")});
+  EXPECT_EQ(r.verdicts.at("usr:f").reason, "prover failed: cbmc timed out after 10 s (raise --silver-timeout)");
+}
+
+TEST(Silver, OtherProverErrorsDoNotNameTheLoop) {
+  Fixture r;
+  r.prover.answer = std::unexpected(pork::ProverError{"cbmc not found"});
+  FunctionFacts f = fn("f");
+  f.c->value().openRounds = {"the loop at line 2", "the recursive call at line 5", "the loop at line 9"};
+  run(r, {f});
+  EXPECT_EQ(r.verdicts.at("usr:f").reason, "prover failed: cbmc not found");
+}
+
+TEST(Silver, TimeoutNamesTwoAndCountsTheRest) {
+  Fixture r;
+  r.prover.answer = std::unexpected(pork::ProverError{"cbmc timed out after 10 s (raise --silver-timeout)", true});
+  FunctionFacts f = fn("f");
+  f.c->value().openRounds = {"the loop at line 2", "the loop at line 9", "the recursive call at line 5"};
+  run(r, {f});
+  EXPECT_EQ(r.verdicts.at("usr:f").reason,
+            "prover failed: cbmc timed out after 10 s; the loop at line 2, the loop at line 9 and 1 more run as "
+            "often as the inputs say: a precondition that bounds them makes the proof smaller (SLV-16)");
+}
+
 namespace {
 
 // SLV-119: answers the second proof (the program with the wide prefix) on

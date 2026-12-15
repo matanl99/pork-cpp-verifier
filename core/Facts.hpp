@@ -193,6 +193,10 @@ struct CFunction {
   std::vector<ReachPoint> reach;  // markörerna i definitionen, i id-ordning
   std::map<std::string, std::string> contracts;  // C-namn på anropade kontrakt -> C++-namn
   std::set<std::string> assumptions;  // modellens gränser, t.ex. "std::vector size <= 16"
+  // SLV-16: what runs as often as the inputs say, which the prover unrolls
+  // to --unwind: "the loop at line 2", "the recursive call at line 3". A
+  // timeout names them (SLV-89).
+  std::set<std::string> openRounds;
   // SLV-70: modellen begränsar indata eller tillstånd (en storlek <= --vector-bound).
   // Utan det täcker modellen alla indata, och en sats som aldrig nås är död.
   bool bounded = false;

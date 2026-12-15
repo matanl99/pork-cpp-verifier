@@ -1,0 +1,37 @@
+# HLP-TIMEOUT-2: the prover timed out on a loop that runs as the inputs say
+
+**When you see it:**
+
+- `not silver: prover failed: cbmc timed out after 10 s; the loop at line … runs as often as the
+  inputs say: a precondition that bounds them makes the proof smaller (SLV-16)`
+- the same with `the recursive call at line …`
+
+**Why:** the number of iterations of that loop, or the depth of that recursion, depends on the
+inputs, and nothing bounds them. The prover unrolls it as far as `--unwind` and checks every
+iteration for every input. Euclid's algorithm is one example: for any two 32-bit numbers it ends
+within 47 steps, but each step is a division that the prover handles bit by bit, so the proof
+grows too large. More time seldom helps.
+
+**Instead:** state the range of inputs that the callers need, as a precondition. The proof then
+covers that range and no more.
+
+```cpp
+// before: timed out after 10 s
+unsigned gcd(unsigned a, unsigned b) { return b == 0 ? a : gcd(b, a % b); }
+
+// after: silver
+unsigned gcd(unsigned a, unsigned b) {
+  PORK_PRE(a <= 1000 && b <= 1000);
+  return b == 0 ? a : gcd(b, a % b);
+}
+```
+
+A loop that counts to a parameter (`for (unsigned i = 0; i < n; ++i)`) can be bounded in the
+same way (`PORK_PRE(n <= 64)`), or written in the induction form (SLV-125), so that it is not
+unrolled at all.
+
+**Not a fix:** a bound that is tighter than what the callers pass. Their calls are then
+rejected for the precondition, which is correct, but it moves the problem to the callers.
+
+**See also:** SLV-16, SLV-89, SLV-125, [HLP-TIMEOUT-1](HLP-TIMEOUT-1.md),
+[Writing code that Silver can prove](../provable_code.md).

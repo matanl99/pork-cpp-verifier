@@ -969,6 +969,7 @@ class Translator {
            // STN-20: markörer för inre sidoeffekter
   std::vector<std::string> issuedMarks_;
   CFunction out_;
+  void openRound(const std::string& what, const std::string& at);
   Self self_ = Self::none;
   std::set<const VarDecl*> pointers_;
 

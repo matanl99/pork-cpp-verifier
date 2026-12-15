@@ -495,6 +495,9 @@ Text Translator::call(const CallExpr& c) {
     return "(" + e + ")";
   }
   if (auto r = iteratorCall(c)) return *r;
+  if (const FunctionDecl* f = c.getDirectCallee();
+      f != nullptr && f->getCanonicalDecl() == fd_.getCanonicalDecl() && c.getBeginLoc().isValid())
+    openRound("the recursive call", lineOf(c.getBeginLoc()));
   if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(&c); oc != nullptr && isMemberwiseAssign(*oc) &&
                                                         uniqueSpec(oc->getArg(0)->getType()) != nullptr)
     if (const auto* md = dyn_cast_or_null<CXXMethodDecl>(c.getDirectCallee()))  // SLV-77: förstör det gamla

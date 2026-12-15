@@ -714,6 +714,27 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
     if (!failures) {
       v.reason = failedText(failures.error());
       v.limitHit = hitLimit(failures.error());
+      // SLV-16, SLV-89: a loop or a recursion that runs as often as the
+      // inputs say is unrolled to --unwind; a precondition that bounds the
+      // inputs makes the proof smaller, more time seldom does.
+      if (v.limitHit && !failures.error().notRun) {
+        std::set<std::string> open;
+        for (const CFunction* c : work[i].parts) open.insert(c->openRounds.begin(), c->openRounds.end());
+        if (!open.empty()) {
+          std::string named;
+          std::size_t k = 0;
+          for (const std::string& o : open) {
+            if (k == 2) break;
+            named += (k++ == 0 ? "" : open.size() == 2 ? " and " : ", ") + o;
+          }
+          if (open.size() > 2) named += " and " + std::to_string(open.size() - 2) + " more";
+          // more time is not the advice here
+          if (auto at = v.reason.find(" (raise --silver-timeout)"); at != std::string::npos)
+            v.reason.erase(at, std::string_view(" (raise --silver-timeout)").size());
+          v.reason += "; " + named + (open.size() == 1 ? " runs" : " run") +
+                      " as often as the inputs say: a precondition that bounds them makes the proof smaller (SLV-16)";
+        }
+      }
     } else if (failures->empty()) {
       v.kind = Verdict::Kind::silver;
       v.proverNote = note;

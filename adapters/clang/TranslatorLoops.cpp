@@ -403,10 +403,20 @@ Translator::LoopCounter Translator::loopCounter(const std::string& at, bool doLo
             " iterations (raise --unwind or --max-array-unwind)";
     }
   }
+  if (!trips) openRound("the loop", at);
   std::string limit = std::to_string(body) + "ul";
   std::string cond = n + " < " + limit;
   return {marker + "unsigned long " + n + " = 0;\n",
           at + "__CPROVER_assert(" + cond + ", " + quoted(msg) + "); " + n + " = " + n + " + 1;\n"};
+}
+
+// SLV-16: a loop or a recursive call that runs as often as the inputs say
+// (CFunction::openRounds); `at` is its #line.
+void Translator::openRound(const std::string& what, const std::string& at) {
+  std::size_t p = at.find("#line ");
+  if (p == std::string::npos) return;
+  std::size_t e = at.find(' ', p + 6);
+  out_.openRounds.insert(what + " at line " + at.substr(p + 6, e == std::string::npos ? e : e - p - 6));
 }
 
 // SLV-16: cbmc och ESBMC gör en loop utan satser (`while (k != 0) {}`) till
