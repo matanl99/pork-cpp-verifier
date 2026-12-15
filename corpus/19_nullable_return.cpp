@@ -127,8 +127,10 @@ const Pass* from_copy(const std::vector<Planned>& planned) {
 // expect: not-stone: loans: returns a loan of 'local.cmd[*]', which does not outlive the function
 const Pass* from_local(const Planned& p) { Planned local = p; return std::get_if<Pass>(&local.cmd); }
 
-// rules: STN-11
-// expect: not-stone: return type Pass *
+// A writable pointer into a writable reference parameter: Stone, but Silver
+// does not translate it yet.
+// rules: STN-11, SLV-41
+// expect: stone: not silver (not supported): cannot translate to C: return type Pass * (a writable pointer, not translated yet)
 Pass* mutable_pointer(Planned& p) { return std::get_if<Pass>(&p.cmd); }
 
 struct Holder {

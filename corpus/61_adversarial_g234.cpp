@@ -176,7 +176,7 @@ void bad_adopt_from_other(std::unique_ptr<W>& a, const std::unique_ptr<W>& b) { 
 // expect: not-stone
 void bad_release_moved(std::unique_ptr<V>& u) { V* p = std::move(u).release(); (void)p; }
 // rules: STN-11
-// expect: not-stone
+// expect: not-stone: loans: returns a writable pointer to 'u[*]', which it may only read
 V* bad_capture_ptr(const std::unique_ptr<V>& u) { return u.get(); }
 // rules: STN-70
 // expect: stone: assuming

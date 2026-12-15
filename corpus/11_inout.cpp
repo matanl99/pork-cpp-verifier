@@ -154,7 +154,7 @@ int effect_in_for(int x) { for (; step_one(x);) {} return x; }
 // --- Fortfarande underkända ---
 
 // rules: STN-9, STN-10
-// expect: not-stone: return type int &
+// expect: stone
 int& returns_ref(int& a) { return a; }
 
 // rules: STN-12

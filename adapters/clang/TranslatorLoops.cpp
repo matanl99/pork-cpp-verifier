@@ -1137,6 +1137,10 @@ Text Translator::pointerCType(QualType t) {
 
 Text Translator::returnCType() {
   QualType rt = returnOf_->getReturnType();
+  // SLV-41: `T*` (not const) is a loan the caller writes through (STN-11);
+  // a copy of the value, as for `const T*`, would not be the same program.
+  if (rt->isPointerType() && !rt->getPointeeType().isConstant(ctx_))
+    return fail("return type " + rt.getAsString() + " (a writable pointer, not translated yet)");
   if (rt->isPointerType()) return nullableStruct(rt->getPointeeType());
   if (isOutputStreamRef(rt)) {  // SLV-138: the stream it was given
     TRY(st, streamStruct());

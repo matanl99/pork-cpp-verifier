@@ -119,8 +119,10 @@ struct Holder {
   const Vec2& get() { return v; }
 };
 
-// rules: STN-9
-// expect: not-stone: return type Vec2 &
+// A writable reference into a writable reference parameter: Stone (STN-10),
+// but Silver does not translate it yet.
+// rules: STN-10, SLV-41
+// expect: stone: not silver (not supported): cannot translate to C: return type Vec2 & (a non-const reference, not translated yet)
 Vec2& mutable_ref(Vec2& v) { return v; }
 
 #ifdef PORK_RUN

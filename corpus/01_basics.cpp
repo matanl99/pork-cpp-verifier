@@ -28,8 +28,8 @@ void out(int* p) { *p = 1; }
 // expect: stone
 int by_ref(const int& r) { return r; }
 
-// rules: STN-9
-// expect: not-stone: return type int *
+// rules: STN-9, STN-11
+// expect: stone
 int* returns_pointer() { return nullptr; }
 
 // rules: STN-14

@@ -415,8 +415,15 @@ Reason Checker::stmtImpl(const Stmt* s) {
       if (auto r = memberRefSource(rs->getRetValue())) return r;
       return effectAllowedInBranches(rs->getRetValue());
     }
+    // STN-10, STN-11: a writable result; each branch of `c ? a : b` may call
+    // a function that changes the parameter, as the whole result may.
+    if (pointerReturn_ && mutableReturn_) return mutablePointerSource(rs->getRetValue());
     if (pointerReturn_) return pointerReturnSource(rs->getRetValue());
     if (streamReturn_) return streamReturnSource(rs->getRetValue());
+    if (refReturn_ && mutableReturn_) {
+      if (auto r = refReturnSource(rs->getRetValue())) return r;
+      return effectAllowedInBranches(rs->getRetValue());
+    }
     if (refReturn_) {
       if (auto r = refReturnSource(rs->getRetValue())) return r;
       markRead(rs->getRetValue());  // const T& till behållaren: en const-läsning
@@ -1330,6 +1337,10 @@ std::optional<Path> Checker::pathOf(const Expr* e) const {
     // STN-76: s[1] med en egen int& operator[]: en väg till hela objektet.
     if (f != nullptr && object != nullptr && (returnsThisChecked(*f) || returnsMemberRefChecked(*f)))
       return pathOf(object);
+    // STN-10: first(v) with `int& first(std::vector<int>& v)`: a path to v.
+    if (f != nullptr && object == nullptr)
+      if (std::optional<unsigned> i = returnsParamRefChecked(*f); i && *i < call->getNumArgs())
+        return pathOf(call->getArg(*i));
     // STN-133: m[k] = en okänd del av m (öppen väg), som v[i].
     if (f != nullptr && object != nullptr && types_.libraryInsertingAccessor(*f)) {
       std::optional<Path> p = pathOf(object);
@@ -1530,17 +1541,36 @@ Reason Checker::memberRefSource(const Expr* e) const {
 }
 
 // Överlever det `p` pekar in i anropet? *this (bara const-metoder, se
-// checkFunction) och const&-parametrar gör det; lokala variabler och
+// checkFunction) och referensparametrar gör det; lokala variabler och
 // värdeparametrar inte.
 Reason Checker::outlivesCall(const Path& p, const std::string& what) {
   if (p.root == nullptr) return std::nullopt;
   const auto* pv = dyn_cast<ParmVarDecl>(p.root);
-  const auto* ref = pv != nullptr ? pv->getType()->getAs<LValueReferenceType>() : nullptr;
-  if (ref != nullptr && ref->getPointeeType().isConstQualified()) return std::nullopt;
+  // A reference parameter, const or not: its object is the caller's.
+  if (pv != nullptr && pv->getType()->isLValueReferenceType()) return std::nullopt;
   const auto* nd = dyn_cast<NamedDecl>(p.root);
   std::string into = what == "a reference" ? "a reference to '" : "a pointer into '";
   return "returns " + into + (nd != nullptr ? nd->getNameAsString() : p.text) +
          "', which does not outlive the call";
+}
+
+// STN-11: the result of a function that returns `T*` (not const): each
+// branch of `c ? a : b` is checked as a statement of its own, and so is the
+// operand of `&` (`return &v[i];` calls the writable operator[] of v, as the
+// whole result may write v). What the pointer borrows, and that it outlives
+// the call, is the loan model's.
+Reason Checker::mutablePointerSource(const Expr* e) {
+  if (e == nullptr) return std::string("return without value");
+  const Expr* inner = stripNoOp(e);
+  if (const auto* w = dyn_cast<ExprWithCleanups>(inner)) inner = stripNoOp(w->getSubExpr());
+  if (const auto* c = dyn_cast<ConditionalOperator>(inner)) {
+    if (auto r = expr(c->getCond())) return r;
+    if (auto r = mutablePointerSource(c->getTrueExpr())) return r;
+    return mutablePointerSource(c->getFalseExpr());
+  }
+  if (const auto* u = dyn_cast<UnaryOperator>(inner); u != nullptr && u->getOpcode() == UO_AddrOf)
+    return effectAllowed(u->getSubExpr());
+  return effectAllowed(e);
 }
 
 // Returvärdet i en funktion som returnerar `const T*`: ett uttryck som

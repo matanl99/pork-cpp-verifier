@@ -543,12 +543,31 @@ The return type shall be void or a value type.
 
 STN-10  Reference return
 Where the return type is `const T&` to a value type, every return shall be a
-path into `*this` (const methods only) or into a `const&` parameter, or
-`c ? a : b` of such paths. The caller borrows the object or argument. A
-call of such a const method without reference or pointer parameters (not
-trusted, not std) may be returned in turn, as a path into the object it was
-called on (`return at_index(i);`). Bound to a local reference it is still a
-loan of the object (STN-62).
+path into `*this` (const methods only) or into a reference parameter, const
+or not, or `c ? a : b` of such paths. The caller borrows the object or
+argument. A call of such a const method without reference or pointer
+parameters (not trusted, not std) may be returned in turn, as a path into the
+object it was called on (`return at_index(i);`). Bound to a local reference it
+is still a loan of the object (STN-62).
+A function that is not a member function of an object (a free or static
+function) may also return `T&` (not const) to a value type, under the same
+conditions on every return; each branch of `c ? a : b` may call a function
+that changes the parameter, as the whole result may (`return v[i];` with a
+`std::vector<int>&` parameter). The result shall come from what the
+function may write: a loan it only reads through, also where a const is
+shallow (`return u.get();` with a `const std::unique_ptr<V>&`), is rejected
+(`loans: returns a writable pointer to 'u[*]', which it may only read`); a
+stream or port result is not such a result (STN-170). The caller holds a
+writable loan of what the argument refers to: as long as the result is used, changing the argument (a
+`push_back`) is rejected, and so is passing both to one call where one is
+written (`grow(v, r)`; STN-62, G3). When the function has exactly one
+writable reference parameter and no writable pointer parameter, a call of it
+(not trusted, not std) is a path to that whole argument, written when the
+result is written, as for STN-76: `first(v) = 9;` and `++first(v);` change v,
+and `return first(v);` returns a path into v. With more writable reference
+parameters (`int& pick(int& a, int& b, bool c)`) the call is an expression
+with a side effect (STN-21). Silver does not translate these functions yet
+(SLV-41).
 
 STN-103  References through a local iterator
 A returned `const T&` (STN-10) may also be a path through a local iterator
@@ -563,6 +582,13 @@ from `&` or `std::get_if`, a pointer variable or a call of another such
 function. That the pointee outlives the call is checked by the loan model
 (STN-62: no loan of a local variable, value parameter or temporary is
 returned).
+A function that is not a member function of an object may also return `T*`
+(not const) to a value type. Each branch of `c ? a : b`, and the operand of
+`&`, is then checked as a statement of its own, so `return &v[i];` may call
+the writable `operator[]` of a `std::vector<int>&` parameter. The loan model
+checks what the pointer borrows, as for `const T*`, and the caller holds a
+writable loan of it, as for `T&` (STN-10). Silver does not translate these
+functions yet (SLV-41).
 STN-12  Parameters
 Every parameter shall be a value type, a `const T&` (in) or a `T&` (in out)
 to a value type, an object type (STN-50) or an owned array (STN-75), a

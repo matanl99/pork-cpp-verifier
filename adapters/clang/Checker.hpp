@@ -81,6 +81,7 @@ std::string assumptionGroup(const FunctionDecl& fd);
 bool returnsThis(const FunctionDecl& fd);
 bool returnsMemberRef(const FunctionDecl& fd);
 bool returnsMemberRefChecked(const FunctionDecl& fd);
+std::optional<unsigned> returnsParamRefChecked(const FunctionDecl& fd);
 bool returnsConstRefIntoThis(const FunctionDecl& fd);
 bool returnsThisChecked(const FunctionDecl& fd);
 const Expr* stripNoOp(const Expr* e);
@@ -245,6 +246,8 @@ class Checker {
 
   // Funktionen returnerar `const T*` (se checkFunction och pointerReturnSource).
   void allowPointerReturn() { pointerReturn_ = true; }
+  // STN-10, STN-11: the result is `T&` or `T*` (not const), a writable loan.
+  void allowMutableReturn() { mutableReturn_ = true; }
 
   // STN-170: en egen inserterare returnerar sin ström (`return out << x;`).
   void allowStreamReturn(const ParmVarDecl* stream) { streamReturn_ = stream; }
@@ -373,6 +376,7 @@ class Checker {
   Reason memberRefSource(const Expr* e) const;
   static Reason outlivesCall(const Path& p, const std::string& what);
   Reason pointerReturnSource(const Expr* e);
+  Reason mutablePointerSource(const Expr* e);
 
   // Första icke-tomma orsaken, i ordning (till skillnad från all()).
   template <typename... F>
@@ -897,6 +901,7 @@ class Checker {
 
    // STN-188: their constructor calls
   bool pointerReturn_ = false;
+  bool mutableReturn_ = false;
 
              // se allowPointerReturn
   const ParmVarDecl* streamReturn_ = nullptr;

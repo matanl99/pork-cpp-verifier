@@ -93,6 +93,14 @@ Reason Checker::written(const Expr* lhs) {
     if (!pathOf(lhs)) return "assignment through a method needs a variable or field as object";
     return std::nullopt;
   }
+  // STN-10: first(v) = 9 with `int& first(std::vector<int>& v)`: the call
+  // may change v (which is written anyway), and the target is all of v.
+  if (const auto* call = dyn_cast<CallExpr>(stripNoOp(lhs)); call != nullptr && call->getDirectCallee() != nullptr &&
+                                                              returnsParamRefChecked(*call->getDirectCallee())) {
+    if (auto r = effectAllowed(lhs)) return r;
+    if (!pathOf(lhs)) return "assignment through a function needs a variable or field as argument";
+    return std::nullopt;
+  }
   // STN-133: m[k] = v, ++m[w], m[k].f = v: insättningen och skrivningen
   // ändrar båda m, som ska vara en väg. Nyckeln granskas som argument.
   if (const CallExpr* ins = insertingRoot(lhs)) effectGranted_.insert(ins);

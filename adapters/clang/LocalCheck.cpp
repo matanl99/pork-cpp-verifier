@@ -544,6 +544,13 @@ bool returnsThis(const FunctionDecl& fd) {
                          ctx.getCanonicalTagType(md->getParent()));
 }
 
+// A member function with an object (not static, not a lambda's call operator
+// standing for a free function).
+static bool isInstanceMethod(const FunctionDecl& fd) {
+  const auto* md = dyn_cast<CXXMethodDecl>(&fd);
+  return md != nullptr && md->isInstance();
+}
+
 // STN-76: en icke-const metod som returnerar T& (T inte klassen själv,
 // int& operator[]). Den får bara returnera en väg in i *this.
 bool returnsMemberRef(const FunctionDecl& fd) {
@@ -558,6 +565,29 @@ bool returnsMemberRef(const FunctionDecl& fd) {
 bool returnsMemberRefChecked(const FunctionDecl& fd) {
   return returnsMemberRef(fd) && !fd.getASTContext().getSourceManager().isInSystemHeader(fd.getLocation()) &&
          !hasAnnotation(fd, "pork::trusted");
+}
+
+// STN-10: a function of the program that is not a member function of an
+// object and returns `T&` (not const) to its only parameter that is a
+// writable reference (`int& first(std::vector<int>& v)`), with no writable
+// pointer parameter: the index of that parameter. A call of it is a path to
+// the whole argument, written when the result is written (as STN-76).
+std::optional<unsigned> returnsParamRefChecked(const FunctionDecl& fd) {
+  if (isInstanceMethod(fd) || fd.getASTContext().getSourceManager().isInSystemHeader(fd.getLocation()) ||
+      hasAnnotation(fd, "pork::trusted"))
+    return std::nullopt;
+  const auto* ref = fd.getReturnType()->getAs<LValueReferenceType>();
+  if (ref == nullptr || ref->getPointeeType().isConstQualified() || ref->getPointeeType().isVolatileQualified())
+    return std::nullopt;
+  std::optional<unsigned> only;
+  for (const ParmVarDecl* p : fd.parameters()) {
+    QualType t = p->getType();
+    bool writable = (t->isLValueReferenceType() || t->isPointerType()) && !t->getPointeeType().isConstQualified();
+    if (!writable) continue;
+    if (only || t->isPointerType()) return std::nullopt;
+    only = p->getFunctionScopeIndex();
+  }
+  return only;
 }
 
 // STN-10: en egen const-metod som returnerar const T& och inte har några
@@ -1706,7 +1736,7 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
   // (const metod) eller en const&-parameter, se Checker::refReturnSource.
   // `const T*` (T värdetyp): en pekare som kan vara null, se pointerReturnSource.
   QualType ret = fd.getReturnType();
-  bool refReturn = false, pointerReturn = false, thisReturn = false, memberRef = false;
+  bool refReturn = false, pointerReturn = false, thisReturn = false, memberRef = false, mutableReturn = false;
   const ParmVarDecl* streamReturn = nullptr;
   QualType pointee = ret->getPointeeType();  // referens eller pekare
   if (!pointee.isNull() && (ret->isLValueReferenceType() || ret->isPointerType()) && pointee.isConstQualified()) {
@@ -1726,6 +1756,15 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
     if (auto w = types.whyNotValue(pointee.getUnqualifiedType()))  // STN-76
       if (stop("return type " + types.typeName(ret) + *w)) return first;
     memberRef = true;
+  } else if (!pointee.isNull() && (ret->isLValueReferenceType() || ret->isPointerType()) &&
+             !pointee.isVolatileQualified() && !isInstanceMethod(fd)) {
+    // STN-10, STN-11: `T&` or `T*` to a value type from a function that is
+    // not a member function of an object: a writable loan of what a
+    // parameter refers to, exclusive at the caller (the loan model).
+    if (auto w = types.whyNotValue(pointee.getUnqualifiedType()))
+      if (stop("return type " + types.typeName(ret) + *w)) return first;
+    (ret->isPointerType() ? pointerReturn : refReturn) = true;
+    mutableReturn = true;
   } else if (!ret->isVoidType()) {
     if (auto w = types.whyNotValue(ret); w && !types.polymorphicValue(ret))
       if (stop("return type " + types.typeName(ret) + *w)) return first;
@@ -1767,6 +1806,7 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
   checker.recordEffects(&effects);
   if (refReturn) checker.allowRefReturn();
   if (pointerReturn) checker.allowPointerReturn();
+  if (mutableReturn) checker.allowMutableReturn();
   if (streamReturn != nullptr) checker.allowStreamReturn(streamReturn);
   if (thisReturn) checker.allowThisReturn();
   if (memberRef) checker.allowMemberRef();

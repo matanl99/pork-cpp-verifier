@@ -72,7 +72,7 @@ int from_new(int x) {
 
 // release() and get() give raw pointers.
 // rules: STN-4
-// expect: not-stone: return type int *
+// expect: not-stone: releases ownership to a raw pointer
 int* handed_out(std::size_t n) {
   auto cells = std::make_unique<int[]>(n == 0 ? 1 : n);
   return cells.release();

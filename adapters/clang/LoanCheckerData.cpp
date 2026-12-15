@@ -773,6 +773,21 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
     else if (types_.loanBearing(rt))
       refs = values(v, s);
     escape(refs, st, "returns");
+    // STN-10, STN-11: a writable result (`T&`, `T*`, not const) gives the
+    // caller write access: it may only come from what the function itself
+    // may write, not from a loan it only reads through (`return u.get();`
+    // with a `const std::unique_ptr<V>&`: its const is shallow).
+    if (QualType pointee = rt->getPointeeType();
+        !pointee.isNull() && (rt->isLValueReferenceType() || rt->isPointerType()) && !pointee.isConstQualified() &&
+        // a stream or a port (polymorphic, never a value type; STN-170)
+        !(pointee->getAsCXXRecordDecl() != nullptr && pointee->getAsCXXRecordDecl()->hasDefinition() &&
+          pointee->getAsCXXRecordDecl()->isPolymorphic()))
+      for (const PlaceRef& ref : refs)
+        if (!ref.exclusive) {
+          fail(st, "returns a writable " + std::string(rt->isPointerType() ? "pointer" : "reference") + " to '" +
+                       text(ref.place) + "', which it may only read");
+          break;
+        }
     if (checking_) recordReturns(refs);
     if (!rt->isReferenceType() && containsUnique(rt) && valueMaybeEmpty(v, s)) record_.returnsMaybeEmpty = true;
     if (rt->isPointerType() && pointerNull(v, s) != Null::no) record_.returnsNonNull = false;
