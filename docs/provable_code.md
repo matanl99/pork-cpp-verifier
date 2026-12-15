@@ -536,19 +536,27 @@ that the input can reach is not Silver. The cursor may move on while
   finish in 600 s, also in chunks; that was measured before sections 12 and
   13 existed and has not been tried in those forms.
 - **Which buffers are proved for every size** (measured
-  2026-12-12):
+  2026-12-12, the whole vector 2026-12-15):
 
   | buffer | proved |
   |---|---|
   | `std::span<const T>`, the step gets `subspan(k, M)` or `.first<M>()` | for every size |
+  | `std::span<T>` written, the step gets `subspan(k, M)` or `.first<M>()` | for every size |
   | `std::array` read in an induction loop | for every size, also 64 KiB |
-  | a span or vector passed whole to the step | up to `--vector-bound` |
+  | a `const std::vector<T>&` passed whole to the step and read in place (SLV-130) | for every size |
+  | a span passed whole to the step | up to `--vector-bound` |
   | a `std::vector` written in place, its size kept | up to `--vector-bound` |
   | a `std::array` written in an induction loop | for every size |
 
   So read large inputs as `std::span<const std::uint8_t>` and give the step
-  parts. The verdict `silver` is the same word in both cases; only the
-  assumption `std::vector size <= N` in the verdict shows the bound.
+  parts. When the step has to read the input at a position it computes (a
+  rotation, a mirror, a lookup), so that no part fits, take the input as a
+  `const std::vector<T>&` instead of a span, and give the step the output
+  as parts: both are then proved for every size
+  ([corpus 638](../corpus/638_silver_induction_random_read.cpp)). The
+  verdict `silver` is the same word in both cases; only the assumption
+  `std::vector size <= N` or `std::span size <= N` in the verdict shows the
+  bound.
 - `--unwind` is global. Raising it for one function makes every proof more
   expensive, and it is part of the cache key. The time and memory limits are
   not: a slow but provable function can be proved alone with
