@@ -429,6 +429,9 @@ class Translator {
   const ParmVarDecl* modelBParam(const Expr* e) const;
   std::vector<std::string> divisorParams();
   bool modelBFits() const;
+  // SLV-130: a std::span<const T> parameter of integers used in place has
+  // model B too (its data an object of exactly size elements).
+  bool modelBSpan(const ParmVarDecl& p) const;
   void needModelB();
   Text pathStruct();
   Text vectorStruct(const ClassTemplateSpecializationDecl& spec);

@@ -147,7 +147,7 @@ int fresh_room(Counter& c) {
 }
 
 // rules: SLV-125
-// expect: silver: std::span size <= 16
+// expect: silver: std::span size <= PTRDIFF_MAX / element size
 std::optional<std::size_t> find(std::span<const int> a, int x) {
   PORK_PRE(a.size() <= kMax);
   for (std::size_t i = 0; i < a.size(); ++i)

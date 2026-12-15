@@ -129,9 +129,9 @@ std::uint32_t per_total(std::span<const std::uint8_t> bytes) {
 }
 
 // The elements are read elsewhere: the loop is still proved by induction,
-// but the span has the usual bound.
-// rules: SLV-125
-// expect: silver: assuming std::span size <= 16
+// and the span, read in place, has any size in model B (SLV-130).
+// rules: SLV-125, SLV-130
+// expect: silver: assuming std::span size <= PTRDIFF_MAX / element size
 std::uint32_t total_and_first(std::span<const std::uint8_t> bytes) {
     PORK_PRE(bytes.size() <= kMax);
     Total acc{0};

@@ -1727,7 +1727,7 @@ to it. A dispatching call (SLV-34) with a std::span<T> parameter is
 declined: `dispatching call with a std::span<T> parameter (not translated
 yet)`; so is a std::span<T> parameter in the runtime oracle.
 
-SLV-130  std::vector of any size  [test: Silver.ModelBProofRemovesTheBound, Silver.ModelBKeepsAnotherBound, Silver.ModelBErrorTakesSilverBack, Silver.ModelBFindingOfTheModelLeavesTheVerdict, Silver.ModelBOnlyWhenEveryPartFits, Silver.ModelBDecidesALineModelANeverReaches, Silver.ModelBDecidesPreconditionsModelACannotHold]
+SLV-130  std::vector and std::span of any size  [test: Silver.ModelBProofRemovesTheBound, Silver.ModelBKeepsAnotherBound, Silver.ModelBErrorTakesSilverBack, Silver.ModelBFindingOfTheModelLeavesTheVerdict, Silver.ModelBOnlyWhenEveryPartFits, Silver.ModelBDecidesALineModelANeverReaches, Silver.ModelBDecidesPreconditionsModelACannotHold]
 A std::vector of integers (not bool, not an enum) has two models in the C
 program. Model A, the default, keeps the data in the vector's struct, at
 most --vector-bound + --vector-growth elements (SLV-24). Model B
@@ -1762,6 +1762,15 @@ the function is proved there as such a statement, without the
 reachability program when it has none; not satisfiable there either, they
 contradict each other (`preconditions can never hold`). The fuzzer runs
 model A.
+A std::span<const T> parameter of dynamic extent with integer elements (not
+bool, not an enum) has model B too, when the function uses it only in
+place: size, empty, [], at, front, back, subspan, first and last on it,
+passed on as a span of the same type to a function of the program, or
+captured by reference. Its data is a pointer in both models; in model B it
+points at an object of its own of exactly size elements, and such a span is
+no other bound. `std::span size <= N` then becomes `std::span size <=
+PTRDIFF_MAX / element size`, and an error found only there is `... (with a
+std::span of any size)` (with a std::vector when the proof also has one).
 
 SLV-131  Positions in an array
 The positions in an array that Stone permits (STN-191) shall be translated

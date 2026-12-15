@@ -1,0 +1,76 @@
+// pork-args: --silver
+//
+// SLV-130 for std::span: a std::span<const T> parameter of integers that the
+// function uses in place (size, empty, [], at, front, back, subspan, first,
+// last, passed on as a span to a function of the program) is proved in model
+// B too, where its data is an object of exactly size elements: the proof
+// holds for every size. A span of other elements, a writable span, or a
+// span copied into a container keeps the bound. An error found only in
+// model B is an error.
+
+// std-trust: builtin
+#include <cstddef>
+#include <cstdint>
+#include <pork/annotations.hpp>
+#include <span>
+#include <vector>
+
+namespace spanb {
+
+using Bytes = std::span<const std::uint8_t>;
+
+// A read at a position the function computes and checks.
+// rules: SLV-130
+// expect: silver: assuming std::span size <= PTRDIFF_MAX / element size
+std::uint8_t mirrored(Bytes s, std::size_t k) {
+    if (k >= s.size()) return 0;
+    return s[s.size() - 1 - k];
+}
+
+// rules: SLV-130
+// expect: silver: assuming std::span size <= PTRDIFF_MAX / element size
+std::uint8_t ends(Bytes s) {
+    if (s.empty()) return 0;
+    return static_cast<std::uint8_t>(s.front() ^ s.back());
+}
+
+// Passed on to a function of the program, and a part of it.
+// rules: SLV-130
+// expect: silver: assuming std::span size <= PTRDIFF_MAX / element size
+std::uint8_t tail_mirrored(Bytes s, std::size_t k) {
+    if (s.empty()) return 0;
+    return mirrored(s.subspan(1), k);
+}
+
+// The check of the position is what the proof needs; without it the read
+// falls outside for any size.
+// rules: SLV-15
+// expect: stone: not silver: precondition of 'std::span::operator[]': index < size()
+std::uint8_t mirrored_unchecked(Bytes s, std::size_t k) {
+    return s[s.size() - 1 - k];
+}
+
+// An error that only a span above the model's bound reaches.
+// rules: SLV-130
+// expect: stone: not silver: precondition of 'std::span::operator[]': index < size() at 642_silver_span_any_size.cpp:57 (+1 more) (with a std::span of any size)
+std::uint8_t past_the_end_when_long(Bytes s) {
+    if (s.size() > 40) return s[s.size()];
+    return 0;
+}
+
+// Copied into a vector: the bound stays.
+// rules: SLV-128
+// expect: silver: assuming std::allocator::allocator, std::span size <= 16
+std::size_t copied(Bytes s) {
+    std::vector<std::uint8_t> v(s.begin(), s.end());
+    return v.size();
+}
+
+// bool elements need a valid value: the bound stays.
+// rules: SLV-128
+// expect: silver: assuming std::span size <= 16
+bool first_flag(std::span<const bool> s) {
+    return !s.empty() && s[0];
+}
+
+}  // namespace spanb

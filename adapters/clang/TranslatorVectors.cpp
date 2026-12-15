@@ -183,6 +183,84 @@ bool Translator::modelBFits() const {
   return fits;
 }
 
+// SLV-130: a std::span<const T> parameter of dynamic extent, with integer
+// elements (not bool or enum), that the body uses only in place: size,
+// empty, [], at, front, back, subspan, first and last on it, or passed on as
+// a span to a function of the program. Its data is the caller's object, a
+// pointer in C in both models, so in model B it can be an object of exactly
+// size elements.
+bool Translator::modelBSpan(const ParmVarDecl& p) const {
+  const auto* spec = silverSpanSpec(p.getType().getNonReferenceType());
+  if (spec == nullptr || spanExtent(*spec)) return false;
+  if (!spec->getTemplateArgs()[0].getAsType().isConstQualified()) return false;
+  QualType et = spanElement(*spec).getCanonicalType();
+  if (!et->isIntegerType() || et->isBooleanType() || et->isEnumeralType()) return false;
+  const Stmt* body = fd_.getBody();
+  if (body == nullptr) return false;
+  ParentMap pm(const_cast<Stmt*>(body));
+  auto up = [&](const Stmt* s) {
+    const Stmt* c = s;
+    const Stmt* q = pm.getParent(const_cast<Stmt*>(c));
+    while (q != nullptr && (isa<ParenExpr, MaterializeTemporaryExpr, CXXBindTemporaryExpr>(q) ||
+                            (isa<ImplicitCastExpr>(q) && (cast<ImplicitCastExpr>(q)->getCastKind() == CK_NoOp ||
+                                                          cast<ImplicitCastExpr>(q)->getCastKind() == CK_LValueToRValue)))) {
+      c = q;
+      q = pm.getParent(const_cast<Stmt*>(c));
+    }
+    return std::pair{c, q};
+  };
+  // an argument of a call to a function of the program whose parameter is
+  // a span of the same type (by value or by const reference)
+  auto passedOn = [&](const Stmt* c, const Stmt* q) {
+    const auto* call = dyn_cast_or_null<CallExpr>(q);
+    if (call == nullptr || isa<CXXMemberCallExpr, CXXOperatorCallExpr>(call)) return false;
+    const FunctionDecl* callee = call->getDirectCallee();
+    if (callee == nullptr || isTrustedCallee(*callee, sm_)) return false;
+    for (unsigned i = 0; i < call->getNumArgs() && i < callee->getNumParams(); ++i)
+      if (call->getArg(i) == c) {
+        QualType pt = callee->getParamDecl(i)->getType();
+        if (pt->isReferenceType() && !pt.getNonReferenceType().isConstQualified()) return false;
+        return ctx_.hasSameUnqualifiedType(pt.getNonReferenceType(), p.getType().getNonReferenceType());
+      }
+    return false;
+  };
+  bool fits = true;
+  std::function<void(const Stmt*)> walk = [&](const Stmt* s) {
+    if (s == nullptr || !fits) return;
+    if (const auto* d = dyn_cast<DeclRefExpr>(s); d != nullptr && d->getDecl() == &p) {
+      auto [c, q] = up(d);
+      bool ok = false;
+      if (const auto* m = dyn_cast_or_null<MemberExpr>(q); m != nullptr && m->getBase() == c) {
+        const auto* call = dyn_cast_or_null<CXXMemberCallExpr>(pm.getParent(const_cast<MemberExpr*>(m)));
+        static const std::set<std::string> fine = {"size",  "empty",   "operator[]", "at",
+                                                   "front", "back",    "subspan",    "first", "last"};
+        ok = call != nullptr && call->getCallee()->IgnoreParens() == m && call->getMethodDecl() != nullptr &&
+             fine.contains(memberName(*call->getMethodDecl()));
+      } else if (const auto* oc = dyn_cast_or_null<CXXOperatorCallExpr>(q)) {
+        ok = oc->getOperator() == OO_Subscript && oc->getNumArgs() == 2 && oc->getArg(0) == c;
+      } else if (const auto* ce = dyn_cast_or_null<CXXConstructExpr>(q)) {
+        // a copy of the span as an argument
+        if (ce->getNumArgs() == 1 && ce->getArg(0) == c && ce->getConstructor()->isCopyOrMoveConstructor()) {
+          auto [c2, q2] = up(ce);
+          ok = passedOn(c2, q2);
+        }
+      } else if (const auto* le = dyn_cast_or_null<LambdaExpr>(q)) {
+        auto capture = le->capture_begin();
+        for (const Expr* init : le->capture_inits()) {
+          if (init == c) ok = capture->getCaptureKind() == LCK_ByRef;
+          ++capture;
+        }
+      } else {
+        ok = passedOn(c, q);
+      }
+      if (!ok) fits = false;
+    }
+    for (const Stmt* c : s->children()) walk(c);
+  };
+  walk(body);
+  return fits;
+}
+
 // The macros of model B, once in a program. PORK_VECTOR_B is defined by
 // the core for the proof in model B; the fuzzer runs model A.
 void Translator::needModelB() {

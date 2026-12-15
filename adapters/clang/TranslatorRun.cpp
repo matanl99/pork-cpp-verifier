@@ -179,8 +179,14 @@ std::expected<CFunction, std::string> Translator::run() {
       std::optional<uint64_t> extent = spanSpec != nullptr ? spanExtent(*spanSpec) : std::nullopt;
       // SLV-125: a span whose elements the body never reads has any size.
       bool anySize = spanSpec != nullptr && !extent && sizeOnly(*p);
+      // SLV-130: a span of integers used in place has model B as well.
+      bool modelB = spanSpec != nullptr && !extent && !anySize && modelBSpan(*p);
       harness += "  " + ct + " " + h + " = " + nondet(ct) + ";\n  " + h + ".data = " + d + ".v;\n";
-      if (!anySize) {
+      if (modelB) {
+        needModelB();
+        inputBound(true);  // PORK_BOUND in model A
+        harness += "  PORK_VB_INPUT(" + h + ", " + ect + ");\n";
+      } else if (!anySize) {
         harness += "  __CPROVER_assume(" + h + ".size " +
                    (extent ? "== " + std::to_string(*extent) + "ul" : "<= " + inputBound()) + ");\n";
       } else {
@@ -205,7 +211,7 @@ std::expected<CFunction, std::string> Translator::run() {
         out_.assumptions.insert(size);
         paramSizes.emplace_back(size, p->getNameAsString());
         out_.bounded = true;
-        otherBound_ = true;
+        if (!modelB) otherBound_ = true;
       }
       harnessArgs.push_back(h);
       continue;
