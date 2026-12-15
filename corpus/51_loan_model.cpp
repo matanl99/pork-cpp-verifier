@@ -280,9 +280,12 @@ struct Holder {
   // loans: rejected: dereferences a pointer, which may be null
   void grow() { list->push_back(P{0}); }
 };
-// rules: STN-62
+// The loan model alone accepts it: in the function's own body the target of
+// h's pointer field is distinct from v (STN-172); a caller that passes both
+// is rejected by the aliasing rule. Rejected only because grow is not Stone.
+// rules: STN-62, STN-172
 // expect: not-stone
-// loans: rejected
+// loans: ok
 int via_pointer_member(Holder& h, std::vector<P>& v) {
   P& p = v[0];
   h.grow();
