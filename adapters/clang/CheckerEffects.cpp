@@ -36,6 +36,8 @@ Reason Checker::exprStmt(const Expr* e) {
     else noteUnknownWrite();
     return std::nullopt;
   }
+  if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(e); oc != nullptr && pathCallAssign(oc))
+    return pathCallAssignment(oc->getArg(0), oc->getArg(1));
   if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(e); oc != nullptr && isMemberwiseAssign(oc)) {
     // STN-68: en implicit tilldelning kan ersätta ägda värden (behållare).
     if (!oc->getDirectCallee()->isTrivial())
@@ -60,6 +62,44 @@ Reason Checker::exprStmt(const Expr* e) {
     return r;
   }
   return effectAllowed(e);
+}
+
+// STN-76, STN-10: `x.get() = "a"`, `first(v) += s` with a std class type:
+// the assignment is a call of std's operator= (or op=) on the result of a
+// call that is a path (a member function returning `T&` into *this, a
+// function returning `T&` into its only writable reference parameter).
+bool Checker::pathCallAssign(const CXXOperatorCallExpr* oc) const {
+  if (!oc->isAssignmentOp() || oc->getNumArgs() != 2 || oc->getDirectCallee() == nullptr ||
+      !oc->getDirectCallee()->getASTContext().getSourceManager().isInSystemHeader(oc->getDirectCallee()->getLocation()))
+    return false;
+  const auto* call = dyn_cast<CallExpr>(stripNoOp(oc->getArg(0)));
+  const FunctionDecl* f = call != nullptr ? call->getDirectCallee() : nullptr;
+  return f != nullptr && (returnsMemberRefChecked(*f) || returnsParamRefChecked(*f));
+}
+
+// As the built-in assignment (`written`, then the right side as a
+// statement of its own). The right side is bound to a reference that
+// operator= reads after the call on the left has run, which may change or
+// end what it refers to (an element of a vector that grows): a glvalue
+// there shall be a string literal or a local variable of const type, not a
+// reference (the call cannot change it, and it outlives the statement); a
+// new value (a temporary, a number) is always fine.
+Reason Checker::pathCallAssignment(const Expr* lhs, const Expr* rhs) {
+  if (auto r = written(lhs)) return r;
+  if (std::optional<Path> target = pathOf(lhs)) noteWrite(*target);
+  else noteUnknownWrite();
+  const Expr* value = rhs->IgnoreParenImpCasts();
+  if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(value)) value = m->getSubExpr()->IgnoreParenImpCasts();
+  if (value->isGLValue() && !isa<StringLiteral>(value)) {
+    const auto* d = dyn_cast<DeclRefExpr>(value);
+    const auto* v = d != nullptr ? dyn_cast<VarDecl>(d->getDecl()) : nullptr;
+    if (v == nullptr || !v->hasLocalStorage() || v->getType()->isReferenceType() ||
+        !v->getType().isConstQualified())
+      return "side effect inside expression: the right side of an assignment through " + callName(stripNoOp(lhs)) +
+             " may refer to what the call changes (copy it to a local const variable first)";
+  }
+  markRead(rhs);
+  return effectAllowed(rhs);
 }
 
 // `lhs = rhs` (även op=): rhs får vara ett anrop med sidoeffekt, men dess

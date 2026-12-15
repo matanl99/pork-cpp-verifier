@@ -537,6 +537,15 @@ when the result is written: `s[1] = 9` and `++s[1]` change s, and
 object (its body is checked like any non-const method), so as an operand
 inside a larger expression it is a side effect (STN-21). Loans into the
 object's owned storage (a std::vector field) follow STN-62.
+Where T is a std class, `=` and `op=` are calls of its operator=, and the
+same holds: `x.get() = "a";` and `x.names_at(0) += "z";` change x, the
+call is not a second side effect. The right side is bound to a reference
+that operator= reads after the call on the left has run, which may have
+changed or ended what it refers to (`grow(v) = v[1];`, where grow appends
+to v). So it shall be a new value (a literal, a temporary such as
+`std::string(x.s)`) or a local variable of const type that is not a
+reference; anything else is rejected with a hint to copy it to a local const
+first.
 
 STN-9  Value return  [rejects]
 The return type shall be void or a value type.
@@ -564,7 +573,8 @@ written (`grow(v, r)`; STN-62, G3). When the function has exactly one
 writable reference parameter and no writable pointer parameter, a call of it
 (not trusted, not std) is a path to that whole argument, written when the
 result is written, as for STN-76: `first(v) = 9;` and `++first(v);` change v,
-and `return first(v);` returns a path into v. With more writable reference
+and `return first(v);` returns a path into v. Assignment of a std class
+through it (`entry(m, k) = "one";`) follows STN-76 as well. With more writable reference
 parameters (`int& pick(int& a, int& b, bool c)`) the call is an expression
 with a side effect (STN-21). Silver does not translate these functions yet
 (SLV-41).

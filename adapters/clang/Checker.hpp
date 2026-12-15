@@ -403,6 +403,8 @@ class Checker {
     return out;
   }
   static bool isMemberwiseAssign(const CXXOperatorCallExpr* oc);
+  bool pathCallAssign(const CXXOperatorCallExpr* oc) const;
+  Reason pathCallAssignment(const Expr* lhs, const Expr* rhs);
   static bool isMemberwiseCopy(const CXXConstructorDecl& c);
 
   // Ett uttryck som står som egen sats (eller som for-loopens steg). Bara
