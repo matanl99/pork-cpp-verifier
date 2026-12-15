@@ -457,6 +457,7 @@ class Checker {
   std::optional<std::string> memsetScalars(QualType t, bool& wide) const;
   Reason memsetStmt(const CallExpr& c);
   static std::optional<QualType> punScalar(QualType t);
+  std::optional<std::string> whyNotPunRecord(QualType t, unsigned depth = 0);
   Reason punTypes(QualType to, QualType from, const std::string& what);
   Reason memcpyStmt(const CallExpr& c);
 

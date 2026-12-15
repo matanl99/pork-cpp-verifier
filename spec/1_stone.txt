@@ -1397,7 +1397,16 @@ and a memcpy or memmove between whole objects of different types (STN-17)
 are allowed when the source type is an integer, character, bool,
 enumeration or floating-point type other than long double, or an array of
 these (no padding), the target type is one of the same types or an array
-of them (not a class), and both have the same size. Whether the bits are a
+of them, and both have the same size. Either side may also be a class of
+integers: a struct, not from the standard library, not a union and not
+polymorphic, trivially copyable, whose bases and fields are integer or
+character types other than bool, arrays of them or such classes, with no
+bit-field and no reference, and without padding
+(std::has_unique_object_representations): every bit of it is a bit of an
+integer, so every bit pattern is a value (`std::memcpy(&h, raw, sizeof h)`
+with `struct Hdr { std::uint16_t kind; std::uint16_t len; };` and a
+`std::uint8_t[4]`). A class that is not one is rejected with the reason
+(`which has padding`, `which holds a bool`). Whether the bits are a
 value of a bool or of an enumeration without a fixed type depends on the
 value, as for a conversion to such an enumeration (STN-19): Stone allows
 it and Silver checks it (SLV-11). Each floating-point type involved adds

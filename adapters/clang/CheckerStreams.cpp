@@ -957,15 +957,79 @@ std::optional<QualType> Checker::punScalar(QualType t) {
   return std::nullopt;
 }
 
+// STN-39: a class whose every bit is a bit of an integer: a struct (not a
+// union, not polymorphic, trivially copyable, not from std) whose bases and
+// fields are integer or character types other than bool, arrays of them or
+// such classes, no bit-fields and no reference, and without padding
+// ([meta.unary.prop] has_unique_object_representations). Every bit pattern
+// of it is a value, so bytes can be reinterpreted as it, and it as bytes.
+std::optional<std::string> Checker::whyNotPunRecord(QualType t, unsigned depth) {
+  const ASTContext& ctx = types_.context();
+  t = t.getCanonicalType().getUnqualifiedType();
+  while (const auto* a = dyn_cast<ConstantArrayType>(t.getTypePtr()))
+    t = a->getElementType().getCanonicalType().getUnqualifiedType();
+  if (t->isBooleanType()) return std::string("holds a bool");
+  if (t->isEnumeralType()) return std::string("holds an enumeration");
+  if (t->isIntegerType()) return std::nullopt;
+  if (t->isRealFloatingType()) return std::string("holds a floating-point value");
+  const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+  if (rd == nullptr || (rd = rd->getDefinition()) == nullptr) return "holds a " + types_.typeName(t);
+  if (depth > 6) return std::string("is nested too deeply");
+  if (rd->isUnion()) return std::string("is or holds a union");
+  if (rd->isPolymorphic()) return std::string("is or holds a polymorphic class");
+  if (ctx.getSourceManager().isInSystemHeader(rd->getLocation())) return "holds a " + types_.typeName(t);
+  if (!t.isTriviallyCopyableType(ctx)) return std::string("is not trivially copyable");
+  for (const CXXBaseSpecifier& b : rd->bases()) {
+    if (b.isVirtual()) return std::string("has a virtual base");
+    if (auto w = whyNotPunRecord(b.getType(), depth + 1)) return w;
+  }
+  for (const FieldDecl* f : rd->fields()) {
+    if (f->isBitField()) return "has the bit-field '" + f->getNameAsString() + "'";
+    if (f->getType()->isReferenceType()) return "has the reference field '" + f->getNameAsString() + "'";
+    if (auto w = whyNotPunRecord(f->getType(), depth + 1)) return w;
+  }
+  if (depth == 0 && !ctx.hasUniqueObjectRepresentations(t)) return std::string("has padding");
+  return std::nullopt;
+}
+
 Reason Checker::punTypes(QualType to, QualType from, const std::string& what) {
   const ASTContext& ctx = types_.context();
   from = from.getUnqualifiedType();
   to = to.getUnqualifiedType();
+  // A class on either side: a struct of integers without padding.
+  for (QualType side : {from, to}) {
+    QualType c = side.getCanonicalType();
+    if (!c->isRecordType() || ctx.getSourceManager().isInSystemHeader(c->getAsCXXRecordDecl()->getLocation())) continue;
+    if (auto w = whyNotPunRecord(side))
+      return what + (side == from ? " reinterprets" : " gives") + " a value of type " + types_.typeName(side) + ", which " +
+             *w + ": a class shall have only integer and character fields (not bool), arrays of them or such classes, "
+             "and no padding (STN-39, reinterpreting bits)";
+  }
+  bool fromRecord = from.getCanonicalType()->isRecordType() && !whyNotPunRecord(from);
+  bool toRecord = to.getCanonicalType()->isRecordType() && !whyNotPunRecord(to);
+  if (fromRecord || toRecord) {
+    // The scalar side may be any type punScalar allows: the bits of the
+    // record are all value bits, and a bool or enum target is SLV-11's.
+    std::optional<QualType> f = fromRecord ? std::optional<QualType>(from) : punScalar(from);
+    std::optional<QualType> t = toRecord ? std::optional<QualType>(to) : punScalar(to);
+    if (f && t) {
+      if (ctx.getTypeSizeInChars(to) != ctx.getTypeSizeInChars(from))
+        return what + " between " + types_.typeName(from) + " and " + types_.typeName(to) +
+               " of different sizes (STN-39, reinterpreting bits)";
+      for (QualType q : {*f, *t})
+        if (!q->isRecordType() && punScalar(q) && (*punScalar(q))->isRealFloatingType()) {
+          QualType e = *punScalar(q);
+          std::string n = "iec559 " + e.getAsString(ctx.getPrintingPolicy());
+          callees_.emplace("iec559:" + n, Callee{n, n, true, ""});
+        }
+      return std::nullopt;
+    }
+  }
   std::optional<QualType> f = punScalar(from);
   if (!f)
     return what + " reinterprets a value of type " + types_.typeName(from) +
            ": the source shall be an integer, character, bool, enumeration or floating-point type (not long double), "
-           "or an array of them, without padding (STN-39, reinterpreting bits)";
+           "or an array of them, or a struct of integers without padding (STN-39, reinterpreting bits)";
   // bool och en enum utan fast typ har bitmönster som inte är värden; vilka
   // bitar som kommer beror på värdet, så Silver prövar det (SLV-11), som för
   // static_cast till en enum.
@@ -973,7 +1037,7 @@ Reason Checker::punTypes(QualType to, QualType from, const std::string& what) {
   if (!t)
     return what + " gives a value of type " + types_.typeName(to) +
            ": the target shall be an integer, character, bool, enumeration or floating-point type (not long "
-           "double), or an array of them (STN-39, reinterpreting bits)";
+           "double), or an array of them, or a struct of integers without padding (STN-39, reinterpreting bits)";
   if (ctx.getTypeSizeInChars(to) != ctx.getTypeSizeInChars(from))
     return what + " between " + types_.typeName(from) + " and " + types_.typeName(to) +
            " of different sizes (STN-39, reinterpreting bits)";
