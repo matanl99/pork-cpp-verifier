@@ -43,7 +43,11 @@ A requirement shall hold when every dependency in the derived flow of the
 output and of every part of it lies within an allowed place. A place covers
 its parts (`world.pitch` covers `world.pitch.length`). An output that may
 keep its value on some normal return depends on its own entry value, which
-must then be allowed explicitly. A throw is an exit too (STN-83): a caller
+must then be allowed explicitly. The conditions of the contract prologue,
+PORK_PRE and a leading assert (BRZ-1), are no dependencies: a broken one
+ends the program and Silver proves it at the calls, so `assert(b >= 0);
+return a;` depends on a only, with and without NDEBUG. An assert after
+another statement is an ordinary branch. A throw is an exit too (STN-83): a caller
 that catches the exception sees the outputs as they are where it is thrown,
 by a throw of the function or in a call of a function of the program that
 may throw, so their flow there counts as at a return (`out = a; check(c);

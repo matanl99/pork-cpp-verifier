@@ -19,3 +19,12 @@ int pre_after_assert(int x) {
   PORK_DEPENDS_RESULT(x);
   return x + 1;
 }
+// The same verdict as without NDEBUG (corpus 650): the condition of a
+// leading assert is no dependency (BRZ-2).
+// rules: BRZ-2
+// expect: bronze
+int assert_not_allowed(int x, int limit) {
+  assert(limit >= 0);
+  PORK_DEPENDS_RESULT(x);
+  return x;
+}

@@ -1,4 +1,5 @@
 #include "FlowBuild.hpp"
+#include "Assert.hpp"
 #include "Memset.hpp"
 #include "StdOutput.hpp"
 #include "StringLiteralArg.hpp"
@@ -181,6 +182,15 @@ class Builder {
     // en lokal referens binds före användningen i källordning.
     std::vector<const CFGBlock*> order(cfg->begin(), cfg->end());
     std::ranges::sort(order, [](const CFGBlock* a, const CFGBlock* b) { return a->getBlockID() > b->getBlockID(); });
+    // BRZ-2: a leading assert is a precondition, like PORK_PRE: the branch
+    // to its failure (which ends the program) is no decision, so its
+    // condition is no dependency, with and without NDEBUG. The edges into
+    // the blocks of the failure are left out.
+    const std::set<const Stmt*> failures = leadingAssertFailures();
+    std::set<const CFGBlock*> failing;
+    for (const CFGBlock* b : *cfg)
+      for (const CFGElement& e : *b)
+        if (auto cs = e.getAs<CFGStmt>(); cs && failures.contains(cs->getStmt())) failing.insert(b);
     for (const CFGBlock* b : order) {
       block_ = &g_.blocks[index.at(b->getBlockID())];
       throws_ = false;
@@ -200,13 +210,38 @@ class Builder {
       // Ett kast (STN-83) är ingen normal retur: blocket leder ingenstans.
       if (!throws_)
         for (const CFGBlock::AdjacentBlock& s : b->succs())
-          if (const CFGBlock* sb = s.getReachableBlock()) block_->succs.push_back(index.at(sb->getBlockID()));
+          if (const CFGBlock* sb = s.getReachableBlock(); sb != nullptr && !failing.contains(sb))
+            block_->succs.push_back(index.at(sb->getBlockID()));
       if (!g_.unsupported.empty()) return g_;
     }
     return g_;
   }
 
  private:
+  // The failure branch (the call that ends the program) of each assert
+  // among the leading statements (the contract prologue of BRZ-1, SLV-32).
+  std::set<const Stmt*> leadingAssertFailures() const {
+    std::set<const Stmt*> out;
+    const auto* body = dyn_cast_or_null<CompoundStmt>(fd_.getBody());
+    if (body == nullptr) return out;
+    const ASTContext& ctx = fd_.getASTContext();
+    const SourceManager& sm = ctx.getSourceManager();
+    for (const Stmt* s : body->body()) {
+      if (assertMacro(s, sm, ctx.getLangOpts())) {
+        const Stmt* x = s;
+        if (const auto* e = dyn_cast<Expr>(x)) x = e->IgnoreParens();
+        if (const auto* co = dyn_cast<ConditionalOperator>(x))
+          if (const auto* call = dyn_cast<CallExpr>(co->getFalseExpr()->IgnoreParenImpCasts())) out.insert(call);
+        continue;
+      }
+      if (disabledAssert(s, sm, ctx.getLangOpts()) || preCondition(s) != nullptr || postCondition(s) != nullptr ||
+          unchangedValue(s) != nullptr || flowRequirement(s) != nullptr)
+        continue;
+      break;
+    }
+    return out;
+  }
+
   // BRZ-1: PORK_DEPENDS bland de inledande satserna (LocalCheck avvisar dem
   // på andra ställen). Platserna i flödets namn (place()).
   void requirements() {
