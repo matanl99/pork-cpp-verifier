@@ -3150,6 +3150,21 @@ arguments and body ([expr.call]/8) and changes the same object, so the
 changes happen one at a time in a fixed order, as in separate statements
 (`c.add(1).add(2);`). The inner call's arguments and the aliasing rules are
 checked as before.
+The same holds for an argument bound to a writable reference parameter
+(`T&`, not const) of a free function or method, when the argument is a call
+that is a path to what it changes: a function returning `T&` into its one
+writable reference parameter (STN-10), a member function returning `T&` into
+*this (STN-76) or *this itself (STN-73). `ltrim(rtrim(s));` and
+`inc(first(v));` change s and v one call after the other. The inner call
+runs to its end before the outer call's body starts, but its order against
+the other arguments is not fixed, so each of them shall reach nothing the
+inner call names: a literal, a constant, an enumerator, a default argument
+of such, a std temporary built from them, or a local number that the inner
+call does not name and nothing borrows (`set(first(v), k)`), or a variable
+bound to a reference parameter, which is not read when the argument is
+evaluated (`ltrim(rtrim(s), chars)`; aliasing is G3's). Anything else
+(`set(first(v), v[1])`, a second such call) is rejected as before. Not on
+the object of a method call (`b.add(1)` as object is the rule above).
 
 STN-146  Copy capture of a local reference
 A lambda shall be allowed to capture a local reference by copy (`[r]`): the

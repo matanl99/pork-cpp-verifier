@@ -496,6 +496,7 @@ class Checker {
   Reason innerSideEffect(const Expr* op, const Expr* target, const Expr* value, const std::string& opText);
   static bool insideTry(const Expr& e, ParentMapContext& pm);
   bool unreachedBy(const VarDecl& v, const std::set<const VarDecl*>& named) const;
+  bool inertArgument(const Expr* e, const std::set<const VarDecl*>& named) const;
   static bool isUninitializedConstruct(const Expr* e);
   bool mayBeUnassigned(const VarDecl& vd) const;
   Reason boundUnassigned(const Path& p) const;
