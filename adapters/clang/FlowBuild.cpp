@@ -206,6 +206,12 @@ class Builder {
         // ett värde, och det värdet har eller saknar verkan som helhet.
         if (isa_and_nonnull<IfStmt, WhileStmt, ForStmt, DoStmt, SwitchStmt, CXXForRangeStmt>(b->getTerminatorStmt()))
           block_->condNote = noteAt("the condition", c);
+        if (const auto* sw = dyn_cast_or_null<SwitchStmt>(b->getTerminatorStmt())) {
+          bool anyCase = false;
+          for (const SwitchCase* sc = sw->getSwitchCaseList(); sc != nullptr; sc = sc->getNextSwitchCase())
+            anyCase = anyCase || isa<CaseStmt>(sc);
+          block_->condChoosesNothing = !anyCase;
+        }
       }
       // Ett kast (STN-83) är ingen normal retur: blocket leder ingenstans.
       if (!throws_)

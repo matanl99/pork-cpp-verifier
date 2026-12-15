@@ -74,6 +74,18 @@ int dead_store(int a, int b) {
   return total;
 }
 
+// A switch with only a default label chooses nothing.
+// rules: BRZ-7
+// expect: stone
+int default_only(int a, int kind) {
+  // expect-warning: the condition has no effect
+  switch (kind) {
+    default:
+      a += 1;
+  }
+  return a;
+}
+
 #ifdef PORK_RUN
 #include <pork/run.hpp>
 PORK_RUN_CASES(
@@ -81,5 +93,6 @@ PORK_RUN_CASES(
     {"count_vote_control", [] { return count_vote_control(10, false) == 10 && count_vote_control(10, true) == 11 ? 0 : 1; }},
     {"discarded_check", [] { return discarded_check(Answer{false, true}) ? 0 : 1; }},
     {"both_checks", [] { return !both_checks(Answer{false, true}) && both_checks(Answer{true, true}) ? 0 : 1; }},
-    {"dead_store", [] { return dead_store(1, 2) == 2 ? 0 : 1; }})
+    {"dead_store", [] { return dead_store(1, 2) == 2 ? 0 : 1; }},
+    {"default_only", [] { return default_only(1, 7) == 2 ? 0 : 1; }})
 #endif

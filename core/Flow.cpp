@@ -304,7 +304,8 @@ class Analysis {
             !fromEffectfulCall(blk.stmts[i]))
           noEffect_.push_back(blk.stmts[i].note);
       }
-      if (!blk.condNote.what.empty() && blk.succs.size() > 1 && !effective.marked(condMarker(b)))
+      if (!blk.condNote.what.empty() && (blk.succs.size() > 1 || blk.condChoosesNothing) &&
+          !effective.marked(condMarker(b)))
         noEffect_.push_back(blk.condNote);
     }
   }

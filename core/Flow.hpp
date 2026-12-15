@@ -82,6 +82,9 @@ struct FlowBlock {
   FlowValues cond;              // villkoret som väljer efterföljare
   std::vector<unsigned> succs;  // index i FlowGraph::blocks
   FlowNote condNote;            // BRZ-7: villkoret
+  // BRZ-7: a switch without a case label: the condition is evaluated and
+  // chooses nothing, so it has no effect even with a single successor.
+  bool condChoosesNothing = false;
   bool operator==(const FlowBlock&) const = default;
 };
 
