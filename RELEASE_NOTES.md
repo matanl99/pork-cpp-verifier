@@ -5,6 +5,36 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ## Unreleased
 
+- A function-try-block on a function that is not a constructor or a
+  destructor, such as `int main() try { ... } catch (...) { ... }`, is
+  checked in Stone as a try block around the body and translated in
+  Silver with its handlers. A constructor's or destructor's stays
+  rejected (STN-175).
+- `std::vector<std::string> args(argv, argv + argc);` at the top of a
+  `main` with a function-try-block is accepted as at the top of a plain
+  body; a handler that uses argc or argv is still rejected (STN-187).
+- A range-for over `*p`, with p a pointer variable, is Stone: p must be
+  non-null where the loop starts and the container stays unchanged in the
+  loop. Silver goes over what p points to, for a sequence or an ordered
+  map or set (STN-151, SLV-50).
+- A function that calls itself gets its loan summary as a fixpoint, so a
+  recursive call in a loop no longer sees its own worst-case effects from
+  the round before ("which may be empty") (STN-62).
+- `auto end = s.data() + s.size();` used as an end (from_chars, `!=`,
+  `-`) is the same end as the expression written in place. An assignment
+  to it, its address, a capture or a dereference is rejected (STN-39).
+- `std::nullptr_t` and `std::monostate` are translated in Silver, so a
+  `std::variant` with either as an alternative is too (SLV-25).
+- The equivalence check between pork's C translation and the C++ original
+  is stricter and runs natively too: calls in bodies decide what is
+  trusted, a comparison that compares nothing says so, each ESBMC
+  counterexample is replayed bit-exact with gcc and g++ (DIFFERENT,
+  unconfirmed, crashed, candidate), and callers of a function with a
+  contract are compared by calling the original. tests/check_native.py
+  runs the translation built with gcc against the original built with g++
+  and sanitizers on random inputs. docs/equivalence.md has the new
+  numbers; the earlier table is marked as no longer valid.
+
 - `std::inplace_vector` (C++26) in Stone and Silver, as a sequence with a
   fixed capacity (STN-195, SLV-147).
 - An element that std builds from arguments (`emplace_back(args...)`)
