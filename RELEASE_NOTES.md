@@ -5,6 +5,43 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ## Unreleased
 
+- **Visible output change:** a `not silver` verdict says what kind of
+  answer it is, `not silver (error): …`, with error, contradiction,
+  model limit, no answer, not supported or callee. stderr counts them
+  after the summary (SLV-149). Scripts that read `not silver: ` read
+  `not silver (kind): `.
+- A limit of the model (a vector that may grow past `--vector-growth`) no
+  longer hides a real error later in the function: the full proof runs and
+  reports it (SLV-145).
+- `std::span<const T>` parameters of integers that a function uses in
+  place are proved for every size (model B), as `const std::vector<T>&`
+  already was (SLV-130).
+- When two parameters of one type have different size assumptions, each
+  assumption names its parameters: `std::span size <= 16 for 'src',
+  std::span size <= PTRDIFF_MAX / element size for 'dst'` (SLV-128).
+- Induction (SLV-125) also takes a loop whose span is passed whole to its
+  step; the new help entry HLP-WHOLE-SPAN-1 shows the form.
+- A class with member functions and reference fields to value types is a
+  value type that bears loans: a local `Recorder r(v); r.add(1);` is
+  Stone, and calls on it change and borrow what it holds (STN-158).
+- `data()` of a local std::vector or std::deque built from a non-empty
+  initializer list is non-null (STN-112).
+- Bronze computes no flow for `use_count`, `expired` and `lock` on
+  `std::shared_ptr` and `std::weak_ptr`, which read the count every owner
+  shares; before, a change of another owner was missed (BRZ-3).
+- Bronze computes no flow for a read through a local iterator or
+  `std::cref` into const elements after the element is written; before,
+  the read was taken as the value when the iterator was made (BRZ-3).
+- `std::pair`, `std::tuple`, `std::optional`, `std::variant` and
+  `std::expected` built from lvalues read their arguments in Bronze, where
+  the flow was not computed ("constructor writes its argument") (BRZ-3).
+- A library type rejected for a union inside it names the library type
+  first (`std::fpos` holds a union), with the way there after it.
+- New help entry HLP-BINARY-1: reading and writing a binary file.
+- docs/provable_code.md: buffers proved for every size when the step reads
+  anywhere.
+- A debug build no longer stops on an assertion for an operator or a
+  conversion function in a name check.
 - A loop whose bound pork cannot see but that ends within the model's
   sizes, such as `while (take(' ') || take('\t'))` over a `std::string`
   field, is first proved with the model's largest size + 1 rounds instead
