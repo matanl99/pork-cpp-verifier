@@ -206,7 +206,7 @@ int dead_before_clear(Squad& s) {
   return x;
 }
 
-// Rekursion: ingen sammanfattning, anropet får den försiktiga standarden.
+// Recursion: the summary is a fixpoint; countdown changes only s.wind (calm).
 // rules: STN-62
 // expect: stone: assuming
 // loans: ok
@@ -217,8 +217,8 @@ void countdown(Squad& s, int n) {
     calm(s);
 }
 // rules: STN-62
-// expect: not-stone
-// loans: rejected: changes 's
+// expect: stone: assuming
+// loans: ok
 int recursive(Squad& s) {
   P& p = s.players[0];
   countdown(s, 3);
@@ -402,6 +402,25 @@ void insert_at_front(std::vector<int>& v) { v.insert(v.begin(), 1); }
 // expect: not-stone
 // loans: rejected: may be the same object
 void insert_own_range(std::vector<int>& v) { v.insert(v.end(), v.begin(), v.end()); }
+
+// The recursion clears s.players at its deepest call: p would dangle.
+// rules: STN-62
+// expect: stone: assuming
+// loans: ok
+void countdown_clear(Squad& s, int n) {
+  if (n > 0)
+    countdown_clear(s, n - 1);
+  else
+    clear_squad(s);
+}
+// rules: STN-62
+// expect: not-stone
+// loans: rejected: changes 's
+int recursive_clear(Squad& s) {
+  P& p = s.players[0];
+  countdown_clear(s, 3);
+  return p.x;
+}
 
 #ifdef PORK_RUN
 #include <pork/run.hpp>

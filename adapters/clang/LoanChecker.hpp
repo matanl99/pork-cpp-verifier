@@ -70,7 +70,13 @@ struct LoanContext::Impl {
   // klassens deklarationer fram till första fältet (nlohmann::basic_json har
   // hundratals medlemmar före fälten), och frågan ställs för varje anrop.
   std::map<const CXXRecordDecl*, bool, SrcLess> hasParts{};
+  // A function that calls itself: its summary is found as a fixpoint, and
+  // while it is, only its own body sees the candidate (`iterating`); the
+  // bodies being checked, innermost last (`running`).
+  std::set<const FunctionDecl*, SrcLess> iterating{};
+  std::vector<const FunctionDecl*> running{};
   const Summary* summary(const FunctionDecl& fd);
+  Reason runOnce(const FunctionDecl& fd, Summary& summary);
   Reason run(const FunctionDecl& fd);
   Reason runBody(const FunctionDecl& fd, Summary& summary, KeptMode* kept, int* lenient = nullptr);
   Reason lambdasOf(const FunctionDecl& fd);

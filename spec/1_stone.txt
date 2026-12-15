@@ -2440,7 +2440,13 @@ error.
 A call to a function defined in the same translation unit (not in std or a
 system header, not virtual, a template or recursive) uses a summary derived
 from its body: the places relative to *this and the parameters that it
-changes and that its result borrows. Where the summary cannot express an
+changes and that its result borrows. A function that calls itself directly
+has its summary as a fixpoint: its own calls first assume a summary with no
+effects, then the summary its body gave, until the two are the same (at
+most six rounds); then the summary holds at every depth of the recursion,
+since the deepest call makes no recursive call. Without a fixpoint, and
+for calls between functions that call each other, the call has no
+summary. Where the summary cannot express an
 effect (a stored loan, a call reaching a polymorphic object, a path through
 a pointer field) or the model rejects the callee, the call has no summary.
 A call without a summary changes its non-const object and non-const

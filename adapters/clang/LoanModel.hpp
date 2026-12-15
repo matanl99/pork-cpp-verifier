@@ -653,6 +653,7 @@ struct Summary {
   bool returnsMaybeEmpty = false;
   // STN-140: varje retur av en pekare är känd icke-null (`&x`, ...).
   bool returnsNonNull = true;
+  bool operator==(const Summary&) const = default;
 };
 
 }  // namespace pork::loancheck

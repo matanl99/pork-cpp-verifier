@@ -44,13 +44,13 @@ const Node* pass(const Node* n) { return n; }
 // expect: not-stone: loans: dereferences a pointer, which may be null
 int use_pass(const Node& a) { return pass(&a)->value; }
 
-// Rekursion: sammanfattningen är inte klar när anropet granskas.
+// Recursion: the summary is a fixpoint (STN-62); every return is non-null.
 // rules: STN-140, STN-11
 // expect: stone
 const Node* deep(const Node& a, int n) { return n <= 0 ? &a : deep(a, n - 1); }
 
-// rules: STN-140, STN-112
-// expect: not-stone: loans: dereferences a pointer, which may be null
+// rules: STN-140, STN-62
+// expect: stone
 int use_deep(const Node& a) { return deep(a, 2)->value; }
 
 // En funktion utan definition här kan ge null.
@@ -75,6 +75,15 @@ int use_virtual(const Base& b, const Node& a) {
   return n->value;
 }
 
+// The deepest call returns null: the result may be null.
+// rules: STN-140, STN-11
+// expect: stone
+const Node* deep_null(const Node& a, int n) { return n <= 0 ? nullptr : n == 1 ? &a : deep_null(a, n - 1); }
+
+// rules: STN-140, STN-112
+// expect: not-stone: loans: dereferences a pointer, which may be null
+int use_deep_null(const Node& a) { return deep_null(a, 2)->value; }
+
 #ifdef PORK_RUN
 #include <pork/run.hpp>
 const Node* elsewhere(const Node& a) { return &a; }
@@ -84,6 +93,7 @@ PORK_RUN_CASES(
     {"use_maybe", [] { Node a{1}; return use_maybe(a) == 1 ? 0 : 1; }},
     {"use_pass", [] { Node a{1}; return use_pass(a) == 1 ? 0 : 1; }},
     {"use_deep", [] { Node a{1}; return use_deep(a) == 1 ? 0 : 1; }},
+    {"deep_null", [] { Node a{1}; return deep_null(a, 3) == &a && deep_null(a, 0) == nullptr ? 0 : 1; }},
     {"use_elsewhere", [] { Node a{1}; return use_elsewhere(a) == 1 ? 0 : 1; }},
     {"use_virtual", [] { Base b; Node a{1}; return use_virtual(b, a) == 1 ? 0 : 1; }})
 #endif

@@ -175,7 +175,10 @@ Reason LoanContext::Impl::runBody(const FunctionDecl& fd, Summary& summary, Kept
   if (cfg == nullptr) return std::string("cannot build the control-flow graph");
   prepareCfg(*cfg);
   LoanChecker checker(fd, liveAfter(*ac), *this, summary, kept, lenient);
-  return checker.run(*cfg, *ac);
+  running.push_back(&fd);
+  Reason r = checker.run(*cfg, *ac);
+  running.pop_back();
+  return r;
 }
 
 // STN-125: funktionens kod omfattar kropparna i lambdorna den skriver.
@@ -197,15 +200,67 @@ Reason LoanContext::Impl::lambdasOf(const FunctionDecl& fd) {
   return std::nullopt;
 }
 
-Reason LoanContext::Impl::run(const FunctionDecl& fd) {
-  // first without requirements for moves out of places of unknown
-  // state; only if that rejects the function is it run again with them.
-  Summary summary;
+namespace {
+
+// A direct call of fd in its own body.
+bool callsItself(const FunctionDecl& fd) {
+  struct Calls : DynamicRecursiveASTVisitor {
+    const FunctionDecl* self;
+    bool found = false;
+    explicit Calls(const FunctionDecl* f) : self(f) {}
+    bool VisitCallExpr(CallExpr* c) override {
+      if (const FunctionDecl* callee = c->getDirectCallee();
+          callee != nullptr && callee->getCanonicalDecl() == self->getCanonicalDecl())
+        found = true;
+      return !found;
+    }
+    // A lambda is a function of its own (lambdasOf).
+    bool TraverseLambdaExpr(LambdaExpr*) override { return true; }
+  } calls(&fd);
+  if (fd.hasBody()) calls.TraverseStmt(const_cast<Stmt*>(fd.getBody()));
+  return calls.found;
+}
+
+}  // namespace
+
+// first without requirements for moves out of places of unknown
+// state; only if that rejects the function is it run again with them.
+Reason LoanContext::Impl::runOnce(const FunctionDecl& fd, Summary& summary) {
+  summary = Summary();
   int lenient = 0;
   Reason verdict = runBody(fd, summary, nullptr, &lenient);
   if (verdict && lenient > 0) {
     summary = Summary();
     verdict = runBody(fd, summary, nullptr);
+  }
+  return verdict;
+}
+
+Reason LoanContext::Impl::run(const FunctionDecl& fd) {
+  Summary summary;
+  Reason verdict;
+  bool fixed = false;
+  // STN-62: a function that calls itself. Its own calls first assume a
+  // summary with no effects, then the summary the body gave, until the two
+  // are the same: then the summary holds for every depth of recursion (the
+  // deepest call makes no recursive call). No fixpoint within a few rounds:
+  // recursion gets the default, as a call without a summary.
+  if (fd.hasBody() && !fd.isTemplated() && callsItself(fd)) {
+    Summary candidate;
+    candidate.known = true;
+    for (int round = 0; round < 6 && !fixed; ++round) {
+      summaries[&fd] = candidate;
+      iterating.insert(&fd);
+      verdict = runOnce(fd, summary);
+      iterating.erase(&fd);
+      if (!summary.known) break;
+      fixed = summary == candidate;
+      candidate = summary;
+    }
+  }
+  if (!fixed) {
+    summaries[&fd] = std::nullopt;  // recursion gets the default
+    verdict = runOnce(fd, summary);
   }
   summaries[&fd] = summary;
   verdicts[&fd] = verdict;
@@ -217,8 +272,11 @@ Reason LoanContext::Impl::run(const FunctionDecl& fd) {
 }
 
 const Summary* LoanContext::Impl::summary(const FunctionDecl& fd) {
-  if (auto it = summaries.find(&fd); it != summaries.end())
+  if (auto it = summaries.find(&fd); it != summaries.end()) {
+    // a candidate of the fixpoint is for fd's own calls only
+    if (iterating.contains(&fd) && (running.empty() || running.back() != &fd)) return nullptr;
     return it->second && it->second->known ? &*it->second : nullptr;
+  }
   summaries[&fd] = std::nullopt;  // pågår: rekursion får standarden
   run(fd);
   const std::optional<Summary>& s = summaries.at(&fd);
