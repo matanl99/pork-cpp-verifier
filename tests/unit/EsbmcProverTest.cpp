@@ -2,6 +2,13 @@
 
 #include <gtest/gtest.h>
 
+#include <memory>
+#include <llvm/ADT/SmallString.h>
+#include <llvm/Support/FileSystem.h>
+#include <llvm/Support/MemoryBuffer.h>
+#include <llvm/Support/Program.h>
+#include <llvm/Support/raw_ostream.h>
+
 using pork::EsbmcProver;
 using pork::ProofFailure;
 
@@ -161,4 +168,79 @@ TEST(EsbmcProver, UndecidedMarkerBesideAFailureIsAnError) {
       1, kUnwind, kMemory);
   ASSERT_FALSE(r.has_value());
   EXPECT_NE(r.error().message.find("could not decide 'pork: reached g 2'"), std::string::npos);
+}
+
+// SLV-81: a proof program with a loop from the source (a pork_ln counter)
+// is first proved with PORK_CAP + 1 rounds, as with cbmc. The script stands
+// in for esbmc and writes each --unwind it is given to a log.
+namespace {
+
+std::string loopProgram(unsigned most, const char* body) {
+  return "#define PORK_CAP 4ul\nunsigned __VERIFIER_nondet_unsigned(void);\nint __VERIFIER_nondet_int(void);\n"
+         "void pork_harness(void) {\n  unsigned n = __VERIFIER_nondet_unsigned();\n  __CPROVER_assume(n <= " +
+         std::to_string(most) +
+         "u);\n  int x = __VERIFIER_nondet_int();\n  unsigned long pork_ln1 = 0;\n  for (unsigned i = 0; i < n; ++i) {\n"
+         "    __CPROVER_assert(pork_ln1 < 63ul, \"loop may need more than 64 iterations (raise --unwind)\");\n"
+         "    pork_ln1 = pork_ln1 + 1;\n    " +
+         body + "\n  }\n}\n";
+}
+
+struct UnwindLog {
+  llvm::SmallString<128> log, script;
+  UnwindLog() {
+    int fd = -1;
+    if (llvm::sys::fs::createTemporaryFile("pork-unwind", "log", fd, log)) return;
+    llvm::raw_fd_ostream(fd, true).close();
+    if (llvm::sys::fs::createTemporaryFile("pork-fake-esbmc", "sh", fd, script)) return;
+    llvm::raw_fd_ostream os(fd, true);
+    os << "#!/bin/sh\nprev=\nfor a in \"$@\"; do [ \"$prev\" = --unwind ] && echo \"$a\" >> '" << log.str()
+       << "'; prev=$a; done\nexec esbmc \"$@\"\n";
+    os.close();
+    llvm::sys::fs::setPermissions(script, llvm::sys::fs::owner_all);
+  }
+  ~UnwindLog() {
+    llvm::sys::fs::remove(log);
+    llvm::sys::fs::remove(script);
+  }
+  std::string rounds() const {
+    auto b = llvm::MemoryBuffer::getFile(log);
+    return b ? (*b)->getBuffer().str() : std::string();
+  }
+};
+
+bool haveEsbmc() { return static_cast<bool>(llvm::sys::findProgramByName("esbmc")); }
+
+EsbmcProver::Options options(const UnwindLog& u) {
+  EsbmcProver::Options o;
+  o.esbmc = u.script.str().str();
+  return o;
+}
+
+}  // namespace
+
+TEST(EsbmcProverShortPass, LoopWithinTheModelIsProvedInTheShortPass) {
+  if (!haveEsbmc()) GTEST_SKIP() << "no esbmc";
+  UnwindLog u;
+  auto r = EsbmcProver(options(u)).prove(loopProgram(4, "(void)x;"));
+  ASSERT_TRUE(r.has_value()) << r.error().message;
+  EXPECT_TRUE(r->empty());
+  EXPECT_EQ(u.rounds(), "5\n");
+}
+
+TEST(EsbmcProverShortPass, LoopThatNeedsMoreRoundsGetsTheFullRun) {
+  if (!haveEsbmc()) GTEST_SKIP() << "no esbmc";
+  UnwindLog u;
+  auto r = EsbmcProver(options(u)).prove(loopProgram(10, "(void)x;"));
+  ASSERT_TRUE(r.has_value()) << r.error().message;
+  EXPECT_TRUE(r->empty()) << (*r)[0].description;
+  EXPECT_EQ(u.rounds(), "5\n64\n");
+}
+
+TEST(EsbmcProverShortPass, FindingIsReportedByTheFullRun) {
+  if (!haveEsbmc()) GTEST_SKIP() << "no esbmc";
+  UnwindLog u;
+  auto r = EsbmcProver(options(u)).prove(loopProgram(4, "(void)(x + 1);"));
+  ASSERT_TRUE(r.has_value()) << r.error().message;
+  EXPECT_EQ(r->size(), 1u);
+  EXPECT_EQ(u.rounds(), "5\n64\n64\n");
 }

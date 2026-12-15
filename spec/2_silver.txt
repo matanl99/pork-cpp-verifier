@@ -958,7 +958,7 @@ than K iterations (raise --unwind)". K may be at most --max-array-unwind
 more than --unwind iterations (raise --unwind or --max-array-unwind)". The
 counter stays: if K is counted wrong and the loop runs longer, that is the
 finding, never a proof.
-With cbmc, a proof program that has a loop from the source is first proved
+With cbmc and esbmc, a proof program that has a loop from the source is first proved
 with N + G + 1 rounds (PORK_CAP + 1 of the program, so pork's own loops
 unroll fully) and --unwinding-assertions, when that is fewer rounds than the
 full run and no loop of known length needs more. If every check holds, no

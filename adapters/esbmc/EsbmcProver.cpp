@@ -187,6 +187,7 @@ std::string EsbmcProver::configuration() const {
     for (const char* f : kFlags) out += std::string(" ") + f;
     out += " " + std::to_string(options_.proverUnwind()) + " --" + options_.solver;
     out += " (first without --multi-property)";
+    out += " (loops first with PORK_CAP + 1 rounds)";  // SLV-81: the short pass
     if (options_.proverUnwind() != options_.unwind) out += " (pork " + std::to_string(options_.unwind) + ")";
     if (options_.strict) out += " --unsigned-overflow-check";
     out += "\n";  // tids- och minnesgränsen ingår inte (SLV-99)
@@ -214,6 +215,9 @@ ProofResult EsbmcProver::prove(const std::string& program) {
   }
 
   std::string unwind = std::to_string(std::max(options_.proverUnwind(), programRounds(program)));
+  // SLV-81: the short pass, with esbmc's unwinding assertions (on by default).
+  unsigned shortRounds = shortPassRounds(program, options_.unwind, options_.proverUnwind());
+  std::string shortUnwind = std::to_string(shortRounds);
   std::string solver = "--" + options_.solver;
   std::vector<llvm::StringRef> args{*esbmc, "--include-file", compat.path, source.path};
   for (const auto& c : options_.contracts) args.push_back(c);
@@ -228,16 +232,29 @@ ProofResult EsbmcProver::prove(const std::string& program) {
 
   std::optional<llvm::StringRef> redirects[] = {std::nullopt, llvm::StringRef(output.path),
                                                 llvm::StringRef(errors.path)};
-  auto once = [&](bool multi) -> ProofResult {
+  auto once = [&](bool multi, bool quick = false) -> ProofResult {
     std::vector<llvm::StringRef> a;
     for (llvm::StringRef x : args)
       if (multi || x != kMultiProperty) a.push_back(x);
+    if (quick)  // the rounds follow --unwind
+      if (auto at = std::find(a.begin(), a.end(), llvm::StringRef("--unwind")); at != a.end() && at + 1 != a.end())
+        at[1] = shortUnwind;
+    // The redirection does not truncate: empty the files of an earlier run.
+    for (const TempFile* f : {&output, &errors}) {
+      std::error_code ec;
+      llvm::raw_fd_ostream(f->path, ec);
+    }
     auto run = process::run("esbmc", *esbmc, a, redirects, {options_.timeoutSeconds, options_.memoryLimitMB});
     if (!run) return std::unexpected(run.error());
     auto text = process::readOutputs(output, errors);
     if (!text) return std::unexpected(ProverError{"cannot read esbmc output"});
     return parseOutput(*text, *run, options_.unwind, options_.memoryLimitMB, options_.strict);
   };
+  if (shortRounds != 0) {
+    ProofResult quick = once(false, true);
+    if (quick && quick->empty()) return quick;
+    if (!quick && quick.error().timedOut) return quick;
+  }
   // One query first: no failure means every assertion holds. A failure, a
   // limit or an error is decided by the run that lists them all.
   ProofResult single = once(false);

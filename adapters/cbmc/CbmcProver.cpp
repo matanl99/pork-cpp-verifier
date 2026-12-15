@@ -134,6 +134,7 @@ std::string CbmcProver::configuration() const {
     for (const char* f : kFlags) out += std::string(" ") + f;
     out += " " + std::to_string(options_.proverUnwind());
     if (options_.hunt != 0) out += " hunt " + std::to_string(options_.hunt) + " --no-unwinding-assertions";
+    else out += " (loops first with PORK_CAP + 1 rounds)";  // SLV-81: the short pass
     if (options_.proverUnwind() != options_.unwind) out += " (pork " + std::to_string(options_.unwind) + ")";
     if (options_.strict) out += " --unsigned-overflow-check";
     if (options_.counterexample) out += " --trace";
@@ -240,29 +241,10 @@ CbmcProver::Attempt CbmcProver::attemptAll(const std::string& program, const std
   return a;
 }
 
-// SLV-81: a loop from the source whose bound pork cannot see (`while
-// (take(' ') || take('\t'))` over a string) is unrolled to --unwind, though
-// it ends within the model's sizes. A proof program with such a loop is
-// first proved with PORK_CAP + 1 rounds (the largest size of the model, one
-// more than pork's own loops need) and --unwinding-assertions: when every
-// check holds, no loop runs longer and nothing was left out, so that is the
-// proof. A timeout stands, since the full unrolling contains the short one.
-// Anything else (a finding, a loop that needs more rounds) is answered by
-// the full run, so findings read the same. Not for the search pass, a
-// reachability program, or a program whose loops of known length need more.
+// SLV-81: the short pass (shortPassRounds), not for the search pass.
 unsigned CbmcProver::shortRounds(const std::string& program) const {
-  if (options_.hunt != 0 || llvm::StringRef(program).starts_with("#define PORK_REACH_")) return 0;
-  if (program.find("unsigned long pork_ln") == std::string::npos) return 0;
-  constexpr std::string_view cap = "#define PORK_CAP ";
-  std::size_t at = program.find(cap);
-  if (at == std::string::npos) return 0;
-  unsigned n = 0;
-  for (std::size_t i = at + cap.size(); i < program.size() && program[i] >= '0' && program[i] <= '9'; ++i)
-    n = n * 10 + static_cast<unsigned>(program[i] - '0');
-  unsigned rounds = n + 1;
-  unsigned full = std::max(options_.proverUnwind(), programRounds(program));
-  if (n == 0 || rounds >= full || programRounds(program) > std::max(rounds, options_.unwind + 1)) return 0;
-  return rounds;
+  if (options_.hunt != 0) return 0;
+  return shortPassRounds(program, options_.unwind, options_.proverUnwind());
 }
 
 CbmcProver::Attempt CbmcProver::attempt(const std::string& program, const std::string& sourcePath, bool solver,

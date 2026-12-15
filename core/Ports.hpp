@@ -55,6 +55,34 @@ inline unsigned programRounds(std::string_view program) {
   return most;
 }
 
+// SLV-81: a loop from the source whose bound pork cannot see (`while
+// (take(' ') || take('\t'))` over a string) is unrolled to --unwind, though
+// it ends within the model's sizes. A proof program with such a loop is
+// first proved with PORK_CAP + 1 rounds (the largest size of the model, one
+// more than pork's own loops need) and unwinding assertions: when every
+// check holds, no loop runs longer and nothing was left out, so that is the
+// proof. A timeout stands, since the full unrolling contains the short one.
+// Anything else (a finding, a loop that needs more rounds) is answered by
+// the full run, so findings read the same. The rounds of the short pass, or
+// 0 for none: not for a reachability program, a program without a loop from
+// the source, or one whose loops of known length need more. unwind is
+// pork's --unwind, proverUnwind the rounds of the full run.
+inline unsigned shortPassRounds(std::string_view program, unsigned unwind, unsigned proverUnwind) {
+  if (program.starts_with("#define PORK_REACH_")) return 0;
+  if (program.find("unsigned long pork_ln") == std::string_view::npos) return 0;
+  constexpr std::string_view cap = "#define PORK_CAP ";
+  std::size_t at = program.find(cap);
+  if (at == std::string_view::npos) return 0;
+  unsigned n = 0;
+  for (std::size_t i = at + cap.size(); i < program.size() && program[i] >= '0' && program[i] <= '9'; ++i)
+    n = n * 10 + static_cast<unsigned>(program[i] - '0');
+  unsigned rounds = n + 1;
+  unsigned known = programRounds(program);
+  unsigned full = proverUnwind > known ? proverUnwind : known;
+  if (n == 0 || rounds >= full || known > (rounds > unwind + 1 ? rounds : unwind + 1)) return 0;
+  return rounds;
+}
+
 struct ProofFailure {
   std::string description;      // "arithmetic overflow on signed + in a + b"
   std::string file;             // i C++-källan (översättningen bär #line)
