@@ -352,7 +352,7 @@ class LoanChecker {
   void recordExit(const State& x);
   void requireFull(const std::vector<Place>& ps, const Stmt* at, const State& s);
   std::vector<Path> trackedFields(QualType t, unsigned depth = 0);
-  std::optional<std::vector<Path>> constructorEmptyParts(QualType t);
+  std::optional<std::vector<Path>> constructorEmptyParts(QualType t, const FunctionDecl* via = nullptr);
   std::vector<Place> emptyParts(const Place& base, QualType t, unsigned depth = 0);
 
   struct Subobject {

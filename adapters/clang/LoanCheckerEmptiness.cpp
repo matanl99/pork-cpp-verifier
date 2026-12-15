@@ -1,5 +1,6 @@
 // The loan model's checker: statements and elements, emptiness.
 #include "LoanChecker.hpp"
+#include "Checker.hpp"
 
 using namespace clang;
 
@@ -533,12 +534,53 @@ std::vector<Path> LoanChecker::trackedFields(QualType t, unsigned depth) {
 // delarna av ett objekt av typen `t` som någon av dess konstruktorer
 // (utom kopiering och flytt) kan lämna tomma, enligt deras sammanfattningar;
 // nullopt om någon saknar en sammanfattning eller når något utanför.
-std::optional<std::vector<Path>> LoanChecker::constructorEmptyParts(QualType t) {
+// With `via`, the std function that builds the object: only the
+// constructors its instantiated body can run (UserCodeScan, STN-67), when
+// every other constructor of the class is user-provided or the implicit
+// default one (an inherited constructor is not seen by the scan) and the
+// body runs no other user code than the class's constructors and
+// destructor.
+std::optional<std::vector<Path>> LoanChecker::constructorEmptyParts(QualType t, const FunctionDecl* via) {
   const CXXRecordDecl* rd = t.getNonReferenceType()->getAsCXXRecordDecl();
   if (rd == nullptr || !rd->hasDefinition() || inStd(*rd)) return std::nullopt;
+  rd = rd->getDefinition();
+  // Constructor templates are not among ctors(): a class with one is not
+  // handled here.
+  if (std::ranges::any_of(rd->decls(), [](const Decl* d) {
+        const auto* ft = dyn_cast<FunctionTemplateDecl>(d);
+        return ft != nullptr && isa<CXXConstructorDecl>(ft->getTemplatedDecl());
+      }))
+    return std::nullopt;
+  std::set<const CXXConstructorDecl*> run;
+  bool scanned = via != nullptr && std::ranges::all_of(rd->ctors(), [](const CXXConstructorDecl* c) {
+                   return c->isDeleted() || c->isCopyOrMoveConstructor() || c->isUserProvided() ||
+                          c->isDefaultConstructor();
+                 });
+  if (scanned) {
+    localcheck::UserCodeScan scan(rd->getASTContext().getSourceManager());
+    // Other user code (a conversion function that makes the element) may
+    // build it with any constructor: then all of them count.
+    bool other = false;
+    auto mine = [&](const FunctionDecl* f) {
+      const auto* md = dyn_cast<CXXMethodDecl>(f);
+      if (md == nullptr || md->getParent()->getCanonicalDecl() != rd->getCanonicalDecl() ||
+          !isa<CXXConstructorDecl, CXXDestructorDecl>(md)) {
+        other = true;
+        return;
+      }
+      if (const auto* c = dyn_cast<CXXConstructorDecl>(md); c != nullptr && !c->isCopyOrMoveConstructor())
+        run.insert(c->getCanonicalDecl());
+    };
+    for (const FunctionDecl* f : scan.from(*via)) mine(f);
+    for (const CXXConstructorDecl* c : scan.implicitCtors()) mine(c);
+    scanned = !other && !run.empty();
+  }
+  std::vector<const CXXConstructorDecl*> ctors;
+  if (scanned) ctors.assign(run.begin(), run.end());
+  else ctors.assign(rd->ctors().begin(), rd->ctors().end());
   std::set<Path, SrcLess> out;
   bool any = false;
-  for (const CXXConstructorDecl* c : rd->getDefinition()->ctors()) {
+  for (const CXXConstructorDecl* c : ctors) {
     if (c->isDeleted() || c->isCopyOrMoveConstructor()) continue;
     const Summary* own = ownSummary(c);
     if (own == nullptr || !own->known || own->exitOutsideEmpty || !own->exitEmptyAbs.empty()) return std::nullopt;

@@ -744,7 +744,7 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
         std::optional<std::vector<Path>> parts;
         if (newEmpty && !args.empty() && !isUniquePtr(el) &&
             std::ranges::none_of(args, [&](const Operand* a) { return containsUnique(a->e->getType()); }))
-          parts = constructorEmptyParts(el);
+          parts = constructorEmptyParts(el, fd);
         // the element appended last is the one just given.
         if (!newEmpty && appendsAtBack(call, fd))
           for (const PlaceRef& r : w.places) pushedBack_.push_back(norm(r.place));

@@ -859,13 +859,40 @@ int movable_in_vector(int a, int b) {
   return w[0].unchecked() + w[1].unchecked();
 }
 
-// Owner har en standardkonstruktor som lämnar fältet tomt: ett element som
-// std bygger av argument kan vara tomt (alla konstruktorer räknas).
+// An element that std builds from arguments has the state that the
+// constructors std runs leave (UserCodeScan): emplace_back(a) runs only
+// Owner(int), which fills the field; Owner(), which leaves it empty, is not run.
 // rules: STN-106, STN-89
-// expect: not-stone: which assumes it is not
+// expect: stone: assuming
 int owner_in_vector_unchecked(int a) {
   std::vector<Owner> w;
   w.emplace_back(a);
+  return w[0].unchecked();
+}
+
+// emplace_back() runs Owner(): the element may be empty.
+// rules: STN-106, STN-89
+// expect: not-stone: which assumes it is not
+int owner_in_vector_default() {
+  std::vector<Owner> w;
+  w.emplace_back();
+  return w[0].unchecked();
+}
+
+// Other user code in between (a conversion function that makes the
+// element): any constructor may have built it.
+struct OwnerMaker {
+  int value;
+  // rules: STN-106
+  // expect: stone: assuming
+  explicit operator Owner() const { return Owner{}; }
+};
+
+// rules: STN-106, STN-89
+// expect: not-stone: which assumes it is not
+int owner_in_vector_converted(const OwnerMaker& m) {
+  std::vector<Owner> w;
+  w.emplace_back(m);
   return w[0].unchecked();
 }
 
