@@ -1,60 +1,63 @@
 #!/usr/bin/env python3
-"""Prototyp: bevisa att pork:s C-översättning beter sig som C++-originalet.
+"""Check that pork's C translation behaves as the C++ original (ESBMC).
 
-För varje C-program som `pork --silver --keep-c` skriver ut byggs en C++-
-testram som ESBMC (med sin C++-frontend) verifierar:
+For each C program `pork --silver --keep-c` writes, a C++ harness is built
+that ESBMC (with its C++ front end) verifies:
 
-  - C-översättningen kompileras som C++ (`extern "C"`); pork:s egna
-    kontroller (`__CPROVER_assert`) blir antaganden, eftersom Silver bevisar
-    dem separat. Likheten gäller alltså där C-versionen är definierad.
-  - Originalfilen inkluderas som den är.
-  - pork:s testram (`pork_harness`) återanvänds: samma godtyckliga indata och
-    antaganden (storlek <= --vector-bound, ändliga flyttal, förvillkor).
-  - Varje argument omvandlas från C-strukturen till parameterns C++-typ
-    (vector, string, optional, struct med samma fältnamn, skalärer); båda
-    versionerna anropas; returvärdet och varje argument som skickas som pekare
-    (T&) jämförs efteråt.
+  - The C translation is compiled as C++ (`extern "C"`); pork's own checks
+    (`__CPROVER_assert`) become assumptions, since Silver proves them
+    separately. The equality holds where the C version is defined.
+  - The original file is included as it is.
+  - pork's harness (`pork_harness`) is reused: the same arbitrary inputs and
+    assumptions (size <= --vector-bound, finite floats, preconditions).
+  - Each argument is converted from the C struct to the parameter's C++ type
+    (vector, string, optional, variant, structs with the same field names,
+    scalars); both versions are called; the result and every argument passed
+    as a pointer (T&) are compared afterwards.
+  - A function called through its contract (PORK_POST, invariants) is a stub
+    in the C program; in a copy (.contract.c) the stub calls the original
+    instead, and checks the original's values against the stub's
+    assumptions.
 
-Resultat per funktion:
-  equal       bevisat lika inom gränserna, och slutet av jämförelsen nås
-  DIFFERENT   ESBMC:s motexempel, och skillnaden finns kvar när samma indata
-              (bitexakt) körs med gcc och g++ (check_native.py)
-  unconfirmed ESBMC:s motexempel, men samma resultat på riktigt: ESBMC:s
-              std-modell eller testramen, inte översättningen
-  candidate   ESBMC:s motexempel som inte gick att köra om (indata som inte
-              går att läsa bitexakt, drivprogram som inte byggs, avvisat indata)
-  crashed     ESBMC:s motexempel där originalet fallerar på riktigt (sanitizer,
-              undantag) men C-versionen klarar sig
+Outcome per function:
+  equal       proven equal within the bounds, and the end of the comparison
+              is reached
+  DIFFERENT   an ESBMC counterexample, and the difference remains when the
+              same inputs (bit-exact) run with gcc and g++ (check_native.py)
+  unconfirmed an ESBMC counterexample, but the same result for real: ESBMC's
+              std model or the harness, not the translation
+  candidate   an ESBMC counterexample that could not be replayed (no
+              bit-exact inputs, a driver that does not build, inputs rejected)
+  crashed     an ESBMC counterexample where the original fails for real
+              (sanitizer, exception) and the C version passes
   unproved-contract
-              originalets värde bryter kontraktet (eftervillkor, invariant)
-              hos en funktion som anropas genom det, och pork bevisar inte
-              det kontraktet (funktionen är inte silver): som porks besked
-  bounded     en loop rullades inte ut helt (öka --unwind)
-  trusted     C-versionen anropar betrodda funktioner (std, externa): en
-              abstraktion, ingen jämförelse. En egen funktion som anropas
-              genom sitt kontrakt (PORK_POST) jämförs däremot: stubben anropar
-              originalet, och originalets värden kontrolleras mot de
-              antaganden stubben gjorde
-  esbmc       ESBMC larmar i originalet eller sin std-modell, inte i
-              jämförelsen (t.ex. kopiering av std::optional<struct med
-              struct-fält> gav "object out of bounds" med ESBMC 8.6)
-  harness     testramen kompilerar inte i ESBMC (metoder, överlagringar,
-              typer som ännu inte har en omvandling)
-  timeout     ESBMC gav inget svar inom --timeout
-  vacuous     ESBMC fann ingen väg till slutet av jämförelsen: antagandena
-              (pork:s kontroller, förvillkor) utesluter allt, så "equal" vore tomt
-  error       pork skrev inga C-program (kompileringsfel, timeout, systemd-run)
+              the original breaks the contract (postcondition, invariant) of
+              a function called through it, and pork does not prove that
+              contract (the function is not silver): as pork says
+  bounded     a loop was not unwound completely (raise --unwind)
+  trusted     the C version calls trusted functions without a body (std,
+              external): an abstraction, not compared
+  esbmc       ESBMC reports an error in the original or its std model, not in
+              the comparison (copying std::optional<struct with struct
+              fields> gave "object out of bounds" with ESBMC 8.6)
+  harness     the harness does not compile in ESBMC (overloads, types without
+              a conversion yet)
+  timeout     no answer from ESBMC within --timeout
+  vacuous     no path reaches the end of the comparison: the assumptions
+              (pork's checks, preconditions) exclude everything, so "equal"
+              would be empty
+  error       pork wrote no C programs (compile error, timeout, systemd-run)
 
-Sammanfattningen börjar med antalet jämförda funktioner (equal, DIFFERENT,
-unconfirmed, candidate, crashed, bounded). Status: 1 vid DIFFERENT, candidate
-eller crashed, 2 vid error eller när ingenting jämfördes, annars 0. Varje
-motexempel skrivs med raden `input <hex>,...`, som check_native.py --replay
-tar.
+The summary begins with the number of functions compared (equal, DIFFERENT,
+unconfirmed, candidate, crashed, unproved-contract, bounded). Status: 1 on
+DIFFERENT, candidate or crashed, 2 on error or when nothing was compared,
+else 0. Each counterexample has a line `input <hex>,...`, which
+check_native.py --replay takes.
 
-Användning:
-  check_equivalence.py <pork> <fil.cpp>... [--vector-bound N] [--unwind N]
-                       [--keep DIR] [--only NAMN]
-ESBMC körs med minnestak (systemd-run) och tidsgräns.
+Usage:
+  check_equivalence.py <pork> <file.cpp>... [--vector-bound N] [--unwind N]
+                       [--timeout S] [--keep DIR] [--only NAME]
+ESBMC runs under a memory limit (systemd-run) and a time limit.
 """
 
 import argparse
@@ -67,7 +70,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-COMPAT = r"""// pork: C-översättningen kompilerad som C++ (check_equivalence.py).
+COMPAT = r"""// pork: the C translation compiled as C++ (check_equivalence.py).
 #define _Bool bool
 #define __CPROVER_assert(c, msg) __ESBMC_assume(c)
 #define __CPROVER_assume(c) __ESBMC_assume(c)
@@ -78,7 +81,7 @@ COMPAT = r"""// pork: C-översättningen kompilerad som C++ (check_equivalence.p
 #define __CPROVER_isinfd(x) __builtin_isinf(x)
 """
 
-# Omvandling C-struktur -> C++-typ och jämförelse, styrd av C++-typen.
+# Conversion C struct -> C++ type and comparison, driven by the C++ type.
 CONVERT = r"""
 #include <cstdlib>
 #include <optional>
@@ -103,7 +106,7 @@ template <class T> struct is_span : std::false_type {};
 template <class T, std::size_t E> struct is_span<std::span<T, E>> : std::true_type {};
 #endif
 
-// Parametrarna: arg<0> är objektet för en metod (C: första argumentet).
+// The parameters: arg<0> is the object of a method (C: the first argument).
 template <class F> struct params;
 template <class R, class... A> struct params<R (*)(A...)> {
   template <unsigned I> using arg = std::remove_cvref_t<std::tuple_element_t<I, std::tuple<A...>>>;
@@ -121,10 +124,10 @@ template <class F, class O, class... A> decltype(auto) call(F f, O& o, A&... a) 
 }
 template <class F> decltype(auto) call(F f) { return f(); }
 
-// Fyll på plats, och alltid en lokal som sedan tilldelas: med ESBMC 8.6
-// observerades att värdet gick förlorat när std::optional<struct> returnerades
-// som värde, och att en skrivning genom en referens in i optional:s lagring
-// lästes med fel typ (float som int).
+// Fill in place, and always a local that is then assigned: with ESBMC 8.6 the
+// value was lost when a std::optional<struct> was returned by value, and a
+// write through a reference into optional's storage was read with the wrong
+// type (float as int).
 template <class Cpp, class C> void fill(Cpp& out, const C& c);
 template <class C, class Cpp> bool eq(const C& c, const Cpp& x);
 template <class C, class Cpp> void back(C& out, const Cpp& x);
@@ -166,11 +169,11 @@ template <class Cpp, class C> void fill(Cpp& out, const C& c) {
       out = v;
     }
   } else {
-    fill_struct(out, c);  // genererad per C-struktur
+    fill_struct(out, c);  // generated per C struct
   }
 }
 
-// Tillbaka C++ -> C (originalets resultat och T& vid ett kontraktsanrop).
+// Back C++ -> C (the original's result and T& at a call through a contract).
 template <class C, class Cpp> void back(C& out, const Cpp& x) {
   if constexpr (std::is_arithmetic_v<Cpp> || std::is_enum_v<Cpp>) {
     out = static_cast<C>(x);
@@ -186,7 +189,7 @@ template <class C, class Cpp> void back(C& out, const Cpp& x) {
     out.has = x.has_value();
     if (x) back(out.v, *x);
   } else {
-    back_struct(out, x);  // genererad per C-struktur
+    back_struct(out, x);  // generated per C struct
   }
 }
 
@@ -209,7 +212,7 @@ template <class C, class Cpp> bool eq(const C& c, const Cpp& x) {
     return true;
 #endif
   } else {
-    return eq_struct(c, x);  // genererad per C-struktur
+    return eq_struct(c, x);  // generated per C struct
   }
 }
 }  // namespace pork_eq
@@ -254,7 +257,7 @@ DECLARATION = re.compile(r"^[A-Za-z_][\w\s*]*?\b(\w+)\([^;{}]*\);$", re.M)
 
 
 def structs_of(c_text):
-    """Egna typer (s_<namn>_<hash>: fältnamn) och varianter (x_...: alternativ a0..an)."""
+    """Own types (s_<name>_<hash>: field names) and variants (x_...: alternatives a0..an)."""
     users, variants = [], []
     for name, body in STRUCT.findall(c_text):
         if name.startswith("s_"):
@@ -285,9 +288,9 @@ def all_fields(c_text):
 
 
 def function_bodies(c_text):
-    """Kropparna i C-programmet, utom pork_harness: texten innanför varje
-    funktions yttersta klamrar, med sträng- och teckenliteraler och kommentarer
-    bortplockade. Klamrar räknas, eftersom en inre `}` kan stå i kolumn 0."""
+    """The bodies in the C program, except pork_harness: the text inside each
+    function's outer braces, without string and character literals and
+    comments. Braces are counted, since an inner `}` may stand in column 0."""
     bodies, depth, head, cur, i, n = [], 0, [], [], 0, len(c_text)
     while i < n:
         ch = c_text[i]
@@ -316,7 +319,7 @@ def function_bodies(c_text):
             depth -= 1
             if depth == 0:
                 header = "".join(head)
-                # En funktion har en parameterlista före sin kropp; en struct inte.
+                # A function has a parameter list before its body; a struct does not.
                 if re.search(r"\)\s*$", header) and not re.search(r"\bpork_harness\s*\(", header):
                     bodies.append("".join(cur))
                 head = []
@@ -332,9 +335,9 @@ def function_bodies(c_text):
 
 
 def function_spans(c_text):
-    """(början, öppnande klammer, stängande klammer) för varje funktion i
-    C-programmet; början är där deklarationen börjar (efter föregående `;`,
-    `}` eller preprocessorrad)."""
+    """(start, opening brace, closing brace) of each function in the C
+    program; the start is where the declaration begins (after the previous
+    `;`, `}` or preprocessor line)."""
     spans, depth, start, open_at, i, n = [], 0, 0, None, 0, len(c_text)
     while i < n:
         ch = c_text[i]
@@ -366,17 +369,17 @@ def function_spans(c_text):
     return spans
 
 
-# En kontraktsstubbe: förvillkor, ett godtyckligt resultat eller havoc av
-# T&-parametrar och *this, antagna eftervillkor och invarianter.
+# A contract stub: preconditions, an arbitrary result or a havoc of T&
+# parameters and *this, postconditions and invariants assumed.
 STUB_LINE = re.compile(r"^\s*(?:#.*|\{|\}|__CPROVER_assert\(.*\);|__CPROVER_assume\((?P<post>.*)\);"
                        r"|(?:struct\s+)?[\w ]+?\s+pork_(?:result|h\d+)\s*=\s*__VERIFIER_nondet_\w+\(\);"
                        r"|\(\*\w+\)\s*=\s*pork_h\d+;|return pork_result;)?\s*$")
 
 
 def contract_stubs(c_text):
-    """Kontraktsstubbarna som kan ersättas av originalet: [(början, slut,
-    C-namn, C++-namn, returtyp, [(typ, namn)], ny kropp)]. Bara stubbar vars
-    parametrar är värden eller pekare (T&, *this)."""
+    """The contract stubs the original can replace: [(start, end, C name,
+    C++ name, return type, [(type, name)], new body)]. Only stubs whose
+    parameters are values or pointers (T&, *this)."""
     out = []
     for start, open_at, close in function_spans(c_text):
         body = c_text[open_at + 1:close]
@@ -417,10 +420,10 @@ def contract_stubs(c_text):
 
 
 def with_contracts(c_text):
-    """C-programmet där varje kontraktsstubbe anropar originalet
-    (pork_contract_<f>, definierad i testramen) i stället för att ge ett
-    godtyckligt resultat, och kontrollerar originalets värden mot de
-    antaganden (eftervillkor, invarianter) stubben gjorde; och stubbarna."""
+    """The C program in which each contract stub calls the original
+    (pork_contract_<f>, defined in the harness) instead of giving an
+    arbitrary result, and checks the original's values against the
+    assumptions (postconditions, invariants) the stub made; and the stubs."""
     stubs = contract_stubs(c_text)
     for start, end, fn, _, ret, params, body in reversed(stubs):
         plist = ", ".join(f"{t} {n}" for t, n in params) or "void"
@@ -431,9 +434,9 @@ def with_contracts(c_text):
 
 
 def contract_definitions(stubs):
-    """C++-definitionerna till with_contracts: argumenten fylls över till
-    originalets typer, originalet anropas, och resultatet och varje T&
-    (pekare i C) förs tillbaka."""
+    """The C++ definitions for with_contracts: the arguments are filled over
+    to the original's types, the original is called, and the result and each
+    T& (a pointer in C) are brought back."""
     out = []
     for _, _, fn, name, ret, params, _ in stubs:
         plist = ", ".join(f"{t} {n}" for t, n in params) or "void"
@@ -459,12 +462,13 @@ def contract_definitions(stubs):
 
 
 def trusted_calls(c_text):
-    """Funktioner som bara deklareras och som anropas i en översatt funktion
-    (inte bara i pork_harness): ESBMC ger dem ett godtyckligt resultat, så
-    C-versionen är en abstraktion, inte en översättning. Dit hör betrodda
-    funktioner och kontrakt (en kropp som ger __VERIFIER_nondet_*). pork_harness
-    skapar indata med __VERIFIER_nondet_*; det är ingen abstraktion, och en
-    deklaration som ingen anropar inte heller."""
+    """Functions that are only declared and are called in a translated
+    function (not only in pork_harness): ESBMC gives them an arbitrary
+    result, so the C version is an abstraction, not a translation. These are
+    trusted functions and contracts not replaced by with_contracts (a body
+    that gives __VERIFIER_nondet_*). pork_harness makes its inputs with
+    __VERIFIER_nondet_*; that is no abstraction, nor is a declaration nobody
+    calls."""
     declared = []
     for m in DECLARATION.finditer(c_text):
         name = m.group(1)
@@ -483,24 +487,25 @@ def trusted_calls(c_text):
 
 
 def cpp_name(c_function):
-    """f_<namn>_<hash8> -> namn (`__` = `::`, även Klass::metod)."""
+    """f_<name>_<hash8> -> name (`__` = `::`, also Class::method)."""
     m = re.fullmatch(r"f_(\w+)_[0-9a-f]{8}", c_function)
     return m.group(1).replace("__", "::") if m else None
 
 
 def make_harness(c_file, source, c_text, reach_end=False, native=None, raw=False, stubs=()):
-    """C++-testramen, C++-namnet och varför ingen testram, för ett C-program.
-    Med reach_end slutar main med ett larm, så att ESBMC visar att slutet nås.
-    native: (förspann, header) för en körning med gcc och g++ (check_native.py):
-    då inkluderas headern (C-programmet utan funktionskroppar) i stället för
-    C-programmet, och jämförelsen blir funktionen pork_eq_sample().
-    raw: varje indata kopieras byte för byte efter sitt nondet-anrop
-    (pork_raw_<namn>), så att ESBMC:s motexempel kan köras om bitexakt.
-    stubs: kontraktsstubbarna som with_contracts har ersatt med originalet
-    (c_file och c_text är då den omskrivna kopian)."""
+    """The C++ harness, the C++ name, and why there is no harness, for a C
+    program. With reach_end, main ends in a failing assertion, so that ESBMC
+    shows the end is reached. native: (prelude, header) for a run with gcc
+    and g++ (check_native.py): the header (the C program without function
+    bodies) is included instead of the C program, and the comparison becomes
+    the function pork_eq_sample(). raw: each input is copied byte for byte
+    after its nondet call (pork_raw_<name>), so that ESBMC's counterexample
+    can be replayed bit-exact. stubs: the contract stubs with_contracts
+    replaced by the original (c_file and c_text are then the rewritten
+    copy)."""
     if re.search(r"^#define PORK_REACH_\w+", c_text, re.M):
-        # Nåbarhetsversionen: dess `__CPROVER_assert(0, "pork: reached ...")`
-        # blir ett antagande här, så varje väg tar slut och allt vore "equal".
+        # The reachability version: its `__CPROVER_assert(0, "pork: reached ...")`
+        # becomes an assumption here, so every path ends and all would be "equal".
         return None, None, "reachability version"
     h = HARNESS.search(c_text)
     if not h:
@@ -517,13 +522,13 @@ def make_harness(c_file, source, c_text, reach_end=False, native=None, raw=False
     if trusted:
         return None, name, "calls trusted functions (contracts): " + ", ".join(trusted)
     if re.search(r"\bpork_h\d+\b", c_text.split("void pork_harness(void)")[0]):
-        # En anropad funktion med PORK_POST (eller dispatch) är ersatt av sitt
-        # kontrakt: havoc + antaget eftervillkor. Också en abstraktion.
+        # A called function with PORK_POST (or dispatch) that with_contracts
+        # could not replace: havoc + assumed postcondition, an abstraction.
         return None, name, "calls a function through its contract (havoc + post)"
     proto = re.search(r"^(.*?)\b" + c_function + r"\(", c_text, re.M)
     returns_void = proto is not None and proto.group(1).strip() == "void"
     args = [a.strip() for a in args_text.split(",")] if args_text.strip() else []
-    setup = body[: t.start()]  # deklarationer och antaganden
+    setup = body[: t.start()]  # declarations and assumptions
 
     users, variants = structs_of(c_text)
     gen, decls = [], []
@@ -639,8 +644,8 @@ def main():
     ap.add_argument("--vector-bound", type=int, default=3)
     ap.add_argument("--unwind", type=int, default=6)
     ap.add_argument("--timeout", type=int, default=300)
-    ap.add_argument("--keep", help="spara C-program och testramar här")
-    ap.add_argument("--only", help="bara funktioner med detta namn")
+    ap.add_argument("--keep", help="keep the C programs and harnesses here")
+    ap.add_argument("--only", help="only functions of this name")
     opts = ap.parse_args()
     if shutil.which("esbmc") is None:
         print("esbmc not found")
@@ -678,8 +683,8 @@ def main():
 
 
 def generate(pork, src, cdir, vector_bound):
-    """Skriv C-programmen för src i cdir (pork --silver --keep-c); None, eller
-    varför det misslyckades."""
+    """Write the C programs of src into cdir (pork --silver --keep-c), and
+    record pork's verdicts in VERDICTS; None, or why it failed."""
     cmd = [pork, "--silver", "--no-silver-cache", "--no-std-trust", "--vector-bound", str(vector_bound),
            "--keep-c", str(cdir), "--silver-timeout=120", "--silver-eva=false", "--silver-fuzz-reach=false"]
     if src.with_suffix(".trust").exists():
@@ -695,10 +700,10 @@ def generate(pork, src, cdir, vector_bound):
 
 
 def generation_failure(p):
-    """Varför pork inte skrev några C-program, eller None. pork skriver
-    `pork: N functions: ...` sist och slutar med 0, eller 1 när en funktion
-    märkt pork::stone inte är det (STN-45); allt annat (pork 2, timeout,
-    systemd-run som inte når användarbussen) är ett fel, inte ett tomt urval."""
+    """Why pork wrote no C programs, or None. pork prints
+    `pork: N functions: ...` last and exits with 0, or 1 when a function
+    marked pork::stone is not (STN-45); anything else (pork 2, a timeout,
+    systemd-run without the user bus) is an error, not an empty selection."""
     if p.returncode in (0, 1) and re.search(r"^pork: \d+ functions?:", p.stdout, re.M):
         return None
     tail = " | ".join((p.stderr or p.stdout).strip().splitlines()[-3:])
@@ -706,9 +711,9 @@ def generation_failure(p):
 
 
 def compare_c_file(c_file, src, opts):
-    """(utfall, C++-namn, detalj) för ett C-program; utfall None när programmet
-    inte hör till en funktion (t.ex. självtest av förvillkor) eller --only
-    väljer bort den."""
+    """(outcome, C++ name, detail) for a C program; outcome None when the
+    program belongs to no function (a self-test of preconditions, say) or
+    --only leaves it out."""
     c_file, c_text, stubs = through_originals(c_file)
     harness, name, why = make_harness(c_file, src, c_text, stubs=stubs)
     if name is None or (opts.only and name != opts.only):
@@ -719,8 +724,8 @@ def compare_c_file(c_file, src, opts):
     hfile.write_text(harness)
     verdict, detail = run_esbmc(hfile, opts.unwind, opts.timeout)
     if verdict == "equal":
-        # Antagandena (pork:s kontroller, förvillkor) får inte stänga varje väg:
-        # då vore likheten tom. Slutet av main ska gå att nå.
+        # The assumptions (pork's checks, preconditions) must not close every
+        # path: the equality would be empty. The end of main must be reachable.
         rfile = c_file.with_suffix(".reach.cpp")
         rfile.write_text(make_harness(c_file, src, c_text, reach_end=True, stubs=stubs)[0])
         reached, _ = run_esbmc(rfile, opts.unwind, opts.timeout)
@@ -733,14 +738,14 @@ def compare_c_file(c_file, src, opts):
 
 
 def witness(c_file, src, c_text, opts, stubs=()):
-    """ESBMC:s motexempel som indata för check_native.py --replay: ett hexvärde
-    per indata i pork_harness, bitexakt (en andra körning, --no-slice, med
-    varje indata kopierat byte för byte), med den körningens detalj; annars
-    en text om varför inte."""
+    """ESBMC's counterexample as inputs for check_native.py --replay: one hex
+    value per input of pork_harness, bit-exact (a second run, --no-slice,
+    with each input copied byte for byte), with that run's detail; else a
+    text saying why not."""
     setup = HARNESS.search(c_text).group(1)
     inputs = [m.group(3) for m in NONDET_INPUT.finditer(setup)]
     if len(inputs) != len(re.findall(r"__VERIFIER_nondet_\w+\(", setup)):
-        return "inputs not of the form `T pork_aN = nondet();`"  # ordningen går inte att följa
+        return "inputs not of the form `T pork_aN = nondet();`"  # their order cannot be followed
     wfile = c_file.with_suffix(".witness.cpp")
     wfile.write_text(make_harness(c_file, src, c_text, raw=True, stubs=stubs)[0])
     outs = []
@@ -758,24 +763,25 @@ def witness(c_file, src, c_text, opts, stubs=()):
         if not found or not re.fullmatch(r"[\s\d,-]*", found[-1]):
             return f"no pork_raw_{name} in the trace"
         values.append("".join(f"{int(b) & 255:02x}" for b in found[-1].split(",") if b.strip()))
-    # Den här körningen kan ha valt ett annat motexempel än den första: dess
-    # värden hör till indata.
+    # This run may have chosen another counterexample than the first: its
+    # values go with the inputs.
     return ",".join(values), detail
 
 
 def _replay(c_file, src, c_text, opts, name, detail, stubs=()):
-    """Ett DIFFERENT från ESBMC körs om med gcc och g++ (check_native.py) på
-    samma indata: DIFFERENT när skillnaden finns kvar, crashed när originalet
-    fallerar där C-versionen klarar sig, unconfirmed när båda ger samma
-    (ESBMC:s std-modell eller testram), candidate när det inte gick att köra om."""
+    """A DIFFERENT from ESBMC is replayed with gcc and g++ (check_native.py)
+    on the same inputs: DIFFERENT when the difference remains, crashed when
+    the original fails where the C version passes, unconfirmed when both give
+    the same (ESBMC's std model or the harness), candidate when it could not
+    be replayed."""
     if shutil.which("gcc") is None or shutil.which("g++") is None:
         return "candidate", name, detail + "\n(no gcc/g++ to replay it)"
     found = witness(c_file, src, c_text, opts, stubs)
     if isinstance(found, str):
         return "candidate", name, detail + f"\n(no bit-exact inputs from ESBMC to replay: {found})"
     hexes, detail = found
-    sys.path.insert(0, str(Path(__file__).resolve().parent))  # python3 -I tar inte med skriptets katalog
-    import check_native  # här: check_native importerar den här filen
+    sys.path.insert(0, str(Path(__file__).resolve().parent))  # python3 -I leaves out the script's directory
+    import check_native  # here: check_native imports this file
     exe, _, why = check_native.build(c_file, src, c_text, contracts_of(src), stubs)
     if exe is None:
         return "candidate", name, detail + f"\ninput {hexes}\n(the replay does not build: {why})"
@@ -791,8 +797,8 @@ def _replay(c_file, src, c_text, opts, name, detail, stubs=()):
 
 
 def through_originals(c_file):
-    """C-programmet, eller en kopia (.contract.c) där kontraktsstubbarna
-    anropar originalet; (fil, text, stubbar)."""
+    """The C program, or a copy (.contract.c) whose contract stubs call the
+    original; (file, text, stubs)."""
     c_text = c_file.read_text()
     new_text, stubs = with_contracts(c_text)
     if not stubs:
@@ -802,14 +808,14 @@ def through_originals(c_file):
     return copy, new_text, stubs
 
 
-VERDICTS = {}  # C++-namn -> porks nivå (från genereringen), för judge_contracts
+VERDICTS = {}  # C++ name -> pork's level (from the generation), for judge_contracts
 
 
 def judge_contracts(verdict, name, detail, stubs, opts):
-    """Ett brutet kontrakt (originalets värde uppfyller inte eftervillkoret
-    eller invarianten som anroparen antog) är en skillnad bara om pork har
-    bevisat kontraktet (funktionen är silver): annars stämmer det med porks
-    besked, och utfallet är unproved-contract."""
+    """A broken contract (the original's value does not meet the
+    postcondition or invariant the caller assumed) is a difference only when
+    pork proves the contract (the function is silver); otherwise it agrees
+    with pork's verdict, and the outcome is unproved-contract."""
     m = re.search(r"pork-eq: the original breaks the contract of '([^']+)'", detail or "")
     if not m or verdict not in ("DIFFERENT", "unconfirmed", "candidate"):
         return verdict, name, detail
@@ -825,19 +831,19 @@ def contracts_of(src):
     return c if c.exists() else None
 
 
-# Utfall där ESBMC gav ett svar om likheten.
+# Outcomes in which ESBMC answered whether the two are equal.
 COMPARED = ("equal", "DIFFERENT", "unconfirmed", "candidate", "crashed", "unproved-contract", "bounded")
 
 
 def summary(counts):
-    """Sammanfattningen: antalet jämförda (ESBMC gav ett svar om likheten) först."""
+    """The summary: the number compared first."""
     compared = sum(counts.get(k, 0) for k in COMPARED)
     return f"summary: compared {compared}" + "".join(f", {k} {v}" for k, v in sorted(counts.items()))
 
 
 def exit_status(counts):
-    """1 vid en skillnad som körningen bekräftar (eller inte kunde pröva),
-    2 när genereringen misslyckades eller ingenting jämfördes."""
+    """1 on a difference the run confirms (or could not try), 2 when the
+    generation failed or nothing was compared."""
     if counts.get("DIFFERENT") or counts.get("candidate") or counts.get("crashed"):
         return 1
     if counts.get("error") or not sum(counts.get(k, 0) for k in COMPARED):
