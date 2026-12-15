@@ -686,7 +686,7 @@ std::vector<LoanChecker::Operand> LoanChecker::operands(const CallExpr* c, const
         sm_.isInSystemHeader(fd->getLocation()) &&
         (fd->getQualifiedNameAsString() == "std::print" || fd->getQualifiedNameAsString() == "std::println" ||
          fd->getQualifiedNameAsString() == "fmt::print" || fd->getQualifiedNameAsString() == "fmt::println" ||
-         (fd->getName() == "fprintf" && standardFile(c->getArg(0)))))
+         (fd->getIdentifier() != nullptr && fd->getName() == "fprintf" && standardFile(c->getArg(0)))))
       continue;
     // std::cout, std::cerr, std::clog or std::cin for a stream
     // parameter is no place in the program's data either.
