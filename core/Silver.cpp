@@ -676,6 +676,13 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
       if (job.unrolled || c != job.parts.front())
         v.assumptions.insert(c->searchAssumptions.begin(), c->searchAssumptions.end());
     }
+    // SLV-128: a size assumption the root names by its parameters
+    // (`std::span size <= 16 for 'src'`) stands for the same one without
+    // names that a called function brings.
+    std::erase_if(v.assumptions, [&](const std::string& a) {
+      auto named = v.assumptions.lower_bound(a + " for '");
+      return named != v.assumptions.end() && named->starts_with(a + " for '");
+    });
   };
   const std::string neverHold =
       "preconditions can never hold (PORK_PRE, leading asserts and invariants contradict each other)";

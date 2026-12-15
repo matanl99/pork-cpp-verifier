@@ -1696,6 +1696,12 @@ bound), 0 not-stone`. The level is still silver; the bound is a fact about the p
 a level between Bronze and Silver. A function whose bounded type is only a
 local vector, or whose precondition pins a size below the bound, is also
 said to be bounded: pork does not tell those apart.
+When parameters of the function of one type (std::span, std::string_view)
+have different size assumptions, each shall name its parameters after
+it, `std::span size <= 16 for 'src', std::span size <= PTRDIFF_MAX /
+element size for 'dst'` (more than one joined with `and`), so that the
+reader sees which input the bound is on; the same assumption without
+names that a called function brings is then left out.
 
 SLV-129  Writable spans
 A std::span<T> or std::span<T, N> (elements that may be written) shall be

@@ -102,6 +102,9 @@ std::expected<CFunction, std::string> Translator::run() {
     harnessArgs.push_back(selfIsPointer() ? "&self" : "self");
   }
   std::vector<std::size_t> paramHarness;  // where each parameter's part of the harness starts
+  // SLV-128: the size assumption of each span or view parameter, with its
+  // name, so that two of one type with different bounds can be told apart.
+  std::vector<std::pair<std::string, std::string>> paramSizes;
   for (unsigned i = 0; i < fd_.getNumParams(); ++i) {
     paramHarness.push_back(harness.size());
     const ParmVarDecl* p = fd_.getParamDecl(i);
@@ -192,12 +195,15 @@ std::expected<CFunction, std::string> Translator::run() {
                    ".data = (" + ect + " *)malloc(" + h + ".size * sizeof(" + ect + "));\n  __CPROVER_assume(" + h +
                    ".data != 0);\n#endif\n";
         out_.assumptions.insert("std::span size <= PTRDIFF_MAX / element size");
+        paramSizes.emplace_back("std::span size <= PTRDIFF_MAX / element size", p->getNameAsString());
       }
       // SLV-67: en span med fast storlek har exakt N element (inget antagande);
       // en dynamisk span redovisas som span, inte vektor.
       if (!extent && !anySize) {
-        out_.assumptions.insert(std::string(view != nullptr ? "std::string_view" : "std::span") + " size <= " +
-                                std::to_string(options_.vectorBound));
+        std::string size =
+            std::string(view != nullptr ? "std::string_view" : "std::span") + " size <= " + std::to_string(options_.vectorBound);
+        out_.assumptions.insert(size);
+        paramSizes.emplace_back(size, p->getNameAsString());
         out_.bounded = true;
         otherBound_ = true;
       }
@@ -234,6 +240,7 @@ std::expected<CFunction, std::string> Translator::run() {
   std::vector<const LambdaExpr*> posts;
   std::vector<const Expr*> unchanged;  // PORK_UNCHANGED (SLV-49)
   std::string rest;
+  nameParameterSizes(paramSizes);
   // Testramen är klar; gränser efter det gäller kropp och kontrakt.
   out_.harnessBounded = inputBounds_ > 0;
   const unsigned harnessBounds = inputBounds_;
@@ -1441,6 +1448,21 @@ Text Translator::assocCall(const CallExpr& c, const CXXMethodDecl& md, const Exp
            "); })";
   }
   return fail(n + "::" + member + " (not translated yet)");
+}
+
+void Translator::nameParameterSizes(const std::vector<std::pair<std::string, std::string>>& sizes) {
+  auto typeOf = [](const std::string& a) { return a.substr(0, a.find(" size <= ")); };
+  std::map<std::string, std::set<std::string>> bounds;  // type -> its different assumptions
+  for (const auto& [a, name] : sizes) bounds[typeOf(a)].insert(a);
+  std::map<std::string, std::vector<std::string>> names;  // assumption -> its parameters
+  for (const auto& [a, name] : sizes)
+    if (bounds[typeOf(a)].size() > 1 && !name.empty()) names[a].push_back("'" + name + "'");
+  for (const auto& [a, ps] : names) {
+    out_.assumptions.erase(a);
+    std::string list;
+    for (const std::string& n : ps) list += (list.empty() ? "" : " and ") + n;
+    out_.assumptions.insert(a + " for " + list);
+  }
 }
 
 }  // namespace pork::ctranslate

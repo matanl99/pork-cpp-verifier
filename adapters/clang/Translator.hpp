@@ -641,6 +641,10 @@ class Translator {
   Text floatLiteral(const llvm::APFloat& v, QualType t);
   Text constant(const APValue& v, QualType t);
   std::string varName(const VarDecl& vd, unsigned index = 0);
+  // SLV-128: when parameters of one type have different size assumptions
+  // (`std::span size <= 16` and `std::span size <= PTRDIFF_MAX / element
+  // size`), each names its parameters: `std::span size <= 16 for 'src'`.
+  void nameParameterSizes(const std::vector<std::pair<std::string, std::string>>& sizes);
 
   std::string selfValue() const { return selfIsPointer() ? "(*self)" : "self"; }
   std::string selfPointer() const { return selfIsPointer() ? "self" : "&self"; }
