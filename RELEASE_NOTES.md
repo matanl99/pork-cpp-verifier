@@ -5,6 +5,28 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ## Unreleased
 
+- In its own body, a function sees the target of an observing pointer
+  field as distinct from its reference parameters and `*this`, as for a
+  context reference: `b.Add()` writing through `b`'s pointer field no
+  longer invalidates a read of `v[0]` (STN-172).
+- An object built by a constructor of the project holds what the
+  constructor's summary stores in `*this`, not every part of every
+  argument; changing a scalar field that is not an owning pointer frees
+  nothing (STN-93, STN-193).
+- Silver translates a derived object passed as a non-const base in a call
+  (`take_mut(d)`, `d.bump()` with a base member function); a polymorphic
+  base stays untranslated (SLV-46).
+- Silver translates `std::string_view s{p}` with `p` a `const char*`: p
+  must not be null and its characters up to the first `'\0'` must be in
+  its object (SLV-45).
+- Silver translates a view into a local const reference to a call's
+  result (`const std::string& r = shorter(a, b); std::string_view v = r;`)
+  when the copy lives as long as the view (SLV-45).
+- Bronze follows a `const T*` returned by a function of the program to the
+  objects it may point into, so `pass = as_pass(b)` no longer gives "not
+  computed", and an unused first value is reported (BRZ-2).
+- Silver translates `s.replace(..., t.c_str())` and
+  `s.replace(..., t.data(), n)` with `n <= t.size() + 1` (SLV-82).
 - `assert(o)` on a class with a conversion to bool (`std::optional`,
   `std::unique_ptr` or an own type) is a precondition and a check in
   Silver like any other condition; it used to end in "prover failed"
