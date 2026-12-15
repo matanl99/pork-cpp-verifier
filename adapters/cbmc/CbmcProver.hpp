@@ -88,7 +88,12 @@ class CbmcProver : public IProver {
     std::string crash;
     std::string detail{};  // de sista raderna på stderr, för felmeddelanden
   };
-  Attempt attempt(const std::string& program, const std::string& sourcePath, bool solver);
+  // SLV-144: objectBits != 0 gives cbmc --object-bits objectBits (more
+  // addressed objects; the same checks).
+  Attempt attempt(const std::string& program, const std::string& sourcePath, bool solver, unsigned objectBits = 0);
+  // attempt, and once more with more object bits when cbmc answers that
+  // the program has too many addressed objects.
+  Attempt attemptAll(const std::string& program, const std::string& sourcePath, bool solver);
   bool externalSolver() const;
 
   Options options_;

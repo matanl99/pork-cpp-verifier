@@ -1786,6 +1786,17 @@ otherwise of the full proof. A reason that is not a finding (a time
 limit, a comparator, a contract) has no list. The default,
 --silver-findings=first, writes the verdict line alone.
 
+SLV-144  Room for more objects in the proof
+cbmc splits a pointer into an object number and an offset, and by default
+leaves room for 256 objects. A loop that the prover unrolls many rounds and
+that takes the address of a local in every round (a memcpy between a word
+and a local array of its bytes, in a function called in the loop) can need
+more, and cbmc then stops without an answer ("too many addressed objects").
+Silver shall then prove the same program once more with room for 4096
+objects (`--object-bits 12`). The checks are the same; only the room for
+objects grows, with 52 bits left for the offset. The verdict is that of
+the second proof.
+
 SLV-143  A tip: a postcondition that says too little  [test: Silver.PostTipWhenTheCalleesBodyProves, Silver.NoPostTipWhenTheBodyDoesNotProveEither]
 A caller of a function with PORK_POST or PORK_UNCHANGED is proved with its
 contract in place of its body (SLV-18). When the reported finding of such a proof is any

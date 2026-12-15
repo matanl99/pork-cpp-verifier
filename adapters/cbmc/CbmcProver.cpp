@@ -196,12 +196,12 @@ ProofResult CbmcProver::prove(const std::string& program) {
     notes_.erase(program);
   }
   bool solver = options_.solver != "minisat" && !options_.solver.empty();
-  Attempt first = attempt(program, source.path.str().str(), solver);
+  Attempt first = attemptAll(program, source.path.str().str(), solver);
   if (first.crash.empty()) return std::move(first.result);
   // Lösaren (eller cbmc) kraschade. Svaret gäller inte; med en annan
   // lösare än minisat prövas samma program med cbmc:s inbyggda minisat.
   if (!solver) return std::unexpected(ProverError{first.crash + (first.detail.empty() ? "" : ": " + first.detail)});
-  Attempt second = attempt(program, source.path.str().str(), false);
+  Attempt second = attemptAll(program, source.path.str().str(), false);
   if (!second.crash.empty() || !second.result)
     return std::unexpected(ProverError{first.crash + (first.detail.empty() ? "" : ": " + first.detail) +
                                            "; with minisat: " +
@@ -216,7 +216,26 @@ ProofResult CbmcProver::prove(const std::string& program) {
   return std::move(second.result);
 }
 
-CbmcProver::Attempt CbmcProver::attempt(const std::string& program, const std::string& sourcePath, bool solver) {
+// SLV-144: cbmc splits a pointer into an object number and an offset, with
+// 8 bits for the object number unless told otherwise. A loop unrolled many
+// rounds that takes the address of a local in every round (a memcpy into a
+// local array) gets more than 256 objects, and cbmc stops without an answer.
+// The same program is then proved once more with 12 bits (4096 objects, 52
+// bits of offset): the same checks, only room for more objects.
+namespace {
+constexpr std::string_view kTooManyObjects = "too many addressed objects";
+constexpr unsigned kMoreObjectBits = 12;
+}  // namespace
+
+CbmcProver::Attempt CbmcProver::attemptAll(const std::string& program, const std::string& sourcePath, bool solver) {
+  Attempt a = attempt(program, sourcePath, solver);
+  if (a.crash.empty() && !a.result && a.result.error().message.find(kTooManyObjects) != std::string::npos)
+    return attempt(program, sourcePath, solver, kMoreObjectBits);
+  return a;
+}
+
+CbmcProver::Attempt CbmcProver::attempt(const std::string& program, const std::string& sourcePath, bool solver,
+                                        unsigned objectBits) {
   auto cbmc = llvm::sys::findProgramByName(options_.cbmc);
   if (!cbmc) return {std::unexpected(ProverError{"cbmc not found (" + options_.cbmc + ")"}), ""};
   TempFile output, errors;
@@ -263,6 +282,11 @@ CbmcProver::Attempt CbmcProver::attempt(const std::string& program, const std::s
     args.push_back(options_.hunt != 0 && std::string_view(a) == "--unwinding-assertions" ? "--no-unwinding-assertions"
                                                                                        : a);
   args.push_back(rounds);
+  std::string bits = std::to_string(objectBits);
+  if (objectBits != 0) {
+    args.push_back("--object-bits");
+    args.push_back(bits);
+  }
   if (options_.strict) args.push_back("--unsigned-overflow-check");
   if (options_.counterexample) args.push_back("--trace");
   if (wrapped) {
