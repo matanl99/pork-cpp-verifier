@@ -6,8 +6,8 @@
 // the step as parts and the input a std::vector taken by reference and used in
 // place. The loop is proved by induction (here with --unwind=3, so an
 // unrolled loop would stop at the bound), the step in model B. The same step
-// with the input as a span keeps the bound: a span passed whole has at most
-// --vector-bound elements.
+// with the input as a std::span<const T> of integers used in place is proved
+// for every size too: such a span has model B as well (SLV-130).
 
 // std-trust: builtin
 #include <cstddef>
@@ -51,9 +51,9 @@ bool mirror(const std::vector<Byte>& src, std::span<Byte> dst, Grid g) {
     return true;
 }
 
-// The input as a span: the step reads it anywhere, so it keeps the bound.
-// rules: SLV-128
-// expect: silver: assuming std::span size <= 16
+// The input as a span of integers, read anywhere in place: model B, any size.
+// rules: SLV-128, SLV-130
+// expect: silver: assuming std::span size <= PTRDIFF_MAX / element size
 bool mirror_byte_span(std::size_t k, std::span<const Byte> src, std::span<Byte, 1> out, Grid g) {
     PORK_PRE(g.width > 0 && g.width <= kSide && g.height <= kSide);
     PORK_POST(bool, true);
@@ -66,9 +66,9 @@ bool mirror_byte_span(std::size_t k, std::span<const Byte> src, std::span<Byte, 
     return true;
 }
 
-// The loop is still proved by induction; the bound comes from the step.
-// rules: SLV-125, SLV-128
-// expect: silver: assuming std::span size <= 16
+// The loop is proved by induction, the step for any size.
+// rules: SLV-125, SLV-128, SLV-130
+// expect: silver: assuming std::span size <= PTRDIFF_MAX / element size
 bool mirror_span(std::span<const Byte> src, std::span<Byte> dst, Grid g) {
     PORK_PRE(g.width > 0 && g.width <= kSide && g.height <= kSide);
     for (std::size_t k = 0; k + 1 <= dst.size(); k += 1)

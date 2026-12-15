@@ -67,7 +67,7 @@ std::size_t count_both(const Count& c, const std::vector<int>& v) {
 bool same(const std::string& a, const std::string& b) { return a == b && !(a != b); }
 
 // rules: SLV-1
-// expect: silver: assuming std::span size <= 16
+// expect: silver: assuming std::span size <= PTRDIFF_MAX / element size
 std::size_t smaller(std::span<const int> s, const Count& c) {
     return s.size() < c ? s.size() : std::size_t{c};
 }
