@@ -19,6 +19,13 @@ type std::vector
 std::vector::*
 type std::array
 std::array::*
+# STN-195, [inplace.vector]: a sequence with a fixed capacity N, its elements
+# inside the object. The loan model treats it as an owner and gives it the
+# rules of std::vector (every change may move the elements). push_back past
+# N throws std::bad_alloc; try_push_back and try_emplace_back return
+# std::optional<T&>, which is not a value type, so they are not reached.
+type std::inplace_vector
+std::inplace_vector::*
 type std::optional
 std::optional::*
 type std::variant

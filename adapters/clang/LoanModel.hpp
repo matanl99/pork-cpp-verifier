@@ -263,9 +263,16 @@ inline bool stdFlatContainer(const CXXRecordDecl* rd) {
           n == "_Flat_set_impl" || n == "_Flat_map_impl") &&
          inStd(*p) && p->getASTContext().getSourceManager().isInSystemHeader(p->getLocation());
 }
+// [inplace.vector]: std::inplace_vector owns its elements, kept inside the
+// object itself, but clang does not mark it [[gsl::Owner]].
+inline bool stdInplaceVector(const CXXRecordDecl* rd) {
+  const CXXRecordDecl* p = patternOf(rd);
+  return p->getName() == "inplace_vector" && inStd(*p) &&
+         p->getASTContext().getSourceManager().isInSystemHeader(p->getLocation());
+}
 inline bool isGslOwner(const CXXRecordDecl* rd) {
   return rd->hasAttr<OwnerAttr>() || patternOf(rd)->hasAttr<OwnerAttr>() || stdValarray(rd) || stdSharedPtr(rd) ||
-         stdFlatContainer(rd);
+         stdFlatContainer(rd) || stdInplaceVector(rd);
 }
 // [flat.map.overview]: flat_map's iterator (libstdc++:
 // _Flat_map_impl::_Iterator) is a position in the map, as a std::map

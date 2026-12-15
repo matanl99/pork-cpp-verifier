@@ -2824,6 +2824,21 @@ before (`|| defined(__GNUC__)` still rejects). `_MSC_VER` in any other form
 (a version test `_MSC_VER >= 1900`, a negation, a conjunction, beside
 `_WIN64` without `_WIN32`) stays a condition on the compiler.
 
+STN-195  std::inplace_vector  [allows]
+std::inplace_vector<T, N> (C++26, [inplace.vector]) is a trusted value type
+when T is one (STN-4): a sequence of at most N elements kept inside the
+object, with deep const as std::vector. The loan model shall treat it as an
+owner with the rules of std::vector: a loan of an element ends at every
+change of the container (push_back, insert, erase, pop_back, clear, resize,
+assign, swap, a move), also where the standard keeps it valid (push_back
+moves nothing), so the model stays cautious. Unlike std::vector, swap and a
+move do not carry the elements to the other object; since both are changes
+of both operands, no loan follows them either. Range-for goes over it as
+over std::vector. An index or a push_back past N is not checked by Stone:
+`v[i]` assumes `i < size()`, and push_back past N throws std::bad_alloc.
+try_push_back and try_emplace_back return std::optional<T&>, which is not a
+value type, and are rejected.
+
 STN-182  Macros that are the same in every branch  [allows]
 A macro defined under a condition on the compiler (STN-131) does not reject
 a function that uses it when every definition of the macro gives the same
