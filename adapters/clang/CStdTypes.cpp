@@ -163,8 +163,29 @@ bool forwardList(QualType t) {
 const ClassTemplateSpecializationDecl* listSpec(QualType t) {
   return listSpec(t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
 }
+// SLV-147: std::inplace_vector<T, N> with N > 0 ([inplace.vector]). It shares
+// the model of a sequence, with data[min(N, PORK_CAP)]: growing past N
+// writes past the array, which the prover reports wherever the model grows.
+const ClassTemplateSpecializationDecl* inplaceVectorSpec(const CXXRecordDecl* rd) {
+  const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(rd);
+  if (spec == nullptr || spec->getSpecializedTemplate()->getQualifiedNameAsString() != "std::inplace_vector")
+    return nullptr;
+  return spec;
+}
+const ClassTemplateSpecializationDecl* inplaceVectorSpec(QualType t) {
+  return inplaceVectorSpec(t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
+}
+std::optional<std::uint64_t> inplaceCapacity(const ClassTemplateSpecializationDecl& spec) {
+  if (inplaceVectorSpec(&spec) == nullptr) return std::nullopt;
+  const TemplateArgumentList& args = spec.getTemplateArgs();
+  if (args.size() != 2 || args[1].getKind() != TemplateArgument::Integral) return std::nullopt;
+  const llvm::APSInt& n = args[1].getAsIntegral();
+  if (n.getActiveBits() > 63) return std::nullopt;
+  return n.getZExtValue();
+}
 const ClassTemplateSpecializationDecl* sequenceSpec(const CXXRecordDecl* rd) {
   if (const auto* v = vectorSpec(rd)) return v;
+  if (const auto* iv = inplaceVectorSpec(rd)) return iv;
   if (const auto* d = dequeSpec(rd)) return d;
   if (const auto* l = listSpec(rd)) return l;
   return stringSpec(rd);
@@ -257,6 +278,7 @@ std::string sequenceName(const ClassTemplateSpecializationDecl& spec) {
     return "std::list";
   if (n == "std::forward_list" || n == "std::_Fwd_list_iterator" || n == "std::_Fwd_list_const_iterator")
     return "std::forward_list";
+  if (n == "std::inplace_vector") return "std::inplace_vector";
   return n == "std::deque" || n == "std::_Deque_iterator" ? "std::deque" : "std::vector";
 }
 

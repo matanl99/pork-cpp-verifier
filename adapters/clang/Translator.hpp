@@ -415,6 +415,10 @@ class Translator {
 
   // In TranslatorVectors.cpp: std::vector, strings, span.
   std::string inputBound(bool modelBVector = false);
+  static std::string seqArray(const ClassTemplateSpecializationDecl& spec);
+  std::string seqLimit(const ClassTemplateSpecializationDecl& spec) const;
+  std::string inplaceGrow(const ClassTemplateSpecializationDecl& spec, const std::string& cond,
+                          const std::string& member);
   static bool modelBVector(const ClassTemplateSpecializationDecl& spec);
   bool mentionsVector(QualType t, int depth = 0) const;
   const ParmVarDecl* modelBParam(const Expr* e) const;
@@ -503,7 +507,10 @@ class Translator {
   Text priorityQueueCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first,
                          const ClassTemplateSpecializationDecl& spec);
   Text vectorCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first,
-                  const ClassTemplateSpecializationDecl& spec);
+                  const ClassTemplateSpecializationDecl& spec, const std::string* as = nullptr);
+  // SLV-147: std::inplace_vector: its capacity checked before the sequence model.
+  Text inplaceCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first,
+                   const ClassTemplateSpecializationDecl& spec, std::uint64_t cap);
   Text postText(const std::vector<const LambdaExpr*>& posts, const std::string& result);
   Text variantStruct(const ClassTemplateSpecializationDecl& spec);
   std::expected<std::size_t, std::string> altIndex(const ClassTemplateSpecializationDecl& spec, QualType t);

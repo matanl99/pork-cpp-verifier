@@ -1780,6 +1780,23 @@ and no tip is given when the preconditions are only inherited ones. A
 comparison whose operands are signed is not tried: there the addition's
 overflow is a finding of its own.
 
+SLV-147  std::inplace_vector
+std::inplace_vector<T, N> (C++26, N > 0) shall be translated with the model
+of a sequence (SLV-85) and the operations it shares with std::vector, with
+the same meaning and checks, and its data array shall have min(N, N_model +
+G) elements. An input has at most min(N, --vector-bound) elements; with N
+<= --vector-bound that covers every value, so it adds no size bound to the
+verdict. Past N, push_back, emplace_back, insert, resize, assign,
+the constructors and reserve throw std::bad_alloc ([inplace.vector.cons],
+[inplace.vector.modifiers], [inplace.vector.capacity]); each is a finding
+(`std::inplace_vector::push_back throws std::bad_alloc: size() ==
+capacity()`), and unchecked_push_back and unchecked_emplace_back past N
+break their precondition (`precondition of
+'std::inplace_vector::unchecked_push_back': size() < capacity()`). Any other
+way the model grows past N writes past the data array, which the prover
+reports too. capacity() and max_size() are N. try_push_back and
+try_emplace_back (std::optional<T&>), and N == 0, are not translated yet.
+
 SLV-146  std::unique_ptr<T[]>
 std::unique_ptr<T[]> (with std::default_delete, elements that run no
 destructor) shall be `{has, size, data[N + G]}`: the number of elements,

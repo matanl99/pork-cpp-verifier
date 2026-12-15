@@ -657,7 +657,7 @@ std::optional<std::string> Translator::sameValue(QualType t, const std::string& 
     std::string k = "pork_q" + std::to_string(++loops_);
     auto v = sameValue(optionalValue(*spec), a + ".data[" + k + "]", b + ".data[" + k + "]", compare);
     if (!v) return std::nullopt;
-    return "(" + a + ".size == " + b + ".size && " + forAll(k, compare ? a + ".size" : bound(), *v) + ")";
+    return "(" + a + ".size == " + b + ".size && " + forAll(k, compare ? a + ".size" : seqLimit(*spec), *v) + ")";
   }
   if (sm_.isInSystemHeader(rd->getLocation())) return std::nullopt;
   std::string out = "1";
@@ -695,7 +695,7 @@ bool Translator::oracleLeaves(QualType t, const std::string& path, const std::st
                         inner))
         return false;
       for (OracleLeaf& l : inner)
-        out.push_back({l.path, forAll(k, bound(), l.assume), forAll(k, a + ".size", l.compare), output});
+        out.push_back({l.path, forAll(k, seqLimit(*spec), l.assume), forAll(k, a + ".size", l.compare), output});
       return true;
     }
     if (sm_.isInSystemHeader(rd->getLocation())) return false;

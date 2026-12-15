@@ -483,11 +483,52 @@ Text Translator::priorityQueueCall(const CallExpr& c, const CXXMethodDecl& md, c
          o + ".size] = " + x + ", " + o + ".size = " + o + ".size + 1)";
 }
 
+// SLV-147, [inplace.vector.modifiers], [inplace.vector.capacity]: past its
+// capacity N, push_back, emplace_back, insert, resize and assign throw
+// std::bad_alloc (reserve too, a static member: see the call), and unchecked_push_back and unchecked_emplace_back
+// have the precondition size() < N. The common forms are checked here with
+// that text, and the path ends there (the model would write past data[N]);
+// every other way the model grows writes past data[N], which the prover
+// reports too.
+Text Translator::inplaceCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first,
+                             const ClassTemplateSpecializationDecl& spec, std::uint64_t cap) {
+  const std::string q = "std::inplace_vector";
+  const std::string member = memberName(md);
+  const std::string n = std::to_string(cap) + "ul";
+  const unsigned nargs = c.getNumArgs() - first;
+  if (member.starts_with("try_")) return fail(q + "::" + member + " (not translated yet)");
+  if (member == "operator=" && nargs == 1 &&
+      !ctx_.hasSameType(c.getArg(first)->getType().getNonReferenceType().getUnqualifiedType().getCanonicalType(),
+                        ctx_.getCanonicalTagType(&spec)))
+    return fail(q + "::operator= from another type (not translated yet)");
+  const bool unchecked = member.starts_with("unchecked_");
+  const std::string as = unchecked ? member.substr(std::string("unchecked_").size()) : member;
+  std::string guard;
+  if (isPath(object) && (as == "push_back" || as == "emplace_back")) {
+    TRY(o, objectExpr(object));
+    std::string why = unchecked ? "precondition of '" + q + "::" + member + "': size() < capacity()"
+                                : q + "::" + member + " throws std::bad_alloc: size() == capacity()";
+    guard = "__CPROVER_assert(" + o + ".size < " + n + ", " + quoted(why) + "), __CPROVER_assume(" + o + ".size < " + n + ")";
+  } else if (isPath(object) && nargs >= 1 && (as == "resize" || as == "assign") &&
+             c.getArg(first)->getType()->isIntegerType() && !c.getArg(first)->HasSideEffects(ctx_)) {
+    TRY(k, expr(c.getArg(first)));
+    guard = "__CPROVER_assert((unsigned long)(" + k + ") <= " + n + ", " +
+            quoted(q + "::" + member + " throws std::bad_alloc: n > capacity()") + "), __CPROVER_assume((unsigned long)(" +
+            k + ") <= " + n + ")";
+  }
+  TRY(r, vectorCall(c, md, object, first, spec, &as));
+  if (guard.empty()) return r;
+  if (as == "emplace_back") return "(*(" + guard + ", &" + r + "))";  // the new element, an lvalue
+  return "(" + guard + ", " + r + ")";
+}
+
 Text Translator::vectorCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first,
-                const ClassTemplateSpecializationDecl& spec) {
+                const ClassTemplateSpecializationDecl& spec, const std::string* as) {
+  if (as == nullptr)
+    if (auto cap = inplaceCapacity(spec)) return inplaceCall(c, md, object, first, spec, *cap);
   TRY(name, cType(ctx_.getCanonicalTagType(&spec)));
   std::string h = optionalHelper(name);
-  std::string member = memberName(md);
+  std::string member = as != nullptr ? *as : memberName(md);
   const std::string seq = sequenceName(spec);
   if (isThis(object)) return fail(seq + " as 'this'");
   TRY(o, objectExpr(object));

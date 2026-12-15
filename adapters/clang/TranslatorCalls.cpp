@@ -568,12 +568,30 @@ Text Translator::call(const CallExpr& c) {
   if (const auto* md = dyn_cast<CXXMethodDecl>(callee); md != nullptr && isDispatch(c, *md, object))
     return dispatchCall(c, *md, first);
 
+  // SLV-147: capacity(), max_size(), reserve(n) and shrink_to_fit() of a
+  // std::inplace_vector are static members ([inplace.vector.overview]).
+  if (const auto* md = dyn_cast<CXXMethodDecl>(callee); md != nullptr && md->isStatic())
+    if (const auto* spec = inplaceVectorSpec(md->getParent()))
+      if (auto cap = inplaceCapacity(*spec)) {
+        const std::string m = memberName(*md);
+        const std::string n = std::to_string(*cap) + "ul";
+        const unsigned nargs = c.getNumArgs() - first;
+        if ((m == "capacity" || m == "max_size") && nargs == 0) return "(" + n + ")";
+        if (m == "shrink_to_fit" && nargs == 0) return std::string("((void)0)");
+        if (m == "reserve" && nargs == 1) {
+          TRY(k, expr(c.getArg(first)));
+          return "({ unsigned long pork_ivr = (unsigned long)(" + k + "); __CPROVER_assert(pork_ivr <= " + n + ", " +
+                 quoted("std::inplace_vector::reserve throws std::bad_alloc: n > capacity()") +
+                 "); __CPROVER_assume(pork_ivr <= " + n + "); (void)pork_ivr; })";
+        }
+        return fail("std::inplace_vector::" + m + " (not translated yet)");
+      }
   if (const auto* md = dyn_cast<CXXMethodDecl>(callee); md != nullptr && md->isInstance()) {
     // SLV-121: the index of a bounds-checked operator[] or at().
     if (std::string m = memberName(*md); (m == "operator[]" || m == "at") && c.getNumArgs() == first + 1) {
       QualType owner = ctx_.getCanonicalTagType(md->getParent());
       if (stdArraySpec(owner) != nullptr || vectorSpec(md->getParent()) != nullptr ||
-          dequeSpec(md->getParent()) != nullptr || stringSpec(md->getParent()) != nullptr ||
+          inplaceVectorSpec(md->getParent()) != nullptr || dequeSpec(md->getParent()) != nullptr || stringSpec(md->getParent()) != nullptr ||
           silverSpanSpec(owner) != nullptr || viewSpec(owner) != nullptr)
         if (const auto* ic = dyn_cast<ImplicitCastExpr>(c.getArg(first)->IgnoreParens()))
           checkedIndex_.insert(ic);
@@ -598,6 +616,8 @@ Text Translator::call(const CallExpr& c) {
     if (const auto* spec = stringSpec(md->getParent()))
       return stringCall(c, *md, object, first, *spec);
     if (const auto* spec = vectorSpec(md->getParent()))
+      return vectorCall(c, *md, object, first, *spec);
+    if (const auto* spec = inplaceVectorSpec(md->getParent()))  // SLV-147
       return vectorCall(c, *md, object, first, *spec);
     if (const auto* spec = dequeSpec(md->getParent()))
       return vectorCall(c, *md, object, first, *spec);

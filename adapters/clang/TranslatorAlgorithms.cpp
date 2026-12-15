@@ -335,8 +335,9 @@ std::expected<Translator::Iter, std::string> Translator::seqEdit(const CXXMember
     // Värdet först: x kan vara ett element i behållaren ([sequence.reqmts]).
     return Iter{object, "({ " + ct + " " + x + " = " + v + "; unsigned long " + f + " = " + a.index +
                             "; __CPROVER_assert(" + cond + ", " +
-                            quoted("precondition of '" + seq + "::insert': pos in [begin(), end()]") +
-                            "); __CPROVER_assert(" + o + ".size < " + bound() + ", " +
+                            quoted("precondition of '" + seq + "::insert': pos in [begin(), end()]") + "); " +
+                            inplaceGrow(*spec, o + ".size < ", member) + "__CPROVER_assert(" + o + ".size < " +
+                            bound() + ", " +
                             quoted(vectorGrowMessage(seq)) + "); if (" + cond + " && " + o + ".size < " + bound() +
                             ") { for (unsigned long " + i + " = " + bound() + " - 1; " + i + " > 0; --" + i + ") if (" + i +
                             " > " + f + " && " + i + " <= " + o + ".size) " + o + ".data[" + i + "] = " + o + ".data[" +
@@ -441,12 +442,26 @@ std::expected<std::string, std::string> Translator::rangeInsert(const std::strin
   return std::string("({ " + decl + "unsigned long " + f + " = " + pos + "; unsigned long " + l +
                           " = " + from + "; unsigned long " + x + " = " + to + "; __CPROVER_assert(" + f + " <= " + o +
                           ".size, " + quoted("precondition of '" + seq + "::insert': pos in [begin(), end()]") +
-                          "); " + range + "__CPROVER_assert(" + l + " > " + x + " || " + o + ".size + " + n + " <= " +
+                          "); " + range + inplaceGrow(spec, l + " > " + x + " || " + o + ".size + " + n + " <= ", member) +
+                          "__CPROVER_assert(" + l + " > " + x + " || " + o + ".size + " + n + " <= " +
                           bound() + ", " + quoted(vectorGrowMessage(seq)) + "); if (" + ok + ") { for (unsigned long " +
                           i + " = " + o + ".size; " + i + " > " + f + "; --" + i + ") " + o + ".data[" + i + " - 1 + " +
                           n + "] = " + o + ".data[" + i + " - 1]; for (unsigned long " + i + " = 0; " + i + " < " + n +
                           "; ++" + i + ") " + o + ".data[" + f + " + " + i + "] = (" + et + ")" + data + "[" + l + " + " + i +
                           "]; " + o + ".size = " + o + ".size + " + n + "; } " + f + "; })");
+}
+
+// SLV-147: for a std::inplace_vector, the check `cond N` (cond ends in a
+// comparison with its capacity N) that the insertion fits: past N it throws
+// std::bad_alloc, and the path ends there. Empty for other sequences.
+std::string Translator::inplaceGrow(const ClassTemplateSpecializationDecl& spec, const std::string& cond,
+                                    const std::string& member) {
+  auto cap = inplaceCapacity(spec);
+  if (!cap) return "";
+  const std::string c = cond + std::to_string(*cap) + "ul";
+  return "__CPROVER_assert(" + c + ", " +
+         quoted("std::inplace_vector::" + member + " throws std::bad_alloc: more than capacity() elements") +
+         "); __CPROVER_assume(" + c + "); ";
 }
 
 std::expected<Translator::AlgoRange, std::string> Translator::algoRange(const std::string& n, const Expr* x, const Expr* y, bool scalar) {
@@ -1446,9 +1461,18 @@ std::string Translator::assumeValid(QualType t, const std::string& path) {
   if (const auto* spec = sequenceSpec(dyn_cast_or_null<CXXRecordDecl>(tag))) {
     std::string k = "pork_k" + std::to_string(++loops_);
     std::string inner = assumeValid(optionalValue(*spec), path + ".data[" + k + "]");
-    std::string out = "  __CPROVER_assume(" + path + ".size <= " + inputBound() + ");\n";
+    // SLV-147: an inplace_vector<T, N> has at most N elements; with N <=
+    // --vector-bound that is no bound of the model.
+    std::string most;
+    if (auto n = inplaceCapacity(*spec); n && *n <= options_.vectorBound) {
+      most = std::to_string(*n) + "ul";
+    } else {
+      most = inputBound();
+      if (n) most = "(" + most + " < " + std::to_string(*n) + "ul ? " + most + " : " + std::to_string(*n) + "ul)";
+    }
+    std::string out = "  __CPROVER_assume(" + path + ".size <= " + most + ");\n";
     if (!inner.empty())
-      out += "  for (unsigned long " + k + " = 0; " + k + " < " + bound() + "; ++" + k + ") {\n" + inner + "  }\n";
+      out += "  for (unsigned long " + k + " = 0; " + k + " < " + seqLimit(*spec) + "; ++" + k + ") {\n" + inner + "  }\n";
     return out;
   }
   std::string out;

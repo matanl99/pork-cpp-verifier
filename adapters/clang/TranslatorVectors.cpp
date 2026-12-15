@@ -14,6 +14,24 @@ std::string Translator::inputBound(bool modelBVector) {
   return "PORK_BOUND";
 }
 
+// SLV-147: the length of the data array of a sequence, and the limit of a
+// loop over all of it: for std::inplace_vector<T, N> the smaller of N and
+// the model's capacity (PORK_CAP, which the second proof raises).
+std::string Translator::seqArray(const ClassTemplateSpecializationDecl& spec) {
+  if (auto n = inplaceCapacity(spec)) {
+    std::string c = std::to_string(*n) + "ul";
+    return "(" + c + " < " + arrayCap() + " ? " + c + " : " + arrayCap() + ")";
+  }
+  return arrayCap();
+}
+std::string Translator::seqLimit(const ClassTemplateSpecializationDecl& spec) const {
+  if (auto n = inplaceCapacity(spec)) {
+    std::string c = std::to_string(*n) + "ul";
+    return "(" + c + " < " + bound() + " ? " + c + " : " + bound() + ")";
+  }
+  return bound();
+}
+
 // SLV-130: a std::vector whose elements are integers (not bool or enum:
 // they need no assumption of a valid value) can have model B, its data in an
 // object of its own of exactly size elements.
@@ -201,13 +219,23 @@ Text Translator::vectorStruct(const ClassTemplateSpecializationDecl& spec) {
   std::string name = "struct v_" + ident(recordName(spec)) + "_" + hash8(usrOf(spec));
   if (types_.contains(name)) return name;
   TRY(et, cType(optionalValue(spec)));  // första templateargumentet: elementtypen
+  const std::optional<std::uint64_t> inplaceCap = inplaceCapacity(spec);
+  if (inplaceVectorSpec(&spec) != nullptr && (!inplaceCap || *inplaceCap == 0))
+    return fail("type " + recordName(spec) + " with no capacity (not translated yet)");
   types_.insert(name);
   const std::string seq = sequenceName(spec);
-  out_.assumptions.insert(seq + " size <= " + std::to_string(options_.vectorBound));
-  out_.bounded = true;
+  // SLV-147: an inplace_vector of at most N elements (N <= --vector-bound)
+  // is all of its values: no bound.
+  if (!inplaceCap || *inplaceCap > options_.vectorBound) {
+    out_.assumptions.insert(seq + " size <= " + std::to_string(options_.vectorBound));
+    out_.bounded = true;
+  }
   // SLV-130: in model B the data is an object of its own (PORK_VB_INPUT).
   const bool modelB = modelBVector(spec);
-  if (modelB) {
+  if (inplaceCap) {
+    if (*inplaceCap > options_.vectorBound) otherBound_ = true;
+    out_.decls.emplace_back(name, name + " {\n  unsigned long size;\n  " + et + " data[" + seqArray(spec) + "];\n};\n");
+  } else if (modelB) {
     needModelB();
     out_.decls.emplace_back(name, name + " {\n  unsigned long size;\n#ifdef PORK_VECTOR_B\n  " + et +
                                       " *data;\n#else\n  " + et + " data[" + arrayCap() + "];\n#endif\n};\n");
@@ -813,13 +841,26 @@ Text Translator::listSequence(const InitListExpr& lst, QualType type, const Clas
   std::string t = "pork_lv" + std::to_string(++loops_);
   std::string body = "({ " + *name + " " + t + " = " + *empty + "; ";
   unsigned n = il->getNumInits();
-  if (auto big = tooLarge(sequenceName(spec), n, il->getBeginLoc())) return fail(*big);
+  // SLV-147: a list longer than an inplace_vector's capacity throws
+  // std::bad_alloc ([inplace.vector.cons]): a finding where it is reached.
+  std::uint64_t room = capacity();
+  const std::optional<std::uint64_t> cap = inplaceCapacity(spec);
+  if (cap) {
+    room = std::min<std::uint64_t>(room, *cap);
+    if (n > *cap)
+      body += "__CPROVER_assert(0, " +
+              quoted("std::inplace_vector of " + std::to_string(n) + " elements throws std::bad_alloc: more than " +
+                     std::to_string(*cap)) +
+              "); ";
+  }
+  if (!cap || n <= *cap)
+    if (auto big = tooLarge(sequenceName(spec), n, il->getBeginLoc())) return fail(*big);
   for (unsigned k = 0; k < n; ++k) {
     auto x = optionalPayload(il->getInit(k), optionalValue(spec));
     if (!x) return x;
-    if (k < capacity()) body += t + ".data[" + std::to_string(k) + "] = " + *x + "; ";
+    if (k < room) body += t + ".data[" + std::to_string(k) + "] = " + *x + "; ";
   }
-  unsigned kept = std::min<unsigned>(n, capacity());
+  unsigned kept = static_cast<unsigned>(std::min<std::uint64_t>(n, room));
   return Text(body + t + ".size = " + std::to_string(kept) + "ul; " + t + "; })");
 }
 
@@ -847,7 +888,13 @@ std::optional<Text> Translator::countConstruct(const CXXConstructExpr& c, const 
   if (!empty) return empty;
   std::string k = std::to_string(++loops_);
   std::string t = "pork_nv" + k, count = "pork_nn" + k;
-  return Text("({ unsigned long " + count + " = (unsigned long)(" + *n + "); " + *name + " " + t + " = " + *empty +
+  // SLV-147: inplace_vector(n) and (n, x) throw std::bad_alloc for n > N.
+  std::string capCheck;
+  if (auto cap = inplaceCapacity(spec))
+    capCheck = "__CPROVER_assert(" + count + " <= " + std::to_string(*cap) + "ul, " +
+               quoted("std::inplace_vector::inplace_vector throws std::bad_alloc: n > capacity()") +
+               "); __CPROVER_assume(" + count + " <= " + std::to_string(*cap) + "ul); ";
+  return Text("({ unsigned long " + count + " = (unsigned long)(" + *n + "); " + capCheck + *name + " " + t + " = " + *empty +
               "; __CPROVER_assert(" + count + " <= " + bound() + ", " + quoted(vectorGrowMessage(sequenceName(spec))) +
               "); " + optionalHelper(*name) + "__assign(&" + t + ", " + count + ", " + *x + "); " + t + "; })");
 }

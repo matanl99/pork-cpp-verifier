@@ -9,6 +9,8 @@
 #include <llvm/ADT/StringRef.h>
 
 #include <cstddef>
+#include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -39,6 +41,9 @@ const ClassTemplateSpecializationDecl* dequeSpec(QualType t);
 const ClassTemplateSpecializationDecl* listSpec(const CXXRecordDecl* rd);
 bool forwardList(QualType t);
 const ClassTemplateSpecializationDecl* listSpec(QualType t);
+const ClassTemplateSpecializationDecl* inplaceVectorSpec(const CXXRecordDecl* rd);
+const ClassTemplateSpecializationDecl* inplaceVectorSpec(QualType t);
+std::optional<std::uint64_t> inplaceCapacity(const ClassTemplateSpecializationDecl& spec);
 const ClassTemplateSpecializationDecl* sequenceSpec(const CXXRecordDecl* rd);
 const ClassTemplateSpecializationDecl* sequenceSpec(QualType t);
 const ClassTemplateSpecializationDecl* assocSpec(QualType t);
