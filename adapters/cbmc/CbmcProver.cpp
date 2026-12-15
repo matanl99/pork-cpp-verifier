@@ -196,6 +196,11 @@ ProofResult CbmcProver::prove(const std::string& program) {
     notes_.erase(program);
   }
   bool solver = options_.solver != "minisat" && !options_.solver.empty();
+  if (unsigned rounds = shortRounds(program); rounds != 0) {
+    Attempt quick = attemptAll(program, source.path.str().str(), solver, rounds);
+    if (quick.crash.empty() && quick.result && quick.result->empty()) return std::move(quick.result);
+    if (quick.crash.empty() && !quick.result && quick.result.error().timedOut) return std::move(quick.result);
+  }
   Attempt first = attemptAll(program, source.path.str().str(), solver);
   if (first.crash.empty()) return std::move(first.result);
   // Lösaren (eller cbmc) kraschade. Svaret gäller inte; med en annan
@@ -227,15 +232,41 @@ constexpr std::string_view kTooManyObjects = "too many addressed objects";
 constexpr unsigned kMoreObjectBits = 12;
 }  // namespace
 
-CbmcProver::Attempt CbmcProver::attemptAll(const std::string& program, const std::string& sourcePath, bool solver) {
-  Attempt a = attempt(program, sourcePath, solver);
+CbmcProver::Attempt CbmcProver::attemptAll(const std::string& program, const std::string& sourcePath, bool solver,
+                                           unsigned rounds) {
+  Attempt a = attempt(program, sourcePath, solver, 0, rounds);
   if (a.crash.empty() && !a.result && a.result.error().message.find(kTooManyObjects) != std::string::npos)
-    return attempt(program, sourcePath, solver, kMoreObjectBits);
+    return attempt(program, sourcePath, solver, kMoreObjectBits, rounds);
   return a;
 }
 
+// SLV-81: a loop from the source whose bound pork cannot see (`while
+// (take(' ') || take('\t'))` over a string) is unrolled to --unwind, though
+// it ends within the model's sizes. A proof program with such a loop is
+// first proved with PORK_CAP + 1 rounds (the largest size of the model, one
+// more than pork's own loops need) and --unwinding-assertions: when every
+// check holds, no loop runs longer and nothing was left out, so that is the
+// proof. A timeout stands, since the full unrolling contains the short one.
+// Anything else (a finding, a loop that needs more rounds) is answered by
+// the full run, so findings read the same. Not for the search pass, a
+// reachability program, or a program whose loops of known length need more.
+unsigned CbmcProver::shortRounds(const std::string& program) const {
+  if (options_.hunt != 0 || llvm::StringRef(program).starts_with("#define PORK_REACH_")) return 0;
+  if (program.find("unsigned long pork_ln") == std::string::npos) return 0;
+  constexpr std::string_view cap = "#define PORK_CAP ";
+  std::size_t at = program.find(cap);
+  if (at == std::string::npos) return 0;
+  unsigned n = 0;
+  for (std::size_t i = at + cap.size(); i < program.size() && program[i] >= '0' && program[i] <= '9'; ++i)
+    n = n * 10 + static_cast<unsigned>(program[i] - '0');
+  unsigned rounds = n + 1;
+  unsigned full = std::max(options_.proverUnwind(), programRounds(program));
+  if (n == 0 || rounds >= full || programRounds(program) > std::max(rounds, options_.unwind + 1)) return 0;
+  return rounds;
+}
+
 CbmcProver::Attempt CbmcProver::attempt(const std::string& program, const std::string& sourcePath, bool solver,
-                                        unsigned objectBits) {
+                                        unsigned objectBits, unsigned shortPass) {
   auto cbmc = llvm::sys::findProgramByName(options_.cbmc);
   if (!cbmc) return {std::unexpected(ProverError{"cbmc not found (" + options_.cbmc + ")"}), ""};
   TempFile output, errors;
@@ -271,7 +302,8 @@ CbmcProver::Attempt CbmcProver::attempt(const std::string& program, const std::s
   }
 
   std::string rounds = std::to_string(options_.hunt != 0 ? options_.hunt
-                                                         : std::max(options_.proverUnwind(), programRounds(program)));
+                                     : shortPass != 0  ? shortPass
+                                                       : std::max(options_.proverUnwind(), programRounds(program)));
   std::vector<llvm::StringRef> args{*cbmc, sourcePath};
   for (const auto& c : options_.contracts) args.push_back(c);
   for (const auto& d : options_.includeDirs) {

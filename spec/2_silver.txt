@@ -958,6 +958,17 @@ than K iterations (raise --unwind)". K may be at most --max-array-unwind
 more than --unwind iterations (raise --unwind or --max-array-unwind)". The
 counter stays: if K is counted wrong and the loop runs longer, that is the
 finding, never a proof.
+With cbmc, a proof program that has a loop from the source is first proved
+with N + G + 1 rounds (PORK_CAP + 1 of the program, so pork's own loops
+unroll fully) and --unwinding-assertions, when that is fewer rounds than the
+full run and no loop of known length needs more. If every check holds, no
+loop runs longer than that and the program is proved: a loop whose bound
+pork cannot see but that ends within the model's sizes (`while (take(' ') ||
+take('\t'))` over a std::string field) needs no unrolling to --unwind. A
+timeout of the short pass is the verdict (the full unrolling contains it);
+any other answer, a finding or a loop that needs more rounds, comes from
+the full run, so findings read as before. The search pass (SLV-104) and
+reachability programs (SLV-52) have no short pass.
 
 SLV-82  The remaining std::string::replace replacements
 After (i1, i2) (SLV-80) or (pos, count) (SLV-47), the replacement may also
