@@ -5,6 +5,10 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ## Unreleased
 
+- Silver translates a `const T&` to an object of at least 1 KiB, and
+  `*this` in a const method of such a class, as a pointer, as it does a
+  `T&`, so proofs over large arrays do not copy them; with esbmc the copy
+  stays, since it is faster there (SLV-59, corpus 667).
 - A function may return a writable reference into one of several
   reference parameters, or a writable pointer from what a parameter holds
   (STN-10, STN-11, corpus 664 and 665).
