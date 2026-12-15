@@ -45,6 +45,7 @@ char retarget_nested(std::string& a, const std::string& b) {
 // rules: STN-159
 // expect: stone: assuming
 char retarget_optional(std::string& a, const std::string& b) {
+  // expect-warning: the initialisation of 'f' has no effect
   Opt f{a};
   f.o = std::optional<std::string_view>(b);
   a.push_back('x');
@@ -95,7 +96,7 @@ char copy_keeps(std::string& a, const std::string& b) {
 }
 
 // rules: STN-159, STN-62
-// expect: not-stone: loans: 'c' borrows 't[*]', which goes out of scope at line 104 while 'c' is used at line 105
+// expect: not-stone: loans: 'c' borrows 't[*]', which goes out of scope at line 105 while 'c' is used at line 106
 char retarget_local(std::string& a) {
   Cursor c{a, 0};
   {
