@@ -8,7 +8,10 @@
 
 // std-trust: builtin
 #include <cstddef>
+#include <cstdint>
+#include <cstring>
 #include <memory>
+#include <span>
 #include <pork/annotations.hpp>
 #include <string>
 #include <vector>
@@ -117,6 +120,15 @@ int ratio(int x, int log_level) {
   PORK_PRE(x > 0);
   PORK_DEPENDS_RESULT(x);
   return 100 / x + log_level;
+}
+
+// help: HLP-MEMCPY-1
+// rules: STN-17
+// expect: not-stone: memcpy other than between whole objects
+std::uint64_t load_at(std::span<const std::uint8_t> in, std::size_t i) {
+  std::uint64_t w = 0;
+  std::memcpy(&w, in.data() + i, sizeof w);
+  return w;
 }
 
 // A callee's reason passed on names no entry: the callee's line has it.

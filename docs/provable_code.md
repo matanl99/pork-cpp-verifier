@@ -438,6 +438,17 @@ algorithm became several times slower.
   `std::uint8_t` may alias any object, so the compiler otherwise reloads the
   state from memory after every byte it writes. The local copy also gives
   the prover a simpler program.
+- **Read and write a word at a time through a fixed-size part.** To work
+  on eight bytes at once, take the part as `in.subspan(i).first<8>()` (a
+  `std::span<const std::uint8_t, 8>`), copy it into a local
+  `std::uint8_t a[8]` and `std::memcpy` that into a `std::uint64_t`; back
+  the same way. With clang and GCC at `-O2` that is one 8-byte load and
+  one 8-byte store, and both helpers are Silver. A `std::memcpy` at
+  `in.data() + i` is not Stone (STN-17), and building the word with shifts
+  per byte is Stone but leaves the merging of the bytes to the optimizer.
+  The entry [HLP-MEMCPY-1](help/HLP-MEMCPY-1.md) has the helpers, and
+  [corpus 615](../corpus/615_silver_many_objects.cpp) a loop that uses
+  them.
 - **No guards for unsigned wraparound.** Unsigned arithmetic that wraps is
   defined in C++ and is not a finding in Silver (only with
   `--silver-strict`, SLV-29). `freq[b] += 1` on a `std::uint32_t` counter is

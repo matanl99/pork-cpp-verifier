@@ -13,6 +13,7 @@ more work than it needs, is a `note:` on stderr that names its entry.
 | Id | When you see it | Instead |
 |---|---|---|
 | [HLP-SPAN-1](HLP-SPAN-1.md) | a pointer used as an array: `ArraySubscriptExpr on a pointer`, pointer arithmetic | `std::span` |
+| [HLP-MEMCPY-1](HLP-MEMCPY-1.md) | `memcpy` into or out of part of a buffer | a fixed-size `std::span` part, copied through a local array |
 | [HLP-GLOBAL-1](HLP-GLOBAL-1.md) | a variable with static storage | the state as a parameter, constants as `constexpr` |
 | [HLP-EFFECT-1](HLP-EFFECT-1.md) | a side effect inside an expression | separate statements |
 | [HLP-ALIAS-1](HLP-ALIAS-1.md) | two operands of a call may be the same object | a local copy, or two separate objects |
