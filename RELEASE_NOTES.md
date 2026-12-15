@@ -5,6 +5,20 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ## Unreleased
 
+- `assert(o)` on a class with a conversion to bool (`std::optional`,
+  `std::unique_ptr` or an own type) is a precondition and a check in
+  Silver like any other condition; it used to end in "prover failed"
+  (SLV-32, SLV-33).
+- A local assigned as a whole statement before a `try`, with no label or
+  case in between, has a value in the handler: `int v; v = 0; try { v =
+  g(a); } catch (...) {} return v;` is Stone (STN-175).
+- `std::next(it, k)` and `std::prev(it, k)` with a constant k count as
+  positions in an overlapping `std::copy`/`std::move` (and their
+  `_backward` forms), as `it + k` and `it - k` do (STN-157).
+- The elements of a local `std::vector`, `std::deque` or `std::list` of
+  pointers are known non-null while only `push_back`/`emplace_back` of
+  non-null pointers changed it since it was declared empty or cleared:
+  `v[0]->x` needs no test then (STN-160).
 - `examples/showcase` has three short files, one bug per level with the
   fix next to it: a reference that dangles after `push_back` (Stone), a
   login delay that depends on the password (Bronze, `PORK_DEPENDS`) and
