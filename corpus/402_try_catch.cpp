@@ -343,7 +343,7 @@ std::size_t local_dies_unused(const std::string& a, int x) {
 // v = 0; as a whole statement before the try, in the same block: v has a
 // value on every path into the try block.
 // rules: STN-175
-// expect: stone
+// expect: stone: assuming dispatch std::exception::~exception, throws std::invalid_argument
 int assigned_by_statement(int x) {
   int v;
   v = 0;
