@@ -1387,6 +1387,14 @@ class Builder {
       fail("call of '" + fc.name + "' depends on the file system, which is not a place of the function");
       return {};
     }
+    // [util.smartptr.shared.obs], [util.smartptr.weak.obs]: use_count,
+    // expired and lock read the control block, which every owner and
+    // observer of the object shares. A reset or a copy of another owner
+    // changes it, and the flow does not follow that (BRZ-3).
+    if (std::optional<std::string> q = ownershipQuery(*callee)) {
+      fail("call of '" + *q + "' reads the count of owners, which other owners change");
+      return {};
+    }
     std::vector<const Expr*> args(c->arg_begin(), c->arg_end());
     const auto* md = dyn_cast<CXXMethodDecl>(callee);
     if (md != nullptr && md->isInstance()) {
@@ -1587,6 +1595,21 @@ class Builder {
     if (auto p = place(e)) return p;
     if (const Expr* s = returnedStream(e)) return streamPlace(s);
     return std::nullopt;
+  }
+
+  // The call's name as the standard gives it (`std::weak_ptr::expired`),
+  // also when the library declares it in a base (libstdc++'s __weak_ptr).
+  static std::optional<std::string> ownershipQuery(const FunctionDecl& f) {
+    const auto* md = dyn_cast<CXXMethodDecl>(&f);
+    if (md == nullptr || !md->getParent()->isInStdNamespace() || md->getIdentifier() == nullptr ||
+        md->getParent()->getIdentifier() == nullptr)
+      return std::nullopt;
+    llvm::StringRef cls = md->getParent()->getName();
+    cls.consume_front("__");
+    if (cls != "shared_ptr" && cls != "weak_ptr") return std::nullopt;
+    llvm::StringRef n = md->getName();
+    if (n != "use_count" && n != "expired" && n != "lock" && n != "unique") return std::nullopt;
+    return "std::" + cls.str() + "::" + n.str();
   }
 
   static bool fileSystemOperation(const FunctionDecl& f) {
