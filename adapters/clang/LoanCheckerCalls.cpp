@@ -497,11 +497,18 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
       for (const PlaceRef& r : held)
         if (r.exclusive) excl.push_back(r);
       if (writesThrough && own == nullptr) through.insert(through.end(), excl.begin(), excl.end());
+      // G3: a writable pointer (`int*`) copied from what a parameter holds
+      // (`int* q = v[0];` with a `const std::vector<int*>& v`) borrows it
+      // shared, as the read of v does, but writes through it are allowed:
+      // the const of v is shallow. For the alias check it writes.
+      bool heldWritable = false;
+      if (type->isPointerType() && !type->getPointeeType().isConstQualified())
+        for (const PlaceRef& r : held) heldWritable = heldWritable || r.place.root.held;
       // Iteratorer, vyer och pekare får överlappa varandra (ett intervall);
       // dolda referenser (lambdafångst, referensmedlem) får inte.
       const CXXRecordDecl* rd = type->getAsCXXRecordDecl();
       bool positions = type->isPointerType() || (rd != nullptr && isGslPointer(rd));
-      refs.push_back({held, writesThrough && !excl.empty(), positions, k});
+      refs.push_back({held, writesThrough && (!excl.empty() || heldWritable), positions, k});
       // En jämförelse kräver samma objekt bara för positioner (iteratorer,
       // pekare). En vy (string_view, span) är själv ett intervall, med
       // begin(): `==` jämför innehållet (pork_examples_2/10).

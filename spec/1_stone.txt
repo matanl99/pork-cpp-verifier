@@ -2216,6 +2216,13 @@ stores through a loan-bearing field of `*this` or of a reference parameter
 (`const char& cur() const { return text[pos]; }`) shall, at the caller,
 borrow what the object operand holds (`c.cur()` borrows what `c` borrows),
 not an unknown object outside the caller.
+A writable pointer (`int*`) read from what a parameter holds
+(`int* q = v[0];` with a `const std::vector<int*>& v`) borrows that shared,
+as the read of v does, but the const of v is shallow: a call that writes
+through it is a write for the aliasing rule (G3), so `h(*q, q)` with
+`void h(const int& a, int* p)` is rejected as `h(x, &x)` is, and so are two
+such pointers to one writing call (`two(v[0], v[1])`, which may be the same
+object).
 A local container of loan-bearing elements (`std::vector<Cursor>`,
 `std::deque<std::string_view>`, `std::map<int, std::string_view>`) holds one
 set of loans for all its elements, as a local object does. A call that may
