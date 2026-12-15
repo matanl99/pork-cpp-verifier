@@ -5,6 +5,17 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ## Unreleased
 
+- A contract (PORK_DEPENDS, PORK_POST) borrows none of the places it
+  names, so the same body gets the same Stone verdict with and without it
+  (STN-21, corpus 656).
+- A misplaced PORK_DEPENDS (after a statement, in a lambda, a constructor
+  initializer, a template or sizeof) gives `stone: not bronze: PORK_DEPENDS
+  must come before all other statements`, and its callers are not affected
+  (BRZ-1).
+- The condition of a leading `assert`, like PORK_PRE, is no dependency of
+  the flow, so the verdict is the same with and without NDEBUG (BRZ-2).
+- `switch (k) { default: ... }` warns that the condition has no effect
+  (BRZ-7).
 - `std::copy` and the range algorithms between whole `std::span`s are
   translated in Silver (SLV-95).
 - `std::make_unique<T>(T{..., nullptr})` is Stone, as the same object made
