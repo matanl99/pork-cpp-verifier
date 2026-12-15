@@ -498,6 +498,7 @@ int main(int argc, const char** argv) {
   pork::TextReport report(std::cout, std::cerr, colorFor(1), colorFor(2), style);
   report.setSummary(summaryOpt != "no");
   report.setUnits(summaryOpt == "units");
+  report.setSilver(silverOpt);
   {
     const char* term = std::getenv("TERM");
     bool dumb = term != nullptr && std::string_view(term) == "dumb";

@@ -204,7 +204,12 @@ accident (provable_code.md, section 14).
 
 - **Stone:** the function stays within the analysable subset: no hidden
   state, no aliasing that cannot be seen, no reads of uninitialized values,
-  no lifetime errors.
+  no lifetime errors. Stone does not check values: an index out of range,
+  overflow, division by zero, `*o` on an empty `std::optional` and the
+  preconditions of std calls are left to Silver. A run without `--silver`
+  says so on its last line on stderr (STN-198). A function that is
+  `stone: not silver (no answer)`, `(model limit)` or `(not supported)` has
+  had none of those checks.
 - **Bronze:** the declared data flow holds.
 - **Silver:** no run-time errors (overflow, out-of-bounds access, division
   by zero, broken contracts) for inputs that meet the preconditions, under

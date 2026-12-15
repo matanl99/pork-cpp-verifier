@@ -174,6 +174,33 @@ TEST(TextReport, SummaryWithoutUnansweredFunctionsSaysNothingOfThem) {
   EXPECT_EQ(s.substr(s.find("pork:")), "pork: 1 function: 1 stone, 0 not-stone\n");
 }
 
+// STN-198: without --silver the report says once, on err, what Stone does
+// not check; out is unchanged.
+TEST(TextReport, StoneSaysWhatItLeavesToSilver) {
+  std::ostringstream out, err;
+  pork::TextReport r(out, err);
+  r.function(fact(), pork::Verdict::stone());
+  r.function(fact(), pork::Verdict::stone());
+  r.finish();
+  EXPECT_EQ(err.str(),
+            "pork: stone checks lifetimes, loans and ownership, not values: index bounds, overflow, division by zero "
+            "and other run-time errors are checked by --silver\n");
+  std::string s = out.str();
+  EXPECT_EQ(s.substr(s.find("pork:")), "pork: 2 functions: 2 stone, 0 not-stone\n");
+}
+
+TEST(TextReport, SilverRunSaysNothingOfWhatStoneLeaves) {
+  for (bool silver : {true, false}) {
+    std::ostringstream out, err;
+    pork::TextReport r(out, err);
+    r.setSilver(silver);
+    if (silver) r.function(fact(), pork::Verdict::stone());  // a Silver run
+    else r.function(fact(), pork::Verdict::notStone("uses a global"));  // nothing is Stone
+    r.finish();
+    EXPECT_EQ(err.str(), "") << silver;
+  }
+}
+
 // SLV-149: the kind of a not silver answer, from its reason.
 TEST(TextReport, NotSilverKindFromTheReason) {
   using pork::notSilverKind;
@@ -223,6 +250,7 @@ TEST(TextReport, NotSilverNamesItsKind) {
 TEST(TextReport, SummaryCountsTheKindsOfNotSilver) {
   std::ostringstream out, err;
   pork::TextReport r(out, err);
+  r.setSilver(true);
   for (const char* reason : {"division by zero in a / b at x.cpp:4", "overflow at x.cpp:5",
                              "std::vector may grow beyond 24 elements (raise --vector-growth) at x.cpp:6",
                              "prover failed: cbmc timed out after 10 s (raise --silver-timeout)"}) {
@@ -400,6 +428,7 @@ TEST(TextReport, NoAnswerIsWrittenLastAndNamesTheCommand) {
 TEST(TextReport, NoAnswerSaysOfHowManyFunctions) {
   std::ostringstream out, err;
   pork::TextReport r(out, err);
+  r.setSilver(true);
   r.function(fact(), pork::Verdict::stone());
   r.function(fact(), pork::Verdict::stone());
   r.function(fact(), pork::Verdict::stone());
@@ -409,6 +438,7 @@ TEST(TextReport, NoAnswerSaysOfHowManyFunctions) {
       << err.str();
   std::ostringstream out1, err1;
   pork::TextReport one(out1, err1);
+  one.setSilver(true);
   one.function(fact(), pork::Verdict::stone());
   one.noAnswer({"f"});
   one.finish();
@@ -538,6 +568,7 @@ TEST(TextReport, CommonReasonsCountOwnReasonsByKindAndLeaveOutACalleesPassedOn) 
 TEST(TextReport, ProgressIsOneLineOnErrErasedBeforeTheVerdicts) {
   std::ostringstream out, err;
   pork::TextReport r(out, err);
+  r.setSilver(true);  // only the progress line on err
   r.setProgress(true);
   r.progress("analysed a.cpp", 1, 2);
   r.progress("analysed b.cpp", 2, 2);

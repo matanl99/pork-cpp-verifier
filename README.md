@@ -260,6 +260,13 @@ stderr, out of all the functions (`21 of the 60 functions got no answer
 within the limits: …`), with 🚨 first when emojis are on, and each of
 their verdict lines has ⏳.
 
+Stone does not check values (index bounds, overflow, division by zero and
+the like); Silver does. A run without `--silver` says so once, last on
+stderr, whenever a function is Stone: `pork: stone checks lifetimes, loans
+and ownership, not values: index bounds, overflow, division by zero and
+other run-time errors are checked by --silver` (STN-198). `--summary=no`
+leaves that line in place.
+
 On a terminal pork shows how far it has come on one line of stderr
 (`pork: [3/9] files analysed, last src/a.cpp`, then the Silver proofs:
 they are counted as programs, and one function can need several), written over in

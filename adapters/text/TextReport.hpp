@@ -76,6 +76,9 @@ class TextReport : public IReport {
   // The classes and files that are wholly Stone, before the last line
   // (--summary=units).
   void setUnits(bool on) { units_ = on; }
+  // STN-198: a Silver run (--silver). Without it, the summary says once what
+  // Stone does not check.
+  void setSilver(bool on) { silver_ = on; }
   // --progress: one line on err that says how far the run has come, written
   // over in place and erased before anything else is written. Only for a
   // terminal (main decides); the other lines are the same with it.
@@ -105,6 +108,7 @@ class TextReport : public IReport {
   VerdictStyle style_;
   bool summary_ = true;
   bool units_ = false;
+  bool silver_ = false;
   bool progress_ = false;
   bool progressShown_ = false;
   std::mutex progressMutex_;

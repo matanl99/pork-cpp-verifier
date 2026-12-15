@@ -4154,3 +4154,17 @@ destructor rethrows when its handler ends, and is rejected.
   or not a handler catches it).
 - Bronze does not compute the flow of a function with a try block, and
   Silver does not translate it (C has no exceptions).
+
+STN-198  What Stone leaves to Silver  [test: TextReport.StoneSaysWhatItLeavesToSilver, TextReport.SilverRunSaysNothingOfWhatStoneLeaves]
+Stone checks lifetimes, loans, aliasing and ownership, and the emptiness of
+std::unique_ptr (STN-89). It does not check values: an index out of range,
+arithmetic overflow, division by zero, a shift too far, `*o` on an empty
+std::optional, an integer conversion out of range and the preconditions of
+std calls are Silver's (SLV-5..16 and the rules they name). When the run is
+not a Silver run (no --silver) and at least one function is Stone, the
+report shall say so once, on stderr after the summary: `pork: stone checks
+lifetimes, loans and ownership, not values: index bounds, overflow,
+division by zero and other run-time errors are checked by --silver`. The
+verdicts are unchanged; --summary=no, which drops the summary on stdout,
+leaves this line on stderr.
+

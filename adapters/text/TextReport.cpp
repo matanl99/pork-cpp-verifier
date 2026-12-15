@@ -472,6 +472,11 @@ void TextReport::finish() {
       out_ << '\n';
     }
   }
+  // STN-198: without --silver, what Stone leaves to Silver, once. On err,
+  // so --summary=no (which drops the line on out) leaves it.
+  if (!silver_ && counts_[0] + counts_[1] + counts_[2] > 0)
+    err_ << "pork: stone checks lifetimes, loans and ownership, not values: index bounds, overflow, division by "
+            "zero and other run-time errors are checked by --silver\n";
   // SLV-149: the functions that are not silver, per kind of answer:
   // `pork: silver: 5 not silver: 2 errors, 1 model limit, 2 no answer`.
   if (summary_ && !notSilverKinds_.empty()) {
