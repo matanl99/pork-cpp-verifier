@@ -1626,7 +1626,13 @@ call; `k < kN` for a C array). The same loop as a
 while loop
   std::size_t k = K0; while (<condition>) { <round> <step of k>; }
 with the declaration of k right before the loop (k keeps its last value
-after it), or a range-for
+after it), a loop down
+  for (std::size_t k = E; k-- > 0;) <round>   (or k-- != 0)
+  std::size_t k = E; while (k-- > 0) <round>
+with E of the forms of a fixed bound, read once before the first round
+(the round may write what it was read from), whose rounds run with k = E -
+1 down to 0 (a round after a jump with any k < E; after the round with k >
+0 the invariant shall hold for k - 1; no part of data), or a range-for
   for (T x : data) <round>   or   for (const T& x : data) <round>
 with the round one of
   st = step(args);   step(args);   if (!step(args)) return e;  (or break,

@@ -467,6 +467,12 @@ Text Translator::stmt(const Stmt* s) {
   }
   if (const auto* f = dyn_cast<ForStmt>(s)) {
     if (f->getConditionVariable() != nullptr) return fail("for with a condition variable");
+    // SLV-125: a loop down by induction before the unrolled positions
+    if (!unrolling_ && f->getInc() == nullptr)
+      if (std::optional<Induction> ind = induction(*f)) {
+        TRY(proof, inductionLoop(*ind, at));
+        return orUnrolled(proof, *f);
+      }
     if (auto loop = array_positions::permittedLoop(*f, ctx_)) return positionLoop(*f, *loop, at);  // STN-191
     if (!unrolling_) {
       if (std::optional<Induction> ind = induction(*f)) {  // SLV-125
@@ -930,7 +936,17 @@ std::optional<std::uint64_t> Translator::counterStep(const Expr* inc, const VarD
 
 std::optional<Translator::Induction> Translator::induction(const ForStmt& f) const {
   const VarDecl* k = counterDecl(f.getInit());
-  if (k == nullptr) return std::nullopt;
+  if (f.getInc() == nullptr) {
+    // SLV-125: `for (std::size_t k = E; k-- > 0;)`
+    const auto* ds = dyn_cast_or_null<DeclStmt>(f.getInit());
+    const auto* d = ds != nullptr && ds->isSingleDecl() ? dyn_cast<VarDecl>(ds->getSingleDecl()) : nullptr;
+    if (d == nullptr) return std::nullopt;
+    Induction ind;
+    ind.init = f.getInit();
+    ind.round = f.getBody();
+    if (!countedDown(ind, *d, f.getCond())) return std::nullopt;
+    return ind;
+  }
   Induction ind;
   ind.init = f.getInit();
   ind.round = f.getBody();
@@ -943,6 +959,28 @@ std::optional<Translator::Induction> Translator::induction(const ForStmt& f) con
 // for loop. k lives on after the loop, with the value it ends with.
 std::optional<Translator::Induction> Translator::induction(const WhileStmt& w) const {
   if (w.getConditionVariable() != nullptr) return std::nullopt;
+  // SLV-125: `std::size_t k = E; while (k-- > 0) <round>`
+  if (const auto* c = dyn_cast_or_null<BinaryOperator>(w.getCond()->IgnoreParenImpCasts());
+      c != nullptr && isa<UnaryOperator>(c->getLHS()->IgnoreParenImpCasts()) &&
+      cast<UnaryOperator>(c->getLHS()->IgnoreParenImpCasts())->getOpcode() == UO_PostDec) {
+    DynTypedNodeList ps = ctx_.getParentMapContext().getParents(w);
+    const auto* outer = ps.size() == 1 ? ps[0].get<CompoundStmt>() : nullptr;
+    if (outer == nullptr) return std::nullopt;
+    const Stmt* before = nullptr;
+    for (const Stmt* s : outer->body()) {
+      if (s == &w) break;
+      before = s;
+    }
+    const auto* ds = dyn_cast_or_null<DeclStmt>(before);
+    const auto* d = ds != nullptr && ds->isSingleDecl() ? dyn_cast<VarDecl>(ds->getSingleDecl()) : nullptr;
+    if (d == nullptr) return std::nullopt;
+    Induction ind;
+    ind.round = w.getBody();
+    if (const auto* body = dyn_cast<CompoundStmt>(ind.round); body != nullptr && body->size() == 1)
+      ind.round = body->body_front();
+    if (!countedDown(ind, *d, w.getCond())) return std::nullopt;
+    return ind;
+  }
   const auto* body = dyn_cast<CompoundStmt>(w.getBody());
   if (body == nullptr || body->size() != 2) return std::nullopt;
   DynTypedNodeList ps = ctx_.getParentMapContext().getParents(w);
@@ -961,6 +999,34 @@ std::optional<Translator::Induction> Translator::induction(const WhileStmt& w) c
   ind.incStmt = body->body_back();
   if (inc == nullptr || !counted(ind, *k, w.getCond(), inc)) return std::nullopt;
   return ind;
+}
+
+// SLV-125: a loop down, `k-- > 0` (or `k-- != 0`) with k a std::size_t
+// declared with E: the rounds run with k = E - 1, ..., 0. E is read once,
+// before the first round, so the round may change what it was read from;
+// the invariant (step's precondition) carries what a round needs.
+bool Translator::countedDown(Induction& ind, const VarDecl& k, const Expr* condition) const {
+  if (k.getInit() == nullptr || k.getType().isVolatileQualified() || k.getType()->isReferenceType() ||
+      !ctx_.hasSameUnqualifiedType(k.getType(), ctx_.getSizeType()) || !k.hasLocalStorage())
+    return false;
+  const auto* cond = dyn_cast_or_null<BinaryOperator>(condition ? condition->IgnoreParenImpCasts() : nullptr);
+  if (cond == nullptr || (cond->getOpcode() != BO_GT && cond->getOpcode() != BO_NE)) return false;
+  const auto* dec = dyn_cast<UnaryOperator>(cond->getLHS()->IgnoreParenImpCasts());
+  auto zero = cond->getRHS()->IgnoreParenImpCasts()->getIntegerConstantExpr(ctx_);
+  if (dec == nullptr || dec->getOpcode() != UO_PostDec || refTo(dec->getSubExpr(), &k) == nullptr || !zero ||
+      !zero->isZero())
+    return false;
+  // E: a bound of the forms of a fixed bound (no call with effects); that
+  // the round writes its variables does not matter, it is read once.
+  Induction probe;
+  if (!fixedBound(k.getInit(), k, probe)) return false;
+  ind.counter = &k;
+  ind.cond = condition;
+  ind.inc = nullptr;
+  ind.bound = k.getInit();
+  ind.width = 1;
+  ind.backward = true;
+  return inductionRound(ind.round, ind) && ind.partData == nullptr;
 }
 
 // The condition, the step of k and the round of a counted loop.
@@ -1660,6 +1726,7 @@ void Translator::wholeSpanNote(const ForStmt& f) {
 }
 
 Text Translator::inductionLoop(const Induction& ind, const std::string& at) {
+  if (ind.backward) return inductionDown(ind, at);
   fastBreakNote(ind);
   TRY(init, stmt(ind.init));
   TRY(c, expr(ind.cond));
@@ -1703,6 +1770,49 @@ Text Translator::inductionLoop(const Induction& ind, const std::string& at) {
   out += at + "if (" + c + ") {\n" + counting.check(at, rounds) + at + "__CPROVER_assert(" + holds + ", " +
          quoted("loop invariant: the postcondition of '" + displayName(*ind.step) + "' keeps its precondition") +
          ");\n  __CPROVER_assume(0);\n  }\n";
+  out += "} while (0);\n}\n";
+  return out;
+}
+
+// SLV-125: a loop down by induction. A round starts with k = E - 1 (the
+// condition, at the first round) or, by a jump, with any k < E (E read at
+// the start) and state where the invariant holds. After a round with k > 0
+// the invariant shall hold for k - 1; after the round with k = 0 the loop is
+// over, and k has wrapped around to its largest value as in C++.
+Text Translator::inductionDown(const Induction& ind, const std::string& at) {
+  fastBreakNote(ind);
+  std::string init;
+  if (ind.init != nullptr) {
+    TRY(i, stmt(ind.init));
+    init = i;
+  }
+  TRY(c, expr(ind.cond));
+  TRY(b, branch(ind.round));
+  TRY(call, expr(ind.call));
+  std::string fn = cFunctionName(*ind.step);
+  if (call.rfind(fn + "(", 0) != 0) return fail("loop over the contract of '" + displayName(*ind.step) + "'");
+  std::string holds = fn + "__holds(" + call.substr(fn.size() + 1);
+  TRY(kt, cType(ind.counter->getType()));
+  std::string k = varName(*ind.counter);
+  std::string e0 = "pork_e0_" + std::to_string(++loops_);
+  TRY(havoc, inductionHavoc(ind));
+  auto countingResult = countingText(ind);
+  if (!countingResult) return std::unexpected(countingResult.error());
+  const CountingText& counting = *countingResult;
+  std::string rounds = "(" + e0 + " - 1ul - " + k + ")";
+  std::string out = "{\n" + init + "unsigned long " + e0 + " = " + k + ";\n" + counting.start + "do {\n";
+  out += "  if (" + nondet("_Bool") + ") {\n";  // a later round
+  out += "  " + k + " = " + nondet(kt) + ";\n" + havoc;
+  out += "  __CPROVER_assume(" + k + " < " + e0 + ");\n";
+  out += counting.assume(rounds);
+  out += "  __CPROVER_assume(" + holds + ");\n  } else {\n";
+  out += at + "if (!(" + c + ")) break;\n  }\n";
+  out += b;
+  out += at + "if (" + k + " > 0ul) {\n  " + k + " = " + k + " - 1ul;\n" + counting.check(at, rounds) + at +
+         "__CPROVER_assert(" + holds + ", " +
+         quoted("loop invariant: the postcondition of '" + displayName(*ind.step) + "' keeps its precondition") +
+         ");\n  __CPROVER_assume(0);\n  }\n";
+  out += "  " + k + " = " + k + " - 1ul;\n";  // the last k-- of the condition
   out += "} while (0);\n}\n";
   return out;
 }

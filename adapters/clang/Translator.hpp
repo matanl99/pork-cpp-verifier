@@ -827,6 +827,7 @@ class Translator {
     const FunctionDecl* step = nullptr;
     const CallExpr* call = nullptr;
     uint64_t width = 0;
+    bool backward = false;                    // for (std::size_t k = E; k-- > 0;): k from E - 1 down to 0
     const DeclRefExpr* partData = nullptr;  // data in the part, or null
     const VarDecl* element = nullptr;        // x of a range-for (counter is null)
     // A counted loop: its parts (init null for a while loop; incStmt is the
@@ -863,6 +864,7 @@ class Translator {
   std::optional<std::uint64_t> counterStep(const Expr* inc, const VarDecl& k) const;
   std::optional<Induction> induction(const ForStmt& f) const;
   std::optional<Induction> induction(const WhileStmt& w) const;
+  bool countedDown(Induction& ind, const VarDecl& k, const Expr* condition) const;
   bool counted(Induction& ind, const VarDecl& kd, const Expr* condition, const Expr* increment) const;
   bool fixedBound(const Expr* e, const VarDecl& k, Induction& ind) const;
   std::optional<Induction> induction(const CXXForRangeStmt& rf) const;
@@ -901,6 +903,7 @@ class Translator {
   Text orUnrolled(const std::string& proof, const Stmt& loop, bool rootOnly = false);
   Text inductionHavoc(const Induction& ind);
   Text inductionLoop(const Induction& ind, const std::string& at);
+  Text inductionDown(const Induction& ind, const std::string& at);
   void fastBreakNote(const Induction& ind);
   void wholeSpanNote(const ForStmt& f);
   Text inductionRange(const CXXForRangeStmt& rf, const Induction& ind, const std::string& at, const std::string& i,

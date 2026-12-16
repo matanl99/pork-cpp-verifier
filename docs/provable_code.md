@@ -369,6 +369,8 @@ SLV-125 in `spec/2_silver.txt`):
   member (`pixels_.size()`), or `+ - * /` of these (`k < n`, `k < kN`,
   `k < a.size() / 2`), and
   `k + C <= E` may have a C other than the step (`k + 2 <= n` with `++k`).
+  Backwards: `for (std::size_t k = E; k-- > 0;)` or `while (k-- > 0)` after
+  `std::size_t k = E;`, with E of the same forms; E is read once.
 - **The round:** `st = step(args);`, `step(args);`, or
   `if (!step(args)) return e;` or `break;`. Nothing else in the body.
 - **The step:** a free function in the same file with a `PORK_POST`, or a

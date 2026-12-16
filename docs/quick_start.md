@@ -391,7 +391,7 @@ what `k` may be; the loop's condition and the caller's precondition give it:
 | half the array (reverse) | `for (k = 0; k < img.size() / 2; ++k)`, the step's `PORK_PRE(k < img.size() / 2)` |
 | neighbours `k` and `k + 1` (a stencil) | `for (k = 0; k + 2 <= n; ++k)`, the step's `PORK_PRE(k < img.size() - 1)` (not `k + 1 < img.size()`, which wraps for the largest `k`) |
 | a C array `std::uint8_t (&a)[kN]` | `for (k = 0; k < kN; ++k)`: the constant, not `std::size(a)` |
-| backwards, `k-- > 0` | the step works on `img.size() - 1 - k` |
+| backwards | `for (std::size_t k = img.size(); k-- > 0;) invert_at(img, k);` (or `while (k-- > 0)`), the step's `PORK_PRE(k < img.size())` |
 | source and destination | both arrays to the step: `blur_at(src, dst, k)` |
 
 An `int` counter, a bound that the step writes (passed to a `T&`
