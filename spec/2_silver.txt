@@ -599,6 +599,12 @@ returns `kDirection > 0 ? right_edge() : left_edge()` with a constant
 kDirection: no input reaches left_edge through edge). If the function calls
 X itself, or any such caller lacks a proof of its own in the run (for
 example under --silver-function), the statement counts.
+The answer of this program, as of the precondition self-test (SLV-20) and
+the dependency oracles, is which of its properties fail, never how: cbmc
+shall check them without writing a counterexample for each (its plain
+output), since for a function of two 64 KiB arrays the counterexamples
+alone took longer than the time allowed, and the statements were reported
+as not reached for want of time.
 
 SLV-53  List constructors, emplace_back and reserve
 `std::vector<T>{a, b, c}` and `std::string{'a', 'b'}` (the

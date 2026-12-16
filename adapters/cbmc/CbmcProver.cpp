@@ -128,6 +128,74 @@ std::string CbmcProver::withoutTraces(std::string_view json) {
   return out;
 }
 
+std::string CbmcProver::plainToJson(std::string_view out, std::string_view err) {
+  llvm::json::Array messages;
+  messages.push_back(llvm::json::Object{{"program", "CBMC"}});
+  // cbmc's errors, as the JSON gives them, from either stream. Only the
+  // errors interpret tells apart; another failure has no result and says so.
+  for (std::string_view stream : {out, err}) {
+    llvm::SmallVector<llvm::StringRef> lines;
+    llvm::StringRef(stream).split(lines, '\n');
+    for (llvm::StringRef l : lines) {
+      l = l.trim();
+      if (l.contains("external SAT solver has provided an unexpected response") || l.contains_insensitive("out of memory"))
+        messages.push_back(llvm::json::Object{{"messageText", l.str()}, {"messageType", "ERROR"}});
+    }
+  }
+  llvm::SmallVector<llvm::StringRef> lines;
+  llvm::StringRef(out).split(lines, '\n');
+  llvm::json::Array result;
+  bool inResults = false;
+  std::string file;
+  std::string status;
+  for (llvm::StringRef l : lines) {
+    l = l.rtrim();
+    if (l == "** Results:") {
+      inResults = true;
+      continue;
+    }
+    if (l == "VERIFICATION SUCCESSFUL") status = "success";
+    else if (l == "VERIFICATION FAILED") status = "failure";
+    else if (l == "VERIFICATION ERROR") status = "error";
+    if (!inResults || l.empty()) continue;
+    if (l.starts_with("** ")) {
+      inResults = false;
+      continue;
+    }
+    // "<file> function <name>" heads the properties of one function.
+    if (!l.starts_with("[")) {
+      if (auto at = l.rfind(" function "); at != llvm::StringRef::npos) file = l.take_front(at).str();
+      continue;
+    }
+    // "[<property>] line <n> <description>: <STATUS>"; the description may
+    // hold ": " itself, the status is after the last one.
+    auto close = l.find("] ");
+    auto colon = l.rfind(": ");
+    if (close == llvm::StringRef::npos || colon == llvm::StringRef::npos || colon < close) continue;
+    llvm::StringRef property = l.slice(1, close);
+    llvm::StringRef rest = l.slice(close + 2, colon);
+    llvm::StringRef propStatus = l.drop_front(colon + 2);
+    llvm::json::Object prop{{"property", property.str()}, {"status", propStatus.str()}};
+    if (rest.consume_front("line ")) {
+      auto space = rest.find(' ');
+      llvm::StringRef line = rest.take_front(space);
+      rest = space == llvm::StringRef::npos ? llvm::StringRef() : rest.drop_front(space + 1);
+      prop["sourceLocation"] = llvm::json::Object{{"file", file}, {"line", line.str()}};
+    }
+    prop["description"] = rest.str();
+    result.push_back(std::move(prop));
+  }
+  // No results (cbmc stopped, or was killed at the memory limit): the plain
+  // text itself, which interpret reads as it reads output that is not JSON.
+  if (result.empty() && status.empty() && messages.size() == 1) return std::string(out) + "\n" + std::string(err);
+  messages.push_back(llvm::json::Object{{"result", std::move(result)}});
+  if (!status.empty()) messages.push_back(llvm::json::Object{{"cProverStatus", status}});
+  std::string text;
+  llvm::raw_string_ostream os(text);
+  os << llvm::json::Value(std::move(messages));
+  return text;
+}
+
 std::string CbmcProver::configuration() const {
   std::call_once(configured_, [&] {
     std::string out = "cbmc " + versionOf(options_.cbmc);
@@ -292,9 +360,13 @@ CbmcProver::Attempt CbmcProver::attempt(const std::string& program, const std::s
     args.push_back("-I");
     args.push_back(d);
   }
-  for (const char* a : kFlags)
+  // SLV-52: a self-test's answer is which properties fail, not their traces.
+  bool plain = !options_.counterexample && !isProofProgram(program);
+  for (const char* a : kFlags) {
+    if (plain && std::string_view(a) == "--json-ui") continue;
     args.push_back(options_.hunt != 0 && std::string_view(a) == "--unwinding-assertions" ? "--no-unwinding-assertions"
                                                                                        : a);
+  }
   args.push_back(rounds);
   std::string bits = std::to_string(objectBits);
   if (objectBits != 0) {
@@ -335,7 +407,13 @@ CbmcProver::Attempt CbmcProver::attempt(const std::string& program, const std::s
 
   auto buf = llvm::MemoryBuffer::getFile(output.path);
   if (!buf) return {std::unexpected(ProverError{"cannot read cbmc output"}), ""};
-  std::string text = options_.counterexample ? (*buf)->getBuffer().str() : withoutTraces((*buf)->getBuffer());
+  std::string text;
+  if (plain) {
+    auto err = llvm::MemoryBuffer::getFile(errors.path);
+    text = plainToJson((*buf)->getBuffer(), err ? (*err)->getBuffer() : llvm::StringRef());
+  } else {
+    text = options_.counterexample ? (*buf)->getBuffer().str() : withoutTraces((*buf)->getBuffer());
+  }
   buf->reset();
   ProofResult r = interpret(text, rc, options_, llvm::StringRef(program).starts_with("#define PORK_REACH_"));
   if (!r && !r.error().timedOut && r.error().gaveUpAt == 0)

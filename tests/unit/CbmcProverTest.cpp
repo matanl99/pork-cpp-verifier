@@ -353,3 +353,80 @@ TEST(CbmcProverShortPass, ProgramWithoutSourceLoopsHasNoShortPass) {
   ASSERT_TRUE(r.has_value()) << r.error().message;
   EXPECT_EQ(u.rounds(), "64\n");
 }
+
+// SLV-52: the self-tests run without --json-ui (no trace per failed
+// property); cbmc's plain output becomes the JSON that interpret reads.
+namespace {
+
+const char* kPlainReach = R"(CBMC version 6.11.0 (cbmc-6.11.0) 64-bit x86_64 linux
+Generating VCCs for target
+** Results:
+/src/a b.cpp function f_equal
+[f_equal.assertion.1] line 82 pork: reached f_equal 2: FAILURE
+[f_equal.assertion.2] line 82 loop invariant: the postcondition of 'same_at' keeps its precondition: SUCCESS
+[f_equal.assertion.3] line 83 pork: reached f_equal 0: FAILURE
+
+/src/a b.cpp function f_same_at
+[f_same_at.assertion.1] line 77 precondition of 'same_at': SUCCESS
+[f_same_at.overflow.1] no location here: UNKNOWN
+
+** 2 of 5 failed (3 iterations)
+VERIFICATION FAILED
+)";
+
+}  // namespace
+
+TEST(CbmcProverPlain, PropertiesKeepTheirDescriptionFileAndLine) {
+  auto r = CbmcProver::interpret(CbmcProver::plainToJson(kPlainReach, ""), 10, CbmcProver::Options{}, true);
+  ASSERT_TRUE(r) << r.error().message;
+  ASSERT_EQ(r->size(), 2u);
+  EXPECT_EQ((*r)[0].description, "pork: reached f_equal 2");
+  EXPECT_EQ((*r)[0].file, "/src/a b.cpp");
+  EXPECT_EQ((*r)[0].line, 82u);
+  EXPECT_EQ((*r)[1].description, "pork: reached f_equal 0");
+  EXPECT_EQ((*r)[1].line, 83u);
+}
+
+TEST(CbmcProverPlain, AColonInTheDescriptionIsKept) {
+  std::string json = CbmcProver::plainToJson(kPlainReach, "");
+  EXPECT_NE(json.find("loop invariant: the postcondition of 'same_at' keeps its precondition"), std::string::npos);
+  EXPECT_NE(json.find(R"("status":"UNKNOWN")"), std::string::npos);
+}
+
+TEST(CbmcProverPlain, ProvedNeedsTheSuccessLine) {
+  const char* ok = "** Results:\n/x.c function f\n[f.assertion.1] line 3 a: SUCCESS\n\n** 0 of 1 failed (1 iterations)\n"
+                   "VERIFICATION SUCCESSFUL\n";
+  auto r = CbmcProver::interpret(CbmcProver::plainToJson(ok, ""), 0, CbmcProver::Options{}, false);
+  ASSERT_TRUE(r);
+  EXPECT_TRUE(r->empty());
+  const char* error = "** Results:\n/x.c function f\n[f.assertion.1] line 3 a: SUCCESS\n\nVERIFICATION ERROR\n";
+  EXPECT_FALSE(CbmcProver::interpret(CbmcProver::plainToJson(error, ""), 0, CbmcProver::Options{}, false));
+}
+
+TEST(CbmcProverPlain, ConflictLimitOnStderrGivesNoAnswerForAReachProgram) {
+  const char* out = "** Results:\n/x.c function f\n[f.assertion.1] line 3 pork: reached f 1: FAILURE\n"
+                    "[f.assertion.2] line 4 pork: reached f 2: ERROR\n\nVERIFICATION ERROR\n";
+  auto r = CbmcProver::interpret(
+      CbmcProver::plainToJson(out, "external SAT solver has provided an unexpected response\n"), 6, limited(1000), true);
+  ASSERT_FALSE(r);
+  EXPECT_EQ(r.error().gaveUpAt, 1000u);
+}
+
+TEST(CbmcProverPlain, OutOfMemoryOnStderrCarriesTheLimit) {
+  CbmcProver::Options o;
+  o.memoryLimitMB = 4096;
+  auto r = CbmcProver::interpret(CbmcProver::plainToJson("Generating VCCs\n", "Out of memory\n"), 6, o, true);
+  ASSERT_FALSE(r);
+  EXPECT_EQ(r.error().outOfMemoryAt, 4096u);
+}
+
+TEST(CbmcProverPlain, NoResultsIsNoAnswer) {
+  CbmcProver::Options o;
+  o.memoryLimitMB = 4096;
+  auto killed = CbmcProver::interpret(CbmcProver::plainToJson("", ""), 137, o, true);
+  ASSERT_FALSE(killed);
+  EXPECT_EQ(killed.error().outOfMemoryAt, 4096u);
+  auto usage = CbmcProver::interpret(CbmcProver::plainToJson("", "error: no such file\n"), 1, CbmcProver::Options{}, true);
+  ASSERT_FALSE(usage);
+  EXPECT_NE(usage.error().message.find("no such file"), std::string::npos);
+}

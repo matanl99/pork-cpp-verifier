@@ -66,6 +66,13 @@ class CbmcProver : public IProver {
   // `counterexample`. Texten i strängar lämnas orörd.
   static std::string withoutTraces(std::string_view json);
 
+  // SLV-52: the self-tests and oracles (not isProofProgram), where a FAILURE
+  // is the answer, run without --json-ui: there cbmc writes a trace for every
+  // failed property, which for an input of two 64 KiB arrays is hundreds of
+  // MB and most of the run. This turns cbmc's plain output (stdout, and the
+  // errors it writes on stderr) into the JSON that interpret reads.
+  static std::string plainToJson(std::string_view out, std::string_view err);
+
   ProofResult prove(const std::string& program) override;
   std::string configuration() const override;
   unsigned timeoutSeconds() const override { return options_.timeoutSeconds; }

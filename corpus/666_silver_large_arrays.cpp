@@ -165,6 +165,26 @@ void blur(const Image& src, Image& dst) {
     for (std::size_t k = 0; k < src.size(); ++k) blur_at(src, dst, k);
 }
 
+// --- comparing two arrays: the step answers, the loop returns ------------
+// SLV-52: the reachability self-test reaches both returns with two 64 KiB
+// inputs, as cbmc no longer writes a counterexample for each of them.
+
+// rules: SLV-17
+// expect: silver: assuming
+bool same_at(const Image& a, const Image& b, std::size_t k) {
+    PORK_PRE(k < a.size() && k < b.size());
+    PORK_POST(bool, true);
+    return a[k] == b[k];
+}
+
+// rules: SLV-125, SLV-52
+// expect: silver: assuming
+bool equal(const Image& a, const Image& b) {
+    for (std::size_t k = 0; k < a.size(); ++k)
+        if (!same_at(a, b, k)) return false;
+    return true;
+}
+
 // --- a member array: the loop is in a static member, the member passes ---
 
 class Frame {
