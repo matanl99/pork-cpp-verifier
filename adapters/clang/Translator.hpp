@@ -739,6 +739,9 @@ class Translator {
   bool holdsString(QualType t, std::set<const CXXRecordDecl*>& seen) const;
   static constexpr long long kLargeObjectBytes = 1024;
   bool large(QualType t) const;
+  // an object of at least kLargeObjectBytes, whatever the prover
+  bool largeObject(QualType t) const;
+  std::string input(QualType t, const std::string& ct, const std::string& name);
   Text pointerArgument(QualType param, const Expr* arg);
   static bool isTrustedCallee(const FunctionDecl& callee, const SourceManager& sm);
   Text contractFor(const FunctionDecl& callee);

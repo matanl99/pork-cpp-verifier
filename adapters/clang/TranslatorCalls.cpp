@@ -336,8 +336,9 @@ bool Translator::viaPointer(QualType param, const FunctionDecl* callee) const {
 // SLV-59: an object of at least kLargeObjectBytes (a std::array of 64 KiB,
 // a struct with one): copying it in C costs the prover in every call and
 // every postcondition, so a const T& to it is a pointer, as T& is.
-bool Translator::large(QualType t) const {
-  if (!options_.largeByPointer) return false;
+bool Translator::large(QualType t) const { return options_.largeByPointer && largeObject(t); }
+
+bool Translator::largeObject(QualType t) const {
   t = t.getCanonicalType().getNonReferenceType();
   if (t->isIncompleteType() || t->isDependentType()) return false;
   return ctx_.getTypeSizeInChars(t).getQuantity() >= kLargeObjectBytes;

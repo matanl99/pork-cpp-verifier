@@ -55,4 +55,17 @@ class Recording {
     Samples samples_{};
 };
 
+// The harness makes an input of at least 1024 bytes a static that is
+// assigned its value: as a local initialized from the call, a step reading
+// one element of a 1 MiB array ran out of memory.
+using Archive = std::array<std::uint8_t, std::size_t{1} << 20>;
+
+// rules: SLV-59
+// expect: silver: assuming
+std::uint8_t byte_at(const Archive& a, std::size_t k) {
+    PORK_PRE(k < a.size());
+    PORK_POST(std::uint8_t, true);
+    return a[k];
+}
+
 }  // namespace large_const

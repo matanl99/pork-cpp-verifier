@@ -97,7 +97,7 @@ std::expected<CFunction, std::string> Translator::run() {
     TRY(t, cType(ctx_.getCanonicalTagType(md->getParent())));
     self_ = !md->isConst() ? Self::pointer : constSelfPointer(*md) ? Self::constPointer : Self::value;
     add(t + (selfIsPointer() ? " *self" : " self"));
-    harness += "  " + t + " self = " + nondet(t) + ";\n" +
+    harness += input(ctx_.getCanonicalTagType(md->getParent()), t, "self") +
                (ctor ? "" : assumeValid(ctx_.getCanonicalTagType(md->getParent()), "self"));
     harnessArgs.push_back(selfIsPointer() ? "&self" : "self");
   }
@@ -134,7 +134,7 @@ std::expected<CFunction, std::string> Translator::run() {
         out_.bounded = true;
         otherBound_ = true;
       } else {
-        harness += "  " + ot + " " + h + "__obj = " + nondet(ot) + ";\n" + assumeValid(pointee, h + "__obj") + "  " +
+        harness += input(pointee, ot, h + "__obj") + assumeValid(pointee, h + "__obj") + "  " +
                    pt + h + " = &" + h + "__obj;\n";
       }
       if (!nonNullParams_.contains(i)) harness += "  if (" + nondet("_Bool") + ") " + h + " = 0;\n";
@@ -216,7 +216,7 @@ std::expected<CFunction, std::string> Translator::run() {
       harnessArgs.push_back(h);
       continue;
     }
-    harness += "  " + ct + " " + h + " = " + nondet(ct) + ";\n" + assumeValid(t, h);
+    harness += input(t, ct, h) + assumeValid(t, h);
     if (options_.counterexample && (t->isIntegralOrEnumerationType() || t->isRealFloatingType())) {
       std::string label = p->getNameAsString();
       if (label.empty()) label = "argument " + std::to_string(i + 1);

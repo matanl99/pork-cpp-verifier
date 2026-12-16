@@ -968,6 +968,19 @@ std::string Translator::nondet(const std::string& ct) {
   return fn + "()";
 }
 
+// An input of the harness: a variable of C type ct with an arbitrary value.
+// SLV-59: an object of at least kLargeObjectBytes is a static, assigned
+// its value: a local initialized from the call made cbmc keep the call's
+// result and the local as two objects of the size, and a 1 MiB array
+// needed 7.5 GB; as a static it needs 1.5 GB. The harness runs once per
+// program, so the static holds one input as the local did.
+std::string Translator::input(QualType t, const std::string& ct, const std::string& name) {
+  if (!largeObject(t)) return "  " + ct + " " + name + " = " + nondet(ct) + ";\n";
+  std::string type = ct;
+  for (std::string::size_type at; (at = type.find("const ")) != std::string::npos;) type.erase(at, 6);
+  return "  static " + type + " " + name + ";\n  " + name + " = " + nondet(type) + ";\n";
+}
+
 std::string Translator::mangled(const std::string& ct) {
   std::string out;
   for (char c : ct) out += std::isalnum(static_cast<unsigned char>(c)) ? c : '_';

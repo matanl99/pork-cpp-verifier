@@ -744,8 +744,13 @@ std::string_view) or where T takes at least 1024 bytes (a std::array of
 64 KiB, a struct that holds one), and *this of a const method of such a
 class, shall be a pointer in C, as a T& parameter is (SLV-45): a copy of a
 large object in every call and every postcondition makes each proof grow
-with its size. With --silver-prover=esbmc such an object stays a copy,
-which esbmc proves faster than the pointer. The caller shall pass the
+with its size. In the harness such an object, as a parameter, the object
+a pointer parameter points to, or *this, shall be a static variable
+assigned an arbitrary value, not a local initialized with one: for a local
+cbmc keeps the value and the variable as two objects of that size (a
+1 MiB array took 7.5 GB, as a static 1.5 GB). With
+--silver-prover=esbmc such an object stays a copy, which esbmc proves
+faster than the pointer. The caller shall pass the
 address of its object when the argument is a path, and otherwise the
 address of a copy that lives in the caller's block (a C++ temporary lives
 to the end of the full expression; Stone rejects loans that outlive it).
