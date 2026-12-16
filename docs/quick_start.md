@@ -446,10 +446,11 @@ call. All three are Silver for 1 MiB in a few seconds, also when the array
 is a member (`void invert() { invert_all(bytes_); }`), and the cost is the
 same for any size. Reading works the same way with `std::span<const
 std::uint8_t>` and parts of `std::span<const std::uint8_t, 16>` with a
-state, as in provable_code.md, section 12. A `std::vector` parameter can be
-passed the same way when the span only reads; a `std::vector` written
-through a span, a `std::vector` member and a `std::deque` are proved only up
-to `--vector-bound` elements so far.
+state, as in provable_code.md, section 12. A `std::vector` of integers that is a
+parameter is passed the same way, also when the span is written
+(`void clear(std::vector<std::uint8_t>& b) { clear_all(b); }`); a
+`std::vector` member and a `std::deque` are proved only up to
+`--vector-bound` elements so far.
 
 Not proved for 64 KiB yet:
 

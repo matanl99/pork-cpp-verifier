@@ -843,6 +843,13 @@ types a writable span is not translated. The caller shall not be silver
 unless the called function is silver for every size (not `silver (up to N
 elements)`); otherwise the reason names it. Without PORK_POST the reason
 says that one would let the call take it by its contract.
+The same new values shall be given to a writable span of any size above
+the model's capacity that reaches such a contract, also one made from a
+std::vector in model B (SLV-130), whose size has no limit there: a vector
+passed to a function that writes through a span is then proved for every
+size, as one passed to a function that reads. (With
+--silver-prover=esbmc, whose memcpy of a size it does not know is a loop
+that stops at --unwind, the vector keeps model A's bound.)
 
 SLV-69  Contracts for <cmath> classification and rounding
 contracts/std.c shall give std::floor, std::trunc and std::round (float and
