@@ -377,7 +377,9 @@ SLV-125 in `spec/2_silver.txt`):
   method of the class called on `*this` (`halve_at(k)` in `halve()`). It
   gets `k` (or the element), the state as a value or through `T&`, a member
   or a field of a parameter through `T&` (`invert_at(pixels_, k)`), other
-  values, and at most one part `data.subspan(k).first<M>()` or `data.subspan(k, M)`
+  values, a part `s.subspan(e).first<M>()` of another span at a position
+  `e` the state keeps (`out.subspan(w.pos).first<2>()`, for output that
+  moves by a varying amount), and at most one part `data.subspan(k).first<M>()` or `data.subspan(k, M)`
   of a span parameter.
 - **The step's precondition is the loop invariant.** It must hold at `K0`,
   and the step's postcondition, with `k` moved on, must give it back. When it

@@ -892,6 +892,62 @@ const DeclRefExpr* Translator::inductionPart(const Expr* e, const VarDecl& k, ui
   return d != nullptr && silverSpanParam(d) != nullptr ? d : nullptr;
 }
 
+// SLV-125: a part `s.subspan(e).first<M>()` or `s.subspan(e, M)` of a
+// std::span parameter s of dynamic extent, at a position e without side
+// effects (`w.pos`): s in it. The subspan and first check e and M against
+// s's size in the round.
+const DeclRefExpr* Translator::positionPart(const Expr* e, const Expr** offset, uint64_t* count) const {
+  auto args = [](const CXXMemberCallExpr& c) {
+    std::vector<const Expr*> out;
+    for (const Expr* a : c.arguments())
+      if (!isa<CXXDefaultArgExpr>(a)) out.push_back(a);
+    return out;
+  };
+  auto named = [](const CXXMemberCallExpr* c, llvm::StringRef n) {
+    return c != nullptr && c->getMethodDecl() != nullptr && c->getMethodDecl()->getDeclName().isIdentifier() &&
+           c->getMethodDecl()->getName() == n && silverSpanSpec(c->getObjectType()) != nullptr;
+  };
+  const auto* call = dyn_cast<CXXMemberCallExpr>(stripped(e));
+  const CXXMemberCallExpr* sub = nullptr;
+  uint64_t m = 0;
+  if (named(call, "first") && args(*call).empty() && call->getMethodDecl()->getTemplateSpecializationArgs() != nullptr) {
+    const TemplateArgumentList* ta = call->getMethodDecl()->getTemplateSpecializationArgs();
+    if (ta->size() != 1 || ta->get(0).getKind() != TemplateArgument::Integral) return nullptr;
+    m = ta->get(0).getAsIntegral().getZExtValue();
+    sub = dyn_cast<CXXMemberCallExpr>(stripped(call->getImplicitObjectArgument()));
+    if (!named(sub, "subspan") || args(*sub).size() != 1) return nullptr;
+  } else if (named(call, "subspan") && args(*call).size() == 2) {
+    auto v = args(*call)[1]->IgnoreParenImpCasts()->getIntegerConstantExpr(ctx_);
+    if (!v || v->isNegative()) return nullptr;
+    m = v->getZExtValue();
+    sub = call;
+  } else {
+    return nullptr;
+  }
+  if (sub->getMethodDecl()->getTemplateSpecializationArgs() != nullptr || args(*sub)[0]->HasSideEffects(ctx_))
+    return nullptr;
+  const auto* d = dyn_cast<DeclRefExpr>(sub->getImplicitObjectArgument()->IgnoreParenImpCasts());
+  const auto* p = d != nullptr ? dyn_cast<ParmVarDecl>(d->getDecl()) : nullptr;
+  const auto* spec = p != nullptr ? silverSpanSpec(p->getType().getNonReferenceType()) : nullptr;
+  if (p == nullptr || p->getDeclContext() != &fd_ || p->getType()->isReferenceType() || spec == nullptr ||
+      spanExtent(*spec))
+    return nullptr;
+  if (offset != nullptr) *offset = args(*sub)[0];
+  if (count != nullptr) *count = m;
+  return d;
+}
+
+// SLV-125: at a jump, the part of the other span is within it: the round
+// before checked it (the invariant's check evaluates the next round's
+// arguments), the first round checks it at the call.
+Text Translator::otherPartFits(const Induction& ind) {
+  if (ind.otherPart == nullptr) return std::string();
+  TRY(s, expr(ind.otherPart));
+  TRY(off, expr(ind.otherOffset));
+  std::string m = std::to_string(ind.otherCount) + "ul";
+  return "  __CPROVER_assume((" + off + ") <= (" + s + ").size && " + m + " <= (" + s + ").size - (" + off + "));\n";
+}
+
 // A container whose size() a loop may run up to.
 bool Translator::sizedContainer(QualType t) const {
   t = t.getNonReferenceType().getCanonicalType();
@@ -1267,6 +1323,21 @@ bool Translator::inductionRound(const Stmt* body, Induction& ind) const {
     // writes the elements of the part.
     const auto* writablePart = silverSpanSpec(pt.getNonReferenceType());
     if (writablePart != nullptr && !writableSpan(*writablePart)) writablePart = nullptr;
+    // a part of another span at a position the round computes
+    const Expr* offset = nullptr;
+    uint64_t count = 0;
+    if (const DeclRefExpr* o = positionPart(a, &offset, &count);
+        o != nullptr && k != nullptr && inductionPart(a, *k, ind.width) == nullptr && o->getDecl() != ind.data &&
+        silverSpanSpec(pt.getNonReferenceType()) != nullptr) {
+      if (ind.otherPart != nullptr) return false;
+      ind.otherPart = o;
+      ind.otherOffset = offset;
+      ind.otherCount = count;
+      ind.otherWritten = writablePart != nullptr;
+      if (ind.otherWritten) writtenPaths.push_back(PathKey{cast<VarDecl>(o->getDecl()), {}});
+      else readPaths.push_back(PathKey{cast<VarDecl>(o->getDecl()), {}});
+      continue;
+    }
     if (writablePart != nullptr && (k == nullptr || inductionPart(a, *k, ind.width) == nullptr)) {
       // data itself, a std::span<T> passed by value: the round writes its
       // elements; the copy keeps the caller's span, and with it the size
@@ -1541,6 +1612,10 @@ bool Translator::sizeOnly(const ParmVarDecl& p) const {
       fine.insert(ind->partData);
       loop = true;
     }
+    if (ind && ind->otherPart != nullptr && ind->otherPart->getDecl() == &p) {
+      fine.insert(ind->otherPart);
+      loop = true;
+    }
     if (const auto* mc = dyn_cast<CXXMemberCallExpr>(s);
         mc != nullptr && mc->getNumArgs() == 0 && mc->getMethodDecl() != nullptr &&
         memberName(*mc->getMethodDecl()) == "size")
@@ -1622,6 +1697,15 @@ Text Translator::inductionHavoc(const Induction& ind) {
     TRY(target, expr(ind.partData));
     TRY(h, havocSpan(*silverSpanSpec(ind.data->getType().getNonReferenceType()), target));
     havoc += h;
+  }
+  // the same for parts of another span at a position the round computes
+  if (ind.otherWritten) {
+    const auto& p = *cast<ParmVarDecl>(ind.otherPart->getDecl());
+    if (!sizeOnly(p)) {
+      TRY(target, expr(ind.otherPart));
+      TRY(h, havocSpan(*silverSpanSpec(p.getType()), target));
+      havoc += h;
+    }
   }
   return havoc;
 }
@@ -1756,7 +1840,8 @@ Text Translator::inductionLoop(const Induction& ind, const std::string& at) {
   if (ind.fits)
     out += "  __CPROVER_assume(" + margin + " <= " + size + " && " + k + " <= " + size + " - " + margin + ");\n";
   out += counting.assume(rounds);
-  out += "  __CPROVER_assume(" + c + ");\n  __CPROVER_assume(" + holds + ");\n  }\n";
+  TRY(fitsOther, otherPartFits(ind));
+  out += "  __CPROVER_assume(" + c + ");\n" + fitsOther + "  __CPROVER_assume(" + holds + ");\n  }\n";
   out += at + "if (!(" + c + ")) break;\n";
   // k < size() <= the largest size: k + M does not wrap. Checked anyway;
   // with k + C <= E and C not the step M, k + M + C in the next condition.
@@ -1805,7 +1890,8 @@ Text Translator::inductionDown(const Induction& ind, const std::string& at) {
   out += "  " + k + " = " + nondet(kt) + ";\n" + havoc;
   out += "  __CPROVER_assume(" + k + " < " + e0 + ");\n";
   out += counting.assume(rounds);
-  out += "  __CPROVER_assume(" + holds + ");\n  } else {\n";
+  TRY(fitsOther, otherPartFits(ind));
+  out += fitsOther + "  __CPROVER_assume(" + holds + ");\n  } else {\n";
   out += at + "if (!(" + c + ")) break;\n  }\n";
   out += b;
   out += at + "if (" + k + " > 0ul) {\n  " + k + " = " + k + " - 1ul;\n" + counting.check(at, rounds) + at +

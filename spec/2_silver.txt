@@ -1662,7 +1662,13 @@ elements the round writes while the caller's span, and its size, stay), x
 as a span when it is an array, other variables and integer constants read
 as values or const&, and at most one part data.subspan(k).first<M>() or
 data.subspan(k, M) of a std::span parameter (only with k + M <= size();
-a part of a std::span<T> is written, SLV-129).
+a part of a std::span<T> is written, SLV-129), and at most one part
+s.subspan(e).first<M>() or s.subspan(e, M) of another std::span parameter
+s of dynamic extent at a position e without side effects (`w.pos`). That
+part is checked against s's size at the call in the first round and, after
+every round, for the next one where the invariant is checked; a round after
+a jump assumes it. A std::span<T> s is written; with s used only through
+size() and as such parts its elements are never read and it has any size.
 The precondition of step is the loop invariant: it is checked at the start
 of every round (by the call; at K0 that is the base case), a round that
 starts from any k (any element x) and state where the condition and the

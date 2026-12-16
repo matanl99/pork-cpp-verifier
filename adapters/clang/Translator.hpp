@@ -841,6 +841,12 @@ class Translator {
     std::vector<const ParmVarDecl*> writtenParams;    // step's parameters for written
     bool dataWritten = false;                         // data among written (keepsSize)
     bool partWritten = false;                         // the part is a std::span<T>
+    // a part of another span parameter at a position the round computes
+    // (`out.subspan(w.pos).first<M>()`): the span in it, and whether written
+    const DeclRefExpr* otherPart = nullptr;
+    bool otherWritten = false;
+    const Expr* otherOffset = nullptr;  // its position
+    uint64_t otherCount = 0;            // and its number of elements
     const DeclRefExpr* spanWritten = nullptr;         // data, a std::span<T>, passed whole by value
     bool selfStep = false;                            // step is a method called on *this
     bool selfWritten = false;                         // ... and not const: the round writes *this
@@ -859,6 +865,8 @@ class Translator {
   const DeclRefExpr* refTo(const Expr* e, const ValueDecl* v) const;
   bool hasPost(const FunctionDecl& fn) const;
   const DeclRefExpr* inductionPart(const Expr* e, const VarDecl& k, uint64_t m) const;
+  const DeclRefExpr* positionPart(const Expr* e, const Expr** offset = nullptr, uint64_t* count = nullptr) const;
+  Text otherPartFits(const Induction& ind);
   bool sizedContainer(QualType t) const;
   const VarDecl* counterDecl(const Stmt* s) const;
   std::optional<std::uint64_t> counterStep(const Expr* inc, const VarDecl& k) const;

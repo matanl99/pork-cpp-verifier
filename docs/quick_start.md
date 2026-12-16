@@ -455,12 +455,29 @@ grow or copy them. A `std::deque` of integers read or written in place
 with `d[k]` in the same loops is proved for every size too (a deque is not
 contiguous, so it cannot be made a span).
 
+**Output at a position that moves** by a varying amount (escaping, run
+lengths): give the step a part of the output span at the position kept in
+the state, next to its part of the input, and let the postcondition bound
+the position by `k`:
+
+```cpp
+bool escape_at(std::size_t k, std::span<const std::uint8_t, 1> in,
+               std::span<std::uint8_t, 2> out, Writer& w) {
+  PORK_PRE(k <= kMax && w.pos <= 2 * k);
+  PORK_POST(bool, w.pos <= 2 * (k + 1));
+  ...
+}
+...
+  for (std::size_t k = 0; k + 1 <= in.size(); ++k)
+    if (!escape_at(k, in.subspan(k).first<1>(), out.subspan(w.pos).first<2>(), w)) break;
+```
+
+With `PORK_PRE(out.size() >= 2 * in.size())` in the looping function this is
+silver for spans of every size; reading input at such a position (decoding)
+works the same way. The part has a fixed size M: the most one round writes.
+
 Not proved for 64 KiB yet:
 
-- **Output at a position that moves** by a varying amount (escaping, run
-  lengths, variable-length codes): with a `std::array` the step's proof runs
-  out of time above about 4 KiB, and a `std::span` output passed whole has
-  at most `--vector-bound` elements.
 - **A local `std::span` over the array** (`std::span all(img);`): `std::span
   from an array of 65536 elements above --vector-bound + --vector-growth`.
   Pass the array at the call instead, as above.
