@@ -1003,6 +1003,7 @@ std::optional<Translator::Induction> Translator::induction(const ForStmt& f) con
     if (!countedDown(ind, *d, f.getCond())) return std::nullopt;
     return ind;
   }
+  if (k == nullptr) return std::nullopt;
   Induction ind;
   ind.init = f.getInit();
   ind.round = f.getBody();
