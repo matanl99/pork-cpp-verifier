@@ -63,10 +63,15 @@ int fact(int n) {
   return n <= 1 ? 1 : n * fact(n - 1);
 }
 
-// No bound on the depth: no answer within the time limit.
+// No bound on the depth: no answer within the time limit. With 64-bit
+// arguments the recursion can run about 90 levels deep; with 32-bit ones a
+// proof takes about 11 s, so close to the limit that the result would depend
+// on the load.
 // rules: SLV-16
 // expect: stone: not silver
-unsigned gcd_unbounded(unsigned a, unsigned b) { return b == 0 ? a : gcd_unbounded(b, a % b); }
+unsigned long long gcd_unbounded(unsigned long long a, unsigned long long b) {
+  return b == 0 ? a : gcd_unbounded(b, a % b);
+}
 
 // rules: SLV-17
 // expect: silver: assuming std::span size <= 16
