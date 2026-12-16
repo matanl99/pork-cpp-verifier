@@ -1816,7 +1816,9 @@ yet)`; so is a std::span<T> parameter in the runtime oracle.
 
 SLV-130  std::vector and std::span of any size  [test: Silver.ModelBProofRemovesTheBound, Silver.ModelBKeepsAnotherBound, Silver.ModelBErrorTakesSilverBack, Silver.ModelBFindingOfTheModelLeavesTheVerdict, Silver.ModelBOnlyWhenEveryPartFits, Silver.ModelBDecidesALineModelANeverReaches, Silver.ModelBDecidesPreconditionsModelACannotHold]
 A std::vector of integers (not bool, not an enum) has two models in the C
-program. Model A, the default, keeps the data in the vector's struct, at
+program, and so has a std::deque of integers, whose model is a vector's:
+what is said here of a vector holds for it too, with `std::deque` in the
+assumption and the reason (in place it is indexed, never made a span). Model A, the default, keeps the data in the vector's struct, at
 most --vector-bound + --vector-growth elements (SLV-24). Model B
 (PORK_VECTOR_B) keeps it in an object of its own of exactly size elements,
 up to PTRDIFF_MAX / element size, which the provers keep symbolic. A copy of

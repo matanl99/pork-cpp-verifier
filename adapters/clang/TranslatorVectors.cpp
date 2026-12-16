@@ -35,14 +35,25 @@ std::string Translator::seqLimit(const ClassTemplateSpecializationDecl& spec) co
 // SLV-130: a std::vector whose elements are integers (not bool or enum:
 // they need no assumption of a valid value) can have model B, its data in an
 // object of its own of exactly size elements.
+// A std::deque too: the model shares the vector's struct, and in place
+// (index, size, front, back) its elements are a sequence of size values.
 bool Translator::modelBVector(const ClassTemplateSpecializationDecl& spec) {
-  if (sequenceName(spec) != "std::vector") return false;
+  if (sequenceName(spec) != "std::vector" && dequeSpec(&spec) == nullptr) return false;
   QualType et = optionalValue(spec).getCanonicalType();
   return et->isIntegerType() && !et->isBooleanType() && !et->isEnumeralType();
 }
 
-// SLV-130: a type that holds a std::vector (itself, a field, an element, a
-// template argument), or one pork does not look through.
+// SLV-130: a std::vector or a std::deque, the sequences that can have model B.
+static const ClassTemplateSpecializationDecl* modelBSeq(const CXXRecordDecl* rd) {
+  if (const auto* v = vectorSpec(rd)) return v;
+  return dequeSpec(rd);
+}
+static const ClassTemplateSpecializationDecl* modelBSeq(QualType t) {
+  return modelBSeq(t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
+}
+
+// SLV-130: a type that holds a std::vector or std::deque (itself, a field,
+// an element, a template argument), or one pork does not look through.
 bool Translator::mentionsVector(QualType t, int depth) const {
   if (depth > 8) return true;
   t = t.getNonReferenceType().getCanonicalType();
@@ -50,7 +61,7 @@ bool Translator::mentionsVector(QualType t, int depth) const {
   if (t->isPointerType()) return mentionsVector(t->getPointeeType(), depth + 1);
   const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
   if (rd == nullptr) return false;
-  if (vectorSpec(rd) != nullptr) return true;
+  if (modelBSeq(rd) != nullptr) return true;
   if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd))
     for (QualType a : typeArguments(*spec))  // a pack too: std::tuple<std::vector<int>>
       if (mentionsVector(a, depth + 1)) return true;
@@ -69,7 +80,7 @@ const ParmVarDecl* Translator::modelBParam(const Expr* e) const {
   const auto* d = dyn_cast<DeclRefExpr>(e);
   const auto* p = d != nullptr ? dyn_cast<ParmVarDecl>(d->getDecl()) : nullptr;
   if (p == nullptr || p->getDeclContext() != &fd_ || !p->getType()->isLValueReferenceType()) return nullptr;
-  const auto* spec = vectorSpec(p->getType().getNonReferenceType());
+  const auto* spec = modelBSeq(p->getType().getNonReferenceType());
   return spec != nullptr && modelBVector(*spec) ? p : nullptr;
 }
 
@@ -122,7 +133,7 @@ bool Translator::modelBHolder(QualType t) const {
   bool any = false;
   for (const FieldDecl* f : rd->fields()) {
     if (!mentionsVector(f->getType())) continue;
-    const auto* spec = vectorSpec(f->getType());
+    const auto* spec = modelBSeq(f->getType());
     if (f->getType()->isReferenceType() || f->isMutable() || spec == nullptr || !modelBVector(*spec)) return false;
     any = true;
   }
@@ -140,7 +151,7 @@ bool Translator::modelBFits() const {
   for (const ParmVarDecl* p : fd_.parameters()) {
     if (!mentionsVector(p->getType())) continue;
     if (p->getType()->isLValueReferenceType() && modelBHolder(p->getType())) continue;
-    const auto* spec = vectorSpec(p->getType().getNonReferenceType());
+    const auto* spec = modelBSeq(p->getType().getNonReferenceType());
     if (!p->getType()->isLValueReferenceType() || spec == nullptr || !modelBVector(*spec)) return false;
   }
   ParentMap pm(const_cast<Stmt*>(body));
@@ -225,7 +236,7 @@ bool Translator::modelBFits() const {
     if (s == nullptr || !fits) return;
     // `bytes_`, `h.data`: a field of model B used in place
     if (const auto* m = dyn_cast<MemberExpr>(s); m != nullptr && isa<FieldDecl>(m->getMemberDecl())) {
-      const auto* spec = vectorSpec(m->getType());
+      const auto* spec = modelBSeq(m->getType());
       if (spec != nullptr && modelBVector(*spec) && holderRoot(m->getBase())) {
         if (!inPlace(m)) fits = false;
         return;

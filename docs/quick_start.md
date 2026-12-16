@@ -451,8 +451,9 @@ parameter is passed the same way, also when the span is written
 (`void clear(std::vector<std::uint8_t>& b) { clear_all(b); }`), and so is
 a `std::vector` member (`void invert() { invert_all(bytes_); }`) when the
 class holds vectors only as members of their own and the method does not
-grow or copy them. A `std::deque` is proved only up to `--vector-bound`
-elements so far.
+grow or copy them. A `std::deque` of integers read or written in place
+with `d[k]` in the same loops is proved for every size too (a deque is not
+contiguous, so it cannot be made a span).
 
 Not proved for 64 KiB yet:
 

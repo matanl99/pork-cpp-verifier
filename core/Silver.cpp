@@ -890,13 +890,17 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
           errors.push_back(f);
       if (!errors.empty()) {
         v.kind = Verdict::Kind::stone;
-        // SLV-130: the container that model B let grow, a std::vector or a std::span
-        const bool vectorBound = std::ranges::any_of(
-            job.parts, [](const CFunction* c) {
-              return std::ranges::any_of(c->assumptions, [](const std::string& a) { return a.starts_with("std::vector size <= "); });
-            });
+        // SLV-130: the container that model B let grow, a std::vector, a
+        // std::deque or a std::span
+        auto bounded = [&](std::string_view prefix) {
+          return std::ranges::any_of(job.parts, [&](const CFunction* c) {
+            return std::ranges::any_of(c->assumptions, [&](const std::string& a) { return a.starts_with(prefix); });
+          });
+        };
         v.reason = reasonFor(errors, job.contracts) +
-                   (vectorBound ? " (with a std::vector of any size)" : " (with a std::span of any size)");
+                   (bounded("std::vector size <= ")  ? " (with a std::vector of any size)"
+                    : bounded("std::deque size <= ") ? " (with a std::deque of any size)"
+                                                     : " (with a std::span of any size)");
         v.findings = findingsFor(errors, job.contracts);
         v.modelInputs = reportedFailure(errors).modelInputs;
         continue;
@@ -920,9 +924,10 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
       }
       std::set<std::string> kept;
       for (const std::string& a : v.assumptions)
-        kept.insert(a.starts_with("std::vector size <= ")
-                        ? "std::vector size <= PTRDIFF_MAX / element size"
-                        : a.starts_with("std::span size <= ") ? "std::span size <= PTRDIFF_MAX / element size" : a);
+        kept.insert(a.starts_with("std::vector size <= ")  ? "std::vector size <= PTRDIFF_MAX / element size"
+                    : a.starts_with("std::deque size <= ") ? "std::deque size <= PTRDIFF_MAX / element size"
+                    : a.starts_with("std::span size <= ")  ? "std::span size <= PTRDIFF_MAX / element size"
+                                                            : a);
       v.assumptions = std::move(kept);
       v.sizeBound = 0;
       unboundedByB.insert(b.job);
