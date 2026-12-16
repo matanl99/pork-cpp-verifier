@@ -5,6 +5,16 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ## Unreleased
 
+- Induction (SLV-125) takes fields of a variable or of *this as data and
+  bound, and a non-virtual method on *this as the step; std::vector
+  fields take model B (SLV-130, corpus 670 and 671).
+- Loops that count down, `for (std::size_t k = E; k-- > 0;)`, are proved
+  by induction like loops up (SLV-125, corpus 672).
+- A std::deque of integers used in place takes model B and is proved for
+  every size; push and pop keep the bound (SLV-130, corpus 673).
+- The step of an induction loop may also get a part of another span at a
+  position from the state, so output that moves by a varying amount
+  (escaping, run lengths) is proved for every size (SLV-125, corpus 674).
 - Silver's self-tests and dependency oracles run cbmc without a
   counterexample per failed property, so a function over two 64 KiB
   arrays no longer times out in them (SLV-52).
