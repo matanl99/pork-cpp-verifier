@@ -804,7 +804,12 @@ class Translator {
     const VarDecl* counter = nullptr;
     const VarDecl* data = nullptr;           // the container of the condition
     const CXXMemberCallExpr* size = nullptr;  // data.size()
-    bool fits = false;                        // k + M <= size() (else k < size())
+    // The bound E of the condition: data.size(), or a fixed bound (a
+    // constant, or variables the round does not write: boundVars).
+    const Expr* bound = nullptr;
+    std::set<const VarDecl*> boundVars;
+    bool fits = false;                        // k + C <= E (else k < E)
+    uint64_t margin = 0;                      // C in k + C <= E
     const VarDecl* state = nullptr;           // st in `st = step(...)`, or null
     const Expr* stateRef = nullptr;
     std::vector<const DeclRefExpr*> written;  // arguments to T& parameters
@@ -846,6 +851,7 @@ class Translator {
   std::optional<Induction> induction(const ForStmt& f) const;
   std::optional<Induction> induction(const WhileStmt& w) const;
   bool counted(Induction& ind, const VarDecl& kd, const Expr* condition, const Expr* increment) const;
+  bool fixedBound(const Expr* e, const VarDecl& k, std::set<const VarDecl*>& vars) const;
   std::optional<Induction> induction(const CXXForRangeStmt& rf) const;
   bool inductionRound(const Stmt* body, Induction& ind) const;
   std::vector<Counting> countingFields(const Induction& ind) const;

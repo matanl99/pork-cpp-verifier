@@ -377,19 +377,27 @@ void invert(Image& img) {
 }
 ```
 
-The loop's condition is `k < img.size()` (or `k + M <= img.size()` with
-`k += M`). A loop that needs another bound keeps that condition, and the step
-decides what a round does:
+The counter `k` is a `std::size_t`, and the condition `k < E` or
+`k + C <= E`, with `k += M` (or `++k`). E is `img.size()`, a constant, an
+integer variable that the loop does not write (a parameter `n`), `x.size()`
+of such a variable, or `+ - * /` of these. The step's precondition says
+what `k` may be; the loop's condition and the caller's precondition give it:
 
-| loop you want | write instead (the step gets `img` and `k`) |
+| loop you want | how |
 |---|---|
 | reading with a running total | the state as `Sum&`, its bound in terms of `k`: `PORK_PRE(s.total <= (k << 8))`, `PORK_POST(bool, s.total <= ((k + 1) << 8))` |
-| the first `n` elements, `k < n` | the step returns `false` when `k >= n`, and the loop is `if (!step(img, k, n)) break;` |
-| rows and columns, `y < H` and `x < W` | one loop over all `k`; the step computes `y = k / W` and `x = k % W` |
+| the first `n` elements | `for (k = 0; k < n; ++k)`, with `PORK_PRE(n <= img.size())` in the looping function |
+| rows | `for (row = 0; row < kHeight; ++row) clear_row(img, row)`, the step loops over the row's `kWidth` columns |
+| half the array (reverse) | `for (k = 0; k < img.size() / 2; ++k)`, the step's `PORK_PRE(k < img.size() / 2)` |
+| neighbours `k` and `k + 1` (a stencil) | `for (k = 0; k + 2 <= n; ++k)`, the step's `PORK_PRE(k < img.size() - 1)` (not `k + 1 < img.size()`, which wraps for the largest `k`) |
+| a C array `std::uint8_t (&a)[kN]` | `for (k = 0; k < kN; ++k)`: the constant, not `std::size(a)` |
 | backwards, `k-- > 0` | the step works on `img.size() - 1 - k` |
-| half the array, `k < img.size() / 2` (reverse) | the step returns `false` from `img.size() / 2` on, with `break` |
-| neighbours `k - 1` and `k + 1` (a stencil) | the loop runs over all `k`; the step handles `k == 0` and the last `k` itself |
 | source and destination | both arrays to the step: `blur_at(src, dst, k)` |
+
+An `int` counter, a bound that the step writes (passed to a `T&`
+parameter) or `std::size(a)` makes the loop an ordinary one again, unrolled
+up to `--unwind`. The verdicts are kept in
+`corpus/668_silver_induction_bounds.cpp`.
 
 Three more things:
 

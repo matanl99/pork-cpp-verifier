@@ -1603,9 +1603,16 @@ proof. With the second proof (SLV-119) the limit follows its bound.
 
 SLV-125  Loops proved by induction
 A for loop of the form
-  for (std::size_t k = K0; k + M <= data.size(); k += M)  (or k < data.size())
+  for (std::size_t k = K0; k + C <= E; k += M)  (or k < E)
     <round>
-(the step of k may also be ++k, k++ or k = k + M), the same loop as a
+(the step of k may also be ++k, k++ or k = k + M; C and M constants above
+zero, C = M when the round has a part of data), where E is data.size() or a
+fixed bound: with k a std::size_t, an integer constant, a variable of
+integer type (a local or a parameter, not a reference) or x.size() of a
+local or parameter x of a type data may have, none of them a variable the
+round writes (st, or an argument to a T& parameter), or +, -, * or / of
+such bounds (not std::size(a), whose contract gives a new value at every
+call; `k < kN` for a C array). The same loop as a
 while loop
   std::size_t k = K0; while (<condition>) { <round> <step of k>; }
 with the declaration of k right before the loop (k keeps its last value
@@ -1640,8 +1647,8 @@ invariant hold shall keep the invariant when the loop goes on (for the
 next element), which is the finding `loop
 invariant: the postcondition of 'step' keeps its precondition`, and after
 the loop the state is the one the last round leaves (its postcondition).
-With k < data.size(), `loop counter wraps around` checks that k + M does
-not wrap. A std::span parameter that the function uses only through size()
+With k < E, `loop counter wraps around` checks that k + M does
+not wrap, and with k + C <= E and C not M that k + M + C does not. A std::span parameter that the function uses only through size()
 and as the data of the parts of such loops shall have any size up to
 PTRDIFF_MAX / element size, the assumption `std::span size <=
 PTRDIFF_MAX / element size`, instead of --vector-bound. A counting field
