@@ -5,6 +5,17 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ## Unreleased
 
+- Silver's self-tests and dependency oracles run cbmc without a
+  counterexample per failed property, so a function over two 64 KiB
+  arrays no longer times out in them (SLV-52).
+- An input of the Silver harness of at least 1 KiB is a static variable,
+  which halves the memory of proofs over large arrays (SLV-59).
+- Induction loops may have a fixed bound: a constant, an unwritten local
+  or parameter, its size(), or arithmetic of these, so loops over the
+  first n elements, rows, half an array, a C array and stencils are proved
+  for every size (SLV-125, corpus 668).
+- A std::vector of any size written through a std::span is proved for
+  every size, as one that is only read (SLV-68, SLV-130, corpus 669).
 - Silver translates a `const T&` to an object of at least 1 KiB, and
   `*this` in a const method of such a class, as a pointer, as it does a
   `T&`, so proofs over large arrays do not copy them; with esbmc the copy
