@@ -448,9 +448,11 @@ same for any size. Reading works the same way with `std::span<const
 std::uint8_t>` and parts of `std::span<const std::uint8_t, 16>` with a
 state, as in provable_code.md, section 12. A `std::vector` of integers that is a
 parameter is passed the same way, also when the span is written
-(`void clear(std::vector<std::uint8_t>& b) { clear_all(b); }`); a
-`std::vector` member and a `std::deque` are proved only up to
-`--vector-bound` elements so far.
+(`void clear(std::vector<std::uint8_t>& b) { clear_all(b); }`), and so is
+a `std::vector` member (`void invert() { invert_all(bytes_); }`) when the
+class holds vectors only as members of their own and the method does not
+grow or copy them. A `std::deque` is proved only up to `--vector-bound`
+elements so far.
 
 Not proved for 64 KiB yet:
 

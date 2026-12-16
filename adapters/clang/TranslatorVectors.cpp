@@ -109,20 +109,43 @@ std::vector<std::string> Translator::divisorParams() {
   return names;
 }
 
+// SLV-130: a class of the program whose std::vectors are all fields of
+// their own, of model B (`std::vector<std::uint8_t> bytes_;`), not inside
+// another type; its other fields and bases hold none.
+bool Translator::modelBHolder(QualType t) const {
+  t = t.getNonReferenceType().getCanonicalType();
+  const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+  if (rd == nullptr || !rd->hasDefinition() || rd->isLambda() || rd->isInStdNamespace() || rd->isUnion()) return false;
+  rd = rd->getDefinition();
+  for (const CXXBaseSpecifier& b : rd->bases())
+    if (mentionsVector(b.getType())) return false;
+  bool any = false;
+  for (const FieldDecl* f : rd->fields()) {
+    if (!mentionsVector(f->getType())) continue;
+    const auto* spec = vectorSpec(f->getType());
+    if (f->getType()->isReferenceType() || f->isMutable() || spec == nullptr || !modelBVector(*spec)) return false;
+    any = true;
+  }
+  return any;
+}
+
 bool Translator::modelBFits() const {
   const auto* body = fd_.getBody();
   if (body == nullptr || mentionsVector(fd_.getReturnType())) return false;
   if (const auto* md = dyn_cast<CXXMethodDecl>(&fd_);
-      md != nullptr && mentionsVector(ctx_.getCanonicalTagType(md->getParent())))
+      md != nullptr && mentionsVector(ctx_.getCanonicalTagType(md->getParent())) &&
+      (!md->isInstance() || isa<CXXConstructorDecl, CXXDestructorDecl>(md) ||
+       !modelBHolder(ctx_.getCanonicalTagType(md->getParent()))))
     return false;
   for (const ParmVarDecl* p : fd_.parameters()) {
     if (!mentionsVector(p->getType())) continue;
+    if (p->getType()->isLValueReferenceType() && modelBHolder(p->getType())) continue;
     const auto* spec = vectorSpec(p->getType().getNonReferenceType());
     if (!p->getType()->isLValueReferenceType() || spec == nullptr || !modelBVector(*spec)) return false;
   }
   ParentMap pm(const_cast<Stmt*>(body));
   auto parent = [&](const Stmt* s) -> const Stmt* { return pm.getParent(const_cast<Stmt*>(s)); };
-  auto inPlace = [&](const DeclRefExpr* d) {
+  auto inPlace = [&](const Expr* d) {
     const Stmt* c = d;
     const Stmt* p = parent(c);
     while (p != nullptr && (isa<ParenExpr>(p) || (isa<ImplicitCastExpr>(p) &&
@@ -162,9 +185,57 @@ bool Translator::modelBFits() const {
     }
     return false;
   };
+  // a field of model B, in a path from *this or from a parameter of the
+  // function that holds it (`bytes_`, `h.data`)
+  auto holderRoot = [&](const Expr* e) {
+    e = e->IgnoreParenImpCasts();
+    if (isa<CXXThisExpr>(e)) return isa<CXXMethodDecl>(&fd_);
+    const auto* d = dyn_cast<DeclRefExpr>(e);
+    const auto* p = d != nullptr ? dyn_cast<ParmVarDecl>(d->getDecl()) : nullptr;
+    return p != nullptr && p->getDeclContext() == &fd_ && p->getType()->isLValueReferenceType() &&
+           modelBHolder(p->getType());
+  };
+  // a use of a holder that is no copy of it: a field read through it, or a
+  // method of the program called on it (its own proof fits model B or not)
+  auto holderUse = [&](const Expr* root) {
+    const Stmt* c = root;
+    const Stmt* p = parent(c);
+    while (p != nullptr && (isa<ParenExpr>(p) || (isa<ImplicitCastExpr>(p) &&
+                                                  cast<ImplicitCastExpr>(p)->getCastKind() == CK_NoOp))) {
+      c = p;
+      p = parent(c);
+    }
+    // `this` captured by a lambda (PORK_POST's [&]): no copy
+    if (const auto* le = dyn_cast_or_null<LambdaExpr>(p)) {
+      auto capture = le->capture_begin();
+      for (const Expr* init : le->capture_inits()) {
+        if (init == c) return capture->getCaptureKind() == LCK_This || capture->getCaptureKind() == LCK_ByRef;
+        ++capture;
+      }
+      return false;
+    }
+    const auto* m = dyn_cast_or_null<MemberExpr>(p);
+    if (m == nullptr || m->getBase() != c) return false;
+    if (isa<FieldDecl>(m->getMemberDecl())) return true;
+    const auto* method = dyn_cast<CXXMethodDecl>(m->getMemberDecl());
+    return method != nullptr && !isTrustedCallee(*method, sm_) && method->isInstance();
+  };
   bool fits = true;
   std::function<void(const Stmt*)> walk = [&](const Stmt* s) {
     if (s == nullptr || !fits) return;
+    // `bytes_`, `h.data`: a field of model B used in place
+    if (const auto* m = dyn_cast<MemberExpr>(s); m != nullptr && isa<FieldDecl>(m->getMemberDecl())) {
+      const auto* spec = vectorSpec(m->getType());
+      if (spec != nullptr && modelBVector(*spec) && holderRoot(m->getBase())) {
+        if (!inPlace(m)) fits = false;
+        return;
+      }
+    }
+    if (const auto* e = dyn_cast<Expr>(s); e != nullptr && !e->isTypeDependent() && holderRoot(e) &&
+                                           !isa<ImplicitCastExpr, ParenExpr>(e)) {
+      if (!holderUse(e) && !(isa<DeclRefExpr>(e) && inPlace(e))) fits = false;
+      return;
+    }
     if (const auto* ds = dyn_cast<DeclStmt>(s))
       for (const Decl* d : ds->decls())
         if (const auto* v = dyn_cast<VarDecl>(d); v != nullptr && mentionsVector(v->getType())) fits = false;

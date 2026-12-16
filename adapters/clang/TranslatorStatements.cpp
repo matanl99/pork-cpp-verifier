@@ -998,7 +998,7 @@ bool Translator::counted(Induction& ind, const VarDecl& kd, const Expr* conditio
     ind.data = nullptr;
     if (!ctx_.hasSameUnqualifiedType(k->getType(), ctx_.getSizeType()) ||
         !ctx_.hasSameUnqualifiedType(cond->getRHS()->getType(), ctx_.getSizeType()) ||
-        !fixedBound(cond->getRHS(), *k, ind.boundVars))
+        !fixedBound(cond->getRHS(), *k, ind))
       return false;
     ind.bound = cond->getRHS();
   }
@@ -1008,10 +1008,52 @@ bool Translator::counted(Induction& ind, const VarDecl& kd, const Expr* conditio
   if (!inductionRound(ind.round, ind)) return false;
   // a part of data follows k + M <= size() with M the step
   if (ind.partData != nullptr && ind.margin != ind.width) return false;
+  for (const Expr* w : ind.written) {
+    std::optional<PathKey> wk = fieldPath(w);
+    if (!wk) return false;
+    for (const VarDecl* v : ind.boundVars)
+      if (wk->overlaps(PathKey{v, {}})) return false;
+    for (const PathKey& b : ind.boundPaths)
+      if (wk->overlaps(b)) return false;
+  }
   for (const VarDecl* v : ind.boundVars)
-    if (v == ind.state || std::ranges::any_of(ind.written, [&](const DeclRefExpr* w) { return w->getDecl() == v; }))
-      return false;
+    if (v == ind.state) return false;
+  // a non-const method step writes all of *this, a bound in it too
+  for (const PathKey& b : ind.boundPaths)
+    if (ind.selfWritten && b.root == nullptr) return false;
+  for (const PathKey& b : ind.boundPaths)
+    if (ind.state != nullptr && b.overlaps(PathKey{ind.state, {}})) return false;
   return true;
+}
+
+bool Translator::PathKey::overlaps(const PathKey& o) const {
+  if (root != o.root) return false;
+  std::size_t n = std::min(fields.size(), o.fields.size());
+  return std::equal(fields.begin(), fields.begin() + static_cast<std::ptrdiff_t>(n), o.fields.begin());
+}
+
+// A variable of the function (a local or a parameter), or a chain of fields
+// of one (`h.data`) or of *this (`pixels_`, `this->pixels_`). Not through a
+// reference field, a pointer or a mutable field.
+std::optional<Translator::PathKey> Translator::fieldPath(const Expr* e) const {
+  PathKey key;
+  e = e->IgnoreParenImpCasts();
+  while (const auto* m = dyn_cast<MemberExpr>(e)) {
+    const auto* f = dyn_cast<FieldDecl>(m->getMemberDecl());
+    if (f == nullptr || f->getType()->isReferenceType() || f->isMutable()) return std::nullopt;
+    key.fields.insert(key.fields.begin(), f);
+    const Expr* base = m->getBase()->IgnoreParenImpCasts();
+    if (m->isArrow()) {
+      if (!isa<CXXThisExpr>(base)) return std::nullopt;
+      return key;
+    }
+    e = base;
+  }
+  const auto* d = dyn_cast<DeclRefExpr>(e);
+  const auto* v = d != nullptr ? dyn_cast<VarDecl>(d->getDecl()) : nullptr;
+  if (v == nullptr || !v->hasLocalStorage()) return std::nullopt;
+  key.root = v;
+  return key;
 }
 
 // SLV-125: a bound the round leaves alone: an integer constant, a variable
@@ -1020,7 +1062,8 @@ bool Translator::counted(Induction& ind, const VarDecl& kd, const Expr* conditio
 // std::size(a): its contract gives a new value at every call, so the bound
 // would not stay the same from one round to the next.
 // The variables go to vars; the caller checks that the round writes none.
-bool Translator::fixedBound(const Expr* e, const VarDecl& k, std::set<const VarDecl*>& vars) const {
+bool Translator::fixedBound(const Expr* e, const VarDecl& k, Induction& ind) const {
+  std::set<const VarDecl*>& vars = ind.boundVars;
   e = e->IgnoreParenImpCasts();
   if (e->isIntegerConstantExpr(ctx_)) return true;
   auto local = [&](const Expr* x) -> const VarDecl* {
@@ -1031,13 +1074,21 @@ bool Translator::fixedBound(const Expr* e, const VarDecl& k, std::set<const VarD
   };
   if (const auto* b = dyn_cast<BinaryOperator>(e)) {
     BinaryOperatorKind op = b->getOpcode();
-    return (op == BO_Add || op == BO_Sub || op == BO_Mul || op == BO_Div) && fixedBound(b->getLHS(), k, vars) &&
-           fixedBound(b->getRHS(), k, vars);
+    return (op == BO_Add || op == BO_Sub || op == BO_Mul || op == BO_Div) && fixedBound(b->getLHS(), k, ind) &&
+           fixedBound(b->getRHS(), k, ind);
   }
   if (const auto* m = dyn_cast<CXXMemberCallExpr>(e)) {
     if (m->getNumArgs() != 0 || m->getMethodDecl() == nullptr || memberName(*m->getMethodDecl()) != "size" ||
         !sizedContainer(m->getObjectType()))
       return false;
+    // a field path (`pixels_.size()`, `h.data.size()`): a std::array's size
+    // is its type's; another container's may change when the round writes it
+    if (const auto* me = dyn_cast<MemberExpr>(m->getImplicitObjectArgument()->IgnoreParenImpCasts())) {
+      std::optional<PathKey> p = fieldPath(me);
+      if (!p) return false;
+      if (stdArraySpec(m->getObjectType()) == nullptr) ind.boundPaths.push_back(*p);
+      return true;
+    }
     const VarDecl* v = local(m->getImplicitObjectArgument());
     if (v == nullptr) return false;
     vars.insert(v);
@@ -1113,9 +1164,22 @@ bool Translator::inductionRound(const Stmt* body, Induction& ind) const {
     ind.stateRef = sd;
   }
   ind.call = dyn_cast<CallExpr>(stripped(rhs));
-  if (ind.call == nullptr || isa<CXXMemberCallExpr, CXXOperatorCallExpr>(ind.call)) return false;
+  if (ind.call == nullptr || isa<CXXOperatorCallExpr>(ind.call)) return false;
+  // A method of this class called on *this (`halve_at(k)`), from a method:
+  // the round reads *this, and writes it unless the step is const.
+  if (const auto* mc = dyn_cast<CXXMemberCallExpr>(ind.call)) {
+    const auto* self = dyn_cast<CXXMethodDecl>(&fd_);
+    const CXXMethodDecl* m = mc->getMethodDecl();
+    if (self == nullptr || !self->isInstance() || m == nullptr || !m->isInstance() || m->isVirtual() ||
+        isa<CXXConstructorDecl, CXXDestructorDecl, CXXConversionDecl>(m) || m->getParent() != self->getParent() ||
+        !isa<CXXThisExpr>(mc->getImplicitObjectArgument()->IgnoreParenImpCasts()))
+      return false;
+    ind.selfStep = true;
+    ind.selfWritten = !m->isConst();
+  }
   ind.step = ind.call->getDirectCallee();
-  if (ind.step == nullptr || isa<CXXMethodDecl>(ind.step) || ind.step->isVariadic() || !ind.step->isDefined() ||
+  if (ind.step == nullptr || (isa<CXXMethodDecl>(ind.step) && !ind.selfStep) || ind.step->isVariadic() ||
+      !ind.step->isDefined() ||
       isTrustedCallee(*ind.step, sm_) || !hasPost(*ind.step) || ind.call->getNumArgs() != ind.step->getNumParams() ||
       (ind.state != nullptr && !ctx_.hasSameUnqualifiedType(ind.step->getReturnType(), ind.state->getType())))
     return false;
@@ -1125,6 +1189,9 @@ bool Translator::inductionRound(const Stmt* body, Induction& ind) const {
   unsigned states = 0, counters = 0, parts = 0;
   std::vector<const ParmVarDecl*> stateParams;
   std::set<const ValueDecl*> read, written;
+  std::vector<PathKey> writtenPaths, readPaths;
+  if (ind.selfWritten) writtenPaths.push_back(PathKey{nullptr, {}});
+  else if (ind.selfStep) readPaths.push_back(PathKey{nullptr, {}});
   for (unsigned i = 0; i < ind.call->getNumArgs(); ++i) {
     const ParmVarDecl* param = ind.step->getParamDecl(i);
     QualType pt = param->getType();
@@ -1147,6 +1214,20 @@ bool Translator::inductionRound(const Stmt* body, Induction& ind) const {
       continue;
     }
     if (pt->isLValueReferenceType() && !pt->getPointeeType().isConstQualified()) {
+      // a field path of a variable or of *this (not a whole variable)
+      if (const auto* me = dyn_cast<MemberExpr>(a->IgnoreParenImpCasts())) {
+        std::optional<PathKey> p = fieldPath(me);
+        if (!p || (p->root != nullptr && (p->root == k || p->root == ind.state || p->root == ind.element ||
+                                          p->root == ind.data)))
+          return false;
+        for (const PathKey& w : writtenPaths)
+          if (w.overlaps(*p)) return false;
+        writtenPaths.push_back(*p);
+        ind.written.push_back(me);
+        ind.writtenParams.push_back(param);
+        stateParams.push_back(param);
+        continue;
+      }
       const auto* d = dyn_cast<DeclRefExpr>(a->IgnoreParenImpCasts());
       const auto* v = d != nullptr ? dyn_cast<VarDecl>(d->getDecl()) : nullptr;
       // data itself only in a counted loop whose step keeps its size: the
@@ -1158,6 +1239,7 @@ bool Translator::inductionRound(const Stmt* body, Induction& ind) const {
           v == ind.state || v == ind.element || !written.insert(v).second)
         return false;
       if (data) ind.dataWritten = true;
+      writtenPaths.push_back(PathKey{v, {}});
       ind.written.push_back(d);
       ind.writtenParams.push_back(param);
       stateParams.push_back(param);
@@ -1177,6 +1259,10 @@ bool Translator::inductionRound(const Stmt* body, Induction& ind) const {
       ++parts;
     } else if (const auto* d = dyn_cast<DeclRefExpr>(stripped(a)); d != nullptr && isa<VarDecl>(d->getDecl())) {
       read.insert(d->getDecl());
+      readPaths.push_back(PathKey{cast<VarDecl>(d->getDecl()), {}});
+    } else if (const auto* me = dyn_cast<MemberExpr>(stripped(a)); me != nullptr && fieldPath(me)) {
+      // a field path read as a value or const&
+      readPaths.push_back(*fieldPath(me));
     } else if (const auto* view = dyn_cast<CXXConstructExpr>(stripped(a));
                view != nullptr && ind.element != nullptr && view->getNumArgs() == 1 &&
                silverSpanSpec(view->getType()) != nullptr && refTo(view->getArg(0), ind.element) != nullptr) {
@@ -1191,6 +1277,11 @@ bool Translator::inductionRound(const Stmt* body, Induction& ind) const {
   if (ind.dataWritten && parts > 0) return false;
   for (const ValueDecl* v : read)
     if (written.contains(v) || v == ind.state) return false;
+  for (const PathKey& r : readPaths)
+    for (const PathKey& w : writtenPaths)
+      if (r.overlaps(w)) return false;
+  for (const PathKey& r : readPaths)
+    if (ind.state != nullptr && r.overlaps(PathKey{ind.state, {}})) return false;
   // Without k the invariant cannot follow the position: a precondition on
   // the state (`st.k <= ...`, a count kept in the state) would not be
   // inductive. Silver then falls back on the loop unrolled, except over a
@@ -1296,7 +1387,12 @@ std::expected<Translator::CountingText, std::string> Translator::countingText(co
     out.start += "unsigned long " + f0 + " = (unsigned long)" + value + ";\n";
     // Modulo 2^64: exact for fields up to 32 bits, and the same relation
     // where it is assumed and where it is checked.
-    out.names.push_back(c.field != nullptr ? c.field->getNameAsString() : cast<DeclRefExpr>(c.target)->getDecl()->getNameAsString());
+    const auto* td = dyn_cast<DeclRefExpr>(c.target->IgnoreParenImpCasts());
+    const auto* tm = dyn_cast<MemberExpr>(c.target->IgnoreParenImpCasts());
+    out.names.push_back(c.field != nullptr ? c.field->getNameAsString()
+                        : td != nullptr  ? td->getDecl()->getNameAsString()
+                        : tm != nullptr  ? tm->getMemberDecl()->getNameAsString()
+                                         : std::string("state"));
     out.relations.push_back("(unsigned long)" + value + " - " + f0 + " == (unsigned long)(" +
                             std::to_string(c.step) + "ll) * (%R)");
   }
@@ -1437,9 +1533,15 @@ Text Translator::inductionHavoc(const Induction& ind) {
     TRY(h, havocInto(ind.state->getType(), st, true));
     havoc += h;
   }
-  for (const DeclRefExpr* w : ind.written) {
+  for (const Expr* w : ind.written) {
     TRY(target, expr(w));
     TRY(h, havocInto(w->getType().getNonReferenceType(), target, true));
+    havoc += h;
+  }
+  // a step that is a non-const method: earlier rounds wrote *this
+  if (ind.selfWritten) {
+    const auto* m = cast<CXXMethodDecl>(&fd_);
+    TRY(h, havocInto(ctx_.getCanonicalTagType(m->getParent()), "(*self)", true));
     havoc += h;
   }
   // earlier rounds wrote elements of data, passed whole as a span

@@ -469,7 +469,9 @@ std::expected<CFunction, std::string> Translator::run() {
   // SLV-125: the precondition as a predicate, for loops that have it as
   // their invariant. Both the definition and the contract carry it.
   std::string holds;
-  if (!posts.empty() && contractOf_ == nullptr && !isa<CXXMethodDecl>(fd_)) {
+  // A method too (SLV-125: a step called on *this), not a special member.
+  if (!posts.empty() && contractOf_ == nullptr &&
+      !isa<CXXConstructorDecl, CXXDestructorDecl, CXXConversionDecl>(fd_)) {
     std::string all;
     for (const Cond& c : pre) all += (all.empty() ? "" : " && ") + std::string("(") + c.text + ")";
     std::string guard = "PORK_HOLDS_" + out_.name;

@@ -429,6 +429,7 @@ class Translator {
   const ParmVarDecl* modelBParam(const Expr* e) const;
   std::vector<std::string> divisorParams();
   bool modelBFits() const;
+  bool modelBHolder(QualType t) const;
   // SLV-130: a std::span<const T> parameter of integers used in place has
   // model B too (its data an object of exactly size elements).
   bool modelBSpan(const ParmVarDecl& p) const;
@@ -800,6 +801,15 @@ class Translator {
   // const&, and at most one part `data.subspan(k).first<M>()` or
   // `data.subspan(k, M)` of a std::span parameter. step's precondition is the
   // loop invariant.
+  // SLV-125: a place the round reads or writes: a variable, or a chain of
+  // fields of one or of *this (self), as in `h.data` or `pixels_`.
+  struct PathKey {
+    const VarDecl* root = nullptr;  // null for *this
+    std::vector<const FieldDecl*> fields;
+    bool overlaps(const PathKey& o) const;
+  };
+  std::optional<PathKey> fieldPath(const Expr* e) const;
+
   struct Induction {
     const VarDecl* counter = nullptr;
     const VarDecl* data = nullptr;           // the container of the condition
@@ -808,11 +818,12 @@ class Translator {
     // constant, or variables the round does not write: boundVars).
     const Expr* bound = nullptr;
     std::set<const VarDecl*> boundVars;
+    std::vector<PathKey> boundPaths;          // x in x.size() of a fixed bound, when x can change
     bool fits = false;                        // k + C <= E (else k < E)
     uint64_t margin = 0;                      // C in k + C <= E
     const VarDecl* state = nullptr;           // st in `st = step(...)`, or null
     const Expr* stateRef = nullptr;
-    std::vector<const DeclRefExpr*> written;  // arguments to T& parameters
+    std::vector<const Expr*> written;         // arguments to T& parameters: variables or field paths
     const FunctionDecl* step = nullptr;
     const CallExpr* call = nullptr;
     uint64_t width = 0;
@@ -830,6 +841,8 @@ class Translator {
     bool dataWritten = false;                         // data among written (keepsSize)
     bool partWritten = false;                         // the part is a std::span<T>
     const DeclRefExpr* spanWritten = nullptr;         // data, a std::span<T>, passed whole by value
+    bool selfStep = false;                            // step is a method called on *this
+    bool selfWritten = false;                         // ... and not const: the round writes *this
   };
 
   // A counting field: an integer field f of the state (or the state itself,
@@ -851,7 +864,7 @@ class Translator {
   std::optional<Induction> induction(const ForStmt& f) const;
   std::optional<Induction> induction(const WhileStmt& w) const;
   bool counted(Induction& ind, const VarDecl& kd, const Expr* condition, const Expr* increment) const;
-  bool fixedBound(const Expr* e, const VarDecl& k, std::set<const VarDecl*>& vars) const;
+  bool fixedBound(const Expr* e, const VarDecl& k, Induction& ind) const;
   std::optional<Induction> induction(const CXXForRangeStmt& rf) const;
   bool inductionRound(const Stmt* body, Induction& ind) const;
   std::vector<Counting> countingFields(const Induction& ind) const;

@@ -1616,8 +1616,11 @@ A for loop of the form
 zero, C = M when the round has a part of data), where E is data.size() or a
 fixed bound: with k a std::size_t, an integer constant, a variable of
 integer type (a local or a parameter, not a reference) or x.size() of a
-local or parameter x of a type data may have, none of them a variable the
-round writes (st, or an argument to a T& parameter), or +, -, * or / of
+local or parameter x, or of a field path x of one or of *this
+(`pixels_.size()`, `h.data.size()`), of a type data may have, none of them a
+variable the round writes (st, or an argument to a T& parameter; a field
+path also not one in a written field path, nor any of *this when step
+writes *this; x.size() of a std::array is its type's), or +, -, * or / of
 such bounds (not std::size(a), whose contract gives a new value at every
 call; `k < kN` for a C array). The same loop as a
 while loop
@@ -1632,11 +1635,18 @@ where data is a local variable or parameter of type std::span,
 std::string_view, std::array, std::vector, std::string or std::deque (for
 a range-for also any sequence and an owned array), M a
 constant above zero, and step a free function of the same TU with
-PORK_POST, shall be proved by induction over the contract of step instead
-of being unrolled. The arguments of step are k (x in a range-for), the
+PORK_POST, or a method of the class with PORK_POST called on *this from a
+method (`halve_at(k)`; not virtual, a constructor or a destructor), shall
+be proved by induction over the contract of step instead of being
+unrolled. Such a method step reads *this, and writes it unless it is
+const: the round after a jump then starts from any object where the
+invariant holds, as for st. The arguments of step are k (x in a range-for), the
 state st, variables
-passed to T& parameters (what the round writes; never k, x or a
-variable that is also read, and data only in a counted loop without a
+passed to T& parameters, or field paths of a variable or of *this
+(`pixels_`, `p.left`; not through a reference field, a pointer or a
+mutable field) (what the round writes; never
+k, x or a variable that is also read, never two paths of which one holds
+the other, nor a field of *this with a method step, and data only in a counted loop without a
 part of data, when step's contract keeps its size: PORK_UNCHANGED(d.size())
 or a conjunct d.size() == PORK_OLD(d.size()) of PORK_POST, d step's
 parameter for data; a std::array keeps its size by its type and needs no
@@ -1806,10 +1816,15 @@ most --vector-bound + --vector-growth elements (SLV-24). Model B
 up to PTRDIFF_MAX / element size, which the provers keep symbolic. A copy of
 the struct in model B shares the data, so model B is used only when every
 function of the proof fits it: every std::vector in it is a reference
-parameter used in place (size, empty, [], at, front and back on it, passed
-by reference to a function of the program, or made a span), and nothing
-makes, copies or resizes a vector (no local or field of a type that holds
-one, also as an element of std::pair, std::tuple or std::variant, no
+parameter, or a field of *this or of a reference parameter (`bytes_`,
+`h.data`) whose class holds vectors only as fields of their own of model B
+(not in a base, an element or another type; not a reference or mutable
+field), used in place (size, empty, [], at, front and back on it, passed
+by reference to a function of the program, or made a span; such an object
+itself only to read a field, to call a method of the program on it, captured
+by reference, or passed on by reference), and nothing makes, copies or
+resizes a vector (no local or field of a type that holds one, other than
+those fields, also as an element of std::pair, std::tuple or std::variant, no
 capture by copy, no other parameter or result that holds one, no
 std function given one). A comparison or loop limit with the capacity of
 model A has no limit in model B, so a loop over a vector runs to its true

@@ -365,14 +365,17 @@ SLV-125 in `spec/2_silver.txt`):
   `k < data.size()` with `++k`, the same as a `while` loop, or a range-for
   over `data`. `data` is a local variable or parameter: a span, string_view,
   array, vector, string or deque. The bound may also be fixed: a constant,
-  an integer variable the loop does not write, `x.size()` of one, or
-  `+ - * /` of these (`k < n`, `k < kN`, `k < a.size() / 2`), and
+  an integer variable the loop does not write, `x.size()` of one or of a
+  member (`pixels_.size()`), or `+ - * /` of these (`k < n`, `k < kN`,
+  `k < a.size() / 2`), and
   `k + C <= E` may have a C other than the step (`k + 2 <= n` with `++k`).
 - **The round:** `st = step(args);`, `step(args);`, or
   `if (!step(args)) return e;` or `break;`. Nothing else in the body.
-- **The step:** a free function in the same file with a `PORK_POST`. It gets
-  `k` (or the element), the state as a value or through `T&`, other values,
-  and at most one part `data.subspan(k).first<M>()` or `data.subspan(k, M)`
+- **The step:** a free function in the same file with a `PORK_POST`, or a
+  method of the class called on `*this` (`halve_at(k)` in `halve()`). It
+  gets `k` (or the element), the state as a value or through `T&`, a member
+  or a field of a parameter through `T&` (`invert_at(pixels_, k)`), other
+  values, and at most one part `data.subspan(k).first<M>()` or `data.subspan(k, M)`
   of a span parameter.
 - **The step's precondition is the loop invariant.** It must hold at `K0`,
   and the step's postcondition, with `k` moved on, must give it back. When it
