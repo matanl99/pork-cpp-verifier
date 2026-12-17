@@ -1678,6 +1678,16 @@ direct call of a function that does not write through a hidden reference,
 with an argument that has a non-const context reference, shall not be a
 side effect: `m.peek() + 1` with `int peek() const { return c.n; }`. Until
 the rules accept a function's body, it writes through a hidden reference.
+A call whose object or `T&` argument is a temporary of the program's own
+class changes that temporary, a fresh object, and what it borrows (a
+reference, pointer or view field, such as std::span). Inside an expression
+such a call, on a temporary that borrows anything, shall be a side effect
+(STN-20), whatever the callee writes: `v[0] + Ctx{v}.add(1)` with
+`struct Ctx { std::vector<int>& v; int add(int x) { v.push_back(x); return x; } }`
+(`call to 'Ctx::add' may write through a reference, pointer or view held by
+a temporary`; v[0] may be read after add has grown v). A temporary that
+borrows nothing (`B{}.inc().get() + k`) changes only itself. A temporary
+lambda follows STN-154.
 
 STN-54  Calls that reach a port
 A call reaches a port if it is dispatching (STN-52) or an argument (or the

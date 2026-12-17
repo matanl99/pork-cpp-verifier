@@ -337,6 +337,22 @@ Reason Checker::checkUses(const std::vector<Use>& uses, bool effectHere, const s
   for (const Use& u : uses) modifies = modifies || (u.mode == Mode::mutRef && !temporary(u));
   if (modifies && !effectHere)
     return "side effect inside expression: call to " + callee + " modifies its arguments" + oneCallSuffix();
+  // STN-109: a call on a temporary of the program's own class
+  // (`v[0] + Ctx{v}.add(1)`) changes the temporary, a fresh object, and
+  // what the temporary borrows (a reference, pointer or view field): inside
+  // an expression that is a side effect when the temporary borrows anything.
+  // A lambda's captures follow their own rules (STN-154); std code writes
+  // only through its arguments.
+  if (!effectHere)
+    for (const Use& u : uses) {
+      if (u.mode != Mode::mutRef || u.e == nullptr || !temporary(u)) continue;
+      const CXXRecordDecl* rd = useType(u)->getAsCXXRecordDecl();
+      if (rd == nullptr || rd->isLambda() ||
+          rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation()) || !types_.borrows(useType(u)))
+        continue;
+      return "side effect inside expression: call to " + callee +
+             " may write through a reference, pointer or view held by a temporary" + oneCallSuffix();
+    }
   if (auto r = hiddenAlias(uses, effectHere, callee, direct)) return r;
 
   for (std::size_t i = 0; i < uses.size(); ++i) {
