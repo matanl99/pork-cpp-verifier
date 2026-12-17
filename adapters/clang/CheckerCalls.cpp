@@ -1,4 +1,6 @@
 // Checker's rules for std::async, callees, user code, call parts, moves, ownership transfer.
+#include "CompositionRoot.hpp"
+#include "StdFunction.hpp"
 #include "Checker.hpp"
 
 using namespace clang;
@@ -341,6 +343,11 @@ Reason Checker::recordCallee(const FunctionDecl& callee, bool dispatch) {
     if (std::string u = usrOf(*m); !u.empty())
       callees_.emplace(std::string(kNoOverridePrefix) + u, Callee{displayName(callee), trustName(callee), true, ""});
   if (dispatch) {
+    // STN-199, [func.wrap.func.inv]: calling an empty std::function throws
+    // std::bad_function_call.
+    if (const auto* m = dyn_cast<CXXMethodDecl>(&callee); m != nullptr && stdFunctionCall(*m))
+      callees_.emplace("throws:std::bad_function_call",
+                       Callee{"std::bad_function_call", "throws std::bad_function_call", true, ""});
     callees_.emplace(std::string(kDispatchPrefix) + usr, Callee{displayName(callee), "dispatch " + trustName(callee), true, ""});
     return std::nullopt;
   }
@@ -1312,8 +1319,9 @@ Reason Checker::callArgument(const CallParts& c, unsigned i) {
   const FunctionDecl* named = functionName(argument);
   // STN-190: std::async takes F&&, which binds a function lvalue without
   // decay; asyncCall has checked the form.
+  const bool converts = inSystemHeader(*c.callee) && stdFunctionConversion(*c.callee) != nullptr;  // STN-199
   if (const auto* dr = dyn_cast<DeclRefExpr>(argument->IgnoreParens());
-      named == nullptr && dr != nullptr && trustName(*c.callee) == "std::async")
+      named == nullptr && dr != nullptr && (trustName(*c.callee) == "std::async" || converts))
     if (const auto* fd = dyn_cast<FunctionDecl>(dr->getDecl());
         fd != nullptr && !(isa<CXXMethodDecl>(fd) && cast<CXXMethodDecl>(fd)->isInstance()))
       named = fd;
@@ -1328,6 +1336,36 @@ Reason Checker::callArgument(const CallParts& c, unsigned i) {
                                             "'" + displayName(*named) + "' is called by '" + displayName(*c.callee) +
                                                 "' with arguments Stone does not see"});
     return recordCallee(*named);
+  }
+  // STN-199: a function object converted to std::function: a value type
+  // (it borrows nothing) whose call operators are const and not templates;
+  // they are callees here. Another std::function (of another signature)
+  // would bring its own targets, and is rejected.
+  if (converts) {
+    QualType t = argument->getType().getNonReferenceType();
+    const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+    if (rd != nullptr && !rd->isLambda()) {
+      std::string shown = types_.typeName(t);
+      if (stdFunctionClass(rd) != nullptr)
+        return "converts " + shown + " to another std::function (STN-199)";
+      if (auto w = types_.whyNotValue(t))
+        return "converts " + shown + ", which is not a value type" + *w + ", to std::function (STN-199)";
+      if (!borrowFree(t))
+        return "converts " + shown + ", which may hold a reference, pointer or view, to std::function (STN-199)";
+      bool any = false;
+      for (const CXXMethodDecl* m : rd->getDefinition()->methods())
+        if (m->getOverloadedOperator() == OO_Call) {
+          if (!m->isConst() || m->isVolatile())
+            return "converts " + shown + ", whose operator() is not const, to std::function (STN-199)";
+          if (auto r = recordCallee(*m)) return r;
+          any = true;
+        }
+      for (const Decl* d : rd->getDefinition()->decls())
+        if (const auto* ft = dyn_cast<FunctionTemplateDecl>(d);
+            ft != nullptr && ft->getTemplatedDecl()->getOverloadedOperator() == OO_Call)
+          return "converts " + shown + ", whose operator() is a template, to std::function (STN-199)";
+      if (!any) return "converts " + shown + " to std::function without an operator() of its own (STN-199)";
+    }
   }
   // STN-170 del 1: en lokal utström till en std::ostream&-parameter i egen
   // kod; den anropade har antagandet `output std::ostream&`.

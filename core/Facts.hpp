@@ -400,6 +400,9 @@ struct FunctionFacts {
   std::set<std::string> misplacedAt{};
   std::set<std::string> assumedTypes;    // betrodda typer som används ("type std::optional")
   std::set<std::string> overrides;       // virtuella metoder som denna överskuggar (usr, transitivt)
+  // STN-199: the std::function<Sig>::operator() (usr) of every conversion
+  // to a std::function in this function: it is a target of their calls.
+  std::set<std::string> callableFor;
   // Metod: klassens form (STN-55). fieldReach = typer som fälten (även
   // basernas) kan innehålla, contextRefs = kontextreferenserna, hasPorts =
   // klassen har portreferenser (kan anropa tillbaka).

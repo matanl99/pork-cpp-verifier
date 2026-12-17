@@ -302,8 +302,8 @@ på funktionen utan att analysera den och redovisar det som ett **antagande**.
 - Den inbyggda std-trust (`summaries/std.trust`, inbyggd i binären) gäller utan flagga:
   std-behållare, `std::string`, `std::optional`, `std::expected`, iteratorer, vanliga algoritmer
   m.m. `--print-std-trust` skriver ut den, `--no-std-trust` stänger av den. Medvetet utelämnat:
-  `std::function`, trådar och exekveringspolicyer (STN-169), `std::shared_ptr`, `std::format`,
-  strömmar. Posterna redovisas i antagandena som alla andra.
+  trådar och exekveringspolicyer (STN-169), `std::shared_ptr`, `std::format`, strömmar.
+  `std::function` betros bara utan lån och med `target` utelämnat (STN-199). Posterna redovisas i antagandena som alla andra.
 - `--trust fil` (kan upprepas; läggs till ovanpå den inbyggda std-trust), med en post per rad
   och `#`-kommentarer tillåtna:
   - `std::fabs`, `hypot`, `std::clamp`: en funktion (kvalificerat namn utan templateargument;

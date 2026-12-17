@@ -1,4 +1,5 @@
 // The loan model's checker: expressions, operands, the results of calls.
+#include "StdFunction.hpp"
 #include "LoanChecker.hpp"
 
 using namespace clang;
@@ -1176,6 +1177,16 @@ std::vector<PlaceRef> LoanChecker::constructResult(const CXXConstructExpr* c, co
       (!ctor->isUserProvided() || inStd(*ctor)))
     return heldBy(c->getArg(0), s);
   std::vector<PlaceRef> out;
+  // STN-199, [func.wrap.func.con]: a std::function keeps a copy of the
+  // callable (moved from an rvalue), not a reference to it; the checks
+  // allow only callables that hold no loans.
+  if (stdFunctionConversion(*ctor) != nullptr) {
+    for (unsigned i = 0; i < c->getNumArgs(); ++i)
+      if (types_.loanBearing(c->getArg(i)->getType()))
+        for (PlaceRef& m : c->getArg(i)->isGLValue() ? heldBy(c->getArg(i), s) : values(c->getArg(i), s))
+          out.push_back(std::move(m));
+    return out;
+  }
   // STN-170: std::ostream_iterator<T>(std::cout, "sep") holds the stream
   // and the literal: neither is a place in the program's data.
   if (ostreamIteratorCtor(*ctor)) return out;

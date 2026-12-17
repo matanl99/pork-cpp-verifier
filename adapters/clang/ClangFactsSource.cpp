@@ -1,3 +1,4 @@
+#include "StdFunction.hpp"
 #include "ClangFactsSource.hpp"
 #include "CompositionRoot.hpp"
 
@@ -895,7 +896,11 @@ class Visitor : public DynamicRecursiveASTVisitor {
     if (facts_.contains(usr)) return true;
     FunctionFacts f;
     staticOwnerOrigins(*v, trust_, f);
-    if (f.rawOwners.empty() && f.ownerConversions.empty()) return true;
+    // STN-199: a conversion to std::function here is a target of its calls
+    // that is not stone.
+    for (const CXXMethodDecl* op : stdFunctionConversions(nullptr, v->getInit()))
+      if (std::string u = usrOf(*op); !u.empty()) f.callableFor.insert(u);
+    if (f.rawOwners.empty() && f.ownerConversions.empty() && f.callableFor.empty()) return true;
     PresumedLoc p = sm.getPresumedLoc(loc);
     f.usr = usr;
     f.name = "initializer of '" + v->getQualifiedNameAsString() + "'";
@@ -987,6 +992,8 @@ class Visitor : public DynamicRecursiveASTVisitor {
           todo.insert(todo.end(), base->begin_overridden_methods(), base->end_overridden_methods());
       }
     }
+    for (const CXXMethodDecl* op : stdFunctionConversions(fd))  // STN-199
+      if (std::string u = usrOf(*op); !u.empty()) f.callableFor.insert(u);
     if (isInterfaceContract(*fd))
       if (const CXXMethodDecl* m = contractedMethod(*fd)) f.contractFor = usrOf(*m);
     // Kontraktsinledningen som översättaren läser den: PORK_PRE, PORK_POST

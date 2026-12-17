@@ -1,4 +1,5 @@
 // The loan model's checker: known objects and positions, the effects of calls, what calls and lambdas store.
+#include "StdFunction.hpp"
 #include "LoanChecker.hpp"
 
 using namespace clang;
@@ -995,6 +996,9 @@ void LoanChecker::storedByCall(const std::vector<Operand>& ops, const CXXMethodD
     for (std::size_t j = 0; j < ops.size(); ++j) {
       if (j == k) continue;
       const Operand& other = ops[j];
+      // STN-199, [func.wrap.func.con]: `f = callable` keeps a copy of a
+      // callable that holds no loans (LocalCheck allows no other).
+      if (o.object && md != nullptr && stdFunctionConversion(*md) != nullptr) continue;
       // STN-168: en del av elementet vars typ inte bär lån kan inte referera
       // till något (`m.emplace(std::string_view(s), v)` i map<std::string, V>).
       if (o.object)

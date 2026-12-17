@@ -1,0 +1,152 @@
+// STN-199: std::function without loans. A callable converted to it holds
+// nothing that borrows: a lambda that captures copies, a function name or a
+// value object with a const call operator. A call dispatches to every
+// function where a callable is converted to a std::function of the same
+// signature, so the cases that are rejected use signatures of their own.
+// std-trust: builtin
+#include <functional>
+#include <vector>
+
+// --- accepted: std::function<int(int)> -----------------------------------
+
+// rules: STN-199
+// expect: stone
+int square(int x) { return x * x; }
+
+struct Offset {
+  int k;
+  // rules: STN-199
+  // expect: stone
+  int operator()(int x) const { return x + k; }
+};
+
+// rules: STN-199
+// expect: stone: assuming dispatch std::function::operator()
+int apply(const std::function<int(int)>& f, int x) { return f(x); }
+
+// rules: STN-199, STN-40
+// expect: stone: assuming dispatch std::function::operator()
+int apply_lambda() { return apply([](int x) { return x + 1; }, 5); }
+
+// rules: STN-199, STN-79
+// expect: stone: assuming dispatch std::function::operator()
+int apply_name() { return apply(square, 5); }
+
+// rules: STN-199
+// expect: stone: assuming dispatch std::function::operator()
+int apply_object() { return apply(Offset{3}, 5); }
+
+// A factory: the closure keeps a copy of k.
+// rules: STN-199
+// expect: stone: assuming std::function::function, type std::function
+std::function<int(int)> make_adder(int k) {
+  return [k](int x) { return x + k; };
+}
+
+// Assigned, then called; the empty one is checked first.
+// rules: STN-199
+// expect: stone: assuming dispatch std::function::operator()
+int assigned(int k) {
+  std::function<int(int)> f;
+  if (k > 0) f = [k](int x) { return x * k; };
+  return f ? f(2) : 0;
+}
+
+// A field: a class holding a std::function is a value type.
+struct Rule {
+  std::function<int(int)> step;
+  // rules: STN-199
+  // expect: stone: assuming dispatch std::function::operator()
+  int run(int x) const { return step ? step(x) : x; }
+};
+
+// rules: STN-199
+// expect: stone: assuming dispatch std::function::operator()
+int with_rule() {
+  Rule r{make_adder(2)};
+  return r.run(1);
+}
+
+// --- rejected where the callable is converted ----------------------------
+
+// rules: STN-199
+// expect: not-stone: lambda converted to std::function that captures by reference, captures this or a type that is not a value type, or is mutable: the std::function keeps it (STN-199)
+std::function<int()> dangling(int x) {
+  return [&x]() { return x; };
+}
+
+// rules: STN-199
+// expect: not-stone: lambda converted to std::function that captures by reference, captures this or a type that is not a value type, or is mutable: the std::function keeps it (STN-199)
+std::function<long()> counter() {
+  long n = 0;
+  return [n]() mutable { return ++n; };
+}
+
+struct Borrowing {
+  const int& r;
+  // rules: STN-199
+  // expect: stone
+  short operator()(short x) const { return static_cast<short>(x + r); }
+};
+
+// rules: STN-199
+// expect: not-stone: converts Borrowing, which may hold a reference, pointer or view, to std::function (STN-199)
+short borrowing(const int& k) {
+  std::function<short(short)> f{Borrowing{k}};
+  return f(1);
+}
+
+struct Bump {
+  char k;
+  // rules: STN-199
+  // expect: stone
+  char operator()(char x) { return static_cast<char>(x + k); }
+};
+
+// rules: STN-199
+// expect: not-stone: converts Bump, whose operator() is not const, to std::function (STN-199)
+char bumping() {
+  std::function<char(char)> f{Bump{1}};
+  return f(1);
+}
+
+// rules: STN-199
+// expect: not-stone: converts const std::function<long (long)> to another std::function (STN-199)
+int other_signature(const std::function<long(long)>& g) {
+  std::function<int(long)> f = g;
+  return f(1);
+}
+
+// rules: STN-199
+// expect: not-stone: parameter 'v' has type std::vector<std::function<void ()>> &
+void table(std::vector<std::function<void()>>& v) { v.clear(); }
+
+// --- a target that is not Stone ------------------------------------------
+
+double divisor = 2;
+
+// rules: STN-199
+// expect: not-stone: uses variable 'divisor' with static storage
+double halve(double x) { return x / divisor; }
+
+// The call is a dispatching call: two in one expression are side effects
+// (STN-54), so they are two statements.
+// rules: STN-199, STN-52
+// expect: not-stone: dispatches to non-stone 'make_halver'
+double run_twice(const std::function<double(double)>& f, double x) {
+  double once = f(x);
+  return f(once);
+}
+
+// rules: STN-199
+// expect: not-stone: calls non-stone 'halve'
+std::function<double(double)> make_halver() { return halve; }
+
+// A conversion in the initializer of a variable with static storage.
+// rules: STN-199
+// expect: not-stone: dispatches to non-stone 'initializer of 'start''
+unsigned run_start(const std::function<unsigned()>& f) { return f(); }
+
+// rules: STN-199
+// expect: not-stone: the initializer of a variable with static storage is no function
+std::function<unsigned()> start = [] { return 1u; };

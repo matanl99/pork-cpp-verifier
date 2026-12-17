@@ -13,9 +13,11 @@ int first_or_zero(const std::vector<int>& v) {
 
 #include <functional>
 
-// Det som utelämnats med avsikt är inte betrott: std::function (lagrad lambda).
-// rules: STN-4
-// expect: not-stone: parameter 'f' has type const std::function<int ()> &
-int call(const std::function<int()>& f) {
-  return f();
+// What is left out on purpose is not trusted: std::function::target, which
+// gives a pointer to the stored callable (STN-199). The pointer is the
+// first reason.
+// rules: STN-4, STN-199
+// expect: not-stone: expression of type int (*const *)()
+bool holds_function(const std::function<int()>& f) {
+  return f.target<int (*)()>() != nullptr;
 }

@@ -2350,9 +2350,9 @@ allowed by STN-154): the std function keeps and calls a copy, and such a write
 would not show in the call. An overload whose first parameter is an
 execution policy (`std::execution::par`, also `seq`) is never marked. A std
 function that stores the callable and calls it later (a view adaptor, the
-comparator of std::set, std::function) is not marked: such a lambda is
-rejected, and its type, as a template argument of the stored object, is not
-a value type (STN-4). A lambda as an argument of an unmarked std function is
+comparator of std::set) is not marked: such a lambda is rejected, and its
+type, as a template argument of the stored object, is not a value type
+(STN-4). A conversion to std::function is checked by STN-199. A lambda as an argument of an unmarked std function is
 rejected whatever the trust file says (`lambda argument of
 'std::thread::thread', which may call it after it returns or in another
 thread (STN-79)`). A by-reference capture counts as a `const&` argument of the call (the
@@ -3049,6 +3049,41 @@ shall be rejected where it is written, and a std::polymorphic<T> made of
 another U, also by std code (`v.emplace_back(std::in_place_type<U>)`), is
 an origin outside the owner model for STN-186, as a conversion from
 std::unique_ptr<U> is. Silver does not translate it yet.
+
+STN-199  std::function without loans  [allows]
+std::function<R(A...)> ([func.wrap.func]) is a trusted value type when R
+is void or a value type and each A is a value type or a reference to one;
+its members are trusted except target and target_type. It shall hold
+nothing that borrows: a callable may be converted to it (constructed or
+assigned) only when it is
+- a lambda whose captures are all copies of value types, with a const call
+  operator (not mutable), whose body satisfies STN-40 as part of the
+  function where it is written;
+- the name of a function (not a member function), which is then a callee
+  of the function where the conversion is written (as in STN-79); or
+- an object of a class of the program that is a value type holding no
+  reference, pointer or view, whose call operators are const and not
+  templates; they are callees of that function.
+Another callable (a lambda that captures by reference or is mutable, an
+object that may borrow, a function pointer, a std::function of another
+signature) is rejected where it is converted (`lambda converted to
+std::function that captures by reference ... (STN-199)`), and the loan
+model takes the std::function as holding none of the callable's storage.
+A call of a std::function dispatches as a virtual call does (STN-52): its
+targets are the functions of the analysed sources where a callable is
+converted to a std::function of the same signature (the lambda's body, the
+named function, the object's call operator), in any translation unit, and
+it shall be Stone only if each of them is (`dispatches to non-stone
+'make_handler'`). A conversion in the initializer of a variable with static
+storage is a target that is not stone. Conversions outside the analysed
+sources are the assumption `dispatch std::function::operator()`; calling an
+empty std::function throws, the assumption `throws std::bad_function_call`.
+The call is a dispatching call for every rule that names one (a side
+effect that reaches a port, STN-54; its arguments, STN-55). A std::function
+as a template argument of another std template (`std::vector<std::function<
+void()>>`) is rejected: std code may convert a callable to it where no
+conversion is checked (`v.emplace_back(f)`). Silver does not translate a
+call of a std::function (SLV-34).
 
 STN-182  Macros that are the same in every branch  [allows]
 A macro defined under a condition on the compiler (STN-131) does not reject

@@ -1,4 +1,5 @@
 // The loan model's checker: data() on a vector, span or view.
+#include "StdFunction.hpp"
 #include "LoanChecker.hpp"
 #include "Lookup.hpp"
 
@@ -714,7 +715,9 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
       if (types_.loanBearing(rhsExpr->getType()))
         rhs = rhsExpr->isGLValue() ? heldBy(rhsExpr, s) : values(rhsExpr, s);
       // STN-142: copiesIn (*bi = x) kopierar in högerledet, lånar det inte.
-      bool copiesIn = libraryRuleImpl(ctx_.lib, oc->getDirectCallee()).copiesIn;
+      // STN-199: `f = callable` for a std::function keeps a copy too.
+      bool copiesIn = libraryRuleImpl(ctx_.lib, oc->getDirectCallee()).copiesIn ||
+                      (oc->getDirectCallee() != nullptr && stdFunctionConversion(*oc->getDirectCallee()) != nullptr);
       if (!sameType && !copiesIn && !types_.loanBearing(rhsExpr->getType()) && rhsExpr->isGLValue())
         for (PlaceRef r : places(rhsExpr, s)) {
           r.place = opened(r.place);

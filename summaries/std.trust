@@ -5,8 +5,9 @@
 # inte här. Varje ändring i en egen commit med skäl.
 #
 # Medvetet utelämnat (testet BuiltinStdTrust spärrar de första):
-#   std::function, std::thread, std::jthread, std::async, std::execution:
-#     lagrade lambdor och trådar (STN-169) ska fortsätta underkännas.
+#   std::thread, std::jthread, std::async, std::execution: trådar
+#     (STN-169) ska fortsätta underkännas. std::function bara med de
+#     medlemmar STN-199 nämner (inte target/target_type, som ger pekare).
 #   std::enable_shared_from_this, std::allocate_shared, std::*_pointer_cast,
 #   atomic shared_ptr: delat ägande utöver STN-88 (bara läsning, samma typ).
 #   std::ranges::* som joker: också vyadaptrar; niebloider läggs till en i taget.
@@ -104,6 +105,16 @@ std::indirect::*
 # from T (a polymorphic value, STN-186), copied as that class.
 type std::polymorphic
 std::polymorphic::*
+# STN-199, [func.wrap.func]: a std::function that holds no loans. Its
+# conversions are checked where they are written and a call dispatches to
+# them; target and target_type (pointers, type info) are left out.
+type std::function
+std::function::function
+std::function::~function
+std::function::operator=
+std::function::operator bool
+std::function::operator()
+std::function::swap
 # STN-88: delat ägande, bara läsning genom ägaren (LocalCheck sharedAccess).
 # Konstruktorer från en rå pekare och aliaskonstruktorn underkänns (STN-69),
 # liksom konvertering till en annan typ. libstdc++ har metoderna i baserna.

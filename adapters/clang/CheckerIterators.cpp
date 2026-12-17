@@ -1,4 +1,5 @@
 // Checker's rules for positions, iterators, arrays, hidden aliasing, lambdas, visit.
+#include "StdFunction.hpp"
 #include "Checker.hpp"
 
 using namespace clang;
@@ -728,6 +729,10 @@ bool Checker::executionPolicy(QualType t) {
 
 Reason Checker::callsNow(const FunctionDecl& callee) const {
   std::string name = trustName(callee);
+  // STN-199: a conversion to std::function; its calls dispatch to this
+  // function, so the callable is checked here (lambdaArguments,
+  // callArgument).
+  if (stdFunctionConversion(callee) != nullptr && types_.trustsFunction(name)) return std::nullopt;
   // STN-169 före STN-79: utan trust-post är skälet att trådar inte stöds.
   // STN-190: the lambda of a std::async call; recordCallee checks the form.
   if (name == "std::async" && currentCall(callee) != nullptr) return std::nullopt;
@@ -890,6 +895,12 @@ Reason Checker::lambdaArguments(const CallParts& c, std::vector<Use>& captured) 
     } else if (auto r = callsNow(*c.callee)) {
       return r;
     }
+    // STN-199: a std::function keeps its copy of the closure after the
+    // call; only copies of values, and a call operator that changes none.
+    if (inSystemHeader(*c.callee) && stdFunctionConversion(*c.callee) != nullptr &&
+        !types_.valueClosure(*le->getLambdaClass()))
+      return std::string("lambda converted to std::function that captures by reference, captures this or a type "
+                         "that is not a value type, or is mutable: the std::function keeps it (STN-199)");
     if (!variable)
       if (auto r = captures(*le)) return r;
     std::vector<const CXXMethodDecl*> ops;

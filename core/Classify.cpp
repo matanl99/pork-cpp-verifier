@@ -23,6 +23,7 @@ Implementations implementationsOf(const FactsMap& facts) {
   for (const auto& [usr, f] : facts) {
     impl[usr].push_back(usr);
     for (const std::string& base : f.overrides) impl[base].push_back(usr);
+    for (const std::string& op : f.callableFor) impl[op].push_back(usr);  // STN-199
   }
   return impl;
 }

@@ -12,6 +12,8 @@
 #include <clang/AST/ExprCXX.h>
 #include <clang/AST/ParentMapContext.h>
 
+#include "StdFunction.hpp"
+
 namespace pork {
 
 // Klassen vars konstruktor eller destruktor kör `call` direkt i sin
@@ -58,6 +60,8 @@ inline bool constructionCall(const clang::CallExpr& call, const clang::CXXMethod
 // `call` är anropet, `md` den anropade metoden och `object` objektuttrycket.
 inline bool isDispatch(const clang::CallExpr& call, const clang::CXXMethodDecl& md, const clang::Expr* object) {
   using namespace clang;
+  // STN-199: a call of a std::function reaches whatever was converted to it.
+  if (stdFunctionCall(md)) return true;
   if (!md.isVirtual() || object == nullptr) return false;
   if (const auto* mc = dyn_cast<CXXMemberCallExpr>(&call))
     if (const auto* me = dyn_cast<MemberExpr>(mc->getCallee()->IgnoreParens()); me != nullptr && me->hasQualifier())

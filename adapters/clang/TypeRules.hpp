@@ -241,6 +241,13 @@ class TypeRules {
     return op != nullptr && op->isConst();
   }
 
+  // STN-199: a specialization of std::function.
+  static bool stdFunction(QualType t) {
+    const auto* rd = dyn_cast_or_null<ClassTemplateSpecializationDecl>(t.getCanonicalType()->getAsCXXRecordDecl());
+    return rd != nullptr && rd->getQualifiedNameAsString() == "std::function" &&
+           rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation());
+  }
+
   // a closure whose captures are references or copies of values,
   // with a const call operator, and at least one reference.
   bool borrowingClosure(const CXXRecordDecl& rd) {
@@ -1389,6 +1396,27 @@ class TypeRules {
       return std::nullopt;
     }
     if (a.getKind() != TemplateArgument::Type) return std::nullopt;  // heltal o.d.
+    // STN-199: the signature of a std::function: a result that is void or a
+    // value type, parameters that are value types or references to them.
+    if (tmpl == "std::function") {
+      const auto* ft = a.getAsType()->getAs<FunctionProtoType>();
+      if (ft == nullptr || ft->isVariadic())
+        return "template argument " + typeName(a.getAsType()) + " of " + owner + " is not a function signature";
+      if (QualType r = ft->getReturnType(); !r->isVoidType())
+        if (auto w = whyNotValue(r))
+          return "the result " + typeName(r) + " of " + owner + " is not a value type" + *w + " (STN-199)";
+      for (QualType p : ft->getParamTypes())
+        if (auto w = whyNotValue(p.getNonReferenceType()))
+          return "the parameter " + typeName(p) + " of " + owner + " is not a value type or a reference to one" + *w +
+                 " (STN-199)";
+      return std::nullopt;
+    }
+    // STN-199: a std::function inside another std template: std code may
+    // make it from a callable (`v.emplace_back(lambda)`) where its
+    // conversion is not checked.
+    if (stdFunction(a.getAsType()))
+      return "template argument " + typeName(a.getAsType()) + " of " + owner +
+             ": std code may make it from a callable that pork does not see (STN-199)";
     // a closure type, even a value one, is no argument of a std class
     // template: std code may call it (a comparator, a hash) where no lambda
     // body is checked (`std::set<int, decltype(cmp)>` default-constructs one).
