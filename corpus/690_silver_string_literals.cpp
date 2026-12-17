@@ -52,9 +52,9 @@ char second_letter() {
 
 // rules: STN-29
 // expect: stone: not silver: array index out of bounds
-char past_the_terminator() {
+// expect[esbmc]: stone: not silver: array bounds violated
+char past_the_terminator(int i) {
   const char word[] = "ab";
-  int i = 3;
   return word[i];
 }
 
