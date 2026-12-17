@@ -455,6 +455,18 @@ contiguous, so it cannot be made a span). A range-for over such a vector or
 deque, or over the member, counts too when its body is one call of a step
 (`for (std::uint8_t b : bytes_) h = mix(h, b);`) or a search that returns.
 
+**Run time.** Measured on 1 MiB (invert and a sum, GCC 16 and Clang 23,
+`-O2`): with the step in the loop's file, or with LTO, parts of 16 run as
+fast as a plain loop over the array, about 0.02 ns per byte for invert. A
+step in another file without LTO is a call per round: parts of 16 are 3 to
+5 times slower for invert (about 0.1 ms for 1 MiB) and about the same for a
+sum, and a step per element is a call per byte, 50 times slower.
+`-D_GLIBCXX_ASSERTIONS` checks each part: 2 to 4 times slower for invert.
+Parts of 4 are slower everywhere. Parts above 24 elements need a larger
+`--vector-bound` (a fixed-extent span is at most `--vector-bound` +
+`--vector-growth` elements) and make the step's proof slow. So: parts of
+16, and the step in the loop's file or a build with LTO.
+
 **Output at a position that moves** by a varying amount (escaping, run
 lengths): give the step a part of the output span at the position kept in
 the state, next to its part of the input, and let the postcondition bound
