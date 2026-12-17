@@ -388,6 +388,7 @@ bool Translator::holdsString(QualType t, std::set<const CXXRecordDecl*>& seen) c
 Text Translator::pointerArgument(QualType param, const Expr* arg) {
   QualType t = param->getPointeeType();
   if (isOutputStreamRef(param)) return streamPointer(arg);  // SLV-138
+  if (isInputStreamRef(param)) return inputStreamPointer(arg);  // SLV-152
   // SLV-76: T&& från std::move(x): x själv (flyttkonstruktorn ändrar källan).
   if (param->isRValueReferenceType())
     if (const Expr* src = movedPath(arg)) return address(src);

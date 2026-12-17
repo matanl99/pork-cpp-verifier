@@ -783,6 +783,12 @@ class Translator {
   // program's data: in C an empty struct, passed by pointer.
   static bool isOutputStreamRecord(const CXXRecordDecl& rd);
   Text streamStruct();
+  // SLV-152: input (STN-171).
+  static bool isInputStreamRecord(const CXXRecordDecl& rd);
+  Text inputStreamStruct();
+  Text inputStreamPointer(const Expr* e);
+  std::optional<Text> inputExpression(const Expr* e);
+  std::optional<Text> streamStateQuery(const Expr* e);
   Text unitStruct();
   Text streamPointer(const Expr* e);
   Text insertedValue(const Expr* v);

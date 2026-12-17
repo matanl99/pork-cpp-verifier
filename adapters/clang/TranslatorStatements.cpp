@@ -167,6 +167,106 @@ Text Translator::streamStruct() {
   return name;
 }
 
+// SLV-152: std::basic_istream<char>, as std::basic_ostream<char> in SLV-138.
+bool Translator::isInputStreamRecord(const CXXRecordDecl& rd) {
+  const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(&rd);
+  if (spec == nullptr || spec->getSpecializedTemplate()->getQualifiedNameAsString() != "std::basic_istream" ||
+      spec->getTemplateArgs().size() == 0)
+    return false;
+  const TemplateArgument& ch = spec->getTemplateArgs()[0];
+  return ch.getKind() == TemplateArgument::Type && ch.getAsType()->isSpecificBuiltinType(BuiltinType::Char_S);
+}
+
+// SLV-152: the input stream type, and one object of it for std::cin. It
+// holds nothing the model reads: what a read gives is unknown, and its
+// state flags are unknown when asked.
+Text Translator::inputStreamStruct() {
+  std::string name = "struct pork_istream";
+  if (types_.insert(name).second) {
+    out_.decls.emplace_back(name, name + " {\n  char pork_unused;\n};\n");
+    out_.decls.emplace_back("pork_std_istream", name + " pork_std_istream;\n");
+  }
+  return name;
+}
+
+// SLV-152: std::cin is pork_std_istream, a std::istream& parameter its
+// pointer. Local input streams are not translated yet.
+Text Translator::inputStreamPointer(const Expr* e) {
+  std::string s = inputStream(e);
+  if (s == "std::cin") {
+    TRY(t, inputStreamStruct());
+    return std::string("(&pork_std_istream)");
+  }
+  if (s == "std::istream&") return address(e);
+  return fail("input from " + (s.empty() ? quotedSource(e->getSourceRange()) : "a " + s) +
+              " is not translated yet (SLV-152)");
+}
+
+// SLV-152: a chain `in >> a >> b` or std::getline(in, s[, c]) (STN-171),
+// as an expression whose value is whether the whole read succeeded, `!`
+// around it negated. The characters are not modelled: when the read
+// succeeds every target gets an unknown valid value; when it fails, each
+// target may have got one ([istream.formatted.arithmetic]: 0, or the
+// largest or smallest value when out of range; [string.io]: an empty
+// string) or be as it was (a sentry that fails, [istream.formatted.reqmts];
+// Stone has required that it holds a value). Each target's place is
+// evaluated after the step before it has read ([expr.shift]/4: `in >> i >>
+// v[i]` reads i first). nullopt: no read.
+std::optional<Text> Translator::inputExpression(const Expr* e) {
+  std::optional<InputExpr> in = inputExpr(e);
+  if (!in) return std::nullopt;
+  const Expr* top = e->IgnoreParenImpCasts();
+  if (const auto* w = dyn_cast<ExprWithCleanups>(top)) top = w->getSubExpr()->IgnoreParenImpCasts();
+  bool negated = false;
+  if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(top); oc != nullptr && oc->getOperator() == OO_Exclaim)
+    negated = true;
+  TRY(sp, inputStreamPointer(in->streamExpr));
+  std::string k = std::to_string(++loops_);
+  std::string r = "pork_in" + k;
+  std::string out = "({ (void)" + sp + "; _Bool " + r + " = " + nondet("_Bool") + ";\n";
+  unsigned n = 0;
+  for (const Expr* t : in->targets) {
+    const Expr* x = t->IgnoreParenImpCasts();
+    // a manipulator (std::hex, std::ws, ...): nothing to read into.
+    if (const auto* dr = dyn_cast<DeclRefExpr>(x); dr != nullptr && isa<FunctionDecl>(dr->getDecl())) continue;
+    QualType tt = t->getType().getNonReferenceType().getUnqualifiedType();
+    TRY(ct, cType(tt));
+    TRY(p, address(t));
+    std::string pn = "pork_it" + k + "_" + std::to_string(++n);
+    TRY(h, havocInto(tt, "(*" + pn + ")", true));
+    out += "  " + ct + " *" + pn + " = " + p + ";\n  if (" + r + " || " + nondet("_Bool") + ") " + h;
+  }
+  if (in->delimiter != nullptr) {
+    TRY(d, expr(in->delimiter));
+    out += "  " + discarded(in->delimiter, d) + ";\n";
+  }
+  // one line: a line break would shift the line marks of what follows.
+  out += "  " + std::string(negated ? "!" : "") + r + "; })";
+  std::replace(out.begin(), out.end(), '\n', ' ');
+  return Text(out);
+}
+
+// SLV-152: good(), fail(), bad(), eof(), `!in` and `in` as a condition on
+// an input stream: unknown (nothing in the model follows the state flags;
+// every target holds a valid value either way).
+std::optional<Text> Translator::streamStateQuery(const Expr* e) {
+  const Expr* x = e->IgnoreParenImpCasts();
+  const Expr* object = nullptr;
+  if (const auto* mc = dyn_cast<CXXMemberCallExpr>(x); mc != nullptr && mc->getMethodDecl() != nullptr &&
+                                                       sm_.isInSystemHeader(mc->getMethodDecl()->getLocation())) {
+    std::string m = mc->getMethodDecl()->getNameAsString();
+    if (isa<CXXConversionDecl>(mc->getMethodDecl()) || m == "good" || m == "fail" || m == "bad" || m == "eof")
+      object = mc->getImplicitObjectArgument();
+  } else if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(x); oc != nullptr && oc->getOperator() == OO_Exclaim &&
+                                                                oc->getNumArgs() == 1 && oc->getDirectCallee() != nullptr &&
+                                                                sm_.isInSystemHeader(oc->getDirectCallee()->getLocation())) {
+    object = oc->getArg(0);
+  }
+  if (object == nullptr || inputStream(object->IgnoreParenImpCasts()).empty()) return std::nullopt;
+  TRY(sp, inputStreamPointer(object->IgnoreParenImpCasts()));
+  return Text("({ (void)" + sp + "; " + nondet("_Bool") + "; })");
+}
+
 // SLV-25: std::nullptr_t and std::monostate have one value; in C a struct
 // with a byte that is never read.
 Text Translator::unitStruct() {
