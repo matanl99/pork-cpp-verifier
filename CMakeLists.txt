@@ -318,6 +318,23 @@ add_test(NAME corpus_runtime_ambiguous
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_runtime.py
           $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/runtime_ambiguous)
 set_tests_properties(corpus_runtime_ambiguous PROPERTIES PASS_REGULAR_EXPRESSION "names functions on lines 4, 5")
+# Silver against exhaustive runs: small programs with contracts, each with a
+# reference check written by hand that runs every pair of 8-bit inputs
+# (tests/check_exhaustive.py). Silver proved + an allowed input breaks the
+# contract = FALSE-ACCEPT.
+file(GLOB PORK_EXHAUSTIVE_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/exhaustive/*.cpp)
+add_test(NAME exhaustive
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_exhaustive.py
+          $<TARGET_FILE:pork> ${PORK_EXHAUSTIVE_SOURCES})
+set_tests_properties(exhaustive PROPERTIES LABELS silver)
+# Self test, without Silver: a pretended Silver verdict for a contract the
+# reference breaks shall be a FALSE-ACCEPT with its witness.
+add_test(NAME exhaustive_selftest
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_exhaustive.py
+          $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR}/tests/exhaustive/1_promotion.cpp
+          --skip-pork --pretend-silver distance_wrong)
+set_tests_properties(exhaustive_selftest PROPERTIES PASS_REGULAR_EXPRESSION
+  "FALSE-ACCEPT 1_promotion.cpp distance_wrong[^\n]*\n  witness \\(a b values\\): 0 1 a=0 b=1 r=4294967295")
 # Korsorakel mot Clang Static Analyzer: en varning vars väg bara går genom
 # godkända funktioner är ett kandidathål (tests/check_analyzer.py).
 add_test(NAME corpus_analyzer
