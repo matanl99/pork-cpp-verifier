@@ -87,6 +87,7 @@ bool returnsConstRefIntoThis(const FunctionDecl& fd);
 bool returnsThisChecked(const FunctionDecl& fd);
 const Expr* stripNoOp(const Expr* e);
 bool isTemporary(const Expr* e);
+bool isTemporaryThroughThis(const Expr* e);
 
 // STN-191: appended to the reason when a pointer into an array is rejected.
 inline constexpr const char* kArrayFormsHint =
@@ -766,7 +767,9 @@ class Checker {
   static bool emptyConstObject(const Use& u);
 
   // En temporär, eller std::move(x) (förbrukas; movedFrom har kontrollerat x).
-  bool temporary(const Use& u) const { return u.e != nullptr && (isTemporary(u.e) || moveArg(u.e) != nullptr); }
+  bool temporary(const Use& u) const {
+    return u.e != nullptr && (isTemporary(u.e) || isTemporaryThroughThis(u.e) || moveArg(u.e) != nullptr);
+  }
   std::optional<Path> pathOfUse(const Use& u) const;
   std::string pointerText(const Use& u) const;
   static QualType useType(const Use& u);

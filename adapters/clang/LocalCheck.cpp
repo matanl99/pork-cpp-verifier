@@ -669,6 +669,23 @@ bool isTemporary(const Expr* e) {
   return isa<MaterializeTemporaryExpr>(e);
 }
 
+// STN-73: `Builder{}.width(3)` with `Builder& width(int)` returning *this:
+// the result is the temporary itself (also along a chain,
+// `Builder{}.width(3).height(4)`).
+bool isTemporaryThroughThis(const Expr* e) {
+  e = stripNoOp(e);
+  const auto* call = dyn_cast<CallExpr>(e);
+  if (call == nullptr) return false;
+  const FunctionDecl* f = call->getDirectCallee();
+  const Expr* object = nullptr;
+  if (const auto* mc = dyn_cast<CXXMemberCallExpr>(call)) object = mc->getImplicitObjectArgument();
+  else if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(call); oc != nullptr && oc->getNumArgs() > 0 &&
+           isa_and_nonnull<CXXMethodDecl>(f))
+    object = oc->getArg(0);
+  if (f == nullptr || object == nullptr || !returnsThisChecked(*f)) return false;
+  return isTemporary(object) || isTemporaryThroughThis(object);
+}
+
 }  // namespace localcheck
 
 namespace {

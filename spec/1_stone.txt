@@ -522,7 +522,12 @@ count(std::move(o.a))`). Silver: SLV-40.
 STN-73  Returning *this
 A non-const member function of C returning `C&` (operator=, operator+=)
 shall return only `*this`. A call of it (not trusted, not std) is the object
-it was called on: `C& r = (a = b);` is a reference to a (STN-31).
+it was called on: `C& r = (a = b);` is a reference to a (STN-31). Called on
+a temporary it is that temporary, also along a chain:
+`Builder{}.width(3).height(4).area()` writes only the temporary, as
+`Builder{}.width(3)` does, and is no write to a place of the caller (STN-26).
+A reference or pointer to it that outlives the full-expression dangles and
+is rejected (`Builder& b = Builder{}.width(3);`).
 
 STN-76  Returning a reference into *this
 A non-const member function returning `T&`, where T is a value type other
