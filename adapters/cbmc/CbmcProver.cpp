@@ -265,12 +265,19 @@ ProofResult CbmcProver::prove(const std::string& program) {
     notes_.erase(program);
   }
   bool solver = options_.solver != "minisat" && !options_.solver.empty();
+  // SLV-59: a huge input first with arrays as functions; no answer there
+  // (time or memory) is no verdict yet, the usual way follows.
+  const bool huge = hugeInput(program);
+  auto noAnswer = [](const Attempt& a) {
+    return a.crash.empty() && !a.result && (a.result.error().timedOut || a.result.error().outOfMemoryAt != 0);
+  };
   if (unsigned rounds = shortRounds(program); rounds != 0) {
-    Attempt quick = attemptAll(program, source.path.str().str(), solver, rounds);
+    Attempt quick = attemptAll(program, source.path.str().str(), solver, rounds, huge);
     if (quick.crash.empty() && quick.result && quick.result->empty()) return std::move(quick.result);
-    if (quick.crash.empty() && !quick.result && quick.result.error().timedOut) return std::move(quick.result);
+    if (quick.crash.empty() && !quick.result && quick.result.error().timedOut && !huge) return std::move(quick.result);
   }
-  Attempt first = attemptAll(program, source.path.str().str(), solver);
+  Attempt first = attemptAll(program, source.path.str().str(), solver, 0, huge);
+  if (huge && noAnswer(first)) first = attemptAll(program, source.path.str().str(), solver);
   if (first.crash.empty()) return std::move(first.result);
   // Lösaren (eller cbmc) kraschade. Svaret gäller inte; med en annan
   // lösare än minisat prövas samma program med cbmc:s inbyggda minisat.
@@ -373,10 +380,10 @@ constexpr unsigned kMoreObjectBits = 12;
 }  // namespace
 
 CbmcProver::Attempt CbmcProver::attemptAll(const std::string& program, const std::string& sourcePath, bool solver,
-                                           unsigned rounds) {
-  Attempt a = attempt(program, sourcePath, solver, 0, rounds);
+                                           unsigned rounds, bool arraysUf) {
+  Attempt a = attempt(program, sourcePath, solver, 0, rounds, arraysUf);
   if (a.crash.empty() && !a.result && a.result.error().message.find(kTooManyObjects) != std::string::npos)
-    return attempt(program, sourcePath, solver, kMoreObjectBits, rounds);
+    return attempt(program, sourcePath, solver, kMoreObjectBits, rounds, arraysUf);
   return a;
 }
 
@@ -386,8 +393,21 @@ unsigned CbmcProver::shortRounds(const std::string& program) const {
   return shortPassRounds(program, options_.unwind, options_.proverUnwind());
 }
 
+// SLV-59: a harness input of at least 64 KiB (a static, marked by the
+// translation). cbmc with --arrays-uf-always keeps such an array as a
+// function and makes few clauses but one variable per bit; its built-in
+// minisat ignores the unused ones, an external solver reads them all from
+// DIMACS (1 MiB: 2.6 s and 1.9 GB with minisat, out of memory at 10 GB with
+// cadical). Not with an SMT solver or a conflict limit. A loop unrolled
+// over the array (a write in every round) is the other way round; prove()
+// then tries the usual way.
+bool CbmcProver::hugeInput(const std::string& program) const {
+  return options_.conflicts == 0 && (solverFlags_.empty() || externalSolver()) &&
+         program.find("/* PORK_LARGE_INPUT */") != std::string::npos;
+}
+
 CbmcProver::Attempt CbmcProver::attempt(const std::string& program, const std::string& sourcePath, bool solver,
-                                        unsigned objectBits, unsigned shortPass) {
+                                        unsigned objectBits, unsigned shortPass, bool arraysUf) {
   auto cbmc = llvm::sys::findProgramByName(options_.cbmc);
   if (!cbmc) return {std::unexpected(ProverError{"cbmc not found (" + options_.cbmc + ")"}), ""};
   TempFile output, errors;
@@ -400,9 +420,10 @@ CbmcProver::Attempt CbmcProver::attempt(const std::string& program, const std::s
   // (cadical 3.0.1 kraschar i sin statistik efter "s UNSATISFIABLE"). cadical
   // avslutar med 0 när den stannar vid konfliktgränsen (SLV-90, s UNKNOWN),
   // 10/20 med ett svar; allt annat är ett körfel, inte ett svar.
+  const bool large = arraysUf;
   TempFile script, failedMarker;
   std::string solverPath;
-  bool wrapped = solver && externalSolver();
+  bool wrapped = solver && externalSolver() && !large;
   if (wrapped) {
     auto path = llvm::sys::findProgramByName(options_.solver);
     if (!path) return {std::unexpected(ProverError{"solver not found (" + options_.solver + ")"}), ""};
@@ -446,7 +467,9 @@ CbmcProver::Attempt CbmcProver::attempt(const std::string& program, const std::s
   }
   if (options_.strict) args.push_back("--unsigned-overflow-check");
   if (options_.counterexample) args.push_back("--trace");
-  if (wrapped) {
+  if (large) {
+    args.push_back("--arrays-uf-always");
+  } else if (wrapped) {
     args.push_back("--external-sat-solver");
     args.push_back(solverPath);
   } else if (solver) {

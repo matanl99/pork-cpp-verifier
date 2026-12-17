@@ -978,7 +978,11 @@ std::string Translator::input(QualType t, const std::string& ct, const std::stri
   if (!largeObject(t)) return "  " + ct + " " + name + " = " + nondet(ct) + ";\n";
   std::string type = ct;
   for (std::string::size_type at; (at = type.find("const ")) != std::string::npos;) type.erase(at, 6);
-  return "  static " + type + " " + name + ";\n  " + name + " = " + nondet(type) + ";\n";
+  // SLV-59: the marker tells the prover (cbmc: arrays as uninterpreted
+  // functions, its built-in solver).
+  t = t.getCanonicalType().getNonReferenceType();
+  std::string mark = ctx_.getTypeSizeInChars(t).getQuantity() >= kHugeInputBytes ? "  /* PORK_LARGE_INPUT */\n" : "";
+  return mark + "  static " + type + " " + name + ";\n  " + name + " = " + nondet(type) + ";\n";
 }
 
 std::string Translator::mangled(const std::string& ct) {
@@ -1036,6 +1040,9 @@ Text Translator::havocInto(QualType t, const std::string& target, bool writable)
   if (!hasRefs) {
     if (!writable) return std::string();
     TRY(ct, cType(t));
+    // SLV-59: an object of at least kLargeObjectBytes gets its value in
+    // place: a local copy is a second object of the size in the proof.
+    if (largeObject(t)) return "{\n  " + target + " = " + nondet(ct) + ";\n" + assumeValid(t, "(" + target + ")") + "}\n";
     std::string h = "pork_h" + std::to_string(++loops_);
     return "{\n  " + ct + " " + h + " = " + nondet(ct) + ";\n" + assumeValid(t, h) + "  " + target + " = " + h + ";\n}\n";
   }

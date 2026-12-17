@@ -408,9 +408,11 @@ Three more things:
   pork reads its contract there. That file is then analysed twice.
 - **Size:** a step that gets the whole array has the whole array in its
   proof, also when it reads one element, so its proof grows with the array:
-  about 5 seconds and 0.5 GB at 64 KiB, 2 to 3 GB at 128 to 256 KiB, and
-  more memory than the prover gets at 1 MiB. Up to some tens of KiB this
-  form is the simplest; above that, split the work in the code, as below.
+  the loop and its steps take about 4 seconds at 64 KiB and 9 at 256 KiB.
+  At 1 MiB a step that only reads is still fine; one that writes the array
+  needs about 6.5 GB (`--silver-memory=8192`; the default is 4096). Up to
+  some hundreds of KiB this form is the simplest; above that, split the
+  work in the code, as below.
 
 **Larger arrays: a span, and the step gets parts.** Silver proves one
 function at a time, with every parameter in full, so the array cannot be

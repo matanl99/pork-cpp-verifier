@@ -102,11 +102,16 @@ class CbmcProver : public IProver {
   // SLV-144: objectBits != 0 gives cbmc --object-bits objectBits (more
   // addressed objects; the same checks).
   // rounds != 0: unwind so many rounds instead (the short pass).
+  // arraysUf: SLV-59, a program with a huge input, proved with
+  // --arrays-uf-always and the built-in solver.
   Attempt attempt(const std::string& program, const std::string& sourcePath, bool solver, unsigned objectBits = 0,
-                  unsigned rounds = 0);
+                  unsigned rounds = 0, bool arraysUf = false);
   // attempt, and once more with more object bits when cbmc answers that
   // the program has too many addressed objects.
-  Attempt attemptAll(const std::string& program, const std::string& sourcePath, bool solver, unsigned rounds = 0);
+  Attempt attemptAll(const std::string& program, const std::string& sourcePath, bool solver, unsigned rounds = 0,
+                     bool arraysUf = false);
+  // SLV-59: whether program is proved first with arraysUf.
+  bool hugeInput(const std::string& program) const;
   // SLV-81: the rounds of the short pass for program, 0 = none.
   unsigned shortRounds(const std::string& program) const;
   bool externalSolver() const;

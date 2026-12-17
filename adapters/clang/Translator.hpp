@@ -739,6 +739,11 @@ class Translator {
   bool constSelfPointer(const CXXMethodDecl& md) const;
   bool holdsString(QualType t, std::set<const CXXRecordDecl*>& seen) const;
   static constexpr long long kLargeObjectBytes = 1024;
+  // SLV-59: a harness input of at least this many bytes marks the program
+  // (PORK_LARGE_INPUT) for cbmc's arrays as functions with its built-in
+  // solver. Not below: on tables of some KiB (256 counts) that is slower
+  // than the external solver on the arithmetic.
+  static constexpr long long kHugeInputBytes = 65536;
   bool large(QualType t) const;
   // an object of at least kLargeObjectBytes, whatever the prover
   bool largeObject(QualType t) const;

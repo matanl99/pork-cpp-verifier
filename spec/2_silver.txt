@@ -761,7 +761,19 @@ as a value. The contract version of a function shall not give such a
 parameter new values. After a dispatching call (SLV-37) the parameter or
 *this shall point at a copy of its own with arbitrary valid contents (as
 when it was a value in C): the caller's object is not changed, and no view
-into it lives across the call (STN-54).
+into it lives across the call (STN-54). An arbitrary new value for such an
+object (after a contract, at the jump of an induction loop) shall be
+assigned to it in place, not through a local copy. A proof program whose
+harness has an input of at least 64 KiB shall be proved by cbmc with
+arrays as uninterpreted functions (--arrays-uf-always) and its built-in
+SAT solver, not an external one, unless the solver is an SMT solver or a
+conflict limit is set (SLV-90): the external solver reads one variable for
+each bit of the array from DIMACS (a step over 1 MiB ran out of memory at
+10 GB; with the built-in solver 2.6 s). When that gives no answer (time
+or memory) the program shall be proved again the usual way: a loop
+unrolled over the array, with a write in every round, is cheaper there.
+Below 64 KiB the solver stays: on tables of some KiB the built-in solver
+can be slower on the arithmetic.
 
 SLV-60  Three-way comparison
 std::strong_ordering and std::weak_ordering shall be translated as signed

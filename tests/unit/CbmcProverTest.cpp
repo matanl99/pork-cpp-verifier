@@ -277,6 +277,79 @@ TEST(CbmcProverCrash, CrashedCbmcWithMinisatIsAnError) {
   EXPECT_FALSE(r.error().timedOut);
 }
 
+// SLV-59: a program whose harness has an input of at least 64 KiB (marked
+// by the translation) is proved with --arrays-uf-always and cbmc's built-in
+// solver, not the external one; not with a conflict limit (SLV-90). The
+// script stands in for cbmc and writes its arguments to a log.
+namespace {
+
+struct ArgLog {
+  llvm::SmallString<128> log;
+  std::unique_ptr<Script> cbmc;
+  ArgLog() {
+    int fd = -1;
+    if (llvm::sys::fs::createTemporaryFile("pork-args", "log", fd, log)) return;
+    llvm::raw_fd_ostream(fd, true).close();
+    cbmc = std::make_unique<Script>("echo \"$*\" >> '" + log.str().str() + "'\nexec cbmc \"$@\"\n");
+  }
+  ~ArgLog() { llvm::sys::fs::remove(log); }
+  std::string text() const {
+    auto b = llvm::MemoryBuffer::getFile(log);
+    return b ? (*b)->getBuffer().str() : std::string();
+  }
+};
+
+const std::string kLarge = std::string("int __VERIFIER_nondet_int(void);\nvoid pork_harness(void) {\n") +
+                           "  /* PORK_LARGE_INPUT */\n  int a = __VERIFIER_nondet_int() % 100; (void)(a + 1);\n}\n";
+
+}  // namespace
+
+TEST(CbmcProverLargeInput, MarkedProgramUsesArraysAsFunctionsAndTheBuiltInSolver) {
+  if (!haveCbmc()) GTEST_SKIP() << "cbmc saknas";
+  ArgLog l;
+  Script solver(kCrashingSolver);  // a crash would show in the note
+  CbmcProver::Options o;
+  o.cbmc = l.cbmc->str();
+  o.solver = solver.str();
+  CbmcProver p(o);
+  auto r = p.prove(kLarge);
+  ASSERT_TRUE(r.has_value()) << r.error().message;
+  EXPECT_TRUE(r->empty());
+  EXPECT_EQ(p.noteFor(kLarge), "");
+  EXPECT_NE(l.text().find("--arrays-uf-always"), std::string::npos) << l.text();
+  EXPECT_EQ(l.text().find("--external-sat-solver"), std::string::npos) << l.text();
+}
+
+TEST(CbmcProverLargeInput, UnmarkedProgramKeepsTheExternalSolver) {
+  if (!haveCbmc()) GTEST_SKIP() << "cbmc saknas";
+  auto cadical = llvm::sys::findProgramByName("cadical");
+  if (!cadical) GTEST_SKIP() << "cadical saknas";
+  ArgLog l;
+  CbmcProver::Options o;
+  o.cbmc = l.cbmc->str();
+  o.solver = *cadical;
+  CbmcProver p(o);
+  auto r = p.prove(kProvable);
+  ASSERT_TRUE(r.has_value()) << r.error().message;
+  EXPECT_EQ(l.text().find("--arrays-uf-always"), std::string::npos) << l.text();
+  EXPECT_NE(l.text().find("--external-sat-solver"), std::string::npos) << l.text();
+}
+
+TEST(CbmcProverLargeInput, ConflictLimitKeepsTheExternalSolver) {
+  if (!haveCbmc()) GTEST_SKIP() << "cbmc saknas";
+  auto cadical = llvm::sys::findProgramByName("cadical");
+  if (!cadical) GTEST_SKIP() << "cadical saknas";
+  ArgLog l;
+  CbmcProver::Options o;
+  o.cbmc = l.cbmc->str();
+  o.solver = *cadical;
+  o.conflicts = 100000;
+  CbmcProver p(o);
+  (void)p.prove(kLarge);
+  EXPECT_EQ(l.text().find("--arrays-uf-always"), std::string::npos) << l.text();
+  EXPECT_NE(l.text().find("--external-sat-solver"), std::string::npos) << l.text();
+}
+
 // SLV-81: a proof program with a loop from the source (a pork_ln counter)
 // is first proved with PORK_CAP + 1 rounds. The script stands in for cbmc
 // and writes each --unwind it is given to a log.
