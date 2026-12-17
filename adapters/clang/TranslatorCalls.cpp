@@ -1104,6 +1104,10 @@ Text Translator::construct(const CXXConstructExpr& c) {
     if (stringSpec(spec) != nullptr && c.getNumArgs() >= 1 && ctor->getNumParams() >= 1)
       if (const StringLiteral* lit = stringLiteralArg(c.getArg(0), ctor->getParamDecl(0)->getType()))
         if (c.getNumArgs() == 1 || isa<CXXDefaultArgExpr>(c.getArg(1))) return stringLiteral(*spec, *lit);
+    // SLV-45: std::string(p) with p a `const char*`: the C string it points at.
+    if (stringSpec(spec) != nullptr && c.getNumArgs() >= 1 && ctor->getNumParams() >= 1 &&
+        cStringPointer(ctor->getParamDecl(0)->getType()) && (c.getNumArgs() == 1 || isa<CXXDefaultArgExpr>(c.getArg(1))))
+      return stringArg(*spec, c.getArg(0));
     return fail("constructor of " + recordName(*ctor->getParent()));
   }
   if (ctor->isCopyOrMoveConstructor() && (ctor->isTrivial() || !ctor->isUserProvided()) &&

@@ -457,6 +457,7 @@ class Translator {
   Text literalPrefix(const ClassTemplateSpecializationDecl& spec, const StringLiteral& lit, const Expr* n);
   const Expr* cStringOf(const Expr* e);
   Text stringFromCString(const ClassTemplateSpecializationDecl& spec, const Expr* str, const Expr* n);
+  Text stringFromCPointer(const ClassTemplateSpecializationDecl& spec, const Expr* p);
   Text iterString(const ClassTemplateSpecializationDecl& spec, const Expr* j1, const Expr* j2);
   Text stringCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first,
                   const ClassTemplateSpecializationDecl& spec);

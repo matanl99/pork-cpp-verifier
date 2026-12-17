@@ -206,12 +206,24 @@ Text Translator::viewFromCString(QualType viewType, const Expr* arg) {
 bool Translator::cStringParameter(const ParmVarDecl& p) const {
   if (!cStringPointer(p.getType()) || fd_.getBody() == nullptr) return false;
   bool found = false;
+  auto isP = [&](const Expr* a) {
+    const auto* d = dyn_cast<DeclRefExpr>(a->IgnoreParenImpCasts());
+    return d != nullptr && d->getDecl() == &p;
+  };
   std::function<void(const Stmt*)> scan = [&](const Stmt* s) {
     if (s == nullptr || found) return;
     if (const auto* c = dyn_cast<CXXConstructExpr>(s); c != nullptr && c->getNumArgs() == 1 &&
                                                        viewSpec(c->getType()) != nullptr)
-      if (const auto* d = dyn_cast<DeclRefExpr>(c->getArg(0)->IgnoreParenImpCasts()); d != nullptr && d->getDecl() == &p)
-        found = true;
+      if (isP(c->getArg(0))) found = true;
+    // std::string(p), and p as an operand of a std::string's ==, !=, <,
+    // +, += or = (stringArg)
+    if (const auto* c = dyn_cast<CXXConstructExpr>(s); c != nullptr && c->getNumArgs() >= 1 &&
+                                                       stringSpec(c->getType()) != nullptr && isP(c->getArg(0)))
+      found = true;
+    if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(s))
+      for (const Expr* a : oc->arguments())
+        if (isP(a) && std::ranges::any_of(oc->arguments(), [&](const Expr* o) { return stringSpec(o->getType()) != nullptr; }))
+          found = true;
     for (const Stmt* k : s->children()) scan(k);
   };
   scan(fd_.getBody());

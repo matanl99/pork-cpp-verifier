@@ -492,8 +492,13 @@ Text Translator::stringLiteral(const ClassTemplateSpecializationDecl& spec, cons
 }
 
 // Ett argument som std::string: en sträng, eller en literal (till const char*).
+// SLV-45: another `const char*` is the C string it points at.
 Text Translator::stringArg(const ClassTemplateSpecializationDecl& spec, const Expr* e) {
   if (const auto* lit = dyn_cast<StringLiteral>(e->IgnoreParenImpCasts())) return stringLiteral(spec, *lit);
+  if (cStringPointer(e->getType())) {
+    if (const Expr* str = cStringOf(e)) return stringFromCString(spec, str, nullptr);
+    return stringFromCPointer(spec, e);
+  }
   if (stringSpec(e->getType()) == nullptr) return fail("std::string operand of type " + e->getType().getAsString());
   return expr(e);
 }
@@ -818,6 +823,27 @@ Text Translator::stringFromCString(const ClassTemplateSpecializationDecl& spec, 
          "); for (unsigned long " + i + " = 0; " + i + " < " + m + " && " + i + " < " + bound() + "; ++" + i + ") " +
          t + ".data[" + i + "] = " + i + " < " + s + ".size ? " + s + ".data[" + i + "] : 0; " + t + ".size = " + m +
          " <= " + bound() + " ? " + m + " : 0ul; " + t + "; })";
+}
+
+// SLV-45: the std::string of the C string p points at ([string.cons],
+// [string.op.plus], [string.cmp], [string.op.append]: [p, p +
+// traits::length(p)) a valid range). p is not null, and its characters up
+// to the first '\0' are in its object: a read past it is a finding (no
+// '\0' in it). A string longer than the model is a finding too (raise
+// --vector-growth), as for += .
+Text Translator::stringFromCPointer(const ClassTemplateSpecializationDecl& spec, const Expr* p) {
+  TRY(name, cType(ctx_.getCanonicalTagType(&spec)));
+  TRY(z, zero(ctx_.getCanonicalTagType(&spec)));
+  TRY(px, expr(p));
+  std::string k = std::to_string(++loops_);
+  std::string q = "pork_pq" + k, n = "pork_pn" + k, t = "pork_pt" + k, i = "pork_pi" + k;
+  return "({ const char *" + q + " = " + px + "; __CPROVER_assert(" + q + " != 0, " +
+         quoted("precondition of 'std::string': s != nullptr") + "); unsigned long " + n + " = 0; while (" + n +
+         " < " + arrayCap() + " && " + q + "[" + n + "] != 0) ++" + n + "; PORK_LIMIT(" + n + " <= " + bound() +
+         ", " + quoted(vectorGrowMessage("std::string")) + "); " + name + " " + t + " = " + z +
+         "; for (unsigned long " + i + " = 0; " + i + " < " + n + " && " + i + " < " + bound() + "; ++" + i + ") " +
+         t + ".data[" + i + "] = " + q + "[" + i + "]; " + t + ".size = " + n + " <= " + bound() + " ? " + n +
+         " : " + bound() + "; " + t + "; })";
 }
 
 // ("literal", n): de första n tecknen i literalens array, som slutar med

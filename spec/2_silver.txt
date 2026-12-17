@@ -307,6 +307,14 @@ of a function, a `const char*` parameter that is the argument of such a
 constructor in the body points at a C string of its own, of at most N
 characters (N + G - 1 when that is smaller), or is null, with the
 assumption `const char* parameter a C string of size <= N`.
+std::string(p), and p as an operand of a std::string's ==, !=, <, <=, >,
+>=, <=>, +, += or = ([string.cons], [string.cmp], [string.op.plus],
+[string.op.append]: the same valid range), shall be the same: check
+`p != nullptr` (`precondition of 'std::string': s != nullptr`), take the
+characters up to the first '\0' in p's object (a read past it is a finding)
+into a std::string (longer than N is a finding, as for +=), and give a
+`const char*` parameter so read a C string in the proof of the function.
+c_str() and data() of a std::string are its own characters up to size().
 A view, or a std::span of const elements, inside an input (an element of a
 std::vector or a std::span, a member of a std::pair, std::tuple or
 std::optional, a field of a class, also the value of a contract) shall
