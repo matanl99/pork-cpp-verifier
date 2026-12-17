@@ -189,7 +189,7 @@ std::optional<Text> Translator::signedShiftLeft(const BinaryOperator& b, const s
 bool Translator::effectFree(const Expr* e) {
   e = e->IgnoreParens();
   if (isa<DeclRefExpr, IntegerLiteral, FloatingLiteral, CharacterLiteral, CXXBoolLiteralExpr, CXXNullPtrLiteralExpr,
-          StringLiteral, UnaryExprOrTypeTraitExpr>(e))
+          StringLiteral, UnaryExprOrTypeTraitExpr, SizeOfPackExpr>(e))
     return true;
   if (const auto* m = dyn_cast<MemberExpr>(e)) return effectFree(m->getBase());
   if (const auto* a = dyn_cast<ArraySubscriptExpr>(e)) return effectFree(a->getBase()) && effectFree(a->getIdx());

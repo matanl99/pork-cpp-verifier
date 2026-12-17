@@ -345,7 +345,7 @@ Text Translator::unmarkedExpr(const Expr* e) {
   if (isa<ImplicitValueInitExpr>(e)) return zero(e->getType());
   // SLV-107: `int()`, `T()` för en skalär: värdeinitiering, alltså noll.
   if (isa<CXXScalarValueInitExpr>(e)) return zero(e->getType());
-  if (isa<UnaryExprOrTypeTraitExpr>(e)) {
+  if (isa<UnaryExprOrTypeTraitExpr, SizeOfPackExpr>(e)) {
     Expr::EvalResult r;
     if (e->EvaluateAsInt(r, ctx_)) return intLiteral(r.Val.getInt(), e->getType());
   }

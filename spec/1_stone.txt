@@ -985,7 +985,8 @@ arithmetic, comparisons, logical operators, `?:`, assignment operators,
 field access, direct subscripting of fixed scalar array fields (STN-75),
 names (STN-22), calls (STN-23), aggregate initialisation, trivial copies, loan values (STN-39), `nullptr`, rewritten comparisons (C++20 `a != b` as `!(a == b)`,
 analysed in that form), sizeof/alignof with a constant value (not of a VLA; the
-operand is not evaluated), and the operand of decltype (the operand is not evaluated,
+operand is not evaluated), `sizeof...(Ts)` in an instantiation (the number of
+elements of the pack, a constant), and the operand of decltype (the operand is not evaluated,
 STN-176). The analysis shall reject any other expression kind.
 
 STN-65  Non-type template parameters  [allows]

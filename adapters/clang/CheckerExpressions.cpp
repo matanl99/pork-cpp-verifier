@@ -246,6 +246,9 @@ Reason Checker::expr(const Expr* e) {
     if (sizeOrAlign && u->getIntegerConstantExpr(types_.context())) return std::nullopt;
     return std::string("unsupported expression: ") + e->getStmtClassName();
   }
+  // STN-18: `sizeof...(Ts)` in an instantiation is the number of elements
+  // of the pack, a constant; nothing is evaluated.
+  if (const auto* p = dyn_cast<SizeOfPackExpr>(e); p != nullptr && !p->isValueDependent()) return std::nullopt;
   if (const auto* p = dyn_cast<ParenExpr>(e)) return pass(p->getSubExpr());
   // a != b i C++20 utan egen operator!=: clang skriver om till !(a == b)
   // (eller b == a). Den omskrivna formen är koden.
