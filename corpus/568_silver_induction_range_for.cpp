@@ -92,11 +92,21 @@ Tally note_one(Tally t, std::uint8_t sample) {
 }
 
 // The precondition alone is not an invariant, but seen counts the rounds
-// (the postcondition moves it by one), so seen == the elements done: below
-// 1000 with at most --vector-bound elements.
+// (the postcondition moves it by one), so seen == the elements done. With
+// 1000 samples or more note_one's precondition fails: model B (SLV-130)
+// covers vectors of any size.
+// rules: SLV-125, SLV-130
+// expect: stone: not silver (error): loop invariant: the postcondition of 'phase3::note_one' keeps its precondition
+Tally tally_samples(const std::vector<std::uint8_t>& samples) {
+    Tally running{0};
+    for (std::uint8_t s : samples) running = note_one(running, s);
+    return running;
+}
+
 // rules: SLV-125
 // expect: silver: assuming
-Tally tally_samples(const std::vector<std::uint8_t>& samples) {
+Tally tally_few_samples(const std::vector<std::uint8_t>& samples) {
+    PORK_PRE(samples.size() < 1000);
     Tally running{0};
     for (std::uint8_t s : samples) running = note_one(running, s);
     return running;
