@@ -1507,7 +1507,10 @@ parameter of the lambda (`[](const auto& x) -> const auto& { return x; }`),
 not into a value parameter, a capture or a local, and the loan model
 follows the result as a loan of the argument. A lambda that returns another
 reference or a pointer shall be rejected (`lambda returns const Item *`). A
-call counts by-reference captures as reference arguments.
+call counts by-reference captures as reference arguments. A lambda with an
+explicit object parameter (C++23 `[](this auto self, int n)`) is rejected
+as such (`lambda with an explicit object parameter (not supported yet)`),
+like an explicit object member function; it is not a mutable lambda.
 A lambda with a parameter declared with `auto` (also `const auto&`,
 `auto&`, `auto&&`) or with a template parameter list is a template: each
 call instantiates its call operator for the argument types, and each

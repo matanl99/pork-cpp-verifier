@@ -544,6 +544,11 @@ bool Checker::inSystemHeader(const FunctionDecl& fd) {
 // Fångster: lokala variabler av värdetyp, med referens eller som kopia.
 // Inte this, init-fångster, lokala referenser/lån eller andra lambdor.
 Reason Checker::captures(const LambdaExpr& le) {
+  // STN-40: an explicit object parameter (`[](this auto self, int n)`) makes
+  // the call operator a non-const member function without being mutable:
+  // say which it is.
+  if (le.getCallOperator()->isExplicitObjectMemberFunction())
+    return std::string("lambda with an explicit object parameter (not supported yet)");
   if (le.isMutable()) return std::string("mutable lambda (state between calls)");
   for (const LambdaCapture& c : le.captures()) {
     if (c.capturesThis()) return std::string("lambda captures 'this'");
