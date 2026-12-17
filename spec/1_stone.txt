@@ -2545,8 +2545,11 @@ since the deepest call makes no recursive call. Without a fixpoint, and
 for calls between functions that call each other, the call has no
 summary. A call to a function defined in another analysed translation unit
 uses the summary derived from its body there, when the function is accepted
-there, is defined in no other unit and is not inline, constexpr, a template
-instantiation or a member of a lambda or a local class, and when every place
+there, is defined in no other unit and is not inline, constexpr, an
+instance of a template other than by an explicit instantiation definition
+(`template void f<int>(std::vector<int>&);`, with the instance declared in
+the calling unit or `extern template`) or a member of a lambda or a local
+class, and when every place
 in the summary is relative to *this and the parameters, and every field in
 it has a name across units (its USR) that names one field of the calling
 unit; otherwise the call has no summary. A unit is analysed again with the

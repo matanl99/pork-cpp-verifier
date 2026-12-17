@@ -1069,9 +1069,15 @@ class Visitor : public DynamicRecursiveASTVisitor {
       if (!f.local) f.unrequiredParams = loanContext_.unrequiredParams(*fd);
       // STN-62, over units: the summary for callers in other units; only of
       // a function that is accepted here and defined once in the program
-      // (not inline, not a template's), so that it is the body that runs.
+      // (not inline, so that it is the body that runs). An instance of a
+      // template only from an explicit instantiation definition (`template
+      // int f<int>(int);`): another unit has at most the declaration
+      // (`extern template`), or makes its own instance, which uses its own.
       auto once = [&] {
-        if (f.local || fd->isInlined() || fd->isTemplateInstantiation() || fd->isConstexpr()) return false;
+        if (f.local || fd->isInlined() || fd->isConstexpr()) return false;
+        if (fd->isTemplateInstantiation() &&
+            fd->getTemplateSpecializationKind() != TSK_ExplicitInstantiationDefinition)
+          return false;
         const auto* md = dyn_cast<CXXMethodDecl>(fd);
         return md == nullptr || (!md->getParent()->isLambda() && !md->getParent()->isLocalClass());
       };

@@ -16,6 +16,13 @@ void add_to(int& x, const int& y);
 void touch_unchecked(std::vector<int>& v);
 void touch_twice(std::vector<int>& v);
 
+// Defined and explicitly instantiated in defs.cpp only.
+template <class T>
+void touch_each(std::vector<T>& v);
+template <class T>
+void grow_each(std::vector<T>& v);
+extern template void touch_each<int>(std::vector<int>& v);
+
 struct Box {
   std::unique_ptr<R> p;
   void drop();

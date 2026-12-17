@@ -73,3 +73,19 @@ void touch_unchecked(std::vector<int>& v) {
   v.push_back(1);
   r = 2;
 }
+
+// An explicit instantiation definition: the body of the instance is here only.
+// rules: STN-62
+// expect: stone: assuming
+template <class T> void touch_each(std::vector<T>& v) {
+  if (!v.empty()) v[0] = T{};
+}
+
+// rules: STN-62
+// expect: stone: assuming
+template <class T> void grow_each(std::vector<T>& v) {
+  v.push_back(T{});
+}
+
+template void touch_each<int>(std::vector<int>& v);
+template void grow_each<int>(std::vector<int>& v);

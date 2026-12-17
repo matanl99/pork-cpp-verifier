@@ -98,6 +98,23 @@ int unchecked_while_borrowed(std::vector<int>& v) {
   return r;
 }
 
+// The summary of an explicitly instantiated template (STN-62).
+// rules: STN-62
+// expect: stone: assuming
+int touch_each_while_borrowed(std::vector<int>& v) {
+  int& r = v[0];
+  touch_each(v);
+  return r;
+}
+
+// rules: STN-62
+// expect: not-stone: loans: changes 'v' while 'r' borrows 'v[*]' and is used later
+int grow_each_while_borrowed(std::vector<int>& v) {
+  int& r = v[0];
+  grow_each(v);
+  return r;
+}
+
 // Through two units: touch_twice in mid.cpp calls touch in defs.cpp.
 // rules: STN-62
 // expect: stone: assuming
