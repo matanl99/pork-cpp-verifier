@@ -1321,6 +1321,18 @@ Reason Checker::callArgument(const CallParts& c, unsigned i) {
   // STN-190: std::async takes F&&, which binds a function lvalue without
   // decay; asyncCall has checked the form.
   const bool converts = inSystemHeader(*c.callee) && stdFunctionConversion(*c.callee) != nullptr;  // STN-199
+  // STN-199: a std function that gets a std::function may call it (std::sort
+  // as a comparator, std::for_each), and that call is not seen: neither its
+  // dispatch nor, for a comparator, the order its targets give. Only
+  // std::function's own members and the std functions that only move it on.
+  if (inSystemHeader(*c.callee) && stdFunctionClass(argument->getType().getNonReferenceType()->getAsCXXRecordDecl()) &&
+      stdFunctionClass(c.callee->getDeclContext()) == nullptr) {
+    static const std::set<std::string> movesOn = {"std::move", "std::forward", "std::swap", "std::exchange",
+                                                  "std::as_const"};
+    if (!movesOn.contains(trustName(*c.callee)))
+      return "passes " + types_.typeName(argument->getType().getNonReferenceType()) + " to '" + trustName(*c.callee) +
+             "', which may call it where its targets are not checked; call it from a lambda (STN-199)";
+  }
   if (const auto* dr = dyn_cast<DeclRefExpr>(argument->IgnoreParens());
       named == nullptr && dr != nullptr && (trustName(*c.callee) == "std::async" || converts))
     if (const auto* fd = dyn_cast<FunctionDecl>(dr->getDecl());
