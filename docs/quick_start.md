@@ -467,6 +467,17 @@ Parts of 4 are slower everywhere. Parts above 24 elements need a larger
 `--vector-growth` elements) and make the step's proof slow. So: parts of
 16, and the step in the loop's file or a build with LTO.
 
+A `std::vector` of bytes (`std::uint8_t`, `char`, `std::byte`) is slow in a
+loop by index, with or without a step: about 0.4 ns per byte, 20 times an
+array. A store to a byte may change any object, the vector's own pointer
+and size too, so they are read again after each byte and the loop is not
+vectorised. Made a span once (the span form with parts of 16), or walked by
+a range-for whose body is one call of a step, it is as fast as an array. A
+vector of `int` by index is as fast as an array already. A `std::deque` by
+index costs about 1.7 ns per byte whatever the loop, as each `d[k]` finds
+its block; a range-for with a step, about 0.2. Here too, keep the step in
+the loop's file or build with LTO.
+
 **Output at a position that moves** by a varying amount (escaping, run
 lengths): give the step a part of the output span at the position kept in
 the state, next to its part of the input, and let the postcondition bound
