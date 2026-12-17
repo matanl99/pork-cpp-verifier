@@ -2,6 +2,7 @@
 #include "ClangFactsSource.hpp"
 #include "Lookup.hpp"
 #include "CompositionRoot.hpp"
+#include "Crtp.hpp"
 
 #include "Assert.hpp"
 #include "CTranslate.hpp"
@@ -1211,7 +1212,7 @@ class Consumer : public SemaConsumer {
 
  public:
   Consumer(const TrustList& trust, std::optional<TranslateOptions> translate, const LoanOptions& loans, FactsMap& facts,
-           std::vector<StrayRequirement>& stray, bool flow, const CompilerCode& compiler, TypeNames& names)
+           std::vector<StrayRequirement>& stray, bool flow, const CompilerCode& compiler, UnitNotes& names)
       : trust_(trust), translate_(translate), loans_(loans), facts_(facts), stray_(stray), flow_(flow),
         compiler_(compiler), names_(names) {}
   void InitializeSema(Sema& sema) override { sema_ = &sema; }
@@ -1238,6 +1239,7 @@ class Consumer : public SemaConsumer {
     checkViewLines(ctx);
     if (ctx.getDiagnostics().hasErrorOccurred()) return;
     collectTypeNames(ctx);
+    names_.crtpBreaks = crtpBreaks(ctx);
     Visitor v(ctx, trust_, translate_, loans_, facts_, stray_, flow_, compiler_);
     v.TraverseDecl(ctx.getTranslationUnitDecl());
     v.finish();
@@ -1252,7 +1254,7 @@ class Consumer : public SemaConsumer {
   std::vector<StrayRequirement>& stray_;
   bool flow_;
   const CompilerCode& compiler_;
-  TypeNames& names_;
+  UnitNotes& names_;
 
   // STN-4: vilka `type X` i användarens trust-filer som namnger något. En
   // klassmall eller vanlig klass i en systemheader räknas; en klass i
@@ -1262,8 +1264,8 @@ class Consumer : public SemaConsumer {
     struct Names : DynamicRecursiveASTVisitor {
       const SourceManager& sm;
       const std::set<std::string>& wanted;
-      TypeNames& out;
-      Names(const SourceManager& s, const std::set<std::string>& w, TypeNames& o) : sm(s), wanted(w), out(o) {}
+      UnitNotes& out;
+      Names(const SourceManager& s, const std::set<std::string>& w, UnitNotes& o) : sm(s), wanted(w), out(o) {}
       bool VisitClassTemplateDecl(ClassTemplateDecl* t) override {
         note(t->getQualifiedNameAsString(), t->getLocation());
         return true;
@@ -1382,7 +1384,7 @@ struct DiagnosticsTo {
 class Action : public ASTFrontendAction {
  public:
   Action(const TrustList& trust, std::optional<TranslateOptions> translate, const LoanOptions& loans, FactsMap& facts,
-         std::vector<StrayRequirement>& stray, std::vector<std::string>& hidden, bool flow, TypeNames& names,
+         std::vector<StrayRequirement>& stray, std::vector<std::string>& hidden, bool flow, UnitNotes& names,
          DiagnosticsTo* diagnostics)
       : trust_(trust), translate_(translate), loans_(loans), facts_(facts), stray_(stray), hidden_(hidden),
         flow_(flow), names_(names), diagnostics_(diagnostics) {}
@@ -1408,14 +1410,14 @@ class Action : public ASTFrontendAction {
   std::vector<std::string>& hidden_;
   bool flow_;
   CompilerCode compiler_;  // STN-131, per översättningsenhet
-  TypeNames& names_;
+  UnitNotes& names_;
   DiagnosticsTo* diagnostics_;
 };
 
 class Factory : public FrontendActionFactory {
  public:
   Factory(const TrustList& trust, std::optional<TranslateOptions> translate, const LoanOptions& loans, FactsMap& facts,
-          std::vector<StrayRequirement>& stray, std::vector<std::string>& hidden, bool flow, TypeNames& names,
+          std::vector<StrayRequirement>& stray, std::vector<std::string>& hidden, bool flow, UnitNotes& names,
           DiagnosticsTo* diagnostics)
       : trust_(trust), translate_(translate), loans_(loans), facts_(facts), stray_(stray), hidden_(hidden),
         flow_(flow), names_(names), diagnostics_(diagnostics) {}
@@ -1431,7 +1433,7 @@ class Factory : public FrontendActionFactory {
   std::vector<StrayRequirement>& stray_;
   std::vector<std::string>& hidden_;
   bool flow_;
-  TypeNames& names_;
+  UnitNotes& names_;
   DiagnosticsTo* diagnostics_;
 };
 
@@ -1454,7 +1456,7 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
   std::vector<FactsMap> perFile(files_.size());
   std::vector<std::vector<StrayRequirement>> strayPerFile(files_.size());
   std::vector<std::vector<std::string>> hiddenPerFile(files_.size());
-  std::vector<TypeNames> namesPerFile(files_.size());
+  std::vector<UnitNotes> namesPerFile(files_.size());
   std::vector<char> failed(files_.size(), 0);
   std::atomic<std::size_t> next{0};
   std::atomic<std::size_t> done{0};
@@ -1495,7 +1497,7 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
       perFile[i].clear();
       strayPerFile[i].clear();
       hiddenPerFile[i].clear();
-      namesPerFile[i] = TypeNames{};
+      namesPerFile[i] = UnitNotes{};
       if (!runOne(files_[i], perFile[i], strayPerFile[i], hiddenPerFile[i], namesPerFile[i], &steps))
         return std::unexpected("compilation failed, no classification produced");
     }
@@ -1566,7 +1568,7 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
           perFile[i].clear();
           strayPerFile[i].clear();
           hiddenPerFile[i].clear();
-          namesPerFile[i] = TypeNames{};
+          namesPerFile[i] = UnitNotes{};
           failed[i] = runOne(files_[i], perFile[i], strayPerFile[i], hiddenPerFile[i], namesPerFile[i],
                              translate_ ? &steps : nullptr, &given[i], true)
                           ? 0
@@ -1645,11 +1647,26 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
   for (auto& v : hiddenPerFile) hidden.insert(v.begin(), v.end());
   hidden_.assign(hidden.begin(), hidden.end());
   // STN-4: en `type X` som ingen TU visar som bibliotekstyp gör ingenting.
-  TypeNames names;
-  for (const TypeNames& n : namesPerFile) {
+  UnitNotes names;
+  for (const UnitNotes& n : namesPerFile) {
     names.system.insert(n.system.begin(), n.system.end());
     names.project.insert(n.project.begin(), n.project.end());
+    names.crtpBreaks.insert(n.crtpBreaks.begin(), n.crtpBreaks.end());
   }
+  // STN-7: a cast of *this to D in a CRTP base B holds only if every B in
+  // the program is the base of a D; a unit that may make another B rejects
+  // the function, wherever it is defined.
+  if (!names.crtpBreaks.empty())
+    for (auto& [usr, f] : facts) {
+      if (f.trusted || f.local) continue;
+      for (const auto& [key, c] : f.callees)
+        if (key.starts_with(kCrtpPrefix))
+          if (auto it = names.crtpBreaks.find(key.substr(kCrtpPrefix.size())); it != names.crtpBreaks.end()) {
+            f.local = "casts *this to its derived class (" + c.qualifiedName + "), but " + it->second +
+                      ", so a " + c.name + " may be no such object (STN-7)";
+            break;
+          }
+    }
   trustWarnings_.clear();
   for (const std::string& t : trust_.userTypes) {
     if (names.system.contains(t)) continue;
@@ -1664,7 +1681,7 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
 }
 
 bool ClangFactsSource::runOne(const std::string& file, FactsMap& facts, std::vector<StrayRequirement>& stray,
-                              std::vector<std::string>& hidden, TypeNames& names,
+                              std::vector<std::string>& hidden, UnitNotes& names,
                               const std::map<std::string, StepContract>* steps,
                               const std::map<std::string, std::string>* loanImports, bool quiet) const {
   std::optional<TranslateOptions> translate = translate_;

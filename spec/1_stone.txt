@@ -118,6 +118,27 @@ that the call ends, and a reference returned into it. A template such as
 `this const auto& self` is checked per instance (`Base::run<Impl>`), with
 `self` of the class the call is made on, so no cast to a derived class is
 needed ([dcl.fct]/6, [over.call.func]).
+In the curiously recurring template pattern a member function of a base
+B = Base<D> reaches D by a cast of *this: `static_cast<const D&>(*this)`,
+`static_cast<D&>(*this)`, `static_cast<const D*>(this)` or
+`static_cast<D*>(this)`, where D is a type argument of B and derives from B.
+The cast is defined only when the object is a D ([expr.static.cast]/2,
+/11), so it shall be accepted under a closed world, the assumption `every B
+is a D (CRTP)`, and the function shall be rejected when any translation unit
+of the analysed sources may make a B that is not the base of a D: a class
+other than D and the classes derived from D derives from B (`'Fake' derives
+from it`); a B of its own is made, as a variable, a parameter, a field, an
+array element, the result of a function or a call, a temporary, a list
+initialization or construction that is not a base of a D, a
+new-expression (also std's, for an element of a container), or a compound
+literal (`'lone' is a Sized<Box> of its own`); or a constructor or the
+destructor of B uses *this for more than its fields, since no D exists
+while they run ([class.cdtor]). Unevaluated operands (sizeof, decltype,
+noexcept, requires) make no object. The message names the first such thing
+with its place: `casts *this to its derived class (every B is a D (CRTP)),
+but ..., so a B may be no such object`. A cast of *this to a class that is
+not such a type argument is rejected: `unsupported cast: BaseToDerived of
+*this (a derived class through its base, as in CRTP)`. Both give HLP-CRTP-1.
 
 STN-178  What Stone says about a class
 Stone is a verdict on a function: with valid arguments and a valid `*this`,

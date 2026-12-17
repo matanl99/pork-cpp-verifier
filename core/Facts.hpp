@@ -38,6 +38,11 @@ inline constexpr std::string_view kOrderPrefix = "order:";
 // It runs in another thread, so everything it reaches transitively shall be
 // code of the program or std, without output, dispatch or std's shared state.
 inline constexpr std::string_view kAsyncPrefix = "async:";
+// STN-7: a cast of *this to D in a member function of its CRTP base B,
+// under the closed-world assumption that every B is the base of a D. The key
+// is kCrtpPrefix + the usr of B; the adapter rejects the function when a unit
+// makes a B that is not (Crtp.hpp).
+inline constexpr std::string_view kCrtpPrefix = "crtp:";
 
 struct Callee {
   std::string name;           // med templateargument, för utskrift: "std::clamp<float>"
@@ -81,6 +86,7 @@ inline std::optional<std::string> asyncLeafProblem(const std::string& key, const
   const std::string& q = c.qualifiedName;
   if (key.starts_with(kDispatchPrefix))
     return "makes a virtual call ('" + c.name + "'), which may reach any override";
+  if (key.starts_with(kCrtpPrefix)) return std::nullopt;  // an assumption about the program's classes
   if (key.starts_with(kNoOverridePrefix) || key.starts_with(kFilesystemKey))
     return "calls '" + c.name + "', which reaches state shared by every thread";
   if (q.starts_with("output ") || q.starts_with("input ")) return "does input or output ('" + q.substr(q.find(' ') + 1) + "')";

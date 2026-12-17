@@ -113,6 +113,7 @@ add_library(pork_clang STATIC
   adapters/clang/TranslatorLoops.cpp
   adapters/clang/CStdTypes.cpp
   adapters/clang/FlowBuild.cpp
+  adapters/clang/Crtp.cpp
   adapters/clang/ClangFactsSource.cpp)
 target_include_directories(pork_clang PUBLIC adapters/clang)
 # contracts/pork_string.h ordagrant i pork (CTranslate, kPorkStringC): texten

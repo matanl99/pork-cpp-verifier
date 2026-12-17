@@ -1,5 +1,6 @@
 #pragma once
 
+#include <map>
 #include <set>
 
 #include "CTranslate.hpp"
@@ -18,9 +19,15 @@ namespace pork {
 // FunctionFacts för varje funktionsdefinition utanför systemheaders.
 // STN-4: namnen i användarens `type X` som en TU visar, i en systemheader
 // eller i projektet.
-struct TypeNames {
+// What a unit tells the whole program beyond its functions' facts.
+struct UnitNotes {
+  // STN-4: the names of the trust file's `type X` lines that name a class
+  // template or class in a system header, and those that name the project's.
   std::set<std::string> system;
   std::set<std::string> project;
+  // STN-7: for a CRTP base B (usr), what in the unit may make a B that is not
+  // the base of a D (crtpBreaks).
+  std::map<std::string, std::string> crtpBreaks;
 };
 
 class ClangFactsSource : public IFactsSource {
@@ -54,7 +61,7 @@ class ClangFactsSource : public IFactsSource {
 
  private:
   bool runOne(const std::string& file, FactsMap& facts, std::vector<StrayRequirement>& stray,
-              std::vector<std::string>& hidden, TypeNames& names,
+              std::vector<std::string>& hidden, UnitNotes& names,
               const std::map<std::string, StepContract>* steps = nullptr,
               const std::map<std::string, std::string>* loanImports = nullptr, bool quiet = false) const;
 

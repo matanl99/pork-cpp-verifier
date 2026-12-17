@@ -2,6 +2,7 @@
 #include "StdFunction.hpp"
 #include "LoanChecker.hpp"
 #include "Lookup.hpp"
+#include "Crtp.hpp"
 
 using namespace clang;
 
@@ -41,6 +42,11 @@ const Expr* LoanChecker::strip(const Expr* e) {
     // dynamic_cast's result is the operand's object (or null, which
     // pointerNull says): the same loans.
     if (const auto* x = dyn_cast<CXXDynamicCastExpr>(e)) {
+      e = x->getSubExpr();
+      continue;
+    }
+    // STN-7: *this as its derived class in a CRTP base: the same object.
+    if (const auto* x = dyn_cast<CXXStaticCastExpr>(e); x != nullptr && crtpCast(*x)) {
       e = x->getSubExpr();
       continue;
     }

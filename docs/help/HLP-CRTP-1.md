@@ -2,17 +2,22 @@
 
 **When you see it:**
 
+- `not-stone: casts *this to its derived class (every Sized<Box> is a Box (CRTP)), but 'Fake'
+  derives from it`
 - `not-stone: unsupported cast: BaseToDerived of *this (a derived class through its base, as in
   CRTP)`
 
 **Why:** `static_cast<const D&>(*this)` is defined only when the object really is a `D`
-([expr.static.cast]/2). A base class of the curiously recurring template pattern cannot know
-that: `Base<D> b; b.run();`, or a class that derives from `Base<Other>`, makes the cast
-undefined, and Stone does not follow every class that could do so.
+([expr.static.cast]/2). In a CRTP base `B = Base<D>` Stone accepts it under a closed world, the
+assumption `every B is a D (CRTP)`: no other class derives from `B`, no `B` is made on its own
+(a variable, a copy that slices, an element of a container), and `B`'s constructors and
+destructor, which run while there is no `D`, use `*this` only for its fields (STN-7). The first
+message names what breaks that. The second is a cast to a class that is not a type argument of
+the base, which Stone does not follow.
 
-**Instead:** an explicit object parameter (C++23 deducing this). The call passes the object it
-is made on, of its own class, so no cast is needed. Stone checks each instance as a function
-whose first parameter is the object (STN-7).
+**Instead:** remove what breaks the closed world, or use an explicit object parameter (C++23
+deducing this). The call passes the object it is made on, of its own class, so no cast and no
+assumption are needed.
 
 ```cpp
 // before

@@ -132,12 +132,12 @@ struct Rank {
 // expect: not-stone: which is not a strict weak ordering
 void sort_ranks(std::vector<Rank>& v) { std::sort(v.begin(), v.end()); }
 
-// The same in the pattern before C++23: the cast of *this is rejected, with
-// the help entry for the form above.
+// The same in the pattern before C++23: the cast of *this holds under the
+// closed-world assumption that every OldShape<OldSquare> is an OldSquare
+// (689_crtp_closed_world.cpp).
 template <class D> struct OldShape {
-  // help: HLP-CRTP-1
   // rules: STN-7
-  // expect: not-stone: unsupported cast: BaseToDerived of *this (a derived class through its base, as in CRTP)
+  // expect: stone: assuming every OldShape<OldSquare> is a OldSquare (CRTP)
   int area_plus_one() const { return static_cast<const D&>(*this).area() + 1; }
 };
 
@@ -149,7 +149,7 @@ struct OldSquare : OldShape<OldSquare> {
 };
 
 // rules: STN-7
-// expect: not-stone: calls non-stone
+// expect: stone: assuming every OldShape<OldSquare> is a OldSquare (CRTP)
 int old_square_area_plus_one() {
   OldSquare s;
   return s.area_plus_one();

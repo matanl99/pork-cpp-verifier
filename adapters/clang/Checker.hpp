@@ -35,6 +35,7 @@
 #include "Initialization.hpp"
 #include "OwnerOrigins.hpp"
 #include "TypeRules.hpp"
+#include "Crtp.hpp"
 
 #include <clang/AST/Attr.h>
 #include <clang/AST/CXXInheritance.h>
@@ -613,8 +614,20 @@ class Checker {
           return std::string("unsupported cast: ") + c->getCastKindName() + kArrayFormsHint;
         return std::string("unsupported cast: ") + c->getCastKindName();
       case CK_BaseToDerived:
-        // STN-7: `static_cast<const D&>(*this)` (CRTP): C++23 gives the
-        // derived object without a cast, `this const auto& self`.
+        // STN-7: `static_cast<const D&>(*this)` in a CRTP base B = Base<D>:
+        // assumed, with every B the base of a D, which the whole program
+        // checks (Crtp.hpp).
+        if (std::optional<CrtpCast> crtp = crtpCast(*c)) {
+          callees_.emplace(crtpKey(*crtp->base),
+                           Callee{recordName(*crtp->base), "every " + recordName(*crtp->base) + " is a " +
+                                                               recordName(*crtp->derived) + " (CRTP)",
+                                  true, ""});
+          // `this` itself is no place to check; `*this` is.
+          if (c->getType()->isPointerType()) return std::nullopt;
+          return pass(c->getSubExpr());
+        }
+        // Otherwise C++23 gives the derived object without a cast,
+        // `this const auto& self`.
         if (const auto* u = dyn_cast<UnaryOperator>(c->getSubExpr()->IgnoreParenImpCasts());
             u != nullptr && u->getOpcode() == UO_Deref && isa<CXXThisExpr>(u->getSubExpr()->IgnoreParenImpCasts()))
           return std::string("unsupported cast: BaseToDerived of *this (a derived class through its base, as in CRTP)");
