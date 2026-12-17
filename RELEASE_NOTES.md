@@ -3,298 +3,358 @@
 The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 [`spec/`](spec/).
 
-## Unreleased
+## 0.14.0
 
-- A function that is not silver as no answer, model limit or not
-  supported gets a line under its verdict, `unchecked: ...`, with the
-  checks of its own code that were not made, by kind and line (SLV-150).
-  Scripts that read the report strictly may need to skip the line.
-- A proof program with an input of at least 64 KiB is proved by cbmc
-  with arrays as functions and its built-in solver; a step over 256 KiB
-  takes seconds instead of timing out (SLV-59, corpus 678).
-- A local reference bound to a call that may return one of several
-  writable reference arguments, `int& r = pick(a, b, c);`, is Stone:
-  writes through it write each of them (STN-10, corpus 664).
-- Loan summaries cross translation units: a call of a function defined
-  in another analysed unit uses its summary instead of assuming it
-  changes everything it reaches, also for explicit template
-  instantiations (STN-62, corpus 159, 379 and 531).
-- A char array initialised from a string literal, or a `const char (&)[N]`
-  parameter given such text, may decay to a pointer that std's string
-  functions or the program's own `const char*` parameters read up to the
-  terminator (STN-170, corpus 679; corpus 526 now accepts this form).
-- Model B no longer proves a caller for every size when a function it
-  relies on is itself silver only up to a bound: such a function keeps
-  model A's verdict with the larger bound, along chains of contracts too
-  (SLV-130, corpus 677).
-- The step of an induction loop may be defined in another translation
-  unit; the unit with the loop is translated again with what the step's
-  contract says (SLV-125, corpus 675).
-- A range-for over a std::vector or std::deque that fits model B is
-  translated by index, so it no longer keeps a function out of model B;
-  an induction range-for may also go over a field path (SLV-130, SLV-125,
-  corpus 676).
-- A std::shared_ptr built from a std::weak_ptr throws when the object has
-  no owner left, so the flow of a function that builds one is not
-  computed, as for lock and expired (BRZ-3, corpus 644).
-- Induction (SLV-125) takes fields of a variable or of *this as data and
-  bound, and a non-virtual method on *this as the step; std::vector
-  fields take model B (SLV-130, corpus 670 and 671).
-- Loops that count down, `for (std::size_t k = E; k-- > 0;)`, are proved
-  by induction like loops up (SLV-125, corpus 672).
-- A std::deque of integers used in place takes model B and is proved for
-  every size; push and pop keep the bound (SLV-130, corpus 673).
-- The step of an induction loop may also get a part of another span at a
-  position from the state, so output that moves by a varying amount
-  (escaping, run lengths) is proved for every size (SLV-125, corpus 674).
-- Silver's self-tests and dependency oracles run cbmc without a
-  counterexample per failed property, so a function over two 64 KiB
-  arrays no longer times out in them (SLV-52).
-- An input of the Silver harness of at least 1 KiB is a static variable,
-  which halves the memory of proofs over large arrays (SLV-59).
-- Induction loops may have a fixed bound: a constant, an unwritten local
-  or parameter, its size(), or arithmetic of these, so loops over the
-  first n elements, rows, half an array, a C array and stencils are proved
-  for every size (SLV-125, corpus 668).
-- A std::vector of any size written through a std::span is proved for
-  every size, as one that is only read (SLV-68, SLV-130, corpus 669).
-- Silver translates a `const T&` to an object of at least 1 KiB, and
-  `*this` in a const method of such a class, as a pointer, as it does a
-  `T&`, so proofs over large arrays do not copy them; with esbmc the copy
-  stays, since it is faster there (SLV-59, corpus 667).
-- A function may return a writable reference into one of several
-  reference parameters, or a writable pointer from what a parameter holds
-  (STN-10, STN-11, corpus 664 and 665).
-- A writable pointer taken from what a const parameter holds counts as a
-  write for the aliasing rule when a call writes through it, so `h(*q, q)`
-  is rejected as `h(x, &x)` is (STN-93, corpus 662).
-- A std::span over an owned array larger than the vector bound can be
-  passed to a function with PORK_POST; the caller's proof takes the
-  contract (SLV-68, corpus 663).
-- A run without --silver says once, last on stderr, what Stone leaves to
+Changes since 0.13.0.
+
+### Changes to the output
+
+- **A `not silver` verdict says what kind of answer it is**, `not silver
+  (error): …`, with error, contradiction, model limit, no answer, not
+  supported or callee, and stderr counts them after the summary
+  (SLV-149). Scripts that read `not silver: ` read `not silver (kind): `.
+- **What was not checked.** A function that is not silver as no answer,
+  model limit or not supported gets a line under its verdict,
+  `  unchecked: …`, with the checks of its own code that were not made,
+  by kind and line (SLV-150). Scripts that read the report strictly may
+  need to skip the line.
+- A run without `--silver` says once, last on stderr, what Stone leaves to
   Silver: values such as indexes, overflow, division by zero and std
   preconditions (STN-198).
-- A function may return a writable reference or `T*` into its parameters;
-  the caller's loan follows the argument it came from (STN-10, STN-11,
-  corpus 658 and 659).
-- A std class can be assigned through a call that is a path, such as
-  `entry(m, k) = "one";` (STN-76, corpus 660).
-- A call that is a path can be the writable argument of another call
-  (STN-145, corpus 661).
-- A contract (PORK_DEPENDS, PORK_POST) borrows none of the places it
-  names, so the same body gets the same Stone verdict with and without it
-  (STN-21, corpus 656).
-- A misplaced PORK_DEPENDS (after a statement, in a lambda, a constructor
-  initializer, a template or sizeof) gives `stone: not bronze: PORK_DEPENDS
-  must come before all other statements`, and its callers are not affected
-  (BRZ-1).
-- The condition of a leading `assert`, like PORK_PRE, is no dependency of
-  the flow, so the verdict is the same with and without NDEBUG (BRZ-2).
-- `switch (k) { default: ... }` warns that the condition has no effect
-  (BRZ-7).
-- `std::copy` and the range algorithms between whole `std::span`s are
-  translated in Silver (SLV-95).
-- `std::make_unique<T>(T{..., nullptr})` is Stone, as the same object made
-  and then filled is (STN-89).
-- `for (auto& [key, value] : m) value += 1;` over a std::map is Stone: the
-  key is const in the element, so the reference writes only the value
-  (STN-35).
-- A timeout in a loop or recursion that runs as often as its inputs say
-  (Euclid's gcd without a precondition) names the loop and points to a
-  precondition, not to a higher --silver-timeout (SLV-16).
-- `std::memcpy` and `std::bit_cast` between bytes and a struct of integers
-  are Stone (STN-39).
-- A function that hands the object under construction to a function in
-  another translation unit is followed there, so a constructor is no
-  longer rejected only for that; a pure virtual call it reaches is named
-  (STN-115).
-- A variable length array names the form and the way out, with the new
-  help entry HLP-VLA-1 (STN-14).
-- Bronze: the outputs where a function throws are part of its flow, so a
-  write before a throw counts in PORK_DEPENDS (BRZ-2).
-- Bronze: only a std view, iterator or std::reference_wrapper itself is
-  read at its target; a class of the program that holds one keeps its
-  flow and its "no effect" warnings.
-- docs/quick_start.md has an appendix of forms that work, each a case in
-  corpus 649 and 650.
-- **Visible output change:** a `not silver` verdict says what kind of
-  answer it is, `not silver (error): …`, with error, contradiction,
-  model limit, no answer, not supported or callee. stderr counts them
-  after the summary (SLV-149). Scripts that read `not silver: ` read
-  `not silver (kind): `.
-- A limit of the model (a vector that may grow past `--vector-growth`) no
-  longer hides a real error later in the function: the full proof runs and
-  reports it (SLV-145).
-- `std::span<const T>` parameters of integers that a function uses in
-  place are proved for every size (model B), as `const std::vector<T>&`
-  already was (SLV-130).
-- When two parameters of one type have different size assumptions, each
-  assumption names its parameters: `std::span size <= 16 for 'src',
-  std::span size <= PTRDIFF_MAX / element size for 'dst'` (SLV-128).
-- Induction (SLV-125) also takes a loop whose span is passed whole to its
-  step; the new help entry HLP-WHOLE-SPAN-1 shows the form.
-- A class with member functions and reference fields to value types is a
-  value type that bears loans: a local `Recorder r(v); r.add(1);` is
-  Stone, and calls on it change and borrow what it holds (STN-158).
-- `data()` of a local std::vector or std::deque built from a non-empty
-  initializer list is non-null (STN-112).
-- Bronze computes no flow for `use_count`, `expired` and `lock` on
-  `std::shared_ptr` and `std::weak_ptr`, which read the count every owner
-  shares; before, a change of another owner was missed (BRZ-3).
-- Bronze computes no flow for a read through a local iterator or
-  `std::cref` into const elements after the element is written; before,
-  the read was taken as the value when the iterator was made (BRZ-3).
-- `std::pair`, `std::tuple`, `std::optional`, `std::variant` and
-  `std::expected` built from lvalues read their arguments in Bronze, where
-  the flow was not computed ("constructor writes its argument") (BRZ-3).
-- A library type rejected for a union inside it names the library type
-  first (`std::fpos` holds a union), with the way there after it.
-- New help entry HLP-BINARY-1: reading and writing a binary file.
-- docs/provable_code.md: buffers proved for every size when the step reads
-  anywhere.
-- A debug build no longer stops on an assertion for an operator or a
-  conversion function in a name check.
-- A loop whose bound pork cannot see but that ends within the model's
-  sizes, such as `while (take(' ') || take('\t'))` over a `std::string`
-  field, is first proved with the model's largest size + 1 rounds instead
-  of unrolled to `--unwind`, with cbmc and esbmc. A proof or a timeout of
-  that pass is the answer; a finding comes from the full run as before
-  (SLV-81).
-- `std::indirect<T>` (C++26) in Stone and Silver: a trusted value type
-  and an owner like `std::unique_ptr`, valueless only after a move from
-  it, with `valueless_after_move()` as the check. Silver translates it as
-  `{has, v}` with copies, moves, swap and `==`/`!=` (STN-196, SLV-148).
-- `std::polymorphic<T>` (C++26) in Stone, followed as `std::indirect`;
-  virtual calls through it dispatch as through `std::unique_ptr<T>`. A
-  derived class it holds must be copyable as a polymorphic value. Silver
-  does not translate it yet (STN-197).
-- An element that a std container constructs in place of either type owns
-  its object, where before one made without arguments was taken as
-  possibly valueless (STN-196, STN-197).
-- A type that contains itself, such as a tree of `std::vector<Node>`,
-  names the new help entry HLP-RECURSIVE-1: the nodes in one
-  `std::vector`, linked by index, which Silver proves (SLV-24).
-- A function-try-block on a function that is not a constructor or a
-  destructor, such as `int main() try { ... } catch (...) { ... }`, is
-  checked in Stone as a try block around the body and translated in
-  Silver with its handlers. A constructor's or destructor's stays
-  rejected (STN-175).
-- `std::vector<std::string> args(argv, argv + argc);` at the top of a
-  `main` with a function-try-block is accepted as at the top of a plain
-  body; a handler that uses argc or argv is still rejected (STN-187).
-- A range-for over `*p`, with p a pointer variable, is Stone: p must be
-  non-null where the loop starts and the container stays unchanged in the
-  loop. Silver goes over what p points to, for a sequence or an ordered
-  map or set (STN-151, SLV-50).
-- A function that calls itself gets its loan summary as a fixpoint, so a
-  recursive call in a loop no longer sees its own worst-case effects from
-  the round before ("which may be empty") (STN-62).
-- `auto end = s.data() + s.size();` used as an end (from_chars, `!=`,
-  `-`) is the same end as the expression written in place. An assignment
-  to it, its address, a capture or a dereference is rejected (STN-39).
-- `std::nullptr_t` and `std::monostate` are translated in Silver, so a
-  `std::variant` with either as an alternative is too (SLV-25).
-- The equivalence check between pork's C translation and the C++ original
-  is stricter and runs natively too: calls in bodies decide what is
-  trusted, a comparison that compares nothing says so, each ESBMC
-  counterexample is replayed bit-exact with gcc and g++ (DIFFERENT,
-  unconfirmed, crashed, candidate), and callers of a function with a
-  contract are compared by calling the original. tests/check_native.py
-  runs the translation built with gcc against the original built with g++
-  and sanitizers on random inputs. docs/equivalence.md has the new
-  numbers; the earlier table is marked as no longer valid.
-
-- `std::inplace_vector` (C++26) in Stone and Silver, as a sequence with a
-  fixed capacity (STN-195, SLV-147).
-- An element that std builds from arguments (`emplace_back(args...)`)
-  takes the emptiness of the constructors std actually runs, not of every
-  constructor of the class (STN-89).
-- A precondition that only the model's size bound rules out
-  (`PORK_PRE(v.size() >= 54)`) is proved in the model of any size when the
-  function fits it, and otherwise says that the bound is the reason
-  ("cannot hold within the model's bounds"), not that the preconditions
-  contradict each other (SLV-20, SLV-130).
-- A debug build no longer stops on an assertion for an operator called by
-  name, such as `operator<<(std::cout, "...")`.
-- In its own body, a function sees the target of an observing pointer
-  field as distinct from its reference parameters and `*this`, as for a
-  context reference: `b.Add()` writing through `b`'s pointer field no
-  longer invalidates a read of `v[0]` (STN-172).
-- An object built by a constructor of the project holds what the
-  constructor's summary stores in `*this`, not every part of every
-  argument; changing a scalar field that is not an owning pointer frees
-  nothing (STN-93, STN-193).
-- Silver translates a derived object passed as a non-const base in a call
-  (`take_mut(d)`, `d.bump()` with a base member function); a polymorphic
-  base stays untranslated (SLV-46).
-- Silver translates `std::string_view s{p}` with `p` a `const char*`: p
-  must not be null and its characters up to the first `'\0'` must be in
-  its object (SLV-45).
-- Silver translates a view into a local const reference to a call's
-  result (`const std::string& r = shorter(a, b); std::string_view v = r;`)
-  when the copy lives as long as the view (SLV-45).
-- Bronze follows a `const T*` returned by a function of the program to the
-  objects it may point into, so `pass = as_pass(b)` no longer gives "not
-  computed", and an unused first value is reported (BRZ-2).
-- Silver translates `s.replace(..., t.c_str())` and
-  `s.replace(..., t.data(), n)` with `n <= t.size() + 1` (SLV-82).
-- `assert(o)` on a class with a conversion to bool (`std::optional`,
-  `std::unique_ptr` or an own type) is a precondition and a check in
-  Silver like any other condition; it used to end in "prover failed"
-  (SLV-32, SLV-33).
-- A local assigned as a whole statement before a `try`, with no label or
-  case in between, has a value in the handler: `int v; v = 0; try { v =
-  g(a); } catch (...) {} return v;` is Stone (STN-175).
-- `std::next(it, k)` and `std::prev(it, k)` with a constant k count as
-  positions in an overlapping `std::copy`/`std::move` (and their
-  `_backward` forms), as `it + k` and `it - k` do (STN-157).
-- The elements of a local `std::vector`, `std::deque` or `std::list` of
-  pointers are known non-null while only `push_back`/`emplace_back` of
-  non-null pointers changed it since it was declared empty or cleared:
-  `v[0]->x` needs no test then (STN-160).
-- `examples/showcase` has three short files, one bug per level with the
-  fix next to it: a reference that dangles after `push_back` (Stone), a
-  login delay that depends on the password (Bronze, `PORK_DEPENDS`) and
-  an index out of bounds with its counterexample (Silver). Silver proves
-  each fix, free of undefined behaviour too. The README links to them.
-- `PORK_POST` with a named result that the condition does not use no
-  longer gives a `-Wunused-parameter` warning, with clang or gcc.
 - `--silver-findings=all` lists every finding of a function that is not
   silver under its verdict, `  finding: file:line: …`, not only the first
   and `(+n more)`. The default, `first`, keeps the output as before
   (SLV-145).
-- A loan whose target goes out of scope names where the scope ends and
-  where the borrower is used next: "'p' borrows 'x', which goes out of
-  scope at line 22 while 'p' is used at line 23", no longer the line
-  where the block starts (STN-62).
-- A loan reason for a change while the borrower is used later names both
-  lines: `(changed at line 5, used at line 7)`, or the use in the next
-  iteration of a loop, where it named only the change (STN-62).
-- The silver line of the summary counts proved functions only, and is left
-  out when none is proved. Functions without an answer are counted at the
-  level they reached; the 🚨 line on stderr counts and names them (SLV-89).
+- The silver line of the summary counts proved functions only, and is
+  left out when none is proved. Functions without an answer are counted
+  at the level they reached; the 🚨 line on stderr counts and names them
+  (SLV-89).
+- Loan reasons name both lines: a change while the borrower is used later
+  says `(changed at line 5, used at line 7)`, or the use in the next round
+  of a loop, and a target that goes out of scope says where the scope ends
+  and where the borrower is used next (STN-62).
+- A timeout in a loop or recursion that runs as often as its inputs say
+  (Euclid's gcd without a precondition) names the loop and points to a
+  precondition, not to a higher `--silver-timeout` (SLV-16).
+- A library type rejected for a union inside it names the library type
+  first (`std::fpos` holds a union), with the way there after it.
+
+### Documentation and examples
+
+- **`examples/showcase`** has three short files, one bug per level with the
+  fix next to it: a reference that dangles after `push_back` (Stone), a
+  login delay that depends on the password (Bronze, `PORK_DEPENDS`) and an
+  index out of bounds with its counterexample (Silver). Silver proves each
+  fix, free of undefined behaviour too. The README links to them.
+- `docs/quick_start.md` has an appendix of forms that work, each a case in
+  corpus 649 and 650, and the run time of the span form, of vectors of
+  bytes and of deques for large arrays, measured on 1 MiB.
+- `docs/provable_code.md`: large arrays in Silver, the loops a 64 KiB
+  array needs, and buffers proved for every size when the step reads
+  anywhere.
+- New help entries: HLP-VLA-1 (variable length arrays), HLP-WHOLE-SPAN-1
+  (a span passed whole to an induction step), HLP-BINARY-1 (reading and
+  writing a binary file), HLP-RECURSIVE-1 (a type that contains itself:
+  the nodes in one `std::vector`, linked by index, which Silver proves,
+  SLV-24), HLP-UARRAY-1
+  (`std::unique_ptr<T[]>` parameters), HLP-MEMCPY-1 (a `memcpy` into or
+  out of part of a buffer: a fixed-size `std::span` part copied through a
+  local array), and HLP-CRTP-1 (an explicit object parameter instead of
+  a cast of `*this` to a derived class).
+- The README describes pork as a tool for verifying C++.
+- **The equivalence check** between pork's C translation and the C++
+  original is stricter and runs natively too: calls in bodies decide what
+  is trusted, a comparison that compares nothing says so, each ESBMC
+  counterexample is replayed bit-exact with gcc and g++ (DIFFERENT,
+  unconfirmed, crashed, candidate), and callers of a function with a
+  contract are compared by calling the original. `tests/check_native.py`
+  runs the translation built with gcc against the original built with g++
+  and sanitizers on random inputs. `docs/equivalence.md` has the new
+  numbers; the earlier table is marked as no longer valid.
+- A new test, `exhaustive`, compares Silver's verdicts with exhaustive
+  runs of small programs with contracts under sanitizers; a proof that an
+  allowed input breaks is reported with its witness.
+
+### Stone
+
+- **Loan summaries cross translation units.** A call of a function
+  defined in another analysed unit uses its summary instead of assuming it
+  changes everything it reaches and requires everything non-empty, also
+  for explicit template instantiations (STN-62, corpus 159, 379 and 531).
+  A function that calls itself gets its summary as a fixpoint, so a
+  recursive call in a loop no longer sees its own worst-case effects from
+  the round before (STN-62).
+- **Writable results.** A function may return a writable reference or
+  `T*` into one of its parameters, into one of several reference
+  parameters, or from what a parameter holds; the caller's loan follows
+  the argument it came from. `int& r = pick(a, b, c);` with several
+  writable results is Stone: writes through r write each of them (STN-10,
+  STN-11, corpus 658, 659, 664 and 665).
+- **C++26 types:** `std::inplace_vector` as a sequence with a fixed
+  capacity (STN-195); `std::indirect<T>`, a trusted value type and an
+  owner like `std::unique_ptr`, valueless only after a move from it
+  (STN-196); `std::polymorphic<T>`, followed as `std::indirect`, with
+  virtual calls through it dispatched as through `std::unique_ptr<T>`
+  (STN-197). An element that a std container constructs in place of these
+  types owns its object.
+- **`std::function` that holds no loans** is a trusted value type: a
+  callable may be converted to it when it borrows nothing (a lambda that
+  captures copies and is not mutable, a function name, or a value object
+  with const call operators), and a call dispatches as a virtual call
+  does, to every callable converted to a `std::function` of the same
+  signature. A `std::function` may be given to a std function that calls
+  it before it returns: as a comparator, each conversion to its signature
+  passes the strict weak ordering checks (STN-201, corpus 695). Given to
+  any other std function it is rejected, since std may keep it. `target`
+  and `target_type` stay
+  untrusted. Silver does not translate it yet (STN-199, corpus 685).
+  A lambda that captures by reference may be passed as a temporary
+  `std::function` argument to a `std::function` parameter of the
+  program's own function, when no function along its way keeps it; its
+  captures count as arguments of the call (STN-200, corpus 691).
+- **Explicit object parameters (C++23 deducing this).** A member function
+  `int run(this const auto& self)` is checked as a free function whose
+  first parameter is the object, so the loan model sees aliasing with the
+  other arguments; a template one is checked per instance, so a base
+  class reaches the derived class without a cast (STN-7, corpus 684).
+- **CRTP.** In a base `B = Base<D>`, `static_cast<const D&>(*this)` (also
+  `D&`, `const D*` and `D*`) is accepted with the assumption `every B is a
+  D (CRTP)`, which the whole program checks: anything in any translation
+  unit that may make a B that is not the base of a D rejects the function
+  and is named. The help entry HLP-CRTP-1 covers the rejected forms
+  (STN-7, corpus 689).
+- **C strings in char arrays.** A char array initialised from a string
+  literal, or a `const char (&)[N]` parameter given such text, may decay to
+  a pointer that std's string functions or the program's own `const char*`
+  parameters read up to the terminator (STN-170, corpus 679). Corpus 526
+  now accepts this form.
+- A std class can be assigned through a call that is a path, such as
+  `entry(m, k) = "one";` (STN-76, corpus 660), and a path call can be the
+  writable argument of another call (STN-145, corpus 661).
+- A writable pointer taken from what a const parameter holds counts as a
+  write for the aliasing rule when a call writes through it, so `h(*q, q)`
+  is rejected as `h(x, &x)` is (STN-93, corpus 662).
+- A contract (PORK_DEPENDS, PORK_POST) borrows none of the places it
+  names, so the same body gets the same Stone verdict with and without it
+  (STN-21, corpus 656).
+- `for (auto& [key, value] : m) value += 1;` over a `std::map` is Stone:
+  the key is const in the element, so the reference writes only the value
+  (STN-35).
+- `std::memcpy` and `std::bit_cast` between bytes and a struct of integers
+  are Stone (STN-39).
+- `std::make_unique<T>(T{..., nullptr})` is Stone, as the same object made
+  and then filled is, and an element that std builds from arguments
+  (`emplace_back(args...)`) takes the emptiness of the constructors std
+  actually runs (STN-89).
+- A function that hands the object under construction to a function in
+  another translation unit is followed there, so a constructor is no
+  longer rejected only for that; a pure virtual call it reaches is named
+  (STN-115).
+- A class with member functions and reference fields to value types is a
+  value type that bears loans: a local `Recorder r(v); r.add(1);` is
+  Stone (STN-158).
+- An object built by a constructor of the project holds what the
+  constructor's summary stores in `*this`, not every part of every
+  argument (STN-93, STN-193).
 - A view taken from an object that only holds views, scalars and
   non-owning pointers, such as a `std::span` member, stays valid when that
-  object or another of its fields changes: `t.head += n` while
-  `t.cells.subspan(…)` is in use is Stone (STN-193).
+  object or another of its fields changes (STN-193).
+- In its own body, a function sees the target of an observing pointer
+  field as distinct from its reference parameters and `*this` (STN-172).
+- `data()` of a local `std::vector` or `std::deque` built from a
+  non-empty initializer list is non-null (STN-112), and the elements of a
+  local `std::vector`, `std::deque` or `std::list` of pointers are known
+  non-null while only `push_back`/`emplace_back` of non-null pointers
+  changed it since it was declared empty or cleared (STN-160).
+- A range-for over `*p`, with p a pointer variable, is Stone: p must be
+  non-null where the loop starts and the container stays unchanged in the
+  loop (STN-151).
+- `auto end = s.data() + s.size();` used as an end (`from_chars`, `!=`,
+  `-`) is the same end as the expression written in place (STN-39).
+- `std::next(it, k)` and `std::prev(it, k)` with a constant k count as
+  positions in an overlapping `std::copy`/`std::move`, as `it + k` and
+  `it - k` do (STN-157).
+- A function-try-block on a function that is not a constructor or a
+  destructor, such as `int main() try { ... } catch (...) { ... }`, is
+  checked as a try block around the body (STN-175), and
+  `std::vector<std::string> args(argv, argv + argc);` at the top of such a
+  `main` is accepted (STN-187). A local assigned as a whole statement
+  before a `try` has a value in the handler (STN-175).
 - `#if defined(_MSC_VER) || defined(_WIN32)` is a condition on the
-  platform, not on the compiler: every compiler that defines `_MSC_VER`
-  also defines `_WIN32`. Other compiler macros in the same condition still
-  reject (STN-194).
-- `std::unique_ptr<T[]>` is translated in Silver: `std::make_unique<T[]>(n)`
-  makes n elements, and `buf[i]` is proved to have an array and an index
-  below n. A parameter of the type may hold any size, so `buf[i]` on it
-  is a finding; the help entry HLP-UARRAY-1 points to `std::vector` or
-  `std::span`, whose size a precondition can name (SLV-146).
-- When cbmc stops with "too many addressed objects", as in a loop that
-  copies a word into a local array of its bytes in every round, Silver
-  proves the same program once more with room for 4096 objects
-  (`--object-bits 12`). Such functions now get an answer where they got
-  "prover failed" (SLV-144).
-- A `memcpy` into or out of part of a buffer names the new help entry
-  HLP-MEMCPY-1: a fixed-size `std::span` part copied through a local
-  array, which is Stone and Silver and compiles to one 8-byte load or
-  store.
+  platform, not on the compiler (STN-194).
+- `sizeof...(Ts)` is a constant like `sizeof(T)` (STN-18, corpus 680),
+  and Silver translates it as its value (corpus 681).
+- `std::visit` with an overload set of lambdas written in the call,
+  `std::visit(Overloaded{[](const Circle&) {...}, [](const Rect&) {...}}, v)`,
+  is Stone: every call operator of every lambda is checked as a call with
+  the variant. Silver does not translate such a call yet (STN-40, corpus
+  686).
+- A builder chain on a temporary, `Builder{}.width(3).height(4).area()`,
+  writes only the temporary (STN-73, corpus 688).
+- A lambda with an explicit object parameter (`[](this auto self, int n)`)
+  is rejected for what it is, like an explicit object member function,
+  not as a mutable lambda (STN-40, corpus 682).
+- A variable length array names the form and the way out (STN-14).
+- Output streams: `good()`, `fail()`, `bad()`, `eof()`, `!s` and the
+  conversion to bool on `std::cout`, `std::cerr`, `std::clog` and a
+  `std::ostream&` parameter, `flush()` as a statement, and `put(c)` on
+  these and on a local `std::ofstream` or `std::ostringstream` are allowed
+  with the stream's output assumption, so a program can report a failed
+  write (STN-170, STN-171, corpus 701 and 702). The loan rules no longer
+  reject the state queries of `std::cin` and a `std::istream&` parameter.
+
+### Bronze
+
+- A misplaced PORK_DEPENDS (after a statement, in a lambda, a constructor
+  initializer, a template or sizeof) gives `stone: not bronze: PORK_DEPENDS
+  must come before all other statements`, and its callers are not affected
+  (BRZ-1).
+- The outputs where a function throws are part of its flow, so a write
+  before a throw counts in PORK_DEPENDS (BRZ-2).
+- The condition of a leading `assert`, like PORK_PRE, is no dependency of
+  the flow, so the verdict is the same with and without NDEBUG (BRZ-2).
+- Bronze follows a `const T*` returned by a function of the program to the
+  objects it may point into, so `pass = as_pass(b)` no longer gives "not
+  computed" (BRZ-2).
+- `std::pair`, `std::tuple`, `std::optional`, `std::variant` and
+  `std::expected` built from lvalues read their arguments, where the flow
+  was not computed before (BRZ-3).
+- No flow is computed where it would depend on what other owners do:
+  `use_count`, `expired` and `lock`, a `std::shared_ptr` built from a
+  `std::weak_ptr`, and a read through a local iterator or `std::cref` into
+  const elements after the element is written. Before, such changes were
+  missed (BRZ-3, corpus 644).
+- Only a std view, iterator or `std::reference_wrapper` itself is read at
+  its target; a class of the program that holds one keeps its flow and its
+  "no effect" warnings.
+- `switch (k) { default: ... }` warns that the condition has no effect
+  (BRZ-7).
+
+### Silver
+
+- **Induction covers many more loops** (SLV-125). Besides loops up over a
+  whole span or vector, induction now proves for every size:
+  - loops with a fixed bound: a constant, an unwritten local or
+    parameter, its `size()`, or arithmetic of these, so loops over the
+    first n elements, rows, half an array, a C array and stencils
+    (corpus 668);
+  - loops that count down, `for (std::size_t k = E; k-- > 0;)` (corpus
+    672);
+  - fields of a variable or of `*this` as data and bound, and a
+    non-virtual method on `*this` as the step (corpus 670);
+  - a step that gets the loop's span whole, or a part of another span at a
+    position from the state, so output that moves by a varying amount
+    (escaping, run lengths) (corpus 674);
+  - a step defined in another translation unit: the unit with the loop is
+    translated again with what the step's contract says (corpus 675).
+- **Model B covers more containers** (SLV-130): `std::span<const T>`
+  parameters of integers used in place, a `std::vector` written through a
+  `std::span` (SLV-68, corpus 669), `std::vector` fields (corpus 671),
+  a `std::deque` of integers used in place, with push and pop (corpus
+  673), and a range-for over a `std::vector` or `std::deque`, translated
+  by index (corpus 676). Some functions that were silver up to 16 elements
+  now show their error for larger sizes, as corpus 568 and 570 do.
+- **Model B keeps a callee's bound.** A caller is no longer proved for
+  every size when a function it relies on is itself silver only up to a
+  bound: such a function keeps model A's verdict with the larger bound,
+  along chains of contracts too (SLV-130, corpus 677).
+- **Large arrays.** An input of the harness of at least 1 KiB is a static
+  variable, which halves the memory of proofs over large arrays; a
+  `const T&` to such an object, and `*this` in a const method of such a
+  class, is translated as a pointer, except with esbmc, where the copy is
+  faster (SLV-59, corpus 667). An input of at least 64 KiB is proved by
+  cbmc with arrays as functions and its built-in solver, so a step over
+  256 KiB takes seconds instead of timing out (SLV-59, corpus 678). A
+  `std::span` over an owned array larger than the vector bound can be
+  passed to a function with PORK_POST (SLV-68, corpus 663), and the
+  self-tests and dependency oracles run cbmc without a counterexample per
+  failed property (SLV-52).
+- **Input.** A chain `in >> a >> b`, `std::getline` and the stream state
+  queries on `std::cin` or a `std::istream&` parameter are translated
+  without modelling the characters: a successful read gives every target
+  an unknown valid value, a failed one may leave each as it was, so a
+  proof holds for any input, with the assumption `input std::cin`
+  (SLV-152, corpus 698).
+  Loops that read until the input ends, `while (in >> x)` and
+  `while (std::getline(in, s))`, are proved by induction over the step's
+  contract (SLV-154, corpus 700).
+- **`main` with its arguments** copied as STN-187 allows
+  (`std::vector<std::string> args(argv, argv + argc);`) is translated with
+  the copy as its only parameter, with the assumption `input argv`. An
+  index into the arguments that nothing checks is now a finding (SLV-151,
+  corpus 692, 693 and 694).
+- **String literals** are translated as constant arrays with their
+  terminator and static storage, so a view or pointer into one stays
+  valid after its block, and a char array read as a C string by std is a
+  pointer to its first element. Functions that compare a string to a pack
+  of literals, take views of literals or keep local arrays from literals
+  can now be proved (SLV-45, corpus 690).
+- **`std::indirect<T>`** is translated as `{has, v}` with copies, moves,
+  swap and `==`/`!=` (SLV-148), and `std::inplace_vector` as a sequence
+  with a fixed capacity (SLV-147). `std::polymorphic<T>` is not
+  translated yet.
+- `std::unique_ptr<T[]>` is translated: `std::make_unique<T[]>(n)` makes n
+  elements, and `buf[i]` is proved to have an array and an index below n
+  (SLV-146).
+- A loop whose bound pork cannot see but that ends within the model's
+  sizes, such as `while (take(' ') || take('\t'))` over a `std::string`
+  field, is first proved with the model's largest size + 1 rounds instead
+  of unrolled to `--unwind`, with cbmc and esbmc (SLV-81).
+- When cbmc stops with "too many addressed objects", Silver proves the
+  same program once more with room for 4096 objects (`--object-bits 12`)
+  (SLV-144).
+- A limit of the model (a vector that may grow past `--vector-growth`) no
+  longer hides a real error later in the function: the full proof runs and
+  reports it (SLV-145).
+- A precondition that only the model's size bound rules out
+  (`PORK_PRE(v.size() >= 54)`) is proved in the model of any size when the
+  function fits it, and otherwise says that the bound is the reason
+  (SLV-20, SLV-130).
+- When two parameters of one type have different size assumptions, each
+  assumption names its parameters (SLV-128).
+- Newly translated: `std::copy` and the range algorithms between whole
+  `std::span`s (SLV-95); a range-for over `*p`, for a sequence or an
+  ordered map or set (SLV-50); function-try-blocks with their handlers
+  (STN-175); `std::nullptr_t` and `std::monostate`, also as `std::variant`
+  alternatives (SLV-25); a derived object passed as a non-const base
+  (SLV-46); `std::string_view s{p}` with `p` a `const char*`, and a view
+  into a local const reference to a call's result, and a `const char*`
+  read by `std::string(p)` or as an operand of a std::string's
+  comparisons, `+`, `+=` and `=`, as a C string (SLV-45, corpus 683);
+  `s.replace(..., t.c_str())` and `s.replace(..., t.data(), n)` (SLV-82).
+- The checks pork adds inside an assumed postcondition (an implicit
+  conversion, a signed operand compared with unsigned) are assumed in the
+  caller, not asserted, so `c == '0' + n` with a char c no longer gives
+  `integer conversion out of range` at every call (SLV-18, corpus 697).
+  Its integer arithmetic is guarded too: each signed operation first
+  assumes that it is defined, so `PORK_POST(int r, r + r <= x)` no longer
+  gives `arithmetic overflow` at every call (SLV-18, corpus 699).
+- **`<bit>`** has exact contracts: `std::popcount`, `countl_zero`,
+  `countr_zero`, `countl_one`, `countr_one`, `bit_width`,
+  `has_single_bit`, `bit_floor`, `bit_ceil`, `rotl` and `rotr` for every
+  unsigned type (SLV-21, corpus 696). A call without a contract gives any
+  result, so the missing contract is now the reason before any other
+  finding (SLV-153).
+- `assert(o)` on a class with a conversion to bool (`std::optional`,
+  `std::unique_ptr` or an own type) is a precondition and a check like any
+  other condition; it used to end in "prover failed" (SLV-32, SLV-33).
+
+### Fixes
+
+- **Stone did not check the arguments of the members allowed on a
+  stream** (`put`'s character, `seekg`'s and `seekp`'s position,
+  `clear`'s state): a variable with static storage there was accepted.
+  They are now read as any expression (STN-171, corpus 702).
+- **Stone accepted a call on a borrowing temporary inside an
+  expression.** `v[0] + Ctx{v}.add(1)`, with `add` growing v, may read
+  `v[0]` after the reallocation; it was accepted while the same call on a
+  variable was rejected. Such a call is now a side effect (STN-109,
+  corpus 687).
+- A debug build no longer stops on an assertion for an operator or a
+  conversion function in a name check, or for an operator called by name
+  such as `operator<<(std::cout, "...")`.
+- `PORK_POST` with a named result that the condition does not use no
+  longer gives a `-Wunused-parameter` warning, with clang or gcc.
 
 ## 0.13.0
 
