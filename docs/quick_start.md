@@ -401,12 +401,10 @@ up to `--unwind`. The verdicts are kept in
 
 Three more things:
 
-- **A member array:** the loop must name a parameter or a local variable,
-  not a member. Put the loop in a static member or a free function and pass
-  the member: `void invert() { invert_all(pixels_); }`. The step is a free
-  function, not a member function.
-- **The same file:** the step must be in the same file as the loop. Callers
-  in other files are fine: they use the looping function's contract.
+- **A member array:** the loop may name a member (`pixels_`), and the step
+  may be a method called on `*this` (`invert_at(k)`).
+- **Another file:** the step may be defined in another file than the loop;
+  pork reads its contract there. That file is then analysed twice.
 - **Size:** a step that gets the whole array has the whole array in its
   proof, also when it reads one element, so its proof grows with the array:
   about 5 seconds and 0.5 GB at 64 KiB, 2 to 3 GB at 128 to 256 KiB, and

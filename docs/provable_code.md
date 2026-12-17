@@ -373,7 +373,8 @@ SLV-125 in `spec/2_silver.txt`):
   `std::size_t k = E;`, with E of the same forms; E is read once.
 - **The round:** `st = step(args);`, `step(args);`, or
   `if (!step(args)) return e;` or `break;`. Nothing else in the body.
-- **The step:** a free function in the same file with a `PORK_POST`, or a
+- **The step:** a free function with a `PORK_POST`, in the same file or
+  another one (pork reads its contract there), or a
   method of the class called on `*this` (`halve_at(k)` in `halve()`). It
   gets `k` (or the element), the state as a value or through `T&`, a member
   or a field of a parameter through `T&` (`invert_at(pixels_, k)`), other

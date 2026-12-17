@@ -54,7 +54,8 @@ class ClangFactsSource : public IFactsSource {
 
  private:
   bool runOne(const std::string& file, FactsMap& facts, std::vector<StrayRequirement>& stray,
-              std::vector<std::string>& hidden, TypeNames& names) const;
+              std::vector<std::string>& hidden, TypeNames& names,
+              const std::map<std::string, StepContract>* steps = nullptr) const;
 
   const clang::tooling::CompilationDatabase& db_;
   std::vector<std::string> files_;

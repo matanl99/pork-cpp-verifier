@@ -1640,8 +1640,10 @@ with the round one of
 where data is a local variable or parameter of type std::span,
 std::string_view, std::array, std::vector, std::string or std::deque (for
 a range-for also any sequence and an owned array), M a
-constant above zero, and step a free function of the same TU with
-PORK_POST, or a method of the class with PORK_POST called on *this from a
+constant above zero, and step a free function with PORK_POST (in this
+TU or another: what the induction needs of a step defined in another TU,
+its precondition, the sizes its contract keeps and the fields it counts,
+is read in that TU, and the loop's TU is translated again with it), or a method of the class with PORK_POST called on *this from a
 method (`halve_at(k)`; not virtual, a constructor or a destructor), shall
 be proved by induction over the contract of step instead of being
 unrolled. Such a method step reads *this, and writes it unless it is

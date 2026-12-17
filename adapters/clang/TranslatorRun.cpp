@@ -631,6 +631,10 @@ std::expected<CFunction, std::string> Translator::run() {
     sat += where + "__CPROVER_assert(0, " + quoted(kSatisfiableMarker) + ");\n}\n";
     out_.satisfiable = sat + "void pork_harness(void)\n{\n" + harness + "  " + out_.name + "__sat(" + args + ");\n}\n";
   }
+  // SLV-125: for loops in other units that have this function as their
+  // step, and the steps of loops here that other units define.
+  if (!holds.empty()) out_.step = ownStepContract(fd_);
+  out_.stepsWanted = stepsWanted_;
   return out_;
 }
 

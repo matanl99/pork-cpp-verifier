@@ -45,6 +45,9 @@ struct TranslateOptions {
   // cbmc proves it much faster than a copy; esbmc keeps the copy, which it
   // proves faster than the pointer.
   bool largeByPointer = true;
+  // SLV-125: steps of induction loops defined in other units (USR ->
+  // their contract as a step), from a first translation of those units.
+  const std::map<std::string, StepContract>* steps = nullptr;
 };
 
 // nonNullParams: pekarparametrar (index) som funktionen kräver inte är null

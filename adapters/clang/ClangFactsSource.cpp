@@ -1445,6 +1445,32 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
   }
   if (std::ranges::any_of(failed, [](char f) { return f != 0; }))
     return std::unexpected("compilation failed, no classification produced");
+  // SLV-125: an induction loop whose step is defined in another unit needs
+  // what the step's contract says (its body is only there). Each unit gave
+  // the contracts of its steps; a unit that wants one of them is translated
+  // again with them. Only such units: most programs have none.
+  if (translate_) {
+    std::map<std::string, StepContract> steps;
+    for (const FactsMap& m : perFile)
+      for (const auto& [usr, f] : m)
+        if (f.c && *f.c && (*f.c)->step) steps.try_emplace(usr, *(*f.c)->step);
+    std::vector<std::size_t> again;
+    for (std::size_t i = 0; i < perFile.size(); ++i) {
+      bool wants = false;
+      for (const auto& [usr, f] : perFile[i])
+        if (f.c && *f.c)
+          for (const std::string& s : (*f.c)->stepsWanted) wants = wants || steps.contains(s);
+      if (wants) again.push_back(i);
+    }
+    for (std::size_t i : again) {
+      perFile[i].clear();
+      strayPerFile[i].clear();
+      hiddenPerFile[i].clear();
+      namesPerFile[i] = TypeNames{};
+      if (!runOne(files_[i], perFile[i], strayPerFile[i], hiddenPerFile[i], namesPerFile[i], &steps))
+        return std::unexpected("compilation failed, no classification produced");
+    }
+  }
   // I filordning, första TU:n vinner (en inline-funktion i en header ses i
   // flera TU:er): samma resultat som en körning i en tråd.
   FactsMap facts;
@@ -1524,7 +1550,10 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
 }
 
 bool ClangFactsSource::runOne(const std::string& file, FactsMap& facts, std::vector<StrayRequirement>& stray,
-                              std::vector<std::string>& hidden, TypeNames& names) const {
+                              std::vector<std::string>& hidden, TypeNames& names,
+                              const std::map<std::string, StepContract>* steps) const {
+  std::optional<TranslateOptions> translate = translate_;
+  if (translate) translate->steps = steps;
   ClangTool tool(db_, {file}, std::make_shared<PCHContainerOperations>(), llvm::vfs::createPhysicalFileSystem());
   // Utan detta letar LibTooling efter clangs inbyggda headers relativt
   // pork-binären och hittar inte t.ex. stddef.h.
@@ -1563,7 +1592,7 @@ bool ClangFactsSource::runOne(const std::string& file, FactsMap& facts, std::vec
       getInsertArgumentAdjuster("-DPORK_ANALYSIS", ArgumentInsertPosition::END));
 
   if (!diagnostics_) {
-    Factory factory(trust_, translate_, loans_, facts, stray, hidden, flow_, names, nullptr);
+    Factory factory(trust_, translate, loans_, facts, stray, hidden, flow_, names, nullptr);
     return tool.run(&factory) == 0;
   }
   std::string text;
@@ -1571,7 +1600,7 @@ bool ClangFactsSource::runOne(const std::string& file, FactsMap& facts, std::vec
   DiagnosticsTo to{os, diagnosticColors_, nullptr};
   bool ok;
   {
-    Factory factory(trust_, translate_, loans_, facts, stray, hidden, flow_, names, &to);
+    Factory factory(trust_, translate, loans_, facts, stray, hidden, flow_, names, &to);
     // ClangTool's own line for a unit that fails, in the same place.
     tool.setPrintErrorMessage(false);
     ok = tool.run(&factory) == 0;

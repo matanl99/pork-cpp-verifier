@@ -825,6 +825,7 @@ class Translator {
     const Expr* stateRef = nullptr;
     std::vector<const Expr*> written;         // arguments to T& parameters: variables or field paths
     const FunctionDecl* step = nullptr;
+    const StepContract* contract = nullptr;  // step's, from its body here or from its own unit
     const CallExpr* call = nullptr;
     uint64_t width = 0;
     bool backward = false;                    // for (std::size_t k = E; k-- > 0;): k from E - 1 down to 0
@@ -864,6 +865,8 @@ class Translator {
   const Expr* stripped(const Expr* e) const;
   const DeclRefExpr* refTo(const Expr* e, const ValueDecl* v) const;
   bool hasPost(const FunctionDecl& fn) const;
+  std::optional<StepContract> ownStepContract(const FunctionDecl& fn) const;
+  const StepContract* stepContract(const FunctionDecl& fn) const;
   const DeclRefExpr* inductionPart(const Expr* e, const VarDecl& k, uint64_t m) const;
   const DeclRefExpr* positionPart(const Expr* e, const Expr** offset = nullptr, uint64_t* count = nullptr) const;
   Text otherPartFits(const Induction& ind);
@@ -998,6 +1001,10 @@ class Translator {
   ASTContext& ctx_;
   const SourceManager& sm_;
   TranslateOptions options_;
+  // SLV-125: steps' contracts by canonical declaration (null: none), and
+  // USRs of steps defined in another unit whose contract is not known yet.
+  mutable std::map<const FunctionDecl*, std::optional<StepContract>> stepContracts_;
+  mutable std::set<std::string> stepsWanted_;
 
   // Under testramens antaganden, fälten som programmet kan läsa (annars nullptr: allt).
   const std::set<const FieldDecl*>* reads_ = nullptr;

@@ -182,6 +182,24 @@ struct FlowOracleHarness {
   std::vector<OracleLeaf> leaves;
 };
 
+// SLV-125: what a loop in another unit needs of a step with PORK_POST,
+// whose body only its own unit sees: parameters (by index) whose size the
+// contract keeps, parameters its precondition reads, and its counting
+// fields (`r.f == st.f + C` with the result, `w.f == PORK_OLD(w.f) + C`).
+struct StepContract {
+  struct Counting {
+    bool result = false;   // new value in the result, old in param; else both in param
+    unsigned param = 0;
+    std::string field;     // empty: the integer itself
+    std::int64_t step = 0;
+    bool operator==(const Counting&) const = default;
+  };
+  std::set<unsigned> keepsSize;
+  std::set<unsigned> preconditionReads;
+  std::vector<Counting> counting;
+  bool operator==(const StepContract&) const = default;
+};
+
 struct CFunction {
   std::string name;  // C-namnet
   // Typer och kontraktsprototyper som definitionen behöver, i beroendeordning.
@@ -225,6 +243,12 @@ struct CFunction {
   // -> kontraktets C-namn (tomt om inget kan finnas, t.ex. för metoder).
   // Silver tar med översättningen från en annan TU om den finns, annars kontraktet.
   std::map<std::string, std::string> externals;
+  // SLV-125: with PORK_POST, what a loop in another unit needs of it as a
+  // step (its USR in another unit's stepsWanted).
+  std::optional<StepContract> step;
+  // SLV-125: USRs of steps of loops here whose body is in another unit: the
+  // unit is translated again with their StepContract.
+  std::set<std::string> stepsWanted;
   // Med PORK_POST: en version med samma namn och signatur som bara
   // kontrollerar förvillkoret och returnerar ett godtyckligt resultat som
   // uppfyller eftervillkoret (T&-parametrar och *this får godtyckliga nya

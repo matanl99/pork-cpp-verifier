@@ -1302,8 +1302,8 @@ bool Translator::inductionRound(const Stmt* body, Induction& ind) const {
   }
   ind.step = ind.call->getDirectCallee();
   if (ind.step == nullptr || (isa<CXXMethodDecl>(ind.step) && !ind.selfStep) || ind.step->isVariadic() ||
-      !ind.step->isDefined() ||
-      isTrustedCallee(*ind.step, sm_) || !hasPost(*ind.step) || ind.call->getNumArgs() != ind.step->getNumParams() ||
+      isTrustedCallee(*ind.step, sm_) || ind.call->getNumArgs() != ind.step->getNumParams() ||
+      (ind.contract = stepContract(*ind.step)) == nullptr ||
       (ind.state != nullptr && !ctx_.hasSameUnqualifiedType(ind.step->getReturnType(), ind.state->getType())))
     return false;
   if (isa<IfStmt>(body) && !ind.step->getReturnType()->isBooleanType()) return false;
@@ -1372,7 +1372,7 @@ bool Translator::inductionRound(const Stmt* body, Induction& ind) const {
       // round writes elements, the condition stays the same. A std::array
       // keeps its size by its type, with no contract.
       const bool data = v != nullptr && v == ind.data;
-      const bool sizeKept = data && (stdArraySpec(pt.getNonReferenceType()) != nullptr || keepsSize(*ind.step, *param));
+      const bool sizeKept = data && (stdArraySpec(pt.getNonReferenceType()) != nullptr || ind.contract->keepsSize.contains(i));
       if (v == nullptr || !v->hasLocalStorage() || v == k || (data && (k == nullptr || !sizeKept)) ||
           v == ind.state || v == ind.element || !written.insert(v).second)
         return false;
@@ -1428,14 +1428,23 @@ bool Translator::inductionRound(const Stmt* body, Induction& ind) const {
   // goes by induction.
   if (counters == 0 && parts > 0)
     for (const ParmVarDecl* sp : stateParams)
-      if (preconditionUses(*ind.step, *sp)) return false;
+      if (ind.contract->preconditionReads.contains(sp->getFunctionScopeIndex())) return false;
   return true;
 }
 
-std::vector<Translator::Counting> Translator::countingFields(const Induction& ind) const {
-  std::vector<Counting> out;
-  const auto* body = dyn_cast_or_null<CompoundStmt>(ind.step->getBody());
-  if (body == nullptr) return out;
+// SLV-125: what an induction loop needs of its step, read from the step's
+// body: null without PORK_POST. In another unit the same facts come from
+// the step's own translation (options_.steps).
+std::optional<StepContract> Translator::ownStepContract(const FunctionDecl& fn) const {
+  const FunctionDecl* def = nullptr;
+  if (!fn.hasBody(def) || def == nullptr || !hasPost(*def)) return std::nullopt;
+  const auto* body = dyn_cast_or_null<CompoundStmt>(def->getBody());
+  if (body == nullptr) return std::nullopt;
+  StepContract out;
+  for (unsigned i = 0; i < def->getNumParams(); ++i) {
+    if (keepsSize(*def, *def->getParamDecl(i))) out.keepsSize.insert(i);
+    if (preconditionUses(*def, *def->getParamDecl(i))) out.preconditionReads.insert(i);
+  }
   // `base.f` or `base` with base a reference to v (through PORK_OLD when old).
   auto path = [&](const Expr* e, const ValueDecl* v, bool old) -> std::optional<const FieldDecl*> {
     e = e->IgnoreParenImpCasts();
@@ -1461,14 +1470,16 @@ std::vector<Translator::Counting> Translator::countingFields(const Induction& in
     QualType t = f != nullptr ? f->getType() : whole;
     return t->isIntegerType() && !t->isBooleanType() && !t->isEnumeralType() && (f == nullptr || !f->isBitField());
   };
-  auto add = [&](const Expr* target, const FieldDecl* f, std::int64_t c) {
-    for (const Counting& k : out)
-      if (k.target == target && k.field == f) return;
-    out.push_back({target, f, c});
+  auto add = [&](bool result, unsigned param, const FieldDecl* f, std::int64_t c) {
+    std::string field = f != nullptr ? f->getNameAsString() : std::string();
+    if (f != nullptr && field.empty()) return;  // an anonymous field has no name to find it by
+    for (const StepContract::Counting& k : out.counting)
+      if (k.result == result && k.param == param && k.field == field) return;
+    out.counting.push_back({result, param, field, c});
   };
   // new == old + C (or C + old, old - C), for one state.
   auto match = [&](const Expr* lhs, const Expr* rhs, const ValueDecl* now, const ValueDecl* before, bool old,
-                   const Expr* target, QualType whole) {
+                   bool result, unsigned param, QualType whole) {
     std::optional<const FieldDecl*> f = path(lhs, now, false);
     if (!f || !integer(*f, whole)) return;
     const auto* sum = dyn_cast<BinaryOperator>(rhs->IgnoreParenImpCasts());
@@ -1481,7 +1492,7 @@ std::vector<Translator::Counting> Translator::countingFields(const Induction& in
       std::optional<const FieldDecl*> g = path(x, before, old);
       if (!g || *g != *f) continue;
       std::int64_t n = v->getExtValue();
-      add(target, *f, sum->getOpcode() == BO_Sub ? -n : n);
+      add(result, param, *f, sum->getOpcode() == BO_Sub ? -n : n);
       return;
     }
   };
@@ -1499,11 +1510,11 @@ std::vector<Translator::Counting> Translator::countingFields(const Induction& in
     for (int flip = 0; flip < 2; ++flip) {
       const Expr* l = flip == 0 ? eq->getLHS() : eq->getRHS();
       const Expr* r = flip == 0 ? eq->getRHS() : eq->getLHS();
-      if (ind.state != nullptr && ind.stateParam != nullptr && result != nullptr)
-        match(l, r, result, ind.stateParam, false, ind.stateRef, ind.state->getType());
-      for (std::size_t j = 0; j < ind.written.size(); ++j)
-        match(l, r, ind.writtenParams[j], ind.writtenParams[j], true, ind.written[j],
-              ind.written[j]->getType().getNonReferenceType());
+      for (unsigned i = 0; i < def->getNumParams(); ++i) {
+        const ParmVarDecl* p = def->getParamDecl(i);
+        if (result != nullptr) match(l, r, result, p, false, true, i, result->getType().getNonReferenceType());
+        match(l, r, p, p, true, false, i, p->getType().getNonReferenceType());
+      }
     }
   };
   for (const Stmt* st : body->body()) {
@@ -1512,6 +1523,59 @@ std::vector<Translator::Counting> Translator::countingFields(const Induction& in
     const auto* lb = dyn_cast_or_null<CompoundStmt>(post->getBody());
     const auto* ret = lb != nullptr && lb->size() == 1 ? dyn_cast<ReturnStmt>(lb->body_front()) : nullptr;
     if (ret != nullptr && ret->getRetValue() != nullptr) conjuncts(ret->getRetValue(), *post);
+  }
+  return out;
+}
+
+// The step's contract: from its body in this unit, else from its own unit.
+// A step defined elsewhere whose contract is not known yet is wanted: the
+// unit is translated again once every unit has given its steps (SLV-125).
+const StepContract* Translator::stepContract(const FunctionDecl& fn) const {
+  const FunctionDecl* key = fn.getCanonicalDecl();
+  auto it = stepContracts_.find(key);
+  if (it == stepContracts_.end()) {
+    std::optional<StepContract> c;
+    if (fn.isDefined()) {
+      c = ownStepContract(fn);
+    } else if (std::string usr = usrOf(fn); !usr.empty()) {
+      if (options_.steps != nullptr)
+        if (auto s = options_.steps->find(usr); s != options_.steps->end()) c = s->second;
+      if (!c) stepsWanted_.insert(usr);
+    }
+    it = stepContracts_.emplace(key, std::move(c)).first;
+  }
+  return it->second ? &*it->second : nullptr;
+}
+
+std::vector<Translator::Counting> Translator::countingFields(const Induction& ind) const {
+  std::vector<Counting> out;
+  if (ind.contract == nullptr) return out;
+  // The field by its name in the type of the target (the same class in the
+  // step's unit); none found, no counting field.
+  auto field = [](QualType t, const std::string& name) -> std::optional<const FieldDecl*> {
+    if (name.empty()) return static_cast<const FieldDecl*>(nullptr);
+    const RecordDecl* rd = t.getNonReferenceType()->getAsRecordDecl();
+    if (rd == nullptr) return std::nullopt;
+    for (const FieldDecl* f : rd->fields())
+      if (f->getName() == name) return f;
+    return std::nullopt;
+  };
+  auto add = [&](const Expr* target, QualType t, const StepContract::Counting& c) {
+    std::optional<const FieldDecl*> f = field(t, c.field);
+    if (!f) return;
+    for (const Counting& k : out)
+      if (k.target == target && k.field == *f) return;
+    out.push_back({target, *f, c.step});
+  };
+  for (const StepContract::Counting& c : ind.contract->counting) {
+    if (c.result) {
+      if (ind.state != nullptr && ind.stateParam != nullptr && ind.stateParam->getFunctionScopeIndex() == c.param)
+        add(ind.stateRef, ind.state->getType(), c);
+      continue;
+    }
+    for (std::size_t j = 0; j < ind.written.size(); ++j)
+      if (ind.writtenParams[j]->getFunctionScopeIndex() == c.param)
+        add(ind.written[j], ind.written[j]->getType(), c);
   }
   return out;
 }
