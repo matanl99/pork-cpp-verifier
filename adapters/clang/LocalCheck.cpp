@@ -1913,4 +1913,52 @@ const CXXMethodDecl* callOperatorFor(const LambdaExpr& le, QualType alt) {
   return nullptr;
 }
 
+std::optional<std::vector<const LambdaExpr*>> overloadSetOfLambdas(const Expr* e) {
+  auto strip = [](const Expr* x) {
+    for (;;) {
+      x = x->IgnoreParens()->IgnoreImplicit();
+      if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(x)) x = m->getSubExpr();
+      else if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(x)) x = b->getSubExpr();
+      else if (const auto* f = dyn_cast<CXXFunctionalCastExpr>(x)) x = f->getSubExpr();
+      else break;
+    }
+    return x;
+  };
+  e = strip(e);
+  llvm::ArrayRef<Expr*> inits;
+  if (const auto* il = dyn_cast<InitListExpr>(e)) {
+    if (il->isSyntacticForm() && il->getSemanticForm() != nullptr) il = il->getSemanticForm();
+    inits = il->inits();
+  } else if (const auto* pl = dyn_cast<CXXParenListInitExpr>(e)) {
+    inits = pl->getInitExprs();
+  } else {
+    return std::nullopt;
+  }
+  const CXXRecordDecl* rd = e->getType()->getAsCXXRecordDecl();
+  if (rd == nullptr || !rd->hasDefinition() || rd->isLambda() || !rd->isAggregate() || rd->isPolymorphic() ||
+      rd->isUnion() || !rd->field_empty() || rd->getNumBases() == 0 || rd->getNumBases() != inits.size() ||
+      rd->getNumVBases() != 0)
+    return std::nullopt;
+  for (const CXXBaseSpecifier& b : rd->bases()) {
+    const CXXRecordDecl* base = b.getType()->getAsCXXRecordDecl();
+    if (base == nullptr || !base->isLambda() || b.getAccessSpecifier() != AS_public) return std::nullopt;
+  }
+  for (const Decl* d : rd->decls()) {
+    if (d->isImplicit() || isa<UsingDecl, UsingPackDecl, UsingShadowDecl, AccessSpecDecl>(d)) continue;
+    if (const auto* rec = dyn_cast<CXXRecordDecl>(d); rec != nullptr && rec->isInjectedClassName()) continue;
+    return std::nullopt;
+  }
+  std::vector<const LambdaExpr*> out;
+  for (const Expr* init : inits) {
+    const Expr* x = strip(init);
+    if (const auto* ce = dyn_cast<CXXConstructExpr>(x); ce != nullptr && ce->getNumArgs() == 1 &&
+                                                         (ce->getConstructor()->isCopyOrMoveConstructor()))
+      x = strip(ce->getArg(0));
+    const auto* le = dyn_cast<LambdaExpr>(x);
+    if (le == nullptr) return std::nullopt;
+    out.push_back(le);
+  }
+  return out;
+}
+
 }  // namespace pork

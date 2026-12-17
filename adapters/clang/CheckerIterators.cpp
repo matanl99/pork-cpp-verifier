@@ -939,6 +939,44 @@ Reason Checker::lambdaCall(const CXXMethodDecl& op, const LambdaExpr& le, const 
   return r;
 }
 
+// STN-40: std::visit(Overloaded{l1, l2, ...}, v). Which lambda overload
+// resolution picks for an alternative is not worked out here: every call
+// operator of every lambda (every instance of a generic one) is taken as a
+// call with the variant, which covers the one that is picked. The lambdas
+// capture nothing by reference and return no reference, so the call reaches
+// nothing but the variant and its result is a value.
+Reason Checker::visitOverloadSet(const CallExpr& c, const std::vector<const LambdaExpr*>& lambdas,
+                                 bool effectHere) {
+  const Expr* variant = c.getArg(1);
+  const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
+      variant->getType().getNonReferenceType()->getAsCXXRecordDecl());
+  if (spec == nullptr || spec->getSpecializedTemplate()->getQualifiedNameAsString() != "std::variant")
+    return std::string("std::visit over a non-variant");
+  for (const LambdaExpr* le : lambdas) {
+    if (auto r = captures(*le)) return r;
+    for (const LambdaCapture& cap : le->captures())
+      if (cap.getCaptureKind() == LCK_ByRef)
+        return std::string("lambda in an overload set for std::visit captures by reference");
+    std::vector<const CXXMethodDecl*> ops;
+    const CXXMethodDecl* op = le->getCallOperator();
+    if (const FunctionTemplateDecl* ft = op->getDescribedFunctionTemplate()) {
+      // An instance without a body was only declared in overload resolution:
+      // one that is called (picked for an alternative) is instantiated.
+      for (const FunctionDecl* s : ft->specializations())
+        if (s->isDefined()) ops.push_back(llvm::cast<CXXMethodDecl>(s));
+    } else {
+      ops.push_back(op);
+    }
+    for (const CXXMethodDecl* o : ops) {
+      if (o->getReturnType()->isReferenceType() || o->getReturnType()->isPointerType())
+        return "lambda in an overload set for std::visit returns " + types_.typeName(o->getReturnType());
+      if (o->getNumParams() != 1) return std::string("lambda in an overload set for std::visit takes more than one argument");
+      if (auto r = lambdaCall(*o, *le, {variant}, effectHere, "lambda in std::visit")) return r;
+    }
+  }
+  return std::nullopt;
+}
+
 // std::visit(f, v): ett lambdaanrop per alternativ i v.
 Reason Checker::visit(const CallExpr& c, bool effectHere) {
   if (auto r = recordCallee(*c.getDirectCallee())) return r;
@@ -952,8 +990,10 @@ Reason Checker::visit(const CallExpr& c, bool effectHere) {
   } else if (const VarDecl* f = lambdaVar(visitor)) {
     le = lambdas_.at(f);
     what = "lambda '" + f->getNameAsString() + "'";
+  } else if (std::optional<std::vector<const LambdaExpr*>> set = overloadSetOfLambdas(visitor)) {
+    return visitOverloadSet(c, *set, effectHere);
   } else {
-    return std::string("std::visit needs a lambda");
+    return std::string("std::visit needs a lambda or an overload set of lambdas");
   }
   const Expr* variant = c.getArg(1);
   const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(

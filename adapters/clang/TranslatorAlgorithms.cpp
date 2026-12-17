@@ -1386,6 +1386,9 @@ Text Translator::visit(const CallExpr& c) {
   if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(visitor)) visitor = m->getSubExpr()->IgnoreImplicit();
   const LambdaExpr* le = dyn_cast<LambdaExpr>(visitor);
   const VarDecl* var = nullptr;
+  // An overload set of lambdas (STN-40) is Stone: which lambda an alternative
+  // calls is overload resolution, which the translation does not redo.
+  if (le == nullptr && overloadSetOfLambdas(c.getArg(0))) return fail("std::visit with an overload set of lambdas");
   if (le == nullptr) {
     const auto* dr = dyn_cast<DeclRefExpr>(visitor->IgnoreParenImpCasts());
     var = dr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;

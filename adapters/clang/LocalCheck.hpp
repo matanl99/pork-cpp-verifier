@@ -9,6 +9,7 @@
 #include <clang/AST/DeclTemplate.h>
 #include <clang/AST/ExprCXX.h>
 
+#include <optional>
 #include <string_view>
 #include <vector>
 
@@ -127,5 +128,11 @@ std::vector<clang::QualType> variantAlternatives(const clang::ClassTemplateSpeci
 // operator() i en lambda för ett argument av typen `alt`: instansen av en
 // generisk lambda vars första parameter är alt, annars den enda operatorn.
 const clang::CXXMethodDecl* callOperatorFor(const clang::LambdaExpr& le, clang::QualType alt);
+
+// `Overloaded{l1, l2, ...}`: a temporary of an aggregate whose bases are all
+// closure types, initialised by lambdas, with no fields and no members of its
+// own but using-declarations (`using F::operator()...;`) and implicit ones.
+// The lambdas, or nullopt for anything else.
+std::optional<std::vector<const clang::LambdaExpr*>> overloadSetOfLambdas(const clang::Expr* e);
 
 }  // namespace pork

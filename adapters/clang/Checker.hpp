@@ -809,6 +809,7 @@ class Checker {
   Reason lambdaCall(const CXXMethodDecl& op, const LambdaExpr& le, const std::vector<const Expr*>& args,
                     bool effectHere, const std::string& what);
   Reason visit(const CallExpr& c, bool effectHere);
+  Reason visitOverloadSet(const CallExpr& c, const std::vector<const LambdaExpr*>& lambdas, bool effectHere);
 
   TypeRules& types_;
   std::vector<std::string>* collect_ = nullptr;

@@ -1517,6 +1517,22 @@ call instantiates its call operator for the argument types, and each
 instance is judged as an ordinary lambda body (STN-6). A requirement
 that an instance places on its parameters (non-null, non-empty) is
 placed on the caller's arguments, as for any call.
+The visitor of `std::visit(f, v)` is a lambda, a local lambda variable, or
+an overload set of lambdas written in the call:
+`std::visit(Overloaded{[](const Circle& c) {...}, [](const Rect& r) {...}}, v)`
+with `template <class... F> struct Overloaded : F... { using F::operator()...; };`.
+The overload set is a temporary of an aggregate class whose bases are all
+public closure types, initialised by lambdas written there, with no fields,
+no virtual bases and no members of its own but using-declarations and
+implicit ones (an own `operator()` is rejected). Which lambda overload
+resolution picks for an alternative is not worked out: every call operator
+of every lambda (every instance of a generic one that is defined) is taken
+as a call with the variant, which covers the one that is picked. Its lambdas
+shall capture nothing by reference (`lambda in an overload set for std::visit
+captures by reference`) and return neither a reference nor a pointer, so the
+call reaches nothing but the variant and its result is a value. Silver does
+not translate it (`std::visit with an overload set of lambdas`), and the
+derived flow is not computed.
 
 STN-41  std::span parameters
 A parameter may be a `std::span<const T>` (dynamic extent) of value type T

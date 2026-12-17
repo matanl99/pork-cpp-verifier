@@ -1,0 +1,9 @@
+type std::variant
+std::variant::*
+std::visit
+std::get
+type std::vector
+type std::allocator
+std::vector::*
+type std::basic_string
+std::basic_string::*
