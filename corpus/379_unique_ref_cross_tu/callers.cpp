@@ -1,6 +1,9 @@
-// Över enheter (STN-89): ett std::unique_ptr<int>&-argument till en
-// funktion i en annan enhet. Lånemodellen antar att det behålls bara där
-// domen annars blir not-stone, och den anropades faktum avgör.
+// Over units (STN-89): a std::unique_ptr<int>& argument to a function in
+// another unit. The call has the callee's summary from its own unit
+// (STN-62), which says whether it may leave the owner empty. Without one
+// (a function that is not analysed), the loan model assumes the owner is
+// kept only where the verdict would otherwise be not-stone, and the
+// callee's facts decide.
 #include "lib.hpp"
 
 // rules: STN-89
@@ -12,7 +15,7 @@ int ot_ok() {
 }
 
 // rules: STN-89
-// expect: not-stone: loans: 'p' is passed to 'drop', defined in another unit, which may leave it empty
+// expect: not-stone: loans: dereferences 'p', which may be empty
 int ot_bad() {
   auto p = std::make_unique<int>(1);
   drop(p);
@@ -20,7 +23,7 @@ int ot_bad() {
 }
 
 // rules: STN-89
-// expect: not-stone: loans: 'p' is passed to 'maybe_drop', defined in another unit, which may leave it empty
+// expect: not-stone: loans: dereferences 'p', which may be empty
 int ot_maybe(bool c) {
   auto p = std::make_unique<int>(1);
   maybe_drop(p, c);
@@ -28,7 +31,7 @@ int ot_maybe(bool c) {
 }
 
 // rules: STN-89
-// expect: not-stone: loans: 'p' is passed to 'move_out', defined in another unit, which may leave it empty
+// expect: not-stone: loans: dereferences 'p', which may be empty
 int ot_move() {
   auto p = std::make_unique<int>(1);
   move_out(p);
@@ -45,7 +48,7 @@ int ot_release() {
 }
 
 // rules: STN-89
-// expect: not-stone: loans: 'p' is passed to 'assign_null', defined in another unit, which may leave it empty
+// expect: not-stone: loans: dereferences 'p', which may be empty
 int ot_null() {
   auto p = std::make_unique<int>(1);
   assign_null(p);
@@ -53,7 +56,7 @@ int ot_null() {
 }
 
 // rules: STN-89
-// expect: not-stone: loans: 'p' is passed to 'swap_empty', defined in another unit, which may leave it empty
+// expect: not-stone: loans: dereferences 'p', which may be empty
 int ot_swap() {
   auto p = std::make_unique<int>(1);
   swap_empty(p);
@@ -62,7 +65,7 @@ int ot_swap() {
 
 // Två steg bort: touch_then_drop (more.cpp) anropar drop (defs.cpp).
 // rules: STN-89
-// expect: not-stone: loans: 'p' is passed to 'touch_then_drop', defined in another unit, which may leave it empty
+// expect: not-stone: loans: dereferences 'p', which may be empty
 int ot_two_steps() {
   auto p = std::make_unique<int>(1);
   touch_then_drop(p);

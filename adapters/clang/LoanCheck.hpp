@@ -5,7 +5,9 @@
 
 #include <clang/AST/Decl.h>
 
+#include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -26,6 +28,9 @@ struct LoanOptions {
   // --reasons-out: collect every reason per function (FunctionFacts::reasons).
   // Kept here because these options reach every visitor; it changes no verdict.
   bool allReasons = false;
+  // STN-62, over units: loan summaries of functions defined in other units
+  // (USR -> text, LoanContext::exportSummary). Null: none.
+  const std::map<std::string, std::string>* imports = nullptr;
 };
 
 // Lånemodellen för en funktion: platser, lån och sammanfattningar i stället
@@ -98,6 +103,19 @@ class LoanContext {
   // the parameters (index) of reference or pointer type whose holdings
   // the accepted function requires nothing of (no "requires non-empty").
   std::set<unsigned> unrequiredParams(const clang::FunctionDecl& fd) const;
+
+  // STN-62, over units: the summaries of functions defined in other units
+  // (USR -> exportSummary's text). A call of a function without a definition
+  // here uses its summary from there, if any; otherwise the default. The
+  // map must outlive the context.
+  void setImports(const std::map<std::string, std::string>* imports);
+  // The summary of fd as text for other units, after an accepted check():
+  // only a known summary whose places are all relative to the parameters
+  // and *this, with fields that have a USR. Otherwise nullopt.
+  std::optional<std::string> exportSummary(const clang::FunctionDecl& fd) const;
+  // The USRs of the functions without a definition here whose summary the
+  // check of fd's body (and of the lambdas in it) looked for.
+  std::set<std::string> wanted(const clang::FunctionDecl& fd) const;
 
   struct Impl;
 

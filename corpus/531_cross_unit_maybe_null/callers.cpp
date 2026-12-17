@@ -1,9 +1,9 @@
 // Pointers that may be null, passed to functions in another unit (STN-112).
-// A pointer argument to a call without a summary is assumed to be
-// dereferenced. For a function of the program's own defined in another
-// analysed unit, the caller may instead assume that the callee does not
-// dereference it unchecked; the callee's summary must then have no
-// "requires non-null" for that parameter.
+// The call has the callee's summary from its own unit (STN-62), with what
+// it requires non-null. A pointer argument to a call without a summary is
+// assumed to be dereferenced; for a function of the program's own defined
+// in another analysed unit, the caller may then instead assume that the
+// callee does not dereference it unchecked, and the callee's facts decide.
 #include "lib.hpp"
 
 // rules: STN-112
@@ -27,11 +27,11 @@ int raise_none() {
 
 // The callee dereferences it: rejected.
 // rules: STN-112
-// expect: not-stone: loans: nullptr, which may be null, is passed to 'level_unchecked', defined in another unit, which may require it non-null
+// expect: not-stone: loans: passes nullptr, which may be null, to 'level_unchecked', which dereferences it
 int null_to_unchecked() { return level_unchecked(nullptr); }
 
 // rules: STN-112
-// expect: not-stone: loans: 'g', which may be null, is passed to 'level_through', defined in another unit, which may require it non-null
+// expect: not-stone: loans: passes 'g', which may be null, to 'level_through', which dereferences it
 int maybe_to_through(const bool fill) {
   const Gauge local;
   const Gauge* g = fill ? &local : nullptr;

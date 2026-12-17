@@ -674,7 +674,7 @@ non-null from entry on. The requirement is part of the function's summary
 and the callers are checked against it (STN-89): an argument that may be
 null is rejected (`loans: passes 'q', which may be null, to 'read', which
 dereferences it`), and a call of own code without a summary (another
-translation unit, a pork::trusted function, a dispatching call) is assumed to
+translation unit that gives none, a pork::trusted function, a dispatching call) is assumed to
 require every pointer argument non-null. What std functions do with a
 pointer argument is in summaries/std.txt (`reset(nullptr)` is allowed).
 
@@ -2064,8 +2064,8 @@ as a whole when one of them has no summary. What a function relies on becomes pa
 the caller is checked against it, like the aliasing rule: passing a place that
 may be empty to a function in the same translation unit that dereferences it
 is rejected, and a place it leaves empty (`close(o)`) is empty in the caller
-afterwards. A call without a summary (another translation unit, trusted code)
-is assumed to dereference everything it can reach and to empty everything it
+afterwards. A call without a summary (another translation unit that gives
+none, trusted code) is assumed to dereference everything it can reach and to empty everything it
 can change, with one exception: where that would reject the function, a
 `std::unique_ptr<T>&` argument to a user function (not virtual) defined in
 another analysed translation unit may instead be assumed to stay as it was,
@@ -2543,7 +2543,20 @@ effects, then the summary its body gave, until the two are the same (at
 most six rounds); then the summary holds at every depth of the recursion,
 since the deepest call makes no recursive call. Without a fixpoint, and
 for calls between functions that call each other, the call has no
-summary. Where the summary cannot express an
+summary. A call to a function defined in another analysed translation unit
+uses the summary derived from its body there, when the function is accepted
+there, is defined in no other unit and is not inline, constexpr, a template
+instantiation or a member of a lambda or a local class, and when every place
+in the summary is relative to *this and the parameters, and every field in
+it has a name across units (its USR) that names one field of the calling
+unit; otherwise the call has no summary. A unit is analysed again with the
+summaries of the other units only where that may change a verdict: it has a
+function that the loan model rejects, or accepts under a condition on a
+function in another unit (STN-89, STN-112), and that called a function with
+such a summary, or a function whose summary such a function uses and that
+itself calls functions with such summaries. A summary holds in every round
+(the first uses none, and each later one only summaries that hold), so the
+rounds, at most three, may stop before nothing changes. Where the summary cannot express an
 effect (a stored loan, a call reaching a polymorphic object, a path through
 a pointer field) or the model rejects the callee, the call has no summary.
 A call without a summary changes its non-const object and non-const

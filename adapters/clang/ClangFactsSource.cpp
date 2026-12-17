@@ -44,6 +44,10 @@ using namespace clang::tooling;
 namespace pork {
 namespace {
 
+// STN-62: rounds of loan summaries over units (collect()): a chain of calls
+// through this many units gets the summaries of all of them.
+constexpr int kLoanRounds = 3;
+
 // Visningslägets fil absolut mot kommandots katalog (ClangTool sätter
 // filsystemets arbetskatalog till den), på samma form som --only i main.cpp.
 std::string scopePath(const SourceManager& sm, const char* presumed) {
@@ -860,6 +864,7 @@ class Visitor : public DynamicRecursiveASTVisitor {
       : ctx_(ctx), trust_(trust), translate_(translate), loans_(loans), facts_(facts), stray_(stray), flow_(flow),
         compiler_(compiler) {
     ShouldVisitTemplateInstantiations = true;
+    loanContext_.setImports(loans.imports);
   }
 
   // Templates klassas per instans (som generics i SPARK): identity<int> och
@@ -1062,6 +1067,16 @@ class Visitor : public DynamicRecursiveASTVisitor {
       if (!f.local) f.requirements = loanContext_.requirements(*fd);
       if (!f.local) f.keptOwners = loanContext_.keptOwnerParams(*fd);
       if (!f.local) f.unrequiredParams = loanContext_.unrequiredParams(*fd);
+      // STN-62, over units: the summary for callers in other units; only of
+      // a function that is accepted here and defined once in the program
+      // (not inline, not a template's), so that it is the body that runs.
+      auto once = [&] {
+        if (f.local || fd->isInlined() || fd->isTemplateInstantiation() || fd->isConstexpr()) return false;
+        const auto* md = dyn_cast<CXXMethodDecl>(fd);
+        return md == nullptr || (!md->getParent()->isLambda() && !md->getParent()->isLocalClass());
+      };
+      if (once()) f.loanSummary = loanContext_.exportSummary(*fd);
+      f.loanSummariesWanted = loanContext_.wanted(*fd);
     }
     if (translate_ && !f.trusted && !f.local && !f.isConsteval) f.c = translateToC(*fd, *translate_, loanContext_.nonNullParams(*fd));
     // Flödet behövs för Bronze-kraven (BRZ-5) också utan --flow.
@@ -1449,8 +1464,8 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
   // what the step's contract says (its body is only there). Each unit gave
   // the contracts of its steps; a unit that wants one of them is translated
   // again with them. Only such units: most programs have none.
+  std::map<std::string, StepContract> steps;
   if (translate_) {
-    std::map<std::string, StepContract> steps;
     for (const FactsMap& m : perFile)
       for (const auto& [usr, f] : m)
         if (f.c && *f.c && (*f.c)->step) steps.try_emplace(usr, *(*f.c)->step);
@@ -1468,6 +1483,91 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
       hiddenPerFile[i].clear();
       namesPerFile[i] = TypeNames{};
       if (!runOne(files_[i], perFile[i], strayPerFile[i], hiddenPerFile[i], namesPerFile[i], &steps))
+        return std::unexpected("compilation failed, no classification produced");
+    }
+  }
+  // STN-62, over units: a call of a function defined in another unit gets
+  // the summary the loan model derived from its body there, instead of the
+  // default for a call without a summary. Each unit gave the summaries of
+  // the functions it accepts and defines once (FunctionFacts::loanSummary)
+  // and the functions without a definition whose summary it looked for; a
+  // unit that looked for one that another unit gave is run again with them.
+  // A summary is sound in every round (each one assumes only sound
+  // summaries of its callees, the first none), so the rounds may stop
+  // before nothing changes. A function defined in more than one unit gives
+  // none.
+  {
+    std::vector<std::map<std::string, std::string>> given(files_.size());
+    for (int round = 0; round < kLoanRounds; ++round) {
+      std::map<std::string, std::string> summaries;
+      std::set<std::string> twice;
+      for (const FactsMap& m : perFile)
+        for (const auto& [usr, f] : m)
+          if (f.loanSummary && !summaries.try_emplace(usr, *f.loanSummary).second) twice.insert(usr);
+      for (const std::string& usr : twice) summaries.erase(usr);
+      // Only where it can change a verdict: a function the loan model
+      // rejects that looked for one of the summaries, and, for its sake,
+      // the functions of those summaries that look for others themselves
+      // (their own summaries may get better).
+      std::map<std::string, std::pair<std::size_t, const FunctionFacts*>> where;
+      for (std::size_t i = 0; i < perFile.size(); ++i)
+        for (const auto& [usr, f] : perFile[i]) where.try_emplace(usr, i, &f);
+      auto looksForOne = [&](const FunctionFacts& f) {
+        return std::ranges::any_of(f.loanSummariesWanted, [&](const std::string& w) { return summaries.contains(w); });
+      };
+      std::set<std::string> needed;
+      std::vector<std::string> todo;
+      for (const auto& [usr, at] : where)
+        if (const FunctionFacts& f = *at.second;
+            ((f.local && f.local->starts_with("loans:")) || !f.keptCalls.empty() || !f.unrequiredCalls.empty()) &&
+            looksForOne(f)) {
+          needed.insert(usr);
+          todo.push_back(usr);
+        }
+      while (!todo.empty()) {
+        std::string usr = std::move(todo.back());
+        todo.pop_back();
+        for (const std::string& w : where.at(usr).second->loanSummariesWanted)
+          if (auto it = where.find(w); it != where.end() && summaries.contains(w) && looksForOne(*it->second.second) &&
+                                       needed.insert(w).second)
+            todo.push_back(w);
+      }
+      std::vector<std::size_t> again;
+      std::vector<std::map<std::string, std::string>> next(files_.size());
+      for (std::size_t i = 0; i < perFile.size(); ++i) {
+        bool wanted = false;
+        for (const auto& [usr, f] : perFile[i]) {
+          wanted = wanted || needed.contains(usr);
+          for (const std::string& w : f.loanSummariesWanted)
+            if (auto it = summaries.find(w); it != summaries.end()) next[i].insert(*it);
+        }
+        if (wanted && next[i] != given[i]) again.push_back(i);
+      }
+      if (again.empty()) break;
+      std::atomic<std::size_t> nextAgain{0};
+      auto rerun = [&] {
+        for (std::size_t k; (k = nextAgain.fetch_add(1)) < again.size();) {
+          std::size_t i = again[k];
+          given[i] = std::move(next[i]);
+          perFile[i].clear();
+          strayPerFile[i].clear();
+          hiddenPerFile[i].clear();
+          namesPerFile[i] = TypeNames{};
+          failed[i] = runOne(files_[i], perFile[i], strayPerFile[i], hiddenPerFile[i], namesPerFile[i],
+                             translate_ ? &steps : nullptr, &given[i], true)
+                          ? 0
+                          : 1;
+        }
+      };
+      unsigned m = static_cast<unsigned>(std::min<std::size_t>(std::max(jobs_, 1u), again.size()));
+      if (m <= 1) {
+        rerun();
+      } else {
+        std::vector<std::thread> threads;
+        for (unsigned t = 0; t < m; ++t) threads.emplace_back(rerun);
+        for (std::thread& t : threads) t.join();
+      }
+      if (std::ranges::any_of(failed, [](char f) { return f != 0; }))
         return std::unexpected("compilation failed, no classification produced");
     }
   }
@@ -1551,9 +1651,16 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
 
 bool ClangFactsSource::runOne(const std::string& file, FactsMap& facts, std::vector<StrayRequirement>& stray,
                               std::vector<std::string>& hidden, TypeNames& names,
-                              const std::map<std::string, StepContract>* steps) const {
+                              const std::map<std::string, StepContract>* steps,
+                              const std::map<std::string, std::string>* loanImports, bool quiet) const {
   std::optional<TranslateOptions> translate = translate_;
   if (translate) translate->steps = steps;
+  std::optional<LoanOptions> withImports;
+  if (loanImports != nullptr) {
+    withImports = loans_;
+    withImports->imports = loanImports;
+  }
+  const LoanOptions& loans = withImports ? *withImports : loans_;
   ClangTool tool(db_, {file}, std::make_shared<PCHContainerOperations>(), llvm::vfs::createPhysicalFileSystem());
   // Utan detta letar LibTooling efter clangs inbyggda headers relativt
   // pork-binären och hittar inte t.ex. stddef.h.
@@ -1591,8 +1698,17 @@ bool ClangFactsSource::runOne(const std::string& file, FactsMap& facts, std::vec
   tool.appendArgumentsAdjuster(
       getInsertArgumentAdjuster("-DPORK_ANALYSIS", ArgumentInsertPosition::END));
 
+  // A unit run again (STN-62) has shown its warnings already.
+  if (quiet) {
+    std::string text;
+    llvm::raw_string_ostream os(text);
+    DiagnosticsTo to{os, false, nullptr};
+    Factory factory(trust_, translate, loans, facts, stray, hidden, flow_, names, &to);
+    tool.setPrintErrorMessage(false);
+    return tool.run(&factory) == 0;
+  }
   if (!diagnostics_) {
-    Factory factory(trust_, translate, loans_, facts, stray, hidden, flow_, names, nullptr);
+    Factory factory(trust_, translate, loans, facts, stray, hidden, flow_, names, nullptr);
     return tool.run(&factory) == 0;
   }
   std::string text;
@@ -1600,7 +1716,7 @@ bool ClangFactsSource::runOne(const std::string& file, FactsMap& facts, std::vec
   DiagnosticsTo to{os, diagnosticColors_, nullptr};
   bool ok;
   {
-    Factory factory(trust_, translate, loans_, facts, stray, hidden, flow_, names, &to);
+    Factory factory(trust_, translate, loans, facts, stray, hidden, flow_, names, &to);
     // ClangTool's own line for a unit that fails, in the same place.
     tool.setPrintErrorMessage(false);
     ok = tool.run(&factory) == 0;

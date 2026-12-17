@@ -828,7 +828,9 @@ const Summary* LoanChecker::ownSummary(const FunctionDecl* fd) {
   if (fd->getASTContext().getSourceManager().isInSystemHeader(fd->getLocation())) return nullptr;
   if (const auto* md = dyn_cast<CXXMethodDecl>(fd); md != nullptr && md->isVirtual()) return nullptr;
   const FunctionDecl* def = fd->getDefinition();
-  if (def == nullptr || !def->hasBody() || def->isTemplated()) return nullptr;
+  // STN-62: defined in another unit: its summary from there, if any.
+  if (def == nullptr) return ctx_.imported(*fd);
+  if (!def->hasBody() || def->isTemplated()) return nullptr;
   return ctx_.summary(*def);
 }
 

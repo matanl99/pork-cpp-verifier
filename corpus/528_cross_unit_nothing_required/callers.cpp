@@ -1,10 +1,11 @@
 // Calls into another unit with a reference to something holding an empty
-// owner (STN-89). A call without a summary is assumed to dereference
-// everything it can reach. For a reference argument to a function of the
-// program's own defined in another analysed unit, the caller may instead
-// assume that the callee requires nothing of what the argument holds; the
-// callee's summary must then have no requirement on that parameter. After
-// the call the argument may hold anything.
+// owner (STN-89). The call has the callee's summary from its own unit
+// (STN-62): what it requires non-empty, and what it leaves non-empty. A
+// call without a summary is assumed to dereference everything it can reach;
+// for a reference argument to a function of the program's own defined in
+// another analysed unit, the caller may then instead assume that the callee
+// requires nothing of what the argument holds, and the callee's facts
+// decide.
 #include "lib.hpp"
 
 // An empty slot handed to the other unit to be filled, then read with a check.
@@ -33,24 +34,24 @@ int pass_on_empty() {
 
 // The callee requires the owner non-empty: rejected.
 // rules: STN-89
-// expect: not-stone: loans: 's', which may be empty, is passed to 'read_unchecked', defined in another unit, which may require it non-empty
+// expect: not-stone: loans: passes 's.held', which may be empty, to 'read_unchecked', which assumes it is not
 int read_empty_unchecked() {
   const Slot s;
   return read_unchecked(s);
 }
 
 // rules: STN-89
-// expect: not-stone: loans: 's', which may be empty, is passed to 'pass_on_unchecked', defined in another unit, which may require it non-empty
+// expect: not-stone: loans: passes 's.held', which may be empty, to 'pass_on_unchecked', which assumes it is not
 int pass_on_empty_unchecked() {
   Slot s;
   pass_on_unchecked(s);
   return 0;
 }
 
-// After the call the slot may hold anything: a dereference without a check
-// is rejected (with the reason found without the assumption).
-// rules: STN-89
-// expect: not-stone: loans: passes 's', which may be empty, to 'fill'
+// fill leaves the slot non-empty (its summary): a dereference without a
+// check is fine.
+// rules: STN-62, STN-89
+// expect: stone: assuming
 int fill_then_dereference() {
   Slot s;
   fill(s, 3);

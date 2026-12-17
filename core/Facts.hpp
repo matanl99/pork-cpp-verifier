@@ -327,6 +327,11 @@ struct Warning {
 // (se Classify.hpp), eftersom det beror på vad den anropar.
 struct FunctionFacts {
   std::string usr;   // Unified Symbol Resolution: samma nyckel i alla TU:er
+  // STN-62, over units: the loan model's summary of the function as text,
+  // for units that call it without its definition; and the USRs of the
+  // functions without a definition here whose summary its check looked for.
+  std::optional<std::string> loanSummary;
+  std::set<std::string> loanSummariesWanted;
   // STN-94: definitionen efter preprocessorn (clangs ODRHash). Samma funktion
   // (en inline-funktion i en header) ska ha samma definition i varje TU.
   unsigned definitionHash = 0;

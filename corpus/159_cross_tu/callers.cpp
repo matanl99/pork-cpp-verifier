@@ -1,8 +1,8 @@
-// Anrop till funktioner i en annan TU: anropet antas kunna ändra allt det kan
-// nå och kräva allt icke-tomt (STN-62, STN-89). Sunt men försiktigt.
+// Calls of functions in another unit: the call has the summary the loan
+// model derived from the body in that unit (STN-62, STN-89).
 #include "lib.hpp"
 
-// Läsning genom const& ändrar inget.
+// Reading through const& changes nothing.
 // rules: STN-62
 // expect: stone: assuming
 int read_while_borrowed(std::vector<int>& v) {
@@ -26,7 +26,7 @@ int at0_then_push(std::vector<int>& v) {
   return r;
 }
 
-// grow omallokerar.
+// grow reallocates.
 // rules: STN-62
 // expect: not-stone: changes 'v' while 'r' borrows 'v[*]' and is used later
 int grow_while_borrowed(std::vector<int>& v) {
@@ -35,10 +35,9 @@ int grow_while_borrowed(std::vector<int>& v) {
   return r;
 }
 
-// touch skriver bara element, men utan sammanfattning antas den kunna
-// omallokera (sunt, för försiktigt; i defs.cpp godtas samma sak).
+// touch writes only elements, as in defs.cpp.
 // rules: STN-62
-// expect: not-stone: changes 'v' while 'r' borrows 'v[*]' and is used later
+// expect: stone: assuming
 int touch_while_borrowed(std::vector<int>& v) {
   int& r = v[0];
   touch(v);
@@ -46,15 +45,15 @@ int touch_while_borrowed(std::vector<int>& v) {
 }
 
 // rules: STN-89
-// expect: not-stone: passes 'b', which may be empty, to 'Box::get'
+// expect: not-stone: loans: passes 'b.p', which may be empty, to 'Box::get', which assumes it is not (line 51)
 int after_drop(Box& b) {
   b.drop();
   return b.get();
 }
 
-// fill fyller, men utan sammanfattning antas den kräva allt icke-tomt.
+// fill fills, as in defs.cpp.
 // rules: STN-89
-// expect: not-stone: passes 'b', which may be empty, to 'Box::fill'
+// expect: stone: assuming
 int after_fill(Box& b) {
   b.drop();
   b.fill();
@@ -62,8 +61,48 @@ int after_fill(Box& b) {
 }
 
 // rules: STN-89
-// expect: not-stone: passes 'b', which may be empty, to 'Box::get'
+// expect: not-stone: loans: passes 'b.p', which may be empty, to 'Box::get', which assumes it is not (line 67)
 int fresh() {
   Box b;
   return b.get();
+}
+
+// first_of borrows only its first argument.
+// rules: STN-62
+// expect: stone: assuming
+int grow_other(std::vector<int>& a, std::vector<int>& b) {
+  const int& r = first_of(a, b);
+  b.push_back(1);
+  return r;
+}
+
+// rules: STN-62
+// expect: not-stone: loans: changes 'a' while 'r' borrows 'a[*]' and is used later
+int grow_first(std::vector<int>& a, std::vector<int>& b) {
+  const int& r = first_of(a, b);
+  a.push_back(1);
+  return r;
+}
+
+// add_to writes x and reads y: the same object for both is rejected (G3).
+// rules: STN-62
+// expect: not-stone: loans: operands
+void add_self(std::vector<int>& v) { add_to(v[0], v[0]); }
+
+// touch_unchecked is rejected in its unit: the call keeps the default.
+// rules: STN-62
+// expect: not-stone: loans: changes 'v' while 'r' borrows 'v[*]' and is used later
+int unchecked_while_borrowed(std::vector<int>& v) {
+  int& r = v[0];
+  touch_unchecked(v);
+  return r;
+}
+
+// Through two units: touch_twice in mid.cpp calls touch in defs.cpp.
+// rules: STN-62
+// expect: stone: assuming
+int touch_twice_while_borrowed(std::vector<int>& v) {
+  int& r = v[0];
+  touch_twice(v);
+  return r;
 }

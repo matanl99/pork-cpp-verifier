@@ -75,6 +75,14 @@ struct LoanContext::Impl {
   // bodies being checked, innermost last (`running`).
   std::set<const FunctionDecl*, SrcLess> iterating{};
   std::vector<const FunctionDecl*> running{};
+  // STN-62, over units: summaries from other units by USR (setImports), the
+  // ones read so far, the unit's fields by USR, and what was looked for.
+  const std::map<std::string, std::string>* imports = nullptr;
+  std::map<const FunctionDecl*, std::optional<Summary>, SrcLess> importedSummaries{};
+  std::optional<std::map<std::string, const FieldDecl*>> fieldsByUsr{};
+  // by the function whose body asked (a lambda's: the function it is in)
+  std::map<const FunctionDecl*, std::set<std::string>, SrcLess> wanted{};
+  const Summary* imported(const FunctionDecl& fd);
   const Summary* summary(const FunctionDecl& fd);
   Reason runOnce(const FunctionDecl& fd, Summary& summary);
   Reason run(const FunctionDecl& fd);

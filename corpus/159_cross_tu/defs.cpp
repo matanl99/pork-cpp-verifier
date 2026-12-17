@@ -1,5 +1,5 @@
-// Definitionerna. Lånemodellens sammanfattningar av dem gäller bara i den här
-// TU:n; callers.cpp ser anrop utan sammanfattning (STN-62, STN-89).
+// The definitions. The loan model's summaries of them also hold in the
+// units that call them (STN-62, STN-89): callers.cpp and mid.cpp.
 #include "lib.hpp"
 
 // rules: STN-62
@@ -36,7 +36,7 @@ void Box::fill() { p = std::make_unique<R>(R{1}); }
 // expect: stone: assuming
 int Box::get() const { return p->v; }
 
-// I samma TU används sammanfattningarna: touch skriver bara element, fill fyller.
+// In the same unit: touch writes only elements, fill fills.
 // rules: STN-62
 // expect: stone: assuming
 int touch_here(std::vector<int>& v) {
@@ -51,4 +51,25 @@ int fill_here(Box& b) {
   b.drop();
   b.fill();
   return b.get();
+}
+
+// The result borrows only a.
+// rules: STN-62
+// expect: stone: assuming
+const int& first_of(const std::vector<int>& a, const std::vector<int>& b) {
+  (void)b.size();
+  return a[0];
+}
+
+// rules: STN-62
+// expect: stone
+void add_to(int& x, const int& y) { x += y; }
+
+// Rejected here: no summary for other units.
+// rules: STN-62
+// expect: not-stone: loans: changes 'v' while 'r' borrows 'v[*]' and is used later
+void touch_unchecked(std::vector<int>& v) {
+  int& r = v[0];
+  v.push_back(1);
+  r = 2;
 }

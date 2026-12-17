@@ -94,6 +94,7 @@ add_library(pork_clang STATIC
   adapters/clang/OwnerOrigins.cpp
   adapters/clang/LoanCheck.cpp
   adapters/clang/LoanCheckerState.cpp
+  adapters/clang/LoanSummaryText.cpp
   adapters/clang/LoanCheckerExpressions.cpp
   adapters/clang/LoanCheckerCalls.cpp
   adapters/clang/LoanCheckerEmptiness.cpp
