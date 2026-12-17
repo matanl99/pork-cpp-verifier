@@ -332,6 +332,7 @@ Text Translator::unmarkedExpr(const Expr* e) {
       return "({ " + rt + " " + k + " = " + r + "; " + done + "; })";
     }
     if (auto shifted = signedShiftLeft(*b, l, r)) return *shifted;
+    if (auto guarded = assumedArith(*b, l, r)) return *guarded;
     if (const auto* ca = dyn_cast<CompoundAssignOperator>(b))
       if (auto narrowed = narrowCompound(*ca, l, r)) return *narrowed;
     if (b->getOpcode() == BO_Comma) return "(" + discarded(b->getLHS(), l) + ", " + r + ")";  // SLV-108
@@ -588,6 +589,71 @@ Text Translator::checkedConversion(const std::string& f, const std::string& t, c
                        const std::string& cond, const char* message) {
   return "({ " + f + " pork_cv = " + x + "; __CPROVER_assert(" + cond + ", \"" + message +
          "\"); (" + t + ")pork_cv; })";
+}
+
+// SLV-18: integer arithmetic in a postcondition that a caller assumes. The
+// result there is arbitrary until the assumption, and the prover checks the
+// arithmetic of an assumption too (overflow, division, shift), so an
+// arbitrary result would fail it, though the function's proof showed the
+// same arithmetic defined at every return. The operation is guarded: that it
+// is defined is assumed first (PORK_ASSUMED), in C that cannot overflow,
+// so the operation after it always passes the prover's check. Float
+// arithmetic is not guarded: whether it overflows shows only in its result.
+std::optional<Text> Translator::assumedArith(const BinaryOperator& b, const std::string& l, const std::string& r) {
+  if (!assumedPost_) return std::nullopt;
+  BinaryOperatorKind op = b.getOpcode();
+  QualType t = b.getType();
+  if (!t->isIntegerType() || t->isBooleanType()) return std::nullopt;
+  bool shift = op == BO_Shl || op == BO_Shr;
+  bool divides = op == BO_Div || op == BO_Rem;
+  if (!shift && !divides && op != BO_Add && op != BO_Sub && op != BO_Mul) return std::nullopt;
+  bool sgn = t->isSignedIntegerType();
+  if (!sgn && !shift && !divides && !options_.strict) return std::nullopt;  // wraps (SLV-29)
+  auto ta = cType(b.getLHS()->getType());
+  auto tb = cType(b.getRHS()->getType());
+  if (!ta) return Text(std::unexpected(ta.error()));
+  if (!tb) return Text(std::unexpected(tb.error()));
+  unsigned w = ctx_.getIntWidth(t);
+  std::string mx = llvm::toString(llvm::APSInt::getMaxValue(w, !sgn), 10) + (sgn ? "LL" : "ULL");
+  std::string mn = sgn ? "(-" + mx + " - 1)" : "0ULL";
+  std::string k = std::to_string(++loops_);
+  std::string A = "pork_ga" + k, B = "pork_gb" + k;
+  std::string cond;
+  switch (op) {
+    case BO_Add: cond = sgn ? "(" + B + " >= 0 ? " + A + " <= " + mx + " - " + B + " : " + A + " >= " + mn + " - " + B + ")"
+                            : A + " <= " + mx + " - " + B;
+      break;
+    case BO_Sub: cond = sgn ? "(" + B + " >= 0 ? " + A + " >= " + mn + " + " + B + " : " + A + " <= " + mx + " + " + B + ")"
+                            : A + " >= " + B;
+      break;
+    case BO_Mul:
+      cond = sgn ? "(" + A + " > 0 ? (" + B + " > 0 ? " + A + " <= " + mx + " / " + B + " : " + B + " >= " + mn + " / " + A +
+                       ") : (" + B + " > 0 ? " + A + " >= " + mn + " / " + B + " : (" + A + " == 0 || " + B + " >= " + mx +
+                       " / " + A + ")))"
+                 : "(" + B + " == 0 || " + A + " <= " + mx + " / " + B + ")";
+      break;
+    case BO_Div:
+    case BO_Rem: cond = B + " != 0" + (sgn ? " && !(" + A + " == " + mn + " && " + B + " == -1)" : std::string());
+      break;
+    default: {  // a shift: the distance, and for a signed left operand of << (not C++20) no overflow
+      cond = "(long long)" + B + " >= 0 && (long long)" + B + " < " + std::to_string(w);
+      if (op == BO_Shl && sgn) cond += " && " + A + " >= 0 && " + A + " <= (" + mx + " >> " + B + ")";
+    }
+  }
+  return Text("({ " + *ta + " " + A + " = " + l + "; " + *tb + " " + B + " = " + r + "; PORK_ASSUMED(" + cond +
+              ", \"\"); (" + A + " " + b.getOpcodeStr().str() + " " + B + "); })");
+}
+
+// -x on a signed integer in an assumed postcondition (assumedArith).
+std::optional<Text> Translator::assumedNegation(const UnaryOperator& u, const std::string& x) {
+  QualType t = u.getType();
+  if (!assumedPost_ || u.getOpcode() != UO_Minus || !t->isSignedIntegerType()) return std::nullopt;
+  auto ct = cType(t);
+  if (!ct) return Text(std::unexpected(ct.error()));
+  std::string mx = llvm::toString(llvm::APSInt::getMaxValue(ctx_.getIntWidth(t), false), 10) + "LL";
+  std::string A = "pork_ga" + std::to_string(++loops_);
+  return Text("({ " + *ct + " " + A + " = " + x + "; PORK_ASSUMED(" + A + " != (-" + mx + " - 1), \"\"); (-" + A +
+              "); })");
 }
 
 // SLV-115: an operand of a relational comparison that the usual arithmetic

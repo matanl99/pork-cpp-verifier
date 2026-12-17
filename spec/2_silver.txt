@@ -114,9 +114,11 @@ postcondition it relies on is proved. Pork's checks inside a postcondition
 comparison with unsigned, SLV-115) shall be assumed at the call, not
 checked: the proof of the function checks them at every return, and at the
 call its result is arbitrary until the postcondition is assumed. The
-prover's own checks (overflow, division, shift) stay checks there. A
-function whose contracts lead back to itself (`f` and `g` with PORK_POST
-that call each other, also through the implementations behind a
+same holds for the prover's checks of integer arithmetic there (overflow,
+division by zero, shift distance): that each operation is defined shall be
+assumed before it. Float arithmetic in such a postcondition is still
+checked. A function whose contracts lead back to itself (`f` and `g` with
+PORK_POST that call each other, also through the implementations behind a
 dispatching call) shall not be Silver: the proofs show that the recursion
 is consistent, not that it ends.
 

@@ -115,6 +115,7 @@ Text Translator::unary(const UnaryOperator& u) {
     if (t->isIntegerType() && !t->isBooleanType() && ctx_.getIntWidth(t) < ctx_.getIntWidth(ctx_.IntTy))
       return narrowIncrement(u, t, x);
   }
+  if (auto guarded = assumedNegation(u, x)) return *guarded;
   switch (u.getOpcode()) {
     case UO_Plus: return "(+" + x + ")";
     case UO_Minus: return "(-" + x + ")";

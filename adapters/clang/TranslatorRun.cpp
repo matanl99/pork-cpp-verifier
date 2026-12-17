@@ -27,8 +27,9 @@ constexpr const char* kCKeywords =
 // check there would fail for results the callee never returns. Pork's own
 // checks become assumptions (PORK_ASSUMED; Eva and the fuzzer define it as an
 // expression, their assume is a statement). The prover's built-in checks
-// (overflow, division, shift) stay: a postcondition whose arithmetic may
-// overflow for an arbitrary result still gives a finding at the call.
+// (overflow, division, shift) cannot be turned into assumptions: the
+// translation guards that arithmetic with assumptions of its own
+// (assumedArith), so the prover's check after them always holds.
 std::string assumedChecks(std::string text) {
   static constexpr std::string_view from = "__CPROVER_assert(", to = "PORK_ASSUMED(";
   for (std::size_t at = text.find(from); at != std::string::npos; at = text.find(from, at + to.size()))
@@ -581,7 +582,7 @@ std::expected<CFunction, std::string> Translator::run() {
     for (const Cond& p : invPost) c += "  __CPROVER_assume(" + p.text + ");\n";
     for (const Kept& k : kept) c += "  __CPROVER_assume((" + k.text + ") == " + k.name + ");\n";
     if (!posts.empty()) {
-      TRY(post, postText(posts, "pork_result"));
+      TRY(post, postText(posts, "pork_result", true));
       c += "  __CPROVER_assume(" + assumedChecks(post) + ");\n";
     }
     c += fd_.getReturnType()->isVoidType() ? "}\n" : "  return pork_result;\n}\n";

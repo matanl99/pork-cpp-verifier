@@ -681,7 +681,7 @@ Text Translator::vectorCall(const CallExpr& c, const CXXMethodDecl& md, const Ex
 
 // PORK_POST-villkoren som ett C-uttryck, med resultatet som `result`.
 // overrides_ avgör vad parametrarna betyder (ingångsvärden i funktionen).
-Text Translator::postText(const std::vector<const LambdaExpr*>& posts, const std::string& result) {
+Text Translator::postText(const std::vector<const LambdaExpr*>& posts, const std::string& result, bool assumed) {
   std::string all;
   for (const LambdaExpr* le : posts) {
     const CXXMethodDecl* op = le->getCallOperator();
@@ -689,8 +689,10 @@ Text Translator::postText(const std::vector<const LambdaExpr*>& posts, const std
     const Expr* cond = postConditionExpr(*le);
     if (cond == nullptr) return fail("unsupported PORK_POST");
     inContract_ = true;
+    assumedPost_ = assumed;
     auto translated = expr(cond);
     inContract_ = false;
+    assumedPost_ = false;
     TRY(c, std::move(translated));
     all += (all.empty() ? "" : " && ") + std::string("(") + c + ")";
   }

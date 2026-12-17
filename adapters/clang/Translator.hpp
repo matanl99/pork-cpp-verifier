@@ -523,7 +523,9 @@ class Translator {
   // SLV-147: std::inplace_vector: its capacity checked before the sequence model.
   Text inplaceCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first,
                    const ClassTemplateSpecializationDecl& spec, std::uint64_t cap);
-  Text postText(const std::vector<const LambdaExpr*>& posts, const std::string& result);
+  // assumed: the text for the contract version, where the caller assumes it
+  // (SLV-18): its arithmetic is guarded by assumptions (assumedArith).
+  Text postText(const std::vector<const LambdaExpr*>& posts, const std::string& result, bool assumed = false);
   Text variantStruct(const ClassTemplateSpecializationDecl& spec);
   std::expected<std::size_t, std::string> altIndex(const ClassTemplateSpecializationDecl& spec, QualType t);
   Text variantOf(const ClassTemplateSpecializationDecl& spec, std::size_t k, const std::string& value);
@@ -732,6 +734,8 @@ class Translator {
   Text unary(const UnaryOperator& u);
   Text narrowIncrement(const UnaryOperator& u, QualType t, const std::string& x);
   std::optional<Text> signedShiftLeft(const BinaryOperator& b, const std::string& l, const std::string& r);
+  std::optional<Text> assumedArith(const BinaryOperator& b, const std::string& l, const std::string& r);
+  std::optional<Text> assumedNegation(const UnaryOperator& u, const std::string& x);
   static bool effectFree(const Expr* e);
   std::optional<Text> narrowCompound(const CompoundAssignOperator& ca, const std::string& l, const std::string& r);
   void byteDecls();
@@ -1066,6 +1070,7 @@ class Translator {
 
    // assert av eftervillkoret vid return (tomt = inget)
   bool inContract_ = false;
+  bool assumedPost_ = false;  // translating a postcondition that a caller assumes (SLV-18)
 
   // översätter PRE/POST: anrop noteras i contractCallees
   std::set<std::string> types_;
