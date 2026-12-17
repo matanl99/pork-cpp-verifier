@@ -99,7 +99,10 @@ of the function`), and use_count, expired and lock on a std::shared_ptr or
 std::weak_ptr, which read the count that every owner shares (`auto q = p;
 if (b) q.reset(); return p.use_count();`: `not computed: call of
 'std::shared_ptr::use_count' reads the count of owners, which other
-owners change`).
+owners change`), and so does a std::shared_ptr built from a std::weak_ptr,
+which throws std::bad_weak_ptr when no owner is left (`std::shared_ptr<int>
+q(w);`: `not computed: construction of 'std::shared_ptr' from a
+'std::weak_ptr' reads the count of owners, which other owners change`).
 
 These are not reasons, since pork knows enough to compute the flow:
 `o->f` on a std::optional (like `(*o).f`); `push_back(std::move(v))` with a

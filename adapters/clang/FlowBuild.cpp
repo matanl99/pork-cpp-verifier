@@ -1075,6 +1075,15 @@ class Builder {
     if (isa<CXXThisExpr>(e)) return {FlowValue::read("this")};
     if (const auto* c = dyn_cast<CallExpr>(e)) return call(c);
     if (const auto* c = dyn_cast<CXXConstructExpr>(e)) {
+      // [util.smartptr.shared.const]: a std::shared_ptr built from a
+      // std::weak_ptr throws std::bad_weak_ptr when the observed object has
+      // no owner left, which the control block says and other owners
+      // change: as for lock(), the flow does not follow it (BRZ-3).
+      if (sharedFromWeak(*c)) {
+        fail("construction of 'std::shared_ptr' from a 'std::weak_ptr' reads the count of owners, which other "
+             "owners change");
+        return {};
+      }
       FlowValues v;
       std::vector<FlowValues> each;
       for (unsigned i = 0; i < c->getNumArgs(); ++i) {
@@ -1658,6 +1667,22 @@ class Builder {
     if (auto p = place(e)) return p;
     if (const Expr* s = returnedStream(e)) return streamPlace(s);
     return std::nullopt;
+  }
+
+  // std::shared_ptr's constructor from a std::weak_ptr (also libstdc++'s
+  // __shared_ptr from __weak_ptr).
+  static bool sharedFromWeak(const CXXConstructExpr& c) {
+    auto stdClassNamed = [](const CXXRecordDecl* r, llvm::StringRef name) {
+      if (r == nullptr || !r->isInStdNamespace() || r->getIdentifier() == nullptr) return false;
+      llvm::StringRef n = r->getName();
+      n.consume_front("__");
+      return n == name;
+    };
+    const CXXConstructorDecl* ctor = c.getConstructor();
+    if (!stdClassNamed(ctor->getParent(), "shared_ptr")) return false;
+    return std::ranges::any_of(ctor->parameters(), [&](const ParmVarDecl* p) {
+      return stdClassNamed(p->getType().getNonReferenceType()->getAsCXXRecordDecl(), "weak_ptr");
+    });
   }
 
   // The call's name as the standard gives it (`std::weak_ptr::expired`),
