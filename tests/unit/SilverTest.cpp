@@ -1,5 +1,7 @@
 #include "Silver.hpp"
 
+#include "Reasons.hpp"
+
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -1185,4 +1187,91 @@ TEST(Silver, CalleesUnrolledIsTheUnrolledProofWithoutRootLoops) {
     if (p.find("<entry a>") != std::string::npos) mine.push_back(p);
   ASSERT_EQ(mine.size(), 2u);
   EXPECT_TRUE(mine[1].starts_with("#define PORK_CALLEES_UNROLLED 1\n")) << mine[1];
+}
+
+namespace {
+
+// SLV-150: a prover that gives no answer and lists the program's checks.
+class ListingProver : public pork::IProver {
+ public:
+  pork::ProofResult answer = std::unexpected(pork::ProverError{"cbmc timed out after 10 s", true});
+  std::optional<std::vector<pork::ProgramCheck>> listed = std::vector<pork::ProgramCheck>{
+      {"overflow", "arithmetic overflow on signed + in a + b", 7, "c_a"},
+      {"index", "array 'a' upper bound", 5, "c_a__entry"},
+      {"overflow", "arithmetic overflow on signed * in a * b", 9, "c_a"},
+      {"division by zero", "division by zero in x / y", 3, "c_b"}};
+  std::vector<std::string> asked;
+  std::string configuration() const override { return "listing"; }
+  pork::ProofResult prove(const std::string&) override { return answer; }
+  std::optional<std::vector<pork::ProgramCheck>> checks(const std::string& program) override {
+    asked.push_back(program);
+    return listed;
+  }
+};
+
+std::map<std::string, Verdict> runListing(ListingProver& prover, std::initializer_list<FunctionFacts> fs) {
+  FactsMap facts;
+  std::map<std::string, Verdict> verdicts;
+  for (const auto& f : fs) {
+    facts.emplace(f.usr, f);
+    verdicts.emplace(f.usr, Verdict::stone());
+  }
+  pork::silver(facts, verdicts, prover);
+  return verdicts;
+}
+
+}  // namespace
+
+// SLV-150: no answer: the checks of the function's own code (its body and
+// its entry), one per kind with its lines, in the order of their first line.
+TEST(Silver, NoAnswerListsTheChecksOfTheFunctionsOwnCode) {
+  ListingProver prover;
+  auto verdicts = runListing(prover, {fn("a")});
+  const Verdict& v = verdicts.at("usr:a");
+  EXPECT_EQ(pork::notSilverKind(v.reason), "no answer");
+  EXPECT_EQ(v.unchecked, (std::vector<std::string>{"index (line 5)", "overflow (lines 7, 9)"}));
+  EXPECT_EQ(prover.asked, (std::vector<std::string>{"<type T><type a><proto a><def a><entry a>"}));
+}
+
+// SLV-150: a prover that cannot list the checks, and a function that is not
+// translated, leave them unknown.
+TEST(Silver, UncheckedIsUnknownWithoutAList) {
+  ListingProver prover;
+  prover.listed = std::nullopt;
+  FunctionFacts b = fn("b");
+  b.c = std::unexpected(std::string("pointer comparison"));
+  auto verdicts = runListing(prover, {fn("a"), b});
+  EXPECT_EQ(verdicts.at("usr:a").unchecked, (std::vector<std::string>{"unknown"}));
+  EXPECT_EQ(pork::notSilverKind(verdicts.at("usr:b").reason), "not supported");
+  EXPECT_EQ(verdicts.at("usr:b").unchecked, (std::vector<std::string>{"unknown"}));
+}
+
+// SLV-150: a finding is an answer, and a proof is one: nothing to list.
+TEST(Silver, AnAnswerListsNothing) {
+  ListingProver prover;
+  prover.answer = std::vector<ProofFailure>{{"overflow in a + b", "/src/x.cpp", 7, ""}};
+  auto failed = runListing(prover, {fn("a")});
+  EXPECT_TRUE(failed.at("usr:a").unchecked.empty());
+  prover.answer = std::vector<ProofFailure>{};
+  auto proved = runListing(prover, {fn("a")});
+  EXPECT_EQ(proved.at("usr:a").kind, Verdict::Kind::silver);
+  EXPECT_TRUE(proved.at("usr:a").unchecked.empty());
+  EXPECT_TRUE(prover.asked.empty());
+}
+
+// SLV-150: a precondition of a call names the callee; the function's own
+// precondition (asserted in its body for callers, assumed in its proof)
+// and a check about the model are left out.
+TEST(Silver, UncheckedItemsNameTheCalleesPrecondition) {
+  std::vector<pork::ProgramCheck> checks{
+      {"assertion", "precondition of 'f'", 2, "c_f"},
+      {"assertion", "precondition of 'std::span::operator[]': index < size()", 4, "c_f"},
+      {"assertion", pork::loopBoundFailure(64), 3, "c_f"},
+      {"assertion", "integer conversion out of range", 6, "c_f__l1"},
+      {"assertion", "std::map::at throws std::out_of_range: no such key", 8, "c_f"},
+      {"assertion", "assertion 'x > 0'", 9, "c_f"},
+      {"shift", "shift distance too large", 10, "c_fg"}};
+  EXPECT_EQ(pork::uncheckedItems(checks, "c_f", "f"),
+            (std::vector<std::string>{"precondition of 'std::span::operator[]' (line 4)", "conversion (line 6)",
+                                      "exception (line 8)", "assertion (line 9)"}));
 }

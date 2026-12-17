@@ -40,6 +40,9 @@ class CachingProver : public IProver {
   unsigned conflictLimit() const override { return inner_.conflictLimit(); }
   unsigned memoryLimitMB() const override { return inner_.memoryLimitMB(); }
   std::string noteFor(const std::string& program) const override { return inner_.noteFor(program); }
+  std::optional<std::vector<ProgramCheck>> checks(const std::string& program) override {
+    return inner_.checks(program);
+  }
 
   unsigned hits() const { return hits_; }
   unsigned misses() const { return misses_; }

@@ -446,6 +446,10 @@ def run_case(pork, case, files, extra, prover):
             if sum(summary.get(w, 0) for w in ("stone", "trusted", "not-stone")) != int(sm.group(1)):
                 errors.append(f"summary does not add up: {line}")
             continue
+        # SLV-150: what a function without a proof of its own left unchecked,
+        # under its verdict line: no verdict.
+        if line.startswith(("  unchecked: ", "  unchecked beyond the model: ")):
+            continue
         m = OUTPUT.match(line)
         if not m:
             errors.append(f"unparsable output: {line}")

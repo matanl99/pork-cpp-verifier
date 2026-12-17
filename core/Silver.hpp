@@ -7,6 +7,7 @@
 #include <functional>
 #include <map>
 #include <string>
+#include <vector>
 
 namespace pork {
 
@@ -24,6 +25,14 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
             unsigned jobs = 1, const std::function<bool(const FunctionFacts&)>& wanted = {},
             const std::function<bool(const FunctionFacts&)>& chosen = {},
             const std::function<void(std::size_t done, std::size_t total)>& progress = {});
+
+// SLV-150: the items of an `unchecked:` line from the checks of a proof
+// program, those of the C function `function` (the one proved, named `name`
+// in C++, whose own precondition is left out): one per kind, with its
+// lines, in the order of their first line (`index (line 4)`, `overflow
+// (lines 5, 9)`, `precondition of 'std::span::operator[]' (line 4)`).
+std::vector<std::string> uncheckedItems(const std::vector<ProgramCheck>& checks, const std::string& function,
+                                        const std::string& name);
 
 // --flow-oracle (docs/bronze.md, steg 3): försöker motbevisa det härledda
 // flödet för Silver-funktioner. För varje del av en utdata körs funktionen två

@@ -266,6 +266,13 @@ stderr, whenever a function is Stone: `pork: stone checks lifetimes, loans
 and ownership, not values: index bounds, overflow, division by zero and
 other run-time errors are checked by --silver` (STN-198). `--summary=no`
 leaves that line in place.
+A function that Silver gave no answer for, or whose proof stopped at a
+bound of the model or at a form that is not translated, has a line under
+its verdict with the checks of its own code that are not done, as the
+prover lists them before it proves anything: `unchecked: precondition of
+'std::span::operator[]' (lines 6, 7), overflow (line 9)`, `unchecked
+beyond the model: …` after a bound, `unchecked: unknown` when there is no
+program to list them from (SLV-150).
 
 On a terminal pork shows how far it has come on one line of stderr
 (`pork: [3/9] files analysed, last src/a.cpp`, then the Silver proofs:

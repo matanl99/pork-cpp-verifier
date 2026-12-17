@@ -49,6 +49,9 @@ class WithEvaProver : public IProver {
   unsigned conflictLimit() const override { return other_.conflictLimit(); }
   unsigned memoryLimitMB() const override { return other_.memoryLimitMB(); }
   std::string noteFor(const std::string& program) const override { return other_.noteFor(program); }
+  std::optional<std::vector<ProgramCheck>> checks(const std::string& program) override {
+    return other_.checks(program);
+  }
 
   unsigned evaRuns() const { return evaRuns_; }          // program som Eva fick
   unsigned provedByEva() const { return provedByEva_; }  // där Evas bevis blev svaret

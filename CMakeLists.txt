@@ -341,6 +341,10 @@ add_test(NAME silver_findings
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_silver_findings.py
           $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/silver_findings)
 set_tests_properties(silver_findings PROPERTIES LABELS silver)
+add_test(NAME silver_unchecked
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_silver_unchecked.py
+          $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/silver_unchecked)
+set_tests_properties(silver_unchecked PROPERTIES LABELS silver)
 # --color: färg bara på en terminal, per ström, NO_COLOR, never/always (pty).
 add_test(NAME color
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_color.py

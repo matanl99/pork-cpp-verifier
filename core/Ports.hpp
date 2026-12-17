@@ -107,6 +107,20 @@ struct ProofFailure {
   bool operator==(const ProofFailure&) const = default;
 };
 
+// SLV-150: one check of a proof program, as the prover sees it before it
+// proves anything: what it is about ("index", "overflow", "division by zero",
+// "shift", "pointer", "conversion", "NaN", or "assertion" for a check the
+// translation wrote, with its text), where it is in the C++ source and the C
+// function it is in.
+struct ProgramCheck {
+  std::string kind;
+  std::string description;
+  unsigned line = 0;
+  std::string function;
+
+  bool operator==(const ProgramCheck&) const = default;
+};
+
 // Bevisaren kunde inte svara. En timeout är ett svar om programmet ("för
 // svårt med den här tidsgränsen") och får sparas; övriga fel (cbmc saknas,
 // kraschade) gäller körningen.
@@ -174,6 +188,14 @@ class IProver {
   virtual std::string noteFor(const std::string& program) const {
     (void)program;
     return {};
+  }
+
+  // SLV-150: the checks the program holds, without proving any of them, for
+  // a function the prover gave no answer for. nullopt: this prover cannot
+  // list them.
+  virtual std::optional<std::vector<ProgramCheck>> checks(const std::string& program) {
+    (void)program;
+    return std::nullopt;
   }
 };
 

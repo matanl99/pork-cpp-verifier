@@ -430,3 +430,33 @@ TEST(CbmcProverPlain, NoResultsIsNoAnswer) {
   ASSERT_FALSE(usage);
   EXPECT_NE(usage.error().message.find("no such file"), std::string::npos);
 }
+
+// SLV-150: cbmc's --show-properties --json-ui in the report's words, with
+// the line in the C++ source and the C function; an unwinding assertion
+// (about the model) is left out.
+TEST(CbmcProver, ChecksFromTheListOfProperties) {
+  const char* json = R"([{"program": "CBMC 6.11.0"},
+    {"properties": [
+      {"name": "f.array_bounds.1", "class": "array bounds", "description": "array 'a' upper bound",
+       "sourceLocation": {"file": "a.cpp", "line": "4", "function": "f"}},
+      {"name": "f.overflow.1", "class": "overflow", "description": "arithmetic overflow on signed + in x + 1",
+       "sourceLocation": {"file": "a.cpp", "line": "5", "function": "f"}},
+      {"name": "f.overflow.2", "class": "overflow", "description": "arithmetic overflow on signed type conversion",
+       "sourceLocation": {"file": "a.cpp", "line": "6", "function": "f__entry"}},
+      {"name": "f.division-by-zero.1", "class": "division-by-zero", "description": "division by zero in a / b",
+       "sourceLocation": {"file": "a.cpp", "line": "7", "function": "f"}},
+      {"name": "f.pointer_dereference.1", "class": "pointer dereference", "description": "dereference failure",
+       "sourceLocation": {"file": "a.cpp", "line": "8", "function": "f"}},
+      {"name": "f.assertion.1", "class": "assertion", "description": "precondition of 'g'",
+       "sourceLocation": {"file": "a.cpp", "line": "9", "function": "f"}},
+      {"name": "f.unwind.0", "class": "unwind", "description": "unwinding assertion loop 0",
+       "sourceLocation": {"file": "a.cpp", "line": "10", "function": "f"}}]}])";
+  EXPECT_EQ(pork::CbmcProver::parseChecks(json),
+            (std::vector<pork::ProgramCheck>{{"index", "array 'a' upper bound", 4, "f"},
+                                             {"overflow", "arithmetic overflow on signed + in x + 1", 5, "f"},
+                                             {"conversion", "arithmetic overflow on signed type conversion", 6, "f__entry"},
+                                             {"division by zero", "division by zero in a / b", 7, "f"},
+                                             {"pointer", "dereference failure", 8, "f"},
+                                             {"assertion", "precondition of 'g'", 9, "f"}}));
+  EXPECT_TRUE(pork::CbmcProver::parseChecks("not json").empty());
+}

@@ -262,6 +262,12 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
     else out_ << "ok";
     out_ << (f.rulesRejected ? "; local: rejected\n" : "; local: ok\n");
   }
+  if (!v.unchecked.empty()) {
+    // SLV-150: what Silver did not check, beyond the model or at all.
+    out_ << (notSilverKind(v.reason) == "model limit" ? "  unchecked beyond the model: " : "  unchecked: ");
+    for (std::size_t i = 0; i < v.unchecked.size(); ++i) out_ << (i == 0 ? "" : ", ") << v.unchecked[i];
+    out_ << '\n';
+  }
   if (allFindings_ && v.kind == Verdict::Kind::stone)
     for (const std::string& line : v.findings) out_ << "  finding: " << line << '\n';
   for (const std::string& line : v.flow) out_ << "  flow: " << line << '\n';

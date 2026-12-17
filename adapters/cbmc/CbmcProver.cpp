@@ -290,6 +290,77 @@ ProofResult CbmcProver::prove(const std::string& program) {
   return std::move(second.result);
 }
 
+// SLV-150: cbmc's classes of checks, in the words of the report. A class not
+// named here (an unwinding assertion, which is about the model) is left out.
+std::vector<ProgramCheck> CbmcProver::parseChecks(std::string_view json) {
+  std::vector<ProgramCheck> out;
+  auto parsed = llvm::json::parse(json);
+  if (!parsed) {
+    llvm::consumeError(parsed.takeError());
+    return out;
+  }
+  const auto* messages = parsed->getAsArray();
+  if (messages == nullptr) return out;
+  for (const auto& m : *messages) {
+    const auto* message = m.getAsObject();
+    const auto* properties = message != nullptr ? message->getArray("properties") : nullptr;
+    if (properties == nullptr) continue;
+    for (const auto& entry : *properties) {
+      const auto* property = entry.getAsObject();
+      if (property == nullptr) continue;
+      std::string cls = str(*property, "class");
+      std::string description = str(*property, "description");
+      std::string kind;
+      if (cls == "array bounds") kind = "index";
+      else if (cls == "pointer dereference" || cls == "pointer" || cls == "pointer arithmetic") kind = "pointer";
+      else if (cls == "overflow") kind = description.find("type conversion") != std::string::npos ? "conversion" : "overflow";
+      else if (cls == "division-by-zero") kind = "division by zero";
+      else if (cls == "undefined-shift") kind = "shift";
+      else if (cls == "NaN") kind = "NaN";
+      else if (cls == "assertion") kind = "assertion";
+      else continue;
+      ProgramCheck c{kind, description, 0, {}};
+      if (const auto* location = property->getObject("sourceLocation")) {
+        llvm::StringRef line(str(*location, "line"));
+        if (line.getAsInteger(10, c.line)) c.line = 0;
+        c.function = str(*location, "function");
+      }
+      out.push_back(std::move(c));
+    }
+  }
+  return out;
+}
+
+std::optional<std::vector<ProgramCheck>> CbmcProver::checks(const std::string& program) {
+  auto cbmc = llvm::sys::findProgramByName(options_.cbmc);
+  if (!cbmc) return std::nullopt;
+  TempFile source, output;
+  if (!process::writeProgram(source, program, "", count_)) return std::nullopt;
+  if (!process::makeTemp(output, "json")) return std::nullopt;
+  std::string sourcePath = source.path.str().str();
+  std::vector<llvm::StringRef> args{*cbmc, sourcePath};
+  for (const auto& c : options_.contracts) args.push_back(c);
+  for (const auto& d : options_.includeDirs) {
+    args.push_back("-I");
+    args.push_back(d);
+  }
+  for (const char* a : kFlags) {
+    std::string_view flag(a);
+    if (flag == "--unwinding-assertions" || flag == "--unwind") continue;
+    args.push_back(a);
+  }
+  if (options_.strict) args.push_back("--unsigned-overflow-check");
+  args.push_back("--show-properties");
+  std::optional<llvm::StringRef> redirects[] = {std::nullopt, llvm::StringRef(output.path), std::nullopt};
+  // Listing the checks proves nothing: it takes as long as reading the
+  // program, far within the proof's limits.
+  auto run = process::run("cbmc", *cbmc, args, redirects, {options_.timeoutSeconds, options_.memoryLimitMB});
+  if (!run || *run != 0) return std::nullopt;
+  auto buf = llvm::MemoryBuffer::getFile(output.path);
+  if (!buf) return std::nullopt;
+  return parseChecks((*buf)->getBuffer());
+}
+
 // SLV-144: cbmc splits a pointer into an object number and an offset, with
 // 8 bits for the object number unless told otherwise. A loop unrolled many
 // rounds that takes the address of a local in every round (a memcpy into a

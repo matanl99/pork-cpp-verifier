@@ -2052,6 +2052,33 @@ The proof of a contract or a comparator (`does not satisfy the contract of
 levels, stderr shall count them, in that order, those with none left out:
 `pork: silver: 5 not silver: 2 errors, 1 model limit, 2 no answer`.
 
+SLV-150  What a function without a proof of its own left unchecked  [test: Silver.NoAnswerListsTheChecksOfTheFunctionsOwnCode, Silver.UncheckedIsUnknownWithoutAList, Silver.AnAnswerListsNothing, Silver.UncheckedItemsNameTheCalleesPrecondition, TextReport.UncheckedUnderTheVerdict, CbmcProver.ChecksFromTheListOfProperties, silver_unchecked]
+A function that is not silver as `no answer`, `model limit` or `not
+supported` (SLV-149) got no proof of its own, so the checks of its code
+are not done (STN-198 names what Stone leaves to Silver). Under its verdict
+line the report shall name them, one item per kind with its lines, in the
+order of their first line:
+
+  a.cpp:18:5: scramble: stone: not silver (no answer): prover failed: cbmc timed out after 1 s ...
+    unchecked: precondition of 'std::span::operator[]' (lines 21, 22), pointer (line 21), overflow (lines 24, 25)
+
+The list is the checks of the function's own proof program as the prover
+lists them before it proves anything (cbmc --show-properties), those in
+the function's own code: an index, an overflow, a division by zero, a
+shift, a pointer, a conversion, a NaN, the precondition of a call (named
+by its callee), an exception that a call may throw, and `assertion` for
+another check of the translation. The function's own precondition (its
+proof assumes it) and the checks about the model (a loop bound, SLV-104)
+are left out; called functions have verdicts of their own. After a bound
+of the model the checks were done within the model only, and the line
+says `unchecked beyond the model:`. Without a proof program (the function
+or one it calls is not translated) or without a prover that can list the
+checks, the line is `unchecked: unknown`. A function with a finding
+(`error`, `contradiction`) or one that relies on a callee (`callee`) has
+no line, nor one not proved in this run by choice (SLV-100). The line is
+indented, so a script that reads the verdict lines does not take it for a
+verdict.
+
 SLV-144  Room for more objects in the proof
 cbmc splits a pointer into an object number and an offset, and by default
 leaves room for 256 objects. A loop that the prover unrolls many rounds and

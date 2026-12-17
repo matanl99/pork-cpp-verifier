@@ -80,6 +80,10 @@ class CbmcProver : public IProver {
   unsigned memoryLimitMB() const override { return options_.memoryLimitMB; }
   unsigned huntRounds() const { return options_.hunt; }
   std::string noteFor(const std::string& program) const override;
+  std::optional<std::vector<ProgramCheck>> checks(const std::string& program) override;
+
+  // SLV-150: the checks in cbmc's `--show-properties --json-ui` output.
+  static std::vector<ProgramCheck> parseChecks(std::string_view json);
 
   // cbmc:s JSON-svar (utan spår om inte counterexample) och slutkod. `reach`:
   // ett nåbarhetsprogram (SLV-52), där ett svar som slutar vid

@@ -212,7 +212,8 @@ accident (provable_code.md, section 14).
   preconditions of std calls are left to Silver. A run without `--silver`
   says so on its last line on stderr (STN-198). A function that is
   `stone: not silver (no answer)`, `(model limit)` or `(not supported)` has
-  had none of those checks.
+  had none of those checks, and a line under its verdict names them
+  (`unchecked: index (line 5), overflow (line 7)`, SLV-150).
 - **Bronze:** the declared data flow holds.
 - **Silver:** no run-time errors (overflow, out-of-bounds access, division
   by zero, broken contracts) for inputs that meet the preconditions, under

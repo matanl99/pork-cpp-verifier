@@ -59,6 +59,23 @@ TEST(TextReport, AllFindingsUnderTheVerdictOnlyWhenAsked) {
             "  finding: x.cpp:8: division by zero in a / b\n");
 }
 
+// SLV-150: the checks a function without a proof of its own left undone, on
+// a line under its verdict; beyond the model when it reached a bound.
+TEST(TextReport, UncheckedUnderTheVerdict) {
+  auto v = pork::Verdict::stone();
+  v.reason = "prover failed: cbmc timed out after 10 s";
+  v.unchecked = {"index (line 5)", "overflow (lines 7, 9)"};
+  EXPECT_EQ(functionLine(v).out,
+            "a.cpp:3:5: ns::f: stone: not silver (no answer): prover failed: cbmc timed out after 10 s [HLP-TIMEOUT-1]\n"
+            "  unchecked: index (line 5), overflow (lines 7, 9)\n");
+  v.reason = "loop may need more than 64 iterations (raise --unwind) at x.cpp:7";
+  v.unchecked = {"overflow (line 7)"};
+  EXPECT_EQ(functionLine(v).out,
+            "a.cpp:3:5: ns::f: stone: not silver (model limit): loop may need more than 64 iterations (raise "
+            "--unwind) at x.cpp:7\n"
+            "  unchecked beyond the model: overflow (line 7)\n");
+}
+
 TEST(TextReport, Trusted) {
   EXPECT_EQ(functionLine(pork::Verdict::trust()).out, "a.cpp:3:5: ns::f: trusted\n");
 }

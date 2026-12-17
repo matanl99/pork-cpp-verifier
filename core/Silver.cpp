@@ -1,8 +1,11 @@
 #include "Silver.hpp"
 
+#include "Reasons.hpp"
+
 #include <algorithm>
 #include <cctype>
 #include <atomic>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -1311,6 +1314,80 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
   for (const Job& job : work)
     if (job.verdict->reason.find("return_value_") != std::string::npos)
       for (const auto& [c, cxx] : calls) replaceWord(job.verdict->reason, c, cxx);
+
+  // SLV-150: a function that got no proof of its own (no answer, a bound of
+  // the model, a form that is not translated) names the checks of its own
+  // code that are not done, as the prover lists them in its proof program:
+  // `unknown` without a program.
+  std::map<const Verdict*, const Job*> jobOfVerdict;
+  for (const Job& job : work) jobOfVerdict.emplace(job.verdict, &job);
+  std::vector<std::pair<Verdict*, const Job*>> listed;
+  for (const FunctionFacts* f : todo) {
+    Verdict& v = verdicts.at(f->usr);
+    // SLV-100: not proved here by choice; the run that proves it says.
+    if (v.kind != Verdict::Kind::stone || v.reason.empty() || v.reason == kNotProvedInThisRun) continue;
+    std::string kind = notSilverKind(v.reason);
+    if (kind != "no answer" && kind != "model limit" && kind != "not supported") continue;
+    auto it = jobOfVerdict.find(&v);
+    if (it == jobOfVerdict.end()) v.unchecked = {"unknown"};
+    else listed.emplace_back(&v, it->second);
+  }
+  std::atomic<std::size_t> nextListed{0};
+  auto lister = [&] {
+    for (std::size_t i = nextListed++; i < listed.size(); i = nextListed++) {
+      auto [v, job] = listed[i];
+      auto found = prover.checks(programs[job->proof]);
+      v->unchecked = found ? uncheckedItems(*found, job->parts.front()->name, job->root->name) : std::vector<std::string>{"unknown"};
+    }
+  };
+  {
+    std::vector<std::jthread> threads;
+    for (std::size_t t = 1; t < std::min<std::size_t>(std::max(jobs, 1u), listed.size()); ++t)
+      threads.emplace_back(lister);
+    lister();
+  }
+}
+
+std::vector<std::string> uncheckedItems(const std::vector<ProgramCheck>& checks, const std::string& function,
+                                        const std::string& name) {
+  // In the order of their first line; each kind once, with its lines.
+  std::vector<std::pair<std::string, std::set<unsigned>>> kinds;
+  for (const ProgramCheck& c : checks) {
+    // the function's own code: its body, and the entry and loops the
+    // translation makes of it (`f__entry`, `f__l1`)
+    if (c.function != function && !c.function.starts_with(function + "__")) continue;
+    std::string kind = c.kind;
+    if (kind == "assertion") {
+      if (modelFinding(c.description)) continue;  // where the model ends, not a check of the program
+      constexpr std::string_view pre = "precondition of '";
+      std::size_t end = c.description.starts_with(pre) ? c.description.find('\'', pre.size()) : std::string::npos;
+      if (end != std::string::npos) kind = cxxNames(c.description.substr(0, end + 1));
+      else if (c.description.find("conversion out of range") != std::string::npos) kind = "conversion";
+      else if (c.description.find(" throws ") != std::string::npos) kind = "exception";
+      // its own precondition, which its body checks for its callers and its
+      // proof assumes
+      if (kind == std::string(pre) + name + "'") continue;
+    }
+    auto it = std::ranges::find(kinds, kind, &std::pair<std::string, std::set<unsigned>>::first);
+    if (it == kinds.end()) it = kinds.insert(kinds.end(), {kind, {}});
+    if (c.line != 0) it->second.insert(c.line);
+  }
+  std::ranges::stable_sort(kinds, {}, [](const auto& k) { return k.second.empty() ? 0u : *k.second.begin(); });
+  std::vector<std::string> out;
+  for (const auto& [kind, lines] : kinds) {
+    std::string item = kind;
+    if (!lines.empty()) {
+      item += lines.size() == 1 ? " (line " : " (lines ";
+      bool first = true;
+      for (unsigned l : lines) {
+        item += (first ? "" : ", ") + std::to_string(l);
+        first = false;
+      }
+      item += ")";
+    }
+    out.push_back(std::move(item));
+  }
+  return out;
 }
 
 namespace {

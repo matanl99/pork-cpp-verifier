@@ -604,6 +604,10 @@ struct Verdict {
   // (--vector-bound): the report says `silver (up to N elements)`. 0: the
   // proof covers every input the types allow.
   unsigned sizeBound = 0;
+  // SLV-150: not silver without a proof of its own (no answer, model limit,
+  // not supported): the checks of its code that are not done, as
+  // `index (line 4)`, or `unknown` when there is no program to list them from.
+  std::vector<std::string> unchecked{};
 
   static Verdict stone() { return {}; }
   static Verdict trust() { return {Kind::trusted, {}, {}}; }
