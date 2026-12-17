@@ -1,5 +1,6 @@
 // Checker's rules for expressions, this, uninitialized values, casts, statics, narrow std contracts.
 #include "Checker.hpp"
+#include "Lookup.hpp"
 
 using namespace clang;
 
@@ -785,7 +786,7 @@ const Expr* Checker::accessorObject(const Expr* e) const {
     if (!fc->getArg(0)->isLValue() || !types_.libraryReads(*fd)) return nullptr;
     return fc->getArg(0);
   }
-  if (md == nullptr || !md->isInstance() || object == nullptr) return nullptr;
+  if (md == nullptr || !objectMember(md) || object == nullptr) return nullptr;
   QualType rt = md->getReturnType();
   if (!rt->isLValueReferenceType() && !(md->getOverloadedOperator() == OO_Arrow && rt->isPointerType()) &&
       !isVectorBoolProxyAccessor(*md))  // v[i] på vector<bool>: proxyn räknas som elementet
@@ -1045,7 +1046,7 @@ Reason Checker::declRef(const DeclRefExpr* dr) {
 // vars parametrar alla är sådana (iteratorjämförelser).
 bool Checker::stdLoanOperation(const FunctionDecl& fd) {
   if (!fd.getASTContext().getSourceManager().isInSystemHeader(fd.getLocation())) return false;
-  if (const auto* md = dyn_cast<CXXMethodDecl>(&fd); md != nullptr && md->isInstance())
+  if (const auto* md = dyn_cast<CXXMethodDecl>(&fd); md != nullptr && objectMember(md))
     return TypeRules::isGslPointerRecord(*md->getParent());
   if (fd.getOverloadedOperator() == OO_None || fd.getNumParams() == 0) return false;
   for (const ParmVarDecl* p : fd.parameters()) {

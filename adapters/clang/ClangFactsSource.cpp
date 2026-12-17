@@ -1,5 +1,6 @@
 #include "StdFunction.hpp"
 #include "ClangFactsSource.hpp"
+#include "Lookup.hpp"
 #include "CompositionRoot.hpp"
 
 #include "Assert.hpp"
@@ -1031,7 +1032,7 @@ class Visitor : public DynamicRecursiveASTVisitor {
     // STN-179, STN-180: what the method does with *this is the loan model's.
     const auto* selfMethod = dyn_cast<CXXMethodDecl>(fd);
     SelfUse selfUse = SelfUse::unknown;
-    if (!f.trusted && selfMethod != nullptr && selfMethod->isInstance() &&
+    if (!f.trusted && selfMethod != nullptr && objectMember(selfMethod) &&
         !isa<CXXConstructorDecl, CXXDestructorDecl>(selfMethod))
       selfUse = !loanContext_.writesSelf(*fd)   ? SelfUse::readsOnly
                 : !loanContext_.lendsSelf(*fd) ? SelfUse::writesOnly
@@ -1053,7 +1054,7 @@ class Visitor : public DynamicRecursiveASTVisitor {
     }
     if (!f.trusted) f.paramInit = parameterInitialization(*fd, &loans_.summaries);
     if (!f.trusted) ownerOrigins(*fd, trust_, f);
-    if (const auto* md = dyn_cast<CXXMethodDecl>(fd); md != nullptr && md->isInstance()) classShape(*md, trust_, f);
+    if (const auto* md = dyn_cast<CXXMethodDecl>(fd); md != nullptr && objectMember(md)) classShape(*md, trust_, f);
     if (!f.trusted) {
       // Stone kräver att både reglerna och modellen godkänner (docs/stone_model.md).
       Reason model = loanContext_.check(*fd);

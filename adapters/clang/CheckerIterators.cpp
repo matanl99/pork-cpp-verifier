@@ -1,6 +1,7 @@
 // Checker's rules for positions, iterators, arrays, hidden aliasing, lambdas, visit.
 #include "StdFunction.hpp"
 #include "Checker.hpp"
+#include "Lookup.hpp"
 
 using namespace clang;
 
@@ -775,7 +776,7 @@ std::vector<std::pair<const FunctionDecl*, std::string>> Checker::programCompara
 // std::identity. Nothing when another callable takes part.
 std::optional<std::vector<const FunctionDecl*>> Checker::elementOrdering(const CallExpr& call,
                                                                 const FunctionDecl& callee) const {
-  unsigned first = isa<CXXOperatorCallExpr>(call) && isa<CXXMethodDecl>(callee) ? 1 : 0;
+  unsigned first = objectBeforeParameters(call, callee) ? 1 : 0;
   bool greater = false;
   std::vector<const CXXRecordDecl*> elements;
   bool seen = false;

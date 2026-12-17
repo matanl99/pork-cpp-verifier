@@ -1,5 +1,6 @@
 // Checker's rules for statements, try and throw, constant tables, views, range for, paths and writes, returned references.
 #include "Checker.hpp"
+#include "Lookup.hpp"
 
 using namespace clang;
 
@@ -908,7 +909,7 @@ Reason Checker::viewCallables(const ViewChain& vc) {
       const FunctionDecl* named = nullptr;
       if (const auto* dr = dyn_cast<DeclRefExpr>(bare)) named = dyn_cast<FunctionDecl>(dr->getDecl());
       else named = functionName(bare);
-      if (named != nullptr && !(isa<CXXMethodDecl>(named) && cast<CXXMethodDecl>(named)->isInstance())) {
+      if (named != nullptr && !(isa<CXXMethodDecl>(named) && objectMember(cast<CXXMethodDecl>(named)))) {
         for (const ParmVarDecl* p : named->parameters()) {
           const auto* ref = p->getType()->getAs<LValueReferenceType>();
           if (p->getType()->isRValueReferenceType() || (ref != nullptr && !ref->getPointeeType().isConstQualified()))
@@ -1004,7 +1005,7 @@ Reason Checker::viewArguments(const Expr* e) {
     // only read what the view gives them (a filter_view must not be
     // written through, [range.filter.iterator]).
     // (A niebloid's object, `std::ranges::distance` itself, is no argument.)
-    unsigned first = isa<CXXOperatorCallExpr>(call) && isa<CXXMethodDecl>(callee) ? 1 : 0;
+    unsigned first = objectBeforeParameters(call, callee) ? 1 : 0;
     for (unsigned i = first; i < call->getNumArgs(); ++i)
       if (const Expr* other = call->getArg(i); other != a && !isa<CXXDefaultArgExpr>(other->IgnoreImplicit()) && callable(other) &&
           !readingCallable(other))
@@ -1333,7 +1334,7 @@ std::optional<Path> Checker::pathOf(const Expr* e) const {
     const Expr* object = nullptr;
     if (const auto* mc = dyn_cast<CXXMemberCallExpr>(call)) object = mc->getImplicitObjectArgument();
     else if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(call); oc != nullptr && oc->getNumArgs() > 0 &&
-             isa_and_nonnull<CXXMethodDecl>(f))
+             objectBeforeParameters(oc, f))
       object = oc->getArg(0);
     // STN-76: s[1] med en egen int& operator[]: en väg till hela objektet.
     if (f != nullptr && object != nullptr && (returnsThisChecked(*f) || returnsMemberRefChecked(*f)))

@@ -1,5 +1,6 @@
 // The loan model's checker: statements and elements, emptiness.
 #include "LoanChecker.hpp"
+#include "Lookup.hpp"
 #include "Checker.hpp"
 
 using namespace clang;
@@ -1223,7 +1224,7 @@ LoanChecker::Null LoanChecker::pointerNull(const Expr* e, const State& s, std::v
     // STN-89). En statisk medlemsfunktion är en fri funktion
     // (char_traits::find ger null när tecknet saknas).
     if (emptyArrayPosition(call)) return Null::maybe;
-    if (const auto* m = dyn_cast<CXXMethodDecl>(callee); m != nullptr && m->isInstance()) {
+    if (const auto* m = dyn_cast<CXXMethodDecl>(callee); m != nullptr && objectMember(m)) {
       // data() är null för en tom vektor, vy eller span ([vector.data],
       // [string.view.cons], [span.cons]); en sträng har alltid sin NUL
       // ([string.accessors]). Raderna med resultNullIfEmpty följer

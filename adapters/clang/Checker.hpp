@@ -612,6 +612,13 @@ class Checker {
         if (types_.context().getAsConstantArrayType(c->getSubExpr()->getType()))
           return std::string("unsupported cast: ") + c->getCastKindName() + kArrayFormsHint;
         return std::string("unsupported cast: ") + c->getCastKindName();
+      case CK_BaseToDerived:
+        // STN-7: `static_cast<const D&>(*this)` (CRTP): C++23 gives the
+        // derived object without a cast, `this const auto& self`.
+        if (const auto* u = dyn_cast<UnaryOperator>(c->getSubExpr()->IgnoreParenImpCasts());
+            u != nullptr && u->getOpcode() == UO_Deref && isa<CXXThisExpr>(u->getSubExpr()->IgnoreParenImpCasts()))
+          return std::string("unsupported cast: BaseToDerived of *this (a derived class through its base, as in CRTP)");
+        return std::string("unsupported cast: ") + c->getCastKindName();
       default:
         return std::string("unsupported cast: ") + c->getCastKindName();
     }

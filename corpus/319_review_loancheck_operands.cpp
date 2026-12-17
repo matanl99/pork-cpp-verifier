@@ -28,8 +28,8 @@ void distinct(int& x, int& y) {
 
 // LC1: en explicit objektparameter förskjuter inte argumenten.
 struct E {
-  // rules: STN-164
-  // expect: not-stone: explicit object member function (not supported yet)
+  // rules: STN-164, STN-7
+  // expect: stone: assuming
   void operator()(this E& self, std::optional<int>& o) { o.reset(); }
 };
 // rules: STN-164

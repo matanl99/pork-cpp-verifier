@@ -230,7 +230,7 @@ void LoanChecker::afterStmt(const Stmt* st, State& s) {
   if (const auto* mc = dyn_cast<CXXMemberCallExpr>(st)) {
     operands(mc->getMethodDecl(), mc->getImplicitObjectArgument(), {mc->getArgs(), mc->getNumArgs()});
   } else if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(st); oc != nullptr && oc->getNumArgs() > 0 &&
-                                                                 isa_and_nonnull<CXXMethodDecl>(oc->getDirectCallee())) {
+                                                                 objectBeforeParameters(oc, oc->getDirectCallee())) {
     operands(oc->getDirectCallee(), oc->getArg(0), {oc->getArgs() + 1, oc->getNumArgs() - 1});
   } else if (const auto* c = dyn_cast<CallExpr>(st)) {
     operands(c->getDirectCallee(), nullptr, {c->getArgs(), c->getNumArgs()});

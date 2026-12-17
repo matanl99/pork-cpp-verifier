@@ -1,5 +1,6 @@
 // Checker's rules for effects and their order, declarations, bindings.
 #include "Checker.hpp"
+#include "Lookup.hpp"
 
 using namespace clang;
 
@@ -353,7 +354,7 @@ Reason Checker::effectAllowed(const Expr* e, bool assignValue) {
 // pekare till icke-const, variadiskt, eller ingen känd funktion.
 bool Checker::mayHaveEffect(const FunctionDecl* fd) {
   if (fd == nullptr || fd->isVariadic()) return true;
-  if (const auto* md = dyn_cast<CXXMethodDecl>(fd); md != nullptr && md->isInstance() &&
+  if (const auto* md = dyn_cast<CXXMethodDecl>(fd); md != nullptr && objectMember(md) &&
                                                      (!md->isConst() || md->isVirtual()))
     return true;
   for (const ParmVarDecl* p : fd->parameters()) {
@@ -376,7 +377,7 @@ bool Checker::accessorCall(const FunctionDecl* fd) const {
   if (fd == nullptr || fd->isVariadic()) return false;
   if (!fd->getASTContext().getSourceManager().isInSystemHeader(fd->getLocation())) return false;
   if (const auto* md = dyn_cast<CXXMethodDecl>(fd)) {
-    if (!md->isInstance() || md->isVirtual()) return false;
+    if (!objectMember(md) || md->isVirtual()) return false;
     // [range.access]: std::ranges::begin(r), end, cbegin, cend
     // (customization point objects) give an iterator into r, as
     // std::begin(r) (std.txt `free begin ...: access`).
@@ -453,7 +454,7 @@ bool Checker::argumentReachesPort(const CallExpr& c) {
   const Expr* object = nullptr;
   if (const auto* mc = dyn_cast<CXXMemberCallExpr>(&c)) object = mc->getImplicitObjectArgument();
   if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(&c); oc != nullptr && oc->getNumArgs() > 0 &&
-                                                           isa_and_nonnull<CXXMethodDecl>(oc->getDirectCallee()))
+                                                           objectBeforeParameters(oc, oc->getDirectCallee()))
     object = oc->getArg(0);
   auto reaches = [&](const Expr* a) {
     return a != nullptr && !isTemporary(a) && moveArg(a) == nullptr && !ownPolymorphic(a) &&

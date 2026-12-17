@@ -1,5 +1,6 @@
 // The translation to C: the harness, run, the flow oracle, C types, arrays, associative containers.
 #include "Translator.hpp"
+#include "Lookup.hpp"
 
 using namespace clang;
 
@@ -23,7 +24,7 @@ constexpr const char* kCKeywords =
 std::string Translator::orderHarness(const std::string& harness, const std::vector<std::size_t>& starts,
                          const std::vector<std::string>& harnessArgs) {
   const auto* md = dyn_cast<CXXMethodDecl>(&fd_);
-  if ((md != nullptr && md->isInstance()) || contractOf_ != nullptr || fd_.getNumParams() != 2 ||
+  if ((md != nullptr && objectMember(md)) || contractOf_ != nullptr || fd_.getNumParams() != 2 ||
       starts.size() != 2 || harnessArgs.size() != 2 || !fd_.getReturnType()->isBooleanType())
     return "";
   QualType a = fd_.getParamDecl(0)->getType().getNonReferenceType().getCanonicalType().getUnqualifiedType();
@@ -93,7 +94,7 @@ std::expected<CFunction, std::string> Translator::run() {
   std::vector<std::string> harnessArgs;
   std::string harness;
   std::string traceInputs;
-  if (const auto* md = dyn_cast<CXXMethodDecl>(&fd_); md != nullptr && md->isInstance()) {
+  if (const auto* md = dyn_cast<CXXMethodDecl>(&fd_); md != nullptr && objectMember(md)) {
     TRY(t, cType(ctx_.getCanonicalTagType(md->getParent())));
     self_ = !md->isConst() ? Self::pointer : constSelfPointer(*md) ? Self::constPointer : Self::value;
     add(t + (selfIsPointer() ? " *self" : " self"));
@@ -318,7 +319,7 @@ std::expected<CFunction, std::string> Translator::run() {
                  {lineOf(fd_.getLocation()), call, "invariant of '" + type + "' on entry to '" + displayName(fd_) + "'"});
     if (after) invPost.push_back({"", call, "invariant of '" + type + "' on exit from '" + displayName(fd_) + "'"});
   };
-  if (const auto* md = dyn_cast<CXXMethodDecl>(&fd_); md != nullptr && md->isInstance())
+  if (const auto* md = dyn_cast<CXXMethodDecl>(&fd_); md != nullptr && objectMember(md))
     // SLV-93: en destruktor avslutar objektets livstid: invarianten gäller
     // vid ingången men behöver inte återställas.
     invariant(ctx_.getCanonicalTagType(md->getParent()), selfIsPointer() ? "*self" : "self", ctor == nullptr,
@@ -762,7 +763,7 @@ void Translator::buildOracle(const std::string& harness, const std::vector<std::
   }
   FlowOracleHarness h;
   std::size_t arg = 0;
-  if (const auto* md = dyn_cast<CXXMethodDecl>(&fd_); md != nullptr && md->isInstance()) {
+  if (const auto* md = dyn_cast<CXXMethodDecl>(&fd_); md != nullptr && objectMember(md)) {
     if (isa<CXXConstructorDecl>(md)) {
       out_.oracleWhy = "constructor";
       return;
@@ -1201,7 +1202,7 @@ const CXXMethodDecl* Translator::keyHashOperator(const ClassTemplateSpecializati
 // `args`, a free function (or friend) on `args`.
 Text Translator::keyMethodCall(const FunctionDecl& fd, const std::string& self, const std::vector<std::string>& args) {
   const auto* md = dyn_cast<CXXMethodDecl>(&fd);
-  if ((md != nullptr && (!md->isInstance() || !md->isConst())) || fd.getNumParams() != args.size() ||
+  if ((md != nullptr && (!objectMember(md) || !md->isConst())) || fd.getNumParams() != args.size() ||
       isTrustedCallee(fd, sm_) || fd.isVariadic())
     return fail("'" + displayName(fd) + "' (not translated yet)");
   if (!fd.isDefined()) return fail("'" + displayName(fd) + "' without a definition here (not translated yet)");

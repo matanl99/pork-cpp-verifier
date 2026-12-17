@@ -4,6 +4,7 @@
 #pragma once
 
 #include "CTranslate.hpp"
+#include "Lookup.hpp"
 #include "CStdTypes.hpp"
 #include "Memset.hpp"
 #include "ArrayPositions.hpp"
@@ -109,7 +110,7 @@ class InputReads : public DynamicRecursiveASTVisitor {
       const FunctionDecl* def = nullptr;
       if (!fd->hasBody(def)) def = fd->getDefinition();
       if (def == nullptr || !done_.insert(def->getCanonicalDecl()).second) continue;
-      if (const auto* md = dyn_cast<CXXMethodDecl>(def); md != nullptr && md->isInstance())
+      if (const auto* md = dyn_cast<CXXMethodDecl>(def); md != nullptr && objectMember(md))
         invariantsOf(def->getASTContext().getCanonicalTagType(md->getParent()));
       for (const ParmVarDecl* p : def->parameters()) invariantsOf(p->getType());
       invariantsOf(def->getReturnType());

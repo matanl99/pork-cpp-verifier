@@ -1,6 +1,7 @@
 // The loan model's checker: expressions, operands, the results of calls.
 #include "StdFunction.hpp"
 #include "LoanChecker.hpp"
+#include "Lookup.hpp"
 
 using namespace clang;
 
@@ -656,7 +657,7 @@ std::vector<LoanChecker::Operand> LoanChecker::operands(const CallExpr* c, const
     // LC1 (granskning 2026-12-04): `this E& self` är parameter 0 och
     // objektet argument 0: argument och parametrar i samma ordning.
   } else if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(c);
-             oc != nullptr && isa_and_nonnull<CXXMethodDecl>(fd) && cast<CXXMethodDecl>(fd)->isInstance()) {
+             oc != nullptr && isa_and_nonnull<CXXMethodDecl>(fd) && objectMember(cast<CXXMethodDecl>(fd))) {
     // En niebloid är en fri funktion: objektet saknar tillstånd. STN-170:
     // strömmen i `std::cout << 1` är ingen plats i programmets data.
     if (niebloid(*fd).empty() && !streamOutsideProgram(oc)) out.push_back({streamOperand(oc), {}, true});

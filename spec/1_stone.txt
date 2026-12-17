@@ -107,6 +107,17 @@ A member function shall be Stone only if it is static, a member of a value
 type or an object type (STN-50), or a method that reads (STN-179) or,
 assumed, writes (STN-180) around its class's bad fields; virtual functions
 per STN-52. In a const method `*this` is a `const T&`, otherwise a `T&`.
+A member function with an explicit object parameter (C++23 deducing this,
+`int run(this const auto& self)`, `this Box& self`, `this Point p`) has no
+`*this`: it shall be checked as a free function whose first parameter is
+the object, under the rules for parameters (a value type by value, `const
+T&` or `T&` of a value or object type), and every call passes the object
+as that argument (`i.run()`, `q[0]`, `a == b`), so the loan model sees it as
+it sees any other argument: aliasing with the other arguments, loans into it
+that the call ends, and a reference returned into it. A template such as
+`this const auto& self` is checked per instance (`Base::run<Impl>`), with
+`self` of the class the call is made on, so no cast to a derived class is
+needed ([dcl.fct]/6, [over.call.func]).
 
 STN-178  What Stone says about a class
 Stone is a verdict on a function: with valid arguments and a valid `*this`,

@@ -535,7 +535,7 @@ namespace localcheck {
 // objektet. Inte för betrodd kod och std, vars kropp inte granskas här.
 bool returnsThis(const FunctionDecl& fd) {
   const auto* md = dyn_cast<CXXMethodDecl>(&fd);
-  if (md == nullptr || !md->isInstance() || md->isConst() || isa<CXXConstructorDecl>(md)) return false;
+  if (md == nullptr || !objectMember(md) || md->isConst() || isa<CXXConstructorDecl>(md)) return false;
   const auto* ref = md->getReturnType()->getAs<LValueReferenceType>();
   if (ref == nullptr || ref->getPointeeType().isConstQualified() || ref->getPointeeType().isVolatileQualified())
     return false;
@@ -548,14 +548,14 @@ bool returnsThis(const FunctionDecl& fd) {
 // standing for a free function).
 static bool isInstanceMethod(const FunctionDecl& fd) {
   const auto* md = dyn_cast<CXXMethodDecl>(&fd);
-  return md != nullptr && md->isInstance();
+  return md != nullptr && objectMember(md);
 }
 
 // STN-76: en icke-const metod som returnerar T& (T inte klassen själv,
 // int& operator[]). Den får bara returnera en väg in i *this.
 bool returnsMemberRef(const FunctionDecl& fd) {
   const auto* md = dyn_cast<CXXMethodDecl>(&fd);
-  if (md == nullptr || !md->isInstance() || md->isConst() || isa<CXXConstructorDecl>(md) || returnsThis(fd))
+  if (md == nullptr || !objectMember(md) || md->isConst() || isa<CXXConstructorDecl>(md) || returnsThis(fd))
     return false;
   if (md->getRefQualifier() == RQ_RValue) return false;
   const auto* ref = md->getReturnType()->getAs<LValueReferenceType>();
@@ -602,7 +602,7 @@ std::optional<unsigned> returnsParamRefChecked(const FunctionDecl& fd) {
 // referensparametrar: resultatet kan bara peka in i *this.
 bool returnsConstRefIntoThis(const FunctionDecl& fd) {
   const auto* md = dyn_cast<CXXMethodDecl>(&fd);
-  if (md == nullptr || !md->isInstance() || !md->isConst()) return false;
+  if (md == nullptr || !objectMember(md) || !md->isConst()) return false;
   const auto* ref = md->getReturnType()->getAs<LValueReferenceType>();
   if (ref == nullptr || !ref->getPointeeType().isConstQualified()) return false;
   for (const ParmVarDecl* p : md->parameters())
@@ -847,7 +847,7 @@ class IteratorOrigins : public DynamicRecursiveASTVisitor {
   bool VisitCallExpr(CallExpr* c) override {
     const FunctionDecl* f = c->getDirectCallee();
     if (f == nullptr) return true;
-    unsigned shift = isa<CXXOperatorCallExpr>(c) && isa<CXXMethodDecl>(f) ? 1 : 0;
+    unsigned shift = objectBeforeParameters(c, f) ? 1 : 0;
     for (unsigned i = 0; i + shift < c->getNumArgs() && i < f->getNumParams(); ++i)
       if (isStdIteratorPointer(f->getParamDecl(i)->getType())) check(c->getArg(i + shift));
     return true;
@@ -1209,7 +1209,7 @@ struct ObjectWalk {
       unsigned first = 0;
       if (const auto* mc = dyn_cast<CXXMemberCallExpr>(call)) {
         object = mc->getImplicitObjectArgument();
-      } else if (isa<CXXOperatorCallExpr>(call) && md != nullptr && md->isInstance() && call->getNumArgs() > 0) {
+      } else if (isa<CXXOperatorCallExpr>(call) && md != nullptr && objectMember(md) && call->getNumArgs() > 0) {
         object = call->getArg(0);
         first = 1;
       }
@@ -1299,7 +1299,7 @@ static std::map<unsigned, FunctionFacts::ObjectUse> objectUses(const FunctionDec
       if (auto r = w.on(fd.getBody(), self)) unknown(*r);
     out.emplace(index, std::move(use));
   };
-  if (const auto* md = dyn_cast<CXXMethodDecl>(&fd); md != nullptr && md->isInstance())
+  if (const auto* md = dyn_cast<CXXMethodDecl>(&fd); md != nullptr && objectMember(md))
     walk(nullptr, FunctionFacts::kThisObject);
   for (const ParmVarDecl* p : fd.parameters()) {
     QualType t = p->getType();
@@ -1377,7 +1377,7 @@ struct FieldUse : DynamicRecursiveASTVisitor {
 // fields, which does not touch them and does not use the object as a whole.
 // That it writes nothing in *this is the loan model's (ClangFactsSource).
 std::optional<std::set<const FieldDecl*>> readsAroundBadFields(const CXXMethodDecl& md, TypeRules& types) {
-  if (!md.isInstance() || !md.hasBody() || isa<CXXConstructorDecl, CXXDestructorDecl>(md) ||
+  if (!objectMember(md) || !md.hasBody() || isa<CXXConstructorDecl, CXXDestructorDecl>(md) ||
       md.isCopyAssignmentOperator() || md.isMoveAssignmentOperator())
     return std::nullopt;
   const CXXRecordDecl* rd = md.getParent()->getDefinition();
@@ -1765,7 +1765,7 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
   const ParmVarDecl* streamReturn = nullptr;
   QualType pointee = ret->getPointeeType();  // referens eller pekare
   if (!pointee.isNull() && (ret->isLValueReferenceType() || ret->isPointerType()) && pointee.isConstQualified()) {
-    if (const auto* md = dyn_cast<CXXMethodDecl>(&fd); md != nullptr && md->isInstance() && !md->isConst()) {
+    if (const auto* md = dyn_cast<CXXMethodDecl>(&fd); md != nullptr && objectMember(md) && !md->isConst()) {
       if (stop("return type " + types.typeName(ret) + " needs a const method")) return first;
     } else if (ret->isPointerType() && TypeRules::opaqueClass(pointee) && !pointee.isVolatileQualified()) {
       // STN-181: `const T*` to a class without a definition in the unit.

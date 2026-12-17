@@ -1,5 +1,6 @@
 // Checker's rules for const, shared owners, read views, formatted output, dispatch, polymorphism.
 #include "Checker.hpp"
+#include "Lookup.hpp"
 
 using namespace clang;
 
@@ -298,7 +299,7 @@ bool Checker::readingCallable(const Expr* a) const {
 // (STN-156).
 bool Checker::readingStdCall(const CallExpr& call, const FunctionDecl& f) const {
   if (!inSystemHeader(f) || !types_.libraryReads(f)) return false;
-  unsigned first = isa<CXXOperatorCallExpr>(call) && isa<CXXMethodDecl>(f) ? 1 : 0;
+  unsigned first = objectBeforeParameters(call, f) ? 1 : 0;
   for (unsigned i = first; i < call.getNumArgs(); ++i)  // ett standardargument är std:s eget (std::identity)
     if (!isa<CXXDefaultArgExpr>(call.getArg(i)->IgnoreImplicit()) && callable(call.getArg(i)) &&
         !readingCallable(call.getArg(i)))
@@ -427,7 +428,7 @@ bool Checker::readOnlyPointerUse(const Expr* e) {
     if (const auto* call = dyn_cast<CallExpr>(up)) {
       const FunctionDecl* f = call->getDirectCallee();
       if (f == nullptr) return false;
-      unsigned first = isa<CXXOperatorCallExpr>(call) && isa<CXXMethodDecl>(f) ? 1 : 0;
+      unsigned first = objectBeforeParameters(call, f) ? 1 : 0;
       for (unsigned i = first; i < call->getNumArgs(); ++i)
         if (call->getArg(i) == cur)
           return i - first < f->getNumParams() && constTarget(f->getParamDecl(i - first)->getType());
@@ -468,7 +469,7 @@ bool Checker::constDestination(const Expr* e) {
       const FunctionDecl* f = call->getDirectCallee();
       if (f == nullptr) return false;
       if (readingStdCall(*call, *f)) return readingResultOk(*call);  // STN-153
-      unsigned first = isa<CXXOperatorCallExpr>(call) && isa<CXXMethodDecl>(f) ? 1 : 0;
+      unsigned first = objectBeforeParameters(call, f) ? 1 : 0;
       for (unsigned i = first; i < call->getNumArgs(); ++i)
         if (call->getArg(i) == cur)
           return (i - first < f->getNumParams() && f->getParamDecl(i - first)->getType().isConstQualified()) ||
@@ -487,7 +488,7 @@ bool Checker::constDestination(const Expr* e) {
 bool Checker::positionCopy(const CallExpr& call, const FunctionDecl& f, unsigned k) const {
   const auto* mc = dyn_cast<CXXMemberCallExpr>(&call);
   const auto* md = dyn_cast<CXXMethodDecl>(&f);
-  if (mc == nullptr || md == nullptr || !md->isInstance() || md->isConst() ||
+  if (mc == nullptr || md == nullptr || !objectMember(md) || md->isConst() ||
       !f.getASTContext().getSourceManager().isInSystemHeader(f.getLocation()))
     return false;
   const Expr* object = mc->getImplicitObjectArgument();
@@ -620,7 +621,7 @@ bool Checker::readOnlyUse(const Expr* e) const {
       const FunctionDecl* f = call->getDirectCallee();
       if (f == nullptr) return false;
       unsigned first = 0;
-      if (const auto* md = dyn_cast<CXXMethodDecl>(f); md != nullptr && md->isInstance() && isa<CXXOperatorCallExpr>(call)) {
+      if (const auto* md = dyn_cast<CXXMethodDecl>(f); md != nullptr && objectMember(md) && isa<CXXOperatorCallExpr>(call)) {
         if (call->getArg(0) == cur) return md->isConst();
         first = 1;
       }

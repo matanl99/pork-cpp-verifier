@@ -1,5 +1,6 @@
 // The translation to C: std::vector, strings, span.
 #include "Translator.hpp"
+#include "Lookup.hpp"
 
 using namespace clang;
 
@@ -145,7 +146,7 @@ bool Translator::modelBFits() const {
   if (body == nullptr || mentionsVector(fd_.getReturnType())) return false;
   if (const auto* md = dyn_cast<CXXMethodDecl>(&fd_);
       md != nullptr && mentionsVector(ctx_.getCanonicalTagType(md->getParent())) &&
-      (!md->isInstance() || isa<CXXConstructorDecl, CXXDestructorDecl>(md) ||
+      (!objectMember(md) || isa<CXXConstructorDecl, CXXDestructorDecl>(md) ||
        !modelBHolder(ctx_.getCanonicalTagType(md->getParent()))))
     return false;
   for (const ParmVarDecl* p : fd_.parameters()) {
@@ -229,7 +230,7 @@ bool Translator::modelBFits() const {
     if (m == nullptr || m->getBase() != c) return false;
     if (isa<FieldDecl>(m->getMemberDecl())) return true;
     const auto* method = dyn_cast<CXXMethodDecl>(m->getMemberDecl());
-    return method != nullptr && !isTrustedCallee(*method, sm_) && method->isInstance();
+    return method != nullptr && !isTrustedCallee(*method, sm_) && objectMember(method);
   };
   bool fits = true;
   std::function<void(const Stmt*)> walk = [&](const Stmt* s) {

@@ -4,6 +4,7 @@
 #pragma once
 
 #include "LocalCheck.hpp"
+#include "Lookup.hpp"
 
 #include "Assert.hpp"
 #include "Comparators.hpp"
@@ -308,7 +309,7 @@ class TypeRules {
     // STN-142: en metod som ger *this (std::back_insert_iterator::operator*)
     // ändrar inget; std::move och std::forward (fria) följer STN-57.
     const auto* md = dyn_cast<CXXMethodDecl>(&fd);
-    return rule.effect == LoanEffect::identity && md != nullptr && md->isInstance();
+    return rule.effect == LoanEffect::identity && md != nullptr && objectMember(md);
   }
 
   // STN-133: `m[k]` på std::map/unordered_map: en icke-const std-metod som
@@ -317,7 +318,7 @@ class TypeRules {
   // model ends every loan into the object).
   bool libraryInsertingAccessor(const FunctionDecl& fd) const {
     const auto* md = dyn_cast<CXXMethodDecl>(&fd);
-    if (summaries_ == nullptr || md == nullptr || !md->isInstance() || md->isConst() ||
+    if (summaries_ == nullptr || md == nullptr || !objectMember(md) || md->isConst() ||
         !md->getReturnType()->isLValueReferenceType() ||
         !md->getASTContext().getSourceManager().isInSystemHeader(md->getLocation()))
       return false;
@@ -1380,7 +1381,9 @@ class TypeRules {
   // Medlemsfunktioner: `this` är en const T& (const-metod) eller T& (övriga).
   Reason methodReason(const CXXMethodDecl& md) {
     if (md.isStatic()) return std::nullopt;  // ingen this: som en fri funktion
-    if (md.isExplicitObjectMemberFunction()) return "explicit object member function (not supported yet)";
+    // STN-7: an explicit object member function (`this const auto& self`) is
+    // a free function whose first parameter is the object, checked as one.
+    if (md.isExplicitObjectMemberFunction()) return std::nullopt;
     if (md.isVolatile()) return "volatile member function";
     if (auto r = objectReason(*md.getParent()))
       return "member of non-object type " + recordName(*md.getParent()) + " (" + *r + ")";

@@ -229,7 +229,7 @@ bool Translator::searchRound(const Stmt* body, const VarDecl* element) const {
               !(md->getParent()->isInStdNamespace() && accessorName(memberName(*md))) &&
               (object->getType()->isPointerType() || writeRoot(object, local) != Root::local))
             ok = false;
-        } else if (md != nullptr && isa<CXXOperatorCallExpr>(c) && md->isInstance()) {
+        } else if (md != nullptr && isa<CXXOperatorCallExpr>(c) && objectMember(md)) {
           // a member operator: the object is the first argument
           first = 1;
           if (!md->isConst() && !(md->getParent()->isInStdNamespace() && accessorName(memberName(*md))) &&
@@ -634,7 +634,7 @@ std::expected<std::pair<std::string, std::string>, std::string> Translator::elem
   }
   const auto* c = dyn_cast<CallExpr>(e);
   const auto* md = c ? dyn_cast_or_null<CXXMethodDecl>(c->getDirectCallee()) : nullptr;
-  if (md == nullptr || !md->isInstance()) return fail("local reference to this expression is not supported");
+  if (md == nullptr || !objectMember(md)) return fail("local reference to this expression is not supported");
   const Expr* object = nullptr;
   unsigned first = 0;
   if (const auto* mc = dyn_cast<CXXMemberCallExpr>(c)) {
@@ -754,8 +754,8 @@ std::optional<std::string> Translator::copyChangesMeaning(const VarDecl& ref, co
   }
   for (unsigned i = 0; callp != nullptr && i < callp->getNumArgs() && callee != nullptr; ++i) {
     const CallExpr& call = *callp;
-    unsigned pi = isa<CXXOperatorCallExpr>(call) && isa<CXXMethodDecl>(callee) ? i - 1 : i;
-    if (isa<CXXOperatorCallExpr>(call) && isa<CXXMethodDecl>(callee) && i == 0) {
+    unsigned pi = objectBeforeParameters(call, callee) ? i - 1 : i;
+    if (objectBeforeParameters(call, callee) && i == 0) {
       if (!addRoot(call.getArg(0))) return "and its object is not a variable or *this";
       continue;
     }
@@ -812,11 +812,11 @@ std::optional<std::string> Translator::copyChangesMeaning(const VarDecl& ref, co
           write("and '" + md->getNameAsString() + "' may change what it refers to");
       if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(c))
         if (const auto* md = dyn_cast_or_null<CXXMethodDecl>(f);
-            md != nullptr && md->isInstance() && !md->isConst() && oc->getNumArgs() > 0 && hits(oc->getArg(0)))
+            md != nullptr && objectMember(md) && !md->isConst() && oc->getNumArgs() > 0 && hits(oc->getArg(0)))
           write("and '" + md->getNameAsString() + "' may change what it refers to");
       for (unsigned i = 0; i < c->getNumArgs() && f != nullptr; ++i) {
-        unsigned pi = isa<CXXOperatorCallExpr>(c) && isa<CXXMethodDecl>(f) ? i - 1 : i;
-        if (isa<CXXOperatorCallExpr>(c) && isa<CXXMethodDecl>(f) && i == 0) continue;
+        unsigned pi = objectBeforeParameters(c, f) ? i - 1 : i;
+        if (objectBeforeParameters(c, f) && i == 0) continue;
         if (pi >= f->getNumParams()) continue;
         QualType pt = f->getParamDecl(pi)->getType();
         bool mut = (pt->isReferenceType() || pt->isPointerType()) && !pt->getPointeeType().isConstant(ctx_);

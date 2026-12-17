@@ -2,6 +2,7 @@
 #include "CompositionRoot.hpp"
 #include "StdFunction.hpp"
 #include "Checker.hpp"
+#include "Lookup.hpp"
 
 using namespace clang;
 
@@ -82,7 +83,7 @@ Reason Checker::asyncCall(const CallExpr& call, std::vector<std::pair<const Func
   const FunctionDecl* named = functionName(f);
   if (const auto* dr = dyn_cast<DeclRefExpr>(f->IgnoreParenImpCasts()); named == nullptr && dr != nullptr)
     if (const auto* fd = dyn_cast<FunctionDecl>(dr->getDecl());
-        fd != nullptr && !(isa<CXXMethodDecl>(fd) && cast<CXXMethodDecl>(fd)->isInstance()))
+        fd != nullptr && !(isa<CXXMethodDecl>(fd) && objectMember(cast<CXXMethodDecl>(fd))))
       named = fd;
   if (named != nullptr) {
     if (inSystemHeader(*named)) return "calls std::async with the std function '" + displayName(*named) + "' (STN-190)";
@@ -278,7 +279,7 @@ Reason Checker::recordCallee(const FunctionDecl& callee, bool dispatch) {
   // view type in S's remove_suffix form (pop_back: `--size_`), require
   // n <= size(): after a larger n the size wraps, and no later index check
   // on size() can see it. An assumption in the verdict, Silver's to prove.
-  if (const auto* m = dyn_cast<CXXMethodDecl>(&callee); m != nullptr && m->isInstance()) {
+  if (const auto* m = dyn_cast<CXXMethodDecl>(&callee); m != nullptr && objectMember(m)) {
     std::string n = m->getNameAsString();
     bool shrinkName = n == "remove_prefix" || n == "remove_suffix";
     std::optional<std::string> amount;
@@ -522,7 +523,7 @@ bool Checker::userCodeMayWrite(const FunctionDecl& callee, QualType t) const {
   UserCodeScan scan(types_.context().getSourceManager());  // egen: userCode_ minns det redan sedda
   for (const FunctionDecl* f : scan.from(callee)) {
     if (const auto* md = dyn_cast<CXXMethodDecl>(f);
-        md != nullptr && rd != nullptr && md->isInstance() && !md->isConst() &&
+        md != nullptr && rd != nullptr && objectMember(md) && !md->isConst() &&
         md->getParent()->getCanonicalDecl() == rd->getCanonicalDecl())
       return true;
     for (const ParmVarDecl* p : f->parameters()) {
@@ -604,7 +605,7 @@ std::expected<Checker::CallParts, std::string> Checker::callPartsOf(const Expr* 
                              getOperatorSpelling(oc->getOperator()));
     std::vector<const Expr*> all = argList(oc->arguments());
     // Medlemsoperator: argument 0 är objektet.
-    if (const auto* md = dyn_cast<CXXMethodDecl>(callee); md != nullptr && !md->isStatic()) {
+    if (const auto* md = dyn_cast<CXXMethodDecl>(callee); md != nullptr && objectMember(md)) {
       const Expr* object = sharedOwnerObject(all.front());
       all.erase(all.begin());
       CallParts parts{md, object, false, objectMode(*md, e), all};
@@ -1305,7 +1306,7 @@ const FunctionDecl* Checker::functionName(const Expr* e) {
     return nullptr;
   const auto* dr = dyn_cast<DeclRefExpr>(e);
   const auto* fd = dr != nullptr ? dyn_cast<FunctionDecl>(dr->getDecl()) : nullptr;
-  if (fd == nullptr || (isa<CXXMethodDecl>(fd) && cast<CXXMethodDecl>(fd)->isInstance())) return nullptr;
+  if (fd == nullptr || (isa<CXXMethodDecl>(fd) && objectMember(cast<CXXMethodDecl>(fd)))) return nullptr;
   return fd;
 }
 
@@ -1323,7 +1324,7 @@ Reason Checker::callArgument(const CallParts& c, unsigned i) {
   if (const auto* dr = dyn_cast<DeclRefExpr>(argument->IgnoreParens());
       named == nullptr && dr != nullptr && (trustName(*c.callee) == "std::async" || converts))
     if (const auto* fd = dyn_cast<FunctionDecl>(dr->getDecl());
-        fd != nullptr && !(isa<CXXMethodDecl>(fd) && cast<CXXMethodDecl>(fd)->isInstance()))
+        fd != nullptr && !(isa<CXXMethodDecl>(fd) && objectMember(cast<CXXMethodDecl>(fd))))
       named = fd;
   if (named != nullptr) {
     if (!inSystemHeader(*c.callee)) return std::string("function name as an argument of a user function");

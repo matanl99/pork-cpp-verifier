@@ -17,6 +17,7 @@
 #include <clang/AST/Stmt.h>
 #include <clang/AST/DeclTemplate.h>
 #include <clang/AST/Type.h>
+#include "Lookup.hpp"
 
 #include <optional>
 #include <string>
@@ -238,7 +239,7 @@ inline std::vector<const clang::FunctionDecl*> userOrdering(const clang::CXXReco
       for (const clang::FunctionDecl* sp : t->specializations()) fs.push_back(sp);
     for (const clang::FunctionDecl* f : fs) {
       if (f->isDefaulted()) continue;
-      if (const auto* m = llvm::dyn_cast<clang::CXXMethodDecl>(f); m != nullptr && m->isInstance()) {
+      if (const auto* m = llvm::dyn_cast<clang::CXXMethodDecl>(f); m != nullptr && objectMember(m)) {
         if (f->getNumParams() == 1 && isClass(f->getParamDecl(0)->getType())) out.push_back(f);
       } else if (f->getNumParams() == 2 && isClass(f->getParamDecl(0)->getType()) &&
                  isClass(f->getParamDecl(1)->getType())) {
@@ -287,7 +288,7 @@ inline std::vector<const clang::FunctionDecl*> userOrdering(const clang::CXXReco
 // a two-parameter comparator (STN-177).
 inline std::optional<std::string> nonStrictMember(const clang::FunctionDecl* fd) {
   const auto* m = llvm::dyn_cast_or_null<clang::CXXMethodDecl>(fd);
-  if (m == nullptr || !m->isInstance() || m->getNumParams() != 1) return std::nullopt;
+  if (m == nullptr || !objectMember(m) || m->getNumParams() != 1) return std::nullopt;
   if (const clang::FunctionDecl* def = m->getDefinition()) fd = def;
   const auto* body = llvm::dyn_cast_or_null<clang::CompoundStmt>(fd->getBody());
   if (body == nullptr || body->size() != 1) return std::nullopt;
@@ -324,7 +325,7 @@ inline std::optional<std::string> nonStrictMember(const clang::FunctionDecl* fd)
 // an operator that orders is like a comparator, and a member one
 // also must not change the object it is called on.
 inline std::optional<std::string> writingOrdering(const clang::FunctionDecl& f) {
-  if (const auto* m = llvm::dyn_cast<clang::CXXMethodDecl>(&f); m != nullptr && m->isInstance() && !m->isConst())
+  if (const auto* m = llvm::dyn_cast<clang::CXXMethodDecl>(&f); m != nullptr && objectMember(m) && !m->isConst())
     return std::string("is not const");
   return writingParameter(f);
 }

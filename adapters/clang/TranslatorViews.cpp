@@ -1,5 +1,6 @@
 // The translation to C: std::string_view, vector elements, priority_queue, variant, lambdas.
 #include "Translator.hpp"
+#include "Lookup.hpp"
 
 using namespace clang;
 
@@ -148,7 +149,7 @@ bool Translator::viewStaysWithCopy(const VarDecl& r) const {
         mayHoldView(t->getPointeeType()))
       return false;
   }
-  if (const auto* md = dyn_cast<CXXMethodDecl>(&fd_); md != nullptr && md->isInstance() && !md->isConst())
+  if (const auto* md = dyn_cast<CXXMethodDecl>(&fd_); md != nullptr && objectMember(md) && !md->isConst())
     if (mayHoldView(fd_.getASTContext().getCanonicalTagType(md->getParent()))) return false;
   return true;
 }

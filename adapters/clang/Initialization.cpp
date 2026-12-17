@@ -1,6 +1,7 @@
 // STN-17: which variables and T& parameters are written before they are
 // read, on every path (the initialization analysis of LocalCheck).
 #include "Initialization.hpp"
+#include "Lookup.hpp"
 #include "Memset.hpp"
 #include "TryPaths.hpp"
 #include "TypeRules.hpp"
@@ -329,7 +330,7 @@ std::optional<std::pair<const VarDecl*, std::vector<const DeclRefExpr*>>> fillsW
   LoanRule rule = libraryRule(*lib, fd);
   if (rule.origin.empty() || !rule.fills) return std::nullopt;
   unsigned off = 0;  // niebloid: operator() på objektet std::ranges::fill
-  if (const auto* md = dyn_cast<CXXMethodDecl>(fd); md != nullptr && md->isInstance() && isa<CXXOperatorCallExpr>(c)) off = 1;
+  if (const auto* md = dyn_cast<CXXMethodDecl>(fd); md != nullptr && objectMember(md) && isa<CXXOperatorCallExpr>(c)) off = 1;
   auto array = [&](const Expr* e) -> const DeclRefExpr* {
     const auto* d = dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts());
     const auto* v = d != nullptr ? dyn_cast<VarDecl>(d->getDecl()) : nullptr;

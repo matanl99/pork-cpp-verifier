@@ -1,5 +1,6 @@
 // The translation to C: std::unique_ptr, owning pointer fields, shared owners, pair and tuple, records, optional and expected.
 #include "Translator.hpp"
+#include "Lookup.hpp"
 
 using namespace clang;
 
@@ -254,7 +255,7 @@ std::optional<std::string> Translator::destroysInStd(const CallExpr& c, const Fu
   unsigned first = 0;
   const auto* md = dyn_cast<CXXMethodDecl>(&callee);
   if (const auto* mc = dyn_cast<CXXMemberCallExpr>(&c)) object = mc->getImplicitObjectArgument();
-  else if (md != nullptr && md->isInstance() && isa<CXXOperatorCallExpr>(&c)) {
+  else if (md != nullptr && objectMember(md) && isa<CXXOperatorCallExpr>(&c)) {
     object = c.getArg(0);
     first = 1;
   }
@@ -497,7 +498,7 @@ std::optional<std::string> Translator::sharedLifetime() {
           if (const auto* mc = dyn_cast<CXXMemberCallExpr>(c)) {
             if (m != nullptr && !m->isConst() && holdsShared(mc->getImplicitObjectArgument()->getType()))
               out = "call to '" + callee->getQualifiedNameAsString() + "' on an object" + why;
-          } else if (isa<CXXOperatorCallExpr>(c) && m != nullptr && m->isInstance()) {
+          } else if (isa<CXXOperatorCallExpr>(c) && m != nullptr && objectMember(m)) {
             first = 1;
             if (!m->isConst() && holdsShared(c->getArg(0)->getType()))
               out = "call to '" + callee->getQualifiedNameAsString() + "' on an object" + why;

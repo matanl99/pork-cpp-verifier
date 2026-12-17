@@ -1,5 +1,6 @@
 // The translation to C: members, unary operators, bytes, calls, construction, initialization.
 #include "Translator.hpp"
+#include "Lookup.hpp"
 
 using namespace clang;
 
@@ -347,7 +348,7 @@ bool Translator::largeObject(QualType t) const {
 // *this i en const-metod: en pekare om klassen innehåller en std::string och
 // metoden översätts (SLV-59), annars ett värde.
 bool Translator::constSelfPointer(const CXXMethodDecl& md) const {
-  if (!md.isConst() || !md.isInstance() || isTrustedCallee(md, sm_)) return false;
+  if (!md.isConst() || !objectMember(md) || isTrustedCallee(md, sm_)) return false;
   std::set<const CXXRecordDecl*> seen;
   QualType self = ctx_.getCanonicalTagType(md.getParent());
   return holdsString(self, seen) || large(self);
@@ -451,7 +452,7 @@ bool Translator::everyBitPatternIsAValue(QualType t) {
 }
 
 Text Translator::contractFor(const FunctionDecl& callee) {
-  if (const auto* md = dyn_cast<CXXMethodDecl>(&callee); md != nullptr && md->isInstance())
+  if (const auto* md = dyn_cast<CXXMethodDecl>(&callee); md != nullptr && objectMember(md))
     return fail("call to trusted member function '" + displayName(callee) + "'");
   std::string name = ident(trustName(callee));
   std::string params;
@@ -622,7 +623,7 @@ Text Translator::call(const CallExpr& c) {
   if (const auto* mc = dyn_cast<CXXMemberCallExpr>(&c)) {
     object = mc->getImplicitObjectArgument();
   } else if (const auto* md = dyn_cast<CXXMethodDecl>(callee);
-             md != nullptr && md->isInstance() && isa<CXXOperatorCallExpr>(&c)) {
+             md != nullptr && objectMember(md) && isa<CXXOperatorCallExpr>(&c)) {
     object = c.getArg(0);
     first = 1;
   } else if (const auto* sm = dyn_cast<CXXMethodDecl>(callee);
@@ -654,7 +655,7 @@ Text Translator::call(const CallExpr& c) {
         }
         return fail("std::inplace_vector::" + m + " (not translated yet)");
       }
-  if (const auto* md = dyn_cast<CXXMethodDecl>(callee); md != nullptr && md->isInstance()) {
+  if (const auto* md = dyn_cast<CXXMethodDecl>(callee); md != nullptr && objectMember(md)) {
     // SLV-121: the index of a bounds-checked operator[] or at().
     if (std::string m = memberName(*md); (m == "operator[]" || m == "at") && c.getNumArgs() == first + 1) {
       QualType owner = ctx_.getCanonicalTagType(md->getParent());

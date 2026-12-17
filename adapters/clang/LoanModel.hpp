@@ -581,7 +581,7 @@ inline LoanRule libraryRuleImpl(const LoanSummaries& lib, const FunctionDecl* fd
                                                                        : Param::other);
   if (!algorithm.empty()) {
     q.name = algorithm;
-  } else if (const auto* md = dyn_cast<CXXMethodDecl>(fd); md != nullptr && md->isInstance()) {
+  } else if (const auto* md = dyn_cast<CXXMethodDecl>(fd); md != nullptr && objectMember(md)) {
     const CXXRecordDecl* rd = md->getParent();
     if (isGslPointer(rd)) q.category = LoanSummaries::Category::pointer;
     else if (isGslOwner(rd)) q.category = LoanSummaries::Category::owner;

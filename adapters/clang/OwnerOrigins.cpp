@@ -1,5 +1,6 @@
 // STN-186: where the std::unique_ptr<T> of the program get their objects.
 #include "OwnerOrigins.hpp"
+#include "Lookup.hpp"
 #include "TypeRules.hpp"
 
 #include <clang/AST/DynamicRecursiveASTVisitor.h>
@@ -530,7 +531,7 @@ void ownerOrigins(const FunctionDecl& fd, const TrustList& trust, FunctionFacts&
   std::set<const CXXRecordDecl*> seen;
   if (ownersFromWholeTypes(fd)) {
     for (const ParmVarDecl* p : fd.parameters()) collectOwnerTypes(p->getType(), ctx, f.ownerTypes, seen);
-    if (const auto* md = dyn_cast<CXXMethodDecl>(&fd); md != nullptr && md->isInstance())
+    if (const auto* md = dyn_cast<CXXMethodDecl>(&fd); md != nullptr && objectMember(md))
       collectOwnerTypes(ctx.getCanonicalTagType(md->getParent()), ctx, f.ownerTypes, seen);
   } else {
     // An object passed by value is destroyed at the end: all of it is touched.

@@ -457,7 +457,7 @@ class Builder {
         g_.outputs.push_back(c.byRef && !c.var->getType().getNonReferenceType().isConstQualified());
         g_.outside.push_back(c.byRef);
       }
-    } else if (const auto* md = dyn_cast<CXXMethodDecl>(&fd_); md != nullptr && md->isInstance()) {
+    } else if (const auto* md = dyn_cast<CXXMethodDecl>(&fd_); md != nullptr && objectMember(md)) {
       g_.params.push_back("this");
       g_.outputs.push_back(isa<CXXConstructorDecl>(md) || writesThis(*md));
       g_.outside.push_back(!isa<CXXConstructorDecl>(md));
@@ -828,7 +828,7 @@ class Builder {
     unsigned first = 0;
     if (const auto* mc = dyn_cast<CXXMemberCallExpr>(&c)) {
       if (!object(mc->getImplicitObjectArgument())) return false;
-    } else if (const auto* md = dyn_cast<CXXMethodDecl>(f); md != nullptr && md->isInstance()) {
+    } else if (const auto* md = dyn_cast<CXXMethodDecl>(f); md != nullptr && objectMember(md)) {
       if (c.getNumArgs() == 0 || !object(c.getArg(0))) return false;
       first = 1;
     }
@@ -1386,7 +1386,7 @@ class Builder {
 
   std::optional<FlowValues> resettingCall(const CallExpr* c, const FunctionDecl& callee) {
     const auto* md = dyn_cast<CXXMethodDecl>(&callee);
-    if (lib_ == nullptr || md == nullptr || !md->isInstance() || md->isConst()) return std::nullopt;
+    if (lib_ == nullptr || md == nullptr || !objectMember(md) || md->isConst()) return std::nullopt;
     const LoanRule rule = libraryRule(*lib_, &callee);
     bool assignment = (md->isCopyAssignmentOperator() || md->isMoveAssignmentOperator()) &&
                       md->getParent()->isInStdNamespace();
@@ -1469,7 +1469,7 @@ class Builder {
     }
     std::vector<const Expr*> args(c->arg_begin(), c->arg_end());
     const auto* md = dyn_cast<CXXMethodDecl>(callee);
-    if (md != nullptr && md->isInstance()) {
+    if (md != nullptr && objectMember(md)) {
       const Expr* object = nullptr;
       bool arrow = false;
       if (const auto* mc = dyn_cast<CXXMemberCallExpr>(c)) {

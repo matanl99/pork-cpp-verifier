@@ -1,5 +1,6 @@
 // Silver: recognising std types and paths in the C translation.
 #include "CStdTypes.hpp"
+#include "Lookup.hpp"
 
 #include <clang/AST/ExprCXX.h>
 
@@ -365,7 +366,7 @@ bool isPath(const Expr* e) {
     const auto* md = dyn_cast_or_null<CXXMethodDecl>(c->getDirectCallee());
     const auto* ps = md != nullptr ? dyn_cast<ClassTemplateSpecializationDecl>(md->getParent()) : nullptr;
     bool unique = ps != nullptr && ps->getSpecializedTemplate()->getQualifiedNameAsString() == "std::unique_ptr";
-    if (md == nullptr || !md->isInstance() ||
+    if (md == nullptr || !objectMember(md) ||
         !(optionalSpec(md->getParent()) || sequenceSpec(md->getParent()) || unique))
       return false;
     std::string member = memberName(*md);

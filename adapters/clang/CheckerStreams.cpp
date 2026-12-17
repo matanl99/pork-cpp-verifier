@@ -338,7 +338,7 @@ bool Checker::cStringDecay(const CastExpr& c) const {
   }
   if (callee == nullptr) return false;
   // a member operator call has the object as its first argument
-  unsigned shift = isa<CXXOperatorCallExpr>(up) && isa<CXXMethodDecl>(callee) ? 1 : 0;
+  unsigned shift = objectBeforeParameters(up, callee) ? 1 : 0;
   unsigned k = 0;
   while (k < args.size() && args[k] != at) ++k;
   if (k == args.size() || k < shift || k - shift >= callee->getNumParams() ||

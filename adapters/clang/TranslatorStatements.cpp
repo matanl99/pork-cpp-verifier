@@ -1,5 +1,6 @@
 // The translation to C: statements, try, loop trips, induction.
 #include "Translator.hpp"
+#include "Lookup.hpp"
 
 using namespace clang;
 
@@ -1306,7 +1307,7 @@ bool Translator::inductionRound(const Stmt* body, Induction& ind) const {
   if (const auto* mc = dyn_cast<CXXMemberCallExpr>(ind.call)) {
     const auto* self = dyn_cast<CXXMethodDecl>(&fd_);
     const CXXMethodDecl* m = mc->getMethodDecl();
-    if (self == nullptr || !self->isInstance() || m == nullptr || !m->isInstance() || m->isVirtual() ||
+    if (self == nullptr || !objectMember(self) || m == nullptr || !objectMember(m) || m->isVirtual() ||
         isa<CXXConstructorDecl, CXXDestructorDecl, CXXConversionDecl>(m) || m->getParent() != self->getParent() ||
         !isa<CXXThisExpr>(mc->getImplicitObjectArgument()->IgnoreParenImpCasts()))
       return false;
