@@ -932,6 +932,50 @@ TEST(Silver, ModelBFindingOfTheModelLeavesTheVerdict) {
   }
 }
 
+namespace {
+
+// SLV-130: b (with a contract) loops over its whole vector, and model B
+// stops at the loop bound, so b stays silver up to 16 elements. a relies
+// on b's contract, which model B assumes: a holds for no more than b.
+class BoundedCalleeProver : public pork::IProver {
+ public:
+  std::string configuration() const override { return "bounded callee"; }
+  pork::ProofResult prove(const std::string& p) override {
+    if (p.starts_with("#define PORK_VECTOR_B\n") && p.find("<entry b>") != std::string::npos)
+      return std::vector<ProofFailure>{{std::string(pork::kLoopBoundFailure) + "64 iterations (raise --unwind)", "x.cpp", 3, ""}};
+    return std::vector<ProofFailure>{};
+  }
+};
+
+std::map<std::string, Verdict> runBoundedCallee() {
+  FunctionFacts a = fn("a", {"b"});
+  FunctionFacts b = withPost(fn("b"));
+  for (FunctionFacts* f : {&a, &b}) {
+    f->c->value().assumptions = {"std::vector size <= 16"};
+    f->c->value().harnessBounded = true;
+    f->c->value().sizeBound = 16;
+    f->c->value().vectorB = true;
+  }
+  FactsMap facts{{a.usr, a}, {b.usr, b}};
+  std::map<std::string, Verdict> verdicts{{a.usr, Verdict::stone()}, {b.usr, Verdict::stone()}};
+  BoundedCalleeProver prover;
+  pork::silver(facts, verdicts, prover);
+  return verdicts;
+}
+
+}  // namespace
+
+TEST(Silver, ModelBKeepsTheBoundOfAContract) {
+  auto v = runBoundedCallee();
+  EXPECT_EQ(v.at("usr:b").kind, Verdict::Kind::silver);
+  EXPECT_EQ(v.at("usr:b").sizeBound, 16u);
+  // model B proved a for every size, assuming b's contract: a keeps model A's bound
+  EXPECT_EQ(v.at("usr:a").kind, Verdict::Kind::silver);
+  EXPECT_EQ(v.at("usr:a").sizeBound, 16u);
+  EXPECT_TRUE(v.at("usr:a").assumptions.contains("std::vector size <= 16"));
+  EXPECT_FALSE(v.at("usr:a").assumptions.contains("std::vector size <= PTRDIFF_MAX / element size"));
+}
+
 TEST(Silver, ModelBOnlyWhenEveryPartFits) {
   auto r = runModelB(std::vector<ProofFailure>{}, false);
   EXPECT_EQ(r.modelBRuns, 0u);

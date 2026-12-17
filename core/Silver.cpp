@@ -839,6 +839,16 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
   // the self-test first; they cannot hold there either, they contradict
   // each other; they can, model B decides as for an unreached line.
   std::set<std::size_t> unboundedByB;
+  // SLV-130: model A's silver verdict of a proof that model B took the
+  // bound from. Model B assumes the contracts of the functions the proof
+  // relies on; one that is itself silver only up to N elements gives the
+  // bound back below (the fixpoint).
+  struct SilverInA {
+    std::set<std::string> assumptions;
+    unsigned sizeBound;
+    bool silver;
+  };
+  std::map<const Verdict*, SilverInA> silverInA;
   {
     struct ProgramsB {
       std::size_t job;
@@ -917,6 +927,7 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
             !std::ranges::all_of(job.inlined, [&](const auto& in) { return all(*in.first); }))
           continue;
       }
+      silverInA[&v] = {v.assumptions, v.sizeBound, v.kind == Verdict::Kind::silver};
       if (b.reach || b.self) {
         if (b.self) addAssumptions(job, v);
         v.kind = Verdict::Kind::silver;
@@ -1223,6 +1234,28 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
                        : "relies on the unproven postcondition of '" + g->name + "'";
         changed = true;
         break;
+      }
+      if (v.kind != Verdict::Kind::silver) continue;
+      // SLV-130: model B proved the function for every size, assuming the
+      // contracts it relies on; one of them proved only up to N elements
+      // holds for no more. Model A's verdict, with its bound, stands (it
+      // gives its inputs no more than the bound); without one, the
+      // function is not silver.
+      if (auto a = silverInA.find(&v); a != silverInA.end() && v.sizeBound == 0) {
+        for (const FunctionFacts* g : job.relies) {
+          const Verdict& gv = verdicts.at(g->usr);
+          if (gv.sizeBound == 0) continue;
+          if (a->second.silver) {
+            v.assumptions = a->second.assumptions;
+            v.sizeBound = std::max(a->second.sizeBound, gv.sizeBound);
+          } else {
+            v.kind = Verdict::Kind::stone;
+            v.reason = "relies on the contract of '" + g->name + "', which is silver only up to " +
+                       std::to_string(gv.sizeBound) + " elements, while model B gives it any size";
+          }
+          changed = true;
+          break;
+        }
       }
       if (v.kind != Verdict::Kind::silver) continue;
       // SLV-68: a std::span over a large array goes only to a function

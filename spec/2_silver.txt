@@ -1823,7 +1823,7 @@ to it. A dispatching call (SLV-34) with a std::span<T> parameter is
 declined: `dispatching call with a std::span<T> parameter (not translated
 yet)`; so is a std::span<T> parameter in the runtime oracle.
 
-SLV-130  std::vector and std::span of any size  [test: Silver.ModelBProofRemovesTheBound, Silver.ModelBKeepsAnotherBound, Silver.ModelBErrorTakesSilverBack, Silver.ModelBFindingOfTheModelLeavesTheVerdict, Silver.ModelBOnlyWhenEveryPartFits, Silver.ModelBDecidesALineModelANeverReaches, Silver.ModelBDecidesPreconditionsModelACannotHold]
+SLV-130  std::vector and std::span of any size  [test: Silver.ModelBProofRemovesTheBound, Silver.ModelBKeepsAnotherBound, Silver.ModelBErrorTakesSilverBack, Silver.ModelBFindingOfTheModelLeavesTheVerdict, Silver.ModelBOnlyWhenEveryPartFits, Silver.ModelBDecidesALineModelANeverReaches, Silver.ModelBDecidesPreconditionsModelACannotHold, Silver.ModelBKeepsTheBoundOfAContract]
 A std::vector of integers (not bool, not an enum) has two models in the C
 program, and so has a std::deque of integers, whose model is a vector's:
 what is said here of a vector holds for it too, with `std::deque` in the
@@ -1851,7 +1851,16 @@ A silver proof with a bound, whose functions all fit and whose one bound is
 the size of such vectors (no other bounded type or state), shall be proved
 again in model B. Proved there, `std::vector size <= N` becomes
 `std::vector size <= PTRDIFF_MAX / element size`, and the verdict has no
-bound (SLV-128); the second proof of SLV-119 is not needed. A run-time error found only in model B is an error: `... (with
+bound (SLV-128); the second proof of SLV-119 is not needed.
+Model B assumes the contracts of the functions the proof relies on (SLV-18).
+When one of them is itself silver only up to N elements (`silver (up to 16
+elements)`: a loop over its whole vector stops at the model's loop bound),
+its contract holds for no more: the function keeps model A's verdict and
+assumptions with the larger of the two bounds, and one that model A did not
+prove silver (a line it never reaches, preconditions it cannot hold) is not
+silver, with the reason `relies on the contract of 'f', which is silver
+only up to N elements, while model B gives it any size` (a finding of the
+kind callee). This holds along chains of contracts. A run-time error found only in model B is an error: `... (with
 a std::vector of any size)`. A finding of the model there (a loop bound, an
 operation of model A) or no answer leaves the verdict of model A. A proof
 that holds in model A but whose function has a statement its bounded inputs
