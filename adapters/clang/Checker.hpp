@@ -446,6 +446,7 @@ class Checker {
   bool literalArray(const VarDecl& v) const;
   void cStringArgument(const FunctionDecl& callee, unsigned i, const Expr* argument);
   bool cStringSource(const Expr* e, int depth = 0) const;
+  bool cStringDecay(const CastExpr& c) const;
   static bool outputTimePoint(const clang::ClassTemplateSpecializationDecl& spec, bool& precondition);
   static bool isFlatMapIterator(const CXXRecordDecl* rd);
   static const CXXOperatorCallExpr* flatMapElementAccess(const MemberExpr& m);
@@ -604,6 +605,8 @@ class Checker {
         // type (`b ? "a" : "b"`) decays as a whole; its branches are such
         // text, and only its conditions run code.
         if (literalChoiceDecay(*c)) return choiceConditions(c->getSubExpr());
+        // STN-170: a char array known to hold a C string, read as one.
+        if (cStringDecay(*c)) return pass(c->getSubExpr());
         if (positions_.decays.contains(c)) return pass(c->getSubExpr());  // STN-191
         if (types_.context().getAsConstantArrayType(c->getSubExpr()->getType()))
           return std::string("unsupported cast: ") + c->getCastKindName() + kArrayFormsHint;

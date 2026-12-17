@@ -2,6 +2,8 @@
 
 #include "Assumptions.hpp"
 
+#include <algorithm>
+
 namespace pork {
 
 namespace {
@@ -440,7 +442,11 @@ void propagateCStringParams(FactsMap& facts) {
   }
   for (auto& [usr, f] : facts)
     if (!f.local)
-      for (const auto& [index, name] : f.cStringParams) f.requirements.push_back("C string '" + name + "'");
+      for (const auto& [index, name] : f.cStringParams) {
+        // the elements of a parameter pack share its name: one requirement
+        std::string r = "C string '" + name + "'";
+        if (std::ranges::find(f.requirements, r) == f.requirements.end()) f.requirements.push_back(std::move(r));
+      }
 }
 
 // STN-115 across units: a constructor or destructor of a polymorphic class C

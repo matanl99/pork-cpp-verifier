@@ -3780,6 +3780,17 @@ char*` (no `char*` to it, no reference, no capture by reference). Anything
 else, a char array of other characters among it, is rejected; so is
 std::min or std::max of C strings, which orders their addresses (STN-39:
 unspecified for unrelated objects), not their text.
+Such a char array (initialised from an ordinary string literal, or a
+`const char (&)[N]` parameter that every caller gives such a source) may
+also decay to a `const char*` handed directly to a function that reads it
+as a C string, up to its terminator: a `const char*` parameter of the
+program's own (whose need its callers meet, as above), the constructors,
+append, assign, compare, starts_with, ends_with, contains, find and rfind
+of std::basic_string and std::basic_string_view, std's comparison
+operators and operator+, and strlen. A count after the pointer (`s, n`,
+which reads n characters, not up to the terminator) is not this form, nor
+is a decay kept in a variable, returned, stepped or given to anything else
+(STN-191).
 
 
 STN-171  Formatted input  [allows]

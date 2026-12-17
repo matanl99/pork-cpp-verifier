@@ -294,6 +294,83 @@ void Checker::cStringArgument(const FunctionDecl& callee, unsigned i, const Expr
       {usr, i, "argument " + std::to_string(i + 1) + " of the call to '" + displayName(callee) + "'"});
 }
 
+// STN-170: the decay of a char array whose text Stone knows to be
+// terminated (cStringSource: an array initialised from an ordinary string
+// literal, or a `const char (&)[N]` parameter that every caller gives such
+// text) handed directly to a `const char*` parameter that reads it as a C
+// string: of std::basic_string or std::basic_string_view (a constructor,
+// append, assign, compare, find, rfind, starts_with, ends_with, contains),
+// of std's comparison and concatenation operators, of strlen, or of a
+// function of the program's own (cStringArgument checks its need, as for a
+// literal). The pointer is not kept and not stepped: a count after it (`s,
+// n`, which reads n characters, not up to the terminator) is not this form.
+bool Checker::cStringDecay(const CastExpr& c) const {
+  // a named array: a choice between arrays keeps its own reason (STN-29)
+  if (c.getCastKind() != CK_ArrayToPointerDecay || !charPointer(c.getType()) ||
+      !isa<DeclRefExpr>(c.getSubExpr()->IgnoreParens()))
+    return false;
+  // the parent map is built on first use; asking for it changes no fact
+  ParentMapContext& pm = const_cast<ASTContext&>(types_.context()).getParentMapContext();
+  const Expr* at = &c;
+  const Expr* up = nullptr;
+  for (;;) {
+    DynTypedNodeList ps = pm.getParents(*at);
+    up = ps.empty() ? nullptr : ps[0].get<Expr>();
+    if (isa_and_nonnull<ParenExpr>(up)) {
+      at = up;
+      continue;
+    }
+    if (const auto* ic = dyn_cast_or_null<ImplicitCastExpr>(up); ic != nullptr && ic->getCastKind() == CK_NoOp) {
+      at = up;
+      continue;
+    }
+    break;
+  }
+  if (up == nullptr || !constCharPointer(at->getType())) return false;
+  const FunctionDecl* callee = nullptr;
+  llvm::ArrayRef<const Expr*> args;
+  if (const auto* call = dyn_cast<CallExpr>(up)) {
+    callee = call->getDirectCallee();
+    args = llvm::ArrayRef<const Expr*>(call->getArgs(), call->getNumArgs());
+  } else if (const auto* ctor = dyn_cast<CXXConstructExpr>(up)) {
+    callee = ctor->getConstructor();
+    args = llvm::ArrayRef<const Expr*>(ctor->getArgs(), ctor->getNumArgs());
+  }
+  if (callee == nullptr) return false;
+  // a member operator call has the object as its first argument
+  unsigned shift = isa<CXXOperatorCallExpr>(up) && isa<CXXMethodDecl>(callee) ? 1 : 0;
+  unsigned k = 0;
+  while (k < args.size() && args[k] != at) ++k;
+  if (k == args.size() || k < shift || k - shift >= callee->getNumParams() ||
+      !constCharPointer(callee->getParamDecl(k - shift)->getType()))
+    return false;
+  unsigned integersAfter = 0;
+  for (unsigned i = k - shift + 1; i < callee->getNumParams(); ++i)
+    if (callee->getParamDecl(i)->getType()->isIntegerType()) ++integersAfter;
+  bool reads = false;
+  const SourceManager& sm = types_.context().getSourceManager();
+  if (!sm.isInSystemHeader(callee->getLocation())) {
+    reads = !callee->isVariadic();  // the program's own: cStringArgument
+  } else if (const auto* md = dyn_cast<CXXMethodDecl>(callee);
+             md != nullptr && (systemStdClass(md->getParent(), "std::basic_string") ||
+                               systemStdClass(md->getParent(), "std::basic_string_view"))) {
+    std::string n = md->getNameAsString();
+    if (isa<CXXConstructorDecl>(md) || n == "append" || n == "assign" || n == "compare" || n == "starts_with" ||
+        n == "ends_with" || n == "contains" || n == "operator=" || n == "operator+=" || n == "operator==" ||
+        n == "operator<=>")
+      reads = integersAfter == 0;
+    else if (n == "find" || n == "rfind")
+      reads = integersAfter <= 1;  // the position in the string, not a count of s
+  } else if (callee->getIdentifier() != nullptr && callee->getName() == "strlen") {
+    reads = true;
+  } else if (callee->isOverloadedOperator() && callee->isInStdNamespace()) {
+    OverloadedOperatorKind o = callee->getOverloadedOperator();
+    reads = o == OO_EqualEqual || o == OO_ExclaimEqual || o == OO_Less || o == OO_Greater || o == OO_LessEqual ||
+            o == OO_GreaterEqual || o == OO_Spaceship || o == OO_Plus;
+  }
+  return reads && cStringSource(&c);
+}
+
 // a C string whose text is terminated and alive where it is used:
 // - an ordinary string literal, or a `?:` of such sources;
 // - `s.c_str()` or `s.data()` of a std::string (the loan model follows s);

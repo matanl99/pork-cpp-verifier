@@ -129,9 +129,10 @@ int utf8_value() {
   return p != nullptr ? *p : 0;
 }
 
-// A char array other than a literal does not decay outside output.
+// A char array initialised from a literal is a C string Stone knows: it
+// may decay to a `const char*` argument, as the literal itself may.
 // rules: STN-172, STN-170
-// expect: not-stone: unsupported cast: ArrayToPointerDecay
+// expect: stone
 int array_passed() {
   const char a[] = "abc";
   return first_char(a);
