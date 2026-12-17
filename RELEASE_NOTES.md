@@ -5,6 +5,20 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ## Unreleased
 
+- Model B no longer proves a caller for every size when a function it
+  relies on is itself silver only up to a bound: such a function keeps
+  model A's verdict with the larger bound, along chains of contracts too
+  (SLV-130, corpus 677).
+- The step of an induction loop may be defined in another translation
+  unit; the unit with the loop is translated again with what the step's
+  contract says (SLV-125, corpus 675).
+- A range-for over a std::vector or std::deque that fits model B is
+  translated by index, so it no longer keeps a function out of model B;
+  an induction range-for may also go over a field path (SLV-130, SLV-125,
+  corpus 676).
+- A std::shared_ptr built from a std::weak_ptr throws when the object has
+  no owner left, so the flow of a function that builds one is not
+  computed, as for lock and expired (BRZ-3, corpus 644).
 - Induction (SLV-125) takes fields of a variable or of *this as data and
   bound, and a non-virtual method on *this as the step; std::vector
   fields take model B (SLV-130, corpus 670 and 671).
