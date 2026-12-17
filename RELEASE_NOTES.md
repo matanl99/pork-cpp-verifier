@@ -17,7 +17,8 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   writes through it write each of them (STN-10, corpus 664).
 - Loan summaries cross translation units: a call of a function defined
   in another analysed unit uses its summary instead of assuming it
-  changes everything it reaches (STN-62, corpus 159, 379 and 531).
+  changes everything it reaches, also for explicit template
+  instantiations (STN-62, corpus 159, 379 and 531).
 - A char array initialised from a string literal, or a `const char (&)[N]`
   parameter given such text, may decay to a pointer that std's string
   functions or the program's own `const char*` parameters read up to the
