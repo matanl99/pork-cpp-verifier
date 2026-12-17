@@ -16,11 +16,11 @@ int read_amount() {
   return 0;
 }
 
-// Any int may be read, also INT_MAX.
 // rules: SLV-152
 // expect: stone: not silver: arithmetic overflow on signed + in p + 1
+// expect[esbmc]: stone: not silver: arithmetic overflow on signed +
 int next_amount() {
-  int p = 0;
+  int p = 0;  // any int may be read, also INT_MAX
   if (std::cin >> p) return p + 1;
   return 0;
 }
