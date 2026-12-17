@@ -245,3 +245,32 @@ bool write_file(const std::string& name, std::span<const unsigned char> bytes) {
   out.close();
   return !out.fail();
 }
+
+template <class D> struct Sized {
+  // help: HLP-CRTP-1
+  // rules: STN-7
+  // expect: not-stone: casts *this to its derived class (every Sized<Box> is a Box (CRTP)), but 'Fake' derives from it
+  int size() const { return static_cast<const D&>(*this).width; }
+};
+struct Box : Sized<Box> {
+  int width = 2;
+};
+struct Fake : Sized<Box> {};
+
+// rules: STN-7
+// expect: not-stone: calls non-stone
+int box_size() {
+  Box b;
+  return b.size();
+}
+
+struct Animal {
+  int legs() const;
+};
+struct Dog : Animal {
+  int count = 4;
+};
+// help: HLP-CRTP-1
+// rules: STN-7
+// expect: not-stone: unsupported cast: BaseToDerived of *this (a derived class through its base, as in CRTP)
+int Animal::legs() const { return static_cast<const Dog&>(*this).count; }

@@ -20,11 +20,12 @@ deducing this). The call passes the object it is made on, of its own class, so n
 assumption are needed.
 
 ```cpp
-// before
+// before: Odd is a Shape<Square> that is no Square
 template <class D> struct Shape {
   int area_plus_one() const { return static_cast<const D&>(*this).area() + 1; }
 };
 struct Square : Shape<Square> { int side = 2; int area() const { return side * side; } };
+struct Odd : Shape<Square> {};
 
 // after
 struct Shape {
