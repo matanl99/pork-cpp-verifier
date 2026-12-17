@@ -733,8 +733,7 @@ Reason Checker::inputStatement(const InputExpr& in) {
                          : " (STN-171: only scalars other than pointers and enumerations, and std::string)");
     if (!t->isGLValue()) return "reads into a temporary from " + in.stream + " (STN-171)";
     if (auto r = written(t)) return r;
-    if (std::optional<Path> target = pathOf(t)) noteWrite(*target);
-    else noteUnknownWrite();
+    noteWrites(t);
     if (const auto* dr = dyn_cast<DeclRefExpr>(t->IgnoreParenImpCasts()))
       if (const auto* vd = dyn_cast<VarDecl>(dr->getDecl()); vd != nullptr && unassigned_.contains(vd))
         return "local variable '" + localName(*vd) + "' is read into before it is assigned (STN-171: a failed read leaves it as it was)";
@@ -936,8 +935,7 @@ Reason Checker::memsetStmt(const CallExpr& c) {
   markRead(value);
   if (auto r = expr(value)) return r;
   if (auto r = written(m->second)) return r;
-  if (std::optional<Path> target = pathOf(m->second)) noteWrite(*target);
-  else noteUnknownWrite();
+  noteWrites(m->second);
   unassigned_.erase(x);
   return recordCallee(*memsetFunction(c));  // betrodd via std.trust (std::memset)
 }
@@ -1088,8 +1086,7 @@ Reason Checker::memcpyStmt(const CallExpr& c) {
   }
   if (m->yRef != nullptr) markRead(m->yRef);
   if (auto r = written(m->xRef)) return r;
-  if (std::optional<Path> target = pathOf(m->xRef)) noteWrite(*target);
-  else noteUnknownWrite();
+  noteWrites(m->xRef);
   unassigned_.erase(m->x);
   return recordCallee(*memcpyFunction(c));  // betrodd via std.trust
 }

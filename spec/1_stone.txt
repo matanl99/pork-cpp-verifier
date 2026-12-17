@@ -584,9 +584,14 @@ a call of it is a path to each of those arguments, all of which shall be
 paths, and writing the result writes each of them (`pick(a, b, c) = 9;`,
 `++pick(a, b, c);`, `inc(pick(a, b, c));`, `return pick(x, y, c);` where
 both x and y are sources as above). A local reference bound to such a call
-(`int& r = pick(a, b, c);`) would refer to more than one object and is
-rejected (STN-31); a `const T&` is a loan of each argument (STN-62). Silver does not translate these functions yet
-(SLV-41).
+(`int& r = pick(a, b, c);`) refers to each of those arguments: writing
+through it (`r = 9;`, `++r;`, `inc(r);`, `r.x = 1;`, a member function of
+r) writes each of them, std::move of one of them is a move of what r may
+refer to, and the loan model holds a loan of each (STN-62). Any other use
+of r as a path is rejected: binding another reference to it, returning it,
+capturing it by reference, a structured binding of it, std::move(r). A
+`const T&` is a loan of each argument (STN-62). Silver does not translate
+these functions yet (SLV-41).
 
 STN-103  References through a local iterator
 A returned `const T&` (STN-10) may also be a path through a local iterator
@@ -1377,9 +1382,9 @@ C++23, [stmt.ranged]), is decided by the loan model (STN-62).
 
 STN-36  Rejected bindings  [rejects]
 The analysis shall reject a non-const local reference bound to `c ? a : b`,
-to a call that may refer to more than one object or through a temporary
-argument (what is written through it would not be known, G4), and `T&&`
-locals. A const local reference bound that way is its own root: only reads
+to a call that may refer to more than one object (other than one of several
+writable reference arguments, STN-10) or through a temporary argument (what
+is written through it would not be known, G4), and `T&&` locals. A const local reference bound that way is its own root: only reads
 go through it, and whether it can dangle is decided by the loan model
 (STN-62).
 

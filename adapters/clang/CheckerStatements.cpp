@@ -1318,6 +1318,7 @@ std::optional<Path> Checker::pathOf(const Expr* e) const {
     }
     const auto* vd = dyn_cast<VarDecl>(dr->getDecl());
     if (vd == nullptr || !vd->hasLocalStorage()) return std::nullopt;
+    if (refTargets_.contains(vd)) return std::nullopt;  // several targets: pathsOfCall
     if (auto it = refs_.find(vd); it != refs_.end()) {  // lokal referens: dess mål
       Path p = it->second;
       p.text = vd->getNameAsString();

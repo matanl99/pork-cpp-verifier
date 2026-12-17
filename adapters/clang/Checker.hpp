@@ -407,6 +407,7 @@ class Checker {
   bool pathCallAssign(const CXXOperatorCallExpr* oc) const;
   void noteWrites(const Expr* lhs) const;
   std::vector<Path> pathsOfCall(const Expr* e) const;
+  bool refersInto(const VarDecl* vd, const Decl* root) const;
   Reason pathCallAssignment(const Expr* lhs, const Expr* rhs);
   static bool isMemberwiseCopy(const CXXConstructorDecl& c);
 
@@ -869,6 +870,10 @@ class Checker {
 
     // STN-85: inre anrop som får ha sidoeffekt (eraseRemove)
   std::map<const VarDecl*, Path> refs_;
+  // STN-10: a local reference bound to a call with several possible results
+  // (`int& r = pick(a, b, c)`): each target (refs_ holds the first). pathOf
+  // gives none for it; a write through it is a write to each (pathsOfCall).
+  std::map<const VarDecl*, std::vector<Path>> refTargets_;
 
     // lokala referenser -> vad de är bundna till
   std::map<const BindingDecl*, Path> bindingPaths_;

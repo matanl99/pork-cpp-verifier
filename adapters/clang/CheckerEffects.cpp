@@ -78,7 +78,21 @@ bool Checker::pathCallAssign(const CXXOperatorCallExpr* oc) const {
 
 // STN-10: a call of a function whose result is one of several writable
 // reference arguments (`pick(a, b, c)`), each of them a path: those paths.
+// The same for a local reference bound to such a call (`r`, and a field of
+// it, `r.x`: each whole target).
 std::vector<Path> Checker::pathsOfCall(const Expr* e) const {
+  const Expr* base = stripNoOp(e);
+  while (const auto* m = dyn_cast<MemberExpr>(base)) {
+    if (m->isArrow() || !isa<FieldDecl>(m->getMemberDecl())) break;
+    base = stripNoOp(m->getBase());
+  }
+  if (const auto* dr = dyn_cast<DeclRefExpr>(base))
+    if (const auto* vd = dyn_cast<VarDecl>(dr->getDecl()))
+      if (auto it = refTargets_.find(vd); it != refTargets_.end()) {
+        std::vector<Path> out = it->second;
+        for (Path& p : out) p.text = vd->getNameAsString();
+        return out;
+      }
   const auto* call = dyn_cast<CallExpr>(stripNoOp(e));
   if (call == nullptr || call->getDirectCallee() == nullptr || isa<CXXMemberCallExpr>(call)) return {};
   std::vector<unsigned> all = returnsParamsRefChecked(*call->getDirectCallee());
@@ -90,6 +104,17 @@ std::vector<Path> Checker::pathsOfCall(const Expr* e) const {
     out.push_back(*p);
   }
   return out;
+}
+
+// A local reference that refers to (a part of) root, through any of its targets.
+bool Checker::refersInto(const VarDecl* vd, const Decl* root) const {
+  if (auto it = refTargets_.find(vd); it != refTargets_.end()) {
+    for (const Path& p : it->second)
+      if (p.root == root) return true;
+    return false;
+  }
+  auto it = refs_.find(vd);
+  return it != refs_.end() && it->second.root == root;
 }
 
 // The target of a write through lhs: its path, or each of the paths of
@@ -854,8 +879,7 @@ Reason Checker::innerSideEffect(const Expr* op, const Expr* target, const Expr* 
     markRead(value);
     if (auto r = expr(value)) return r;
   }
-  if (std::optional<Path> p = pathOf(target)) noteWrite(*p);
-  else noteUnknownWrite();
+  noteWrites(target);
   return std::nullopt;
 }
 
@@ -1247,6 +1271,18 @@ Reason Checker::bindReference(const VarDecl& vd) {
                         "' must be bound to a variable, a field, a temporary or an element";
   auto parts = callParts(init);
   if (!parts) return reject(unbound);
+  // STN-10: `int& r = pick(a, b, c)`, the result is one of the writable
+  // reference arguments, each a path: r refers to each of them, and a write
+  // through r is a write to each. The loan model holds a loan of each.
+  if (std::vector<Path> all = pathsOfCall(init); !all.empty()) {
+    for (Path& p : all) {
+      if (auto r = boundUnassigned(p)) return r;
+      p.open = true;
+    }
+    refs_[&vd] = all.front();
+    refTargets_[&vd] = all;
+    return std::nullopt;
+  }
   const Expr* source = nullptr;
   // Ett std-anrop vars resultat enligt sammanfattningarna bara lånar
   // objektet (map::at, map::operator[], vector::front, std::get ...), inte

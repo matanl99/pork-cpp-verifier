@@ -828,8 +828,8 @@ Reason Checker::movedFrom(const Expr* call, const Expr* arg) {
     return "cannot tell whether '" + root->getNameAsString() + "' is used after std::move";
   bool live = it->second.contains(root);
   const VarDecl* liveRef = nullptr;
-  for (const auto& [var, path] : refs_)  // en referens in i roten som används efteråt
-    if (path.root == root && it->second.contains(var)) liveRef = var;
+  for (const auto& entry : refs_)  // en referens in i roten som används efteråt
+    if (const VarDecl* var = entry.first; refersInto(var, root) && it->second.contains(var)) liveRef = var;
   // STN-96: lambdor som fångar roten med referens räknas inte av
   // LiveVariables; sökningen nedan ser anropen av dem.
   if (!live && liveRef == nullptr && !capturedByReference(root)) return expr(arg);
@@ -1053,13 +1053,12 @@ Reason Checker::useAfterMove(const DeclRefExpr* dr, const Path& moved, const std
   if (closureOf(d, moved.root)) return "'" + d->getNameAsString() + "' is used after " + what;
   bool relevant = d == moved.root;
   if (const auto* vd = dyn_cast<VarDecl>(d))
-    if (auto it = refs_.find(vd); it != refs_.end() && it->second.root == moved.root) relevant = true;
+    if (refersInto(vd, moved.root)) relevant = true;
   if (const auto* bd = dyn_cast<BindingDecl>(d)) {
     if (auto it = bindingPaths_.find(bd); it != bindingPaths_.end()) {
       relevant = relevant || it->second.root == moved.root;
     } else if (const auto* dd = dyn_cast_or_null<VarDecl>(bd->getDecomposedDecl())) {
-      auto ref = refs_.find(dd);
-      relevant = relevant || dd == moved.root || (ref != refs_.end() && ref->second.root == moved.root);
+      relevant = relevant || dd == moved.root || refersInto(dd, moved.root);
     }
   }
   if (!relevant) return std::nullopt;
@@ -1147,7 +1146,7 @@ Reason Checker::sameExpression(const Expr* call, const Path& moved, bool source)
         return;
       }
       if (const auto* vd = dyn_cast<VarDecl>(dr->getDecl()))
-        if (auto it = refs_.find(vd); it != refs_.end() && it->second.root == moved.root) {
+        if (refersInto(vd, moved.root)) {
           found = vd->getNameAsString();
           return;
         }
@@ -1264,7 +1263,7 @@ bool Checker::mentionsOverlapping(const Stmt* s, const Path& moved) const {
       return !q || q->overlaps(moved);
     }
     if (const auto* vd = dyn_cast<VarDecl>(dr->getDecl()))
-      if (auto it = refs_.find(vd); it != refs_.end() && it->second.root == moved.root) return true;
+      if (refersInto(vd, moved.root)) return true;
   }
   for (const Stmt* child : s->children())
     if (mentionsOverlapping(child, moved)) return true;
@@ -1276,7 +1275,7 @@ bool Checker::mentions(const Stmt* s, const Decl* root) const {
   if (const auto* dr = dyn_cast<DeclRefExpr>(s)) {
     if (dr->getDecl() == root) return true;
     if (const auto* vd = dyn_cast<VarDecl>(dr->getDecl()))
-      if (auto it = refs_.find(vd); it != refs_.end() && it->second.root == root) return true;
+      if (refersInto(vd, root)) return true;
   }
   for (const Stmt* child : s->children())
     if (mentions(child, root)) return true;
