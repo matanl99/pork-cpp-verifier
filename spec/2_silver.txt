@@ -2283,3 +2283,24 @@ std::popcount(x) holds and `n <= 31` does not. std::bit_ceil(x) shall check
 that its result is representable in the type ([bit.pow.two]): `precondition
 of 'std::bit_ceil': the result is representable in its type`. std::rotl and
 std::rotr take any shift, also a negative one ([bit.rot]).
+
+SLV-154  Loops that read until the input ends, proved by induction
+A while loop whose condition is a read of SLV-152, `while (in >> x)`,
+`while (in >> a >> b)` or `while (std::getline(in, s))` (not under `!`),
+with a round of SLV-125 (`st = step(args);`, `step(args);`, or `if
+(!step(args)) break;` or `return e;`), shall be proved by induction over
+the contract of step instead of being unrolled, when every target of the
+read is a local variable (not a reference, not st, not an argument to a
+T& parameter) and step's precondition reads none of the parameters that
+receive a target. The invariant is step's precondition, as in SLV-125. A
+run either reaches the first round from the start, or jumps to a later
+round: st, the arguments to T& parameters and the targets then have any
+values where the invariant holds. The read then gives the targets their
+values or ends the loop (SLV-152); after the round the invariant shall
+hold again (`loop invariant: the postcondition of 'step' keeps its
+precondition`). Since the precondition reads no target, whatever the next
+read gives keeps it; a precondition on a value read (`x >= 0`) would not
+hold for every input, and such a loop is unrolled (SLV-16), where the
+first round with an input outside it fails. The path that jumps and then
+fails to read covers every exit after a later round, with any targets'
+values. Other loops that read are unrolled as before.

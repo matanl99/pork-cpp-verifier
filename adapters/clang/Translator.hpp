@@ -869,6 +869,10 @@ class Translator {
     const DeclRefExpr* spanWritten = nullptr;         // data, a std::span<T>, passed whole by value
     bool selfStep = false;                            // step is a method called on *this
     bool selfWritten = false;                         // ... and not const: the round writes *this
+    // SLV-154: `while (in >> x) <round>`: the read, and its targets (locals
+    // the step takes as values, which its precondition does not read).
+    const Expr* input = nullptr;
+    std::vector<const VarDecl*> inputTargets;
   };
 
   // A counting field: an integer field f of the state (or the state itself,
@@ -932,6 +936,8 @@ class Translator {
   Text orUnrolled(const std::string& proof, const Stmt& loop, bool rootOnly = false);
   Text inductionHavoc(const Induction& ind);
   Text inductionLoop(const Induction& ind, const std::string& at);
+  Text inductionInput(const Induction& ind, const std::string& at);
+  std::optional<Induction> inputInduction(const WhileStmt& w) const;
   Text inductionDown(const Induction& ind, const std::string& at);
   void fastBreakNote(const Induction& ind);
   void wholeSpanNote(const ForStmt& f);

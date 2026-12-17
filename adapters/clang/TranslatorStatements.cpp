@@ -1116,8 +1116,43 @@ std::optional<Translator::Induction> Translator::induction(const ForStmt& f) con
 // SLV-125: `std::size_t k = K0; while (<condition>) { <round> <step of k> }`,
 // the declaration right before the loop, the condition and the step as in a
 // for loop. k lives on after the loop, with the value it ends with.
+// SLV-154: `while (in >> x) <round>` (or std::getline, a chain of
+// several targets), the read as SLV-152 translates it, with the round of
+// SLV-125. Every target is a local that the round passes to the step by
+// value or const&, and the step's precondition reads none of those
+// parameters: the invariant, the precondition, then holds whatever the
+// next read gives.
+std::optional<Translator::Induction> Translator::inputInduction(const WhileStmt& w) const {
+  std::optional<InputExpr> in = inputExpr(w.getCond());
+  if (!in) return std::nullopt;
+  const Expr* top = w.getCond()->IgnoreParenImpCasts();
+  if (const auto* ew = dyn_cast<ExprWithCleanups>(top)) top = ew->getSubExpr()->IgnoreParenImpCasts();
+  if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(top); oc != nullptr && oc->getOperator() == OO_Exclaim)
+    return std::nullopt;
+  if (in->stream != "std::cin" && in->stream != "std::istream&") return std::nullopt;
+  Induction ind;
+  ind.round = w.getBody();
+  ind.input = w.getCond();
+  if (!inductionRound(ind.round, ind)) return std::nullopt;
+  for (const Expr* t : in->targets) {
+    const Expr* x = t->IgnoreParenImpCasts();
+    const auto* d = dyn_cast<DeclRefExpr>(x);
+    if (d != nullptr && isa<FunctionDecl>(d->getDecl())) continue;  // a manipulator
+    const auto* v = d != nullptr ? dyn_cast<VarDecl>(d->getDecl()) : nullptr;
+    if (v == nullptr || !v->hasLocalStorage() || v->getType()->isReferenceType() || v == ind.state) return std::nullopt;
+    for (const Expr* wr : ind.written)
+      if (refTo(wr, v) != nullptr) return std::nullopt;
+    for (unsigned i = 0; i < ind.call->getNumArgs(); ++i)
+      if (refTo(ind.call->getArg(i), v) != nullptr && ind.contract->preconditionReads.contains(i)) return std::nullopt;
+    ind.inputTargets.push_back(v);
+  }
+  if (ind.inputTargets.empty()) return std::nullopt;
+  return ind;
+}
+
 std::optional<Translator::Induction> Translator::induction(const WhileStmt& w) const {
   if (w.getConditionVariable() != nullptr) return std::nullopt;
+  if (std::optional<Induction> ind = inputInduction(w)) return ind;
   // SLV-125: `std::size_t k = E; while (k-- > 0) <round>`
   if (const auto* c = dyn_cast_or_null<BinaryOperator>(w.getCond()->IgnoreParenImpCasts());
       c != nullptr && isa<UnaryOperator>(c->getLHS()->IgnoreParenImpCasts()) &&
@@ -1991,6 +2026,7 @@ void Translator::wholeSpanNote(const ForStmt& f) {
 
 Text Translator::inductionLoop(const Induction& ind, const std::string& at) {
   if (ind.backward) return inductionDown(ind, at);
+  if (ind.input != nullptr) return inductionInput(ind, at);
   fastBreakNote(ind);
   TRY(init, stmt(ind.init));
   TRY(c, expr(ind.cond));
@@ -2035,6 +2071,38 @@ Text Translator::inductionLoop(const Induction& ind, const std::string& at) {
   out += at + "if (" + c + ") {\n" + counting.check(at, rounds) + at + "__CPROVER_assert(" + holds + ", " +
          quoted("loop invariant: the postcondition of '" + displayName(*ind.step) + "' keeps its precondition") +
          ");\n  __CPROVER_assume(0);\n  }\n";
+  out += "} while (0);\n}\n";
+  return out;
+}
+
+// SLV-154: a loop that reads until the input ends. A run either reaches
+// the first round from the start, or jumps to a later round: what earlier
+// rounds wrote (st, the T& arguments, the targets of the read) has any
+// value where the invariant, the step's precondition, holds. The read
+// (SLV-152) then gives the targets their values or ends the loop. After
+// the round the invariant shall hold for the next round; the precondition
+// reads no target, so whatever the next read gives does not change it.
+// The path that jumps and then fails to read is every exit after a later
+// round.
+Text Translator::inductionInput(const Induction& ind, const std::string& at) {
+  TRY(call, expr(ind.call));
+  std::string fn = cFunctionName(*ind.step);
+  if (call.rfind(fn + "(", 0) != 0) return fail("loop over the contract of '" + displayName(*ind.step) + "'");
+  std::string holds = fn + "__holds(" + call.substr(fn.size() + 1);
+  TRY(havoc, inductionHavoc(ind));
+  for (const VarDecl* v : ind.inputTargets) {
+    TRY(h, havocInto(v->getType(), varName(*v), true));
+    havoc += h;
+  }
+  TRY(c, expr(ind.input));
+  TRY(b, branch(ind.round));
+  std::string out = "{\ndo {\n";
+  out += "  if (" + nondet("_Bool") + ") {\n" + havoc + "  __CPROVER_assume(" + holds + ");\n  }\n";  // a later round
+  out += at + "if (!(" + c + ")) break;\n";
+  out += b;
+  out += at + "__CPROVER_assert(" + holds + ", " +
+         quoted("loop invariant: the postcondition of '" + displayName(*ind.step) + "' keeps its precondition") +
+         ");\n  __CPROVER_assume(0);\n";
   out += "} while (0);\n}\n";
   return out;
 }
