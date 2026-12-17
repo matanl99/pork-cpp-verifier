@@ -104,7 +104,7 @@ void captured() {
 }
 
 // rules: STN-170
-// expect: not-stone: calls 'view' on output stream 's' (STN-170: only <<, close, flush, is_open, the state queries and str)
+// expect: not-stone: calls 'view' on output stream 's' (STN-170: only <<, put, close, flush, is_open, the state queries and str)
 std::size_t viewed() {
   std::ostringstream s;
   s << 12;
@@ -112,7 +112,7 @@ std::size_t viewed() {
 }
 
 // rules: STN-170
-// expect: not-stone: calls 'str' on output stream 's' (STN-170: only <<, close, flush, is_open, the state queries and str)
+// expect: not-stone: calls 'str' on output stream 's' (STN-170: only <<, put, close, flush, is_open, the state queries and str)
 void replaced() {
   std::ostringstream s;
   s.str("abc");

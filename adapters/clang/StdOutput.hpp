@@ -349,8 +349,8 @@ inline bool formatStateOutsideProgram(const clang::CallExpr* c);
 // STN-170, STN-171: a state query (good, fail, bad, eof, !, the
 // conversion to bool) of std's on std::cout, std::cerr, std::clog, std::cin
 // or a std::ostream&, std::istream& or std::iostream& parameter, or flush()
-// on one that writes: it reads or writes out only the stream, no place in
-// the program's data.
+// and put(c) on one that writes: it reads or writes only the stream, no
+// place in the program's data (put's character is an argument).
 inline bool streamStateOutsideProgram(const clang::CallExpr* c) {
   using namespace clang;
   const Expr* object = nullptr;
@@ -362,11 +362,11 @@ inline bool streamStateOutsideProgram(const clang::CallExpr* c) {
   if (object == nullptr || md == nullptr || !inSystem(*md)) return false;
   std::string n = md->getNameAsString();
   if (!isa<CXXConversionDecl>(md) && n != "good" && n != "fail" && n != "bad" && n != "eof" && n != "operator!" &&
-      n != "flush")
+      n != "flush" && n != "put")
     return false;
   std::string s = standardStream(object), in = inputStream(object);
   bool out = s == "std::cout" || s == "std::cerr" || s == "std::clog" || !streamParameter(object).empty();
-  if (n == "flush") return out;
+  if (n == "flush" || n == "put") return out;
   return out || in == "std::cin" || in == "std::istream&" || in == "std::iostream&";
 }
 

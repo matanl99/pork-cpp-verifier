@@ -3839,14 +3839,15 @@ which formats with the global locale ([format.string.std]). The state
 queries `good()`, `fail()`, `bad()`, `eof()`, `!s` and the conversion to
 bool of std::cout, std::cerr, std::clog and a std::ostream& parameter read
 only the stream's state ([iostate.flags]), and `flush()` as a whole
-expression statement writes out its buffer ([ostream.unformatted]): they
-are allowed with the same assumption, and the loan rules see no place of
+expression statement writes out its buffer, `put(c)` so writes the one
+character c, taken by value, without formatting ([ostream.unformatted]):
+they are allowed with the same assumption, and the loan rules see no place of
 the program in them (as for std::cin and a std::istream& parameter,
 STN-171). Anything else on the streams is rejected as before: a chain
 inside another expression, the stream as an argument, other members
-(`clear`, `rdbuf`, `tie`, `precision()` as a value: `calls 'clear' on
-output stream std::cout (STN-170: only <<, flush and the state
-queries)`), input, and the wide streams beyond what follows.
+(`clear`, `rdbuf`, `tie`, `write`, `precision()` as a value: `calls
+'clear' on output stream std::cout (STN-170: only <<, put, flush and the
+state queries)`), input, and the wide streams beyond what follows.
 The wide standard streams std::wcout, std::wcerr and std::wclog
 ([wide.stream.objects]) are allowed as std::cout is, with the assumption
 `output std::wcout` (and so on). They also take wide string and character
@@ -3889,7 +3890,10 @@ constant open mode. Further allowed on it, as a read: `is_open()` (of a
 std::ofstream), `good()`, `fail()`, `bad()`, `eof()`, `!s`, `s` as a
 condition (the whole condition, STN-21), and `str()` without arguments (of
 a std::ostringstream, a copy of the text); as a change, only as a whole
-expression statement: `flush()`, and `close()` of a std::ofstream. Every
+expression statement: `flush()`, `put(c)`, and `close()` of a std::ofstream.
+The arguments of these members, and of the members STN-171 allows on a
+stream (`seekg(n)`, `clear(s)`), are read as any expression; a position
+is the integer that std's std::fpos is made of. Every
 other use is rejected with a reason that names STN-170: other members
 (`view`, `rdbuf`, `imbue`, `seekp`, `swap`, `str(s)`), a reference or
 pointer to it, a capture, a return. The stream holds nothing of the

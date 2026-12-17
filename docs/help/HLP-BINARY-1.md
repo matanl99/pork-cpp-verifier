@@ -6,12 +6,11 @@
 - `not-stone: calls 'get' on input stream …`
 - `not-stone: calls 'seekg' on input stream …`
 - `not-stone: calls 'write' on output stream …`
-- `not-stone: calls 'put' on output stream …`
 - `not-stone: expression of type std::istreambuf_iterator<char> …`
 - `not-stone: … has type pos_type …std::fpos<__mbstate_t>…`
 
 **Why:** Stone reads a stream only through `>>` and `std::getline`, and writes one only
-through `<<` (STN-170, STN-171). These fill named places of known type, so a failed read
+through `<<` and `put(c)` (STN-170, STN-171). These fill named places of known type, so a failed read
 leaves them as they were and nothing points into the stream afterwards. `read` and `write`
 take a `char*` and a count that Stone cannot tie to the buffer. An iterator over the
 stream's buffer is a view of the stream. The position from `tellg` is a `std::fpos`, which
@@ -19,7 +18,7 @@ holds a union in libstdc++.
 
 **Instead:** read the bytes one at a time with `>>` after `std::noskipws`. Without it, `>>`
 skips whitespace bytes. Count them in the loop instead of asking for the size first, and
-stop at a limit. Write each byte back with `<<`:
+stop at a limit. Write each byte back with `<<` or `put`:
 
 ```cpp
 // before
@@ -46,7 +45,7 @@ std::optional<std::vector<unsigned char>> read_file(const std::string& name, std
 
 bool write_file(const std::string& name, std::span<const unsigned char> bytes) {
   std::ofstream out(name, std::ios::binary);
-  for (unsigned char b : bytes) out << static_cast<char>(b);
+  for (unsigned char b : bytes) out.put(static_cast<char>(b));
   out.close();
   return !out.fail();
 }

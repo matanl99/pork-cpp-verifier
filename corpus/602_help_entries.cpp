@@ -212,9 +212,9 @@ bool binary_write(const std::string& name, const std::string& bytes) {
   return !out.fail();
 }
 
-// help: HLP-BINARY-1
+// put(c) writes one byte (STN-170): the form HLP-BINARY-1 suggests.
 // rules: STN-170
-// expect: not-stone: calls 'put' on output stream 'out'
+// expect: stone: assuming output std::ofstream
 bool binary_put(const std::string& name, unsigned char b) {
   std::ofstream out(name, std::ios::binary);
   out.put(static_cast<char>(b));

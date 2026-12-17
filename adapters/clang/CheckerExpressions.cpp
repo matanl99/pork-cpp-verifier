@@ -97,6 +97,28 @@ Reason Checker::expr(const Expr* e) {
       object = oc->getArg(0);
       md = dyn_cast_or_null<CXXMethodDecl>(oc->getDirectCallee());
     }
+    // The arguments of an allowed member call on a stream (put's
+    // character, seekg's position, clear's state) are read as any
+    // expression; a position is the integer std's std::fpos is made of.
+    auto arguments = [&]() -> Reason {
+      const auto* call = dyn_cast<CallExpr>(e->IgnoreParens());
+      if (call == nullptr) return std::nullopt;
+      for (const Expr* a : call->arguments()) {
+        if (isa<CXXOperatorCallExpr>(call) && a == call->getArg(0)) continue;  // the stream of `!s`
+        if (isa<CXXDefaultArgExpr>(a)) continue;
+        for (;;) {
+          const auto* ce = dyn_cast<CXXConstructExpr>(a->IgnoreImplicit());
+          const CXXRecordDecl* rd = ce != nullptr ? ce->getType()->getAsCXXRecordDecl() : nullptr;
+          if (rd == nullptr || ce->getNumArgs() != 1 || rd->getQualifiedNameAsString() != "std::fpos" ||
+              !inSystemHeader(*ce->getConstructor()))
+            break;
+          a = ce->getArg(0);
+        }
+        markRead(a);
+        if (auto r = expr(a)) return r;
+      }
+      return std::nullopt;
+    };
     // STN-171: std::cin och en std::istream&-parameter: bara frågorna.
     if (object != nullptr && md != nullptr && localAnyStream(object).empty())
       if (std::string kind = inputStream(object); !kind.empty()) {
@@ -109,14 +131,16 @@ Reason Checker::expr(const Expr* e) {
                                            : " (STN-171: only >>, std::getline and the state queries)");
         if (*changes && !effectHere)
           return "side effect inside expression: '" + n + "' changes input stream " + kind;
+        if (auto r = arguments()) return r;
         if (n == "flush") callees_.emplace("output:" + kind, Callee{kind, "output " + kind, true, ""});
         else callees_.emplace("input:" + kind, Callee{kind, "input " + kind, true, ""});
         return std::nullopt;
       }
     // STN-170: std::cout, std::cerr, std::clog and a std::ostream&
-    // parameter: the state queries read the stream's state, and flush()
-    // writes it out, only as a whole statement ([iostate.flags],
-    // [ostream.unformatted]); nothing else of the stream's members.
+    // parameter: the state queries read the stream's state; flush() writes
+    // it out and put(c) writes one character, only as a whole statement
+    // ([iostate.flags], [ostream.unformatted]); nothing else of the
+    // stream's members.
     if (object != nullptr && md != nullptr && localAnyStream(object).empty()) {
       std::string kind = standardStream(object);
       if (kind != "std::cout" && kind != "std::cerr" && kind != "std::clog") kind.clear();
@@ -125,9 +149,10 @@ Reason Checker::expr(const Expr* e) {
         std::string n = md->getNameAsString();
         bool query = isa<CXXConversionDecl>(md) || n == "good" || n == "fail" || n == "bad" || n == "eof" ||
                      n == "operator!";
-        if (!query && n != "flush")
-          return "calls '" + n + "' on output stream " + kind + " (STN-170: only <<, flush and the state queries)";
-        if (!query && !effectHere) return "side effect inside expression: 'flush' changes output stream " + kind;
+        if (!query && n != "flush" && n != "put")
+          return "calls '" + n + "' on output stream " + kind + " (STN-170: only <<, put, flush and the state queries)";
+        if (!query && !effectHere) return "side effect inside expression: '" + n + "' changes output stream " + kind;
+        if (auto r = arguments()) return r;
         callees_.emplace("output:" + kind, Callee{kind, "output " + kind, true, ""});
         return std::nullopt;
       }
@@ -139,11 +164,12 @@ Reason Checker::expr(const Expr* e) {
         bool out = !localStream(object).empty();
         if (!changes)
           return "calls '" + md->getNameAsString() + "' on " + (out ? "output" : "input") + " stream '" + name +
-                 (out ? "' (STN-170: only <<, close, flush, is_open, the state queries and str)"
+                 (out ? "' (STN-170: only <<, put, close, flush, is_open, the state queries and str)"
                       : "' (STN-171: only >>, std::getline, close, is_open and the state queries)");
         if (*changes && !effectHere)
           return "side effect inside expression: '" + md->getNameAsString() + "' changes " + (out ? "output" : "input") +
                  " stream '" + name + "'";
+        if (auto r = arguments()) return r;
         if (*changes) markWrite(object);
         else markRead(object);
         return std::nullopt;

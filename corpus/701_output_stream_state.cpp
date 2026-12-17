@@ -46,9 +46,9 @@ int report_to_cout() { return write_all(std::cout, 3); }
 bool input_failed() { return std::cin.fail() || std::cin.eof(); }
 
 // rules: STN-170
-// expect: not-stone: calls 'clear' on output stream std::cout (STN-170: only <<, flush and the state queries)
+// expect: not-stone: calls 'clear' on output stream std::cout (STN-170: only <<, put, flush and the state queries)
 void reset_cout() { std::cout.clear(); }
 
 // rules: STN-170
-// expect: not-stone: calls 'tie' on output stream std::ostream& (STN-170: only <<, flush and the state queries)
+// expect: not-stone: calls 'tie' on output stream std::ostream& (STN-170: only <<, put, flush and the state queries)
 bool tied(std::ostream& out) { return out.tie() != nullptr; }

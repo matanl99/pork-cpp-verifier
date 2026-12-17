@@ -718,7 +718,7 @@ std::optional<bool> Checker::streamMember(const CXXMethodDecl& md, const std::st
   bool string = kind == "std::ostringstream" || kind == "std::stringstream";
   if (string && n == "str" && md.getNumParams() == 0) return false;
   bool out = kind.find("std::o") == 0 || kind == "std::stringstream" || kind == "std::fstream" || kind == "std::iostream&";
-  if ((n == "flush" && out) || (file && n == "close")) return true;
+  if (((n == "flush" || n == "put") && out) || (file && n == "close")) return true;
   return std::nullopt;
 }
 
