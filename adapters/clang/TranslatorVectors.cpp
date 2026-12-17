@@ -234,6 +234,24 @@ bool Translator::modelBFits() const {
   bool fits = true;
   std::function<void(const Stmt*)> walk = [&](const Stmt* s) {
     if (s == nullptr || !fits) return;
+    // A range-for over a vector of model B (a parameter, or a field of a
+    // holder): the C loop goes by index up to its size, as `v[k]` does. Its
+    // implicit range and iterators are no copy; only the init statement,
+    // the loop variable and the body are walked.
+    if (const auto* rf = dyn_cast<CXXForRangeStmt>(s)) {
+      const Expr* r = rf->getRangeInit()->IgnoreParenImpCasts();
+      bool inB = false;
+      if (const auto* d = dyn_cast<DeclRefExpr>(r)) inB = modelBParam(d) != nullptr;
+      else if (const auto* m = dyn_cast<MemberExpr>(r); m != nullptr && isa<FieldDecl>(m->getMemberDecl()))
+        if (const auto* spec = modelBSeq(m->getType()); spec != nullptr && modelBVector(*spec))
+          inB = holderRoot(m->getBase());
+      if (inB) {
+        walk(rf->getInit());
+        if (const VarDecl* x = rf->getLoopVariable(); x != nullptr && mentionsVector(x->getType())) fits = false;
+        walk(rf->getBody());
+        return;
+      }
+    }
     // `bytes_`, `h.data`: a field of model B used in place
     if (const auto* m = dyn_cast<MemberExpr>(s); m != nullptr && isa<FieldDecl>(m->getMemberDecl())) {
       const auto* spec = modelBSeq(m->getType());

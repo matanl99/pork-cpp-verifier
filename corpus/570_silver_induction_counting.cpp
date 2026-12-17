@@ -56,10 +56,20 @@ std::size_t tick(std::size_t ticks, int item) {
     return ticks + 1;
 }
 
-// The integer state counts the rounds.
+// The integer state counts the rounds. With 100 items or more tick's
+// precondition fails: model B (SLV-130) covers vectors of any size.
+// rules: SLV-125, SLV-130
+// expect: stone: not silver (error): loop invariant: the postcondition of 'counting::tick' keeps its precondition
+std::size_t ticks_for(const std::vector<int>& items) {
+    std::size_t ticks = 0;
+    for (int item : items) ticks = tick(ticks, item);
+    return ticks;
+}
+
 // rules: SLV-125
 // expect: silver: assuming
-std::size_t ticks_for(const std::vector<int>& items) {
+std::size_t ticks_for_few(const std::vector<int>& items) {
+    PORK_PRE(items.size() < 100);
     std::size_t ticks = 0;
     for (int item : items) ticks = tick(ticks, item);
     return ticks;

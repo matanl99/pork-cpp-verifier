@@ -1639,7 +1639,8 @@ with the round one of
   or without the !)
 where data is a local variable or parameter of type std::span,
 std::string_view, std::array, std::vector, std::string or std::deque (for
-a range-for also any sequence and an owned array), M a
+a range-for also any sequence and an owned array, and also a field path
+of a variable or of *this, `bytes_`, that the round does not write), M a
 constant above zero, and step a free function with PORK_POST (in this
 TU or another: what the induction needs of a step defined in another TU,
 its precondition, the sizes its contract keeps and the fields it counts,
@@ -1835,7 +1836,8 @@ function of the proof fits it: every std::vector in it is a reference
 parameter, or a field of *this or of a reference parameter (`bytes_`,
 `h.data`) whose class holds vectors only as fields of their own of model B
 (not in a base, an element or another type; not a reference or mutable
-field), used in place (size, empty, [], at, front and back on it, passed
+field), used in place (size, empty, [], at, front and back on it, a
+range-for over it, which goes by index up to its size, passed
 by reference to a function of the program, or made a span; such an object
 itself only to read a field, to call a method of the program on it, captured
 by reference, or passed on by reference), and nothing makes, copies or

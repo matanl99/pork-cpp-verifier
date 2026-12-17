@@ -363,7 +363,8 @@ SLV-125 in `spec/2_silver.txt`):
 
 - **The loop:** `for (std::size_t k = K0; k + M <= data.size(); k += M)` or
   `k < data.size()` with `++k`, the same as a `while` loop, or a range-for
-  over `data`. `data` is a local variable or parameter: a span, string_view,
+  over `data` (also over a member, `for (auto b : bytes_)`). `data` is a
+  local variable or parameter: a span, string_view,
   array, vector, string or deque. The bound may also be fixed: a constant,
   an integer variable the loop does not write, `x.size()` of one or of a
   member (`pixels_.size()`), or `+ - * /` of these (`k < n`, `k < kN`,

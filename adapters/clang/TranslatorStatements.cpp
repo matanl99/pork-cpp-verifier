@@ -1234,13 +1234,26 @@ std::optional<Translator::Induction> Translator::induction(const CXXForRangeStmt
       (x->getType()->isReferenceType() && !x->getType().getNonReferenceType().isConstQualified()))
     return std::nullopt;
   ind.element = x;
-  const auto* dataRef = dyn_cast<DeclRefExpr>(rf.getRangeInit()->IgnoreParenImpCasts());
+  const Expr* range = rf.getRangeInit()->IgnoreParenImpCasts();
+  const auto* dataRef = dyn_cast<DeclRefExpr>(range);
   ind.data = dataRef != nullptr ? dyn_cast<VarDecl>(dataRef->getDecl()) : nullptr;
-  if (ind.data == nullptr || !ind.data->hasLocalStorage()) return std::nullopt;
-  QualType t = ind.data->getType().getNonReferenceType();
+  // or a field path (`bytes_`, `h.data`): the round may not write it
+  std::optional<PathKey> path = isa<MemberExpr>(range) ? fieldPath(range) : std::nullopt;
+  if (path) ind.boundPaths.push_back(*path);
+  else if (ind.data == nullptr || !ind.data->hasLocalStorage()) return std::nullopt;
+  QualType t = range->getType().getNonReferenceType();
   if (ownedArray(t) == nullptr && sequenceSpec(t) == nullptr && silverSpanSpec(t) == nullptr && viewSpec(t) == nullptr)
     return std::nullopt;
   if (!inductionRound(rf.getBody(), ind)) return std::nullopt;
+  for (const Expr* w : ind.written) {
+    std::optional<PathKey> wk = fieldPath(w);
+    if (!wk) return std::nullopt;
+    for (const PathKey& b : ind.boundPaths)
+      if (wk->overlaps(b)) return std::nullopt;
+  }
+  for (const PathKey& b : ind.boundPaths)
+    if ((ind.selfWritten && b.root == nullptr) || (ind.state != nullptr && b.overlaps(PathKey{ind.state, {}})))
+      return std::nullopt;
   return ind;
 }
 

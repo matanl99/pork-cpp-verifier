@@ -451,7 +451,9 @@ a `std::vector` member (`void invert() { invert_all(bytes_); }`) when the
 class holds vectors only as members of their own and the method does not
 grow or copy them. A `std::deque` of integers read or written in place
 with `d[k]` in the same loops is proved for every size too (a deque is not
-contiguous, so it cannot be made a span).
+contiguous, so it cannot be made a span). A range-for over such a vector or
+deque, or over the member, counts too when its body is one call of a step
+(`for (std::uint8_t b : bytes_) h = mix(h, b);`) or a search that returns.
 
 **Output at a position that moves** by a varying amount (escaping, run
 lengths): give the step a part of the output span at the position kept in
