@@ -867,6 +867,21 @@ Reason Checker::lambdaArguments(const CallParts& c, std::vector<Use>& captured) 
   for (const Expr* a : c.args) {
     const LambdaExpr* le = lambdaArgument(a);
     bool variable = false;
+    // STN-200: a lambda that captures by reference, converted to a
+    // temporary std::function for a parameter of the program's own
+    // function: a callback. It lives for the call; Classify checks that no
+    // function along its way keeps it. Its captures are arguments here.
+    bool callback = false;
+    if (le == nullptr && !inSystemHeader(*c.callee)) {
+      auto [cl, conversion] = callbackLambda(a);
+      unsigned i = static_cast<unsigned>(std::find(c.args.begin(), c.args.end(), a) - c.args.begin());
+      if (cl != nullptr && types_.borrowingClosure(*cl->getLambdaClass()) && i < c.callee->getNumParams() &&
+          callableParameter(*c.callee->getParamDecl(i))) {
+        le = cl;
+        callback = true;
+        callbackConversions_.insert(conversion);
+      }
+    }
     if (le == nullptr) {
       // En lokal lambda (lambdaVariable har granskat fångsterna), kopierad hit.
       const auto* ce = dyn_cast<CXXConstructExpr>(a->IgnoreImplicit());
@@ -891,7 +906,7 @@ Reason Checker::lambdaArguments(const CallParts& c, std::vector<Use>& captured) 
     // user function: it cannot escape there (borrowingClosure), so the call
     // runs it now, as for a std algorithm.
     if (!inSystemHeader(*c.callee)) {
-      if (variable || !types_.borrowingClosure(*le->getLambdaClass()) || !closureParameter(*c.callee, a))
+      if (!callback && (variable || !types_.borrowingClosure(*le->getLambdaClass()) || !closureParameter(*c.callee, a)))
         return std::string("lambda as an argument of a user function");
     } else if (auto r = callsNow(*c.callee)) {
       return r;
@@ -899,7 +914,8 @@ Reason Checker::lambdaArguments(const CallParts& c, std::vector<Use>& captured) 
     // STN-199: a std::function keeps its copy of the closure after the
     // call; only copies of values, and a call operator that changes none.
     if (inSystemHeader(*c.callee) && stdFunctionConversion(*c.callee) != nullptr &&
-        !types_.valueClosure(*le->getLambdaClass()))
+        !types_.valueClosure(*le->getLambdaClass()) &&
+        !(callbackConversions_.contains(c.call) && types_.borrowingClosure(*le->getLambdaClass())))
       return std::string("lambda converted to std::function that captures by reference, captures this or a type "
                          "that is not a value type, or is mutable: the std::function keeps it (STN-199)");
     if (!variable)

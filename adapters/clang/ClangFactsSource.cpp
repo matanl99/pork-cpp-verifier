@@ -996,6 +996,14 @@ class Visitor : public DynamicRecursiveASTVisitor {
     }
     for (const CXXMethodDecl* op : stdFunctionConversions(fd))  // STN-199
       if (std::string u = usrOf(*op); !u.empty()) f.callableFor.insert(u);
+    {  // STN-200
+      CallableUses cu = callableUses(*fd);
+      f.keptCallables = std::move(cu.kept);
+      for (const auto& [i, callee, j] : cu.flows)
+        f.callableFlows.push_back({i, usrOf(*callee->getCanonicalDecl()), j});
+      for (const auto& [callee, j] : cu.borrowed)
+        f.borrowedCallables.push_back({usrOf(*callee->getCanonicalDecl()), callee->getQualifiedNameAsString(), j});
+    }
     if (isInterfaceContract(*fd))
       if (const CXXMethodDecl* m = contractedMethod(*fd)) f.contractFor = usrOf(*m);
     // Kontraktsinledningen som översättaren läser den: PORK_PRE, PORK_POST

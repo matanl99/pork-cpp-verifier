@@ -409,6 +409,26 @@ struct FunctionFacts {
   // STN-199: the std::function<Sig>::operator() (usr) of every conversion
   // to a std::function in this function: it is a target of their calls.
   std::set<std::string> callableFor;
+  // STN-200: the std::function parameters (by value or const&) this
+  // function keeps beyond its call (anything but calling, testing,
+  // capturing by reference or handing on), where they are handed on
+  // (param, callee usr, callee param), and the callbacks that capture by
+  // reference it gives to others (callee usr, callee param).
+  struct CallableFlow {
+    unsigned param = 0;
+    std::string callee;
+    unsigned calleeParam = 0;
+    bool operator==(const CallableFlow&) const = default;
+  };
+  struct BorrowedCallable {
+    std::string callee;
+    std::string calleeName;
+    unsigned calleeParam = 0;
+    bool operator==(const BorrowedCallable&) const = default;
+  };
+  std::set<unsigned> keptCallables;
+  std::vector<CallableFlow> callableFlows;
+  std::vector<BorrowedCallable> borrowedCallables;
   // Metod: klassens form (STN-55). fieldReach = typer som fälten (även
   // basernas) kan innehålla, contextRefs = kontextreferenserna, hasPorts =
   // klassen har portreferenser (kan anropa tillbaka).

@@ -3124,6 +3124,27 @@ call it where its targets are not checked; call it from a lambda`). A
 lambda that calls it is checked as any lambda argument. Silver does not
 translate a call of a std::function (SLV-34).
 
+STN-200  std::function callbacks that borrow  [allows]
+A lambda that captures by reference (borrowingClosure: references or copies
+of value types, a const call operator) may be converted to a std::function
+that is a temporary argument for a parameter of the program's own function
+whose type is std::function, by value or `const&`: a callback
+(`for_each_value(v, [&sum](int x) { sum += x; })`). The callback lives for
+the call. Its captures by reference are arguments of the call, as for a
+lambda given to a std algorithm (STN-79, STN-154): one it writes shall be a
+local or value parameter that no other argument names (`lambda argument
+writes 'v', captured by reference`). Its body is checked as part of the
+function where it is written, which is a target of the calls of that
+signature (STN-199). No function along the callback's way may keep it: a
+function keeps such a parameter when it uses it other than by calling it,
+testing it (operator bool), capturing it by reference, or handing it to a
+parameter of the same kind of a function of the program, which then must
+not keep it either; this is followed over every translation unit (`gives
+'keep' a std::function that borrows, and it keeps parameter 1 beyond the
+call`). A callee without a body in the analysed sources may keep it. Any
+other conversion of a lambda that captures by reference stays rejected
+(STN-199).
+
 STN-182  Macros that are the same in every branch  [allows]
 A macro defined under a condition on the compiler (STN-131) does not reject
 a function that uses it when every definition of the macro gives the same

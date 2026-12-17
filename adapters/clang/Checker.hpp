@@ -850,6 +850,9 @@ class Checker {
 
               // inside viewArguments
   std::set<const Expr*> viewArgs_;
+  // STN-200: conversions to std::function that are callbacks of a call
+  // (lambdaArguments of the outer call has checked them).
+  std::set<const Expr*> callbackConversions_;
 
          // view temporaries viewArguments accepted
   bool viewRangeFor_ = false;

@@ -524,6 +524,36 @@ std::map<std::string, Verdict> classify(const FactsMap& facts, const TrustList& 
   for (const auto& [usr, f] : facts)
     if (v.at(usr).kind == Kind::stone)
       if (Reason r = dispatchAlias(facts, impl, f)) v[usr] = Verdict::notStone(*r);
+  // STN-200: a callback that borrows may only go to a parameter that no
+  // function along its way keeps.
+  {
+    std::set<std::pair<std::string, unsigned>> kept;
+    for (const auto& [usr, f] : facts)
+      for (unsigned i : f.keptCallables) kept.emplace(usr, i);
+    for (bool changed = true; changed;) {
+      changed = false;
+      for (const auto& [usr, f] : facts)
+        for (const FunctionFacts::CallableFlow& fl : f.callableFlows)
+          if ((!facts.contains(fl.callee) || kept.contains({fl.callee, fl.calleeParam})) &&
+              kept.emplace(usr, fl.param).second)
+            changed = true;
+    }
+    for (const auto& [usr, f] : facts) {
+      if (v.at(usr).kind != Kind::stone) continue;
+      for (const FunctionFacts::BorrowedCallable& b : f.borrowedCallables) {
+        if (!facts.contains(b.callee)) {
+          v[usr] = Verdict::notStone("gives '" + b.calleeName + "' a std::function that borrows, and its body is not "
+                                     "analysed: it may keep it (STN-200)");
+          break;
+        }
+        if (kept.contains({b.callee, b.calleeParam})) {
+          v[usr] = Verdict::notStone("gives '" + b.calleeName + "' a std::function that borrows, and it keeps " +
+                                     "parameter " + std::to_string(b.calleeParam + 1) + " beyond the call (STN-200)");
+          break;
+        }
+      }
+    }
+  }
   std::set<std::string> writers = hiddenWriters(facts, trust);
   for (const auto& [usr, f] : facts) {
     if (v.at(usr).kind != Kind::stone) continue;

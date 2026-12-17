@@ -13,6 +13,13 @@
 #include <clang/AST/ExprCXX.h>
 #include <clang/Basic/SourceManager.h>
 
+#include <clang/AST/ParentMapContext.h>
+
+#include <tuple>
+#include <map>
+#include <optional>
+#include <set>
+#include <utility>
 #include <vector>
 
 namespace pork {
@@ -96,6 +103,141 @@ inline std::vector<const clang::CXXMethodDecl*> stdFunctionConversions(const cla
   if (fd != nullptr && fd->getBody() != nullptr) scan.TraverseStmt(fd->getBody());
   if (init != nullptr) scan.TraverseStmt(const_cast<Stmt*>(init));
   return scan.found;
+}
+
+
+// STN-200: the lambda of a callback: an argument that converts a lambda to
+// a temporary std::function (`f(v, [&sum](int x) { sum += x; })`), and the
+// conversion; {nullptr, nullptr} otherwise.
+inline std::pair<const clang::LambdaExpr*, const clang::CXXConstructExpr*> callbackLambda(const clang::Expr* arg) {
+  using namespace clang;
+  if (arg == nullptr) return {nullptr, nullptr};
+  const Expr* e = arg->IgnoreImplicit();
+  if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(e)) e = m->getSubExpr()->IgnoreImplicit();
+  if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(e)) e = b->getSubExpr()->IgnoreImplicit();
+  if (const auto* f = dyn_cast<CXXFunctionalCastExpr>(e)) e = f->getSubExpr()->IgnoreImplicit();
+  if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(e)) e = b->getSubExpr()->IgnoreImplicit();
+  const auto* ce = dyn_cast<CXXConstructExpr>(e);
+  if (ce == nullptr || ce->getNumArgs() != 1 || stdFunctionConversion(*ce->getConstructor()) == nullptr)
+    return {nullptr, nullptr};
+  const Expr* l = ce->getArg(0)->IgnoreImplicit();
+  if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(l)) l = m->getSubExpr()->IgnoreImplicit();
+  const auto* le = dyn_cast<LambdaExpr>(l);
+  return le != nullptr ? std::pair{le, ce} : std::pair<const LambdaExpr*, const CXXConstructExpr*>{nullptr, nullptr};
+}
+
+// A parameter of std::function type, by value or by const reference.
+inline bool callableParameter(const clang::ParmVarDecl& p) {
+  clang::QualType t = p.getType();
+  if (t->isRValueReferenceType()) return false;
+  if (t->isLValueReferenceType() && !t.getNonReferenceType().isConstQualified()) return false;
+  return stdFunctionClass(t.getNonReferenceType()->getAsCXXRecordDecl()) != nullptr;
+}
+
+// STN-200: what fd does with its std::function parameters (callableParameter)
+// and which callbacks it hands to others.
+struct CallableUses {
+  // a parameter used otherwise than called, tested, captured by reference
+  // or handed on (copied, stored, returned, moved, given to std).
+  std::set<unsigned> kept;
+  // parameter i handed to parameter j of callee (callableParameter there).
+  std::vector<std::tuple<unsigned, const clang::FunctionDecl*, unsigned>> flows;
+  // a callback (callbackLambda) whose lambda captures by reference, given
+  // to parameter j of callee.
+  std::vector<std::pair<const clang::FunctionDecl*, unsigned>> borrowed;
+};
+
+inline CallableUses callableUses(const clang::FunctionDecl& fd) {
+  using namespace clang;
+  CallableUses out;
+  std::map<const ParmVarDecl*, unsigned> params;
+  for (unsigned i = 0; i < fd.getNumParams(); ++i)
+    if (callableParameter(*fd.getParamDecl(i))) params[fd.getParamDecl(i)] = i;
+  const Stmt* body = fd.getBody();
+  if (body == nullptr) return out;
+  ASTContext& ctx = fd.getASTContext();
+  // the argument position of `e` in a call of a function of the program,
+  // when the parameter there is a callableParameter.
+  auto handedTo = [&](const Expr* e, const DynTypedNode& parent) -> std::optional<std::pair<const FunctionDecl*, unsigned>> {
+    const auto* call = parent.get<CallExpr>();
+    if (call == nullptr || isa<CXXOperatorCallExpr>(call)) return std::nullopt;
+    const FunctionDecl* callee = call->getDirectCallee();
+    if (callee == nullptr || ctx.getSourceManager().isInSystemHeader(callee->getLocation())) return std::nullopt;
+    for (unsigned j = 0; j < call->getNumArgs() && j < callee->getNumParams(); ++j)
+      if (call->getArg(j)->IgnoreImplicit() == e->IgnoreImplicit() && callableParameter(*callee->getParamDecl(j)))
+        return std::pair{callee, j};
+    return std::nullopt;
+  };
+  class Scan : public DynamicRecursiveASTVisitor {
+   public:
+    Scan() {
+      ShouldVisitImplicitCode = true;
+      ShouldVisitLambdaBody = true;
+    }
+    std::vector<const DeclRefExpr*> refs;
+    std::vector<const CallExpr*> calls;
+    bool VisitDeclRefExpr(DeclRefExpr* d) override {
+      refs.push_back(d);
+      return true;
+    }
+    bool VisitCallExpr(CallExpr* c) override {
+      calls.push_back(c);
+      return true;
+    }
+  } scan;
+  scan.TraverseStmt(const_cast<Stmt*>(body));
+  for (const DeclRefExpr* d : scan.refs) {
+    const auto* p = dyn_cast<ParmVarDecl>(d->getDecl());
+    auto it = p != nullptr ? params.find(p) : params.end();
+    if (it == params.end()) continue;
+    // climb over casts that keep the object (no copy).
+    DynTypedNode node = DynTypedNode::create(*static_cast<const Stmt*>(d));
+    const Expr* top = d;
+    DynTypedNodeList parents = ctx.getParents(node);
+    while (!parents.empty()) {
+      const auto* ic = parents[0].get<ImplicitCastExpr>();
+      const auto* pe = parents[0].get<ParenExpr>();
+      if ((ic == nullptr || (ic->getCastKind() != CK_NoOp && ic->getCastKind() != CK_LValueToRValue)) && pe == nullptr)
+        break;
+      top = parents[0].get<Expr>();
+      parents = ctx.getParents(parents[0]);
+    }
+    bool ok = false;
+    if (!parents.empty()) {
+      const DynTypedNode& up = parents[0];
+      // f(x): the object of operator().
+      if (const auto* oc = up.get<CXXOperatorCallExpr>(); oc != nullptr && oc->getOperator() == OO_Call &&
+                                                          oc->getNumArgs() >= 1 && oc->getArg(0) == top)
+        ok = true;
+      // if (f), !f, f != nullptr through operator bool.
+      if (const auto* me = up.get<MemberExpr>(); me != nullptr && me->getBase() == top)
+        if (const auto* m = dyn_cast<CXXMethodDecl>(me->getMemberDecl());
+            m != nullptr && (isa<CXXConversionDecl>(m) || m->getOverloadedOperator() == OO_Call))
+          ok = true;
+      // [&f] { ... }: a capture by reference.
+      if (const auto* le = up.get<LambdaExpr>())
+        for (const LambdaCapture& c : le->captures())
+          if (c.capturesVariable() && c.getCapturedVar() == p && c.getCaptureKind() == LCK_ByRef) ok = true;
+      // handed on to a parameter of the program's own function.
+      if (auto to = handedTo(top, up)) {
+        out.flows.emplace_back(it->second, to->first, to->second);
+        ok = true;
+      }
+    }
+    if (!ok) out.kept.insert(it->second);
+  }
+  for (const CallExpr* c : scan.calls) {
+    const FunctionDecl* callee = c->getDirectCallee();
+    if (callee == nullptr) continue;
+    for (unsigned j = 0; j < c->getNumArgs() && j < callee->getNumParams(); ++j) {
+      auto [le, ce] = callbackLambda(c->getArg(j));
+      if (le == nullptr) continue;
+      bool byRef = false;
+      for (const LambdaCapture& cap : le->captures()) byRef = byRef || cap.getCaptureKind() == LCK_ByRef;
+      if (byRef) out.borrowed.emplace_back(callee, j);
+    }
+  }
+  return out;
 }
 
 }  // namespace pork
