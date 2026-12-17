@@ -17,6 +17,8 @@ void pork_fz_reject(void);
 #define __CPROVER_assert(c, msg) pork_fz_assert(!!(c), msg)
 /* A check of the model's limit: the check alone here (pork assumes it too for the provers). */
 #define PORK_LIMIT(c, m) __CPROVER_assert((c), (m))
+/* A check inside an assumed postcondition: assumed, as an expression. */
+#define PORK_ASSUMED(c, m) ((c) ? (void)0 : pork_fz_reject())
 #define __CPROVER_assume(c) \
   do {                      \
     if (!(c)) pork_fz_reject(); \

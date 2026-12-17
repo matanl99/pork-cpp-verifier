@@ -3,6 +3,8 @@
 #include "Lookup.hpp"
 #include "MainArgs.hpp"
 
+#include <string_view>
+
 using namespace clang;
 
 namespace pork::ctranslate {
@@ -16,7 +18,24 @@ namespace {
 // (their assume is a statement).
 constexpr const char* kCKeywords =
     "#define restrict restrict_pork\n#define typeof typeof_pork\n#define typeof_unqual typeof_unqual_pork\n"
-    "#ifndef PORK_LIMIT\n#define PORK_LIMIT(c, m) (__CPROVER_assert((c), (m)), __CPROVER_assume(c))\n#endif\n";
+    "#ifndef PORK_LIMIT\n#define PORK_LIMIT(c, m) (__CPROVER_assert((c), (m)), __CPROVER_assume(c))\n#endif\n"
+    "#ifndef PORK_ASSUMED\n#define PORK_ASSUMED(c, m) __CPROVER_assume(c)\n#endif\n";
+
+// A postcondition assumed at a call (SLV-18) was proved with its checks: the
+// callee's proof asserts the same condition, checks included, at every
+// return. At the call the result is arbitrary until the assumption, so a
+// check there would fail for results the callee never returns. Pork's own
+// checks become assumptions (PORK_ASSUMED; Eva and the fuzzer define it as an
+// expression, their assume is a statement). The prover's built-in checks
+// (overflow, division, shift) stay: a postcondition whose arithmetic may
+// overflow for an arbitrary result still gives a finding at the call.
+std::string assumedChecks(std::string text) {
+  static constexpr std::string_view from = "__CPROVER_assert(", to = "PORK_ASSUMED(";
+  for (std::size_t at = text.find(from); at != std::string::npos; at = text.find(from, at + to.size()))
+    text.replace(at, from.size(), to);
+  return text;
+}
+
 }  // namespace
 
 // the strict weak order of a comparator bool(T, T) ([alg.sorting]):
@@ -563,7 +582,7 @@ std::expected<CFunction, std::string> Translator::run() {
     for (const Kept& k : kept) c += "  __CPROVER_assume((" + k.text + ") == " + k.name + ");\n";
     if (!posts.empty()) {
       TRY(post, postText(posts, "pork_result"));
-      c += "  __CPROVER_assume(" + post + ");\n";
+      c += "  __CPROVER_assume(" + assumedChecks(post) + ");\n";
     }
     c += fd_.getReturnType()->isVoidType() ? "}\n" : "  return pork_result;\n}\n";
     out_.contract = holds + c;
