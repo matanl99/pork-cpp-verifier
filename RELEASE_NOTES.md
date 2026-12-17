@@ -5,6 +5,23 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ## Unreleased
 
+- A function that is not silver as no answer, model limit or not
+  supported gets a line under its verdict, `unchecked: ...`, with the
+  checks of its own code that were not made, by kind and line (SLV-150).
+  Scripts that read the report strictly may need to skip the line.
+- A proof program with an input of at least 64 KiB is proved by cbmc
+  with arrays as functions and its built-in solver; a step over 256 KiB
+  takes seconds instead of timing out (SLV-59, corpus 678).
+- A local reference bound to a call that may return one of several
+  writable reference arguments, `int& r = pick(a, b, c);`, is Stone:
+  writes through it write each of them (STN-10, corpus 664).
+- Loan summaries cross translation units: a call of a function defined
+  in another analysed unit uses its summary instead of assuming it
+  changes everything it reaches (STN-62, corpus 159, 379 and 531).
+- A char array initialised from a string literal, or a `const char (&)[N]`
+  parameter given such text, may decay to a pointer that std's string
+  functions or the program's own `const char*` parameters read up to the
+  terminator (STN-170, corpus 679; corpus 526 now accepts this form).
 - Model B no longer proves a caller for every size when a function it
   relies on is itself silver only up to a bound: such a function keeps
   model A's verdict with the larger bound, along chains of contracts too
