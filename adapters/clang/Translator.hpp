@@ -1036,6 +1036,8 @@ class Translator {
 
   // SLV-50: pekarparametrar och lokala pekare, pekare i C
   std::set<unsigned> nonNullParams_;
+  // STN-187: main's copy of argc and argv, the C function's parameter.
+  const VarDecl* argvCopy_ = nullptr;
 
     // STN-112: pekarparametrar som inte är null
   std::map<const CallExpr*, std::string> olds_;

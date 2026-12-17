@@ -247,8 +247,22 @@ int main(int argc, char** argv) {
 Any other use of `argc` or `argv` (an index, `argv + 1`, passing them on)
 rejects `main` (STN-187). The verdict lists `input argv`. Keep `main` thin:
 parse the arguments, open the files, and call the core with values, spans and
-streams (`std::istream&`, `std::ostream&`). Silver does not translate `main`,
-so nothing in it is proved.
+streams (`std::istream&`, `std::ostream&`).
+
+Silver proves such a `main` too (SLV-151). The copy `args` is its input, as a
+`std::vector<std::string>` parameter is for any other function: any number
+of arguments and any text in them, up to the bound (`--vector-bound`), with
+the assumptions `input argv`, `std::vector size <= N` and `std::string size
+<= N`. So `args[1]` without a check of `args.size()` is a finding, since the
+program may be started with no arguments:
+
+```text
+main: stone: not silver (error): precondition of 'std::vector::operator[]': index < size()
+```
+
+Check the size first, or use `args.at(1)` and handle `std::out_of_range`.
+Any other form of `main` with `argc` and `argv` is rejected by Stone before
+Silver looks at it.
 
 Read input with `std::getline(in, line)` or `in >> x` in the loop condition,
 and turn text into numbers with `std::from_chars`, which reports errors

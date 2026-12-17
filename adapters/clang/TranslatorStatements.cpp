@@ -382,6 +382,7 @@ Text Translator::stmt(const Stmt* s) {
       // igenom aliaset där det används. (En variabel längd har Stone avböjt.)
       if (isa<TypedefNameDecl>(decl)) continue;
       const auto* vd = dyn_cast<VarDecl>(decl);
+      if (vd != nullptr && vd == argvCopy_) continue;  // STN-187: a parameter in C (run)
       if (vd == nullptr)
         return fail("local declaration of " + std::string(decl->getDeclKindName()) + " " +
                     (isa<NamedDecl>(decl) ? "'" + cast<NamedDecl>(decl)->getNameAsString() + "' " : "") + "at " +

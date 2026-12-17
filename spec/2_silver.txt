@@ -2214,3 +2214,14 @@ element. The elements' hashes were taken when they were inserted, which is
 not part of this proof. Both functions are in the proof although Stone
 sees std's code call them. An ordered container with a class key is not
 translated yet.
+
+SLV-151  main's arguments
+A main with argc and argv copied as STN-187 allows (`std::vector<std::string>
+args(argv, argv + argc);`) shall be translated with the copy as its only
+parameter in C, in place of argc and argv, and without the declaration in
+the body: the harness gives it as it gives a std::vector<std::string>
+parameter by value (std::vector size <= N, each std::string size <= N),
+with the assumption `input argv`. By [basic.start.main]/2 argc >= 0 and
+argv[0..argc) are C strings, so the copy may be any vector of strings
+without '\0' in them; the model also allows a '\0', more than main can
+get, which can only add findings. Nothing calls main ([basic.start.main]/3).

@@ -320,8 +320,7 @@ non-negative, argv[0..argc) null-terminated strings and argv[argc] null, so
 the copy is defined; the vector owns copies of the text, so no loan of argv
 remains, and everything after the declaration is checked as usual. The
 verdict carries the assumption `input argv`. Bronze: args is input, `not
-computed`, as for std::cin (STN-171). Silver does not translate main with
-these parameters.
+computed`, as for std::cin (STN-171). Silver: SLV-151.
 
 STN-188  Composition roots  [allows]
 A local of a polymorphic class whose fields (also in its bases) are value

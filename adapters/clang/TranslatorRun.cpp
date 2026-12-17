@@ -1,6 +1,7 @@
 // The translation to C: the harness, run, the flow oracle, C types, arrays, associative containers.
 #include "Translator.hpp"
 #include "Lookup.hpp"
+#include "MainArgs.hpp"
 
 using namespace clang;
 
@@ -106,7 +107,25 @@ std::expected<CFunction, std::string> Translator::run() {
   // SLV-128: the size assumption of each span or view parameter, with its
   // name, so that two of one type with different bounds can be told apart.
   std::vector<std::pair<std::string, std::string>> paramSizes;
-  for (unsigned i = 0; i < fd_.getNumParams(); ++i) {
+  // STN-187: main's copy of its arguments, `std::vector<std::string>
+  // args(argv, argv + argc);`, is its only input: any vector of strings
+  // ([basic.start.main]/2: argc >= 0, argv[0..argc) C strings), given as a
+  // parameter in place of argc and argv. Its declaration in the body is
+  // left out (statement).
+  if (fd_.isMain() && fd_.getNumParams() == 2) {
+    auto copy = argvCopyOf(fd_);
+    if (!copy) return fail(copy.error());
+    argvCopy_ = *copy;
+    QualType t = argvCopy_->getType().getUnqualifiedType();
+    TRY(ct, cType(t));
+    std::string name = varName(*argvCopy_);
+    add(ct + " " + name);
+    paramHarness.push_back(harness.size());
+    harness += input(t, ct, "pork_argv") + assumeValid(t, "pork_argv");
+    harnessArgs.push_back("pork_argv");
+    out_.assumptions.insert("input argv");
+  }
+  for (unsigned i = 0; i < fd_.getNumParams() && argvCopy_ == nullptr; ++i) {
     paramHarness.push_back(harness.size());
     const ParmVarDecl* p = fd_.getParamDecl(i);
     std::string name = varName(*p, i);
