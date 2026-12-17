@@ -113,6 +113,25 @@ Reason Checker::expr(const Expr* e) {
         else callees_.emplace("input:" + kind, Callee{kind, "input " + kind, true, ""});
         return std::nullopt;
       }
+    // STN-170: std::cout, std::cerr, std::clog and a std::ostream&
+    // parameter: the state queries read the stream's state, and flush()
+    // writes it out, only as a whole statement ([iostate.flags],
+    // [ostream.unformatted]); nothing else of the stream's members.
+    if (object != nullptr && md != nullptr && localAnyStream(object).empty()) {
+      std::string kind = standardStream(object);
+      if (kind != "std::cout" && kind != "std::cerr" && kind != "std::clog") kind.clear();
+      if (kind.empty() && streamParameter(object) == "std::ostream&") kind = "std::ostream&";
+      if (!kind.empty()) {
+        std::string n = md->getNameAsString();
+        bool query = isa<CXXConversionDecl>(md) || n == "good" || n == "fail" || n == "bad" || n == "eof" ||
+                     n == "operator!";
+        if (!query && n != "flush")
+          return "calls '" + n + "' on output stream " + kind + " (STN-170: only <<, flush and the state queries)";
+        if (!query && !effectHere) return "side effect inside expression: 'flush' changes output stream " + kind;
+        callees_.emplace("output:" + kind, Callee{kind, "output " + kind, true, ""});
+        return std::nullopt;
+      }
+    }
     if (object != nullptr && md != nullptr && streamRule(object))
       if (std::string kind = localAnyStream(object); !kind.empty()) {
         std::string name = cast<DeclRefExpr>(object->IgnoreParenImpCasts())->getDecl()->getNameAsString();

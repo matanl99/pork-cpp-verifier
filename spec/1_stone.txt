@@ -3835,10 +3835,18 @@ facet would run user code there. Stone rejects std::locale, but code
 outside the analysed functions may install one, so this is part of the
 assumption, as is the buffer. Under it writing runs no user code. The same
 holds for std::format, std::print and std::println with the `L` option,
-which formats with the global locale ([format.string.std]). Anything else on
-the streams is rejected as before: a chain inside another expression, the
-stream as an argument, other members, input, and the wide streams beyond
-what follows.
+which formats with the global locale ([format.string.std]). The state
+queries `good()`, `fail()`, `bad()`, `eof()`, `!s` and the conversion to
+bool of std::cout, std::cerr, std::clog and a std::ostream& parameter read
+only the stream's state ([iostate.flags]), and `flush()` as a whole
+expression statement writes out its buffer ([ostream.unformatted]): they
+are allowed with the same assumption, and the loan rules see no place of
+the program in them (as for std::cin and a std::istream& parameter,
+STN-171). Anything else on the streams is rejected as before: a chain
+inside another expression, the stream as an argument, other members
+(`clear`, `rdbuf`, `tie`, `precision()` as a value: `calls 'clear' on
+output stream std::cout (STN-170: only <<, flush and the state
+queries)`), input, and the wide streams beyond what follows.
 The wide standard streams std::wcout, std::wcerr and std::wclog
 ([wide.stream.objects]) are allowed as std::cout is, with the assumption
 `output std::wcout` (and so on). They also take wide string and character

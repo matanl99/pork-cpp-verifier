@@ -74,8 +74,9 @@ void sink(std::ostream& o) { o << 0; }
 // expect: not-stone: expression of type std::ostream (DeclRefExpr)
 void pass_on(std::ostream& out) { sink(out); }
 
+// flush() as a statement writes out the stream's buffer (STN-170).
 // rules: STN-170
-// expect: not-stone: expression of type __ostream_type (CXXMemberCallExpr)
+// expect: stone: assuming output std::ostream&
 void flush_it(std::ostream& out) { out.flush(); }
 
 // rules: STN-170

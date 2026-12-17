@@ -346,9 +346,33 @@ inline const clang::Expr* streamChainRoot(const clang::Expr* e) {
 // parameter: the object is no place in the program's data either.
 inline bool formatStateOutsideProgram(const clang::CallExpr* c);
 
+// STN-170, STN-171: a state query (good, fail, bad, eof, !, the
+// conversion to bool) of std's on std::cout, std::cerr, std::clog, std::cin
+// or a std::ostream&, std::istream& or std::iostream& parameter, or flush()
+// on one that writes: it reads or writes out only the stream, no place in
+// the program's data.
+inline bool streamStateOutsideProgram(const clang::CallExpr* c) {
+  using namespace clang;
+  const Expr* object = nullptr;
+  const auto* md = dyn_cast_or_null<CXXMethodDecl>(c->getDirectCallee());
+  if (const auto* mc = dyn_cast<CXXMemberCallExpr>(c)) object = mc->getImplicitObjectArgument();
+  else if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(c); oc != nullptr && oc->getOperator() == OO_Exclaim &&
+                                                               oc->getNumArgs() == 1)
+    object = oc->getArg(0);
+  if (object == nullptr || md == nullptr || !inSystem(*md)) return false;
+  std::string n = md->getNameAsString();
+  if (!isa<CXXConversionDecl>(md) && n != "good" && n != "fail" && n != "bad" && n != "eof" && n != "operator!" &&
+      n != "flush")
+    return false;
+  std::string s = standardStream(object), in = inputStream(object);
+  bool out = s == "std::cout" || s == "std::cerr" || s == "std::clog" || !streamParameter(object).empty();
+  if (n == "flush") return out;
+  return out || in == "std::cin" || in == "std::istream&" || in == "std::iostream&";
+}
+
 inline bool streamOutsideProgram(const clang::CallExpr* c) {
   using namespace clang;
-  if (formatStateOutsideProgram(c)) return true;
+  if (formatStateOutsideProgram(c) || streamStateOutsideProgram(c)) return true;
   if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(c); oc != nullptr && insertionStep(oc) != nullptr)
     return !insertionStream(oc).empty() && localAnyStream(streamChainRoot(oc)).empty();
   const Expr* root = nullptr;
