@@ -166,6 +166,22 @@ TEST(Silver, MissingBodyIsReportedAsMissingContractWithCppName) {
   EXPECT_EQ(r.verdicts.at("usr:a").reason, "no contract for 'std::hypot'");
 }
 
+// SLV-21: a call with no contract gives any result, so a finding after it
+// (a postcondition that reads the result) may come from a value no run
+// has: the missing contract is the reason, also when the prover lists the
+// other finding first.
+TEST(Silver, MissingContractIsReportedBeforeAnError) {
+  Fixture r;
+  FunctionFacts a = fn("a");
+  a.c->value().contracts = {{"std__popcount__unsigned_int", "std::popcount"}};
+  r.prover.answer = std::vector<ProofFailure>{{"postcondition of 'a'", "/src/x.cpp", 5, ""},
+                                              {"no body", "", 0, "std__popcount__unsigned_int"}};
+  run(r, {a});
+  const Verdict& v = r.verdicts.at("usr:a");
+  EXPECT_EQ(v.reason, "no contract for 'std::popcount' (+1 more)");
+  EXPECT_EQ(v.findings.front(), "x.cpp:5: postcondition of 'a'");
+}
+
 TEST(Silver, UntranslatableCalleeIsNamed) {
   Fixture r;
   FunctionFacts b = fn("b");

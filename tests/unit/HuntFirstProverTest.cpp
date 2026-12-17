@@ -63,6 +63,16 @@ TEST(HuntFirstProver, LoopBoundsAreDroppedFromAFinding) {
   EXPECT_EQ(p.prove(kProgram), kFinding);
 }
 
+// A call without a contract (SLV-21) is an answer: the proof would only
+// give the same, and the finding of the pass may come from its any result.
+TEST(HuntFirstProver, AMissingContractIsKeptInTheAnswer) {
+  ProofResult both = std::vector<ProofFailure>{kFinding->front(), ProofFailure{"no body", "", 0, "f__int"}};
+  Fake hunt(both), rest(kProved);
+  HuntFirstProver p(hunt, rest);
+  EXPECT_EQ(p.prove(kProgram), both);
+  EXPECT_EQ(rest.calls, 0);
+}
+
 // The pass cuts executions off at a few rounds: past a finding of the model
 // (a container that may grow beyond it) an error may be left out, so such
 // a finding is no answer and the proof runs.

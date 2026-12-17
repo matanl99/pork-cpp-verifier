@@ -221,6 +221,91 @@ PORK_CLAMP(int, int)
 PORK_CLAMP(long, long)
 PORK_CLAMP(unsigned long, unsigned_long)
 
+// --- <bit>: popcount, countl_zero, countr_zero, countl_one, countr_one, ----
+// bit_width, has_single_bit, bit_floor, bit_ceil, rotl, rotr ([bit])
+// Exact, without loops or builtins, and without arithmetic that wraps (the
+// contracts are checked too): the value is widened to unsigned long long.
+// bit_ceil's result must be representable in T ([bit.pow.two]/5).
+
+static int pork_popcount64(unsigned long long v) {
+  v = v - ((v >> 1) & 0x5555555555555555ull);
+  v = (v & 0x3333333333333333ull) + ((v >> 2) & 0x3333333333333333ull);
+  v = (v + (v >> 4)) & 0x0f0f0f0f0f0f0f0full;
+  v = v + (v >> 8);
+  v = v + (v >> 16);
+  v = v + (v >> 32);
+  return (int)(v & 0x7f);
+}
+
+static int pork_bit_width64(unsigned long long v) {
+  if (v == 0) return 0;
+  int n = 1;
+  if (v >> 32) { n += 32; v >>= 32; }
+  if (v >> 16) { n += 16; v >>= 16; }
+  if (v >> 8) { n += 8; v >>= 8; }
+  if (v >> 4) { n += 4; v >>= 4; }
+  if (v >> 2) { n += 2; v >>= 2; }
+  if (v >> 1) n += 1;
+  return n;
+}
+
+// The number of zero bits below the lowest one bit; w for 0.
+static int pork_countr_zero64(unsigned long long v, int w) {
+  if (v == 0) return w;
+  return pork_popcount64((v & (~v + 1ull)) - 1ull);
+}
+
+// r = s mod w as [bit.rot] says, in 0 .. w-1, for a left rotation.
+static int pork_rotation(int s, int w) {
+  int r = s % w;
+  return r < 0 ? r + w : r;
+}
+
+#define PORK_BIT(T, N)                                                                         \
+  int std__popcount__##N(T x) { return pork_popcount64((unsigned long long)x); }               \
+  int std__bit_width__##N(T x) { return pork_bit_width64((unsigned long long)x); }             \
+  int std__countl_zero__##N(T x) {                                                             \
+    return (int)(sizeof(T) * 8) - pork_bit_width64((unsigned long long)x);                     \
+  }                                                                                            \
+  int std__countr_zero__##N(T x) {                                                             \
+    return pork_countr_zero64((unsigned long long)x, (int)(sizeof(T) * 8));                    \
+  }                                                                                            \
+  int std__countl_one__##N(T x) {                                                              \
+    return (int)(sizeof(T) * 8) - pork_bit_width64((unsigned long long)(T)~x);                 \
+  }                                                                                            \
+  int std__countr_one__##N(T x) {                                                              \
+    return pork_countr_zero64((unsigned long long)(T)~x, (int)(sizeof(T) * 8));                \
+  }                                                                                            \
+  _Bool std__has_single_bit__##N(T x) { return pork_popcount64((unsigned long long)x) == 1; }  \
+  T std__bit_floor__##N(T x) {                                                                 \
+    if (x == 0) return 0;                                                                      \
+    return (T)(1ull << (pork_bit_width64((unsigned long long)x) - 1));                         \
+  }                                                                                            \
+  T std__bit_ceil__##N(T x) {                                                                  \
+    if (x <= 1) return 1;                                                                      \
+    int k = pork_bit_width64((unsigned long long)x - 1ull);                                    \
+    __CPROVER_assert(k < (int)(sizeof(T) * 8),                                                 \
+                     "precondition of 'std::bit_ceil': the result is representable in its type"); \
+    return (T)(1ull << k);                                                                     \
+  }                                                                                            \
+  T std__rotl__##N##__int(T x, int s) {                                                        \
+    int w = (int)(sizeof(T) * 8), r = pork_rotation(s, w);                                     \
+    unsigned long long v = (unsigned long long)x;                                              \
+    if (r == 0) return x;                                                                      \
+    unsigned long long low = v & ((~0ull >> (64 - w)) >> r);                                   \
+    return (T)((low << r) | (v >> (w - r)));                                                   \
+  }                                                                                            \
+  T std__rotr__##N##__int(T x, int s) {                                                        \
+    int w = (int)(sizeof(T) * 8), r = pork_rotation(s, w);                                     \
+    return r == 0 ? x : std__rotl__##N##__int(x, w - r);                                       \
+  }
+
+PORK_BIT(unsigned char, unsigned_char)
+PORK_BIT(unsigned short, unsigned_short)
+PORK_BIT(unsigned int, unsigned_int)
+PORK_BIT(unsigned long, unsigned_long)
+PORK_BIT(unsigned long long, unsigned_long_long)
+
 // --- <cctype>: tolower, toupper ---------------------------------------
 // C 7.4/1: the argument is EOF or representable as unsigned char, otherwise
 // the behaviour is undefined. The result depends on the locale, so it is not

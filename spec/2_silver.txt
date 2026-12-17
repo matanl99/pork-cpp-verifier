@@ -175,8 +175,12 @@ hold within the model's bounds (--vector-bound N): they need larger inputs
 
 SLV-21  Trusted functions need contracts
 A call of a trusted function shall use its C contract (contracts/std.c or
---contracts). Without one: `not silver: no contract for 'f'`. Contract files
-may include "pork_contracts.h" (PORK_FINITE_F/D, nondet_*).
+--contracts). Without one: `not silver: no contract for 'f'`, not
+supported. Such a call gives any result, so another finding of the same
+proof (a postcondition that reads the result) may come from a value no run
+has: the missing contract is the reason before any other finding, which the
+list of findings still shows (SLV-145). Contract files may include
+"pork_contracts.h" (PORK_FINITE_F/D, nondet_*).
 
 SLV-32  Leading asserts are preconditions
 An assert before any other statement than PORK_PRE/PORK_POST (STN-49) shall
@@ -1356,9 +1360,10 @@ SLV-104  Search pass before the proof
 For every proof program (not the reachability self-test, the self-test of
 the preconditions or the flow oracle) --silver shall first run cbmc with the
 same checks, unwinding --silver-hunt iterations (default 4, at most
---unwind; loops with a known count included) with
---no-unwinding-assertions, within --silver-hunt-timeout seconds (default
-3). Executions that reach the limit are cut off, so a failed check in the
+--unwind; loops with a known count included), within
+--silver-hunt-timeout seconds (default 3). Its unwinding assertions are
+findings of the model (below); cbmc gives them, and with them `no body for
+callee`, which makes a call without a contract the answer (SLV-21). Executions that reach the limit are cut off, so a failed check in the
 search pass is a real execution: it is the answer, reported as a finding of
 the proof, and Eva and the proof do not run. A limit reached in the search
 pass, no failed check, or no answer in time says nothing; Eva and the proof
@@ -2266,3 +2271,15 @@ until the input ends (`while (std::cin >> x)`) has no bound: it is
 unrolled up to --unwind (SLV-16). Local std::ifstream and
 std::istringstream, `out << in.rdbuf()`, and a `std::iostream&` parameter
 are not translated yet (a reason that names SLV-152 or STN-171).
+
+SLV-153  The bit functions of <bit>
+std::popcount, std::countl_zero, std::countr_zero, std::countl_one,
+std::countr_one, std::bit_width, std::has_single_bit, std::bit_floor,
+std::bit_ceil, std::rotl and std::rotr ([bit]) for unsigned char, unsigned
+short, unsigned int, unsigned long and unsigned long long shall have exact
+contracts: the result is the function's value for every argument, so a
+postcondition such as `n <= 32 && (n == 0) == (x == 0)` of
+std::popcount(x) holds and `n <= 31` does not. std::bit_ceil(x) shall check
+that its result is representable in the type ([bit.pow.two]): `precondition
+of 'std::bit_ceil': the result is representable in its type`. std::rotl and
+std::rotr take any shift, also a negative one ([bit.rot]).

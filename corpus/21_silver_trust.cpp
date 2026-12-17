@@ -37,6 +37,16 @@ float clamp_ok(float v, float hi) { PORK_PRE(hi >= 0.0F); return std::clamp(v, 0
 // expect: stone: not silver: no contract for 'external'
 float use_external(float x) { return external(x); }
 
+// A postcondition on the result of a call without a contract: the result
+// may be anything, so the missing contract is the reason, not the
+// postcondition (SLV-21).
+// rules: SLV-21
+// expect: stone: not silver: no contract for 'external'
+float positive_external(float x) {
+  PORK_POST(float r, r == r);
+  return external(x);
+}
+
 // rugby::velocity_of i liten form.
 // rules: SLV-21, SLV-9
 // expect: stone: not silver: arithmetic overflow on floating-point division

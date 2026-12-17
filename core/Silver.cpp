@@ -115,13 +115,18 @@ std::vector<const FunctionFacts*> closure(const FactsMap& facts, const ContractM
   return order;
 }
 
-// The finding that is reported: the first run-time error, before a finding
+// The finding that is reported: a call with no contract first; then the
+// first run-time error, before a finding
 // of the model (a loop bound, SLV-81; a container that may grow beyond the
 // model): with both in one proof, the error is the program's and the limit
 // only says where the model ends (SLV-145). Then the first loop bound
 // before another finding of the model. reasonFor and the counterexample
 // take the same one.
 const ProofFailure& reportedFailure(const std::vector<ProofFailure>& all) {
+  // A call with no contract gives any result, so the other findings may
+  // come from a value no run has: the missing contract is the answer.
+  auto missing = std::ranges::find_if(all, [](const ProofFailure& f) { return !f.missingFunction.empty(); });
+  if (missing != all.end()) return *missing;
   auto error = std::ranges::find_if(all, [](const ProofFailure& f) { return !modelFinding(f.description); });
   if (error != all.end()) return *error;
   auto first = std::ranges::find_if(all, [](const ProofFailure& f) { return !f.description.starts_with(kLoopBoundFailure); });

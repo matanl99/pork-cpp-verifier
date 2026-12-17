@@ -201,7 +201,7 @@ std::string CbmcProver::configuration() const {
     std::string out = "cbmc " + versionOf(options_.cbmc);
     for (const char* f : kFlags) out += std::string(" ") + f;
     out += " " + std::to_string(options_.proverUnwind());
-    if (options_.hunt != 0) out += " hunt " + std::to_string(options_.hunt) + " --no-unwinding-assertions";
+    if (options_.hunt != 0) out += " hunt " + std::to_string(options_.hunt);
     else out += " (loops first with PORK_CAP + 1 rounds)";  // SLV-81: the short pass
     if (options_.proverUnwind() != options_.unwind) out += " (pork " + std::to_string(options_.unwind) + ")";
     if (options_.strict) out += " --unsigned-overflow-check";
@@ -456,8 +456,7 @@ CbmcProver::Attempt CbmcProver::attempt(const std::string& program, const std::s
   bool plain = !options_.counterexample && !isProofProgram(program);
   for (const char* a : kFlags) {
     if (plain && std::string_view(a) == "--json-ui") continue;
-    args.push_back(options_.hunt != 0 && std::string_view(a) == "--unwinding-assertions" ? "--no-unwinding-assertions"
-                                                                                       : a);
+    args.push_back(a);
   }
   args.push_back(rounds);
   std::string bits = std::to_string(objectBits);
