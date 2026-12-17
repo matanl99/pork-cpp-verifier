@@ -218,6 +218,13 @@ std::expected<CFunction, std::string> Translator::run() {
       continue;
     }
     harness += input(t, ct, h) + assumeValid(t, h);
+    // STN-170: a char array the body reads as a C string has a '\0' in it,
+    // as Stone requires of the caller.
+    if (const ConstantArrayType* at = ctx_.getAsConstantArrayType(t); at != nullptr && cStringParameter(*p)) {
+      std::string z = h + "__nul";
+      harness += "  unsigned long " + z + " = " + nondet("unsigned long") + ";\n  __CPROVER_assume(" + z + " < " +
+                 std::to_string(at->getSize().getZExtValue()) + "ul);\n  " + h + ".v[" + z + "] = 0;\n";
+    }
     if (options_.counterexample && (t->isIntegralOrEnumerationType() || t->isRealFloatingType())) {
       std::string label = p->getNameAsString();
       if (label.empty()) label = "argument " + std::to_string(i + 1);

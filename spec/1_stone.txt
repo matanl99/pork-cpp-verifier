@@ -1319,9 +1319,8 @@ allowed only where it is such text that is read or copied:
 (f) an ordinary literal read by index or with the address of an element
     (`"0123456789abcdef"[v & 15]`, `&"abc"[0]`): its size is known, and
     whether the index is inside is Silver's question, as for every other
-    array (STN-75). Silver does not translate a string literal yet
-    (`not silver: cannot translate to C: expression '"abc"' ... is not
-    supported (StringLiteral)`).
+    array (STN-75). Silver translates an ordinary string literal as a
+    constant array with its terminator (SLV-45).
 A literal choice (STN-170: `b ? "yes" : "no"`, each branch an ordinary
 literal or a literal choice) is allowed wherever an ordinary literal is
 allowed as a pointer, in (a) and (e): every branch is such text, whatever

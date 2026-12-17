@@ -203,9 +203,13 @@ Text Translator::viewFromCString(QualType viewType, const Expr* arg) {
 
 // SLV-45: is the `const char*` parameter p the argument of a
 // std::string_view(const char*) constructor in the body? Then the harness
-// gives it a C string.
+// gives it a C string. So for a char array parameter (`const char (&)[N]`)
+// read as one: Stone requires a C string of the caller (STN-170).
 bool Translator::cStringParameter(const ParmVarDecl& p) const {
-  if (!cStringPointer(p.getType()) || fd_.getBody() == nullptr) return false;
+  const ConstantArrayType* at = ctx_.getAsConstantArrayType(p.getType().getNonReferenceType());
+  if ((!cStringPointer(p.getType()) && (at == nullptr || !at->getElementType()->isCharType())) ||
+      fd_.getBody() == nullptr)
+    return false;
   bool found = false;
   auto isP = [&](const Expr* a) {
     const auto* d = dyn_cast<DeclRefExpr>(a->IgnoreParenImpCasts());

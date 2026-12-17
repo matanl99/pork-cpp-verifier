@@ -2,6 +2,8 @@
 #include "Translator.hpp"
 #include "Lookup.hpp"
 
+#include <llvm/ADT/StringExtras.h>
+
 using namespace clang;
 
 namespace pork::ctranslate {
@@ -339,6 +341,9 @@ Text Translator::unmarkedExpr(const Expr* e) {
     return "(" + k + " ? " + a + " : " + b + ")";
   }
   if (isa<CallExpr>(e)) return call(*llvm::cast<CallExpr>(e));
+  // STN-29: an ordinary string literal is an array of its characters and the
+  // terminator ([lex.string]): the array's struct, in a compound literal.
+  if (const auto* lit = dyn_cast<StringLiteral>(e); lit != nullptr && lit->isOrdinary()) return literalArray(*lit);
   if (const auto* c = dyn_cast<CXXConstructExpr>(e)) return construct(*c);
   if (const auto* i = dyn_cast<InitListExpr>(e)) return initList(*i);
   if (const auto* pl = dyn_cast<CXXParenListInitExpr>(e)) return parenListInit(*pl);
@@ -351,6 +356,23 @@ Text Translator::unmarkedExpr(const Expr* e) {
   }
   return fail("expression " + quotedSource(e->getSourceRange()) + " at " + where(e->getBeginLoc()) +
               " is not supported (" + e->getStmtClassName() + ")");
+}
+
+// STN-29: `"ab"` as an object of its array type `const char[3]`: the
+// characters and the terminator, also a NUL inside the literal. It has
+// static storage ([lex.string]/9), so a pointer into it stays valid after
+// the block: one constant object per literal text.
+Text Translator::literalArray(const StringLiteral& lit) {
+  TRY(t, cType(lit.getType()));
+  std::string data;
+  uint64_t hash = 14695981039346656037ull;  // FNV-1a over the bytes
+  for (char ch : lit.getBytes()) {
+    data += std::to_string(static_cast<int>(static_cast<signed char>(ch))) + ", ";
+    hash = (hash ^ static_cast<unsigned char>(ch)) * 1099511628211ull;
+  }
+  std::string name = "pork_lit_" + std::to_string(lit.getLength()) + "_" + llvm::utohexstr(hash);
+  out_.decls.emplace_back("lit:" + name, "static const " + t + " " + name + " = {{" + data + "0}};\n");
+  return name;
 }
 
 Text Translator::castExpr(const CastExpr& c) {
@@ -425,6 +447,16 @@ Text Translator::castExpr(const CastExpr& c) {
     case CK_DerivedToBase:
     case CK_UncheckedDerivedToBase:
       return baseCopy(c, *sub);
+    case CK_ArrayToPointerDecay: {
+      // STN-170: a char array read as a C string by std (`s == a`,
+      // std::string_view(a)): a pointer to its first element. A read past
+      // the array is a finding, as for any pointer into it.
+      const ConstantArrayType* at = ctx_.getAsConstantArrayType(sub->getType());
+      if (at == nullptr || !at->getElementType()->isCharType())
+        return fail(std::string("cast ") + c.getCastKindName() + " is not supported");
+      TRY(x, expr(sub));
+      return "(" + x + ").v";
+    }
     default:
       return fail(std::string("cast ") + c.getCastKindName() + " is not supported");
   }

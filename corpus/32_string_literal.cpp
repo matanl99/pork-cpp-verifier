@@ -49,10 +49,10 @@ void own_print(const char* s) { (void)s; }
 void via_own() { own_print("hello"); }
 
 // The pointer as a value, not only as an argument: a local const char* that
-// only a literal is assigned to is a known C string (STN-170). Silver does
-// not translate the decay yet.
-// rules: STN-170
-// expect: stone: not silver: cannot translate to C: cast ArrayToPointerDecay is not supported
+// only a literal is assigned to is a known C string (STN-170). Silver
+// translates the literal as a constant array (SLV-45).
+// rules: STN-170, SLV-45
+// expect: silver: assuming print_line
 void pointer_local() {
   const char* p = "hello";
   print_line(p);
@@ -63,8 +63,8 @@ void pointer_local() {
 void pointer_arithmetic() { print_line("hello" + 1); }
 
 // A literal choice (STN-170).
-// rules: STN-170
-// expect: stone: not silver: cannot translate to C: cast ArrayToPointerDecay is not supported
+// rules: STN-170, SLV-45
+// expect: silver: assuming print_line
 void pointer_choice(bool b) { print_line(b ? "yes" : "no"); }
 
 // == between pointers (STN-39); whether the two literals are one object is
