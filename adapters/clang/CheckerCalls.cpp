@@ -1325,14 +1325,52 @@ Reason Checker::callArgument(const CallParts& c, unsigned i) {
   // as a comparator, std::for_each), and that call is not seen: neither its
   // dispatch nor, for a comparator, the order its targets give. Only
   // std::function's own members and the std functions that only move it on.
-  if (inSystemHeader(*c.callee) && stdFunctionClass(argument->getType().getNonReferenceType()->getAsCXXRecordDecl()) &&
-      stdFunctionClass(c.callee->getDeclContext()) == nullptr) {
+  // STN-201: one that calls it before it returns (`calls`) is a dispatching
+  // call of it, and as a comparator every target shall be a strict weak
+  // ordering (Classify).
+  if (const ClassTemplateSpecializationDecl* fn =
+          stdFunctionClass(argument->getType().getNonReferenceType()->getAsCXXRecordDecl());
+      fn != nullptr && inSystemHeader(*c.callee) && stdFunctionClass(c.callee->getDeclContext()) == nullptr) {
     static const std::set<std::string> movesOn = {"std::move", "std::forward", "std::swap", "std::exchange",
                                                   "std::as_const"};
-    if (!movesOn.contains(trustName(*c.callee)))
-      return "passes " + types_.typeName(argument->getType().getNonReferenceType()) + " to '" + trustName(*c.callee) +
-             "', which may call it where its targets are not checked; call it from a lambda (STN-199)";
+    std::string name = trustName(*c.callee);
+    std::string shown = types_.typeName(argument->getType().getNonReferenceType());
+    const CXXMethodDecl* op = stdFunctionCallOperator(*fn);
+    if (!movesOn.contains(name)) {
+      if (callsNow(*c.callee) || op == nullptr)
+        return "passes " + shown + " to '" + name +
+               "', which may keep it or call it after it returns (STN-201)";
+      std::string u = usrOf(*op);
+      if (u.empty()) return "passes " + shown + " to '" + name + "' (no USR)";
+      // STN-189: a predicate or an operation that shall not change the
+      // elements: a target may, through a non-const reference parameter.
+      if (types_.readsThrough(name) || types_.readsThrough(trustAlias(*c.callee)))
+        for (const ParmVarDecl* p : op->parameters())
+          if (p->getType()->isLValueReferenceType() && !p->getType().getNonReferenceType().isConstQualified())
+            return "calls " + name + " with " + shown +
+                   ", which may change the elements it is given (STN-189, [algorithms.requirements])";
+      callees_.emplace("throws:std::bad_function_call",
+                       Callee{"std::bad_function_call", "throws std::bad_function_call", true, ""});
+      callees_.emplace(std::string(kDispatchPrefix) + u,
+                       Callee{displayName(*op), "dispatch " + trustName(*op), true, ""});
+      if (types_.ordersBy(name) || types_.ordersBy(trustAlias(*c.callee)))
+        callees_.emplace(std::string(kCallableOrderPrefix) + u, Callee{shown, "strict weak order " + shown, true, ""});
+    }
   }
+  // STN-201: a conversion to a std::function with a comparator's signature:
+  // what is wrong with the callable as a comparator, for the calls that
+  // order by it.
+  if (converts && effects_ != nullptr)
+    if (const CXXMethodDecl* op = stdFunctionConversion(*c.callee); op != nullptr && comparatorSignature(*op))
+      if (std::string u = usrOf(*op); !u.empty()) {
+        std::string& bad = effects_->callableOrder[u];
+        if (bad.empty()) {
+          if (auto n = nonStrictComparator(argument))
+            bad = *n + ", which is not a strict weak ordering (STN-177, [alg.sorting])";
+          else if (auto w = writingComparator(argument))
+            bad = *w + kWritingComparator;
+        }
+      }
   if (const auto* dr = dyn_cast<DeclRefExpr>(argument->IgnoreParens());
       named == nullptr && dr != nullptr && (trustName(*c.callee) == "std::async" || converts))
     if (const auto* fd = dyn_cast<FunctionDecl>(dr->getDecl());

@@ -41,6 +41,15 @@ inline const clang::CXXMethodDecl* stdFunctionCallOperator(const clang::ClassTem
   return nullptr;
 }
 
+// STN-201: std::function<bool(A, A)>::operator(): the signature of a comparator.
+inline bool comparatorSignature(const clang::CXXMethodDecl& op) {
+  using namespace clang;
+  if (!op.getReturnType()->isBooleanType() || op.getNumParams() != 2) return false;
+  QualType a = op.getParamDecl(0)->getType().getNonReferenceType().getUnqualifiedType().getCanonicalType();
+  QualType b = op.getParamDecl(1)->getType().getNonReferenceType().getUnqualifiedType().getCanonicalType();
+  return a == b;
+}
+
 // A call of std::function<Sig>::operator().
 inline bool stdFunctionCall(const clang::CXXMethodDecl& md) {
   return md.getOverloadedOperator() == clang::OO_Call && stdFunctionClass(md.getParent()) != nullptr;

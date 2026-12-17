@@ -33,6 +33,10 @@ inline constexpr std::string_view kFilesystemKey = "filesystem:";
 // ([alg.sorting]). The key is kOrderPrefix + the usr of the function that
 // compares; the assumption names it, and Silver proves the order on it.
 inline constexpr std::string_view kOrderPrefix = "order:";
+// STN-201: a std::function given to a std function as its comparator. The
+// key is kCallableOrderPrefix + the usr of its operator(); every target
+// (FunctionFacts::callableOrder) shall be a strict weak ordering.
+inline constexpr std::string_view kCallableOrderPrefix = "order-of:";
 // STN-190: the function that std::async runs as a task (a function of the
 // program or a lambda's call operator). The key is kAsyncPrefix + its usr.
 // It runs in another thread, so everything it reaches transitively shall be
@@ -427,6 +431,10 @@ struct FunctionFacts {
     bool operator==(const BorrowedCallable&) const = default;
   };
   std::set<unsigned> keptCallables;
+  // STN-201: for a conversion to a std::function whose signature is that of
+  // a comparator (usr of its operator()), what is wrong with the converted
+  // callable as a comparator ("" when nothing).
+  std::map<std::string, std::string> callableOrder;
   std::vector<CallableFlow> callableFlows;
   std::vector<BorrowedCallable> borrowedCallables;
   // Metod: klassens form (STN-55). fieldReach = typer som fälten (även

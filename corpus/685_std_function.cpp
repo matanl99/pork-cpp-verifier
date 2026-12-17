@@ -158,17 +158,17 @@ std::function<unsigned()> start = [] { return 1u; };
 // expect: stone
 bool at_most(int a, int b) { return a <= b; }
 
-// std::sort would call it as a comparator, and at_most is no strict weak
-// ordering: neither the call nor the order is seen inside std.
-// rules: STN-199, STN-177
-// expect: not-stone: passes std::function<bool (int, int)> to 'std::sort', which may call it where its targets are not checked; call it from a lambda (STN-199)
+// std::sort calls it as a comparator, and at_most, one of its targets, is
+// no strict weak ordering.
+// rules: STN-201, STN-177
+// expect: not-stone: orders by std::function<bool (int, int)>, which may hold the comparator 'at_most' (a <= b), which is not a strict weak ordering (STN-177, [alg.sorting]) (converted in 'sort_by', STN-201)
 void sort_by(std::vector<int>& v) {
   std::function<bool(int, int)> f = at_most;
   std::sort(v.begin(), v.end(), f);
 }
 
-// rules: STN-199, STN-79
-// expect: not-stone: passes std::function<void (int &)> to 'std::for_each', which may call it where its targets are not checked; call it from a lambda (STN-199)
+// rules: STN-201, STN-79
+// expect: stone: assuming dispatch std::function::operator()
 void each(std::vector<int>& v, const std::function<void(int&)>& g) { std::for_each(v.begin(), v.end(), g); }
 
 // Called from a lambda, the dispatch shows.

@@ -1893,6 +1893,7 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
       cStrings->cStringParams = std::move(effects.cStringParams);
       cStrings->cStringCalls = std::move(effects.cStringCalls);
       cStrings->cStringForwards = std::move(effects.cStringForwards);
+      cStrings->callableOrder = std::move(effects.callableOrder);
       cStrings->objectUses = objectUses(fd);
       if (cdtorClass != nullptr && !cdtorUse.handedTo.empty()) {
         cStrings->cdtorCalls = std::move(cdtorUse.handedTo);

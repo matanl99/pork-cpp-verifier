@@ -3113,15 +3113,9 @@ The call is a dispatching call for every rule that names one (a side
 effect that reaches a port, STN-54; its arguments, STN-55). A std::function
 as a template argument of another std template (`std::vector<std::function<
 void()>>`) is rejected: std code may convert a callable to it where no
-conversion is checked (`v.emplace_back(f)`). A std::function as an argument
-of a std function other than its own members and std::move, std::forward,
-std::swap, std::exchange and std::as_const is rejected: the std function
-may call it (std::sort as a comparator, std::for_each) where neither the
-dispatch nor, for a comparator, the order of its targets (STN-177) is
-checked (`passes std::function<bool (int, int)> to 'std::sort', which may
-call it where its targets are not checked; call it from a lambda`). A
-lambda that calls it is checked as any lambda argument. Silver does not
-translate a call of a std::function (SLV-34).
+conversion is checked (`v.emplace_back(f)`). A std::function given to a
+std function is checked by STN-201. Silver does not translate a call of a
+std::function (SLV-34).
 
 STN-200  std::function callbacks that borrow  [allows]
 A lambda that captures by reference (borrowingClosure: references or copies
@@ -3143,6 +3137,28 @@ not keep it either; this is followed over every translation unit (`gives
 call`). A callee without a body in the analysed sources may keep it. Any
 other conversion of a lambda that captures by reference stays rejected
 (STN-199).
+
+STN-201  std::function given to std  [allows]
+A std::function (STN-199) may be an argument of a std function that calls
+what it is given before it returns (`calls` in the trust file: std::sort,
+std::for_each, std::count_if) and of its own members, std::move,
+std::forward, std::swap, std::exchange and std::as_const. Given to any
+other std function it is rejected: that function may keep it or call it
+after it returns (`passes std::function<void ()> to '...', which may keep
+it or call it after it returns`). The std function's call of it is a
+dispatching call of it (STN-199): the assumptions `dispatch
+std::function::operator()` and `throws std::bad_function_call`, and each
+target shall be Stone. Where the std function compares by it (`orders` in
+the trust file, STN-177), each target of its signature shall be a strict
+weak ordering as far as STN-177 sees at the conversion: a target written as
+`a <= b`, or one that may change the elements it compares, is rejected in
+every function that orders by a std::function of that signature, in any
+translation unit (`orders by std::function<bool (int, int)>, which may hold
+the comparator 'at_most' (a <= b), which is not a strict weak ordering ...
+(converted in 'sort_by')`); the others are the assumption `strict weak order
+std::function<...>`, which Silver does not prove (SLV-34). Where the std
+function shall not change the elements it is given (STN-189), a signature
+with a non-const reference parameter is rejected.
 
 STN-182  Macros that are the same in every branch  [allows]
 A macro defined under a condition on the compiler (STN-131) does not reject

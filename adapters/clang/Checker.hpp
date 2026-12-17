@@ -371,6 +371,7 @@ class Checker {
     std::map<unsigned, std::string> cStringParams;
     std::vector<FunctionFacts::OutCall> cStringCalls;
     std::vector<FunctionFacts::CStringForward> cStringForwards;
+    std::map<std::string, std::string> callableOrder;  // STN-201
   };
   void recordEffects(Effects* e) { effects_ = e; }
 
