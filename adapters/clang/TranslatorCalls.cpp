@@ -1203,6 +1203,14 @@ Text Translator::construct(const CXXConstructExpr& c) {
     return fail("constructor of " + recordName(*spec));
   }
   if (viewSpec(c.getType()) != nullptr) return viewConstruct(c);
+  // SLV-187: an empty std::initializer_list (`f({})`), or a copy of one as
+  // an argument, which shares its array as in C++.
+  if (initListSpec(c.getType()) != nullptr) {
+    TRY(ct, cType(c.getType().getUnqualifiedType()));
+    if (c.getNumArgs() == 0) return "((" + ct + "){0ul, 0})";
+    if (ctor->isCopyOrMoveConstructor() && c.getNumArgs() == 1) return expr(c.getArg(0));
+    return fail("constructor of " + recordName(*initListSpec(c.getType())));
+  }
   if (silverSpanSpec(c.getType()) != nullptr) {
     if (const Expr* src = spanSource(&c, ctx_)) return spanFrom(c.getType(), src);
     // a span from a std::vector or std::string that is a path points into

@@ -384,6 +384,23 @@ Text Translator::unmarkedExpr(const Expr* e) {
   if (const auto* f = dyn_cast<FloatingLiteral>(e)) return floatLiteral(f->getValue(), f->getType());
   if (const auto* b = dyn_cast<CXXBoolLiteralExpr>(e)) return std::string(b->getValue() ? "1" : "0");
   if (isa<CXXNullPtrLiteralExpr>(e)) return std::string("0");
+  // SLV-187: a braced list made into a std::initializer_list argument is
+  // its length and a C array of exactly its elements, a compound literal
+  // that lives as long as the call needs it ([dcl.init.list]/5-6).
+  if (const auto* sl = dyn_cast<CXXStdInitializerListExpr>(e); sl != nullptr && initListSpec(sl->getType()) != nullptr) {
+    const auto* il = dyn_cast<InitListExpr>(sl->getSubExpr()->IgnoreImplicit());
+    if (il == nullptr) return fail("std::initializer_list not made from a list (not translated yet)");
+    TRY(ct, cType(sl->getType().getUnqualifiedType()));
+    TRY(et, cType(initListSpec(sl->getType())->getTemplateArgs()[0].getAsType()));
+    const unsigned n = il->getNumInits();
+    if (n == 0) return "((" + ct + "){0ul, 0})";
+    std::string elems;
+    for (unsigned k = 0; k < n; ++k) {
+      TRY(x, expr(il->getInit(k)));
+      elems += (k == 0 ? "" : ", ") + x;
+    }
+    return "((" + ct + "){" + std::to_string(n) + "ul, (const " + et + "[" + std::to_string(n) + "]){" + elems + "}})";
+  }
   if (const auto* c = dyn_cast<CharacterLiteral>(e)) return std::to_string(c->getValue());
   if (const auto* d = dyn_cast<DeclRefExpr>(e)) return declRef(*d);
   if (const auto* m = dyn_cast<MemberExpr>(e)) return member(*m);

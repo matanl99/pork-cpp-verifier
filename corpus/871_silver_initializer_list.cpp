@@ -32,7 +32,7 @@ int moved(int k) {
 }
 
 // rules: SLV-187
-// expect: stone: not silver (not supported): cannot translate to C: std::initializer_list parameter
+// expect: silver: assuming
 int size_of_a_parameter(std::initializer_list<int> l) {
   return static_cast<int>(l.size());
 }

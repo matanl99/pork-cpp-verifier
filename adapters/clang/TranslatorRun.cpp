@@ -227,6 +227,34 @@ std::expected<CFunction, std::string> Translator::run() {
     if (pointer) pointers_.insert(p);
     add(ct + (pointer ? " *" : " ") + name);
     std::string h = "pork_a" + std::to_string(i);
+    if (const auto* ils = initListSpec(t)) {
+      // SLV-187: a std::initializer_list parameter is any list of at most
+      // the vector bound elements. Its backing array is an object of
+      // exactly its elements ([dcl.init.list]/5), so a read past them is
+      // out of bounds; the fuzzer runs the program and keeps an array of the
+      // model's capacity.
+      QualType et = ils->getTemplateArgs()[0].getAsType();
+      TRY(ect, cType(et));
+      std::string wrap = "struct pork_arr_" + mangled(ect) + "_" + bound();
+      out_.decls.emplace_back(wrap, wrap + " {\n  " + ect + " v[" + arrayCap() + "];\n};\n");
+      out_.decls.emplace_back("proto:malloc", "void *malloc(unsigned long);\n");
+      std::string d = h + "__data";
+      std::string k = "pork_k" + std::to_string(++loops_);
+      harness += "  " + ct + " " + h + ";\n  " + h + ".size = " + nondet("unsigned long") + ";\n  __CPROVER_assume(" + h +
+                 ".size <= " + inputBound() + ");\n#ifdef PORK_FUZZ_H\n  " + wrap + " " + d + " = " + nondet(wrap) +
+                 ";\n  " + ect + " *" + d + "p = " + d + ".v;\n#else\n  " + ect + " *" + d + "p = (" + ect + " *)malloc(" + h +
+                 ".size * sizeof(" + ect + "));\n  __CPROVER_assume(" + d + "p != 0);\n#endif\n";
+      if (std::string inner = assumeValid(et, d + "p[" + k + "]"); !inner.empty())
+        harness += "  for (unsigned long " + k + " = 0; " + k + " < " + h + ".size; ++" + k + ") {\n" + inner + "  }\n";
+      harness += "  " + h + ".data = " + d + "p;\n";
+      std::string size = "std::initializer_list size <= " + std::to_string(options_.vectorBound);
+      out_.assumptions.insert(size);
+      paramSizes.emplace_back(size, p->getNameAsString());
+      out_.bounded = true;
+      otherBound_ = true;
+      harnessArgs.push_back((pointer ? "&" : "") + h);
+      continue;
+    }
     const auto* spanSpec = silverSpanSpec(t);
     const auto* view = viewSpec(t);
     if (spanSpec != nullptr || view != nullptr) {
@@ -2111,7 +2139,10 @@ std::optional<std::string> Translator::initListUse() {
     return s != nullptr && s->getSpecializedTemplate()->getQualifiedNameAsString() == "std::initializer_list";
   };
   for (const ParmVarDecl* p : fd_.parameters())
-    if (isList(p->getType())) return std::string("std::initializer_list parameter (not translated yet)");
+    if (isList(p->getType()) &&
+        (initListSpec(p->getType()) == nullptr ||
+         (p->getType()->isReferenceType() && !p->getType().getNonReferenceType().isConstQualified())))
+      return std::string("std::initializer_list parameter of this type (not translated yet)");
   if (isList(fd_.getReturnType())) return std::string("std::initializer_list result (not translated yet)");
   if (!fd_.hasBody()) return std::nullopt;
   std::optional<std::string> why;
@@ -2141,6 +2172,24 @@ std::optional<std::string> Translator::initListUse() {
       if (isa<ParenExpr>(p)) {
         at = p;
         continue;
+      }
+      // a copy as the argument of a function of the program whose
+      // parameter is a std::initializer_list: it shares the array, in C
+      // as in C++
+      if (const auto* ce = dyn_cast<CXXConstructExpr>(p);
+          ce != nullptr && ce->getConstructor()->isCopyOrMoveConstructor() && ce->getNumArgs() == 1) {
+        at = p;
+        continue;
+      }
+      if (const auto* call = dyn_cast<CallExpr>(p); call != nullptr && !isa<CXXMemberCallExpr, CXXOperatorCallExpr>(call)) {
+        const FunctionDecl* callee = call->getDirectCallee();
+        if (callee == nullptr || isTrustedCallee(*callee, sm_)) return false;
+        for (unsigned i = 0; i < call->getNumArgs() && i < callee->getNumParams(); ++i)
+          if (call->getArg(i) == at) {
+            QualType pt = callee->getParamDecl(i)->getType();
+            return !pt->isReferenceType() && initListSpec(pt) != nullptr;
+          }
+        return false;
       }
       if (const auto* me = dyn_cast<MemberExpr>(p)) {
         const auto* m = dyn_cast<CXXMethodDecl>(me->getMemberDecl());
