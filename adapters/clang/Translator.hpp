@@ -352,6 +352,13 @@ class Translator {
   std::optional<std::string> valarrayUse();
   Text valarrayConstruct(const CXXConstructExpr& c, const ClassTemplateSpecializationDecl& spec);
   Text valarrayCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first);
+  // SLV-186: a flat container only through members without iterators.
+  std::optional<std::string> flatUse();
+  // The associative container a member call is made on: the class of the
+  // member, or for a member of a flat container's base the object's type.
+  const ClassTemplateSpecializationDecl* assocOfMember(const CXXMethodDecl& md, const Expr* object);
+  // The object without its conversion to a flat container's base.
+  static const Expr* flatObject(const CXXMethodDecl& md, const Expr* object);
   std::optional<std::string> concurrentTask();
   // SLV-159: a local std::future from std::async, translated as the call.
   struct Task {

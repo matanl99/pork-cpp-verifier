@@ -742,7 +742,8 @@ Text Translator::call(const CallExpr& c) {
     if (tupleSpec(md->getParent()) != nullptr) return tupleCall(c, *md, object, first);
     if (uniqueSpec(ctx_.getCanonicalTagType(md->getParent())) != nullptr) return uniqueCall(c, *md, object, first);
     if (indirectSpec(ctx_.getCanonicalTagType(md->getParent())) != nullptr) return indirectCall(c, *md, object, first);
-    if (const auto* spec = assocSpec(ctx_.getCanonicalTagType(md->getParent()))) {
+    if (const auto* spec = assocOfMember(*md, object)) {
+      object = flatObject(*md, object);
       TRY(r, assocCall(c, *md, object, first, *spec));
       // SLV-182: a change of a followed unordered container makes its
       // bucket count any value again (rehash and reserve set it themselves).

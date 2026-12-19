@@ -3037,3 +3037,15 @@ then c), swap, assignment from a valarray, and +=, -= and *= with a value
 or with a valarray (precondition of equal sizes). A valarray parameter,
 result, field or reference, the free operators, slices, masks and apply
 are not translated.
+
+SLV-186  std::flat_map and std::flat_set without iterators  [allows]
+std::flat_map, std::flat_set, std::flat_multimap and std::flat_multiset
+with std::less and std::vector as their containers shall be translated
+with the model of the ordered associative containers ([flat.map],
+[flat.set]): keys in order, each once unless the container is a multi
+one, at most the vector bound elements. Their iterators are those of the
+std::vector they hold, which the sequence model would read as positions
+in a vector, so a function is translated only when no member it calls on
+a flat container gives an iterator or a container (find, begin, insert's
+pair, keys, extract), no flat container is the range of a range-for, and
+none is passed to a standard library function that is not a member.

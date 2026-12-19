@@ -103,6 +103,7 @@ std::expected<CFunction, std::string> Translator::run() {
   if (fd_.hasBody()) throwOnlyCallees(fd_.getBody());
   if (std::optional<std::string> why = sharedLifetime()) return fail(*why);
   if (std::optional<std::string> why = valarrayUse()) return fail(*why);  // SLV-185
+  if (std::optional<std::string> why = flatUse()) return fail(*why);  // SLV-186
 
   // SLV-39: en konstruktor är en metod på ett objekt som inte är giltigt än.
   const auto* ctor = dyn_cast<CXXConstructorDecl>(&fd_);
@@ -1336,6 +1337,12 @@ Text Translator::subscript(const ArraySubscriptExpr& s) {
 QualType Translator::assocValue(const ClassTemplateSpecializationDecl& spec) {
   for (const NamedDecl* d : spec.lookup(&ctx_.Idents.get("value_type")))
     if (const auto* td = dyn_cast<TypedefNameDecl>(d)) return td->getUnderlyingType().getCanonicalType();
+  // SLV-186: libstdc++ declares value_type of the flat containers in a base.
+  if (assocFlat(spec) && spec.hasDefinition())
+    for (const CXXBaseSpecifier& b : spec.bases())
+      if (const auto* base = b.getType()->getAsCXXRecordDecl())
+        for (const NamedDecl* d : base->lookup(&ctx_.Idents.get("value_type")))
+          if (const auto* td = dyn_cast<TypedefNameDecl>(d)) return td->getUnderlyingType().getCanonicalType();
   return QualType();
 }
 
@@ -2006,6 +2013,80 @@ const VarDecl* Translator::bucketStateOf(const Expr* object) {
   const auto* vd = dyn_cast<VarDecl>(dr->getDecl());
   if (vd == nullptr || !bucketState(*vd)) return nullptr;
   return vd;
+}
+
+
+// SLV-186: the iterators of std::flat_map and std::flat_set are those of
+// their std::vector, which the sequence model would take as positions in
+// a vector. A function is translated only when every member it calls on a
+// flat container gives no iterator: its result is not a class, or is the
+// container itself or (operator[], at) the mapped type; and when no flat
+// container is the range of a range-for or an argument of a standard
+// library function that is not a member.
+const Expr* Translator::flatObject(const CXXMethodDecl& md, const Expr* object) {
+  if (object == nullptr || !flatImplMember(md)) return object;
+  while (const auto* ic = dyn_cast<ImplicitCastExpr>(object)) {
+    if (ic->getCastKind() != CK_DerivedToBase && ic->getCastKind() != CK_UncheckedDerivedToBase &&
+        ic->getCastKind() != CK_NoOp)
+      break;
+    object = ic->getSubExpr();
+  }
+  return object;
+}
+
+const ClassTemplateSpecializationDecl* Translator::assocOfMember(const CXXMethodDecl& md, const Expr* object) {
+  if (!flatImplMember(md)) return assocSpec(ctx_.getCanonicalTagType(md.getParent()));
+  object = flatObject(md, object);
+  if (object == nullptr) return nullptr;
+  QualType t = object->getType().getNonReferenceType();
+  if (t->isPointerType()) t = t->getPointeeType();
+  const auto* spec = assocSpec(t);
+  return spec != nullptr && assocFlat(*spec) ? spec : nullptr;
+}
+
+std::optional<std::string> Translator::flatUse() {
+  if (!fd_.hasBody()) return std::nullopt;
+  auto flat = [&](QualType t) -> const ClassTemplateSpecializationDecl* {
+    const auto* s = assocSpec(t);
+    return s != nullptr && assocFlat(*s) ? s : nullptr;
+  };
+  std::optional<std::string> why;
+  std::function<void(const Stmt*)> scan = [&](const Stmt* s) {
+    if (s == nullptr || why) return;
+    if (const auto* rf = dyn_cast<CXXForRangeStmt>(s); rf != nullptr && flat(rf->getRangeInit()->getType()) != nullptr) {
+      why = "range-for over a flat container (not translated yet)";
+      return;
+    }
+    if (const auto* call = dyn_cast<CallExpr>(s)) {
+      const auto* md = dyn_cast_or_null<CXXMethodDecl>(call->getDirectCallee());
+      if (md != nullptr && !isa<CXXConstructorDecl>(md)) {
+        const Expr* object = nullptr;
+        if (const auto* mc = dyn_cast<CXXMemberCallExpr>(call)) object = mc->getImplicitObjectArgument();
+        else if (isa<CXXOperatorCallExpr>(call) && call->getNumArgs() > 0) object = call->getArg(0);
+        if (flatImplMember(*md) && assocOfMember(*md, object) == nullptr) {
+          why = "member of a flat container on an object of another type (not translated yet)";
+          return;
+        }
+        if (const auto* spec = flatImplMember(*md) ? assocOfMember(*md, object) : flat(ctx_.getCanonicalTagType(md->getParent()))) {
+          QualType r = md->getReturnType().getNonReferenceType().getCanonicalType().getUnqualifiedType();
+          const bool mapped = assocIsMap(*spec) && ctx_.hasSameUnqualifiedType(r, spec->getTemplateArgs()[1].getAsType());
+          if (r->getAsCXXRecordDecl() != nullptr && !ctx_.hasSameUnqualifiedType(r, ctx_.getCanonicalTagType(spec)) && !mapped) {
+            why = recordName(*spec) + "::" + md->getNameAsString() + ", which gives an iterator or a container (not translated yet)";
+            return;
+          }
+        }
+      } else if (const FunctionDecl* fn = call->getDirectCallee(); fn != nullptr && sm_.isInSystemHeader(fn->getLocation())) {
+        for (const Expr* a : call->arguments())
+          if (flat(a->getType()) != nullptr) {
+            why = "flat container passed to " + fn->getQualifiedNameAsString() + " (not translated yet)";
+            return;
+          }
+      }
+    }
+    for (const Stmt* c : s->children()) scan(c);
+  };
+  scan(fd_.getBody());
+  return why;
 }
 
 }  // namespace pork::ctranslate

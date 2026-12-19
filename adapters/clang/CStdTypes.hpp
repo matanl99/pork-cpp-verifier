@@ -50,6 +50,11 @@ std::optional<std::uint64_t> inplaceCapacity(const ClassTemplateSpecializationDe
 const ClassTemplateSpecializationDecl* sequenceSpec(const CXXRecordDecl* rd);
 const ClassTemplateSpecializationDecl* sequenceSpec(QualType t);
 const ClassTemplateSpecializationDecl* assocSpec(QualType t);
+bool assocFlat(const ClassTemplateSpecializationDecl& spec);
+// SLV-186: libstdc++ declares the members of the flat containers in a base
+// (_Flat_map_impl, _Flat_set_impl); for one of them the container is the
+// object's type.
+bool flatImplMember(const CXXMethodDecl& md);
 bool assocOrdered(const ClassTemplateSpecializationDecl& spec);
 bool assocMulti(const ClassTemplateSpecializationDecl& spec);
 bool assocIsMap(const ClassTemplateSpecializationDecl& spec);

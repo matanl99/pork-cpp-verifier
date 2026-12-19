@@ -737,9 +737,9 @@ std::expected<std::pair<std::string, std::string>, std::string> Translator::elem
     return std::pair{std::string(), "&" + x};
   }
   // SLV-58: m[k], m.at(k): platsen flyttas aldrig, så adressen är stabil.
-  if (const auto* as = assocSpec(ctx_.getCanonicalTagType(md->getParent()));
+  if (const auto* as = assocOfMember(*md, object);
       as != nullptr && (member == "operator[]" || member == "at") && nargs == 1) {
-    TRY(x, assocCall(*c, *md, object, first, *as));
+    TRY(x, assocCall(*c, *md, flatObject(*md, object), first, *as));
     return std::pair{std::string(), "&" + x};
   }
   if (const auto* seqSpec = sequenceSpec(md->getParent())) {

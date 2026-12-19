@@ -236,15 +236,38 @@ const ClassTemplateSpecializationDecl* assocSpec(QualType t) {
   if (spec == nullptr) return nullptr;
   std::string n = spec->getSpecializedTemplate()->getQualifiedNameAsString();
   if (n != "std::map" && n != "std::set" && n != "std::unordered_map" && n != "std::unordered_set" &&
-      n != "std::multimap" && n != "std::multiset" && n != "std::unordered_multimap" && n != "std::unordered_multiset")
+      n != "std::multimap" && n != "std::multiset" && n != "std::unordered_multimap" && n != "std::unordered_multiset" &&
+      !assocFlat(*spec))
     return nullptr;
   return spec;
 }
+// SLV-186: std::flat_map, std::flat_set and their multi forms are ordered
+// associative containers ([flat.map], [flat.set]) over std::vector.
+bool assocFlat(const ClassTemplateSpecializationDecl& spec) {
+  const std::string n = spec.getSpecializedTemplate()->getQualifiedNameAsString();
+  if (n != "std::flat_map" && n != "std::flat_set" && n != "std::flat_multimap" && n != "std::flat_multiset") return false;
+  const bool isMap = n == "std::flat_map" || n == "std::flat_multimap";
+  const TemplateArgumentList& a = spec.getTemplateArgs();
+  for (unsigned i = isMap ? 3 : 2; i < a.size(); ++i) {
+    if (a[i].getKind() != TemplateArgument::Type) return false;
+    const auto* c = dyn_cast_or_null<ClassTemplateSpecializationDecl>(a[i].getAsType()->getAsCXXRecordDecl());
+    if (c == nullptr || c->getSpecializedTemplate()->getQualifiedNameAsString() != "std::vector") return false;
+  }
+  return true;
+}
+bool flatImplMember(const CXXMethodDecl& md) {
+  const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(md.getParent());
+  if (spec == nullptr) return false;
+  const std::string n = spec->getSpecializedTemplate()->getQualifiedNameAsString();
+  return n == "std::_Flat_map_impl" || n == "std::_Flat_set_impl";
+}
 bool assocOrdered(const ClassTemplateSpecializationDecl& spec) {
+  if (spec.getName().starts_with("flat_")) return true;
   return spec.getName() == "map" || spec.getName() == "set" || spec.getName() == "multimap" ||
          spec.getName() == "multiset";
 }
 bool assocIsMap(const ClassTemplateSpecializationDecl& spec) {
+  if (spec.getName() == "flat_map" || spec.getName() == "flat_multimap") return true;
   return spec.getName() == "map" || spec.getName() == "unordered_map" || spec.getName() == "multimap" ||
          spec.getName() == "unordered_multimap";
 }
