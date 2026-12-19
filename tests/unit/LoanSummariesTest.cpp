@@ -365,6 +365,15 @@ TEST(LoanSummariesTest, Errors) {
   EXPECT_EQ(s.parse("free cp(iterator,iterator) : default interval(1,2)\n", "f").error(),
             "f:1: parameter 2 is beyond the 2 parameters of 'cp(iterator,iterator)'");
   EXPECT_TRUE(s.parse("free cp2(iterator,...) : default interval(1,2)\n", "f"));
+  // A shape without its closing parenthesis, or with parentheses out of
+  // place, is an error, not a function name that never matches.
+  EXPECT_EQ(s.parse("free std::sort(iterator,iterator : reads\n", "f").error(),
+            "f:1: unknown parameter shape in 'std::sort(iterator,iterator' (a name and one pair of parentheses)");
+  EXPECT_EQ(s.parse("free sort)iterator : reads\n", "f").error(),
+            "f:1: unknown parameter shape in 'sort)iterator' (')' without '(')");
+  EXPECT_EQ(s.parse("free sort(iterator)(range) : reads\n", "f").error(),
+            "f:1: unknown parameter shape in 'sort(iterator)(range)' (a name and one pair of parentheses)");
+  EXPECT_TRUE(s.parse("free std::less::operator() : reads\n", "f"));
 }
 
 }  // namespace

@@ -44,9 +44,18 @@ bool moreSpecific(const LoanSummaries::Shape& a, const LoanSummaries::Shape& b) 
 // `erase(iterator)` -> ("erase", {{iterator}, false}); `f(range,...)` -> ("f", {{range}, true}).
 // `operator()` har ingen form.
 std::expected<std::pair<std::string, LoanSummaries::Shape>, std::string> splitShape(const std::string& w) {
-  auto open = w.find('(');
-  if (!w.ends_with(")") || w.ends_with("operator()") || open == std::string::npos || open == 0)
+  if (w.ends_with("operator()")) return std::pair{w, LoanSummaries::Shape{}};
+  // The parentheses of a call operator's name are not those of a shape.
+  std::size_t from = w.find("operator()");
+  from = from == std::string::npos ? 0 : from + 10;
+  auto open = w.find('(', from);
+  if (open == std::string::npos) {
+    if (w.find(')', from) != std::string::npos)
+      return std::unexpected("unknown parameter shape in '" + w + "' (')' without '(')");
     return std::pair{w, LoanSummaries::Shape{}};
+  }
+  if (open == 0 || !w.ends_with(")") || w.find_first_of("()", open + 1) != w.size() - 1)
+    return std::unexpected("unknown parameter shape in '" + w + "' (a name and one pair of parentheses)");
   LoanSummaries::Shape shape{{}, false};
   std::string items = w.substr(open + 1, w.size() - open - 2);
   // C10 (granskning 2026-12-04): getline släpper ett avslutande tomt fält.
