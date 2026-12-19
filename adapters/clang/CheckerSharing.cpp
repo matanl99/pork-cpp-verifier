@@ -881,7 +881,8 @@ Reason Checker::callWith(const CallParts& c, bool effectHere) {
     if (const CallExpr* algorithm = eraseRemove(c)) effectGranted_.insert(algorithm);
   positionReads(c, effectHere);
   const FunctionDecl& callee = *c.callee;
-  if (auto r = recordCallee(callee, c.dispatch)) return r;
+  if (c.pointer == nullptr)
+    if (auto r = recordCallee(callee, c.dispatch)) return r;
   if (auto r = moveOrder(c)) return r;
   std::vector<Use> captured;
   if (auto r = lambdaArguments(c, captured)) return r;
@@ -1107,7 +1108,8 @@ Reason Checker::portEffect(const CallParts& c, const std::vector<Use>& uses, boo
     reaches = reaches || (u.e != nullptr && !temporary(u) && !ownPolymorphic(u.e) &&
                           types_.reachesPort(u.e->getType(), u.e == c.object));
   if (!reaches) return std::nullopt;
-  std::string callee = "'" + displayName(*c.callee) + "'";
+  std::string callee = c.pointer != nullptr ? "'" + c.pointer->getNameAsString() + "' (a function pointer, STN-203)"
+                                             : "'" + displayName(*c.callee) + "'";
   if (!effectHere) return "side effect inside expression: call to " + callee + " reaches a port" + oneCallSuffix();
   return std::nullopt;  // ett lån som porten kan döda: lånemodellen (changeOutside)
 }

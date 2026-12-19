@@ -3180,6 +3180,28 @@ std::function<...>`, which Silver does not prove (SLV-34). Where the std
 function shall not change the elements it is given (STN-189), a signature
 with a non-const reference parameter is rejected.
 
+STN-203  Local function pointers to named functions  [allows]
+A local variable (not a parameter, not static, not volatile) of type
+pointer to function is allowed when its targets are known: it is
+initialized with the name of a function (`f` or `&f`; a free function or a
+static member function), every other assignment to it is a statement
+`p = g;` or `p = &g;` with the name of a function, and every other use of it
+is a call through it (`p(x)` or `(*p)(x)`). Its signature has only value
+types: a return type that is void or a value type, and parameters of value
+types, no references and no pointers, so a call through it lends nothing,
+and no `...`. A target shall be a function of the program, not of the
+standard library ([namespace.std]/6: the address of a standard library
+function is unspecified). Every target is a callee of the function, so
+each shall be Stone and its assumptions are the function's. A call through
+the pointer may reach any of them: it is a dispatching call for the rules
+on side effects inside an expression (STN-54: two such calls in one
+expression are rejected, as for std::function, STN-199), and the pointer
+is never null. Anything else is rejected with the reason (`local variable
+'p' has type int (*)(int): 'p' is given something other than the name of a
+function (STN-203)`): null, a lambda, a copy of the pointer, a comparison,
+a capture by a lambda, an assignment used as a value, a parameter, a field
+or a global of function pointer type. Silver does not translate it yet.
+
 STN-182  Macros that are the same in every branch  [allows]
 A macro defined under a condition on the compiler (STN-131) does not reject
 a function that uses it when every definition of the macro gives the same

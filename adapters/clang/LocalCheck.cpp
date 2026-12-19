@@ -1,3 +1,4 @@
+#include "FunctionPointer.hpp"
 #include "LocalCheck.hpp"
 #include "CompositionRoot.hpp"
 #include "MainArgs.hpp"
@@ -1076,6 +1077,15 @@ Reason cfgAccounting(const FunctionDecl& fd, const std::map<std::string, Callee>
     const FunctionDecl* f = nullptr;
     if (const auto* c = dyn_cast<CallExpr>(s)) {
       f = c->getDirectCallee();
+      // STN-203: through a local function pointer: one of the functions it
+      // may hold runs.
+      if (f == nullptr)
+        if (const VarDecl* p = pointerCalleeOf(*c))
+          if (auto targets = pointerTargets(*p)) {
+            for (const FunctionDecl* t : *targets)
+              if (auto r = runs(t)) return r;
+            return std::nullopt;
+          }
       if (f == nullptr && !isa<CXXPseudoDestructorExpr>(c->getCallee()->IgnoreParens()))
         return std::string("G1: call through a function pointer or member pointer (control-flow graph): "
                            "the code that runs is not known");

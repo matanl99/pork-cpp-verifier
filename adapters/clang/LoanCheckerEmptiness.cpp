@@ -1,4 +1,5 @@
 // The loan model's checker: statements and elements, emptiness.
+#include "FunctionPointer.hpp"
 #include "LoanChecker.hpp"
 #include "Lookup.hpp"
 #include "Checker.hpp"
@@ -1103,6 +1104,10 @@ LoanChecker::Null LoanChecker::pointerNull(const Expr* e, const State& s, std::v
     return std::max(a, b);
   }
   if (isa<CXXThisExpr>(e) || isa<StringLiteral>(e)) return Null::no;
+  // STN-203: a local function pointer given only names of functions.
+  if (const auto* d = dyn_cast<DeclRefExpr>(e))
+    if (const auto* v = dyn_cast<VarDecl>(d->getDecl()); v != nullptr && localFunctionPointer(*v) && pointerTargets(*v))
+      return Null::no;
   // STN-39: `it + n` på en std-iterator som är en pekare: null som it.
   if (const auto* b = dyn_cast<BinaryOperator>(e); b != nullptr && b->isAdditiveOp() && b->getType()->isPointerType()) {
     const Expr* pointer = b->getLHS()->getType()->isPointerType() ? b->getLHS() : b->getRHS();

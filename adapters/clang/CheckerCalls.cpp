@@ -2,6 +2,7 @@
 #include "CompositionRoot.hpp"
 #include "StdFunction.hpp"
 #include "Checker.hpp"
+#include "FunctionPointer.hpp"
 #include "Lookup.hpp"
 
 using namespace clang;
@@ -582,6 +583,31 @@ Checker::Mode Checker::paramMode(const FunctionDecl& callee, unsigned i) const {
 // operatoranrop; övriga subklasser av CallExpr underkänns. Callee-uttrycket
 // (DeclRefExpr + FunctionToPointerDecay, eller MemberExpr) granskas inte;
 // bara objekt och argument.
+// STN-203: a local function pointer whose signature has only value types
+// (no reference, no pointer: nothing is lent through the call) and that is
+// given only names of the program's functions. Each is a callee here.
+Reason Checker::functionPointerLocal(const VarDecl& vd) {
+  std::string shown = "local variable '" + localName(vd) + "' has type " + types_.typeName(vd.getType());
+  const auto* fp = vd.getType()->getPointeeType()->getAs<FunctionProtoType>();
+  if (fp == nullptr || fp->isVariadic())
+    return shown + " (STN-203: a function pointer needs a prototype without '...')";
+  QualType ret = fp->getReturnType();
+  if (!ret->isVoidType()) {
+    if (ret->isReferenceType()) return shown + " (STN-203: a function pointer that returns a reference)";
+    if (auto w = types_.whyNotValue(ret)) return shown + *w + " (STN-203: the return type)";
+  }
+  for (QualType pt : fp->param_types()) {
+    if (pt->isReferenceType()) return shown + " (STN-203: a function pointer with a reference parameter)";
+    if (auto w = types_.whyNotValue(pt)) return shown + *w + " (STN-203: a parameter type)";
+  }
+  auto targets = pointerTargets(vd);
+  if (!targets) return shown + ": " + targets.error() + " (STN-203)";
+  for (const FunctionDecl* f : *targets)
+    if (auto r = recordCallee(*f)) return r;
+  functionPointers_[&vd] = std::move(*targets);
+  return std::nullopt;
+}
+
 std::expected<Checker::CallParts, std::string> Checker::callParts(const Expr* e) const {
   auto parts = callPartsOf(e);
   if (parts) parts->call = e;
@@ -625,7 +651,18 @@ std::expected<Checker::CallParts, std::string> Checker::callPartsOf(const Expr* 
   if (e->getStmtClass() == Stmt::CallExprClass) {
     const auto* c = llvm::cast<CallExpr>(e);
     const FunctionDecl* callee = c->getDirectCallee();
-    if (callee == nullptr) return std::unexpected("indirect call");
+    if (callee == nullptr) {
+      // STN-203: through a local function pointer, a dispatch to the
+      // functions it may hold (the same signature, so the same parameters).
+      if (const VarDecl* p = pointerCalleeOf(*c))
+        if (auto it = functionPointers_.find(p); it != functionPointers_.end() && !it->second.empty()) {
+          CallParts parts{it->second.front(), nullptr, false, Mode::value, argList(c->arguments())};
+          parts.dispatch = true;
+          parts.pointer = p;
+          return parts;
+        }
+      return std::unexpected("indirect call");
+    }
     // En statisk metod genom ett objekt (`Version{++counter}.format()`,
     // `p->make()`): objektuttrycket utvärderas ändå ([expr.ref]) och
     // granskas som en läsning.

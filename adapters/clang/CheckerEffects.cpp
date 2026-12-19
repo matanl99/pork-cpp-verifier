@@ -1,5 +1,6 @@
 // Checker's rules for effects and their order, declarations, bindings.
 #include "Checker.hpp"
+#include "FunctionPointer.hpp"
 #include "Lookup.hpp"
 
 using namespace clang;
@@ -25,6 +26,12 @@ Reason Checker::exprStmt(const Expr* e) {
         !iteratorStep(b->getLHS(), b->getRHS()) &&
         !(b->getOpcode() == BO_AddAssign && viewFieldStep(b->getLHS(), b->getRHS(), true)))
       return "pointer arithmetic or ordering: " + b->getOpcodeStr().str();
+    // STN-203: `p = f;` to a local function pointer: f is one of its
+    // targets, a callee since the declaration (functionPointerLocal).
+    if (b->getOpcode() == BO_Assign)
+      if (const auto* d = dyn_cast<DeclRefExpr>(b->getLHS()->IgnoreParens()))
+        if (const auto* v = dyn_cast<VarDecl>(d->getDecl()); v != nullptr && functionPointers_.contains(v))
+          return std::nullopt;
     if (b->isAssignmentOp()) return assignment(b->getLHS(), b->getRHS());
   }
   if (const auto* u = dyn_cast<UnaryOperator>(e); u != nullptr && u->isIncrementDecrementOp()) {
@@ -1100,6 +1107,11 @@ Reason Checker::declStmt(const DeclStmt* ds) {
     }
     if (std::string kind = localStreamType(vd->getType()); !kind.empty() && types_.whyNotValue(vd->getType())) {
       if (auto r = streamLocal(*vd, kind)) return r;
+      continue;
+    }
+    // STN-203: a local pointer given only names of functions, and called.
+    if (localFunctionPointer(*vd)) {
+      if (auto r = functionPointerLocal(*vd)) return r;
       continue;
     }
     if (auto r = destroyed(vd->getType())) return r;  // STN-68: vid blockets slut

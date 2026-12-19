@@ -345,6 +345,10 @@ class Checker {
     std::vector<const Expr*> args;
     const Expr* call = nullptr;  // anropsuttrycket (för livslängden av lån), om känt
     bool dispatch = false;       // virtuellt anrop som inte avgörs statiskt
+    // STN-203: the local function pointer the call goes through; its
+    // targets are callees already, and callee is one of them (the same
+    // parameters).
+    const VarDecl* pointer = nullptr;
   };
 
   struct Use {
@@ -808,6 +812,7 @@ class Checker {
   Reason captures(const LambdaExpr& le);
   Reason copiedBy(const Expr* init);
   Reason lambdaVariable(const VarDecl& vd);
+  Reason functionPointerLocal(const VarDecl& vd);  // STN-203
   static const LambdaExpr* immediateLambda(const Expr* e);
   const VarDecl* lambdaVar(const Expr* e) const;
 
@@ -990,6 +995,8 @@ class Checker {
 
         // icke-const anrop vars resultat bara läses (objectMode)
   std::map<const VarDecl*, const LambdaExpr*> lambdas_;
+  // STN-203: local function pointers and the functions they may hold.
+  std::map<const VarDecl*, std::vector<const FunctionDecl*>> functionPointers_;
 
   // lokala lambdor
   std::set<const Expr*> lambdaArgs_;
