@@ -2547,7 +2547,8 @@ stop ends meets the loop bound as any loop does (SLV-16).
 
 SLV-159  Tasks and threads
 A local std::future from std::async is translated in one form: the
-declaration `auto t = std::async(policy, f, args...)` with a constant
+declaration `auto t = std::async(policy, f, args...)` (also as
+`std::future<R> t = ...` or `std::future<R> t{...}`) with a constant
 policy or none, f a function of the program (not this function) or a
 lambda expression (not a generic one, its captures taken at the start as
 for `[...]{...}()`, STN-147), each argument a value of the scalar type of f's parameter, a

@@ -57,12 +57,20 @@ const CallExpr* refCall(const Expr* e) {
 }  // namespace
 
 // std::async(...) under the temporaries and the (elided) move of a
-// std::future's initializer, else nullptr.
+// std::future's initializer, also in braces (`std::future<int> f{...}`),
+// else nullptr.
 const CallExpr* Translator::asyncCall(const Expr* e) const {
   while (e != nullptr) {
     e = argumentPeel(e);
     if (const auto* ce = dyn_cast<CXXConstructExpr>(e); ce != nullptr && ce->getNumArgs() == 1) {
       e = ce->getArg(0);
+      continue;
+    }
+    if (const auto* il = dyn_cast<InitListExpr>(e);
+        il != nullptr && il->getNumInits() == 1 &&
+        il->getType().getCanonicalType().getUnqualifiedType() ==
+            il->getInit(0)->getType().getCanonicalType().getUnqualifiedType()) {
+      e = il->getInit(0);
       continue;
     }
     const auto* c = dyn_cast<CallExpr>(e);

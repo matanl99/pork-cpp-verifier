@@ -924,6 +924,11 @@ Reason Checker::jthreadLocal(const VarDecl& vd) {
     return head + " shall not be const or volatile (STN-206)";
   const Expr* init = vd.getInit();
   if (const auto* w = dyn_cast_or_null<ExprWithCleanups>(init)) init = w->getSubExpr();
+  // `auto t = std::jthread(f, args...);` constructs t itself (the
+  // temporary is elided, [dcl.init]): no move. A move or copy is still the
+  // constructor of that name below.
+  if (const auto* b = dyn_cast_or_null<CXXBindTemporaryExpr>(init); b != nullptr && isa<CXXTemporaryObjectExpr>(b->getSubExpr()))
+    init = b->getSubExpr();
   const auto* ce = dyn_cast_or_null<CXXConstructExpr>(init);
   if (ce == nullptr || ce->getNumArgs() == 0 || ce->getConstructor()->isCopyOrMoveConstructor())
     return head + " does not start a thread of its own: only `std::jthread t(f, args...);` (STN-206)";

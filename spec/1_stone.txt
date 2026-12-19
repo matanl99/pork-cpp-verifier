@@ -4114,7 +4114,9 @@ when:
     argument may let the thread outlive what it borrows (`'t' of type
     std::jthread is used other than by join(), joinable() or
     request_stop()`); t is initialized by that constructor, not by default
-    or from another jthread (`does not start a thread of its own`). t is a
+    or from another jthread (`does not start a thread of its own`);
+    `auto t = std::jthread(f, args...);` is that constructor too, since the
+    temporary is t itself ([dcl.init]: no move). t is a
     local of a function, not of a lambda (`a std::jthread is allowed as a
     local of a function, not of a lambda`). A
     std::jthread anywhere else (a field, an element other than of the
