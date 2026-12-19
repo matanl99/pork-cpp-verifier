@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Facts.hpp"
+#include "Ports.hpp"
 
 #include <expected>
 #include <functional>
@@ -125,6 +126,15 @@ struct Receipts {
     for (const Receipt& r : all)
       for (const auto& [usr, e] : r.entries)
         if (!e.contract.empty() && e.level == "silver" && seen.insert(usr).second) out.push_back(e.contract);
+    return out;
+  }
+  // SLV-2: whether the unit of each contract above (by usr) took plain char
+  // as unsigned (the line the translation starts with; without it, signed).
+  std::map<std::string, bool> contractCharUnsigned() const {
+    std::map<std::string, bool> out;
+    for (const Receipt& r : all)
+      for (const auto& [usr, e] : r.entries)
+        if (!e.contract.empty() && e.level == "silver") out.try_emplace(usr, charUnsigned(e.contract));
     return out;
   }
   const ReceiptEntry* find(const std::string& usr, std::string* library = nullptr) const {

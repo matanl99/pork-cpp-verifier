@@ -43,7 +43,9 @@ holds one plain char: a function whose proof would join translations from
 units that differ there (one built with `-funsigned-char`, one without) is
 `not silver` with "cannot translate to one C program: plain char is ...",
 as is a --flow-oracle run over such a call ("untested"), whichever
-unit holds the caller. The rules
+unit holds the caller. So is a call to a function whose contract comes
+from a receipt (STN-228) of a library whose plain char differs from the
+caller's: the contract's conditions are read as the program reads char. The rules
 that name plain char (text literals, streams, std::string) take an unsigned
 one as well. The object expression of a static member (`S{10 / x}.n`,
 `make().f()`) is evaluated, as in C++.

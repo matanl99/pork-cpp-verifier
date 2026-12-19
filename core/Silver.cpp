@@ -320,7 +320,8 @@ std::vector<std::string> openRoundsOf(const std::vector<const CFunction*>& parts
 void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IProver& prover,
             unsigned jobs, const std::function<bool(const FunctionFacts&)>& wanted,
             const std::function<bool(const FunctionFacts&)>& chosen,
-            const std::function<void(std::size_t, std::size_t)>& progress) {
+            const std::function<void(std::size_t, std::size_t)>& progress,
+            const std::map<std::string, bool>& receiptCharUnsigned) {
   struct Lsp {
     std::size_t proof;
     std::string method;  // gränssnittsmetoden vars kontrakt bevisas
@@ -419,6 +420,14 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
       }
       parts.push_back(&**g->c);
       names.emplace(&**g->c, g->name);
+      // STN-228: a receipt's contract is read as the program reads plain char.
+      for (const auto& [calleeUsr, callee] : g->callees)
+        if (auto r = receiptCharUnsigned.find(calleeUsr);
+            v.reason.empty() && !facts.contains(calleeUsr) && r != receiptCharUnsigned.end() &&
+            r->second != charUnsigned(*parts.front()))
+          v.reason = "cannot translate to one C program: " +
+                     charMix("'" + f.name + "'", *parts.front(), "the receipt's contract of '" + callee.name + "'");
+      if (!v.reason.empty()) break;
       if (!g->contractFor.empty()) {
         asContract.insert(&**g->c);
         continue;

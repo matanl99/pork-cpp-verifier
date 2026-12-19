@@ -1,10 +1,13 @@
 """SLV-2: one proof program holds one plain char. Two units, one built with
 -fsigned-char and one with -funsigned-char: a proof that would join them is
 refused (with a warm cache too), in both call directions; with the same
-flags in both units the proofs see the char each unit sees.
+flags in both units the proofs see the char each unit sees. The same for
+the contract in a library's receipt (STN-228): a program whose plain char
+differs from the library's does not use it.
 Usage: check_char_mix.py <pork> <data dir> <include dir>. Exit 77 when cbmc
 is missing."""
 import json
+import os
 import pathlib
 import re
 import shutil
@@ -35,7 +38,7 @@ def run(pork, work, include, ref_flag, impl_flag, cache):
 
 
 def main() -> int:
-    pork, data, include = sys.argv[1], pathlib.Path(sys.argv[2]), sys.argv[3]
+    pork, data, include = os.path.abspath(sys.argv[1]), pathlib.Path(sys.argv[2]), sys.argv[3]
     if shutil.which("cbmc") is None:
         print("SKIP: cbmc is missing")
         return 77
@@ -70,6 +73,31 @@ def main() -> int:
             verdicts = run(pork, work, include, ref_flag, impl_flag, cache)
             for name, (check, what) in want.items():
                 expect(case, verdicts, name, check, what)
+
+        # the receipt of a library built with a signed plain char
+        for name in ("lib.cpp", "app.cpp"):
+            shutil.copy(data / name, work / name)
+        cxx = shutil.which("clang++") or shutil.which("c++")
+        subprocess.run([cxx, "-std=c++23", "-fsigned-char", f"-I{include}", "-c", "lib.cpp", "-o", "lib.o"],
+                       cwd=work, check=True)
+        subprocess.run(["ar", "rcs", "liblib.a", "lib.o"], cwd=work, check=True)
+        receipt = work / "lib.receipt"
+        base = [pork, "--color=never", "--silver", "--silver-eva=false", "--no-silver-cache"]
+        subprocess.run([*base, f"--receipt-out={receipt}", "--receipt-library=liblib.a", "lib.cpp", "--",
+                        "-std=c++23", "-fsigned-char", f"-I{include}"], cwd=work, capture_output=True)
+        if not receipt.exists():
+            failures.append("receipt: --receipt-out wrote no receipt")
+        for case, flag, check, what in (
+                # the contract says 1: 12 / (1 - 1)
+                ("receipt signed", "-fsigned-char", lambda v: "division by zero" in v, "a division by zero"),
+                ("receipt unsigned", "-funsigned-char", lambda v: MIX in v and "receipt" in v,
+                 "a plain char mix with the receipt")):
+            out = subprocess.run([*base, f"--receipt={receipt}", "app.cpp", "--", "-std=c++23", flag],
+                                 cwd=work, capture_output=True, text=True)
+            m = re.search(r"^\S+: twelve: (.*)$", out.stdout + out.stderr, re.M)
+            got = m.group(1) if m else "(no verdict)"
+            if not check(got):
+                failures.append(f"{case}: twelve: expected {what}, got: {got}")
     for f in failures:
         print("FAIL", f)
     if failures:

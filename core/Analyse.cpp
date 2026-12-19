@@ -137,7 +137,8 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
   using Choice = std::function<bool(const FunctionFacts&)>;
   if (prover != nullptr)
     silver(*facts, verdict, *prover, jobs, inScope, chosenNames.empty() ? Choice{} : Choice(chosen),
-           [&](std::size_t done, std::size_t total) { report.progress("Silver proofs done (a function can need several)", done, total); });
+           [&](std::size_t done, std::size_t total) { report.progress("Silver proofs done (a function can need several)", done, total); },
+           trust.receipts != nullptr ? trust.receipts->contractCharUnsigned() : std::map<std::string, bool>{});
 
   // STN-228/SLV-21: a function of a receipt with no contract there, and why.
   if (prover != nullptr && trust.receipts != nullptr)
