@@ -57,7 +57,9 @@ decided that, as a write after `if (c) throw ...` depends on c; for a call,
 that is what decides whether the called function throws (the conditions
 that lead to its throws and the arguments of its own calls that may throw),
 in terms of the caller's arguments: a call that throws for `s.a` out of
-range makes a later write depend on s.a, not on all of s. An output not
+range makes a later write depend on s.a, not on all of s. For a method, that is
+the fields of the object it reads for that, not the whole object (`m.f()`
+with f throwing for `this->x < 0` depends on m.x). An output not
 yet written there may keep its entry value. A call of a std function that
 may throw (std::vector::at) is not such a call. Nor is a call of a noexcept
 function: an exception that would leave it ends the program instead
