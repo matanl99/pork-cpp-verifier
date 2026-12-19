@@ -109,6 +109,12 @@ Text Translator::constant(const APValue& v, QualType t) {
 std::string Translator::varName(const VarDecl& vd, unsigned index) {
   std::string n = vd.getNameAsString();
   if (n.empty()) n = "pork_p" + std::to_string(index);
+  // The translation names its own variables `pork_...` and the object of a
+  // method `self`: a variable of the program with such a name gets the
+  // prefix `pork_u_`, which no name of the translation has, so it neither
+  // hides one (`double pork_cv = pork_cv;`) nor is declared twice.
+  else if (n.starts_with("pork_") || n == "self")
+    n = "pork_u_" + n;
   // SLV-107: ett utvidgat parameterpaket (`T... t`) ger flera parametrar
   // med samma namn; i C får de sitt index.
   if (const auto* pv = dyn_cast<ParmVarDecl>(&vd); pv != nullptr && !n.starts_with("pork_p"))
