@@ -332,6 +332,29 @@ Reason Checker::expr(const Expr* e) {
       // STN-211: a std::stop_token parameter (paramReason has checked it),
       // or its copy for a call.
       !stopTokenParameter(e)) {
+    // STN-171: a member call on an input stream under a conversion (`if
+    // (std::cin.get(c))` converts its std::istream& result to bool): the
+    // reason of the call, as when it is a statement.
+    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(e->IgnoreParenImpCasts());
+        mc != nullptr && mc != e->IgnoreParens() && !inputStream(mc->getImplicitObjectArgument()).empty())
+      if (auto r = expr(mc)) return r;
+    // STN-170, STN-171: a stream parameter is only the stream of the forms
+    // the rules allow; passed on it would be used where nothing checks it.
+    if (const auto* dr = dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts());
+        dr != nullptr && isa<ParmVarDecl>(dr->getDecl())) {
+      std::string name = dr->getDecl()->getNameAsString();
+      std::string out = streamParameter(e);
+      std::string in = inputStream(e);
+      if (in == "std::istream&")
+        return "uses the stream parameter '" + name + "' other than as the stream of >>, std::getline or a state "
+               "query (STN-171): std::cin or a local std::ifstream or std::istringstream may be passed on";
+      if (!out.empty())
+        return "uses the stream parameter '" + name + "' other than as the stream of " +
+               (out == "std::iostream&" ? std::string(">>, <<, std::getline, flush, seekg, seekp, clear or a state query (STN-171)")
+                                        : std::string("<<, put, flush or a state query (STN-170)")) +
+               (out == "std::iostream&" ? ": std::cin, std::cout, std::cerr, std::clog or a local stream may be passed on"
+                                        : ": std::cout, std::cerr, std::clog or a local stream may be passed on");
+    }
     // STN-190: say why a std::future is not allowed (its result type).
     if (TypeRules::isFutureType(e->getType()))
       if (auto w = types_.whyNotValue(e->getType()); w && !w->empty())

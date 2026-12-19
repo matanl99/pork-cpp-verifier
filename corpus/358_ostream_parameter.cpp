@@ -71,7 +71,7 @@ std::ostream& operator<<(std::ostream& out, Counted& c) {
 // expect: stone: assuming output std::ostream&
 void sink(std::ostream& o) { o << 0; }
 // rules: STN-170
-// expect: not-stone: expression of type std::ostream (DeclRefExpr)
+// expect: not-stone: uses the stream parameter 'out' other than as the stream of <<, put, flush or a state query (STN-170): std::cout, std::cerr, std::clog or a local stream may be passed on
 void pass_on(std::ostream& out) { sink(out); }
 
 // flush() as a statement writes out the stream's buffer (STN-170).

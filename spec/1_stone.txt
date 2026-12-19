@@ -4403,7 +4403,8 @@ counts as both. Code outside the analysed functions is not seen.
 A parameter of type `std::ostream&` (std::basic_ostream<char>, not const)
 is allowed as an output stream: the leftmost operand of such a chain, and
 nothing else (not an argument, a local reference, a field or the object of
-another member). Its verdict carries the assumption `output std::ostream&`:
+another member; passed on, the reason names STN-170 and the streams that
+may be passed on). Its verdict carries the assumption `output std::ostream&`:
 the caller's stream writes without running user code that reaches the
 program's data (its buffer and its locale's facets are std's), as for the
 standard streams above. A user inserter
@@ -4503,7 +4504,12 @@ without side effects: `&&` and `||` sequence their operands
 ([expr.log.and], [expr.log.or]), and the analyses follow the paths through
 them, so a target read in a later operand is read after the read. Inside
 any other expression (`?:`, a comma, an assignment, an argument) it is
-rejected with a reason that names STN-171.
+rejected with a reason that names STN-171; so is a member call on the
+stream that the rules do not allow, also where its result is converted to
+bool (`if (std::cin.get(c))`). A std::istream& parameter is only the
+stream of these forms and of the state queries: passed on to a function,
+it is rejected with a reason that names STN-171 and the streams that may
+be passed on (std::cin, a local std::ifstream or std::istringstream).
 Each target is a place of scalar type other than a pointer or an
 enumeration, or a std::string of char; for std::getline only a
 std::string, and the delimiter is read. The manipulators std::ws,
