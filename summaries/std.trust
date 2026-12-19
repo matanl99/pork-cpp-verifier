@@ -144,6 +144,11 @@ type std::unexpected
 std::unexpected::*
 type std::span
 std::span::*
+# STN-224, [refwrap]: a reference that is never null and is rebound by
+# assignment, as a loan value (gsl::Pointer): what it refers to is borrowed
+# as by a pointer, for the elements of a std::vector or std::array too.
+type std::reference_wrapper
+std::reference_wrapper::*
 # A view (gsl::Pointer, loan value) over a range, like span.
 # The lines in std.txt say what the constructor and begin/end do.
 type std::ranges::subrange
@@ -336,11 +341,11 @@ std::exchange
 # not trusted, so no reference element comes from here.
 std::make_pair
 std::make_tuple
-# [refwrap.helpers]: cref(t) wraps a const reference to t; the loan model
-# follows it (std.txt). STN-192 lends it to a std::async task to read.
-# std::ref is not trusted: the checker trusts it only as an argument of a
-# std::async call or a std::jthread (STN-208).
+# [refwrap.helpers]: cref(t) and ref(t) wrap a const or writable reference
+# to t; the loan model follows it (std.txt). STN-192 lends cref to a
+# std::async task to read, STN-208 ref to write.
 std::cref
+std::ref
 # [numeric.ops.gcd], [numeric.ops.lcm]: values only. An unrepresentable
 # result is undefined, like signed overflow in `a * b`: Silver's (STN-4 does
 # not look at values).

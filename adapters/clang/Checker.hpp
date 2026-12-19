@@ -537,6 +537,7 @@ class Checker {
   // Uttrycket som granskas just nu (det innersta): anropets plats när ett
   // anrop registreras (Callee::at).
   const Expr* currentExpr_ = nullptr;
+  bool taskArgument(const Expr* e) const;
   struct CurrentExpr {
     const Expr*& slot;
     const Expr* saved;

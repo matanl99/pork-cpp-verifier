@@ -4112,9 +4112,15 @@ but what its task may write, the function changes when the task starts, as
 above (`changes 'v' while 'it' borrows 'v[*]' and is used later`), and its
 arguments shall not overlap either (`the call of std::async lends its task
 'v' and 'v' in two arguments, one to write: ...`).
-std::ref is not in the built-in trust list: it is trusted only when every
-std::ref call in the full-expression is an argument of a std::async call or
-of a std::jthread's constructor.
+std::ref is in the built-in trust list (STN-224), but only std::ref(x)
+written in the call lends a task x to write: a std::reference_wrapper the
+function holds (`r`, `v[0]`) is rejected as an argument of a std::async
+call or of a std::jthread's constructor (`calls std::async with the
+argument r, a std::reference_wrapper other than std::ref(x) in the call:
+only that form lends the task x to write`), since a second task given the
+same wrapper could write x beside the first. As such an argument, the
+std::ref call changes x within its full-expression (STN-21), as the task
+may run from there on.
 
 STN-209  Lambdas that capture by reference for a task  [allows]
 The lambda expression of STN-190 (a), for a std::async call or a
@@ -4964,3 +4970,24 @@ given null or anything else, is rejected with the reason (`parameter 'op'
 has type Fn: 'op' is given no function by a call in this unit
 (STN-223)`).
 
+STN-224  std::reference_wrapper as a loan value  [allows]
+std::reference_wrapper<T> is a trusted std type (STN-4) and a loan value
+(STN-62), like a pointer that is never null and is rebound by assignment
+([refwrap]): std::ref(x), std::cref(x) and its constructor from x borrow x
+itself; get(), the conversion to T& and operator() reach the whole of x
+and may change it unless T is const. An assignment rebinds the wrapper and
+its loan. As an element of a std::vector, a std::array or another
+container it holds its loan there (STN-62), so the usual rules apply: a
+wrapper of a local does not leave the function (`returns a loan of 'z',
+which does not outlive the function`), and a wrapper of an element ends
+when its container may move the elements (`changes 'src' while 'v' borrows
+'src[*]' and is used later`); a wrapper of the container itself does not.
+What is written through a writable wrapper changes x: std::ref(x) counts
+as a change of x for the function's summary, so a caller's aliasing rule
+sees it (`operands 'a' and 'a' of the call to 'bump_both' may be the same
+object and one is changed`), but it is no side effect inside its
+expression, since it only takes the address
+(`{std::ref(x), std::ref(y)}`), except as a task's argument (STN-208).
+Wrappers to one object in an algorithm with an execution policy stay
+rejected (STN-204), and so does a wrapper the function holds as a task's
+argument (STN-208).

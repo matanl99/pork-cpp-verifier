@@ -769,6 +769,23 @@ Reason Checker::asyncCall(const Expr& call, const std::vector<const Expr*>& args
       const std::string rule = jthread ? "STN-206" : "STN-208";
       if (target.isNull())
         return via + " with " + sourceOf(a) + ", which shares it with the task (STN-190)";
+      // STN-224: only std::ref(x) in the call itself; the loan model keeps x
+      // for the task from there. A copy of a wrapper the function holds
+      // (`r`, `v[0]`) would let a second task or the wrapper write x too.
+      const Expr* bare = a->IgnoreImplicit();
+      for (;;) {
+        if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(bare)) bare = m->getSubExpr()->IgnoreImplicit();
+        else if (const auto* ce = dyn_cast<CXXConstructExpr>(bare);
+                 ce != nullptr && ce->getNumArgs() == 1 && ce->getConstructor()->isCopyOrMoveConstructor())
+          bare = ce->getArg(0)->IgnoreImplicit();
+        else break;
+      }
+      const auto* refCall = dyn_cast<CallExpr>(bare);
+      if (refCall == nullptr || refCall->getDirectCallee() == nullptr ||
+          refCall->getDirectCallee()->getQualifiedNameAsString() != "std::ref")
+        return via + " with the argument " + sourceOf(a) +
+               ", a std::reference_wrapper other than std::ref(x) in the call: only that form lends the task x "
+               "to write (" + rule + ", STN-224)";
       if (writes)
         return via + " with " + sourceOf(a) +
                " beside a part of an array that the task may write: only that part may be borrowed (STN-205)";
@@ -1014,6 +1031,31 @@ bool Checker::onlyTaskRefs(const Expr* e) const {
   };
   walk(e);
   return !refs.empty() && refs == args;
+}
+
+// STN-224: e (a std::ref call) is an argument of a std::async call or of a
+// std::jthread's constructor, through copies and temporaries. Unknown
+// (null): yes.
+bool Checker::taskArgument(const Expr* e) const {
+  if (e == nullptr) return true;
+  ASTContext& ctx = const_cast<ASTContext&>(types_.context());
+  for (;;) {
+    DynTypedNodeList ps = ctx.getParents(*e);
+    if (ps.size() != 1) return false;
+    const auto* up = ps[0].get<Expr>();
+    if (up == nullptr) return false;
+    if (const auto* c = dyn_cast<CallExpr>(up)) {
+      const FunctionDecl* f = c->getDirectCallee();
+      return f != nullptr && f->isInStdNamespace() && f->getQualifiedNameAsString() == "std::async";
+    }
+    if (const auto* ce = dyn_cast<CXXConstructExpr>(up); ce != nullptr && isJthread(ce->getType())) return true;
+    if (const auto* ce = dyn_cast<CXXConstructExpr>(up);
+        ce != nullptr && !(ce->getNumArgs() == 1 && ce->getConstructor()->isCopyOrMoveConstructor()))
+      return false;
+    if (!isa<ImplicitCastExpr, MaterializeTemporaryExpr, CXXBindTemporaryExpr, CXXConstructExpr, ParenExpr>(up))
+      return false;
+    e = up;
+  }
 }
 
 Reason Checker::recordCallee(const FunctionDecl& callee, bool dispatch) {

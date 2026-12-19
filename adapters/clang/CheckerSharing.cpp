@@ -927,6 +927,16 @@ Reason Checker::callWith(const CallParts& c, bool effectHere) {
     if (u.mode == Mode::mutRef) markWrite(u.e);
     else markRead(u.e);
   }
+  // STN-224, [refwrap.helpers]: std::ref(x) only stores the address of x;
+  // what is written through the wrapper later is the loan model's. It counts
+  // as a write of x above (the function may change x), but it is no side
+  // effect inside the expression: `{std::ref(x), std::ref(y)}`.
+  // As an argument of a std::async call or a std::jthread it stays one: the
+  // task writes x from there on, and another task may run beside it
+  // (STN-208).
+  if (inSystemHeader(*c.callee) && c.callee->getQualifiedNameAsString() == "std::ref" && !taskArgument(c.call))
+    for (Use& u : uses)
+      if (u.mode == Mode::mutRef) u.mode = Mode::constRef;
   uses.insert(uses.end(), captured.begin(), captured.end());  // u.e == nullptr, bara vägen
   // STN-133: m[k].push_back(x) som hel sats: insättningen sker före
   // anropet ([expr.call]/8, objektet före argumenten) och ändrar samma m.

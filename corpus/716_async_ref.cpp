@@ -2,7 +2,8 @@
 // write, as for a std::jthread (STN-206): the future holds it as an
 // exclusive loan until get() returns or the future ends, and until then the
 // function uses nothing that may reach x. No other argument of the call may
-// lend the task the same object. std::ref is trusted only there.
+// lend the task the same object. A std::reference_wrapper the function
+// holds is no such argument (STN-224).
 // std-trust: builtin
 #include <functional>
 #include <future>
@@ -142,15 +143,52 @@ int twice_to_thread() {
   return a;
 }
 
-// std::ref elsewhere stays untrusted.
-// rules: STN-208
-// expect: not-stone: calls 'std::ref<int>' with no definition in the analysed sources
+// A std::ref elsewhere (STN-224) holds a loan of a, used after get().
+// rules: STN-208, STN-224
+// expect: stone: assuming std::async, std::future::get, std::ref
 int ref_elsewhere() {
   int a = 0;
   auto r = std::ref(a);
   auto f = std::async(std::launch::async, bump, std::ref(a));
   f.get();
   return r.get();
+}
+
+// ... but not while the task may write a.
+// rules: STN-208, STN-224
+// expect: not-stone: uses 'a' while the task of 'f' may write 'a' (STN-208)
+int ref_elsewhere_while_running() {
+  int a = 0;
+  auto r = std::ref(a);
+  auto f = std::async(std::launch::async, bump, std::ref(a));
+  int b = r.get();
+  f.get();
+  return b;
+}
+
+// A wrapper the function holds is no std::ref in the call: a second task
+// with it could write a beside the first.
+// rules: STN-208, STN-224
+// expect: not-stone: calls std::async with the argument r, a std::reference_wrapper other than std::ref(x) in the call
+int wrapper_to_task() {
+  int a = 0;
+  auto r = std::ref(a);
+  auto f = std::async(std::launch::async, bump, r);
+  auto g = std::async(std::launch::async, bump, r);
+  f.get();
+  g.get();
+  return a;
+}
+
+// rules: STN-206, STN-224
+// expect: not-stone: starts a std::jthread with the argument r, a std::reference_wrapper other than std::ref(x) in the call
+int wrapper_to_thread() {
+  int a = 0;
+  auto r = std::ref(a);
+  {
+    std::jthread t(bump, r);
+  }
+  return a;
 }
 
 // A field lent from a method: *this is used, through a field or a method,
