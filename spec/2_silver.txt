@@ -2489,6 +2489,10 @@ policy or none, f a function of the program (not this function) or a
 lambda expression (not a generic one, its captures taken at the start as
 for `[...]{...}()`, STN-147), each argument a value of the scalar type of f's parameter, a
 std::span value for a std::span parameter (a part of an array, STN-205),
+a value of the same class of the program for a parameter by value or by
+const& when the class holds only values (scalars that are not pointers,
+enumerations, arrays and such classes; trivially copyable, so the copy is
+its bytes, taken where the task starts and passed as it was there),
 or std::ref/std::cref of an object for a reference parameter, a result that
 is void or a scalar, and t used only by get(), wait() and valid(). The
 declaration is the call f(args...) at that place; get() and wait() require

@@ -71,9 +71,32 @@ const CallExpr* Translator::asyncCall(const Expr* e) const {
   return nullptr;
 }
 
+// SLV-159: a class of the program that is copied as its bytes and holds
+// only values: scalars that are not pointers, enumerations, arrays of them
+// and such classes, with such bases. Nothing in it borrows, so the task's
+// copy, made at the start ([futures.async]/3.1, [thread.jthread.cons]),
+// is the value there.
+static bool plainValue(QualType t, int depth = 0) {
+  t = t.getCanonicalType();
+  if (depth > 8) return false;
+  if (const auto* a = t->getAsArrayTypeUnsafe()) return isa<ConstantArrayType>(a) && plainValue(a->getElementType(), depth + 1);
+  if (t->isArithmeticType() || t->isEnumeralType()) return true;
+  const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+  if (rd == nullptr || !rd->hasDefinition() || rd->isUnion() || rd->isLambda() ||
+      rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation()))
+    return false;
+  rd = rd->getDefinition();
+  if (!rd->isTriviallyCopyable() || rd->isPolymorphic()) return false;
+  for (const FieldDecl* f : rd->fields())
+    if (f->getType()->isReferenceType() || !plainValue(f->getType(), depth + 1)) return false;
+  for (const CXXBaseSpecifier& b : rd->bases())
+    if (b.isVirtual() || !plainValue(b.getType(), depth + 1)) return false;
+  return true;
+}
+
 // SLV-159: the form of a task that is translated: for std::async a policy
 // or none; a named function of the program or a lambda; and arguments that are values
-// of its parameters' scalar types, std::span values of its std::span
+// of its parameters' scalar types or of plain classes, std::span values of its std::span
 // parameters, or std::ref/std::cref of objects. The result is void or a
 // scalar. A std::jthread's function may take its std::stop_token first.
 // nullopt when
@@ -157,6 +180,10 @@ std::optional<std::string> Translator::taskForm(Task& task) const {
     // STN-205: a part of an array as a std::span, copied as the view it is.
     if (const auto* rd = target->getAsCXXRecordDecl();
         same && !pt->isReferenceType() && rd != nullptr && rd->isInStdNamespace() && rd->getName() == "span")
+      continue;
+    // A copy of a plain value: the call at the start passes it as it was there.
+    if (same && (!pt->isReferenceType() || target.isConstQualified()) && target->isRecordType() &&
+        plainValue(target))
       continue;
     if ((pt->isReferenceType() && !target.isConstQualified()) || !(target->isArithmeticType() || target->isEnumeralType()) ||
         !same)
