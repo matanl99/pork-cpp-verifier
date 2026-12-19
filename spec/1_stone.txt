@@ -2147,11 +2147,16 @@ after a move the source may be empty as a whole. An element that a std function 
 arguments without a `std::unique_ptr` (`v.emplace_back(1)`) may be empty in
 the parts that the constructors of its class other than copy and move that
 the std function's instantiated body runs (the user code it reaches, STN-67)
-may leave empty: `v.emplace_back(1)` runs `Owner(int)` and not `Owner()`. All
-such constructors count when the body reaches other user code (a conversion
-function that makes the element), when the class has a constructor template
-or an inherited constructor, or when none is found; and the element is empty
-as a whole when one of them has no summary. What a function relies on becomes part of its summary, and
+may leave empty: `v.emplace_back(1)` runs `Owner(int)` and not `Owner()`;
+of a constructor template, the specializations it runs
+(`v.emplace_back(Circle{2.0})` runs `Shape(const Circle&)`, which fills the
+pointer with std::make_unique). A destructor the body reaches (of an old
+element, a temporary, what an owner in the class holds) builds no element and
+does not count. All such constructors count when the body reaches other user
+code (a conversion function that makes the element), when the class has an
+inherited constructor, or when none is found; the element is empty as a whole
+when one of them has no summary, or when the class has a constructor template
+and the body does not tell which constructors run. What a function relies on becomes part of its summary, and
 the caller is checked against it, like the aliasing rule: passing a place that
 may be empty to a function in the same translation unit that dereferences it
 is rejected, and a place it leaves empty (`close(o)`) is empty in the caller

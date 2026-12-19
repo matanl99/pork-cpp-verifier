@@ -558,13 +558,14 @@ std::optional<std::vector<Path>> LoanChecker::constructorEmptyParts(QualType t, 
   const CXXRecordDecl* rd = t.getNonReferenceType()->getAsCXXRecordDecl();
   if (rd == nullptr || !rd->hasDefinition() || inStd(*rd)) return std::nullopt;
   rd = rd->getDefinition();
-  // Constructor templates are not among ctors(): a class with one is not
-  // handled here.
-  if (std::ranges::any_of(rd->decls(), [](const Decl* d) {
-        const auto* ft = dyn_cast<FunctionTemplateDecl>(d);
-        return ft != nullptr && isa<CXXConstructorDecl>(ft->getTemplatedDecl());
-      }))
-    return std::nullopt;
+  // Constructor templates are not among ctors(): a class with one is
+  // handled only through the scan of `via`, which sees the specializations
+  // its body runs (`v.emplace_back(Num{1})` with `template <class T> Box(const
+  // T&)`).
+  bool templates = std::ranges::any_of(rd->decls(), [](const Decl* d) {
+    const auto* ft = dyn_cast<FunctionTemplateDecl>(d);
+    return ft != nullptr && isa<CXXConstructorDecl>(ft->getTemplatedDecl());
+  });
   std::set<const CXXConstructorDecl*> run;
   bool scanned = via != nullptr && std::ranges::all_of(rd->ctors(), [](const CXXConstructorDecl* c) {
                    return c->isDeleted() || c->isCopyOrMoveConstructor() || c->isUserProvided() ||
@@ -573,9 +574,13 @@ std::optional<std::vector<Path>> LoanChecker::constructorEmptyParts(QualType t, 
   if (scanned) {
     localcheck::UserCodeScan scan(rd->getASTContext().getSourceManager());
     // Other user code (a conversion function that makes the element) may
-    // build it with any constructor: then all of them count.
+    // build it with any constructor: then all of them count. A destructor
+    // does not.
     bool other = false;
     auto mine = [&](const FunctionDecl* f) {
+      // A destructor of any class (the old elements', a temporary's, what a
+      // unique_ptr in the class owns) builds no object of the class.
+      if (isa<CXXDestructorDecl>(f)) return;
       const auto* md = dyn_cast<CXXMethodDecl>(f);
       if (md == nullptr || md->getParent()->getCanonicalDecl() != rd->getCanonicalDecl() ||
           !isa<CXXConstructorDecl, CXXDestructorDecl>(md)) {
@@ -589,6 +594,7 @@ std::optional<std::vector<Path>> LoanChecker::constructorEmptyParts(QualType t, 
     for (const CXXConstructorDecl* c : scan.implicitCtors()) mine(c);
     scanned = !other && !run.empty();
   }
+  if (templates && !scanned) return std::nullopt;
   std::vector<const CXXConstructorDecl*> ctors;
   if (scanned) ctors.assign(run.begin(), run.end());
   else ctors.assign(rd->ctors().begin(), rd->ctors().end());
