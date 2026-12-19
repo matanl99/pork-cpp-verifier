@@ -231,6 +231,11 @@ owner std::unordered_set::reserve std::unordered_set::rehash std::unordered_mult
 # does).
 owner erase(iterator) : default position consumes keepsElements
 owner erase(iterator,iterator) : default range keepsElements
+# STN-241, [associative.reqmts], [unord.req]: extract(q) removes the element
+# at q, which points into the container, into a node handle; q is no longer
+# a position in it (the cautious default ends every loan into it). The
+# result owns the node and borrows nothing (an owner of value types).
+owner extract(iterator) : default position keepsElements
 
 # --- Emptiness (STN-89) -----------------------------------------------------
 # [unique.ptr.single.observers]: operator* and operator-> have the

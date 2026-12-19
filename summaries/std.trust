@@ -96,6 +96,16 @@ type std::allocator
 std::allocator::*
 type std::unique_ptr
 std::unique_ptr::*
+# STN-241, [container.node]: a node handle owns one element extracted from
+# a std::map, std::set, std::multimap, std::multiset or an unordered
+# container (or nothing). libstdc++'s names for node_type and
+# insert_return_type.
+type std::_Node_handle
+std::_Node_handle::*
+type std::_Node_handle_common
+std::_Node_handle_common::*
+type std::_Node_insert_return
+std::_Node_insert_return::*
 type std::default_delete
 std::default_delete::*
 std::make_unique

@@ -5432,3 +5432,17 @@ outlives the call; kept in a variable or dereferenced it stays rejected
 push_back(t) and emplace_back(args): the value pushed may be an element of
 the vector (`v.try_push_back(v[0])`), and a reference into the vector held
 over the call is rejected as for push_back.
+
+STN-241  Node handles  [allows]
+A node handle (`node_type` of std::map, std::multimap, std::set,
+std::multiset and the unordered containers, [container.node]) shall be a
+trusted owner of the one element extract took out of its container, as a
+std::unique_ptr owns its object: it borrows what the element's types
+borrow, `key()`, `mapped()` and `value()` borrow the node, and a move
+(`b.insert(std::move(n))`) ends what borrows it. `extract(q)` takes a
+position q in its own container; `extract(k)` and `extract(q)` change the
+container, so every loan into it ends (cautious: only loans of the
+extracted element must). The result of insert(node_type&&),
+insert_return_type, holds a position in the container. Whether a node
+handle is empty when `key()`, `mapped()` or `value()` is called is not
+checked here, as for std::optional (`*o`).

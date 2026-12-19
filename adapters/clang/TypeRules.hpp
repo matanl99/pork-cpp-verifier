@@ -1527,6 +1527,18 @@ class TypeRules {
       return std::nullopt;
     }
     if (a.getKind() != TemplateArgument::Type) return std::nullopt;  // heltal o.d.
+    // STN-241: the node allocator of a node handle (libstdc++'s
+    // std::allocator<_Rb_tree_node<V>> or <__detail::_Hash_node<V, b>>) is
+    // the container's: the element types are its other arguments, checked
+    // as usual.
+    if (tmpl == "std::_Node_handle" || tmpl == "std::_Node_handle_common")
+      if (const auto* al = dyn_cast_or_null<ClassTemplateSpecializationDecl>(a.getAsType()->getAsCXXRecordDecl());
+          al != nullptr && al->getQualifiedNameAsString() == "std::allocator" && al->getTemplateArgs().size() == 1 &&
+          al->getTemplateArgs()[0].getKind() == TemplateArgument::Type)
+        if (const auto* node = al->getTemplateArgs()[0].getAsType()->getAsCXXRecordDecl();
+            node != nullptr && (node->getQualifiedNameAsString() == "std::_Rb_tree_node" ||
+                                node->getQualifiedNameAsString() == "std::__detail::_Hash_node"))
+          return std::nullopt;
     // STN-199: the signature of a std::function: a result that is void or a
     // value type, parameters that are value types or references to them.
     if (tmpl == "std::function") {

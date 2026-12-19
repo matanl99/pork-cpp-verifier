@@ -290,9 +290,18 @@ inline bool stdInplaceVector(const CXXRecordDecl* rd) {
   return p->getName() == "inplace_vector" && inStd(*p) &&
          p->getASTContext().getSourceManager().isInSystemHeader(p->getLocation());
 }
+// STN-241, [container.node]: a node handle owns the node of one element
+// extracted from an associative or unordered container (or nothing), but
+// clang does not mark it [[gsl::Owner]] (libstdc++: _Node_handle and its
+// base _Node_handle_common).
+inline bool stdNodeHandle(const CXXRecordDecl* rd) {
+  const CXXRecordDecl* p = patternOf(rd);
+  return (p->getName() == "_Node_handle" || p->getName() == "_Node_handle_common") && inStd(*p) &&
+         p->getASTContext().getSourceManager().isInSystemHeader(p->getLocation());
+}
 inline bool isGslOwner(const CXXRecordDecl* rd) {
   return rd->hasAttr<OwnerAttr>() || patternOf(rd)->hasAttr<OwnerAttr>() || stdValarray(rd) || stdSharedPtr(rd) ||
-         stdFlatContainer(rd) || stdInplaceVector(rd) || stdValuelessOwner(rd);
+         stdFlatContainer(rd) || stdInplaceVector(rd) || stdValuelessOwner(rd) || stdNodeHandle(rd);
 }
 // [flat.map.overview]: flat_map's iterator (libstdc++:
 // _Flat_map_impl::_Iterator) is a position in the map, as a std::map
