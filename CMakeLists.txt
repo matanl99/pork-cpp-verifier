@@ -325,8 +325,41 @@ set_tests_properties(corpus_runtime_ambiguous PROPERTIES PASS_REGULAR_EXPRESSION
 file(GLOB PORK_EXHAUSTIVE_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/exhaustive/*.cpp)
 add_test(NAME exhaustive
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_exhaustive.py
-          $<TARGET_FILE:pork> ${PORK_EXHAUSTIVE_SOURCES})
-set_tests_properties(exhaustive PROPERTIES LABELS silver)
+          $<TARGET_FILE:pork> ${PORK_EXHAUSTIVE_SOURCES}
+          --results-out ${CMAKE_CURRENT_BINARY_DIR}/exhaustive_results.tsv)
+set_tests_properties(exhaustive PROPERTIES LABELS silver FIXTURES_SETUP exhaustive_results)
+# The proving power against a reviewed baseline (tests/exhaustive/baseline.tsv):
+# ok or caught that becomes timeout, unsupported, imprecise or missing fails.
+# A timeout runs once more; the baseline is updated by hand after review.
+add_test(NAME exhaustive_baseline
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_exhaustive_baseline.py
+          ${CMAKE_CURRENT_SOURCE_DIR}/tests/exhaustive/baseline.tsv
+          ${CMAKE_CURRENT_BINARY_DIR}/exhaustive_results.tsv --rerun $<TARGET_FILE:pork>)
+set_tests_properties(exhaustive_baseline PROPERTIES LABELS silver FIXTURES_REQUIRED exhaustive_results)
+# Self tests of the comparison, on the baseline itself (no Silver).
+set(PORK_EXHAUSTIVE_BASELINE ${CMAKE_CURRENT_SOURCE_DIR}/tests/exhaustive/baseline.tsv)
+add_test(NAME exhaustive_baseline_same
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_exhaustive_baseline.py
+          ${PORK_EXHAUSTIVE_BASELINE} ${PORK_EXHAUSTIVE_BASELINE})
+set_tests_properties(exhaustive_baseline_same PROPERTIES PASS_REGULAR_EXPRESSION "summary: same 46")
+add_test(NAME exhaustive_baseline_timeout
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_exhaustive_baseline.py
+          ${PORK_EXHAUSTIVE_BASELINE} ${PORK_EXHAUSTIVE_BASELINE} --simulate spread=timeout)
+set_tests_properties(exhaustive_baseline_timeout PROPERTIES PASS_REGULAR_EXPRESSION "REGRESSED +1_promotion.cpp spread: ok -> timeout")
+add_test(NAME exhaustive_baseline_unsupported
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_exhaustive_baseline.py
+          ${PORK_EXHAUSTIVE_BASELINE} ${PORK_EXHAUSTIVE_BASELINE} --simulate distance_wrong=unsupported)
+set_tests_properties(exhaustive_baseline_unsupported PROPERTIES PASS_REGULAR_EXPRESSION "REGRESSED +1_promotion.cpp distance_wrong: caught -> unsupported")
+# an improvement in one function does not hide a regression in another
+add_test(NAME exhaustive_baseline_hidden
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_exhaustive_baseline.py
+          ${PORK_EXHAUSTIVE_BASELINE} ${PORK_EXHAUSTIVE_BASELINE}
+          --simulate charge_capped_twice=ok --simulate spread=timeout)
+set_tests_properties(exhaustive_baseline_hidden PROPERTIES PASS_REGULAR_EXPRESSION "summary: REGRESSED 1, improved 1, same 44")
+add_test(NAME exhaustive_baseline_missing
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_exhaustive_baseline.py
+          ${PORK_EXHAUSTIVE_BASELINE} ${PORK_EXHAUSTIVE_BASELINE} --drop as_signed)
+set_tests_properties(exhaustive_baseline_missing PROPERTIES PASS_REGULAR_EXPRESSION "REGRESSED +4_bits.cpp as_signed: ok -> missing")
 # Self test, without Silver: a pretended Silver verdict for a contract the
 # reference breaks shall be a FALSE-ACCEPT with its witness.
 add_test(NAME exhaustive_selftest

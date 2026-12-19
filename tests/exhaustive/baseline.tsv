@@ -1,0 +1,48 @@
+# pork 0.13.0; cbmc 6.11.0 (cbmc-6.11.0); esbmc ESBMC version 8.6.0 64-bit x86_64 linux; flags --silver --silver-jobs=1 --no-silver-cache (default limits)
+# file	function	category	violated	pork
+10_chain.cpp	fill	ok	0	silver
+10_chain.cpp	drain	ok	0	silver
+10_chain.cpp	drain_weak	ok	0	silver
+10_chain.cpp	cycle	ok	0	silver
+10_chain.cpp	cycle_weak	imprecise	0	stone: not silver (error): postcondition of 'cycle_weak' at 10_chain.cpp:53 (with the body of 'drain_weak' in place of its contract the proof holds: its postcondition says too little) [HLP-POST-1]
+10_chain.cpp	cycle_wrong	caught	1	stone: not silver (error): postcondition of 'cycle_wrong' at 10_chain.cpp:64
+10_chain.cpp	cycle_inline	ok	0	silver
+1_promotion.cpp	spread	ok	0	silver
+1_promotion.cpp	distance_wrong	caught	1	stone: not silver (error): postcondition of 'distance_wrong' at 1_promotion.cpp:21
+1_promotion.cpp	distance	ok	0	silver
+1_promotion.cpp	below	ok	0	silver
+1_promotion.cpp	below_wrong	caught	1	stone: not silver (error): postcondition of 'below_wrong' at 1_promotion.cpp:45
+2_old_array.cpp	bump	ok	0	silver: assuming std::array
+2_old_array.cpp	bump_wrong	caught	1	stone: not silver (error): postcondition of 'bump_wrong' at 2_old_array.cpp:27; assuming std::array
+2_old_array.cpp	bump_saturating	ok	0	silver: assuming std::array
+2_old_array.cpp	spill_wrong	caught	1	stone: not silver (error): postcondition of 'spill_wrong' at 2_old_array.cpp:45; assuming std::array
+3_shared_state.cpp	charge	ok	0	silver
+3_shared_state.cpp	charge_twice	ok	0	silver
+3_shared_state.cpp	charge_twice_wrong	caught	1	stone: not silver (error): postcondition of 'charge_twice_wrong' at 3_shared_state.cpp:36
+3_shared_state.cpp	charge_twice_inline	ok	0	silver
+3_shared_state.cpp	charge_capped	ok	0	silver
+3_shared_state.cpp	charge_capped_twice	imprecise	0	stone: not silver (error): postcondition of 'charge_capped_twice' at 3_shared_state.cpp:65 (with the body of 'charge_capped' in place of its contract the proof holds: its postcondition says too little) [HLP-POST-1]
+3_shared_state.cpp	charge_capped_zero	ok	0	silver
+4_bits.cpp	rotate_left	ok	0	silver
+4_bits.cpp	widen_wrong	caught	1	stone: not silver (error): postcondition of 'widen_wrong' at 4_bits.cpp:21
+4_bits.cpp	as_signed	ok	0	silver
+4_bits.cpp	low_mask_wrong	caught	1	stone: not silver (error): postcondition of 'low_mask_wrong' at 4_bits.cpp:36
+5_optional.cpp	pick	ok	0	silver: assuming std::optional
+5_optional.cpp	after_reset	ok	0	silver: assuming std::optional
+5_optional.cpp	zero_is_empty_wrong	caught	1	stone: not silver (error): postcondition of 'zero_is_empty_wrong' at 5_optional.cpp:32; assuming std::optional
+6_span.cpp	mark	ok	0	silver: assuming std::array, std::span
+6_span.cpp	mark_wrong	caught	1	stone: not silver (error): postcondition of 'mark_wrong' at 6_span.cpp:32; assuming std::array, std::span
+6_span.cpp	count_part	ok	0	silver: assuming std::array, std::span
+7_induction.cpp	add_step	ok	0	silver
+7_induction.cpp	total	ok	0	silver
+7_induction.cpp	total_wrong	caught	1	stone: not silver (error): postcondition of 'total_wrong' at 7_induction.cpp:33
+7_induction.cpp	add_below	ok	0	silver
+7_induction.cpp	total_until	ok	0	silver
+8_logic.cpp	count_large	ok	0	silver
+8_logic.cpp	both	ok	0	silver
+8_logic.cpp	either	ok	0	silver
+8_logic.cpp	both_wrong	caught	1	stone: not silver (error): postcondition of 'both_wrong' at 8_logic.cpp:39
+9_float.cpp	clamp01	ok	0	silver
+9_float.cpp	negate_wrong	caught	1	stone: not silver (error): postcondition of 'negate_wrong' at 9_float.cpp:23
+9_float.cpp	half	ok	0	silver
+9_float.cpp	plus_one_wrong	caught	1	stone: not silver (error): postcondition of 'plus_one_wrong' at 9_float.cpp:38

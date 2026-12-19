@@ -32,6 +32,13 @@ This covers only the functions and the inputs examined.
 Usage:
   check_exhaustive.py <pork> <file.cpp>... [--keep DIR] [--cxx clang++]
                       [--skip-pork] [--pretend-silver NAME]...
+                      [--results-out FILE] [--only NAME]...
+--results-out writes one line per function (file, function, category,
+whether the reference breaks the contract, pork's verdict with its
+assumptions) after a header with the tool versions and the run's limits;
+tests/check_exhaustive_baseline.py compares it with a reviewed baseline.
+--only runs the reference and the comparison for these functions only (pork
+with --silver-function for them).
 --pretend-silver gives NAME the verdict silver whatever pork says: the self
 test, which shall fail with a witness. Status 1 on FALSE-ACCEPT or a
 reference error, 2 when nothing was compared.
@@ -100,8 +107,20 @@ def reference(path, cxx, work):
     return results
 
 
-def pork_verdicts(pork, path, keep):
-    cmd = [pork, *PORK_FLAGS]
+def tool_versions(pork):
+    """One line: pork, cbmc and esbmc versions, and the flags of the run."""
+    def first(cmd):
+        try:
+            out = subprocess.run(cmd, capture_output=True, text=True, timeout=30).stdout.strip().splitlines()
+            return out[0] if out else "?"
+        except (OSError, subprocess.TimeoutExpired):
+            return "absent"
+    return (f"{first([pork, '--version'])}; cbmc {first(['cbmc', '--version'])}; "
+            f"esbmc {first(['esbmc', '--version'])}; flags {' '.join(PORK_FLAGS)} (default limits)")
+
+
+def pork_verdicts(pork, path, keep, only=()):
+    cmd = [pork, *PORK_FLAGS, *(f"--silver-function={n}" for n in only)]
     if keep:
         d = Path(keep) / path.stem
         d.mkdir(parents=True, exist_ok=True)
@@ -140,7 +159,10 @@ def main():
     ap.add_argument("--cxx", default=os.environ.get("CXX", "clang++"))
     ap.add_argument("--skip-pork", action="store_true")
     ap.add_argument("--pretend-silver", action="append", default=[])
+    ap.add_argument("--results-out")
+    ap.add_argument("--only", action="append", default=[])
     args = ap.parse_args()
+    rows = []
 
     version = subprocess.run([args.pork, "--version"], capture_output=True, text=True).stdout.strip().splitlines()
     version = version[0] if version else "?"
@@ -157,7 +179,11 @@ def main():
                 print(e)
                 failed = True
                 continue
-            verdicts, cmd = ({}, []) if args.skip_pork else pork_verdicts(args.pork, path, args.keep)
+            if args.only:
+                ref = {n: r for n, r in ref.items() if n in args.only}
+                if not ref:
+                    continue
+            verdicts, cmd = ({}, []) if args.skip_pork else pork_verdicts(args.pork, path, args.keep, args.only)
             for name, r in ref.items():
                 violated = r["broken"] > 0 or r["crashed"] is not None
                 note = (f"allowed {r['allowed']}, broken {r['broken']}, branches {r['branches']}"
@@ -185,6 +211,7 @@ def main():
                 cat = "not-run" if level == "not-run" else (
                     "missing" if level == "missing" else category(level, detail, violated))
                 counts[cat] = counts.get(cat, 0) + 1
+                rows.append((path.name, name, cat, "1" if violated else "0", detail))
                 print(f"{cat:12} {path.name} {name}: {note}; pork: {detail}")
                 if cat == "missing":
                     failed = True
@@ -200,6 +227,12 @@ def main():
                         print(f"  C kept in {Path(args.keep) / path.stem}")
                 if cat not in ("not-run", "missing"):
                     compared += 1
+    if args.results_out:
+        with open(args.results_out, "w") as out:
+            out.write(f"# {tool_versions(args.pork)}\n")
+            out.write("# file\tfunction\tcategory\tviolated\tpork\n")
+            for row in rows:
+                out.write("\t".join(x.replace("\t", " ") for x in row) + "\n")
     print("summary: " + ", ".join(f"{k} {v}" for k, v in sorted(counts.items())) +
           " (only the functions and inputs examined)")
     if failed:
