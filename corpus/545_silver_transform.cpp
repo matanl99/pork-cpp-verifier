@@ -1,6 +1,6 @@
 // pork-args: --silver
 //
-// SLV-112: std::transform with one input sequence ([alg.transform]) and
+// SLV-112: std::transform with one or two input sequences ([alg.transform]) and
 // the <cctype> contracts for std::tolower and std::toupper (C 7.4/1: the
 // argument is EOF or an unsigned char; the result depends on the locale, so
 // it is only known to be in that range).
@@ -10,6 +10,8 @@
 #include <array>
 #include <cassert>
 #include <cctype>
+#include <numeric>
+#include <pork/annotations.hpp>
 #include <string>
 #include <vector>
 
@@ -213,3 +215,90 @@ int reversed_range() {
   return b[0];
 }
 
+// --- The binary form: first1, last1, first2, d_first, op ---------------
+
+// Weights 1, 2, 3, 4 on values in 0..25: the sum is at most 250.
+// rules: SLV-112
+// expect: silver: std::transform
+int weighted(std::vector<int> a) {
+  PORK_PRE(a.size() == 4);
+  PORK_PRE(a[0] >= 0 && a[0] <= 25 && a[1] >= 0 && a[1] <= 25 && a[2] >= 0 && a[2] <= 25 && a[3] >= 0 && a[3] <= 25);
+  std::vector<int> w{1, 2, 3, 4};
+  std::transform(a.begin(), a.end(), w.begin(), a.begin(), [](int x, int k) { return x * k; });
+  int sum = std::accumulate(a.begin(), a.end(), 0);
+  assert(sum <= 250);
+  return sum;
+}
+
+// The order of the arguments: op(first1[i], first2[i]), into a third array.
+// rules: SLV-112
+// expect: silver: std::transform
+int pair_difference() {
+  std::array<int, 4> a{10, 20, 30, 40};
+  std::array<int, 4> b{1, 2, 3, 4};
+  std::array<int, 4> d{};
+  std::transform(a.begin(), a.end(), b.begin(), d.begin(), [](int x, int y) { return x - y; });
+  assert(d[0] == 9 && d[3] == 36);
+  return d[0];
+}
+
+// rules: SLV-112
+// expect: stone: not silver: assertion 'd[0] == -9'
+int pair_difference_swapped() {
+  std::array<int, 2> a{10, 20};
+  std::array<int, 2> b{1, 2};
+  std::array<int, 2> d{};
+  std::transform(a.begin(), a.end(), b.begin(), d.begin(), [](int x, int y) { return x - y; });
+  assert(d[0] == -9);
+  return d[0];
+}
+
+// The destination is first2 itself, and a generic lambda over two element
+// types; the result is the end of the destination.
+// rules: SLV-112, SLV-134
+// expect: silver: std::transform
+int into_second(std::array<long, 3> b) {
+  PORK_PRE(b[0] >= 0 && b[0] < 100 && b[1] >= 0 && b[1] < 100 && b[2] >= 0 && b[2] < 100);
+  std::array<int, 3> a{1, 2, 3};
+  auto e = std::transform(a.begin(), a.end(), b.begin(), b.begin(), [](auto x, auto y) { return y - x; });
+  assert(e == b.end());
+  return b[0] >= -3 ? 1 : 0;
+}
+
+// rules: SLV-112
+// expect: stone: not silver: precondition of 'std::transform': [first2, first2 + (last1 - first1)) is a valid range
+int second_too_short() {
+  std::vector<int> a{1, 2, 3};
+  std::vector<int> b{1, 2};
+  std::vector<int> d(3);
+  std::transform(a.begin(), a.end(), b.begin(), d.begin(), [](int x, int y) { return x + y; });
+  return d[0];
+}
+
+// rules: SLV-112
+// expect: stone: not silver: precondition of 'std::transform': the destination holds [first, last)
+int destination_too_short() {
+  std::vector<int> a{1, 2, 3};
+  std::vector<int> b{1, 2, 3};
+  std::vector<int> d(2);
+  std::transform(a.begin(), a.end(), b.begin(), d.begin(), [](int x, int y) { return x + y; });
+  return d[0];
+}
+
+// rules: SLV-112
+// expect: stone: not silver: arithmetic overflow on signed *
+int product_overflow(std::vector<int> a, std::vector<int> b) {
+  PORK_PRE(a.size() == 2 && b.size() == 2);
+  std::transform(a.begin(), a.end(), b.begin(), a.begin(), [](int x, int y) { return x * y; });
+  return a[0];
+}
+
+// Only the last pair divides by zero.
+// rules: SLV-112
+// expect: stone: not silver: division by zero
+int last_pair(std::array<int, 4> a) {
+  std::array<int, 4> k{1, 1, 1, 0};
+  std::array<int, 4> d{};
+  std::transform(a.begin(), a.end(), k.begin(), d.begin(), [](int x, int y) { return (x & 1) + 100 / y; });
+  return d[0];
+}

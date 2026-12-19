@@ -87,7 +87,8 @@ bool Translator::isArrayPosition(const Expr* e) const {
   if (const auto* c = dyn_cast<CallExpr>(e); c != nullptr && c->getDirectCallee() != nullptr &&
                                              c->getDirectCallee()->getQualifiedNameAsString() == "std::transform") {
     const unsigned a0 = policyFirst(*c) ? 1 : 0;  // SLV-112: d_first + (last - first)
-    return c->getNumArgs() == a0 + 4 && isArrayPosition(c->getArg(a0 + 2));
+    const unsigned n = c->getNumArgs();
+    return (n == a0 + 4 || n == a0 + 5) && isArrayPosition(c->getArg(n - 2));
   }
   if (const auto* c = dyn_cast<CallExpr>(e); c != nullptr && c->getNumArgs() >= 1 && c->getNumArgs() <= 2) {
     const FunctionDecl* f = c->getDirectCallee();
@@ -139,8 +140,9 @@ std::optional<std::expected<Translator::ArrayPos, std::string>> Translator::arra
   if (const auto* c = dyn_cast<CallExpr>(e); c != nullptr && c->getDirectCallee() != nullptr &&
                                              c->getDirectCallee()->getQualifiedNameAsString() == "std::transform") {
     const unsigned a0 = policyFirst(*c) ? 1 : 0;
-    if (c->getNumArgs() != a0 + 4) return std::nullopt;
-    auto d = arrayPosition(c->getArg(a0 + 2));
+    const unsigned n = c->getNumArgs();  // d_first is the one before op
+    if (n != a0 + 4 && n != a0 + 5) return std::nullopt;
+    auto d = arrayPosition(c->getArg(n - 2));
     if (!d || !*d) return d;
     auto t = transformLoop(*c, true);
     if (!t) return std::nullopt;

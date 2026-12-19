@@ -717,7 +717,12 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::transfor
     return std::nullopt;
   const std::string n = "std::transform";
   const unsigned a0 = policyFirst(c) ? 1 : 0;
-  if (c.getNumArgs() != a0 + 4) return fail(n + " with these arguments (not translated yet)");
+  // The binary form (first1, last1, first2, d_first, op) has one argument
+  // more: the second input, read as far as the first range reaches.
+  if (c.getNumArgs() != a0 + 4 && c.getNumArgs() != a0 + 5)
+    return fail(n + " with these arguments (not translated yet)");
+  const bool binary = c.getNumArgs() == a0 + 5;
+  const unsigned ad = a0 + (binary ? 3 : 2);  // d_first
   // The input: positions in a std::array (STN-191, as for std::for_each,
   // std::fill and std::sort), else a std::vector or std::string. The
   // destination: the same kind of container.
@@ -734,7 +739,7 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::transfor
       return fail(n + " over an array whose result is used (not translated yet)");
     // The destination: an iterator of a std::array (Stone gives a C array
     // to a std function as one range only).
-    const Expr* d = c.getArg(a0 + 2);
+    const Expr* d = c.getArg(ad);
     if (auto ap = arrayPosition(d)) {
       if (!*ap) return std::unexpected(ap->error());
       TRY(o, expr((*ap)->array));
@@ -750,7 +755,7 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::transfor
     auto ar = algoRange(n, c.getArg(a0), c.getArg(a0 + 1), true);
     if (!ar) return std::unexpected(ar.error());
     r = *ar;
-    auto d = iterOf(c.getArg(a0 + 2));
+    auto d = iterOf(c.getArg(ad));
     if (!d) return std::unexpected(n + ": " + d.error());
     const auto* dspec = sequenceSpec(d->container->getType());
     if (dspec == nullptr) return fail(n + " into this container (not translated yet)");
@@ -764,7 +769,37 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::transfor
   dt = dt.getCanonicalType().getUnqualifiedType();
   if (!dt->isIntegralOrEnumerationType() && !dt->isRealFloatingType())
     return fail(n + " into a non-scalar element type (not translated yet)");
-  const Expr* p = c.getArg(a0 + 3);
+  // The second input of the binary form: a position in a std::array or an
+  // iterator of a sequence, like the destination.
+  std::string sobj, sdata, ssize, sindex;
+  QualType st;
+  if (binary) {
+    const Expr* s2 = c.getArg(a0 + 2);
+    if (auto ap = arrayPosition(s2)) {
+      if (!*ap) return std::unexpected(ap->error());
+      TRY(o, expr((*ap)->array));
+      sobj = o;
+      sdata = ".v";
+      sindex = "(unsigned long)(" + (*ap)->index + ")";
+      ssize = std::to_string((*ap)->n) + "ul";
+      st = ownedArray((*ap)->array->getType())->getElementType();
+    } else {
+      auto it = iterOf(s2);
+      if (!it) return std::unexpected(n + ": " + it.error());
+      const auto* sspec = sequenceSpec(it->container->getType());
+      if (sspec == nullptr) return fail(n + " with a second input in this container (not translated yet)");
+      TRY(o, expr(it->container));
+      sobj = o;
+      sdata = ".data";
+      sindex = it->index;
+      ssize = sobj + ".size";
+      st = optionalValue(*sspec);
+    }
+    st = st.getCanonicalType().getUnqualifiedType();
+    if (!st->isIntegralOrEnumerationType() && !st->isRealFloatingType())
+      return fail(n + " with a non-scalar second input (not translated yet)");
+  }
+  const Expr* p = c.getArg(a0 + (binary ? 4 : 3));
   for (;;) {
     p = p->IgnoreImplicit();
     if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(p)) p = m->getSubExpr();
@@ -784,16 +819,45 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::transfor
       return fail(n + " with a lambda that captures by reference (the order of the calls is not fixed)");
   QualType et = elementOf(r);
   const CXXMethodDecl* op = callOperatorFor(*le, et);
-  if (op == nullptr || op->getNumParams() != 1) return fail("no lambda call operator for " + et.getAsString());
+  if (binary && op != nullptr && le->getCallOperator()->getDescribedFunctionTemplate() != nullptr) {
+    // A generic lambda: the instance for both element types.
+    op = nullptr;
+    for (const FunctionDecl* sp : le->getCallOperator()->getDescribedFunctionTemplate()->specializations()) {
+      auto same = [&](unsigned k, QualType t) {
+        return sp->getASTContext().hasSameUnqualifiedType(
+            sp->getParamDecl(k)->getType().getNonReferenceType().getUnqualifiedType(), t);
+      };
+      if (sp->getNumParams() == 2 && same(0, et) && same(1, st)) op = cast<CXXMethodDecl>(sp);
+    }
+  }
+  if (op == nullptr || op->getNumParams() != (binary ? 2u : 1u))
+    return fail("no lambda call operator for " + et.getAsString());
   if (!op->isConst()) return fail(n + " with a mutable lambda (the order of the calls is not fixed)");
   QualType rt = op->getReturnType().getNonReferenceType().getUnqualifiedType().getCanonicalType();
   if (!rt->isIntegralOrEnumerationType() && !rt->isRealFloatingType())
     return fail(n + " with a lambda that returns a non-scalar (not translated yet)");
   std::string k = std::to_string(loops_);
-  std::string dd = "pork_ad" + k, i = "pork_ai" + k, t = "pork_at" + k;
+  std::string dd = "pork_ad" + k, i = "pork_ai" + k, t = "pork_at" + k, s2 = "pork_as" + k;
   std::string elem = r.o + r.data + "[" + i + "]";
-  std::string arg = viaPointer(op->getParamDecl(0)->getType(), op) ? "&" + elem : elem;
-  TRY(call, lambdaCall(*op, *le, var, {arg}));
+  std::vector<std::string> args{viaPointer(op->getParamDecl(0)->getType(), op) ? "&" + elem : elem};
+  // The binary form: first2 holds last1 - first1 elements, and d_first is
+  // first2 or does not overlap it ([alg.transform] p8: "result may be equal
+  // to first1 or first2").
+  std::string second, secondGuard;
+  if (binary) {
+    std::string e2 = sobj + sdata + "[" + s2 + " + (" + i + " - " + r.f + ")]";
+    args.push_back(viaPointer(op->getParamDecl(1)->getType(), op) ? "&" + e2 : e2);
+    second = "unsigned long " + s2 + " = " + sindex + "; __CPROVER_assert(" + s2 + " <= " + ssize + " && " + r.l +
+             " - " + r.f + " <= " + ssize + " - " + s2 + ", " +
+             quoted("precondition of 'std::transform': [first2, first2 + (last1 - first1)) is a valid range") +
+             "); ";
+    if (dobj == sobj)
+      second += "__CPROVER_assert(" + dd + " == " + s2 + " || " + dd + " + (" + r.l + " - " + r.f + ") <= " + s2 +
+                " || " + s2 + " + (" + r.l + " - " + r.f + ") <= " + dd + ", " +
+                quoted("precondition of 'std::transform': d_first is first2 or the ranges do not overlap") + "); ";
+    secondGuard = " && " + s2 + " + (" + i + " - " + r.f + ") < " + ssize;
+  }
+  TRY(call, lambdaCall(*op, *le, var, args));
   TRY(rct, cType(rt));
   TRY(conv, convertedValue(rt, dt, t));
   std::string overlap = dobj == r.o ? "__CPROVER_assert(" + dd + " == " + r.f + " || " + dd + " + (" + r.l +
@@ -805,8 +869,8 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::transfor
               "({ " + rangeHead(r, n) + "unsigned long " + dd + " = " + dindex + "; __CPROVER_assert(" + dd +
                   " <= " + dsize + " && " + r.l + " - " + r.f + " <= " + dsize + " - " + dd + ", " +
                   quoted("precondition of 'std::transform': the destination holds [first, last)") + "); " +
-                  overlap + "for (unsigned long " + i + " = " + r.f + "; " + inRange(r, i) + " && " + dd + " + (" +
-                  i + " - " + r.f + ") < " + dsize + "; ++" + i + ") { " + rct + " " + t + " = " + call + "; " +
+                  overlap + second + "for (unsigned long " + i + " = " + r.f + "; " + inRange(r, i) + " && " + dd +
+                  " + (" + i + " - " + r.f + ") < " + dsize + secondGuard + "; ++" + i + ") { " + rct + " " + t + " = " + call + "; " +
                   dobj + ddata + "[" + dd + " + (" + i + " - " + r.f + ")] = " + conv + "; } " + dd + " + (" + r.l +
                   " - " + r.f + "); })"};
 }
