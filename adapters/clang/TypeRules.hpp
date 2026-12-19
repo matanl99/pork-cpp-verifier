@@ -1100,7 +1100,19 @@ class TypeRules {
       return "lambda closure type";
     }
     if (rd->isUnion()) return name + " is a union";
-    if (rd->isPolymorphic()) return name + " is polymorphic";
+    if (rd->isPolymorphic()) {
+      // STN-216: a final class is never a base, so a copy of it is never a
+      // slice and its dynamic type is its static type: a value, when its
+      // fields (also in its bases) are values (polymorphicValue), no field
+      // is mutable and no base is there twice.
+      if (!rd->hasAttr<FinalAttr>() || !polymorphicValue(rd->getASTContext().getCanonicalTagType(rd)))
+        return name + " is polymorphic";
+      if (auto twice = repeatedBase(*rd)) return name + " has base " + *twice + " more than once";
+      for (const Subobject& o : subobjects(*rd))
+        if (o.field != nullptr && o.field->isMutable())
+          return "field '" + o.field->getNameAsString() + "' of " + name + " is mutable";
+      return std::nullopt;
+    }
     // STN-2: icke-virtuella baser som själva är värdetyper (deras fält är en
     // del av objektet). Virtuella baser delar en underobjekt mellan vägar.
     if (rd->getNumVBases() != 0) return name + " has virtual base classes";

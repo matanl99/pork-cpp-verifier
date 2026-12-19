@@ -1101,6 +1101,8 @@ Reason Checker::polymorphicSource(const CXXRecordDecl& klass, const Expr* a) {
   const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
   bool known = a->isPRValue() || (vd != nullptr && vd->hasLocalStorage() && !vd->getType()->isReferenceType());
   if (same && known) return std::nullopt;
+  // STN-216: a final class is no base: an object of its type is of it.
+  if (same && cls->hasAttr<FinalAttr>()) return std::nullopt;
   return "copies an object of the polymorphic class " + cls->getQualifiedNameAsString() +
          " from one whose dynamic type may differ (STN-50: the copy may slice it)";
 }

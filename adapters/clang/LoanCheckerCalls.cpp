@@ -431,9 +431,12 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
                                 : values(o.e, s);
     // Ett polymorft objekt, eller ett som håller en referens till ett. Inte
     // en lokal utström (STN-170 del 1): dess dynamiska typ är std:s egen,
-    // och den håller inget ur programmet (ovan).
+    // och den håller inget ur programmet (ovan). STN-216: an object of a
+    // final class is of that class: its own methods run, with their
+    // summaries.
     if (const CXXRecordDecl* rd = type->getAsCXXRecordDecl();
-        rd && rd->hasDefinition() && rd->isPolymorphic() && localAnyStream(o.e).empty() && !ownedPolymorphic(o.e))
+        rd && rd->hasDefinition() && rd->isPolymorphic() && !rd->getDefinition()->hasAttr<FinalAttr>() &&
+        localAnyStream(o.e).empty() && !ownedPolymorphic(o.e))
       port = true;
     for (const PlaceRef& r : held)
       if (const auto* f = dyn_cast_or_null<FieldDecl>(r.place.root.decl); f && r.place.root.kind == Root::referent)

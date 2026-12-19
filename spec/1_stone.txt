@@ -4185,6 +4185,18 @@ default argument of current(), is such a pointer). The text that
 file_name() and function_name() give is followed as a loan of the object,
 the cautious default: returning it stays rejected.
 
+STN-216  A final polymorphic class as a value  [allows]
+A polymorphic class declared final shall be a value type (a parameter, a
+local, a field, a return value, an element) when its fields, also in its
+bases, are value types, no base is virtual or there twice, no field is
+mutable and it is not std's. Nothing derives from it ([class.pre]/5), so a
+copy of it is never a slice and the dynamic type of an object of its type
+is that type: copying from a reference to it is allowed (STN-50), and a
+call of its members runs its own functions, which the loan model follows
+with their summaries, not as a call through an unknown implementation. A
+copy into a base that is not final stays a slice (STN-50), and a class
+that is not final stays polymorphic.
+
 STN-170  Formatted output  [allows]
 std::format, std::print and std::println are trusted (STN-24, the built-in
 trust list) when the call has this form, and rejected otherwise with a
