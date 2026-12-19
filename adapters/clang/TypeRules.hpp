@@ -100,8 +100,12 @@ class TypeRules {
     if (c->isEnumeralType()) return std::nullopt;
     if (const CXXRecordDecl* rd = c->getAsCXXRecordDecl()) {
       if (auto r = recordReason(*rd)) {
-        if (r->ends_with(" is a union") || r->find(" is a union)") != std::string::npos ||
-            r->find(", which holds a union (") != std::string::npos)
+        // The way to the union is told once, by the outermost type: a walk
+        // that is under way only asks whether a type is a value type (two
+        // library types that reach each other would otherwise start new
+        // walks without end).
+        if (!innerWalk_ && (r->ends_with(" is a union") || r->find(" is a union)") != std::string::npos ||
+                            r->find(", which holds a union (") != std::string::npos))
           if (auto inner = libraryInnerCause(*rd)) return " (" + *inner + ")";
         return " (" + *r + ")";
       }
@@ -125,7 +129,9 @@ class TypeRules {
     std::vector<std::string> path;
     std::set<const CXXRecordDecl*> seen;
     std::set<std::string> assumed = assumed_;  // the walk assumes nothing
+    innerWalk_ = true;
     bool found = unionInside(rd, path, seen);
+    innerWalk_ = false;
     assumed_ = std::move(assumed);
     if (!found || path.empty()) return std::nullopt;
     std::string way;
@@ -569,6 +575,7 @@ class TypeRules {
     return false;
   }
   std::map<const Type*, bool> writableViews_;
+  bool innerWalk_ = false;  // libraryInnerCause is walking (no nested walks)
 
  public:
 
