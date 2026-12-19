@@ -4305,8 +4305,12 @@ constants of type bool, as sizeof is: their operands are unevaluated
 read or is called, and a function or type named only there is no callee and
 needs no definition. The operand of noexcept shall not assign, increment or
 decrement (`noexcept(e) whose unevaluated operand assigns, increments or
-decrements`): the analyses read it as code. A read in it is checked as a
-read (an uninitialized local stays rejected). In a template, a form that
+decrements`): the analyses read it as code. For the same reason it shall
+not name a local without an initializer, nor a local lambda that captures
+by reference (`noexcept(e) whose unevaluated operand names a local without
+an initializer or a lambda that captures by reference`): a call there, as
+`noexcept(set(x))`, would count as the local's first write. A read in it is
+checked as a read (an uninitialized local stays rejected). In a template, a form that
 depends on the template arguments is checked in each instantiation.
 
 STN-214  The operator== of a defaulted operator<=>  [allows]

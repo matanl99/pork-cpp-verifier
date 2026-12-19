@@ -52,6 +52,29 @@ int reads_unset() {
   return noexcept(x + 1) ? 1 : 0;
 }
 
+// rules: STN-1
+// expect: stone
+inline void set_one(int& v) { v = 1; }
+
+// A call in the operand does not run, so it does not give a local its first
+// value: the local is read uninitialized.
+// rules: STN-213
+// expect: not-stone: noexcept(e) whose unevaluated operand names a local without an initializer
+int set_in_operand() {
+  int x;
+  const bool b = noexcept(set_one(x));
+  return b ? x : 0;
+}
+
+// rules: STN-213
+// expect: not-stone: noexcept(e) whose unevaluated operand names a local without an initializer or a lambda that captures by reference
+int lambda_in_operand() {
+  int x;
+  const auto f = [&x] { x = 1; };
+  const bool b = noexcept(f());
+  return b ? x : 0;
+}
+
 #ifdef PORK_RUN
 #include <pork/run.hpp>
 PORK_RUN_CASES({"adds_ints", [] { return adds_ints() && doubles_to_int() ? 0 : 1; }},

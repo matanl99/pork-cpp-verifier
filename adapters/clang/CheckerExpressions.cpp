@@ -434,6 +434,26 @@ Reason Checker::expr(const Expr* e) {
     };
     if (writes(n->getOperand()))
       return std::string("noexcept(e) whose unevaluated operand assigns, increments or decrements (STN-213)");
+    // A call in the operand that would write a local (`noexcept(set(x))`,
+    // `noexcept(f())` of a lambda that captures by reference) is read as
+    // code as well, and would count as the local's first write.
+    std::function<bool(const Stmt*)> local = [&](const Stmt* x) {
+      if (x == nullptr) return false;
+      if (const auto* d = dyn_cast<DeclRefExpr>(x))
+        if (const auto* v = dyn_cast<VarDecl>(d->getDecl()); v != nullptr && v->hasLocalStorage() && !isa<ParmVarDecl>(v)) {
+          if (!v->hasInit()) return true;
+          if (const CXXRecordDecl* r = v->getType()->getAsCXXRecordDecl(); r != nullptr && r->isLambda())
+            for (const LambdaCapture& c : r->captures())
+              if (c.capturesVariable() && c.getCaptureKind() == LCK_ByRef) return true;
+        }
+      for (const Stmt* c : x->children())
+        if (local(c)) return true;
+      return false;
+    };
+    if (local(n->getOperand()))
+      return std::string(
+          "noexcept(e) whose unevaluated operand names a local without an initializer or a lambda that captures by "
+          "reference (STN-213)");
     return std::nullopt;
   }
   if (isa<RequiresExpr>(e) && !e->isValueDependent()) return std::nullopt;
