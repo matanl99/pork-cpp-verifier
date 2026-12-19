@@ -58,6 +58,11 @@ bool refLike(QualType t) {
   // ett std::span<T>-fält). I std är fälten intern representation (vector
   // har pekare): där räknas bara typerna ovan.
   bool system = rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation());
+  // std::valarray owns the array its pointer field holds ([valarray.cons]):
+  // a write through it is a write of the valarray itself; a
+  // std::initializer_list's array is const ([support.initlist]): nothing is
+  // written through it.
+  if (system && (name == "std::valarray" || name == "std::initializer_list")) return false;
   for (const FieldDecl* f : rd->fields()) {
     QualType ft = f->getType();
     if (ft->isReferenceType() || ft->isPointerType()) return true;
