@@ -1,10 +1,12 @@
 // pork-args: --silver
 // std-trust: builtin
-// SLV-95: std::accumulate(first, last, init, op) with a lambda as op:
-// acc = op(acc, *it) for each element in order ([accumulate]).
+// SLV-95: std::accumulate(first, last, init, op) with a lambda, a named
+// function or std::plus as op: acc = op(acc, *it) for each element in
+// order ([accumulate]).
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <functional>
 #include <numeric>
 #include <pork/annotations.hpp>
 #include <vector>
@@ -130,4 +132,85 @@ int scaled(std::array<int, 3> v) {
   PORK_PRE(v[0] >= 0 && v[0] < 100 && v[1] >= 0 && v[1] < 100 && v[2] >= 0 && v[2] < 100);
   int k = 2;
   return std::accumulate(v.begin(), v.end(), 0, [&k](int a, int b) { return a + k * b; });
+}
+
+// --- std::plus and a function by its name -------------------------------
+
+// rules: SLV-95
+// expect: silver
+int halves(int a, int b) { return a / 2 + b / 2; }
+
+// rules: SLV-95
+// expect: silver
+int mean_of_two(int a, int b) {
+  PORK_PRE(a >= 0 && a <= 100 && b >= 0 && b <= 100);
+  return (a + b) / 2;
+}
+
+// The same sum without an operation, with std::plus<int>, std::plus<> and
+// a lambda; a named function gives its own.
+// rules: SLV-95
+// expect: silver: std::accumulate
+int four_sums() {
+  std::array<int, 3> v{2, 4, 6};
+  int a = std::accumulate(v.begin(), v.end(), 0);
+  int b = std::accumulate(v.begin(), v.end(), 0, std::plus<int>{});
+  int c = std::accumulate(v.begin(), v.end(), 0, std::plus<>{});
+  int d = std::accumulate(v.begin(), v.end(), 0, [](int x, int y) { return x + y; });
+  int e = std::accumulate(v.begin(), v.end(), 0, halves);
+  assert(a == 12 && b == 12 && c == 12 && d == 12 && e == 4);
+  return a;
+}
+
+// An empty range returns init.
+// rules: SLV-95
+// expect: silver: std::accumulate
+int empty_plus() {
+  std::array<int, 3> v{2, 4, 6};
+  int s = std::accumulate(v.begin(), v.begin(), 5, std::plus<int>());
+  assert(s == 5);
+  return s + v[0];
+}
+
+// std::plus<> adds in the common type, long long here.
+// rules: SLV-95
+// expect: silver: std::accumulate
+long long wide_plus() {
+  std::array<int, 3> v{2000000000, 2000000000, 2000000000};
+  long long s = std::accumulate(v.begin(), v.end(), 0LL, std::plus<>{});
+  assert(s == 6000000000LL);
+  return s;
+}
+
+// std::plus<int> adds in int before the result goes back to long long.
+// rules: SLV-95
+// expect: stone: not silver: arithmetic overflow on signed +
+long long int_plus_overflows() {
+  std::array<int, 3> v{2000000000, 2000000000, 2000000000};
+  return std::accumulate(v.begin(), v.end(), 0LL, std::plus<int>{});
+}
+
+// rules: SLV-95
+// expect: stone: not silver: integer conversion out of range
+int long_plus_narrowed() {
+  std::array<long long, 2> v{1, 5000000000LL};
+  return std::accumulate(v.begin(), v.end(), 0, std::plus<long long>{});
+}
+
+// The precondition of the named function holds at each step.
+// rules: SLV-95
+// expect: silver: std::accumulate
+int means() {
+  std::array<int, 3> v{10, 20, 30};
+  int s = std::accumulate(v.begin(), v.end(), 0, mean_of_two);
+  assert(s == 21);
+  return s;
+}
+
+// It breaks first at the second call: mean_of_two(5, 200).
+// rules: SLV-95
+// expect: stone: not silver: precondition of 'mean_of_two'
+int means_out_of_range() {
+  std::array<int, 3> v{10, 200, 30};
+  return std::accumulate(v.begin(), v.end(), 0, mean_of_two);
 }

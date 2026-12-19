@@ -1261,8 +1261,12 @@ as in SLV-71, at each assignment: fill converts v to the element type for
 each element, accumulate converts each sum init + *it (of the common
 arithmetic type) to the type of init; an empty range converts nothing.
 std::accumulate(first, last, init, op) with op a lambda that is not
-mutable and captures nothing by reference, whose parameters and result
-are scalars (not a non-const reference), shall be translated as
+mutable and captures nothing by reference, or the name of a function of
+the program that is defined and not trusted (its preconditions checked
+at each call), whose parameters and result are scalars (not a non-const
+reference), or std::plus<T> or std::plus<> ([arithmetic.operations.plus]:
+x + y in T, or in the common type of the operands; T and the operands of
+int's rank or above, or floating), shall be translated as
 [accumulate] gives it: acc = op(acc, *it) for each element in order,
 each argument converted to its parameter's type and the result to the
 type of init, all checked as in SLV-71; overflow inside op is a finding

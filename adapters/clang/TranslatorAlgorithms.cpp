@@ -1412,19 +1412,55 @@ std::expected<std::string, std::string> Translator::accumulateStep(const std::st
     else if (const auto* ce = dyn_cast<CXXConstructExpr>(p); ce != nullptr && ce->getNumArgs() == 1) p = ce->getArg(0);
     else break;
   }
+  // std::plus<T> and std::plus<> ([arithmetic.operations.plus]): x + y,
+  // in T or in the common type of the operands. Only types of int's rank
+  // or above, whose + is the one of C without promotion.
+  if (const CXXRecordDecl* rd = p->getType().getNonReferenceType()->getAsCXXRecordDecl();
+      rd != nullptr && sm_.isInSystemHeader(rd->getLocation()) && rd->getQualifiedNameAsString() == "std::plus") {
+    const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd);
+    if (spec == nullptr || spec->getTemplateArgs().size() != 1) return fail(n + " with this std::plus (not translated yet)");
+    QualType pt = spec->getTemplateArgs()[0].getAsType().getCanonicalType();
+    QualType at = accType.getCanonicalType().getUnqualifiedType(), et = elemType.getCanonicalType().getUnqualifiedType();
+    auto wide = [&](QualType t) {
+      return t->isRealFloatingType() || (t->isIntegerType() && !t->isBooleanType() && !t->isAnyCharacterType() &&
+                                         ctx_.getTypeSize(t) >= ctx_.getTypeSize(ctx_.IntTy));
+    };
+    QualType st = pt->isVoidType() ? arithmeticCommon(at, et) : pt;
+    if (!wide(st) || !wide(at) || !wide(et)) return fail(n + " with std::plus over these types (not translated yet)");
+    TRY(sct, cType(st));
+    TRY(x, convertedValue(at, st, acc));
+    TRY(y, convertedValue(et, st, elem));
+    std::string r = "pork_ar" + std::to_string(++loops_);
+    TRY(back, convertedValue(st, accType, r));
+    return sct + " " + r + " = (" + sct + ")(" + x + ") + (" + sct + ")(" + y + "); " + acc + " = " + back + ";";
+  }
   const LambdaExpr* le = dyn_cast<LambdaExpr>(p);
   const VarDecl* var = nullptr;
+  // A function of the program by its name: its preconditions are checked
+  // at each call.
+  const FunctionDecl* named = nullptr;
   if (le == nullptr) {
     const auto* dr = dyn_cast<DeclRefExpr>(p->IgnoreParenImpCasts());
     var = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
-    if (var == nullptr || !lambdaVars_.contains(var)) return fail(n + " with this operation (not translated yet)");
-    le = lambdaVars_.at(var);
+    named = dr != nullptr ? dyn_cast<FunctionDecl>(dr->getDecl()) : nullptr;
+    if (named != nullptr) {
+      if (isa<CXXMethodDecl>(named) || sm_.isInSystemHeader(named->getLocation()) || !named->isDefined() ||
+          isTrustedCallee(*named, sm_))
+        return fail(n + " with the function '" + named->getNameAsString() + "' (not translated yet)");
+      var = nullptr;
+    } else if (var == nullptr || !lambdaVars_.contains(var)) {
+      return fail(n + " with this operation (not translated yet)");
+    } else {
+      le = lambdaVars_.at(var);
+    }
   }
-  if (le->isMutable()) return fail(n + " with a mutable lambda (not translated yet)");
-  for (const LambdaCapture& cap : le->captures())
-    if (cap.capturesThis() || cap.getCaptureKind() == LCK_ByRef)
-      return fail(n + " with a lambda that captures by reference (not translated yet)");
-  const CXXMethodDecl* op = callOperatorFor(*le, accType.getCanonicalType().getUnqualifiedType());
+  if (le != nullptr && le->isMutable()) return fail(n + " with a mutable lambda (not translated yet)");
+  if (le != nullptr)
+    for (const LambdaCapture& cap : le->captures())
+      if (cap.capturesThis() || cap.getCaptureKind() == LCK_ByRef)
+        return fail(n + " with a lambda that captures by reference (not translated yet)");
+  const FunctionDecl* op =
+      named != nullptr ? named : callOperatorFor(*le, accType.getCanonicalType().getUnqualifiedType());
   // A generic lambda: the instance for the accumulator and the element type.
   if (le != nullptr && le->getCallOperator()->getDescribedFunctionTemplate() != nullptr) {
     op = nullptr;
@@ -1436,7 +1472,7 @@ std::expected<std::string, std::string> Translator::accumulateStep(const std::st
       if (sp->getNumParams() == 2 && same(0, accType) && same(1, elemType)) op = cast<CXXMethodDecl>(sp);
     }
   }
-  if (op == nullptr || op->getNumParams() != 2) return fail("no lambda call operator for " + accType.getAsString());
+  if (op == nullptr || op->getNumParams() != 2) return fail("no call operator with two parameters for " + n);
   QualType ort = op->getReturnType().getNonReferenceType().getUnqualifiedType().getCanonicalType();
   if (!ort->isIntegralOrEnumerationType() && !ort->isRealFloatingType())
     return fail(n + " with a lambda that returns a non-scalar (not translated yet)");
@@ -1456,7 +1492,15 @@ std::expected<std::string, std::string> Translator::accumulateStep(const std::st
     out += pct + " " + name + " = " + conv + "; ";
     args.push_back(viaPointer(op->getParamDecl(a)->getType(), op) ? "&" + name : name);
   }
-  TRY(call, lambdaCall(*op, *le, var, args));
+  std::string call;
+  if (named != nullptr) {
+    call = cFunctionName(*named) + "(";
+    for (std::size_t a = 0; a < args.size(); ++a) call += (a == 0 ? "" : ", ") + args[a];
+    call += ")";
+  } else {
+    TRY(lc, lambdaCall(*cast<CXXMethodDecl>(op), *le, var, args));
+    call = lc;
+  }
   TRY(orct, cType(ort));
   std::string r = "pork_ar" + k;
   TRY(back, convertedValue(ort, accType, r));
