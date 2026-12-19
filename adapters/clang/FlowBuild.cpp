@@ -2736,11 +2736,15 @@ class Builder {
   bool isRoot(const Stmt* s) const {
     const Stmt* parent = pm_->getParent(s);
     // The CFG has no element for parentheses: `(x = y);` is an element for
-    // `x = y` under a ParenExpr, and still a statement of its own.
+    // `x = y` under a ParenExpr, and still a statement of its own. The value
+    // of a return or a declaration in parentheses (`return (v.clear(), 0);`)
+    // is not: the return or the declaration evaluates it.
+    bool parens = false;
     for (;;) {
       if (parent != nullptr && isa<ParenExpr>(parent)) {
         s = parent;
         parent = pm_->getParent(parent);
+        parens = true;
         continue;
       }
       const auto* se = dyn_cast<Expr>(s);
@@ -2752,6 +2756,7 @@ class Builder {
       }
       break;
     }
+    if (parens && isa_and_nonnull<ReturnStmt, DeclStmt, CoreturnStmt>(parent)) return false;
     return parent == nullptr || !isa<Expr>(parent);
   }
 
