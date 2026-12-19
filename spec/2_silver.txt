@@ -2620,3 +2620,20 @@ generated C does not compile, an error in pork's translation (error:
 ...)` and the compiler's first error. That answer is not saved in the
 cache. The check proves nothing; it catches a class of translation errors
 that would otherwise pass unseen.
+
+SLV-171  std::transform_reduce over one range with std::plus
+`std::transform_reduce(first, last, init, std::plus<T>{}, f)` (also
+`std::plus<>{}`) over a std::vector, a std::array or positions in an owned
+array, with T the type of init a signed integer type of at least the rank
+of int, f a lambda without captures whose result has type T, and scalar
+elements, shall be translated as the sum of init and f(*i) for every i of
+[first, last). The terms may be grouped and ordered in any way
+([transform.reduce], GENERALIZED_SUM in [numerics.defns]), so a sum of any
+of them is a partial sum the program may compute. The sum of the positive
+terms and the sum of the negative terms are such sums, and every other one
+lies between them: neither shall overflow (`arithmetic overflow in
+'std::transform_reduce': a grouping of the terms the standard allows
+([numerics.defns]) overflows`), even where adding from the left would not
+(init -1 and the terms INT_MAX and 1). Then every grouping gives the exact
+sum. Another operation, an execution policy, two ranges, a lambda that
+captures or a result type other than such an integer is not translated.

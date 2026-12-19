@@ -870,6 +870,96 @@ std::optional<Text> Translator::forEachCall(const CallExpr& c) {
               "; ++" + i + ") { (void)(" + call + "); } (void)0; })");
 }
 
+// SLV-171: std::transform_reduce(first, last, init, std::plus<T>{}, f)
+// ([transform.reduce] p8-p10): GENERALIZED_SUM of init and f(*i) for every
+// i of [first, last). The terms may be grouped and ordered in any way
+// ([numerics.defns]), so every sum of some of them is a partial sum of a
+// grouping the standard allows. With T a signed integer type of at least
+// the rank of int, those sums lie between the sum of the negative terms and
+// the sum of the positive ones, which are partial sums themselves: neither
+// may overflow. Then no grouping overflows and every one gives the exact
+// sum. f is a lambda without captures whose result has type T, over scalar
+// elements; std::plus is std::plus<T> or std::plus<>.
+std::optional<Text> Translator::transformReduceCall(const CallExpr& c) {
+  const FunctionDecl* fd = c.getDirectCallee();
+  if (fd == nullptr || isa<CXXOperatorCallExpr>(c)) return std::nullopt;
+  const std::string n = fd->getQualifiedNameAsString();
+  if (n != "std::transform_reduce") return std::nullopt;
+  if (policyFirst(c) || c.getNumArgs() != 5 || fd->getNumParams() != 5 ||
+      fd->getParamDecl(0)->getType().getCanonicalType() != fd->getParamDecl(1)->getType().getCanonicalType())
+    return Text(fail(n + " with these arguments (not translated yet)"));
+  QualType rt = c.getType().getCanonicalType();
+  if (!rt->isSignedIntegerType() || rt->isEnumeralType() || rt->isAnyCharacterType() ||
+      ctx_.getTypeSize(rt) < ctx_.getTypeSize(ctx_.IntTy))
+    return Text(fail(n + " with a result that is not a signed integer of at least the rank of int (not translated yet)"));
+  // binary_op: std::plus<T> or std::plus<>.
+  {
+    const CXXRecordDecl* rd = c.getArg(3)->getType().getNonReferenceType()->getAsCXXRecordDecl();
+    const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(rd);
+    bool plus = spec != nullptr && sm_.isInSystemHeader(spec->getLocation()) &&
+                spec->getQualifiedNameAsString() == "std::plus" && spec->getTemplateArgs().size() == 1 &&
+                spec->getTemplateArgs()[0].getKind() == TemplateArgument::Type;
+    if (plus) {
+      QualType a = spec->getTemplateArgs()[0].getAsType().getCanonicalType();
+      plus = a->isVoidType() || a == rt;
+    }
+    if (!plus) return Text(fail(n + " with an operation other than std::plus of its type (not translated yet)"));
+  }
+  AlgoRange r;
+  if (auto pr = positionRange(n, c.getArg(0), c.getArg(1), false)) {
+    if (!*pr) return Text(std::unexpected(pr->error()));
+    r = **pr;
+  } else {
+    auto ar = algoRange(n, c.getArg(0), c.getArg(1), false);
+    if (!ar) return Text(std::unexpected(ar.error()));
+    r = *ar;
+  }
+  QualType et = elementOf(r).getCanonicalType();
+  if (!et->isScalarType()) return Text(fail(n + " with a non-scalar element type (not translated yet)"));
+  const Expr* p = c.getArg(4);
+  for (;;) {
+    p = p->IgnoreImplicit();
+    if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(p)) p = m->getSubExpr();
+    else if (const auto* ce = dyn_cast<CXXConstructExpr>(p); ce != nullptr && ce->getNumArgs() == 1) p = ce->getArg(0);
+    else break;
+  }
+  const LambdaExpr* le = dyn_cast<LambdaExpr>(p);
+  const VarDecl* var = nullptr;
+  if (le == nullptr) {
+    const auto* dr = dyn_cast<DeclRefExpr>(p->IgnoreParenImpCasts());
+    var = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+    if (var == nullptr || !lambdaVars_.contains(var)) return Text(fail(n + " needs a lambda (not translated yet)"));
+    le = lambdaVars_.at(var);
+  }
+  // The calls of f may come in any order: without captures they share nothing.
+  if (le->capture_begin() != le->capture_end())
+    return Text(fail(n + " with a lambda that captures (not translated yet)"));
+  const CXXMethodDecl* op = callOperatorFor(*le, et);
+  if (op == nullptr || op->getNumParams() != 1) return Text(fail("no lambda call operator for " + et.getAsString()));
+  if (op->getReturnType().getCanonicalType() != rt)
+    return Text(fail(n + " with a lambda whose result type is not the type of init (not translated yet)"));
+  TRY(ct, cType(rt));
+  TRY(init, expr(c.getArg(2)));
+  std::string k = std::to_string(loops_);
+  std::string i = "pork_ai" + k, t = "pork_at" + k, v = "pork_av" + k, pos = "pork_ap" + k, neg = "pork_ag" + k;
+  std::string elem = r.o + r.data + "[" + i + "]";
+  std::string arg = viaPointer(op->getParamDecl(0)->getType(), op) ? "&" + elem : elem;
+  TRY(call, lambdaCall(*op, *le, var, {arg}));
+  const unsigned width = static_cast<unsigned>(ctx_.getTypeSize(rt));
+  const std::string suffix = width > ctx_.getTypeSize(ctx_.IntTy) ? (rt->isSpecificBuiltinType(BuiltinType::LongLong) ? "LL" : "L") : "";
+  const std::string max = "((" + ct + ")" + llvm::toString(llvm::APInt::getSignedMaxValue(width), 10, true) + suffix + ")";
+  const std::string min = "(-" + max + " - 1)";
+  const std::string msg =
+      quoted("arithmetic overflow in '" + n + "': a grouping of the terms the standard allows ([numerics.defns]) overflows");
+  return Text("({ " + rangeHead(r, n) + ct + " " + t + " = " + init + "; " + ct + " " + pos + " = " + t + " > 0 ? " + t +
+              " : 0; " + ct + " " + neg + " = " + t + " < 0 ? " + t + " : 0; for (unsigned long " + i + " = " + r.f +
+              "; " + inRange(r, i) + "; ++" + i + ") { " + ct + " " + v + " = " + call + "; if (" + v + " > 0) { " +
+              "__CPROVER_assert(" + pos + " <= " + max + " - " + v + ", " + msg + "); " + pos + " = " + pos + " <= " + max + " - " + v +
+              " ? " + pos + " + " + v + " : " + max + "; } else { __CPROVER_assert(" + neg + " >= " + min + " - " + v +
+              ", " + msg + "); " + neg + " = " + neg + " >= " + min + " - " + v + " ? " + neg + " + " + v + " : " + min +
+              "; } " + t + " = " + t + " + " + v + "; } " + t + "; })");
+}
+
 // std::fill, std::reverse, std::sort (operator<), std::ranges::sort(c),
 // std::accumulate(first, last, init).
 // SLV-167: `std::less<>{}`, `std::greater<int>()` and the like: true for
@@ -1417,6 +1507,7 @@ std::optional<Text> Translator::iteratorCall(const CallExpr& c) {
   if (!involves && c.getNumArgs() >= a0 + 2 && c.getArg(a0)->getType()->isPointerType() &&
       (array_positions::position(c.getArg(a0), ctx_) || isArrayPosition(c.getArg(a0)))) {  // and SLV-134
     if (auto r = forEachCall(c)) return *r;
+    if (auto r = transformReduceCall(c)) return *r;
     if (a0 == 0)
       if (auto r = algoCall(c)) return *r;
   }
@@ -1516,6 +1607,7 @@ std::optional<Text> Translator::iteratorCall(const CallExpr& c) {
     return Text((*r)->index);
   }
   if (auto r = forEachCall(c)) return *r;
+  if (auto r = transformReduceCall(c)) return *r;
   if (auto r = algoCall(c)) return *r;
   return Text(fail("iterator operation " + (f != nullptr ? f->getQualifiedNameAsString() : std::string("call")) +
                    " (not translated yet)"));
