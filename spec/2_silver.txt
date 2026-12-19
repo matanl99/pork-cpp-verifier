@@ -2529,3 +2529,18 @@ test: p is not null, and the dynamic type fits D. When D is the static class
 of p or a base of it, it fits; otherwise the proof does not follow the
 dynamic type, so it may fit or not. Any other use of a dynamic_cast is not
 translated yet: `dynamic_cast used other than in a test for null`.
+
+SLV-166  Range-for over a view
+A range-for over a view built in its range (STN-35) shall be translated as a
+loop when the view is `std::views::iota(a, b)` with a and b of one integer
+type, or an owned array, std::array or sequence container named by a path
+followed by one `std::views::filter` or `std::views::transform`. iota
+checks its precondition (`precondition of 'std::views::iota': a <= b`) and
+counts from a to b. filter calls its function on each element and runs the
+body for those that pass; transform gives the loop variable the function's
+result for each element. The function is a lambda that captures nothing by
+copy, a local lambda variable (its copies were taken when it was made), or
+the name of a function of the program, taking the element type by value or
+const&. Other views, a chain of views, a lambda that captures by copy in the
+view itself and a loop variable of another type than transform's result are
+not translated yet.

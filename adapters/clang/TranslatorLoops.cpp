@@ -495,6 +495,7 @@ Text Translator::positionLoop(const ForStmt& f, const array_positions::Loop& loo
 }
 
 Text Translator::rangeFor(const CXXForRangeStmt& rf, const std::string& at) {
+  if (auto v = viewRangeFor(rf, at)) return *v;  // SLV-166
   const Expr* range = rf.getRangeInit();
   if (QualType lt = rf.getLoopVariable()->getType(); !lt->isReferenceType() && destroys(lt))  // SLV-74
     return fail("range-for variable whose destruction runs a user-provided destructor (not translated yet)");
@@ -1672,6 +1673,185 @@ std::optional<Text> Translator::functionPointerCall(const CallExpr& c) {
   }
   if (c.getType()->isVoidType()) return "({ " + before + "(void)" + chain + "; })";
   return "({ " + before + chain + "; })";
+}
+
+}  // namespace pork::ctranslate
+
+namespace pork::ctranslate {
+
+namespace {
+const Expr* peelView(const Expr* e) {
+  for (;;) {
+    e = e->IgnoreImplicit();
+    if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(e)) e = m->getSubExpr();
+    else if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(e)) e = b->getSubExpr();
+    else if (const auto* w = dyn_cast<ExprWithCleanups>(e)) e = w->getSubExpr();
+    else if (const auto* p = dyn_cast<ParenExpr>(e)) e = p->getSubExpr();
+    else return e;
+  }
+}
+
+// The std::ranges::views object an expression names ("filter").
+std::string viewName(const Expr* e) {
+  const auto* dr = dyn_cast<DeclRefExpr>(peelView(e));
+  const auto* vd = dr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+  if (vd == nullptr || !vd->getASTContext().getSourceManager().isInSystemHeader(vd->getLocation())) return "";
+  std::string n = vd->getQualifiedNameAsString();
+  return n.starts_with("std::ranges::views::") ? n.substr(20) : "";
+}
+}  // namespace
+
+// SLV-166: the function of a view (filter, transform) called with one
+// element: a lambda without copies of its own (or a local lambda variable,
+// whose copies were taken when it was made), or the name of a function of
+// the program.
+Text Translator::viewCallable(const Expr* callable, const std::string& element, QualType elementType) {
+  const Expr* c = peelView(callable);
+  if (const auto* ce = dyn_cast<CXXConstructExpr>(c); ce != nullptr && ce->getNumArgs() == 1) c = peelView(ce->getArg(0));
+  auto argumentFor = [&](const FunctionDecl& f) -> Text {
+    if (f.getNumParams() != 1) return fail("function of a view with other than one parameter");
+    QualType pt = f.getParamDecl(0)->getType();
+    if (userMove(pt.getNonReferenceType()))
+      return fail("function of a view whose parameter runs a user-provided copy constructor (not translated yet)");
+    if (!ctx_.hasSameType(pt.getNonReferenceType().getUnqualifiedType().getCanonicalType(),
+                          elementType.getUnqualifiedType().getCanonicalType()))
+      return fail("function of a view whose parameter is not of the element type (not translated yet)");
+    if (viaPointer(pt, &f)) return "&(" + element + ")";
+    return element;
+  };
+  const LambdaExpr* le = dyn_cast<LambdaExpr>(c);
+  const VarDecl* lambdaVar = nullptr;
+  if (le == nullptr)
+    if (const auto* dr = dyn_cast<DeclRefExpr>(c))
+      if (const auto* vd = dyn_cast<VarDecl>(dr->getDecl()); vd != nullptr && lambdaVars_.contains(vd)) {
+        lambdaVar = vd;
+        le = lambdaVars_.at(vd);
+      }
+  if (le != nullptr) {
+    if (le->isGenericLambda()) return fail("generic lambda in a view (not translated yet)");
+    if (lambdaVar == nullptr)
+      for (const LambdaCapture& cap : le->captures())
+        if (cap.getCaptureKind() != LCK_ByRef)
+          return fail("lambda in a view that captures by copy (not translated yet; name it in a local variable)");
+    const CXXMethodDecl* op = le->getCallOperator();
+    if (op == nullptr || op->isExplicitObjectMemberFunction()) return fail("lambda in a view of this form");
+    TRY(a, argumentFor(*op));
+    return lambdaCall(*op, *le, lambdaVar, {a});
+  }
+  const Expr* named = c;
+  if (const auto* u = dyn_cast<UnaryOperator>(named); u != nullptr && u->getOpcode() == UO_AddrOf)
+    named = u->getSubExpr()->IgnoreParenImpCasts();
+  const auto* dr = dyn_cast<DeclRefExpr>(named);
+  const auto* f = dr != nullptr ? dyn_cast<FunctionDecl>(dr->getDecl()) : nullptr;
+  if (f == nullptr || isTrustedCallee(*f, sm_) ||
+      (isa<CXXMethodDecl>(f) && objectMember(cast<CXXMethodDecl>(f))))
+    return fail("function of a view that is neither a lambda nor a function of the program (not translated yet)");
+  std::string name = cFunctionName(*f);
+  if (!f->isDefined()) {
+    auto contract = contractFor(*f);
+    out_.externals[name] = contract ? *contract : std::string();
+    out_.contracts.emplace(name, trustName(*f));
+  }
+  TRY(a, argumentFor(*f));
+  return name + "(" + a + ")";
+}
+
+// SLV-166: a range-for over a view built in its range (STN-97):
+// std::views::iota(a, b), or a container named by a path followed by
+// views::filter or views::transform.
+std::optional<Text> Translator::viewRangeFor(const CXXForRangeStmt& rf, const std::string& at) {
+  const auto* oc = dyn_cast<CXXOperatorCallExpr>(peelView(rf.getRangeInit()));
+  if (oc == nullptr) return std::nullopt;
+  bool iota = oc->getOperator() == OO_Call && oc->getNumArgs() == 3 && viewName(oc->getArg(0)) == "iota";
+  bool pipe = oc->getOperator() == OO_Pipe && oc->getNumArgs() == 2 && oc->getDirectCallee() != nullptr &&
+              sm_.isInSystemHeader(oc->getDirectCallee()->getLocation());
+  if (!iota && !pipe) return std::nullopt;
+  const VarDecl& var = *rf.getLoopVariable();
+  std::string x = varName(var);
+  std::string i = x + "__i";
+  // The loop variable from a C value of type t.
+  auto declare = [&](const std::string& value, QualType t) -> Text {
+    TRY(ct, cType(t.getUnqualifiedType()));
+    if (var.getType()->isReferenceType()) {
+      if (!var.getType()->getPointeeType().isConstQualified())
+        return fail("range-for variable over a view that is a non-const reference");
+      pointers_.insert(&var);
+      return ct + " " + x + "__v = " + value + ";\nconst " + ct + " *" + x + " = &" + x + "__v;\n";
+    }
+    return ct + " " + x + " = " + value + ";\n";
+  };
+  if (iota) {
+    const Expr* a = oc->getArg(1);
+    const Expr* b = oc->getArg(2);
+    QualType wt = a->IgnoreParenImpCasts()->getType().getCanonicalType().getUnqualifiedType();
+    if (!wt->isIntegerType() || wt->isBooleanType() ||
+        !ctx_.hasSameType(wt, b->IgnoreParenImpCasts()->getType().getCanonicalType().getUnqualifiedType()))
+      return fail("views::iota over bounds of different or non-integer types (not translated yet)");
+    TRY(ct, cType(wt));
+    TRY(av, expr(a->IgnoreParenImpCasts()));
+    TRY(bv, expr(b->IgnoreParenImpCasts()));
+    std::string lo = x + "__lo", hi = x + "__hi";
+    TRY(d, declare(i, wt));
+    TRY(body, branch(rf.getBody()));
+    std::optional<std::uint64_t> trips;
+    Expr::EvalResult ra, rb;
+    if (a->EvaluateAsInt(ra, ctx_) && b->EvaluateAsInt(rb, ctx_) && ra.Val.getInt().sle(rb.Val.getInt()))
+      trips = (rb.Val.getInt() - ra.Val.getInt()).getZExtValue();
+    LoopCounter c = loopCounter(at, false, trips, rf.getBeginLoc());
+    std::string hint = trips ? unrollHint(*trips) : std::string();
+    return Text("{\n" + at + ct + " " + lo + " = " + av + ";\n" + at + ct + " " + hi + " = " + bv + ";\n" + at +
+                "__CPROVER_assert(" + lo + " <= " + hi + ", \"precondition of 'std::views::iota': a <= b\");\n" +
+                c.decl + hint + at + ct + " " + i + ";\n" + at + "for (" + i + " = " + lo + "; " + i + " < " + hi +
+                "; " + i + "++)\n{\n" + c.check + d + body + "}\n}\n");
+  }
+  const auto* adaptor = dyn_cast<CXXOperatorCallExpr>(peelView(oc->getArg(1)));
+  std::string what = adaptor != nullptr && adaptor->getOperator() == OO_Call && adaptor->getNumArgs() == 2
+                         ? viewName(adaptor->getArg(0))
+                         : "";
+  if (what != "filter" && what != "transform")
+    return Text(fail("range-for over a view other than iota, filter or transform of a container (not translated yet)"));
+  const Expr* base = oc->getArg(0)->IgnoreParenImpCasts();
+  if (!isPath(base)) return Text(fail("range-for over a view of a chain of views (not translated yet)"));
+  QualType bt = base->getType().getNonReferenceType();
+  std::string element, size;
+  QualType et;
+  bool container = false;
+  std::optional<std::uint64_t> trips;
+  TRY(v, expr(base));
+  if (const ConstantArrayType* arr = ownedArray(bt)) {
+    element = v + ".v[" + i + "]";
+    size = llvm::toString(arr->getSize(), 10, false) + "ul";
+    et = arr->getElementType();
+    trips = arr->getSize().getZExtValue();
+  } else if (const auto* spec = sequenceSpec(bt)) {
+    element = v + ".data[" + i + "]";
+    size = v + ".size && " + i + " < " + bound();
+    et = spec->getTemplateArgs()[0].getAsType();
+    container = true;
+  } else {
+    return Text(fail("range-for over a view of this container (not translated yet)"));
+  }
+  TRY(call, viewCallable(adaptor->getArg(1), element, et));
+  std::string inner;
+  if (what == "filter") {
+    TRY(d, declare(element, et));
+    TRY(body, branch(rf.getBody()));
+    inner = "if (" + call + ")\n{\n" + d + body + "}\n";
+  } else {
+    QualType rt = rf.getLoopVariable()->getType().getNonReferenceType();
+    const Expr* init = rf.getLoopVariable()->getInit();
+    QualType produced = init != nullptr ? peelView(init)->getType() : QualType();
+    if (produced.isNull() || !ctx_.hasSameType(produced.getCanonicalType().getUnqualifiedType(),
+                                               rt.getCanonicalType().getUnqualifiedType()))
+      return Text(fail("range-for variable of another type than the transform's result (not translated yet)"));
+    TRY(d, declare(call, rt));
+    TRY(body, branch(rf.getBody()));
+    inner = d + body;
+  }
+  LoopCounter c = loopCounter(at, false, trips, rf.getBeginLoc(), container);
+  std::string hint = trips ? unrollHint(*trips) : std::string();
+  return Text("{\n" + at + "unsigned long " + i + ";\n" + c.decl + hint + at + "for (" + i + " = 0; " + i + " < " +
+              size + "; " + i + "++)\n{\n" + c.check + inner + "}\n}\n");
 }
 
 }  // namespace pork::ctranslate
