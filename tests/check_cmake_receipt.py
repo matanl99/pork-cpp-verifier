@@ -14,6 +14,20 @@ directories with different compiler flags, from empty, with parallel jobs:
     of app_pork gives each configuration the new verdict,
   - a library file changed after its receipt was written, and a missing
     receipt, are errors when the app is analysed (exit 2).
+Small generated projects check further forms:
+  - a static and a shared library with the same name have a receipt each,
+    in either build order, and the app gets the one it links,
+  - the sources are chosen by language: `.C` and a LANGUAGE CXX property
+    are analysed (also on a file without an extension), a file without an
+    extension or language (LICENSE) is not, and a generator expression
+    source gets a warning,
+  - include(Pork) in two sibling directories, the library in one and the
+    app in the other,
+  - a change of a header in HEADERS writes the receipt again,
+  - a library that links another with a receipt is analysed with it, in
+    whatever order pork_receipt is called,
+  - a link in a generator expression gives the receipt in the
+    configurations where it holds.
 Exit 77 when cmake or ninja is missing.
 """
 import hashlib
@@ -89,11 +103,12 @@ def sources_case(d, pork, cmake_dir):
     # LANGUAGE property says so; a generator expression source is named.
     files = dict(LEAF, **{"extra.C": "int extra(int b) { return b; }\n",
                           "more.inc": "int more(int b) { return b + 1; }\n",
-                          "cond.cpp": "int cond(int b) { return b; }\n"})
+                          "cond.cpp": "int cond(int b) { return b; }\n",
+                          "LICENSE": "sample\n", "bare": "int bare(int b) { return b; }\n"})
     root, run = small(d, "sources", files,
                       "include(Pork)\nadd_library(leaf STATIC lib.cpp)\npork_receipt(leaf HEADERS api.hpp)\n"
-                      "set_source_files_properties(more.inc PROPERTIES LANGUAGE CXX)\n"
-                      "add_executable(app main.cpp extra.C more.inc $<$<CONFIG:Debug>:cond.cpp>)\n"
+                      "set_source_files_properties(more.inc bare PROPERTIES LANGUAGE CXX)\n"
+                      "add_executable(app main.cpp extra.C more.inc LICENSE bare $<$<CONFIG:Debug>:cond.cpp>)\n"
                       "target_link_libraries(app PRIVATE leaf)\npork_analyse(app)\n", pork, cmake_dir)
     p = sh(["cmake", "-S", ".", "-B", "b"], root)
     check("the source '$<$<CONFIG:Debug>:cond.cpp>' is a generator expression" in " ".join(p.stderr.split()),
@@ -101,7 +116,7 @@ def sources_case(d, pork, cmake_dir):
     p = run("app_pork")
     check(p.returncode == 0, f"sources: build app_pork: {p.stdout}{p.stderr}")
     report = report_of(root, "sources")
-    for name in ("client", "extra", "more"):
+    for name in ("client", "extra", "more", "bare"):
         check((verdict(report, name) or "").startswith("stone"), f"sources: {name}: {verdict(report, name)!r}")
 
 
