@@ -3671,8 +3671,16 @@ first (`for (const Pass* p : positive) if (p != nullptr) ...`). Every
 element of a local std::vector, std::deque or std::list is known non-null
 when it was declared without arguments (or emptied by `clear()`) and since
 then only `push_back(p)` or `emplace_back(p)` with p known non-null changed
-it (`positive.push_back(&p)`); any other change, a join with a path where
-that does not hold, and an assert forget it.
+it (`positive.push_back(&p)`), or when it was declared from a braced list
+written in place whose elements are all known non-null
+(`std::vector<const int*> v{&x, &y};`); any other change, a join with a
+path where that does not hold, and an assert forget it.
+A std owner (a container that owns its elements) built from a braced list
+written in place copies the elements out of the list's temporary array
+([sequence.reqmts], [associative.reqmts]): it holds what the elements hold
+(`v{&x, &y}` borrows x and y, `v{&a[0]}` borrows a's elements), not the
+array, which dies at the end of the full-expression. Also for nested lists
+(`std::vector<std::vector<const int*>> vv{{&x}}`).
 
 STN-161  Context references are distinct from own reference parameters
 Inside a function, the object a context reference (STN-53) refers to

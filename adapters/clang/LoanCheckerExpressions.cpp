@@ -1362,6 +1362,19 @@ std::vector<PlaceRef> LoanChecker::constructResult(const CXXConstructExpr* c, co
   return heldByEveryArgument(c, s);
 }
 
+// The list of `{a, b}` given as a std::initializer_list argument, written
+// in place (not a named list), or nullptr.
+const InitListExpr* LoanChecker::listWrittenInPlace(const Expr* a) {
+  const Expr* e = a->IgnoreParenImpCasts();
+  if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(e)) e = m->getSubExpr()->IgnoreParenImpCasts();
+  const auto* l = dyn_cast<CXXStdInitializerListExpr>(e);
+  if (l == nullptr) return nullptr;
+  e = l->getSubExpr()->IgnoreParenImpCasts();
+  if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(e)) e = m->getSubExpr()->IgnoreParenImpCasts();
+  if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(e)) e = b->getSubExpr()->IgnoreParenImpCasts();  // elements with a destructor
+  return dyn_cast<InitListExpr>(e);
+}
+
 // The loans an object built by `c` may hold when the constructor's stores
 // are not known: what every argument holds, and for a reference parameter
 // what it refers to (any field of it).
@@ -1394,6 +1407,15 @@ std::vector<PlaceRef> LoanChecker::heldByEveryArgument(const CXXConstructExpr* c
     if (copied.contains(a)) continue;
     QualType param = i < ctor->getNumParams() ? ctor->getParamDecl(i)->getType() : QualType();
     std::vector<PlaceRef> got;
+    // STN-71: a std owner (`std::vector<const int*> v{&x, &y}`) built from
+    // a list written in place copies the elements ([sequence.reqmts]): it
+    // holds what they hold, not the list's temporary array.
+    if (const InitListExpr* il = inStd(*ctor) && isGslOwner(c->getType()->getAsCXXRecordDecl()) ? listWrittenInPlace(a) : nullptr) {
+      for (const Expr* init : il->inits())
+        if (types_.loanBearing(init->getType()))
+          for (PlaceRef& r : init->isGLValue() ? heldBy(init, s) : values(init, s)) out.push_back(std::move(r));
+      continue;
+    }
     if (types_.loanBearing(a->getType())) {
       got = a->isGLValue() ? heldBy(a, s) : values(a, s);
       // LC5: span(names) lånar också names egen lagring, inte bara det

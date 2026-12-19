@@ -213,6 +213,27 @@ bool LoanChecker::appendsWithinCapacity(const Expr* call, const State& s) const 
   return it != s.sizeCap.end() && it->second.first < it->second.second;
 }
 
+// STN-160: the same declared from a list written in place whose elements
+// are all known non-null (`std::vector<const int*> v{&x, &y};`).
+bool LoanChecker::declaredNonNullList(const VarDecl& v, const State& s) {
+  if (!v.hasLocalStorage() || isa<ParmVarDecl>(v) || v.getType()->isReferenceType()) return false;
+  if (!backContainer(v.getType()->getAsCXXRecordDecl())) return false;
+  QualType el = elementType(v.getType());
+  if (el.isNull() || !el->isPointerType()) return false;
+  const Expr* init = v.getInit();
+  if (init == nullptr) return false;
+  if (const auto* w = dyn_cast<ExprWithCleanups>(init)) init = w->getSubExpr();
+  const auto* ce = dyn_cast<CXXConstructExpr>(init->IgnoreParenImpCasts());
+  if (ce == nullptr || ce->getNumArgs() == 0) return false;
+  if (!std::all_of(ce->arg_begin() + 1, ce->arg_end(), [](const Expr* a) { return isa<CXXDefaultArgExpr>(a); }))
+    return false;
+  const InitListExpr* il = listWrittenInPlace(ce->getArg(0));
+  if (il == nullptr) return false;
+  for (const Expr* i : il->inits())
+    if (pointerNull(i, s) != Null::no) return false;
+  return true;
+}
+
 // STN-160: `c.push_back(p)` or `c.emplace_back(p)` with p known non-null,
 // on a container whose elements are all known non-null: they stay so.
 std::vector<Place> LoanChecker::appendsNonNull(const Stmt* st, State& s) {
@@ -316,7 +337,7 @@ void LoanChecker::afterStmt(const Stmt* st, State& s) {
   }
   if (const auto* ds = dyn_cast<DeclStmt>(st))
     for (const Decl* d : ds->decls())
-      if (const auto* v = dyn_cast<VarDecl>(d); v != nullptr && declaredEmptyOfPointers(*v))
+      if (const auto* v = dyn_cast<VarDecl>(d); v != nullptr && (declaredEmptyOfPointers(*v) || declaredNonNullList(*v, s)))
         s.elementsFull.insert(Place{rootOf(v, Root::object), {}});
   if (const auto* ds = dyn_cast<DeclStmt>(st))
     for (const Decl* d : ds->decls()) {

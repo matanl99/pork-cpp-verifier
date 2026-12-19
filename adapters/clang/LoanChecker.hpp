@@ -442,6 +442,8 @@ class LoanChecker {
   const VarDecl* localVectorOf(const Expr* object) const;
   std::optional<std::pair<Place, std::pair<unsigned long long, unsigned long long>>> sizeCapAfter(const Stmt* st, const State& s) const;
   bool appendsWithinCapacity(const Expr* call, const State& s) const;
+  bool declaredNonNullList(const VarDecl& v, const State& s);
+  static const InitListExpr* listWrittenInPlace(const Expr* a);
   std::vector<Place> appendsNonNull(const Stmt* st, State& s);
   std::vector<Place> clearsPointers(const Stmt* st, State& s);
   bool elementKnownNonNull(const Place& p, const State& s) const;
