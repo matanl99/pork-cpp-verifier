@@ -465,14 +465,20 @@ Text Translator::taskMemberCall(const CXXMemberCallExpr& c) {
     return "({ " + check(o, "std::jthread::join throws std::system_error: the thread is not joinable", "std::system_error") +
            "; " + o + " = 0; (void)0; })";
   }
-  // An element of a vector of futures: Stone has shown that one turn of
-  // one range-for fetches it once (STN-190), so it is valid() there.
+  // An element of a vector of futures: valid() until get() in this turn
+  // (its flag is declared with the element, rangeFor); Stone has shown that
+  // one turn of one range-for fetches it at most once (STN-190).
   if (taskElements_.contains(&vd)) {
-    if (m == "valid") return std::string("((_Bool)1)");
+    const std::string valid = varName(vd) + "__valid";
+    if (m == "valid") return "(" + valid + ")";
+    const std::string check =
+        "__CPROVER_assert(" + valid + ", " + quoted("precondition of 'std::future::" + m + "': valid()") + "); ";
+    if (m == "wait") return "({ " + check + "(void)0; })";
     const QualType r = cast<ClassTemplateSpecializationDecl>(
                            vd.getType().getNonReferenceType()->getAsCXXRecordDecl())->getTemplateArgs()[0].getAsType();
-    if (m == "wait" || r->isVoidType()) return std::string("((void)0)");
-    return expr(c.getImplicitObjectArgument());
+    if (r->isVoidType()) return "({ " + check + valid + " = 0; (void)0; })";
+    TRY(o, expr(c.getImplicitObjectArgument()));
+    return "({ " + check + valid + " = 0; " + o + "; })";
   }
   const std::string n = varName(vd);
   // [thread.jthread.mem]: join() throws std::system_error when the thread

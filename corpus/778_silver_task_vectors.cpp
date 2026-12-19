@@ -144,3 +144,179 @@ int joined_twice_in_loops() {
   for (std::jthread& worker : workers) worker.join();
   return first;
 }
+
+// valid() on an element of a vector of futures is true in its turn until
+// get() empties it.
+// rules: SLV-159
+// expect: silver
+int answer() { return 42; }
+
+// rules: SLV-159
+// expect: silver
+void nothing() {}
+
+// rules: SLV-159
+// expect: silver: std::future::valid
+bool valid_after_get() {
+  std::vector<std::future<int>> tasks;
+  tasks.push_back(std::async(std::launch::async, answer));
+  bool valid = true;
+  for (auto& f : tasks) {
+    int n = f.get();
+    assert(n == 42);
+    valid = f.valid();
+  }
+  assert(!valid);
+  return valid;
+}
+
+
+// rules: SLV-159
+// expect: stone: not silver: assertion 'valid'
+bool valid_after_get_wrong() {
+  std::vector<std::future<int>> tasks;
+  tasks.push_back(std::async(std::launch::async, answer));
+  bool valid = false;
+  for (auto& f : tasks) {
+    (void)f.get();
+    valid = f.valid();
+  }
+  assert(valid);
+  return valid;
+}
+
+
+// rules: SLV-159
+// expect: silver: std::future::valid
+bool valid_before_get() {
+  std::vector<std::future<int>> tasks;
+  tasks.push_back(std::async(std::launch::async, answer));
+  bool all = true;
+  for (auto& f : tasks) {
+    all = all && f.valid();
+    (void)f.get();
+  }
+  assert(all);
+  return all;
+}
+
+
+// rules: SLV-159
+// expect: silver: std::future::valid
+bool valid_after_wait() {
+  std::vector<std::future<int>> tasks;
+  tasks.push_back(std::async(std::launch::async, answer));
+  bool all = true;
+  for (auto& f : tasks) {
+    f.wait();
+    all = all && f.valid();
+  }
+  assert(all);
+  return all;
+}
+
+
+// rules: SLV-159
+// expect: stone: not silver: assertion '!all'
+bool valid_after_wait_wrong() {
+  std::vector<std::future<int>> tasks;
+  tasks.push_back(std::async(std::launch::async, answer));
+  bool all = true;
+  for (auto& f : tasks) {
+    f.wait();
+    all = all && f.valid();
+  }
+  assert(!all);
+  return all;
+}
+
+
+// rules: SLV-159
+// expect: silver: std::future::valid
+int valid_next_turn() {
+  std::vector<std::future<int>> tasks;
+  tasks.push_back(std::async(std::launch::async, answer));
+  tasks.push_back(std::async(std::launch::async, answer));
+  int valid_at_start = 0;
+  for (auto& f : tasks) {
+    if (f.valid()) ++valid_at_start;
+    (void)f.get();
+  }
+  assert(valid_at_start == 2);
+  return valid_at_start;
+}
+
+
+// rules: SLV-159
+// expect: stone: not silver: assertion 'valid_at_start == 1'
+int valid_next_turn_wrong() {
+  std::vector<std::future<int>> tasks;
+  tasks.push_back(std::async(std::launch::async, answer));
+  tasks.push_back(std::async(std::launch::async, answer));
+  int valid_at_start = 0;
+  for (auto& f : tasks) {
+    if (f.valid()) ++valid_at_start;
+    (void)f.get();
+  }
+  assert(valid_at_start == 1);
+  return valid_at_start;
+}
+
+
+// rules: SLV-159
+// expect: silver: std::future::valid
+bool valid_conditional(bool fetch) {
+  std::vector<std::future<int>> tasks;
+  tasks.push_back(std::async(std::launch::async, answer));
+  bool valid = false;
+  for (auto& f : tasks) {
+    if (fetch) (void)f.get();
+    valid = f.valid();
+  }
+  assert(valid == !fetch);
+  return valid;
+}
+
+
+// rules: SLV-159
+// expect: stone: not silver: assertion 'valid'
+bool valid_conditional_wrong(bool fetch) {
+  std::vector<std::future<int>> tasks;
+  tasks.push_back(std::async(std::launch::async, answer));
+  bool valid = false;
+  for (auto& f : tasks) {
+    if (fetch) (void)f.get();
+    valid = f.valid();
+  }
+  assert(valid);
+  return valid;
+}
+
+
+// rules: SLV-159
+// expect: silver: std::future::valid
+bool valid_void_tasks() {
+  std::vector<std::future<void>> done;
+  done.push_back(std::async(std::launch::async, nothing));
+  bool valid = true;
+  for (auto& f : done) {
+    f.get();
+    valid = f.valid();
+  }
+  assert(!valid);
+  return valid;
+}
+
+
+// rules: STN-190
+// expect: not-stone: 'f' is used after f.get() (STN-190)
+int valid_twice() {
+  std::vector<std::future<int>> tasks;
+  tasks.push_back(std::async(std::launch::async, answer));
+  int s = 0;
+  for (auto& f : tasks) {
+    s += f.get();
+    s += f.get();
+  }
+  return s;
+}

@@ -613,6 +613,11 @@ Text Translator::rangeFor(const CXXForRangeStmt& rf, const std::string& at) {
     TRY(ct, cType(var.getType()));
     decl = ct + " " + x + " = " + element + ";\n";
   }
+  // SLV-159: an element of a vector of futures has its shared state until
+  // get() in this turn empties it.
+  if (taskElements_.contains(&var) &&
+      var.getType().getNonReferenceType()->getAsCXXRecordDecl()->getName() == "future")
+    decl += "_Bool " + x + "__valid = 1;\n";
   if (!unrolling_ && !derefRange) {
     if (std::optional<Induction> ind = induction(rf)) {  // SLV-125
       TRY(proof, inductionRange(rf, *ind, at, i, decl, v + ".size"));

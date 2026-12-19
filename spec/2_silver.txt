@@ -2479,8 +2479,10 @@ in the form above makes the call there and appends its result (for a
 task that may not run and may write, whether it ran and its result are
 unknown); size(),
 empty(), reserve() and clear() are those of the vector; and in the one
-range-for over the futures, get() of the element is its value, which
-Stone has shown is fetched once there, and wait() does nothing more. In a
+range-for over the futures, each element is valid() in its turn until
+get(), which Stone has shown fetches it at most once there: get() of the
+element is its value and leaves it without one, and get() and wait()
+require valid() as for a local future. In a
 range-for over the threads, join() checks and clears the element as for a
 local std::jthread.
 
