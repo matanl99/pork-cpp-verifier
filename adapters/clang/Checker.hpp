@@ -885,6 +885,7 @@ class Checker {
   Reason lambdaArguments(const CallParts& c, std::vector<Use>& captured);
   bool returnsCallable(const FunctionDecl& callee, QualType t) const;
   bool discardedCall(const Expr* call) const;
+  bool returnsFunctionArgument(const Expr* e) const;  // STN-79, STN-203
   Reason lambdaCall(const CXXMethodDecl& op, const LambdaExpr& le, const std::vector<const Expr*>& args,
                     bool effectHere, const std::string& what);
   Reason visit(const CallExpr& c, bool effectHere);

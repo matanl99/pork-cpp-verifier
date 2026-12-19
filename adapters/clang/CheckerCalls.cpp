@@ -2221,6 +2221,20 @@ Reason Checker::callArgument(const CallParts& c, unsigned i) {
     if (const auto* fd = dyn_cast<FunctionDecl>(dr->getDecl());
         fd != nullptr && !(isa<CXXMethodDecl>(fd) && objectMember(cast<CXXMethodDecl>(fd))))
       named = fd;
+  // STN-203: a local function pointer handed to a std function that calls
+  // it before it returns: each of its targets is called there, and each is
+  // a callee since the declaration (functionPointerLocal). Its signature
+  // has only value types, so no call changes the elements (STN-189).
+  if (const VarDecl* p = pointerValueOf(argument); p != nullptr && named == nullptr) {
+    auto it = functionPointers_.find(p);
+    if (it == functionPointers_.end()) return "'" + p->getNameAsString() + "' is not a function pointer of the STN-203 form";
+    if (!inSystemHeader(*c.callee)) return std::string("function pointer as an argument of a user function");
+    if (auto r = callsNow(*c.callee)) return r;
+    if (parallelAlgorithm(*c.callee))
+      return "calls " + trustName(*c.callee) + " with an execution policy and the function pointer '" +
+             p->getNameAsString() + "': only a lambda or the name of a function (STN-204)";
+    return std::nullopt;
+  }
   if (named != nullptr) {
     if (!inSystemHeader(*c.callee)) return std::string("function name as an argument of a user function");
     if (auto r = callsNow(*c.callee)) return r;

@@ -2400,9 +2400,15 @@ The name of a function (not a member function), decayed to a pointer or with
 `&`, shall be allowed as such an argument too (`std::count_if(b, e,
 is_even)`, `std::transform(b, e, b, ::toupper)`): it is a lambda without
 captures that calls the function, so the function is a callee and its
-verdict counts (STN-23). A function pointer in a variable or parameter is an
-indirect call and stays rejected, and so does a function name as an argument
-of a user function or of a std function that is not marked `calls`.
+verdict counts (STN-23). A local function pointer of the STN-203 form may
+be such an argument too (`std::transform(b, e, b, op)`): the std function
+calls one of its targets, each a callee already; not with an execution
+policy. Where the std function returns the callable (`std::for_each`), the
+result of a call with a function name or such a pointer shall be
+discarded. Another function pointer in a variable or parameter is an
+indirect call and stays rejected, and so does a function name as an
+argument of a user function or of a std function that is not marked
+`calls`.
 A lambda shall also be allowed directly as an argument of a call to a std
 function that summaries/std.txt marks as calling its callable arguments
 before it returns, in the calling thread and one call at a time (`calls`;
@@ -3235,7 +3241,8 @@ pointer to function is allowed when its targets are known: it is
 initialized with the name of a function (`f` or `&f`; a free function or a
 static member function), every other assignment to it is a statement
 `p = g;` or `p = &g;` with the name of a function, and every other use of it
-is a call through it (`p(x)` or `(*p)(x)`). Its signature has only value
+is a call through it (`p(x)` or `(*p)(x)`) or an argument of a std
+function (STN-79: `std::transform(b, e, b, p)`). Its signature has only value
 types: a return type that is void or a value type, and parameters of value
 types, no references and no pointers, so a call through it lends nothing,
 and no `...`. A target shall be a function of the program, not of the

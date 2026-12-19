@@ -1,6 +1,7 @@
 // Checker's rules for positions, iterators, arrays, hidden aliasing, lambdas, visit.
 #include "StdFunction.hpp"
 #include "Checker.hpp"
+#include "FunctionPointer.hpp"
 #include "Lookup.hpp"
 
 using namespace clang;
@@ -752,6 +753,21 @@ bool Checker::returnsLambdaArgument(const Expr* e) {
     return false;
   for (const Expr* a : call->arguments())
     if (a->getType()->getAsCXXRecordDecl() == rd) return true;  // lambdan själv eller en kopia av en lokal
+  return false;
+}
+
+// STN-79, STN-203: std::for_each returns its function argument. With the
+// name of a function or a local function pointer as that argument, the
+// result is the same pointer; it is allowed only where it is discarded.
+bool Checker::returnsFunctionArgument(const Expr* e) const {
+  const auto* call = dyn_cast<CallExpr>(e->IgnoreImplicit());
+  if (call == nullptr || !e->getType()->isFunctionPointerType() || call->getDirectCallee() == nullptr ||
+      !inSystemHeader(*call->getDirectCallee()) || !discardedCall(call))
+    return false;
+  for (const Expr* a : call->arguments())
+    if ((functionName(a) != nullptr || pointerValueOf(a) != nullptr) &&
+        a->getType().getCanonicalType() == e->getType().getCanonicalType())
+      return true;
   return false;
 }
 

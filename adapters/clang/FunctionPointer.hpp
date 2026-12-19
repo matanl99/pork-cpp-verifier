@@ -66,6 +66,17 @@ inline const clang::VarDecl* pointerCalleeOf(const clang::CallExpr& c) {
   return v != nullptr && localFunctionPointer(*v) ? v : nullptr;
 }
 
+// The local function pointer an expression reads (`p` as an argument), or
+// nullptr.
+inline const clang::VarDecl* pointerValueOf(const clang::Expr* e) {
+  using namespace clang;
+  const auto* rv = dyn_cast<ImplicitCastExpr>(e->IgnoreParens());
+  if (rv == nullptr || rv->getCastKind() != CK_LValueToRValue) return nullptr;
+  const auto* dr = dyn_cast<DeclRefExpr>(rv->getSubExpr()->IgnoreParens());
+  const auto* v = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+  return v != nullptr && localFunctionPointer(*v) ? v : nullptr;
+}
+
 // The targets of a local function pointer of the STN-203 form, in the order
 // they are named, or why it is not of that form.
 inline std::expected<std::vector<const clang::FunctionDecl*>, std::string> pointerTargets(const clang::VarDecl& v) {
@@ -122,6 +133,14 @@ inline std::expected<std::vector<const clang::FunctionDecl*>, std::string> point
             if (const auto* c = dyn_cast_or_null<CallExpr>(parentOf(decay));
                 c != nullptr && c->getCallee()->IgnoreParens() == decay)
               return;
+        // `std::transform(b, e, o, p)`: an argument of a std function, which
+        // gets a copy with the same targets. Whether that function may
+        // take it (it calls it before it returns) is the caller's check.
+        if (const auto* c = dyn_cast_or_null<CallExpr>(q); c != nullptr && c->getCallee()->IgnoreParens() != rv)
+          if (const FunctionDecl* f = c->getDirectCallee();
+              f != nullptr && sm.isInSystemHeader(sm.getExpansionLoc(f->getLocation())) &&
+              std::ranges::any_of(c->arguments(), [&](const Expr* a) { return a->IgnoreParens() == rv; }))
+            return;
       }
       bad = name + " is used other than to be called or assigned the name of a function";
       return;
