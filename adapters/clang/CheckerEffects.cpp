@@ -364,6 +364,9 @@ bool Checker::mayHaveEffect(const FunctionDecl* fd) {
   if (const auto* md = dyn_cast<CXXMethodDecl>(fd); md != nullptr && objectMember(md) &&
                                                      (!md->isConst() || md->isVirtual()))
     return true;
+  // STN-199: a call of a std::function is const but runs whatever was
+  // converted to it, as a virtual call does.
+  if (const auto* md = dyn_cast<CXXMethodDecl>(fd); md != nullptr && stdFunctionCall(*md)) return true;
   for (const ParmVarDecl* p : fd->parameters()) {
     QualType t = p->getType();
     if (t->isRValueReferenceType()) return true;

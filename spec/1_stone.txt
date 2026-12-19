@@ -1121,6 +1121,7 @@ the copy, which only reads the result.
 Such a call, or one that reaches a port (STN-54), may also stand at another
 place in one of these full expressions when it is the only call in
 it that may have a side effect (a non-const or virtual member function, a
+call of a std::function (STN-199: `if (!action()) return false;`), a
 parameter `T&`, `T&&` or pointer to non-const, a variadic function, an
 unknown callee, or, unless it is the outermost call, an argument or object
 other than a temporary that reaches a port: `read(query(holder))` with
