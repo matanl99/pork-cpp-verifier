@@ -108,7 +108,7 @@ owner std::vector::insert(iterator,iterator,iterator) std::inplace_vector::inser
 # [sequence.reqmts] a.insert_range(p, rg): p points into a; rg shall not
 # overlap a (a precondition), so the range is read as any other argument and
 # may not refer into a (not `copies`). The result points where p points.
-owner std::vector::insert_range(iterator,...) std::inplace_vector::insert_range(iterator,...) std::deque::insert_range(iterator,...) std::basic_string::insert_range(iterator,...) : default position insertsArguments keepsValues resultIn(0)
+owner std::vector::insert_range(iterator,...) std::inplace_vector::insert_range(iterator,...) std::deque::insert_range(iterator,...) : default position insertsArguments keepsValues resultIn(0)
 # STN-142, [forward.list.modifiers]: insert_after(p, i, j) as insert;
 # before_begin() is a position in the list (changes nothing).
 owner insert_after(iterator,iterator,iterator) : default position copies insertsArguments keepsValues interval(1,2) resultIn(0)
