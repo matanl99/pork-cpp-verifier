@@ -305,9 +305,23 @@ int writeReceiptFile(int rc, const pork::ReceiptOut* receipt) {
     file << receipt->text;
     file.close();
     ec = file.error();
+    file.clear_error();  // reported here, not again (fatally) when the stream goes
   }
   if (ec) {
     llvm::errs() << "error: --receipt-out=" << receiptOut << ": " << ec.message() << "\n";
+    return pork::analysisFailed;
+  }
+  return rc;
+}
+
+// --verdicts-out: the lines are written during the analysis; whether they
+// all reached the file is known only once it is closed. A failure is an
+// analysis error (exit 2), as for --reasons-out and --receipt-out.
+int writeVerdicts(int rc, std::ofstream& file) {
+  if (!file.is_open()) return rc;
+  file.close();
+  if (file.fail()) {
+    llvm::errs() << "error: --verdicts-out=" << verdictsOut << ": cannot write the file\n";
     return pork::analysisFailed;
   }
   return rc;
@@ -323,6 +337,7 @@ int writeReasons(int rc, const std::string& json) {
     file << json;
     file.close();
     ec = file.error();
+    file.clear_error();  // reported here, not again (fatally) when the stream goes
   }
   if (ec) {
     llvm::errs() << "error: --reasons-out=" << reasonsOut << ": " << ec.message() << "\n";
@@ -737,7 +752,7 @@ int run(int argc, const char** argv) {
     int rc = pork::analyse(source, trust, report, nullptr, 1, only, pork::OracleMode::off, flowOpt, !noWarnings, {},
                            reasonsOut.empty() ? nullptr : &json, receiptPtr);
     report.finish();
-    return writeReceiptFile(writeReasons(rc, json), receiptPtr);
+    return writeReceiptFile(writeVerdicts(writeReasons(rc, json), verdictsFile), receiptPtr);
   }
 
   std::vector<std::string> contracts{PORK_CONTRACTS_DIR "/std.c"};
@@ -919,7 +934,7 @@ int run(int argc, const char** argv) {
                            silverFunctions, reasonsOut.empty() ? nullptr : &json, receiptPtr);
     evaSummary();
     report.finish();
-    return writeReceiptFile(writeReasons(rc, json), receiptPtr);
+    return writeReceiptFile(writeVerdicts(writeReasons(rc, json), verdictsFile), receiptPtr);
   }
 
   std::string dir = silverCache;
@@ -941,6 +956,6 @@ int run(int argc, const char** argv) {
     llvm::errs() << "pork: silver: " << cached.hits() << " of " << cached.hits() + cached.misses()
                  << " from cache (" << dir << ")\n";
   report.finish();  // SLV-89: raden om funktionerna utan svar står sist
-  return writeReceiptFile(writeReasons(rc, json), receiptPtr);
+  return writeReceiptFile(writeVerdicts(writeReasons(rc, json), verdictsFile), receiptPtr);
 }
 }  // namespace

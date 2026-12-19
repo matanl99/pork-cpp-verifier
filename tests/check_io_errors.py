@@ -7,7 +7,10 @@
     missing file is, before any verdict,
   - a report that cannot be written to standard output (/dev/full, or a
     pipe whose reader has closed it) is an error (exit 2) with a message on
-    standard error, also with --silver.
+    standard error, also with --silver,
+  - so is a --verdicts-out, --reasons-out or --receipt-out file that opens
+    but cannot be written (/dev/full): the report on standard output is
+    complete, the file is not.
 """
 import os
 import shutil
@@ -45,6 +48,20 @@ def main():
                                        stdout=full, stderr=subprocess.PIPE, text=True)
                 check(p.returncode == 2 and "cannot write the report to standard output" in p.stderr,
                       f"/dev/full {extra}: exit {p.returncode}: {p.stderr.strip()}")
+            for extra in silver:
+                for opt in ("--verdicts-out", "--reasons-out"):
+                    p = subprocess.run([pork, "--color=never", *extra, f"{opt}=/dev/full", str(src), "--", "-std=c++23"],
+                                       capture_output=True, text=True)
+                    check(p.returncode == 2 and f"{opt}=/dev/full" in p.stderr,
+                          f"{opt}=/dev/full {extra}: exit {p.returncode}: {p.stderr.strip()}")
+            cxx = shutil.which("clang++") or shutil.which("c++")
+            if cxx and shutil.which("ar"):
+                subprocess.run([cxx, "-std=c++23", "-c", str(src), "-o", str(d / "a.o")], check=True)
+                subprocess.run(["ar", "rcs", str(d / "liba.a"), str(d / "a.o")], check=True)
+                p = subprocess.run([pork, "--color=never", "--receipt-out=/dev/full", f"--receipt-library={d / 'liba.a'}",
+                                    str(src), "--", "-std=c++23"], capture_output=True, text=True)
+                check(p.returncode == 2 and "--receipt-out=/dev/full" in p.stderr,
+                      f"--receipt-out=/dev/full: exit {p.returncode}: {p.stderr.strip()}")
         # A closed pipe (`pork ... | head -0`): a write error too, not SIGPIPE.
         for extra in silver:
             reader, writer = os.pipe()

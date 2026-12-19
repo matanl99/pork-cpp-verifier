@@ -7,7 +7,9 @@ model, above which inputs are not proved. `--verdicts-out=FILE` writes each
 function's verdict with every assumption and its kind, one JSON object per
 line, so that what limits a proof can be counted and compared between two
 versions of pork or of the code. The report and the exit status are the same
-with and without the flag (`tests/check_verdicts.py`).
+with and without the flag (`tests/check_verdicts.py`), except when the
+file cannot be written: then pork says so and exits with 2, as for
+`--reasons-out` and `--receipt-out`.
 
 ## A line
 
