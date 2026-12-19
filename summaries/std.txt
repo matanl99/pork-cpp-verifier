@@ -35,6 +35,9 @@ pointer <ctor>(iterator) : identity
 # [span.cons]: a span from a range or an array points to its elements and
 # changes nothing.
 pointer std::span::span : access interval(0,1)
+# STN-243, [mdspan.mdspan.cons]: an mdspan from a data handle (a pointer)
+# and extents views what the pointer points to and changes nothing.
+pointer std::mdspan::mdspan : access
 # STN-135, [range.subrange.ctor], [string.view.cons]: (first, last) is a range
 # in one object; the constructor changes nothing.
 free std::ranges::subrange::subrange : reads interval(0,1)

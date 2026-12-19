@@ -155,6 +155,21 @@ type std::unexpected
 std::unexpected::*
 type std::span
 std::span::*
+# STN-243, [views.multidim]: std::mdspan over extents with layout_right,
+# layout_left or layout_stride and the default accessor is a view, as
+# std::span; the extents and the layout mappings are values.
+type std::mdspan
+std::mdspan::*
+type std::extents
+std::extents::*
+type std::default_accessor
+std::default_accessor::*
+type std::layout_right::mapping
+std::layout_right::mapping::*
+type std::layout_left::mapping
+std::layout_left::mapping::*
+type std::layout_stride::mapping
+std::layout_stride::mapping::*
 # STN-224, [refwrap]: a reference that is never null and is rebound by
 # assignment, as a loan value (gsl::Pointer): what it refers to is borrowed
 # as by a pointer, for the elements of a std::vector or std::array too.

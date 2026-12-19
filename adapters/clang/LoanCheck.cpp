@@ -87,6 +87,15 @@ bool isStdIteratorWrapper(const CXXRecordDecl& rd) {
   const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(&rd);
   if (spec != nullptr && spec->getSpecializedTemplate()->getQualifiedNameAsString() == "__gnu_cxx::__normal_iterator")
     return true;
+  // STN-243, [mdspan.mdspan]: a std::mdspan with the default accessor is a
+  // view of the elements its data handle (a pointer) points to, as
+  // std::span is ([[gsl::Pointer]] there, not here).
+  if (spec != nullptr && spec->getSpecializedTemplate()->getQualifiedNameAsString() == "std::mdspan" &&
+      rd.getASTContext().getSourceManager().isInSystemHeader(rd.getLocation()) && spec->getTemplateArgs().size() == 4 &&
+      spec->getTemplateArgs()[3].getKind() == TemplateArgument::Type)
+    if (const CXXRecordDecl* acc = spec->getTemplateArgs()[3].getAsType()->getAsCXXRecordDecl();
+        acc != nullptr && acc->getQualifiedNameAsString() == "std::default_accessor")
+      return true;
   llvm::StringRef n = rd.getName();
   // STN-242, [vector.bool]: the iterators of std::vector<bool> (libstdc++:
   // _Bit_iterator, _Bit_const_iterator and their base _Bit_iterator_base)

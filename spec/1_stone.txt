@@ -5456,3 +5456,15 @@ iterator gives the proxy of the bit, which is the element as `v[i]` is
 (STN-38): read as bool or assigned a bool; any other use of the proxy
 stays rejected (`auto r = *it;`). The proxy emplace_back returns
 ([vector.bool]) is allowed where the call's result is discarded.
+
+STN-243  std::mdspan  [allows]
+A std::mdspan with the default accessor ([views.multidim]) shall be a loan
+value, a view as std::span is: it borrows what its data handle points to,
+a change that may move that storage ends it, and it may not outlive it.
+std::extents, std::default_accessor and the layout mappings of
+layout_right, layout_left and layout_stride are values. A C array may be
+its data handle (`int d[6]; std::mdspan<int, std::extents<std::size_t, 2,
+3>> m(d);`, also `d + k` with a constant k) when every extent is static
+and the elements it views lie in the array (k + e0 * e1 * ... <= N, the
+same element type): an extra form of STN-191. Otherwise the decay stays
+rejected. Whether an index is within the extents is Silver's.

@@ -47,6 +47,7 @@ std::string niebloid(const clang::FunctionDecl& fd);
 
 // __gnu_cxx::__normal_iterator<...>: en iterator (gsl::Pointer) oavsett headers.
 // Also the iterators of std::vector<bool> (STN-242).
+// Also std::mdspan with the default accessor, a view (STN-243).
 bool isStdIteratorWrapper(const clang::CXXRecordDecl& rd);
 
 // Regeln i std-sammanfattningarna för ett anrop av fd (ingen regel: standarden).

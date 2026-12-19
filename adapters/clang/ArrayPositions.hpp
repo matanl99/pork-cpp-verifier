@@ -315,6 +315,38 @@ class Finder : public DynamicRecursiveASTVisitor {
     commit(*last);
     return true;
   }
+  // STN-243: `std::mdspan<T, std::extents<I, e...>> m(a)` with every extent
+  // static: the elements it views, [a + k, a + k + e0 * e1 * ...), lie in
+  // the array (checked here), of the element type T.
+  bool VisitCXXConstructExpr(CXXConstructExpr* ce) override {
+    const CXXConstructorDecl* ctor = ce->getConstructor();
+    if (ctor == nullptr || ce->getNumArgs() != 1 || !ctx_.getSourceManager().isInSystemHeader(ctor->getLocation()))
+      return true;
+    const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(ctor->getParent());
+    if (spec == nullptr || spec->getSpecializedTemplate()->getQualifiedNameAsString() != "std::mdspan" ||
+        spec->getTemplateArgs().size() < 2 || spec->getTemplateArgs()[1].getKind() != TemplateArgument::Type)
+      return true;
+    const auto* ext = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
+        spec->getTemplateArgs()[1].getAsType()->getAsCXXRecordDecl());
+    if (ext == nullptr || ext->getSpecializedTemplate()->getQualifiedNameAsString() != "std::extents" ||
+        ext->getTemplateArgs().size() != 2 || ext->getTemplateArgs()[1].getKind() != TemplateArgument::Pack)
+      return true;
+    std::uint64_t count = 1;
+    for (const TemplateArgument& e : ext->getTemplateArgs()[1].pack_elements()) {
+      if (e.getKind() != TemplateArgument::Integral) return true;
+      llvm::APSInt v = e.getAsIntegral();
+      if (v.isSigned() ? v.isNegative() : false) return true;
+      if (v.getActiveBits() > 32) return true;  // std::dynamic_extent, or too large
+      count *= v.getZExtValue();
+      if (count > (std::uint64_t{1} << 32)) return true;
+    }
+    auto first = position(ce->getArg(0), ctx_);
+    if (!first || first->sized || first->at > first->n || count > first->n - first->at) return true;
+    QualType element = spec->getTemplateArgs()[0].getAsType().getCanonicalType().getUnqualifiedType();
+    if (element != first->element) return true;
+    commit(*first);
+    return true;
+  }
   bool VisitForStmt(ForStmt* f) override {
     auto loop = permittedLoop(*f, ctx_);
     if (!loop) return true;
