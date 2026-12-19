@@ -4255,6 +4255,23 @@ shall be assigned (STN-17). An assumption that does not hold is undefined
 behaviour; Silver proves it like an assert (SLV-33), and never takes it as
 given.
 
+STN-222  Range-for over a class that forwards to a container  [allows]
+A member function `begin()`, `end()`, `cbegin()` or `cend()` whose whole
+body is `return F.NAME();`, with F a field of its class (not a reference,
+not mutable) of a std container that range-for allows (std::vector,
+std::array, std::list, std::deque, std::forward_list, std::inplace_vector,
+std::map, std::set and their multi and unordered variants), shall be
+allowed to return F's iterator. Its result borrows the object, so a call
+of it is allowed only as the begin or end of a range-for over its class
+(`calls Bag::begin, whose iterator only a range-for over its class may
+use`). A range-for over an object of a class of the program whose begin()
+and end() both forward to the same field F shall be checked as a range-for
+over that field ([stmt.ranged]/1), with the object's constness: the element
+rules, the loop variable and the loans are F's. A range-for over a class
+whose begin() and end() are anything else is rejected (`its begin() and
+end() must be `return F.begin();` and `return F.end();` for the same field
+F of a std container`). Silver does not translate such a loop yet.
+
 STN-170  Formatted output  [allows]
 std::format, std::print and std::println are trusted (STN-24, the built-in
 trust list) when the call has this form, and rejected otherwise with a

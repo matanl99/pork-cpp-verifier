@@ -1155,14 +1155,43 @@ Reason Checker::rangeFor(const CXXForRangeStmt& rf) {
     if (vc.base == nullptr) return stmt(rf.getBody());
     range = vc.base;
   }
-  const CXXRecordDecl* rd = range->getType()->getAsCXXRecordDecl();
+  // STN-222: over a class of the program whose begin() and end() return
+  // the begin and end of the same field F: the loop goes over F.
+  const FieldDecl* forwarded = nullptr;
+  if (const CXXRecordDecl* own = range->getType()->getAsCXXRecordDecl();
+      own != nullptr && !own->getASTContext().getSourceManager().isInSystemHeader(own->getLocation())) {
+    auto rangeCall = [](const DeclStmt* ds) -> const CXXMethodDecl* {
+      const auto* v = ds ? dyn_cast_or_null<VarDecl>(ds->getSingleDecl()) : nullptr;
+      const Expr* init = v ? v->getInit() : nullptr;
+      const auto* mc = init ? dyn_cast<CXXMemberCallExpr>(init->IgnoreImplicit()) : nullptr;
+      return mc ? mc->getMethodDecl() : nullptr;
+    };
+    const CXXMethodDecl* first = rangeCall(rf.getBeginStmt());
+    const CXXMethodDecl* last = rangeCall(rf.getEndStmt());
+    const FieldDecl* f = first ? TypeRules::forwardingIterator(*first) : nullptr;
+    if (first != nullptr && last != nullptr && f != nullptr && f == TypeRules::forwardingIterator(*last)) {
+      forwarded = f;
+      if (auto r = recordCallee(*first)) return r;
+      if (auto r = recordCallee(*last)) return r;
+    } else if (first != nullptr || last != nullptr) {
+      return "range-for over " + types_.typeName(range->getType()) +
+             ": its begin() and end() must be `return F.begin();` and `return F.end();` for the same field F of a "
+             "std container (STN-222)";
+    }
+  }
+  QualType rangeType = range->getType();
+  if (forwarded != nullptr) {
+    rangeType = forwarded->getType();
+    if (range->getType().isConstQualified()) rangeType.addConst();
+  }
+  const CXXRecordDecl* rd = rangeType->getAsCXXRecordDecl();
   if (rd != nullptr && directoryIterator(*rd)) return directoryLoop(rf, *rd);
   const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(rd);
   // En vy (lånevärde, t.ex. std::span): lånemodellen håller det den lånar
   // levande genom loopen.
   // En betrodd std::string_view är både värdetyp (trust-filen) och vy
   // ([[gsl::Pointer]]): loopen går över det den lånar.
-  bool span = types_.isLoanValue(range->getType()) &&
+  bool span = forwarded == nullptr && types_.isLoanValue(range->getType()) &&
               (!types_.isValueType(range->getType()) || (rd != nullptr && TypeRules::isGslPointerRecord(*rd)));
   std::string tmpl = spec ? spec->getSpecializedTemplate()->getQualifiedNameAsString() : "";
   bool sequence = tmpl == "std::vector" || tmpl == "std::array" || tmpl == "std::list" || tmpl == "std::deque" ||
@@ -1185,6 +1214,10 @@ Reason Checker::rangeFor(const CXXForRangeStmt& rf) {
            " (expected std::vector, std::inplace_vector, std::array, std::list, std::forward_list, std::deque, std::string, std::map, "
            "std::set, a view or an array)";
   std::optional<Path> container = pathOf(range);
+  if (container && forwarded != nullptr) {
+    container->fields.push_back(forwarded);
+    container->text += "." + forwarded->getNameAsString();
+  }
   // En konstant tabell (statisk lagring, const) har ingen väg, men ändras aldrig.
   bool table = array && !container && constantTable(range);
   // A const container with static storage built by the library's code

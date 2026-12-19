@@ -568,6 +568,50 @@ class TypeRules {
     return spec->getTemplateArgs()[0].getAsType();
   }
 
+  // STN-222: a member function `begin()`, `end()`, `cbegin()` or `cend()`
+  // whose whole body is `return F.NAME();` for a field F of its class of a
+  // std container type that range-for allows: the field, or nothing. Its
+  // result borrows *this; Checker allows a call of it only as the begin or
+  // end of a range-for.
+  static const FieldDecl* forwardingIterator(const FunctionDecl& fd) {
+    const auto* md = dyn_cast<CXXMethodDecl>(&fd);
+    if (md == nullptr || md->isStatic() || md->isVirtual() || md->getNumParams() != 0 || !md->getIdentifier())
+      return nullptr;
+    llvm::StringRef name = md->getName();
+    if (name != "begin" && name != "end" && name != "cbegin" && name != "cend") return nullptr;
+    if (md->getASTContext().getSourceManager().isInSystemHeader(md->getLocation())) return nullptr;  // the program's
+    const auto* body = dyn_cast_or_null<CompoundStmt>(md->getBody());
+    if (body == nullptr || body->size() != 1) return nullptr;
+    const auto* ret = dyn_cast<ReturnStmt>(body->body_front());
+    const Expr* value = ret ? ret->getRetValue() : nullptr;
+    if (value == nullptr) return nullptr;
+    value = value->IgnoreImplicit();
+    if (const auto* c = dyn_cast<CXXConstructExpr>(value); c != nullptr && c->getNumArgs() == 1)
+      value = c->getArg(0)->IgnoreImplicit();
+    const auto* call = dyn_cast<CXXMemberCallExpr>(value->IgnoreParens());
+    const CXXMethodDecl* callee = call ? call->getMethodDecl() : nullptr;
+    if (callee == nullptr || !callee->getIdentifier() || callee->getName() != name ||
+        !md->getASTContext().getSourceManager().isInSystemHeader(callee->getLocation()))
+      return nullptr;
+    const auto* member = dyn_cast<MemberExpr>(call->getImplicitObjectArgument()->IgnoreParenImpCasts());
+    const auto* field = member ? dyn_cast<FieldDecl>(member->getMemberDecl()) : nullptr;
+    if (field == nullptr || !isa<CXXThisExpr>(member->getBase()->IgnoreParenImpCasts()) ||
+        field->getParent()->getCanonicalDecl() != md->getParent()->getCanonicalDecl() ||
+        field->getType()->isReferenceType() || field->isMutable())
+      return nullptr;
+    const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
+        field->getType().getCanonicalType()->getAsCXXRecordDecl());
+    if (spec == nullptr) return nullptr;
+    static const std::set<std::string> containers = {
+        "std::vector", "std::array", "std::list", "std::deque", "std::forward_list", "std::inplace_vector",
+        "std::map", "std::multimap", "std::unordered_map", "std::unordered_multimap", "std::set",
+        "std::multiset", "std::unordered_set", "std::unordered_multiset"};
+    if (!containers.contains(spec->getSpecializedTemplate()->getQualifiedNameAsString())) return nullptr;
+    auto& ctx = md->getASTContext();
+    if (!ctx.hasSameUnqualifiedType(md->getReturnType(), call->getType())) return nullptr;
+    return field;
+  }
+
   static bool isGslPointerRecord(const CXXRecordDecl& rd) {
     if (rd.hasAttr<PointerAttr>() || isStdIteratorWrapper(rd)) return true;
     // libstdc++'s flat_map iterator, as in the loan model.

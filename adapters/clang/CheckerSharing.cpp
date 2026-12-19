@@ -859,6 +859,10 @@ Reason Checker::ostreamIterator(const CallParts& c, const CXXConstructorDecl& ct
 }
 
 Reason Checker::callWith(const CallParts& c, bool effectHere) {
+  // STN-222: the iterator a forwarding begin()/end() returns borrows *this;
+  // only a range-for uses it (rangeFor checks those calls itself).
+  if (TypeRules::forwardingIterator(*c.callee) != nullptr)
+    return "calls " + displayName(*c.callee) + ", whose iterator only a range-for over its class may use (STN-222)";
   if (std::string out = cOutputName(*c.callee); !out.empty()) return cOutput(c, out, effectHere);
   if (const auto* ctor = dyn_cast<CXXConstructorDecl>(c.callee); ctor != nullptr && ostreamIteratorCtor(*ctor) &&
                                                                   !ctor->isCopyOrMoveConstructor())
