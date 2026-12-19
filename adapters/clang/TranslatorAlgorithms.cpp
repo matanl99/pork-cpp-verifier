@@ -1715,7 +1715,16 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::assocIte
     if (!assocOrdered(*spec)) return fail("iteration over " + n + " (its order is unspecified; not translated yet)");
     return Iter{object, h + "__after(" + *o + ", " + bound() + ")"};
   }
+  // SLV-58: insert and emplace into a multiset or multimap give the new
+  // element's slot.
+  if (assocMulti(*spec) && (member == "insert" || member == "emplace")) {
+    auto add = assocCall(mc, md, object, 0, *spec);
+    if (!add) return std::unexpected(add.error());
+    return Iter{object, *add};
+  }
   if (member == "find" && mc.getNumArgs() == 1) {
+    if (assocMulti(*spec))
+      return fail(n + "::find (which of the equal keys it finds is unspecified; not translated yet)");
     auto x = assocArg(mc.getArg(0), assocKey(*spec));
     if (!x) return std::unexpected(x.error());
     return Iter{object, h + "__find(" + *o + ", " + *x + ")"};

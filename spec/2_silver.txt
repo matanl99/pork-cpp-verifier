@@ -738,7 +738,7 @@ translated yet: release, make_unique with constructor arguments, comparison
 of two std::unique_ptr, custom deleters and owning raw pointer fields
 (STN-106).
 
-SLV-58  std::map, std::set, std::unordered_map, std::unordered_set
+SLV-58  std::map, std::set, their multi and unordered forms
 These containers (with the default comparison, hash and allocator, and keys
 that are integers, enumerations or std::string) shall be `{size, used[N + G],
 data[N + G]}`: element i exists when used[i], with value_type (pair<const K, V>
@@ -767,7 +767,18 @@ m{{1, 2}, {3, 4}};`, the rest as default arguments) is the empty container
 with the elements inserted in list order ([associative.reqmts.general],
 [unord.req.general]): a repeated key is inserted once and a map keeps the
 first value of the key; more keys than N + G is the finding above. Another
-constructor is not translated yet. Iteration costs N steps per ++ in the proof; raise
+constructor is not translated yet.
+std::multiset, std::multimap, std::unordered_multiset and
+std::unordered_multimap shall be the same with `seq[N + G]` beside used:
+insert and emplace always take a free slot, with a seq above every other
+element's, and give that slot as the iterator; for the ordered two, begin()
+and ++/-- go by key and then by seq, so equal keys are visited in insertion
+order ([associative.reqmts.general]). count(k) is the number of elements
+with key k, erase(k) frees them all and gives that number, and
+erase(iterator) frees one. find is not translated, since which of the equal
+keys it finds is unspecified (`std::multimap::find (which of the equal keys
+it finds is unspecified; not translated yet)`). Input containers may hold
+equal keys; their seqs are distinct and below N. Iteration costs N steps per ++ in the proof; raise
 --silver-timeout or lower --vector-bound for loops over large maps.
 
 SLV-54  Search, order and substr on strings and views

@@ -211,15 +211,21 @@ const ClassTemplateSpecializationDecl* assocSpec(QualType t) {
       dyn_cast_or_null<ClassTemplateSpecializationDecl>(t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
   if (spec == nullptr) return nullptr;
   std::string n = spec->getSpecializedTemplate()->getQualifiedNameAsString();
-  if (n != "std::map" && n != "std::set" && n != "std::unordered_map" && n != "std::unordered_set") return nullptr;
+  if (n != "std::map" && n != "std::set" && n != "std::unordered_map" && n != "std::unordered_set" &&
+      n != "std::multimap" && n != "std::multiset" && n != "std::unordered_multimap" && n != "std::unordered_multiset")
+    return nullptr;
   return spec;
 }
 bool assocOrdered(const ClassTemplateSpecializationDecl& spec) {
-  return spec.getName() == "map" || spec.getName() == "set";
+  return spec.getName() == "map" || spec.getName() == "set" || spec.getName() == "multimap" ||
+         spec.getName() == "multiset";
 }
 bool assocIsMap(const ClassTemplateSpecializationDecl& spec) {
-  return spec.getName() == "map" || spec.getName() == "unordered_map";
+  return spec.getName() == "map" || spec.getName() == "unordered_map" || spec.getName() == "multimap" ||
+         spec.getName() == "unordered_multimap";
 }
+// multiset, multimap and their unordered forms: equal keys may repeat.
+bool assocMulti(const ClassTemplateSpecializationDecl& spec) { return spec.getName().contains("multi"); }
 // Iteratorer i map/set (rött-svart träd) och unordered_map/set (noder).
 bool assocIterType(QualType t) {
   const auto* spec =

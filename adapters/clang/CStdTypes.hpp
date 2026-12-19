@@ -49,6 +49,7 @@ const ClassTemplateSpecializationDecl* sequenceSpec(const CXXRecordDecl* rd);
 const ClassTemplateSpecializationDecl* sequenceSpec(QualType t);
 const ClassTemplateSpecializationDecl* assocSpec(QualType t);
 bool assocOrdered(const ClassTemplateSpecializationDecl& spec);
+bool assocMulti(const ClassTemplateSpecializationDecl& spec);
 bool assocIsMap(const ClassTemplateSpecializationDecl& spec);
 bool assocIterType(QualType t);
 const ClassTemplateSpecializationDecl* iterSpec(QualType t);

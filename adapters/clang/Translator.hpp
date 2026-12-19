@@ -312,6 +312,8 @@ class Translator {
   std::string assocGrowMessage(const ClassTemplateSpecializationDecl& spec) const;
   Text assocPlace(const ClassTemplateSpecializationDecl& spec, const std::string& o, const std::string& key,
                   const std::function<Text(const std::string&)>& init, const std::string& insertedVar);
+  Text assocAdd(const ClassTemplateSpecializationDecl& spec, const std::string& o, const std::string& key,
+                const std::function<Text(const std::string&)>& init);
   Text assocFill(const ClassTemplateSpecializationDecl& spec, const std::string& slot, const std::string& key,
                  const std::string& mapped);
   Text assocArg(const Expr* e, QualType t);

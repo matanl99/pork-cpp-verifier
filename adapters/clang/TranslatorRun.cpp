@@ -1365,8 +1365,12 @@ Text Translator::assocStruct(const ClassTemplateSpecializationDecl& spec) {
   out_.assumptions.insert(n + " size <= " + std::to_string(options_.vectorBound));
   out_.bounded = true;
   otherBound_ = true;
+  // SLV-58: a multiset or multimap keeps when each element was inserted
+  // (seq): equal keys stay in insertion order ([associative.reqmts.general]).
+  bool multi = assocMulti(spec);
   out_.decls.emplace_back(name, name + " {\n  unsigned long size;\n  _Bool used[" + arrayCap() + "];\n  " + et +
-                                    " data[" + arrayCap() + "];\n};\n");
+                                    " data[" + arrayCap() + "];\n" +
+                                    (multi ? "  unsigned long seq[" + arrayCap() + "];\n" : "") + "};\n");
   std::string h = optionalHelper(name);
   std::string key = assocKeyAt(spec, "o.data[i]");
   // find: platsen med nyckeln k, annars N.
@@ -1378,6 +1382,16 @@ Text Translator::assocStruct(const ClassTemplateSpecializationDecl& spec) {
   out_.decls.emplace_back(h + "__free", "static unsigned long " + h + "__free(" + name + " o)\n{\n" +
                                             "  for (unsigned long i = 0; i < " + bound() +
                                             "; ++i)\n    if (!o.used[i]) return i;\n  return " + bound() + ";\n}\n");
+  if (multi) {
+    // count: the elements with key k; next: a seq above every element's.
+    out_.decls.emplace_back(h + "__count", "static unsigned long " + h + "__count(" + name + " o, " + kt +
+                                               " b)\n{\n" + hashing + "  unsigned long n = 0;\n  for (unsigned long i = 0; i < " +
+                                               bound() + "; ++i) {\n    " + kt + " a = " + key + ";\n    if (o.used[i] && " +
+                                               eq + ") ++n;\n  }\n  return n;\n}\n");
+    out_.decls.emplace_back(h + "__next", "static unsigned long " + h + "__next(" + name +
+                                              " o)\n{\n  unsigned long n = 0;\n  for (unsigned long i = 0; i < " + bound() +
+                                              "; ++i)\n    if (o.used[i] && o.seq[i] >= n) n = o.seq[i] + 1;\n  return n;\n}\n");
+  }
   if (assocOrdered(spec)) {
     // after(o, i): platsen med minsta nyckel större än nyckeln i plats i
     // (i == N: minsta nyckeln över huvud taget); before: största mindre
@@ -1387,6 +1401,12 @@ Text Translator::assocStruct(const ClassTemplateSpecializationDecl& spec) {
       // x på rätt sida om pivoten p, och bättre än nuvarande y.
       TRY(side, up ? keyLess(k, "p", "x") : keyLess(k, "x", "p"));
       TRY(better, up ? keyLess(k, "x", "y") : keyLess(k, "y", "x"));
+      if (multi) {  // equal keys: by seq
+        TRY(px, keyEq(k, "p", "x"));
+        TRY(xy, keyEq(k, "x", "y"));
+        side = "(" + side + " || (" + px + " && " + (up ? "o.seq[c] < o.seq[i]" : "o.seq[i] < o.seq[c]") + "))";
+        better = "(" + better + " || (" + xy + " && " + (up ? "o.seq[i] < o.seq[r]" : "o.seq[r] < o.seq[i]") + "))";
+      }
       out_.decls.emplace_back(
           fn, "static unsigned long " + fn + "(" + name + " o, unsigned long c)\n{\n  unsigned long r = " + bound() +
                   ";\n  for (unsigned long i = 0; i < " + bound() + "; ++i) {\n    if (!o.used[i]) continue;\n    " +
@@ -1410,10 +1430,17 @@ std::string Translator::assocValid(const ClassTemplateSpecializationDecl& spec, 
   auto eq = keyEq(k, assocKeyAt(spec, path + ".data[" + i + "]"), assocKeyAt(spec, path + ".data[" + j + "]"));
   if (!eq) return "";
   std::string inner = assumeValid(assocValue(spec), path + ".data[" + i + "]");
+  // A multiset or multimap: equal keys may repeat; the seqs are distinct and
+  // small, so an insertion's next seq never wraps.
+  std::string distinct = "!" + *eq;
+  if (assocMulti(spec)) {
+    inner += "  __CPROVER_assume(" + path + ".seq[" + i + "] < " + bound() + ");\n";
+    distinct = path + ".seq[" + i + "] != " + path + ".seq[" + j + "]";
+  }
   return "  __CPROVER_assume(" + path + ".size <= " + inputBound() + ");\n  { unsigned long " + n + " = 0;\n" +
          "  for (unsigned long " + i + " = 0; " + i + " < " + bound() + "; ++" + i + ") if (" + path + ".used[" + i +
          "]) { ++" + n + ";\n" + inner + "  for (unsigned long " + j + " = " + i + " + 1; " + j + " < " + bound() +
-         "; ++" + j + ") if (" + path + ".used[" + j + "]) __CPROVER_assume(!" + *eq + "); }\n" +
+         "; ++" + j + ") if (" + path + ".used[" + j + "]) __CPROVER_assume(" + distinct + "); }\n" +
          "  __CPROVER_assume(" + n + " == " + path + ".size); }\n";
 }
 
@@ -1438,6 +1465,25 @@ Text Translator::assocPlace(const ClassTemplateSpecializationDecl& spec, const s
          " == " + bound() + ") { PORK_LIMIT(" + o + ".size < " + bound() + ", " +
          quoted(assocGrowMessage(spec)) + "); " + sv + " = " + h + "__free(" + o + "); if (" + sv + " < " + bound() +
          ") { " + fill + o + ".used[" + sv + "] = 1; " + o + ".size = " + o + ".size + 1; } } " + sv + "; })";
+}
+
+// SLV-58: a multiset or multimap always inserts: a free slot whose seq is
+// above every other element's, so equal keys stay in insertion order. The
+// value is the slot (the iterator to the new element). Full: a finding.
+Text Translator::assocAdd(const ClassTemplateSpecializationDecl& spec, const std::string& o, const std::string& key,
+                          const std::function<Text(const std::string&)>& init) {
+  TRY(name, cType(ctx_.getCanonicalTagType(&spec)));
+  TRY(kt, cType(assocKey(spec)));
+  std::string h = optionalHelper(name);
+  std::string k = std::to_string(++loops_);
+  std::string kv = "pork_ak" + k, sv = "pork_as" + k;
+  TRY(fill, init(o + ".data[" + sv + "]"));
+  // An unordered container hashes the key first ([unord.req.general]).
+  std::string hash = assocOrdered(spec) ? "" : "(void)" + h + "__find(" + o + ", " + kv + "); ";
+  return "({ " + kt + " " + kv + " = " + key + "; " + hash + "PORK_LIMIT(" + o + ".size < " + bound() + ", " +
+         quoted(assocGrowMessage(spec)) + "); unsigned long " + sv + " = " + h + "__free(" + o + "); if (" + sv +
+         " < " + bound() + ") { " + fill + o + ".seq[" + sv + "] = " + h + "__next(" + o + "); " + o + ".used[" + sv +
+         "] = 1; " + o + ".size = " + o + ".size + 1; } " + sv + "; })";
 }
 
 // Elementet för (nyckel, värde) i plats `slot`: satser.
@@ -1473,6 +1519,7 @@ Text Translator::assocCall(const CallExpr& c, const CXXMethodDecl& md, const Exp
   if (member == "empty" && args.empty()) return "((" + o + ").size == 0)";
   if ((member == "contains" || member == "count") && args.size() == 1) {
     TRY(x, assocArg(args[0], k));
+    if (member == "count" && assocMulti(spec)) return h + "__count(" + o + ", " + x + ")";
     std::string r = "(" + h + "__find(" + o + ", " + x + ") < " + N + ")";
     return member == "count" ? "((unsigned long)" + r + ")" : r;
   }
@@ -1525,6 +1572,12 @@ Text Translator::assocCall(const CallExpr& c, const CXXMethodDecl& md, const Exp
     } else {
       return fail(n + "::" + member + " with these arguments (not translated yet)");
     }
+    if (assocMulti(spec)) {
+      if (member != "insert" && member != "emplace") return fail(n + "::" + member + " (not translated yet)");
+      return assocAdd(spec, o, key, [&](const std::string& slot) -> Text {
+        return assocFill(spec, slot, "pork_ak" + std::to_string(loops_), mapped);
+      });
+    }
     if (!assocIsMap(spec) || member != "insert_or_assign") {
       std::string ins = "pork_ain" + std::to_string(++loops_);
       TRY(place, assocPlace(spec, o, key, [&](const std::string& slot) -> Text {
@@ -1542,6 +1595,17 @@ Text Translator::assocCall(const CallExpr& c, const CXXMethodDecl& md, const Exp
     return "({ " + mt + " " + mv + " = " + mapped + "; _Bool " + ins + "; unsigned long " + sv + " = " + place +
            "; if (!" + ins + " && " + sv + " < " + N + ") " + o + ".data[" + sv + "].second = " + mv + "; " + ins +
            "; })";
+  }
+  if (member == "erase" && args.size() == 1 && !assocIterType(args[0]->getType()) && assocMulti(spec)) {
+    // Every element with the key; the value is how many.
+    TRY(x, assocArg(args[0], k));
+    TRY(kt, cType(k));
+    std::string t = std::to_string(++loops_);
+    std::string xv = "pork_aex" + t, i = "pork_aei" + t, c = "pork_aen" + t;
+    TRY(eq, keyEq(k, assocKeyAt(spec, o + ".data[" + i + "]"), xv));
+    return "({ " + kt + " " + xv + " = " + x + "; unsigned long " + c + " = 0; for (unsigned long " + i + " = 0; " +
+           i + " < " + N + "; ++" + i + ") if (" + o + ".used[" + i + "] && " + eq + ") { " + o + ".used[" + i +
+           "] = 0; " + o + ".size = " + o + ".size - 1; ++" + c + "; } " + c + "; })";
   }
   if (member == "erase" && args.size() == 1 && !assocIterType(args[0]->getType())) {
     TRY(x, assocArg(args[0], k));
@@ -1597,9 +1661,10 @@ std::optional<Text> Translator::assocListConstruct(const CXXConstructExpr& c) {
       key = x;
       mapped = y;
     }
-    TRY(place, assocPlace(*spec, t, key, [&](const std::string& slot) -> Text {
+    auto fill = [&](const std::string& slot) -> Text {
       return assocFill(*spec, slot, "pork_ak" + std::to_string(loops_), mapped);
-    }, ""));
+    };
+    TRY(place, assocMulti(*spec) ? assocAdd(*spec, t, key, fill) : assocPlace(*spec, t, key, fill, ""));
     body += "(void)" + place + "; ";
   }
   return Text("({ " + ct + " " + t + " = " + z + "; " + body + t + "; })");
