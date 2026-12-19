@@ -257,7 +257,10 @@ max_size() of a string and max_size() of a view shall be some value at
 least size() ([string.capacity], [string.view.capacity]), shrink_to_fit()
 shall keep the characters, and capacity() of a string the function also
 reserve()s is not translated (capacity() >= n after reserve(n) would need
-the capacity); +=, append, + and a literal longer than N + G
+the capacity); std::allocator<T> shall have one value
+([default.allocator]): s.get_allocator() gives it, an allocator built
+from nothing or from another is it, and two allocators compare equal
+([allocator.globals]); +=, append, + and a literal longer than N + G
 shall be a finding (raise --vector-growth).
 
 SLV-47  Count constructors and std::string::replace

@@ -634,6 +634,17 @@ Text Translator::call(const CallExpr& c) {
     if (std::optional<std::string> why = destroysInStd(c, *callee)) return fail(*why);  // SLV-74
   if (sm_.isInSystemHeader(callee->getLocation())) {
     if (auto r = variantFunction(c, *callee)) return *r;
+    // SLV-35: two std::allocator objects compare equal ([allocator.globals]).
+    if (const OverloadedOperatorKind k = callee->getOverloadedOperator();
+        (k == OO_EqualEqual || k == OO_ExclaimEqual) && c.getNumArgs() == 2) {
+      const auto* l = c.getArg(0)->getType()->getAsCXXRecordDecl();
+      const auto* r = c.getArg(1)->getType()->getAsCXXRecordDecl();
+      if (l != nullptr && r != nullptr && isStdAllocator(*l) && isStdAllocator(*r)) {
+        TRY(a, expr(c.getArg(0)));
+        TRY(b, expr(c.getArg(1)));
+        return "((void)(" + a + "), (void)(" + b + "), " + (k == OO_EqualEqual ? "1" : "0") + ")";
+      }
+    }
     if (auto r = optionalCompare(c, *callee)) return *r;
     if (auto r = orderingFunction(c)) return *r;
     if (auto r = stringFunction(c)) return *r;
@@ -1178,6 +1189,14 @@ Text Translator::construct(const CXXConstructExpr& c) {
       }
     }
     return fail("constructor of " + recordName(*ctor->getParent()));
+  }
+  // SLV-35: a std::allocator<T> has one value, also when converted from
+  // another std::allocator<U> ([default.allocator]).
+  if (const CXXRecordDecl* rd = c.getType()->getAsCXXRecordDecl(); rd != nullptr && isStdAllocator(*rd)) {
+    for (const Expr* a : c.arguments())
+      if (!isa<CXXDefaultArgExpr>(a) && !a->isGLValue() && !isa<DeclRefExpr>(a->IgnoreParenImpCasts()))
+        return fail("constructor of " + recordName(*rd) + " from an expression (not translated yet)");
+    return zero(c.getType());
   }
   // SLV-58: a std::map, std::set or unordered container from nothing (the
   // comparison, hash, equality, bucket count and allocator as default

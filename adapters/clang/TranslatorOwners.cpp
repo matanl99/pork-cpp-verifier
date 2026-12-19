@@ -1240,6 +1240,8 @@ Text Translator::record(const CXXRecordDecl& decl) {
   if (isOutputStreamRecord(*rd)) return streamStruct();  // SLV-138
   if (isInputStreamRecord(*rd)) return inputStreamStruct();  // SLV-152
   if (rd->getQualifiedNameAsString() == "std::monostate") return unitStruct();  // SLV-25
+  // SLV-35: std::allocator<T> is stateless ([default.allocator]): one value.
+  if (isStdAllocator(*rd)) return unitStruct();
   // SLV-158: a std::stop_token carries nothing that the proof follows:
   // whether a stop was requested is an unknown value at every query.
   if (rd->getQualifiedNameAsString() == "std::stop_token" && sm_.isInSystemHeader(rd->getLocation()))

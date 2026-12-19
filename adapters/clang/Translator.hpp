@@ -876,6 +876,11 @@ class Translator {
   // SLV-138: a std::ostream (std::basic_ostream<char>) holds nothing of the
   // program's data: in C an empty struct, passed by pointer.
   static bool isOutputStreamRecord(const CXXRecordDecl& rd);
+  // std::allocator<T> in a system header (SLV-35).
+  bool isStdAllocator(const CXXRecordDecl& rd) const {
+    return rd.isInStdNamespace() && rd.getIdentifier() != nullptr && rd.getName() == "allocator" &&
+           sm_.isInSystemHeader(rd.getLocation());
+  }
   Text streamStruct();
   // SLV-152: input (STN-171).
   static bool isInputStreamRecord(const CXXRecordDecl& rd);

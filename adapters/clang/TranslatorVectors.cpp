@@ -987,6 +987,12 @@ Text Translator::stringCall(const CallExpr& c, const CXXMethodDecl& md, const Ex
            ".size); " + k + "; })";
   }
   if (member == "shrink_to_fit" && nargs == 0) return std::string("((void)0)");
+  // SLV-35: get_allocator() gives the string's std::allocator<char>, which
+  // has one value ([default.allocator]).
+  if (member == "get_allocator" && nargs == 0) {
+    TRY(z, zero(c.getType()));
+    return z;
+  }
   if (member == "length" && nargs == 0) {
     TRY(o, objectExpr(object));
     return o + ".size";
