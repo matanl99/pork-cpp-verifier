@@ -539,6 +539,8 @@ std::expected<CFunction, std::string> Translator::run() {
   // resultat; allt antas giltigt (Silver-funktioner ger giltiga värden) och
   // uppfylla eftervillkoret.
   if (!posts.empty() || !kept.empty() || contractOf_ != nullptr) {
+    // SLV-163: the contract would return an arbitrary address.
+    if (returnsPath(fd_)) return fail("a contract of a function that returns a non-const reference (not translated yet)");
     std::string c = where + ret + " " + out_.name + "(" + params + ")\n{\n";
     for (const Cond& p : pre) c += p.line + "__CPROVER_assert(" + p.text + ", " + quoted(p.what) + ");\n";
     for (unsigned i : nonNullParams_)

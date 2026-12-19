@@ -470,8 +470,8 @@ indeterminate value.
 SLV-41  Non-const reference returns  [rejects]
 A function returning `T&` into `*this` (STN-76) or into a parameter
 (STN-10), or `T*` to a value type that is not const (STN-11), shall not be
-translated yet: the caller writes through the result, and a C function
-returning the value would be another program. `not silver: cannot translate
+translated yet, except as SLV-163 says: the caller writes through the
+result, and a C function returning the value would be another program. `not silver: cannot translate
 to C: return type T & (a non-const reference, not translated yet)`, `...
 return type T * (a writable pointer, not translated yet)`; a caller is not
 translated either (`cannot translate 'f' to C`). `return *this` as `C&`
@@ -2499,3 +2499,14 @@ same object. Any other initializer of a reference field (a `const T&`
 parameter, which is a copy in C, a local reference, a temporary) is not
 translated yet: `initializer list of a class with a reference field bound to
 something other than a local, a value parameter or a T& parameter`.
+
+SLV-163  Places returned by reference
+A function (not virtual, not a const method) whose result is a non-const
+`T&` and whose every return is a place in `*this` or behind a `T&`
+parameter shall return the address of that place. A place is `*this`, the
+parameter, a field of a place (not a reference, mutable or bit-field), an
+element of an array or std::array that is a place, or the result of such a
+function called on a place. A call of it is the place it returns, so the
+caller reads and writes the object itself (`g[1] = 5;`, `int& r = g[2];`).
+Such a function with a postcondition, whose contract would return an
+arbitrary address, is not translated yet.

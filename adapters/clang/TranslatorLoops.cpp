@@ -724,6 +724,10 @@ std::expected<std::pair<std::string, std::string>, std::string> Translator::elem
                        "&" + o + ".data[" + i + "]"};
     }
   }
+  if (returnsPath(*md)) {  // SLV-163: the place the method returns
+    TRY(x, expr(c));
+    return std::pair{std::string(), "&" + x};
+  }
   return fail("local reference to " + displayName(*md) + " is not supported");
 }
 
@@ -1276,6 +1280,97 @@ bool literalFunction(const FunctionDecl& fd, int depth) {
 
 bool Translator::returnsLiteral(const FunctionDecl& fd, int depth) { return literalFunction(fd, depth); }
 
+// SLV-163: a function whose result is a non-const `T&` and whose every
+// return is a place in *this or behind a `T&` parameter returns that
+// place's address; a call of it is the place.
+namespace {
+bool placeOf(const Expr* e, int depth);
+bool pathFunction(const FunctionDecl& fd, int depth);
+
+bool returnsPlace(const Stmt* s, int depth, bool& any) {
+  if (s == nullptr || isa<LambdaExpr>(s)) return true;
+  if (const auto* r = dyn_cast<ReturnStmt>(s)) {
+    any = true;
+    return r->getRetValue() != nullptr && placeOf(r->getRetValue(), depth);
+  }
+  for (const Stmt* c : s->children())
+    if (!returnsPlace(c, depth, any)) return false;
+  return true;
+}
+
+bool stdArrayRecord(const CXXRecordDecl* rd) {
+  const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(rd);
+  return spec != nullptr && spec->getSpecializedTemplate()->getQualifiedNameAsString() == "std::array";
+}
+
+// A place in *this or behind a T& parameter: fields (not references, not
+// bit-fields), elements of arrays and std::arrays, a call of such a method
+// on *this.
+bool placeOf(const Expr* e, int depth) {
+  for (;;) {
+    if (const auto* p = dyn_cast<ParenExpr>(e)) e = p->getSubExpr();
+    else if (const auto* c = dyn_cast<ImplicitCastExpr>(e); c != nullptr && c->getCastKind() == CK_NoOp)
+      e = c->getSubExpr();
+    else break;
+  }
+  if (const auto* u = dyn_cast<UnaryOperator>(e))
+    return u->getOpcode() == UO_Deref && isa<CXXThisExpr>(u->getSubExpr()->IgnoreParenImpCasts());
+  if (const auto* d = dyn_cast<DeclRefExpr>(e)) {
+    const auto* p = dyn_cast<ParmVarDecl>(d->getDecl());
+    return p != nullptr && p->getType()->isLValueReferenceType() && !p->getType()->getPointeeType().isConstQualified();
+  }
+  if (const auto* m = dyn_cast<MemberExpr>(e)) {
+    const auto* f = dyn_cast<FieldDecl>(m->getMemberDecl());
+    if (f == nullptr || f->isBitField() || f->getType()->isReferenceType() || f->isMutable()) return false;
+    if (m->isArrow()) return isa<CXXThisExpr>(m->getBase()->IgnoreParenImpCasts());
+    return placeOf(m->getBase(), depth);
+  }
+  if (const auto* a = dyn_cast<ArraySubscriptExpr>(e)) {
+    const auto* decay = dyn_cast<ImplicitCastExpr>(a->getBase()->IgnoreParens());
+    return decay != nullptr && decay->getCastKind() == CK_ArrayToPointerDecay && placeOf(decay->getSubExpr(), depth);
+  }
+  if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(e)) {
+    const auto* md = dyn_cast_or_null<CXXMethodDecl>(oc->getDirectCallee());
+    if (md == nullptr || oc->getNumArgs() == 0 || !placeOf(oc->getArg(0), depth)) return false;
+    if (stdArrayRecord(md->getParent()))
+      return oc->getOperator() == OO_Subscript && oc->getNumArgs() == 2 && !md->isConst();
+    return pathFunction(*md, depth + 1);  // a user operator that returns such a place
+  }
+  if (const auto* mc = dyn_cast<CXXMemberCallExpr>(e)) {
+    const auto* md = mc->getMethodDecl();
+    const Expr* obj = mc->getImplicitObjectArgument();
+    return md != nullptr && obj != nullptr &&
+           (isa<CXXThisExpr>(obj->IgnoreParenImpCasts()) ||
+            (isa<MemberExpr>(mc->getCallee()->IgnoreParens()) &&
+             !cast<MemberExpr>(mc->getCallee()->IgnoreParens())->isArrow() && placeOf(obj, depth))) &&
+           pathFunction(*md, depth + 1);
+  }
+  return false;
+}
+
+bool returnsOwn(const FunctionDecl& fd) {
+  const auto* md = dyn_cast<CXXMethodDecl>(&fd);
+  if (md == nullptr) return false;
+  const ASTContext& ctx = md->getASTContext();
+  return ctx.hasSameType(md->getReturnType().getNonReferenceType().getUnqualifiedType().getCanonicalType(),
+                         ctx.getCanonicalTagType(md->getParent()));
+}
+
+bool pathFunction(const FunctionDecl& fd, int depth) {
+  QualType rt = fd.getReturnType();
+  if (depth > 8 || !rt->isLValueReferenceType() || rt->getPointeeType().isConstQualified()) return false;
+  if (returnsOwn(fd)) return false;
+  if (const auto* md = dyn_cast<CXXMethodDecl>(&fd); md != nullptr && (md->isVirtual() || md->isConst()))
+    return false;
+  const FunctionDecl* def = nullptr;
+  if (!fd.hasBody(def) || def == nullptr) return false;
+  bool any = false;
+  return returnsPlace(def->getBody(), depth, any) && any;
+}
+}  // namespace
+
+bool Translator::returnsPath(const FunctionDecl& fd, int depth) { return pathFunction(fd, depth); }
+
 // SLV-50: C-typen för en observerande pekare, "const struct T *".
 Text Translator::pointerCType(QualType t) {
   QualType pointee = t->getPointeeType();
@@ -1298,6 +1393,10 @@ Text Translator::returnCType() {
   // SLV-41: T& in i *this (STN-76) är en väg som anroparen skriver genom;
   // ett returnerat värde vore inte samma program. (`return *this` som C&,
   // STN-73, översätts redan.)
+  if (returnOf_ == &fd_ && returnsPath(fd_)) {  // SLV-163: the place's address
+    TRY(ct, cType(rt.getNonReferenceType()));
+    return ct + " *";
+  }
   if (const auto* ref = rt->getAs<LValueReferenceType>(); ref != nullptr && !ref->getPointeeType().isConstant(ctx_) &&
       !returnsOwnClass(*returnOf_))
     return fail("return type " + rt.getAsString() + " (a non-const reference, not translated yet)");
@@ -1318,6 +1417,10 @@ Text Translator::nullableStruct(QualType pointee) {
 Text Translator::returnValue(const Expr* e) {
   QualType rt = returnOf_->getReturnType();
   if (isOutputStreamRef(rt)) return streamPointer(e);  // SLV-138
+  if (returnOf_ == &fd_ && returnsPath(fd_)) {  // SLV-163
+    TRY(x, expr(e));
+    return "&(" + x + ")";
+  }
   if (!rt->isPointerType()) return expr(e);
   if (returnOf_ != &fd_) return fail("pointer returned from a lambda (not translated yet)");
   if (returnsLiteral(fd_)) return expr(e);  // SLV-28: the literal's array, or a call of such a function

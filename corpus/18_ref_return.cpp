@@ -120,9 +120,9 @@ struct Holder {
 };
 
 // A writable reference into a writable reference parameter: Stone (STN-10),
-// but Silver does not translate it yet.
-// rules: STN-10, SLV-41
-// expect: stone: not silver (not supported): cannot translate to C: return type Vec2 & (a non-const reference, not translated yet)
+// and Silver returns the place (SLV-163).
+// rules: STN-10, SLV-41, SLV-163
+// expect: silver
 Vec2& mutable_ref(Vec2& v) { return v; }
 
 #ifdef PORK_RUN

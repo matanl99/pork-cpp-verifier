@@ -1,14 +1,14 @@
 // pork-args: --silver
-// SLV-41: en metod som ger int& in i *this översätts inte (anroparen skriver
-// genom resultatet).
+// SLV-163: a method that gives int& into *this returns the place; the
+// caller writes through it.
 struct Pair {
   int a;
   int b;
-  // rules: SLV-41, STN-76
-  // expect: stone: not silver: cannot translate to C: return type int & (a non-const reference, not translated yet)
+  // rules: SLV-163, STN-76
+  // expect: silver
   int& first() { return a; }
 };
 
-// rules: SLV-41, STN-76
-// expect: stone: not silver
+// rules: SLV-163, STN-76
+// expect: silver
 void set_first(Pair& p) { p.first() = 3; }

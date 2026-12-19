@@ -1067,6 +1067,7 @@ class Translator {
   Text havocInto(QualType t, const std::string& target, bool writable);
   Text dispatchCall(const CallExpr& c, const CXXMethodDecl& md, unsigned first);
   static bool returnsOwnClass(const FunctionDecl& fd);
+  static bool returnsPath(const FunctionDecl& fd, int depth = 0);
   static bool returnsLiteral(const FunctionDecl& fd, int depth = 0);
   Text pointerCType(QualType t);
   Text returnCType();

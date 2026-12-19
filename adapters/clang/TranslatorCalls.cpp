@@ -820,7 +820,9 @@ Text Translator::call(const CallExpr& c) {
       add(a);
     }
   }
-  if (parts.empty()) return name + "(" + args + ")";
+  // SLV-163: the call gives the address of the place it returns.
+  const bool place = returnsPath(*callee) && !isTrustedCallee(*callee, sm_);
+  if (parts.empty()) return place ? "(*" + name + "(" + args + "))" : name + "(" + args + ")";
   std::string before, after;
   for (const BasePart& b : parts) {
     before += b.before;
@@ -828,8 +830,9 @@ Text Translator::call(const CallExpr& c) {
   }
   if (c.getType()->isVoidType()) return "({ " + before + name + "(" + args + "); " + after + "})";
   std::string r = "pork_br" + std::to_string(++loops_);
-  return "({ " + before + "__typeof__(" + name + "(" + args + ")) " + r + " = " + name + "(" + args + "); " + after + r +
-         "; })";
+  std::string all = "({ " + before + "__typeof__(" + name + "(" + args + ")) " + r + " = " + name + "(" + args + "); " +
+                    after + r + "; })";
+  return place ? "(*" + all + ")" : all;
 }
 
 // Anrop till en egen konstruktor med objektet `self` (en pekare) först.
