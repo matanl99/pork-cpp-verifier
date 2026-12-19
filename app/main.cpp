@@ -14,6 +14,7 @@
 #include "CachingProver.hpp"
 #include "CbmcProver.hpp"
 #include "EsbmcProver.hpp"
+#include "CompileCheckProver.hpp"
 #include "FuzzReachProver.hpp"
 #include "HuntFirstProver.hpp"
 #include "WithEvaProver.hpp"
@@ -134,6 +135,11 @@ llvm::cl::opt<bool> silverFuzzReach(
     "silver-fuzz-reach",
     llvm::cl::desc("Run the reachability self-test (SLV-52) as a C program with random inputs first; markers it "
                    "does not reach go to the prover (experimental)"),
+    llvm::cl::cat(category));
+llvm::cl::opt<bool> silverCheckC(
+    "silver-check-c",
+    llvm::cl::desc("Compile every proof program with cc -fsyntax-only before it is proved; one that does not "
+                   "compile is an error in pork (SLV-170; default on when cc is found)"),
     llvm::cl::cat(category));
 llvm::cl::opt<unsigned> silverHunt(
     "silver-hunt",
@@ -431,6 +437,7 @@ int main(int argc, const char** argv) {
       silverEva = static_cast<bool>(llvm::sys::findProgramByName("frama-c"));
       if (!silverEva && silverOpt) llvm::errs() << "pork: silver: frama-c not found, running without Eva\n";
     }
+    if (silverCheckC.getNumOccurrences() == 0) silverCheckC = static_cast<bool>(llvm::sys::findProgramByName("cc"));
     if (silverFuzzReach.getNumOccurrences() == 0) {
       silverFuzzReach = static_cast<bool>(llvm::sys::findProgramByName("cc"));
       if (!silverFuzzReach && silverOpt) llvm::errs() << "pork: silver: cc not found, running without random reachability runs\n";
@@ -679,6 +686,19 @@ int main(int argc, const char** argv) {
     }
     fuzzPtr = std::make_unique<pork::FuzzReachProver>(std::move(options), *inner);
     inner = fuzzPtr.get();
+  }
+  std::unique_ptr<pork::CompileCheckProver> checkPtr;
+  if (silverCheckC) {  // SLV-170
+    pork::CompileCheckProver::Options options;
+    options.header = PORK_CONTRACTS_DIR "/pork_fuzz.h";
+    options.includeDirs = {PORK_CONTRACTS_DIR};
+    options.memoryLimitMB = silverMemory;
+    if (!llvm::sys::findProgramByName(options.cc)) {
+      llvm::errs() << fatal << "--silver-check-c: cc not found\n";
+      return pork::analysisFailed;
+    }
+    checkPtr = std::make_unique<pork::CompileCheckProver>(std::move(options), *inner);
+    inner = checkPtr.get();
   }
   pork::IProver& prover = *inner;
   auto evaSummary = [&] {

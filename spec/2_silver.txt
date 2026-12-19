@@ -2606,3 +2606,17 @@ most 20 characters; past --vector-bound the result is bounded as every
 growing std::string (SLV-85). std::to_string of a floating-point number,
 std::stoi and the other parsing functions, printf and
 std::filesystem::exists are not translated yet.
+
+SLV-170  The generated C is checked by a C compiler (--silver-check-c)  [test: CompileCheckProver.RejectsIncompatiblePointer, CompileCheckProver.PassesCompilingProgram]
+Every proof program shall be compiled with a C compiler (`cc -std=gnu11
+-fsyntax-only`, with contracts/pork_fuzz.h for the CBMC built-ins) before
+it is proved, by default whenever cc is found. cbmc accepts C whose types
+do not match (a `T **` passed for a `T *`, an integer for a pointer) with
+only a warning and proves what it makes of it, so an error in the
+translation could become a proof of another program. A program the
+compiler rejects is an error in pork, not in the program checked: no
+prover is asked, and the function gets no answer, with the reason `the
+generated C does not compile, an error in pork's translation (error:
+...)` and the compiler's first error. That answer is not saved in the
+cache. The check proves nothing; it catches a class of translation errors
+that would otherwise pass unseen.

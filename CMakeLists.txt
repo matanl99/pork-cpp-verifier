@@ -162,7 +162,7 @@ if(NOT LLVM_ENABLE_RTTI)
 endif()
 
 # --- Utgående adapter: nåbarhet genom slumpkörning (Silver, före cbmc/esbmc), cc + egen körmiljö ---
-add_library(pork_fuzz STATIC adapters/fuzz/FuzzReachProver.cpp)
+add_library(pork_fuzz STATIC adapters/fuzz/FuzzReachProver.cpp adapters/fuzz/CompileCheckProver.cpp)
 target_include_directories(pork_fuzz PUBLIC adapters/fuzz)
 target_include_directories(pork_fuzz SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
 target_link_libraries(pork_fuzz PUBLIC pork_core PRIVATE pork_process LLVM)
@@ -213,6 +213,7 @@ add_executable(pork_unit_tests
   tests/unit/EsbmcProverTest.cpp
   tests/unit/EvaProverTest.cpp
   tests/unit/FuzzReachProverTest.cpp
+  tests/unit/CompileCheckProverTest.cpp
   tests/unit/SilverTest.cpp
   tests/unit/TextReportTest.cpp
   tests/unit/AssumptionsTest.cpp
