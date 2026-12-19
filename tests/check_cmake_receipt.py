@@ -84,6 +84,27 @@ def small_projects(d, pork, cmake_dir):
               f"{name}: not a receipt for each library file")
 
 
+def sources_case(d, pork, cmake_dir):
+    # Sources by language: `.C` is C++ to CMake, and so is a file whose
+    # LANGUAGE property says so; a generator expression source is named.
+    files = dict(LEAF, **{"extra.C": "int extra(int b) { return b; }\n",
+                          "more.inc": "int more(int b) { return b + 1; }\n",
+                          "cond.cpp": "int cond(int b) { return b; }\n"})
+    root, run = small(d, "sources", files,
+                      "include(Pork)\nadd_library(leaf STATIC lib.cpp)\npork_receipt(leaf HEADERS api.hpp)\n"
+                      "set_source_files_properties(more.inc PROPERTIES LANGUAGE CXX)\n"
+                      "add_executable(app main.cpp extra.C more.inc $<$<CONFIG:Debug>:cond.cpp>)\n"
+                      "target_link_libraries(app PRIVATE leaf)\npork_analyse(app)\n", pork, cmake_dir)
+    p = sh(["cmake", "-S", ".", "-B", "b"], root)
+    check("the source '$<$<CONFIG:Debug>:cond.cpp>' is a generator expression" in " ".join(p.stderr.split()),
+          f"sources: no warning for a generator expression source: {p.stderr}")
+    p = run("app_pork")
+    check(p.returncode == 0, f"sources: build app_pork: {p.stdout}{p.stderr}")
+    report = report_of(root, "sources")
+    for name in ("client", "extra", "more"):
+        check((verdict(report, name) or "").startswith("stone"), f"sources: {name}: {verdict(report, name)!r}")
+
+
 def main():
     if shutil.which("cmake") is None or shutil.which("ninja") is None:
         print("cmake_receipt: SKIP (no cmake or ninja)")
@@ -148,6 +169,7 @@ def main():
         check(p.returncode == 2 and "cannot read the file" in p.stderr, f"missing receipt: exit {p.returncode}: {p.stderr}")
 
         small_projects(d, pork, cmake_dir)
+        sources_case(d, pork, cmake_dir)
 
     for f in failures:
         print("FAIL " + f)

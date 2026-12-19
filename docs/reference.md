@@ -374,7 +374,10 @@ receipt next to the library file, named after the whole file
 (`libclear.a.receipt`, so a static and a shared library of the same name
 do not share one); the program calls `pork_analyse`, which
 adds a target `<target>_pork` that analyses it with the receipts of every
-library it links, directly or through other targets, after they are built:
+library it links, directly or through other targets, after they are built.
+Pork analyses the sources CMake compiles as C or C++: by the source's
+`LANGUAGE` property, or by the extensions CMake knows (`.C` among them); a
+source given by a generator expression gets a warning and is not analysed:
 
 ```cmake
 # the library's CMakeLists.txt (fetched with FetchContent, say)

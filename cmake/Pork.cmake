@@ -31,13 +31,35 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 find_program(PORK_EXECUTABLE pork)
 set(_PORK_RUN "${CMAKE_CURRENT_LIST_DIR}/PorkRun.cmake")
 
-# The target's sources that are translation units, as absolute paths.
+# The target's sources that are C or C++ translation units, as absolute
+# paths: by the source's LANGUAGE property if it has one, otherwise by the
+# extensions CMake itself compiles as C or C++ (CMAKE_<LANG>_SOURCE_FILE_
+# EXTENSIONS, `.C` among them). A source given by a generator expression
+# cannot be judged when the project is configured: a warning names it.
 function(_pork_sources target out)
   get_target_property(sources ${target} SOURCES)
   get_target_property(dir ${target} SOURCE_DIR)
   set(result "")
   foreach(s IN LISTS sources)
-    if(s MATCHES "\\.(c|cc|cpp|cxx|c\\+\\+)$")
+    if(s MATCHES "\\$<")
+      message(WARNING "pork: ${target}: the source '${s}' is a generator expression; Pork does not analyse it")
+      continue()
+    endif()
+    get_source_file_property(only "${s}" TARGET_DIRECTORY ${target} HEADER_FILE_ONLY)
+    if(only)
+      continue()
+    endif()
+    get_source_file_property(lang "${s}" TARGET_DIRECTORY ${target} LANGUAGE)
+    if(NOT lang)
+      get_filename_component(ext "${s}" LAST_EXT)
+      string(SUBSTRING "${ext}" 1 -1 ext)
+      if(ext IN_LIST CMAKE_CXX_SOURCE_FILE_EXTENSIONS)
+        set(lang CXX)
+      elseif(ext IN_LIST CMAKE_C_SOURCE_FILE_EXTENSIONS)
+        set(lang C)
+      endif()
+    endif()
+    if(lang STREQUAL "CXX" OR lang STREQUAL "C")
       cmake_path(ABSOLUTE_PATH s BASE_DIRECTORY "${dir}" NORMALIZE OUTPUT_VARIABLE abs)
       list(APPEND result "${abs}")
     endif()
