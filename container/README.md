@@ -4,17 +4,28 @@ The image holds pork and everything it runs: Clang 23, the libstdc++ that
 `summaries/std.txt` is written against, CBMC, CaDiCaL, ESBMC with Bitwuzla and
 Z3, and Frama-C with Eva. Nothing else has to be installed on the host.
 
+No image is published: you build your own from this Dockerfile. The build
+downloads the sources of each tool at the version given below, so the image
+does not depend on what is installed on your machine.
+
 ## Build
 
-From the repository root:
+From the root of a clone of this repository (the image contains pork as it
+is in that checkout):
 
 ```sh
 docker build -f container/Dockerfile -t pork .
 ```
 
-The build takes a while: it compiles CBMC, ESBMC, Bitwuzla and Frama-C. `JOBS`
-(default 4) sets the parallel jobs per stage. BuildKit builds the prover stages
-side by side, so the total is several times `JOBS`; a C++ job can take 1–2 GB.
+The build takes a while (about 20 minutes on a desktop machine): it compiles CBMC, ESBMC, Bitwuzla and Frama-C. The image is
+about 5.5 GB (3.5 GB with `EVA=no`). Build arguments, given as `--build-arg NAME=value`:
+
+| Argument | Default | Effect |
+|---|---|---|
+| `JOBS` | 4 | Parallel jobs per stage. BuildKit builds the prover stages side by side, so the total is several times `JOBS`; a C++ job can take 1–2 GB. |
+| `EVA` | `yes` | `no` leaves out Frama-C, 2 GB of the image. Silver then runs without Eva: the verdicts are the same, proofs that Eva would have settled go to the prover instead. |
+| `ARCH_SNAPSHOT` | 2026/12/11 | The Arch Linux Archive date. Change it only together with pork's Clang version: the verdicts are tested against this one. |
+
 `podman build` works the same way.
 
 | Component | Version | Why this one |
@@ -40,6 +51,12 @@ Pork's annotation headers are in `/opt/pork/include`:
 `-- -std=c++23 -I/opt/pork/include`.
 
 Useful options:
+
+- A shell function saves typing:
+
+  ```sh
+  pork() { docker run --rm --memory=16g -v "$PWD:$PWD" -w "$PWD" pork "$@"; }
+  ```
 
 - `--memory=16g`: the provers can use a lot of memory on large functions.
   Without a limit they can exhaust the host.
@@ -71,20 +88,42 @@ Useful options:
   pins it. libc++ and the MSVC STL are not supported, in the image or
   outside it.
 - **Headers your project uses must be in the image.** Libraries installed on the
-  host are not visible. Build your own image on top instead of mounting the
-  host's `/usr/include`, which would mix two standard libraries:
-
-  ```dockerfile
-  FROM pork
-  RUN pacman -Sy --noconfirm zeromq
-  ```
+  host are not visible. Build your own image on top (see "Your own
+  project's libraries" below) instead of mounting the host's `/usr/include`,
+  which would mix two standard libraries.
 
 - The image is for x86-64. On other machines it runs under emulation, which is
   slow.
 
+## Your own project's libraries
+
+A project that includes headers of other libraries needs them in the image.
+Write a Dockerfile in your project that starts from the image you built:
+
+```dockerfile
+FROM pork
+RUN pacman -Sy --noconfirm --needed zeromq boost && pacman -Scc --noconfirm
+```
+
+```sh
+docker build -t pork-myproject .
+docker run --rm -v "$PWD:$PWD" -w "$PWD" pork-myproject -p build src/*.cpp
+```
+
+The package mirror in the image is the same pinned snapshot, so the packages
+fit the image's libstdc++. Generate `compile_commands.json` on the host as
+usual; the image has no build tools.
+
 ## Licences
 
-The image contains third-party programs under their own licences: LLVM/Clang
-(Apache 2.0 with LLVM exception), CBMC, CaDiCaL (MIT), ESBMC, Bitwuzla, Z3
-(MIT), Frama-C, and GCC's libstdc++. Check their terms before you publish the
-image.
+Pork is under MPL 2.0. The image also contains third-party programs under
+their own licences: LLVM/Clang (Apache 2.0 with LLVM exception), CBMC
+(BSD 4-clause), CaDiCaL (MIT), ESBMC (Apache 2.0 for its own code, BSD
+4-clause for the parts from CBMC), Bitwuzla (MIT), Z3 (MIT),
+Frama-C (LGPL 2.1) and the OCaml libraries it uses, and GCC's libstdc++
+(GPL 3 with the runtime library exception). Their licence texts are in
+`/usr/share/licenses/` in the image (Frama-C and the OCaml libraries under
+`/usr/share/licenses/opam/`). The image is built for your own use. Read
+their terms before you give it to someone else: ESBMC's `COPYING` warns that
+its BSD 4-clause parts do not combine with GPL-licensed libraries in a
+distributed binary.
