@@ -8,6 +8,7 @@
 #include "Dispatch.hpp"
 #include "EnumSwitch.hpp"
 #include "FieldId.hpp"
+#include "FunctionPointer.hpp"
 #include "LocalCheck.hpp"
 #include "LoanCheck.hpp"
 #include "Lookup.hpp"
@@ -550,6 +551,9 @@ class Builder {
       // dem. (Iteratorer över behållare: jämförelsen __begin != __end är ett
       // anrop med iteratorargument, som flödet inte godtar än.)
       if (rangeIterator(vd)) return localName(vd);
+      // STN-203: a local function pointer whose targets are known holds
+      // which of them it names, a value the flow follows like any other.
+      if (localFunctionPointer(*vd)) return pork::pointerTargets(*vd) ? std::optional(localName(vd)) : std::nullopt;
       if (refLike(vd->getType()) && !(isa<ParmVarDecl>(vd) && stringViewParameter(vd->getType())))
         return std::nullopt;  // pekar någon annanstans: inget mål
       if (vd->getType()->isReferenceType() && !isa<ParmVarDecl>(vd)) {
@@ -1424,9 +1428,85 @@ class Builder {
     return eval(object);
   }
 
+  // STN-203: a call through a local function pointer with known targets.
+  // The call goes to a dispatcher of the function's own (in g_.closures, as
+  // a lambda's body): its first parameter is the pointer, and it calls the
+  // target the pointer names with the other parameters. What it returns
+  // depends on what that target's result depends on and on the pointer,
+  // which chose the target. The signature has only value types, so the
+  // call writes nothing of the caller's.
+  FlowValues pointerCall(const CallExpr& c, const VarDecl& p) {
+    auto targets = pork::pointerTargets(p);
+    if (!targets) {
+      fail("call through a function pointer whose targets are not known: " + targets.error());
+      return {};
+    }
+    const auto* ft = p.getType()->getPointeeType()->getAs<FunctionProtoType>();
+    bool values = ft != nullptr && !ft->isVariadic() && !ft->getReturnType()->isReferenceType() &&
+                  !refLike(ft->getReturnType()) && ft->getNumParams() == c.getNumArgs();
+    for (unsigned i = 0; values && i < ft->getNumParams(); ++i)
+      values = !ft->getParamType(i)->isReferenceType() && !refLike(ft->getParamType(i));
+    if (!values) {
+      fail("call through a function pointer whose signature is not only value types");
+      return {};
+    }
+    std::string pointer = localName(&p);
+    auto [it, fresh] = dispatchers_.try_emplace(&p, "");
+    if (fresh) {
+      it->second = usrOf(fd_) + "#pointer:" + pointer;
+      FlowGraph d;
+      d.params.push_back("pointer");
+      for (unsigned i = 0; i < ft->getNumParams(); ++i) d.params.push_back("arg" + std::to_string(i));
+      d.outputs.assign(d.params.size(), false);
+      d.outside.assign(d.params.size(), false);
+      d.returnsValue = !ft->getReturnType()->isVoidType();
+      const unsigned n = static_cast<unsigned>(targets->size());
+      d.blocks.resize(n + 2);
+      d.entry = 0;
+      d.exit = n + 1;
+      d.blocks[0].cond = {FlowValue::read("pointer")};
+      for (unsigned t = 0; t < n; ++t) {
+        const FunctionDecl& target = *(*targets)[t];
+        FlowCall tc;
+        tc.id = t;
+        tc.usr = usrOf(target);
+        tc.name = target.getQualifiedNameAsString();
+        for (unsigned i = 0; i < ft->getNumParams(); ++i) {
+          tc.args.push_back({FlowValue::read("arg" + std::to_string(i))});
+          tc.refs.push_back("");
+        }
+        FlowBlock& b = d.blocks[t + 1];
+        b.stmts.push_back({FlowStmt::Kind::call, {}, {}, std::move(tc), {}});
+        FlowValues result;
+        if (d.returnsValue) result = {FlowValue::result(t), FlowValue::read("pointer")};
+        b.stmts.push_back({FlowStmt::Kind::ret, {}, std::move(result), {}, {}});
+        b.succs = {d.exit};
+        d.blocks[0].succs.push_back(t + 1);
+      }
+      FlowClosure closure{it->second, {}};
+      closure.body.push_back(std::move(d));
+      g_.closures.push_back(std::move(closure));
+    }
+    FlowCall fc;
+    fc.id = nextCall_++;
+    fc.usr = it->second;
+    fc.name = p.getNameAsString();
+    fc.args.push_back({FlowValue::read(pointer)});
+    fc.refs.push_back("");
+    for (const Expr* a : c.arguments()) {
+      fc.args.push_back(eval(a));
+      fc.refs.push_back("");
+    }
+    unsigned id = fc.id;
+    FlowNote note = isExpressionStatement(&c) ? noteAt("the call of '" + fc.name + "'", &c) : FlowNote{};
+    block_->stmts.push_back({FlowStmt::Kind::call, {}, {}, std::move(fc), std::move(note)});
+    return {FlowValue::result(id)};
+  }
+
   FlowValues call(const CallExpr* c) {
     const FunctionDecl* callee = c->getDirectCallee();
     if (callee == nullptr) {
+      if (const VarDecl* p = pointerCalleeOf(*c)) return pointerCall(*c, *p);
       fail("call through a pointer or a lambda");
       return {};
     }
@@ -2358,6 +2438,7 @@ class Builder {
   bool lambdaBody_ = false;
   std::vector<CaptureParam> caps_;                    // fångsterna som parametrar
   std::map<const VarDecl*, std::string> capNames_;    // fångad variabel -> parameter
+  std::map<const VarDecl*, std::string> dispatchers_;  // STN-203: the dispatcher's usr per pointer
   std::map<const VarDecl*, Closure> closures_;  // lokala lambdor  // indexet som valde aliasets element
   unsigned nextCall_ = 1;
   bool throws_ = false;  // blocket slutar i ett kast

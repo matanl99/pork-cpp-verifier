@@ -113,7 +113,8 @@ std::span<const T>); `std::transform(s.begin(), s.end(), s.begin(), f)` on
 a local s (writes s's elements); a defaulted or empty destructor whose
 bases and fields have trivial destructors or such ones (an empty flow); and
 the implicit base initializer of a base without fields whose constructor is
-trivial or defaulted; a constructor of std::pair, std::tuple,
+trivial or defaulted; a call through a local function pointer whose targets are known (BRZ-9);
+a constructor of std::pair, std::tuple,
 std::optional, std::variant or std::expected whose parameter is a
 forwarding reference (`U&&`), given an lvalue (`std::pair<int, int> v{a,
 a}`): the object holds its own copy, so the argument is read, as by `const
@@ -226,3 +227,16 @@ assignments too: `memset(&x, c, sizeof x)` is `x = c`, a memcpy or memmove
 between whole objects x and y is `x = y` (also when it reinterprets the
 bits; from a string literal x depends on nothing), and `std::bit_cast<To>(v)`
 is a value that depends on v only.
+
+BRZ-9  Calls through local function pointers  [allows]
+A call through a local function pointer of the form Stone allows (STN-203:
+`p(x)` or `(*p)(x)`, every value it is given the name of a function) shall
+have a flow: the pointer is a place whose value names one of its targets,
+and the call may reach any of them. Its result depends on what the result
+of each target may depend on, mapped to the call's arguments, and on the
+pointer, so on what chose the target (`Step f = same; if (flip) f =
+negated; return f(v);`: the result depends on v and flip). A target whose
+flow is not known makes the call unknown code. An assignment to the
+pointer that no call reads has no effect (BRZ-7), as for any other local.
+A pointer that is not of that form keeps `not computed: call through a
+pointer or a lambda`.
