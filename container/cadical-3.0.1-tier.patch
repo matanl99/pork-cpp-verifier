@@ -1,0 +1,17 @@
+CaDiCaL 3.0.1: print_tier_usage_statistics read one element past the end of
+stats.used (glue <= size()). Fixed upstream in rel-3.1.0; pork keeps 3.0.1
+because 3.1.0's models trigger a CBMC 6.11 trace invariant.
+
+diff --git a/src/tier.cpp b/src/tier.cpp
+index 49c7a5e1..e8d4bbb2 100644
+--- a/src/tier.cpp
++++ b/src/tier.cpp
+@@ -108,7 +108,7 @@ void Internal::print_tier_usage_statistics () {
+ 
+     uint64_t accumulated_middle = 0;
+     int glue_digits = 1, clauses_digits = 1;
+-    for (unsigned glue = 0; glue <= stats.used[stable].size (); glue++) {
++    for (unsigned glue = 0; glue < stats.used[stable].size (); glue++) {
+       if (glue < tier1)
+         continue;
+       uint64_t used = stats.used[stable][glue];
