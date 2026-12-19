@@ -159,7 +159,7 @@ std::expected<CFunction, std::string> Translator::run() {
                   " by value, whose destruction runs a user-provided destructor (not translated yet)");
     // SLV-173: a function pointer parameter (STN-223) is the index of its
     // target among the functions the unit's calls give it (SLV-160), any of
-    // them: the proof holds for those, as the assumption says.
+    // them: the function has internal linkage (STN-223), so those are all.
     if (t->isFunctionPointerType() && localFunctionPointer(*p)) {
       auto targets = pointerTargets(*p);
       if (!targets) return fail("function pointer parameter '" + name + "': " + targets.error());
@@ -169,13 +169,6 @@ std::expected<CFunction, std::string> Translator::run() {
       harness += "  int " + h + " = " + nondet("int") + ";\n  __CPROVER_assume(" + h + " >= 0 && " + h + " < " +
                  std::to_string(targets->size()) + ");\n";
       harnessArgs.push_back(h);
-      std::vector<std::string> names;
-      for (const FunctionDecl* f : *targets) names.push_back("'" + displayName(*f) + "'");
-      std::ranges::sort(names);
-      std::string list;
-      for (std::size_t k = 0; k < names.size(); ++k)
-        list += (k == 0 ? "" : k + 1 == names.size() ? " or " : ", ") + names[k];
-      out_.assumptions.insert("function pointer '" + p->getNameAsString() + "' of '" + displayName(fd_) + "' is " + list);
       continue;
     }
     // SLV-50: en observerande pekare pekar på ett eget objekt med godtyckligt

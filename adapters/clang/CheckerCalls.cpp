@@ -1430,22 +1430,6 @@ Reason Checker::functionPointerLocal(const VarDecl& vd) {
   if (!targets) return shown + ": " + targets.error() + (param ? " (STN-223)" : " (STN-203)");
   for (const FunctionDecl* f : *targets)
     if (auto r = recordCallee(*f)) return r;
-  // STN-223: a caller in another unit may give it another function: the
-  // verdict holds for these targets.
-  if (param) {
-    const auto& p = cast<ParmVarDecl>(vd);
-    const auto* fn = cast<FunctionDecl>(p.getParentFunctionOrMethod());
-    std::vector<std::string> names;
-    for (const FunctionDecl* f : *targets) names.push_back("'" + displayName(*f) + "'");
-    std::ranges::sort(names);
-    std::string list;
-    for (std::size_t k = 0; k < names.size(); ++k)
-      list += (k == 0 ? "" : k + 1 == names.size() ? " or " : ", ") + names[k];
-    callees_.emplace(std::string(kTargetsPrefix) + usrOf(*fn) + "#" + std::to_string(p.getFunctionScopeIndex()),
-                     Callee{p.getNameAsString(),
-                            "function pointer '" + p.getNameAsString() + "' of '" + displayName(*fn) + "' is " + list,
-                            true, ""});
-  }
   functionPointers_[&vd] = std::move(*targets);
   return std::nullopt;
 }

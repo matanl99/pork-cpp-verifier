@@ -154,6 +154,12 @@ inline std::expected<std::vector<const clang::FunctionDecl*>, std::string> point
     // name of a function, or a pointer of this form (a local, or a
     // parameter of the caller passing its own on). The function shall be
     // only called.
+    // Only with internal linkage (static, an anonymous namespace): a
+    // function another unit may call may be given other functions there.
+    if (fn->isExternallyVisible())
+      return std::unexpected(name + " is a parameter of '" + fn->getNameAsString() +
+                             "', which another file may call with other functions: make it static or put it in an "
+                             "anonymous namespace");
     const FunctionDecl* canon = fn->getCanonicalDecl();
     const unsigned at = param->getFunctionScopeIndex();
     std::optional<std::string> bad;

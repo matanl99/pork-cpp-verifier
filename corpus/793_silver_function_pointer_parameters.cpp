@@ -25,15 +25,15 @@ int split(int v) {
 }
 
 // rules: SLV-173
-// expect: silver: assuming function pointer 'f' of 'by_parameter_silver::run' is 'by_parameter_silver::quarter' or 'by_parameter_silver::sixth'
-int run(Step f, int v) { return f(v); }
+// expect: silver
+static int run(Step f, int v) { return f(v); }
 
 // rules: SLV-173
-// expect: silver: assuming
-int pass_on(Step f, int v) { return run(f, v); }
+// expect: silver
+static int pass_on(Step f, int v) { return run(f, v); }
 
 // rules: SLV-173
-// expect: silver: assuming
+// expect: silver
 int each_target(bool small) {
     Step f = quarter;
     if (small) f = sixth;
@@ -56,7 +56,7 @@ int one_target_only(bool small) {
 // function itself is not proved, whatever its callers pass.
 // rules: SLV-173
 // expect: stone: not silver: precondition of 'by_parameter_silver::split'
-int guarded(Step f, int v) { return f(v); }
+static int guarded(Step f, int v) { return f(v); }
 
 // rules: SLV-173
 // expect: stone: not silver: precondition of 'by_parameter_silver::split'
@@ -68,7 +68,7 @@ int zero_in_one_branch(bool share) {
 
 // With 8 both targets are fine: the caller is proved with its arguments.
 // rules: SLV-173
-// expect: silver: assuming
+// expect: silver
 int nonzero_in_both(bool share) {
     Step f = quarter;
     if (share) f = split;

@@ -2768,8 +2768,7 @@ branch that fails only for the last element is a finding on that branch
 SLV-173  Function pointer parameters
 A function pointer parameter of STN-223 shall be translated as the index
 of its target among the functions the unit's calls give it, as a local of
-SLV-160. The function is proved for every one of them (`assuming function
-pointer 'op' of 'apply' is 'half' or 'third'`): a target whose
+SLV-160. The function is proved for every one of them: a target whose
 precondition the function's own arguments may break is a finding there,
 not only in the caller that passes it. A call gives the index of the
 function it names; a local pointer or a parameter passed on gives the

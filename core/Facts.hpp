@@ -33,10 +33,6 @@ inline constexpr std::string_view kFilesystemKey = "filesystem:";
 // ([alg.sorting]). The key is kOrderPrefix + the usr of the function that
 // compares; the assumption names it, and Silver proves the order on it.
 inline constexpr std::string_view kOrderPrefix = "order:";
-// STN-223: a function pointer parameter whose targets are the functions the
-// calls in the unit give it; the assumption names them. The key is
-// kTargetsPrefix + the function's usr + "#" + the parameter's index.
-inline constexpr std::string_view kTargetsPrefix = "targets:";
 // STN-201: a std::function given to a std function as its comparator. The
 // key is kCallableOrderPrefix + the usr of its operator(); every target
 // (FunctionFacts::callableOrder) shall be a strict weak ordering.

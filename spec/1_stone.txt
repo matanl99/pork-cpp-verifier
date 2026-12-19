@@ -4996,8 +4996,13 @@ leaves this line on stderr.
 
 STN-223  Function pointer parameters with the unit's targets  [allows]
 A parameter of a free function (not a member, not a template) of type
-pointer to function is allowed when its targets are known in the unit:
-every call of the function in the unit gives it the name of a function
+pointer to function is allowed when its targets are known in the unit.
+The function shall have internal linkage (static, or in an anonymous
+namespace), so that the unit holds all its calls; with external linkage
+another file may call it with another function, and the parameter is
+rejected with a hint to make it static (`'op' is a parameter of 'apply',
+which another file may call with other functions: make it static or put
+it in an anonymous namespace`). Every call of the function in the unit gives it the name of a function
 (`apply(half, x)`), a local function pointer (STN-203) or such a
 parameter of the caller passed on (`return apply(op, x);`), and the
 function is only called, never named otherwise (its address taken would
@@ -5007,11 +5012,9 @@ parameter is used as a local of STN-203: called, assigned the name of a
 function, passed to a std function that calls it before it returns
 (STN-79) or to such a parameter, or named by PORK_DEPENDS. Its signature
 has only value types (STN-203). Each target is a callee and shall be
-Stone. A call from another unit, which may give it another function, is
-not seen: the verdict holds for the targets it names (`assuming function
-pointer 'op' of 'apply' is 'half' or 'third'`), and a function name or a
-pointer as an argument of a function that another unit defines stays
-rejected (STN-79). A parameter that no call gives a function, or that is
+Stone. The verdict needs no assumption about the targets. A function name
+or a pointer as an argument of a function with external linkage, or of
+one that another unit defines, stays rejected (STN-79). A parameter that no call gives a function, or that is
 given null or anything else, is rejected with the reason (`parameter 'op'
 has type Fn: 'op' is given no function by a call in this unit
 (STN-223)`).
