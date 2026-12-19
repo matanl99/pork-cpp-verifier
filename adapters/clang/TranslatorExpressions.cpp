@@ -106,6 +106,75 @@ Text Translator::constant(const APValue& v, QualType t) {
 }
 
 // --- Uttryck --------------------------------------------------------------
+namespace {
+// The locals of a function body that hide a parameter or a local of an
+// enclosing scope, with a name of their own (varName).
+struct HidingWalk {
+  std::vector<std::vector<std::string>> scopes;
+  std::map<const VarDecl*, std::string>& out;
+  unsigned count = 0;
+
+  bool visible(llvm::StringRef n) const {
+    for (const auto& sc : scopes)
+      for (const auto& v : sc)
+        if (v == n) return true;
+    return false;
+  }
+  void declare(const VarDecl* vd) {
+    if (vd->getName().empty()) return;
+    if (vd->isLocalVarDecl() && visible(vd->getName()))
+      out[vd] = "pork_l" + std::to_string(count++) + "_" + vd->getName().str();
+    scopes.back().push_back(vd->getName().str());
+  }
+  void params(const FunctionDecl& fd) {
+    for (const ParmVarDecl* p : fd.parameters())
+      if (!p->getName().empty()) scopes.back().push_back(p->getName().str());
+  }
+  void walk(const Stmt* s) {
+    if (s == nullptr) return;
+    if (const auto* ds = dyn_cast<DeclStmt>(s)) {
+      for (const Decl* d : ds->decls())
+        if (const auto* vd = dyn_cast<VarDecl>(d)) {
+          walk(vd->getInit());
+          declare(vd);
+        }
+      return;
+    }
+    if (const auto* le = dyn_cast<LambdaExpr>(s)) {
+      for (const Expr* init : le->capture_inits()) walk(init);
+      scopes.emplace_back();
+      for (const LambdaCapture& cap : le->captures())
+        if (cap.capturesVariable())
+          if (const auto* vd = dyn_cast<VarDecl>(cap.getCapturedVar()); vd != nullptr && vd->isInitCapture())
+            scopes.back().push_back(vd->getName().str());
+      if (const CXXMethodDecl* op = le->getCallOperator()) params(*op);
+      walk(le->getBody());
+      scopes.pop_back();
+      return;
+    }
+    bool scope = isa<CompoundStmt, ForStmt, IfStmt, WhileStmt, SwitchStmt, CXXForRangeStmt, CXXCatchStmt>(s);
+    if (scope) scopes.emplace_back();
+    if (const auto* c = dyn_cast<CXXCatchStmt>(s); c != nullptr && c->getExceptionDecl() != nullptr)
+      declare(c->getExceptionDecl());
+    if (const auto* f = dyn_cast<CXXForRangeStmt>(s)) {
+      walk(f->getInit());
+      walk(f->getRangeInit());
+      declare(f->getLoopVariable());
+      walk(f->getBody());
+    } else {
+      for (const Stmt* k : s->children()) walk(k);
+    }
+    if (scope) scopes.pop_back();
+  }
+};
+}  // namespace
+
+void Translator::findHidingLocals(const FunctionDecl& fd, std::map<const VarDecl*, std::string>& out) {
+  HidingWalk w{{{}}, out};
+  w.params(fd);
+  w.walk(fd.getBody());
+}
+
 std::string Translator::varName(const VarDecl& vd, unsigned index) {
   std::string n = vd.getNameAsString();
   if (n.empty()) n = "pork_p" + std::to_string(index);
@@ -115,14 +184,29 @@ std::string Translator::varName(const VarDecl& vd, unsigned index) {
   // hides one (`double pork_cv = pork_cv;`) nor is declared twice.
   else if (n.starts_with("pork_") || n == "self")
     n = "pork_u_" + n;
-  // A local variable in an inner block with the name of a parameter hides
-  // it in C as in C++, also from the postcondition, invariant and unchanged
-  // checks written at a return there, which name the parameter: the local
-  // gets the prefix `pork_l_`.
-  if (vd.isLocalVarDecl())
-    if (const auto* fd = dyn_cast_or_null<FunctionDecl>(vd.getParentFunctionOrMethod()))
-      for (const ParmVarDecl* p : fd->parameters())
-        if (!p->getName().empty() && p->getName() == vd.getName()) return "pork_l_" + n;
+  // A local variable in an inner block with the name of a parameter or of
+  // an enclosing local hides it in C as in C++: from the postcondition,
+  // invariant and unchanged checks written at a return there, which name
+  // the parameters, and from the address of a captured variable passed at a
+  // lambda call there. Such a local gets its own name in C,
+  // `pork_l<k>_<name>`.
+  if (vd.isLocalVarDecl()) {
+    const DeclContext* dc = vd.getParentFunctionOrMethod();
+    const FunctionDecl* outer = nullptr;
+    while (const auto* fd = dyn_cast_or_null<FunctionDecl>(dc)) {
+      outer = fd;
+      const auto* md = dyn_cast<CXXMethodDecl>(fd);
+      if (md == nullptr || !md->getParent()->isLambda()) break;
+      dc = md->getParent()->getDeclContext();
+      while (dc != nullptr && !isa<FunctionDecl>(dc) && !dc->isFileContext()) dc = dc->getParent();
+    }
+    if (outer != nullptr) {
+      auto [it, fresh] = hidingLocals_.try_emplace(outer);
+      if (fresh) findHidingLocals(*outer, it->second);
+      if (auto h = it->second.find(&vd); h != it->second.end()) return h->second;
+    }
+    return n;
+  }
   // SLV-107: ett utvidgat parameterpaket (`T... t`) ger flera parametrar
   // med samma namn; i C får de sitt index.
   if (const auto* pv = dyn_cast<ParmVarDecl>(&vd); pv != nullptr && !n.starts_with("pork_p"))

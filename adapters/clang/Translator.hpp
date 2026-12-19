@@ -741,6 +741,10 @@ class Translator {
   Text floatLiteral(const llvm::APFloat& v, QualType t);
   Text constant(const APValue& v, QualType t);
   std::string varName(const VarDecl& vd, unsigned index = 0);
+  // varName: the locals of each function (the outermost one, for a lambda
+  // within it) that hide a parameter or an enclosing local, with their C name.
+  std::map<const FunctionDecl*, std::map<const VarDecl*, std::string>> hidingLocals_;
+  static void findHidingLocals(const FunctionDecl& fd, std::map<const VarDecl*, std::string>& out);
   // SLV-128: when parameters of one type have different size assumptions
   // (`std::span size <= 16` and `std::span size <= PTRDIFF_MAX / element
   // size`), each names its parameters: `std::span size <= 16 for 'src'`.
