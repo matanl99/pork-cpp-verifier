@@ -124,7 +124,10 @@ a}`): the object holds its own copy, so the argument is read, as by `const
 U&`; a member call on a local std::valarray, which owns its elements
 ([valarray.cons]: a write through it is one of the valarray), and on a
 local std::initializer_list, whose elements are const (`v.size()`,
-`v.sum()`: the result depends on v).
+`v.sum()`: the result depends on v); a comparison operator of std (==, !=, <, <=, >, >=, <=>) with
+iterator or view arguments (`v.begin() != v.end()`, `m.find(k) !=
+m.end()`), which compares them and writes through neither: the arguments
+are read.
 
 BRZ-4  Bronze is between Stone and Silver
 A Stone function whose requirements hold shall be reported as `bronze`

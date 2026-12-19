@@ -142,6 +142,22 @@ bool writesThis(const CXXMethodDecl& md) {
   return !md.isConst() || refLike(md.getASTContext().getCanonicalTagType(md.getParent()));
 }
 
+// An overloaded comparison operator declared in a system header.
+bool stdComparison(const FunctionDecl& f) {
+  switch (f.getOverloadedOperator()) {
+    case OO_EqualEqual:
+    case OO_ExclaimEqual:
+    case OO_Less:
+    case OO_LessEqual:
+    case OO_Greater:
+    case OO_GreaterEqual:
+    case OO_Spaceship:
+      return f.getASTContext().getSourceManager().isInSystemHeader(f.getLocation());
+    default:
+      return false;
+  }
+}
+
 // En fångad variabel som parameter i lambdakroppens graf.
 struct CaptureParam {
   const VarDecl* var;
@@ -2228,6 +2244,14 @@ class Builder {
       // function's own parameters): the argument is read, nothing is written.
       // A function pointer argument names a function: nothing is written
       // through it (BRZ-9).
+      // A comparison operator of std (==, !=, <, <=, >, >=, <=>) with two
+      // iterators or views compares them; it writes through neither
+      // ([iterator.requirements], [reverse.iter.cmp]): the arguments are read.
+      if (!t.isNull() && !writable && refLike(t) && stdComparison(*callee)) {
+        fc.args.push_back(eval(args[i]));
+        fc.refs.push_back("");
+        continue;
+      }
       // BRZ-12: a comparison or difference of standard iterators
       // (`s.end() != s.begin()`) only reads them.
       bool iteratorOperand = !t.isNull() && !writable && iteratorOperator(*callee) &&
