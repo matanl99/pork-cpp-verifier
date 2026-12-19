@@ -70,8 +70,18 @@ int with_rule() {
 
 // --- rejected where the callable is converted ----------------------------
 
+// Assigned, not returned: the std::function keeps it.
 // rules: STN-199
 // expect: not-stone: lambda converted to std::function that captures by reference, captures this or a type that is not a value type: the std::function keeps it (STN-199)
+int assigned(const int& x) {
+  std::function<int()> f;
+  f = [&x]() { return x; };
+  return f();
+}
+
+// A returned lambda that reads (STN-225) borrows the value parameter.
+// rules: STN-199, STN-225
+// expect: not-stone: loans: returns a loan of 'x', which does not outlive the function
 std::function<int()> dangling(int x) {
   return [&x]() { return x; };
 }

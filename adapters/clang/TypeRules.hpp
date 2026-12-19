@@ -275,16 +275,15 @@ class TypeRules {
     return op != nullptr && op->isConst();
   }
 
-  // STN-225: a closure that fd may return: written in fd, a borrowing
-  // closure whose captures by reference are all const (a call only reads
-  // through them), not generic, whose call operator returns a value type.
-  // The loan model follows the returned closure as an object with reference
-  // fields: it borrows what the captures refer to.
+  // STN-225: the shape of a closure that fd may return: written in fd, a
+  // borrowing closure, not generic, whose call operator returns a value
+  // type. Checker::readOnlyLambda adds that the body writes nothing it
+  // captures, so a call only reads through the captures. The loan model
+  // follows the returned closure as an object with reference fields: it
+  // borrows what the captures refer to.
   bool returnedClosure(const CXXRecordDecl& rd, const FunctionDecl* fd = nullptr) {
     if (!borrowingClosure(rd) || rd.isGenericLambda()) return false;
     if (fd != nullptr && !fd->Encloses(rd.getDeclContext())) return false;
-    for (const FieldDecl* f : rd.fields())
-      if (f->getType()->isReferenceType() && !f->getType().getNonReferenceType().isConstQualified()) return false;
     const CXXMethodDecl* op = rd.getLambdaCallOperator();
     if (op == nullptr || op->isExplicitObjectMemberFunction()) return false;
     QualType r = op->getReturnType();

@@ -78,8 +78,8 @@ int sized_after(int extra) {
 // Counter cases.
 
 // A reference capture of a local in a returned lambda dangles.
-// rules: STN-79
-// expect: not-stone: return type
+// rules: STN-79, STN-225
+// expect: not-stone: loans: returns a loan of 'n', which does not outlive the function
 auto dangling_adder() {
   int n = 3;
   return [&n](int x) { return x + n; };
@@ -118,8 +118,8 @@ F hand_back(F f) {
   return f;
 }
 
-// rules: STN-79
-// expect: not-stone: return type
+// rules: STN-79, STN-225
+// expect: not-stone: expression of type
 auto escaped() {
   int n = 0;
   return hand_back([&n](int y) { return n + y; });

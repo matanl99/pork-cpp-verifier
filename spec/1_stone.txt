@@ -3164,7 +3164,8 @@ assigned) only when it is
   templates; they are callees of that function.
 Another callable (a lambda that captures by reference or is mutable, an
 object that may borrow, a function pointer, a std::function of another
-signature) is rejected where it is converted (`lambda converted to
+signature) is rejected where it is converted, except as STN-200, STN-202
+and STN-225 allow (`lambda converted to
 std::function that captures by reference ... (STN-199)`; a mutable lambda
 `mutable lambda converted to std::function: its state would change through
 a const call operator (STN-199)`), and the loan model takes the
@@ -5027,25 +5028,32 @@ argument (STN-208).
 
 STN-225  Returned lambdas that read what they borrow  [allows]
 A function may return the closure of a lambda written in it (not in a
-lambda in it) when the lambda is not generic, has no explicit object
-parameter, captures no `this`, captures by copy only values, captures by
-reference only const objects (`[&x]` with `const int& x`), and its call
-operator returns void or a value type that borrows nothing:
-`auto add_one(const int& x) { return [&x] { return x + 1; }; }`. A call
-of the closure then only reads through its captures. The loan model
-follows the closure as an object with reference fields (STN-93): what it
-borrows shall outlive the function, as for STN-10 (`returns a loan of 'z',
-which does not outlive the function`), and the caller's local holds loans
-of the arguments (`auto f = add_one(y);` borrows y; `add_one(3)` borrows a
-temporary: `'f' borrows a temporary that is destroyed at the end of the
-full-expression`). Such a local shall be initialized by a call of a
+lambda in it), as the closure itself (`auto add_one(const int& x) {
+return [&x] { return x + 1; }; }`) or converted to the std::function it
+returns (`std::function<int()> boxed(const int& x) { return [&x] { return
+x; }; }`), when the lambda is not generic, has no explicit object
+parameter, captures no `this`, captures by copy only values and by
+reference only value types, its call operator returns void or a value type
+that borrows nothing, and its body writes nothing it captures (STN-154):
+a call of it only reads through its captures. A lambda that writes a
+capture is rejected (`returns a lambda that writes 'v', captured by
+reference: a returned lambda may only read what it captures`). The loan
+model follows the closure, and the std::function that holds it, as an
+object with reference fields (STN-93): what it borrows shall outlive the
+function, as for STN-10 (`returns a loan of 'z', which does not outlive
+the function`), and the caller's result holds loans of the arguments
+(`auto f = add_one(y);` borrows y; `add_one(3)` borrows a temporary: `'f'
+borrows a temporary that is destroyed at the end of the full-expression`),
+wherever it goes: copied, returned, stored or given to a task, as for any
+loan. A local of the closure type shall be initialized by a call of a
 function (`local variable 'f' of lambda type must be initialized with a
 lambda or with a call of a function that returns one`) and shall only be
-called; it is not copied, passed or returned. A closure that captures a
-non-const object by reference, `this`, or that would return a loan is
-rejected as before (`return type (lambda ...) (lambda closure type)`). A
-std::function that holds such a lambda stays rejected (STN-199). Silver
-does not translate it.
+called; it is not copied, passed or returned. A std::function result is a
+std::function as any other: its calls dispatch (STN-199), and the lambda
+is a target of its signature. A closure returned from another function
+than the one that writes the lambda, and one that captures `this`, are
+rejected as before (`return type (lambda ...) (lambda closure type)`).
+Silver does not translate either form.
 
 STN-227  push_back within a known capacity  [allows]
 A local std::vector (not static, not a reference, not a parameter) declared

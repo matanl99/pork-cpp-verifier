@@ -651,11 +651,30 @@ Reason Checker::copiedBy(const Expr* init) {
   return recordUserCode(*ce->getConstructor());
 }
 
+// STN-225: le's body is accepted and writes nothing it captures (STN-154's
+// written set): a call of it only reads through its captures.
+// The reason a returned lambda of the right shape is not read-only.
+std::string Checker::writtenCapture(const LambdaExpr& le) {
+  const LambdaBody& body = lambdaBody(*le.getCallOperator());
+  if (body.reason) return "in the lambda: " + *body.reason;
+  std::string name = body.written.empty() ? std::string("?") : (*body.written.begin())->getNameAsString();
+  return "returns a lambda that writes '" + name +
+         "', captured by reference: a returned lambda may only read what it captures (STN-225)";
+}
+
+bool Checker::readOnlyLambda(const LambdaExpr& le) {
+  const CXXMethodDecl* op = le.getCallOperator();
+  if (op == nullptr) return false;
+  const LambdaBody& body = lambdaBody(*op);
+  return !body.reason && body.written.empty();
+}
+
 // STN-225: le is the operand of a return statement of the function it is
 // written in (not of a lambda in it), and its closure may be returned.
-bool Checker::returnedLambda(const LambdaExpr& le) const {
+bool Checker::returnedLambda(const LambdaExpr& le, bool readOnly) {
   const FunctionDecl* fd = moveFunction_;
-  if (fd == nullptr || !types_.returnedClosure(*le.getLambdaClass(), fd)) return false;
+  if (fd == nullptr || !types_.returnedClosure(*le.getLambdaClass(), fd) || (readOnly && !readOnlyLambda(le)))
+    return false;
   if (le.getLambdaClass()->getDeclContext() != fd) return false;
   ASTContext& ctx = const_cast<ASTContext&>(types_.context());
   const Stmt* s = &le;
@@ -663,6 +682,33 @@ bool Checker::returnedLambda(const LambdaExpr& le) const {
     DynTypedNodeList ps = ctx.getParents(*s);
     if (ps.size() != 1) return false;
     if (const auto* r = ps[0].get<ReturnStmt>()) return r != nullptr;
+    const auto* up = ps[0].get<Expr>();
+    if (up == nullptr) return false;
+    if (const auto* ce = dyn_cast<CXXConstructExpr>(up);
+        ce != nullptr && !(ce->getNumArgs() == 1 && ce->getConstructor()->isCopyOrMoveConstructor()))
+      return false;
+    if (!isa<ImplicitCastExpr, MaterializeTemporaryExpr, CXXBindTemporaryExpr, CXXConstructExpr, ExprWithCleanups,
+             ParenExpr>(up))
+      return false;
+    s = up;
+  }
+}
+
+// STN-226: conv converts le, written in the function, to the
+// std::function the function returns, in a return statement; le reads what
+// it captures by reference (returnedClosure).
+bool Checker::returnedFunction(const Expr* conv, const LambdaExpr& le, bool readOnly) {
+  const FunctionDecl* fd = moveFunction_;
+  if (conv == nullptr || fd == nullptr || !TypeRules::stdFunction(fd->getReturnType())) return false;
+  if (le.getLambdaClass()->getDeclContext() != fd || !types_.returnedClosure(*le.getLambdaClass(), fd) ||
+      (readOnly && !readOnlyLambda(le)))
+    return false;
+  ASTContext& ctx = const_cast<ASTContext&>(types_.context());
+  const Stmt* s = conv;
+  for (;;) {
+    DynTypedNodeList ps = ctx.getParents(*s);
+    if (ps.size() != 1) return false;
+    if (ps[0].get<ReturnStmt>() != nullptr) return true;
     const auto* up = ps[0].get<Expr>();
     if (up == nullptr) return false;
     if (const auto* ce = dyn_cast<CXXConstructExpr>(up);
@@ -1158,7 +1204,9 @@ Reason Checker::lambdaArguments(const CallParts& c, std::vector<Use>& captured) 
     // call; only copies of values, and a call operator that changes none.
     if (inSystemHeader(*c.callee) && stdFunctionConversion(*c.callee) != nullptr &&
         !types_.valueClosure(*le->getLambdaClass()) &&
-        !(callbackConversions_.contains(c.call) && types_.borrowingClosure(*le->getLambdaClass()))) {
+        !(callbackConversions_.contains(c.call) && types_.borrowingClosure(*le->getLambdaClass())) &&
+        !(!variable && returnedFunction(c.call, *le))) {
+      if (!variable && returnedFunction(c.call, *le, false)) return writtenCapture(*le);
       // a mutable lambda has a reason of its own: its state would change
       // through the std::function's const call operator.
       if (le->isMutable())

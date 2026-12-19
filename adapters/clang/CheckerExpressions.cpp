@@ -240,6 +240,8 @@ Reason Checker::expr(const Expr* e) {
   // reads what it captures by reference. The loan model checks that what
   // it borrows outlives the function (STN-10); the body is checked as part
   // of the function (STN-125) and where it is called.
+  if (const auto* le = dyn_cast<LambdaExpr>(e); le != nullptr && !returnedLambda(*le) && returnedLambda(*le, false))
+    return writtenCapture(*le);
   if (const auto* le = dyn_cast<LambdaExpr>(e);
       le != nullptr && returnedLambda(*le)) {
     if (auto r = captures(*le)) return r;

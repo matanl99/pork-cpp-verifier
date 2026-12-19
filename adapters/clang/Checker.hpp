@@ -1072,8 +1072,11 @@ class Checker {
         // icke-const anrop vars resultat bara läses (objectMode)
   std::map<const VarDecl*, const LambdaExpr*> lambdas_;
   std::set<const VarDecl*> returnedClosures_;  // STN-225: locals that hold a returned closure
-  bool returnedLambda(const LambdaExpr& le) const;
+  bool returnedLambda(const LambdaExpr& le, bool readOnly = true);
+  std::string writtenCapture(const LambdaExpr& le);
+  bool readOnlyLambda(const LambdaExpr& le);
   bool closureFromCall(const Expr* e) const;
+  bool returnedFunction(const Expr* conv, const LambdaExpr& le, bool readOnly = true);
   // STN-203: local function pointers and the functions they may hold.
   std::map<const VarDecl*, std::vector<const FunctionDecl*>> functionPointers_;
 
