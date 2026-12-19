@@ -1840,6 +1840,131 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::rangePai
   return Iter{object, optionalHelper(*name) + "__bound(" + *o + ", " + *x + ", " + (second ? "1" : "0") + ")"};
 }
 
+// SLV-181: a std::reverse_iterator is the index of its base iterator
+// ([reverse.iterators]): rbegin() is end(), rend() is begin(), *r is the
+// element before the base, ++r moves the base back and --r forward. Only
+// what is translated here takes one: comparison with == and !=, *, ->, ++
+// and -- on a local, and a local initialized from rbegin(), rend() or
+// another; everything else with one is not translated yet. nullopt when e
+// is not a reverse iterator.
+std::optional<std::expected<Translator::Iter, std::string>> Translator::revIterOf(const Expr* e) {
+  if (!reverseIterType(e->getType())) return std::nullopt;
+  for (;;) {
+    e = strip(e);
+    if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(e)) {
+      e = m->getSubExpr();
+    } else if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(e)) {
+      e = b->getSubExpr();
+    } else if (const auto* ic = dyn_cast<ImplicitCastExpr>(e);
+               ic != nullptr && (ic->getCastKind() == CK_ConstructorConversion || ic->getCastKind() == CK_NoOp)) {
+      e = ic->getSubExpr();
+    } else if (const auto* ce = dyn_cast<CXXConstructExpr>(e);
+               ce != nullptr && ce->getNumArgs() == 1 && reverseIterType(ce->getArg(0)->getType())) {
+      e = ce->getArg(0);  // a copy, or reverse_iterator<iterator> to <const_iterator>
+    } else {
+      break;
+    }
+  }
+  if (const auto* dr = dyn_cast<DeclRefExpr>(e)) {
+    const auto* vd = dyn_cast<VarDecl>(dr->getDecl());
+    if (vd != nullptr && revIters_.contains(vd)) return Iter{revIters_.at(vd), varName(*vd)};
+    return fail("reverse iterator '" + dr->getDecl()->getNameAsString() + "' from outside the function (not translated yet)");
+  }
+  const auto* mc = dyn_cast<CXXMemberCallExpr>(e);
+  const CXXMethodDecl* md = mc != nullptr ? mc->getMethodDecl() : nullptr;
+  if (md == nullptr || mc->getNumArgs() != 0) return fail("reverse iterator expression (not translated yet)");
+  std::string member = memberName(*md);
+  bool first = member == "rbegin" || member == "crbegin";
+  if (!first && member != "rend" && member != "crend") return fail("reverse iterator expression (not translated yet)");
+  const Expr* object = mc->getImplicitObjectArgument();
+  if (!stablePath(object)) return fail("iterator into a container that is not a variable or field (not translated yet)");
+  auto o = expr(object);
+  if (!o) return std::unexpected(o.error());
+  if (sequenceSpec(md->getParent()) != nullptr && !forwardList(object->getType()))
+    return Iter{object, first ? "(" + *o + ").size" : std::string("0ul")};
+  if (const auto* as = assocSpec(ctx_.getCanonicalTagType(md->getParent())); as != nullptr && assocOrdered(*as)) {
+    if (first) return Iter{object, bound()};
+    auto name = cType(ctx_.getCanonicalTagType(as));
+    if (!name) return std::unexpected(name.error());
+    return Iter{object, optionalHelper(*name) + "__after(" + *o + ", " + bound() + ")"};
+  }
+  return fail("reverse iterator of this container (not translated yet)");
+}
+
+// *r: the element before the base; the base is not begin() (r != rend()).
+Text Translator::revDeref(const Expr* e) {
+  auto it = revIterOf(e);
+  if (!it) return fail("reverse iterator expression (not translated yet)");
+  if (!*it) return std::unexpected(it->error());
+  const Iter& r = **it;
+  TRY(o, expr(r.container));
+  std::string k = "pork_ri" + std::to_string(++loops_);
+  std::string msg = "precondition of 'std::reverse_iterator::operator*': it != rend()";
+  if (const auto* as = assocSpec(r.container->getType())) {
+    TRY(name, cType(ctx_.getCanonicalTagType(as)));
+    return "(*({ unsigned long " + k + " = " + optionalHelper(name) + "__before(" + o + ", " + r.index +
+           "); __CPROVER_assert(" + k + " < " + bound() + ", " + quoted(msg) + "); &" + o + ".data[" + k + " < " +
+           bound() + " ? " + k + " : 0]; }))";
+  }
+  return "(*({ unsigned long " + k + " = " + r.index + "; __CPROVER_assert(" + k + " > 0 && " + k + " <= " + o +
+         ".size, " + quoted(msg) + "); &" + o + ".data[" + k + " > 0 && " + k + " <= " + o + ".size ? " + k +
+         " - 1 : 0]; }))";
+}
+
+std::optional<Text> Translator::reverseCall(const CallExpr& c) {
+  bool involves = reverseIterType(c.getType());
+  for (const Expr* a : c.arguments()) involves = involves || reverseIterType(a->getType());
+  if (const auto* mc = dyn_cast<CXXMemberCallExpr>(&c))
+    involves = involves || reverseIterType(mc->getImplicitObjectArgument()->getType());
+  if (!involves) return std::nullopt;
+  const auto* oc = dyn_cast<CXXOperatorCallExpr>(&c);
+  OverloadedOperatorKind op = oc != nullptr ? oc->getOperator() : OO_None;
+  const std::string no = "std::reverse_iterator: this operation (not translated yet)";
+  if ((op == OO_EqualEqual || op == OO_ExclaimEqual) && c.getNumArgs() == 2) {
+    auto a = revIterOf(c.getArg(0));
+    auto b = revIterOf(c.getArg(1));
+    if (!a || !b) return Text(fail(no));
+    if (!*a) return Text(std::unexpected(a->error()));
+    if (!*b) return Text(std::unexpected(b->error()));
+    TRY(ca, expr((*a)->container));
+    TRY(cb, expr((*b)->container));
+    if (ca != cb) return Text(fail("comparison of reverse iterators into different containers"));
+    return Text("(" + (*a)->index + (op == OO_EqualEqual ? " == " : " != ") + (*b)->index + ")");
+  }
+  if (op == OO_Star && c.getNumArgs() == 1) return revDeref(c.getArg(0));
+  if ((op == OO_PlusPlus || op == OO_MinusMinus) && (c.getNumArgs() == 1 || c.getNumArgs() == 2)) {
+    const auto* dr = dyn_cast<DeclRefExpr>(strip(c.getArg(0)));
+    const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+    if (vd == nullptr || !revIters_.contains(vd))
+      return Text(fail("change of a reverse iterator that is not a local variable (not translated yet)"));
+    const Expr* container = revIters_.at(vd);
+    TRY(o, expr(container));
+    std::string n = varName(*vd);
+    const bool inc = op == OO_PlusPlus;
+    std::string msg = std::string("precondition of 'std::reverse_iterator::") + (inc ? "operator++" : "operator--") +
+                      "': " + (inc ? "it != rend()" : "it != rbegin()");
+    std::string step;
+    if (const auto* as = assocSpec(container->getType())) {
+      TRY(name, cType(ctx_.getCanonicalTagType(as)));
+      std::string h = optionalHelper(name);
+      // ++r: the base moves to the key before it; --r: after it.
+      step = inc ? "__CPROVER_assert(" + h + "__before(" + o + ", " + n + ") < " + bound() + ", " + quoted(msg) +
+                       "); " + n + " = " + h + "__before(" + o + ", " + n + ")"
+                 : "__CPROVER_assert(" + n + " < " + bound() + ", " + quoted(msg) + "); " + n + " = " + h +
+                       "__after(" + o + ", " + n + ")";
+    } else {
+      step = inc ? "__CPROVER_assert(" + n + " > 0, " + quoted(msg) + "); " + n + " = " + n + " - 1"
+                 : "__CPROVER_assert(" + n + " < " + o + ".size, " + quoted(msg) + "); " + n + " = " + n + " + 1";
+    }
+    if (c.getNumArgs() == 2) {  // r++: the old value
+      std::string k = "pork_ro" + std::to_string(++loops_);
+      return Text("({ unsigned long " + k + " = " + n + "; " + step + "; " + k + "; })");
+    }
+    return Text("({ " + step + "; " + n + "; })");
+  }
+  return Text(fail(no));
+}
+
 // begin/end/find/erase(it) som iteratorer (SLV-58).
 std::optional<std::expected<Translator::Iter, std::string>> Translator::assocIter(const CXXMemberCallExpr& mc, const CXXMethodDecl& md,
                                                           const Expr* object) {
@@ -2238,6 +2363,7 @@ std::optional<Text> Translator::scanCall(const CallExpr& c) {
 // std::distance, och de som ger en iterator (iterStep). Allt annat med en
 // iterator översätts inte än.
 std::optional<Text> Translator::iteratorCall(const CallExpr& c) {
+  if (auto r = reverseCall(c)) return *r;  // SLV-181
   if (auto r = scanCall(c)) return *r;
   bool involves = iterSpec(c.getType()) != nullptr;
   for (const Expr* a : c.arguments()) involves = involves || iterSpec(a->getType()) != nullptr;

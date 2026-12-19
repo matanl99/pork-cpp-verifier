@@ -1257,6 +1257,11 @@ class Translator {
   // SLV-180: `auto r = m.equal_range(k)`: the container of r.first and r.second.
   std::map<const VarDecl*, const Expr*> rangePairs_;
   std::optional<std::expected<Iter, std::string>> rangePairIter(const Expr* e);
+  // SLV-181: local reverse iterators: the index of their base iterator.
+  std::map<const VarDecl*, const Expr*> revIters_;
+  std::optional<std::expected<Iter, std::string>> revIterOf(const Expr* e);
+  Text revDeref(const Expr* e);
+  std::optional<Text> reverseCall(const CallExpr& c);
   // SLV-134: std::array iterator variable -> the array and its N
   std::map<const VarDecl*, std::pair<const Expr*, std::uint64_t>> arrayIters_;
 

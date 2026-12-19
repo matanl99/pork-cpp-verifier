@@ -235,6 +235,14 @@ bool assocIterType(QualType t) {
   return n == "std::_Rb_tree_iterator" || n == "std::_Rb_tree_const_iterator" ||
          n == "std::__detail::_Node_iterator" || n == "std::__detail::_Node_const_iterator";
 }
+bool reverseIterType(QualType t) {
+  const auto* spec =
+      dyn_cast_or_null<ClassTemplateSpecializationDecl>(t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
+  if (spec == nullptr || spec->getSpecializedTemplate()->getQualifiedNameAsString() != "std::reverse_iterator" ||
+      spec->getTemplateArgs().size() != 1 || spec->getTemplateArgs()[0].getKind() != TemplateArgument::Type)
+    return false;
+  return iterSpec(spec->getTemplateArgs()[0].getAsType()) != nullptr;
+}
 const ClassTemplateSpecializationDecl* iterSpec(QualType t) {
   if (assocIterType(t))
     return dyn_cast<ClassTemplateSpecializationDecl>(t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());

@@ -1031,6 +1031,12 @@ Text Translator::local(const VarDecl& vd) {
              name + "__key, 0);\nunsigned long " + name + "__second = " + h + "__bound(" + o + ", " + name +
              "__key, 1);\n";
     }
+  if (reverseIterType(vd.getType()) && !vd.getType()->isReferenceType()) {  // SLV-181: the base's index
+    auto it = revIterOf(init);
+    if (!it || !*it) return std::unexpected(it ? it->error() : std::string("reverse iterator (not translated yet)"));
+    revIters_[&vd] = (*it)->container;
+    return "unsigned long " + name + " = " + (*it)->index + ";\n";
+  }
   if (iterSpec(vd.getType()) != nullptr) {  // SLV-48: ett index
     auto it = iterOf(init);
     if (!it) return std::unexpected(it.error());

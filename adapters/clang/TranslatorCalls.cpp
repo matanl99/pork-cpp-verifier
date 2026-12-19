@@ -66,6 +66,10 @@ Text Translator::member(const MemberExpr& m) {
       TRY(d, iterDeref(oc->getArg(0)));
       return d + "." + name;
     }
+    if (oc != nullptr && oc->getOperator() == OO_Arrow && reverseIterType(oc->getArg(0)->getType())) {  // SLV-181
+      TRY(d, revDeref(oc->getArg(0)));
+      return d + "." + name;
+    }
     if (oc != nullptr && oc->getOperator() == OO_Arrow && indirectSpec(oc->getArg(0)->getType()) != nullptr) {
       if (!isPath(oc->getArg(0))) return fail("std::indirect::operator-> on a temporary");
       TRY(o, expr(oc->getArg(0)));

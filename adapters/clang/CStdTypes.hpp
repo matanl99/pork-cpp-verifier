@@ -52,6 +52,8 @@ bool assocOrdered(const ClassTemplateSpecializationDecl& spec);
 bool assocMulti(const ClassTemplateSpecializationDecl& spec);
 bool assocIsMap(const ClassTemplateSpecializationDecl& spec);
 bool assocIterType(QualType t);
+// std::reverse_iterator<It> over an iterator of iterSpec (SLV-181).
+bool reverseIterType(QualType t);
 const ClassTemplateSpecializationDecl* iterSpec(QualType t);
 const Expr* withoutBaseCasts(const Expr* e);
 bool stablePath(const Expr* e);

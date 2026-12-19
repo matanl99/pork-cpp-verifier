@@ -2971,3 +2971,16 @@ its first and second directly (`m.equal_range(k).first`), or a local
 k evaluated once. They compare, step and are dereferenced as the other
 iterators of the container (SLV-58). On an unordered container,
 equal_range is not translated yet.
+
+SLV-181  Reverse iterators
+A std::reverse_iterator over an iterator of a std::vector, std::deque,
+std::list, std::basic_string or an ordered associative container (SLV-58)
+that is a variable or field shall be its base iterator ([reverse.iterators]):
+rbegin() and crbegin() are end(), rend() and crend() are begin(); `*r` and
+`r->m` are the element before the base, and require r != rend()
+(`precondition of 'std::reverse_iterator::operator*': it != rend()`);
+`++r` moves the base back (r != rend()) and `--r` forward (r != rbegin()),
+on a local reverse iterator; == and != compare the bases of two into the
+same container. A local reverse iterator is initialized from rbegin(),
+rend() or another. Any other use of a reverse iterator (an algorithm,
+base(), +=, a parameter, std::rbegin) is not translated yet.
