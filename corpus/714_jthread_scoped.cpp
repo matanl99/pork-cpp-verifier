@@ -194,8 +194,8 @@ void shares_a_global() {
   std::jthread t(touch_counter);
 }
 
-// rules: STN-206, STN-190
-// expect: not-stone: starts a std::jthread with a lambda that captures by reference
+// rules: STN-206, STN-190, STN-209
+// expect: stone: assuming
 int captures_by_reference() {
   int a = 0;
   {

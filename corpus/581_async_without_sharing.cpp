@@ -124,15 +124,15 @@ void shared_ref(std::vector<int>& a) {
 // rules: STN-190, STN-192
 // expect: stone: assuming std::async, std::cref
 long shared_cref(const std::vector<int>& a) { return std::async(total_ref, std::cref(a)).get(); }
-// rules: STN-190
-// expect: not-stone: calls std::async with a lambda that captures by reference
+// rules: STN-190, STN-209
+// expect: stone: assuming std::async
 long capture_ref() {
   long t = 0;
   auto f = std::async(std::launch::async, [&t] { return t + 1; });
   return f.get();
 }
 // rules: STN-190
-// expect: not-stone: calls std::async with a lambda that captures by reference
+// expect: not-stone: calls std::async with a mutable lambda: the task would share its state (STN-190)
 long mutable_lambda(int k) {
   auto f = std::async([k]() mutable { return ++k; });
   return f.get();

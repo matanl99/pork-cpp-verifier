@@ -440,6 +440,7 @@ Reason Checker::asyncCall(const Expr& call, const std::vector<const Expr*>& args
   }
   if (i >= args.size()) return std::string("std::async without a function (STN-190)");
   const Expr* f = args[i];
+  bool refCaptures = false;            // STN-209: a lambda that captures by reference
   std::string who;                     // the callable, as messages name it
   std::vector<QualType> copied;        // types whose special members run in the task's thread
   // F&& binds a function lvalue without decay: `std::async(sum, v)`.
@@ -458,19 +459,49 @@ Reason Checker::asyncCall(const Expr& call, const std::vector<const Expr*>& args
     if (!named->getReturnType()->isVoidType()) copied.push_back(named->getReturnType().getNonReferenceType());
   } else if (const LambdaExpr* le = lambdaArgument(f)) {
     const CXXRecordDecl* cls = le->getLambdaClass();
-    if (!types_.valueClosure(*cls))
-      return std::string(via + " with a lambda that captures by reference, captures this or a type "
-                         "that is not a value type, or is mutable: the task would share it (STN-190)");
-    for (const FieldDecl* fd : cls->fields())
+    // STN-209: a capture by reference of a local variable of a value type
+    // that borrows nothing lends the task that variable, as std::ref or
+    // std::cref would (the loan model: to write when the lambda writes a
+    // capture). this, a capture by reference of anything else, an init
+    // capture by reference and a mutable lambda stay rejected.
+    for (const LambdaCapture& cap : le->captures()) {
+      if (cap.capturesThis() || cap.capturesVLAType() || !cap.capturesVariable())
+        return std::string(via + " with a lambda that captures this: the task would share *this (STN-190)");
+      if (cap.getCaptureKind() != LCK_ByRef) continue;
+      const auto* vd = dyn_cast<VarDecl>(cap.getCapturedVar());
+      if (vd == nullptr || vd->isInitCapture() || !vd->hasLocalStorage())
+        return via + " with a lambda that captures '" + cap.getCapturedVar()->getNameAsString() +
+               "' by reference, which is not a local variable (STN-209)";
+      QualType target = vd->getType().getNonReferenceType();
+      if (auto w = types_.whyNotValue(target.getUnqualifiedType()); w || types_.borrows(target))
+        return via + " with a lambda that captures '" + vd->getNameAsString() + "' by reference, which lends the task a " +
+               types_.typeName(target) + ", which is not a value type that borrows nothing" + w.value_or("") +
+               " (STN-209)";
+      refCaptures = true;
+    }
+    taskLambdas_.insert(le);
+    const CXXMethodDecl* callOp = cls->getLambdaCallOperator();
+    if (callOp == nullptr || !callOp->isConst())
+      return std::string(via + " with a mutable lambda: the task would share its state (STN-190)");
+    for (const FieldDecl* fd : cls->fields()) {
+      if (fd->getType()->isReferenceType()) continue;  // a capture by reference, above
+      if (auto w = types_.whyNotValue(fd->getType()))
+        return via + " with a lambda that captures a " + types_.typeName(fd->getType()) +
+               ", which is not a value type" + *w + ": the task would share it (STN-190)";
       if (types_.borrows(fd->getType()))
         return via + " with a lambda that captures a " + types_.typeName(fd->getType()) +
                ", which borrows: the task would share what it borrows (STN-190)";
+    }
+    if (refCaptures && !waited())
+      return via + " with a lambda that captures by reference, which lends the task what it captures: only a "
+             "local std::future initialized by the call, or get() or wait() on the call, may hold the task (STN-209)";
     std::string shown = "'lambda at line " +
                         std::to_string(cls->getASTContext().getSourceManager().getPresumedLineNumber(cls->getLocation())) + "'";
     who = shown;
     // The closure is moved into the shared state and destroyed in the
-    // task's thread, with every capture.
-    for (const FieldDecl* fd : cls->fields()) copied.push_back(fd->getType());
+    // task's thread, with every capture (a reference has no destructor).
+    for (const FieldDecl* fd : cls->fields())
+      if (!fd->getType()->isReferenceType()) copied.push_back(fd->getType());
     std::vector<const CXXMethodDecl*> ops;
     if (const FunctionTemplateDecl* tmpl = cls->getDependentLambdaCallOperator()) {
       for (const FunctionDecl* s : tmpl->specializations())
@@ -516,6 +547,9 @@ Reason Checker::asyncCall(const Expr& call, const std::vector<const Expr*>& args
   // argument borrows.
   bool writes = false;
   for (unsigned j = i + 1; j < args.size(); ++j) writes = writes || mutableSpan(args[j]->getType());
+  if (writes && refCaptures)
+    return via + " with a lambda that captures by reference beside a part of an array that the task may write: "
+           "only that part may be borrowed (STN-205)";
   for (unsigned j = i + 1; j < args.size(); ++j) {
     const Expr* a = args[j];
     QualType at = a->getType().getNonReferenceType().getUnqualifiedType();

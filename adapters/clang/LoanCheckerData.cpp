@@ -1363,10 +1363,14 @@ const CallExpr* LoanChecker::asyncInit(const Expr* init) {
 // a temporary would end with the full-expression, while the task reads it.
 void LoanChecker::futureInit(const VarDecl* vd, const std::vector<const Expr*>& args, const Stmt* at, State& s) {
   std::vector<PlaceRef> refs = asyncLoans(args, s);
-  for (const Expr* a : args)
-    if (const CXXRecordDecl* rd = a->getType().getNonReferenceType()->getAsCXXRecordDecl();
-        rd != nullptr && rd->getQualifiedNameAsString() == "std::reference_wrapper")
-      refFutures_.insert(vd);
+  for (const Expr* a : args) {
+    const CXXRecordDecl* rd = a->getType().getNonReferenceType()->getAsCXXRecordDecl();
+    if (rd == nullptr) continue;
+    if (rd->getQualifiedNameAsString() == "std::reference_wrapper") refFutures_.insert(vd);
+    if (rd->isLambda())
+      for (const LambdaCapture& c : rd->captures())
+        if (c.capturesVariable() && c.getCaptureKind() == LCK_ByRef) lambdaFutures_.insert(vd);
+  }
   if (refs.empty()) {
     s.erase(vd);
     return;
@@ -1395,8 +1399,7 @@ void LoanChecker::futureInit(const VarDecl* vd, const std::vector<const Expr*>& 
   // STN-208: the task's function gets each argument as its own parameter,
   // inside std where the aliasing rule at a call (G3) does not look: a loan
   // to write shall not overlap another argument's loan.
-  std::vector<std::vector<PlaceRef>> perArg;
-  for (const Expr* a : args) perArg.push_back(asyncLoans({a}, s));
+  std::vector<std::vector<PlaceRef>> perArg = taskParameters(args, s);
   for (std::size_t i = 0; i < perArg.size(); ++i)
     for (std::size_t j = i + 1; j < perArg.size(); ++j)
       for (const PlaceRef& x : perArg[i])

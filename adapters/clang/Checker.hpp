@@ -676,6 +676,7 @@ class Checker {
   Reason narrowStdContract(const FunctionDecl& callee);
 
   // In CheckerCalls.cpp: std::async, callees, user code, call parts, moves, ownership transfer.
+  bool taskLambda(const Expr* e) const;
   Reason asyncCall(const Expr& call, const std::vector<const Expr*>& args, bool jthread,
                    std::vector<std::pair<const FunctionDecl*, std::string>>& tasks);
   static bool isJthread(QualType t);
@@ -891,7 +892,8 @@ class Checker {
   std::vector<ArrayPart> arrayParts_;  // STN-205: the parts given to tasks so far
   std::string taskVia_ = "calls std::async";  // how messages name the call that starts a task
   const CXXConstructExpr* jthreadInit_ = nullptr;  // STN-206: the constructor being checked
-  std::set<const VarDecl*> jthreadLocals_;          // STN-206: the locals jthreadLocal allowed
+  std::set<const VarDecl*> jthreadLocals_;
+  std::set<const LambdaExpr*> taskLambdas_;  // STN-209: lambdas asyncCall allowed as a task          // STN-206: the locals jthreadLocal allowed
   std::map<const CXXRecordDecl*, Reason> queueChecked_;  // STN-207
 
          // view temporaries viewArguments accepted

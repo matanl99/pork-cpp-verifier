@@ -82,8 +82,8 @@ void copy_capture() {
     t.join();
 }
 
-// rules: STN-79, STN-190
-// expect: not-stone: calls std::async with a lambda that captures by reference
+// rules: STN-79, STN-190, STN-209
+// expect: stone: assuming std::async
 int async_ref() {
     int n = 0;
     auto f = std::async(std::launch::async, [&n] { return n; });

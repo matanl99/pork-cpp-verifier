@@ -31,6 +31,19 @@ Reason Checker::singularIterator(const CXXConstructExpr& ce) {
          "([iterator.requirements.general]/7, STN-89)";
 }
 
+// STN-209: a lambda that asyncCall allowed as a task, also as the
+// temporary that std::async or a std::jthread's constructor binds.
+bool Checker::taskLambda(const Expr* e) const {
+  for (;;) {
+    e = e->IgnoreImplicit();
+    if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(e)) e = m->getSubExpr();
+    else if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(e)) e = b->getSubExpr();
+    else break;
+  }
+  const auto* le = dyn_cast<LambdaExpr>(e);
+  return le != nullptr && taskLambdas_.contains(le);
+}
+
 Reason Checker::expr(const Expr* e) {
   if (e != nullptr)
     if (auto pe = portElement(e); pe && types_.isPortArray(pe->field->getType())) {
@@ -210,6 +223,18 @@ Reason Checker::expr(const Expr* e) {
         if (auto r = expr(init)) return r;
     return std::nullopt;
   }
+  // STN-209: a lambda that asyncCall allowed as a task: what it copies is
+  // read here; what it captures by reference the loan model lends.
+  if (const auto* le = dyn_cast<LambdaExpr>(e); le != nullptr && taskLambdas_.contains(le)) {
+    auto init = le->capture_init_begin();
+    for (const LambdaCapture& c : le->captures()) {
+      const Expr* i = init != le->capture_init_end() ? *init : nullptr;
+      ++init;
+      if (i != nullptr && c.getCaptureKind() == LCK_ByCopy)
+        if (auto r = expr(i)) return r;
+    }
+    return std::nullopt;
+  }
   if (const Expr* value = oldValue(e)) return oldReason(value);  // SLV-51
   if (const auto* dr = dyn_cast<DeclRefExpr>(e)) {
     if (const auto* vd = dyn_cast<VarDecl>(dr->getDecl()); vd != nullptr && functionLocals_.contains(vd))
@@ -271,7 +296,7 @@ Reason Checker::expr(const Expr* e) {
       // jthreadLocal allows.
       !(isJthread(e->getType()) && isa<DeclRefExpr>(e->IgnoreParenImpCasts()) &&
         jthreadLocals_.contains(dyn_cast<VarDecl>(cast<DeclRefExpr>(e->IgnoreParenImpCasts())->getDecl()))) &&
-      !e->getType()->isNullPtrType()) {
+      !e->getType()->isNullPtrType() && !taskLambda(e)) {
     // STN-190: say why a std::future is not allowed (its result type).
     if (TypeRules::isFutureType(e->getType()))
       if (auto w = types_.whyNotValue(e->getType()); w && !w->empty())

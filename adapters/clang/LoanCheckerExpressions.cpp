@@ -1045,7 +1045,55 @@ std::set<const Expr*> LoanChecker::copiedIntoMadeObject(const CallExpr* c, const
 // const) borrows, and only to read it (LocalCheck): shared loans.
 std::vector<PlaceRef> LoanChecker::asyncLoans(const std::vector<const Expr*>& args, const State& s) {
   std::vector<PlaceRef> out;
+  for (const std::vector<PlaceRef>& p : taskParameters(args, s)) out.insert(out.end(), p.begin(), p.end());
+  return out;
+}
+
+// The loans of a task, one list per parameter of its function: an
+// argument, or a capture by reference of a lambda (STN-209), which the
+// lambda's body sees as a reference of its own.
+std::vector<std::vector<PlaceRef>> LoanChecker::taskParameters(const std::vector<const Expr*>& args,
+                                                               const State& s) {
+  std::vector<std::vector<PlaceRef>> params;
   for (const Expr* a : args) {
+    // STN-209: a lambda that captures by reference lends the task each
+    // variable it captures so: to write when the lambda writes a capture
+    // (lambdaWritesCaptures, for every capture alike) and the variable is
+    // not const, to read otherwise.
+    const Expr* e = a;
+    for (;;) {
+      e = e->IgnoreImplicit();
+      if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(e)) e = m->getSubExpr();
+      else if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(e)) e = b->getSubExpr();
+      else if (const auto* ce = dyn_cast<CXXConstructExpr>(e);
+               ce != nullptr && ce->getNumArgs() == 1 && ce->getConstructor()->isCopyOrMoveConstructor())
+        e = ce->getArg(0);
+      else break;
+    }
+    if (const auto* le = dyn_cast<LambdaExpr>(e)) {
+      const bool writes = lambdaWritesCaptures(*le->getLambdaClass());
+      auto init = le->capture_init_begin();
+      for (const LambdaCapture& c : le->captures()) {
+        const Expr* i = init != le->capture_init_end() ? *init : nullptr;
+        ++init;
+        if (i == nullptr) continue;
+        std::vector<PlaceRef> p;
+        if (c.getCaptureKind() == LCK_ByRef) {
+          for (PlaceRef r : places(i, s)) {
+            r.exclusive = writes && !i->getType().isConstQualified();
+            p.push_back(std::move(r));
+          }
+        } else if (types_.loanBearing(i->getType().getNonReferenceType())) {
+          for (PlaceRef r : values(i, s)) {
+            r.exclusive = false;
+            p.push_back(std::move(r));
+          }
+        }
+        params.push_back(std::move(p));
+      }
+      continue;
+    }
+    std::vector<PlaceRef> out;
     if (!types_.loanBearing(a->getType().getNonReferenceType())) continue;
     // STN-205: a std::span<T>, T not const, lends the task its part to write.
     const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
@@ -1061,8 +1109,9 @@ std::vector<PlaceRef> LoanChecker::asyncLoans(const std::vector<const Expr*>& ar
       r.exclusive = writes;
       out.push_back(std::move(r));
     }
+    params.push_back(std::move(out));
   }
-  return out;
+  return params;
 }
 
 // STN-205: while the task of a local future may write what it borrows, the
@@ -1126,6 +1175,7 @@ void LoanChecker::futureWrites(const Expr& d, const State& s) {
                               text(loans_[id].place) + "' (" +
                               (v->getType()->getAsCXXRecordDecl()->getName() == "jthread" ? "STN-206"
                                : refFutures_.contains(v)                               ? "STN-208"
+                               : lambdaFutures_.contains(v)                            ? "STN-209"
                                                                                        : "STN-205") + ")");
     }
   }

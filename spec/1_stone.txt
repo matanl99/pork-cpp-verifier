@@ -3714,8 +3714,9 @@ calling thread ([futures.async]/3.1: f and the arguments are copied in the
 calling thread before the task starts, whatever the policy):
 (a) f is the name of a function of the program (not a member function) or a
     lambda expression whose captures are all copies of value types that
-    borrow nothing, with a const call operator (not mutable) and no default
-    argument (it is evaluated in the task's thread). Any other
+    borrow nothing (or by reference as STN-209 allows), with a const call
+    operator (not mutable) and no default argument (it is evaluated in the
+    task's thread). Any other
     callable is rejected (`calls std::async with something other than the
     name of a function or a lambda expression`);
 (b) every argument after f is a value type that borrows nothing: no
@@ -3996,6 +3997,27 @@ same object`).
 std::ref is not in the built-in trust list: it is trusted only when every
 std::ref call in the full-expression is an argument of a std::async call or
 of a std::jthread's constructor.
+
+STN-209  Lambdas that capture by reference for a task  [allows]
+The lambda expression of STN-190 (a), for a std::async call or a
+std::jthread (STN-206), may also capture by reference a local variable or
+parameter (not an init capture) of a value type that borrows nothing
+(`captures 'v' by reference, which lends the task a T, which is not a value
+type that borrows nothing`). Each capture lends the task that variable as
+std::ref (STN-208) or std::cref (STN-192) would: to write when the lambda
+writes anything it captures by reference, directly or through a call, and
+the variable is not const; to read otherwise. The call shall initialize a
+local std::future or be waited for right away, as for STN-208. The loans
+follow STN-205 and STN-208: the function uses nothing the task may write
+(`uses 'a' while the task of 'f' may write 'a'`), writes nothing the task
+may read (`changes 'a' while the task of 'f' may read 'a'`), and the task
+changes what it may write when it starts; two captures are two parameters
+of the task's function for the overlap of STN-208. A lambda that captures
+this, a mutable lambda (`a mutable lambda: the task would share its state`)
+and a capture by reference beside a part of an array (STN-205) stay
+rejected. A capture of a local reference, or a capture by reference that
+the lambda writes of a parameter, is rejected by STN-154 as for other
+lambda arguments.
 
 STN-170  Formatted output  [allows]
 std::format, std::print and std::println are trusted (STN-24, the built-in
