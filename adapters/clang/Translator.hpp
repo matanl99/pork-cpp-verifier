@@ -21,6 +21,7 @@
 #include "TemplateArgs.hpp"
 #include "LocalCheck.hpp"
 #include "Span.hpp"
+#include "StdFunctionLocals.hpp"
 #include "StdOutput.hpp"
 #include "StringLiteralArg.hpp"
 #include "VectorBool.hpp"
@@ -1144,19 +1145,9 @@ class Translator {
   // among the functions it is given.
   std::map<const VarDecl*, std::vector<const FunctionDecl*>> fnPointers_;
   // SLV-174: local std::function values, by group of locals a copy joins.
-  struct FunctionTarget {
-    const FunctionDecl* fn = nullptr;
-    const LambdaExpr* lambda = nullptr;
-  };
-  struct FunctionGroup {
-    std::vector<FunctionTarget> targets;
-    std::string reason;  // why the group is not translated
-  };
-  struct FunctionSource {
-    const FunctionDecl* fn = nullptr;
-    const LambdaExpr* lambda = nullptr;
-    const VarDecl* copy = nullptr;
-  };
+  using FunctionTarget = pork::StdFunctionTarget;
+  using FunctionGroup = pork::StdFunctionGroup;
+  using FunctionSource = pork::StdFunctionSource;
   std::map<const VarDecl*, std::shared_ptr<FunctionGroup>> stdFunctions_;
   bool stdFunctionsScanned_ = false;
   void scanStdFunctions();

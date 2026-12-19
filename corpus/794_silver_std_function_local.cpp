@@ -44,6 +44,7 @@ int picked(int x, bool flag) {
 // rules: SLV-174
 // expect: silver: assuming
 int later_wins(int x) {
+    // expect-warning: the initialisation of 'op' has no effect
     std::function<int(int)> op = half;
     op = third;
     int y = op(x);
@@ -54,6 +55,7 @@ int later_wins(int x) {
 // rules: SLV-174
 // expect: stone: not silver: assertion 'y == x / 2'
 int old_target_assumed(int x) {
+    // expect-warning: the initialisation of 'op' has no effect
     std::function<int(int)> op = half;
     op = third;
     int y = op(x);
@@ -80,6 +82,7 @@ int lambda_like_function(int x) {
 int copied_factor(int n, int factor) {
     PORK_PRE(n >= 0 && n <= 100 && factor >= 1 && factor <= 10);
     std::function<int(int)> op = [factor](int k) { return k * factor; };
+    // expect-warning: the assignment to 'factor' has no effect
     factor = 0;
     auto copy = op;
     int y = copy(n);
@@ -94,6 +97,7 @@ int copied_factor(int n, int factor) {
 int copied_factor_changed(int n, int factor) {
     PORK_PRE(n >= 1 && n <= 100 && factor >= 1 && factor <= 10);
     std::function<int(int)> op = [factor](int k) { return k * factor; };
+    // expect-warning: the assignment to 'factor' has no effect
     factor = 0;
     int y = op(n);
     assert(y == 0);
@@ -115,6 +119,7 @@ int referenced_factor_changed(int n, int factor) {
 // rules: SLV-174
 // expect: stone: not silver: call of an empty std::function (throws std::bad_function_call)
 int empty_call(int x) {
+    // expect-warning: the initialisation of 'op' has no effect
     std::function<int(int)> op;
     return op(x);
 }

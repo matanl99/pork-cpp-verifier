@@ -1,7 +1,7 @@
 // SLV-174: a local std::function whose values are all seen in the function.
 #include "Translator.hpp"
 #include "FunctionPointer.hpp"
-#include "StdFunction.hpp"
+#include "StdFunctionLocals.hpp"
 
 using namespace clang;
 
@@ -9,223 +9,39 @@ namespace pork::ctranslate {
 
 namespace {
 
-const Expr* peelTemporary(const Expr* e) {
-  for (;;) {
-    e = e->IgnoreImplicit();
-    if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(e)) e = m->getSubExpr();
-    else if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(e)) e = b->getSubExpr();
-    else if (const auto* w = dyn_cast<ExprWithCleanups>(e)) e = w->getSubExpr();
-    else if (const auto* p = dyn_cast<ParenExpr>(e)) e = p->getSubExpr();
-    else return e;
-  }
-}
-
-bool stdFunctionLocalVar(const VarDecl& vd) {
-  return vd.hasLocalStorage() && !isa<ParmVarDecl>(vd) && !vd.getType()->isReferenceType() &&
-         stdFunctionClass(vd.getType()->getAsCXXRecordDecl()) != nullptr;
-}
-
 const DeclRefExpr* declRefOf(const Expr* e) {
   if (e == nullptr) return nullptr;
   return dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts());
 }
 
-// The operator() of std::function<Sig> for the type of v.
-const CXXMethodDecl* signatureOf(const VarDecl& v) {
-  const auto* rd = stdFunctionClass(v.getType()->getAsCXXRecordDecl());
-  return rd != nullptr ? stdFunctionCallOperator(*rd) : nullptr;
-}
-
-// The value types of a call operator's signature: each parameter by value,
-// the same as the std::function's.
-std::optional<std::string> sameSignature(const FunctionDecl& f, const CXXMethodDecl& sig, const std::string& what) {
-  if (f.getNumParams() != sig.getNumParams() || f.isVariadic())
-    return what + " with another number of parameters than the std::function";
-  for (unsigned i = 0; i < f.getNumParams(); ++i) {
-    QualType a = f.getParamDecl(i)->getType(), b = sig.getParamDecl(i)->getType();
-    if (a->isReferenceType() || b->isReferenceType())
-      return what + " with a reference parameter (not translated yet)";
-    if (a.getCanonicalType().getUnqualifiedType() != b.getCanonicalType().getUnqualifiedType())
-      return what + " whose parameter " + std::to_string(i + 1) + " has another type than the std::function's";
-  }
-  QualType r = sig.getReturnType();
-  if (!r->isVoidType() && f.getReturnType().getCanonicalType().getUnqualifiedType() != r.getCanonicalType().getUnqualifiedType())
-    return what + " whose return type is not the std::function's";
-  return std::nullopt;
-}
+const CXXMethodDecl* signatureOf(const VarDecl& v) { return stdFunctionSignature(v); }
 
 }  // namespace
 
-// What a source gives a std::function local: empty (-1), a target, or a copy
-// of another local. nullopt with a reason: anything else.
 std::expected<Translator::FunctionSource, std::string> Translator::functionSource(const VarDecl& v, const Expr* e,
                                                                                   bool converting) {
-  const Expr* p = peelTemporary(e);
-  FunctionSource s;
-  if (isa<CXXNullPtrLiteralExpr>(p)) return s;
-  if (converting) {
-    if (const auto* le = dyn_cast<LambdaExpr>(p)) {
-      s.lambda = le;
-      return s;
-    }
-    const FunctionDecl* f = namedFunctionOf(p);
-    if (const auto* dr = dyn_cast<DeclRefExpr>(p); f == nullptr && dr != nullptr) f = dyn_cast<FunctionDecl>(dr->getDecl());
-    if (f != nullptr && !isa<CXXMethodDecl>(f)) {
-      s.fn = f->getCanonicalDecl();
-      return s;
-    }
-    return std::unexpected("std::function '" + varName(v) + "' given a callable that is neither a lambda nor the name of a function");
-  }
-  if (const DeclRefExpr* dr = declRefOf(p))
-    if (const auto* w = dyn_cast<VarDecl>(dr->getDecl());
-        w != nullptr && stdFunctionLocalVar(*w) && ctx_.hasSameType(w->getType(), v.getType())) {
-      s.copy = w;
-      return s;
-    }
-  return std::unexpected("std::function '" + varName(v) + "' given another std::function than a local one");
+  return stdFunctionSource(v, e, converting);
 }
 
-// The locals of the function and their groups: the locals a copy joins
-// share one list of targets. A local used otherwise than declared, assigned,
-// copied, called or tested gets a reason.
+// The locals of the function and their groups (StdFunctionLocals.hpp). A
+// capture by copy of a type with a user-provided copy constructor is not
+// translated.
 void Translator::scanStdFunctions() {
   if (stdFunctionsScanned_) return;
   stdFunctionsScanned_ = true;
-  const Stmt* body = fd_.getBody();
-  if (body == nullptr) return;
-  std::set<const DeclRefExpr*> used;
-  std::map<const VarDecl*, std::vector<FunctionSource>> sources;
-  std::map<const VarDecl*, std::string> bad;
-  std::vector<const VarDecl*> vars;
-  auto note = [&](const VarDecl& v, const Expr* e, bool converting) {
-    auto s = functionSource(v, e, converting);
-    if (!s) {
-      bad.emplace(&v, s.error());
-      return;
-    }
-    if (s->copy != nullptr)
-      if (const DeclRefExpr* dr = declRefOf(peelTemporary(e))) used.insert(dr);
-    sources[&v].push_back(*s);
-  };
-  auto localOf = [&](const Expr* e) -> const VarDecl* {
-    const DeclRefExpr* dr = declRefOf(e);
-    const auto* v = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
-    if (v == nullptr || !stdFunctionLocalVar(*v)) return nullptr;
-    used.insert(dr);
-    return v;
-  };
-  std::vector<const DeclRefExpr*> refs;
-  std::function<void(const Stmt*)> walk = [&](const Stmt* s) {
-    if (s == nullptr) return;
-    if (const auto* ds = dyn_cast<DeclStmt>(s)) {
-      for (const Decl* d : ds->decls())
-        if (const auto* v = dyn_cast<VarDecl>(d); v != nullptr && stdFunctionLocalVar(*v)) {
-          vars.push_back(v);
-          sources[v];
-          const Expr* init = v->getInit();
-          const auto* ce = init != nullptr ? dyn_cast<CXXConstructExpr>(peelTemporary(init)) : nullptr;
-          if (init == nullptr || (ce != nullptr && ce->getNumArgs() == 0)) {
-            sources[v].push_back(FunctionSource{});
-          } else if (ce != nullptr && ce->getNumArgs() == 1) {
-            note(*v, ce->getArg(0), stdFunctionConversion(*ce->getConstructor()) != nullptr);
-          } else {
-            bad.emplace(v, "std::function '" + varName(*v) + "' initialised in a way that is not translated yet");
-          }
-        }
-    }
-    if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(s); oc != nullptr && oc->getNumArgs() >= 1) {
-      const auto* md = dyn_cast_or_null<CXXMethodDecl>(oc->getDirectCallee());
-      if (md != nullptr && stdFunctionClass(md->getParent()) != nullptr) {
-        if (oc->getOperator() == OO_Equal && oc->getNumArgs() == 2) {
-          if (const VarDecl* v = localOf(oc->getArg(0))) note(*v, oc->getArg(1), stdFunctionConversion(*md) != nullptr);
-        } else if (oc->getOperator() == OO_Call) {
-          localOf(oc->getArg(0));
-        }
-      }
-    }
-    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(s))
-      if (const auto* cd = dyn_cast_or_null<CXXConversionDecl>(mc->getMethodDecl());
-          cd != nullptr && stdFunctionClass(cd->getParent()) != nullptr && cd->getConversionType()->isBooleanType())
-        localOf(mc->getImplicitObjectArgument());
-    // SLV-174: given to std::transform or std::for_each as the callable.
-    if (const auto* ce = dyn_cast<CallExpr>(s); ce != nullptr && ce->getNumArgs() >= 3)
-      if (const FunctionDecl* f = ce->getDirectCallee();
-          f != nullptr && ctx_.getSourceManager().isInSystemHeader(f->getLocation()) &&
-          (f->getQualifiedNameAsString() == "std::transform" || f->getQualifiedNameAsString() == "std::for_each"))
-        localOf(callableArg(ce->getArg(ce->getNumArgs() - 1)));
-    if (const auto* dr = dyn_cast<DeclRefExpr>(s)) refs.push_back(dr);
-    for (const Stmt* c : s->children()) walk(c);
-  };
-  walk(body);
-  for (const DeclRefExpr* dr : refs)
-    if (const auto* v = dyn_cast<VarDecl>(dr->getDecl()); v != nullptr && stdFunctionLocalVar(*v) && !used.contains(dr))
-      bad.emplace(v, "std::function '" + varName(*v) +
-                         "' used other than called, tested, assigned or copied to another local (not translated yet)");
-  // Groups: a copy joins the two locals.
-  std::map<const VarDecl*, const VarDecl*> parent;
-  std::function<const VarDecl*(const VarDecl*)> root = [&](const VarDecl* v) {
-    auto it = parent.find(v);
-    if (it == parent.end() || it->second == v) return v;
-    return it->second = root(it->second);
-  };
-  for (const VarDecl* v : vars) parent[v] = v;
-  for (auto& [v, list] : sources)
-    for (const FunctionSource& s : list)
-      if (s.copy != nullptr && parent.contains(s.copy)) parent[root(v)] = root(s.copy);
-  std::map<const VarDecl*, std::shared_ptr<FunctionGroup>> groups;
-  for (const VarDecl* v : vars) {
-    auto& g = groups[root(v)];
-    if (!g) g = std::make_shared<FunctionGroup>();
-    stdFunctions_[v] = g;
-  }
-  for (const VarDecl* v : vars) {
-    FunctionGroup& g = *stdFunctions_[v];
-    if (auto it = bad.find(v); it != bad.end() && g.reason.empty()) g.reason = it->second;
-    const CXXMethodDecl* sig = signatureOf(*v);
-    if (sig == nullptr && g.reason.empty()) g.reason = "std::function '" + varName(*v) + "' without a call operator";
-    for (const FunctionSource& s : sources[v]) {
-      if (s.fn == nullptr && s.lambda == nullptr) continue;
-      bool seen = std::ranges::any_of(g.targets, [&](const FunctionTarget& t) {
-        return t.fn == s.fn && t.lambda == s.lambda;
-      });
-      if (seen) continue;
-      g.targets.push_back(FunctionTarget{s.fn, s.lambda});
-      if (sig == nullptr || !g.reason.empty()) continue;
-      if (s.fn != nullptr) {
-        const FunctionDecl* def = s.fn->getDefinition() != nullptr ? s.fn->getDefinition() : s.fn;
-        if (auto r = sameSignature(*def, *sig, "'" + s.fn->getNameAsString() + "'")) g.reason = *r;
-        continue;
-      }
-      const CXXMethodDecl* op = s.lambda->getCallOperator();
-      if (op == nullptr || s.lambda->getLambdaClass()->isGenericLambda()) {
-        g.reason = "a generic lambda in a std::function (not translated yet)";
-      } else if (!op->isConst()) {
-        g.reason = "a mutable lambda in a std::function (not translated yet)";
-      } else if (auto r = sameSignature(*op, *sig, "a lambda")) {
-        g.reason = *r;
-      } else {
-        for (const LambdaCapture& cap : s.lambda->captures())
-          if (!cap.capturesVariable()) g.reason = "a lambda that captures this in a std::function (not translated yet)";
-          else if (const auto* cv = dyn_cast<VarDecl>(cap.getCapturedVar());
-                   cap.getCaptureKind() == LCK_ByCopy && cv != nullptr && userMove(cv->getType()))
-            g.reason = "a lambda in a std::function that copies " + cv->getType().getAsString() +
-                       ", which runs a user-provided copy constructor (not translated yet)";
-      }
-    }
-  }
+  stdFunctions_ = stdFunctionLocals(fd_);
+  for (auto& [v, g] : stdFunctions_)
+    for (const FunctionTarget& t : g->targets)
+      if (t.lambda != nullptr && g->reason.empty())
+        for (const LambdaCapture& cap : t.lambda->captures())
+          if (const auto* cv = dyn_cast<VarDecl>(cap.getCapturedVar());
+              cap.getCaptureKind() == LCK_ByCopy && cv != nullptr && userMove(cv->getType()))
+            g->reason = "a lambda in a std::function that copies " + cv->getType().getAsString() +
+                        ", which runs a user-provided copy constructor (not translated yet)";
 }
 
 // The argument of a std algorithm without its copy into the parameter.
-const Expr* Translator::callableArg(const Expr* e) {
-  for (;;) {
-    e = peelTemporary(e);
-    if (const auto* ce = dyn_cast<CXXConstructExpr>(e);
-        ce != nullptr && ce->getNumArgs() == 1 && (ce->getConstructor()->isCopyOrMoveConstructor()))
-      e = ce->getArg(0);
-    else
-      return e;
-  }
-}
+const Expr* Translator::callableArg(const Expr* e) { return callableArgument(e); }
 
 const VarDecl* Translator::stdFunctionVar(const Expr* e) {
   const DeclRefExpr* dr = declRefOf(e);

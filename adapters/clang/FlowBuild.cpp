@@ -9,6 +9,7 @@
 #include "EnumSwitch.hpp"
 #include "FieldId.hpp"
 #include "FunctionPointer.hpp"
+#include "StdFunctionLocals.hpp"
 #include "LocalCheck.hpp"
 #include "LoanCheck.hpp"
 #include "Lookup.hpp"
@@ -471,7 +472,9 @@ class Builder {
       // only names a function: an input like any value.
       bool functionPointer = t->isFunctionPointerType() && localFunctionPointer(*p) && pork::pointerTargets(*p);
       if (refLike(t) && !stringViewParameter(t) && !functionPointer)
-        fail("parameter '" + name + "' can write elsewhere (pointer, iterator or view)");
+        fail(pork::stdFunctionClass(t.getNonReferenceType()->getAsCXXRecordDecl()) != nullptr
+                 ? "parameter '" + name + "' is a std::function whose targets are not known here (BRZ-10)"
+                 : "parameter '" + name + "' can write elsewhere (pointer, iterator or view)");
       g_.params.push_back(name);
       g_.outputs.push_back(t->isReferenceType() && !t->getPointeeType().isConstQualified());
       g_.outside.push_back(t->isReferenceType());
@@ -1431,6 +1434,246 @@ class Builder {
     return eval(object);
   }
 
+  // BRZ-10: a local std::function whose values are all seen in the
+  // function (StdFunctionLocals.hpp). Its value is what chose the target and
+  // the copies its lambda took; a call goes to a dispatcher of the
+  // function's own, as for a function pointer (BRZ-9), that also takes the
+  // places the lambdas capture by reference, read and, when not const,
+  // written by the call.
+  const pork::StdFunctionGroup* stdFunctionGroup(const VarDecl* v) {
+    if (!stdFunctionsScanned_) {
+      stdFunctionsScanned_ = true;
+      stdFunctions_ = pork::stdFunctionLocals(fd_);
+    }
+    auto it = stdFunctions_.find(v);
+    return it == stdFunctions_.end() ? nullptr : it->second.get();
+  }
+
+  bool stdFunctionFollowed(const VarDecl& v, const pork::StdFunctionGroup& g) {
+    if (!g.reason.empty()) {
+      fail(g.reason);
+      return false;
+    }
+    if (g.inAlgorithm) {
+      fail("std::function '" + v.getNameAsString() + "' given to a std algorithm (not followed yet)");
+      return false;
+    }
+    return true;
+  }
+
+  // A lambda target's captures as the body's parameters (closureBody's
+  // conditions); nullopt (with fail) otherwise.
+  std::optional<std::vector<CaptureParam>> stdFunctionCaptures(const LambdaExpr& le) {
+    std::vector<CaptureParam> caps;
+    for (const LambdaCapture& cap : le.captures()) {
+      const auto* vd = cap.capturesVariable() ? dyn_cast<VarDecl>(cap.getCapturedVar()) : nullptr;
+      if (vd == nullptr || vd->isInitCapture() || (vd->getType()->isReferenceType() && !isa<ParmVarDecl>(vd)) ||
+          refLike(vd->getType())) {
+        fail("std::function holding a lambda whose captures are not followed");
+        return std::nullopt;
+      }
+      caps.push_back({vd, vd->getNameAsString() + "~cap", cap.getCaptureKind() == LCK_ByRef});
+    }
+    return caps;
+  }
+
+  // What a source gives the local: the copies a lambda takes, the value of
+  // the local copied; a function name or empty, nothing.
+  std::optional<FlowValues> stdFunctionValue(const pork::StdFunctionSource& s) {
+    if (s.copy != nullptr) return FlowValues{FlowValue::read(localName(s.copy))};
+    FlowValues v;
+    if (s.lambda != nullptr) {
+      if (!stdFunctionCaptures(*s.lambda)) return std::nullopt;
+      auto init = s.lambda->capture_init_begin();
+      for (const LambdaCapture& cap : s.lambda->captures()) {
+        const Expr* e = *init++;
+        if (cap.getCaptureKind() == LCK_ByCopy) append(v, eval(e));
+      }
+    }
+    return v;
+  }
+
+  const VarDecl* stdFunctionLocalOf(const Expr* e) {
+    const auto* dr = e != nullptr ? dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts()) : nullptr;
+    const auto* v = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+    return v != nullptr && pork::stdFunctionLocalVar(*v) ? v : nullptr;
+  }
+
+  std::optional<FlowValues> stdFunctionUse(const CallExpr& c) {
+    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(&c))
+      if (const auto* cd = dyn_cast_or_null<CXXConversionDecl>(mc->getMethodDecl());
+          cd != nullptr && pork::stdFunctionClass(cd->getParent()) != nullptr)
+        if (const VarDecl* v = stdFunctionLocalOf(mc->getImplicitObjectArgument())) {
+          const pork::StdFunctionGroup* g = stdFunctionGroup(v);
+          if (g == nullptr || !stdFunctionFollowed(*v, *g)) return FlowValues{};
+          return FlowValues{FlowValue::read(localName(v))};
+        }
+    const auto* oc = dyn_cast<CXXOperatorCallExpr>(&c);
+    const auto* md = oc != nullptr ? dyn_cast_or_null<CXXMethodDecl>(oc->getDirectCallee()) : nullptr;
+    if (md == nullptr || oc->getNumArgs() < 1 || pork::stdFunctionClass(md->getParent()) == nullptr) return std::nullopt;
+    const VarDecl* v = stdFunctionLocalOf(oc->getArg(0));
+    if (v == nullptr) return std::nullopt;
+    const pork::StdFunctionGroup* g = stdFunctionGroup(v);
+    if (g == nullptr || !stdFunctionFollowed(*v, *g)) return FlowValues{};
+    if (oc->getOperator() == OO_Equal && oc->getNumArgs() == 2) {
+      auto src = pork::stdFunctionSource(*v, oc->getArg(1), pork::stdFunctionConversion(*md) != nullptr);
+      if (!src) {
+        fail(src.error());
+        return FlowValues{};
+      }
+      auto val = stdFunctionValue(*src);
+      if (!val) return FlowValues{};
+      block_->stmts.push_back({FlowStmt::Kind::assign, localName(v), std::move(*val), {}, noteAt("the assignment to '" + v->getNameAsString() + "'", &c)});
+      return FlowValues{};
+    }
+    if (oc->getOperator() != OO_Call) return std::nullopt;
+    const CXXMethodDecl* sig = pork::stdFunctionSignature(*v);
+    if (sig == nullptr || refLike(sig->getReturnType()) || sig->getReturnType()->isReferenceType()) {
+      fail("call of a std::function whose signature is not only value types");
+      return FlowValues{};
+    }
+    for (const ParmVarDecl* p : sig->parameters())
+      if (p->getType()->isReferenceType() || refLike(p->getType())) {
+        fail("call of a std::function whose signature is not only value types");
+        return FlowValues{};
+      }
+    // The places the lambda targets capture by reference, each once.
+    std::vector<std::string> places;
+    std::vector<bool> writable;
+    std::map<std::pair<std::size_t, unsigned>, std::size_t> capIndex;  // (target, capture) -> place
+    for (std::size_t t = 0; t < g->targets.size(); ++t) {
+      const LambdaExpr* le = g->targets[t].lambda;
+      if (le == nullptr) continue;
+      if (!stdFunctionCaptures(*le)) return FlowValues{};
+      auto init = le->capture_init_begin();
+      unsigned k = 0;
+      for (const LambdaCapture& cap : le->captures()) {
+        const Expr* e = *init++;
+        if (cap.getCaptureKind() == LCK_ByRef) {
+          auto p = place(e);
+          if (!p) {
+            fail("std::function holding a lambda that captures by reference something that is not a known place");
+            return FlowValues{};
+          }
+          auto it = std::ranges::find(places, *p);
+          for (const std::string& q : places)
+            if (q != *p && (within(*p, q) || within(q, *p))) {
+              fail("std::function holding lambdas that capture overlapping places by reference");
+              return FlowValues{};
+            }
+          if (it == places.end()) {
+            places.push_back(*p);
+            writable.push_back(!e->getType().isConstQualified());
+            it = places.end() - 1;
+          } else if (!e->getType().isConstQualified()) {
+            writable[it - places.begin()] = true;
+          }
+          capIndex[{t, k}] = static_cast<std::size_t>(it - places.begin());
+        }
+        ++k;
+      }
+    }
+    const unsigned n = sig->getNumParams();
+    auto [it, fresh] = stdDispatchers_.try_emplace(g, "");
+    if (fresh) {
+      it->second = usrOf(fd_) + "#function:" + localName(v);
+      FlowGraph d;
+      d.params.push_back("pointer");
+      for (unsigned i = 0; i < n; ++i) d.params.push_back("arg" + std::to_string(i));
+      d.outputs.assign(d.params.size(), false);
+      d.outside.assign(d.params.size(), false);
+      for (std::size_t k = 0; k < places.size(); ++k) {
+        d.params.push_back("cap" + std::to_string(k));
+        d.outputs.push_back(writable[k]);
+        d.outside.push_back(true);
+      }
+      d.returnsValue = !sig->getReturnType()->isVoidType();
+      const unsigned nt = static_cast<unsigned>(g->targets.size());
+      d.blocks.resize(nt + 2);
+      d.entry = 0;
+      d.exit = nt + 1;
+      d.blocks[0].cond = {FlowValue::read("pointer")};
+      if (nt == 0) d.blocks[0].succs.push_back(d.exit);
+      for (unsigned t = 0; t < nt; ++t) {
+        const pork::StdFunctionTarget& target = g->targets[t];
+        FlowCall tc;
+        tc.id = t;
+        if (target.fn != nullptr) {
+          const FunctionDecl* def = target.fn->getDefinition() != nullptr ? target.fn->getDefinition() : target.fn;
+          tc.usr = usrOf(*def);
+          tc.name = def->getQualifiedNameAsString();
+        } else {
+          const CXXMethodDecl* op = target.lambda->getCallOperator();
+          tc.usr = usrOf(*op);
+          tc.name = "lambda";
+          tc.library = false;
+          if (stdLambdaBodies_.insert(tc.usr).second) {
+            auto caps = stdFunctionCaptures(*target.lambda);
+            if (!caps) return FlowValues{};
+            FlowGraph body = Builder(*op, lib_, std::move(*caps)).run();
+            if (!body.unsupported.empty()) {
+              fail("std::function holding a lambda whose flow is not computed: " + body.unsupported);
+              return FlowValues{};
+            }
+            FlowClosure closure{tc.usr, {}};
+            closure.body.push_back(std::move(body));
+            g_.closures.push_back(std::move(closure));
+          }
+          unsigned k = 0;
+          for (const LambdaCapture& cap : target.lambda->captures()) {
+            if (cap.getCaptureKind() == LCK_ByRef) {
+              std::size_t q = capIndex.at({t, k});
+              std::string cp = "cap" + std::to_string(q);
+              tc.args.push_back({FlowValue::read(cp)});
+              tc.refs.push_back(cap.getCapturedVar()->getType().isConstQualified() ? "" : cp);
+            } else {
+              tc.args.push_back({FlowValue::read("pointer")});
+              tc.refs.push_back("");
+            }
+            ++k;
+          }
+        }
+        for (unsigned i = 0; i < n; ++i) {
+          tc.args.push_back({FlowValue::read("arg" + std::to_string(i))});
+          tc.refs.push_back("");
+        }
+        FlowBlock& b = d.blocks[t + 1];
+        b.stmts.push_back({FlowStmt::Kind::call, {}, {}, std::move(tc), {}});
+        FlowValues result;
+        if (d.returnsValue) result = {FlowValue::result(t), FlowValue::read("pointer")};
+        b.stmts.push_back({FlowStmt::Kind::ret, {}, std::move(result), {}, {}});
+        b.succs = {d.exit};
+        d.blocks[0].succs.push_back(t + 1);
+      }
+      FlowClosure closure{it->second, {}};
+      closure.body.push_back(std::move(d));
+      g_.closures.push_back(std::move(closure));
+    } else if (stdDispatcherPlaces_[g] != places) {
+      fail("std::function calls that capture different places");
+      return FlowValues{};
+    }
+    stdDispatcherPlaces_[g] = places;
+    FlowCall fc;
+    fc.id = nextCall_++;
+    fc.usr = it->second;
+    fc.name = v->getNameAsString();
+    fc.library = false;
+    fc.args.push_back({FlowValue::read(localName(v))});
+    fc.refs.push_back("");
+    for (unsigned i = 1; i < oc->getNumArgs(); ++i) {
+      fc.args.push_back(eval(oc->getArg(i)));
+      fc.refs.push_back("");
+    }
+    for (std::size_t k = 0; k < places.size(); ++k) {
+      fc.args.push_back({FlowValue::read(places[k])});
+      fc.refs.push_back(writable[k] ? places[k] : "");
+    }
+    unsigned id = fc.id;
+    FlowNote note = isExpressionStatement(&c) ? noteAt("the call of '" + fc.name + "'", &c) : FlowNote{};
+    block_->stmts.push_back({FlowStmt::Kind::call, {}, {}, std::move(fc), std::move(note)});
+    return FlowValues{FlowValue::result(id)};
+  }
+
   // STN-203: a call through a local function pointer with known targets.
   // The call goes to a dispatcher of the function's own (in g_.closures, as
   // a lambda's body): its first parameter is the pointer, and it calls the
@@ -1507,6 +1750,7 @@ class Builder {
   }
 
   FlowValues call(const CallExpr* c) {
+    if (auto v = stdFunctionUse(*c)) return *v;  // BRZ-10
     const FunctionDecl* callee = c->getDirectCallee();
     if (callee == nullptr) {
       if (const VarDecl* p = pointerCalleeOf(*c)) return pointerCall(*c, *p);
@@ -1680,7 +1924,9 @@ class Builder {
           fc.refs.push_back(*p);
           continue;
         }
-        fail("call of '" + fc.name + "' can write through an iterator, pointer or view argument");
+        fail(pork::stdFunctionClass(t.getNonReferenceType()->getAsCXXRecordDecl()) != nullptr
+                 ? "call of '" + fc.name + "' with a std::function argument, whose target is not followed there (BRZ-10)"
+                 : "call of '" + fc.name + "' can write through an iterator, pointer or view argument");
         return {};
       }
       if (writable) {
@@ -2071,6 +2317,17 @@ class Builder {
     }
     const auto* ex = dyn_cast<Expr>(s);
     if (ex == nullptr) return;
+    // BRZ-10: the initializer of a local std::function: declare() follows it.
+    {
+      const Stmt* up = pm_->getParent(s);
+      while (up != nullptr && isa<FullExpr, ImplicitCastExpr>(up)) up = pm_->getParent(up);
+      if (const auto* ds = dyn_cast_or_null<DeclStmt>(up))
+        for (const Decl* d : ds->decls())
+          if (const auto* vd = dyn_cast<VarDecl>(d); vd != nullptr && vd->getInit() != nullptr &&
+                                                     pork::peelTemporary(vd->getInit()) == pork::peelTemporary(ex) &&
+                                                     pork::stdFunctionLocalVar(*vd))
+            return;
+    }
     ex = ex->IgnoreParens();
     if (const auto* fe = dyn_cast<FullExpr>(ex)) ex = fe->getSubExpr()->IgnoreParens();
     if (isa<CXXThrowExpr>(ex)) {  // STN-83: undantagsobjektet når ingen utdata
@@ -2236,6 +2493,19 @@ class Builder {
       FlowStmt set{FlowStmt::Kind::assign, name, {FlowValue::result(id)}, {}, {}};
       set.part = true;
       block_->stmts.push_back(std::move(set));
+      return;
+    }
+    if (pork::stdFunctionLocalVar(*vd)) {  // BRZ-10
+      const pork::StdFunctionGroup* g = stdFunctionGroup(vd);
+      if (g == nullptr || !stdFunctionFollowed(*vd, *g)) return;
+      auto src = pork::stdFunctionInit(*vd);
+      if (!src) {
+        fail(src.error());
+        return;
+      }
+      auto v = stdFunctionValue(*src);
+      if (!v) return;
+      block_->stmts.push_back({FlowStmt::Kind::assign, localName(vd), std::move(*v), {}, initNote(*vd)});
       return;
     }
     if (const LambdaExpr* le = init != nullptr ? lambdaArgument(init) : nullptr) {
@@ -2444,6 +2714,12 @@ class Builder {
   std::vector<CaptureParam> caps_;                    // fångsterna som parametrar
   std::map<const VarDecl*, std::string> capNames_;    // fångad variabel -> parameter
   std::map<const VarDecl*, std::string> dispatchers_;  // STN-203: the dispatcher's usr per pointer
+  // BRZ-10
+  std::map<const VarDecl*, std::shared_ptr<pork::StdFunctionGroup>> stdFunctions_;
+  bool stdFunctionsScanned_ = false;
+  std::map<const pork::StdFunctionGroup*, std::string> stdDispatchers_;
+  std::map<const pork::StdFunctionGroup*, std::vector<std::string>> stdDispatcherPlaces_;
+  std::set<std::string> stdLambdaBodies_;
   std::map<const VarDecl*, Closure> closures_;  // lokala lambdor  // indexet som valde aliasets element
   unsigned nextCall_ = 1;
   bool throws_ = false;  // blocket slutar i ett kast

@@ -243,3 +243,23 @@ function, and a call through it depends on it (`return op(x);`: the
 result depends on op and x). A function pointer argument writes nothing.
 A pointer that is not of that form keeps `not computed: call through a
 pointer or a lambda`.
+
+BRZ-10  Calls through a local std::function  [allows]
+A local std::function whose values are all seen in the function (SLV-174:
+declared, assigned, copied to another such local, called or tested, and
+given only function names, lambdas, nullptr, the default or such a local)
+is a place whose value is what chose its target and the copies its lambda
+targets took at the conversion (`std::function<int(int)> f = [factor](int
+v) { ... };`: f depends on factor, and a later change of factor has no
+effect on it). A call goes to the function's own dispatcher, as through a
+function pointer (BRZ-9): its result depends on the std::function and on
+what the target's result depends on, each target by its own flow (a target
+that ignores its argument gives no dependency on it). The places its
+lambda targets capture by reference are read by the call and, when not
+const, written (`[&sum](int v) { sum += v; }`: sum depends on the
+arguments of each call). Its signature has only value types. Testing it
+(operator bool) reads it. A std::function given to a std algorithm, a
+std::function parameter and a std::function argument of a function of the
+program have no known target: the flow is not computed, with that reason
+(`parameter 'f' is a std::function whose targets are not known here`).
+
