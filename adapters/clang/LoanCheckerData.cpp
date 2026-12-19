@@ -944,7 +944,7 @@ bool LoanChecker::withoutLoanEffect(const Stmt* st) {
              OpaqueValueExpr, ArraySubscriptExpr, MaterializeTemporaryExpr, CXXBindTemporaryExpr,
              ExprWithCleanups, CXXDefaultArgExpr, CXXDefaultInitExpr, InitListExpr, ImplicitValueInitExpr,
              CXXScalarValueInitExpr, LambdaExpr, CXXStdInitializerListExpr, UnaryExprOrTypeTraitExpr,
-             SizeOfPackExpr, CXXNoexceptExpr, TypeTraitExpr, ConstantExpr, SubstNonTypeTemplateParmExpr, ArrayInitLoopExpr,
+             SizeOfPackExpr, CXXNoexceptExpr, RequiresExpr, TypeTraitExpr, ConstantExpr, SubstNonTypeTemplateParmExpr, ArrayInitLoopExpr,
              CXXTypeidExpr,  // an object with static storage (places); LocalCheck allows only queries
              ArrayInitIndexExpr, CXXRewrittenBinaryOperator, CXXParenListInitExpr, NullStmt>(st) ||
          (isa<AttributedStmt>(st) && isHintOnly(*llvm::cast<AttributedStmt>(st)));

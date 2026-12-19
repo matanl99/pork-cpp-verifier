@@ -357,6 +357,28 @@ Reason Checker::expr(const Expr* e) {
     if (sizeOrAlign && u->getIntegerConstantExpr(types_.context())) return std::nullopt;
     return std::string("unsupported expression: ") + e->getStmtClassName();
   }
+  // STN-213: a requires-expression and noexcept(e) are constant bools; their
+  // operands are unevaluated ([expr.prim.req]/2, [expr.unary.noexcept]/1):
+  // nothing runs, is read or is called.
+  // The CFG holds noexcept's operand as if it ran: a write in it (which
+  // clang warns has no effect) would mislead the analyses that follow it.
+  if (const auto* n = dyn_cast<CXXNoexceptExpr>(e); n != nullptr && !n->isValueDependent()) {
+    std::function<bool(const Stmt*)> writes = [&](const Stmt* x) {
+      if (x == nullptr) return false;
+      if (const auto* b = dyn_cast<BinaryOperator>(x); b != nullptr && b->isAssignmentOp()) return true;
+      if (const auto* u = dyn_cast<UnaryOperator>(x); u != nullptr && u->isIncrementDecrementOp()) return true;
+      if (const auto* o = dyn_cast<CXXOperatorCallExpr>(x);
+          o != nullptr && (o->isAssignmentOp() || o->getOperator() == OO_PlusPlus || o->getOperator() == OO_MinusMinus))
+        return true;
+      for (const Stmt* c : x->children())
+        if (writes(c)) return true;
+      return false;
+    };
+    if (writes(n->getOperand()))
+      return std::string("noexcept(e) whose unevaluated operand assigns, increments or decrements (STN-213)");
+    return std::nullopt;
+  }
+  if (isa<RequiresExpr>(e) && !e->isValueDependent()) return std::nullopt;
   // STN-18: `sizeof...(Ts)` in an instantiation is the number of elements
   // of the pack, a constant; nothing is evaluated.
   if (const auto* p = dyn_cast<SizeOfPackExpr>(e); p != nullptr && !p->isValueDependent()) return std::nullopt;

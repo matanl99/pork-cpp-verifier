@@ -1104,9 +1104,24 @@ Reason cfgAccounting(const FunctionDecl& fd, const std::map<std::string, Callee>
         if (auto r = stmt(child, true)) return r;
     return std::nullopt;
   };
+  // STN-213: the CFG holds the operand of noexcept(e) as if it ran
+  // ([expr.unary.noexcept]/1: unevaluated); nothing in it runs.
+  struct Unevaluated : DynamicRecursiveASTVisitor {
+    std::set<const Stmt*> inside;
+    void add(const Stmt* s) {
+      if (s == nullptr || !inside.insert(s).second) return;
+      for (const Stmt* c : s->children()) add(c);
+    }
+    bool VisitCXXNoexceptExpr(CXXNoexceptExpr* e) override {
+      add(e->getOperand());
+      return true;
+    }
+  } unevaluated;
+  if (fd.getBody() != nullptr) unevaluated.TraverseStmt(fd.getBody());
   for (const CFGBlock* b : *cfg) {
     for (const CFGElement& el : *b) {
       Reason r;
+      if (auto st = el.getAs<CFGStmt>(); st && unevaluated.inside.contains(st->getStmt())) continue;
       if (auto st = el.getAs<CFGStmt>()) r = stmt(st->getStmt(), false);
       else if (auto d = el.getAs<CFGImplicitDtor>()) r = runs(d->getDestructorDecl(ctx));
       else if (auto a = el.getAs<CFGNewAllocator>()) r = runs(a->getAllocatorExpr()->getOperatorNew());

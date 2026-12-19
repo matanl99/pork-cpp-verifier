@@ -726,7 +726,7 @@ class Builder {
       // PORK_DEPENDS/PORK_PRE (kontrakt, inget dataflöde) och sizeof läser inget.
       if (const auto* c = dyn_cast<CallExpr>(st))
         if (const FunctionDecl* callee = c->getDirectCallee(); callee != nullptr && isContractHelper(*callee)) return;
-      if (isa<UnaryExprOrTypeTraitExpr>(st)) return;
+      if (isa<UnaryExprOrTypeTraitExpr, RequiresExpr, CXXNoexceptExpr>(st)) return;
       if (const auto* dr = dyn_cast<DeclRefExpr>(st); dr != nullptr && dr->getDecl() == vd) {
         const Stmt* child = dr;
         const Stmt* up = pm_->getParent(dr);

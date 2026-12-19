@@ -4150,6 +4150,17 @@ evaluated and checked as an expression (`typeid(*p)` reads *p). A
 std::type_info elsewhere (a reference to it returned, kept or passed, a
 std::type_index) stays rejected (`expression of type const std::type_info`).
 
+STN-213  requires-expressions and noexcept(e)  [allows]
+A requires-expression and noexcept(e) in a function body shall be allowed as
+constants of type bool, as sizeof is: their operands are unevaluated
+([expr.prim.req]/2, [expr.unary.noexcept]/1), so nothing in them runs, is
+read or is called, and a function or type named only there is no callee and
+needs no definition. The operand of noexcept shall not assign, increment or
+decrement (`noexcept(e) whose unevaluated operand assigns, increments or
+decrements`): the analyses read it as code. A read in it is checked as a
+read (an uninitialized local stays rejected). In a template, a form that
+depends on the template arguments is checked in each instantiation.
+
 STN-170  Formatted output  [allows]
 std::format, std::print and std::println are trusted (STN-24, the built-in
 trust list) when the call has this form, and rejected otherwise with a
