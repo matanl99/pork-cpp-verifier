@@ -35,14 +35,24 @@ Clang, since verdicts are only tested against this one; `pork --version`
 shows the Clang version it was built with. CMake also requires GoogleTest and Python 3
 because the build configures the test suite.
 
-To run pork without installing Clang 23 and the provers, build the container
-image instead: see [container/README.md](container/README.md).
-
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
 cmake --build build
 ./build/pork --version
 ```
+
+### Container
+
+Instead of installing Clang 23 and the provers, build an image with
+everything pork uses (about 20 minutes, 5.5 GB; no image is published):
+
+```sh
+docker build -f container/Dockerfile -t pork .
+docker run --rm -v "$PWD:$PWD" -w "$PWD" pork -p build --silver src/*.cpp
+```
+
+[container/README.md](container/README.md) covers the build options, your
+own project's libraries, and what the verdicts assume.
 
 ### Silver provers and solvers
 
