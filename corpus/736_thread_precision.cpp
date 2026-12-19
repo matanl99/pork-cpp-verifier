@@ -44,7 +44,7 @@ void append(std::string& s) {
   s.push_back('x');
 }
 
-// wait() leaves the loans in place; nothing uses a after it.
+// wait() ends the loans; get() after it still has the result.
 // rules: STN-208, STN-192
 // expect: stone: assuming std::async, std::future::get, std::future::wait, std::ref
 int wait_then_get() {
@@ -71,9 +71,9 @@ bool valid_only() {
   return f.valid();
 }
 
-// wait() does not end the loans (STN-192).
+// wait() returns when the task has ended: its loans end there (STN-192).
 // rules: STN-208
-// expect: not-stone: uses 'a' while the task of 'f' may write 'a' (STN-208)
+// expect: stone: assuming std::async, std::future::wait, std::ref
 int write_after_wait() {
   int a = 0;
   auto f = std::async(std::launch::async, bump, std::ref(a));

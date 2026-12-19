@@ -497,6 +497,11 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
             futureInit(vd, std::vector<const Expr*>(mc->arg_begin(), mc->arg_end()), st, s, true);
         } else if (n == "get" || n == "join") {
           s.erase(vd);
+        } else if (n == "wait" && vd->getType()->getAsCXXRecordDecl()->getQualifiedNameAsString() == "std::future") {
+          // STN-192: wait() on a future from std::async returns when the
+          // task has ended, as if joined ([futures.async]); deferred runs it
+          // here. Not wait_for or wait_until, which may give up first.
+          s.erase(vd);
         }
       }
   // STN-208: get() or wait() right on a std::async call.
