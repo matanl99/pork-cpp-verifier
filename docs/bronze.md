@@ -68,7 +68,8 @@ quote: bronze
 The adapter (`adapters/clang/FlowBuild.cpp`) turns the body into a flow
 graph. The core (`core/Flow.cpp`) computes dependencies, control
 dependencies (post-dominators) and sure writes, and combines summaries
-across calls and translation units with a fixpoint. It builds on the loan
+across calls and translation units: callees first, and a fixpoint only
+within a group of functions that call each other. It builds on the loan
 model's places and paths. The flow graph is always built, since it is cheap;
 the flow is computed only when some function has requirements, or with
 `--flow`.

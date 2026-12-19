@@ -140,5 +140,45 @@ TEST(FlowTest, RecursionReachesFixpoint) {
   EXPECT_EQ(s.at("f").deps.at("return"), (Deps{"a", "b"}));
 }
 
+// A chain longer than the bound on rounds, each function calling the next
+// in name order (f000 -> f001 -> ... f149): callees come first, whatever
+// their names, so every summary is known.
+TEST(FlowTest, LongChainInNameOrderConverges) {
+  std::map<std::string, FlowGraph> graphs;
+  auto name = [](int i) {
+    std::string n = std::to_string(i);
+    return "f" + std::string(3 - n.size(), '0') + n;
+  };
+  for (int i = 0; i < 150; ++i) {
+    if (i == 149) {
+      graphs[name(i)] = graph({{{ret({V::read("x")})}, {}, {1}}, {}}, {"x", "y"}, {false, false}, true);
+      continue;
+    }
+    FlowCall c{1, name(i + 1), name(i + 1), {{V::read("x")}, {V::read("y")}}, {"", ""}};
+    graphs[name(i)] = graph({{{call(c), ret({V::result(1)})}, {}, {1}}, {}}, {"x", "y"}, {false, false}, true);
+  }
+  auto s = computeFlows(graphs);
+  ASSERT_TRUE(s.at("f000").known) << s.at("f000").why;
+  EXPECT_EQ(s.at("f000").deps.at("return"), (Deps{"x"}));
+}
+
+// Mutual recursion: the two iterate together, as one component.
+// int even(int a, int b) { return a ? odd(b, a) : a; }
+// int odd(int a, int b) { return a ? even(a, b) : a; }
+TEST(FlowTest, MutualRecursionReachesFixpoint) {
+  std::map<std::string, FlowGraph> graphs;
+  FlowCall toOdd{1, "odd", "odd", {{V::read("b")}, {V::read("a")}}, {"", ""}};
+  FlowCall toEven{1, "even", "even", {{V::read("a")}, {V::read("b")}}, {"", ""}};
+  graphs["even"] = graph({{{}, {V::read("a")}, {1, 2}}, {{call(toOdd), ret({V::result(1)})}, {}, {3}},
+                          {{ret({V::read("a")})}, {}, {3}}, {}},
+                         {"a", "b"}, {false, false}, true);
+  graphs["odd"] = graph({{{}, {V::read("a")}, {1, 2}}, {{call(toEven), ret({V::result(1)})}, {}, {3}},
+                         {{ret({V::read("a")})}, {}, {3}}, {}},
+                        {"a", "b"}, {false, false}, true);
+  auto s = computeFlows(graphs);
+  EXPECT_EQ(s.at("even").deps.at("return"), (Deps{"a", "b"}));
+  EXPECT_EQ(s.at("odd").deps.at("return"), (Deps{"a", "b"}));
+}
+
 }  // namespace
 }  // namespace pork

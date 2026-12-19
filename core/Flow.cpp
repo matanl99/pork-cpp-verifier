@@ -733,6 +733,85 @@ const std::map<std::string, FlowSummary>& withClosures(const FlowGraph& g,
 }
 }  // namespace
 
+namespace {
+// The functions a graph calls, its lambdas' calls included.
+void calledBy(const FlowGraph& g, std::set<std::string>& out) {
+  for (const FlowBlock& b : g.blocks)
+    for (const FlowStmt& st : b.stmts)
+      if (st.kind == FlowStmt::Kind::call && !st.call.usr.empty()) out.insert(st.call.usr);
+  for (const FlowClosure& c : g.closures)
+    for (const FlowGraph& body : c.body) calledBy(body, out);
+}
+
+bool callsItself(const FlowGraph& g, const std::string& usr) {
+  std::set<std::string> called;
+  calledBy(g, called);
+  return called.contains(usr);
+}
+
+// Tarjan's strongly connected components of the calls between the graphs,
+// each after the components it calls. Iterative, so that a long chain of
+// calls does not exhaust the stack.
+std::vector<std::vector<std::string>> calleesFirst(const std::map<std::string, FlowGraph>& graphs) {
+  std::vector<std::string> names;
+  std::map<std::string, std::size_t> index;
+  for (const auto& [usr, g] : graphs) {
+    index.emplace(usr, names.size());
+    names.push_back(usr);
+  }
+  std::vector<std::vector<std::size_t>> edges(names.size());
+  for (std::size_t i = 0; i < names.size(); ++i) {
+    std::set<std::string> called;
+    calledBy(graphs.at(names[i]), called);
+    for (const std::string& c : called)
+      if (auto it = index.find(c); it != index.end()) edges[i].push_back(it->second);
+  }
+  constexpr std::size_t unseen = static_cast<std::size_t>(-1);
+  std::vector<std::size_t> order(names.size(), unseen), low(names.size(), 0);
+  std::vector<bool> onStack(names.size(), false);
+  std::vector<std::size_t> stack;
+  std::vector<std::vector<std::string>> out;
+  std::size_t next = 0;
+  for (std::size_t root = 0; root < names.size(); ++root) {
+    if (order[root] != unseen) continue;
+    std::vector<std::pair<std::size_t, std::size_t>> work{{root, 0}};  // node, next edge
+    order[root] = low[root] = next++;
+    stack.push_back(root);
+    onStack[root] = true;
+    while (!work.empty()) {
+      auto& [v, e] = work.back();
+      if (e < edges[v].size()) {
+        std::size_t w = edges[v][e++];
+        if (order[w] == unseen) {
+          order[w] = low[w] = next++;
+          stack.push_back(w);
+          onStack[w] = true;
+          work.emplace_back(w, 0);
+        } else if (onStack[w]) {
+          low[v] = std::min(low[v], order[w]);
+        }
+        continue;
+      }
+      std::size_t done = v;
+      work.pop_back();
+      if (!work.empty()) low[work.back().first] = std::min(low[work.back().first], low[done]);
+      if (low[done] != order[done]) continue;
+      std::vector<std::string> component;
+      std::size_t w = unseen;
+      do {
+        w = stack.back();
+        stack.pop_back();
+        onStack[w] = false;
+        component.push_back(names[w]);
+      } while (w != done);
+      std::ranges::sort(component);
+      out.push_back(std::move(component));
+    }
+  }
+  return out;
+}
+}  // namespace
+
 FlowSummary summarize(const FlowGraph& g, const std::map<std::string, FlowSummary>& callees) {
   if (!g.unsupported.empty()) {
     FlowSummary s;
@@ -771,23 +850,34 @@ std::map<std::string, FlowSummary> computeFlows(const std::map<std::string, Flow
     }
     s[usr] = std::move(b);
   }
-  for (int round = 0; round < 100; ++round) {
-    bool changed = false;
-    for (const auto& [usr, g] : graphs) {
-      if (!g.unsupported.empty()) continue;
-      FlowSummary next = summarize(g, s);
-      if (!(next == s[usr])) {
-        s[usr] = std::move(next);
-        changed = true;
+  // The call graph's strongly connected components, callees first: a
+  // function without recursion is summarized once, after what it calls; a
+  // recursive component iterates by itself. A component that does not
+  // converge is unknown, and so only it and its callers.
+  for (const std::vector<std::string>& component : calleesFirst(graphs)) {
+    bool converged = false;
+    for (int round = 0; round < 100 && !converged; ++round) {
+      bool changed = false;
+      for (const std::string& usr : component) {
+        const FlowGraph& g = graphs.at(usr);
+        if (!g.unsupported.empty()) continue;
+        FlowSummary next = summarize(g, s);
+        if (!(next == s[usr])) {
+          s[usr] = std::move(next);
+          changed = true;
+        }
       }
+      // One pass suffices for a function that does not call itself: its
+      // callees are final.
+      converged = !changed || (component.size() == 1 && !callsItself(graphs.at(component.front()), component.front()));
     }
-    if (!changed) return withoutFixed(std::move(s));
+    if (converged) continue;
+    for (const std::string& usr : component)
+      if (FlowSummary& f = s[usr]; f.known) {
+        f = FlowSummary{};
+        f.why = "flow did not converge";
+      }
   }
-  for (auto& [usr, f] : s)
-    if (f.known && graphs.contains(usr)) {
-      f = FlowSummary{};
-      f.why = "flow did not converge";
-    }
   return withoutFixed(std::move(s));
 }
 

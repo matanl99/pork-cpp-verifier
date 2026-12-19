@@ -155,7 +155,12 @@ requirement, so the caller may be Bronze and Silver.
 
 BRZ-5  Flow is derived without --flow  [allows]
 Requirements shall be checked without --flow; --flow only adds the derived
-flow to the report.
+flow to the report. The flow of a function shall not depend on the names
+of the functions or on how long a chain of calls is: summaries are computed
+callees first, and only functions that call each other (recursion) iterate
+to a fixpoint together. When such a group does not reach one in 100 rounds,
+the flow of its functions is not computed (`not computed: flow did not
+converge`), and their callers see unknown code; other functions keep theirs.
 
 BRZ-6  A requirement that does not hold is an error  [rejects] [test: Analyse.FlowRequirementThatDoesNotHoldIsViolation, Analyse.FlowRequirementInFunctionThatIsNotStoneIsViolation, Analyse.TemplatePlacementErrorDroppedOnlyForReportedInstance, Analyse.StrayOccurrenceDeduplicatedAfterOnly]
 When a PORK_DEPENDS requirement does not hold (also when it is malformed or
