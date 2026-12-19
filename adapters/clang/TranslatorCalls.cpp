@@ -312,6 +312,19 @@ std::optional<Text> Translator::byteCall(const CallExpr& c) {
   return std::nullopt;
 }
 
+// SLV-162: the variable a reference field of an aggregate is bound to, when
+// its C object is the C++ object: a local or a value parameter (not a
+// reference, not static), or a T& parameter (a pointer in C). A const T&
+// parameter is a copy in C (SLV-39), and a temporary is not bound here.
+const Expr* Translator::refFieldTarget(const Expr* e) const {
+  const Expr* x = e->IgnoreParenImpCasts();
+  const auto* dr = dyn_cast<DeclRefExpr>(x);
+  const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+  if (vd == nullptr || !vd->hasLocalStorage()) return nullptr;
+  if (vd->getType()->isReferenceType()) return isa<ParmVarDecl>(vd) && pointers_.contains(vd) ? x : nullptr;
+  return x;
+}
+
 Text Translator::address(const Expr* e) {
   if (isThis(e)) {
     if (self_ == Self::none) return fail("'this' outside a method");
@@ -1280,15 +1293,16 @@ Text Translator::aggregateInit(QualType t, const std::vector<const Expr*>& inits
   // basen som ett eget element: positionerna skulle inte stämma (SLV-2).
   if (t.getCanonicalType()->getAsCXXRecordDecl()->getNumBases() != 0)
     return fail("initializer list of a class with base classes (not translated yet)");
-  // STN-158: ett referensfält är en pekare i C-structen, och listan binder
-  // det till ett objekt (inte ett värde). Inte översatt än.
-  for (const FieldDecl* f : t.getCanonicalType()->getAsCXXRecordDecl()->fields()) {
-    if (f->getType()->isReferenceType())
-      return fail("initializer list of a class with a reference field (not translated yet)");
-  }
   std::string parts;
   std::vector<const FieldDecl*> fs(t.getCanonicalType()->getAsCXXRecordDecl()->field_begin(),
                                    t.getCanonicalType()->getAsCXXRecordDecl()->field_end());
+  // STN-158: ett referensfält är en pekare i C-structen, och listan binder
+  // det till ett objekt (inte ett värde). SLV-162: bound to a variable whose
+  // C object is the C++ object (a local, a value parameter, a T& parameter).
+  for (std::size_t k = 0; k < fs.size(); ++k)
+    if (fs[k]->getType()->isReferenceType() && (k >= inits.size() || !refFieldTarget(inits[k])))
+      return fail("initializer list of a class with a reference field bound to something other than a local, "
+                  "a value parameter or a T& parameter (not translated yet)");
   // STN-104: a default member initializer in the list that reads an earlier
   // field (fieldByField). An explicit initializer is the caller's expression,
   // and `this` in it is the caller's object, not the new one.
@@ -1300,7 +1314,10 @@ Text Translator::aggregateInit(QualType t, const std::vector<const Expr*>& inits
     std::optional<SelfAsObject> object;
     if (self && isa<CXXDefaultInitExpr>(inits[k]->IgnoreImplicit())) object.emplace(*this);
     std::string x;
-    if (k < fs.size() && unusedPointer(fs[k])) {  // SLV-117: only null
+    if (k < fs.size() && fs[k]->getType()->isReferenceType()) {  // SLV-162
+      TRY(v, address(refFieldTarget(inits[k])));
+      x = v;
+    } else if (k < fs.size() && unusedPointer(fs[k])) {  // SLV-117: only null
       TRY(v, fieldInit(*fs[k], inits[k]));
       x = v;
     } else {

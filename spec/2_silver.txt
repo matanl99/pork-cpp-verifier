@@ -2479,3 +2479,14 @@ it is only names. A local class definition (not a union, not a lambda) shall
 give no C code where it stands: the class is translated where it is used,
 as any other class, and its member functions are callees proved on their
 own; two local classes of the same name are two types.
+
+SLV-162  Aggregates with reference fields
+A reference field of an aggregate (STN-158) shall be a pointer in the C
+struct. A braced initialization shall bind it to the address of the named
+variable when that variable's C object is the C++ object: a local or a value
+parameter, or a `T&` parameter (a pointer in C, SLV-39). A read or write of
+the field goes through the pointer, and a copy of the aggregate refers to the
+same object. Any other initializer of a reference field (a `const T&`
+parameter, which is a copy in C, a local reference, a temporary) is not
+translated yet: `initializer list of a class with a reference field bound to
+something other than a local, a value parameter or a T& parameter`.

@@ -1101,6 +1101,7 @@ class Translator {
   Self self_ = Self::none;
   std::string selfName_ = "self";  // the C name of *this (SelfAsObject)
   std::set<const VarDecl*> pointers_;
+  const Expr* refFieldTarget(const Expr* e) const;
 
   // T&-parametrar och lokala referenser: pekare i C
   std::map<std::string, std::string> shadows_;
