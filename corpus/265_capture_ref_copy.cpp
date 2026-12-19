@@ -1,6 +1,6 @@
-// STN-146: en lambda får fånga en lokal referens som kopia (`[r]`): kopian
-// läser målet när lambdan skapas (lånemodellen ser läsningen), och lambdan
-// håller sedan ett eget värde, oberoende av vad som händer med målet.
+// STN-146: a lambda may capture a local reference by copy (`[r]`): the copy
+// reads the target when the lambda is made (the loan model sees the read),
+// and the lambda then holds a value of its own, whatever happens to the target.
 // A capture by reference (`[&r]`) borrows what r refers to.
 // pork-args: --silver --vector-growth=0
 // (--vector-growth=0: fallen prövar själva gränsen --vector-bound, SLV-85)
