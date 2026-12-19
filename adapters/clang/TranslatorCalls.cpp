@@ -878,10 +878,12 @@ Text Translator::call(const CallExpr& c) {
         if (ic->getCastKind() != CK_NoOp && ic->getCastKind() != CK_LValueToRValue) break;
         ob = ic->getSubExpr()->IgnoreParens();
       }
+      // A pointer given by a call (`o->f()` through std::optional's or a
+      // smart pointer's operator->) is translated as the object itself.
       const auto* ic = dyn_cast<ImplicitCastExpr>(ob);
       ownPointer = (ic == nullptr || (ic->getCastKind() != CK_DerivedToBase &&
                                       ic->getCastKind() != CK_UncheckedDerivedToBase)) &&
-                   !isa<CXXStaticCastExpr>(object->IgnoreParens());
+                   !isa<CXXStaticCastExpr>(object->IgnoreParens()) && !isa<CallExpr>(ob);
     }
     // SLV-164: `static_cast<D*>(this)->f()`: the cast is already the pointer.
     if (const auto* sc = dyn_cast<CXXStaticCastExpr>(object->IgnoreParens());
