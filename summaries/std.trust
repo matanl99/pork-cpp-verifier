@@ -474,6 +474,7 @@ std::ranges::sort
 # without an execution policy get roles).
 std::reduce
 std::inner_product
+std::transform_reduce
 std::partial_sum
 std::adjacent_difference
 std::is_permutation
