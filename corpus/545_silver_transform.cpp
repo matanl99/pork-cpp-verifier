@@ -7,6 +7,8 @@
 
 // std-trust: builtin
 #include <algorithm>
+#include <array>
+#include <cassert>
 #include <cctype>
 #include <string>
 #include <vector>
@@ -72,3 +74,66 @@ void shifted(std::vector<int>& v) {
 void captured(std::vector<int>& v, const int& step) {
   std::transform(v.begin(), v.end(), v.begin(), [&](int x) { return x / step; });
 }
+
+// Over a std::array: its iterators are positions (STN-191), as for
+// std::for_each, std::fill and std::sort. The result is not used.
+// rules: SLV-112
+// expect: silver: std::transform
+int halve_array(std::array<int, 4> v) {
+  std::transform(v.begin(), v.end(), v.begin(), [](int x) { return x / 2; });
+  assert(v[0] <= 1073741823);
+  return v[0];
+}
+
+// A bound one too tight: v[0] = INT_MAX gives 1073741823.
+// rules: SLV-112
+// expect: stone: not silver: assertion 'v[0] <= 1073741822'
+int halve_array_wrong(std::array<int, 4> v) {
+  std::transform(v.begin(), v.end(), v.begin(), [](int x) { return x / 2; });
+  assert(v[0] <= 1073741822);
+  return v[0];
+}
+
+// Into another std::array, of another element type.
+// rules: SLV-112
+// expect: silver: std::transform
+long low_bits(const std::array<int, 4>& in) {
+  std::array<long, 4> out{};
+  std::transform(in.begin(), in.end(), out.begin(), [](int x) { return x & 7; });
+  assert(out[3] >= 0 && out[3] < 8);
+  return out[3];
+}
+
+// rules: SLV-112
+// expect: stone: not silver: precondition of 'std::transform': the destination holds [first, last)
+int into_short_array() {
+  std::array<int, 4> in{1, 2, 3, 4};
+  std::array<int, 2> out{};
+  std::transform(in.begin(), in.end(), out.begin(), [](int x) { return x; });
+  return out[0];
+}
+
+struct Levels {
+  std::array<short, 8> cells{};
+  // rules: SLV-112
+  // expect: silver: std::transform
+  void halve() { std::transform(cells.begin(), cells.end(), cells.begin(), [](short c) { return c / 2; }); }
+};
+
+// rules: SLV-112
+// expect: silver: std::transform
+int levels() {
+  Levels g;
+  g.cells[7] = 9;
+  g.halve();
+  assert(g.cells[7] == 4 && g.cells[0] == 0);
+  return g.cells[7];
+}
+
+// rules: SLV-112
+// expect: stone: not silver: cannot translate to C: std::transform over an array whose result is used (not translated yet)
+int array_end(std::array<int, 4> v) {
+  auto e = std::transform(v.begin(), v.end(), v.begin(), [](int x) { return x & 3; });
+  return e == v.end() ? 1 : 0;
+}
+

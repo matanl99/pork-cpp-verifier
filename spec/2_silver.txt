@@ -1533,7 +1533,9 @@ constant variables already. The assumption `std::numeric_limits` stays.
 
 SLV-112  std::transform with one input sequence, std::tolower and std::toupper
 `std::transform(first, last, d_first, op)` over a std::vector or
-std::string with scalar elements, into one with scalar elements, shall be
+std::string with scalar elements, into one with scalar elements, and over
+positions in a std::array with scalar elements (STN-191) into a
+std::array, as a statement of its own (its result unused), shall be
 translated as [alg.transform] gives it: for each i in [0, last - first),
 the destination's element d_first + i is assigned op(first[i]), converted
 as by an assignment (SLV-71), and the result is d_first + (last - first).

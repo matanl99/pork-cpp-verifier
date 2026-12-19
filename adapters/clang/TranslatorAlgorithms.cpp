@@ -716,13 +716,48 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::transfor
   const std::string n = "std::transform";
   const unsigned a0 = policyFirst(c) ? 1 : 0;
   if (c.getNumArgs() != a0 + 4) return fail(n + " with these arguments (not translated yet)");
-  auto r = algoRange(n, c.getArg(a0), c.getArg(a0 + 1), true);
-  if (!r) return std::unexpected(r.error());
-  auto d = iterOf(c.getArg(a0 + 2));
-  if (!d) return std::unexpected(n + ": " + d.error());
-  const auto* dspec = sequenceSpec(d->container->getType());
-  if (dspec == nullptr) return fail(n + " into this container (not translated yet)");
-  QualType dt = optionalValue(*dspec).getCanonicalType();
+  // The input: positions in a std::array (STN-191, as for std::for_each,
+  // std::fill and std::sort), else a std::vector or std::string. The
+  // destination: the same kind of container.
+  AlgoRange r;
+  const Expr* dcont = nullptr;
+  std::string dobj, ddata = ".data", dsize, dindex;
+  QualType dt;
+  if (auto pr = positionRange(n, c.getArg(a0), c.getArg(a0 + 1), true)) {
+    if (!*pr) return std::unexpected(pr->error());
+    r = **pr;
+    // The result is an iterator into an array: only a statement of its own.
+    if (!resultUnused(c)) return fail(n + " over an array whose result is used (not translated yet)");
+    // The destination: an iterator of a std::array (Stone gives a C array
+    // to a std function as one range only).
+    const Expr* d = c.getArg(a0 + 2);
+    if (auto ap = arrayPosition(d)) {
+      if (!*ap) return std::unexpected(ap->error());
+      TRY(o, expr((*ap)->array));
+      dobj = o;
+      dindex = "(unsigned long)(" + (*ap)->index + ")";
+      dsize = std::to_string((*ap)->n) + "ul";
+      dt = ownedArray((*ap)->array->getType())->getElementType();
+    } else {
+      return fail(n + " from an array into this container (not translated yet)");
+    }
+    ddata = ".v";
+  } else {
+    auto ar = algoRange(n, c.getArg(a0), c.getArg(a0 + 1), true);
+    if (!ar) return std::unexpected(ar.error());
+    r = *ar;
+    auto d = iterOf(c.getArg(a0 + 2));
+    if (!d) return std::unexpected(n + ": " + d.error());
+    const auto* dspec = sequenceSpec(d->container->getType());
+    if (dspec == nullptr) return fail(n + " into this container (not translated yet)");
+    TRY(o, expr(d->container));
+    dobj = o;
+    dcont = d->container;
+    dindex = d->index;
+    dsize = dobj + ".size";
+    dt = optionalValue(*dspec);
+  }
+  dt = dt.getCanonicalType().getUnqualifiedType();
   if (!dt->isIntegralOrEnumerationType() && !dt->isRealFloatingType())
     return fail(n + " into a non-scalar element type (not translated yet)");
   const Expr* p = c.getArg(a0 + 3);
@@ -743,34 +778,33 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::transfor
   for (const LambdaCapture& cap : le->captures())
     if (cap.capturesThis() || (cap.getCaptureKind() == LCK_ByRef && a0 == 0))
       return fail(n + " with a lambda that captures by reference (the order of the calls is not fixed)");
-  QualType et = optionalValue(*r->spec);
+  QualType et = elementOf(r);
   const CXXMethodDecl* op = callOperatorFor(*le, et);
   if (op == nullptr || op->getNumParams() != 1) return fail("no lambda call operator for " + et.getAsString());
   if (!op->isConst()) return fail(n + " with a mutable lambda (the order of the calls is not fixed)");
   QualType rt = op->getReturnType().getNonReferenceType().getUnqualifiedType().getCanonicalType();
   if (!rt->isIntegralOrEnumerationType() && !rt->isRealFloatingType())
     return fail(n + " with a lambda that returns a non-scalar (not translated yet)");
-  TRY(dobj, expr(d->container));
   std::string k = std::to_string(loops_);
   std::string dd = "pork_ad" + k, i = "pork_ai" + k, t = "pork_at" + k;
-  std::string elem = r->o + ".data[" + i + "]";
+  std::string elem = r.o + r.data + "[" + i + "]";
   std::string arg = viaPointer(op->getParamDecl(0)->getType(), op) ? "&" + elem : elem;
   TRY(call, lambdaCall(*op, *le, var, {arg}));
   TRY(rct, cType(rt));
   TRY(conv, convertedValue(rt, dt, t));
-  std::string overlap = dobj == r->o ? "__CPROVER_assert(" + dd + " == " + r->f + " || " + dd + " + (" + r->l +
-                                           " - " + r->f + ") <= " + r->f + " || " + r->l + " <= " + dd + ", " +
-                                           quoted("precondition of 'std::transform': d_first is first or the "
-                                                  "ranges do not overlap") + "); "
-                                     : "";
-  return Iter{d->container,
-              "({ " + rangeHead(*r, n) + "unsigned long " + dd + " = " + d->index + "; __CPROVER_assert(" + dd +
-                  " <= " + dobj + ".size && " + r->l + " - " + r->f + " <= " + dobj + ".size - " + dd + ", " +
+  std::string overlap = dobj == r.o ? "__CPROVER_assert(" + dd + " == " + r.f + " || " + dd + " + (" + r.l +
+                                          " - " + r.f + ") <= " + r.f + " || " + r.l + " <= " + dd + ", " +
+                                          quoted("precondition of 'std::transform': d_first is first or the "
+                                                 "ranges do not overlap") + "); "
+                                    : "";
+  return Iter{dcont,
+              "({ " + rangeHead(r, n) + "unsigned long " + dd + " = " + dindex + "; __CPROVER_assert(" + dd +
+                  " <= " + dsize + " && " + r.l + " - " + r.f + " <= " + dsize + " - " + dd + ", " +
                   quoted("precondition of 'std::transform': the destination holds [first, last)") + "); " +
-                  overlap + "for (unsigned long " + i + " = " + r->f + "; " + inRange(*r, i) + " && " + dd + " + (" +
-                  i + " - " + r->f + ") < " + dobj + ".size; ++" + i + ") { " + rct + " " + t + " = " + call + "; " +
-                  dobj + ".data[" + dd + " + (" + i + " - " + r->f + ")] = " + conv + "; } " + dd + " + (" + r->l +
-                  " - " + r->f + "); })"};
+                  overlap + "for (unsigned long " + i + " = " + r.f + "; " + inRange(r, i) + " && " + dd + " + (" +
+                  i + " - " + r.f + ") < " + dsize + "; ++" + i + ") { " + rct + " " + t + " = " + call + "; " +
+                  dobj + ddata + "[" + dd + " + (" + i + " - " + r.f + ")] = " + conv + "; } " + dd + " + (" + r.l +
+                  " - " + r.f + "); })"};
 }
 
 // SLV-157: the first argument is an execution policy (std::execution::par).
@@ -1502,11 +1536,15 @@ std::optional<Text> Translator::iteratorCall(const CallExpr& c) {
     involves = involves || iterSpec(mc->getImplicitObjectArgument()->getType()) != nullptr;
   // STN-191: a range of positions in an array or data() (`std::sort(a, a + 4)`).
   // SLV-157: std::for_each and std::for_each_n over one too, also after an
-  // execution policy.
+  // execution policy, and std::transform (SLV-112).
   const unsigned a0 = policyFirst(c) ? 1 : 0;
   if (!involves && c.getNumArgs() >= a0 + 2 && c.getArg(a0)->getType()->isPointerType() &&
       (array_positions::position(c.getArg(a0), ctx_) || isArrayPosition(c.getArg(a0)))) {  // and SLV-134
     if (auto r = forEachCall(c)) return *r;
+    if (auto r = transformLoop(c)) {  // SLV-112: a statement of its own over an array
+      if (!*r) return Text(std::unexpected(r->error()));
+      return Text("(void)" + (*r)->index);
+    }
     if (auto r = transformReduceCall(c)) return *r;
     if (a0 == 0)
       if (auto r = algoCall(c)) return *r;
