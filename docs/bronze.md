@@ -110,6 +110,19 @@ A pointer with any other target (a call, another local pointer, `p[i]`), or
 one used other than by reading and assignment, gives
 `not computed: read through a pointer`.
 
+### Local string views
+
+A local `std::string_view` is followed like such a pointer (BRZ-11) when it
+is only read, shortened (`remove_prefix`, `remove_suffix`) or assigned, and
+each value it gets views a string literal, a local or parameter
+`std::string`, a `std::string_view` parameter or another such view (also
+`v.substr(i)`). A read of the view reads the view and those strings as they
+are then: `std::string_view v = o; o[0] = 'X'; return v[0];` depends on the
+write. A view of a literal depends only on what moved it. A view that is
+swapped, moved, captured, bound to a non-const reference, iterated with a
+range for or returned gives `not computed: read of a local view or
+iterator, whose target is not a known place`.
+
 ### Throws
 
 A path that ends in `throw` (STN-83) does not lead to the normal exit. The

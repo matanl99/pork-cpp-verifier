@@ -775,6 +775,188 @@ class Builder {
     return out;
   }
 
+  // BRZ-11: the places a local std::basic_string_view (not a parameter, not
+  // a reference) views, or nullopt (not known). Known when every use of it
+  // only reads it (a const member, a copy to an argument or to another local
+  // view, a const& argument), shortens it (remove_prefix, remove_suffix) or
+  // assigns it, and every value it gets views a string literal (no place: it
+  // never changes), a local or parameter std::string, a std::string_view
+  // parameter or another such local view. A read of the view then reads
+  // the view and those places as they are when it is read: `s[0] = 'X'`
+  // while v views s changes what v[0] gives.
+  std::optional<std::vector<std::string>> viewTargets(const VarDecl* vd) {
+    if (auto it = viewTargets_.find(vd); it != viewTargets_.end()) return it->second;
+    viewTargets_[vd] = std::nullopt;  // under way: a cycle is not known
+    auto t = computeViewTargets(vd);
+    viewTargets_[vd] = t;
+    return t;
+  }
+
+  static bool stringViewType(QualType t) {
+    const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+    return rd != nullptr && rd->isInStdNamespace() && rd->getName() == "basic_string_view";
+  }
+
+  static bool stringType(QualType t) {
+    const CXXRecordDecl* rd = t.getNonReferenceType()->getAsCXXRecordDecl();
+    return rd != nullptr && rd->isInStdNamespace() && rd->getName() == "basic_string";
+  }
+
+  // A local string view of the kind viewTargets follows.
+  const VarDecl* trackedView(const Expr* e) {
+    const auto* dr = dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts());
+    const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+    if (vd == nullptr || !viewCandidate(*vd)) return nullptr;
+    return viewTargets(vd) ? vd : nullptr;
+  }
+
+  bool viewCandidate(const VarDecl& vd) const {
+    return vd.hasLocalStorage() && !vd.isImplicit() && !isa<ParmVarDecl>(vd) && !vd.getType()->isReferenceType() &&
+           stringViewType(vd.getType()) && vd.getParentFunctionOrMethod() == &fd_;
+  }
+
+  std::optional<std::vector<std::string>> computeViewTargets(const VarDecl* vd) {
+    if (!viewCandidate(*vd)) return std::nullopt;
+    std::vector<const Expr*> assigned;
+    bool known = true;
+    auto up = [&](const Stmt* s) {
+      const Stmt* p = pm_->getParent(s);
+      while (isa_and_nonnull<ParenExpr>(p) ||
+             (isa_and_nonnull<ImplicitCastExpr>(p) && cast<ImplicitCastExpr>(p)->getCastKind() == CK_NoOp)) {
+        s = p;
+        p = pm_->getParent(p);
+      }
+      return std::pair{s, p};
+    };
+    // Is the call's parameter for argument `arg` a const reference?
+    auto constRefArgument = [](const CallExpr& c, const Stmt* arg) {
+      const FunctionDecl* callee = c.getDirectCallee();
+      if (callee == nullptr) return false;
+      unsigned shift = isa<CXXOperatorCallExpr>(c) && isa<CXXMethodDecl>(callee) ? 1 : 0;
+      for (unsigned i = shift; i < c.getNumArgs(); ++i)
+        if (c.getArg(i) == arg && i - shift < callee->getNumParams()) {
+          QualType t = callee->getParamDecl(i - shift)->getType();
+          return t->isLValueReferenceType() && t->getPointeeType().isConstQualified();
+        }
+      return false;
+    };
+    std::function<void(const Stmt*)> uses = [&](const Stmt* st) {
+      if (st == nullptr || !known) return;
+      if (const auto* c = dyn_cast<CallExpr>(st))
+        if (const FunctionDecl* callee = c->getDirectCallee(); callee != nullptr && isContractHelper(*callee)) return;
+      if (isa<UnaryExprOrTypeTraitExpr, RequiresExpr, CXXNoexceptExpr>(st)) return;
+      if (const auto* dr = dyn_cast<DeclRefExpr>(st); dr != nullptr && dr->getDecl() == vd) {
+        auto [child, parent] = up(dr);
+        // v.size(), v.remove_prefix(1): the object of a member call.
+        if (const auto* me = dyn_cast_or_null<MemberExpr>(parent); me != nullptr && !me->isArrow()) {
+          const auto* mc = dyn_cast_or_null<CXXMemberCallExpr>(pm_->getParent(me));
+          const CXXMethodDecl* md = mc != nullptr ? mc->getMethodDecl() : nullptr;
+          if (md != nullptr && mc->getCallee()->IgnoreParens() == me &&
+              (md->isConst() || (md->getIdentifier() != nullptr &&
+                                 (md->getName() == "remove_prefix" || md->getName() == "remove_suffix"))))
+            return;
+          known = false;
+          return;
+        }
+        if (const auto* oc = dyn_cast_or_null<CXXOperatorCallExpr>(parent)) {
+          const auto* md = dyn_cast_or_null<CXXMethodDecl>(oc->getDirectCallee());
+          if (md != nullptr && oc->getNumArgs() > 0 && oc->getArg(0) == child) {
+            if (md->isConst()) return;  // v[1]
+            if (oc->getOperator() == OO_Equal && oc->getNumArgs() == 2) {
+              assigned.push_back(oc->getArg(1));
+              return;
+            }
+            known = false;
+            return;
+          }
+          if (constRefArgument(*oc, child)) return;
+          known = false;
+          return;
+        }
+        // A copy: to an argument by value (`v == "BCA"`, f(v)) or to another
+        // local view, which is followed in turn.
+        if (const auto* ce = dyn_cast_or_null<CXXConstructExpr>(parent);
+            ce != nullptr && ce->getNumArgs() == 1 && ce->getConstructor()->isCopyOrMoveConstructor()) {
+          const Stmt* at = ce;
+          const Stmt* next = pm_->getParent(ce);
+          while (isa_and_nonnull<MaterializeTemporaryExpr, ImplicitCastExpr, CXXBindTemporaryExpr, ParenExpr>(next)) {
+            at = next;
+            next = pm_->getParent(next);
+          }
+          if (isa_and_nonnull<CallExpr, CXXConstructExpr>(next)) return;
+          if (const auto* ds = dyn_cast_or_null<DeclStmt>(next))
+            for (const Decl* d : ds->decls())
+              if (const auto* w = dyn_cast<VarDecl>(d); w != nullptr && w->getInit() == at && viewCandidate(*w)) return;
+          known = false;
+          return;
+        }
+        if (const auto* c = dyn_cast_or_null<CallExpr>(parent); c != nullptr && constRefArgument(*c, child)) return;
+        known = false;
+        return;
+      }
+      for (const Stmt* c : st->children()) uses(c);
+    };
+    uses(fd_.getBody());
+    if (!known) return std::nullopt;
+    if (const Expr* init = vd->getInit()) assigned.push_back(init);
+    std::vector<std::string> out;
+    for (const Expr* a : assigned)
+      if (!addViewTargets(a, out)) return std::nullopt;
+    return out;
+  }
+
+  // The places a string view value views (see viewTargets).
+  bool addViewTargets(const Expr* e, std::vector<std::string>& out) {
+    e = e->IgnoreImplicit()->IgnoreParens();
+    if (const auto* fc = dyn_cast<CXXFunctionalCastExpr>(e)) return addViewTargets(fc->getSubExpr(), out);
+    if (const auto* co = dyn_cast<ConditionalOperator>(e))
+      return addViewTargets(co->getTrueExpr(), out) && addViewTargets(co->getFalseExpr(), out);
+    if (const auto* ce = dyn_cast<CXXConstructExpr>(e)) {
+      if (!stringViewType(ce->getType()) || ce->getNumArgs() == 0) return false;
+      if (ce->getNumArgs() == 1 && ce->getConstructor()->isCopyOrMoveConstructor())
+        return addViewTargets(ce->getArg(0), out);
+      // std::string_view("ABCA"), ("ABCA", 2): a string literal.
+      return isa<StringLiteral>(ce->getArg(0)->IgnoreParenImpCasts());
+    }
+    if (const auto* dr = dyn_cast<DeclRefExpr>(e)) {
+      const auto* w = dyn_cast<VarDecl>(dr->getDecl());
+      if (w == nullptr) return false;
+      if (isa<ParmVarDecl>(w) && stringViewParameter(w->getType())) {
+        out.push_back(localName(w));
+        return true;
+      }
+      auto t = viewCandidate(*w) ? viewTargets(w) : std::nullopt;
+      if (!t) return false;
+      out.insert(out.end(), t->begin(), t->end());
+      return true;
+    }
+    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(e)) {
+      // `v.substr(1)` of a followed view views what v views.
+      if (const CXXMethodDecl* md = mc->getMethodDecl(); md != nullptr && md->getIdentifier() != nullptr &&
+                                                          md->getName() == "substr" && md->getParent()->isInStdNamespace() &&
+          md->getParent()->getName() == "basic_string_view")
+        if (const VarDecl* w = trackedView(mc->getImplicitObjectArgument())) {
+          auto t = viewTargets(w);
+          out.insert(out.end(), t->begin(), t->end());
+          return true;
+        }
+      // `std::string_view v = s`: std::string's conversion to a view of its
+      // characters, s a local or a parameter.
+      const auto* conv = dyn_cast_or_null<CXXConversionDecl>(mc->getMethodDecl());
+      const Expr* object = mc->getImplicitObjectArgument();
+      if (conv == nullptr || !stringViewType(conv->getConversionType()) || !stringType(object->getType()))
+        return false;
+      const auto* od = dyn_cast<DeclRefExpr>(object->IgnoreParenImpCasts());
+      const auto* ov = od != nullptr ? dyn_cast<VarDecl>(od->getDecl()) : nullptr;
+      if (ov == nullptr || !ov->hasLocalStorage()) return false;
+      auto p = place(od);
+      if (!p) return false;
+      out.push_back(*p);
+      return true;
+    }
+    return false;
+  }
+
   // Ett lvalue som läses: en pekarparameter, eller `c ? p : q` av sådana.
   bool addParamTargets(const Expr* e, std::vector<std::string>& out) {
     e = e->IgnoreParens();
@@ -1045,6 +1227,13 @@ class Builder {
         FlowValues v{FlowValue::read(localName(vd))};
         if (!addressOnly(d))
           for (const std::string& t : *pointerTargets(vd)) v.push_back(FlowValue::read(t));
+        return v;
+      }
+    // BRZ-11: a local string view with known targets reads itself and them.
+    if (const auto* d = dyn_cast<DeclRefExpr>(e); d != nullptr && bindingExpr(d) == nullptr)
+      if (const VarDecl* vd = trackedView(d)) {
+        FlowValues v{FlowValue::read(localName(vd))};
+        for (const std::string& t : *viewTargets(vd)) v.push_back(FlowValue::read(t));
         return v;
       }
     // A local view or iterator into const elements (auto r = v.cbegin(),
@@ -1852,6 +2041,13 @@ class Builder {
         fc.port = true;
       }
       bool writes = writesThis(*md);
+      // BRZ-11: a const member of a followed string view only reads (its
+      // characters are const); remove_prefix, remove_suffix and operator=
+      // change the view itself.
+      if (const VarDecl* view = arrow ? nullptr : trackedView(object)) {
+        writes = !md->isConst();
+        if (writes) p = localName(view);
+      }
       if (writes && !p) {
         fail("call of '" + fc.name + "' changes an object that is not a known place");
         return {};
@@ -2150,6 +2346,7 @@ class Builder {
     bool weak = false;
     auto p = place(lhs, weak);
     weak = weak || maybe;
+    if (const VarDecl* view = p ? nullptr : trackedView(lhs)) p = localName(view);  // BRZ-11
     if (!p) {
       fail("assignment to something that is not a known place");
       return;
@@ -2713,6 +2910,7 @@ class Builder {
   std::map<const VarDecl*, std::string> aliases_;
   std::map<const VarDecl*, FlowValues> aliasIndex_;
   std::map<const VarDecl*, std::optional<std::vector<std::string>>> targets_;  // pekarmål
+  std::map<const VarDecl*, std::optional<std::vector<std::string>>> viewTargets_;  // BRZ-11
   bool lambdaBody_ = false;
   std::vector<CaptureParam> caps_;                    // fångsterna som parametrar
   std::map<const VarDecl*, std::string> capNames_;    // fångad variabel -> parameter

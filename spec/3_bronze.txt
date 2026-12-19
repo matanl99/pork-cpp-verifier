@@ -88,11 +88,12 @@ or write through a pointer whose target is not one known local, such as an
 element of a container of pointers (STN-160: `*v[0]`, `for (const int* p :
 v) s += *p;`, `not computed: read through a pointer`), a write through an
 iterator or view other than begin() or end() of a local or a by-value
-parameter, a read of a local view or iterator the program declares (`std::
-string_view v = o; o[0] = 'X'; return v[0];`: the view reads o as it is
-then, `not computed: read of a local view or iterator, whose target is not
-a known place`; also one into const elements, `auto r = v.cbegin(); v[0] =
-b; return *r;` or `std::cref(v[0])`), an object with a reference field (STN-158), a call in
+parameter, a read of a local view or iterator the program declares whose
+targets are not known (BRZ-11 gives the string views that are; `std::
+string_view v = o; v.swap(w); return v[0];`, `not computed: read of a local
+view or iterator, whose target is not a known place`; also one into const
+elements, `auto r = v.cbegin(); v[0] = b; return *r;` or `std::cref(v[0])`),
+an object with a reference field (STN-158), a call in
 std::filesystem, which depends on the file system (`not computed: call of
 'std::filesystem::exists' depends on the file system, which is not a place
 of the function`), and use_count, expired and lock on a std::shared_ptr or
@@ -268,3 +269,18 @@ std::function parameter and a std::function argument of a function of the
 program have no known target: the flow is not computed, with that reason
 (`parameter 'f' is a std::function whose targets are not known here`).
 
+BRZ-11  Local string views with known targets  [allows]
+A local std::string_view (not a parameter, not a reference, not a field)
+shall have a flow when every use of it only reads it (a const member such
+as size(), find() or operator[], a copy to a by-value argument or to
+another such local view, a const& argument), shortens it (remove_prefix,
+remove_suffix) or assigns it, and every value it is given views a string
+literal, a local or parameter std::string, a std::string_view parameter,
+or another such local view (also through substr() and `c ? x : y`). The
+view is a place whose value is its position and length; a read of it
+also reads the strings it may view as they are when it is read, so
+`std::string_view v = o; o[0] = 'X'; return v[0];` depends on what was
+written. A string literal is no place: a view of one depends only on what
+moved it (`v.remove_prefix(n)`: on n). A view swapped, moved, captured by
+a lambda, bound to a non-const reference, iterated by a range for,
+returned, or given another value keeps BRZ-3.
