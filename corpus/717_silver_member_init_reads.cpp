@@ -51,6 +51,7 @@ struct Offset {
   int base = 5;
   // rules: SLV-91, STN-104
   // expect: stone: not silver: arithmetic overflow on signed + in r.high + self.base
+  // expect[esbmc]: stone: not silver: arithmetic overflow on signed +
   int shifted() const {
     Range r;
     return r.high + base;
@@ -65,6 +66,7 @@ struct Edge {
 // The initializer overflows where it runs.
 // rules: SLV-91, STN-104
 // expect: stone: not silver: arithmetic overflow on signed + in pork_new.top + 1
+// expect[esbmc]: stone: not silver: arithmetic overflow on signed +
 int overflowing() {
   Edge e;
   return e.past;
@@ -75,6 +77,7 @@ struct Guarded {
   // Edge's initializer reads Edge's top (INT_MAX), not this top (0).
   // rules: SLV-91, STN-104
   // expect: stone: not silver: arithmetic overflow on signed + in pork_new.top + 1
+  // expect[esbmc]: stone: not silver: arithmetic overflow on signed +
   int past() const {
     if (top != 0) return 0;
     Edge e;

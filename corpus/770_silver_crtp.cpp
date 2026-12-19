@@ -9,6 +9,7 @@ template <typename D>
 struct Shape {
   // rules: SLV-164, STN-7
   // expect: stone: not silver: arithmetic overflow on signed * in self.side * self.side
+  // expect[esbmc]: stone: not silver: arithmetic overflow on signed *
   int area() const { return static_cast<const D&>(*this).area_impl(); }
   // rules: SLV-164, STN-7
   // expect: stone: not silver: precondition of 'Square::grow_impl'
