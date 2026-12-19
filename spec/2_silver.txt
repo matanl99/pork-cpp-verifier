@@ -2472,3 +2472,10 @@ target among the functions it is given, its initializer first, and a call
 through it (`p(x)` or `(*p)(x)`) as a direct call of the target that index
 names, its arguments computed once: a finding in any target the pointer may
 hold at the call (its precondition among them) is a finding of the caller.
+
+SLV-161  Local enumerations, aliases and classes
+A local enumeration, namespace alias or `using enum` shall give no C code:
+it is only names. A local class definition (not a union, not a lambda) shall
+give no C code where it stands: the class is translated where it is used,
+as any other class, and its member functions are callees proved on their
+own; two local classes of the same name are two types.

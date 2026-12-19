@@ -553,6 +553,13 @@ Text Translator::stmt(const Stmt* s) {
       if (isa<StaticAssertDecl>(decl)) continue;  // STN-64
       if (isa<UsingDecl, UsingDirectiveDecl>(decl)) continue;  // STN-81: bara namnuppslagning
       if (localDataStruct(*decl)) continue;  // STN-14: typen skrivs av cType som andra structar
+      // SLV-161: a local enumeration, namespace alias or using-enum is only
+      // names; a local class is an ordinary class, written by cType where
+      // used, its member functions translated as other callees.
+      if (isa<EnumDecl, NamespaceAliasDecl, UsingEnumDecl>(decl)) continue;
+      if (const auto* rd = dyn_cast<CXXRecordDecl>(decl);
+          rd != nullptr && rd->isThisDeclarationADefinition() && !rd->isUnion() && !rd->isLambda())
+        continue;
       // SLV-102: `using T = ...;`, `typedef ... T;`: ingen C-kod, cType ser
       // igenom aliaset där det används. (En variabel längd har Stone avböjt.)
       if (isa<TypedefNameDecl>(decl)) continue;

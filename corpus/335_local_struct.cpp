@@ -114,9 +114,9 @@ int local_struct_loan_ended(std::vector<int>& v) {
   return x;
 }
 
-// A local class is allowed (STN-14); Silver does not translate it.
-// rules: STN-14
-// expect: stone: not silver: cannot translate to C: local declaration of CXXRecord 'Q'
+// A local class is allowed (STN-14); Silver translates it as any class (SLV-161).
+// rules: STN-14, SLV-161
+// expect: silver
 int local_struct_method() {
   struct Q {
     int a;
@@ -129,9 +129,9 @@ int local_struct_method() {
   return q.get();
 }
 
-// A local class is allowed (STN-14); Silver does not translate it.
-// rules: STN-14
-// expect: stone: not silver: cannot translate to C: local declaration of CXXRecord 'Q'
+// A local class is allowed (STN-14); Silver translates it as any class (SLV-161).
+// rules: STN-14, SLV-161
+// expect: silver
 int local_struct_default_member() {
   struct Q {
     int a = 4;
@@ -140,9 +140,10 @@ int local_struct_default_member() {
   return q.a;
 }
 
-// A local class is allowed (STN-14); Silver does not translate it.
-// rules: STN-14
-// expect: stone: not silver: cannot translate to C: local declaration of CXXRecord 'Q'
+// A local class is allowed (STN-14); Silver translates it as any class
+// (SLV-161), but not yet its initialization with a base.
+// rules: STN-14, SLV-161
+// expect: stone: not silver: cannot translate to C: initializer list of a class with base classes
 int local_struct_base() {
   struct Q : P {
     int z;
