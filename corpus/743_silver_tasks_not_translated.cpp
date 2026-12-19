@@ -1,0 +1,50 @@
+// pork-args: --silver
+// std-trust: builtin
+//
+// SLV-159: a task of std::async or a thread is not translated, and the
+// reason names it (not the std::shared_ptr inside a std::future). The
+// functions the tasks run are proved on their own.
+
+#include <future>
+#include <thread>
+#include <vector>
+
+// rules: SLV-159
+// expect: silver
+int half(int base) { return base / 2; }
+
+// rules: SLV-159
+// expect: silver
+void raise(int& price) { price = 120; }
+
+// rules: SLV-159
+// expect: stone: not silver: cannot translate to C: a task of std::async (std::future, STN-192) is not translated yet (SLV-159)
+int fetched() {
+  int price = 0;
+  auto task = std::async(std::launch::async, raise, std::ref(price));
+  task.get();
+  return price;
+}
+
+// rules: SLV-159
+// expect: stone: not silver: cannot translate to C: a task of std::async (std::future, STN-192) is not translated yet (SLV-159)
+int deferred() {
+  auto task = std::async(std::launch::deferred, half, 100);
+  return task.get();
+}
+
+// rules: SLV-159
+// expect: stone: not silver: cannot translate to C: a thread (std::jthread, STN-206) is not translated yet (SLV-159)
+void joined() {
+  int price = 0;
+  std::jthread worker(raise, std::ref(price));
+  worker.join();
+}
+
+// rules: SLV-159
+// expect: stone: not silver: cannot translate to C: a thread (std::jthread, STN-206) is not translated yet (SLV-159)
+void workers() {
+  std::vector<std::jthread> all;
+  all.emplace_back(half, 4);
+  all.emplace_back(half, 6);
+}

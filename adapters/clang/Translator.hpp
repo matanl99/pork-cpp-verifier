@@ -343,6 +343,7 @@ class Translator {
   static bool sharedSpec(QualType t);
   bool holdsShared(QualType t);
   std::optional<std::string> sharedLifetime();
+  std::optional<std::string> concurrentTask();
   std::string unusedPointerStruct();
   const FieldDecl* unusedPointerRead(const Expr* e);
   Text unusedPointerId(const Expr* e);

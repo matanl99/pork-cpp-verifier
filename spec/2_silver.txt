@@ -2412,3 +2412,17 @@ carries nothing: stop_requested() and stop_possible() give an unknown value
 at every call, as another thread may request a stop at any time
 ([thread.stoptoken.mem]); two calls need not agree. A loop that only a
 stop ends meets the loop bound as any loop does (SLV-16).
+
+SLV-159  Tasks and threads  [rejects]
+A function that starts a task with std::async, or holds a std::future,
+std::shared_future, std::thread or std::jthread (as a local, a parameter,
+its result, or an element of a std container: `std::vector<std::jthread>`),
+shall not be translated, with the reason that names what it holds: `a task
+of std::async (std::future, STN-192) is not translated yet (SLV-159)`, `a
+thread (std::jthread, STN-206) is not translated yet (SLV-159)`. The C
+program is one thread, and the model has no place for code that runs apart
+from the function's statements (also a deferred task, which runs only at
+get() or wait(), or never). The reason comes before others the same types
+would give (the std::shared_ptr inside a std::future, SLV-118). The
+functions a task or thread runs are proved on their own; a parallel
+algorithm is SLV-157.

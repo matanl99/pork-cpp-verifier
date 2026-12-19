@@ -95,6 +95,7 @@ std::expected<CFunction, std::string> Translator::run() {
   // SLV-74: allt som förstör ett objekt med egen destruktor (STN-68) ska
   // anropa den i C. Lokaler i ett block gör det (stmt); temporärer och
   // uttryckliga destruktoranrop översätts inte.
+  if (std::optional<std::string> why = concurrentTask()) return fail(*why);  // SLV-159
   if (fd_.hasBody())
     if (std::optional<std::string> why = unsupportedDestruction(fd_.getBody())) return fail(*why);
   if (fd_.hasBody()) throwOnlyCallees(fd_.getBody());
