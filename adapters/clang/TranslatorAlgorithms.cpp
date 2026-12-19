@@ -807,9 +807,16 @@ std::optional<Text> Translator::forEachCall(const CallExpr& c) {
   AlgoRange r;
   std::string pre;
   if (n == "std::for_each") {
-    auto ar = algoRange(n, c.getArg(a0), c.getArg(a0 + 1), false);
-    if (!ar) return Text(std::unexpected(ar.error()));
-    r = *ar;
+    // An owned array or a std::array: its iterators are positions (STN-191),
+    // as for std::fill and std::sort.
+    if (auto pr = positionRange(n, c.getArg(a0), c.getArg(a0 + 1), false)) {
+      if (!*pr) return Text(std::unexpected(pr->error()));
+      r = **pr;
+    } else {
+      auto ar = algoRange(n, c.getArg(a0), c.getArg(a0 + 1), false);
+      if (!ar) return Text(std::unexpected(ar.error()));
+      r = *ar;
+    }
   } else {
     auto it = iterOf(c.getArg(a0));
     if (!it) return Text(std::unexpected(n + ": " + it.error()));
@@ -1334,9 +1341,15 @@ std::optional<Text> Translator::iteratorCall(const CallExpr& c) {
   if (const auto* mc = dyn_cast<CXXMemberCallExpr>(&c))
     involves = involves || iterSpec(mc->getImplicitObjectArgument()->getType()) != nullptr;
   // STN-191: a range of positions in an array or data() (`std::sort(a, a + 4)`).
-  if (!involves && c.getNumArgs() >= 2 && c.getArg(0)->getType()->isPointerType() &&
-      (array_positions::position(c.getArg(0), ctx_) || isArrayPosition(c.getArg(0))))  // and SLV-134
-    if (auto r = algoCall(c)) return *r;
+  // SLV-157: std::for_each and std::for_each_n over one too, also after an
+  // execution policy.
+  const unsigned a0 = policyFirst(c) ? 1 : 0;
+  if (!involves && c.getNumArgs() >= a0 + 2 && c.getArg(a0)->getType()->isPointerType() &&
+      (array_positions::position(c.getArg(a0), ctx_) || isArrayPosition(c.getArg(a0)))) {  // and SLV-134
+    if (auto r = forEachCall(c)) return *r;
+    if (a0 == 0)
+      if (auto r = algoCall(c)) return *r;
+  }
   // SLV-95: std::copy, std::ranges::copy and the algorithms of algoCall
   // over the whole of a std::span or into one.
   if (!involves && std::ranges::any_of(c.arguments(), [&](const Expr* a) {

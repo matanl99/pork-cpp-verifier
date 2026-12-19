@@ -2383,8 +2383,9 @@ variable of the round, is unrolled as before (SLV-16).
 
 SLV-157  std::for_each, std::for_each_n, and parallel algorithms
 `std::for_each(first, last, f)` and `std::for_each_n(first, n, f)` over a
-std::vector or std::string with scalar elements, f a lambda (an expression
-or a local one), shall be translated as [alg.foreach] gives them: f is
+std::vector or std::string with scalar elements, and std::for_each over
+positions in a std::array or an owned array (STN-191, as for std::fill and
+std::sort), f a lambda (an expression or a local one), shall be translated as [alg.foreach] gives them: f is
 applied to every element of [first, last) or [first, first + n), in order.
 The preconditions are checked: [first, last) is a valid range, and for
 std::for_each_n n >= 0 and [first, first + n) lies in the container
