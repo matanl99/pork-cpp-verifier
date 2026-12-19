@@ -1015,6 +1015,7 @@ class Visitor : public DynamicRecursiveASTVisitor {
       f.signature = fd->getType().getAsString(pp);
     }
     f.required = hasAnnotation(*fd, "pork::stone");
+    if (const FunctionTemplateDecl* pt = fd->getPrimaryTemplate()) f.patternUsr = usrOf(*pt);
     f.trusted = hasAnnotation(*fd, "pork::trusted");
     f.isConsteval = fd->isConsteval();
     f.replacesAllocation = fd->isReplaceableGlobalAllocationFunction();
@@ -1321,13 +1322,25 @@ class Consumer : public SemaConsumer {
     {  // STN-45: marks on declarations whose body this unit does not have.
       struct Marks : DynamicRecursiveASTVisitor {
         UnitNotes& names;
-        explicit Marks(UnitNotes& n) : names(n) {}
+        explicit Marks(UnitNotes& n) : names(n) { ShouldVisitTemplateInstantiations = true; }
         bool VisitFunctionDecl(FunctionDecl* fd) override {
-          if (fd->getDefinition() != nullptr || fd->isTemplated()) return true;
-          const bool stone = hasAnnotation(*fd, "pork::stone");
-          const bool trusted = hasAnnotation(*fd, "pork::trusted");
+          if (fd->getDefinition() != nullptr) return true;
+          // A function template marked where its body is not: the mark
+          // holds for every specialization (by the template's usr), also
+          // one only instantiated in another unit.
+          const Decl* named = fd;
+          if (fd->isTemplated()) {
+            named = fd->getDescribedFunctionTemplate();
+            if (named == nullptr) return true;
+          }
+          bool stone = hasAnnotation(*fd, "pork::stone");
+          bool trusted = hasAnnotation(*fd, "pork::trusted");
+          if (const FunctionTemplateDecl* pt = fd->getPrimaryTemplate()) {
+            stone = stone || hasAnnotation(*pt->getTemplatedDecl(), "pork::stone");
+            trusted = trusted || hasAnnotation(*pt->getTemplatedDecl(), "pork::trusted");
+          }
           if (!stone && !trusted) return true;
-          if (std::string u = usrOf(*fd); !u.empty()) {
+          if (std::string u = usrOf(*named); !u.empty()) {
             if (stone) names.requiredByDeclaration.insert(u);
             if (trusted) names.trustedByDeclaration.insert(u);
           }
@@ -1760,6 +1773,11 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
     if (auto it = facts.find(usr); it != facts.end()) it->second.required = true;
   for (const std::string& usr : names.trustedByDeclaration)
     if (auto it = facts.find(usr); it != facts.end()) it->second.trusted = true;
+  for (auto& [usr, f] : facts)  // a mark on the template holds for its specializations
+    if (!f.patternUsr.empty()) {
+      if (names.requiredByDeclaration.contains(f.patternUsr)) f.required = true;
+      if (names.trustedByDeclaration.contains(f.patternUsr)) f.trusted = true;
+    }
   // STN-7: a cast of *this to D in a CRTP base B holds only if every B in
   // the program is the base of a D; a unit that may make another B rejects
   // the function, wherever it is defined.

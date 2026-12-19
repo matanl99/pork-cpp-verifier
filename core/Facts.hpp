@@ -433,6 +433,7 @@ struct FunctionFacts {
   // definition in this translation unit, compared across units.
   std::map<std::string, std::pair<std::string, unsigned>> declHashes;
   bool required = false;                 // märkt pork::stone: måste bli Stone
+  std::string patternUsr;                // STN-45: the function template of a specialization
   bool declaresDepends = false;          // PORK_DEPENDS någonstans i funktionen (BRZ-6)
   bool misplacedDepends = false;         // ett PORK_DEPENDS utanför kontraktsinledningen
   // Förekomsterna (StrayRequirement::occurrence) för kraven utanför
