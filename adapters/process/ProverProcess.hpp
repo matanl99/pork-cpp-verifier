@@ -10,6 +10,7 @@
 #include <expected>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace pork::process {
@@ -55,6 +56,9 @@ struct Limits {
   // Mjuk RLIMIT_DATA per process (LLVM:s ExecuteNoWait), 0 = ingen. Gäller var
   // för sig: cbmc och en extern lösare kan ta var sin gräns (fynd 7).
   unsigned memoryLimitMB = 4096;
+  // What the run proves, for the time log (PORK_PROOF_TIMES): the C name of
+  // the function, empty when not known.
+  std::string label = {};
 };
 
 // Kör `program` med argv `args` (args[0] = programnamnet) och väntar med
@@ -75,6 +79,13 @@ struct Limits {
 // Avbrott: finns en CancelScope i den anropande tråden och sätts dess flagga
 // (av en annan tråd), dödas gruppen inom en pollningsperiod och run returnerar
 // ett fel "<name> cancelled" (inte timedOut, så det sparas inte i cachen).
+// The label of a proof program for the time log: the C name of the
+// function the harness calls, after the kind of proof from the defines
+// before the program ("reach ", "unrolled ", "model-B ", "wide " for the
+// second proof with a larger bound, "try-pre ") or "self-test " (its
+// __sat), or empty.
+std::string proofLabel(std::string_view program);
+
 std::expected<int, ProverError> run(llvm::StringRef name, llvm::StringRef program,
                                     llvm::ArrayRef<llvm::StringRef> args,
                                     llvm::ArrayRef<std::optional<llvm::StringRef>> redirects, Limits limits);

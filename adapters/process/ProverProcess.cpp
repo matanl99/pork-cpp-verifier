@@ -1,6 +1,7 @@
 #include "ProverProcess.hpp"
 
 #include <llvm/Support/FileSystem.h>
+#include <llvm/Support/Format.h>
 #include <llvm/Support/MemoryBuffer.h>
 #include <llvm/Support/Path.h>
 #include <llvm/Support/Program.h>
@@ -9,8 +10,11 @@
 #include <set>
 #include <llvm/ADT/SmallString.h>
 #include <chrono>
+#include <cctype>
+#include <cstdlib>
 #include <mutex>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <signal.h>
@@ -272,6 +276,34 @@ struct Registered {
 
 }  // namespace
 
+std::string proofLabel(std::string_view program) {
+  // The kind from the defines Silver puts before the translated text.
+  std::string kind;
+  for (std::size_t at = 0; program.substr(at).starts_with("#define PORK_");) {
+    std::string_view line = program.substr(at, program.find('\n', at) - at);
+    for (auto [define, word] : {std::pair{"#define PORK_REACH_", "reach "}, {"#define PORK_UNROLL", "unrolled "},
+                                {"#define PORK_CALLEES_UNROLLED", "unrolled "}, {"#define PORK_VECTOR_B", "model-B "},
+                                {"#define PORK_BOUND ", "wide "}, {"#define PORK_TRY_PRE", "try-pre "}})
+      if (line.starts_with(define) && kind.find(word) == std::string::npos) kind += word;
+    if (program.find('\n', at) == std::string_view::npos) break;
+    at = program.find('\n', at) + 1;
+  }
+  std::size_t h = program.rfind("void pork_harness(void)");
+  if (h == std::string_view::npos) return {};
+  std::string_view body = program.substr(h);
+  for (std::string_view tail : {"__entry(", "__sat(", "__lsp(", "("}) {
+    std::size_t at = body.find(tail, std::string_view("void pork_harness(void)").size());
+    if (at == std::string_view::npos) continue;
+    std::size_t b = at;
+    while (b > 0 && (std::isalnum(static_cast<unsigned char>(body[b - 1])) || body[b - 1] == '_')) --b;
+    if (b == at) continue;
+    std::string fn(body.substr(b, at - b));
+    if (fn.starts_with("__VERIFIER") || fn.starts_with("__CPROVER")) continue;
+    return (tail == std::string_view("__sat(") ? "self-test " : kind) + fn;
+  }
+  return {};
+}
+
 std::expected<int, ProverError> run(llvm::StringRef name, llvm::StringRef program,
                                     llvm::ArrayRef<llvm::StringRef> args,
                                     llvm::ArrayRef<std::optional<llvm::StringRef>> redirects, Limits limits) {
@@ -347,10 +379,31 @@ std::expected<int, ProverError> run(llvm::StringRef name, llvm::StringRef progra
     // skriver i TMPDIR medan den tas bort.
     for (int k = 0; k < 200 && ::kill(-pi.Pid, 0) == 0; ++k) std::this_thread::sleep_for(std::chrono::milliseconds(10));
   };
-  auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(limits.timeoutSeconds);
+  auto started = std::chrono::steady_clock::now();
+  auto deadline = started + std::chrono::seconds(limits.timeoutSeconds);
+  // PORK_PROOF_TIMES=<file>: one line per run that ends by itself (tab
+  // separated: prover, label, wall and CPU seconds of the prover and the
+  // solvers it waited for, peak MB, exit code), for tests that look for
+  // proofs near the time limit. A run killed at the limit is logged too,
+  // with exit code "timeout".
+  static const char* timesLog = std::getenv("PORK_PROOF_TIMES");
+  auto logTime = [&](const std::optional<llvm::sys::ProcessStatistics>& st, const std::string& outcome) {
+    if (timesLog == nullptr || *timesLog == '\0') return;
+    static std::mutex m;
+    std::lock_guard lock(m);
+    std::error_code ec;
+    llvm::raw_fd_ostream os(timesLog, ec, llvm::sys::fs::OF_Append);
+    if (ec) return;
+    double wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+    double cpu = st ? std::chrono::duration<double>(st->TotalTime).count() : -1;
+    os << name << '\t' << (limits.label.empty() ? "-" : limits.label) << '\t' << llvm::format("%.3f", wall) << '\t'
+       << llvm::format("%.3f", cpu) << '\t' << (st ? st->PeakMemory / 1024 : 0) << '\t' << outcome << '\n';
+  };
+  std::optional<llvm::sys::ProcessStatistics> stats;
   while (true) {
-    llvm::sys::ProcessInfo done = llvm::sys::Wait(pi, 0, &err);  // icke-blockerande
+    llvm::sys::ProcessInfo done = llvm::sys::Wait(pi, 0, &err, &stats);  // icke-blockerande
     if (done.Pid != 0) {
+      logTime(stats, std::to_string(done.ReturnCode));
       killGroup();
       if (done.ReturnCode < 0) return std::unexpected(ProverError{name.str() + " crashed: " + err});
       return done.ReturnCode;
@@ -363,7 +416,8 @@ std::expected<int, ProverError> run(llvm::StringRef name, llvm::StringRef progra
     }
     if (limits.timeoutSeconds != 0 && std::chrono::steady_clock::now() >= deadline) {
       ::kill(pi.Pid, SIGKILL);
-      llvm::sys::Wait(pi, std::nullopt, &err);
+      llvm::sys::Wait(pi, std::nullopt, &err, &stats);
+      logTime(stats, "timeout");
       killGroup();
       return std::unexpected(ProverError{name.str() + " timed out after " + std::to_string(limits.timeoutSeconds) +
                                              " s (raise --silver-timeout)",

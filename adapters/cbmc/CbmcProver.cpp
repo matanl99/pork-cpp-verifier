@@ -361,7 +361,7 @@ std::optional<std::vector<ProgramCheck>> CbmcProver::checks(const std::string& p
   std::optional<llvm::StringRef> redirects[] = {std::nullopt, llvm::StringRef(output.path), std::nullopt};
   // Listing the checks proves nothing: it takes as long as reading the
   // program, far within the proof's limits.
-  auto run = process::run("cbmc", *cbmc, args, redirects, {options_.timeoutSeconds, options_.memoryLimitMB});
+  auto run = process::run("cbmc", *cbmc, args, redirects, {options_.timeoutSeconds, options_.memoryLimitMB, process::proofLabel(program)});
   if (!run || *run != 0) return std::nullopt;
   auto buf = llvm::MemoryBuffer::getFile(output.path);
   if (!buf) return std::nullopt;
@@ -479,7 +479,7 @@ CbmcProver::Attempt CbmcProver::attempt(const std::string& program, const std::s
   // den skriver där hamnade annars mitt i JSON-strömmen.
   std::optional<llvm::StringRef> redirects[] = {std::nullopt, llvm::StringRef(output.path),
                                                 llvm::StringRef(errors.path)};
-  auto run = process::run("cbmc", *cbmc, args, redirects, {options_.timeoutSeconds, options_.memoryLimitMB});
+  auto run = process::run("cbmc", *cbmc, args, redirects, {options_.timeoutSeconds, options_.memoryLimitMB, process::proofLabel(program)});
   if (!failedMarker.path.empty())
     if (auto m = llvm::MemoryBuffer::getFile(failedMarker.path)) {
       std::string tail = stderrTail(errors.path);

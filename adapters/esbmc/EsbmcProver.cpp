@@ -244,7 +244,7 @@ ProofResult EsbmcProver::prove(const std::string& program) {
       std::error_code ec;
       llvm::raw_fd_ostream(f->path, ec);
     }
-    auto run = process::run("esbmc", *esbmc, a, redirects, {options_.timeoutSeconds, options_.memoryLimitMB});
+    auto run = process::run("esbmc", *esbmc, a, redirects, {options_.timeoutSeconds, options_.memoryLimitMB, process::proofLabel(program)});
     if (!run) return std::unexpected(run.error());
     auto text = process::readOutputs(output, errors);
     if (!text) return std::unexpected(ProverError{"cannot read esbmc output"});
