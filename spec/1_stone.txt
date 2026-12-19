@@ -1668,7 +1668,10 @@ STN-44  Type invariants
 
 STN-45  Required Stone
 Where a function is annotated `pork::stone` and is not Stone, pork shall
-report an error and exit with status 1.
+report an error and exit with status 1. The annotation may stand on any
+declaration of the function, also in another translation unit than its
+definition; a `pork::trusted` on any declaration holds the same way. The
+order of the units does not change the verdict.
 
 STN-46  Analysis failure  [test: Analyse.SourceFailureGivesErrorAndNoVerdicts]
 If the sources do not compile, or a compile command cannot be used, pork

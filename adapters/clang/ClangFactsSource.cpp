@@ -1315,6 +1315,24 @@ class Consumer : public SemaConsumer {
     if (ctx.getDiagnostics().hasErrorOccurred()) return;
     collectTypeNames(ctx);
     names_.crtpBreaks = crtpBreaks(ctx);
+    {  // STN-45: marks on declarations whose body this unit does not have.
+      struct Marks : DynamicRecursiveASTVisitor {
+        UnitNotes& names;
+        explicit Marks(UnitNotes& n) : names(n) {}
+        bool VisitFunctionDecl(FunctionDecl* fd) override {
+          if (fd->getDefinition() != nullptr || fd->isTemplated()) return true;
+          const bool stone = hasAnnotation(*fd, "pork::stone");
+          const bool trusted = hasAnnotation(*fd, "pork::trusted");
+          if (!stone && !trusted) return true;
+          if (std::string u = usrOf(*fd); !u.empty()) {
+            if (stone) names.requiredByDeclaration.insert(u);
+            if (trusted) names.trustedByDeclaration.insert(u);
+          }
+          return true;
+        }
+      } marks(names_);
+      marks.TraverseDecl(ctx.getTranslationUnitDecl());
+    }
     Visitor v(ctx, trust_, translate_, loans_, facts_, stray_, flow_, compiler_);
     v.TraverseDecl(ctx.getTranslationUnitDecl());
     v.finish();
@@ -1691,6 +1709,10 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
       // STN-94: en annan definition i en annan TU (ODR, [basic.def.odr]):
       // vilken som körs avgör länkaren, så ingen av dem får ge domen.
       FunctionFacts& kept = it->second;
+      // STN-45: a mark in any unit holds for the function, whichever unit
+      // comes first.
+      kept.required = kept.required || f.required;
+      kept.trusted = kept.trusted || f.trusted;
       // Ett annat visningsläge (#line) för samma definition: Analyse väljer efter --only.
       if (FunctionFacts::Site site{f.file, f.line, f.column, f.path};
           site != FunctionFacts::Site{kept.file, kept.line, kept.column, kept.path} &&
@@ -1727,7 +1749,14 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
     names.system.insert(n.system.begin(), n.system.end());
     names.project.insert(n.project.begin(), n.project.end());
     names.crtpBreaks.insert(n.crtpBreaks.begin(), n.crtpBreaks.end());
+    names.requiredByDeclaration.insert(n.requiredByDeclaration.begin(), n.requiredByDeclaration.end());
+    names.trustedByDeclaration.insert(n.trustedByDeclaration.begin(), n.trustedByDeclaration.end());
   }
+  // STN-45: a declaration in one unit marks the definition in another.
+  for (const std::string& usr : names.requiredByDeclaration)
+    if (auto it = facts.find(usr); it != facts.end()) it->second.required = true;
+  for (const std::string& usr : names.trustedByDeclaration)
+    if (auto it = facts.find(usr); it != facts.end()) it->second.trusted = true;
   // STN-7: a cast of *this to D in a CRTP base B holds only if every B in
   // the program is the base of a D; a unit that may make another B rejects
   // the function, wherever it is defined.

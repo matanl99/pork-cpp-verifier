@@ -28,6 +28,10 @@ struct UnitNotes {
   // STN-7: for a CRTP base B (usr), what in the unit may make a B that is not
   // the base of a D (crtpBreaks).
   std::map<std::string, std::string> crtpBreaks;
+  // STN-45: functions (usr) that a declaration without the body marks
+  // pork::stone or pork::trusted; the body may be in another unit.
+  std::set<std::string> requiredByDeclaration;
+  std::set<std::string> trustedByDeclaration;
 };
 
 class ClangFactsSource : public IFactsSource {
