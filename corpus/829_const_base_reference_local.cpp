@@ -12,17 +12,21 @@
 namespace local_alias {
 
 struct Base {
+  // rules: STN-50
   // expect: stone
   virtual int get() const { return 1; }
+  // rules: STN-50
   // expect: stone
   virtual ~Base() = default;
 };
 
 struct D final : Base {
+  // rules: STN-50
   // expect: stone
   int get() const override { return 2; }
 };
 
+// rules: STN-50
 // expect: stone
 D make() { return D{}; }
 
@@ -88,6 +92,7 @@ int captured() {
   return f();
 }
 
+// rules: STN-50
 // expect: stone: assuming dispatch local_alias::Base::get
 int task(const Base& x) { return x.get(); }
 

@@ -8,18 +8,21 @@
 
 struct Plain {
   int n = 7;
+  // rules: SLV-46
   // expect: silver
   int id() const { return n; }
 };
 
 struct Item final {
   int n = 7;
+  // rules: SLV-46
   // expect: silver
   virtual int id() const { return n; }
 };
 
 struct Box {
   int data = 0;
+  // rules: SLV-46
   // expect: silver
   void put(int v) { data = v; }
 };
@@ -46,13 +49,16 @@ void arrow(Box* b) {
 
 struct Base {
   int a = 5;
+  // rules: SLV-46
   // expect: silver
   virtual int value() const { return a; }
+  // rules: SLV-46
   // expect: silver
   virtual ~Base() = default;
 };
 
 struct Child final : Base {
+  // rules: SLV-46
   // expect: silver
   int value() const override { return 6; }
 };

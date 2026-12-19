@@ -11,8 +11,10 @@
 
 namespace task_forms {
 
+// rules: SLV-159
 // expect: silver
 int run(int x) { return x; }
+// rules: SLV-159
 // expect: silver
 void worker(int& x) { x = 42; }
 
