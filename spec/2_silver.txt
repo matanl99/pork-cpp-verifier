@@ -2940,3 +2940,21 @@ moves ([sequence.reqmts]: an argument may refer to an element). On a list,
 emplace while an iterator, reference or pointer into it is held is not
 translated yet, as for insert. Other arguments (more than one, or of
 another class type) are not translated yet.
+
+SLV-179  Capacity of std::vector and std::deque
+The model has no growth policy. On a std::vector (not an inplace_vector,
+SLV-147), `v.capacity()` shall be any value at least `v.size()`; on a
+std::vector or std::deque, `max_size()` any value at least `size()`, and
+`shrink_to_fit()` a non-binding request ([vector.capacity],
+[deque.capacity]) that keeps size and elements. On a local std::vector
+(not a parameter or reference) whose every use is the object of a member
+call other than swap and operator=, the object of operator[], or a read
+as a const value (a copy, a const reference or a by-value parameter),
+outside any lambda, the model also keeps the largest n of `v.reserve(n)`:
+capacity() is then at least it, and shrink_to_fit() forgets it. The
+capacity does not shrink otherwise: no reallocation happens during
+insertions after reserve until the size exceeds the capacity, and
+erasing does not reallocate ([vector.capacity], [vector.modifiers]). Any
+other use (std::swap, a move, a non-const reference, a lambda) leaves
+capacity() only at least size(). Two calls of capacity() or max_size() need
+not give the same value in the model.

@@ -935,6 +935,15 @@ Text Translator::local(const VarDecl& vd) {
   // the input stream struct. The constructor's path or text is evaluated
   // (and proved); a literal and an open mode (a constant) give nothing.
   if (knownStream(vd)) return knownStreamLocal(vd);  // SLV-176
+  // SLV-179: a local vector whose reserved capacity is followed has a
+  // second variable, the least capacity reserve() guarantees.
+  if (!capacityFloorDecl_.contains(&vd) && capacityFloor(vd)) {
+    capacityFloorDecl_.insert(&vd);
+    Text d = local(vd);
+    capacityFloorDecl_.erase(&vd);
+    if (!d) return d;
+    return *d + "unsigned long " + name + "__capf = 0ul;\n";
+  }
   if (std::string k = localStreamType(vd.getType()); !k.empty()) {
     bool output = k == "std::ofstream" || k == "std::ostringstream";
     if (!output && k != "std::ifstream" && k != "std::istringstream")

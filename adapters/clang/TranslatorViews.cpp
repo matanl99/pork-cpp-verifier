@@ -766,9 +766,32 @@ Text Translator::vectorCall(const CallExpr& c, const CXXMethodDecl& md, const Ex
   }
   // reserve(n) ändrar varken storlek eller element; bara n utvärderas.
   // (length_error för n > max_size() modelleras inte, som bad_alloc.)
+  // SLV-179: on a vector whose capacity is followed, n raises the least
+  // capacity ([vector.capacity]: capacity() >= n after it).
+  const VarDecl* floor = inplaceCapacity(spec) ? nullptr : capacityFloorOf(object);
   if (member == "reserve" && nargs == 1) {
     TRY(n, expr(c.getArg(first)));
-    return discarded(c.getArg(first), n);
+    if (floor == nullptr) return discarded(c.getArg(first), n);
+    std::string f = varName(*floor) + "__capf", r = "pork_rv" + std::to_string(++loops_);
+    return "({ unsigned long " + r + " = (unsigned long)(" + n + "); if (" + r + " > " + f + ") " + f + " = " + r +
+           "; (void)0; })";
+  }
+  // SLV-179: capacity() is not modelled exactly: any value at least size()
+  // and at least what reserve() asked for; max_size() any value at least
+  // size(); shrink_to_fit() is a non-binding request that keeps the
+  // elements ([vector.capacity], [deque.capacity]).
+  const bool vector = seq == "std::vector" && !inplaceCapacity(spec);
+  if ((member == "capacity" && vector) || member == "max_size") {
+    if (nargs != 0) return fail(seq + "::" + member + " with arguments");
+    std::string k = "pork_cp" + std::to_string(++loops_);
+    std::string least = "(" + k + " >= " + o + ".size";
+    if (member == "capacity" && floor != nullptr) least += " && " + k + " >= " + varName(*floor) + "__capf";
+    least += ")";
+    return "({ unsigned long " + k + " = " + nondet("unsigned long") + "; __CPROVER_assume" + least + "; " + k + "; })";
+  }
+  if (member == "shrink_to_fit" && nargs == 0 && !list) {
+    if (floor == nullptr) return std::string("((void)0)");
+    return "(" + varName(*floor) + "__capf = 0ul, (void)0)";
   }
   if (member == "pop_back" && nargs == 0)
     return "(__CPROVER_assert(" + o + ".size > 0, " + quoted("precondition of '" + seq + "::pop_back': !empty()") + "), " +
@@ -779,6 +802,99 @@ Text Translator::vectorCall(const CallExpr& c, const CXXMethodDecl& md, const Ex
     return "(" + o + " = " + x + ")";
   }
   return fail(seq + "::" + member + " is not supported");
+}
+
+// SLV-179: is vd a local std::vector whose reserved capacity is followed?
+// Every use is the object of a member call that cannot lower the capacity
+// (not swap or operator=; shrink_to_fit sets the least capacity back to
+// 0), the object of operator[], or a read as a const value (a copy, a
+// const reference parameter), outside any lambda. Anything else (a move,
+// a non-const reference, std::swap) leaves capacity() only at least size().
+bool Translator::capacityFloor(const VarDecl& vd) {
+  if (auto it = capacityFloors_.find(&vd); it != capacityFloors_.end()) return it->second;
+  bool& ok = capacityFloors_[&vd];
+  ok = false;
+  const auto* spec = sequenceSpec(vd.getType());
+  if (spec == nullptr || sequenceName(*spec) != "std::vector" || inplaceCapacity(*spec)) return false;
+  if (!vd.hasLocalStorage() || isa<ParmVarDecl>(vd) || vd.getType()->isReferenceType() || fd_.getBody() == nullptr)
+    return false;
+  bool good = true, any = false;
+  auto constRead = [&](const Stmt* use) {
+    // a copy of vd, or vd bound to a const reference or a by-value parameter
+    const Stmt* at = use;
+    for (;;) {
+      auto ps = ctx_.getParents(*at);
+      if (ps.size() != 1) return false;
+      const Stmt* p = ps[0].get<Stmt>();
+      if (p == nullptr) {
+        const auto* v = ps[0].get<VarDecl>();  // `auto w = v;`, `const auto& r = v;`
+        if (v == nullptr) return false;
+        QualType t = v->getType();
+        return !t->isReferenceType() || t.getNonReferenceType().isConstQualified();
+      }
+      if (const auto* ic = dyn_cast<ImplicitCastExpr>(p); ic != nullptr && ic->getCastKind() == CK_NoOp &&
+                                                          ic->getType().isConstQualified()) {
+        at = p;
+        continue;
+      }
+      if (isa<ParenExpr>(p)) {
+        at = p;
+        continue;
+      }
+      if (const auto* ce = dyn_cast<CXXConstructExpr>(p))
+        return ce->getConstructor() != nullptr && ce->getConstructor()->isCopyConstructor();
+      if (const auto* call = dyn_cast<CallExpr>(p)) {
+        const FunctionDecl* f = call->getDirectCallee();
+        if (f == nullptr) return false;
+        unsigned shift = isa<CXXOperatorCallExpr>(call) && isa<CXXMethodDecl>(f) ? 1 : 0;
+        for (unsigned i = 0; i < call->getNumArgs(); ++i)
+          if (call->getArg(i) == at) {
+            if (i < shift || i - shift >= f->getNumParams()) return false;
+            QualType pt = f->getParamDecl(i - shift)->getType();
+            return !pt->isReferenceType() || pt.getNonReferenceType().isConstQualified();
+          }
+        return false;
+      }
+      return false;
+    }
+  };
+  std::function<void(const Stmt*, bool)> scan = [&](const Stmt* s, bool inLambda) {
+    if (s == nullptr || !good) return;
+    if (const auto* dr = dyn_cast<DeclRefExpr>(s); dr != nullptr && dr->getDecl() == &vd) {
+      any = true;
+      if (inLambda) {
+        good = false;
+        return;
+      }
+      const Stmt* child = nullptr;
+      const Stmt* p = streamUseParent(dr, &child);
+      if (const auto* mc = dyn_cast_or_null<CXXMemberCallExpr>(p); mc != nullptr && mc->getMethodDecl() != nullptr) {
+        std::string n = mc->getMethodDecl()->getNameAsString();
+        if (n == "swap" || n == "operator=") good = false;
+        return;
+      }
+      if (const auto* oc = dyn_cast_or_null<CXXOperatorCallExpr>(p);
+          oc != nullptr && oc->getOperator() == OO_Subscript && oc->getNumArgs() == 2 &&
+          oc->getArg(0)->IgnoreParenImpCasts() == dr)
+        return;
+      if (!constRead(dr)) good = false;
+      return;
+    }
+    bool lambda = isa<LambdaExpr>(s);
+    for (const Stmt* c : s->children()) scan(c, inLambda || lambda);
+  };
+  scan(fd_.getBody(), false);
+  ok = good && any;
+  return ok;
+}
+
+// The vector whose least capacity a member call on object reads or sets.
+const VarDecl* Translator::capacityFloorOf(const Expr* object) {
+  const auto* dr = dyn_cast<DeclRefExpr>(object->IgnoreParenImpCasts());
+  if (dr == nullptr) return nullptr;
+  const auto* vd = dyn_cast<VarDecl>(dr->getDecl());
+  if (vd == nullptr || !capacityFloor(*vd)) return nullptr;
+  return vd;
 }
 
 // PORK_POST-villkoren som ett C-uttryck, med resultatet som `result`.

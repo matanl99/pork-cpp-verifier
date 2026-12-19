@@ -1122,6 +1122,12 @@ class Translator {
   Text local(const VarDecl& vd);
   // SLV-176: local string streams whose text the proof follows.
   std::map<const VarDecl*, bool> knownStreams_;
+  // SLV-179: local vectors whose reserved capacity is followed, and those
+  // whose declaration is being written.
+  std::map<const VarDecl*, bool> capacityFloors_;
+  std::set<const VarDecl*> capacityFloorDecl_;
+  bool capacityFloor(const VarDecl& vd);
+  const VarDecl* capacityFloorOf(const Expr* object);
   QualType knownStreamString(const VarDecl& vd);
   bool knownStream(const VarDecl& vd);
   const Stmt* streamUseParent(const Stmt* e, const Stmt** child);
