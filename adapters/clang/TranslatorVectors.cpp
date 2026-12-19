@@ -963,6 +963,14 @@ Text Translator::stringCall(const CallExpr& c, const CXXMethodDecl& md, const Ex
     TRY(x, stringArg(spec, c.getArg(first)));
     return stringAppend(spec, o, x);
   }
+  // SLV-35: s.assign(x) with one argument is s = x ([string.assign]).
+  if (member == "assign" && nargs == 1 && !isa<InitListExpr>(c.getArg(first)->IgnoreImplicit()) &&
+      !c.getArg(first)->getType()->isAnyCharacterType()) {
+    if (!isPath(object)) return fail("std::string::assign on a temporary");
+    TRY(o, objectExpr(object));
+    TRY(x, stringArg(spec, c.getArg(first)));
+    return "(" + o + " = " + x + ")";
+  }
   if ((member == "operator=" || member == "operator+=") && nargs == 1) {
     const Expr* a = c.getArg(first);
     bool isString = stringSpec(a->getType()) != nullptr;
