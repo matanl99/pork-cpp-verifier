@@ -891,9 +891,31 @@ std::expected<Translator::CountingText, std::string> Translator::countingText(co
   return out;
 }
 
+// Whether fn's precondition holds an invariant of an object of type t, or
+// of an object inside it (SLV-19): the translation assumes it on entry, so
+// the precondition reads the parameter. May say yes where the translation
+// adds nothing: a loop then keeps the argument itself, which is never wrong.
+bool Translator::invariantOnEntry(const FunctionDecl& fn, QualType t, unsigned depth) const {
+  if (depth > 8) return true;
+  t = t.getNonReferenceType().getCanonicalType().getUnqualifiedType();
+  if (const CXXMethodDecl* inv = invariantOf(t); inv != nullptr && !invariantHelper(*inv, fn)) return true;
+  if (const auto* at = ownedArray(t)) return invariantOnEntry(fn, at->getElementType(), depth + 1);
+  const auto* rd = t->getAsCXXRecordDecl();
+  if (rd == nullptr || !rd->hasDefinition()) return false;
+  if (const auto* spec = optionalSpec(rd)) return invariantOnEntry(fn, optionalValue(*spec), depth + 1);
+  if (const auto* spec = sequenceSpec(rd)) return invariantOnEntry(fn, optionalValue(*spec), depth + 1);
+  if (sm_.isInSystemHeader(rd->getLocation())) return false;
+  for (const FieldDecl* f : allFields(*rd->getDefinition()))
+    if (!f->getType()->isReferenceType() && invariantOnEntry(fn, f->getType(), depth + 1)) return true;
+  return false;
+}
+
 bool Translator::preconditionUses(const FunctionDecl& fn, const ParmVarDecl& p) const {
   const auto* body = dyn_cast_or_null<CompoundStmt>(fn.getBody());
   if (body == nullptr) return true;
+  // SLV-19: an invariant of the parameter's type is part of the
+  // precondition (assumed on entry, before PORK_PRE).
+  if (!hasAnnotation(fn, "pork::invariant") && invariantOnEntry(fn, p.getType())) return true;
   std::function<bool(const Stmt*)> uses = [&](const Stmt* s) {
     if (s == nullptr) return false;
     if (const auto* d = dyn_cast<DeclRefExpr>(s); d != nullptr && d->getDecl() == &p) return true;

@@ -992,6 +992,7 @@ class Translator {
   };
   std::expected<CountingText, std::string> countingText(const Induction& ind);
   bool preconditionUses(const FunctionDecl& fn, const ParmVarDecl& p) const;
+  bool invariantOnEntry(const FunctionDecl& fn, QualType t, unsigned depth = 0) const;
   bool keepsSize(const FunctionDecl& fn, const ParmVarDecl& p) const;
   bool sizeOnly(const ParmVarDecl& p) const;
   Text orUnrolled(const std::string& proof, const Stmt& loop, bool rootOnly = false);

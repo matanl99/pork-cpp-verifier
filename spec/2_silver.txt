@@ -2391,7 +2391,11 @@ proved by induction when its round is any statements in which
   any call;
 - at least one step is called.
 The invariant is the conjunction of the preconditions of the steps, each
-with the arguments of its call for the parameters it reads. A run either
+with the arguments of its call for the parameters it reads. A parameter
+whose type has an invariant, or holds an object whose type has one
+(SLV-19), is read: the invariant is part of the precondition
+(`add(acc, x)` with acc a local of a type with PORK_INVARIANT and x new
+in each round keeps acc in the invariant). A run either
 reaches the first round from the start, or jumps to a later round: the
 state and the targets then have any values where the invariant holds. The
 read then gives the targets their values or ends the loop (SLV-152); every
