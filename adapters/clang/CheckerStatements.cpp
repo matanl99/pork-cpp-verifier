@@ -420,6 +420,18 @@ Reason Checker::stmtImpl(const Stmt* s) {
     return r;
   }
 
+  // STN-221: `[[assume(e)]];` is not evaluated, but an assumption that does
+  // not hold is undefined: e is checked as an assert's condition, pure.
+  if (std::vector<const Expr*> as = assumptions(s); !as.empty()) {
+    for (const Expr* a : as) {
+      pureCondition_ = inAssumption_ = true;
+      Reason r = expr(a);
+      pureCondition_ = inAssumption_ = false;
+      if (r) return r;
+    }
+    return std::nullopt;
+  }
+
   if (const auto* e = dyn_cast<Expr>(s)) {
     const Expr* inner = e;
     if (const auto* fe = dyn_cast<FullExpr>(inner)) inner = fe->getSubExpr();

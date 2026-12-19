@@ -934,6 +934,7 @@ class Checker {
 
   // varför en struct eller array inte godtas
   bool pureCondition_ = false;
+  bool inAssumption_ = false;  // STN-221: pureCondition_ for [[assume(e)]]
 
              // STN-20: inne i villkoret i en assert
   std::string oneCallWhy_;

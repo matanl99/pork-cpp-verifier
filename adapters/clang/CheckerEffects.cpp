@@ -836,6 +836,7 @@ Checker::OneCall Checker::oneEffectCall(const Expr* e) {
 // uttrycket objektet, och varje ordning ger samma resultat. Annars: skälet.
 Reason Checker::innerSideEffect(const Expr* op, const Expr* target, const Expr* value, const std::string& opText) {
   const std::string base = "side effect inside expression: " + opText;
+  if (pureCondition_ && inAssumption_) return base + " (in an assumption, which is not evaluated, STN-221)";
   if (pureCondition_) return base + " (in the condition of an assert, which NDEBUG removes)";
   auto notAllowed = [&](const std::string& what) {
     return base + " (only a local variable or value parameter of arithmetic type may change inside an "

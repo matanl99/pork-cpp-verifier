@@ -886,7 +886,7 @@ continue, declarations, expression statements, the null statement `;`,
 `throw` of a <stdexcept> type (STN-83) and a try block with handlers for
 std's exceptions (STN-175). The attributes [[likely]], [[unlikely]] and
 [[fallthrough]] shall be allowed on statements: they do not change what the
-program does. The analysis shall reject all others (goto, a function-try-block,
+program does; [[assume(e)]] follows STN-221. The analysis shall reject all others (goto, a function-try-block,
 rethrow, asm, labels, coroutines, ...).
 A coroutine (a function or lambda whose body has co_await, co_yield or
 co_return) shall be rejected with that reason, `unsupported statement: a
@@ -4245,6 +4245,15 @@ and how its message is built. The branch yields no object, so the loan
 model takes the conditional's value or place from the other branch. A
 throw-expression elsewhere (an operand of the comma operator, an
 expression statement inside another expression) stays unsupported.
+
+STN-221  Assumptions  [allows]
+The statement `[[assume(e)]];` ([dcl.attr.assume]) shall be allowed when
+e is a pure condition, as an assert's (STN-20): e is not evaluated, so a
+side effect in it would not happen (`side effect inside expression: ++ (in
+an assumption, which is not evaluated, STN-221)`), and a variable it reads
+shall be assigned (STN-17). An assumption that does not hold is undefined
+behaviour; Silver proves it like an assert (SLV-33), and never takes it as
+given.
 
 STN-170  Formatted output  [allows]
 std::format, std::print and std::println are trusted (STN-24, the built-in

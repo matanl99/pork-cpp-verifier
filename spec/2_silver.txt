@@ -191,7 +191,9 @@ std::unique_ptr or an own type), the condition is that conversion.
 
 SLV-33  Other asserts are checks
 Any other assert shall be proved to hold, like SPARK's pragma Assert:
-`assertion 'c'` at its line.
+`assertion 'c'` at its line. So shall `[[assume(e)]]` (STN-221), which is
+undefined when e is false: `assumption 'e'` at its line. It is not assumed
+after the proof.
 
 == Inputs and models ==
 

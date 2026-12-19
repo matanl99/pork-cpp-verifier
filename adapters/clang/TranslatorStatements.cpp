@@ -446,6 +446,17 @@ Text Translator::stmt(const Stmt* s) {
     TRY(c, expr(a->condition));
     return at + "__CPROVER_assert(" + c + ", " + quoted("assertion '" + a->text + "'") + ");\n";
   }
+  // SLV-33, STN-221: an assumption that does not hold is undefined
+  // ([dcl.attr.assume]/2): proved like an assert, never assumed.
+  if (std::vector<const Expr*> as = assumptions(s); !as.empty()) {
+    std::string out;
+    for (const Expr* a : as) {
+      TRY(c, expr(a));
+      out += at + "__CPROVER_assert(" + c + ", " + quoted("assumption " + quotedSource(a->getSourceRange())) +
+             ");\n";
+    }
+    return out;
+  }
   if (const auto* e = dyn_cast<Expr>(s)) {
     // SLV-43: ett kast (STN-83) är ett körtidsfel i Silver: beviset ska visa
     // att satsen inte nås under förvillkoren (som raise i SPARK). Vägen

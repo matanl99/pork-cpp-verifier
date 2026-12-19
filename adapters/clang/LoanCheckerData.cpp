@@ -948,7 +948,8 @@ bool LoanChecker::withoutLoanEffect(const Stmt* st) {
              CXXTypeidExpr,  // an object with static storage (places); LocalCheck allows only queries
              CXXInheritedCtorInitExpr,  // STN-217: LocalCheck allows only values that borrow nothing
              ArrayInitIndexExpr, CXXRewrittenBinaryOperator, CXXParenListInitExpr, NullStmt>(st) ||
-         (isa<AttributedStmt>(st) && isHintOnly(*llvm::cast<AttributedStmt>(st)));
+         (isa<AttributedStmt>(st) && isHintOnly(*llvm::cast<AttributedStmt>(st))) ||
+         !assumptions(st).empty();  // STN-221: not evaluated; LocalCheck allows only a pure condition
 }
 
 // Källtexten för en temporär i ett meddelande (`: '1'`), när den är kort och

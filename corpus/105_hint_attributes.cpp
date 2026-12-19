@@ -1,8 +1,8 @@
 // pork-args: --silver
 //
 // Satsattribut som bara är tips till kompilatorn (STN-13): [[likely]],
-// [[unlikely]] och [[fallthrough]] ändrar inte vad programmet gör. Andra
-// attribut, som [[assume(c)]] (odefinierat om c är falskt), avvisas.
+// [[unlikely]] och [[fallthrough]] ändrar inte vad programmet gör.
+// [[assume(c)]] is undefined when c is false: Silver proves it (STN-221).
 
 #include <pork/annotations.hpp>
 
@@ -23,8 +23,8 @@ int hints(int x) {
   }
 }
 
-// rules: STN-13
-// expect: not-stone: unsupported statement: AttributedStmt
+// rules: STN-13, STN-221, SLV-33
+// expect: stone: not silver (error): assumption 'x > 0'
 int assumes(int x) {
   [[assume(x > 0)]];
   return 100 / x;
