@@ -1251,11 +1251,13 @@ void LoanChecker::storedByLambda(const CXXMethodDecl& op, const std::vector<Oper
     refCapture = refCapture || c.getCaptureKind() == LCK_ByRef;
   if (!refCapture) return;
   const LambdaExpr* le = lambdaOf(closure.e);
-  // called through a closure parameter. Nothing it captures by
+  // called through a closure parameter, or through a local that holds the
+  // closure a function returned (STN-225). Nothing it captures by
   // reference can take a loan or be emptied, and no argument can take one
   // of what it captures: then it stores nothing.
   if (const auto* dr = dyn_cast<DeclRefExpr>(closure.e->IgnoreParenImpCasts());
-      le == nullptr && dr != nullptr && isa<ParmVarDecl>(dr->getDecl())) {
+      le == nullptr && dr != nullptr &&
+      isa<VarDecl>(dr->getDecl())) {
     bool stores = false;
     for (const FieldDecl* f : cls->fields()) {
       QualType t = f->getType();

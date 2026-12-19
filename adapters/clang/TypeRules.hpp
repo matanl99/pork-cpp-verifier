@@ -275,6 +275,22 @@ class TypeRules {
     return op != nullptr && op->isConst();
   }
 
+  // STN-225: a closure that fd may return: written in fd, a borrowing
+  // closure whose captures by reference are all const (a call only reads
+  // through them), not generic, whose call operator returns a value type.
+  // The loan model follows the returned closure as an object with reference
+  // fields: it borrows what the captures refer to.
+  bool returnedClosure(const CXXRecordDecl& rd, const FunctionDecl* fd = nullptr) {
+    if (!borrowingClosure(rd) || rd.isGenericLambda()) return false;
+    if (fd != nullptr && !fd->Encloses(rd.getDeclContext())) return false;
+    for (const FieldDecl* f : rd.fields())
+      if (f->getType()->isReferenceType() && !f->getType().getNonReferenceType().isConstQualified()) return false;
+    const CXXMethodDecl* op = rd.getLambdaCallOperator();
+    if (op == nullptr || op->isExplicitObjectMemberFunction()) return false;
+    QualType r = op->getReturnType();
+    return r->isVoidType() || (!r->isReferenceType() && !r->isPointerType() && !whyNotValue(r) && !borrows(r));
+  }
+
   // a polymorphic base B that a std::unique_ptr<B> may own: a virtual
   // destructor (delete through B is defined, [expr.delete]/3), no virtual
   // bases, not in a system header, every field in it and its bases a value

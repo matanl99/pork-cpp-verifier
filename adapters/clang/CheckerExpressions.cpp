@@ -236,6 +236,24 @@ Reason Checker::expr(const Expr* e) {
   // a lambda that captures only copies of values is itself a value
   // (returned, passed to a user function, kept in a local). Its body is
   // checked where it is called.
+  // STN-225: a lambda returned from the function it is written in, which
+  // reads what it captures by reference. The loan model checks that what
+  // it borrows outlives the function (STN-10); the body is checked as part
+  // of the function (STN-125) and where it is called.
+  if (const auto* le = dyn_cast<LambdaExpr>(e);
+      le != nullptr && returnedLambda(*le)) {
+    if (auto r = captures(*le)) return r;
+    auto init = le->capture_init_begin();
+    for (const LambdaCapture& c : le->captures()) {
+      const Expr* i = init != le->capture_init_end() ? *init : nullptr;
+      ++init;
+      if (i != nullptr && !initCapture(c)) {
+        if (c.getCaptureKind() == LCK_ByRef) markRead(i);
+        if (auto r = expr(i)) return r;
+      }
+    }
+    return std::nullopt;
+  }
   if (const auto* le = dyn_cast<LambdaExpr>(e); le != nullptr && types_.valueClosure(*le->getLambdaClass())) {
     if (auto r = captures(*le)) return r;
     auto init = le->capture_init_begin();
@@ -328,7 +346,7 @@ Reason Checker::expr(const Expr* e) {
       // jthreadLocal allows.
       !(isJthread(e->getType()) && isa<DeclRefExpr>(e->IgnoreParenImpCasts()) &&
         jthreadLocals_.contains(dyn_cast<VarDecl>(cast<DeclRefExpr>(e->IgnoreParenImpCasts())->getDecl()))) &&
-      !e->getType()->isNullPtrType() && !taskLambda(e) &&
+      !e->getType()->isNullPtrType() && !taskLambda(e) && !closureFromCall(e) &&
       // STN-211: a std::stop_token parameter (paramReason has checked it),
       // or its copy for a call.
       !stopTokenParameter(e)) {
@@ -693,7 +711,8 @@ Reason Checker::expr(const Expr* e) {
       if (types_.valueClosure(*rd)) {
         if (auto r = expr(object)) return r;
       } else if (const auto* dr = dyn_cast<DeclRefExpr>(object->IgnoreParenImpCasts());
-                 dr == nullptr || !isa<ParmVarDecl>(dr->getDecl())) {
+                 dr == nullptr || !(isa<ParmVarDecl>(dr->getDecl()) ||
+                                    returnedClosures_.contains(dyn_cast<VarDecl>(dr->getDecl())))) {
         return std::string("call of a lambda that captures by reference, other than through a parameter");
       }
       const LambdaBody& body = lambdaBody(*op);

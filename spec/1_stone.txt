@@ -5025,6 +5025,28 @@ Wrappers to one object in an algorithm with an execution policy stay
 rejected (STN-204), and so does a wrapper the function holds as a task's
 argument (STN-208).
 
+STN-225  Returned lambdas that read what they borrow  [allows]
+A function may return the closure of a lambda written in it (not in a
+lambda in it) when the lambda is not generic, has no explicit object
+parameter, captures no `this`, captures by copy only values, captures by
+reference only const objects (`[&x]` with `const int& x`), and its call
+operator returns void or a value type that borrows nothing:
+`auto add_one(const int& x) { return [&x] { return x + 1; }; }`. A call
+of the closure then only reads through its captures. The loan model
+follows the closure as an object with reference fields (STN-93): what it
+borrows shall outlive the function, as for STN-10 (`returns a loan of 'z',
+which does not outlive the function`), and the caller's local holds loans
+of the arguments (`auto f = add_one(y);` borrows y; `add_one(3)` borrows a
+temporary: `'f' borrows a temporary that is destroyed at the end of the
+full-expression`). Such a local shall be initialized by a call of a
+function (`local variable 'f' of lambda type must be initialized with a
+lambda or with a call of a function that returns one`) and shall only be
+called; it is not copied, passed or returned. A closure that captures a
+non-const object by reference, `this`, or that would return a loan is
+rejected as before (`return type (lambda ...) (lambda closure type)`). A
+std::function that holds such a lambda stays rejected (STN-199). Silver
+does not translate it.
+
 STN-227  push_back within a known capacity  [allows]
 A local std::vector (not static, not a reference, not a parameter) declared
 empty (`std::vector<int> a;`) has a known size and a lower bound for its

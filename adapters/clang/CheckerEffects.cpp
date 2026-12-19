@@ -1169,6 +1169,36 @@ Reason Checker::declStmt(const DeclStmt* ds) {
       callees_.emplace("input:argv", Callee{"argv", "input argv", true, ""});
       continue;
     }
+    // STN-225: the closure a function returns (`auto f = add_one(y);`): an
+    // object that borrows what its captures refer to, as the loan model
+    // says; it can only be called.
+    if (const CXXRecordDecl* rd = vd->getType()->getAsCXXRecordDecl();
+        rd != nullptr && rd->isLambda() && types_.returnedClosure(*rd) && vd->getInit() != nullptr &&
+        !isa<LambdaExpr>(vd->getInit()->IgnoreImplicit())) {
+      const Expr* src = vd->getInit()->IgnoreImplicit();
+      for (;;) {
+        if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(src)) src = m->getSubExpr()->IgnoreImplicit();
+        else if (const auto* ce = dyn_cast<CXXConstructExpr>(src);
+                 ce != nullptr && ce->getNumArgs() == 1 && ce->getConstructor()->isCopyOrMoveConstructor() &&
+                 isa<MaterializeTemporaryExpr, CXXBindTemporaryExpr>(ce->getArg(0)->IgnoreImpCasts()))
+          src = ce->getArg(0)->IgnoreImplicit();
+        else break;
+      }
+      const auto* call = dyn_cast<CallExpr>(src);
+      if (call == nullptr || call->getDirectCallee() == nullptr || isa<CXXOperatorCallExpr>(call))
+        return "local variable '" + localName(*vd) +
+               "' of lambda type must be initialized with a lambda or with a call of a function that returns one "
+               "(STN-225)";
+      if (vd->getType().isVolatileQualified() || vd->isStaticLocal())
+        return "local variable '" + localName(*vd) + "' has type " + types_.typeName(vd->getType()) +
+               " (a returned closure only as an automatic local, STN-225)";
+      returnedClosures_.insert(vd);
+      initializing_ = vd;
+      Reason r = effectAllowed(vd->getInit());
+      initializing_ = nullptr;
+      if (r) return r;
+      continue;
+    }
     if (const CXXRecordDecl* rd = vd->getType()->getAsCXXRecordDecl();
         rd != nullptr && rd->isLambda() &&
         !(types_.valueClosure(*rd) && vd->getInit() != nullptr &&

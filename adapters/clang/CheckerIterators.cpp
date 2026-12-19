@@ -651,6 +651,40 @@ Reason Checker::copiedBy(const Expr* init) {
   return recordUserCode(*ce->getConstructor());
 }
 
+// STN-225: le is the operand of a return statement of the function it is
+// written in (not of a lambda in it), and its closure may be returned.
+bool Checker::returnedLambda(const LambdaExpr& le) const {
+  const FunctionDecl* fd = moveFunction_;
+  if (fd == nullptr || !types_.returnedClosure(*le.getLambdaClass(), fd)) return false;
+  if (le.getLambdaClass()->getDeclContext() != fd) return false;
+  ASTContext& ctx = const_cast<ASTContext&>(types_.context());
+  const Stmt* s = &le;
+  for (;;) {
+    DynTypedNodeList ps = ctx.getParents(*s);
+    if (ps.size() != 1) return false;
+    if (const auto* r = ps[0].get<ReturnStmt>()) return r != nullptr;
+    const auto* up = ps[0].get<Expr>();
+    if (up == nullptr) return false;
+    if (const auto* ce = dyn_cast<CXXConstructExpr>(up);
+        ce != nullptr && !(ce->getNumArgs() == 1 && ce->getConstructor()->isCopyOrMoveConstructor()))
+      return false;
+    if (!isa<ImplicitCastExpr, MaterializeTemporaryExpr, CXXBindTemporaryExpr, CXXConstructExpr, ExprWithCleanups,
+             ParenExpr>(up))
+      return false;
+    s = up;
+  }
+}
+
+// STN-225: e (a call, or its temporary) gives the closure that the local
+// being initialized holds (Checker::localVariables).
+bool Checker::closureFromCall(const Expr* e) const {
+  if (initializing_ == nullptr || !returnedClosures_.contains(initializing_)) return false;
+  const CXXRecordDecl* rd = e->getType().getNonReferenceType()->getAsCXXRecordDecl();
+  return rd != nullptr && rd->isLambda() &&
+         types_.context().hasSameType(e->getType().getNonReferenceType().getUnqualifiedType(),
+                                      initializing_->getType().getUnqualifiedType());
+}
+
 Reason Checker::lambdaVariable(const VarDecl& vd) {
   const Expr* init = vd.getInit() ? vd.getInit()->IgnoreImplicit() : nullptr;
   const auto* le = dyn_cast_or_null<LambdaExpr>(init);

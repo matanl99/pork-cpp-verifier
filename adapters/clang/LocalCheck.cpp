@@ -1852,6 +1852,10 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
       if (stop("return type " + types.typeName(ret) + *w)) return first;
     (ret->isPointerType() ? pointerReturn : refReturn) = true;
     mutableReturn = true;
+  } else if (const CXXRecordDecl* cl = ret->getAsCXXRecordDecl();
+             cl != nullptr && cl->isLambda() && types.returnedClosure(*cl, &fd)) {
+    // STN-225: the closure of a lambda written here, which reads what it
+    // captures by reference; the loan model checks what it borrows.
   } else if (!ret->isVoidType()) {
     if (auto w = types.whyNotValue(ret); w && !types.polymorphicValue(ret))
       if (stop("return type " + types.typeName(ret) + *w)) return first;
