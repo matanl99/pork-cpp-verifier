@@ -1962,6 +1962,12 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
   if (!first && stop(cfgAccounting(fd, callees))) return first;
   if (stop(streamDirections(fd))) return first;  // STN-171 del 3
   Reason r = first;
+  // STN-236: whatever the verdict, the writes through shared ownership and
+  // the shared owners sent to other threads count for the whole program.
+  if (cStrings != nullptr) {
+    cStrings->sharedWrites = effects.sharedWrites;
+    cStrings->sharedSent = effects.sharedSent;
+  }
   // Only for a function without reasons: the checks between functions
   // (Classify) use these, and they must not change with --reasons-out.
   if (!r) {

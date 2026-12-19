@@ -58,7 +58,7 @@ int read_returned() {
   return g ? g->level : -1;
 }
 
-// The callee writes through shared ownership: its verdict reaches the caller.
+// The callee writes through a const shared owner: its verdict reaches the caller.
 // rules: STN-88
 // expect: not-stone: raise
 void raise_twice(const std::shared_ptr<Gauge>& g) {

@@ -48,9 +48,13 @@ Reason Checker::shallowConst(const CallParts& c) {
            " (its const is shallow; only reads are allowed)";
   }
   if (readOnlyUse(c.call)) return std::nullopt;
+  // STN-236: a member that is not itself an owner is written as the object
+  // is (sharedAccess); one that holds an owner stays read only.
+  if (shared && !holdsTrackedOwner(ot)) return std::nullopt;
   if (shared)
     return "writable access through " + types_.typeName(ot.getUnqualifiedType()) +
-           " in an object of shared ownership (only reads are allowed, STN-88)";
+           " in an object of shared ownership (it holds an owner whose emptiness other owners would not see; "
+           "only reads are allowed, STN-88, STN-236)";
   if (!ot.isConstQualified())
     return "writable access through a view read from a const object (only reads are allowed)";
   return "writable access through a const " + types_.typeName(ot.getUnqualifiedType()) +
@@ -130,8 +134,83 @@ Reason Checker::sharedAccess(const CallParts& c) {
   if (!(rt->isLValueReferenceType() || rt->isPointerType()) || rt->getPointeeType().isConstQualified())
     return std::nullopt;
   if (readOnlyUse(c.call)) return std::nullopt;
-  return "writes through shared ownership (" + types_.typeName(ot.getUnqualifiedType()) +
-         ": other owners may read the object; only reads are allowed, STN-88)";
+  // STN-236: the object behind every std::shared_ptr<T> of one T is one
+  // place for the loan model, so a write through one owner ends the loans
+  // through the others. Not when T holds an owner: whether that is empty is
+  // followed per path (STN-89), which another owner's write does not reach.
+  QualType el = sharedElement(ot);
+  if (el.isNull() || el.isConstQualified() || holdsTrackedOwner(el))
+    return "writes through shared ownership (" + types_.typeName(ot.getUnqualifiedType()) +
+           ": " + (el.isNull() ? std::string("other owners may read the object") : types_.typeName(el.getUnqualifiedType()) +
+           " holds an owner whose emptiness other owners would not see") +
+           "; only reads are allowed, STN-88, STN-236)";
+  if (effects_ != nullptr)
+    effects_->sharedWrites.insert(sharedKey(el, md->getASTContext()));
+  return std::nullopt;
+}
+
+// STN-236: T as the whole program names it (canonical, unqualified,
+// without `struct`), the same in every translation unit.
+std::string Checker::sharedKey(QualType t, const ASTContext& ctx) {
+  PrintingPolicy pp(ctx.getLangOpts());
+  pp.SuppressTagKeyword = true;
+  return t.getCanonicalType().getUnqualifiedType().getAsString(pp);
+}
+
+bool Checker::holdsTrackedOwner(QualType t, unsigned depth) {
+  t = t.getNonReferenceType().getCanonicalType();
+  if (depth > 12) return true;
+  if (const auto* a = dyn_cast<ArrayType>(t.getTypePtr())) return holdsTrackedOwner(a->getElementType(), depth + 1);
+  const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+  if (rd == nullptr || !rd->hasDefinition()) return false;
+  rd = rd->getDefinition();
+  if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd); spec != nullptr && rd->isInStdNamespace()) {
+    std::string n = spec->getSpecializedTemplate()->getQualifiedNameAsString();
+    if (n == "std::unique_ptr" || n == "std::shared_ptr" || n == "std::__shared_ptr" || n == "std::weak_ptr" ||
+        n == "std::__weak_ptr" || n == "std::indirect" || n == "std::polymorphic")
+      return true;
+    for (const TemplateArgument& a : spec->getTemplateArgs().asArray()) {
+      if (a.getKind() == TemplateArgument::Type && !a.getAsType()->isPointerType() &&
+          holdsTrackedOwner(a.getAsType(), depth + 1))
+        return true;
+      if (a.getKind() == TemplateArgument::Pack)
+        for (const TemplateArgument& p : a.pack_elements())
+          if (p.getKind() == TemplateArgument::Type && holdsTrackedOwner(p.getAsType(), depth + 1)) return true;
+    }
+    return false;
+  }
+  if (rd->isInStdNamespace()) return false;
+  for (const CXXBaseSpecifier& b : rd->bases())
+    if (holdsTrackedOwner(b.getType(), depth + 1)) return true;
+  for (const FieldDecl* f : rd->fields())
+    if (types_.owning().owning(f) || (!f->getType()->isReferenceType() && holdsTrackedOwner(f->getType(), depth + 1)))
+      return true;
+  return false;
+}
+
+void Checker::sharedTargets(QualType t, std::set<std::string>& out, std::set<const Type*>& seen) {
+  t = t.getNonReferenceType().getCanonicalType();
+  if (const auto* a = dyn_cast<ArrayType>(t.getTypePtr())) return sharedTargets(a->getElementType(), out, seen);
+  if (!seen.insert(t.getUnqualifiedType().getTypePtr()).second) return;
+  const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+  if (rd == nullptr || !rd->hasDefinition()) return;
+  rd = rd->getDefinition();
+  if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd); spec != nullptr && rd->isInStdNamespace()) {
+    std::string n = spec->getSpecializedTemplate()->getQualifiedNameAsString();
+    const TemplateArgumentList& args = spec->getTemplateArgs();
+    if ((n == "std::shared_ptr" || n == "std::weak_ptr" || n == "std::__shared_ptr" || n == "std::__weak_ptr") &&
+        args.size() >= 1 && args[0].getKind() == TemplateArgument::Type)
+      out.insert(sharedKey(args[0].getAsType(), rd->getASTContext()));
+    for (const TemplateArgument& a : args.asArray()) {
+      if (a.getKind() == TemplateArgument::Type) sharedTargets(a.getAsType(), out, seen);
+      else if (a.getKind() == TemplateArgument::Pack)
+        for (const TemplateArgument& p : a.pack_elements())
+          if (p.getKind() == TemplateArgument::Type) sharedTargets(p.getAsType(), out, seen);
+    }
+    return;
+  }
+  for (const CXXBaseSpecifier& b : rd->bases()) sharedTargets(b.getType(), out, seen);
+  for (const FieldDecl* f : rd->fields()) sharedTargets(f->getType(), out, seen);
 }
 
 // T in std::shared_ptr<T>, std::weak_ptr<T> or std::unique_ptr<T> (cv kept).

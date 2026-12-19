@@ -53,6 +53,14 @@ inline std::strong_ordering order(const Stmt* a, const Stmt* b) {
   return std::compare_three_way{}(a, b);
 }
 
+// Types by name (canonical), the address only for a tie.
+inline std::strong_ordering order(const Type* a, const Type* b) {
+  if (a == b) return std::strong_ordering::equal;
+  if (a == nullptr || b == nullptr) return a == nullptr ? std::strong_ordering::less : std::strong_ordering::greater;
+  if (auto c = QualType(a, 0).getAsString() <=> QualType(b, 0).getAsString(); c != 0) return c;
+  return std::compare_three_way{}(a, b);
+}
+
 inline std::strong_ordering order(const CFGBlock* a, const CFGBlock* b) {
   if (a == b) return std::strong_ordering::equal;
   if (auto c = a->getBlockID() <=> b->getBlockID(); c != 0) return c;
@@ -89,7 +97,9 @@ struct Root {
   // (stmt); staticStorage: global/statisk/literal (decl eller stmt).
 // referent utan decl: något utanför funktionen, okänt vad (det en pekare,
 // iterator eller lambda i ett yttre objekt pekar på).
-  enum Kind : unsigned char { object, referent, self, temporary, extended, staticStorage };
+// shared: the object behind every std::shared_ptr<T> of one T (`type`, the
+// canonical unqualified T; nullptr: any T), as one place (STN-236).
+  enum Kind : unsigned char { object, referent, self, temporary, extended, staticStorage, shared };
   Kind kind = object;
   const Decl* decl = nullptr;
   const Stmt* stmt = nullptr;
@@ -97,10 +107,12 @@ struct Root {
   // *this när `decl` är funktionen) håller i sina lånefält. Hos anroparen:
   // lånen som operanden håller (STN-93). Utanför sammanfattningar som kOutside.
   bool held = false;
+  const Type* type = nullptr;  // shared: T
   std::strong_ordering operator<=>(const Root& o) const {  // a stable order (order() above)
     if (auto c = kind <=> o.kind; c != 0) return c;
     if (auto c = order(decl, o.decl); c != 0) return c;
     if (auto c = order(stmt, o.stmt); c != 0) return c;
+    if (auto c = order(type, o.type); c != 0) return c;
     return held <=> o.held;
   }
   bool operator==(const Root&) const = default;
@@ -647,6 +659,10 @@ struct Summary {
   // eller *this): vägen börjar med [*], som Ret::held. Anroparen ändrar det
   // operanden håller, och aliasregeln (G3) ser skrivningen.
   std::set<std::pair<unsigned, Path>, SrcLess> heldWrites;
+  // STN-236: writes in the object behind a std::shared_ptr<T> (Root::shared,
+  // the path from that object), through whichever owner: the caller changes
+  // the place, and the aliasing rule (G3) sees the write.
+  std::set<Place> sharedWrites;
   struct Ret {
     int slot;     // -1: `place` är absolut
     Place place;  // slot >= 0: bara vägen används

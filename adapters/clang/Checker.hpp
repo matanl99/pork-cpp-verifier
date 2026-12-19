@@ -386,6 +386,7 @@ class Checker {
     std::vector<FunctionFacts::CStringForward> cStringForwards;
     std::vector<FunctionFacts::OutCall> noThrowCalls;  // STN-234
     std::map<std::string, std::string> callableOrder;  // STN-201
+    std::set<std::string> sharedWrites, sharedSent;    // STN-236
   };
   void recordEffects(Effects* e) { effects_ = e; }
 
@@ -789,6 +790,13 @@ class Checker {
   static bool throughSharedOwner(const Expr* e);
   Reason sharedAccess(const CallParts& c);
   static QualType sharedElement(QualType t);
+  // STN-236: a type whose object a write through shared ownership may change
+  // without the other owners' emptiness facts seeing it: one that holds an
+  // owner (std::unique_ptr, a shared owner, std::indirect, an owning field).
+  bool holdsTrackedOwner(QualType t, unsigned depth = 0);
+  // STN-236: the T of every shared owner anywhere in t, by canonical name.
+  static void sharedTargets(QualType t, std::set<std::string>& out, std::set<const Type*>& seen);
+  static std::string sharedKey(QualType t, const ASTContext& ctx);
   std::optional<QualType> constView(const Expr* e);
   bool readView(const Expr* e) const;
   bool becomesReadView(const VarDecl& v);

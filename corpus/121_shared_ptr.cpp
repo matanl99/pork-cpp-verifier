@@ -1,8 +1,9 @@
 // Shared ownership (STN-88) with an explicit trust file: std::shared_ptr<T>
 // and std::weak_ptr<T> are shared owners when T is a value type. Two copies
-// are the same object, so the object is read only: keep(a, b) with b = a
-// would write through a while r borrows through b, and the write is what is
-// rejected. A loan value as T is not a value type.
+// may be the same object: keep(a, b) with b = a would write through a while
+// r borrows through b, and the loan model sees both as the object behind a
+// std::shared_ptr<std::vector<int>> (STN-236). A loan value as T is not a
+// value type.
 #include <memory>
 #include <vector>
 
@@ -19,8 +20,8 @@ struct Plain {
 // expect: stone: assuming
 int unique_owner(const Plain& x) { return x.p ? *x.p : 0; }
 
-// rules: STN-88
-// expect: not-stone: writes through shared ownership
+// rules: STN-88, STN-236
+// expect: not-stone: loans: changes 'a.v[*]' while 'r' borrows 'b.v[*][*]'
 int keep(Box& a, Box& b) {
   const int& r = (*b.v)[0];
   a.v->push_back(1);

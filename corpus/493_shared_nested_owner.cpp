@@ -16,7 +16,7 @@ struct Machine {
 };
 
 // rules: STN-88
-// expect: not-stone: in an object of shared ownership (only reads are allowed, STN-88)
+// expect: not-stone: in an object of shared ownership (it holds an owner whose emptiness other owners would not see
 void resize_part(std::shared_ptr<Machine> m) {
   if (m->part) m->part->size = 4;
 }

@@ -21,6 +21,7 @@ void remember(std::vector<std::shared_ptr<Gauge>>& store, std::shared_ptr<Gauge>
 // expect: stone: assuming
 std::shared_ptr<Gauge> fresh_gauge() { return std::make_shared<Gauge>(); }
 
-// rules: STN-88
-// expect: not-stone: writes through shared ownership
+// Through a const std::shared_ptr only reads (STN-70).
+// rules: STN-88, STN-70
+// expect: not-stone: writable access through a const std::shared_ptr<Gauge>
 void raise(const std::shared_ptr<Gauge>& g) { ++g->level; }

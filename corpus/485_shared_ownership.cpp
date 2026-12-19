@@ -1,7 +1,8 @@
 // STN-88: std::shared_ptr<T> and std::weak_ptr<T> are shared owners when T
-// is a value type. Every copy reaches the same object, so the object is
-// read only: `*p`, `p->` and `p.get()` give reads, never writes, whether p
-// itself is const or not. Emptiness is followed as for std::unique_ptr
+// is a value type. Every copy reaches the same object: a write through one
+// owner is a write in the object of every owner of a T (STN-236), and
+// through a const std::shared_ptr only reads (STN-70). Emptiness is followed
+// as for std::unique_ptr
 // (STN-89): std::make_shared gives a full owner, a default owner, a
 // moved-from owner and the result of lock() may be empty.
 // std-trust: builtin
@@ -113,31 +114,33 @@ std::shared_ptr<const Tally> as_const(const std::shared_ptr<Tally>& p) { return 
 
 // --- Not Stone --------------------------------------------------------------
 
-// rules: STN-88
-// expect: not-stone: writes through shared ownership
+// Through a const std::shared_ptr only reads (STN-70, as for std::unique_ptr).
+// rules: STN-88, STN-70
+// expect: not-stone: writable access through a const std::shared_ptr<Tally>
 void write_field(const std::shared_ptr<Tally>& p) { p->count = 1; }
 
-// rules: STN-88
-// expect: not-stone: writes through shared ownership
+// A write with no loan into the object alive (STN-236).
+// rules: STN-88, STN-236
+// expect: stone: assuming
 void write_through_local() {
   auto p = std::make_shared<Tally>();
   p->marks.push_back(1);
 }
 
-// rules: STN-88
-// expect: not-stone: writes through shared ownership
+// rules: STN-88, STN-70
+// expect: not-stone: writable access through a const std::shared_ptr<Tally>
 void call_non_const(const std::shared_ptr<Tally>& p) { p->bump(); }
 
 // rules: STN-88
 // expect: stone: assuming
 void add_mark(Tally& t) { t.marks.push_back(2); }
 
-// rules: STN-88
-// expect: not-stone: writes through shared ownership
+// rules: STN-88, STN-70
+// expect: not-stone: writable access through a const std::shared_ptr<Tally>
 void hand_out_reference(const std::shared_ptr<Tally>& p) { add_mark(*p); }
 
-// rules: STN-88
-// expect: not-stone: writes through shared ownership
+// rules: STN-88, STN-70
+// expect: not-stone: writable access through a const std::shared_ptr<Tally>
 void write_through_get(const std::shared_ptr<Tally>& p) { p.get()->count = 2; }
 
 // Moving the object out is a write too (rejected before STN-88 looks).
@@ -146,8 +149,8 @@ void write_through_get(const std::shared_ptr<Tally>& p) { p.get()->count = 2; }
 Tally take_out(const std::shared_ptr<Tally>& p) { return std::move(*p); }
 
 // The old aliasing case: a write while another owner's reference lives.
-// rules: STN-88
-// expect: not-stone: writes through shared ownership
+// rules: STN-88, STN-236
+// expect: not-stone: loans: changes 'a.tally[*].marks' while 'r' borrows 'b.tally[*].marks[*]'
 int keep(Holder& a, Holder& b) {
   const int& r = b.tally->marks[0];
   a.tally->marks.push_back(1);

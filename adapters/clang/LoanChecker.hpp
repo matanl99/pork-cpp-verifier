@@ -189,6 +189,14 @@ class LoanChecker {
   bool pointerFieldsDistinct() const;
   static bool owned(const Place& p);
   bool mayInvalidate(const Place& changed, const Place& loan);
+  // STN-236: the place as part of the object behind a std::shared_ptr<T>
+  // (root Root::shared, the path from that object), when the place may lie
+  // there; a place whose types are not followed is all of an unknown T.
+  std::optional<Place> sharedForm(const Place& p) const;
+  QualType placeRootType(const Root& r) const;
+  // Two places that may be one object because both lie behind shared owners.
+  bool sharedOverlap(const Place& a, const Place& b) const;
+  bool sameOrShared(const Place& a, const Place& b) const { return overlap(a, b) || sharedOverlap(a, b); }
   void changeOutside(const Stmt* at, const State& s, const std::string& callee);
   std::optional<int> slotOf(const Root& r) const;
   bool throughPointerField(const Path& path) const;

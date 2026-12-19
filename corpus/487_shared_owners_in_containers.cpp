@@ -120,8 +120,8 @@ int owner_in_optional(const std::optional<Shared>& o, const std::pair<Shared, in
 
 // --- Not Stone --------------------------------------------------------------
 
-// rules: STN-88
-// expect: not-stone: writes through shared ownership
+// rules: STN-88, STN-236
+// expect: stone: assuming
 void write_through_element(std::vector<Shared>& all) {
   for (Shared& s : all)
     if (s) s->value = 0;

@@ -834,7 +834,8 @@ bool LoanChecker::lambdaWritesCaptures(const CXXRecordDecl& rd) {
   if (ops.empty()) return true;
   for (const FunctionDecl* op : ops) {
     const Summary* sum = ownSummary(op);
-    if (sum == nullptr || !sum->absoluteWrites.empty() || !sum->heldWrites.empty()) return true;
+    if (sum == nullptr || !sum->absoluteWrites.empty() || !sum->heldWrites.empty() || !sum->sharedWrites.empty())
+      return true;
     for (const auto& [slot, path] : sum->writes)
       if (slot == 0) return true;
   }

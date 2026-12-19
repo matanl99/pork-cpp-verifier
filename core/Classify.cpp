@@ -440,6 +440,20 @@ Reason throwsAt(const FactsMap& facts, const TrustList& trust, const std::string
   return std::nullopt;
 }
 
+// STN-236: the object behind a std::shared_ptr<T> that some function writes
+// through shared ownership is one place for one thread's loan model; no
+// other thread may reach it. A function that hands a shared owner of that T
+// to another thread (a task, a queue port) is not Stone.
+Reason sharedSentProblem(const FactsMap& facts, const FunctionFacts& f) {
+  for (const std::string& t : f.sharedSent)
+    for (const auto& [usr, other] : facts)
+      if (other.sharedWrites.contains(t))
+        return "hands a std::shared_ptr of " + t + " to another thread while '" + other.name + "' (" + other.file +
+               ":" + std::to_string(other.line) + ") writes " + t +
+               " through shared ownership: the other thread may read it meanwhile (STN-236)";
+  return std::nullopt;
+}
+
 // Steg 1: degradera Stone-funktioner som anropar något som inte håller. Ett
 // dispatchande anrop håller bara om varje känd implementation håller; okända
 // (utanför källorna) är ett antagande.
@@ -460,6 +474,11 @@ void demote(const FactsMap& facts, const TrustList& trust, const Implementations
         continue;
       }
       if (Reason r = rootConstructorProblem(facts, f)) {
+        v[usr] = Verdict::notStone(*r);
+        changed = true;
+        continue;
+      }
+      if (Reason r = sharedSentProblem(facts, f)) {
         v[usr] = Verdict::notStone(*r);
         changed = true;
         continue;

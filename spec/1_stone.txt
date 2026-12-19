@@ -2133,15 +2133,21 @@ std::shared_ptr`, `type std::weak_ptr` with their libstdc++ bases) shall be
 shared owners when T is a value type (STN-4) and not an array: a category
 of its own, accepted where a value type is. Two copies share one object, so
 two different paths may be the same object, which the aliasing rule at calls
-(G3) and the loans per path (STN-62) assume they are not; the object behind
-a shared owner is therefore only read:
-  - `*p`, `p->` and `p.get()` give read access only, whether p is const or
-    not (as through a const std::unique_ptr, STN-70): an assignment, ++, a
-    non-const member function, a `T&` argument or a move through them shall
-    be rejected (`not-stone: writes through shared ownership
-    (std::shared_ptr<Tally>: other owners may read the object; only reads
-    are allowed, STN-88)`), also when only one copy exists. A member of
-    that object (`p->m`, `(*p).m`) is read only in the same way: a const
+(G3) and the loans per path (STN-62) assume they are not; the loan model
+therefore sees the object behind every shared owner of one T as one place
+(STN-236), and:
+  - `*p`, `p->` and `p.get()` give write access only as STN-236 allows: p
+    not const (through a const std::shared_ptr only reads, as through a
+    const std::unique_ptr, STN-70), T not const, and T holding no owner
+    (a std::unique_ptr, a shared owner, std::indirect, std::polymorphic or
+    an owning field, also deeper): whether such an owner is empty is
+    followed per path (STN-89), which a write through another owner does
+    not reach. Otherwise an assignment, ++, a non-const member function, a
+    `T&` argument or a move through them shall be rejected (`not-stone:
+    writes through shared ownership (std::shared_ptr<Node>: Node holds an
+    owner whose emptiness other owners would not see; only reads are
+    allowed, STN-88, STN-236)`). A member of that object (`p->m`,
+    `(*p).m`) that holds an owner is read only in the same way: a const
     member function of it that gives writable access (STN-70, such as
     operator-> of a std::unique_ptr member) is allowed only for reads;
   - the object comes from `std::make_shared<T>(args...)` (T's constructor,
@@ -2167,8 +2173,7 @@ a shared owner is therefore only read:
 type. A type argument that is not a value type does not make a shared owner
 (`std::shared_ptr<int*>`, a polymorphic class): `not-stone: ... shares
 ownership (two values may be the same object) of T, which is not a value
-type`. Writes from several places (a uniquely owned object, regions per T)
-are not part of this rule.
+type`.
 
 STN-89  Empty std::unique_ptr  [rejects]
 `*p`, `p->` and `p[i]` on a `std::unique_ptr` (and `*b`, `b->` on a local pointer
@@ -3921,7 +3926,8 @@ a queue port's function is reported as the assumption `queue C`, not
     or std::span<const T> of such a type, read during the call; a
     std::unique_ptr<T> of such a type, by value or &&, whose ownership moves
     to the other side (the loan model ends the loans into it at the call);
-    a std::shared_ptr<const T> of such a type, which no side can write.
+    a std::shared_ptr<const T> of such a type, which no side can write
+    (when no function writes T through shared ownership, STN-236 (g)).
     A T&, a pointer, a std::reference_wrapper, a std::shared_ptr<T> with T
     not const, a reference to another object (an interface), a callback or
     a type that borrows is rejected (`whose message 'send' takes 'r' as a
@@ -5245,3 +5251,49 @@ another file, or be named by a receipt (STN-228). Bronze (BRZ-9) and
 Silver (SLV-173) do not follow such a parameter yet: the function is not
 Bronze and not Silver, and neither is a caller in Silver (`'op' of 'apply'
 is a function pointer parameter whose targets are not known`).
+
+STN-236  The object behind a std::shared_ptr as one place  [allows]
+Every copy of a std::shared_ptr<T> (STN-88) reaches the same object, and the
+loan model cannot tell which copies those are. It shall therefore treat the
+object behind every shared owner of one T (T without cv) as one place, the
+shared T:
+(a) A loan into the object through one owner (`const int& r = a->v[0];`)
+    is a loan of the shared T as well as of the path through a. A change in
+    the object through any owner of a T (`b->v.clear()`, a call that writes
+    it) ends the loans into the shared T that it invalidates, as a change of
+    one path ends the loans into that path (`changes 'b[*].v' while 'r'
+    borrows 'a[*].v[*]'`). A change of the owner itself (reset, assignment,
+    a move from it) ends only the loans through that owner, which may have
+    been the last; another owner's going does not end them.
+(b) A loan into an object of a T reached otherwise (a T&, a local T) is not
+    one into the shared T: a caller that passes an argument into the shared
+    T to a function that writes the shared T is rejected by the aliasing
+    rule at the call (G3: `operand 'sp[*].v[*]' of the call to 'bump' may
+    be changed by the call through another owner`), so the function may
+    take its reference parameters to be other objects.
+(c) A function's summary records its writes in the shared T (path from the
+    object), whichever owner they go through: a parameter by value, a field
+    of a parameter (`h.kept->v.clear()`), a local copy. The caller changes
+    the shared T at the call (also across translation units, the summary
+    of STN-62 naming T by the class of the path's first field; otherwise the
+    call gets the default for a call without a summary).
+(d) What a statement learns about a place (not empty, size, capacity,
+    STN-89, STN-227) is forgotten when it changes the shared T there.
+(e) Where the types of a path are not followed (an element of a container
+    that is neither a sequence nor std::optional, merged levels of owned
+    storage at an unknown step), and the type there may hold a shared
+    owner, the place is anywhere in the object of the shared T (or of any T).
+(f) A lambda's body shall not change the shared T (`changes '(the object
+    behind a std::shared_ptr<Data>).n' in a lambda: only a function writes
+    through shared ownership`): the lambda may run where its caller holds
+    loans into it (an algorithm's element).
+(g) The shared T is one place within one thread. A function that hands a
+    shared owner of T to another thread (an argument, a capture or a
+    parameter of a std::async task or a std::jthread, STN-190 and STN-206;
+    a message of a queue port, STN-207, also as std::shared_ptr<const T>,
+    anywhere in its type) is not Stone when any function of the analysed
+    program writes T through shared ownership (`hands a std::shared_ptr of
+    Data to another thread while 'bump' (lib.cpp:6) writes Data through
+    shared ownership: the other thread may read it meanwhile`).
+The writes STN-88 allows are those through a std::shared_ptr<T> that is not
+const, with T not const and holding no owner.

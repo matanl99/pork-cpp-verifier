@@ -897,6 +897,12 @@ Reason Checker::asyncCall(const Expr& call, const std::vector<const Expr*>& args
     for (const CXXBaseSpecifier& b : rd->bases()) special(b.getType(), depth + 1);
   };
   for (QualType ty : copied) special(ty, 0);
+  // STN-236: the shared owners the task gets (arguments, captures,
+  // parameters): their T shall not be written through shared ownership.
+  if (effects_ != nullptr) {
+    std::set<const Type*> seenShared;
+    for (QualType ty : copied) sharedTargets(ty, effects_->sharedSent, seenShared);
+  }
   return bad;
 }
 
@@ -1143,6 +1149,13 @@ Reason Checker::recordCallee(const FunctionDecl& callee, bool dispatch) {
     if (const auto* m = dyn_cast<CXXMethodDecl>(&callee))
       if (const CXXRecordDecl* q = queuePortOf(*m, types_.trust())) {
         if (auto r = queueProblem(*q)) return r;
+        if (effects_ != nullptr) {  // STN-236: what its messages share with the other side
+          std::set<const Type*> seenShared;
+          for (const CXXMethodDecl* qm : q->methods()) {
+            for (const ParmVarDecl* p : qm->parameters()) sharedTargets(p->getType(), effects_->sharedSent, seenShared);
+            sharedTargets(qm->getReturnType(), effects_->sharedSent, seenShared);
+          }
+        }
         callees_.emplace(std::string(kDispatchPrefix) + usr,
                          Callee{displayName(callee), "queue " + q->getQualifiedNameAsString(), true, ""});
         return std::nullopt;

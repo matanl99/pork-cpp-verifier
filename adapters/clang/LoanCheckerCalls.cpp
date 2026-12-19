@@ -649,6 +649,18 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
                                     " ('" + text(w) + "')");
           }
     }
+  // STN-236: the call writes the object behind a std::shared_ptr<T> through
+  // some owner; an operand that borrows from the object of any owner of a T
+  // may be changed under the call (`bump(sp, sp->v[0])`).
+  if (own != nullptr)
+    for (const Reach& r : refs) {
+      if (!r.direct) continue;
+      for (const Place& w : own->sharedWrites)
+        for (const PlaceRef& a : r.places)
+          if (mayInvalidate(w, a.place) || sharedOverlap(w, a.place))
+            return fail(call, "operand '" + text(a.place) + "' of the call to '" + calleeName(fd) +
+                                  "' may be changed by the call through another owner ('" + text(w) + "', STN-236)");
+    }
   // G3: två operander som kan nå samma objekt, där en skrivs. Två
   // lånebärande värden får överlappa (ett iteratorpar är ett intervall).
   for (std::size_t i = 0; i < refs.size(); ++i)
@@ -832,6 +844,7 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
                (ownKeeps[k][i] & kKeepsAddresses) != 0);
     for (const Place& aw : own->absoluteWrites)
       for (const Place& p : atCaller(aw, fd, ops, call, s)) change(p, call, s);
+    for (const Place& sw : own->sharedWrites) change(sw, call, s);  // STN-236
     // STN-93: lånen den anropade lagrar i sina operander.
     for (const Summary::Store& st : own->stores) {
       if (error_) return;
@@ -1291,7 +1304,8 @@ void LoanChecker::storedByLambda(const CXXMethodDecl& op, const std::vector<Oper
     bool selfWritten = false;
     for (const auto& [slot, path] : own->writes) selfWritten = selfWritten || slot == 0;
     for (const Summary::Store& st : own->stores) selfWritten = selfWritten || st.slot == 0;
-    capturesWritten = selfWritten || !own->absoluteWrites.empty() || !own->heldWrites.empty();
+    capturesWritten = selfWritten || !own->absoluteWrites.empty() || !own->heldWrites.empty() ||
+                      !own->sharedWrites.empty();
   }
   auto addSource = [&](const Expr* e, bool reference) {
     if (reference)

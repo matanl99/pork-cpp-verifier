@@ -466,6 +466,13 @@ struct FunctionFacts {
   // a comparator (usr of its operator()), what is wrong with the converted
   // callable as a comparator ("" when nothing).
   std::map<std::string, std::string> callableOrder;
+  // STN-236: the T (canonical name) of each std::shared_ptr<T> the function
+  // writes through, and of each shared owner it hands to another thread (a
+  // task's argument, capture or parameter, a queue port's message). A T
+  // that some function writes through shared ownership goes to no other
+  // thread (Classify).
+  std::set<std::string> sharedWrites;
+  std::set<std::string> sharedSent;
   std::vector<CallableFlow> callableFlows;
   std::vector<BorrowedCallable> borrowedCallables;
   // Metod: klassens form (STN-55). fieldReach = typer som fälten (även

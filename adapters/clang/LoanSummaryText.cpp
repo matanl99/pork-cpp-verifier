@@ -29,7 +29,7 @@ using namespace loancheck;
 
 namespace {
 
-constexpr std::string_view kVersion = "loans-1";
+constexpr std::string_view kVersion = "loans-2";
 constexpr std::string_view kOwned = "*";  // a [*] step: owned storage, or what a slot holds
 
 // Tokens as <length>:<bytes>, so that a USR may hold any character.
@@ -160,6 +160,17 @@ std::optional<std::string> encode(const Summary& s) {
   w.number(s.exitOutsideEmpty ? 1 : 0);
   w.number(s.returnsMaybeEmpty ? 1 : 0);
   w.number(s.returnsNonNull ? 1 : 0);
+  // STN-236: a write in the object behind a std::shared_ptr<T>, named by its
+  // path; T is the class of the first field, so the path must start with a
+  // field of T itself (not of a base, not owned storage).
+  w.number(s.sharedWrites.size());
+  for (const Place& sw : s.sharedWrites) {
+    const FieldDecl* first = sw.path.empty() ? nullptr : sw.path.front();
+    if (first == nullptr || sw.extra != 0 || sw.root.type == nullptr ||
+        first->getASTContext().getCanonicalTagType(first->getParent()).getTypePtr() != sw.root.type)
+      w.ok = false;
+    w.path(sw.path);
+  }
   if (!w.ok) return std::nullopt;
   return std::move(w.out);
 }
@@ -189,6 +200,18 @@ std::optional<Summary> decode(std::string_view text, const std::map<std::string,
   s.exitOutsideEmpty = r.number() != 0;
   s.returnsMaybeEmpty = r.number() != 0;
   s.returnsNonNull = r.number() != 0;
+  for (unsigned long i = 0, n = r.count(); i < n && r.ok; ++i) {
+    loancheck::Path p = r.path();
+    if (p.empty() || p.front() == nullptr) {
+      r.ok = false;
+      break;
+    }
+    Place sw;
+    sw.root.kind = Root::shared;
+    sw.root.type = p.front()->getASTContext().getCanonicalTagType(p.front()->getParent()).getTypePtr();
+    sw.path = std::move(p);
+    s.sharedWrites.insert(sw);
+  }
   if (!r.ok || !r.in.empty()) return std::nullopt;
   return s;
 }
@@ -196,7 +219,7 @@ std::optional<Summary> decode(std::string_view text, const std::map<std::string,
 // Every field of Summary is written and read above: a summary that lost one
 // in another unit would say less than the body does. A new field changes the
 // size; add it to encode and decode, then the size here.
-static_assert(sizeof(Summary) == 640, "a new field of Summary must be exported and imported here");
+static_assert(sizeof(Summary) == 688, "a new field of Summary must be exported and imported here");
 
 }  // namespace
 

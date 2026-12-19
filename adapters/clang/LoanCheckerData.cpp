@@ -294,10 +294,11 @@ void LoanChecker::afterStmt(const Stmt* st, State& s) {
       s.sizeCap.empty() && !sizeCap && !isa<DeclStmt>(st))
     return;
   auto forget = [&](const Place& c) {
-    std::erase_if(s.nonEmpty, [&](const Place& p) { return overlap(c, p); });
-    std::erase_if(s.backFull, [&](const Place& p) { return overlap(c, p); });
-    std::erase_if(s.elementsFull, [&](const Place& p) { return overlap(c, p); });
-    std::erase_if(s.sizeCap, [&](const auto& kv) { return overlap(c, kv.first); });
+    // STN-236: also through another owner of the object behind a std::shared_ptr.
+    std::erase_if(s.nonEmpty, [&](const Place& p) { return sameOrShared(c, p); });
+    std::erase_if(s.backFull, [&](const Place& p) { return sameOrShared(c, p); });
+    std::erase_if(s.elementsFull, [&](const Place& p) { return sameOrShared(c, p); });
+    std::erase_if(s.sizeCap, [&](const auto& kv) { return sameOrShared(c, kv.first); });
   };
   for (const Place& c : changed_) forget(norm(c));
   // after everything the statement changed is forgotten.

@@ -94,8 +94,8 @@ int removed_then_read(Slots& c) {
   return p->value;
 }
 
-// rules: STN-75, STN-88
-// expect: not-stone: writes through shared ownership
+// rules: STN-75, STN-88, STN-236
+// expect: not-stone: loans: dereferences 'c[*]', which may be empty
 int shared_write(Shared& c) {
   c[0] = std::make_shared<Item>();
   c[0]->value = 1;

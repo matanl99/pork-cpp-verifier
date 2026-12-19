@@ -399,6 +399,10 @@ std::string LoanChecker::text(const Place& p) const {
     case Root::self: s = "*this"; break;
     case Root::temporary:
     case Root::extended: s = "a temporary"; break;
+    case Root::shared:
+      s = "(the object behind a std::shared_ptr<" +
+          (p.root.type != nullptr ? QualType(p.root.type, 0).getAsString(fd_.getASTContext().getPrintingPolicy()) : std::string("T")) + ">)";
+      break;
   }
   for (const FieldDecl* f : p.path) s += f ? "." + fieldName(*f) : "[*]";
   // Mättat: okänt hur många nivåer till.
@@ -868,6 +872,8 @@ bool LoanChecker::ownParameterOrSelf(const Root& r) const {
 }
 
 bool LoanChecker::mayOverlap(const Place& a, const Place& b, bool ownBody) {
+  if (sharedOverlap(a, b)) return true;  // STN-236
+  if (a.root.kind == Root::shared || b.root.kind == Root::shared) return false;
   if (a.root == b.root) return overlap(a, b);
   return mayAlias(a.root, b.root, ownBody);
 }
@@ -885,7 +891,222 @@ bool LoanChecker::owned(const Place& p) {
   return false;
 }
 
+// STN-236: the type of the object a root names, where the places are
+// followed (the path of a place starts there); null when unknown.
+QualType LoanChecker::placeRootType(const Root& r) const {
+  if (r.held) return {};
+  switch (r.kind) {
+    case Root::shared: return r.type != nullptr ? QualType(r.type, 0) : QualType();
+    case Root::self:
+      if (const auto* md = dyn_cast<CXXMethodDecl>(&fd_)) return md->getThisType()->getPointeeType();
+      return {};
+    case Root::temporary:
+    case Root::extended:
+      if (const auto* e = dyn_cast_or_null<Expr>(r.stmt)) return e->getType().getNonReferenceType();
+      if (const auto* d = dyn_cast_or_null<ValueDecl>(r.decl)) return d->getType().getNonReferenceType();
+      return {};
+    case Root::object:
+    case Root::referent:
+    case Root::staticStorage:
+      if (const auto* d = dyn_cast_or_null<ValueDecl>(r.decl)) {
+        QualType t = d->getType().getNonReferenceType();
+        if (r.kind == Root::referent && t->isPointerType()) t = t->getPointeeType();
+        return t;
+      }
+      if (const auto* e = dyn_cast_or_null<Expr>(r.stmt)) return e->getType().getNonReferenceType();
+      return {};
+  }
+  return {};
+}
+
+namespace {
+// T of std::shared_ptr<T> (or a libstdc++ base of it), canonical and
+// unqualified; null otherwise.
+const Type* sharedElementOf(QualType t) {
+  if (t.isNull()) return nullptr;
+  const CXXRecordDecl* rd = t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl();
+  if (rd == nullptr || !stdSharedPtr(rd)) return nullptr;
+  const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd);
+  if (spec == nullptr || spec->getTemplateArgs().size() == 0 ||
+      spec->getTemplateArgs()[0].getKind() != TemplateArgument::Type)
+    return nullptr;
+  return spec->getTemplateArgs()[0].getAsType().getCanonicalType().getUnqualifiedType().getTypePtr();
+}
+
+// Does a value of type t hold a std::shared_ptr in itself (fields, bases,
+// template arguments, array elements)? What a pointer or reference in it
+// refers to is not part of it. Used only when a path's types are lost.
+bool mayHoldShared(QualType t, std::set<const Type*>& seen) {
+  if (t.isNull()) return true;
+  t = t.getCanonicalType().getUnqualifiedType();
+  if (t->isReferenceType() || t->isPointerType()) return false;
+  if (const auto* a = dyn_cast<ArrayType>(t.getTypePtr())) return mayHoldShared(a->getElementType(), seen);
+  if (!seen.insert(t.getTypePtr()).second) return false;
+  if (seen.size() > 4096) return true;
+  const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+  if (rd == nullptr) return false;
+  if (stdSharedPtr(rd)) return true;
+  if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd))
+    for (const TemplateArgument& a : spec->getTemplateArgs().asArray()) {
+      if (a.getKind() == TemplateArgument::Type && mayHoldShared(a.getAsType(), seen)) return true;
+      if (a.getKind() == TemplateArgument::Pack)
+        for (const TemplateArgument& p : a.pack_elements())
+          if (p.getKind() == TemplateArgument::Type && mayHoldShared(p.getAsType(), seen)) return true;
+    }
+  if (!rd->hasDefinition()) return false;
+  for (const FieldDecl* f : rd->getDefinition()->fields())
+    if (mayHoldShared(f->getType(), seen)) return true;
+  for (const CXXBaseSpecifier& b : rd->getDefinition()->bases())
+    if (mayHoldShared(b.getType(), seen)) return true;
+  return false;
+}
+bool mayHoldShared(QualType t) {
+  std::set<const Type*> seen;
+  return mayHoldShared(t, seen);
+}
+}  // namespace
+
+// STN-236: follow the types along the path; the last level of owned storage
+// that is the object of a std::shared_ptr<T> starts the shared form. When a
+// level's type is not known (an element of a container that is not a
+// sequence, merged levels), and the type there may hold a shared owner, the
+// place is all of the object of an unknown T.
+std::optional<Place> LoanChecker::sharedForm(const Place& p) const {
+  if (p.root.kind == Root::shared) return p;
+  QualType t = placeRootType(p.root);
+  if (t.isNull()) return std::nullopt;  // what an outside object holds: not followed (G3 at the callers)
+  std::optional<Place> out;
+  auto lost = [&]() -> std::optional<Place> {
+    if (!mayHoldShared(t)) return out;
+    Place any;
+    any.root.kind = Root::shared;
+    any.path = {nullptr};
+    any.extra = kMaxExtra;
+    return any;
+  };
+  // One level of owned storage under t: its element (value_type of a
+  // container or std::optional, element_type of std::unique_ptr; anything
+  // else, a std::pair in a map, is not followed).
+  auto element = [&](QualType o) -> QualType {
+    if (const auto* a = dyn_cast<ArrayType>(o.getNonReferenceType().getCanonicalType().getTypePtr()))
+      return a->getElementType();
+    QualType el = valueType(o);
+    if (el.isNull())
+      if (const CXXRecordDecl* rd = o.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl();
+          rd != nullptr && rd->hasDefinition())
+        for (const NamedDecl* d : lookupName(*rd->getDefinition(), "element_type"))
+          if (const auto* td = dyn_cast<TypedefNameDecl>(d)) el = td->getUnderlyingType();
+    return el.isNull() ? el : el.getNonReferenceType();
+  };
+  // Merged levels (extra) are further levels of owned storage at one [*] of
+  // the path: the one that ended the path when they were merged (opened()),
+  // not known here when the path has several.
+  std::vector<std::size_t> nulls;
+  for (std::size_t i = 0; i < p.path.size(); ++i)
+    if (p.path[i] == nullptr) nulls.push_back(i);
+  if (p.extra > 0 && (p.extra >= kMaxExtra || nulls.empty())) return lost();
+  const QualType start = t;
+  bool lostHere = false;
+  auto walk = [&](std::size_t mergedAt) -> std::optional<Place> {
+    std::optional<Place> found;
+    QualType u = start;
+    for (std::size_t i = 0; i < p.path.size(); ++i) {
+      const FieldDecl* f = p.path[i];
+      if (f != nullptr) {
+        u = f->getType().getNonReferenceType();
+        if (u->isPointerType()) u = u->getPointeeType();
+        continue;
+      }
+      unsigned levels = 1 + (i == mergedAt ? p.extra : 0);
+      for (unsigned k = 0; k < levels; ++k) {
+        if (const Type* el = sharedElementOf(u)) {
+          unsigned rest = levels - 1 - k;  // levels still to open inside the shared object
+          Place in;
+          in.root.kind = Root::shared;
+          in.root.type = el;
+          if (rest > 0) in.path.push_back(nullptr);
+          in.path.insert(in.path.end(), p.path.begin() + static_cast<std::ptrdiff_t>(i + 1), p.path.end());
+          in.extra = static_cast<unsigned char>(rest > 0 ? rest - 1 : 0);
+          found = in;
+          u = QualType(el, 0);
+          continue;
+        }
+        QualType el = element(u);
+        if (el.isNull()) {
+          t = u;
+          lostHere = true;
+          return found;
+        }
+        u = el;
+      }
+    }
+    return found;
+  };
+  if (p.extra == 0 || nulls.size() == 1) {
+    out = walk(nulls.empty() ? p.path.size() : nulls.back());
+    if (lostHere) return lost();
+    return out;
+  }
+  // Several places the merged levels may be: one form when every reading
+  // gives it; otherwise somewhere in the object of the shared T (or of any).
+  std::optional<Place> first;
+  bool same = true, any = false;
+  unsigned readings = 0;
+  const Type* type = nullptr;
+  for (std::size_t j : nulls) {
+    lostHere = false;
+    std::optional<Place> f = walk(j);
+    // A reading that opens a type with no elements (a scalar) is not the
+    // path's; one that cannot follow a class is not known.
+    if (lostHere && t->getAsCXXRecordDecl() == nullptr) continue;
+    if (lostHere) {
+      out = f;
+      return lost();
+    }
+    if (f) {
+      if (any && type != f->root.type) type = nullptr;
+      else if (!any) type = f->root.type;
+      any = true;
+    }
+    if (!readings++) first = f;
+    else if (f != first) same = false;
+  }
+  if (readings == 0) {
+    t = start;
+    return lost();
+  }
+  if (!any) return std::nullopt;
+  if (same) return first;
+  Place in;
+  in.root.kind = Root::shared;
+  in.root.type = type;
+  in.path.assign(1, nullptr);
+  in.extra = kMaxExtra;
+  return in;
+}
+
+bool LoanChecker::sharedOverlap(const Place& a, const Place& b) const {
+  if (a.root.kind != Root::shared && b.root.kind != Root::shared && !owned(a) && !owned(b)) return false;
+  std::optional<Place> sa = sharedForm(a), sb = sharedForm(b);
+  if (!sa || !sb) return false;
+  if (sa->root.type != nullptr && sb->root.type != nullptr && sa->root.type != sb->root.type) return false;
+  Place x = *sa, y = *sb;
+  x.root = y.root;
+  return overlap(x, y);
+}
+
 bool LoanChecker::mayInvalidate(const Place& changed, const Place& loan) {
+  // STN-236: the object behind a std::shared_ptr<T> is one place for every
+  // owner of a T: a change through one reaches the loans through the others.
+  if (std::optional<Place> sc = sharedForm(changed))
+    if (std::optional<Place> sl = sharedForm(loan);
+        sl && (sc->root.type == nullptr || sl->root.type == nullptr || sc->root.type == sl->root.type)) {
+      Place x = *sc, y = *sl;
+      x.root = y.root;
+      x.via = y.via = nullptr;
+      if (invalidates(x, y)) return true;
+    }
+  if (changed.root.kind == Root::shared || loan.root.kind == Root::shared) return false;
   if (changed.root == loan.root) return invalidates(changed, loan);
   if (holderOfViews(changed.root, loan.root)) return false;  // STN-193
   // STN-193: a scalar field (not an owning pointer, STN-106) owns no
@@ -929,6 +1150,7 @@ std::optional<int> LoanChecker::slotOf(const Root& r) const {
           if (fd_.getParamDecl(i) == p) return static_cast<int>(i) + 1;
       return -2;
     case Root::staticStorage: return -1;
+    case Root::shared: return -1;
     case Root::temporary:
     case Root::extended: return std::nullopt;
     case Root::object:
@@ -957,6 +1179,11 @@ bool LoanChecker::throughPointerField(const Path& path) const {
 }
 
 void LoanChecker::recordWrite(const Place& p, unsigned char keeps) {
+  if (std::optional<Place> sf = sharedForm(p)) {  // STN-236
+    if (sf->root.type == nullptr) record_.known = false;
+    else record_.sharedWrites.insert(*sf);
+  }
+  if (p.root.kind == Root::shared) return;
   if (p.root.held && p.root.decl != nullptr) {
     if (std::optional<int> held = holderSlot(p.root)) record_.heldWrites.insert({static_cast<unsigned>(*held), relPath(p)});
     else record_.known = false;
@@ -1079,6 +1306,12 @@ void LoanChecker::change(const Place& p, const Stmt* at, const State& s, bool ke
   changed_.push_back(p);  // en ändring glömmer att platsen inte är tom
   if (checking_) recordWrite(p, (keepsPointees ? kKeepsPointees : 0) | (keepsAddresses ? kKeepsAddresses : 0));
   if (!checking_ || error_) return;
+  // STN-236: a lambda's body does not write the object behind a
+  // std::shared_ptr: a lambda may run where its caller holds loans into it
+  // that the loan model does not see (an algorithm's element, a task).
+  if (const auto* md = dyn_cast<CXXMethodDecl>(&fd_); md != nullptr && md->getParent()->isLambda())
+    if (std::optional<Place> sf = sharedForm(p))
+      return fail(at, "changes '" + text(*sf) + "' in a lambda: only a function writes through shared ownership (STN-236)");
   for (const auto& [id, holder] : s.heldOutside)
     if (mayInvalidate(p, loans_[id].place) &&
         !(keepsPointees && loans_[id].place.root == p.root && belowElement(p, loans_[id].place)) &&
