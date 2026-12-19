@@ -234,7 +234,8 @@ std::expected<Translator::Iter, std::string> Translator::iterOf(const Expr* e) {
     if (md != nullptr && sequenceSpec(md->getParent()) != nullptr && mc->getNumArgs() >= 1 &&
         iterSpec(mc->getArg(0)->getType()) != nullptr) {
       std::string member = memberName(*md);
-      if (member == "erase" || member == "insert" || member == "erase_after" || member == "insert_after")
+      if (member == "erase" || member == "insert" || member == "erase_after" || member == "insert_after" ||
+          member == "emplace" || member == "emplace_after")
         return seqEdit(*mc, *md, object);
     }
   }
@@ -257,7 +258,7 @@ std::expected<Translator::Iter, std::string> Translator::seqEdit(const CXXMember
   // forward_list's insert_after(p, ...) is insert at p + 1, and
   // erase_after(p) erase at p + 1; erase_after(p, last) erases (p, last).
   // p must not be end(): p + 1 <= size() (insert) or < size() (erase).
-  const bool after = member == "insert_after" || member == "erase_after";
+  const bool after = member == "insert_after" || member == "erase_after" || member == "emplace_after";
   const ClassTemplateSpecializationDecl* spec = sequenceSpec(md.getParent());
   std::string seq = sequenceName(*spec);
   if (!stablePath(object)) return fail(seq + "::" + member + " on a container that is not a variable or field");
@@ -271,7 +272,7 @@ std::expected<Translator::Iter, std::string> Translator::seqEdit(const CXXMember
   };
   if (listSpec(ctx_.getCanonicalTagType(spec)) != nullptr)
     if (auto why = listMoves(object, &mc, seq, member)) return fail(*why);
-  if (after) member = member == "insert_after" ? "insert" : "erase";
+  if (after) member = member == "insert_after" ? "insert" : member == "emplace_after" ? "emplace" : "erase";
   auto atPos = [&](const Expr* it) -> std::expected<Iter, std::string> {
     auto r = inThis(it);
     if (r && after) r->index = "(" + r->index + " + 1ul)";
@@ -319,24 +320,51 @@ std::expected<Translator::Iter, std::string> Translator::seqEdit(const CXXMember
     if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(e)) e = m->getSubExpr()->IgnoreImplicit();
     return isa<CXXStdInitializerListExpr>(e);
   };
-  if (member == "insert" && nargs == 2 && iterSpec(mc.getArg(1)->getType()) == nullptr &&
-      md.getNumParams() == 2 && !md.getParamDecl(1)->getType()->isIntegerType() && !isList(mc.getArg(1))) {
+  // SLV-178: emplace(pos) and emplace_after(pos) with no argument insert a
+  // value-initialized element, with one argument of the element type, or
+  // an arithmetic argument to an arithmetic (not enumeration) element
+  // (converted as in SLV-71), that value, as insert(pos, x) does.
+  const bool emplace = member == "emplace";
+  if (emplace && (nargs == 1 || nargs == 2)) {
     QualType et = optionalValue(*spec);
-    const Expr* arg = mc.getArg(1);
-    QualType at = arg->getType().getNonReferenceType().getUnqualifiedType();
-    if (!ctx_.hasSameType(at.getCanonicalType(), et.getCanonicalType()) && !isa<StringLiteral>(arg->IgnoreParenImpCasts()) &&
-        !(et->isArithmeticType() && at->isArithmeticType()))
-      return fail(seq + "::insert of a " + arg->getType().getAsString() + " (not translated yet)");
+    if (nargs == 2) {
+      QualType at = mc.getArg(1)->getType().getNonReferenceType().getUnqualifiedType();
+      if (!ctx_.hasSameType(at.getCanonicalType(), et.getCanonicalType()) &&
+          !(et->isArithmeticType() && at->isArithmeticType() && !et->isEnumeralType()))
+        return fail(seq + "::" + memberName(md) + " with an argument of type " + mc.getArg(1)->getType().getAsString() +
+                    " (not translated yet)");
+    }
+  } else if (emplace) {
+    return fail(seq + "::" + memberName(md) + " with more than one argument (not translated yet)");
+  }
+  if ((member == "insert" && nargs == 2 && iterSpec(mc.getArg(1)->getType()) == nullptr &&
+       md.getNumParams() == 2 && !md.getParamDecl(1)->getType()->isIntegerType() && !isList(mc.getArg(1))) ||
+      emplace) {
+    QualType et = optionalValue(*spec);
+    const Expr* arg = nargs == 2 ? mc.getArg(1) : nullptr;
+    if (!emplace) {
+      QualType at = arg->getType().getNonReferenceType().getUnqualifiedType();
+      if (!ctx_.hasSameType(at.getCanonicalType(), et.getCanonicalType()) &&
+          !isa<StringLiteral>(arg->IgnoreParenImpCasts()) && !(et->isArithmeticType() && at->isArithmeticType()))
+        return fail(seq + "::insert of a " + arg->getType().getAsString() + " (not translated yet)");
+    }
     auto ax = atPos(mc.getArg(0));
     if (!ax) return std::unexpected(ax.error());
     const Iter& a = *ax;
     TRY(ct, cType(et));
-    TRY(v, optionalPayload(arg, et));
+    std::string v;
+    if (arg != nullptr) {
+      TRY(pv, optionalPayload(arg, et));
+      v = pv;
+    } else {
+      TRY(pv, valueInit(et));
+      v = pv;
+    }
     std::string cond = f + " <= " + o + ".size";
     // Värdet först: x kan vara ett element i behållaren ([sequence.reqmts]).
     return Iter{object, "({ " + ct + " " + x + " = " + v + "; unsigned long " + f + " = " + a.index +
                             "; __CPROVER_assert(" + cond + ", " +
-                            quoted("precondition of '" + seq + "::insert': pos in [begin(), end()]") + "); " +
+                            quoted("precondition of '" + seq + "::" + (emplace ? memberName(md) : std::string("insert")) + "': pos in [begin(), end()]") + "); " +
                             inplaceGrow(*spec, o + ".size < ", member) + "PORK_LIMIT(" + o + ".size < " +
                             bound() + ", " +
                             quoted(vectorGrowMessage(seq)) + "); if (" + cond + " && " + o + ".size < " + bound() +
@@ -2243,7 +2271,8 @@ std::optional<Text> Translator::iteratorCall(const CallExpr& c) {
                                                         sequenceSpec(mc->getMethodDecl()->getParent()) != nullptr &&
                                                         iterSpec(c.getType()) != nullptr) {
     std::string member = memberName(*mc->getMethodDecl());
-    if (member == "erase" || member == "insert" || member == "erase_after" || member == "insert_after") {
+    if (member == "erase" || member == "insert" || member == "erase_after" || member == "insert_after" ||
+        member == "emplace" || member == "emplace_after") {
       auto it = iterOf(&c);
       if (!it) return Text(std::unexpected(it.error()));
       return Text(it->index);

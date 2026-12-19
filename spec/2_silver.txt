@@ -2926,3 +2926,17 @@ into a or b stay valid in C++ and then refer into the other container; Stone
 rejects any of them that is used after the swap (`changes 'a' while 'it'
 borrows 'a[*]'`), so the model needs no more. a.swap(a) is rejected by
 Stone (HLP-ALIAS-1). Either operand a temporary is not translated yet.
+
+SLV-178  emplace at a position
+On a std::vector, std::deque or std::list that is a variable or field,
+`a.emplace(p)` and `a.emplace(p, x)` shall be `a.insert(p, value)` (SLV-55):
+the value is value-initialized for no argument, x for an argument of the
+element type, and x converted as in SLV-71 for an arithmetic argument to an
+arithmetic (not enumeration) element type; the result is the iterator to the
+new element, p shall be in [begin(), end()], and a full container is a
+finding of the model as for insert. `f.emplace_after(p, ...)` on a
+std::forward_list is insert_after (p + 1). x is read before any element
+moves ([sequence.reqmts]: an argument may refer to an element). On a list,
+emplace while an iterator, reference or pointer into it is held is not
+translated yet, as for insert. Other arguments (more than one, or of
+another class type) are not translated yet.
