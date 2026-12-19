@@ -1087,9 +1087,19 @@ Reason Checker::lambdaArguments(const CallParts& c, std::vector<Use>& captured) 
       std::string shown = "'lambda at line " +
                           std::to_string(cls->getASTContext().getSourceManager().getPresumedLineNumber(cls->getLocation())) +
                           "'";
+      // std::execution::seq runs the calls in the calling thread; STN-204
+      // checks it as the other policies all the same, and says so.
+      // std::execution::unseq interleaves them in the calling thread.
+      std::string policy;
+      if (!c.args.empty())
+        if (const CXXRecordDecl* p = c.args[0]->getType().getNonReferenceType()->getAsCXXRecordDecl())
+          policy = p->getName().str();
+      const std::string others = policy == "sequenced_policy" ? "the calls, which STN-204 checks under seq as under par,"
+                                 : policy == "unsequenced_policy" ? "the calls, interleaved in the calling thread,"
+                                                                  : "the calls in other threads";
       if (le->isMutable())
-        return "calls " + name + " with an execution policy and a mutable lambda: the calls in other threads may "
-               "share its state (STN-204)";
+        return "calls " + name + " with an execution policy and a mutable lambda: " + others +
+               " may share its state (STN-204)";
       for (const LambdaCapture& cap : le->captures()) {
         if (cap.capturesThis())
           return "calls " + name + " with an execution policy and a lambda that captures this (STN-204)";
@@ -1097,7 +1107,7 @@ Reason Checker::lambdaArguments(const CallParts& c, std::vector<Use>& captured) 
             written.contains(llvm::cast<VarDecl>(cap.getCapturedVar())))
           return "calls " + name + " with an execution policy and a lambda that writes '" +
                  cap.getCapturedVar()->getNameAsString() +
-                 "', captured by reference: the calls in other threads write it too (STN-204)";
+                 "', captured by reference: " + others + " write it too (STN-204)";
       }
       if (auto r = parallelElements(c)) return r;
       for (const CXXMethodDecl* op : ops)

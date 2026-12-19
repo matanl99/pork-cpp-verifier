@@ -92,7 +92,10 @@ inline bool changesLocale(const std::string& qn) {
 // assumption): input or output, a virtual call, the filesystem, std's shared
 // state, or a function trusted outside std. `name` is how to show it.
 inline std::optional<std::string> asyncLeafProblem(const std::string& key, const Callee& c) {
-  const std::string& q = c.qualifiedName;
+  // A type of std's that the function uses ("type std::jthread"): checked
+  // as std's functions are (STN-206: a std::jthread's own thread is a task
+  // of the function that starts it, checked there).
+  const std::string q = c.qualifiedName.starts_with("type std::") ? c.qualifiedName.substr(5) : c.qualifiedName;
   if (key.starts_with(kDispatchPrefix))
     return "makes a virtual call ('" + c.name + "'), which may reach any override";
   if (key.starts_with(kCrtpPrefix)) return std::nullopt;  // an assumption about the program's classes

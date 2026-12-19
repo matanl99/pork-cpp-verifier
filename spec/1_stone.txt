@@ -3912,7 +3912,9 @@ and reads only its element and objects that no call writes:
     mutable, does not capture this, and writes nothing it captures by
     reference, also through a call (STN-154 does not apply: `calls
     std::for_each with an execution policy and a lambda that writes 'n',
-    captured by reference: the calls in other threads write it too`);
+    captured by reference: the calls in other threads write it too`; under
+    seq and unseq, whose calls run in the calling thread, the message says
+    so, and the call is rejected all the same);
 (c) every range holds objects of their own of a value type that borrows
     nothing (STN-190 (b)), or std::unique_ptr, which owns its object alone:
     no pointer, view, std::reference_wrapper or class with a pointer field,
@@ -4002,7 +4004,9 @@ when:
     argument may let the thread outlive what it borrows (`'t' of type
     std::jthread is used other than by join(), joinable() or
     request_stop()`); t is initialized by that constructor, not by default
-    or from another jthread (`does not start a thread of its own`). A
+    or from another jthread (`does not start a thread of its own`). t is a
+    local of a function, not of a lambda (`a std::jthread is allowed as a
+    local of a function, not of a lambda`). A
     std::jthread anywhere else (a field, an element other than of the
     vector of STN-210, a return type) stays rejected (STN-169), and so does std::thread, whose destructor calls
     std::terminate on a thread that was not joined ([thread.thread.destr]).

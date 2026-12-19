@@ -1592,7 +1592,12 @@ void LoanChecker::futureUse(const DeclRefExpr& d, State& s) {
   const Stmt* at = &d;
   for (DynTypedNodeList ps = ctx.getParents(*at); !ps.empty(); ps = ctx.getParents(*at)) {
     const auto* x = ps[0].get<Expr>();
-    if (x != nullptr && (isa<ParenExpr>(x) || (isa<ImplicitCastExpr>(x) && cast<ImplicitCastExpr>(x)->getCastKind() == CK_NoOp))) {
+    // wait() and valid() of libstdc++'s std::future sit in its base
+    // __basic_future: the object reaches them through a cast to the base.
+    if (const auto* ic = dyn_cast_or_null<ImplicitCastExpr>(x);
+        isa_and_nonnull<ParenExpr>(x) ||
+        (ic != nullptr && (ic->getCastKind() == CK_NoOp || ic->getCastKind() == CK_DerivedToBase ||
+                           ic->getCastKind() == CK_UncheckedDerivedToBase))) {
       at = x;
       continue;
     }

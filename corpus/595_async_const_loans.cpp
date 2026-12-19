@@ -139,8 +139,9 @@ long cref_then_grow(std::vector<int> parts) {
 
 // --- the future may only be waited for ----------------------------------------
 
+// wait() does not end the loans: a change after it still races in the rule.
 // rules: STN-192
-// expect: not-stone: loans: 'f' holds loans of its task, so it may only be waited for with get() or wait() (STN-192)
+// expect: not-stone: loans: changes 'parts' while the task of 'f' may read 'parts[*]' (STN-192)
 long wait_then_grow(std::vector<int> parts) {
   auto f = std::async(weight, std::span<const int>(parts));
   f.wait();

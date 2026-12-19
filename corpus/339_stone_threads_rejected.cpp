@@ -30,7 +30,7 @@ int par_unseq_sum(const std::vector<int>& v) {
 }
 
 // rules: STN-204
-// expect: not-stone: calls std::for_each with an execution policy and a lambda that writes 'sum', captured by reference: the calls in other threads write it too (STN-204)
+// expect: not-stone: calls std::for_each with an execution policy and a lambda that writes 'sum', captured by reference: the calls, interleaved in the calling thread, write it too (STN-204)
 int unseq_sum(const std::vector<int>& v) {
     int sum = 0;
     std::for_each(std::execution::unseq, v.begin(), v.end(), [&sum](int x) { sum += x; });

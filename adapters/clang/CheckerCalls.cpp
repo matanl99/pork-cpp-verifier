@@ -910,8 +910,13 @@ Reason Checker::jthreadLocal(const VarDecl& vd) {
   const auto* ce = dyn_cast_or_null<CXXConstructExpr>(init);
   if (ce == nullptr || ce->getNumArgs() == 0 || ce->getConstructor()->isCopyOrMoveConstructor())
     return head + " does not start a thread of its own: only `std::jthread t(f, args...);` (STN-206)";
-  if (moveFunction_ == nullptr || !moveFunction_->hasBody())
+  if (moveFunction_ == nullptr || !moveFunction_->hasBody()) {
+    // In a lambda's body the checks of the function around it do not
+    // follow the thread's uses (join, joinable, request_stop).
+    if (const auto* m = dyn_cast<CXXMethodDecl>(vd.getDeclContext()); m != nullptr && m->getParent()->isLambda())
+      return head + ": a std::jthread is allowed as a local of a function, not of a lambda (STN-206)";
     return head + ": cannot see the function's body (STN-206)";
+  }
   // Every use: t.join(), t.joinable(), t.request_stop().
   ASTContext& ctx = const_cast<ASTContext&>(types_.context());
   Reason bad;
@@ -958,7 +963,10 @@ Reason Checker::jthreadLocal(const VarDecl& vd) {
   Callee called{"std::jthread", "type std::jthread", true, ""};
   callees_.emplace("type std::jthread", called);
   jthreadLocals_.insert(&vd);
-  return std::nullopt;
+  // The constructor copies the arguments in the calling thread
+  // ([thread.jthread.cons]): the program's copy constructors it runs are
+  // calls here, as for std::async.
+  return recordUserCode(*ce->getConstructor());
 }
 
 // STN-208: every std::ref call in e is an argument of a std::async call or

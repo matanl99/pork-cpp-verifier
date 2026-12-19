@@ -1081,6 +1081,7 @@ std::vector<std::vector<PlaceRef>> LoanChecker::taskParameters(const std::vector
         if (c.getCaptureKind() == LCK_ByRef) {
           for (PlaceRef r : places(i, s)) {
             r.exclusive = writes && !i->getType().isConstQualified();
+            if (!r.exclusive) r.loan = -1;  // a loan of its own, not a writing one it goes through
             p.push_back(std::move(r));
           }
         } else if (types_.loanBearing(i->getType().getNonReferenceType())) {
@@ -1107,6 +1108,10 @@ std::vector<std::vector<PlaceRef>> LoanChecker::taskParameters(const std::vector
                         !spec->getTemplateArgs()[0].getAsType().isConstQualified();
     for (PlaceRef r : values(a, s)) {
       r.exclusive = writes;
+      // A task that only reads gets a loan of its own to read: not the
+      // writing loan of a reference or view it goes through (bind would
+      // take that one, `std::cref(r)` with `int& r = a`).
+      if (!writes) r.loan = -1;
       out.push_back(std::move(r));
     }
     params.push_back(std::move(out));
@@ -1153,8 +1158,15 @@ void LoanChecker::futureWrites(const Expr& d, const State& s) {
       break;
     e = x;
   }
-  // size() and empty() of a span read no element.
-  if (DynTypedNodeList ps = ctx.getParents(d); ps.size() == 1)
+  // size() and empty() of a span read no element (the object reaches the
+  // const method through a cast to const).
+  const Stmt* obj = &d;
+  for (DynTypedNodeList ps = ctx.getParents(*obj); ps.size() == 1; ps = ctx.getParents(*obj)) {
+    const auto* ic = ps[0].get<ImplicitCastExpr>();
+    if (ps[0].get<ParenExpr>() == nullptr && (ic == nullptr || ic->getCastKind() != CK_NoOp)) break;
+    obj = ps[0].get<Expr>();
+  }
+  if (DynTypedNodeList ps = ctx.getParents(*obj); ps.size() == 1)
     if (const auto* m = ps[0].get<MemberExpr>())
       if (const auto* md = dyn_cast<CXXMethodDecl>(m->getMemberDecl());
           md != nullptr && viewType(m->getBase()->getType()) && (md->getName() == "size" || md->getName() == "empty"))
