@@ -742,6 +742,16 @@ class Translator {
   Text constant(const APValue& v, QualType t);
   std::string varName(const VarDecl& vd, unsigned index = 0);
   std::optional<Text> evaluatedObject(const MemberExpr& m);
+  // An object expression evaluated once into a C variable (onceObject);
+  // objectExpr gives the variable for it.
+  std::pair<const Expr*, std::string> boundObject_{nullptr, {}};
+  // A member call on an object that is no variable or member, for a model
+  // that writes the object's expression more or less than once: a
+  // temporary is evaluated once into a variable and `call` runs with it;
+  // the result of a call or an assignment (a.set(), a += 1), which would
+  // have to be changed in place, is not translated yet.
+  std::optional<Text> onceObject(const Expr* object, const std::string& what, QualType type,
+                                 const std::function<Text()>& call);
   // varName: the locals of each function (the outermost one, for a lambda
   // within it) that hide a parameter or an enclosing local, with their C name.
   std::map<const FunctionDecl*, std::map<const VarDecl*, std::string>> hidingLocals_;

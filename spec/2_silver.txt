@@ -3039,7 +3039,9 @@ all, test, the const operator[], to_ulong, to_ullong, ==, !=, ~, << and
 in test, set, reset and flip and breaks the precondition of operator[];
 to_ulong and to_ullong throw std::overflow_error when a set bit does not
 fit. The non-const operator[] (std::bitset::reference), construction from
-a string and the free operators &, | and ^ are not translated.
+a string and the free operators &, | and ^ are not translated. A
+temporary bitset is evaluated once, also for size(); a member of the
+result of a call or an assignment (`a.set().count()`) is not translated.
 
 SLV-185  std::valarray as a local  [allows]
 A std::valarray<T> of an arithmetic T other than bool shall be translated
@@ -3052,7 +3054,8 @@ size() > 0), shift and cshift, resize(n) and resize(n, c) (every element
 then c), swap, assignment from a valarray, and +=, -= and *= with a value
 or with a valarray (precondition of equal sizes). A valarray parameter,
 result, field or reference, the free operators, slices, masks and apply
-are not translated.
+are not translated, nor a member of the result of a call or an assignment
+(`(a += 1).sum()`).
 
 SLV-186  std::flat_map and std::flat_set without iterators  [allows]
 std::flat_map, std::flat_set, std::flat_multimap and std::flat_multiset

@@ -178,6 +178,22 @@ void Translator::findHidingLocals(const FunctionDecl& fd, std::map<const VarDecl
 // The object of a static member (`S{10 / x}.n`, `make().f()`) is evaluated
 // although the member does not use it ([expr.ref]): its translation, or
 // nothing when it is a variable or `this`.
+std::optional<Text> Translator::onceObject(const Expr* object, const std::string& what, QualType type,
+                                           const std::function<Text()>& call) {
+  if (object == nullptr || isPath(object) || isThis(object) || object == boundObject_.first) return std::nullopt;
+  if (!object->IgnoreImplicit()->isPRValue() || object->getType()->isPointerType())
+    return fail(what + " on the result of a call or an assignment (not translated yet)");
+  TRY(v, expr(object));
+  TRY(ct, cType(type.getNonReferenceType().getUnqualifiedType()));
+  std::string name = "pork_once" + std::to_string(++loops_);
+  auto saved = boundObject_;
+  boundObject_ = {object, name};
+  Text r = call();
+  boundObject_ = saved;
+  if (!r) return r;
+  return "({ " + ct + " " + name + " = " + v + "; " + *r + "; })";
+}
+
 std::optional<Text> Translator::evaluatedObject(const MemberExpr& m) {
   const Expr* b = m.getBase()->IgnoreParenImpCasts();
   if (isa<DeclRefExpr, CXXThisExpr>(b)) return std::nullopt;

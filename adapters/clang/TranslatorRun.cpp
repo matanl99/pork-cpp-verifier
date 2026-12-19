@@ -1123,6 +1123,9 @@ Text Translator::bitsetCall(const CallExpr& c, const CXXMethodDecl& md, const Ex
   if (objectType->isPointerType()) objectType = objectType->getPointeeType();
   const ConstantArrayType* at = ownedArray(objectType);
   if (at == nullptr) return fail("std::bitset::" + member + " (not translated yet)");
+  if (std::optional<Text> once = onceObject(object, "std::bitset::" + member, objectType,
+                                            [&] { return bitsetCall(c, md, object, first); }))
+    return *once;
   std::uint64_t bits = at->getSize().getZExtValue();
   std::string n = std::to_string(bits) + "ul";
   unsigned nargs = c.getNumArgs() - first;

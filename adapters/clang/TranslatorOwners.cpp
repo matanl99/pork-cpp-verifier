@@ -1490,6 +1490,7 @@ QualType Translator::objectType(const Expr* object) {
 }
 
 Text Translator::objectExpr(const Expr* object) {
+  if (object != nullptr && object == boundObject_.first) return boundObject_.second;
   TRY(o, expr(object));
   const auto* arrow = dyn_cast<CXXOperatorCallExpr>(strip(object));
   if (object->getType()->isPointerType() && (arrow == nullptr || arrow->getOperator() != OO_Arrow))

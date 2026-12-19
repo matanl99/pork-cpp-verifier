@@ -1471,6 +1471,9 @@ Text Translator::valarrayCall(const CallExpr& c, const CXXMethodDecl& md, const 
   std::string member = memberName(md);
   unsigned nargs = c.getNumArgs() - first;
   if (isThis(object)) return fail(q + " as 'this'");
+  if (std::optional<Text> once = onceObject(object, q + "::" + member, ctx_.getCanonicalTagType(spec),
+                                            [&] { return valarrayCall(c, md, object, first); }))
+    return *once;
   TRY(o, objectExpr(object));
   TRY(ct, cType(ctx_.getCanonicalTagType(spec)));
   TRY(et, cType(optionalValue(*spec)));
