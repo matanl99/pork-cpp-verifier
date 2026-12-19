@@ -1143,6 +1143,33 @@ class Translator {
   // SLV-160: a local function pointer (STN-203) is the index of its target
   // among the functions it is given.
   std::map<const VarDecl*, std::vector<const FunctionDecl*>> fnPointers_;
+  // SLV-174: local std::function values, by group of locals a copy joins.
+  struct FunctionTarget {
+    const FunctionDecl* fn = nullptr;
+    const LambdaExpr* lambda = nullptr;
+  };
+  struct FunctionGroup {
+    std::vector<FunctionTarget> targets;
+    std::string reason;  // why the group is not translated
+  };
+  struct FunctionSource {
+    const FunctionDecl* fn = nullptr;
+    const LambdaExpr* lambda = nullptr;
+    const VarDecl* copy = nullptr;
+  };
+  std::map<const VarDecl*, std::shared_ptr<FunctionGroup>> stdFunctions_;
+  bool stdFunctionsScanned_ = false;
+  void scanStdFunctions();
+  std::expected<FunctionSource, std::string> functionSource(const VarDecl& v, const Expr* e, bool converting);
+  const VarDecl* stdFunctionVar(const Expr* e);
+  std::string captureSlot(const VarDecl& v, std::size_t j, const VarDecl& captured);
+  Text giveStdFunction(const VarDecl& v, const FunctionSource& s);
+  Text stdFunctionLocal(const VarDecl& vd);
+  std::optional<Text> stdFunctionCallExpr(const CallExpr& c);
+  Text stdFunctionInvoke(const VarDecl& v, const std::vector<std::string>& args, SourceLocation at);
+  const Expr* callableArg(const Expr* e);
+  std::optional<Text> stdFunctionElementCall(const Expr* arg, const std::string& elem, QualType et, bool ordered,
+                                             SourceLocation at, QualType* result);
   Text functionPointerLocal(const VarDecl& vd);
   const std::vector<const FunctionDecl*>* functionPointerVar(const Expr* e) const;
   std::optional<Text> functionPointerAssign(const BinaryOperator& b);

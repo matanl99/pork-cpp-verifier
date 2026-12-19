@@ -2694,3 +2694,24 @@ not only in the caller that passes it. A call gives the index of the
 function it names; a local pointer or a parameter passed on gives the
 index of its own target, mapped to the callee's list.
 
+SLV-174  A local std::function with the targets the function gives it
+A local std::function (not static, not a reference) whose values are all
+seen in the function shall be translated without dispatch (SLV-34): it is
+the index of its target among the callables converted to it, -1 when
+empty, and for each lambda target a slot per capture, a copy taken at the
+conversion or the address of the variable a reference names. Its values
+are a function name, a lambda (not generic, not mutable, not capturing
+this), nullptr, the default or another such local of the same type (a
+copy joins the two: they share the list). It may only be declared,
+assigned, copied to another such local, called, tested (operator bool) or
+given to std::for_each or std::transform as the callable; any other use
+leaves the function untranslated (`std::function 'op' used other than
+called, tested, assigned or copied to another local`). Each target's
+parameters and return type are the signature's, by value. A call evaluates
+its arguments once and calls the target held; with none it is the error
+`call of an empty std::function (throws std::bad_function_call)`, which a
+handler for it catches (SLV-43). std::transform calls its function in no
+fixed order: a target that captures by reference is not translated there.
+A std::function parameter or one given to a function of the program stays
+a dispatching call (SLV-34).
+

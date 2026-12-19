@@ -228,6 +228,7 @@ std::vector<std::string> Translator::stdExceptionChain(const std::string& e) {
       e == "std::length_error")
     return {e, "std::logic_error", "std::exception"};
   if (e == "std::bad_optional_access") return {e, "std::exception"};
+  if (e == "std::bad_function_call") return {e, "std::exception"};
   if (e == "std::bad_expected_access") return {e, "std::exception"};
   return {e};
 }

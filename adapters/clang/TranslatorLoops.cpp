@@ -1,6 +1,7 @@
 // The translation to C: search rounds, loops, range for, element addresses, copies, locals, havoc, dispatch, returned values.
 #include "Translator.hpp"
 #include "FunctionPointer.hpp"
+#include "StdFunction.hpp"
 #include "Lookup.hpp"
 
 using namespace clang;
@@ -935,6 +936,8 @@ Text Translator::local(const VarDecl& vd) {
     TRY(st, output ? streamStruct() : inputStreamStruct());
     return out + st + " " + name + " = {0};\n";
   }
+  if (stdFunctionClass(vd.getType()->getAsCXXRecordDecl()) != nullptr && !vd.getType()->isReferenceType())
+    return stdFunctionLocal(vd);  // SLV-174
   if (vd.getType()->isFunctionPointerType()) return functionPointerLocal(vd);  // SLV-160
   if (init == nullptr) {
     // Skalär utan initierare: Stone har visat att den tilldelas före varje

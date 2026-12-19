@@ -3156,7 +3156,8 @@ as a template argument of another std template (`std::vector<std::function<
 void()>>`) is rejected: std code may convert a callable to it where no
 conversion is checked (`v.emplace_back(f)`). A std::function given to a
 std function is checked by STN-201. Silver does not translate a call of a
-std::function (SLV-34).
+std::function (SLV-34), except through a local whose values it sees
+(SLV-174).
 
 STN-200  std::function callbacks that borrow  [allows]
 A lambda that captures by reference (borrowingClosure: references or copies

@@ -892,7 +892,13 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::transfor
   QualType rt;
   // SLV-172: the name of a function or a local function pointer (SLV-160):
   // a call of the target it names, with the element as the argument.
-  if (auto fc = functionCallable(c.getArg(a0 + 3))) {
+  if (auto sf = stdFunctionElementCall(c.getArg(a0 + 3), elem, elementOf(r), false, c.getBeginLoc(), &rt)) {
+    if (binary) return fail(n + " with two input sequences and a std::function (not translated yet)");
+    if (!*sf) return std::unexpected(sf->error());  // SLV-174
+    if (!rt->isIntegralOrEnumerationType() && !rt->isRealFloatingType())
+      return fail(n + " with a std::function that returns a non-scalar (not translated yet)");
+    call = **sf;
+  } else if (auto fc = functionCallable(c.getArg(a0 + 3))) {
     if (binary) return fail(n + " with two input sequences and a function (not translated yet)");
     const FunctionDecl& f0 = *fc->targets.front();
     if (f0.getNumParams() != 1 || f0.getParamDecl(0)->getType()->isReferenceType())
@@ -1092,6 +1098,14 @@ std::optional<Text> Translator::forEachCall(const CallExpr& c) {
   }
   // SLV-172: the name of a function or a local function pointer (SLV-160)
   // whose parameter is a value: the element is only read.
+  const std::string ei = "pork_ai" + std::to_string(loops_);
+  if (auto sf = stdFunctionElementCall(c.getArg(a0 + 2), r.o + r.data + "[" + ei + "]", elementOf(r), true,
+                                       c.getBeginLoc(), nullptr)) {
+    if (!*sf) return Text(std::unexpected(sf->error()));  // SLV-174
+    const std::string& i = ei;
+    return Text("({ " + pre + rangeHead(r, n) + "for (unsigned long " + i + " = " + r.f + "; " + inRange(r, i) +
+                "; ++" + i + ") { (void)(" + **sf + "); } (void)0; })");
+  }
   if (auto fc = functionCallable(c.getArg(a0 + 2))) {
     const FunctionDecl& f0 = *fc->targets.front();
     if (f0.getNumParams() != 1 || f0.getParamDecl(0)->getType()->isReferenceType())

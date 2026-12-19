@@ -113,6 +113,7 @@ add_library(pork_clang STATIC
   adapters/clang/TranslatorStatements.cpp
   adapters/clang/TranslatorInduction.cpp
   adapters/clang/TranslatorLoops.cpp
+  adapters/clang/TranslatorStdFunction.cpp
   adapters/clang/CStdTypes.cpp
   adapters/clang/FlowBuild.cpp
   adapters/clang/Crtp.cpp

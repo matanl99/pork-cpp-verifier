@@ -197,6 +197,8 @@ bool Translator::keepsItself(const Expr* e) {
   if (e->getType()->isVoidType() || e->getType()->isArrayType()) return true;
   const Expr* x = e->IgnoreParens();
   if (const auto* fe = dyn_cast<FullExpr>(x)) x = fe->getSubExpr()->IgnoreParens();
+  // A call that gives back an object to destroy (std::for_each's function).
+  if (const auto* bt = dyn_cast<CXXBindTemporaryExpr>(x)) x = bt->getSubExpr()->IgnoreParens();
   if (const auto* b = dyn_cast<BinaryOperator>(x)) return b->isAssignmentOp();
   if (const auto* u = dyn_cast<UnaryOperator>(x)) return u->isIncrementDecrementOp();
   if (isa<CallExpr>(x)) return true;
