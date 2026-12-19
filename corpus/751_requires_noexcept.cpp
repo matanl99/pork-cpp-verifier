@@ -55,6 +55,6 @@ int reads_unset() {
 #ifdef PORK_RUN
 #include <pork/run.hpp>
 PORK_RUN_CASES({"adds_ints", [] { return adds_ints() && doubles_to_int() ? 0 : 1; }},
-               {"noexcept", [] { return !twice_is_noexcept() ? 0 : 1; }},
+               {"twice_is_noexcept", [] { return !twice_is_noexcept() ? 0 : 1; }},
                {"size_of_int", [] { return size_of_int() == 0 ? 0 : 1; }})
 #endif

@@ -38,7 +38,7 @@ int bump_and_read(std::vector<int>& v, bool left) {
 PORK_RUN_CASES({"value_or_error", [] {
                   return value_or_error(3) == 3 && value_or_error(std::unexpected(4)) == 4 ? 0 : 1;
                 }},
-               {"checked", [] { return checked_value_or_error(std::unexpected(5)) == 5 ? 0 : 1; }},
+               {"checked_value_or_error", [] { return checked_value_or_error(std::unexpected(5)) == 5 ? 0 : 1; }},
                {"first_set", [] { return first_set(std::nullopt, 2) == 2 ? 0 : 1; }},
                {"front_of", [] { return front_of({}, {7}) == 7 ? 0 : 1; }})
 #endif

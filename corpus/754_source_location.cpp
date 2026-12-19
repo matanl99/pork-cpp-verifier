@@ -38,5 +38,5 @@ const char* file_here() { return std::source_location::current().file_name(); }
 #include <pork/run.hpp>
 PORK_RUN_CASES({"this_line", [] { return this_line() > 0 ? 0 : 1; }},
                {"from_caller", [] { return from_caller() > 0 ? 0 : 1; }},
-               {"event", [] { Event e = raise(3); return e.code == 3 && event_column(e) > 0 ? 0 : 1; }})
+               {"event_column", [] { Event e = raise(3); return e.code == 3 && event_column(e) > 0 ? 0 : 1; }})
 #endif
