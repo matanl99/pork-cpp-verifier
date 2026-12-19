@@ -575,9 +575,11 @@ std::expected<CFunction, std::string> Translator::run() {
   // godtyckliga nya värden för T&-parametrar och *this, och ett godtyckligt
   // resultat; allt antas giltigt (Silver-funktioner ger giltiga värden) och
   // uppfylla eftervillkoret.
-  if (!posts.empty() || !kept.empty() || contractOf_ != nullptr) {
-    // SLV-163: the contract would return an arbitrary address.
-    if (returnsPath(fd_)) return fail("a contract of a function that returns a non-const reference (not translated yet)");
+  const bool contracted = !posts.empty() || !kept.empty() || contractOf_ != nullptr;
+  // SLV-163: the contract would return an arbitrary address.
+  if (contracted && returnsPath(fd_))
+    return fail("a contract of a function that returns a non-const reference (not translated yet)");
+  auto contractText = [&]() -> std::expected<std::string, std::string> {
     std::string c = where + ret + " " + out_.name + "(" + params + ")\n{\n";
     for (const Cond& p : pre) c += p.line + "__CPROVER_assert(" + p.text + ", " + quoted(p.what) + ");\n";
     for (unsigned i : nonNullParams_)
@@ -629,7 +631,30 @@ std::expected<CFunction, std::string> Translator::run() {
       c += "  __CPROVER_assume(" + assumedChecks(post) + ");\n";
     }
     c += fd_.getReturnType()->isVoidType() ? "}\n" : "  return pork_result;\n}\n";
-    out_.contract = holds + c;
+    return holds + c;
+  };
+  if (contracted) {
+    TRY(c, contractText());
+    out_.contract = c;
+    if (options_.outsideContracts) out_.outside = c;
+  } else if (options_.outsideContracts && !returnsPath(fd_) && contractOf_ == nullptr &&
+             !isa<CXXConstructorDecl, CXXDestructorDecl>(fd_)) {
+    // A receipt's caller cannot see the body: without a postcondition the
+    // contract only checks the precondition. What it cannot make stays out.
+    std::vector<std::pair<std::string, std::string>> decls = out_.decls;
+    if (auto c = contractText()) out_.outside = *c;
+    else out_.decls = std::move(decls);
+  }
+  // A caller without the body calls the function as a trusted one, by the
+  // name of its trusted contract (`geo__div_by__int__int`): the receipt's
+  // contract defines that name. A member function has none (not yet).
+  if (!out_.outside.empty()) {
+    std::vector<std::pair<std::string, std::string>> decls = out_.decls;
+    std::map<std::string, std::string> contracts = out_.contracts;
+    auto name = contractFor(fd_);
+    out_.decls = std::move(decls);
+    out_.contracts = std::move(contracts);
+    out_.outside = name ? "#define " + out_.name + " " + *name + "\n" + out_.outside : std::string();
   }
 
   // Gränssnittskontrakt: villkoren som egna funktioner, för Liskov-bevisen.

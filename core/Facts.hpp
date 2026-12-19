@@ -272,6 +272,11 @@ struct CFunction {
   // uppfyller eftervillkoret (T&-parametrar och *this får godtyckliga nya
   // värden). Anropare använder den i stället för koden. Tom = ingen POST.
   std::string contract;
+  // STN-228: the contract version for a caller outside the library, in a
+  // receipt: as `contract`, also without a postcondition (the precondition
+  // is checked, what the function may write gets arbitrary values). Only
+  // with TranslateOptions::outsideContracts; empty when it cannot be made.
+  std::string outside;
   std::set<std::string> contractCallees;  // USR för funktioner som PRE/POST/invarianter anropar
   // SLV-68: callees given a std::span over an owned array larger than the
   // model's capacity (USR -> its number of elements). The proof takes their

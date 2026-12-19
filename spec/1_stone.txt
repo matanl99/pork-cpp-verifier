@@ -5144,7 +5144,16 @@ receipt also carries the derived flow of each function that is Stone or better
 outside its outputs); the flow of a caller uses it as it uses the flow of
 a function in another unit, so a flow requirement and a statement without
 effect (BRZ-7) are judged as when the library's sources are analysed with
-the program.
+the program. A receipt written with --silver carries, for each free
+function the library proved silver whose conditions call no other
+function, its contract in C: the precondition checked, the postcondition
+assumed, and what the function may write (its result, `T&` parameters,
+the objects behind its pointers) arbitrary otherwise. A Silver proof of a
+caller uses it as the contract of a trusted function: a call that breaks
+the precondition is an error (`precondition of 'geo::div_by'`), and
+nothing the body does beyond its postcondition is known. A function the
+receipt gives no contract (Stone but not Silver, a member function) has
+none in the caller's proof (`no contract for 'geo::bump'`).
 
 STN-229  Typed string literals  [allows]
 A wide, UTF-8, UTF-16 or UTF-32 string literal (`L"abc"`, `u8"å"`, `u"ab"`,

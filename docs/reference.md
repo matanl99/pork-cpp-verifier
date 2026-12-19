@@ -357,9 +357,15 @@ receipt names each by its path relative to the receipt and its SHA-256,
 and a header that has changed since is an error as well. Otherwise the
 analysis stops with an error (exit 2) that says to write the receipt again.
 
-Silver needs a C contract for each function of the library a proof calls
-(`--contracts`), as for a trusted function; the receipt does not carry the
-library's contracts yet.
+Silver needs a C contract for each function of the library a proof calls.
+A receipt written with `--silver` carries one for each free function the
+library proved silver: its precondition is checked at the call, its
+postcondition is assumed, and nothing else of its body is known (a
+function without `PORK_POST` gives any result). So `div_by(a, 0)` is an
+error in the caller and `if (b != 0) return div_by(a, b);` is silver, as
+with the library's sources. A function that is Stone but not Silver in the
+library, or a member function, has no contract (`no contract for
+'geo::bump'`); give one with `--contracts` as for a trusted function.
 
 A receipt says what the library does when its callers keep the rules at the
 call. The library cannot know that its callers are checked; a program that

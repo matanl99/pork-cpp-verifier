@@ -37,6 +37,7 @@ namespace pork {
 //     requires non-null 'p'
 //     reason uses variable 'geo::kept' with static storage
 //     loans <the loan summary as text>
+//     c <a line of the C contract>
 //     flow<TAB>s<TAB>v
 //     flow-dep<TAB>return<TAB>v[*]
 //     flow-always<TAB>...
@@ -51,7 +52,8 @@ namespace pork {
 // it calls (STN-52): the program that links the library may define
 // overrides of it, and each of them shall be Stone there. `loans` is the
 // loan model's summary of the function (STN-62), as one unit gives it to
-// another. The `flow` lines
+// another. The `c` lines are the C contract of a silver function, line by
+// line, for the Silver proofs of its callers (written with --silver). The `flow` lines
 // are the function's derived flow (FlowSummary, BRZ-2), fields separated by
 // tabs since a place may contain spaces: `flow` with the parameters,
 // `flow-dep` an output and the inputs it depends on, `flow-always` an
@@ -75,6 +77,12 @@ struct ReceiptEntry {
   // loanSummary), for the loan check of its callers (nullopt: the default
   // for a call without a summary).
   std::optional<std::string> loans;
+  // STN-228: the contract a caller's Silver proof uses for the function, as a C
+  // translation unit of its own (types, the precondition checked, what it
+  // may write arbitrary, the postcondition assumed). Only for a function
+  // the library proved silver. Empty: none (the caller's proof has no
+  // contract for it).
+  std::string contract;
   bool stoneOrBetter() const { return level == "stone" || level == "bronze" || level == "silver"; }
 };
 
@@ -106,6 +114,16 @@ struct Receipts {
     for (const Receipt& r : all)
       for (const auto& [usr, e] : r.entries)
         if (e.loans && e.stoneOrBetter()) out.try_emplace(usr, *e.loans);
+    return out;
+  }
+  // The C contracts the receipts give (one translation unit each), for the
+  // Silver proofs of their callers.
+  std::vector<std::string> contracts() const {
+    std::vector<std::string> out;
+    std::set<std::string> seen;
+    for (const Receipt& r : all)
+      for (const auto& [usr, e] : r.entries)
+        if (!e.contract.empty() && e.level == "silver" && seen.insert(usr).second) out.push_back(e.contract);
     return out;
   }
   const ReceiptEntry* find(const std::string& usr, std::string* library = nullptr) const {

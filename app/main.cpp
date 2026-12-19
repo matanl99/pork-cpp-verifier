@@ -28,6 +28,7 @@
 #include <clang/Basic/Version.h>
 #include <fstream>
 #include <clang/Tooling/CommonOptionsParser.h>
+#include <llvm/Support/FileUtilities.h>
 #include <llvm/Support/Program.h>
 #include <llvm/Support/CommandLine.h>
 #include <llvm/Support/FileSystem.h>
@@ -642,7 +643,7 @@ int main(int argc, const char** argv) {
 
   pork::ClangFactsSource source(parser->getCompilations(), parser->getSourcePathList(),
                                 PORK_CLANG_RESOURCE_DIR, trust,
-                                silverOpt ? std::optional(pork::TranslateOptions{vectorBound, vectorGrowth, silverStrict, silverCounterexample, unwind, maxArrayUnwind, silverProver != "esbmc"})
+                                silverOpt ? std::optional(pork::TranslateOptions{vectorBound, vectorGrowth, silverStrict, silverCounterexample, unwind, maxArrayUnwind, silverProver != "esbmc", nullptr, !receiptOut.empty()})
                                           : std::nullopt,
                                 std::move(loans), analysisJobs(), flowOpt);
   std::vector<std::string> only;
@@ -716,6 +717,23 @@ int main(int argc, const char** argv) {
 
   std::vector<std::string> contracts{PORK_CONTRACTS_DIR "/std.c"};
   contracts.insert(contracts.end(), contractFiles.begin(), contractFiles.end());
+  // STN-228: the receipts' contracts, a C file each, for the calls of their
+  // silver functions; removed when pork ends.
+  std::vector<std::unique_ptr<llvm::FileRemover>> receiptContracts;
+  for (const std::string& text : receipts.contracts()) {
+    llvm::SmallString<128> path;
+    int fd = -1;
+    if (llvm::sys::fs::createTemporaryFile("pork-receipt", "c", fd, path)) {
+      llvm::errs() << fatal << "--receipt: cannot write a contract file\n";
+      return pork::analysisFailed;
+    }
+    {
+      llvm::raw_fd_ostream out(fd, /*shouldClose=*/true);
+      out << text;
+    }
+    receiptContracts.push_back(std::make_unique<llvm::FileRemover>(path));
+    contracts.push_back(std::string(path));
+  }
   std::unique_ptr<pork::IProver> proverPtr;
   std::unique_ptr<pork::CbmcProver> huntPtr;  // sökpasset, bara med cbmc
   if (silverProver == "cbmc") {

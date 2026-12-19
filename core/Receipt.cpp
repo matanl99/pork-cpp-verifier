@@ -103,6 +103,22 @@ std::string writeReceipt(const FactsMap& facts, const std::map<std::string, Verd
     if (f.loanSummary && f.loanSummary->find('\n') == std::string::npos &&
         f.loanSummary->find('\r') == std::string::npos)
       os << "  loans " << *f.loanSummary << "\n";
+    // STN-228: the C contract of a silver function, one translation unit:
+    // the types it needs, then the contract. Not when it calls other
+    // functions (in its conditions), which the caller's proof may not have.
+    if (level == "silver" && f.c && *f.c && !(*f.c)->outside.empty() && (*f.c)->contractCallees.empty()) {
+      const CFunction& c = **f.c;
+      std::string text = "#include \"pork_contracts.h\"\n";
+      for (const auto& [key, decl] : c.decls) text += decl;
+      text += c.outside;
+      std::size_t at = 0;
+      while (at < text.size()) {
+        std::size_t end = text.find('\n', at);
+        std::string_view line = std::string_view(text).substr(at, end == std::string::npos ? std::string::npos : end - at);
+        os << "  c" << (line.empty() ? "" : " ") << line << "\n";
+        at = end == std::string::npos ? text.size() : end + 1;
+      }
+    }
     auto fl = flows.find(usr);
     if (fl == flows.end() || !fl->second.known) continue;
     const FlowSummary& sum = fl->second;
@@ -194,7 +210,10 @@ std::expected<Receipt, std::string> parseReceipt(std::string_view text) {
     }
     else if (key == "dispatch") e->dispatches.insert(value);
     else if (key == "requires") e->requirements.push_back(value);
-    else if (key == "loans") {
+    else if (key == "c") {
+      // the line as written: only "  c " before it is not part of it
+      e->contract += std::string(raw.size() > 4 ? raw.substr(4) : std::string_view()) + "\n";
+    } else if (key == "loans") {
       if (e->loans) return bad("a second loans line");
       // the text as written: only the space after the key is not part of it
       std::string_view text = raw.substr(raw.find("loans") + 6);

@@ -227,3 +227,17 @@ TEST(Receipt, KeepsHeadersAndTheClassOfAnAssumption) {
   EXPECT_EQ(back->headers[0], (std::pair<std::string, std::string>{"include/a.hpp", "cd"}));
   EXPECT_EQ(back->entries.at("usr:count").assumptions, stone.assumptions);
 }
+
+TEST(Receipt, ReadsTheContractLineByLine) {
+  auto r = pork::parseReceipt(
+      "pork-receipt 1\npork 1.0\nlibrary liba.a sha256 ab\nfunction usr:q\n  name q\n  signature int (int)\n"
+      "  level silver\n  c #include \"pork_contracts.h\"\n  c\n  c int q__int(int b)\n  c {\n"
+      "  c   return b;\n  c }\nfunction usr:s\n  name s\n  signature int (int)\n  level stone\n"
+      "  c int s__int(int b);\n");
+  ASSERT_TRUE(r.has_value()) << r.error();
+  EXPECT_EQ(r->entries.at("usr:q").contract,
+            "#include \"pork_contracts.h\"\n\nint q__int(int b)\n{\n  return b;\n}\n");
+  // only a silver function's contract is used
+  Receipts receipts{{*r}};
+  EXPECT_EQ(receipts.contracts(), std::vector<std::string>{r->entries.at("usr:q").contract});
+}

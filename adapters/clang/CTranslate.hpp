@@ -48,6 +48,9 @@ struct TranslateOptions {
   // SLV-125: steps of induction loops defined in other units (USR ->
   // their contract as a step), from a first translation of those units.
   const std::map<std::string, StepContract>* steps = nullptr;
+  // STN-228 (--receipt-out): also the contract version of a function
+  // without a postcondition (CFunction::outside), for a receipt.
+  bool outsideContracts = false;
 };
 
 // nonNullParams: pekarparametrar (index) som funktionen kräver inte är null

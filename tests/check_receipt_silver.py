@@ -1,0 +1,102 @@
+#!/usr/bin/env python3
+"""Silver over receipts (STN-228, docs/reference.md#receipts).
+
+    check_receipt_silver.py <pork> <dir with divide.hpp, divide.cpp, app.cpp> <pork include dir>
+
+The library divide.cpp is analysed with --silver and --receipt-out, and the
+program app.cpp with --silver and --receipt, seeing only the header. The
+receipt carries the C contract of each silver function, and the program's
+proofs use it at the call: the precondition is checked there, the result
+is arbitrary. It checks
+  - the receipt has a contract for quotient and halve (silver), none for
+    bump (stone, not silver),
+  - by_zero breaks the precondition of quotient (not silver, error),
+  - guarded keeps it (silver), halved has no precondition (silver),
+  - bumped has no contract for bump (not supported),
+  - the same verdicts with the library's sources, apart from what only the
+    body shows.
+Exit 77 when cbmc is missing.
+"""
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+LINE = re.compile(r"^.*?:\d+:\d+: (.+?): ((?:stone|not-stone|trusted|bronze|silver)\b.*)$")
+failures = []
+
+
+def check(cond, what):
+    if not cond:
+        failures.append(what)
+
+
+def run(pork, args, files, cwd, include):
+    p = subprocess.run([pork, "--hints=no", "--color=never", "--silver", "--silver-jobs=2", "--no-silver-cache", *args,
+                        *files, "--", "-std=c++23", "-I", str(cwd), "-I", include],
+                       capture_output=True, text=True, cwd=cwd)
+    verdicts = {}
+    for line in p.stdout.splitlines():
+        m = LINE.match(line)
+        if m:
+            verdicts[m.group(1)] = m.group(2)
+    return p, verdicts
+
+
+def expect(verdicts, name, start, contains=""):
+    v = verdicts.get(name)
+    check(v is not None and v.startswith(start) and contains in v,
+          f"{name}: expected '{start}' with '{contains}', got {v!r}")
+
+
+def main():
+    if shutil.which("cbmc") is None:
+        print("receipt_silver: SKIP (no cbmc)")
+        return 77
+    pork, src, include = str(Path(sys.argv[1]).resolve()), Path(sys.argv[2]), str(Path(sys.argv[3]).resolve())
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+        for f in ["divide.hpp", "divide.cpp", "app.cpp"]:
+            shutil.copy(src / f, d / f)
+        lib = d / "libdivide.a"
+        lib.write_bytes(b"!<arch>\nstand-in for the library file\n")
+        receipt = d / "libdivide.receipt"
+
+        p, v = run(pork, [f"--receipt-out={receipt}", f"--receipt-library={lib}"], ["divide.cpp"], d, include)
+        check(p.returncode == 0 and receipt.exists(), f"--receipt-out: exit {p.returncode}: {p.stderr}")
+        expect(v, "divide::quotient", "silver")
+        expect(v, "divide::halve", "silver")
+        expect(v, "divide::bump", "stone: not silver")
+        text = receipt.read_text() if receipt.exists() else ""
+        entries = {}
+        for block in re.split(r"^function ", text, flags=re.M)[1:]:
+            entries[re.search(r"^  name (.*)$", block, re.M).group(1)] = block
+        check("\n  c #define f_divide__quotient_" in entries.get("divide::quotient", "")
+              and "precondition of 'divide::quotient'" in entries.get("divide::quotient", ""),
+              "receipt: no contract for divide::quotient")
+        check("\n  c " in entries.get("divide::halve", ""), "receipt: no contract for divide::halve")
+        check("\n  c " not in entries.get("divide::bump", ""), "receipt: a contract for divide::bump, not silver")
+
+        p, v = run(pork, [f"--receipt={receipt}"], ["app.cpp"], d, include)
+        check(p.returncode in (0, 1), f"app.cpp with the receipt: exit {p.returncode}: {p.stderr}")
+        expect(v, "by_zero", "stone: not silver (error): precondition of 'divide::quotient'")
+        expect(v, "guarded", "silver: assuming receipt libdivide.a")
+        expect(v, "halved", "silver: assuming receipt libdivide.a")
+        expect(v, "bumped", "stone: not silver (not supported): no contract for 'divide::bump'")
+
+        p, w = run(pork, [], ["divide.cpp", "app.cpp"], d, include)
+        for name in ["by_zero", "guarded", "halved"]:
+            level = lambda x: (x or "").split(":")[0] + (" error" if "(error)" in (x or "") else "")
+            check(level(w.get(name)) == level(v.get(name)),
+                  f"{name}: with the sources {w.get(name)!r}, with the receipt {v.get(name)!r}")
+
+    for f in failures:
+        print("FAIL " + f)
+    print("receipt_silver: " + ("FAIL" if failures else "PASS"))
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
