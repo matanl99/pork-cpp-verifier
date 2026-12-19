@@ -2101,7 +2101,7 @@ class Builder {
     const CXXRecordDecl* rd = md->getParent();
     if (!rd->isInStdNamespace() ||
         (rd->getName() != "vector" && rd->getName() != "array" && rd->getName() != "deque" &&
-         rd->getName() != "basic_string"))
+         rd->getName() != "basic_string" && rd->getName() != "list" && rd->getName() != "forward_list"))
       return std::nullopt;
     const Expr* object = mc->getImplicitObjectArgument()->IgnoreParenImpCasts();
     const auto* d = dyn_cast<DeclRefExpr>(object);

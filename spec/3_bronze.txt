@@ -110,7 +110,9 @@ local or a by-value parameter v (the call may write v); `while
 (std::getline(in, l))` and `in >> a >> b` (both return their stream); a
 std::string_view parameter, and an argument to one (it only reads, like a
 std::span<const T>); `std::transform(s.begin(), s.end(), s.begin(), f)` on
-a local s (writes s's elements); a defaulted or empty destructor whose
+a local s (writes s's elements), s a std::vector, std::array, std::deque,
+std::string, std::list or std::forward_list (`std::accumulate(a.begin(),
+a.end(), k)` on a by-value std::list a: the result depends on a and k); a defaulted or empty destructor whose
 bases and fields have trivial destructors or such ones (an empty flow); and
 the implicit base initializer of a base without fields whose constructor is
 trivial or defaulted; a call through a local function pointer whose targets are known (BRZ-9);
