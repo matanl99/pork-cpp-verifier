@@ -672,6 +672,7 @@ std::expected<CFunction, std::string> Translator::run() {
   out_.bodyBounded = inputBounds_ > harnessBounds;
   out_.entry = define(out_.name + "__entry", true) + "void pork_harness(void)\n{\n" + harness +
                traceInputs + "  " + out_.name + "__entry(" + args + ");\n}\n";
+  if (!lambdaProbes_.empty()) out_.lambdaEntry = "void pork_harness(void)\n{\n" + lambdaProbes_ + "}\n";
   buildOracle(harness, harnessArgs, ret);
   // Words that are keywords in C but names in C++ (`int restrict`): in
   // every program, before any translated text, so that the C keeps them

@@ -296,6 +296,14 @@ struct CFunction {
   // order (irreflexive, asymmetric, transitive, incomparability transitive).
   // Empty for other functions.
   std::string order;
+  // SLV-52: a harness (`void pork_harness(void)`) that calls each lambda of
+  // the function that captures nothing and takes scalars, with arbitrary
+  // arguments; empty if there is none. lambdaReach: the ids in `reach` of
+  // the statements of those lambdas. A statement there that the proof does
+  // not reach counts as reached when the harness proves the lambda for
+  // every argument and reaches it.
+  std::string lambdaEntry;
+  std::set<std::size_t> lambdaReach;
   // for a bounded model, macros that set larger bounds (twice
   // --vector-bound) and enough loop rounds, put before the proof program for
   // a second proof. An error found only there is still an error. Empty when

@@ -691,6 +691,9 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
   // of a function whose body is in the proof) that its bounded inputs never
   // reach, when model B could take it: model B decides below.
   std::set<std::size_t> unreachedInA;
+  // SLV-52: jobs whose only unreached statements are in lambdas with a
+  // harness of their own, and those statements.
+  std::map<std::size_t, std::set<std::size_t>> lambdaUnreached;
   // SLV-130: preconditions that cannot hold in model A, when model B could
   // take the function: model B runs the self-test too, and decides below.
   std::set<std::size_t> unsatisfiableInA;
@@ -807,10 +810,12 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
         bool bounded = std::ranges::any_of(work[i].parts, [](const CFunction* c) { return c->bounded; });
         std::optional<unsigned> line;
         std::vector<ReachPoint> dead;
+        std::set<std::size_t> deadIds;
         bool allHarmless = true;
         for (std::size_t k = 0; k < root.reach.size(); ++k) {
           if (hit.contains(k)) continue;
           dead.push_back(root.reach[k]);
+          deadIds.insert(k);
           allHarmless = allHarmless && root.reach[k].harmless;
           if (!line || root.reach[k].line < *line) line = root.reach[k].line;
         }
@@ -823,6 +828,12 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
                 " is never reached in the proof: it needs more than the model's bounds (--vector-bound, --unwind) "
                 "or is dead code";
           if (v.sizeBound > 0 && work[i].lsp.empty() && fitsModelB(work[i])) unreachedInA.insert(i);
+          // SLV-52: only statements of lambdas that a harness of their own
+          // can prove for every argument (lambdaEntry): tried below.
+          if (!root.lambdaEntry.empty() && std::ranges::all_of(deadIds, [&](std::size_t k) {
+                return root.lambdaReach.contains(k);
+              }))
+            lambdaUnreached.emplace(i, deadIds);
         }
         // En sats i en anropad funktion som beviset inte når. Utan
         // gränser i modellen täcker beviset alla indata, så den nås aldrig
@@ -980,6 +991,44 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
       v.assumptions = std::move(kept);
       v.sizeBound = 0;
       unboundedByB.insert(b.job);
+    }
+  }
+
+  // SLV-52: a statement of a lambda that the proof does not reach (a
+  // predicate given an empty range) is reached and proved when a harness
+  // calls the lambda with arbitrary arguments: it captures nothing and
+  // takes scalars, so that proves it for every call the function could
+  // make. The harness replaces the function's own; its proof shall find
+  // nothing and reach every such statement, else the reason stands.
+  {
+    struct LambdaPrograms {
+      std::size_t job;
+      std::size_t proof;
+      std::size_t reach;
+    };
+    std::vector<LambdaPrograms> jobL;
+    std::vector<std::string> programsL;
+    for (const auto& [i, ids] : lambdaUnreached) {
+      const Job& job = work[i];
+      if (job.verdict->kind == Verdict::Kind::silver || !job.reachTest) continue;
+      const CFunction& root = *job.parts.front();
+      const std::string& proof = programs[job.proof];
+      const std::string& reach = programs[*job.reachTest];
+      if (!proof.ends_with(root.entry) || !reach.ends_with(root.entry)) continue;
+      jobL.push_back({i, programsL.size(), programsL.size() + 1});
+      programsL.push_back(proof.substr(0, proof.size() - root.entry.size()) + root.lambdaEntry);
+      programsL.push_back(reach.substr(0, reach.size() - root.entry.size()) + root.lambdaEntry);
+    }
+    auto proved = proveAll(programsL, prover, jobs);
+    for (const LambdaPrograms& l : jobL) {
+      Job& job = work[l.job];
+      const ProofResult& pr = proved[l.proof];
+      const ProofResult& rr = proved[l.reach];
+      if (!pr || !pr->empty() || !rr) continue;
+      std::set<std::size_t> got = reachedIn(rr, *job.parts.front());
+      if (!std::ranges::includes(got, lambdaUnreached.at(l.job))) continue;
+      job.verdict->kind = Verdict::Kind::silver;
+      job.verdict->reason.clear();
     }
   }
 

@@ -951,9 +951,31 @@ Text Translator::lambdaFunction(const CXXMethodDecl& op, const LambdaExpr& le) {
     if (body == nullptr) return fail("lambda body is not a block");
     for (const Stmt* s : body->body())
       if (preCondition(s) != nullptr) return fail("PORK_PRE in a lambda");
+    const std::size_t firstReach = out_.reach.size();
     TRY(b, stmt(body));
     lambdaDefs_ += lineOf(le.getBeginLoc()) + "static " + ret + " " + name + "(" + (params.empty() ? "void" : params) +
                    ")\n" + b;
+    // SLV-52: a lambda that captures nothing and takes scalars is a function
+    // of its arguments alone: it can be proved for every argument.
+    bool probe = le.capture_begin() == le.capture_end() && out_.reach.size() > firstReach;
+    std::string decls, args;
+    for (unsigned i = 0; probe && i < op.getNumParams(); ++i) {
+      const ParmVarDecl* p = op.getParamDecl(i);
+      QualType t = p->getType();
+      if (t->isReferenceType() && !t.getNonReferenceType().isConstQualified()) probe = false;
+      t = t.getNonReferenceType().getUnqualifiedType().getCanonicalType();
+      if (!t->isIntegralOrEnumerationType() && !t->isRealFloatingType()) probe = false;
+      if (!probe) break;
+      auto ct = cType(t);
+      if (!ct) { probe = false; break; }
+      std::string v = name + "__a" + std::to_string(i);
+      decls += "  " + *ct + " " + v + " = " + nondet(*ct) + ";\n";
+      args += std::string(args.empty() ? "" : ", ") + (viaPointer(p->getType(), &op) ? "&" + v : v);
+    }
+    if (probe) {
+      lambdaProbes_ += "  {\n" + decls + "  (void)" + name + "(" + args + ");\n  }\n";
+      for (std::size_t k = firstReach; k < out_.reach.size(); ++k) out_.lambdaReach.insert(k);
+    }
     return name;
   };
   Text r = build();

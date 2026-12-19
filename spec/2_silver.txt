@@ -654,6 +654,15 @@ returns `kDirection > 0 ? right_edge() : left_edge()` with a constant
 kDirection: no input reaches left_edge through edge). If the function calls
 X itself, or any such caller lacks a proof of its own in the run (for
 example under --silver-function), the statement counts.
+A statement of a lambda that the proof does not reach (a predicate of
+std::all_of given an empty range) shall not count when the lambda captures
+nothing and its parameters are scalars (by value or const&): it is then a
+function of its arguments alone, and a program of its own calls it with
+arbitrary arguments in place of the function's harness. When that program
+finds nothing and reaches every such statement, the lambda is proved for
+every call the function could make, and the verdict is silver; otherwise
+the reason above stands (a lambda that divides by its argument, or a
+branch no argument takes).
 The answer of this program, as of the precondition self-test (SLV-20) and
 the dependency oracles, is which of its properties fail, never how: cbmc
 shall check them without writing a counterexample for each (its plain

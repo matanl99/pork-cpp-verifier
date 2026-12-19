@@ -1215,6 +1215,9 @@ class Translator {
   // SLV-48: iteratorvariabel -> behållaren
   std::map<const CXXMethodDecl*, std::string> lambdaNames_;
   std::string lambdaDefs_;
+  // SLV-52: calls of the lambdas that capture nothing with arbitrary
+  // scalar arguments (out_.lambdaEntry).
+  std::string lambdaProbes_;
 
   // lambdornas C-funktioner, före definitionen
   std::map<const ValueDecl*, std::string> overrides_;
