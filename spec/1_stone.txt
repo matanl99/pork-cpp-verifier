@@ -3953,8 +3953,8 @@ when:
     std::jthread is used other than by join(), joinable() or
     request_stop()`); t is initialized by that constructor, not by default
     or from another jthread (`does not start a thread of its own`). A
-    std::jthread anywhere else (a field, an element, a return type) stays
-    rejected (STN-169), and so does std::thread, whose destructor calls
+    std::jthread anywhere else (a field, an element other than of the
+    vector of STN-210, a return type) stays rejected (STN-169), and so does std::thread, whose destructor calls
     std::terminate on a thread that was not joined ([thread.thread.destr]).
 t holds the loans of its arguments as a future does (STN-192, STN-205):
 from the constructor to t.join() on every path, or to the end of t's block.
@@ -4018,6 +4018,29 @@ and a capture by reference beside a part of an array (STN-205) stay
 rejected. A capture of a local reference, or a capture by reference that
 the lambda writes of a parameter, is rejected by STN-154 as for other
 lambda arguments.
+
+STN-210  A local vector of std::jthread  [allows]
+A local `std::vector<std::jthread> v;` (std's allocator; not static, not a
+reference, not const or volatile, built empty: `is not built empty`) holds
+threads that its destructor joins at the end of v's block, as clear() does
+([vector.modifiers], [thread.jthread.cons]). It shall be allowed when every
+use of v is one of
+(a) v.emplace_back(f, args...), which starts one thread with f and args
+    as STN-206 (a) checks them (with STN-209 for a lambda); not
+    v.emplace_back(std::jthread(...)) or v.push_back(...), which move a
+    thread in (`gets a std::jthread in emplace_back: only the arguments
+    of a new thread`);
+(b) v.size(), v.empty(), v.reserve(n) or v.clear().
+No lambda captures v, and nothing else names it: no index, element,
+iterator, reference, copy, move, argument or return (`is used other than by
+emplace_back(f, args...), size(), empty(), reserve(n) or clear(): a thread
+may outlive what it borrows`). v holds the loans of every thread it started
+as a local std::jthread does (STN-206), from emplace_back to v.clear() on
+every path, or to the end of v's block; a new thread's loans are checked
+against those of the threads already in v (`uses 'a' while the task of 'v'
+may write 'a'`). A local declared after v is destroyed before v joins its
+threads, so v lends no thread a local declared after it (`which is
+declared after 'v' and so is destroyed before 'v' joins the thread`).
 
 STN-170  Formatted output  [allows]
 std::format, std::print and std::println are trusted (STN-24, the built-in

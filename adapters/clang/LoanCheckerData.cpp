@@ -450,12 +450,22 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
   }
   // A field through this, also implicit (`n`, `peek()`): a use of *this.
   if (const auto* t = dyn_cast<CXXThisExpr>(st)) futureWrites(*t, s);
-  // STN-206: join() ends a std::jthread's loans as get() a future's.
-  if (const auto* mc = dyn_cast<CXXMemberCallExpr>(st);
-      mc != nullptr && mc->getMethodDecl() != nullptr &&
-      (mc->getMethodDecl()->getNameAsString() == "get" || mc->getMethodDecl()->getNameAsString() == "join"))
+  // STN-206: join() ends a std::jthread's loans as get() a future's; and
+  // STN-210: clear() those of a vector of std::jthread, which joins them.
+  if (const auto* mc = dyn_cast<CXXMemberCallExpr>(st); mc != nullptr && mc->getMethodDecl() != nullptr)
     if (const auto* d = dyn_cast<DeclRefExpr>(mc->getImplicitObjectArgument()->IgnoreParenImpCasts()))
-      if (const auto* vd = dyn_cast<VarDecl>(d->getDecl()); vd != nullptr && futureLocal(vd)) s.erase(vd);
+      if (const auto* vd = dyn_cast<VarDecl>(d->getDecl()); vd != nullptr && futureLocal(vd)) {
+        std::string n = mc->getMethodDecl()->getNameAsString();
+        if (threadVector(vd)) {
+          if (n == "clear") s.erase(vd);
+          // STN-210: emplace_back(f, args...) starts one more thread, which
+          // the vector holds with the others.
+          if (n == "emplace_back")
+            futureInit(vd, std::vector<const Expr*>(mc->arg_begin(), mc->arg_end()), st, s, true);
+        } else if (n == "get" || n == "join") {
+          s.erase(vd);
+        }
+      }
   // STN-17 (memset över hela objektet): en skrivning av hela x. Argumentet
   // `&x` och dess omvandling till void* läses inte.
   if (memsetParts_.contains(st)) return;
@@ -590,6 +600,14 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
     return;
   }
   if (const auto* c = dyn_cast<CallExpr>(st)) {
+    // STN-210: emplace_back on a local vector of std::jthread starts a
+    // thread (above), which copies its arguments as the constructor of a
+    // std::jthread does ([thread.jthread.cons]): the vector keeps no
+    // reference to them, and holds the thread's loans.
+    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(c); mc != nullptr && mc->getMethodDecl() != nullptr &&
+                                                         mc->getMethodDecl()->getNameAsString() == "emplace_back")
+      if (const auto* d = dyn_cast<DeclRefExpr>(mc->getImplicitObjectArgument()->IgnoreParenImpCasts()))
+        if (threadVector(dyn_cast<VarDecl>(d->getDecl()))) return;
     const FunctionDecl* fd = c->getDirectCallee();
     std::vector<Operand> ops = operands(c, fd);
     // STN-106: std::exchange(o.f, nullptr) i en flyttkonstruktor. Ägandet går
@@ -1319,14 +1337,27 @@ bool LoanChecker::isArgvCopy(const VarDecl* vd) const {
 
 // --- STN-192: std::async with const loans ------------------------------------
 
-// A local variable of type std::future, or std::jthread (STN-206), not a
-// reference: it holds the loans of its task until the task is waited for.
+// A local variable of type std::future, std::jthread (STN-206) or
+// std::vector<std::jthread> (STN-210), not a reference: it holds the loans
+// of its tasks until they are waited for.
 bool LoanChecker::futureLocal(const VarDecl* vd) {
   if (vd == nullptr || !vd->hasLocalStorage() || vd->getType()->isReferenceType()) return false;
   const CXXRecordDecl* rd = vd->getType()->getAsCXXRecordDecl();
-  return rd != nullptr &&
-         (rd->getQualifiedNameAsString() == "std::future" || rd->getQualifiedNameAsString() == "std::jthread") &&
-         rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation());
+  if (rd == nullptr || !rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation())) return false;
+  std::string n = rd->getQualifiedNameAsString();
+  return n == "std::future" || n == "std::jthread" || threadVector(vd);
+}
+
+// STN-210: a local std::vector<std::jthread>.
+bool LoanChecker::threadVector(const VarDecl* vd) {
+  if (vd == nullptr || !vd->hasLocalStorage() || vd->getType()->isReferenceType()) return false;
+  const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(vd->getType()->getAsCXXRecordDecl());
+  if (spec == nullptr || spec->getQualifiedNameAsString() != "std::vector" || spec->getTemplateArgs().size() < 1 ||
+      spec->getTemplateArgs()[0].getKind() != TemplateArgument::Type)
+    return false;
+  const CXXRecordDecl* e = spec->getTemplateArgs()[0].getAsType()->getAsCXXRecordDecl();
+  return e != nullptr && e->getQualifiedNameAsString() == "std::jthread" &&
+         e->getASTContext().getSourceManager().isInSystemHeader(e->getLocation());
 }
 
 // STN-206: the constructor that starts the thread of a local std::jthread.
@@ -1361,7 +1392,8 @@ const CallExpr* LoanChecker::asyncInit(const Expr* init) {
 // (shared) until f.get() returns or f ends, whose destructor waits for the
 // task ([futures.async]/5); the liveness keeps f live to its end. A loan of
 // a temporary would end with the full-expression, while the task reads it.
-void LoanChecker::futureInit(const VarDecl* vd, const std::vector<const Expr*>& args, const Stmt* at, State& s) {
+void LoanChecker::futureInit(const VarDecl* vd, const std::vector<const Expr*>& args, const Stmt* at, State& s,
+                             bool add) {
   std::vector<PlaceRef> refs = asyncLoans(args, s);
   for (const Expr* a : args) {
     const CXXRecordDecl* rd = a->getType().getNonReferenceType()->getAsCXXRecordDecl();
@@ -1372,7 +1404,7 @@ void LoanChecker::futureInit(const VarDecl* vd, const std::vector<const Expr*>& 
         if (c.capturesVariable() && c.getCaptureKind() == LCK_ByRef) lambdaFutures_.insert(vd);
   }
   if (refs.empty()) {
-    s.erase(vd);
+    if (!add) s.erase(vd);
     return;
   }
   // What the task may write, the function changes when the task starts, as
@@ -1387,14 +1419,18 @@ void LoanChecker::futureInit(const VarDecl* vd, const std::vector<const Expr*>& 
   // of an array that Stone checks (STN-205), which are one place here.
   {
     State before = s;
-    before.erase(vd);
+    // STN-210: the threads already in a vector read what they borrow while
+    // the new one starts; a new thread replaces nothing.
+    if (!add) before.erase(vd);
     for (auto& [v, ids] : before)
       if (futureLocal(v)) std::erase_if(ids, [&](int id) { return loans_[id].exclusive; });
     for (const PlaceRef& r : refs)
       if (r.exclusive) change(r.place, at, before);
     if (error_) return;
   }
-  s[vd] = bind(refs);
+  std::set<int> fresh = bind(refs);
+  if (add) s[vd].insert(fresh.begin(), fresh.end());
+  else s[vd] = fresh;
   if (!checking_ || error_) return;
   // STN-208: the task's function gets each argument as its own parameter,
   // inside std where the aliasing rule at a call (G3) does not look: a loan
@@ -1408,7 +1444,17 @@ void LoanChecker::futureInit(const VarDecl* vd, const std::vector<const Expr*>& 
             return fail(at, name(vd) + " lends its task '" + text(x.place) + "' and '" + text(y.place) +
                                 "' in two arguments, one to write: the task's function may get two references "
                                 "to the same object (STN-208)");
-  for (int id : s[vd])
+  // STN-210: a local declared after the vector is destroyed before the
+  // vector's destructor joins the thread that borrows it ([stmt.jump]/2,
+  // reverse order of construction).
+  if (add)
+    for (int id : fresh)
+      if (const VarDecl* r = rootVar(loans_[id].place);
+          r != nullptr && r != vd && r->hasLocalStorage() && !isa<ParmVarDecl>(r) &&
+          fd_.getASTContext().getSourceManager().isBeforeInTranslationUnit(vd->getLocation(), r->getLocation()))
+        return fail(at, name(vd) + " lends its thread '" + text(loans_[id].place) + "', which is declared after " +
+                            name(vd) + " and so is destroyed before " + name(vd) + " joins the thread (STN-210)");
+  for (int id : fresh)
     if (loans_[id].place.root.kind == Root::temporary || loans_[id].place.root.kind == Root::extended)
       return fail(at, name(vd) + " borrows a temporary for its task, which may still read it after the "
                                  "full-expression" + temporaryText(loans_[id].place));
@@ -1436,6 +1482,9 @@ void LoanChecker::futureUse(const DeclRefExpr& d, State& s) {
         std::string n = mc->getMethodDecl()->getNameAsString();
         if (n == "get" || n == "wait" || n == "valid") return;
         if (n == "join" || n == "joinable" || n == "request_stop") return;  // STN-206
+        if (threadVector(vd) && (n == "emplace_back" || n == "size" || n == "empty" || n == "reserve" ||
+                                 n == "clear"))
+          return;  // STN-210
       }
     break;
   }

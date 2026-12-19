@@ -665,6 +665,10 @@ class Checker {
   // STN-190: a local std::vector<std::future<R>> filled by std::async and
   // emptied by one range-for.
   QualType futureVectorElement(QualType t) const;
+  bool jthreadVector(QualType t) const;
+  Reason jthreadVectorLocal(const VarDecl& vd);
+  bool jthreadVectorObject(const Expr* e);
+  Reason jthreadEmplace(const CXXMemberCallExpr& mc);
   Reason futureVectorLocal(const VarDecl& vd);
   bool futureVectorObject(const Expr* e);
   Reason futureLoop(const CXXForRangeStmt& rf);
@@ -1006,6 +1010,8 @@ class Checker {
   // STN-190: verdicts on local vectors of futures, and the range-for
   // variables that walk one (each element emptied at most once).
   std::map<const VarDecl*, Reason> futureVectors_;
+  std::map<const VarDecl*, Reason> jthreadVectors_;          // STN-210
+  std::set<const CXXMemberCallExpr*> jthreadEmplaces_;       // STN-210: emplace_back that starts a thread
   std::set<const VarDecl*> futureElements_;
 
              // deklarerade utan initierare

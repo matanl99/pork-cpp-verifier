@@ -262,7 +262,9 @@ class LoanChecker {
   std::set<const VarDecl*> lambdaFutures_;  // STN-209: futures whose task captures by reference
   static const CallExpr* asyncInit(const Expr* init);
   static bool futureLocal(const VarDecl* vd);
-  void futureInit(const VarDecl* vd, const std::vector<const Expr*>& args, const Stmt* at, State& s);
+  void futureInit(const VarDecl* vd, const std::vector<const Expr*>& args, const Stmt* at, State& s,
+                  bool add = false);
+  static bool threadVector(const VarDecl* vd);
   static const CXXConstructExpr* jthreadInit(const VarDecl* vd);
   void futureUse(const DeclRefExpr& d, State& s);
   std::set<const Expr*> copiedIntoBuilt(const FunctionDecl* fd, QualType t, const std::vector<const Expr*>& args);

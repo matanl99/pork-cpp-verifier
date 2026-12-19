@@ -89,8 +89,16 @@ void futuresLiveToTheirEnd(AnalysisDeclContext& ac, std::map<const Stmt*, std::s
   auto future = [](const VarDecl* vd) {
     if (vd == nullptr || !vd->hasLocalStorage() || vd->getType()->isReferenceType()) return false;
     const CXXRecordDecl* rd = vd->getType()->getAsCXXRecordDecl();
-    return rd != nullptr && (rd->getQualifiedNameAsString() == "std::future" ||
-                             rd->getQualifiedNameAsString() == "std::jthread");  // STN-206
+    if (rd == nullptr) return false;
+    std::string n = rd->getQualifiedNameAsString();
+    if (n == "std::future" || n == "std::jthread") return true;  // STN-206
+    // STN-210: a std::vector<std::jthread>, whose destructor joins them.
+    const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd);
+    if (n != "std::vector" || spec == nullptr || spec->getTemplateArgs().size() < 1 ||
+        spec->getTemplateArgs()[0].getKind() != TemplateArgument::Type)
+      return false;
+    const CXXRecordDecl* e = spec->getTemplateArgs()[0].getAsType()->getAsCXXRecordDecl();
+    return e != nullptr && e->getQualifiedNameAsString() == "std::jthread";
   };
   bool any = false;
   for (const CFGBlock* b : *cfg)

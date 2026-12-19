@@ -64,6 +64,9 @@ Reason Checker::expr(const Expr* e) {
   };
 
   if (e == nullptr) return std::nullopt;
+  // STN-210: v.emplace_back(f, args...) on a local vector of std::jthread.
+  if (const auto* mc = dyn_cast<CXXMemberCallExpr>(e); mc != nullptr && jthreadEmplaces_.contains(mc))
+    return jthreadEmplace(*mc);
   // STN-191: std::end(a) on an owned array is one past the end, like the
   // end pointer of STN-39: only a bound of a range, or with ==, != or -
   // (or a step back into the array that Stone permits).
@@ -270,6 +273,7 @@ Reason Checker::expr(const Expr* e) {
   if (randomDeviceObject(e)) return std::nullopt;
   // STN-190: a local vector of futures, its uses checked where it is declared.
   if (futureVectorObject(e)) return std::nullopt;
+  if (jthreadVectorObject(e)) return std::nullopt;
   // An ordinary string literal as an array (`larger(s, "Z")` binds it to
   // `const T&` with T = char[2]): static storage, never changed.
   if (const auto* lit = dyn_cast<StringLiteral>(e); lit != nullptr && lit->isOrdinary()) return std::nullopt;
@@ -1483,6 +1487,124 @@ Reason Checker::futureVectorLocal(const VarDecl& vd) {
     }
   }
   return verdict = std::nullopt;
+}
+
+// STN-210: std::vector<std::jthread> with std's allocator.
+bool Checker::jthreadVector(QualType t) const {
+  if (t.isNull() || t->isReferenceType()) return false;
+  const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(t.getCanonicalType()->getAsCXXRecordDecl());
+  if (spec == nullptr || !types_.context().getSourceManager().isInSystemHeader(spec->getLocation()) ||
+      spec->getSpecializedTemplate()->getQualifiedNameAsString() != "std::vector")
+    return false;
+  const TemplateArgumentList& args = spec->getTemplateArgs();
+  if (args.size() != 2 || args[0].getKind() != TemplateArgument::Type || args[1].getKind() != TemplateArgument::Type)
+    return false;
+  if (!isJthread(args[0].getAsType())) return false;
+  const auto* alloc = dyn_cast_or_null<ClassTemplateSpecializationDecl>(args[1].getAsType()->getAsCXXRecordDecl());
+  return alloc != nullptr && alloc->getSpecializedTemplate()->getQualifiedNameAsString() == "std::allocator";
+}
+
+// STN-210: a local std::vector<std::jthread> starts a thread per
+// v.emplace_back(f, args...), each checked as a local std::jthread (STN-206),
+// and holds what they borrow until v.clear() or its end, which join them.
+// It is built empty, not static, const or volatile, and every use is one of
+// v.emplace_back(f, args...), v.size(), v.empty(), v.reserve(n) or
+// v.clear(). No lambda captures it, and nothing else names it: no index, no
+// element, no reference, copy, move, argument or return, so no thread is
+// detached or moved out of the vector.
+Reason Checker::jthreadVectorLocal(const VarDecl& vd) {
+  if (auto it = jthreadVectors_.find(&vd); it != jthreadVectors_.end()) return it->second;
+  Reason& verdict = jthreadVectors_[&vd];
+  std::string head = "local variable '" + localName(vd) + "' of type " + types_.typeName(vd.getType());
+  if (vd.isStaticLocal() || !vd.hasLocalStorage())
+    return verdict = head + " is static: its threads may outlive what they borrow (STN-210)";
+  if (vd.getType().isConstQualified() || vd.getType().isVolatileQualified())
+    return verdict = head + " shall not be const or volatile (STN-210)";
+  const auto* ce = vd.getInit() != nullptr ? dyn_cast<CXXConstructExpr>(vd.getInit()->IgnoreImplicit()) : nullptr;
+  if (ce == nullptr || !ce->getConstructor()->isDefaultConstructor() || ce->getNumArgs() != 0)
+    return verdict = head + " is not built empty (STN-210)";
+  if (moveFunction_ == nullptr || !moveFunction_->hasBody())
+    return verdict = head + ": cannot see the function's body (STN-210)";
+  ASTContext& ctx = const_cast<ASTContext&>(types_.context());
+  const std::string uses =
+      " is used other than by emplace_back(f, args...), size(), empty(), reserve(n) or clear(): a thread may "
+      "outlive what it borrows (STN-210)";
+  std::vector<const CXXMemberCallExpr*> emplaces;
+  Reason bad;
+  std::function<void(const Stmt*)> walk = [&](const Stmt* st) {
+    if (st == nullptr || bad) return;
+    if (const auto* l = dyn_cast<LambdaExpr>(st))
+      for (const LambdaCapture& c : l->captures())
+        if (c.capturesVariable() && c.getCapturedVar() == &vd) {
+          bad = head + " is captured by a lambda (STN-210)";
+          return;
+        }
+    if (const auto* d = dyn_cast<DeclRefExpr>(st); d != nullptr && d->getDecl() == &vd) {
+      auto ps = ctx.getParents(*d);
+      while (ps.size() == 1 && ps[0].get<ImplicitCastExpr>() != nullptr &&
+             ps[0].get<ImplicitCastExpr>()->getCastKind() == CK_NoOp)
+        ps = ctx.getParents(*ps[0].get<ImplicitCastExpr>());
+      const auto* m = ps.size() == 1 ? ps[0].get<MemberExpr>() : nullptr;
+      const auto* md = m != nullptr ? dyn_cast<CXXMethodDecl>(m->getMemberDecl()) : nullptr;
+      auto cs = m != nullptr ? ctx.getParents(*m) : DynTypedNodeList(DynTypedNode());
+      const auto* mc = m != nullptr && cs.size() == 1 ? cs[0].get<CXXMemberCallExpr>() : nullptr;
+      std::string n = md != nullptr ? md->getNameAsString() : "";
+      if (mc == nullptr || mc->getCallee()->IgnoreParens() != m) {
+        bad = head + uses;
+        return;
+      }
+      if (n == "emplace_back" && mc->getNumArgs() >= 1) {
+        emplaces.push_back(mc);
+      } else if (!((n == "size" || n == "empty" || n == "clear") && mc->getNumArgs() == 0) &&
+                 !(n == "reserve" && mc->getNumArgs() == 1)) {
+        bad = head + uses;
+        return;
+      }
+    }
+    for (const Stmt* c : st->children()) walk(c);
+  };
+  walk(moveFunction_->getBody());
+  if (bad) return verdict = bad;
+  for (const CXXMemberCallExpr* mc : emplaces) {
+    // `emplace_back(std::jthread(...))` would move a thread in: only the
+    // arguments of a new one.
+    if (mc->getNumArgs() == 1 && isJthread(mc->getArg(0)->getType()))
+      return verdict = head + " gets a std::jthread in emplace_back: only the arguments of a new thread (STN-210)";
+    std::vector<std::pair<const FunctionDecl*, std::string>> tasks;
+    if (auto r = asyncCall(*mc, std::vector<const Expr*>(mc->arg_begin(), mc->arg_end()), true, tasks))
+      return verdict = r;
+    recordTasks(tasks, true);
+    jthreadEmplaces_.insert(mc);
+  }
+  return verdict = std::nullopt;
+}
+
+// STN-210: the name of an approved local vector of std::jthread.
+bool Checker::jthreadVectorObject(const Expr* e) {
+  const auto* dr = dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts());
+  const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+  if (vd == nullptr || !vd->isLocalVarDecl() || !jthreadVector(vd->getType())) return false;
+  return !jthreadVectorLocal(*vd);
+}
+
+// STN-210: the arguments of an approved emplace_back are evaluated in the
+// calling thread, as for a local std::jthread (jthreadLocal).
+Reason Checker::jthreadEmplace(const CXXMemberCallExpr& mc) {
+  Reason r;
+  for (const Expr* a : mc.arguments()) {
+    if (const auto* dr = dyn_cast<DeclRefExpr>(a->IgnoreParenImpCasts()); dr != nullptr && isa<FunctionDecl>(dr->getDecl()))
+      continue;
+    if (const auto* c = dyn_cast<CallExpr>(a->IgnoreImplicit()); c != nullptr && c->getDirectCallee() != nullptr &&
+                                                                  c->getNumArgs() == 1 &&
+                                                                  c->getDirectCallee()->getQualifiedNameAsString() == "std::ref") {
+      if (!r) r = expr(c->getArg(0));
+      continue;
+    }
+    if (!r) r = expr(a);
+  }
+  if (r) return r;
+  callees_.emplace("type std::jthread", Callee{"std::jthread", "type std::jthread", true, ""});
+  return std::nullopt;
 }
 
 // STN-190: the name of an approved local vector of futures, where its use

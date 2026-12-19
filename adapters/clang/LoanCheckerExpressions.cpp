@@ -1173,7 +1173,8 @@ void LoanChecker::futureWrites(const Expr& d, const State& s) {
         if (u.place.root == loans_[id].place.root || mayOverlap(u.place, loans_[id].place))
           return fail(&d, "uses '" + text(u.place) + "' while the task of " + name(v) + " may write '" +
                               text(loans_[id].place) + "' (" +
-                              (v->getType()->getAsCXXRecordDecl()->getName() == "jthread" ? "STN-206"
+                              (threadVector(v)                                          ? "STN-210"
+                               : v->getType()->getAsCXXRecordDecl()->getName() == "jthread" ? "STN-206"
                                : refFutures_.contains(v)                               ? "STN-208"
                                : lambdaFutures_.contains(v)                            ? "STN-209"
                                                                                        : "STN-205") + ")");
