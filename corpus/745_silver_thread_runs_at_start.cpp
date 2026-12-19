@@ -7,7 +7,7 @@
 // join(), and f's precondition and throws are checked as for a call. join()
 // throws std::system_error on a thread that is not joinable. A part of an
 // array (STN-205) is also an argument of a std::async task. A function that
-// takes a std::stop_token is not translated.
+// takes a std::stop_token gets one that carries nothing (777).
 
 #include <array>
 #include <cassert>
@@ -171,7 +171,7 @@ int painted_tasks() {
 }
 
 // rules: SLV-159
-// expect: stone: not silver (not supported): cannot translate to C: a std::jthread with a function that takes a std::stop_token is not translated yet (SLV-159)
+// expect: silver: assuming std::jthread
 int stop_token_thread() {
   int level = 0;
   std::jthread t(watch, std::ref(level));

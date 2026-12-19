@@ -2451,13 +2451,16 @@ the state of that call. A deferred task runs there too: a finding in a
 task that is never fetched is one more finding, never one less. f's own
 proof shows that it does not throw (SLV-43), as for a call.
 A local `std::jthread t(f, args...)` is translated in the same form, with
-f's result dropped and f not taking a std::stop_token (`a std::jthread with
-a function that takes a std::stop_token is not translated yet (SLV-159)`),
+f's result dropped and f maybe taking the thread's std::stop_token first,
 and t used only by join(), joinable() and request_stop(): the declaration
 is the call, t.joinable() is true until t.join(), t.join() on a thread
 that is not joinable is a finding (`std::jthread::join throws
 std::system_error: the thread is not joinable`, [thread.jthread.mem]), and
-request_stop() and the destructor do nothing more. Stone has shown that
+request_stop() and the destructor do nothing more. The std::stop_token
+carries nothing (SLV-158): the thread has run at the start, and whether it
+saw a stop request is unknown at every query, so the result of
+request_stop() is unknown too; a loop that only a stop ends meets the loop
+bound. Stone has shown that
 nothing else touches what the thread writes until t.join() or the end of
 t's block, and that two tasks or threads write no common part of an array
 (STN-205, STN-206), so the same argument holds.

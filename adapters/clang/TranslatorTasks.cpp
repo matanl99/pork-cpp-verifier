@@ -75,7 +75,8 @@ const CallExpr* Translator::asyncCall(const Expr* e) const {
 // or none; a named function of the program or a lambda; and arguments that are values
 // of its parameters' scalar types, std::span values of its std::span
 // parameters, or std::ref/std::cref of objects. The result is void or a
-// scalar. A std::jthread's function takes no std::stop_token. nullopt when
+// scalar. A std::jthread's function may take its std::stop_token first.
+// nullopt when
 // the task has that form.
 std::optional<std::string> Translator::taskForm(Task& task) const {
   const std::string head = task.thread ? "a std::jthread with " : "std::async with ";
@@ -106,18 +107,27 @@ std::optional<std::string> Translator::taskForm(Task& task) const {
     return head + "the function itself" + tail;
   }
   task.callee = fn;
+  // SLV-158: a std::jthread passes its std::stop_token first when f takes
+  // one ([thread.jthread.cons]); in C it carries nothing. A std::async task
+  // gets no token.
+  const unsigned given = args.size() - task.first - 1;
   if (fn->getNumParams() > 0)
     if (const auto* rd = fn->getParamDecl(0)->getType().getNonReferenceType()->getAsCXXRecordDecl();
-        rd != nullptr && rd->isInStdNamespace() && rd->getName() == "stop_token")
-      return head + "a function that takes a std::stop_token" + tail;
-  if (fn->isVariadic() || args.size() - task.first - 1 != fn->getNumParams())
+        rd != nullptr && rd->isInStdNamespace() && rd->getName() == "stop_token") {
+      QualType p0 = fn->getParamDecl(0)->getType();
+      if (!task.thread || fn->getNumParams() != given + 1 ||
+          (p0->isReferenceType() && !p0.getNonReferenceType().isConstQualified()))
+        return head + "a std::stop_token argument of '" + fn->getNameAsString() + "'" + tail;
+      task.token = true;
+    }
+  if (fn->isVariadic() || given + (task.token ? 1 : 0) != fn->getNumParams())
     return head + "default or variadic arguments of '" + fn->getNameAsString() + "'" + tail;
   QualType rt = fn->getReturnType();
   if (!rt->isVoidType() && !(rt->isScalarType() && !rt->isAnyPointerType() && !rt->isMemberPointerType()))
     return head + "a result of type " + rt.getAsString() + tail;
-  for (unsigned k = 0; k < fn->getNumParams(); ++k) {
+  for (unsigned k = task.token ? 1 : 0; k < fn->getNumParams(); ++k) {
     QualType pt = fn->getParamDecl(k)->getType();
-    const Expr* a = args[task.first + 1 + k];
+    const Expr* a = args[task.first + 1 + k - (task.token ? 1 : 0)];
     if (const CallExpr* r = refCall(a)) {
       const auto* lr = pt->getAs<LValueReferenceType>();
       bool cref = r->getDirectCallee()->getName() == "cref";
@@ -245,9 +255,13 @@ std::optional<std::string> Translator::concurrentTask() {
 Text Translator::taskLocal(const VarDecl& vd, const Task& task) {
   const FunctionDecl& fn = *task.callee;
   std::vector<std::string> each;
-  for (unsigned k = 0; k < fn.getNumParams(); ++k) {
+  if (task.token) {  // SLV-158: the thread's token, a value that carries nothing
+    TRY(unit, unitStruct());
+    each.push_back("(" + unit + "){0}");
+  }
+  for (unsigned k = task.token ? 1 : 0; k < fn.getNumParams(); ++k) {
     QualType pt = fn.getParamDecl(k)->getType();
-    const Expr* a = task.args[task.first + 1 + k];
+    const Expr* a = task.args[task.first + 1 + k - (task.token ? 1 : 0)];
     if (const CallExpr* r = refCall(a)) a = r->getArg(0);
     else a = argumentPeel(a);
     std::string x;
@@ -291,11 +305,12 @@ Text Translator::taskMemberCall(const CXXMemberCallExpr& c) {
   const std::string n = varName(vd);
   const std::string m = c.getMethodDecl()->getNameAsString();
   // [thread.jthread.mem]: join() throws std::system_error when the thread
-  // is not joinable; request_stop() is seen by no translated task, whose
-  // function takes no std::stop_token.
+  // is not joinable. SLV-158: the thread has run, and what it saw of a stop
+  // was unknown at every query; whether request_stop() made the request is
+  // unknown too.
   if (tasks_.at(&vd).thread) {
     if (m == "joinable") return "(" + n + "__joinable)";
-    if (m == "request_stop") return "((void)0)";
+    if (m == "request_stop") return "((_Bool)" + nondet("_Bool") + ")";
     return "({ __CPROVER_assert(" + n + "__joinable, " +
            quoted("std::jthread::join throws std::system_error: the thread is not joinable") + "); " + n +
            "__joinable = 0; (void)0; })";
