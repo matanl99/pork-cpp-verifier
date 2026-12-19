@@ -78,7 +78,12 @@ std::string usrOf(const Decl& d) {
   // A declaration with internal linkage (`static`, an unnamed namespace)
   // has the name of its file in the USR, without the directory: two
   // `static int divisor()` in left/unit.cpp and right/unit.cpp would be one
-  // function. The file's whole path tells them apart.
+  // function. The file's whole path tells them apart, and for a function
+  // in a header the unit's too: each unit that includes it has its own
+  // (with its own macros, as `#define VALUE 0` before the #include). A
+  // constant in a header keeps one USR, so that an inline function that
+  // uses it with another value in another unit breaks the one definition
+  // rule (STN-94).
   if (usr.starts_with("c:") && !usr.starts_with("c:@")) {
     const SourceManager& sm = d.getASTContext().getSourceManager();
     FileID id = sm.getFileID(sm.getExpansionLoc(d.getLocation()));
@@ -86,8 +91,13 @@ std::string usrOf(const Decl& d) {
       llvm::StringRef real = fe->getFileEntry().tryGetRealPathName();
       llvm::StringRef base = llvm::sys::path::filename(fe->getName());
       if (!real.empty() && !base.empty() && llvm::StringRef(usr).substr(2).starts_with(base) &&
-          usr.size() > 2 + base.size() && usr[2 + base.size()] == '@')
-        usr = "c:" + real.str() + usr.substr(2 + base.size());
+          usr.size() > 2 + base.size() && usr[2 + base.size()] == '@') {
+        std::string where = real.str();
+        if (id != sm.getMainFileID() && isa<FunctionDecl>(d))
+          if (OptionalFileEntryRef main = sm.getFileEntryRefForID(sm.getMainFileID()))
+            where = main->getFileEntry().tryGetRealPathName().str() + "|" + where;
+        usr = "c:" + where + usr.substr(2 + base.size());
+      }
     }
   }
   return usr;
