@@ -444,54 +444,6 @@ bool Translator::holdsShared(QualType t) {
   return r;
 }
 
-// SLV-159: a task or thread that runs beside the function (std::async and
-// its std::future, std::thread, std::jthread, also as an element of a std
-// container) is not translated: the C program is one thread. Said by name
-// before other reasons, such as the std::shared_ptr inside a std::future
-// (sharedLifetime). The functions the tasks run are proved on their own.
-std::optional<std::string> Translator::concurrentTask() {
-  auto taskType = [&](QualType t) -> std::string {
-    std::function<std::string(QualType, int)> find = [&](QualType q, int depth) -> std::string {
-      const auto* rd = q.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl();
-      if (rd == nullptr || depth > 3 || !rd->isInStdNamespace()) return "";
-      const std::string n = rd->getName().str();
-      if (n == "future" || n == "shared_future" || n == "thread" || n == "jthread") return "std::" + n;
-      if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd))
-        for (const TemplateArgument& a : spec->getTemplateArgs().asArray())
-          if (a.getKind() == TemplateArgument::Type)
-            if (std::string in = find(a.getAsType(), depth + 1); !in.empty()) return in;
-      return "";
-    };
-    return find(t, 0);
-  };
-  auto reason = [](const std::string& what) {
-    bool thread = what == "std::thread" || what == "std::jthread";
-    return (thread ? "a thread (" + what + ", STN-206)" : "a task of std::async (" + what + ", STN-192)") +
-           " is not translated yet (SLV-159)";
-  };
-  for (const ParmVarDecl* p : fd_.parameters())
-    if (std::string w = taskType(p->getType()); !w.empty()) return reason(w);
-  if (std::string w = taskType(fd_.getReturnType()); !w.empty()) return reason(w);
-  if (!fd_.hasBody()) return std::nullopt;
-  std::optional<std::string> out;
-  std::function<void(const Stmt*)> walk = [&](const Stmt* st) {
-    if (st == nullptr || out) return;
-    if (const auto* ds = dyn_cast<DeclStmt>(st))
-      for (const Decl* d : ds->decls())
-        if (const auto* vd = dyn_cast<VarDecl>(d))
-          if (std::string w = taskType(vd->getType()); !w.empty()) out = reason(w);
-    if (const auto* c = dyn_cast<CallExpr>(st); c != nullptr && !out)
-      if (const FunctionDecl* f = c->getDirectCallee();
-          f != nullptr && f->isInStdNamespace() && f->getIdentifier() != nullptr && f->getName() == "async")
-        out = reason("std::future");
-    if (const auto* e = dyn_cast<Expr>(st); e != nullptr && !out)
-      if (std::string w = taskType(e->getType()); !w.empty()) out = reason(w);
-    for (const Stmt* k : st->children()) walk(k);
-  };
-  walk(fd_.getBody());
-  return out;
-}
-
 // SLV-118: a std::shared_ptr member is a placeholder, and nothing may drop
 // a reference: the last one runs the target's destructor or a deleter the
 // type does not show. So no object that holds a shared_ptr is created,
@@ -509,9 +461,16 @@ std::optional<std::string> Translator::sharedLifetime() {
   std::optional<std::string> out;
   std::function<void(const Stmt*)> walk = [&](const Stmt* st) {
     if (st == nullptr || out) return;
+    // SLV-159: a task translated as a call holds no std::shared_ptr in C.
+    if (const CallExpr* start = taskStart(st)) {
+      for (const Expr* a : start->arguments()) walk(a);
+      return;
+    }
+    if (taskQuery(st) != nullptr) return;
     if (const auto* ds = dyn_cast<DeclStmt>(st))
       for (const Decl* d : ds->decls())
-        if (const auto* vd = dyn_cast<VarDecl>(d); vd != nullptr && !vd->getType()->isReferenceType() &&
+        if (const auto* vd = dyn_cast<VarDecl>(d); vd != nullptr && !tasks_.contains(vd) &&
+                                                     !vd->getType()->isReferenceType() &&
                                                      holdsShared(vd->getType()))
           out = "local variable '" + vd->getNameAsString() + "'" + why;
     if (const auto* e = dyn_cast<Expr>(st)) {

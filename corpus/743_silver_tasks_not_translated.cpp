@@ -1,12 +1,14 @@
 // pork-args: --silver
 // std-trust: builtin
 //
-// SLV-159: a task of std::async or a thread is not translated, and the
-// reason names it (not the std::shared_ptr inside a std::future). The
-// functions the tasks run are proved on their own.
+// SLV-159: a task of std::async outside the translated form (744), or a
+// thread, is not translated, and the reason names it (not the
+// std::shared_ptr inside a std::future). The functions the tasks run are
+// proved on their own.
 
 #include <future>
 #include <thread>
+#include <utility>
 #include <vector>
 
 // rules: SLV-159
@@ -18,20 +20,23 @@ int half(int base) { return base / 2; }
 void raise(int& price) { price = 120; }
 
 // rules: SLV-159
-// expect: stone: not silver: cannot translate to C: a task of std::async (std::future, STN-192) is not translated yet (SLV-159)
-int fetched() {
-  int price = 0;
-  auto task = std::async(std::launch::async, raise, std::ref(price));
-  task.get();
-  return price;
+// expect: stone: not silver: cannot translate to C: std::async with a callable that is not a function of the program is not translated yet (SLV-159)
+int computed() {
+  auto task = std::async([] { return 3; });
+  return task.get();
 }
 
 // rules: SLV-159
 // expect: stone: not silver: cannot translate to C: a task of std::async (std::future, STN-192) is not translated yet (SLV-159)
-int deferred() {
-  auto task = std::async(std::launch::deferred, half, 100);
-  return task.get();
+int handed_on() {
+  auto task = std::async(half, 8);
+  auto other = std::move(task);
+  return other.get();
 }
+
+// rules: SLV-159
+// expect: stone: not silver: cannot translate to C: a task of std::async (std::future, STN-192) is not translated yet (SLV-159)
+std::future<int> started() { return std::async(half, 8); }
 
 // rules: SLV-159
 // expect: stone: not silver: cannot translate to C: a thread (std::jthread, STN-206) is not translated yet (SLV-159)

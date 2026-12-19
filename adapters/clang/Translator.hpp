@@ -344,6 +344,18 @@ class Translator {
   bool holdsShared(QualType t);
   std::optional<std::string> sharedLifetime();
   std::optional<std::string> concurrentTask();
+  // SLV-159: a local std::future from std::async, translated as the call.
+  struct Task {
+    const CallExpr* start;       // std::async(...)
+    const FunctionDecl* callee;  // the function the task runs
+    unsigned first;              // index of the callee among start's arguments
+  };
+  std::optional<std::string> taskForm(const CallExpr& start, Task& task) const;
+  const CallExpr* asyncCall(const Expr* e) const;
+  const CallExpr* taskStart(const Stmt* s) const;
+  const CXXMemberCallExpr* taskQuery(const Stmt* s) const;
+  Text taskLocal(const VarDecl& vd, const Task& task);
+  Text taskMemberCall(const CXXMemberCallExpr& c);
   std::string unusedPointerStruct();
   const FieldDecl* unusedPointerRead(const Expr* e);
   Text unusedPointerId(const Expr* e);
@@ -1105,6 +1117,7 @@ class Translator {
 
   // SLV-51: PORK_OLD -> kopian från ingången
   std::map<const VarDecl*, const LambdaExpr*> lambdaVars_;
+  std::map<const VarDecl*, Task> tasks_;  // SLV-159
   std::map<const VarDecl*, const Expr*> iters_;
   // SLV-134: std::array iterator variable -> the array and its N
   std::map<const VarDecl*, std::pair<const Expr*, std::uint64_t>> arrayIters_;

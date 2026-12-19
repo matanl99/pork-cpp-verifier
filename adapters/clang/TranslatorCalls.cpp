@@ -545,6 +545,7 @@ Text Translator::call(const CallExpr& c) {
     return it->second;
   }
   if (preCondition(&c) != nullptr) return fail("PORK_PRE inside the body");
+  if (const CXXMemberCallExpr* q = taskQuery(&c)) return taskMemberCall(*q);  // SLV-159
   if (auto r = byteCall(c)) return *r;  // STN-17, STN-39
   if (const Expr* a = moveArg(&c)) return expr(a);  // en kopia; x används inte igen (Stone)
   // STN-182: `__builtin_expect(e, c)` gives e.

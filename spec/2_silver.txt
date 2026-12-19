@@ -2413,16 +2413,31 @@ at every call, as another thread may request a stop at any time
 ([thread.stoptoken.mem]); two calls need not agree. A loop that only a
 stop ends meets the loop bound as any loop does (SLV-16).
 
-SLV-159  Tasks and threads  [rejects]
-A function that starts a task with std::async, or holds a std::future,
-std::shared_future, std::thread or std::jthread (as a local, a parameter,
-its result, or an element of a std container: `std::vector<std::jthread>`),
-shall not be translated, with the reason that names what it holds: `a task
-of std::async (std::future, STN-192) is not translated yet (SLV-159)`, `a
-thread (std::jthread, STN-206) is not translated yet (SLV-159)`. The C
-program is one thread, and the model has no place for code that runs apart
-from the function's statements (also a deferred task, which runs only at
-get() or wait(), or never). The reason comes before others the same types
+SLV-159  Tasks and threads
+A local std::future from std::async is translated in one form: the
+declaration `auto t = std::async(policy, f, args...)` with a constant
+policy or none, f a function of the program (not a lambda, not this
+function), each argument a value of the scalar type of f's parameter or
+std::ref/std::cref of an object for a reference parameter, a result that
+is void or a scalar, and t used only by get(), wait() and valid(). The
+declaration is the call f(args...) at that place; get() and wait() require
+valid() (`precondition of 'std::future::get': valid()`), and get() gives
+the result and leaves t without one. Stone has shown that nothing else
+touches what the task writes until get() or wait(), and nothing writes
+what it is lent to read (STN-192, STN-208), so every interleaving ends in
+the state of that call. A deferred task runs there too: a finding in a
+task that is never fetched is one more finding, never one less. f's own
+proof shows that it does not throw (SLV-43), as for a call.
+
+Any other function that starts a task with std::async, or holds a
+std::future, std::shared_future, std::thread or std::jthread (as a local,
+a parameter, its result, or an element of a std container:
+`std::vector<std::jthread>`), shall not be translated, with the reason that
+names what it holds: `a task of std::async (std::future, STN-192) is not
+translated yet (SLV-159)`, `a thread (std::jthread, STN-206) is not
+translated yet (SLV-159)`, or the part of the form a std::async call lacks
+(`std::async with a callable that is not a function of the program is not
+translated yet (SLV-159)`). The reason comes before others the same types
 would give (the std::shared_ptr inside a std::future, SLV-118). The
 functions a task or thread runs are proved on their own; a parallel
 algorithm is SLV-157.

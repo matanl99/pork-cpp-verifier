@@ -890,6 +890,7 @@ std::optional<std::string> Translator::copyChangesMeaning(const VarDecl& ref, co
 Text Translator::local(const VarDecl& vd) {
   std::string name = varName(vd);
   const Expr* init = vd.getInit();
+  if (auto it = tasks_.find(&vd); it != tasks_.end()) return taskLocal(vd, it->second);  // SLV-159
   // En statisk lokal konstant (STN-75) läses genom sitt värde (constantVar).
   if (vd.isStaticLocal()) {
     if (vd.getType().isConstant(ctx_) && vd.evaluateValue() != nullptr) return std::string();
