@@ -133,4 +133,36 @@ std::vector<std::string> shortAssumptions(const std::set<std::string>& assumptio
   return out;
 }
 
+AssumptionKind assumptionKind(std::string_view assumption) {
+  std::string_view a = assumptionText(assumption);
+  if (a.starts_with("input ") || a.starts_with("output ") || a.starts_with("filesystem: ")) return AssumptionKind::io;
+  if (a.starts_with("loop at line ") && a.ends_with(" iterations")) return AssumptionKind::derived;
+  if (std::size_t p = a.find(" size <= "); p != std::string_view::npos) {
+    std::string_view limit = a.substr(p + 9);
+    return limit.starts_with("PTRDIFF_MAX / element size") ? AssumptionKind::derived : AssumptionKind::bound;
+  }
+  // What a trust line, a std contract or the platform gives, or a callee's
+  // requirement that the caller keeps.
+  constexpr std::array<std::string_view, 13> kTrusted{
+      "type ",           "throws ",      "dispatch ",          "view ",     "arguments ",
+      "every ",          "precondition ", "postcondition ",    "fields ",   "strict weak order ",
+      "initialized global ", "iec559 ",  "C string "};
+  if (std::ranges::any_of(kTrusted, [&](std::string_view p) { return a.starts_with(p); }) ||
+      a.ends_with(" unknown") || a.find("; requires ") != std::string_view::npos ||
+      a.find("::operator ") != std::string_view::npos || isName(a))
+    return AssumptionKind::trusted;
+  return AssumptionKind::unknown;
+}
+
+std::string_view kindName(AssumptionKind kind) {
+  switch (kind) {
+    case AssumptionKind::trusted: return "trusted";
+    case AssumptionKind::io: return "io";
+    case AssumptionKind::bound: return "bound";
+    case AssumptionKind::derived: return "derived";
+    case AssumptionKind::unknown: break;
+  }
+  return "unknown";
+}
+
 }  // namespace pork

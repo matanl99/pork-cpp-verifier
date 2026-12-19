@@ -1,0 +1,48 @@
+# Every verdict with its assumptions (`--verdicts-out`)
+
+A verdict such as `silver: assuming std::vector size <= 16, input std::cin`
+holds only as far as its assumptions do. Some of them are trusted code, some
+are input and output outside the program, and some are bounds of Silver's
+model, above which inputs are not proved. `--verdicts-out=FILE` writes each
+function's verdict with every assumption and its kind, one JSON object per
+line, so that what limits a proof can be counted and compared between two
+versions of pork or of the code. The report and the exit status are the same
+with and without the flag (`tests/check_verdicts.py`).
+
+## A line
+
+```json
+{"name": "parse", "loc": "src/parse.cpp:12:6", "level": "silver",
+ "verdict": "silver (up to 16 elements): assuming std::vector::size, std::vector size <= 16, type std::vector",
+ "size_bound": 16, "no_answer": false,
+ "assuming": [{"text": "std::vector size <= 16", "kind": "bound"},
+              {"text": "std::vector::size", "kind": "trusted"},
+              {"text": "type std::vector", "kind": "trusted"}],
+ "derived": []}
+```
+
+- **`name`, `loc`**: as in the report. The file has a line for every function
+  the report shows, in the same order.
+- **`level`**: `silver`, `bronze`, `stone`, `trusted` or `not-stone`, the first
+  word of the verdict.
+- **`verdict`**: the text after `name: ` on the report's line, with the
+  assumptions in their full form (`--assumptions=full`) and without help
+  entries.
+- **`size_bound`**: for `silver (up to N elements)`, N; otherwise 0.
+- **`no_answer`**: the prover gave no answer (`not silver (no answer)`).
+- **`assuming`**: every assumption in its full form, as the trust files name
+  them, each with its kind:
+  - `trusted`: a trusted function or type the verdict rests on, a trust-file
+    line (`dispatch`, `view`, `fields`, `every ... (CRTP)`), a precondition of
+    a trusted function, or a property of the platform (`iec559 double`);
+  - `io`: input and output outside the program (`input std::cin`,
+    `output std::ofstream`, `filesystem: no race`);
+  - `bound`: a bound of the model (`std::vector size <= 16`,
+    `std::span size <= 16 for 'src'`); inputs above it are not proved;
+  - `derived`: a bound every run keeps (`std::span size <= PTRDIFF_MAX /
+    element size`, which no object can exceed; `loop at line 9: 64
+    iterations`, a loop whose constant count comes from the code, SLV-81);
+  - `unknown`: a form pork does not classify yet. The corpus test fails on
+    one, so a new form of assumption gets its kind (`core/Assumptions.cpp`).
+- **`derived`**: bounds the proof checks itself and that are therefore not
+  assumptions, kept off the report's line (none yet).

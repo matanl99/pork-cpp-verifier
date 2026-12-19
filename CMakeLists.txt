@@ -255,6 +255,17 @@ add_test(NAME corpus_reasons
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_reasons.py
           $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR}/corpus)
 
+# --verdicts-out (docs/verdicts.md): the same report with and without the flag,
+# the verdict of each line, and a kind for every assumption. corpus_verdicts:
+# every case at Stone; corpus_verdicts_silver: the cases with Silver's forms.
+add_test(NAME corpus_verdicts
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_verdicts.py
+          $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR}/corpus)
+add_test(NAME corpus_verdicts_silver
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_verdicts.py --silver
+          $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR}/corpus)
+set_tests_properties(corpus_verdicts_silver PROPERTIES LABELS silver)
+
 # The help entries (docs/help/): each verdict an entry quotes is on a line
 # that names the entry. help: the Stone and Bronze cases; help_silver: all,
 # and every entry has a case (a timeout has none it gives for certain).
@@ -511,11 +522,11 @@ set_tests_properties(summaries_runtime_selftest summaries_runtime_init_selftest 
 # analyse every case, for a group of commits:
 #   ctest -LE "silver|slow|heavy" -j8    per commit
 #   ctest -LE "silver|slow" -j8          per group of commits
-set_property(TEST corpus corpus_loans corpus_runtime corpus_reasons jobs_same_verdicts
+set_property(TEST corpus corpus_loans corpus_runtime corpus_reasons corpus_verdicts jobs_same_verdicts
   APPEND PROPERTY LABELS big)
 set_property(TEST corpus_constexpr corpus_analyzer summaries_runtime summaries_runtime_selftest
   summaries_runtime_init_selftest APPEND PROPERTY LABELS heavy)
-set_tests_properties(corpus corpus_loans corpus_runtime corpus_reasons jobs_same_verdicts
+set_tests_properties(corpus corpus_loans corpus_runtime corpus_reasons corpus_verdicts jobs_same_verdicts
   corpus_constexpr corpus_analyzer summaries_runtime summaries_runtime_selftest summaries_runtime_init_selftest
   corpus_silver corpus_esbmc flow_oracle flow_oracle_esbmc flow_oracle_selftest jobs_same_verdicts_all
   PROPERTIES RUN_SERIAL TRUE)

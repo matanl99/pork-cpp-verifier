@@ -36,7 +36,9 @@ The last line on stdout counts the functions per highest level
 (`pork: 5 functions: 4 stone, 1 bronze, 1 silver, 1 not-stone`).
 `--summary=no` leaves it out, and `--summary=units` also lists the classes
 and files whose functions all reached Stone. `--reasons-out=<file>` writes
-every reason per function as JSON ([reasons.md](reasons.md)).
+every reason per function as JSON ([reasons.md](reasons.md)), and
+`--verdicts-out=<file>` every verdict with its assumptions and their kinds
+(trusted, input/output, model bound, derived; [verdicts.md](verdicts.md)).
 
 Diagnostics and broken requirements go to stderr.
 

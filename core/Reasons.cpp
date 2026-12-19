@@ -75,28 +75,6 @@ const HelpRule kHelp[] = {
                      "|^expression of type std::(istreambuf_iterator|istream_iterator)<|has type [^ ]+ \\(.*std::fpos<"},
 };
 
-std::string jsonString(const std::string& s) {
-  std::string out = "\"";
-  for (unsigned char c : s) {
-    switch (c) {
-      case '"': out += "\\\""; break;
-      case '\\': out += "\\\\"; break;
-      case '\n': out += "\\n"; break;
-      case '\t': out += "\\t"; break;
-      case '\r': out += "\\r"; break;
-      default:
-        if (c < 0x20) {
-          static const char* hex = "0123456789abcdef";
-          out += "\\u00";
-          out += hex[c >> 4];
-          out += hex[c & 15];
-        } else {
-          out += static_cast<char>(c);
-        }
-    }
-  }
-  return out + "\"";
-}
 
 std::string place(const FunctionFacts& f) {
   return f.file + ":" + std::to_string(f.line) + ":" + std::to_string(f.column);
@@ -121,6 +99,29 @@ constexpr const char* kBetweenFunctions =
     "STN-55 aliasing in dispatching calls, STN-109 hidden writes, STN-89 kept owners)";
 
 }  // namespace
+
+std::string jsonString(const std::string& s) {
+  std::string out = "\"";
+  for (unsigned char c : s) {
+    switch (c) {
+      case '"': out += "\\\""; break;
+      case '\\': out += "\\\\"; break;
+      case '\n': out += "\\n"; break;
+      case '\t': out += "\\t"; break;
+      case '\r': out += "\\r"; break;
+      default:
+        if (c < 0x20) {
+          static const char* hex = "0123456789abcdef";
+          out += "\\u00";
+          out += hex[c >> 4];
+          out += hex[c & 15];
+        } else {
+          out += static_cast<char>(c);
+        }
+    }
+  }
+  return out + "\"";
+}
 
 std::string notSilverKind(const std::string& reason) {
   std::string_view r(reason);

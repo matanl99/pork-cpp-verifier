@@ -57,6 +57,9 @@ bool demotedByCallee(const std::string& reason);
 //    is not proved (relies on its postcondition, an interface, a comparator).
 std::string notSilverKind(const std::string& reason);
 
+// `s` as a JSON string, quotes included.
+std::string jsonString(const std::string& s);
+
 // The kinds in the order the summary counts them.
 std::vector<std::string> notSilverKinds();
 

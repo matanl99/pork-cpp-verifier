@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <sstream>
 #include <string_view>
 
 namespace pork {
@@ -273,6 +274,34 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
   for (const std::string& line : v.flow) out_ << "  flow: " << line << '\n';
   for (const std::string& line : v.flowOracle) out_ << "  flow oracle: " << line << '\n';
   if (!v.modelInputs.empty()) out_ << "  counterexample (scalar inputs in Silver's model):\n" << v.modelInputs;
+  if (json_ != nullptr) {
+    VerdictParts plain = verdictParts(v, f.requirements, Look{false, style_, true});
+    std::ostringstream loc;
+    where(loc, f.file, f.line, f.column);
+    std::string at = loc.str();
+    at = at.substr(0, at.size() - 2);  // without the ": " after the column
+    const char* level = plain.mark == Mark::silver   ? "silver"
+                        : plain.mark == Mark::bronze ? "bronze"
+                        : plain.mark == Mark::stone  ? "stone"
+                        : plain.mark == Mark::trusted ? "trusted"
+                                                      : "not-stone";
+    std::string rest = plain.rest.starts_with(": ") ? plain.rest.substr(2) : plain.rest;
+    *json_ << "{\"name\": " << jsonString(f.name) << ", \"loc\": " << jsonString(at) << ", \"level\": \"" << level
+           << "\", \"verdict\": " << jsonString(plain.word + plain.rest) << ", \"size_bound\": " << v.sizeBound
+           << ", \"no_answer\": " << (plain.unanswered ? "true" : "false") << ", \"assuming\": [";
+    const char* sep = "";
+    for (const std::string& a : fullAssumptions(v.assumptions)) {
+      *json_ << sep << "{\"text\": " << jsonString(a) << ", \"kind\": \"" << kindName(assumptionKind(a)) << "\"}";
+      sep = ", ";
+    }
+    *json_ << "], \"derived\": [";
+    sep = "";
+    for (const std::string& a : v.derived) {
+      *json_ << sep << jsonString(a);
+      sep = ", ";
+    }
+    *json_ << "]}\n";
+  }
 }
 
 void TextReport::strayRequirement(const StrayRequirement& s) {

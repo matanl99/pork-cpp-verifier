@@ -23,7 +23,7 @@ flowchart TD
     prove["CBMC or ESBMC<br/>proof of the generated C"]
   end
 
-  report["<b>Report</b><br/>verdict per function with reason and help entry<br/>summary; functions without an answer (stderr)<br/>every finding: --silver-findings=all<br/>JSON: --reasons-out"]
+  report["<b>Report</b><br/>verdict per function with reason and help entry<br/>summary; functions without an answer (stderr)<br/>every finding: --silver-findings=all<br/>JSON: --reasons-out, --verdicts-out"]
 
   inputs --> clang --> facts --> stone
   trust -.-> stone

@@ -81,3 +81,25 @@ TEST(Assumptions, FreeFunctionsKeepTheirNames) {
 }
 
 }  // namespace
+
+TEST(Assumptions, KindsSeparateTrustInputBoundAndDerived) {
+  using pork::AssumptionKind;
+  using pork::assumptionKind;
+  EXPECT_EQ(assumptionKind("std::vector::at"), AssumptionKind::trusted);
+  EXPECT_EQ(assumptionKind(withGroup("type std::basic_string", "std::string")), AssumptionKind::trusted);
+  EXPECT_EQ(assumptionKind("operator new"), AssumptionKind::trusted);
+  EXPECT_EQ(assumptionKind("std::chrono::day::operator unsigned int"), AssumptionKind::trusted);
+  EXPECT_EQ(assumptionKind("dispatch Sink::put"), AssumptionKind::trusted);
+  EXPECT_EQ(assumptionKind("std::format result unknown"), AssumptionKind::trusted);
+  EXPECT_EQ(assumptionKind("std::exchange; requires non-empty 'o.r_'"), AssumptionKind::trusted);
+  EXPECT_EQ(assumptionKind("input std::cin"), AssumptionKind::io);
+  EXPECT_EQ(assumptionKind("output std::ofstream"), AssumptionKind::io);
+  EXPECT_EQ(assumptionKind("filesystem: no race"), AssumptionKind::io);
+  EXPECT_EQ(assumptionKind("std::vector size <= 16"), AssumptionKind::bound);
+  EXPECT_EQ(assumptionKind("std::span size <= 16 for 'src'"), AssumptionKind::bound);
+  EXPECT_EQ(assumptionKind("const char* parameter a C string of size <= 16"), AssumptionKind::bound);
+  EXPECT_EQ(assumptionKind("std::span size <= PTRDIFF_MAX / element size"), AssumptionKind::derived);
+  EXPECT_EQ(assumptionKind("loop at line 128: 64 iterations"), AssumptionKind::derived);
+  EXPECT_EQ(assumptionKind("something new and odd"), AssumptionKind::unknown);
+  EXPECT_EQ(pork::kindName(AssumptionKind::bound), "bound");
+}

@@ -71,6 +71,9 @@ class TextReport : public IReport {
   // --silver-findings=all (SLV-145): every finding of a function that is not
   // silver on a line of its own under the verdict (`  finding: a.cpp:4: …`).
   void setAllFindings(bool on) { allFindings_ = on; }
+  // --verdicts-out (docs/verdicts.md): one JSON object per function on
+  // `json`, the verdict with every assumption and its kind.
+  void setVerdictsOut(std::ostream* json) { json_ = json; }
   // Sammanfattningen sist på out (--summary, standard på).
   void setSummary(bool on) { summary_ = on; }
   // The classes and files that are wholly Stone, before the last line
@@ -135,6 +138,7 @@ class TextReport : public IReport {
   unsigned ownReasons_ = 0;
   void commonReasons();
   bool fullAssumptions_ = false;
+  std::ostream* json_ = nullptr;
   bool hints_ = true;
   bool allFindings_ = false;
   std::string cwd_;

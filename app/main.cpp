@@ -24,6 +24,7 @@
 #include "TrustFile.hpp"
 
 #include <clang/Basic/Version.h>
+#include <fstream>
 #include <clang/Tooling/CommonOptionsParser.h>
 #include <llvm/Support/Program.h>
 #include <llvm/Support/CommandLine.h>
@@ -179,6 +180,11 @@ llvm::cl::opt<bool> flowOpt(
     llvm::cl::cat(category));
 llvm::cl::opt<bool> noWarnings(
     "no-warnings", llvm::cl::desc("Do not warn about statements and conditions without effect (BRZ-7)"),
+    llvm::cl::cat(category));
+llvm::cl::opt<std::string> verdictsOut(
+    "verdicts-out", llvm::cl::value_desc("file"),
+    llvm::cl::desc("Write each function's verdict with every assumption and its kind (trusted, io, bound, derived, "
+                   "unknown), one JSON object per line, to this file (docs/verdicts.md); the report does not change"),
     llvm::cl::cat(category));
 llvm::cl::opt<std::string> reasonsOut(
     "reasons-out", llvm::cl::value_desc("file"),
@@ -516,6 +522,15 @@ int main(int argc, const char** argv) {
     report.progress("files analysed, last " + report.displayPath(file), done, total);
   });
   report.setFullAssumptions(assumptionsOpt == "full");
+  std::ofstream verdictsFile;
+  if (!verdictsOut.empty()) {
+    verdictsFile.open(verdictsOut.getValue());
+    if (!verdictsFile) {
+      llvm::errs() << "error: --verdicts-out=" << verdictsOut << ": cannot open the file\n";
+      return pork::analysisFailed;
+    }
+    report.setVerdictsOut(&verdictsFile);
+  }
   report.setHints(hintsOpt == "yes");
   report.setAllFindings(silverFindingsOpt == "all");
   {

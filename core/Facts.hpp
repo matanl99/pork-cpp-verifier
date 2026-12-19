@@ -650,6 +650,10 @@ struct Verdict {
   // not supported): the checks of its code that are not done, as
   // `index (line 4)`, or `unknown` when there is no program to list them from.
   std::vector<std::string> unchecked{};
+  // Bounds the proof checks itself (`loop at line 9: 64 iterations`, a loop
+  // with a constant count from the code, SLV-81): not in `assumptions`,
+  // listed only by --verdicts-out.
+  std::set<std::string> derived{};
 
   static Verdict stone() { return {}; }
   static Verdict trust() { return {Kind::trusted, {}, {}}; }
