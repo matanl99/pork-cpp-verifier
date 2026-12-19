@@ -392,7 +392,9 @@ class Analysis {
             call(s, st.call, ctl);
             throwStates_.push_back(s);
             throwDecides_.push_back(std::move(thrown));
-            s.passed.insert(decides);
+            // In a noexcept function a throw ends the program (as a broken
+            // PORK_PRE): no later write depends on it not happening.
+            if (!g_.noThrow) s.passed.insert(decides);
           } else {
             call(s, st.call, ctl);
           }
@@ -565,6 +567,27 @@ class Analysis {
   // rounds of std::set. Any order reaches the same fixpoint.
   void postDominators() {
     const std::size_t n = g_.blocks.size();
+    // In a noexcept function a block from which every path ends in a throw
+    // ends the program (std::terminate): no branch to it is a condition
+    // for what follows, as a broken PORK_PRE is none (BRZ-2). The least
+    // fixpoint, so a loop that never ends is not such a block.
+    std::vector<char> dying(n, 0);
+    if (g_.noThrow)
+      for (bool changed = true; changed;) {
+        changed = false;
+        for (unsigned b = 0; b < n; ++b) {
+          if (dying[b] || b == g_.exit) continue;
+          const std::vector<unsigned>& ss = g_.blocks[b].succs;
+          if (std::ranges::all_of(ss, [&](unsigned x) { return dying[x] != 0; })) {
+            dying[b] = 1;
+            changed = true;
+          }
+        }
+      }
+    std::vector<std::vector<unsigned>> succsOf(n);
+    for (unsigned b = 0; b < n; ++b)
+      for (unsigned x : g_.blocks[b].succs)
+        if (dying[b] || !dying[x]) succsOf[b].push_back(x);
     const std::size_t words = (n + 63) / 64;
     using Bits = std::vector<std::uint64_t>;
     auto has = [](const Bits& v, std::size_t i) { return (v[i / 64] >> (i % 64)) & 1u; };
@@ -578,7 +601,7 @@ class Analysis {
     // Breadth first from the exit against the edges, then the rest.
     std::vector<std::vector<unsigned>> preds(n);
     for (unsigned b = 0; b < n; ++b)
-      for (unsigned s : g_.blocks[b].succs) preds[s].push_back(b);
+      for (unsigned s : succsOf[b]) preds[s].push_back(b);
     std::vector<unsigned> order;
     std::vector<char> queued(n, 0);
     if (g_.exit < n) {
@@ -598,7 +621,7 @@ class Analysis {
       changed = false;
       for (unsigned b : order) {
         if (b == g_.exit) continue;
-        const std::vector<unsigned>& succs = g_.blocks[b].succs;
+        const std::vector<unsigned>& succs = succsOf[b];
         if (succs.empty()) {
           std::fill(p.begin(), p.end(), 0);  // inga efterföljare (når inte utgången)
         } else {
@@ -614,9 +637,31 @@ class Analysis {
       }
     }
     cd_.assign(n, {});
+    // A block that ends the program still depends on the branches that
+    // lead there (BRZ-7: the condition of `if (c) throw` has the effect of
+    // ending it): each branch into such a region, and what that region's
+    // blocks depend on, in turn.
+    if (g_.noThrow) {
+      std::deque<unsigned> work;
+      for (unsigned a = 0; a < n; ++a)
+        if (!dying[a] && g_.blocks[a].succs.size() >= 2)
+          for (unsigned x : g_.blocks[a].succs)
+            if (dying[x] && cd_[x].insert(a).second) work.push_back(x);
+      for (unsigned a = 0; a < n; ++a)
+        if (dying[a] && g_.blocks[a].succs.size() >= 2)
+          for (unsigned x : g_.blocks[a].succs)
+            if (cd_[x].insert(a).second) work.push_back(x);
+      while (!work.empty()) {
+        unsigned b = work.front();
+        work.pop_front();
+        for (unsigned x : g_.blocks[b].succs)
+          for (unsigned a : std::set<unsigned>(cd_[b]))
+            if (cd_[x].insert(a).second) work.push_back(x);
+      }
+    }
     for (unsigned a = 0; a < n; ++a) {
-      if (g_.blocks[a].succs.size() < 2) continue;
-      for (unsigned s : g_.blocks[a].succs)
+      if (succsOf[a].size() < 2) continue;
+      for (unsigned s : succsOf[a])
         for (std::size_t w = 0; w < words; ++w)
           for (std::uint64_t bits = pdom[s][w]; bits != 0; bits &= bits - 1) {
             const unsigned b = static_cast<unsigned>(w * 64 + static_cast<std::size_t>(std::countr_zero(bits)));

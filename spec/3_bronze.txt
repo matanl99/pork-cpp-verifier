@@ -65,7 +65,10 @@ may throw (std::vector::at) is not such a call. Nor is a call of a noexcept
 function: an exception that would leave it ends the program instead
 (std::terminate, [except.spec]), as a broken PORK_PRE does; for the same
 reason a throw in a noexcept function, or a call in it that may throw, is
-no exit of it. A struct is written as a whole when each of
+no exit of it, and no condition for what follows: as with a broken PORK_PRE,
+nothing after it runs, so `if (c) throw ...; out = a;` in a noexcept
+function depends on a only (the condition still has the effect of ending
+the program, BRZ-7). A branch that is no throw keeps its condition. A struct is written as a whole when each of
 its fields is (recursively, the fields of its base classes included), so
 `out.x = a; out.y = a;` on every normal return leaves no dependency on the
 entry value of `out`; this does not hold for a union, a struct with a
