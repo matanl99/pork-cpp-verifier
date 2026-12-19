@@ -16,6 +16,7 @@
 #include "WindowsCondition.hpp"
 #include "ViewType.hpp"
 
+#include <clang/AST/DeclFriend.h>
 #include <clang/AST/ASTConsumer.h>
 #include <clang/AST/ODRHash.h>
 #include <clang/AST/ParentMapContext.h>
@@ -918,12 +919,28 @@ class Visitor : public DynamicRecursiveASTVisitor {
   }
 
   bool VisitFunctionDecl(FunctionDecl* fd) override {
+    // STN-214: the visitor does not enter implicit code; the operator==
+    // that a defaulted operator<=> declares is reached from it.
+    if (fd->isDefaulted() && !fd->isImplicit() && fd->getOverloadedOperator() == OO_Spaceship)
+      if (const auto* rd = dyn_cast<CXXRecordDecl>(fd->getLexicalDeclContext()))
+        for (Decl* d : rd->decls()) {
+          auto* eq = dyn_cast<FunctionDecl>(d);
+          if (const auto* f = dyn_cast<FriendDecl>(d)) eq = dyn_cast_or_null<FunctionDecl>(f->getFriendDecl());
+          if (eq != nullptr && eq != fd && eq->isImplicit() && eq->isDefaulted() &&
+              eq->getOverloadedOperator() == OO_EqualEqual)
+            VisitFunctionDecl(eq);
+        }
     if (fd->doesThisDeclarationHaveABody())
       for (const CallExpr* c : allRequirements(*fd)) owned_.insert(c);
     // BRZ-6: placeringen går att pröva på ett mallmönster, också om mallen
     // aldrig instansieras (flödet väntar på instanserna).
     if (fd->doesThisDeclarationHaveABody() && fd->isTemplated()) misplacedInPattern(*fd);
-    if (!fd->doesThisDeclarationHaveABody() || fd->isImplicit()) return true;
+    // STN-214: the operator== that a defaulted operator<=> declares
+    // ([class.compare.default]/5) is implicit, but has the body of a
+    // written `bool operator==(const T&) const = default;` once used.
+    const bool defaultedEquality =
+        fd->isImplicit() && fd->isDefaulted() && fd->getOverloadedOperator() == OO_EqualEqual;
+    if (!fd->doesThisDeclarationHaveABody() || (fd->isImplicit() && !defaultedEquality)) return true;
     if (fd->isTemplated()) return true;  // mönstret: bara instanserna rapporteras
     if (isContractHelper(*fd)) return true;  // kontraktens hjälpfunktioner
 

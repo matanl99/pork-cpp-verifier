@@ -4164,6 +4164,15 @@ decrements`): the analyses read it as code. A read in it is checked as a
 read (an uninitialized local stays rejected). In a template, a form that
 depends on the template arguments is checked in each instantiation.
 
+STN-214  The operator== of a defaulted operator<=>  [allows]
+A defaulted operator<=> declares a defaulted operator== as well
+([class.compare.default]/5), which the compiler defines where it is used.
+It shall be checked as the function `bool operator==(const T&) const =
+default;` written out: compared member by member with their operator==, and
+reported with its own verdict at the operator<=>. A member whose
+operator== is not stone makes it not stone, and a caller with it. An
+operator== that is never used has no definition and is not reported.
+
 STN-170  Formatted output  [allows]
 std::format, std::print and std::println are trusted (STN-24, the built-in
 trust list) when the call has this form, and rejected otherwise with a
