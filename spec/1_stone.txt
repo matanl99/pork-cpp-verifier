@@ -3958,7 +3958,10 @@ with get() or wait() right away (`which lends the task what it borrows:
 ...`). The future holds x as an exclusive loan until get() returns or the
 future ends, as STN-205 and STN-206 do: the function uses nothing that may
 reach x (`uses 'a' while the task of 'f' may write 'a'`), so a second task
-with std::ref(x) is rejected too.
+with std::ref(x) is rejected too. For a field, x is reached by every use of
+this, also an implicit one: a field or a method of *this (`uses '*this'
+while the task of 'f' may write '*this.n'`); the same for the loans of
+STN-205 and STN-206.
 The task's function gets each argument as a parameter of its own, inside
 std, where the aliasing rule at a call (G3) does not look. So, for a
 std::async call and a std::jthread (STN-206) alike, a loan to write shall

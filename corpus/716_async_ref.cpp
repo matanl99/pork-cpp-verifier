@@ -153,10 +153,56 @@ int ref_elsewhere() {
   return r.get();
 }
 
+// A field lent from a method: *this is used, through a field or a method,
+// also implicitly, only after get().
+struct Tally {
+  int n = 0;
+
+  // rules: STN-208
+  // expect: stone
+  int peek() const { return n; }
+
+  // rules: STN-208
+  // expect: stone: assuming
+  int bump_then_read() {
+    auto f = std::async(std::launch::async, bump, std::ref(n));
+    f.get();
+    return peek() + n;
+  }
+
+  // rules: STN-208
+  // expect: not-stone: uses '*this' while the task of 'f' may write '*this.n' (STN-208)
+  int read_field() {
+    auto f = std::async(std::launch::async, bump, std::ref(n));
+    int x = n;
+    f.get();
+    return x;
+  }
+
+  // rules: STN-208
+  // expect: not-stone: uses '*this' while the task of 'f' may write '*this.n' (STN-208)
+  int read_by_method() {
+    auto f = std::async(std::launch::async, bump, std::ref(n));
+    int x = peek();
+    f.get();
+    return x;
+  }
+
+  // rules: STN-208, STN-206
+  // expect: not-stone: uses '*this' while the task of 't' may write '*this.n' (STN-206)
+  int read_beside_thread() {
+    std::jthread t(bump, std::ref(n));
+    return this->n;
+  }
+};
+
 #ifdef PORK_RUN
 #include <pork/run.hpp>
 PORK_RUN_CASES({"bump_and_get", [] { return bump_and_get() == 1 ? 0 : 1; }},
                {"bump_in_block", [] { return bump_in_block() == 1 ? 0 : 1; }},
                {"two_objects", [] { return two_objects() == 3 ? 0 : 1; }},
-               {"fill_vector", [] { return fill_vector() == 8 ? 0 : 1; }})
+               {"fill_vector", [] { return fill_vector() == 8 ? 0 : 1; }},
+               {"write_while_task", [] { return write_while_task() >= 0 ? 0 : 1; }},
+               {"Tally::bump_then_read", [] { Tally t; return t.bump_then_read() == 2 ? 0 : 1; }},
+               {"Tally::read_field", [] { Tally t; return t.read_field() >= 0 ? 0 : 1; }})
 #endif

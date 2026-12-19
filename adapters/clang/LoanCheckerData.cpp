@@ -448,6 +448,8 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
     futureUse(*d, s);
     futureWrites(*d, s);  // STN-205
   }
+  // A field through this, also implicit (`n`, `peek()`): a use of *this.
+  if (const auto* t = dyn_cast<CXXThisExpr>(st)) futureWrites(*t, s);
   // STN-206: join() ends a std::jthread's loans as get() a future's.
   if (const auto* mc = dyn_cast<CXXMemberCallExpr>(st);
       mc != nullptr && mc->getMethodDecl() != nullptr &&

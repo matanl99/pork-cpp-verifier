@@ -1069,9 +1069,18 @@ std::vector<PlaceRef> LoanChecker::asyncLoans(const std::vector<const Expr*>& ar
 // function neither reads nor writes it: a use of the variable that holds it,
 // other than to make a part for std::async, races with the task. The loan
 // model does not tell elements apart: any use of the array counts.
-void LoanChecker::futureWrites(const DeclRefExpr& d, const State& s) {
+void LoanChecker::futureWrites(const Expr& d, const State& s) {
+  if (!checking_ || error_) return;
+  // A variable, or this (a field or a method of *this, also implicit).
+  const VarDecl* var = nullptr;
+  if (const auto* dr = dyn_cast<DeclRefExpr>(&d)) {
+    var = dyn_cast<VarDecl>(dr->getDecl());
+    if (var == nullptr) return;
+  } else if (!isa<CXXThisExpr>(d)) {
+    return;
+  }
   // A future is only waited for (futureUse): get() ends its loans.
-  if (!checking_ || error_ || !isa<VarDecl>(d.getDecl()) || futureLocal(cast<VarDecl>(d.getDecl()))) return;
+  if (var != nullptr && futureLocal(var)) return;
   ASTContext& ctx = fd_.getASTContext();
   // A part made for std::async: Stone checks that the parts are disjoint.
   for (const Stmt* e = &d;;) {
@@ -1103,8 +1112,9 @@ void LoanChecker::futureWrites(const DeclRefExpr& d, const State& s) {
         return;
   // The variable itself, and what it borrows (a span, a lambda, an object
   // that holds a view of the array).
-  std::vector<PlaceRef> used = places(&d, s);
-  if (auto held = s.find(cast<VarDecl>(d.getDecl())); held != s.end())
+  // this is a pointer: what it points to, *this.
+  std::vector<PlaceRef> used = var != nullptr ? places(&d, s) : values(&d, s);
+  if (auto held = var != nullptr ? s.find(var) : s.end(); held != s.end())
     for (int id : held->second) used.push_back(PlaceRef{loans_[id].place});
   for (const auto& [v, ids] : s) {
     if (!futureLocal(v)) continue;

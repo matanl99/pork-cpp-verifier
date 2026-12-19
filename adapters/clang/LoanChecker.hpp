@@ -256,7 +256,7 @@ class LoanChecker {
   std::vector<PlaceRef> callResult(const CallExpr* c, const State& s);
   // STN-192: a local std::future that holds loans of its task.
   std::vector<PlaceRef> asyncLoans(const std::vector<const Expr*>& args, const State& s);
-  void futureWrites(const DeclRefExpr& d, const State& s);
+  void futureWrites(const Expr& d, const State& s);
   std::set<const VarDecl*> refFutures_;  // STN-208: futures whose task got a std::ref
   static const CallExpr* asyncInit(const Expr* init);
   static bool futureLocal(const VarDecl* vd);
