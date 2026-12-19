@@ -1433,6 +1433,14 @@ Reason Checker::functionPointerLocal(const VarDecl& vd) {
     if (pt->isReferenceType()) return shown + " (STN-203: a function pointer with a reference parameter)";
     if (auto w = types_.whyNotValue(pt)) return shown + *w + " (STN-203: a parameter type)";
   }
+  // STN-234: a parameter of a function with external linkage: its targets
+  // are not known; each caller pork sees gives a Stone function that does
+  // not throw (callArgument), and the function requires it.
+  if (openFunctionPointer(vd)) {
+    if (auto bad = openPointerProblem(vd)) return shown + ": " + *bad + " (STN-234)";
+    openPointers_.insert(&vd);
+    return std::nullopt;
+  }
   auto targets = pointerTargets(vd);
   if (!targets) return shown + ": " + targets.error() + (param ? " (STN-223)" : " (STN-203)");
   for (const FunctionDecl* f : *targets)
@@ -2227,6 +2235,33 @@ bool Checker::functionPointerParameterAt(const FunctionDecl& callee, unsigned i)
   return p.getType()->isFunctionPointerType() && localFunctionPointer(p) && pointerTargets(p).has_value();
 }
 
+// STN-234: target is given to an open function pointer parameter (`what`
+// names it): Classify requires that it does not throw.
+void Checker::noThrowCall(const FunctionDecl& target, const std::string& what) {
+  if (effects_ == nullptr) return;
+  std::string u = usrOf(target);
+  if (u.empty()) return;
+  effects_->noThrowCalls.push_back({u, 0, "gives '" + displayName(target) + "' to " + what});
+}
+
+// STN-234: a call through an open function pointer parameter. Its target
+// is a Stone function with only value parameters that does not throw: it
+// reads its arguments and changes nothing the caller reaches, but it is
+// code pork does not see, as a call through a port (STN-203).
+Reason Checker::openPointerCall(const CallExpr& c, const VarDecl& p, bool effectHere) {
+  for (const Expr* a : c.arguments()) {
+    markRead(a);
+    if (auto r = expr(a)) return r;
+  }
+  std::vector<Use> uses;
+  for (const Expr* a : c.arguments()) uses.push_back({a, Mode::value});
+  if (auto r = checkUses(uses, effectHere, "'" + p.getNameAsString() + "'", nullptr)) return r;
+  if (!effectHere)
+    return "side effect inside expression: call to '" + p.getNameAsString() +
+           "' (a function pointer parameter, STN-234) reaches a port" + oneCallSuffix();
+  return std::nullopt;
+}
+
 Reason Checker::callArgument(const CallParts& c, unsigned i) {
   const Expr* argument = c.args[i];
   cStringArgument(*c.callee, i, argument);
@@ -2300,11 +2335,30 @@ Reason Checker::callArgument(const CallParts& c, unsigned i) {
   // it before it returns: each of its targets is called there, and each is
   // a callee since the declaration (functionPointerLocal). Its signature
   // has only value types, so no call changes the elements (STN-189).
+  const ParmVarDecl* open = inSystemHeader(*c.callee) ? nullptr : openParameterAt(*c.callee, i);  // STN-234
+  auto openText = [&] {
+    return "'" + open->getNameAsString() + "' of '" + displayName(*c.callee) + "'";
+  };
   if (const VarDecl* p = pointerValueOf(argument); p != nullptr && named == nullptr) {
     auto it = functionPointers_.find(p);
-    if (it == functionPointers_.end()) return "'" + p->getNameAsString() + "' is not a function pointer of the STN-203 form";
-    if (!inSystemHeader(*c.callee)) {
+    // STN-234: an open parameter passed on: to another open parameter or
+    // to a std function that calls it before it returns.
+    if (openPointers_.contains(p)) {
+      if (!inSystemHeader(*c.callee)) {
+        if (open != nullptr) return std::nullopt;
+        return "passes '" + p->getNameAsString() + "', whose targets are not known, to '" + displayName(*c.callee) +
+               "', which assumes it knows them (STN-234)";
+      }
+    } else if (it == functionPointers_.end()) {
+      return "'" + p->getNameAsString() + "' is not a function pointer of the STN-203 form";
+    } else if (!inSystemHeader(*c.callee)) {
       if (functionPointerParameterAt(*c.callee, i)) return std::nullopt;  // STN-223
+      // STN-234: each target is given to a parameter that requires a Stone
+      // function that does not throw.
+      if (open != nullptr) {
+        for (const FunctionDecl* t : it->second) noThrowCall(*t, openText());
+        return std::nullopt;
+      }
       return std::string("function pointer as an argument of a user function");
     }
     if (auto r = callsNow(*c.callee)) return r;
@@ -2318,6 +2372,13 @@ Reason Checker::callArgument(const CallParts& c, unsigned i) {
       // STN-223: to a function pointer parameter of a function defined in
       // the unit, whose targets this call gives; that function calls it.
       if (functionPointerParameterAt(*c.callee, i)) return recordCallee(*named);
+      if (open != nullptr) {  // STN-234
+        if (inSystemHeader(*named))
+          return "gives '" + displayName(*named) + "', a function of the standard library, to " + openText() +
+                 ", which requires a Stone function (STN-234)";
+        noThrowCall(*named, openText());
+        return recordCallee(*named);
+      }
       return std::string("function name as an argument of a user function");
     }
     if (auto r = callsNow(*c.callee)) return r;
@@ -2341,6 +2402,11 @@ Reason Checker::callArgument(const CallParts& c, unsigned i) {
                                                 "' with arguments Stone does not see"});
     return recordCallee(*named);
   }
+  // STN-234: null, a lambda or any other pointer gives the parameter a
+  // target pork does not know.
+  if (open != nullptr)
+    return "gives something other than the name of a function or a function pointer of the STN-203 form to " +
+           openText() + " (STN-234)";
   // STN-199: a function object converted to std::function: a value type
   // (it borrows nothing) whose call operators are const and not templates;
   // they are callees here. Another std::function (of another signature)

@@ -1097,12 +1097,15 @@ Reason cfgAccounting(const FunctionDecl& fd, const std::map<std::string, Callee>
       // STN-203: through a local function pointer: one of the functions it
       // may hold runs.
       if (f == nullptr)
-        if (const VarDecl* p = pointerCalleeOf(*c))
+        if (const VarDecl* p = pointerCalleeOf(*c)) {
+          // STN-234: a target the function requires to be Stone and not throw.
+          if (openFunctionPointer(*p)) return std::nullopt;
           if (auto targets = pointerTargets(*p)) {
             for (const FunctionDecl* t : *targets)
               if (auto r = runs(t)) return r;
             return std::nullopt;
           }
+        }
       if (f == nullptr && !isa<CXXPseudoDestructorExpr>(c->getCallee()->IgnoreParens()))
         return std::string("G1: call through a function pointer or member pointer (control-flow graph): "
                            "the code that runs is not known");
@@ -1969,6 +1972,7 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
       cStrings->cStringParams = std::move(effects.cStringParams);
       cStrings->cStringCalls = std::move(effects.cStringCalls);
       cStrings->cStringForwards = std::move(effects.cStringForwards);
+      cStrings->noThrowCalls = std::move(effects.noThrowCalls);
       cStrings->callableOrder = std::move(effects.callableOrder);
       cStrings->objectUses = objectUses(fd);
       if (cdtorClass != nullptr && !cdtorUse.handedTo.empty()) {

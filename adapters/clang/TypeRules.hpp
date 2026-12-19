@@ -1436,6 +1436,7 @@ class TypeRules {
       // functions the unit's calls give it (FunctionPointer.hpp); its
       // signature is checked with the body (Checker::functionPointerLocal).
       if (pointee->isFunctionType() && localFunctionPointer(p)) {
+        if (openFunctionPointer(p)) return std::nullopt;  // STN-234: Checker::functionPointerLocal
         auto targets = pointerTargets(p);
         if (!targets) return head + ": " + targets.error() + " (STN-223)";
         return std::nullopt;

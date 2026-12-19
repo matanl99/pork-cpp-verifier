@@ -1,6 +1,7 @@
 #include "QueuePorts.hpp"
 #include "StdFunction.hpp"
 #include "ClangFactsSource.hpp"
+#include "FunctionPointer.hpp"
 #include "Lookup.hpp"
 #include "CompositionRoot.hpp"
 #include "Crtp.hpp"
@@ -1142,6 +1143,12 @@ class Visitor : public DynamicRecursiveASTVisitor {
                                    "' after the call: a message of the queue port '" + q->getQualifiedNameAsString() +
                                    "' is valid only during the call (STN-207)";
       if (!f.local) f.requirements = loanContext_.requirements(*fd);
+      // STN-234: what the callers give a function pointer parameter whose
+      // targets are not known.
+      if (!f.local)
+        for (const ParmVarDecl* p : fd->parameters())
+          if (p->getType()->isFunctionPointerType() && openFunctionPointer(*p))
+            f.requirements.push_back("'" + p->getNameAsString() + "' is a Stone function that does not throw");
       if (!f.local) f.keptOwners = loanContext_.keptOwnerParams(*fd);
       if (!f.local) f.unrequiredParams = loanContext_.unrequiredParams(*fd);
       // STN-62, over units: the summary for callers in other units; only of

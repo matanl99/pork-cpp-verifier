@@ -866,6 +866,9 @@ Text Translator::call(const CallExpr& c) {
     if (pi >= callee->getNumParams()) return fail("variadic call");
     QualType pt = callee->getParamDecl(pi)->getType();
     const FunctionDecl* def = callee->getDefinition();
+    if (const ParmVarDecl* open = pt->isFunctionPointerType() ? openParameterAt(*callee, pi) : nullptr)
+      return fail("'" + open->getNameAsString() + "' of '" + displayName(*callee) +
+                  "' is a function pointer parameter whose targets are not known (STN-234)");
     if (pt->isFunctionPointerType() && def != nullptr && localFunctionPointer(*def->getParamDecl(pi))) {
       TRY(a, functionPointerArgument(*def->getParamDecl(pi), c.getArg(i)));  // SLV-173
       add(a);

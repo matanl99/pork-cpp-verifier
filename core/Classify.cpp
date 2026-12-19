@@ -401,6 +401,32 @@ static Reason mixedOrientation(const FactsMap& facts, const FunctionFacts& f) {
   return std::nullopt;
 }
 
+// STN-234: whether the function usr may throw, at any depth: a throw of
+// its own or of a function it calls (a callee whose name is "throws T"), or
+// a dispatching call. Why, or nullopt.
+Reason throwsAt(const FactsMap& facts, const std::string& usr) {
+  std::set<std::string> seen;
+  std::vector<std::string> todo{usr};
+  while (!todo.empty()) {
+    std::string u = todo.back();
+    todo.pop_back();
+    if (!seen.insert(u).second) continue;
+    auto f = facts.find(u);
+    if (f == facts.end()) {
+      if (u == usr) return std::string("it has no definition in the analysed sources");
+      continue;
+    }
+    for (const auto& [cu, c] : f->second.callees) {
+      if (c.qualifiedName.starts_with("throws "))
+        return "'" + f->second.name + "' " + c.qualifiedName;
+      // an implementation pork does not follow here may throw
+      if (cu.starts_with(kDispatchPrefix)) return "'" + f->second.name + "' dispatches to '" + c.name + "'";
+      if (facts.contains(cu)) todo.push_back(cu);
+    }
+  }
+  return std::nullopt;
+}
+
 // Steg 1: degradera Stone-funktioner som anropar något som inte håller. Ett
 // dispatchande anrop håller bara om varje känd implementation håller; okända
 // (utanför källorna) är ett antagande.
@@ -681,6 +707,15 @@ std::map<std::string, Verdict> classify(const FactsMap& facts, const TrustList& 
         v[usr] = Verdict::notStone(cc.what + " must be a C string whose source Stone knows (a literal, c_str(), ...; STN-170)");
         break;
       }
+    // STN-234: a function given to a function pointer parameter whose
+    // targets are not known shall not throw, at any depth.
+    if (v.at(usr).kind == Kind::stone)
+      for (const FunctionFacts::OutCall& nc : f.noThrowCalls)
+        if (Reason r = throwsAt(facts, nc.usr)) {
+          v[usr] = Verdict::notStone(nc.what + ", which requires a Stone function that does not throw; " + *r +
+                                     " (STN-234)");
+          break;
+        }
     // STN-115 across units.
     if (v.at(usr).kind == Kind::stone && !f.cdtorCalls.empty())
       if (Reason r = objectUnderConstruction(facts, f)) v[usr] = Verdict::notStone(*r);

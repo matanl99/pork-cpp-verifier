@@ -46,9 +46,9 @@ bool counted(int x) {
 // expect: not-stone: calls non-stone 'counted'
 long count_counted(const std::vector<int>& v) { return std::count_if(v.begin(), v.end(), counted); }
 
-// An indirect call.
-// rules: STN-79
-// expect: not-stone: parameter 'f' has type bool (*)(int)
+// A function pointer parameter handed to a std function that calls it.
+// rules: STN-79, STN-234
+// expect: stone: requires 'f' is a Stone function that does not throw
 long count_with(const std::vector<int>& v, bool (*f)(int)) { return std::count_if(v.begin(), v.end(), f); }
 
 // STN-223: static, so the calls in this unit are all its calls, and they

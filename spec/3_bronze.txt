@@ -243,6 +243,9 @@ pointer that no call reads has no effect (BRZ-7), as for any other local.
 A function pointer parameter of STN-223 is such a pointer: an input of the
 function, and a call through it depends on it (`return op(x);`: the
 result depends on op and x). A function pointer argument writes nothing.
+A function pointer parameter of STN-234, whose targets are not known, has
+no flow: the function is not Bronze (`parameter 'op' is a function pointer
+whose targets are not known`).
 A pointer that is not of that form keeps `not computed: call through a
 pointer or a lambda`.
 

@@ -531,6 +531,10 @@ struct FunctionFacts {
     bool operator==(const CStringForward&) const = default;
   };
   std::vector<CStringForward> cStringForwards;
+  // STN-234: the functions this one gives to a function pointer parameter
+  // whose targets are not known (`usr`; `what` begins the reason). Each shall
+  // not throw, at any depth.
+  std::vector<OutCall> noThrowCalls;
   // STN-115 across units. objectUses: for each parameter (index;
   // kThisObject = the object of a member function) what the function does
   // with the object it gets there, should that be an object under

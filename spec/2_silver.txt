@@ -2797,6 +2797,9 @@ precondition the function's own arguments may break is a finding there,
 not only in the caller that passes it. A call gives the index of the
 function it names; a local pointer or a parameter passed on gives the
 index of its own target, mapped to the callee's list.
+A function pointer parameter of STN-234, whose targets are not known, is
+not translated: neither the function nor a caller that gives it a function
+is Silver.
 
 SLV-174  A local std::function with the targets the function gives it
 A local std::function (not static, not a reference) whose values are all

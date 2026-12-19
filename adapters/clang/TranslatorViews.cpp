@@ -1062,6 +1062,11 @@ Text Translator::lambdaCall(const CXXMethodDecl& op, const LambdaExpr& le, const
 
 // Ett argument till en lambda/funktion: adress för T&, annars värdet.
 Text Translator::argument(const FunctionDecl& callee, unsigned i, const Expr* arg) {
+  if (const ParmVarDecl* open = i < callee.getNumParams() && callee.getParamDecl(i)->getType()->isFunctionPointerType()
+                                    ? openParameterAt(callee, i)
+                                    : nullptr)
+    return fail("'" + open->getNameAsString() + "' of '" + displayName(callee) +
+                "' is a function pointer parameter whose targets are not known (STN-234)");
   // SLV-173: to a function pointer parameter (STN-223): the index of the
   // target among the parameter's targets.
   if (const FunctionDecl* def = callee.getDefinition(); def != nullptr && i < def->getNumParams() &&

@@ -384,6 +384,7 @@ class Checker {
     std::map<unsigned, std::string> cStringParams;
     std::vector<FunctionFacts::OutCall> cStringCalls;
     std::vector<FunctionFacts::CStringForward> cStringForwards;
+    std::vector<FunctionFacts::OutCall> noThrowCalls;  // STN-234
     std::map<std::string, std::string> callableOrder;  // STN-201
   };
   void recordEffects(Effects* e) { effects_ = e; }
@@ -899,6 +900,8 @@ class Checker {
   bool returnsCallable(const FunctionDecl& callee, QualType t) const;
   bool discardedCall(const Expr* call) const;
   bool returnsFunctionArgument(const Expr* e) const;
+  void noThrowCall(const FunctionDecl& target, const std::string& what);  // STN-234
+  Reason openPointerCall(const CallExpr& c, const VarDecl& p, bool effectHere);  // STN-234
   bool functionPointerParameterAt(const FunctionDecl& callee, unsigned i) const;  // STN-223  // STN-79, STN-203
   Reason lambdaCall(const CXXMethodDecl& op, const LambdaExpr& le, const std::vector<const Expr*>& args,
                     bool effectHere, const std::string& what);
@@ -1079,6 +1082,8 @@ class Checker {
   bool returnedFunction(const Expr* conv, const LambdaExpr& le, bool readOnly = true);
   // STN-203: local function pointers and the functions they may hold.
   std::map<const VarDecl*, std::vector<const FunctionDecl*>> functionPointers_;
+  // STN-234: function pointer parameters whose targets are not known.
+  std::set<const VarDecl*> openPointers_;
 
   // lokala lambdor
   std::set<const Expr*> lambdaArgs_;

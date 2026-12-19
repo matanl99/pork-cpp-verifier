@@ -58,6 +58,27 @@ inline bool localFunctionPointer(const clang::VarDecl& v) {
   return true;
 }
 
+// STN-234: a function pointer parameter of a free function (not a member,
+// not a template) with external linkage: another file may call it, so its
+// targets are not known. The function requires that each is a Stone
+// function that does not throw; every call pork sees is checked for it.
+inline bool openFunctionPointer(const clang::VarDecl& v) {
+  using namespace clang;
+  const auto* p = dyn_cast<ParmVarDecl>(&v);
+  if (p == nullptr || !localFunctionPointer(v)) return false;
+  const auto* fn = dyn_cast_or_null<FunctionDecl>(p->getParentFunctionOrMethod());
+  return fn != nullptr && fn->isExternallyVisible();
+}
+
+// STN-234: parameter i of callee (any declaration of it) is an open
+// function pointer parameter.
+inline const clang::ParmVarDecl* openParameterAt(const clang::FunctionDecl& callee, unsigned i) {
+  const clang::FunctionDecl* d = callee.getDefinition() != nullptr ? callee.getDefinition() : &callee;
+  if (i >= d->getNumParams()) return nullptr;
+  const clang::ParmVarDecl* p = d->getParamDecl(i);
+  return p->getType()->isFunctionPointerType() && openFunctionPointer(*p) ? p : nullptr;
+}
+
 // STN-223: every body in the unit, for the calls of a function.
 inline void forEachBody(const clang::DeclContext& dc, const std::function<void(const clang::Stmt*)>& f) {
   using namespace clang;
@@ -115,6 +136,10 @@ inline const clang::VarDecl* pointerValueOf(const clang::Expr* e) {
   const auto* v = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
   return v != nullptr && localFunctionPointer(*v) ? v : nullptr;
 }
+
+inline std::optional<std::string> pointerUseProblem(
+    const clang::VarDecl& v, const clang::Stmt& bodyStmt,
+    const std::function<std::optional<std::string>(const clang::Expr*)>& add);
 
 // The targets of a local function pointer of the STN-203 form, in the order
 // they are named, or why it is not of that form.
@@ -229,6 +254,21 @@ inline std::expected<std::vector<const clang::FunctionDecl*>, std::string> point
     if (v.getInit() == nullptr) return std::unexpected(name + " is not initialized");
     if (auto r = add(v.getInit())) return std::unexpected(*r);
   }
+  if (auto bad = pointerUseProblem(v, *body, add)) return std::unexpected(*bad);
+  return targets;
+}
+
+// STN-203, STN-223, STN-234: how the pointer v is used in body: called,
+// assigned the name of a function (`add` takes the right-hand side), passed
+// to a function of the program whose parameter is of this form or to a std
+// function, or named by PORK_DEPENDS. Why not, or nullopt.
+inline std::optional<std::string> pointerUseProblem(
+    const clang::VarDecl& v, const clang::Stmt& bodyStmt,
+    const std::function<std::optional<std::string>(const clang::Expr*)>& add) {
+  using namespace clang;
+  std::string name = "'" + v.getNameAsString() + "'";
+  const Stmt* body = &bodyStmt;
+  const SourceManager& sm = v.getASTContext().getSourceManager();
   ParentMap pm(const_cast<Stmt*>(body));
   auto parentOf = [&](const Stmt* s) -> const Stmt* { return pm.getParentIgnoreParens(const_cast<Stmt*>(s)); };
   std::optional<std::string> bad;
@@ -273,11 +313,16 @@ inline std::expected<std::vector<const clang::FunctionDecl*>, std::string> point
               return;
         // STN-223: an argument of a function of the unit whose parameter is
         // of this form: its targets include these (pointerTargets there).
+        // STN-234: or of a function with external linkage, defined here or
+        // not, whose parameter's targets are not known: the caller's check
+        // (Checker::callArgument) requires each to be Stone and not throw.
         if (const auto* c = dyn_cast_or_null<CallExpr>(q); c != nullptr && c->getCallee()->IgnoreParens() != rv)
-          if (const FunctionDecl* f = c->getDirectCallee(); f != nullptr && f->getDefinition() != nullptr)
+          if (const FunctionDecl* f = c->getDirectCallee();
+              f != nullptr && !sm.isInSystemHeader(sm.getExpansionLoc(f->getLocation())))
             for (unsigned k = 0; k < c->getNumArgs() && k < f->getNumParams(); ++k)
               if (c->getArg(k)->IgnoreParens() == rv &&
-                  localFunctionPointer(*f->getDefinition()->getParamDecl(k)))
+                  ((f->getDefinition() != nullptr && localFunctionPointer(*f->getDefinition()->getParamDecl(k))) ||
+                   openParameterAt(*f, k) != nullptr))
                 return;
         // `std::transform(b, e, o, p)`: an argument of a std function, which
         // gets a copy with the same targets. Whether that function may
@@ -294,8 +339,21 @@ inline std::expected<std::vector<const clang::FunctionDecl*>, std::string> point
     for (const Stmt* k : s->children()) visit(k);
   };
   visit(body);
-  if (bad) return std::unexpected(*bad);
-  return targets;
+  return bad;
+}
+
+// STN-234: why the uses of an open function pointer parameter are not of the
+// form (called, passed on, never assigned), or nullopt.
+inline std::optional<std::string> openPointerProblem(const clang::VarDecl& v) {
+  using namespace clang;
+  const auto* fn = dyn_cast_or_null<FunctionDecl>(v.getParentFunctionOrMethod());
+  const Stmt* body = fn != nullptr ? fn->getBody() : nullptr;
+  if (body == nullptr) return "'" + v.getNameAsString() + "' is not in a function body";
+  if (v.getType().isVolatileQualified()) return "'" + v.getNameAsString() + "' is volatile";
+  return pointerUseProblem(v, *body, [&](const Expr*) -> std::optional<std::string> {
+    return "'" + v.getNameAsString() + "' is assigned in '" + fn->getNameAsString() +
+           "', whose callers give it the function (make it a local: `auto f = " + v.getNameAsString() + ";`)";
+  });
 }
 
 }  // namespace pork

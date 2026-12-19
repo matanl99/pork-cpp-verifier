@@ -38,8 +38,10 @@ int is_even(unsigned n) { return n == 0 ? 1 : is_odd(n - 1); }
 // expect: stone
 int is_odd(unsigned n) { return n == 0 ? 0 : is_even(n - 1); }
 
-// rules: STN-12
-// expect: not-stone: parameter 'f' has type int (*)(int)
+// A function pointer parameter of a function with external linkage: its
+// callers give it a Stone function that does not throw.
+// rules: STN-12, STN-234
+// expect: stone: requires 'f' is a Stone function that does not throw
 int apply(int (*f)(int), int a) { return f(a); }
 
 // rules: STN-30

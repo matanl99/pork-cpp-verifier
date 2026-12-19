@@ -161,6 +161,8 @@ std::expected<CFunction, std::string> Translator::run() {
     // target among the functions the unit's calls give it (SLV-160), any of
     // them: the function has internal linkage (STN-223), so those are all.
     if (t->isFunctionPointerType() && localFunctionPointer(*p)) {
+      if (openFunctionPointer(*p))  // STN-234
+        return fail("function pointer parameter '" + name + "' whose targets are not known (STN-234)");
       auto targets = pointerTargets(*p);
       if (!targets) return fail("function pointer parameter '" + name + "': " + targets.error());
       fnPointers_[p] = *targets;

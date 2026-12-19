@@ -1,5 +1,6 @@
 // Checker's rules for expressions, this, uninitialized values, casts, statics, narrow std contracts.
 #include "Checker.hpp"
+#include "FunctionPointer.hpp"
 #include "StdFunction.hpp"
 #include "Lookup.hpp"
 #include "JoinLoop.hpp"
@@ -784,6 +785,10 @@ Reason Checker::expr(const Expr* e) {
                                                 inSystemHeader(*bc->getDirectCallee()))
       if (auto r = punTypes(bc->getType(), bc->getArg(0)->getType(), "std::bit_cast")) return r;
     if (auto r = viewArguments(e)) return r;
+    // STN-234: through a function pointer parameter whose targets are not known.
+    if (const auto* c = dyn_cast<CallExpr>(e); c != nullptr && c->getStmtClass() == Stmt::CallExprClass)
+      if (const VarDecl* p = pointerCalleeOf(*c); p != nullptr && openPointers_.contains(p))
+        return openPointerCall(*c, *p, effectHere);
     auto parts = callParts(e);
     if (!parts) return parts.error();
     return callWith(*parts, effectHere);

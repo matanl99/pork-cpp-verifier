@@ -130,11 +130,12 @@ int apply(Op op, int x) { return op(x); }
 // expect: stone
 int both(int x) { return apply(half, x) + apply(third, x); }
 
-// External linkage: another file may call it with another function.
-// rules: STN-223
-// expect: not-stone: 'op' is a parameter of 'apply_outside', which another file may call with other functions: make it static or put it in an anonymous namespace
+// External linkage: another file may call it with another function, so the
+// targets are not known; the callers give a Stone function (STN-234).
+// rules: STN-223, STN-234
+// expect: stone: requires 'op' is a Stone function that does not throw
 int apply_outside(Op op, int x) { return op(x); }
-// rules: STN-223
-// expect: not-stone: function name as an argument of a user function
+// rules: STN-223, STN-234
+// expect: stone
 int give_outside_linkage(int x) { return apply_outside(half, x); }
 

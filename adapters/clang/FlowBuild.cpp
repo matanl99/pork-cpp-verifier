@@ -471,7 +471,10 @@ class Builder {
       // BRZ-9, STN-223: a function pointer parameter with known targets
       // only names a function: an input like any value.
       bool functionPointer = t->isFunctionPointerType() && localFunctionPointer(*p) && pork::pointerTargets(*p);
-      if (refLike(t) && !stringViewParameter(t) && !functionPointer)
+      // STN-234: what the result depends on is in the target pork does not see.
+      if (t->isFunctionPointerType() && pork::openFunctionPointer(*p))
+        fail("parameter '" + name + "' is a function pointer whose targets are not known (BRZ-9, STN-234)");
+      else if (refLike(t) && !stringViewParameter(t) && !functionPointer)
         fail(pork::stdFunctionClass(t.getNonReferenceType()->getAsCXXRecordDecl()) != nullptr
                  ? "parameter '" + name + "' is a std::function whose targets are not known here (BRZ-10)"
                  : "parameter '" + name + "' can write elsewhere (pointer, iterator or view)");

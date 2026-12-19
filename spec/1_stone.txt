@@ -5010,10 +5010,8 @@ A parameter of a free function (not a member, not a template) of type
 pointer to function is allowed when its targets are known in the unit.
 The function shall have internal linkage (static, or in an anonymous
 namespace), so that the unit holds all its calls; with external linkage
-another file may call it with another function, and the parameter is
-rejected with a hint to make it static (`'op' is a parameter of 'apply',
-which another file may call with other functions: make it static or put
-it in an anonymous namespace`). Every call of the function in the unit gives it the name of a function
+another file may call it with another function, and the parameter is one
+of STN-234, whose targets are not known. Every call of the function in the unit gives it the name of a function
 (`apply(half, x)`), a local function pointer (STN-203) or such a
 parameter of the caller passed on (`return apply(op, x);`), and the
 function is only called, never named otherwise (its address taken would
@@ -5193,3 +5191,33 @@ the stream, only as a whole expression statement: they set its state flags
 ([iostate.flags]) and nothing else, not the position a read continues from.
 Silver follows the flags of a string stream under SLV-176 (`clear()` there,
 a state argument keeps SLV-155); elsewhere the flags are unknown (SLV-155).
+
+STN-234  Function pointer parameters with targets not known  [allows]
+A function pointer parameter of a free function (not a member, not a
+template) with external linkage is allowed with the requirement that every
+target is a Stone function that does not throw (`apply: stone: requires
+'op' is a Stone function that does not throw`). Another file may call the
+function, so its targets are not known; as for `requires non-null 'p'`, a
+caller that breaks the requirement is outside the guarantee, and every call
+pork sees is checked. Its signature has only value types (STN-203), so a
+target reads its arguments and changes nothing the caller reaches; a call
+through the parameter is code pork does not see, as a call through a port
+(a side effect, STN-203). In the body the parameter is only called, passed
+to a std function that calls it before it returns (STN-79), passed to such
+a parameter of another function, or named by PORK_DEPENDS. It is never
+assigned (`'op' is assigned in 'f', whose callers give it the function
+(make it a local: ...)`), and passing it to a function of STN-223, which
+assumes it knows every target, is rejected.
+A caller gives the parameter the name of a function of the program or a
+local function pointer of STN-203 (or a parameter of STN-223 or STN-234
+passed on); each function it gives is a callee and shall be Stone and not
+throw at any depth: no throw of its own or of a function it calls, and no
+dispatching call (`gives 'f' to 'op' of 'apply', which requires a Stone
+function that does not throw; 'f' throws std::invalid_argument`). A
+function of the standard library, null or any other pointer is rejected
+(`gives something other than the name of a function or a function pointer
+of the STN-203 form to 'op' of 'apply'`). The callee may be defined in
+another file. Bronze (BRZ-9) and Silver (SLV-173) do not follow such a
+parameter yet: the function is not Bronze and not Silver, and neither is a
+caller in Silver (`'op' of 'apply' is a function pointer parameter whose
+targets are not known`).
