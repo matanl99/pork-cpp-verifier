@@ -3943,8 +3943,9 @@ any expression: an overflow or a division by zero in an argument is a
 run-time error. That writing succeeds and throws nothing is part of the
 assumption (`output ...`): pork cannot know
 whether std throws, as with std::bad_alloc. A `std::ostream&` parameter
-and a user inserter are translated by SLV-138; std::format as a value is
-not translated yet.
+and a user inserter are translated by SLV-138, a local std::ofstream or
+std::ostringstream by SLV-155; std::format as a value is not translated
+yet.
 A `const char*` inserted with `<<` (or given to printf %s or puts) shall be a
 C string whose source Stone knows: an ordinary string literal or a literal
 choice; `s.c_str()` or `s.data()` of a std::string; `e.what()` of a std

@@ -860,6 +860,26 @@ Text Translator::local(const VarDecl& vd) {
     if (vd.getType().isConstant(ctx_) && vd.evaluateValue() != nullptr) return std::string();
     return fail("static local '" + name + "'");
   }
+  // SLV-155: a local std::ofstream or std::ostringstream is a variable of
+  // the output stream struct, a std::ifstream or std::istringstream one of
+  // the input stream struct. The constructor's path or text is evaluated
+  // (and proved); a literal and an open mode (a constant) give nothing.
+  if (std::string k = localStreamType(vd.getType()); !k.empty()) {
+    bool output = k == "std::ofstream" || k == "std::ostringstream";
+    if (!output && k != "std::ifstream" && k != "std::istringstream")
+      return fail("a local " + k + " is not translated yet (SLV-155)");
+    const auto* ce = init != nullptr ? dyn_cast<CXXConstructExpr>(init->IgnoreImplicit()) : nullptr;
+    if (ce == nullptr) return fail("local " + k + " '" + name + "' that std does not construct (not translated yet)");
+    std::string out;
+    for (const Expr* a : ce->arguments()) {
+      if (isa<CXXDefaultArgExpr>(a) || isa<StringLiteral>(a->IgnoreParenImpCasts()) || a->isCXX11ConstantExpr(ctx_))
+        continue;
+      TRY(x, expr(a));
+      out += discarded(a, x) + ";\n";
+    }
+    TRY(st, output ? streamStruct() : inputStreamStruct());
+    return out + st + " " + name + " = {0};\n";
+  }
   if (init == nullptr) {
     // Skalär utan initierare: Stone har visat att den tilldelas före varje
     // läsning (clangs analys), så värdet i C (godtyckligt för cbmc) läses aldrig.

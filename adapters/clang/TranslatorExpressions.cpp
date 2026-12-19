@@ -135,6 +135,8 @@ Text Translator::expr(const Expr* e) {
     if (std::optional<Text> in = inputExpression(e)) return *in;
   if (e != nullptr)
     if (std::optional<Text> q = streamStateQuery(e)) return *q;
+  if (e != nullptr)  // SLV-155
+    if (std::optional<Text> q = streamMemberCall(e)) return *q;
   if (const auto* u = dyn_cast<UnaryOperator>(e); u != nullptr && u->isIncrementDecrementOp() && !atStatementLevel(e))
     return markedSideEffect(e);
   if (const auto* b = dyn_cast<BinaryOperator>(e); b != nullptr && b->isAssignmentOp() && !atStatementLevel(e))

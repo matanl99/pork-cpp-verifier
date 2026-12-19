@@ -190,7 +190,8 @@ Text Translator::inputStreamStruct() {
 }
 
 // SLV-152: std::cin is pork_std_istream, a std::istream& parameter its
-// pointer. Local input streams are not translated yet.
+// pointer. SLV-155: a local std::ifstream or std::istringstream is a
+// variable of the struct.
 Text Translator::inputStreamPointer(const Expr* e) {
   std::string s = inputStream(e);
   if (s == "std::cin") {
@@ -198,6 +199,10 @@ Text Translator::inputStreamPointer(const Expr* e) {
     return std::string("(&pork_std_istream)");
   }
   if (s == "std::istream&") return address(e);
+  if (s == "std::ifstream" || s == "std::istringstream") {
+    TRY(t, inputStreamStruct());
+    return address(e);
+  }
   return fail("input from " + (s.empty() ? quotedSource(e->getSourceRange()) : "a " + s) +
               " is not translated yet (SLV-152)");
 }
@@ -255,16 +260,62 @@ std::optional<Text> Translator::streamStateQuery(const Expr* e) {
   if (const auto* mc = dyn_cast<CXXMemberCallExpr>(x); mc != nullptr && mc->getMethodDecl() != nullptr &&
                                                        sm_.isInSystemHeader(mc->getMethodDecl()->getLocation())) {
     std::string m = mc->getMethodDecl()->getNameAsString();
-    if (isa<CXXConversionDecl>(mc->getMethodDecl()) || m == "good" || m == "fail" || m == "bad" || m == "eof")
+    if (isa<CXXConversionDecl>(mc->getMethodDecl()) || m == "good" || m == "fail" || m == "bad" || m == "eof" ||
+        m == "is_open")
       object = mc->getImplicitObjectArgument();
   } else if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(x); oc != nullptr && oc->getOperator() == OO_Exclaim &&
                                                                 oc->getNumArgs() == 1 && oc->getDirectCallee() != nullptr &&
                                                                 sm_.isInSystemHeader(oc->getDirectCallee()->getLocation())) {
     object = oc->getArg(0);
   }
-  if (object == nullptr || inputStream(object->IgnoreParenImpCasts()).empty()) return std::nullopt;
-  TRY(sp, inputStreamPointer(object->IgnoreParenImpCasts()));
+  if (object == nullptr) return std::nullopt;
+  object = object->IgnoreParenImpCasts();
+  if (!inputStream(object).empty()) {
+    TRY(sp, inputStreamPointer(object));
+    return Text("({ (void)" + sp + "; " + nondet("_Bool") + "; })");
+  }
+  // SLV-155: the same queries, and is_open(), on an output stream.
+  if (standardStream(object).empty() && streamParameter(object).empty() && localStream(object).empty())
+    return std::nullopt;
+  TRY(sp, streamPointer(object));
   return Text("({ (void)" + sp + "; " + nondet("_Bool") + "; })");
+}
+
+// SLV-155: close(), flush() and put(c) on a stream that SLV-138, SLV-152 or
+// SLV-155 translates, and str() of a local std::ostringstream. Nothing in
+// the model follows what a stream holds: close and flush give the stream,
+// put evaluates its character, and str() is an unknown valid string.
+std::optional<Text> Translator::streamMemberCall(const Expr* e) {
+  const Expr* x = e->IgnoreParenImpCasts();
+  if (const auto* w = dyn_cast<ExprWithCleanups>(x)) x = w->getSubExpr()->IgnoreParenImpCasts();
+  const auto* mc = dyn_cast<CXXMemberCallExpr>(x);
+  if (mc == nullptr || mc->getMethodDecl() == nullptr || !sm_.isInSystemHeader(mc->getMethodDecl()->getLocation()))
+    return std::nullopt;
+  std::string m = mc->getMethodDecl()->getNameAsString();
+  if (m != "close" && m != "flush" && m != "put" && m != "str") return std::nullopt;
+  const Expr* object = mc->getImplicitObjectArgument()->IgnoreParenImpCasts();
+  if (m == "close" && !localInStream(object).empty()) {
+    TRY(sp, inputStreamPointer(object));
+    return Text(sp);
+  }
+  if (standardStream(object).empty() && streamParameter(object).empty() && localStream(object).empty())
+    return std::nullopt;
+  TRY(sp, streamPointer(object));
+  if (m == "put") {
+    if (mc->getNumArgs() != 1) return std::nullopt;
+    TRY(c, expr(mc->getArg(0)));
+    std::string k = "pork_os" + std::to_string(++loops_);
+    return Text("({ struct pork_ostream *" + k + " = " + sp + "; " + discarded(mc->getArg(0), c) + "; " + k + "; })");
+  }
+  if (m != "str") return Text(sp);
+  if (mc->getNumArgs() != 0 || localStream(object) != "std::ostringstream") return std::nullopt;
+  QualType t = mc->getType().getNonReferenceType().getUnqualifiedType();
+  TRY(ct, cType(t));
+  std::string h = "pork_str" + std::to_string(++loops_);
+  std::string out = "({ (void)" + sp + "; " + ct + " " + h + " = " + nondet(ct) + "; " + assumeValid(t, h) + " " + h + "; })";
+  // one line: a line break would shift the line marks of what follows.
+  std::replace(out.begin(), out.end(), '\n', ' ');
+  return Text(out);
 }
 
 // SLV-25: std::nullptr_t and std::monostate have one value; in C a struct
@@ -282,6 +333,14 @@ Text Translator::insertedValue(const Expr* v) {
   if (const auto* dr = dyn_cast<DeclRefExpr>(x); dr != nullptr && isa<FunctionDecl>(dr->getDecl()))
     return std::string();
   if (isa<StringLiteral, CharacterLiteral>(x)) return std::string();
+  // SLV-155: `out << in.rdbuf()` copies what is left of a local input
+  // stream; nothing in the model follows it.
+  if (const auto* mc = dyn_cast<CXXMemberCallExpr>(x); mc != nullptr && mc->getMethodDecl() != nullptr &&
+                                                       mc->getMethodDecl()->getNameAsString() == "rdbuf" &&
+                                                       sm_.isInSystemHeader(mc->getMethodDecl()->getLocation())) {
+    TRY(sp, inputStreamPointer(mc->getImplicitObjectArgument()->IgnoreParenImpCasts()));
+    return "(void)" + sp + "; ";
+  }
   if (const auto* m = dyn_cast<CallExpr>(v->IgnoreImplicit()); m != nullptr && m->getNumArgs() == 1)
     if (const FunctionDecl* fd = m->getDirectCallee(); fd != nullptr && sm_.isInSystemHeader(fd->getLocation())) {
       std::string mn = fd->getQualifiedNameAsString();
@@ -314,7 +373,12 @@ Text Translator::streamPointer(const Expr* e) {
     return std::string("(&pork_std_stream)");
   }
   if (streamParameter(e) == "std::ostream&") return address(e);
-  if (std::string l = localStream(e); !l.empty()) return fail("output to a local " + l + " is not translated yet (STN-170)");
+  if (std::string l = localStream(e); !l.empty()) {
+    if (l != "std::ofstream" && l != "std::ostringstream")
+      return fail("output to a local " + l + " is not translated yet (SLV-155)");
+    TRY(t, streamStruct());
+    return address(e);  // SLV-155
+  }
   return fail("stream " + quotedSource(e->getSourceRange()) + " at " + where(e->getBeginLoc()) +
               " is not translated yet (STN-170)");
 }
@@ -1129,7 +1193,9 @@ std::optional<Translator::Induction> Translator::inputInduction(const WhileStmt&
   if (const auto* ew = dyn_cast<ExprWithCleanups>(top)) top = ew->getSubExpr()->IgnoreParenImpCasts();
   if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(top); oc != nullptr && oc->getOperator() == OO_Exclaim)
     return std::nullopt;
-  if (in->stream != "std::cin" && in->stream != "std::istream&") return std::nullopt;
+  if (in->stream != "std::cin" && in->stream != "std::istream&" && in->stream != "std::ifstream" &&
+      in->stream != "std::istringstream")
+    return std::nullopt;
   Induction ind;
   ind.round = w.getBody();
   ind.input = w.getCond();

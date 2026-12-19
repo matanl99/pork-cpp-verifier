@@ -2197,9 +2197,8 @@ it was given, the only return STN-170 allows. So a chain into a
 `std::ostream&` parameter, a chain with a user inserter, an inserter
 itself, std::println to a `std::ostream&` parameter, and a call that passes
 std::cout or a `std::ostream&` parameter on, are proved as their inserted
-values are. A local std::ofstream or std::ostringstream and a
-`std::iostream&` parameter are not translated yet (a reason that names
-STN-170 or STN-171).
+values are. Local streams are SLV-155. A `std::iostream&` parameter is not
+translated yet (a reason that names STN-171).
 
 SLV-139  std::hash calls, and class keys of the unordered containers
 A call of std::hash<T>::operator() of std's (T a scalar or a string, the
@@ -2269,8 +2268,9 @@ that reading throws nothing and runs no code of the program stays the
 assumption `input std::cin` or `input std::istream&`. A loop that reads
 until the input ends (`while (std::cin >> x)`) has no bound: it is
 unrolled up to --unwind (SLV-16). Local std::ifstream and
-std::istringstream, `out << in.rdbuf()`, and a `std::iostream&` parameter
-are not translated yet (a reason that names SLV-152 or STN-171).
+std::istringstream, and `out << in.rdbuf()`, are SLV-155. A
+`std::iostream&` parameter is not translated yet (a reason that names
+SLV-152 or STN-171).
 
 SLV-153  The bit functions of <bit>
 std::popcount, std::countl_zero, std::countr_zero, std::countl_one,
@@ -2304,3 +2304,28 @@ hold for every input, and such a loop is unrolled (SLV-16), where the
 first round with an input outside it fails. The path that jumps and then
 fails to read covers every exit after a later round, with any targets'
 values. Other loops that read are unrolled as before.
+
+SLV-155  Local streams, and the calls STN-170 and STN-171 allow on streams
+A local std::ofstream or std::ostringstream that STN-170 allows shall be
+translated as a variable of the output stream struct of SLV-138, and a
+local std::ifstream or std::istringstream that STN-171 allows as one of the
+input stream struct of SLV-152; nothing in them is the program's data. The
+constructor's path or text (a std::string, a std::string_view or a
+std::filesystem::path) is evaluated and proved as any other expression; a
+literal and an open mode (a constant) give nothing. Output to such a local
+is as output to std::cout (SLV-138), and reading from it as reading from
+std::cin (SLV-152), also in a loop proved by induction (SLV-154).
+good(), fail(), bad(), eof(), `!s`, `s` as a condition and is_open() on
+any of these streams, std::cout, std::cerr, std::clog and a
+`std::ostream&` parameter included, are unknown: the model follows no state
+flags, and whether a file opens is outside the program. close(), flush()
+and put(c) evaluate their stream and c, and change nothing the model reads.
+str() of a local std::ostringstream is an unknown valid string within the
+model's sizes ([ostringstream.members]: a copy of what was written, which
+the model does not follow), so `os.str()[0]` has the counterexample of an
+empty string. `out << in.rdbuf()` with in a local input stream evaluates
+both streams and gives nothing. That opening, writing, reading and closing
+throws nothing and runs no code of the program stays the assumption
+`output std::ofstream` or `input std::ifstream` (a string stream is a std
+type). A local std::stringstream or std::fstream (both ways, STN-171) is not
+translated yet: `a local std::stringstream is not translated yet (SLV-155)`.

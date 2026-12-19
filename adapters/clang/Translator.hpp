@@ -793,6 +793,7 @@ class Translator {
   Text inputStreamPointer(const Expr* e);
   std::optional<Text> inputExpression(const Expr* e);
   std::optional<Text> streamStateQuery(const Expr* e);
+  std::optional<Text> streamMemberCall(const Expr* e);
   Text unitStruct();
   Text streamPointer(const Expr* e);
   Text insertedValue(const Expr* v);
