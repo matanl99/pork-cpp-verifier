@@ -19,10 +19,8 @@ void pork_fz_reject(void);
 #define PORK_LIMIT(c, m) __CPROVER_assert((c), (m))
 /* A check inside an assumed postcondition: assumed, as an expression. */
 #define PORK_ASSUMED(c, m) ((c) ? (void)0 : pork_fz_reject())
-#define __CPROVER_assume(c) \
-  do {                      \
-    if (!(c)) pork_fz_reject(); \
-  } while (0)
+/* An expression, as in CBMC: the translation also assumes inside comma expressions. */
+#define __CPROVER_assume(c) ((c) ? (void)0 : pork_fz_reject())
 #define __CPROVER_input(label, x) ((void)(x))
 #define __CPROVER_isnanf(x) isnan(x)
 #define __CPROVER_isinff(x) isinf(x)
