@@ -616,13 +616,18 @@ struct TrustList {
   bool writesOnlyArguments(const std::string& qualifiedName) const { return matches(argumentsOnly, qualifiedName); }
 };
 
-// STN-169: trådar stöds inte. Ett anrop till eller en typ ur std::thread,
-// std::jthread, std::async eller std::future som inte är betrodd ger det
-// skälet, inte en hint om trust-filen (som bara skulle leda till STN-79).
+// STN-169: threads are not supported. A call to, or a type from, the thread
+// library that the trust file does not cover gets that reason, not a hint
+// to trust it: trusting a thread, a future or an atomic would only claim
+// what nothing checks (the sharing between threads, STN-79).
 inline bool threadName(const std::string& qualifiedName) {
-  for (const char* p : {"std::thread", "std::jthread", "std::future", "std::async"})
+  for (const char* p : {"std::thread", "std::jthread", "std::future", "std::async", "std::shared_future",
+                        "std::promise", "std::packaged_task", "std::latch", "std::barrier",
+                        "std::counting_semaphore", "std::binary_semaphore"})
     if (qualifiedName == p || qualifiedName.starts_with(std::string(p) + "::")) return true;
-  return false;
+  // std::atomic, std::atomic_ref, std::atomic_flag, the std::atomic_*
+  // functions, and the library's own bases of them (std::__atomic_base).
+  return qualifiedName.starts_with("std::atomic") || qualifiedName.starts_with("std::__atomic");
 }
 inline constexpr const char* threadsNotSupported = "threads are not supported (STN-169)";
 

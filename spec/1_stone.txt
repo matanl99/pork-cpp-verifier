@@ -3729,7 +3729,11 @@ not check code outside the analysis that calls Stone functions from several
 threads, or from a signal handler. A trusted function (STN-24) is trusted
 to be safe to call, not to run user code after it returns or in another
 thread (STN-79). A call to, or a type from, std::thread, std::jthread,
-std::async or std::future that the trust file does not cover, outside the
+std::async, std::future, std::shared_future, std::promise,
+std::packaged_task, std::latch, std::barrier, std::counting_semaphore,
+std::binary_semaphore or the atomics (std::atomic, std::atomic_ref,
+std::atomic_flag, the std::atomic_ functions) that the trust file does
+not cover, outside the
 forms STN-190, STN-206 and STN-210 allow, is rejected (a parallel algorithm: STN-204)
 with `threads are not supported (STN-169)`, not with a hint to trust it;
 for the type std::thread the reason adds `a local std::jthread, whose

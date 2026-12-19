@@ -21,10 +21,12 @@ struct KindRule {
 };
 const KindRule kKinds[] = {
     {"not-analysed", "^checks between functions not run", "?"},
+    // The thread rules before the loans: a loan of a task is about the task.
+    {"threads", "^threads are not supported|\\(threads are not supported|\\(STN-(169|190|192|20[4-9]|21[01])\\b",
+     "STN-169"},
     {"loans", "^loans: ", "STN-62"},
     {"preprocessor", "under a condition on|the compiler macro|another compiler may see", "STN-131"},
     {"odr", "one definition rule|defined differently in the translation units", "STN-94"},
-    {"threads", "^threads are not supported", "STN-169"},
     {"hidden-code", "hidden from the analysis with PORK_ANALYSIS", "STN-128"},
     {"error-category", "std::error_category", "STN-174"},
     {"no-definition", "with no definition in the analysed sources", "?"},
