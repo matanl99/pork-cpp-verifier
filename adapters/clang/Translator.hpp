@@ -322,6 +322,7 @@ class Translator {
   bool runsUserDestructor(QualType t, std::set<const CXXRecordDecl*>& seen);
   bool destroys(QualType t);
   bool userMove(QualType t, int depth = 0);
+  bool userAssign(QualType t, int depth = 0);
   const CXXDestructorDecl* directDestructor(QualType t);
   const Expr* elidedTemporary(const Expr* init, QualType target);
   void throwOnlyCallees(const Stmt* body);

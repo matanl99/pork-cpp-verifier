@@ -40,7 +40,7 @@ bool Translator::destroys(QualType t) {
 }
 
 // SLV-76: kör en flytt av T en egen flyttkonstruktor (i T, en bas, ett fält,
-// ett arrayelement)?
+// ett arrayelement)? SLV-40: or a copy a user-provided copy constructor.
 bool Translator::userMove(QualType t, int depth) {
   t = t.getCanonicalType().getNonReferenceType();
   while (const auto* at = ctx_.getAsArrayType(t)) t = at->getElementType().getCanonicalType();
@@ -54,11 +54,33 @@ bool Translator::userMove(QualType t, int depth) {
     return false;
   }
   for (const CXXConstructorDecl* c : rd->ctors())
-    if (c->isMoveConstructor() && c->isUserProvided()) return true;
+    if (c->isCopyOrMoveConstructor() && c->isUserProvided()) return true;
   for (const CXXBaseSpecifier& b : rd->bases())
     if (userMove(b.getType(), depth + 1)) return true;
   for (const FieldDecl* f : rd->fields())
     if (!f->getType()->isReferenceType() && userMove(f->getType(), depth + 1)) return true;
+  return false;
+}
+
+// SLV-40: does an assignment of T run a user-provided copy or move
+// assignment operator (of T, a base, a field, an array element)?
+bool Translator::userAssign(QualType t, int depth) {
+  t = t.getCanonicalType().getNonReferenceType();
+  while (const auto* at = ctx_.getAsArrayType(t)) t = at->getElementType().getCanonicalType();
+  const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+  if (rd == nullptr || (rd = rd->getDefinition()) == nullptr || depth > 16) return false;
+  if (sm_.isInSystemHeader(rd->getLocation())) {
+    if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd))
+      for (QualType a : tupleElements(*spec))
+        if (userAssign(a, depth + 1)) return true;
+    return false;
+  }
+  for (const CXXMethodDecl* m : rd->methods())
+    if ((m->isCopyAssignmentOperator() || m->isMoveAssignmentOperator()) && m->isUserProvided()) return true;
+  for (const CXXBaseSpecifier& b : rd->bases())
+    if (userAssign(b.getType(), depth + 1)) return true;
+  for (const FieldDecl* f : rd->fields())
+    if (!f->getType()->isReferenceType() && userAssign(f->getType(), depth + 1)) return true;
   return false;
 }
 
@@ -1175,9 +1197,9 @@ Text Translator::record(const CXXRecordDecl& decl) {
   if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd);
       spec != nullptr && sm_.isInSystemHeader(rd->getLocation()))  // SLV-76
     for (QualType a : tupleElements(*spec))  // också ett pack (tuple, variant)
-      if (userMove(a))
+      if (userMove(a) || userAssign(a))
         return fail("type " + recordName(*rd) + " over " + a.getAsString() +
-                    ", whose move runs a user-provided move constructor (not translated yet)");
+                    ", whose copy, move or assignment runs a user-provided one (not translated yet)");
   if (const auto* spec = optionalSpec(rd)) return optionalStruct(*spec);
   if (const auto* spec = expectedSpec(ctx_.getCanonicalTagType(rd))) return expectedStruct(*spec);
   if (const auto* spec = unexpectedSpec(ctx_.getCanonicalTagType(rd))) return unexpectedStruct(*spec);
@@ -1213,12 +1235,12 @@ Text Translator::record(const CXXRecordDecl& decl) {
   // kopiering; översättningen vore inte exakt (SLV-2). SLV-76: en egen
   // flyttkonstruktor anropas där den körs (construct); en implicit flytt som
   // skulle köra den, och std-typer över klassen, översätts inte.
-  for (const CXXConstructorDecl* c : rd->ctors())
-    if (c->isCopyConstructor() && c->isUserProvided())
-      return fail("type " + recordName(*rd) + " with a user-provided copy or move (not translated yet)");
+  // SLV-40: a user-provided copy constructor or copy assignment operator is
+  // called where it runs; a user-provided move assignment operator is not
+  // translated yet.
   for (const CXXMethodDecl* m : rd->methods())
-    if ((m->isCopyAssignmentOperator() || m->isMoveAssignmentOperator()) && m->isUserProvided())
-      return fail("type " + recordName(*rd) + " with a user-provided copy or move (not translated yet)");
+    if (m->isMoveAssignmentOperator() && m->isUserProvided())
+      return fail("type " + recordName(*rd) + " with a user-provided move assignment (not translated yet)");
   std::string name = "struct s_" + ident(recordName(*rd)) + "_" + hash8(usrOf(*rd));
   if (recordsInProgress_.contains(name)) return fail("recursive type " + recordName(*rd) + " (not translated yet)");
   if (!types_.insert(name).second) return name;

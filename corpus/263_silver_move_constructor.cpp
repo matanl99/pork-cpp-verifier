@@ -95,7 +95,7 @@ struct Outer {
 };
 
 // rules: SLV-76
-// expect: stone: not silver: cannot translate to C: implicit copy or move of Outer, which runs a user-provided move constructor
+// expect: stone: not silver: cannot translate to C: implicit copy or move of Outer, which runs a user-provided copy or move constructor
 int outer_move(int x) {
   PORK_PRE(x < 100);
   Outer a{Counted{x}, 1};
@@ -104,7 +104,7 @@ int outer_move(int x) {
 }
 
 // rules: SLV-76
-// expect: stone: not silver: cannot translate to C: type std::optional<Counted> over struct Counted, whose move runs a user-provided move constructor
+// expect: stone: not silver: cannot translate to C: type std::optional<Counted> over struct Counted, whose copy, move or assignment runs a user-provided one
 bool in_optional(const std::optional<Counted>& o) { return o.has_value(); }
 
 // Elementtyperna i ett pack (granskning 2026-12-04, G3).
@@ -128,7 +128,7 @@ int moved_tuple(int x) {
 // Kompilerat hoppar clang över flytten (v == 3); i en konstant utvärdering
 // körs den (v == 4).
 // rules: SLV-76
-// expect: stone: not silver: cannot translate to C: return of a local whose type has a user-provided move constructor
+// expect: stone: not silver: cannot translate to C: return of a local whose type has a user-provided copy or move constructor
 Counted make(int x) {
   PORK_PRE(x < 100);
   Counted c{x};

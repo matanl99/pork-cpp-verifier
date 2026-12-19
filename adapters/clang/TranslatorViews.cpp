@@ -934,9 +934,14 @@ Text Translator::lambdaCall(const CXXMethodDecl& op, const LambdaExpr& le, const
   // a local lambda variable keeps it (a lambda argument would evaluate the
   // initializer at every call).
   if (lambdaVar == nullptr)
-    for (const LambdaCapture& cap : le.captures())
-      if (const auto* vd = dyn_cast<VarDecl>(cap.getCapturedVar()); vd != nullptr && vd->isInitCapture())
-        return fail("lambda init capture outside a local lambda variable");
+    for (const LambdaCapture& cap : le.captures()) {
+      const auto* vd = dyn_cast<VarDecl>(cap.getCapturedVar());
+      if (vd != nullptr && vd->isInitCapture()) return fail("lambda init capture outside a local lambda variable");
+      // SLV-40: the copy of the capture runs a user-provided constructor.
+      if (vd != nullptr && cap.getCaptureKind() == LCK_ByCopy && userMove(vd->getType()))
+        return fail("lambda capture by copy of " + vd->getType().getAsString() +
+                    ", which runs a user-provided copy constructor, outside a local lambda variable");
+    }
   TRY(name, lambdaFunction(op, le));
   std::string all = captureArgs(le, lambdaVar);
   for (const std::string& a : args) all += (all.empty() ? "" : ", ") + a;

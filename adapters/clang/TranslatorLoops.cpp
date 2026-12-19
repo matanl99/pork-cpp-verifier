@@ -939,9 +939,18 @@ Text Translator::local(const VarDecl& vd) {
     if (le == nullptr) return fail("lambda variable '" + name + "'");
     lambdaVars_[&vd] = le;
     std::string out;  // kopiorna tas nu
+    auto captureInit = le->capture_init_begin();
     for (const LambdaCapture& cap : le->captures()) {
+      const Expr* copyInit = *captureInit++;
       if (cap.getCaptureKind() == LCK_ByRef) continue;
       const auto* cv = llvm::cast<VarDecl>(cap.getCapturedVar());
+      if (!cv->isInitCapture() && userMove(cv->getType()) && copyInit != nullptr) {
+        // SLV-40: the copy runs a user-provided copy constructor.
+        TRY(ct, cType(cv->getType().getNonReferenceType()));
+        TRY(v, expr(copyInit));
+        out += ct + " " + name + "__" + varName(*cv) + " = " + v + ";\n";
+        continue;
+      }
       TRY(ct, cType(cv->getType().getNonReferenceType()));
       std::string n = varName(*cv);
       if (cv->isInitCapture()) {  // STN-219: [x = expr], evaluated now

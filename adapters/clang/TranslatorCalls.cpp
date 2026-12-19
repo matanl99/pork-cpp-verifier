@@ -581,7 +581,10 @@ Text Translator::call(const CallExpr& c) {
   if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(&c); oc != nullptr && isMemberwiseAssign(*oc)) {
     if (userMove(oc->getArg(0)->getType()))  // SLV-76
       return fail("assignment of " + oc->getArg(0)->getType().getAsString() +
-                  ", which contains a type with a user-provided move constructor (not translated yet)");
+                  ", which contains a type with a user-provided copy or move constructor (not translated yet)");
+    if (userAssign(oc->getArg(0)->getType()))  // SLV-40
+      return fail("assignment of " + oc->getArg(0)->getType().getAsString() +
+                  ", which runs a user-provided assignment operator of a member or base (not translated yet)");
     if (destroysOnAssign(oc->getArg(0)->getType()))
       return fail("assignment of " + oc->getArg(0)->getType().getAsString() +
                   ", which may run a user-provided destructor in a std member (not translated yet)");
@@ -1142,14 +1145,14 @@ Text Translator::construct(const CXXConstructExpr& c) {
   }
   if (ctor->isCopyOrMoveConstructor() && (ctor->isTrivial() || !ctor->isUserProvided()) &&
       c.getNumArgs() == 1) {
-    if (userMove(c.getType()))  // SLV-76: den implicita flytten kör en egen
+    if (userMove(c.getType()))  // SLV-76, SLV-40: den implicita flytten kör en egen
       return fail("implicit copy or move of " + c.getType().getAsString() +
-                  ", which runs a user-provided move constructor (not translated yet)");
+                  ", which runs a user-provided copy or move constructor (not translated yet)");
     return movedValue(c.getArg(0));
   }
   // SLV-39: egen konstruktor -> en temporär som konstruktorn fyller i
   // (SLV-76: också en egen flyttkonstruktor; källan skickas som pekare).
-  if (ctor->isUserProvided() && (!ctor->isCopyOrMoveConstructor() || ctor->isMoveConstructor()) &&
+  if (ctor->isUserProvided() && (!ctor->isCopyOrMoveConstructor() || ctor->isMoveConstructor() || ctor->isCopyConstructor()) &&
       !sm_.isInSystemHeader(ctor->getLocation())) {
     TRY(ct, cType(c.getType()));
     std::string tmp = "pork_c" + std::to_string(++loops_);

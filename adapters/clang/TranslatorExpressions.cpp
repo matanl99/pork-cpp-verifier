@@ -1219,7 +1219,8 @@ const Expr* Translator::stripInit(const Expr* e) {
     else if (const auto* t = dyn_cast<MaterializeTemporaryExpr>(e)) e = t->getSubExpr();
     else if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(e)) e = b->getSubExpr();
     else if (const auto* c = dyn_cast<CXXConstructExpr>(e); c != nullptr && c->getNumArgs() == 1 &&
-                                                             c->getConstructor()->isCopyOrMoveConstructor())
+                                                             c->getConstructor()->isCopyOrMoveConstructor() &&
+                                                             !c->getConstructor()->isUserProvided())  // SLV-40
       e = c->getArg(0);
     else return e;
   }

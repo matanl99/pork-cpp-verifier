@@ -515,7 +515,7 @@ Text Translator::stmt(const Stmt* s) {
   // SLV-76: med NRVO kan kompilatorn hoppa över flyttkonstruktorn eller köra den.
   if (const auto* r = dyn_cast<ReturnStmt>(s);
       r != nullptr && r->getNRVOCandidate() != nullptr && userMove(r->getNRVOCandidate()->getType()))
-    return fail("return of a local whose type has a user-provided move constructor (elision is optional)");
+    return fail("return of a local whose type has a user-provided copy or move constructor (elision is optional)");
   if (const auto* r = dyn_cast<ReturnStmt>(s); r != nullptr && !destroyFrom(0).empty()) {
     // SLV-74: värdet räknas ut, sedan förstörs lokalerna, sedan eftervillkoret.
     // En lokal med egen destruktor som returneras kan vara elided (NRVO) eller
@@ -1025,7 +1025,7 @@ const Expr* Translator::stripped(const Expr* e) const {
       e = b->getSubExpr();
     } else if (const auto* c = dyn_cast<CXXConstructExpr>(e);
                c != nullptr && c->getNumArgs() == 1 && !isa<CXXTemporaryObjectExpr>(c) &&
-               (c->getConstructor()->isCopyOrMoveConstructor() ||
+               ((c->getConstructor()->isCopyOrMoveConstructor() && !c->getConstructor()->isUserProvided()) ||
                 (silverSpanSpec(c->getType()) != nullptr && silverSpanSpec(c->getArg(0)->getType()) != nullptr))) {
       e = c->getArg(0);
     } else {

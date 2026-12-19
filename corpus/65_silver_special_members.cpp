@@ -1,23 +1,23 @@
 // pork-args: --silver
-// SLV-40: i C är varje kopia bitvis, så typer med egna kopierings- eller
-// flyttfunktioner översätts inte än, inte heller som fält.
+// SLV-40: a user-provided copy constructor is called where it runs; an
+// implicit copy of an enclosing object that would run it is not translated.
 struct Copied {
   int v = 0;
   // rules: SLV-40
-  // expect: stone: not silver: cannot translate to C: type Copied with a user-provided copy or move
+  // expect: silver
   Copied() = default;
   // rules: SLV-40
-  // expect: stone: not silver: cannot translate to C: type Copied with a user-provided copy or move
+  // expect: stone: not silver: arithmetic overflow on signed +
   Copied(const Copied& o) : v(o.v + 1) {}
 };
 struct Outer {
   Copied c;
 };
 
-// Utan SLV-40 blev den här silver: C kopierar Outer bitvis, C++ kör
-// Copied(const Copied&), som kan spilla över.
+// C would copy Outer bitwise, C++ runs Copied(const Copied&), which may
+// overflow: not translated.
 // rules: SLV-40
-// expect: stone: not silver: cannot translate to C: type Copied with a user-provided copy or move
+// expect: stone: not silver: cannot translate to C: implicit copy or move of Outer, which runs a user-provided copy or move constructor
 int enclosing_copy(int x) {
   Outer o{};
   o.c.v = x;

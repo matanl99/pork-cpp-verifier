@@ -499,13 +499,23 @@ the copy leaves out), or one outside a call, shall not be translated yet:
 `not silver: cannot translate to C: conversion to the non-const base class
 B (not translated yet)`.
 
-SLV-40  User-provided copy and move  [rejects]
-A type with a user-provided copy constructor, copy assignment operator or
-move assignment operator (STN-72), also as a field or element, shall not be
-translated yet: in C every copy is a bitwise copy. A user-provided move
-constructor is translated as SLV-76 says.
-`not silver: cannot translate to C: type T with a user-provided copy or move
-(not translated yet)`.
+SLV-40  User-provided copy and move
+In C every copy is a bitwise copy, so a user-provided copy or move function
+(STN-72) shall be called wherever it runs and refused where the translation
+would copy without it. A user-provided copy constructor shall be translated
+as a constructor (SLV-39) and called at each copy the program makes
+(`C b = a;`, an argument passed by value, a returned parameter, an element of
+an aggregate initialization, a capture by copy into a local lambda variable);
+a user-provided copy assignment operator shall be translated as a method and
+called at each assignment. A user-provided move constructor is translated as
+SLV-76 says. Refused, with a reason that names the type: an implicit copy,
+move or assignment of an enclosing class that would run one (`implicit copy
+or move of Outer, which runs a user-provided copy or move constructor`), a
+std type over such a class (`type std::optional<C> over struct C, whose copy,
+move or assignment runs a user-provided one`), a return of such a local
+(elision is optional), a capture by copy of such a type in a lambda that is
+not a local variable, and a type with a user-provided move assignment
+operator (`type T with a user-provided move assignment`).
 
 SLV-42  Const references copied from a getter
 A local `const T&` bound to the result of a user function returning
@@ -976,8 +986,7 @@ class with user-provided copy or move functions (SLV-40), shall not be
 translated yet.
 
 SLV-76  User-provided move constructors
-A class with a user-provided move constructor (and no user-provided copy
-constructor) shall be translated; the move constructor shall be translated
+A class with a user-provided move constructor shall be translated; the move constructor shall be translated
 with its source as a pointer and called wherever it runs, with the moved
 path itself as the source (`T&&` from `std::move(x)` is x, not a copy).
 In it, `std::exchange(o.f, nullptr)` for an owning field (SLV-75) shall be
