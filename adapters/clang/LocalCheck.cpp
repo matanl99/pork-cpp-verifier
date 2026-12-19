@@ -1319,6 +1319,18 @@ static std::map<unsigned, FunctionFacts::ObjectUse> objectUses(const FunctionDec
   return out;
 }
 
+// STN-13: a coroutine body, the function's own or a lambda's in it.
+static bool hasCoroutine(const Stmt* s) {
+  if (s == nullptr) return false;
+  if (isa<CoroutineBodyStmt, CoreturnStmt, CoawaitExpr, CoyieldExpr>(s)) return true;
+  if (const auto* l = dyn_cast<LambdaExpr>(s)) {
+    if (const CXXMethodDecl* op = l->getCallOperator(); op != nullptr && hasCoroutine(op->getBody())) return true;
+  }
+  for (const Stmt* c : s->children())
+    if (hasCoroutine(c)) return true;
+  return false;
+}
+
 // STN-114 för lambdor i kroppen: varje lambdas operator() (och instanserna av
 // en generisk lambda) får inte nå slutet utan return.
 static bool lambdaFallsOff(const Stmt* s);
@@ -1727,6 +1739,11 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
     if (auto r = w.on(fd.getBody(), nullptr)) return r;
     cdtorClass = md->getParent();
   }
+  // STN-13: a coroutine (co_await, co_yield or co_return in the function or
+  // in a lambda in it) is rejected for what it is, before STN-114: its body
+  // may flow off the end, which ends the coroutine ([stmt.return.coroutine]).
+  if (fd.hasBody() && hasCoroutine(fd.getBody()))
+    return std::string("unsupported statement: a coroutine (co_await, co_yield or co_return, STN-13)");
   // STN-113: [[noreturn]] som når sitt slut; STN-114: en funktion med
   // returvärde som når slutet av kroppen utan return ([stmt.return]: odefinierat).
   if (fd.hasBody() && !fd.isMain() && !isInterfaceContract(fd) && !isa<CXXConstructorDecl, CXXDestructorDecl>(fd) &&
