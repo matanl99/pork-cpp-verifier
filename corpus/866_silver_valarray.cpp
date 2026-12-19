@@ -59,7 +59,7 @@ int size_of_a_parameter(const std::valarray<int>& v) {
 }
 
 // rules: SLV-185
-// expect: stone: not silver (not supported): cannot translate to C: std::valarray used other than through its members
+// expect: silver: assuming
 int free_operator() {
   std::valarray<int> a{1}, b{2};
   std::valarray<int> c = a + b;

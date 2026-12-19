@@ -1380,7 +1380,11 @@ std::optional<std::string> Translator::valarrayUse() {
         return m != nullptr && isValarray(ctx_.getCanonicalTagType(m->getParent()));
       }
       if (isa<ImplicitCastExpr, MaterializeTemporaryExpr, CXXBindTemporaryExpr, ExprWithCleanups, ParenExpr>(p)) {
-        if (const auto* ic = dyn_cast<ImplicitCastExpr>(p); ic != nullptr && ic->getCastKind() != CK_NoOp) return false;
+        // a valarray made from an expression (`T c = a + b;`) is a
+        // constructor conversion
+        if (const auto* ic = dyn_cast<ImplicitCastExpr>(p);
+            ic != nullptr && ic->getCastKind() != CK_NoOp && ic->getCastKind() != CK_ConstructorConversion)
+          return false;
         at = cast<Expr>(p);
         continue;
       }
@@ -1393,6 +1397,11 @@ std::optional<std::string> Translator::valarrayUse() {
         return me->getBase() == at && isa<CXXMethodDecl>(me->getMemberDecl()) &&
                isValarray(ctx_.getCanonicalTagType(cast<CXXMethodDecl>(me->getMemberDecl())->getParent()));
       if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(p)) {
+        // an operand of a free operator of the standard library (`a + b`):
+        // its result is translated only where a valarray is made from it
+        if (const FunctionDecl* fn = oc->getDirectCallee();
+            fn != nullptr && !isa<CXXMethodDecl>(fn) && fn->isInStdNamespace() && oc->getNumArgs() == 2)
+          return true;
         const auto* m = dyn_cast_or_null<CXXMethodDecl>(oc->getDirectCallee());
         return m != nullptr && isValarray(ctx_.getCanonicalTagType(m->getParent()));
       }
@@ -1435,6 +1444,10 @@ Text Translator::valarrayConstruct(const CXXConstructExpr& c, const ClassTemplat
   if (ctor->isCopyOrMoveConstructor() && c.getNumArgs() == 1) return expr(c.getArg(0));
   if (c.getNumArgs() == 0) return zero(c.getType());
   if (std::optional<Text> listed = listConstruct(c, spec)) return *listed;
+  // valarray(e) with e an element-wise expression (`a + b`, `a * 2`)
+  if (c.getNumArgs() == 1 && ctor->getNumParams() == 1 && ctor->getParamDecl(0)->getType()->isReferenceType() &&
+      ctor->getParamDecl(0)->getType().getNonReferenceType()->getAsCXXRecordDecl() != nullptr)
+    return valarrayExpr(c.getArg(0), spec);
   QualType et = optionalValue(spec);
   TRY(ct, cType(c.getType()));
   TRY(z, zero(c.getType()));
@@ -1458,6 +1471,67 @@ Text Translator::valarrayConstruct(const CXXConstructExpr& c, const ClassTemplat
          " = " + z + "; PORK_LIMIT(pork_vn <= " + bound() + ", " + quoted(vectorGrowMessage("std::valarray")) +
          "); if (pork_vn <= " + bound() + ") { for (unsigned long " + k + " = 0; " + k + " < pork_vn; ++" + k + ") " +
          t + ".data[" + k + "] = pork_vx; " + t + ".size = pork_vn; } " + t + "; })";
+}
+
+// SLV-185, [valarray.binary]: an element-wise expression of the free
+// operators +, - and * over valarrays of the same element type and values
+// of it, as the valarray it gives: each operator a loop over the elements,
+// with the precondition that two valarrays have the same size. The
+// standard library's expression templates (std::_Expr in libstdc++) are
+// read through: only the operator calls and their operands matter.
+Text Translator::valarrayExpr(const Expr* e, const ClassTemplateSpecializationDecl& spec) {
+  const std::string q = "std::valarray";
+  for (;;) {
+    e = e->IgnoreImplicit();
+    if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(e)) e = m->getSubExpr();
+    else if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(e)) e = b->getSubExpr();
+    else if (const auto* p = dyn_cast<ParenExpr>(e)) e = p->getSubExpr();
+    else if (const auto* ce = dyn_cast<CXXConstructExpr>(e); ce != nullptr && ce->getNumArgs() == 1 &&
+                                                              ce->getConstructor()->isCopyOrMoveConstructor() &&
+                                                              valarraySpec(ce->getType()) == nullptr)
+      e = ce->getArg(0);
+    else break;
+  }
+  QualType vt = ctx_.getCanonicalTagType(&spec);
+  if (const auto* vs = valarraySpec(e->getType())) {
+    if (!ctx_.hasSameUnqualifiedType(ctx_.getCanonicalTagType(vs), vt)) return fail(q + " expression of another type");
+    return expr(e);
+  }
+  const auto* oc = dyn_cast<CXXOperatorCallExpr>(e);
+  const FunctionDecl* fn = oc != nullptr ? oc->getDirectCallee() : nullptr;
+  if (fn == nullptr || isa<CXXMethodDecl>(fn) || !fn->isInStdNamespace() || oc->getNumArgs() != 2 ||
+      (oc->getOperator() != OO_Plus && oc->getOperator() != OO_Minus && oc->getOperator() != OO_Star))
+    return fail(q + " expression other than +, - and * (not translated yet)");
+  const char* op = oc->getOperator() == OO_Plus ? "+" : oc->getOperator() == OO_Minus ? "-" : "*";
+  // an operand is a valarray (or an expression of them) or a value
+  auto isValue = [&](const Expr* a) { return a->getType().getNonReferenceType()->isArithmeticType(); };
+  const Expr* l = oc->getArg(0);
+  const Expr* r = oc->getArg(1);
+  if (isValue(l) && isValue(r)) return fail(q + " expression without a valarray");
+  TRY(ct, cType(vt));
+  TRY(et, cType(optionalValue(spec)));
+  const std::string n = std::to_string(++loops_);
+  const std::string a = "pork_vea" + n, b = "pork_veb" + n, t = "pork_vet" + n, k = "pork_vek" + n;
+  std::string decl, at;
+  if (isValue(l)) {
+    TRY(x, convertedTo(l, optionalValue(spec)));
+    TRY(v, valarrayExpr(r, spec));
+    decl = et + " " + a + " = " + x + "; " + ct + " " + b + " = " + v + "; " + ct + " " + t + " = " + b + "; ";
+    at = t + ".data[" + k + "] = " + a + " " + op + " " + b + ".data[" + k + "];";
+  } else if (isValue(r)) {
+    TRY(v, valarrayExpr(l, spec));
+    TRY(x, convertedTo(r, optionalValue(spec)));
+    decl = ct + " " + a + " = " + v + "; " + et + " " + b + " = " + x + "; " + ct + " " + t + " = " + a + "; ";
+    at = t + ".data[" + k + "] = " + a + ".data[" + k + "] " + op + " " + b + ";";
+  } else {
+    TRY(v, valarrayExpr(l, spec));
+    TRY(w, valarrayExpr(r, spec));
+    decl = ct + " " + a + " = " + v + "; " + ct + " " + b + " = " + w + "; __CPROVER_assert(" + a + ".size == " + b +
+           ".size, " + quoted("precondition of '" + q + "::operator" + op + "': the valarrays have the same size") +
+           "); " + ct + " " + t + " = " + a + "; ";
+    at = "if (" + k + " < " + b + ".size) " + t + ".data[" + k + "] = " + a + ".data[" + k + "] " + op + " " + b + ".data[" + k + "];";
+  }
+  return "({ " + decl + "for (unsigned long " + k + " = 0; " + k + " < " + t + ".size; ++" + k + ") " + at + " " + t + "; })";
 }
 
 // SLV-185, [valarray.access], [valarray.members], [valarray.cassign]:
@@ -1526,6 +1600,10 @@ Text Translator::valarrayCall(const CallExpr& c, const CXXMethodDecl& md, const 
   if (member == "swap" && nargs == 1) return swapPaths(object, c.getArg(first), q + "::swap");
   if (member == "operator=" && nargs == 1 && valarraySpec(c.getArg(first)->getType()) != nullptr) {
     TRY(b, expr(c.getArg(first)));
+    return self(o + " = " + b + ";");
+  }
+  if (member == "operator=" && nargs == 1 && c.getArg(first)->getType()->getAsCXXRecordDecl() != nullptr) {
+    TRY(b, valarrayExpr(c.getArg(first), *spec));
     return self(o + " = " + b + ";");
   }
   if ((member == "operator+=" || member == "operator-=" || member == "operator*=") && nargs == 1) {

@@ -351,6 +351,7 @@ class Translator {
   // SLV-185: std::valarray, only as local variables used through members.
   std::optional<std::string> valarrayUse();
   Text valarrayConstruct(const CXXConstructExpr& c, const ClassTemplateSpecializationDecl& spec);
+  Text valarrayExpr(const Expr* e, const ClassTemplateSpecializationDecl& spec);
   Text valarrayCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first);
   // SLV-186: a flat container only through members without iterators.
   std::optional<std::string> flatUse();

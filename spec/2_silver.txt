@@ -3054,8 +3054,12 @@ valarray(n), valarray(x, n), valarray{a, b, ...}, copies, size,
 operator[] (precondition n < size()), sum, min and max (precondition
 size() > 0), shift and cshift, resize(n) and resize(n, c) (every element
 then c), swap, assignment from a valarray, and +=, -= and *= with a value
-or with a valarray (precondition of equal sizes). A valarray parameter,
-result, field or reference, the free operators, slices, masks and apply
+or with a valarray (precondition of equal sizes). A valarray made or
+assigned from the free operators +, - and * ([valarray.binary]) over
+valarrays of its element type and values of it is translated element-wise,
+with the precondition that two valarrays have the same size. A valarray
+parameter, result, field or reference, the other free operators (such as
+the comparisons, which give a std::valarray<bool>), slices, masks and apply
 are not translated, nor a member of the result of a call or an assignment
 (`(a += 1).sum()`).
 
