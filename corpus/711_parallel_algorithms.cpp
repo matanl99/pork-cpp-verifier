@@ -4,8 +4,8 @@
 // locals: the function writes nothing it captures by reference, the elements
 // are objects of their own that reach no object in common, and what the
 // function calls reaches no state shared by every thread. The aliasing rules
-// at the call apply as without the policy. No runs here: a run of a parallel
-// algorithm needs TBB with libstdc++.
+// at the call apply as without the policy (Silver: SLV-157, 712). No runs
+// here: a run of a parallel algorithm needs TBB with libstdc++.
 // std-trust: builtin
 #include <algorithm>
 #include <cmath>

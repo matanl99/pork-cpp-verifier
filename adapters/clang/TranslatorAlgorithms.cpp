@@ -694,22 +694,29 @@ std::expected<Translator::Iter, std::string> Translator::copyFromArray(const Exp
 // first itself (allowed, [alg.transform] Remarks) or outside [first, last)
 // with no overlap. op's result is converted to the destination's element
 // type as by an assignment (SLV-71).
+//
+// SLV-157: with an execution policy first (STN-204), Stone has shown that no
+// call writes what another call reads or writes: every order of the calls,
+// and every interleaving, gives what the order of the elements gives, so
+// the call is translated as the one without the policy. A capture by
+// reference is then only read (STN-204 (b)), in any order.
 std::optional<std::expected<Translator::Iter, std::string>> Translator::transformLoop(const CallExpr& c) {
   const FunctionDecl* fd = c.getDirectCallee();
   if (fd == nullptr || isa<CXXOperatorCallExpr>(c) || fd->getQualifiedNameAsString() != "std::transform")
     return std::nullopt;
   const std::string n = "std::transform";
-  if (c.getNumArgs() != 4) return fail(n + " with these arguments (not translated yet)");
-  auto r = algoRange(n, c.getArg(0), c.getArg(1), true);
+  const unsigned a0 = policyFirst(c) ? 1 : 0;
+  if (c.getNumArgs() != a0 + 4) return fail(n + " with these arguments (not translated yet)");
+  auto r = algoRange(n, c.getArg(a0), c.getArg(a0 + 1), true);
   if (!r) return std::unexpected(r.error());
-  auto d = iterOf(c.getArg(2));
+  auto d = iterOf(c.getArg(a0 + 2));
   if (!d) return std::unexpected(n + ": " + d.error());
   const auto* dspec = sequenceSpec(d->container->getType());
   if (dspec == nullptr) return fail(n + " into this container (not translated yet)");
   QualType dt = optionalValue(*dspec).getCanonicalType();
   if (!dt->isIntegralOrEnumerationType() && !dt->isRealFloatingType())
     return fail(n + " into a non-scalar element type (not translated yet)");
-  const Expr* p = c.getArg(3);
+  const Expr* p = c.getArg(a0 + 3);
   for (;;) {
     p = p->IgnoreImplicit();
     if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(p)) p = m->getSubExpr();
@@ -725,7 +732,7 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::transfor
     le = lambdaVars_.at(var);
   }
   for (const LambdaCapture& cap : le->captures())
-    if (cap.capturesThis() || cap.getCaptureKind() == LCK_ByRef)
+    if (cap.capturesThis() || (cap.getCaptureKind() == LCK_ByRef && a0 == 0))
       return fail(n + " with a lambda that captures by reference (the order of the calls is not fixed)");
   QualType et = optionalValue(*r->spec);
   const CXXMethodDecl* op = callOperatorFor(*le, et);
@@ -755,6 +762,96 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::transfor
                   i + " - " + r->f + ") < " + dobj + ".size; ++" + i + ") { " + rct + " " + t + " = " + call + "; " +
                   dobj + ".data[" + dd + " + (" + i + " - " + r->f + ")] = " + conv + "; } " + dd + " + (" + r->l +
                   " - " + r->f + "); })"};
+}
+
+// SLV-157: the first argument is an execution policy (std::execution::par).
+bool Translator::policyFirst(const CallExpr& c) {
+  const FunctionDecl* fd = c.getDirectCallee();
+  if (fd == nullptr || fd->getNumParams() == 0) return false;
+  const CXXRecordDecl* rd = fd->getParamDecl(0)->getType().getNonReferenceType()->getAsCXXRecordDecl();
+  return rd != nullptr && rd->getQualifiedNameAsString().find("execution::") != std::string::npos &&
+         rd->getName().ends_with("_policy");
+}
+
+// The value of e is not used: a statement of its own, or cast to void.
+bool Translator::resultUnused(const Expr& e) {
+  DynTypedNode node = DynTypedNode::create(static_cast<const Stmt&>(e));
+  for (;;) {
+    DynTypedNodeList ps = ctx_.getParents(node);
+    if (ps.size() != 1) return false;
+    if (ps[0].get<CompoundStmt>() != nullptr) return true;
+    const auto* p = ps[0].get<Expr>();
+    if (p == nullptr) return false;
+    if (const auto* ce = dyn_cast<CastExpr>(p); ce != nullptr && ce->getType()->isVoidType()) return true;
+    if (!isa<ExprWithCleanups, CXXBindTemporaryExpr, MaterializeTemporaryExpr, ImplicitCastExpr, ParenExpr>(p))
+      return false;
+    node = ps[0];
+  }
+}
+
+// SLV-157: std::for_each(first, last, f) and std::for_each_n(first, n, f)
+// ([alg.foreach]): f(*i) for every i of [first, last) or [first, first +
+// n), in order, with n >= 0 and first + n in the container. f is a lambda
+// (an expression or a local one) over scalar elements, and the result (f,
+// or first + n) is not used. With an execution policy first (STN-204) as
+// for std::transform: the calls share nothing written, so the order of the
+// elements gives what any order gives.
+std::optional<Text> Translator::forEachCall(const CallExpr& c) {
+  const FunctionDecl* fd = c.getDirectCallee();
+  if (fd == nullptr || isa<CXXOperatorCallExpr>(c)) return std::nullopt;
+  const std::string n = fd->getQualifiedNameAsString();
+  if (n != "std::for_each" && n != "std::for_each_n") return std::nullopt;
+  const unsigned a0 = policyFirst(c) ? 1 : 0;
+  if (c.getNumArgs() != a0 + 3) return Text(fail(n + " with these arguments (not translated yet)"));
+  if (!resultUnused(c)) return Text(fail(n + " whose result is used (not translated yet)"));
+  AlgoRange r;
+  std::string pre;
+  if (n == "std::for_each") {
+    auto ar = algoRange(n, c.getArg(a0), c.getArg(a0 + 1), false);
+    if (!ar) return Text(std::unexpected(ar.error()));
+    r = *ar;
+  } else {
+    auto it = iterOf(c.getArg(a0));
+    if (!it) return Text(std::unexpected(n + ": " + it.error()));
+    const auto* spec = sequenceSpec(it->container->getType());
+    if (spec == nullptr) return Text(fail(n + " over this container (not translated yet)"));
+    QualType et = optionalValue(*spec).getCanonicalType();
+    if (!et->isScalarType()) return Text(fail(n + " with a non-scalar element type (not translated yet)"));
+    TRY(o, expr(it->container));
+    TRY(ct, cType(et));
+    TRY(count, expr(c.getArg(a0 + 1)));
+    std::string k = std::to_string(++loops_);
+    std::string cnt = "pork_an" + k;
+    pre = "long " + cnt + " = (long)(" + count + "); __CPROVER_assert(" + cnt + " >= 0, " +
+          quoted("precondition of 'std::for_each_n': n >= 0") + "); ";
+    r = AlgoRange{*it, {c.getArg(a0 + 1), ""}, o, "pork_af" + k, "pork_al" + k, ct, spec};
+    // [first, first + n) is a valid range: rangeHead asserts it.
+    r.last.index = "(" + it->index + ") + (unsigned long)(" + cnt + " >= 0 ? " + cnt + " : 0)";
+  }
+  const Expr* p = c.getArg(a0 + 2);
+  for (;;) {
+    p = p->IgnoreImplicit();
+    if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(p)) p = m->getSubExpr();
+    else if (const auto* ce = dyn_cast<CXXConstructExpr>(p); ce != nullptr && ce->getNumArgs() == 1) p = ce->getArg(0);
+    else break;
+  }
+  const LambdaExpr* le = dyn_cast<LambdaExpr>(p);
+  const VarDecl* var = nullptr;
+  if (le == nullptr) {
+    const auto* dr = dyn_cast<DeclRefExpr>(p->IgnoreParenImpCasts());
+    var = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+    if (var == nullptr || !lambdaVars_.contains(var)) return Text(fail(n + " needs a lambda (not translated yet)"));
+    le = lambdaVars_.at(var);
+  }
+  QualType et = elementOf(r);
+  const CXXMethodDecl* op = callOperatorFor(*le, et);
+  if (op == nullptr || op->getNumParams() != 1) return Text(fail("no lambda call operator for " + et.getAsString()));
+  std::string i = "pork_ai" + std::to_string(loops_);
+  std::string elem = r.o + r.data + "[" + i + "]";
+  std::string arg = viaPointer(op->getParamDecl(0)->getType(), op) ? "&" + elem : elem;
+  TRY(call, lambdaCall(*op, *le, var, {arg}));
+  return Text("({ " + pre + rangeHead(r, n) + "for (unsigned long " + i + " = " + r.f + "; " + inRange(r, i) +
+              "; ++" + i + ") { (void)(" + call + "); } (void)0; })");
 }
 
 // std::fill, std::reverse, std::sort (operator<), std::ranges::sort(c),
@@ -1335,6 +1432,7 @@ std::optional<Text> Translator::iteratorCall(const CallExpr& c) {
     if (!*r) return Text(std::unexpected((*r).error()));
     return Text((*r)->index);
   }
+  if (auto r = forEachCall(c)) return *r;
   if (auto r = algoCall(c)) return *r;
   return Text(fail("iterator operation " + (f != nullptr ? f->getQualifiedNameAsString() : std::string("call")) +
                    " (not translated yet)"));

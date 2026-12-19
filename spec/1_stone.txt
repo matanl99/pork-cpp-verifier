@@ -3841,7 +3841,8 @@ writes, and the output range of std::transform shall be an input range or
 another object; summaries/std.txt has the policy forms (`policy` in the
 parameter shape). An exception that leaves the function calls
 std::terminate ([algorithms.parallel.exceptions]); the verdict names the
-throw as without the policy. Silver does not translate these calls yet.
+throw as without the policy. Silver proves these calls as the ones
+without the policy (SLV-157).
 std::sort, std::reduce and the other algorithms with a policy stay rejected
 (STN-79).
 

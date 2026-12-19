@@ -2371,3 +2371,21 @@ precondition holds only for some rounds (`bump(n)` with n < 100, broken
 after the 100th '+') are findings, not a timeout, however many rounds
 they need. A loop without a step, or whose step's precondition reads a
 variable of the round, is unrolled as before (SLV-16).
+
+SLV-157  std::for_each, std::for_each_n, and parallel algorithms
+`std::for_each(first, last, f)` and `std::for_each_n(first, n, f)` over a
+std::vector or std::string with scalar elements, f a lambda (an expression
+or a local one), shall be translated as [alg.foreach] gives them: f is
+applied to every element of [first, last) or [first, first + n), in order.
+The preconditions are checked: [first, last) is a valid range, and for
+std::for_each_n n >= 0 and [first, first + n) lies in the container
+(`precondition of 'std::for_each_n': [first, last) is a valid range`). A
+call whose result (f, or first + n) is used is not translated.
+With an execution policy first (STN-204), std::for_each, std::for_each_n
+and std::transform (SLV-112) shall be translated as the call without the
+policy. Stone has shown that no call of f writes anything another call
+reads or writes: the program is free of data races, so it behaves as some
+interleaving of the calls ([intro.races]), and any order of calls that
+share nothing written gives the result of the order of the elements. For
+std::transform a lambda that captures by reference is then allowed, as it
+only reads what it captures (STN-204 (b)).
