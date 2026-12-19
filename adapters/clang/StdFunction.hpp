@@ -135,6 +135,37 @@ inline std::pair<const clang::LambdaExpr*, const clang::CXXConstructExpr*> callb
   return le != nullptr ? std::pair{le, ce} : std::pair<const LambdaExpr*, const CXXConstructExpr*>{nullptr, nullptr};
 }
 
+// STN-202: a local std::function initialised with a lambda that captures by
+// reference (`std::function<void(int)> add = [&sum](int x) { sum += x; };`):
+// the lambda and the conversion, or {nullptr, nullptr}.
+inline std::pair<const clang::LambdaExpr*, const clang::CXXConstructExpr*> borrowingFunctionLocal(
+    const clang::VarDecl& vd) {
+  using namespace clang;
+  if (!vd.hasLocalStorage() || isa<ParmVarDecl>(vd) || vd.getType()->isReferenceType() || vd.getInit() == nullptr ||
+      stdFunctionClass(vd.getType()->getAsCXXRecordDecl()) == nullptr)
+    return {nullptr, nullptr};
+  auto [le, ce] = callbackLambda(vd.getInit());
+  if (le == nullptr) return {nullptr, nullptr};
+  for (const LambdaCapture& c : le->captures())
+    if (c.capturesVariable() && c.getCaptureKind() == LCK_ByRef) return {le, ce};
+  return {nullptr, nullptr};
+}
+
+// The local of borrowingFunctionLocal that `e` names, itself or a copy of it
+// (`void f(std::function<void(int)> g)`), or nullptr.
+inline const clang::VarDecl* borrowingFunctionArgument(const clang::Expr* e) {
+  using namespace clang;
+  if (e == nullptr) return nullptr;
+  e = e->IgnoreImplicit();
+  if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(e)) e = b->getSubExpr()->IgnoreImplicit();
+  if (const auto* ce = dyn_cast<CXXConstructExpr>(e);
+      ce != nullptr && ce->getNumArgs() == 1 && ce->getConstructor()->isCopyConstructor())
+    e = ce->getArg(0)->IgnoreImplicit();
+  const auto* dr = dyn_cast<DeclRefExpr>(e->IgnoreParens());
+  const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+  return vd != nullptr && borrowingFunctionLocal(*vd).first != nullptr ? vd : nullptr;
+}
+
 // A parameter of std::function type, by value or by const reference.
 inline bool callableParameter(const clang::ParmVarDecl& p) {
   clang::QualType t = p.getType();
@@ -255,6 +286,14 @@ inline CallableUses callableUses(const clang::FunctionDecl& fd) {
   for (const auto& [callee, args] : scan.calls) {
     if (callee == nullptr) continue;
     for (unsigned j = 0; j < args.size() && j < callee->getNumParams(); ++j) {
+      // STN-202: a local std::function that borrows, handed to a parameter of
+      // the program's own function, borrows as a callback does.
+      if (const VarDecl* local = borrowingFunctionArgument(args[j]);
+          local != nullptr && !ctx.getSourceManager().isInSystemHeader(callee->getLocation()) &&
+          callableParameter(*callee->getParamDecl(j))) {
+        out.borrowed.emplace_back(callee, j);
+        continue;
+      }
       auto [le, ce] = callbackLambda(args[j]);
       if (le == nullptr) continue;
       bool byRef = false;

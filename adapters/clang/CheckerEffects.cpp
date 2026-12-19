@@ -1077,6 +1077,18 @@ Reason Checker::declStmt(const DeclStmt* ds) {
     // [rand.device]: a local std::random_device reads the operating system,
     // like std::cin: its construction and its members are input, not a
     // value type.
+    // STN-202: a local std::function that borrows: called, tested or handed
+    // to a std::function parameter of the program's own function, as the
+    // lambda it holds would be.
+    if (auto [le, conversion] = borrowingFunctionLocal(*vd);
+        le != nullptr && types_.borrowingClosure(*le->getLambdaClass())) {
+      if (le->getLambdaClass()->getDependentLambdaCallOperator() != nullptr)
+        return "std::function '" + localName(*vd) + "' holds a generic lambda that captures by reference";
+      if (auto r = captures(*le)) return r;
+      lambdas_[vd] = le;
+      functionLocals_.insert(vd);
+      callbackConversions_.insert(conversion);
+    }
     if (randomDevice(vd->getType())) {
       if (auto r = randomDeviceLocal(*vd)) return r;
       continue;

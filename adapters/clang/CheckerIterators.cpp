@@ -882,6 +882,19 @@ Reason Checker::lambdaArguments(const CallParts& c, std::vector<Use>& captured) 
         callbackConversions_.insert(conversion);
       }
     }
+    // STN-202: a local std::function that borrows, to a std::function
+    // parameter of the program's own function: as a callback with its lambda.
+    if (const VarDecl* f = le == nullptr ? borrowingFunctionArgument(a) : nullptr;
+        f != nullptr && functionLocals_.contains(f)) {
+      unsigned i = static_cast<unsigned>(std::find(c.args.begin(), c.args.end(), a) - c.args.begin());
+      if (inSystemHeader(*c.callee) || i >= c.callee->getNumParams() ||
+          !callableParameter(*c.callee->getParamDecl(i)))
+        return "std::function '" + f->getNameAsString() +
+               "' that captures by reference can only be called, tested or given to a std::function parameter "
+               "of the program's own function (STN-202)";
+      le = lambdas_.at(f);
+      callback = true;
+    }
     if (le == nullptr) {
       // En lokal lambda (lambdaVariable har granskat fångsterna), kopierad hit.
       const auto* ce = dyn_cast<CXXConstructExpr>(a->IgnoreImplicit());

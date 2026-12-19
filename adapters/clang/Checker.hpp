@@ -854,6 +854,8 @@ class Checker {
   // STN-200: conversions to std::function that are callbacks of a call
   // (lambdaArguments of the outer call has checked them).
   std::set<const Expr*> callbackConversions_;
+  // STN-202: the locals of borrowingFunctionLocal (also in lambdas_).
+  std::set<const VarDecl*> functionLocals_;
 
          // view temporaries viewArguments accepted
   bool viewRangeFor_ = false;

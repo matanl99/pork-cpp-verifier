@@ -3134,9 +3134,29 @@ bool), capturing it by reference, or handing it to a parameter of the same
 kind of a function or constructor of the program, which then must not keep
 it either; this is followed over every translation unit (`gives
 'keep' a std::function that borrows, and it keeps parameter 1 beyond the
-call`). A callee without a body in the analysed sources may keep it. Any
-other conversion of a lambda that captures by reference stays rejected
-(STN-199).
+call`). A callee without a body in the analysed sources may keep it. A local
+std::function initialised with such a lambda is STN-202. Any other
+conversion of a lambda that captures by reference stays rejected (STN-199).
+
+STN-202  A local std::function that borrows  [allows]
+A local std::function (not static, not a reference) may be initialised with
+a lambda that captures by reference (borrowingClosure, not generic):
+`std::function<void(int)> add = [&sum](int x) { sum += x; };`. Its
+captures are checked as a local lambda's (STN-40), and it borrows what they
+refer to as the lambda would (STN-62): the loan model keeps those loans
+while the std::function is used. It may only be
+- called: a call of the lambda it holds, with its captures by reference as
+  arguments (STN-40), and no dispatch;
+- tested (operator bool); or
+- given to a parameter of the program's own function whose type is
+  std::function, by value or `const&`, where it is a callback (STN-200):
+  its captures are arguments of that call, and no function along its way
+  may keep it.
+Any other use is rejected: returned, copied or moved into another object,
+assigned, captured, or given to a std function (`std::function 'add' that
+captures by reference can only be called, tested or given to a
+std::function parameter of the program's own function (STN-202)`). Its
+lambda is a target of the dispatching calls of its signature (STN-199).
 
 STN-201  std::function given to std  [allows]
 A std::function (STN-199) may be an argument of a std function that calls

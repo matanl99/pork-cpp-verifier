@@ -1,5 +1,6 @@
 // Checker's rules for expressions, this, uninitialized values, casts, statics, narrow std contracts.
 #include "Checker.hpp"
+#include "StdFunction.hpp"
 #include "Lookup.hpp"
 
 using namespace clang;
@@ -191,6 +192,13 @@ Reason Checker::expr(const Expr* e) {
   // där objektet förstörs implicit.
   if (const auto* mc = dyn_cast<CXXMemberCallExpr>(e); mc != nullptr && isa<CXXDestructorDecl>(mc->getMethodDecl()))
     return std::string("explicit destructor call (the destructor runs again where the object is destroyed)");
+  // STN-202: `if (add)` tests a std::function that borrows; it holds a lambda.
+  if (const auto* mc = dyn_cast<CXXMemberCallExpr>(e);
+      mc != nullptr && isa<CXXConversionDecl>(mc->getMethodDecl()) &&
+      stdFunctionClass(mc->getMethodDecl()->getParent()) != nullptr)
+    if (const auto* dr = dyn_cast<DeclRefExpr>(mc->getImplicitObjectArgument()->IgnoreParenImpCasts()))
+      if (const auto* vd = dyn_cast<VarDecl>(dr->getDecl()); vd != nullptr && functionLocals_.contains(vd))
+        return std::nullopt;
   if (lambdaArgs_.contains(e)) return std::nullopt;  // STN-79, se lambdaArguments
   // a lambda that captures only copies of values is itself a value
   // (returned, passed to a user function, kept in a local). Its body is
@@ -204,6 +212,10 @@ Reason Checker::expr(const Expr* e) {
   }
   if (const Expr* value = oldValue(e)) return oldReason(value);  // SLV-51
   if (const auto* dr = dyn_cast<DeclRefExpr>(e)) {
+    if (const auto* vd = dyn_cast<VarDecl>(dr->getDecl()); vd != nullptr && functionLocals_.contains(vd))
+      return "std::function '" + vd->getNameAsString() +
+             "' that captures by reference can only be called, tested or given to a std::function parameter of "
+             "the program's own function (STN-202)";
     if (const auto* vd = dyn_cast<VarDecl>(dr->getDecl()); vd != nullptr && lambdas_.contains(vd))
       return "lambda '" + vd->getNameAsString() + "' can only be called";
   }
@@ -535,7 +547,9 @@ Reason Checker::expr(const Expr* e) {
   if (flowRequirement(e) != nullptr) return {};
   if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(e); oc != nullptr && oc->getOperator() == OO_Call) {
     if (const VarDecl* f = lambdaVar(oc->getArg(0))) {
-      const auto* op = dyn_cast_or_null<CXXMethodDecl>(oc->getDirectCallee());
+      // STN-202: a std::function that borrows calls the lambda it holds.
+      const auto* op = functionLocals_.contains(f) ? lambdas_.at(f)->getCallOperator()
+                                                   : dyn_cast_or_null<CXXMethodDecl>(oc->getDirectCallee());
       if (op == nullptr) return "indirect lambda call";
       std::vector<const Expr*> rest = argList(oc->arguments());
       rest.erase(rest.begin());
