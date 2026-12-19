@@ -270,6 +270,11 @@ add_test(NAME receipt_silver
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_receipt_silver.py
           $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR}/tests/receipt_silver ${CMAKE_CURRENT_SOURCE_DIR}/include)
 set_tests_properties(receipt_silver PROPERTIES LABELS silver SKIP_RETURN_CODE 77)
+# cmake/Pork.cmake: receipts of library targets through FetchContent.
+add_test(NAME cmake_receipt
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_cmake_receipt.py
+          $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake_receipt ${CMAKE_CURRENT_SOURCE_DIR}/cmake)
+set_tests_properties(cmake_receipt PROPERTIES LABELS slow SKIP_RETURN_CODE 77)
 
 # --verdicts-out (docs/verdicts.md): the same report with and without the flag,
 # the verdict of each line, and a kind for every assumption. corpus_verdicts:

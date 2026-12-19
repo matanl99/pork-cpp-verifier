@@ -367,6 +367,36 @@ with the library's sources. A function that is Stone but not Silver in the
 library, or a member function, has no contract (`no contract for
 'geo::bump'`); give one with `--contracts` as for a trusted function.
 
+In a CMake build, `cmake/Pork.cmake` writes and finds the receipts. The
+library calls `pork_receipt` (when the consumer has included the module),
+which analyses the library's sources after each link and writes the
+receipt next to the library file; the program calls `pork_analyse`, which
+adds a target `<target>_pork` that analyses it with the receipts of every
+library it links, directly or through other targets, after they are built:
+
+```cmake
+# the library's CMakeLists.txt (fetched with FetchContent, say)
+if(COMMAND pork_receipt)
+  pork_receipt(clear HEADERS include/clear.hpp)   # SILVER for contracts
+endif()
+
+# the program's CMakeLists.txt
+list(APPEND CMAKE_MODULE_PATH /path/to/pork/cmake)
+include(Pork)              # before the targets: compile_commands.json
+include(FetchContent)
+FetchContent_Declare(clear GIT_REPOSITORY ...)
+FetchContent_MakeAvailable(clear)
+add_executable(app main.cpp)
+target_link_libraries(app PRIVATE clear)
+pork_analyse(app)          # cmake --build build --target app_pork
+```
+
+The report is `app.pork.txt` in the build directory. Each build directory
+has its own library file and receipt, so two configurations with different
+flags each get the verdicts of their own build, and a change of the library
+gives a new receipt with its next link. A verdict of not-stone does not
+stop the build; a receipt that does not match its library does.
+
 A receipt says what the library does when its callers keep the rules at the
 call. The library cannot know that its callers are checked; a program that
 calls it without Pork, or from code that is not Stone, has no such promise.
