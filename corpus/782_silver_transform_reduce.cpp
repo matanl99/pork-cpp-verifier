@@ -141,3 +141,93 @@ int reduce_lambda() {
   std::array<int, 3> a{1, 2, 3};
   return std::reduce(a.begin(), a.end(), 0, [](int x, int y) { return x + y; });
 }
+
+// --- std::transform_reduce over two ranges -------------------------------
+
+// The products of two vectors with init 10: 4 + 10 + 18 + 10.
+// rules: SLV-171
+// expect: silver: std::transform_reduce
+int dot_vectors() {
+  std::vector<int> a{1, 2, 3};
+  std::vector<int> b{4, 5, 6};
+  int r = std::transform_reduce(a.begin(), a.end(), b.begin(), 10);
+  assert(r == 42);
+  return r;
+}
+
+// Two reads of the same array, the second one step ahead.
+// rules: SLV-171
+// expect: silver: std::transform_reduce
+int dot_same_array() {
+  std::array<int, 4> a{1, 2, 3, 4};
+  auto second = a.begin() + 1;
+  auto last = a.begin() + 3;
+  int r = std::transform_reduce(a.begin(), last, second, 0);
+  assert(r == 1 * 2 + 2 * 3 + 3 * 4);
+  return r;
+}
+
+// The second range shifted by one: 2 + 3 + 4, not 1 + 2 + 3 + 4.
+// rules: SLV-171
+// expect: stone: not silver: assertion 'r == 10'
+int dot_shifted_by_one() {
+  std::array<int, 4> a{1, 2, 3, 4};
+  std::array<int, 4> ones{1, 1, 1, 1};
+  auto first = ones.begin() + 1;
+  auto second = a.begin() + 1;
+  int r = std::transform_reduce(first, ones.end(), second, 0);
+  assert(r == 10);
+  return r;
+}
+
+// rules: SLV-171
+// expect: silver: std::transform_reduce
+int dot_empty() {
+  std::array<int, 3> a{1, 2, 3}, b{4, 5, 6};
+  int r = std::transform_reduce(a.begin(), a.begin(), b.begin(), 7);
+  assert(r == 7);
+  return r + b[0];
+}
+
+// rules: SLV-171
+// expect: stone: not silver: precondition of 'std::transform_reduce': [first2, first2 + (last1 - first1)) is a valid range
+int dot_second_too_short() {
+  std::vector<int> a{1, 2, 3};
+  std::vector<int> b{4, 5};
+  return std::transform_reduce(a.begin(), a.end(), b.begin(), 0);
+}
+
+// One product overflows on its own.
+// rules: SLV-171
+// expect: stone: not silver: arithmetic overflow on signed *
+int dot_product_overflows() {
+  std::array<int, 2> a{100000, 1}, b{100000, 1};
+  return std::transform_reduce(a.begin(), a.end(), b.begin(), 0);
+}
+
+// Every product fits and adding from the left fits, but the two large
+// products added first do not.
+// rules: SLV-171
+// expect: stone: not silver: arithmetic overflow in 'std::transform_reduce': a grouping of the terms the standard allows ([numerics.defns]) overflows
+int dot_regrouped() {
+  std::array<int, 3> a{46340, 46340, 1}, b{46340, 46340, -1};
+  return std::transform_reduce(a.begin(), a.end(), b.begin(), -2147395600);
+}
+
+// The pairs in order: x from the first range, y from the second.
+// rules: SLV-171
+// expect: silver: std::transform_reduce
+int pair_differences() {
+  std::array<int, 3> a{1, 2, 3}, b{4, 5, 6};
+  int r = std::transform_reduce(a.begin(), a.end(), b.begin(), 0, std::plus<>{}, [](int x, int y) { return x - y; });
+  assert(r == -9);
+  return r;
+}
+
+// int products added into a long long: two of them may be added in int.
+// rules: SLV-171
+// expect: stone: not silver: cannot translate to C: std::transform_reduce over elements whose product does not have the type of init (not translated yet)
+long long dot_wider_init() {
+  std::array<int, 2> a{1, 2}, b{3, 4};
+  return std::transform_reduce(a.begin(), a.end(), b.begin(), 0LL);
+}

@@ -631,7 +631,8 @@ class Translator {
   std::optional<std::expected<const CXXMethodDecl*, std::string>> functionObjectOperator(QualType t);
   static bool readOnlyCapture(const VarDecl& vd, const Stmt* body);
   std::string reduceLoop(const AlgoRange& r, const std::string& n, QualType rt, const std::string& ct,
-                         const std::string& init, const std::string& call, const std::string& k);
+                         const std::string& init, const std::string& call, const std::string& k,
+                         const std::string& before = {});
   std::optional<Text> forEachCall(const CallExpr& c);
   std::optional<Text> transformReduceCall(const CallExpr& c);  // SLV-171
   std::optional<bool> orderObject(const Expr* e) const;

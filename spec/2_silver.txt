@@ -2657,7 +2657,7 @@ generated C does not compile, an error in pork's translation (error:
 cache. The check proves nothing; it catches a class of translation errors
 that would otherwise pass unseen.
 
-SLV-171  std::transform_reduce over one range and std::reduce with std::plus
+SLV-171  std::transform_reduce and std::reduce with std::plus
 `std::transform_reduce(first, last, init, std::plus<T>{}, f)` (also
 `std::plus<>{}`) over a std::vector, a std::array or positions in an owned
 array, with T the type of init a signed integer type of at least the rank
@@ -2675,9 +2675,18 @@ sum. `std::reduce(first, last)`, `std::reduce(first, last, init)` and
 `std::reduce(first, last, init, std::plus<T>{})` ([reduce]) shall be
 translated the same way with the elements themselves as the terms (init
 T() in the first form), when the element type is T itself: with another
-element type, a grouping may add two elements in it. Another operation,
-an execution policy, two ranges, a lambda that captures or a result type
-other than such an integer is not translated.
+element type, a grouping may add two elements in it. The forms with two
+ranges ([transform.reduce] p1-p7) shall be translated the same way:
+`std::transform_reduce(first1, last1, first2, init)` with the products
+*i * *(first2 + (i - first1)) as terms (std::multiplies<>), when their
+type is T, and `std::transform_reduce(first1, last1, first2, init,
+std::plus, op)` with op(*i, *(first2 + (i - first1))) as terms, op a
+lambda as above with two parameters; first2 is an iterator of a
+std::vector or a position in a std::array, and the precondition that
+[first2, first2 + (last1 - first1)) is a valid range is checked. An
+overflow in one product is a finding of its own. Another operation,
+an execution policy, a lambda that captures or a result type other than
+such an integer is not translated.
 
 SLV-172  Function names and local function pointers in std::transform and std::for_each
 std::transform with one input range (SLV-112, SLV-157) and std::for_each
