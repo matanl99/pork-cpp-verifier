@@ -115,6 +115,14 @@ std::string Translator::varName(const VarDecl& vd, unsigned index) {
   // hides one (`double pork_cv = pork_cv;`) nor is declared twice.
   else if (n.starts_with("pork_") || n == "self")
     n = "pork_u_" + n;
+  // A local variable in an inner block with the name of a parameter hides
+  // it in C as in C++, also from the postcondition, invariant and unchanged
+  // checks written at a return there, which name the parameter: the local
+  // gets the prefix `pork_l_`.
+  if (vd.isLocalVarDecl())
+    if (const auto* fd = dyn_cast_or_null<FunctionDecl>(vd.getParentFunctionOrMethod()))
+      for (const ParmVarDecl* p : fd->parameters())
+        if (!p->getName().empty() && p->getName() == vd.getName()) return "pork_l_" + n;
   // SLV-107: ett utvidgat parameterpaket (`T... t`) ger flera parametrar
   // med samma namn; i C får de sitt index.
   if (const auto* pv = dyn_cast<ParmVarDecl>(&vd); pv != nullptr && !n.starts_with("pork_p"))

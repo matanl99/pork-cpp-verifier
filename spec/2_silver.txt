@@ -28,7 +28,10 @@ Each Stone function shall be translated to C with the same behaviour, or get
 `not silver: cannot translate to C: <construct>`; never an approximation.
 The names the translation gives its own variables (`pork_...`, and `self`
 for the object of a method) are not taken from the program: a variable of
-the program with such a name gets the prefix `pork_u_` in C.
+the program with such a name gets the prefix `pork_u_` in C. A local
+variable in an inner block with the name of a parameter gets the prefix
+`pork_l_`, so the checks at a return there (PORK_POST, PORK_UNCHANGED,
+invariants) still read the parameter.
 
 SLV-3  Only a successful proof counts  [test: Silver.ProverErrorKeepsStone]
 A function shall be Silver only if the prover reports success for every
