@@ -226,6 +226,12 @@ class TypeRules {
     return false;
   }
   static bool isFutureType(QualType t) { return isFutureRecord(t.getCanonicalType()->getAsCXXRecordDecl()); }
+  // STN-211: std::stop_token, which a std::jthread hands its function.
+  static bool isStopToken(QualType t) {
+    const CXXRecordDecl* rd = t.isNull() ? nullptr : t.getCanonicalType()->getAsCXXRecordDecl();
+    return rd != nullptr && rd->getQualifiedNameAsString() == "std::stop_token" &&
+           rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation());
+  }
 
   // a closure whose every capture is a copy of a value type (no
   // reference, no `this`) and whose call operator is const (not mutable): it
@@ -1286,6 +1292,14 @@ class TypeRules {
     // need not be Stone); only a local from std::async is known to.
     if (isFutureType(t.getNonReferenceType()))
       return head + ", which may hold no shared state (STN-190)";
+    // STN-211: a std::stop_token by value or const&, only asked whether a
+    // stop was requested; its stop state is synchronized by the library
+    // ([thread.stoptoken.intro]).
+    if (isStopToken(t.getNonReferenceType())) {
+      if (t->isReferenceType() && !t.getNonReferenceType().isConstQualified())
+        return head + ": only a std::stop_token by value or const& (STN-211)";
+      return std::nullopt;
+    }
     // a closure that captures by reference, as a parameter (value,
     // const& or forwarding reference): the caller counts the captures as
     // arguments of the call. Inside, the closure can only be called or passed

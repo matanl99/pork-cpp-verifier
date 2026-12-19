@@ -1195,6 +1195,10 @@ Text Translator::record(const CXXRecordDecl& decl) {
   if (isOutputStreamRecord(*rd)) return streamStruct();  // SLV-138
   if (isInputStreamRecord(*rd)) return inputStreamStruct();  // SLV-152
   if (rd->getQualifiedNameAsString() == "std::monostate") return unitStruct();  // SLV-25
+  // SLV-158: a std::stop_token carries nothing that the proof follows:
+  // whether a stop was requested is an unknown value at every query.
+  if (rd->getQualifiedNameAsString() == "std::stop_token" && sm_.isInSystemHeader(rd->getLocation()))
+    return unitStruct();
   if (sm_.isInSystemHeader(rd->getLocation()))
     return fail("type " + recordName(*rd) + " (trusted type) is not supported yet");
   // SLV-40: i C är en kopia alltid bitvis. En egen kopierings-/flyttfunktion

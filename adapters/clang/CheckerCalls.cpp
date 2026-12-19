@@ -455,7 +455,10 @@ Reason Checker::asyncCall(const Expr& call, const std::vector<const Expr*>& args
     tasks.emplace_back(named, who);
     // The stored copy initializes the parameter in the task's thread: a
     // converting constructor of the parameter's type may run there.
-    for (const ParmVarDecl* p : named->parameters()) copied.push_back(p->getType().getNonReferenceType());
+    // STN-211: std's own std::stop_token, whose copy is synchronized.
+    for (const ParmVarDecl* p : named->parameters())
+      if (!TypeRules::isStopToken(p->getType().getNonReferenceType()))
+        copied.push_back(p->getType().getNonReferenceType());
     if (!named->getReturnType()->isVoidType()) copied.push_back(named->getReturnType().getNonReferenceType());
   } else if (const LambdaExpr* le = lambdaArgument(f)) {
     const CXXRecordDecl* cls = le->getLambdaClass();
@@ -938,6 +941,20 @@ Reason Checker::recordCallee(const FunctionDecl& callee, bool dispatch) {
     called.at = callSite();
     callees_.emplace(usr, called);
     return recordUserCode(callee);
+  }
+  // STN-211: stop_requested() and stop_possible() of a std::stop_token,
+  // and its copy and destruction, which the library synchronizes
+  // ([thread.stoptoken.mem]). Nothing else of it (no stop_callback).
+  if (const auto* m = dyn_cast<CXXMethodDecl>(&callee);
+      m != nullptr && inSystemHeader(*m) && m->getParent()->getQualifiedNameAsString() == "std::stop_token") {
+    std::string n = m->getNameAsString();
+    const auto* ctor = dyn_cast<CXXConstructorDecl>(m);
+    bool known = isa<CXXDestructorDecl>(m) || n == "stop_requested" || n == "stop_possible" ||
+                 (ctor != nullptr && ctor->isCopyOrMoveConstructor());
+    if (!known) return "calls std::stop_token::" + n + ": only stop_requested() and stop_possible() (STN-211)";
+    if (n == "stop_requested" || n == "stop_possible")
+      callees_.emplace(usr, Callee{displayName(callee), "std::stop_token::" + n, true, ""});
+    return std::nullopt;
   }
   // STN-206: the members of a local std::jthread that the form allows; its
   // constructor only as the initializer jthreadLocal checks.

@@ -31,6 +31,22 @@ Reason Checker::singularIterator(const CXXConstructExpr& ce) {
          "([iterator.requirements.general]/7, STN-89)";
 }
 
+// STN-211: a std::stop_token parameter, or a copy of one (an argument
+// for a std::stop_token parameter by value).
+bool Checker::stopTokenParameter(const Expr* e) const {
+  if (!TypeRules::isStopToken(e->getType())) return false;
+  for (;;) {
+    e = e->IgnoreImplicit()->IgnoreParens();
+    if (const auto* c = dyn_cast<CXXConstructExpr>(e);
+        c != nullptr && c->getNumArgs() == 1 && c->getConstructor()->isCopyOrMoveConstructor())
+      e = c->getArg(0);
+    else
+      break;
+  }
+  const auto* dr = dyn_cast<DeclRefExpr>(e);
+  return dr != nullptr && isa<ParmVarDecl>(dr->getDecl()) && TypeRules::isStopToken(dr->getType());
+}
+
 // STN-209: a lambda that asyncCall allowed as a task, also as the
 // temporary that std::async or a std::jthread's constructor binds.
 bool Checker::taskLambda(const Expr* e) const {
@@ -300,7 +316,10 @@ Reason Checker::expr(const Expr* e) {
       // jthreadLocal allows.
       !(isJthread(e->getType()) && isa<DeclRefExpr>(e->IgnoreParenImpCasts()) &&
         jthreadLocals_.contains(dyn_cast<VarDecl>(cast<DeclRefExpr>(e->IgnoreParenImpCasts())->getDecl()))) &&
-      !e->getType()->isNullPtrType() && !taskLambda(e)) {
+      !e->getType()->isNullPtrType() && !taskLambda(e) &&
+      // STN-211: a std::stop_token parameter (paramReason has checked it),
+      // or its copy for a call.
+      !stopTokenParameter(e)) {
     // STN-190: say why a std::future is not allowed (its result type).
     if (TypeRules::isFutureType(e->getType()))
       if (auto w = types_.whyNotValue(e->getType()); w && !w->empty())

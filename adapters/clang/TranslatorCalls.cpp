@@ -677,6 +677,14 @@ Text Translator::call(const CallExpr& c) {
       TRY(o, objectExpr(object));
       return "(" + o + ").e";
     }
+    // SLV-158: whether a stop was requested, or could be, is an unknown
+    // value at every query: another thread may request it at any time.
+    if (md->getParent()->getQualifiedNameAsString() == "std::stop_token" && sm_.isInSystemHeader(md->getLocation())) {
+      std::string m = memberName(*md);
+      if ((m == "stop_requested" || m == "stop_possible") && c.getNumArgs() == first)
+        return "((_Bool)" + nondet("_Bool") + ")";
+      return fail("std::stop_token::" + m + " is not supported");
+    }
     if (tupleSpec(md->getParent()) != nullptr) return tupleCall(c, *md, object, first);
     if (uniqueSpec(ctx_.getCanonicalTagType(md->getParent())) != nullptr) return uniqueCall(c, *md, object, first);
     if (indirectSpec(ctx_.getCanonicalTagType(md->getParent())) != nullptr) return indirectCall(c, *md, object, first);

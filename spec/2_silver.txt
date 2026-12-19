@@ -2398,3 +2398,10 @@ interleaving of the calls ([intro.races]), and any order of calls that
 share nothing written gives the result of the order of the elements. For
 std::transform a lambda that captures by reference is then allowed, as it
 only reads what it captures (STN-204 (b)).
+
+SLV-158  std::stop_token
+A std::stop_token parameter (STN-211) shall be translated as a value that
+carries nothing: stop_requested() and stop_possible() give an unknown value
+at every call, as another thread may request a stop at any time
+([thread.stoptoken.mem]); two calls need not agree. A loop that only a
+stop ends meets the loop bound as any loop does (SLV-16).

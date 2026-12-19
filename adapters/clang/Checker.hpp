@@ -681,6 +681,7 @@ class Checker {
 
   // In CheckerCalls.cpp: std::async, callees, user code, call parts, moves, ownership transfer.
   bool taskLambda(const Expr* e) const;
+  bool stopTokenParameter(const Expr* e) const;
   Reason asyncCall(const Expr& call, const std::vector<const Expr*>& args, bool jthread,
                    std::vector<std::pair<const FunctionDecl*, std::string>>& tasks);
   static bool isJthread(QualType t);

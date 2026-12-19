@@ -3965,7 +3965,8 @@ forbids changes that may overlap it. join() is assumed to throw
 std::system_error when the thread was joined already
 ([thread.jthread.mem]). An exception that leaves f calls std::terminate
 ([thread.thread.constr]); the verdict names the throw as for any call. A
-function with a std::stop_token parameter is not covered yet.
+function whose first parameter is a std::stop_token gets the thread's stop
+token (STN-211).
 
 STN-208  std::ref for std::async  [allows]
 An argument of a std::async call (STN-190 (b)) may be std::ref(x), x a
@@ -4041,6 +4042,21 @@ against those of the threads already in v (`uses 'a' while the task of 'v'
 may write 'a'`). A local declared after v is destroyed before v joins its
 threads, so v lends no thread a local declared after it (`which is
 declared after 'v' and so is destroyed before 'v' joins the thread`).
+
+STN-211  std::stop_token  [allows]
+A parameter of type std::stop_token, by value or const& (`only a
+std::stop_token by value or const&`), shall be allowed, so that a function
+whose first parameter is one may run in a std::jthread (STN-206, STN-210),
+which hands it the thread's stop token ([thread.jthread.cons]). The
+parameter may be the object of stop_requested() and stop_possible(),
+trusted and named in the verdict, and an argument for another std::stop_token
+parameter; the library synchronizes the stop state, so asking it from
+several threads is no data race ([thread.stoptoken.intro]). Any other member
+is rejected (`calls std::stop_token::m: only stop_requested() and
+stop_possible()`). The token borrows nothing from the program. A
+std::stop_token elsewhere (a local, a field, a return type), a
+std::stop_source and a std::stop_callback, whose callback runs in the thread
+that requests the stop, stay rejected (STN-169).
 
 STN-170  Formatted output  [allows]
 std::format, std::print and std::println are trusted (STN-24, the built-in

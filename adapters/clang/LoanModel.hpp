@@ -465,6 +465,9 @@ class Types {
     if (std::string n = rd->getQualifiedNameAsString();
         rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation()) &&
         (n == "std::error_code" || n == "std::error_condition" || n == "std::filesystem::directory_iterator" ||
+         // STN-211: a stop token shares the library's stop state, no data
+         // of the program ([thread.stoptoken.intro]).
+         n == "std::stop_token" ||
          n == "std::filesystem::recursive_directory_iterator" || n == "std::filesystem::__cxx11::directory_iterator" ||
          n == "std::filesystem::__cxx11::recursive_directory_iterator" ||
          // STN-88: a weak owner borrows nothing: lock() gives a new owner
