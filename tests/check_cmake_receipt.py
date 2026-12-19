@@ -29,7 +29,9 @@ Small generated projects check further forms:
   - a link in a generator expression gives the receipt in the
     configurations where it holds,
   - a source added after pork_analyse, and one given by INTERFACE_SOURCES
-    of a linked target, are analysed.
+    of a linked target, are analysed,
+  - two libraries with receipts that link each other: no cycle in the
+    build, a warning, and the app gets both receipts.
 Exit 77 when cmake or ninja is missing.
 """
 import hashlib
@@ -210,6 +212,27 @@ def late_case(d, pork, cmake_dir):
         check((verdict(report, name) or "").startswith("stone"), f"late: {name}: {verdict(report, name)!r}")
 
 
+def cycle_case(d, pork, cmake_dir):
+    # Two static libraries with receipts that link each other: the project
+    # is generated (no cycle between the receipt targets), with a warning,
+    # and the app gets both receipts.
+    files = dict(LEAF, **{"mid.cpp": "int middle(int x) { return x; }\n",
+                          "main.cpp": '#include "api.hpp"\nint middle(int);\n'
+                                      "int client(int a) { return leaf(middle(a)); }\nint main() { return client(1); }\n"})
+    root, run = small(d, "cycle", files,
+                      "include(Pork)\nadd_library(leaf STATIC lib.cpp)\nadd_library(mid STATIC mid.cpp)\n"
+                      "target_link_libraries(leaf PUBLIC mid)\ntarget_link_libraries(mid PUBLIC leaf)\n"
+                      "pork_receipt(mid)\npork_receipt(leaf HEADERS api.hpp)\nadd_executable(app main.cpp)\n"
+                      "target_link_libraries(app PRIVATE mid)\npork_analyse(app)\n", pork, cmake_dir)
+    p = sh(["cmake", "-S", ".", "-B", "b"], root)
+    check(p.returncode == 0 and "'leaf' and 'mid' link each other" in " ".join(p.stderr.split()),
+          f"cycle: configure: {p.returncode}: {p.stderr}")
+    p = run("app_pork")
+    check(p.returncode == 0, f"cycle: build app_pork: {p.stdout}{p.stderr}")
+    v = verdict(report_of(root, "cycle"), "client") or ""
+    check(v.startswith("stone") and "receipt libleaf.a" in v and "receipt libmid.a" in v, f"cycle: client: {v!r}")
+
+
 def main():
     if shutil.which("cmake") is None or shutil.which("ninja") is None:
         print("cmake_receipt: SKIP (no cmake or ninja)")
@@ -280,6 +303,7 @@ def main():
         chain_case(d, pork, cmake_dir)
         genex_case(d, pork, cmake_dir)
         late_case(d, pork, cmake_dir)
+        cycle_case(d, pork, cmake_dir)
 
     for f in failures:
         print("FAIL " + f)
