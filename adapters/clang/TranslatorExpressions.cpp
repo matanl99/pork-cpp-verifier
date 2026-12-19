@@ -222,6 +222,7 @@ Text Translator::unmarkedExpr(const Expr* e) {
     TRY(r, expr(x));
     return "(" + l + " = " + r + ")";
   }
+  if (auto r = viewIterExpr(e)) return *r;  // SLV-48
   if (const auto* rw = dyn_cast<CXXRewrittenBinaryOperator>(e)) {
     if (auto r = iterRelational(*rw)) return *r;  // SLV-48
     if (auto r = seqRelational(*rw)) return *r;

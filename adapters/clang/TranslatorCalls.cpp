@@ -572,6 +572,7 @@ Text Translator::call(const CallExpr& c) {
     TRY(e, expr(c.getArg(0)));
     return "(" + e + ")";
   }
+  if (auto r = reverseIterCall(c)) return *r;  // SLV-48
   if (auto r = iteratorCall(c)) return *r;
   if (const FunctionDecl* f = c.getDirectCallee();
       f != nullptr && f->getCanonicalDecl() == fd_.getCanonicalDecl() && c.getBeginLoc().isValid())

@@ -298,7 +298,18 @@ so the index stays valid; Stone also rejects parameters and return values
 of these iterator types (class types), and projections given as member
 pointers. An iterator of std::array is a pointer: as a parameter it is an
 observing pointer (STN-112, STN-167), not an index; a local one is an index
-(SLV-134). Erasing and inserting through iterators, std::erase,
+(SLV-134). Written in place on a std::string_view that is a variable or
+field, `v.begin()`, `v.cbegin()`, `v.end()` and `v.cend()` (const char*)
+shall be the same positions, with `*` and the finding
+`precondition of 'std::string_view::iterator::operator*': it != end()`, and
+`==` and `!=` of two of them. Written in place on a std::string or
+std::string_view that is a variable or field, `rbegin()` and `crbegin()`
+shall be the position size and `rend()` and `crend()` the position 0 (their
+base(), [reverse.iterators]): `*` is the element before it, with the
+finding `precondition of '...::reverse_iterator::operator*': it !=
+rend()` at 0, and `==` and `!=` compare the positions; local variables of
+these iterator types and other operations on them are not translated yet.
+Erasing and inserting through iterators, std::erase,
 std::erase_if, std::min_element and std::max_element are SLV-55. Other
 iterator operations are not translated yet.
 

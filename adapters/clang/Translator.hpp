@@ -656,6 +656,12 @@ class Translator {
   std::optional<std::expected<Iter, std::string>> assocIter(const CXXMemberCallExpr& mc, const CXXMethodDecl& md,
                                                             const Expr* object);
   Text iterDeref(const Expr* e);
+  // SLV-48: begin/end of a std::string_view (const char*) and reverse
+  // iterators of a std::string or std::string_view, written in place.
+  const CXXMemberCallExpr* viewIterCall(const Expr* e) const;
+  std::optional<Text> viewIterExpr(const Expr* e);
+  std::optional<std::expected<Iter, std::string>> reverseIterOf(const Expr* e);
+  std::optional<Text> reverseIterCall(const CallExpr& c);
   std::string iterMessage(const Iter& it, const std::string& op, const std::string& cond);
   Text iterMove(const Iter& it, const std::string& n, const std::string& op);
   std::expected<std::pair<Iter, Iter>, std::string> iterPair(const Expr* x, const Expr* y);

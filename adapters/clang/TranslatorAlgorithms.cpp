@@ -212,7 +212,8 @@ std::expected<Translator::Iter, std::string> Translator::iterOf(const Expr* e) {
   if (const auto* mc = dyn_cast<CXXMemberCallExpr>(e)) {
     const CXXMethodDecl* md = mc->getMethodDecl();
     const Expr* object = mc->getImplicitObjectArgument();
-    if (md != nullptr && sequenceSpec(md->getParent()) != nullptr && mc->getNumArgs() == 0) {
+    if (md != nullptr && mc->getNumArgs() == 0 &&
+        (sequenceSpec(md->getParent()) != nullptr || viewSpec(ctx_.getCanonicalTagType(md->getParent())) != nullptr)) {
       std::string member = memberName(*md);
       bool begin = member == "begin" || member == "cbegin";
       if ((member == "before_begin" || member == "cbefore_begin") && forwardList(object->getType())) {
@@ -1839,6 +1840,8 @@ Text Translator::iterDeref(const Expr* e) {
 
 std::string Translator::iterMessage(const Iter& it, const std::string& op, const std::string& cond) {
   const auto* as = assocSpec(it.container->getType());
+  if (as == nullptr && sequenceSpec(it.container->getType()) == nullptr)  // a std::string_view
+    return "precondition of 'std::string_view::iterator::" + op + "': " + cond;
   std::string cn = as != nullptr ? assocName(*as) : sequenceName(*sequenceSpec(it.container->getType()));
   return "precondition of '" + cn + "::iterator::" + op +
          "': " + cond;
@@ -2600,6 +2603,98 @@ std::string Translator::assumeValid(QualType t, const std::string& path) {
       out += assumeValid(f->getType(), field);
     }
   return out;
+}
+
+// SLV-48: v.begin(), v.cbegin(), v.end() or v.cend() of a std::string_view
+// that is a stable path, written in place: its iterator is a const char*,
+// a position in the view as for a std::string. Else nullptr.
+const CXXMemberCallExpr* Translator::viewIterCall(const Expr* e) const {
+  const auto* mc = dyn_cast<CXXMemberCallExpr>(e->IgnoreParenImpCasts());
+  if (mc == nullptr || mc->getNumArgs() != 0 || mc->getMethodDecl() == nullptr) return nullptr;
+  const CXXMethodDecl* md = mc->getMethodDecl();
+  if (viewSpec(ctx_.getCanonicalTagType(md->getParent())) == nullptr) return nullptr;
+  std::string m = memberName(*md);
+  if (m != "begin" && m != "cbegin" && m != "end" && m != "cend") return nullptr;
+  return stablePath(mc->getImplicitObjectArgument()) ? mc : nullptr;
+}
+
+// SLV-48: *v.begin(), and == and != of two such positions in the same view
+// (Stone takes no other pointer operation on them).
+std::optional<Text> Translator::viewIterExpr(const Expr* e) {
+  if (const auto* u = dyn_cast<UnaryOperator>(e); u != nullptr && u->getOpcode() == UO_Deref) {
+    if (const CXXMemberCallExpr* mc = viewIterCall(u->getSubExpr())) return iterDeref(mc);
+    return std::nullopt;
+  }
+  const auto* b = dyn_cast<BinaryOperator>(e);
+  if (b == nullptr || !b->isEqualityOp()) return std::nullopt;
+  const CXXMemberCallExpr* l = viewIterCall(b->getLHS());
+  const CXXMemberCallExpr* r = viewIterCall(b->getRHS());
+  if (l == nullptr || r == nullptr) return std::nullopt;
+  auto p = iterPair(l, r);
+  if (!p) return Text(fail("comparison of " + p.error()));
+  return Text("(" + p->first.index + " " + b->getOpcodeStr().str() + " " + p->second.index + ")");
+}
+
+// SLV-48: s.rbegin(), s.crbegin(), s.rend() or s.crend() of a std::string or
+// std::string_view that is a stable path, written in place: the position
+// of its base() ([reverse.iterators]): rbegin() is size, rend() is 0, and
+// the element is the one before it. std::nullopt when e is no such call.
+std::optional<std::expected<Translator::Iter, std::string>> Translator::reverseIterOf(const Expr* e) {
+  for (;;) {
+    e = e->IgnoreParens();
+    if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(e)) e = m->getSubExpr();
+    else if (const auto* bt = dyn_cast<CXXBindTemporaryExpr>(e)) e = bt->getSubExpr();
+    else if (const auto* ic = dyn_cast<ImplicitCastExpr>(e);
+             ic != nullptr && (ic->getCastKind() == CK_NoOp || ic->getCastKind() == CK_ConstructorConversion))
+      e = ic->getSubExpr();
+    else break;
+  }
+  const auto* mc = dyn_cast<CXXMemberCallExpr>(e);
+  if (mc == nullptr || mc->getNumArgs() != 0 || mc->getMethodDecl() == nullptr) return std::nullopt;
+  const CXXMethodDecl* md = mc->getMethodDecl();
+  QualType owner = ctx_.getCanonicalTagType(md->getParent());
+  if (stringSpec(owner) == nullptr && viewSpec(owner) == nullptr) return std::nullopt;
+  std::string m = memberName(*md);
+  bool first = m == "rbegin" || m == "crbegin";
+  if (!first && m != "rend" && m != "crend") return std::nullopt;
+  const Expr* object = mc->getImplicitObjectArgument();
+  if (!stablePath(object))
+    return fail("reverse iterator into a string that is not a variable or field (not translated yet)");
+  if (!first) return Iter{object, "0ul"};
+  auto o = expr(object);
+  if (!o) return std::unexpected(o.error());
+  return Iter{object, "(" + *o + ").size"};
+}
+
+// SLV-48: *r of a reverse iterator written in place is the element before
+// its base, which must not be 0 (r != rend()); == and != compare the bases.
+std::optional<Text> Translator::reverseIterCall(const CallExpr& c) {
+  const auto* oc = dyn_cast<CXXOperatorCallExpr>(&c);
+  if (oc == nullptr) return std::nullopt;
+  OverloadedOperatorKind op = oc->getOperator();
+  if (op == OO_Star && c.getNumArgs() == 1) {
+    auto it = reverseIterOf(c.getArg(0));
+    if (!it) return std::nullopt;
+    if (!*it) return Text(std::unexpected(it->error()));
+    TRY(o, expr((*it)->container));
+    std::string k = "pork_ri" + std::to_string(++loops_);
+    std::string msg = iterMessage(**it, "operator*", "it != rend()");
+    if (std::size_t at = msg.find("::iterator::"); at != std::string::npos)
+      msg.replace(at, 12, "::reverse_iterator::");
+    return Text("(*({ unsigned long " + k + " = " + (*it)->index + "; __CPROVER_assert(" + k + " > 0, " +
+                quoted(msg) + "); &" + o + ".data[" + k + " > 0 && " + k + " <= " + o + ".size ? " + k + " - 1 : 0]; }))");
+  }
+  if ((op != OO_EqualEqual && op != OO_ExclaimEqual) || c.getNumArgs() != 2) return std::nullopt;
+  std::string cmp = op == OO_EqualEqual ? "==" : "!=";
+  auto a = reverseIterOf(c.getArg(0));
+  auto b = reverseIterOf(c.getArg(1));
+  if (!a || !b) return std::nullopt;
+  if (!*a) return Text(std::unexpected(a->error()));
+  if (!*b) return Text(std::unexpected(b->error()));
+  TRY(ca, expr((*a)->container));
+  TRY(cb, expr((*b)->container));
+  if (ca != cb) return Text(fail("comparison of reverse iterators into different strings"));
+  return Text("(" + (*a)->index + " " + cmp + " " + (*b)->index + ")");
 }
 
 }  // namespace pork::ctranslate
