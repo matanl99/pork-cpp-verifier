@@ -46,6 +46,30 @@ inline const clang::StringLiteral* stringLiteralArg(const clang::Expr* arg, clan
   return lit;
 }
 
+// STN-229: a wide, UTF-8, UTF-16 or UTF-32 literal (L"", u8"", u"", U"")
+// given to a `const CharT*` parameter of its own character type. Constant
+// data with a closing '\0' of its type, as an ordinary literal; the caller
+// decides which callees may take it.
+inline const clang::StringLiteral* typedStringLiteralArg(const clang::Expr* arg, clang::QualType param) {
+  using namespace clang;
+  if (arg == nullptr) return nullptr;
+  const auto* p = param.getCanonicalType()->getAs<PointerType>();
+  if (p == nullptr || !p->getPointeeType().isConstQualified() || p->getPointeeType().isVolatileQualified())
+    return nullptr;
+  const Expr* e = arg->IgnoreParens();
+  if (const auto* noop = dyn_cast<ImplicitCastExpr>(e); noop != nullptr && noop->getCastKind() == CK_NoOp)
+    e = noop->getSubExpr()->IgnoreParens();
+  const auto* decay = dyn_cast<ImplicitCastExpr>(e);
+  if (decay == nullptr || decay->getCastKind() != CK_ArrayToPointerDecay) return nullptr;
+  const auto* lit = dyn_cast<StringLiteral>(decay->getSubExpr()->IgnoreParens());
+  if (lit == nullptr || lit->isOrdinary() || lit->isUnevaluated()) return nullptr;
+  const auto* at = dyn_cast<ConstantArrayType>(lit->getType()->getAsArrayTypeUnsafe());
+  if (at == nullptr) return nullptr;
+  QualType ch = p->getPointeeType().getUnqualifiedType().getCanonicalType();
+  if (ch != at->getElementType().getUnqualifiedType().getCanonicalType()) return nullptr;
+  return lit;
+}
+
 // STN-172: `constexpr const char* const s = "";` (eller nullptr): en
 // konstant som pekar på statiskt minne som aldrig ändras.
 inline bool staticStringConstant(const clang::VarDecl& vd) {

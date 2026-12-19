@@ -1539,6 +1539,21 @@ bool Checker::literalArg(const CallParts& c, unsigned i) {
     return true;
   if (i >= c.callee->getNumParams()) return false;
   if (stringLiteralArg(c.args[i], c.callee->getParamDecl(i)->getType()) != nullptr) return true;
+  // STN-229: a typed literal to a member of std::basic_string or
+  // std::basic_string_view of its character type, which copies or views it.
+  // Also an operator of std (`w == L"ab"`, `w + L"c"`) with a string or
+  // view operand.
+  if (typedStringLiteralArg(c.args[i], c.callee->getParamDecl(i)->getType()) != nullptr && inSystemHeader(*c.callee)) {
+    auto stringClass = [](const CXXRecordDecl* rd) {
+      return rd != nullptr && rd->isInStdNamespace() &&
+             (rd->getName() == "basic_string" || rd->getName() == "basic_string_view");
+    };
+    if (const auto* md = dyn_cast<CXXMethodDecl>(c.callee); md != nullptr && stringClass(md->getParent()))
+      return true;
+    if (!isa<CXXMethodDecl>(c.callee) && c.callee->isInStdNamespace() && c.callee->isOverloadedOperator())
+      for (const ParmVarDecl* p : c.callee->parameters())
+        if (stringClass(p->getType().getNonReferenceType()->getAsCXXRecordDecl())) return true;
+  }
   // std::pair vidarebefordrar ofta literalen som const char(&)[N].
   // Godta det för en ägd std::string, med parkonstruktorn som antagande.
   const auto* literal = dyn_cast<StringLiteral>(c.args[i]->IgnoreParenImpCasts());

@@ -5085,3 +5085,18 @@ swap, a move, a call that may change it, reserve with a value that is not
 constant), an assert, and a join of paths that know different sizes forget
 it, and the push_back is then a change as any other (`changes 'a' while 'x'
 borrows 'a[*]'`).
+
+STN-229  Typed string literals  [allows]
+A wide, UTF-8, UTF-16 or UTF-32 string literal (`L"abc"`, `u8"å"`, `u"ab"`,
+`U"ab"`) is constant text in static storage with a closing '\0' of its
+character type, as an ordinary one (STN-29). It shall be allowed passed
+directly to a `const CharT*` parameter of the same character type of a
+member of std::basic_string or std::basic_string_view in a system header
+(`std::wstring w = L"abc";`, `std::u8string_view v = u8"å";`, `w += L"c"`,
+`w.find(L"b")`), or of an operator of std with a std::basic_string or
+std::basic_string_view operand (`w == L"ab"`, `w + L"c"`): the string
+copies the text and the view borrows the static array, which outlives
+everything. Any other use, a parameter of an own function among them, is
+rejected as before (`unsupported cast: ArrayToPointerDecay`). Silver does
+not translate these string types yet (`type std::basic_string<wchar_t>
+(trusted type) is not supported yet`).
