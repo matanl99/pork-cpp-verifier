@@ -31,7 +31,10 @@ for the object of a method) are not taken from the program: a variable of
 the program with such a name gets the prefix `pork_u_` in C. A local
 variable in an inner block with the name of a parameter gets the prefix
 `pork_l_`, so the checks at a return there (PORK_POST, PORK_UNCHANGED,
-invariants) still read the parameter.
+invariants) still read the parameter. Where a plain char is unsigned
+(`-funsigned-char`, Arm) no function is translated (`cannot translate to
+C: plain char is unsigned for this target`): the C programs and their
+models of the standard library take it to be signed.
 
 SLV-3  Only a successful proof counts  [test: Silver.ProverErrorKeepsStone]
 A function shall be Silver only if the prover reports success for every
