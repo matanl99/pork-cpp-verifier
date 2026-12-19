@@ -1267,9 +1267,30 @@ Reason Checker::declStmt(const DeclStmt* ds) {
     QualType value = vd->getType();
     const auto* ref = value->getAs<LValueReferenceType>();
     if (ref != nullptr) value = ref->getPointeeType();
+    // `const Base& b = d;`: a const reference to a polymorphic class, bound
+    // to a variable of the function (a local or a parameter, maybe
+    // converted to the base), as a parameter `const Base&` is (STN-50): the
+    // variable is in scope where b is declared, so it outlives b, and a call
+    // through b dispatches as through the parameter.
+    bool polymorphicAlias = false;
+    if (ref != nullptr && value.isConstQualified() && value->getAsCXXRecordDecl() != nullptr &&
+        value->getAsCXXRecordDecl()->hasDefinition() && value->getAsCXXRecordDecl()->getDefinition()->isPolymorphic()) {
+      const Expr* init = vd->getInit();
+      if (const auto* w = dyn_cast_or_null<ExprWithCleanups>(init)) init = w->getSubExpr();
+      while (const auto* ic = dyn_cast_or_null<ImplicitCastExpr>(init != nullptr ? init->IgnoreParens() : nullptr)) {
+        if (ic->getCastKind() != CK_NoOp && ic->getCastKind() != CK_DerivedToBase &&
+            ic->getCastKind() != CK_UncheckedDerivedToBase)
+          break;
+        init = ic->getSubExpr();
+      }
+      const auto* dr = dyn_cast_or_null<DeclRefExpr>(init != nullptr ? init->IgnoreParens() : nullptr);
+      const auto* target = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+      polymorphicAlias = target != nullptr && target->hasLocalStorage() && !target->isStaticLocal() &&
+                         target->getDeclContext() == vd->getDeclContext() && init->isLValue();
+    }
     if (auto w = ref != nullptr && value->isConstantArrayType() ? types_.whyNotOwnedArray(value)
                                                                 : types_.whyNotValue(value);
-        w && !(ref == nullptr && (types_.polymorphicValue(value) || roots_.contains(vd))))
+        w && !polymorphicAlias && !(ref == nullptr && (types_.polymorphicValue(value) || roots_.contains(vd))))
       return "local variable '" + localName(*vd) + "' has type " +
              types_.typeName(vd->getType()) + *w;
     if (!isInitialized(*vd)) {

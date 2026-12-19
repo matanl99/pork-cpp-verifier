@@ -1702,6 +1702,13 @@ derived object or through a reference the copy may slice it and shall be
 rejected (`copies an object of the polymorphic class Shape from one whose
 dynamic type may differ`). An assignment through a reference (`Shape& s`)
 writes the Shape part of whatever s is, as for any object type.
+A local `const B&` to a polymorphic class B is allowed when it is bound to
+a variable of the function (a local or a parameter, maybe converted to the
+base, not static): the variable is in scope where the reference is
+declared, so it outlives it, and a call through it dispatches as through a
+parameter `const B&`. Bound to a temporary, a field or anything else, or
+not const, it stays rejected (`local variable 'b' has type const Base &
+(Base is polymorphic)`).
 
 STN-51  Interfaces and port references
 An interface shall be a polymorphic class without fields whose bases are
