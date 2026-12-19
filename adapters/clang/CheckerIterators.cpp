@@ -691,8 +691,15 @@ bool Checker::returnsLambdaArgument(const Expr* e) {
   // or rejected where it is bound (the result is no value type).
   if (const auto* sp = dyn_cast_or_null<ClassTemplateSpecializationDecl>(rd);
       sp != nullptr && sp->getSpecializedTemplate()->getQualifiedNameAsString() == "std::ranges::in_fun_result" &&
-      sp->getTemplateArgs().size() == 2 && sp->getTemplateArgs()[1].getKind() == TemplateArgument::Type)
+      sp->getTemplateArgs().size() == 2 && sp->getTemplateArgs()[1].getKind() == TemplateArgument::Type) {
     rd = sp->getTemplateArgs()[1].getAsType()->getAsCXXRecordDecl();
+    // STN-201: the same for a std::function argument, which the std
+    // function calls before it returns (callArgument has checked that).
+    if (rd != nullptr && stdFunctionClass(rd) != nullptr && call != nullptr && call->getDirectCallee() != nullptr &&
+        inSystemHeader(*call->getDirectCallee()))
+      for (const Expr* a : call->arguments())
+        if (a->getType().getNonReferenceType()->getAsCXXRecordDecl() == rd) return true;
+  }
   if (call == nullptr || rd == nullptr || !rd->isLambda() || call->getDirectCallee() == nullptr ||
       !inSystemHeader(*call->getDirectCallee()))
     return false;

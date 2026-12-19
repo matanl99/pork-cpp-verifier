@@ -3188,6 +3188,10 @@ the comparator 'at_most' (a <= b), which is not a strict weak ordering ...
 std::function<...>`, which Silver does not prove (SLV-34). Where the std
 function shall not change the elements it is given (STN-189), a signature
 with a non-const reference parameter is rejected.
+std::ranges::for_each returns the std::function with a position in the
+range (in_fun_result, [algorithms.results]), which is no value type: a call
+whose result is discarded is accepted, a bound result is rejected as any
+value of its type is.
 
 STN-203  Local function pointers to named functions  [allows]
 A local variable (not a parameter, not static, not volatile) of type
