@@ -271,6 +271,11 @@ add_test(NAME receipt_silver
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_receipt_silver.py
           $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR}/tests/receipt_silver ${CMAKE_CURRENT_SOURCE_DIR}/include)
 set_tests_properties(receipt_silver PROPERTIES LABELS silver SKIP_RETURN_CODE 77)
+# SLV-2: units with plain char signed and unsigned are not joined in a proof.
+add_test(NAME char_mix
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_char_mix.py
+          $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/char_mix ${CMAKE_CURRENT_SOURCE_DIR}/include)
+set_tests_properties(char_mix PROPERTIES LABELS silver SKIP_RETURN_CODE 77)
 # cmake/Pork.cmake: receipts of library targets through FetchContent.
 add_test(NAME static_same_file_name
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_static_same_file_name.py $<TARGET_FILE:pork>)

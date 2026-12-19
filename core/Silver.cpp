@@ -34,6 +34,19 @@ std::string basename(const std::string& path) {
   return slash == std::string::npos ? path : path.substr(slash + 1);
 }
 
+// SLV-2: whether the unit a translation comes from takes plain char as
+// unsigned. One program holds one plain char (the line it starts with), so
+// translations from units that differ there are never joined: a char of -1
+// in one would be 255 in the proof.
+bool charUnsigned(const CFunction& c) {
+  return std::ranges::any_of(c.decls, [](const auto& d) { return d.first == "pork_char_unsigned"; });
+}
+std::string charMix(const std::string& a, const CFunction& ca, const std::string& b) {
+  return "plain char is " + std::string(charUnsigned(ca) ? "unsigned" : "signed") + " in " + a + " and " +
+         (charUnsigned(ca) ? "signed" : "unsigned") + " in " + b +
+         " (-fsigned-char, -funsigned-char): one proof cannot take it both ways";
+}
+
 // En anropad funktion med PORK_POST används modulärt: bara dess kontrakt.
 bool modular(const FunctionFacts& f) { return f.c && *f.c && !(*f.c)->contract.empty(); }
 
@@ -426,6 +439,13 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
         }
     }
     if (!v.reason.empty()) continue;
+    for (const CFunction* c : parts)
+      if (charUnsigned(*c) != charUnsigned(*parts.front())) {
+        v.reason = "cannot translate to one C program: " +
+                   charMix("'" + f.name + "'", *parts.front(), "'" + names[c] + "'");
+        break;
+      }
+    if (!v.reason.empty()) continue;
     for (const FunctionFacts* g : relies) enqueue(g);
     for (const auto& [g, method] : impls) enqueue(g);
 
@@ -458,6 +478,9 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
           continue;
         }
         const CFunction& ic = **it->second->c;
+        if (charUnsigned(ic) != charUnsigned(*parts.front()) && v.reason.empty())
+          v.reason = "cannot translate to one C program: " +
+                     charMix("'" + f.name + "'", *parts.front(), "the interface contract '" + it->second->name + "'");
         for (const auto& [key, text] : ic.decls)
           if (declared.insert(key).second) program += text;
         if (declared.insert("predicates:" + ic.name).second) program += ic.predicates;
@@ -489,6 +512,9 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
         continue;
       }
       const CFunction& ic = **it->second->c;
+      if (charUnsigned(ic) != charUnsigned(*parts.front()) && v.reason.empty())
+        v.reason = "cannot translate to one C program: " +
+                   charMix("'" + f.name + "'", *parts.front(), "the interface contract '" + it->second->name + "'");
       std::string p = program;
       std::set<std::string> more = declared;
       for (const auto& [key, text] : ic.decls)
@@ -1565,6 +1591,10 @@ void flowOracle(const FactsMap& facts, std::map<std::string, Verdict>& verdicts,
         if (callee.starts_with(kDispatchPrefix)) why = "dispatching call";
       if (!why.empty()) break;
       parts.push_back(&c);
+      if (charUnsigned(c) != charUnsigned(*parts.front())) {
+        why = charMix("'" + f.name + "'", *parts.front(), "'" + g->name + "'");
+        break;
+      }
     }
     if (why.empty()) {
       // Ett anrop till en annan TU använder översättningen om den finns med
