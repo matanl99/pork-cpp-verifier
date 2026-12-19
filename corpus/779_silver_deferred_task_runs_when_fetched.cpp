@@ -151,3 +151,57 @@ int lambda_fetched_written() {
   assert(flag == 3);
   return flag;
 }
+
+// A lambda's body is translated inside the declaration of its future; the
+// end of the future's block still sees the declaration.
+// rules: SLV-159
+// expect: silver: assuming std::async
+int lambda_dropped_unchanged() {
+  int flag = 0;
+  {
+    // expect-warning: the initialisation of 'later' has no effect
+    auto later = std::async(std::launch::deferred, [&flag] { flag = 3; });
+  }
+  assert(flag == 0);
+  return flag;
+}
+
+// rules: SLV-159
+// expect: stone: not silver: assertion 'flag == 3'
+int lambda_dropped_written() {
+  int flag = 0;
+  {
+    // expect-warning: the initialisation of 'later' has no effect
+    auto later = std::async(std::launch::deferred, [&flag] { flag = 3; });
+  }
+  assert(flag == 3);
+  return flag;
+}
+
+// rules: SLV-159
+// expect: silver: assuming std::async
+int lambda_waited_when_asked(bool asked) {
+  int flag = 0;
+  {
+    auto later = std::async(std::launch::deferred, [&flag] {
+      if (flag == 0) {
+        flag = 3;
+      }
+    });
+    if (asked) later.wait();
+  }
+  assert(flag == (asked ? 3 : 0));
+  return flag;
+}
+
+// rules: SLV-159
+// expect: stone: not silver: assertion 'flag == 3'
+int lambda_waited_when_asked_wrong(bool asked) {
+  int flag = 0;
+  {
+    auto later = std::async(std::launch::deferred, [&flag] { flag = 3; });
+    if (asked) later.wait();
+  }
+  assert(flag == 3);
+  return flag;
+}

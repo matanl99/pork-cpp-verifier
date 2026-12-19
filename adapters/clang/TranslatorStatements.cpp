@@ -492,10 +492,17 @@ Text Translator::stmt(const Stmt* s) {
   if (const auto* cs = dyn_cast<CompoundStmt>(s)) {
     std::string out = "{\n";
     scopes_.emplace_back();
+    // A block inside a statement (a lambda's body in a declaration) leaves
+    // that statement the direct child of its own block.
     struct Leave {
       std::vector<std::vector<std::string>>& s;
-      ~Leave() { s.pop_back(); }
-    } leave{scopes_};
+      const Stmt*& child;
+      const Stmt* outer;
+      ~Leave() {
+        s.pop_back();
+        child = outer;
+      }
+    } leave{scopes_, directChild_, directChild_};
     for (const Stmt* child : cs->body()) {
       directChild_ = withoutHints(child);
       TRY(c, stmt(child));
