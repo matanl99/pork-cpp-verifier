@@ -1110,6 +1110,13 @@ class Translator {
 
   // get_if-pekare: pekare i C, används som pekare
   std::set<const VarDecl*> observing_;
+  // SLV-160: a local function pointer (STN-203) is the index of its target
+  // among the functions it is given.
+  std::map<const VarDecl*, std::vector<const FunctionDecl*>> fnPointers_;
+  Text functionPointerLocal(const VarDecl& vd);
+  const std::vector<const FunctionDecl*>* functionPointerVar(const Expr* e) const;
+  std::optional<Text> functionPointerAssign(const BinaryOperator& b);
+  std::optional<Text> functionPointerCall(const CallExpr& c);
 
   // SLV-50: pekarparametrar och lokala pekare, pekare i C
   std::set<unsigned> nonNullParams_;

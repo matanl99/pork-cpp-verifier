@@ -279,6 +279,7 @@ Text Translator::unmarkedExpr(const Expr* e) {
       return fail(std::string("operator ") + b->getOpcodeStr().str());
     // Stone godtar att en pekare (lånevärde) flyttas; i C är get_if-pekaren
     // bunden till sin dolda lokal, så det översätts inte (än).
+    if (auto r = functionPointerAssign(*b)) return *r;  // SLV-160
     if (b->isAssignmentOp() && b->getLHS()->getType()->isPointerType() &&
         !(b->getOpcode() == BO_Assign && owningField(b->getLHS()) != nullptr)) {  // SLV-75 nedan
       const auto* dr = dyn_cast<DeclRefExpr>(strip(b->getLHS()));

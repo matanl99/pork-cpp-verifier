@@ -916,6 +916,7 @@ Text Translator::local(const VarDecl& vd) {
     TRY(st, output ? streamStruct() : inputStreamStruct());
     return out + st + " " + name + " = {0};\n";
   }
+  if (vd.getType()->isFunctionPointerType()) return functionPointerLocal(vd);  // SLV-160
   if (init == nullptr) {
     // Skalär utan initierare: Stone har visat att den tilldelas före varje
     // läsning (clangs analys), så värdet i C (godtyckligt för cbmc) läses aldrig.
@@ -1409,6 +1410,122 @@ Text Translator::getIf(const VarDecl& vd) {
   std::string slot = std::to_string(*k);
   return std::string(pointee.isConstant(ctx_) ? "const " : "") + ct + " *" + varName(vd) + " = " + v +
          ".index == " + slot + "ul ? &" + v + ".u.a" + slot + " : 0;\n";
+}
+
+}  // namespace pork::ctranslate
+
+namespace pork::ctranslate {
+
+namespace {
+// `f` or `&f`, the name of a function (STN-203).
+const FunctionDecl* namedFunction(const Expr* e) {
+  e = e->IgnoreParenImpCasts();
+  if (const auto* u = dyn_cast<UnaryOperator>(e); u != nullptr && u->getOpcode() == UO_AddrOf)
+    e = u->getSubExpr()->IgnoreParenImpCasts();
+  const auto* dr = dyn_cast<DeclRefExpr>(e);
+  const auto* f = dr != nullptr ? dyn_cast<FunctionDecl>(dr->getDecl()) : nullptr;
+  return f != nullptr ? f->getCanonicalDecl() : nullptr;
+}
+
+// Every `vd = g;` in s.
+bool collectTargets(const Stmt* s, const VarDecl& vd, std::vector<const FunctionDecl*>& out) {
+  if (s == nullptr) return true;
+  if (const auto* b = dyn_cast<BinaryOperator>(s); b != nullptr && b->getOpcode() == BO_Assign) {
+    const auto* dr = dyn_cast<DeclRefExpr>(b->getLHS()->IgnoreParenImpCasts());
+    if (dr != nullptr && dr->getDecl() == &vd) {
+      const FunctionDecl* f = namedFunction(b->getRHS());
+      if (f == nullptr) return false;
+      if (std::ranges::find(out, f) == out.end()) out.push_back(f);
+    }
+  }
+  for (const Stmt* c : s->children())
+    if (!collectTargets(c, vd, out)) return false;
+  return true;
+}
+}  // namespace
+
+// SLV-160: the pointer's value is the index of its target among the
+// functions it is given (its initializer first), so a call through it is a
+// direct call of one of them: the same calls Stone saw (STN-203).
+Text Translator::functionPointerLocal(const VarDecl& vd) {
+  const Expr* init = vd.getInit();
+  const FunctionDecl* first = init != nullptr ? namedFunction(init) : nullptr;
+  if (first == nullptr) return fail("function pointer '" + varName(vd) + "' not given the name of a function");
+  std::vector<const FunctionDecl*> targets{first};
+  if (!collectTargets(fd_.getBody(), vd, targets))
+    return fail("function pointer '" + varName(vd) + "' given something other than the name of a function");
+  fnPointers_[&vd] = targets;
+  return "int " + varName(vd) + " = 0;\n";
+}
+
+const std::vector<const FunctionDecl*>* Translator::functionPointerVar(const Expr* e) const {
+  e = e->IgnoreParenImpCasts();
+  if (const auto* u = dyn_cast<UnaryOperator>(e); u != nullptr && u->getOpcode() == UO_Deref)
+    e = u->getSubExpr()->IgnoreParenImpCasts();
+  const auto* dr = dyn_cast<DeclRefExpr>(e);
+  const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+  auto it = vd != nullptr ? fnPointers_.find(vd) : fnPointers_.end();
+  return it == fnPointers_.end() ? nullptr : &it->second;
+}
+
+std::optional<Text> Translator::functionPointerAssign(const BinaryOperator& b) {
+  if (b.getOpcode() != BO_Assign) return std::nullopt;
+  const auto* targets = functionPointerVar(b.getLHS());
+  if (targets == nullptr) return std::nullopt;
+  const FunctionDecl* f = namedFunction(b.getRHS());
+  auto it = f != nullptr ? std::ranges::find(*targets, f) : targets->end();
+  if (it == targets->end()) return fail("assignment to a function pointer");
+  TRY(l, expr(b.getLHS()));
+  return "(" + l + " = " + std::to_string(it - targets->begin()) + ")";
+}
+
+std::optional<Text> Translator::functionPointerCall(const CallExpr& c) {
+  const auto* targets = functionPointerVar(c.getCallee());
+  if (targets == nullptr) return std::nullopt;
+  const auto* proto = c.getCallee()->IgnoreParenImpCasts()->getType()->getPointeeOrArrayElementType()->getAs<FunctionProtoType>();
+  if (const auto* u = dyn_cast<UnaryOperator>(c.getCallee()->IgnoreParenImpCasts()))
+    proto = u->getType()->getAs<FunctionProtoType>();
+  if (proto == nullptr || proto->isVariadic() || proto->getNumParams() != c.getNumArgs())
+    return fail("call through a function pointer of this type");
+  const Expr* var = c.getCallee()->IgnoreParenImpCasts();
+  if (const auto* u = dyn_cast<UnaryOperator>(var); u != nullptr && u->getOpcode() == UO_Deref)
+    var = u->getSubExpr()->IgnoreParenImpCasts();
+  TRY(p, expr(var));
+  std::string k = std::to_string(++loops_);
+  // The arguments once, in order, as values (STN-203: value parameters only).
+  std::string before, args;
+  for (unsigned i = 0; i < c.getNumArgs(); ++i) {
+    TRY(ct, cType(proto->getParamType(i)));
+    TRY(a, expr(c.getArg(i)));
+    std::string n = "pork_fa" + k + "_" + std::to_string(i);
+    before += ct + " " + n + " = " + a + "; ";
+    args += (args.empty() ? "" : ", ") + n;
+  }
+  std::string sel = "pork_fp" + k;
+  before = "int " + sel + " = " + p + "; " + before;
+  std::string chain;
+  for (std::size_t j = targets->size(); j-- > 0;) {
+    const FunctionDecl& callee = *(*targets)[j];
+    if (callee.getCanonicalDecl() == fd_.getCanonicalDecl() && c.getBeginLoc().isValid())
+      openRound("the recursive call", lineOf(c.getBeginLoc()));
+    std::string name;
+    if (isTrustedCallee(callee, sm_)) {
+      TRY(n, contractFor(callee));
+      name = n;
+    } else {
+      name = cFunctionName(callee);
+      if (inContract_) out_.contractCallees.insert(usrOf(callee));
+      if (!callee.isDefined()) {
+        auto contract = contractFor(callee);
+        out_.externals[name] = contract ? *contract : std::string();
+        out_.contracts.emplace(name, trustName(callee));
+      }
+    }
+    std::string one = name + "(" + args + ")";
+    chain = chain.empty() ? one : "(" + sel + " == " + std::to_string(j) + " ? " + one + " : " + chain + ")";
+  }
+  if (c.getType()->isVoidType()) return "({ " + before + "(void)" + chain + "; })";
+  return "({ " + before + chain + "; })";
 }
 
 }  // namespace pork::ctranslate

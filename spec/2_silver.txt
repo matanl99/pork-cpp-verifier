@@ -2465,3 +2465,10 @@ translated yet (SLV-159)`). The reason comes before others the same types
 would give (the std::shared_ptr inside a std::future, SLV-118). The
 functions a task or thread runs are proved on their own; a parallel
 algorithm is SLV-157.
+
+SLV-160  Local function pointers
+A local function pointer (STN-203) shall be translated as the index of its
+target among the functions it is given, its initializer first, and a call
+through it (`p(x)` or `(*p)(x)`) as a direct call of the target that index
+names, its arguments computed once: a finding in any target the pointer may
+hold at the call (its precondition among them) is a finding of the caller.

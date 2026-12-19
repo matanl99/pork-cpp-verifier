@@ -3249,7 +3249,7 @@ is never null. Anything else is rejected with the reason (`local variable
 'p' has type int (*)(int): 'p' is given something other than the name of a
 function (STN-203)`): null, a lambda, a copy of the pointer, a comparison,
 a capture by a lambda, an assignment used as a value, a parameter, a field
-or a global of function pointer type. Silver does not translate it yet.
+or a global of function pointer type. Silver translates it (SLV-160).
 
 STN-182  Macros that are the same in every branch  [allows]
 A macro defined under a condition on the compiler (STN-131) does not reject

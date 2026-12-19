@@ -577,6 +577,7 @@ Text Translator::call(const CallExpr& c) {
     return "(" + l + " = " + r + ")";
   }
   const FunctionDecl* callee = c.getDirectCallee();
+  if (auto r = callee == nullptr ? functionPointerCall(c) : std::nullopt) return *r;  // SLV-160
   if (callee == nullptr) return fail("indirect call");
   if (auto r = limitsCall(c, *callee)) return *r;
   if (auto r = fromCharsCall(c, *callee)) return *r;
