@@ -5,13 +5,14 @@
 #   pork_receipt(<library> [SILVER] [HEADERS <file>...] [ARGS <arg>...])
 #   pork_analyse(<target> [SILVER] [OUTPUT <file>] [ARGS <arg>...])
 #
-# pork_receipt: after each link of the library, Pork analyses its sources
-# and writes the receipt next to the library file, named after the whole
+# pork_receipt: after each link of the library and after a change of one of
+# its HEADERS, Pork analyses its sources (target <library>_receipt, part of
+# ALL) and writes the receipt next to the library file, named after the whole
 # file (`libclear.a` -> `libclear.a.receipt`), so that a static and a
 # shared library of the same name have a receipt each. The target property
-# PORK_RECEIPT holds its path (a generator expression). HEADERS are the public headers
-# the receipt is tied to (--receipt-header). A library can call it only when
-# the consumer has included this module:
+# PORK_RECEIPT holds its path (a generator expression). HEADERS are the
+# public headers the receipt is tied to (--receipt-header). A library can
+# call it only when the consumer has included this module:
 #
 #   if(COMMAND pork_receipt)
 #     pork_receipt(clear HEADERS include/clear.hpp)
@@ -88,21 +89,30 @@ function(pork_receipt library)
   get_target_property(dir ${library} SOURCE_DIR)
   set(receipt "$<TARGET_FILE:${library}>.receipt")
   set(args "--receipt-out=${receipt}" "--receipt-library=$<TARGET_FILE:${library}>")
+  set(headers "")
   foreach(h IN LISTS PR_HEADERS)
     cmake_path(ABSOLUTE_PATH h BASE_DIRECTORY "${dir}" NORMALIZE OUTPUT_VARIABLE abs)
     list(APPEND args "--receipt-header=${abs}")
+    list(APPEND headers "${abs}")
   endforeach()
   if(PR_SILVER)
     list(APPEND args --silver)
   endif()
   list(APPEND args ${PR_ARGS} -p "${CMAKE_BINARY_DIR}" ${sources})
   list(JOIN args "|" joined)  # one argument; PorkRun.cmake splits it
-  add_custom_command(TARGET ${library} POST_BUILD
+  # The receipt is written again after each link of the library and after a
+  # change of a header it is tied to (a stamp: an OUTPUT cannot name the
+  # library file). The target <library>_receipt writes it, also with ALL.
+  set(stamp "${CMAKE_CURRENT_BINARY_DIR}/pork/${library}-$<CONFIG>.receipt.stamp")
+  add_custom_command(OUTPUT "${stamp}"
     COMMAND "${CMAKE_COMMAND}" "-DPORK=${PORK_EXECUTABLE}" "-DOUTPUT=${receipt}.txt" "-DARGS=${joined}"
             -P "${run}"
+    COMMAND "${CMAKE_COMMAND}" -E touch "${stamp}"
+    DEPENDS ${library} ${headers} "${run}"
     COMMENT "pork: receipt of ${library}"
     VERBATIM)
-  set_target_properties(${library} PROPERTIES PORK_RECEIPT "${receipt}")
+  add_custom_target(${library}_receipt ALL DEPENDS "${stamp}")
+  set_target_properties(${library} PROPERTIES PORK_RECEIPT "${receipt}" PORK_RECEIPT_TARGET ${library}_receipt)
 endfunction()
 
 # The receipts of what target links, through other targets too.
@@ -150,7 +160,8 @@ function(pork_analyse target)
     list(GET parts 0 lib)
     list(GET parts 1 receipt)
     list(APPEND args "--receipt=${receipt}")
-    list(APPEND libraries ${lib})
+    get_target_property(writer ${lib} PORK_RECEIPT_TARGET)
+    list(APPEND libraries ${writer})
   endforeach()
   if(PA_SILVER)
     list(APPEND args --silver)
@@ -162,7 +173,7 @@ function(pork_analyse target)
             -P "${run}"
     COMMENT "pork: ${target} -> ${PA_OUTPUT}"
     VERBATIM)
-  # after the libraries are built, and so their receipts written
+  # after the receipts are written (and so the libraries built)
   if(libraries)
     add_dependencies(${target}_pork ${libraries})
   endif()

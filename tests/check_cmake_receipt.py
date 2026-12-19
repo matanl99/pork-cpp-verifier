@@ -75,7 +75,7 @@ def small_projects(d, pork, cmake_dir):
                           "add_library(other SHARED lib.cpp)\nset_target_properties(other PROPERTIES OUTPUT_NAME leaf)\n"
                           "pork_receipt(other)\nadd_executable(app main.cpp)\ntarget_link_libraries(app PRIVATE leaf)\n"
                           "pork_analyse(app)\n", pork, cmake_dir)
-        for t in order + ["app_pork"]:
+        for t in [o + "_receipt" for o in order] + ["app_pork"]:
             p = run(t)
             check(p.returncode == 0, f"{name}: build {t}: {p.stdout}{p.stderr}")
         v = verdict(report_of(root, name), "client") or ""
@@ -117,6 +117,22 @@ def siblings_case(d, pork, cmake_dir):
     check(p.returncode == 0, f"siblings: build app_pork: {p.stdout}{p.stderr}")
     v = verdict(report_of(root, "siblings", "b/second/app.pork.txt"), "client") or ""
     check(v.startswith("stone") and "receipt libleaf.a" in v, f"siblings: client: {v!r}")
+
+
+def header_case(d, pork, cmake_dir):
+    # A public header only the app includes changes: the next build of
+    # app_pork writes the receipt again instead of stopping on a stale one.
+    root, run = small(d, "header", LEAF,
+                      "include(Pork)\nadd_library(leaf STATIC lib.cpp)\npork_receipt(leaf HEADERS api.hpp)\n"
+                      "add_executable(app main.cpp)\ntarget_link_libraries(app PRIVATE leaf)\npork_analyse(app)\n",
+                      pork, cmake_dir)
+    p = run("app_pork")
+    check(p.returncode == 0, f"header: first build: {p.stdout}{p.stderr}")
+    (root / "api.hpp").write_text("int leaf(int);  // updated\n")
+    p = run("app_pork")
+    check(p.returncode == 0, f"header: build after the change: {p.stdout}{p.stderr}")
+    v = verdict(report_of(root, "header"), "client") or ""
+    check(v.startswith("stone") and "receipt libleaf.a" in v, f"header: client: {v!r}")
 
 
 def main():
@@ -185,6 +201,7 @@ def main():
         small_projects(d, pork, cmake_dir)
         sources_case(d, pork, cmake_dir)
         siblings_case(d, pork, cmake_dir)
+        header_case(d, pork, cmake_dir)
 
     for f in failures:
         print("FAIL " + f)

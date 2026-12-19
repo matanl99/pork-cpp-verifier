@@ -369,10 +369,11 @@ library, or a member function, has no contract (`no contract for
 
 In a CMake build, `cmake/Pork.cmake` writes and finds the receipts. The
 library calls `pork_receipt` (when the consumer has included the module),
-which analyses the library's sources after each link and writes the
-receipt next to the library file, named after the whole file
-(`libclear.a.receipt`, so a static and a shared library of the same name
-do not share one); the program calls `pork_analyse`, which
+which (in the target `<library>_receipt`, part of `all`) analyses the
+library's sources after each link and after a change of a header in
+`HEADERS`, and writes the receipt next to the library file, named after
+the whole file (`libclear.a.receipt`, so a static and a shared library of
+the same name do not share one); the program calls `pork_analyse`, which
 adds a target `<target>_pork` that analyses it with the receipts of every
 library it links, directly or through other targets, after they are built.
 Pork analyses the sources CMake compiles as C or C++: by the source's
@@ -399,7 +400,8 @@ pork_analyse(app)          # cmake --build build --target app_pork
 The report is `app.pork.txt` in the build directory. Each build directory
 has its own library file and receipt, so two configurations with different
 flags each get the verdicts of their own build, and a change of the library
-gives a new receipt with its next link. A verdict of not-stone does not
+gives a new receipt with its next link, as does a change of a header it
+is tied to. A verdict of not-stone does not
 stop the build; a receipt that does not match its library does.
 
 A receipt says what the library does when its callers keep the rules at the
