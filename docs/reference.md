@@ -335,7 +335,10 @@ When the program is analysed:
   `calls 'geo::forward_keep' of libgeo.a, which may call 'Log::put', not
   stone`.
 - The call itself is checked as any call of a function in another unit:
-  arguments that may be the same object, a null pointer, a loan.
+  arguments that may be the same object, a null pointer, a loan. The
+  receipt carries the loan summary of each function (what it changes, what
+  it keeps, what its result borrows, what it requires), so the check is as
+  precise as with the library's sources.
 - The receipt carries each function's derived flow, so Bronze judges a
   caller as it would with the library's sources: `PORK_DEPENDS` and
   statements without effect (`int hi = 0;` before a call that always

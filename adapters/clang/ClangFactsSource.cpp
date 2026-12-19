@@ -1755,9 +1755,15 @@ bool ClangFactsSource::runOne(const std::string& file, FactsMap& facts, std::vec
   std::optional<TranslateOptions> translate = translate_;
   if (translate) translate->steps = steps;
   std::optional<LoanOptions> withImports;
+  std::map<std::string, std::string> merged;  // STN-228: the receipts' summaries and those of other units
   if (loanImports != nullptr) {
     withImports = loans_;
     withImports->imports = loanImports;
+    if (loans_.imports != nullptr) {
+      merged = *loans_.imports;
+      for (const auto& [usr, text] : *loanImports) merged.insert_or_assign(usr, text);
+      withImports->imports = &merged;
+    }
   }
   const LoanOptions& loans = withImports ? *withImports : loans_;
   ClangTool tool(db_, {file}, std::make_shared<PCHContainerOperations>(), llvm::vfs::createPhysicalFileSystem());

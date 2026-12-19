@@ -13,6 +13,9 @@ header. It checks
     receipt gives not-stone is not; an override of Sink::put that is not
     Stone makes the call of send_first not-stone; the loan check at the call
     stays (drain of an element of the vector it clears),
+  - the loan summaries in the receipt (STN-62): a box that borrows a
+    vector itself, cleared while the box lives, is Stone; a null pointer to
+    a function that dereferences it is rejected with that reason,
   - the flow of a function in the receipt (BRZ-2, BRZ-7): split_sum's
     initialisations of what split overwrites have no effect,
   - that without the receipt the calls have no definition,
@@ -72,7 +75,7 @@ def main():
             name = re.search(r"^  name (.*)$", block, re.M).group(1)
             entries[name] = block
         check(set(entries) == {"tally::add", "tally::drain", "tally::send_first", "tally::remember", "tally::first_of",
-                               "tally::split"},
+                               "tally::split", "tally::read_at", "tally::Box::Box", "tally::Box::first"},
               f"receipt: functions {sorted(entries)}")
         for name, level in [("tally::add", "stone"), ("tally::drain", "stone"), ("tally::send_first", "stone"),
                             ("tally::remember", "not-stone")]:
@@ -89,6 +92,7 @@ def main():
               and "  flow-always\thi\n" in entries.get("tally::split", ""),
               "receipt: the flow of tally::split")
         check("  flow-dep\treturn\ta\n" in entries.get("tally::first_of", ""), "receipt: the flow of tally::first_of")
+        check("\n  loans " in entries.get("tally::Box::Box", ""), "receipt: no loan summary of tally::Box::Box")
 
         p, v = run(pork, [f"--receipt={receipt}"], ["app.cpp"], d)
         check(p.returncode == 0, f"app.cpp with the receipt: exit {p.returncode}: {p.stderr}")
@@ -98,6 +102,8 @@ def main():
         expect(v, "keep_it", "not-stone: calls 'tally::remember', which the receipt of libtally.a gives not-stone",
                "(uses variable 'tally::kept' with static storage) (STN-228)")
         expect(v, "send_counted", "stone: assuming dispatch tally::Sink::put, receipt libtally.a")
+        expect(v, "box_then_clear", "stone: assuming receipt libtally.a")
+        expect(v, "read_null", "not-stone: loans: passes nullptr, which may be null, to 'tally::read_at', which dereferences it")
         check("warning: the initialisation of 'hi' has no effect" in p.stderr,
               f"split_sum: no warning from the flow of tally::split: {p.stderr}")
 

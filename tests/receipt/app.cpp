@@ -36,3 +36,14 @@ int split_sum(int x) {
   tally::split(x, hi, lo);
   return hi + lo;
 }
+
+// The loan summaries from the receipt: the box borrows v itself, so clearing
+// v while the box lives is safe; read_at requires a pointer that is not null.
+int box_then_clear() {
+  std::vector<int> v{1, 2};
+  tally::Box b(v);
+  v.clear();
+  return b.first();
+}
+
+int read_null() { return tally::read_at(nullptr); }

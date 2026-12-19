@@ -573,6 +573,9 @@ int main(int argc, const char** argv) {
     receipts = std::move(*loaded);
     trust.receipts = &receipts;
   }
+  // STN-228, STN-62: the receipts' loan summaries, for calls of their functions.
+  const std::map<std::string, std::string> receiptLoans = receipts.loanSummaries();
+  if (!receiptLoans.empty()) loans.imports = &receiptLoans;
   std::optional<pork::ReceiptOut> receiptOutData;
   if (!receiptOut.empty()) {
     if (receiptLibrary.empty()) {

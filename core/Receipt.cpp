@@ -88,6 +88,11 @@ std::string writeReceipt(const FactsMap& facts, const std::map<std::string, Verd
     for (const std::string& a : fullAssumptions(v.assumptions)) os << "  assuming " << a << "\n";
     for (const std::string& d : dispatchesOf(facts, read, overriders, usr)) os << "  dispatch " << d << "\n";
     for (const std::string& r : f.requirements) os << "  requires " << r << "\n";
+    // a summary on one line (its tokens carry their lengths, so a USR may
+    // hold anything; one with a line break is left out: the default)
+    if (f.loanSummary && f.loanSummary->find('\n') == std::string::npos &&
+        f.loanSummary->find('\r') == std::string::npos)
+      os << "  loans " << *f.loanSummary << "\n";
     auto fl = flows.find(usr);
     if (fl == flows.end() || !fl->second.known) continue;
     const FlowSummary& sum = fl->second;
@@ -171,6 +176,14 @@ std::expected<Receipt, std::string> parseReceipt(std::string_view text) {
     else if (key == "assuming") e->assumptions.insert(value);
     else if (key == "dispatch") e->dispatches.insert(value);
     else if (key == "requires") e->requirements.push_back(value);
+    else if (key == "loans") {
+      if (e->loans) return bad("a second loans line");
+      // the text as written: only the space after the key is not part of it
+      std::string_view text = raw.substr(raw.find("loans") + 6);
+      while (!text.empty() && text.back() == '\r') text.remove_suffix(1);
+      if (text.empty()) return bad("an empty loan summary");
+      e->loans = std::string(text);
+    }
     else if (key == "flow") {
       if (e->flow) return bad("a second flow line");
       e->flow = FlowSummary{};

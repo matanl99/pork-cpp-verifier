@@ -177,3 +177,23 @@ TEST(Receipt, RejectsAFlowFactWithoutTheFlowLine) {
                                   "  flow-dep\treturn\tx\n")
                    .has_value());
 }
+
+TEST(Receipt, CarriesTheLoanSummaryAsWritten) {
+  FactsMap facts;
+  FunctionFacts f = caller("keep", "std::abs");
+  f.exported = true;
+  f.signature = "void (int &)";
+  f.loanSummary = "7:loans-1 1:0 4:a b ";  // any text on one line, spaces kept
+  facts.emplace(f.usr, f);
+  std::map<std::string, Verdict> v{{"usr:keep", Verdict::stone()}};
+  std::string text =
+      pork::writeReceipt(facts, v, {}, Receipts{}, "1.0", "liba.a", "ab", [](const FunctionFacts&) { return true; });
+  auto back = pork::parseReceipt(text);
+  ASSERT_TRUE(back.has_value()) << back.error();
+  EXPECT_EQ(back->entries.at("usr:keep").loans, f.loanSummary);
+  Receipts receipts{{*back}};
+  EXPECT_EQ(receipts.loanSummaries().at("usr:keep"), *f.loanSummary);
+  facts.at("usr:keep").loanSummary = "two\nlines";
+  text = pork::writeReceipt(facts, v, {}, Receipts{}, "1.0", "liba.a", "ab", [](const FunctionFacts&) { return true; });
+  EXPECT_EQ(text.find("  loans"), std::string::npos);
+}

@@ -27,6 +27,11 @@ void split(int x, int& hi, int& lo) {
   lo = x % 100;
 }
 
+int read_at(const int* p) { return *p; }
+
+Box::Box(const std::vector<int>& x) : v(x) {}
+int Box::first() const { return v.empty() ? 0 : v[0]; }
+
 static const int* kept = nullptr;
 int remember(const int& x) {
   kept = &x;

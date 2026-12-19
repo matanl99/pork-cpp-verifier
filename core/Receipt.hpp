@@ -36,6 +36,7 @@ namespace pork {
 //     dispatch c:@N@geo@S@Sink@F@put#I#
 //     requires non-null 'p'
 //     reason uses variable 'geo::kept' with static storage
+//     loans <the loan summary as text>
 //     flow<TAB>s<TAB>v
 //     flow-dep<TAB>return<TAB>v[*]
 //     flow-always<TAB>...
@@ -46,7 +47,9 @@ namespace pork {
 // assumptions in their full form. `dispatch` names a virtual method the
 // function may call through a dispatching call, directly or through what
 // it calls (STN-52): the program that links the library may define
-// overrides of it, and each of them shall be Stone there. The `flow` lines
+// overrides of it, and each of them shall be Stone there. `loans` is the
+// loan model's summary of the function (STN-62), as one unit gives it to
+// another. The `flow` lines
 // are the function's derived flow (FlowSummary, BRZ-2), fields separated by
 // tabs since a place may contain spaces: `flow` with the parameters,
 // `flow-dep` an output and the inputs it depends on, `flow-always` an
@@ -66,6 +69,10 @@ struct ReceiptEntry {
   // BRZ-2, BRZ-7: the function's derived flow, for the flow of its callers
   // (nullopt: not computed, the call is unknown code to the flow).
   std::optional<FlowSummary> flow;
+  // STN-62: the loan model's summary of the function (FunctionFacts::
+  // loanSummary), for the loan check of its callers (nullopt: the default
+  // for a call without a summary).
+  std::optional<std::string> loans;
   bool stoneOrBetter() const { return level == "stone" || level == "bronze" || level == "silver"; }
 };
 
@@ -86,6 +93,14 @@ struct Receipts {
     for (const Receipt& r : all)
       for (const auto& [usr, e] : r.entries)
         if (e.flow && e.stoneOrBetter()) out.try_emplace(usr, *e.flow);
+    return out;
+  }
+  // The loan summaries the receipts give, by usr (the first receipt that names one).
+  std::map<std::string, std::string> loanSummaries() const {
+    std::map<std::string, std::string> out;
+    for (const Receipt& r : all)
+      for (const auto& [usr, e] : r.entries)
+        if (e.loans && e.stoneOrBetter()) out.try_emplace(usr, *e.loans);
     return out;
   }
   const ReceiptEntry* find(const std::string& usr, std::string* library = nullptr) const {
