@@ -2183,7 +2183,11 @@ break their precondition (`precondition of
 'std::inplace_vector::unchecked_push_back': size() < capacity()`). Any other
 way the model grows past N writes past the data array, which the prover
 reports too. capacity() and max_size() are N. try_push_back and
-try_emplace_back (std::optional<T&>), and N == 0, are not translated yet.
+try_emplace_back add the element when size() < N and are then true; their
+result (std::optional<T&>) is only tested (STN-240), as has_value() or its
+bool. Their arguments are variables, members or literals (else not
+translated yet): C++ evaluates them also when the vector is full. N == 0 is
+not translated yet.
 
 SLV-148  std::indirect  [allows]
 std::indirect<T> (C++26, STN-196) shall be translated like std::unique_ptr

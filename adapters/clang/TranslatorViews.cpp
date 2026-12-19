@@ -639,6 +639,24 @@ Text Translator::inplaceCall(const CallExpr& c, const CXXMethodDecl& md, const E
   const std::string member = memberName(md);
   const std::string n = std::to_string(cap) + "ul";
   const unsigned nargs = c.getNumArgs() - first;
+  // try_push_back and try_emplace_back add the element when there is room,
+  // and are true then ([inplace.vector.modifiers]); their result is only
+  // tested (STN-240), so it is that truth value, an int.
+  if (member == "try_push_back" || member == "try_emplace_back") {
+    if (!isPath(object)) return fail(q + "::" + member + " on a temporary");
+    // The arguments are evaluated also when the vector is full; the model
+    // adds (and evaluates them) only when there is room. So they are
+    // variables, members or literals, which evaluate to nothing more.
+    for (unsigned k = first; k < c.getNumArgs(); ++k) {
+      const Expr* a = c.getArg(k)->IgnoreImplicit()->IgnoreParenImpCasts();
+      if (!isPath(a) && !isa<IntegerLiteral, FloatingLiteral, CharacterLiteral, CXXBoolLiteralExpr>(a))
+        return fail(q + "::" + member + " with an argument that is computed (not translated yet)");
+    }
+    TRY(o, objectExpr(object));
+    const std::string as = member.substr(std::string("try_").size());
+    TRY(r, vectorCall(c, md, object, first, spec, &as));
+    return "(" + o + ".size < " + n + " ? ((void)(" + r + "), 1) : 0)";
+  }
   if (member.starts_with("try_")) return fail(q + "::" + member + " (not translated yet)");
   if (member == "operator=" && nargs == 1 &&
       !ctx_.hasSameType(c.getArg(first)->getType().getNonReferenceType().getUnqualifiedType().getCanonicalType(),

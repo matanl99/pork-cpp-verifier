@@ -686,6 +686,17 @@ Text Translator::call(const CallExpr& c) {
   unsigned first = 0;
   if (const auto* mc = dyn_cast<CXXMemberCallExpr>(&c)) {
     object = mc->getImplicitObjectArgument();
+    // SLV-147: the result of try_push_back or try_emplace_back is only
+    // tested (STN-240): has_value() and its bool are whether it added.
+    if (const auto* md = dyn_cast<CXXMethodDecl>(callee); md != nullptr && c.getNumArgs() == 0 &&
+        (isa<CXXConversionDecl>(md) ? md->getReturnType()->isBooleanType()
+                                    : md->getIdentifier() != nullptr && md->getName() == "has_value"))
+      if (const auto* inner = dyn_cast<CXXMemberCallExpr>(object->IgnoreImplicit()))
+        if (const CXXMethodDecl* im = inner->getMethodDecl();
+            im != nullptr && im->getIdentifier() != nullptr &&
+            (im->getName() == "try_push_back" || im->getName() == "try_emplace_back") &&
+            inplaceVectorSpec(im->getParent()) != nullptr)
+          return expr(inner);
   } else if (const auto* md = dyn_cast<CXXMethodDecl>(callee);
              md != nullptr && objectMember(md) && isa<CXXOperatorCallExpr>(&c)) {
     object = c.getArg(0);
