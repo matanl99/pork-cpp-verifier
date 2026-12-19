@@ -364,7 +364,7 @@ bool Translator::largeObject(QualType t) const {
 bool Translator::constSelfPointer(const CXXMethodDecl& md) const {
   if (!md.isConst() || !objectMember(md) || isTrustedCallee(md, sm_)) return false;
   std::set<const CXXRecordDecl*> seen;
-  QualType self = ctx_.getCanonicalTagType(md.getParent());
+  QualType self = selfTypeOf(md);
   return holdsString(self, seen) || large(self);
 }
 
@@ -762,7 +762,31 @@ Text Translator::call(const CallExpr& c) {
   baseParts_ = &parts;
   if (object != nullptr) {
     const auto* md = llvm::cast<CXXMethodDecl>(callee);
-    if (constSelfPointer(*md)) {  // SLV-59
+    // SLV-164: a method of a CRTP base runs on the D object itself.
+    if (const CXXRecordDecl* d = crtpDerived(*md)) {
+      const Expr* o = object;
+      for (;;) {
+        const auto* bc = dyn_cast<ImplicitCastExpr>(o->IgnoreParens());
+        if (bc == nullptr || (bc->getCastKind() != CK_UncheckedDerivedToBase && bc->getCastKind() != CK_DerivedToBase &&
+                              bc->getCastKind() != CK_NoOp))
+          break;
+        o = bc->getSubExpr();
+      }
+      QualType ot = o->getType()->isPointerType() ? o->getType()->getPointeeType() : o->getType();
+      const CXXRecordDecl* ord = ot->getAsCXXRecordDecl();
+      bool selfIsD = isThis(o) && self_ != Self::none && isa<CXXMethodDecl>(fd_) &&
+                     ctx_.hasSameType(selfTypeOf(llvm::cast<CXXMethodDecl>(fd_)), ctx_.getCanonicalTagType(d));
+      if (isThis(o) ? !selfIsD : (ord == nullptr || ord->getCanonicalDecl() != d->getCanonicalDecl()))
+        return fail("call of " + displayName(*md) + " on an object that is not seen to be a " + recordName(*d) +
+                    " (CRTP, not translated yet)");
+      object = o;
+    }
+    // SLV-164: `static_cast<D*>(this)->f()`: the cast is already the pointer.
+    if (const auto* sc = dyn_cast<CXXStaticCastExpr>(object->IgnoreParens());
+        sc != nullptr && sc->getCastKind() == CK_BaseToDerived && object->getType()->isPointerType()) {
+      TRY(p, expr(object));
+      add(constSelfPointer(*md) || !md->isConst() ? p : "(*" + p + ")");
+    } else if (constSelfPointer(*md)) {  // SLV-59
       if (isThis(object)) {
         if (self_ == Self::none) return fail("'this' outside a method");
         add(selfPointer());

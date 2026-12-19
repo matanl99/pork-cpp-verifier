@@ -117,11 +117,10 @@ std::expected<CFunction, std::string> Translator::run() {
   std::string harness;
   std::string traceInputs;
   if (const auto* md = dyn_cast<CXXMethodDecl>(&fd_); md != nullptr && objectMember(md)) {
-    TRY(t, cType(ctx_.getCanonicalTagType(md->getParent())));
+    TRY(t, cType(selfTypeOf(*md)));  // SLV-164: the D of a CRTP base
     self_ = !md->isConst() ? Self::pointer : constSelfPointer(*md) ? Self::constPointer : Self::value;
     add(t + (selfIsPointer() ? " *self" : " self"));
-    harness += input(ctx_.getCanonicalTagType(md->getParent()), t, "self") +
-               (ctor ? "" : assumeValid(ctx_.getCanonicalTagType(md->getParent()), "self"));
+    harness += input(selfTypeOf(*md), t, "self") + (ctor ? "" : assumeValid(selfTypeOf(*md), "self"));
     harnessArgs.push_back(selfIsPointer() ? "&self" : "self");
   }
   std::vector<std::size_t> paramHarness;  // where each parameter's part of the harness starts
@@ -372,7 +371,7 @@ std::expected<CFunction, std::string> Translator::run() {
   if (const auto* md = dyn_cast<CXXMethodDecl>(&fd_); md != nullptr && objectMember(md))
     // SLV-93: en destruktor avslutar objektets livstid: invarianten gäller
     // vid ingången men behöver inte återställas.
-    invariant(ctx_.getCanonicalTagType(md->getParent()), selfIsPointer() ? "*self" : "self", ctor == nullptr,
+    invariant(selfTypeOf(*md), selfIsPointer() ? "*self" : "self", ctor == nullptr,
               self_ == Self::pointer && !isa<CXXDestructorDecl>(fd_), "*this");
   for (unsigned i = 0; i < fd_.getNumParams(); ++i) {
     const ParmVarDecl* p = fd_.getParamDecl(i);
@@ -551,7 +550,7 @@ std::expected<CFunction, std::string> Translator::run() {
     // *this och T&: nya värden; const& till en objekttyp: det dess
     // kontextreferenser pekar på (även en const-metod kan skriva genom dem).
     if (self_ != Self::none) {
-      TRY(h, havocInto(ctx_.getCanonicalTagType(llvm::cast<CXXMethodDecl>(fd_).getParent()),
+      TRY(h, havocInto(selfTypeOf(llvm::cast<CXXMethodDecl>(fd_)),
                        selfIsPointer() ? "(*self)" : "self", self_ == Self::pointer));
       c += h;
     }
@@ -820,7 +819,7 @@ void Translator::buildOracle(const std::string& harness, const std::vector<std::
       out_.oracleWhy = "constructor";
       return;
     }
-    if (!oracleLeaves(ctx_.getCanonicalTagType(md->getParent()), "this", "self", "pork_bself", !md->isConst(),
+    if (!oracleLeaves(selfTypeOf(*md), "this", "self", "pork_bself", !md->isConst(),
                       h.leaves)) {
       out_.oracleWhy = "type of *this";
       return;
@@ -1267,7 +1266,7 @@ Text Translator::keyMethodCall(const FunctionDecl& fd, const std::string& self, 
     TRY(rt, cType(fd.getReturnType()));
     std::string params;
     if (md != nullptr) {
-      TRY(st, cType(ctx_.getCanonicalTagType(md->getParent())));
+      TRY(st, cType(selfTypeOf(*md)));
       params = st + (constSelfPointer(*md) ? " *" : " ");
     }
     for (unsigned i = 0; i < fd.getNumParams(); ++i) {

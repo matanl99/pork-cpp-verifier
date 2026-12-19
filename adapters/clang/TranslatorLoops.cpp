@@ -1371,6 +1371,40 @@ bool pathFunction(const FunctionDecl& fd, int depth) {
 
 bool Translator::returnsPath(const FunctionDecl& fd, int depth) { return pathFunction(fd, depth); }
 
+namespace {
+bool castsThisTo(const Stmt* s, const CXXRecordDecl* d) {
+  if (s == nullptr || isa<LambdaExpr>(s)) return false;
+  if (const auto* c = dyn_cast<CXXStaticCastExpr>(s); c != nullptr && c->getCastKind() == CK_BaseToDerived) {
+    const Expr* sub = c->getSubExpr()->IgnoreParenImpCasts();
+    if (const auto* u = dyn_cast<UnaryOperator>(sub); u != nullptr && u->getOpcode() == UO_Deref)
+      sub = u->getSubExpr()->IgnoreParenImpCasts();
+    QualType to = c->getType()->isPointerType() ? c->getType()->getPointeeType() : c->getType();
+    const CXXRecordDecl* target = to.getNonReferenceType()->getAsCXXRecordDecl();
+    if (isa<CXXThisExpr>(sub) && target != nullptr && target->getCanonicalDecl() == d->getCanonicalDecl()) return true;
+  }
+  for (const Stmt* c : s->children())
+    if (castsThisTo(c, d)) return true;
+  return false;
+}
+}  // namespace
+
+const CXXRecordDecl* Translator::crtpDerived(const CXXMethodDecl& md) {
+  const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(md.getParent());
+  if (spec == nullptr || md.isStatic() || !md.hasBody() || !allFields(*spec).empty()) return nullptr;
+  for (const TemplateArgument& a : spec->getTemplateArgs().asArray()) {
+    if (a.getKind() != TemplateArgument::Type) continue;
+    const CXXRecordDecl* d = a.getAsType()->getAsCXXRecordDecl();
+    if (d == nullptr || (d = d->getDefinition()) == nullptr || !d->isDerivedFrom(spec)) continue;
+    if (castsThisTo(md.getBody(), d)) return d;
+  }
+  return nullptr;
+}
+
+QualType Translator::selfTypeOf(const CXXMethodDecl& md) const {
+  if (const CXXRecordDecl* d = crtpDerived(md)) return ctx_.getCanonicalTagType(d);
+  return ctx_.getCanonicalTagType(md.getParent());
+}
+
 // SLV-50: C-typen för en observerande pekare, "const struct T *".
 Text Translator::pointerCType(QualType t) {
   QualType pointee = t->getPointeeType();

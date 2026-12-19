@@ -2510,3 +2510,14 @@ function called on a place. A call of it is the place it returns, so the
 caller reads and writes the object itself (`g[1] = 5;`, `int& r = g[2];`).
 Such a function with a postcondition, whose contract would return an
 arbitrary address, is not translated yet.
+
+SLV-164  CRTP bases
+A member function of a base B = Base<D> without fields of its own that
+casts *this to D (STN-7, under the assumption `every B is a D (CRTP)`)
+shall be translated with the D object as its self: the cast of `*this` or
+`this` is that object, and a call of the function passes the D object the
+call is made on (`d.run()`, `this->run()` in a member function of D). A
+call on an object that is not seen to be a D (a `const B&`, `*this` in a
+member function of B whose self is B) is not translated yet: `call of
+Base<D>::run on an object that is not seen to be a D (CRTP, not translated
+yet)`.

@@ -476,6 +476,22 @@ Text Translator::castExpr(const CastExpr& c) {
     case CK_DerivedToBase:
     case CK_UncheckedDerivedToBase:
       return baseCopy(c, *sub);
+    case CK_BaseToDerived: {
+      // SLV-164: *this (or this) in a method of a CRTP base, whose self is
+      // the D object (Stone: every B is a D).
+      const Expr* s = sub->IgnoreParenImpCasts();
+      bool pointer = isa<CXXThisExpr>(s);
+      const auto* md = dyn_cast<CXXMethodDecl>(&fd_);
+      const CXXRecordDecl* d = md != nullptr && returnOf_ == &fd_ ? crtpDerived(*md) : nullptr;
+      QualType to = c.getType()->isPointerType() ? c.getType()->getPointeeType() : c.getType();
+      if (const auto* u = dyn_cast<UnaryOperator>(s); u != nullptr && u->getOpcode() == UO_Deref)
+        s = u->getSubExpr()->IgnoreParenImpCasts();
+      if (d == nullptr || !isa<CXXThisExpr>(s) || self_ == Self::none || to->getAsCXXRecordDecl() == nullptr ||
+          to->getAsCXXRecordDecl()->getCanonicalDecl() != d->getCanonicalDecl())
+        return fail(std::string("cast ") + c.getCastKindName() + " is not supported");
+      if (pointer) return selfPointer();
+      return selfIsPointer() ? "(*" + selfName_ + ")" : selfName_;
+    }
     case CK_ArrayToPointerDecay: {
       // STN-170: a char array read as a C string by std (`s == a`,
       // std::string_view(a)): a pointer to its first element. A read past
