@@ -278,6 +278,47 @@ Reason Checker::recordArrayPart(ArrayPart p) {
   return std::nullopt;
 }
 
+// STN-207: a std::shared_ptr or std::weak_ptr through which both sides may
+// write the same object, anywhere in t: in a field, a base, an element of
+// an array or of a std class template (optional, variant, tuple, pair,
+// array, vector, ...), or behind a std::shared_ptr<const T>.
+static std::optional<std::string> sharedWritable(QualType t, std::set<const Type*>& seen) {
+  t = t.getNonReferenceType().getCanonicalType();
+  if (const auto* at = dyn_cast<ArrayType>(t.getTypePtr())) return sharedWritable(at->getElementType(), seen);
+  if (!seen.insert(t.getUnqualifiedType().getTypePtr()).second) return std::nullopt;
+  const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+  if (rd == nullptr || !rd->hasDefinition()) return std::nullopt;
+  rd = rd->getDefinition();
+  if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd); spec != nullptr && spec->isInStdNamespace()) {
+    std::string n = spec->getSpecializedTemplate()->getQualifiedNameAsString();
+    const TemplateArgumentList& args = spec->getTemplateArgs();
+    if ((n == "std::shared_ptr" || n == "std::weak_ptr") && args.size() >= 1 &&
+        args[0].getKind() == TemplateArgument::Type) {
+      QualType to = args[0].getAsType();
+      if (!to.isConstQualified())
+        return "a " + n + " of " + to.getAsString() + " that both sides may write";
+      return sharedWritable(to, seen);
+    }
+    // The elements of a std template are its type arguments.
+    for (const TemplateArgument& a : args.asArray()) {
+      if (a.getKind() == TemplateArgument::Type) {
+        if (auto w = sharedWritable(a.getAsType(), seen)) return w;
+      } else if (a.getKind() == TemplateArgument::Pack) {
+        for (const TemplateArgument& p : a.pack_elements())
+          if (p.getKind() == TemplateArgument::Type)
+            if (auto w = sharedWritable(p.getAsType(), seen)) return w;
+      }
+    }
+    return std::nullopt;
+  }
+  for (const CXXBaseSpecifier& b : rd->bases())
+    if (auto w = sharedWritable(b.getType(), seen)) return w;
+  for (const FieldDecl* f : rd->fields())
+    if (auto w = sharedWritable(f->getType(), seen))
+      return *w + " in the field '" + f->getNameAsString() + "' of " + rd->getNameAsString();
+  return std::nullopt;
+}
+
 // STN-207: why a parameter type (or, with `result`, the result type) of a
 // queue port's message may let the other side share what the caller
 // reaches; nullopt when it may not.
@@ -301,6 +342,8 @@ std::optional<std::string> Checker::queueTypeProblem(QualType t, bool result) {
   auto plainValue = [&](QualType v) -> std::optional<std::string> {
     if (auto w = types_.whyNotValue(v.getUnqualifiedType())) return types_.typeName(v) + ", which is not a value type" + *w;
     if (types_.borrows(v)) return types_.typeName(v) + ", which borrows";
+    std::set<const Type*> seen;
+    if (auto w = sharedWritable(v, seen)) return types_.typeName(v) + ", which holds " + *w;
     return std::nullopt;
   };
   // Ownership moved in: the sender keeps nothing of it (the loan model ends

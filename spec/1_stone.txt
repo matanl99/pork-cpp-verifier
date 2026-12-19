@@ -3802,7 +3802,13 @@ a queue port's function is reported as the assumption `queue C`, not
     not const, a reference to another object (an interface), a callback or
     a type that borrows is rejected (`whose message 'send' takes 'r' as a
     pointer the port may keep: the other side may share it with the
-    caller`);
+    caller`). So is a type that holds a std::shared_ptr<T> or
+    std::weak_ptr<T> with T not const anywhere: in a field, a base, an
+    element of an array or of a std class template (std::optional,
+    std::vector, ...), or behind a std::shared_ptr<const U> or a
+    std::unique_ptr (`takes 'h' as Holder, which holds a std::shared_ptr of
+    int that both sides may write in the field 'p' of Holder`): the sender
+    may keep a copy and read what the other side writes;
 (c) each result is void or a value type that borrows nothing: what is
     received is a new value (`whose message 'peek' gives ..., which
     borrows: what is received shall be a new value`).

@@ -222,6 +222,47 @@ void shared(IShared& p) {
   p.send(std::make_shared<Batch>());
 }
 
+// A std::shared_ptr of a mutable object anywhere in a message: in a field,
+// in a std template's element, or behind a std::shared_ptr<const T>.
+struct Holder {
+  std::shared_ptr<int> p;
+};
+class PORK_QUEUE ISharedField {
+ public:
+  virtual ~ISharedField() = default;
+  virtual void send(const Holder& h) = 0;
+};
+class PORK_QUEUE ISharedElement {
+ public:
+  virtual ~ISharedElement() = default;
+  virtual void send(std::optional<std::shared_ptr<int>> p) = 0;
+};
+class PORK_QUEUE ISharedBehindConst {
+ public:
+  virtual ~ISharedBehindConst() = default;
+  virtual void send(std::shared_ptr<const Holder> h) = 0;
+};
+
+// rules: STN-207
+// expect: not-stone: whose message 'send' takes 'h' as Holder, which holds a std::shared_ptr of int that both sides may write in the field 'p' of Holder
+int shared_field(ISharedField& q) {
+  Holder h{std::make_shared<int>(1)};
+  q.send(h);
+  return *h.p;
+}
+
+// rules: STN-207
+// expect: not-stone: whose message 'send' takes 'p' as std::optional<std::shared_ptr<int>>, which holds a std::shared_ptr of int that both sides may write
+void shared_element(ISharedElement& q) {
+  q.send(std::make_shared<int>(1));
+}
+
+// rules: STN-207
+// expect: not-stone: whose message 'send' takes 'h' as a std::shared_ptr of const Holder, which holds a std::shared_ptr of int that both sides may write
+void shared_behind_const(ISharedBehindConst& q) {
+  q.send(std::make_shared<const Holder>(Holder{std::make_shared<int>(1)}));
+}
+
 // rules: STN-207
 // expect: not-stone: whose message 'subscribe' takes 'back' as a reference the port may write or keep
 void reply_to(IReplyTo& p, ICommands& me) {
