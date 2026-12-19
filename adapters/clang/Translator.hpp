@@ -1067,6 +1067,7 @@ class Translator {
   Text havocInto(QualType t, const std::string& target, bool writable);
   Text dispatchCall(const CallExpr& c, const CXXMethodDecl& md, unsigned first);
   static bool returnsOwnClass(const FunctionDecl& fd);
+  Text dynamicCastTest(const CXXDynamicCastExpr& dc);
   // SLV-164: D for a method of a CRTP base B = Base<D> that casts *this to
   // D (B has no fields); null otherwise. Its self is the D object.
   static const CXXRecordDecl* crtpDerived(const CXXMethodDecl& md);

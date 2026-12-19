@@ -287,6 +287,17 @@ Text Translator::unmarkedExpr(const Expr* e) {
       if (vd == nullptr || !observing_.contains(vd)) return fail("assignment to a pointer");
     }
     // SLV-75: ett ägande fält jämfört med null, eller tilldelat.
+    // SLV-165: `dynamic_cast<D*>(p) == nullptr` and `!= nullptr`.
+    if (b->isEqualityOp()) {
+      const Expr* l = b->getLHS()->IgnoreParenImpCasts();
+      const Expr* r = b->getRHS()->IgnoreParenImpCasts();
+      if (isa<CXXDynamicCastExpr>(r)) std::swap(l, r);
+      if (const auto* dc = dyn_cast<CXXDynamicCastExpr>(l);
+          dc != nullptr && r->isNullPointerConstant(ctx_, Expr::NPC_ValueDependentIsNotNull) != Expr::NPCK_NotNull) {
+        TRY(t, dynamicCastTest(*dc));
+        return std::string(b->getOpcode() == BO_EQ ? "!" : "") + t;
+      }
+    }
     if (b->isEqualityOp() && (owningField(b->getLHS()) != nullptr || owningField(b->getRHS()) != nullptr)) {
       const Expr* f = owningField(b->getLHS()) != nullptr ? b->getLHS() : b->getRHS();
       const Expr* other = f == b->getLHS() ? b->getRHS() : b->getLHS();
@@ -446,6 +457,8 @@ Text Translator::castExpr(const CastExpr& c) {
       return "((" + t + ")" + x + ")";
     }
     case CK_PointerToBoolean: {
+      if (const auto* dc = dyn_cast<CXXDynamicCastExpr>(sub->IgnoreParenImpCasts()))  // SLV-165
+        return dynamicCastTest(*dc);
       if (unusedPointerRead(sub) != nullptr) {
         TRY(id, unusedPointerId(sub));
         return "(" + id + " != 0)";
@@ -476,6 +489,8 @@ Text Translator::castExpr(const CastExpr& c) {
     case CK_DerivedToBase:
     case CK_UncheckedDerivedToBase:
       return baseCopy(c, *sub);
+    case CK_Dynamic:  // SLV-165: only a test for null is translated
+      return fail("dynamic_cast used other than in a test for null (not translated yet)");
     case CK_BaseToDerived: {
       // SLV-164: *this (or this) in a method of a CRTP base, whose self is
       // the D object (Stone: every B is a D).
@@ -1240,6 +1255,29 @@ const Expr* Translator::stripInit(const Expr* e) {
       e = c->getArg(0);
     else return e;
   }
+}
+
+// SLV-165: whether `dynamic_cast<D*>(p)` is not null, when only that is
+// asked: p not null, and the dynamic type fits. A D that is the static
+// class or a base of it always fits; otherwise the dynamic type is not
+// followed, so it may fit or not (an arbitrary value).
+Text Translator::dynamicCastTest(const CXXDynamicCastExpr& dc) {
+  QualType to = dc.getType();
+  const Expr* op = dc.getSubExpr()->IgnoreParenImpCasts();
+  if (!to->isPointerType() || !op->getType()->isPointerType() || to->isVoidPointerType())
+    return fail("dynamic_cast other than to a pointer to a class, tested for null (not translated yet)");
+  const CXXRecordDecl* target = to->getPointeeType()->getAsCXXRecordDecl();
+  const CXXRecordDecl* source = op->getType()->getPointeeType()->getAsCXXRecordDecl();
+  if (target == nullptr || source == nullptr) return fail("dynamic_cast to a pointer to a non-class type");
+  std::string notNull;
+  if (const auto* u = dyn_cast<UnaryOperator>(op); (u != nullptr && u->getOpcode() == UO_AddrOf) || isa<CXXThisExpr>(op)) {
+    notNull = "1";  // the address of an object, or this
+  } else {
+    TRY(x, expr(op));
+    notNull = "(" + x + " != 0)";
+  }
+  bool fits = target->getCanonicalDecl() == source->getCanonicalDecl() || source->isDerivedFrom(target);
+  return "(" + notNull + " && " + (fits ? std::string("1") : nondet("_Bool")) + ")";
 }
 
 }  // namespace pork::ctranslate

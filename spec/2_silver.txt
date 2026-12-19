@@ -2521,3 +2521,11 @@ call on an object that is not seen to be a D (a `const B&`, `*this` in a
 member function of B whose self is B) is not translated yet: `call of
 Base<D>::run on an object that is not seen to be a D (CRTP, not translated
 yet)`.
+
+SLV-165  dynamic_cast tested for null
+A `dynamic_cast<D*>(p)` (STN-89) whose only use is a test for null
+(`!= nullptr`, `== nullptr`, a condition, `!`) shall be translated as that
+test: p is not null, and the dynamic type fits D. When D is the static class
+of p or a base of it, it fits; otherwise the proof does not follow the
+dynamic type, so it may fit or not. Any other use of a dynamic_cast is not
+translated yet: `dynamic_cast used other than in a test for null`.
