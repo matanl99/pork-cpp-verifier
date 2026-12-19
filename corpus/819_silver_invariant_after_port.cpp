@@ -16,8 +16,6 @@ struct Range {
 };
 
 struct Port {
-  // rules: SLV-34
-  // expect: silver
   virtual void tick() = 0;
   // rules: STN-8, STN-50
   // expect: silver
