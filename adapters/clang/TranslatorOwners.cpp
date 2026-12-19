@@ -489,9 +489,23 @@ std::optional<std::string> Translator::sharedLifetime() {
       return;
     }
     if (taskQuery(st) != nullptr) return;
+    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(st); mc != nullptr && taskVectorOf(*mc) != nullptr) {
+      if (auto it = vectorTasks_.find(mc); it != vectorTasks_.end())
+        for (const Expr* a : it->second.args) walk(a);
+      else
+        for (const Expr* a : mc->arguments()) walk(a);
+      return;
+    }
+    if (const auto* rf = dyn_cast<CXXForRangeStmt>(st); rf != nullptr && overTaskVector(*rf)) {
+      walk(rf->getBody());
+      return;
+    }
+    if (const auto* ds = dyn_cast<DeclStmt>(st); ds != nullptr && ds->isSingleDecl())
+      if (const auto* vd = dyn_cast<VarDecl>(ds->getSingleDecl()); vd != nullptr && taskVectors_.contains(vd))
+        return;  // SLV-159: built empty, its elements are results in C
     if (const auto* ds = dyn_cast<DeclStmt>(st))
       for (const Decl* d : ds->decls())
-        if (const auto* vd = dyn_cast<VarDecl>(d); vd != nullptr && !tasks_.contains(vd) &&
+        if (const auto* vd = dyn_cast<VarDecl>(d); vd != nullptr && !tasks_.contains(vd) && !taskVectors_.contains(vd) &&
                                                      !vd->getType()->isReferenceType() &&
                                                      holdsShared(vd->getType()))
           out = "local variable '" + vd->getNameAsString() + "'" + why;

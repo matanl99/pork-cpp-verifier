@@ -361,6 +361,11 @@ class Translator {
   const Task* taskStart(const Stmt* s) const;
   const CXXMemberCallExpr* taskQuery(const Stmt* s) const;
   Text taskLocal(const VarDecl& vd, const Task& task);
+  Text taskCall(const Task& task);
+  Text taskElement(const Task& task);
+  const ClassTemplateSpecializationDecl* taskVectorSpec(QualType t) const;
+  bool overTaskVector(const CXXForRangeStmt& rf) const;
+  const VarDecl* taskVectorOf(const CXXMemberCallExpr& mc) const;
   Text taskMemberCall(const CXXMemberCallExpr& c);
   std::string unusedPointerStruct();
   const FieldDecl* unusedPointerRead(const Expr* e);
@@ -1144,6 +1149,13 @@ class Translator {
   // SLV-51: PORK_OLD -> kopian från ingången
   std::map<const VarDecl*, const LambdaExpr*> lambdaVars_;
   std::map<const VarDecl*, Task> tasks_;  // SLV-159
+  // SLV-159: local std::vector<std::future<R>> and std::vector<std::jthread>,
+  // the push_back/emplace_back that start their tasks, the range-for
+  // variables over their futures, and the element types (R, or nothing).
+  std::set<const VarDecl*> taskVectors_;
+  std::map<const Expr*, Task> vectorTasks_;
+  std::set<const VarDecl*> taskElements_;
+  std::set<const Type*> taskElementTypes_;
   std::map<const VarDecl*, const Expr*> iters_;
   // SLV-134: std::array iterator variable -> the array and its N
   std::map<const VarDecl*, std::pair<const Expr*, std::uint64_t>> arrayIters_;

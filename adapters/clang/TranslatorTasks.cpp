@@ -176,10 +176,36 @@ const CXXMemberCallExpr* Translator::taskQuery(const Stmt* s) const {
   if (mc == nullptr || mc->getNumArgs() != 0 || mc->getMethodDecl() == nullptr) return nullptr;
   const auto* dr = dyn_cast<DeclRefExpr>(mc->getImplicitObjectArgument()->IgnoreParenImpCasts());
   const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
-  if (vd == nullptr || !tasks_.contains(vd)) return nullptr;
+  if (vd == nullptr || (!tasks_.contains(vd) && !taskElements_.contains(vd))) return nullptr;
   const std::string m = mc->getMethodDecl()->getNameAsString();
+  if (taskElements_.contains(vd)) return m == "get" || m == "wait" || m == "valid" ? mc : nullptr;
   if (tasks_.at(vd).thread) return m == "join" || m == "joinable" || m == "request_stop" ? mc : nullptr;
   return m == "get" || m == "wait" || m == "valid" ? mc : nullptr;
+}
+
+// SLV-159: std::vector<std::future<R>> or std::vector<std::jthread>, else
+// nullptr.
+const ClassTemplateSpecializationDecl* Translator::taskVectorSpec(QualType t) const {
+  const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
+      t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
+  if (spec == nullptr || !spec->isInStdNamespace() || spec->getName() != "vector") return nullptr;
+  const auto* el = spec->getTemplateArgs()[0].getAsType().getCanonicalType()->getAsCXXRecordDecl();
+  if (el == nullptr || !el->isInStdNamespace() || (el->getName() != "future" && el->getName() != "jthread")) return nullptr;
+  return spec;
+}
+
+// The vector of tasks a member call is on, else nullptr.
+const VarDecl* Translator::taskVectorOf(const CXXMemberCallExpr& mc) const {
+  const auto* dr = dyn_cast<DeclRefExpr>(mc.getImplicitObjectArgument()->IgnoreParenImpCasts());
+  const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+  return vd != nullptr && taskVectors_.contains(vd) ? vd : nullptr;
+}
+
+// A range-for over a vector of tasks.
+bool Translator::overTaskVector(const CXXForRangeStmt& rf) const {
+  const auto* dr = dyn_cast<DeclRefExpr>(rf.getRangeInit()->IgnoreParenImpCasts());
+  const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+  return vd != nullptr && taskVectors_.contains(vd);
 }
 
 // SLV-159: a task or thread that runs beside the function (std::async and
@@ -204,13 +230,74 @@ std::optional<std::string> Translator::concurrentTask() {
   if (std::string w = taskType(fd_.getReturnType()); !w.empty()) return notTranslated(w);
   if (!fd_.hasBody()) return std::nullopt;
   std::optional<std::string> out;
+  const std::string tail159 = " is not translated yet (SLV-159)";
   std::function<void(const Stmt*)> walk = [&](const Stmt* st) {
     if (st == nullptr || out) return;
+    if (const auto* ew = dyn_cast<ExprWithCleanups>(st)) {  // its expression has the same type
+      walk(ew->getSubExpr());
+      return;
+    }
     if (taskQuery(st) != nullptr) return;
+    // A vector of tasks (STN-190, STN-210): each push_back/emplace_back
+    // starts one, a range-for over the futures fetches them.
+    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(st))
+      if (const VarDecl* vec = taskVectorOf(*mc)) {
+        const std::string m = mc->getMethodDecl()->getNameAsString();
+        const bool threads = taskVectorSpec(vec->getType())->getTemplateArgs()[0].getAsType()
+                                 ->getAsCXXRecordDecl()->getName() == "jthread";
+        if (m == "push_back" || m == "emplace_back") {
+          Task task{};
+          task.start = mc;
+          if (threads && m == "emplace_back") {
+            task.args.assign(mc->arg_begin(), mc->arg_end());
+            task.thread = true;
+          } else if (const CallExpr* start = !threads && mc->getNumArgs() == 1 ? asyncCall(mc->getArg(0)) : nullptr) {
+            task.args.assign(start->arg_begin(), start->arg_end());
+          } else {
+            out = "a vector of tasks filled other than by " +
+                  std::string(threads ? "emplace_back(f, args...)" : "push_back(std::async(...))") + tail159;
+            return;
+          }
+          if (std::optional<std::string> why = taskForm(task)) {
+            out = *why;
+            return;
+          }
+          for (unsigned i = task.first + 1; i < task.args.size(); ++i) walk(task.args[i]);
+          vectorTasks_.emplace(mc, std::move(task));
+          return;
+        }
+        if (m == "size" || m == "empty" || m == "reserve" || m == "clear" || m == "capacity") {
+          for (const Expr* a : mc->arguments()) walk(a);
+          return;
+        }
+        out = "std::vector of tasks: " + m + tail159;
+        return;
+      }
+    if (const auto* rf = dyn_cast<CXXForRangeStmt>(st); rf != nullptr && overTaskVector(*rf)) {
+      if (taskVectorSpec(rf->getRangeInit()->getType())->getTemplateArgs()[0].getAsType()
+              ->getAsCXXRecordDecl()->getName() != "future") {
+        out = "a range-for over a vector of threads" + tail159;
+        return;
+      }
+      taskElements_.insert(rf->getLoopVariable());
+      walk(rf->getBody());
+      return;
+    }
     if (const auto* ds = dyn_cast<DeclStmt>(st)) {
       for (const Decl* d : ds->decls()) {
         const auto* vd = dyn_cast<VarDecl>(d);
         if (vd == nullptr) continue;
+        if (const ClassTemplateSpecializationDecl* vs = taskVectorSpec(vd->getType());
+            vs != nullptr && !vd->getType()->isReferenceType() && vd->isLocalVarDecl() && !vd->isStaticLocal()) {
+          const auto* ce = vd->getInit() != nullptr ? dyn_cast<CXXConstructExpr>(argumentPeel(vd->getInit())) : nullptr;
+          if (ce == nullptr || ce->getNumArgs() != 0) {
+            out = "a vector of tasks that is not built empty" + tail159;
+            return;
+          }
+          taskVectors_.insert(vd);
+          taskElementTypes_.insert(vs->getTemplateArgs()[0].getAsType().getCanonicalType().getTypePtr());
+          continue;
+        }
         Task task{};
         if (const auto* rd = vd->getType()->getAsCXXRecordDecl();
             ds->isSingleDecl() && vd->isLocalVarDecl() && !vd->isStaticLocal() && rd != nullptr &&
@@ -252,7 +339,7 @@ std::optional<std::string> Translator::concurrentTask() {
 // SLV-159: `auto t = std::async(policy, f, args...)` is the call f(args...)
 // now, and the state of t: `t__valid`, and `t__value` for a result.
 // std::ref(x) and std::cref(x) give x to the reference parameter.
-Text Translator::taskLocal(const VarDecl& vd, const Task& task) {
+Text Translator::taskCall(const Task& task) {
   const FunctionDecl& fn = *task.callee;
   std::vector<std::string> each;
   if (task.token) {  // SLV-158: the thread's token, a value that carries nothing
@@ -289,6 +376,21 @@ Text Translator::taskLocal(const VarDecl& vd, const Task& task) {
     for (const std::string& x : each) args += (args.empty() ? "" : ", ") + x;
     call = name + "(" + args + ")";
   }
+  return call;
+}
+
+// SLV-159: an element of a vector of tasks, made where its task starts:
+// the result, or nothing for a thread or a void task.
+Text Translator::taskElement(const Task& task) {
+  TRY(call, taskCall(task));
+  if (!task.thread && !task.callee->getReturnType()->isVoidType()) return call;
+  TRY(unit, unitStruct());
+  return "({ (void)" + call + "; (" + unit + "){0}; })";
+}
+
+Text Translator::taskLocal(const VarDecl& vd, const Task& task) {
+  const FunctionDecl& fn = *task.callee;
+  TRY(call, taskCall(task));
   const std::string n = varName(vd);
   // A std::jthread drops the result; its destructor joins (nothing left).
   if (task.thread) return "(void)" + call + ";\n_Bool " + n + "__joinable = 1;\n";
@@ -302,8 +404,17 @@ Text Translator::taskLocal(const VarDecl& vd, const Task& task) {
 Text Translator::taskMemberCall(const CXXMemberCallExpr& c) {
   const auto* dr = cast<DeclRefExpr>(c.getImplicitObjectArgument()->IgnoreParenImpCasts());
   const auto& vd = *cast<VarDecl>(dr->getDecl());
-  const std::string n = varName(vd);
   const std::string m = c.getMethodDecl()->getNameAsString();
+  // An element of a vector of futures: Stone has shown that one turn of
+  // one range-for fetches it once (STN-190), so it is valid() there.
+  if (taskElements_.contains(&vd)) {
+    if (m == "valid") return std::string("((_Bool)1)");
+    const QualType r = cast<ClassTemplateSpecializationDecl>(
+                           vd.getType().getNonReferenceType()->getAsCXXRecordDecl())->getTemplateArgs()[0].getAsType();
+    if (m == "wait" || r->isVoidType()) return std::string("((void)0)");
+    return expr(c.getImplicitObjectArgument());
+  }
+  const std::string n = varName(vd);
   // [thread.jthread.mem]: join() throws std::system_error when the thread
   // is not joinable. SLV-158: the thread has run, and what it saw of a stop
   // was unknown at every query; whether request_stop() made the request is

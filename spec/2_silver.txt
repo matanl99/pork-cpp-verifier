@@ -2463,12 +2463,20 @@ request_stop() is unknown too; a loop that only a stop ends meets the loop
 bound. Stone has shown that
 nothing else touches what the thread writes until t.join() or the end of
 t's block, and that two tasks or threads write no common part of an array
-(STN-205, STN-206), so the same argument holds.
+(STN-205, STN-206), so the same argument holds. A local
+std::vector<std::future<R>> or std::vector<std::jthread> built empty, in
+the forms Stone allows (STN-190, STN-210), is a vector of R, or of
+nothing, in C: each push_back(std::async(...)) or emplace_back(f, args...)
+in the form above makes the call there and appends its result; size(),
+empty(), reserve() and clear() are those of the vector; and in the one
+range-for over the futures, get() of the element is its value, which
+Stone has shown is fetched once there, and wait() does nothing more. A
+range-for over the threads is not translated yet.
 
 Any other function that starts a task with std::async, or holds a
 std::future, std::shared_future, std::thread or std::jthread (as a local,
 a parameter, its result, or an element of a std container:
-`std::vector<std::jthread>`), shall not be translated, with the reason that
+`std::vector<std::jthread>` other than above), shall not be translated, with the reason that
 names what it holds: `a task of std::async (std::future, STN-192) is not
 translated yet (SLV-159)`, `a thread (std::jthread, STN-206) is not
 translated yet (SLV-159)`, or the part of the form a std::async call or a

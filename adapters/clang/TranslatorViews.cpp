@@ -603,6 +603,13 @@ Text Translator::vectorCall(const CallExpr& c, const CXXMethodDecl& md, const Ex
     return vectorElement(seq, member, o, path, "(" + i + ")", h);
   }
   if (!path) return fail(seq + "::" + member + " on a temporary");
+  // SLV-159: push_back(std::async(...)) or emplace_back(f, args...) on a
+  // vector of tasks: the task runs here, and the element is its result.
+  if (auto it = vectorTasks_.find(&c); it != vectorTasks_.end()) {
+    TRY(x, taskElement(it->second));
+    return "(PORK_LIMIT(" + o + ".size < " + bound() + ", " + quoted(vectorGrowMessage(seq)) + "), " + o +
+           ".data[" + o + ".size] = " + x + ", " + o + ".size = " + o + ".size + 1)";
+  }
   if (member == "push_back" && nargs == 1) {
     TRY(x, optionalPayload(c.getArg(first), optionalValue(spec)));
     return "(PORK_LIMIT(" + o + ".size < " + bound() + ", " + quoted(vectorGrowMessage(seq)) + "), " + o +
