@@ -1199,6 +1199,17 @@ part of that call's arguments, complete before its body runs ([expr.call]),
 so the copy cannot see what the call changes: `return !put(pos, code);`
 with `bool put(int&, Code)` is allowed. A user-written copy constructor and a move constructor
 stay calls.
+The address of what an accessor returns is access to the element, as the
+element itself: `birthday(&v[0])` hands the element to the call as
+`birthday(v[0])` does with a `T&` parameter, and the outermost `&` around
+a call is no other operand, so `Person* x = &v[0];` binds the element as
+`Person& x = v[0];` does. A std constructor that summaries/std.txt says
+only reads or gives access (std::span from a std::array or a built-in
+array, `access`) changes nothing in its `T&` argument, as a std
+constructor with a forwarding reference does not:
+`fill(std::span<int>(a).subspan(2))`. The loan model follows the pointer
+and the view (`Person* x = &v[0]; v.push_back(p); birthday(x);` is
+rejected).
 
 STN-97  Fields of a call result
 Where a call that modifies its arguments may appear (STN-21), a field of the

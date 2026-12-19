@@ -1400,6 +1400,13 @@ Checker::Mode Checker::paramMode(const FunctionDecl& callee, unsigned i) const {
       (isa<CXXConstructorDecl>(callee) || callee.getQualifiedNameAsString() == "std::make_unique") &&
       !userCodeMayWrite(callee, ref->getPointeeType()))
     return Mode::constRef;
+  // STN-20, [span.cons]: a std constructor that std.txt says only reads or
+  // gives access (std::span from a std::array or a built-in array, `access`)
+  // builds a view of its T& argument and changes nothing in it, as the
+  // forwarding case above. The loan model follows the view.
+  if (isa<CXXConstructorDecl>(callee) && callee.getASTContext().getSourceManager().isInSystemHeader(callee.getLocation()) &&
+      types_.libraryReads(callee) && !userCodeMayWrite(callee, ref->getPointeeType()))
+    return Mode::constRef;
   return Mode::mutRef;
 }
 

@@ -523,6 +523,9 @@ bool Checker::argumentOf(const CallExpr& c, const Expr* top) {
           ic->getCastKind() != CK_ConstructorConversion &&
           ic->getCastKind() != CK_UncheckedDerivedToBase && ic->getCastKind() != CK_DerivedToBase)
         return false;
+    } else if (const auto* u = dyn_cast<UnaryOperator>(up); u != nullptr && u->getOpcode() == UO_AddrOf) {
+      // `f(&v[0])`: the address of the element is access to it, as the
+      // element bound to a T& parameter (`f(v[0])`).
     } else if (const auto* m = dyn_cast<MemberExpr>(up)) {
       // The object of a member call: allowed only when the member call is top.
       DynTypedNodeList mp = pm.getParents(*m);
@@ -633,12 +636,18 @@ static bool waitOnAsync(const Expr* x) { return asyncWaitedOn(x) != nullptr; }
 Checker::OneCall Checker::oneEffectCall(const Expr* e) {
   // Yttersta noden (genom genomskinliga omslag): redan tillåten.
   const Expr* top = e;
+  bool address = false;  // top is the operand of the outermost `&`
   for (;;) {
     top = stripNoOp(top);
     if (const auto* w = dyn_cast<ExprWithCleanups>(top)) top = w->getSubExpr();
     else if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(top)) top = m->getSubExpr();
     else if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(top)) top = b->getSubExpr();
     else if (const CallExpr* async = asyncWaitedOn(top)) top = async;
+    // `Person* x = &v[0];`: the address of what a call returns, as
+    // `Person& x = v[0];` binds it; the loan model follows the pointer.
+    else if (const auto* u = dyn_cast<UnaryOperator>(top);
+             u != nullptr && u->getOpcode() == UO_AddrOf && isa<CallExpr>(u->getSubExpr()->IgnoreParens()))
+      top = u->getSubExpr(), address = true;
     else break;
   }
   std::vector<const Expr*> calls;
@@ -693,7 +702,8 @@ Checker::OneCall Checker::oneEffectCall(const Expr* e) {
     return {nullptr, "two calls with side effects in one expression: " + callName(calls[0]) + " and " +
                          callName(calls[1])};
   const Expr* call = calls.front();
-  if (top == call) return {};
+  // Under the `&` the call is not the outermost node: grant it here.
+  if (top == call) return address ? OneCall{call, ""} : OneCall{};
   std::set<const VarDecl*> named;  // variablerna anropet nämner
   std::function<void(const Stmt*)> names = [&](const Stmt* s) {
     if (s == nullptr) return;
