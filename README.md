@@ -445,7 +445,8 @@ Use a fresh output directory to retain files from multiple runs.
   summaries and the principles for trust.
 - [Bronze data flow](docs/bronze.md): what the levels mean together, the
   derived flow, requirements and the dependency oracle.
-- [The Silver implementation](docs/silver.md) (in Swedish).
+- [The Silver implementation](docs/silver.md): how C++ is translated to C,
+  the models of the std types, and the provers.
 - [Test corpus](corpus/README.md), with examples tied to specification rules.
 
 Run the test suite with `ctest --test-dir build --output-on-failure` from

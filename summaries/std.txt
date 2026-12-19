@@ -1,57 +1,58 @@
-# pork: sammanfattningar av std för lånemodellen (STN-62).
+# pork: summaries of std for the loan model (STN-62).
 #
-# Det här är antaganden, inte bevis: libstdc++ analyseras aldrig. Varje rad
-# ska gå att granska mot standarden (paragrafen står i kommentaren). Format
-# och betydelse: core/LoanSummaries.hpp. Det som saknas här får den
-# försiktiga standarden (ändrar allt icke-const det når, resultatet lånar
-# allt), så en saknad rad gör modellen strängare, aldrig osund.
+# These are assumptions, not proofs: libstdc++ is never analysed. Every line
+# shall be checkable against the standard (the paragraph is in the comment).
+# Format and meaning: core/LoanSummaries.hpp. What is missing here gets the
+# cautious default (changes everything non-const it reaches, the result
+# borrows everything), so a missing line makes the model stricter, never
+# unsound.
 
-# --- Iteratorer och vyer ([[gsl::Pointer]]) --------------------------------
-# [iterator.requirements]: avreferering ger en referens in i det iteratorn
-# pekar på; stegning och tilldelning ändrar bara iteratorn själv.
+# --- Iterators and views ([[gsl::Pointer]]) --------------------------------
+# [iterator.requirements]: dereferencing gives a reference into what the
+# iterator points to; stepping and assignment change only the iterator.
 pointer operator* operator-> operator[] : access
 pointer operator++ operator-- operator+= operator-= operator= : self
 pointer operator== operator!= operator< operator> operator<= operator>= operator<=> : reads
 pointer <const> : reads
-# C1 (granskning 2026-12-04), [refwrap.access], [refwrap.invoke]: get(), operator
-# T&() och operator() är const men ger (eller anropar) hela det omslutna objektet,
-# som anroparen sedan kan ändra: den försiktiga standarden, inte <const>.
+# [refwrap.access], [refwrap.invoke]: get(), operator T&() and operator() are
+# const but give (or call) the whole wrapped object, which the caller can then
+# change: the cautious default, not <const>.
 pointer std::reference_wrapper::get std::reference_wrapper::conversion std::reference_wrapper::operator() : default
-# [refwrap.helpers], [refwrap.const]: ref(t), cref(t) och reference_wrapper(t)
-# sparar adressen till t: omslaget håller t självt, inte ägd lagring i det.
+# [refwrap.helpers], [refwrap.const]: ref(t), cref(t) and reference_wrapper(t)
+# store the address of t: the wrapper holds t itself, not owned storage in it.
 free std::ref std::cref : reads holdsWhole
 pointer std::reference_wrapper::reference_wrapper : reads holdsWhole
-# [container.reqmts]: iterator kan konverteras till const_iterator; den nya
-# iteratorn pekar dit argumentet pekar.
+# [container.reqmts]: iterator converts to const_iterator; the new iterator
+# points where the argument points.
 pointer <ctor>(iterator) : identity
-# [span.cons]: en span ur ett intervall eller en array pekar på dess element
-# och ändrar inget.
+# [span.cons]: a span from a range or an array points to its elements and
+# changes nothing.
 pointer std::span::span : access interval(0,1)
-# STN-135, [range.subrange.ctor], [string.view.cons]: (first, last) är ett
-# intervall i samma objekt; konstruktorn ändrar inget.
+# STN-135, [range.subrange.ctor], [string.view.cons]: (first, last) is a range
+# in one object; the constructor changes nothing.
 free std::ranges::subrange::subrange : reads interval(0,1)
-# [range.subrange.access]: begin() och end() ger kopior av de lagrade
-# iteratorerna och ändrar inget; resultatet pekar dit subranget pekar.
+# [range.subrange.access]: begin() and end() give copies of the stored
+# iterators and change nothing; the result points where the subrange points.
 pointer std::ranges::subrange::begin std::ranges::subrange::end : access
 pointer std::basic_string_view::basic_string_view(iterator,iterator) : access interval(0,1)
-# [sequence.reqmts], [associative.reqmts], [unord.req]: X(i, j) och X(i, j, ...)
-# bygger elementen ur intervallet [i, j).
+# [sequence.reqmts], [associative.reqmts], [unord.req]: X(i, j) and X(i, j, ...)
+# build the elements from the range [i, j).
 owner <ctor>(iterator,iterator,...) : default interval(0,1)
 
-# --- Behållare och ägande typer ([[gsl::Owner]]) ---------------------------
-# Åtkomst lånar element (ägd lagring) utan att ändra behållaren.
+# --- Containers and owning types ([[gsl::Owner]]) --------------------------
+# Access borrows elements (owned storage) without changing the container.
 owner begin end cbegin cend rbegin rend crbegin crend : access
 owner front back data at find lower_bound upper_bound equal_range value : access
-# STN-112, [vector.data], [span.obs], [string.view.access]: data() kan
-# vara null bara när objektet är tomt; lånemodellen följer tomheten
-# (kontroller, span/vy ur ett icke-tomt objekt). [string.accessors]: en
-# std::string har alltid sin NUL, så dess data() är aldrig null (ingen rad).
+# STN-112, [vector.data], [span.obs], [string.view.access]: data() can be
+# null only when the object is empty; the loan model follows emptiness
+# (checks, a span or view from a non-empty object). [string.accessors]: a
+# std::string always has its NUL, so its data() is never null (no line).
 owner std::vector::data std::inplace_vector::data : access resultNullIfEmpty
 pointer std::span::data std::basic_string_view::data : access resultNullIfEmpty
 owner operator[] operator* operator-> : access
-# [map.access], [unord.map.elem]: operator[] sätter in om nyckeln saknas.
-# I map flyttas inga noder ([associative.reqmts.general]); unordered_map kan
-# rehasha, och då blir bara iteratorerna ogiltiga (STN-95, nedan).
+# [map.access], [unord.map.elem]: operator[] inserts when the key is missing.
+# In a map no node moves ([associative.reqmts.general]); unordered_map may
+# rehash, and then only the iterators become invalid (STN-95, below).
 owner std::map::operator[] : insert
 owner std::unordered_map::operator[] : insert invalidatesIterators
 # [flat.map.access]: operator[] of a flat_map inserts into sorted
@@ -68,61 +69,60 @@ owner std::_Flat_set_impl::emplace_hint(iterator,...) std::_Flat_set_impl::inser
 owner std::_Flat_map_impl::emplace_hint(iterator,...) std::_Flat_map_impl::insert(iterator,...) std::_Flat_map_impl::try_emplace(iterator,...) std::_Flat_map_impl::insert_or_assign(iterator,...) std::flat_map::try_emplace(iterator,...) std::flat_map::insert_or_assign(iterator,...) : default position copies insertsArguments keepsValues pairArguments resultIn(0)
 owner size empty capacity max_size count contains has_value index length : reads
 owner compare c_str starts_with ends_with get_allocator key_comp value_comp : reads
-# [optional.observe]: value_or läser *this. Raden säger inget om v: U&& skickas
-# vidare till en konvertering T(U) som kan vara användarkod (P-d i
+# [optional.observe]: value_or reads *this. The line says nothing about v: U&&
+# is forwarded to a conversion T(U) that may be user code (P-d in
 # docs/stone_model.md, STN-25).
 owner value_or : reads
-# [expected.object.obs]: std::expected är ingen [[gsl::Owner]] för
-# clang, så raderna ovan gäller inte. value(), error(), operator* och
-# operator-> ger en referens in i objektet (värdet eller felet lagras i det)
-# och ändrar ingenting, inte heller i en icke-const överlagring. value()
-# kastar bad_expected_access om värdet saknas, som optional::value.
+# [expected.object.obs]: std::expected is no [[gsl::Owner]] for clang, so
+# the lines above do not apply. value(), error(), operator* and operator->
+# give a reference into the object (the value or the error is stored in it)
+# and change nothing, not in a non-const overload either. value() throws
+# bad_expected_access when there is no value, like optional::value.
 pointer std::expected::value std::expected::error std::expected::operator* std::expected::operator-> : access
 owner operator== operator!= operator< operator> operator<= operator>= operator<=> conversion : reads
 
-# Insättning med en position: positionen pekar in i behållaren per definition
-# ([sequence.reqmts] a.insert(p, t), a.emplace(p, args)). Bara första
-# argumentet: i a.insert(p, i, j) får i och j inte peka in i a. Resultatet
-# är en iterator till det (första) insatta elementet i a, alltså dit p pekar
-# in (resultIn(0)), och lånar inte argumenten (STN-138).
-# C4 (granskning 2026-12-04): kvalificerat per sekvensbehållare. Okvalificerat
-# träffade raden också optional/variant/any::emplace(first, last), som inte
-# tar en position.
+# Insertion at a position: the position points into the container by
+# definition ([sequence.reqmts] a.insert(p, t), a.emplace(p, args)). Only the
+# first argument: in a.insert(p, i, j), i and j may not point into a. The
+# result is an iterator to the (first) inserted element of a, so it points
+# where p points (resultIn(0)), and does not borrow the arguments (STN-138).
+# Qualified per sequence container: unqualified, the line also matched
+# optional/variant/any::emplace(first, last), which take no position.
 owner std::vector::insert(iterator,...) std::vector::emplace(iterator,...) std::inplace_vector::insert(iterator,...) std::inplace_vector::emplace(iterator,...) : default position copies insertsArguments keepsValues resultIn(0)
 owner std::deque::insert(iterator,...) std::deque::emplace(iterator,...) : default position copies insertsArguments keepsValues resultIn(0)
 owner std::basic_string::insert(iterator,...) : default position copies insertsArguments keepsValues resultIn(0)
-# STN-137, [sequence.reqmts] a.insert(p, i, j): [i, j) är ett intervall
-# (och får inte peka in i a, vilket den försiktiga regeln för övriga
-# argument redan kräver).
+# STN-137, [sequence.reqmts] a.insert(p, i, j): [i, j) is a range (and may
+# not point into a, which the cautious rule for the other arguments already
+# requires).
 owner std::vector::insert(iterator,iterator,iterator) std::inplace_vector::insert(iterator,iterator,iterator) std::deque::insert(iterator,iterator,iterator) std::basic_string::insert(iterator,iterator,iterator) : default position copies insertsArguments keepsValues interval(1,2) resultIn(0)
-# STN-142, [forward.list.modifiers]: insert_after(p, i, j) som insert;
-# before_begin() är en position i listan (ändrar inget).
+# STN-142, [forward.list.modifiers]: insert_after(p, i, j) as insert;
+# before_begin() is a position in the list (changes nothing).
 owner insert_after(iterator,iterator,iterator) : default position copies insertsArguments keepsValues interval(1,2) resultIn(0)
 owner before_begin cbefore_begin : access
 # STN-142, [string.replace]: replace(i1, i2, j1, j2) = replace(i1, i2,
-# basic_string(j1, j2)). (i1, i2) är ett intervall i strängen, (j1, j2) ett
-# intervall var som helst (också i strängen: kopian görs först).
+# basic_string(j1, j2)). (i1, i2) is a range in the string, (j1, j2) a range
+# anywhere (also in the string: the copy is made first).
 owner replace(iterator,iterator,iterator,iterator) : default range interval(0,1) interval(2,3)
 # STN-150, [string.replace]: replace(i1, i2, str), (i1, i2, s, n), (i1, i2, s),
-# (i1, i2, n, c) och (i1, i2, il): [i1, i2) är ett intervall i strängen. Övriga
-# argument (också en pekare s) får inte referera in i strängen: det säger
-# standarden inget uttryckligt om, så regeln är den försiktiga.
+# (i1, i2, n, c) and (i1, i2, il): [i1, i2) is a range in the string. The
+# other arguments (also a pointer s) may not refer into the string: the
+# standard says nothing explicit about it, so the rule is the cautious one.
 owner replace(iterator,iterator,...) : default position interval(0,1)
 
-# Värdet som kopieras in får vara ett element i behållaren: [sequence.reqmts]
-# har inget sådant förvillkor för push_back(t), insert(p, t), insert(p, n, t)
-# eller resize(n, t) (LWG 526), till skillnad från a.assign(n, t), där t inte
-# får referera in i a. Gäller bara const T&-parametrar (inte T&&,
-# [res.on.arguments], och inte emplace_back(args&&...)).
+# The value copied in may be an element of the container: [sequence.reqmts]
+# has no such precondition for push_back(t), insert(p, t), insert(p, n, t) or
+# resize(n, t) (LWG 526), unlike a.assign(n, t), where t may not refer into
+# a. Only for const T& parameters (not T&&, [res.on.arguments], and not
+# emplace_back(args&&...)).
 owner push_back push_front : default copies insertsArguments keepsValues
 owner resize : default copies
 
-# [associative.reqmts.general]/[list.modifiers]: insättning ogiltigförklarar
-# inga iteratorer eller referenser (noder flyttas inte).
-# STN-168, [pairs.pair], [map.modifiers]: emplace(k, v) och try_emplace(k, v)
-# med två argument konstruerar elementet som pair(k, v): k blir nyckeln, v
-# värdet (pairArguments). Andra antal argument och piecewise_construct: som
-# insertsArguments.
+# [associative.reqmts.general]/[list.modifiers]: insertion invalidates no
+# iterators or references (nodes do not move).
+# STN-168, [pairs.pair], [map.modifiers]: emplace(k, v) and try_emplace(k, v)
+# with two arguments construct the element as pair(k, v): k becomes the key,
+# v the value (pairArguments). Other numbers of arguments and
+# piecewise_construct: as insertsArguments.
 owner std::map::insert : insert insertsArguments
 owner std::map::emplace std::map::try_emplace : insert insertsArguments pairArguments
 owner std::multimap::insert : insert insertsArguments
@@ -143,8 +143,8 @@ owner std::multimap::insert(iterator,...) : insert position insertsArguments
 owner std::multimap::emplace_hint(iterator,...) : insert position insertsArguments pairArguments
 owner std::set::insert(iterator,...) std::set::emplace_hint(iterator,...) : insert position insertsArguments
 owner std::multiset::insert(iterator,...) std::multiset::emplace_hint(iterator,...) : insert position insertsArguments
-# STN-137, [associative.reqmts] a.insert(i, j): [i, j) är ett intervall som
-# inte pekar in i a (ingen position).
+# STN-137, [associative.reqmts] a.insert(i, j): [i, j) is a range that does
+# not point into a (no position).
 owner std::map::insert(iterator,iterator) std::multimap::insert(iterator,iterator) : insert insertsArguments interval(0,1)
 owner std::set::insert(iterator,iterator) std::multiset::insert(iterator,iterator) : insert insertsArguments interval(0,1)
 owner std::list::push_back std::list::push_front std::list::emplace_back std::list::emplace_front : insert insertsArguments
@@ -154,9 +154,9 @@ owner std::list::insert(iterator,iterator,iterator) : insert position insertsArg
 # insert); x is another list (&x == this is undefined for the whole-list
 # form), whose elements move in; iterators to them stay valid.
 owner std::list::splice(iterator,...) : insert position
-# [list.ops], [forward.list.ops]: sort och reverse länkar om noderna och
-# påverkar inte giltigheten hos iteratorer och referenser; inga element
-# skapas eller förstörs.
+# [list.ops], [forward.list.ops]: sort and reverse relink the nodes and do
+# not affect the validity of iterators and references; no element is
+# created or destroyed.
 owner std::list::sort std::list::reverse : insert keepsElements
 owner std::forward_list::sort std::forward_list::reverse : insert keepsElements
 # [forward.list.modifiers]: insert_after(p, ...) and emplace_after(p, ...)
@@ -168,13 +168,13 @@ owner std::forward_list::insert_after(iterator,iterator,iterator) : insert posit
 owner std::forward_list::erase_after(iterator) : default position keepsElements
 owner std::forward_list::erase_after(iterator,iterator) : default range keepsElements
 
-# STN-95. [deque.modifiers]: insättning i någon av ändarna ogiltigförklarar
-# alla iteratorer men inga referenser till element (insättning mitt i, resize
-# och pop_* får den vanliga raden). [unord.req.general]: en rehash
-# ogiltigförklarar iteratorer men inte referenser eller pekare till element,
-# och insert, emplace, try_emplace, operator[], reserve och rehash kan
-# rehasha ([unord.req], "rehashing ... may occur"). insert_or_assign skriver
-# ett befintligt element och får ingen sådan rad (writeAccess, vid map ovan).
+# STN-95. [deque.modifiers]: insertion at either end invalidates all
+# iterators but no references to elements (insertion in the middle, resize
+# and pop_* get the ordinary line). [unord.req.general]: a rehash
+# invalidates iterators but not references or pointers to elements, and
+# insert, emplace, try_emplace, operator[], reserve and rehash may rehash
+# ([unord.req], "rehashing ... may occur"). insert_or_assign writes an
+# existing element and gets no such line (writeAccess, with map above).
 owner std::deque::push_back std::deque::push_front : insert copies insertsArguments keepsValues invalidatesIterators
 owner std::deque::emplace_back std::deque::emplace_front : insert insertsArguments keepsValues invalidatesIterators
 owner std::unordered_map::insert : insert insertsArguments invalidatesIterators
@@ -189,30 +189,32 @@ owner std::unordered_set::insert std::unordered_set::emplace : insert insertsArg
 owner std::unordered_set::insert(iterator,...) std::unordered_set::emplace_hint(iterator,...) : insert position insertsArguments invalidatesIterators
 owner std::unordered_multiset::insert std::unordered_multiset::emplace : insert insertsArguments invalidatesIterators
 owner std::unordered_multiset::insert(iterator,...) std::unordered_multiset::emplace_hint(iterator,...) : insert position insertsArguments invalidatesIterators
-# STN-137, [unord.req] a.insert(i, j): som för de ordnade.
+# STN-137, [unord.req] a.insert(i, j): as for the ordered ones.
 owner std::unordered_map::insert(iterator,iterator) std::unordered_multimap::insert(iterator,iterator) : insert insertsArguments invalidatesIterators interval(0,1)
 owner std::unordered_set::insert(iterator,iterator) std::unordered_multiset::insert(iterator,iterator) : insert insertsArguments invalidatesIterators interval(0,1)
 owner std::unordered_map::reserve std::unordered_map::rehash std::unordered_multimap::reserve std::unordered_multimap::rehash : insert invalidatesIterators
 owner std::unordered_set::reserve std::unordered_set::rehash std::unordered_multiset::reserve std::unordered_multiset::rehash : insert invalidatesIterators
 
-# Radering via iterator: iteratorn får peka in i behållaren och blir ogiltig
-# ([sequence.reqmts] a.erase(q), [associative.reqmts] a.erase(q)); den
-# returnerade iteratorn ersätter den (`it = c.erase(it)`). Övriga lån in i
-# behållaren dör (försiktigt: för noder bara det raderade elementet).
+# Erasure through an iterator: the iterator may point into the container and
+# becomes invalid ([sequence.reqmts] a.erase(q), [associative.reqmts]
+# a.erase(q)); the returned iterator replaces it (`it = c.erase(it)`). Other
+# loans into the container die (cautious: for nodes, only the erased element
+# does).
 owner erase(iterator) : default position consumes keepsElements
 owner erase(iterator,iterator) : default range keepsElements
 
-# --- Tomhet (STN-89) --------------------------------------------------------
-# [unique.ptr.single.observers]: operator* och operator-> har förvillkoret
-# get() != nullptr; get() ger den lagrade pekaren (null när *this är tom).
+# --- Emptiness (STN-89) -----------------------------------------------------
+# [unique.ptr.single.observers]: operator* and operator-> have the
+# precondition get() != nullptr; get() gives the stored pointer (null when
+# *this is empty).
 owner std::unique_ptr::operator* std::unique_ptr::operator-> : access nonEmpty
 # [unique.ptr.runtime.observers]: operator[](i) of unique_ptr<T[]> has the
 # precondition get() != nullptr (and i within the array: Silver's).
 owner std::unique_ptr::operator[] : access nonEmpty
 owner std::unique_ptr::get : default resultNullIfEmpty
-# [unique.ptr.single.modifiers] release(): ger get() och gör den tom (STN-90).
+# [unique.ptr.single.modifiers] release(): gives get() and makes it empty (STN-90).
 owner std::unique_ptr::release : default resultNullIfEmpty
-# [unique.ptr.single.modifiers] swap(u), [utility.swap] swap(a, b): byter innehåll.
+# [unique.ptr.single.modifiers] swap(u), [utility.swap] swap(a, b): exchange the contents.
 owner std::unique_ptr::swap : default swaps
 # STN-88, [util.smartptr.shared.obs]: operator* and operator-> of
 # shared_ptr have the precondition get() != nullptr; get() gives the stored
@@ -231,38 +233,39 @@ owner std::indirect::swap : default swaps
 owner std::polymorphic::operator* std::polymorphic::operator-> : access nonEmpty
 owner std::polymorphic::swap : default swaps
 # [sequence.reqmts], [vector.modifiers], [deque.modifiers]: emplace_back(args)
-# konstruerar elementet ur args (utan args värdeinitierat: en tom unique_ptr);
-# pop_back, pop_front och clear tar bort element, reserve och shrink_to_fit
-# flyttar dem ([unique.ptr.single.ctor]: en flytt behåller pekaren).
-# keepsValues (STN-91): insättning och omallokering behåller de befintliga
-# elementens värden ([sequence.reqmts]: sekvensen är densamma med de nya
-# elementen); de flyttas, och det en unique_ptr äger lever.
+# constructs the element from args (without args value-initialized: an empty
+# unique_ptr); pop_back, pop_front and clear remove elements, reserve and
+# shrink_to_fit move them ([unique.ptr.single.ctor]: a move keeps the pointer).
+# keepsValues (STN-91): insertion and reallocation keep the values of the
+# existing elements ([sequence.reqmts]: the sequence is the same with the new
+# elements); they move, and what a unique_ptr owns lives on.
 owner emplace_back emplace_front : default insertsArguments keepsValues
 owner pop_back pop_front : default keepsElements
-# resets (STN-101): clear har inget förvillkor och a.empty() gäller efteråt
+# resets (STN-101): clear has no precondition and a.empty() holds afterwards
 # ([sequence.reqmts], [associative.reqmts.general], [unord.req.general],
-# [string.modifiers]), så ett flyttat objekt har ett bestämt värde igen
-# ([lib.types.movedfrom]: giltigt men ospecificerat).
+# [string.modifiers]), so a moved-from object has a definite value again
+# ([lib.types.movedfrom]: valid but unspecified).
 owner clear : default keepsElements resets
 # [string.assign], [sequence.reqmts] a.assign(i, j), a.assign(n, t),
-# a.assign(il): ersätter hela innehållet. Förvillkoren (i, j och t pekar inte
-# in i a) gäller argumenten, som granskas som ett högerled (STN-101).
+# a.assign(il): replace the whole contents. The preconditions (i, j and t do
+# not point into a) concern the arguments, which are checked as a right-hand
+# side (STN-101).
 owner assign : default resets
 # STN-137, [sequence.reqmts] a.assign(i, j), [string.modifiers] assign/append
-# (InputIterator first, last): [i, j) är ett intervall.
+# (InputIterator first, last): [i, j) is a range.
 owner assign(iterator,iterator) : default resets interval(0,1)
 owner append(iterator,iterator) : default interval(0,1)
 owner reserve shrink_to_fit : default keepsElements keepsValues
 
-# --- Fria funktioner (även std::ranges-algoritmer) -------------------------
+# --- Free functions (also std::ranges algorithms) --------------------------
 free operator== operator!= operator< operator> operator<= operator>= operator<=> : reads
-# [variant.get], [tuple.elem]: lånar alternativet/elementet i argumentet.
+# [variant.get], [tuple.elem]: borrow the alternative or element in the argument.
 free get_if : access
 # [tuple.elem], [pair.astuple], [array.tuple], [variant.get]: get<I>(t&&)
-# returnerar std::forward/std::move av elementet, en referens; inget flyttas
-# i anropet (structured bindings på en kopia anropar get med ett xvalue).
+# returns std::forward/std::move of the element, a reference; nothing moves
+# in the call (structured bindings on a copy call get with an xvalue).
 free get : access forwards
-# [iterator.range]: std::begin(c) returnerar c.begin(), std::end(c) c.end() osv.
+# [iterator.range]: std::begin(c) returns c.begin(), std::end(c) c.end(), and so on.
 free begin end cbegin cend rbegin rend crbegin crend : access
 # [iterator.operations]: next(i, n) and prev(i, n) return a copy of i advanced
 # n steps: a position in what i points into, and nothing else. advance(i, n)
@@ -271,34 +274,35 @@ free next prev : reads resultIn(0)
 # [iterator.range]: size(c), ssize(c) and empty(c) return c.size() and
 # c.empty() (a number or a bool for an array).
 free size ssize empty : reads
-# [back.insert.iter], [front.insert.iter], [insert.iterator]: iteratorn håller
-# en pekare till behållaren; *it = x gör push_back/push_front/insert på den.
-# Anropet ändrar inget, men skrivningar genom resultatet ändrar hela behållaren.
+# [back.insert.iter], [front.insert.iter], [insert.iterator]: the iterator
+# holds a pointer to the container; *it = x does push_back/push_front/insert
+# on it. The call changes nothing, but writes through the result change the
+# whole container.
 free back_inserter front_inserter inserter : reads holdsWhole
 # STN-142, [back.insert.iter.ops], [front.insert.iter.ops], [insert.iter.ops]:
-# operator* ger *this; tilldelningen (*bi = x) sätter in en kopia av x i
-# behållaren (ändrar allt iteratorn når, alltså behållaren); behållaren håller
-# det x håller, inte x självt (copiesIn).
+# operator* gives *this; the assignment (*bi = x) inserts a copy of x into the
+# container (changes everything the iterator reaches, that is the container);
+# the container holds what x holds, not x itself (copiesIn).
 pointer std::back_insert_iterator::operator* std::front_insert_iterator::operator* std::insert_iterator::operator* : identity
 pointer std::back_insert_iterator::operator= std::front_insert_iterator::operator= std::insert_iterator::operator= : default copiesIn
-# [unique.ptr.create]: make_unique ger unique_ptr<T>(new T(...)), aldrig tom
-# (new kastar i stället för att ge null).
+# [unique.ptr.create]: make_unique gives unique_ptr<T>(new T(...)), never
+# empty (new throws instead of giving null).
 free make_unique make_unique_for_overwrite : default resultNonEmpty
 # [util.smartptr.shared.create]: make_shared gives a shared_ptr that owns a
 # new T(args...), never empty (STN-88).
 free make_shared : default resultNonEmpty
 free swap : default swaps
-# [utility.exchange]: exchange(obj, new_val) flyttar new_val in i obj och ger
-# obj:s gamla värde. Resultatet är det obj höll, inte new_val; obj får det
-# new_val håller, som vid en tilldelning (STN-141).
+# [utility.exchange]: exchange(obj, new_val) moves new_val into obj and gives
+# obj's old value. The result is what obj held, not new_val; obj gets what
+# new_val holds, as in an assignment (STN-141).
 free exchange : default exchanges
-# [forward], [utility.as.const]: resultatet är argumentet.
-# C5 (granskning 2026-12-04): bara enargumentsformen std::move(x); algoritmen
-# std::move(first, last, out) med en iteratortyp som inte räknas som iterator
-# (move_iterator, egna) får den försiktiga standarden.
+# [forward], [utility.as.const]: the result is the argument. Only the
+# one-argument form std::move(x); the algorithm std::move(first, last, out)
+# with an iterator type that does not count as an iterator (move_iterator,
+# user types) gets the cautious default.
 free move(any) forward(any) as_const(any) : identity
-# [alg.find], [alg.search], [alg.binary.search] m.fl.: resultatet är en
-# position i det första intervallet (resultIn(0); mismatch ger ett par).
+# [alg.find], [alg.search], [alg.binary.search] and others: the result is a
+# position in the first range (resultIn(0); mismatch gives a pair).
 free find find_if find_if_not adjacent_find search_n : access interval(0,1) resultIn(0)
 free find_end find_first_of search : access interval(0,1) interval(2,3) resultIn(0)
 free mismatch : access interval(0,1) interval(2,3)
@@ -307,41 +311,42 @@ free is_sorted_until is_heap_until : access interval(0,1) resultIn(0)
 # [alg.min.max]: minmax_element gives a pair of positions in [first, last).
 free minmax_element : access interval(0,1) resultIn(0)
 
-# --- Intervallformer av std::ranges-algoritmerna (STN-87) ------------------
-# [algorithms.requirements]: en överlagring med intervallargument gör som den
-# med iterator och sentinel, med ranges::begin(r) och ranges::end(r) för varje
-# intervall r. Ett intervall är alltså ett eget (first, last): andra iterator-
-# argument som kan peka in i det avvisas när funktionen kan skriva
-# (ranges::copy(s, s.begin() + 1)). Raderna ovan och nedan utan `range` i
-# formen gäller inte intervallformen (inte heller std::move(x):s identity).
+# --- Range forms of the std::ranges algorithms (STN-87) ---------------------
+# [algorithms.requirements]: an overload with range arguments does what the
+# one with iterator and sentinel does, with ranges::begin(r) and
+# ranges::end(r) for each range r. A range is thus a (first, last) of its own:
+# other iterator arguments that may point into it are rejected when the
+# function may write (ranges::copy(s, s.begin() + 1)). The lines above and
+# below without `range` in the form do not apply to the range form (nor does
+# the identity of std::move(x)).
 # [alg.find], [alg.search], [alg.binary.search], [alg.min.max],
-# [alg.partitions], [alg.sort]: resultatet är en position (eller ett delintervall)
-# i det första intervallet.
+# [alg.partitions], [alg.sort]: the result is a position (or a subrange) in
+# the first range.
 free find(range,...) find_if(range,...) find_if_not(range,...) adjacent_find(range,...) search_n(range,...) : access
 free lower_bound(range,...) upper_bound(range,...) equal_range(range,...) partition_point(range,...) : access
 free min_element(range,...) max_element(range,...) is_sorted_until(range,...) is_heap_until(range,...) : access
 free minmax_element(range,...) : access
 free mismatch(range,range,...) : access
 free find_end(range,range,...) find_first_of(range,range,...) search(range,range,...) : access
-# [alg.remove], [alg.unique]: resultatet är {i, last}, ett delintervall av r (STN-85).
+# [alg.remove], [alg.unique]: the result is {i, last}, a subrange of r (STN-85).
 free remove(range,...) remove_if(range,...) unique(range,...) : default resultIn(0)
-# Bara roller; effekten är den försiktiga (default). [alg.sort], [alg.fill],
+# Roles only; the effect is the cautious one (default). [alg.sort], [alg.fill],
 # [alg.reverse], [alg.foreach], [alg.count], [alg.replace], [alg.all.of],
 # [alg.is.sorted], [alg.binary.search], [alg.copy], [alg.move], [alg.transform],
 # [alg.equal].
 free sort(range,...) stable_sort(range,...) reverse(range,...) for_each(range,...) : default
 # [alg.fill]: "Assigns value through all the iterators in the range
-# [first, last)": varje element skrivs, inget läses (STN-17).
+# [first, last)": every element is written, none is read (STN-17).
 free fill(range,...) : default fills
 free replace(range,...) replace_if(range,...) : default
 # [alg.count], [alg.all.of], [alg.any.of], [alg.none.of], [alg.is.sorted],
-# [binary.search]: läser intervallet och ger ett tal eller en bool; skriver
-# inget. Kod de kör (predikat, jämförelse) är anrop som granskas för sig
-# (STN-67, en skrivande lambda: STN-154).
+# [binary.search]: read the range and give a number or a bool; write
+# nothing. Code they run (predicate, comparison) is calls checked on their
+# own (STN-67, a writing lambda: STN-154).
 free count(range,...) count_if(range,...) all_of(range,...) any_of(range,...) none_of(range,...) : reads
 free is_sorted(range,...) binary_search(range,...) : reads
 # [range.prim.size], [range.prim.ssize], [range.prim.empty]: ranges::size,
-# ranges::ssize och ranges::empty läser intervallet och ger ett tal eller en bool.
+# ranges::ssize and ranges::empty read the range and give a number or a bool.
 free size(range,...) ssize(range,...) empty(range,...) : reads
 # [range.iter.op.distance]: ranges::distance(r) counts the range.
 free distance(range,...) : reads
@@ -363,33 +368,34 @@ free contains(range,...) is_permutation(range,range,...) : reads
 # {last, found}, a position in r.
 free next_permutation(range,...) prev_permutation(range,...) : default resultIn(0)
 
-# --- Argumentroller för övriga algoritmer (STN-77) --------------------------
-# interval(i,j): [first, last) i samma objekt ([iterator.requirements.general]:
-# [i, j) är ett giltigt intervall bara om j kan nås från i). Raderna ger bara
-# roller; effekten är den försiktiga (default). Andra iteratorargument som
-# kan peka in i samma objekt avvisas när funktionen kan skriva genom dem.
+# --- Argument roles for the other algorithms (STN-77) -----------------------
+# interval(i,j): [first, last) in one object ([iterator.requirements.general]:
+# [i, j) is a valid range only if j is reachable from i). The lines give roles
+# only; the effect is the cautious one (default). Other iterator arguments
+# that may point into the same object are rejected when the function may
+# write through them.
 # [alg.sort], [alg.fill], [alg.reverse], [alg.foreach], [alg.count],
 # [alg.replace], [alg.remove], [alg.unique], [alg.all.of], [alg.is.sorted],
 # [numeric.iota], [accumulate], [iterator.operations] (distance).
 free sort stable_sort reverse for_each replace replace_if : default interval(0,1)
-# [alg.fill]: fill(first, last, value) tilldelar varje element i
-# [first, last) utan att läsa det (STN-17).
+# [alg.fill]: fill(first, last, value) assigns every element of
+# [first, last) without reading it (STN-17).
 free fill : default interval(0,1) fills
-# STN-17 (memset över hela objektet): ingen rad för memset. LocalCheck godtar
-# bara `memset(&x, c, sizeof x)` som egen sats, och lånemodellen behandlar den
-# som en tilldelning av x (LoanCheck, memsetWhole). Andra former underkänns
-# före lånemodellen, så en rad här skulle aldrig läsas.
-# Detsamma gäller memcpy och memmove (memcpyStmt: `x = y` för typer utan
-# pekare). std::bit_cast ger ett nytt värde av en typ utan pekare (punTypes),
-# så den försiktiga standarden räcker.
-# [charconv.from.chars], [charconv.to.chars]: (first, last)
-# är ett intervall; resultatets ptr ligger i [first, last] och lånar dess
-# objekt. from_chars skriver sitt värdeargument (T&, bara vid lyckat anrop),
-# to_chars skriver intervallet. Den försiktiga standarden räcker för resten.
+# STN-17 (memset over the whole object): no line for memset. LocalCheck
+# accepts only `memset(&x, c, sizeof x)` as a statement of its own, and the
+# loan model treats it as an assignment of x (LoanCheck, memsetWhole). Other
+# forms are rejected before the loan model, so a line here would never be
+# read. The same holds for memcpy and memmove (memcpyStmt: `x = y` for types
+# without pointers). std::bit_cast gives a new value of a type without
+# pointers (punTypes), so the cautious default is enough.
+# [charconv.from.chars], [charconv.to.chars]: (first, last) is a range; the
+# result's ptr lies in [first, last] and borrows its object. from_chars
+# writes its value argument (T&, only on success), to_chars writes the range.
+# The cautious default is enough for the rest.
 free from_chars to_chars : default interval(0,1) resultIn(0)
 # [alg.count], [alg.all.of], [alg.is.sorted], [binary.search],
-# [iterator.operations] (distance): läser [first, last), skriver inget,
-# resultatet är ett tal eller en bool.
+# [iterator.operations] (distance): read [first, last), write nothing, the
+# result is a number or a bool.
 free count count_if all_of any_of none_of is_sorted binary_search distance : reads interval(0,1)
 # [numeric.iota]: iota writes ++value into each element of [first, last).
 free iota : default interval(0,1)
@@ -408,27 +414,28 @@ free is_permutation : reads interval(0,1)
 # [partial.sum] p1, [adjacent.difference] p1: "result may be equal to first",
 # no other position in [first, last).
 free partial_sum adjacent_difference : default interval(0,1) sameAs(0,2)
-# [alg.remove], [alg.unique]: "Returns: The end of the resulting range", en position i
-# [first, last]. Storleken på behållaren ändras inte (STN-85, erase-remove).
+# [alg.remove], [alg.unique]: "Returns: The end of the resulting range", a
+# position in [first, last]. The size of the container does not change
+# (STN-85, erase-remove).
 free remove remove_if unique : default interval(0,1) resultIn(0)
-# [alg.copy], [alg.move], [alg.transform]: result ligger inte i [first, last).
-# copy_if: intervallen får inte överlappa alls.
+# [alg.copy], [alg.move], [alg.transform]: result is not in [first, last).
+# copy_if: the ranges may not overlap at all.
 free copy_if : default interval(0,1)
 # [alg.copy] p3, [alg.move] p3: "result is not in the range [first, last)":
-# result får ligga före first i samma objekt (STN-157).
+# result may lie before first in the same object (STN-157).
 free copy : default interval(0,1) before(0,2)
 # [alg.copy] p17, [alg.move] p18: "result is not in the range (first, last]":
-# result får ligga efter last i samma objekt (STN-157).
+# result may lie after last in the same object (STN-157).
 free copy_backward move_backward : default interval(0,1) after(1,2)
-# [alg.transform] p8 (Remarks): "result may be equal to first1 or first2", men
-# inte någon annan position i dem.
+# [alg.transform] p8 (Remarks): "result may be equal to first1 or first2", but
+# no other position in them.
 free transform : default interval(0,1) sameAs(0,2)
 free transform(iterator,iterator,iterator,iterator,...) : default interval(0,1) sameAs(0,3) sameAs(2,3)
 # [alg.transform] ranges::transform(first1, last1, first2, last2, result, op):
-# två intervall. std::transform(first1, last1, first2, result, op) har fyra
-# iteratorparametrar, first2 är där ensam (raden ovan).
+# two ranges. std::transform(first1, last1, first2, result, op) has four
+# iterator parameters, and first2 stands alone there (the line above).
 free transform(iterator,iterator,iterator,iterator,iterator,...) : default interval(0,1) interval(2,3)
-# Algoritmen std::move(first, last, result), inte std::move(x) ([forward]).
+# The algorithm std::move(first, last, result), not std::move(x) ([forward]).
 free move(iterator,...) : default interval(0,1) before(0,2)
 # [alg.copy] p4, p11, p19, [alg.move] p5, p20, [alg.transform] p7, [partial.sum]
 # p4, [adjacent.difference] p6: "Returns: result + N" (copy_backward,
@@ -446,26 +453,27 @@ free std::transform(iterator,iterator,iterator,any) : default interval(0,1) same
 free std::transform(iterator,iterator,iterator,iterator,any) : default interval(0,1) sameAs(0,3) sameAs(2,3) resultIn(3)
 free std::partial_sum(iterator,iterator,iterator) std::adjacent_difference(iterator,iterator,iterator) : default interval(0,1) sameAs(0,2) resultIn(2)
 free std::partial_sum(iterator,iterator,iterator,any) std::adjacent_difference(iterator,iterator,iterator,any) : default interval(0,1) sameAs(0,2) resultIn(2)
-# [alg.equal], [alg.swap]: två intervall (swap_ranges: first2 ensam).
+# [alg.equal], [alg.swap]: two ranges (swap_ranges: first2 alone).
 free equal swap_ranges : default interval(0,1) interval(2,3)
 # [alg.rotate], [alg.nth.element], [partial.sort], [alg.merge]: (first, middle, last).
 free nth_element partial_sort inplace_merge : default interval(0,1) interval(1,2) interval(0,2)
-# [alg.rotate]: "Returns: first + (last - middle)", en position i [first, last].
+# [alg.rotate]: "Returns: first + (last - middle)", a position in [first, last].
 free rotate : default interval(0,1) interval(1,2) interval(0,2) resultIn(0)
 # [alg.copy] copy_n(first, n, result), [alg.fill] fill_n, [alg.swap] iter_swap(a, b):
-# inga intervall, varje iterator är en egen position.
+# no ranges, each iterator is a position of its own.
 free copy_n fill_n iter_swap : default
 
-# --- Anropbara argument som anropas nu (STN-79) --------------------
-# `calls`: std-funktioner som anropar sina anropbara argument innan de
-# returnerar, i anroparens tråd och ett anrop i taget. Bara till dem får en
-# lambda skickas. En överlagring med körpolicy först (std::execution::par,
-# par_unseq, unseq, seq) räknas aldrig: [algorithms.parallel.exec] låter den
-# anropa elementfunktionerna i flera trådar samtidigt. Inte här: det som
-# lagrar det anropbara och anropar det senare (vyadaptrar, std::function,
-# jämföraren i std::set) eller i en annan tråd (std::thread, std::async).
-# En glömd funktion ger förlorad precision, inget hål.
-# [algorithms], [numeric.ops]: <algorithm> och <numeric>.
+# --- Callable arguments that are called now (STN-79) ---------------
+# `calls`: std functions that call their callable arguments before they
+# return, in the caller's thread and one call at a time. Only to these may a
+# lambda be passed. An overload with an execution policy first
+# (std::execution::par, par_unseq, unseq, seq) never counts:
+# [algorithms.parallel.exec] lets it call the element functions in several
+# threads at once. Not here: what stores the callable and calls it later
+# (view adaptors, std::function, the comparator of std::set) or in another
+# thread (std::thread, std::async). A forgotten function loses precision; it
+# is no hole.
+# [algorithms], [numeric.ops]: <algorithm> and <numeric>.
 calls std::all_of std::any_of std::none_of std::for_each std::for_each_n
 calls std::count std::count_if std::mismatch std::equal std::find std::find_if
 calls std::find_if_not std::find_end std::find_first_of std::adjacent_find
@@ -492,7 +500,7 @@ calls std::reduce std::transform_reduce std::inner_product
 calls std::adjacent_difference std::partial_sum std::inclusive_scan
 calls std::exclusive_scan std::transform_inclusive_scan
 calls std::transform_exclusive_scan
-# [algorithms.requirements], [alg.fold]: std::ranges-algoritmerna (niebloider).
+# [algorithms.requirements], [alg.fold]: the std::ranges algorithms (niebloids).
 calls std::ranges::all_of std::ranges::any_of std::ranges::none_of
 calls std::ranges::for_each std::ranges::for_each_n std::ranges::count
 calls std::ranges::count_if std::ranges::mismatch std::ranges::equal
@@ -535,25 +543,25 @@ calls std::ranges::fold_left_with_iter std::ranges::fold_left_first_with_iter
 calls std::ranges::iota
 # [optional.monadic], [expected.object.monadic], [variant.visit], [func.invoke],
 # [tuple.apply], [container.erasure], [thread.once.callonce],
-# [string.capacity] (resize_and_overwrite: operationen anropas en gång, nu).
+# [string.capacity] (resize_and_overwrite: the operation is called once, now).
 calls std::optional::transform std::optional::and_then std::optional::or_else
 calls std::expected::and_then std::expected::transform std::expected::or_else
 calls std::expected::transform_error
 calls std::visit std::invoke std::apply std::erase_if std::call_once
 calls std::basic_string::resize_and_overwrite
-# [list.ops], [forward.list.ops]: sort, merge, remove_if och unique med en
-# jämförelse eller ett predikat anropar det under anropet.
+# [list.ops], [forward.list.ops]: sort, merge, remove_if and unique with a
+# comparison or a predicate call it during the call.
 calls std::list::sort std::list::merge std::list::remove_if std::list::unique
 calls std::forward_list::sort std::forward_list::merge std::forward_list::remove_if
 calls std::forward_list::unique
 
-# --- Jämförare som ska vara en strikt svag ordning (STN-177) --------
-# `orders`: std-funktioner som ordnar med en jämförare ([alg.sorting]/3:
-# comp ska vara en strikt svag ordning, annars odefinierat). En jämförare
-# från programmet (en funktion, en lambda, ett funktionsobjekt) blir ett
-# antagande ("strict weak order 'lt'") som Silver bevisar på jämföraren.
-# Inte de som tar ett likhetspredikat (equal, unique, search, mismatch):
-# där är equal_to rätt.
+# --- Comparators that shall be a strict weak ordering (STN-177) -----
+# `orders`: std functions that order with a comparator ([alg.sorting]/3:
+# comp shall be a strict weak ordering, otherwise undefined). A comparator
+# from the program (a function, a lambda, a function object) becomes an
+# assumption ("strict weak order 'lt'") that Silver proves on the comparator.
+# Not those that take an equality predicate (equal, unique, search,
+# mismatch): there equal_to is right.
 orders std::sort std::stable_sort std::partial_sort std::partial_sort_copy
 orders std::nth_element std::is_sorted std::is_sorted_until std::lower_bound
 orders std::upper_bound std::equal_range std::binary_search std::merge
@@ -624,11 +632,12 @@ reads std::ranges::partition std::ranges::stable_partition
 reads std::ranges::partition_copy std::ranges::partition_point
 reads std::ranges::is_partitioned
 
-# --- Vyer i range-for ------------------------------------------------
+# --- Views in range-for ----------------------------------------------
 # [range.filter.view], [range.transform.view], [range.reverse.view],
-# [range.take.view], [range.drop.view], [range.iota.view]: begin() och end()
-# ger positioner i det vyn går över och ändrar inte det (filter_view och
-# drop_view sparar början i vyn själv, inte i intervallet).
+# [range.take.view], [range.drop.view], [range.iota.view]: begin() and end()
+# give positions in what the view runs over and do not change it
+# (filter_view and drop_view store the start in the view itself, not in the
+# range).
 pointer std::ranges::filter_view::begin std::ranges::filter_view::end : access
 pointer std::ranges::transform_view::begin std::ranges::transform_view::end : access
 pointer std::ranges::reverse_view::begin std::ranges::reverse_view::end : access

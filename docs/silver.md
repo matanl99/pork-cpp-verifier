@@ -1,44 +1,48 @@
-# Silver: från C++ till C för CBMC
+# Silver: from C++ to C
 
-Pork översätter varje Stone-funktion till C och låter en bevisare (CBMC som standard,
-eller ESBMC) bevisa C-programmet. Clang har redan löst upp typer, överlagringar,
-mallinstanser och implicita konverteringar, så översättningen kan arbeta på det typade
-AST:t. Båda bevisarna får samma C-modell, med samma kontrakt och gränser.
+Pork translates each Stone function to C and lets a prover (CBMC by
+default, or ESBMC) prove the C program. Clang has already resolved types,
+overloads, template instances and implicit conversions, so the translation
+works on the typed AST. Both provers get the same C model, with the same
+contracts and bounds. The options are in the [reference](reference.md#silver),
+and the rules in [spec/2_silver.txt](../spec/2_silver.txt).
 
-## Översättningen (`adapters/clang/CTranslate.cpp`)
+## The translation (`adapters/clang/CTranslate.cpp`)
 
-Översättningen utgår från clangs AST, inte från källtexten: typer, implicita
-konverteringar och vilken överlagring som anropas är redan avgjorda. Det fungerar
-eftersom Stone har begränsat språket till något som har en direkt motsvarighet i C.
-Allt annat ger `cannot translate to C: ...`, aldrig en gissning.
+The translation starts from clang's AST, not from the source text: types,
+implicit conversions and which overload is called are already decided. This
+works because Stone has restricted the language to something with a direct
+counterpart in C. Everything else gives `cannot translate to C: ...`, never
+a guess.
 
 | C++ | C |
 |---|---|
-| funktion, metod, template-instans | `f_<kvalificerat namn>_<hash av USR>`: unikt per överlagring/instans, samma i alla TU:er |
-| värdestruct | `struct s_<namn>_<hash> { fält }`, deklarerad efter de typer den använder |
-| `bool`, enum | `_Bool`, enumens underliggande heltalstyp |
-| `std::optional<T>` (betrodd typ) | `struct { _Bool has; T v; }`, operationerna modelleras direkt (se nedan) |
-| heltalskonvertering som kan tappa värdet (bara `--silver-strict`) | `pork_<från>_to_<till>_checked(x)`: assert att värdet ryms, sedan C-casten |
-| strängliteral till betrodd `const char*`-parameter | C-literalen (oktala escapes); kontraktets parameter heter `const_char_ptr` |
-| `const T&`-parameter | värde (Stone garanterar att inget annat ändrar objektet under anropet) |
-| `T&`-parameter | `T *`, användningar blir `(*p)` |
-| `std::span<const T>`-parameter | `struct { unsigned long size; const T *data; }`; från en vektor `{v.size, v.data}`, i harnessen en egen array med N element och `size <= N`; `s[i]`/`front`/`back` kontrollerar indexet |
-| `this` | `self`: värde i const-metoder, pekare annars; `n` blir `self.n` / `self->n` |
-| lokal referens till en väg | pekare; till en temporär: vanlig lokal |
-| implicita konverteringar (`CK_IntegralCast` m.fl.) | uttryckliga C-casts, så befordran och aritmetik blir som i C++ |
-| flyttal → heltal | hjälpfunktion som kontrollerar att värdet ryms (annars UB) |
-| `{a.x + b.x, ...}` | `(struct T){...}`; fältinitierare (`float x{0.0F}`) är redan ifyllda av clang |
-| `constexpr`, enum-värden | literaler, uträknade av clang |
-| anrop till analyserad funktion | dess C-namn |
-| anrop till betrodd funktion | kontrakt: `std::hypot(float, float)` → `std__hypot__float__float` (`contracts/std.c`) |
-| `PORK_PRE(c)` | `__CPROVER_assert(c, "precondition of 'f'")`; i `f__entry` i stället `__CPROVER_assume(c)` |
-| varje sats | föregås av `#line N "fil.cpp"`, så fynden pekar in i C++-källan |
+| function, method, template instance | `f_<qualified name>_<hash of USR>`: unique per overload and instance, the same in every translation unit |
+| value struct | `struct s_<name>_<hash> { fields }`, declared after the types it uses |
+| `bool`, enum | `_Bool`, the enum's underlying integer type |
+| `std::optional<T>` (trusted type) | `struct { _Bool has; T v; }`, with the operations modelled directly (below) |
+| integer conversion that may lose the value (only `--silver-strict`) | `pork_<from>_to_<to>_checked(x)`: assert that the value fits, then the C cast |
+| string literal to a trusted `const char*` parameter | the C literal (octal escapes); the contract's parameter is called `const_char_ptr` |
+| `const T&` parameter | a value (Stone guarantees that nothing else changes the object during the call) |
+| `T&` parameter | `T *`, uses become `(*p)` |
+| `std::span<const T>` parameter | `struct { unsigned long size; const T *data; }`; from a vector `{v.size, v.data}`, in the harness an array of its own with N elements and `size <= N`; `s[i]`, `front` and `back` check the index |
+| `this` | `self`: a value in const methods, a pointer otherwise; `n` becomes `self.n` or `self->n` |
+| local reference to a path | a pointer; to a temporary: an ordinary local |
+| implicit conversions (`CK_IntegralCast` and others) | explicit C casts, so promotion and arithmetic are as in C++ |
+| floating point to integer | a helper that checks that the value fits (undefined otherwise) |
+| `{a.x + b.x, ...}` | `(struct T){...}`; default member initializers (`float x{0.0F}`) are already filled in by clang |
+| `constexpr`, enum values | literals, computed by clang |
+| call of an analysed function | its C name |
+| call of a trusted function | a contract: `std::hypot(float, float)` becomes `std__hypot__float__float` (`contracts/std.c`) |
+| `PORK_PRE(c)` | `__CPROVER_assert(c, "precondition of 'f'")`; in `f__entry`, `__CPROVER_assume(c)` instead |
+| every statement | is preceded by `#line N "file.cpp"`, so findings point into the C++ source |
 
-Varje funktion skrivs ut två gånger: den vanliga (förvillkoret kontrolleras vid varje
-anrop) och `__entry` (förvillkoret antas), som bara anropas av harnessen:
+Every function is written twice: the ordinary one (the precondition is
+checked at every call) and `__entry` (the precondition is assumed), which
+only the harness calls:
 
 ```c
-int __VERIFIER_nondet_pork_int(void);      // utan kropp = godtyckligt värde
+int __VERIFIER_nondet_pork_int(void);      // no body = arbitrary value
 float __VERIFIER_nondet_pork_float(void);
 void pork_harness(void) {
   int pork_a0 = __VERIFIER_nondet_pork_int();
@@ -48,13 +52,15 @@ void pork_harness(void) {
 }
 ```
 
-Indata kommer från funktioner utan kropp med prefixet `__VERIFIER_nondet_`. CBMC och
-ESBMC ger ett eget godtyckligt värde per anrop, fast mellan läsningar, utan varningen
-"no body", och programmet är väldefinierat C. Samma gäller objekten bakom
-kontextreferenser, de nya värdena efter ett anrop och resultatet av ett anrop som
-ersätts av sitt kontrakt.
+Inputs come from functions without a body whose names start with
+`__VERIFIER_nondet_`. CBMC and ESBMC give an arbitrary value of their own per
+call, fixed between reads, without the "no body" warning, and the program is
+well-defined C. Inputs are never declared uninitialized: reading an
+uninitialized local is undefined in C (C11 6.3.2.1p2). The same applies to
+the objects behind context references, the new values after a call, and the
+result of a call that is replaced by its contract.
 
-Exempel (`corpus/20_silver.cpp`, `#line` borttagna):
+Example (`corpus/20_silver.cpp`, `#line` removed):
 
 ```cpp
 struct Counter { int n;
@@ -76,205 +82,192 @@ int f_count_twice_9e792503__entry(int start) {
   return f_Counter__get_6a9ff3f3(c); }
 ```
 
-Kärnan (`core/Silver.cpp`) sätter ihop programmet för en funktion: typerna en gång
-var, alla prototyper, definitionerna för allt som anropas transitivt och sist rotens
-`__entry` med harness. `adapters/cbmc/` kör `cbmc` som process och läser `--json-ui`.
-`--keep-c <katalog>` sparar programmen.
+The core (`core/Silver.cpp`) assembles the program for one function: each
+type once, all prototypes, the definitions of everything called
+transitively, and last the root's `__entry` with the harness.
+`adapters/cbmc/` runs `cbmc` as a process and reads `--json-ui`.
+`--keep-c <dir>` keeps the programs.
 
-Kvar att mappa tillbaka: uttryckstexten i CBMC:s meddelanden är C (`self->n + 1`).
+Not mapped back yet: the expression text in CBMC's messages is C
+(`self->n + 1`).
+
+## Which std types are translated
+
+Trusted std types are translated to models of their own instead of being
+analysed. The models are part of what is trusted and are reported as
+assumptions (`assuming std::optional::...`, `std::vector size <= 16`). The
+sections below describe the main ones. The full list, with every operation,
+is in [spec/2_silver.txt](../spec/2_silver.txt), for example SLV-35
+(`std::string`), SLV-26 (`std::span`), SLV-58 (`std::map`, `std::set` and the
+unordered containers) and SLV-138 (`std::ostream&` parameters). A trusted
+type without a model gives `type X (trusted type) is not supported yet`.
 
 ## `std::optional<T>`
 
-Betrodd typ (`type std::optional` och `std::optional::*` i trust-filen). Operationerna
-översätts till en egen modell i stället för att analyseras; den modellen är en del av
-det som är betrott och redovisas som `assuming std::optional::...`:
+Trusted type (`type std::optional` and `std::optional::*`):
 
 | C++ | C |
 |---|---|
 | `std::optional<T> o;`, `std::nullopt`, `{}` | `{0}` (has = 0) |
 | `std::optional<T> o = x;`, `return x;` | `{1, x}` |
-| `o = x`, `o = std::nullopt`, `o.reset()` | tilldelning av `{1, x}` / `{0}` |
+| `o = x`, `o = std::nullopt`, `o.reset()` | assignment of `{1, x}` or `{0}` |
 | `if (o)`, `o.has_value()` | `o.has` |
-| `*o`, `o.value()` | `o.v` efter `assert(o.has)` ("precondition of 'std::optional::operator*'") |
+| `*o`, `o.value()` | `o.v` after `assert(o.has)` ("precondition of 'std::optional::operator*'") |
 | `o.value_or(d)` | `o.has ? o.v : d` |
 
 ## `std::vector<T>`
 
-Betrodd typ (`type std::vector`, `type std::allocator`, `std::vector::*`). Modellen är
-begränsad: `struct { unsigned long size; T data[N + G]; }` med N = `--vector-bound`
-(standard 16) och G = `--vector-growth` (standard 8, SLV-85). Harnessen antar
-`size <= N` för indata, och ett bevis redovisas som `assuming std::vector size <= N`.
-Antagandena läggs bara på fält som programmet kan läsa (SLV-98): en getter som
-bara läser `version` får inga antaganden om klassens vektorer, och en vektor vars element
-inte läses får bara `size <= N`.
-Funktionen får växa en vektor till N + G element; mer är ett fynd. Det är samma
-slags gräns som `--unwind`, som bör vara minst N + G när loopar går över en vektor
-som har vuxit.
+Trusted type (`type std::vector`, `type std::allocator`, `std::vector::*`).
+The model is bounded: `struct { unsigned long size; T data[N + G]; }` with
+N = `--vector-bound` (default 16) and G = `--vector-growth` (default 8,
+SLV-85). The harness assumes `size <= N` for inputs, and a proof is reported
+as `assuming std::vector size <= N`. Assumptions are placed only on fields
+the program can read (SLV-98): a getter that only reads `version` gets no
+assumptions about the class's vectors, and a vector whose elements are not
+read gets only `size <= N`. The function may grow a vector to N + G
+elements; more is a finding. This is the same kind of bound as `--unwind`,
+which should be at least N + G when loops run over a vector that has grown.
 
 | C++ | C |
 |---|---|
-| `std::vector<T> v{}`, kopiering, `v = w` | `{0}`, struct-kopia, tilldelning |
+| `std::vector<T> v{}`, copy, `v = w` | `{0}`, struct copy, assignment |
 | `v.size()`, `v.empty()` | `v.size`, `v.size == 0` |
-| `v[i]`, `v.at(i)` | `v.data[i]` efter `assert(i < v.size)` |
-| `v.front()`, `v.back()` | `v.data[0]` / `v.data[v.size - 1]` efter `assert(v.size > 0)` |
-| `v.push_back(x)` | `assert(v.size < N)` ("may grow beyond N elements"), sedan `data[size++] = x` |
-| `v.pop_back()`, `v.clear()` | `assert(v.size > 0)` och `size - 1`; `size = 0` |
-| `v.assign(n, x)` | `assert(n <= N)` ("may grow beyond N elements"), sedan hjälparen `<typ>__assign`: `data[0..n) = x`, `size = n`. Bara antal + värde, inte iteratorer/initieringslista |
-| `v.resize(n)`, `v.resize(n, x)` | `assert(n <= N)`, sedan hjälparen `<typ>__resize`: `data[size..n) = x`, `size = n` (krympning ändrar bara `size`). Utan `x` värdeinitieras elementet: fältinitierare, annars noll (`valueInit`) |
+| `v[i]`, `v.at(i)` | `v.data[i]` after `assert(i < v.size)` |
+| `v.front()`, `v.back()` | `v.data[0]` or `v.data[v.size - 1]` after `assert(v.size > 0)` |
+| `v.push_back(x)` | `assert(v.size < N + G)` ("may grow beyond N + G elements"), then `data[size++] = x` |
+| `v.pop_back()`, `v.clear()` | `assert(v.size > 0)` and `size - 1`; `size = 0` |
+| `v.assign(n, x)` | `assert(n <= N + G)`, then the helper `<type>__assign`: `data[0..n) = x`, `size = n`. Count and value only, not iterators or an initializer list |
+| `v.resize(n)`, `v.resize(n, x)` | `assert(n <= N + G)`, then the helper `<type>__resize`: `data[size..n) = x`, `size = n` (shrinking changes only `size`). Without `x` the element is value-initialized: default member initializers, otherwise zero |
 | `Player& p = v[i];` | `assert(i < v.size); struct Player *p = &v.data[i];` |
 
-Lokala referenser till element (även `*o` i en optional) blir pekare. Stones lånregler
-garanterar att vektorn inte ändras medan referensen lever, så pekaren är giltig.
+Local references to elements (also `*o` in an optional) become pointers.
+Stone's loan rules guarantee that the vector does not change while the
+reference lives, so the pointer stays valid.
 
-`std::string` översätts som en `std::vector<char>` med samma gräns, och `std::variant` beskrivs [nedan](#stdvariant-get_if-och-lambdor).
-Av standardbibliotekets typer översätts bara `std::optional`, `std::vector`, `std::string`,
-`std::variant`, `std::span<const T>`, `std::string_view` ([nedan](#stdstring_view-slv-45)) och `std::array`
-([nedan](#ägda-arrayer-slv-44)). Andra
-betrodda typer (t.ex. `std::map`, `std::unique_ptr`) ger "trusted type ... is not supported yet".
+A vector of integers that the function only uses in place is proved a second
+time in a model without the bound, where the data is an object of its own
+with exactly `size` elements (SLV-130). When that proof holds, the verdict
+has no size bound.
 
-## Ägda arrayer (SLV-44)
+`std::string` is translated as a `std::vector<char>` with the same bound.
 
-En ägd array `T[N]` (STN-75) blir `struct pork_arr_<T>_<N>ul { T v[N]; }`, samma struct som
-span-datan i testramen. Den är då ett värde som i C++: en struct med ett arrayfält kopieras
-med det, och en array kan vara fält, parameter och indata från en nondet-funktion (C kan inte
-returnera en naken array). Ingen gräns behövs, storleken står i typen.
+## Owned arrays (SLV-44)
+
+An owned array `T[N]` (STN-75) becomes `struct pork_arr_<T>_<N>ul { T v[N]; }`,
+the same struct as the span data in the harness. It is then a value as in
+C++: a struct with an array field is copied with it, and an array can be a
+field, a parameter, and input from a nondet function (C cannot return a bare
+array). No bound is needed: the size is in the type.
 
 | C++ | C |
 |---|---|
-| `const int (&a)[4]` | `struct pork_arr_int_4ul a` (ett värde, som andra `const T&`) |
+| `const int (&a)[4]` | `struct pork_arr_int_4ul a` (a value, like other `const T&`) |
 | `int (&a)[3]` | `struct pork_arr_int_3ul *a` |
-| `struct Board { int cells[9]; }` | fältet `struct pork_arr_int_9ul cells` |
+| `struct Board { int cells[9]; }` | the field `struct pork_arr_int_9ul cells` |
 | `a[i]`, `m[r][c]` | `a.v[({ T pork_ix = i; assert(0 <= pork_ix < N); pork_ix; })]` |
 
-Kontrollen är egen, i en GNU statement expression vid användningen (som `checkedConversion`):
-genom en pekarparameter vet bevisaren inte N, fyndet får indexeringens rad, och ESBMC ger samma
-dom (med sin egen text, "array bounds violated", som kommer först). cbmc:s `--pointer-check` ser
-samma läsning, därav "(+1 more)". Indata är giltiga element (ändliga flyttal, enums inom sitt
-intervall, `assumeValid` i en loop). Ett `const` på en array sitter på elementtypen, så målet
-för en referens prövas med `isConstant(ctx)`, inte `isConstQualified()`.
+The check is Pork's own, in a GNU statement expression at the use: through a
+pointer parameter the prover does not know N, the finding gets the line of
+the indexing, and ESBMC gives the same verdict (with its own text, "array
+bounds violated", which comes first). CBMC's `--pointer-check` sees the same
+read, hence "(+1 more)". Inputs are valid elements (finite floating point,
+enums within their range). A `const` on an array sits on the element type,
+so the target of a reference is tested with `isConstant(ctx)`, not
+`isConstQualified()`.
 
-Initierare: `{1, 2}` för `int[3]` blir `(struct pork_arr_int_3ul){{1, 2}}`. Saknade element tas
-från `array_filler`; är fyllnaden värdeinitiering räcker C:s egen nollfyllnad, annars (ett
-element med fältinitierare) skrivs varje element ut. `D d[3];` med implicit
-standardkonstruktor ger `defaultValue` per element. En konstant tabell (`static const int
-t[4] = {...}`, också statisk lokal) är sitt värde (`APValue` som array eller struct) vid varje
-användning; deklarationen skrivs inte ut. Korpusfallen har `assert` på värdena, så beviset
-kontrollerar också att C-modellen har rätt innehåll (en `assert` direkt efter `PORK_PRE` är ett
-förvillkor, så de står efter en sats).
+Initializers: `{1, 2}` for `int[3]` becomes `(struct pork_arr_int_3ul){{1, 2}}`.
+Missing elements come from the `array_filler`. When the filler is value
+initialization, C's own zero fill is enough; otherwise (an element with
+default member initializers) every element is written out. `D d[3];` with an
+implicit default constructor gives the default value per element. A constant
+table (`static const int t[4] = {...}`, also a static local) is its value
+(`APValue` as an array or struct) at every use, and the declaration is not
+written out. The corpus cases have `assert`s on the values, so the proof
+also checks that the C model has the right contents. An `assert` directly
+after `PORK_PRE` is a precondition, so they stand after a statement.
 
-Range-for över en ägd array (`rangeFor`) blir en indexloop till N ur typen, utan
-`--vector-bound`: `for (int x : a)` ger `x = a.v[x__i]`, `for (int& x : a)` en pekare till
-elementet. Det gäller variabler, parametrar, fält (också `cells` i en metod), konstanta tabeller
-och raderna i en nästlad array (`for (const auto& row : m) for (int x : row)`).
+A range-for over an owned array becomes an index loop to N from the type,
+without `--vector-bound`: `for (int x : a)` gives `x = a.v[x__i]`, and
+`for (int& x : a)` a pointer to the element. This applies to variables,
+parameters, fields (also `cells` in a method), constant tables and the rows
+of a nested array (`for (const auto& row : m) for (int x : row)`).
 
-Beroendeoraklet (`--flow-oracle`) delar en array i löv `a[*]` med "för alla k < N", som en
-sekvens, så att namnen är flödets (`tests/data/flow/13_arrays.cpp`).
+The dependency oracle (`--flow-oracle`) splits an array into leaves `a[*]`
+with "for all k < N", like a sequence, so that the names are the flow's.
 
-Lokala referenser till element (`int& r = a[i]`) blir pekare, med kontrollen i indexet
-(`elementAddress`). ESBMC rapporterar då adressberäkningen ("pointer arithmetic out of bounds").
+Local references to elements (`int& r = a[i]`) become pointers, with the
+check in the index. ESBMC then reports the address computation ("pointer
+arithmetic out of bounds").
 
-**`std::array<T, N>`** (N > 0, `ownedArray`) är samma struct som `T[N]`, så indata, kopior,
-fält, antaganden, beroendeoraklet och range-for är desamma. Initieraren `std::array<int, 3>{1, 2}`
-är en yttre lista med en inre `int[3]`-lista (fältet `_M_elems`): den inre är structen. En
-konstant tabell (`static constexpr std::array`) är dess enda fält. Metoderna (`arrayCall`):
+**`std::array<T, N>`** (N > 0) is the same struct as `T[N]`, so inputs,
+copies, fields, assumptions, the dependency oracle and range-for are the
+same. The initializer `std::array<int, 3>{1, 2}` is an outer list with an
+inner `int[3]` list (the field `_M_elems`): the inner one is the struct. A
+constant table (`static constexpr std::array`) is its only field. The
+methods:
 
 | C++ | C |
 |---|---|
-| `a[i]`, `a.at(i)` | `a.v[i]` med kontrollen `i < N` ("precondition of 'std::array::operator[]': index < size()") |
+| `a[i]`, `a.at(i)` | `a.v[i]` with the check `i < N` ("precondition of 'std::array::operator[]': index < size()") |
 | `a.front()`, `a.back()` | `a.v[0]`, `a.v[N - 1]` |
 | `a.size()`, `a.max_size()`, `a.empty()` | `N`, `N`, `0` |
-| `a.fill(x)` | en loop över `v[0..N)` |
+| `a.fill(x)` | a loop over `v[0..N)` |
 
-Modellen redovisas som antagandena om `std::array` ur trust-filen, som för `std::vector`.
-Korpus 140.
+The model is reported as the assumptions about `std::array` from the trust
+list, as for `std::vector`.
 
-Inte än: element som byggs av en egen konstruktor, `std::array<T, 0>`, iteratorer och `data()`,
-och fria funktioner (`==`, `std::get`, `std::swap`: "no contract for ..."). Korpus 139.
+Not yet: elements built by a constructor of your own, `std::array<T, 0>`,
+iterators and `data()`, and free functions (`==`, `std::get`, `std::swap`:
+"no contract for ...").
 
 ## `std::string_view` (SLV-45)
 
-Betrodd typ (`type std::basic_string_view`, `std::basic_string_view::*`). En vy är
-`struct { unsigned long size; const char *data; }` som pekar in i källan, som
-`std::span<const char>`. En vy från testramen får en egen array med N tecken och
-antagandet `std::string_view size <= N`.
+Trusted type (`type std::basic_string_view`, `std::basic_string_view::*`). A
+view is `struct { unsigned long size; const char *data; }` pointing into its
+source, like `std::span<const char>`. A view from the harness gets an array
+of its own with N characters and the assumption
+`std::string_view size <= N`.
 
 | C++ | C |
 |---|---|
-| `std::string_view v = s;` (s en väg) | `{s.size, s.data}` |
-| `"abc"` som vy | `{3, pork_lit_<hash>_3}`, en statisk array; längre än N är ett fynd |
-| `v.size()`, `v.length()`, `v.empty()`, `v == w` | `v.size`, `v.size == 0`, `<typ>__eq(v, w)` |
-| `v[i]`, `v.front()`, `v.back()` | `v.data[i]` efter `assert(i < v.size)` / `assert(v.size > 0)` |
-| `v.substr(pos, n)` | `assert(pos <= v.size)` (kastar annars), `{min(n, size - pos), data + pos}` |
-| `v.remove_prefix(n)`, `v.remove_suffix(n)` | `assert(n <= v.size)`, sedan `data += n`/`size -= n` |
-| `for (char c : v)` | som för en vektor, `i < v.size && i < N` |
-| `std::string(v)` | tecknen kopieras, `assert(v.size <= N)` |
+| `std::string_view v = s;` (s a path) | `{s.size, s.data}` |
+| `"abc"` as a view | `{3, pork_lit_<hash>_3}`, a static array; longer than N is a finding |
+| `v.size()`, `v.length()`, `v.empty()`, `v == w` | `v.size`, `v.size == 0`, `<type>__eq(v, w)` |
+| `v[i]`, `v.front()`, `v.back()` | `v.data[i]` after `assert(i < v.size)` or `assert(v.size > 0)` |
+| `v.substr(pos, n)` | `assert(pos <= v.size)` (it throws otherwise), `{min(n, size - pos), data + pos}` |
+| `v.remove_prefix(n)`, `v.remove_suffix(n)` | `assert(n <= v.size)`, then `data += n` or `size -= n` |
+| `for (char c : v)` | as for a vector, `i < v.size && i < N` |
+| `std::string(v)` | the characters are copied, `assert(v.size <= N)` |
 
-Källan ska ha samma lagring i C som i C++. En `const std::string&`-parameter och `*this`
-i en const-metod är värden (kopior) i C, så en vy in i dem pekade på kopian och dinglade
-när funktionen returnerade: de avböjs ("std::string_view into a const std::string&
-parameter"). Lånen själva kontrolleras av Stone (STN-62); att ett element skrivs medan en
-vy lever (`o[0] = 'X'`) syns i vyn, i C som i C++. Korpus 142.
+The source must have the same storage in C as in C++. A
+`const std::string&` parameter and `*this` in a const method are values
+(copies) in C, so a view into them would point into the copy and dangle when
+the function returned. They are declined ("std::string_view into a const
+std::string& parameter"). The loans themselves are checked by Stone
+(STN-62). A write to an element while a view lives (`o[0] = 'X'`) shows in
+the view, in C as in C++.
 
-Inte än: vyer in i `const std::string&`-parametrar (kräver att parametern blir en pekare
-i C), `find`, `starts_with`, `compare`, `data()`, och jämförelser mellan `std::string` och vy.
+Not yet: views into `const std::string&` parameters (this needs the
+parameter to be a pointer in C), `find`, `starts_with`, `compare`, `data()`,
+and comparisons between `std::string` and a view.
 
-## ESBMC som bevisare
-
-[ESBMC](https://github.com/esbmc/esbmc) används med `--silver-prover=esbmc`
-(`adapters/esbmc/EsbmcProver`). Adaptern får samma C-program och kontrakt som CBMC. En liten
-header mappar `__CPROVER_assert`/`assume`/`isnan`/`isinf` till ESBMC:s motsvarigheter, och en
-funktion utan kropp räknas alltid som ett fel (`no contract for ...`), som hos CBMC.
-Standardlösaren är bitwuzla. Korpusen körs med båda bevisarna. Flaggorna står i
-[referensen](reference.md#provers-and-solvers). ESBMC:s C++-frontend används dessutom i ekvivalensprototypen
-([equivalence.md](equivalence.md)).
-
-## Eva, slumpkörning och nivåer (SLV-87, SLV-88, SLV-89)
-
-Tre tillval, alla av som förval:
-
-- `--silver-eva`: Frama-C/Eva (abstrakt tolkning) prövar program utan loopar
-  först. Eva kan bara säga ja; larm blir aldrig fynd, det som inte bevisas går
-  till cbmc/ESBMC. `--silver-eva-order=first|after|race` (förval first),
-  `--silver-eva-timeout`, `--silver-eva-precision`. Kräver `frama-c` på PATH.
-  Frama-C tar bort ett uttryck utan sidoeffekt innan Eva ser det, så ett värde
-  som kastas (`(void)(w * h);`, en utskrift, vänsterledet i `a, b`) översätts som
-  initierare till en lokal (SLV-108, korpus 422): annars gav Eva silver trots
-  spill eller division med noll i det.
-- `--silver-fuzz-reach`: nåbarhetsprogrammen (SLV-52) kompileras med `cc` och
-  körs med slumpindata (fast frö). Når körningarna alla markörer är det svaret,
-  annars går programmet till bevisaren. Kan aldrig visa att något inte nås.
-- `--silver-effort=quick|normal|thorough`: tidsgräns 10, 30 eller 120 s, Eva
-  först (5 s) och slumpkörning när verktygen finns. Utan flaggan är nivån quick
-  (SLV-89). En flagga som anges uttryckligen vinner. Ändrar aldrig `--unwind`
-  eller vektorgränserna, och cachen delas mellan nivåerna. Rapporten slutar med
-  funktionerna som inte fick något svar inom gränserna.
-- `--silver-function=<namn>` (SLV-100): bevisaren körs bara för funktionen
-  (alla överlagringar och mallinstanser) och det dess bevis bygger på; övriga
-  får sitt sparade svar eller "not proved in this run".
-
-## Åtkomst via accessorer, range-for, standardkonstruktor
+## Access through accessors, range-for, default constructor
 
 | C++ | C |
 |---|---|
-| `v[i]` (väg) | `(*(__CPROVER_assert(i < v.size, ...), &v.data[i]))` (ett lvalue: går att skriva till) |
-| `*o`, `o.value()` (väg) | `(*(__CPROVER_assert(o.has, ...), &o.v))` |
+| `v[i]` (a path) | `(*(__CPROVER_assert(i < v.size, ...), &v.data[i]))` (an lvalue: it can be written) |
+| `*o`, `o.value()` (a path) | `(*(__CPROVER_assert(o.has, ...), &o.v))` |
 | `o->f` | `(*(__CPROVER_assert(o.has, "...operator->..."), &o.v)).f` |
 | `o = p` (optional = optional) | `o = p` |
 | `for (T& x : v) body` | `for (x__i = 0; x__i < v.size; x__i++) { T *x = &v.data[x__i]; body }` |
-| `for (T x : v) body` | samma, med `T x = v.data[x__i];` |
+| `for (T x : v) body` | the same, with `T x = v.data[x__i];` |
 | `(void)f(x)` | `((void)f(x))` |
-| `World w;` (implicit konstruktor) | `(struct World){fältinitierare..., {0} för optional/vector}` |
+| `World w;` (implicit constructor) | `(struct World){default member initializers..., {0} for optional and vector}` |
 
-Stone garanterar att `v` inte ändras i loopen (lånet), så `v.size` är fast.
+Stone guarantees that `v` does not change in the loop (the loan), so
+`v.size` is fixed.
 
-## Anrop mellan TU:er
-
-En egen funktion som bara är deklarerad i TU:n anropas med sitt vanliga C-namn
-(`f_<namn>_<hash av USR>`), som är detsamma i alla TU:er. `core/Silver.cpp` tar
-med översättningen från den TU där den är definierad. Finns ingen (betrodd via
-trust-filen, eller saknas helt) blir namnet `#define`:at till kontraktet.
-
-## std::variant, get_if och lambdor
+## std::variant, get_if and lambdas
 
 | C++ | C |
 |---|---|
@@ -283,7 +276,58 @@ trust-filen, eller saknas helt) blir namnet `#define`:at till kontraktet.
 | `std::get<B>(v)` | `(*(__CPROVER_assert(v.index == 1ul, ...), &v.u.a1))` |
 | `Command c = PassTo{...}` | `(struct ...){1ul, {.a1 = ...}}` |
 | `const B* p = std::get_if<B>(&v)` | `const B *p = v.index == 1ul ? &v.u.a1 : 0;` (`--pointer-check`) |
-| `auto f = [&x, y](int a) {...}` | `static R f__l0(X *x, Y y, int a) {...}`; kopian av `y` tas vid skapandet |
+| `auto f = [&x, y](int a) {...}` | `static R f__l0(X *x, Y y, int a) {...}`; the copy of `y` is taken when the lambda is created |
 | `std::visit(f, v)` | `(v.index == 0ul ? f__l0(..., v.u.a0) : f__l1(..., v.u.a1))` |
 
-I harnessen antas `index` < antalet alternativ, och bara det aktiva alternativet antas giltigt.
+In the harness, `index` is assumed to be less than the number of
+alternatives, and only the active alternative is assumed valid.
+
+## Calls between translation units
+
+A function of your own that is only declared in the translation unit is
+called by its ordinary C name (`f_<name>_<hash of USR>`), which is the same
+in every unit. `core/Silver.cpp` takes the translation from the unit where
+it is defined. When there is none (trusted through the trust file, or
+missing), the name is `#define`d to the contract.
+
+## ESBMC as prover
+
+[ESBMC](https://github.com/esbmc/esbmc) is used with `--silver-prover=esbmc`
+(`adapters/esbmc/EsbmcProver`). The adapter gets the same C program and
+contracts as CBMC. A small header maps `__CPROVER_assert`, `assume`, `isnan`
+and `isinf` to ESBMC's counterparts, and a function without a body always
+counts as an error (`no contract for ...`), as with CBMC. Without that
+mapping ESBMC would only warn and assume an arbitrary value, and report
+success although Pork's checks never ran. The default solver is Bitwuzla.
+ESBMC's descriptions are translated to Pork's wording, and the corpus runs
+with both provers (`corpus` and `corpus_esbmc`). ESBMC has no check of its
+own for floating-point division by zero; the same error is found as NaN or
+overflow, so the corpus has `// expect[esbmc]: ...` for that case. ESBMC's
+C++ frontend is also used in the equivalence prototype
+([equivalence.md](equivalence.md)).
+
+## Eva, random runs and effort (SLV-87, SLV-88, SLV-89)
+
+- **Frama-C/Eva** (abstract interpretation) tries programs without loops
+  first. Eva can only say yes: its alarms never become findings, and what it
+  does not prove goes to CBMC or ESBMC. `--silver-eva` sets it explicitly,
+  with `--silver-eva-order=first|after|race` (default first),
+  `--silver-eva-timeout` and `--silver-eva-precision`. It needs `frama-c` on
+  `PATH`. Frama-C removes an expression without side effects before Eva sees
+  it, so a discarded value (`(void)(w * h);`, a print, the left operand of
+  `a, b`) is translated as the initializer of a local (SLV-108): otherwise
+  Eva would give silver despite an overflow or a division by zero in it.
+- **Random reachability runs:** the reachability programs (SLV-52) are
+  compiled with `cc` and run with random inputs (fixed seed). When the runs
+  reach every marker, that is the answer; otherwise the program goes to the
+  prover. Runs can never show that something is not reached.
+  `--silver-fuzz-reach` sets it explicitly.
+- **`--silver-effort=quick|normal|thorough`:** a time limit of 10, 30 or
+  120 s, with Eva first and random runs when the tools are found. Without
+  the option the level is quick (SLV-89). An option given explicitly wins.
+  It never changes `--unwind` or the vector bounds, and the cache is shared
+  between the levels. The report ends with the functions that got no answer
+  within the limits.
+- **`--silver-function=<name>`** (SLV-100): the prover runs only for that
+  function (all overloads and template instances) and what its proof relies
+  on. The others get their saved answer or "not proved in this run".

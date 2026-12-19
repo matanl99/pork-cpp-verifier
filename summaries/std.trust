@@ -1,21 +1,22 @@
-# pork:s inbyggda std-trust (STN-4, STN-23). Gäller utan flagga; `--trust fil`
-# lägger till poster, `--no-std-trust` stänger av den här filen och
-# `--print-std-trust` skriver ut den. Varje post redovisas som vanligt i
-# "assuming ...". Vad std-funktionerna gör med sina argument står i std.txt,
-# inte här. Varje ändring i en egen commit med skäl.
+# pork's built-in std trust list (STN-4, STN-23). It applies without a flag;
+# `--trust file` adds entries, `--no-std-trust` turns this file off and
+# `--print-std-trust` prints it. Every entry is reported as usual in
+# "assuming ...". What the std functions do with their arguments is in
+# std.txt, not here. Every change in a commit of its own, with the reason.
 #
-# Medvetet utelämnat (testet BuiltinStdTrust spärrar de första):
-#   std::thread, std::jthread, std::async, std::execution: trådar
-#     (STN-169) ska fortsätta underkännas. std::function bara med de
-#     medlemmar STN-199 nämner (inte target/target_type, som ger pekare).
+# Left out on purpose (the test BuiltinStdTrust guards the first ones):
+#   std::thread, std::jthread, std::async, std::execution: threads
+#     (STN-169) shall stay rejected. std::function only with the members
+#     STN-199 names (not target/target_type, which give pointers).
 #   std::enable_shared_from_this, std::allocate_shared, std::*_pointer_cast,
-#   atomic shared_ptr: delat ägande utöver STN-88 (bara läsning, samma typ).
-#   std::ranges::* som joker: också vyadaptrar; niebloider läggs till en i taget.
-#   strömmar (utom de som STN-170/171 tillåter), operator new/delete.
-#   std::filesystem::path kom in 2026-12-06 (STN-174), se nedan.
-# Namnen är libstdc++:s (det pork ser med GCC:s standardbibliotek).
+#   atomic shared_ptr: shared ownership beyond STN-88 (read only, same type).
+#   std::ranges::* as a wildcard: it would include view adaptors too;
+#   niebloids are added one at a time.
+#   streams (except those STN-170/171 allow), operator new/delete.
+#   std::filesystem::path came in on 2026-12-06 (STN-174), see below.
+# The names are libstdc++'s (what pork sees with GCC's standard library).
 
-# --- Värdetyper (STN-4: bara klassmallar) ---------------------------------
+# --- Value types (STN-4: class templates only) ----------------------------
 type std::vector
 std::vector::*
 type std::array
@@ -64,9 +65,10 @@ type std::forward_list
 std::forward_list::*
 type std::less
 std::less::*
-# Jämförelseobjekt (<functional>): `std::greater<int>` och de genomskinliga
-# `std::greater<>` (void räknas som värdetyp, STN-4). De genomskinligas
-# operator() tar argumenten som T&& och har sidoeffektsregelns begränsningar.
+# Comparison objects (<functional>): `std::greater<int>` and the transparent
+# `std::greater<>` (void counts as a value type, STN-4). The transparent
+# ones' operator() takes its arguments as T&& and has the limits of the side
+# effect rule.
 type std::greater
 std::greater::*
 type std::less_equal
@@ -77,10 +79,10 @@ type std::equal_to
 std::equal_to::*
 type std::not_equal_to
 std::not_equal_to::*
-# Behållaradaptrar (<queue>, <stack>) och std::deque, som queue och stack
-# bygger på. Lånemodellen ser top()/front() som lån av behållaren och
-# push/pop som ändringar; en tom kö i top()/pop() är Silvers sak, som
-# v[0] på en tom vektor. Deques iteratorer är inte betrodda.
+# Container adaptors (<queue>, <stack>) and std::deque, which queue and stack
+# build on. The loan model sees top()/front() as loans of the container and
+# push/pop as changes; an empty queue in top()/pop() is Silver's concern,
+# like v[0] on an empty vector. The deque's iterators are not trusted.
 type std::priority_queue
 std::priority_queue::*
 type std::queue
@@ -115,9 +117,10 @@ std::function::operator=
 std::function::operator bool
 std::function::operator()
 std::function::swap
-# STN-88: delat ägande, bara läsning genom ägaren (LocalCheck sharedAccess).
-# Konstruktorer från en rå pekare och aliaskonstruktorn underkänns (STN-69),
-# liksom konvertering till en annan typ. libstdc++ har metoderna i baserna.
+# STN-88: shared ownership, only reading through the owner (LocalCheck
+# sharedAccess). Constructors from a raw pointer and the aliasing
+# constructor are rejected (STN-69), as is conversion to another type.
+# libstdc++ has the methods in the bases.
 type std::shared_ptr
 std::shared_ptr::*
 type std::__shared_ptr
@@ -136,13 +139,13 @@ type std::char_traits
 std::char_traits::*
 type std::expected
 std::expected::*
-# Felvärdet till std::expected (`return std::unexpected(e);`): håller bara E.
+# The error value of std::expected (`return std::unexpected(e);`): holds only E.
 type std::unexpected
 std::unexpected::*
 type std::span
 std::span::*
-# En vy (gsl::Pointer, lånevärde) över ett intervall, som span.
-# Raderna i std.txt säger vad konstruktorn och begin/end gör.
+# A view (gsl::Pointer, loan value) over a range, like span.
+# The lines in std.txt say what the constructor and begin/end do.
 type std::ranges::subrange
 std::ranges::subrange::*
 type std::initializer_list
@@ -318,7 +321,7 @@ std::_List_iterator::*
 type std::_Flat_map_impl::_Iterator
 std::_Flat_map_impl::_Iterator::*
 
-# --- Fria operatorer och hjälpfunktioner ---------------------------------
+# --- Free operators and helper functions ---------------------------------
 std::operator==
 std::operator!=
 std::operator<
@@ -363,16 +366,18 @@ std::holds_alternative
 std::visit
 std::addressof
 std::to_string
-# STN-17 (memset över hela objektet): bara formen som LocalCheck godtar,
-# `memset(&x, c, sizeof x)` som egen sats; allt annat underkänns före trust.
+# STN-17 (memset over the whole object): only the form LocalCheck accepts,
+# `memset(&x, c, sizeof x)` as a statement of its own; everything else is
+# rejected before trust.
 std::memset
-# STN-17, STN-39: memcpy och memmove bara mellan hela objekt (memcpyStmt),
-# bit_cast bara mellan typer där varje bitmönster är ett värde (punTypes).
+# STN-17, STN-39: memcpy and memmove only between whole objects
+# (memcpyStmt), bit_cast only between types where every bit pattern is a
+# value (punTypes).
 std::memcpy
 std::memmove
 std::bit_cast
-# [charconv]: tal ur och till tecken, utan locale,
-# allokering eller användarkod. Rollerna i std.txt.
+# [charconv]: numbers from and to characters, without locale, allocation or
+# user code. The roles are in std.txt.
 std::from_chars
 std::to_chars
 std::string_literals::*
@@ -442,7 +447,7 @@ view-argument:std::ranges::views::__adaptor::operator|
 view-argument:std::ranges::views::__adaptor::_RangeAdaptor::operator()
 view-argument:std::ranges::views::_Iota::operator()
 
-# --- Algoritmer (lambdor: bara överlagringar med `calls` i std.txt) -------
+# --- Algorithms (lambdas: only overloads with `calls` in std.txt) ---------
 std::sort
 std::copy
 std::fill
@@ -460,7 +465,7 @@ std::min
 std::max
 std::clamp
 std::ranges::__find_if_fn::operator()
-# Lambdor genom `calls` i std.txt, som för_each/any_of.
+# Lambdas through `calls` in std.txt, like for_each/any_of.
 std::for_each_n
 std::find_if
 std::ranges::sort
@@ -590,7 +595,7 @@ std::operator<=
 std::operator>
 std::operator>=
 
-# --- Matematik och tecken -------------------------------------------------
+# --- Mathematics and characters ------------------------------------------
 std::abs
 std::__abs
 std::fabs
@@ -705,10 +710,10 @@ std::runtime_error::*
 type std::out_of_range
 type std::bad_optional_access
 
-# --- Insert-iteratorer (STN-134) ------------------------------------------
-# back_inserter(c), front_inserter(c) och inserter(c, i) håller c självt
-# (std.txt: holdsWhole); en skrivning genom iteratorn är push_back/
-# push_front/insert på c, som lånemodellen följer.
+# --- Insert iterators (STN-134) -------------------------------------------
+# back_inserter(c), front_inserter(c) and inserter(c, i) hold c itself
+# (std.txt: holdsWhole); a write through the iterator is push_back/
+# push_front/insert on c, which the loan model follows.
 type std::back_insert_iterator
 std::back_insert_iterator::*
 type std::front_insert_iterator
@@ -720,10 +725,10 @@ std::front_inserter
 std::inserter
 
 # --- std::ostream_iterator (STN-170) --------------------------------------
-# Bara till std::cout, std::cerr eller std::clog med en literal som
-# avgränsare och ett värde som << skriver med std:s egen kod; det prövar
-# LocalCheck vid konstruktionen. Varje tilldelning skriver värdet och
-# avgränsaren.
+# Only to std::cout, std::cerr or std::clog, with a literal as the
+# delimiter and a value that << writes with std's own code; LocalCheck
+# checks that at the construction. Every assignment writes the value and the
+# delimiter.
 type std::ostream_iterator
 std::ostream_iterator::*
 
@@ -734,21 +739,22 @@ std::ostream_iterator::*
 std::type_info::name
 std::type_info::hash_code
 
-# --- Formaterad utskrift (STN-170) ---------------------------------------
-# Betrodda, men bara för argument som std formaterar utan användarens kod
-# (skalärer utom pekare, std::string, std::string_view, literaler), med en
-# literal som formatsträng och stdout/stderr som enda FILE*. Det prövar
-# LocalCheck; en egen std::formatter underkänns.
+# --- Formatted output (STN-170) -------------------------------------------
+# Trusted, but only for arguments that std formats without the user's code
+# (scalars except pointers, std::string, std::string_view, literals), with a
+# literal as the format string and stdout/stderr as the only FILE*.
+# LocalCheck checks that; a std::formatter of your own is rejected.
 std::format
 std::print
 std::println
 
 # --- std::filesystem (STN-174, 2026-12-06) --------------------------------
-# b) path är en ägd sträng ([fs.class.path]): en värdetyp, som basic_string.
-# c_str() och native() lånar objektet; lånemodellen följer det (den
-# försiktiga standarden: resultatet lånar allt objektet når). Konstruktorer
-# och tilldelning ur en källa som är en egen typ (ett eget iteratorintervall)
-# granskas som andra std-mallar med användarens typer.
+# b) path is an owned string ([fs.class.path]): a value type, like
+# basic_string. c_str() and native() borrow the object; the loan model
+# follows that (the cautious default: the result borrows everything the
+# object reaches). Constructors and assignment from a source of the user's
+# own type (an iterator range of your own) are checked like other std
+# templates with the user's types.
 type std::filesystem::path
 std::filesystem::path::path
 std::filesystem::path::~path
@@ -798,13 +804,13 @@ std::filesystem::__cxx11::operator/
 std::filesystem::__cxx11::operator==
 std::filesystem::__cxx11::operator<=>
 
-# c) Filsystemet (STN-174): varje anrop som frågar eller ändrar filsystemet
-# ger också antagandet `filesystem: no race` ([fs.race.behavior]: en
-# kapplöpning med en annan tråd eller process är odefinierat beteende).
-# Både överlagringarna med std::error_code& och de som kastar
-# std::filesystem::filesystem_error. Katalogiteratorerna är inga värdetyper:
-# LocalCheck godtar dem bara som intervallet i en range-for (kopior delar
-# position).
+# c) The file system (STN-174): every call that queries or changes the file
+# system also gives the assumption `filesystem: no race`
+# ([fs.race.behavior]: a race with another thread or process is undefined
+# behaviour). Both the overloads with std::error_code& and those that throw
+# std::filesystem::filesystem_error. The directory iterators are not value
+# types: LocalCheck accepts them only as the range of a range-for (copies
+# share the position).
 std::filesystem::exists
 std::filesystem::status
 std::filesystem::symlink_status
@@ -851,10 +857,10 @@ std::filesystem::__cxx11::end
 type std::filesystem::filesystem_error
 std::filesystem::filesystem_error::*
 std::filesystem::__cxx11::filesystem_error::*
-# std::error_code och std::error_condition: kategorin är ett statiskt objekt.
-# message(), category() och jämförelser med en error_condition (std::errc)
-# kör kategorins virtuella metoder; LocalCheck underkänner dem när programmet
-# har en egen std::error_category (STN-174).
+# std::error_code and std::error_condition: the category is a static object.
+# message(), category() and comparisons with an error_condition (std::errc)
+# run the category's virtual methods; LocalCheck rejects them when the
+# program has a std::error_category of its own (STN-174).
 type std::error_code
 std::error_code::*
 type std::error_condition

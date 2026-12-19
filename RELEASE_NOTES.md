@@ -20,6 +20,10 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 - [Bronze data flow](docs/bronze.md) is in English, with the derived flow,
   statements without effect, where requirements may stand, and the
   dependency oracle.
+- [The Silver implementation](docs/silver.md) and the
+  [corpus README](corpus/README.md) are in English, and so are the comments
+  in `summaries/std.txt` and `summaries/std.trust`, which
+  `--print-std-trust` shows. The documentation is now English throughout.
 
 ## 0.14.0
 
