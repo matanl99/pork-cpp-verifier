@@ -5161,7 +5161,9 @@ of a template other than an explicit instantiation definition), its
 qualified name, its type, its level (silver, bronze, stone, trusted or
 not-stone, with the reason), the verdict's assumptions, and the virtual
 methods it may call through a dispatching call, directly or through what
-it calls (STN-52). The receipt names the library file by its SHA-256 and
+it calls (STN-52), except those with internal linkage (of a class in an
+unnamed namespace): no class of a program that links the library overrides
+them, and their names hold the path of their file. The receipt names the library file by its SHA-256 and
 the version of pork that wrote it. A program analysed with the receipt
 (`--receipt=FILE`) shall read it only if the library file next to it has
 that SHA-256 and pork has that version, and each public header the

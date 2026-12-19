@@ -23,6 +23,8 @@ using Op = int (*)(int);
 int apply(Op op, int x);
 int halve(int x);
 int checked(int x);
+// Dispatches to a class of the library's own unnamed namespace.
+int square_area();
 
 // Keeps a reference to the vector itself, not to its elements.
 struct Box {

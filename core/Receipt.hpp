@@ -50,7 +50,8 @@ namespace pork {
 // assumptions in their full form. `dispatch` names a virtual method the
 // function may call through a dispatching call, directly or through what
 // it calls (STN-52): the program that links the library may define
-// overrides of it, and each of them shall be Stone there. `loans` is the
+// overrides of it, and each of them shall be Stone there; a method with
+// internal linkage has none there and is left out. `loans` is the
 // loan model's summary of the function (STN-62), as one unit gives it to
 // another. The `c` lines are the C contract of a silver function, line by
 // line, for the Silver proofs of its callers (written with --silver). The `flow` lines

@@ -55,6 +55,10 @@ std::set<std::string> dispatchesOf(const FactsMap& facts, const Receipts& read,
   return out;
 }
 
+// The USR of a declaration with internal linkage names its file (`c:` and
+// the path); one with external linkage starts with `c:@`.
+bool internalLinkage(const std::string& usr) { return usr.starts_with("c:") && !usr.starts_with("c:@"); }
+
 std::string_view trim(std::string_view s) {
   while (!s.empty() && (s.front() == ' ' || s.front() == '\t')) s.remove_prefix(1);
   while (!s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == '\r')) s.remove_suffix(1);
@@ -96,7 +100,11 @@ std::string writeReceipt(const FactsMap& facts, const std::map<std::string, Verd
       std::replace(line.begin(), line.end(), kGroupMark, '\t');
       os << "  assuming " << line << "\n";
     }
-    for (const std::string& d : dispatchesOf(facts, read, overriders, usr)) os << "  dispatch " << d << "\n";
+    // A method with internal linkage (a class in an unnamed namespace) has
+    // no override in a program that links the library, which is all a
+    // dispatch line is read for; its USR also holds the path of its file.
+    for (const std::string& d : dispatchesOf(facts, read, overriders, usr))
+      if (!internalLinkage(d)) os << "  dispatch " << d << "\n";
     for (const std::string& r : f.requirements) os << "  requires " << r << "\n";
     // a summary on one line (its tokens carry their lengths, so a USR may
     // hold anything; one with a line break is left out: the default)

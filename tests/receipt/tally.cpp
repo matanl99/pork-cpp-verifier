@@ -51,6 +51,23 @@ int checked(int x) {
 Box::Box(const std::vector<int>& x) : v(x) {}
 int Box::first() const { return v.empty() ? 0 : v[0]; }
 
+namespace {
+struct Shape {
+  virtual ~Shape() = default;
+  virtual int area() const = 0;
+};
+struct Square : Shape {
+  int side = 3;
+  int area() const override { return side * side; }
+};
+}  // namespace
+
+int square_area() {
+  const Square q;
+  const Shape& s = q;
+  return s.area();
+}
+
 static const int* kept = nullptr;
 int remember(const int& x) {
   kept = &x;

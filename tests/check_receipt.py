@@ -88,7 +88,7 @@ def main():
             entries[name] = block
         check(set(entries) == {"tally::add", "tally::drain", "tally::send_first", "tally::remember", "tally::first_of",
                                "tally::split", "tally::read_at", "tally::Box::Box", "tally::Box::first", "tally::sum_to",
-                               "tally::apply", "tally::halve", "tally::checked"},
+                               "tally::apply", "tally::halve", "tally::checked", "tally::square_area"},
               f"receipt: functions {sorted(entries)}")
         for name, level in [("tally::add", "stone"), ("tally::drain", "stone"), ("tally::send_first", "stone"),
                             ("tally::remember", "not-stone")]:
@@ -98,6 +98,11 @@ def main():
         check("  assuming dispatch tally::Sink::put\n" in entries.get("tally::send_first", "")
               and "\n  dispatch c:@N@tally@S@Sink@F@put#I#\n" in entries.get("tally::send_first", ""),
               "receipt: send_first does not name its dispatch")
+        # A method with internal linkage has no override in a client, and its
+        # USR holds the path of its file: no dispatch line, no path.
+        check("  level stone\n" in entries.get("tally::square_area", "")
+              and "\n  dispatch " not in entries.get("tally::square_area", "") and str(d) not in text,
+              "receipt: square_area names a method with internal linkage")
         check("  reason uses variable 'tally::kept' with static storage\n" in entries.get("tally::remember", ""),
               "receipt: reason of tally::remember")
         check("  flow\tx\thi\tlo\n" in entries.get("tally::split", "")

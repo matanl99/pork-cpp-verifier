@@ -319,7 +319,8 @@ external linkage whose body is in the library (not inline, not a template
 instance) it gives the full name, the type, the level (`silver`, `bronze`,
 `stone`, `trusted` or `not-stone`, with the reason), the verdict's
 assumptions, and the virtual methods the function may call through a
-dispatching call (`dispatch`). The format is described in `core/Receipt.hpp`.
+dispatching call (`dispatch`), except those of a class in an unnamed
+namespace, which no program that links the library can override. The format is described in `core/Receipt.hpp`.
 
 When the program is analysed:
 
