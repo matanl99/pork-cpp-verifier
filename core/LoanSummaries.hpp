@@ -139,6 +139,10 @@ struct LoanRule {
   // sameAs(i,j): parametern j får vara samma position som parametern i (inte
   // en annan i samma objekt): [alg.transform] result == first1.
   std::vector<std::pair<unsigned, unsigned>> sameAs{};
+  // bothInput(i,j): parameters i and j are both only read through, and may
+  // point anywhere into the same object ([alg.transform]: first1 and first2
+  // of the binary form; only the result is written).
+  std::vector<std::pair<unsigned, unsigned>> bothInput{};
   // positionIn(i,j): parameter j is a position in the range parameter i (a
   // range form: ranges::partial_sort(r, middle)). beginOf(i,j): parameter j
   // may be ranges::begin of the range parameter i, written as `r.begin()`,

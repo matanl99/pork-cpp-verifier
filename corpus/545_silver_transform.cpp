@@ -516,3 +516,76 @@ int read_written_range() {
   std::transform(a.begin(), a.end(), a.begin(), [&a](int x) { return x + a[0]; });
   return a[0];
 }
+
+// --- Both inputs in one array ----------------------------------------------
+
+// The binary form reads the same range twice: first1 and first2 may be the
+// same position, as both are only read ([alg.transform]).
+// rules: STN-77, SLV-112
+// expect: silver: std::transform
+int doubled_by_pairs() {
+  std::array<int, 4> src{3, 1, 3, 2};
+  std::array<int, 4> dst{};
+  std::transform(src.begin(), src.end(), src.begin(), dst.begin(), [](int p, int q) { return p + q; });
+  assert(dst[3] == 4 && dst[0] == 6);
+  return dst[3];
+}
+
+// rules: STN-77, SLV-112
+// expect: stone: not silver: assertion 'dst[3] != 4'
+int doubled_by_pairs_wrong() {
+  std::array<int, 4> src{3, 1, 3, 2};
+  std::array<int, 4> dst{};
+  std::transform(src.begin(), src.end(), src.begin(), dst.begin(), [](int p, int q) { return p + q; });
+  assert(dst[3] != 4);
+  return dst[3];
+}
+
+// Neighbours: the second input one position later in the same vector.
+// rules: STN-77, SLV-112
+// expect: silver: std::transform
+int neighbour_steps(std::vector<int>& marks, std::vector<int>& steps) {
+  PORK_PRE(marks.size() == 3 && steps.size() == 3);
+  marks[0] = 2;
+  marks[1] = 7;
+  marks[2] = 11;
+  std::transform(marks.begin(), marks.end() - 1, marks.begin() + 1, steps.begin(), [](int p, int q) { return q - p; });
+  assert(steps[0] == 5 && steps[1] == 4);
+  return steps[1];
+}
+
+// The result may be first2 itself, so squares in place are allowed.
+// rules: STN-77, SLV-112
+// expect: silver: std::transform
+int squared_in_place(std::array<int, 3> cells) {
+  PORK_PRE(cells[0] > -100 && cells[0] < 100 && cells[1] > -100 && cells[1] < 100 && cells[2] > -100 && cells[2] < 100);
+  std::transform(cells.begin(), cells.end(), cells.begin(), cells.begin(), [](int p, int q) { return p * q; });
+  assert(cells[2] >= 0);
+  return cells[2];
+}
+
+// The output shifted into the inputs stays rejected.
+// rules: STN-77
+// expect: not-stone: loans: iterator arguments 1 and 4 of 'std::transform' may point into the same object
+void running_into_input(std::vector<int>& marks) {
+  if (marks.size() < 2) return;
+  std::transform(marks.begin(), marks.end() - 1, marks.begin(), marks.begin() + 1, [](int p, int q) { return p + q; });
+}
+
+// rules: STN-77
+// expect: not-stone: loans: iterator arguments 3 and 4 of 'std::transform' may point into the same object
+void into_second_shifted(std::vector<int>& marks, std::vector<int>& other) {
+  if (other.size() < marks.size() + 1) return;
+  std::transform(marks.begin(), marks.end(), other.begin() + 1, other.begin(), [](int p, int q) { return p + q; });
+}
+
+// An operation that changes an input stays rejected.
+// rules: STN-189
+// expect: not-stone: calls std::transform with 'lambda at line
+void clears_input(std::vector<int>& marks, std::vector<int>& other) {
+  std::transform(marks.begin(), marks.end(), marks.begin(), other.begin(), [](int& p, int q) {
+    p = 0;
+    return q;
+  });
+}
+

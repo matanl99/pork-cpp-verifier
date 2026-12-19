@@ -443,7 +443,7 @@ free copy_backward move_backward : default interval(0,1) after(1,2)
 # [alg.transform] p8 (Remarks): "result may be equal to first1 or first2", but
 # no other position in them.
 free transform : default interval(0,1) sameAs(0,2)
-free transform(iterator,iterator,iterator,iterator,...) : default interval(0,1) sameAs(0,3) sameAs(2,3)
+free transform(iterator,iterator,iterator,iterator,...) : default interval(0,1) sameAs(0,3) sameAs(2,3) bothInput(0,2) bothInput(1,2)
 # [alg.transform] ranges::transform(first1, last1, first2, last2, result, op):
 # two ranges. std::transform(first1, last1, first2, result, op) has four
 # iterator parameters, and first2 stands alone there (the line above).
@@ -463,7 +463,7 @@ free std::copy_if(iterator,iterator,iterator,any) : default interval(0,1) result
 free std::copy_backward(iterator,iterator,iterator) std::move_backward(iterator,iterator,iterator) : default interval(0,1) after(1,2) resultIn(2)
 free std::move(iterator,iterator,iterator) : default interval(0,1) before(0,2) resultIn(2)
 free std::transform(iterator,iterator,iterator,any) : default interval(0,1) sameAs(0,2) resultIn(2)
-free std::transform(iterator,iterator,iterator,iterator,any) : default interval(0,1) sameAs(0,3) sameAs(2,3) resultIn(3)
+free std::transform(iterator,iterator,iterator,iterator,any) : default interval(0,1) sameAs(0,3) sameAs(2,3) bothInput(0,2) bothInput(1,2) resultIn(3)
 free std::partial_sum(iterator,iterator,iterator) std::adjacent_difference(iterator,iterator,iterator) : default interval(0,1) sameAs(0,2) resultIn(2)
 free std::partial_sum(iterator,iterator,iterator,any) std::adjacent_difference(iterator,iterator,iterator,any) : default interval(0,1) sameAs(0,2) resultIn(2)
 # [alg.equal], [alg.swap]: two ranges (swap_ranges: first2 alone).
@@ -472,7 +472,7 @@ free equal swap_ranges : default interval(0,1) interval(2,3)
 # the same arguments after it as the one without (STN-204).
 free std::for_each(policy,iterator,iterator,any) : default interval(1,2)
 free std::transform(policy,iterator,iterator,iterator,any) : default interval(1,2) sameAs(1,3) resultIn(3)
-free std::transform(policy,iterator,iterator,iterator,iterator,any) : default interval(1,2) sameAs(1,4) sameAs(3,4) resultIn(4)
+free std::transform(policy,iterator,iterator,iterator,iterator,any) : default interval(1,2) sameAs(1,4) sameAs(3,4) bothInput(1,3) bothInput(2,3) resultIn(4)
 # [alg.count], [alg.fill] with a policy: the same roles one position later.
 # The forms with a policy have no `fills`: a fill with a policy does not
 # count as initializing its range (STN-17), which is only stricter.

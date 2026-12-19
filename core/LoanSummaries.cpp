@@ -173,6 +173,9 @@ std::expected<void, std::string> LoanSummaries::parse(std::string_view text, con
       else if (unsigned i = 0, j = 0; std::sscanf(m->c_str(), "sameAs(%u,%u)", &i, &j) == 2 &&
                                       *m == "sameAs(" + std::to_string(i) + "," + std::to_string(j) + ")" && i < j)
         rule.sameAs.emplace_back(i, j);
+      else if (unsigned i = 0, j = 0; std::sscanf(m->c_str(), "bothInput(%u,%u)", &i, &j) == 2 &&
+                                      *m == "bothInput(" + std::to_string(i) + "," + std::to_string(j) + ")" && i < j)
+        rule.bothInput.emplace_back(i, j);
       else if (unsigned i = 0, j = 0; std::sscanf(m->c_str(), "positionIn(%u,%u)", &i, &j) == 2 &&
                                       *m == "positionIn(" + std::to_string(i) + "," + std::to_string(j) + ")" && i < j)
         rule.positionIn.emplace_back(i, j);
@@ -189,7 +192,7 @@ std::expected<void, std::string> LoanSummaries::parse(std::string_view text, con
                                *m == "resultIn(" + std::to_string(i) + ")")
         rule.resultIn = i;
       else return fail("unknown modifier '" + *m +
-                       "' (position, range, consumes, forwards, copies, interval(i,j) with i < j, sameAs(i,j), positionIn(i,j) and beginOf(i,j) with i < j, before(i,j) and after(i,j) with i < j, resultIn(i), "
+                       "' (position, range, consumes, forwards, copies, interval(i,j) with i < j, sameAs(i,j), bothInput(i,j) with i < j, positionIn(i,j) and beginOf(i,j) with i < j, before(i,j) and after(i,j) with i < j, resultIn(i), "
                        "nonEmpty, resultNonEmpty, resultNullIfEmpty, keepsElements, insertsArguments, pairArguments, swaps, exchanges, copiesIn, keepsValues, invalidatesIterators, resets, holdsWhole, fills)");
     }
     if (rule.pairArguments && !rule.insertsArguments) return fail("pairArguments needs insertsArguments");

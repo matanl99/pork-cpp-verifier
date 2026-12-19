@@ -2003,6 +2003,13 @@ first2"); it holds only where both arguments are the same expression whose
 calls are std calls (`std::transform(v.begin(), v.end(), v.begin(), f)`),
 and then j is i also in pairs with the other end of i's range.
 `std::transform(v.begin(), v.end() - 1, v.begin() + 1, f)` stays rejected.
+`bothInput(i,j)` says that parameters i and j are both only read through
+and may point anywhere into the same object: the binary std::transform
+reads [first1, last1) and [first2, first2 + (last1 - first1)) and writes
+only through result, so `std::transform(a.begin(), a.end(), a.begin(),
+b.begin(), f)` and first2 = a.begin() + 1 are allowed; result is still
+checked against both inputs by sameAs (`std::transform(v.begin(), v.end()
+- 1, v.begin(), v.begin() + 1, f)` stays rejected).
 `resultIn(i)` says that the result is a position in what parameter i
 points into: where that is a pointer, the result is null only if the
 argument may be (STN-112: `std::find` on a std::array). The std iterator

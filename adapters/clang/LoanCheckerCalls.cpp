@@ -115,6 +115,16 @@ bool LoanChecker::inInterval(const LoanRule& rule, std::size_t a, std::size_t b,
   return false;
 }
 
+// The operands a and b are two arguments the function only reads through
+// (bothInput(i,j)): they may point into the same object anywhere.
+bool LoanChecker::bothInput(const LoanRule& rule, std::size_t a, std::size_t b, std::size_t firstArg) {
+  if (a < firstArg || b < firstArg) return false;
+  std::size_t i = std::min(a, b) - firstArg, j = std::max(a, b) - firstArg;
+  for (const auto& [x, y] : rule.bothInput)
+    if (x == i && y == j) return true;
+  return false;
+}
+
 // sameAs(i,j) och argumenten är samma uttryck: samma värde, eftersom inget
 // i dem har sidoeffekt (STN-20) och anropen i dem är std-anrop.
 bool LoanChecker::samePosition(const LoanRule& rule, std::size_t a, std::size_t b, std::size_t firstArg,
@@ -680,6 +690,7 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
         // (first, last). std::copy(b, e, d) med d i [b, e) är UB.
         if (own == nullptr && effect == Effect::standard && freeStdFunction(fd) &&
             !inInterval(rule, refs[i].operand, refs[j].operand, firstArg) &&
+            !bothInput(rule, refs[i].operand, refs[j].operand, firstArg) &&
             !samePosition(rule, refs[i].operand, refs[j].operand, firstArg, ops) &&
             !offsetPosition(rule, refs[i].operand, refs[j].operand, firstArg, ops))
           for (const PlaceRef& a : refs[i].places)
