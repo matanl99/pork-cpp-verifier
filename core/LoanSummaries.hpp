@@ -33,6 +33,8 @@ namespace pork {
 //               (any)                exakt en parameter, av vilken typ som helst
 //               (range,...)          första parametern är ett intervall (en
 //                                    niebloid: std::ranges::copy(r, out))
+//               (policy,...)         first an execution policy
+//                                    (std::for_each(std::execution::par, ...))
 //             Utan form: alla överlagringar utom intervallformer av niebloider.
 //   effekt    default      ingen sammanfattning: den försiktiga standarden
 //             reads        läser, skriver ingenting (inte heller genom lån)
@@ -174,7 +176,9 @@ class LoanSummaries {
   enum class Category { owner, pointer, free };
   // Parameterns slag i en form: en iterator (eller pekare), eller ett intervall
   // som argument till en niebloid (`std::ranges::copy(r, out)`: r har begin()).
-  enum class Param { other, iterator, range, any };  // any: bara i en form, matchar varje slag
+  // any: only in a shape, matches every kind. policy: an execution policy
+  // (std::execution::par), the first parameter of a parallel overload.
+  enum class Param { other, iterator, range, any, policy };
   // Parameterform: de första parametrarna har slagen i `params`; utan `more`
   // har funktionen exakt så många parametrar. `name` utan form är {{}, true}.
   // `erase(iterator)` = {{iterator}, false}, `move(iterator,...)` =

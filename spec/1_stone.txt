@@ -2378,7 +2378,8 @@ variable copied there (`std::ranges::find_if(r, same_kind)`), if it
 satisfies STN-40 and writes nothing it captures by reference (except as
 allowed by STN-154): the std function keeps and calls a copy, and such a write
 would not show in the call. An overload whose first parameter is an
-execution policy (`std::execution::par`, also `seq`) is never marked. A std
+execution policy (`std::execution::par`, also `seq`) is never marked; STN-204
+allows three of them under rules of their own. A std
 function that stores the callable and calls it later (a view adaptor, the
 comparator of std::set) is not marked: such a lambda is rejected, and its
 type, as a template argument of the stored object, is not a value type
@@ -3691,7 +3692,7 @@ threads, or from a signal handler. A trusted function (STN-24) is trusted
 to be safe to call, not to run user code after it returns or in another
 thread (STN-79). A call to, or a type from, std::thread, std::jthread,
 std::async or std::future that the trust file does not cover, outside the
-form STN-190 allows, is rejected
+form STN-190 allows, is rejected (a parallel algorithm: STN-204)
 with `threads are not supported (STN-169)`, not with a hint to trust it;
 std::thread and std::jthread so also as an element of a container, a
 template argument or a field (`std::vector<std::thread>&`: clearing it may
@@ -3803,6 +3804,46 @@ time ([intro.races]):
     full-expression, while the task may still read it.
 Reading what the task reads, in the calling thread or in another such task,
 is allowed. std::cref is in the built-in trust list for this.
+
+STN-204  Parallel algorithms  [allows]
+A call of std::for_each, std::for_each_n or std::transform (one input range
+or two) whose first argument is a standard execution policy (seq, par,
+par_unseq, unseq) may call its function from several threads at once, and
+interleave the calls in one thread ([algorithms.parallel.exec]); a data race
+between two calls is undefined behaviour. Such a call shall be allowed when
+every call of the function writes only its own element and its own locals,
+and reads only its element and objects that no call writes:
+(a) the function is a lambda expression, a local lambda (STN-79) or the name
+    of a function of the program. A std::function, another function object
+    or a std function is rejected (`calls std::transform with an execution
+    policy and a function object: only a lambda or the name of a function`);
+(b) the lambda is allowed by STN-79 for the call without the policy, is not
+    mutable, does not capture this, and writes nothing it captures by
+    reference, also through a call (STN-154 does not apply: `calls
+    std::for_each with an execution policy and a lambda that writes 'n',
+    captured by reference: the calls in other threads write it too`);
+(c) every range holds objects of their own of a value type that borrows
+    nothing (STN-190 (b)), or std::unique_ptr, which owns its object alone:
+    no pointer, view, std::reference_wrapper or class with a pointer field,
+    by which two elements may reach one object (`over elements of type int
+    *, which may reach an object that another element reaches too`), and
+    no proxy reference: std::vector<bool>'s elements share bytes
+    ([container.requirements.dataraces]; `over elements that are not
+    objects of their own`);
+(d) what the function calls, transitively, follows STN-190 (c) and (e): code
+    of the program or std without state shared by every thread, no input
+    or output, no virtual call, no filesystem, no function trusted outside
+    std (`calls std::for_each with 'lambda at line 20', which runs in
+    several threads at once and does input or output ('std::cout')`).
+The aliasing rules at the call (G3) and the loan model apply as without the
+policy: a capture the function reads shall not overlap a range the call
+writes, and the output range of std::transform shall be an input range or
+another object; summaries/std.txt has the policy forms (`policy` in the
+parameter shape). An exception that leaves the function calls
+std::terminate ([algorithms.parallel.exceptions]); the verdict names the
+throw as without the policy. Silver does not translate these calls yet.
+std::sort, std::reduce and the other algorithms with a policy stay rejected
+(STN-79).
 
 STN-170  Formatted output  [allows]
 std::format, std::print and std::println are trusted (STN-24, the built-in

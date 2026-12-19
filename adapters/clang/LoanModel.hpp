@@ -574,8 +574,15 @@ inline LoanRule libraryRuleImpl(const LoanSummaries& lib, const FunctionDecl* fd
     return !valueType.isNull() &&
            t.getNonReferenceType().getCanonicalType().getUnqualifiedType() == valueType.getUnqualifiedType();
   };
+  // an execution policy (std::execution::par): a class std::execution::*_policy.
+  auto policy = [](QualType t) {
+    const CXXRecordDecl* rd = t.getNonReferenceType()->getAsCXXRecordDecl();
+    return rd != nullptr && rd->getQualifiedNameAsString().find("execution::") != std::string::npos &&
+           rd->getName().ends_with("_policy");
+  };
   for (const ParmVarDecl* p : fd->parameters())
-    q.params.push_back(!algorithm.empty() && rangeType(p->getType()) ? Param::range
+    q.params.push_back(policy(p->getType())                            ? Param::policy
+                       : !algorithm.empty() && rangeType(p->getType()) ? Param::range
                        : element(p->getType())                         ? Param::other
                        : iteratorType(p->getType())                    ? Param::iterator
                                                                        : Param::other);

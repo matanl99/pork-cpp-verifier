@@ -127,6 +127,22 @@ TEST(LoanSummariesTest, ShapeSelectsOverload) {
   EXPECT_TRUE(mapHint->position);
 }
 
+// STN-204: an execution policy first shifts the iterators by one; the
+// binary transform without a policy, as many parameters, keeps its own line.
+TEST(LoanSummariesTest, PolicyShapeSelectsParallelOverload) {
+  LoanSummaries s = builtin();
+  using P = LoanSummaries::Param;
+  auto par = s.find({Cat::free, "std::transform", "transform", {P::policy, P::iterator, P::iterator, P::iterator, P::other}, false});
+  ASSERT_TRUE(par);
+  EXPECT_EQ(par->intervals, (std::vector<std::pair<unsigned, unsigned>>{{1, 2}}));
+  auto binary = s.find({Cat::free, "std::transform", "transform", {P::iterator, P::iterator, P::iterator, P::iterator, P::other}, false});
+  ASSERT_TRUE(binary);
+  EXPECT_EQ(binary->intervals, (std::vector<std::pair<unsigned, unsigned>>{{0, 1}}));
+  auto each = s.find({Cat::free, "std::for_each", "for_each", {P::policy, P::iterator, P::iterator, P::other}, false});
+  ASSERT_TRUE(each);
+  EXPECT_EQ(each->intervals, (std::vector<std::pair<unsigned, unsigned>>{{1, 2}}));
+}
+
 // Granskning 2026-12-04: C4 positionsrader bara för sekvensbehållare, C5
 // identity bara för std::move(x) med en parameter (`any`).
 TEST(LoanSummariesTest, PositionAndIdentityOnlyForTheirOverloads) {
@@ -306,7 +322,7 @@ TEST(LoanSummariesTest, Errors) {
             "f:1: unknown modifier 'interval(0,1)x' (position, range, consumes, forwards, copies, interval(i,j) with i < j, sameAs(i,j), positionIn(i,j) and beginOf(i,j) with i < j, before(i,j) and after(i,j) with i < j, resultIn(i), nonEmpty, resultNonEmpty, resultNullIfEmpty, keepsElements, insertsArguments, pairArguments, swaps, exchanges, copiesIn, keepsValues, invalidatesIterators, resets, holdsWhole, fills)");
   EXPECT_EQ(s.parse("# c\nowner size size : reads\n", "f").error(), "f:2: 'size' is listed twice for owner");
   EXPECT_EQ(s.parse("owner erase(key) : reads\n", "f").error(),
-            "f:1: unknown parameter shape in 'erase(key)' (iterator, range, any, ..., ending with '...')");
+            "f:1: unknown parameter shape in 'erase(key)' (iterator, range, any, policy, ..., ending with '...')");
   EXPECT_FALSE(s.parse("free f(...,iterator) : reads\n", "f"));
   EXPECT_TRUE(s.parse("free operator() : reads\n", "f"));
   // Granskning 2026-12-04, C9 och C10.

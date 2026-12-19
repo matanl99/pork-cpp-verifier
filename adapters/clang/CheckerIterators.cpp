@@ -735,8 +735,76 @@ bool Checker::executionPolicy(QualType t) {
   return q.find("execution::") != std::string::npos && rd->getName().ends_with("_policy");
 }
 
+// STN-204: std::for_each, std::for_each_n or std::transform whose first
+// parameter is an execution policy: it calls its function from several
+// threads at once ([algorithms.parallel.exec]), each call on its own
+// element. lambdaArguments and callArgument check the rest of the rule.
+bool Checker::parallelAlgorithm(const FunctionDecl& callee) {
+  if (callee.getNumParams() == 0 || !executionPolicy(callee.getParamDecl(0)->getType())) return false;
+  std::string n = trustName(callee);
+  return n == "std::for_each" || n == "std::for_each_n" || n == "std::transform";
+}
+
+// STN-204: every range of a parallel algorithm holds elements that are
+// objects of their own, of a value type that borrows nothing (or a
+// std::unique_ptr, which owns its object alone): two calls on two elements
+// then reach no object in common. Not std::vector<bool>, whose elements
+// share bytes ([container.requirements.dataraces]).
+Reason Checker::parallelElements(const CallParts& c) const {
+  std::string name = trustName(*c.callee);
+  for (unsigned i = 1; i < c.args.size(); ++i) {
+    QualType t = c.args[i]->getType().getNonReferenceType().getCanonicalType();
+    if (callable(c.args[i]) || t->isIntegralOrEnumerationType()) continue;
+    QualType element;
+    if (t->isPointerType()) {
+      element = t->getPointeeType();
+    } else if (const CXXRecordDecl* rd = t->getAsCXXRecordDecl(); rd != nullptr && rd->hasDefinition()) {
+      for (const CXXMethodDecl* m : rd->getDefinition()->methods())
+        if (m->getOverloadedOperator() == OO_Star && m->getNumParams() == 0) {
+          QualType r = m->getReturnType();
+          if (!r->isLValueReferenceType())
+            return "calls " + name + " with an execution policy over elements that are not objects of their own (" +
+                   types_.typeName(t.getUnqualifiedType()) + "): calls in other threads may write the same bytes (STN-204)";
+          element = r.getNonReferenceType();
+          break;
+        }
+    }
+    if (element.isNull())
+      return "calls " + name + " with an execution policy over a range whose elements pork does not see (STN-204)";
+    QualType e = element.getUnqualifiedType();
+    const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(e.getCanonicalType()->getAsCXXRecordDecl());
+    bool unique = spec != nullptr && spec->getSpecializedTemplate()->getQualifiedNameAsString() == "std::unique_ptr";
+    if (types_.borrows(e) || (!unique && !types_.isValueType(e)))
+      return "calls " + name + " with an execution policy over elements of type " + types_.typeName(e) +
+             ", which may reach an object that another element reaches too (STN-204)";
+  }
+  return std::nullopt;
+}
+
+// STN-204: what the function of a parallel algorithm calls runs in several
+// threads at once: std there is checked here, the program's own functions
+// transitively where the verdicts are known (Classify, as for a task of
+// std::async).
+Reason Checker::parallelTask(const CallParts& c, const std::string& shown, const std::map<std::string, Callee>& calls) {
+  std::string name = trustName(*c.callee);
+  for (const auto& [key, called] : calls) {
+    if (key.starts_with(kAsyncPrefix) || key.starts_with(kParallelPrefix) || key.starts_with(kOrderPrefix)) continue;
+    bool leaf = !key.starts_with("c:") || called.qualifiedName.starts_with("std::") ||
+                called.qualifiedName.starts_with("__gnu_cxx::") || called.qualifiedName.find(' ') != std::string::npos;
+    if (leaf) {
+      if (auto r = asyncLeafProblem(key, called))
+        return "calls " + name + " with " + shown + ", which runs in several threads at once and " + *r + " (STN-204)";
+      continue;
+    }
+    Callee task{shown, "parallel algorithm element function", true, name};
+    callees_.emplace(std::string(kParallelPrefix) + key, task);
+  }
+  return std::nullopt;
+}
+
 Reason Checker::callsNow(const FunctionDecl& callee) const {
   std::string name = trustName(callee);
+  if (parallelAlgorithm(callee)) return std::nullopt;  // STN-204
   // STN-199: a conversion to std::function; its calls dispatch to this
   // function, so the callable is checked here (lambdaArguments,
   // callArgument).
@@ -927,6 +995,9 @@ Reason Checker::lambdaArguments(const CallParts& c, std::vector<Use>& captured) 
       unsigned i = static_cast<unsigned>(std::find(c.args.begin(), c.args.end(), a) - c.args.begin());
       // a std function that calls it before it returns (STN-201) borrows
       // it for the call, as a callback; one that moves it on does not.
+      if (parallelAlgorithm(*c.callee))
+        return "calls " + trustName(*c.callee) + " with an execution policy and std::function '" +
+               f->getNameAsString() + "': only a lambda or the name of a function (STN-204)";
       bool toStd = inSystemHeader(*c.callee) && !callsNow(*c.callee) &&
                    stdFunctionClass(c.callee->getDeclContext()) == nullptr;
       // std::for_each gives it back ([alg.foreach]): kept, a copy would
@@ -954,6 +1025,9 @@ Reason Checker::lambdaArguments(const CallParts& c, std::vector<Use>& captured) 
         // lambda, a parameter): to a std function, which may call it, its
         // body is checked like a lambda argument's. The value itself is
         // checked as an expression.
+        if (parallelAlgorithm(*c.callee) && callable(a) && functionName(a) == nullptr)
+          return "calls " + trustName(*c.callee) +
+                 " with an execution policy and a function object: only a lambda or the name of a function (STN-204)";
         if (auto r = closureValueArgument(c, a)) return r;
         continue;
       }
@@ -1001,6 +1075,29 @@ Reason Checker::lambdaArguments(const CallParts& c, std::vector<Use>& captured) 
       const LambdaBody& body = lambdaBody(*op);
       if (body.reason) return "in lambda argument: " + *body.reason;
       written.insert(body.written.begin(), body.written.end());
+    }
+    // STN-204: the calls run in several threads at once; each may write
+    // only its own element and its own locals.
+    if (parallelAlgorithm(*c.callee)) {
+      std::string name = trustName(*c.callee);
+      std::string shown = "'lambda at line " +
+                          std::to_string(cls->getASTContext().getSourceManager().getPresumedLineNumber(cls->getLocation())) +
+                          "'";
+      if (le->isMutable())
+        return "calls " + name + " with an execution policy and a mutable lambda: the calls in other threads may "
+               "share its state (STN-204)";
+      for (const LambdaCapture& cap : le->captures()) {
+        if (cap.capturesThis())
+          return "calls " + name + " with an execution policy and a lambda that captures this (STN-204)";
+        if (cap.capturesVariable() && cap.getCaptureKind() == LCK_ByRef &&
+            written.contains(llvm::cast<VarDecl>(cap.getCapturedVar())))
+          return "calls " + name + " with an execution policy and a lambda that writes '" +
+                 cap.getCapturedVar()->getNameAsString() +
+                 "', captured by reference: the calls in other threads write it too (STN-204)";
+      }
+      if (auto r = parallelElements(c)) return r;
+      for (const CXXMethodDecl* op : ops)
+        if (auto r = parallelTask(c, shown, lambdaBody(*op).callees)) return r;
     }
     // Referensfångster räknas som argument till anropet, som i lambdaCall:
     // const& om kroppen bara läser dem. STN-154: en skriven fångst är ett

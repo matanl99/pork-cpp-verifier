@@ -1374,6 +1374,9 @@ Reason Checker::callArgument(const CallParts& c, unsigned i) {
     std::string shown = types_.typeName(argument->getType().getNonReferenceType());
     const CXXMethodDecl* op = stdFunctionCallOperator(*fn);
     if (!movesOn.contains(name)) {
+      if (parallelAlgorithm(*c.callee))
+        return "calls " + name + " with an execution policy and " + shown +
+               ": only a lambda or the name of a function (STN-204)";
       if (callsNow(*c.callee) || op == nullptr)
         return "passes " + shown + " to '" + name +
                "', which may keep it or call it after it returns (STN-201)";
@@ -1416,6 +1419,17 @@ Reason Checker::callArgument(const CallParts& c, unsigned i) {
   if (named != nullptr) {
     if (!inSystemHeader(*c.callee)) return std::string("function name as an argument of a user function");
     if (auto r = callsNow(*c.callee)) return r;
+    // STN-204: the function runs in several threads at once.
+    if (parallelAlgorithm(*c.callee)) {
+      if (inSystemHeader(*named))
+        return "calls " + trustName(*c.callee) + " with an execution policy and the std function '" +
+               displayName(*named) + "' (STN-204)";
+      if (auto r = parallelElements(c)) return r;
+      if (std::string u = usrOf(*named); !u.empty())
+        callees_.emplace(std::string(kParallelPrefix) + u,
+                         Callee{"'" + named->getNameAsString() + "'", "parallel algorithm element function", true,
+                                trustName(*c.callee)});
+    }
     // the std function calls it with arguments Stone does not see.
     if (effects_ != nullptr)
       for (unsigned j = 0; j < named->getNumParams(); ++j)

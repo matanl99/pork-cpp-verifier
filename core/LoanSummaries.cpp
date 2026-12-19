@@ -49,12 +49,15 @@ std::expected<std::pair<std::string, LoanSummaries::Shape>, std::string> splitSh
   std::vector<std::string> parts;
   for (std::string part; std::getline(in, part, ',');) parts.push_back(part);
   for (std::size_t k = 0; k < parts.size(); ++k) {
-    if ((parts[k] == "iterator" || parts[k] == "range" || parts[k] == "any") && !shape.more) {
-      shape.params.push_back(parts[k] == "range" ? Param::range : parts[k] == "any" ? Param::any : Param::iterator);
+    if ((parts[k] == "iterator" || parts[k] == "range" || parts[k] == "any" || parts[k] == "policy") && !shape.more) {
+      shape.params.push_back(parts[k] == "range"    ? Param::range
+                             : parts[k] == "any"    ? Param::any
+                             : parts[k] == "policy" ? Param::policy
+                                                    : Param::iterator);
     } else if (parts[k] == "..." && k + 1 == parts.size() && !shape.params.empty()) {
       shape.more = true;
     } else {
-      return std::unexpected("unknown parameter shape in '" + w + "' (iterator, range, any, ..., ending with '...')");
+      return std::unexpected("unknown parameter shape in '" + w + "' (iterator, range, any, policy, ..., ending with '...')");
     }
   }
   if (shape.params.empty()) return std::unexpected("unknown parameter shape in '" + w + "'");

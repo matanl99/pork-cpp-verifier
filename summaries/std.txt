@@ -455,6 +455,11 @@ free std::partial_sum(iterator,iterator,iterator) std::adjacent_difference(itera
 free std::partial_sum(iterator,iterator,iterator,any) std::adjacent_difference(iterator,iterator,iterator,any) : default interval(0,1) sameAs(0,2) resultIn(2)
 # [alg.equal], [alg.swap]: two ranges (swap_ranges: first2 alone).
 free equal swap_ranges : default interval(0,1) interval(2,3)
+# [algorithms.parallel.overloads]: an overload with an execution policy takes
+# the same arguments after it as the one without (STN-204).
+free std::for_each(policy,iterator,iterator,any) : default interval(1,2)
+free std::transform(policy,iterator,iterator,iterator,any) : default interval(1,2) sameAs(1,3) resultIn(3)
+free std::transform(policy,iterator,iterator,iterator,iterator,any) : default interval(1,2) sameAs(1,4) sameAs(3,4) resultIn(4)
 # [alg.rotate], [alg.nth.element], [partial.sort], [alg.merge]: (first, middle, last).
 free nth_element partial_sort inplace_merge : default interval(0,1) interval(1,2) interval(0,2)
 # [alg.rotate]: "Returns: first + (last - middle)", a position in [first, last].

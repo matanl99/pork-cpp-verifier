@@ -11,34 +11,34 @@
 #include <variant>
 #include <vector>
 
-// ---- Körpolicyer (falskt Stone i dag med vanlig trust-fil) ----
+// ---- Execution policies: a write to a capture races (STN-204) ----
 
-// rules: STN-79, STN-154
-// expect: not-stone: lambda argument of 'std::for_each', which may call it after it returns or in another thread (STN-79)
+// rules: STN-204
+// expect: not-stone: calls std::for_each with an execution policy and a lambda that writes 'sum', captured by reference: the calls in other threads write it too (STN-204)
 int par_sum(const std::vector<int>& v) {
     int sum = 0;
     std::for_each(std::execution::par, v.begin(), v.end(), [&sum](int x) { sum += x; });
     return sum;
 }
 
-// rules: STN-79, STN-154
-// expect: not-stone: lambda argument of 'std::for_each', which may call it after it returns or in another thread (STN-79)
+// rules: STN-204
+// expect: not-stone: calls std::for_each with an execution policy and a lambda that writes 'sum', captured by reference: the calls in other threads write it too (STN-204)
 int par_unseq_sum(const std::vector<int>& v) {
     int sum = 0;
     std::for_each(std::execution::par_unseq, v.begin(), v.end(), [&sum](int x) { sum += x; });
     return sum;
 }
 
-// rules: STN-79, STN-154
-// expect: not-stone: lambda argument of 'std::for_each', which may call it after it returns or in another thread (STN-79)
+// rules: STN-204
+// expect: not-stone: calls std::for_each with an execution policy and a lambda that writes 'sum', captured by reference: the calls in other threads write it too (STN-204)
 int unseq_sum(const std::vector<int>& v) {
     int sum = 0;
     std::for_each(std::execution::unseq, v.begin(), v.end(), [&sum](int x) { sum += x; });
     return sum;
 }
 
-// rules: STN-79, STN-154
-// expect: not-stone: lambda argument of 'std::for_each_n', which may call it after it returns or in another thread (STN-79)
+// rules: STN-204
+// expect: not-stone: calls std::for_each_n with an execution policy and a lambda that writes 'sum', captured by reference: the calls in other threads write it too (STN-204)
 int par_sum_n(const std::vector<int>& v) {
     int sum = 0;
     std::for_each_n(std::execution::par, v.begin(), v.size(), [&sum](int x) { sum += x; });
