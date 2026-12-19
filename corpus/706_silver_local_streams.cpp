@@ -38,11 +38,11 @@ bool save_bytes(const std::filesystem::path& path, const std::array<unsigned cha
   return out.good();
 }
 
-// What is written is still proved: the width may overflow.
 // rules: SLV-155
 // expect: stone: not silver: arithmetic overflow on signed * in width * 3
+// expect[esbmc]: stone: not silver: arithmetic overflow on signed *
 bool save_row(int width) {
-  std::ofstream out("row.txt");
+  std::ofstream out("row.txt");  // what is written is still proved: the width may overflow
   if (!out.is_open()) return false;
   out << width * 3 << '\n';
   return true;
@@ -91,11 +91,11 @@ char first_digit_checked(int n) {
   return s[0];
 }
 
-// A number read from a text: any int, so x + 1 may overflow.
 // rules: SLV-155
 // expect: stone: not silver: arithmetic overflow on signed + in x + 1
+// expect[esbmc]: stone: not silver: arithmetic overflow on signed +
 int parse_next(const std::string& text) {
-  std::istringstream in(text);
+  std::istringstream in(text);  // a number read from a text: any int, so x + 1 may overflow
   int x = 0;
   if (in >> x) return x + 1;
   return 0;
