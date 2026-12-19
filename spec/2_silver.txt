@@ -2417,8 +2417,9 @@ SLV-159  Tasks and threads
 A local std::future from std::async is translated in one form: the
 declaration `auto t = std::async(policy, f, args...)` with a constant
 policy or none, f a function of the program (not a lambda, not this
-function), each argument a value of the scalar type of f's parameter or
-std::ref/std::cref of an object for a reference parameter, a result that
+function), each argument a value of the scalar type of f's parameter, a
+std::span value for a std::span parameter (a part of an array, STN-205),
+or std::ref/std::cref of an object for a reference parameter, a result that
 is void or a scalar, and t used only by get(), wait() and valid(). The
 declaration is the call f(args...) at that place; get() and wait() require
 valid() (`precondition of 'std::future::get': valid()`), and get() gives
@@ -2428,6 +2429,17 @@ what it is lent to read (STN-192, STN-208), so every interleaving ends in
 the state of that call. A deferred task runs there too: a finding in a
 task that is never fetched is one more finding, never one less. f's own
 proof shows that it does not throw (SLV-43), as for a call.
+A local `std::jthread t(f, args...)` is translated in the same form, with
+f's result dropped and f not taking a std::stop_token (`a std::jthread with
+a function that takes a std::stop_token is not translated yet (SLV-159)`),
+and t used only by join(), joinable() and request_stop(): the declaration
+is the call, t.joinable() is true until t.join(), t.join() on a thread
+that is not joinable is a finding (`std::jthread::join throws
+std::system_error: the thread is not joinable`, [thread.jthread.mem]), and
+request_stop() and the destructor do nothing more. Stone has shown that
+nothing else touches what the thread writes until t.join() or the end of
+t's block, and that two tasks or threads write no common part of an array
+(STN-205, STN-206), so the same argument holds.
 
 Any other function that starts a task with std::async, or holds a
 std::future, std::shared_future, std::thread or std::jthread (as a local,
@@ -2435,7 +2447,8 @@ a parameter, its result, or an element of a std container:
 `std::vector<std::jthread>`), shall not be translated, with the reason that
 names what it holds: `a task of std::async (std::future, STN-192) is not
 translated yet (SLV-159)`, `a thread (std::jthread, STN-206) is not
-translated yet (SLV-159)`, or the part of the form a std::async call lacks
+translated yet (SLV-159)`, or the part of the form a std::async call or a
+std::jthread lacks
 (`std::async with a callable that is not a function of the program is not
 translated yet (SLV-159)`). The reason comes before others the same types
 would give (the std::shared_ptr inside a std::future, SLV-118). The

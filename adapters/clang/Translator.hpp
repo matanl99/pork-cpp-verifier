@@ -346,13 +346,16 @@ class Translator {
   std::optional<std::string> concurrentTask();
   // SLV-159: a local std::future from std::async, translated as the call.
   struct Task {
-    const CallExpr* start;       // std::async(...)
-    const FunctionDecl* callee;  // the function the task runs
-    unsigned first;              // index of the callee among start's arguments
+    const Expr* start;               // std::async(...) or the std::jthread's constructor
+    std::vector<const Expr*> args;   // start's arguments
+    const FunctionDecl* callee;      // the function the task runs
+    unsigned first;                  // index of the callee among args
+    bool thread;                     // a std::jthread, not a std::future
   };
-  std::optional<std::string> taskForm(const CallExpr& start, Task& task) const;
+  std::optional<std::string> taskForm(Task& task) const;
   const CallExpr* asyncCall(const Expr* e) const;
-  const CallExpr* taskStart(const Stmt* s) const;
+  const CXXConstructExpr* threadStart(const VarDecl& vd) const;
+  const Task* taskStart(const Stmt* s) const;
   const CXXMemberCallExpr* taskQuery(const Stmt* s) const;
   Text taskLocal(const VarDecl& vd, const Task& task);
   Text taskMemberCall(const CXXMemberCallExpr& c);

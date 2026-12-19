@@ -107,6 +107,11 @@ std::vector<const FunctionFacts*> closure(const FactsMap& facts, const ContractM
         if (auto it = contracts.find(usr.substr(kDispatchPrefix.size())); it != contracts.end()) visit(it->second->usr);
         continue;
       }
+      // SLV-159: a task the translation runs as a call at its start.
+      if (usr.starts_with(kAsyncPrefix)) {
+        visit(usr.substr(kAsyncPrefix.size()));
+        continue;
+      }
       visit(usr);
     }
     if (order[i]->c && *order[i]->c)  // typinvarianter som villkoren anropar (oöversatt: fel nedan)

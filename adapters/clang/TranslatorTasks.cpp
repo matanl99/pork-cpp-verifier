@@ -71,36 +71,42 @@ const CallExpr* Translator::asyncCall(const Expr* e) const {
   return nullptr;
 }
 
-// SLV-159: the form of std::async that is translated: a policy or none, a
-// named function of the program, and arguments that are values of its
-// parameters' scalar types or std::ref/std::cref of objects; the result
-// is void or a scalar. nullopt when `start` has that form.
-std::optional<std::string> Translator::taskForm(const CallExpr& start, Task& task) const {
-  const std::string head = "std::async with ";
+// SLV-159: the form of a task that is translated: for std::async a policy
+// or none; a named function of the program; and arguments that are values
+// of its parameters' scalar types, std::span values of its std::span
+// parameters, or std::ref/std::cref of objects. The result is void or a
+// scalar. A std::jthread's function takes no std::stop_token. nullopt when
+// the task has that form.
+std::optional<std::string> Translator::taskForm(Task& task) const {
+  const std::string head = task.thread ? "a std::jthread with " : "std::async with ";
   const std::string tail = " is not translated yet (SLV-159)";
-  task.start = &start;
+  const std::vector<const Expr*>& args = task.args;
   task.first = 0;
-  if (start.getNumArgs() > 0)
-    if (const auto* et = start.getArg(0)->getType()->getAs<EnumType>();
+  if (!task.thread && !args.empty())
+    if (const auto* et = args[0]->getType()->getAs<EnumType>();
         et != nullptr && et->getDecl()->isInStdNamespace() && et->getDecl()->getName() == "launch")
       task.first = 1;
-  if (task.first == 1 && !start.getArg(0)->isCXX11ConstantExpr(ctx_)) return head + "a policy that is not a constant" + tail;
-  if (start.getNumArgs() <= task.first) return head + "no function" + tail;
-  const auto* dr = dyn_cast<DeclRefExpr>(start.getArg(task.first)->IgnoreParenImpCasts());
+  if (task.first == 1 && !args[0]->isCXX11ConstantExpr(ctx_)) return head + "a policy that is not a constant" + tail;
+  if (args.size() <= task.first) return head + "no function" + tail;
+  const auto* dr = dyn_cast<DeclRefExpr>(argumentPeel(args[task.first]));
   const auto* fn = dr != nullptr ? dyn_cast<FunctionDecl>(dr->getDecl()) : nullptr;
   if (fn == nullptr || sm_.isInSystemHeader(fn->getLocation()) ||
       (isa<CXXMethodDecl>(fn) && !cast<CXXMethodDecl>(fn)->isStatic()))
     return head + "a callable that is not a function of the program" + tail;
   if (fn->getCanonicalDecl() == fd_.getCanonicalDecl()) return head + "the function itself" + tail;
   task.callee = fn;
-  if (fn->isVariadic() || start.getNumArgs() - task.first - 1 != fn->getNumParams())
+  if (fn->getNumParams() > 0)
+    if (const auto* rd = fn->getParamDecl(0)->getType().getNonReferenceType()->getAsCXXRecordDecl();
+        rd != nullptr && rd->isInStdNamespace() && rd->getName() == "stop_token")
+      return head + "a function that takes a std::stop_token" + tail;
+  if (fn->isVariadic() || args.size() - task.first - 1 != fn->getNumParams())
     return head + "default or variadic arguments of '" + fn->getNameAsString() + "'" + tail;
   QualType rt = fn->getReturnType();
   if (!rt->isVoidType() && !(rt->isScalarType() && !rt->isAnyPointerType() && !rt->isMemberPointerType()))
     return head + "a result of type " + rt.getAsString() + tail;
   for (unsigned k = 0; k < fn->getNumParams(); ++k) {
     QualType pt = fn->getParamDecl(k)->getType();
-    const Expr* a = start.getArg(task.first + 1 + k);
+    const Expr* a = args[task.first + 1 + k];
     if (const CallExpr* r = refCall(a)) {
       const auto* lr = pt->getAs<LValueReferenceType>();
       bool cref = r->getDirectCallee()->getName() == "cref";
@@ -111,23 +117,39 @@ std::optional<std::string> Translator::taskForm(const CallExpr& start, Task& tas
     }
     QualType at = argumentPeel(a)->getType();
     QualType target = pt.getNonReferenceType();
+    bool same = at.getCanonicalType().getUnqualifiedType() == target.getCanonicalType().getUnqualifiedType();
+    // STN-205: a part of an array as a std::span, copied as the view it is.
+    if (const auto* rd = target->getAsCXXRecordDecl();
+        same && !pt->isReferenceType() && rd != nullptr && rd->isInStdNamespace() && rd->getName() == "span")
+      continue;
     if ((pt->isReferenceType() && !target.isConstQualified()) || !(target->isArithmeticType() || target->isEnumeralType()) ||
-        at.getCanonicalType().getUnqualifiedType() != target.getCanonicalType().getUnqualifiedType())
+        !same)
       return head + "a copied argument for parameter '" + fn->getParamDecl(k)->getNameAsString() + "'" + tail;
   }
   return std::nullopt;
 }
 
-// The std::async a declaration of a task starts, else nullptr.
-const CallExpr* Translator::taskStart(const Stmt* s) const {
+// SLV-159: `std::jthread t(f, args...)`: its constructor, else nullptr.
+const CXXConstructExpr* Translator::threadStart(const VarDecl& vd) const {
+  const auto* rd = vd.getType()->getAsCXXRecordDecl();
+  if (!vd.isLocalVarDecl() || vd.isStaticLocal() || rd == nullptr || !rd->isInStdNamespace() ||
+      rd->getName() != "jthread" || vd.getInit() == nullptr)
+    return nullptr;
+  const auto* ce = dyn_cast<CXXConstructExpr>(argumentPeel(vd.getInit()));
+  return ce != nullptr && ce->getNumArgs() > 0 ? ce : nullptr;
+}
+
+// The task a declaration starts, else nullptr.
+const Translator::Task* Translator::taskStart(const Stmt* s) const {
   const auto* ds = dyn_cast_or_null<DeclStmt>(s);
   if (ds == nullptr || !ds->isSingleDecl()) return nullptr;
   const auto* vd = dyn_cast<VarDecl>(ds->getSingleDecl());
   auto it = vd != nullptr ? tasks_.find(vd) : tasks_.end();
-  return it == tasks_.end() ? nullptr : it->second.start;
+  return it == tasks_.end() ? nullptr : &it->second;
 }
 
-// get(), wait() or valid() on a task, else nullptr.
+// get(), wait() or valid() on a task, join(), joinable() or request_stop()
+// on a thread, else nullptr.
 const CXXMemberCallExpr* Translator::taskQuery(const Stmt* s) const {
   const auto* mc = dyn_cast_or_null<CXXMemberCallExpr>(s);
   if (mc == nullptr || mc->getNumArgs() != 0 || mc->getMethodDecl() == nullptr) return nullptr;
@@ -135,6 +157,7 @@ const CXXMemberCallExpr* Translator::taskQuery(const Stmt* s) const {
   const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
   if (vd == nullptr || !tasks_.contains(vd)) return nullptr;
   const std::string m = mc->getMethodDecl()->getNameAsString();
+  if (tasks_.at(vd).thread) return m == "join" || m == "joinable" || m == "request_stop" ? mc : nullptr;
   return m == "get" || m == "wait" || m == "valid" ? mc : nullptr;
 }
 
@@ -144,12 +167,14 @@ const CXXMemberCallExpr* Translator::taskQuery(const Stmt* s) const {
 // before other reasons, such as the std::shared_ptr inside a std::future
 // (sharedLifetime). The functions the tasks run are proved on their own.
 //
-// The exception: a local std::future from std::async in the form
-// taskForm accepts, used only by get(), wait() and valid(). Stone has
-// shown that nothing else touches what the task writes until get() or
-// wait(), or reads what it is lent to read, until the end of the block
-// (STN-192, STN-208), so every interleaving gives the state of running
-// the function at the start. A deferred task runs then too: a finding in
+// The exception: a local std::future from std::async, or a local
+// std::jthread, in the form taskForm accepts, used only by get(), wait()
+// and valid(), or join(), joinable() and request_stop(). Stone has shown
+// that nothing else touches what the task writes until get(), wait() or
+// join(), or reads what it is lent to read, until the end of the block,
+// and that two tasks write no common part of an array (STN-192, STN-205,
+// STN-206, STN-208), so every interleaving gives the state of running the
+// function at the start. A deferred task runs then too: a finding in
 // a task that is never fetched is one more finding, never one less. The
 // function's own proof shows that it does not throw (SLV-43).
 std::optional<std::string> Translator::concurrentTask() {
@@ -165,23 +190,31 @@ std::optional<std::string> Translator::concurrentTask() {
       for (const Decl* d : ds->decls()) {
         const auto* vd = dyn_cast<VarDecl>(d);
         if (vd == nullptr) continue;
-        const CallExpr* start = nullptr;
+        Task task{};
         if (const auto* rd = vd->getType()->getAsCXXRecordDecl();
             ds->isSingleDecl() && vd->isLocalVarDecl() && !vd->isStaticLocal() && rd != nullptr &&
             rd->isInStdNamespace() && rd->getName() == "future")
-          start = asyncCall(vd->getInit());
-        if (start == nullptr) {
+          if (const CallExpr* c = asyncCall(vd->getInit())) {
+            task.start = c;
+            task.args.assign(c->arg_begin(), c->arg_end());
+          }
+        if (ds->isSingleDecl())
+          if (const CXXConstructExpr* c = threadStart(*vd)) {
+            task.start = c;
+            task.args.assign(c->arg_begin(), c->arg_end());
+            task.thread = true;
+          }
+        if (task.start == nullptr) {
           if (std::string w = taskType(vd->getType()); !w.empty()) out = notTranslated(w);
           walk(vd->getInit());
           continue;
         }
-        Task task{};
-        if (std::optional<std::string> why = taskForm(*start, task)) {
+        if (std::optional<std::string> why = taskForm(task)) {
           out = *why;
           return;
         }
         tasks_.emplace(vd, task);
-        for (unsigned i = task.first + 1; i < start->getNumArgs(); ++i) walk(start->getArg(i));
+        for (unsigned i = task.first + 1; i < task.args.size(); ++i) walk(task.args[i]);
       }
       return;
     }
@@ -203,7 +236,7 @@ Text Translator::taskLocal(const VarDecl& vd, const Task& task) {
   std::string args;
   for (unsigned k = 0; k < fn.getNumParams(); ++k) {
     QualType pt = fn.getParamDecl(k)->getType();
-    const Expr* a = task.start->getArg(task.first + 1 + k);
+    const Expr* a = task.args[task.first + 1 + k];
     if (const CallExpr* r = refCall(a)) a = r->getArg(0);
     else a = argumentPeel(a);
     std::string x;
@@ -224,6 +257,8 @@ Text Translator::taskLocal(const VarDecl& vd, const Task& task) {
   }
   const std::string n = varName(vd);
   const std::string call = name + "(" + args + ")";
+  // A std::jthread drops the result; its destructor joins (nothing left).
+  if (task.thread) return "(void)" + call + ";\n_Bool " + n + "__joinable = 1;\n";
   if (fn.getReturnType()->isVoidType()) return call + ";\n_Bool " + n + "__valid = 1;\n";
   TRY(ct, cType(fn.getReturnType()));
   return ct + " " + n + "__value = " + call + ";\n_Bool " + n + "__valid = 1;\n";
@@ -236,6 +271,16 @@ Text Translator::taskMemberCall(const CXXMemberCallExpr& c) {
   const auto& vd = *cast<VarDecl>(dr->getDecl());
   const std::string n = varName(vd);
   const std::string m = c.getMethodDecl()->getNameAsString();
+  // [thread.jthread.mem]: join() throws std::system_error when the thread
+  // is not joinable; request_stop() is seen by no translated task, whose
+  // function takes no std::stop_token.
+  if (tasks_.at(&vd).thread) {
+    if (m == "joinable") return "(" + n + "__joinable)";
+    if (m == "request_stop") return "((void)0)";
+    return "({ __CPROVER_assert(" + n + "__joinable, " +
+           quoted("std::jthread::join throws std::system_error: the thread is not joinable") + "); " + n +
+           "__joinable = 0; (void)0; })";
+  }
   if (m == "valid") return "(" + n + "__valid)";
   const std::string check =
       "__CPROVER_assert(" + n + "__valid, " + quoted("precondition of 'std::future::" + m + "': valid()") + "); ";

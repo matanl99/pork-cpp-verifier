@@ -1,10 +1,10 @@
 // pork-args: --silver
 // std-trust: builtin
 //
-// SLV-159: a task of std::async outside the translated form (744), or a
-// thread, is not translated, and the reason names it (not the
-// std::shared_ptr inside a std::future). The functions the tasks run are
-// proved on their own.
+// SLV-159: a task of std::async or a std::jthread outside the translated
+// form (744, 745), or another thread, is not translated, and the reason
+// names it (not the std::shared_ptr inside a std::future). The functions
+// the tasks run are proved on their own.
 
 #include <future>
 #include <thread>
@@ -39,10 +39,10 @@ int handed_on() {
 std::future<int> started() { return std::async(half, 8); }
 
 // rules: SLV-159
-// expect: stone: not silver: cannot translate to C: a thread (std::jthread, STN-206) is not translated yet (SLV-159)
+// expect: stone: not silver: cannot translate to C: a std::jthread with a callable that is not a function of the program is not translated yet (SLV-159)
 void joined() {
   int price = 0;
-  std::jthread worker(raise, std::ref(price));
+  std::jthread worker([&price] { price = 120; });
   worker.join();
 }
 

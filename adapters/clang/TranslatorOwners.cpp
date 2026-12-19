@@ -462,8 +462,8 @@ std::optional<std::string> Translator::sharedLifetime() {
   std::function<void(const Stmt*)> walk = [&](const Stmt* st) {
     if (st == nullptr || out) return;
     // SLV-159: a task translated as a call holds no std::shared_ptr in C.
-    if (const CallExpr* start = taskStart(st)) {
-      for (const Expr* a : start->arguments()) walk(a);
+    if (const Task* task = taskStart(st)) {
+      for (const Expr* a : task->args) walk(a);
       return;
     }
     if (taskQuery(st) != nullptr) return;
