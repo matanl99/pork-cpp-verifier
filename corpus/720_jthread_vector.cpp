@@ -65,6 +65,18 @@ int writer_then_clear(int n) {
   return a;
 }
 
+// clear() joins the threads before the reads: it has an effect, though the
+// vector is not used after it (no warning).
+// rules: STN-210, STN-209
+// expect: stone: assuming
+int larger_after_clear(int x, int y) {
+  std::vector<std::jthread> workers;
+  workers.emplace_back([&x] { step(x); });
+  workers.emplace_back([&y] { step(y); });
+  workers.clear();
+  return x > y ? x : y;
+}
+
 // rules: STN-210, STN-209
 // expect: stone: assuming
 int lambda_readers(const std::vector<int>& in, int n) {
@@ -183,6 +195,7 @@ PORK_RUN_CASES({"readers", [] { std::vector<int> in(8, 1); readers(in, 4); retur
                {"one_writer", [] { return one_writer() == 100 ? 0 : 1; }},
                {"writer_then_clear", [] { return writer_then_clear(3) == 300 ? 0 : 1; }},
                {"lambda_readers", [] { std::vector<int> in(8, 1); return lambda_readers(in, 3) == 3 ? 0 : 1; }},
+               {"larger_after_clear", [] { return larger_after_clear(1, 5) == 6 ? 0 : 1; }},
                {"vector_each_turn", [] { return vector_each_turn(3) == 300 ? 0 : 1; }},
                {"two_writers", [] { return two_writers() >= 0 ? 0 : 1; }},
                {"writers_in_loop", [] { return writers_in_loop(3) >= 0 ? 0 : 1; }},

@@ -1798,6 +1798,20 @@ class Builder {
     return place(c->getArg(0));
   }
 
+  // STN-210: a type whose destruction joins threads (std::jthread, also as
+  // an element or argument of a std template): emptying or replacing it
+  // waits for them, which is an effect the flow has no place for.
+  static bool joinsThreads(QualType t, int depth = 0) {
+    t = t.getCanonicalType().getNonReferenceType();
+    const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+    if (rd == nullptr || depth > 8) return false;
+    if (rd->getQualifiedNameAsString() == "std::jthread") return true;
+    if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd); spec != nullptr && rd->isInStdNamespace())
+      for (const TemplateArgument& a : spec->getTemplateArgs().asArray())
+        if (a.getKind() == TemplateArgument::Type && joinsThreads(a.getAsType(), depth + 1)) return true;
+    return false;
+  }
+
   void assign(const Expr* lhs, FlowValues values, bool readOld, bool maybe = false) {
     bool weak = false;
     auto p = place(lhs, weak);
@@ -1808,8 +1822,10 @@ class Builder {
     }
     append(values, indexOf(lhs));
     if (readOld) values.push_back(FlowValue::read(*p));
+    // BRZ-7: no note where the assignment joins threads (STN-210).
+    FlowNote note = joinsThreads(lhs->getType()) ? FlowNote{} : noteAt("the assignment to '" + display(*p) + "'", lhs);
     block_->stmts.push_back({weak ? FlowStmt::Kind::weak : FlowStmt::Kind::assign, *p, std::move(values), {},
-                             noteAt("the assignment to '" + display(*p) + "'", lhs), partwise(lhs->getType())});
+                             std::move(note), partwise(lhs->getType())});
   }
 
   // F5 (granskning 2026-12-04): ett argument läses del för del bara när det
