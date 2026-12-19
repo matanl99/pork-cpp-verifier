@@ -1656,6 +1656,9 @@ model. The check stays: a loop that needs more rounds (one that walks the
 container twice) is the finding `loop may need more than N + G + 1
 iterations (a loop over a container; raise --vector-growth)`, never a
 proof. With the second proof (SLV-119) the limit follows its bound.
+The init-statement of a range-for ([stmt.ranged]/1) shall be translated once,
+in a block around the loop, as for a for statement; this holds for every
+range-for, also over an owned array (SLV-44).
 
 SLV-125  Loops proved by induction
 A for loop of the form

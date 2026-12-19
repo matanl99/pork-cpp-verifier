@@ -16,6 +16,24 @@ int total(const std::vector<int>& v) {
   return s;
 }
 
+// A range-for with an init-statement: the statement runs once before the
+// loop, over a container and over a std::array the statement declares.
+// rules: SLV-124
+// expect: silver: assuming
+int total_scaled(const std::vector<int>& v) {
+  int s = 0;
+  for (int k = 2; const int x : v) s += x % 3 * k;
+  return s;
+}
+
+// rules: SLV-124
+// expect: silver: assuming
+int sum_of_three() {
+  int s = 0;
+  for (std::array<int, 3> a{1, 2, 3}; const int x : a) s += x;
+  return s;
+}
+
 // The error comes late in the loop and is still found.
 // rules: SLV-124
 // expect: stone: not silver: precondition of 'std::array::operator[]': index < size()

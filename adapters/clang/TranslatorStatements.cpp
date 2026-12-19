@@ -692,7 +692,14 @@ Text Translator::stmt(const Stmt* s) {
     TRY(b, stmt(d->getSubStmt()));
     return at + "default:\n" + reached(d->getSubStmt()) + b;
   }
-  if (const auto* rf = dyn_cast<CXXForRangeStmt>(s)) return rangeFor(*rf, at);
+  if (const auto* rf = dyn_cast<CXXForRangeStmt>(s)) {
+    // [stmt.ranged]/1: the init-statement runs once, in a block around the
+    // loop, as for a for statement and a switch.
+    if (rf->getInit() == nullptr) return rangeFor(*rf, at);
+    TRY(init, stmt(rf->getInit()));
+    TRY(loop, rangeFor(*rf, at));
+    return "{\n" + init + loop + "}\n";
+  }
   // SLV-43, STN-175: a try block (tryStmt).
   if (const auto* ts = dyn_cast<CXXTryStmt>(s)) return tryStmt(*ts, at);
   return fail("statement " + quotedSource(s->getSourceRange()) + " at " + where(s->getBeginLoc()) +
