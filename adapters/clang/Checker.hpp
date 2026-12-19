@@ -687,12 +687,16 @@ class Checker {
     const ValueDecl* array = nullptr;
     unsigned long long lo = 0, hi = 0, n = 0;
     std::string shown;  // the argument as written
+    // The array itself: a local reference followed to what it is bound to;
+    // `unknown` when that is not a variable (`id(a)`): it may be any array.
+    const ValueDecl* root = nullptr;
+    bool unknown = false;
   };
   static bool mutableSpan(QualType t);
   const ValueDecl* spanArray(const Expr* e, unsigned long long& n) const;
   static bool spanOnlyRead(const VarDecl& s);
   std::expected<ArrayPart, std::string> arrayPart(const Expr* a) const;
-  Reason recordArrayPart(const ArrayPart& p);
+  Reason recordArrayPart(ArrayPart p);
   Reason queueProblem(const CXXRecordDecl& rd);
   std::optional<std::string> queueTypeProblem(QualType t, bool result);
   // STN-192: const loans to a task.

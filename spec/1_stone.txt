@@ -3901,8 +3901,10 @@ nothing and the argument is a constant part of an array:
 (c) within the function, the parts given to tasks are pairwise disjoint
     (`parts [32, 64) and [0, 33) of 'a' that overlap: two tasks may write
     the same elements`), and parts of two arrays that may be the same (two
-    references) are rejected; a part given once counts for the rest of the
-    function, also after its task is waited for;
+    references) are rejected; a local reference is the array it is bound
+    to (`auto& b = a;`, also in several steps), and one bound to anything
+    else, a call's result, may be any array; a part given once counts for
+    the rest of the function, also after its task is waited for;
 (d) no other argument of the call borrows (`beside a part of an array that
     the task may write: only that part may be borrowed`);
 (e) as in STN-192, the call initializes a local std::future or is waited

@@ -193,10 +193,79 @@ void template_part(std::array<int, 64>& a) {
   f.get();
 }
 
+// A local reference is the array it is bound to: disjoint parts of it and
+// of the array are allowed, overlapping ones rejected.
+// rules: STN-205
+// expect: stone: assuming
+int halves_via_reference() {
+  std::array<int, 4> a{};
+  std::array<int, 4>& b = a;
+  std::span<int> s(a);
+  std::span<int> t(b);
+  auto f = std::async(std::launch::async, fill, s.first(2), 1);
+  auto g = std::async(std::launch::async, fill, t.last(2), 2);
+  f.get();
+  g.get();
+  return a[0] + a[3];
+}
+
+// rules: STN-205
+// expect: not-stone: parts [0, 2) and [0, 2) of 'a' that overlap: two tasks may write the same elements (STN-205)
+int overlap_via_reference() {
+  std::array<int, 4> a{};
+  std::array<int, 4>& b = a;
+  std::array<int, 4>& c = b;
+  std::span<int> s(a);
+  std::span<int> t(c);
+  auto f = std::async(std::launch::async, fill, s.first(2), 1);
+  auto g = std::async(std::launch::async, fill, t.first(2), 2);
+  f.get();
+  g.get();
+  return a[0];
+}
+
+// rules: STN-205
+// expect: stone: assuming
+std::array<int, 4>& same(std::array<int, 4>& a) {
+  return a;
+}
+
+// A reference bound to anything but a variable may be any array.
+// rules: STN-205
+// expect: not-stone: parts of 'b' and 'a', which may be the same array (STN-205)
+int overlap_via_call() {
+  std::array<int, 4> a{};
+  std::array<int, 4>& b = same(a);
+  std::span<int> s(a);
+  std::span<int> t(b);
+  auto f = std::async(std::launch::async, fill, s.first(2), 1);
+  auto g = std::async(std::launch::async, fill, t.last(2), 2);
+  f.get();
+  g.get();
+  return a[0];
+}
+
+// The same for an array of the language.
+// rules: STN-205
+// expect: not-stone: parts [0, 2) and [0, 2) of 'a' that overlap
+int overlap_via_array_reference() {
+  int a[4] = {};
+  int (&b)[4] = a;
+  std::span<int> s(a);
+  std::span<int> t(b);
+  auto f = std::async(std::launch::async, fill, s.first(2), 1);
+  auto g = std::async(std::launch::async, fill, t.first(2), 2);
+  f.get();
+  g.get();
+  return a[0];
+}
+
 #ifdef PORK_RUN
 #include <pork/run.hpp>
 PORK_RUN_CASES({"halves", [] { std::array<int, 64> a{}; return halves(a) == 3 ? 0 : 1; }},
                {"thirds", [] { return thirds() == 6 ? 0 : 1; }},
                {"quarters", [] { int a[8] = {}; return quarters(a) == 3 ? 0 : 1; }},
-               {"rounds", [] { std::array<int, 8> a{}; return rounds(a) == 2 ? 0 : 1; }})
+               {"rounds", [] { std::array<int, 8> a{}; return rounds(a) == 2 ? 0 : 1; }},
+               {"halves_via_reference", [] { return halves_via_reference() == 3 ? 0 : 1; }},
+               {"overlap_via_reference", [] { return overlap_via_reference() >= 0 ? 0 : 1; }})
 #endif

@@ -245,18 +245,34 @@ std::expected<Checker::ArrayPart, std::string> Checker::arrayPart(const Expr* a)
 // STN-205: the parts that tasks may write are pairwise disjoint within the
 // function, and parts of two arrays that may be one (two references) are
 // not given at all.
-Reason Checker::recordArrayPart(const ArrayPart& p) {
-  auto mayBeOne = [](const ValueDecl* a, const ValueDecl* b) {
-    return a != b && a->getType()->isReferenceType() && b->getType()->isReferenceType();
+Reason Checker::recordArrayPart(ArrayPart p) {
+  // A local reference is the array it is bound to (`auto& b = a;`, also in
+  // several steps); bound to anything else it may be any array.
+  p.root = p.array;
+  for (int steps = 0; steps < 64; ++steps) {
+    const auto* vd = dyn_cast<VarDecl>(p.root);
+    if (vd == nullptr || isa<ParmVarDecl>(vd) || !vd->getType()->isReferenceType()) break;
+    const Expr* init = vd->getInit() != nullptr ? vd->getInit()->IgnoreParenImpCasts() : nullptr;
+    const auto* d = dyn_cast_or_null<DeclRefExpr>(init);
+    if (d == nullptr || !isa<VarDecl>(d->getDecl())) {
+      p.unknown = true;
+      break;
+    }
+    p.root = d->getDecl();
+  }
+  auto mayBeOne = [](const ArrayPart& a, const ArrayPart& b) {
+    if (a.root == b.root) return false;
+    if (a.unknown || b.unknown) return true;
+    return a.root->getType()->isReferenceType() && b.root->getType()->isReferenceType();
   };
   for (const ArrayPart& q : arrayParts_) {
-    if (mayBeOne(p.array, q.array))
+    if (mayBeOne(p, q))
       return taskVia_ + " with " + p.shown + " and " + q.shown + ", parts of '" + p.array->getNameAsString() +
              "' and '" + q.array->getNameAsString() + "', which may be the same array (STN-205)";
-    if (p.array == q.array && p.lo < q.hi && q.lo < p.hi && p.lo < p.hi && q.lo < q.hi)
+    if (p.root == q.root && p.lo < q.hi && q.lo < p.hi && p.lo < p.hi && q.lo < q.hi)
       return taskVia_ + " with " + p.shown + " and " + q.shown + ", parts [" + std::to_string(p.lo) + ", " +
              std::to_string(p.hi) + ") and [" + std::to_string(q.lo) + ", " + std::to_string(q.hi) + ") of '" +
-             p.array->getNameAsString() + "' that overlap: two tasks may write the same elements (STN-205)";
+             p.root->getNameAsString() + "' that overlap: two tasks may write the same elements (STN-205)";
   }
   arrayParts_.push_back(p);
   return std::nullopt;
