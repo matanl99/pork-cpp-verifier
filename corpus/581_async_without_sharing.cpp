@@ -513,6 +513,8 @@ struct Based {
   Based(int v) : k(v) {}
 };
 struct Initialized : Based {
+  // rules: STN-190, STN-217
+  // expect: stone: assuming record_use
   using Based::Based;
   long v = counted_side();
 };

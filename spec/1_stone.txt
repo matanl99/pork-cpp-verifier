@@ -4197,6 +4197,19 @@ with their summaries, not as a call through an unknown implementation. A
 copy into a base that is not final stays a slice (STN-50), and a class
 that is not final stays polymorphic.
 
+STN-217  Inherited constructors  [allows]
+A constructor inherited with `using Base::Base;` shall be checked as the
+constructor the compiler defines where it is used ([class.inhctor.init]):
+the base's constructor with the same arguments, then the derived class's
+own fields with their default member initializers. It is reported with its
+own verdict; a field it leaves uninitialized rejects it (STN-66), and the
+base's constructor is a callee. The arguments pass through unseen, so it
+shall be allowed only when the base bears no loans and every parameter of
+the base's constructor is a value that borrows nothing, by value or const&
+(`constructor inherited from B with parameter 'x' of type int &: only
+values, by value or const&`, `constructor inherited from B, which may hold
+loans`); a constructor inherited from a library class stays rejected.
+
 STN-170  Formatted output  [allows]
 std::format, std::print and std::println are trusted (STN-24, the built-in
 trust list) when the call has this form, and rejected otherwise with a

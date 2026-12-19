@@ -140,6 +140,34 @@ Reason Checker::ctorInits(const CXXConstructorDecl& ctor) {
       bases.insert(init->getBaseClass()->getCanonicalTypeUnqualified().getTypePtr());
       continue;
     }
+    // STN-217: an inherited constructor passes its own parameters on to the
+    // base's constructor ([class.inhctor.init]/1); the caller's arguments
+    // were checked at the call, with the same parameter types.
+    if (const auto* ih = dyn_cast<CXXInheritedCtorInitExpr>(e->IgnoreImplicit());
+        ih != nullptr && init->isBaseInitializer()) {
+      const CXXConstructorDecl* base = ih->getConstructor();
+      if (base->getASTContext().getSourceManager().isInSystemHeader(base->getLocation()))
+        return "constructor inherited from " + types_.typeName(QualType(init->getBaseClass(), 0)) +
+               ", a library class (STN-217)";
+      // The loan model sees no arguments here: only parameters through
+      // which the base's constructor can neither borrow nor write, of a base
+      // that bears no loans.
+      std::string baseName = types_.typeName(QualType(init->getBaseClass(), 0));
+      if (types_.borrows(QualType(init->getBaseClass(), 0)))
+        return "constructor inherited from " + baseName + ", which may hold loans (STN-217)";
+      for (const ParmVarDecl* prm : base->parameters()) {
+        QualType t = prm->getType();
+        bool ok = t->isReferenceType() ? t->getPointeeType().isConstQualified() && types_.isValueType(t.getNonReferenceType()) &&
+                                             !types_.borrows(t.getNonReferenceType())
+                                       : types_.isValueType(t) && !types_.borrows(t);
+        if (!ok)
+          return "constructor inherited from " + baseName + " with parameter '" + prm->getNameAsString() +
+                 "' of type " + types_.typeName(t) + ": only values, by value or const& (STN-217)";
+      }
+      if (auto r = recordUserCode(*base)) return r;
+      bases.insert(init->getBaseClass()->getCanonicalTypeUnqualified().getTypePtr());
+      continue;
+    }
     if (init->isBaseInitializer() || init->isDelegatingInitializer()) {
       const auto* ce = dyn_cast<CXXConstructExpr>(e->IgnoreImplicit());
       if (ce == nullptr) return std::string("unsupported base initializer");

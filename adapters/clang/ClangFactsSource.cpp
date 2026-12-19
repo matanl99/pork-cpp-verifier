@@ -918,6 +918,22 @@ class Visitor : public DynamicRecursiveASTVisitor {
     return true;
   }
 
+  // STN-217: a constructor inherited with `using Base::Base;` is implicit;
+  // the compiler declares it in the derived class where it is used and
+  // defines it there ([class.inhctor.init]). The visitor does not enter
+  // implicit code, so it is reached from the class.
+  bool VisitCXXRecordDecl(CXXRecordDecl* rd) override {
+    if (rd->isDependentContext() || !rd->hasDefinition() || rd->getDefinition() != rd) return true;
+    for (Decl* d : rd->decls())
+      if (auto* c = dyn_cast<CXXConstructorDecl>(d); c != nullptr && c->isImplicit() && c->isInheritingConstructor())
+        // One inherited from a library class (a std exception, STN-83) is
+        // checked at its call, as before.
+        if (const CXXConstructorDecl* base = c->getInheritedConstructor().getConstructor();
+            base != nullptr && !ctx_.getSourceManager().isInSystemHeader(base->getLocation()))
+          VisitFunctionDecl(c);
+    return true;
+  }
+
   bool VisitFunctionDecl(FunctionDecl* fd) override {
     // STN-214: the visitor does not enter implicit code; the operator==
     // that a defaulted operator<=> declares is reached from it.
@@ -940,7 +956,9 @@ class Visitor : public DynamicRecursiveASTVisitor {
     // written `bool operator==(const T&) const = default;` once used.
     const bool defaultedEquality =
         fd->isImplicit() && fd->isDefaulted() && fd->getOverloadedOperator() == OO_EqualEqual;
-    if (!fd->doesThisDeclarationHaveABody() || (fd->isImplicit() && !defaultedEquality)) return true;
+    const auto* ctor = dyn_cast<CXXConstructorDecl>(fd);
+    const bool inheriting = ctor != nullptr && ctor->isImplicit() && ctor->isInheritingConstructor();  // STN-217
+    if (!fd->doesThisDeclarationHaveABody() || (fd->isImplicit() && !defaultedEquality && !inheriting)) return true;
     if (fd->isTemplated()) return true;  // mönstret: bara instanserna rapporteras
     if (isContractHelper(*fd)) return true;  // kontraktens hjälpfunktioner
 
