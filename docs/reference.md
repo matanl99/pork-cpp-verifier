@@ -413,6 +413,18 @@ gives a new receipt with its next link, as does a change of a header it
 is tied to. A verdict of not-stone does not
 stop the build; a receipt that does not match its library does.
 
+With a generator that has several configurations in one build directory
+(`-G "Ninja Multi-Config"`, `cmake --build build --config Release`), each
+configuration's receipt lies next to its own library file
+(`Release/libclear.a.receipt`) and its report is `Release/app.pork.txt`.
+`compile_commands.json` holds the commands of every configuration, so the
+module gives Pork only those of the configuration built (a database in
+`build/pork/<config>/`): code under `#ifdef NDEBUG` is judged as that
+configuration compiles it, instead of not-stone for a function defined
+differently by two commands. An `OUTPUT` of `pork_analyse` should then
+name `$<CONFIG>`. Visual Studio and Xcode write no `compile_commands.json`,
+so Pork cannot run in their builds.
+
 A receipt says what the library does when its callers keep the rules at the
 call. The library cannot know that its callers are checked; a program that
 calls it without Pork, or from code that is not Stone, has no such promise.

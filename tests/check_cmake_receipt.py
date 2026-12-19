@@ -33,7 +33,12 @@ Small generated projects check further forms:
   - two libraries with receipts that link each other: no cycle in the
     build, a warning, and the app gets both receipts,
   - a link chosen through a property gives the receipt of the library it
-    names.
+    names,
+  - with Unix Makefiles the receipt and the report are written too,
+  - Ninja Multi-Config, Debug and Release in one build directory, with a
+    library function that is Stone only without NDEBUG: each configuration
+    has its own receipt (the SHA-256 of its own library file) and report,
+    judged with its own compile commands only.
 Exit 77 when cmake or ninja is missing.
 """
 import hashlib
@@ -256,6 +261,60 @@ def property_case(d, pork, cmake_dir):
     check(not (root / "b" / "libother.a").exists(), "property: libother.a built for the app")
 
 
+def makefiles_case(d, pork, cmake_dir):
+    # Make does not make the directory of a custom command's OUTPUT.
+    if shutil.which("make") is None:
+        return
+    root = d / "makefiles"
+    shutil.copytree(d / "app", root / "app")
+    shutil.copytree(d / "clear", root / "clear")
+    cpp = root / "clear" / "src" / "clear.cpp"  # without the static counter main() added
+    cpp.write_text(cpp.read_text().replace("  static int calls = 0;\n  calls = calls + 1;\n", ""))
+    p = sh(["cmake", "-S", "app", "-B", "b", "-G", "Unix Makefiles", "-DCMAKE_BUILD_TYPE=Release",
+            f"-DCMAKE_MODULE_PATH={cmake_dir}", f"-DPORK_EXECUTABLE={pork}", f"-DCLEAR_SOURCE_DIR={root / 'clear'}"],
+           root)
+    check(p.returncode == 0, f"makefiles: configure: {p.stdout}{p.stderr}")
+    p = sh(["cmake", "--build", "b", "--target", "app_pork", "-j4"], root)
+    check(p.returncode == 0, f"makefiles: build app_pork: {p.stdout}{p.stderr}")
+    v = verdict(report_of(root, "makefiles"), "separate") or ""
+    check(v.startswith("stone") and "receipt libclear.a" in v, f"makefiles: separate: {v!r}")
+
+
+def multi_config_case(d, pork, cmake_dir):
+    # Debug and Release in one build directory. Release (NDEBUG) counts the
+    # calls in a static variable, so its library function is not Stone:
+    # analysed with the other configuration's commands too, the two would
+    # share a verdict.
+    root = d / "multi"
+    shutil.copytree(d / "app", root / "app")
+    shutil.copytree(d / "clear", root / "clear")
+    (root / "clear" / "src" / "clear.cpp").write_text(
+        '#include "clear.hpp"\n\nnamespace clear {\n\nint clear_and_read(std::vector<int>& v, const int& keep) {\n'
+        "#ifdef NDEBUG\n  static int calls = 0;\n  calls = calls + 1;\n#endif\n  v.clear();\n  return keep;\n}\n\n"
+        "}  // namespace clear\n")
+    p = sh(["cmake", "-S", "app", "-B", "b", "-G", "Ninja Multi-Config", f"-DCMAKE_MODULE_PATH={cmake_dir}",
+            f"-DPORK_EXECUTABLE={pork}", f"-DCLEAR_SOURCE_DIR={root / 'clear'}"], root)
+    check(p.returncode == 0, f"multi: configure: {p.stdout}{p.stderr}")
+    expected = {"Debug": "stone", "Release": "not-stone: calls 'clear::clear_and_read', which the receipt of "
+                                             "libclear.a gives not-stone"}
+    for config, want in expected.items():
+        p = sh(["cmake", "--build", "b", "--config", config, "--target", "app_pork", "-j4"], root)
+        check(p.returncode == 0, f"multi {config}: build app_pork: {p.stdout}{p.stderr}")
+    for config, want in expected.items():
+        lib = root / "b" / "_deps" / "clear-build" / config / "libclear.a"
+        receipt = Path(str(lib) + ".receipt")
+        check(lib.exists() and receipt.exists(), f"multi {config}: no libclear.a or its receipt")
+        if lib.exists() and receipt.exists():
+            sha = hashlib.sha256(lib.read_bytes()).hexdigest()
+            check(f"\nlibrary libclear.a sha256 {sha}\n" in receipt.read_text(),
+                  f"multi {config}: the receipt is not for this configuration's library file")
+        report = report_of(root, f"multi {config}", f"b/{config}/app.pork.txt")
+        check("Processing file" not in report or "(2/" not in report,
+              f"multi {config}: a file analysed more than once: {report}")
+        v = verdict(report, "separate") or ""
+        check(v.startswith(want), f"multi {config}: separate: {v!r}")
+
+
 def main():
     if shutil.which("cmake") is None or shutil.which("ninja") is None:
         print("cmake_receipt: SKIP (no cmake or ninja)")
@@ -328,6 +387,8 @@ def main():
         late_case(d, pork, cmake_dir)
         cycle_case(d, pork, cmake_dir)
         property_case(d, pork, cmake_dir)
+        makefiles_case(d, pork, cmake_dir)
+        multi_config_case(d, pork, cmake_dir)
 
     for f in failures:
         print("FAIL " + f)

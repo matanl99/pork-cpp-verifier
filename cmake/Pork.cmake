@@ -28,6 +28,16 @@
 # that each receipt belongs to the library file next to it.
 #
 # PORK_EXECUTABLE: the pork binary (found on PATH if not set).
+#
+# With a generator with several configurations in one build directory
+# (Ninja Multi-Config), each configuration has its receipts next to its own
+# library files, its own report (default <target>.pork.txt in
+# <binary dir>/<config>/) and its own compile commands: compile_commands.json
+# holds every configuration's, and Pork is given only those of the
+# configuration built (a database in <build dir>/pork/<config>/), so that
+# code under #ifdef NDEBUG is judged as that configuration compiles it.
+# Visual Studio and Xcode write no compile_commands.json: Pork cannot be
+# run there.
 
 # Once per directory: the variable CMAKE_EXPORT_COMPILE_COMMANDS belongs to
 # the directory that includes the module (and those below it), so a sibling
@@ -41,6 +51,22 @@ find_program(PORK_EXECUTABLE pork)
 # set here would exist only in the first directory that includes the module.
 function(_pork_run out)
   set(${out} "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/PorkRun.cmake" PARENT_SCOPE)
+endfunction()
+
+# The compile database pork reads (-p), and the arguments of PorkRun.cmake
+# that write it: with several configurations, those of the configuration
+# built only.
+function(_pork_database dir_out defines_out)
+  get_property(multi GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+  if(multi)
+    set(dir "${CMAKE_BINARY_DIR}/pork/$<CONFIG>")
+    set(${defines_out} "-DDATABASE=${CMAKE_BINARY_DIR}/compile_commands.json" "-DDATABASE_OUT=${dir}"
+                       "-DCONFIG=$<CONFIG>" PARENT_SCOPE)
+  else()
+    set(dir "${CMAKE_BINARY_DIR}")
+    set(${defines_out} "" PARENT_SCOPE)
+  endif()
+  set(${dir_out} "${dir}" PARENT_SCOPE)
 endfunction()
 
 # The sources in the target's property prop (SOURCES, INTERFACE_SOURCES)
@@ -118,7 +144,8 @@ function(pork_receipt library)
   # the receipts of what the library links, found at the end of the
   # configuration (_pork_finish)
   list(APPEND args "$<TARGET_GENEX_EVAL:${library},$<TARGET_PROPERTY:${library},PORK_LINKED_RECEIPTS>>")
-  list(APPEND args ${PR_ARGS} -p "${CMAKE_BINARY_DIR}"
+  _pork_database(database database_defines)
+  list(APPEND args ${PR_ARGS} -p "${database}"
               "$<TARGET_GENEX_EVAL:${library},$<TARGET_PROPERTY:${library},PORK_SOURCES>>")
   list(JOIN args "|" joined)  # one argument; PorkRun.cmake splits it
   # The receipt is written again after each link of the library, after a
@@ -126,9 +153,11 @@ function(pork_receipt library)
   # links (a stamp: an OUTPUT cannot name the library file). The target
   # <library>_receipt writes it, also with ALL.
   set(stamp "${CMAKE_CURRENT_BINARY_DIR}/pork/${library}-$<CONFIG>.receipt.stamp")
+  # Ninja makes the directory of an OUTPUT, Make does not.
+  file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/pork")
   add_custom_command(OUTPUT "${stamp}"
     COMMAND "${CMAKE_COMMAND}" "-DPORK=${PORK_EXECUTABLE}" "-DOUTPUT=${receipt}.txt" "-DARGS=${joined}"
-            -P "${run}"
+            ${database_defines} -P "${run}"
     COMMAND "${CMAKE_COMMAND}" -E touch "${stamp}"
     DEPENDS ${library} ${headers} "${run}" "$<TARGET_GENEX_EVAL:${library},$<TARGET_PROPERTY:${library},PORK_LINKED_STAMPS>>"
     COMMENT "pork: receipt of ${library}"
@@ -145,8 +174,16 @@ function(pork_analyse target)
     message(WARNING "pork_analyse(${target}): no pork (set PORK_EXECUTABLE)")
     return()
   endif()
+  get_property(multi GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
   if(NOT PA_OUTPUT)
-    set(PA_OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${target}.pork.txt")
+    if(multi)
+      set(PA_OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/${target}.pork.txt")
+    else()
+      set(PA_OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${target}.pork.txt")
+    endif()
+  elseif(multi AND NOT PA_OUTPUT MATCHES "\\$<CONFIG>")
+    message(WARNING "pork_analyse(${target}): OUTPUT '${PA_OUTPUT}' does not name $<CONFIG>: "
+                    "each configuration writes the same report")
   endif()
   _pork_run(run)
   set_target_properties(${target} PROPERTIES EXPORT_COMPILE_COMMANDS ON)
@@ -154,12 +191,13 @@ function(pork_analyse target)
   if(PA_SILVER)
     list(APPEND args --silver)
   endif()
-  list(APPEND args ${PA_ARGS} -p "${CMAKE_BINARY_DIR}"
+  _pork_database(database database_defines)
+  list(APPEND args ${PA_ARGS} -p "${database}"
               "$<TARGET_GENEX_EVAL:${target},$<TARGET_PROPERTY:${target},PORK_SOURCES>>")
   list(JOIN args "|" joined)
   add_custom_target(${target}_pork
     COMMAND "${CMAKE_COMMAND}" "-DPORK=${PORK_EXECUTABLE}" "-DOUTPUT=${PA_OUTPUT}" "-DARGS=${joined}"
-            -P "${run}"
+            ${database_defines} -P "${run}"
     DEPENDS "$<TARGET_GENEX_EVAL:${target},$<TARGET_PROPERTY:${target},PORK_LINKED_STAMPS>>"
     COMMENT "pork: ${target} -> ${PA_OUTPUT}"
     VERBATIM)
