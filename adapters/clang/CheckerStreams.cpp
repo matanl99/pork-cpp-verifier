@@ -748,18 +748,17 @@ std::optional<bool> Checker::streamMember(const CXXMethodDecl& md, const std::st
   if (n == "good" || n == "fail" || n == "bad" || n == "eof" || n == "operator!") return false;
   bool file = kind == "std::ofstream" || kind == "std::ifstream" || kind == "std::fstream";
   if (file && n == "is_open") return false;
-  // STN-171 del 3: sökning och läge i en ström åt båda hållen (riktningen
-  // följs av streamDirections).
+  // STN-171 part 3: seeking in a stream of both directions (the direction
+  // is followed by streamDirections).
   bool both = kind == "std::fstream" || kind == "std::stringstream" || kind == "std::iostream&";
-  if (both && (n == "seekg" || n == "seekp" || n == "clear")) return true;
+  if (both && (n == "seekg" || n == "seekp")) return true;
   // STN-231: clear() sets the state flags of any local stream ([iostate.flags]).
   if (n == "clear") return true;
-  bool string = kind == "std::ostringstream" || kind == "std::stringstream";
-  if (string && n == "str" && md.getNumParams() == 0) return false;
-  // STN-230: str(value) replaces the buffer of a string stream (it changes
-  // the stream, not its state flags); view() is a std::string_view of the
-  // buffer, which the loan model makes borrow the stream ([stringbuf.members]).
-  bool anyString = string || kind == "std::istringstream";
+  // STN-170, STN-230: str() is a copy of the buffer of any string stream;
+  // str(value) replaces the buffer (it changes the stream, not its state
+  // flags); view() is a std::string_view of the buffer, which the loan
+  // model makes borrow the stream ([stringbuf.members]).
+  bool anyString = kind == "std::ostringstream" || kind == "std::stringstream" || kind == "std::istringstream";
   if (anyString && n == "str" && md.getNumParams() == 0) return false;
   if (anyString && n == "str" && md.getNumParams() == 1) return true;
   if (anyString && n == "view" && md.getNumParams() == 0) return false;
