@@ -86,11 +86,10 @@ bool Translator::isArrayPosition(const Expr* e) const {
                                                    : b->getOpcode() == BO_Add && isArrayPosition(b->getRHS());
   if (const auto* c = dyn_cast<CallExpr>(e); c != nullptr && c->getDirectCallee() != nullptr &&
                                              (c->getDirectCallee()->getQualifiedNameAsString() == "std::transform" ||
-                                              c->getDirectCallee()->getQualifiedNameAsString() == "std::partial_sum")) {
+                                              prefixSum(*c))) {
     const unsigned a0 = policyFirst(*c) ? 1 : 0;  // SLV-112: d_first + (last - first)
     const unsigned n = c->getNumArgs();
-    if (c->getDirectCallee()->getQualifiedNameAsString() == "std::partial_sum")
-      return n == 3 && isArrayPosition(c->getArg(2));
+    if (prefixSum(*c)) return isArrayPosition(c->getArg(2));
     return (n == a0 + 4 || n == a0 + 5) && isArrayPosition(c->getArg(n - 2));
   }
   if (const auto* c = dyn_cast<CallExpr>(e); c != nullptr && c->getNumArgs() >= 1 && c->getNumArgs() <= 2) {
@@ -142,11 +141,11 @@ std::optional<std::expected<Translator::ArrayPos, std::string>> Translator::arra
   // which its precondition keeps in [0, N].
   if (const auto* c = dyn_cast<CallExpr>(e); c != nullptr && c->getDirectCallee() != nullptr &&
                                              (c->getDirectCallee()->getQualifiedNameAsString() == "std::transform" ||
-                                              c->getDirectCallee()->getQualifiedNameAsString() == "std::partial_sum")) {
-    const bool partial = c->getDirectCallee()->getQualifiedNameAsString() == "std::partial_sum";
+                                              prefixSum(*c))) {
+    const bool partial = prefixSum(*c);
     const unsigned a0 = policyFirst(*c) ? 1 : 0;
-    const unsigned n = c->getNumArgs();  // d_first is the one before op, or the last
-    if (partial ? n != 3 : n != a0 + 4 && n != a0 + 5) return std::nullopt;
+    const unsigned n = c->getNumArgs();  // d_first is the one before op, or the third
+    if (!partial && n != a0 + 4 && n != a0 + 5) return std::nullopt;
     auto d = arrayPosition(c->getArg(partial ? 2 : n - 2));
     if (!d || !*d) return d;
     auto t = transformLoop(*c, true);
@@ -233,7 +232,7 @@ std::optional<Text> Translator::arrayIterLocal(const VarDecl& vd) {
   const auto* call = dyn_cast<CallExpr>(peelPosition(vd.getInit()));
   const bool transformed = call != nullptr && call->getDirectCallee() != nullptr &&
                            (call->getDirectCallee()->getQualifiedNameAsString() == "std::transform" ||
-                            call->getDirectCallee()->getQualifiedNameAsString() == "std::partial_sum") &&
+                            prefixSum(*call)) &&
                            vd.getType()->isPointerType() && isArrayPosition(vd.getInit());
   if (!isStdIteratorPointer(vd.getType()) && !transformed) return std::nullopt;
   auto p = arrayPosition(vd.getInit());

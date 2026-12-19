@@ -2796,3 +2796,23 @@ fixed order: a target that captures by reference is not translated there.
 A std::function parameter or one given to a function of the program stays
 a dispatching call (SLV-34).
 
+
+SLV-175  std::inclusive_scan and std::exclusive_scan
+`std::inclusive_scan(first, last, d_first)` and `std::exclusive_scan(first,
+last, d_first, init)` over the containers and positions of std::partial_sum
+(SLV-112), with elements, destination and init of one integer type of at
+least the rank of int, shall be translated as [inclusive.scan] and
+[exclusive.scan] give them with std::plus: output K is the sum of the
+elements up to K (inclusive) or of init and the elements before K
+(exclusive). The terms of each output may be grouped in any way, in their
+order (GENERALIZED_NONCOMMUTATIVE_SUM, [numerics.defns]), so for a signed
+type every sum of consecutive terms is checked to fit (`arithmetic
+overflow in 'std::inclusive_scan': a grouping of the terms the standard
+allows ([numerics.defns]) overflows`); the value is then the one of adding
+from the left. The last element of exclusive_scan is in no output and is
+not added. The preconditions are checked as for std::partial_sum: the
+destination holds [first, last), and d_first is first or the ranges do not
+overlap. The result, d_first + (last - first), is a position as for
+std::transform. Other element types (floating, where the grouping changes
+the value), another operation, a policy or an init of another type are not
+translated.

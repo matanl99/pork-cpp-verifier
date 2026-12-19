@@ -427,6 +427,10 @@ free is_permutation : reads interval(0,1)
 # [partial.sum] p1, [adjacent.difference] p1: "result may be equal to first",
 # no other position in [first, last).
 free partial_sum adjacent_difference : default interval(0,1) sameAs(0,2)
+# [inclusive.scan], [exclusive.scan]: "result may be equal to first", no
+# other position in [first, last); "Returns: The end of the resulting range
+# beginning at result". Only the forms without a policy.
+free std::inclusive_scan(iterator,iterator,iterator,...) std::exclusive_scan(iterator,iterator,iterator,...) : default interval(0,1) sameAs(0,2) resultIn(2)
 # [alg.remove], [alg.unique]: "Returns: The end of the resulting range", a
 # position in [first, last]. The size of the container does not change
 # (STN-85, erase-remove).

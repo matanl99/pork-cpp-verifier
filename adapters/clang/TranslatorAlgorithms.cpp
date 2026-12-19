@@ -759,10 +759,14 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::transfor
   const std::string n = fd->getQualifiedNameAsString();
   // SLV-112: std::partial_sum(first, last, d_first) shares the ranges, the
   // destination and the result of std::transform; only the loop differs.
-  const bool partial = n == "std::partial_sum";
+  // SLV-175: std::inclusive_scan(first, last, d_first) and
+  // std::exclusive_scan(first, last, d_first, init) too, with std::plus.
+  const bool inclusive = n == "std::inclusive_scan", exclusive = n == "std::exclusive_scan";
+  const bool partial = n == "std::partial_sum" || inclusive || exclusive;
   if (n != "std::transform" && !partial) return std::nullopt;
   const unsigned a0 = policyFirst(c) ? 1 : 0;
-  if (partial && (a0 != 0 || c.getNumArgs() != 3)) return fail(n + " with these arguments (not translated yet)");
+  if (partial && (a0 != 0 || c.getNumArgs() != (exclusive ? 4u : 3u)))
+    return fail(n + " with these arguments (not translated yet)");
   // The binary form (first1, last1, first2, d_first, op) has one argument
   // more: the second input, read as far as the first range reaches.
   if (!partial && c.getNumArgs() != a0 + 4 && c.getNumArgs() != a0 + 5)
@@ -826,6 +830,65 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::transfor
       return fail(n + " over non-scalar elements (not translated yet)");
     std::string k = std::to_string(loops_);
     std::string dd = "pork_ad" + k, i = "pork_ai" + k, acc = "pork_acc" + k;
+    const std::string room = "__CPROVER_assert(" + dd + " <= " + dsize + " && " + r.l + " - " + r.f + " <= " + dsize +
+                             " - " + dd + ", " + quoted("precondition of '" + n + "': the destination holds [first, last)") +
+                             "); ";
+    const std::string overlapCheck =
+        dobj == r.o ? "__CPROVER_assert(" + dd + " == " + r.f + " || " + dd + " + (" + r.l + " - " + r.f + ") <= " + r.f +
+                          " || " + r.l + " <= " + dd + ", " +
+                          quoted("precondition of '" + n + "': d_first is first or the ranges do not overlap") + "); "
+                    : "";
+    const std::string at_dest = dobj + ddata + "[" + dd + " + (" + i + " - " + r.f + ")]";
+    if (inclusive || exclusive) {
+      // SLV-175: GENERALIZED_NONCOMMUTATIVE_SUM ([numerics.defns]) lets the
+      // terms of each output be grouped in any way, in their order: every
+      // sum it may compute is a sum of consecutive terms. Integers of int's
+      // rank or above, whose + has no promotion. For a signed type each
+      // such sum, P[k] - P[j] with P the prefix sums from P[0] = 0, is
+      // checked to fit: P[k] fits, and so do P[k] - min and P[k] - max over
+      // the earlier prefixes. The value is then the one of adding from the
+      // left. exclusive_scan: init, of the elements' type, is the first term,
+      // and the last element is in no output.
+      if (!at->isIntegerType() || at->isBooleanType() || at->isAnyCharacterType() || at->isEnumeralType() ||
+          ctx_.getTypeSize(at) < ctx_.getTypeSize(ctx_.IntTy))
+        return fail(n + " over elements that are not integers of at least the rank of int (not translated yet)");
+      if (dt != at) return fail(n + " into elements of another type (not translated yet)");
+      std::string init;
+      if (exclusive) {
+        if (fd->getParamDecl(3)->getType().getNonReferenceType().getCanonicalType().getUnqualifiedType() != at)
+          return fail(n + " with an init of another type than the elements (not translated yet)");
+        TRY(iv, expr(c.getArg(3)));
+        init = iv;
+      }
+      const bool sign = at->isSignedIntegerType();
+      TRY(act, cType(at));
+      const unsigned width = static_cast<unsigned>(ctx_.getTypeSize(at));
+      const std::string suffix =
+          width > ctx_.getTypeSize(ctx_.IntTy) ? (at->isSpecificBuiltinType(BuiltinType::LongLong) ? "LL" : "L") : "";
+      const std::string max =
+          "((" + act + ")" + llvm::toString(llvm::APInt::getSignedMaxValue(width), 10, true) + suffix + ")";
+      const std::string min = "(-" + max + " - 1)";
+      const std::string msg = quoted("arithmetic overflow in '" + n +
+                                     "': a grouping of the terms the standard allows ([numerics.defns]) overflows");
+      std::string lo = "pork_ap" + k, hi = "pork_ag" + k, v = "pork_av" + k;
+      // acc = acc + x, with the sums of consecutive terms that end at x
+      auto term = [&](const std::string& x) {
+        if (!sign) return acc + " = " + acc + " + " + x + "; ";
+        std::string fits = "(" + x + " > 0 ? " + acc + " <= " + max + " - " + x + " : " + acc + " >= " + min + " - " + x + ")";
+        return "__CPROVER_assert(" + fits + ", " + msg + "); " + acc + " = " + fits + " ? " + acc + " + " + x + " : " + acc +
+               "; __CPROVER_assert((" + lo + " >= 0 || " + acc + " <= " + max + " + " + lo + ") && (" + hi + " <= 0 || " +
+               acc + " >= " + min + " + " + hi + "), " + msg + "); if (" + acc + " < " + lo + ") " + lo + " = " + acc +
+               "; if (" + acc + " > " + hi + ") " + hi + " = " + acc + "; ";
+      };
+      std::string head = "({ " + rangeHead(r, n) + "unsigned long " + dd + " = " + dindex + "; " + room + overlapCheck +
+                         act + " " + acc + " = 0; " + act + " " + lo + " = 0; " + act + " " + hi + " = 0; " +
+                         (exclusive ? term(init) : std::string()) + "for (unsigned long " + i + " = " + r.f + "; " +
+                         inRange(r, i) + " && " + dd + " + (" + i + " - " + r.f + ") < " + dsize + "; ++" + i + ") { " +
+                         act + " " + v + " = " + r.o + r.data + "[" + i + "]; ";
+      std::string body = inclusive ? term(v) + at_dest + " = " + acc + "; "
+                                   : at_dest + " = " + acc + "; if (" + i + " + 1 < " + r.l + ") { " + term(v) + "} ";
+      return Iter{dcont, head + body + "} " + dd + " + (" + r.l + " - " + r.f + "); })"};
+    }
     QualType st = arithmeticCommon(at, at);
     TRY(act, cType(at));
     TRY(sct, cType(st));
@@ -1025,6 +1088,14 @@ bool Translator::policyFirst(const CallExpr& c) {
   const CXXRecordDecl* rd = fd->getParamDecl(0)->getType().getNonReferenceType()->getAsCXXRecordDecl();
   return rd != nullptr && rd->getQualifiedNameAsString().find("execution::") != std::string::npos &&
          rd->getName().ends_with("_policy");
+}
+
+bool Translator::prefixSum(const CallExpr& c) {
+  const FunctionDecl* fd = c.getDirectCallee();
+  if (fd == nullptr || policyFirst(c)) return false;
+  std::string n = fd->getQualifiedNameAsString();
+  return ((n == "std::partial_sum" || n == "std::inclusive_scan") && c.getNumArgs() == 3) ||
+         (n == "std::exclusive_scan" && c.getNumArgs() == 4);
 }
 
 // The value of e is not used: a statement of its own, or cast to void.

@@ -481,6 +481,8 @@ std::reduce
 std::inner_product
 std::transform_reduce
 std::partial_sum
+std::inclusive_scan
+std::exclusive_scan
 std::adjacent_difference
 std::is_permutation
 std::next_permutation

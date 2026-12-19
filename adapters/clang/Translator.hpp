@@ -644,6 +644,10 @@ class Translator {
   std::optional<Text> transformReduceCall(const CallExpr& c);  // SLV-171
   std::optional<bool> orderObject(const Expr* e) const;
   static bool policyFirst(const CallExpr& c);
+  // SLV-112, SLV-175: std::partial_sum(first, last, d_first),
+  // std::inclusive_scan(first, last, d_first) or std::exclusive_scan(first,
+  // last, d_first, init): a prefix sum whose result is d_first + N.
+  static bool prefixSum(const CallExpr& c);
   bool resultUnused(const Expr& e);
   std::optional<Text> algoCall(const CallExpr& c);
   std::optional<std::expected<Iter, std::string>> extremeLoop(const CallExpr& c);
