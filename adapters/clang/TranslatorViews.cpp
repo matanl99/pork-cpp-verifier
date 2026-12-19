@@ -523,6 +523,34 @@ Text Translator::priorityQueueCall(const CallExpr& c, const CXXMethodDecl& md, c
     return "({ " + nonEmpty + "; " + o + ".data[" + h + "__best(&" + o + ")] = " + o + ".data[" + o + ".size - 1]; " + o +
            ".size = " + o + ".size - 1; (void)0; })";
   std::string x;
+  // SLV-183, [priqueue.members]: push_range(rg) appends rg to the
+  // container and restores the heap: in the model (unordered, top is the
+  // best element) every element of rg is pushed. rg is a sequence, a
+  // std::array or a span, another object.
+  if (member == "push_range" && nargs == 1) {
+    const Expr* rg = c.getArg(first)->IgnoreImplicit();
+    if (!isPath(rg)) return fail(q + "::push_range of a temporary (not translated yet)");
+    QualType rt = rg->getType().getNonReferenceType().getUnqualifiedType();
+    TRY(cr, expr(rg));
+    TRY(st, cType(rt));
+    std::string k = std::to_string(++loops_), s = "pork_ps" + k, i = "pork_pi" + k, n, data = s + "->data";
+    if (const auto* rs = sequenceSpec(rt); rs != nullptr && convertible(optionalValue(*rs), vt)) {
+      n = s + "->size";
+    } else if (const ConstantArrayType* at = ownedArray(rt); at != nullptr && convertible(at->getElementType(), vt)) {
+      n = std::to_string(at->getSize().getZExtValue()) + "ul";
+      data = s + "->v";
+    } else if (const auto* sp = silverSpanSpec(rt); sp != nullptr && convertible(spanElement(*sp), vt)) {
+      n = s + "->size";
+    } else {
+      return fail(q + "::push_range from this range (not translated yet)");
+    }
+    TRY(et, cType(vt));
+    return "({ const " + st + " *" + s + " = &" + cr + "; PORK_LIMIT(" + o + ".size + " + n + " <= " + bound() +
+           ", " + quoted(vectorGrowMessage(q)) + "); if (" + o + ".size + " + n + " <= " + bound() +
+           ") { for (unsigned long " + i + " = 0; " + i + " < " + n + "; ++" + i + ") " + o + ".data[" + o +
+           ".size + " + i + "] = (" + et + ")" + data + "[" + i + "]; " + o + ".size = " + o + ".size + " + n +
+           "; } (void)0; })";
+  }
   if (member == "push" && nargs == 1) {
     TRY(v, optionalPayload(c.getArg(first), vt));
     x = v;
@@ -580,6 +608,12 @@ Text Translator::adaptorCall(const CallExpr& c, const CXXMethodDecl& md, const E
            "]; " + o + ".size = " + o + ".size - 1; } })";
   }
   QualType vt = optionalValue(*seq);
+  // SLV-183, [stack.mod], [queue.mod]: push_range(rg) is the container's
+  // append_range(rg).
+  if (member == "push_range" && nargs == 1) {
+    TRY(ins, rangeInsert(o, *seq, q, member, o + ".size", c.getArg(first), nullptr));
+    return "((void)" + ins + ")";
+  }
   if ((member == "push" && nargs == 1) ||
       (member == "emplace" && nargs == 1 &&
        ctx_.hasSameType(c.getArg(first)->getType().getNonReferenceType().getUnqualifiedType().getCanonicalType(),
@@ -716,6 +750,15 @@ Text Translator::vectorCall(const CallExpr& c, const CXXMethodDecl& md, const Ex
   if (member == "assign" && nargs == 2 && !c.getArg(first)->getType()->isIntegerType() && path) {
     TRY(ins, rangeInsert(o, spec, seq, member, "0ul", c.getArg(first), c.getArg(first + 1)));
     return "(" + o + ".size = 0, (void)" + ins + ")";
+  }
+  // SLV-183, [sequence.reqmts]: append_range(rg) inserts rg at end(),
+  // prepend_range(rg) at begin(), assign_range(rg) replaces the elements.
+  if ((member == "append_range" || member == "prepend_range" || member == "assign_range") && nargs == 1) {
+    if (member == "prepend_range" && seq == "std::vector") return fail(seq + "::prepend_range does not exist");
+    TRY(ins, rangeInsert(o, spec, seq, member, member == "prepend_range" ? "0ul" : o + ".size", c.getArg(first),
+                         nullptr));
+    if (member == "assign_range") return "(" + o + ".size = 0, (void)" + ins + ")";
+    return "((void)" + ins + ")";
   }
   // resize(n) och resize(n, x).
   if (member == "resize" && (nargs == 1 || nargs == 2)) {

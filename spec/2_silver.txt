@@ -3001,3 +3001,15 @@ bucket count in a variable that every non-const member call makes any such
 value again; any other container gives a new value at every read. A
 property of a particular hash or growth policy (`bucket_count()` unchanged
 by an insert) is not proved.
+
+SLV-183  Range members of sequences and container adaptors  [allows]
+append_range(rg), prepend_range(rg) and assign_range(rg) of std::vector,
+std::deque, std::list and std::basic_string (prepend_range not on a
+vector), and push_range(rg) of std::stack, std::queue and
+std::priority_queue, shall be translated when rg is a whole sequence, a
+std::array or a span, another object than the container
+([sequence.reqmts]: rg shall not overlap it): append_range and push_range
+insert rg's elements in order at the end (a priority queue keeps its best
+element on top), prepend_range at the beginning, and assign_range
+replaces the elements with them. The size limit of the model applies as
+for insert. Any other range (a view, a temporary) is not translated.

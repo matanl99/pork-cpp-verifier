@@ -452,6 +452,32 @@ std::expected<std::string, std::string> Translator::rangeInsert(const std::strin
     to = jx->index;
     range = "__CPROVER_assert(" + l + " <= " + x + " && " + x + " <= " + src + "->size, " +
             quoted("precondition of '" + seq + "::" + member + "': [i, j) is a valid range") + "); ";
+  } else if (!isList(first) && isPath(first->IgnoreImplicit())) {
+    // SLV-183: a whole range rg (insert_range, append_range,
+    // prepend_range, assign_range, push_range): a sequence, a std::array or
+    // a span, another object than o ([sequence.reqmts]: rg shall not
+    // overlap the container).
+    const Expr* rg = first->IgnoreImplicit();
+    QualType rt = rg->getType().getNonReferenceType().getUnqualifiedType();
+    TRY(cr, expr(rg));
+    if (cr == o) return fail(seq + "::" + member + " of the container itself");
+    TRY(st, cType(rt));
+    decl = "const " + st + " *" + src + " = &" + cr + "; ";
+    from = "0ul";
+    if (const auto* rs = sequenceSpec(rt)) {
+      if (!convertible(optionalValue(*rs), optionalValue(spec))) return fail(seq + "::" + member + " from another element type");
+      to = src + "->size";
+    } else if (const ConstantArrayType* at = ownedArray(rt)) {
+      if (!convertible(at->getElementType(), optionalValue(spec))) return fail(seq + "::" + member + " from another element type");
+      to = std::to_string(at->getSize().getZExtValue()) + "ul";
+      data = src + "->v";
+      size = to;
+    } else if (const auto* sp = silverSpanSpec(rt)) {
+      if (!convertible(spanElement(*sp), optionalValue(spec))) return fail(seq + "::" + member + " from another element type");
+      to = src + "->size";
+    } else {
+      return fail(seq + "::" + member + " from this range (not translated yet)");
+    }
   } else {
     const Expr* a = first->IgnoreImplicit();
     if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(a)) a = m->getSubExpr()->IgnoreImplicit();
