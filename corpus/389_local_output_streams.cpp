@@ -103,16 +103,16 @@ void captured() {
   f();
 }
 
-// rules: STN-170
-// expect: not-stone: calls 'view' on output stream 's' (STN-170: only <<, put, close, flush, is_open, the state queries and str)
+// rules: STN-170, STN-230
+// expect: stone: assuming
 std::size_t viewed() {
   std::ostringstream s;
   s << 12;
   return s.view().size();
 }
 
-// rules: STN-170
-// expect: not-stone: calls 'str' on output stream 's' (STN-170: only <<, put, close, flush, is_open, the state queries and str)
+// rules: STN-170, STN-230
+// expect: stone: assuming
 void replaced() {
   std::ostringstream s;
   s.str("abc");

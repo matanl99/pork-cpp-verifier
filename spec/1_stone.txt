@@ -4515,7 +4515,7 @@ The arguments of these members, and of the members STN-171 allows on a
 stream (`seekg(n)`, `clear(s)`), are read as any expression; a position
 is the integer that std's std::fpos is made of. Every
 other use is rejected with a reason that names STN-170: other members
-(`view`, `rdbuf`, `imbue`, `seekp`, `swap`, `str(s)`), a reference or
+(`rdbuf`, `imbue`, `seekp`, `swap`; `str(s)` and `view()` as STN-230 allows), a reference or
 pointer to it, a capture, a return. The stream holds nothing of the
 program's data (the path is read when it is opened) and its virtual
 functions are std's, so a call on it reaches no other place. A
@@ -5100,3 +5100,18 @@ everything. Any other use, a parameter of an own function among them, is
 rejected as before (`unsupported cast: ArrayToPointerDecay`). Silver does
 not translate these string types yet (`type std::basic_string<wchar_t>
 (trusted type) is not supported yet`).
+
+STN-230  The buffer of a local string stream  [allows]
+On a local std::ostringstream, std::istringstream or std::stringstream
+(STN-170, STN-171) further allowed are `str()` (also of a
+std::istringstream: a std::string that is a copy of the text), `str(s)`
+with one argument, as a change of the stream and only as a whole
+expression statement (the buffer gets a copy of s, or s moved in; the
+stream keeps no loan of s, [stringbuf.members], and its state flags are
+not reset), and `view()`, as a read: a std::string_view of the buffer,
+which borrows the stream (STN-62). A change of the stream (`<<`, `>>`,
+std::getline, `str(s)`, `clear`, a seek) while the view is used later is
+rejected (`changes 's' while 'v' borrows 's[*]'`), and so is a view that
+outlives the stream (`returns a loan of 's[*]'`); a change after the view's
+last use is allowed. The other overloads and members stay rejected.
+Silver does not translate str(s) or view() yet.

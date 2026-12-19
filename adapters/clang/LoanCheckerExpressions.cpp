@@ -718,6 +718,11 @@ std::vector<LoanChecker::Operand> LoanChecker::operands(const CallExpr* c, const
 bool LoanChecker::localStreamCall(const Expr* e) {
   const auto* c = dyn_cast<CallExpr>(e);
   const FunctionDecl* fd = c != nullptr ? c->getDirectCallee() : nullptr;
+  // STN-230: str(value) on a local string stream copies (or moves) the
+  // string into the buffer ([stringbuf.members]).
+  if (const auto* mc = dyn_cast_or_null<CXXMemberCallExpr>(c);
+      mc != nullptr && fd != nullptr && inSystem(*fd) && fd->getNameAsString() == "str" && mc->getNumArgs() == 1)
+    return !localAnyStream(mc->getImplicitObjectArgument()).empty();
   if (fd == nullptr || c->getNumArgs() < 2 || !inSystem(*fd)) return false;
   const auto* oc = dyn_cast<CXXOperatorCallExpr>(c);
   bool step = oc != nullptr && (oc->getOperator() == OO_LessLess || oc->getOperator() == OO_GreaterGreater);

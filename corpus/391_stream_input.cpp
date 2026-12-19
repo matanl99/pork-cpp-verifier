@@ -152,8 +152,8 @@ int single_char(std::istream& in) {
   return in.get();
 }
 
-// rules: STN-171
-// expect: not-stone: calls 'str' on input stream 's' (STN-171: only >>, std::getline, close, is_open and the state queries)
+// rules: STN-171, STN-230
+// expect: stone: assuming
 std::string rest(const std::string& text) {
   std::istringstream s(text);
   return s.str();
@@ -262,8 +262,8 @@ void copy_between(const int n) {
   std::cout << b.rdbuf();
 }
 
-// rules: STN-171
-// expect: not-stone: calls 'view' on output stream 's'
+// rules: STN-171, STN-230
+// expect: stone: assuming
 std::size_t viewed(const int n) {
   std::stringstream s;
   s << n;

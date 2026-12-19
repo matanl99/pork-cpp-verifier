@@ -198,7 +198,9 @@ Reason Checker::expr(const Expr* e) {
         bool out = !localStream(object).empty();
         if (!changes)
           return "calls '" + md->getNameAsString() + "' on " + (out ? "output" : "input") + " stream '" + name +
-                 (out ? "' (STN-170: only <<, put, close, flush, is_open, the state queries and str)"
+                 (out ? "' (STN-170: only <<, put, close, flush, is_open, the state queries, str and view)"
+                  : kind == "std::istringstream"
+                      ? "' (STN-171: only >>, std::getline, close, is_open, the state queries, str and view)"
                       : "' (STN-171: only >>, std::getline, close, is_open and the state queries)");
         if (*changes && !effectHere)
           return "side effect inside expression: '" + md->getNameAsString() + "' changes " + (out ? "output" : "input") +

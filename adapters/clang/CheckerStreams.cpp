@@ -742,6 +742,13 @@ std::optional<bool> Checker::streamMember(const CXXMethodDecl& md, const std::st
   if (both && (n == "seekg" || n == "seekp" || n == "clear")) return true;
   bool string = kind == "std::ostringstream" || kind == "std::stringstream";
   if (string && n == "str" && md.getNumParams() == 0) return false;
+  // STN-230: str(value) replaces the buffer of a string stream (it changes
+  // the stream, not its state flags); view() is a std::string_view of the
+  // buffer, which the loan model makes borrow the stream ([stringbuf.members]).
+  bool anyString = string || kind == "std::istringstream";
+  if (anyString && n == "str" && md.getNumParams() == 0) return false;
+  if (anyString && n == "str" && md.getNumParams() == 1) return true;
+  if (anyString && n == "view" && md.getNumParams() == 0) return false;
   bool out = kind.find("std::o") == 0 || kind == "std::stringstream" || kind == "std::fstream" || kind == "std::iostream&";
   if (((n == "flush" || n == "put") && out) || (file && n == "close")) return true;
   return std::nullopt;
