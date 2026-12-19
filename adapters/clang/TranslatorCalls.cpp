@@ -583,6 +583,10 @@ Text Translator::call(const CallExpr& c) {
   if (auto r = toCharsCall(c, *callee)) return *r;
   if (auto r = formatCall(c, *callee)) return *r;
   if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(&c); oc != nullptr && oc->getOperator() == OO_Call) {
+    // STN-218: the closure as an explicit object parameter has no C form yet.
+    if (const auto* md = dyn_cast<CXXMethodDecl>(callee);
+        md != nullptr && md->getParent()->isLambda() && md->isExplicitObjectMemberFunction())
+      return fail("lambda with an explicit object parameter");
     const auto* dr = dyn_cast<DeclRefExpr>(oc->getArg(0)->IgnoreParenImpCasts());
     const auto* var = dr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
     // STN-147: [...] { ... }(args): fångsterna med värdena nu.

@@ -628,27 +628,37 @@ Reason Checker::expr(const Expr* e) {
   // the Stone verdict; it does not hold, which Bronze reports.
   if (flowRequirement(e) != nullptr) return {};
   if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(e); oc != nullptr && oc->getOperator() == OO_Call) {
-    if (const VarDecl* f = lambdaVar(oc->getArg(0))) {
+    // STN-218: with an explicit object parameter the closure is that
+    // parameter's argument, a copy for `this auto self`: the object is
+    // the closure copied.
+    const Expr* object = oc->getArg(0);
+    const auto* callOp = dyn_cast_or_null<CXXMethodDecl>(oc->getDirectCallee());
+    const bool explicitSelf = callOp != nullptr && callOp->isExplicitObjectMemberFunction();
+    if (const auto* ce = dyn_cast<CXXConstructExpr>(object->IgnoreImplicit());
+        explicitSelf && ce != nullptr && ce->getNumArgs() == 1 && ce->getConstructor()->isCopyOrMoveConstructor())
+      object = ce->getArg(0);
+    if (const VarDecl* f = lambdaVar(object)) {
       // STN-202: a std::function that borrows calls the lambda it holds.
       const auto* op = functionLocals_.contains(f) ? lambdas_.at(f)->getCallOperator()
                                                    : dyn_cast_or_null<CXXMethodDecl>(oc->getDirectCallee());
       if (op == nullptr) return "indirect lambda call";
       std::vector<const Expr*> rest = argList(oc->arguments());
       rest.erase(rest.begin());
+      if (explicitSelf) markRead(object);
       return lambdaCall(*op, *lambdas_.at(f), rest, effectHere, "lambda '" + f->getNameAsString() + "'");
     }
     // a call through an object of value closure type (a parameter
     // of a function template, a returned lambda kept in a local): the body
     // as for a local lambda; the object is read.
-    if (const CXXRecordDecl* rd = oc->getArg(0)->getType().getNonReferenceType()->getAsCXXRecordDecl();
-        rd != nullptr && rd->isLambda() && immediateLambda(oc->getArg(0)) == nullptr &&
+    if (const CXXRecordDecl* rd = object->getType().getNonReferenceType()->getAsCXXRecordDecl();
+        rd != nullptr && rd->isLambda() && immediateLambda(object) == nullptr &&
         (types_.valueClosure(*rd) || types_.borrowingClosure(*rd))) {
       const auto* op = dyn_cast_or_null<CXXMethodDecl>(oc->getDirectCallee());
       if (op == nullptr) return "indirect lambda call";
-      markRead(oc->getArg(0));
+      markRead(object);
       if (types_.valueClosure(*rd)) {
-        if (auto r = expr(oc->getArg(0))) return r;
-      } else if (const auto* dr = dyn_cast<DeclRefExpr>(oc->getArg(0)->IgnoreParenImpCasts());
+        if (auto r = expr(object)) return r;
+      } else if (const auto* dr = dyn_cast<DeclRefExpr>(object->IgnoreParenImpCasts());
                  dr == nullptr || !isa<ParmVarDecl>(dr->getDecl())) {
         return std::string("call of a lambda that captures by reference, other than through a parameter");
       }
@@ -657,7 +667,8 @@ Reason Checker::expr(const Expr* e) {
       std::vector<const Expr*> rest = argList(oc->arguments());
       rest.erase(rest.begin());
       std::vector<Use> uses;
-      for (unsigned i = 0; i < rest.size(); ++i) uses.push_back({rest[i], paramMode(*op, i)});
+      const unsigned shift = op->isExplicitObjectMemberFunction() ? 1 : 0;  // STN-218: self
+      for (unsigned i = 0; i < rest.size(); ++i) uses.push_back({rest[i], paramMode(*op, i + shift)});
       for (const Use& u : uses) {
         if (u.mode == Mode::mutRef) markWrite(u.e);
         else markRead(u.e);

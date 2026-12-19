@@ -1572,9 +1572,8 @@ not into a value parameter, a capture or a local, and the loan model
 follows the result as a loan of the argument. A lambda that returns another
 reference or a pointer shall be rejected (`lambda returns const Item *`). A
 call counts by-reference captures as reference arguments. A lambda with an
-explicit object parameter (C++23 `[](this auto self, int n)`) is rejected
-as such (`lambda with an explicit object parameter (not supported yet)`),
-like an explicit object member function; it is not a mutable lambda.
+explicit object parameter (C++23 `[](this auto self, int n)`) follows
+STN-218; it is not a mutable lambda.
 A lambda with a parameter declared with `auto` (also `const auto&`,
 `auto&`, `auto&&`) or with a template parameter list is a template: each
 call instantiates its call operator for the argument types, and each
@@ -4209,6 +4208,21 @@ the base's constructor is a value that borrows nothing, by value or const&
 (`constructor inherited from B with parameter 'x' of type int &: only
 values, by value or const&`, `constructor inherited from B, which may hold
 loans`); a constructor inherited from a library class stays rejected.
+
+STN-218  Lambdas with an explicit object parameter  [allows]
+A lambda with an explicit object parameter (C++23 `[](this auto self, int
+k)`, `this const auto& self`, `this auto& self`) shall be allowed under
+STN-40 when it captures nothing by reference: the closure is then a value,
+and the object parameter is a parameter like the others ([expr.prim.lambda.
+closure]/5). A call passes the closure as that argument and the rest as
+for any lambda call; a call of `self` in the body is the lambda calling
+itself, like a function calling itself, and the body being checked
+decides. A capture by reference is rejected (`lambda with an explicit
+object parameter that captures by reference`), and so is `this auto& self`
+(a non-const reference) when the lambda captures anything, since the body
+could change its copies between calls (`lambda with captures and an
+explicit object parameter that is a non-const reference`). Silver does not
+translate such a lambda yet (`lambda with an explicit object parameter`).
 
 STN-170  Formatted output  [allows]
 std::format, std::print and std::println are trusted (STN-24, the built-in

@@ -245,7 +245,14 @@ class TypeRules {
     for (const FieldDecl* f : rd.fields())
       if (f->getType()->isReferenceType() || whyNotValue(f->getType())) return false;
     const CXXMethodDecl* op = rd.getLambdaCallOperator();
-    return op != nullptr && op->isConst();
+    if (op == nullptr) return false;
+    // STN-218: with an explicit object parameter the body changes no copy
+    // it captured unless self is a non-const reference (with captures).
+    if (op->isExplicitObjectMemberFunction()) {
+      QualType self = op->getParamDecl(0)->getType();
+      return rd.capture_size() == 0 || !self->isReferenceType() || self.getNonReferenceType().isConstQualified();
+    }
+    return op->isConst();
   }
 
   // STN-199: a specialization of std::function.

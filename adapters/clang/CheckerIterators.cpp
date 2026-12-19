@@ -565,9 +565,22 @@ Reason Checker::captures(const LambdaExpr& le) {
   // STN-40: an explicit object parameter (`[](this auto self, int n)`) makes
   // the call operator a non-const member function without being mutable:
   // say which it is.
-  if (le.getCallOperator()->isExplicitObjectMemberFunction())
-    return std::string("lambda with an explicit object parameter (not supported yet)");
-  if (le.isMutable()) return std::string("mutable lambda (state between calls)");
+  // STN-218: allowed when nothing is captured by reference: the closure is
+  // then a value (its captures are copies of values), and self is a
+  // parameter like any other, by value or a reference to the closure.
+  const bool explicitObject = le.getCallOperator()->isExplicitObjectMemberFunction();
+  if (explicitObject) {
+    for (const LambdaCapture& c : le.captures())
+      if (!c.capturesVariable() || c.getCaptureKind() != LCK_ByCopy)
+        return std::string("lambda with an explicit object parameter that captures by reference (STN-218)");
+    // Through a non-const reference to the closure the body may change the
+    // copies it captured: state between calls, as in a mutable lambda.
+    QualType self = le.getCallOperator()->getParamDecl(0)->getType();
+    if (le.capture_size() != 0 && self->isReferenceType() && !self.getNonReferenceType().isConstQualified())
+      return std::string("lambda with captures and an explicit object parameter that is a non-const reference "
+                         "(state between calls, STN-218)");
+  }
+  if (le.isMutable() && !explicitObject) return std::string("mutable lambda (state between calls)");
   for (const LambdaCapture& c : le.captures()) {
     if (c.capturesThis()) return std::string("lambda captures 'this'");
     if (!c.capturesVariable()) return std::string("unsupported lambda capture");
@@ -647,6 +660,10 @@ const Checker::LambdaBody& Checker::checkLambdaBody(const CXXMethodDecl& op) {
   // applied to itself, `self(self, k)`) is recursion through a parameter:
   // rejected, not followed.
   if (activeLambdas_->count(&op) != 0) {
+    // STN-218: through its explicit object parameter a lambda calls itself
+    // as a function calls itself: the body being checked decides.
+    static const LambdaBody self{};
+    if (op.isExplicitObjectMemberFunction()) return self;
     static const LambdaBody recursive{Reason{"lambda calls itself through a parameter"}, {}, {}};
     return recursive;
   }
@@ -974,7 +991,13 @@ bool Checker::discardedCall(const Expr* call) const {
 }
 
 Reason Checker::lambdaArguments(const CallParts& c, std::vector<Use>& captured) {
+  // STN-218: a lambda with an explicit object parameter gets itself as the
+  // first argument of its call operator: the call, not a lambda handed on.
+  const auto* selfCall = dyn_cast_or_null<CXXMethodDecl>(c.callee);
+  const bool explicitSelf = selfCall != nullptr && selfCall->getParent()->isLambda() &&
+                            selfCall->isExplicitObjectMemberFunction() && !c.args.empty();
   for (const Expr* a : c.args) {
+    if (explicitSelf && a == c.args.front()) continue;
     const LambdaExpr* le = lambdaArgument(a);
     bool variable = false;
     // STN-200: a lambda that captures by reference, converted to a
@@ -1142,7 +1165,8 @@ Reason Checker::lambdaCall(const CXXMethodDecl& op, const LambdaExpr& le, const 
   const LambdaBody& body = lambdaBody(op);
   if (body.reason) return "in " + what + ": " + *body.reason;
   std::vector<Use> uses;
-  for (unsigned i = 0; i < args.size(); ++i) uses.push_back({args[i], paramMode(op, i)});
+  const unsigned shift = op.isExplicitObjectMemberFunction() ? 1 : 0;  // STN-218: self
+  for (unsigned i = 0; i < args.size(); ++i) uses.push_back({args[i], paramMode(op, i + shift)});
   for (const Use& u : uses) {
     if (u.mode == Mode::mutRef) markWrite(u.e);
     else markRead(u.e);

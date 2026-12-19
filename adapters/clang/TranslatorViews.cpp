@@ -833,6 +833,8 @@ std::optional<Text> Translator::optionalCompare(const CallExpr& c, const Functio
 // En instans av operator() blir en C-funktion: fångster med referens som
 // pekare, kopior som värden, sedan parametrarna.
 Text Translator::lambdaFunction(const CXXMethodDecl& op, const LambdaExpr& le) {
+  // STN-218: the closure as an explicit object parameter has no C form yet.
+  if (op.isExplicitObjectMemberFunction()) return fail("lambda with an explicit object parameter");
   if (auto it = lambdaNames_.find(&op); it != lambdaNames_.end()) return it->second;
   std::string name = out_.name + "__l" + std::to_string(lambdaNames_.size());
   lambdaNames_[&op] = name;
