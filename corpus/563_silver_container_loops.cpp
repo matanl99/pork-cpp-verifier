@@ -1,50 +1,12 @@
 // pork-args: --silver
 //
-// SLV-124: a loop over a container stops at N + G + 1 rounds (25), so a
-// loop that erases as it goes is proved within the time limit.
+// SLV-124: a loop over a container stops at N + G + 1 rounds (25). A loop
+// that erases as it goes is in corpus 710.
 
 // std-trust: builtin
 #include <array>
 #include <cstddef>
-#include <deque>
-#include <list>
 #include <vector>
-
-// rules: SLV-124
-// expect: silver: assuming
-std::size_t drop_negative(std::vector<int>& v) {
-  for (auto it = v.begin(); it != v.end();) {
-    if (*it < 0)
-      it = v.erase(it);
-    else
-      ++it;
-  }
-  return v.size();
-}
-
-// rules: SLV-124
-// expect: silver: assuming
-std::size_t drop_negative_deque(std::deque<int>& d) {
-  for (auto it = d.begin(); it != d.end();) {
-    if (*it < 0)
-      it = d.erase(it);
-    else
-      ++it;
-  }
-  return d.size();
-}
-
-// rules: SLV-124
-// expect: silver: assuming
-std::size_t drop_negative_list(std::list<int>& l) {
-  for (auto it = l.begin(); it != l.end();) {
-    if (*it < 0)
-      it = l.erase(it);
-    else
-      ++it;
-  }
-  return l.size();
-}
 
 // rules: SLV-124
 // expect: silver: assuming

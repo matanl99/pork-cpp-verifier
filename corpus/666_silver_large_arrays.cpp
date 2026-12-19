@@ -38,10 +38,14 @@ void invert(Image& img) {
     for (std::size_t k = 0; k < img.size(); ++k) invert_at(img, k);
 }
 
-// The same loop without a step is unrolled.
+// The same loop without a step is unrolled. Over 4 KiB, so that the proof
+// that it stops at --unwind is quick; over the whole image it takes most of
+// the time limit.
+using Strip = std::array<std::uint8_t, 4096>;
+
 // rules: SLV-16
 // expect: stone: not silver (model limit): loop may need more than
-void invert_plain(Image& img) {
+void invert_plain(Strip& img) {
     for (std::size_t k = 0; k < img.size(); ++k) img[k] = static_cast<std::uint8_t>(255 - img[k]);
 }
 

@@ -55,8 +55,8 @@ int input_bound(unsigned n) {
 // Räknaren skrivs i kroppen: inget K.
 // rules: SLV-81
 // expect: stone: not silver: loop may need more than 64 iterations (raise --unwind)
-int changed_counter(const std::array<int, 70>& a) {
-  int s = 0;
+int changed_counter(const std::array<unsigned char, 70>& a) {
+  unsigned s = 0;
   for (int i = 0; i < 70; ++i) {
     s ^= a[i];
     if (s == 7) i = 0;

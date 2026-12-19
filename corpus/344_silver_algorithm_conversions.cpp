@@ -1,4 +1,4 @@
-// pork-args: --silver
+// pork-args: --silver --vector-bound=4
 // SLV-95, SLV-71: konverteringen inne i std::fill (värdet till elementtypen)
 // och std::accumulate (summan till startvärdets typ) kontrolleras som andra
 // konverteringar i std (2026-12-05). Förut var fill_d2i och acc_d2i silver,

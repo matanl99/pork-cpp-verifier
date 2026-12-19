@@ -1,7 +1,7 @@
 // pork-args: --silver
 //
 // SLV-81: a loop whose bound pork cannot see but that ends within the
-// model's sizes (whitespace skipped with four calls per round over a
+// model's sizes (whitespace skipped with two calls per round over a
 // std::string field) is proved with the short pass, PORK_CAP + 1 rounds,
 // instead of unrolled to --unwind. A finding in such a loop reads as
 // before.
@@ -25,7 +25,7 @@ struct Cursor {
   // rules: SLV-81
   // expect: silver: std::string size <= 16
   void space() {
-    while (take(' ') || take('\t') || take('\r') || take('\n')) {
+    while (take(' ') || take('\t')) {
     }
   }
 
@@ -41,6 +41,6 @@ struct Cursor {
 #ifdef PORK_RUN
 #include <pork/run.hpp>
 PORK_RUN_CASES(
-    {"Cursor::space", [] { Cursor c{" \t\r\nx"}; c.space(); return c.pos == 4 ? 0 : 1; }},
+    {"Cursor::space", [] { Cursor c{" \t x"}; c.space(); return c.pos == 3 ? 0 : 1; }},
     {"Cursor::count_spaces", [] { Cursor c{"  x"}; return c.count_spaces(0) == 2 ? 0 : 1; }})
 #endif

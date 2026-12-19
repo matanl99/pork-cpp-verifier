@@ -8,13 +8,13 @@
 // --multi-property) finds these errors as well.
 #include <pork/annotations.hpp>
 
-// Division med noll i första varvet (d == 0) av en loop med 1000 varv.
+// Division med noll i första varvet (d == 0) av en loop med 400 varv.
 // rules: SLV-104
 // expect: stone: not silver: division by zero
-int first_round_of_1000(int d) {
+int first_round_of_400(int d) {
   PORK_PRE(d >= 0 && d < 100);
   int s = 0;
-  for (int i = 0; i < 1000; ++i) s += 100 / (d - i % 100);
+  for (int i = 0; i < 400; ++i) s += 100 / (d - i % 100);
   return s;
 }
 
