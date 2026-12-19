@@ -504,6 +504,9 @@ class Builder {
       g_.outside.push_back(t->isReferenceType());
     }
     g_.returnsValue = !fd_.getReturnType()->isVoidType() && !isa<CXXConstructorDecl>(fd_);
+    if (const auto* fpt = fd_.getType()->getAs<FunctionProtoType>();
+        fpt != nullptr && fpt->getExceptionSpecType() != EST_Unevaluated && fpt->getExceptionSpecType() != EST_Uninstantiated)
+      g_.noThrow = fpt->isNothrow();
   }
 
   // Lokaler får unika namn: två lokaler som heter x i olika block är olika platser.

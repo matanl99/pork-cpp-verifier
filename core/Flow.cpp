@@ -142,16 +142,19 @@ class Analysis {
         // as they are where it is thrown, by a throw of the function or by a
         // call of a function of the program that may throw. Those places are
         // exits too: the outputs' flow is that of all exits.
+        // In a noexcept function such an exception ends the program
+        // instead: the only exit a caller sees is the normal one.
         State exits = in[g_.exit];
         bool throws = !throwStates_.empty();
         for (unsigned b = 0; b < n; ++b)
           if (out[b].reached && b != g_.exit && g_.blocks[b].succs.empty()) {
-            exits = merge(exits, out[b]);
+            if (!g_.noThrow) exits = merge(exits, out[b]);
             throws = true;
           }
-        for (const State& t : throwStates_) exits = merge(exits, t);
+        if (!g_.noThrow)
+          for (const State& t : throwStates_) exits = merge(exits, t);
         FlowSummary s = summary(exits, ret);
-        s.mayThrow = throws;
+        s.mayThrow = throws && !g_.noThrow;
         // Ett kast: ett block som nås men inte leder någonstans (inte utgången).
         for (unsigned b = 0; b < n; ++b)
           if (out[b].reached && b != g_.exit && g_.blocks[b].succs.empty()) {

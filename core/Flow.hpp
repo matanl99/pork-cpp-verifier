@@ -128,6 +128,9 @@ struct FlowGraph {
   // en port kan nå (BRZ-2).
   std::vector<bool> outside;
   bool returnsValue = false;
+  // noexcept: an exception that would leave the function ends the program
+  // instead (std::terminate), so no caller sees it (BRZ-2).
+  bool noThrow = false;
   std::string unsupported;  // inte tom: flödet räknas inte ut, och varför
   std::vector<FlowRequirement> requirements;
   // Lokala lambdors kroppar, under anropsoperatorns USR. Fångster per
