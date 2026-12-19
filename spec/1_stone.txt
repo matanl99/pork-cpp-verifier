@@ -3963,11 +3963,16 @@ reach x (`uses 'a' while the task of 'f' may write 'a'`), so a second task
 with std::ref(x) is rejected too. For a field, x is reached by every use of
 this, also an implicit one: a field or a method of *this (`uses '*this'
 while the task of 'f' may write '*this.n'`); the same for the loans of
-STN-205 and STN-206. What the task may write, the function writes: its
-summary says so, as for a call with a T& (STN-205 and STN-206 alike), so
-that a caller's loans and its aliasing rule (G3) see it (`changes 'v'
-while 'it' borrows 'v[*]'`; `operands 'z' and 'z' of the call ... may be
-the same object and one is changed`).
+STN-205 and STN-206. What the task may write, the function changes when
+the task starts, as with a call with a T& (STN-205 and STN-206 alike):
+another task that reads it already races (`changes 'a' while the task of
+'f' may read 'a'`); a loan of it from before, used after the task is
+waited for, is invalid (`changes 'v' while 'it' borrows 'v[*]' and is
+used later`); and the function's summary says so, so that a caller's
+loans and its aliasing rule (G3) see it (`operands 'z' and 'z' of the
+call ... may be the same object and one is changed`). The change counts
+from the start, since the function uses nothing of it while the task
+runs.
 The task's function gets each argument as a parameter of its own, inside
 std, where the aliasing rule at a call (G3) does not look. So, for a
 std::async call and a std::jthread (STN-206) alike, a loan to write shall

@@ -253,6 +253,55 @@ int one_object_twice() {
   return o;
 }
 
+// The task changes what it is lent when it starts: a task that reads it
+// already races, and a loan of it from before is invalid after get().
+// rules: STN-208, STN-192
+// expect: stone
+int peek_at(const int& x) {
+  return x;
+}
+
+// rules: STN-208, STN-192
+// expect: not-stone: changes 'a' while the task of 'f' may read 'a' (STN-192)
+int read_then_write() {
+  int a = 0;
+  auto f = std::async(std::launch::async, peek_at, std::cref(a));
+  auto g = std::async(std::launch::async, bump, std::ref(a));
+  g.get();
+  return f.get();
+}
+
+// rules: STN-208, STN-206, STN-192
+// expect: not-stone: changes 'a' while the task of 'f' may read 'a' (STN-192)
+int read_then_thread_writes() {
+  int a = 0;
+  auto f = std::async(std::launch::async, peek_at, std::cref(a));
+  std::jthread t(bump, std::ref(a));
+  return f.get();
+}
+
+// rules: STN-208
+// expect: not-stone: changes 'v' while 'it' borrows 'v[*]' and is used later
+int iterator_in_function() {
+  std::vector<int> v(1, 5);
+  auto it = v.begin();
+  auto f = std::async(std::launch::async, push_one, std::ref(v));
+  f.get();
+  return *it;
+}
+
+// rules: STN-208, STN-206
+// expect: not-stone: changes 'v' while the range-for iterator borrows 'v[*]' and is used later
+int grow_in_range_for() {
+  std::vector<int> v(2, 1);
+  int sum = 0;
+  for (int x : v) {
+    std::jthread t(push_one, std::ref(v));
+    sum = sum + x;
+  }
+  return sum;
+}
+
 #ifdef PORK_RUN
 #include <pork/run.hpp>
 PORK_RUN_CASES({"bump_and_get", [] { return bump_and_get() == 1 ? 0 : 1; }},
@@ -264,5 +313,9 @@ PORK_RUN_CASES({"bump_and_get", [] { return bump_and_get() == 1 ? 0 : 1; }},
                {"Tally::read_field", [] { Tally t; return t.read_field() >= 0 ? 0 : 1; }},
                {"iterator_across_task", [] { return iterator_across_task() >= 0 ? 0 : 1; }},
                {"iterator_across_thread", [] { return iterator_across_thread() >= 0 ? 0 : 1; }},
-               {"one_object_twice", [] { return one_object_twice() >= 0 ? 0 : 1; }})
+               {"one_object_twice", [] { return one_object_twice() >= 0 ? 0 : 1; }},
+               {"read_then_write", [] { return read_then_write() >= 0 ? 0 : 1; }},
+               {"read_then_thread_writes", [] { return read_then_thread_writes() >= 0 ? 0 : 1; }},
+               {"iterator_in_function", [] { return iterator_in_function() >= 0 ? 0 : 1; }},
+               {"grow_in_range_for", [] { return grow_in_range_for() >= 0 ? 0 : 1; }})
 #endif

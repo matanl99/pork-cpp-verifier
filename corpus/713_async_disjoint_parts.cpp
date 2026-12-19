@@ -260,6 +260,24 @@ int overlap_via_array_reference() {
   return a[0];
 }
 
+// The whole array to one task, a part of it to another.
+// rules: STN-205, STN-208
+// expect: stone: assuming
+void all_nine(std::array<int, 4>& a) {
+  for (int& x : a) x = 9;
+}
+// rules: STN-205, STN-208
+// expect: not-stone: changes 'a' while 's' borrows 'a[*]' and is used later
+int whole_beside_part() {
+  std::array<int, 4> a{};
+  std::span<int> s(a);
+  auto f = std::async(std::launch::async, all_nine, std::ref(a));
+  auto g = std::async(std::launch::async, fill, s.first(2), 1);
+  f.get();
+  g.get();
+  return a[0];
+}
+
 #ifdef PORK_RUN
 #include <pork/run.hpp>
 PORK_RUN_CASES({"halves", [] { std::array<int, 64> a{}; return halves(a) == 3 ? 0 : 1; }},

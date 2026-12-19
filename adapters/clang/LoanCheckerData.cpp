@@ -1371,13 +1371,27 @@ void LoanChecker::futureInit(const VarDecl* vd, const std::vector<const Expr*>& 
     s.erase(vd);
     return;
   }
+  // What the task may write, the function changes when the task starts, as
+  // with a call with a T&: its summary says so (the caller's aliasing rule,
+  // G3, and the caller's loans see it), a task that reads it already races
+  // (STN-192), and a loan of it from before is invalid when the task is
+  // waited for. Using it while the task runs is rejected (futureWrites), so
+  // the change counts from the start. The new future's own loans are not
+  // there yet.
+  // Another task's loan to write is no read here: a new use of what it
+  // borrows is rejected already (futureWrites), except the disjoint parts
+  // of an array that Stone checks (STN-205), which are one place here.
+  {
+    State before = s;
+    before.erase(vd);
+    for (auto& [v, ids] : before)
+      if (futureLocal(v)) std::erase_if(ids, [&](int id) { return loans_[id].exclusive; });
+    for (const PlaceRef& r : refs)
+      if (r.exclusive) change(r.place, at, before);
+    if (error_) return;
+  }
   s[vd] = bind(refs);
   if (!checking_ || error_) return;
-  // What the task may write, the function writes: its summary says so, and
-  // the caller's aliasing rule (G3) and its loans see it, as for a call
-  // with a T&.
-  for (const PlaceRef& r : refs)
-    if (r.exclusive) recordWrite(r.place, 0);
   // STN-208: the task's function gets each argument as its own parameter,
   // inside std where the aliasing rule at a call (G3) does not look: a loan
   // to write shall not overlap another argument's loan.
