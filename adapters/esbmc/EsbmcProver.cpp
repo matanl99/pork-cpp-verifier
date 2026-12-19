@@ -228,7 +228,8 @@ ProofResult EsbmcProver::prove(const std::string& program) {
   for (const char* a : kFlags) args.push_back(a);
   args.push_back(unwind);
   args.push_back(solver);
-  if (charUnsigned(program)) args.push_back("--funsigned-char");  // SLV-2
+  // SLV-2: the flag as the C frontend takes it, so that the parsed program has an unsigned char
+  if (charUnsigned(program)) args.push_back("-funsigned-char");
   if (options_.strict) args.push_back("--unsigned-overflow-check");
 
   std::optional<llvm::StringRef> redirects[] = {std::nullopt, llvm::StringRef(output.path),
