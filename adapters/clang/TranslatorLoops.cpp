@@ -564,7 +564,6 @@ Text Translator::rangeFor(const CXXForRangeStmt& rf, const std::string& at) {
     }
   auto inBlock = [&](const std::string& loop) { return rangeAt.empty() ? loop : "{\n" + rangeAt + loop + "}\n"; };
   if (const auto* as = assocSpec(range->getType())) {  // SLV-58: i nyckelordning
-    if (!assocOrdered(*as)) return fail("range-for over " + assocName(*as) + " (its order is unspecified; not translated yet)");
     if (!derefRange && !stablePath(range)) return fail("range-for over this expression");
     std::string v;
     if (derefRange) {
@@ -594,6 +593,21 @@ Text Translator::rangeFor(const CXXForRangeStmt& rf, const std::string& at) {
     // varv) men låter cbmc se gränsen.
     std::string cnt = x + "__n";
     LoopCounter c = loopCounter(at, false, std::nullopt, {}, true);
+    if (!assocOrdered(*as)) {
+      // SLV-58: the order of an unordered container is unspecified: each
+      // round takes any element not visited yet, so the proof covers every
+      // order. The loop ends when every element was visited.
+      std::string seen = x + "__seen", j = x + "__j", any = x + "__any";
+      return inBlock("{\n" + at + "unsigned long " + i + ", " + cnt + ", " + j + ";\n" + at + "_Bool " + seen +
+                     "[" + arrayCap() + "];\n" + at + "for (" + j + " = 0; " + j + " < " + bound() + "; ++" + j + ") " +
+                     seen + "[" + j + "] = 0;\n" + c.decl + at + "for (" + cnt + " = 0; " + cnt + " < " + bound() +
+                     "; ++" + cnt + ")\n{\n" + at + "_Bool " + any + " = 0;\n" + at + "for (" + j + " = 0; " + j +
+                     " < " + bound() + "; ++" + j + ") if (" + v + ".used[" + j + "] && !" + seen + "[" + j + "]) " +
+                     any + " = 1;\n" + at + "if (!" + any + ") break;\n" + c.check + at + i + " = " +
+                     nondet("unsigned long") + ";\n" + at + "__CPROVER_assume(" + i + " < " + bound() + " && " + v +
+                     ".used[" + i + "] && !" + seen + "[" + i + "]);\n" + at + seen + "[" + i + "] = 1;\n" + decl + b +
+                     "}\n}\n");
+    }
     return inBlock("{\n" + at + "unsigned long " + i + ", " + cnt + ";\n" + c.decl + at + "for (" + i + " = " + h +
                    "__after(" + v + ", " + bound() + "), " + cnt + " = 0; " + i + " < " + bound() + " && " + cnt +
                    " < " + bound() + "; " + i + " = " + h + "__after(" + v + ", " + i + "), ++" + cnt + ")\n{\n" +

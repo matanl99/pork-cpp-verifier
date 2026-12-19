@@ -2,7 +2,7 @@
 // std-trust: builtin
 //
 // SLV-58: std::multiset and std::multimap keep every inserted element, equal
-// keys in insertion order; the unordered forms without iteration.
+// keys in insertion order; the unordered forms in any order.
 
 #include <cassert>
 #include <map>
@@ -146,7 +146,7 @@ int found(const std::multimap<int, int>& m) {
   return it == m.end() ? 0 : 1;
 }
 
-// The unordered forms: insert, count, contains and erase, no iteration.
+// The unordered forms: insert, count, contains and erase.
 // rules: SLV-58
 // expect: silver: assuming
 unsigned long unordered_counts(int a) {

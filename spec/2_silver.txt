@@ -748,9 +748,13 @@ valid as [associative.reqmts] and [unord.req] say (`int& r = m[1]; m[2] =
 5;` leaves r on key 1). An iterator is the slot, end() is N. For std::map
 and std::set, begin() is the slot with the smallest key and ++/-- move to
 the next larger or smaller key, so a range-for and an iterator loop visit
-the keys in ascending order; for the unordered containers the order is
-unspecified and iteration (begin, ++, range-for, erase(iterator)) is not
-translated. find, contains, count, size, empty, clear, erase(key),
+the keys in ascending order. For the unordered containers the order is
+unspecified: a range-for shall take, in each round, any element not visited
+yet, until every element was visited once, so the proof holds for every
+order (a sum is proved, a result that depends on the order is not, and an
+overflow in any order is a finding); the order may differ between two
+loops over the same container. Iteration with begin, ++ and
+erase(iterator) on them is not translated. find, contains, count, size, empty, clear, erase(key),
 operator[] (inserts a value-initialized element), at (a missing key
 throws std::out_of_range, SLV-43: `std::map::at throws
 std::out_of_range: no such key`), insert of a pair or a key, emplace(k, v),
