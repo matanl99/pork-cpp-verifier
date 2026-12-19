@@ -2436,8 +2436,9 @@ stop ends meets the loop bound as any loop does (SLV-16).
 SLV-159  Tasks and threads
 A local std::future from std::async is translated in one form: the
 declaration `auto t = std::async(policy, f, args...)` with a constant
-policy or none, f a function of the program (not a lambda, not this
-function), each argument a value of the scalar type of f's parameter, a
+policy or none, f a function of the program (not this function) or a
+lambda expression (not a generic one, its captures taken at the start as
+for `[...]{...}()`, STN-147), each argument a value of the scalar type of f's parameter, a
 std::span value for a std::span parameter (a part of an array, STN-205),
 or std::ref/std::cref of an object for a reference parameter, a result that
 is void or a scalar, and t used only by get(), wait() and valid(). The
@@ -2469,8 +2470,7 @@ names what it holds: `a task of std::async (std::future, STN-192) is not
 translated yet (SLV-159)`, `a thread (std::jthread, STN-206) is not
 translated yet (SLV-159)`, or the part of the form a std::async call or a
 std::jthread lacks
-(`std::async with a callable that is not a function of the program is not
-translated yet (SLV-159)`). The reason comes before others the same types
+(`std::async with a generic lambda is not translated yet (SLV-159)`). The reason comes before others the same types
 would give (the std::shared_ptr inside a std::future, SLV-118). The
 functions a task or thread runs are proved on their own; a parallel
 algorithm is SLV-157.

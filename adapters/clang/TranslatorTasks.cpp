@@ -72,7 +72,7 @@ const CallExpr* Translator::asyncCall(const Expr* e) const {
 }
 
 // SLV-159: the form of a task that is translated: for std::async a policy
-// or none; a named function of the program; and arguments that are values
+// or none; a named function of the program or a lambda; and arguments that are values
 // of its parameters' scalar types, std::span values of its std::span
 // parameters, or std::ref/std::cref of objects. The result is void or a
 // scalar. A std::jthread's function takes no std::stop_token. nullopt when
@@ -88,12 +88,23 @@ std::optional<std::string> Translator::taskForm(Task& task) const {
       task.first = 1;
   if (task.first == 1 && !args[0]->isCXX11ConstantExpr(ctx_)) return head + "a policy that is not a constant" + tail;
   if (args.size() <= task.first) return head + "no function" + tail;
-  const auto* dr = dyn_cast<DeclRefExpr>(argumentPeel(args[task.first]));
-  const auto* fn = dr != nullptr ? dyn_cast<FunctionDecl>(dr->getDecl()) : nullptr;
-  if (fn == nullptr || sm_.isInSystemHeader(fn->getLocation()) ||
-      (isa<CXXMethodDecl>(fn) && !cast<CXXMethodDecl>(fn)->isStatic()))
-    return head + "a callable that is not a function of the program" + tail;
-  if (fn->getCanonicalDecl() == fd_.getCanonicalDecl()) return head + "the function itself" + tail;
+  const Expr* callable = argumentPeel(args[task.first]);
+  const auto* dr = dyn_cast<DeclRefExpr>(callable);
+  const FunctionDecl* fn = dr != nullptr ? dyn_cast<FunctionDecl>(dr->getDecl()) : nullptr;
+  // A lambda expression: its call operator is the function, and its
+  // captures are taken at the start, as for `[...]{...}(args)` (STN-147).
+  // (Stone starts a task with no other lambda.) A generic lambda is not
+  // translated yet.
+  if (const auto* le = dyn_cast<LambdaExpr>(callable)) {
+    if (le->getLambdaClass()->isGenericLambda()) return head + "a generic lambda" + tail;
+    task.lambda = le;
+    fn = le->getCallOperator();
+  } else if (fn == nullptr || sm_.isInSystemHeader(fn->getLocation()) ||
+             (isa<CXXMethodDecl>(fn) && !cast<CXXMethodDecl>(fn)->isStatic())) {
+    return head + "a callable that is not a function of the program or a lambda" + tail;
+  } else if (fn->getCanonicalDecl() == fd_.getCanonicalDecl()) {
+    return head + "the function itself" + tail;
+  }
   task.callee = fn;
   if (fn->getNumParams() > 0)
     if (const auto* rd = fn->getParamDecl(0)->getType().getNonReferenceType()->getAsCXXRecordDecl();
@@ -233,7 +244,7 @@ std::optional<std::string> Translator::concurrentTask() {
 // std::ref(x) and std::cref(x) give x to the reference parameter.
 Text Translator::taskLocal(const VarDecl& vd, const Task& task) {
   const FunctionDecl& fn = *task.callee;
-  std::string args;
+  std::vector<std::string> each;
   for (unsigned k = 0; k < fn.getNumParams(); ++k) {
     QualType pt = fn.getParamDecl(k)->getType();
     const Expr* a = task.args[task.first + 1 + k];
@@ -247,16 +258,24 @@ Text Translator::taskLocal(const VarDecl& vd, const Task& task) {
       TRY(v, expr(a));
       x = v;
     }
-    args += (args.empty() ? "" : ", ") + x;
+    each.push_back(x);
   }
-  std::string name = cFunctionName(fn);
-  if (!fn.isDefined()) {  // in another TU, or trusted through the trust file
-    auto contract = contractFor(fn);
-    out_.externals[name] = contract ? *contract : std::string();
-    out_.contracts.emplace(name, trustName(fn));
+  std::string call;
+  if (task.lambda != nullptr) {  // STN-147: as `[...]{...}(args)`, the captures from the start
+    TRY(c, lambdaCall(cast<CXXMethodDecl>(fn), *task.lambda, nullptr, each));
+    call = c;
+  } else {
+    std::string name = cFunctionName(fn);
+    if (!fn.isDefined()) {  // in another TU, or trusted through the trust file
+      auto contract = contractFor(fn);
+      out_.externals[name] = contract ? *contract : std::string();
+      out_.contracts.emplace(name, trustName(fn));
+    }
+    std::string args;
+    for (const std::string& x : each) args += (args.empty() ? "" : ", ") + x;
+    call = name + "(" + args + ")";
   }
   const std::string n = varName(vd);
-  const std::string call = name + "(" + args + ")";
   // A std::jthread drops the result; its destructor joins (nothing left).
   if (task.thread) return "(void)" + call + ";\n_Bool " + n + "__joinable = 1;\n";
   if (fn.getReturnType()->isVoidType()) return call + ";\n_Bool " + n + "__valid = 1;\n";

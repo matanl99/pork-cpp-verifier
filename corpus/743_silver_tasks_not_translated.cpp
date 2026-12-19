@@ -20,9 +20,9 @@ int half(int base) { return base / 2; }
 void raise(int& price) { price = 120; }
 
 // rules: SLV-159
-// expect: stone: not silver: cannot translate to C: std::async with a callable that is not a function of the program is not translated yet (SLV-159)
+// expect: stone: not silver: cannot translate to C: std::async with a generic lambda is not translated yet (SLV-159)
 int computed() {
-  auto task = std::async([] { return 3; });
+  auto task = std::async([](auto amount) { return amount; }, 3);
   return task.get();
 }
 
@@ -39,10 +39,10 @@ int handed_on() {
 std::future<int> started() { return std::async(half, 8); }
 
 // rules: SLV-159
-// expect: stone: not silver: cannot translate to C: a std::jthread with a callable that is not a function of the program is not translated yet (SLV-159)
+// expect: stone: not silver: cannot translate to C: a std::jthread with a generic lambda is not translated yet (SLV-159)
 void joined() {
   int price = 0;
-  std::jthread worker([&price] { price = 120; });
+  std::jthread worker([&price](auto amount) { price = amount; }, 120);
   worker.join();
 }
 

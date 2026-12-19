@@ -352,6 +352,7 @@ class Translator {
     const FunctionDecl* callee;      // the function the task runs
     unsigned first;                  // index of the callee among args
     bool thread;                     // a std::jthread, not a std::future
+    const LambdaExpr* lambda = nullptr;  // a lambda expression as the task (callee: its call operator)
   };
   std::optional<std::string> taskForm(Task& task) const;
   const CallExpr* asyncCall(const Expr* e) const;
