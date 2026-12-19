@@ -1467,6 +1467,25 @@ Text Translator::assocStruct(const ClassTemplateSpecializationDecl& spec) {
                   bound() + ") {\n      " + kt + " y = " + assocKeyAt(spec, "o.data[r]") + ";\n      if (!" +
                   better + ") continue;\n    }\n    r = i;\n  }\n  return r;\n}\n");
     }
+    // SLV-180: bound(o, b, strict): the first element in order whose key is
+    // not less than b (strict: greater than b), N if none
+    // ([associative.reqmts.general]: lower_bound, upper_bound).
+    {
+      TRY(notLess, keyLess(k, "x", "b"));
+      TRY(greater, keyLess(k, "b", "x"));
+      TRY(better, keyLess(k, "x", "y"));
+      if (multi) {
+        TRY(xy, keyEq(k, "x", "y"));
+        better = "(" + better + " || (" + xy + " && o.seq[i] < o.seq[r]))";
+      }
+      std::string fn = h + "__bound";
+      out_.decls.emplace_back(
+          fn, "static unsigned long " + fn + "(" + name + " o, " + kt + " b, _Bool strict)\n{\n  unsigned long r = " +
+                  bound() + ";\n  for (unsigned long i = 0; i < " + bound() + "; ++i) {\n    if (!o.used[i]) continue;\n    " +
+                  kt + " x = " + key + ";\n    if (strict ? !" + greater + " : " + notLess + ") continue;\n    if (r < " +
+                  bound() + ") {\n      " + kt + " y = " + assocKeyAt(spec, "o.data[r]") + ";\n      if (!" + better +
+                  ") continue;\n    }\n    r = i;\n  }\n  return r;\n}\n");
+    }
   }
   return name;
 }

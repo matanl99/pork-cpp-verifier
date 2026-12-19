@@ -1011,6 +1011,26 @@ Text Translator::local(const VarDecl& vd) {
   }
   if (auto t = arrayIterLocal(vd)) return *t;  // SLV-134
   if (vd.getType()->isPointerType()) return getIf(vd);
+  // SLV-180: `auto r = m.equal_range(k)` on an ordered container: the two
+  // bounds as indices, k evaluated once.
+  if (const auto* mc = dyn_cast<CXXMemberCallExpr>(init->IgnoreImplicit());
+      mc != nullptr && mc->getMethodDecl() != nullptr && memberName(*mc->getMethodDecl()) == "equal_range" &&
+      mc->getNumArgs() == 1 && !vd.getType()->isReferenceType())
+    if (const auto* spec = assocSpec(ctx_.getCanonicalTagType(mc->getMethodDecl()->getParent()))) {
+      std::string n = assocName(*spec);
+      if (!assocOrdered(*spec)) return fail(n + "::equal_range (not translated yet)");
+      const Expr* object = mc->getImplicitObjectArgument();
+      if (!stablePath(object)) return fail("iterator into a container that is not a variable or field (not translated yet)");
+      TRY(cn, cType(ctx_.getCanonicalTagType(spec)));
+      TRY(kt, cType(assocKey(*spec)));
+      TRY(o, expr(object));
+      TRY(x, assocArg(mc->getArg(0), assocKey(*spec)));
+      rangePairs_[&vd] = object;
+      std::string h = optionalHelper(cn);
+      return kt + " " + name + "__key = " + x + ";\nunsigned long " + name + "__first = " + h + "__bound(" + o + ", " +
+             name + "__key, 0);\nunsigned long " + name + "__second = " + h + "__bound(" + o + ", " + name +
+             "__key, 1);\n";
+    }
   if (iterSpec(vd.getType()) != nullptr) {  // SLV-48: ett index
     auto it = iterOf(init);
     if (!it) return std::unexpected(it.error());

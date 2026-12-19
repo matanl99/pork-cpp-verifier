@@ -2958,3 +2958,16 @@ erasing does not reallocate ([vector.capacity], [vector.modifiers]). Any
 other use (std::swap, a move, a non-const reference, a lambda) leaves
 capacity() only at least size(). Two calls of capacity() or max_size() need
 not give the same value in the model.
+
+SLV-180  lower_bound, upper_bound and equal_range
+On an ordered std::map, std::set, std::multimap or std::multiset (SLV-58)
+that is a variable or field, `m.lower_bound(k)` shall be the iterator to
+the first element in order whose key is not less than k, `m.upper_bound(k)`
+the first whose key is greater than k, and end() when there is none
+([associative.reqmts.general]); with equal keys the first in order is the
+one inserted first (SLV-58). `m.equal_range(k)` is the pair of the two:
+its first and second directly (`m.equal_range(k).first`), or a local
+`auto r = m.equal_range(k)` whose r.first and r.second are those iterators,
+k evaluated once. They compare, step and are dereferenced as the other
+iterators of the container (SLV-58). On an unordered container,
+equal_range is not translated yet.

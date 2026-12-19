@@ -204,6 +204,7 @@ std::expected<Translator::Iter, std::string> Translator::iterOf(const Expr* e) {
       break;
     }
   }
+  if (auto p = rangePairIter(e)) return *p;  // SLV-180
   if (const auto* dr = dyn_cast<DeclRefExpr>(e)) {
     const auto* vd = dyn_cast<VarDecl>(dr->getDecl());
     if (vd != nullptr && iters_.contains(vd)) return Iter{iters_.at(vd), varName(*vd)};
@@ -1800,6 +1801,45 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::extremeL
                   b + " = " + i + "; " + b + "; })"};
 }
 
+// SLV-180: r.first and r.second of `auto r = m.equal_range(k)`, and
+// m.equal_range(k).first and .second: the bounds of k. nullopt when e is
+// neither.
+std::optional<std::expected<Translator::Iter, std::string>> Translator::rangePairIter(const Expr* e) {
+  const auto* me = dyn_cast<MemberExpr>(e->IgnoreParenImpCasts());
+  if (me == nullptr || me->isArrow()) return std::nullopt;
+  const auto* field = dyn_cast<FieldDecl>(me->getMemberDecl());
+  if (field == nullptr || (field->getName() != "first" && field->getName() != "second")) return std::nullopt;
+  const bool second = field->getName() == "second";
+  const Expr* base = me->getBase()->IgnoreParenImpCasts();
+  if (const auto* dr = dyn_cast<DeclRefExpr>(base)) {
+    const auto* vd = dyn_cast<VarDecl>(dr->getDecl());
+    if (vd == nullptr || !rangePairs_.contains(vd)) return std::nullopt;
+    return Iter{rangePairs_.at(vd), varName(*vd) + (second ? "__second" : "__first")};
+  }
+  for (;;) {
+    if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(base)) base = m->getSubExpr()->IgnoreParenImpCasts();
+    else if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(base)) base = b->getSubExpr()->IgnoreParenImpCasts();
+    else break;
+  }
+  const auto* mc = dyn_cast<CXXMemberCallExpr>(base);
+  if (mc == nullptr || mc->getMethodDecl() == nullptr || memberName(*mc->getMethodDecl()) != "equal_range" ||
+      mc->getNumArgs() != 1)
+    return std::nullopt;
+  const auto* spec = assocSpec(ctx_.getCanonicalTagType(mc->getMethodDecl()->getParent()));
+  if (spec == nullptr) return std::nullopt;
+  std::string n = assocName(*spec);
+  if (!assocOrdered(*spec)) return fail(n + "::equal_range (not translated yet)");
+  const Expr* object = mc->getImplicitObjectArgument();
+  if (!stablePath(object)) return fail("iterator into a container that is not a variable or field (not translated yet)");
+  auto name = cType(ctx_.getCanonicalTagType(spec));
+  if (!name) return std::unexpected(name.error());
+  auto o = expr(object);
+  if (!o) return std::unexpected(o.error());
+  auto x = assocArg(mc->getArg(0), assocKey(*spec));
+  if (!x) return std::unexpected(x.error());
+  return Iter{object, optionalHelper(*name) + "__bound(" + *o + ", " + *x + ", " + (second ? "1" : "0") + ")"};
+}
+
 // begin/end/find/erase(it) som iteratorer (SLV-58).
 std::optional<std::expected<Translator::Iter, std::string>> Translator::assocIter(const CXXMemberCallExpr& mc, const CXXMethodDecl& md,
                                                           const Expr* object) {
@@ -1831,6 +1871,13 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::assocIte
     auto x = assocArg(mc.getArg(0), assocKey(*spec));
     if (!x) return std::unexpected(x.error());
     return Iter{object, h + "__find(" + *o + ", " + *x + ")"};
+  }
+  // SLV-180: lower_bound(k) and upper_bound(k) on an ordered container.
+  if ((member == "lower_bound" || member == "upper_bound") && mc.getNumArgs() == 1) {
+    if (!assocOrdered(*spec)) return fail(n + "::" + member + " (not translated yet)");
+    auto x = assocArg(mc.getArg(0), assocKey(*spec));
+    if (!x) return std::unexpected(x.error());
+    return Iter{object, h + "__bound(" + *o + ", " + *x + ", " + (member == "upper_bound" ? "1" : "0") + ")"};
   }
   if (member == "erase" && mc.getNumArgs() == 1 && assocIterType(mc.getArg(0)->getType())) {
     if (!assocOrdered(*spec)) return fail(n + "::erase(iterator) (the next element is unspecified; not translated yet)");
