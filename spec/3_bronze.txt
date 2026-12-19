@@ -317,3 +317,15 @@ its initializer read (where find stopped depends on x and on c), and the
 containers it points into as they are when it is read. An iterator stepped
 (`++it`), assigned or bound to a non-const reference, or into a view or a
 container that is not a known place, keeps BRZ-3.
+
+BRZ-14  A local span of a whole local container  [allows]
+A local std::span built from a whole local C array, std::array or
+std::vector, or from another such span, shall be that container in the
+flow when nothing makes it view anything else: no assignment to it, no
+address of it, no non-const reference to it, no use in a lambda. A read
+through it (`v.size()`, `v.front()`, `v[i]`) reads the container and a
+write through it (`v[i] = y`) writes an element of it; subspan, first and
+last of it are parts of the same container. `int d[]{x, 0};
+std::span<const int> v(d); d[0] = y; return v[0];` depends on x and y.
+Otherwise a local span stays a local view (BRZ-3: `read of a local view
+or iterator, whose target is not a known place`).

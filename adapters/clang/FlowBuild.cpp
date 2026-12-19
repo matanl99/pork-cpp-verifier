@@ -575,6 +575,7 @@ class Builder {
     if (const auto* d = dyn_cast<DeclRefExpr>(e)) {
       const auto* vd = dyn_cast<VarDecl>(d->getDecl());
       if (vd == nullptr || !vd->hasLocalStorage()) return std::nullopt;
+      if (auto s = spanAliases_.find(vd); s != spanAliases_.end()) return s->second;  // BRZ-14
       // Range-for över en C-array: kompilatorns __begin/__end är råa pekare.
       // `++__begin` skriver bara variabeln själv; elementen nås genom
       // loopvariabeln (rangeElement, c[*]), och användaren kan inte namnge
@@ -614,6 +615,21 @@ class Builder {
       if (auto k = localConstantIndex(*base, a->getIdx())) return *base + "[" + *k + "]";
       weak = true;
       return *base + "[*]";
+    }
+    // BRZ-14: subspan, first and last of a span that is a known place view
+    // part of the same container.
+    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(e); mc != nullptr && mc->getMethodDecl() != nullptr &&
+                                                         isStdSpan(mc->getMethodDecl()->getParent()) &&
+                                                         mc->getMethodDecl()->getIdentifier() != nullptr) {
+      llvm::StringRef n = mc->getMethodDecl()->getName();
+      if (n == "subspan" || n == "first" || n == "last") {
+        const auto* dr = dyn_cast<DeclRefExpr>(mc->getImplicitObjectArgument()->IgnoreParenImpCasts());
+        const auto* sv = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+        if (sv != nullptr && spanAliases_.contains(sv)) {
+          weak = true;
+          return spanAliases_.at(sv);
+        }
+      }
     }
     if (const auto* op = dyn_cast<CXXOperatorCallExpr>(e); elementAccess(op)) {
       auto base = place(op->getArg(0), weak);
@@ -1369,7 +1385,7 @@ class Builder {
     // is not enough, as below.
     if (const auto* d = dyn_cast<DeclRefExpr>(e); d != nullptr && bindingExpr(d) == nullptr)
       if (const auto* vd = dyn_cast<VarDecl>(d->getDecl());
-          vd != nullptr && localView(*vd) && isView(vd->getType())) {
+          vd != nullptr && localView(*vd) && isView(vd->getType()) && !spanAliases_.contains(vd)) {
         fail("read of a local view or iterator, whose target is not a known place");
         return {};
       }
@@ -2411,6 +2427,81 @@ class Builder {
 
   // A view or iterator the program declares as a local (not the compiler's
   // range-for variables: Stone does not let the range change in the loop).
+  static bool isStdSpan(const CXXRecordDecl* rd) {
+    return rd != nullptr && rd->isInStdNamespace() && rd->getIdentifier() != nullptr && rd->getName() == "span";
+  }
+
+  // BRZ-14: a local std::span built from a whole local container (a C
+  // array, a std::array, a std::vector, or another such span), and never
+  // made to view anything else: no assignment to it, no address of it, no
+  // non-const reference to it, no use in a lambda. It reads and writes
+  // that container's elements, so it is that place ([span.cons]: it holds
+  // the container's data() and size()).
+  std::optional<std::string> spanOfLocal(const VarDecl& vd) {
+    if (!isStdSpan(vd.getType()->getAsCXXRecordDecl()) || vd.getType()->isReferenceType() || isa<ParmVarDecl>(vd))
+      return std::nullopt;
+    const Expr* init = vd.getInit();
+    const auto* ce = init != nullptr ? dyn_cast<CXXConstructExpr>(init->IgnoreImplicit()) : nullptr;
+    if (ce == nullptr || ce->getNumArgs() != 1) return std::nullopt;
+    const Expr* src = ce->getArg(0)->IgnoreParenImpCasts();
+    const auto* dr = dyn_cast<DeclRefExpr>(src);
+    const auto* sv = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+    if (sv == nullptr || !sv->hasLocalStorage()) return std::nullopt;
+    QualType st = sv->getType().getNonReferenceType();
+    std::string sn = st->getAsCXXRecordDecl() != nullptr ? st->getAsCXXRecordDecl()->getQualifiedNameAsString() : "";
+    if (!st->isConstantArrayType() && sn != "std::array" && sn != "std::vector" && !spanAliases_.contains(sv))
+      return std::nullopt;
+    if (sv->getType()->isReferenceType() || isa<ParmVarDecl>(sv)) {
+      if (!spanAliases_.contains(sv)) return std::nullopt;
+    }
+    auto p = spanAliases_.contains(sv) ? std::optional(spanAliases_.at(sv)) : place(src);
+    if (!p) return std::nullopt;
+    bool once = true;
+    std::function<void(const Stmt*, bool)> scan = [&](const Stmt* s, bool inLambda) {
+      if (s == nullptr || !once) return;
+      if (const auto* use = dyn_cast<DeclRefExpr>(s); use != nullptr && use->getDecl() == &vd) {
+        if (inLambda) {
+          once = false;
+          return;
+        }
+        const Stmt* at = use;
+        const Stmt* up = pm_->getParent(at);
+        while (up != nullptr && (isa<ParenExpr>(up) ||
+                                 (isa<ImplicitCastExpr>(up) && cast<ImplicitCastExpr>(up)->getCastKind() != CK_LValueToRValue &&
+                                  cast<ImplicitCastExpr>(up)->getType().isConstQualified()))) {
+          at = up;
+          up = pm_->getParent(up);
+        }
+        if (up == nullptr) return;
+        if (const auto* u = dyn_cast<UnaryOperator>(up); u != nullptr && u->getOpcode() == UO_AddrOf) once = false;
+        if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(up);
+            oc != nullptr && oc->getOperator() == OO_Equal && oc->getArg(0) == at)
+          once = false;
+        if (const auto* call = dyn_cast<CallExpr>(up)) {
+          const FunctionDecl* f = call->getDirectCallee();
+          unsigned shift = isa<CXXOperatorCallExpr>(call) && f != nullptr && isa<CXXMethodDecl>(f) ? 1 : 0;
+          for (unsigned i = shift; i < call->getNumArgs(); ++i)
+            if (call->getArg(i) == at) {
+              QualType pt = f != nullptr && i - shift < f->getNumParams() ? f->getParamDecl(i - shift)->getType()
+                                                                          : QualType();
+              if (pt.isNull() || (pt->isReferenceType() && !pt.getNonReferenceType().isConstQualified())) once = false;
+            }
+        }
+        if (const auto* d = dyn_cast<DeclStmt>(up))
+          for (const Decl* x : d->decls())
+            if (const auto* r = dyn_cast<VarDecl>(x);
+                r != nullptr && r->getType()->isReferenceType() && !r->getType().getNonReferenceType().isConstQualified())
+              once = false;
+        return;
+      }
+      bool lambda = isa<LambdaExpr>(s);
+      for (const Stmt* c : s->children()) scan(c, inLambda || lambda);
+    };
+    scan(fd_.getBody(), false);
+    if (!once) return std::nullopt;
+    return p;
+  }
+
   static bool localView(const VarDecl& vd) {
     return vd.hasLocalStorage() && !vd.isImplicit() && !isa<ParmVarDecl>(vd) && holdsView(vd.getType());
   }
@@ -2722,8 +2813,8 @@ class Builder {
         for (const Decl* d : ds->decls())
           if (const auto* vd = dyn_cast<VarDecl>(d); vd != nullptr && vd->getInit() != nullptr &&
                                                      pork::peelTemporary(vd->getInit()) == pork::peelTemporary(ex) &&
-                                                     pork::stdFunctionLocalVar(*vd))
-            return;
+                                                     (pork::stdFunctionLocalVar(*vd) || spanOfLocal(*vd)))
+            return;  // and BRZ-14: a span bound to a whole local container
     }
     ex = ex->IgnoreParens();
     if (const auto* fe = dyn_cast<FullExpr>(ex)) ex = fe->getSubExpr()->IgnoreParens();
@@ -2863,6 +2954,10 @@ class Builder {
       return;
     }
     const Expr* init = vd->getInit();
+    if (auto p = spanOfLocal(*vd)) {  // BRZ-14
+      spanAliases_[vd] = *p;
+      return;
+    }
     // STN-170 del 1: en lokal std::ofstream/std::ostringstream. Öppnandet är
     // ett anrop som läser sökvägen och läget; för en fil har det verkan
     // utanför (filen skapas eller töms). Strömmen är en plats med anropets
@@ -3105,6 +3200,8 @@ class Builder {
   FlowBlock* block_ = nullptr;
   std::map<const VarDecl*, std::string> locals_;
   std::map<const VarDecl*, std::string> aliases_;
+  // BRZ-14: local std::span variables bound once to a whole local container.
+  std::map<const VarDecl*, std::string> spanAliases_;
   std::map<const VarDecl*, FlowValues> aliasIndex_;
   std::map<const VarDecl*, std::optional<std::vector<std::string>>> targets_;  // pekarmål
   std::map<const VarDecl*, std::optional<std::vector<std::string>>> viewTargets_;  // BRZ-11
