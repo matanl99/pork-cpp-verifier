@@ -1125,6 +1125,7 @@ class Translator {
   QualType knownStreamString(const VarDecl& vd);
   bool knownStream(const VarDecl& vd);
   const Stmt* streamUseParent(const Stmt* e, const Stmt** child);
+  static bool statementSlot(const Stmt* up, const Stmt* c);
   bool knownStreamUse(const DeclRefExpr& dr);
   bool readTarget(const Expr* t);
   Text knownStreamStruct(const VarDecl& vd);

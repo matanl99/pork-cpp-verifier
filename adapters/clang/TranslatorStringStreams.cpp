@@ -131,6 +131,18 @@ const Stmt* Translator::streamUseParent(const Stmt* e, const Stmt** child) {
   }
 }
 
+// Does c stand as a whole statement in up: in a block, after a case or
+// default label, or as the then or else branch of an if (not its
+// condition or init statement)?
+bool Translator::statementSlot(const Stmt* up, const Stmt* c) {
+  if (up == nullptr || c == nullptr) return false;
+  if (isa<CompoundStmt>(up)) return true;
+  if (const auto* cs = dyn_cast<CaseStmt>(up)) return cs->getSubStmt() == c;
+  if (const auto* ds = dyn_cast<DefaultStmt>(up)) return ds->getSubStmt() == c;
+  if (const auto* is = dyn_cast<IfStmt>(up)) return is->getThen() == c || is->getElse() == c;
+  return false;
+}
+
 // One use of a known stream: the object of a member SLV-176 follows, the
 // operand of `!`, the left of a chain of std's << (with written values) or
 // of >> (with targets the model reads), or the stream of std::getline.
@@ -177,9 +189,9 @@ bool Translator::knownStreamUse(const DeclRefExpr& dr) {
       // Output only as a whole statement; input also as a condition
       // (inputExpression: the conversion to bool or `!`).
       if (up == nullptr) return false;
-      if (out) return isa<CompoundStmt>(up) || (isa<IfStmt>(up) && cast<IfStmt>(up)->getCond() != c);
+      if (out) return statementSlot(up, c);
       (void)top;
-      if (isa<CompoundStmt>(up)) return true;
+      if (statementSlot(up, c)) return true;
       if (const auto* conv = dyn_cast<CXXMemberCallExpr>(up);
           conv != nullptr && isa_and_nonnull<CXXConversionDecl>(conv->getMethodDecl()))
         return true;
@@ -199,7 +211,7 @@ bool Translator::knownStreamUse(const DeclRefExpr& dr) {
     const Stmt* c = nullptr;
     const Stmt* up = streamUseParent(call, &c);
     if (up == nullptr) return false;
-    if (isa<CompoundStmt>(up)) return true;
+    if (statementSlot(up, c)) return true;
     if (const auto* conv = dyn_cast<CXXMemberCallExpr>(up);
         conv != nullptr && isa_and_nonnull<CXXConversionDecl>(conv->getMethodDecl()))
       return true;

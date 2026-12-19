@@ -2884,7 +2884,10 @@ outside any loop and not in a lambda:
 - `s >> x >> ...` with targets of type int, long, long long, char or
   std::string, and std::getline(s, str[, c]), as a statement or a condition;
 - `s << v << ...` as a statement, with values of type int, long, long long,
-  their unsigned types, char, std::string or an ordinary string literal;
+  their unsigned types, char, std::string or an ordinary string literal
+  (a statement is one in a block, the single statement after a case or
+  default label, or the then or else branch of an if, with or without
+  braces; not the init statement of an if);
 - good(), fail(), bad(), eof(), `!s`, `s` as a condition, str(), str(t),
   view(), clear(), put(c) and flush().
 The text is the constructor's std::string or empty, and both positions start
