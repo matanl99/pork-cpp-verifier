@@ -1,3 +1,5 @@
+#include <bit>
+#include <cstdint>
 #include "Flow.hpp"
 
 #include <algorithm>
@@ -521,31 +523,58 @@ class Analysis {
 
   // Postdominatorer och styrberoenden (b beror på a när en gren från a leder
   // till b men b inte alltid följer efter a).
+  //
+  // The greatest fixpoint of pdom(b) = {b} ∪ ⋂ pdom(s) over b's successors
+  // (only {b} without successors), from "every block": as bit sets, and
+  // with the blocks nearest the exit first, so that a function of thousands
+  // of branches takes a few rounds of a few words per block instead of
+  // rounds of std::set. Any order reaches the same fixpoint.
   void postDominators() {
     const std::size_t n = g_.blocks.size();
-    std::vector<std::set<unsigned>> pdom(n);
-    std::set<unsigned> all;
-    for (unsigned b = 0; b < n; ++b) all.insert(b);
-    for (unsigned b = 0; b < n; ++b) pdom[b] = b == g_.exit ? std::set<unsigned>{b} : all;
+    const std::size_t words = (n + 63) / 64;
+    using Bits = std::vector<std::uint64_t>;
+    auto has = [](const Bits& v, std::size_t i) { return (v[i / 64] >> (i % 64)) & 1u; };
+    Bits all(words, ~std::uint64_t{0});
+    if (n % 64 != 0 && words > 0) all.back() = (std::uint64_t{1} << (n % 64)) - 1;
+    std::vector<Bits> pdom(n, all);
+    if (g_.exit < n) {
+      pdom[g_.exit].assign(words, 0);
+      pdom[g_.exit][g_.exit / 64] |= std::uint64_t{1} << (g_.exit % 64);
+    }
+    // Breadth first from the exit against the edges, then the rest.
+    std::vector<std::vector<unsigned>> preds(n);
+    for (unsigned b = 0; b < n; ++b)
+      for (unsigned s : g_.blocks[b].succs) preds[s].push_back(b);
+    std::vector<unsigned> order;
+    std::vector<char> queued(n, 0);
+    if (g_.exit < n) {
+      order.push_back(g_.exit);
+      queued[g_.exit] = 1;
+    }
+    for (std::size_t i = 0; i < order.size(); ++i)
+      for (unsigned p : preds[order[i]])
+        if (!queued[p]) {
+          queued[p] = 1;
+          order.push_back(p);
+        }
+    for (unsigned b = 0; b < n; ++b)
+      if (!queued[b]) order.push_back(b);
+    Bits p(words);
     for (bool changed = true; changed;) {
       changed = false;
-      for (unsigned b = 0; b < n; ++b) {
+      for (unsigned b : order) {
         if (b == g_.exit) continue;
-        std::set<unsigned> p;
-        bool first = true;
-        for (unsigned s : g_.blocks[b].succs) {
-          if (first) p = pdom[s];
-          else {
-            std::set<unsigned> q;
-            std::set_intersection(p.begin(), p.end(), pdom[s].begin(), pdom[s].end(), std::inserter(q, q.end()));
-            p = std::move(q);
-          }
-          first = false;
+        const std::vector<unsigned>& succs = g_.blocks[b].succs;
+        if (succs.empty()) {
+          std::fill(p.begin(), p.end(), 0);  // inga efterföljare (når inte utgången)
+        } else {
+          p = pdom[succs.front()];
+          for (std::size_t k = 1; k < succs.size(); ++k)
+            for (std::size_t w = 0; w < words; ++w) p[w] &= pdom[succs[k]][w];
         }
-        if (first) p.clear();  // inga efterföljare (når inte utgången)
-        p.insert(b);
+        p[b / 64] |= std::uint64_t{1} << (b % 64);
         if (p != pdom[b]) {
-          pdom[b] = std::move(p);
+          pdom[b].swap(p);
           changed = true;
         }
       }
@@ -554,8 +583,11 @@ class Analysis {
     for (unsigned a = 0; a < n; ++a) {
       if (g_.blocks[a].succs.size() < 2) continue;
       for (unsigned s : g_.blocks[a].succs)
-        for (unsigned b = 0; b < n; ++b)
-          if (pdom[s].contains(b) && !(pdom[a].contains(b) && b != a)) cd_[b].insert(a);
+        for (std::size_t w = 0; w < words; ++w)
+          for (std::uint64_t bits = pdom[s][w]; bits != 0; bits &= bits - 1) {
+            const unsigned b = static_cast<unsigned>(w * 64 + static_cast<std::size_t>(std::countr_zero(bits)));
+            if (!(has(pdom[a], b) && b != a)) cd_[b].insert(a);
+          }
     }
   }
 
