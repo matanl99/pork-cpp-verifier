@@ -390,18 +390,28 @@ bool Checker::cStringDecay(const CastExpr& c) const {
 //   every return value is such a source (checked as a callee as usual).
 // Not a parameter, not a char array of the program's own (its terminator
 // is not known), not std::string_view::data().
-bool Checker::cStringSource(const Expr* e, int depth) const {
+bool Checker::cStringSource(const Expr* e, TextOrigin origin, int depth) const {
   if (e == nullptr || depth > 8 || !charPointer(e->getType())) return false;
   const Expr* a = e->IgnoreParenImpCasts();
+  // p[0] needs actual string storage, not merely a C string contract.
+  // Check every assignment to a local pointer under the same restriction.
+  if (origin == TextOrigin::StringStorage) {
+    if (const auto* dr = dyn_cast<DeclRefExpr>(a)) {
+      if (isa<ParmVarDecl>(dr->getDecl()) || !dr->getType()->isPointerType()) return false;
+    } else if (!isa<CXXMemberCallExpr>(a)) {
+      return false;
+    }
+  }
   if (const auto* lit = dyn_cast<StringLiteral>(a)) return lit->isOrdinary();
   if (const auto* c = dyn_cast<ConditionalOperator>(a))
-    return cStringSource(c->getTrueExpr(), depth + 1) && cStringSource(c->getFalseExpr(), depth + 1);
+    return cStringSource(c->getTrueExpr(), origin, depth + 1) && cStringSource(c->getFalseExpr(), origin, depth + 1);
   if (const auto* mc = dyn_cast<CXXMemberCallExpr>(a)) {
     const CXXMethodDecl* md = mc->getMethodDecl();
     if (md == nullptr) return false;
     std::string n = md->getNameAsString();
     const CXXRecordDecl* rd = md->getParent();
     if ((n == "c_str" || n == "data") && systemStdClass(rd, "std::basic_string")) return true;
+    if (origin == TextOrigin::StringStorage) return false;
     if (n == "name" && systemStdClass(rd, "std::type_info")) return true;
     if (n == "what" && rd != nullptr && rd->getASTContext().getSourceManager().isInSystemHeader(md->getLocation()) &&
         rd->getQualifiedNameAsString().rfind("std::", 0) == 0)
@@ -423,7 +433,7 @@ bool Checker::cStringSource(const Expr* e, int depth) const {
         if (s == nullptr || !ok || isa<LambdaExpr>(s)) return;
         if (const auto* r = dyn_cast<ReturnStmt>(s)) {
           any = true;
-          ok = r->getRetValue() != nullptr && cStringSource(r->getRetValue(), depth + 1);
+          ok = r->getRetValue() != nullptr && cStringSource(r->getRetValue(), origin, depth + 1);
           return;
         }
         for (const Stmt* k : s->children()) scan(k);
@@ -448,7 +458,7 @@ bool Checker::cStringSource(const Expr* e, int depth) const {
     if (v == nullptr || !v->hasLocalStorage() || isa<ParmVarDecl>(v) || v->getType()->isReferenceType() ||
         !v->getType()->isPointerType() || dr->refersToEnclosingVariableOrCapture())
       return false;
-    if (v->getInit() == nullptr || !cStringSource(v->getInit(), depth + 1)) return false;
+    if (v->getInit() == nullptr || !cStringSource(v->getInit(), origin, depth + 1)) return false;
     if (moveFunction_ == nullptr || !moveFunction_->hasBody()) return false;
     ParentMapContext& pm = v->getASTContext().getParentMapContext();
     bool ok = true;
@@ -469,7 +479,7 @@ bool Checker::cStringSource(const Expr* e, int depth) const {
           // read
         } else if (const auto* b = dyn_cast_or_null<BinaryOperator>(up);
                    b != nullptr && b->getOpcode() == BO_Assign && b->getLHS()->IgnoreParens() == ref) {
-          if (!cStringSource(b->getRHS(), depth + 1)) ok = false;
+          if (!cStringSource(b->getRHS(), origin, depth + 1)) ok = false;
         } else {
           ok = false;  // &p, a reference to p, ++p, p += n ...
         }
@@ -480,6 +490,12 @@ bool Checker::cStringSource(const Expr* e, int depth) const {
     return ok;
   }
   return false;
+}
+
+bool Checker::firstStringChar(const ArraySubscriptExpr& a) const {
+  const auto* index = dyn_cast<IntegerLiteral>(a.getIdx()->IgnoreParenImpCasts());
+  return index != nullptr && index->getValue().isZero() &&
+         cStringSource(a.getBase(), TextOrigin::StringStorage);
 }
 
 // [time.clock.system.nonmembers], [time.clock.local]: a sys_time (or a

@@ -460,7 +460,9 @@ class Checker {
   static bool constCharArrayRef(QualType t);
   bool literalArray(const VarDecl& v) const;
   void cStringArgument(const FunctionDecl& callee, unsigned i, const Expr* argument);
-  bool cStringSource(const Expr* e, int depth = 0) const;
+  enum class TextOrigin { CString, StringStorage };
+  bool cStringSource(const Expr* e, TextOrigin origin = TextOrigin::CString, int depth = 0) const;
+  bool firstStringChar(const ArraySubscriptExpr& a) const;
   bool cStringDecay(const CastExpr& c) const;
   static bool outputTimePoint(const clang::ClassTemplateSpecializationDecl& spec, bool& precondition);
   static bool isFlatMapIterator(const CXXRecordDecl* rd);
@@ -593,7 +595,13 @@ class Checker {
     bool written = named == nullptr || named->getBeginLoc() != named->getEndLoc();
     if (isa<ExplicitCastExpr>(c) && c->isXValue() && written)
       return std::string("cast to an rvalue reference (use std::move, STN-57)");
-    if (c->getCastKind() == CK_LValueToRValue) markRead(c->getSubExpr());
+    if (c->getCastKind() == CK_LValueToRValue) {
+      markRead(c->getSubExpr());
+      // STN-18: a read only. Keep checking the pointer and its loan as for *p.
+      if (const auto* a = dyn_cast<ArraySubscriptExpr>(c->getSubExpr()->IgnoreParens());
+          a != nullptr && firstStringChar(*a))
+        return expr(a->getBase());
+    }
     // LocalCheck 9 (granskning 2026-12-04): en explicit kast som tar bort
     // const (`(int&)x`, `const_cast`, `(T*)p` på en const-pekare) står inte
     // på tillåtelselistan; den stoppades bara av lånemodellen.

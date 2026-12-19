@@ -110,3 +110,107 @@ void through_address() {
 // rules: STN-170, STN-212
 // expect: stone: assuming
 bool same_type(int a, long b) { return typeid(a) == typeid(b); }
+
+// Reading p[0] observes the same loan as *p.
+// rules: STN-18, STN-62
+// expect: stone: assuming
+char first_c_str(std::string& s) {
+  const char* p = s.c_str();
+  char c = p[0];
+  s.clear();
+  return c;
+}
+
+// rules: STN-18, STN-62
+// expect: stone: assuming
+char first_data(std::string& s) {
+  const char* p = s.data();
+  char c = (p[0]);
+  s.clear();
+  return c;
+}
+
+// rules: STN-18, STN-62
+// expect: not-stone: loans: changes 's' while 'p' borrows 's[*]'
+char after_clear(std::string& s) {
+  const char* p = s.c_str();
+  s.clear();
+  return p[0];
+}
+
+// rules: STN-18, STN-62
+// expect: stone: assuming
+char changed_source(std::string& s, std::string& t) {
+  const char* p = s.c_str();
+  p = t.data();
+  s.clear();
+  return p[0];
+}
+
+// rules: STN-18, STN-62
+// expect: not-stone: loans: changes 't' while 'p' borrows 't[*]'
+char changed_source_cleared(std::string& s, std::string& t) {
+  const char* p = s.c_str();
+  p = t.data();
+  t.clear();
+  return p[0];
+}
+
+// rules: STN-18, STN-62
+// expect: not-stone: loans: 'p' borrows 's[*]', which goes out of scope
+char expired_data(std::string& initial) {
+  const char* p = initial.c_str();
+  {
+    std::string s = "abc";
+    p = s.data();
+  }
+  return p[0];
+}
+
+// rules: STN-18
+// expect: not-stone: unsupported expression: ArraySubscriptExpr on a pointer
+char second_char(std::string& s) { return s.c_str()[1]; }
+
+// rules: STN-18
+// expect: not-stone: unsupported expression: ArraySubscriptExpr on a pointer
+char unknown_text(const char* p) { return p[0]; }
+
+// rules: STN-18
+// expect: not-stone: unsupported expression: ArraySubscriptExpr on a pointer
+char view_first(std::string_view s) { return s.data()[0]; }
+
+// rules: STN-18
+// expect: not-stone: unsupported expression: ArraySubscriptExpr on a pointer
+char reassigned_view(std::string& s, std::string_view v) {
+  const char* p = s.data();
+  p = v.data();
+  return p[0];
+}
+
+// rules: STN-18
+// expect: not-stone: unsupported expression: ArraySubscriptExpr on a pointer
+void write_data(std::string& s) { s.data()[0] = 'x'; }
+
+// rules: STN-18, STN-62
+// expect: stone: assuming
+char empty_string_data() {
+  std::string s;
+  const char* p = s.data();
+  return p[0];
+}
+
+// rules: STN-18
+// expect: not-stone: unsupported expression: ArraySubscriptExpr on a pointer
+char variable_index(std::string& s, unsigned i) { return s.data()[i]; }
+
+// rules: STN-18, STN-20
+// expect: stone: assuming
+char direct_data(std::string& s) { return s.data()[0]; }
+
+// rules: STN-18, STN-62
+// expect: not-stone: loans: changes 's' while 'p' borrows 's[*]'
+char replace_owner(std::string& s) {
+  const char* p = s.data();
+  s = "new";
+  return p[0];
+}
