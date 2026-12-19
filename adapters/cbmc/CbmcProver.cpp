@@ -328,8 +328,8 @@ std::vector<ProgramCheck> CbmcProver::parseChecks(std::string_view json) {
       else continue;
       ProgramCheck c{kind, description, 0, {}};
       if (const auto* location = property->getObject("sourceLocation")) {
-        llvm::StringRef line(str(*location, "line"));
-        if (line.getAsInteger(10, c.line)) c.line = 0;
+        const std::string line = str(*location, "line");  // kept: a StringRef of the temporary would dangle
+        if (llvm::StringRef(line).getAsInteger(10, c.line)) c.line = 0;
         c.function = str(*location, "function");
       }
       out.push_back(std::move(c));
