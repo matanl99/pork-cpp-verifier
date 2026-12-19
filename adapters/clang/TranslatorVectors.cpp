@@ -956,6 +956,13 @@ Text Translator::stringCall(const CallExpr& c, const CXXMethodDecl& md, const Ex
     TRY(o, objectExpr(object));
     return o + ".size";
   }
+  // SLV-35: s.append(x) with one argument is s += x ([string.append]).
+  if (member == "append" && nargs == 1 && !isa<InitListExpr>(c.getArg(first)->IgnoreImplicit())) {
+    if (!isPath(object)) return fail("std::string::append on a temporary");
+    TRY(o, objectExpr(object));
+    TRY(x, stringArg(spec, c.getArg(first)));
+    return stringAppend(spec, o, x);
+  }
   if ((member == "operator=" || member == "operator+=") && nargs == 1) {
     const Expr* a = c.getArg(first);
     bool isString = stringSpec(a->getType()) != nullptr;

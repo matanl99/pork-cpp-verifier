@@ -231,8 +231,10 @@ characters up to the first NUL (it reaches the string through a
 `const char*` parameter); s[s.size()] through the const operator[] or a direct
 read (lvalue-to-rvalue conversion) of the non-const operator[] shall be
 '\0' (other non-const uses require pos < size()); == and != shall compare
-length and characters; +=, + and a
-literal longer than N + G shall be a finding (raise --vector-growth).
+length and characters; s.append(x) with one argument (a string, a literal
+or a `const char*`) shall be s += x ([string.append]), the reference it
+returns not translated yet; +=, append, + and a literal longer than N + G
+shall be a finding (raise --vector-growth).
 
 SLV-47  Count constructors and std::string::replace
 `std::vector<T>(n, x)`, `std::vector<T>(n)` (value-initialized elements) and
