@@ -135,6 +135,44 @@ def header_case(d, pork, cmake_dir):
     check(v.startswith("stone") and "receipt libleaf.a" in v, f"header: client: {v!r}")
 
 
+def chain_case(d, pork, cmake_dir):
+    # app links mid, mid links leaf; mid calls pork_receipt before leaf
+    # does. mid's receipt is written with leaf's, after it.
+    files = dict(LEAF, **{"mid.cpp": '#include "api.hpp"\nint middle(int x) { return leaf(x); }\n',
+                          "main.cpp": "int middle(int);\nint client(int a) { return middle(a); }\n"
+                                      "int main() { return client(1); }\n"})
+    root, run = small(d, "chain", files,
+                      "include(Pork)\nadd_library(mid STATIC mid.cpp)\npork_receipt(mid)\n"
+                      "add_library(leaf STATIC lib.cpp)\npork_receipt(leaf HEADERS api.hpp)\n"
+                      "target_link_libraries(mid PUBLIC leaf)\nadd_executable(app main.cpp)\n"
+                      "target_link_libraries(app PRIVATE mid)\npork_analyse(app)\n", pork, cmake_dir)
+    p = run("app_pork")
+    check(p.returncode == 0, f"chain: build app_pork: {p.stdout}{p.stderr}")
+    mid = (root / "b" / "libmid.a.receipt.txt").read_text() if (root / "b" / "libmid.a.receipt.txt").exists() else ""
+    v = verdict(mid, "middle") or ""
+    check(v.startswith("stone") and "receipt libleaf.a" in v, f"chain: middle in mid's receipt: {v!r}")
+    v = verdict(report_of(root, "chain"), "client") or ""
+    check(v.startswith("stone") and "receipt libmid.a" in v, f"chain: client: {v!r}")
+
+
+def genex_case(d, pork, cmake_dir):
+    # A link in a generator expression: the receipt goes with the link, in
+    # the configurations where it holds, and the build waits for it.
+    top = ("include(Pork)\nadd_library(leaf STATIC lib.cpp)\npork_receipt(leaf HEADERS api.hpp)\n"
+           "add_executable(app main.cpp)\ntarget_link_libraries(app PRIVATE $<$<CONFIG:Debug>:leaf>)\n"
+           "pork_analyse(app)\n")
+    for build_type, receipt in (("Debug", True), ("Release", False)):
+        name = "genex-" + build_type
+        root, run = small(d, name, LEAF, top, pork, cmake_dir, build_type)
+        p = run("app_pork")
+        check(p.returncode == 0, f"{name}: build app_pork: {p.stdout}{p.stderr}")
+        v = verdict(report_of(root, name), "client") or ""
+        if receipt:
+            check(v.startswith("stone") and "receipt libleaf.a" in v, f"{name}: client: {v!r}")
+        else:
+            check(v.startswith("not-stone: calls 'leaf' with no definition"), f"{name}: client: {v!r}")
+
+
 def main():
     if shutil.which("cmake") is None or shutil.which("ninja") is None:
         print("cmake_receipt: SKIP (no cmake or ninja)")
@@ -202,6 +240,8 @@ def main():
         sources_case(d, pork, cmake_dir)
         siblings_case(d, pork, cmake_dir)
         header_case(d, pork, cmake_dir)
+        chain_case(d, pork, cmake_dir)
+        genex_case(d, pork, cmake_dir)
 
     for f in failures:
         print("FAIL " + f)

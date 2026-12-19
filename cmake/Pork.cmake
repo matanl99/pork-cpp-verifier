@@ -18,9 +18,12 @@
 #     pork_receipt(clear HEADERS include/clear.hpp)
 #   endif()
 #
+# A library that links others with a receipt is analysed with theirs too.
+#
 # pork_analyse: a target <target>_pork that analyses the target's sources
 # with the receipts of the libraries it links (directly or through other
-# targets), after they are built, and writes the report to OUTPUT (default
+# targets, also by a generator expression in the configurations where it
+# holds), after they are written, and writes the report to OUTPUT (default
 # <target>.pork.txt in the current binary directory). Pork itself checks
 # that each receipt belongs to the library file next to it.
 #
@@ -98,46 +101,27 @@ function(pork_receipt library)
   if(PR_SILVER)
     list(APPEND args --silver)
   endif()
+  # the receipts of what the library links, found at the end of the
+  # configuration (_pork_finish)
+  list(APPEND args "$<TARGET_GENEX_EVAL:${library},$<TARGET_PROPERTY:${library},PORK_LINKED_RECEIPTS>>")
   list(APPEND args ${PR_ARGS} -p "${CMAKE_BINARY_DIR}" ${sources})
   list(JOIN args "|" joined)  # one argument; PorkRun.cmake splits it
-  # The receipt is written again after each link of the library and after a
-  # change of a header it is tied to (a stamp: an OUTPUT cannot name the
-  # library file). The target <library>_receipt writes it, also with ALL.
+  # The receipt is written again after each link of the library, after a
+  # change of a header it is tied to and after a new receipt of a library it
+  # links (a stamp: an OUTPUT cannot name the library file). The target
+  # <library>_receipt writes it, also with ALL.
   set(stamp "${CMAKE_CURRENT_BINARY_DIR}/pork/${library}-$<CONFIG>.receipt.stamp")
   add_custom_command(OUTPUT "${stamp}"
     COMMAND "${CMAKE_COMMAND}" "-DPORK=${PORK_EXECUTABLE}" "-DOUTPUT=${receipt}.txt" "-DARGS=${joined}"
             -P "${run}"
     COMMAND "${CMAKE_COMMAND}" -E touch "${stamp}"
-    DEPENDS ${library} ${headers} "${run}"
+    DEPENDS ${library} ${headers} "${run}" "$<TARGET_GENEX_EVAL:${library},$<TARGET_PROPERTY:${library},PORK_LINKED_STAMPS>>"
     COMMENT "pork: receipt of ${library}"
     VERBATIM)
   add_custom_target(${library}_receipt ALL DEPENDS "${stamp}")
-  set_target_properties(${library} PROPERTIES PORK_RECEIPT "${receipt}" PORK_RECEIPT_TARGET ${library}_receipt)
-endfunction()
-
-# The receipts of what target links, through other targets too.
-function(_pork_receipts target out seen)
-  set(result "")
-  get_target_property(links ${target} LINK_LIBRARIES)
-  get_target_property(iface ${target} INTERFACE_LINK_LIBRARIES)
-  foreach(l IN LISTS links iface)
-    if(NOT TARGET ${l} OR l IN_LIST seen)
-      continue()
-    endif()
-    get_target_property(aliased ${l} ALIASED_TARGET)
-    if(aliased)
-      set(l ${aliased})
-    endif()
-    list(APPEND seen ${l})
-    get_target_property(r ${l} PORK_RECEIPT)
-    if(r)
-      list(APPEND result "${l}|${r}")
-    endif()
-    _pork_receipts(${l} more "${seen}")
-    list(APPEND result ${more})
-  endforeach()
-  list(REMOVE_DUPLICATES result)
-  set(${out} "${result}" PARENT_SCOPE)
+  set_target_properties(${library} PROPERTIES PORK_RECEIPT "${receipt}" PORK_RECEIPT_TARGET ${library}_receipt
+                                              PORK_RECEIPT_STAMP "${stamp}")
+  _pork_later(${library})
 endfunction()
 
 function(pork_analyse target)
@@ -152,17 +136,7 @@ function(pork_analyse target)
   _pork_sources(${target} sources)
   _pork_run(run)
   set_target_properties(${target} PROPERTIES EXPORT_COMPILE_COMMANDS ON)
-  _pork_receipts(${target} receipts "")
-  set(args "")
-  set(libraries "")
-  foreach(entry IN LISTS receipts)
-    string(REPLACE "|" ";" parts "${entry}")
-    list(GET parts 0 lib)
-    list(GET parts 1 receipt)
-    list(APPEND args "--receipt=${receipt}")
-    get_target_property(writer ${lib} PORK_RECEIPT_TARGET)
-    list(APPEND libraries ${writer})
-  endforeach()
+  set(args "$<TARGET_GENEX_EVAL:${target},$<TARGET_PROPERTY:${target},PORK_LINKED_RECEIPTS>>")
   if(PA_SILVER)
     list(APPEND args --silver)
   endif()
@@ -173,8 +147,114 @@ function(pork_analyse target)
             -P "${run}"
     COMMENT "pork: ${target} -> ${PA_OUTPUT}"
     VERBATIM)
-  # after the receipts are written (and so the libraries built)
-  if(libraries)
-    add_dependencies(${target}_pork ${libraries})
+  set_target_properties(${target} PROPERTIES PORK_RUN_TARGET ${target}_pork)
+  _pork_later(${target})
+endfunction()
+
+# The libraries with a receipt that target links, directly or through other
+# targets, as entries <library>|<condition>: the condition is a generator
+# expression that is true in the configurations where the link holds. A link
+# given by a generator expression ($<$<CONFIG:Debug>:leaf>) holds where the
+# evaluated link list names the target; each target it can name is followed.
+function(_pork_linked target cond ancestors out)
+  set(result "")
+  foreach(prop IN ITEMS LINK_LIBRARIES INTERFACE_LINK_LIBRARIES)
+    get_target_property(links ${target} ${prop})
+    if(NOT links)
+      continue()
+    endif()
+    foreach(item IN LISTS links)
+      if(item MATCHES "\\$<")
+        string(REGEX MATCHALL "[A-Za-z0-9_.+-]+(::[A-Za-z0-9_.+-]+)*" names "${item}")
+        set(guarded TRUE)
+      else()
+        set(names "${item}")
+        set(guarded FALSE)
+      endif()
+      foreach(name IN LISTS names)
+        if(NOT TARGET "${name}")
+          continue()
+        endif()
+        set(l "${name}")
+        get_target_property(aliased ${l} ALIASED_TARGET)
+        if(aliased)
+          set(l ${aliased})
+        endif()
+        if(l IN_LIST ancestors)
+          continue()
+        endif()
+        set(c "${cond}")
+        if(guarded)
+          set(c "$<AND:${cond},$<IN_LIST:${name},$<TARGET_GENEX_EVAL:${target},$<TARGET_PROPERTY:${target},${prop}>>>>")
+        endif()
+        get_target_property(r ${l} PORK_RECEIPT)
+        if(r)
+          list(APPEND result "${l}|${c}")
+        endif()
+        _pork_linked(${l} "${c}" "${ancestors};${l}" more)
+        list(APPEND result ${more})
+      endforeach()
+    endforeach()
+  endforeach()
+  list(REMOVE_DUPLICATES result)
+  set(${out} "${result}" PARENT_SCOPE)
+endfunction()
+
+# Once, at the end of the top-level directory, when every target and link
+# is known, whatever the order of the calls: the receipts each receipt and
+# each analysis gets, and the order of the targets.
+function(_pork_later target)
+  set_property(GLOBAL APPEND PROPERTY PORK_TARGETS ${target})
+  get_property(deferred GLOBAL PROPERTY PORK_DEFERRED)
+  if(NOT deferred)
+    set_property(GLOBAL PROPERTY PORK_DEFERRED TRUE)
+    cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL _pork_finish)
   endif()
+endfunction()
+
+function(_pork_finish)
+  get_property(targets GLOBAL PROPERTY PORK_TARGETS)
+  list(REMOVE_DUPLICATES targets)
+  foreach(t IN LISTS targets)
+    _pork_linked(${t} 1 "${t}" linked)
+    set(libraries "")
+    foreach(entry IN LISTS linked)
+      string(REPLACE "|" ";" parts "${entry}")
+      list(GET parts 0 l)
+      list(APPEND libraries ${l})
+    endforeach()
+    list(REMOVE_DUPLICATES libraries)
+    set(receipts "")
+    set(stamps "")
+    set(writers "")
+    foreach(l IN LISTS libraries)
+      # one argument per library, in the configurations where any path holds
+      set(conds "")
+      foreach(entry IN LISTS linked)
+        string(REPLACE "|" ";" parts "${entry}")
+        list(GET parts 0 e)
+        list(GET parts 1 c)
+        if(e STREQUAL l)
+          list(APPEND conds "${c}")
+        endif()
+      endforeach()
+      list(JOIN conds "," any)
+      get_target_property(r ${l} PORK_RECEIPT)
+      list(APPEND receipts "$<$<OR:${any}>:--receipt=${r}>")
+      get_target_property(s ${l} PORK_RECEIPT_STAMP)
+      list(APPEND stamps "${s}")
+      get_target_property(w ${l} PORK_RECEIPT_TARGET)
+      list(APPEND writers ${w})
+    endforeach()
+    list(JOIN receipts "|" joined)
+    set_target_properties(${t} PROPERTIES PORK_LINKED_RECEIPTS "${joined}" PORK_LINKED_STAMPS "${stamps}")
+    # after the receipts it reads are written (and so the libraries built)
+    get_target_property(own ${t} PORK_RECEIPT_TARGET)
+    get_target_property(run ${t} PORK_RUN_TARGET)
+    foreach(w IN ITEMS ${own} ${run})
+      if(w AND writers)
+        add_dependencies(${w} ${writers})
+      endif()
+    endforeach()
+  endforeach()
 endfunction()

@@ -375,10 +375,15 @@ library's sources after each link and after a change of a header in
 the whole file (`libclear.a.receipt`, so a static and a shared library of
 the same name do not share one); the program calls `pork_analyse`, which
 adds a target `<target>_pork` that analyses it with the receipts of every
-library it links, directly or through other targets, after they are built.
-Pork analyses the sources CMake compiles as C or C++: by the source's
-`LANGUAGE` property, or by the extensions CMake knows (`.C` among them); a
-source given by a generator expression gets a warning and is not analysed:
+library it links, directly or through other targets, after they are
+written. A library that links another with a receipt gets it too when its
+own receipt is written, and a link in a generator expression
+(`$<$<CONFIG:Debug>:leaf>`) gives the receipt in the configurations where
+it holds; the order of the calls does not matter, since the module
+resolves the links at the end of the configuration. Pork analyses the
+sources CMake compiles as C or C++: by the source's `LANGUAGE` property,
+or by the extensions CMake knows (`.C` among them); a source given by a
+generator expression gets a warning and is not analysed:
 
 ```cmake
 # the library's CMakeLists.txt (fetched with FetchContent, say)
