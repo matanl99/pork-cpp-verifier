@@ -228,8 +228,10 @@ std::string (std::basic_string<char>, a trusted type, STN-4) shall be a
 std::vector of char (SLV-24): `{size, data[N + G]}` with the assumption
 `std::string size <= N` on inputs. A string literal shall be a string of its
 characters up to the first NUL (it reaches the string through a
-`const char*` parameter); s[s.size()] through the const operator[] shall be
-'\0' (a write needs pos < size()); == and != shall compare length and characters; +=, + and a
+`const char*` parameter); s[s.size()] through the const operator[] or a direct
+read (lvalue-to-rvalue conversion) of the non-const operator[] shall be
+'\0' (other non-const uses require pos < size()); == and != shall compare
+length and characters; +=, + and a
 literal longer than N + G shall be a finding (raise --vector-growth).
 
 SLV-47  Count constructors and std::string::replace

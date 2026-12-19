@@ -19,7 +19,7 @@ char third(int id) { return std::format("id={}", id)[2]; }
 
 // Nothing says the result is longer than the fixed text.
 // rules: SLV-114
-// expect: stone: not silver: precondition of 'std::string::operator[]': index < size()
+// expect: stone: not silver: precondition of 'std::string::operator[]': index <= size()
 char past_fixed(int id) {
   std::string s = std::format("id={}", id);
   return s[4];

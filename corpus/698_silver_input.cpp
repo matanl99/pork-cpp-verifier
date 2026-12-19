@@ -75,7 +75,7 @@ int store_at(std::istream& in, std::vector<int>& slots) {
 
 // A failed read may leave the string empty.
 // rules: SLV-152
-// expect: stone: not silver: precondition of 'std::string::operator[]': index < size() at 698_silver_input.cpp:81
+// expect: stone: not silver: precondition of 'std::string::operator[]': index <= size() at 698_silver_input.cpp:81
 char third_on_failure() {
   std::string s = "abc";
   if (!(std::cin >> s)) return s[2];

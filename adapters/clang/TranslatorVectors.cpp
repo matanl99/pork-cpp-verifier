@@ -930,6 +930,22 @@ Text Translator::iterString(const ClassTemplateSpecializationDecl& spec, const E
          " ? " + n + " : " + bound() + "; " + t + "; })";
 }
 
+// A mutable subscript can also supply a writable reference. Only a
+// direct lvalue-to-rvalue conversion guarantees that we just read it.
+static bool readsStringCharacter(ASTContext& ctx, const Expr& subscript) {
+  const Expr* e = &subscript;
+  for (;;) {
+    auto parents = ctx.getParents(*e);
+    if (parents.size() != 1) return false;
+    if (const auto* paren = parents[0].get<ParenExpr>()) {
+      e = paren;
+      continue;
+    }
+    const auto* cast = parents[0].get<ImplicitCastExpr>();
+    return cast != nullptr && cast->getCastKind() == CK_LValueToRValue;
+  }
+}
+
 Text Translator::stringCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first,
                 const ClassTemplateSpecializationDecl& spec) {
   std::string member = memberName(md);
@@ -1043,9 +1059,10 @@ Text Translator::stringCall(const CallExpr& c, const CXXMethodDecl& md, const Ex
     TRY(x, stringArg(spec, c.getArg(first + 1)));
     return stringReplace(spec, object, pos, "0ul", x, "insert");
   }
-  // s[s.size()] på en const sträng är definierat och ger '\0' ([string.access]).
-  // Bara const-överlagringen: den ger const char&, så ingen skrivning når dit.
-  if (member == "operator[]" && nargs == 1 && md.isConst() && isPath(object)) {
+  // [string.access]: reading the terminator yields zero. Writes and
+  // mutable references keep the strict vector bound below.
+  if (member == "operator[]" && nargs == 1 && isPath(object) &&
+      (md.isConst() || readsStringCharacter(ctx_, c))) {
     TRY(o, objectExpr(object));
     TRY(i, expr(c.getArg(first)));
     if (std::string key = "pork_nul"; std::ranges::none_of(out_.decls, [&](const auto& d) { return d.first == key; }))
