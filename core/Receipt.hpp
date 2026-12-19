@@ -26,7 +26,7 @@ namespace pork {
 // The text, one line per fact, a function's facts indented under it:
 //
 //   pork-receipt 1
-//   pork 0.14.0
+//   pork 0.15.0
 //   library libgeo.a sha256 12c1...
 //   function c:@N@geo@F@forward_keep#&$@N@geo@S@Sink#&1$@N@std@S@vector>#I#$@N@std@S@allocator>#I#
 //     name geo::forward_keep
