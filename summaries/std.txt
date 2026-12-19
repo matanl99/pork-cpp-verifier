@@ -102,6 +102,10 @@ owner std::basic_string::insert(iterator,...) : default position copies insertsA
 # not point into a, which the cautious rule for the other arguments already
 # requires).
 owner std::vector::insert(iterator,iterator,iterator) std::inplace_vector::insert(iterator,iterator,iterator) std::deque::insert(iterator,iterator,iterator) std::basic_string::insert(iterator,iterator,iterator) : default position copies insertsArguments keepsValues interval(1,2) resultIn(0)
+# [sequence.reqmts] a.insert_range(p, rg): p points into a; rg shall not
+# overlap a (a precondition), so the range is read as any other argument and
+# may not refer into a (not `copies`). The result points where p points.
+owner std::vector::insert_range(iterator,...) std::inplace_vector::insert_range(iterator,...) std::deque::insert_range(iterator,...) std::basic_string::insert_range(iterator,...) : default position insertsArguments keepsValues resultIn(0)
 # STN-142, [forward.list.modifiers]: insert_after(p, i, j) as insert;
 # before_begin() is a position in the list (changes nothing).
 owner insert_after(iterator,iterator,iterator) : default position copies insertsArguments keepsValues interval(1,2) resultIn(0)
@@ -169,6 +173,12 @@ owner std::list::insert(iterator,iterator,iterator) : insert position insertsArg
 # insert); x is another list (&x == this is undefined for the whole-list
 # form), whose elements move in; iterators to them stay valid.
 owner std::list::splice(iterator,...) : insert position
+# [list.modifiers] insert_range(p, rg), [forward.list.modifiers]
+# insert_range_after(p, rg): p points into the list and rg does not overlap
+# it (as insert_range); [forward.list.ops] splice_after(p, x, ...): p points
+# into the list, x is another one (as splice).
+owner std::list::insert_range(iterator,...) std::forward_list::insert_range_after(iterator,...) : insert position insertsArguments
+owner std::forward_list::splice_after(iterator,...) : insert position
 # [list.ops], [forward.list.ops]: sort and reverse relink the nodes and do
 # not affect the validity of iterators and references; no element is
 # created or destroyed.
