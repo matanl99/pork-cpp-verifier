@@ -835,6 +835,8 @@ class Checker {
   static std::vector<std::pair<const FunctionDecl*, std::string>> comparatorsOfType(QualType t);
   Reason closureValueArgument(const CallParts& c, const Expr* a);
   Reason lambdaArguments(const CallParts& c, std::vector<Use>& captured);
+  bool returnsCallable(const FunctionDecl& callee, QualType t) const;
+  bool discardedCall(const Expr* call) const;
   Reason lambdaCall(const CXXMethodDecl& op, const LambdaExpr& le, const std::vector<const Expr*>& args,
                     bool effectHere, const std::string& what);
   Reason visit(const CallExpr& c, bool effectHere);

@@ -3151,12 +3151,21 @@ while the std::function is used. It may only be
 - given to a parameter of the program's own function whose type is
   std::function, by value or `const&`, where it is a callback (STN-200):
   its captures are arguments of that call, and no function along its way
-  may keep it.
+  may keep it; or
+- given to a std function that calls it before it returns (STN-201:
+  `std::for_each(v.begin(), v.end(), add)`, `std::count_if`), with the
+  checks of STN-201 (dispatch, order, STN-189) and its captures as
+  arguments of the call. Where the std function gives it back
+  (std::for_each returns it, [alg.foreach]), the result shall be discarded
+  (`std::function 'add' that captures by reference is given back by
+  'std::for_each', and the result is kept (STN-202)`): a copy would borrow
+  past the call, and its calls would dispatch.
 Any other use is rejected: returned, copied or moved into another object,
-assigned, captured, or given to a std function (`std::function 'add' that
-captures by reference can only be called, tested or given to a
-std::function parameter of the program's own function (STN-202)`). Its
-lambda is a target of the dispatching calls of its signature (STN-199).
+assigned, captured, or given to another std function (std::move,
+std::swap, its own members) (`std::function 'add' that captures by
+reference can only be called, tested or given to a std::function parameter
+of the program's own function (STN-202)`). Its lambda is a target of the
+dispatching calls of its signature (STN-199).
 
 STN-201  std::function given to std  [allows]
 A std::function (STN-199) may be an argument of a std function that calls

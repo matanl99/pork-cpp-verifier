@@ -863,6 +863,37 @@ Reason Checker::closureValueArgument(const CallParts& c, const Expr* a) {
   return std::nullopt;
 }
 
+// STN-202: the result of callee is or holds a value of type t (std::for_each
+// returns its function, std::ranges::for_each an in_fun_result with it).
+bool Checker::returnsCallable(const FunctionDecl& callee, QualType t) const {
+  QualType r = callee.getReturnType().getNonReferenceType().getCanonicalType().getUnqualifiedType();
+  QualType want = t.getCanonicalType().getUnqualifiedType();
+  if (r == want) return true;
+  if (const auto* sp = dyn_cast_or_null<ClassTemplateSpecializationDecl>(r->getAsCXXRecordDecl()))
+    for (const TemplateArgument& a : sp->getTemplateArgs().asArray())
+      if (a.getKind() == TemplateArgument::Type && a.getAsType().getCanonicalType().getUnqualifiedType() == want)
+        return true;
+  return false;
+}
+
+// A call whose value is discarded: an expression statement, or cast to void.
+bool Checker::discardedCall(const Expr* call) const {
+  if (call == nullptr) return false;
+  auto& ctx = const_cast<ASTContext&>(types_.context());
+  DynTypedNode node = DynTypedNode::create(*static_cast<const Stmt*>(call));
+  for (;;) {
+    DynTypedNodeList ps = ctx.getParents(node);
+    if (ps.size() != 1) return false;
+    if (ps[0].get<CompoundStmt>() != nullptr) return true;
+    const auto* e = ps[0].get<Expr>();
+    if (e == nullptr) return false;
+    if (const auto* ce = dyn_cast<CastExpr>(e); ce != nullptr && ce->getType()->isVoidType()) return true;
+    if (!isa<ExprWithCleanups, CXXBindTemporaryExpr, MaterializeTemporaryExpr, ImplicitCastExpr, ParenExpr>(e))
+      return false;
+    node = ps[0];
+  }
+}
+
 Reason Checker::lambdaArguments(const CallParts& c, std::vector<Use>& captured) {
   for (const Expr* a : c.args) {
     const LambdaExpr* le = lambdaArgument(a);
@@ -887,8 +918,18 @@ Reason Checker::lambdaArguments(const CallParts& c, std::vector<Use>& captured) 
     if (const VarDecl* f = le == nullptr ? borrowingFunctionArgument(a) : nullptr;
         f != nullptr && functionLocals_.contains(f)) {
       unsigned i = static_cast<unsigned>(std::find(c.args.begin(), c.args.end(), a) - c.args.begin());
-      if (inSystemHeader(*c.callee) || i >= c.callee->getNumParams() ||
-          !callableParameter(*c.callee->getParamDecl(i)))
+      // a std function that calls it before it returns (STN-201) borrows
+      // it for the call, as a callback; one that moves it on does not.
+      bool toStd = inSystemHeader(*c.callee) && !callsNow(*c.callee) &&
+                   stdFunctionClass(c.callee->getDeclContext()) == nullptr;
+      // std::for_each gives it back ([alg.foreach]): kept, a copy would
+      // borrow past the call, and its calls dispatch. Only when the result
+      // is discarded.
+      if (toStd && returnsCallable(*c.callee, f->getType()) && !discardedCall(c.call))
+        return "std::function '" + f->getNameAsString() + "' that captures by reference is given back by '" +
+               trustName(*c.callee) + "', and the result is kept (STN-202)";
+      if (!toStd && (inSystemHeader(*c.callee) || i >= c.callee->getNumParams() ||
+                     !callableParameter(*c.callee->getParamDecl(i))))
         return "std::function '" + f->getNameAsString() +
                "' that captures by reference can only be called, tested or given to a std::function parameter "
                "of the program's own function (STN-202)";

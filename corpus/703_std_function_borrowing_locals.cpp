@@ -4,7 +4,6 @@
 // other use is rejected. Each rejected case has a signature of its own: a
 // call dispatches to every conversion of its signature (STN-199).
 // std-trust: builtin
-#include <algorithm>
 #include <functional>
 #include <utility>
 #include <vector>
@@ -100,15 +99,6 @@ long moved() {
   std::function<void(long long)> other = std::move(add);
   other(1);
   return sum;
-}
-
-// rules: STN-202
-// expect: not-stone: std::function 'add' that captures by reference can only be called, tested or given to a std::function parameter of the program's own function (STN-202)
-int to_std(const std::vector<unsigned>& v) {
-  unsigned sum = 0;
-  std::function<void(unsigned)> add = [&sum](unsigned x) { sum += x; };
-  std::for_each(v.begin(), v.end(), add);
-  return static_cast<int>(sum);
 }
 
 // rules: STN-202
