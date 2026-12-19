@@ -859,7 +859,11 @@ void Translator::buildOracle(const std::string& harness, const std::vector<std::
   (void)arg;
   if (!fd_.getReturnType()->isVoidType()) {
     std::vector<OracleLeaf> r;
-    if (!oracleLeaves(fd_.getReturnType().getNonReferenceType(), "return", "pork_ra", "pork_rb", true, r)) {
+    // A returned reference is a pointer in C: the two calls return places in
+    // two different objects, so the oracle compares what they hold.
+    bool place = fd_.getReturnType()->isReferenceType();
+    if (!oracleLeaves(fd_.getReturnType().getNonReferenceType(), "return", place ? "(*pork_ra)" : "pork_ra",
+                      place ? "(*pork_rb)" : "pork_rb", true, r)) {
       out_.oracleWhy = "return type";
       return;
     }
