@@ -3,6 +3,7 @@
 // rules of LocalCheck and by the facts it gathers for other functions.
 #pragma once
 
+#include "FunctionPointer.hpp"
 #include "LocalCheck.hpp"
 #include "Lookup.hpp"
 
@@ -1416,6 +1417,14 @@ class TypeRules {
     if (t->isPointerType()) {
       QualType pointee = t->getPointeeType();
       if (isLoanValue(t)) return std::nullopt;
+      // STN-223: a function pointer parameter whose targets are the
+      // functions the unit's calls give it (FunctionPointer.hpp); its
+      // signature is checked with the body (Checker::functionPointerLocal).
+      if (pointee->isFunctionType() && localFunctionPointer(p)) {
+        auto targets = pointerTargets(p);
+        if (!targets) return head + ": " + targets.error() + " (STN-223)";
+        return std::nullopt;
+      }
       if (pointee->isVoidType() || pointee->isFunctionType()) return head;
       if (auto w = whyNotObject(pointee)) return head + *w;
       return head;

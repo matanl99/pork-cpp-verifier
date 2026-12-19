@@ -238,5 +238,8 @@ pointer, so on what chose the target (`Step f = same; if (flip) f =
 negated; return f(v);`: the result depends on v and flip). A target whose
 flow is not known makes the call unknown code. An assignment to the
 pointer that no call reads has no effect (BRZ-7), as for any other local.
+A function pointer parameter of STN-223 is such a pointer: an input of the
+function, and a call through it depends on it (`return op(x);`: the
+result depends on op and x). A function pointer argument writes nothing.
 A pointer that is not of that form keeps `not computed: call through a
 pointer or a lambda`.

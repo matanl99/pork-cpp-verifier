@@ -1890,6 +1890,10 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
       fd.getBody(), fd.getASTContext(),
       [&types](const FunctionDecl& f, unsigned i, unsigned j) { return types.libraryInterval(f, i, j); }));
   if (!roots.empty()) checker.allowRoots(std::move(roots));
+  // STN-223: a function pointer parameter: its targets are callees.
+  for (const ParmVarDecl* p : fd.parameters())
+    if (p->getType()->isFunctionPointerType() && localFunctionPointer(*p))
+      if (stop(checker.functionPointerParameter(*p))) return first;
   if (const auto* md = dyn_cast<CXXMethodDecl>(&fd))  // STN-173
     if (auto v = viewOf(*md->getParent(), types.trust())) {
       if (stop(viewMemberProblem(*md, *v))) return first;

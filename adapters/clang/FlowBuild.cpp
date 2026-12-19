@@ -467,7 +467,10 @@ class Builder {
       const ParmVarDecl* p = fd_.getParamDecl(i);
       std::string name = p->getName().empty() ? "#param" + std::to_string(i) : p->getNameAsString();
       QualType t = p->getType();
-      if (refLike(t) && !stringViewParameter(t))
+      // BRZ-9, STN-223: a function pointer parameter with known targets
+      // only names a function: an input like any value.
+      bool functionPointer = t->isFunctionPointerType() && localFunctionPointer(*p) && pork::pointerTargets(*p);
+      if (refLike(t) && !stringViewParameter(t) && !functionPointer)
         fail("parameter '" + name + "' can write elsewhere (pointer, iterator or view)");
       g_.params.push_back(name);
       g_.outputs.push_back(t->isReferenceType() && !t->getPointeeType().isConstQualified());
@@ -1666,7 +1669,9 @@ class Builder {
       bool writable = !t.isNull() && t->isReferenceType() && !t->getPointeeType().isConstQualified();
       // A std::string_view parameter of the callee only reads (as for the
       // function's own parameters): the argument is read, nothing is written.
-      if (!t.isNull() && !writable && refLike(t) && !stringViewParameter(t)) {
+      // A function pointer argument names a function: nothing is written
+      // through it (BRZ-9).
+      if (!t.isNull() && !writable && refLike(t) && !stringViewParameter(t) && !t->isFunctionPointerType()) {
         // x.begin() or x.end() of a local or a by-value parameter, to a std
         // function (std::transform(s.begin(), s.end(), s.begin(), f)): it can
         // write x's elements and nothing else, with values from all arguments.

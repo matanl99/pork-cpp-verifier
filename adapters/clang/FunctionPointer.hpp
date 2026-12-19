@@ -11,14 +11,17 @@
 #include <clang/AST/ASTContext.h>
 #include <clang/AST/Decl.h>
 #include <clang/AST/DeclCXX.h>
+#include <clang/AST/DeclTemplate.h>
 #include <clang/AST/Expr.h>
 #include <clang/AST/ParentMap.h>
+#include <clang/AST/RecursiveASTVisitor.h>
 #include <clang/Basic/SourceManager.h>
 
 #include <algorithm>
 #include <expected>
 #include <functional>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -42,10 +45,46 @@ inline const clang::FunctionDecl* namedFunctionOf(const clang::Expr* e) {
   return fd;
 }
 
-// A local variable (not a parameter, not static) of pointer-to-function
-// type.
+// A local variable (not static) of pointer-to-function type, or such a
+// parameter of a free function (STN-223: its targets are the functions the
+// calls in the unit give it).
 inline bool localFunctionPointer(const clang::VarDecl& v) {
-  return !clang::isa<clang::ParmVarDecl>(v) && v.hasLocalStorage() && v.getType()->isFunctionPointerType();
+  using namespace clang;
+  if (!v.getType()->isFunctionPointerType() || !v.hasLocalStorage()) return false;
+  if (const auto* p = dyn_cast<ParmVarDecl>(&v)) {
+    const auto* fn = dyn_cast_or_null<FunctionDecl>(p->getParentFunctionOrMethod());
+    return fn != nullptr && !isa<CXXMethodDecl>(fn) && fn->getTemplatedKind() == FunctionDecl::TK_NonTemplate;
+  }
+  return true;
+}
+
+// STN-223: every body in the unit, for the calls of a function.
+inline void forEachBody(const clang::DeclContext& dc, const std::function<void(const clang::Stmt*)>& f) {
+  using namespace clang;
+  const SourceManager& sm = cast<Decl>(dc).getASTContext().getSourceManager();
+  for (const Decl* d : dc.decls()) {
+    if (d->getLocation().isValid() && sm.isInSystemHeader(sm.getExpansionLoc(d->getLocation()))) continue;
+    if (const auto* fd = dyn_cast<FunctionDecl>(d); fd != nullptr && fd->doesThisDeclarationHaveABody())
+      f(fd->getBody());
+    if (const auto* ft = dyn_cast<FunctionTemplateDecl>(d))
+      for (const FunctionDecl* s : ft->specializations())
+        if (s->doesThisDeclarationHaveABody()) f(s->getBody());
+    if (const auto* inner = dyn_cast<DeclContext>(d); inner != nullptr && !isa<FunctionDecl>(d))
+      forEachBody(*inner, f);
+    if (const auto* fd = dyn_cast<FunctionDecl>(d))
+      for (const ParmVarDecl* p : fd->parameters())
+        if (p->hasDefaultArg() && !p->hasUninstantiatedDefaultArg() && !p->hasUnparsedDefaultArg())
+          f(p->getDefaultArg());
+    // initializers outside a body: a variable, a default member
+    // initializer, a constructor's member initializers
+    if (const auto* vd = dyn_cast<VarDecl>(d); vd != nullptr && vd->getInit() != nullptr && !vd->isLocalVarDecl())
+      f(vd->getInit());
+    if (const auto* fdl = dyn_cast<FieldDecl>(d); fdl != nullptr && fdl->hasInClassInitializer())
+      f(fdl->getInClassInitializer());
+    if (const auto* ctor = dyn_cast<CXXConstructorDecl>(d); ctor != nullptr && ctor->doesThisDeclarationHaveABody())
+      for (const CXXCtorInitializer* i : ctor->inits())
+        if (i->isWritten()) f(i->getInit());
+  }
 }
 
 // The local function pointer a call goes through (`p(x)` or `(*p)(x)`),
@@ -79,10 +118,20 @@ inline const clang::VarDecl* pointerValueOf(const clang::Expr* e) {
 
 // The targets of a local function pointer of the STN-203 form, in the order
 // they are named, or why it is not of that form.
+inline std::expected<std::vector<const clang::FunctionDecl*>, std::string> pointerTargets(
+    const clang::VarDecl& v, std::set<const clang::VarDecl*>& visiting);
+
 inline std::expected<std::vector<const clang::FunctionDecl*>, std::string> pointerTargets(const clang::VarDecl& v) {
+  std::set<const clang::VarDecl*> visiting;
+  return pointerTargets(v, visiting);
+}
+
+inline std::expected<std::vector<const clang::FunctionDecl*>, std::string> pointerTargets(
+    const clang::VarDecl& v, std::set<const clang::VarDecl*>& visiting) {
   using namespace clang;
   std::string name = "'" + v.getNameAsString() + "'";
   if (!localFunctionPointer(v)) return std::unexpected(name + " is not a local function pointer");
+  visiting.insert(&v);
   if (v.getType().isVolatileQualified()) return std::unexpected(name + " is volatile");
   const auto* fn = dyn_cast_or_null<FunctionDecl>(v.getParentFunctionOrMethod());
   const Stmt* body = fn != nullptr ? fn->getBody() : nullptr;
@@ -100,8 +149,80 @@ inline std::expected<std::vector<const clang::FunctionDecl*>, std::string> point
     if (std::ranges::find(targets, f) == targets.end()) targets.push_back(f);
     return std::nullopt;
   };
-  if (v.getInit() == nullptr) return std::unexpected(name + " is not initialized");
-  if (auto r = add(v.getInit())) return std::unexpected(*r);
+  if (const auto* param = dyn_cast<ParmVarDecl>(&v)) {
+    // STN-223: the argument of every call of the function in the unit: the
+    // name of a function, or a pointer of this form (a local, or a
+    // parameter of the caller passing its own on). The function shall be
+    // only called.
+    const FunctionDecl* canon = fn->getCanonicalDecl();
+    const unsigned at = param->getFunctionScopeIndex();
+    std::optional<std::string> bad;
+    unsigned calls = 0;
+    std::function<void(const Stmt*, const Stmt*)> scan = [&](const Stmt* s, const Stmt*) {
+      if (s == nullptr || bad) return;
+      if (const auto* ds = dyn_cast<DeclStmt>(s))  // a local class
+        for (const Decl* d : ds->decls())
+          if (const auto* dc = dyn_cast<DeclContext>(d))
+            forEachBody(*dc, [&](const Stmt* b) { scan(b, nullptr); });
+      if (const auto* c = dyn_cast<CallExpr>(s)) {
+        const FunctionDecl* f = c->getDirectCallee();
+        if (f != nullptr && f->getCanonicalDecl() == canon) {
+          ++calls;
+          if (at >= c->getNumArgs()) {
+            bad = name + " has no argument in a call";
+            return;
+          }
+          const Expr* a = c->getArg(at);
+          if (namedFunctionOf(a) != nullptr) {
+            if (auto r = add(a)) bad = r;
+          } else if (const VarDecl* other = pointerValueOf(a)) {
+            if (!visiting.contains(other)) {
+              auto t = pointerTargets(*other, visiting);
+              if (!t) {
+                bad = name + " is given '" + other->getNameAsString() + "', and " + t.error();
+                return;
+              }
+              for (const FunctionDecl* g : *t)
+                if (std::ranges::find(targets, g) == targets.end()) targets.push_back(g);
+            }
+          } else {
+            bad = name + " is given something other than the name of a function by a call";
+            return;
+          }
+          // the arguments may call it again
+          for (const Expr* x : c->arguments()) scan(x, c);
+          return;
+        }
+      }
+      for (const Stmt* k : s->children()) scan(k, s);
+    };
+    forEachBody(*v.getASTContext().getTranslationUnitDecl(), [&](const Stmt* b) { scan(b, nullptr); });
+    if (bad) return std::unexpected(*bad);
+    // Anything else that names the function (its address taken) could give
+    // it other targets. Counted over the whole unit with clang's own walk,
+    // template instantiations included: a call the scan above missed is a
+    // name it did not count, and the parameter is rejected.
+    unsigned names = 0;
+    struct Names : RecursiveASTVisitor<Names> {
+      const FunctionDecl* canon;
+      unsigned& n;
+      Names(const FunctionDecl* c, unsigned& k) : canon(c), n(k) {}
+      bool shouldVisitTemplateInstantiations() const { return true; }
+      bool shouldVisitImplicitCode() const { return true; }
+      bool VisitDeclRefExpr(DeclRefExpr* d) {
+        if (const auto* f = dyn_cast<FunctionDecl>(d->getDecl()); f != nullptr && f->getCanonicalDecl() == canon) ++n;
+        return true;
+      }
+    } counter(canon, names);
+    counter.TraverseDecl(const_cast<TranslationUnitDecl*>(v.getASTContext().getTranslationUnitDecl()));
+    if (names != calls)
+      return std::unexpected("'" + fn->getNameAsString() + "' is used other than to be called, so " + name +
+                             " may be given other functions");
+    if (calls == 0) return std::unexpected(name + " is given no function by a call in this unit");
+  } else {
+    if (v.getInit() == nullptr) return std::unexpected(name + " is not initialized");
+    if (auto r = add(v.getInit())) return std::unexpected(*r);
+  }
   ParentMap pm(const_cast<Stmt*>(body));
   auto parentOf = [&](const Stmt* s) -> const Stmt* { return pm.getParentIgnoreParens(const_cast<Stmt*>(s)); };
   std::optional<std::string> bad;
@@ -113,6 +234,17 @@ inline std::expected<std::vector<const clang::FunctionDecl*>, std::string> point
         return;
       }
       const Stmt* p = parentOf(d);
+      // PORK_DEPENDS names it (BRZ-1): no use of its value.
+      const Stmt* up = p;
+      while (const auto* nc = dyn_cast_or_null<ImplicitCastExpr>(up)) {
+        if (nc->getCastKind() != CK_NoOp) break;
+        up = parentOf(nc);
+      }
+      if (const auto* c = dyn_cast_or_null<CallExpr>(up))
+        if (const FunctionDecl* f = c->getDirectCallee();
+            f != nullptr && (f->getQualifiedNameAsString() == "pork::depends" ||
+                             f->getQualifiedNameAsString() == "pork::depends_result"))
+          return;
       // `p = f;` as a statement
       if (const auto* a = dyn_cast_or_null<BinaryOperator>(p);
           a != nullptr && a->getOpcode() == BO_Assign && a->getLHS()->IgnoreParens() == d) {
@@ -133,6 +265,14 @@ inline std::expected<std::vector<const clang::FunctionDecl*>, std::string> point
             if (const auto* c = dyn_cast_or_null<CallExpr>(parentOf(decay));
                 c != nullptr && c->getCallee()->IgnoreParens() == decay)
               return;
+        // STN-223: an argument of a function of the unit whose parameter is
+        // of this form: its targets include these (pointerTargets there).
+        if (const auto* c = dyn_cast_or_null<CallExpr>(q); c != nullptr && c->getCallee()->IgnoreParens() != rv)
+          if (const FunctionDecl* f = c->getDirectCallee(); f != nullptr && f->getDefinition() != nullptr)
+            for (unsigned k = 0; k < c->getNumArgs() && k < f->getNumParams(); ++k)
+              if (c->getArg(k)->IgnoreParens() == rv &&
+                  localFunctionPointer(*f->getDefinition()->getParamDecl(k)))
+                return;
         // `std::transform(b, e, o, p)`: an argument of a std function, which
         // gets a copy with the same targets. Whether that function may
         // take it (it calls it before it returns) is the caller's check.

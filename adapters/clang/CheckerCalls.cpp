@@ -1369,7 +1369,9 @@ Checker::Mode Checker::paramMode(const FunctionDecl& callee, unsigned i) const {
 // (no reference, no pointer: nothing is lent through the call) and that is
 // given only names of the program's functions. Each is a callee here.
 Reason Checker::functionPointerLocal(const VarDecl& vd) {
-  std::string shown = "local variable '" + localName(vd) + "' has type " + types_.typeName(vd.getType());
+  const bool param = isa<ParmVarDecl>(vd);
+  std::string shown = (param ? "parameter '" + vd.getNameAsString() : "local variable '" + localName(vd)) + "' has type " +
+                      types_.typeName(vd.getType());
   const auto* fp = vd.getType()->getPointeeType()->getAs<FunctionProtoType>();
   if (fp == nullptr || fp->isVariadic())
     return shown + " (STN-203: a function pointer needs a prototype without '...')";
@@ -1383,9 +1385,25 @@ Reason Checker::functionPointerLocal(const VarDecl& vd) {
     if (auto w = types_.whyNotValue(pt)) return shown + *w + " (STN-203: a parameter type)";
   }
   auto targets = pointerTargets(vd);
-  if (!targets) return shown + ": " + targets.error() + " (STN-203)";
+  if (!targets) return shown + ": " + targets.error() + (param ? " (STN-223)" : " (STN-203)");
   for (const FunctionDecl* f : *targets)
     if (auto r = recordCallee(*f)) return r;
+  // STN-223: a caller in another unit may give it another function: the
+  // verdict holds for these targets.
+  if (param) {
+    const auto& p = cast<ParmVarDecl>(vd);
+    const auto* fn = cast<FunctionDecl>(p.getParentFunctionOrMethod());
+    std::vector<std::string> names;
+    for (const FunctionDecl* f : *targets) names.push_back("'" + displayName(*f) + "'");
+    std::ranges::sort(names);
+    std::string list;
+    for (std::size_t k = 0; k < names.size(); ++k)
+      list += (k == 0 ? "" : k + 1 == names.size() ? " or " : ", ") + names[k];
+    callees_.emplace(std::string(kTargetsPrefix) + usrOf(*fn) + "#" + std::to_string(p.getFunctionScopeIndex()),
+                     Callee{p.getNameAsString(),
+                            "function pointer '" + p.getNameAsString() + "' of '" + displayName(*fn) + "' is " + list,
+                            true, ""});
+  }
   functionPointers_[&vd] = std::move(*targets);
   return std::nullopt;
 }
@@ -2152,6 +2170,15 @@ const FunctionDecl* Checker::functionName(const Expr* e) {
   return fd;
 }
 
+// STN-223: parameter i of callee (its definition in this unit) is a
+// function pointer parameter whose targets are known.
+bool Checker::functionPointerParameterAt(const FunctionDecl& callee, unsigned i) const {
+  const FunctionDecl* def = callee.getDefinition();
+  if (def == nullptr || i >= def->getNumParams()) return false;
+  const ParmVarDecl& p = *def->getParamDecl(i);
+  return p.getType()->isFunctionPointerType() && localFunctionPointer(p) && pointerTargets(p).has_value();
+}
+
 Reason Checker::callArgument(const CallParts& c, unsigned i) {
   const Expr* argument = c.args[i];
   cStringArgument(*c.callee, i, argument);
@@ -2228,7 +2255,10 @@ Reason Checker::callArgument(const CallParts& c, unsigned i) {
   if (const VarDecl* p = pointerValueOf(argument); p != nullptr && named == nullptr) {
     auto it = functionPointers_.find(p);
     if (it == functionPointers_.end()) return "'" + p->getNameAsString() + "' is not a function pointer of the STN-203 form";
-    if (!inSystemHeader(*c.callee)) return std::string("function pointer as an argument of a user function");
+    if (!inSystemHeader(*c.callee)) {
+      if (functionPointerParameterAt(*c.callee, i)) return std::nullopt;  // STN-223
+      return std::string("function pointer as an argument of a user function");
+    }
     if (auto r = callsNow(*c.callee)) return r;
     if (parallelAlgorithm(*c.callee))
       return "calls " + trustName(*c.callee) + " with an execution policy and the function pointer '" +
@@ -2236,7 +2266,12 @@ Reason Checker::callArgument(const CallParts& c, unsigned i) {
     return std::nullopt;
   }
   if (named != nullptr) {
-    if (!inSystemHeader(*c.callee)) return std::string("function name as an argument of a user function");
+    if (!inSystemHeader(*c.callee)) {
+      // STN-223: to a function pointer parameter of a function defined in
+      // the unit, whose targets this call gives; that function calls it.
+      if (functionPointerParameterAt(*c.callee, i)) return recordCallee(*named);
+      return std::string("function name as an argument of a user function");
+    }
     if (auto r = callsNow(*c.callee)) return r;
     // STN-204: the function runs in several threads at once.
     if (parallelAlgorithm(*c.callee)) {

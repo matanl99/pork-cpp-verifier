@@ -51,13 +51,14 @@ long count_counted(const std::vector<int>& v) { return std::count_if(v.begin(), 
 // expect: not-stone: parameter 'f' has type bool (*)(int)
 long count_with(const std::vector<int>& v, bool (*f)(int)) { return std::count_if(v.begin(), v.end(), f); }
 
-// rules: STN-79
-// expect: not-stone: parameter 'f' has type bool (*)(int)
+// STN-223: the calls in this unit give 'f' only 'positive'; the verdict
+// holds for that target.
+// rules: STN-223
+// expect: stone: assuming function pointer 'f' of 'apply' is 'positive'
 bool apply(bool (*f)(int), int x) { return f(x); }
 
-// A user function may keep the pointer.
-// rules: STN-79
-// expect: not-stone: function name as an argument of a user function
+// rules: STN-223
+// expect: stone: assuming function pointer 'f' of 'apply' is 'positive'
 bool apply_positive(int x) { return apply(positive, x); }
 
 #ifdef PORK_RUN

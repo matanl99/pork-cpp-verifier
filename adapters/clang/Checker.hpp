@@ -809,6 +809,7 @@ class Checker {
   void recordDispatch(const CallParts& c, const std::vector<Use>& given);
 
  public:
+  Reason functionPointerParameter(const ParmVarDecl& p) { return functionPointerLocal(p); }  // STN-223
   void recordDispatchCalls(std::vector<DispatchCall>* out) { dispatchCalls_ = out; }
 
  private:
@@ -885,7 +886,8 @@ class Checker {
   Reason lambdaArguments(const CallParts& c, std::vector<Use>& captured);
   bool returnsCallable(const FunctionDecl& callee, QualType t) const;
   bool discardedCall(const Expr* call) const;
-  bool returnsFunctionArgument(const Expr* e) const;  // STN-79, STN-203
+  bool returnsFunctionArgument(const Expr* e) const;
+  bool functionPointerParameterAt(const FunctionDecl& callee, unsigned i) const;  // STN-223  // STN-79, STN-203
   Reason lambdaCall(const CXXMethodDecl& op, const LambdaExpr& le, const std::vector<const Expr*>& args,
                     bool effectHere, const std::string& what);
   Reason visit(const CallExpr& c, bool effectHere);
