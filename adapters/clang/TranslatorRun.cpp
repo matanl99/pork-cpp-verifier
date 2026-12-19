@@ -104,6 +104,7 @@ std::expected<CFunction, std::string> Translator::run() {
   if (std::optional<std::string> why = sharedLifetime()) return fail(*why);
   if (std::optional<std::string> why = valarrayUse()) return fail(*why);  // SLV-185
   if (std::optional<std::string> why = flatUse()) return fail(*why);  // SLV-186
+  if (std::optional<std::string> why = initListUse()) return fail(*why);  // SLV-187
 
   // SLV-39: en konstruktor är en metod på ett objekt som inte är giltigt än.
   const auto* ctor = dyn_cast<CXXConstructorDecl>(&fd_);
@@ -2083,6 +2084,85 @@ std::optional<std::string> Translator::flatUse() {
           }
       }
     }
+    for (const Stmt* c : s->children()) scan(c);
+  };
+  scan(fd_.getBody());
+  return why;
+}
+
+// SLV-187: std::initializer_list is translated only as a local variable
+// (not static, not a reference) made from a braced list, read through
+// size, begin and end or as the range of a range-for. A copy would share
+// the backing array in C++ but not in the translation, so it is not
+// translated; nor is a list as a parameter or a field, or one of another
+// element type.
+std::optional<std::string> Translator::initListUse() {
+  auto isList = [&](QualType t) {
+    if (t.isNull()) return false;
+    const auto* s = dyn_cast_or_null<ClassTemplateSpecializationDecl>(t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
+    return s != nullptr && s->getSpecializedTemplate()->getQualifiedNameAsString() == "std::initializer_list";
+  };
+  for (const ParmVarDecl* p : fd_.parameters())
+    if (isList(p->getType())) return std::string("std::initializer_list parameter (not translated yet)");
+  if (isList(fd_.getReturnType())) return std::string("std::initializer_list result (not translated yet)");
+  if (!fd_.hasBody()) return std::nullopt;
+  std::optional<std::string> why;
+  auto readAt = [&](const DeclRefExpr* dr) {
+    const Stmt* at = dr;
+    for (;;) {
+      auto ps = ctx_.getParents(*at);
+      if (ps.size() != 1) return false;
+      if (const auto* v = ps[0].get<VarDecl>()) {
+        // the range of a range-for (`auto&& __range = l;`)
+        for (auto qs = ctx_.getParents(*v); !qs.empty();) {
+          const auto* ds = qs[0].get<DeclStmt>();
+          if (ds == nullptr) return false;
+          auto rs = ctx_.getParents(*ds);
+          if (rs.size() != 1) return false;
+          const auto* rf = rs[0].get<CXXForRangeStmt>();
+          return rf != nullptr && rf->getRangeStmt() == ds;
+        }
+        return false;
+      }
+      const Stmt* p = ps[0].get<Stmt>();
+      if (p == nullptr) return false;
+      if (const auto* ic = dyn_cast<ImplicitCastExpr>(p); ic != nullptr && ic->getCastKind() == CK_NoOp) {
+        at = p;
+        continue;
+      }
+      if (isa<ParenExpr>(p)) {
+        at = p;
+        continue;
+      }
+      if (const auto* me = dyn_cast<MemberExpr>(p)) {
+        const auto* m = dyn_cast<CXXMethodDecl>(me->getMemberDecl());
+        if (m == nullptr || m->getIdentifier() == nullptr) return false;
+        const llvm::StringRef n = m->getName();
+        return n == "size" || n == "begin" || n == "end";
+      }
+      return false;
+    }
+  };
+  std::function<void(const Stmt*)> scan = [&](const Stmt* s) {
+    if (s == nullptr || why) return;
+    if (const auto* ds = dyn_cast<DeclStmt>(s))
+      for (const Decl* d : ds->decls())
+        if (const auto* v = dyn_cast<VarDecl>(d); v != nullptr && isList(v->getType()) && !v->isImplicit()) {
+          const Expr* init = v->getInit();
+          if (initListSpec(v->getType()) == nullptr)
+            why = "std::initializer_list of this element type (not translated yet)";
+          else if (!v->hasLocalStorage() || v->getType()->isReferenceType() || init == nullptr ||
+                   !isa<CXXStdInitializerListExpr>(init->IgnoreImplicit()))
+            why = "std::initializer_list other than a local made from a braced list (not translated yet)";
+        }
+    if (const auto* dr = dyn_cast<DeclRefExpr>(s); dr != nullptr && isList(dr->getType()) && !readAt(dr)) {
+      why = "std::initializer_list used other than through size, begin, end or a range-for (not translated yet)";
+      return;
+    }
+    if (isa<LambdaExpr>(s))
+      for (const Stmt* c : s->children())
+        if (const auto* e = dyn_cast_or_null<Expr>(c); e != nullptr && isList(e->getType()))
+          why = "std::initializer_list in a lambda (not translated yet)";
     for (const Stmt* c : s->children()) scan(c);
   };
   scan(fd_.getBody());

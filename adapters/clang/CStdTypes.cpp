@@ -104,6 +104,17 @@ const ClassTemplateSpecializationDecl* stdArraySpec(QualType t) {
   return spec;
 }
 // SLV-184: std::bitset<N> with 0 < N <= 4096, modelled as its N bits.
+// SLV-187: std::initializer_list<T> of an arithmetic T.
+const ClassTemplateSpecializationDecl* initListSpec(QualType t) {
+  if (t.isNull()) return nullptr;
+  const auto* spec =
+      dyn_cast_or_null<ClassTemplateSpecializationDecl>(t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
+  if (spec == nullptr || spec->getSpecializedTemplate()->getQualifiedNameAsString() != "std::initializer_list" ||
+      spec->getTemplateArgs().size() != 1 || spec->getTemplateArgs()[0].getKind() != TemplateArgument::Type ||
+      !spec->getTemplateArgs()[0].getAsType()->isArithmeticType())
+    return nullptr;
+  return spec;
+}
 const ClassTemplateSpecializationDecl* bitsetSpec(QualType t) {
   const auto* spec =
       dyn_cast_or_null<ClassTemplateSpecializationDecl>(t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());

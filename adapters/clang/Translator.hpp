@@ -359,6 +359,8 @@ class Translator {
   const ClassTemplateSpecializationDecl* assocOfMember(const CXXMethodDecl& md, const Expr* object);
   // The object without its conversion to a flat container's base.
   static const Expr* flatObject(const CXXMethodDecl& md, const Expr* object);
+  // SLV-187: std::initializer_list only as a local read through its members.
+  std::optional<std::string> initListUse();
   std::optional<std::string> concurrentTask();
   // SLV-159: a local std::future from std::async, translated as the call.
   struct Task {

@@ -3049,3 +3049,13 @@ in a vector, so a function is translated only when no member it calls on
 a flat container gives an iterator or a container (find, begin, insert's
 pair, keys, extract), no flat container is the range of a range-for, and
 none is passed to a standard library function that is not a member.
+
+SLV-187  A local std::initializer_list  [allows]
+A local std::initializer_list<T> of an arithmetic T made from a braced
+list shall be translated as its length and a pointer to its backing array
+([dcl.init.list]/5-6), a C array of exactly its elements that lives as
+long as the list: size, begin and end, a range-for over it, and the
+element read through begin() or end() moved by an integer, with reads
+outside the array a finding of the prover. A copy of the list (which
+shares the array), a list as a parameter, result or field, and any other
+use are not translated.

@@ -544,6 +544,27 @@ Text Translator::rangeFor(const CXXForRangeStmt& rf, const std::string& at) {
     return "{\n" + at + "unsigned long " + i + ";\n" + c.decl + unrollHint(arr->getSize().getZExtValue()) + at +
            "for (" + i + " = 0; " + i + " < " + n + "; " + i + "++)\n{\n" + c.check + decl + b + "}\n}\n";
   }
+  // SLV-187: over a local std::initializer_list, its elements in order.
+  if (initListSpec(range->getType()) != nullptr && isa<DeclRefExpr>(range->IgnoreParenImpCasts())) {
+    TRY(v, expr(range));
+    const VarDecl& var = *rf.getLoopVariable();
+    std::string x = varName(var);
+    std::string i = x + "__i";
+    std::string element = "(" + v + ").data[" + i + "]";
+    std::string decl;
+    if (const auto* ref = var.getType()->getAs<ReferenceType>()) {
+      TRY(ct, cType(ref->getPointeeType()));
+      decl = "const " + ct + " *" + x + " = &" + element + ";\n";
+      pointers_.insert(&var);
+    } else {
+      TRY(ct, cType(var.getType()));
+      decl = ct + " " + x + " = " + element + ";\n";
+    }
+    TRY(b, branch(rf.getBody()));
+    LoopCounter c = loopCounter(at, false, std::nullopt, rf.getBeginLoc());
+    return "{\n" + at + "unsigned long " + i + ";\n" + c.decl + at + "for (" + i + " = 0; " + i + " < (" + v +
+           ").size; " + i + "++)\n{\n" + c.check + decl + b + "}\n}\n";
+  }
   // `*p` with p a pointer variable (STN-151): the range is bound once
   // ([stmt.ranged]: `auto&& __range = *p;`), so the C pointer is copied
   // before the loop and the loop goes over what it points to then; *p is
@@ -935,6 +956,26 @@ Text Translator::local(const VarDecl& vd) {
   // the input stream struct. The constructor's path or text is evaluated
   // (and proved); a literal and an open mode (a constant) give nothing.
   if (knownStream(vd)) return knownStreamLocal(vd);  // SLV-176
+  // SLV-187, [dcl.init.list]/5-6: the backing array of a local
+  // std::initializer_list lives as long as the list; a C array of exactly
+  // its elements, so a read past them is out of bounds.
+  if (const auto* spec = initListSpec(vd.getType())) {
+    const auto* sl = init != nullptr ? dyn_cast<CXXStdInitializerListExpr>(init->IgnoreImplicit()) : nullptr;
+    const auto* il = sl != nullptr ? dyn_cast<InitListExpr>(sl->getSubExpr()->IgnoreImplicit()) : nullptr;
+    if (il == nullptr) return fail("std::initializer_list '" + name + "' not made from a list (not translated yet)");
+    TRY(ct, cType(vd.getType().getUnqualifiedType()));
+    TRY(et, cType(spec->getTemplateArgs()[0].getAsType()));
+    const unsigned n = il->getNumInits();
+    std::string arr = name + "__il", elems;
+    for (unsigned k = 0; k < n; ++k) {
+      TRY(e, expr(il->getInit(k)));
+      elems += (k == 0 ? "" : ", ") + e;
+    }
+    if (n == 0) return std::string(vd.getType().isConstQualified() ? "const " : "") + ct + " " + name + " = {0ul, 0};\n";
+    return "const " + et + " " + arr + "[" + std::to_string(n) + "] = {" + elems + "};\n" +
+           std::string(vd.getType().isConstQualified() ? "const " : "") + ct + " " + name + " = {" + std::to_string(n) +
+           "ul, " + arr + "};\n";
+  }
   // SLV-179: a local vector whose reserved capacity is followed has a
   // second variable, the least capacity reserve() guarantees.
   if (!capacityFloorDecl_.contains(&vd) && capacityFloor(vd)) {

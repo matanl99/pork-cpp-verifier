@@ -1222,6 +1222,16 @@ Text Translator::record(const CXXRecordDecl& decl) {
   // SLV-185: a local std::valarray has the sequence struct (valarrayUse
   // keeps it out of inputs, outputs and fields).
   if (const auto* spec = valarraySpec(ctx_.getCanonicalTagType(rd))) return vectorStruct(*spec);
+  // SLV-187: a local std::initializer_list is its length and a pointer to
+  // its backing array, a C array of its own (local() declares it).
+  if (const auto* spec = initListSpec(ctx_.getCanonicalTagType(rd))) {
+    std::string name = "struct il_" + ident(recordName(*spec)) + "_" + hash8(usrOf(*spec));
+    if (types_.contains(name)) return name;
+    TRY(et, cType(spec->getTemplateArgs()[0].getAsType()));
+    types_.insert(name);
+    out_.decls.emplace_back(name, name + " {\n  unsigned long size;\n  const " + et + " *data;\n};\n");
+    return name;
+  }
   if (const auto* spec = priorityQueueSpec(rd)) return priorityQueueStruct(*spec);
   if (QualType c = adaptedContainer(ctx_.getCanonicalTagType(rd)); !c.isNull()) return cType(c);  // SLV-168
   if (const auto* spec = variantSpec(rd)) return variantStruct(*spec);

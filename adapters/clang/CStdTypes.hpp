@@ -35,6 +35,7 @@ const ClassTemplateSpecializationDecl* vectorSpec(QualType t);
 const ClassTemplateSpecializationDecl* stdArraySpec(QualType t);
 const ClassTemplateSpecializationDecl* bitsetSpec(QualType t);
 const ClassTemplateSpecializationDecl* valarraySpec(QualType t);
+const ClassTemplateSpecializationDecl* initListSpec(QualType t);
 const ClassTemplateSpecializationDecl* stringSpec(const CXXRecordDecl* rd);
 const ClassTemplateSpecializationDecl* stringSpec(QualType t);
 const ClassTemplateSpecializationDecl* viewSpec(QualType t);

@@ -132,6 +132,21 @@ Text Translator::unary(const UnaryOperator& u) {
     case UO_PostDec: return "(" + x + "--)";
     case UO_Deref: {  // get_if-pekare och observerande pekare (Stone har kontrollerat null)
       if (const FieldDecl* f = owningField(u.getSubExpr())) return ownedDeref(x, *f);
+      // SLV-187: begin() or end() of a local std::initializer_list, moved by
+      // an integer: a pointer into the list's own C array, whose bounds the
+      // prover checks.
+      std::function<bool(const Expr*)> listPointer = [&](const Expr* e) {
+        e = e->IgnoreParenImpCasts();
+        if (const auto* mc = dyn_cast<CXXMemberCallExpr>(e))
+          return mc->getMethodDecl() != nullptr && mc->getMethodDecl()->getIdentifier() != nullptr &&
+                 (mc->getMethodDecl()->getName() == "begin" || mc->getMethodDecl()->getName() == "end") &&
+                 initListSpec(ctx_.getCanonicalTagType(mc->getMethodDecl()->getParent())) != nullptr;
+        if (const auto* b = dyn_cast<BinaryOperator>(e); b != nullptr && (b->getOpcode() == BO_Add || b->getOpcode() == BO_Sub))
+          return (listPointer(b->getLHS()) && b->getRHS()->getType()->isIntegerType()) ||
+                 (b->getOpcode() == BO_Add && b->getLHS()->getType()->isIntegerType() && listPointer(b->getRHS()));
+        return false;
+      };
+      if (listPointer(u.getSubExpr())) return "(*" + x + ")";
       const auto* dr = dyn_cast<DeclRefExpr>(u.getSubExpr()->IgnoreParenImpCasts());
       const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
       if (vd == nullptr || (!nullables_.contains(vd) && !observing_.contains(vd)))
@@ -788,6 +803,14 @@ Text Translator::call(const CallExpr& c) {
     if (stdArraySpec(ctx_.getCanonicalTagType(md->getParent())) != nullptr)
       return arrayCall(c, *md, object, first);
     if (bitsetSpec(ctx_.getCanonicalTagType(md->getParent())) != nullptr) return bitsetCall(c, *md, object, first);
+    if (initListSpec(ctx_.getCanonicalTagType(md->getParent())) != nullptr) {  // SLV-187
+      std::string m = memberName(*md);
+      TRY(o, objectExpr(object));
+      if (m == "size" && c.getNumArgs() == first) return "(" + o + ").size";
+      if (m == "begin" && c.getNumArgs() == first) return "(" + o + ").data";
+      if (m == "end" && c.getNumArgs() == first) return "((" + o + ").size ? (" + o + ").data + (" + o + ").size : (" + o + ").data)";
+      return fail("std::initializer_list::" + m + " (not translated yet)");
+    }
   }
 
   std::string name;
