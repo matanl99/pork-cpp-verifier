@@ -3,7 +3,7 @@
 // a part of it is lent (STN-205 (a)), a loan that only reads through a
 // reference or view (STN-192), and the program's copy constructor that a
 // std::jthread's constructor runs (STN-206). The execution policies are in
-// 731.
+// 737.
 // std-trust: builtin
 #include <array>
 #include <functional>
