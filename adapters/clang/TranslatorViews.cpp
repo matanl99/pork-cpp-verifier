@@ -296,6 +296,9 @@ Text Translator::viewCall(const CallExpr& c, const CXXMethodDecl& md, const Expr
   std::string member = memberName(md);
   unsigned nargs = c.getNumArgs() - first;
   auto given = [&](unsigned i) { return i < nargs && !isa<CXXDefaultArgExpr>(c.getArg(first + i)); };
+  // SLV-35: v.swap(w) exchanges what the two views view, data and length
+  // ([string.view.modifiers]); the strings they view stay where they are.
+  if (member == "swap" && nargs == 1) return swapPaths(object, c.getArg(first), "std::string_view::swap");
   // The view's own type: the object may be a pointer to it (o-> of a
   // std::optional, objectExpr).
   TRY(vt, cType(ctx_.getCanonicalTagType(md.getParent())));

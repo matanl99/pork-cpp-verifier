@@ -952,6 +952,8 @@ Text Translator::stringCall(const CallExpr& c, const CXXMethodDecl& md, const Ex
   unsigned nargs = c.getNumArgs() - first;
   if (auto r = searchCall(c, md, object, first, &spec)) return *r;
   if (member == "substr" && nargs <= 2) return stringSubstr(c, object, first, spec);
+  // SLV-35: s.swap(t) exchanges the two strings ([string.swap]).
+  if (member == "swap" && nargs == 1) return swapPaths(object, c.getArg(first), "std::string::swap");
   if (member == "length" && nargs == 0) {
     TRY(o, objectExpr(object));
     return o + ".size";

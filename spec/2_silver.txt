@@ -249,7 +249,10 @@ or a `const char*`) shall be s += x ([string.append]), s.assign(x) with one argu
 s = x ([string.assign]), and s.assign_range(rg) and
 s.append_range(rg) with a std::string or std::string_view rg s = rg and
 s += rg (basic_string(from_range, rg); not a char array, whose range ends
-with its '\0'), the reference they return not translated yet; +=, append, + and a literal longer than N + G
+with its '\0'), the reference they return not translated yet; s.swap(t) of two strings and v.swap(w) of two
+views (paths, not temporaries) shall exchange the two values, a view's
+data and length, so each view keeps viewing the characters it viewed
+([string.swap], [string.view.modifiers]); +=, append, + and a literal longer than N + G
 shall be a finding (raise --vector-growth).
 
 SLV-47  Count constructors and std::string::replace
