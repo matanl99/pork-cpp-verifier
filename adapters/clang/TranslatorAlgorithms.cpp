@@ -2404,7 +2404,7 @@ std::optional<std::string> Translator::viewInInput(QualType t, const std::string
 // there are none); `types` gets the names of the types whose invariants it
 // calls. The elements of a vector are those below its size.
 std::string Translator::nestedInvariants(QualType t, const std::string& value, std::set<std::string>& types,
-                                         unsigned depth) {
+                                         unsigned depth, bool viaReferences) {
   if (depth > 8) return "";
   t = t.getNonReferenceType().getCanonicalType().getUnqualifiedType();
   // the object itself, at a deeper level
@@ -2415,7 +2415,7 @@ std::string Translator::nestedInvariants(QualType t, const std::string& value, s
       types.insert(inv->getParent()->getQualifiedNameAsString());
       out = cFunctionName(*inv) + "(" + (constSelfPointer(*inv) ? "&(" + v + ")" : v) + ")";
     }
-    std::string inner = nestedInvariants(et, v, types, depth + 1);
+    std::string inner = nestedInvariants(et, v, types, depth + 1, viaReferences);
     if (inner.empty()) return out;
     return out.empty() ? inner : out + " && " + inner;
   };
@@ -2442,11 +2442,34 @@ std::string Translator::nestedInvariants(QualType t, const std::string& value, s
   if (sm_.isInSystemHeader(rd->getLocation())) return "";
   std::string out;
   for (const FieldDecl* f : allFields(*rd->getDefinition())) {
-    if (f->getType()->isReferenceType() || owning_.owning(f)) continue;
-    std::string inner = whole(f->getType(), "(" + value + ")." + f->getNameAsString());
+    if (owning_.owning(f)) continue;
+    std::string inner;
+    if (const auto* ref = f->getType()->getAs<LValueReferenceType>()) {
+      // SLV-19: the object a context reference reaches (as havocInto: not a
+      // port, which has no fields of its own here).
+      if (!viaReferences) continue;
+      QualType pt = ref->getPointeeType();
+      const CXXRecordDecl* prd = pt->getAsCXXRecordDecl();
+      if (prd == nullptr || !prd->hasDefinition() || prd->getDefinition()->isPolymorphic()) continue;
+      inner = whole(pt, "(*(" + value + ")." + f->getNameAsString() + ")");
+    } else {
+      inner = whole(f->getType(), "(" + value + ")." + f->getNameAsString());
+    }
     if (!inner.empty()) out += (out.empty() ? "" : " && ") + inner;
   }
   return out;
+}
+
+std::string Translator::invariantCondition(QualType t, const std::string& value) {
+  std::set<std::string> types;
+  std::string out;
+  if (const CXXMethodDecl* inv = invariantOf(t); inv != nullptr && !invariantHelper(*inv, fd_)) {
+    out_.contractCallees.insert(usrOf(*inv));
+    out = cFunctionName(*inv) + "(" + (constSelfPointer(*inv) ? "&(" + value + ")" : value) + ")";
+  }
+  std::string nested = nestedInvariants(t, value, types, 0, true);
+  if (nested.empty()) return out;
+  return out.empty() ? nested : out + " && " + nested;
 }
 
 // Antaganden om godtyckliga indata: flyttal ändliga, enums inom sitt intervall.

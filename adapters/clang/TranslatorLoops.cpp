@@ -1142,18 +1142,27 @@ Text Translator::havocSpan(const ClassTemplateSpecializationDecl& spec, const st
          "] = " + h + ";\n}\n";
 }
 
-Text Translator::havocInto(QualType t, const std::string& target, bool writable) {
+Text Translator::havocInto(QualType t, const std::string& target, bool writable, bool assumeInvariants) {
   t = t.getCanonicalType().getUnqualifiedType();
   const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
   bool hasRefs = hasRefFields(rd);
+  // SLV-19: the new value keeps the invariants of the object and of
+  // what is inside it, which every function that may write it checks on exit.
+  auto kept = [&](const std::string& v) {
+    if (!assumeInvariants) return std::string();
+    std::string c = invariantCondition(t, v);
+    return c.empty() ? std::string() : "  __CPROVER_assume(" + c + ");\n";
+  };
   if (!hasRefs) {
     if (!writable) return std::string();
     TRY(ct, cType(t));
     // SLV-59: an object of at least kLargeObjectBytes gets its value in
     // place: a local copy is a second object of the size in the proof.
-    if (largeObject(t)) return "{\n  " + target + " = " + nondet(ct) + ";\n" + assumeValid(t, "(" + target + ")") + "}\n";
+    if (largeObject(t))
+      return "{\n  " + target + " = " + nondet(ct) + ";\n" + assumeValid(t, "(" + target + ")") + kept(target) + "}\n";
     std::string h = "pork_h" + std::to_string(++loops_);
-    return "{\n  " + ct + " " + h + " = " + nondet(ct) + ";\n" + assumeValid(t, h) + "  " + target + " = " + h + ";\n}\n";
+    return "{\n  " + ct + " " + h + " = " + nondet(ct) + ";\n" + assumeValid(t, h) + "  " + target + " = " + h +
+           ";\n" + kept(target) + "}\n";
   }
   std::string out;
   for (const FieldDecl* f : allFields(*rd->getDefinition())) {
@@ -1162,13 +1171,15 @@ Text Translator::havocInto(QualType t, const std::string& target, bool writable)
       QualType pt = ref->getPointeeType();
       const CXXRecordDecl* prd = pt->getAsCXXRecordDecl();
       if (prd != nullptr && prd->hasDefinition() && prd->getDefinition()->isPolymorphic()) continue;  // port
-      TRY(h, havocInto(pt, "(*" + field + ")", !pt.isConstant(ctx_)));
+      TRY(h, havocInto(pt, "(*" + field + ")", !pt.isConstant(ctx_), assumeInvariants));
       out += h;
     } else if (writable) {
-      TRY(h, havocInto(f->getType(), field, true));
+      TRY(h, havocInto(f->getType(), field, true, assumeInvariants));
       out += h;
     }
   }
+  // the object's own invariant, after its fields and what they reach
+  if (writable) out += kept(target);
   return out;
 }
 
@@ -1224,11 +1235,11 @@ Text Translator::dispatchCall(const CallExpr& c, const CXXMethodDecl& md, unsign
     QualType st = ctx_.getCanonicalTagType(llvm::cast<CXXMethodDecl>(fd_).getParent());
     TRY(ct, cType(st));
     shadows_.emplace("pork_sh_self", "  " + ct + " pork_sh_self = *self;\n");
-    TRY(h, havocInto(st, "pork_sh_self", true));
+    TRY(h, havocInto(st, "pork_sh_self", true, true));
     havoc += h + "  self = &pork_sh_self;\n";
   } else if (self_ != Self::none) {
     TRY(h, havocInto(ctx_.getCanonicalTagType(llvm::cast<CXXMethodDecl>(fd_).getParent()),
-                     self_ == Self::pointer ? "(*self)" : "self", true));
+                     self_ == Self::pointer ? "(*self)" : "self", true, true));
     havoc += h;
   }
   for (unsigned i = 0; i < fd_.getNumParams(); ++i) {
@@ -1243,11 +1254,11 @@ Text Translator::dispatchCall(const CallExpr& c, const CXXMethodDecl& md, unsign
       std::string n = varName(*p, i), sh = "pork_sh_" + n;
       TRY(ct, cType(pt.getUnqualifiedType()));
       shadows_.emplace(sh, "  " + ct + " " + sh + " = *" + n + ";\n");
-      TRY(h, havocInto(pt, sh, true));
+      TRY(h, havocInto(pt, sh, true, true));
       havoc += h + "  " + n + " = &" + sh + ";\n";
       continue;
     }
-    TRY(h, havocInto(pt, pointer ? "(*" + varName(*p, i) + ")" : varName(*p, i), true));
+    TRY(h, havocInto(pt, pointer ? "(*" + varName(*p, i) + ")" : varName(*p, i), true, true));
     havoc += h;
   }
   std::string pre = md.isConst() ? "" : it + " pork_if" + k + " = {0}; ";

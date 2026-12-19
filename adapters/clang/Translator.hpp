@@ -708,7 +708,12 @@ class Translator {
   Text zero(QualType t);
   std::optional<std::string> viewInInput(QualType t, const std::string& path);
   std::string assumeValid(QualType t, const std::string& path);
-  std::string nestedInvariants(QualType t, const std::string& value, std::set<std::string>& types, unsigned depth = 0);
+  std::string nestedInvariants(QualType t, const std::string& value, std::set<std::string>& types, unsigned depth = 0,
+                               bool viaReferences = false);
+  // SLV-19: the invariant of an object of type t and of the objects inside
+  // it (nestedInvariants, through its reference fields too): a C condition,
+  // "" when there is none.
+  std::string invariantCondition(QualType t, const std::string& value);
 
   // In TranslatorExpressions.cpp: literals, expressions, casts, conversions, from_chars, format.
   Text intLiteral(const llvm::APSInt& v, QualType t);
@@ -1121,7 +1126,9 @@ class Translator {
   static std::string mangled(const std::string& ct);
   bool hasRefFields(const CXXRecordDecl* rd, int depth = 0);
   Text havocSpan(const ClassTemplateSpecializationDecl& spec, const std::string& target);
-  Text havocInto(QualType t, const std::string& target, bool writable);
+  // assumeInvariants: the new values keep the type invariants (SLV-19),
+  // where every function that may have written them checks them on exit.
+  Text havocInto(QualType t, const std::string& target, bool writable, bool assumeInvariants = false);
   Text dispatchCall(const CallExpr& c, const CXXMethodDecl& md, unsigned first);
   static bool returnsOwnClass(const FunctionDecl& fd);
   Text dynamicCastTest(const CXXDynamicCastExpr& dc);

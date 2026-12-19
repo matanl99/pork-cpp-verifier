@@ -363,15 +363,21 @@ std::expected<CFunction, std::string> Translator::run() {
   auto invariant = [&](QualType t, const std::string& value, bool before, bool after, const std::string& name) {
     // SLV-19: the objects inside it (fields, elements, an optional's value)
     std::set<std::string> types;
-    if (std::string nested = hasAnnotation(fd_, "pork::invariant") ? "" : nestedInvariants(t, value, types);
-        !nested.empty()) {
+    // SLV-19: also the objects its reference fields reach (a context). The
+    // function may write them through a const object too, so they are
+    // checked on exit whenever they are there; a dispatching call and a
+    // contract then assume them after their new values (havocInto).
+    std::set<std::string> ownTypes;
+    const bool invariantItself = hasAnnotation(fd_, "pork::invariant");
+    std::string owned = invariantItself ? "" : nestedInvariants(t, value, ownTypes);
+    if (std::string nested = invariantItself ? "" : nestedInvariants(t, value, types, 0, true); !nested.empty()) {
       std::string which;
       for (const std::string& n : types) which += (which.empty() ? "'" : ", '") + n + "'";
       std::string what = "invariant of " + which + " inside '" + name + "'";
       if (before)
         pre.insert(pre.begin() + static_cast<std::ptrdiff_t>(invariantsAt++),
                    {lineOf(fd_.getLocation()), nested, what + " on entry to '" + displayName(fd_) + "'"});
-      if (after) invPost.push_back({"", nested, what + " on exit from '" + displayName(fd_) + "'"});
+      if (after || nested != owned) invPost.push_back({"", nested, what + " on exit from '" + displayName(fd_) + "'"});
     }
     const CXXMethodDecl* inv = invariantOf(t);
     if (inv == nullptr || invariantHelper(*inv, fd_)) return;
@@ -391,6 +397,20 @@ std::expected<CFunction, std::string> Translator::run() {
   for (unsigned i = 0; i < fd_.getNumParams(); ++i) {
     const ParmVarDecl* p = fd_.getParamDecl(i);
     bool pointer = pointers_.contains(p);
+    // SLV-19, SLV-50: the object behind a pointer to non-const, when it is not
+    // null: on entry and on exit, as for a T& parameter.
+    if (QualType pt = p->getType(); pt->isPointerType() && !pt->getPointeeType().isConstQualified() &&
+                                    pt->getPointeeType()->isRecordType() && !pointer) {
+      std::string n = varName(*p, i);
+      if (std::string c = invariantCondition(pt->getPointeeType(), "(*" + n + ")"); !c.empty()) {
+        std::string cond = "(" + n + " == 0 || (" + c + "))";
+        std::string what = "invariant of the object behind '" + p->getNameAsString() + "'";
+        pre.insert(pre.begin() + static_cast<std::ptrdiff_t>(invariantsAt++),
+                   {lineOf(fd_.getLocation()), cond, what + " on entry to '" + displayName(fd_) + "'"});
+        invPost.push_back({"", cond, what + " on exit from '" + displayName(fd_) + "'"});
+      }
+      continue;
+    }
     invariant(p->getType(), (pointer ? "*" : "") + varName(*p, i), true,
               pointer && !p->getType()->getPointeeType().isConstant(ctx_), p->getNameAsString());
   }
@@ -569,7 +589,7 @@ std::expected<CFunction, std::string> Translator::run() {
     // kontextreferenser pekar på (även en const-metod kan skriva genom dem).
     if (self_ != Self::none) {
       TRY(h, havocInto(selfTypeOf(llvm::cast<CXXMethodDecl>(fd_)),
-                       selfIsPointer() ? "(*self)" : "self", self_ == Self::pointer));
+                       selfIsPointer() ? "(*self)" : "self", self_ == Self::pointer, true));
       c += h;
     }
     for (unsigned i = 0; i < fd_.getNumParams(); ++i) {
@@ -586,7 +606,7 @@ std::expected<CFunction, std::string> Translator::run() {
         QualType pointee = p->getType()->getPointeeType();
         if (pointee.isConstQualified()) continue;
         std::string n = varName(*p, i);
-        TRY(h, havocInto(pointee, "(*" + n + ")", true));
+        TRY(h, havocInto(pointee, "(*" + n + ")", true, true));
         if (!h.empty()) c += "  if (" + n + " != 0) {\n" + h + "  }\n";
         continue;
       }
@@ -594,7 +614,7 @@ std::expected<CFunction, std::string> Translator::run() {
       bool pointer = pointers_.contains(p);
       bool writable = !p->getType()->getPointeeType().isConstant(ctx_);  // const std::string& är en pekare (SLV-59)
       TRY(h, havocInto(p->getType().getNonReferenceType(), pointer ? "(*" + varName(*p, i) + ")" : varName(*p, i),
-                       writable));
+                       writable, true));
       c += h;
     }
     if (!fd_.getReturnType()->isVoidType()) {
@@ -646,8 +666,19 @@ std::expected<CFunction, std::string> Translator::run() {
       std::string selfArg = u->isConst() ? "pork_if" : "&pork_if";
       std::string rest;
       for (std::size_t k = 1; k < harnessArgs.size(); ++k) rest += ", " + harnessArgs[k];
-      std::string text = "void pork_harness(void)\n{\n" + harness + "  " + it + " pork_if = {0};\n  __CPROVER_assume(" +
+      // SLV-19: the type invariants the method assumes on entry (of
+      // *this, of its parameters and of what their references reach) hold
+      // at every call, as every function keeps them on exit; the contract's
+      // caller cannot state them, as it does not see the implementation.
+      std::string invariants;
+      for (std::size_t k = 0; k < invariantsAt && k < pre.size(); ++k)
+        invariants += (invariants.empty() ? "" : " && ") + std::string("(") + pre[k].text + ")";
+      std::string invFn;
+      if (!invariants.empty())
+        invFn = "_Bool " + out_.name + "__inv(" + params + ")\n{\n  return " + invariants + ";\n}\n";
+      std::string text = invFn + "void pork_harness(void)\n{\n" + harness + "  " + it + " pork_if = {0};\n  __CPROVER_assume(" +
                          ic + "__pre(" + selfArg + rest + "));\n";
+      if (!invariants.empty()) text += "  __CPROVER_assume(" + out_.name + "__inv(" + args + "));\n";
       std::string post;
       if (fd_.getReturnType()->isVoidType()) {
         text += "  " + out_.name + "(" + args + ");\n";

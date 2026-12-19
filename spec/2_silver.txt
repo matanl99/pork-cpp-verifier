@@ -162,6 +162,18 @@ them (`invariant of 'T' inside 'p' on entry to 'f'`, `... on exit from
 to a field, an element or an optional's value that breaks one is found
 where the function hands the value back. Elements of other containers
 (maps, std::deque, std::list) are neither assumed nor checked.
+The objects a reference field reaches (a context reference, STN-54; not a
+port) are part of this, at any depth: assumed on entry and, since a
+function may write them through a const object or a copy, checked on exit
+whenever they are there, for *this and every parameter. So is the object
+behind a pointer parameter to non-const that is not null (`invariant of the
+object behind 'p' on exit from 'f'`). Every function therefore hands back
+what it can reach with its invariants kept, and the new values a
+dispatching call (SLV-34, SLV-37) or a postcondition contract (SLV-18) gives to what the callee
+may reach keep them too: they are assumed after it, as the callee's exit
+checks them. The proof of an implementation against its interface
+contract assumes the invariants it assumes on entry, as every call holds
+them.
 
 SLV-20  Satisfiable preconditions
 If no input satisfies the preconditions and invariants together, the
