@@ -88,6 +88,12 @@ bool isStdIteratorWrapper(const CXXRecordDecl& rd) {
   if (spec != nullptr && spec->getSpecializedTemplate()->getQualifiedNameAsString() == "__gnu_cxx::__normal_iterator")
     return true;
   llvm::StringRef n = rd.getName();
+  // STN-242, [vector.bool]: the iterators of std::vector<bool> (libstdc++:
+  // _Bit_iterator, _Bit_const_iterator and their base _Bit_iterator_base)
+  // point to a bit in the vector's storage.
+  if ((n == "_Bit_iterator" || n == "_Bit_const_iterator" || n == "_Bit_iterator_base") && rd.isInStdNamespace() &&
+      rd.getASTContext().getSourceManager().isInSystemHeader(rd.getLocation()))
+    return true;
   const auto* outer = dyn_cast<CXXRecordDecl>(rd.getDeclContext());
   if ((n != "_Iterator" && n != "_Sentinel") || outer == nullptr) return false;
   const auto* ns = dyn_cast<NamespaceDecl>(outer->getDeclContext()->getRedeclContext());

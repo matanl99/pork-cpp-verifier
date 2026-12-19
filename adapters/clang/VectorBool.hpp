@@ -34,6 +34,30 @@ inline bool isVectorBoolProxyAccessor(const clang::CXXMethodDecl& md) {
   return !rt->isReferenceType() && rt->getAsCXXRecordDecl() != nullptr;
 }
 
+// STN-242: `*it` and `it[n]` on an iterator of std::vector<bool> (libstdc++:
+// std::_Bit_iterator) give the proxy of the bit it points to: the element,
+// as v[i] is.
+inline bool isBitIteratorDeref(const clang::CXXOperatorCallExpr& oc) {
+  using namespace clang;
+  if (oc.getOperator() != OO_Star && oc.getOperator() != OO_Subscript) return false;
+  const auto* md = dyn_cast_or_null<CXXMethodDecl>(oc.getDirectCallee());
+  if (md == nullptr || md->getReturnType()->isReferenceType() || md->getReturnType()->getAsCXXRecordDecl() == nullptr)
+    return false;
+  const CXXRecordDecl* rd = md->getParent();
+  return rd->getName() == "_Bit_iterator" && rd->isInStdNamespace() &&
+         rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation());
+}
+
+// STN-242, [vector.bool]: emplace_back on std::vector<bool> returns the
+// proxy of the new bit; the call whose result is discarded.
+inline bool isVectorBoolEmplaceBack(const clang::Expr* e) {
+  using namespace clang;
+  const auto* mc = dyn_cast<CXXMemberCallExpr>(e->IgnoreImplicit());
+  const CXXMethodDecl* md = mc != nullptr ? mc->getMethodDecl() : nullptr;
+  return md != nullptr && isVectorBool(md->getParent()) && md->getIdentifier() != nullptr &&
+         md->getName() == "emplace_back" && !md->getReturnType()->isReferenceType();
+}
+
 // Accessor-anropet (v[i] m.fl.) som ger proxyn, genom implicita NoOp-casts och
 // temporärer. Annars nullptr.
 inline const clang::Expr* bitElement(const clang::Expr* e) {
@@ -51,6 +75,7 @@ inline const clang::Expr* bitElement(const clang::Expr* e) {
     }
   }
   const CXXMethodDecl* md = nullptr;
+  if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(e); oc != nullptr && isBitIteratorDeref(*oc)) return e;
   if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(e))
     md = dyn_cast_or_null<CXXMethodDecl>(oc->getDirectCallee());
   else if (const auto* mc = dyn_cast<CXXMemberCallExpr>(e))

@@ -5446,3 +5446,13 @@ extracted element must). The result of insert(node_type&&),
 insert_return_type, holds a position in the container. Whether a node
 handle is empty when `key()`, `mapped()` or `value()` is called is not
 checked here, as for std::optional (`*o`).
+
+STN-242  Iterators of std::vector<bool>  [allows]
+The iterators of a std::vector<bool> shall be loan values, as other std
+iterators (STN-39): begin(), end(), comparison, stepping and std
+algorithms over them follow the loan model, and a change of the vector
+that may move its storage ends them. `*it` (and `it[n]`) on a non-const
+iterator gives the proxy of the bit, which is the element as `v[i]` is
+(STN-38): read as bool or assigned a bool; any other use of the proxy
+stays rejected (`auto r = *it;`). The proxy emplace_back returns
+([vector.bool]) is allowed where the call's result is discarded.
