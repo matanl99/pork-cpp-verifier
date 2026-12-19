@@ -152,5 +152,5 @@ struct Unchecked {
 };
 
 // rules: STN-44, SLV-19
-// expect: stone: not silver: not translated to C 'Unchecked::pork_invariant'
+// expect: stone: not silver (callee): relies on 'Unchecked::pork_invariant', which is not stone
 int use_unchecked(Unchecked u) { return u.n; }

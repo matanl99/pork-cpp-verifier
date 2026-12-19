@@ -377,6 +377,14 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
     std::map<const CFunction*, std::string> names;
     for (const FunctionFacts* g : closure(facts, interfaceContracts, f)) {
       std::string who = g == &f ? "" : " '" + g->name + "'";
+      // A type invariant or another function a contract calls is not a
+      // call in Stone's graph, so it may itself not be Stone (calling a
+      // function with no definition here): it is not proved and has no
+      // place in the program.
+      if (auto gv = verdicts.find(g->usr); g != &f && gv != verdicts.end() && gv->second.kind == Verdict::Kind::notStone) {
+        v.reason = "relies on" + who + ", which is not stone (a type invariant or a function a contract calls)";
+        break;
+      }
       if (!g->c) {
         v.reason = "not translated to C" + who;
         break;
