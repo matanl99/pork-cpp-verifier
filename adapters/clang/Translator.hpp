@@ -633,6 +633,9 @@ class Translator {
   std::string reduceLoop(const AlgoRange& r, const std::string& n, QualType rt, const std::string& ct,
                          const std::string& init, const std::string& call, const std::string& k,
                          const std::string& before = {});
+  std::expected<std::string, std::string> accumulateStep(const std::string& n, const Expr* opArg, QualType accType,
+                                                         QualType elemType, const std::string& acc,
+                                                         const std::string& elem);
   std::optional<Text> forEachCall(const CallExpr& c);
   std::optional<Text> transformReduceCall(const CallExpr& c);  // SLV-171
   std::optional<bool> orderObject(const Expr* e) const;

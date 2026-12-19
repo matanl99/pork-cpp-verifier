@@ -1398,6 +1398,71 @@ std::optional<bool> Translator::orderObject(const Expr* e) const {
   return std::nullopt;
 }
 
+// SLV-112: one step of std::accumulate with op, a lambda that is not
+// mutable and captures nothing by reference: `acc = op(acc, elem)`. The
+// arguments are converted to op's parameter types and its result to the
+// accumulator's type, each as an initialization or assignment (SLV-71).
+std::expected<std::string, std::string> Translator::accumulateStep(const std::string& n, const Expr* opArg, QualType accType,
+                                                                    QualType elemType, const std::string& acc,
+                                                                    const std::string& elem) {
+  const Expr* p = opArg;
+  for (;;) {
+    p = p->IgnoreImplicit();
+    if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(p)) p = m->getSubExpr();
+    else if (const auto* ce = dyn_cast<CXXConstructExpr>(p); ce != nullptr && ce->getNumArgs() == 1) p = ce->getArg(0);
+    else break;
+  }
+  const LambdaExpr* le = dyn_cast<LambdaExpr>(p);
+  const VarDecl* var = nullptr;
+  if (le == nullptr) {
+    const auto* dr = dyn_cast<DeclRefExpr>(p->IgnoreParenImpCasts());
+    var = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+    if (var == nullptr || !lambdaVars_.contains(var)) return fail(n + " with this operation (not translated yet)");
+    le = lambdaVars_.at(var);
+  }
+  if (le->isMutable()) return fail(n + " with a mutable lambda (not translated yet)");
+  for (const LambdaCapture& cap : le->captures())
+    if (cap.capturesThis() || cap.getCaptureKind() == LCK_ByRef)
+      return fail(n + " with a lambda that captures by reference (not translated yet)");
+  const CXXMethodDecl* op = callOperatorFor(*le, accType.getCanonicalType().getUnqualifiedType());
+  // A generic lambda: the instance for the accumulator and the element type.
+  if (le != nullptr && le->getCallOperator()->getDescribedFunctionTemplate() != nullptr) {
+    op = nullptr;
+    for (const FunctionDecl* sp : le->getCallOperator()->getDescribedFunctionTemplate()->specializations()) {
+      auto same = [&](unsigned k, QualType t) {
+        return ctx_.hasSameUnqualifiedType(sp->getParamDecl(k)->getType().getNonReferenceType().getUnqualifiedType(),
+                                           t.getCanonicalType().getUnqualifiedType());
+      };
+      if (sp->getNumParams() == 2 && same(0, accType) && same(1, elemType)) op = cast<CXXMethodDecl>(sp);
+    }
+  }
+  if (op == nullptr || op->getNumParams() != 2) return fail("no lambda call operator for " + accType.getAsString());
+  QualType ort = op->getReturnType().getNonReferenceType().getUnqualifiedType().getCanonicalType();
+  if (!ort->isIntegralOrEnumerationType() && !ort->isRealFloatingType())
+    return fail(n + " with a lambda that returns a non-scalar (not translated yet)");
+  std::string k = std::to_string(++loops_);
+  std::string out;
+  std::vector<std::string> args;
+  const std::pair<QualType, std::string> given[2] = {{accType, acc}, {elemType, elem}};
+  for (unsigned a = 0; a < 2; ++a) {
+    QualType pt = op->getParamDecl(a)->getType().getNonReferenceType().getUnqualifiedType().getCanonicalType();
+    if (!pt->isIntegralOrEnumerationType() && !pt->isRealFloatingType())
+      return fail(n + " with a lambda whose parameter is not a scalar (not translated yet)");
+    if (op->getParamDecl(a)->getType()->isReferenceType() && !op->getParamDecl(a)->getType().getNonReferenceType().isConstQualified())
+      return fail(n + " with a lambda that takes a non-const reference (not translated yet)");
+    TRY(pct, cType(pt));
+    TRY(conv, convertedValue(given[a].first, pt, given[a].second));
+    std::string name = "pork_aa" + std::to_string(a) + "_" + k;
+    out += pct + " " + name + " = " + conv + "; ";
+    args.push_back(viaPointer(op->getParamDecl(a)->getType(), op) ? "&" + name : name);
+  }
+  TRY(call, lambdaCall(*op, *le, var, args));
+  TRY(orct, cType(ort));
+  std::string r = "pork_ar" + k;
+  TRY(back, convertedValue(ort, accType, r));
+  return out + orct + " " + r + " = " + call + "; " + acc + " = " + back + ";";
+}
+
 std::optional<Text> Translator::algoCall(const CallExpr& c) {
   const FunctionDecl* fd = c.getDirectCallee();
   if (fd == nullptr) return std::nullopt;
@@ -1417,6 +1482,8 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
   } else if (n == "std::fill" || n == "std::reverse" || n == "std::sort" || n == "std::accumulate" ||
              n == "std::iota" || n == "std::binary_search") {
     unsigned want = n == "std::reverse" || n == "std::sort" ? 2 : 3;
+    // SLV-112: std::accumulate(first, last, init, op).
+    if (n == "std::accumulate" && c.getNumArgs() == 4) want = 4;
     // SLV-167: sort with std::less or std::greater as its comparator.
     if (n == "std::sort" && c.getNumArgs() == 3) {
       greater = orderObject(c.getArg(2));
@@ -1476,6 +1543,14 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
       return Text(fail(n + " over non-scalar elements (not translated yet)"));
     TRY(rct, cType(rt));
     TRY(init, expr(c.getArg(2)));
+    if (c.getNumArgs() == 4) {
+      // [accumulate]: acc = op(std::move(acc), *i) for each i in order;
+      // op's result is converted to the type of init as by an assignment.
+      auto step = accumulateStep(n, c.getArg(3), rt, et, t, r.o + r.data + "[" + i + "]");
+      if (!step) return Text(std::unexpected(step.error()));
+      return Text("({ " + head + rct + " " + t + " = " + init + "; for (unsigned long " + i + " = " + r.f + "; " +
+                  inRange(r, i) + "; ++" + i + ") { " + *step + " } " + t + "; })");
+    }
     TRY(sct, cType(arithmeticCommon(rt, et)));
     TRY(sum, convertedValue(arithmeticCommon(rt, et), rt,
                             "((" + sct + ")" + t + " + (" + sct + ")" + r.o + r.data + "[" + i + "])", nullptr, true));
