@@ -1551,4 +1551,14 @@ std::string Checker::callSite() const {
   return llvm::sys::path::filename(p.getFilename()).str() + ":" + std::to_string(p.getLine());
 }
 
+// STN-187: a read argv[k] that argvReadsOf allowed: a C string of the
+// command line ([basic.start.main]/2), handed to a std function that copies
+// it. Input from outside the program, as the copy of the whole line is.
+bool Checker::argvRead(const Expr* e) {
+  const auto* a = e != nullptr ? dyn_cast<ArraySubscriptExpr>(e->IgnoreParenImpCasts()) : nullptr;
+  if (a == nullptr || !argvReads_.contains(a)) return false;
+  callees_.emplace("input:argv", Callee{"argv", "input argv", true, ""});
+  return true;
+}
+
 }  // namespace pork::localcheck

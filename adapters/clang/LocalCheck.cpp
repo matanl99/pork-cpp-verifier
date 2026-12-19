@@ -1824,13 +1824,17 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
 
   // STN-187: main(int argc, char** argv) with argc and argv used only in
   // `std::vector<std::string> args(argv, argv + argc);`.
+  // Or argv[k] read after a guard on argc (argvReadsOf).
   const VarDecl* argvCopy = nullptr;
+  std::optional<ArgvReads> argvReads;
   if (isMainWithArgv(fd)) {
     auto copy = argvCopyOf(fd);
-    if (!copy) {
-      if (stop(copy.error())) return first;
-    } else {
+    if (copy) {
       argvCopy = *copy;
+    } else if (auto reads = argvReadsOf(fd)) {
+      argvReads = std::move(*reads);
+    } else {
+      if (stop(reads.error())) return first;
     }
   }
   std::set<const VarDecl*> roots;
@@ -1843,7 +1847,7 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
     }
   }
   for (const ParmVarDecl* p : fd.parameters()) {
-    if (argvCopy != nullptr) break;  // STN-187: both parameters are the command line
+    if (argvCopy != nullptr || argvReads) break;  // STN-187: both parameters are the command line
     if (isOutputStreamRef(p->getType())) continue;  // STN-170: en utström
     if (isInputStreamRef(p->getType())) continue;   // STN-171: en inström
     if (isIOStreamRef(p->getType())) continue;      // STN-171 del 3: båda hållen
@@ -1863,6 +1867,7 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
   if (thisReturn) checker.allowThisReturn();
   if (memberRef) checker.allowMemberRef();
   if (argvCopy != nullptr) checker.allowArgvCopy(argvCopy);
+  if (argvReads) checker.allowArgvReads(argvReads->reads);
   checker.allowArrayPositions(arrayPositions(  // STN-191
       fd.getBody(), fd.getASTContext(),
       [&types](const FunctionDecl& f, unsigned i, unsigned j) { return types.libraryInterval(f, i, j); }));

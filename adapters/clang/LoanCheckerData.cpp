@@ -776,6 +776,9 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
           (!standardStream(c->getArg(i)).empty() ||
            isa<StringLiteral>(c->getArg(i)->IgnoreParenImpCasts())))
         continue;
+      // STN-187: argv[k] after main's guard on argc, copied by the
+      // constructor: no place in the program's data.
+      if (inArgvCopy(c->getArg(i))) continue;
       ops.push_back({c->getArg(i), paramType(ctor, i), false});
     }
     constructEmptiness(c, s);
@@ -1312,21 +1315,38 @@ void LoanChecker::toHandler(const CFGBlock& d, const State& s) {
   if (it->second != before) thrownChanged_ = true;
 }
 
-// The parts of the copy's initializer, `argv`, `argv + argc` and their casts.
+// The parts of the copy's initializer, `argv`, `argv + argc` and their casts;
+// or the reads argv[k] after the guard on argc, with the conversions
+// above them: each is a C string of the command line, which lives while
+// main runs and which a std function copies (argvReadsOf).
 bool LoanChecker::inArgvCopy(const Stmt* st) {
   if (!argvParts_) {
     argvParts_.emplace();
-    if (isMainWithArgv(fd_))
+    if (isMainWithArgv(fd_)) {
+      std::vector<const Stmt*> todo;
       if (auto copy = argvCopyOf(fd_)) {
-        std::vector<const Stmt*> todo{(*copy)->getInit()};
-        while (!todo.empty()) {
-          const Stmt* x = todo.back();
-          todo.pop_back();
-          if (x == nullptr) continue;
-          argvParts_->insert(x);
-          for (const Stmt* c : x->children()) todo.push_back(c);
+        todo.push_back((*copy)->getInit());
+      } else if (auto reads = argvReadsOf(fd_)) {
+        for (const ArraySubscriptExpr* a : reads->reads) {
+          todo.push_back(a);
+          const Stmt* at = a;
+          for (;;) {
+            DynTypedNodeList ps = fd_.getASTContext().getParents(*at);
+            const auto* ic = ps.size() == 1 ? ps[0].get<ImplicitCastExpr>() : nullptr;
+            if (ic == nullptr) break;
+            argvParts_->insert(ic);
+            at = ic;
+          }
         }
       }
+      while (!todo.empty()) {
+        const Stmt* x = todo.back();
+        todo.pop_back();
+        if (x == nullptr) continue;
+        argvParts_->insert(x);
+        for (const Stmt* c : x->children()) todo.push_back(c);
+      }
+    }
   }
   return argvParts_->contains(st);
 }

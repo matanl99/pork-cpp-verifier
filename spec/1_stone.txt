@@ -321,6 +321,21 @@ the copy is defined; the vector owns copies of the text, so no loan of argv
 remains, and everything after the declaration is checked as usual. The
 verdict carries the assumption `input argv`. Bronze: args is input, `not
 computed`, as for std::cin (STN-171). Silver: SLV-151.
+Instead of the copy, main may read single arguments after a guard: one
+statement `if (argc < n) return ...;` at the top level of its body (also
+`argc != n` and `argc <= n`, or the operands swapped; n an integer literal;
+the branch a return or a block ending in one, no else), and in later
+statements of that level reads `argv[k]`, k an integer literal below the
+smallest argc the guard leaves (n after `<` and `!=`, n + 1 after `<=`),
+each the only argument read as text of a constructor of std::string,
+std::ifstream, std::ofstream or std::fstream (defaults and a stream's open mode beside it; not
+`std::string(argv[1], 3)` or a range): `if (argc != 2) return 2;
+std::ifstream file(argv[1]);`. The constructor copies the text, so no loan
+of argv remains. Any other use of argc or argv (a read kept as a pointer,
+passed to another function, an index that is not a literal or not below the
+guard, a read before the guard or in a lambda, a guard that does not
+return) rejects main with a reason that names STN-187. The verdict carries
+`input argv`; Silver does not translate this form (the copy is SLV-151).
 
 STN-188  Composition roots  [allows]
 A local of a polymorphic class whose fields (also in its bases) are value

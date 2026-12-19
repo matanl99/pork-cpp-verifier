@@ -260,6 +260,10 @@ class Checker {
 
   // STN-187: the one declaration in main that copies the command line.
   void allowArgvCopy(const VarDecl* v) { argvCopy_ = v; }
+  // STN-187: the reads argv[k] after a guard on argc (argvReadsOf).
+  void allowArgvReads(std::set<const ArraySubscriptExpr*> reads) { argvReads_ = std::move(reads); }
+  // e (through conversions) is one of them; records the assumption `input argv`.
+  bool argvRead(const Expr* e);
 
   // STN-191: the decays and steps of positions in an owned array that stay
   // inside it (ArrayPositions.hpp).
@@ -978,6 +982,7 @@ class Checker {
 
                  // STN-76: T& in i *this
   const VarDecl* argvCopy_ = nullptr;
+  std::set<const ArraySubscriptExpr*> argvReads_;
 
       // STN-187: args(argv, argv + argc) in main
   ArrayPositions positions_;

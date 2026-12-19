@@ -710,6 +710,9 @@ Reason Checker::expr(const Expr* e) {
     return expr(d->getArgument());
   }
 
+  // STN-187: argv[k] after main's guard on argc, handed to a std function
+  // that copies the text (argvReadsOf).
+  if (argvRead(e)) return std::nullopt;
   // p[i] through a pointer says so: the help entry for it (std::span) is
   // not the one for an array with static storage (STN-22).
   if (const auto* a = dyn_cast<ArraySubscriptExpr>(e);

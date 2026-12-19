@@ -662,7 +662,8 @@ Reason Checker::streamLocal(const VarDecl& vd, const std::string& kind) {
     // sträng; en godtycklig const char* kan sakna NUL, en std::string och en
     // literal inte. [istringstream.cons]: texten kopieras ur en std::string
     // (eller en std::string_view, som har sin längd).
-    bool literal = isa<StringLiteral>(arg->IgnoreParenImpCasts());
+    // STN-187: argv[k] after main's guard on argc, a C string as well.
+    bool literal = isa<StringLiteral>(arg->IgnoreParenImpCasts()) || (file && argvRead(arg));
     const auto* str = dyn_cast_or_null<ClassTemplateSpecializationDecl>(t->getAsCXXRecordDecl());
     std::string tn = str != nullptr ? str->getSpecializedTemplate()->getQualifiedNameAsString() : "";
     bool ok = tn == "std::basic_string" || (!file && tn == "std::basic_string_view");
