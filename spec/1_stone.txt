@@ -1469,6 +1469,9 @@ summaries/std.txt is an accessor of that argument (`std::get<0>(p) = x`);
 for Bronze, std::get<0>/<1> on a std::pair is the field first/second.
 A non-const local reference bound to a path under an accessor
 (`int& v = vec[1].age_;`) is such a write, like `A& item = vec[1];`.
+A choice between two lvalues that is read as a whole (`e ? *e :
+e.error()`, `c ? v[0] : w[0]`) reads each branch, so an accessor in either
+is a read; written (`(c ? v[0] : w[0]) = 1`) it stays a write.
 
 STN-38  std::vector<bool> elements
 Reading `v[i]` as bool and assigning `v[i] = b` on a `std::vector<bool>`

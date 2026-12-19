@@ -1006,6 +1006,21 @@ const Expr* Checker::accessorRoot(const Expr* e) const {
 // `e` läses (lvalue -> rvalue, kopia, const&-argument): ett accessor-anrop
 // i roten räknas som const (se objectMode).
 void Checker::markRead(const Expr* e) {
+  // STN-37: `c ? *o : o.error()` with two lvalues is an lvalue read as a
+  // whole: each branch is read.
+  for (const Expr* x = e;;) {
+    x = stripNoOp(x);
+    if (const auto* c = dyn_cast<ImplicitCastExpr>(x); c != nullptr && c->getCastKind() == CK_LValueToRValue) {
+      x = c->getSubExpr();
+      continue;
+    }
+    if (const auto* c = dyn_cast<ConditionalOperator>(x); c != nullptr && c->isGLValue()) {
+      markRead(c->getTrueExpr());
+      markRead(c->getFalseExpr());
+      return;
+    }
+    break;
+  }
   if (const Expr* root = accessorRoot(e)) readCalls_.insert(stripNoOp(root));
 }
 
