@@ -13,6 +13,10 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   options for provers, limits, the cache and findings. It replaces the
   Swedish `docs/reference.sv.md`, whose measurements were from earlier
   versions.
+- [Stone's loan model](docs/stone_model.md) is in English and describes the
+  model as it is: the guarantee, the check, summaries of own code and of
+  std, how the std summaries are tested, and the principles for trust. The
+  build history and old measurements are left out.
 
 ## 0.14.0
 

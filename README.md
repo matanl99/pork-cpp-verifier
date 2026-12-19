@@ -441,8 +441,10 @@ Use a fresh output directory to retain files from multiple runs.
   data you do not trust, also as rules for a code generator.
 - [Reference](docs/reference.md): annotations, trust files, output and
   options.
-- [Stone's loan model](docs/stone_model.md), [Bronze data flow](docs/bronze.md),
-  and [the Silver implementation](docs/silver.md) (in Swedish).
+- [Stone's loan model](docs/stone_model.md): the guarantee, the model, the
+  summaries and the principles for trust.
+- [Bronze data flow](docs/bronze.md) and
+  [the Silver implementation](docs/silver.md) (in Swedish).
 - [Test corpus](corpus/README.md), with examples tied to specification rules.
 
 Run the test suite with `ctest --test-dir build --output-on-failure` from
