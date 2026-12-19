@@ -443,8 +443,9 @@ Use a fresh output directory to retain files from multiple runs.
   options.
 - [Stone's loan model](docs/stone_model.md): the guarantee, the model, the
   summaries and the principles for trust.
-- [Bronze data flow](docs/bronze.md) and
-  [the Silver implementation](docs/silver.md) (in Swedish).
+- [Bronze data flow](docs/bronze.md): what the levels mean together, the
+  derived flow, requirements and the dependency oracle.
+- [The Silver implementation](docs/silver.md) (in Swedish).
 - [Test corpus](corpus/README.md), with examples tied to specification rules.
 
 Run the test suite with `ctest --test-dir build --output-on-failure` from

@@ -17,6 +17,9 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   model as it is: the guarantee, the check, summaries of own code and of
   std, how the std summaries are tested, and the principles for trust. The
   build history and old measurements are left out.
+- [Bronze data flow](docs/bronze.md) is in English, with the derived flow,
+  statements without effect, where requirements may stand, and the
+  dependency oracle.
 
 ## 0.14.0
 

@@ -1,74 +1,148 @@
-# Bronze: flöde (`--flow`, beroendeoraklet och `PORK_DEPENDS` byggda)
+# Bronze: data flow
 
-Beslut efter ett idéunderlag (ej publicerat).
+Bronze checks declared data flow: `PORK_DEPENDS` states what an output may
+depend on, and Pork checks it against the flow it derives from the code. The
+rules are in [spec/3_bronze.txt](../spec/3_bronze.txt). How to write the
+requirements is in the [reference](reference.md#pork_depends-data-flow-bronze).
 
-## Nivåerna är kumulativa: Stone ⊆ Bronze ⊆ Silver
+## The levels are cumulative: Stone ⊆ Bronze ⊆ Silver
 
-Precis som i SPARK är en Silver-funktion också Bronze, och en Bronze-funktion
-också Stone. En funktion som bryter mot ett deklarerat flödeskrav får aldrig
-domen silver, även om den bevisas fri från körtidsfel.
+As in SPARK, a Silver function is also Bronze, and a Bronze function is also
+Stone. A function that breaks a declared flow requirement never gets the
+verdict silver, even when it is proved free of run-time errors.
 
-Varför SPARK lägger flödesanalysen under bevisen: bevisen bygger på tre saker
-som flödesanalysen garanterar.
+SPARK puts flow analysis below proof because proof rests on three things
+that flow analysis guarantees:
 
-1. **Initiering.** Bevisverktyget modellerar inte oinitierade värden.
-2. **Inga alias.** SPARKs aliasregler kontrolleras av flödesanalysen; utan dem
-   är bevisen osunda.
-3. **Ramvillkor (`Global`).** Efter ett anrop måste beviset veta vad som kan
-   ha ändrats.
+1. **Initialization.** The prover does not model uninitialized values.
+2. **No aliasing.** SPARK's aliasing rules are checked by flow analysis.
+   Without them the proofs are unsound.
+3. **Frame conditions (`Global`).** After a call, the proof must know what
+   may have changed.
 
-Det fjärde, `Depends` (vad som beror på vad), används inte av bevisen. Att det
-ligger under Silver är ett val: nivåerna är en trappa, inte bara ett tekniskt
-beroende. Pork gör samma val, så att "silver" också betyder att flödet håller.
+The fourth, `Depends` (what depends on what), is not used by proof. That it
+sits below Silver is a choice: the levels are a staircase, not only a
+technical dependency. Pork makes the same choice, so that "silver" also means
+that the flow holds.
 
-## Porks Stone gör redan SPARKs Bronze utan kontrakt
+## Pork's Stone already does SPARK's Bronze without contracts
 
-| SPARK Bronze | pork |
+| SPARK Bronze | Pork |
 |---|---|
-| Initiering före läsning | Stone (läsning före tilldelning avvisas) |
-| Inga alias | Stone, G3 (lånemodellen, STN-62) |
-| Ramvillkor (`Global`) | Stone: inga globaler, och signaturen är ramvillkoret (bara icke-const referensparametrar kan ändras; G4 ser till att signaturen inte ljuger) |
-| `out`-parametrar | Strängare: en oinitierad lokal får inte bindas till `T&`, inte ens till en funktion som alltid skriver den |
-| `Depends` | Saknas (Bronze nedan) |
+| Initialization before reading | Stone: a read before assignment is rejected |
+| No aliasing | Stone, G3 (the [loan model](stone_model.md), STN-62) |
+| Frame conditions (`Global`) | Stone: no globals, and the signature is the frame condition. Only non-const reference parameters can change, and G4 makes sure the signature does not lie |
+| `out` parameters | Stricter: an uninitialized local may not be bound to `T&`, not even for a function that always writes it |
+| `Depends` | Pork's Bronze, below |
 
-Porks nivåer motsvarar alltså inte SPARKs exakt: porks Stone är ungefär SPARKs
-Stone plus det mesta av deras Bronze utan kontrakt.
+So Pork's levels do not match SPARK's exactly: Pork's Stone is roughly
+SPARK's Stone plus most of its Bronze without contracts.
 
-## Vad domen bronze ska betyda
+## What the verdict bronze means
 
-- **Utan deklarerade flödeskrav:** samma som Stone. Ingen funktion förlorar
-  Silver för att den saknar flödeskrav.
-- **Med flödeskrav** (syntax ej bestämd, t.ex. `PORK_DEPENDS(audit, price)`
-  bredvid `PORK_PRE`): dessutom ska varje krav hålla mot det härledda flödet.
-  Ett brutet krav fäller Bronze och därmed Silver.
-- **Det härledda flödet** är information, ingen dom: ett eget besked, som
-  `assuming` i dag.
+- **Without declared requirements:** the same as Stone. No function loses
+  Silver for lacking flow requirements.
+- **With requirements** (`PORK_DEPENDS`, `PORK_DEPENDS_RESULT`): every
+  requirement holds against the derived flow. A broken requirement fails
+  Bronze, and with it Silver.
+- **The derived flow** is information, not a verdict. `--flow` shows it.
 
-## Det härledda flödet
+## The derived flow
 
-Per funktion, för normal retur (som SPARK: en loop som aldrig slutar och ett
-undantag räknas inte):
+For each Stone function, for normal return (as in SPARK, a loop that never
+ends and an exception do not count):
 
-- för varje utdata (returvärdet, varje icke-const referensparameter och dess
-  fält, `*this` för icke-const metoder): vilka indata det kan bero på,
-  inklusive styrberoenden (villkor som avgör vilket värde som når utdata) och
-  sitt eget ingångsvärde när en skrivning kan utebli;
-- vilka platser som skrivs **möjligen** och vilka som skrivs **garanterat**
-  (på varje normal returväg).
+- for each output (the result, each non-const reference parameter and its
+  fields, `*this` in a non-const method): which inputs it may depend on,
+  including control dependencies (conditions that decide which value reaches
+  the output), and its own value on entry when a write may not happen;
+- which places are written **possibly** and which **always** (on every
+  normal return path).
 
-Byggs på lånemodellens sammanfattningar (platser, vägar, vad en funktion
-ändrar) och återanvänds vid anrop och över översättningsenheter. Betrodd kod
-utan flödesdata i std.txt är konservativ: varje utdata beror på alla indata
-och på sitt ingångsvärde, och ingen skrivning är garanterad. Bara data i
-std.txt får göra det snävare, aldrig en gissning.
+```
+quote: bronze
+  flow: return <- d, price
+  flow: audit <- price (always written)
+```
 
-### Satser utan verkan (BRZ-7)
+The adapter (`adapters/clang/FlowBuild.cpp`) turns the body into a flow
+graph. The core (`core/Flow.cpp`) computes dependencies, control
+dependencies (post-dominators) and sure writes, and combines summaries
+across calls and translation units with a fixpoint. It builds on the loan
+model's places and paths. The flow graph is always built, since it is cheap;
+the flow is computed only when some function has requirements, or with
+`--flow`.
 
-`PORK_DEPENDS` är en övre gräns: en utdata får bara bero på det som står där. En funktion
-som beror på för lite uppfyller den alltid, till exempel `if (valid);` (den tomma satsen
-är hela if-kroppen) eller `static_cast<void>(round_is_open(answer));` (kontrollen kastas).
-Därför listar flödet också satser och villkor vars värde inte når någon utdata, som SPARK:s
-"ineffective statement":
+Trusted code without flow data is conservative: every output depends on
+every input and on its own value on entry, and no write is sure. Only data
+may make this narrower, never a guess.
+
+### Lambdas
+
+A lambda passed straight as an argument (`std::visit`, `std::ranges::sort`)
+or a local lambda (`auto f = [..]{..}; f(x)`) reaches the outside only
+through its captures: by value it is read (for a local lambda, the value
+when it was created), by reference it may be written, and the call is
+unknown code. The same holds for a `const` local lambda and a lambda called
+directly (`[a] { .. }()`).
+
+A call of a local lambda whose body can be followed uses the body's own flow
+instead: captures by reference are output parameters, captures by value and
+the lambda's parameters are inputs. What the body writes on every path is
+then written in full, and the result depends only on what the body reads.
+This does not apply to `mutable` lambdas, `[this]`, init captures, a
+captured local reference, two captures of the same place, or an argument
+that is a captured place.
+
+### Reads through pointers
+
+A read through a `const T*` (`*p`, `p->f`, `p->g()`) depends on the
+pointer's value and on what it may point to when the read happens. A pointer
+parameter that is never assigned points to the parameter itself, like a
+reference parameter. A local points to the union of what it is assigned
+(`&place`, `nullptr`, `c ? x : y`, such a parameter). The pointer's own value
+is only *which* object (what chose it: the index in `&a[i]`, the condition in
+`c ? &x : &y`), not the target's value when the address was taken:
+`int x = a; const int* q = &x; x = b; return *q;` depends on `b`. Where the
+pointer's value is passed on (argument, copy, return), the values of its
+targets at that moment go with it, so `rd(q)` after `x = b` depends on `b`.
+A pointer with any other target (a call, another local pointer, `p[i]`), or
+one used other than by reading and assignment, gives
+`not computed: read through a pointer`.
+
+### Throws
+
+A path that ends in `throw` (STN-83) does not lead to the normal exit. The
+condition before the throw counts as a control dependency for what follows,
+which is an overestimate. Outputs where a function throws still count: the
+throw, and every call of an own function that may throw, are exits whose
+state is merged with the exit's (BRZ-2). A write after such a call depends
+on the call's arguments, as after `if (c) throw`.
+
+### When the flow is not computed
+
+`not computed: <why>` is given where a write does not show as a place:
+
+- iterators, pointers or views written through
+  (`std::sort(v.begin(), v.end())`);
+- destructors with user code. An implicit or `= default` destructor is
+  followed into bases and fields, and a standard library template into its
+  type arguments, so a struct with a `std::vector<int>` has no user code but
+  `std::optional<Guard>` with its own `~Guard` has;
+- base initializers;
+- a lambda used as a value;
+- reads through pointers other than those above.
+
+A flow that is not computed meets no requirement.
+
+## Statements without effect (BRZ-7)
+
+`PORK_DEPENDS` is an upper bound: an output may depend only on what is
+listed. A function that depends on too little always meets it, for example
+`if (valid);` (the empty statement is the whole body of the if) or
+`static_cast<void>(round_is_open(answer));` (the check is discarded). So the
+flow also lists statements and conditions whose value reaches no output,
+like SPARK's "ineffective statement":
 
 ```
 count_vote: stone
@@ -76,166 +150,114 @@ count_vote: stone
   flow: no effect: the condition at line 5
 ```
 
-Också utan krav och utan `--flow` skrivs varje fynd som en varning på stderr, en gång per plats
-(mallens instanser delar den), utan att domen eller exitstatus ändras (`--no-warnings` stänger av):
+Also without requirements and without `--flow`, each such finding is a
+warning on stderr, once per place (the instances of a template share it),
+without changing the verdict or the exit status. `--no-warnings` turns it
+off:
 
 ```
 empty_guard_case.cpp:5:9: warning: the condition has no effect
 ```
 
-Korpusen förväntar varje varning med `// expect-warning: <meddelande>` på raden ovanför.
+A function with requirements and such a statement is not bronze. Reaching an
+output means that the value, directly or through later statements,
+conditions and calls, reaches the result, an output parameter at return or
+where the function throws, or a call of unknown or trusted code (or of a
+function with such an effect, or one that may throw). It is computed with a
+marker per statement and condition in the same analysis as the dependencies,
+after the fixpoint. A const method of a class with reference or pointer
+fields changes `*this` like a non-const method (`game_.x = 1` writes through
+the reference), also at the call.
 
-En funktion med krav är då inte bronze. Att nå en utdata betyder att värdet, direkt eller
-genom senare satser, villkor och anrop, når returvärdet, en utdataparameter vid retur eller
-där funktionen kastar, eller ett anrop av okänd eller betrodd kod (eller av en funktion med
-sådan verkan, eller som kan kasta). Det räknas med en markör per sats och villkor i samma
-analys som beroendena (`findNoEffect` i `core/Flow.cpp`), efter fixpunkten. En const-metod i en klass med referens- eller
-pekarfält ändrar `*this` som en icke-const metod (`game_.x = 1` skriver genom referensen), också
-vid anropet. Rapporteras:
-initiering av en lokal (inte en range-for-variabel), tilldelning, ett anrop som är hela
-satsen och villkoret i if, while, for, do och switch; grenarna i `a && b` och `c ? x : y` är
-delar av ett värde. Kod som aldrig nås rapporteras inte.
+Reported are: the initialization of a local (not a range-for variable), an
+assignment, a call that is the whole statement, and the condition of `if`,
+`while`, `for`, `do` and `switch`. The operands of `a && b` and `c ? x : y`
+are parts of one value. Code that is never reached is not reported.
 
-## Ordning
+## Requirements
 
-1. **`--flow`: utskrift av det härledda flödet, utan dom.** Inga nivåer ändras.
-   **Byggt.** Adaptern (`adapters/clang/FlowBuild.cpp`) gör en
-   flödesgraf av kroppen; kärnan (`core/Flow.cpp`) räknar beroenden,
-   styrberoenden (postdominatorer) och säkra skrivningar, och sätter ihop
-   sammanfattningarna över anrop och TU:er med fixpunkt. Bara för Stone-
-   funktioner. "not computed: …" när en skrivning inte syns som en plats:
-   iteratorer/pekare/vyer som skrivs genom (`std::sort(v.begin(),
-   v.end())`), destruktorer med egen kod (en implicit eller `= default`-
-   destruktor följs ner i baser och fält, och en mall i standardbiblioteket
-   ner i sina typargument, så en struct med `std::vector<int>` är inte egen
-   kod men `std::optional<Guard>` med egen `~Guard` är det;
-   `tests/data/flow/11_destructors.cpp`), bas-initierare, en lambda som
-   används som värde. En lambda direkt som argument (`std::visit`,
-   `std::ranges::sort`) eller en lokal lambda (`auto f = [..]{..}; f(x)`)
-   når omvärlden bara genom sina fångster: per värde läses (för en lokal
-   lambda värdet när den skapades), per referens kan skrivas, och anropet
-   är okänd kod (`tests/data/flow/10_lambda.cpp`). Samma gäller en
-   `const`-lokal lambda och en lambda som anropas direkt (`[a] { .. }()`).
-   Ett anrop av en lokal lambda vars kropp går att följa använder i stället
-   kroppens eget flöde (`tests/data/flow/25_lambda_body.cpp`): fångster
-   per referens är utdataparametrar, per värde och lambdans parametrar
-   indata, så det kroppen skriver på alla vägar skrivs helt och resultatet
-   beror bara på det kroppen läser. Inte för `mutable`, `[this]`,
-   init-fångster, en fångad lokal referens, två fångster av samma plats
-   eller ett argument som är en fångad plats: då som ovan.
-   En läsning genom en `const T*` (`*p`, `p->f`, `p->g()`) beror på pekarens
-   värde och på det den kan peka på när läsningen sker: en pekarparameter
-   som aldrig tilldelas pekar på parametern själv (som en referensparameter),
-   en lokal på unionen av det den tilldelas (`&plats`, nullptr, `c ? x : y`,
-   en sådan parameter). Pekarens eget värde är bara vilket objekt (det som
-   valde det: index i `&a[i]`, villkor i `c ? &x : &y`), inte målets värde
-   när adressen togs: `int x = a; const int* q = &x; x = b; return
-   *q;` beror på `b`. Där pekarens värde lämnas vidare (argument, kopia,
-   retur) följer målens värden just då med, så `rd(q)` efter `x = b` beror på
-   `b`. En pekare med annat mål (ett anrop, en annan lokal
-   pekare, `p[i]`) eller som används på annat sätt än läsning och tilldelning
-   ger "not computed: read through a pointer" (`tests/data/flow/22_pointer_reads.cpp`). Oraklet prövar
-   inte lambdor (Silvers C har dem inte). Svartlådetest:
-   `tests/data/flow/` (de 16 exemplen + sundhetsfall), `tests/check_flow.py`.
-   Rugby: 49 av 58 Stone-funktioner får flöde. En väg som slutar i `throw`
-   (STN-83) leder inte till utgången; villkoret före kastet räknas som ett
-   styrberoende för det som följer (en överskattning). Utdata där den kastar
-   räknas ändå: kastet och varje anrop av en egen funktion som kan kasta
-   (`FlowSummary::mayThrow`) är utgångar, vars tillstånd slås ihop med
-   utgångens (BRZ-2, `tests/data/flow/33_throw_exits.cpp`). En skrivning efter
-   ett sådant anrop beror på anropets argument (`State::passed`), som efter
-   `if (c) throw`.
-2. **Korpus:** de 16 exemplen i `pork_stone_bronze_silver/examples` med
-   förväntat flöde, plus kryss som saknas där: skrivning genom lån (`v[i] = x`,
-   `*it = x` är svaga uppdateringar), returnerade referenser, lambdor med
-   referensfångst, hela structar mot fält, std-algoritmer.
-   **Testmatris:** `tests/data/flow/09_matrix/` läser och skriver
-   samma element på varje sätt det kan nås: direkt, lokal referens (också med
-   indexet ändrat efteråt), hjälpfunktion med `const T&` och `T&`, två nivåer,
-   annan TU, fält, const och icke-const metodmottagare, nästlade fält, range-for,
-   ett anrop som skriver indexvariabeln, satser med temporärer, styrberoenden
-   och garanterade skrivningar. Alla med `// flow oracle: ok`.
-3. **Orakel för beroenden (`--flow-oracle`, byggt):** för en
-   Silver-funktion och varje del av en utdata (fält, element, storlek,
-   resultatet) körs funktionen två gånger i samma C-program: delarna av
-   indata som flödet säger att utdatadelen beror på antas lika, resten är
-   godtyckligt, och bevisaren visar att utdatadelen blir lika. Ett motexempel
-   är `HOLE`. Det prövar alla värden inom gränserna, inte ett urval, och
-   återanvänder Silvers testram (indata av alla typer som översätts).
-   - **Garanterade skrivningar** prövas av samma sak: "always written" betyder
-     att utdatan inte beror på sitt eget ingångsvärde, så ett omskrivet samma
-     värde räknas rätt.
-   - **Normal retur:** förvillkoren antas, Silver har visat att inga körtidsfel
-     och inga kast nås, och ett kast avslutar vägen.
-   - **Inte prövat:** funktioner som inte är Silver, och funktioner som når ett
-     kontrakt (`std::fabs`, ett PORK_POST-kontrakt): ett kontrakt ger
-     godtyckliga värden, så två körningar kan skilja sig utan att indata gör
-     det. Också kontextreferenser och konstruktorer.
-   - **Självtest** (`--flow-oracle-selftest`): pork tappar ett beroende per
-     utdata (med dess delar) före provet; då ska hålen synas.
-   - Delar kopplas till flödets platser (`v[*]` och `v` hör ihop åt båda hållen:
-     en fast elementmängd låser också storleken). `PORK_PRE` är ett antagande,
-     inget beroende (som i SPARK).
-   - Utfall: korpusen `tests/data/flow` ok 69, oprövade 31, inga hål;
-     självtestet ger 69 hål (ctest `flow_oracle`, `_esbmc`, `_selftest`).
-     Mot koden före granskning 2–4 (rättningen av tre tappade beroenden i `--flow`) hittar det alla nio hålen i
-     matrisen utan förväntade rader. I rugby hittade det två hål som ingen
-     granskning sett (satser med temporärer föll bort); efter
-     rättningen ok 30, inga hål.
-4. **Krav och domen bronze (byggt, spec/3_bronze.txt).** Valda efter
-   riktiga krav: rugbys poängmodul (`in_opponents_in_goal`, `check_try`) och
-   fristående exempel (faktura, kvot, källval, jobbstatus,
-   tio nivåers anropskedja). Alla behövde samma form, en tillåtelselista per
-   utdata: `PORK_DEPENDS(output, allowed...)` och
-   `PORK_DEPENDS_RESULT(allowed...)`, först i kroppen. Garanterade skrivningar
-   behövdes inte: när en skrivning kan utebli blir utdatans ingångsvärde ett
-   beroende, och det står inte i listan (jobbstatus). Varje avsiktlig ändring
-   fälls av sitt krav och av inget annat (korpus 91, 92).
-   - Ett beroende i flödet utanför listan, en överskattning eller `not
-     computed` fäller kravet: pork kan inte skilja en överskattning från ett
-     verkligt beroende.
-   - Bronze ligger mellan Stone och Silver: ett brutet krav ger `stone: not
-     bronze: ...` även om beviset går igenom.
-   - Med `--flow-oracle` prövas flödet före domen; en funktion vars krav håller
-     men vars flöde oraklet inte kunde pröva får raden "the flow requirements
-     rest on a flow the oracle did not check".
-   - Flödesgrafen byggs alltid (billigt); flödet räknas bara ut när någon
-     funktion har krav, eller med `--flow`.
-   - Ett krav som inte håller ger `error: 'f' does not meet PORK_DEPENDS: ...`
-     på stderr och utgångsstatus 1, som `pork::stone` (BRZ-6). Det gäller
-     också ett krav i en funktion som inte är Stone eller vars kropp är
-     betrodd, och ett krav var som helst utanför kontraktsinledningen
-     (konstruktorinitierare, lambda, `sizeof`). Inledningen är en och samma
-     regel för Stone, översättaren och flödet (`leadingRequirements`):
-     PORK_PRE, PORK_POST, inledande assert (också avstängd med NDEBUG,
-     `disabledAssert`) och PORK_DEPENDS i valfri ordning. Ett krav i en lokal
-     klass hör till metoden, inte till den omslutande funktionen.
-   - Ett krav utanför varje funktionskropp hör inte till någon funktion,
-     inte heller till en som använder initieraren eller defaultargumentet.
-     Ingen uppräkning av platser: varje PORK_DEPENDS i TU:n som ingen
-     funktionskropp äger (fältinitierare, initierare för en global, statisk
-     medlem eller enumkonstant, defaultargument, static_assert, ...) ger `error: PORK_DEPENDS in the initializer of field 'Cfg::b' is
-     outside a function body` på kravets plats, utgångsstatus 1
-     (`IFactsSource::strayRequirements`, `IReport::strayRequirement`).
-   - Placeringen prövas i källan, också i en mall som aldrig instansieras
-     (där är kontraktsanropen olösta uppslagningar, `isRequirementCall`,
-     och en assert känns igen som makroexpansion). En oanvänd mall med ett
-     felplacerat krav ger `error: PORK_DEPENDS in the body of 'f' must come
-     before all other statements`. Felet släpps bara när en instans fel för
-     samma förekomst skrivs ut (i Analyse, alltså inom `--only`); en
-     förekomst är mallens usr, den verkliga filen och byteoffseten
-     (`StrayRequirement::occurrence`, `FunctionFacts::misplacedAt`), inte
-     visningsläget efter `#line`. En instans där en `if constexpr`-gren
-     väljs bort tar inte bort felet.
-     Flödet prövas bara på instanserna.
-   - Bronze avgörs före Silvers fixpunkt: en funktion vars krav inte håller
-     bevisas fortfarande (oraklet prövar den), men sänks innan anropare
-     prövas mot dess eftervillkor, så de faller också.
-   - `PORK_DEPENDS(out)` utan tillåtna platser: utdatan är en konstant.
-   - Inte än: krav på element med ett visst index.
+The form was chosen from real requirements (a scoring module, an invoice, a
+ratio, a choice of source, a job status, a ten-level call chain). All of
+them needed the same form: an allowlist per output,
+`PORK_DEPENDS(output, allowed...)` and `PORK_DEPENDS_RESULT(allowed...)`,
+first in the body. Sure writes were not needed: when a write may not happen,
+the output's value on entry becomes a dependency, and it is not in the list.
 
-## Möjlig uppmjukning (inte beslutad)
+- A dependency outside the list, an overestimate, or `not computed` fails the
+  requirement. Pork cannot tell an overestimate from a real dependency.
+- A broken requirement gives `stone: not bronze: ...` even when the proof
+  holds, and `error: 'f' does not meet PORK_DEPENDS: ...` on stderr with exit
+  status 1, like `PORK_STONE` (BRZ-6). This also applies to a requirement in
+  a function that is not Stone or whose body is trusted.
+- `PORK_DEPENDS(out)` with no allowed places: the output is a constant.
+- `PORK_PRE` is an assumption, not a dependency, as in SPARK.
+- Bronze is decided before Silver's fixpoint: a function whose requirements
+  do not hold is still proved (the oracle checks it), but it is lowered
+  before callers are checked against its postcondition, so they fail too.
+- Not yet: requirements on the element at a given index.
 
-Med garanterade skrivningar skulle `int a; set_value(a, p); return a;` kunna
-godtas, som SPARKs `out`-mod. Det hör i så fall till Bronze, med
-sammanfattningen som grund, inte till Stone (nivåerna får inte eroderas).
+### Where a requirement may stand
+
+The requirements stand in the leading part of the body, which is the same
+rule for Stone, the translator and the flow: `PORK_PRE`, `PORK_POST`, leading
+`assert` (also when disabled by `NDEBUG`) and `PORK_DEPENDS`, in any order. A
+requirement in a local class belongs to the method, not to the enclosing
+function.
+
+- A requirement anywhere else in a body (constructor initializer, lambda,
+  `sizeof`) is an error:
+  `error: PORK_DEPENDS in the body of 'f' must come before all other statements`.
+- A requirement outside every function body (a field initializer, the
+  initializer of a global, static member or enum constant, a default
+  argument, `static_assert`, ...) belongs to no function, not even one that
+  uses the initializer or the default argument:
+  `error: PORK_DEPENDS in the initializer of field 'Cfg::b' is outside a function body`,
+  exit status 1.
+- Placement is checked in the source, also in a template that is never
+  instantiated. An instance where an `if constexpr` branch is discarded does
+  not remove the error. The flow itself is checked only on instances.
+
+## The dependency oracle (`--flow-oracle`)
+
+A test oracle for the derived flow, hidden from `--help` and requiring
+`--flow --silver`. For a Silver function and each part of an output (field,
+element, size, the result), the function runs twice in the same C program:
+the parts of the input that the flow says the output part depends on are
+assumed equal, the rest is arbitrary, and the prover shows that the output
+part comes out equal. A counterexample is `flow oracle: HOLE`. It checks
+every value within the bounds, not a sample, and reuses Silver's harness.
+
+- **Sure writes** are checked by the same thing: "always written" means that
+  the output does not depend on its own value on entry, so rewriting the same
+  value counts correctly.
+- **Normal return:** the preconditions are assumed, Silver has shown that no
+  run-time error and no throw is reached, and a throw ends the path.
+- **Not checked:** functions that are not Silver; functions that reach a
+  contract (`std::fabs`, a `PORK_POST` contract), since a contract gives
+  arbitrary values and two runs may differ without the inputs differing;
+  context references, constructors and lambdas.
+- **Parts** are tied to the flow's places: `v[*]` and `v` belong together
+  both ways, since a fixed set of elements also fixes the size.
+- **Self-test** (`--flow-oracle-selftest`): Pork drops one dependency per
+  output (with its parts) before the check, and the holes must then show.
+- With `--flow-oracle`, the flow is checked before the verdict. A function
+  whose requirements hold but whose flow the oracle could not check gets the
+  line "the flow requirements rest on a flow the oracle did not check".
+
+## Tests
+
+- `tests/data/flow/` with `tests/check_flow.py`: black-box cases with the
+  expected flow, including sound cases for writes through loans (`v[i] = x`
+  and `*it = x` are weak updates), returned references, lambdas with
+  reference captures, whole structs against fields, std algorithms, pointer
+  reads, throws and destructors.
+- `tests/data/flow/09_matrix/`: reads and writes the same element in every
+  way it can be reached: directly, through a local reference (also with the
+  index changed afterwards), a helper with `const T&` and `T&`, two levels,
+  another translation unit, a field, const and non-const receivers, nested
+  fields, range-for, a call that writes the index variable, statements with
+  temporaries, control dependencies and sure writes. Every case is marked
+  `// flow oracle: ok`.
+- ctest `flow_oracle`, `flow_oracle_esbmc` and `flow_oracle_selftest` run the
+  oracle on the flow tests. The corpus expects every warning with
+  `// expect-warning: <message>` on the line above.
