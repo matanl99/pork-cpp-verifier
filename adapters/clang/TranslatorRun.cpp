@@ -1569,6 +1569,7 @@ Text Translator::assocCall(const CallExpr& c, const CXXMethodDecl& md, const Exp
   std::string N = bound();
   if (member == "size" && args.empty()) return "(" + o + ").size";
   if (member == "empty" && args.empty()) return "((" + o + ").size == 0)";
+  if (member == "swap" && args.size() == 1) return swapPaths(object, args[0], n + "::swap");  // SLV-177
   if ((member == "contains" || member == "count") && args.size() == 1) {
     TRY(x, assocArg(args[0], k));
     if (member == "count" && assocMulti(spec)) return h + "__count(" + o + ", " + x + ")";

@@ -516,6 +516,7 @@ Text Translator::priorityQueueCall(const CallExpr& c, const CXXMethodDecl& md, c
   if (member == "size" && nargs == 0) return o + ".size";
   if (member == "empty" && nargs == 0) return "(" + o + ".size == 0)";
   if (!isPath(object)) return fail(q + "::" + member + " on a temporary");
+  if (member == "swap" && nargs == 1) return swapPaths(object, c.getArg(first), q + "::swap");  // SLV-177
   std::string nonEmpty = "__CPROVER_assert(" + o + ".size > 0, " + quoted("precondition of '" + q + "::" + member + "': !empty()") + ")";
   if (member == "top" && nargs == 0) return "(*({ " + nonEmpty + "; &" + o + ".data[" + h + "__best(&" + o + ")]; }))";
   if (member == "pop" && nargs == 0)
@@ -564,6 +565,7 @@ Text Translator::adaptorCall(const CallExpr& c, const CXXMethodDecl& md, const E
   if (member == "size" && nargs == 0) return o + ".size";
   if (member == "empty" && nargs == 0) return "(" + o + ".size == 0)";
   if (!isPath(object)) return fail(q + "::" + member + " on a temporary");
+  if (member == "swap" && nargs == 1) return swapPaths(object, c.getArg(first), q + "::swap");  // SLV-177
   std::string nonEmpty =
       "__CPROVER_assert(" + o + ".size > 0, " + quoted("precondition of '" + q + "::" + member + "': !empty()") + ")";
   std::string last = "(" + o + ".size > 0 ? " + o + ".size - 1 : 0ul)";
@@ -649,6 +651,9 @@ Text Translator::vectorCall(const CallExpr& c, const CXXMethodDecl& md, const Ex
     return vectorElement(seq, member, o, path, "(" + i + ")", h);
   }
   if (!path) return fail(seq + "::" + member + " on a temporary");
+  // SLV-177: swap exchanges the two values (Stone rejects a loan of either
+  // used after it).
+  if (member == "swap" && nargs == 1) return swapPaths(object, c.getArg(first), seq + "::swap");
   // SLV-159: push_back(std::async(...)) or emplace_back(f, args...) on a
   // vector of tasks: the task runs here, and the element is its result.
   if (auto it = vectorTasks_.find(&c); it != vectorTasks_.end()) {

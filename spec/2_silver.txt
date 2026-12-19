@@ -2915,3 +2915,14 @@ nothing. A read sees the text up to its end, also what was written (the
 high-water mark of [stringbuf.virtuals]). Manipulators, other types, open
 modes, seeks, a stream passed to a function, and any use in a loop keep
 SLV-155.
+
+SLV-177  swap of two containers
+`a.swap(b)` on a std::vector, std::deque, std::list, std::forward_list,
+std::basic_string, an ordered or unordered associative container,
+std::stack, std::queue or std::priority_queue, with a and b variables or
+fields of the same type, shall exchange the two values ([container.reqmts]:
+the elements, sizes and order of each). Iterators, references and pointers
+into a or b stay valid in C++ and then refer into the other container; Stone
+rejects any of them that is used after the swap (`changes 'a' while 'it'
+borrows 'a[*]'`), so the model needs no more. a.swap(a) is rejected by
+Stone (HLP-ALIAS-1). Either operand a temporary is not translated yet.
