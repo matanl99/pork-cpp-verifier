@@ -1162,6 +1162,7 @@ Text Translator::construct(const CXXConstructExpr& c) {
     bool defaults = true;
     for (const Expr* a : c.arguments()) defaults = defaults && isa<CXXDefaultArgExpr>(a);
     if (defaults) return zero(c.getType());
+    if (std::optional<Text> listed = assocListConstruct(c)) return *listed;
     return fail("constructor of " + recordName(*ctor->getParent()) + " with arguments (not translated yet)");
   }
   if (adaptorSpec(c.getType()) != nullptr) {  // SLV-168

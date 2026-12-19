@@ -495,6 +495,7 @@ class Translator {
   Text stringCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first,
                   const ClassTemplateSpecializationDecl& spec);
   std::optional<Text> listConstruct(const CXXConstructExpr& c, const ClassTemplateSpecializationDecl& spec);
+  std::optional<Text> assocListConstruct(const CXXConstructExpr& c);
   Text listSequence(const InitListExpr& lst, QualType type, const ClassTemplateSpecializationDecl& spec);
   std::optional<Text> countConstruct(const CXXConstructExpr& c, const ClassTemplateSpecializationDecl& spec);
   std::optional<Text> orderingFunction(const CallExpr& c);

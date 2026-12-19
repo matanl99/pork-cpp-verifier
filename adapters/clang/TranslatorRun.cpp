@@ -1553,6 +1553,58 @@ Text Translator::assocCall(const CallExpr& c, const CXXMethodDecl& md, const Exp
   return fail(n + "::" + member + " (not translated yet)");
 }
 
+// SLV-58: a std::map, std::set or unordered container from a literal
+// brace list (the comparison, hash and allocator as default arguments) is
+// the empty container with the elements inserted in list order
+// ([associative.reqmts.general], [unord.req.general]): a repeated key is
+// inserted once and keeps its first element. More keys than the bound are a
+// finding, as for insert. nullopt for other constructors.
+std::optional<Text> Translator::assocListConstruct(const CXXConstructExpr& c) {
+  const ClassTemplateSpecializationDecl* spec = assocSpec(c.getType());
+  if (spec == nullptr || c.getNumArgs() < 1) return std::nullopt;
+  for (unsigned i = 1; i < c.getNumArgs(); ++i)
+    if (!isa<CXXDefaultArgExpr>(c.getArg(i))) return std::nullopt;
+  const auto* sl = dyn_cast<CXXStdInitializerListExpr>(c.getArg(0)->IgnoreImplicit());
+  if (sl == nullptr) return std::nullopt;
+  std::string n = assocName(*spec);
+  const auto* il = dyn_cast<InitListExpr>(sl->getSubExpr()->IgnoreImplicit());
+  if (il == nullptr) return Text(fail("constructor of " + n + " from a list that is not a literal list"));
+  TRY(ct, cType(c.getType()));
+  TRY(z, zero(c.getType()));
+  QualType k = assocKey(*spec);
+  std::vector<QualType> els;
+  if (assocIsMap(*spec)) els = tupleElements(*tupleSpec(assocValue(*spec)));
+  std::string t = "pork_al" + std::to_string(++loops_);
+  std::string body;
+  for (const Expr* e : il->inits()) {
+    std::string key, mapped;
+    if (!assocIsMap(*spec)) {
+      TRY(x, assocArg(e, k));
+      key = x;
+    } else {
+      // {key, value}: the pair's constructor from the two (or a brace list).
+      const Expr* in = e->IgnoreImplicit();
+      std::vector<const Expr*> parts;
+      if (const auto* pc = dyn_cast<CXXConstructExpr>(in)) {
+        for (const Expr* a : pc->arguments())
+          if (!isa<CXXDefaultArgExpr>(a)) parts.push_back(a);
+      } else if (const auto* pl = dyn_cast<InitListExpr>(in)) {
+        for (const Expr* a : pl->inits()) parts.push_back(a);
+      }
+      if (parts.size() != 2) return Text(fail("element of " + n + " from a list that is not a {key, value} pair"));
+      TRY(x, assocArg(parts[0], k));
+      TRY(y, assocArg(parts[1], els[1]));
+      key = x;
+      mapped = y;
+    }
+    TRY(place, assocPlace(*spec, t, key, [&](const std::string& slot) -> Text {
+      return assocFill(*spec, slot, "pork_ak" + std::to_string(loops_), mapped);
+    }, ""));
+    body += "(void)" + place + "; ";
+  }
+  return Text("({ " + ct + " " + t + " = " + z + "; " + body + t + "; })");
+}
+
 void Translator::nameParameterSizes(const std::vector<std::pair<std::string, std::string>>& sizes) {
   auto typeOf = [](const std::string& a) { return a.substr(0, a.find(" size <= ")); };
   std::map<std::string, std::set<std::string>> bounds;  // type -> its different assumptions
