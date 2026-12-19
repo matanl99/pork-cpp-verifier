@@ -284,3 +284,14 @@ written. A string literal is no place: a view of one depends only on what
 moved it (`v.remove_prefix(n)`: on n). A view swapped, moved, captured by
 a lambda, bound to a non-const reference, iterated by a range for,
 returned, or given another value keeps BRZ-3.
+
+BRZ-12  Reads through standard iterators  [allows]
+A const member of an iterator class of the standard library (operator*,
+operator->, operator[], base()) and a comparison or difference of such
+iterators (`==`, `!=`, `<`, `<=>`, `-`) shall write nothing: they read
+their operands. So `*s.begin() == 'A'`, `*s.rbegin()` and `s.end() !=
+s.begin()` on a std::string s have a flow, which depends on s, as with
+cbegin() and cend(). A write through the reference such a call gives
+(`*s.begin() = c`, a char& argument) needs a known place like any other
+and keeps `not computed`, and a local iterator the program declares keeps
+BRZ-3.

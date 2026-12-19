@@ -137,7 +137,9 @@ on the call's arguments, as after `if (c) throw`.
 `not computed: <why>` is given where a write does not show as a place:
 
 - iterators, pointers or views written through
-  (`std::sort(v.begin(), v.end())`);
+  (`std::sort(v.begin(), v.end())`, `*s.begin() = c`). Reading through a
+  standard iterator only reads (BRZ-12): `*s.begin()`, `*s.rbegin()` and
+  `s.end() != s.begin()` depend on `s`, as with `cbegin()`;
 - destructors with user code. An implicit or `= default` destructor is
   followed into bases and fields, and a standard library template into its
   type arguments, so a struct with a `std::vector<int>` has no user code but
