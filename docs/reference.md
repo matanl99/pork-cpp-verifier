@@ -381,9 +381,11 @@ own receipt is written, and a link in a generator expression
 (`$<$<CONFIG:Debug>:leaf>`) gives the receipt in the configurations where
 it holds; the order of the calls does not matter, since the module
 resolves the links at the end of the configuration. Pork analyses the
-sources CMake compiles as C or C++: by the source's `LANGUAGE` property,
-or by the extensions CMake knows (`.C` among them); a source given by a
-generator expression gets a warning and is not analysed:
+sources CMake compiles as C or C++ into the target, also those a linked
+target gives through `INTERFACE_SOURCES` and those added after the call:
+by the source's `LANGUAGE` property, or by the extensions CMake knows
+(`.C` among them); a source given by a generator expression (other than
+`$<BUILD_INTERFACE:...>`) gets a warning and is not analysed:
 
 ```cmake
 # the library's CMakeLists.txt (fetched with FetchContent, say)

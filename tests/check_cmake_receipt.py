@@ -27,7 +27,9 @@ Small generated projects check further forms:
   - a library that links another with a receipt is analysed with it, in
     whatever order pork_receipt is called,
   - a link in a generator expression gives the receipt in the
-    configurations where it holds.
+    configurations where it holds,
+  - a source added after pork_analyse, and one given by INTERFACE_SOURCES
+    of a linked target, are analysed.
 Exit 77 when cmake or ninja is missing.
 """
 import hashlib
@@ -188,6 +190,26 @@ def genex_case(d, pork, cmake_dir):
             check(v.startswith("not-stone: calls 'leaf' with no definition"), f"{name}: client: {v!r}")
 
 
+def late_case(d, pork, cmake_dir):
+    # A source added after pork_analyse, and one an INTERFACE target gives
+    # through another (INTERFACE_SOURCES, $<BUILD_INTERFACE:...>): both are
+    # compiled into the app, so both are analysed.
+    files = dict(LEAF, **{"late.cpp": "int late(int b) { return b; }\n",
+                          "given.cpp": "int given(int b) { return b; }\n"})
+    root, run = small(d, "late", files,
+                      "include(Pork)\nadd_library(leaf STATIC lib.cpp)\npork_receipt(leaf HEADERS api.hpp)\n"
+                      "add_executable(app main.cpp)\npork_analyse(app)\ntarget_sources(app PRIVATE late.cpp)\n"
+                      "add_library(giver INTERFACE)\n"
+                      "target_sources(giver INTERFACE $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/given.cpp>)\n"
+                      "add_library(through INTERFACE)\ntarget_link_libraries(through INTERFACE giver)\n"
+                      "target_link_libraries(app PRIVATE leaf through)\n", pork, cmake_dir)
+    p = run("app_pork")
+    check(p.returncode == 0, f"late: build app_pork: {p.stdout}{p.stderr}")
+    report = report_of(root, "late")
+    for name in ("client", "late", "given"):
+        check((verdict(report, name) or "").startswith("stone"), f"late: {name}: {verdict(report, name)!r}")
+
+
 def main():
     if shutil.which("cmake") is None or shutil.which("ninja") is None:
         print("cmake_receipt: SKIP (no cmake or ninja)")
@@ -257,6 +279,7 @@ def main():
         header_case(d, pork, cmake_dir)
         chain_case(d, pork, cmake_dir)
         genex_case(d, pork, cmake_dir)
+        late_case(d, pork, cmake_dir)
 
     for f in failures:
         print("FAIL " + f)
