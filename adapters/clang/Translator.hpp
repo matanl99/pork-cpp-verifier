@@ -494,6 +494,7 @@ class Translator {
   Text stringFromCString(const ClassTemplateSpecializationDecl& spec, const Expr* str, const Expr* n);
   Text stringFromCPointer(const ClassTemplateSpecializationDecl& spec, const Expr* p);
   Text iterString(const ClassTemplateSpecializationDecl& spec, const Expr* j1, const Expr* j2);
+  bool reservedInFunction(const Expr* object) const;
   Text stringCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first,
                   const ClassTemplateSpecializationDecl& spec);
   std::optional<Text> listConstruct(const CXXConstructExpr& c, const ClassTemplateSpecializationDecl& spec);

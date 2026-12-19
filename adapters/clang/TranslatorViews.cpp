@@ -306,6 +306,10 @@ Text Translator::viewCall(const CallExpr& c, const CXXMethodDecl& md, const Expr
   std::string k = std::to_string(++loops_);
   std::string w = "pork_vw" + k;
   if ((member == "size" || member == "length") && nargs == 0) return "(" + o + ").size";
+  // SLV-35: max_size() is some value at least size() ([string.view.capacity]).
+  if (member == "max_size" && nargs == 0)
+    return "({ unsigned long " + w + " = " + nondet("unsigned long") + "; __CPROVER_assume(" + w + " >= (" + o +
+           ").size); " + w + "; })";
   if (member == "empty" && nargs == 0) return "((" + o + ").size == 0)";
   if ((member == "operator[]" || member == "at" || member == "front" || member == "back") &&
       nargs == (member == "operator[]" || member == "at" ? 1u : 0u)) {

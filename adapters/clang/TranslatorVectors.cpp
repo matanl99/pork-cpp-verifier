@@ -946,6 +946,26 @@ static bool readsStringCharacter(ASTContext& ctx, const Expr& subscript) {
   }
 }
 
+// Is there an s.reserve(n) in the function on the variable `object` names
+// (or is object no plain variable)?
+bool Translator::reservedInFunction(const Expr* object) const {
+  const auto* dr = dyn_cast<DeclRefExpr>(object->IgnoreParenImpCasts());
+  if (dr == nullptr) return true;
+  bool found = false;
+  std::function<void(const Stmt*)> walk = [&](const Stmt* st) {
+    if (st == nullptr || found) return;
+    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(st))
+      if (const CXXMethodDecl* md = mc->getMethodDecl(); md != nullptr && md->getIdentifier() != nullptr &&
+                                                         md->getName() == "reserve")
+        if (const auto* o = dyn_cast<DeclRefExpr>(mc->getImplicitObjectArgument()->IgnoreParenImpCasts());
+            o != nullptr && o->getDecl() == dr->getDecl())
+          found = true;
+    for (const Stmt* k : st->children()) walk(k);
+  };
+  walk(fd_.getBody());
+  return found;
+}
+
 Text Translator::stringCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first,
                 const ClassTemplateSpecializationDecl& spec) {
   std::string member = memberName(md);
@@ -954,6 +974,19 @@ Text Translator::stringCall(const CallExpr& c, const CXXMethodDecl& md, const Ex
   if (member == "substr" && nargs <= 2) return stringSubstr(c, object, first, spec);
   // SLV-35: s.swap(t) exchanges the two strings ([string.swap]).
   if (member == "swap" && nargs == 1) return swapPaths(object, c.getArg(first), "std::string::swap");
+  // SLV-35: the model has no capacity. capacity() and max_size() are some
+  // value at least size() ([string.capacity]), shrink_to_fit() keeps the
+  // characters. After reserve(n) on the same string capacity() >= n would
+  // need a capacity in the model: not translated.
+  if ((member == "capacity" || member == "max_size") && nargs == 0) {
+    if (member == "capacity" && reservedInFunction(object))
+      return fail("std::string::capacity after reserve (not translated yet)");
+    TRY(o, objectExpr(object));
+    std::string k = "pork_cap" + std::to_string(++loops_);
+    return "({ unsigned long " + k + " = " + nondet("unsigned long") + "; __CPROVER_assume(" + k + " >= " + o +
+           ".size); " + k + "; })";
+  }
+  if (member == "shrink_to_fit" && nargs == 0) return std::string("((void)0)");
   if (member == "length" && nargs == 0) {
     TRY(o, objectExpr(object));
     return o + ".size";
