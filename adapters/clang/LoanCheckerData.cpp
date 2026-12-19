@@ -1373,6 +1373,11 @@ void LoanChecker::futureInit(const VarDecl* vd, const std::vector<const Expr*>& 
   }
   s[vd] = bind(refs);
   if (!checking_ || error_) return;
+  // What the task may write, the function writes: its summary says so, and
+  // the caller's aliasing rule (G3) and its loans see it, as for a call
+  // with a T&.
+  for (const PlaceRef& r : refs)
+    if (r.exclusive) recordWrite(r.place, 0);
   // STN-208: the task's function gets each argument as its own parameter,
   // inside std where the aliasing rule at a call (G3) does not look: a loan
   // to write shall not overlap another argument's loan.

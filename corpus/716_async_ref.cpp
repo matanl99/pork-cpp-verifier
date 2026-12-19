@@ -196,6 +196,63 @@ struct Tally {
   }
 };
 
+// What a task writes, the function that starts it writes: its summary says
+// so, and its callers' loans and aliasing rule see it.
+// rules: STN-208
+// expect: stone: assuming
+void push_one(std::vector<int>& v) {
+  v.push_back(1);
+}
+
+// rules: STN-208
+// expect: stone: assuming
+void grow_in_task(std::vector<int>& v) {
+  auto f = std::async(std::launch::async, push_one, std::ref(v));
+  f.get();
+}
+
+// rules: STN-208
+// expect: stone: assuming
+void grow_in_thread(std::vector<int>& v) {
+  std::jthread t(push_one, std::ref(v));
+}
+
+// rules: STN-208
+// expect: not-stone: changes 'v' while 'it' borrows 'v[*]' and is used later
+int iterator_across_task() {
+  std::vector<int> v(1);
+  auto it = v.begin();
+  grow_in_task(v);
+  return *it;
+}
+
+// rules: STN-208, STN-206
+// expect: not-stone: changes 'v' while 'it' borrows 'v[*]' and is used later
+int iterator_across_thread() {
+  std::vector<int> v(1);
+  auto it = v.begin();
+  grow_in_thread(v);
+  return *it;
+}
+
+// rules: STN-208
+// expect: stone: assuming
+void bump_beside(int& a, const int& b, int& out) {
+  auto f = std::async(std::launch::async, bump, std::ref(a));
+  out = b;
+  f.get();
+}
+
+// a and b would be one object while the task writes it.
+// rules: STN-208
+// expect: not-stone: operands 'z' and 'z' of the call to 'bump_beside' may be the same object and one is changed
+int one_object_twice() {
+  int z = 0;
+  int o = 0;
+  bump_beside(z, z, o);
+  return o;
+}
+
 #ifdef PORK_RUN
 #include <pork/run.hpp>
 PORK_RUN_CASES({"bump_and_get", [] { return bump_and_get() == 1 ? 0 : 1; }},
@@ -204,5 +261,8 @@ PORK_RUN_CASES({"bump_and_get", [] { return bump_and_get() == 1 ? 0 : 1; }},
                {"fill_vector", [] { return fill_vector() == 8 ? 0 : 1; }},
                {"write_while_task", [] { return write_while_task() >= 0 ? 0 : 1; }},
                {"Tally::bump_then_read", [] { Tally t; return t.bump_then_read() == 2 ? 0 : 1; }},
-               {"Tally::read_field", [] { Tally t; return t.read_field() >= 0 ? 0 : 1; }})
+               {"Tally::read_field", [] { Tally t; return t.read_field() >= 0 ? 0 : 1; }},
+               {"iterator_across_task", [] { return iterator_across_task() >= 0 ? 0 : 1; }},
+               {"iterator_across_thread", [] { return iterator_across_thread() >= 0 ? 0 : 1; }},
+               {"one_object_twice", [] { return one_object_twice() >= 0 ? 0 : 1; }})
 #endif
