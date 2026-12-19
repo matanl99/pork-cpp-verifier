@@ -123,6 +123,23 @@ swapped, moved, captured, bound to a non-const reference, iterated with a
 range for or returned gives `not computed: read of a local view or
 iterator, whose target is not a known place`.
 
+### Local iterators
+
+A local iterator of the standard library that is only read (`*it`,
+`it->second`, `it == c.end()`, `it - c.begin()`) is followed the same way
+(BRZ-13) when it comes from `c.begin()`, `c.find(k)` and the like on a
+container that holds its elements and is a known place, or from a standard
+algorithm over such containers:
+
+```cpp
+const auto it = std::find(v.begin(), v.end(), x);
+return it == v.end() ? 0 : 1;   // depends on v and x
+```
+
+A read of the iterator reads its position (what its initializer read) and
+the container as it is then. An iterator that is stepped (`++it`),
+assigned, or points into a view such as `std::span` is not followed.
+
 ### Throws
 
 A path that ends in `throw` (STN-83) does not lead to the normal exit. The

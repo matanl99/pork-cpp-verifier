@@ -49,8 +49,8 @@ int set_through(int c) {
   return v[0].x;
 }
 
-// A local iterator keeps BRZ-3.
-// flow: not computed: read of a local view or iterator, whose target is not a known place
+// A local iterator into a local string reads the string (BRZ-13).
+// flow: return <- p
 char local_iterator(const std::string& p) {
   std::string s = p;
   auto it = s.begin();

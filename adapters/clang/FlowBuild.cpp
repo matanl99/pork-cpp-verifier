@@ -812,7 +812,86 @@ class Builder {
 
   bool viewCandidate(const VarDecl& vd) const {
     return vd.hasLocalStorage() && !vd.isImplicit() && !isa<ParmVarDecl>(vd) && !vd.getType()->isReferenceType() &&
-           stringViewType(vd.getType()) && vd.getParentFunctionOrMethod() == &fd_;
+           (stringViewType(vd.getType()) || stdIterator(vd.getType()->getAsCXXRecordDecl())) &&
+           vd.getParentFunctionOrMethod() == &fd_;
+  }
+
+  // BRZ-13: a standard container that holds its elements itself (not a
+  // view such as std::span, whose elements are elsewhere).
+  static bool owningContainer(QualType t) {
+    const CXXRecordDecl* rd = t.getNonReferenceType()->getAsCXXRecordDecl();
+    if (rd == nullptr || !rd->isInStdNamespace() || rd->getIdentifier() == nullptr) return false;
+    static const std::set<std::string> names = {"vector", "basic_string", "array", "deque", "list",
+                                                "forward_list", "map", "set", "multimap", "multiset",
+                                                "unordered_map", "unordered_set", "unordered_multimap",
+                                                "unordered_multiset"};
+    return names.contains(rd->getName().str());
+  }
+
+  // BRZ-13: an owning container that is a known place: the iterators into
+  // it reach its elements, which are part of the place.
+  bool addContainerTarget(const Expr* c, std::vector<std::string>& out) {
+    if (!owningContainer(c->getType())) return false;
+    auto p = place(c->IgnoreParenImpCasts());
+    if (!p) return false;
+    out.push_back(*p);
+    return true;
+  }
+
+  // BRZ-13: the places a standard iterator value points into: c.begin(),
+  // c.end(), c.find(k), c.lower_bound(k) and the like of an owning
+  // container c that is a known place, a copy of such an iterator, and the
+  // result of an algorithm of the standard library (std::find(first, last,
+  // x), std::ranges::find(c, x)), which points into one of its iterator or
+  // range arguments.
+  bool addIteratorTargets(const Expr* e, std::vector<std::string>& out) {
+    e = e->IgnoreImplicit()->IgnoreParens();
+    if (const auto* co = dyn_cast<ConditionalOperator>(e))
+      return addIteratorTargets(co->getTrueExpr(), out) && addIteratorTargets(co->getFalseExpr(), out);
+    if (const auto* ce = dyn_cast<CXXConstructExpr>(e)) {  // a copy, or iterator -> const_iterator
+      if (ce->getNumArgs() != 1 || !stdIterator(ce->getArg(0)->getType()->getAsCXXRecordDecl())) return false;
+      return addIteratorTargets(ce->getArg(0), out);
+    }
+    if (const auto* dr = dyn_cast<DeclRefExpr>(e)) {
+      const auto* w = dyn_cast<VarDecl>(dr->getDecl());
+      auto t = w != nullptr && viewCandidate(*w) ? viewTargets(w) : std::nullopt;
+      if (!t) return false;
+      out.insert(out.end(), t->begin(), t->end());
+      return true;
+    }
+    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(e)) {
+      const CXXMethodDecl* md = mc->getMethodDecl();
+      if (md == nullptr || md->getIdentifier() == nullptr) return false;
+      static const std::set<std::string> members = {"begin", "end", "cbegin", "cend", "rbegin", "rend", "crbegin",
+                                                    "crend", "find", "lower_bound", "upper_bound"};
+      if (!members.contains(md->getName().str())) return false;
+      return addContainerTarget(mc->getImplicitObjectArgument(), out);
+    }
+    if (const auto* c = dyn_cast<CallExpr>(e)) {
+      const FunctionDecl* f = c->getDirectCallee();
+      if (f == nullptr || !f->getASTContext().getSourceManager().isInSystemHeader(f->getLocation())) return false;
+      const DeclContext* dc = f->getDeclContext();
+      while (dc != nullptr && !dc->isStdNamespace() && !dc->isTranslationUnit()) dc = dc->getParent();
+      if (dc == nullptr || !dc->isStdNamespace()) return false;
+      bool any = false;
+      for (unsigned i = isa<CXXOperatorCallExpr>(c) ? 1 : 0; i < c->getNumArgs(); ++i) {
+        const Expr* a = c->getArg(i);
+        if (isa<CXXDefaultArgExpr>(a)) continue;  // std::identity as the projection
+        if (stdIterator(a->getType()->getAsCXXRecordDecl())) {
+          if (!addIteratorTargets(a, out)) return false;
+          any = true;
+        } else if (owningContainer(a->getType())) {
+          if (!addContainerTarget(a, out)) return false;
+          any = true;
+        } else if (a->getType()->isPointerType() || a->getType()->getAsCXXRecordDecl() != nullptr) {
+          // A pointer, a view or a range of another kind: its targets are not
+          // known. A function object (a lambda) points into nothing.
+          if (!a->getType()->getAsCXXRecordDecl() || !a->getType()->getAsCXXRecordDecl()->isLambda()) return false;
+        }
+      }
+      return any;
+    }
+    return false;
   }
 
   std::optional<std::vector<std::string>> computeViewTargets(const VarDecl* vd) {
@@ -908,6 +987,7 @@ class Builder {
   // The places a string view value views (see viewTargets).
   bool addViewTargets(const Expr* e, std::vector<std::string>& out) {
     e = e->IgnoreImplicit()->IgnoreParens();
+    if (stdIterator(e->getType()->getAsCXXRecordDecl())) return addIteratorTargets(e, out);  // BRZ-13
     if (const auto* fc = dyn_cast<CXXFunctionalCastExpr>(e)) return addViewTargets(fc->getSubExpr(), out);
     if (const auto* co = dyn_cast<ConditionalOperator>(e))
       return addViewTargets(co->getTrueExpr(), out) && addViewTargets(co->getFalseExpr(), out);

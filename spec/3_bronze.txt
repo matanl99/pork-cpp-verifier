@@ -294,4 +294,20 @@ s.begin()` on a std::string s have a flow, which depends on s, as with
 cbegin() and cend(). A write through the reference such a call gives
 (`*s.begin() = c`, a char& argument) needs a known place like any other
 and keeps `not computed`, and a local iterator the program declares keeps
-BRZ-3.
+BRZ-3, except as in BRZ-13.
+
+BRZ-13  Local iterators with known targets  [allows]
+A local iterator of the standard library (not a parameter, not a
+reference) that the function only reads (a const member such as operator*
+or operator->, a copy, a const& argument such as `it == v.end()` or
+`it - v.begin()`) and whose value comes from `c.begin()`, `c.end()`,
+`c.find(k)`, `c.lower_bound(k)` and the like of a standard container that
+holds its elements (std::vector, std::string, std::map ..., not a view such
+as std::span) and is a known place, from another such iterator, or from an
+algorithm of the standard library whose iterator and range arguments are
+such (`std::find(c.begin(), c.end(), x)`, `std::ranges::find(c, x)`), shall
+have a flow: a read of it reads the iterator, whose value depends on what
+its initializer read (where find stopped depends on x and on c), and the
+containers it points into as they are when it is read. An iterator stepped
+(`++it`), assigned or bound to a non-const reference, or into a view or a
+container that is not a known place, keeps BRZ-3.
