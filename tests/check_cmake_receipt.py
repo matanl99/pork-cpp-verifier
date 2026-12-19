@@ -31,7 +31,9 @@ Small generated projects check further forms:
   - a source added after pork_analyse, and one given by INTERFACE_SOURCES
     of a linked target, are analysed,
   - two libraries with receipts that link each other: no cycle in the
-    build, a warning, and the app gets both receipts.
+    build, a warning, and the app gets both receipts,
+  - a link chosen through a property gives the receipt of the library it
+    names.
 Exit 77 when cmake or ninja is missing.
 """
 import hashlib
@@ -237,6 +239,23 @@ def cycle_case(d, pork, cmake_dir):
     check(v.startswith("stone") and "receipt libleaf.a" in v and "receipt libmid.a" in v, f"cycle: client: {v!r}")
 
 
+def property_case(d, pork, cmake_dir):
+    # A link chosen through a property ($<TARGET_PROPERTY:app,MYLIB>): the
+    # receipt of the library it names, and not of another one.
+    files = dict(LEAF, **{"other.cpp": "int other(int a) { return a; }\n"})
+    root, run = small(d, "property", files,
+                      "include(Pork)\nadd_library(leaf STATIC lib.cpp)\npork_receipt(leaf HEADERS api.hpp)\n"
+                      "add_library(other STATIC other.cpp)\npork_receipt(other)\nadd_executable(app main.cpp)\n"
+                      "set_property(TARGET app PROPERTY MYLIB leaf)\n"
+                      "target_link_libraries(app PRIVATE \"$<TARGET_PROPERTY:app,MYLIB>\")\npork_analyse(app)\n",
+                      pork, cmake_dir)
+    p = run("app_pork")
+    check(p.returncode == 0, f"property: build app_pork: {p.stdout}{p.stderr}")
+    v = verdict(report_of(root, "property"), "client") or ""
+    check(v.startswith("stone") and "receipt libleaf.a" in v, f"property: client: {v!r}")
+    check(not (root / "b" / "libother.a").exists(), "property: libother.a built for the app")
+
+
 def main():
     if shutil.which("cmake") is None or shutil.which("ninja") is None:
         print("cmake_receipt: SKIP (no cmake or ninja)")
@@ -308,6 +327,7 @@ def main():
         genex_case(d, pork, cmake_dir)
         late_case(d, pork, cmake_dir)
         cycle_case(d, pork, cmake_dir)
+        property_case(d, pork, cmake_dir)
 
     for f in failures:
         print("FAIL " + f)
