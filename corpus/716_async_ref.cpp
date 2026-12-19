@@ -1,0 +1,162 @@
+// STN-208: std::ref(x) as an argument of std::async lends the task x to
+// write, as for a std::jthread (STN-206): the future holds it as an
+// exclusive loan until get() returns or the future ends, and until then the
+// function uses nothing that may reach x. No other argument of the call may
+// lend the task the same object. std::ref is trusted only there.
+// std-trust: builtin
+#include <functional>
+#include <future>
+#include <thread>
+#include <vector>
+
+// rules: STN-208
+// expect: stone
+void bump(int& x) {
+  x = x + 1 > 1000 ? 0 : x + 1;
+}
+
+// rules: STN-208
+// expect: stone
+void both(int& x, const int& y) {
+  x = y > 100 ? 0 : y + 1;
+}
+
+// rules: STN-208
+// expect: stone
+void two(int& x, int& y) {
+  x = 1;
+  y = 2;
+}
+
+// rules: STN-208
+// expect: stone: assuming
+int first_to(std::vector<int>& v, int k) {
+  if (!v.empty()) v[0] = k;
+  return k;
+}
+
+// rules: STN-208
+// expect: stone: assuming std::async, std::future::get, std::ref, type std::future
+int bump_and_get() {
+  int a = 0;
+  auto f = std::async(std::launch::async, bump, std::ref(a));
+  f.get();
+  return a;
+}
+
+// The future's destructor waits for the task.
+// rules: STN-208
+// expect: stone: assuming std::async, std::ref, type std::future
+int bump_in_block() {
+  int a = 0;
+  {
+    auto f = std::async(std::launch::async, bump, std::ref(a));
+  }
+  return a;
+}
+
+// Two objects, one argument each.
+// rules: STN-208
+// expect: stone: assuming
+int two_objects() {
+  int a = 0;
+  int b = 0;
+  auto f = std::async(std::launch::async, two, std::ref(a), std::ref(b));
+  f.get();
+  return a + b;
+}
+
+// rules: STN-208
+// expect: stone: assuming
+int fill_vector() {
+  std::vector<int> v(3);
+  auto f = std::async(std::launch::async, first_to, std::ref(v), 4);
+  int k = f.get();
+  return v[0] + k;
+}
+
+// rules: STN-208
+// expect: not-stone: uses 'a' while the task of 'f' may write 'a' (STN-208)
+int write_while_task() {
+  int a = 0;
+  auto f = std::async(std::launch::async, bump, std::ref(a));
+  a = 2;
+  f.get();
+  return a;
+}
+
+// rules: STN-208
+// expect: not-stone: uses 'a' while the task of 'f' may write 'a' (STN-208)
+int read_while_task() {
+  int a = 0;
+  auto f = std::async(std::launch::async, bump, std::ref(a));
+  int x = a;
+  f.get();
+  return x;
+}
+
+// rules: STN-208
+// expect: not-stone: uses 'a' while the task of 'f' may write 'a' (STN-208)
+void two_tasks() {
+  int a = 0;
+  auto f = std::async(std::launch::async, bump, std::ref(a));
+  auto g = std::async(std::launch::async, bump, std::ref(a));
+  f.get();
+  g.get();
+}
+
+// rules: STN-208
+// expect: not-stone: uses 'v' while the task of 'f' may write 'v' (STN-208)
+int grow_while_task() {
+  std::vector<int> v(3);
+  auto f = std::async(std::launch::async, first_to, std::ref(v), 4);
+  v.push_back(1);
+  return f.get();
+}
+
+// rules: STN-208
+// expect: not-stone: which lends the task what it borrows: only a local std::future initialized by the call, or get() or wait() on the call, may hold the task (STN-208)
+void not_waited() {
+  int a = 0;
+  (void)std::async(std::launch::async, bump, std::ref(a));
+}
+
+// The task's function would get a T& and a const T& to one object.
+// rules: STN-208
+// expect: not-stone: 'f' lends its task 'a' and 'a' in two arguments, one to write: the task's function may get two references to the same object (STN-208)
+int ref_and_cref() {
+  int a = 0;
+  auto f = std::async(std::launch::async, both, std::ref(a), std::cref(a));
+  f.get();
+  return a;
+}
+
+// The same for a std::jthread (STN-206).
+// rules: STN-208, STN-206
+// expect: not-stone: 't' lends its task 'a' and 'a' in two arguments, one to write
+int twice_to_thread() {
+  int a = 0;
+  {
+    std::jthread t(two, std::ref(a), std::ref(a));
+  }
+  return a;
+}
+
+// std::ref elsewhere stays untrusted.
+// rules: STN-208
+// expect: not-stone: calls 'std::ref<int>' with no definition in the analysed sources
+int ref_elsewhere() {
+  int a = 0;
+  auto r = std::ref(a);
+  auto f = std::async(std::launch::async, bump, std::ref(a));
+  f.get();
+  return r.get();
+}
+
+#ifdef PORK_RUN
+#include <pork/run.hpp>
+PORK_RUN_CASES({"bump_and_get", [] { return bump_and_get() == 1 ? 0 : 1; }},
+               {"bump_in_block", [] { return bump_in_block() == 1 ? 0 : 1; }},
+               {"two_objects", [] { return two_objects() == 3 ? 0 : 1; }},
+               {"fill_vector", [] { return fill_vector() == 8 ? 0 : 1; }})
+#endif

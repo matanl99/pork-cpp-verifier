@@ -115,8 +115,8 @@ void no_result(std::vector<int> a) {
   f.wait();
 }
 
-// rules: STN-190
-// expect: not-stone: calls std::async with std::ref(a), which shares it with the task (STN-190)
+// rules: STN-190, STN-208
+// expect: stone: assuming std::async, std::future::get, std::ref
 void shared_ref(std::vector<int>& a) {
   auto f = std::async(std::launch::async, fill, std::ref(a), 1);
   f.get();
@@ -375,8 +375,8 @@ long futures_aliased(std::vector<int> a) {
   for (auto& f : tasks) sum += f.get();
   return sum;
 }
-// rules: STN-190
-// expect: not-stone: calls std::async with std::ref(a), which shares it with the task (STN-190)
+// rules: STN-190, STN-208
+// expect: not-stone: calls std::async with the argument std::ref(a), which lends the task what it borrows: only a local std::future initialized by the call
 long futures_sharing(std::vector<int> a) {
   std::vector<std::future<long>> tasks;
   tasks.push_back(std::async(total_ref, std::ref(a)));

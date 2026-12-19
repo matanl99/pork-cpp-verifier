@@ -402,18 +402,24 @@ Reason Checker::asyncCall(const Expr& call, const std::vector<const Expr*>& args
     }
     if (const CXXRecordDecl* rd = at->getAsCXXRecordDecl();
         rd != nullptr && rd->getQualifiedNameAsString() == "std::reference_wrapper") {
-      // STN-206: std::ref lends a std::jthread's thread the object to write:
-      // the loan model keeps the caller off it until join().
+      // STN-206, STN-208: std::ref lends the task (a std::jthread's thread
+      // or a std::async task) the object to write: the loan model keeps the
+      // caller off it until join() or get().
       const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd);
       QualType target = spec != nullptr && spec->getTemplateArgs().size() == 1 ? spec->getTemplateArgs()[0].getAsType() : QualType();
-      if (!jthread || target.isNull())
+      const std::string rule = jthread ? "STN-206" : "STN-208";
+      if (target.isNull())
         return via + " with " + sourceOf(a) + ", which shares it with the task (STN-190)";
       if (writes)
         return via + " with " + sourceOf(a) +
                " beside a part of an array that the task may write: only that part may be borrowed (STN-205)";
       if (auto w = types_.whyNotValue(target.getUnqualifiedType()); w || types_.borrows(target))
-        return via + " with the argument " + sourceOf(a) + ", which lends the thread a " + types_.typeName(target) +
-               ", which is not a value type that borrows nothing" + w.value_or("") + " (STN-206)";
+        return via + " with the argument " + sourceOf(a) + ", which lends the task a " + types_.typeName(target) +
+               ", which is not a value type that borrows nothing" + w.value_or("") + " (" + rule + ")";
+      if (!waited())
+        return via + " with the argument " + sourceOf(a) +
+               ", which lends the task what it borrows: only a local std::future initialized by the call, or "
+               "get() or wait() on the call, may hold the task (STN-208)";
       copied.push_back(at);
       continue;
     }
@@ -594,6 +600,53 @@ Reason Checker::jthreadLocal(const VarDecl& vd) {
   callees_.emplace("type std::jthread", called);
   jthreadLocals_.insert(&vd);
   return std::nullopt;
+}
+
+// STN-208: every std::ref call in e is an argument of a std::async call or
+// of a std::jthread's constructor (and there is one).
+bool Checker::onlyTaskRefs(const Expr* e) const {
+  if (e == nullptr) return false;
+  // The whole full-expression (or the initializer of a variable).
+  ASTContext& ctx = const_cast<ASTContext&>(types_.context());
+  for (;;) {
+    DynTypedNodeList ps = ctx.getParents(*e);
+    if (ps.size() != 1) break;
+    const auto* up = ps[0].get<Expr>();
+    if (up == nullptr) break;
+    e = up;
+  }
+  std::set<const CallExpr*> refs, args;
+  auto isRef = [](const CallExpr* c) {
+    const FunctionDecl* f = c->getDirectCallee();
+    return f != nullptr && f->isInStdNamespace() && f->getQualifiedNameAsString() == "std::ref";
+  };
+  auto strip = [](const Expr* x) {
+    for (;;) {
+      x = x->IgnoreImplicit();
+      if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(x)) x = m->getSubExpr();
+      else if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(x)) x = b->getSubExpr();
+      else if (const auto* ce = dyn_cast<CXXConstructExpr>(x); ce != nullptr && ce->getNumArgs() == 1 &&
+                                                               ce->getConstructor()->isCopyOrMoveConstructor())
+        x = ce->getArg(0);
+      else return x;
+    }
+  };
+  std::function<void(const Stmt*)> walk = [&](const Stmt* st) {
+    if (st == nullptr) return;
+    if (const auto* c = dyn_cast<CallExpr>(st)) {
+      if (isRef(c)) refs.insert(c);
+      const FunctionDecl* f = c->getDirectCallee();
+      if (f != nullptr && f->isInStdNamespace() && f->getQualifiedNameAsString() == "std::async")
+        for (const Expr* a : c->arguments())
+          if (const auto* r = dyn_cast<CallExpr>(strip(a)); r != nullptr && isRef(r)) args.insert(r);
+    }
+    if (const auto* ce = dyn_cast<CXXConstructExpr>(st); ce != nullptr && isJthread(ce->getType()))
+      for (const Expr* a : ce->arguments())
+        if (const auto* r = dyn_cast<CallExpr>(strip(a)); r != nullptr && isRef(r)) args.insert(r);
+    for (const Stmt* c : st->children()) walk(c);
+  };
+  walk(e);
+  return !refs.empty() && refs == args;
 }
 
 Reason Checker::recordCallee(const FunctionDecl& callee, bool dispatch) {
@@ -782,6 +835,13 @@ Reason Checker::recordCallee(const FunctionDecl& callee, bool dispatch) {
   Callee called{displayName(callee), trustName(callee), hasAnnotation(callee, "pork::trusted"),
                 trustAlias(callee), inProject(callee), assumptionGroup(callee)};
   called.at = callSite();
+  // STN-206, STN-208: std::ref is not trusted, except as an argument of a
+  // std::async call or a std::jthread, which the loan model follows: under
+  // its own key, so that another std::ref elsewhere is not covered.
+  if (trustName(callee) == "std::ref" && onlyTaskRefs(currentExpr_)) {
+    called.trusted = true;
+    usr = "task-argument:" + usr;
+  }
   if (viewTrust(callee) && viewArgument_) {
     called.alias = "view-argument:" + trustName(callee);
   } else if (viewTrust(callee)) {

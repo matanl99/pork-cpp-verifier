@@ -679,6 +679,7 @@ class Checker {
   Reason asyncCall(const Expr& call, const std::vector<const Expr*>& args, bool jthread,
                    std::vector<std::pair<const FunctionDecl*, std::string>>& tasks);
   static bool isJthread(QualType t);
+  bool onlyTaskRefs(const Expr* e) const;
   Reason jthreadLocal(const VarDecl& vd);
   void recordTasks(const std::vector<std::pair<const FunctionDecl*, std::string>>& tasks, bool jthread);
   // STN-205: a constant part [lo, hi) of the N elements of an array.

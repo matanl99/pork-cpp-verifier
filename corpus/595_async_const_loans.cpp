@@ -192,8 +192,9 @@ long lend_mutable() {
   auto f = std::async([](std::span<const Gauge> s) { return s.size(); }, std::span<const Gauge>(gs));
   return static_cast<long>(f.get());
 }
-// rules: STN-190, STN-192
-// expect: not-stone: calls std::async with std::ref(parts), which shares it with the task (STN-190)
+// std::ref lends the task 'parts' to write until get() (STN-208).
+// rules: STN-190, STN-192, STN-208
+// expect: stone: assuming std::async, std::future::get, std::ref
 long lend_writable(std::vector<int> parts) {
   auto f = std::async(weight_all, std::ref(parts));
   return f.get();

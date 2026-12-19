@@ -3783,8 +3783,8 @@ An argument of a std::async call (STN-190 (b)) may be a loan that only
 reads: std::cref(x) (std::reference_wrapper<const T>), std::span<const T>,
 std::basic_string_view or const T*, when T is a value type that borrows
 nothing: it has no mutable member anywhere (STN-2), so a const access in
-either thread changes nothing the other reads. std::ref and a T* stay
-rejected, and so does a std::span<T> except as STN-205 allows it. The call shall initialize a local std::future
+either thread changes nothing the other reads. A T* stays rejected, and so
+do std::ref and a std::span<T> except as STN-208 and STN-205 allow them. The call shall initialize a local std::future
 variable (not a reference), or get() or wait() shall be called on its
 result right away; otherwise `... which lends the task what it borrows:
 only a local std::future initialized by the call, or get() or wait() on the
@@ -3911,6 +3911,25 @@ std::system_error when the thread was joined already
 ([thread.jthread.mem]). An exception that leaves f calls std::terminate
 ([thread.thread.constr]); the verdict names the throw as for any call. A
 function with a std::stop_token parameter is not covered yet.
+
+STN-208  std::ref for std::async  [allows]
+An argument of a std::async call (STN-190 (b)) may be std::ref(x), x a
+value type that borrows nothing, which lends the task x to write. As for
+STN-192, the call shall initialize a local std::future or be waited for
+with get() or wait() right away (`which lends the task what it borrows:
+...`). The future holds x as an exclusive loan until get() returns or the
+future ends, as STN-205 and STN-206 do: the function uses nothing that may
+reach x (`uses 'a' while the task of 'f' may write 'a'`), so a second task
+with std::ref(x) is rejected too.
+The task's function gets each argument as a parameter of its own, inside
+std, where the aliasing rule at a call (G3) does not look. So, for a
+std::async call and a std::jthread (STN-206) alike, a loan to write shall
+not overlap another argument's loan (`'f' lends its task 'a' and 'a' in two
+arguments, one to write: the task's function may get two references to the
+same object`).
+std::ref is not in the built-in trust list: it is trusted only when every
+std::ref call in the full-expression is an argument of a std::async call or
+of a std::jthread's constructor.
 
 STN-170  Formatted output  [allows]
 std::format, std::print and std::println are trusted (STN-24, the built-in

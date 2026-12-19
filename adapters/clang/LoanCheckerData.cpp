@@ -1361,12 +1361,29 @@ const CallExpr* LoanChecker::asyncInit(const Expr* init) {
 // a temporary would end with the full-expression, while the task reads it.
 void LoanChecker::futureInit(const VarDecl* vd, const std::vector<const Expr*>& args, const Stmt* at, State& s) {
   std::vector<PlaceRef> refs = asyncLoans(args, s);
+  for (const Expr* a : args)
+    if (const CXXRecordDecl* rd = a->getType().getNonReferenceType()->getAsCXXRecordDecl();
+        rd != nullptr && rd->getQualifiedNameAsString() == "std::reference_wrapper")
+      refFutures_.insert(vd);
   if (refs.empty()) {
     s.erase(vd);
     return;
   }
   s[vd] = bind(refs);
   if (!checking_ || error_) return;
+  // STN-208: the task's function gets each argument as its own parameter,
+  // inside std where the aliasing rule at a call (G3) does not look: a loan
+  // to write shall not overlap another argument's loan.
+  std::vector<std::vector<PlaceRef>> perArg;
+  for (const Expr* a : args) perArg.push_back(asyncLoans({a}, s));
+  for (std::size_t i = 0; i < perArg.size(); ++i)
+    for (std::size_t j = i + 1; j < perArg.size(); ++j)
+      for (const PlaceRef& x : perArg[i])
+        for (const PlaceRef& y : perArg[j])
+          if ((x.exclusive || y.exclusive) && (x.place.root == y.place.root || mayOverlap(x.place, y.place)))
+            return fail(at, name(vd) + " lends its task '" + text(x.place) + "' and '" + text(y.place) +
+                                "' in two arguments, one to write: the task's function may get two references "
+                                "to the same object (STN-208)");
   for (int id : s[vd])
     if (loans_[id].place.root.kind == Root::temporary || loans_[id].place.root.kind == Root::extended)
       return fail(at, name(vd) + " borrows a temporary for its task, which may still read it after the "
