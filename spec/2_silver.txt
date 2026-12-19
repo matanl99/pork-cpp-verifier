@@ -3059,7 +3059,7 @@ result, field or reference, the free operators, slices, masks and apply
 are not translated, nor a member of the result of a call or an assignment
 (`(a += 1).sum()`).
 
-SLV-186  std::flat_map and std::flat_set without iterators  [allows]
+SLV-186  std::flat_map and std::flat_set  [allows]
 std::flat_map, std::flat_set, std::flat_multimap and std::flat_multiset
 with std::less and std::vector as their containers shall be translated
 with the model of the ordered associative containers ([flat.map],
@@ -3068,8 +3068,11 @@ one, at most the vector bound elements. Their iterators are those of the
 std::vector they hold, which the sequence model would read as positions
 in a vector, so a function is translated only when no member it calls on
 a flat container gives an iterator or a container (find, begin, insert's
-pair, keys, extract), no flat container is the range of a range-for, and
-none is passed to a standard library function that is not a member.
+pair, keys, extract) that is used, and none is passed to a standard
+library function that is not a member. A member whose result is discarded
+(`s.insert(x);` on a flat set) is translated; an iterator itself (the
+result of insert on a flat multiset) is not. A range-for over a flat set
+or a flat multiset gives its keys in order, as over a std::set.
 
 SLV-187  std::initializer_list locals and parameters  [allows]
 A local std::initializer_list<T> of an arithmetic T made from a braced

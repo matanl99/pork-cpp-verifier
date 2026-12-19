@@ -46,7 +46,7 @@ int find_gives_an_iterator() {
 }
 
 // rules: SLV-186
-// expect: stone: not silver (not supported): cannot translate to C: range-for over a flat container
+// expect: silver: assuming
 int range_for() {
   std::flat_set<int> s{1, 2};
   int t = 0;

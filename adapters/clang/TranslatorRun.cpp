@@ -2091,7 +2091,17 @@ std::optional<std::string> Translator::flatUse() {
   std::function<void(const Stmt*)> scan = [&](const Stmt* s) {
     if (s == nullptr || why) return;
     if (const auto* rf = dyn_cast<CXXForRangeStmt>(s); rf != nullptr && flat(rf->getRangeInit()->getType()) != nullptr) {
-      why = "range-for over a flat container (not translated yet)";
+      // SLV-186: a range-for over a flat set gives its keys in order, as
+      // over a std::set (the loop goes by the container, not by the
+      // iterators the hidden begin and end give). The element of a flat
+      // map is a pair of references, not translated yet.
+      if (assocIsMap(*flat(rf->getRangeInit()->getType()))) {
+        why = "range-for over a flat map (not translated yet)";
+        return;
+      }
+      scan(rf->getInit());
+      scan(rf->getRangeInit());
+      scan(rf->getBody());
       return;
     }
     if (const auto* call = dyn_cast<CallExpr>(s)) {
@@ -2107,7 +2117,25 @@ std::optional<std::string> Translator::flatUse() {
         if (const auto* spec = flatImplMember(*md) ? assocOfMember(*md, object) : flat(ctx_.getCanonicalTagType(md->getParent()))) {
           QualType r = md->getReturnType().getNonReferenceType().getCanonicalType().getUnqualifiedType();
           const bool mapped = assocIsMap(*spec) && ctx_.hasSameUnqualifiedType(r, spec->getTemplateArgs()[1].getAsType());
-          if (r->getAsCXXRecordDecl() != nullptr && !ctx_.hasSameUnqualifiedType(r, ctx_.getCanonicalTagType(spec)) && !mapped) {
+          // a result that is discarded (`s.insert(x);`) is never read as
+          // a position
+          auto discarded = [&] {
+            const Stmt* at = call;
+            for (;;) {
+              auto ps = ctx_.getParents(*at);
+              if (ps.size() != 1) return false;
+              const Stmt* q = ps[0].get<Stmt>();
+              if (q == nullptr) return false;
+              if (isa<ExprWithCleanups, CXXBindTemporaryExpr, MaterializeTemporaryExpr>(q)) {
+                at = q;
+                continue;
+              }
+              if (const auto* c = dyn_cast<CStyleCastExpr>(q); c != nullptr && c->getType()->isVoidType()) return true;
+              return isa<CompoundStmt>(q);
+            }
+          };
+          if (r->getAsCXXRecordDecl() != nullptr && !ctx_.hasSameUnqualifiedType(r, ctx_.getCanonicalTagType(spec)) && !mapped &&
+              !discarded()) {
             why = recordName(*spec) + "::" + md->getNameAsString() + ", which gives an iterator or a container (not translated yet)";
             return;
           }
