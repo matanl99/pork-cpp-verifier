@@ -71,13 +71,13 @@ int with_rule() {
 // --- rejected where the callable is converted ----------------------------
 
 // rules: STN-199
-// expect: not-stone: lambda converted to std::function that captures by reference, captures this or a type that is not a value type, or is mutable: the std::function keeps it (STN-199)
+// expect: not-stone: lambda converted to std::function that captures by reference, captures this or a type that is not a value type: the std::function keeps it (STN-199)
 std::function<int()> dangling(int x) {
   return [&x]() { return x; };
 }
 
 // rules: STN-199
-// expect: not-stone: lambda converted to std::function that captures by reference, captures this or a type that is not a value type, or is mutable: the std::function keeps it (STN-199)
+// expect: not-stone: mutable lambda converted to std::function: its state would change through a const call operator (STN-199) [HLP-MUTABLE-1]
 std::function<long()> counter() {
   long n = 0;
   return [n]() mutable { return ++n; };

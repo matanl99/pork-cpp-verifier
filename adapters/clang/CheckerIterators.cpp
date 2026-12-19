@@ -976,9 +976,15 @@ Reason Checker::lambdaArguments(const CallParts& c, std::vector<Use>& captured) 
     // call; only copies of values, and a call operator that changes none.
     if (inSystemHeader(*c.callee) && stdFunctionConversion(*c.callee) != nullptr &&
         !types_.valueClosure(*le->getLambdaClass()) &&
-        !(callbackConversions_.contains(c.call) && types_.borrowingClosure(*le->getLambdaClass())))
+        !(callbackConversions_.contains(c.call) && types_.borrowingClosure(*le->getLambdaClass()))) {
+      // a mutable lambda has a reason of its own: its state would change
+      // through the std::function's const call operator.
+      if (le->isMutable())
+        return std::string("mutable lambda converted to std::function: its state would change through a const "
+                           "call operator (STN-199)");
       return std::string("lambda converted to std::function that captures by reference, captures this or a type "
-                         "that is not a value type, or is mutable: the std::function keeps it (STN-199)");
+                         "that is not a value type: the std::function keeps it (STN-199)");
+    }
     if (!variable)
       if (auto r = captures(*le)) return r;
     std::vector<const CXXMethodDecl*> ops;

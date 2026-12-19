@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <cstring>
 #include <fstream>
+#include <functional>
 #include <ios>
 #include <iterator>
 #include <memory>
@@ -28,6 +29,50 @@ int last_square(int n) {
   for (int i = 0; i < n; ++i) buf[i] = i * i;
   return buf[n - 1];
 }
+
+// help: HLP-MUTABLE-1
+// rules: STN-40
+// expect: not-stone: mutable lambda (state between calls) [HLP-MUTABLE-1]
+int count_twice(int start) {
+  auto next = [start]() mutable { return ++start; };
+  next();
+  return next();
+}
+
+// help: HLP-MUTABLE-1
+// rules: STN-199
+// expect: not-stone: mutable lambda converted to std::function: its state would change through a const call operator (STN-199) [HLP-MUTABLE-1]
+std::function<long()> make_counter() {
+  long n = 0;
+  return [n]() mutable { return ++n; };
+}
+
+// The entry's "after": the state in a local captured by reference (STN-202),
+// or in a class.
+// help: none
+// rules: STN-202
+// expect: stone: assuming std::function
+long count_three() {
+  long n = 0;
+  std::function<long()> next = [&n] {
+    ++n;
+    return n;
+  };
+  next();
+  next();
+  return next();
+}
+
+struct Counter {
+  long n = 0;
+  // help: none
+  // rules: STN-40
+  // expect: stone
+  long next() {
+    ++n;
+    return n;
+  }
+};
 
 // help: HLP-SPAN-1
 // rules: STN-3
