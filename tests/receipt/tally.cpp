@@ -17,6 +17,16 @@ int send_first(Sink& s, const std::vector<int>& v) {
   return first;
 }
 
+int first_of(int a, int b) {
+  (void)b;
+  return a;
+}
+
+void split(int x, int& hi, int& lo) {
+  hi = x / 100;
+  lo = x % 100;
+}
+
 static const int* kept = nullptr;
 int remember(const int& x) {
   kept = &x;

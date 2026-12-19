@@ -336,6 +336,10 @@ When the program is analysed:
   stone`.
 - The call itself is checked as any call of a function in another unit:
   arguments that may be the same object, a null pointer, a loan.
+- The receipt carries each function's derived flow, so Bronze judges a
+  caller as it would with the library's sources: `PORK_DEPENDS` and
+  statements without effect (`int hi = 0;` before a call that always
+  writes `hi`).
 
 The receipt is tied to one build of the library: the SHA-256 of the library
 file in the receipt shall match the file next to it, and the receipt shall

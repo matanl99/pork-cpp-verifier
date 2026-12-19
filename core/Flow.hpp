@@ -169,13 +169,18 @@ struct FlowSummary {
 // Ett flöde per funktion (usr). Funktioner utan graf (betrodda, ingen
 // definition) är okända. Anrop använder den anropades sammanfattning;
 // rekursion löses med fixpunkt.
-std::map<std::string, FlowSummary> computeFlows(const std::map<std::string, FlowGraph>& graphs);
+// `fixed`: the flows of functions without a graph here that are known from
+// elsewhere (a receipt, STN-228); a call of one uses it as a summary. They are
+// not in the result.
+std::map<std::string, FlowSummary> computeFlows(const std::map<std::string, FlowGraph>& graphs,
+                                                const std::map<std::string, FlowSummary>& fixed = {});
 
 // BRZ-7: fyller FlowSummary::noEffect för varje funktion med känt flöde.
 // "the condition at line 5"
 std::string describe(const FlowNote& n);
 
-void findNoEffect(const std::map<std::string, FlowGraph>& graphs, std::map<std::string, FlowSummary>& flows);
+void findNoEffect(const std::map<std::string, FlowGraph>& graphs, std::map<std::string, FlowSummary>& flows,
+                  const std::map<std::string, FlowSummary>& fixed = {});
 
 // En funktion för sig, med givna sammanfattningar för de anropade.
 FlowSummary summarize(const FlowGraph& g, const std::map<std::string, FlowSummary>& callees);

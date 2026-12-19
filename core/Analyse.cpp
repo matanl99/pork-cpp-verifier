@@ -85,9 +85,12 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
     if (f.flow) graphs.emplace(usr, *f.flow);
   }
   std::map<std::string, FlowSummary> flows;
-  if (!graphs.empty() && (showFlow || requirements || warnings)) {
-    flows = computeFlows(graphs);
-    findNoEffect(graphs, flows);
+  // STN-228: the flows of the library functions the receipts name.
+  const std::map<std::string, FlowSummary> received =
+      trust.receipts != nullptr ? trust.receipts->flows() : std::map<std::string, FlowSummary>{};
+  if (!graphs.empty() && (showFlow || requirements || warnings || receipt != nullptr)) {
+    flows = computeFlows(graphs, received);
+    findNoEffect(graphs, flows, received);
   }
   if (showFlow)
     for (const auto& [usr, s] : flows)
@@ -157,7 +160,7 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
   // STN-228: the receipt, with the final verdicts (after Bronze and Silver).
   if (receipt != nullptr) {
     static const Receipts none;
-    receipt->text = writeReceipt(*facts, verdict, trust.receipts != nullptr ? *trust.receipts : none,
+    receipt->text = writeReceipt(*facts, verdict, flows, trust.receipts != nullptr ? *trust.receipts : none,
                                  receipt->porkVersion, receipt->library, receipt->sha256, inScope);
   }
 

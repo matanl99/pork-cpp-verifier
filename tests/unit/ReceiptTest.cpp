@@ -136,11 +136,44 @@ TEST(Receipt, WritesTheExportedFunctions) {
   v["usr:ok"] = Verdict::stone();
   v["usr:ok"].assumptions = {"std::abs"};
   v["usr:inner"] = Verdict::stone();
-  std::string text = pork::writeReceipt(facts, v, Receipts{}, "1.0", "liba.a", "ab", [](const FunctionFacts&) { return true; });
+  std::string text = pork::writeReceipt(facts, v, {}, Receipts{}, "1.0", "liba.a", "ab", [](const FunctionFacts&) { return true; });
   EXPECT_EQ(text,
             "pork-receipt 1\npork 1.0\nlibrary liba.a sha256 ab\n"
             "function usr:ok\n  name ok\n  signature int (int)\n  level stone\n  assuming std::abs\n");
   auto back = pork::parseReceipt(text);
   ASSERT_TRUE(back.has_value());
   EXPECT_EQ(back->entries.size(), 1u);
+}
+
+TEST(Receipt, CarriesTheFlow) {
+  FactsMap facts;
+  FunctionFacts split = caller("split", "std::abs");
+  split.exported = true;
+  split.signature = "void (int, int &, int &)";
+  facts.emplace(split.usr, split);
+  std::map<std::string, Verdict> v;
+  v["usr:split"] = Verdict::stone();
+  pork::FlowSummary flow;
+  flow.known = true;
+  flow.params = {"x", "hi", "lo"};
+  flow.deps["hi"] = {"x"};
+  flow.deps["lo"] = {"x"};
+  flow.deps["return"] = {};
+  flow.always = {"hi", "lo"};
+  flow.mayThrow = true;
+  std::map<std::string, pork::FlowSummary> flows{{"usr:split", flow}};
+  std::string text =
+      pork::writeReceipt(facts, v, flows, Receipts{}, "1.0", "liba.a", "ab", [](const FunctionFacts&) { return true; });
+  auto back = pork::parseReceipt(text);
+  ASSERT_TRUE(back.has_value()) << back.error();
+  ASSERT_TRUE(back->entries.at("usr:split").flow.has_value());
+  EXPECT_EQ(*back->entries.at("usr:split").flow, flow);
+  Receipts receipts{{*back}};
+  EXPECT_EQ(receipts.flows().at("usr:split"), flow);
+}
+
+TEST(Receipt, RejectsAFlowFactWithoutTheFlowLine) {
+  EXPECT_FALSE(pork::parseReceipt("pork-receipt 1\nlibrary a.a sha256 00\nfunction u\n  name f\n  level stone\n"
+                                  "  flow-dep\treturn\tx\n")
+                   .has_value());
 }

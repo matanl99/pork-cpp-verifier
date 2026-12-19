@@ -5,6 +5,7 @@
 #include <expected>
 #include <functional>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -35,13 +36,22 @@ namespace pork {
 //     dispatch c:@N@geo@S@Sink@F@put#I#
 //     requires non-null 'p'
 //     reason uses variable 'geo::kept' with static storage
+//     flow<TAB>s<TAB>v
+//     flow-dep<TAB>return<TAB>v[*]
+//     flow-always<TAB>...
+//     flow-effect<TAB>port
 //
 // `level` is silver, bronze, stone, trusted or not-stone, as in the report;
 // `reason` only for not-stone. `assuming` lines are the verdict's
 // assumptions in their full form. `dispatch` names a virtual method the
 // function may call through a dispatching call, directly or through what
 // it calls (STN-52): the program that links the library may define
-// overrides of it, and each of them shall be Stone there.
+// overrides of it, and each of them shall be Stone there. The `flow` lines
+// are the function's derived flow (FlowSummary, BRZ-2), fields separated by
+// tabs since a place may contain spaces: `flow` with the parameters,
+// `flow-dep` an output and the inputs it depends on, `flow-always` an
+// output written on every normal return, `flow-effect` external, port,
+// outside or throws.
 inline constexpr std::string_view kReceiptFormat = "pork-receipt 1";
 
 struct ReceiptEntry {
@@ -53,6 +63,9 @@ struct ReceiptEntry {
   std::set<std::string> assumptions;
   std::set<std::string> dispatches;
   std::vector<std::string> requirements;
+  // BRZ-2, BRZ-7: the function's derived flow, for the flow of its callers
+  // (nullopt: not computed, the call is unknown code to the flow).
+  std::optional<FlowSummary> flow;
   bool stoneOrBetter() const { return level == "stone" || level == "bronze" || level == "silver"; }
 };
 
@@ -67,6 +80,14 @@ struct Receipt {
 // function named by two receipts takes the first.
 struct Receipts {
   std::vector<Receipt> all;
+  // The flows the receipts give, by usr (the first receipt that names one).
+  std::map<std::string, FlowSummary> flows() const {
+    std::map<std::string, FlowSummary> out;
+    for (const Receipt& r : all)
+      for (const auto& [usr, e] : r.entries)
+        if (e.flow && e.stoneOrBetter()) out.try_emplace(usr, *e.flow);
+    return out;
+  }
   const ReceiptEntry* find(const std::string& usr, std::string* library = nullptr) const {
     for (const Receipt& r : all)
       if (auto it = r.entries.find(usr); it != r.entries.end()) {
@@ -95,7 +116,8 @@ std::expected<Receipt, std::string> parseReceipt(std::string_view text);
 // The receipt of the exported functions among `facts` that `include` takes
 // (the run's --only), with their final verdicts.
 std::string writeReceipt(const FactsMap& facts, const std::map<std::string, Verdict>& verdicts,
-                         const Receipts& read, const std::string& porkVersion, const std::string& library,
-                         const std::string& sha256, const std::function<bool(const FunctionFacts&)>& include);
+                         const std::map<std::string, FlowSummary>& flows, const Receipts& read,
+                         const std::string& porkVersion, const std::string& library, const std::string& sha256,
+                         const std::function<bool(const FunctionFacts&)>& include);
 
 }  // namespace pork

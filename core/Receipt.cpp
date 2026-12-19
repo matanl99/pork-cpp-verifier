@@ -63,8 +63,9 @@ std::string_view trim(std::string_view s) {
 }  // namespace
 
 std::string writeReceipt(const FactsMap& facts, const std::map<std::string, Verdict>& verdicts,
-                         const Receipts& read, const std::string& porkVersion, const std::string& library,
-                         const std::string& sha256, const std::function<bool(const FunctionFacts&)>& include) {
+                         const std::map<std::string, FlowSummary>& flows, const Receipts& read,
+                         const std::string& porkVersion, const std::string& library, const std::string& sha256,
+                         const std::function<bool(const FunctionFacts&)>& include) {
   std::map<std::string, std::vector<std::string>> overriders;
   for (const auto& [usr, f] : facts)
     for (const std::string& base : f.overrides) overriders[base].push_back(usr);
@@ -87,6 +88,22 @@ std::string writeReceipt(const FactsMap& facts, const std::map<std::string, Verd
     for (const std::string& a : fullAssumptions(v.assumptions)) os << "  assuming " << a << "\n";
     for (const std::string& d : dispatchesOf(facts, read, overriders, usr)) os << "  dispatch " << d << "\n";
     for (const std::string& r : f.requirements) os << "  requires " << r << "\n";
+    auto fl = flows.find(usr);
+    if (fl == flows.end() || !fl->second.known) continue;
+    const FlowSummary& sum = fl->second;
+    os << "  flow";
+    for (const std::string& p : sum.params) os << '\t' << p;
+    os << "\n";
+    for (const auto& [out, inputs] : sum.deps) {
+      os << "  flow-dep\t" << out;
+      for (const std::string& in : inputs) os << '\t' << in;
+      os << "\n";
+    }
+    for (const std::string& a : sum.always) os << "  flow-always\t" << a << "\n";
+    if (sum.external) os << "  flow-effect\texternal\n";
+    if (sum.port) os << "  flow-effect\tport\n";
+    if (sum.outside) os << "  flow-effect\toutside\n";
+    if (sum.mayThrow) os << "  flow-effect\tthrows\n";
   }
   return os.str();
 }
@@ -112,9 +129,22 @@ std::expected<Receipt, std::string> parseReceipt(std::string_view text) {
       format = true;
       continue;
     }
-    std::size_t sp = line.find(' ');
+    std::size_t sp = line.find_first_of(" \t");
     std::string_view key = line.substr(0, sp);
     std::string value = sp == std::string_view::npos ? std::string() : std::string(trim(line.substr(sp + 1)));
+    // the fields of a flow line, separated by tabs
+    auto fields = [&] {
+      std::vector<std::string> out;
+      if (sp == std::string_view::npos) return out;
+      std::string_view rest = line.substr(sp + 1);
+      while (true) {
+        std::size_t t = rest.find('\t');
+        out.emplace_back(rest.substr(0, t));
+        if (t == std::string_view::npos) break;
+        rest.remove_prefix(t + 1);
+      }
+      return out;
+    };
     if (!indented) {
       e = nullptr;
       if (key == "pork") r.porkVersion = value;
@@ -141,7 +171,23 @@ std::expected<Receipt, std::string> parseReceipt(std::string_view text) {
     else if (key == "assuming") e->assumptions.insert(value);
     else if (key == "dispatch") e->dispatches.insert(value);
     else if (key == "requires") e->requirements.push_back(value);
-    else return bad("unknown line");
+    else if (key == "flow") {
+      if (e->flow) return bad("a second flow line");
+      e->flow = FlowSummary{};
+      e->flow->known = true;
+      e->flow->params = fields();
+    } else if (key.starts_with("flow-")) {
+      if (!e->flow) return bad("a flow fact before the flow line");
+      std::vector<std::string> f = fields();
+      if (f.empty() || f.front().empty()) return bad("an empty flow fact");
+      if (key == "flow-dep") e->flow->deps[f.front()].insert(f.begin() + 1, f.end());
+      else if (key == "flow-always" && f.size() == 1) e->flow->always.insert(f.front());
+      else if (key == "flow-effect" && f.size() == 1 && f.front() == "external") e->flow->external = true;
+      else if (key == "flow-effect" && f.size() == 1 && f.front() == "port") e->flow->port = true;
+      else if (key == "flow-effect" && f.size() == 1 && f.front() == "outside") e->flow->outside = true;
+      else if (key == "flow-effect" && f.size() == 1 && f.front() == "throws") e->flow->mayThrow = true;
+      else return bad("unknown flow fact");
+    } else return bad("unknown line");
   }
   if (!format) return std::unexpected(std::string("empty, expected '") + std::string(kReceiptFormat) + "'");
   if (r.library.empty() || r.sha256.empty()) return std::unexpected(std::string("no 'library <file> sha256 <hex>' line"));

@@ -631,10 +631,18 @@ FlowSummary summarize(const FlowGraph& g, const std::map<std::string, FlowSummar
   return Analysis(g, withClosures(g, callees, storage)).run();
 }
 
-std::map<std::string, FlowSummary> computeFlows(const std::map<std::string, FlowGraph>& graphs) {
+std::map<std::string, FlowSummary> computeFlows(const std::map<std::string, FlowGraph>& graphs,
+                                                const std::map<std::string, FlowSummary>& fixed) {
   // Från botten: varje utdata skrivs säkert och beror på inget. Beroendena
   // kan bara växa och de säkra skrivningarna bara krympa, så fixpunkten nås.
   std::map<std::string, FlowSummary> s;
+  for (const auto& [usr, f] : fixed)
+    if (!graphs.contains(usr)) s[usr] = f;
+  auto withoutFixed = [&](std::map<std::string, FlowSummary> out) {
+    for (const auto& [usr, f] : fixed)
+      if (!graphs.contains(usr)) out.erase(usr);
+    return out;
+  };
   for (const auto& [usr, g] : graphs) {
     FlowSummary b;
     if (!g.unsupported.empty()) {
@@ -661,24 +669,27 @@ std::map<std::string, FlowSummary> computeFlows(const std::map<std::string, Flow
         changed = true;
       }
     }
-    if (!changed) return s;
+    if (!changed) return withoutFixed(std::move(s));
   }
   for (auto& [usr, f] : s)
-    if (f.known) {
+    if (f.known && graphs.contains(usr)) {
       f = FlowSummary{};
       f.why = "flow did not converge";
     }
-  return s;
+  return withoutFixed(std::move(s));
 }
 
 std::string describe(const FlowNote& n) { return n.what + " at line " + std::to_string(n.line); }
 
-void findNoEffect(const std::map<std::string, FlowGraph>& graphs, std::map<std::string, FlowSummary>& flows) {
+void findNoEffect(const std::map<std::string, FlowGraph>& graphs, std::map<std::string, FlowSummary>& flows,
+                  const std::map<std::string, FlowSummary>& fixed) {
+  std::map<std::string, FlowSummary> callees = flows;
+  for (const auto& [usr, f] : fixed) callees.try_emplace(usr, f);
   for (const auto& [usr, g] : graphs) {
     auto it = flows.find(usr);
     if (it == flows.end() || !it->second.known || !g.unsupported.empty()) continue;
     std::map<std::string, FlowSummary> storage;
-    Analysis a(g, withClosures(g, flows, storage), true);
+    Analysis a(g, withClosures(g, callees, storage), true);
     a.run();
     it->second.noEffect = a.noEffect();
   }

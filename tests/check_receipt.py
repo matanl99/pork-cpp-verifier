@@ -13,6 +13,8 @@ header. It checks
     receipt gives not-stone is not; an override of Sink::put that is not
     Stone makes the call of send_first not-stone; the loan check at the call
     stays (drain of an element of the vector it clears),
+  - the flow of a function in the receipt (BRZ-2, BRZ-7): split_sum's
+    initialisations of what split overwrites have no effect,
   - that without the receipt the calls have no definition,
   - that a changed library file, a missing one and a receipt of another
     version of pork are errors (exit 2).
@@ -69,7 +71,8 @@ def main():
         for block in re.split(r"^function ", text, flags=re.M)[1:]:
             name = re.search(r"^  name (.*)$", block, re.M).group(1)
             entries[name] = block
-        check(set(entries) == {"tally::add", "tally::drain", "tally::send_first", "tally::remember"},
+        check(set(entries) == {"tally::add", "tally::drain", "tally::send_first", "tally::remember", "tally::first_of",
+                               "tally::split"},
               f"receipt: functions {sorted(entries)}")
         for name, level in [("tally::add", "stone"), ("tally::drain", "stone"), ("tally::send_first", "stone"),
                             ("tally::remember", "not-stone")]:
@@ -81,6 +84,11 @@ def main():
               "receipt: send_first does not name its dispatch")
         check("  reason uses variable 'tally::kept' with static storage\n" in entries.get("tally::remember", ""),
               "receipt: reason of tally::remember")
+        check("  flow\tx\thi\tlo\n" in entries.get("tally::split", "")
+              and "  flow-dep\thi\tx\n" in entries.get("tally::split", "")
+              and "  flow-always\thi\n" in entries.get("tally::split", ""),
+              "receipt: the flow of tally::split")
+        check("  flow-dep\treturn\ta\n" in entries.get("tally::first_of", ""), "receipt: the flow of tally::first_of")
 
         p, v = run(pork, [f"--receipt={receipt}"], ["app.cpp"], d)
         check(p.returncode == 0, f"app.cpp with the receipt: exit {p.returncode}: {p.stderr}")
@@ -90,6 +98,8 @@ def main():
         expect(v, "keep_it", "not-stone: calls 'tally::remember', which the receipt of libtally.a gives not-stone",
                "(uses variable 'tally::kept' with static storage) (STN-228)")
         expect(v, "send_counted", "stone: assuming dispatch tally::Sink::put, receipt libtally.a")
+        check("warning: the initialisation of 'hi' has no effect" in p.stderr,
+              f"split_sum: no warning from the flow of tally::split: {p.stderr}")
 
         p, v = run(pork, [f"--receipt={receipt}"], ["app_global.cpp"], d)
         expect(v, "send_global",

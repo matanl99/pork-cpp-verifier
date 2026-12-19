@@ -27,3 +27,12 @@ int send_counted() {
   std::vector<int> v{4};
   return tally::send_first(c, v);
 }
+
+// The flow of split from the receipt: it overwrites hi and lo, so their
+// initialisations have no effect (a warning, BRZ-7).
+int split_sum(int x) {
+  int hi = 0;
+  int lo = 0;
+  tally::split(x, hi, lo);
+  return hi + lo;
+}
