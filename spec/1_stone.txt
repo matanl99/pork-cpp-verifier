@@ -5206,8 +5206,10 @@ through the parameter is code pork does not see, as a call through a port
 to a std function that calls it before it returns (STN-79), passed to such
 a parameter of another function, or named by PORK_DEPENDS. It is never
 assigned (`'op' is assigned in 'f', whose callers give it the function
-(make it a local: ...)`), and passing it to a function of STN-223, which
-assumes it knows every target, is rejected.
+(call 'g' where it is chosen and 'op' where it is not)`: the hint is a form
+the rule accepts, `if (c) return g(x); return op(x);`, where a local copy
+`auto f = op;` would be a use of 'op' as a value), and passing it to a
+function of STN-223, which assumes it knows every target, is rejected.
 A caller gives the parameter the name of a function of the program or a
 local function pointer of STN-203 (or a parameter of STN-223 or STN-234
 passed on); each function it gives is a callee and shall be Stone and not

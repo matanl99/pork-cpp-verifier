@@ -63,10 +63,27 @@ int pass_on(Op op, int x) { return apply(op, x); }
 int in_expression(Op op, int x) { return op(x) + op(x + 1); }
 
 // rules: STN-234
-// expect: not-stone: 'op' is assigned in 'reassign', whose callers give it the function
-int reassign(Op op, int x) {
-  op = half;
+// expect: not-stone: 'op' is assigned in 'reassign', whose callers give it the function (call 'half' where it is chosen and 'op' where it is not)
+int reassign(Op op, int x, bool small) {
+  if (small) op = half;
   return op(x);
+}
+
+// The form the hint gives.
+// rules: STN-234
+// expect: stone: requires 'op' is a Stone function that does not throw
+int reassign_as_hinted(Op op, int x, bool small) {
+  if (small) return half(x);
+  return op(x);
+}
+
+// A local copy is a use of 'op' as a value: the hint does not give it.
+// rules: STN-234
+// expect: not-stone: parameter 'op' has type Op: 'op' is used other than to be called or assigned the name of a function
+int reassign_copy(Op op, int x, bool small) {
+  Op f = op;
+  if (small) f = half;
+  return f(x);
 }
 
 // rules: STN-234

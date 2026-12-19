@@ -350,9 +350,15 @@ inline std::optional<std::string> openPointerProblem(const clang::VarDecl& v) {
   const Stmt* body = fn != nullptr ? fn->getBody() : nullptr;
   if (body == nullptr) return "'" + v.getNameAsString() + "' is not in a function body";
   if (v.getType().isVolatileQualified()) return "'" + v.getNameAsString() + "' is volatile";
-  return pointerUseProblem(v, *body, [&](const Expr*) -> std::optional<std::string> {
-    return "'" + v.getNameAsString() + "' is assigned in '" + fn->getNameAsString() +
-           "', whose callers give it the function (make it a local: `auto f = " + v.getNameAsString() + ";`)";
+  return pointerUseProblem(v, *body, [&](const Expr* rhs) -> std::optional<std::string> {
+    // The hint is a form this rule accepts: a local copy would be used as
+    // a value, so the chosen function is called where it is chosen.
+    std::string chosen = "the function";
+    if (const auto* d = dyn_cast_or_null<DeclRefExpr>(rhs != nullptr ? rhs->IgnoreParenImpCasts() : nullptr))
+      if (const auto* g = dyn_cast<FunctionDecl>(d->getDecl())) chosen = "'" + g->getNameAsString() + "'";
+    std::string name = "'" + v.getNameAsString() + "'";
+    return name + " is assigned in '" + fn->getNameAsString() + "', whose callers give it the function (call " +
+           chosen + " where it is chosen and " + name + " where it is not)";
   });
 }
 
