@@ -971,6 +971,21 @@ Text Translator::stringCall(const CallExpr& c, const CXXMethodDecl& md, const Ex
     TRY(x, stringArg(spec, c.getArg(first)));
     return "(" + o + " = " + x + ")";
   }
+  // SLV-35: s.assign_range(rg) and s.append_range(rg) with a std::string or
+  // std::string_view rg are s = rg and s += rg ([string.assign],
+  // [string.append]: basic_string(from_range, rg)). Not a char array (a
+  // literal as a range ends with its '\0').
+  if ((member == "assign_range" || member == "append_range") && nargs == 1) {
+    const Expr* a = c.getArg(first);
+    if (stringSpec(a->getType()) == nullptr && viewSpec(a->getType()) == nullptr)
+      return fail("std::string::" + member + " with a range of type " + a->getType().getAsString() +
+                  " (not translated yet)");
+    if (!isPath(object)) return fail("std::string::" + member + " on a temporary");
+    TRY(o, objectExpr(object));
+    TRY(x, replacement(spec, c, first, first + 1));
+    if (member == "assign_range") return "(" + o + " = " + x + ")";
+    return stringAppend(spec, o, x);
+  }
   if ((member == "operator=" || member == "operator+=") && nargs == 1) {
     const Expr* a = c.getArg(first);
     bool isString = stringSpec(a->getType()) != nullptr;

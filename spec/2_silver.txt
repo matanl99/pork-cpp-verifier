@@ -245,8 +245,11 @@ characters up to the first NUL (it reaches the string through a
 read (lvalue-to-rvalue conversion) of the non-const operator[] shall be
 '\0' (other non-const uses require pos < size()); == and != shall compare
 length and characters; s.append(x) with one argument (a string, a literal
-or a `const char*`) shall be s += x ([string.append]) and s.assign(x) with one argument
-s = x ([string.assign]), the reference they return not translated yet; +=, append, + and a literal longer than N + G
+or a `const char*`) shall be s += x ([string.append]), s.assign(x) with one argument
+s = x ([string.assign]), and s.assign_range(rg) and
+s.append_range(rg) with a std::string or std::string_view rg s = rg and
+s += rg (basic_string(from_range, rg); not a char array, whose range ends
+with its '\0'), the reference they return not translated yet; +=, append, + and a literal longer than N + G
 shall be a finding (raise --vector-growth).
 
 SLV-47  Count constructors and std::string::replace
