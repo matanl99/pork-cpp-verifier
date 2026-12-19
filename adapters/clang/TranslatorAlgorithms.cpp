@@ -755,15 +755,19 @@ std::optional<std::expected<const CXXMethodDecl*, std::string>> Translator::func
 
 std::optional<std::expected<Translator::Iter, std::string>> Translator::transformLoop(const CallExpr& c, bool position) {
   const FunctionDecl* fd = c.getDirectCallee();
-  if (fd == nullptr || isa<CXXOperatorCallExpr>(c) || fd->getQualifiedNameAsString() != "std::transform")
-    return std::nullopt;
-  const std::string n = "std::transform";
+  if (fd == nullptr || isa<CXXOperatorCallExpr>(c)) return std::nullopt;
+  const std::string n = fd->getQualifiedNameAsString();
+  // SLV-112: std::partial_sum(first, last, d_first) shares the ranges, the
+  // destination and the result of std::transform; only the loop differs.
+  const bool partial = n == "std::partial_sum";
+  if (n != "std::transform" && !partial) return std::nullopt;
   const unsigned a0 = policyFirst(c) ? 1 : 0;
+  if (partial && (a0 != 0 || c.getNumArgs() != 3)) return fail(n + " with these arguments (not translated yet)");
   // The binary form (first1, last1, first2, d_first, op) has one argument
   // more: the second input, read as far as the first range reaches.
-  if (c.getNumArgs() != a0 + 4 && c.getNumArgs() != a0 + 5)
+  if (!partial && c.getNumArgs() != a0 + 4 && c.getNumArgs() != a0 + 5)
     return fail(n + " with these arguments (not translated yet)");
-  const bool binary = c.getNumArgs() == a0 + 5;
+  const bool binary = !partial && c.getNumArgs() == a0 + 5;
   const unsigned ad = a0 + (binary ? 3 : 2);  // d_first
   // The input: positions in a std::array (STN-191, as for std::for_each,
   // std::fill and std::sort), else a std::vector or std::string. The
@@ -811,6 +815,39 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::transfor
   dt = dt.getCanonicalType().getUnqualifiedType();
   if (!dt->isIntegralOrEnumerationType() && !dt->isRealFloatingType())
     return fail(n + " into a non-scalar element type (not translated yet)");
+  // [partial.sum]: an empty range writes nothing; otherwise acc = *first,
+  // *d_first = acc, and for each next element acc = acc + *i (in the type
+  // of the elements, acc's type) and the next destination element = acc.
+  // d_first may be first itself; otherwise in the same container the
+  // ranges do not overlap.
+  if (partial) {
+    QualType at = elementOf(r).getCanonicalType().getUnqualifiedType();
+    if (!at->isIntegralOrEnumerationType() && !at->isRealFloatingType())
+      return fail(n + " over non-scalar elements (not translated yet)");
+    std::string k = std::to_string(loops_);
+    std::string dd = "pork_ad" + k, i = "pork_ai" + k, acc = "pork_acc" + k;
+    QualType st = arithmeticCommon(at, at);
+    TRY(act, cType(at));
+    TRY(sct, cType(st));
+    // acc = acc + *i is converted back as in std::accumulate (SLV-95, op=).
+    TRY(sum, convertedValue(st, at, "((" + sct + ")" + acc + " + (" + sct + ")" + r.o + r.data + "[" + i + "])",
+                            nullptr, true));
+    TRY(store, convertedValue(at, dt, acc));
+    std::string overlap = dobj == r.o ? "__CPROVER_assert(" + dd + " == " + r.f + " || " + dd + " + (" + r.l + " - " +
+                                            r.f + ") <= " + r.f + " || " + r.l + " <= " + dd + ", " +
+                                            quoted("precondition of 'std::partial_sum': d_first is first or the "
+                                                   "ranges do not overlap") + "); "
+                                      : "";
+    std::string at_d = dobj + ddata + "[" + dd + " + (" + i + " - " + r.f + ")]";
+    return Iter{dcont,
+                "({ " + rangeHead(r, n) + "unsigned long " + dd + " = " + dindex + "; __CPROVER_assert(" + dd +
+                    " <= " + dsize + " && " + r.l + " - " + r.f + " <= " + dsize + " - " + dd + ", " +
+                    quoted("precondition of 'std::partial_sum': the destination holds [first, last)") + "); " +
+                    overlap + act + " " + acc + "; for (unsigned long " + i + " = " + r.f + "; " + inRange(r, i) +
+                    " && " + dd + " + (" + i + " - " + r.f + ") < " + dsize + "; ++" + i + ") { " + acc + " = " + i +
+                    " == " + r.f + " ? " + r.o + r.data + "[" + i + "] : " + sum + "; " + at_d + " = " + store +
+                    "; } " + dd + " + (" + r.l + " - " + r.f + "); })"};
+  }
   // The second input of the binary form: a position in a std::array or an
   // iterator of a sequence, like the destination.
   std::string sobj, sdata, ssize, sindex;

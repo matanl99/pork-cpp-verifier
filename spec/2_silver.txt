@@ -1564,6 +1564,14 @@ std::tolower(int) and std::toupper(int) ([cctype.syn], C 7.4/1) have the
 precondition that the argument is EOF or representable as unsigned char
 (a negative char breaks it), and give EOF for EOF and otherwise an unknown
 value in the unsigned char range: the result depends on the locale.
+std::partial_sum(first, last, d_first) over the same ranges and into the
+same destinations as the form with one input shall be translated as
+[partial.sum] gives it: an empty range writes nothing; otherwise acc is
+*first, then acc + *i for each next element, the sum converted back to
+the element type as in std::accumulate (SLV-95), and each acc is
+assigned to the next destination element (converted as by SLV-71). The
+result is d_first + (last - first), the preconditions are those above,
+and d_first may be first itself ("result may be equal to first").
 
 SLV-113  std::expected
 std::expected<T, E> ([expected.expected], [expected.void], T a type that
