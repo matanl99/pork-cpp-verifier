@@ -343,6 +343,10 @@ bool Translator::onlyRead(const VarDecl& v, const Stmt* body) {
         if (c.capturesVariable() && c.getCapturedVar() == &v && c.getCaptureKind() == LCK_ByRef) return false;
     if (const auto* dr = dyn_cast<DeclRefExpr>(s); dr != nullptr && dr->getDecl() == &v) {
       const auto* ic = dyn_cast_or_null<ImplicitCastExpr>(pm.getParentIgnoreParens(const_cast<DeclRefExpr*>(dr)));
+      // `return i;` moves implicitly ([class.copy.elision]): an xvalue
+      // NoOp cast between the name and the read.
+      if (ic != nullptr && ic->getCastKind() == CK_NoOp && ic->isXValue())
+        ic = dyn_cast_or_null<ImplicitCastExpr>(pm.getParentIgnoreParens(const_cast<ImplicitCastExpr*>(ic)));
       if (ic == nullptr || ic->getCastKind() != CK_LValueToRValue) return false;
     }
     return std::ranges::all_of(s->children(), ok);

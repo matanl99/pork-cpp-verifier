@@ -589,8 +589,39 @@ TEST(Silver, TimeoutNamesTwoAndCountsTheRest) {
   f.c->value().openRounds = {"the loop at line 2", "the loop at line 9", "the recursive call at line 5"};
   run(r, {f});
   EXPECT_EQ(r.verdicts.at("usr:f").reason,
-            "prover failed: cbmc timed out after 10 s; the loop at line 2, the loop at line 9 and 1 more run as "
+            "prover failed: cbmc timed out after 10 s; the loop at line 2, the recursive call at line 5 and 1 more "
+            "run as often as the inputs say: a precondition that bounds them makes the proof smaller (SLV-16)");
+}
+
+// The proved function's own loops come first, in the order of their lines
+// (141 before 158, not as text: 102 would come first).
+TEST(Silver, TimeoutNamesTheProvedFunctionsLoopsFirstInLineOrder) {
+  Fixture r;
+  r.prover.answer = std::unexpected(pork::ProverError{"cbmc timed out after 10 s (raise --silver-timeout)", true});
+  FunctionFacts f = fn("f", {"g"});
+  f.c->value().openRounds = {"the loop at line 158", "the loop at line 141", "the loop at line 99"};
+  FunctionFacts g = fn("g");
+  g.c->value().openRounds = {"the loop at line 12"};
+  run(r, {f, g});
+  EXPECT_EQ(r.verdicts.at("usr:f").reason,
+            "prover failed: cbmc timed out after 10 s; the loop at line 99, the loop at line 141 and 2 more run as "
             "often as the inputs say: a precondition that bounds them makes the proof smaller (SLV-16)");
+}
+
+// A callee with a postcondition is in the proof only as its contract: its
+// loops do not run there and are not named.
+TEST(Silver, TimeoutDoesNotNameTheLoopsOfACalleeUsedAsAContract) {
+  Fixture r;
+  r.prover.answer = std::unexpected(pork::ProverError{"cbmc timed out after 10 s (raise --silver-timeout)", true});
+  FunctionFacts f = fn("f", {"g"});
+  f.c->value().openRounds = {"the loop at line 141"};
+  FunctionFacts g = fn("g");
+  g.c->value().openRounds = {"the loop at line 102"};
+  g.c->value().contract = "<contract g>";
+  run(r, {f, g});
+  EXPECT_EQ(r.verdicts.at("usr:f").reason,
+            "prover failed: cbmc timed out after 10 s; the loop at line 141 runs as often as the inputs say: a "
+            "precondition that bounds them makes the proof smaller (SLV-16)");
 }
 
 namespace {

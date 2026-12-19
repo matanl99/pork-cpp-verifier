@@ -271,6 +271,32 @@ std::vector<ProofResult> proveAll(const std::vector<std::string>& programs, IPro
   return results;
 }
 
+// SLV-89: the line at the end of "the loop at line 141".
+unsigned long roundLine(const std::string& round) {
+  std::size_t p = round.find_last_not_of("0123456789");
+  std::string digits = p == std::string::npos ? round : round.substr(p + 1);
+  return digits.empty() || digits.size() > 9 ? 0 : std::stoul(digits);
+}
+
+// SLV-16, SLV-89: what runs as often as the inputs say in a proof that got
+// no answer. A part that is there only as a contract does not run, so its
+// loops are not named. The function proved comes first, then the inlined
+// ones, each in the order of their lines.
+std::vector<std::string> openRoundsOf(const std::vector<const CFunction*>& parts,
+                                      const std::set<const CFunction*>& asContract) {
+  std::vector<std::string> out;
+  std::vector<std::string> rest;
+  for (std::size_t j = 0; j < parts.size(); ++j)
+    if (!asContract.contains(parts[j]))
+      (j == 0 ? out : rest).insert((j == 0 ? out : rest).end(), parts[j]->openRounds.begin(),
+                                   parts[j]->openRounds.end());
+  std::ranges::stable_sort(out, {}, roundLine);
+  std::ranges::stable_sort(rest, {}, roundLine);
+  for (std::string& o : rest)
+    if (std::ranges::find(out, o) == out.end()) out.push_back(std::move(o));
+  return out;
+}
+
 }  // namespace
 
 void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IProver& prover,
@@ -726,8 +752,7 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
       // inputs say is unrolled to --unwind; a precondition that bounds the
       // inputs makes the proof smaller, more time seldom does.
       if (v.limitHit && !failures.error().notRun) {
-        std::set<std::string> open;
-        for (const CFunction* c : work[i].parts) open.insert(c->openRounds.begin(), c->openRounds.end());
+        std::vector<std::string> open = openRoundsOf(work[i].parts, work[i].asContract);
         if (!open.empty()) {
           std::string named;
           std::size_t k = 0;

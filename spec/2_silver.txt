@@ -1032,7 +1032,7 @@ owned array or a std::array of extent K (SLV-44), also through a reference,
 and `for (I i = c0; i < c1; ++i)` (also `i++`, `<=`, `!=`) with integer
 constants, c1 also `a.size()` of a std::array, K = c1 - c0 (+ 1 for `<=`),
 where the body only reads i (no write, no address, no reference, no capture
-by reference). The verdict lists the assumption `loop at line L: K
+by reference; `return i;`, which in C++23 moves i implicitly, is a read). The verdict lists the assumption `loop at line L: K
 iterations`, and exceeding the counter is the finding "loop may need more
 than K iterations (raise --unwind)". K may be at most --max-array-unwind
 (default 1024); a larger K keeps --unwind, with the finding "loop may need
@@ -1171,7 +1171,10 @@ see, unrolled to --unwind, or a call of the function itself), the reason
 shall name it and point to a precondition instead of more time: `prover
 failed: cbmc timed out after 10 s; the loop at line 2 runs as often as the
 inputs say: a precondition that bounds them makes the proof smaller
-(SLV-16)` (at most two named, `and N more` for the rest).
+(SLV-16)` (at most two named, `and N more` for the rest). Only what runs in
+that proof is named: a callee there as its contract (SLV-18) is not. The
+proved function's own come first, then those of the functions it inlines,
+each in the order of their lines.
 
 SLV-90  Conflict limit (--silver-conflicts)
 With --silver-conflicts=N, cbmc shall run cadical with at most N conflicts
