@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 
+#include <filesystem>
 #include <sstream>
 
 TEST(TrustFile, OneNamePerLineWithCommentsAndWhitespace) {
@@ -40,7 +41,7 @@ TEST(TrustFile, ArgumentsLinesAreTrustedAndWriteOnlyArguments) {
 TEST(TrustFile, MissingFileIsError) {
   auto r = pork::loadTrustList("/nonexistent/pork-trust.txt");
   ASSERT_FALSE(r.has_value());
-  EXPECT_EQ(r.error(), "cannot read trust file '/nonexistent/pork-trust.txt'");
+  EXPECT_EQ(r.error(), "cannot read trust file '/nonexistent/pork-trust.txt': cannot open it");
 }
 
 TEST(TrustFile, MergeAddsEveryKind) {
@@ -140,4 +141,10 @@ TEST(TrustFile, MergeAddsFields) {
   pork::mergeTrustList(into, more);
   EXPECT_EQ(into.fields, (std::set<std::string>{"C"}));
   EXPECT_TRUE(into.allFields);
+}
+
+TEST(TrustFile, ADirectoryIsAnErrorNotAnEmptyList) {
+  auto r = pork::loadTrustList(std::filesystem::temp_directory_path().string());
+  ASSERT_FALSE(r.has_value());
+  EXPECT_TRUE(r.error().ends_with(": it is a directory")) << r.error();
 }

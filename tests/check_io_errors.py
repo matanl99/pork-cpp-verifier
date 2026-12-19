@@ -1,0 +1,41 @@
+#!/usr/bin/env python3
+"""Files pork cannot read, and a report it cannot write, stop the analysis.
+
+    check_io_errors.py <pork>
+
+  - a directory given as --trust is an error (exit 2), as a
+    missing file is, before any verdict,
+"""
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+failures = []
+
+
+def check(cond, what):
+    if not cond:
+        failures.append(what)
+
+
+def main():
+    pork = str(Path(sys.argv[1]).resolve())
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+        src = d / "a.cpp"
+        src.write_text("int add(int a, int b) { return a < 100 && b < 100 ? a + b : 0; }\n")
+        for flag, what in ((["--trust", str(d)], "cannot read trust file"),
+                           (["--trust", str(d / "missing")], "cannot read trust file")):
+            p = subprocess.run([pork, "--color=never", *flag, str(src), "--", "-std=c++23"],
+                               capture_output=True, text=True)
+            check(p.returncode == 2 and what in p.stderr and "add:" not in p.stdout,
+                  f"{flag}: exit {p.returncode}: {p.stderr.strip()} | {p.stdout.strip()}")
+    for f in failures:
+        print("FAIL " + f)
+    print("io_errors: " + ("FAIL" if failures else "PASS"))
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,5 +1,7 @@
 #include "TrustFile.hpp"
 
+#include "ReadFile.hpp"
+
 #include <fstream>
 #include <sstream>
 
@@ -57,8 +59,9 @@ TrustList parseTrustList(std::istream& in) {
 }
 
 std::expected<TrustList, std::string> loadTrustList(const std::string& path) {
-  std::ifstream in(path);
-  if (!in) return std::unexpected("cannot read trust file '" + path + "'");
+  auto text = readTextFile(path);
+  if (!text) return std::unexpected("cannot read trust file '" + path + "': " + text.error());
+  std::istringstream in(*text);
   TrustList list = parseTrustList(in);
   if (!list.problems.empty()) return std::unexpected("trust file '" + path + "': " + list.problems.front());
   return list;

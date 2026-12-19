@@ -271,6 +271,8 @@ add_test(NAME receipt_silver
           $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR}/tests/receipt_silver ${CMAKE_CURRENT_SOURCE_DIR}/include)
 set_tests_properties(receipt_silver PROPERTIES LABELS silver SKIP_RETURN_CODE 77)
 # cmake/Pork.cmake: receipts of library targets through FetchContent.
+add_test(NAME io_errors
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_io_errors.py $<TARGET_FILE:pork>)
 add_test(NAME cmake_receipt
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_cmake_receipt.py
           $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake_receipt ${CMAKE_CURRENT_SOURCE_DIR}/cmake)
