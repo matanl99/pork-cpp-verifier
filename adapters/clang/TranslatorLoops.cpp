@@ -373,7 +373,15 @@ bool Translator::onlyRead(const VarDecl& v, const Stmt* body) {
       for (const LambdaCapture& c : le->captures())
         if (c.capturesVariable() && c.getCapturedVar() == &v && c.getCaptureKind() == LCK_ByRef) return false;
     if (const auto* dr = dyn_cast<DeclRefExpr>(s); dr != nullptr && dr->getDecl() == &v) {
-      const auto* ic = dyn_cast_or_null<ImplicitCastExpr>(pm.getParentIgnoreParens(const_cast<DeclRefExpr*>(dr)));
+      // `c ? v : w` as an lvalue: a branch of the conditional, read when the
+      // conditional is.
+      const Stmt* at = dr;
+      for (const Stmt* up = pm.getParentIgnoreParens(const_cast<Stmt*>(at));; up = pm.getParentIgnoreParens(const_cast<Stmt*>(at))) {
+        const auto* co = dyn_cast_or_null<ConditionalOperator>(up);
+        if (co == nullptr || co->getCond()->IgnoreParens() == at || !co->isGLValue()) break;
+        at = co;
+      }
+      const auto* ic = dyn_cast_or_null<ImplicitCastExpr>(pm.getParentIgnoreParens(const_cast<Stmt*>(at)));
       // `return i;` moves implicitly ([class.copy.elision]): an xvalue
       // NoOp cast between the name and the read.
       if (ic != nullptr && ic->getCastKind() == CK_NoOp && ic->isXValue())

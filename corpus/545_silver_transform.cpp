@@ -429,3 +429,90 @@ int shared_limit() {
   std::transform(a.begin(), a.end(), a.begin(), Shared{k});
   return a[0];
 }
+
+// --- A capture by reference that is only read ---------------------------
+
+// The limit changes between the lambda and the call: the lambda that
+// captures by reference sees the new value, the copy the old one.
+// rules: SLV-112
+// expect: silver: std::transform
+int limit_by_reference() {
+  std::vector<int> v{8, 2};
+  int limit = 6;
+  auto cap = [&limit](int x) { return x < limit ? x : limit; };
+  int before = cap(8);
+  limit = 3;
+  std::transform(v.begin(), v.end(), v.begin(), cap);
+  assert(before == 6 && v[0] == 3 && v[1] == 2);
+  return v[0];
+}
+
+// rules: SLV-112
+// expect: silver: std::transform
+int limit_by_copy() {
+  std::vector<int> v{8, 2};
+  int limit = 6;
+  auto cap = [limit](int x) { return x < limit ? x : limit; };
+  limit = 3;
+  std::transform(v.begin(), v.end(), v.begin(), cap);
+  assert(v[0] == 6 && v[1] == 2);
+  return v[0] + limit;
+}
+
+// rules: SLV-112
+// expect: stone: not silver: assertion 'v[0] == before'
+int limit_by_reference_old_value() {
+  std::vector<int> v{8, 2};
+  int limit = 6;
+  auto cap = [&limit](int x) { return x < limit ? x : limit; };
+  int before = cap(8);
+  limit = 3;
+  std::transform(v.begin(), v.end(), v.begin(), cap);
+  assert(v[0] == before);
+  return v[0];
+}
+
+// rules: SLV-112
+// expect: silver: std::transform
+int limit_unchanged() {
+  std::array<int, 3> a{1, 5, 9};
+  int limit = 4;
+  std::transform(a.begin(), a.end(), a.begin(), [&](int x) { return x < limit ? x : limit; });
+  assert(a[2] == 4 && limit == 4);
+  return a[0];
+}
+
+// A write to a capture by reference depends on the order of the calls.
+// rules: SLV-112
+// expect: stone: not silver: cannot translate to C: std::transform with a lambda that captures by reference (the order of the calls is not fixed)
+int count_calls() {
+  std::array<int, 3> a{1, 5, 9};
+  int count = 0;
+  std::transform(a.begin(), a.end(), a.begin(), [&count](int x) {
+    ++count;
+    return x;
+  });
+  return count;
+}
+
+// rules: SLV-112
+// expect: stone: not silver: cannot translate to C: std::transform with a lambda that captures by reference (the order of the calls is not fixed)
+int count_calls_inside() {
+  std::array<int, 3> a{1, 5, 9};
+  int k = 1;
+  std::transform(a.begin(), a.end(), a.begin(), [&k](int x) {
+    auto bump = [&k] { ++k; };
+    bump();
+    return x;
+  });
+  return k;
+}
+
+// Reading the range that is written: Stone's loans reject it.
+// rules: SLV-112
+// expect: not-stone: loans: operands 'a[*]' and 'a' of the call to 'std::transform' may be the same object and one is changed
+int read_written_range() {
+  std::array<int, 3> a{1, 5, 9};
+  std::transform(a.begin(), a.end(), a.begin(), [&a](int x) { return x + a[0]; });
+  return a[0];
+}

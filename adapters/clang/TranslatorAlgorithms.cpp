@@ -711,6 +711,15 @@ std::expected<Translator::Iter, std::string> Translator::copyFromArray(const Exp
 // reference is then only read (STN-204 (b)), in any order.
 // With position, the call is the value of a position in a std::array
 // (arrayPosition): its result, d_first + (last - first), is used.
+// SLV-112: vd is a local scalar variable, not a reference (so no element of
+// a range), and body only reads it (onlyRead).
+bool Translator::readOnlyCapture(const VarDecl& vd, const Stmt* body) {
+  QualType t = vd.getType().getCanonicalType();
+  if (!vd.hasLocalStorage() || t->isReferenceType() || (!t->isIntegralOrEnumerationType() && !t->isRealFloatingType()))
+    return false;
+  return body != nullptr && onlyRead(vd, body);
+}
+
 // The call operator of a function object of type t (SLV-112): nullopt when
 // t is no class of the program, an error when it is one that is not
 // translated.
@@ -867,7 +876,7 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::transfor
   }
   if (le != nullptr)
     for (const LambdaCapture& cap : le->captures())
-      if (cap.capturesThis() || (cap.getCaptureKind() == LCK_ByRef && a0 == 0))
+      if (cap.capturesThis())
         return fail(n + " with a lambda that captures by reference (the order of the calls is not fixed)");
   QualType et = elementOf(r);
   const CXXMethodDecl* op = fop != nullptr ? fop : callOperatorFor(*le, et);
@@ -885,6 +894,15 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::transfor
   if (op == nullptr || op->getNumParams() != (binary ? 2u : 1u))
     return fail("no lambda call operator for " + et.getAsString());
   if (!op->isConst()) return fail(n + " with a mutable lambda (the order of the calls is not fixed)");
+  // Without a policy, a capture by reference is read only: a local scalar
+  // variable (not a reference, so no element of a range) that the body only
+  // reads. The order of the calls then changes nothing. With a policy,
+  // Stone has checked that no call writes it (STN-204).
+  if (le != nullptr && a0 == 0)
+    for (const LambdaCapture& cap : le->captures())
+      if (cap.capturesVariable() && cap.getCaptureKind() == LCK_ByRef &&
+          !readOnlyCapture(*cast<VarDecl>(cap.getCapturedVar()), op->getBody()))
+        return fail(n + " with a lambda that captures by reference (the order of the calls is not fixed)");
   // The function object: its value once, as the copy op is.
   std::string fhead, fobj;
   if (fop != nullptr) {

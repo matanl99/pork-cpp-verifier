@@ -1549,8 +1549,10 @@ first2 is read and the destination written.
 The preconditions are checked: [first, last) is a valid range, the
 destination holds it, and in the binary form [first2, first2 + (last1 -
 first1)) is a valid range. The standard does not fix the order in which
-op is applied, so op is a lambda that is not mutable and captures nothing
-by reference, or a function object of the program: a class without bases
+op is applied, so op is a lambda that is not mutable and captures by
+reference only local scalar variables (not references, so no element of
+a range) that its body only reads (each mention converted to its value,
+also as a branch of a conditional), or a function object of the program: a class without bases
 whose one call operator is a const member function and not a template,
 whose fields are scalar values that are not mutable (no reference or
 pointer), and that has no user-provided copy constructor; its value is
