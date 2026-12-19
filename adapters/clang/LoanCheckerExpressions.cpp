@@ -270,7 +270,12 @@ std::vector<PlaceRef> LoanChecker::heldIn(const std::vector<PlaceRef>& objects, 
     // holds.
     bool stdResult = tmp != nullptr && !p.place.path.empty() && !tmpsInProgress_.contains(tmp) &&
                      stdPositionBundle(tmp->getType());
-    if (tmp != nullptr && (p.place.path.empty() || stdResult ||
+    // STN-158: a field of a temporary, through fields only (`H{x}.r`, no
+    // element on the way): at most what the whole temporary holds, as for
+    // a std result above. `H{42}.r` then holds the temporary 42.
+    bool fieldOfTemporary = tmp != nullptr && !p.place.path.empty() && !tmpsInProgress_.contains(tmp) &&
+                            std::ranges::none_of(p.place.path, [](const FieldDecl* f) { return f == nullptr; });
+    if (tmp != nullptr && (p.place.path.empty() || stdResult || fieldOfTemporary ||
                            (p.place.root.kind == Root::extended && !tmpsInProgress_.contains(tmp)))) {
       tmpsInProgress_.insert(tmp);
       for (const PlaceRef& r : values(tmp->getSubExpr(), s)) out.push_back(r);
