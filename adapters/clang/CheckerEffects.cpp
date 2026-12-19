@@ -597,6 +597,29 @@ bool Checker::writesInside(const Stmt* s) {
   return false;
 }
 
+// STN-21, STN-208: get() or wait() called right away on the std::future a
+// std::async call returns (`std::async(f, std::ref(v)).wait()`): the
+// std::async call, if call is such a call. It runs to its end before get()
+// or wait() starts ([expr.call]/8), which change only the temporary future.
+const CallExpr* asyncWaitedOn(const Expr* call) {
+  const auto* mc = dyn_cast_or_null<CXXMemberCallExpr>(call);
+  const CXXMethodDecl* m = mc != nullptr ? mc->getMethodDecl() : nullptr;
+  if (m == nullptr || mc->getNumArgs() != 0 || !TypeRules::isFutureRecord(m->getParent())) return nullptr;
+  std::string n = m->getNameAsString();
+  if (n != "get" && n != "wait") return nullptr;
+  const Expr* o = mc->getImplicitObjectArgument();
+  for (;;) {
+    o = o->IgnoreParenImpCasts();
+    if (const auto* t = dyn_cast<MaterializeTemporaryExpr>(o)) o = t->getSubExpr();
+    else if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(o)) o = b->getSubExpr();
+    else break;
+  }
+  const auto* c = dyn_cast<CallExpr>(o);
+  const FunctionDecl* f = c != nullptr ? c->getDirectCallee() : nullptr;
+  return f != nullptr && f->isInStdNamespace() && f->getQualifiedNameAsString() == "std::async" ? c : nullptr;
+}
+static bool waitOnAsync(const Expr* x) { return asyncWaitedOn(x) != nullptr; }
+
 // Det fullständiga uttrycket e: exakt ett anrop som kan ha sidoeffekt, inte
 // e självt (genom genomskinliga omslag), och resten läser bara sådant som
 // anropet inte kan nå: literaler, konstanter, uppräkningsvärden, och lokala
@@ -610,6 +633,7 @@ Checker::OneCall Checker::oneEffectCall(const Expr* e) {
     if (const auto* w = dyn_cast<ExprWithCleanups>(top)) top = w->getSubExpr();
     else if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(top)) top = m->getSubExpr();
     else if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(top)) top = b->getSubExpr();
+    else if (const CallExpr* async = asyncWaitedOn(top)) top = async;
     else break;
   }
   std::vector<const Expr*> calls;
@@ -624,6 +648,8 @@ Checker::OneCall Checker::oneEffectCall(const Expr* e) {
     if (const auto* c = dyn_cast<CallExpr>(s);
         c != nullptr && mayHaveEffect(c->getDirectCallee()) && readAccess(*c))
       readCalls_.insert(c);  // objectMode gives const
+    else if (c != nullptr && waitOnAsync(c))
+      ;  // reads the std::async call's result (STN-208)
     else if (c != nullptr && c != top && mayHaveEffect(c->getDirectCallee()) &&
              accessorCall(c->getDirectCallee()) &&
              (onlyObjectChanges(*c->getDirectCallee()) || types_.libraryHoldsWhole(*c->getDirectCallee())) &&
@@ -717,7 +743,7 @@ Checker::OneCall Checker::oneEffectCall(const Expr* e) {
       else if (const auto* m = dyn_cast<MemberExpr>(x); m != nullptr && isa<FieldDecl>(m->getMemberDecl()))
         x = m->getBase();
       else if (const auto* mc = dyn_cast<CXXMemberCallExpr>(x);
-               mc != nullptr && mc != call && !mayHaveEffect(mc->getDirectCallee()))
+               mc != nullptr && mc != call && (!mayHaveEffect(mc->getDirectCallee()) || waitOnAsync(mc)))
         x = mc->getImplicitObjectArgument();
       else return x == call;
     }

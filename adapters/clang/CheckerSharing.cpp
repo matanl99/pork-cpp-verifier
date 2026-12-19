@@ -909,6 +909,10 @@ Reason Checker::callWith(const CallParts& c, bool effectHere) {
     if (const auto* inner = dyn_cast<CallExpr>(stripNoOp(c.object)))
       if (const FunctionDecl* f = inner->getDirectCallee(); f != nullptr && returnsThisChecked(*f))
         effectGranted_.insert(inner);
+  // STN-208, STN-209: get() or wait() right on a std::async call: the call
+  // runs before them, and they change only the temporary future.
+  if (effectHere && c.call != nullptr)
+    if (const CallExpr* async = asyncWaitedOn(c.call)) effectGranted_.insert(async);
   // STN-21: trim(s) as ltrim(rtrim(s)), inc(first(v)): an argument bound to
   // a writable reference parameter is a call that is a path (STN-10, STN-73,
   // STN-76) to what it changes. It runs to its end before the outer call's

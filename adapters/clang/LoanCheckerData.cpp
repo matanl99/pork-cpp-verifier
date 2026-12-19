@@ -466,6 +466,8 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
           s.erase(vd);
         }
       }
+  // STN-208: get() or wait() right on a std::async call.
+  if (const auto* c = dyn_cast<CallExpr>(st); c != nullptr && asyncInit(c) == c) asyncWaitedHere(*c, st, s);
   // STN-17 (memset över hela objektet): en skrivning av hela x. Argumentet
   // `&x` och dess omvandling till void* läses inte.
   if (memsetParts_.contains(st)) return;
@@ -1417,33 +1419,18 @@ void LoanChecker::futureInit(const VarDecl* vd, const std::vector<const Expr*>& 
   // Another task's loan to write is no read here: a new use of what it
   // borrows is rejected already (futureWrites), except the disjoint parts
   // of an array that Stone checks (STN-205), which are one place here.
-  {
-    State before = s;
-    // STN-210: the threads already in a vector read what they borrow while
-    // the new one starts; a new thread replaces nothing.
-    if (!add) before.erase(vd);
-    for (auto& [v, ids] : before)
-      if (futureLocal(v)) std::erase_if(ids, [&](int id) { return loans_[id].exclusive; });
-    for (const PlaceRef& r : refs)
-      if (r.exclusive) change(r.place, at, before);
-    if (error_) return;
-  }
+  // STN-210: the threads already in a vector read what they borrow while
+  // the new one starts; a new thread replaces nothing.
+  taskStarts(args, add ? nullptr : vd, at, s);
+  if (error_) return;
   std::set<int> fresh = bind(refs);
   if (add) s[vd].insert(fresh.begin(), fresh.end());
   else s[vd] = fresh;
   if (!checking_ || error_) return;
-  // STN-208: the task's function gets each argument as its own parameter,
-  // inside std where the aliasing rule at a call (G3) does not look: a loan
-  // to write shall not overlap another argument's loan.
-  std::vector<std::vector<PlaceRef>> perArg = taskParameters(args, s);
-  for (std::size_t i = 0; i < perArg.size(); ++i)
-    for (std::size_t j = i + 1; j < perArg.size(); ++j)
-      for (const PlaceRef& x : perArg[i])
-        for (const PlaceRef& y : perArg[j])
-          if ((x.exclusive || y.exclusive) && (x.place.root == y.place.root || mayOverlap(x.place, y.place)))
-            return fail(at, name(vd) + " lends its task '" + text(x.place) + "' and '" + text(y.place) +
-                                "' in two arguments, one to write: the task's function may get two references "
-                                "to the same object (STN-208)");
+  if (auto o = overlappingTaskArguments(args, s))
+    return fail(at, name(vd) + " lends its task '" + text(o->first) + "' and '" + text(o->second) +
+                        "' in two arguments, one to write: the task's function may get two references "
+                        "to the same object (STN-208)");
   // STN-210: a local declared after the vector is destroyed before the
   // vector's destructor joins the thread that borrows it ([stmt.jump]/2,
   // reverse order of construction).
@@ -1458,6 +1445,74 @@ void LoanChecker::futureInit(const VarDecl* vd, const std::vector<const Expr*>& 
     if (loans_[id].place.root.kind == Root::temporary || loans_[id].place.root.kind == Root::extended)
       return fail(at, name(vd) + " borrows a temporary for its task, which may still read it after the "
                                  "full-expression" + temporaryText(loans_[id].place));
+}
+
+// What a task may write, the function changes when the task starts (see
+// futureInit). Other futures' loans to write are left out, and so are
+// those of holder, which the new task replaces.
+void LoanChecker::taskStarts(const std::vector<const Expr*>& args, const VarDecl* holder, const Stmt* at,
+                             const State& s) {
+  State before = s;
+  if (holder != nullptr) before.erase(holder);
+  for (auto& [v, ids] : before)
+    if (futureLocal(v)) std::erase_if(ids, [&](int id) { return loans_[id].exclusive; });
+  for (const PlaceRef& r : asyncLoans(args, s))
+    if (r.exclusive) change(r.place, at, before);
+}
+
+// STN-208: the task's function gets each argument as its own parameter,
+// inside std where the aliasing rule at a call (G3) does not look: a loan
+// to write shall not overlap another argument's loan.
+std::optional<std::pair<Place, Place>> LoanChecker::overlappingTaskArguments(const std::vector<const Expr*>& args,
+                                                                             const State& s) {
+  std::vector<std::vector<PlaceRef>> perArg = taskParameters(args, s);
+  for (std::size_t i = 0; i < perArg.size(); ++i)
+    for (std::size_t j = i + 1; j < perArg.size(); ++j)
+      for (const PlaceRef& x : perArg[i])
+        for (const PlaceRef& y : perArg[j])
+          if ((x.exclusive || y.exclusive) && (x.place.root == y.place.root || mayOverlap(x.place, y.place)))
+            return std::pair{x.place, y.place};
+  return std::nullopt;
+}
+
+// STN-208, STN-209: get() or wait() called right away on a std::async call
+// (`std::async(f, std::ref(v)).wait();`). The task runs while the
+// full-expression waits, and the temporary future ends with it, so it holds
+// no loans afterwards; but what the task may write, the function changes,
+// as for a local future (futureInit), and two arguments shall not lend the
+// same object, one to write.
+void LoanChecker::asyncWaitedHere(const CallExpr& c, const Stmt* at, State& s) {
+  auto& ctx = fd_.getASTContext();
+  const Stmt* cur = &c;
+  const CXXMemberCallExpr* mc = nullptr;
+  for (;;) {
+    auto ps = ctx.getParents(*cur);
+    if (ps.size() != 1) return;
+    if (const auto* m = ps[0].get<MemberExpr>()) {
+      auto up = ctx.getParents(*m);
+      mc = up.size() == 1 ? up[0].get<CXXMemberCallExpr>() : nullptr;
+      break;
+    }
+    const auto* x = ps[0].get<Expr>();
+    if (x == nullptr) return;
+    if (const auto* ic = dyn_cast<ImplicitCastExpr>(x); ic != nullptr && ic->getCastKind() != CK_NoOp &&
+                                                        ic->getCastKind() != CK_DerivedToBase &&
+                                                        ic->getCastKind() != CK_UncheckedDerivedToBase)
+      return;
+    if (!isa<ImplicitCastExpr, MaterializeTemporaryExpr, CXXBindTemporaryExpr, ParenExpr>(x)) return;
+    cur = x;
+  }
+  if (mc == nullptr || mc->getMethodDecl() == nullptr) return;
+  std::string owner = mc->getMethodDecl()->getParent()->getQualifiedNameAsString();
+  std::string n = mc->getMethodDecl()->getNameAsString();
+  if ((owner != "std::future" && owner != "std::__basic_future") || (n != "get" && n != "wait")) return;
+  std::vector<const Expr*> args(c.arg_begin(), c.arg_end());
+  taskStarts(args, nullptr, at, s);
+  if (!checking_ || error_) return;
+  if (auto o = overlappingTaskArguments(args, s))
+    fail(at, "the call of std::async lends its task '" + text(o->first) + "' and '" + text(o->second) +
+                 "' in two arguments, one to write: the task's function may get two references to the same "
+                 "object (STN-208)");
 }
 
 // A future that holds loans is only waited for: get(), wait() or valid() on

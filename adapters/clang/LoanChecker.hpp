@@ -267,6 +267,9 @@ class LoanChecker {
   static bool threadVector(const VarDecl* vd);
   static const CXXConstructExpr* jthreadInit(const VarDecl* vd);
   void futureUse(const DeclRefExpr& d, State& s);
+  void taskStarts(const std::vector<const Expr*>& args, const VarDecl* holder, const Stmt* at, const State& s);
+  std::optional<std::pair<Place, Place>> overlappingTaskArguments(const std::vector<const Expr*>& args, const State& s);
+  void asyncWaitedHere(const CallExpr& c, const Stmt* at, State& s);
   std::set<const Expr*> copiedIntoBuilt(const FunctionDecl* fd, QualType t, const std::vector<const Expr*>& args);
   std::set<const Expr*> copiedIntoMadeObject(const CallExpr* c, const FunctionDecl* fd);
   std::vector<PlaceRef> callResultUncached(const CallExpr* c, const State& s);

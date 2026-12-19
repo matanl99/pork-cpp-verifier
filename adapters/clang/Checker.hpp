@@ -87,6 +87,7 @@ std::vector<unsigned> returnsParamsRefChecked(const FunctionDecl& fd);
 bool returnsConstRefIntoThis(const FunctionDecl& fd);
 bool returnsThisChecked(const FunctionDecl& fd);
 const Expr* stripNoOp(const Expr* e);
+const CallExpr* asyncWaitedOn(const Expr* call);
 bool isTemporary(const Expr* e);
 bool isTemporaryThroughThis(const Expr* e);
 

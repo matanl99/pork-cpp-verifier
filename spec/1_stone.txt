@@ -1145,7 +1145,13 @@ an operand the rule does not allow (`*p`, a field, a temporary).
 What reads only that call's result, after it has returned, is no other
 operand: a field of the result, or a call without a side effect on it
 (`h.get().v.size()`, `auto& v = h.get().v;`); the arguments of such a call
-are operands as before (`h.bump().v[h.count]` is rejected). The
+are operands as before (`h.bump().v[h.count]` is rejected). So is get()
+or wait() called right away on the std::future a std::async call returns
+(STN-208): it changes only that temporary future, and the std::async call
+runs to its end before it starts ([expr.call]/8): `int r =
+std::async(f, std::ref(a)).get();`, `std::async(f, std::ref(v)).wait();`.
+Two such calls in one expression stay two calls with a side effect: the
+operands have no order, so both tasks may run at once. The
 range of a range-for is the whole initialiser of a declaration of its own
 (`auto&& __range = range;`, [stmt.ranged]/1), evaluated before begin(),
 end() and the body: `for (int x : v[0])`, `for (const auto& e :
@@ -3995,6 +4001,13 @@ std::async call and a std::jthread (STN-206) alike, a loan to write shall
 not overlap another argument's loan (`'f' lends its task 'a' and 'a' in two
 arguments, one to write: the task's function may get two references to the
 same object`).
+A call waited for right away (`std::async(f, std::ref(v)).wait();`, also
+with get(), and for STN-192 and STN-209 alike) holds no loans after the
+full-expression, whose temporary future has waited for the task by then;
+but what its task may write, the function changes when the task starts, as
+above (`changes 'v' while 'it' borrows 'v[*]' and is used later`), and its
+arguments shall not overlap either (`the call of std::async lends its task
+'v' and 'v' in two arguments, one to write: ...`).
 std::ref is not in the built-in trust list: it is trusted only when every
 std::ref call in the full-expression is an argument of a std::async call or
 of a std::jthread's constructor.

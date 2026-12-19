@@ -47,12 +47,21 @@ bool Checker::waitedForHere(const CallExpr& call) const {
     if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(x)) {
       if (m->getExtendingDecl() != nullptr) return false;
       auto up = ctx.getParents(*m);
+      // A method of a base of std::future (wait() of libstdc++'s
+      // __basic_future) gets the object through a cast to the base.
+      while (up.size() == 1) {
+        const auto* c = up[0].get<ImplicitCastExpr>();
+        if (c == nullptr || (c->getCastKind() != CK_NoOp && c->getCastKind() != CK_DerivedToBase &&
+                             c->getCastKind() != CK_UncheckedDerivedToBase))
+          break;
+        up = ctx.getParents(*c);
+      }
       const auto* me = up.size() == 1 ? up[0].get<MemberExpr>() : nullptr;
       auto upper = me != nullptr ? ctx.getParents(*me) : DynTypedNodeList(DynTypedNode());
       const auto* mc = me != nullptr && upper.size() == 1 ? upper[0].get<CXXMemberCallExpr>() : nullptr;
       if (mc == nullptr || mc->getMethodDecl() == nullptr) return false;
       std::string n = mc->getMethodDecl()->getNameAsString();
-      return n == "get" || n == "wait";
+      return (n == "get" || n == "wait") && TypeRules::isFutureRecord(mc->getMethodDecl()->getParent());
     }
     if (isa<ExprWithCleanups, CXXBindTemporaryExpr, ParenExpr>(x) ||
         (isa<ImplicitCastExpr>(x) && cast<ImplicitCastExpr>(x)->getCastKind() == CK_NoOp)) {
