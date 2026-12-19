@@ -180,3 +180,18 @@ void shift_up(std::vector<int>& v) {
 void sort_down(std::vector<int>& v) {
   std::sort(std::execution::par, v.begin(), v.end(), [](int a, int b) { return a > b; });
 }
+
+// An overload with a policy has its iterators one position later: the roles
+// of the line for the overload without it do not apply, so a range from two
+// objects is not taken for one.
+// rules: STN-77
+// expect: not-stone: loans: the iterator arguments of 'std::count' have no roles in summaries/std.txt
+long count_across(std::vector<int>& a, std::vector<int>& b) {
+  return std::count(std::execution::par, a.begin(), b.end(), 0);
+}
+
+// rules: STN-77
+// expect: not-stone: loans: the iterator arguments of 'std::sort' have no roles in summaries/std.txt
+void sort_across(std::vector<int>& a, std::vector<int>& b) {
+  std::sort(std::execution::par, a.begin(), b.end());
+}

@@ -1960,7 +1960,11 @@ may write through one, are rejected: `std::copy(b, e, d)` with d in [b, e)
 violates [alg.copy] ("result is not in the range [first, last)"). A std
 free function with two or more iterator or pointer arguments and no line in
 summaries/std.txt is rejected (its roles are unknown), so a missing line
-makes the analysis stricter, never unsound.
+makes the analysis stricter, never unsound. An overload with an execution
+policy first has its iterators one position later: only a line whose
+shape begins with `policy` gives it roles; a line for the overload
+without the policy does not (`std::count(std::execution::par, a.begin(),
+b.end(), 0)` is not a range either).
 A function of the program may take std iterators by value
 (`template <class It> void my_sort(It first, It last)`): a parameter whose
 type is a std iterator class (it has iterator_category; a view is not

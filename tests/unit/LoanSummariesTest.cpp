@@ -143,6 +143,18 @@ TEST(LoanSummariesTest, PolicyShapeSelectsParallelOverload) {
   EXPECT_EQ(each->intervals, (std::vector<std::pair<unsigned, unsigned>>{{1, 2}}));
 }
 
+// STN-77: a line for the overload without a policy would put its roles one
+// position too early (interval(0,1) on the policy and first): it does not
+// match the policy overload, whose roles are then unknown.
+TEST(LoanSummariesTest, LineWithoutPolicyDoesNotMatchPolicyOverload) {
+  LoanSummaries s = builtin();
+  using P = LoanSummaries::Param;
+  EXPECT_FALSE(s.find({Cat::free, "std::sort", "sort", {P::policy, P::iterator, P::iterator}, false}));
+  auto plain = s.find({Cat::free, "std::sort", "sort", {P::iterator, P::iterator}, false});
+  ASSERT_TRUE(plain);
+  EXPECT_EQ(plain->intervals, (std::vector<std::pair<unsigned, unsigned>>{{0, 1}}));
+}
+
 // Granskning 2026-12-04: C4 positionsrader bara för sekvensbehållare, C5
 // identity bara för std::move(x) med en parameter (`any`).
 TEST(LoanSummariesTest, PositionAndIdentityOnlyForTheirOverloads) {

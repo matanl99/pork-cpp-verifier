@@ -23,6 +23,12 @@ bool hasRange(const std::vector<Param>& ps) { return std::ranges::find(ps, Param
 
 bool matches(const LoanSummaries::Shape& shape, const std::vector<Param>& ps) {
   if (hasRange(ps) && !hasRange(shape.params)) return false;
+  // STN-77, STN-204: an overload with an execution policy first has its
+  // iterators one position later; a line without `policy` first, written
+  // for the overload without it, would give its roles to the wrong
+  // arguments. Only a line for the policy form matches it.
+  if (!ps.empty() && ps.front() == Param::policy && (shape.params.empty() || shape.params.front() != Param::policy))
+    return false;
   if (ps.size() < shape.params.size() || (!shape.more && ps.size() != shape.params.size())) return false;
   return std::equal(shape.params.begin(), shape.params.end(), ps.begin(),
                     [](Param s, Param p) { return s == Param::any || s == p; });
