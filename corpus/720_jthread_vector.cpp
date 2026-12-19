@@ -2,6 +2,7 @@
 // args...), holds the loans of every thread it started until clear() or the
 // end of its block, whose destructor joins them.
 // std-trust: builtin
+#include <exception>
 #include <functional>
 #include <thread>
 #include <vector>
@@ -160,7 +161,7 @@ void declared_after() {
 }
 
 // rules: STN-210
-// expect: not-stone: local variable 'workers' of type std::vector<std::jthread> is used other than by emplace_back(f, args...), size(), empty(), reserve(n) or clear(): a thread may outlive what it borrows (STN-210)
+// expect: not-stone: local variable 'workers' of type std::vector<std::jthread> is used other than by emplace_back(f, args...), size(), empty(), reserve(n), clear() or a loop
 void join_by_index(const std::vector<int>& in) {
   std::vector<std::jthread> workers;
   workers.emplace_back(consume, std::cref(in), 0);
@@ -168,7 +169,7 @@ void join_by_index(const std::vector<int>& in) {
 }
 
 // rules: STN-210
-// expect: not-stone: local variable 'workers' of type std::vector<std::jthread> is used other than by emplace_back(f, args...), size(), empty(), reserve(n) or clear(): a thread may outlive what it borrows (STN-210)
+// expect: not-stone: local variable 'workers' of type std::vector<std::jthread> is used other than by emplace_back(f, args...), size(), empty(), reserve(n), clear() or a loop
 void pushed(const std::vector<int>& in) {
   std::vector<std::jthread> workers;
   workers.push_back(std::jthread(consume, std::cref(in), 0));
@@ -189,6 +190,59 @@ std::vector<std::jthread> returned(const std::vector<int>& in) {
   return workers;
 }
 
+// A loop that only joins every thread ends the vector's loans, without the
+// stop that clear() requests first.
+// rules: STN-210
+// expect: stone: assuming
+int joined_in_loop(const std::vector<int>& in) {
+  int a = 0;
+  std::vector<std::jthread> workers;
+  workers.emplace_back(spin, std::ref(a));
+  workers.emplace_back(consume, std::cref(in), 1);
+  for (std::jthread& worker : workers) worker.join();
+  return a;
+}
+
+// rules: STN-210
+// expect: not-stone: uses 'a' while the task of 'workers' may write 'a' (STN-210)
+int read_before_join_loop() {
+  int a = 0;
+  std::vector<std::jthread> workers;
+  workers.emplace_back(spin, std::ref(a));
+  int seen = a;
+  for (std::jthread& worker : workers) worker.join();
+  return seen;
+}
+
+// A loop with more than join() (here a break) may leave threads running.
+// rules: STN-210
+// expect: not-stone: local variable 'workers' of type std::vector<std::jthread> is used other than by emplace_back(f, args...), size(), empty(), reserve(n), clear() or a loop
+int join_first_only() {
+  int a = 0;
+  std::vector<std::jthread> workers;
+  workers.emplace_back(spin, std::ref(a));
+  for (std::jthread& worker : workers) {
+    worker.join();
+    break;
+  }
+  return a;
+}
+
+// A join() that throws leaves the loop with threads that may still run.
+// rules: STN-210, STN-175
+// expect: not-stone: uses 'a' while the task of 'workers' may write 'a' (STN-210)
+int read_in_handler() {
+  int a = 0;
+  std::vector<std::jthread> workers;
+  workers.emplace_back(spin, std::ref(a));
+  try {
+    for (std::jthread& worker : workers) worker.join();
+  } catch (const std::exception&) {
+    return a;
+  }
+  return a;
+}
+
 #ifdef PORK_RUN
 #include <pork/run.hpp>
 PORK_RUN_CASES({"readers", [] { std::vector<int> in(8, 1); readers(in, 4); return 0; }},
@@ -196,6 +250,8 @@ PORK_RUN_CASES({"readers", [] { std::vector<int> in(8, 1); readers(in, 4); retur
                {"writer_then_clear", [] { return writer_then_clear(3) == 300 ? 0 : 1; }},
                {"lambda_readers", [] { std::vector<int> in(8, 1); return lambda_readers(in, 3) == 3 ? 0 : 1; }},
                {"larger_after_clear", [] { return larger_after_clear(1, 5) == 6 ? 0 : 1; }},
+               {"joined_in_loop", [] { std::vector<int> in(8, 1); return joined_in_loop(in) == 100 ? 0 : 1; }},
+               {"read_before_join_loop", [] { return read_before_join_loop() >= 0 ? 0 : 1; }},
                {"vector_each_turn", [] { return vector_each_turn(3) == 300 ? 0 : 1; }},
                {"two_writers", [] { return two_writers() >= 0 ? 0 : 1; }},
                {"writers_in_loop", [] { return writers_in_loop(3) >= 0 ? 0 : 1; }},

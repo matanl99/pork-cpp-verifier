@@ -265,6 +265,7 @@ class LoanChecker {
   void futureInit(const VarDecl* vd, const std::vector<const Expr*>& args, const Stmt* at, State& s,
                   bool add = false);
   static bool threadVector(const VarDecl* vd);
+  static const VarDecl* joinLoopVector(const CXXForRangeStmt& rf);
   static const CXXConstructExpr* jthreadInit(const VarDecl* vd);
   void futureUse(const DeclRefExpr& d, State& s);
   void taskStarts(const std::vector<const Expr*>& args, const VarDecl* holder, const Stmt* at, const State& s);

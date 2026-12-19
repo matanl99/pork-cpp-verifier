@@ -468,6 +468,10 @@ class Types {
          // STN-211: a stop token shares the library's stop state, no data
          // of the program ([thread.stoptoken.intro]).
          n == "std::stop_token" ||
+         // STN-206, STN-210: a std::jthread points to its library-owned
+         // stop state; what its thread borrows the jthread (or its vector)
+         // holds as the task's loans (futureInit).
+         n == "std::jthread" ||
          n == "std::filesystem::recursive_directory_iterator" || n == "std::filesystem::__cxx11::directory_iterator" ||
          n == "std::filesystem::__cxx11::recursive_directory_iterator" ||
          // STN-88: a weak owner borrows nothing: lock() gives a new owner

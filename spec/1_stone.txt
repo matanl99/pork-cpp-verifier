@@ -4060,14 +4060,20 @@ use of v is one of
     v.emplace_back(std::jthread(...)) or v.push_back(...), which move a
     thread in (`gets a std::jthread in emplace_back: only the arguments
     of a new thread`);
-(b) v.size(), v.empty(), v.reserve(n) or v.clear().
+(b) v.size(), v.empty(), v.reserve(n) or v.clear();
+(c) the range of a loop `for (std::jthread& t : v) t.join();` whose body is
+    that join() and nothing else (no break, no condition): leaving it the
+    normal way has joined every thread, so v's loans end there, without the
+    stop that clear() and the destructor request first. A join() that
+    throws leaves the loop with v's loans still held.
 No lambda captures v, and nothing else names it: no index, element,
 iterator, reference, copy, move, argument or return (`is used other than by
-emplace_back(f, args...), size(), empty(), reserve(n) or clear(): a thread
-may outlive what it borrows`). v holds the loans of every thread it started
-as a local std::jthread does (STN-206), from emplace_back to v.clear() on
-every path, or to the end of v's block; a new thread's loans are checked
-against those of the threads already in v (`uses 'a' while the task of 'v'
+emplace_back(f, args...), size(), empty(), reserve(n), clear() or a loop
+...: a thread may outlive what it borrows`). v holds the loans of every
+thread it started as a local std::jthread does (STN-206), from emplace_back
+to v.clear() or the end of a join loop (c) on every path, or to the end of
+v's block; a new thread's loans are checked against those of the threads
+already in v (`uses 'a' while the task of 'v'
 may write 'a'`). A local declared after v is destroyed before v joins its
 threads, so v lends no thread a local declared after it (`which is
 declared after 'v' and so is destroyed before 'v' joins the thread`).

@@ -1,6 +1,7 @@
 // The loan model's checker: data() on a vector, span or view.
 #include "StdFunction.hpp"
 #include "LoanChecker.hpp"
+#include "JoinLoop.hpp"
 #include "Lookup.hpp"
 
 using namespace clang;
@@ -427,6 +428,11 @@ void LoanChecker::leaveAssert(State& e, unsigned key) const {
 
 // Kanten pred -> b: villkoret i pred är sant eller falskt.
 void LoanChecker::refine(State& e, const CFGBlock& pred, const CFGBlock& b) {
+  // STN-210: leaving `for (std::jthread& t : v) t.join();` the normal way
+  // (the body has nothing else, so no break) joined every thread of v.
+  if (const auto* rf = dyn_cast_or_null<CXXForRangeStmt>(pred.getTerminatorStmt());
+      rf != nullptr && pred.succ_size() == 2 && (pred.succ_begin() + 1)->getReachableBlock() == &b)
+    if (const VarDecl* v = joinLoopVector(*rf)) e.erase(v);
   if (pred.succ_size() != 2) return;
   const auto* cond = dyn_cast_or_null<Expr>(pred.getTerminatorCondition(false));
   if (cond == nullptr) return;
@@ -1370,6 +1376,9 @@ bool LoanChecker::futureLocal(const VarDecl* vd) {
   return n == "std::future" || n == "std::jthread" || threadVector(vd);
 }
 
+// STN-210: the vector of a join loop (JoinLoop.hpp), else nullptr.
+const VarDecl* LoanChecker::joinLoopVector(const CXXForRangeStmt& rf) { return pork::joinLoopVector(rf); }
+
 // STN-210: a local std::vector<std::jthread>.
 bool LoanChecker::threadVector(const VarDecl* vd) {
   if (vd == nullptr || !vd->hasLocalStorage() || vd->getType()->isReferenceType()) return false;
@@ -1560,9 +1569,18 @@ void LoanChecker::futureUse(const DeclRefExpr& d, State& s) {
         if (threadVector(vd) && (n == "emplace_back" || n == "size" || n == "empty" || n == "reserve" ||
                                  n == "clear"))
           return;  // STN-210
+
       }
     break;
   }
+  // STN-210: the range of a join loop (`auto&& __range = v;`).
+  if (threadVector(vd))
+    if (DynTypedNodeList ps = ctx.getParents(*at); ps.size() == 1)
+      if (const auto* rv = ps[0].get<VarDecl>(); rv != nullptr && rv->isImplicit())
+        if (DynTypedNodeList up = ctx.getParents(*rv); up.size() == 1)
+          if (const auto* ds = up[0].get<DeclStmt>())
+            if (DynTypedNodeList loop = ctx.getParents(*ds); loop.size() == 1)
+              if (const auto* rf = loop[0].get<CXXForRangeStmt>(); rf != nullptr && joinLoopVector(*rf) == vd) return;
   fail(&d, name(vd) + " holds loans of its task, so it may only be waited for with get() or wait() (STN-192)");
 }
 

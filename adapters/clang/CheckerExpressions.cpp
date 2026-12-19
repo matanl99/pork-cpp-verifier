@@ -2,6 +2,7 @@
 #include "Checker.hpp"
 #include "StdFunction.hpp"
 #include "Lookup.hpp"
+#include "JoinLoop.hpp"
 
 using namespace clang;
 
@@ -1549,8 +1550,8 @@ Reason Checker::jthreadVectorLocal(const VarDecl& vd) {
     return verdict = head + ": cannot see the function's body (STN-210)";
   ASTContext& ctx = const_cast<ASTContext&>(types_.context());
   const std::string uses =
-      " is used other than by emplace_back(f, args...), size(), empty(), reserve(n) or clear(): a thread may "
-      "outlive what it borrows (STN-210)";
+      " is used other than by emplace_back(f, args...), size(), empty(), reserve(n), clear() or a loop "
+      "`for (std::jthread& t : v) t.join();`: a thread may outlive what it borrows (STN-210)";
   std::vector<const CXXMemberCallExpr*> emplaces;
   Reason bad;
   std::function<void(const Stmt*)> walk = [&](const Stmt* st) {
@@ -1566,6 +1567,15 @@ Reason Checker::jthreadVectorLocal(const VarDecl& vd) {
       while (ps.size() == 1 && ps[0].get<ImplicitCastExpr>() != nullptr &&
              ps[0].get<ImplicitCastExpr>()->getCastKind() == CK_NoOp)
         ps = ctx.getParents(*ps[0].get<ImplicitCastExpr>());
+      // The range of a join loop (`auto&& __range = v;`).
+      if (const auto* rv = ps.size() == 1 ? ps[0].get<VarDecl>() : nullptr; rv != nullptr && rv->isImplicit())
+        if (DynTypedNodeList up = ctx.getParents(*rv); up.size() == 1)
+          if (const auto* ds = up[0].get<DeclStmt>())
+            if (DynTypedNodeList loop = ctx.getParents(*ds); loop.size() == 1)
+              if (const auto* rf = loop[0].get<CXXForRangeStmt>(); rf != nullptr && joinLoopVector(*rf) == &vd) {
+                for (const Stmt* c : st->children()) walk(c);
+                return;
+              }
       const auto* m = ps.size() == 1 ? ps[0].get<MemberExpr>() : nullptr;
       const auto* md = m != nullptr ? dyn_cast<CXXMethodDecl>(m->getMemberDecl()) : nullptr;
       auto cs = m != nullptr ? ctx.getParents(*m) : DynTypedNodeList(DynTypedNode());

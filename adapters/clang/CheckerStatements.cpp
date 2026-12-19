@@ -1,5 +1,6 @@
 // Checker's rules for statements, try and throw, constant tables, views, range for, paths and writes, returned references.
 #include "Checker.hpp"
+#include "JoinLoop.hpp"
 #include "Lookup.hpp"
 
 using namespace clang;
@@ -1042,6 +1043,13 @@ Reason Checker::rangeFor(const CXXForRangeStmt& rf) {
       dr != nullptr && isa<VarDecl>(dr->getDecl()) &&
       !futureVectorElement(cast<VarDecl>(dr->getDecl())->getType()).isNull())
     return futureLoop(rf);
+  // STN-210: `for (std::jthread& t : v) t.join();` over an approved local
+  // vector of std::jthread; the loop variable is only joined.
+  if (const VarDecl* v = joinLoopVector(rf)) {
+    if (auto r = jthreadVectorLocal(*v)) return r;
+    jthreadLocals_.insert(rf.getLoopVariable());
+    return stmt(rf.getBody());
+  }
   // STN-35: the init statement (`for (auto v = make(); int x : v)`) runs
   // once before the loop, as a statement of its own in a block around it.
   if (const Stmt* init = rf.getInit())
