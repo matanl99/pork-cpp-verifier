@@ -370,6 +370,7 @@ class Translator {
   Text taskCall(const Task& task);
   Text taskElement(const Task& task);
   std::string stopSeen();
+  bool stopState(const ParmVarDecl& p) const;
   const ClassTemplateSpecializationDecl* taskVectorSpec(QualType t) const;
   bool overTaskVector(const CXXForRangeStmt& rf) const;
   const VarDecl* taskVectorOf(const CXXMemberCallExpr& mc) const;

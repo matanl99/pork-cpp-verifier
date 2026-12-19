@@ -707,9 +707,19 @@ Text Translator::call(const CallExpr& c) {
       std::string m = memberName(*md);
       if (m == "stop_possible" && c.getNumArgs() == first) return "((_Bool)" + nondet("_Bool") + ")";
       // SLV-159: the thread notes that it saw a stop (stopSeen).
+      // [stoptoken.mem]: a stop once requested stays requested, so on a
+      // parameter of this function, one stop state while it runs, a query
+      // after a true one is true (stopState).
       if (m == "stop_requested" && c.getNumArgs() == first) {
         const std::string seen = stopSeen();
-        return "({ _Bool pork_stop = " + nondet("_Bool") + "; " + seen + " = " + seen + " | pork_stop; pork_stop; })";
+        std::string now = nondet("_Bool");
+        std::string keep;
+        if (const auto* dr = dyn_cast_or_null<DeclRefExpr>(object != nullptr ? object->IgnoreParenImpCasts() : nullptr))
+          if (const auto* p = dyn_cast<ParmVarDecl>(dr->getDecl()); p != nullptr && stopState(*p)) {
+            now = varName(*p) + "__stopped | " + now;
+            keep = varName(*p) + "__stopped = pork_stop; ";
+          }
+        return "({ _Bool pork_stop = " + now + "; " + keep + seen + " = " + seen + " | pork_stop; pork_stop; })";
       }
       return fail("std::stop_token::" + m + " is not supported");
     }

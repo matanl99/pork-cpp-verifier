@@ -515,6 +515,9 @@ std::expected<CFunction, std::string> Translator::run() {
   scopes_.pop_back();
   if (!postCheck_.empty() && fd_.getReturnType()->isVoidType())
     rest += lineOf(bodyEnd) + postCheck_ + "\n";  // slutet av en void-funktion
+  // SLV-158: whether each std::stop_token parameter has shown a stop.
+  for (const ParmVarDecl* p : fd_.parameters())
+    if (stopState(*p)) old = "_Bool " + varName(*p) + "__stopped = 0;\n" + old;
   rest = old + rest;
   postCheck_.clear();
   for (const std::string& m : issuedMarks_) {

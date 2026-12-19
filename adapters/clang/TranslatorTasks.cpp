@@ -419,6 +419,16 @@ std::string Translator::stopSeen() {
   return "pork_stop_seen";
 }
 
+// SLV-158: a std::stop_token parameter of the function translated, by
+// value or const&: one stop state while the function runs (Stone rejects
+// any other member of it, so nothing assigns it).
+bool Translator::stopState(const ParmVarDecl& p) const {
+  const auto* rd = p.getType().getNonReferenceType()->getAsCXXRecordDecl();
+  if (rd == nullptr || rd->getQualifiedNameAsString() != "std::stop_token" || !sm_.isInSystemHeader(rd->getLocation()))
+    return false;
+  return llvm::is_contained(fd_.parameters(), &p) && (!p.getType()->isReferenceType() || p.getType().getNonReferenceType().isConstQualified());
+}
+
 // SLV-159: an element of a vector of tasks, made where its task starts:
 // the result, whether a thread is joinable(), or nothing for a void task.
 // A task that may never run and writes runs or not, unknown in C, and its
@@ -456,7 +466,7 @@ Text Translator::taskLocal(const VarDecl& vd, const Task& task) {
            "__stop_seen = " + seen + ";\n" + seen + " = " + n + "__outer_stop;\n_Bool " + n +
            "__stop_asked = 0;\n_Bool " + n + "__joinable = 1;\n";
   }
-  if (task.thread) return "(void)" + call + ";\n_Bool " + n + "__joinable = 1;\n";
+  if (task.thread) return "(void)" + call + ";\n_Bool " + n + "__stop_asked = 0;\n_Bool " + n + "__joinable = 1;\n";
   // A task that may never run and writes: whether it ran is unknown, and
   // get() or wait() shows that it did. A deferred one ran exactly when it
   // was fetched, which its block's end assumes (see stmt).
@@ -513,7 +523,10 @@ Text Translator::taskMemberCall(const CXXMemberCallExpr& c) {
     const bool token = tasks_.at(&vd).token;
     if (m == "joinable") return "(" + n + "__joinable)";
     if (m == "request_stop")
-      return "({ " + (token ? n + "__stop_asked = 1; " : std::string()) + "(_Bool)" + nondet("_Bool") + "; })";
+      // [stopsource.mem]: true when this call made the request. Only t's
+      // request_stop() and its destructor request one (Stone lends t's
+      // std::stop_source to no one), so the first call makes it.
+      return "({ _Bool pork_made = !" + n + "__stop_asked; " + n + "__stop_asked = 1; pork_made; })";
     // Only request_stop() on t, or t's destructor, requests a stop of t's
     // thread (Stone lends its std::stop_source to no one): a join() with no
     // request before it ended a thread that saw none.

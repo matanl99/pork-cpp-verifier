@@ -2472,7 +2472,10 @@ SLV-158  std::stop_token
 A std::stop_token parameter (STN-211) shall be translated as a value that
 carries nothing: stop_requested() and stop_possible() give an unknown value
 at every call, as another thread may request a stop at any time
-([thread.stoptoken.mem]); two calls need not agree. A loop that only a
+([thread.stoptoken.mem]); two calls need not agree, except that a stop
+once requested stays requested: on a std::stop_token parameter of the
+function, by value or const&, a stop_requested() after a true one is true.
+Two parameters are two stop states, and a callee's queries are its own. A loop that only a
 stop ends meets the loop bound as any loop does (SLV-16).
 
 SLV-159  Tasks and threads
@@ -2508,9 +2511,10 @@ that is not joinable is a finding (`std::jthread::join throws
 std::system_error: the thread is not joinable`, [thread.jthread.mem]), and
 request_stop() and the destructor do nothing more. The std::stop_token
 carries nothing (SLV-158): the thread has run at the start, and whether it
-saw a stop request is unknown at every query, so the result of
-request_stop() is unknown too; a loop that only a stop ends meets the loop
-bound. Only t.request_stop() and t's destructor request a stop of t's
+saw a stop request is unknown at every query (once true, true after it,
+SLV-158); request_stop() is true at its first call on t and false after
+it, as only t requests t's stop before its destructor; a loop that only a
+stop ends meets the loop bound. Only t.request_stop() and t's destructor request a stop of t's
 thread (Stone lends its std::stop_source to no one), so a t.join() with no
 t.request_stop() before it ends a thread whose every stop_requested() was
 false; a thread started inside it keeps what its own token showed. Stone has shown that
