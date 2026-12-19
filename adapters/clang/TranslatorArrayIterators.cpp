@@ -84,6 +84,11 @@ bool Translator::isArrayPosition(const Expr* e) const {
   if (const auto* b = dyn_cast<BinaryOperator>(e); b != nullptr && (b->getOpcode() == BO_Add || b->getOpcode() == BO_Sub))
     return b->getLHS()->getType()->isPointerType() ? isArrayPosition(b->getLHS())
                                                    : b->getOpcode() == BO_Add && isArrayPosition(b->getRHS());
+  if (const auto* c = dyn_cast<CallExpr>(e); c != nullptr && c->getDirectCallee() != nullptr &&
+                                             c->getDirectCallee()->getQualifiedNameAsString() == "std::transform") {
+    const unsigned a0 = policyFirst(*c) ? 1 : 0;  // SLV-112: d_first + (last - first)
+    return c->getNumArgs() == a0 + 4 && isArrayPosition(c->getArg(a0 + 2));
+  }
   if (const auto* c = dyn_cast<CallExpr>(e); c != nullptr && c->getNumArgs() >= 1 && c->getNumArgs() <= 2) {
     const FunctionDecl* f = c->getDirectCallee();
     return f != nullptr && f->isInStdNamespace() && (hasName(f, "next") || hasName(f, "prev")) &&
@@ -128,6 +133,19 @@ std::optional<std::expected<Translator::ArrayPos, std::string>> Translator::arra
     auto moved = arrayMove(**p, left ? b->getRHS() : b->getLHS(), b->getOpcode() == BO_Sub, op);
     if (!moved) return Result(std::unexpected(moved.error()));
     return Result(ArrayPos{(*p)->array, (*p)->n, *moved});
+  }
+  // SLV-112: std::transform into a std::array: d_first + (last - first),
+  // which its precondition keeps in [0, N].
+  if (const auto* c = dyn_cast<CallExpr>(e); c != nullptr && c->getDirectCallee() != nullptr &&
+                                             c->getDirectCallee()->getQualifiedNameAsString() == "std::transform") {
+    const unsigned a0 = policyFirst(*c) ? 1 : 0;
+    if (c->getNumArgs() != a0 + 4) return std::nullopt;
+    auto d = arrayPosition(c->getArg(a0 + 2));
+    if (!d || !*d) return d;
+    auto t = transformLoop(*c, true);
+    if (!t) return std::nullopt;
+    if (!*t) return Result(std::unexpected(t->error()));
+    return Result(ArrayPos{(*d)->array, (*d)->n, "(long)" + (*t)->index});
   }
   // std::next(it, n), std::prev(it, n)
   if (const auto* c = dyn_cast<CallExpr>(e); c != nullptr && c->getNumArgs() >= 1 && c->getNumArgs() <= 2) {
@@ -202,7 +220,14 @@ Text Translator::arrayElement(const ArrayPos& p, const std::string& op) {
 // It is not translated when a lambda captures it, since the lambda's C
 // function would take it as a pointer.
 std::optional<Text> Translator::arrayIterLocal(const VarDecl& vd) {
-  if (!isStdIteratorPointer(vd.getType()) || vd.getInit() == nullptr) return std::nullopt;
+  if (vd.getInit() == nullptr) return std::nullopt;
+  // `auto e = std::transform(...)` into a std::array: e's type is the
+  // template parameter's, `int *` without the iterator's name (SLV-112).
+  const auto* call = dyn_cast<CallExpr>(peelPosition(vd.getInit()));
+  const bool transformed = call != nullptr && call->getDirectCallee() != nullptr &&
+                           call->getDirectCallee()->getQualifiedNameAsString() == "std::transform" &&
+                           vd.getType()->isPointerType() && isArrayPosition(vd.getInit());
+  if (!isStdIteratorPointer(vd.getType()) && !transformed) return std::nullopt;
   auto p = arrayPosition(vd.getInit());
   if (!p) return std::nullopt;
   if (!*p) return Text(std::unexpected(p->error()));

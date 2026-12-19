@@ -130,10 +130,86 @@ int levels() {
   return g.cells[7];
 }
 
-// rules: SLV-112
-// expect: stone: not silver: cannot translate to C: std::transform over an array whose result is used (not translated yet)
+// The result is a position in the destination: d_first + (last - first).
+// rules: SLV-112, SLV-134
+// expect: silver: std::transform
 int array_end(std::array<int, 4> v) {
   auto e = std::transform(v.begin(), v.end(), v.begin(), [](int x) { return x & 3; });
+  assert(e == v.end());
   return e == v.end() ? 1 : 0;
+}
+
+// A part of the input into a shifted part of another array: the elements
+// outside it stay as they were.
+// rules: SLV-112, SLV-134
+// expect: silver: std::transform
+int shifted_part() {
+  std::array<int, 8> a{1, 2, 3, 4, 5, 6, 7, 8};
+  std::array<int, 8> b{};
+  auto first = a.begin() + 1;
+  auto last = a.begin() + 4;
+  auto dest = b.begin() + 2;
+  auto e = std::transform(first, last, dest, [](int x) { return -x; });
+  auto stop = b.begin() + 5;
+  assert(e == stop);
+  assert(b[1] == 0 && b[2] == -2 && b[4] == -4 && b[5] == 0);
+  return b[2];
+}
+
+// rules: SLV-112, SLV-134
+// expect: stone: not silver: assertion 'e == stop'
+int shifted_part_wrong_end() {
+  std::array<int, 8> a{1, 2, 3, 4, 5, 6, 7, 8};
+  std::array<int, 8> b{};
+  auto first = a.begin() + 1;
+  auto last = a.begin() + 4;
+  auto dest = b.begin() + 2;
+  auto e = std::transform(first, last, dest, [](int x) { return -x; });
+  auto stop = b.begin() + 4;
+  assert(e == stop);
+  return b[2];
+}
+
+// The array's own size, above --vector-bound: 64 elements.
+// rules: SLV-112
+// expect: silver: std::transform
+int large_array() {
+  std::array<int, 64> a{}, b{};
+  a[63] = 8;
+  auto first = a.begin() + 1;
+  std::transform(first, a.end(), b.begin(), [](int x) { return x / 2; });
+  assert(b[62] == 4 && b[63] == 0);
+  return b[62];
+}
+
+// rules: SLV-112
+// expect: stone: not silver: assertion 'a[24] == 6'
+int large_array_wrong_last() {
+  std::array<int, 25> a{};
+  a[24] = 6;
+  std::transform(a.begin(), a.end(), a.begin(), [](int x) { return x + 1; });
+  assert(a[24] == 6);
+  return a[24];
+}
+
+// rules: SLV-112
+// expect: stone: not silver: precondition of 'std::transform': the destination holds [first, last)
+int shifted_too_far() {
+  std::array<int, 8> a{};
+  std::array<int, 8> b{};
+  auto dest = b.begin() + 1;
+  std::transform(a.begin(), a.end(), dest, [](int x) { return x; });
+  return b[0];
+}
+
+// rules: SLV-112
+// expect: stone: not silver: precondition of 'std::transform': [first, last) is a valid range
+int reversed_range() {
+  std::array<int, 8> a{};
+  std::array<int, 8> b{};
+  auto first = a.begin() + 3;
+  auto last = a.begin() + 1;
+  std::transform(first, last, b.begin(), [](int x) { return x; });
+  return b[0];
 }
 

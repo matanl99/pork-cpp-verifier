@@ -709,7 +709,9 @@ std::expected<Translator::Iter, std::string> Translator::copyFromArray(const Exp
 // and every interleaving, gives what the order of the elements gives, so
 // the call is translated as the one without the policy. A capture by
 // reference is then only read (STN-204 (b)), in any order.
-std::optional<std::expected<Translator::Iter, std::string>> Translator::transformLoop(const CallExpr& c) {
+// With position, the call is the value of a position in a std::array
+// (arrayPosition): its result, d_first + (last - first), is used.
+std::optional<std::expected<Translator::Iter, std::string>> Translator::transformLoop(const CallExpr& c, bool position) {
   const FunctionDecl* fd = c.getDirectCallee();
   if (fd == nullptr || isa<CXXOperatorCallExpr>(c) || fd->getQualifiedNameAsString() != "std::transform")
     return std::nullopt;
@@ -726,8 +728,10 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::transfor
   if (auto pr = positionRange(n, c.getArg(a0), c.getArg(a0 + 1), true)) {
     if (!*pr) return std::unexpected(pr->error());
     r = **pr;
-    // The result is an iterator into an array: only a statement of its own.
-    if (!resultUnused(c)) return fail(n + " over an array whose result is used (not translated yet)");
+    // The result is a position in the destination array: a statement of its
+    // own, or a position (arrayPosition).
+    if (!position && !resultUnused(c))
+      return fail(n + " over an array whose result is used (not translated yet)");
     // The destination: an iterator of a std::array (Stone gives a C array
     // to a std function as one range only).
     const Expr* d = c.getArg(a0 + 2);
