@@ -1116,6 +1116,43 @@ bool Checker::returnsCallable(const FunctionDecl& callee, QualType t) const {
   return false;
 }
 
+// STN-240, [inplace.vector.modifiers]: try_push_back and try_emplace_back
+// of a std::inplace_vector return an optional reference to the new element,
+// or none when the vector is full. The result is allowed where it is
+// discarded or only tested (has_value(), or its conversion to bool), so it
+// never outlives the call and no reference into the vector escapes.
+bool Checker::testedTryInsert(const Expr* e) const {
+  const auto* call = dyn_cast<CXXMemberCallExpr>(e->IgnoreImplicit());
+  const CXXMethodDecl* md = call != nullptr ? call->getMethodDecl() : nullptr;
+  if (md == nullptr || md->getIdentifier() == nullptr || !inSystemHeader(*md) ||
+      md->getParent()->getQualifiedNameAsString() != "std::inplace_vector" ||
+      (md->getName() != "try_push_back" && md->getName() != "try_emplace_back"))
+    return false;
+  if (discardedCall(call)) return true;
+  auto& ctx = const_cast<ASTContext&>(types_.context());
+  DynTypedNode node = DynTypedNode::create(*static_cast<const Stmt*>(call));
+  for (;;) {
+    DynTypedNodeList ps = ctx.getParents(node);
+    if (ps.size() != 1) return false;
+    const auto* p = ps[0].get<Expr>();
+    if (p == nullptr) return false;
+    if (const auto* test = dyn_cast<CXXMemberCallExpr>(p)) {
+      const CXXMethodDecl* tm = test->getMethodDecl();
+      return tm != nullptr && inSystemHeader(*tm) &&
+             (isa<CXXConversionDecl>(tm) ? tm->getReturnType()->isBooleanType()
+                                          : tm->getIdentifier() != nullptr && tm->getName() == "has_value");
+    }
+    if (const auto* m = dyn_cast<MemberExpr>(p)) {
+      node = ps[0];
+      (void)m;
+      continue;
+    }
+    if (!isa<ExprWithCleanups, CXXBindTemporaryExpr, MaterializeTemporaryExpr, ImplicitCastExpr, ParenExpr>(p))
+      return false;
+    node = ps[0];
+  }
+}
+
 // A call whose value is discarded: an expression statement, or cast to void.
 bool Checker::discardedCall(const Expr* call) const {
   if (call == nullptr) return false;

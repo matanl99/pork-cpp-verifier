@@ -214,6 +214,10 @@ int nested_clear(std::inplace_vector<Row, 4>& m) {
   return r;
 }
 
-// rules: STN-195
-// expect: not-stone: std::optional<int &>
+// rules: STN-195, STN-240
+// expect: stone: assuming
 bool try_add(Row& v, int x) { return v.try_push_back(x).has_value(); }
+
+// rules: STN-195, STN-240
+// expect: not-stone: std::optional<int &>
+int try_add_kept(Row& v, int x) { return *v.try_push_back(x); }

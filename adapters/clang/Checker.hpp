@@ -913,6 +913,7 @@ class Checker {
   bool returnsCallable(const FunctionDecl& callee, QualType t) const;
   bool discardedCall(const Expr* call) const;
   bool returnsFunctionArgument(const Expr* e) const;
+  bool testedTryInsert(const Expr* e) const;
   void noThrowCall(const FunctionDecl& target, const std::string& what);  // STN-234
   Reason openPointerCall(const CallExpr& c, const VarDecl& p, bool effectHere);  // STN-234
   bool functionPointerParameterAt(const FunctionDecl& callee, unsigned i) const;  // STN-223  // STN-79, STN-203

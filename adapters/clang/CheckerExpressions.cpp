@@ -344,7 +344,7 @@ Reason Checker::expr(const Expr* e) {
   // declared, so it never outlives the operands.
   if (valarrayExpression(e->getType())) return std::nullopt;
   if (!e->getType()->isVoidType() && !types_.isValueType(e->getType()) && bitElement(e) == nullptr &&
-      !returnsLambdaArgument(e) && !returnsFunctionArgument(e) && !types_.polymorphicValue(e->getType()) && !rootConstructs_.contains(e) && !rootName(e) &&
+      !returnsLambdaArgument(e) && !returnsFunctionArgument(e) && !testedTryInsert(e) && !types_.polymorphicValue(e->getType()) && !rootConstructs_.contains(e) && !rootName(e) &&
       !(e->isGLValue() && !types_.whyNotObject(e->getType())) && !isLoanValueExpr(e) &&
       !isOwnedArrayName(e) &&
       // STN-206: a local std::jthread, as the object of the members

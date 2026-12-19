@@ -25,7 +25,8 @@ std::array::*
 # inside the object. The loan model treats it as an owner and gives it the
 # rules of std::vector (every change may move the elements). push_back past
 # N throws std::bad_alloc; try_push_back and try_emplace_back return
-# std::optional<T&>, which is not a value type, so they are not reached.
+# std::optional<T&>, which is not a value type: STN-240 allows that result
+# only discarded or tested.
 type std::inplace_vector
 std::inplace_vector::*
 type std::optional

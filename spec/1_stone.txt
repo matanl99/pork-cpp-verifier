@@ -5420,3 +5420,15 @@ when an Item does not reach an Other and an Other does not reach an Item;
 does not reach a std::vector<Item*>. When the parameter may hold anything
 else (an iterator, a view, a closure, a library type not followed) it shall
 be taken, as before, as possibly any object outside the function.
+
+STN-240  Tested results of inplace_vector::try_push_back  [allows]
+try_push_back and try_emplace_back of a std::inplace_vector return an
+optional reference to the new element, or none when the vector is full
+([inplace.vector.modifiers]). Their result shall be allowed where it is
+discarded (`v.try_push_back(x);`) or only tested (`if
+(!v.try_push_back(x))`, `.has_value()`), so no reference into the vector
+outlives the call; kept in a variable or dereferenced it stays rejected
+(`optional<int &>` is not a value type). For the loan model they are
+push_back(t) and emplace_back(args): the value pushed may be an element of
+the vector (`v.try_push_back(v[0])`), and a reference into the vector held
+over the call is rejected as for push_back.

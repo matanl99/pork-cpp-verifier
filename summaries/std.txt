@@ -134,6 +134,10 @@ owner replace(iterator,iterator,...) : default position interval(0,1)
 # a. Only for const T& parameters (not T&&, [res.on.arguments], and not
 # emplace_back(args&&...)).
 owner push_back push_front : default copies insertsArguments keepsValues
+# STN-240, [inplace.vector.modifiers]: try_push_back(t) as push_back(t) and
+# try_emplace_back(args) as emplace_back(args), when they insert.
+owner std::inplace_vector::try_push_back : default copies insertsArguments keepsValues
+owner std::inplace_vector::try_emplace_back : default insertsArguments keepsValues
 owner resize : default copies
 
 # [associative.reqmts.general]/[list.modifiers]: insertion invalidates no
