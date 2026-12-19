@@ -605,8 +605,25 @@ Reason Checker::captures(const LambdaExpr& le) {
       return "local variable '" + name + "' without initializer is captured by a lambda";
     // STN-146: en kopia av en lokal referens läser målet när lambdan skapas
     // (lånemodellen ser läsningen i capture_inits); lambdan håller ett värde.
-    if ((refs_.contains(vd) && c.getCaptureKind() != LCK_ByCopy) || lambdas_.contains(vd))
+    if (lambdas_.contains(vd) || (refTargets_.contains(vd) && c.getCaptureKind() != LCK_ByCopy))
       return "lambda captures local reference '" + name + "'";
+    // STN-40: a local reference captured by reference: the closure borrows
+    // what it refers to, which the loan model follows (a change of v while
+    // the lambda that captures `int& r = v[0]` is used later is rejected
+    // there). The body is checked on its own and does not know where r
+    // points, so nothing else it captures by reference may hold that place
+    // (`[&] { v.push_back(1); return r; }`).
+    if (auto it = refs_.find(vd); it != refs_.end() && c.getCaptureKind() != LCK_ByCopy)
+      for (const LambdaCapture& o : le.captures()) {
+        if (!o.capturesVariable() || o.getCaptureKind() == LCK_ByCopy) continue;
+        const auto* ov = dyn_cast<VarDecl>(o.getCapturedVar());
+        if (ov == nullptr || ov == vd) continue;
+        const Decl* root = ov;
+        if (auto oi = refs_.find(ov); oi != refs_.end()) root = oi->second.root;
+        if (root == it->second.root)
+          return "lambda captures local reference '" + name + "' and '" + ov->getNameAsString() +
+                 "' by reference, which may hold what '" + name + "' refers to (STN-40)";
+      }
     // STN-153: lambdakroppen granskas för sig och vet inte att vyn bara får läsas.
     if (readViews_.contains(vd) && c.getCaptureKind() != LCK_ByCopy)
       return "lambda captures '" + name + "', a view read through a const object, by reference";

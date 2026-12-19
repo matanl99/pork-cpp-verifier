@@ -96,9 +96,10 @@ void sort_reading_self(std::vector<int>& v) {
   std::sort(v.begin(), v.end(), [&v](int a, int b) { return (a < v[0]) < (b < v[0]); });
 }
 
-// En lokal referens får inte fångas (STN-40).
-// rules: STN-79, STN-40
-// expect: not-stone: captures local reference
+// The comparator reads v[0] through a reference while std::sort moves the
+// elements (STN-146, STN-62).
+// rules: STN-79, STN-146, STN-62
+// expect: not-stone: loans: operands 'v[*]' and 'v[*]' of the call to 'std::sort' may be the same object
 void sort_around_element(std::vector<int>& v) {
   if (v.empty()) return;
   int& pivot = v[0];

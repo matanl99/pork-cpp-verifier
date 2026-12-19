@@ -3482,7 +3482,15 @@ A lambda shall be allowed to capture a local reference by copy (`[r]`): the
 capture copies the referred-to value when the lambda is created, which the
 loan model sees as a read of r at that point, and the closure holds its own
 value from then on, independent of later changes to the target. Capturing a
-local reference by reference (`[&r]`) is rejected as before.
+local reference by reference (`[&r]`, also through `[&]`) is allowed: the
+closure borrows what r refers to (STN-62), so a change of it while the
+lambda is used later is rejected (`int& r = v[0];` then `v.push_back(1);`
+before `f()`: `changes 'v' while 'f' borrows 'v[*]'`). The body is checked
+on its own and does not know where r points: nothing else the lambda
+captures by reference may hold the place r refers into (`[&] { v.push_back(1);
+return r; }`: `lambda captures local reference 'r' and 'v' by reference,
+which may hold what 'r' refers to`). A local reference bound to a call with
+several possible results (STN-10) stays rejected as a capture by reference.
 
 STN-147  Immediately invoked lambdas
 A call of a lambda expression where it is created (`[&v] { ... }()`) shall

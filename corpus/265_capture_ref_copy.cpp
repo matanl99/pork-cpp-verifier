@@ -1,7 +1,7 @@
 // STN-146: en lambda får fånga en lokal referens som kopia (`[r]`): kopian
 // läser målet när lambdan skapas (lånemodellen ser läsningen), och lambdan
-// håller sedan ett eget värde, oberoende av vad som händer med målet. Med
-// referens (`[&r]`) avvisas den fortfarande.
+// håller sedan ett eget värde, oberoende av vad som händer med målet.
+// A capture by reference (`[&r]`) borrows what r refers to.
 // pork-args: --silver --vector-growth=0
 // (--vector-growth=0: fallen prövar själva gränsen --vector-bound, SLV-85)
 #include <cassert>
@@ -66,8 +66,9 @@ std::size_t string_copy(std::string& s) {
   return f();
 }
 
+// A capture by reference of a local reference borrows what it refers to.
 // rules: STN-146
-// expect: not-stone: lambda captures local reference 'r'
+// expect: silver
 int by_reference(int x) {
   int y = x;
   int& r = y;
