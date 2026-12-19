@@ -693,6 +693,8 @@ class Checker {
   static bool spanOnlyRead(const VarDecl& s);
   std::expected<ArrayPart, std::string> arrayPart(const Expr* a) const;
   Reason recordArrayPart(const ArrayPart& p);
+  Reason queueProblem(const CXXRecordDecl& rd);
+  std::optional<std::string> queueTypeProblem(QualType t, bool result);
   // STN-192: const loans to a task.
   QualType readOnlyLoanTarget(QualType t) const;
   bool waitedForHere(const CallExpr& call) const;
@@ -886,6 +888,7 @@ class Checker {
   std::string taskVia_ = "calls std::async";  // how messages name the call that starts a task
   const CXXConstructExpr* jthreadInit_ = nullptr;  // STN-206: the constructor being checked
   std::set<const VarDecl*> jthreadLocals_;          // STN-206: the locals jthreadLocal allowed
+  std::map<const CXXRecordDecl*, Reason> queueChecked_;  // STN-207
 
          // view temporaries viewArguments accepted
   bool viewRangeFor_ = false;

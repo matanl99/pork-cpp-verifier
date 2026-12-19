@@ -2,6 +2,7 @@
 #include "CompositionRoot.hpp"
 #include "StdFunction.hpp"
 #include "Checker.hpp"
+#include "QueuePorts.hpp"
 #include "FunctionPointer.hpp"
 #include "Lookup.hpp"
 
@@ -259,6 +260,87 @@ Reason Checker::recordArrayPart(const ArrayPart& p) {
   }
   arrayParts_.push_back(p);
   return std::nullopt;
+}
+
+// STN-207: why a parameter type (or, with `result`, the result type) of a
+// queue port's message may let the other side share what the caller
+// reaches; nullopt when it may not.
+std::optional<std::string> Checker::queueTypeProblem(QualType t, bool result) {
+  if (result && t->isVoidType()) return std::nullopt;
+  QualType u = t;
+  if (const auto* r = t->getAs<ReferenceType>()) {
+    if (result) return std::string("a reference");
+    u = r->getPointeeType();
+    if (isa<LValueReferenceType>(r) && !u.isConstQualified())
+      return std::string("a reference the port may write or keep");
+  }
+  u = u.getCanonicalType().getUnqualifiedType();
+  if (u->isPointerType() || u->isMemberPointerType()) return std::string("a pointer the port may keep");
+  const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(u->getAsCXXRecordDecl());
+  std::string n = spec != nullptr && spec->isInStdNamespace() ? spec->getSpecializedTemplate()->getQualifiedNameAsString() : "";
+  QualType arg = spec != nullptr && spec->getTemplateArgs().size() >= 1 &&
+                         spec->getTemplateArgs()[0].getKind() == TemplateArgument::Type
+                     ? spec->getTemplateArgs()[0].getAsType()
+                     : QualType();
+  auto plainValue = [&](QualType v) -> std::optional<std::string> {
+    if (auto w = types_.whyNotValue(v.getUnqualifiedType())) return types_.typeName(v) + ", which is not a value type" + *w;
+    if (types_.borrows(v)) return types_.typeName(v) + ", which borrows";
+    return std::nullopt;
+  };
+  // Ownership moved in: the sender keeps nothing of it (the loan model ends
+  // the loans into it at the call).
+  if (n == "std::unique_ptr" && !arg.isNull()) {
+    if (t->isLValueReferenceType()) return std::string("a reference to a std::unique_ptr: only one moved in");
+    if (auto w = plainValue(arg)) return "a std::unique_ptr of " + *w;
+    return std::nullopt;
+  }
+  // Shared, but never written: as a value in both threads.
+  if (n == "std::shared_ptr" && !arg.isNull()) {
+    if (!arg.isConstQualified()) return "a std::shared_ptr of " + types_.typeName(arg) + " that both sides may write";
+    if (auto w = plainValue(arg)) return "a std::shared_ptr of " + *w;
+    return std::nullopt;
+  }
+  if (n == "std::reference_wrapper") return std::string("a std::reference_wrapper the port may keep");
+  // A view read during the call; the implementation copies it before it
+  // returns (the queue's contract, in the assumption).
+  if (!result && (n == "std::basic_string_view" || n == "std::span")) {
+    QualType target = readOnlyLoanTarget(u);
+    if (target.isNull()) return types_.typeName(u) + " through which the port may write";
+    if (auto w = plainValue(target)) return "a view of " + *w;
+    return std::nullopt;
+  }
+  if (auto w = plainValue(u)) return w;
+  return std::nullopt;
+}
+
+// STN-207: a queue port is an interface (only pure virtual functions and a
+// virtual destructor, no fields, no bases) whose messages take and give
+// only what the other side cannot share with the caller.
+Reason Checker::queueProblem(const CXXRecordDecl& rd) {
+  const CXXRecordDecl* def = rd.getDefinition() != nullptr ? rd.getDefinition() : &rd;
+  if (auto it = queueChecked_.find(def); it != queueChecked_.end()) return it->second;
+  Reason& verdict = queueChecked_[def];
+  std::string head = "calls the queue port '" + def->getQualifiedNameAsString() + "', ";
+  if (def->getNumBases() != 0 || !def->field_empty())
+    return verdict = head + "which has bases or fields: a queue port is an interface (STN-207)";
+  for (const CXXMethodDecl* m : def->methods()) {
+    if (m->isImplicit()) continue;
+    if (const auto* d = dyn_cast<CXXDestructorDecl>(m)) {
+      if (!d->isVirtual()) return verdict = head + "whose destructor is not virtual (STN-207)";
+      continue;
+    }
+    if (isa<CXXConstructorDecl>(m) || (m->isCopyAssignmentOperator() || m->isMoveAssignmentOperator())) continue;
+    if (!m->isPureVirtual())
+      return verdict = head + "whose member '" + m->getNameAsString() + "' is not pure virtual: a queue port is an interface (STN-207)";
+    for (const ParmVarDecl* p : m->parameters())
+      if (auto w = queueTypeProblem(p->getType(), false))
+        return verdict = head + "whose message '" + m->getNameAsString() + "' takes '" + p->getNameAsString() +
+                         "' as " + *w + ": the other side may share it with the caller (STN-207)";
+    if (auto w = queueTypeProblem(m->getReturnType(), true))
+      return verdict = head + "whose message '" + m->getNameAsString() + "' gives " + *w +
+                       ": what is received shall be a new value (STN-207)";
+  }
+  return verdict;
 }
 
 // STN-190: std::async(f, args...) or std::async(policy, f, args...) that
@@ -725,6 +807,14 @@ Reason Checker::recordCallee(const FunctionDecl& callee, bool dispatch) {
     if (const auto* m = dyn_cast<CXXMethodDecl>(&callee); m != nullptr && stdFunctionCall(*m))
       callees_.emplace("throws:std::bad_function_call",
                        Callee{"std::bad_function_call", "throws std::bad_function_call", true, ""});
+    // STN-207: a message of a queue port.
+    if (const auto* m = dyn_cast<CXXMethodDecl>(&callee))
+      if (const CXXRecordDecl* q = queuePortOf(*m, types_.trust())) {
+        if (auto r = queueProblem(*q)) return r;
+        callees_.emplace(std::string(kDispatchPrefix) + usr,
+                         Callee{displayName(callee), "queue " + q->getQualifiedNameAsString(), true, ""});
+        return std::nullopt;
+      }
     callees_.emplace(std::string(kDispatchPrefix) + usr, Callee{displayName(callee), "dispatch " + trustName(callee), true, ""});
     return std::nullopt;
   }

@@ -118,6 +118,21 @@ TEST(TrustFile, MalformedFieldsLinesAreProblems) {
   EXPECT_EQ(list.problems.size(), 1u);
 }
 
+// STN-207: `queue C`, one interface per line; not a trusted function.
+TEST(TrustFile, QueueLinesGoToQueues) {
+  std::istringstream in(
+      "queue net::IDataOut\n"
+      "queue  IAudit  # tag\n"
+      "queue A B\n");
+  pork::TrustList list = pork::parseTrustList(in);
+  EXPECT_EQ(list.queues, (std::set<std::string>{"net::IDataOut", "IAudit"}));
+  EXPECT_TRUE(list.names.empty());
+  EXPECT_EQ(list.problems.size(), 1u);
+  pork::TrustList into;
+  pork::mergeTrustList(into, list);
+  EXPECT_EQ(into.queues, list.queues);
+}
+
 TEST(TrustFile, MergeAddsFields) {
   pork::TrustList into, more;
   more.fields.insert("C");

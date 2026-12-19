@@ -596,6 +596,8 @@ struct TrustList {
   // break what the users of C's bad fields rely on. `allFields`
   // (--assume-fields=all): every class, for measuring.
   std::set<std::string> fields;
+  // STN-207: `queue C`: the interface C is a queue port.
+  std::set<std::string> queues;
   bool allFields = false;
   bool assumesFields(const std::string& qualifiedName) const { return allFields || fields.contains(qualifiedName); }
   // Rader som inte går att tolka ("view U" utan S); loadTrustList ger fel.

@@ -3700,6 +3700,8 @@ destroy a joinable thread, which is std::terminate, [thread.thread.destr]);
 this reason comes before STN-79 for the same call. An OpenMP directive is
 rejected (STN-13; with `-fopenmp` it is a statement of its own, without it
 the pragma is ignored and the code is sequential).
+Code that talks to other threads only through queue ports (STN-207) keeps
+this assumption: nothing it reaches is shared with them.
 
 STN-190  std::async that shares nothing  [allows]
 A call `std::async(f, args...)` or `std::async(policy, f, args...)`, policy
@@ -3777,6 +3779,42 @@ future from std::async, emptied at most once; an element the loop leaves
 The verdict names `std::async` and `std::future::get` as assumptions: that
 the thread can be started (otherwise std::system_error) and that an
 exception from the task is the one get() rethrows.
+
+STN-207  Queue ports  [rejects]
+An interface marked PORK_QUEUE (`[[clang::annotate("pork::queue")]]`), or
+named by a trust file line `queue C`, is a queue port: its implementation
+passes each call on as a message to another thread or process, as a
+message queue does. pork does not check the implementation; it is trusted
+to copy what it reads before it returns, to take over what is moved in,
+and to be called from one thread at a time. A dispatching call (STN-52) to
+a queue port's function is reported as the assumption `queue C`, not
+`dispatch C::f`, and is rejected unless the port has this form:
+(a) C is an interface: no bases, no fields, a virtual destructor, and every
+    other member function it declares is pure virtual (`whose member 'f' is
+    not pure virtual: a queue port is an interface`);
+(b) each parameter of each of its functions is one of: a value type that
+    borrows nothing (STN-2), by value, const& or &&; a std::basic_string_view
+    or std::span<const T> of such a type, read during the call; a
+    std::unique_ptr<T> of such a type, by value or &&, whose ownership moves
+    to the other side (the loan model ends the loans into it at the call);
+    a std::shared_ptr<const T> of such a type, which no side can write.
+    A T&, a pointer, a std::reference_wrapper, a std::shared_ptr<T> with T
+    not const, a reference to another object (an interface), a callback or
+    a type that borrows is rejected (`whose message 'send' takes 'r' as a
+    pointer the port may keep: the other side may share it with the
+    caller`);
+(c) each result is void or a value type that borrows nothing: what is
+    received is a new value (`whose message 'peek' gives ..., which
+    borrows: what is received shall be a new value`).
+An implementation of a queue port's function in the analysed sources (the
+receiving side) shall keep no loan of a parameter after the call: its loan
+summary stores none in *this or in another parameter (`keeps a loan of
+'data' after the call: a message of the queue port 'C' is valid only
+during the call`); without a known summary it is rejected too.
+A queue port only makes Stone stricter: an interface that is not marked is
+a port as before (STN-54). Deadlocks between the sides, the order of
+messages, lost messages and unbounded queues are not Stone's: they are
+errors of the protocol, for tests and replays.
 
 STN-192  std::async with const loans  [allows]
 An argument of a std::async call (STN-190 (b)) may be a loan that only

@@ -304,6 +304,15 @@ bool LoanContext::lendsSelf(const FunctionDecl& fd) {
   return false;
 }
 
+std::optional<int> LoanContext::keptParameter(const FunctionDecl& fd) {
+  if (check(fd)) return std::nullopt;  // rejected anyway
+  auto it = impl_->summaries.find(&fd);
+  if (it == impl_->summaries.end() || !it->second || !it->second->known) return -1;
+  for (const Summary::Store& st : it->second->stores)
+    if (st.src.slot >= 1) return st.src.slot - 1;
+  return std::nullopt;
+}
+
 bool LoanContext::writesSelf(const FunctionDecl& fd) {
   if (lendsSelf(fd)) return true;
   const Summary& s = *impl_->summaries.at(&fd);

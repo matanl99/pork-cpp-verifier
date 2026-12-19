@@ -35,6 +35,14 @@ TrustList parseTrustList(std::istream& in) {
         list.problems.push_back("'" + entry + "': expected 'fields C'");
       else
         list.fields.insert(c);
+    } else if (entry.starts_with("queue ")) {  // STN-207
+      std::istringstream words(entry.substr(6));
+      std::string c, extra;
+      words >> c >> extra;
+      if (c.empty() || !extra.empty())
+        list.problems.push_back("'" + entry + "': expected 'queue C'");
+      else
+        list.queues.insert(c);
     } else if (entry.starts_with("arguments ")) {
       auto name = entry.find_first_not_of(" \t", 10);
       if (name != std::string::npos) {
@@ -63,6 +71,7 @@ void mergeTrustList(TrustList& into, const TrustList& more) {
   into.argumentsOnly.insert(more.argumentsOnly.begin(), more.argumentsOnly.end());
   into.views.insert(more.views.begin(), more.views.end());
   into.fields.insert(more.fields.begin(), more.fields.end());
+  into.queues.insert(more.queues.begin(), more.queues.end());
   into.allFields = into.allFields || more.allFields;
 }
 

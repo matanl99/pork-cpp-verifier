@@ -84,16 +84,30 @@
 // A dispatching call checks the precondition and uses the postcondition;
 // every known implementation is proved to meet the contract.
 //
+// A queue port (STN-207) is an interface whose implementation passes the
+// messages on to another thread or process, as a message queue does:
+//
+//   class PORK_QUEUE IDataOut {
+//    public:
+//     virtual ~IDataOut() = default;
+//     virtual void publish(std::string_view data) = 0;
+//   };
+//
+// What goes through it is a value, a view the implementation copies before
+// it returns, a std::unique_ptr moved in or a std::shared_ptr<const T>.
+//
 // Compilers other than clang see empty attribute macros.
 
 #if defined(__clang__)
 #define PORK_STONE [[clang::annotate("pork::stone")]]
 #define PORK_TRUSTED [[clang::annotate("pork::trusted")]]
 #define PORK_INTERFACE_CONTRACT [[clang::annotate("pork::interface_contract")]]
+#define PORK_QUEUE [[clang::annotate("pork::queue")]]
 #else
 #define PORK_STONE
 #define PORK_TRUSTED
 #define PORK_INTERFACE_CONTRACT
+#define PORK_QUEUE
 #endif
 
 // PORK_POST(T r, cond) becomes a lambda with the parameter r. When the

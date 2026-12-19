@@ -258,6 +258,7 @@ of grouping members by class.
   | `arguments lib::lookup` | A trusted function that writes only through its arguments, like a std function (STN-152). Without it, a trusted function outside std is assumed to be able to write through a hidden reference, so calling it inside an expression is a side effect (STN-109). |
   | `fields lib::Table` | A method of `lib::Table` that does not touch the class's unsafe fields may write its other fields (STN-180). |
   | `view U S` | The project's class `U` is a loan value of the same kind as `S`, which is `std::basic_string_view` or `std::span`, when Pork finds that `U` has the shape of one (STN-173). |
+  | `queue net::IDataOut` | The interface is a queue port, as if marked `PORK_QUEUE`: what goes through it is checked not to be shared with another thread (STN-207). |
 
   Function entries apply only to functions **without a definition** in the
   analysed sources. A function with a definition is analysed anyway.

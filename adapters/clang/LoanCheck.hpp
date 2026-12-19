@@ -91,6 +91,10 @@ class LoanContext {
   // loan of a part of *this, returned or stored)? True without a known
   // summary. Calls check() if it has not run.
   bool lendsSelf(const clang::FunctionDecl& fd);
+  // STN-207: a parameter (index) whose loan the function keeps after it
+  // returns (stored in *this or a parameter); -1 without a known summary.
+  // Calls check() if it has not run.
+  std::optional<int> keptParameter(const clang::FunctionDecl& fd);
 
   // Över enheter, efter en check() som underkände: samma kontroll där
   // `std::unique_ptr<T>&`-argument till egna funktioner utan definition i TU:n

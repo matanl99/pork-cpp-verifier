@@ -1,3 +1,4 @@
+#include "QueuePorts.hpp"
 #include "StdFunction.hpp"
 #include "ClangFactsSource.hpp"
 #include "Lookup.hpp"
@@ -1081,6 +1082,15 @@ class Visitor : public DynamicRecursiveASTVisitor {
       }
       if (loans_.allReasons && model) f.reasons.push_back("loans: " + *model);
       if (!f.local && model) f.local = "loans: " + *model;
+      // STN-207: a message of a queue port is valid only during the call.
+      if (const auto* md = dyn_cast<CXXMethodDecl>(fd); !f.local && !model && md != nullptr)
+        if (const CXXRecordDecl* q = queuePortOf(*md, trust_))
+          if (std::optional<int> k = loanContext_.keptParameter(*fd))
+            f.local = *k < 0 ? "cannot tell whether it keeps a loan of a message of the queue port '" +
+                                   q->getQualifiedNameAsString() + "' after the call (STN-207)"
+                             : "keeps a loan of '" + fd->getParamDecl(*k)->getNameAsString() +
+                                   "' after the call: a message of the queue port '" + q->getQualifiedNameAsString() +
+                                   "' is valid only during the call (STN-207)";
       if (!f.local) f.requirements = loanContext_.requirements(*fd);
       if (!f.local) f.keptOwners = loanContext_.keptOwnerParams(*fd);
       if (!f.local) f.unrequiredParams = loanContext_.unrequiredParams(*fd);
