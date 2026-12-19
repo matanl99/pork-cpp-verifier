@@ -51,6 +51,7 @@
 #include <clang/AST/ExprCXX.h>
 #include <clang/AST/Stmt.h>
 #include <clang/Basic/SourceManager.h>
+#include <llvm/Support/Path.h>
 #include <clang/UnifiedSymbolResolution/USRGeneration.h>
 #include <llvm/ADT/SmallString.h>
 #include <llvm/Support/raw_ostream.h>
@@ -73,7 +74,23 @@ using namespace localcheck;
 std::string usrOf(const Decl& d) {
   llvm::SmallString<128> buf;
   if (index::generateUSRForDecl(&d, buf)) return {};  // true = misslyckades
-  return std::string(buf);
+  std::string usr(buf);
+  // A declaration with internal linkage (`static`, an unnamed namespace)
+  // has the name of its file in the USR, without the directory: two
+  // `static int divisor()` in left/unit.cpp and right/unit.cpp would be one
+  // function. The file's whole path tells them apart.
+  if (usr.starts_with("c:") && !usr.starts_with("c:@")) {
+    const SourceManager& sm = d.getASTContext().getSourceManager();
+    FileID id = sm.getFileID(sm.getExpansionLoc(d.getLocation()));
+    if (OptionalFileEntryRef fe = sm.getFileEntryRefForID(id)) {
+      llvm::StringRef real = fe->getFileEntry().tryGetRealPathName();
+      llvm::StringRef base = llvm::sys::path::filename(fe->getName());
+      if (!real.empty() && !base.empty() && llvm::StringRef(usr).substr(2).starts_with(base) &&
+          usr.size() > 2 + base.size() && usr[2 + base.size()] == '@')
+        usr = "c:" + real.str() + usr.substr(2 + base.size());
+    }
+  }
+  return usr;
 }
 
 std::string displayName(const FunctionDecl& fd) {
