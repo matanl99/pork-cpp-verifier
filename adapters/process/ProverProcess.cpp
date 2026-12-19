@@ -85,6 +85,67 @@ const std::string& runToken() {
 }
 }  // namespace
 
+namespace {
+// The text as the preprocessor reads its directives: the trigraphs ??= and
+// ??/ (`#` and `\`), line splices joined, comments replaced by a space
+// (not in string and character literals), and the digraph %: as `#` at the
+// start of a line. `#/**/include MODEL` is then `# include MODEL`.
+std::string directiveText(const std::string& raw) {
+  std::string t;
+  t.reserve(raw.size());
+  for (std::size_t i = 0; i < raw.size(); ++i) {
+    if (raw.compare(i, 3, "?\?=") == 0) {
+      t += '#';
+      i += 2;
+    } else if (raw.compare(i, 3, "?\?/") == 0) {
+      t += '\\';
+      i += 2;
+    } else {
+      t += raw[i];
+    }
+  }
+  std::string joined;
+  joined.reserve(t.size());
+  for (std::size_t i = 0; i < t.size(); ++i) {
+    if (t[i] == '\\') {
+      std::size_t j = i + 1;
+      if (j < t.size() && t[j] == '\r') ++j;
+      if (j < t.size() && t[j] == '\n') {
+        i = j;
+        continue;
+      }
+    }
+    joined += t[i];
+  }
+  std::string out;
+  out.reserve(joined.size());
+  char quote = 0;
+  for (std::size_t i = 0; i < joined.size(); ++i) {
+    char ch = joined[i];
+    if (quote != 0) {
+      out += ch;
+      if (ch == '\\' && i + 1 < joined.size()) out += joined[++i];
+      else if (ch == quote || ch == '\n') quote = 0;
+      continue;
+    }
+    if (ch == '"' || ch == '\'') {
+      quote = ch;
+      out += ch;
+    } else if (ch == '/' && i + 1 < joined.size() && joined[i + 1] == '*') {
+      std::size_t end = joined.find("*/", i + 2);
+      out += ' ';
+      i = end == std::string::npos ? joined.size() : end + 1;
+    } else if (ch == '/' && i + 1 < joined.size() && joined[i + 1] == '/') {
+      std::size_t end = joined.find('\n', i);
+      i = (end == std::string::npos ? joined.size() : end) - 1;
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
+}  // namespace
+
 std::string contractSources(const std::vector<std::string>& contracts, const std::vector<std::string>& includeDirs) {
   std::string out;
   std::set<std::string> seen;
@@ -106,13 +167,14 @@ std::string contractSources(const std::vector<std::string>& contracts, const std
     out += "file " + file + "\n" + text + "\n";
     llvm::SmallString<256> dir(file);
     llvm::sys::path::remove_filename(dir);
+    const std::string lines = directiveText(text);
     std::size_t pos = 0;
-    while (pos < text.size()) {
-      std::size_t end = text.find('\n', pos);
-      if (end == std::string::npos) end = text.size();
-      llvm::StringRef line = llvm::StringRef(text).slice(pos, end).trim();
+    while (pos < lines.size()) {
+      std::size_t end = lines.find('\n', pos);
+      if (end == std::string::npos) end = lines.size();
+      llvm::StringRef line = llvm::StringRef(lines).slice(pos, end).trim();
       pos = end + 1;
-      if (!line.consume_front("#")) continue;
+      if (!line.consume_front("#") && !line.consume_front("%:")) continue;
       line = line.ltrim();
       llvm::StringRef directive = line;
       if (!line.consume_front("include") && !line.consume_front("import")) continue;

@@ -128,3 +128,41 @@ TEST(ProverProcess, ContractSourcesWithAnIncludeByMacroAreThisRunsOwn) {
     llvm::sys::fs::remove(d + "/" + f);
   llvm::sys::fs::remove(d);
 }
+
+// The directives are read as the preprocessor reads them: a comment
+// between `#` and `include`, a line splice, the digraph %: and the trigraph
+// ??= do not hide an include by macro, and a literal include written so is
+// still followed. An include inside a comment or a string is none.
+TEST(ProverProcess, ContractSourcesReadDirectivesAsThePreprocessor) {
+  llvm::SmallString<128> dir;
+  ASSERT_FALSE(llvm::sys::fs::createUniqueDirectory("pork-contracts", dir));
+  std::string d(dir.str());
+  auto write = [&](const std::string& name, const std::string& text) {
+    std::error_code ec;
+    llvm::raw_fd_ostream os(d + "/" + name, ec);
+    ASSERT_FALSE(ec);
+    os << text;
+  };
+  write("value.h", "#define VALUE 2\n");
+  const std::vector<std::pair<std::string, std::string>> hidden = {
+      {"comment.c", "#define MODEL \"value.h\"\n#/**/include MODEL\n"},
+      {"splice.c", "#define MODEL \"value.h\"\n#inc\\\nlude MODEL\n"},
+      {"digraph.c", "#define MODEL \"value.h\"\n%:include MODEL\n"},
+      {"trigraph.c", "#define MODEL \"value.h\"\n?\?=include MODEL\n"},
+  };
+  for (const auto& [name, text] : hidden) {
+    write(name, text);
+    std::string key = pork::process::contractSources({d + "/" + name}, {});
+    EXPECT_NE(key.find("unknown include " + d + "/" + name), std::string::npos) << name << ": " << key;
+  }
+  write("literal.c", "# /* x */ include /* y */ \"value.h\"\n");
+  std::string literal = pork::process::contractSources({d + "/literal.c"}, {});
+  EXPECT_EQ(literal.find("unknown include"), std::string::npos) << literal;
+  EXPECT_NE(literal.find("#define VALUE 2"), std::string::npos) << literal;
+  write("none.c", "/*\n#include MODEL\n*/\nconst char* s = \"#include MODEL\";\n// #include MODEL\n");
+  std::string none = pork::process::contractSources({d + "/none.c"}, {});
+  EXPECT_EQ(none.find("unknown include"), std::string::npos) << none;
+  for (const char* f : {"value.h", "comment.c", "splice.c", "digraph.c", "trigraph.c", "literal.c", "none.c"})
+    llvm::sys::fs::remove(d + "/" + f);
+  llvm::sys::fs::remove(d);
+}
