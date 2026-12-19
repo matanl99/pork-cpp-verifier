@@ -3019,9 +3019,11 @@ property of a particular hash or growth policy (`bucket_count()` unchanged
 by an insert) is not proved.
 
 SLV-183  Range members of sequences and container adaptors  [allows]
-append_range(rg), prepend_range(rg) and assign_range(rg) of std::vector,
-std::deque, std::list and std::basic_string (prepend_range not on a
-vector), and push_range(rg) of std::stack, std::queue and
+append_range(rg), prepend_range(rg), assign_range(rg) and insert_range(pos,
+rg) of std::vector, std::deque, std::list and std::basic_string
+(prepend_range not on a vector; insert_range with pos a position of the
+container, giving the position of the first inserted element), and
+push_range(rg) of std::stack, std::queue and
 std::priority_queue, shall be translated when rg is a whole sequence, a
 std::array or a span, another object than the container
 ([sequence.reqmts]: rg shall not overlap it): append_range and push_range

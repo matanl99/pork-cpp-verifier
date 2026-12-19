@@ -236,7 +236,7 @@ std::expected<Translator::Iter, std::string> Translator::iterOf(const Expr* e) {
         iterSpec(mc->getArg(0)->getType()) != nullptr) {
       std::string member = memberName(*md);
       if (member == "erase" || member == "insert" || member == "erase_after" || member == "insert_after" ||
-          member == "emplace" || member == "emplace_after")
+          member == "emplace" || member == "emplace_after" || member == "insert_range")
         return seqEdit(*mc, *md, object);
     }
   }
@@ -379,6 +379,14 @@ std::expected<Translator::Iter, std::string> Translator::seqEdit(const CXXMember
     auto px = atPos(mc.getArg(0));
     if (!px) return std::unexpected(px.error());
     TRY(text, rangeInsert(o, *spec, seq, member, px->index, mc.getArg(1), nargs == 3 ? mc.getArg(2) : nullptr));
+    return Iter{object, text};
+  }
+  // SLV-183, [sequence.reqmts]: insert_range(pos, rg) inserts rg's
+  // elements before pos and gives the position of the first of them.
+  if (member == "insert_range" && nargs == 2) {
+    auto px = atPos(mc.getArg(0));
+    if (!px) return std::unexpected(px.error());
+    TRY(text, rangeInsert(o, *spec, seq, member, px->index, mc.getArg(1), nullptr));
     return Iter{object, text};
   }
   return fail(seq + "::" + member + " with these arguments (not translated yet)");
@@ -2471,7 +2479,7 @@ std::optional<Text> Translator::iteratorCall(const CallExpr& c) {
                                                         iterSpec(c.getType()) != nullptr) {
     std::string member = memberName(*mc->getMethodDecl());
     if (member == "erase" || member == "insert" || member == "erase_after" || member == "insert_after" ||
-        member == "emplace" || member == "emplace_after") {
+        member == "emplace" || member == "emplace_after" || member == "insert_range") {
       auto it = iterOf(&c);
       if (!it) return Text(std::unexpected(it.error()));
       return Text(it->index);
