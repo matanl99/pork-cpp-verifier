@@ -2544,3 +2544,17 @@ the name of a function of the program, taking the element type by value or
 const&. Other views, a chain of views, a lambda that captures by copy in the
 view itself and a loop variable of another type than transform's result are
 not translated yet.
+
+SLV-167  iota, binary_search and sort with less or greater
+Over the same ranges as SLV-95, std::iota(first, last, value) shall assign
+value to each element and then increment it ([numeric.iota]), also after
+the last element, so an overflow of that increment is a finding; value is
+an integer of at least int's size or a floating-point number, converted
+to the element type as in SLV-71. std::binary_search(first, last, value)
+with arithmetic elements and value shall check its precondition (`[first,
+last) is partitioned with respect to value`: the elements with `e < value`
+come first, and those with `!(value < e)` before those with `value < e`,
+[alg.binary.search]) and is true when an element is equivalent to value.
+std::sort(first, last, comp) with comp a std::less or std::greater object
+(of the element type or transparent) is std::sort in that order, with the
+same check for NaN. Other comparators are not translated yet.

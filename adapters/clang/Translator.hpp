@@ -614,6 +614,7 @@ class Translator {
   std::expected<Iter, std::string> copyFromArray(const Expr& a, const Expr* dFirst);
   std::optional<std::expected<Iter, std::string>> transformLoop(const CallExpr& c);
   std::optional<Text> forEachCall(const CallExpr& c);
+  std::optional<bool> orderObject(const Expr* e) const;
   static bool policyFirst(const CallExpr& c);
   bool resultUnused(const Expr& e);
   std::optional<Text> algoCall(const CallExpr& c);

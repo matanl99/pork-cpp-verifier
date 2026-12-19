@@ -872,6 +872,17 @@ std::optional<Text> Translator::forEachCall(const CallExpr& c) {
 
 // std::fill, std::reverse, std::sort (operator<), std::ranges::sort(c),
 // std::accumulate(first, last, init).
+// SLV-167: `std::less<>{}`, `std::greater<int>()` and the like: true for
+// std::greater, false for std::less, nothing for another comparator.
+std::optional<bool> Translator::orderObject(const Expr* e) const {
+  const CXXRecordDecl* rd = e->getType().getNonReferenceType()->getAsCXXRecordDecl();
+  if (rd == nullptr || !sm_.isInSystemHeader(rd->getLocation())) return std::nullopt;
+  std::string q = rd->getQualifiedNameAsString();
+  if (q == "std::greater") return true;
+  if (q == "std::less") return false;
+  return std::nullopt;
+}
+
 std::optional<Text> Translator::algoCall(const CallExpr& c) {
   const FunctionDecl* fd = c.getDirectCallee();
   if (fd == nullptr) return std::nullopt;
@@ -879,6 +890,7 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
   const Expr* first = nullptr;
   const Expr* last = nullptr;
   const Expr* whole = nullptr;  // ranges::sort(c)
+  std::optional<bool> greater;  // sort's comparator: std::greater (true) or std::less
   if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(&c)) {
     if (oc->getOperator() != OO_Call || n != "std::ranges::__sort_fn::operator()") return std::nullopt;
     n = "std::ranges::sort";
@@ -887,8 +899,15 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
     if (c.getNumArgs() < 2 || !defaults || sequenceSpec(c.getArg(1)->getType()) == nullptr || !stablePath(c.getArg(1)))
       return Text(fail(n + " with these arguments (not translated yet)"));
     whole = c.getArg(1);
-  } else if (n == "std::fill" || n == "std::reverse" || n == "std::sort" || n == "std::accumulate") {
+  } else if (n == "std::fill" || n == "std::reverse" || n == "std::sort" || n == "std::accumulate" ||
+             n == "std::iota" || n == "std::binary_search") {
     unsigned want = n == "std::reverse" || n == "std::sort" ? 2 : 3;
+    // SLV-167: sort with std::less or std::greater as its comparator.
+    if (n == "std::sort" && c.getNumArgs() == 3) {
+      greater = orderObject(c.getArg(2));
+      if (!greater) return Text(fail(n + " with a comparator other than std::less or std::greater (not translated yet)"));
+      want = 3;
+    }
     if (c.getNumArgs() != want) return Text(fail(n + " with these arguments (not translated yet)"));
     first = c.getArg(0);
     last = c.getArg(1);
@@ -948,6 +967,45 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
     return Text("({ " + head + rct + " " + t + " = " + init + "; for (unsigned long " + i + " = " + r.f + "; " +
                 inRange(r, i) + "; ++" + i + ") " + t + " = " + sum + "; " + t + "; })");
   }
+  // SLV-167: iota assigns value and then increments it, for each element
+  // ([numeric.iota]): the last increment happens too.
+  if (n == "std::iota") {
+    const Expr* value = c.getArg(2);
+    QualType vt = value->getType().getNonReferenceType().getUnqualifiedType().getCanonicalType();
+    bool wide = vt->isRealFloatingType() ||
+                (vt->isIntegerType() && !vt->isBooleanType() && !vt->isEnumeralType() &&
+                 ctx_.getTypeSize(vt) >= ctx_.getTypeSize(ctx_.IntTy) && !vt->isAnyCharacterType());
+    if (!wide) return Text(fail(n + " with a value of this type (not translated yet)"));
+    TRY(vct, cType(vt));
+    TRY(v, expr(value));
+    TRY(conv, convertedValue(vt, elementOf(r), t));
+    return Text("({ " + head + vct + " " + t + " = " + v + "; for (unsigned long " + i + " = " + r.f + "; " +
+                inRange(r, i) + "; ++" + i + ") { " + r.o + r.data + "[" + i + "] = " + conv + "; " + t + " = " + t +
+                " + 1; } })");
+  }
+  // SLV-167: binary_search checks that the range is partitioned with
+  // respect to `e < value` and `!(value < e)` ([alg.binary.search]) and
+  // then tells whether an element is equivalent to value.
+  if (n == "std::binary_search") {
+    const Expr* value = c.getArg(2);
+    QualType vt = value->getType().getNonReferenceType().getUnqualifiedType().getCanonicalType();
+    QualType et = elementOf(r).getCanonicalType();
+    if (!vt->isArithmeticType() || !et->isArithmeticType() || vt->isEnumeralType() || et->isEnumeralType())
+      return Text(fail(n + " over non-arithmetic elements or value (not translated yet)"));
+    TRY(vct, cType(vt));
+    TRY(v, expr(value));
+    std::string e = r.o + r.data + "[" + i + "]";
+    std::string below = "pork_ab" + k, above = "pork_aa" + k, found = "pork_ar" + k;
+    return Text("({ " + head + vct + " " + t + " = " + v + "; _Bool " + below + " = 1, " + above + " = 0, " + found +
+                " = 0; for (unsigned long " + i + " = " + r.f + "; " + inRange(r, i) + "; ++" + i +
+                ") { __CPROVER_assert(!(" + e + " < " + t + ") || " + below + ", " +
+                quoted("precondition of '" + n + "': [first, last) is partitioned with respect to value") +
+                "); __CPROVER_assert((" + t + " < " + e + ") || !" + above + ", " +
+                quoted("precondition of '" + n + "': [first, last) is partitioned with respect to value") +
+                "); if (!(" + e + " < " + t + ")) " + below + " = 0; if (" + t + " < " + e + ") " + above +
+                " = 1; if (!(" + e + " < " + t + ") && !(" + t + " < " + e + ")) " + found + " = 1; } " + found +
+                "; })");
+  }
   if (n == "std::reverse")
     return Text("({ " + head + "for (unsigned long " + i + " = 0; " + i + " < (" + r.l + " - " + r.f + ") / 2 && " +
                 r.l + " <= " + sizeOf(r) + rangeLimit(r, i) + "; ++" + i + ") { " + r.et + " " + t +
@@ -962,7 +1020,10 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
           quoted("precondition of '" + n + "': operator< is a strict weak ordering (no NaN)") + "); ";
   return Text("({ " + head + nan + "for (unsigned long " + i + " = " + r.f + " + 1; " + inRange(r, i) + "; ++" + i +
               ") { " + r.et + " " + t + " = " + r.o + r.data + "[" + i + "]; unsigned long " + j + " = " + i +
-              "; while (" + j + " > " + r.f + " && " + t + " < " + r.o + r.data + "[" + j + " - 1]) { " + r.o +
+              "; while (" + j + " > " + r.f + " && " +
+              (greater.value_or(false) ? r.o + r.data + "[" + j + " - 1] < " + t
+                                       : t + " < " + r.o + r.data + "[" + j + " - 1]") +
+              ") { " + r.o +
               r.data + "[" + j + "] = " + r.o + r.data + "[" + j + " - 1]; " + j + " = " + j + " - 1; } " + r.o + r.data + "[" +
               j + "] = " + t + "; } })");
 }
