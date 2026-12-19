@@ -5109,8 +5109,13 @@ methods it may call through a dispatching call, directly or through what
 it calls (STN-52). The receipt names the library file by its SHA-256 and
 the version of pork that wrote it. A program analysed with the receipt
 (`--receipt=FILE`) shall read it only if the library file next to it has
-that SHA-256 and pork has that version; otherwise the analysis fails with
-the reason (exit 2). A call of a function without a definition in the
+that SHA-256 and pork has that version, and each public header the
+receipt names (`--receipt-header=FILE`, by its path relative to the
+receipt and its SHA-256) is there unchanged: the program compiles against
+the headers, and a changed one may declare what the receipt does not
+describe. Otherwise the analysis fails with the reason (exit 2). Each
+assumption keeps the class it belongs to, so the caller's short form names
+the class (`std::vector`) as with the library's sources. A call of a function without a definition in the
 analysed sources that the receipt names shall then:
 - if the receipt gives it Stone or better, or trusted, be accepted, the
   caller's verdict carrying `receipt LIB` and the function's assumptions
@@ -5118,6 +5123,13 @@ analysed sources that the receipt names shall then:
 - otherwise be a reason, also when a trust line names it (`calls
   'geo::remember', which the receipt of libgeo.a gives not-stone (uses
   variable 'geo::kept' with static storage) (STN-228)`);
+- be a reason if the receipt's entry assumes what this run does not trust:
+  a trusted function or class, `type X` or `fields C` that neither the
+  built-in std trust (unless --no-std-trust) nor a trust file here covers
+  (`calls 'tally::sum_to', whose receipt from libtally.a assumes
+  'std::array::operator[]', which is not trusted here (STN-228)`); a
+  receipt does not widen the trust of the run. Other assumptions (I/O,
+  bounds, a dispatch, another receipt) carry over as they are;
 - be a reason if an override in the analysed sources of a virtual method
   the receipt names for it is not Stone (`calls 'geo::forward_keep' of
   libgeo.a, which may call 'Log::put', not stone (STN-228)`); the

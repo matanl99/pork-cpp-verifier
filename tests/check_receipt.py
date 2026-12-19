@@ -18,7 +18,12 @@ header. It checks
     a function that dereferences it is rejected with that reason,
   - the flow of a function in the receipt (BRZ-2, BRZ-7): split_sum's
     initialisations of what split overwrites have no effect,
+  - the assumptions keep their class: the short form of drain_other names
+    std::vector, not its members,
+  - a receipt does not widen the trust of the run: with --no-std-trust,
+    a call of a function whose receipt assumes std::array is not Stone,
   - that without the receipt the calls have no definition,
+  - that a changed header (--receipt-header) is an error (exit 2),
   - that a changed library file, a missing one and a receipt of another
     version of pork are errors (exit 2).
 """
@@ -65,17 +70,21 @@ def main():
         lib.write_bytes(b"!<arch>\nstand-in for the library file\n")
         receipt = d / "libtally.receipt"
 
-        p, _ = run(pork, [f"--receipt-out={receipt}", f"--receipt-library={lib}"], ["tally.cpp"], d)
+        p, _ = run(pork, [f"--receipt-out={receipt}", f"--receipt-library={lib}", f"--receipt-header={d / 'tally.hpp'}"],
+                   ["tally.cpp"], d)
         check(p.returncode == 0 and receipt.exists(), f"--receipt-out: exit {p.returncode}: {p.stderr}")
         text = receipt.read_text() if receipt.exists() else ""
         check(text.startswith("pork-receipt 1\npork "), "receipt: no header")
         check(re.search(r"^library libtally\.a sha256 [0-9a-f]{64}$", text, re.M) is not None, "receipt: no library line")
+        check(re.search(r"^header tally\.hpp sha256 [0-9a-f]{64}$", text, re.M) is not None, "receipt: no header line")
+        check(re.search(r"^  assuming std::array::operator\[\]\tstd::array$", text, re.M) is not None,
+              "receipt: an assumption without its class")
         entries = {}
         for block in re.split(r"^function ", text, flags=re.M)[1:]:
             name = re.search(r"^  name (.*)$", block, re.M).group(1)
             entries[name] = block
         check(set(entries) == {"tally::add", "tally::drain", "tally::send_first", "tally::remember", "tally::first_of",
-                               "tally::split", "tally::read_at", "tally::Box::Box", "tally::Box::first"},
+                               "tally::split", "tally::read_at", "tally::Box::Box", "tally::Box::first", "tally::sum_to"},
               f"receipt: functions {sorted(entries)}")
         for name, level in [("tally::add", "stone"), ("tally::drain", "stone"), ("tally::send_first", "stone"),
                             ("tally::remember", "not-stone")]:
@@ -103,6 +112,9 @@ def main():
                "(uses variable 'tally::kept' with static storage) (STN-228)")
         expect(v, "send_counted", "stone: assuming dispatch tally::Sink::put, receipt libtally.a")
         expect(v, "box_then_clear", "stone: assuming receipt libtally.a")
+        expect(v, "sum_to_ten", "stone: assuming receipt libtally.a, std::array")
+        check("std::vector::" not in v.get("drain_other", "") and "std::vector" in v.get("drain_other", ""),
+              f"drain_other: the short form names members: {v.get('drain_other')!r}")
         expect(v, "read_null", "not-stone: loans: passes nullptr, which may be null, to 'tally::read_at', which dereferences it")
         check("warning: the initialisation of 'hi' has no effect" in p.stderr,
               f"split_sum: no warning from the flow of tally::split: {p.stderr}")
@@ -111,8 +123,20 @@ def main():
         expect(v, "send_global",
                "not-stone: calls 'tally::send_first' of libtally.a, which may call 'Global::put', not stone (STN-228)")
 
+        p, v = run(pork, [f"--receipt={receipt}", "--no-std-trust"], ["app.cpp"], d)
+        expect(v, "sum_to_ten", "not-stone: calls 'tally::sum_to', whose receipt from libtally.a assumes "
+               "'std::array::operator[]', which is not trusted here (STN-228)")
+        expect(v, "sum_pair", "stone: assuming receipt libtally.a")
+
         p, v = run(pork, [], ["app.cpp"], d)
         expect(v, "sum_pair", "not-stone: calls 'tally::add' with no definition in the analysed sources")
+
+        header = (d / "tally.hpp").read_text()
+        (d / "tally.hpp").write_text(header + "// changed\n")
+        p, v = run(pork, [f"--receipt={receipt}"], ["app.cpp"], d)
+        check(p.returncode == 2 and "has changed since the receipt was written" in p.stderr and not v,
+              f"changed header: exit {p.returncode}: {p.stderr}")
+        (d / "tally.hpp").write_text(header)
 
         lib.write_bytes(b"!<arch>\nanother build\n")
         p, v = run(pork, [f"--receipt={receipt}"], ["app.cpp"], d)

@@ -16,6 +16,7 @@ int remember(const int& x);
 int first_of(int a, int b);
 void split(int x, int& hi, int& lo);
 int read_at(const int* p);
+int sum_to(int n);
 
 // Keeps a reference to the vector itself, not to its elements.
 struct Box {

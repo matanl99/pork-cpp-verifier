@@ -11,6 +11,18 @@ namespace {
 
 using Kind = Verdict::Kind;
 
+// STN-228: is an assumption of a receipt's entry trusted by this run? A
+// trusted function or class (a bare name), `type X` and `fields C` are
+// looked up in the trust list; other kinds (I/O, bounds, a nested receipt,
+// a dispatch, facts of the platform) carry over as they are.
+bool trustedHere(std::string_view a, const TrustList& trust) {
+  if (a.starts_with("type ")) return TrustList::matches(trust.types, std::string(a.substr(5)));
+  if (a.starts_with("fields ")) return trust.assumesFields(std::string(a.substr(7)));
+  if (assumptionKind(a) == AssumptionKind::trusted && a.find(' ') == std::string_view::npos)
+    return trust.trustsFunction(std::string(a)) || TrustList::matches(trust.types, std::string(a));
+  return true;
+}
+
 bool isTrustedWithoutDefinition(const Callee& c, const TrustList& trust) {
   return c.trusted || trust.trustsFunction(c.qualifiedName) || (!c.alias.empty() && trust.trustsFunction(c.alias));
 }
@@ -244,6 +256,14 @@ std::vector<CalleeProblem> problemsOf(const FactsMap& facts, const TrustList& tr
       return {{"calls '" + callee.name + "', which the receipt of " + library + " gives " + received->level +
                    (received->reason.empty() ? std::string() : " (" + received->reason + ")") + " (STN-228)",
                ""}};
+    // A receipt does not widen the trust of the run: what the library's
+    // verdict trusts (a std function or type, a trust file's line) shall be
+    // trusted here too (--no-std-trust, another trust file).
+    for (const std::string& a : received->assumptions)
+      if (std::string_view t = assumptionText(a); !trustedHere(t, trust))
+        return {{"calls '" + callee.name + "', whose receipt from " + library + " assumes '" + std::string(t) +
+                     "', which is not trusted here (STN-228)",
+                 ""}};
     for (const std::string& d : received->dispatches)
       for (const std::string& target : dispatchTargets(impl, std::string(kDispatchPrefix) + d))
         if (v.at(target).kind == Kind::notStone)

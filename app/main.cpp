@@ -213,6 +213,11 @@ llvm::cl::opt<std::string> receiptOut(
     llvm::cl::desc("Write the receipt of the exported functions, for the programs that link --receipt-library "
                    "(STN-228); the report does not change"),
     llvm::cl::cat(category));
+llvm::cl::list<std::string> receiptHeaders(
+    "receipt-header", llvm::cl::value_desc("file"),
+    llvm::cl::desc("A public header of the --receipt-library, by its SHA-256: a program that reads the receipt "
+                   "checks the header has not changed (STN-228; repeatable)"),
+    llvm::cl::cat(category));
 llvm::cl::opt<std::string> receiptLibrary(
     "receipt-library", llvm::cl::value_desc("file"),
     llvm::cl::desc("The library file (libx.a, libx.so) the receipt of --receipt-out is for, by its SHA-256"),
@@ -255,9 +260,38 @@ std::expected<pork::Receipts, std::string> loadReceipts() {
       return std::unexpected("--receipt=" + file + ": " + std::string(lib) +
                              " is not the library the receipt was written for (its SHA-256 differs): write the receipt "
                              "again when the library is built");
+    // the library's headers, the client compiles against them (STN-228)
+    for (const auto& [name, hash] : r->headers) {
+      llvm::SmallString<256> header(name);
+      if (llvm::sys::path::is_relative(name)) {
+        header = llvm::sys::path::parent_path(file);
+        llvm::sys::path::append(header, name);
+      }
+      std::optional<std::string> h = sha256Of(std::string(header));
+      if (!h)
+        return std::unexpected("--receipt=" + file + ": the header " + std::string(header) + " it names is missing");
+      if (*h != hash)
+        return std::unexpected("--receipt=" + file + ": the header " + std::string(header) +
+                               " has changed since the receipt was written (its SHA-256 differs): write the receipt "
+                               "again");
+    }
     out.all.push_back(std::move(*r));
   }
   return out;
+}
+
+// --receipt-header: a header's path as the receipt names it, relative to
+// the receipt's directory when it lies under it, else absolute.
+std::string receiptHeaderName(const std::string& header) {
+  llvm::SmallString<256> abs(header), dir(llvm::sys::path::parent_path(receiptOut.getValue()));
+  llvm::sys::fs::make_absolute(abs);
+  llvm::sys::fs::make_absolute(dir);
+  llvm::sys::path::remove_dots(abs, true);
+  llvm::sys::path::remove_dots(dir, true);
+  llvm::StringRef a(abs), d(dir);
+  if (a.starts_with(d) && a.size() > d.size() && llvm::sys::path::is_separator(a[d.size()]))
+    return a.substr(d.size() + 1).str();
+  return a.str();
 }
 
 // --receipt-out: written after the analysis, as --reasons-out.
@@ -587,7 +621,15 @@ int main(int argc, const char** argv) {
       llvm::errs() << fatal << "--receipt-library=" << receiptLibrary << ": cannot read the file\n";
       return pork::analysisFailed;
     }
-    receiptOutData = pork::ReceiptOut{PORK_VERSION, std::string(llvm::sys::path::filename(receiptLibrary)), *sha, ""};
+    receiptOutData = pork::ReceiptOut{PORK_VERSION, std::string(llvm::sys::path::filename(receiptLibrary)), *sha, {}, ""};
+    for (const std::string& header : receiptHeaders) {
+      std::optional<std::string> h = sha256Of(header);
+      if (!h) {
+        llvm::errs() << fatal << "--receipt-header=" << header << ": cannot read the file\n";
+        return pork::analysisFailed;
+      }
+      receiptOutData->headers.emplace_back(receiptHeaderName(header), *h);
+    }
   }
   pork::ReceiptOut* receiptPtr = receiptOutData ? &*receiptOutData : nullptr;
   if (!assumeFields.empty()) {

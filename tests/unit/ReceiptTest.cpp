@@ -1,4 +1,5 @@
 #include "Classify.hpp"
+#include "Assumptions.hpp"
 #include "Receipt.hpp"
 
 #include <gtest/gtest.h>
@@ -84,9 +85,18 @@ TEST(Receipt, RejectsWhatItDoesNotKnow) {
 
 TEST(Receipt, StoneFunctionIsAcceptedWithTheReceiptAsAssumption) {
   Receipts receipts{{parsed()}};
-  Verdict v = run({caller("a", "lib_ok")}, receipts).at("usr:a");
+  TrustList trust;
+  trust.types.insert("std::vector");
+  Verdict v = run({caller("a", "lib_ok")}, receipts, trust).at("usr:a");
   EXPECT_EQ(v.kind, Verdict::Kind::stone);
   EXPECT_EQ(v.assumptions, (std::set<std::string>{"receipt libx.a", "type std::vector"}));
+}
+
+TEST(Receipt, DoesNotWidenTheTrustOfTheRun) {
+  Receipts receipts{{parsed()}};
+  Verdict v = run({caller("a", "lib_ok")}, receipts).at("usr:a");
+  EXPECT_EQ(v, Verdict::notStone("calls 'lib_ok', whose receipt from libx.a assumes 'type std::vector', which is not "
+                                 "trusted here (STN-228)"));
 }
 
 TEST(Receipt, NotStoneFunctionIsAReasonEvenWhenTrusted) {
@@ -136,7 +146,7 @@ TEST(Receipt, WritesTheExportedFunctions) {
   v["usr:ok"] = Verdict::stone();
   v["usr:ok"].assumptions = {"std::abs"};
   v["usr:inner"] = Verdict::stone();
-  std::string text = pork::writeReceipt(facts, v, {}, Receipts{}, "1.0", "liba.a", "ab", [](const FunctionFacts&) { return true; });
+  std::string text = pork::writeReceipt(facts, v, {}, Receipts{}, "1.0", "liba.a", "ab", {}, [](const FunctionFacts&) { return true; });
   EXPECT_EQ(text,
             "pork-receipt 1\npork 1.0\nlibrary liba.a sha256 ab\n"
             "function usr:ok\n  name ok\n  signature int (int)\n  level stone\n  assuming std::abs\n");
@@ -163,7 +173,7 @@ TEST(Receipt, CarriesTheFlow) {
   flow.mayThrow = true;
   std::map<std::string, pork::FlowSummary> flows{{"usr:split", flow}};
   std::string text =
-      pork::writeReceipt(facts, v, flows, Receipts{}, "1.0", "liba.a", "ab", [](const FunctionFacts&) { return true; });
+      pork::writeReceipt(facts, v, flows, Receipts{}, "1.0", "liba.a", "ab", {}, [](const FunctionFacts&) { return true; });
   auto back = pork::parseReceipt(text);
   ASSERT_TRUE(back.has_value()) << back.error();
   ASSERT_TRUE(back->entries.at("usr:split").flow.has_value());
@@ -187,13 +197,33 @@ TEST(Receipt, CarriesTheLoanSummaryAsWritten) {
   facts.emplace(f.usr, f);
   std::map<std::string, Verdict> v{{"usr:keep", Verdict::stone()}};
   std::string text =
-      pork::writeReceipt(facts, v, {}, Receipts{}, "1.0", "liba.a", "ab", [](const FunctionFacts&) { return true; });
+      pork::writeReceipt(facts, v, {}, Receipts{}, "1.0", "liba.a", "ab", {}, [](const FunctionFacts&) { return true; });
   auto back = pork::parseReceipt(text);
   ASSERT_TRUE(back.has_value()) << back.error();
   EXPECT_EQ(back->entries.at("usr:keep").loans, f.loanSummary);
   Receipts receipts{{*back}};
   EXPECT_EQ(receipts.loanSummaries().at("usr:keep"), *f.loanSummary);
   facts.at("usr:keep").loanSummary = "two\nlines";
-  text = pork::writeReceipt(facts, v, {}, Receipts{}, "1.0", "liba.a", "ab", [](const FunctionFacts&) { return true; });
+  text = pork::writeReceipt(facts, v, {}, Receipts{}, "1.0", "liba.a", "ab", {}, [](const FunctionFacts&) { return true; });
   EXPECT_EQ(text.find("  loans"), std::string::npos);
+}
+
+TEST(Receipt, KeepsHeadersAndTheClassOfAnAssumption) {
+  FactsMap facts;
+  FunctionFacts f = caller("count", "std::abs");
+  f.exported = true;
+  f.signature = "int (int)";
+  facts.emplace(f.usr, f);
+  Verdict stone = Verdict::stone();
+  stone.assumptions.insert(pork::withGroup("std::vector::size", "std::vector"));
+  std::map<std::string, Verdict> v{{"usr:count", stone}};
+  std::string text = pork::writeReceipt(facts, v, {}, Receipts{}, "1.0", "liba.a", "ab",
+                                        {{"include/a.hpp", "cd"}}, [](const FunctionFacts&) { return true; });
+  EXPECT_NE(text.find("\nheader include/a.hpp sha256 cd\n"), std::string::npos) << text;
+  EXPECT_NE(text.find("  assuming std::vector::size\tstd::vector\n"), std::string::npos) << text;
+  auto back = pork::parseReceipt(text);
+  ASSERT_TRUE(back.has_value()) << back.error();
+  ASSERT_EQ(back->headers.size(), 1u);
+  EXPECT_EQ(back->headers[0], (std::pair<std::string, std::string>{"include/a.hpp", "cd"}));
+  EXPECT_EQ(back->entries.at("usr:count").assumptions, stone.assumptions);
 }

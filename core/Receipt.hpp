@@ -43,7 +43,9 @@ namespace pork {
 //     flow-effect<TAB>port
 //
 // `level` is silver, bronze, stone, trusted or not-stone, as in the report;
-// `reason` only for not-stone. `assuming` lines are the verdict's
+// `reason` only for not-stone. An `assuming` line may end in a tab and the
+// class the assumption belongs to (`std::vector::clear<TAB>std::vector`),
+// for the short form. `assuming` lines are the verdict's
 // assumptions in their full form. `dispatch` names a virtual method the
 // function may call through a dispatching call, directly or through what
 // it calls (STN-52): the program that links the library may define
@@ -80,6 +82,9 @@ struct Receipt {
   std::string porkVersion;
   std::string library;  // the library file's name, without a directory: "libgeo.a"
   std::string sha256;   // of the library file, lower case hex
+  // the library's public headers: path (relative to the receipt's
+  // directory, or absolute) and SHA-256, as --receipt-header gave them
+  std::vector<std::pair<std::string, std::string>> headers;
   std::map<std::string, ReceiptEntry> entries;  // by usr
 };
 
@@ -122,6 +127,7 @@ struct ReceiptOut {
   std::string porkVersion;
   std::string library;
   std::string sha256;
+  std::vector<std::pair<std::string, std::string>> headers;  // as in Receipt
   std::string text;
 };
 
@@ -133,6 +139,7 @@ std::expected<Receipt, std::string> parseReceipt(std::string_view text);
 std::string writeReceipt(const FactsMap& facts, const std::map<std::string, Verdict>& verdicts,
                          const std::map<std::string, FlowSummary>& flows, const Receipts& read,
                          const std::string& porkVersion, const std::string& library, const std::string& sha256,
+                         const std::vector<std::pair<std::string, std::string>>& headers,
                          const std::function<bool(const FunctionFacts&)>& include);
 
 }  // namespace pork

@@ -1,6 +1,8 @@
 // The library: add, drain and send_first are Stone, remember is not.
 #include "tally.hpp"
 
+#include <array>
+
 namespace tally {
 
 int add(int a, int b) { return a / 2 + b / 2; }
@@ -28,6 +30,12 @@ void split(int x, int& hi, int& lo) {
 }
 
 int read_at(const int* p) { return *p; }
+
+// Uses std inside only: a program that does not trust std cannot rely on it.
+int sum_to(int n) {
+  std::array<int, 4> parts{1, 2, 3, 4};
+  return n > 0 && n < 100 ? n + parts[0] : parts[1];
+}
 
 Box::Box(const std::vector<int>& x) : v(x) {}
 int Box::first() const { return v.empty() ? 0 : v[0]; }

@@ -339,6 +339,11 @@ When the program is analysed:
   receipt carries the loan summary of each function (what it changes, what
   it keeps, what its result borrows, what it requires), so the check is as
   precise as with the library's sources.
+- A receipt does not widen what the program trusts: a library function
+  whose verdict assumes something the program's run does not trust (a std
+  function with `--no-std-trust`, a line of a trust file the program does
+  not use) is a reason: `calls 'tally::sum_to', whose receipt from
+  libtally.a assumes 'std::array::operator[]', which is not trusted here`.
 - The receipt carries each function's derived flow, so Bronze judges a
   caller as it would with the library's sources: `PORK_DEPENDS` and
   statements without effect (`int hi = 0;` before a call that always
@@ -346,8 +351,11 @@ When the program is analysed:
 
 The receipt is tied to one build of the library: the SHA-256 of the library
 file in the receipt shall match the file next to it, and the receipt shall
-be written by the same version of Pork. Otherwise the analysis stops with
-an error (exit 2) that says to write the receipt again.
+be written by the same version of Pork. The library's public headers can
+be tied to it too (`--receipt-header=include/geo.hpp`, repeatable): the
+receipt names each by its path relative to the receipt and its SHA-256,
+and a header that has changed since is an error as well. Otherwise the
+analysis stops with an error (exit 2) that says to write the receipt again.
 
 Silver needs a C contract for each function of the library a proof calls
 (`--contracts`), as for a trusted function; the receipt does not carry the

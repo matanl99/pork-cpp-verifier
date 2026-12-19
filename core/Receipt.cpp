@@ -2,6 +2,7 @@
 
 #include "Assumptions.hpp"
 
+#include <algorithm>
 #include <sstream>
 
 namespace pork {
@@ -65,6 +66,7 @@ std::string_view trim(std::string_view s) {
 std::string writeReceipt(const FactsMap& facts, const std::map<std::string, Verdict>& verdicts,
                          const std::map<std::string, FlowSummary>& flows, const Receipts& read,
                          const std::string& porkVersion, const std::string& library, const std::string& sha256,
+                         const std::vector<std::pair<std::string, std::string>>& headers,
                          const std::function<bool(const FunctionFacts&)>& include) {
   std::map<std::string, std::vector<std::string>> overriders;
   for (const auto& [usr, f] : facts)
@@ -73,6 +75,7 @@ std::string writeReceipt(const FactsMap& facts, const std::map<std::string, Verd
   os << kReceiptFormat << "\n";
   os << "pork " << porkVersion << "\n";
   os << "library " << library << " sha256 " << sha256 << "\n";
+  for (const auto& [name, hash] : headers) os << "header " << name << " sha256 " << hash << "\n";
   for (const auto& [usr, f] : facts) {
     if (!f.exported || !include(f)) continue;
     const Verdict& v = verdicts.at(usr);
@@ -85,7 +88,14 @@ std::string writeReceipt(const FactsMap& facts, const std::map<std::string, Verd
       os << "  reason " << v.reason << "\n";
       continue;
     }
-    for (const std::string& a : fullAssumptions(v.assumptions)) os << "  assuming " << a << "\n";
+    // Each assumption with the class it belongs to after a tab (its group,
+    // kGroupMark in the verdict), so the client's short form names the
+    // class as with the library's sources (`std::vector`).
+    for (const std::string& a : v.assumptions) {
+      std::string line = a;
+      std::replace(line.begin(), line.end(), kGroupMark, '\t');
+      os << "  assuming " << line << "\n";
+    }
     for (const std::string& d : dispatchesOf(facts, read, overriders, usr)) os << "  dispatch " << d << "\n";
     for (const std::string& r : f.requirements) os << "  requires " << r << "\n";
     // a summary on one line (its tokens carry their lengths, so a USR may
@@ -158,6 +168,10 @@ std::expected<Receipt, std::string> parseReceipt(std::string_view text) {
         if (at == std::string::npos) return bad("expected 'library <file> sha256 <hex>'");
         r.library = value.substr(0, at);
         r.sha256 = value.substr(at + 8);
+      } else if (key == "header") {
+        std::size_t at = value.rfind(" sha256 ");
+        if (at == std::string::npos) return bad("expected 'header <file> sha256 <hex>'");
+        r.headers.emplace_back(value.substr(0, at), value.substr(at + 8));
       } else if (key == "function") {
         if (value.empty()) return bad("a function without its usr");
         auto [it, fresh] = r.entries.try_emplace(value);
@@ -173,7 +187,11 @@ std::expected<Receipt, std::string> parseReceipt(std::string_view text) {
     else if (key == "signature") e->signature = value;
     else if (key == "level") e->level = value;
     else if (key == "reason") e->reason = value;
-    else if (key == "assuming") e->assumptions.insert(value);
+    else if (key == "assuming") {
+      std::string a(value);
+      std::replace(a.begin(), a.end(), '\t', kGroupMark);
+      e->assumptions.insert(std::move(a));
+    }
     else if (key == "dispatch") e->dispatches.insert(value);
     else if (key == "requires") e->requirements.push_back(value);
     else if (key == "loans") {
