@@ -160,6 +160,7 @@ function(pork_analyse target)
   add_custom_target(${target}_pork
     COMMAND "${CMAKE_COMMAND}" "-DPORK=${PORK_EXECUTABLE}" "-DOUTPUT=${PA_OUTPUT}" "-DARGS=${joined}"
             -P "${run}"
+    DEPENDS "$<TARGET_GENEX_EVAL:${target},$<TARGET_PROPERTY:${target},PORK_LINKED_STAMPS>>"
     COMMENT "pork: ${target} -> ${PA_OUTPUT}"
     VERBATIM)
   set_target_properties(${target} PROPERTIES PORK_RUN_TARGET ${target}_pork)
@@ -360,9 +361,20 @@ function(_pork_finish)
       get_target_property(r ${l} PORK_RECEIPT)
       list(APPEND receipts "$<$<OR:${any}>:--receipt=${r}>")
       get_target_property(s ${l} PORK_RECEIPT_STAMP)
-      list(APPEND stamps "${s}")
       get_target_property(w ${l} PORK_RECEIPT_TARGET)
-      list(APPEND writers ${w})
+      # Waits for the receipt (and so builds the library) only in the
+      # configurations where the link holds: with Ninja by the stamp file,
+      # which builds what it needs; another generator needs the target
+      # dependency, which holds in every configuration.
+      if("1" IN_LIST conds)
+        list(APPEND stamps "${s}")
+        list(APPEND writers ${w})
+      else()
+        list(APPEND stamps "$<$<OR:${any}>:${s}>")
+        if(NOT CMAKE_GENERATOR MATCHES "Ninja")
+          list(APPEND writers ${w})
+        endif()
+      endif()
     endforeach()
     list(JOIN receipts "|" joined)
     set_target_properties(${t} PROPERTIES PORK_LINKED_RECEIPTS "${joined}" PORK_LINKED_STAMPS "${stamps}")
@@ -371,6 +383,11 @@ function(_pork_finish)
     set_target_properties(${t} PROPERTIES PORK_SOURCES "${joined}")
     # after the receipts it reads are written (and so the libraries built)
     get_target_property(own ${t} PORK_RECEIPT_TARGET)
+    # a library left out of ALL leaves its receipt out too
+    get_target_property(excluded ${t} EXCLUDE_FROM_ALL)
+    if(own AND excluded)
+      set_target_properties(${own} PROPERTIES EXCLUDE_FROM_ALL TRUE)
+    endif()
     get_target_property(run ${t} PORK_RUN_TARGET)
     foreach(w IN ITEMS ${own} ${run})
       if(w AND writers)

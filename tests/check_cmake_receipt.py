@@ -26,8 +26,8 @@ Small generated projects check further forms:
   - a change of a header in HEADERS writes the receipt again,
   - a library that links another with a receipt is analysed with it, in
     whatever order pork_receipt is called,
-  - a link in a generator expression gives the receipt in the
-    configurations where it holds,
+  - a link in a generator expression gives the receipt, and builds the
+    library, only in the configurations where it holds,
   - a source added after pork_analyse, and one given by INTERFACE_SOURCES
     of a linked target, are analysed,
   - two libraries with receipts that link each other: no cycle in the
@@ -176,8 +176,9 @@ def chain_case(d, pork, cmake_dir):
 
 def genex_case(d, pork, cmake_dir):
     # A link in a generator expression: the receipt goes with the link, in
-    # the configurations where it holds, and the build waits for it.
-    top = ("include(Pork)\nadd_library(leaf STATIC lib.cpp)\npork_receipt(leaf HEADERS api.hpp)\n"
+    # the configurations where it holds, and the build waits for it there
+    # only: a library left out of ALL is not built where it is not linked.
+    top = ("include(Pork)\nadd_library(leaf STATIC EXCLUDE_FROM_ALL lib.cpp)\npork_receipt(leaf HEADERS api.hpp)\n"
            "add_executable(app main.cpp)\ntarget_link_libraries(app PRIVATE $<$<CONFIG:Debug>:leaf>)\n"
            "pork_analyse(app)\n")
     for build_type, receipt in (("Debug", True), ("Release", False)):
@@ -185,6 +186,9 @@ def genex_case(d, pork, cmake_dir):
         root, run = small(d, name, LEAF, top, pork, cmake_dir, build_type)
         p = run("app_pork")
         check(p.returncode == 0, f"{name}: build app_pork: {p.stdout}{p.stderr}")
+        check((root / "b" / "libleaf.a").exists() == receipt, f"{name}: libleaf.a built: {not receipt}")
+        p = sh(["ninja", "-C", "b", "-t", "query", "all"], root)
+        check(p.returncode == 0 and "leaf_receipt" not in p.stdout, f"{name}: leaf_receipt in all: {p.stdout}")
         v = verdict(report_of(root, name), "client") or ""
         if receipt:
             check(v.startswith("stone") and "receipt libleaf.a" in v, f"{name}: client: {v!r}")
