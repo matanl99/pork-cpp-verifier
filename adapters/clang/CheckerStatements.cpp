@@ -1596,6 +1596,13 @@ Reason Checker::refReturnSource(const Expr* e) const {
       }
       return std::nullopt;
     }
+    // STN-10: `return id(x);`, `return pick(x, y);` with a function of the
+    // program that returns `const T&`: its result is a path into *this of
+    // nothing and into its reference parameters, as its own returns were
+    // checked. Which argument it borrows, and whether that outlives the
+    // call, is decided by the loan model (`pick(x, y)` with y local is
+    // rejected there, naming y).
+    if (returnsConstRefOfProgram(*call->getDirectCallee())) return std::nullopt;
   }
   std::optional<Path> p = pathOf(e);
   if (!p) return std::string("returns a reference that is not a field of *this or a const& parameter");

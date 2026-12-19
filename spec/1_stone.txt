@@ -609,6 +609,17 @@ argument. A call of such a const method without reference or pointer
 parameters (not trusted, not std) may be returned in turn, as a path into the
 object it was called on (`return at_index(i);`). Bound to a local reference it
 is still a loan of the object (STN-62).
+A call of a function of the program, defined in the unit, that is not a
+member function of an object, returns `const T&` and has no pointer
+parameter may be returned in turn (`return id(x);`, `return pick(x, y);`,
+also through recursion): by this rule its result is a path into one of its
+reference arguments. Which one, and whether it outlives the call, is decided
+by the loan model (STN-62), which names it: `return pick(x, y);` where pick
+returns its first parameter is allowed with y a local, and rejected when it
+returns y (`returns a loan of 'y', which does not outlive the function`), as
+is a temporary or a by-value parameter as that argument. A call of a std or
+trusted function (`std::min`), of a lambda, or of a function only declared
+here is not such a source.
 A function that is not a member function of an object (a free or static
 function) may also return `T&` (not const) to a value type, under the same
 conditions on every return; each branch of `c ? a : b` may call a function

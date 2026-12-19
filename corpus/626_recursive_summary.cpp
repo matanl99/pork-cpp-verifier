@@ -84,9 +84,17 @@ struct Holder {
 };
 
 // A reference returned through the recursion borrows both arguments.
-// rules: STN-62
-// expect: not-stone: returns a reference that is not a field of *this or a const& parameter
+// rules: STN-62, STN-10
+// expect: stone
 const int& pick(const int& a, const int& b, int d) {
   if (d <= 0) return a;
   return pick(b, a, d - 1);
+}
+
+// The second argument comes back through the recursion: a local there is found.
+// rules: STN-62, STN-10
+// expect: not-stone: loans: returns a loan of 'b', which does not outlive the function
+const int& pick_local(const int& a) {
+  int b = 0;
+  return pick(a, b, 3);
 }

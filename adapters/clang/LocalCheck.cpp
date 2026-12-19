@@ -612,6 +612,23 @@ bool returnsConstRefIntoThis(const FunctionDecl& fd) {
          !hasAnnotation(fd, "pork::trusted");
 }
 
+// STN-10: a function of the program, defined here, that is not a member
+// function of an object and returns `const T&`, with no pointer parameter.
+// Its own returns are paths into its reference parameters (checked by this
+// rule), so `return f(...)` borrows one of the arguments; the loan model
+// decides which, and whether it outlives the caller.
+bool returnsConstRefOfProgram(const FunctionDecl& fd) {
+  if (isInstanceMethod(fd) || fd.getASTContext().getSourceManager().isInSystemHeader(fd.getLocation()) ||
+      hasAnnotation(fd, "pork::trusted") || !fd.isDefined())
+    return false;
+  const auto* ref = fd.getReturnType()->getAs<LValueReferenceType>();
+  if (ref == nullptr || !ref->getPointeeType().isConstQualified() || ref->getPointeeType().isVolatileQualified())
+    return false;
+  for (const ParmVarDecl* p : fd.parameters())
+    if (p->getType()->isPointerType()) return false;
+  return true;
+}
+
 bool returnsThisChecked(const FunctionDecl& fd) {
   return returnsThis(fd) && !fd.getASTContext().getSourceManager().isInSystemHeader(fd.getLocation()) &&
          !hasAnnotation(fd, "pork::trusted");

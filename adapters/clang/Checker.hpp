@@ -85,6 +85,7 @@ bool returnsMemberRefChecked(const FunctionDecl& fd);
 std::optional<unsigned> returnsParamRefChecked(const FunctionDecl& fd);
 std::vector<unsigned> returnsParamsRefChecked(const FunctionDecl& fd);
 bool returnsConstRefIntoThis(const FunctionDecl& fd);
+bool returnsConstRefOfProgram(const FunctionDecl& fd);
 bool returnsThisChecked(const FunctionDecl& fd);
 const Expr* stripNoOp(const Expr* e);
 const CallExpr* asyncWaitedOn(const Expr* call);
