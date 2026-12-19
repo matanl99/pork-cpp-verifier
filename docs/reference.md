@@ -297,6 +297,58 @@ of grouping members by class.
   Function entries apply only to functions **without a definition** in the
   analysed sources. A function with a definition is analysed anyway.
 - **`PORK_TRUSTED`** on a function of your own (see above).
+- **A receipt** of a library that Pork analysed (see below), instead of
+  trusting the library's functions.
+
+### Receipts: libraries analysed by Pork
+
+A program that links a library, here `libgeo.a`, often has only the
+library's headers. Instead of trusting the library's functions in a trust
+file, the library can come with a **receipt**: what Pork found for each of
+its exported functions when the library was built.
+
+```sh
+# building the library: after libgeo.a is made
+pork --receipt-out=build/libgeo.receipt --receipt-library=build/libgeo.a src/geo.cpp
+# analysing the program that links it
+pork --receipt=build/libgeo.receipt app/main.cpp
+```
+
+The receipt is a text file next to the library file. For each function with
+external linkage whose body is in the library (not inline, not a template
+instance) it gives the full name, the type, the level (`silver`, `bronze`,
+`stone`, `trusted` or `not-stone`, with the reason), the verdict's
+assumptions, and the virtual methods the function may call through a
+dispatching call (`dispatch`). The format is described in `core/Receipt.hpp`.
+
+When the program is analysed:
+
+- A call of a function the receipt gives Stone or better is accepted, and
+  the caller's verdict carries `receipt libgeo.a` and the library's own
+  assumptions (`std::vector`, `dispatch geo::Sink::put`).
+- A call of a function the receipt gives `not-stone` is a reason, with the
+  library's reason: `calls 'geo::remember', which the receipt of libgeo.a
+  gives not-stone (uses variable 'geo::kept' with static storage)`. A
+  trust line does not change that.
+- The library's verdict of a function that dispatches assumed that every
+  override is Stone. Every override in the program is checked against it:
+  `calls 'geo::forward_keep' of libgeo.a, which may call 'Log::put', not
+  stone`.
+- The call itself is checked as any call of a function in another unit:
+  arguments that may be the same object, a null pointer, a loan.
+
+The receipt is tied to one build of the library: the SHA-256 of the library
+file in the receipt shall match the file next to it, and the receipt shall
+be written by the same version of Pork. Otherwise the analysis stops with
+an error (exit 2) that says to write the receipt again.
+
+Silver needs a C contract for each function of the library a proof calls
+(`--contracts`), as for a trusted function; the receipt does not carry the
+library's contracts yet.
+
+A receipt says what the library does when its callers keep the rules at the
+call. The library cannot know that its callers are checked; a program that
+calls it without Pork, or from code that is not Stone, has no such promise.
 
 Trusting something is a decision. `std::hypot`, for example, may set
 `errno`, a global, and is pure only under `-fno-math-errno`. Stone does not

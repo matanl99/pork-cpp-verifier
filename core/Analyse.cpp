@@ -2,6 +2,7 @@
 
 #include "Classify.hpp"
 #include "Reasons.hpp"
+#include "Receipt.hpp"
 #include "Silver.hpp"
 
 #include <algorithm>
@@ -29,7 +30,7 @@ bool underAny(const std::string& file, const std::string& path, const std::vecto
 
 int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProver* prover,
             unsigned jobs, const std::vector<std::string>& only, OracleMode oracle, bool showFlow, bool warnings,
-            const std::vector<std::string>& silverFunctions, std::string* reasonsJson) {
+            const std::vector<std::string>& silverFunctions, std::string* reasonsJson, ReceiptOut* receipt) {
   auto facts = source.collect();
   if (!facts) {
     report.error(facts.error());
@@ -151,6 +152,13 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
           std::ranges::none_of(v.flowOracle, [](const std::string& o) { return o.starts_with("ok"); }))
         v.flowOracle.push_back("the flow requirements rest on a flow the oracle did not check");
     }
+  }
+
+  // STN-228: the receipt, with the final verdicts (after Bronze and Silver).
+  if (receipt != nullptr) {
+    static const Receipts none;
+    receipt->text = writeReceipt(*facts, verdict, trust.receipts != nullptr ? *trust.receipts : none,
+                                 receipt->porkVersion, receipt->library, receipt->sha256, inScope);
   }
 
   std::vector<const FunctionFacts*> order;

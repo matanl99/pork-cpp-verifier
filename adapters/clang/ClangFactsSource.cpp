@@ -998,6 +998,21 @@ class Visitor : public DynamicRecursiveASTVisitor {
       f.record = spec != nullptr ? spec->getSpecializedTemplate()->getQualifiedNameAsString()
                                  : rd->getQualifiedNameAsString();
     }
+    // STN-228: callable from another unit, with this body.
+    f.exported = [&] {
+      if (!fd->isExternallyVisible() || fd->isInlined() || fd->isConstexpr()) return false;
+      if (fd->isTemplateInstantiation() && fd->getTemplateSpecializationKind() != TSK_ExplicitInstantiationDefinition)
+        return false;
+      const auto* md = dyn_cast<CXXMethodDecl>(fd);
+      return md == nullptr || (!md->getParent()->isLambda() && !md->getParent()->isLocalClass());
+    }();
+    if (f.exported) {
+      PrintingPolicy pp = ctx_.getPrintingPolicy();
+      pp.FullyQualifiedName = true;
+      pp.SuppressScope = false;
+      pp.PrintAsCanonical = true;
+      f.signature = fd->getType().getAsString(pp);
+    }
     f.required = hasAnnotation(*fd, "pork::stone");
     f.trusted = hasAnnotation(*fd, "pork::trusted");
     f.isConsteval = fd->isConsteval();

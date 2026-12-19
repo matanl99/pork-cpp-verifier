@@ -22,6 +22,7 @@
 #include "ClangFactsSource.hpp"
 #include "Help.hpp"
 #include "TextReport.hpp"
+#include "Receipt.hpp"
 #include "TrustFile.hpp"
 
 #include <clang/Basic/Version.h>
@@ -31,9 +32,13 @@
 #include <llvm/Support/CommandLine.h>
 #include <llvm/Support/FileSystem.h>
 #include <llvm/Support/Path.h>
+#include <llvm/Support/MemoryBuffer.h>
+#include <llvm/Support/SHA256.h>
 #include <llvm/Support/raw_ostream.h>
 
 #include <algorithm>
+#include <array>
+#include <expected>
 #include <cstdlib>
 #include <string_view>
 #include <iostream>
@@ -197,6 +202,80 @@ llvm::cl::opt<std::string> reasonsOut(
     llvm::cl::desc("Write every reason why each function is not Stone, one JSON object per line, to this file "
                    "(docs/reasons.md); the report and the verdicts do not change"),
     llvm::cl::cat(category));
+
+llvm::cl::list<std::string> receiptFiles(
+    "receipt", llvm::cl::value_desc("file"),
+    llvm::cl::desc("Read a library's receipt (written with --receipt-out): a call of a function it names gets the "
+                   "verdict it gives; the library file next to it shall match its SHA-256 (STN-228; repeatable)"),
+    llvm::cl::cat(category));
+llvm::cl::opt<std::string> receiptOut(
+    "receipt-out", llvm::cl::value_desc("file"),
+    llvm::cl::desc("Write the receipt of the exported functions, for the programs that link --receipt-library "
+                   "(STN-228); the report does not change"),
+    llvm::cl::cat(category));
+llvm::cl::opt<std::string> receiptLibrary(
+    "receipt-library", llvm::cl::value_desc("file"),
+    llvm::cl::desc("The library file (libx.a, libx.so) the receipt of --receipt-out is for, by its SHA-256"),
+    llvm::cl::cat(category));
+
+// STN-228: the SHA-256 of a file, in lower case hex.
+std::optional<std::string> sha256Of(const std::string& path) {
+  auto buffer = llvm::MemoryBuffer::getFile(path, /*IsText=*/false, /*RequiresNullTerminator=*/false);
+  if (!buffer) return std::nullopt;
+  llvm::SHA256 sha;
+  sha.update(llvm::arrayRefFromStringRef((*buffer)->getBuffer()));
+  std::array<uint8_t, 32> digest = sha.final();
+  static const char* hex = "0123456789abcdef";
+  std::string out;
+  for (uint8_t b : digest) {
+    out += hex[b >> 4];
+    out += hex[b & 15];
+  }
+  return out;
+}
+
+// --receipt: each receipt, checked against the library file next to it.
+std::expected<pork::Receipts, std::string> loadReceipts() {
+  pork::Receipts out;
+  for (const std::string& file : receiptFiles) {
+    auto buffer = llvm::MemoryBuffer::getFile(file, /*IsText=*/true);
+    if (!buffer) return std::unexpected("--receipt=" + file + ": cannot read the file");
+    auto r = pork::parseReceipt((*buffer)->getBuffer());
+    if (!r) return std::unexpected("--receipt=" + file + ": " + r.error());
+    if (r->porkVersion != PORK_VERSION)
+      return std::unexpected("--receipt=" + file + ": written by pork " + r->porkVersion + ", not " + PORK_VERSION +
+                             ": write it again with this version");
+    llvm::SmallString<256> lib(llvm::sys::path::parent_path(file));
+    llvm::sys::path::append(lib, r->library);
+    std::optional<std::string> sha = sha256Of(std::string(lib));
+    if (!sha)
+      return std::unexpected("--receipt=" + file + ": the library " + std::string(lib) +
+                             " it is for is not next to it");
+    if (*sha != r->sha256)
+      return std::unexpected("--receipt=" + file + ": " + std::string(lib) +
+                             " is not the library the receipt was written for (its SHA-256 differs): write the receipt "
+                             "again when the library is built");
+    out.all.push_back(std::move(*r));
+  }
+  return out;
+}
+
+// --receipt-out: written after the analysis, as --reasons-out.
+int writeReceiptFile(int rc, const pork::ReceiptOut* receipt) {
+  if (receipt == nullptr || rc == pork::analysisFailed) return rc;
+  std::error_code ec;
+  llvm::raw_fd_ostream file(receiptOut, ec);
+  if (!ec) {
+    file << receipt->text;
+    file.close();
+    ec = file.error();
+  }
+  if (ec) {
+    llvm::errs() << "error: --receipt-out=" << receiptOut << ": " << ec.message() << "\n";
+    return pork::analysisFailed;
+  }
+  return rc;
+}
 
 // --reasons-out: the file is written after the analysis; a failure is an
 // analysis error (exit 2), as for any other output pork cannot write.
@@ -484,6 +563,30 @@ int main(int argc, const char** argv) {
     }
     pork::mergeTrustList(trust, *loaded);
   }
+  pork::Receipts receipts;
+  if (!receiptFiles.empty()) {
+    auto loaded = loadReceipts();
+    if (!loaded) {
+      llvm::errs() << fatal << loaded.error() << '\n';
+      return pork::analysisFailed;
+    }
+    receipts = std::move(*loaded);
+    trust.receipts = &receipts;
+  }
+  std::optional<pork::ReceiptOut> receiptOutData;
+  if (!receiptOut.empty()) {
+    if (receiptLibrary.empty()) {
+      llvm::errs() << fatal << "--receipt-out needs --receipt-library: the library file the receipt is for\n";
+      return pork::analysisFailed;
+    }
+    std::optional<std::string> sha = sha256Of(receiptLibrary);
+    if (!sha) {
+      llvm::errs() << fatal << "--receipt-library=" << receiptLibrary << ": cannot read the file\n";
+      return pork::analysisFailed;
+    }
+    receiptOutData = pork::ReceiptOut{PORK_VERSION, std::string(llvm::sys::path::filename(receiptLibrary)), *sha, ""};
+  }
+  pork::ReceiptOut* receiptPtr = receiptOutData ? &*receiptOutData : nullptr;
   if (!assumeFields.empty()) {
     if (assumeFields != "all") {
       llvm::errs() << fatal << "--assume-fields: expected 'all'\n";
@@ -561,9 +664,9 @@ int main(int argc, const char** argv) {
   if (!silverOpt) {
     std::string json;
     int rc = pork::analyse(source, trust, report, nullptr, 1, only, pork::OracleMode::off, flowOpt, !noWarnings, {},
-                           reasonsOut.empty() ? nullptr : &json);
+                           reasonsOut.empty() ? nullptr : &json, receiptPtr);
     report.finish();
-    return writeReasons(rc, json);
+    return writeReceiptFile(writeReasons(rc, json), receiptPtr);
   }
 
   std::vector<std::string> contracts{PORK_CONTRACTS_DIR "/std.c"};
@@ -725,10 +828,10 @@ int main(int argc, const char** argv) {
   if (noSilverCache || !keepC.empty()) {  // --keep-c: programmen ska faktiskt skrivas
     std::string json;
     int rc = pork::analyse(source, trust, report, &prover, jobs, only, oracleMode(), flowOpt, !noWarnings,
-                           silverFunctions, reasonsOut.empty() ? nullptr : &json);
+                           silverFunctions, reasonsOut.empty() ? nullptr : &json, receiptPtr);
     evaSummary();
     report.finish();
-    return writeReasons(rc, json);
+    return writeReceiptFile(writeReasons(rc, json), receiptPtr);
   }
 
   std::string dir = silverCache;
@@ -744,11 +847,11 @@ int main(int argc, const char** argv) {
   pork::CachingProver cached(prover, {dir, silverSlow});
   std::string json;
   int rc = pork::analyse(source, trust, report, &cached, jobs, only, oracleMode(), flowOpt, !noWarnings,
-                         silverFunctions, reasonsOut.empty() ? nullptr : &json);
+                         silverFunctions, reasonsOut.empty() ? nullptr : &json, receiptPtr);
   evaSummary();
   if (cached.hits() + cached.misses() > 0)
     llvm::errs() << "pork: silver: " << cached.hits() << " of " << cached.hits() + cached.misses()
                  << " from cache (" << dir << ")\n";
   report.finish();  // SLV-89: raden om funktionerna utan svar står sist
-  return writeReasons(rc, json);
+  return writeReceiptFile(writeReasons(rc, json), receiptPtr);
 }

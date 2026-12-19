@@ -7,6 +7,8 @@
 
 namespace pork {
 
+struct ReceiptOut;  // Receipt.hpp
+
 // Exit-koder, som grep/diff: 0 = inga fynd, 1 = fynd, 2 = verktyget kunde inte köra.
 enum ExitCode : int {
   ok = 0,
@@ -31,7 +33,8 @@ enum class OracleMode { off, on, selfTest };
 int analyse(IFactsSource& source, const TrustList& trust, IReport& report,
             IProver* prover = nullptr, unsigned jobs = 1, const std::vector<std::string>& only = {},
             OracleMode oracle = OracleMode::off, bool showFlow = false, bool warnings = true,
-            const std::vector<std::string>& silverFunctions = {}, std::string* reasonsJson = nullptr);
+            const std::vector<std::string>& silverFunctions = {}, std::string* reasonsJson = nullptr,
+            ReceiptOut* receipt = nullptr);
 
 // Namnet utan mallargument: "Box<int>::get" -> "Box::get". Operatorerna <,
 // <<, <= och <=> står kvar.

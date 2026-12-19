@@ -1,6 +1,7 @@
 #include "Classify.hpp"
 
 #include "Assumptions.hpp"
+#include "Receipt.hpp"
 
 #include <algorithm>
 
@@ -232,16 +233,36 @@ std::vector<CalleeProblem> problemsOf(const FactsMap& facts, const TrustList& tr
                    "', the program's own std::error_category (STN-174)",
                ""}};
   auto it = v.find(calleeUsr);
+  // STN-228: a function a receipt names has the verdict the receipt gives
+  // it, also over a trust line; the overrides here of what it may dispatch
+  // to shall be Stone.
+  std::string library;
+  const ReceiptEntry* received =
+      it == v.end() && trust.receipts != nullptr ? trust.receipts->find(calleeUsr, &library) : nullptr;
+  if (received != nullptr) {
+    if (!received->stoneOrBetter() && received->level != "trusted")
+      return {{"calls '" + callee.name + "', which the receipt of " + library + " gives " + received->level +
+                   (received->reason.empty() ? std::string() : " (" + received->reason + ")") + " (STN-228)",
+               ""}};
+    for (const std::string& d : received->dispatches)
+      for (const std::string& target : dispatchTargets(impl, std::string(kDispatchPrefix) + d))
+        if (v.at(target).kind == Kind::notStone)
+          out.push_back({"calls '" + callee.name + "' of " + library + ", which may call '" + facts.at(target).name +
+                             "', not stone (STN-228)",
+                         target});
+    if (!out.empty()) return out;
+  }
+  const bool covered = received != nullptr || isTrustedWithoutDefinition(callee, trust);
   // STN-128: döljs projektkod för analysen (PORK_ANALYSIS) kan en
   // deklaration i projektet ha en definition som pork inte ser.
-  if (it == v.end() && !hiddenCode.empty() && callee.inProject && !callee.trusted &&
+  if (it == v.end() && received == nullptr && !hiddenCode.empty() && callee.inProject && !callee.trusted &&
       isTrustedWithoutDefinition(callee, trust))
     return {{"calls '" + callee.name + "', declared in the project, while code is hidden from the analysis with "
              "PORK_ANALYSIS (" + hiddenCode.front() + "); the trust file does not cover it then",
              ""}};
-  if (it == v.end() && !isTrustedWithoutDefinition(callee, trust) && threadName(callee.qualifiedName))
+  if (it == v.end() && !covered && threadName(callee.qualifiedName))
     return {{threadsNotSupported, ""}};
-  if (it == v.end() && !isTrustedWithoutDefinition(callee, trust))
+  if (it == v.end() && !covered)
     return {{"calls '" + callee.name + "' with no definition in the analysed sources" +
                  (callee.qualifiedName.empty() ? std::string()
                                                : " (trust it with '" +
@@ -420,7 +441,22 @@ void collectAssumptions(const FactsMap& facts, const TrustList& trust, const Imp
           else found.insert(t.assumptions.begin(), t.assumptions.end());
         }
         auto it = v.find(calleeUsr);
-        if (it == v.end())
+        std::string library;
+        const ReceiptEntry* received =
+            it == v.end() && trust.receipts != nullptr ? trust.receipts->find(calleeUsr, &library) : nullptr;
+        if (received != nullptr) {
+          // STN-228: the receipt, what the library's verdict assumes, and
+          // what the overrides here that it may dispatch to assume.
+          found.insert(receiptAssumption(library));
+          if (received->level == "trusted") found.insert(received->name);
+          found.insert(received->assumptions.begin(), received->assumptions.end());
+          for (const std::string& d : received->dispatches)
+            for (const std::string& target : dispatchTargets(impl, std::string(kDispatchPrefix) + d)) {
+              const Verdict& t = v.at(target);
+              if (t.kind == Kind::trusted) found.insert(facts.at(target).name);
+              else found.insert(t.assumptions.begin(), t.assumptions.end());
+            }
+        } else if (it == v.end())
           // betrodd utan definition: namnet som betros (STN-152: med "arguments")
           found.insert(argumentsOnly(callee, trust) ? "arguments " + callee.qualifiedName
                                                     : withGroup(callee.qualifiedName, callee.group));

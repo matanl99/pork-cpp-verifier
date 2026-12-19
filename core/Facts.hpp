@@ -362,6 +362,13 @@ struct FunctionFacts {
   // (en inline-funktion i en header) ska ha samma definition i varje TU.
   unsigned definitionHash = 0;
   std::string name;  // kvalificerat namn med templateargument, för utskrift
+  // STN-228: a function another unit may call without seeing its body: it
+  // has external linkage and its body runs from this definition (not inline,
+  // constexpr, a lambda, a member of a local class, or an instance of a
+  // template other than an explicit instantiation definition). Such a
+  // function goes into the receipt (--receipt-out) with its type.
+  bool exported = false;
+  std::string signature;  // the function's type as clang prints it: "int (std::vector<int> &, const int &)"
   std::string file;  // visningsläget, som clang skriver det (kan vara relativt)
   // The class the function is a member of, qualified, a class template
   // without its arguments ("ns::Stack"); empty for a free function and a
@@ -592,8 +599,14 @@ struct StrayRequirement {
 // `names` kan innehålla jokertecken: "std::optional::*" betror alla medlemmar.
 // `types` är klasstemplates vars instanser är värdetyper när alla typargument
 // är det ("std::optional").
+struct Receipts;  // Receipt.hpp
+
 struct TrustList {
   std::set<std::string> names;
+  // STN-228: the receipts the run reads (--receipt): a function without a
+  // definition that one of them names gets the verdict the receipt gives it,
+  // before the trust lines (nullptr: none).
+  const Receipts* receipts = nullptr;
   std::set<std::string> types;
   // STN-152: `arguments f`: f är betrodd och skriver bara genom sina argument,
   // som en std-funktion (STN-109). Också i `names`.

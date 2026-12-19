@@ -1,0 +1,122 @@
+#!/usr/bin/env python3
+"""Receipts (STN-228, docs/reference.md#receipts).
+
+    check_receipt.py <pork> <dir with tally.hpp, tally.cpp, app.cpp, app_global.cpp>
+
+The library tally.cpp is analysed with --receipt-out for a library file (a
+stand-in: any bytes; the receipt names it by its SHA-256), and the programs
+app.cpp and app_global.cpp are analysed with --receipt, seeing only the
+header. It checks
+  - the receipt's levels, assumptions and dispatch lines,
+  - the verdicts of the programs: a call of a Stone function of the library
+    is Stone with the assumption `receipt libtally.a`; one of a function the
+    receipt gives not-stone is not; an override of Sink::put that is not
+    Stone makes the call of send_first not-stone; the loan check at the call
+    stays (drain of an element of the vector it clears),
+  - that without the receipt the calls have no definition,
+  - that a changed library file, a missing one and a receipt of another
+    version of pork are errors (exit 2).
+"""
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+LINE = re.compile(r"^.*?:\d+:\d+: (.+?): ((?:stone|not-stone|trusted|bronze|silver)\b.*)$")
+failures = []
+
+
+def check(cond, what):
+    if not cond:
+        failures.append(what)
+
+
+def run(pork, args, files, cwd):
+    p = subprocess.run([pork, "--hints=no", "--color=never", *args, *files, "--", "-std=c++23", "-I", str(cwd)],
+                       capture_output=True, text=True, cwd=cwd)
+    verdicts = {}
+    for line in p.stdout.splitlines():
+        m = LINE.match(line)
+        if m:
+            verdicts[m.group(1)] = m.group(2)
+    return p, verdicts
+
+
+def expect(verdicts, name, start, contains=""):
+    v = verdicts.get(name)
+    check(v is not None and v.startswith(start) and contains in v,
+          f"{name}: expected '{start}' with '{contains}', got {v!r}")
+
+
+def main():
+    pork, src = str(Path(sys.argv[1]).resolve()), Path(sys.argv[2])
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+        for f in ["tally.hpp", "tally.cpp", "app.cpp", "app_global.cpp"]:
+            shutil.copy(src / f, d / f)
+        lib = d / "libtally.a"
+        lib.write_bytes(b"!<arch>\nstand-in for the library file\n")
+        receipt = d / "libtally.receipt"
+
+        p, _ = run(pork, [f"--receipt-out={receipt}", f"--receipt-library={lib}"], ["tally.cpp"], d)
+        check(p.returncode == 0 and receipt.exists(), f"--receipt-out: exit {p.returncode}: {p.stderr}")
+        text = receipt.read_text() if receipt.exists() else ""
+        check(text.startswith("pork-receipt 1\npork "), "receipt: no header")
+        check(re.search(r"^library libtally\.a sha256 [0-9a-f]{64}$", text, re.M) is not None, "receipt: no library line")
+        entries = {}
+        for block in re.split(r"^function ", text, flags=re.M)[1:]:
+            name = re.search(r"^  name (.*)$", block, re.M).group(1)
+            entries[name] = block
+        check(set(entries) == {"tally::add", "tally::drain", "tally::send_first", "tally::remember"},
+              f"receipt: functions {sorted(entries)}")
+        for name, level in [("tally::add", "stone"), ("tally::drain", "stone"), ("tally::send_first", "stone"),
+                            ("tally::remember", "not-stone")]:
+            check(f"\n  level {level}\n" in entries.get(name, ""), f"receipt: {name} is not {level}")
+        check("  signature int (std::vector<int, std::allocator<int>> &, const int &)\n" in entries.get("tally::drain", ""),
+              "receipt: signature of tally::drain")
+        check("  assuming dispatch tally::Sink::put\n" in entries.get("tally::send_first", "")
+              and "\n  dispatch c:@N@tally@S@Sink@F@put#I#\n" in entries.get("tally::send_first", ""),
+              "receipt: send_first does not name its dispatch")
+        check("  reason uses variable 'tally::kept' with static storage\n" in entries.get("tally::remember", ""),
+              "receipt: reason of tally::remember")
+
+        p, v = run(pork, [f"--receipt={receipt}"], ["app.cpp"], d)
+        check(p.returncode == 0, f"app.cpp with the receipt: exit {p.returncode}: {p.stderr}")
+        expect(v, "sum_pair", "stone: assuming receipt libtally.a")
+        expect(v, "drain_other", "stone: assuming receipt libtally.a")
+        expect(v, "drain_own_element", "not-stone: loans: operands 'v' and 'v[*]' of the call to 'tally::drain'")
+        expect(v, "keep_it", "not-stone: calls 'tally::remember', which the receipt of libtally.a gives not-stone",
+               "(uses variable 'tally::kept' with static storage) (STN-228)")
+        expect(v, "send_counted", "stone: assuming dispatch tally::Sink::put, receipt libtally.a")
+
+        p, v = run(pork, [f"--receipt={receipt}"], ["app_global.cpp"], d)
+        expect(v, "send_global",
+               "not-stone: calls 'tally::send_first' of libtally.a, which may call 'Global::put', not stone (STN-228)")
+
+        p, v = run(pork, [], ["app.cpp"], d)
+        expect(v, "sum_pair", "not-stone: calls 'tally::add' with no definition in the analysed sources")
+
+        lib.write_bytes(b"!<arch>\nanother build\n")
+        p, v = run(pork, [f"--receipt={receipt}"], ["app.cpp"], d)
+        check(p.returncode == 2 and "its SHA-256 differs" in p.stderr and not v,
+              f"changed library: exit {p.returncode}: {p.stderr}")
+        lib.unlink()
+        p, v = run(pork, [f"--receipt={receipt}"], ["app.cpp"], d)
+        check(p.returncode == 2 and "is not next to it" in p.stderr, f"missing library: exit {p.returncode}: {p.stderr}")
+        old = d / "old" / "libtally.receipt"
+        old.parent.mkdir()
+        old.write_text(re.sub(r"^pork .*$", "pork 0.0.1", text, count=1, flags=re.M))
+        (d / "old" / "libtally.a").write_bytes(b"!<arch>\nstand-in for the library file\n")
+        p, v = run(pork, [f"--receipt={old}"], ["app.cpp"], d)
+        check(p.returncode == 2 and "written by pork 0.0.1" in p.stderr, f"old receipt: exit {p.returncode}: {p.stderr}")
+
+    for f in failures:
+        print("FAIL " + f)
+    print("receipt: " + ("FAIL" if failures else "PASS"))
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

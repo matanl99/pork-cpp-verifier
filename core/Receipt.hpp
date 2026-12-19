@@ -1,0 +1,101 @@
+#pragma once
+
+#include "Facts.hpp"
+
+#include <expected>
+#include <functional>
+#include <map>
+#include <set>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace pork {
+
+// STN-228: a receipt is what pork found for the exported functions of a
+// library (FunctionFacts::exported), written next to the library file when
+// the library is built (--receipt-out) and read when a program that links it
+// is analysed (--receipt). A call of a function without a definition in the
+// analysed sources that a receipt names gets the verdict the receipt gives
+// it, instead of needing a trust line: Stone or better is accepted, with the
+// receipt as an assumption; anything else is a reason. The receipt is tied
+// to the library file by its SHA-256, checked when it is read.
+//
+// The text, one line per fact, a function's facts indented under it:
+//
+//   pork-receipt 1
+//   pork 0.14.0
+//   library libgeo.a sha256 12c1...
+//   function c:@N@geo@F@forward_keep#&$@N@geo@S@Sink#&1$@N@std@S@vector>#I#$@N@std@S@allocator>#I#
+//     name geo::forward_keep
+//     signature int (geo::Sink &, const std::vector<int> &)
+//     level stone
+//     assuming dispatch geo::Sink::put
+//     assuming type std::vector
+//     dispatch c:@N@geo@S@Sink@F@put#I#
+//     requires non-null 'p'
+//     reason uses variable 'geo::kept' with static storage
+//
+// `level` is silver, bronze, stone, trusted or not-stone, as in the report;
+// `reason` only for not-stone. `assuming` lines are the verdict's
+// assumptions in their full form. `dispatch` names a virtual method the
+// function may call through a dispatching call, directly or through what
+// it calls (STN-52): the program that links the library may define
+// overrides of it, and each of them shall be Stone there.
+inline constexpr std::string_view kReceiptFormat = "pork-receipt 1";
+
+struct ReceiptEntry {
+  std::string usr;
+  std::string name;
+  std::string signature;
+  std::string level;
+  std::string reason;
+  std::set<std::string> assumptions;
+  std::set<std::string> dispatches;
+  std::vector<std::string> requirements;
+  bool stoneOrBetter() const { return level == "stone" || level == "bronze" || level == "silver"; }
+};
+
+struct Receipt {
+  std::string porkVersion;
+  std::string library;  // the library file's name, without a directory: "libgeo.a"
+  std::string sha256;   // of the library file, lower case hex
+  std::map<std::string, ReceiptEntry> entries;  // by usr
+};
+
+// The receipts a run reads, by the usr of each function they name. A
+// function named by two receipts takes the first.
+struct Receipts {
+  std::vector<Receipt> all;
+  const ReceiptEntry* find(const std::string& usr, std::string* library = nullptr) const {
+    for (const Receipt& r : all)
+      if (auto it = r.entries.find(usr); it != r.entries.end()) {
+        if (library != nullptr) *library = r.library;
+        return &it->second;
+      }
+    return nullptr;
+  }
+};
+
+// The assumption a verdict carries for a call that a receipt accepts.
+inline std::string receiptAssumption(const std::string& library) { return "receipt " + library; }
+
+// --receipt-out: what the receipt says about the library file; `text`
+// receives the receipt after the analysis.
+struct ReceiptOut {
+  std::string porkVersion;
+  std::string library;
+  std::string sha256;
+  std::string text;
+};
+
+// The text above; an error names the line.
+std::expected<Receipt, std::string> parseReceipt(std::string_view text);
+
+// The receipt of the exported functions among `facts` that `include` takes
+// (the run's --only), with their final verdicts.
+std::string writeReceipt(const FactsMap& facts, const std::map<std::string, Verdict>& verdicts,
+                         const Receipts& read, const std::string& porkVersion, const std::string& library,
+                         const std::string& sha256, const std::function<bool(const FunctionFacts&)>& include);
+
+}  // namespace pork

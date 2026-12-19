@@ -5097,6 +5097,34 @@ constant), an assert, and a join of paths that know different sizes forget
 it, and the push_back is then a change as any other (`changes 'a' while 'x'
 borrows 'a[*]'`).
 
+STN-228  Receipts of libraries  [test: receipt]
+A library built from analysed sources may come with a receipt
+(`--receipt-out=FILE --receipt-library=LIB`): for each function with
+external linkage whose body runs from its definition there (not inline,
+not constexpr, not a lambda or a member of a local class, not an instance
+of a template other than an explicit instantiation definition), its
+qualified name, its type, its level (silver, bronze, stone, trusted or
+not-stone, with the reason), the verdict's assumptions, and the virtual
+methods it may call through a dispatching call, directly or through what
+it calls (STN-52). The receipt names the library file by its SHA-256 and
+the version of pork that wrote it. A program analysed with the receipt
+(`--receipt=FILE`) shall read it only if the library file next to it has
+that SHA-256 and pork has that version; otherwise the analysis fails with
+the reason (exit 2). A call of a function without a definition in the
+analysed sources that the receipt names shall then:
+- if the receipt gives it Stone or better, or trusted, be accepted, the
+  caller's verdict carrying `receipt LIB` and the function's assumptions
+  (a trusted function also its name);
+- otherwise be a reason, also when a trust line names it (`calls
+  'geo::remember', which the receipt of libgeo.a gives not-stone (uses
+  variable 'geo::kept' with static storage) (STN-228)`);
+- be a reason if an override in the analysed sources of a virtual method
+  the receipt names for it is not Stone (`calls 'geo::forward_keep' of
+  libgeo.a, which may call 'Log::put', not stone (STN-228)`); the
+  overrides' assumptions join the caller's.
+The call is otherwise checked as a call of a function defined in another
+unit (STN-53, STN-62): its arguments, a null pointer, a loan.
+
 STN-229  Typed string literals  [allows]
 A wide, UTF-8, UTF-16 or UTF-32 string literal (`L"abc"`, `u8"å"`, `u"ab"`,
 `U"ab"`) is constant text in static storage with a closing '\0' of its

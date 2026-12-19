@@ -1,0 +1,146 @@
+#include "Classify.hpp"
+#include "Receipt.hpp"
+
+#include <gtest/gtest.h>
+
+using pork::Callee;
+using pork::FactsMap;
+using pork::FunctionFacts;
+using pork::Receipt;
+using pork::Receipts;
+using pork::TrustList;
+using pork::Verdict;
+
+namespace {
+
+constexpr const char* kText =
+    "pork-receipt 1\n"
+    "pork 9.9.9\n"
+    "library libx.a sha256 00ff\n"
+    "function usr:lib_ok\n"
+    "  name x::ok\n"
+    "  signature int (int)\n"
+    "  level stone\n"
+    "  assuming type std::vector\n"
+    "function usr:lib_bad\n"
+    "  name x::bad\n"
+    "  signature int ()\n"
+    "  level not-stone\n"
+    "  reason uses variable 'g' with static storage\n"
+    "function usr:lib_send\n"
+    "  name x::send\n"
+    "  signature void (x::Sink &)\n"
+    "  level stone\n"
+    "  assuming dispatch x::Sink::put\n"
+    "  dispatch usr:put\n";
+
+Receipt parsed() {
+  auto r = pork::parseReceipt(kText);
+  EXPECT_TRUE(r.has_value()) << (r ? "" : r.error());
+  return r ? *r : Receipt{};
+}
+
+FunctionFacts caller(const std::string& name, const std::string& callee) {
+  FunctionFacts f;
+  f.usr = "usr:" + name;
+  f.name = name;
+  f.callees.emplace("usr:" + callee, Callee{callee, callee, false});
+  return f;
+}
+
+std::map<std::string, Verdict> run(std::initializer_list<FunctionFacts> fs, const Receipts& receipts,
+                                   TrustList trust = {}) {
+  FactsMap facts;
+  for (const auto& f : fs) facts.emplace(f.usr, f);
+  trust.receipts = &receipts;
+  return classify(facts, trust);
+}
+
+}  // namespace
+
+TEST(Receipt, ParsesTheFunctions) {
+  Receipt r = parsed();
+  EXPECT_EQ(r.porkVersion, "9.9.9");
+  EXPECT_EQ(r.library, "libx.a");
+  EXPECT_EQ(r.sha256, "00ff");
+  ASSERT_EQ(r.entries.size(), 3u);
+  EXPECT_EQ(r.entries.at("usr:lib_ok").name, "x::ok");
+  EXPECT_EQ(r.entries.at("usr:lib_ok").assumptions, std::set<std::string>{"type std::vector"});
+  EXPECT_EQ(r.entries.at("usr:lib_bad").reason, "uses variable 'g' with static storage");
+  EXPECT_EQ(r.entries.at("usr:lib_send").dispatches, std::set<std::string>{"usr:put"});
+}
+
+TEST(Receipt, RejectsWhatItDoesNotKnow) {
+  EXPECT_FALSE(pork::parseReceipt("").has_value());
+  EXPECT_FALSE(pork::parseReceipt("pork-receipt 2\n").has_value());
+  EXPECT_FALSE(pork::parseReceipt("pork-receipt 1\npork 1\n").has_value());  // no library line
+  EXPECT_FALSE(pork::parseReceipt("pork-receipt 1\nlibrary a.a sha256 00\nfunction u\n  name f\n  level maybe\n")
+                   .has_value());
+  EXPECT_FALSE(pork::parseReceipt("pork-receipt 1\nlibrary a.a sha256 00\n  level stone\n").has_value());
+  EXPECT_FALSE(
+      pork::parseReceipt("pork-receipt 1\nlibrary a.a sha256 00\nfunction u\n  name f\n  level stone\n  colour red\n")
+          .has_value());
+}
+
+TEST(Receipt, StoneFunctionIsAcceptedWithTheReceiptAsAssumption) {
+  Receipts receipts{{parsed()}};
+  Verdict v = run({caller("a", "lib_ok")}, receipts).at("usr:a");
+  EXPECT_EQ(v.kind, Verdict::Kind::stone);
+  EXPECT_EQ(v.assumptions, (std::set<std::string>{"receipt libx.a", "type std::vector"}));
+}
+
+TEST(Receipt, NotStoneFunctionIsAReasonEvenWhenTrusted) {
+  Receipts receipts{{parsed()}};
+  TrustList trust;
+  trust.names.insert("x::*");
+  trust.names.insert("lib_bad");
+  Verdict v = run({caller("a", "lib_bad")}, receipts, trust).at("usr:a");
+  EXPECT_EQ(v, Verdict::notStone("calls 'lib_bad', which the receipt of libx.a gives not-stone (uses variable 'g' "
+                                 "with static storage) (STN-228)"));
+}
+
+TEST(Receipt, OverrideThatIsNotStoneRejectsTheCall) {
+  Receipts receipts{{parsed()}};
+  FunctionFacts impl;
+  impl.usr = "usr:Log::put";
+  impl.name = "Log::put";
+  impl.local = "uses a global";
+  impl.overrides.insert("usr:put");
+  Verdict v = run({caller("a", "lib_send"), impl}, receipts).at("usr:a");
+  EXPECT_EQ(v, Verdict::notStone("calls 'lib_send' of libx.a, which may call 'Log::put', not stone (STN-228)"));
+}
+
+TEST(Receipt, StoneOverrideAddsItsAssumptions) {
+  Receipts receipts{{parsed()}};
+  FunctionFacts impl;
+  impl.usr = "usr:Log::put";
+  impl.name = "Log::put";
+  impl.overrides.insert("usr:put");
+  impl.callees.emplace("usr:std::abs", Callee{"std::abs", "std::abs", false});
+  TrustList trust;
+  trust.names.insert("std::abs");
+  Verdict v = run({caller("a", "lib_send"), impl}, receipts, trust).at("usr:a");
+  EXPECT_EQ(v.kind, Verdict::Kind::stone);
+  EXPECT_EQ(v.assumptions, (std::set<std::string>{"dispatch x::Sink::put", "receipt libx.a", "std::abs"}));
+}
+
+TEST(Receipt, WritesTheExportedFunctions) {
+  FactsMap facts;
+  FunctionFacts ok = caller("ok", "std::abs");
+  ok.exported = true;
+  ok.signature = "int (int)";
+  FunctionFacts inner = caller("inner", "std::abs");
+  facts.emplace(ok.usr, ok);
+  facts.emplace(inner.usr, inner);
+  std::map<std::string, Verdict> v;
+  v["usr:ok"] = Verdict::stone();
+  v["usr:ok"].assumptions = {"std::abs"};
+  v["usr:inner"] = Verdict::stone();
+  std::string text = pork::writeReceipt(facts, v, Receipts{}, "1.0", "liba.a", "ab", [](const FunctionFacts&) { return true; });
+  EXPECT_EQ(text,
+            "pork-receipt 1\npork 1.0\nlibrary liba.a sha256 ab\n"
+            "function usr:ok\n  name ok\n  signature int (int)\n  level stone\n  assuming std::abs\n");
+  auto back = pork::parseReceipt(text);
+  ASSERT_TRUE(back.has_value());
+  EXPECT_EQ(back->entries.size(), 1u);
+}

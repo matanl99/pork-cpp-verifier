@@ -28,6 +28,7 @@ add_library(pork_core STATIC
   core/LoanSummaries.cpp
   core/Flow.cpp
   core/Assumptions.cpp
+  core/Receipt.cpp
   ${CMAKE_CURRENT_BINARY_DIR}/generated/StdSummaries.cpp)
 target_include_directories(pork_core PUBLIC core)
 target_compile_options(pork_core PRIVATE -Wall -Wextra -Wpedantic)
@@ -207,6 +208,7 @@ enable_testing()
 find_package(GTest REQUIRED)
 add_executable(pork_unit_tests
   tests/unit/ClassifyTest.cpp
+  tests/unit/ReceiptTest.cpp
   tests/unit/LoanSummariesTest.cpp
   tests/unit/FlowTest.cpp
   tests/unit/AnalyseTest.cpp
@@ -258,6 +260,12 @@ add_test(NAME corpus_loans
 add_test(NAME corpus_reasons
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_reasons.py
           $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR}/corpus)
+
+# Receipts (STN-228): a library's receipt with --receipt-out, and a program
+# that sees only its header analysed with --receipt.
+add_test(NAME receipt
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_receipt.py
+          $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR}/tests/receipt)
 
 # --verdicts-out (docs/verdicts.md): the same report with and without the flag,
 # the verdict of each line, and a kind for every assumption. corpus_verdicts:
