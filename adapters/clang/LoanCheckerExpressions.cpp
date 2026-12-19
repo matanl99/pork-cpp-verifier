@@ -1047,12 +1047,66 @@ std::vector<PlaceRef> LoanChecker::asyncLoans(const CallExpr& c, const State& s)
   std::vector<PlaceRef> out;
   for (const Expr* a : c.arguments()) {
     if (!types_.loanBearing(a->getType().getNonReferenceType())) continue;
+    // STN-205: a std::span<T>, T not const, lends the task its part to write.
+    const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
+        a->getType().getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
+    const bool writes = spec != nullptr && spec->getSpecializedTemplate()->getQualifiedNameAsString() == "std::span" &&
+                        spec->getTemplateArgs().size() >= 1 &&
+                        spec->getTemplateArgs()[0].getKind() == TemplateArgument::Type &&
+                        !spec->getTemplateArgs()[0].getAsType().isConstQualified();
     for (PlaceRef r : values(a, s)) {
-      r.exclusive = false;
+      r.exclusive = writes;
       out.push_back(std::move(r));
     }
   }
   return out;
+}
+
+// STN-205: while the task of a local future may write what it borrows, the
+// function neither reads nor writes it: a use of the variable that holds it,
+// other than to make a part for std::async, races with the task. The loan
+// model does not tell elements apart: any use of the array counts.
+void LoanChecker::futureWrites(const DeclRefExpr& d, const State& s) {
+  // A future is only waited for (futureUse): get() ends its loans.
+  if (!checking_ || error_ || !isa<VarDecl>(d.getDecl()) || futureLocal(cast<VarDecl>(d.getDecl()))) return;
+  ASTContext& ctx = fd_.getASTContext();
+  // A part made for std::async: Stone checks that the parts are disjoint.
+  for (const Stmt* e = &d;;) {
+    DynTypedNodeList ps = ctx.getParents(*e);
+    if (ps.size() != 1) break;
+    const auto* x = ps[0].get<Expr>();
+    if (x == nullptr) break;
+    if (const auto* c = dyn_cast<CallExpr>(x); c != nullptr && !isa<CXXMemberCallExpr>(x)) {
+      const FunctionDecl* f = c->getDirectCallee();
+      if (f != nullptr && f->isInStdNamespace() && f->getQualifiedNameAsString() == "std::async") return;
+      break;
+    }
+    if (!isa<ParenExpr, ImplicitCastExpr, MaterializeTemporaryExpr, CXXBindTemporaryExpr, ExprWithCleanups,
+             CXXConstructExpr, CXXFunctionalCastExpr, CXXMemberCallExpr, MemberExpr>(x))
+      break;
+    e = x;
+  }
+  // size() and empty() of a span read no element.
+  if (DynTypedNodeList ps = ctx.getParents(d); ps.size() == 1)
+    if (const auto* m = ps[0].get<MemberExpr>())
+      if (const auto* md = dyn_cast<CXXMethodDecl>(m->getMemberDecl());
+          md != nullptr && viewType(m->getBase()->getType()) && (md->getName() == "size" || md->getName() == "empty"))
+        return;
+  // The variable itself, and what it borrows (a span, a lambda, an object
+  // that holds a view of the array).
+  std::vector<PlaceRef> used = places(&d, s);
+  if (auto held = s.find(cast<VarDecl>(d.getDecl())); held != s.end())
+    for (int id : held->second) used.push_back(PlaceRef{loans_[id].place});
+  for (const auto& [v, ids] : s) {
+    if (!futureLocal(v)) continue;
+    for (int id : ids) {
+      if (!loans_[id].exclusive) continue;
+      for (const PlaceRef& u : used)
+        if (u.place.root == loans_[id].place.root || mayOverlap(u.place, loans_[id].place))
+          return fail(&d, "uses '" + text(u.place) + "' while the task of " + name(v) + " may write '" +
+                              text(loans_[id].place) + "' (STN-205)");
+    }
+  }
 }
 
 std::vector<PlaceRef> LoanChecker::callResultUncached(const CallExpr* c, const State& s) {

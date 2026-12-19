@@ -677,6 +677,17 @@ class Checker {
 
   // In CheckerCalls.cpp: std::async, callees, user code, call parts, moves, ownership transfer.
   Reason asyncCall(const CallExpr& call, std::vector<std::pair<const FunctionDecl*, std::string>>& tasks);
+  // STN-205: a constant part [lo, hi) of the N elements of an array.
+  struct ArrayPart {
+    const ValueDecl* array = nullptr;
+    unsigned long long lo = 0, hi = 0, n = 0;
+    std::string shown;  // the argument as written
+  };
+  static bool mutableSpan(QualType t);
+  const ValueDecl* spanArray(const Expr* e, unsigned long long& n) const;
+  static bool spanOnlyRead(const VarDecl& s);
+  std::expected<ArrayPart, std::string> arrayPart(const Expr* a) const;
+  Reason recordArrayPart(const ArrayPart& p);
   // STN-192: const loans to a task.
   QualType readOnlyLoanTarget(QualType t) const;
   bool waitedForHere(const CallExpr& call) const;
@@ -866,6 +877,7 @@ class Checker {
   std::set<const Expr*> callbackConversions_;
   // STN-202: the locals of borrowingFunctionLocal (also in lambdas_).
   std::set<const VarDecl*> functionLocals_;
+  std::vector<ArrayPart> arrayParts_;  // STN-205: the parts given to tasks so far
 
          // view temporaries viewArguments accepted
   bool viewRangeFor_ = false;

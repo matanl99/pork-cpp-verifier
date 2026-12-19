@@ -62,6 +62,196 @@ bool Checker::waitedForHere(const CallExpr& call) const {
   }
 }
 
+// STN-205: std::span<T> with T not const: a task may write through it.
+bool Checker::mutableSpan(QualType t) {
+  const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
+      t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
+  return spec != nullptr && spec->getSpecializedTemplate()->getQualifiedNameAsString() == "std::span" &&
+         spec->getTemplateArgs().size() >= 1 && spec->getTemplateArgs()[0].getKind() == TemplateArgument::Type &&
+         !spec->getTemplateArgs()[0].getAsType().isConstQualified();
+}
+
+static const Expr* stripCopies(const Expr* e) {
+  for (;;) {
+    e = e->IgnoreParenImpCasts();
+    if (const auto* w = dyn_cast<ExprWithCleanups>(e)) e = w->getSubExpr();
+    else if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(e)) e = m->getSubExpr();
+    else if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(e)) e = b->getSubExpr();
+    else if (const auto* f = dyn_cast<CXXFunctionalCastExpr>(e)) e = f->getSubExpr();
+    else if (const auto* ce = dyn_cast<CXXConstructExpr>(e);
+             ce != nullptr && ce->getNumArgs() == 1 && ce->getConstructor()->isCopyOrMoveConstructor())
+      e = ce->getArg(0);
+    else return e;
+  }
+}
+
+// STN-205: e reaches an argument of std::async through copies, a span's
+// first, last or subspan, or the making of a span.
+static bool toAsyncArgument(ASTContext& ctx, const Stmt* e) {
+  for (;;) {
+    DynTypedNodeList ps = ctx.getParents(*e);
+    if (ps.size() != 1) return false;
+    const auto* x = ps[0].get<Expr>();
+    if (x == nullptr) return false;
+    if (const auto* c = dyn_cast<CallExpr>(x); c != nullptr && !isa<CXXMemberCallExpr>(x)) {
+      const FunctionDecl* f = c->getDirectCallee();
+      return f != nullptr && f->isInStdNamespace() && f->getQualifiedNameAsString() == "std::async";
+    }
+    if (const auto* m = dyn_cast<MemberExpr>(x)) {
+      const auto* md = dyn_cast<CXXMethodDecl>(m->getMemberDecl());
+      std::string n = md != nullptr ? md->getNameAsString() : "";
+      if (n != "first" && n != "last" && n != "subspan") return false;
+    } else if (!isa<ParenExpr, ImplicitCastExpr, MaterializeTemporaryExpr, CXXBindTemporaryExpr, ExprWithCleanups,
+                    CXXConstructExpr, CXXFunctionalCastExpr, CXXMemberCallExpr>(x)) {
+      return false;
+    }
+    e = x;
+  }
+}
+
+// STN-205: a local std::span variable that is only used to give parts of its
+// elements to std::async (toAsyncArgument), or for size() and empty(): the
+// function writes nothing through it, and it keeps its elements.
+bool Checker::spanOnlyRead(const VarDecl& s) {
+  const auto* fd = dyn_cast_or_null<FunctionDecl>(s.getParentFunctionOrMethod());
+  if (fd == nullptr || fd->getBody() == nullptr) return false;
+  ASTContext& ctx = s.getASTContext();
+  bool ok = true;
+  std::function<void(const Stmt*)> walk = [&](const Stmt* st) {
+    if (st == nullptr || !ok) return;
+    if (const auto* d = dyn_cast<DeclRefExpr>(st); d != nullptr && d->getDecl() == &s) {
+      const Stmt* at = d;
+      for (;;) {
+        DynTypedNodeList ps = ctx.getParents(*at);
+        if (ps.size() != 1) { ok = false; return; }
+        const auto* x = ps[0].get<Expr>();
+        if (x == nullptr) { ok = false; return; }
+        if (isa<ParenExpr>(x) || (isa<ImplicitCastExpr>(x) && cast<ImplicitCastExpr>(x)->getCastKind() == CK_NoOp)) {
+          at = x;
+          continue;
+        }
+        if (const auto* m = dyn_cast<MemberExpr>(x)) {
+          const auto* md = dyn_cast<CXXMethodDecl>(m->getMemberDecl());
+          std::string n = md != nullptr ? md->getNameAsString() : "";
+          ok = n == "size" || n == "empty" || toAsyncArgument(ctx, d);
+          return;
+        }
+        ok = toAsyncArgument(ctx, d);
+        return;
+      }
+    }
+    for (const Stmt* c : st->children()) walk(c);
+  };
+  walk(fd->getBody());
+  return ok;
+}
+
+// STN-205: the array a std::span is made of, with its number of elements:
+// `std::span<T>(a)`, or a local span variable that is only read and was
+// made so, a a std::array<T, N> or T[N] (a variable or a parameter).
+const ValueDecl* Checker::spanArray(const Expr* e, unsigned long long& n) const {
+  e = stripCopies(e);
+  if (const auto* d = dyn_cast<DeclRefExpr>(e)) {
+    const auto* vd = dyn_cast<VarDecl>(d->getDecl());
+    if (vd == nullptr || isa<ParmVarDecl>(vd) || !vd->hasLocalStorage() || vd->getType()->isReferenceType() ||
+        !mutableSpan(vd->getType()) || vd->getInit() == nullptr || !spanOnlyRead(*vd))
+      return nullptr;
+    return spanArray(vd->getInit(), n);
+  }
+  const auto* ce = dyn_cast<CXXConstructExpr>(e);
+  if (ce == nullptr || ce->getNumArgs() != 1 || !mutableSpan(ce->getType())) return nullptr;
+  const auto* d = dyn_cast<DeclRefExpr>(ce->getArg(0)->IgnoreParenImpCasts());
+  const auto* vd = d != nullptr ? dyn_cast<VarDecl>(d->getDecl()) : nullptr;
+  if (vd == nullptr || (!vd->hasLocalStorage() && !isa<ParmVarDecl>(vd))) return nullptr;
+  QualType t = vd->getType().getNonReferenceType().getCanonicalType();
+  if (const auto* at = dyn_cast<ConstantArrayType>(t.getTypePtr())) {
+    n = at->getSize().getZExtValue();
+    return vd;
+  }
+  const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(t->getAsCXXRecordDecl());
+  if (spec == nullptr || spec->getSpecializedTemplate()->getQualifiedNameAsString() != "std::array" ||
+      spec->getTemplateArgs().size() != 2 || spec->getTemplateArgs()[1].getKind() != TemplateArgument::Integral)
+    return nullptr;
+  n = spec->getTemplateArgs()[1].getAsIntegral().getZExtValue();
+  return vd;
+}
+
+// STN-205: `s.first(k)`, `s.last(k)`, `s.subspan(k)`, `s.subspan(k, m)` or
+// `s` itself, k and m constants and s a span of an array (spanArray): the
+// part [lo, hi) of its elements.
+std::expected<Checker::ArrayPart, std::string> Checker::arrayPart(const Expr* a) const {
+  ArrayPart p;
+  p.shown = sourceOf(a);
+  const Expr* e = stripCopies(a);
+  const Expr* object = e;
+  std::string member;
+  std::vector<const Expr*> args;
+  if (const auto* mc = dyn_cast<CXXMemberCallExpr>(e)) {
+    const CXXMethodDecl* md = mc->getMethodDecl();
+    member = md != nullptr ? md->getNameAsString() : "";
+    if (member != "first" && member != "last" && member != "subspan")
+      return std::unexpected("calls std::async with " + p.shown + ", which is not a constant part of an array (STN-205)");
+    if (md->getPrimaryTemplate() != nullptr || md->getDescribedFunctionTemplate() != nullptr)
+      return std::unexpected("calls std::async with " + p.shown + ": the part is given as a template argument (STN-205)");
+    object = mc->getImplicitObjectArgument();
+    args.assign(mc->arg_begin(), mc->arg_end());
+  }
+  p.array = spanArray(object, p.n);
+  if (p.array == nullptr)
+    return std::unexpected("calls std::async with the argument " + p.shown +
+                           ", a std::span that the task may write through: only a constant part (first, last, "
+                           "subspan) of a span of a std::array or array, made from it and only read (STN-205)");
+  std::vector<unsigned long long> k;
+  for (const Expr* x : args) {
+    if (isa<CXXDefaultArgExpr>(x)) break;  // subspan(k): to the end
+    Expr::EvalResult r;
+    if (!x->EvaluateAsInt(r, types_.context()) || r.Val.getInt().isNegative())
+      return std::unexpected("calls std::async with " + p.shown + ", whose part is not a constant (STN-205)");
+    k.push_back(r.Val.getInt().getZExtValue());
+  }
+  const unsigned long long n = p.n;
+  auto past = [&]() {
+    return std::unexpected("calls std::async with " + p.shown + ", a part past the end of the " +
+                           std::to_string(n) + " elements of '" + p.array->getNameAsString() +
+                           "' (STN-205, [span.sub])");
+  };
+  if (member.empty()) {
+    p.lo = 0, p.hi = n;
+  } else if (member == "first") {
+    if (k.size() != 1 || k[0] > n) return past();
+    p.lo = 0, p.hi = k[0];
+  } else if (member == "last") {
+    if (k.size() != 1 || k[0] > n) return past();
+    p.lo = n - k[0], p.hi = n;
+  } else {
+    if (k.empty() || k[0] > n) return past();
+    p.lo = k[0];
+    p.hi = k.size() == 1 ? n : k[0] + k[1];
+    if (k.size() == 2 && (k[1] > n - k[0])) return past();
+  }
+  return p;
+}
+
+// STN-205: the parts that tasks may write are pairwise disjoint within the
+// function, and parts of two arrays that may be one (two references) are
+// not given at all.
+Reason Checker::recordArrayPart(const ArrayPart& p) {
+  auto mayBeOne = [](const ValueDecl* a, const ValueDecl* b) {
+    return a != b && a->getType()->isReferenceType() && b->getType()->isReferenceType();
+  };
+  for (const ArrayPart& q : arrayParts_) {
+    if (mayBeOne(p.array, q.array))
+      return "calls std::async with " + p.shown + " and " + q.shown + ", parts of '" + p.array->getNameAsString() +
+             "' and '" + q.array->getNameAsString() + "', which may be the same array (STN-205)";
+    if (p.array == q.array && p.lo < q.hi && q.lo < p.hi && p.lo < p.hi && q.lo < q.hi)
+      return "calls std::async with " + p.shown + " and " + q.shown + ", parts [" + std::to_string(p.lo) + ", " +
+             std::to_string(p.hi) + ") and [" + std::to_string(q.lo) + ", " + std::to_string(q.hi) + ") of '" +
+             p.array->getNameAsString() + "' that overlap: two tasks may write the same elements (STN-205)";
+  }
+  arrayParts_.push_back(p);
+  return std::nullopt;
+}
+
 // STN-190: std::async(f, args...) or std::async(policy, f, args...) that
 // shares nothing with the task: f is a function of the program (by name)
 // or a lambda expression whose captures are copies of value types and that
@@ -150,9 +340,33 @@ Reason Checker::asyncCall(const CallExpr& call, std::vector<std::pair<const Func
     return std::string("calls std::async with something other than the name of a function or a lambda "
                        "expression (STN-190)");
   }
+  // STN-205: a part of an array that the task may write; then no other
+  // argument borrows.
+  bool writes = false;
+  for (unsigned j = i + 1; j < call.getNumArgs(); ++j) writes = writes || mutableSpan(call.getArg(j)->getType());
   for (unsigned j = i + 1; j < call.getNumArgs(); ++j) {
     const Expr* a = call.getArg(j);
     QualType at = a->getType().getNonReferenceType().getUnqualifiedType();
+    if (mutableSpan(at)) {
+      auto part = arrayPart(a);
+      if (!part) return part.error();
+      QualType element = cast<ClassTemplateSpecializationDecl>(at.getCanonicalType()->getAsCXXRecordDecl())
+                             ->getTemplateArgs()[0].getAsType();
+      if (auto w = types_.whyNotValue(element); w || types_.borrows(element))
+        return "calls std::async with the argument " + sourceOf(a) + ", which lends the task a " +
+               types_.typeName(element) + ", which is not a value type that borrows nothing" + w.value_or("") +
+               " (STN-205)";
+      if (!waitedForHere(call))
+        return "calls std::async with the argument " + sourceOf(a) +
+               ", which lends the task what it borrows: only a local std::future initialized by the call, or "
+               "get() or wait() on the call, may hold the task (STN-205)";
+      if (auto r = recordArrayPart(*part)) return r;
+      copied.push_back(at);
+      continue;
+    }
+    if (writes && types_.borrows(at))
+      return "calls std::async with " + sourceOf(a) +
+             " beside a part of an array that the task may write: only that part may be borrowed (STN-205)";
     // STN-192: a loan the task only reads through, while the caller only
     // reads too (the loan model): std::cref, std::span<const T>,
     // std::string_view, const T*.

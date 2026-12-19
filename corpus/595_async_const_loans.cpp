@@ -198,8 +198,8 @@ long lend_writable(std::vector<int> parts) {
   auto f = std::async(weight_all, std::ref(parts));
   return f.get();
 }
-// rules: STN-190, STN-192
-// expect: not-stone: which borrows: the task would share what it borrows (STN-190)
+// rules: STN-190, STN-192, STN-205
+// expect: not-stone: a std::span that the task may write through
 long lend_writable_span(std::vector<int> parts) {
   auto f = std::async([](std::span<int> s) { return s.size(); }, std::span<int>(parts));
   return static_cast<long>(f.get());

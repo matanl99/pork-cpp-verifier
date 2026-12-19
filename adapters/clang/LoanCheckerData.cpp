@@ -444,7 +444,10 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
   if (isa<CXXCatchStmt>(st)) return;
   // STN-192: a local future's task may read what it borrows until get()
   // returns (the call is here after its object and arguments).
-  if (const auto* d = dyn_cast<DeclRefExpr>(st)) futureUse(*d, s);
+  if (const auto* d = dyn_cast<DeclRefExpr>(st)) {
+    futureUse(*d, s);
+    futureWrites(*d, s);  // STN-205
+  }
   if (const auto* mc = dyn_cast<CXXMemberCallExpr>(st);
       mc != nullptr && mc->getMethodDecl() != nullptr && mc->getMethodDecl()->getNameAsString() == "get")
     if (const auto* d = dyn_cast<DeclRefExpr>(mc->getImplicitObjectArgument()->IgnoreParenImpCasts()))

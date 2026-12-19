@@ -3783,8 +3783,8 @@ An argument of a std::async call (STN-190 (b)) may be a loan that only
 reads: std::cref(x) (std::reference_wrapper<const T>), std::span<const T>,
 std::basic_string_view or const T*, when T is a value type that borrows
 nothing: it has no mutable member anywhere (STN-2), so a const access in
-either thread changes nothing the other reads. std::ref, a std::span<T> and
-a T* stay rejected. The call shall initialize a local std::future
+either thread changes nothing the other reads. std::ref and a T* stay
+rejected, and so does a std::span<T> except as STN-205 allows it. The call shall initialize a local std::future
 variable (not a reference), or get() or wait() shall be called on its
 result right away; otherwise `... which lends the task what it borrows:
 only a local std::future initialized by the call, or get() or wait() on the
@@ -3845,6 +3845,39 @@ throw as without the policy. Silver proves these calls as the ones
 without the policy (SLV-157).
 std::sort, std::reduce and the other algorithms with a policy stay rejected
 (STN-79).
+
+STN-205  std::async with disjoint parts of an array  [allows]
+An argument of a std::async call (STN-190 (b)) may be a std::span<T>, T not
+const, through which the task writes, when T is a value type that borrows
+nothing and the argument is a constant part of an array:
+(a) the span is `std::span<T>(a)` or a local std::span<T> variable
+    initialized so, a a std::array<T, N> or T[N] (a local variable or a
+    parameter), and the variable is used only to give parts to std::async
+    (as below) and for size() and empty(): nothing is written through it,
+    and no copy of it reaches anything else (`a std::span that the task
+    may write through: only a constant part ...`);
+(b) the part is the span itself, s.first(k), s.last(k), s.subspan(k) or
+    s.subspan(k, m), with k and m constant expressions that lie in the N
+    elements ([span.sub]; `a part past the end of the N elements of 'a'`);
+    the forms with template arguments are rejected;
+(c) within the function, the parts given to tasks are pairwise disjoint
+    (`parts [32, 64) and [0, 33) of 'a' that overlap: two tasks may write
+    the same elements`), and parts of two arrays that may be the same (two
+    references) are rejected; a part given once counts for the rest of the
+    function, also after its task is waited for;
+(d) no other argument of the call borrows (`beside a part of an array that
+    the task may write: only that part may be borrowed`);
+(e) as in STN-192, the call initializes a local std::future or is waited
+    for right away, and the future may only be waited for.
+The future holds the part as an exclusive loan until get() returns or the
+future ends. While it does, the function uses nothing that may reach the
+array: neither the array, nor a reference, view, lambda or object that
+borrows from it (`uses 'a' while the task of 'f' may write 'a[*]'`). The
+loans do not tell the elements of an array apart, so an element outside
+the task's part counts too; only making a further part for std::async is
+allowed. Each task writes only its own elements, and the calling thread
+touches none of them until the task has ended ([intro.races],
+[futures.async]/5): no two threads access the same element unordered.
 
 STN-170  Formatted output  [allows]
 std::format, std::print and std::println are trusted (STN-24, the built-in
