@@ -90,10 +90,16 @@ def pork_functions(pork, f, flags):
 
 
 def csa_warnings(f, flags):
+    # the compiler flags pork is given for the file (`--extra-arg=-funsigned-char`);
+    # without them when clang does not take them (flags pork itself drops)
+    own = [a.split("=", 1)[1] for a in extra_args([f]) if a.startswith("--extra-arg=")]
     with tempfile.TemporaryDirectory() as d:
         plist = Path(d) / "out.plist"
-        subprocess.run(["clang++", "--analyze", "-Xanalyzer", "-analyzer-output=plist", cxx_std(f),
-                        f"-I{INCLUDE}", *flags, str(f), "-o", str(plist)], capture_output=True, text=True)
+        for extra in ([own, []] if own else [[]]):
+            subprocess.run(["clang++", "--analyze", "-Xanalyzer", "-analyzer-output=plist", cxx_std(f),
+                            f"-I{INCLUDE}", *extra, *flags, str(f), "-o", str(plist)], capture_output=True, text=True)
+            if plist.exists():
+                break
         if not plist.exists():
             return None
         data = plistlib.loads(plist.read_bytes())
