@@ -644,6 +644,11 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
   if (const auto* u = dyn_cast<UnaryOperator>(st); u != nullptr && u->getOpcode() == UO_Deref)
     derefPointer(u->getSubExpr(), st, s);
   if (const auto* m = dyn_cast<MemberExpr>(st); m != nullptr && m->isArrow()) derefPointer(m->getBase(), st, s);
+  // STN-18: `v.data()[k]` of a std::string_view reads through data(), which
+  // is null for an empty view, as `*v.data()` does.
+  if (const auto* a = dyn_cast<ArraySubscriptExpr>(st))
+    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(a->getBase()->IgnoreParenImpCasts()); viewData(mc))
+      derefPointer(mc, st, s);
   if (const Expr* stepped = steppedIterator(st)) {
     stepPointer(stepped, st, s);
     // A step leaves the end; `--it` from the end of a non-empty array is

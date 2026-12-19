@@ -492,10 +492,22 @@ bool Checker::cStringSource(const Expr* e, TextOrigin origin, int depth) const {
   return false;
 }
 
-bool Checker::firstStringChar(const ArraySubscriptExpr& a) const {
-  const auto* index = dyn_cast<IntegerLiteral>(a.getIdx()->IgnoreParenImpCasts());
-  return index != nullptr && index->getValue().isZero() &&
-         cStringSource(a.getBase(), TextOrigin::StringStorage);
+// STN-18: p[k] with a constant k >= 0 where p is c_str() or data() of a
+// std::string (directly or through local pointers, as cStringSource), or
+// `v.data()[k]` of a std::string_view. Only a read, like *(p + k); the
+// loan of p is checked as for *p. Whether k is inside (k <= size() for a
+// std::string, whose terminator may be read; k < size() for a view) is
+// Silver's question, as for s[k].
+bool Checker::stringCharRead(const ArraySubscriptExpr& a) const {
+  const Expr* idx = a.getIdx()->IgnoreParenImpCasts();
+  Expr::EvalResult r;
+  if (idx->isValueDependent() || !idx->EvaluateAsInt(r, types_.context()) || r.Val.getInt().isNegative())
+    return false;
+  if (cStringSource(a.getBase(), TextOrigin::StringStorage)) return true;
+  const auto* mc = dyn_cast<CXXMemberCallExpr>(a.getBase()->IgnoreParenImpCasts());
+  const CXXMethodDecl* md = mc != nullptr ? mc->getMethodDecl() : nullptr;
+  return md != nullptr && md->getIdentifier() != nullptr && md->getName() == "data" && mc->getNumArgs() == 0 &&
+         systemStdClass(md->getParent(), "std::basic_string_view");
 }
 
 // [time.clock.system.nonmembers], [time.clock.local]: a sys_time (or a

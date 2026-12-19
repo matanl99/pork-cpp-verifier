@@ -468,7 +468,7 @@ class Checker {
   void cStringArgument(const FunctionDecl& callee, unsigned i, const Expr* argument);
   enum class TextOrigin { CString, StringStorage };
   bool cStringSource(const Expr* e, TextOrigin origin = TextOrigin::CString, int depth = 0) const;
-  bool firstStringChar(const ArraySubscriptExpr& a) const;
+  bool stringCharRead(const ArraySubscriptExpr& a) const;
   bool cStringDecay(const CastExpr& c) const;
   static bool outputTimePoint(const clang::ClassTemplateSpecializationDecl& spec, bool& precondition);
   static bool isFlatMapIterator(const CXXRecordDecl* rd);
@@ -606,7 +606,7 @@ class Checker {
       markRead(c->getSubExpr());
       // STN-18: a read only. Keep checking the pointer and its loan as for *p.
       if (const auto* a = dyn_cast<ArraySubscriptExpr>(c->getSubExpr()->IgnoreParens());
-          a != nullptr && firstStringChar(*a))
+          a != nullptr && stringCharRead(*a))
         return expr(a->getBase());
     }
     // LocalCheck 9 (granskning 2026-12-04): en explicit kast som tar bort

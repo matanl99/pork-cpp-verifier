@@ -766,10 +766,10 @@ Checker::OneCall Checker::oneEffectCall(const Expr* e) {
   std::string why;
   std::function<void(const Stmt*)> rest = [&](const Stmt* s) {
     if (s == nullptr || s == call || !why.empty()) return;
-    // s.data()[0] only reads the result of this call. The literal zero
+    // s.data()[k] only reads the result of this call. The constant k
     // cannot introduce a second effect or access another object.
     if (const auto* a = dyn_cast<ArraySubscriptExpr>(s);
-        a != nullptr && a->getBase()->IgnoreParenImpCasts() == call && firstStringChar(*a))
+        a != nullptr && a->getBase()->IgnoreParenImpCasts() == call && stringCharRead(*a))
       return;
     if (const auto* x = dyn_cast<Expr>(s); x != nullptr && (isa<MemberExpr, CXXMemberCallExpr>(x)) && ofResult(x)) {
       if (const auto* mc = dyn_cast<CXXMemberCallExpr>(x))

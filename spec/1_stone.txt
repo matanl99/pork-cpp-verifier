@@ -1055,11 +1055,17 @@ operand is not evaluated), `sizeof...(Ts)` in an instantiation (the number of
 elements of the pack, a constant), and the operand of decltype (the operand is not evaluated,
 STN-176). The analysis shall reject any other expression kind.
 
-A direct read (lvalue-to-rvalue conversion) of p[0] with literal index
-zero is allowed like *p when p comes from std::string::c_str() or
+A direct read (lvalue-to-rvalue conversion) of p[k] with a constant index
+k >= 0 is allowed like *(p + k) when p comes from std::string::c_str() or
 std::string::data(), directly or through local pointers whose initializers
-and assignments all have such sources. The loan must still be live
-(STN-62). This does not allow other pointer indices or writes.
+and assignments all have such sources, or when p is `v.data()` of a
+std::string_view called right there (`v.data()[1]`). The loan must still be
+live (STN-62), and v.data() of a view that may be empty may be null, as for
+`*v.data()` (STN-112). Whether k is inside is Silver's question, as for `s[k]`: up
+to size() for a std::string, whose terminator may be read
+(`s.c_str()[s.size()]` is the null character, [string.access]), and below
+size() for a std::string_view, which has no terminator. This does not allow
+a variable index, writes, or string_view::data() kept in a variable.
 
 STN-65  Non-type template parameters  [allows]
 A use of a non-type template parameter in an instantiation shall be analysed

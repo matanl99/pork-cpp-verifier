@@ -1097,8 +1097,13 @@ class Builder {
   // målens värden när läsningen sker.
   std::optional<FlowValues> pointerRead(const Expr* e) {
     const Expr* base = nullptr;
+    const Expr* index = nullptr;
     if (const auto* u = dyn_cast<UnaryOperator>(e); u != nullptr && u->getOpcode() == UO_Deref) base = u->getSubExpr();
     else if (const auto* m = dyn_cast<MemberExpr>(e); m != nullptr && m->isArrow()) base = m->getBase();
+    else if (const auto* a = dyn_cast<ArraySubscriptExpr>(e)) {
+      base = a->getBase();
+      index = a->getIdx();
+    }
     if (base == nullptr) return std::nullopt;
     // Bara en läsning av värdet (`*p`, `p->f`, `p->f.g`): en referens bunden
     // till `*p` skulle annars ta värdet nu, inte när den läses.
@@ -1107,14 +1112,34 @@ class Builder {
       up = pm_->getParent(up);
     if (const auto* c = dyn_cast_or_null<ImplicitCastExpr>(up); c == nullptr || c->getCastKind() != CK_LValueToRValue)
       return std::nullopt;
+    // STN-18: `s.data()[k]`, `s.c_str()[k]`, `v.data()[k]` of a std::string
+    // or std::string_view read the characters of s or v: the call reads them.
+    if (index != nullptr && stringCharacters(base)) {
+      FlowValues v = eval(index);
+      append(v, eval(base));
+      return v;
+    }
     const auto* dr = dyn_cast<DeclRefExpr>(base->IgnoreParenImpCasts());
     const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
     if (vd == nullptr) return std::nullopt;
     auto targets = pointerTargets(vd);
     if (!targets) return std::nullopt;
-    FlowValues v = eval(base);
+    FlowValues v = index != nullptr ? eval(index) : FlowValues{};
+    append(v, eval(base));
     for (const std::string& t : *targets) v.push_back(FlowValue::read(t));
     return v;
+  }
+
+  // `s.data()` or `s.c_str()` of a std::basic_string, `v.data()` of a
+  // std::basic_string_view, called right there.
+  static bool stringCharacters(const Expr* e) {
+    const auto* mc = dyn_cast<CXXMemberCallExpr>(e->IgnoreParenImpCasts());
+    const CXXMethodDecl* md = mc != nullptr ? mc->getMethodDecl() : nullptr;
+    if (md == nullptr || md->getIdentifier() == nullptr || mc->getNumArgs() != 0) return false;
+    const CXXRecordDecl* rd = md->getParent();
+    if (!rd->isInStdNamespace() || rd->getIdentifier() == nullptr) return false;
+    if (rd->getName() == "basic_string") return md->getName() == "data" || md->getName() == "c_str";
+    return rd->getName() == "basic_string_view" && md->getName() == "data";
   }
 
   FlowValues eval(const Expr* e) {

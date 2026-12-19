@@ -167,16 +167,19 @@ char expired_data(std::string& initial) {
   return p[0];
 }
 
+// A constant index other than zero is read like *(p + k) too; whether it
+// is inside is Silver's question.
 // rules: STN-18
-// expect: not-stone: unsupported expression: ArraySubscriptExpr on a pointer
+// expect: stone: assuming
 char second_char(std::string& s) { return s.c_str()[1]; }
 
 // rules: STN-18
 // expect: not-stone: unsupported expression: ArraySubscriptExpr on a pointer
 char unknown_text(const char* p) { return p[0]; }
 
-// rules: STN-18
-// expect: not-stone: unsupported expression: ArraySubscriptExpr on a pointer
+// data() of an empty view may be null, as for *s.data().
+// rules: STN-18, STN-112
+// expect: not-stone: loans: dereferences a pointer, which may be null
 char view_first(std::string_view s) { return s.data()[0]; }
 
 // rules: STN-18
