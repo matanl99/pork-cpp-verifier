@@ -271,8 +271,10 @@ class FriendClass {
 // A lock type: as in STN-179.
 class Locked {
  public:
-  // rules: STN-180
-  // expect: not-stone: member of non-object type Locked
+  // A mutex with private fields is a self-locking class (STN-238): the
+  // function shall take the lock first.
+  // rules: STN-180, STN-238
+  // expect: not-stone: member function of the self-locking class Locked does not take its lock first
   void set(int n) { n_ = n; }
 
  private:

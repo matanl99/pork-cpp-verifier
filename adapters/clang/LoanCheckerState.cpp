@@ -5,6 +5,10 @@
 
 using namespace clang;
 
+namespace pork::localcheck {
+const clang::FieldDecl* selfLockingMutexOf(const clang::CXXRecordDecl& decl);  // STN-238, LocalCheck.cpp
+}
+
 namespace pork::loancheck {
 
 Reason LoanChecker::run(const CFG& cfg, AnalysisDeclContext& ac) {
@@ -930,7 +934,12 @@ const Type* sharedElementOf(QualType t) {
   if (spec == nullptr || spec->getTemplateArgs().size() == 0 ||
       spec->getTemplateArgs()[0].getKind() != TemplateArgument::Type)
     return nullptr;
-  return spec->getTemplateArgs()[0].getAsType().getCanonicalType().getUnqualifiedType().getTypePtr();
+  QualType el = spec->getTemplateArgs()[0].getAsType().getCanonicalType().getUnqualifiedType();
+  // STN-238: a self-locking class is no shared place: its member functions
+  // lock, and nothing of it leaves the lock.
+  if (const CXXRecordDecl* e = el->getAsCXXRecordDecl(); e != nullptr && localcheck::selfLockingMutexOf(*e) != nullptr)
+    return nullptr;
+  return el.getTypePtr();
 }
 
 // Does a value of type t hold a std::shared_ptr in itself (fields, bases,

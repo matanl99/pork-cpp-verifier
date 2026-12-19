@@ -1082,6 +1082,7 @@ Reason Checker::declStmt(const DeclStmt* ds) {
     const auto* vd = dyn_cast<VarDecl>(d);
     if (vd == nullptr)
       return std::string("unsupported local declaration: ") + d->getDeclKindName();
+    if (vd == selfLock_) continue;  // STN-238: the lock, checked by selfLockingProblem
     // STN-14: a variable length array (`int a[n];`, a GNU extension in
     // C++; [dcl.array]/1 asks for a constant bound). Its size is decided
     // when execution reaches it and may be zero, negative or too large for

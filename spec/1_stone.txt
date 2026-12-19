@@ -3808,7 +3808,8 @@ threads access an object unordered when one of them writes it
 not check code outside the analysis that calls Stone functions from several
 threads, or from a signal handler. A trusted function (STN-24) is trusted
 to be safe to call, not to run user code after it returns or in another
-thread (STN-79). A call to, or a type from, std::thread, std::jthread,
+thread (STN-79). A self-locking class (STN-238) may be shared between
+threads. A call to, or a type from, std::thread, std::jthread,
 std::async, std::future, std::shared_future, std::promise,
 std::packaged_task, std::latch, std::barrier, std::counting_semaphore,
 std::binary_semaphore or the atomics (std::atomic, std::atomic_ref,
@@ -5329,3 +5330,39 @@ lifetime of the loans of STN-192 and STN-206):
     holds a std::shared_ptr of Person and lends the task the object behind
     it: only a local std::future ...`).
 After the wait the function uses the shared T as before.
+
+STN-238  Self-locking classes  [allows]
+A self-locking class is a class of the program that is not polymorphic, has
+no bases and no friends, whose fields are all private, and one of whose
+fields is a std::mutex (mutable or not); no other field is mutable. It is an
+object type (STN-50) whose mutex is no part of its value, and the object
+behind a std::shared_ptr<T> of a self-locking T (STN-88) may be written and
+handed to other threads; it is no shared place (STN-236, STN-237), as its
+member functions lock. In a member function of a self-locking class C:
+(a) a member function that is not private, other than a constructor, the
+    destructor and a static member function, shall start with
+    `std::scoped_lock lock(m_);` or `std::lock_guard<std::mutex> lock(m_);`
+    on the mutex of *this, held to the end of the body (`member function of
+    the self-locking class NoLock does not take its lock first`). The lock
+    is an assumption (`assuming std::scoped_lock`);
+(b) such a function returns void or a value type that borrows nothing: no
+    reference, pointer, iterator or view leaves the lock (`returns const
+    std::string &: only values leave the lock`);
+(c) the mutex is used only by that lock (`uses the mutex 'm_' of the
+    self-locking class Manual other than to lock it in its first
+    statement`), and the fields only of *this (`reaches field 'n_' of
+    another Other, whose lock it does not hold`); no lambda captures this;
+(d) while it holds the lock it calls no code it does not see (a call through
+    a pointer, a std::function, a virtual function), and starts or waits
+    for no other thread (std::async, std::jthread, a future's get() or
+    wait()).
+Deadlock, step 1: while a function holds the lock of a self-locking class,
+nothing it calls, transitively through the program's functions, takes a
+lock of a self-locking class or starts and waits for a thread (`calls
+'A::get', which takes the lock of A, while holding the lock of B: two
+threads that take the two locks in opposite orders wait for each other for
+ever`). A second lock of the same mutex is undefined behavior
+([thread.mutex.requirements.mutex]; `calls 'Twice::get', which takes the
+lock of Twice again, while holding it`). Without nested locks no two threads
+wait for each other through these locks. Two locks at once (a lock order,
+std::scoped_lock over two mutexes) are not supported yet.

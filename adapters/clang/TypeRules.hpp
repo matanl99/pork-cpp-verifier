@@ -48,6 +48,10 @@ std::optional<std::string> repeatedBase(const CXXRecordDecl& rd);
 
 bool sharedOwnership(const std::string& tmpl);
 bool sharedOwnerTemplate(const std::string& tmpl);
+// STN-238: the mutex of a self-locking class (nullptr: not one), and the
+// lock a member function of one takes in its first statement (nullptr: none).
+const FieldDecl* selfLockingMutexOf(const CXXRecordDecl& decl);
+const VarDecl* selfLockGuardOf(const FunctionDecl& fd);
 std::string withoutTemplateArgs(const std::string& qn);
 std::string assumptionClass(const CXXRecordDecl& rd, const std::string& tmpl);
 
@@ -676,6 +680,17 @@ class TypeRules {
     return rd != nullptr && isInterface(*rd);
   }
 
+  // STN-238: a self-locking class: a class of the program, not polymorphic,
+  // without bases or friends, whose fields are all private and one of them a
+  // std::mutex (mutable or not), the only mutable field. Its member
+  // functions take that lock (checked per function); the class is an object
+  // type, the mutex no field of its value. Returns the mutex field.
+  const FieldDecl* selfLockingMutex(const CXXRecordDecl& decl) const { return selfLockingMutexOf(decl); }
+  bool selfLocking(QualType t) const {
+    const CXXRecordDecl* rd = t.isNull() ? nullptr : t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl();
+    return rd != nullptr && selfLockingMutex(*rd) != nullptr;
+  }
+
   // Objekttyp: får vara *this och stå bakom en referens, men inte kopieras
   // (en polymorf klass skulle skäras av). En värdetyp är också en objekttyp.
   // Utöver värdetyperna: polymorfa klasser och klasser med baser, där
@@ -701,7 +716,8 @@ class TypeRules {
       return valueReason;
     // STN-169: a thread, also as an element or a field, behind a reference
     // too; the reason says so, not what the library's fields are.
-    if (valueReason->find(threadsNotSupported) != std::string::npos) return valueReason;
+    const FieldDecl* lockField = selfLockingMutex(decl);  // STN-238
+    if (lockField == nullptr && valueReason->find(threadsNotSupported) != std::string::npos) return valueReason;
     // STN-88: inte heller en objekttyp bakom en referens.
     if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(&decl);
         spec != nullptr && sharedOwnership(spec->getSpecializedTemplate()->getQualifiedNameAsString()))
@@ -731,6 +747,7 @@ class TypeRules {
         continue;
       }
       const FieldDecl* f = o.field;
+      if (f == lockField) continue;  // STN-238
       std::string field = "field '" + f->getNameAsString() + "' of " + name;
       if (f->isMutable()) return field + " is mutable";
       if (isPortReference(f->getType())) continue;
@@ -1036,6 +1053,10 @@ class TypeRules {
       return name + " shares ownership (two values may be the same object)";
     QualType t = args[0].getAsType();
     if (t->isArrayType()) return name + " shares ownership of an array (not supported)";
+    // STN-238: a self-locking class may be shared: its member functions lock.
+    if (const CXXRecordDecl* el = t->getAsCXXRecordDecl();
+        el != nullptr && selfLockingMutex(*el) != nullptr && !objectReason(*el))
+      return std::nullopt;
     if (auto w = whyNotValue(t.getUnqualifiedType()))
       return name + " shares ownership (two values may be the same object) of " + typeName(t) +
              ", which is not a value type: " + *w;
@@ -1521,6 +1542,12 @@ class TypeRules {
                  " (STN-199)";
       return std::nullopt;
     }
+    // STN-238: a shared owner of a self-locking class (and the library's
+    // control block for it): its member functions lock.
+    if (const CXXRecordDecl* el = a.getAsType()->getAsCXXRecordDecl();
+        el != nullptr && selfLockingMutex(*el) != nullptr && sharedOwnerTemplate(withoutTemplateArgs(tmpl.empty() ? owner : tmpl)) &&
+        !objectReason(*el))
+      return std::nullopt;
     // STN-199: a std::function inside another std template: std code may
     // make it from a callable (`v.emplace_back(lambda)`) where its
     // conversion is not checked.

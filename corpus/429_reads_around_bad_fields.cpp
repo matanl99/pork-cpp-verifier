@@ -168,8 +168,10 @@ class Derived : public Base {
 // A lock type: nothing is accepted, not even reading.
 class Shared {
  public:
-  // rules: STN-179
-  // expect: not-stone: member of non-object type Shared
+  // A mutex with private fields is a self-locking class (STN-238): the
+  // function shall take the lock first.
+  // rules: STN-179, STN-238
+  // expect: not-stone: member function of the self-locking class Shared does not take its lock first
   std::size_t size() const { return n_; }
 
  private:

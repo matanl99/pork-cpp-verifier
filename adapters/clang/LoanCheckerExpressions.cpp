@@ -6,6 +6,10 @@
 
 using namespace clang;
 
+namespace pork::localcheck {
+const clang::FieldDecl* selfLockingMutexOf(const clang::CXXRecordDecl& decl);  // STN-238, LocalCheck.cpp
+}
+
 namespace pork::loancheck {
 
 // --- Uttryck ---------------------------------------------------------------
@@ -1082,7 +1086,9 @@ void LoanChecker::sharedTypesIn(QualType t, std::set<const Type*>& out, std::set
                  inStd(*p);
     for (const TemplateArgument& a : spec->getTemplateArgs().asArray()) {
       if (a.getKind() == TemplateArgument::Type) {
-        if (owner && &a == &spec->getTemplateArgs()[0])
+        if (const CXXRecordDecl* e = a.getAsType()->getAsCXXRecordDecl();
+            owner && &a == &spec->getTemplateArgs()[0] &&
+            (e == nullptr || localcheck::selfLockingMutexOf(*e) == nullptr))  // STN-238: it locks
           out.insert(a.getAsType().getCanonicalType().getUnqualifiedType().getTypePtr());
         sharedTypesIn(a.getAsType(), out, seen);
       } else if (a.getKind() == TemplateArgument::Pack) {

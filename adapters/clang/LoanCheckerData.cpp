@@ -6,6 +6,10 @@
 
 using namespace clang;
 
+namespace pork::localcheck {
+const clang::VarDecl* selfLockGuardOf(const clang::FunctionDecl& fd);  // STN-238, LocalCheck.cpp
+}
+
 namespace pork::loancheck {
 
 // --- data() på en vektor, span eller vy (STN-112) -------------------
@@ -1372,9 +1376,31 @@ void LoanChecker::owningInit(const FieldDecl& f, const Expr* init, State& s) {
   setEmpty(dst, s);
 }
 
+bool LoanChecker::selfLockPart(const Stmt* st) {
+  if (selfLock_.empty()) {
+    selfLock_.insert(nullptr);  // computed
+    if (const VarDecl* g = localcheck::selfLockGuardOf(fd_)) {
+      std::vector<const Stmt*> todo{cast<CompoundStmt>(fd_.getBody())->body_front()};
+      while (!todo.empty()) {
+        const Stmt* t = todo.back();
+        todo.pop_back();
+        if (t == nullptr || !selfLock_.insert(t).second) continue;
+        for (const Stmt* c : t->children()) todo.push_back(c);
+        if (const auto* ds = dyn_cast<DeclStmt>(t))
+          for (const Decl* d : ds->decls())
+            if (const auto* vd = dyn_cast<VarDecl>(d); vd != nullptr && vd->getInit() != nullptr)
+              todo.push_back(vd->getInit());
+      }
+      (void)g;
+    }
+  }
+  return st != nullptr && selfLock_.contains(st);
+}
+
 void LoanChecker::block(const CFGBlock& b, State& s) {
   const Stmt* last = nullptr;
   for (const CFGElement& e : b) {
+    if (auto cs = e.getAs<CFGStmt>(); cs && selfLockPart(cs->getStmt())) continue;  // STN-238
     if (auto cs = e.getAs<CFGStmt>()) {
       // STN-130: in i ett assert mitt i blocket, och ut ur det vid det
       // yttersta uttrycket (det som innehåller __assert_fail).

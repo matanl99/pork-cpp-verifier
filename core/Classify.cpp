@@ -454,6 +454,72 @@ Reason sharedSentProblem(const FactsMap& facts, const FunctionFacts& f) {
   return std::nullopt;
 }
 
+// STN-238: the lock of a self-locking class that a function takes, itself or
+// through what it calls (a function of the program, transitively), first
+// found; empty when none. memo: "" none, "?" in progress.
+constexpr std::string_view kThreadLock = "\x01thread";
+std::string takesLock(const FactsMap& facts, const Implementations& impl, const std::string& usr,
+                      std::map<std::string, std::string>& memo, std::string& via) {
+  // A dispatching call (a virtual function, a std::function): any known
+  // implementation may run.
+  if (usr.starts_with(kDispatchPrefix)) {
+    for (const std::string& target : dispatchTargets(impl, usr)) {
+      std::string v;
+      if (std::string l = takesLock(facts, impl, target, memo, v); !l.empty()) {
+        via = v;
+        return l;
+      }
+    }
+    return {};
+  }
+  if (auto it = memo.find(usr); it != memo.end()) return it->second == "?" ? std::string() : it->second;
+  auto f = facts.find(usr);
+  if (f == facts.end()) return {};
+  if (!f->second.locks.empty()) {
+    via = f->second.name;
+    return memo[usr] = f->second.locks;
+  }
+  memo[usr] = "?";
+  for (const auto& [callee, c] : f->second.callees) {
+    // It starts a task or a thread, which it waits for (STN-192, STN-206):
+    // that thread may wait for any lock.
+    if (callee.starts_with(kAsyncPrefix) || callee.starts_with(kParallelPrefix)) {
+      via = f->second.name;
+      return memo[usr] = std::string(kThreadLock);
+    }
+    std::string v;
+    if (std::string l = takesLock(facts, impl, callee, memo, v); !l.empty()) {
+      via = v;
+      return memo[usr] = l;
+    }
+  }
+  return memo[usr] = "";
+}
+
+// STN-238, deadlock step 1: while a function holds the lock of a
+// self-locking class, nothing it calls takes a lock: two threads that take
+// two locks in opposite orders wait for each other for ever, and a second
+// lock of a std::mutex the thread holds is undefined behavior.
+Reason nestedLockProblem(const FactsMap& facts, const Implementations& impl, const FunctionFacts& f) {
+  if (f.locks.empty()) return std::nullopt;
+  std::map<std::string, std::string> memo;
+  for (const auto& [callee, c] : f.callees) {
+    if (callee.starts_with(kAsyncPrefix) || callee.starts_with(kParallelPrefix)) continue;
+    std::string via;
+    std::string l = takesLock(facts, impl, callee, memo, via);
+    if (l.empty()) continue;
+    if (l == kThreadLock)
+      return "calls '" + via + "', which starts and waits for another thread, while holding the lock of " + f.locks +
+             ": that thread may wait for the lock (STN-238)";
+    if (l == f.locks)
+      return "calls '" + via + "', which takes the lock of " + l + " again, while holding it: a second lock of a "
+             "std::mutex the thread holds is undefined behavior (STN-238)";
+    return "calls '" + via + "', which takes the lock of " + l + ", while holding the lock of " + f.locks +
+           ": two threads that take the two locks in opposite orders wait for each other for ever (STN-238)";
+  }
+  return std::nullopt;
+}
+
 // Steg 1: degradera Stone-funktioner som anropar något som inte håller. Ett
 // dispatchande anrop håller bara om varje känd implementation håller; okända
 // (utanför källorna) är ett antagande.
@@ -474,6 +540,11 @@ void demote(const FactsMap& facts, const TrustList& trust, const Implementations
         continue;
       }
       if (Reason r = rootConstructorProblem(facts, f)) {
+        v[usr] = Verdict::notStone(*r);
+        changed = true;
+        continue;
+      }
+      if (Reason r = nestedLockProblem(facts, impl, f)) {
         v[usr] = Verdict::notStone(*r);
         changed = true;
         continue;

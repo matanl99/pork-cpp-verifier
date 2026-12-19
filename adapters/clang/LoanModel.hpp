@@ -491,7 +491,10 @@ class Types {
          n == "std::filesystem::__cxx11::recursive_directory_iterator" ||
          // STN-88: a weak owner borrows nothing: lock() gives a new owner
          // (or an empty one), never a reference into what it watches.
-         n == "std::weak_ptr" || n == "std::__weak_ptr")) {
+         n == "std::weak_ptr" || n == "std::__weak_ptr" ||
+         // STN-238: a mutex's own list of waiters is the library's, no data
+         // of the program.
+         n == "std::mutex")) {
       active.erase(rd);
       return memo_[rd] = false;
     }

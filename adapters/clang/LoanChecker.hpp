@@ -151,6 +151,10 @@ class LoanChecker {
   Reason run(const CFG& cfg, AnalysisDeclContext& ac);
 
  private:
+  // STN-238: the statements of a self-locking class's lock (its first
+  // statement): the rules check it, the loan model does not follow it.
+  std::set<const Stmt*> selfLock_;
+  bool selfLockPart(const Stmt* st);
   static void mergeAtEnd(State& s, const State& o);
   static void join(State& s, const State& old);
   int issue(Place p, bool exclusive, const std::vector<const FieldDecl*>& slot = {});

@@ -144,7 +144,7 @@ Reason Checker::sharedAccess(const CallParts& c) {
            ": " + (el.isNull() ? std::string("other owners may read the object") : types_.typeName(el.getUnqualifiedType()) +
            " holds an owner whose emptiness other owners would not see") +
            "; only reads are allowed, STN-88, STN-236)";
-  if (effects_ != nullptr)
+  if (effects_ != nullptr && !types_.selfLocking(el))  // STN-238: a self-locking T locks
     effects_->sharedWrites.insert(sharedKey(el, md->getASTContext()));
   return std::nullopt;
 }
@@ -199,8 +199,10 @@ void Checker::sharedTargets(QualType t, std::set<std::string>& out, std::set<con
     std::string n = spec->getSpecializedTemplate()->getQualifiedNameAsString();
     const TemplateArgumentList& args = spec->getTemplateArgs();
     if ((n == "std::shared_ptr" || n == "std::weak_ptr" || n == "std::__shared_ptr" || n == "std::__weak_ptr") &&
-        args.size() >= 1 && args[0].getKind() == TemplateArgument::Type)
-      out.insert(sharedKey(args[0].getAsType(), rd->getASTContext()));
+        args.size() >= 1 && args[0].getKind() == TemplateArgument::Type &&
+        (args[0].getAsType()->getAsCXXRecordDecl() == nullptr ||
+         selfLockingMutexOf(*args[0].getAsType()->getAsCXXRecordDecl()) == nullptr))
+      out.insert(sharedKey(args[0].getAsType(), rd->getASTContext()));  // STN-238: a self-locking T locks
     for (const TemplateArgument& a : args.asArray()) {
       if (a.getKind() == TemplateArgument::Type) sharedTargets(a.getAsType(), out, seen);
       else if (a.getKind() == TemplateArgument::Pack)

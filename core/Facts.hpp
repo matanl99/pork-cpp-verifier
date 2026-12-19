@@ -473,6 +473,9 @@ struct FunctionFacts {
   // thread (Classify).
   std::set<std::string> sharedWrites;
   std::set<std::string> sharedSent;
+  // STN-238: the self-locking class whose lock the function holds through its
+  // body (empty: none). While it holds it, nothing it calls takes a lock.
+  std::string locks;
   std::vector<CallableFlow> callableFlows;
   std::vector<BorrowedCallable> borrowedCallables;
   // Metod: klassens form (STN-55). fieldReach = typer som fälten (även

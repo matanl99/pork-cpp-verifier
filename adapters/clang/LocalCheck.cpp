@@ -1743,6 +1743,193 @@ static std::expected<std::set<const VarDecl*>, std::string> compositionRoots(con
   return roots;
 }
 
+const FieldDecl* localcheck::selfLockingMutexOf(const CXXRecordDecl& decl) {
+  const CXXRecordDecl* rd = decl.getDefinition();
+  if (rd == nullptr || rd->isLambda() || rd->isUnion() || rd->isPolymorphic() || rd->getNumBases() != 0) return nullptr;
+  if (rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation())) return nullptr;
+  if (rd->friend_begin() != rd->friend_end()) return nullptr;
+  // A nested class reaches the private fields too, without the lock.
+  for (const Decl* d : rd->decls())
+    if (const auto* inner = dyn_cast<CXXRecordDecl>(d); inner != nullptr && !inner->isInjectedClassName())
+      return nullptr;
+  const FieldDecl* mutex = nullptr;
+  for (const FieldDecl* f : rd->fields()) {
+    if (f->getAccess() != AS_private) return nullptr;
+    const CXXRecordDecl* fr = f->getType().getCanonicalType()->getAsCXXRecordDecl();
+    if (fr != nullptr && !f->getType()->isReferenceType() && fr->getQualifiedNameAsString() == "std::mutex") {
+      if (mutex != nullptr) return nullptr;
+      mutex = f;
+      continue;
+    }
+    if (f->isMutable()) return nullptr;
+  }
+  return mutex;
+}
+
+namespace {
+// STN-238: the lock of a member function of a self-locking class: its first
+// statement, `std::scoped_lock lock(m_);` or `std::lock_guard<std::mutex>
+// lock(m_);` on the class's mutex of *this. Held to the end of the body.
+const VarDecl* selfLockGuard(const CXXMethodDecl& md, const FieldDecl& mutex) {
+  const auto* cs = dyn_cast_or_null<CompoundStmt>(md.getBody());
+  if (cs == nullptr || cs->body_empty()) return nullptr;
+  const auto* ds = dyn_cast<DeclStmt>(cs->body_front());
+  if (ds == nullptr || !ds->isSingleDecl()) return nullptr;
+  const auto* vd = dyn_cast<VarDecl>(ds->getSingleDecl());
+  if (vd == nullptr || vd->isStaticLocal() || vd->getType()->isReferenceType() || vd->getInit() == nullptr)
+    return nullptr;
+  const auto* spec =
+      dyn_cast_or_null<ClassTemplateSpecializationDecl>(vd->getType().getCanonicalType()->getAsCXXRecordDecl());
+  if (spec == nullptr) return nullptr;
+  const std::string t = spec->getSpecializedTemplate()->getQualifiedNameAsString();
+  if (t != "std::scoped_lock" && t != "std::lock_guard") return nullptr;
+  const auto* ce = dyn_cast<CXXConstructExpr>(vd->getInit()->IgnoreImplicit());
+  if (ce == nullptr || ce->getNumArgs() != 1) return nullptr;
+  const auto* me = dyn_cast<MemberExpr>(ce->getArg(0)->IgnoreParenImpCasts());
+  if (me == nullptr || me->getMemberDecl() != &mutex || !isa<CXXThisExpr>(me->getBase()->IgnoreParenImpCasts()))
+    return nullptr;
+  return vd;
+}
+
+}  // namespace
+
+const VarDecl* localcheck::selfLockGuardOf(const FunctionDecl& fd) {
+  const auto* md = dyn_cast<CXXMethodDecl>(&fd);
+  if (md == nullptr || md->getParent()->isLambda()) return nullptr;
+  const FieldDecl* mutex = selfLockingMutexOf(*md->getParent());
+  return mutex != nullptr ? selfLockGuard(*md, *mutex) : nullptr;
+}
+
+namespace {
+// STN-238: a call that waits for another thread, or starts one that may be
+// waited for under the lock (a std::jthread joins in its destructor).
+bool waitsForThread(const Expr& e) {
+  // A class template's name without its arguments (std::future<int> is
+  // std::future), and a member as Class::member.
+  auto record = [](const CXXRecordDecl* rd) {
+    if (rd == nullptr) return std::string();
+    if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd))
+      return spec->getSpecializedTemplate()->getQualifiedNameAsString();
+    return rd->getQualifiedNameAsString();
+  };
+  std::string n;
+  if (const auto* c = dyn_cast<CallExpr>(&e)) {
+    if (const auto* md = dyn_cast_or_null<CXXMethodDecl>(c->getDirectCallee()))
+      n = record(md->getParent()) + "::" + md->getNameAsString();
+    else if (const FunctionDecl* f = c->getDirectCallee())
+      n = f->getQualifiedNameAsString();
+  } else if (const auto* ce = dyn_cast<CXXConstructExpr>(&e)) {
+    n = record(ce->getConstructor()->getParent());
+  }
+  for (const char* w : {"std::async", "std::jthread", "std::thread", "std::future", "std::shared_future",
+                        "std::condition_variable", "std::condition_variable_any", "std::latch", "std::barrier",
+                        "std::counting_semaphore", "std::binary_semaphore"})
+    if (n == w || n.starts_with(std::string(w) + "::")) return true;
+  return false;
+}
+
+class SelfLockWalk : public DynamicRecursiveASTVisitor {
+ public:
+  SelfLockWalk(const CXXRecordDecl& cls, const FieldDecl& mutex, const VarDecl* guard, bool locked)
+      : cls_(cls), mutex_(mutex), guard_(guard), locked_(locked) {
+    ShouldVisitLambdaBody = true;
+    ShouldVisitImplicitCode = true;
+  }
+  Reason why;
+  bool TraverseVarDecl(VarDecl* vd) override {
+    if (vd == guard_) return true;  // the lock itself
+    return DynamicRecursiveASTVisitor::TraverseVarDecl(vd);
+  }
+  bool VisitMemberExpr(MemberExpr* m) override {
+    const auto* f = dyn_cast<FieldDecl>(m->getMemberDecl());
+    if (f == nullptr || f->getParent()->getCanonicalDecl() != cls_.getCanonicalDecl()) return true;
+    if (f == &mutex_)
+      return fail("uses the mutex '" + f->getNameAsString() + "' of the self-locking class " + cls_.getNameAsString() +
+                  " other than to lock it in its first statement (STN-238)");
+    if (!isa<CXXThisExpr>(m->getBase()->IgnoreParenImpCasts()))
+      return fail("reaches field '" + f->getNameAsString() + "' of another " + cls_.getNameAsString() +
+                  ", whose lock it does not hold (STN-238)");
+    return true;
+  }
+  bool VisitLambdaExpr(LambdaExpr* le) override {
+    for (const LambdaCapture& c : le->captures())
+      if (c.capturesThis())
+        return fail("a lambda in a member function of the self-locking class " + cls_.getNameAsString() +
+                    " captures this, which could leave the lock (STN-238)");
+    return true;
+  }
+  bool VisitCallExpr(CallExpr* c) override {
+    if (!locked_) return true;
+    const FunctionDecl* f = c->getDirectCallee();
+    if (f == nullptr) return fail(unknown());
+    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(c))
+      if (const auto* md = mc->getMethodDecl(); md != nullptr && md->isVirtual() && !md->hasAttr<FinalAttr>() &&
+                                                 !md->getParent()->hasAttr<FinalAttr>())
+        return fail(unknown());
+    if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(c); oc != nullptr && oc->getOperator() == OO_Call)
+      if (const auto* md = dyn_cast<CXXMethodDecl>(f);
+          md != nullptr && md->getParent()->getQualifiedNameAsString() == "std::function")
+        return fail(unknown());
+    if (waitsForThread(*c)) return fail(waits());
+    return true;
+  }
+  bool VisitCXXConstructExpr(CXXConstructExpr* ce) override {
+    if (locked_ && waitsForThread(*ce)) return fail(waits());
+    return true;
+  }
+
+ private:
+  std::string unknown() const {
+    return "calls code it does not see while holding the lock of " + cls_.getNameAsString() +
+           " (a callback, a virtual call): it may take the lock again or wait for a thread that does (STN-238)";
+  }
+  std::string waits() const {
+    return "starts or waits for another thread while holding the lock of " + cls_.getNameAsString() +
+           ": that thread may wait for the lock (STN-238)";
+  }
+  bool fail(std::string w) {
+    if (!why) why = std::move(w);
+    return false;
+  }
+  const CXXRecordDecl& cls_;
+  const FieldDecl& mutex_;
+  const VarDecl* guard_;
+  bool locked_;
+};
+}  // namespace
+
+// STN-238: the rules for a member function of a self-locking class. Sets
+// `locked` to the class when the function takes its lock.
+Reason selfLockingProblem(const FunctionDecl& fd, TypeRules& types, std::string& locked, const VarDecl*& guard) {
+  const auto* md = dyn_cast<CXXMethodDecl>(&fd);
+  if (md == nullptr || md->getParent()->isLambda()) return std::nullopt;
+  const CXXRecordDecl& cls = *md->getParent();
+  const FieldDecl* mutex = types.selfLockingMutex(cls);
+  if (mutex == nullptr || !fd.hasBody()) return std::nullopt;
+  const bool special = isa<CXXConstructorDecl, CXXDestructorDecl>(md) || md->isStatic();
+  if (!special && md->getAccess() != AS_private) {
+    guard = selfLockGuard(*md, *mutex);
+    if (guard == nullptr)
+      return "member function of the self-locking class " + cls.getNameAsString() +
+             " does not take its lock first: its first statement shall be `std::scoped_lock lock(" +
+             mutex->getNameAsString() + ");` (STN-238)";
+    QualType r = md->getReturnType();
+    if (!r->isVoidType() && (r->isReferenceType() || r->isPointerType() || !types.isValueType(r) || types.borrows(r)))
+      return "member function of the self-locking class " + cls.getNameAsString() + " returns " +
+             types.typeName(r) + ": only values leave the lock (STN-238)";
+    locked = cls.getQualifiedNameAsString();
+    // The lock's own calls (lock, unlock) are std's: named as an assumption.
+    if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(guard->getType().getCanonicalType()->getAsCXXRecordDecl()))
+      types.assume(spec->getSpecializedTemplate()->getQualifiedNameAsString());
+  }
+  SelfLockWalk walk(cls, *mutex, guard, guard != nullptr);
+  walk.TraverseStmt(fd.getBody());
+  if (const auto* ctor = dyn_cast<CXXConstructorDecl>(md))
+    for (const CXXCtorInitializer* init : ctor->inits())
+      if (!walk.why) walk.TraverseStmt(init->getInit());
+  return walk.why;
+}
+
 Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
                      std::map<std::string, Callee>& callees,
                      std::set<std::string>& assumedTypes,
@@ -1896,7 +2083,12 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
     if (stop(types.paramReason(*p))) return first;
   }
 
+  std::string lockedClass;
+  const VarDecl* lockGuard = nullptr;
+  if (stop(selfLockingProblem(fd, types, lockedClass, lockGuard))) return first;  // STN-238
+  if (cStrings != nullptr) cStrings->locks = lockedClass;
   Checker checker(types, callees);
+  if (lockGuard != nullptr) checker.allowSelfLock(lockGuard);
   std::vector<std::string> later;  // the checker's reasons after its first one
   if (all != nullptr) checker.collectAll(&later);
   checker.recordDispatchCalls(dispatchCalls);
