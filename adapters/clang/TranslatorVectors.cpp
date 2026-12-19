@@ -718,6 +718,43 @@ Text Translator::stringReplace(const ClassTemplateSpecializationDecl& spec, cons
          ", " + r + ", " + v + "); " + o + "; })";
 }
 
+// SLV-169: std::to_string of an integer is the text sprintf gives with
+// "%d", "%ld", "%lld", "%u", "%lu" or "%llu" ([string.conversions]): the
+// digits, with '-' first for a negative value. Straight-line C, no loop:
+// at most 20 digits.
+std::optional<Text> Translator::toStringCall(const CallExpr& c, const FunctionDecl& callee) {
+  if (!sm_.isInSystemHeader(callee.getLocation()) || callee.getNumParams() != 1 || c.getNumArgs() != 1) return std::nullopt;
+  const std::string q = callee.getQualifiedNameAsString();
+  if (q != "std::to_string" && q != "std::__cxx11::to_string") return std::nullopt;
+  QualType pt = callee.getParamDecl(0)->getType().getCanonicalType();
+  if (!pt->isIntegerType()) return Text(fail("std::to_string of a floating-point number (not translated yet)"));
+  QualType st = c.getType().getCanonicalType();
+  if (stringSpec(st) == nullptr) return Text(fail("std::to_string with this result (not translated yet)"));
+  TRY(name, cType(st));
+  TRY(z, zero(st));
+  TRY(pct, cType(pt));
+  TRY(x, convertedTo(c.getArg(0), pt));
+  const bool sign = pt->isSignedIntegerType();
+  std::string k = std::to_string(++loops_);
+  std::string v = "pork_tv" + k, s = "pork_ts" + k, b = "pork_tb" + k, n = "pork_tn" + k, m = "pork_tm" + k;
+  std::string out = "({ " + pct + " " + v + " = " + x + "; " + name + " " + s + " = " + z + "; char " + b +
+                    "[21]; unsigned long " + n + " = 0; unsigned long long " + m + " = " +
+                    (sign ? v + " < 0 ? 0ull - (unsigned long long)" + v + " : (unsigned long long)" + v
+                          : "(unsigned long long)" + v) +
+                    "; ";
+  for (int d = 0; d < 20; ++d)
+    out += std::string(d == 0 ? "" : "if (" + m + " != 0ull) ") + "{ " + b + "[" + n + "] = (char)('0' + (int)(" + m +
+           " % 10ull)); " + n + " = " + n + " + 1; " + m + " = " + m + " / 10ull; } ";
+  if (sign) out += "if (" + v + " < 0) { " + b + "[" + n + "] = '-'; " + n + " = " + n + " + 1; } ";
+  out += "PORK_LIMIT(" + n + " <= " + bound() + ", " + quoted(vectorGrowMessage("std::string")) + "); ";
+  for (int d = 0; d < 21; ++d) {
+    std::string i = std::to_string(d) + "ul";
+    out += "if (" + i + " < " + n + " && " + i + " < " + bound() + ") " + s + ".data[" + i + "] = " + b + "[" + n +
+           " - 1ul - " + i + "]; ";
+  }
+  return Text(out + s + ".size = " + n + " <= " + bound() + " ? " + n + " : " + bound() + "; " + s + "; })");
+}
+
 // basic_string(n, c) som värde (SLV-73).
 Text Translator::stringFilled(const ClassTemplateSpecializationDecl& spec, const Expr* n, const Expr* ch) {
   if (auto big = tooLarge("std::string", n)) return fail(*big);

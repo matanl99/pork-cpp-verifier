@@ -739,6 +739,7 @@ Text Translator::call(const CallExpr& c) {
   }
 
   std::string name;
+  if (auto s = toStringCall(c, *callee)) return *s;  // SLV-169
   if (isTrustedCallee(*callee, sm_)) {
     TRY(n, contractFor(*callee));
     name = n;

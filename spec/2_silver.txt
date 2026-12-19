@@ -2573,3 +2573,14 @@ pop_back or pop_front, whose precondition that is, [sequence.reqmts]).
 The default constructor makes an empty adaptor; other constructors,
 swap, comparisons and other forms of emplace are not translated yet. As
 parameters and in the oracle they are their container.
+
+SLV-169  std::to_string of an integer
+std::to_string(x) with an integer overload (int, long, long long and
+their unsigned types; a smaller argument converts to the overload's
+parameter as in C++) shall be translated as the std::string sprintf gives
+with the matching %d, %ld, %lld, %u, %lu or %llu ([string.conversions]):
+the decimal digits, with '-' first for a negative value. The text has at
+most 20 characters; past --vector-bound the result is bounded as every
+growing std::string (SLV-85). std::to_string of a floating-point number,
+std::stoi and the other parsing functions, printf and
+std::filesystem::exists are not translated yet.
