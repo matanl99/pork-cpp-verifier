@@ -105,6 +105,20 @@ def sources_case(d, pork, cmake_dir):
         check((verdict(report, name) or "").startswith("stone"), f"sources: {name}: {verdict(report, name)!r}")
 
 
+def siblings_case(d, pork, cmake_dir):
+    # include(Pork) in two sibling directories: the library in one, the app
+    # in the other; each finds the script and has compile commands.
+    files = dict(LEAF, **{"first/CMakeLists.txt": "include(Pork)\nadd_library(leaf STATIC ../lib.cpp)\n"
+                                                    "pork_receipt(leaf HEADERS ../api.hpp)\n",
+                          "second/CMakeLists.txt": "include(Pork)\nadd_executable(app ../main.cpp)\n"
+                                                     "target_link_libraries(app PRIVATE leaf)\npork_analyse(app)\n"})
+    root, run = small(d, "siblings", files, "add_subdirectory(first)\nadd_subdirectory(second)\n", pork, cmake_dir)
+    p = run("app_pork")
+    check(p.returncode == 0, f"siblings: build app_pork: {p.stdout}{p.stderr}")
+    v = verdict(report_of(root, "siblings", "b/second/app.pork.txt"), "client") or ""
+    check(v.startswith("stone") and "receipt libleaf.a" in v, f"siblings: client: {v!r}")
+
+
 def main():
     if shutil.which("cmake") is None or shutil.which("ninja") is None:
         print("cmake_receipt: SKIP (no cmake or ninja)")
@@ -170,6 +184,7 @@ def main():
 
         small_projects(d, pork, cmake_dir)
         sources_case(d, pork, cmake_dir)
+        siblings_case(d, pork, cmake_dir)
 
     for f in failures:
         print("FAIL " + f)

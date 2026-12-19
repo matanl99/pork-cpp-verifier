@@ -25,11 +25,19 @@
 #
 # PORK_EXECUTABLE: the pork binary (found on PATH if not set).
 
-include_guard(GLOBAL)
+# Once per directory: the variable CMAKE_EXPORT_COMPILE_COMMANDS belongs to
+# the directory that includes the module (and those below it), so a sibling
+# directory that includes it too gets it as well.
+include_guard(DIRECTORY)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 find_program(PORK_EXECUTABLE pork)
-set(_PORK_RUN "${CMAKE_CURRENT_LIST_DIR}/PorkRun.cmake")
+
+# The script that runs pork, found from the functions themselves: a variable
+# set here would exist only in the first directory that includes the module.
+function(_pork_run out)
+  set(${out} "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/PorkRun.cmake" PARENT_SCOPE)
+endfunction()
 
 # The target's sources that are C or C++ translation units, as absolute
 # paths: by the source's LANGUAGE property if it has one, otherwise by the
@@ -74,6 +82,9 @@ function(pork_receipt library)
     return()
   endif()
   _pork_sources(${library} sources)
+  _pork_run(run)
+  # its compile commands, wherever the module was included
+  set_target_properties(${library} PROPERTIES EXPORT_COMPILE_COMMANDS ON)
   get_target_property(dir ${library} SOURCE_DIR)
   set(receipt "$<TARGET_FILE:${library}>.receipt")
   set(args "--receipt-out=${receipt}" "--receipt-library=$<TARGET_FILE:${library}>")
@@ -88,7 +99,7 @@ function(pork_receipt library)
   list(JOIN args "|" joined)  # one argument; PorkRun.cmake splits it
   add_custom_command(TARGET ${library} POST_BUILD
     COMMAND "${CMAKE_COMMAND}" "-DPORK=${PORK_EXECUTABLE}" "-DOUTPUT=${receipt}.txt" "-DARGS=${joined}"
-            -P "${_PORK_RUN}"
+            -P "${run}"
     COMMENT "pork: receipt of ${library}"
     VERBATIM)
   set_target_properties(${library} PROPERTIES PORK_RECEIPT "${receipt}")
@@ -129,6 +140,8 @@ function(pork_analyse target)
     set(PA_OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${target}.pork.txt")
   endif()
   _pork_sources(${target} sources)
+  _pork_run(run)
+  set_target_properties(${target} PROPERTIES EXPORT_COMPILE_COMMANDS ON)
   _pork_receipts(${target} receipts "")
   set(args "")
   set(libraries "")
@@ -146,7 +159,7 @@ function(pork_analyse target)
   list(JOIN args "|" joined)
   add_custom_target(${target}_pork
     COMMAND "${CMAKE_COMMAND}" "-DPORK=${PORK_EXECUTABLE}" "-DOUTPUT=${PA_OUTPUT}" "-DARGS=${joined}"
-            -P "${_PORK_RUN}"
+            -P "${run}"
     COMMENT "pork: ${target} -> ${PA_OUTPUT}"
     VERBATIM)
   # after the libraries are built, and so their receipts written
