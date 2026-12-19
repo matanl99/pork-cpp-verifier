@@ -47,6 +47,41 @@ Text Translator::viewLiteral(QualType viewType, const StringLiteral& lit) {
          "), " + value + ")";
 }
 
+// SLV-45: std::string_view(lit, n) and std::string(lit, n) with an
+// ordinary string literal ([string.view.cons], [string.cons]): the first n
+// characters of the literal's array, which holds its characters, a '\0' after
+// each embedded one included, and the closing '\0'. [lit, lit + n) shall be
+// a valid range: n <= the array's size, else a finding. The view points at
+// the array (static storage); the string copies the characters. More than
+// N + G characters is a finding (raise --vector-growth).
+Text Translator::countedLiteral(QualType type, const StringLiteral& lit, const Expr* count, bool view) {
+  TRY(name, cType(type));
+  TRY(n, expr(count));
+  std::string bytes = lit.getBytes().str();
+  bytes.push_back('\0');
+  std::string data;
+  for (char ch : bytes) data += std::to_string(static_cast<int>(static_cast<signed char>(ch))) + ", ";
+  std::string array = "pork_litn_" + hash8(bytes) + "_" + std::to_string(bytes.size());
+  if (std::ranges::none_of(out_.decls, [&](const auto& d) { return d.first == array; }))
+    out_.decls.emplace_back(array, "static const char " + array + "[] = {" + data + "};\n");
+  std::string k = std::to_string(++loops_), m = "pork_ln" + k;
+  std::string what = view ? "std::string_view" : "std::string";
+  std::string pre = view ? viewMessage("basic_string_view", "[s, s + count) is a valid range")
+                         : "precondition of 'std::string': [s, s + count) is a valid range";
+  std::string head = "({ unsigned long " + m + " = (unsigned long)(" + n + "); __CPROVER_assert(" + m +
+                     " <= " + std::to_string(bytes.size()) + "ul, " + quoted(pre) + "); PORK_LIMIT(" + m +
+                     " <= " + std::to_string(capacity()) + "ul, " +
+                     quoted(what + " longer than " + std::to_string(capacity()) +
+                            " characters (raise --vector-growth)") +
+                     "); ";
+  if (view) return head + "(" + name + "){" + m + ", " + array + "}; })";
+  TRY(z, zero(type));
+  std::string t = "pork_ls" + k;
+  return head + name + " " + t + " = " + z + "; for (unsigned long i = 0; i < " + m + " && i < " +
+         std::to_string(capacity()) + "ul; ++i) " + t + ".data[i] = " + array + "[i]; " + t + ".size = " + m +
+         "; " + t + "; })";
+}
+
 // Varför en vy in i e (en std::string som är en väg) skulle peka på en
 // kopia i C, eller nullopt. `const T&`-parametrar och *this i en const-metod
 // är värden i C; en lokal const-referens kan vara en kopia (SLV-42).
@@ -174,6 +209,9 @@ Text Translator::viewConstruct(const CXXConstructExpr& c) {
       return viewLiteral(c.getType(), *lit);
   if (c.getNumArgs() == 1 && ctor->getNumParams() == 1 && cStringPointer(ctor->getParamDecl(0)->getType()))
     return viewFromCString(c.getType(), c.getArg(0));
+  if (c.getNumArgs() == 2 && ctor->getNumParams() == 2 && c.getArg(1)->getType()->isIntegerType())
+    if (const StringLiteral* lit = stringLiteralArg(c.getArg(0), ctor->getParamDecl(0)->getType()))
+      return countedLiteral(c.getType(), *lit, c.getArg(1), true);
   return fail("constructor of std::string_view");
 }
 

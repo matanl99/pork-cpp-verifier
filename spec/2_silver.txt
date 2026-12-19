@@ -294,7 +294,13 @@ std::string_view (std::basic_string_view<char>, a trusted type) shall be
 the harness. A view shall be created only where the source has the same
 storage in C as in C++: a string literal (a static array of its characters
 up to the first NUL; longer than N + G is a finding, raise --vector-growth),
-another view, or a std::string that is a path rooted in a local variable,
+a string literal with a count (`std::string_view(lit, n)`: the first n
+characters of the literal's array, an embedded '\0' and the closing one
+included; n larger than the array, `precondition of
+'std::string_view::basic_string_view': [s, s + count) is a valid range`,
+and n > N + G are findings; `std::string(lit, n)` copies the same
+characters, with `precondition of 'std::string': [s, s + count) is a valid
+range`), another view, or a std::string that is a path rooted in a local variable,
 a value parameter, a non-const reference parameter, a context reference or
 *this of a non-const method. A `const std::string&` parameter, *this of a
 const method and a local const reference are values in C, so a view into

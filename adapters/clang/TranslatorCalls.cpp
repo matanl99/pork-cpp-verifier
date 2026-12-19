@@ -1214,6 +1214,13 @@ Text Translator::construct(const CXXConstructExpr& c) {
     if (stringSpec(spec) != nullptr && c.getNumArgs() >= 1 && ctor->getNumParams() >= 1)
       if (const StringLiteral* lit = stringLiteralArg(c.getArg(0), ctor->getParamDecl(0)->getType()))
         if (c.getNumArgs() == 1 || isa<CXXDefaultArgExpr>(c.getArg(1))) return stringLiteral(*spec, *lit);
+    // SLV-45: std::string(lit, n), the allocator as a default argument.
+    if (stringSpec(spec) != nullptr && c.getNumArgs() >= 2 && ctor->getNumParams() >= 2 &&
+        c.getArg(1)->getType()->isIntegerType() && !isa<CXXDefaultArgExpr>(c.getArg(1)) &&
+        (c.getNumArgs() == 2 || isa<CXXDefaultArgExpr>(c.getArg(2))) &&
+        isConstCharPointer(ctor->getParamDecl(0)->getType()) && ctor->getParamDecl(1)->getType()->isIntegerType())
+      if (const StringLiteral* lit = stringLiteralArg(c.getArg(0), ctor->getParamDecl(0)->getType()))
+        return countedLiteral(c.getType(), *lit, c.getArg(1), false);
     // SLV-45: std::string(p) with p a `const char*`: the C string it points at.
     if (stringSpec(spec) != nullptr && c.getNumArgs() >= 1 && ctor->getNumParams() >= 1 &&
         cStringPointer(ctor->getParamDecl(0)->getType()) && (c.getNumArgs() == 1 || isa<CXXDefaultArgExpr>(c.getArg(1))))
