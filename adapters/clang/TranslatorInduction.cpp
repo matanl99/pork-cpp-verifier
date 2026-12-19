@@ -201,6 +201,95 @@ std::optional<Translator::Induction> Translator::inputInduction(const WhileStmt&
   return ind;
 }
 
+// SLV-156: a loop that reads until the input ends whose round is any
+// statements: a command loop that picks a step by what it read, reads
+// more, writes, or returns. What the round writes outside itself is the
+// state, locals of the function (searchRound collects them); the steps
+// are the calls of functions with a contract (SLV-125) that are given a
+// state variable, and the conjunction of their preconditions is the
+// invariant. A precondition shall read only variables declared outside
+// the round, which keep their values from round to round unless they are
+// state.
+std::optional<Translator::RoundsInduction> Translator::roundsInduction(const WhileStmt& w) const {
+  std::optional<InputExpr> in = inputExpr(w.getCond());
+  if (!in || (in->stream != "std::cin" && in->stream != "std::istream&" && in->stream != "std::ifstream" &&
+              in->stream != "std::istringstream"))
+    return std::nullopt;
+  const Expr* top = w.getCond()->IgnoreParenImpCasts();
+  if (const auto* ew = dyn_cast<ExprWithCleanups>(top)) top = ew->getSubExpr()->IgnoreParenImpCasts();
+  if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(top); oc != nullptr && oc->getOperator() == OO_Exclaim)
+    return std::nullopt;
+  RoundsInduction r;
+  r.input = w.getCond();
+  r.round = w.getBody();
+  for (const Expr* t : in->targets) {
+    const auto* d = dyn_cast<DeclRefExpr>(t->IgnoreParenImpCasts());
+    if (d != nullptr && isa<FunctionDecl>(d->getDecl())) continue;  // a manipulator
+    const auto* v = d != nullptr ? dyn_cast<VarDecl>(d->getDecl()) : nullptr;
+    if (v == nullptr || !v->hasLocalStorage() || v->getType()->isReferenceType() || pointers_.contains(v))
+      return std::nullopt;
+    r.targets.push_back(v);
+  }
+  if (r.targets.empty()) return std::nullopt;
+  // A continue of this loop would leave the proof's one round.
+  std::function<bool(const Stmt*, bool)> continues = [&](const Stmt* s, bool inner) -> bool {
+    if (s == nullptr) return false;
+    if (isa<ContinueStmt>(s)) return !inner;
+    bool loop = isa<ForStmt, WhileStmt, DoStmt, CXXForRangeStmt>(s);
+    for (const Stmt* c : s->children())
+      if (continues(c, inner || loop)) return true;
+    return false;
+  };
+  if (continues(w.getBody(), false)) return std::nullopt;
+  std::set<const VarDecl*> written;
+  if (!searchRound(w.getBody(), nullptr, &written)) return std::nullopt;
+  for (const VarDecl* v : written)
+    if (v->isStaticLocal() || pointers_.contains(v)) return std::nullopt;
+  r.state.assign(written.begin(), written.end());
+  std::ranges::sort(r.state, [](const VarDecl* a, const VarDecl* b) {
+    return a->getLocation().getRawEncoding() < b->getLocation().getRawEncoding();
+  });
+  // The variables declared in the round: not readable before it.
+  std::set<const VarDecl*> inRound;
+  std::function<void(const Stmt*)> declared = [&](const Stmt* s) {
+    if (s == nullptr) return;
+    if (const auto* ds = dyn_cast<DeclStmt>(s))
+      for (const Decl* d : ds->decls())
+        if (const auto* v = dyn_cast<VarDecl>(d)) inRound.insert(v);
+    for (const Stmt* c : s->children()) declared(c);
+  };
+  declared(w.getBody());
+  bool ok = true;
+  std::function<void(const Stmt*)> steps = [&](const Stmt* s) {
+    if (s == nullptr || !ok || isa<LambdaExpr>(s)) return;
+    for (const Stmt* c : s->children()) steps(c);
+    const auto* c = dyn_cast<CallExpr>(s);
+    if (c == nullptr || isa<CXXOperatorCallExpr, CXXMemberCallExpr>(c)) return;
+    const FunctionDecl* fn = c->getDirectCallee();
+    if (fn == nullptr || isa<CXXMethodDecl>(fn) || isTrustedCallee(*fn, sm_)) return;
+    bool given = false;
+    for (const Expr* a : c->arguments())
+      for (const VarDecl* v : r.state)
+        if (refTo(a, v) != nullptr) given = true;
+    if (!given) return;
+    // A function without a contract is translated as any call: not a step.
+    const StepContract* contract = stepContract(*fn);
+    if (contract == nullptr || fn->isVariadic() || c->getNumArgs() != fn->getNumParams()) return;
+    for (unsigned i : contract->preconditionReads) {
+      const auto* d = i < c->getNumArgs() ? dyn_cast<DeclRefExpr>(stripped(c->getArg(i))) : nullptr;
+      const auto* v = d != nullptr ? dyn_cast<VarDecl>(d->getDecl()) : nullptr;
+      if (v == nullptr || inRound.contains(v) || !v->hasLocalStorage() || pointers_.contains(v)) {
+        ok = false;
+        return;
+      }
+    }
+    r.steps.push_back(c);
+  };
+  steps(w.getBody());
+  if (!ok || r.steps.empty()) return std::nullopt;
+  return r;
+}
+
 std::optional<Translator::Induction> Translator::induction(const WhileStmt& w) const {
   if (w.getConditionVariable() != nullptr) return std::nullopt;
   if (std::optional<Induction> ind = inputInduction(w)) return ind;
@@ -1154,6 +1243,69 @@ Text Translator::inductionInput(const Induction& ind, const std::string& at) {
   out += at + "__CPROVER_assert(" + holds + ", " +
          quoted("loop invariant: the postcondition of '" + displayName(*ind.step) + "' keeps its precondition") +
          ");\n  __CPROVER_assume(0);\n";
+  out += "} while (0);\n}\n";
+  return out;
+}
+
+// SLV-156: as inductionInput, with the state that the round writes and the
+// invariant the conjunction of its steps' preconditions. A run reaches the
+// first round from the start, or jumps to a later round with any state
+// and targets where the invariant holds; every path that goes on to the
+// next round shall leave the invariant holding. A path that leaves the
+// loop (break, return) needs nothing.
+Text Translator::inductionRounds(const RoundsInduction& r, const std::string& at) {
+  std::string havoc;
+  std::set<const VarDecl*> done;
+  for (const std::vector<const VarDecl*>* vs : {&r.state, &r.targets})
+    for (const VarDecl* v : *vs) {
+      if (!done.insert(v).second) continue;
+      TRY(h, havocInto(v->getType(), varName(*v), true));
+      havoc += h;
+    }
+  std::string inv;
+  std::vector<std::string> names;
+  std::set<std::string> seen;
+  for (const CallExpr* c : r.steps) {
+    const FunctionDecl* fn = c->getDirectCallee();
+    const StepContract* contract = stepContract(*fn);
+    std::string args;
+    for (unsigned i = 0; i < c->getNumArgs(); ++i) {
+      QualType pt = fn->getParamDecl(i)->getType();
+      std::string a;
+      if (contract->preconditionReads.contains(i)) {
+        if (viaPointer(pt, fn)) {
+          TRY(x, pointerArgument(pt, c->getArg(i)));
+          a = x;
+        } else {
+          TRY(x, expr(c->getArg(i)));
+          a = x;
+        }
+      } else if (viaPointer(pt, fn)) {  // not read: any value
+        TRY(ct, cType(pt->getPointeeType().getUnqualifiedType()));
+        a = "&((" + ct + "[1]){ " + nondet(ct) + " })[0]";
+      } else {
+        TRY(ct, cType(pt.getNonReferenceType().getUnqualifiedType()));
+        a = nondet(ct);
+      }
+      args += (args.empty() ? "" : ", ") + a;
+    }
+    std::string holds = cFunctionName(*fn) + "__holds(" + args + ")";
+    if (!seen.insert(holds).second) continue;
+    inv += (inv.empty() ? "" : " && ") + holds;
+    if (std::ranges::find(names, displayName(*fn)) == names.end()) names.push_back(displayName(*fn));
+  }
+  std::string list;
+  for (std::size_t i = 0; i < names.size(); ++i)
+    list += (i == 0 ? "" : i + 1 == names.size() ? " and " : ", ") + ("'" + names[i] + "'");
+  std::string what = "loop invariant: the round keeps the precondition" + std::string(names.size() > 1 ? "s" : "") +
+                     " of " + list;
+  TRY(c, expr(r.input));
+  TRY(b, branch(r.round));
+  std::string out = "{\ndo {\n";
+  out += "  if (" + nondet("_Bool") + ") {\n" + havoc + "  __CPROVER_assume(" + inv + ");\n  }\n";  // a later round
+  out += at + "if (!(" + c + ")) break;\n";
+  out += b;
+  out += at + "__CPROVER_assert(" + inv + ", " + quoted(what) + ");\n  __CPROVER_assume(0);\n";
   out += "} while (0);\n}\n";
   return out;
 }

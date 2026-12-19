@@ -939,6 +939,16 @@ class Translator {
   Text inductionLoop(const Induction& ind, const std::string& at);
   Text inductionInput(const Induction& ind, const std::string& at);
   std::optional<Induction> inputInduction(const WhileStmt& w) const;
+  // SLV-156: `while (<read>) <round>` whose round has several steps.
+  struct RoundsInduction {
+    const Expr* input = nullptr;
+    const Stmt* round = nullptr;
+    std::vector<const VarDecl*> targets;  // of the read
+    std::vector<const VarDecl*> state;    // the locals outside the round that it writes
+    std::vector<const CallExpr*> steps;   // calls whose preconditions are the invariant
+  };
+  std::optional<RoundsInduction> roundsInduction(const WhileStmt& w) const;
+  Text inductionRounds(const RoundsInduction& r, const std::string& at);
   Text inductionDown(const Induction& ind, const std::string& at);
   void fastBreakNote(const Induction& ind);
   void wholeSpanNote(const ForStmt& f);
@@ -965,10 +975,15 @@ class Translator {
 
   // In TranslatorLoops.cpp: search rounds, loops, range for, element addresses, copies, locals, havoc, dispatch,
   // returned values.
-  Root writeRoot(const Expr* e, const std::set<const VarDecl*>& local) const;
+  Root writeRoot(const Expr* e, const std::set<const VarDecl*>& local, const VarDecl** outer = nullptr) const;
   static bool accessorName(const std::string& name);
   bool roundLocalType(QualType t, unsigned depth = 0) const;
-  bool searchRound(const Stmt* body, const VarDecl* element) const;
+  // SLV-156: with outerWrites, a write to a variable outside the round is
+  // collected there instead of refused, when the variable is a local of
+  // the function (not a reference, static or of a type that can reach
+  // other objects), and a stream is not data (SLV-138, SLV-152).
+  bool searchRound(const Stmt* body, const VarDecl* element,
+                   std::set<const VarDecl*>* outerWrites = nullptr) const;
   Text searchRange(const CXXForRangeStmt& rf, const std::string& at, const std::string& i, const std::string& decl,
                    const std::string& n);
 

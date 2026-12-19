@@ -614,11 +614,16 @@ Text Translator::stmt(const Stmt* s) {
   }
   if (const auto* w = dyn_cast<WhileStmt>(s)) {
     if (w->getConditionVariable() != nullptr) return fail("while with a condition variable");
-    if (!unrolling_)
+    if (!unrolling_) {
       if (std::optional<Induction> ind = induction(*w)) {  // SLV-125
         TRY(proof, inductionLoop(*ind, at));
         return orUnrolled(proof, *w);
       }
+      if (std::optional<RoundsInduction> r = roundsInduction(*w)) {  // SLV-156
+        TRY(proof, inductionRounds(*r, at));
+        return orUnrolled(proof, *w);
+      }
+    }
     TRY(c, loopCondition(w->getCond()));
     TRY(b, branch(w->getBody()));
     LoopCounter n = loopCounter(at, false, std::nullopt, {}, iteratorCondition(w->getCond()));

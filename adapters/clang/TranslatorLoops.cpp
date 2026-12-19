@@ -6,7 +6,8 @@ using namespace clang;
 
 namespace pork::ctranslate {
 
-Translator::Root Translator::writeRoot(const Expr* e, const std::set<const VarDecl*>& local) const {
+Translator::Root Translator::writeRoot(const Expr* e, const std::set<const VarDecl*>& local,
+                                       const VarDecl** outer) const {
   // A temporary is the round's own, unless it can reach something else
   // (`this`, a pointer, a span over outer data).
   auto temporary = [&](const Expr* t) {
@@ -18,7 +19,9 @@ Translator::Root Translator::writeRoot(const Expr* e, const std::set<const VarDe
     if (isa<CXXThisExpr>(e)) return Root::outer;
     if (const auto* d = dyn_cast<DeclRefExpr>(e)) {
       const auto* v = dyn_cast<VarDecl>(d->getDecl());
-      return v != nullptr && local.contains(v) ? Root::local : Root::outer;
+      if (v != nullptr && local.contains(v)) return Root::local;
+      if (outer != nullptr) *outer = v;
+      return Root::outer;
     }
     if (const auto* m = dyn_cast<MemberExpr>(e)) {
       if (m->isArrow()) return Root::outer;
@@ -107,13 +110,40 @@ bool Translator::roundLocalType(QualType t, unsigned depth) const {
 
 // The round (the body) of a search loop; element: the variable of a
 // range-for, declared anew in every round.
-bool Translator::searchRound(const Stmt* body, const VarDecl* element) const {
+bool Translator::searchRound(const Stmt* body, const VarDecl* element, std::set<const VarDecl*>* outerWrites) const {
   std::set<const VarDecl*> local;
   if (element != nullptr) local.insert(element);
   bool ok = true;
+  // SLV-156: a std stream holds nothing of the program's data.
+  auto stream = [&](const Expr* e) {
+    if (outerWrites == nullptr) return false;
+    QualType t = e->getType().getNonReferenceType();
+    if (t->isPointerType()) return false;
+    const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+    if (rd == nullptr || !sm_.isInSystemHeader(rd->getLocation())) return false;
+    static const std::set<std::string> streams = {
+        "std::basic_ostream",  "std::basic_istream",       "std::basic_iostream",      "std::basic_ios",
+        "std::basic_ofstream", "std::basic_ifstream",      "std::basic_fstream",       "std::basic_ostringstream",
+        "std::basic_istringstream", "std::basic_stringstream", "std::ios_base"};
+    const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd);
+    return streams.contains(spec != nullptr ? spec->getSpecializedTemplate()->getQualifiedNameAsString()
+                                            : rd->getQualifiedNameAsString());
+  };
+  // A write whose target starts from e: the round's own, or (SLV-156) a
+  // local of the function outside the round, collected.
+  auto write = [&](const Expr* e) {
+    const VarDecl* v = nullptr;
+    if (writeRoot(e, local, &v) == Root::local) return true;
+    if (outerWrites == nullptr || v == nullptr || !v->hasLocalStorage() || v->getType()->isReferenceType() ||
+        !roundLocalType(v->getType()))
+      return false;
+    outerWrites->insert(v);
+    return true;
+  };
   // A write of the argument a to a parameter of type pt (or as the object
   // of a member function).
   auto argumentWrite = [&](QualType pt, const Expr* a) {
+    if (stream(a)) return;
     // Nothing reached through the argument may be written: a callee could
     // write through a pointer held in a const object.
     if (!roundLocalType(a->getType().getNonReferenceType().getUnqualifiedType())) {
@@ -131,7 +161,7 @@ bool Translator::searchRound(const Stmt* body, const VarDecl* element) const {
       return;
     }
     if (pt->isRValueReferenceType() || (pt->isLValueReferenceType() && !pt->getPointeeType().isConstQualified()))
-      if (writeRoot(a, local) != Root::local) ok = false;
+      if (!write(a)) ok = false;
   };
   // depth: loops and switches inside the round (a break there does not
   // leave this loop); loops: the loops alone (for continue).
@@ -204,13 +234,12 @@ bool Translator::searchRound(const Stmt* body, const VarDecl* element) const {
     }
     if (!leaving) {
       if (const auto* u = dyn_cast<UnaryOperator>(s)) {
-        if (u->isIncrementDecrementOp() && writeRoot(u->getSubExpr(), local) != Root::local) ok = false;
+        if (u->isIncrementDecrementOp() && !write(u->getSubExpr())) ok = false;
         if (u->getOpcode() == UO_AddrOf && !u->getType()->getPointeeType().isConstQualified() &&
             writeRoot(u->getSubExpr(), local) != Root::local)
           ok = false;
       }
-      if (const auto* b = dyn_cast<BinaryOperator>(s); b != nullptr && b->isAssignmentOp() &&
-                                                       writeRoot(b->getLHS(), local) != Root::local)
+      if (const auto* b = dyn_cast<BinaryOperator>(s); b != nullptr && b->isAssignmentOp() && !write(b->getLHS()))
         ok = false;
       if (const auto* c = dyn_cast<CallExpr>(s)) {
         const FunctionDecl* fd = c->getDirectCallee();
@@ -224,16 +253,18 @@ bool Translator::searchRound(const Stmt* body, const VarDecl* element) const {
           const Expr* object = mc->getImplicitObjectArgument();
           QualType ot = object->getType();
           if (ot->isPointerType()) ot = ot->getPointeeType();
-          if (!roundLocalType(ot.getNonReferenceType().getUnqualifiedType())) ok = false;
-          if (md != nullptr && !md->isConst() && !md->isStatic() &&
-              !(md->getParent()->isInStdNamespace() && accessorName(memberName(*md))) &&
-              (object->getType()->isPointerType() || writeRoot(object, local) != Root::local))
-            ok = false;
+          if (!stream(object)) {
+            if (!roundLocalType(ot.getNonReferenceType().getUnqualifiedType())) ok = false;
+            if (md != nullptr && !md->isConst() && !md->isStatic() &&
+                !(md->getParent()->isInStdNamespace() && accessorName(memberName(*md))) &&
+                (object->getType()->isPointerType() || !write(object)))
+              ok = false;
+          }
         } else if (md != nullptr && isa<CXXOperatorCallExpr>(c) && objectMember(md)) {
           // a member operator: the object is the first argument
           first = 1;
           if (!md->isConst() && !(md->getParent()->isInStdNamespace() && accessorName(memberName(*md))) &&
-              c->getNumArgs() > 0 && writeRoot(c->getArg(0), local) != Root::local)
+              c->getNumArgs() > 0 && !stream(c->getArg(0)) && !write(c->getArg(0)))
             ok = false;
         }
         for (unsigned i = first; i < c->getNumArgs(); ++i) {

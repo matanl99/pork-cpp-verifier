@@ -2306,7 +2306,8 @@ read gives keeps it; a precondition on a value read (`x >= 0`) would not
 hold for every input, and such a loop is unrolled (SLV-16), where the
 first round with an input outside it fails. The path that jumps and then
 fails to read covers every exit after a later round, with any targets'
-values. Other loops that read are unrolled as before.
+values. A loop whose round is not one of these forms is SLV-156; other
+loops that read are unrolled as before.
 
 SLV-155  Local streams, and the calls STN-170 and STN-171 allow on streams
 A local std::ofstream or std::ostringstream that STN-170 allows shall be
@@ -2332,3 +2333,39 @@ throws nothing and runs no code of the program stays the assumption
 `output std::ofstream` or `input std::ifstream` (a string stream is a std
 type). A local std::stringstream or std::fstream (both ways, STN-171) is not
 translated yet: `a local std::stringstream is not translated yet (SLV-155)`.
+
+SLV-156  Command loops: a round of several steps, proved by induction
+A while loop whose condition is a read of SLV-152 or SLV-155 (`while
+(std::cin >> c)`, not under `!`), with targets that are local variables
+(not references), and whose round is not a round of SLV-154, shall be
+proved by induction when its round is any statements in which
+- every variable the round writes and does not declare (its state) is a
+  local variable or a value parameter of the function, not a reference
+  and not static, of a type that cannot reach other objects (scalars,
+  structs and std containers of them); the round writes it by assignment,
+  ++, --, a T& argument or a non-const member function, but takes no
+  pointer to it; writing to a stream is not writing the program's data
+  (SLV-138, SLV-152), and a write in a block that leaves the loop (return,
+  break, throw) is not counted (SLV-127);
+- there is no continue of the loop, goto or lambda;
+- a step is a call of a free function with PORK_POST (SLV-125) that is
+  given a state variable; every parameter a step's precondition reads gets
+  a variable declared outside the round; other calls are translated as
+  any call;
+- at least one step is called.
+The invariant is the conjunction of the preconditions of the steps, each
+with the arguments of its call for the parameters it reads. A run either
+reaches the first round from the start, or jumps to a later round: the
+state and the targets then have any values where the invariant holds. The
+read then gives the targets their values or ends the loop (SLV-152); every
+path through the round that goes on to the next round shall leave the
+invariant holding: `loop invariant: the round keeps the preconditions of
+'raise' and 'toggle'`. A path that leaves the loop needs nothing; a
+variable outside the round that it does not write keeps its value, so a
+precondition may read it (`add_at_most(n, limit)` with limit a parameter).
+Each step's precondition is also checked at its call as usual, so a
+branch that changes the state itself (`d.locked = true;`) and a step whose
+precondition holds only for some rounds (`bump(n)` with n < 100, broken
+after the 100th '+') are findings, not a timeout, however many rounds
+they need. A loop without a step, or whose step's precondition reads a
+variable of the round, is unrolled as before (SLV-16).
