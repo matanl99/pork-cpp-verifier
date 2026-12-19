@@ -225,6 +225,9 @@ std::optional<Text> Translator::inputExpression(const Expr* e) {
   bool negated = false;
   if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(top); oc != nullptr && oc->getOperator() == OO_Exclaim)
     negated = true;
+  if (const auto* dr = dyn_cast<DeclRefExpr>(in->streamExpr->IgnoreParenImpCasts()))  // SLV-176
+    if (const auto* vd = dyn_cast<VarDecl>(dr->getDecl()); vd != nullptr && knownStream(*vd))
+      return knownStreamRead(*vd, *in, negated);
   TRY(sp, inputStreamPointer(in->streamExpr));
   std::string k = std::to_string(++loops_);
   std::string r = "pork_in" + k;
@@ -255,6 +258,7 @@ std::optional<Text> Translator::inputExpression(const Expr* e) {
 // an input stream: unknown (nothing in the model follows the state flags;
 // every target holds a valid value either way).
 std::optional<Text> Translator::streamStateQuery(const Expr* e) {
+  if (std::optional<Text> k = knownStreamMember(e)) return k;  // SLV-176
   const Expr* x = e->IgnoreParenImpCasts();
   const Expr* object = nullptr;
   if (const auto* mc = dyn_cast<CXXMemberCallExpr>(x); mc != nullptr && mc->getMethodDecl() != nullptr &&
@@ -389,6 +393,9 @@ std::optional<Text> Translator::outputStatement(const Expr* e) {
   if (insertionStep(e) != nullptr) {
     std::string stream = insertionStream(e);
     if (stream.empty()) return std::nullopt;
+    if (const auto* dr = dyn_cast<DeclRefExpr>(streamChainRoot(e)->IgnoreParenImpCasts()))  // SLV-176
+      if (const auto* vd = dyn_cast<VarDecl>(dr->getDecl()); vd != nullptr && knownStream(*vd))
+        return knownStreamWrite(*vd, e);
     if (stream == "std::iostream&")
       return Text(fail("output to a std::iostream& parameter is not translated yet (STN-171)"));
     TRY(p, streamPointer(e));

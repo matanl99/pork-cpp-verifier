@@ -1103,6 +1103,20 @@ class Translator {
   std::optional<std::string> copyChangesMeaning(const VarDecl& ref, const CallExpr& call);
   std::optional<std::string> copyChangesMeaning(const VarDecl& ref, const CallExpr* callp, const Expr* object);
   Text local(const VarDecl& vd);
+  // SLV-176: local string streams whose text the proof follows.
+  std::map<const VarDecl*, bool> knownStreams_;
+  QualType knownStreamString(const VarDecl& vd);
+  bool knownStream(const VarDecl& vd);
+  const Stmt* streamUseParent(const Stmt* e, const Stmt** child);
+  bool knownStreamUse(const DeclRefExpr& dr);
+  bool readTarget(const Expr* t);
+  Text knownStreamStruct(const VarDecl& vd);
+  static std::string knownStreamPrefix(const std::string& structName);
+  std::string knownStreamGrow(const VarDecl& vd);
+  Text knownStreamLocal(const VarDecl& vd);
+  Text knownStreamRead(const VarDecl& vd, const InputExpr& in, bool negated);
+  Text knownStreamWrite(const VarDecl& vd, const Expr* chain);
+  std::optional<Text> knownStreamMember(const Expr* e);
   std::string nondet(const std::string& ct);
   static std::string mangled(const std::string& ct);
   bool hasRefFields(const CXXRecordDecl* rd, int depth = 0);

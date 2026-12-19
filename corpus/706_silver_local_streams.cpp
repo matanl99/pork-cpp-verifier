@@ -65,19 +65,29 @@ bool console_tick() {
   return !std::cout.fail();
 }
 
-// rules: SLV-155
-// expect: silver: assuming type std::basic_ostringstream
+// rules: SLV-155, SLV-176
+// expect: silver: assuming
 void format_pair(int a, int b) {
   std::ostringstream os;
   os << a << ' ' << b;
 }
 
-// str() may be any string, also an empty one.
-// rules: SLV-155
-// expect: stone: not silver: precondition of 'std::string::operator[]': index < size()
+// str() is the text written: at least one digit (SLV-176).
+// rules: SLV-176
+// expect: silver: assuming
 char first_digit(int n) {
   std::ostringstream os;
   os << n;
+  return os.str()[0];
+}
+
+// Written in a loop, the stream is one of SLV-155: str() may be any
+// string, also an empty one.
+// rules: SLV-155
+// expect: stone: not silver: precondition of 'std::string::operator[]': index < size()
+char first_digit_in_loop(int n) {
+  std::ostringstream os;
+  for (int i = 0; i < 1; ++i) os << n;
   return os.str()[0];
 }
 
@@ -85,7 +95,7 @@ char first_digit(int n) {
 // expect: silver: assuming std::basic_string::empty, std::basic_string::operator[], std::string size <= 16
 char first_digit_checked(int n) {
   std::ostringstream os;
-  os << n;
+  for (int i = 0; i < 1; ++i) os << n;
   std::string s = os.str();
   if (s.empty()) return '0';
   return s[0];
@@ -142,12 +152,23 @@ void copy_file(const std::string& from, const std::string& to) {
   out << in.rdbuf();
 }
 
-// A local std::stringstream (both ways) is not translated yet.
-// rules: SLV-155
-// expect: stone: not silver (not supported): cannot translate to C: a local std::stringstream is not translated yet (SLV-155)
+// A local std::stringstream (both ways) whose text the proof follows.
+// rules: SLV-176
+// expect: silver: assuming
 int round_trip(int n) {
   std::stringstream s;
   s << n;
+  int m = 0;
+  s >> m;
+  return m;
+}
+
+// Used in a loop, a std::stringstream is not translated yet.
+// rules: SLV-155
+// expect: stone: not silver (not supported): cannot translate to C: a local std::stringstream is not translated yet (SLV-155)
+int round_trip_in_loop(int n) {
+  std::stringstream s;
+  for (int i = 0; i < 1; ++i) s << n;
   int m = 0;
   s >> m;
   return m;

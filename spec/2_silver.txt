@@ -2442,6 +2442,7 @@ any of these streams, std::cout, std::cerr, std::clog and a
 `std::ostream&` parameter included, are unknown: the model follows no state
 flags, and whether a file opens is outside the program. close(), flush()
 and put(c) evaluate their stream and c, and change nothing the model reads.
+Under SLV-176 a local string stream is followed instead. Otherwise,
 str() of a local std::ostringstream is an unknown valid string within the
 model's sizes ([ostringstream.members]: a copy of what was written, which
 the model does not follow), so `os.str()[0]` has the counterexample of an
@@ -2449,8 +2450,9 @@ empty string. `out << in.rdbuf()` with in a local input stream evaluates
 both streams and gives nothing. That opening, writing, reading and closing
 throws nothing and runs no code of the program stays the assumption
 `output std::ofstream` or `input std::ifstream` (a string stream is a std
-type). A local std::stringstream or std::fstream (both ways, STN-171) is not
-translated yet: `a local std::stringstream is not translated yet (SLV-155)`.
+type). A local std::stringstream (outside SLV-176) or std::fstream (both
+ways, STN-171) is not translated yet: `a local std::stringstream is not
+translated yet (SLV-155)`.
 
 SLV-156  Command loops: a round of several steps, proved by induction
 A while loop whose condition is a read of SLV-152 or SLV-155 (`while
@@ -2824,3 +2826,42 @@ overlap. The result, d_first + (last - first), is a position as for
 std::transform. Other element types (floating, where the grouping changes
 the value), another operation, a policy or an init of another type are not
 translated.
+
+SLV-176  Local string streams whose text is followed
+A local std::istringstream, std::ostringstream or std::stringstream (not
+static, not a reference), constructed from nothing or from a std::string in
+the default open mode, shall be translated as its text (a std::string of
+the model, SLV-35), a read position, a write position and the flags eofbit,
+failbit and badbit, when every use of it in the function is one of these,
+outside any loop and not in a lambda:
+- `s >> x >> ...` with targets of type int, long, long long, char or
+  std::string, and std::getline(s, str[, c]), as a statement or a condition;
+- `s << v << ...` as a statement, with values of type int, long, long long,
+  their unsigned types, char, std::string or an ordinary string literal;
+- good(), fail(), bad(), eof(), `!s`, `s` as a condition, str(), str(t),
+  view(), clear(), put(c) and flush().
+The text is the constructor's std::string or empty, and both positions start
+at 0 ([stringbuf.cons]). Input follows [istream.formatted.reqmts] and
+[istream::sentry]: when good() is false a read sets failbit and changes no
+target; >> skips the white space of the C locale (' ', '\t', '\n', '\v',
+'\f', '\r'), and reaching the end there sets eofbit and failbit. A number
+([istream.formatted.arithmetic], [facet.num.get.virtuals]) is an optional
+sign and decimal digits: none gives 0 and failbit, a value outside the
+target's range its nearest limit and failbit, and reaching the end of the
+text sets eofbit. A char is the next character; a std::string the
+characters up to white space or the end (eofbit); getline ([string.io])
+the characters up to the delimiter, which it extracts and does not store,
+eofbit at the end and failbit when it extracts nothing. Output follows
+[ostream::sentry] (nothing is written when good() is false) and
+[stringbuf.virtuals]: each character is written at the write position,
+over the text or after its end, in decimal (%d, %ld, %lld, %u, ...) for a
+number. More than N + G characters is a finding of the model (`std::ostringstream
+may grow beyond N + G characters (raise --vector-growth)`). str() is a copy
+of the text, str(t) makes t the text and both positions 0 and keeps the
+flags ([stringbuf.members]), view() is a std::string_view of the text
+(STN-230 keeps the stream alive and unchanged while it is used), clear()
+resets the three flags, put(c) writes c as `<< c` does and flush() changes
+nothing. A read sees the text up to its end, also what was written (the
+high-water mark of [stringbuf.virtuals]). Manipulators, other types, open
+modes, seeks, a stream passed to a function, and any use in a loop keep
+SLV-155.

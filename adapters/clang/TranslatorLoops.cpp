@@ -934,6 +934,7 @@ Text Translator::local(const VarDecl& vd) {
   // the output stream struct, a std::ifstream or std::istringstream one of
   // the input stream struct. The constructor's path or text is evaluated
   // (and proved); a literal and an open mode (a constant) give nothing.
+  if (knownStream(vd)) return knownStreamLocal(vd);  // SLV-176
   if (std::string k = localStreamType(vd.getType()); !k.empty()) {
     bool output = k == "std::ofstream" || k == "std::ostringstream";
     if (!output && k != "std::ifstream" && k != "std::istringstream")
