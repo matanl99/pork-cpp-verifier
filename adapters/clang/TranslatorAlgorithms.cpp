@@ -1149,16 +1149,20 @@ std::optional<Text> Translator::transformReduceCall(const CallExpr& c) {
   const FunctionDecl* fd = c.getDirectCallee();
   if (fd == nullptr || isa<CXXOperatorCallExpr>(c)) return std::nullopt;
   const std::string n = fd->getQualifiedNameAsString();
-  if (n != "std::transform_reduce") return std::nullopt;
-  if (policyFirst(c) || c.getNumArgs() != 5 || fd->getNumParams() != 5 ||
-      fd->getParamDecl(0)->getType().getCanonicalType() != fd->getParamDecl(1)->getType().getCanonicalType())
+  // SLV-171: std::reduce(first, last[, init[, std::plus]]) ([reduce]) is the
+  // same GENERALIZED_SUM with f the identity; without init it is T().
+  const bool plain = n == "std::reduce";
+  if (n != "std::transform_reduce" && !plain) return std::nullopt;
+  if (plain ? policyFirst(c) || c.getNumArgs() < 2 || c.getNumArgs() > 4
+            : policyFirst(c) || c.getNumArgs() != 5 || fd->getNumParams() != 5 ||
+                  fd->getParamDecl(0)->getType().getCanonicalType() != fd->getParamDecl(1)->getType().getCanonicalType())
     return Text(fail(n + " with these arguments (not translated yet)"));
   QualType rt = c.getType().getCanonicalType();
   if (!rt->isSignedIntegerType() || rt->isEnumeralType() || rt->isAnyCharacterType() ||
       ctx_.getTypeSize(rt) < ctx_.getTypeSize(ctx_.IntTy))
     return Text(fail(n + " with a result that is not a signed integer of at least the rank of int (not translated yet)"));
   // binary_op: std::plus<T> or std::plus<>.
-  {
+  if (!plain || c.getNumArgs() == 4) {
     const CXXRecordDecl* rd = c.getArg(3)->getType().getNonReferenceType()->getAsCXXRecordDecl();
     const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(rd);
     bool plus = spec != nullptr && sm_.isInSystemHeader(spec->getLocation()) &&
@@ -1181,6 +1185,21 @@ std::optional<Text> Translator::transformReduceCall(const CallExpr& c) {
   }
   QualType et = elementOf(r).getCanonicalType();
   if (!et->isScalarType()) return Text(fail(n + " with a non-scalar element type (not translated yet)"));
+  // std::reduce: the terms are the elements, of type T itself: with another
+  // element type two of them may be added in it, in a grouping the
+  // standard allows.
+  if (plain) {
+    if (et.getUnqualifiedType() != rt)
+      return Text(fail(n + " over elements of another type than init (not translated yet)"));
+    TRY(ct, cType(rt));
+    std::string init = "0";
+    if (c.getNumArgs() >= 3) {
+      TRY(x, expr(c.getArg(2)));
+      init = x;
+    }
+    std::string k = std::to_string(loops_);
+    return Text(reduceLoop(r, n, rt, ct, init, r.o + r.data + "[pork_ai" + k + "]", k));
+  }
   const Expr* p = c.getArg(4);
   for (;;) {
     p = p->IgnoreImplicit();
@@ -1206,17 +1225,25 @@ std::optional<Text> Translator::transformReduceCall(const CallExpr& c) {
   TRY(ct, cType(rt));
   TRY(init, expr(c.getArg(2)));
   std::string k = std::to_string(loops_);
-  std::string i = "pork_ai" + k, t = "pork_at" + k, v = "pork_av" + k, pos = "pork_ap" + k, neg = "pork_ag" + k;
+  std::string i = "pork_ai" + k;
   std::string elem = r.o + r.data + "[" + i + "]";
   std::string arg = viaPointer(op->getParamDecl(0)->getType(), op) ? "&" + elem : elem;
   TRY(call, lambdaCall(*op, *le, var, {arg}));
+  return Text(reduceLoop(r, n, rt, ct, init, call, k));
+}
+
+// The loop of SLV-171: the sum of init and every term, with the sum of the
+// positive terms and the sum of the negative ones checked not to overflow.
+std::string Translator::reduceLoop(const AlgoRange& r, const std::string& n, QualType rt, const std::string& ct,
+                                   const std::string& init, const std::string& call, const std::string& k) {
+  std::string i = "pork_ai" + k, t = "pork_at" + k, v = "pork_av" + k, pos = "pork_ap" + k, neg = "pork_ag" + k;
   const unsigned width = static_cast<unsigned>(ctx_.getTypeSize(rt));
   const std::string suffix = width > ctx_.getTypeSize(ctx_.IntTy) ? (rt->isSpecificBuiltinType(BuiltinType::LongLong) ? "LL" : "L") : "";
   const std::string max = "((" + ct + ")" + llvm::toString(llvm::APInt::getSignedMaxValue(width), 10, true) + suffix + ")";
   const std::string min = "(-" + max + " - 1)";
   const std::string msg =
       quoted("arithmetic overflow in '" + n + "': a grouping of the terms the standard allows ([numerics.defns]) overflows");
-  return Text("({ " + rangeHead(r, n) + ct + " " + t + " = " + init + "; " + ct + " " + pos + " = " + t + " > 0 ? " + t +
+  return std::string("({ " + rangeHead(r, n) + ct + " " + t + " = " + init + "; " + ct + " " + pos + " = " + t + " > 0 ? " + t +
               " : 0; " + ct + " " + neg + " = " + t + " < 0 ? " + t + " : 0; for (unsigned long " + i + " = " + r.f +
               "; " + inRange(r, i) + "; ++" + i + ") { " + ct + " " + v + " = " + call + "; if (" + v + " > 0) { " +
               "__CPROVER_assert(" + pos + " <= " + max + " - " + v + ", " + msg + "); " + pos + " = " + pos + " <= " + max + " - " + v +

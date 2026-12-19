@@ -2657,7 +2657,7 @@ generated C does not compile, an error in pork's translation (error:
 cache. The check proves nothing; it catches a class of translation errors
 that would otherwise pass unseen.
 
-SLV-171  std::transform_reduce over one range with std::plus
+SLV-171  std::transform_reduce over one range and std::reduce with std::plus
 `std::transform_reduce(first, last, init, std::plus<T>{}, f)` (also
 `std::plus<>{}`) over a std::vector, a std::array or positions in an owned
 array, with T the type of init a signed integer type of at least the rank
@@ -2671,8 +2671,13 @@ lies between them: neither shall overflow (`arithmetic overflow in
 'std::transform_reduce': a grouping of the terms the standard allows
 ([numerics.defns]) overflows`), even where adding from the left would not
 (init -1 and the terms INT_MAX and 1). Then every grouping gives the exact
-sum. Another operation, an execution policy, two ranges, a lambda that
-captures or a result type other than such an integer is not translated.
+sum. `std::reduce(first, last)`, `std::reduce(first, last, init)` and
+`std::reduce(first, last, init, std::plus<T>{})` ([reduce]) shall be
+translated the same way with the elements themselves as the terms (init
+T() in the first form), when the element type is T itself: with another
+element type, a grouping may add two elements in it. Another operation,
+an execution policy, two ranges, a lambda that captures or a result type
+other than such an integer is not translated.
 
 SLV-172  Function names and local function pointers in std::transform and std::for_each
 std::transform with one input range (SLV-112, SLV-157) and std::for_each

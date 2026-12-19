@@ -1,7 +1,8 @@
 // pork-args: --silver
 // std-trust: builtin
 //
-// SLV-171: std::transform_reduce over one range with std::plus. The terms
+// SLV-171: std::transform_reduce over one range and std::reduce, with
+// std::plus. The terms
 // may be grouped in any order ([numerics.defns], GENERALIZED_SUM), so the
 // sum of the positive terms and the sum of the negative ones shall not
 // overflow, even where adding from the left would not.
@@ -9,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <climits>
 #include <functional>
 #include <numeric>
 #include <vector>
@@ -64,3 +66,78 @@ int product(std::array<int, 3> q) {
 }
 
 }  // namespace generalized_sum
+
+// --- std::reduce ----------------------------------------------------------
+
+// Without init, with init, with std::plus<int> and std::plus<>.
+// rules: SLV-171
+// expect: silver: std::reduce
+int reduce_forms() {
+  std::vector<int> v{1, -2, 3, 4};
+  int a = std::reduce(v.begin(), v.end());
+  int b = std::reduce(v.begin(), v.end(), 3);
+  int c = std::reduce(v.begin(), v.end(), 3, std::plus<int>{});
+  int d = std::reduce(v.begin(), v.end(), 3, std::plus<>{});
+  assert(a == 6 && b == 9 && c == 9 && d == 9);
+  return a;
+}
+
+// Mixed signs in an array, init other than zero.
+// rules: SLV-171
+// expect: silver: std::reduce
+int reduce_mixed_signs(std::array<int, 4> a) {
+  PORK_PRE(a[0] >= -100 && a[0] <= 100 && a[1] >= -100 && a[1] <= 100 && a[2] >= -100 && a[2] <= 100 &&
+           a[3] >= -100 && a[3] <= 100);
+  int s = std::reduce(a.begin(), a.end(), 7);
+  assert(s >= -393 && s <= 407);
+  return s;
+}
+
+// rules: SLV-171
+// expect: silver: std::reduce
+int reduce_empty() {
+  std::array<int, 4> a{1, 2, 3, 4};
+  int s = std::reduce(a.begin(), a.begin(), 5);
+  assert(s == 5);
+  return s + a[0];
+}
+
+// Adding from the left never overflows, but INT_MAX + 1 is a grouping
+// the standard allows.
+// rules: SLV-171
+// expect: stone: not silver: arithmetic overflow in 'std::reduce': a grouping of the terms the standard allows ([numerics.defns]) overflows
+int reduce_regrouped_max() {
+  std::array<int, 3> a{INT_MAX, -1, 1};
+  return std::reduce(a.begin(), a.end(), 0);
+}
+
+// rules: SLV-171
+// expect: stone: not silver: arithmetic overflow in 'std::reduce': a grouping of the terms the standard allows ([numerics.defns]) overflows
+int reduce_regrouped_min() {
+  std::array<int, 3> a{INT_MIN, 1, -1};
+  return std::reduce(a.begin(), a.end(), 0);
+}
+
+// rules: SLV-171
+// expect: stone: not silver: assertion 's == 6'
+int reduce_wrong_sum() {
+  std::array<int, 3> a{1, 2, 3};
+  int s = std::reduce(a.begin(), a.end(), 1);
+  assert(s == 6);
+  return s;
+}
+
+// A wider init: two int elements may be added in int.
+// rules: SLV-171
+// expect: stone: not silver: cannot translate to C: std::reduce over elements of another type than init (not translated yet)
+long long reduce_wider_init() {
+  std::array<int, 2> a{INT_MAX, 1};
+  return std::reduce(a.begin(), a.end(), 0LL);
+}
+
+// rules: SLV-171
+// expect: stone: not silver: cannot translate to C: std::reduce with an operation other than std::plus of its type (not translated yet)
+int reduce_lambda() {
+  std::array<int, 3> a{1, 2, 3};
+  return std::reduce(a.begin(), a.end(), 0, [](int x, int y) { return x + y; });
+}
