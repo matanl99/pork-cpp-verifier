@@ -1167,7 +1167,10 @@ std::optional<Text> Translator::transformReduceCall(const CallExpr& c) {
   if (!rt->isSignedIntegerType() || rt->isEnumeralType() || rt->isAnyCharacterType() ||
       ctx_.getTypeSize(rt) < ctx_.getTypeSize(ctx_.IntTy))
     return Text(fail(n + " with a result that is not a signed integer of at least the rank of int (not translated yet)"));
-  // binary_op: std::plus<T> or std::plus<>.
+  // binary_op: std::plus<T> or std::plus<>, else a lambda (redOp).
+  const LambdaExpr* redLe = nullptr;
+  const VarDecl* redVar = nullptr;
+  const CXXMethodDecl* redOp = nullptr;
   if ((!plain && na != 4) || (plain && na == 4)) {
     const CXXRecordDecl* rd = c.getArg(two ? 4 : 3)->getType().getNonReferenceType()->getAsCXXRecordDecl();
     const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(rd);
@@ -1178,7 +1181,32 @@ std::optional<Text> Translator::transformReduceCall(const CallExpr& c) {
       QualType a = spec->getTemplateArgs()[0].getAsType().getCanonicalType();
       plus = a->isVoidType() || a == rt;
     }
-    if (!plus) return Text(fail(n + " with an operation other than std::plus of its type (not translated yet)"));
+    if (!plus) {
+      // Another operation: a lambda without captures, not mutable, with two
+      // parameters of type T (or const T&) and a result of type T.
+      const Expr* q = c.getArg(two ? 4 : 3);
+      for (;;) {
+        q = q->IgnoreImplicit();
+        if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(q)) q = m->getSubExpr();
+        else if (const auto* ce = dyn_cast<CXXConstructExpr>(q); ce != nullptr && ce->getNumArgs() == 1) q = ce->getArg(0);
+        else break;
+      }
+      redLe = dyn_cast<LambdaExpr>(q);
+      if (redLe == nullptr) {
+        const auto* dr = dyn_cast<DeclRefExpr>(q->IgnoreParenImpCasts());
+        redVar = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+        if (redVar != nullptr && lambdaVars_.contains(redVar)) redLe = lambdaVars_.at(redVar);
+      }
+      if (redLe != nullptr && redLe->capture_begin() == redLe->capture_end() && !redLe->isMutable())
+        redOp = callOperatorFor(*redLe, rt);
+      auto isT = [&](QualType t) {
+        return (!t->isReferenceType() || t.getNonReferenceType().isConstQualified()) &&
+               t.getNonReferenceType().getUnqualifiedType().getCanonicalType() == rt;
+      };
+      if (redOp == nullptr || redOp->getNumParams() != 2 || !isT(redOp->getParamDecl(0)->getType()) ||
+          !isT(redOp->getParamDecl(1)->getType()) || redOp->getReturnType().getCanonicalType() != rt)
+        return Text(fail(n + " with an operation other than std::plus or a lambda over its type (not translated yet)"));
+    }
   }
   AlgoRange r;
   if (auto pr = positionRange(n, c.getArg(0), c.getArg(1), false)) {
@@ -1191,6 +1219,37 @@ std::optional<Text> Translator::transformReduceCall(const CallExpr& c) {
   }
   QualType et = elementOf(r).getCanonicalType();
   if (!et->isScalarType()) return Text(fail(n + " with a non-scalar element type (not translated yet)"));
+  // The loop: with std::plus that of reduceLoop; with another operation
+  // (redOp) the operation is first checked, for any values a, b, c of T, to
+  // be defined, commutative and associative: then every grouping and order
+  // the standard allows ([numerics.defns], GENERALIZED_SUM) gives the result
+  // of adding from the left, which the loop computes.
+  auto finish = [&](const std::string& ct, const std::string& init, const std::string& term, const std::string& k,
+                    const std::string& before) -> Text {
+    if (redOp == nullptr) return reduceLoop(r, n, rt, ct, init, term, k, before);
+    std::string i = "pork_ai" + k, t = "pork_at" + k, v = "pork_av" + k, q = "pork_aq" + k;
+    auto call = [&](const std::string& x, const std::string& y) -> Text {
+      std::vector<std::string> args{viaPointer(redOp->getParamDecl(0)->getType(), redOp) ? "&" + x : x,
+                                    viaPointer(redOp->getParamDecl(1)->getType(), redOp) ? "&" + y : y};
+      return lambdaCall(*redOp, *redLe, redVar, args);
+    };
+    const std::string a = q + "a", b = q + "b", cc = q + "c", ab = q + "ab", ba = q + "ba", abc = q + "abc",
+                      bc = q + "bc", abc2 = q + "abc2";
+    TRY(fab, call(a, b));
+    TRY(fba, call(b, a));
+    TRY(fabc, call(ab, cc));
+    TRY(fbc, call(b, cc));
+    TRY(fabc2, call(a, bc));
+    TRY(fold, call(t, v));
+    const std::string msg = quoted("the operation of '" + n + "' is not shown commutative and associative for all values: "
+                                   "the groupings and orders the standard allows ([numerics.defns]) may give other results");
+    return "({ " + rangeHead(r, n) + before + ct + " " + t + " = " + init + "; { " + ct + " " + a + " = " + nondet(ct) +
+           "; " + ct + " " + b + " = " + nondet(ct) + "; " + ct + " " + cc + " = " + nondet(ct) + "; " + ct + " " + ab +
+           " = " + fab + "; " + ct + " " + ba + " = " + fba + "; " + ct + " " + abc + " = " + fabc + "; " + ct + " " + bc +
+           " = " + fbc + "; " + ct + " " + abc2 + " = " + fabc2 + "; __CPROVER_assert(" + ab + " == " + ba + " && " + abc +
+           " == " + abc2 + ", " + msg + "); } for (unsigned long " + i + " = " + r.f + "; " + inRange(r, i) + "; ++" + i +
+           ") { " + ct + " " + v + " = " + term + "; " + t + " = " + fold + "; } " + t + "; })";
+  };
   // std::reduce: the terms are the elements, of type T itself: with another
   // element type two of them may be added in it, in a grouping the
   // standard allows.
@@ -1204,7 +1263,7 @@ std::optional<Text> Translator::transformReduceCall(const CallExpr& c) {
       init = x;
     }
     std::string k = std::to_string(loops_);
-    return Text(reduceLoop(r, n, rt, ct, init, r.o + r.data + "[pork_ai" + k + "]", k));
+    return finish(ct, init, r.o + r.data + "[pork_ai" + k + "]", k, "");
   }
   // The second range: first2 holds last1 - first1 elements.
   std::string second, sobj, sdata, ssize, at2;
@@ -1255,8 +1314,7 @@ std::optional<Text> Translator::transformReduceCall(const CallExpr& c) {
     TRY(init, expr(c.getArg(initArg)));
     std::string k = std::to_string(loops_);
     std::string e1 = r.o + r.data + "[pork_ai" + k + "]";
-    return Text(reduceLoop(r, n, rt, ct, init, "((" + ct + ")" + e1 + " * (" + ct + ")" + e2of("pork_ai" + k) + ")", k,
-                           second));
+    return finish(ct, init, "((" + ct + ")" + e1 + " * (" + ct + ")" + e2of("pork_ai" + k) + ")", k, second);
   }
   const Expr* p = c.getArg(two ? 5 : 4);
   for (;;) {
@@ -1303,7 +1361,7 @@ std::optional<Text> Translator::transformReduceCall(const CallExpr& c) {
     args.push_back(viaPointer(op->getParamDecl(1)->getType(), op) ? "&" + e2 : e2);
   }
   TRY(call, lambdaCall(*op, *le, var, args));
-  return Text(reduceLoop(r, n, rt, ct, init, call, k, second));
+  return finish(ct, init, call, k, second);
 }
 
 // The loop of SLV-171: the sum of init and every term, with the sum of the

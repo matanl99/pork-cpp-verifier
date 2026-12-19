@@ -135,8 +135,11 @@ long long reduce_wider_init() {
   return std::reduce(a.begin(), a.end(), 0LL);
 }
 
+// A lambda that adds: commutative and associative, but it overflows for
+// some values of int, so the check of the operation fails; std::plus is
+// the form whose sums are proved.
 // rules: SLV-171
-// expect: stone: not silver: cannot translate to C: std::reduce with an operation other than std::plus of its type (not translated yet)
+// expect: stone: not silver: arithmetic overflow on signed + in x + y
 int reduce_lambda() {
   std::array<int, 3> a{1, 2, 3};
   return std::reduce(a.begin(), a.end(), 0, [](int x, int y) { return x + y; });
@@ -230,4 +233,78 @@ int pair_differences() {
 long long dot_wider_init() {
   std::array<int, 2> a{1, 2}, b{3, 4};
   return std::transform_reduce(a.begin(), a.end(), b.begin(), 0LL);
+}
+
+// --- An operation of its own ---------------------------------------------
+
+// The maximum of the halves, from INT_MIN: the same for every grouping and
+// order of three values.
+// rules: SLV-171
+// expect: silver: std::transform_reduce
+int max_of_halves(std::array<int, 3> v) {
+  PORK_PRE(v[0] > -1000 && v[0] < 1000 && v[1] > -1000 && v[1] < 1000 && v[2] > -1000 && v[2] < 1000);
+  auto larger = [](int x, int y) { return x > y ? x : y; };
+  int m = std::transform_reduce(v.begin(), v.end(), INT_MIN, larger, [](int n) { return n / 2; });
+  int a = v[0] / 2, b = v[1] / 2, c = v[2] / 2;
+  assert(m == larger(larger(a, b), c) && m == larger(a, larger(b, c)) && m == larger(larger(b, c), a) &&
+         m == larger(larger(c, a), b) && m == larger(larger(a, c), b) && m == larger(c, larger(b, a)));
+  return m;
+}
+
+// Negative values with init 0: init is one of the terms.
+// rules: SLV-171
+// expect: silver: std::transform_reduce
+int max_with_init() {
+  std::array<int, 3> v{-4, -6, -8};
+  int m = std::transform_reduce(v.begin(), v.end(), 0, [](int x, int y) { return x > y ? x : y; }, [](int n) { return n; });
+  assert(m == 0);
+  return m;
+}
+
+// Equal maxima.
+// rules: SLV-171
+// expect: silver: std::transform_reduce
+int max_twice() {
+  std::vector<int> v{7, 3, 7};
+  int m = std::transform_reduce(v.begin(), v.end(), INT_MIN, [](int x, int y) { return x < y ? y : x; },
+                                [](int n) { return n; });
+  assert(m == 7);
+  return m;
+}
+
+// rules: SLV-171
+// expect: stone: not silver: assertion 'm == 4'
+int max_wrong() {
+  std::array<int, 3> v{-2, 7, 3};
+  int m = std::transform_reduce(v.begin(), v.end(), 0, [](int x, int y) { return x > y ? x : y; },
+                                [](int n) { return n / 2; });
+  assert(m == 4);
+  return m;
+}
+
+// Subtraction depends on the grouping and the order: no one result.
+// rules: SLV-171
+// expect: stone: not silver: the operation of 'std::transform_reduce' is not shown commutative and associative for all values
+int subtracted() {
+  std::array<int, 3> v{1, 2, 3};
+  return std::transform_reduce(v.begin(), v.end(), 0, [](int x, int y) { return x - y; }, [](int n) { return n; });
+}
+
+// std::reduce with a lambda: the minimum, and a bitwise or.
+// rules: SLV-171
+// expect: silver: std::reduce
+int reduce_minimum() {
+  std::array<int, 3> v{5, -2, 9};
+  int m = std::reduce(v.begin(), v.end(), INT_MAX, [](int x, int y) { return x < y ? x : y; });
+  assert(m == -2);
+  return m;
+}
+
+// rules: SLV-171
+// expect: silver: std::reduce
+int reduce_bits() {
+  std::array<int, 3> v{1, 2, 4};
+  int m = std::reduce(v.begin(), v.end(), 0, [](int x, int y) { return x | y; });
+  assert(m == 7);
+  return m;
 }
