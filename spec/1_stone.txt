@@ -1562,8 +1562,8 @@ std::to_chars are in the built-in trust; from_chars writes its value
 argument only on success, which STN-17 already requires to be assigned.
 STN-40  Lambdas
 A lambda shall be allowed if it is not mutable, captures only local
-variables and parameters of value type (not this, unassigned scalars, init
-captures; of references only a reference parameter, STN-155, and a local
+variables and parameters of value type (not this, unassigned scalars; init
+captures per STN-219; of references only a reference parameter, STN-155, and a local
 reference captured by copy, STN-146), returns void or a value type, and is
 only called. A lambda may also return a `const T&`, T a value type, under
 the rule for functions (STN-10): the reference shall point into a `const&`
@@ -4223,6 +4223,19 @@ object parameter that captures by reference`), and so is `this auto& self`
 could change its copies between calls (`lambda with captures and an
 explicit object parameter that is a non-const reference`). Silver does not
 translate such a lambda yet (`lambda with an explicit object parameter`).
+
+STN-219  Lambda init captures  [allows]
+An init capture by copy (`[b = a + 1]`, `[w = std::move(v)]`,
+[expr.prim.lambda.capture]/6) declares a variable the closure owns,
+initialized where the lambda is made. It shall be allowed when its type is
+a value type that borrows nothing; its initializer is checked as an
+expression there, so a std::move in it empties its source for the rest of
+the function (STN-96) and an unassigned variable may not be read. An init
+capture by reference (`[&r = v]`) is rejected (`lambda init capture by
+reference`), and one of a type that borrows (a pointer, a view) as a
+capture of that type. Silver evaluates the initializer where a local lambda
+variable is made; a lambda with an init capture given directly as an
+argument or called where it is made is not translated yet.
 
 STN-170  Formatted output  [allows]
 std::format, std::print and std::println are trusted (STN-24, the built-in

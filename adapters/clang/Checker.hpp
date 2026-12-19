@@ -854,6 +854,7 @@ class Checker {
   static bool inSystemHeader(const FunctionDecl& fd);
   Reason captures(const LambdaExpr& le);
   Reason copiedBy(const Expr* init);
+  static bool initCapture(const LambdaCapture& c);  // STN-219: [x = expr]
   Reason lambdaVariable(const VarDecl& vd);
   Reason functionPointerLocal(const VarDecl& vd);  // STN-203
   static const LambdaExpr* immediateLambda(const Expr* e);

@@ -930,6 +930,13 @@ std::string Translator::captureArgs(const LambdaExpr& le, const VarDecl* lambdaV
 
 Text Translator::lambdaCall(const CXXMethodDecl& op, const LambdaExpr& le, const VarDecl* lambdaVar,
                 const std::vector<std::string>& args) {
+  // STN-219: an init capture's value is taken where the lambda is made; only
+  // a local lambda variable keeps it (a lambda argument would evaluate the
+  // initializer at every call).
+  if (lambdaVar == nullptr)
+    for (const LambdaCapture& cap : le.captures())
+      if (const auto* vd = dyn_cast<VarDecl>(cap.getCapturedVar()); vd != nullptr && vd->isInitCapture())
+        return fail("lambda init capture outside a local lambda variable");
   TRY(name, lambdaFunction(op, le));
   std::string all = captureArgs(le, lambdaVar);
   for (const std::string& a : args) all += (all.empty() ? "" : ", ") + a;

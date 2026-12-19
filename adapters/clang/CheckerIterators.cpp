@@ -585,7 +585,20 @@ Reason Checker::captures(const LambdaExpr& le) {
     if (c.capturesThis()) return std::string("lambda captures 'this'");
     if (!c.capturesVariable()) return std::string("unsupported lambda capture");
     const auto* vd = dyn_cast<VarDecl>(c.getCapturedVar());
-    if (vd == nullptr || vd->isInitCapture()) return std::string("lambda init capture");
+    if (vd == nullptr) return std::string("unsupported lambda capture");
+    // STN-219: `[x = expr]` declares a copy the closure owns, initialized
+    // where the lambda is made (capture_inits below): a capture by copy of
+    // a value. `[&r = v]` names a place with a new name: not followed.
+    if (vd->isInitCapture()) {
+      if (c.getCaptureKind() != LCK_ByCopy || vd->getType()->isReferenceType())
+        return "lambda init capture by reference '" + vd->getNameAsString() + "' (STN-219)";
+      if (auto w = types_.whyNotValue(vd->getType()))
+        return "lambda init capture '" + vd->getNameAsString() + "' of type " + types_.typeName(vd->getType()) + *w;
+      if (types_.borrows(vd->getType()))
+        return "lambda init capture '" + vd->getNameAsString() + "' of type " + types_.typeName(vd->getType()) +
+               ", which borrows (STN-219)";
+      continue;
+    }
     std::string name = vd->getNameAsString();
     if (unassigned_.contains(vd) && !aliasCaptures_.contains({&le, vd}))
       return "local variable '" + name + "' without initializer is captured by a lambda";
@@ -601,9 +614,26 @@ Reason Checker::captures(const LambdaExpr& le) {
       return "lambda captures '" + name + "' of type " + types_.typeName(vd->getType()) + *w;
   }
   // STN-72: fångster som kopia kopieras in i closure-objektet.
-  for (const Expr* init : le.capture_inits())
-    if (auto r = copiedBy(init)) return r;
+  // STN-219: an init capture's initializer is an expression evaluated
+  // where the lambda is made (a std::move empties its source there).
+  auto init = le.capture_init_begin();
+  for (const LambdaCapture& c : le.captures()) {
+    const Expr* i = init != le.capture_init_end() ? *init : nullptr;
+    ++init;
+    if (i == nullptr) continue;
+    if (initCapture(c)) {
+      if (auto r = expr(i)) return r;
+    } else if (auto r = copiedBy(i)) {
+      return r;
+    }
+  }
   return std::nullopt;
+}
+
+bool Checker::initCapture(const LambdaCapture& c) {
+  if (!c.capturesVariable()) return false;
+  const auto* vd = dyn_cast<VarDecl>(c.getCapturedVar());
+  return vd != nullptr && vd->isInitCapture();
 }
 
 // En kopia som inte syns som ett uttryck i koden (loopvariabel, fångst):

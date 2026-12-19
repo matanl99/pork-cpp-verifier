@@ -238,9 +238,13 @@ Reason Checker::expr(const Expr* e) {
   // checked where it is called.
   if (const auto* le = dyn_cast<LambdaExpr>(e); le != nullptr && types_.valueClosure(*le->getLambdaClass())) {
     if (auto r = captures(*le)) return r;
-    for (const Expr* init : le->capture_inits())
-      if (init != nullptr)
-        if (auto r = expr(init)) return r;
+    auto init = le->capture_init_begin();
+    for (const LambdaCapture& c : le->captures()) {
+      const Expr* i = init != le->capture_init_end() ? *init : nullptr;
+      ++init;
+      if (i != nullptr && !initCapture(c))  // captures() has checked an init capture's
+        if (auto r = expr(i)) return r;
+    }
     return std::nullopt;
   }
   // STN-209: a lambda that asyncCall allowed as a task: what it copies is

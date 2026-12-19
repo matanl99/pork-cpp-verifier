@@ -943,6 +943,12 @@ Text Translator::local(const VarDecl& vd) {
       const auto* cv = llvm::cast<VarDecl>(cap.getCapturedVar());
       TRY(ct, cType(cv->getType().getNonReferenceType()));
       std::string n = varName(*cv);
+      if (cv->isInitCapture()) {  // STN-219: [x = expr], evaluated now
+        if (cv->getInit() == nullptr) return fail("lambda init capture without an initializer");
+        TRY(v, expr(cv->getInit()));
+        out += ct + " " + name + "__" + n + " = " + v + ";\n";
+        continue;
+      }
       out += ct + " " + name + "__" + n + " = " + (pointers_.contains(cv) ? "(*" + n + ")" : n) + ";\n";
     }
     return out;
