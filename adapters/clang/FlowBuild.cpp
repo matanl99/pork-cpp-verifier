@@ -2735,9 +2735,22 @@ class Builder {
   // igenom den, annars försvinner satsen (v.push_back(1), o = W{...}).
   bool isRoot(const Stmt* s) const {
     const Stmt* parent = pm_->getParent(s);
-    while (parent != nullptr && isa<FullExpr>(parent) && cast<FullExpr>(parent)->getSubExpr()->IgnoreParens() == s) {
-      s = parent;
-      parent = pm_->getParent(parent);
+    // The CFG has no element for parentheses: `(x = y);` is an element for
+    // `x = y` under a ParenExpr, and still a statement of its own.
+    for (;;) {
+      if (parent != nullptr && isa<ParenExpr>(parent)) {
+        s = parent;
+        parent = pm_->getParent(parent);
+        continue;
+      }
+      const auto* se = dyn_cast<Expr>(s);
+      if (se != nullptr && parent != nullptr && isa<FullExpr>(parent) &&
+          cast<FullExpr>(parent)->getSubExpr()->IgnoreParens() == se->IgnoreParens()) {
+        s = parent;
+        parent = pm_->getParent(parent);
+        continue;
+      }
+      break;
     }
     return parent == nullptr || !isa<Expr>(parent);
   }
