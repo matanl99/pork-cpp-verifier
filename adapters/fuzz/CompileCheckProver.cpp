@@ -30,6 +30,7 @@ ProofResult CompileCheckProver::prove(const std::string& program) {
   std::vector<std::string> store = {*cc, "-std=gnu11", "-fsyntax-only", "-fno-diagnostics-color", "-include",
                                     options_.header};
   for (const auto& d : options_.includeDirs) store.insert(store.end(), {"-I", d});
+  if (charUnsigned(program)) store.push_back("-funsigned-char");  // SLV-2
   store.push_back(source.path.str().str());
   std::vector<llvm::StringRef> args(store.begin(), store.end());
   std::optional<llvm::StringRef> redirects[] = {std::nullopt, llvm::StringRef(log.path), llvm::StringRef(log.path)};

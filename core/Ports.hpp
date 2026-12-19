@@ -150,6 +150,14 @@ inline bool hitLimit(const ProverError& e) { return e.timedOut || e.gaveUpAt != 
 // pork_harness() och svarar med de egenskaper som inte gick att bevisa
 // (tomt = bevisat). prove() anropas från flera trådar samtidigt (Silver kör
 // funktionerna parallellt).
+// SLV-2: the line a translated program starts with when plain char is
+// unsigned for the target (-funsigned-char, Arm). The C keeps `char`, and
+// each prover and compiler is told to take it as unsigned.
+inline constexpr const char* kCharUnsignedMarker = "#define PORK_CHAR_UNSIGNED 1\n";
+inline bool charUnsigned(const std::string& program) {
+  return program.find(kCharUnsignedMarker) != std::string::npos;
+}
+
 class IProver {
  public:
   virtual ~IProver() = default;

@@ -150,10 +150,40 @@ std::string EvaProver::configuration() const {
   return configuration_;
 }
 
+// SLV-2: Frama-C's default machine (x86_64) with an unsigned plain char,
+// written to machdep (a .yaml file); its share directory gives the machine.
+static std::expected<void, ProverError> unsignedCharMachdep(const std::string& framac, TempFile& machdep) {
+  TempFile share;
+  if (auto r = process::makeTemp(share, "txt"); !r) return std::unexpected(ProverError{r.error()});
+  std::vector<llvm::StringRef> args{framac, "-print-share-path"};
+  std::optional<llvm::StringRef> redirects[] = {std::nullopt, llvm::StringRef(share.path), std::nullopt};
+  auto run = process::run("frama-c", framac, args, redirects, {60, 0});
+  if (!run || *run != 0) return std::unexpected(ProverError{"frama-c -print-share-path failed"});
+  auto dir = llvm::MemoryBuffer::getFile(share.path);
+  if (!dir) return std::unexpected(ProverError{"cannot read frama-c's share path"});
+  std::string base = (*dir)->getBuffer().trim().str() + "/machdeps/machdep_x86_64.yaml";
+  auto yaml = llvm::MemoryBuffer::getFile(base);
+  if (!yaml) return std::unexpected(ProverError{"cannot read " + base});
+  std::string text = (*yaml)->getBuffer().str();
+  const std::string from = "\nchar_is_unsigned: false\n";
+  std::size_t at = text.find(from);
+  if (at == std::string::npos) return std::unexpected(ProverError{"no char_is_unsigned in " + base});
+  text.replace(at, from.size(), "\nchar_is_unsigned: true\n");
+  if (auto r = process::makeTemp(machdep, "yaml"); !r) return std::unexpected(ProverError{r.error()});
+  std::error_code ec;
+  llvm::raw_fd_ostream out(machdep.path, ec);
+  if (ec) return std::unexpected(ProverError{"cannot write " + machdep.path.str().str()});
+  out << text;
+  return {};
+}
+
 ProofResult EvaProver::prove(const std::string& program) {
   auto framac = llvm::sys::findProgramByName(options_.framac);
   if (!framac) return std::unexpected(ProverError{"frama-c not found (" + options_.framac + ")"});
 
+  TempFile machdep;
+  if (charUnsigned(program))
+    if (auto m = unsignedCharMachdep(*framac, machdep); !m) return std::unexpected(m.error());
   TempFile source, output, errors, report;
   if (auto r = process::writeProgram(source, withNondetSpecs(finiteAsAdmit(program)), options_.keepDir, count_); !r)
     return std::unexpected(r.error());
@@ -165,6 +195,10 @@ ProofResult EvaProver::prove(const std::string& program) {
   for (const auto& d : options_.includeDirs) cpp += " -I" + d;
   std::string precision = std::to_string(options_.precision);
   std::vector<llvm::StringRef> args{*framac, cpp, source.path};
+  if (charUnsigned(program)) {
+    args.push_back("-machdep");
+    args.push_back(machdep.path);
+  }
   for (const auto& c : options_.contracts) args.push_back(c);
   // SLV-64: testramen antar 0/1 för varje bool i indata; Eva larmar annars
   // redan när en bool läses i det antagandet. cbmc har ingen sådan kontroll.

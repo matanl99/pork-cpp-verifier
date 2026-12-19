@@ -153,7 +153,8 @@ bool Translator::isOutputStreamRecord(const CXXRecordDecl& rd) {
       spec->getTemplateArgs().size() == 0)
     return false;
   const TemplateArgument& ch = spec->getTemplateArgs()[0];
-  return ch.getKind() == TemplateArgument::Type && ch.getAsType()->isSpecificBuiltinType(BuiltinType::Char_S);
+  return ch.getKind() == TemplateArgument::Type && (ch.getAsType()->isSpecificBuiltinType(BuiltinType::Char_S) ||
+                                                    ch.getAsType()->isSpecificBuiltinType(BuiltinType::Char_U));
 }
 
 // SLV-138: the stream type, and one object of it for std::cout, std::cerr
@@ -174,7 +175,8 @@ bool Translator::isInputStreamRecord(const CXXRecordDecl& rd) {
       spec->getTemplateArgs().size() == 0)
     return false;
   const TemplateArgument& ch = spec->getTemplateArgs()[0];
-  return ch.getKind() == TemplateArgument::Type && ch.getAsType()->isSpecificBuiltinType(BuiltinType::Char_S);
+  return ch.getKind() == TemplateArgument::Type && (ch.getAsType()->isSpecificBuiltinType(BuiltinType::Char_S) ||
+                                                    ch.getAsType()->isSpecificBuiltinType(BuiltinType::Char_U));
 }
 
 // SLV-152: the input stream type, and one object of it for std::cin. It

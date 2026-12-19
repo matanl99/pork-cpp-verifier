@@ -82,11 +82,11 @@ std::string Translator::orderHarness(const std::string& harness, const std::vect
 
 std::expected<CFunction, std::string> Translator::run() {
   out_.name = cFunctionName(fd_);
-  // The C programs and their models of the standard library take a plain
-  // char to be signed, as the provers do. Where it is unsigned
-  // (-funsigned-char, Arm) a char of 255 would be -1 in the proof.
+  // SLV-2: where plain char is unsigned (-funsigned-char, Arm) the C keeps
+  // `char` and starts with a line that tells each prover and compiler so;
+  // otherwise a char of 255 would be -1 in the proof.
   if (QualType(ctx_.CharTy)->isSpecificBuiltinType(BuiltinType::Char_U))
-    return fail("plain char is unsigned for this target (-funsigned-char)");
+    out_.decls.emplace_back("pork_char_unsigned", kCharUnsignedMarker);
   if (isInterfaceContract(fd_)) {
     contractOf_ = contractedMethod(fd_);
     if (contractOf_ == nullptr) return fail("interface contract without a method");

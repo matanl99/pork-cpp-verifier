@@ -357,6 +357,7 @@ std::optional<std::vector<ProgramCheck>> CbmcProver::checks(const std::string& p
     args.push_back(a);
   }
   if (options_.strict) args.push_back("--unsigned-overflow-check");
+  if (charUnsigned(program)) args.push_back("--unsigned-char");  // SLV-2
   args.push_back("--show-properties");
   std::optional<llvm::StringRef> redirects[] = {std::nullopt, llvm::StringRef(output.path), std::nullopt};
   // Listing the checks proves nothing: it takes as long as reading the
@@ -459,6 +460,7 @@ CbmcProver::Attempt CbmcProver::attempt(const std::string& program, const std::s
     args.push_back(a);
   }
   args.push_back(rounds);
+  if (charUnsigned(program)) args.push_back("--unsigned-char");  // SLV-2
   std::string bits = std::to_string(objectBits);
   if (objectBits != 0) {
     args.push_back("--object-bits");

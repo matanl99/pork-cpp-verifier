@@ -100,6 +100,7 @@ ProofResult FuzzReachProver::prove(const std::string& program) {
   std::vector<std::string> store = {*cc, "-std=gnu11", "-O1", "-fwrapv", "-fno-strict-aliasing", "-w", "-include",
                                     header};
   for (const auto& d : options_.includeDirs) store.insert(store.end(), {"-I", d});
+  if (charUnsigned(program)) store.push_back("-funsigned-char");  // SLV-2
   store.push_back(source.path.str().str());
   for (const auto& c : options_.contracts) store.push_back(c);
   store.insert(store.end(), {runtime, "-lm", "-o", exe.path.str().str()});
