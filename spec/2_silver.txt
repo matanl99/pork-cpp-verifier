@@ -38,7 +38,9 @@ and the program starts with `#define PORK_CHAR_UNSIGNED 1`, so that every
 prover and compiler that reads it takes a plain char to be unsigned too
 (cbmc `--unsigned-char`, esbmc `--funsigned-char`, Frama-C a machine with
 `char_is_unsigned`, the C compiler `-funsigned-char`); the line is part of
-the program, so a proof saved for a signed char is not reused. The object expression of a static member (`S{10 / x}.n`,
+the program, so a proof saved for a signed char is not reused. The rules
+that name plain char (text literals, streams, std::string) take an unsigned
+one as well. The object expression of a static member (`S{10 / x}.n`,
 `make().f()`) is evaluated, as in C++.
 
 SLV-3  Only a successful proof counts  [test: Silver.ProverErrorKeepsStone]

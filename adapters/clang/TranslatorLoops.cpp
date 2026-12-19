@@ -1,5 +1,6 @@
 // The translation to C: search rounds, loops, range for, element addresses, copies, locals, havoc, dispatch, returned values.
 #include "Translator.hpp"
+#include "PlainChar.hpp"
 #include "FunctionPointer.hpp"
 #include "StdFunction.hpp"
 #include "Lookup.hpp"
@@ -1403,7 +1404,7 @@ bool literalFunction(const FunctionDecl& fd, int depth) {
   QualType rt = fd.getReturnType().getCanonicalType();
   if (depth > 8 || !rt->isPointerType()) return false;
   QualType pointee = rt->getPointeeType();
-  if (!pointee.isConstQualified() || !pointee->isSpecificBuiltinType(BuiltinType::Char_S)) return false;
+  if (!pointee.isConstQualified() || !isPlainChar(pointee)) return false;
   const FunctionDecl* def = nullptr;
   if (!fd.hasBody(def) || def == nullptr || isa<CXXMethodDecl>(def) || def->isTemplateInstantiation()) return false;
   bool any = false;

@@ -1,5 +1,6 @@
 // Checker's rules for const, shared owners, read views, formatted output, dispatch, polymorphism.
 #include "Checker.hpp"
+#include "PlainChar.hpp"
 #include "Lookup.hpp"
 
 using namespace clang;
@@ -775,7 +776,7 @@ bool Checker::formattable(const Expr* arg) {
   std::string name = spec->getSpecializedTemplate()->getQualifiedNameAsString();
   if (name != "std::basic_string" && name != "std::basic_string_view") return false;
   const TemplateArgument& ch = spec->getTemplateArgs()[0];
-  return ch.getKind() == TemplateArgument::Type && ch.getAsType()->isSpecificBuiltinType(BuiltinType::Char_S);
+  return ch.getKind() == TemplateArgument::Type && isPlainChar(ch.getAsType());
 }
 
 Reason Checker::formatArguments(const CallParts& c) {
@@ -924,7 +925,7 @@ Reason Checker::ostreamIterator(const CallParts& c, const CXXConstructorDecl& ct
   bool text = vs != nullptr && vs->getTemplateArgs().size() > 0 &&
               (vs->getSpecializedTemplate()->getQualifiedNameAsString() == "std::basic_string" ||
                vs->getSpecializedTemplate()->getQualifiedNameAsString() == "std::basic_string_view") &&
-              vs->getTemplateArgs()[0].getAsType()->isSpecificBuiltinType(BuiltinType::Char_S);
+              isPlainChar(vs->getTemplateArgs()[0].getAsType());
   if (!scalar && !text)
     return "std::ostream_iterator of " + value.getAsString() +
            " (STN-170: only numbers, char, bool, std::string and std::string_view)";

@@ -1,5 +1,6 @@
 // Checker's rules for output, C strings, streams, input, memset and memcpy.
 #include "Checker.hpp"
+#include "PlainChar.hpp"
 #include "Lookup.hpp"
 
 using namespace clang;
@@ -144,8 +145,8 @@ bool Checker::literalChoiceDecay(const CastExpr& c) {
 
 bool Checker::charPointer(QualType t) {
   t = t.getNonReferenceType().getCanonicalType();
-  if (const auto* a = t->getAsArrayTypeUnsafe()) return a->getElementType()->isSpecificBuiltinType(BuiltinType::Char_S);
-  return t->isPointerType() && t->getPointeeType()->isSpecificBuiltinType(BuiltinType::Char_S);
+  if (const auto* a = t->getAsArrayTypeUnsafe()) return isPlainChar(a->getElementType());
+  return t->isPointerType() && isPlainChar(t->getPointeeType());
 }
 
 bool Checker::systemStdClass(const CXXRecordDecl* rd, const char* name) {
@@ -160,7 +161,7 @@ bool Checker::constCharPointer(QualType t) {
   if (!t->isPointerType()) return false;
   QualType pointee = t->getPointeeType();
   return pointee.isConstQualified() && !pointee.isVolatileQualified() &&
-         pointee->isSpecificBuiltinType(BuiltinType::Char_S);
+         isPlainChar(pointee);
 }
 
 // a `const char*` value parameter of the function being checked
@@ -224,7 +225,7 @@ bool Checker::constCharArrayRef(QualType t) {
   if (arr == nullptr || !isa<ConstantArrayType>(arr)) return false;
   QualType el = a.getCanonicalType()->getAsArrayTypeUnsafe()->getElementType();
   return (a.isConstQualified() || el.isConstQualified()) && !el.isVolatileQualified() &&
-         el->isSpecificBuiltinType(BuiltinType::Char_S);
+         isPlainChar(el);
 }
 
 // a char array initialised from an ordinary string literal whose
@@ -234,7 +235,7 @@ bool Checker::constCharArrayRef(QualType t) {
 bool Checker::literalArray(const VarDecl& v) const {
   // ASTContext's form carries the array's const on the element type.
   const ConstantArrayType* arr = v.getASTContext().getAsConstantArrayType(v.getType());
-  if (arr == nullptr || !arr->getElementType()->isSpecificBuiltinType(BuiltinType::Char_S)) return false;
+  if (arr == nullptr || !isPlainChar(arr->getElementType())) return false;
   const Expr* init = v.getInit();
   if (init == nullptr) return false;
   const auto* lit = dyn_cast<StringLiteral>(init->IgnoreParenImpCasts());
@@ -648,7 +649,7 @@ bool Checker::insertable(const Expr* arg, bool wide) {
   const TemplateArgument& ch = spec->getTemplateArgs()[0];
   if (ch.getKind() != TemplateArgument::Type) return false;
   if (wide) return ch.getAsType()->isWideCharType();
-  return ch.getAsType()->isSpecificBuiltinType(BuiltinType::Char_S);
+  return isPlainChar(ch.getAsType());
 }
 
 // STN-170: en egen inserterare returnerar sin första parameter, själv eller
@@ -839,7 +840,7 @@ bool Checker::readable(QualType t, bool getline) {
   const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(t->getAsCXXRecordDecl());
   if (spec == nullptr || spec->getSpecializedTemplate()->getQualifiedNameAsString() != "std::basic_string") return false;
   const TemplateArgument& ch = spec->getTemplateArgs()[0];
-  return ch.getKind() == TemplateArgument::Type && ch.getAsType()->isSpecificBuiltinType(BuiltinType::Char_S);
+  return ch.getKind() == TemplateArgument::Type && isPlainChar(ch.getAsType());
 }
 
 // STN-171: `in >> a >> b`, `std::getline(in, s[, c])` som sats eller som

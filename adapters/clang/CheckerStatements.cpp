@@ -1,5 +1,6 @@
 // Checker's rules for statements, try and throw, constant tables, views, range for, paths and writes, returned references.
 #include "Checker.hpp"
+#include "PlainChar.hpp"
 #include "JoinLoop.hpp"
 #include "Lookup.hpp"
 
@@ -688,7 +689,7 @@ bool Checker::stdString(QualType t) {
       !spec->getASTContext().getSourceManager().isInSystemHeader(spec->getLocation()))
     return false;
   const TemplateArgument& ch = spec->getTemplateArgs()[0];
-  return ch.getKind() == TemplateArgument::Type && ch.getAsType()->isSpecificBuiltinType(BuiltinType::Char_S);
+  return ch.getKind() == TemplateArgument::Type && isPlainChar(ch.getAsType());
 }
 
 // The argument of a <stdexcept> constructor: a string literal, or a

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "PlainChar.hpp"
+
 // STN-170: utskrift till standardströmmarna. Delas av LocalCheck (Stone) och
 // LoanCheck (lånemodellen).
 
@@ -102,7 +104,7 @@ inline bool ostreamIteratorCtor(const clang::CXXConstructorDecl& ctor) {
       spec->getTemplateArgs().size() < 2)
     return false;
   const TemplateArgument& ch = spec->getTemplateArgs()[1];
-  return ch.getKind() == TemplateArgument::Type && ch.getAsType()->isSpecificBuiltinType(BuiltinType::Char_S);
+  return ch.getKind() == TemplateArgument::Type && isPlainChar(ch.getAsType());
 }
 
 // `std::ostream&`: en icke-const lvalue-referens till std::basic_ostream<char>.
@@ -116,7 +118,7 @@ inline bool isOutputStreamRef(clang::QualType t) {
       spec->getTemplateArgs().size() == 0)
     return false;
   const TemplateArgument& ch = spec->getTemplateArgs()[0];
-  return ch.getKind() == TemplateArgument::Type && ch.getAsType()->isSpecificBuiltinType(BuiltinType::Char_S);
+  return ch.getKind() == TemplateArgument::Type && isPlainChar(ch.getAsType());
 }
 
 // En egen inserterare: `std::ostream& operator<<(std::ostream&, T)` utanför
@@ -143,7 +145,7 @@ inline bool isIOStreamRef(clang::QualType t) {
       spec->getTemplateArgs().size() == 0)
     return false;
   const TemplateArgument& ch = spec->getTemplateArgs()[0];
-  return ch.getKind() == TemplateArgument::Type && ch.getAsType()->isSpecificBuiltinType(BuiltinType::Char_S);
+  return ch.getKind() == TemplateArgument::Type && isPlainChar(ch.getAsType());
 }
 
 // En `std::ostream&`- eller `std::iostream&`-parameter: "std::ostream&" eller
@@ -238,7 +240,7 @@ inline bool isInputStreamRef(clang::QualType t) {
       spec->getTemplateArgs().size() == 0)
     return false;
   const TemplateArgument& ch = spec->getTemplateArgs()[0];
-  return ch.getKind() == TemplateArgument::Type && ch.getAsType()->isSpecificBuiltinType(BuiltinType::Char_S);
+  return ch.getKind() == TemplateArgument::Type && isPlainChar(ch.getAsType());
 }
 
 // Strömmen en inläsning läser ur: "std::cin", "std::istream&" (en parameter),
