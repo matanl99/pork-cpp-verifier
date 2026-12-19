@@ -735,10 +735,14 @@ std::ostream_iterator::*
 
 # --- typeid ---------------------------------------------------------
 # typeid(x).name(): terminated text with static storage, owned by the
-# runtime; hash_code: a number. LocalCheck allows typeid(x) only as the
-# object of these.
+# runtime; hash_code: a number; before(t): an order of the types, a bool.
+# LocalCheck allows typeid(x) only as the object of these, and as an
+# operand of == and != (STN-212).
 std::type_info::name
 std::type_info::hash_code
+std::type_info::before
+std::type_info::operator==
+std::type_info::operator!=
 
 # --- Formatted output (STN-170) -------------------------------------------
 # Trusted, but only for arguments that std formats without the user's code

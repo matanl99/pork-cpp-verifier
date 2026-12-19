@@ -106,7 +106,7 @@ void through_address() {
   std::cout << *where << text << '\n';
 }
 
-// typeid compared: not a name or hash query.
-// rules: STN-170
-// expect: not-stone: CXXTypeidExpr
+// typeid compared: two std::type_info asked, not text (STN-212).
+// rules: STN-170, STN-212
+// expect: stone: assuming
 bool same_type(int a, long b) { return typeid(a) == typeid(b); }

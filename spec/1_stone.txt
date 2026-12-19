@@ -4138,6 +4138,18 @@ std::stop_token elsewhere (a local, a field, a return type), a
 std::stop_source and a std::stop_callback, whose callback runs in the thread
 that requests the stop, stay rejected (STN-169).
 
+STN-212  typeid  [allows]
+`typeid(x)` and `typeid(T)` shall be allowed where the std::type_info is
+only asked: as the object of name(), hash_code() or before(t), as t in
+before(t), and as an operand of == or != with another std::type_info
+([type.info]). These are trusted and named in the verdict. The object has
+static storage and lives as long as the program ([expr.typeid]/1); it holds
+nothing of the program, so == and != compare the types, not two positions,
+and need no common object. An operand of polymorphic class type is
+evaluated and checked as an expression (`typeid(*p)` reads *p). A
+std::type_info elsewhere (a reference to it returned, kept or passed, a
+std::type_index) stays rejected (`expression of type const std::type_info`).
+
 STN-170  Formatted output  [allows]
 std::format, std::print and std::println are trusted (STN-24, the built-in
 trust list) when the call has this form, and rejected otherwise with a

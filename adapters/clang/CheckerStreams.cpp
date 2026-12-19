@@ -92,8 +92,9 @@ Reason Checker::choiceConditions(const Expr* arg) {
   return choiceConditions(c->getFalseExpr());
 }
 
-// `typeid(x)` whose only use is as the object of name() or hash_code()
-// (through implicit conversions and parentheses).
+// `typeid(x)` whose only use is as the object of name(), hash_code() or
+// before(), or as an operand of == or != or the argument of before() between
+// two std::type_info (through implicit conversions and parentheses).
 bool Checker::typeInfoQuery(const CXXTypeidExpr& ti) const {
   ParentMapContext& pm = const_cast<ASTContext&>(types_.context()).getParentMapContext();
   const Stmt* at = &ti;
@@ -109,9 +110,16 @@ bool Checker::typeInfoQuery(const CXXTypeidExpr& ti) const {
     if (const auto* m = dyn_cast<MemberExpr>(up)) {
       const auto* md = dyn_cast<CXXMethodDecl>(m->getMemberDecl());
       return md != nullptr && md->isConst() && systemStdClass(md->getParent(), "std::type_info") &&
-             (hasName(md, "name") || hasName(md, "hash_code"));
+             (hasName(md, "name") || hasName(md, "hash_code") || hasName(md, "before"));
     }
-    return false;
+    // [type.info]: a == b, a != b and a.before(b) compare two type_info.
+    const auto* call = dyn_cast<CallExpr>(up);
+    const auto* md = call != nullptr ? dyn_cast_or_null<CXXMethodDecl>(call->getDirectCallee()) : nullptr;
+    if (md == nullptr || !md->isConst() || !systemStdClass(md->getParent(), "std::type_info")) return false;
+    if (isa<CXXOperatorCallExpr>(call))
+      return cast<CXXOperatorCallExpr>(call)->getOperator() == OO_EqualEqual ||
+             cast<CXXOperatorCallExpr>(call)->getOperator() == OO_ExclaimEqual;
+    return isa<CXXMemberCallExpr>(call) && hasName(md, "before");
   }
 }
 

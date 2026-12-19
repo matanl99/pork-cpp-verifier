@@ -569,8 +569,15 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
     }
   }
   // Jämförelse av två iteratorer: de måste peka in i samma objekt (annars UB).
+  // [type.info]: == and != between two std::type_info compare the types,
+  // not positions: the objects need not be the same (STN-212).
+  const auto* typeInfo = fd != nullptr && ops.size() == 2
+                             ? ops[0].e->getType().getNonReferenceType()->getAsCXXRecordDecl()
+                             : nullptr;
+  const bool typeCompare = typeInfo != nullptr && typeInfo->getQualifiedNameAsString() == "std::type_info" &&
+                           sm_.isInSystemHeader(typeInfo->getLocation());
   if (fd != nullptr && comparison(fd->getOverloadedOperator()) && compared.size() == 2 && ops.size() == 2 &&
-      !rangeForBounds(ops[0].e, ops[1].e)) {
+      !typeCompare && !rangeForBounds(ops[0].e, ops[1].e)) {
     // Varje möjligt ursprung ska vara samma objekt (it = c ? v.begin() : w.begin()).
     if (!compared[0].empty() && !compared[1].empty())
       if (auto d = differentObjects(compared[0], compared[1]))

@@ -294,9 +294,9 @@ Reason Checker::expr(const Expr* e) {
   // An ordinary string literal as an array (`larger(s, "Z")` binds it to
   // `const T&` with T = char[2]): static storage, never changed.
   if (const auto* lit = dyn_cast<StringLiteral>(e); lit != nullptr && lit->isOrdinary()) return std::nullopt;
-  // [expr.typeid]: `typeid(x)` as the object of name() or hash_code()
-  // (`typeid(x).name()`): an object with static storage owned by the
-  // program's runtime. An operand
+  // [expr.typeid]: `typeid(x)` only asked (typeInfoQuery: name(),
+  // hash_code(), before(), == and !=; STN-212): an object with static
+  // storage owned by the program's runtime. An operand
   // of polymorphic class type is evaluated and checked as an expression.
   if (const auto* ti = dyn_cast<CXXTypeidExpr>(e); ti != nullptr && typeInfoQuery(*ti)) {
     if (ti->isTypeOperand() || !ti->isPotentiallyEvaluated()) return std::nullopt;
