@@ -1,76 +1,90 @@
 #pragma once
 
-// Annoteringar för pork. Inkludera i koden som ska analyseras.
+// Annotations for pork. Include this in the code to be analysed. Every
+// annotation is described in docs/reference.md.
 //
-//   PORK_STONE int f(int a);    // f måste vara Stone (annars error, exit 1)
-//   PORK_TRUSTED int g(int a);  // g räknas som Stone utan analys; anropare
-//                               // får "stone: assuming g"
+//   PORK_STONE int f(int a);    // f must be Stone (otherwise an error, exit 1)
+//   PORK_TRUSTED int g(int a);  // g counts as Stone without analysis; callers
+//                               // get "stone: assuming g"
 //
 //   int half(int a) {
-//     PORK_PRE(a >= 0);                    // förvillkor (som SPARK Pre)
-//     PORK_POST(int r, r >= 0 && r <= a);  // eftervillkor (som SPARK Post)
+//     PORK_PRE(a >= 0);                    // precondition (as SPARK Pre)
+//     PORK_POST(int r, r >= 0 && r <= a);  // postcondition (as SPARK Post)
 //     return a / 2;
 //   }
 //
 //   void bump(int& x) {
 //     PORK_PRE(x < 100);
-//     PORK_POST(void, x <= 100);           // void-funktion: inget resultat
+//     PORK_POST(void, x <= 100);           // void function: no result
 //     x = x + 1;
 //   }
 //
-// Kontrakten står först i kroppen. I PORK_POST är en parameter som tas som
-// värde eller const& ingångsvärdet, en T&-parameter slutvärdet.
+// The contracts stand first in the body. In PORK_POST, a parameter taken by
+// value or const& is its value on entry, a T& parameter its value on exit.
 //
 //   void tire(Team& t) {
-//     PORK_UNCHANGED(t.stamina.size());    // samma värde vid return som vid ingången
+//     PORK_UNCHANGED(t.stamina.size());    // the same value at return as on entry
 //     ...
 //   }
 //
-// PORK_UNCHANGED(e) (heltal, bool eller enum) säger det som PORK_POST inte kan
-// säga om en T&-parameter: att e inte ändras. Silver bevisar det vid varje
-// return, och en anropare vet efter anropet att e har samma värde som före.
+// PORK_UNCHANGED(e) (an integer, bool or enum) says what PORK_POST cannot say
+// about a T& parameter: that e does not change. Silver proves it at every
+// return, and after the call a caller knows that e has the same value as
+// before.
 //
 //   void record(Path& p, Vec2 v) {
-//     PORK_POST(void, p.size() <= PORK_OLD(p.size()) + 1);  // växte med högst ett
+//     PORK_POST(void, p.size() <= PORK_OLD(p.size()) + 1);  // grew by at most one
 //     ...
 //   }
 //
-// PORK_OLD(e) (heltal, bool eller enum, bara i PORK_POST) är e:s värde vid
-// ingången. PORK_UNCHANGED(e) betyder PORK_POST(void, e == PORK_OLD(e)).
+// PORK_OLD(e) (an integer, bool or enum, only inside PORK_POST) is the value
+// of e on entry. PORK_UNCHANGED(e) means PORK_POST(void, e == PORK_OLD(e)).
 //
-// Båda kompileras normalt bort (villkoren typkontrolleras men körs inte).
-// När pork analyserar (PORK_ANALYSIS definierat) blir de anrop till
-// pork::pre/pork::post. Silver antar förvillkoret och bevisar eftervillkoret
-// i funktionen; en anropare kontrollerar förvillkoret och använder sedan
-// bara eftervillkoret (funktionens kod tas inte med: modulärt bevis).
+// The contracts compile to nothing in an ordinary build (the conditions are
+// type-checked but never run). When pork analyses the code (PORK_ANALYSIS
+// is defined) they become calls of pork::pre, pork::post and so on. Silver
+// assumes the precondition in the function and proves the postcondition; a
+// caller checks the precondition and then uses only the postcondition (the
+// function's code is not included: a modular proof).
 //
-// Typinvariant (som SPARK Type_Invariant), i en struct:
+//   int invoice(int price, bool discount, int& audit) {
+//     PORK_DEPENDS(audit, price);            // audit may depend only on price
+//     PORK_DEPENDS_RESULT(price, discount);  // what the result may depend on
+//     ...
+//   }
+//
+// PORK_DEPENDS (Bronze, spec/3_bronze.txt) lists what an output may depend
+// on; pork checks it against the derived data flow. It uses __VA_OPT__, so
+// the analysed code must be C++20 or later.
+//
+// A type invariant (as SPARK Type_Invariant), in a struct:
 //
 //   struct Range {
 //     int lo, hi;
 //     PORK_INVARIANT(lo <= hi);
 //   };
 //
-// Blir metoden `bool pork_invariant() const`, som även går att anropa
-// (t.ex. i tester). Silver lägger till den vid funktionsgränser efter typ:
-// en parameter av typen (värde, const& eller &) och *this är förvillkor;
-// en T&-parameter, *this i en icke-const-metod och ett returvärde av typen
-// är dessutom eftervillkor. Funktioner som invarianten själv anropar
-// (transitivt) undantas. Inuti en funktion får invarianten brytas tillfälligt.
+// It becomes the method `bool pork_invariant() const`, which can also be
+// called (in tests, for example). Silver adds it at function boundaries, by
+// type: for a parameter of the type (value, const& or &) and for *this it is
+// a precondition; for a T& parameter, *this in a non-const method and a
+// result of the type it is also a postcondition. Functions that the
+// invariant itself calls (transitively) are exempt. Inside a function the
+// invariant may be broken for a while.
 //
-// Kontrakt för ett gränssnitt (som SPARK:s Pre'Class/Post'Class) står i en
-// egen kontraktsfil, en C++-fil som analyseras med de andra. Per metod en fri
-// funktion med samma namn, gränssnittet som första parameter (const I& för en
-// const-metod, annars I&) och sedan metodens parametrar, med bara
-// PORK_PRE/PORK_POST i kroppen:
+// Contracts for an interface (as SPARK's Pre'Class/Post'Class) stand in a
+// contract file of their own, a C++ file analysed together with the others.
+// Per method, a free function with the same name, the interface as the first
+// parameter (const I& for a const method, otherwise I&) and then the
+// method's parameters, with only PORK_PRE/PORK_POST in the body:
 //
 //   #pragma clang diagnostic ignored "-Wreturn-type"
 //   PORK_INTERFACE_CONTRACT int now(const IClock& self) { PORK_POST(int r, r >= 0); }
 //
-// Ett dispatchande anrop kontrollerar förvillkoret och använder
-// eftervillkoret; varje känd implementation bevisas uppfylla kontraktet.
+// A dispatching call checks the precondition and uses the postcondition;
+// every known implementation is proved to meet the contract.
 //
-// Andra kompilatorer än clang ser tomma makron.
+// Compilers other than clang see empty attribute macros.
 
 #if defined(__clang__)
 #define PORK_STONE [[clang::annotate("pork::stone")]]
@@ -82,11 +96,11 @@
 #define PORK_INTERFACE_CONTRACT
 #endif
 
-// PORK_POST(T r, cond) blir en lambda med parametern r. Använder villkoret
-// inte r ska -Wunused-parameter inte varna i makrot. clang: en pragma runt
-// lambdan (den varnar för [[maybe_unused]] på en void-parameter, PORK_POST(void,
-// ...)); gcc och andra: [[maybe_unused]] på parametern. Andra parametrar varnas
-// som förut.
+// PORK_POST(T r, cond) becomes a lambda with the parameter r. When the
+// condition does not use r, -Wunused-parameter shall not warn in the macro.
+// clang: a pragma around the lambda (clang warns about [[maybe_unused]] on a
+// void parameter, PORK_POST(void, ...)); gcc and others: [[maybe_unused]] on
+// the parameter. Other parameters are warned about as usual.
 #if defined(__clang__)
 #define PORK_DETAIL_POST_LAMBDA(result, ...)                                                       \
   _Pragma("clang diagnostic push") _Pragma("clang diagnostic ignored \"-Wunused-parameter\"")    \
@@ -110,7 +124,7 @@ template <typename... T>
 [[clang::annotate("pork::depends_result")]] constexpr void depends_result(const T&...) noexcept {}
 }  // namespace pork
 #define PORK_PRE(...) ::pork::pre(__VA_ARGS__)
-// Bronze (spec/3_bronze.txt): utdatan får bara bero på de tillåtna platserna.
+// Bronze (spec/3_bronze.txt): the output may depend only on the allowed places.
 #define PORK_DEPENDS(output, ...) ::pork::depends(output __VA_OPT__(, ) __VA_ARGS__)
 #define PORK_DEPENDS_RESULT(...) ::pork::depends_result(__VA_ARGS__)
 #define PORK_POST(result, ...) ::pork::post(PORK_DETAIL_POST_LAMBDA(result, __VA_ARGS__))
@@ -123,7 +137,7 @@ template <typename... T>
 #define PORK_PRE(...) static_cast<void>(sizeof(static_cast<bool>(__VA_ARGS__)))
 namespace pork::detail {
 template <typename... T>
-int names(const T&...);  // bara i sizeof: kompilatorn kontrollerar namnen, ingen kod
+int names(const T&...);  // only inside sizeof: the compiler checks the names, no code
 }  // namespace pork::detail
 #define PORK_DEPENDS(output, ...) static_cast<void>(sizeof(::pork::detail::names(output __VA_OPT__(, ) __VA_ARGS__)))
 #define PORK_DEPENDS_RESULT(...) static_cast<void>(sizeof(::pork::detail::names(__VA_ARGS__)))

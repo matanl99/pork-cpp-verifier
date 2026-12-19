@@ -24,6 +24,8 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   [corpus README](corpus/README.md) are in English, and so are the comments
   in `summaries/std.txt` and `summaries/std.trust`, which
   `--print-std-trust` shows. The documentation is now English throughout.
+- The comments in `include/pork/annotations.hpp`, the header that analysed
+  code includes, are in English and now also show `PORK_DEPENDS`.
 
 ## 0.14.0
 
