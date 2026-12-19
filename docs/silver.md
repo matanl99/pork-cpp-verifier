@@ -282,6 +282,40 @@ Stone guarantees that `v` does not change in the loop (the loan), so
 In the harness, `index` is assumed to be less than the number of
 alternatives, and only the active alternative is assumed valid.
 
+## Tasks and threads (SLV-157 to SLV-159)
+
+The C program has one thread. Stone has shown that a task or thread started
+in the forms it allows (STN-190 to STN-211) shares nothing written with
+the calling thread until it is waited for, so every interleaving ends in
+the same state as calling the task's function where it starts. Silver
+translates it as that call (`adapters/clang/TranslatorTasks.cpp`):
+
+| C++ | C |
+|---|---|
+| `auto f = std::async(std::launch::async, sq, 3);` | `int f__value = f_sq(3); _Bool f__valid = 1;` |
+| `f.get()` | `({ __CPROVER_assert(f__valid, "precondition of 'std::future::get': valid()"); f__valid = 0; f__value; })` |
+| `auto f = std::async(std::launch::deferred, mark, std::ref(x));` | `_Bool f__ran = nondet; _Bool f__fetched = 0; if (f__ran) f_mark(&x); _Bool f__valid = 1;` |
+| `f.wait()` on that task | `({ __CPROVER_assert(f__valid, ...); __CPROVER_assume(f__ran); f__fetched = 1; })` |
+| the end of that future's block | `__CPROVER_assume(f__fetched \|\| !f__ran);` |
+| `std::jthread t(fill, s.first(2));` | `(void)f_fill(<the part>); _Bool t__joinable = 1;` |
+| `t.joinable()`, `t.join()` | `(t__joinable)`, `({ __CPROVER_assert(t__joinable, "std::jthread::join throws std::system_error: ..."); t__joinable = 0; })` |
+| `t.request_stop()`; `token.stop_requested()`, `token.stop_possible()` | an unknown `_Bool`: the thread has run, and whether it saw a stop is unknown at every query (SLV-158) |
+
+- A task that may not run (`std::launch::deferred`, or no policy) and may
+  write gets the `__ran` flag: whether it ran is unknown until `get()` or
+  `wait()`. A deferred task ran exactly when it was fetched before its
+  future ends. A task that writes nothing is called at the start in every
+  case; its findings are checked as if it ran.
+- A `std::vector<std::future<R>>` is a vector of R, and a
+  `std::vector<std::jthread>` a vector of whether each thread is joinable.
+- The task's function is proved on its own, and a reachable `throw` in it
+  is a finding there, as for any call (SLV-43).
+- `std::for_each`, `std::for_each_n` and `std::transform` with an execution
+  policy are translated as the call without it (SLV-157).
+- Any other function that holds a future or a thread is `not silver`, with
+  a reason that names what it holds (`a task of std::async (std::future,
+  STN-192) is not translated yet (SLV-159)`).
+
 ## Calls between translation units
 
 A function of your own that is only declared in the translation unit is

@@ -5,7 +5,57 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ## Unreleased
 
+### Threads and tasks
+
+Stone code may now start threads and tasks in more forms, and Silver
+proves them. Everything else that starts a thread is still rejected
+(STN-169).
+
+- **Parallel algorithms.** `std::for_each`, `std::for_each_n` and
+  `std::transform` with an execution policy are Stone when each call of
+  the function writes only its own element and reads nothing another call
+  writes (STN-204). Silver proves them as the call without the policy
+  (SLV-157).
+- **Tasks that write.** A `std::async` task may get `std::ref(x)` to write
+  (STN-208), a constant part of an array (`s.first(k)`, `s.last(k)`,
+  `s.subspan(k, m)`, parts that do not overlap, STN-205), or a lambda that
+  captures locals by reference (STN-209). While the task may write, the
+  function does not touch what it lent. `get()` or `wait()` right on the
+  call is allowed, and `wait()` ends the task's loans as `get()` does
+  (STN-192).
+- **A local `std::jthread`**, used only by `join()`, `joinable()` and
+  `request_stop()`, with the same arguments as a task (STN-206). Its loans
+  end at `join()`, on a branch where `joinable()` is false, or at the end
+  of its block. A function whose first parameter is a `std::stop_token`
+  gets the thread's token (STN-211). For `std::thread` the reason now
+  points to `std::jthread`.
+- **Vectors of tasks and threads.** A local `std::vector<std::jthread>`
+  filled with `emplace_back(f, args...)` and joined in one loop
+  (STN-210). A local vector of futures may hold its tasks' read loans and
+  may `reserve(n)` (STN-190, STN-192).
+- **Queue ports.** An interface marked `PORK_QUEUE`, or `queue C` in a
+  trust file, passes messages to another thread or process. Stone checks
+  that what goes through it shares no writable memory, and reports the
+  call as the assumption `queue C` (STN-207).
+- **Silver translates tasks and threads** (SLV-158, SLV-159): a task or
+  thread is the call of its function where it starts. A task with
+  `std::launch::deferred` runs only if `get()` or `wait()` fetches it.
+  `join()` on a `std::jthread` that is not joinable is a finding, and a
+  `std::stop_token` query gives an unknown value. Vectors of futures and
+  threads are translated too. A function in a form Silver does not
+  translate yet gets a reason that names it.
+- The runtime oracle runs the corpus cases that start threads under
+  ThreadSanitizer.
+
 ### Documentation
+
+- **Threads and tasks** are described in
+  [What each level covers](docs/coverage.md#threads-and-tasks), in the
+  [reference](docs/reference.md) (`PORK_QUEUE` and Stone's thread forms),
+  in [the Silver implementation](docs/silver.md) and in the
+  [quick start](docs/quick_start.md), with an example that is checked in
+  the corpus. STN-169 now says that its assumption is about threads that
+  the analysed code does not start.
 
 - **A reference in English**, [docs/reference.md](docs/reference.md):
   the output and exit status, every annotation (also `PORK_TRUSTED`,

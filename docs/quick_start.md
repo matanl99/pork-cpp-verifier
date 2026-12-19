@@ -537,6 +537,75 @@ Not proved for 64 KiB yet:
   when they are walked. Keep the nodes in a `std::vector<Node>` and link
   them by index.
 
+### Tasks and threads
+
+Start a task or a thread only in the forms Stone checks: a local
+`std::jthread`, or `std::async` with a local `std::future`, each given
+copies, read-only views, `std::ref`, or a constant part of an array.
+Stone then shows that no two threads write the same memory, and that
+nothing a thread borrows ends before the thread does. Silver proves the code
+as if each task ran where it starts. The verdicts are kept in
+`corpus/783_silver_quick_start_threads.cpp`.
+
+```cpp
+using Row = std::array<int, 8>;
+
+void fill_part(std::span<int> part, int value) {
+  for (int& c : part) c = value;
+}
+
+std::size_t count_of(std::span<const int> part, int value) {
+  std::size_t n = 0;
+  for (int c : part)
+    if (c == value) ++n;
+  return n;
+}
+
+// Two threads write disjoint halves; each is joined at the end of its block.
+void fill_halves(Row& row) {
+  std::span<int> all(row);
+  std::jthread left(fill_part, all.first(4), 1);
+  std::jthread right(fill_part, all.last(4), 2);
+}
+
+// Two tasks read the row; nothing changes it until both are waited for.
+std::size_t count_ones(const Row& row) {
+  std::span<const int> all(row);
+  auto left = std::async(std::launch::async, count_of, all.first(4), 1);
+  auto right = std::async(std::launch::async, count_of, all.last(4), 1);
+  std::size_t n = left.get();
+  n += right.get();
+  return n;
+}
+
+void check() {
+  Row row{};
+  fill_halves(row);
+  assert(row[0] == 1 && row[7] == 2);
+  assert(count_ones(row) == 4);
+}
+```
+
+All five functions are Silver. Three mistakes and what Pork says:
+
+- Parts that overlap (`all.first(5)` beside `all.last(4)`): `parts [4, 8)
+  and [0, 5) of 'row' that overlap: two tasks may write the same elements
+  (STN-205)`.
+- Touching the array while a thread may write it (`row[7] = 3;` before the
+  thread is joined): `uses 'row' while the task of 'left' may write
+  'row[*]' (STN-206)`.
+- An assertion that the threads do not make true (`assert(row[4] == 1)`
+  after only the first half is filled): `stone: not silver (error):
+  assertion 'row[4] == 1'`.
+
+Also allowed: a lambda that captures locals by reference instead of a named
+function, `if (t.joinable()) t.join();`, a function whose first parameter is
+a `std::stop_token`, local vectors of futures or threads, and
+`std::for_each` or `std::transform` with an execution policy when each call
+writes only its own element. `std::thread`, `detach()`, mutexes and atomics
+are not Stone. The full list is in
+[What each level covers](coverage.md#threads-and-tasks).
+
 ### Recursion
 
 Recursion is Stone, also between two functions (`is_even` calls `is_odd`,

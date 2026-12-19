@@ -236,6 +236,40 @@ PORK_INTERFACE_CONTRACT void advance(IClock& self, int& t) { PORK_PRE(t >= 0 && 
   the contract: `does not satisfy the contract of 'I::f': ...`. A caller is
   Silver only if every known implementation is.
 
+### `PORK_QUEUE`: queue ports
+
+A queue port is an interface whose implementation passes each call on as a
+message to another thread or process, as a message queue does (STN-207).
+Mark the interface, or name it in a trust file with `queue C`:
+
+```cpp
+#include <pork/annotations.hpp>
+#include <string_view>
+
+class PORK_QUEUE IDataOut {
+ public:
+  virtual ~IDataOut() = default;
+  virtual void publish(std::string_view data) = 0;
+};
+```
+
+- The interface has no bases and no fields, a virtual destructor, and only
+  pure virtual functions.
+- Each parameter is a value type that borrows nothing (by value, `const&`
+  or `&&`), a `std::basic_string_view` or `std::span<const T>` read during
+  the call, a `std::unique_ptr<T>` moved in, or a `std::shared_ptr<const T>`.
+  A `T&`, a pointer, a callback or a type that may share writable memory is
+  rejected. Each result is `void` or a new value.
+- A call through the port is reported as the assumption `queue C`. Pork
+  does not check the implementation: it is trusted to copy what it reads
+  before it returns and to be called from one thread at a time. An
+  implementation in the analysed sources keeps no loan of a parameter
+  after the call.
+
+Code that talks to other threads only through queue ports needs no thread
+of its own in the analysed code. For the threads Stone code may start, see
+[What each level covers](coverage.md#threads-and-tasks).
+
 ## Trust and assumptions
 
 Pork trusts some code without analysing it and reports this as an
@@ -309,6 +343,16 @@ A few points that are easy to miss:
   `core/LoanSummaries.hpp`). A missing rule gives the cautious default,
   never a yes.
 
+- **Threads** are rejected (`threads are not supported (STN-169)`) except
+  in the forms Stone checks: `std::async` with a local `std::future`, a
+  local `std::jthread`, local vectors of either, and `std::for_each`,
+  `std::for_each_n` and `std::transform` with an execution policy
+  (STN-190, STN-204 to STN-211). Within them no two threads access the
+  same object when one of them writes it, and no task outlives what it
+  borrows. Code outside the analysis that calls Stone functions from
+  several threads is not checked. See
+  [What each level covers](coverage.md#threads-and-tasks).
+
 Stone says nothing about values: overflow, division by zero, index bounds
 and termination are Silver's. A run without `--silver` says so on its last
 line on stderr.
@@ -347,7 +391,8 @@ for why it goes through C.
 Signed overflow, division by zero (integer and floating point), undefined
 shifts, floating-point overflow (±inf) and NaN, floating-point to integer
 conversions that do not fit, index bounds, preconditions at every call,
-contracts, reachable throws, and that loops finish within `--unwind`
+contracts, reachable throws, `join()` on a `std::jthread` that is not
+joinable, and that loops finish within `--unwind`
 iterations (default 64). A loop with a constant count in the code (a
 range-for over `std::array<T, K>` or `T[K]`, a counted `for`) gets the bound
 K instead, up to `--max-array-unwind` (default 1024). A loop over a vector

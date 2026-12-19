@@ -73,16 +73,38 @@ Legend:
 | Preconditions at calls | Placement, and a pure condition | — | Checked at every analysed call | Callers outside the analysis are not checked. | STN-42, SLV-17, SLV-20, SLV-32 |
 | Functional correctness | — | Dependencies only | As far as `PORK_POST`, `PORK_INVARIANT` and `assert` state it | Nothing beyond what the contracts say. An invariant is assumed and checked also for objects inside a value: in a field, a `std::array` or `std::vector` element and an engaged `std::optional`; not in maps, `std::deque` or `std::list`. | SLV-18, SLV-19, SLV-33 |
 
+## Threads and tasks
+
+Stone code may start tasks and threads in a few forms. Within them Stone
+rules out data races and a task that outlives what it borrows. Silver
+translates the same forms as calls in one thread. Everything else that
+starts a thread or shares memory with one is rejected.
+
+| Area | Stone | Bronze | Silver | Not covered, assumptions | Rules |
+|---|---|---|---|---|---|
+| `std::async` with a local `std::future` | Allowed when the task gets copies of values, loans that only read (`std::cref`, `std::span<const T>`, `const T*`), `std::ref(x)` to write, a constant part of an array (`s.first(k)`, `s.last(k)`, `s.subspan(k, m)`) or a lambda that captures locals by reference; the future is a local waited for with `get()` or `wait()`, or the call is waited for right away. What the task calls is Stone and has no I/O, no virtual call and no hidden shared state. While the task holds a loan, the function does not touch what the task may write and does not change what it reads. | — | Translated: the task is the call where it starts; a task with `std::launch::deferred` runs only if `get()` or `wait()` fetches it, and with no policy it may be either. `get()` and `wait()` require `valid()`. | `std::async` and `std::future::get` are assumptions: the thread can be started, and `get()` rethrows the task's exception. Silver needs the task's function to be proved not to throw. | STN-190, STN-192, STN-205, STN-208, STN-209, SLV-159 |
+| A local `std::jthread` | Allowed with the same arguments as `std::async`, used only by `join()`, `joinable()` and `request_stop()`. Its loans end at `join()`, on a branch where `joinable()` is false, or at the end of its block. | — | Translated in the same way. `join()` on a thread that is not joinable is a finding. | `join()` is assumed to throw `std::system_error` when the thread was joined already. An exception that leaves the thread's function calls `std::terminate`. | STN-206, SLV-159 |
+| A function that takes a `std::stop_token` first | Allowed in a `std::jthread`; only `stop_requested()` and `stop_possible()` | — | Each query gives an unknown value | | STN-211, SLV-158 |
+| Vectors of tasks and threads | A local `std::vector<std::future<R>>` filled with `push_back(std::async(...))`, emptied by one range-for with `get()`, and a local `std::vector<std::jthread>` filled with `emplace_back(f, args...)` and joined by `for (std::jthread& t : v) t.join();` | — | Translated: a vector of the results, or of whether each thread is joinable | | STN-190, STN-192, STN-210, SLV-159 |
+| Parallel algorithms | `std::for_each`, `std::for_each_n` and `std::transform` with an execution policy, when each call of the function writes only its own element and reads nothing another call writes | — | Translated as the call without the policy | An exception that leaves the function calls `std::terminate`. Other algorithms with a policy are rejected. | STN-204, SLV-157 |
+| Messages to other threads or processes | An interface marked `PORK_QUEUE` (or `queue C` in a trust file) is a queue port: what goes through it is a value, a view read during the call, a `std::unique_ptr` moved in or a `std::shared_ptr<const T>` | — | Like any call through an interface | The implementation is trusted to copy what it reads before it returns and to be called from one thread at a time, and is reported as the assumption `queue C`. | STN-207 |
+| Everything else: `std::thread`, `detach()`, `std::shared_future`, `wait_for`, mutexes, atomics, condition variables, latches, semaphores, `thread_local`, OpenMP | Rejected. `std::thread`, `wait_for` and other uses of `std::thread`, `std::jthread`, `std::async` and `std::future` that no rule above covers give `threads are not supported (STN-169)`, or the reason of the rule whose form they miss (`detach()`: STN-206); mutexes and condition variables are rejected as types that hold a union; atomics, latches and semaphores as calls without a definition. | — | — | The reason for an atomic, a latch, a semaphore or a `std::shared_future` suggests trusting it in a trust file. A trust file can cover it, and the verdict then carries it as an assumption, but Pork does not check what such code shares with other threads. | STN-13, STN-14, STN-169 |
+
 ## Outside every level
 
 These are not covered by any verdict.
 
-- **Concurrency.** Stone assumes that Stone code runs in one thread
-  (STN-169). `std::async` is allowed when the task shares nothing with the
-  caller or only reads what it borrows (STN-190, STN-192); other threads
-  are rejected. Code outside the analysis that calls Stone functions from
-  several threads, or from a signal handler, is not checked: two threads
-  that call them with the same `T&` can race.
+- **Threads that the analysed code does not start.** Stone assumes that
+  no thread outside the analysis reads or writes what a Stone function
+  reaches while it runs (STN-169). Code outside the analysis that calls
+  Stone functions from several threads, or from a signal handler, is not
+  checked: two threads that call them with the same `T&` can race. The
+  threads that Stone code starts itself are checked; see
+  [Threads and tasks](#threads-and-tasks).
+- **Deadlock, starvation and progress.** A task or thread that never ends
+  makes the `get()`, `join()` or destructor that waits for it wait forever.
+  Silver proves that the task's own function ends within `--unwind`, but
+  not how long the program waits for a thread to be scheduled.
 - **Stack depth.** Recursion is bounded by `--unwind`, but stack size is not
   checked.
 - **Resource exhaustion.** Allocation failure and other out-of-memory
