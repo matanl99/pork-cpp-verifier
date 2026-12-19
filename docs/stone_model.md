@@ -360,8 +360,9 @@ forwarded `U&&` argument, so that a new line cannot make the same mistake.
 **P-e. The crossings are the test matrix.** The corpus is ordered by rule,
 but holes lie in the crossings between rules. Three oracles look for them
 without anyone reading the code: the Stone cases in the corpus with a `main`
-run under ASan, MSan and `_GLIBCXX_DEBUG` (`tests/check_runtime.py`, ctest
-`corpus_runtime`, runs under `#ifdef PORK_RUN`); the compiler evaluates the
+run under ASan, MSan and `_GLIBCXX_DEBUG`, and those that start threads also
+under TSan (`tests/check_runtime.py`, ctest `corpus_runtime`, runs under
+`#ifdef PORK_RUN`); the compiler evaluates the
 same runs as `constexpr`, which must reject undefined behaviour in the core
 language, also what ASan does not see (`tests/check_constexpr.py`); and
 Clang Static Analyzer warnings whose path goes only through accepted

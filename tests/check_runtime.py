@@ -7,6 +7,9 @@ kompileras med -DPORK_RUN i två lägen och varje körning körs för sig:
     asan  -fsanitize=address,undefined -D_GLIBCXX_DEBUG -D_GLIBCXX_ASSERTIONS
     msan  -fsanitize=memory (bara fall utan std-headers: libstdc++ är inte
           instrumenterad och ger falska larm)
+    tsan  -fsanitize=thread (bara fall som startar trådar: <thread>, <future>
+          ...; inte <execution>, se uses_threads). Ett datarace är bara synligt när det händer, så
+          varje körning görs tre gånger; ett larm i någon av dem räcker.
 
 En körning prövar en funktion: körningens namn utan `#n` (en andra körning
 av samma funktion), `namn@rad` när flera funktioner har samma namn
@@ -43,6 +46,7 @@ ska ge HOLE).
 
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -59,7 +63,12 @@ MODES = {
     "asan": ["-O0", "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-D_GLIBCXX_DEBUG",
              "-D_GLIBCXX_ASSERTIONS"],
     "msan": ["-O0", "-fsanitize=memory", "-fsanitize-memory-track-origins"],  # -O1 gör grenar till val
+    "tsan": ["-O1", "-fsanitize=thread"],
 }
+TSAN_RUNS = 3
+# TSan needs a fixed memory layout: with many random bits of mmap
+# (vm.mmap_rnd_bits) it may stop with "unexpected memory mapping".
+NO_ASLR = ["setarch", "-R"] if shutil.which("setarch") else []
 ENV = dict(os.environ, ASAN_OPTIONS="detect_leaks=0", UBSAN_OPTIONS="print_stacktrace=1")
 
 
@@ -122,15 +131,33 @@ def uses_std(files):
     return any(re.search(r"#\s*include\s*<(?!pork/|cstring>)", f.read_text()) for f in files)
 
 
+def uses_threads(files):
+    # Not <execution>: libstdc++ runs a parallel algorithm on TBB, whose
+    # synchronization TSan does not see unless TBB is built with it; every
+    # run warns, also a correct one.
+    return any(re.search(r"#\s*include\s*<(thread|future|mutex|shared_mutex|atomic|stop_token|"
+                         r"condition_variable|latch|barrier|semaphore)>", f.read_text()) for f in files)
+
+
 def build(files, mode, exe):
     proc = subprocess.run(["clang++", "-std=c++23", "-g", "-w", "-DPORK_RUN", f"-I{INCLUDE}", *MODES[mode],
                            *map(str, files), "-o", exe], capture_output=True, text=True)
     return proc.returncode == 0, proc.stderr
 
 
-def run(exe, name):
+def run(exe, name, mode="asan"):
+    if mode == "tsan":
+        for _ in range(TSAN_RUNS):
+            alarm, what = run_once([*NO_ASLR, exe], name)
+            if alarm:
+                return alarm, what
+        return False, ""
+    return run_once([exe], name)
+
+
+def run_once(cmd, name):
     try:
-        p = subprocess.run([exe, name], capture_output=True, text=True, timeout=10, env=ENV)
+        p = subprocess.run([*cmd, name], capture_output=True, text=True, timeout=10, env=ENV)
     except subprocess.TimeoutExpired:
         return True, "timeout"
     err = p.stderr
@@ -146,7 +173,7 @@ def judge(pork, case, summaries, tmp, listing):
     lines, counts, errors = [], {"HOLE": 0, "caught": 0, "quiet": 0, "ok": 0}, 0
     files = case_files(case)
     ver = verdicts(pork, case, files, summaries)
-    modes = ["asan"] + ([] if uses_std(files) else ["msan"])
+    modes = ["asan"] + ([] if uses_std(files) else ["msan"]) + (["tsan"] if uses_threads(files) else [])
     for mode in modes:
         exe = str(Path(tmp) / f"{case.stem}.{mode}")
         ok, err = build(files, mode, exe)
@@ -154,7 +181,7 @@ def judge(pork, case, summaries, tmp, listing):
             lines.append(f"ERROR {case.name} [{mode}]: does not compile\n{err[:2000]}")
             errors += 1
             continue
-        listing_proc = subprocess.run([exe], capture_output=True, text=True, env=ENV)
+        listing_proc = subprocess.run([*(NO_ASLR if mode == "tsan" else []), exe], capture_output=True, text=True, env=ENV)
         names = listing_proc.stdout.split()
         if listing_proc.returncode != 0 or not names:
             lines.append(f"ERROR {case.name} [{mode}]: listing the runs failed (exit {listing_proc.returncode}, "
@@ -162,7 +189,7 @@ def judge(pork, case, summaries, tmp, listing):
             errors += 1
             continue
         for name in names:
-            alarm, what = run(exe, name)
+            alarm, what = run(exe, name, mode)
             stone, err = resolve(ver, name)
             if err:
                 lines.append(f"ERROR {case.name} [{mode}] {name}: {err}")

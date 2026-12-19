@@ -324,6 +324,11 @@ add_test(NAME corpus_runtime_selftest
           $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/runtime
           --summaries ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/override.summaries)
 set_tests_properties(corpus_runtime_selftest PROPERTIES PASS_REGULAR_EXPRESSION "HOLE 1,")
+# Self-test: the ThreadSanitizer mode sees a data race that ASan does not.
+add_test(NAME corpus_runtime_tsan
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_runtime.py
+          $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/runtime_tsan --list)
+set_tests_properties(corpus_runtime_tsan PROPERTIES PASS_REGULAR_EXPRESSION "caught 01_race.cpp \\[tsan\\] raced: WARNING: ThreadSanitizer")
 # Självtest: ett körningsnamn som passar två överlagringar, och ett program som
 # kraschar vid listningen, fäller testet (granskning 1).
 add_test(NAME corpus_runtime_ambiguous
