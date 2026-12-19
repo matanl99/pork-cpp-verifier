@@ -88,7 +88,7 @@ under the verdict (`  finding: cache.cpp:30: division by zero in …`).
 A vector or string built with a constant size larger than the model
 (`std::vector<int> v(256)` with the default 16 + 8 elements) is declined
 without running the prover, with the `--vector-bound` that would fit it.
-[Measured runtimes](docs/reference.sv.md#silver---silver)
+[Options for time, memory and the cache](docs/reference.md#time-memory-and-effort)
 
 ## Quick start
 
@@ -439,9 +439,10 @@ Use a fresh output directory to retain files from multiple runs.
   loops and bounds that keep proofs fast, hot loops proved by induction
   without losing speed, preconditions that cannot wrap around, lengths from
   data you do not trust, also as rules for a code generator.
+- [Reference](docs/reference.md): annotations, trust files, output and
+  options.
 - [Stone's loan model](docs/stone_model.md), [Bronze data flow](docs/bronze.md),
   and [the Silver implementation](docs/silver.md) (in Swedish).
-- [Svensk dokumentation och mätresultat](docs/reference.sv.md).
 - [Test corpus](corpus/README.md), with examples tied to specification rules.
 
 Run the test suite with `ctest --test-dir build --output-on-failure` from

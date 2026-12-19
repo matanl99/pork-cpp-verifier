@@ -1,0 +1,448 @@
+# Pork reference
+
+Annotations, trust files and options, with what each one does. For the
+order of work when writing new code, see the [quick start](quick_start.md).
+For the rules themselves, see the specifications:
+[Stone](../spec/1_stone.txt), [Silver](../spec/2_silver.txt) and
+[Bronze](../spec/3_bronze.txt). `pork --help` lists every option.
+
+## Output
+
+Pork writes one line per function on stdout, sorted by file and line:
+
+```
+file:line:col: name: silver[: assuming a, b]
+file:line:col: name: bronze[: assuming a, b]
+file:line:col: name: stone[: assuming a, b]
+file:line:col: name: stone: not silver (<kind>): <finding> at file:line
+file:line:col: name: stone: not bronze: <output> depends on <input>, which PORK_DEPENDS does not allow
+file:line:col: name: trusted
+file:line:col: name: not-stone: <reason> [HLP-…]
+```
+
+The `<kind>` of a function that is not silver is one of `error` (a finding),
+`contradiction` (the preconditions can never hold), `model limit`,
+`not supported`, `callee` (it relies on a function that is not proved) or
+`no answer` (the prover gave no answer within the limits). Only `error` and
+`contradiction` are answers about the code. The others mean that the
+function was not checked, and a line under the verdict names what was left
+unchecked.
+
+A reason may end with a help entry such as `[HLP-SPAN-1]`.
+`pork --explain=HLP-SPAN-1` prints it (see the [help entries](help/README.md)).
+`--hints=no` leaves them out.
+
+The last line on stdout counts the functions per highest level
+(`pork: 5 functions: 4 stone, 1 bronze, 1 silver, 1 not-stone`).
+`--summary=no` leaves it out, and `--summary=units` also lists the classes
+and files whose functions all reached Stone. `--reasons-out=<file>` writes
+every reason per function as JSON ([reasons.md](reasons.md)).
+
+Diagnostics and broken requirements go to stderr.
+
+**Exit status:** 0 when no requirement is broken, 1 when at least one is
+(`PORK_STONE` or `PORK_DEPENDS`), and 2 when the analysis could not run (a
+compile error, a missing trust file).
+
+## Annotations
+
+Include `<pork/annotations.hpp>`. In an ordinary build every annotation
+compiles to nothing: conditions are type-checked but never run. When Pork
+analyses the code it defines `PORK_ANALYSIS`, and the annotations become
+calls Pork recognises. Contracts stand first in the function body, before
+any other statement.
+
+### `PORK_STONE`: a requirement
+
+```cpp
+PORK_STONE int scale(int v);
+```
+
+The function must be Stone. Assumptions are allowed. Otherwise Pork writes a
+compiler-style error on stderr and exits with status 1:
+
+```
+a.cpp:8:16: error: 'req' is marked pork::stone but is not-stone: uses variable 'g' with static storage
+```
+
+It works on a declaration in a header (it applies to the definition) and on
+a template (it applies to every instance). Use it in CI to keep code from
+falling out of Stone.
+
+### `PORK_TRUSTED`: trust without analysis
+
+On a declaration or definition. A definition gets the verdict `trusted`,
+and its body is not analysed. Callers carry the assumption by name:
+`stone: assuming sensor`. Silver needs a C contract for it (see
+[Calls and contracts](#calls-and-contracts)).
+
+### `PORK_PRE`: preconditions
+
+```cpp
+int ratio(int x) {
+  PORK_PRE(x > 0);
+  return 100 / x;
+}
+```
+
+The condition is a pure expression under the Stone rules. Calls of Stone
+functions are allowed. Several `PORK_PRE` may follow each other. Silver
+assumes the precondition inside the function and checks it at every call.
+
+### `assert`
+
+`assert(c)` from `<cassert>` or `<assert.h>` works without Pork's
+annotations, also in C.
+
+- **First in the body** (before or among the contracts) it is a
+  precondition, like `PORK_PRE`.
+- **Further down** it is a check that Silver must prove
+  (`not silver (error): assertion 'c' at file:line`).
+- With `NDEBUG` there is no assert left. Pork analyses the build that the
+  compilation database describes.
+
+The condition must be a pure expression. The rest of the macro's expansion
+belongs to libc and is not checked.
+
+### `PORK_POST`: postconditions and modular proof
+
+```cpp
+float length(Vec2 v) {
+  PORK_PRE(is_vector(v));
+  PORK_POST(float r, r >= 0.0F && r <= 2.0F * coord_limit);
+  return std::hypot(v.x, v.y);
+}
+
+void bump(int& x) {
+  PORK_PRE(x < 100);
+  PORK_POST(void, x <= 100);  // void function: no result
+  x = x + 1;
+}
+```
+
+- `r` has the function's return type. The condition is a pure expression
+  over `r`, the parameters and `*this`.
+- A value or `const&` parameter in the condition is its value on entry. A
+  `T&` parameter, and `*this` in a non-const method, is its value on exit.
+- **In the function**, Silver proves the postcondition at every `return` and
+  at the end of a void function (`postcondition of 'f'`).
+- **At a call**, the function is used through its contract, not its code:
+  the caller proves the precondition and then gets an arbitrary result that
+  meets the postcondition. `T&` parameters and `*this` get arbitrary new
+  values. What the caller needs to know must therefore be in the
+  postcondition. Functions without `PORK_POST` are proved together with
+  their callers.
+- A caller is Silver only if the postconditions it relies on are proved,
+  otherwise `relies on the unproven postcondition of 'f'`.
+
+### `PORK_UNCHANGED` and `PORK_OLD`
+
+```cpp
+void tire(Team& t) {
+  PORK_UNCHANGED(t.stamina.size());  // same value at every return as on entry
+  for (int& s : t.stamina) s = s > 0 ? s - 1 : 0;
+}
+
+void record(std::vector<int>& path, int x) {
+  PORK_POST(void, path.size() <= PORK_OLD(path.size()) + 1);  // grew by at most one
+  if (path.size() < 8) path.push_back(x);
+}
+```
+
+- `PORK_OLD(e)` inside a `PORK_POST` is the value `e` had on entry.
+  `PORK_UNCHANGED(e)` means `PORK_POST(void, e == PORK_OLD(e))`. Prefer
+  `PORK_UNCHANGED` when it says enough: it is harder to get wrong.
+- `e` is an integer, a `bool` or an enum: a pure expression over the
+  parameters and `*this`, not the result. Not in constructors or
+  destructors, and `PORK_OLD` is not available in interface contracts yet.
+- After a call, the caller knows that `e` has the same value as before.
+
+### `PORK_INVARIANT`: type invariants
+
+```cpp
+struct Range {
+  int lo;
+  int hi;
+  PORK_INVARIANT(lo <= hi);
+};
+```
+
+- It becomes the method `bool pork_invariant() const`, which ordinary code
+  and tests can call too.
+- Silver adds it at function boundaries, by type: as a precondition for a
+  parameter of the type (value, `const&` or `&`) and for `*this`; as a
+  postcondition for a `T&` parameter, `*this` in a non-const method and a
+  result of the type.
+- Inside a function the invariant may be broken for a while. It holds on
+  entry and exit: `invariant of 'T' on entry to 'f'` (the caller broke it)
+  or `on exit from 'f'`.
+- Functions that the invariant itself calls, transitively, are exempt.
+- It does not apply to elements of a `std::vector<T>` or to fields of the
+  type inside another struct. The outer type's invariant can say that.
+
+### Preconditions that can never hold
+
+Preconditions that contradict each other (`PORK_PRE(x > 5 && x < 3)`, two
+`PORK_PRE` that rule each other out, a contradictory `PORK_INVARIANT`) would
+make every proof empty. Silver checks in a separate small program that at
+least one input meets them, otherwise
+`not silver (contradiction): preconditions can never hold`.
+
+### `PORK_DEPENDS`: data flow (Bronze)
+
+```cpp
+int invoice(int price, bool discount, int& audit) {
+  PORK_DEPENDS(audit, price);            // audit may depend only on price
+  PORK_DEPENDS_RESULT(price, discount);  // the result
+  audit = price;
+  return discount ? price / 2 : price;
+}
+```
+
+The places are ordinary expressions (parameters, field paths, fields of
+`*this`), so the compiler checks the names. A place covers its parts. An
+output that may keep its value depends on its value on entry, which must
+then be listed. When the requirements hold the verdict is `bronze` (or
+`silver`). Otherwise the verdict is `stone: not bronze: ...`, an error goes
+to stderr, the exit status is 1, and the function cannot be silver. A flow
+that is `not computed` meets no requirement. Without requirements Bronze
+changes nothing. `PORK_DEPENDS` uses `__VA_OPT__`, so the analysed code must
+be C++20 or later. See [Bronze](bronze.md).
+
+### `PORK_INTERFACE_CONTRACT`: contracts for an interface
+
+Contracts for an interface stand in a contract file of their own, a C++
+file analysed together with the others. Each method gets a free function
+with the same name, the interface as first parameter (`const I&` for a
+const method, otherwise `I&`) and then the method's parameters, with only
+contracts in the body:
+
+```cpp
+#include <pork/annotations.hpp>
+#include "IClock.hpp"
+#pragma clang diagnostic ignored "-Wreturn-type"
+PORK_INTERFACE_CONTRACT int now(const IClock& self) { PORK_POST(int r, r >= 0 && r < 1000); }
+PORK_INTERFACE_CONTRACT void advance(IClock& self, int& t) { PORK_PRE(t >= 0 && t < 100); PORK_POST(void, t < 200); }
+```
+
+- A dispatching call proves the precondition and uses the postcondition,
+  never an implementation's code. After the call, everything outside the
+  function that an implementation can reach (`*this`, context references,
+  reference parameters) has arbitrary values. Without a contract:
+  `no contract for 'I::f (interface contract)'`.
+- Every known implementation inherits the precondition and is proved to meet
+  the contract: `does not satisfy the contract of 'I::f': ...`. A caller is
+  Silver only if every known implementation is.
+
+## Trust and assumptions
+
+Pork trusts some code without analysing it and reports this as an
+**assumption** in every verdict that depends on it. Assumptions spread to
+callers transitively. `--assumptions=full` lists every trusted name instead
+of grouping members by class.
+
+- **The built-in std trust list** (`summaries/std.trust`, built into the
+  binary) applies without a flag: containers, `std::string`,
+  `std::optional`, `std::expected`, iterators, common algorithms and more.
+  `--print-std-trust` prints it, and `--no-std-trust` turns it off.
+- **`--trust <file>`**, repeatable and added to the built-in list. One entry
+  per line, `#` starts a comment:
+
+  | Entry | Means |
+  |---|---|
+  | `std::fabs`, `lib::lookup` | A function, by qualified name without template arguments. Members of class templates are named after the template (`std::optional::reset`). |
+  | `std::optional::*` | Every member of the class (constructors, operators, ...). |
+  | `type std::optional` | A trusted value type: an instance is a value type when all its type arguments are. |
+  | `arguments lib::lookup` | A trusted function that writes only through its arguments, like a std function (STN-152). Without it, a trusted function outside std is assumed to be able to write through a hidden reference, so calling it inside an expression is a side effect (STN-109). |
+  | `fields lib::Table` | A method of `lib::Table` that does not touch the class's unsafe fields may write its other fields (STN-180). |
+  | `view U S` | The project's class `U` is a loan value of the same kind as `S`, which is `std::basic_string_view` or `std::span`, when Pork finds that `U` has the shape of one (STN-173). |
+
+  Function entries apply only to functions **without a definition** in the
+  analysed sources. A function with a definition is analysed anyway.
+- **`PORK_TRUSTED`** on a function of your own (see above).
+
+Trusting something is a decision. `std::hypot`, for example, may set
+`errno`, a global, and is pure only under `-fno-math-errno`. Stone does not
+check the preconditions of trusted functions: a `std::sort` comparator that
+is not a strict weak ordering is still Stone. See
+[What each level covers](coverage.md#conditions-on-every-verdict).
+
+## Stone
+
+Stone is an allowlist: everything that is not explicitly allowed gives
+`not-stone: unsupported ...`. A wrong no is only irritating, a wrong yes
+would break the idea. The rules are in [spec/1_stone.txt](../spec/1_stone.txt),
+with the test corpus as executable examples ([corpus/README.md](../corpus/README.md)).
+A few points that are easy to miss:
+
+- **Templates are judged per instance**, like generics in SPARK:
+  `identity<int>` and `identity<Holder>` get a verdict each. Instances used
+  in the code are judged, and an explicit instantiation
+  (`template double twice<double>(double);`) forces one. A template that is
+  never instantiated gets no verdict.
+- **Calls** are Stone only when the called function is Stone or trusted.
+  This is computed as a greatest fixpoint over the call graph, across
+  translation units, so mutual recursion is allowed.
+- **Dispatching calls** (virtual, not `Base::f()`, not final) are Stone only
+  if every implementation in the sources is. For implementations outside
+  the sources the verdict carries `dispatch I::f`.
+- **Pointer parameters** (`T*`, `const T*`) are loans. A function that
+  dereferences one before checking it gets `stone: requires non-null 'n'`,
+  and every caller is checked against that. The same holds for
+  `std::unique_ptr` and owning fields (`requires non-empty 'this->p_'`).
+- **`throw`** of a `<stdexcept>` type or of the program's own exception
+  class ends the function and adds the assumption `throws E` (STN-83).
+  Silver must prove that the throw cannot be reached under the
+  preconditions, and a Silver verdict does not carry the assumption.
+- **The loan model** checks loans and aliasing in general, with one model
+  instead of a rule per idiom (STN-62, [Stone's loan model](stone_model.md)).
+  It always runs, and Stone needs both it and the rules.
+  `--loans=report` gives the same verdict and also writes both verdicts
+  under each function (`  loans: ok; local: ok`). Functions of your own
+  are summarised from their bodies. The effects of std functions are data in
+  [`summaries/std.txt`](../summaries/std.txt), one rule per line with the
+  paragraph of the standard. It is built into the binary, and
+  `--summaries <file>` adds or replaces rules (format in
+  `core/LoanSummaries.hpp`). A missing rule gives the cautious default,
+  never a yes.
+
+Stone says nothing about values: overflow, division by zero, index bounds
+and termination are Silver's. A run without `--silver` says so on its last
+line on stderr.
+
+## Bronze
+
+`--flow` writes, for each Stone function, what every output can depend on
+and whether it is written on every normal return path:
+
+```
+quote: bronze
+  flow: return <- d, price
+  flow: audit <- price (always written)
+```
+
+A name on the right is the value on entry. Control dependencies count. A
+call uses the callee's summary, also from another translation unit, and
+trusted code without a definition is taken as conservative: everything
+depends on everything, and nothing is surely written. Constructs where a
+write does not show as a place give `not computed: <why>`. `--flow` itself
+changes no verdict; `PORK_DEPENDS` does.
+
+See [Bronze](bronze.md) for the model, and [analysis-flow.md](analysis-flow.md)
+for where flow sits in a run.
+
+## Silver
+
+Silver translates each Stone function, with everything it calls, to C and
+asks a bounded model checker to prove that no run-time error can happen for
+inputs that meet the preconditions. See [the Silver implementation](silver.md)
+for the translation, and the [README](../README.md#why-silver-translates-c-to-c)
+for why it goes through C.
+
+### What is checked
+
+Signed overflow, division by zero (integer and floating point), undefined
+shifts, floating-point overflow (±inf) and NaN, floating-point to integer
+conversions that do not fit, index bounds, preconditions at every call,
+contracts, reachable throws, and that loops finish within `--unwind`
+iterations (default 64). A loop with a constant count in the code (a
+range-for over `std::array<T, K>` or `T[K]`, a counted `for`) gets the bound
+K instead, up to `--max-array-unwind` (default 1024). A loop over a vector
+gets the vector's bound.
+
+**`--silver-strict`** also rejects unsigned wraparound and integer
+conversions that lose the value (`char r = c + 1`, `(short)x`, a negative
+`int` to `unsigned`). They are defined in C++, but nearly always wrong
+(CWE-190, CWE-197). Intended wraparound, as in hash functions and random
+number generators, is then not Silver.
+
+### Inputs and bounds
+
+Inputs are arbitrary, but floating-point inputs are assumed finite, and an
+enum without a fixed underlying type is assumed to be within its range. A
+`std::vector` input has at most `--vector-bound` elements (default 16) and
+may grow by `--vector-growth` (default 8). A proof that holds only up to the
+bound says so: `silver (up to 16 elements)`. A vector of integers that the
+function only uses in place is proved a second time without the bound, and
+when that holds the verdict has no parenthesis. `silver` without a
+parenthesis holds for every input the types allow.
+
+### Calls and contracts
+
+Everything a function calls is included in its proof, so an error in a
+callee is an error in the caller, unless the callee has a `PORK_POST` (see
+above). Trusted functions need a C contract: `contracts/std.c` for common
+std functions, or your own files with `--contracts <file.c>`. The contract's
+name is the qualified name with `::` replaced by `__` and the parameter types
+without `const` or `&` appended: `std::hypot(float, float)` becomes
+`std__hypot__float__float`, and a function without parameters gets `__void`
+(`read_sensor()` becomes `read_sensor__void`), so that a contract never takes
+the name of a libc function the prover models itself. Without a contract:
+`not silver (not supported): no contract for 'f'`.
+
+### Provers and solvers
+
+| Option | Default | |
+|---|---|---|
+| `--silver-prover` | `cbmc` | `esbmc` proves the same C program with the same contracts. |
+| `--silver-solver` | `cadical` when installed, else CBMC's built-in MiniSAT | cbmc: another DIMACS SAT solver by name or path, or `z3`, `cvc5`, `bitwuzla`. esbmc: `bitwuzla` (default), `z3`, ... |
+
+Only a property with status SUCCESS counts as proved. When the solver or
+cbmc crashes, the same program is run again with MiniSAT, and the verdict
+says so: `silver (cadical crashed (SIGABRT), proved with minisat)`. Such an
+answer is not cached. Every prover runs in its own process group, which is
+killed when it ends, so no solver is left running.
+
+### Time, memory and effort
+
+| Option | Default | |
+|---|---|---|
+| `--silver-effort` | `quick` | `quick`, `normal` or `thorough`: sets the timeout, Eva and the random reachability runs. An option given explicitly wins. |
+| `--silver-timeout` | from the effort (quick: 10 s) | Seconds per proof. |
+| `--silver-memory` | 4096 | MB per prover run, 0 = no limit. |
+| `--silver-jobs` | cores, at most 3/4 of RAM / `--silver-memory` | Prover runs in parallel. Verdicts do not depend on it. |
+| `--silver-conflicts` | 0 (no limit) | Conflicts per solver call (cbmc with CaDiCaL only). Unlike a timeout, the result does not depend on machine load. |
+| `--silver-hunt`, `--silver-hunt-timeout` | 4 iterations, 3 s | A short search pass for errors before the proof. Finding nothing says nothing. 0 turns it off. |
+| `--silver-eva`, `--silver-fuzz-reach` | on when found, by effort | Frama-C/Eva first, and random runs for the reachability check. See the [README](../README.md#silver-provers-and-solvers). |
+
+A function that reaches a limit is `not silver (no answer)`: neither proved
+nor refuted. The report ends with the functions that had no answer and the
+command that proves one of them alone with more time or memory, for example
+`--silver-function=solve --silver-effort=thorough`.
+
+### Cache
+
+Answers are saved under `~/.cache/pork/silver` (`$XDG_CACHE_HOME` is
+honoured, `--silver-cache <dir>` sets another). The key is a SHA-256 of the
+whole C program (the function, what it calls, types, contracts, `#line`) and
+of the prover configuration (version, options, `--unwind`, the contents of
+contract files). Only what changed is proved again. Moving a function in its
+file changes its `#line`, so it is proved again.
+
+Time and memory limits are not part of the key: an answer holds whatever the
+limit. A timeout, an out-of-memory result and a solver that gave up are
+saved with their limit and reused only while the new limit is not larger, so
+raising the limit retries only those functions. `--silver-slow` retries them
+even with the same limit, and `--no-silver-cache` neither reads nor writes
+the cache. `--keep-c <dir>` also bypasses it, so that the C files are written.
+
+### Findings
+
+- `--silver-findings=all` writes each finding of a proof on a line of its
+  own under the verdict, instead of the first one and `(+2 more)`.
+- `--silver-counterexample` shows the scalar inputs of the first finding
+  (cbmc), with the C++ parameter names. Object parameters, `this` and values
+  chosen inside contracts are not shown.
+- `--keep-c <dir>` keeps the generated C programs.
+
+When Silver cannot prove an index to `operator[]` on a container that has
+`at()`, the reason suggests proving it or using `at()`. When a proof fails
+on a division by the function's own integer parameters, Silver tries again
+with `!= 0` and then `> 0` assumed on them, and names the precondition that
+makes the proof hold. These hints do not change the verdict.
+
+## Test corpus
+
+The corpus is the specification in executable form. How a case is written
+(`// expect:`, `// rules:`, trust and contract files per case) is described
+in [corpus/README.md](../corpus/README.md).

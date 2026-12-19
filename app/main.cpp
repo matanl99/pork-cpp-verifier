@@ -557,8 +557,8 @@ int main(int argc, const char** argv) {
     options.timeoutSeconds = proverTimeout;
     options.keepDir = keepC;
     options.memoryLimitMB = silverMemory;
-    // cadical om den finns: på flyttalstunga program varierar minisats tid
-    // kraftigt med formelns form (docs/reference.sv.md, "Lösare").
+    // cadical when installed: on programs heavy in floating point, minisat's
+    // time varies widely with the form of the formula.
     std::string solver = silverSolver;
     if (solver.empty()) {
       solver = llvm::sys::findProgramByName("cadical") ? "cadical" : "minisat";

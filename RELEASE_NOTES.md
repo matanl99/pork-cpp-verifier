@@ -3,6 +3,17 @@
 The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 [`spec/`](spec/).
 
+## Unreleased
+
+### Documentation
+
+- **A reference in English**, [docs/reference.md](docs/reference.md):
+  the output and exit status, every annotation (also `PORK_TRUSTED`,
+  `assert` and interface contracts), the trust file format, and the Silver
+  options for provers, limits, the cache and findings. It replaces the
+  Swedish `docs/reference.sv.md`, whose measurements were from earlier
+  versions.
+
 ## 0.14.0
 
 Changes since 0.13.0.

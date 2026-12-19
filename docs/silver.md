@@ -126,8 +126,7 @@ som har vuxit.
 Lokala referenser till element (även `*o` i en optional) blir pekare. Stones lånregler
 garanterar att vektorn inte ändras medan referensen lever, så pekaren är giltig.
 
-`std::string` översätts som en `std::vector<char>` med samma gräns (se
-[den svenska referensen](reference.sv.md#stdstring)), och `std::variant` beskrivs [nedan](#stdvariant-get_if-och-lambdor).
+`std::string` översätts som en `std::vector<char>` med samma gräns, och `std::variant` beskrivs [nedan](#stdvariant-get_if-och-lambdor).
 Av standardbibliotekets typer översätts bara `std::optional`, `std::vector`, `std::string`,
 `std::variant`, `std::span<const T>`, `std::string_view` ([nedan](#stdstring_view-slv-45)) och `std::array`
 ([nedan](#ägda-arrayer-slv-44)). Andra
@@ -225,8 +224,8 @@ i C), `find`, `starts_with`, `compare`, `data()`, och jämförelser mellan `std:
 (`adapters/esbmc/EsbmcProver`). Adaptern får samma C-program och kontrakt som CBMC. En liten
 header mappar `__CPROVER_assert`/`assume`/`isnan`/`isinf` till ESBMC:s motsvarigheter, och en
 funktion utan kropp räknas alltid som ett fel (`no contract for ...`), som hos CBMC.
-Standardlösaren är bitwuzla. Korpusen körs med båda bevisarna. Mätningar och detaljer står i
-[den svenska referensen](reference.sv.md#bevisare---silver-proveresbmc). ESBMC:s C++-frontend används dessutom i ekvivalensprototypen
+Standardlösaren är bitwuzla. Korpusen körs med båda bevisarna. Flaggorna står i
+[referensen](reference.md#provers-and-solvers). ESBMC:s C++-frontend används dessutom i ekvivalensprototypen
 ([equivalence.md](equivalence.md)).
 
 ## Eva, slumpkörning och nivåer (SLV-87, SLV-88, SLV-89)

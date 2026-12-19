@@ -12,8 +12,7 @@ For the order of work when writing new code, start with
 [the quick start](quick_start.md). This page lists what has worked on real
 code, most effective first. The
 advice comes from making the loops in the simulation core of a rugby game
-provable (an unpublished project, see
-[Mätning mot riktig kod](reference.sv.md#mätning-mot-riktig-kod-rugby-srccorecpp)):
+provable (an unpublished project):
 the game moves its players and the ball forward one tick at a time.
 
 The measurements on this page are made on a small example written in the same
