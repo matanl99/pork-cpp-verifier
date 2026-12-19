@@ -5115,3 +5115,12 @@ rejected (`changes 's' while 'v' borrows 's[*]'`), and so is a view that
 outlives the stream (`returns a loan of 's[*]'`); a change after the view's
 last use is allowed. The other overloads and members stay rejected.
 Silver does not translate str(s) or view() yet.
+
+STN-231  clear() on a local stream  [allows]
+On a local stream of STN-170 or STN-171 (std::ofstream, std::ifstream,
+std::ostringstream, std::istringstream, and as before std::fstream and
+std::stringstream), `clear()` and `clear(state)` are allowed as a change of
+the stream, only as a whole expression statement: they set its state flags
+([iostate.flags]) and nothing else, not the position a read continues from.
+Silver follows the flags of a string stream under SLV-176 (`clear()` there,
+a state argument keeps SLV-155); elsewhere the flags are unknown (SLV-155).

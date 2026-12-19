@@ -740,6 +740,8 @@ std::optional<bool> Checker::streamMember(const CXXMethodDecl& md, const std::st
   // följs av streamDirections).
   bool both = kind == "std::fstream" || kind == "std::stringstream" || kind == "std::iostream&";
   if (both && (n == "seekg" || n == "seekp" || n == "clear")) return true;
+  // STN-231: clear() sets the state flags of any local stream ([iostate.flags]).
+  if (n == "clear") return true;
   bool string = kind == "std::ostringstream" || kind == "std::stringstream";
   if (string && n == "str" && md.getNumParams() == 0) return false;
   // STN-230: str(value) replaces the buffer of a string stream (it changes

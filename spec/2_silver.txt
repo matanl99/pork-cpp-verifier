@@ -2440,8 +2440,9 @@ std::cin (SLV-152), also in a loop proved by induction (SLV-154).
 good(), fail(), bad(), eof(), `!s`, `s` as a condition and is_open() on
 any of these streams, std::cout, std::cerr, std::clog and a
 `std::ostream&` parameter included, are unknown: the model follows no state
-flags, and whether a file opens is outside the program. close(), flush()
-and put(c) evaluate their stream and c, and change nothing the model reads.
+flags, and whether a file opens is outside the program. close(), flush(),
+put(c) and clear(state) (STN-231) evaluate their stream and argument, and
+change nothing the model reads.
 Under SLV-176 a local string stream is followed instead. Otherwise,
 str() of a local std::ostringstream is an unknown valid string within the
 model's sizes ([ostringstream.members]: a copy of what was written, which

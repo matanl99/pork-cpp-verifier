@@ -296,8 +296,25 @@ std::optional<Text> Translator::streamMemberCall(const Expr* e) {
   if (mc == nullptr || mc->getMethodDecl() == nullptr || !sm_.isInSystemHeader(mc->getMethodDecl()->getLocation()))
     return std::nullopt;
   std::string m = mc->getMethodDecl()->getNameAsString();
-  if (m != "close" && m != "flush" && m != "put" && m != "str") return std::nullopt;
+  if (m != "close" && m != "flush" && m != "put" && m != "str" && m != "clear") return std::nullopt;
   const Expr* object = mc->getImplicitObjectArgument()->IgnoreParenImpCasts();
+  // STN-231: clear(state) on a stream whose flags the model does not
+  // follow evaluates its argument and changes nothing the model reads.
+  if (m == "clear" && (!localInStream(object).empty() || !localStream(object).empty())) {
+    std::string args;
+    for (const Expr* a : mc->arguments()) {
+      if (isa<CXXDefaultArgExpr>(a)) continue;
+      TRY(x, expr(a));
+      args += discarded(a, x) + ", ";
+    }
+    if (!localInStream(object).empty()) {
+      TRY(sp, inputStreamPointer(object));
+      return Text("(" + args + "(void)" + sp + ")");
+    }
+    TRY(sp, streamPointer(object));
+    return Text("(" + args + "(void)" + sp + ")");
+  }
+  if (m == "clear") return std::nullopt;
   if (m == "close" && !localInStream(object).empty()) {
     TRY(sp, inputStreamPointer(object));
     return Text(sp);

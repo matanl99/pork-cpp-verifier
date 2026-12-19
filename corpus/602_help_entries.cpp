@@ -206,7 +206,7 @@ int sum_two(const int* b) { return sum_walk(b, b); }
 
 // help: HLP-BINARY-1
 // rules: STN-171
-// expect: not-stone: calls 'read' on input stream 'in' (STN-171: only >>, std::getline, close, is_open and the state queries) [HLP-BINARY-1]
+// expect: not-stone: calls 'read' on input stream 'in' (STN-171: only >>, std::getline, close, is_open, clear and the state queries) [HLP-BINARY-1]
 long binary_read(const std::string& name) {
   std::ifstream in(name, std::ios::binary);
   std::vector<char> bytes(64);
