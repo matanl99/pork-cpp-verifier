@@ -5276,6 +5276,21 @@ Silver (SLV-173) do not follow such a parameter yet: the function is not
 Bronze and not Silver, and neither is a caller in Silver (`'op' of 'apply'
 is a function pointer parameter whose targets are not known`).
 
+STN-235  std::string::resize_and_overwrite  [allows]
+s.resize_and_overwrite(n, op) ([string.capacity]) calls op(p, n) with p the
+start of the string's buffer and has the precondition that op does not
+throw and modifies neither p nor n. The call shall be allowed when op is a
+lambda written in the call whose body has no throw and no new-expression,
+calls only functions that do not throw (noexcept; Stone counts any other
+call, also of std, as one that may throw, STN-175), constructs only with
+trivial or noexcept constructors, and assigns neither of its parameters;
+otherwise it is rejected with a reason that names [string.capacity]. In
+the body, p[k] with a constant k >= 0 on the first parameter is read and
+written like *(p + k) (a variable index stays rejected, STN-39). That k is
+inside [p, p + n] and that op's result is at most n are Silver's
+questions; Silver does not translate the call yet. A lambda that captures
+s by reference is an alias of the string the call changes (STN-62).
+
 STN-236  The object behind a std::shared_ptr as one place  [allows]
 Every copy of a std::shared_ptr<T> (STN-88) reaches the same object, and the
 loan model cannot tell which copies those are. It shall therefore treat the

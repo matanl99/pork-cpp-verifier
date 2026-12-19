@@ -470,6 +470,8 @@ class Checker {
   bool cStringSource(const Expr* e, TextOrigin origin = TextOrigin::CString, int depth = 0) const;
   bool stringCharRead(const ArraySubscriptExpr& a) const;
   bool cStringDecay(const CastExpr& c) const;
+  bool overwriteBufferAt(const ArraySubscriptExpr& a) const;
+  Reason overwriteOperation(const CallParts& c);
   static bool outputTimePoint(const clang::ClassTemplateSpecializationDecl& spec, bool& precondition);
   static bool isFlatMapIterator(const CXXRecordDecl* rd);
   static const CXXOperatorCallExpr* flatMapElementAccess(const MemberExpr& m);

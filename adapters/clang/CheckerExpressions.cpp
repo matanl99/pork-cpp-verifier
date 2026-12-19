@@ -816,6 +816,10 @@ Reason Checker::expr(const Expr* e) {
   // STN-187: argv[k] after main's guard on argc, handed to a std function
   // that copies the text (argvReadsOf).
   if (argvRead(e)) return std::nullopt;
+  // [string.capacity] resize_and_overwrite: p[k] with a constant k on the
+  // buffer the string gives its operation, like *(p + k).
+  if (const auto* a = dyn_cast<ArraySubscriptExpr>(e); a != nullptr && overwriteBufferAt(*a))
+    return expr(a->getBase());
   // p[i] through a pointer says so: the help entry for it (std::span) is
   // not the one for an array with static storage (STN-22).
   if (const auto* a = dyn_cast<ArraySubscriptExpr>(e);
@@ -1900,6 +1904,45 @@ Reason Checker::narrowStdContract(const FunctionDecl& callee) {
       return "calls '" + shown + "' (std::hash is trusted for scalars and strings only)";
   }
   return std::nullopt;
+}
+
+// [string.capacity]: s.resize_and_overwrite(n, op) calls op(p, n) with p
+// the start of the string's buffer, [p, p + n] valid. p[k] with a constant
+// k >= 0 on op's first parameter, when op is a lambda written right in the
+// call, is read and written like *(p + k); whether k is inside is Silver's
+// question, as for *p.
+bool Checker::overwriteBufferAt(const ArraySubscriptExpr& a) const {
+  using namespace clang;
+  Expr::EvalResult r;
+  const Expr* idx = a.getIdx()->IgnoreParenImpCasts();
+  if (idx->isValueDependent() || !idx->EvaluateAsInt(r, types_.context()) || r.Val.getInt().isNegative()) return false;
+  const auto* dr = dyn_cast<DeclRefExpr>(a.getBase()->IgnoreParenImpCasts());
+  const auto* p = dr != nullptr ? dyn_cast<ParmVarDecl>(dr->getDecl()) : nullptr;
+  const auto* op = p != nullptr ? dyn_cast<CXXMethodDecl>(p->getDeclContext()) : nullptr;
+  if (op == nullptr || !op->getParent()->isLambda() || op->getNumParams() != 2 || op->getParamDecl(0) != p ||
+      !p->getType()->isPointerType())
+    return false;
+  ParentMapContext& pm = const_cast<ASTContext&>(types_.context()).getParentMapContext();
+  const LambdaExpr* lambda = nullptr;
+  for (const DynTypedNode& n : pm.getParents(*op->getParent()))
+    if (const auto* le = n.get<LambdaExpr>()) lambda = le;
+  if (lambda == nullptr) return false;
+  DynTypedNode at = DynTypedNode::create(*lambda);
+  for (int depth = 0; depth < 4; ++depth) {
+    DynTypedNodeList ps = pm.getParents(at);
+    if (ps.size() != 1) return false;
+    if (const auto* mc = ps[0].get<CXXMemberCallExpr>()) {
+      const CXXMethodDecl* md = mc->getMethodDecl();
+      return md != nullptr && md->getIdentifier() != nullptr && md->getName() == "resize_and_overwrite" &&
+             md->getParent()->isInStdNamespace() && md->getParent()->getName() == "basic_string" &&
+             mc->getNumArgs() == 2 && mc->getArg(1)->IgnoreImplicit() == lambda;
+    }
+    if (ps[0].get<MaterializeTemporaryExpr>() == nullptr && ps[0].get<ImplicitCastExpr>() == nullptr &&
+        ps[0].get<CXXBindTemporaryExpr>() == nullptr && ps[0].get<CXXConstructExpr>() == nullptr)
+      return false;
+    at = ps[0];
+  }
+  return false;
 }
 
 }  // namespace pork::localcheck

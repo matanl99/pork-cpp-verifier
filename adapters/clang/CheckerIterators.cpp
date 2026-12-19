@@ -1134,7 +1134,50 @@ bool Checker::discardedCall(const Expr* call) const {
   }
 }
 
+// [string.capacity]: s.resize_and_overwrite(n, op) has the precondition
+// that op does not throw and does not modify p or count. Stone sees that
+// when op is a lambda written in the call whose body has no throw, calls
+// only functions that do not throw (noexcept), and writes neither of its
+// parameters. That op's result r is at most n is Silver's question.
+Reason Checker::overwriteOperation(const CallParts& c) {
+  const auto* md = dyn_cast_or_null<CXXMethodDecl>(c.callee);
+  if (md == nullptr || md->getIdentifier() == nullptr || md->getName() != "resize_and_overwrite" ||
+      !md->getParent()->isInStdNamespace() || md->getParent()->getName() != "basic_string" || c.args.size() != 2)
+    return std::nullopt;
+  const std::string rule = " ([string.capacity]: op shall not throw or modify its parameters)";
+  const auto* le = dyn_cast<LambdaExpr>(c.args[1]->IgnoreImplicit());
+  if (le == nullptr) return "the operation of resize_and_overwrite is not a lambda written in the call" + rule;
+  const CXXMethodDecl* op = le->getCallOperator();
+  std::optional<std::string> why;
+  std::function<void(const Stmt*)> walk = [&](const Stmt* st) {
+    if (st == nullptr || why) return;
+    if (isa<CXXThrowExpr>(st)) why = "throws";
+    if (isa<CXXNewExpr>(st)) why = "allocates with new";
+    auto nothrow = [](const FunctionDecl* f) {
+      const auto* t = f != nullptr ? f->getType()->getAs<FunctionProtoType>() : nullptr;
+      return t != nullptr && t->isNothrow();
+    };
+    if (const auto* call = dyn_cast<CallExpr>(st); call != nullptr && !nothrow(call->getDirectCallee()))
+      why = "calls a function that may throw";
+    if (const auto* ce = dyn_cast<CXXConstructExpr>(st); ce != nullptr && !ce->getConstructor()->isTrivial() &&
+                                                         !nothrow(ce->getConstructor()))
+      why = "constructs an object whose constructor may throw";
+    const Expr* target = nullptr;
+    if (const auto* b = dyn_cast<BinaryOperator>(st); b != nullptr && b->isAssignmentOp()) target = b->getLHS();
+    if (const auto* u = dyn_cast<UnaryOperator>(st); u != nullptr && u->isIncrementDecrementOp()) target = u->getSubExpr();
+    if (const auto* d = target != nullptr ? dyn_cast<DeclRefExpr>(target->IgnoreParenImpCasts()) : nullptr)
+      if (const auto* p = dyn_cast<ParmVarDecl>(d->getDecl()); p != nullptr && p->getDeclContext() == op)
+        why = "modifies its parameter '" + p->getNameAsString() + "'";
+    if (isa<LambdaExpr>(st)) return;
+    for (const Stmt* k : st->children()) walk(k);
+  };
+  walk(op->getBody());
+  if (why) return "the operation of resize_and_overwrite " + *why + rule;
+  return std::nullopt;
+}
+
 Reason Checker::lambdaArguments(const CallParts& c, std::vector<Use>& captured) {
+  if (auto r = overwriteOperation(c)) return r;
   // STN-218: a lambda with an explicit object parameter gets itself as the
   // first argument of its call operator: the call, not a lambda handed on.
   const auto* selfCall = dyn_cast_or_null<CXXMethodDecl>(c.callee);
