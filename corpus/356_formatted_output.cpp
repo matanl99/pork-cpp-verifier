@@ -82,6 +82,15 @@ std::string dangling(std::vector<std::string>& v) {
   return std::format("{}", r);
 }
 
+// The same object twice: the arguments are only read (summaries/std.txt).
+// rules: STN-170, STN-62
+// expect: stone: assuming std::format
+std::string twice(int n) { return std::format("{}-{}", n, n); }
+
+// rules: STN-170, STN-62
+// expect: stone: assuming output std::println
+void name_twice(const Person& p) { std::println("{} {}", p.name, p.name); }
+
 #ifdef PORK_RUN
 #include <pork/run.hpp>
 PORK_RUN_CASES(
@@ -90,5 +99,7 @@ PORK_RUN_CASES(
     {"warn", [] { warn("w"); return 0; }},
     {"scalars", [] { scalars(1.5, 'c', true, 7u); return 0; }},
     {"caller", [] { return caller(Person{"Ada", 36}) == 14 ? 0 : 1; }},
+    {"twice", [] { return twice(4) == "4-4" ? 0 : 1; }},
+    {"name_twice", [] { name_twice(Person{"Ada", 36}); return 0; }},
     {"dangling", [] { std::vector<std::string> v{"a string that is long enough to live on the heap"}; return dangling(v).empty() ? 1 : 0; }})
 #endif

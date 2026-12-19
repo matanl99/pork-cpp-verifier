@@ -292,6 +292,11 @@ free make_unique make_unique_for_overwrite : default resultNonEmpty
 # new T(args...), never empty (STN-88).
 free make_shared : default resultNonEmpty
 free swap : default swaps
+# STN-170, [format.functions], [print.fun]: format, print and println take
+# their arguments as Args&& but only format them; the values STN-170 allows
+# (scalars, strings, literals) are formatted by std's own formatters, which
+# read them. The same object twice (std::format("{} {}", x, x)) is fine.
+free format print println : reads
 # [utility.exchange]: exchange(obj, new_val) moves new_val into obj and gives
 # obj's old value. The result is what obj held, not new_val; obj gets what
 # new_val holds, as in an assignment (STN-141).
