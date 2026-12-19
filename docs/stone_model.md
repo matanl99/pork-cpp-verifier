@@ -388,8 +388,8 @@ Tried on unsafe variants of six loan idioms
 | `find` iterator after `clear()` | finds | rejects |
 | element reference after `push_back` | finds | rejects |
 | `set::insert` during iteration | silent (not undefined) | rejects (G3) |
-| element reference, then `grow(v)` (own function that calls `push_back`) | **misses** | rejects |
-| element reference, then `b.add(2)` (method that calls `push_back`) | **misses** | rejects |
+| element reference, then `grow(v)` (own function that calls `push_back`) | misses | rejects |
+| element reference, then `b.add(2)` (method that calls `push_back`) | misses | rejects |
 | element reference, then `push_back` through a local alias | finds | rejects |
 
 Clang assumes that unknown calls invalidate nothing, so its analysis alone
