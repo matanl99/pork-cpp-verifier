@@ -10,6 +10,7 @@
 //
 // Exit: 0 ok, 1 pork::stone-krav brutet, 2 analysen kunde inte köras.
 
+#include <csignal>
 #include "Analyse.hpp"
 #include "CachingProver.hpp"
 #include "CbmcProver.hpp"
@@ -367,6 +368,12 @@ int run(int argc, const char** argv);
 // a closed pipe), also when that shows only at the flush, the analysis is
 // not reported, which is an error (exit 2), whatever its verdicts.
 int main(int argc, const char** argv) {
+  // A closed pipe on standard output is a write error like a full disk:
+  // without this, the first write ends pork by SIGPIPE, with no message
+  // and no exit status of its own. A handler that does nothing, not
+  // SIG_IGN: a caught signal is default again in the provers pork starts,
+  // an ignored one would stay ignored there.
+  std::signal(SIGPIPE, [](int) {});
   int rc = run(argc, argv);
   std::cout.flush();
   if (!std::cout) {
