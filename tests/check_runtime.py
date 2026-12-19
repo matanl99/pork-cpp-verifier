@@ -63,7 +63,10 @@ MODES = {
     "asan": ["-O0", "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-D_GLIBCXX_DEBUG",
              "-D_GLIBCXX_ASSERTIONS"],
     "msan": ["-O0", "-fsanitize=memory", "-fsanitize-memory-track-origins"],  # -O1 gör grenar till val
-    "tsan": ["-O1", "-fsanitize=thread"],
+    # -O0: with -O1 the compiler may keep a value read through a pointer in
+    # a register instead of reading it again, and a race through a shared
+    # object shows no access for TSan to report.
+    "tsan": ["-O0", "-fsanitize=thread"],
 }
 TSAN_RUNS = 3
 # TSan needs a fixed memory layout: with many random bits of mmap
