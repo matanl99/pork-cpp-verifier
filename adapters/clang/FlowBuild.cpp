@@ -2157,6 +2157,14 @@ class Builder {
           fc.refs.push_back(*p);
           continue;
         }
+        // STN-191: a position in an array of the function (`s.copy(a, 2)`,
+        // `std::fill(a, a + 4, c)`): it can write the array's elements and
+        // nothing else.
+        if (auto p = fc.library ? elementsOfArray(args[i]) : std::nullopt) {
+          fc.args.push_back(eval(args[i]));
+          fc.refs.push_back(*p);
+          continue;
+        }
         fail(pork::stdFunctionClass(t.getNonReferenceType()->getAsCXXRecordDecl()) != nullptr
                  ? "call of '" + fc.name + "' with a std::function argument, whose target is not followed there (BRZ-10)"
                  : "call of '" + fc.name + "' can write through an iterator, pointer or view argument");
@@ -2343,6 +2351,24 @@ class Builder {
     const CXXRecordDecl* rd = t.getNonReferenceType()->getAsCXXRecordDecl();
     return rd != nullptr && rd->isInStdNamespace() && rd->getName() == "basic_string_view" &&
            (!t->isReferenceType() || t.getNonReferenceType().isConstQualified());
+  }
+
+  // `a`, `a + k` or `std::begin(a)` as a pointer, where a is an array with
+  // a known place (a local, a field of one, a field of *this): the place
+  // a[*]. Otherwise nullopt.
+  std::optional<std::string> elementsOfArray(const Expr* e) {
+    e = e->IgnoreParens();
+    while (const auto* b = dyn_cast<BinaryOperator>(e)) {
+      if (!b->isAdditiveOp()) return std::nullopt;
+      e = (b->getLHS()->getType()->isPointerType() ? b->getLHS() : b->getRHS())->IgnoreParens();
+    }
+    const auto* c = dyn_cast<ImplicitCastExpr>(e);
+    if (c == nullptr || c->getCastKind() != CK_ArrayToPointerDecay ||
+        !isa<ConstantArrayType>(c->getSubExpr()->getType()->getAsArrayTypeUnsafe()))
+      return std::nullopt;
+    auto p = place(c->getSubExpr());
+    if (!p) return std::nullopt;
+    return *p + "[*]";
   }
 
   // `x.begin()` or `x.end()` (also cbegin, cend) where x is a local or a

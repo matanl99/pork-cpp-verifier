@@ -852,11 +852,21 @@ within [0, N]:
     next to each other, positions i <= j of the same array, and no other
     pointer argument (`std::sort(a, a + 4)`, `std::fill(a + 1, std::end(a) - 1,
     0)`; not `std::copy(a, a + 4, b)`, whose output Stone cannot bound);
+  - the destination of copy() of a std::basic_string or std::basic_string_view
+    (`s.copy(a + i, k, pos)`, [string.copy], [string.view.ops]) with a
+    constant count k and i + k <= N: it writes at most k characters and adds
+    no terminator. The destination shall not reach the characters copied
+    (traits::copy, [char.traits.require]): `v.copy(s.data(), 2)` with v a
+    view of s is rejected, `the destination of the call to '...' may point
+    into the characters it copies`;
   - the loop `for (T* p = s; p != e; ++p)` (or `p++`, `e != p`) where s and e
     are positions i <= j of the same array, T is the element type (const
     added at most: a pointer to a base steps by the base's size,
     [expr.add]/6), and the body uses p only as `*p` or `p->m`.
-The pointer borrows the array, as indexing does (STN-62). Any other decay,
+The pointer borrows the array, as indexing does (STN-62). Given to a std
+function (a range or copy's destination), it writes the array's elements
+and nothing else: the flow writes them with values from all arguments, a
+weak write that leaves the others as they were (BRZ-2). Any other decay,
 step or position stays rejected (STN-39), and the reason names these forms
 when it starts at an array: a constant out of range, a variable offset, two
 arrays in one range or loop, a reversed range, a step in the body, a pointer

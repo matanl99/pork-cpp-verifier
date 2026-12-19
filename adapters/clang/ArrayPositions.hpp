@@ -297,8 +297,12 @@ class Finder : public DynamicRecursiveASTVisitor {
   }
   bool VisitCallExpr(CallExpr* call) override {
     const FunctionDecl* f = call->getDirectCallee();
-    if (f == nullptr || !f->isInStdNamespace() || !ctx_.getSourceManager().isInSystemHeader(f->getLocation()))
+    if (f == nullptr || !ctx_.getSourceManager().isInSystemHeader(f->getLocation())) return true;
+    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(call)) {
+      stringCopy(*mc);
       return true;
+    }
+    if (!f->isInStdNamespace()) return true;
     std::vector<unsigned> pointers;
     for (unsigned i = 0; i < call->getNumArgs(); ++i)
       if (call->getArg(i)->getType()->isPointerType()) pointers.push_back(i);
@@ -322,6 +326,27 @@ class Finder : public DynamicRecursiveASTVisitor {
   }
 
  private:
+  // `s.copy(a, k)` and `s.copy(a, k, pos)` of a std::basic_string or
+  // std::basic_string_view ([string.copy], [string.view.ops]): it writes at
+  // most k characters from a position of an array, so a constant k with
+  // the position plus k at most N stays inside.
+  void stringCopy(const CXXMemberCallExpr& mc) {
+    const CXXMethodDecl* md = mc.getMethodDecl();
+    const CXXRecordDecl* rd = md != nullptr ? md->getParent() : nullptr;
+    if (rd == nullptr || !rd->isInStdNamespace() || md->getIdentifier() == nullptr || md->getName() != "copy" ||
+        rd->getIdentifier() == nullptr ||
+        (rd->getName() != "basic_string" && rd->getName() != "basic_string_view") || mc.getNumArgs() < 2)
+      return;
+    auto p = position(mc.getArg(0), ctx_);
+    if (!p || p->sized || p->element.getCanonicalType() != md->getParamDecl(0)->getType()->getPointeeType().getCanonicalType())
+      return;
+    Expr::EvalResult r;
+    const Expr* count = mc.getArg(1);
+    if (count->isValueDependent() || !count->EvaluateAsInt(r, ctx_) || r.Val.getInt().isNegative()) return;
+    if (r.Val.getInt().getActiveBits() > 63 || p->at + r.Val.getInt().getZExtValue() > p->n) return;
+    commit(*p);
+  }
+
   void readThrough(const Expr* e) {
     auto p = position(e, ctx_);
     if (p && !p->sized && p->at < p->n) commit(*p);

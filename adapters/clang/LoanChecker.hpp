@@ -324,6 +324,7 @@ class LoanChecker {
   std::optional<std::pair<std::string, std::string>> differentObjects(const std::vector<PlaceRef>& a,
                                                                        const std::vector<PlaceRef>& b);
   bool freeStdFunction(const FunctionDecl* fd) const;
+  static bool stringCopy(const FunctionDecl& fd);
   static bool inInterval(const LoanRule& rule, std::size_t a, std::size_t b, std::size_t firstArg);
   static bool bothInput(const LoanRule& rule, std::size_t a, std::size_t b, std::size_t firstArg);
   bool samePosition(const LoanRule& rule, std::size_t a, std::size_t b, std::size_t firstArg,

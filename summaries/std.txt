@@ -13,6 +13,13 @@
 pointer operator* operator-> operator[] : access
 pointer operator++ operator-- operator+= operator-= operator= : self
 pointer operator== operator!= operator< operator> operator<= operator>= operator<=> : reads
+# [string.view.ops], [string.copy]: copy(s, n, pos) is const but writes up
+# to n characters through s, by traits::copy, which requires that s does
+# not point into the characters it copies ([char.traits.require]): the
+# cautious default, not <const>, so a destination the view or string
+# reaches is an alias.
+pointer std::basic_string_view::copy : default
+owner std::basic_string::copy : default
 pointer <const> : reads
 # [refwrap.access], [refwrap.invoke]: get(), operator T&() and operator() are
 # const but give (or call) the whole wrapped object, which the caller can then

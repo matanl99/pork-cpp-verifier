@@ -95,6 +95,14 @@ std::optional<std::pair<std::string, std::string>> LoanChecker::differentObjects
 
 // En fri funktion (eller statisk) i en systemheader, eller en niebloid i
 // std::ranges: std::sort, std::copy, std::ranges::sort.
+// copy() of a std::basic_string or std::basic_string_view.
+bool LoanChecker::stringCopy(const FunctionDecl& fd) {
+  const auto* md = dyn_cast<CXXMethodDecl>(&fd);
+  const CXXRecordDecl* rd = md != nullptr ? md->getParent() : nullptr;
+  return rd != nullptr && rd->isInStdNamespace() && rd->getIdentifier() != nullptr && md->getIdentifier() != nullptr &&
+         md->getName() == "copy" && (rd->getName() == "basic_string" || rd->getName() == "basic_string_view");
+}
+
 bool LoanChecker::freeStdFunction(const FunctionDecl* fd) const {
   if (fd == nullptr || !sm_.isInSystemHeader(fd->getLocation()) || !inStd(*fd)) return false;
   if (!niebloid(*fd).empty()) return true;
@@ -661,6 +669,19 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
             return fail(call, "operand '" + text(a.place) + "' of the call to '" + calleeName(fd) +
                                   "' may be changed by the call through another owner ('" + text(w) + "', STN-236)");
     }
+  // [string.copy], [string.view.ops]: s.copy(d, n, pos) writes through d
+  // by traits::copy, whose source and destination shall not overlap
+  // ([char.traits.require]). The member is const, so the checks below see
+  // only reads of s: d shall not reach what s reaches.
+  if (fd != nullptr && firstArg == 1 && ops.size() > 1 && stringCopy(*fd))
+    for (const Reach& a : refs)
+      for (const Reach& b : refs)
+        if (a.operand == 0 && b.operand == 1)
+          for (const PlaceRef& x : a.places)
+            for (const PlaceRef& y : b.places)
+              if (mayOverlap(x.place, y.place, false))
+                return fail(call, "the destination of the call to '" + calleeName(fd) +
+                                      "' may point into the characters it copies ('" + text(y.place) + "')");
   // G3: två operander som kan nå samma objekt, där en skrivs. Två
   // lånebärande värden får överlappa (ett iteratorpar är ett intervall).
   for (std::size_t i = 0; i < refs.size(); ++i)
