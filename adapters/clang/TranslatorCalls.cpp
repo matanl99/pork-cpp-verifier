@@ -8,7 +8,14 @@ using namespace clang;
 namespace pork::ctranslate {
 
 Text Translator::member(const MemberExpr& m) {
-  if (const auto* vd = dyn_cast<VarDecl>(m.getMemberDecl())) return constantVar(*vd);
+  if (const auto* vd = dyn_cast<VarDecl>(m.getMemberDecl())) {
+    if (std::optional<Text> object = evaluatedObject(m)) {
+      if (!*object) return *object;
+      TRY(v, constantVar(*vd));
+      return "((void)(" + **object + "), " + v + ")";
+    }
+    return constantVar(*vd);
+  }
   if (toCharsResult(m.getBase()->getType()) && m.getMemberDecl()->getName() != "ec")
     return fail("std::to_chars_result::ptr outside std::string(b.data(), ptr) of the array it wrote");
   if (fromCharsResult(m.getBase()->getType())) {

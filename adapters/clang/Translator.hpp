@@ -741,6 +741,7 @@ class Translator {
   Text floatLiteral(const llvm::APFloat& v, QualType t);
   Text constant(const APValue& v, QualType t);
   std::string varName(const VarDecl& vd, unsigned index = 0);
+  std::optional<Text> evaluatedObject(const MemberExpr& m);
   // varName: the locals of each function (the outermost one, for a lambda
   // within it) that hide a parameter or an enclosing local, with their C name.
   std::map<const FunctionDecl*, std::map<const VarDecl*, std::string>> hidingLocals_;

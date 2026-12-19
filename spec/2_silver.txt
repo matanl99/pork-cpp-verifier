@@ -36,7 +36,8 @@ parameter and a lambda call there passes the variable it captured.
 Where a plain char is unsigned (`-funsigned-char`, Arm) no function is
 translated (`cannot translate to C: plain char is unsigned for this
 target`): the C programs and their models of the standard library take it
-to be signed.
+to be signed. The object expression of a static member (`S{10 / x}.n`,
+`make().f()`) is evaluated, as in C++.
 
 SLV-3  Only a successful proof counts  [test: Silver.ProverErrorKeepsStone]
 A function shall be Silver only if the prover reports success for every

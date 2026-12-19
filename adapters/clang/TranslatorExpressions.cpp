@@ -175,6 +175,15 @@ void Translator::findHidingLocals(const FunctionDecl& fd, std::map<const VarDecl
   w.walk(fd.getBody());
 }
 
+// The object of a static member (`S{10 / x}.n`, `make().f()`) is evaluated
+// although the member does not use it ([expr.ref]): its translation, or
+// nothing when it is a variable or `this`.
+std::optional<Text> Translator::evaluatedObject(const MemberExpr& m) {
+  const Expr* b = m.getBase()->IgnoreParenImpCasts();
+  if (isa<DeclRefExpr, CXXThisExpr>(b)) return std::nullopt;
+  return expr(m.getBase());
+}
+
 std::string Translator::varName(const VarDecl& vd, unsigned index) {
   std::string n = vd.getNameAsString();
   if (n.empty()) n = "pork_p" + std::to_string(index);
@@ -481,7 +490,18 @@ Text Translator::unmarkedExpr(const Expr* e) {
     TRY(b, branch(c->getFalseExpr()));
     return "(" + k + " ? " + a + " : " + b + ")";
   }
-  if (isa<CallExpr>(e)) return call(*llvm::cast<CallExpr>(e));
+  if (const auto* ce = dyn_cast<CallExpr>(e)) {
+    // A static member function called through an object (`S{10 / x}.f()`):
+    // the object expression is evaluated first, then the call.
+    if (const auto* me = dyn_cast<MemberExpr>(ce->getCallee()->IgnoreParenImpCasts()))
+      if (const auto* md = dyn_cast<CXXMethodDecl>(me->getMemberDecl()); md != nullptr && md->isStatic())
+        if (std::optional<Text> object = evaluatedObject(*me)) {
+          if (!*object) return *object;
+          TRY(r, call(*ce));
+          return "({ (void)(" + **object + "); " + r + "; })";
+        }
+    return call(*ce);
+  }
   // STN-29: an ordinary string literal is an array of its characters and the
   // terminator ([lex.string]): the array's struct, in a compound literal.
   if (const auto* lit = dyn_cast<StringLiteral>(e); lit != nullptr && lit->isOrdinary()) return literalArray(*lit);
