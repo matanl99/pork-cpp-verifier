@@ -3,6 +3,8 @@
 // rules of LocalCheck and by the facts it gathers for other functions.
 #pragma once
 
+#include <set>
+
 #include "FunctionPointer.hpp"
 #include "LocalCheck.hpp"
 #include "Lookup.hpp"
@@ -217,24 +219,33 @@ class TypeRules {
   // STN-190: a type whose value may borrow (a pointer, a reference, a type
   // marked [[gsl::Pointer]] such as std::span or an iterator), also inside a
   // template argument or a field: the task would share what it borrows.
+  // A record already being looked at further up adds nothing on a second
+  // visit (its fields and bases are looked at there): a class that names
+  // itself through a CRTP base (`struct S : Printable<S>`) is not cut off
+  // at the depth limit, which counts as borrowing.
   bool borrows(QualType t, int depth = 0) {
+    std::set<const CXXRecordDecl*> open;
+    return borrows(t, depth, open);
+  }
+  bool borrows(QualType t, int depth, std::set<const CXXRecordDecl*>& open) {
     t = t.getCanonicalType();
     if (depth > 8 || t->isPointerType() || t->isReferenceType() || t->isMemberPointerType()) return true;
-    if (const auto* a = t->getAsArrayTypeUnsafe()) return borrows(a->getElementType(), depth + 1);
+    if (const auto* a = t->getAsArrayTypeUnsafe()) return borrows(a->getElementType(), depth + 1, open);
     const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
     if (rd == nullptr || !rd->hasDefinition()) return false;
     rd = rd->getDefinition();
     if (isGslPointerRecord(*rd)) return true;
+    if (!open.insert(rd).second) return false;
+    bool out = false;
     if (const auto* s = dyn_cast<ClassTemplateSpecializationDecl>(rd))
       for (QualType a : typeArguments(*s))  // a pack too: std::tuple<long*>
-        if (borrows(a, depth + 1)) return true;
-    if (!rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation())) {
-      for (const FieldDecl* f : rd->fields())
-        if (borrows(f->getType(), depth + 1)) return true;
-      for (const CXXBaseSpecifier& b : rd->bases())
-        if (borrows(b.getType(), depth + 1)) return true;
+        out = out || borrows(a, depth + 1, open);
+    if (!out && !rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation())) {
+      for (const FieldDecl* f : rd->fields()) out = out || borrows(f->getType(), depth + 1, open);
+      for (const CXXBaseSpecifier& b : rd->bases()) out = out || borrows(b.getType(), depth + 1, open);
     }
-    return false;
+    open.erase(rd);
+    return out;
   }
   static bool isFutureType(QualType t) { return isFutureRecord(t.getCanonicalType()->getAsCXXRecordDecl()); }
   // STN-211: std::stop_token, which a std::jthread hands its function.
