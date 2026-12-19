@@ -703,6 +703,12 @@ class Checker {
     // `unknown` when that is not a variable (`id(a)`): it may be any array.
     const ValueDecl* root = nullptr;
     bool unknown = false;
+    // `s.first(k)` ([0, k)) or `s.subspan(k)` ([k, n)) with k a variable
+    // that the guard keeps in [0, bound]: lo and hi then hold the widest
+    // part, [0, bound) or [0, n), for the comparison with constant parts.
+    const VarDecl* cut = nullptr;
+    bool cutIsHi = false;
+    unsigned long long bound = 0;
   };
   static bool mutableSpan(QualType t);
   const ValueDecl* spanArray(const Expr* e, unsigned long long& n) const;

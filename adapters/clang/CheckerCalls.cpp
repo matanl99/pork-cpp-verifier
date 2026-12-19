@@ -2,6 +2,8 @@
 #include "CompositionRoot.hpp"
 #include "StdFunction.hpp"
 #include "Checker.hpp"
+
+#include <clang/AST/DynamicRecursiveASTVisitor.h>
 #include "QueuePorts.hpp"
 #include "FunctionPointer.hpp"
 #include "Lookup.hpp"
@@ -223,6 +225,101 @@ const ValueDecl* Checker::spanArray(const Expr* e, unsigned long long& n) const 
   return vd;
 }
 
+// STN-205: k in `s.first(k)` or `s.subspan(k)` as a variable: a parameter
+// or local of unsigned integer type that is only read in its function, after
+// a guard `if (k > G) return ...;` (or `G < k`, `k >= G + 1`, `G + 1 <= k`;
+// G an integer constant; the branch a return or a block ending in one, no
+// else) in a statement at the top level of the function's body before the
+// one with the call. Then k lies in [0, G] where the call is. The variable
+// and G, or nullopt.
+static std::optional<std::pair<const VarDecl*, unsigned long long>> guardedCut(const Expr* x, ASTContext& ctx) {
+  x = x->IgnoreParenImpCasts();
+  const auto* d = dyn_cast<DeclRefExpr>(x);
+  const auto* k = d != nullptr ? dyn_cast<VarDecl>(d->getDecl()) : nullptr;
+  if (k == nullptr || !k->hasLocalStorage() || k->getType()->isReferenceType() ||
+      !k->getType()->isUnsignedIntegerType() || k->getType()->isBooleanType())
+    return std::nullopt;
+  // The top-level statement of the function's body that holds the call.
+  const Stmt* top = x;
+  const CompoundStmt* body = nullptr;
+  for (DynTypedNodeList ps = ctx.getParents(*top); ps.size() == 1; ps = ctx.getParents(*top)) {
+    if (const auto* fd = ps[0].get<FunctionDecl>()) {
+      body = dyn_cast_or_null<CompoundStmt>(fd->getBody());
+      if (body == nullptr || fd != k->getParentFunctionOrMethod()) return std::nullopt;
+      break;
+    }
+    const Stmt* up = ps[0].get<Stmt>();
+    if (up == nullptr) {
+      // A declaration between statements (`auto a = std::async(...);`).
+      const auto* vd = ps[0].get<VarDecl>();
+      DynTypedNodeList ds = vd != nullptr ? ctx.getParents(*vd) : DynTypedNodeList(DynTypedNode());
+      up = ds.size() == 1 ? ds[0].get<DeclStmt>() : nullptr;
+      if (up == nullptr) return std::nullopt;
+    }
+    if (isa<CompoundStmt>(up) && ctx.getParents(*up).size() == 1 && ctx.getParents(*up)[0].get<FunctionDecl>()) {
+      body = cast<CompoundStmt>(up);
+      break;
+    }
+    top = up;
+  }
+  if (body == nullptr) return std::nullopt;
+  // k is only read: every use is the operand of an lvalue-to-rvalue cast.
+  struct Uses : DynamicRecursiveASTVisitor {
+    const VarDecl* k;
+    ASTContext* ctx;
+    bool written = false;
+    bool VisitDeclRefExpr(DeclRefExpr* e) override {
+      if (e->getDecl() != k) return true;
+      const Stmt* at = e;
+      for (DynTypedNodeList ps = ctx->getParents(*at); ps.size() == 1; ps = ctx->getParents(*at)) {
+        const auto* p = ps[0].get<Expr>();
+        if (p != nullptr && isa<ParenExpr>(p)) {
+          at = p;
+          continue;
+        }
+        const auto* c = dyn_cast_or_null<ImplicitCastExpr>(p);
+        if (c == nullptr || c->getCastKind() != CK_LValueToRValue) written = true;
+        return true;
+      }
+      written = true;
+      return true;
+    }
+  } uses;
+  uses.k = k;
+  uses.ctx = &ctx;
+  uses.TraverseStmt(const_cast<CompoundStmt*>(body));
+  if (uses.written) return std::nullopt;
+  // The guard, before `top`.
+  for (const Stmt* s : body->body()) {
+    if (s == top) break;
+    const auto* g = dyn_cast<IfStmt>(s);
+    if (g == nullptr || g->getElse() != nullptr || g->getInit() != nullptr || g->hasVarStorage()) continue;
+    const Stmt* then = g->getThen();
+    if (const auto* cs = dyn_cast<CompoundStmt>(then)) then = cs->body_empty() ? nullptr : cs->body_back();
+    if (!isa_and_nonnull<ReturnStmt>(then)) continue;
+    const auto* b = dyn_cast<BinaryOperator>(g->getCond()->IgnoreParenImpCasts());
+    if (b == nullptr) continue;
+    auto isK = [&](const Expr* e) {
+      const auto* r = dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts());
+      return r != nullptr && r->getDecl() == k;
+    };
+    auto constant = [&](const Expr* e) -> std::optional<unsigned long long> {
+      Expr::EvalResult r;
+      if (!e->EvaluateAsInt(r, ctx) || r.Val.getInt().isNegative()) return std::nullopt;
+      return r.Val.getInt().getZExtValue();
+    };
+    std::optional<unsigned long long> c;
+    bool strict = false;  // k > c (else k >= c)
+    if (b->getOpcode() == BO_GT && isK(b->getLHS())) c = constant(b->getRHS()), strict = true;
+    else if (b->getOpcode() == BO_LT && isK(b->getRHS())) c = constant(b->getLHS()), strict = true;
+    else if (b->getOpcode() == BO_GE && isK(b->getLHS())) c = constant(b->getRHS());
+    else if (b->getOpcode() == BO_LE && isK(b->getRHS())) c = constant(b->getLHS());
+    if (!c || (!strict && *c == 0)) continue;
+    return std::pair{k, strict ? *c : *c - 1};
+  }
+  return std::nullopt;
+}
+
 // STN-205: `s.first(k)`, `s.last(k)`, `s.subspan(k)`, `s.subspan(k, m)` or
 // `s` itself, k and m constants and s a span of an array (spanArray): the
 // part [lo, hi) of its elements.
@@ -252,9 +349,29 @@ std::expected<Checker::ArrayPart, std::string> Checker::arrayPart(const Expr* a)
   for (const Expr* x : args) {
     if (isa<CXXDefaultArgExpr>(x)) break;  // subspan(k): to the end
     Expr::EvalResult r;
-    if (!x->EvaluateAsInt(r, types_.context()) || r.Val.getInt().isNegative())
-      return std::unexpected(taskVia_ + " with " + p.shown + ", whose part is not a constant (STN-205)");
-    k.push_back(r.Val.getInt().getZExtValue());
+    if (x->EvaluateAsInt(r, types_.context()) && !r.Val.getInt().isNegative()) {
+      k.push_back(r.Val.getInt().getZExtValue());
+      continue;
+    }
+    // A guarded variable k in first(k) or subspan(k), the only argument.
+    bool alone = args.size() == 1 || (args.size() == 2 && isa<CXXDefaultArgExpr>(args[1]));
+    if (alone && (member == "first" || member == "subspan"))
+      if (auto g = guardedCut(x, const_cast<ASTContext&>(types_.context()))) {
+        if (g->second > p.n)
+          return std::unexpected(taskVia_ + " with " + p.shown + ", whose part may pass the end of the " +
+                                 std::to_string(p.n) + " elements of '" + p.array->getNameAsString() + "': the guard leaves '" +
+                                 g->first->getNameAsString() + "' up to " + std::to_string(g->second) +
+                                 " (STN-205, [span.sub])");
+        p.cut = g->first;
+        p.cutIsHi = member == "first";
+        p.bound = g->second;
+        p.lo = 0;
+        p.hi = p.cutIsHi ? g->second : p.n;
+        return p;
+      }
+    return std::unexpected(taskVia_ + " with " + p.shown +
+                           ", whose part is not a constant, nor first(k) or subspan(k) with k an unsigned variable "
+                           "that is only read, after a guard `if (k > N) return ...;` (STN-205)");
   }
   const unsigned long long n = p.n;
   auto past = [&]() {
@@ -306,6 +423,18 @@ Reason Checker::recordArrayPart(ArrayPart p) {
     if (mayBeOne(p, q))
       return taskVia_ + " with " + p.shown + " and " + q.shown + ", parts of '" + p.array->getNameAsString() +
              "' and '" + q.array->getNameAsString() + "', which may be the same array (STN-205)";
+    // first(k) and subspan(k) with the same k: [0, k) and [k, n).
+    if (p.root == q.root && p.cut != nullptr && p.cut == q.cut && p.cutIsHi != q.cutIsHi) continue;
+    auto span = [](const ArrayPart& a) {
+      if (a.cut == nullptr) return "[" + std::to_string(a.lo) + ", " + std::to_string(a.hi) + ")";
+      return a.cutIsHi ? "[0, " + a.cut->getNameAsString() + ")"
+                       : "[" + a.cut->getNameAsString() + ", " + std::to_string(a.hi) + ")";
+    };
+    if (p.root == q.root && (p.cut != nullptr || q.cut != nullptr) && p.lo < q.hi && q.lo < p.hi)
+      return taskVia_ + " with " + p.shown + " and " + q.shown + ", parts " + span(p) + " and " + span(q) + " of '" +
+             p.root->getNameAsString() +
+             "' that may overlap: a part at a variable k is disjoint only from the other side of the same cut "
+             "(first(k) beside subspan(k)) and from a constant part past the guard's bound (STN-205)";
     if (p.root == q.root && p.lo < q.hi && q.lo < p.hi && p.lo < p.hi && q.lo < q.hi)
       return taskVia_ + " with " + p.shown + " and " + q.shown + ", parts [" + std::to_string(p.lo) + ", " +
              std::to_string(p.hi) + ") and [" + std::to_string(q.lo) + ", " + std::to_string(q.hi) + ") of '" +

@@ -3947,11 +3947,23 @@ nothing and the argument is a constant part of an array:
 (b) the part is the span itself, s.first(k), s.last(k), s.subspan(k) or
     s.subspan(k, m), with k and m constant expressions that lie in the N
     elements ([span.sub]; `a part past the end of the N elements of 'a'`);
-    the forms with template arguments are rejected;
+    the forms with template arguments are rejected. In s.first(k) and
+    s.subspan(k), k may also be a variable (a parameter or a local, not a
+    reference) of unsigned integer type that the function only reads, after
+    a guard `if (k > G) return ...;` (also `G < k`, `k >= G + 1`,
+    `G + 1 <= k`; G an integer constant; the branch a return or a block
+    ending in one, no else) in a statement at the top level of the body
+    before the one with the call: k then lies in [0, G], and G shall not
+    exceed N (`whose part may pass the end of the N elements of 'a': the
+    guard leaves 'k' up to G`); other variable parts are rejected (`whose
+    part is not a constant, nor first(k) or subspan(k) ...`);
 (c) within the function, the parts given to tasks are pairwise disjoint
     (`parts [32, 64) and [0, 33) of 'a' that overlap: two tasks may write
     the same elements`), and parts of two arrays that may be the same (two
-    references) are rejected; a local reference is the array it is bound
+    references) are rejected; s.first(k) [0, k) and s.subspan(k) [k, N)
+    with the same k are disjoint, and a part at a variable k counts as
+    [0, G) or [0, N) beside a constant part (`parts [32, 64) and [0, k) of
+    'a' that may overlap`); a local reference is the array it is bound
     to (`auto& b = a;`, also in several steps), and one bound to anything
     else, a call's result, may be any array; a part given once counts for
     the rest of the function, also after its task is waited for;
