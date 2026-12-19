@@ -169,8 +169,9 @@ long lend_temporary() {
   auto f = std::async(weight, std::span<const int>(std::vector<int>{1, 2}));
   return f.get();
 }
-// rules: STN-192
-// expect: not-stone: calls std::async with the argument std::span<const int>(parts), which lends the task what it borrows: only a local std::future initialized by the call, or get() or wait() on the call, may hold the task (STN-192)
+// A local vector of futures holds the read loans until its end.
+// rules: STN-192, STN-190
+// expect: stone: assuming
 long in_a_vector(const std::vector<int>& parts) {
   std::vector<std::future<long>> fs;
   fs.push_back(std::async(weight, std::span<const int>(parts)));

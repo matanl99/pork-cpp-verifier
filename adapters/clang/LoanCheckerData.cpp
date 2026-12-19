@@ -462,7 +462,13 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
     if (const auto* d = dyn_cast<DeclRefExpr>(mc->getImplicitObjectArgument()->IgnoreParenImpCasts()))
       if (const auto* vd = dyn_cast<VarDecl>(d->getDecl()); vd != nullptr && futureLocal(vd)) {
         std::string n = mc->getMethodDecl()->getNameAsString();
-        if (threadVector(vd)) {
+        if (futureVector(vd)) {
+          // STN-192: push_back(std::async(...)) adds the task's loans, which
+          // the vector holds until its end (its futures wait then).
+          if ((n == "push_back" || n == "emplace_back") && mc->getNumArgs() == 1)
+            if (const CallExpr* async = asyncInit(mc->getArg(0)))
+              futureInit(vd, std::vector<const Expr*>(async->arg_begin(), async->arg_end()), st, s, true);
+        } else if (threadVector(vd)) {
           if (n == "clear") s.erase(vd);
           // STN-210: emplace_back(f, args...) starts one more thread, which
           // the vector holds with the others.
@@ -616,6 +622,15 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
                                                          mc->getMethodDecl()->getNameAsString() == "emplace_back")
       if (const auto* d = dyn_cast<DeclRefExpr>(mc->getImplicitObjectArgument()->IgnoreParenImpCasts()))
         if (threadVector(dyn_cast<VarDecl>(d->getDecl()))) return;
+    // STN-192: the same for push_back(std::async(...)) on a local vector of
+    // futures: the future moves in, and the vector holds its loans.
+    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(c); mc != nullptr && mc->getMethodDecl() != nullptr &&
+                                                         mc->getNumArgs() == 1 &&
+                                                         (mc->getMethodDecl()->getNameAsString() == "push_back" ||
+                                                          mc->getMethodDecl()->getNameAsString() == "emplace_back") &&
+                                                         asyncInit(mc->getArg(0)) != nullptr)
+      if (const auto* d = dyn_cast<DeclRefExpr>(mc->getImplicitObjectArgument()->IgnoreParenImpCasts()))
+        if (futureVector(dyn_cast<VarDecl>(d->getDecl()))) return;
     const FunctionDecl* fd = c->getDirectCallee();
     std::vector<Operand> ops = operands(c, fd);
     // STN-106: std::exchange(o.f, nullptr) i en flyttkonstruktor. Ägandet går
@@ -1373,7 +1388,20 @@ bool LoanChecker::futureLocal(const VarDecl* vd) {
   const CXXRecordDecl* rd = vd->getType()->getAsCXXRecordDecl();
   if (rd == nullptr || !rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation())) return false;
   std::string n = rd->getQualifiedNameAsString();
-  return n == "std::future" || n == "std::jthread" || threadVector(vd);
+  return n == "std::future" || n == "std::jthread" || threadVector(vd) || futureVector(vd);
+}
+
+// STN-192, STN-190: a local std::vector<std::future<R>>, which holds the
+// read loans of the tasks pushed into it until its end.
+bool LoanChecker::futureVector(const VarDecl* vd) {
+  if (vd == nullptr || !vd->hasLocalStorage() || vd->getType()->isReferenceType()) return false;
+  const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(vd->getType()->getAsCXXRecordDecl());
+  if (spec == nullptr || spec->getQualifiedNameAsString() != "std::vector" || spec->getTemplateArgs().size() < 1 ||
+      spec->getTemplateArgs()[0].getKind() != TemplateArgument::Type)
+    return false;
+  const CXXRecordDecl* e = spec->getTemplateArgs()[0].getAsType()->getAsCXXRecordDecl();
+  return e != nullptr && e->getQualifiedNameAsString() == "std::future" &&
+         e->getASTContext().getSourceManager().isInSystemHeader(e->getLocation());
 }
 
 // STN-210: the vector of a join loop (JoinLoop.hpp), else nullptr.
@@ -1468,8 +1496,11 @@ void LoanChecker::futureInit(const VarDecl* vd, const std::vector<const Expr*>& 
       if (const VarDecl* r = rootVar(loans_[id].place);
           r != nullptr && r != vd && r->hasLocalStorage() && !isa<ParmVarDecl>(r) &&
           fd_.getASTContext().getSourceManager().isBeforeInTranslationUnit(vd->getLocation(), r->getLocation()))
-        return fail(at, name(vd) + " lends its thread '" + text(loans_[id].place) + "', which is declared after " +
-                            name(vd) + " and so is destroyed before " + name(vd) + " joins the thread (STN-210)");
+        return fail(at, futureVector(vd)
+                            ? name(vd) + " lends its task '" + text(loans_[id].place) + "', which is declared after " +
+                                  name(vd) + " and so is destroyed before " + name(vd) + " waits for the task (STN-192)"
+                            : name(vd) + " lends its thread '" + text(loans_[id].place) + "', which is declared after " +
+                                  name(vd) + " and so is destroyed before " + name(vd) + " joins the thread (STN-210)");
   for (int id : fresh)
     if (loans_[id].place.root.kind == Root::temporary || loans_[id].place.root.kind == Root::extended)
       return fail(at, name(vd) + " borrows a temporary for its task, which may still read it after the "
@@ -1569,10 +1600,17 @@ void LoanChecker::futureUse(const DeclRefExpr& d, State& s) {
         if (threadVector(vd) && (n == "emplace_back" || n == "size" || n == "empty" || n == "reserve" ||
                                  n == "clear"))
           return;  // STN-210
-
+        if (futureVector(vd) && (n == "push_back" || n == "emplace_back" || n == "size" || n == "empty" ||
+                                 n == "reserve"))
+          return;  // STN-192
       }
     break;
   }
+  // STN-190: the range of the range-for that waits for a vector's futures
+  // (`auto&& __range = v;`); the vector keeps its loans to its end.
+  if (futureVector(vd))
+    if (DynTypedNodeList ps = ctx.getParents(*at); ps.size() == 1)
+      if (const auto* rv = ps[0].get<VarDecl>(); rv != nullptr && rv->isImplicit()) return;
   // STN-210: the range of a join loop (`auto&& __range = v;`).
   if (threadVector(vd))
     if (DynTypedNodeList ps = ctx.getParents(*at); ps.size() == 1)

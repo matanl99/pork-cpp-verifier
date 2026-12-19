@@ -98,7 +98,8 @@ void futuresLiveToTheirEnd(AnalysisDeclContext& ac, std::map<const Stmt*, std::s
         spec->getTemplateArgs()[0].getKind() != TemplateArgument::Type)
       return false;
     const CXXRecordDecl* e = spec->getTemplateArgs()[0].getAsType()->getAsCXXRecordDecl();
-    return e != nullptr && e->getQualifiedNameAsString() == "std::jthread";
+    return e != nullptr && (e->getQualifiedNameAsString() == "std::jthread" ||
+                            e->getQualifiedNameAsString() == "std::future");  // STN-192
   };
   bool any = false;
   for (const CFGBlock* b : *cfg)

@@ -3881,6 +3881,17 @@ time ([intro.races]):
     full-expression, while the task may still read it.
 Reading what the task reads, in the calling thread or in another such task,
 is allowed. std::cref is in the built-in trust list for this.
+The std::async call may also be the argument of v.push_back or
+v.emplace_back on a local std::vector<std::future<R>> of STN-190, when every
+loan it makes only reads (std::ref, a part of an array and a lambda that
+captures by reference still need a local future). The vector then holds
+those loans, as shared loans, until its end, whose destructor destroys the
+futures, and each waits for its task ([futures.async]/5); also when get()
+throws, or the range-for leaves early. (a) and (c) apply to the vector as
+to a future; it may only be used as STN-190 allows. A local declared after
+the vector is destroyed before it, so the vector lends no task such a local
+(`which is declared after 'v' and so is destroyed before 'v' waits for the
+task`).
 
 STN-204  Parallel algorithms  [allows]
 A call of std::for_each, std::for_each_n or std::transform (one input range

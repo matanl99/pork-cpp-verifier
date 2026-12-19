@@ -72,6 +72,34 @@ bool Checker::waitedForHere(const CallExpr& call) const {
   }
 }
 
+// STN-192: `v.push_back(std::async(...))` or emplace_back on a local
+// std::vector<std::future<R>> (STN-190): the vector holds the task's loans
+// that read until its end.
+bool Checker::heldByFutureVector(const CallExpr& call) const {
+  auto& ctx = const_cast<ASTContext&>(types_.context());
+  const Stmt* cur = &call;
+  for (;;) {
+    auto parents = ctx.getParents(*cur);
+    if (parents.size() != 1) return false;
+    const auto* x = parents[0].get<Expr>();
+    if (x == nullptr) return false;
+    if (isa<MaterializeTemporaryExpr, ExprWithCleanups, CXXBindTemporaryExpr, ParenExpr>(x) ||
+        (isa<ImplicitCastExpr>(x) && cast<ImplicitCastExpr>(x)->getCastKind() == CK_NoOp) ||
+        (isa<CXXConstructExpr>(x) && cast<CXXConstructExpr>(x)->getNumArgs() == 1 &&
+         cast<CXXConstructExpr>(x)->getConstructor()->isMoveConstructor())) {
+      cur = x;
+      continue;
+    }
+    const auto* mc = dyn_cast<CXXMemberCallExpr>(x);
+    if (mc == nullptr || mc->getMethodDecl() == nullptr || mc->getNumArgs() != 1) return false;
+    std::string n = mc->getMethodDecl()->getNameAsString();
+    if (n != "push_back" && n != "emplace_back") return false;
+    const auto* d = dyn_cast<DeclRefExpr>(mc->getImplicitObjectArgument()->IgnoreParenImpCasts());
+    const auto* vd = d != nullptr ? dyn_cast<VarDecl>(d->getDecl()) : nullptr;
+    return vd != nullptr && vd->isLocalVarDecl() && !futureVectorElement(vd->getType()).isNull();
+  }
+}
+
 // STN-205: std::span<T> with T not const: a task may write through it.
 bool Checker::mutableSpan(QualType t) {
   const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
@@ -595,10 +623,10 @@ Reason Checker::asyncCall(const Expr& call, const std::vector<const Expr*>& args
         return via + " with the argument " + sourceOf(a) + ", which lends the task a " +
                types_.typeName(target) + ", which is not a value type that borrows nothing" + w.value_or("") +
                " (STN-192)";
-      if (!waited())
+      if (!waited() && !(!jthread && heldByFutureVector(cast<CallExpr>(call))))
         return via + " with the argument " + sourceOf(a) +
-               ", which lends the task what it borrows: only a local std::future initialized by the call, or "
-               "get() or wait() on the call, may hold the task (STN-192)";
+               ", which lends the task what it borrows: only a local std::future initialized by the call, a local "
+               "vector of futures, or get() or wait() on the call, may hold the task (STN-192)";
       copied.push_back(at);
       continue;
     }
