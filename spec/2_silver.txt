@@ -2473,7 +2473,10 @@ request_stop() and the destructor do nothing more. The std::stop_token
 carries nothing (SLV-158): the thread has run at the start, and whether it
 saw a stop request is unknown at every query, so the result of
 request_stop() is unknown too; a loop that only a stop ends meets the loop
-bound. Stone has shown that
+bound. Only t.request_stop() and t's destructor request a stop of t's
+thread (Stone lends its std::stop_source to no one), so a t.join() with no
+t.request_stop() before it ends a thread whose every stop_requested() was
+false; a thread started inside it keeps what its own token showed. Stone has shown that
 nothing else touches what the thread writes until t.join() or the end of
 t's block, and that two tasks or threads write no common part of an array
 (STN-205, STN-206), so the same argument holds. A local

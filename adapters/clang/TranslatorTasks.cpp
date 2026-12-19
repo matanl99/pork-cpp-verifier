@@ -408,12 +408,28 @@ Text Translator::taskCall(const Task& task) {
   return call;
 }
 
+// SLV-158, SLV-159: whether a stop_requested() of the running thread was
+// true. Every std::jthread whose function takes the token starts with it
+// false and puts back its starter's value after the call, so a thread's
+// own value holds only what its token showed. Only a std::jthread makes a
+// std::stop_token that Stone allows (STN-211).
+std::string Translator::stopSeen() {
+  if (std::ranges::none_of(out_.decls, [](const auto& d) { return d.first == "pork_stop_seen"; }))
+    out_.decls.emplace_back("pork_stop_seen", "static _Bool pork_stop_seen;\n");
+  return "pork_stop_seen";
+}
+
 // SLV-159: an element of a vector of tasks, made where its task starts:
 // the result, whether a thread is joinable(), or nothing for a void task.
 // A task that may never run and writes runs or not, unknown in C, and its
 // result is then unknown too.
 Text Translator::taskElement(const Task& task) {
   TRY(call, taskCall(task));
+  if (task.thread && task.token) {
+    const std::string seen = stopSeen();
+    return "({ _Bool pork_outer_stop = " + seen + "; " + seen + " = 0; (void)" + call + "; " + seen +
+           " = pork_outer_stop; (_Bool)1; })";
+  }
   if (task.thread) return "({ (void)" + call + "; (_Bool)1; })";
   const bool unsure = task.mayNotRun();
   const std::string ran = unsure ? "if (" + nondet("_Bool") + ") " : "";
@@ -432,6 +448,14 @@ Text Translator::taskLocal(const VarDecl& vd, const Task& task) {
   TRY(call, taskCall(task));
   const std::string n = varName(vd);
   // A std::jthread drops the result; its destructor joins (nothing left).
+  // A thread with the token: whether it saw a stop, and whether one was
+  // requested before join() (taskMemberCall).
+  if (task.thread && task.token) {
+    const std::string seen = stopSeen();
+    return "_Bool " + n + "__outer_stop = " + seen + ";\n" + seen + " = 0;\n(void)" + call + ";\n_Bool " + n +
+           "__stop_seen = " + seen + ";\n" + seen + " = " + n + "__outer_stop;\n_Bool " + n +
+           "__stop_asked = 0;\n_Bool " + n + "__joinable = 1;\n";
+  }
   if (task.thread) return "(void)" + call + ";\n_Bool " + n + "__joinable = 1;\n";
   // A task that may never run and writes: whether it ran is unknown, and
   // get() or wait() shows that it did. A deferred one ran exactly when it
@@ -486,10 +510,17 @@ Text Translator::taskMemberCall(const CXXMemberCallExpr& c) {
   // was unknown at every query; whether request_stop() made the request is
   // unknown too.
   if (tasks_.at(&vd).thread) {
+    const bool token = tasks_.at(&vd).token;
     if (m == "joinable") return "(" + n + "__joinable)";
-    if (m == "request_stop") return "((_Bool)" + nondet("_Bool") + ")";
+    if (m == "request_stop")
+      return "({ " + (token ? n + "__stop_asked = 1; " : std::string()) + "(_Bool)" + nondet("_Bool") + "; })";
+    // Only request_stop() on t, or t's destructor, requests a stop of t's
+    // thread (Stone lends its std::stop_source to no one): a join() with no
+    // request before it ended a thread that saw none.
+    const std::string none =
+        token ? "__CPROVER_assume(!" + n + "__stop_seen || " + n + "__stop_asked); " : std::string();
     return "({ __CPROVER_assert(" + n + "__joinable, " +
-           quoted("std::jthread::join throws std::system_error: the thread is not joinable") + "); " + n +
+           quoted("std::jthread::join throws std::system_error: the thread is not joinable") + "); " + none + n +
            "__joinable = 0; (void)0; })";
   }
   if (m == "valid") return "(" + n + "__valid)";

@@ -703,8 +703,12 @@ Text Translator::call(const CallExpr& c) {
     // value at every query: another thread may request it at any time.
     if (md->getParent()->getQualifiedNameAsString() == "std::stop_token" && sm_.isInSystemHeader(md->getLocation())) {
       std::string m = memberName(*md);
-      if ((m == "stop_requested" || m == "stop_possible") && c.getNumArgs() == first)
-        return "((_Bool)" + nondet("_Bool") + ")";
+      if (m == "stop_possible" && c.getNumArgs() == first) return "((_Bool)" + nondet("_Bool") + ")";
+      // SLV-159: the thread notes that it saw a stop (stopSeen).
+      if (m == "stop_requested" && c.getNumArgs() == first) {
+        const std::string seen = stopSeen();
+        return "({ _Bool pork_stop = " + nondet("_Bool") + "; " + seen + " = " + seen + " | pork_stop; pork_stop; })";
+      }
       return fail("std::stop_token::" + m + " is not supported");
     }
     if (tupleSpec(md->getParent()) != nullptr) return tupleCall(c, *md, object, first);

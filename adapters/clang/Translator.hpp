@@ -368,6 +368,7 @@ class Translator {
   Text taskLocal(const VarDecl& vd, const Task& task);
   Text taskCall(const Task& task);
   Text taskElement(const Task& task);
+  std::string stopSeen();
   const ClassTemplateSpecializationDecl* taskVectorSpec(QualType t) const;
   bool overTaskVector(const CXXForRangeStmt& rf) const;
   const VarDecl* taskVectorOf(const CXXMemberCallExpr& mc) const;

@@ -4,12 +4,15 @@
 // SLV-159, SLV-158: a function that takes the std::jthread's std::stop_token
 // first runs at the start with a token that carries nothing: whether a stop
 // was requested is unknown at every query, before and after request_stop().
-// A loop that only a stop ends meets the loop bound.
+// A loop that only a stop ends meets the loop bound. Only request_stop()
+// on the std::jthread, or its destructor, requests a stop: a thread joined
+// with no request before join() saw none.
 
 #include <cassert>
 #include <functional>
 #include <stop_token>
 #include <thread>
+#include <vector>
 
 // rules: SLV-158, SLV-159
 // expect: silver: assuming std::stop_token::stop_requested
@@ -28,7 +31,7 @@ void until_stopped(std::stop_token token, int& state) {
 }
 
 // rules: SLV-159
-// expect: stone: not silver: assertion 'state == 2'
+// expect: silver: assuming std::jthread
 int reported_as_running() {
   int state = 0;
   std::jthread worker(report, std::ref(state));
@@ -86,5 +89,116 @@ int lambda_with_token() {
   std::jthread worker([&state](std::stop_token token) { state = token.stop_requested() ? 5 : 6; });
   worker.join();
   assert(state >= 5);
+  return state;
+}
+
+// rules: SLV-159
+// expect: stone: not silver: assertion 'state == 1'
+int reported_as_stopped() {
+  int state = 0;
+  std::jthread worker(report, std::ref(state));
+  worker.join();
+  assert(state == 1);
+  return state;
+}
+
+// rules: SLV-159
+// expect: stone: not silver: assertion 'state == 2'
+int asked_then_joined() {
+  int state = 0;
+  std::jthread worker(report, std::ref(state));
+  worker.request_stop();
+  worker.join();
+  assert(state == 2);
+  return state;
+}
+
+// rules: SLV-159
+// expect: stone: not silver: assertion 'state == 2'
+int ended_by_destructor() {
+  int state = 0;
+  {
+    std::jthread worker(report, std::ref(state));
+  }
+  assert(state == 2);
+  return state;
+}
+
+// rules: SLV-159
+// expect: stone: not silver: assertion 'state == 2'
+int joined_when_asked(bool asked) {
+  int state = 0;
+  {
+    std::jthread worker(report, std::ref(state));
+    if (asked) worker.join();
+  }
+  assert(state == 2);
+  return state;
+}
+
+// rules: SLV-159
+// expect: silver: assuming std::jthread
+int joined_when_asked_right(bool asked) {
+  int state = 0;
+  {
+    std::jthread worker(report, std::ref(state));
+    if (asked) worker.join();
+  }
+  assert(asked ? state == 2 : state >= 1);
+  return state;
+}
+
+// rules: SLV-159
+// expect: silver: assuming std::jthread
+int lambda_not_stopped() {
+  bool seen = true;
+  std::jthread worker([&seen](std::stop_token token) { seen = token.stop_requested(); });
+  worker.join();
+  assert(!seen);
+  return seen ? 1 : 0;
+}
+
+// A thread that starts its own: the inner one is stopped by its
+// destructor, which the outer join() does not rule out.
+// rules: SLV-158, SLV-159
+// expect: silver: assuming std::stop_token::stop_requested
+void starts_inner(std::stop_token token, int& inner, int& outer) {
+  {
+    std::jthread helper(report, std::ref(inner));
+  }
+  outer = token.stop_requested() ? 1 : 2;
+}
+
+// rules: SLV-159
+// expect: stone: not silver: assertion 'inner == 2'
+int inner_stopped() {
+  int inner = 0;
+  int outer = 0;
+  std::jthread worker(starts_inner, std::ref(inner), std::ref(outer));
+  worker.join();
+  assert(inner == 2);
+  return inner + outer;
+}
+
+// rules: SLV-159
+// expect: silver: assuming std::jthread
+int outer_not_stopped() {
+  int inner = 0;
+  int outer = 0;
+  std::jthread worker(starts_inner, std::ref(inner), std::ref(outer));
+  worker.join();
+  assert(outer == 2 && inner >= 1);
+  return inner + outer;
+}
+
+// rules: SLV-159
+// expect: stone: not silver: assertion 'state == 2'
+int vector_thread_stopped() {
+  int state = 0;
+  {
+    std::vector<std::jthread> workers;
+    workers.emplace_back(report, std::ref(state));
+  }
+  assert(state == 2);
   return state;
 }
