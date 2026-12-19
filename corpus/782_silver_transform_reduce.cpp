@@ -142,6 +142,7 @@ long long reduce_wider_init() {
 // the form whose sums are proved.
 // rules: SLV-171
 // expect: stone: not silver: arithmetic overflow on signed + in x + y
+// expect[esbmc]: stone: not silver: arithmetic overflow on signed +
 int reduce_lambda() {
   std::array<int, 3> a{1, 2, 3};
   return std::reduce(a.begin(), a.end(), 0, [](int x, int y) { return x + y; });

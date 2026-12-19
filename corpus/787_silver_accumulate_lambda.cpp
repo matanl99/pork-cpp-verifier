@@ -34,6 +34,7 @@ int saturate_too_high(std::vector<int> v) {
 // Without the clamp, a + b overflows before std::min caps it.
 // rules: SLV-95
 // expect: stone: not silver: arithmetic overflow on signed + in a + b
+// expect[esbmc]: stone: not silver: arithmetic overflow on signed +
 int overflow_before_cap(std::vector<int> v) {
   PORK_PRE(v.size() <= 4);
   return std::accumulate(v.begin(), v.end(), 0, [](int a, int b) { return std::min(40, a + b); });
