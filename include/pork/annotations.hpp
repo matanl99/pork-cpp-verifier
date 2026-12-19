@@ -148,8 +148,11 @@ template <typename... T>
   [[clang::annotate("pork::invariant")]] bool pork_invariant() const { return (__VA_ARGS__); } \
   static_assert(true)
 #else
-#define PORK_PRE(...) static_cast<void>(sizeof(static_cast<bool>(__VA_ARGS__)))
+// The condition converts to bool implicitly, as in the analysis (and as a
+// PORK_POST's): an explicit operator bool needs static_cast<bool> in both.
+#define PORK_PRE(...) static_cast<void>(sizeof(::pork::detail::pre(__VA_ARGS__)))
 namespace pork::detail {
+int pre(bool);  // only inside sizeof
 template <typename... T>
 int names(const T&...);  // only inside sizeof: the compiler checks the names, no code
 }  // namespace pork::detail
