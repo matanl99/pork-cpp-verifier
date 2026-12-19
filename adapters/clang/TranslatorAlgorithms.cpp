@@ -885,6 +885,24 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::transfor
     else if (const auto* ce = dyn_cast<CXXConstructExpr>(p); ce != nullptr && ce->getNumArgs() == 1) p = ce->getArg(0);
     else break;
   }
+  std::string k = std::to_string(loops_);
+  std::string dd = "pork_ad" + k, i = "pork_ai" + k, t = "pork_at" + k, s2 = "pork_as" + k;
+  std::string elem = r.o + r.data + "[" + i + "]";
+  std::string call, second, secondGuard, fhead;
+  QualType rt;
+  // SLV-172: the name of a function or a local function pointer (SLV-160):
+  // a call of the target it names, with the element as the argument.
+  if (auto fc = functionCallable(c.getArg(a0 + 3))) {
+    if (binary) return fail(n + " with two input sequences and a function (not translated yet)");
+    const FunctionDecl& f0 = *fc->targets.front();
+    if (f0.getNumParams() != 1 || f0.getParamDecl(0)->getType()->isReferenceType())
+      return fail(n + " with a function whose parameter is not a value (not translated yet)");
+    rt = f0.getReturnType().getCanonicalType().getUnqualifiedType();
+    if (!rt->isIntegralOrEnumerationType() && !rt->isRealFloatingType())
+      return fail(n + " with a function that returns a non-scalar (not translated yet)");
+    TRY(x, targetsCall(fc->targets, fc->sel, elem, c.getBeginLoc()));
+    call = x;
+  } else {
   const LambdaExpr* le = dyn_cast<LambdaExpr>(p);
   const VarDecl* var = nullptr;
   // A function object of the program: a class with one call operator, a
@@ -941,24 +959,20 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::transfor
           !readOnlyCapture(*cast<VarDecl>(cap.getCapturedVar()), op->getBody()))
         return fail(n + " with a lambda that captures by reference (the order of the calls is not fixed)");
   // The function object: its value once, as the copy op is.
-  std::string fhead, fobj;
+  std::string fobj;
   if (fop != nullptr) {
     TRY(ft, cType(p->getType().getCanonicalType().getUnqualifiedType()));
     TRY(fv, expr(p));
     fobj = "pork_tfo" + std::to_string(loops_);
     fhead = ft + " " + fobj + " = " + fv + "; ";
   }
-  QualType rt = op->getReturnType().getNonReferenceType().getUnqualifiedType().getCanonicalType();
+  rt = op->getReturnType().getNonReferenceType().getUnqualifiedType().getCanonicalType();
   if (!rt->isIntegralOrEnumerationType() && !rt->isRealFloatingType())
     return fail(n + " with a lambda that returns a non-scalar (not translated yet)");
-  std::string k = std::to_string(loops_);
-  std::string dd = "pork_ad" + k, i = "pork_ai" + k, t = "pork_at" + k, s2 = "pork_as" + k;
-  std::string elem = r.o + r.data + "[" + i + "]";
   std::vector<std::string> args{viaPointer(op->getParamDecl(0)->getType(), op) ? "&" + elem : elem};
   // The binary form: first2 holds last1 - first1 elements, and d_first is
   // first2 or does not overlap it ([alg.transform] p8: "result may be equal
   // to first1 or first2").
-  std::string second, secondGuard;
   if (binary) {
     std::string e2 = sobj + sdata + "[" + s2 + " + (" + i + " - " + r.f + ")]";
     args.push_back(viaPointer(op->getParamDecl(1)->getType(), op) ? "&" + e2 : e2);
@@ -972,7 +986,6 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::transfor
                 quoted("precondition of 'std::transform': d_first is first2 or the ranges do not overlap") + "); ";
     secondGuard = " && " + s2 + " + (" + i + " - " + r.f + ") < " + ssize;
   }
-  std::string call;
   if (fop != nullptr) {
     call = cFunctionName(*op) + "(" + (constSelfPointer(*op) ? "&" + fobj : fobj);
     for (const std::string& a : args) call += ", " + a;
@@ -980,6 +993,7 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::transfor
   } else {
     TRY(lc, lambdaCall(*op, *le, var, args));
     call = lc;
+  }
   }
   TRY(rct, cType(rt));
   TRY(conv, convertedValue(rt, dt, t));
@@ -1076,12 +1090,24 @@ std::optional<Text> Translator::forEachCall(const CallExpr& c) {
     else if (const auto* ce = dyn_cast<CXXConstructExpr>(p); ce != nullptr && ce->getNumArgs() == 1) p = ce->getArg(0);
     else break;
   }
+  // SLV-172: the name of a function or a local function pointer (SLV-160)
+  // whose parameter is a value: the element is only read.
+  if (auto fc = functionCallable(c.getArg(a0 + 2))) {
+    const FunctionDecl& f0 = *fc->targets.front();
+    if (f0.getNumParams() != 1 || f0.getParamDecl(0)->getType()->isReferenceType())
+      return Text(fail(n + " with a function whose parameter is not a value (not translated yet)"));
+    std::string i = "pork_ai" + std::to_string(loops_);
+    TRY(call, targetsCall(fc->targets, fc->sel, r.o + r.data + "[" + i + "]", c.getBeginLoc()));
+    return Text("({ " + pre + rangeHead(r, n) + "for (unsigned long " + i + " = " + r.f + "; " + inRange(r, i) +
+                "; ++" + i + ") { (void)(" + call + "); } (void)0; })");
+  }
   const LambdaExpr* le = dyn_cast<LambdaExpr>(p);
   const VarDecl* var = nullptr;
   if (le == nullptr) {
     const auto* dr = dyn_cast<DeclRefExpr>(p->IgnoreParenImpCasts());
     var = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
-    if (var == nullptr || !lambdaVars_.contains(var)) return Text(fail(n + " needs a lambda (not translated yet)"));
+    if (var == nullptr || !lambdaVars_.contains(var))
+      return Text(fail(n + " needs a lambda or a function (not translated yet)"));
     le = lambdaVars_.at(var);
   }
   QualType et = elementOf(r);

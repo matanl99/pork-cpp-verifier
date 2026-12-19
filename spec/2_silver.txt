@@ -2673,3 +2673,14 @@ lies between them: neither shall overflow (`arithmetic overflow in
 (init -1 and the terms INT_MAX and 1). Then every grouping gives the exact
 sum. Another operation, an execution policy, two ranges, a lambda that
 captures or a result type other than such an integer is not translated.
+
+SLV-172  Function names and local function pointers in std::transform and std::for_each
+std::transform with one input range (SLV-112, SLV-157) and std::for_each
+(SLV-157) shall take as their callable, besides a lambda, the name of a
+function (`f`, `&f`) or a local function pointer (STN-79, STN-203), whose
+one parameter is a value. Each element is passed to the target the
+pointer holds at the call, as a direct call of that function (SLV-160):
+its precondition is checked for every element, so a target chosen on one
+branch that fails only for the last element is a finding on that branch
+(`precondition of 'inverse'`).
+

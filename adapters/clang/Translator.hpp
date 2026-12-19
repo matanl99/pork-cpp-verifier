@@ -1147,6 +1147,14 @@ class Translator {
   const std::vector<const FunctionDecl*>* functionPointerVar(const Expr* e) const;
   std::optional<Text> functionPointerAssign(const BinaryOperator& b);
   std::optional<Text> functionPointerCall(const CallExpr& c);
+  Text targetsCall(const std::vector<const FunctionDecl*>& targets, const std::string& sel, const std::string& args,
+                   SourceLocation at);
+  // SLV-172: a function name or a local function pointer as an algorithm's callable.
+  struct Callable {
+    std::vector<const FunctionDecl*> targets;
+    std::string sel;
+  };
+  std::optional<Callable> functionCallable(const Expr* e);
 
   // SLV-50: pekarparametrar och lokala pekare, pekare i C
   std::set<unsigned> nonNullParams_;

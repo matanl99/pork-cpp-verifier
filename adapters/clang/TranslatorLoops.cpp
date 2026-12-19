@@ -1639,6 +1639,49 @@ std::optional<Text> Translator::functionPointerAssign(const BinaryOperator& b) {
   return "(" + l + " = " + std::to_string(it - targets->begin()) + ")";
 }
 
+// SLV-160: a call of the target that sel (an index) names, as a direct
+// call of each: the callee's own C function, or its contract.
+Text Translator::targetsCall(const std::vector<const FunctionDecl*>& targets, const std::string& sel,
+                             const std::string& args, SourceLocation at) {
+  std::string chain;
+  for (std::size_t j = targets.size(); j-- > 0;) {
+    const FunctionDecl& callee = *targets[j];
+    if (callee.getCanonicalDecl() == fd_.getCanonicalDecl() && at.isValid())
+      openRound("the recursive call", lineOf(at));
+    std::string name;
+    if (isTrustedCallee(callee, sm_)) {
+      TRY(n, contractFor(callee));
+      name = n;
+    } else {
+      name = cFunctionName(callee);
+      if (inContract_) out_.contractCallees.insert(usrOf(callee));
+      if (!callee.isDefined()) {
+        auto contract = contractFor(callee);
+        out_.externals[name] = contract ? *contract : std::string();
+        out_.contracts.emplace(name, trustName(callee));
+      }
+    }
+    std::string one = name + "(" + args + ")";
+    chain = chain.empty() ? one : "(" + sel + " == " + std::to_string(j) + " ? " + one + " : " + chain + ")";
+  }
+  return chain;
+}
+
+// SLV-172: the callable argument of a std algorithm when it is the name of
+// a function (`f`, `&f`) or a local function pointer (SLV-160): its targets
+// and the index of the one it holds. nullopt: neither.
+std::optional<Translator::Callable> Translator::functionCallable(const Expr* e) {
+  const Expr* p = e->IgnoreParenImpCasts();
+  if (const FunctionDecl* f = namedFunction(p); f != nullptr && !isa<CXXMethodDecl>(f))
+    return Callable{{f}, "0"};
+  if (const auto* targets = functionPointerVar(p); targets != nullptr && !isa<UnaryOperator>(p)) {
+    auto sel = expr(p);
+    if (!sel) return std::nullopt;
+    return Callable{*targets, *sel};
+  }
+  return std::nullopt;
+}
+
 std::optional<Text> Translator::functionPointerCall(const CallExpr& c) {
   const auto* targets = functionPointerVar(c.getCallee());
   if (targets == nullptr) return std::nullopt;
@@ -1663,27 +1706,7 @@ std::optional<Text> Translator::functionPointerCall(const CallExpr& c) {
   }
   std::string sel = "pork_fp" + k;
   before = "int " + sel + " = " + p + "; " + before;
-  std::string chain;
-  for (std::size_t j = targets->size(); j-- > 0;) {
-    const FunctionDecl& callee = *(*targets)[j];
-    if (callee.getCanonicalDecl() == fd_.getCanonicalDecl() && c.getBeginLoc().isValid())
-      openRound("the recursive call", lineOf(c.getBeginLoc()));
-    std::string name;
-    if (isTrustedCallee(callee, sm_)) {
-      TRY(n, contractFor(callee));
-      name = n;
-    } else {
-      name = cFunctionName(callee);
-      if (inContract_) out_.contractCallees.insert(usrOf(callee));
-      if (!callee.isDefined()) {
-        auto contract = contractFor(callee);
-        out_.externals[name] = contract ? *contract : std::string();
-        out_.contracts.emplace(name, trustName(callee));
-      }
-    }
-    std::string one = name + "(" + args + ")";
-    chain = chain.empty() ? one : "(" + sel + " == " + std::to_string(j) + " ? " + one + " : " + chain + ")";
-  }
+  TRY(chain, targetsCall(*targets, sel, args, c.getBeginLoc()));
   if (c.getType()->isVoidType()) return "({ " + before + "(void)" + chain + "; })";
   return "({ " + before + chain + "; })";
 }
