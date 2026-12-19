@@ -94,3 +94,41 @@ void bump_each(std::vector<char>& v, const std::function<void(char)>& visit) {
 void grows_while_walking(std::vector<char>& v) {
   bump_each(v, [&v](char c) { v.push_back(c); });
 }
+
+// --- constructors --------------------------------------------------------
+
+// A constructor that only calls the callback does not keep it.
+struct Runner {
+  int runs = 0;
+  // rules: STN-200
+  // expect: stone: assuming dispatch std::function::operator()
+  explicit Runner(const std::function<void(unsigned)>& f) {
+    f(1);
+    runs = 1;
+  }
+};
+
+// rules: STN-200
+// expect: stone: assuming dispatch std::function::operator()
+unsigned run_once() {
+  unsigned n = 0;
+  Runner r([&n](unsigned x) { n += x; });
+  return n + static_cast<unsigned>(r.runs);
+}
+
+// A constructor keeps it when a member initializer copies it: returned,
+// the object would call a lambda whose captures are gone.
+struct Holder {
+  std::function<void(unsigned long)> f;
+  // rules: STN-199
+  // expect: stone: assuming std::function
+  explicit Holder(const std::function<void(unsigned long)>& g) : f(g) {}
+};
+
+// rules: STN-200
+// expect: not-stone: gives 'Holder::Holder' a std::function that borrows, and it keeps parameter 1 beyond the call (STN-200)
+Holder make_holder() {
+  unsigned long n = 0;
+  Holder h([&n](unsigned long x) { n += x; });
+  return h;
+}

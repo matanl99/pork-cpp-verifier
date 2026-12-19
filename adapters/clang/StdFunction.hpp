@@ -168,12 +168,18 @@ inline CallableUses callableUses(const clang::FunctionDecl& fd) {
   // the argument position of `e` in a call of a function of the program,
   // when the parameter there is a callableParameter.
   auto handedTo = [&](const Expr* e, const DynTypedNode& parent) -> std::optional<std::pair<const FunctionDecl*, unsigned>> {
-    const auto* call = parent.get<CallExpr>();
-    if (call == nullptr || isa<CXXOperatorCallExpr>(call)) return std::nullopt;
-    const FunctionDecl* callee = call->getDirectCallee();
+    const FunctionDecl* callee = nullptr;
+    std::vector<const Expr*> args;
+    if (const auto* call = parent.get<CallExpr>(); call != nullptr && !isa<CXXOperatorCallExpr>(call)) {
+      callee = call->getDirectCallee();
+      args.assign(call->arg_begin(), call->arg_end());
+    } else if (const auto* ce = parent.get<CXXConstructExpr>()) {  // a constructor of the program
+      callee = ce->getConstructor();
+      args.assign(ce->arg_begin(), ce->arg_end());
+    }
     if (callee == nullptr || ctx.getSourceManager().isInSystemHeader(callee->getLocation())) return std::nullopt;
-    for (unsigned j = 0; j < call->getNumArgs() && j < callee->getNumParams(); ++j)
-      if (call->getArg(j)->IgnoreImplicit() == e->IgnoreImplicit() && callableParameter(*callee->getParamDecl(j)))
+    for (unsigned j = 0; j < args.size() && j < callee->getNumParams(); ++j)
+      if (args[j]->IgnoreImplicit() == e->IgnoreImplicit() && callableParameter(*callee->getParamDecl(j)))
         return std::pair{callee, j};
     return std::nullopt;
   };
@@ -184,17 +190,28 @@ inline CallableUses callableUses(const clang::FunctionDecl& fd) {
       ShouldVisitLambdaBody = true;
     }
     std::vector<const DeclRefExpr*> refs;
-    std::vector<const CallExpr*> calls;
+    // calls and constructions: the callee and its arguments.
+    std::vector<std::pair<const FunctionDecl*, std::vector<const Expr*>>> calls;
     bool VisitDeclRefExpr(DeclRefExpr* d) override {
       refs.push_back(d);
       return true;
     }
     bool VisitCallExpr(CallExpr* c) override {
-      calls.push_back(c);
+      calls.emplace_back(c->getDirectCallee(), std::vector<const Expr*>(c->arg_begin(), c->arg_end()));
+      return true;
+    }
+    // a constructor keeps what it is given as a function does
+    // (`Holder h([&n](int x) { n += x; });`).
+    bool VisitCXXConstructExpr(CXXConstructExpr* c) override {
+      calls.emplace_back(c->getConstructor(), std::vector<const Expr*>(c->arg_begin(), c->arg_end()));
       return true;
     }
   } scan;
   scan.TraverseStmt(const_cast<Stmt*>(body));
+  // a constructor's member initializers use its parameters too (`f(g)`).
+  if (const auto* ctor = dyn_cast<CXXConstructorDecl>(&fd))
+    for (const CXXCtorInitializer* i : ctor->inits())
+      if (i->getInit() != nullptr) scan.TraverseStmt(const_cast<Expr*>(i->getInit()));
   for (const DeclRefExpr* d : scan.refs) {
     const auto* p = dyn_cast<ParmVarDecl>(d->getDecl());
     auto it = p != nullptr ? params.find(p) : params.end();
@@ -235,11 +252,10 @@ inline CallableUses callableUses(const clang::FunctionDecl& fd) {
     }
     if (!ok) out.kept.insert(it->second);
   }
-  for (const CallExpr* c : scan.calls) {
-    const FunctionDecl* callee = c->getDirectCallee();
+  for (const auto& [callee, args] : scan.calls) {
     if (callee == nullptr) continue;
-    for (unsigned j = 0; j < c->getNumArgs() && j < callee->getNumParams(); ++j) {
-      auto [le, ce] = callbackLambda(c->getArg(j));
+    for (unsigned j = 0; j < args.size() && j < callee->getNumParams(); ++j) {
+      auto [le, ce] = callbackLambda(args[j]);
       if (le == nullptr) continue;
       bool byRef = false;
       for (const LambdaCapture& cap : le->captures()) byRef = byRef || cap.getCaptureKind() == LCK_ByRef;

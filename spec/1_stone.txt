@@ -3128,10 +3128,11 @@ local or value parameter that no other argument names (`lambda argument
 writes 'v', captured by reference`). Its body is checked as part of the
 function where it is written, which is a target of the calls of that
 signature (STN-199). No function along the callback's way may keep it: a
-function keeps such a parameter when it uses it other than by calling it,
-testing it (operator bool), capturing it by reference, or handing it to a
-parameter of the same kind of a function of the program, which then must
-not keep it either; this is followed over every translation unit (`gives
+function (a constructor too, with its member initializers) keeps such a
+parameter when it uses it other than by calling it, testing it (operator
+bool), capturing it by reference, or handing it to a parameter of the same
+kind of a function or constructor of the program, which then must not keep
+it either; this is followed over every translation unit (`gives
 'keep' a std::function that borrows, and it keeps parameter 1 beyond the
 call`). A callee without a body in the analysed sources may keep it. Any
 other conversion of a lambda that captures by reference stays rejected
