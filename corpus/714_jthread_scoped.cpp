@@ -206,7 +206,7 @@ int captures_by_reference() {
 
 // std::thread is not joined by its destructor: still rejected.
 // rules: STN-169
-// expect: not-stone: local variable 't' has type std::thread (threads are not supported (STN-169))
+// expect: not-stone: local variable 't' has type std::thread (threads are not supported (STN-169); a local std::jthread, whose destructor joins, is (STN-206))
 int plain_thread() {
   int a = 0;
   std::thread t(bump, std::ref(a));

@@ -23,7 +23,7 @@ int join_ref() {
 // destroys a joinable thread that a caller started: std::terminate
 // ([thread.thread.destr]).
 // rules: STN-169
-// expect: not-stone: parameter 'v' has type std::vector<std::thread> & (template argument std::thread of std::vector<std::thread> is not a value type (threads are not supported (STN-169)))
+// expect: not-stone: parameter 'v' has type std::vector<std::thread> & (template argument std::thread of std::vector<std::thread> is not a value type (threads are not supported (STN-169); a local std::jthread, whose destructor joins, is (STN-206)))
 void clear_threads(std::vector<std::thread>& v) { v.clear(); }
 // rules: STN-169
 // expect: not-stone: threads are not supported (STN-169)
@@ -45,8 +45,8 @@ struct Worker {
   int id;
 };
 // rules: STN-169
-// expect: not-stone: parameter 'w' has type const Worker & (field 't' of Worker has type std::thread (threads are not supported (STN-169)))
+// expect: not-stone: parameter 'w' has type const Worker & (field 't' of Worker has type std::thread (threads are not supported (STN-169); a local std::jthread, whose destructor joins, is (STN-206)))
 int worker_id(const Worker& w) { return w.id; }
 // rules: STN-169
-// expect: not-stone: parameter 't' has type std::thread & (threads are not supported (STN-169))
+// expect: not-stone: parameter 't' has type std::thread & (threads are not supported (STN-169); a local std::jthread, whose destructor joins, is (STN-206))
 void replace_thread(std::thread& t) { t = std::thread(); }

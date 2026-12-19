@@ -991,7 +991,12 @@ class TypeRules {
     if (std::string qn = decl.getQualifiedNameAsString();
         (qn == "std::thread" || qn == "std::jthread") && !trust_.types.contains(qn) &&
         decl.getASTContext().getSourceManager().isInSystemHeader(decl.getLocation()))
-      return std::string(threadsNotSupported);
+      // std::thread: point to the form that is allowed. Its destructor
+      // calls std::terminate on a thread that was not joined, also when
+      // something throws before join(); std::jthread's joins.
+      return qn == "std::thread"
+                 ? std::string(threadsNotSupported) + "; a local std::jthread, whose destructor joins, is (STN-206)"
+                 : std::string(threadsNotSupported);
     if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(&decl)) {
       std::string tmpl = withoutTemplateArgs(spec->getSpecializedTemplate()->getQualifiedNameAsString());
       // STN-71: en vy av en temporär array, aldrig en värdetyp (inte heller

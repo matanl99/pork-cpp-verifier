@@ -3725,7 +3725,9 @@ thread (STN-79). A call to, or a type from, std::thread, std::jthread,
 std::async or std::future that the trust file does not cover, outside the
 forms STN-190 and STN-206 allow, is rejected (a parallel algorithm: STN-204)
 with `threads are not supported (STN-169)`, not with a hint to trust it;
-std::thread and std::jthread so also as an element of a container, a
+for the type std::thread the reason adds `a local std::jthread, whose
+destructor joins, is (STN-206)`: a std::thread joined right after its start
+still calls std::terminate when something throws in between; std::thread and std::jthread so also as an element of a container, a
 template argument or a field (`std::vector<std::thread>&`: clearing it may
 destroy a joinable thread, which is std::terminate, [thread.thread.destr]);
 this reason comes before STN-79 for the same call. An OpenMP directive is
