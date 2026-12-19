@@ -1890,6 +1890,7 @@ Reason Checker::useAfterMove(const DeclRefExpr* dr, const Path& moved, const std
   }
   if (!relevant) return std::nullopt;
   const Expr* top = largestPath(dr);
+  if (d == moved.root && moved.fields.empty() && futureValidCall(dr)) return std::nullopt;  // STN-190: false, not undefined
   std::optional<Path> q = pathOf(top);
   if (!q) return "'" + d->getNameAsString() + "' is used after " + what;
   // v[i].f: vilket element är okänt, så varje väg i roten överlappar.
@@ -1910,7 +1911,29 @@ Reason Checker::useAfterMove(const DeclRefExpr* dr, const Path& moved, const std
     kill = true;
     return std::nullopt;
   }
+  if (whole && futureValidCall(top)) return std::nullopt;  // STN-190
   return "'" + q->text + "' is used after " + what;
+}
+
+// STN-190: is e the object of valid() on a std::future or
+// std::shared_future? valid() needs no shared state: after get() or a move
+// it is false ([futures.unique.future]/3, [futures.shared.future]).
+bool Checker::futureValidCall(const Expr* e) const {
+  if (!TypeRules::isFutureType(e->getType())) return false;
+  auto& ctx = const_cast<ASTContext&>(types_.context());
+  auto parents = ctx.getParents(*e);
+  // valid() is const and, in libstdc++, a member of a base of std::future
+  while (parents.size() == 1 && parents[0].get<ImplicitCastExpr>() != nullptr &&
+         (parents[0].get<ImplicitCastExpr>()->getCastKind() == CK_NoOp ||
+          parents[0].get<ImplicitCastExpr>()->getCastKind() == CK_UncheckedDerivedToBase ||
+          parents[0].get<ImplicitCastExpr>()->getCastKind() == CK_DerivedToBase))
+    parents = ctx.getParents(*parents[0].get<ImplicitCastExpr>());
+  const auto* me = parents.size() == 1 ? parents[0].get<MemberExpr>() : nullptr;
+  if (me == nullptr || me->getBase()->IgnoreImpCasts() != e) return false;
+  auto up = ctx.getParents(*me);
+  const auto* mc = up.size() == 1 ? up[0].get<CXXMemberCallExpr>() : nullptr;
+  const CXXMethodDecl* md = mc ? mc->getMethodDecl() : nullptr;
+  return md != nullptr && md->getName() == "valid" && md->getNumParams() == 0;
 }
 
 // STN-101: är e objektet i ett anrop som std.txt märker `resets`? Då anropet.

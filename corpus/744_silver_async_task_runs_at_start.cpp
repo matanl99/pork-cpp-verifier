@@ -136,3 +136,32 @@ int readers() {
   assert(sum == 100);
   return sum;
 }
+
+// valid() is false after get() ([futures.unique.future]/3).
+// rules: SLV-159
+// expect: silver: assuming std::async
+int fetched_not_valid() {
+  auto task = std::async(std::launch::deferred, halve, 84);
+  int half = task.get();
+  assert(!task.valid());
+  return half;
+}
+
+// rules: SLV-159
+// expect: silver: assuming std::async
+int stored_not_valid() {
+  int level = 0;
+  auto task = std::async(store, std::ref(level));
+  task.get();
+  assert(!task.valid() && level == 120);
+  return level;
+}
+
+// rules: SLV-159
+// expect: stone: not silver: assertion 'task.valid()'
+int fetched_still_valid() {
+  auto task = std::async(halve, 84);
+  int half = task.get();
+  assert(task.valid());
+  return half;
+}

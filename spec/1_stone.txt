@@ -3791,7 +3791,9 @@ rejected. get(), wait(), valid(), the
 move constructor, move assignment and the destructor are allowed; share(),
 wait_for(), wait_until() and std::shared_future stay rejected (STN-169).
 get() empties the future: like std::move(f) (STN-57, STN-96), f shall not be
-used after f.get() until it is assigned again (`'f' is used after f.get()`).
+used after f.get() until it is assigned again (`'f' is used after f.get()`),
+except by f.valid(), which needs no shared state and is then false
+([futures.unique.future]/3); so after std::move(f).
 Two get() in one expression are two calls with side effects (STN-21).
 One container is allowed: a local std::vector<std::future<R>> (std's
 allocator), not const or volatile, built empty, whose every use is one of

@@ -187,7 +187,23 @@ long get_twice(std::vector<int> a) {
   return r + f.get();
 }
 // rules: STN-190
-// expect: not-stone: 'f' is used after
+// expect: not-stone: 'f' is used after f.get() (STN-190)
+long wait_after_get(std::vector<int> a) {
+  auto f = std::async(total, a);
+  long r = f.get();
+  f.wait();
+  return r;
+}
+// valid() needs no shared state: it is false after get() or a move.
+// rules: STN-190
+// expect: stone: assuming std::async
+bool valid_after_get(std::vector<int> a) {
+  auto f = std::async(total, a);
+  long r = f.get();
+  return r > 0 && !f.valid();
+}
+// rules: STN-190
+// expect: stone: assuming std::async
 bool valid_after_move(std::vector<int> a) {
   auto f = std::async(total, a);
   auto g = std::move(f);
@@ -498,7 +514,7 @@ long counted_side() {
   return 1;
 }
 // rules: STN-190
-// expect: not-stone: calls std::async with 'lambda at line 503', which has a default argument for 'b', evaluated in the task's thread (STN-190)
+// expect: not-stone: calls std::async with 'lambda at line 519', which has a default argument for 'b', evaluated in the task's thread (STN-190)
 long lambda_default_argument() {
   auto f = std::async(std::launch::async, [](int a, long b = counted_side()) { return a + b; }, 3);
   return f.get();
