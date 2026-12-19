@@ -432,6 +432,14 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
         if (declared.insert(key).second) program += text;
       contracts.insert(c->contracts.begin(), c->contracts.end());
     }
+    v.contractUsrs.clear();
+    for (const CFunction* c : parts)
+      for (const auto& [cName, usr] : c->contractUsrs) {
+        auto name = contracts.find(cName);
+        if (name == contracts.end()) continue;
+        auto [it, fresh] = v.contractUsrs.emplace(name->second, usr);
+        if (!fresh && it->second != usr) it->second.clear();
+      }
     // Ärvda förvillkor: kontraktets __pre (med dess typer och villkor), annars 1.
     for (const CFunction* c : parts)
       for (const auto& [macro, method] : c->inherits) {

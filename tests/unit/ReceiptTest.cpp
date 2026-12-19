@@ -261,3 +261,20 @@ TEST(Receipt, SaysWhyAFunctionOfItHasNoContract) {
                                 "contract for it"),
             "not supported");
 }
+
+TEST(Receipt, TellsOverloadsApartByTheUsrOfTheCall) {
+  auto r = pork::parseReceipt(
+      "pork-receipt 1\npork 1.0\nlibrary liba.a sha256 ab\nfunction usr:i\n  name scale\n"
+      "  signature int (int)\n  level stone\nfunction usr:l\n  name scale\n  signature long (long)\n"
+      "  level silver\n");
+  ASSERT_TRUE(r.has_value()) << r.error();
+  Receipts receipts{{*r}};
+  EXPECT_EQ(pork::explainReceiptContracts("no contract for 'scale'", receipts, {{"scale", "usr:l"}}),
+            "calls 'scale', silver in the receipt of liba.a, but the receipt carries no contract for it");
+  EXPECT_EQ(pork::explainReceiptContracts("no contract for 'scale'", receipts, {{"scale", "usr:i"}}),
+            "calls 'scale', which is stone but not silver in the receipt of liba.a");
+  // without the usr (or with both overloads called), the name does not say
+  EXPECT_EQ(pork::explainReceiptContracts("no contract for 'scale'", receipts), "no contract for 'scale'");
+  EXPECT_EQ(pork::explainReceiptContracts("no contract for 'scale'", receipts, {{"scale", ""}}),
+            "no contract for 'scale'");
+}

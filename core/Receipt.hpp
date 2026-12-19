@@ -126,16 +126,6 @@ struct Receipts {
         if (!e.contract.empty() && e.level == "silver" && seen.insert(usr).second) out.push_back(e.contract);
     return out;
   }
-  // By the qualified name a reason gives (the first receipt that names it).
-  const ReceiptEntry* findByName(const std::string& name, std::string* library = nullptr) const {
-    for (const Receipt& r : all)
-      for (const auto& [usr, e] : r.entries)
-        if (e.name == name) {
-          if (library != nullptr) *library = r.library;
-          return &e;
-        }
-    return nullptr;
-  }
   const ReceiptEntry* find(const std::string& usr, std::string* library = nullptr) const {
     for (const Receipt& r : all)
       if (auto it = r.entries.find(usr); it != r.entries.end()) {
@@ -152,23 +142,37 @@ inline std::string receiptAssumption(const std::string& library) { return "recei
 // SLV-21 over a receipt (STN-228): `no contract for 'f'` in a Silver reason
 // or finding, where f is a function of a receipt, says why the receipt has
 // none: f is not silver in the library, or it is but its contract cannot be
-// carried (a member function, a condition that calls other functions).
-inline std::string explainReceiptContracts(std::string text, const Receipts& receipts) {
+// carried (a member function, a condition that calls other functions). The
+// function is found by the usr the proof gives the name (usrs); without one
+// (or with "", several overloads), by the name, and only when every
+// function of the receipts with it gives the same answer.
+inline std::string explainReceiptContracts(std::string text, const Receipts& receipts,
+                                           const std::map<std::string, std::string>& usrs = {}) {
   static const std::string marker = "no contract for '";
+  auto why = [](const std::string& name, const ReceiptEntry& e, const std::string& library) -> std::string {
+    if (!e.stoneOrBetter()) return "";
+    if (e.level == "silver")
+      return "calls '" + name + "', silver in the receipt of " + library + ", but the receipt carries no contract for it";
+    return "calls '" + name + "', which is " + e.level + " but not silver in the receipt of " + library;
+  };
   for (std::size_t at = text.find(marker); at != std::string::npos; at = text.find(marker, at + 1)) {
     std::size_t start = at + marker.size();
     std::size_t end = text.find('\'', start);
     if (end == std::string::npos) break;
     std::string name = text.substr(start, end - start);
-    std::string library;
-    const ReceiptEntry* e = receipts.findByName(name, &library);
-    if (e == nullptr || !e->stoneOrBetter()) continue;
-    std::string why = e->level == "silver"
-                          ? "calls '" + name + "', silver in the receipt of " + library +
-                                ", but the receipt carries no contract for it"
-                          : "calls '" + name + "', which is " + e->level + " but not silver in the receipt of " + library;
-    text.replace(at, end + 1 - at, why);
-    at += why.size() - 1;
+    std::set<std::string> whys;
+    if (auto u = usrs.find(name); u != usrs.end() && !u->second.empty()) {
+      std::string library;
+      if (const ReceiptEntry* e = receipts.find(u->second, &library)) whys.insert(why(name, *e, library));
+    } else {
+      for (const Receipt& r : receipts.all)
+        for (const auto& [usr, e] : r.entries)
+          if (e.name == name) whys.insert(why(name, e, r.library));
+    }
+    if (whys.size() != 1 || whys.begin()->empty()) continue;
+    std::string replacement = *whys.begin();
+    text.replace(at, end + 1 - at, replacement);
+    at += replacement.size() - 1;
   }
   return text;
 }

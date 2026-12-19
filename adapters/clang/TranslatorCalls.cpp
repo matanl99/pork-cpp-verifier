@@ -766,6 +766,7 @@ Text Translator::call(const CallExpr& c) {
       auto contract = contractFor(*callee);
       out_.externals[name] = contract ? *contract : std::string();
       out_.contracts.emplace(name, trustName(*callee));
+      out_.contractUsrs.emplace(name, usrOf(*callee));
     }
   }
 

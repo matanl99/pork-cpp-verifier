@@ -142,8 +142,8 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
   // STN-228/SLV-21: a function of a receipt with no contract there, and why.
   if (prover != nullptr && trust.receipts != nullptr)
     for (auto& [usr, v] : verdict) {
-      v.reason = explainReceiptContracts(v.reason, *trust.receipts);
-      for (std::string& f : v.findings) f = explainReceiptContracts(f, *trust.receipts);
+      v.reason = explainReceiptContracts(v.reason, *trust.receipts, v.contractUsrs);
+      for (std::string& f : v.findings) f = explainReceiptContracts(f, *trust.receipts, v.contractUsrs);
     }
 
   // Oraklet prövar flödet: också en funktion vars krav inte håller har ett

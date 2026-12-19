@@ -5156,7 +5156,9 @@ which is stone but not silver in the receipt of libgeo.a`, a callee), or
 it is but its contract cannot be carried, as for a member function or a
 condition that calls another function (`calls 'geo::step', silver in the
 receipt of libgeo.a, but the receipt carries no contract for it`, not
-supported).
+supported). The function is the one the call names (its usr: of two
+overloads, the one called); where that is not known and the functions of
+the name give different answers, the reason stays `no contract for`.
 A function the receipt names may be given to a function pointer parameter
 whose targets are not known (STN-234), or be called by one: it does not
 throw if the library's verdict assumes no throw (`throws T`) and it

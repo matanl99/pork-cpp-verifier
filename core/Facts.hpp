@@ -229,6 +229,9 @@ struct CFunction {
   std::string satisfiable;  // självtest (eget program): förvillkoren antas, sedan kSatisfiableMarker; tomt = inga förvillkor
   std::vector<ReachPoint> reach;  // markörerna i definitionen, i id-ordning
   std::map<std::string, std::string> contracts;  // C-namn på anropade kontrakt -> C++-namn
+  // the usr of a called function without a definition here, by its C name
+  // (a key of contracts): the C++ name alone does not tell overloads apart
+  std::map<std::string, std::string> contractUsrs;
   std::set<std::string> assumptions;  // modellens gränser, t.ex. "std::vector size <= 16"
   // SLV-16: what runs as often as the inputs say, which the prover unrolls
   // to --unwind: "the loop at line 2", "the recursive call at line 3". A
@@ -699,6 +702,10 @@ struct Verdict {
   // with a constant count from the code, SLV-81): not in `assumptions`,
   // listed only by --verdicts-out.
   std::set<std::string> derived{};
+  // Silver: the usr of each called function without a definition in the
+  // proof, by the name "no contract for" gives it ("" when the name is that
+  // of several, overloads), so that a receipt can say why it has none.
+  std::map<std::string, std::string> contractUsrs{};
 
   static Verdict stone() { return {}; }
   static Verdict trust() { return {Kind::trusted, {}, {}}; }
