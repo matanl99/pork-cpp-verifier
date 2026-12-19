@@ -1184,9 +1184,15 @@ Text Translator::valueInit(QualType t) {
   TRY(ct, cType(t));
   // SLV-87: designerat, i structens ordning (basernas fält först).
   std::string parts;
+  std::vector<std::pair<std::string, std::string>> fields;
+  bool self = std::ranges::any_of(allFields(*rd), [](const FieldDecl* f) {
+    return f->hasInClassInitializer() && readsThis(f->getInClassInitializer());
+  });
   for (const FieldDecl* f : allFields(*rd)) {
     std::string v;
     if (f->hasInClassInitializer()) {
+      std::optional<SelfAsObject> object;  // STN-104 (fieldByField)
+      if (self) object.emplace(*this);
       TRY(x, fieldInit(*f, f->getInClassInitializer()));
       v = x;
     } else {
@@ -1194,7 +1200,9 @@ Text Translator::valueInit(QualType t) {
       v = x;
     }
     parts += (parts.empty() ? "." : ", .") + f->getNameAsString() + " = " + v;
+    fields.emplace_back(f->getNameAsString(), v);
   }
+  if (self) return fieldByField(ct, fields);
   if (parts.empty()) return "(" + ct + "){0}";
   return "(" + ct + "){" + parts + "}";
 }

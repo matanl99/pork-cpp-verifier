@@ -1198,6 +1198,12 @@ without an initializer are zero in value initialization. An unnamed
 bit-field has no value in C. A class whose implicit constructor would run a
 user-provided default constructor of a base, or that has a virtual base,
 shall not be translated ("not translated yet").
+A default member initializer may read an earlier field (STN-104): it reads
+the object being built, also when the object is built outside a method or by
+a list whose omitted fields take their initializers, and never the object of
+a method that builds it (a field of the same name there is another object).
+Such an object shall be built field by field in that order, starting from
+zeros, and an error in an initializer is found where it runs.
 
 SLV-92  Constructors of bases without fields
 When a constructor initializes a base class that has no fields, the

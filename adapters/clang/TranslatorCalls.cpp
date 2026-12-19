@@ -41,7 +41,7 @@ Text Translator::member(const MemberExpr& m) {
   if (f->getType()->isReferenceType()) {  // kontextreferens: pekaren i structen
     if (isThis(base)) {
       if (self_ == Self::none) return fail("'this' outside a method");
-      return std::string("(*") + (selfIsPointer() ? "self->" : "self.") + name + ")";
+      return "(*" + selfName_ + (selfIsPointer() ? "->" : ".") + name + ")";
     }
     if (m.isArrow()) return fail("reference field '" + name + "' through a pointer");
     TRY(b, expr(base));
@@ -49,7 +49,7 @@ Text Translator::member(const MemberExpr& m) {
   }
   if (isThis(base)) {
     if (self_ == Self::none) return fail("'this' outside a method");
-    return selfIsPointer() ? "self->" + name : "self." + name;
+    return selfName_ + (selfIsPointer() ? "->" : ".") + name;
   }
   if (const FieldDecl* of = m.isArrow() ? owningField(base) : nullptr) {  // this->f->m (SLV-75)
     TRY(b, expr(base));
@@ -1155,6 +1155,12 @@ Text Translator::defaultValue(const CXXRecordDecl& rd) {
   TRY(ct, cType(ctx_.getCanonicalTagType(&rd)));
   // SLV-87: designerat, i structens ordning (basernas fält först).
   std::string parts;
+  std::vector<std::pair<std::string, std::string>> fields;
+  bool self = std::ranges::any_of(allFields(rd), [](const FieldDecl* f) {
+    return f->hasInClassInitializer() && readsThis(f->getInClassInitializer());
+  });
+  std::optional<SelfAsObject> object;
+  if (self) object.emplace(*this);
   for (const FieldDecl* f : allFields(rd)) {
     std::string v;
     if (f->hasInClassInitializer()) {
@@ -1176,9 +1182,30 @@ Text Translator::defaultValue(const CXXRecordDecl& rd) {
       return fail("field '" + f->getNameAsString() + "' of " + recordName(rd) + " has no initializer");
     }
     parts += (parts.empty() ? "." : ", .") + f->getNameAsString() + " = " + v;
+    fields.emplace_back(f->getNameAsString(), v);
   }
+  if (self) return fieldByField(ct, fields);
   if (parts.empty()) return "(" + ct + "){0}";
   return "(" + ct + "){" + parts + "}";
+}
+
+bool Translator::readsThis(const Stmt* s) {
+  if (s == nullptr) return false;
+  if (isa<CXXThisExpr>(s)) return true;
+  if (const auto* d = dyn_cast<CXXDefaultInitExpr>(s)) return readsThis(d->getExpr());
+  return std::ranges::any_of(s->children(), [](const Stmt* c) { return readsThis(c); });
+}
+
+// STN-104: `struct S { int a = 1; int b = a + 1; }`: C cannot name a
+// compound literal inside itself, so the object is a local `pork_new` that
+// the fields are assigned to in order (it starts as zeros, never
+// uninitialized). Objects built inside such an initializer get their own
+// block, so an inner `pork_new` belongs to the inner object.
+Text Translator::fieldByField(const std::string& ct, const std::vector<std::pair<std::string, std::string>>& fields) {
+  std::string n = newObject;
+  std::string out = "({ " + ct + " " + n + " = (" + ct + "){0}; ";
+  for (const auto& [name, value] : fields) out += n + "." + name + " = " + value + "; ";
+  return out + n + "; })";
 }
 
 Text Translator::initList(const InitListExpr& il) {
@@ -1248,15 +1275,28 @@ Text Translator::aggregateInit(QualType t, const std::vector<const Expr*>& inits
   std::string parts;
   std::vector<const FieldDecl*> fs(t.getCanonicalType()->getAsCXXRecordDecl()->field_begin(),
                                    t.getCanonicalType()->getAsCXXRecordDecl()->field_end());
+  // STN-104: a default member initializer in the list that reads an earlier
+  // field (fieldByField). An explicit initializer is the caller's expression,
+  // and `this` in it is the caller's object, not the new one.
+  bool self = inits.size() <= fs.size() && std::ranges::any_of(inits, [](const Expr* e) {
+    return isa<CXXDefaultInitExpr>(e->IgnoreImplicit()) && readsThis(e);
+  });
+  std::vector<std::pair<std::string, std::string>> fields;
   for (std::size_t k = 0; k < inits.size(); ++k) {
+    std::optional<SelfAsObject> object;
+    if (self && isa<CXXDefaultInitExpr>(inits[k]->IgnoreImplicit())) object.emplace(*this);
+    std::string x;
     if (k < fs.size() && unusedPointer(fs[k])) {  // SLV-117: only null
-      TRY(x, fieldInit(*fs[k], inits[k]));
-      parts += (parts.empty() ? "" : ", ") + x;
-      continue;
+      TRY(v, fieldInit(*fs[k], inits[k]));
+      x = v;
+    } else {
+      TRY(v, expr(inits[k]));
+      x = v;
     }
-    TRY(x, expr(inits[k]));
     parts += (parts.empty() ? "" : ", ") + x;
+    if (self) fields.emplace_back(fs[k]->getNameAsString(), x);
   }
+  if (self) return fieldByField(ct, fields);
   return "(" + ct + "){" + parts + "}";
 }
 

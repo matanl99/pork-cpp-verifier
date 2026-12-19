@@ -663,8 +663,8 @@ class Translator {
   // size`), each names its parameters: `std::span size <= 16 for 'src'`.
   void nameParameterSizes(const std::vector<std::pair<std::string, std::string>>& sizes);
 
-  std::string selfValue() const { return selfIsPointer() ? "(*self)" : "self"; }
-  std::string selfPointer() const { return selfIsPointer() ? "self" : "&self"; }
+  std::string selfValue() const { return selfIsPointer() ? "(*" + selfName_ + ")" : selfName_; }
+  std::string selfPointer() const { return selfIsPointer() ? selfName_ : "&" + selfName_; }
   static bool isThis(const Expr* e);
   Text expr(const Expr* e);
   Text markedSideEffect(const Expr* e);
@@ -771,6 +771,29 @@ class Translator {
   Text ctorInits(const CXXConstructorDecl& ctor);
   Text construct(const CXXConstructExpr& c);
   Text defaultValue(const CXXRecordDecl& rd);
+  // STN-104: an in-class initializer may read earlier fields of the object
+  // being built. Such an object is built field by field in a statement
+  // expression whose local `pork_new` is the object (fieldByField), and
+  // `this` names it while the initializers are translated (SelfAsObject).
+  // A method's own `self` keeps its name, so nothing is hidden.
+  static constexpr const char* newObject = "pork_new";
+  static bool readsThis(const Stmt* s);
+  static Text fieldByField(const std::string& ct, const std::vector<std::pair<std::string, std::string>>& fields);
+  struct SelfAsObject {
+    Translator& t;
+    Self saved;
+    std::string savedName;
+    explicit SelfAsObject(Translator& tr) : t(tr), saved(tr.self_), savedName(tr.selfName_) {
+      t.self_ = Self::value;
+      t.selfName_ = newObject;
+    }
+    ~SelfAsObject() {
+      t.self_ = saved;
+      t.selfName_ = savedName;
+    }
+    SelfAsObject(const SelfAsObject&) = delete;
+    SelfAsObject& operator=(const SelfAsObject&) = delete;
+  };
   Text initList(const InitListExpr& il);
   Text parenListInit(const CXXParenListInitExpr& pl);
   Text aggregateInit(QualType t, const std::vector<const Expr*>& inits, const Expr* filler);
@@ -1058,6 +1081,7 @@ class Translator {
   CFunction out_;
   void openRound(const std::string& what, const std::string& at);
   Self self_ = Self::none;
+  std::string selfName_ = "self";  // the C name of *this (SelfAsObject)
   std::set<const VarDecl*> pointers_;
 
   // T&-parametrar och lokala referenser: pekare i C
