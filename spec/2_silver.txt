@@ -2447,9 +2447,17 @@ valid() (`precondition of 'std::future::get': valid()`), and get() gives
 the result and leaves t without one. Stone has shown that nothing else
 touches what the task writes until get() or wait(), and nothing writes
 what it is lent to read (STN-192, STN-208), so every interleaving ends in
-the state of that call. A deferred task runs there too: a finding in a
-task that is never fetched is one more finding, never one less. f's own
-proof shows that it does not throw (SLV-43), as for a call.
+the state of that call. A task with std::launch::deferred runs at the
+first get() or wait() and never without one, and with no policy, or both,
+it may be either ([futures.async]/3). When such a task may write (through
+std::ref of what is not const, a std::span of what is not const, or a
+lambda's capture by reference or of this), whether it ran is unknown in C:
+get() and wait() show that it ran, and at the end of the block of a
+deferred task's future it ran exactly when it was fetched. Its findings
+are still checked as if it ran, one more finding, never one less, and so
+is a task that writes nothing: only its result shows whether it ran, and
+only get() gives that. f's own proof shows that it does not throw
+(SLV-43), as for a call.
 A local `std::jthread t(f, args...)` is translated in the same form, with
 f's result dropped and f maybe taking the thread's std::stop_token first,
 and t used only by join(), joinable() and request_stop(): the declaration
@@ -2467,7 +2475,9 @@ t's block, and that two tasks or threads write no common part of an array
 std::vector<std::future<R>> or std::vector<std::jthread> built empty, in
 the forms Stone allows (STN-190, STN-210), is a vector of R, of
 whether each thread is joinable(), or of nothing, in C: each push_back(std::async(...)) or emplace_back(f, args...)
-in the form above makes the call there and appends its result; size(),
+in the form above makes the call there and appends its result (for a
+task that may not run and may write, whether it ran and its result are
+unknown); size(),
 empty(), reserve() and clear() are those of the vector; and in the one
 range-for over the futures, get() of the element is its value, which
 Stone has shown is fetched once there, and wait() does nothing more. In a

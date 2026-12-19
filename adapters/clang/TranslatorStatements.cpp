@@ -571,6 +571,13 @@ Text Translator::stmt(const Stmt* s) {
                     where(decl->getLocation()) + " is not supported; move it out of the function");
       TRY(v, local(*vd));
       out += at + v;
+      // SLV-159: a deferred task that writes ran only if it was fetched
+      // before its future's end ([futures.async]/3).
+      if (auto it = tasks_.find(vd); it != tasks_.end() && it->second.mayNotRun() && it->second.deferred &&
+                                     !scopes_.empty() && s == directChild_) {
+        const std::string n = varName(*vd);
+        scopes_.back().push_back("__CPROVER_assume(" + n + "__fetched || !" + n + "__ran);\n");
+      }
       // SLV-74: en lokal med egen destruktor förstörs vid blockets slut.
       if (!vd->getType()->isReferenceType() && destroys(vd->getType())) {
         std::string n = varName(*vd);

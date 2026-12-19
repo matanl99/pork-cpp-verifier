@@ -88,6 +88,21 @@ std::optional<std::string> Translator::taskForm(Task& task) const {
         et != nullptr && et->getDecl()->isInStdNamespace() && et->getDecl()->getName() == "launch")
       task.first = 1;
   if (task.first == 1 && !args[0]->isCXX11ConstantExpr(ctx_)) return head + "a policy that is not a constant" + tail;
+  // [futures.async]/3: std::launch::async runs the task; with
+  // std::launch::deferred it runs at the first get() or wait() and never if
+  // there is none; with both, or none given, either may happen.
+  task.always = task.thread;
+  if (task.first == 1) {
+    const auto* ed = args[0]->getType()->getAs<EnumType>()->getDecl();
+    Expr::EvalResult policy;
+    if (args[0]->EvaluateAsInt(policy, ctx_)) {
+      const llvm::APSInt v = policy.Val.getInt();
+      for (const EnumConstantDecl* ec : ed->enumerators()) {
+        if (ec->getName() == "async" && llvm::APSInt::isSameValue(ec->getInitVal(), v)) task.always = true;
+        if (ec->getName() == "deferred" && llvm::APSInt::isSameValue(ec->getInitVal(), v)) task.deferred = true;
+      }
+    }
+  }
   if (args.size() <= task.first) return head + "no function" + tail;
   const Expr* callable = argumentPeel(args[task.first]);
   const auto* dr = dyn_cast<DeclRefExpr>(callable);
@@ -147,6 +162,19 @@ std::optional<std::string> Translator::taskForm(Task& task) const {
         !same)
       return head + "a copied argument for parameter '" + fn->getParamDecl(k)->getNameAsString() + "'" + tail;
   }
+  // What the task may write besides its result: through a reference
+  // parameter (std::ref), a std::span of what is not const, or a lambda's
+  // capture by reference or of this. Stone allows no mutable global (STN-22).
+  for (unsigned k = task.token ? 1 : 0; k < fn->getNumParams(); ++k) {
+    QualType pt = fn->getParamDecl(k)->getType();
+    if (pt->isReferenceType() && !pt.getNonReferenceType().isConstQualified()) task.writes = true;
+    if (const auto* sp = dyn_cast_or_null<ClassTemplateSpecializationDecl>(pt.getNonReferenceType()->getAsCXXRecordDecl());
+        sp != nullptr && sp->getName() == "span" && !sp->getTemplateArgs()[0].getAsType().isConstQualified())
+      task.writes = true;
+  }
+  if (task.lambda != nullptr)
+    for (const LambdaCapture& c : task.lambda->captures())
+      if (c.capturesThis() || (c.capturesVariable() && c.getCaptureKind() == LCK_ByRef)) task.writes = true;
   return std::nullopt;
 }
 
@@ -225,8 +253,10 @@ bool Translator::overTaskVector(const CXXForRangeStmt& rf) const {
 // join(), or reads what it is lent to read, until the end of the block,
 // and that two tasks write no common part of an array (STN-192, STN-205,
 // STN-206, STN-208), so every interleaving gives the state of running the
-// function at the start. A deferred task runs then too: a finding in
-// a task that is never fetched is one more finding, never one less. The
+// function at the start, if it runs. A deferred task runs only at its
+// first get() or wait(), and one with no policy may be deferred: when it
+// may write, whether it ran is unknown until then (Task::mayNotRun). Its
+// findings are checked as if it ran: one more finding, never one less. The
 // function's own proof shows that it does not throw (SLV-43).
 std::optional<std::string> Translator::concurrentTask() {
   for (const ParmVarDecl* p : fd_.parameters())
@@ -380,12 +410,21 @@ Text Translator::taskCall(const Task& task) {
 
 // SLV-159: an element of a vector of tasks, made where its task starts:
 // the result, whether a thread is joinable(), or nothing for a void task.
+// A task that may never run and writes runs or not, unknown in C, and its
+// result is then unknown too.
 Text Translator::taskElement(const Task& task) {
   TRY(call, taskCall(task));
   if (task.thread) return "({ (void)" + call + "; (_Bool)1; })";
-  if (!task.callee->getReturnType()->isVoidType()) return call;
+  const bool unsure = task.mayNotRun();
+  const std::string ran = unsure ? "if (" + nondet("_Bool") + ") " : "";
+  if (!task.callee->getReturnType()->isVoidType()) {
+    if (!unsure) return call;
+    TRY(ct, cType(task.callee->getReturnType()));
+    return "({ " + ct + " pork_task_result = " + nondet(ct) + "; " + ran + "pork_task_result = " + call +
+           "; pork_task_result; })";
+  }
   TRY(unit, unitStruct());
-  return "({ (void)" + call + "; (" + unit + "){0}; })";
+  return "({ " + ran + "(void)" + call + "; (" + unit + "){0}; })";
 }
 
 Text Translator::taskLocal(const VarDecl& vd, const Task& task) {
@@ -394,6 +433,19 @@ Text Translator::taskLocal(const VarDecl& vd, const Task& task) {
   const std::string n = varName(vd);
   // A std::jthread drops the result; its destructor joins (nothing left).
   if (task.thread) return "(void)" + call + ";\n_Bool " + n + "__joinable = 1;\n";
+  // A task that may never run and writes: whether it ran is unknown, and
+  // get() or wait() shows that it did. A deferred one ran exactly when it
+  // was fetched, which its block's end assumes (see stmt).
+  std::string ran;
+  if (task.mayNotRun()) {
+    ran = "if (" + n + "__ran) ";
+    std::string head = "_Bool " + n + "__ran = " + nondet("_Bool") + ";\n";
+    if (task.deferred) head += "_Bool " + n + "__fetched = 0;\n";
+    if (fn.getReturnType()->isVoidType()) return head + ran + call + ";\n_Bool " + n + "__valid = 1;\n";
+    TRY(ct, cType(fn.getReturnType()));
+    return head + ct + " " + n + "__value = " + nondet(ct) + ";\n" + ran + n + "__value = " + call + ";\n_Bool " + n +
+           "__valid = 1;\n";
+  }
   if (fn.getReturnType()->isVoidType()) return call + ";\n_Bool " + n + "__valid = 1;\n";
   TRY(ct, cType(fn.getReturnType()));
   return ct + " " + n + "__value = " + call + ";\n_Bool " + n + "__valid = 1;\n";
@@ -435,8 +487,11 @@ Text Translator::taskMemberCall(const CXXMemberCallExpr& c) {
            "__joinable = 0; (void)0; })";
   }
   if (m == "valid") return "(" + n + "__valid)";
-  const std::string check =
+  const Task& task = tasks_.at(&vd);
+  std::string check =
       "__CPROVER_assert(" + n + "__valid, " + quoted("precondition of 'std::future::" + m + "': valid()") + "); ";
+  if (task.mayNotRun()) check += "__CPROVER_assume(" + n + "__ran); ";  // it has run now
+  if (task.mayNotRun() && task.deferred) check += n + "__fetched = 1; ";
   if (m == "wait") return "({ " + check + "(void)0; })";
   if (tasks_.at(&vd).callee->getReturnType()->isVoidType()) return "({ " + check + n + "__valid = 0; (void)0; })";
   return "({ " + check + n + "__valid = 0; " + n + "__value; })";

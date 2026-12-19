@@ -354,6 +354,11 @@ class Translator {
     bool thread;                     // a std::jthread, not a std::future
     const LambdaExpr* lambda = nullptr;  // a lambda expression as the task (callee: its call operator)
     bool token = false;                  // f takes the std::jthread's std::stop_token first
+    bool always = true;    // runs for sure: a thread, or std::launch::async
+    bool deferred = false;  // std::launch::deferred: runs only at get() or wait()
+    bool writes = false;    // writes through a reference, a std::span or a capture
+    // Whether the task ran is then unknown in C (SLV-159).
+    bool mayNotRun() const { return !always && writes; }
   };
   std::optional<std::string> taskForm(Task& task) const;
   const CallExpr* asyncCall(const Expr* e) const;
