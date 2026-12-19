@@ -11,8 +11,10 @@
 #include <array>
 #include <cassert>
 #include <climits>
+#include <execution>
 #include <functional>
 #include <numeric>
+#include <string>
 #include <vector>
 #include <pork/annotations.hpp>
 
@@ -308,3 +310,74 @@ int reduce_bits() {
   assert(m == 7);
   return m;
 }
+
+// --- std::reduce with an execution policy ---------------------------------
+
+// The same sum under every policy: any grouping and order of the terms.
+// rules: STN-204, SLV-171
+// expect: silver: std::reduce
+int policies_agree() {
+  std::array<int, 4> marks{3, 1, 3, 2};
+  int s = std::reduce(std::execution::seq, marks.begin(), marks.end(), 0);
+  int p = std::reduce(std::execution::par, marks.begin(), marks.end(), 0);
+  int u = std::reduce(std::execution::unseq, marks.begin(), marks.end(), 0);
+  int pu = std::reduce(std::execution::par_unseq, marks.begin(), marks.end(), 0);
+  assert(s == 9 && p == 9 && u == 9 && pu == 9);
+  return p;
+}
+
+// rules: STN-204, SLV-171
+// expect: stone: not silver: assertion 'total != 9'
+int policies_wrong() {
+  std::array<int, 4> marks{3, 1, 3, 2};
+  int total = std::reduce(std::execution::par_unseq, marks.begin(), marks.end(), 0);
+  assert(total != 9);
+  return total;
+}
+
+// Another init, with std::plus<>, and none (T()).
+// rules: STN-204, SLV-171
+// expect: silver: std::reduce
+int policy_inits() {
+  std::array<int, 4> marks{3, 1, 3, 2};
+  int shifted = std::reduce(std::execution::par, marks.begin(), marks.end(), -9, std::plus<>{});
+  int plain = std::reduce(std::execution::unseq, marks.begin(), marks.end());
+  assert(shifted == 0 && plain == 9);
+  return shifted;
+}
+
+// rules: STN-204, SLV-171
+// expect: silver: std::reduce
+int policy_empty(std::vector<int>& marks) {
+  marks.clear();
+  int total = std::reduce(std::execution::par, marks.begin(), marks.end(), 4);
+  assert(total == 4);
+  return total;
+}
+
+// Adding from the left fits; the grouping INT_MAX + 1 does not.
+// rules: STN-204, SLV-171
+// expect: stone: not silver: arithmetic overflow in 'std::reduce': a grouping of the terms the standard allows
+int policy_regrouped() {
+  std::array<int, 3> marks{INT_MAX, -1, 1};
+  return std::reduce(std::execution::par, marks.begin(), marks.end(), 0);
+}
+
+// rules: STN-77
+// expect: not-stone: loans: the range (first, last) of 'std::reduce' is 'marks[*]' to 'other[*]', which are not known to be the same object
+int policy_across(std::vector<int>& marks, std::vector<int>& other) {
+  return std::reduce(std::execution::par, marks.begin(), other.end(), 0);
+}
+
+// rules: STN-204
+// expect: not-stone: calls std::reduce with an execution policy and an operation other than std::plus over scalars: only a built-in + runs in several threads at once (STN-204)
+std::string policy_strings(const std::vector<std::string>& words) {
+  return std::reduce(std::execution::par, words.begin(), words.end(), std::string());
+}
+
+// rules: STN-79
+// expect: not-stone: lambda argument of 'std::reduce', which may call it after it returns or in another thread (STN-79)
+int policy_lambda(const std::vector<int>& marks) {
+  return std::reduce(std::execution::par, marks.begin(), marks.end(), 0, [](int x, int y) { return x + y; });
+}
+

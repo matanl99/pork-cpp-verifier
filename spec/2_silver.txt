@@ -2737,9 +2737,11 @@ defined and to give op(a, b) == op(b, a) and op(op(a, b), c) ==
 op(a, op(b, c)) (`the operation of 'std::transform_reduce' is not shown
 commutative and associative for all values`); then every grouping and
 order gives the result of adding from the left, which is computed.
-Another operation,
-an execution policy, a lambda that captures or a result type other than
-such an integer is not translated.
+std::reduce with an execution policy first (STN-204) is translated as
+without it: the same sum, with the same check of every grouping and order.
+Another operation, an execution policy for std::transform_reduce, a lambda
+that captures or a result type other than such an integer is not
+translated.
 
 SLV-172  Function names and local function pointers in std::transform and std::for_each
 std::transform with one input range (SLV-112, SLV-157) and std::for_each

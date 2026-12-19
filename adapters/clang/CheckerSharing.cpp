@@ -917,6 +917,28 @@ Reason Checker::callWith(const CallParts& c, bool effectHere) {
                types_.typeName(v) + ": only a built-in " + (n == "std::fill" ? "assignment" : "comparison") +
                " runs in several threads at once (STN-204)";
     }
+  // STN-204: std::reduce with an execution policy adds the elements in
+  // several threads at once: objects of their own, and a built-in +
+  // (std::plus over scalars), which calls no code.
+  if (callee.getNumParams() > 0 && executionPolicy(callee.getParamDecl(0)->getType()) &&
+      trustName(callee) == "std::reduce") {
+    if (auto r = parallelElements(c, 3)) return r;
+    QualType it = c.args.size() > 1 ? c.args[1]->getType().getNonReferenceType().getCanonicalType() : QualType();
+    QualType e;
+    if (!it.isNull() && it->isPointerType()) e = it->getPointeeType();
+    else if (const CXXRecordDecl* rd = it.isNull() ? nullptr : it->getAsCXXRecordDecl(); rd != nullptr && rd->hasDefinition())
+      for (const CXXMethodDecl* m : rd->getDefinition()->methods())
+        if (m->getOverloadedOperator() == OO_Star && m->getNumParams() == 0) e = m->getReturnType().getNonReferenceType();
+    bool builtin = !e.isNull() && e->isScalarType() &&
+                   (c.args.size() < 4 || c.args[3]->getType().getNonReferenceType()->isScalarType());
+    if (builtin && c.args.size() == 5) {
+      const CXXRecordDecl* op = c.args[4]->getType().getNonReferenceType()->getAsCXXRecordDecl();
+      builtin = op != nullptr && TypeRules::inSystemHeader(*op) && op->getQualifiedNameAsString() == "std::plus";
+    }
+    if (!builtin)
+      return "calls std::reduce with an execution policy and an operation other than std::plus over scalars: only "
+             "a built-in + runs in several threads at once (STN-204)";
+  }
   std::vector<Use> uses = usesOf(c);
   // std::cout, std::cerr and std::clog handed to a std::ostream&
   // parameter of the program's own are no place in the program's data

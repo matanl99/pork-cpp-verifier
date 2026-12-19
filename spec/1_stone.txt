@@ -4007,8 +4007,15 @@ once`). The value is read by every call and written by none; a value that
 is an element of the range std::fill writes is rejected as without the
 policy (G3). Their roles are lines of their own in summaries/std.txt
 (STN-77).
-std::sort, std::reduce and the other algorithms with a policy stay rejected
-(STN-79, STN-77).
+std::reduce(policy, first, last[, init[, std::plus]]) adds the elements in
+several threads at once: it shall be allowed when the range follows (c) and
+the addition is a built-in one, std::plus (or the default) over scalar
+elements and a scalar init (`calls std::reduce with an execution policy and
+an operation other than std::plus over scalars: only a built-in + runs in
+several threads at once`); a lambda as the operation keeps STN-79. Its
+roles are a line of its own in summaries/std.txt (STN-77).
+std::sort and the other algorithms with a policy stay rejected (STN-79,
+STN-77).
 
 STN-205  std::async with disjoint parts of an array  [allows]
 An argument of a std::async call (STN-190 (b)) may be a std::span<T>, T not

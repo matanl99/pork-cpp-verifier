@@ -1157,8 +1157,11 @@ std::optional<Text> Translator::transformReduceCall(const CallExpr& c) {
   // first2, init) with the products as terms, and (first1, last1, first2,
   // init, reduce_op, transform_op).
   const unsigned na = c.getNumArgs();
+  // SLV-171: std::reduce with an execution policy first (STN-204): the same
+  // GENERALIZED_SUM, every grouping and order of the terms, as without it.
+  const unsigned a0 = plain && policyFirst(c) ? 1 : 0;
   const bool two = !plain && (na == 4 || na == 6) && fd->getNumParams() == na;
-  if (plain ? policyFirst(c) || na < 2 || na > 4
+  if (plain ? na < a0 + 2 || na > a0 + 4
             : policyFirst(c) || (na != 5 && !two) || fd->getNumParams() != na ||
                   fd->getParamDecl(0)->getType().getCanonicalType() != fd->getParamDecl(1)->getType().getCanonicalType())
     return Text(fail(n + " with these arguments (not translated yet)"));
@@ -1171,8 +1174,8 @@ std::optional<Text> Translator::transformReduceCall(const CallExpr& c) {
   const LambdaExpr* redLe = nullptr;
   const VarDecl* redVar = nullptr;
   const CXXMethodDecl* redOp = nullptr;
-  if ((!plain && na != 4) || (plain && na == 4)) {
-    const CXXRecordDecl* rd = c.getArg(two ? 4 : 3)->getType().getNonReferenceType()->getAsCXXRecordDecl();
+  if ((!plain && na != 4) || (plain && na == a0 + 4)) {
+    const CXXRecordDecl* rd = c.getArg(a0 + (two ? 4 : 3))->getType().getNonReferenceType()->getAsCXXRecordDecl();
     const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(rd);
     bool plus = spec != nullptr && sm_.isInSystemHeader(spec->getLocation()) &&
                 spec->getQualifiedNameAsString() == "std::plus" && spec->getTemplateArgs().size() == 1 &&
@@ -1184,7 +1187,7 @@ std::optional<Text> Translator::transformReduceCall(const CallExpr& c) {
     if (!plus) {
       // Another operation: a lambda without captures, not mutable, with two
       // parameters of type T (or const T&) and a result of type T.
-      const Expr* q = c.getArg(two ? 4 : 3);
+      const Expr* q = c.getArg(a0 + (two ? 4 : 3));
       for (;;) {
         q = q->IgnoreImplicit();
         if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(q)) q = m->getSubExpr();
@@ -1209,11 +1212,11 @@ std::optional<Text> Translator::transformReduceCall(const CallExpr& c) {
     }
   }
   AlgoRange r;
-  if (auto pr = positionRange(n, c.getArg(0), c.getArg(1), false)) {
+  if (auto pr = positionRange(n, c.getArg(a0), c.getArg(a0 + 1), false)) {
     if (!*pr) return Text(std::unexpected(pr->error()));
     r = **pr;
   } else {
-    auto ar = algoRange(n, c.getArg(0), c.getArg(1), false);
+    auto ar = algoRange(n, c.getArg(a0), c.getArg(a0 + 1), false);
     if (!ar) return Text(std::unexpected(ar.error()));
     r = *ar;
   }
@@ -1258,8 +1261,8 @@ std::optional<Text> Translator::transformReduceCall(const CallExpr& c) {
       return Text(fail(n + " over elements of another type than init (not translated yet)"));
     TRY(ct, cType(rt));
     std::string init = "0";
-    if (c.getNumArgs() >= 3) {
-      TRY(x, expr(c.getArg(2)));
+    if (c.getNumArgs() >= a0 + 3) {
+      TRY(x, expr(c.getArg(a0 + 2)));
       init = x;
     }
     std::string k = std::to_string(loops_);
