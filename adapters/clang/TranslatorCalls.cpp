@@ -1088,14 +1088,18 @@ Text Translator::construct(const CXXConstructExpr& c) {
   if (viewSpec(c.getType()) != nullptr) return viewConstruct(c);
   if (silverSpanSpec(c.getType()) != nullptr) {
     if (const Expr* src = spanSource(&c, ctx_)) return spanFrom(c.getType(), src);
-    // a span from a std::vector that is a path points into its data
-    // (also std::span<T>, whose writes then change the vector), and a span
+    // a span from a std::vector or std::string that is a path points into
+    // its data (also std::span<T>, whose writes then change the vector), and a span
     // parameter or local becomes a span of const elements or of dynamic
     // extent with the same data.
     if (c.getNumArgs() == 1) {
       const auto* to = silverSpanSpec(c.getType());
       const Expr* src = c.getArg(0)->IgnoreParenImpCasts();
-      if (isStdVectorOf(src->getType(), spanElement(*to), ctx_) && isPath(src) && !spanExtent(*to)) {
+      // A std::string is a std::vector of char (SLV-35): the span covers
+      // its size() characters, not the '\0' after them.
+      bool chars = stringSpec(src->getType()) != nullptr &&
+                   ctx_.hasSameUnqualifiedType(spanElement(*to), ctx_.CharTy);
+      if ((isStdVectorOf(src->getType(), spanElement(*to), ctx_) || chars) && isPath(src) && !spanExtent(*to)) {
         TRY(t, cType(c.getType()));
         TRY(v, expr(src));
         return "((" + t + "){" + v + ".size, " + v + ".data})";
