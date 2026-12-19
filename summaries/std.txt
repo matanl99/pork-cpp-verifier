@@ -106,6 +106,14 @@ owner std::vector::insert(iterator,iterator,iterator) std::inplace_vector::inser
 # before_begin() is a position in the list (changes nothing).
 owner insert_after(iterator,iterator,iterator) : default position copies insertsArguments keepsValues interval(1,2) resultIn(0)
 owner before_begin cbefore_begin : access
+# [string.insert], [string.replace]: insert_range(p, rg) is insert(p -
+# begin(), basic_string(from_range, rg)) and replace_with_range(i1, i2, rg)
+# is replace(i1, i2, basic_string(from_range, rg)): p, and [i1, i2), are
+# positions in the string; the result of insert_range points where p points.
+# The range is copied first, so it could even view the string; the cautious
+# rule for the other arguments still keeps it out of the string.
+owner std::basic_string::insert_range(iterator,...) : default position keepsValues resultIn(0)
+owner std::basic_string::replace_with_range(iterator,iterator,...) : default position interval(0,1)
 # STN-142, [string.replace]: replace(i1, i2, j1, j2) = replace(i1, i2,
 # basic_string(j1, j2)). (i1, i2) is a range in the string, (j1, j2) a range
 # anywhere (also in the string: the copy is made first).

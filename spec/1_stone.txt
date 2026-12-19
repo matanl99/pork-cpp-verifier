@@ -3567,6 +3567,13 @@ shall keep the cautious rule for the other arguments: they shall not refer
 into s. In summaries/std.txt this is `position interval(0,1)`: with
 `position`, the end of an interval that starts at the first argument is a
 position in the object too.
+The same holds for s.replace_with_range(i1, i2, rg), which is
+replace(i1, i2, basic_string(from_range, rg)), and s.insert_range(p, rg),
+which is insert(p - begin(), basic_string(from_range, rg)): p, i1 and i2
+point into s, the range rg shall not refer into s (the cautious rule; the
+standard copies it first), and the result of insert_range points where p
+points (`resultIn(0)`), so an iterator kept from before the call is
+invalidated and the one returned is not.
 
 STN-151  Range-for over a temporary
 The range of a range-based for may be a temporary: a prvalue (a call that
