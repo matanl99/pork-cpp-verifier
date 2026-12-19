@@ -976,14 +976,16 @@ Text Translator::local(const VarDecl& vd) {
            std::string(vd.getType().isConstQualified() ? "const " : "") + ct + " " + name + " = {" + std::to_string(n) +
            "ul, " + arr + "};\n";
   }
-  // SLV-179: a local vector whose reserved capacity is followed has a
-  // second variable, the least capacity reserve() guarantees.
+  // SLV-179: a local vector whose capacity is followed has a second
+  // variable, its capacity: any value at least its size to begin with.
   if (!capacityFloorDecl_.contains(&vd) && capacityFloor(vd)) {
     capacityFloorDecl_.insert(&vd);
     Text d = local(vd);
     capacityFloorDecl_.erase(&vd);
     if (!d) return d;
-    return *d + "unsigned long " + name + "__capf = 0ul;\n";
+    std::string cap = name + "__cap";
+    return *d + "unsigned long " + cap + " = " + nondet("unsigned long") + ";\n__CPROVER_assume(" + cap + " >= " +
+           name + ".size);\n";
   }
   // SLV-182: a local unordered container whose bucket count is followed
   // has a second variable, that count.

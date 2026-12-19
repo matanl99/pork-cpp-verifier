@@ -800,8 +800,26 @@ Text Translator::call(const CallExpr& c) {
       return viewFromString(conv->getConversionType(), object);
     if (const auto* spec = stringSpec(md->getParent()))
       return stringCall(c, *md, object, first, *spec);
-    if (const auto* spec = vectorSpec(md->getParent()))
-      return vectorCall(c, *md, object, first, *spec);
+    if (const auto* spec = vectorSpec(md->getParent())) {
+      TRY(r, vectorCall(c, *md, object, first, *spec));
+      // SLV-179: an insertion reallocates a followed vector exactly when
+      // the new size is greater than its capacity ([vector.modifiers]),
+      // which is then at least the new size; resize as the insertion.
+      std::string m = memberName(*md);
+      if (const VarDecl* followed = capacityFloorOf(object);
+          followed != nullptr && (m == "push_back" || m == "emplace_back" || m == "resize")) {
+        TRY(o, objectExpr(object));
+        std::string cap = varName(*followed) + "__cap";
+        std::string grow = "if (" + o + ".size > " + cap + ") { " + cap + " = " + nondet("unsigned long") +
+                           "; __CPROVER_assume(" + cap + " >= " + o + ".size); }";
+        if (md->getReturnType()->isVoidType()) return "({ " + r + "; " + grow + " })";
+        std::string v = "pork_cr" + std::to_string(++loops_);
+        if (md->getReturnType()->isReferenceType())
+          return "(*({ __typeof__(" + r + ")* " + v + " = &(" + r + "); " + grow + " " + v + "; }))";
+        return "({ __typeof__(" + r + ") " + v + " = " + r + "; " + grow + " " + v + "; })";
+      }
+      return r;
+    }
     if (const auto* spec = inplaceVectorSpec(md->getParent()))  // SLV-147
       return vectorCall(c, *md, object, first, *spec);
     if (const auto* spec = dequeSpec(md->getParent()))

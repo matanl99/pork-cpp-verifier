@@ -2966,18 +2966,23 @@ The model has no growth policy. On a std::vector (not an inplace_vector,
 SLV-147), `v.capacity()` shall be any value at least `v.size()`; on a
 std::vector or std::deque, `max_size()` any value at least `size()`, and
 `shrink_to_fit()` a non-binding request ([vector.capacity],
-[deque.capacity]) that keeps size and elements. On a local std::vector
-(not a parameter or reference) whose every use is the object of a member
-call other than swap and operator=, the object of operator[], or a read
-as a const value (a copy, a const reference or a by-value parameter),
-outside any lambda, the model also keeps the largest n of `v.reserve(n)`:
-capacity() is then at least it, and shrink_to_fit() forgets it. The
-capacity does not shrink otherwise: no reallocation happens during
-insertions after reserve until the size exceeds the capacity, and
-erasing does not reallocate ([vector.capacity], [vector.modifiers]). Any
-other use (std::swap, a move, a non-const reference, a lambda) leaves
-capacity() only at least size(). Two calls of capacity() or max_size() need
-not give the same value in the model.
+[deque.capacity]) that keeps size and elements. A std::vector that is a
+local (not a reference) or a parameter, whose every use is the object of
+size, empty, capacity, max_size, reserve, shrink_to_fit, push_back,
+emplace_back, pop_back, clear, resize, at, front, back, data,
+get_allocator or a member giving an iterator, the object of operator[], or
+a read as a const value (a copy, a const reference or a by-value
+parameter), outside any lambda, has its capacity followed: any value at
+least its size at its declaration or on entry, and the same value until a
+change that may reallocate. push_back, emplace_back and resize reallocate
+exactly when the new size is greater than the capacity, which is then any
+value at least the new size ([vector.modifiers]); reserve(n) exactly when n
+is greater than the capacity, which is then any value at least n;
+shrink_to_fit() makes it any value at least the size; pop_back, clear and
+the reads leave it ([vector.capacity]). Any other use (insert, erase,
+assign, swap, operator=, std::swap, a move, a non-const reference, a
+lambda) leaves capacity() only at least size(), a new value at each call.
+Two calls of max_size() need not give the same value in the model.
 
 SLV-180  lower_bound, upper_bound and equal_range
 On an ordered std::map, std::set, std::multimap or std::multiset (SLV-58)

@@ -553,6 +553,16 @@ std::expected<CFunction, std::string> Translator::run() {
   for (const Cond& c : invPost)
     invChecks += (invChecks.empty() ? "" : "\n") + std::string("__CPROVER_assert(") + c.text + ", " + quoted(c.what) + ");";
   if (!invChecks.empty()) postCheck_ = invChecks + (postCheck_.empty() ? "" : "\n" + postCheck_);
+  // SLV-179: a vector parameter whose capacity is followed: any value at
+  // least its size on entry, the same until a change that may reallocate.
+  for (const ParmVarDecl* p : fd_.parameters())
+    if (capacityFloor(*p)) {
+      std::string n = varName(*p), cap = n + "__cap";
+      std::string v = pointers_.contains(p) ? "(*" + n + ")" : n;
+      if (auto ov = overrides_.find(p); ov != overrides_.end()) v = ov->second;
+      rest += "unsigned long " + cap + " = " + nondet("unsigned long") + ";\n__CPROVER_assume(" + cap + " >= " + v +
+              ".size);\n";
+    }
   if (ctor != nullptr) {
     TRY(inits, ctorInits(*ctor));
     rest += inits;

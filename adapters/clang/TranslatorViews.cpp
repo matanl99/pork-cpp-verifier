@@ -827,32 +827,37 @@ Text Translator::vectorCall(const CallExpr& c, const CXXMethodDecl& md, const Ex
   }
   // reserve(n) ändrar varken storlek eller element; bara n utvärderas.
   // (length_error för n > max_size() modelleras inte, som bad_alloc.)
-  // SLV-179: on a vector whose capacity is followed, n raises the least
-  // capacity ([vector.capacity]: capacity() >= n after it).
-  const VarDecl* floor = inplaceCapacity(spec) ? nullptr : capacityFloorOf(object);
+  // SLV-179: on a vector whose capacity is followed (a variable of its
+  // own, `<name>__cap`), reserve(n) reallocates exactly when n is greater
+  // than the capacity, which is then at least n ([vector.capacity]).
+  const VarDecl* followed = inplaceCapacity(spec) ? nullptr : capacityFloorOf(object);
+  const std::string cap = followed != nullptr ? varName(*followed) + "__cap" : std::string();
   if (member == "reserve" && nargs == 1) {
     TRY(n, expr(c.getArg(first)));
-    if (floor == nullptr) return discarded(c.getArg(first), n);
-    std::string f = varName(*floor) + "__capf", r = "pork_rv" + std::to_string(++loops_);
-    return "({ unsigned long " + r + " = (unsigned long)(" + n + "); if (" + r + " > " + f + ") " + f + " = " + r +
-           "; (void)0; })";
+    if (followed == nullptr) return discarded(c.getArg(first), n);
+    std::string r = "pork_rv" + std::to_string(++loops_);
+    return "({ unsigned long " + r + " = (unsigned long)(" + n + "); if (" + r + " > " + cap + ") { " + cap + " = " +
+           nondet("unsigned long") + "; __CPROVER_assume(" + cap + " >= " + r + " && " + cap + " >= " + o +
+           ".size); } (void)0; })";
   }
-  // SLV-179: capacity() is not modelled exactly: any value at least size()
-  // and at least what reserve() asked for; max_size() any value at least
-  // size(); shrink_to_fit() is a non-binding request that keeps the
-  // elements ([vector.capacity], [deque.capacity]).
+  // SLV-179: capacity() of a followed vector is its variable; of another
+  // any value at least size(). max_size() is any value at least size(),
+  // the same for every call of a type; shrink_to_fit() is a non-binding
+  // request that keeps the elements ([vector.capacity], [deque.capacity]).
   const bool vector = seq == "std::vector" && !inplaceCapacity(spec);
+  if (member == "capacity" && vector && followed != nullptr) {
+    if (nargs != 0) return fail(seq + "::" + member + " with arguments");
+    return "(" + cap + ")";
+  }
   if ((member == "capacity" && vector) || member == "max_size") {
     if (nargs != 0) return fail(seq + "::" + member + " with arguments");
     std::string k = "pork_cp" + std::to_string(++loops_);
-    std::string least = "(" + k + " >= " + o + ".size";
-    if (member == "capacity" && floor != nullptr) least += " && " + k + " >= " + varName(*floor) + "__capf";
-    least += ")";
+    std::string least = "(" + k + " >= " + o + ".size)";
     return "({ unsigned long " + k + " = " + nondet("unsigned long") + "; __CPROVER_assume" + least + "; " + k + "; })";
   }
   if (member == "shrink_to_fit" && nargs == 0 && !list) {
-    if (floor == nullptr) return std::string("((void)0)");
-    return "(" + varName(*floor) + "__capf = 0ul, (void)0)";
+    if (followed == nullptr) return std::string("((void)0)");
+    return "({ " + cap + " = " + nondet("unsigned long") + "; __CPROVER_assume(" + cap + " >= " + o + ".size); (void)0; })";
   }
   if (member == "pop_back" && nargs == 0)
     return "(__CPROVER_assert(" + o + ".size > 0, " + quoted("precondition of '" + seq + "::pop_back': !empty()") + "), " +
@@ -865,19 +870,22 @@ Text Translator::vectorCall(const CallExpr& c, const CXXMethodDecl& md, const Ex
   return fail(seq + "::" + member + " is not supported");
 }
 
-// SLV-179: is vd a local std::vector whose reserved capacity is followed?
-// Every use is the object of a member call that cannot lower the capacity
-// (not swap or operator=; shrink_to_fit sets the least capacity back to
-// 0), the object of operator[], or a read as a const value (a copy, a
-// const reference parameter), outside any lambda. Anything else (a move,
-// a non-const reference, std::swap) leaves capacity() only at least size().
+// SLV-179: is vd a std::vector whose capacity is followed (a local, not a
+// reference, or a parameter)? Every use is the object of a member call
+// whose change of the capacity the model knows (reads, access, iterators,
+// push_back, emplace_back, pop_back, clear, resize, reserve,
+// shrink_to_fit), the object of operator[], or a read as a const value (a
+// copy, a const reference parameter), outside any lambda. Anything else
+// (insert, erase, assign, swap, operator=, a move, a non-const reference,
+// std::swap) leaves capacity() only at least size() at each call.
 bool Translator::capacityFloor(const VarDecl& vd) {
   if (auto it = capacityFloors_.find(&vd); it != capacityFloors_.end()) return it->second;
   bool& ok = capacityFloors_[&vd];
   ok = false;
   const auto* spec = sequenceSpec(vd.getType());
   if (spec == nullptr || sequenceName(*spec) != "std::vector" || inplaceCapacity(*spec)) return false;
-  if (!vd.hasLocalStorage() || isa<ParmVarDecl>(vd) || vd.getType()->isReferenceType() || fd_.getBody() == nullptr)
+  if (!vd.hasLocalStorage() || (!isa<ParmVarDecl>(vd) && vd.getType()->isReferenceType()) || fd_.getBody() == nullptr ||
+      tasks_.contains(&vd) || taskVectors_.contains(&vd) || taskVectorSpec(vd.getType()) != nullptr)
     return false;
   bool good = true, any = false;
   auto constRead = [&](const Stmt* use) {
@@ -930,8 +938,12 @@ bool Translator::capacityFloor(const VarDecl& vd) {
       const Stmt* child = nullptr;
       const Stmt* p = streamUseParent(dr, &child);
       if (const auto* mc = dyn_cast_or_null<CXXMemberCallExpr>(p); mc != nullptr && mc->getMethodDecl() != nullptr) {
-        std::string n = mc->getMethodDecl()->getNameAsString();
-        if (n == "swap" || n == "operator=") good = false;
+        static const std::set<std::string> known{"size",    "empty",     "capacity", "max_size",      "reserve",
+                                                 "shrink_to_fit", "push_back", "emplace_back", "pop_back", "clear",
+                                                 "resize",  "at",        "front",    "back",          "data",
+                                                 "begin",   "end",       "cbegin",   "cend",          "rbegin",
+                                                 "rend",    "crbegin",   "crend",    "get_allocator"};
+        if (!known.contains(mc->getMethodDecl()->getNameAsString())) good = false;
         return;
       }
       if (const auto* oc = dyn_cast_or_null<CXXOperatorCallExpr>(p);
