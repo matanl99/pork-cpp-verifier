@@ -302,3 +302,130 @@ int last_pair(std::array<int, 4> a) {
   std::transform(a.begin(), a.end(), k.begin(), d.begin(), [](int x, int y) { return (x & 1) + 100 / y; });
   return d[0];
 }
+
+// --- A function object as op --------------------------------------------
+
+struct Clamp {
+  int limit;
+  // rules: SLV-112
+  // expect: silver
+  int operator()(int x) const { return x < limit ? x : limit; }
+};
+
+// Its own proof does not know k: the callers below do.
+struct Scale {
+  int k;
+  // rules: SLV-112
+  // expect: stone: not silver: arithmetic overflow on signed *
+  int operator()(int x) const {
+    PORK_PRE(x >= 0 && x < 1000);
+    return x * k;
+  }
+};
+
+struct Minus {
+  // rules: SLV-112
+  // expect: silver
+  int operator()(int x, int y) const {
+    PORK_PRE(x >= 0 && x < 1000 && y >= 0 && y < 1000);
+    return x - y;
+  }
+};
+
+struct Shared {
+  int& limit;
+  // rules: SLV-112
+  // expect: silver
+  int operator()(int x) const { return x < limit ? x : limit; }
+};
+
+// A temporary and a local object; the same as a lambda capturing a copy.
+// rules: SLV-112
+// expect: silver: std::transform
+int clamp_temporary() {
+  std::vector<int> v{2, 9};
+  std::transform(v.begin(), v.end(), v.begin(), Clamp{5});
+  assert(v[0] == 2 && v[1] == 5);
+  return v[0];
+}
+
+// rules: SLV-112
+// expect: silver: std::transform
+int clamp_local() {
+  std::vector<int> v{2, 9};
+  Clamp c{4};
+  std::transform(v.begin(), v.end(), v.begin(), c);
+  assert(v[1] == 4 && c.limit == 4);
+  return v[0];
+}
+
+// rules: SLV-112
+// expect: silver: std::transform
+int clamp_lambda() {
+  std::vector<int> v{2, 9};
+  int limit = 5;
+  std::transform(v.begin(), v.end(), v.begin(), [limit](int x) { return x < limit ? x : limit; });
+  assert(v[0] == 2 && v[1] == 5);
+  return v[0];
+}
+
+// Two objects of the same type with different fields, one of them into a
+// separate destination.
+// rules: SLV-112
+// expect: silver: std::transform
+int two_clamps() {
+  std::array<int, 2> a{2, 9};
+  std::array<long, 2> b{};
+  Clamp low{3}, high{8};
+  std::transform(a.begin(), a.end(), b.begin(), high);
+  std::transform(a.begin(), a.end(), a.begin(), low);
+  assert(a[1] == 3 && b[1] == 8);
+  return a[0];
+}
+
+// rules: SLV-112
+// expect: stone: not silver: assertion 'a[1] == 3'
+int two_clamps_mixed() {
+  std::array<int, 2> a{2, 9};
+  Clamp low{3}, high{8};
+  std::transform(a.begin(), a.end(), a.begin(), high);
+  assert(a[1] == 3);
+  return a[0] + low.limit;
+}
+
+// rules: SLV-112
+// expect: stone: not silver: precondition of 'Scale::operator()'
+int scale_out_of_range() {
+  std::array<int, 2> a{1, 2000};
+  std::transform(a.begin(), a.end(), a.begin(), Scale{2});
+  return a[0];
+}
+
+// Only the second element overflows: 999 * 3000000.
+// rules: SLV-112
+// expect: stone: not silver: arithmetic overflow on signed *
+int scale_overflow() {
+  std::array<int, 2> a{1, 999};
+  std::transform(a.begin(), a.end(), a.begin(), Scale{3000000});
+  return a[0];
+}
+
+// rules: SLV-112
+// expect: silver: std::transform
+int minus_pairs() {
+  std::array<int, 2> a{5, 7};
+  std::array<int, 2> b{1, 2};
+  std::transform(a.begin(), a.end(), b.begin(), a.begin(), Minus{});
+  assert(a[0] == 4 && a[1] == 5);
+  return a[0];
+}
+
+// A reference field shares state with the caller: not translated.
+// rules: SLV-112
+// expect: stone: not silver: cannot translate to C: std::transform with the function object Shared, which has a field that is not a scalar value (not translated yet)
+int shared_limit() {
+  std::array<int, 2> a{5, 7};
+  int k = 6;
+  std::transform(a.begin(), a.end(), a.begin(), Shared{k});
+  return a[0];
+}

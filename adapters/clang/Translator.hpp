@@ -627,6 +627,7 @@ class Translator {
   bool discarded(const Expr& e);
   std::expected<Iter, std::string> copyFromArray(const Expr& a, const Expr* dFirst);
   std::optional<std::expected<Iter, std::string>> transformLoop(const CallExpr& c, bool position = false);
+  std::optional<std::expected<const CXXMethodDecl*, std::string>> functionObjectOperator(QualType t);
   std::optional<Text> forEachCall(const CallExpr& c);
   std::optional<Text> transformReduceCall(const CallExpr& c);  // SLV-171
   std::optional<bool> orderObject(const Expr* e) const;

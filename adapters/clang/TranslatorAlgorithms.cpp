@@ -711,6 +711,39 @@ std::expected<Translator::Iter, std::string> Translator::copyFromArray(const Exp
 // reference is then only read (STN-204 (b)), in any order.
 // With position, the call is the value of a position in a std::array
 // (arrayPosition): its result, d_first + (last - first), is used.
+// The call operator of a function object of type t (SLV-112): nullopt when
+// t is no class of the program, an error when it is one that is not
+// translated.
+std::optional<std::expected<const CXXMethodDecl*, std::string>> Translator::functionObjectOperator(QualType t) {
+  using Result = std::expected<const CXXMethodDecl*, std::string>;
+  const CXXRecordDecl* rd = t.getCanonicalType()->getAsCXXRecordDecl();
+  if (rd == nullptr || rd->isLambda() || !rd->hasDefinition() || sm_.isInSystemHeader(rd->getLocation()))
+    return std::nullopt;
+  const std::string what = "std::transform with the function object " + recordName(*rd);
+  const CXXMethodDecl* op = nullptr;
+  for (const Decl* d : rd->decls()) {
+    const auto* ft = dyn_cast<FunctionTemplateDecl>(d);
+    const auto* md = ft != nullptr ? dyn_cast<CXXMethodDecl>(ft->getTemplatedDecl()) : dyn_cast<CXXMethodDecl>(d);
+    if (md == nullptr || md->getOverloadedOperator() != OO_Call) continue;
+    if (ft != nullptr || op != nullptr)
+      return Result(fail(what + ", whose call operator is overloaded or a template (not translated yet)"));
+    op = md;
+  }
+  if (op == nullptr || rd->getNumBases() != 0)
+    return Result(fail(what + " (not translated yet)"));
+  if (!op->isConst() || !objectMember(*op) || !op->isDefined())
+    return Result(fail(what + ", whose call operator is not a const member function (the order of the calls is not fixed)"));
+  for (const FieldDecl* f : rd->fields()) {
+    QualType ft = f->getType().getCanonicalType();
+    if (f->isMutable() || ft->isReferenceType() || ft->isPointerType() ||
+        (!ft->isIntegralOrEnumerationType() && !ft->isRealFloatingType()))
+      return Result(fail(what + ", which has a field that is not a scalar value (not translated yet)"));
+  }
+  if (userMove(ctx_.getCanonicalTagType(rd)))
+    return Result(fail(what + ", which runs a user-provided copy constructor (not translated yet)"));
+  return Result(op);
+}
+
 std::optional<std::expected<Translator::Iter, std::string>> Translator::transformLoop(const CallExpr& c, bool position) {
   const FunctionDecl* fd = c.getDirectCallee();
   if (fd == nullptr || isa<CXXOperatorCallExpr>(c) || fd->getQualifiedNameAsString() != "std::transform")
@@ -808,18 +841,37 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::transfor
   }
   const LambdaExpr* le = dyn_cast<LambdaExpr>(p);
   const VarDecl* var = nullptr;
-  if (le == nullptr) {
+  // A function object of the program: a class with one call operator, a
+  // const member function that is not a template, and only scalar fields
+  // that are not mutable, so that a call changes nothing and the copy
+  // std::transform makes has the object's values ([alg.transform] takes op
+  // by value).
+  const CXXMethodDecl* fop = nullptr;
+  if (le == nullptr && !isa<DeclRefExpr>(p->IgnoreParenImpCasts())) {
+    if (auto f = functionObjectOperator(p->getType()); f && !*f) return std::unexpected(f->error());
+    else if (f) fop = **f;
+  }
+  if (le == nullptr && fop == nullptr) {
     const auto* dr = dyn_cast<DeclRefExpr>(p->IgnoreParenImpCasts());
     var = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
-    if (var == nullptr || !lambdaVars_.contains(var)) return fail(n + " needs a lambda");
-    le = lambdaVars_.at(var);
+    if (var != nullptr && lambdaVars_.contains(var)) {
+      le = lambdaVars_.at(var);
+    } else if (auto f = functionObjectOperator(p->getType()); f && !*f) {
+      return std::unexpected(f->error());
+    } else if (f) {
+      fop = **f;
+      var = nullptr;
+    } else {
+      return fail(n + " needs a lambda or a function object");
+    }
   }
-  for (const LambdaCapture& cap : le->captures())
-    if (cap.capturesThis() || (cap.getCaptureKind() == LCK_ByRef && a0 == 0))
-      return fail(n + " with a lambda that captures by reference (the order of the calls is not fixed)");
+  if (le != nullptr)
+    for (const LambdaCapture& cap : le->captures())
+      if (cap.capturesThis() || (cap.getCaptureKind() == LCK_ByRef && a0 == 0))
+        return fail(n + " with a lambda that captures by reference (the order of the calls is not fixed)");
   QualType et = elementOf(r);
-  const CXXMethodDecl* op = callOperatorFor(*le, et);
-  if (binary && op != nullptr && le->getCallOperator()->getDescribedFunctionTemplate() != nullptr) {
+  const CXXMethodDecl* op = fop != nullptr ? fop : callOperatorFor(*le, et);
+  if (binary && le != nullptr && op != nullptr && le->getCallOperator()->getDescribedFunctionTemplate() != nullptr) {
     // A generic lambda: the instance for both element types.
     op = nullptr;
     for (const FunctionDecl* sp : le->getCallOperator()->getDescribedFunctionTemplate()->specializations()) {
@@ -833,6 +885,14 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::transfor
   if (op == nullptr || op->getNumParams() != (binary ? 2u : 1u))
     return fail("no lambda call operator for " + et.getAsString());
   if (!op->isConst()) return fail(n + " with a mutable lambda (the order of the calls is not fixed)");
+  // The function object: its value once, as the copy op is.
+  std::string fhead, fobj;
+  if (fop != nullptr) {
+    TRY(ft, cType(p->getType().getCanonicalType().getUnqualifiedType()));
+    TRY(fv, expr(p));
+    fobj = "pork_tfo" + std::to_string(loops_);
+    fhead = ft + " " + fobj + " = " + fv + "; ";
+  }
   QualType rt = op->getReturnType().getNonReferenceType().getUnqualifiedType().getCanonicalType();
   if (!rt->isIntegralOrEnumerationType() && !rt->isRealFloatingType())
     return fail(n + " with a lambda that returns a non-scalar (not translated yet)");
@@ -857,7 +917,15 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::transfor
                 quoted("precondition of 'std::transform': d_first is first2 or the ranges do not overlap") + "); ";
     secondGuard = " && " + s2 + " + (" + i + " - " + r.f + ") < " + ssize;
   }
-  TRY(call, lambdaCall(*op, *le, var, args));
+  std::string call;
+  if (fop != nullptr) {
+    call = cFunctionName(*op) + "(" + (constSelfPointer(*op) ? "&" + fobj : fobj);
+    for (const std::string& a : args) call += ", " + a;
+    call += ")";
+  } else {
+    TRY(lc, lambdaCall(*op, *le, var, args));
+    call = lc;
+  }
   TRY(rct, cType(rt));
   TRY(conv, convertedValue(rt, dt, t));
   std::string overlap = dobj == r.o ? "__CPROVER_assert(" + dd + " == " + r.f + " || " + dd + " + (" + r.l +
@@ -866,7 +934,7 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::transfor
                                                  "ranges do not overlap") + "); "
                                     : "";
   return Iter{dcont,
-              "({ " + rangeHead(r, n) + "unsigned long " + dd + " = " + dindex + "; __CPROVER_assert(" + dd +
+              "({ " + fhead + rangeHead(r, n) + "unsigned long " + dd + " = " + dindex + "; __CPROVER_assert(" + dd +
                   " <= " + dsize + " && " + r.l + " - " + r.f + " <= " + dsize + " - " + dd + ", " +
                   quoted("precondition of 'std::transform': the destination holds [first, last)") + "); " +
                   overlap + second + "for (unsigned long " + i + " = " + r.f + "; " + inRange(r, i) + " && " + dd +
