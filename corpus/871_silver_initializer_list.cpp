@@ -19,6 +19,7 @@ int sum() {
 
 // rules: SLV-187
 // expect: stone: not silver: dereference failure: pointer outside object bounds
+// expect[esbmc]: stone: not silver: dereference failure: array bounds violated
 int past_end() {
   const std::initializer_list<int> l{1, 2, 3};
   return *(l.begin() + 3);
@@ -26,6 +27,7 @@ int past_end() {
 
 // rules: SLV-187
 // expect: stone: not silver: dereference failure: pointer outside object bounds
+// expect[esbmc]: stone: not silver: dereference failure: array bounds violated
 int moved(int k) {
   const std::initializer_list<int> l{1, 2, 3};
   return *(l.begin() + k);
