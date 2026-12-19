@@ -103,6 +103,17 @@ const ClassTemplateSpecializationDecl* stdArraySpec(QualType t) {
   if (spec == nullptr || spec->getSpecializedTemplate()->getQualifiedNameAsString() != "std::array") return nullptr;
   return spec;
 }
+// SLV-184: std::bitset<N> with 0 < N <= 4096, modelled as its N bits.
+const ClassTemplateSpecializationDecl* bitsetSpec(QualType t) {
+  const auto* spec =
+      dyn_cast_or_null<ClassTemplateSpecializationDecl>(t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
+  if (spec == nullptr || spec->getSpecializedTemplate()->getQualifiedNameAsString() != "std::bitset" ||
+      spec->getTemplateArgs().size() != 1 || spec->getTemplateArgs()[0].getKind() != TemplateArgument::Integral)
+    return nullptr;
+  std::uint64_t n = spec->getTemplateArgs()[0].getAsIntegral().getZExtValue();
+  if (n == 0 || n > 4096) return nullptr;
+  return spec;
+}
 // std::basic_string<char> (std::string): modelleras som en vektor av char.
 const ClassTemplateSpecializationDecl* stringSpec(const CXXRecordDecl* rd) {
   const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(rd);

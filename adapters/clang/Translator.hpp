@@ -285,6 +285,7 @@ class Translator {
   const ConstantArrayType* ownedArray(QualType t) const;
   Text checkedIndex(const Expr* idx, const llvm::APInt& size, const std::string& message, const std::string& thrown = "");
   Text arrayCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first);
+  Text bitsetCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first);
   Text swapPaths(const Expr* a, const Expr* b, const std::string& what);
   std::optional<Text> arrayFunction(const CallExpr& c, const FunctionDecl& callee);
   Text arrayCompare(const Expr* a, const Expr* b, const ConstantArrayType& at, bool order);

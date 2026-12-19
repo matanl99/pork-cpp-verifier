@@ -785,6 +785,7 @@ Text Translator::call(const CallExpr& c) {
       return variantCall(c, *md, object, first, *spec);
     if (stdArraySpec(ctx_.getCanonicalTagType(md->getParent())) != nullptr)
       return arrayCall(c, *md, object, first);
+    if (bitsetSpec(ctx_.getCanonicalTagType(md->getParent())) != nullptr) return bitsetCall(c, *md, object, first);
   }
 
   std::string name;
@@ -1110,6 +1111,22 @@ Text Translator::construct(const CXXConstructExpr& c) {
     return unexpectedConstruct(c, *spec);
   if (const auto* spec = tupleSpec(ctor->getParent())) return tupleConstruct(c, *spec);
   if (uniqueSpec(c.getType()) != nullptr) return uniqueConstruct(c);
+  // SLV-184, [bitset.cons]: bitset() has every bit 0, bitset(val) bit k of
+  // val at position k (0 past the width of unsigned long long).
+  if (bitsetSpec(c.getType()) != nullptr && ownedArray(c.getType()) != nullptr && !ctor->isCopyOrMoveConstructor()) {
+    TRY(ct, cType(c.getType()));
+    std::string n = std::to_string(ownedArray(c.getType())->getSize().getZExtValue()) + "ul";
+    if (c.getNumArgs() == 0) return "((" + ct + "){0})";
+    if (c.getNumArgs() == 1 && c.getArg(0)->getType()->isIntegerType()) {
+      TRY(x, expr(c.getArg(0)));
+      std::string w = std::to_string(ctx_.getTypeSize(ctx_.UnsignedLongLongTy)) + "ul";
+      std::string k = "pork_bk" + std::to_string(++loops_);
+      return "({ unsigned long long pork_bx = (unsigned long long)(" + x + "); " + ct + " pork_bn; for (unsigned long " +
+             k + " = 0; " + k + " < " + n + "; ++" + k + ") pork_bn.v[" + k + "] = " + k + " < " + w +
+             " ? (_Bool)((pork_bx >> " + k + ") & 1ull) : 0; pork_bn; })";
+    }
+    return fail("std::bitset built from a string (not translated yet)");
+  }
   if (indirectSpec(c.getType()) != nullptr) return indirectConstruct(c);
   // std::array<P, N> a; med P en klass: P:s standardkonstruktor för varje
   // element (den egna i tur och ordning, annars fältinitierarna).

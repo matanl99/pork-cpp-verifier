@@ -3013,3 +3013,14 @@ insert rg's elements in order at the end (a priority queue keeps its best
 element on top), prepend_range at the beginning, and assign_range
 replaces the elements with them. The size limit of the model applies as
 for insert. Any other range (a view, a temporary) is not translated.
+
+SLV-184  std::bitset  [allows]
+A std::bitset<N> with 0 < N <= 4096 shall be translated as its N bits
+([template.bitset]): bitset() and bitset(val), size, count, any, none,
+all, test, the const operator[], to_ulong, to_ullong, ==, !=, ~, << and
+>>, and the changes set, reset and flip (all bits or one), &=, |=, ^=,
+<<=, >>= and assignment. A position at least N throws std::out_of_range
+in test, set, reset and flip and breaks the precondition of operator[];
+to_ulong and to_ullong throw std::overflow_error when a set bit does not
+fit. The non-const operator[] (std::bitset::reference), construction from
+a string and the free operators &, | and ^ are not translated.

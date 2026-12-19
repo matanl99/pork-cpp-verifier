@@ -33,6 +33,7 @@ std::string tupleField(const ClassTemplateSpecializationDecl& spec, std::size_t 
 const ClassTemplateSpecializationDecl* vectorSpec(const CXXRecordDecl* rd);
 const ClassTemplateSpecializationDecl* vectorSpec(QualType t);
 const ClassTemplateSpecializationDecl* stdArraySpec(QualType t);
+const ClassTemplateSpecializationDecl* bitsetSpec(QualType t);
 const ClassTemplateSpecializationDecl* stringSpec(const CXXRecordDecl* rd);
 const ClassTemplateSpecializationDecl* stringSpec(QualType t);
 const ClassTemplateSpecializationDecl* viewSpec(QualType t);

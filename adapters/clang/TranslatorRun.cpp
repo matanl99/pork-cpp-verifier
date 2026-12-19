@@ -1030,6 +1030,15 @@ Text Translator::cType(QualType t) {
 const ConstantArrayType* Translator::ownedArray(QualType t) const {
   t = t.getNonReferenceType().getCanonicalType();
   if (const auto* at = ctx_.getAsConstantArrayType(t)) return at;
+  // SLV-184: the bits of a std::bitset<N> are the value bool[N], bit k at
+  // v[k] (a bitset has no iterators or data(), so no form of the program
+  // takes it as a range).
+  if (const auto* bs = bitsetSpec(t)) {
+    QualType arr = ctx_.getConstantArrayType(ctx_.BoolTy,
+                                             llvm::APInt(64, bs->getTemplateArgs()[0].getAsIntegral().getZExtValue()),
+                                             nullptr, ArraySizeModifier::Normal, 0);
+    return ctx_.getAsConstantArrayType(arr);
+  }
   const auto* spec = stdArraySpec(t);
   if (spec == nullptr || spec->getTemplateArgs().size() != 2) return nullptr;
   const TemplateArgument& n = spec->getTemplateArgs()[1];
@@ -1094,6 +1103,102 @@ Text Translator::arrayCall(const CallExpr& c, const CXXMethodDecl& md, const Exp
   }
   if (member == "swap" && nargs == 1) return swapPaths(object, c.getArg(first), "std::array::swap");
   return fail("std::array::" + member + " (not translated yet)");
+}
+
+// SLV-184, [template.bitset]: the members of std::bitset<N> on its bits
+// v[0..N). A position out of range throws std::out_of_range (test, set,
+// reset, flip) or breaks the precondition of operator[]; to_ulong and
+// to_ullong throw std::overflow_error when a set bit does not fit.
+Text Translator::bitsetCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first) {
+  std::string member = memberName(md);
+  QualType objectType = object->getType();
+  if (objectType->isPointerType()) objectType = objectType->getPointeeType();
+  const ConstantArrayType* at = ownedArray(objectType);
+  if (at == nullptr) return fail("std::bitset::" + member + " (not translated yet)");
+  std::uint64_t bits = at->getSize().getZExtValue();
+  std::string n = std::to_string(bits) + "ul";
+  unsigned nargs = c.getNumArgs() - first;
+  TRY(o, objectExpr(object));
+  TRY(ct, cType(objectType.getNonReferenceType().getUnqualifiedType()));
+  std::string k = "pork_bk" + std::to_string(++loops_);
+  auto each = [&](const std::string& body) { return "for (unsigned long " + k + " = 0; " + k + " < " + n + "; ++" + k + ") " + body; };
+  auto all = [&](const std::string& cond) { return forAll(k, n, cond); };
+  if (member == "size" && nargs == 0) return n;
+  if (member == "count" && nargs == 0)
+    return "({ unsigned long pork_bc = 0; " + each("pork_bc += " + o + ".v[" + k + "];") + " pork_bc; })";
+  if (member == "any" && nargs == 0) return "(!" + all("!" + o + ".v[" + k + "]") + ")";
+  if (member == "none" && nargs == 0) return all("!" + o + ".v[" + k + "]");
+  if (member == "all" && nargs == 0) return all(o + ".v[" + k + "]");
+  if ((member == "test" || member == "operator[]") && nargs == 1) {
+    TRY(i, checkedIndex(c.getArg(first), at->getSize(),
+                        member == "test" ? "std::bitset::test throws std::out_of_range: pos >= N"
+                                         : "precondition of 'std::bitset::operator[]': pos < size()",
+                        member == "test" ? "std::out_of_range" : ""));
+    if (member == "operator[]" && !md.isConst()) return fail("std::bitset::reference (not translated yet)");
+    return "((_Bool)" + o + ".v[" + i + "])";
+  }
+  if ((member == "operator==" || member == "operator!=") && nargs == 1) {
+    TRY(b, expr(c.getArg(first)));
+    std::string eq = "({ " + ct + " pork_bb = " + b + "; " + all(o + ".v[" + k + "] == pork_bb.v[" + k + "]") + "; })";
+    return member == "operator==" ? eq : "(!" + eq + ")";
+  }
+  if ((member == "to_ulong" || member == "to_ullong") && nargs == 0) {
+    std::string width = member == "to_ulong" ? std::to_string(ctx_.getTypeSize(ctx_.UnsignedLongTy)) + "ul"
+                                             : std::to_string(ctx_.getTypeSize(ctx_.UnsignedLongLongTy)) + "ul";
+    std::string rt = member == "to_ulong" ? "unsigned long" : "unsigned long long";
+    std::string fits = check(all(k + " < " + width + " || !" + o + ".v[" + k + "]"),
+                             "std::bitset::" + member + " throws std::overflow_error: the value does not fit",
+                             "std::overflow_error");
+    return "({ " + fits + "; " + rt + " pork_bv = 0; " +
+           each("if (" + k + " < " + width + " && " + o + ".v[" + k + "]) pork_bv |= (" + rt + ")1 << " + k + ";") +
+           " pork_bv; })";
+  }
+  if (member == "operator~" && nargs == 0)
+    return "({ " + ct + " pork_bn = " + o + "; " + each("pork_bn.v[" + k + "] = !pork_bn.v[" + k + "];") + " pork_bn; })";
+  if ((member == "operator<<" || member == "operator>>") && nargs == 1) {
+    TRY(s, expr(c.getArg(first)));
+    std::string src = member == "operator<<" ? "(" + k + " >= pork_bs ? " + o + ".v[" + k + " - pork_bs] : 0)"
+                                             : "(" + k + " + pork_bs < " + n + " ? " + o + ".v[" + k + " + pork_bs] : 0)";
+    return "({ unsigned long pork_bs = (unsigned long)(" + s + "); if (pork_bs > " + n + ") pork_bs = " + n + "; " +
+           ct + " pork_bn; " + each("pork_bn.v[" + k + "] = " + src + ";") + " pork_bn; })";
+  }
+  if (!isPath(object)) return fail("std::bitset::" + member + " on a temporary");
+  // The changes return *this.
+  auto self = [&](const std::string& body) { return "(*({ " + body + " &" + o + "; }))"; };
+  if ((member == "set" || member == "reset" || member == "flip") && nargs == 0) {
+    std::string v = member == "set" ? "1" : member == "reset" ? "0" : "!" + o + ".v[" + k + "]";
+    return self(each(o + ".v[" + k + "] = " + v + ";"));
+  }
+  if ((member == "set" || member == "reset" || member == "flip") && (nargs == 1 || (nargs == 2 && member == "set"))) {
+    TRY(i, checkedIndex(c.getArg(first), at->getSize(),
+                        "std::bitset::" + member + " throws std::out_of_range: pos >= N", "std::out_of_range"));
+    std::string v = "1";
+    if (member == "reset") v = "0";
+    if (member == "flip") v = "!" + o + ".v[pork_bi]";
+    if (nargs == 2) {
+      TRY(x, expr(c.getArg(first + 1)));
+      v = "(_Bool)(" + x + ")";
+    }
+    return self("unsigned long pork_bi = " + i + "; " + o + ".v[pork_bi] = " + v + ";");
+  }
+  if ((member == "operator&=" || member == "operator|=" || member == "operator^=") && nargs == 1) {
+    TRY(b, expr(c.getArg(first)));
+    std::string op = member.substr(8, 1);
+    return self(ct + " pork_bb = " + b + "; " +
+                each(o + ".v[" + k + "] = (_Bool)(" + o + ".v[" + k + "] " + op + " pork_bb.v[" + k + "]);"));
+  }
+  if ((member == "operator<<=" || member == "operator>>=") && nargs == 1) {
+    TRY(s, expr(c.getArg(first)));
+    std::string src = member == "operator<<=" ? "(" + k + " >= pork_bs ? pork_bo.v[" + k + " - pork_bs] : 0)"
+                                              : "(" + k + " + pork_bs < " + n + " ? pork_bo.v[" + k + " + pork_bs] : 0)";
+    return self("unsigned long pork_bs = (unsigned long)(" + s + "); if (pork_bs > " + n + ") pork_bs = " + n + "; " +
+                ct + " pork_bo = " + o + "; " + each(o + ".v[" + k + "] = " + src + ";"));
+  }
+  if (member == "operator=" && nargs == 1) {
+    TRY(b, expr(c.getArg(first)));
+    return self(o + " = " + b + ";");
+  }
+  return fail("std::bitset::" + member + " (not translated yet)");
 }
 
 // swap av två vägar av samma typ: C-värdena byter plats (modellen av
