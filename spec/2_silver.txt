@@ -255,7 +255,10 @@ container (first <= last is a precondition), and `std::ranges::find` and
 `std::ranges::find_if` over a container without a projection, shall be a
 loop to the first match or last; `find` only for a scalar element type, and
 `find_if` only with a lambda; likewise `find_if_not`, `any_of`, `all_of`,
-`none_of`, `count` and `count_if`. A local iterator may change: `++it` needs
+`none_of`, `count` and `count_if`. `all_of`, `any_of`, `none_of`, `count`
+and `count_if` also run over positions in a std::array or an owned array
+(STN-191), to the first element that decides the answer or to last, up to
+the array's true size (SLV-130). A local iterator may change: `++it` needs
 it != end(), `--it` needs it != begin(), and `it + n`, `it - n`, `it += n`,
 `it -= n`, `it[n]`, `std::next` and `std::prev` need a result in
 [begin(), end()] (and `it[n]` an element); `it = x` needs x in the same

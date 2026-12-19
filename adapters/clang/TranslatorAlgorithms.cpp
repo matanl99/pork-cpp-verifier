@@ -1951,8 +1951,11 @@ std::optional<std::expected<Translator::Scan, std::string>> Translator::scan(con
     if (c.getNumArgs() != a0 + 3) return fail(n + " with these arguments (not translated yet)");
     what = c.getArg(a0 + 2);
     // STN-191: positions in an array or a std::array (`a.begin()` on a
-    // std::array is a pointer): count and count_if, which give a number.
-    if (out.algo == "count" || out.algo == "count_if")
+    // std::array is a pointer): count and count_if, which give a number, and
+    // all_of, any_of and none_of, which give a bool. Not the find
+    // algorithms, whose result is a position.
+    if (out.algo == "count" || out.algo == "count_if" || out.algo == "all_of" || out.algo == "any_of" ||
+        out.algo == "none_of")
       if (auto pr = positionRange(n, c.getArg(a0), c.getArg(a0 + 1), false)) {
         if (!*pr) return std::unexpected(pr->error());
         const AlgoRange& r = **pr;
@@ -2039,7 +2042,8 @@ std::string Translator::scanText(const Scan& sc, const std::string& body) {
 
 // Index för första elementet där `hit` gäller, annars slutet.
 std::string Translator::scanFirst(const Scan& sc, const std::string& hit) {
-  return scanText(sc, "while (pork_fs < pork_fe && pork_fs < " + bound() + " && !" + hit +
+  // SLV-130: an array runs to its true size, not PORK_CAP.
+  return scanText(sc, "while (pork_fs < pork_fe && pork_fs < " + (sc.size.empty() ? bound() : sc.size) + " && !" + hit +
                           ") pork_fs = pork_fs + 1; pork_fs;");
 }
 
