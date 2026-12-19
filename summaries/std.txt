@@ -413,6 +413,11 @@ free iota : default interval(0,1)
 # inner_product reads first2 alone.
 free accumulate : reads interval(0,1)
 free reduce(iterator,...) inner_product : reads interval(0,1)
+# [transform.reduce] p8-p10: the form with one range (first, last, init,
+# binary_op, unary_op) reads [first, last); unary_op and binary_op shall
+# not modify the elements. The forms with two ranges and with an execution
+# policy have other positions and are not listed.
+free transform_reduce(iterator,iterator,any,any,any) : reads interval(0,1)
 # [alg.permutation.generators]: they permute [first, last) in place.
 free next_permutation prev_permutation : default interval(0,1)
 free is_permutation : reads interval(0,1)
