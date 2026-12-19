@@ -110,6 +110,8 @@ def with_constexpr(text, places):
             continue
         skip = re.match(r"\s*(?:(?:public|private|protected)\s*:(?!:)\s*)*(?:template\s*<.*>\s*)?", seg)
         at = start + skip.end()
+        if re.match(r"using\b", s[at:]):
+            continue  # an inherited constructor (`using Base::Base;`) is constexpr when the base's is
         lines[line - 1] = s[:at] + "constexpr " + s[at:]
     return "\n".join(lines)
 
