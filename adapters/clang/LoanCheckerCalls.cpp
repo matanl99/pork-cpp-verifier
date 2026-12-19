@@ -476,7 +476,8 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
                   !o.param->getPointeeType().isConstQualified();
     }
     if (byReference(o))
-      refs.push_back({operandPlaces(o, s), written, false, k, !(o.object && effect == Effect::insert), true});
+      refs.push_back({operandPlaces(o, s), written, false, k,
+                      !(o.object && (effect == Effect::insert || appendsWithinCapacity(call, s))), true});
     if (loanBearing) {
       // En lambda (operator() const), proxy eller ett okänt anrop kan skriva
       // genom de exklusiva lånen; sammanfattningar säger när det inte händer.
@@ -859,7 +860,7 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
       if (!w.written || w.loanSet) continue;
       if (!w.invalidates) {
         // STN-95: insättningen behåller elementen men inte iteratorerna.
-        if (rule.invalidatesIterators && ops[w.operand].object)
+        if ((rule.invalidatesIterators || appendsWithinCapacity(call, s)) && ops[w.operand].object)
           for (const PlaceRef& r : w.places) change(r.place, call, s, false, true);
         continue;
       }

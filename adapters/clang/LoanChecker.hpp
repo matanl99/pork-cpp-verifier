@@ -130,6 +130,12 @@ struct State : std::map<const VarDecl*, std::set<int>, SrcLess> {
   // N > 0 (assigned so, nothing else done to them since): `--it` gives the
   // last element.
   std::set<Place> atEnd;
+  // STN-227: local std::vector whose size is known exactly, with a lower
+  // bound for its capacity: declared empty, since then only reserve(n) with
+  // a constant n and push_back or emplace_back. A push_back with size below
+  // the bound does not reallocate. Forgotten like nonEmpty; a join keeps
+  // only what both paths know alike.
+  std::map<Place, std::pair<unsigned long long, unsigned long long>> sizeCap;
   bool operator==(const State&) const = default;
 };
 
@@ -433,6 +439,9 @@ class LoanChecker {
   void requireNonNull(const Expr* arg, const Expr* call, const std::string& callee, const State& s);
   const FieldDecl* observingField(const FieldDecl* f);
   bool declaredEmptyOfPointers(const VarDecl& v) const;
+  const VarDecl* localVectorOf(const Expr* object) const;
+  std::optional<std::pair<Place, std::pair<unsigned long long, unsigned long long>>> sizeCapAfter(const Stmt* st, const State& s) const;
+  bool appendsWithinCapacity(const Expr* call, const State& s) const;
   std::vector<Place> appendsNonNull(const Stmt* st, State& s);
   std::vector<Place> clearsPointers(const Stmt* st, State& s);
   bool elementKnownNonNull(const Place& p, const State& s) const;

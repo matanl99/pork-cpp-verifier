@@ -5016,3 +5016,19 @@ expression, since it only takes the address
 Wrappers to one object in an algorithm with an execution policy stay
 rejected (STN-204), and so does a wrapper the function holds as a task's
 argument (STN-208).
+
+STN-227  push_back within a known capacity  [allows]
+A local std::vector (not static, not a reference, not a parameter) declared
+empty (`std::vector<int> a;`) has a known size and a lower bound for its
+capacity, as long as only `a.reserve(n)` with a constant n (capacity at
+least n, [vector.capacity]) and `a.push_back(x)` or `a.emplace_back(...)`
+(size one more) change it. A push_back or emplace_back while the size is
+below that bound does not reallocate ([vector.modifiers]/1): as in STN-95, a
+loan of an element that a local reference or pointer holds stays valid
+(`a.reserve(2); a.push_back(7); int& x = a[0]; a.push_back(9); return x;`),
+while iterators, the past-the-end iterator among them, and other
+loan-bearing values end there. Any other change (clear, shrink_to_fit,
+swap, a move, a call that may change it, reserve with a value that is not
+constant), an assert, and a join of paths that know different sizes forget
+it, and the push_back is then a change as any other (`changes 'a' while 'x'
+borrows 'a[*]'`).

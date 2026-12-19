@@ -143,6 +143,76 @@ bool LoanChecker::declaredEmptyOfPointers(const VarDecl& v) const {
   return ce != nullptr && ce->getNumArgs() == 0;
 }
 
+// STN-227: a local std::vector (not static, not a reference, not a
+// parameter) named directly as the object of a call, or nullptr.
+const VarDecl* LoanChecker::localVectorOf(const Expr* object) const {
+  const auto* dr = dyn_cast<DeclRefExpr>(object->IgnoreParenImpCasts());
+  const auto* v = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+  if (v == nullptr || !v->hasLocalStorage() || isa<ParmVarDecl>(v) || v->getType()->isReferenceType()) return nullptr;
+  const CXXRecordDecl* rd = v->getType()->getAsCXXRecordDecl();
+  if (rd == nullptr || !inStd(*rd) || rd->getName() != "vector") return nullptr;
+  return v;
+}
+
+// STN-227: what a statement makes of a vector's known size and capacity.
+// `std::vector<T> v;` is empty with capacity at least 0 ([vector.cons]);
+// `v.reserve(n)` with a constant n makes the capacity at least n
+// ([vector.capacity]/3); `v.push_back(x)` and `v.emplace_back(...)` add one,
+// keeping the capacity when the size was below it and otherwise making it
+// at least the new size. Only for a vector whose size is known.
+std::optional<std::pair<Place, std::pair<unsigned long long, unsigned long long>>> LoanChecker::sizeCapAfter(
+    const Stmt* st, const State& s) const {
+  if (const auto* ds = dyn_cast<DeclStmt>(st); ds != nullptr && ds->isSingleDecl())
+    if (const auto* v = dyn_cast<VarDecl>(ds->getSingleDecl()); v != nullptr && v->hasLocalStorage() &&
+                                                               !isa<ParmVarDecl>(v) && !v->getType()->isReferenceType()) {
+      const CXXRecordDecl* rd = v->getType()->getAsCXXRecordDecl();
+      const Expr* init = v->getInit();
+      if (init != nullptr)
+        if (const auto* w = dyn_cast<ExprWithCleanups>(init)) init = w->getSubExpr();
+      const auto* ce = init != nullptr ? dyn_cast<CXXConstructExpr>(init->IgnoreParenImpCasts()) : nullptr;
+      if (rd != nullptr && inStd(*rd) && rd->getName() == "vector" && ce != nullptr && ce->getNumArgs() == 0)
+        return std::make_pair(Place{rootOf(v, Root::object), {}}, std::make_pair(0ULL, 0ULL));
+      return std::nullopt;
+    }
+  const auto* e = dyn_cast<Expr>(st);
+  if (e == nullptr) return std::nullopt;
+  if (const auto* w = dyn_cast<ExprWithCleanups>(e)) e = w->getSubExpr();
+  const auto* mc = dyn_cast<CXXMemberCallExpr>(e->IgnoreParens());
+  if (mc == nullptr || mc->getMethodDecl() == nullptr || !mc->getMethodDecl()->getIdentifier()) return std::nullopt;
+  const VarDecl* v = localVectorOf(mc->getImplicitObjectArgument());
+  if (v == nullptr) return std::nullopt;
+  Place p{rootOf(v, Root::object), {}};
+  auto it = s.sizeCap.find(p);
+  if (it == s.sizeCap.end()) return std::nullopt;
+  auto [size, cap] = it->second;
+  llvm::StringRef name = mc->getMethodDecl()->getName();
+  if (name == "reserve" && mc->getNumArgs() == 1) {
+    Expr::EvalResult r;
+    if (!mc->getArg(0)->EvaluateAsInt(r, fd_.getASTContext()) || r.Val.getInt().isNegative())
+      return std::nullopt;
+    unsigned long long n = r.Val.getInt().getZExtValue();
+    return std::make_pair(p, std::make_pair(size, std::max(cap, n)));
+  }
+  if (name == "push_back" || name == "emplace_back")
+    return std::make_pair(p, std::make_pair(size + 1, size < cap ? cap : size + 1));
+  return std::nullopt;
+}
+
+// STN-227: `v.push_back(x)` or `v.emplace_back(...)` on a local vector whose
+// known size is below its known capacity: no reallocation happens, so
+// references and pointers to the elements stay valid; iterators do not
+// ([vector.modifiers]/1: the past-the-end iterator is invalidated).
+bool LoanChecker::appendsWithinCapacity(const Expr* call, const State& s) const {
+  const auto* mc = dyn_cast<CXXMemberCallExpr>(call);
+  if (mc == nullptr || mc->getMethodDecl() == nullptr || !mc->getMethodDecl()->getIdentifier()) return false;
+  llvm::StringRef name = mc->getMethodDecl()->getName();
+  if (name != "push_back" && name != "emplace_back") return false;
+  const VarDecl* v = localVectorOf(mc->getImplicitObjectArgument());
+  if (v == nullptr) return false;
+  auto it = s.sizeCap.find(Place{rootOf(v, Root::object), {}});
+  return it != s.sizeCap.end() && it->second.first < it->second.second;
+}
+
 // STN-160: `c.push_back(p)` or `c.emplace_back(p)` with p known non-null,
 // on a container whose elements are all known non-null: they stay so.
 std::vector<Place> LoanChecker::appendsNonNull(const Stmt* st, State& s) {
@@ -196,13 +266,17 @@ void LoanChecker::afterStmt(const Stmt* st, State& s) {
   // before the call's change is forgotten below.
   std::vector<Place> keepElements = appendsNonNull(st, s);
   for (const Place& c : clearsPointers(st, s)) keepElements.push_back(c);
+  // STN-227: the size and capacity after reserve or push_back, decided
+  // before the call's change is forgotten below.
+  auto sizeCap = sizeCapAfter(st, s);
   if (s.nonEmpty.empty() && s.backFull.empty() && s.elementsFull.empty() && pushed.empty() && keepElements.empty() &&
-      !isa<DeclStmt>(st))
+      s.sizeCap.empty() && !sizeCap && !isa<DeclStmt>(st))
     return;
   auto forget = [&](const Place& c) {
     std::erase_if(s.nonEmpty, [&](const Place& p) { return overlap(c, p); });
     std::erase_if(s.backFull, [&](const Place& p) { return overlap(c, p); });
     std::erase_if(s.elementsFull, [&](const Place& p) { return overlap(c, p); });
+    std::erase_if(s.sizeCap, [&](const auto& kv) { return overlap(c, kv.first); });
   };
   for (const Place& c : changed_) forget(norm(c));
   // after everything the statement changed is forgotten.
@@ -210,11 +284,13 @@ void LoanChecker::afterStmt(const Stmt* st, State& s) {
     std::vector<Place>& to;
     State& s;
     std::vector<Place>& keep;
+    std::optional<std::pair<Place, std::pair<unsigned long long, unsigned long long>>>& sizeCap;
     ~Pushed() {
       for (const Place& p : to) s.backFull.insert(p);
       for (const Place& p : keep) s.elementsFull.insert(p);
+      if (sizeCap) s.sizeCap[sizeCap->first] = sizeCap->second;
     }
-  } apply{pushed, s, keepElements};
+  } apply{pushed, s, keepElements, sizeCap};
   auto operands = [&](const FunctionDecl* fd, const Expr* object, llvm::ArrayRef<const Expr*> args) {
     const LoanRule rule = fd != nullptr ? libraryRuleImpl(ctx_.lib, fd) : LoanRule{};
     bool std = fd != nullptr && (inStd(*fd) || sm_.isInSystemHeader(fd->getLocation()));
@@ -416,10 +492,12 @@ void LoanChecker::leaveAssert(State& e, unsigned key) const {
     e.backFull.clear();
     e.elementsFull.clear();
     e.atEnd.clear();
+    e.sizeCap.clear();
     return;
   }
   e.backFull.clear();  // not followed through an assert
   e.elementsFull.clear();
+  e.sizeCap.clear();
   e.atEnd.clear();
   std::erase_if(e.full, [&](const Place& f) { return !it->second.full.contains(f); });
   std::erase_if(e.nonEmpty, [&](const Place& f) { return !it->second.nonEmpty.contains(f); });

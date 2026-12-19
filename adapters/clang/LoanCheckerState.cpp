@@ -88,6 +88,11 @@ Reason LoanChecker::run(const CFG& cfg, AnalysisDeclContext& ac) {
           else std::erase_if(s.backFull, [&](const Place& f) { return !e.backFull.contains(f); });
           if (first) s.elementsFull = e.elementsFull;
           else std::erase_if(s.elementsFull, [&](const Place& f) { return !e.elementsFull.contains(f); });
+          if (first) s.sizeCap = e.sizeCap;
+          else std::erase_if(s.sizeCap, [&](const auto& kv) {
+            auto it = e.sizeCap.find(kv.first);
+            return it == e.sizeCap.end() || it->second != kv.second;
+          });
           first = false;
         }
     if (kb && entering) assertEntry_[*kb] = std::move(*entering);
@@ -183,6 +188,10 @@ void LoanChecker::join(State& s, const State& old) {
   std::erase_if(s.nonEmpty, [&](const Place& f) { return !old.nonEmpty.contains(f); });
   std::erase_if(s.backFull, [&](const Place& f) { return !old.backFull.contains(f); });
   std::erase_if(s.elementsFull, [&](const Place& f) { return !old.elementsFull.contains(f); });
+  std::erase_if(s.sizeCap, [&](const auto& kv) {
+    auto it = old.sizeCap.find(kv.first);
+    return it == old.sizeCap.end() || it->second != kv.second;
+  });
   s.outsideEmpty = s.outsideEmpty || old.outsideEmpty;
   s.externalEmpty = s.externalEmpty || old.externalEmpty;
 }
