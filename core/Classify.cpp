@@ -189,7 +189,9 @@ std::vector<CalleeProblem> problemsOf(const FactsMap& facts, const TrustList& tr
     bool async = calleeUsr.starts_with(kAsyncPrefix);
     std::string rule = async ? "STN-190" : "STN-204";
     // STN-204: the algorithm is the callee's alias ("std::for_each").
-    std::string what = async ? "calls std::async" : "calls " + callee.alias;
+    std::string what = !async ? "calls " + callee.alias
+                       : callee.qualifiedName == "std::jthread thread" ? "starts a std::jthread"
+                                                                        : "calls std::async";
     // [clocale.data.races]: setlocale may race with every function that
     // reads the locale, in any thread. If the program changes the locale
     // anywhere, no task is started.
@@ -201,7 +203,9 @@ std::vector<CalleeProblem> problemsOf(const FactsMap& facts, const TrustList& tr
                        ", which every thread reads ([clocale.data.races]) (" + rule + ")",
                    ""}};
     std::string task = calleeUsr.substr((async ? kAsyncPrefix : kParallelPrefix).size());
-    std::string head = async ? "calls std::async with " + callee.name + ", which runs in another thread and "
+    // STN-206: the thread of a std::jthread is checked as a task.
+    std::string via = callee.qualifiedName == "std::jthread thread" ? "starts a std::jthread" : "calls std::async";
+    std::string head = async ? via + " with " + callee.name + ", which runs in another thread and "
                              : what + " with " + callee.name + ", which runs in several threads at once and ";
     if (Reason r = asyncTaskProblem(facts, v, task, head, rule)) return {{*r, facts.contains(task) ? task : ""}};
     return {};

@@ -3692,7 +3692,7 @@ threads, or from a signal handler. A trusted function (STN-24) is trusted
 to be safe to call, not to run user code after it returns or in another
 thread (STN-79). A call to, or a type from, std::thread, std::jthread,
 std::async or std::future that the trust file does not cover, outside the
-form STN-190 allows, is rejected (a parallel algorithm: STN-204)
+forms STN-190 and STN-206 allow, is rejected (a parallel algorithm: STN-204)
 with `threads are not supported (STN-169)`, not with a hint to trust it;
 std::thread and std::jthread so also as an element of a container, a
 template argument or a field (`std::vector<std::thread>&`: clearing it may
@@ -3878,6 +3878,39 @@ the task's part counts too; only making a further part for std::async is
 allowed. Each task writes only its own elements, and the calling thread
 touches none of them until the task has ended ([intro.races],
 [futures.async]/5): no two threads access the same element unordered.
+
+STN-206  A local std::jthread  [allows]
+A local variable `std::jthread t(f, args...);` (not static, not a reference,
+not const) starts a thread that its destructor joins at the end of t's block
+([thread.jthread.cons]: request_stop(), then join()). It shall be allowed
+when:
+(a) f and the arguments are as for std::async: f as in STN-190 (a), what f
+    reaches is checked as a task (`starts a std::jthread with 'f', which
+    runs in another thread and ...`), an argument is a value type that
+    borrows nothing, a loan that only reads (STN-192) or a constant part of
+    an array (STN-205), and also std::ref(x), x a value type that borrows
+    nothing, which lends the thread x to write. The function and the
+    arguments are copied in the calling thread
+    ([thread.jthread.cons]/C++23: materialized in the current thread);
+(b) t is used only as the object of t.join(), t.joinable() and
+    t.request_stop(): a move, swap, detach, assignment, reference or
+    argument may let the thread outlive what it borrows (`'t' of type
+    std::jthread is used other than by join(), joinable() or
+    request_stop()`); t is initialized by that constructor, not by default
+    or from another jthread (`does not start a thread of its own`). A
+    std::jthread anywhere else (a field, an element, a return type) stays
+    rejected (STN-169), and so does std::thread, whose destructor calls
+    std::terminate on a thread that was not joined ([thread.thread.destr]).
+t holds the loans of its arguments as a future does (STN-192, STN-205):
+from the constructor to t.join() on every path, or to the end of t's block.
+A std::ref or a part of an array is an exclusive loan: the function uses
+nothing that may reach it (`uses 'a' while the task of 't' may write 'a'`),
+so a second std::ref of the same object is rejected; a loan that only reads
+forbids changes that may overlap it. join() is assumed to throw
+std::system_error when the thread was joined already
+([thread.jthread.mem]). An exception that leaves f calls std::terminate
+([thread.thread.constr]); the verdict names the throw as for any call. A
+function with a std::stop_token parameter is not covered yet.
 
 STN-170  Formatted output  [allows]
 std::format, std::print and std::println are trusted (STN-24, the built-in

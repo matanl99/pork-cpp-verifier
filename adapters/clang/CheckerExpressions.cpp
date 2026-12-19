@@ -267,6 +267,10 @@ Reason Checker::expr(const Expr* e) {
       !returnsLambdaArgument(e) && !types_.polymorphicValue(e->getType()) && !rootConstructs_.contains(e) && !rootName(e) &&
       !(e->isGLValue() && !types_.whyNotObject(e->getType())) && !isLoanValueExpr(e) &&
       !isOwnedArrayName(e) &&
+      // STN-206: a local std::jthread, as the object of the members
+      // jthreadLocal allows.
+      !(isJthread(e->getType()) && isa<DeclRefExpr>(e->IgnoreParenImpCasts()) &&
+        jthreadLocals_.contains(dyn_cast<VarDecl>(cast<DeclRefExpr>(e->IgnoreParenImpCasts())->getDecl()))) &&
       !e->getType()->isNullPtrType()) {
     // STN-190: say why a std::future is not allowed (its result type).
     if (TypeRules::isFutureType(e->getType()))

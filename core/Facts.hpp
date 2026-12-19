@@ -100,7 +100,7 @@ inline std::optional<std::string> asyncLeafProblem(const std::string& key, const
     return "calls '" + c.name + "', which reaches state shared by every thread";
   if (q.starts_with("output ") || q.starts_with("input ")) return "does input or output ('" + q.substr(q.find(' ') + 1) + "')";
   if (q.starts_with("precondition ") || q.starts_with("throws ") || q.starts_with("strict weak order ") ||
-      q == "std::async task" || q == "parallel algorithm element function")
+      q == "std::async task" || q == "parallel algorithm element function" || q == "std::jthread thread")
     return std::nullopt;
   if (!q.starts_with("std::") && !q.starts_with("__gnu_cxx::"))
     return "calls '" + c.name + "', which has no definition in the analysed sources (a trusted function may reach "

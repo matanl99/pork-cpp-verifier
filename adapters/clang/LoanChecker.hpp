@@ -255,11 +255,12 @@ class LoanChecker {
   std::vector<PlaceRef> mapRet(const std::vector<Operand>& ops, const Summary::Ret& r, const State& s);
   std::vector<PlaceRef> callResult(const CallExpr* c, const State& s);
   // STN-192: a local std::future that holds loans of its task.
-  std::vector<PlaceRef> asyncLoans(const CallExpr& c, const State& s);
+  std::vector<PlaceRef> asyncLoans(const std::vector<const Expr*>& args, const State& s);
   void futureWrites(const DeclRefExpr& d, const State& s);
   static const CallExpr* asyncInit(const Expr* init);
   static bool futureLocal(const VarDecl* vd);
-  void futureInit(const VarDecl* vd, const CallExpr& async, const Stmt* at, State& s);
+  void futureInit(const VarDecl* vd, const std::vector<const Expr*>& args, const Stmt* at, State& s);
+  static const CXXConstructExpr* jthreadInit(const VarDecl* vd);
   void futureUse(const DeclRefExpr& d, State& s);
   std::set<const Expr*> copiedIntoBuilt(const FunctionDecl* fd, QualType t, const std::vector<const Expr*>& args);
   std::set<const Expr*> copiedIntoMadeObject(const CallExpr* c, const FunctionDecl* fd);

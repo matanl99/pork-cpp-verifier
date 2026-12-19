@@ -87,6 +87,13 @@ static const Expr* stripCopies(const Expr* e) {
 
 // STN-205: e reaches an argument of std::async through copies, a span's
 // first, last or subspan, or the making of a span.
+// STN-206: the type std::jthread of the library.
+static bool jthreadType(QualType t) {
+  const CXXRecordDecl* rd = t.getCanonicalType()->getAsCXXRecordDecl();
+  return rd != nullptr && rd->getQualifiedNameAsString() == "std::jthread" &&
+         rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation());
+}
+
 static bool toAsyncArgument(ASTContext& ctx, const Stmt* e) {
   for (;;) {
     DynTypedNodeList ps = ctx.getParents(*e);
@@ -97,6 +104,8 @@ static bool toAsyncArgument(ASTContext& ctx, const Stmt* e) {
       const FunctionDecl* f = c->getDirectCallee();
       return f != nullptr && f->isInStdNamespace() && f->getQualifiedNameAsString() == "std::async";
     }
+    if (const auto* ce = dyn_cast<CXXConstructExpr>(x); ce != nullptr && jthreadType(ce->getType()))
+      return true;  // STN-206
     if (const auto* m = dyn_cast<MemberExpr>(x)) {
       const auto* md = dyn_cast<CXXMethodDecl>(m->getMemberDecl());
       std::string n = md != nullptr ? md->getNameAsString() : "";
@@ -190,15 +199,15 @@ std::expected<Checker::ArrayPart, std::string> Checker::arrayPart(const Expr* a)
     const CXXMethodDecl* md = mc->getMethodDecl();
     member = md != nullptr ? md->getNameAsString() : "";
     if (member != "first" && member != "last" && member != "subspan")
-      return std::unexpected("calls std::async with " + p.shown + ", which is not a constant part of an array (STN-205)");
+      return std::unexpected(taskVia_ + " with " + p.shown + ", which is not a constant part of an array (STN-205)");
     if (md->getPrimaryTemplate() != nullptr || md->getDescribedFunctionTemplate() != nullptr)
-      return std::unexpected("calls std::async with " + p.shown + ": the part is given as a template argument (STN-205)");
+      return std::unexpected(taskVia_ + " with " + p.shown + ": the part is given as a template argument (STN-205)");
     object = mc->getImplicitObjectArgument();
     args.assign(mc->arg_begin(), mc->arg_end());
   }
   p.array = spanArray(object, p.n);
   if (p.array == nullptr)
-    return std::unexpected("calls std::async with the argument " + p.shown +
+    return std::unexpected(taskVia_ + " with the argument " + p.shown +
                            ", a std::span that the task may write through: only a constant part (first, last, "
                            "subspan) of a span of a std::array or array, made from it and only read (STN-205)");
   std::vector<unsigned long long> k;
@@ -206,12 +215,12 @@ std::expected<Checker::ArrayPart, std::string> Checker::arrayPart(const Expr* a)
     if (isa<CXXDefaultArgExpr>(x)) break;  // subspan(k): to the end
     Expr::EvalResult r;
     if (!x->EvaluateAsInt(r, types_.context()) || r.Val.getInt().isNegative())
-      return std::unexpected("calls std::async with " + p.shown + ", whose part is not a constant (STN-205)");
+      return std::unexpected(taskVia_ + " with " + p.shown + ", whose part is not a constant (STN-205)");
     k.push_back(r.Val.getInt().getZExtValue());
   }
   const unsigned long long n = p.n;
   auto past = [&]() {
-    return std::unexpected("calls std::async with " + p.shown + ", a part past the end of the " +
+    return std::unexpected(taskVia_ + " with " + p.shown + ", a part past the end of the " +
                            std::to_string(n) + " elements of '" + p.array->getNameAsString() +
                            "' (STN-205, [span.sub])");
   };
@@ -241,10 +250,10 @@ Reason Checker::recordArrayPart(const ArrayPart& p) {
   };
   for (const ArrayPart& q : arrayParts_) {
     if (mayBeOne(p.array, q.array))
-      return "calls std::async with " + p.shown + " and " + q.shown + ", parts of '" + p.array->getNameAsString() +
+      return taskVia_ + " with " + p.shown + " and " + q.shown + ", parts of '" + p.array->getNameAsString() +
              "' and '" + q.array->getNameAsString() + "', which may be the same array (STN-205)";
     if (p.array == q.array && p.lo < q.hi && q.lo < p.hi && p.lo < p.hi && q.lo < q.hi)
-      return "calls std::async with " + p.shown + " and " + q.shown + ", parts [" + std::to_string(p.lo) + ", " +
+      return taskVia_ + " with " + p.shown + " and " + q.shown + ", parts [" + std::to_string(p.lo) + ", " +
              std::to_string(p.hi) + ") and [" + std::to_string(q.lo) + ", " + std::to_string(q.hi) + ") of '" +
              p.array->getNameAsString() + "' that overlap: two tasks may write the same elements (STN-205)";
   }
@@ -259,15 +268,22 @@ Reason Checker::recordArrayPart(const ArrayPart& p) {
 // thread, [futures.async]/3.1: no std::ref, std::cref, pointer, view or
 // iterator), and the result is a value type or void. tasks: the functions
 // that run in the other thread.
-Reason Checker::asyncCall(const CallExpr& call, std::vector<std::pair<const FunctionDecl*, std::string>>& tasks) {
+// STN-190 for std::async; STN-206 for a local std::jthread (`jthread`):
+// args are the call's or the constructor's arguments, at the call or the
+// variable's initializer.
+Reason Checker::asyncCall(const Expr& call, const std::vector<const Expr*>& args, bool jthread,
+                          std::vector<std::pair<const FunctionDecl*, std::string>>& tasks) {
+  const std::string via = jthread ? "starts a std::jthread" : "calls std::async";
+  taskVia_ = via;
+  auto waited = [&]() { return jthread || waitedForHere(cast<CallExpr>(call)); };
   unsigned i = 0;
-  if (call.getNumArgs() > 0) {
-    QualType p = call.getArg(0)->getType().getCanonicalType().getUnqualifiedType();
+  if (!jthread && !args.empty()) {
+    QualType p = args[0]->getType().getCanonicalType().getUnqualifiedType();
     if (const auto* et = p->getAs<EnumType>(); et != nullptr && et->getDecl()->getQualifiedNameAsString() == "std::launch")
       i = 1;
   }
-  if (i >= call.getNumArgs()) return std::string("std::async without a function (STN-190)");
-  const Expr* f = call.getArg(i);
+  if (i >= args.size()) return std::string("std::async without a function (STN-190)");
+  const Expr* f = args[i];
   std::string who;                     // the callable, as messages name it
   std::vector<QualType> copied;        // types whose special members run in the task's thread
   // F&& binds a function lvalue without decay: `std::async(sum, v)`.
@@ -277,7 +293,7 @@ Reason Checker::asyncCall(const CallExpr& call, std::vector<std::pair<const Func
         fd != nullptr && !(isa<CXXMethodDecl>(fd) && objectMember(cast<CXXMethodDecl>(fd))))
       named = fd;
   if (named != nullptr) {
-    if (inSystemHeader(*named)) return "calls std::async with the std function '" + displayName(*named) + "' (STN-190)";
+    if (inSystemHeader(*named)) return via + " with the std function '" + displayName(*named) + "' (STN-190)";
     who = "'" + named->getNameAsString() + "'";
     tasks.emplace_back(named, who);
     // The stored copy initializes the parameter in the task's thread: a
@@ -287,11 +303,11 @@ Reason Checker::asyncCall(const CallExpr& call, std::vector<std::pair<const Func
   } else if (const LambdaExpr* le = lambdaArgument(f)) {
     const CXXRecordDecl* cls = le->getLambdaClass();
     if (!types_.valueClosure(*cls))
-      return std::string("calls std::async with a lambda that captures by reference, captures this or a type "
+      return std::string(via + " with a lambda that captures by reference, captures this or a type "
                          "that is not a value type, or is mutable: the task would share it (STN-190)");
     for (const FieldDecl* fd : cls->fields())
       if (types_.borrows(fd->getType()))
-        return "calls std::async with a lambda that captures a " + types_.typeName(fd->getType()) +
+        return via + " with a lambda that captures a " + types_.typeName(fd->getType()) +
                ", which borrows: the task would share what it borrows (STN-190)";
     std::string shown = "'lambda at line " +
                         std::to_string(cls->getASTContext().getSourceManager().getPresumedLineNumber(cls->getLocation())) + "'";
@@ -306,7 +322,7 @@ Reason Checker::asyncCall(const CallExpr& call, std::vector<std::pair<const Func
     } else if (const CXXMethodDecl* op = cls->getLambdaCallOperator()) {
       ops.push_back(op);
     }
-    if (ops.empty()) return std::string("calls std::async with a lambda without an instantiated call operator (STN-190)");
+    if (ops.empty()) return std::string(via + " with a lambda without an instantiated call operator (STN-190)");
     // The body is checked as part of this function; what it calls runs in
     // the other thread: std there is checked here, the program's own
     // functions transitively where the verdicts are known (Classify).
@@ -315,7 +331,7 @@ Reason Checker::asyncCall(const CallExpr& call, std::vector<std::pair<const Func
       // lambda, in the task's thread, and is no part of the body.
       for (const ParmVarDecl* p : op->parameters())
         if (p->hasDefaultArg())
-          return "calls std::async with " + shown + ", which has a default argument for '" +
+          return via + " with " + shown + ", which has a default argument for '" +
                  p->getNameAsString() + "', evaluated in the task's thread (STN-190)";
       // As for a named function: the stored copies initialize the call
       // operator's parameters in the task's thread (a converting
@@ -330,22 +346,22 @@ Reason Checker::asyncCall(const CallExpr& call, std::vector<std::pair<const Func
                     c.qualifiedName.starts_with("__gnu_cxx::") || c.qualifiedName.find(' ') != std::string::npos;
         if (leaf) {
           if (auto r = asyncLeafProblem(key, c))
-            return "calls std::async with " + shown + ", which runs in another thread and " + *r + " (STN-190)";
+            return via + " with " + shown + ", which runs in another thread and " + *r + " (STN-190)";
         } else {
           tasks.emplace_back(nullptr, shown + "|" + key);
         }
       }
     }
   } else {
-    return std::string("calls std::async with something other than the name of a function or a lambda "
+    return std::string(via + " with something other than the name of a function or a lambda "
                        "expression (STN-190)");
   }
   // STN-205: a part of an array that the task may write; then no other
   // argument borrows.
   bool writes = false;
-  for (unsigned j = i + 1; j < call.getNumArgs(); ++j) writes = writes || mutableSpan(call.getArg(j)->getType());
-  for (unsigned j = i + 1; j < call.getNumArgs(); ++j) {
-    const Expr* a = call.getArg(j);
+  for (unsigned j = i + 1; j < args.size(); ++j) writes = writes || mutableSpan(args[j]->getType());
+  for (unsigned j = i + 1; j < args.size(); ++j) {
+    const Expr* a = args[j];
     QualType at = a->getType().getNonReferenceType().getUnqualifiedType();
     if (mutableSpan(at)) {
       auto part = arrayPart(a);
@@ -353,11 +369,11 @@ Reason Checker::asyncCall(const CallExpr& call, std::vector<std::pair<const Func
       QualType element = cast<ClassTemplateSpecializationDecl>(at.getCanonicalType()->getAsCXXRecordDecl())
                              ->getTemplateArgs()[0].getAsType();
       if (auto w = types_.whyNotValue(element); w || types_.borrows(element))
-        return "calls std::async with the argument " + sourceOf(a) + ", which lends the task a " +
+        return via + " with the argument " + sourceOf(a) + ", which lends the task a " +
                types_.typeName(element) + ", which is not a value type that borrows nothing" + w.value_or("") +
                " (STN-205)";
-      if (!waitedForHere(call))
-        return "calls std::async with the argument " + sourceOf(a) +
+      if (!waited())
+        return via + " with the argument " + sourceOf(a) +
                ", which lends the task what it borrows: only a local std::future initialized by the call, or "
                "get() or wait() on the call, may hold the task (STN-205)";
       if (auto r = recordArrayPart(*part)) return r;
@@ -365,7 +381,7 @@ Reason Checker::asyncCall(const CallExpr& call, std::vector<std::pair<const Func
       continue;
     }
     if (writes && types_.borrows(at))
-      return "calls std::async with " + sourceOf(a) +
+      return via + " with " + sourceOf(a) +
              " beside a part of an array that the task may write: only that part may be borrowed (STN-205)";
     // STN-192: a loan the task only reads through, while the caller only
     // reads too (the loan model): std::cref, std::span<const T>,
@@ -374,29 +390,43 @@ Reason Checker::asyncCall(const CallExpr& call, std::vector<std::pair<const Func
       // A value type has no mutable member (STN-2), so a const access
       // changes nothing the other thread reads.
       if (auto w = types_.whyNotValue(target); w || types_.borrows(target))
-        return "calls std::async with the argument " + sourceOf(a) + ", which lends the task a " +
+        return via + " with the argument " + sourceOf(a) + ", which lends the task a " +
                types_.typeName(target) + ", which is not a value type that borrows nothing" + w.value_or("") +
                " (STN-192)";
-      if (!waitedForHere(call))
-        return "calls std::async with the argument " + sourceOf(a) +
+      if (!waited())
+        return via + " with the argument " + sourceOf(a) +
                ", which lends the task what it borrows: only a local std::future initialized by the call, or "
                "get() or wait() on the call, may hold the task (STN-192)";
       copied.push_back(at);
       continue;
     }
     if (const CXXRecordDecl* rd = at->getAsCXXRecordDecl();
-        rd != nullptr && rd->getQualifiedNameAsString() == "std::reference_wrapper")
-      return "calls std::async with " + sourceOf(a) + ", which shares it with the task (STN-190)";
+        rd != nullptr && rd->getQualifiedNameAsString() == "std::reference_wrapper") {
+      // STN-206: std::ref lends a std::jthread's thread the object to write:
+      // the loan model keeps the caller off it until join().
+      const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd);
+      QualType target = spec != nullptr && spec->getTemplateArgs().size() == 1 ? spec->getTemplateArgs()[0].getAsType() : QualType();
+      if (!jthread || target.isNull())
+        return via + " with " + sourceOf(a) + ", which shares it with the task (STN-190)";
+      if (writes)
+        return via + " with " + sourceOf(a) +
+               " beside a part of an array that the task may write: only that part may be borrowed (STN-205)";
+      if (auto w = types_.whyNotValue(target.getUnqualifiedType()); w || types_.borrows(target))
+        return via + " with the argument " + sourceOf(a) + ", which lends the thread a " + types_.typeName(target) +
+               ", which is not a value type that borrows nothing" + w.value_or("") + " (STN-206)";
+      copied.push_back(at);
+      continue;
+    }
     if (auto w = types_.whyNotValue(at))
-      return "calls std::async with the argument " + sourceOf(a) + " of type " + types_.typeName(at) +
+      return via + " with the argument " + sourceOf(a) + " of type " + types_.typeName(at) +
              ", which is not a value type" + *w + " (STN-190)";
     if (types_.borrows(at))
-      return "calls std::async with the argument " + sourceOf(a) + " of type " + types_.typeName(at) +
+      return via + " with the argument " + sourceOf(a) + " of type " + types_.typeName(at) +
              ", which borrows: the task would share what it borrows (STN-190)";
     copied.push_back(at);
   }
   // The result is moved into the shared state in the task's thread.
-  if (const auto* fs = dyn_cast_or_null<ClassTemplateSpecializationDecl>(call.getType()->getAsCXXRecordDecl());
+  if (const auto* fs = jthread ? nullptr : dyn_cast_or_null<ClassTemplateSpecializationDecl>(call.getType()->getAsCXXRecordDecl());
       fs != nullptr && fs->getTemplateArgs().size() == 1 && fs->getTemplateArgs()[0].getKind() == TemplateArgument::Type &&
       !fs->getTemplateArgs()[0].getAsType()->isVoidType())
     copied.push_back(fs->getTemplateArgs()[0].getAsType().getNonReferenceType());
@@ -414,7 +444,7 @@ Reason Checker::asyncCall(const CallExpr& call, std::vector<std::pair<const Func
     std::function<void(const Stmt*)> walk = [&](const Stmt* s) {
       if (s == nullptr || bad) return;
       if (isa<LambdaExpr>(s)) {
-        bad = "calls std::async with " + who + ", whose thread evaluates " + what +
+        bad = via + " with " + who + ", whose thread evaluates " + what +
               ", which holds a lambda (STN-190)";
         return;
       }
@@ -425,7 +455,7 @@ Reason Checker::asyncCall(const CallExpr& call, std::vector<std::pair<const Func
         if (inSystemHeader(*fn)) {
           Callee c{displayName(*fn), trustName(*fn), true, ""};
           if (auto r = asyncLeafProblem(usrOf(*fn), c))
-            bad = "calls std::async with " + who + ", whose thread evaluates " + what + ", which " + *r + " (STN-190)";
+            bad = via + " with " + who + ", whose thread evaluates " + what + ", which " + *r + " (STN-190)";
         } else if (!fn->isImplicit() && !fn->isDefaulted()) {
           const FunctionDecl* def = fn->getDefinition() != nullptr ? fn->getDefinition() : fn;
           tasks.emplace_back(def, who + " (whose thread evaluates " + what + ")");
@@ -486,6 +516,84 @@ Reason Checker::asyncCall(const CallExpr& call, std::vector<std::pair<const Func
   };
   for (QualType ty : copied) special(ty, 0);
   return bad;
+}
+
+// The tasks a std::async call or a std::jthread runs, for Classify (STN-190).
+void Checker::recordTasks(const std::vector<std::pair<const FunctionDecl*, std::string>>& tasks, bool jthread) {
+  for (const auto& [task, shown] : tasks) {
+    // A lambda's task is what its body calls of the program ("shown|usr").
+    std::string u = task != nullptr ? usrOf(*task) : shown.substr(shown.find('|') + 1);
+    std::string s = task != nullptr ? shown : shown.substr(0, shown.find('|'));
+    if (!u.empty()) callees_.emplace(std::string(kAsyncPrefix) + u, Callee{s, jthread ? "std::jthread thread" : "std::async task", true, ""});
+  }
+}
+
+bool Checker::isJthread(QualType t) { return jthreadType(t); }
+
+// STN-206: `std::jthread t(f, args...);` a local that starts a thread and
+// joins it at the end of its block (its destructor: request_stop(), join()).
+// f and the arguments as for std::async (STN-190, STN-192, STN-205), and
+// std::ref; t is only joined, asked whether joinable or asked to stop.
+Reason Checker::jthreadLocal(const VarDecl& vd) {
+  std::string head = "local variable '" + localName(vd) + "' of type std::jthread";
+  if (vd.isStaticLocal() || !vd.hasLocalStorage())
+    return head + " is static: its thread may outlive what it borrows (STN-206)";
+  if (vd.getType().isConstQualified() || vd.getType().isVolatileQualified())
+    return head + " shall not be const or volatile (STN-206)";
+  const Expr* init = vd.getInit();
+  if (const auto* w = dyn_cast_or_null<ExprWithCleanups>(init)) init = w->getSubExpr();
+  const auto* ce = dyn_cast_or_null<CXXConstructExpr>(init);
+  if (ce == nullptr || ce->getNumArgs() == 0 || ce->getConstructor()->isCopyOrMoveConstructor())
+    return head + " does not start a thread of its own: only `std::jthread t(f, args...);` (STN-206)";
+  if (moveFunction_ == nullptr || !moveFunction_->hasBody())
+    return head + ": cannot see the function's body (STN-206)";
+  // Every use: t.join(), t.joinable(), t.request_stop().
+  ASTContext& ctx = const_cast<ASTContext&>(types_.context());
+  Reason bad;
+  std::function<void(const Stmt*)> walk = [&](const Stmt* st) {
+    if (st == nullptr || bad) return;
+    if (const auto* d = dyn_cast<DeclRefExpr>(st); d != nullptr && d->getDecl() == &vd) {
+      auto ps = ctx.getParents(*d);
+      // `t.joinable()`: t is converted to const.
+      while (ps.size() == 1 && ps[0].get<ImplicitCastExpr>() != nullptr &&
+             ps[0].get<ImplicitCastExpr>()->getCastKind() == CK_NoOp)
+        ps = ctx.getParents(*ps[0].get<ImplicitCastExpr>());
+      const auto* m = ps.size() == 1 ? ps[0].get<MemberExpr>() : nullptr;
+      const auto* md = m != nullptr ? dyn_cast<CXXMethodDecl>(m->getMemberDecl()) : nullptr;
+      std::string n = md != nullptr ? md->getNameAsString() : "";
+      if (n != "join" && n != "joinable" && n != "request_stop")
+        bad = head + " is used other than by join(), joinable() or request_stop(): its thread may outlive what "
+                     "it borrows (STN-206)";
+    }
+    for (const Stmt* c : st->children()) walk(c);
+  };
+  walk(moveFunction_->getBody());
+  if (bad) return bad;
+  std::vector<std::pair<const FunctionDecl*, std::string>> tasks;
+  if (auto r = asyncCall(*ce, std::vector<const Expr*>(ce->arg_begin(), ce->arg_end()), true, tasks)) return r;
+  recordTasks(tasks, true);
+  // The arguments are evaluated in the calling thread, as any argument.
+  jthreadInit_ = ce;
+  Reason r;
+  for (const Expr* a : ce->arguments()) {
+    // The name of a function: asyncCall has checked it.
+    if (const auto* dr = dyn_cast<DeclRefExpr>(a->IgnoreParenImpCasts()); dr != nullptr && isa<FunctionDecl>(dr->getDecl()))
+      continue;
+    // std::ref(x): x is lent to the thread, not written here.
+    if (const auto* c = dyn_cast<CallExpr>(a->IgnoreImplicit()); c != nullptr && c->getDirectCallee() != nullptr &&
+                                                                  c->getNumArgs() == 1 &&
+                                                                  c->getDirectCallee()->getQualifiedNameAsString() == "std::ref") {
+      if (!r) r = expr(c->getArg(0));
+      continue;
+    }
+    if (!r) r = expr(a);
+  }
+  jthreadInit_ = nullptr;
+  if (r) return r;
+  Callee called{"std::jthread", "type std::jthread", true, ""};
+  callees_.emplace("type std::jthread", called);
+  jthreadLocals_.insert(&vd);
+  return std::nullopt;
 }
 
 Reason Checker::recordCallee(const FunctionDecl& callee, bool dispatch) {
@@ -573,17 +681,28 @@ Reason Checker::recordCallee(const FunctionDecl& callee, bool dispatch) {
     const CallExpr* call = currentCall(callee);
     if (call == nullptr) return std::string("std::async other than in a call (STN-190)");
     std::vector<std::pair<const FunctionDecl*, std::string>> tasks;
-    if (auto r = asyncCall(*call, tasks)) return r;
-    for (const auto& [task, shown] : tasks) {
-      // A lambda's task is what its body calls of the program ("shown|usr").
-      std::string u = task != nullptr ? usrOf(*task) : shown.substr(shown.find('|') + 1);
-      std::string s = task != nullptr ? shown : shown.substr(0, shown.find('|'));
-      if (!u.empty()) callees_.emplace(std::string(kAsyncPrefix) + u, Callee{s, "std::async task", true, ""});
-    }
+    if (auto r = asyncCall(*call, std::vector<const Expr*>(call->arg_begin(), call->arg_end()), false, tasks)) return r;
+    recordTasks(tasks, false);
     Callee called{displayName(callee), "std::async", true, ""};
     called.at = callSite();
     callees_.emplace(usr, called);
     return recordUserCode(callee);
+  }
+  // STN-206: the members of a local std::jthread that the form allows; its
+  // constructor only as the initializer jthreadLocal checks.
+  if (const auto* m = dyn_cast<CXXMethodDecl>(&callee);
+      m != nullptr && inSystemHeader(*m) && m->getParent()->getQualifiedNameAsString() == "std::jthread") {
+    std::string n = m->getNameAsString();
+    const auto* ctor = dyn_cast<CXXConstructorDecl>(m);
+    bool known = isa<CXXDestructorDecl>(m) || n == "join" || n == "joinable" || n == "request_stop" ||
+                 (ctor != nullptr && jthreadInit_ != nullptr && jthreadInit_->getConstructor() == ctor);
+    if (!known) return "calls std::jthread::" + n + " (" + std::string(threadsNotSupported) + ")";
+    // [thread.jthread.mem]: join() throws std::system_error when the thread
+    // is not joinable (a second join()).
+    if (n == "join")
+      callees_.emplace("throws:std::system_error", Callee{"std::system_error", "throws std::system_error", true, ""});
+    callees_.emplace(usr, Callee{displayName(callee), "std::jthread::" + n, true, ""});
+    return std::nullopt;
   }
   if (const auto* m = dyn_cast<CXXMethodDecl>(&callee);
       m != nullptr && inSystemHeader(*m) && TypeRules::isFutureRecord(m->getParent())) {

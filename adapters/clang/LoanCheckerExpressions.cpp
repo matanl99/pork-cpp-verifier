@@ -1043,14 +1043,17 @@ std::set<const Expr*> LoanChecker::copiedIntoMadeObject(const CallExpr* c, const
 // in the calling thread ([futures.async]/3.1). The task borrows only what an
 // argument that is itself a loan (std::cref, a span, a view, a pointer to
 // const) borrows, and only to read it (LocalCheck): shared loans.
-std::vector<PlaceRef> LoanChecker::asyncLoans(const CallExpr& c, const State& s) {
+std::vector<PlaceRef> LoanChecker::asyncLoans(const std::vector<const Expr*>& args, const State& s) {
   std::vector<PlaceRef> out;
-  for (const Expr* a : c.arguments()) {
+  for (const Expr* a : args) {
     if (!types_.loanBearing(a->getType().getNonReferenceType())) continue;
     // STN-205: a std::span<T>, T not const, lends the task its part to write.
     const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
         a->getType().getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
-    const bool writes = spec != nullptr && spec->getSpecializedTemplate()->getQualifiedNameAsString() == "std::span" &&
+    // STN-206: so does std::ref (std::reference_wrapper<T>), for a std::jthread.
+    const bool writes = spec != nullptr &&
+                        (spec->getSpecializedTemplate()->getQualifiedNameAsString() == "std::span" ||
+                         spec->getSpecializedTemplate()->getQualifiedNameAsString() == "std::reference_wrapper") &&
                         spec->getTemplateArgs().size() >= 1 &&
                         spec->getTemplateArgs()[0].getKind() == TemplateArgument::Type &&
                         !spec->getTemplateArgs()[0].getAsType().isConstQualified();
@@ -1081,6 +1084,12 @@ void LoanChecker::futureWrites(const DeclRefExpr& d, const State& s) {
       if (f != nullptr && f->isInStdNamespace() && f->getQualifiedNameAsString() == "std::async") return;
       break;
     }
+    // STN-206: the same for a std::jthread's arguments; std::ref(a) is a
+    // call and stops the walk above, so a second loan of a is a use.
+    if (const auto* ce = dyn_cast<CXXConstructExpr>(x);
+        ce != nullptr && ce->getType()->getAsCXXRecordDecl() != nullptr &&
+        ce->getType()->getAsCXXRecordDecl()->getQualifiedNameAsString() == "std::jthread")
+      return;
     if (!isa<ParenExpr, ImplicitCastExpr, MaterializeTemporaryExpr, CXXBindTemporaryExpr, ExprWithCleanups,
              CXXConstructExpr, CXXFunctionalCastExpr, CXXMemberCallExpr, MemberExpr>(x))
       break;
@@ -1104,7 +1113,8 @@ void LoanChecker::futureWrites(const DeclRefExpr& d, const State& s) {
       for (const PlaceRef& u : used)
         if (u.place.root == loans_[id].place.root || mayOverlap(u.place, loans_[id].place))
           return fail(&d, "uses '" + text(u.place) + "' while the task of " + name(v) + " may write '" +
-                              text(loans_[id].place) + "' (STN-205)");
+                              text(loans_[id].place) + "' (" +
+                              (v->getType()->getAsCXXRecordDecl()->getName() == "jthread" ? "STN-206" : "STN-205") + ")");
     }
   }
 }

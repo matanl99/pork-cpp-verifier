@@ -89,7 +89,8 @@ void futuresLiveToTheirEnd(AnalysisDeclContext& ac, std::map<const Stmt*, std::s
   auto future = [](const VarDecl* vd) {
     if (vd == nullptr || !vd->hasLocalStorage() || vd->getType()->isReferenceType()) return false;
     const CXXRecordDecl* rd = vd->getType()->getAsCXXRecordDecl();
-    return rd != nullptr && rd->getQualifiedNameAsString() == "std::future";
+    return rd != nullptr && (rd->getQualifiedNameAsString() == "std::future" ||
+                             rd->getQualifiedNameAsString() == "std::jthread");  // STN-206
   };
   bool any = false;
   for (const CFGBlock* b : *cfg)

@@ -600,6 +600,14 @@ orders std::ranges::prev_permutation
 # lends the task what it borrows: the loan model gives a local future those
 # loans (LoanCheck, not this line).
 free std::async : reads
+# STN-206, [thread.jthread.cons]: as std::async, a std::jthread copies its
+# function and arguments in the calling thread; a std::ref or a span lends
+# the thread what it borrows (LoanCheck gives the local jthread the loans).
+free std::jthread::jthread : reads
+# [thread.jthread.mem], [thread.jthread.stop]: join() waits for the thread
+# (the loans end there, LoanCheck), joinable() reads, request_stop() sets the
+# library's own synchronized stop state; none writes the program's data.
+pointer std::jthread::join std::jthread::joinable std::jthread::request_stop : reads
 
 # --- Callables that shall only read (STN-189) ----------------------
 # `reads`: std functions whose callable arguments shall not modify the

@@ -448,8 +448,10 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
     futureUse(*d, s);
     futureWrites(*d, s);  // STN-205
   }
+  // STN-206: join() ends a std::jthread's loans as get() a future's.
   if (const auto* mc = dyn_cast<CXXMemberCallExpr>(st);
-      mc != nullptr && mc->getMethodDecl() != nullptr && mc->getMethodDecl()->getNameAsString() == "get")
+      mc != nullptr && mc->getMethodDecl() != nullptr &&
+      (mc->getMethodDecl()->getNameAsString() == "get" || mc->getMethodDecl()->getNameAsString() == "join"))
     if (const auto* d = dyn_cast<DeclRefExpr>(mc->getImplicitObjectArgument()->IgnoreParenImpCasts()))
       if (const auto* vd = dyn_cast<VarDecl>(d->getDecl()); vd != nullptr && futureLocal(vd)) s.erase(vd);
   // STN-17 (memset över hela objektet): en skrivning av hela x. Argumentet
@@ -518,7 +520,11 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
       // does not follow them.
       if (std::optional<RootForm> form = rootCandidate(*vd, fd_.getASTContext()); form && rootLoans(*form)) continue;
       if (const CallExpr* async = futureLocal(vd) ? asyncInit(init) : nullptr) {
-        futureInit(vd, *async, st, s);  // STN-192
+        futureInit(vd, std::vector<const Expr*>(async->arg_begin(), async->arg_end()), st, s);  // STN-192
+        continue;
+      }
+      if (const CXXConstructExpr* ce = jthreadInit(vd)) {
+        futureInit(vd, std::vector<const Expr*>(ce->arg_begin(), ce->arg_end()), st, s);  // STN-206
         continue;
       }
       if (vd->hasLocalStorage()) {
@@ -1311,12 +1317,24 @@ bool LoanChecker::isArgvCopy(const VarDecl* vd) const {
 
 // --- STN-192: std::async with const loans ------------------------------------
 
-// A local variable of type std::future (not a reference).
+// A local variable of type std::future, or std::jthread (STN-206), not a
+// reference: it holds the loans of its task until the task is waited for.
 bool LoanChecker::futureLocal(const VarDecl* vd) {
   if (vd == nullptr || !vd->hasLocalStorage() || vd->getType()->isReferenceType()) return false;
   const CXXRecordDecl* rd = vd->getType()->getAsCXXRecordDecl();
-  return rd != nullptr && rd->getQualifiedNameAsString() == "std::future" &&
+  return rd != nullptr &&
+         (rd->getQualifiedNameAsString() == "std::future" || rd->getQualifiedNameAsString() == "std::jthread") &&
          rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation());
+}
+
+// STN-206: the constructor that starts the thread of a local std::jthread.
+const CXXConstructExpr* LoanChecker::jthreadInit(const VarDecl* vd) {
+  if (!futureLocal(vd) || vd->getInit() == nullptr) return nullptr;
+  if (vd->getType()->getAsCXXRecordDecl()->getQualifiedNameAsString() != "std::jthread") return nullptr;
+  const Expr* init = vd->getInit();
+  if (const auto* w = dyn_cast<ExprWithCleanups>(init)) init = w->getSubExpr();
+  const auto* ce = dyn_cast<CXXConstructExpr>(init);
+  return ce != nullptr && ce->getNumArgs() > 0 && !ce->getConstructor()->isCopyOrMoveConstructor() ? ce : nullptr;
 }
 
 // The std::async call that initializes a variable, if it is one.
@@ -1341,8 +1359,8 @@ const CallExpr* LoanChecker::asyncInit(const Expr* init) {
 // (shared) until f.get() returns or f ends, whose destructor waits for the
 // task ([futures.async]/5); the liveness keeps f live to its end. A loan of
 // a temporary would end with the full-expression, while the task reads it.
-void LoanChecker::futureInit(const VarDecl* vd, const CallExpr& async, const Stmt* at, State& s) {
-  std::vector<PlaceRef> refs = asyncLoans(async, s);
+void LoanChecker::futureInit(const VarDecl* vd, const std::vector<const Expr*>& args, const Stmt* at, State& s) {
+  std::vector<PlaceRef> refs = asyncLoans(args, s);
   if (refs.empty()) {
     s.erase(vd);
     return;
@@ -1376,6 +1394,7 @@ void LoanChecker::futureUse(const DeclRefExpr& d, State& s) {
           mc != nullptr && mc->getMethodDecl() != nullptr) {
         std::string n = mc->getMethodDecl()->getNameAsString();
         if (n == "get" || n == "wait" || n == "valid") return;
+        if (n == "join" || n == "joinable" || n == "request_stop") return;  // STN-206
       }
     break;
   }

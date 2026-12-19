@@ -812,6 +812,10 @@ Reason Checker::callsNow(const FunctionDecl& callee) const {
   // STN-169 före STN-79: utan trust-post är skälet att trådar inte stöds.
   // STN-190: the lambda of a std::async call; recordCallee checks the form.
   if (name == "std::async" && currentCall(callee) != nullptr) return std::nullopt;
+  // STN-206: the callable of a local std::jthread; jthreadLocal checks the form.
+  if (jthreadInit_ != nullptr && isa<CXXConstructorDecl>(callee) &&
+      jthreadInit_->getConstructor()->getCanonicalDecl() == callee.getCanonicalDecl())
+    return std::nullopt;
   if (threadName(name) && !types_.trustsFunction(name)) return std::string(threadsNotSupported);
   bool policy = callee.getNumParams() > 0 && executionPolicy(callee.getParamDecl(0)->getType());
   if (!policy && types_.callsNow(name)) return std::nullopt;
