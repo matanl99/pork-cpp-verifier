@@ -23,6 +23,9 @@ header. It checks
   - a receipt does not widen the trust of the run: with --no-std-trust,
     a call of a function whose receipt assumes std::array is not Stone,
   - that without the receipt the calls have no definition,
+  - the requirement of a function pointer parameter whose targets are not
+    known (STN-234): what the program gives it shall not throw, also through
+    the library, with the same levels as with the library's sources,
   - that a changed header (--receipt-header) is an error (exit 2),
   - that a changed library file, a missing one and a receipt of another
     version of pork are errors (exit 2).
@@ -84,7 +87,8 @@ def main():
             name = re.search(r"^  name (.*)$", block, re.M).group(1)
             entries[name] = block
         check(set(entries) == {"tally::add", "tally::drain", "tally::send_first", "tally::remember", "tally::first_of",
-                               "tally::split", "tally::read_at", "tally::Box::Box", "tally::Box::first", "tally::sum_to"},
+                               "tally::split", "tally::read_at", "tally::Box::Box", "tally::Box::first", "tally::sum_to",
+                               "tally::apply", "tally::halve", "tally::checked"},
               f"receipt: functions {sorted(entries)}")
         for name, level in [("tally::add", "stone"), ("tally::drain", "stone"), ("tally::send_first", "stone"),
                             ("tally::remember", "not-stone")]:
@@ -102,6 +106,8 @@ def main():
               "receipt: the flow of tally::split")
         check("  flow-dep\treturn\ta\n" in entries.get("tally::first_of", ""), "receipt: the flow of tally::first_of")
         check("\n  loans " in entries.get("tally::Box::Box", ""), "receipt: no loan summary of tally::Box::Box")
+        check("\n  requires 'op' is a Stone function that does not throw\n" in entries.get("tally::apply", ""),
+              "receipt: the requirement of tally::apply (STN-234)")
 
         p, v = run(pork, [f"--receipt={receipt}"], ["app.cpp"], d)
         check(p.returncode == 0, f"app.cpp with the receipt: exit {p.returncode}: {p.stderr}")
@@ -116,6 +122,12 @@ def main():
         check("std::vector::" not in v.get("drain_other", "") and "std::vector" in v.get("drain_other", ""),
               f"drain_other: the short form names members: {v.get('drain_other')!r}")
         expect(v, "read_null", "not-stone: loans: passes nullptr, which may be null, to 'tally::read_at', which dereferences it")
+        expect(v, "use_halve", "stone: assuming receipt libtally.a")
+        expect(v, "use_checked", "not-stone: gives 'tally::checked' to 'op' of 'tally::apply'",
+               "'tally::checked' of libtally.a throws std::invalid_argument (STN-234)")
+        expect(v, "use_via_checked", "not-stone: gives 'via_checked' to 'op' of 'tally::apply'",
+               "'tally::checked' of libtally.a throws std::invalid_argument (STN-234)")
+        receipted = dict(v)
         check("warning: the initialisation of 'hi' has no effect" in p.stderr,
               f"split_sum: no warning from the flow of tally::split: {p.stderr}")
 
@@ -130,6 +142,12 @@ def main():
 
         p, v = run(pork, [], ["app.cpp"], d)
         expect(v, "sum_pair", "not-stone: calls 'tally::add' with no definition in the analysed sources")
+
+        # STN-234: the same levels as with the library's sources.
+        p, v = run(pork, [], ["tally.cpp", "app.cpp"], d)
+        for name in ["use_halve", "use_checked", "use_via_checked"]:
+            check(v.get(name, "").split(":")[0] == receipted.get(name, "").split(":")[0],
+                  f"{name}: {v.get(name)!r} with the sources, {receipted.get(name)!r} with the receipt")
 
         header = (d / "tally.hpp").read_text()
         (d / "tally.hpp").write_text(header + "// changed\n")

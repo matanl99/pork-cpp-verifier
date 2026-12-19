@@ -50,3 +50,10 @@ int read_null() { return tally::read_at(nullptr); }
 
 // Calls a library function that uses std inside only (std::array).
 int sum_to_ten() { return tally::sum_to(10); }
+
+// STN-234: what a program gives tally::apply shall be Stone and not throw,
+// also when the throw is in the library (its receipt assumes it).
+int use_halve(int x) { return tally::apply(tally::halve, x); }
+int use_checked(int x) { return tally::apply(tally::checked, x); }
+int via_checked(int x) { return tally::checked(x) + 1; }
+int use_via_checked(int x) { return tally::apply(via_checked, x); }

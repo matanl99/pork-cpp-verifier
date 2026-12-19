@@ -18,6 +18,12 @@ void split(int x, int& hi, int& lo);
 int read_at(const int* p);
 int sum_to(int n);
 
+// STN-234: a function pointer parameter whose targets are not known.
+using Op = int (*)(int);
+int apply(Op op, int x);
+int halve(int x);
+int checked(int x);
+
 // Keeps a reference to the vector itself, not to its elements.
 struct Box {
   const std::vector<int>& v;

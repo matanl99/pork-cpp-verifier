@@ -5157,6 +5157,12 @@ it is but its contract cannot be carried, as for a member function or a
 condition that calls another function (`calls 'geo::step', silver in the
 receipt of libgeo.a, but the receipt carries no contract for it`, not
 supported).
+A function the receipt names may be given to a function pointer parameter
+whose targets are not known (STN-234), or be called by one: it does not
+throw if the library's verdict assumes no throw (`throws T`) and it
+dispatches to nothing; otherwise the program that gives it is not Stone
+(`'tally::checked' of libtally.a throws std::invalid_argument`). The
+requirement of such a parameter is a `requires` line of the receipt.
 
 STN-229  Typed string literals  [allows]
 A wide, UTF-8, UTF-16 or UTF-32 string literal (`L"abc"`, `u8"å"`, `u"ab"`,
@@ -5224,7 +5230,7 @@ function that does not throw; 'f' throws std::invalid_argument`). A
 function of the standard library, null or any other pointer is rejected
 (`gives something other than the name of a function or a function pointer
 of the STN-203 form to 'op' of 'apply'`). The callee may be defined in
-another file. Bronze (BRZ-9) and Silver (SLV-173) do not follow such a
-parameter yet: the function is not Bronze and not Silver, and neither is a
-caller in Silver (`'op' of 'apply' is a function pointer parameter whose
-targets are not known`).
+another file, or be named by a receipt (STN-228). Bronze (BRZ-9) and
+Silver (SLV-173) do not follow such a parameter yet: the function is not
+Bronze and not Silver, and neither is a caller in Silver (`'op' of 'apply'
+is a function pointer parameter whose targets are not known`).

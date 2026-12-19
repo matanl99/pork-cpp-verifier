@@ -2,6 +2,7 @@
 #include "tally.hpp"
 
 #include <array>
+#include <stdexcept>
 
 namespace tally {
 
@@ -35,6 +36,16 @@ int read_at(const int* p) { return *p; }
 int sum_to(int n) {
   std::array<int, 4> parts{1, 2, 3, 4};
   return n > 0 && n < 100 ? n + parts[0] : parts[1];
+}
+
+int apply(Op op, int x) {
+  int r = op(x);
+  return r;
+}
+int halve(int x) { return x / 2; }
+int checked(int x) {
+  if (x < 0) throw std::invalid_argument("negative");
+  return x;
 }
 
 Box::Box(const std::vector<int>& x) : v(x) {}

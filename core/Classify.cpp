@@ -404,7 +404,9 @@ static Reason mixedOrientation(const FactsMap& facts, const FunctionFacts& f) {
 // STN-234: whether the function usr may throw, at any depth: a throw of
 // its own or of a function it calls (a callee whose name is "throws T"), or
 // a dispatching call. Why, or nullopt.
-Reason throwsAt(const FactsMap& facts, const std::string& usr) {
+// STN-228: a function a receipt names throws if the library's verdict
+// assumes a throw, or dispatches.
+Reason throwsAt(const FactsMap& facts, const TrustList& trust, const std::string& usr) {
   std::set<std::string> seen;
   std::vector<std::string> todo{usr};
   while (!todo.empty()) {
@@ -413,6 +415,16 @@ Reason throwsAt(const FactsMap& facts, const std::string& usr) {
     if (!seen.insert(u).second) continue;
     auto f = facts.find(u);
     if (f == facts.end()) {
+      std::string library;
+      const ReceiptEntry* received = trust.receipts != nullptr ? trust.receipts->find(u, &library) : nullptr;
+      if (received != nullptr) {
+        for (const std::string& a : received->assumptions)
+          if (std::string_view t = assumptionText(a); t.starts_with("throws "))
+            return "'" + received->name + "' of " + library + " " + std::string(t);
+        if (!received->dispatches.empty())
+          return "'" + received->name + "' of " + library + " dispatches to '" + *received->dispatches.begin() + "'";
+        continue;
+      }
       if (u == usr) return std::string("it has no definition in the analysed sources");
       continue;
     }
@@ -421,7 +433,8 @@ Reason throwsAt(const FactsMap& facts, const std::string& usr) {
         return "'" + f->second.name + "' " + c.qualifiedName;
       // an implementation pork does not follow here may throw
       if (cu.starts_with(kDispatchPrefix)) return "'" + f->second.name + "' dispatches to '" + c.name + "'";
-      if (facts.contains(cu)) todo.push_back(cu);
+      // a function of the program, or one a receipt names
+      todo.push_back(cu);
     }
   }
   return std::nullopt;
@@ -711,7 +724,7 @@ std::map<std::string, Verdict> classify(const FactsMap& facts, const TrustList& 
     // targets are not known shall not throw, at any depth.
     if (v.at(usr).kind == Kind::stone)
       for (const FunctionFacts::OutCall& nc : f.noThrowCalls)
-        if (Reason r = throwsAt(facts, nc.usr)) {
+        if (Reason r = throwsAt(facts, trust, nc.usr)) {
           v[usr] = Verdict::notStone(nc.what + ", which requires a Stone function that does not throw; " + *r +
                                      " (STN-234)");
           break;
