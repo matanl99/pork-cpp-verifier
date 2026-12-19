@@ -3123,6 +3123,15 @@ every line of it is a conditional directive, `#include` of <stdint.h>,
 a typedef and an include (an old MSVC fallback, libzmq's stdint.hpp). It
 shall be the outermost such group; what it declares and defines is then not
 code chosen by the compiler.
+Nor is a group whose branches only include headers again: every line of
+it is a conditional directive, an `#include <name>` or `#include "name"`, or
+empty, and the lines right after its `#endif` (empty lines and `//`
+comments aside) include, before anything else, the headers of every branch
+in the same order (`#ifndef _MSC_VER` `#include <string>` `#endif`
+`#include <string>`). Each header it names shall be included in the branch
+the analysis takes and have an include guard or `#pragma once`, so that
+every branch gives the text of the includes after the group. It shall be
+the outermost such group.
 
 STN-194  _MSC_VER beside _WIN32  [allows]
 Only compilers for Windows targets define `_MSC_VER` (MSVC, clang-cl, clang

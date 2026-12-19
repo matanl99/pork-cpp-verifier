@@ -13,6 +13,7 @@
 #include "TemplateArgs.hpp"
 #include "LocalCheck.hpp"
 #include "MacroForms.hpp"
+#include "IncludeGroup.hpp"
 #include "StdintGroup.hpp"
 #include "WindowsCondition.hpp"
 #include "ViewType.hpp"
@@ -104,7 +105,8 @@ struct CompilerCode {
 
 class CompilerMacros : public PPCallbacks {
  public:
-  CompilerMacros(const SourceManager& sm, CompilerCode& out) : sm_(sm), out_(out) {}
+  CompilerMacros(const SourceManager& sm, const HeaderSearch& headers, CompilerCode& out)
+      : sm_(sm), headers_(headers), out_(out) {}
   void If(SourceLocation loc, SourceRange, ConditionValueKind) override { open(loc, inText(loc)); }
   void Ifdef(SourceLocation loc, const Token& name, const MacroDefinition&) override { open(loc, named(name)); }
   void Ifndef(SourceLocation loc, const Token& name, const MacroDefinition&) override { open(loc, named(name)); }
@@ -133,7 +135,30 @@ class CompilerMacros : public PPCallbacks {
       configLog_.resize(o.configMark);
       return;
     }
+    // STN-131: an outermost group whose branches only include guarded
+    // headers that the file includes again right after it
+    // (IncludeGroup.hpp) gives the same text in every branch: forget it, and
+    // what the headers defined and used while it was open.
+    if (innerCompilerGroup() == nullptr && repeatedIncludes(o, b, e)) {
+      std::erase_if(defined_, [&](const auto& kv) { return kv.second.where == where; });
+      std::erase_if(out_.uses, [&](const CompilerCode::Use& u) { return u.where == where; });
+      for (std::size_t k = o.configMark; k < configLog_.size(); ++k) config_.erase(configLog_[k]);
+      configLog_.resize(o.configMark);
+      return;
+    }
     out_.groups.push_back({sm_.getFileID(b), sm_.getFileOffset(b), sm_.getFileOffset(e), where, o.macro});
+  }
+  // STN-131: an `#include` written directly in the innermost open group
+  // (IncludeGroup.hpp).
+  void InclusionDirective(SourceLocation hash, const Token&, StringRef, bool, CharSourceRange range,
+                          OptionalFileEntryRef file, StringRef, StringRef, const Module*, bool,
+                          SrcMgr::CharacteristicKind) override {
+    if (open_.empty() || hash.isMacroID() || !file) return;
+    Open& o = open_.back();
+    if (o.at.isMacroID() || sm_.getFileID(hash) != sm_.getFileID(o.at)) return;
+    bool bad = false;
+    llvm::StringRef spelled = Lexer::getSourceText(range, sm_, LangOptions(), &bad);
+    if (!bad) o.includes.emplace_back(spelled.str(), *file);
   }
   void MacroDefined(const Token& name, const MacroDirective* md) override {
     if (innerCompilerGroup() != nullptr && name.getIdentifierInfo() != nullptr)
@@ -263,6 +288,7 @@ class CompilerMacros : public PPCallbacks {
     SourceLocation at;
     std::string macro;
     std::size_t configMark = 0;  // configLog_'s size when it opened
+    std::vector<std::pair<std::string, FileEntryRef>> includes;  // as spelled, in the branch taken
   };
   void addConfig(std::string name) {
     if (config_.insert(name).second) configLog_.push_back(std::move(name));
@@ -276,6 +302,28 @@ class CompilerMacros : public PPCallbacks {
     while (lo > 0 && buf[lo - 1] != '\n') --lo;  // from the start of the #if line
     std::size_t end = buf.find('\n', hi);
     return stdint_group::fixedWidthIntegers(buf.slice(lo, end == llvm::StringRef::npos ? buf.size() : end));
+  }
+  // The group from `b` (its `#if`) to `e` (its `#endif`) is IncludeGroup's
+  // form, and every header it names was included in the branch the analysis
+  // took and has an include guard or #pragma once: then the includes after
+  // the group are no-ops here and give the same text in every other branch.
+  bool repeatedIncludes(const Open& o, SourceLocation b, SourceLocation e) const {
+    bool bad = false;
+    llvm::StringRef buf = sm_.getBufferData(sm_.getFileID(b), &bad);
+    unsigned lo = sm_.getFileOffset(b), hi = sm_.getFileOffset(e);
+    if (bad || hi > buf.size() || lo >= hi) return false;
+    while (lo > 0 && buf[lo - 1] != '\n') --lo;
+    std::size_t end = buf.find('\n', hi);
+    if (end == llvm::StringRef::npos) return false;  // nothing after the group
+    std::optional<std::vector<std::vector<std::string>>> branches =
+        include_group::repeated(buf.slice(lo, end), buf.substr(end + 1));
+    if (!branches) return false;
+    for (const std::vector<std::string>& names : *branches)
+      for (const std::string& name : names) {
+        auto it = std::ranges::find(o.includes, name, &std::pair<std::string, FileEntryRef>::first);
+        if (it == o.includes.end() || !headers_.isFileMultipleIncludeGuarded(it->second)) return false;
+      }
+    return true;
   }
   struct Def {
     std::string where, macro, name;
@@ -336,6 +384,7 @@ class CompilerMacros : public PPCallbacks {
     if (!open_.empty() && open_.back().macro.empty()) open_.back().macro = std::move(macro);
   }
   const SourceManager& sm_;
+  const HeaderSearch& headers_;
   CompilerCode& out_;
   std::vector<Open> open_;
   std::map<const MacroInfo*, Def> defined_;
@@ -1503,7 +1552,7 @@ class Action : public ASTFrontendAction {
   }
   bool BeginSourceFileAction(CompilerInstance& ci) override {
     ci.getPreprocessor().addPPCallbacks(std::make_unique<HiddenCode>(ci.getSourceManager(), hidden_));
-    ci.getPreprocessor().addPPCallbacks(std::make_unique<CompilerMacros>(ci.getSourceManager(), compiler_));
+    ci.getPreprocessor().addPPCallbacks(std::make_unique<CompilerMacros>(ci.getSourceManager(), ci.getPreprocessor().getHeaderSearchInfo(), compiler_));
     return true;
   }
   std::unique_ptr<ASTConsumer> CreateASTConsumer(CompilerInstance&, StringRef) override {
