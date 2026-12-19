@@ -5366,3 +5366,19 @@ ever`). A second lock of the same mutex is undefined behavior
 lock of Twice again, while holding it`). Without nested locks no two threads
 wait for each other through these locks. Two locks at once (a lock order,
 std::scoped_lock over two mutexes) are not supported yet.
+
+STN-239  What a parameter holds, by type  [allows]
+What a reference parameter or `*this` holds in its loan fields (STN-93: the
+targets of its pointers, references and std::reference_wrapper, also in its
+elements and in what it owns) is, for the loan model, an object of one of
+the types those loan fields refer to (`std::vector<Item*>& v` holds Items).
+It shall be taken as the same object as another object outside the function
+(a parameter, `*this`, what another parameter holds), or as lying in it,
+only when one of those types reaches the other's (through fields, bases,
+owned parts and the elements of a library container, as STN-53). So a
+write through `v[0].get()` while a loan into an `Other& o` lives is allowed
+when an Item does not reach an Other and an Other does not reach an Item;
+`for (Item* p : v) p->xs.clear();` changes no element of v when an Item
+does not reach a std::vector<Item*>. When the parameter may hold anything
+else (an iterator, a view, a closure, a library type not followed) it shall
+be taken, as before, as possibly any object outside the function.

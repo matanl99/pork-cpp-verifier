@@ -774,6 +774,18 @@ bool LoanChecker::mayAlias(const Root& a, const Root& b, bool ownBody) {
   if ((closureParamCapture(a) && (ownParameterOrSelf(b) || closureParamCapture(b))) ||
       (closureParamCapture(b) && ownParameterOrSelf(a)))
     return a == b;
+  // STN-239: what a parameter or *this holds is an object of one of the
+  // types its loan fields point to; it is the other object, or one of them
+  // lies in the other, only when one of those types reaches the other's.
+  if (a.held || b.held) {
+    std::optional<std::set<const Type*>> sa = rootTypes(a), sb = rootTypes(b);
+    if (!sa || !sb) return true;
+    for (const Type* x : *sa)
+      for (const Type* y : *sb)
+        if (types_.reaches(QualType(x, 0), QualType(y, 0)) || types_.reaches(QualType(y, 0), QualType(x, 0)))
+          return true;
+    return false;
+  }
   QualType ta = rootType(a), tb = rootType(b);
   if (ta.isNull() || tb.isNull()) return true;
   if ((contextReferent(a) && ownParameterOrSelf(b) && types_.reaches(tb, ta)) ||
@@ -790,6 +802,83 @@ bool LoanChecker::mayAlias(const Root& a, const Root& b, bool ownBody) {
        (pointerFieldReferent(b) && ownParameterOrSelf(a) && types_.reaches(ta, tb))))
     return false;
   return types_.reaches(ta, tb) || types_.reaches(tb, ta);
+}
+
+// STN-239: the object types a root may name: rootType, or for what a
+// parameter or *this holds, heldTypes of its type.
+std::optional<std::set<const Type*>> LoanChecker::rootTypes(const Root& r) {
+  if (!r.held) {
+    QualType t = rootType(r);
+    if (t.isNull()) return std::nullopt;
+    return std::set<const Type*>{t.getCanonicalType().getUnqualifiedType().getTypePtr()};
+  }
+  QualType owner;
+  if (r.decl == &fd_) {
+    if (const auto* md = dyn_cast<CXXMethodDecl>(&fd_)) owner = md->getThisType()->getPointeeType();
+  } else if (const auto* p = dyn_cast_or_null<ParmVarDecl>(r.decl); p != nullptr && p->getDeclContext() == &fd_) {
+    owner = p->getType().getNonReferenceType();
+    if (p->getType()->isPointerType()) owner = p->getType()->getPointeeType();
+  }
+  if (owner.isNull()) return std::nullopt;
+  return heldTypes(owner);
+}
+
+std::optional<std::set<const Type*>> LoanChecker::heldTypes(QualType t) {
+  std::set<const Type*> out, seen;
+  // No loan fields by type, yet the model names what it holds (an iterator
+  // a call left there, a std::ranges::subrange of it): not known by type.
+  if (!heldTypes(t, out, seen) || out.empty()) return std::nullopt;
+  return out;
+}
+
+bool LoanChecker::heldTypes(QualType t, std::set<const Type*>& out, std::set<const Type*>& seen) {
+  if (t.isNull()) return false;
+  t = t.getCanonicalType().getUnqualifiedType();
+  // A loan field: what it refers to. Its own loan fields are reached
+  // through it, as other roots.
+  auto target = [&](QualType p) {
+    p = p.getCanonicalType().getUnqualifiedType();
+    if (p->isVoidType() || p->isFunctionType() || p->isIncompleteType()) return false;
+    out.insert(p.getTypePtr());
+    return true;
+  };
+  if (t->isReferenceType()) return target(t.getNonReferenceType());
+  if (t->isPointerType()) return target(t->getPointeeType());
+  if (t->isMemberPointerType()) return false;
+  if (const auto* a = t->getAsArrayTypeUnsafe()) return heldTypes(a->getElementType(), out, seen);
+  const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+  if (rd == nullptr) return t->isScalarType() || t->isVoidType();  // no loan fields
+  if (!seen.insert(t.getTypePtr()).second) return true;
+  if (!rd->hasDefinition()) return false;
+  rd = rd->getDefinition();
+  if (!types_.loanBearing(t)) return true;  // holds nothing
+  if (rd->isLambda() || rd->isUnion()) return false;
+  if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd)) {
+    const std::string n = spec->getSpecializedTemplate()->getQualifiedNameAsString();
+    if (n == "std::reference_wrapper") {
+      std::vector<QualType> args = typeArguments(*spec);
+      return args.size() == 1 && target(args[0]);
+    }
+    // A container of the library (std::vector, std::array, std::optional,
+    // a map): its elements are its parts.
+    if (isGslOwner(rd) && sm_.isInSystemHeader(rd->getLocation())) {
+      for (QualType a : typeArguments(*spec))
+        if (!heldTypes(a, out, seen)) return false;
+      return true;
+    }
+  }
+  if (sm_.isInSystemHeader(rd->getLocation())) return false;  // a library type not followed
+  for (const CXXBaseSpecifier& b : rd->bases())
+    if (!heldTypes(b.getType(), out, seen)) return false;
+  for (const FieldDecl* f : rd->fields()) {
+    // STN-106: an owning field's object is part of this one.
+    if (f->getType()->isPointerType() && types_.owning(f)) {
+      if (!heldTypes(f->getType()->getPointeeType(), out, seen)) return false;
+      continue;
+    }
+    if (!heldTypes(f->getType(), out, seen)) return false;
+  }
+  return true;
 }
 
 // Målet för en kontextreferens: ett referensfält i en klass (inte ett

@@ -155,6 +155,13 @@ class LoanChecker {
   // statement): the rules check it, the loan model does not follow it.
   std::set<const Stmt*> selfLock_;
   bool selfLockPart(const Stmt* st);
+  // STN-239: the types of what an object of type t holds in its loan fields
+  // (the targets of its pointers, references and std::reference_wrapper,
+  // also in its elements and owned parts); nullopt when it may hold
+  // anything else (an iterator, a view, a closure, a type not followed).
+  std::optional<std::set<const Type*>> heldTypes(QualType t);
+  bool heldTypes(QualType t, std::set<const Type*>& out, std::set<const Type*>& seen);
+  std::optional<std::set<const Type*>> rootTypes(const Root& r);
   static void mergeAtEnd(State& s, const State& o);
   static void join(State& s, const State& old);
   int issue(Place p, bool exclusive, const std::vector<const FieldDecl*>& slot = {});

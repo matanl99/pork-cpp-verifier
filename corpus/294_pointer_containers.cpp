@@ -20,10 +20,10 @@ int sum_positive(const std::vector<Pass>& passes) {
 
 // --- avvisas -----------------------------------------------------------------
 
-// För försiktigt: modellen skiljer inte på typer, så det elementen pekar på
-// kan vara vektorns egen lagring medan loopen går.
-// rules: STN-160, STN-62
-// expect: not-stone: loans: changes 'what 'ps' holds[*]' while the range-for iterator borrows 'ps[*]'
+// What the elements point to is an int, never the vector's own storage of
+// int* (STN-239).
+// rules: STN-160, STN-62, STN-239
+// expect: stone: assuming
 void bump_all(std::vector<int*>& ps) {
   for (int* p : ps)
     if (p != nullptr) *p += 1;

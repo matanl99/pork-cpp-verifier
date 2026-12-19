@@ -72,8 +72,10 @@ void alias_held(const std::vector<int*>& v) {
   if (q != nullptr) set_both(*q, held(v));
 }
 
-// rules: STN-11, STN-62
-// expect: not-stone: loans: changes 'v' while 'q' borrows 'what 'v' holds[*]' and is used later
+// clear() destroys the pointers, not the ints they point to: an int never
+// lies in a std::vector<int*> (STN-239).
+// rules: STN-11, STN-62, STN-239
+// expect: stone: assuming
 void clear_then_write(std::vector<int*>& v) {
   int* q = held(v);
   v.clear();
