@@ -472,6 +472,9 @@ class Types {
          // stop state; what its thread borrows the jthread (or its vector)
          // holds as the task's loans (futureInit).
          n == "std::jthread" ||
+         // STN-215: a source_location points to a constant record with
+         // static storage that the compiler makes.
+         n == "std::source_location" ||
          n == "std::filesystem::recursive_directory_iterator" || n == "std::filesystem::__cxx11::directory_iterator" ||
          n == "std::filesystem::__cxx11::recursive_directory_iterator" ||
          // STN-88: a weak owner borrows nothing: lock() gives a new owner

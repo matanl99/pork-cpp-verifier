@@ -303,6 +303,13 @@ Reason Checker::expr(const Expr* e) {
     markRead(ti->getExprOperand());
     return expr(ti->getExprOperand());
   }
+  // STN-215: std::source_location::current(p = __builtin_source_location()):
+  // a pointer to a constant record with static storage that the compiler
+  // makes ([support.srcloc.cons]).
+  if (const auto* d = dyn_cast<CXXDefaultArgExpr>(e))
+    if (const auto* sl = dyn_cast<SourceLocExpr>(d->getExpr()->IgnoreParenImpCasts());
+        sl != nullptr && sl->getIdentKind() == SourceLocIdentKind::SourceLocStruct)
+      return std::nullopt;
   // [template.valarray]: the result of an operator on whole valarrays
   // (std::_Expr in libstdc++) holds references to its operands. As an
   // operand inside the full expression it is read by std; a variable, a

@@ -4173,6 +4173,18 @@ reported with its own verdict at the operator<=>. A member whose
 operator== is not stone makes it not stone, and a caller with it. An
 operator== that is never used has no definition and is not reported.
 
+STN-215  std::source_location  [allows]
+std::source_location shall be a value type, trusted in the built-in std
+trust list ([support.srcloc]): a local, a parameter, a field or a return
+value, made by std::source_location::current() (also as a default
+argument) and asked with line(), column(), file_name() and function_name().
+libstdc++ keeps one pointer to a constant record that the compiler makes
+with static storage; nothing changes it and it lives as long as the
+program, so the value borrows nothing (`__builtin_source_location()`, the
+default argument of current(), is such a pointer). The text that
+file_name() and function_name() give is followed as a loan of the object,
+the cautious default: returning it stays rejected.
+
 STN-170  Formatted output  [allows]
 std::format, std::print and std::println are trusted (STN-24, the built-in
 trust list) when the call has this form, and rejected otherwise with a

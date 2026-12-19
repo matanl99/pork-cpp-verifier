@@ -753,6 +753,21 @@ std::format
 std::print
 std::println
 
+# --- std::source_location (STN-215) ----------------------------------------
+# [support.srcloc]: a value that the compiler fills in where current() is
+# called. libstdc++ keeps one pointer to a constant record with static
+# storage, which nothing changes: copying the value copies the pointer, and
+# what it points to lives as long as the program. line() and column() are
+# numbers; file_name() and function_name() are terminated text with static
+# storage.
+type std::source_location
+std::source_location::source_location
+std::source_location::current
+std::source_location::line
+std::source_location::column
+std::source_location::file_name
+std::source_location::function_name
+
 # --- std::filesystem (STN-174, 2026-12-06) --------------------------------
 # b) path is an owned string ([fs.class.path]): a value type, like
 # basic_string. c_str() and native() borrow the object; the loan model
