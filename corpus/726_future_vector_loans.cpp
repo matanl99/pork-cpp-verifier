@@ -113,10 +113,49 @@ long writer_in_vector(int n) {
   return n;
 }
 
+// rules: STN-192
+// expect: stone
+int read_one(const int& v) { return v; }
+
+// std::cref of what a T& parameter refers to lends only reading, though the
+// function itself may write it.
+// rules: STN-192, STN-190
+// expect: stone: assuming
+int twice_through_reference(int& v) {
+  std::vector<std::future<int>> jobs;
+  jobs.reserve(2);
+  jobs.push_back(std::async(std::launch::async, read_one, std::cref(v)));
+  jobs.push_back(std::async(std::launch::async, read_one, std::cref(v)));
+  int total = 0;
+  for (std::future<int>& f : jobs) total += f.get();
+  return total;
+}
+
+// rules: STN-192
+// expect: stone: assuming
+int two_futures_through_reference(int& v) {
+  auto a = std::async(std::launch::async, read_one, std::cref(v));
+  auto b = std::async(std::launch::async, read_one, std::cref(v));
+  int x = a.get();
+  return x + b.get();
+}
+
+// rules: STN-192, STN-190
+// expect: not-stone: changes 'v' while the task of 'jobs' may read 'v' (STN-192)
+void change_through_reference(int& v) {
+  std::vector<std::future<int>> jobs;
+  jobs.push_back(std::async(std::launch::async, read_one, std::cref(v)));
+  v = 7;
+  for (std::future<int>& f : jobs) (void)f.get();
+}
+
 #ifdef PORK_RUN
 #include <pork/run.hpp>
 PORK_RUN_CASES({"count_in_parts", [] { std::vector<int> in(64, 1); return count_in_parts(in, 4) == 64 ? 0 : 1; }},
                {"checked_in_parts", [] { std::vector<int> in(64, 1); return checked_in_parts(in) == 64 ? 0 : 1; }},
                {"change_after", [] { return change_after(std::vector<int>(8, 1)) == 17 ? 0 : 1; }},
-               {"change_while_reading", [] { return change_while_reading(std::vector<int>(8, 1)) >= 0 ? 0 : 1; }})
+               {"change_while_reading", [] { return change_while_reading(std::vector<int>(8, 1)) >= 0 ? 0 : 1; }},
+               {"twice_through_reference", [] { int v = 4; return twice_through_reference(v) == 8 ? 0 : 1; }},
+               {"two_futures_through_reference", [] { int v = 4; return two_futures_through_reference(v) == 8 ? 0 : 1; }},
+               {"change_through_reference", [] { int v = 4; change_through_reference(v); return v == 7 ? 0 : 1; }})
 #endif

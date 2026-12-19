@@ -1454,6 +1454,11 @@ const CallExpr* LoanChecker::asyncInit(const Expr* init) {
 void LoanChecker::futureInit(const VarDecl* vd, const std::vector<const Expr*>& args, const Stmt* at, State& s,
                              bool add) {
   std::vector<PlaceRef> refs = asyncLoans(args, s);
+  // STN-192: a loan that only reads stays one, also of what a T& parameter
+  // borrows to write (`std::cref(v)`, v an int&): bind would reuse the
+  // parameter's own loan, and with it its right to write.
+  for (PlaceRef& r : refs)
+    if (!r.exclusive && r.loan >= 0 && loans_[r.loan].exclusive) r.loan = -1;
   for (const Expr* a : args) {
     const CXXRecordDecl* rd = a->getType().getNonReferenceType()->getAsCXXRecordDecl();
     if (rd == nullptr) continue;
