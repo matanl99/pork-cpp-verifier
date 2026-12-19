@@ -162,6 +162,8 @@ std::vector<PlaceRef> LoanChecker::places(const Expr* e, const State& s) {
     if (b->isAssignmentOp()) return places(b->getLHS(), s);
     if (b->getOpcode() == BO_Comma) return places(b->getRHS(), s);
   }
+  // STN-220: a throw-expression branch leaves; it yields no object.
+  if (isa<CXXThrowExpr>(e)) return {};
   if (const auto* c = dyn_cast<AbstractConditionalOperator>(e)) {
     std::vector<PlaceRef> out = places(c->getTrueExpr(), s);
     for (const PlaceRef& r : places(c->getFalseExpr(), s)) out.push_back(r);
@@ -455,6 +457,7 @@ std::vector<PlaceRef> LoanChecker::values(const Expr* e, const State& s) {
       if (i != nullptr) collectInit(i, out, s);
     return out;
   }
+  if (isa<CXXThrowExpr>(e)) return {};  // STN-220, as in places()
   if (const auto* c = dyn_cast<AbstractConditionalOperator>(e)) {
     std::vector<PlaceRef> out = values(c->getTrueExpr(), s);
     for (const PlaceRef& r : values(c->getFalseExpr(), s)) out.push_back(r);

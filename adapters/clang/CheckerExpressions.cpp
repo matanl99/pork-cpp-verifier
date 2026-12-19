@@ -622,8 +622,15 @@ Reason Checker::expr(const Expr* e) {
         if (const Expr* call = iteratorSource(side)) readCalls_.insert(call);
     return all(expr(b->getLHS()), expr(b->getRHS()));
   }
-  if (const auto* co = dyn_cast<ConditionalOperator>(e))
-    return all(expr(co->getCond()), expr(co->getTrueExpr()), expr(co->getFalseExpr()));
+  if (const auto* co = dyn_cast<ConditionalOperator>(e)) {
+    // STN-220: a branch that is a throw-expression ([expr.cond]/2) throws
+    // as a throw statement would, under the same rules (STN-83).
+    auto branch = [&](const Expr* x) -> Reason {
+      if (const auto* te = dyn_cast<CXXThrowExpr>(x->IgnoreParens())) return throwStmt(*te);
+      return expr(x);
+    };
+    return all(expr(co->getCond()), branch(co->getTrueExpr()), branch(co->getFalseExpr()));
+  }
 
   if (preCondition(e) != nullptr) return "PORK_PRE must come before all other statements";
   if (postCondition(e) != nullptr) return "PORK_POST must come before all other statements";

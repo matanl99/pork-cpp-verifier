@@ -342,8 +342,30 @@ Text Translator::unmarkedExpr(const Expr* e) {
   }
   if (const auto* c = dyn_cast<ConditionalOperator>(e)) {
     TRY(k, expr(c->getCond()));
-    TRY(a, expr(c->getTrueExpr()));
-    TRY(b, expr(c->getFalseExpr()));
+    // SLV-43, STN-220: a throw-expression branch is a run-time error, as a
+    // throw statement outside a try block: the proof shows it is not
+    // reached. Its value (of the other branch's type) is never used.
+    auto branch = [&](const Expr* x) -> Text {
+      const auto* te = dyn_cast<CXXThrowExpr>(x->IgnoreParens());
+      if (te == nullptr) return expr(x);
+      if (!tries_.empty()) return fail("throw-expression inside a try block");
+      std::string type = "an exception";
+      if (const Expr* op = te->getSubExpr())
+        if (const CXXRecordDecl* rd = op->getType()->getAsCXXRecordDecl()) type = rd->getQualifiedNameAsString();
+      if (!c->getType()->isScalarType()) return fail("throw-expression in a ?: that is not a number");
+      // An lvalue ?: only when it is read, not as a place.
+      if (c->isGLValue()) {
+        auto parents = ctx_.getParents(*c);
+        const auto* read = parents.size() == 1 ? parents[0].get<ImplicitCastExpr>() : nullptr;
+        if (read == nullptr || read->getCastKind() != CK_LValueToRValue)
+          return fail("throw-expression in a ?: used as a place");
+      }
+      TRY(ct, cType(c->getType()));
+      return Text("({ __CPROVER_assert(0, " + quoted("throw " + type + " is reachable") + "); __CPROVER_assume(0); " +
+                  nondet(ct) + "; })");
+    };
+    TRY(a, branch(c->getTrueExpr()));
+    TRY(b, branch(c->getFalseExpr()));
     return "(" + k + " ? " + a + " : " + b + ")";
   }
   if (isa<CallExpr>(e)) return call(*llvm::cast<CallExpr>(e));

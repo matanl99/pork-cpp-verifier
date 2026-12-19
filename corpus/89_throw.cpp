@@ -57,9 +57,10 @@ int bad_noisy(int x) {
   throw std::runtime_error("x");
 }
 
-// rules: STN-83
-// expect: not-stone: unsupported expression: CXXThrowExpr
-int bad_in_expression(int x) { return x < 0 ? throw std::length_error("negative") : x; }
+// A throw-expression in ?: is a throw in that branch (STN-220).
+// rules: STN-83, STN-220
+// expect: stone: assuming throws std::length_error
+int in_expression(int x) { return x < 0 ? throw std::length_error("negative") : x; }
 
 // rules: STN-83
 // expect: not-stone: throws something other than a <stdexcept> type with a string literal

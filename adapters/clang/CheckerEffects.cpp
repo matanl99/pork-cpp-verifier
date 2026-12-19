@@ -306,6 +306,8 @@ const Expr* Checker::sequencedTop(const Expr* e) {
 // assignValue: an assignment whose value is used may be the outermost
 // node (not in a condition: `if ((a = b))` stays rejected).
 Reason Checker::effectAllowed(const Expr* e, bool assignValue) {
+  // STN-220: a throw-expression as a branch of ?: throws as a statement.
+  if (const auto* te = e == nullptr ? nullptr : dyn_cast<CXXThrowExpr>(e->IgnoreParens())) return throwStmt(*te);
   // STN-21: &&, ||, ?: and the comma operator sequence their
   // operands ([expr.log.and], [expr.log.or], [expr.cond], [expr.comma]):
   // each operand is evaluated, side effects included, before the next one

@@ -4237,6 +4237,15 @@ capture of that type. Silver evaluates the initializer where a local lambda
 variable is made; a lambda with an init capture given directly as an
 argument or called where it is made is not translated yet.
 
+STN-220  throw-expressions in ?:  [allows]
+A throw-expression as the second or third operand of `?:` (`return a > 0
+? a : throw std::invalid_argument("neg");`, [expr.cond]/2) shall be checked
+as a throw statement in that branch (STN-83, STN-175): what may be thrown,
+and how its message is built. The branch yields no object, so the loan
+model takes the conditional's value or place from the other branch. A
+throw-expression elsewhere (an operand of the comma operator, an
+expression statement inside another expression) stays unsupported.
+
 STN-170  Formatted output  [allows]
 std::format, std::print and std::println are trusted (STN-24, the built-in
 trust list) when the call has this form, and rejected otherwise with a
