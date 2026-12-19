@@ -17,6 +17,77 @@ Changes since 0.14.0.
   write: `PORK_PRE(o.has_value())`, `PORK_PRE(p != nullptr)` or
   `static_cast<bool>(x)`.
 
+### Changes to the output
+
+- **`--verdicts-out=FILE`** writes one JSON object per reported function:
+  name, place, level, the verdict text, the size bound of a bounded proof,
+  whether the prover gave no answer, and every assumption in full with its
+  kind: trusted, io, bound, derived or unknown. `docs/verdicts.md`
+  describes the file.
+- **A loop count that comes from the code is no assumption.** A loop over
+  an array of extent K, or a for loop over constants whose body only reads
+  its counter, keeps its counter in the proof, so a longer run would be a
+  finding. The verdict no longer says `assuming loop at line L: K
+  iterations`; `--verdicts-out` lists it as `derived` (SLV-81).
+- **Files that cannot be read or written are errors (exit 2).** A trust
+  file or a summaries file that is a directory or fails to read, a report
+  that cannot be written to standard output (a full disk, or a closed
+  pipe, which no longer ends pork by SIGPIPE), and a `--verdicts-out` file
+  that fails to write now stop with the reason instead of exit 0.
+  `--reasons-out` and `--receipt-out` no longer abort with exit 1 after
+  reporting such an error.
+- A line of a summaries file with a parameter shape that is not closed
+  (`free std::sort(iterator,iterator : reads`) is an error with its line;
+  it used to match nothing, without a word.
+- `--reasons-out` groups every reason of the thread rules as `threads`.
+- With `PORK_PROOF_TIMES=FILE` every run of cbmc or esbmc appends its
+  function, kind of pass, wall and CPU time, peak memory and exit code.
+  `tests/proof_times.py` lists the proofs near the time limit.
+- When a proof gets no answer, the reason names only the loops and
+  recursive calls whose bodies run in the proof, the function's own first,
+  in line order.
+
+### Receipts for libraries
+
+- **A library analysed by pork can come with a receipt** (STN-228).
+  `--receipt-out=FILE --receipt-library=LIB` writes, for each function
+  with external linkage defined in the library, its name, type, level, the
+  verdict's assumptions, its loan summary, its derived flow and the
+  virtual methods it may dispatch to, tied to the library file by its
+  SHA-256. `--receipt=FILE` reads it when a program that links the library
+  is analysed: a call of a function the receipt gives Stone or better is
+  accepted with the assumption `receipt LIB`, and the loan model and the
+  flow use the library's summaries, as with the library's sources.
+  `--receipt-header=FILE` ties a public header to the receipt as well; a
+  changed library file or header is an error (exit 2). The run must trust
+  what the library's verdicts trust.
+- A receipt written with `--silver` carries the C contract of each free
+  function the library proved silver, so Silver checks the precondition
+  at the call and assumes the postcondition. A function without a carried
+  contract is named with the reason: not silver in the library, or silver
+  but its contract cannot be carried.
+- **CMake.** `cmake/Pork.cmake` adds `pork_receipt(<library> [SILVER]
+  [HEADERS ...])`, which writes `<library file>.receipt` after each build
+  of the library or change of a listed header, and
+  `pork_analyse(<target>)`, a target `<target>_pork` that analyses the
+  target with the receipts of every library it links, directly, through
+  other libraries or through generator expressions. Sources are chosen by
+  the language CMake compiles them as, read when the configuration ends
+  (also `target_sources` added later and `INTERFACE_SOURCES`), and each
+  configuration of a multi-config generator gets its own compile commands
+  and report. Not Stone is a result; a stale receipt or another error of
+  pork stops the build.
+
+### Container
+
+- `container/Dockerfile` builds an image with pork, Clang 23 and the
+  libstdc++ that `summaries/std.txt` is written against, CBMC 6.11.0 with
+  CaDiCaL 3.0.1, ESBMC with Bitwuzla and Z3, and Frama-C 33.0 with Eva,
+  each from a fixed release, so verdicts match the corpus. `EVA=no` leaves
+  out Frama-C. The image carries the licence texts of every tool. No image
+  is published; `container/README.md` says how to build one and add a
+  project's libraries on top.
+
 ### Threads and tasks
 
 Stone code may now start threads and tasks in more forms, and Silver
@@ -88,6 +159,227 @@ proves them. Everything else that starts a thread is still rejected
   `--print-std-trust` shows. The documentation is now English throughout.
 - The comments in `include/pork/annotations.hpp`, the header that analysed
   code includes, are in English and now also show `PORK_DEPENDS`.
+- `docs/verdicts.md` describes the file `--verdicts-out` writes, and
+  `container/README.md` the container image.
+- New help entry: HLP-MUTABLE-1 (a lambda that keeps state between
+  calls).
+
+### Stone
+
+- **Function pointers.** A local function pointer that is given only the
+  names of the program's functions and is otherwise only called; its
+  targets are callees (STN-203). It may also be the callable of a std
+  algorithm that calls it before it returns (STN-79). A function pointer
+  parameter of a function with internal linkage takes its targets from the
+  calls in the unit (STN-223). With external linkage the parameter is
+  allowed with the requirement that every target is a Stone function that
+  does not throw, `requires 'op' is a Stone function that does not throw`,
+  checked at every call pork sees (STN-234); Bronze and Silver do not
+  follow such a parameter yet. The signature has only value types.
+- **`std::function` that borrows.** A local `std::function` holding a
+  lambda that captures by reference may be called, tested, given to the
+  program's own `std::function` parameters, or to a std function that
+  calls it before it returns (STN-202). A function may return a lambda, or
+  a `std::function` of it, that only reads what it captures (STN-225). A
+  mutable lambda converted to `std::function` has a reason of its own and
+  a help entry, HLP-MUTABLE-1.
+- **Lambdas.** Init captures by copy (`[n = last + 1]`, `[w =
+  std::move(v)]`, STN-219); explicit object parameters (`[](this auto
+  self, int k)`) when nothing is captured by reference (STN-218); a
+  capture by reference of a local reference (`[&r]`, STN-146).
+- **New forms.** `typeid` compared with `==`, `!=` and `before()`
+  (STN-212); requires-expressions and `noexcept(e)` in a body (STN-213);
+  the `operator==` of a defaulted `operator<=>` (STN-214);
+  `std::source_location` (STN-215); a final polymorphic class as a value
+  type (STN-216); constructors inherited with `using Base::Base` (STN-217);
+  a throw-expression as a branch of `?:` (STN-220); `[[assume(e)]]` with a
+  pure condition (STN-221); a range-for over a class whose `begin()` and
+  `end()` forward to a std container field (STN-222).
+- **Library types.** `std::reference_wrapper`, `std::ref` and `std::cref`
+  as loan values (STN-224); node handles from `extract` as owners
+  (STN-241); the iterators of `std::vector<bool>` and its bit proxy
+  (STN-242); `std::mdspan` with the default accessor as a view (STN-243);
+  the tested result of `std::inplace_vector::try_push_back` and
+  `try_emplace_back` (STN-240); `insert_range`, `replace_with_range`,
+  `insert_range_after` and `splice_after` with their positions (STN-62,
+  STN-150); `std::string::resize_and_overwrite` with a lambda that cannot
+  throw (STN-235); `std::transform_reduce` over one or two ranges, and the
+  binary `std::transform` reading one range twice (STN-77);
+  `std::inclusive_scan` and `std::exclusive_scan`; `std::format`,
+  `std::print` and `std::println` only read their arguments.
+- **Strings and streams.** Wide, UTF-8, UTF-16 and UTF-32 literals given
+  to std strings and views (STN-229); `str(s)`, `str()` and `view()` on a
+  local string stream (STN-230); `clear()` on a local stream (STN-231);
+  `p[0]` and `p[k]` with a constant k on `c_str()` or `data()` of a
+  `std::string` (STN-18); `s.copy(a + i, k, pos)` into an owned array
+  (STN-191); a formatted read into a local without a value, used only
+  where the read succeeded, with the assumption `std::num_get` (STN-171).
+  `main` may read `argv[k]` with a constant k after a guard on `argc`, as
+  the text argument of a std::string or file stream constructor (STN-187).
+- **Loans.** `push_back` while a local vector's size is below a known
+  `reserve(n)` keeps references to its elements (STN-227); a std container
+  built from a braced list holds what its elements hold (STN-160); a call
+  that forwards a `const T&` may be returned (STN-10); `&v[0]` and a span
+  of a `std::array` are access, not a change (STN-21); a loan field read
+  from a temporary aggregate (STN-158); a local `const Base&` bound to a
+  variable dispatches as a parameter does (STN-50); what a parameter holds
+  through pointers is an object of the types they refer to, so a write
+  through `v[0].get()` no longer ends a loan into an unrelated type
+  (STN-239); a call of a `std::function` may stand inside an expression,
+  as a virtual call does (STN-21); a choice between two accessors read as
+  a whole reads each (STN-37); `emplace_back` with a constructor template
+  takes the emptiness of the specialization that runs (STN-89).
+- **Shared owners.** Writes through a `std::shared_ptr<T>` that is not
+  const, with the object behind every owner of one T as one place
+  (STN-236); shared owners given to tasks and threads (STN-237); and
+  self-locking classes, with one `std::mutex` taken by every public member
+  function and no nested locks, which may be written from several threads
+  (STN-238).
+- A group under a condition on the compiler that only includes headers
+  included again right after it is no longer code chosen by the compiler
+  (STN-131).
+- A coroutine is rejected as a coroutine (STN-13), not for reaching the
+  end of the function.
+- The rest of the thread library (`std::shared_future`, `std::promise`,
+  `std::packaged_task`, atomics, latches, barriers, semaphores) gets the
+  reason of STN-169 instead of a hint to trust it. `std::count_if`,
+  `std::fill`, `std::count` and `std::reduce` with an execution policy
+  join the parallel algorithms (STN-204).
+
+### Bronze
+
+- **Throws.** A noexcept function has no exits through exceptions, and a
+  throw in it ends the program, so neither a call that may throw nor `if
+  (c) throw ...` is a condition for later writes there; the condition of
+  the throw keeps its effect (BRZ-2, BRZ-7). Outside noexcept, a write
+  after a call that may throw depends only on what decides whether the
+  call throws, for a method the fields it reads for that, not on all its
+  arguments (BRZ-2).
+- **Flow through calls of unknown targets.** Calls through local function
+  pointers and function pointer parameters with the unit's targets (BRZ-9),
+  and through a local `std::function` whose values are all seen in the
+  function (BRZ-10), go to each target by its own flow.
+- **More flows computed.** Local string views with known targets (BRZ-11);
+  reads through std iterators, `*s.begin()` and `s.end() != s.begin()`
+  (BRZ-12); local iterators from `begin()`, `find` or `std::find` that are
+  only read (BRZ-13); a local `std::span` of a whole local container
+  (BRZ-14); comparisons of iterators, member calls on a local
+  `std::valarray` or `std::initializer_list`, and `begin()`/`end()` of a
+  local `std::list` given to a std algorithm (BRZ-3). A receipt carries
+  each library function's flow.
+- **Summaries callees first.** Flow summaries are computed per strongly
+  connected component of the call graph, callees first. A long chain of
+  calls in name order no longer fails to converge, which took the flow of
+  every function in the program; a component that does not converge loses
+  its flow alone (BRZ-5).
+- Post-dominators are computed on bit sets, nearest the exit first: a
+  function with 4000 branches takes 1.5 s instead of 16 s.
+- Clearing a vector of `std::jthread` is no assignment without effect.
+
+### Silver
+
+- **Library types translated.** `std::bitset` up to 4096 bits (SLV-184);
+  a local `std::valarray` with its members and `+`, `-` and `*`
+  (SLV-185); `std::flat_map` and `std::flat_set` and their multi forms,
+  without iterators, and a range-for over a flat set (SLV-186);
+  `std::initializer_list` as a local and as a parameter (SLV-187);
+  `std::stack` and `std::queue` (SLV-168); `std::multiset` and
+  `std::multimap`, sets and maps from a brace list, and a range-for over
+  unordered containers in every order (SLV-58); `std::allocator`.
+- **Algorithms.** `std::for_each` and `std::for_each_n` (SLV-157);
+  `std::transform` over arrays, with two inputs, with a function object
+  or a capture it only reads (SLV-112); `std::partial_sum`,
+  `std::inclusive_scan` and `std::exclusive_scan` (SLV-112, SLV-175);
+  `std::reduce` and `std::transform_reduce`, where every grouping of the
+  terms must fit and an own operation must be commutative and associative
+  (SLV-171); `std::accumulate` with a lambda, `std::plus` or a named
+  function (SLV-95); `std::iota`, `std::binary_search`, and `std::sort`
+  with `std::less` or `std::greater` (SLV-167); `std::all_of`, `any_of`
+  and `none_of` over arrays (SLV-48). Function names and local function
+  pointers as the callable (SLV-172).
+- **Containers.** `swap` of two containers (SLV-177); `emplace` at a
+  position (SLV-178); `capacity`, `max_size` and `shrink_to_fit`, with the
+  capacity followed through `reserve` until the vector may reallocate
+  (SLV-179); `lower_bound`, `upper_bound` and `equal_range` on ordered
+  containers (SLV-180); reverse iterators (SLV-181); the bucket interface
+  of unordered containers (SLV-182); `append_range`, `prepend_range`,
+  `assign_range`, `insert_range` and `push_range` (SLV-183);
+  `try_push_back` and `try_emplace_back` of `std::inplace_vector`
+  (SLV-147).
+- **Strings and streams.** Local string streams whose text is followed,
+  with formatted reads and writes, `std::getline`, `str`, `view`, `clear`
+  and the state queries (SLV-176); local file and string streams with
+  `close`, `flush`, `put` and `is_open` (SLV-155); `std::to_string` of an
+  integer (SLV-169); functions that return only string literals (SLV-28);
+  `append`, `assign`, `assign_range`, `append_range`, `swap`, capacity
+  members, `string_view` iterators and reverse string iterators (SLV-35,
+  SLV-48); a span of char from a std::string; a string or view from a
+  literal and a count (SLV-45).
+- **Program forms.** Local function pointers, function pointer parameters
+  and local `std::function`s (SLV-160, SLV-173, SLV-174); local
+  enumerations, aliases and classes (SLV-161); aggregates with reference
+  fields (SLV-162); user-provided copy constructors and copy assignment
+  (SLV-40); places returned by reference (SLV-163); CRTP base member
+  functions (SLV-164); `dynamic_cast` tested for null (SLV-165); a
+  range-for over `iota`, `filter` and `transform` views (SLV-166); lambda
+  init captures; throw-expressions in `?:`; `[[assume(e)]]`, proved as an
+  assert; the init-statement of a range-for (SLV-124).
+- **Command loops** that read until the input ends and pick a step by what
+  they read are proved by induction, with the steps' preconditions as the
+  invariant (SLV-156).
+- **Plain char.** Where plain char is unsigned (`-funsigned-char`, Arm)
+  the provers, the C check and Eva are told so (SLV-2). A proof that would
+  join units, or a receipt's contract, built with different plain char is
+  refused.
+- **Generated C is checked first.** Every proof program is compiled with
+  `cc -fsyntax-only` before it is proved (`--silver-check-c`, on when cc
+  is found); a program that does not compile gets no answer, as an error
+  in pork's translation.
+- A lambda that the proof never calls, such as the predicate of
+  `std::all_of` over an empty vector, is proved on its own (SLV-52).
+- A type invariant covers the objects a reference field reaches and a
+  pointer parameter's target, and is kept across port calls and contracts
+  (SLV-19). A function that relies on an invariant or a contract that is
+  not Stone names it.
+- Names of the program that clash with the translation's own, and locals
+  that hide a parameter or another local, get names of their own in C.
+
+### Fixes
+
+- **Holes in Stone.** A borrowing callback kept by a constructor was
+  accepted. An execution-policy overload took the roles of the overload
+  without it, so a range from two objects was not checked. `s.copy(p, n)`
+  of a view into the string it views was accepted. A throwing lambda was
+  accepted by `resize_and_overwrite`. A `noexcept(e)` operand whose call
+  set a local without an initializer counted as its first write. A
+  queue message could hold a writable `std::shared_ptr`, `std::any` or a
+  function wrapper inside it. A task's loan of a field missed uses through
+  `this`, a function's summary left out what its tasks write, a task did
+  not change what it may write when it starts, and a local reference to
+  an array counted as another array for disjoint parts. A `pork::stone` or
+  `pork::trusted` mark on a declaration in one unit did not hold for the
+  definition in another (STN-45).
+- **Holes in Silver.** Plain char was taken as signed where it is
+  unsigned, so `12 / (255 - x)` was proved. A std algorithm over a
+  `std::array` stopped at the vector model's capacity. A default member
+  initializer that reads an earlier field read the wrong object. A
+  deferred task was taken to run even when never fetched. `valid()` on an
+  element of a vector of futures stayed true after `get()`. A local that
+  hides a parameter or another local could take its place in a check or a
+  capture. The object of a static member was not evaluated.
+  `std::bitset` and `std::valarray` members evaluated their object more
+  than once. Two functions with internal linkage in files of the same
+  name, or in a header included by several units, were one function. The
+  Silver cache reused an answer after a change of a contract header named
+  by a macro.
+- **Bronze.** A statement in parentheses, `(x = y);`, was dropped from the
+  flow, and the value of a return in parentheses was counted twice.
+- Code with many library types holding unions overflowed the stack
+  looking for the way to the union.
+- A class deriving from a base templated on itself (CRTP) counted as one
+  that may borrow (STN-109).
+- A thread joined without a stop request could see a stop, and a stop
+  once requested could be seen as not requested.
 
 ## 0.14.0
 
