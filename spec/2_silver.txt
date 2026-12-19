@@ -386,6 +386,12 @@ return (STN-11) as `{has, v}`; the caller's dereference is checked (SLV-12).
 SLV-28  String literals
 A string literal argument (STN-29) shall be passed as a C string literal; a
 contract parameter of type `const char*` is named `const_char_ptr`.
+A function (not a method or a template) whose result is `const char*` and
+whose every return is an ordinary literal, a literal choice (STN-170) or a
+call without arguments of such a function shall return a pointer to the
+literal's constant array (SLV-45), which is never null: a caller may build a
+std::string or std::string_view from it, compare it, or keep it in a local
+`const char*` (`const char* name() { return "pork"; }`).
 
 == Strict Silver ==
 

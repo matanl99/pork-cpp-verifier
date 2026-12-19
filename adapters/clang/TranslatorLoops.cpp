@@ -1220,6 +1220,52 @@ bool Translator::returnsOwnClass(const FunctionDecl& fd) {
                          ctx.getCanonicalTagType(md->getParent()));
 }
 
+// SLV-28: a function whose result is `const char*` and whose every return
+// is an ordinary literal, a literal choice (STN-29, STN-170) or a call of
+// such a function returns a pointer to static storage. It is translated as
+// a C `const char *` to the literal's constant array, never null.
+namespace {
+bool literalChoiceExpr(const Expr* e) {
+  e = e->IgnoreParenImpCasts();
+  if (const auto* lit = dyn_cast<StringLiteral>(e)) return lit->isOrdinary();
+  if (const auto* c = dyn_cast<ConditionalOperator>(e))
+    return literalChoiceExpr(c->getTrueExpr()) && literalChoiceExpr(c->getFalseExpr());
+  return false;
+}
+
+bool literalFunction(const FunctionDecl& fd, int depth);
+
+// Every return in s (not in a lambda) gives such text; `any` is set by one.
+bool literalReturns(const Stmt* s, int depth, bool& any) {
+  if (s == nullptr || isa<LambdaExpr>(s)) return true;
+  if (const auto* r = dyn_cast<ReturnStmt>(s)) {
+    const Expr* v = r->getRetValue();
+    if (v == nullptr) return false;
+    any = true;
+    if (literalChoiceExpr(v)) return true;
+    const auto* c = dyn_cast<CallExpr>(v->IgnoreParenImpCasts());
+    return c != nullptr && c->getNumArgs() == 0 && c->getDirectCallee() != nullptr &&
+           literalFunction(*c->getDirectCallee(), depth + 1);
+  }
+  for (const Stmt* c : s->children())
+    if (!literalReturns(c, depth, any)) return false;
+  return true;
+}
+
+bool literalFunction(const FunctionDecl& fd, int depth) {
+  QualType rt = fd.getReturnType().getCanonicalType();
+  if (depth > 8 || !rt->isPointerType()) return false;
+  QualType pointee = rt->getPointeeType();
+  if (!pointee.isConstQualified() || !pointee->isSpecificBuiltinType(BuiltinType::Char_S)) return false;
+  const FunctionDecl* def = nullptr;
+  if (!fd.hasBody(def) || def == nullptr || isa<CXXMethodDecl>(def) || def->isTemplateInstantiation()) return false;
+  bool any = false;
+  return literalReturns(def->getBody(), depth, any) && any;
+}
+}  // namespace
+
+bool Translator::returnsLiteral(const FunctionDecl& fd, int depth) { return literalFunction(fd, depth); }
+
 // SLV-50: C-typen för en observerande pekare, "const struct T *".
 Text Translator::pointerCType(QualType t) {
   QualType pointee = t->getPointeeType();
@@ -1233,6 +1279,7 @@ Text Translator::returnCType() {
   // a copy of the value, as for `const T*`, would not be the same program.
   if (rt->isPointerType() && !rt->getPointeeType().isConstant(ctx_))
     return fail("return type " + rt.getAsString() + " (a writable pointer, not translated yet)");
+  if (rt->isPointerType() && returnOf_ == &fd_ && returnsLiteral(fd_)) return std::string("const char *");  // SLV-28
   if (rt->isPointerType()) return nullableStruct(rt->getPointeeType());
   if (isOutputStreamRef(rt)) {  // SLV-138: the stream it was given
     TRY(st, streamStruct());
@@ -1263,6 +1310,7 @@ Text Translator::returnValue(const Expr* e) {
   if (isOutputStreamRef(rt)) return streamPointer(e);  // SLV-138
   if (!rt->isPointerType()) return expr(e);
   if (returnOf_ != &fd_) return fail("pointer returned from a lambda (not translated yet)");
+  if (returnsLiteral(fd_)) return expr(e);  // SLV-28: the literal's array, or a call of such a function
   TRY(st, nullableStruct(rt->getPointeeType()));
   std::string none = "((" + st + "){0})";
   if (e->isNullPointerConstant(ctx_, Expr::NPC_ValueDependentIsNotNull) != Expr::NPCK_NotNull) return none;
@@ -1316,6 +1364,14 @@ Text Translator::getIf(const VarDecl& vd) {
     // SLV-57: p.get() är en observerande pekare in i p (eller null).
     TRY(pt, pointerCType(vd.getType()));
     TRY(x, expr(vd.getInit()));
+    observing_.insert(&vd);
+    return pt + varName(vd) + " = " + x + ";\n";
+  }
+  if (const auto* call = dyn_cast<CallExpr>(vd.getInit()->IgnoreParenImpCasts());
+      call != nullptr && call->getDirectCallee() != nullptr && returnsLiteral(*call->getDirectCallee())) {
+    // SLV-28: a pointer to a literal's static array, as `const char* p = "abc";`.
+    TRY(pt, pointerCType(vd.getType()));
+    TRY(x, expr(call));
     observing_.insert(&vd);
     return pt + varName(vd) + " = " + x + ";\n";
   }
