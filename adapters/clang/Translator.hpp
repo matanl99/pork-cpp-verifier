@@ -1155,6 +1155,7 @@ class Translator {
     std::string sel;
   };
   std::optional<Callable> functionCallable(const Expr* e);
+  Text functionPointerArgument(const ParmVarDecl& param, const Expr* arg);  // SLV-173
 
   // SLV-50: pekarparametrar och lokala pekare, pekare i C
   std::set<unsigned> nonNullParams_;

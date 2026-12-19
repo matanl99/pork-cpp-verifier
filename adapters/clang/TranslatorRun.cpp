@@ -1,5 +1,6 @@
 // The translation to C: the harness, run, the flow oracle, C types, arrays, associative containers.
 #include "Translator.hpp"
+#include "FunctionPointer.hpp"
 #include "Lookup.hpp"
 #include "MainArgs.hpp"
 
@@ -156,6 +157,27 @@ std::expected<CFunction, std::string> Translator::run() {
     if (!t->isReferenceType() && destroys(t))
       return fail("parameter '" + name + "' of type " + t.getAsString() +
                   " by value, whose destruction runs a user-provided destructor (not translated yet)");
+    // SLV-173: a function pointer parameter (STN-223) is the index of its
+    // target among the functions the unit's calls give it (SLV-160), any of
+    // them: the proof holds for those, as the assumption says.
+    if (t->isFunctionPointerType() && localFunctionPointer(*p)) {
+      auto targets = pointerTargets(*p);
+      if (!targets) return fail("function pointer parameter '" + name + "': " + targets.error());
+      fnPointers_[p] = *targets;
+      add("int " + name);
+      std::string h = "pork_a" + std::to_string(i);
+      harness += "  int " + h + " = " + nondet("int") + ";\n  __CPROVER_assume(" + h + " >= 0 && " + h + " < " +
+                 std::to_string(targets->size()) + ");\n";
+      harnessArgs.push_back(h);
+      std::vector<std::string> names;
+      for (const FunctionDecl* f : *targets) names.push_back("'" + displayName(*f) + "'");
+      std::ranges::sort(names);
+      std::string list;
+      for (std::size_t k = 0; k < names.size(); ++k)
+        list += (k == 0 ? "" : k + 1 == names.size() ? " or " : ", ") + names[k];
+      out_.assumptions.insert("function pointer '" + p->getNameAsString() + "' of '" + displayName(fd_) + "' is " + list);
+      continue;
+    }
     // SLV-50: en observerande pekare pekar på ett eget objekt med godtyckligt
     // giltigt innehåll, eller är null om funktionen inte kräver annat.
     if (t->isPointerType()) {

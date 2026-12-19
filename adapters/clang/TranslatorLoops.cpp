@@ -1,5 +1,6 @@
 // The translation to C: search rounds, loops, range for, element addresses, copies, locals, havoc, dispatch, returned values.
 #include "Translator.hpp"
+#include "FunctionPointer.hpp"
 #include "Lookup.hpp"
 
 using namespace clang;
@@ -1663,6 +1664,36 @@ Text Translator::targetsCall(const std::vector<const FunctionDecl*>& targets, co
     }
     std::string one = name + "(" + args + ")";
     chain = chain.empty() ? one : "(" + sel + " == " + std::to_string(j) + " ? " + one + " : " + chain + ")";
+  }
+  return chain;
+}
+
+// SLV-173: an argument for a function pointer parameter: the index of the
+// function among the parameter's targets. A local pointer or a parameter
+// passed on gives the index of its own target, mapped.
+Text Translator::functionPointerArgument(const ParmVarDecl& param, const Expr* arg) {
+  auto targets = pointerTargets(param);
+  if (!targets) return fail("function pointer parameter '" + param.getNameAsString() + "': " + targets.error());
+  auto indexOf = [&](const FunctionDecl* f) -> std::optional<std::size_t> {
+    auto it = std::ranges::find(*targets, f->getCanonicalDecl());
+    if (it == targets->end()) return std::nullopt;
+    return static_cast<std::size_t>(it - targets->begin());
+  };
+  const Expr* a = arg->IgnoreParenImpCasts();
+  if (const FunctionDecl* f = namedFunction(a)) {
+    auto k = indexOf(f);
+    if (!k) return fail("'" + f->getNameAsString() + "' is not a target of '" + param.getNameAsString() + "'");
+    return std::to_string(*k);
+  }
+  const auto* own = functionPointerVar(a);
+  if (own == nullptr) return fail("argument for function pointer parameter '" + param.getNameAsString() + "'");
+  TRY(sel, expr(a));
+  std::string chain;
+  for (std::size_t j = own->size(); j-- > 0;) {
+    auto k = indexOf((*own)[j]);
+    if (!k) return fail("'" + (*own)[j]->getNameAsString() + "' is not a target of '" + param.getNameAsString() + "'");
+    chain = chain.empty() ? std::to_string(*k)
+                          : "(" + sel + " == " + std::to_string(j) + " ? " + std::to_string(*k) + " : " + chain + ")";
   }
   return chain;
 }

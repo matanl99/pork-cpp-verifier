@@ -1,5 +1,6 @@
 // The translation to C: members, unary operators, bytes, calls, construction, initialization.
 #include "Translator.hpp"
+#include "FunctionPointer.hpp"
 #include "Lookup.hpp"
 
 using namespace clang;
@@ -853,7 +854,11 @@ Text Translator::call(const CallExpr& c) {
     unsigned pi = i - first;
     if (pi >= callee->getNumParams()) return fail("variadic call");
     QualType pt = callee->getParamDecl(pi)->getType();
-    if (const StringLiteral* lit = stringLiteralArg(c.getArg(i), pt)) {
+    const FunctionDecl* def = callee->getDefinition();
+    if (pt->isFunctionPointerType() && def != nullptr && localFunctionPointer(*def->getParamDecl(pi))) {
+      TRY(a, functionPointerArgument(*def->getParamDecl(pi), c.getArg(i)));  // SLV-173
+      add(a);
+    } else if (const StringLiteral* lit = stringLiteralArg(c.getArg(i), pt)) {
       add(cStringLiteral(*lit));
     } else if (viaPointer(pt, callee)) {
       TRY(a, pointerArgument(pt, c.getArg(i)));

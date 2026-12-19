@@ -1,5 +1,6 @@
 // The translation to C: std::string_view, vector elements, priority_queue, variant, lambdas.
 #include "Translator.hpp"
+#include "FunctionPointer.hpp"
 #include "Lookup.hpp"
 
 using namespace clang;
@@ -1001,6 +1002,12 @@ Text Translator::lambdaCall(const CXXMethodDecl& op, const LambdaExpr& le, const
 
 // Ett argument till en lambda/funktion: adress för T&, annars värdet.
 Text Translator::argument(const FunctionDecl& callee, unsigned i, const Expr* arg) {
+  // SLV-173: to a function pointer parameter (STN-223): the index of the
+  // target among the parameter's targets.
+  if (const FunctionDecl* def = callee.getDefinition(); def != nullptr && i < def->getNumParams() &&
+                                                         def->getParamDecl(i)->getType()->isFunctionPointerType() &&
+                                                         localFunctionPointer(*def->getParamDecl(i)))
+    return functionPointerArgument(*def->getParamDecl(i), arg);
   if (i < callee.getNumParams() && viaPointer(callee.getParamDecl(i)->getType(), &callee))
     return pointerArgument(callee.getParamDecl(i)->getType(), arg);
   if (i < callee.getNumParams() && callee.getParamDecl(i)->getType()->isPointerType())
