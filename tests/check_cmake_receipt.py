@@ -41,6 +41,49 @@ def verdict(report, name):
     return m.group(1) if m else None
 
 
+LEAF = {"lib.cpp": "int leaf(int a) { return a; }\n", "api.hpp": "int leaf(int);\n",
+        "main.cpp": '#include "api.hpp"\nint client(int a) { return leaf(a); }\nint main() { return client(1); }\n'}
+
+
+def small(d, name, files, top, pork, cmake_dir, build_type="Debug"):
+    """A small project from files and the top CMakeLists.txt after project();
+    configured in <name>/b. Returns (dir, run) where run(target) builds it."""
+    root = d / name
+    for f, body in files.items():
+        (root / f).parent.mkdir(parents=True, exist_ok=True)
+        (root / f).write_text(body)
+    (root / "CMakeLists.txt").write_text("cmake_minimum_required(VERSION 3.28)\nproject(small CXX)\n" + top)
+    p = sh(["cmake", "-S", ".", "-B", "b", "-G", "Ninja", f"-DCMAKE_BUILD_TYPE={build_type}",
+            f"-DCMAKE_MODULE_PATH={cmake_dir}", f"-DPORK_EXECUTABLE={pork}"], root)
+    check(p.returncode == 0, f"{name}: configure: {p.stdout}{p.stderr}")
+    return root, lambda target: sh(["cmake", "--build", "b", "--target", target, "-j4"], root)
+
+
+def report_of(root, name, rel="b/app.pork.txt"):
+    path = root / rel
+    check(path.exists(), f"{name}: no report {rel}")
+    return path.read_text() if path.exists() else ""
+
+
+def small_projects(d, pork, cmake_dir):
+    # A static and a shared library with the same OUTPUT_NAME: a receipt
+    # each, whichever is built last; the app links the static one.
+    for order in (["leaf", "other"], ["other", "leaf"]):
+        name = "collision-" + "-".join(order)
+        root, run = small(d, name, LEAF,
+                          "include(Pork)\nadd_library(leaf STATIC lib.cpp)\npork_receipt(leaf HEADERS api.hpp)\n"
+                          "add_library(other SHARED lib.cpp)\nset_target_properties(other PROPERTIES OUTPUT_NAME leaf)\n"
+                          "pork_receipt(other)\nadd_executable(app main.cpp)\ntarget_link_libraries(app PRIVATE leaf)\n"
+                          "pork_analyse(app)\n", pork, cmake_dir)
+        for t in order + ["app_pork"]:
+            p = run(t)
+            check(p.returncode == 0, f"{name}: build {t}: {p.stdout}{p.stderr}")
+        v = verdict(report_of(root, name), "client") or ""
+        check(v.startswith("stone") and "receipt libleaf.a" in v, f"{name}: client: {v!r}")
+        check((root / "b" / "libleaf.a.receipt").exists() and (root / "b" / "libleaf.so.receipt").exists(),
+              f"{name}: not a receipt for each library file")
+
+
 def main():
     if shutil.which("cmake") is None or shutil.which("ninja") is None:
         print("cmake_receipt: SKIP (no cmake or ninja)")
@@ -61,8 +104,8 @@ def main():
             p = sh(["cmake", "--build", str(b), "--target", "app_pork", "-j4"], d)
             check(p.returncode == 0, f"{name}: build app_pork: {p.stdout}{p.stderr}")
             lib = b / "_deps" / "clear-build" / "libclear.a"
-            receipt = b / "_deps" / "clear-build" / "libclear.receipt"
-            check(lib.exists() and receipt.exists(), f"{name}: no libclear.a or libclear.receipt")
+            receipt = b / "_deps" / "clear-build" / "libclear.a.receipt"
+            check(lib.exists() and receipt.exists(), f"{name}: no libclear.a or libclear.a.receipt")
             if not (lib.exists() and receipt.exists()):
                 continue
             sha = hashlib.sha256(lib.read_bytes()).hexdigest()
@@ -94,7 +137,7 @@ def main():
         # A library file changed after its receipt, and a missing receipt.
         b = d / "build-release"
         lib = b / "_deps" / "clear-build" / "libclear.a"
-        receipt = b / "_deps" / "clear-build" / "libclear.receipt"
+        receipt = b / "_deps" / "clear-build" / "libclear.a.receipt"
         args = [pork, "--color=never", f"--receipt={receipt}", "-p", str(b), str(d / "app" / "main.cpp")]
         with open(lib, "ab") as f:
             f.write(b"\n")
@@ -103,6 +146,8 @@ def main():
         receipt.unlink()
         p = sh(args, d)
         check(p.returncode == 2 and "cannot read the file" in p.stderr, f"missing receipt: exit {p.returncode}: {p.stderr}")
+
+        small_projects(d, pork, cmake_dir)
 
     for f in failures:
         print("FAIL " + f)

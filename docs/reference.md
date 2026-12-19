@@ -370,7 +370,9 @@ library, or a member function, has no contract (`no contract for
 In a CMake build, `cmake/Pork.cmake` writes and finds the receipts. The
 library calls `pork_receipt` (when the consumer has included the module),
 which analyses the library's sources after each link and writes the
-receipt next to the library file; the program calls `pork_analyse`, which
+receipt next to the library file, named after the whole file
+(`libclear.a.receipt`, so a static and a shared library of the same name
+do not share one); the program calls `pork_analyse`, which
 adds a target `<target>_pork` that analyses it with the receipts of every
 library it links, directly or through other targets, after they are built:
 

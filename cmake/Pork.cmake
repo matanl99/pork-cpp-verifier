@@ -6,9 +6,10 @@
 #   pork_analyse(<target> [SILVER] [OUTPUT <file>] [ARGS <arg>...])
 #
 # pork_receipt: after each link of the library, Pork analyses its sources
-# and writes the receipt next to the library file
-# (`libclear.a` -> `libclear.receipt`). The target property PORK_RECEIPT
-# holds its path (a generator expression). HEADERS are the public headers
+# and writes the receipt next to the library file, named after the whole
+# file (`libclear.a` -> `libclear.a.receipt`), so that a static and a
+# shared library of the same name have a receipt each. The target property
+# PORK_RECEIPT holds its path (a generator expression). HEADERS are the public headers
 # the receipt is tied to (--receipt-header). A library can call it only when
 # the consumer has included this module:
 #
@@ -52,7 +53,7 @@ function(pork_receipt library)
   endif()
   _pork_sources(${library} sources)
   get_target_property(dir ${library} SOURCE_DIR)
-  set(receipt "$<TARGET_FILE_DIR:${library}>/$<TARGET_FILE_PREFIX:${library}>$<TARGET_FILE_BASE_NAME:${library}>.receipt")
+  set(receipt "$<TARGET_FILE:${library}>.receipt")
   set(args "--receipt-out=${receipt}" "--receipt-library=$<TARGET_FILE:${library}>")
   foreach(h IN LISTS PR_HEADERS)
     cmake_path(ABSOLUTE_PATH h BASE_DIRECTORY "${dir}" NORMALIZE OUTPUT_VARIABLE abs)
