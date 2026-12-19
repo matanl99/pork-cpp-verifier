@@ -581,6 +581,7 @@ class Translator {
     QualType element{};  // null: the spec's value type
   };
   static std::string sizeOf(const AlgoRange& r) { return r.size.empty() ? r.o + ".size" : r.size; }
+  std::string rangeLimit(const AlgoRange& r, const std::string& i) const;
   QualType elementOf(const AlgoRange& r) { return r.element.isNull() ? optionalValue(*r.spec) : r.element; }
   std::expected<AlgoRange, std::string> algoRange(const std::string& n, const Expr* x, const Expr* y, bool scalar);
   std::optional<std::expected<AlgoRange, std::string>> positionRange(const std::string& n, const Expr* x, const Expr* y,

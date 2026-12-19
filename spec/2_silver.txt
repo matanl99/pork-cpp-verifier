@@ -1905,6 +1905,12 @@ capture by copy, no other parameter or result that holds one, no
 std function given one). A comparison or loop limit with the capacity of
 model A has no limit in model B, so a loop over a vector runs to its true
 size there, and the prover's loop bound stops it: a finding of the model.
+Only a loop over the data of the model has that limit: a std algorithm over
+positions in a std::array or a C array (std::for_each, std::fill,
+std::accumulate, std::reverse, ...) runs to the array's true size in both
+models (`std::for_each` over all 64 elements of a std::array<int, 64>
+writes the last one), and an unwinding too small for it is a finding of
+the model, never a shorter loop.
 A silver proof with a bound, whose functions all fit and whose one bound is
 the size of such vectors (no other bounded type or state), shall be proved
 again in model B. Proved there, `std::vector size <= N` becomes

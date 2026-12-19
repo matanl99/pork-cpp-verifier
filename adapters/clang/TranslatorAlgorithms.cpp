@@ -515,8 +515,17 @@ std::string Translator::rangeHead(const AlgoRange& r, const std::string& n) cons
 }
 
 // Loopvillkoret: inom intervallet och modellens storlek.
+// SLV-130: PORK_LIM limits a loop over a sequence of the model, whose size
+// is at most PORK_CAP in model A. A std::array or C array has its true size
+// (r.size, a constant): a loop over it runs to that size, else model A would
+// stop it at PORK_CAP without a finding and leave the rest unwritten
+// (std::for_each over std::array<int, 64>).
+std::string Translator::rangeLimit(const AlgoRange& r, const std::string& i) const {
+  return r.size.empty() ? " && " + i + " < " + bound() : std::string();
+}
+
 std::string Translator::inRange(const AlgoRange& r, const std::string& i) const {
-  return i + " < " + r.l + " && " + i + " < " + sizeOf(r) + " && " + i + " < " + bound();
+  return i + " < " + r.l + " && " + i + " < " + sizeOf(r) + rangeLimit(r, i);
 }
 
 // SLV-95: the whole of a std::span, `s.begin(), s.end()` on one span
@@ -941,7 +950,7 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
   }
   if (n == "std::reverse")
     return Text("({ " + head + "for (unsigned long " + i + " = 0; " + i + " < (" + r.l + " - " + r.f + ") / 2 && " +
-                r.l + " <= " + sizeOf(r) + " && " + i + " < " + bound() + "; ++" + i + ") { " + r.et + " " + t +
+                r.l + " <= " + sizeOf(r) + rangeLimit(r, i) + "; ++" + i + ") { " + r.et + " " + t +
                 " = " + r.o + r.data + "[" + r.f + " + " + i + "]; " + r.o + r.data + "[" + r.f + " + " + i + "] = " + r.o +
                 r.data + "[" + r.l + " - 1 - " + i + "]; " + r.o + r.data + "[" + r.l + " - 1 - " + i + "] = " + t + "; } })");
   // sort: insättningssortering. För flyttal är < en strikt svag ordning
