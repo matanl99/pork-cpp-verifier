@@ -73,6 +73,18 @@ std::expected<void, ProverError> writeProgram(TempFile& source, const std::strin
   return {};
 }
 
+namespace {
+// A token of this run of pork, the same for all its proofs, different in
+// another run.
+const std::string& runToken() {
+  static const std::string token = [] {
+    auto now = std::chrono::system_clock::now().time_since_epoch().count();
+    return std::to_string(::getpid()) + "-" + std::to_string(now);
+  }();
+  return token;
+}
+}  // namespace
+
 std::string contractSources(const std::vector<std::string>& contracts, const std::vector<std::string>& includeDirs) {
   std::string out;
   std::set<std::string> seen;
@@ -102,9 +114,24 @@ std::string contractSources(const std::vector<std::string>& contracts, const std
       pos = end + 1;
       if (!line.consume_front("#")) continue;
       line = line.ltrim();
-      if (!line.consume_front("include")) continue;
+      llvm::StringRef directive = line;
+      if (!line.consume_front("include") && !line.consume_front("import")) continue;
+      // A file named by a macro (`#include MODEL`) or found by
+      // `#include_next`: which file the preprocessor reads is not known here,
+      // so a change of it would not change the key. The key is then this
+      // run's own, and no earlier answer is used for the proof.
+      auto unknown = [&] { out += "unknown include " + file + ": " + directive.str() + " (run " + runToken() + ")\n"; };
+      if (line.consume_front("_next")) {
+        unknown();
+        continue;
+      }
+      if (!line.empty() && (std::isalnum(static_cast<unsigned char>(line[0])) || line[0] == '_')) continue;
       line = line.ltrim();
-      if (line.empty() || (line[0] != '"' && line[0] != '<')) continue;
+      if (line.empty()) continue;
+      if (line[0] != '"' && line[0] != '<') {
+        unknown();
+        continue;
+      }
       char close = line[0] == '"' ? '"' : '>';
       std::size_t stop = line.find(close, 1);
       if (stop == llvm::StringRef::npos) continue;

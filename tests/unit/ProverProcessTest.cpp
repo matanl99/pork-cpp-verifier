@@ -96,3 +96,35 @@ TEST(ProverProcess, ContractSourcesFollowIncludes) {
   llvm::sys::fs::remove(d + "/bound.h");
   llvm::sys::fs::remove(d);
 }
+
+// A header named by a macro (`#include MODEL`) or found by `#include_next`
+// is not known without the preprocessor: the configuration is then this
+// run's own, so no answer of an earlier run is used (a change of the
+// header would not change it otherwise). A literal include is followed, and
+// the configuration stays the same from run to run.
+TEST(ProverProcess, ContractSourcesWithAnIncludeByMacroAreThisRunsOwn) {
+  llvm::SmallString<128> dir;
+  ASSERT_FALSE(llvm::sys::fs::createUniqueDirectory("pork-contracts", dir));
+  std::string d(dir.str());
+  auto write = [&](const std::string& name, const std::string& text) {
+    std::error_code ec;
+    llvm::raw_fd_ostream os(d + "/" + name, ec);
+    ASSERT_FALSE(ec);
+    os << text;
+  };
+  write("m.contracts.c", "#define MODEL \"value.h\"\n#include MODEL\nint f(void) { return VALUE; }\n");
+  write("n.contracts.c", "#include_next <value.h>\nint g(void) { return VALUE; }\n");
+  write("l.contracts.c", "#  include \"value.h\"\nint h(void) { return VALUE; }\n");
+  write("value.h", "#define VALUE 2\n");
+  std::string byMacro = pork::process::contractSources({d + "/m.contracts.c"}, {});
+  EXPECT_NE(byMacro.find("unknown include " + d + "/m.contracts.c: include MODEL (run "), std::string::npos) << byMacro;
+  std::string next = pork::process::contractSources({d + "/n.contracts.c"}, {});
+  EXPECT_NE(next.find("unknown include " + d + "/n.contracts.c: include_next <value.h> (run "), std::string::npos)
+      << next;
+  std::string literal = pork::process::contractSources({d + "/l.contracts.c"}, {});
+  EXPECT_EQ(literal.find("unknown include"), std::string::npos) << literal;
+  EXPECT_NE(literal.find("#define VALUE 2"), std::string::npos) << literal;
+  for (const char* f : {"m.contracts.c", "n.contracts.c", "l.contracts.c", "value.h"})
+    llvm::sys::fs::remove(d + "/" + f);
+  llvm::sys::fs::remove(d);
+}
