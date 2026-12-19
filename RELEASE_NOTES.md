@@ -5,6 +5,16 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ## Unreleased
 
+### Changes that may stop code from compiling
+
+- **`PORK_PRE` converts its condition to `bool` implicitly in an ordinary
+  build too**, as in the analysis and as `PORK_POST` already did. A
+  condition of a type with only an `explicit operator bool` (`std::optional`,
+  `std::unique_ptr`, `std::function`, a type of your own) used to compile
+  and then stop Pork; it is now a compile error whose message says what to
+  write: `PORK_PRE(o.has_value())`, `PORK_PRE(p != nullptr)` or
+  `static_cast<bool>(x)`.
+
 ### Threads and tasks
 
 Stone code may now start threads and tasks in more forms, and Silver

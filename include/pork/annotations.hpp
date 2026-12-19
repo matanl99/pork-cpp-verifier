@@ -148,11 +148,27 @@ template <typename... T>
   [[clang::annotate("pork::invariant")]] bool pork_invariant() const { return (__VA_ARGS__); } \
   static_assert(true)
 #else
+#include <type_traits>
 // The condition converts to bool implicitly, as in the analysis (and as a
 // PORK_POST's): an explicit operator bool needs static_cast<bool> in both.
 #define PORK_PRE(...) static_cast<void>(sizeof(::pork::detail::pre(__VA_ARGS__)))
 namespace pork::detail {
 int pre(bool);  // only inside sizeof
+// A condition that does not convert to bool implicitly (an explicit
+// operator bool: std::optional, std::unique_ptr, std::function) is a
+// compile error; this overload gives it a message that says what to write.
+template <typename T>
+inline constexpr bool pre_converts_to_bool = false;
+template <typename T>
+struct pre_condition {
+  static_assert(pre_converts_to_bool<T>,
+                "PORK_PRE: the condition must convert to bool implicitly, as in the analysis; for a type with an "
+                "explicit operator bool write what it means: x.has_value(), x != nullptr, or static_cast<bool>(x)");
+  using type = int;
+};
+template <typename T>
+  requires(!std::is_convertible_v<T, bool>)
+typename pre_condition<T>::type pre(T&&);  // only inside sizeof
 template <typename... T>
 int names(const T&...);  // only inside sizeof: the compiler checks the names, no code
 }  // namespace pork::detail

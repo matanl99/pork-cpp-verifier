@@ -91,6 +91,21 @@ The condition is a pure expression under the Stone rules. Calls of Stone
 functions are allowed. Several `PORK_PRE` may follow each other. Silver
 assumes the precondition inside the function and checks it at every call.
 
+The condition converts to `bool` implicitly, in an ordinary build as in
+the analysis (as `PORK_POST`'s does). A type with only an `explicit
+operator bool`, such as `std::optional`, `std::unique_ptr` and
+`std::function`, does not compile there; write what the condition means:
+
+```cpp
+int first(const std::optional<int>& o, const std::unique_ptr<int>& p) {
+  PORK_PRE(o.has_value());  // not PORK_PRE(o)
+  PORK_PRE(p != nullptr);   // not PORK_PRE(p)
+  return *o + *p;
+}
+```
+
+`static_cast<bool>(x)` also works, but says less about what is required.
+
 ### `assert`
 
 `assert(c)` from `<cassert>` or `<assert.h>` works without Pork's
