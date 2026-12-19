@@ -507,7 +507,8 @@ SLV-46  Conversion to a base class
 A conversion of a derived class to a const base class (an argument for a
 `const B&` or `B` parameter, the object of a const member function of B,
 also `this` in a member function of the derived class (`B::f()` or `f()`),
-`B b = d;`) shall be translated as a copy of the base part: a `struct B` with
+a qualified call on a const derived object (`c.B::f()`), `B b = d;`) shall
+be translated as a copy of the base part: a `struct B` with
 each field of B (its own bases' fields first, as in the flat struct of the
 derived class) taken from the derived value. `const T&` is a value in C
 already, so the copy has the same meaning. A conversion to a non-const base
@@ -525,6 +526,9 @@ base (an interface: a call through it may change the derived part, which
 the copy leaves out), or one outside a call, shall not be translated yet:
 `not silver: cannot translate to C: conversion to the non-const base class
 B (not translated yet)`.
+A method called through a pointer to its own class (`p->f()`, no
+conversion) gets the object the pointer points to: `*p` for a const method,
+whose object is a value in C, the pointer itself for one that writes.
 
 SLV-40  User-provided copy and move
 In C every copy is a bitwise copy, so a user-provided copy or move function

@@ -801,9 +801,25 @@ Text Translator::call(const CallExpr& c) {
                     " (CRTP, not translated yet)");
       object = o;
     }
+    // `p->f()` on a pointer to the method's own class (not `this`, not a
+    // pointer converted to a base, SLV-46): the pointer is the object's
+    // address, so a method that takes its object as a value gets `*p`.
+    bool ownPointer = false;
+    if (object->getType()->isPointerType() && !isThis(object)) {
+      const Expr* ob = object->IgnoreParens();
+      while (const auto* ic = dyn_cast<ImplicitCastExpr>(ob)) {
+        if (ic->getCastKind() == CK_DerivedToBase || ic->getCastKind() == CK_UncheckedDerivedToBase) break;
+        if (ic->getCastKind() != CK_NoOp && ic->getCastKind() != CK_LValueToRValue) break;
+        ob = ic->getSubExpr()->IgnoreParens();
+      }
+      const auto* ic = dyn_cast<ImplicitCastExpr>(ob);
+      ownPointer = (ic == nullptr || (ic->getCastKind() != CK_DerivedToBase &&
+                                      ic->getCastKind() != CK_UncheckedDerivedToBase)) &&
+                   !isa<CXXStaticCastExpr>(object->IgnoreParens());
+    }
     // SLV-164: `static_cast<D*>(this)->f()`: the cast is already the pointer.
     if (const auto* sc = dyn_cast<CXXStaticCastExpr>(object->IgnoreParens());
-        sc != nullptr && sc->getCastKind() == CK_BaseToDerived && object->getType()->isPointerType()) {
+        (sc != nullptr && sc->getCastKind() == CK_BaseToDerived && object->getType()->isPointerType()) || ownPointer) {
       TRY(p, expr(object));
       add(constSelfPointer(*md) || !md->isConst() ? p : "(*" + p + ")");
     } else if (constSelfPointer(*md)) {  // SLV-59
@@ -819,18 +835,19 @@ Text Translator::call(const CallExpr& c) {
         if (self_ == Self::none) return fail("'this' outside a method");
         add(selfValue());
       } else {
-        // The object of a const method is a value in C. A pointer object is
-        // a pointer converted to a base (`Base::f()` or `f()` on `this` in a
-        // derived class, SLV-46), maybe through `Base *` before `const Base
-        // *`: the method gets a copy of the base part.
+        // The object of a const method is a value in C. An object converted
+        // to a base (`Base::f()` or `f()` on `this` in a derived class, or
+        // `c.Base::f()` on a const object, SLV-46), maybe through `Base`
+        // before `const Base`, as a pointer or not: the method gets a copy
+        // of the base part.
         const Expr* ob = object->IgnoreParens();
         for (const auto* nc = dyn_cast<ImplicitCastExpr>(ob); nc != nullptr && nc->getCastKind() == CK_NoOp;
              nc = dyn_cast<ImplicitCastExpr>(ob))
           ob = nc->getSubExpr()->IgnoreParens();
         const auto* bc = dyn_cast<ImplicitCastExpr>(ob);
-        if (object->getType()->isPointerType() && bc != nullptr &&
+        if (bc != nullptr && (object->getType()->isPointerType() || bc->isGLValue()) &&
             (bc->getCastKind() == CK_DerivedToBase || bc->getCastKind() == CK_UncheckedDerivedToBase)) {
-          TRY(o, baseCopy(*bc, *bc->getSubExpr(), true, true));
+          TRY(o, baseCopy(*bc, *bc->getSubExpr(), true, object->getType()->isPointerType()));
           add(o);
         } else {
           TRY(o, expr(object));
