@@ -3789,7 +3789,9 @@ allocator), not const or volatile, built empty, whose every use is one of
 (a) v.push_back(std::async(...)) or v.emplace_back(std::async(...)), the
     call checked as any std::async call above (`gets a future that
     std::async did not make in push_back`);
-(b) v.size() or v.empty();
+(b) v.size(), v.empty() or v.reserve(n), anywhere: reserve makes no
+    future, and as no element is reachable (no index, no element, below),
+    moving the futures in a reallocation is unseen;
 (c) the range of a range-for whose variable is std::future<R>& (`for
     (auto& f : v)`; `const auto&` is rejected, get() is not const), after
     which v is not named again on any path: not in the body, not by a later

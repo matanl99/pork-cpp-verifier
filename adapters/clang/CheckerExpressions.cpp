@@ -1370,7 +1370,7 @@ QualType Checker::futureVectorElement(QualType t) const {
 // it is one of:
 //  - v.push_back(std::async(...)) or v.emplace_back(std::async(...)), the
 //    call checked as any std::async call;
-//  - v.size() or v.empty();
+//  - v.size(), v.empty() or v.reserve(n);
 //  - the range of a range-for whose variable is std::future<R>&, after
 //    which v is not used again on any path (not in the body, not by a later
 //    statement, not in the next turn of an enclosing loop): every element is
@@ -1417,7 +1417,8 @@ Reason Checker::futureVectorLocal(const VarDecl& vd) {
     }
   };
   const std::string uses =
-      " is used other than by push_back(std::async(...)), emplace_back(std::async(...)), size(), empty() or as the "
+      " is used other than by push_back(std::async(...)), emplace_back(std::async(...)), size(), empty(), reserve(n) "
+      "or as the "
       "range of one range-for over std::future<R>& (STN-190)";
   std::vector<const DeclRefExpr*> refs;
   std::vector<const CXXForRangeStmt*> loops;
@@ -1460,6 +1461,9 @@ Reason Checker::futureVectorLocal(const VarDecl& vd) {
     if (m == nullptr || mc->getCallee()->IgnoreParens() != me) return verdict = head + uses;
     std::string n = m->getNameAsString();
     if ((n == "size" || n == "empty") && mc->getNumArgs() == 0) continue;
+    // reserve(n) makes no future and keeps no element reachable: no index or
+    // element is allowed, so moving the futures in a reallocation is unseen.
+    if (n == "reserve" && mc->getNumArgs() == 1) continue;
     if ((n == "push_back" || n == "emplace_back") && mc->getNumArgs() == 1) {
       const auto* call = dyn_cast<CallExpr>(strip(mc->getArg(0)));
       const FunctionDecl* callee = call != nullptr ? call->getDirectCallee() : nullptr;

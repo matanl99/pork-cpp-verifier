@@ -652,3 +652,18 @@ long extern_constructor_template() {
   auto f = std::async(std::launch::async, [](ExternBuilt b) { return b.k; }, 3);
   return f.get();
 }
+
+// reserve(n) before the first push_back, and again between them.
+// rules: STN-190
+// expect: stone: assuming std::async
+long futures_reserved(std::vector<int> a, int n) {
+  std::vector<std::future<long>> tasks;
+  tasks.reserve(4);
+  for (int i = 0; i < n; ++i) {
+    tasks.push_back(std::async(std::launch::async, total, a));
+    tasks.reserve(tasks.size() * 2);
+  }
+  long sum = 0;
+  for (std::future<long>& f : tasks) sum += f.get();
+  return sum;
+}
