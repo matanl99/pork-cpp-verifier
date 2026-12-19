@@ -473,6 +473,11 @@ free equal swap_ranges : default interval(0,1) interval(2,3)
 free std::for_each(policy,iterator,iterator,any) : default interval(1,2)
 free std::transform(policy,iterator,iterator,iterator,any) : default interval(1,2) sameAs(1,3) resultIn(3)
 free std::transform(policy,iterator,iterator,iterator,iterator,any) : default interval(1,2) sameAs(1,4) sameAs(3,4) resultIn(4)
+# [alg.count], [alg.fill] with a policy: the same roles one position later.
+# The forms with a policy have no `fills`: a fill with a policy does not
+# count as initializing its range (STN-17), which is only stricter.
+free std::count(policy,iterator,iterator,any) std::count_if(policy,iterator,iterator,any) : reads interval(1,2)
+free std::fill(policy,iterator,iterator,any) : default interval(1,2)
 # [alg.rotate], [alg.nth.element], [partial.sort], [alg.merge]: (first, middle, last).
 free nth_element partial_sort inplace_merge : default interval(0,1) interval(1,2) interval(0,2)
 # [alg.rotate]: "Returns: first + (last - middle)", a position in [first, last].

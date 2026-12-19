@@ -874,7 +874,9 @@ class Checker {
   static bool executionPolicy(QualType t);
   Reason callsNow(const FunctionDecl& callee) const;
   static bool parallelAlgorithm(const FunctionDecl& callee);
-  Reason parallelElements(const CallParts& c) const;
+  // Arguments 1 up to end (not included); the value of std::fill and
+  // std::count is no range.
+  Reason parallelElements(const CallParts& c, unsigned end = ~0u) const;
   Reason parallelTask(const CallParts& c, const std::string& shown, const std::map<std::string, Callee>& calls);
   bool closureParameter(const FunctionDecl& callee, const Expr* a) const;
   static std::vector<std::pair<const FunctionDecl*, std::string>> programComparators(const Expr* arg);

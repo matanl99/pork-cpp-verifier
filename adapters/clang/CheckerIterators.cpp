@@ -798,14 +798,15 @@ bool Checker::executionPolicy(QualType t) {
   return q.find("execution::") != std::string::npos && rd->getName().ends_with("_policy");
 }
 
-// STN-204: std::for_each, std::for_each_n or std::transform whose first
+// STN-204: std::for_each, std::for_each_n, std::transform or std::count_if
+// whose first
 // parameter is an execution policy: it calls its function from several
 // threads at once ([algorithms.parallel.exec]), each call on its own
 // element. lambdaArguments and callArgument check the rest of the rule.
 bool Checker::parallelAlgorithm(const FunctionDecl& callee) {
   if (callee.getNumParams() == 0 || !executionPolicy(callee.getParamDecl(0)->getType())) return false;
   std::string n = trustName(callee);
-  return n == "std::for_each" || n == "std::for_each_n" || n == "std::transform";
+  return n == "std::for_each" || n == "std::for_each_n" || n == "std::transform" || n == "std::count_if";
 }
 
 // STN-204: every range of a parallel algorithm holds elements that are
@@ -813,9 +814,9 @@ bool Checker::parallelAlgorithm(const FunctionDecl& callee) {
 // std::unique_ptr, which owns its object alone): two calls on two elements
 // then reach no object in common. Not std::vector<bool>, whose elements
 // share bytes ([container.requirements.dataraces]).
-Reason Checker::parallelElements(const CallParts& c) const {
+Reason Checker::parallelElements(const CallParts& c, unsigned end) const {
   std::string name = trustName(*c.callee);
-  for (unsigned i = 1; i < c.args.size(); ++i) {
+  for (unsigned i = 1; i < c.args.size() && i < end; ++i) {
     QualType t = c.args[i]->getType().getNonReferenceType().getCanonicalType();
     if (callable(c.args[i]) || t->isIntegralOrEnumerationType()) continue;
     QualType element;

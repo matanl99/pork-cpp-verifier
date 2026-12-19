@@ -662,6 +662,11 @@ class Translator {
     std::string algo;
     const Expr* container;
     std::string start, end, pre, match;
+    // STN-191: positions in an array or std::array: its elements are
+    // `o.v[i]`, and the loop runs to its true size (SLV-130), not
+    // PORK_CAP. Null for a sequence of the model.
+    QualType element{};
+    std::string o{}, size{};
   };
   std::optional<std::expected<Scan, std::string>> scan(const CallExpr& c);
   std::string scanText(const Scan& sc, const std::string& body);

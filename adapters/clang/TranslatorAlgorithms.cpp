@@ -1515,6 +1515,7 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
   const Expr* last = nullptr;
   const Expr* whole = nullptr;  // ranges::sort(c)
   std::optional<bool> greater;  // sort's comparator: std::greater (true) or std::less
+  unsigned a0 = 0;              // 1 after an execution policy
   if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(&c)) {
     if (oc->getOperator() != OO_Call || n != "std::ranges::__sort_fn::operator()") return std::nullopt;
     n = "std::ranges::sort";
@@ -1525,7 +1526,13 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
     whole = c.getArg(1);
   } else if (n == "std::fill" || n == "std::reverse" || n == "std::sort" || n == "std::accumulate" ||
              n == "std::iota" || n == "std::binary_search") {
-    unsigned want = n == "std::reverse" || n == "std::sort" ? 2 : 3;
+    // SLV-157: std::fill with an execution policy writes every element once,
+    // each in its own call (STN-204 checked the elements): as without it.
+    if (policyFirst(c)) {
+      if (n != "std::fill") return std::nullopt;
+      a0 = 1;
+    }
+    unsigned want = a0 + (n == "std::reverse" || n == "std::sort" ? 2 : 3);
     // SLV-112: std::accumulate(first, last, init, op).
     if (n == "std::accumulate" && c.getNumArgs() == 4) want = 4;
     // SLV-167: sort with std::less or std::greater as its comparator.
@@ -1535,8 +1542,8 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
       want = 3;
     }
     if (c.getNumArgs() != want) return Text(fail(n + " with these arguments (not translated yet)"));
-    first = c.getArg(0);
-    last = c.getArg(1);
+    first = c.getArg(a0);
+    last = c.getArg(a0 + 1);
   } else {
     return std::nullopt;
   }
@@ -1570,7 +1577,7 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
   // (`init = init + *first`). Kontrollen ligger i loopen: ett tomt
   // intervall konverterar inget.
   if (n == "std::fill") {
-    const Expr* value = c.getArg(2);
+    const Expr* value = c.getArg(a0 + 2);
     QualType vt = value->getType().getNonReferenceType().getUnqualifiedType().getCanonicalType();
     TRY(vct, cType(vt));
     TRY(v, expr(value));
@@ -1924,22 +1931,48 @@ std::optional<std::expected<Translator::Scan, std::string>> Translator::scan(con
     std::string n = f->getQualifiedNameAsString();
     if (!n.starts_with("std::") || !algos.contains(n.substr(5))) return std::nullopt;
     out.algo = n.substr(5);
-    if (c.getNumArgs() != 3) return fail(n + " with an execution policy (not translated yet)");
-    auto p = iterPair(c.getArg(0), c.getArg(1));
+    // SLV-157: count and count_if with an execution policy (STN-204) read
+    // each element once, in its own call: proved as without it.
+    const unsigned a0 = policyFirst(c) ? 1 : 0;
+    if (a0 == 1 && out.algo != "count" && out.algo != "count_if")
+      return fail(n + " with an execution policy (not translated yet)");
+    if (c.getNumArgs() != a0 + 3) return fail(n + " with these arguments (not translated yet)");
+    what = c.getArg(a0 + 2);
+    // STN-191: positions in an array or a std::array (`a.begin()` on a
+    // std::array is a pointer): count and count_if, which give a number.
+    if (out.algo == "count" || out.algo == "count_if")
+      if (auto pr = positionRange(n, c.getArg(a0), c.getArg(a0 + 1), false)) {
+        if (!*pr) return std::unexpected(pr->error());
+        const AlgoRange& r = **pr;
+        out.container = nullptr;
+        out.element = elementOf(r);
+        out.o = r.o + r.data;
+        out.size = sizeOf(r);
+        out.start = r.first.index;
+        out.end = r.last.index;
+        out.pre = "__CPROVER_assert(pork_fs <= pork_fe && pork_fe <= " + out.size + ", " +
+                  quoted("precondition of '" + n + "': [first, last) is a valid range") + "); ";
+      }
+    if (out.element.isNull()) {
+    auto p = iterPair(c.getArg(a0), c.getArg(a0 + 1));
     if (!p) return std::unexpected(n + ": " + p.error());
     out.container = p->first.container;
-    what = c.getArg(2);
     out.start = p->first.index;
     out.end = p->second.index;
     out.pre = "__CPROVER_assert(pork_fs <= pork_fe, " +
               quoted("precondition of '" + n + "': [first, last) is a valid range") + "); ";
+    }
   }
-  const ClassTemplateSpecializationDecl* spec = sequenceSpec(out.container->getType());
-  if (spec == nullptr) return fail("std::" + out.algo + " over this container (not translated yet)");
-  QualType et = optionalValue(*spec);
-  auto o = expr(out.container);
-  if (!o) return std::unexpected(o.error());
-  std::string elem = *o + ".data[pork_fs]";
+  QualType et = out.element;
+  std::string elem = out.o + "[pork_fs]";
+  if (et.isNull()) {
+    const ClassTemplateSpecializationDecl* spec = sequenceSpec(out.container->getType());
+    if (spec == nullptr) return fail("std::" + out.algo + " over this container (not translated yet)");
+    et = optionalValue(*spec);
+    auto o = expr(out.container);
+    if (!o) return std::unexpected(o.error());
+    elem = *o + ".data[pork_fs]";
+  }
   if (out.algo != "find" && out.algo != "count" && out.algo != "erase") {
     const Expr* p = what;
     for (;;) {
@@ -2022,8 +2055,9 @@ std::optional<Text> Translator::scanCall(const CallExpr& c) {
                                 ".size - pork_fw; " + o + ".size = pork_fw; pork_fn;"));
   }
   if (s.algo == "count" || s.algo == "count_if")
-    return Text(scanText(s, "long pork_fn = 0; for (; pork_fs < pork_fe && pork_fs < " + bound() +
-                                "; pork_fs = pork_fs + 1) if " + s.match + " pork_fn = pork_fn + 1; pork_fn;"));
+    return Text(scanText(s, "long pork_fn = 0; for (; pork_fs < pork_fe && pork_fs < " +
+                                (s.size.empty() ? bound() : s.size) + "; pork_fs = pork_fs + 1) if " + s.match +
+                                " pork_fn = pork_fn + 1; pork_fn;"));
   std::string first = scanFirst(s, s.algo == "all_of" ? "(!" + s.match + ")" : s.match);
   std::string end = "pork_fe" + std::to_string(loops_);  // samma nummer som scanText gav
   // first slutar med `pork_fsK; })`: jämför i stället med slutet.
@@ -2056,8 +2090,7 @@ std::optional<Text> Translator::iteratorCall(const CallExpr& c) {
       return Text("(void)" + (*r)->index);
     }
     if (auto r = transformReduceCall(c)) return *r;
-    if (a0 == 0)
-      if (auto r = algoCall(c)) return *r;
+    if (auto r = algoCall(c)) return *r;
   }
   // SLV-95: std::copy, std::ranges::copy and the algorithms of algoCall
   // over the whole of a std::span or into one.

@@ -890,6 +890,33 @@ Reason Checker::callWith(const CallParts& c, bool effectHere) {
   if (auto r = moveOrder(c)) return r;
   std::vector<Use> captured;
   if (auto r = lambdaArguments(c, captured)) return r;
+  // STN-204: std::fill and std::count with an execution policy reach the
+  // elements from several threads at once: objects of their own, as for
+  // the algorithms with a function.
+  if (callee.getNumParams() > 0 && executionPolicy(callee.getParamDecl(0)->getType()))
+    if (std::string n = trustName(callee); (n == "std::fill" || n == "std::count") && c.args.size() == 4) {
+      if (auto r = parallelElements(c, 3)) return r;
+      // The comparison or assignment of each element runs in several
+      // threads at once too: only a built-in one, which calls no code of
+      // the program or std (STN-204 (d) is not checked for it). count:
+      // scalar elements and value; fill: a scalar value to scalar elements,
+      // or a trivially copyable value of the element type.
+      QualType it = c.args[1]->getType().getNonReferenceType().getCanonicalType();
+      QualType e;
+      if (it->isPointerType()) e = it->getPointeeType();
+      else if (const CXXRecordDecl* rd = it->getAsCXXRecordDecl(); rd != nullptr && rd->hasDefinition())
+        for (const CXXMethodDecl* m : rd->getDefinition()->methods())
+          if (m->getOverloadedOperator() == OO_Star && m->getNumParams() == 0) e = m->getReturnType().getNonReferenceType();
+      QualType v = c.args[3]->getType().getNonReferenceType().getCanonicalType().getUnqualifiedType();
+      e = e.isNull() ? e : e.getCanonicalType().getUnqualifiedType();
+      bool builtin = !e.isNull() && ((e->isScalarType() && v->isScalarType()) ||
+                                     (n == "std::fill" && e == v && e.isTriviallyCopyableType(callee.getASTContext())));
+      if (!builtin)
+        return "calls " + n + " with an execution policy over elements of type " +
+               (e.isNull() ? std::string("unknown") : types_.typeName(e)) + " and a value of type " +
+               types_.typeName(v) + ": only a built-in " + (n == "std::fill" ? "assignment" : "comparison") +
+               " runs in several threads at once (STN-204)";
+    }
   std::vector<Use> uses = usesOf(c);
   // std::cout, std::cerr and std::clog handed to a std::ostream&
   // parameter of the program's own are no place in the program's data

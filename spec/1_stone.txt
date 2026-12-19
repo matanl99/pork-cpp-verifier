@@ -3932,8 +3932,8 @@ the vector is destroyed before it, so the vector lends no task such a local
 task`).
 
 STN-204  Parallel algorithms  [allows]
-A call of std::for_each, std::for_each_n or std::transform (one input range
-or two) whose first argument is a standard execution policy (seq, par,
+A call of std::for_each, std::for_each_n, std::transform (one input range
+or two) or std::count_if whose first argument is a standard execution policy (seq, par,
 par_unseq, unseq) may call its function from several threads at once, and
 interleave the calls in one thread ([algorithms.parallel.exec]); a data race
 between two calls is undefined behaviour. Such a call shall be allowed when
@@ -3971,8 +3971,20 @@ parameter shape). An exception that leaves the function calls
 std::terminate ([algorithms.parallel.exceptions]); the verdict names the
 throw as without the policy. Silver proves these calls as the ones
 without the policy (SLV-157).
+std::fill(policy, first, last, value) and std::count(policy, first, last,
+value) take no function, but assign or compare every element in several
+threads at once: they shall be allowed when the range follows (c) and the
+assignment or comparison is a built-in one, which calls no code: for
+std::count scalar elements and a scalar value, for std::fill a scalar value
+to scalar elements or a trivially copyable value of the element type
+(`calls std::count with an execution policy over elements of type P and a
+value of type P: only a built-in comparison runs in several threads at
+once`). The value is read by every call and written by none; a value that
+is an element of the range std::fill writes is rejected as without the
+policy (G3). Their roles are lines of their own in summaries/std.txt
+(STN-77).
 std::sort, std::reduce and the other algorithms with a policy stay rejected
-(STN-79).
+(STN-79, STN-77).
 
 STN-205  std::async with disjoint parts of an array  [allows]
 An argument of a std::async call (STN-190 (b)) may be a std::span<T>, T not

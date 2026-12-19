@@ -2459,9 +2459,13 @@ The preconditions are checked: [first, last) is a valid range, and for
 std::for_each_n n >= 0 and [first, first + n) lies in the container
 (`precondition of 'std::for_each_n': [first, last) is a valid range`). A
 call whose result (f, or first + n) is used is not translated.
-With an execution policy first (STN-204), std::for_each, std::for_each_n
-and std::transform (SLV-112) shall be translated as the call without the
-policy. Stone has shown that no call of f writes anything another call
+With an execution policy first (STN-204), std::for_each, std::for_each_n,
+std::transform (SLV-112), std::fill, std::count and std::count_if shall be
+translated as the call without the policy. std::count and std::count_if
+are translated over a std::vector or std::string, and over positions in a
+std::array or an owned array (STN-191) up to its true size (SLV-130); the
+count is the number of elements in [first, last) that compare equal to the
+value or for which the predicate is true. Stone has shown that no call of f writes anything another call
 reads or writes: the program is free of data races, so it behaves as some
 interleaving of the calls ([intro.races]), and any order of calls that
 share nothing written gives the result of the order of the elements. For
