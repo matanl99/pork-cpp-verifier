@@ -359,7 +359,25 @@ pork::OracleMode oracleMode() {
   return flowOracleSelfTestOpt ? pork::OracleMode::selfTest : pork::OracleMode::on;
 }
 
+namespace {
+int run(int argc, const char** argv);
+}
+
+// The report goes to standard output: if it cannot be written (a full disk,
+// a closed pipe), also when that shows only at the flush, the analysis is
+// not reported, which is an error (exit 2), whatever its verdicts.
 int main(int argc, const char** argv) {
+  int rc = run(argc, argv);
+  std::cout.flush();
+  if (!std::cout) {
+    llvm::errs() << "pork: error: cannot write the report to standard output\n";
+    return pork::analysisFailed;
+  }
+  return rc;
+}
+
+namespace {
+int run(int argc, const char** argv) {
   // 🐷 i --version och --help: samma villkor som nivåernas emojier (färg på
   // stdout och inte --verdict=word), läst ur argv före parsern, som skriver
   // dem innan de andra flaggorna har värden.
@@ -918,3 +936,4 @@ int main(int argc, const char** argv) {
   report.finish();  // SLV-89: raden om funktionerna utan svar står sist
   return writeReceiptFile(writeReasons(rc, json), receiptPtr);
 }
+}  // namespace

@@ -5,7 +5,11 @@
 
   - a directory given as --trust or --summaries is an error (exit 2), as a
     missing file is, before any verdict,
+  - a report that cannot be written to standard output (/dev/full) is an
+    error (exit 2) with a message on standard error, also with --silver.
 """
+import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -32,6 +36,14 @@ def main():
                                capture_output=True, text=True)
             check(p.returncode == 2 and what in p.stderr and "add:" not in p.stdout,
                   f"{flag}: exit {p.returncode}: {p.stderr.strip()} | {p.stdout.strip()}")
+        if os.path.exists("/dev/full"):
+            silver = [[]] + ([["--silver"]] if shutil.which("cbmc") else [])
+            for extra in silver:
+                with open("/dev/full", "w") as full:
+                    p = subprocess.run([pork, "--color=never", *extra, str(src), "--", "-std=c++23"],
+                                       stdout=full, stderr=subprocess.PIPE, text=True)
+                check(p.returncode == 2 and "cannot write the report to standard output" in p.stderr,
+                      f"/dev/full {extra}: exit {p.returncode}: {p.stderr.strip()}")
     for f in failures:
         print("FAIL " + f)
     print("io_errors: " + ("FAIL" if failures else "PASS"))
