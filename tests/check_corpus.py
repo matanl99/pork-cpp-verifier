@@ -50,8 +50,15 @@ Argument efter korpuskatalogen läggs till i Silver-fallen, t.ex.
 Silver-fallen.
 
 `--part=plain` kör bara fallen utan --silver, `--part=silver` bara fallen med
-(ctest `corpus` och `corpus_silver`). Silver-fallen körs ett i taget och tar
-nästan all tid; `ctest -LE silver` hoppar över dem när Silver inte är berört.
+(ctest `corpus` och `corpus_silver`). Silver-fallen tar nästan all tid;
+`ctest -LE silver` hoppar över dem när Silver inte är berört.
+
+`--silver-cases=N` (or the environment variable PORK_SILVER_CASES) runs N
+Silver cases at a time, each in its own memory cap; the default is one at a
+time. Each pork run already proves several functions in parallel, about
+three cores on average, so N = 3 suits a machine with 24 cores and 31 GB
+that nothing else uses (tests/full_round.sh picks N). The output keeps the
+corpus order.
 
 Trust-fil: `<fall>.trust` bredvid en fil, eller `trust.txt` i en katalog.
 Sammanfattningar (lånemodellen): `<fall>.summaries` bredvid en fil, eller
@@ -542,13 +549,19 @@ def main():
             part = a.split("=", 1)[1]
             if part not in ("plain", "silver"):
                 sys.exit(f"--part must be plain or silver, not {part}")
-    silver_args = [a for a in silver_args if not a.startswith("--part=")]
+    silver_cases = int(os.environ.get("PORK_SILVER_CASES") or 1)
+    for a in silver_args:
+        if a.startswith("--silver-cases="):
+            silver_cases = int(a.split("=", 1)[1])
+    if silver_cases < 1:
+        sys.exit("--silver-cases must be at least 1")
+    silver_args = [a for a in silver_args if not a.startswith(("--part=", "--silver-cases="))]
     prover = "cbmc"
     for a in silver_args:
         if a.startswith("--silver-prover="):
             prover = a.split("=", 1)[1]
     failed = 0
-    jobs = []  # (case, files, extra); Silver-fall (cbmc/esbmc) körs ett i taget: minnet
+    jobs = []  # (case, files, extra)
     for case in sorted(corpus.iterdir()):
         files = case_files(case)
         if not files:
@@ -568,14 +581,15 @@ def main():
             # specen gäller bevisaren, inte cachen
             extra = extra + ["--no-silver-cache", *silver_args]
         jobs.append((case, files, extra))
-    # Först fallen utan Silver parallellt; Silver-fallen sedan, ett i taget och
-    # först när poolen är klar, så att bevisaren inte delar minnet med den.
+    # Först fallen utan Silver parallellt; Silver-fallen sedan, --silver-cases
+    # åt gången (förvalt ett) och först när poolen är klar, så att bevisaren
+    # inte delar minnet med den.
+    plain = [j for j in jobs if "--silver" not in j[2]]
+    silver = [j for j in jobs if "--silver" in j[2]]
     with ThreadPoolExecutor(max(1, (os.cpu_count() or 2) // 2)) as pool:
-        results = dict(zip((j[0] for j in jobs if "--silver" not in j[2]),
-                           pool.map(lambda j: run_case(pork, *j, prover), [j for j in jobs if "--silver" not in j[2]])))
-    for case, files, extra in jobs:
-        if "--silver" in extra:
-            results[case] = run_case(pork, case, files, extra, prover)
+        results = dict(zip((j[0] for j in plain), pool.map(lambda j: run_case(pork, *j, prover), plain)))
+    with ThreadPoolExecutor(silver_cases) as pool:
+        results.update(zip((j[0] for j in silver), pool.map(lambda j: run_case(pork, *j, prover), silver)))
     for case, _, _ in jobs:
         errors = results[case]
         print(f"{'FAIL' if errors else 'PASS'} {case.name}")
