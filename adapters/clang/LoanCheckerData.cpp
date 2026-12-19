@@ -1611,6 +1611,22 @@ void LoanChecker::futureInit(const VarDecl* vd, const std::vector<const Expr*>& 
   // of an array that Stone checks (STN-205), which are one place here.
   // STN-210: the threads already in a vector read what they borrow while
   // the new one starts; a new thread replaces nothing.
+  // STN-237: two tasks that may reach the object behind the shared owners of
+  // one T, one to write it, run at the same time.
+  if (checking_)
+    for (const PlaceRef& r : refs) {
+      if (r.place.root.kind != Root::shared) continue;
+      for (const auto& [v, ids] : s) {
+        if (!futureLocal(v) || (v == vd && !add)) continue;
+        for (int id : ids)
+          if (const Place& o = loans_[id].place;
+              o.root.kind == Root::shared && (r.exclusive || loans_[id].exclusive) &&
+              (o.root.type == nullptr || r.place.root.type == nullptr || o.root.type == r.place.root.type))
+            return fail(at, name(vd) + " gives its task '" + text(r.place) + "'" +
+                                (r.exclusive ? ", which it may write," : "") + " while the task of " + name(v) +
+                                " may " + (loans_[id].exclusive ? "write" : "read") + " it (STN-237)");
+      }
+    }
   taskStarts(args, add ? nullptr : vd, at, s);
   if (error_) return;
   std::set<int> fresh = bind(refs);

@@ -1331,7 +1331,8 @@ void LoanChecker::change(const Place& p, const Stmt* at, const State& s, bool ke
       for (int id : st->second)
         if (mayOverlap(p, loans_[id].place))
           return fail(at, "changes '" + text(p) + "' while the task of " + name(v) + " may read '" +
-                              text(loans_[id].place) + "' (STN-192)");
+                              text(loans_[id].place) + "' (" +
+                              (loans_[id].place.root.kind == Root::shared ? "STN-237" : "STN-192") + ")");
     for (int id : st->second)
       if (mayInvalidate(p, loans_[id].place) && !deadSlot(v, id, at, s, live) &&
           !(keepsPointees && loans_[id].place.root == p.root && belowElement(p, loans_[id].place)))

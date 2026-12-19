@@ -271,6 +271,11 @@ class LoanChecker {
   // STN-192: a local std::future that holds loans of its task.
   std::vector<std::vector<PlaceRef>> taskParameters(const std::vector<const Expr*>& args, const State& s);
   std::vector<PlaceRef> asyncLoans(const std::vector<const Expr*>& args, const State& s);
+  // STN-237: the objects behind the shared owners a task gets (in its
+  // arguments and captures), each the whole shared T (STN-236): to write
+  // when the task's function may write it, to read otherwise.
+  std::vector<PlaceRef> sharedTaskLoans(const std::vector<const Expr*>& args);
+  static void sharedTypesIn(QualType t, std::set<const Type*>& out, std::set<const Type*>& seen);
   void futureWrites(const Expr& d, const State& s);
   std::set<const VarDecl*> refFutures_;  // STN-208: futures whose task got a std::ref
   std::set<const VarDecl*> lambdaFutures_;  // STN-209: futures whose task captures by reference

@@ -8,6 +8,8 @@
 #include <memory>
 #include <vector>
 
+#include <pork/annotations.hpp>
+
 struct Data {
   std::vector<int> v;
   int n = 0;
@@ -163,7 +165,7 @@ void touch(std::shared_ptr<Data> q) { q->n = 2; }
 
 // A lambda that changes the object through a call.
 // rules: STN-236
-// expect: not-stone: loans: lambda at line 168: changes '(the object behind a std::shared_ptr<Data>).n' in a lambda
+// expect: not-stone: loans: lambda at line 170: changes '(the object behind a std::shared_ptr<Data>).n' in a lambda
 int in_lambda(std::shared_ptr<Data> p) {
   auto f = [](std::shared_ptr<Data> q) { touch(q); };
   f(p);
@@ -174,11 +176,22 @@ int in_lambda(std::shared_ptr<Data> p) {
 // expect: stone: assuming
 int read_task(std::shared_ptr<const Data> p) { return p->n; }
 
-// Data is written through shared ownership above, so no other thread may
-// get an owner of it.
-// rules: STN-236, STN-190
-// expect: not-stone: hands a std::shared_ptr of Data to another thread while
+// A task gets the object as a loan until it is waited for (STN-237).
+// rules: STN-236, STN-237, STN-190
+// expect: stone: assuming
 int to_task(std::shared_ptr<Data> p) {
   auto f = std::async(read_task, p);
   return f.get();
 }
+
+// Data is written through shared ownership above, so no queue port may
+// carry an owner of it: its other side is never waited for.
+class PORK_QUEUE Outbox {
+ public:
+  virtual ~Outbox() = default;
+  virtual void post(std::shared_ptr<const Data> d) = 0;
+};
+
+// rules: STN-236, STN-207
+// expect: not-stone: hands a std::shared_ptr of Data to another thread while
+void to_queue(Outbox& out, std::shared_ptr<const Data> d) { out.post(d); }

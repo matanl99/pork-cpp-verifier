@@ -1060,6 +1060,77 @@ std::set<const Expr*> LoanChecker::copiedIntoMadeObject(const CallExpr* c, const
 std::vector<PlaceRef> LoanChecker::asyncLoans(const std::vector<const Expr*>& args, const State& s) {
   std::vector<PlaceRef> out;
   for (const std::vector<PlaceRef>& p : taskParameters(args, s)) out.insert(out.end(), p.begin(), p.end());
+  for (PlaceRef& r : sharedTaskLoans(args)) out.push_back(std::move(r));  // STN-237
+  return out;
+}
+
+// STN-237: the T of every shared owner in a value of type t: its fields
+// (also references, which a lambda's capture by reference is), bases,
+// template arguments and array elements, and inside each T again.
+void LoanChecker::sharedTypesIn(QualType t, std::set<const Type*>& out, std::set<const Type*>& seen) {
+  if (t.isNull()) return;
+  t = t.getNonReferenceType().getCanonicalType().getUnqualifiedType();
+  if (const auto* a = dyn_cast<ArrayType>(t.getTypePtr())) return sharedTypesIn(a->getElementType(), out, seen);
+  if (!seen.insert(t.getTypePtr()).second) return;
+  const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+  if (rd == nullptr || !rd->hasDefinition()) return;
+  rd = rd->getDefinition();
+  if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd)) {
+    const CXXRecordDecl* p = patternOf(rd);
+    bool owner = (p->getName() == "shared_ptr" || p->getName() == "__shared_ptr" || p->getName() == "weak_ptr" ||
+                  p->getName() == "__weak_ptr") &&
+                 inStd(*p);
+    for (const TemplateArgument& a : spec->getTemplateArgs().asArray()) {
+      if (a.getKind() == TemplateArgument::Type) {
+        if (owner && &a == &spec->getTemplateArgs()[0])
+          out.insert(a.getAsType().getCanonicalType().getUnqualifiedType().getTypePtr());
+        sharedTypesIn(a.getAsType(), out, seen);
+      } else if (a.getKind() == TemplateArgument::Pack) {
+        for (const TemplateArgument& q : a.pack_elements())
+          if (q.getKind() == TemplateArgument::Type) sharedTypesIn(q.getAsType(), out, seen);
+      }
+    }
+    if (inStd(*rd)) return;
+  }
+  for (const CXXBaseSpecifier& b : rd->bases()) sharedTypesIn(b.getType(), out, seen);
+  for (const FieldDecl* f : rd->fields()) sharedTypesIn(f->getType(), out, seen);
+}
+
+std::vector<PlaceRef> LoanChecker::sharedTaskLoans(const std::vector<const Expr*>& args) {
+  std::set<const Type*> types, seen;
+  const FunctionDecl* task = nullptr;
+  bool known = false;
+  for (const Expr* a : args) {
+    if (a == nullptr) continue;
+    const Expr* e = a->IgnoreImplicit();
+    if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(e)) e = m->getSubExpr()->IgnoreImplicit();
+    if (!known) {
+      if (const auto* le = dyn_cast<LambdaExpr>(e)) {
+        task = le->getCallOperator();
+        known = true;
+      } else if (const auto* dr = dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts())) {
+        if (const auto* f = dyn_cast<FunctionDecl>(dr->getDecl())) {
+          task = f->getDefinition() != nullptr ? f->getDefinition() : f;
+          known = true;
+          continue;
+        }
+      }
+    }
+    sharedTypesIn(a->getType(), types, seen);
+  }
+  std::vector<PlaceRef> out;
+  if (types.empty()) return out;
+  const Summary* sum = task != nullptr ? ownSummary(task) : nullptr;
+  for (const Type* t : types) {
+    bool writes = sum == nullptr || !sum->known;
+    if (!writes)
+      for (const Place& w : sum->sharedWrites)
+        if (w.root.type == nullptr || w.root.type == t) writes = true;
+    Place p;
+    p.root.kind = Root::shared;
+    p.root.type = t;
+    out.push_back(PlaceRef{p, writes, -1});
+  }
   return out;
 }
 
@@ -1191,15 +1262,30 @@ void LoanChecker::futureWrites(const Expr& d, const State& s) {
   std::vector<PlaceRef> used = var != nullptr ? places(&d, s) : values(&d, s);
   if (auto held = var != nullptr ? s.find(var) : s.end(); held != s.end())
     for (int id : held->second) used.push_back(PlaceRef{loans_[id].place});
+  // STN-237: an owner of a T whose object a task may write is not used
+  // until the task is waited for: what it reaches is that object, and a
+  // call it goes to may read it.
+  std::set<const Type*> ownedTypes;
+  if (var != nullptr || isa<CXXThisExpr>(d)) {
+    std::set<const Type*> seenTypes;
+    QualType vt = var != nullptr ? var->getType() : cast<CXXThisExpr>(d).getType()->getPointeeType();
+    sharedTypesIn(vt, ownedTypes, seenTypes);
+  }
   for (const auto& [v, ids] : s) {
     if (!futureLocal(v)) continue;
     for (int id : ids) {
       if (!loans_[id].exclusive) continue;
+      if (const Place& lp = loans_[id].place; lp.root.kind == Root::shared && !ownedTypes.empty() &&
+                                              (lp.root.type == nullptr || ownedTypes.contains(lp.root.type)))
+        return fail(&d, "uses '" + (var != nullptr ? var->getNameAsString() : std::string("*this")) +
+                            "', which holds a std::shared_ptr to what the task of " + name(v) + " may write ('" +
+                            text(lp) + "') (STN-237)");
       for (const PlaceRef& u : used)
         if (u.place.root == loans_[id].place.root || mayOverlap(u.place, loans_[id].place))
           return fail(&d, "uses '" + text(u.place) + "' while the task of " + name(v) + " may write '" +
                               text(loans_[id].place) + "' (" +
-                              (threadVector(v)                                          ? "STN-210"
+                              (loans_[id].place.root.kind == Root::shared               ? "STN-237"
+                               : threadVector(v)                                          ? "STN-210"
                                : v->getType()->getAsCXXRecordDecl()->getName() == "jthread" ? "STN-206"
                                : refFutures_.contains(v)                               ? "STN-208"
                                : lambdaFutures_.contains(v)                            ? "STN-209"

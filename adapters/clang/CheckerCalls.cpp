@@ -664,6 +664,17 @@ Reason Checker::asyncCall(const Expr& call, const std::vector<const Expr*>& args
     if (refCaptures && !waited())
       return via + " with a lambda that captures by reference, which lends the task what it captures: only a "
              "local std::future initialized by the call, or get() or wait() on the call, may hold the task (STN-209)";
+    // STN-237: a capture that holds a shared owner lends the task the object
+    // behind it until it is waited for.
+    for (const FieldDecl* fd : cls->fields()) {
+      std::set<std::string> owned;
+      std::set<const Type*> seenShared;
+      sharedTargets(fd->getType(), owned, seenShared);
+      if (!owned.empty() && !waited() && !(!jthread && heldByFutureVector(cast<CallExpr>(call))))
+        return via + " with a lambda that captures a std::shared_ptr of " + *owned.begin() +
+               ", which lends the task the object behind it: only a local std::future initialized by the call, a "
+               "local vector of futures, or get() or wait() on the call, may hold the task (STN-237)";
+    }
     std::string shown = "'lambda at line " +
                         std::to_string(cls->getASTContext().getSourceManager().getPresumedLineNumber(cls->getLocation())) + "'";
     who = shown;
@@ -805,6 +816,17 @@ Reason Checker::asyncCall(const Expr& call, const std::vector<const Expr*>& args
     if (types_.borrows(at))
       return via + " with the argument " + sourceOf(a) + " of type " + types_.typeName(at) +
              ", which borrows: the task would share what it borrows (STN-190)";
+    // STN-237: a shared owner lends the task the object behind it until it
+    // is waited for.
+    {
+      std::set<std::string> owned;
+      std::set<const Type*> seenShared;
+      sharedTargets(at, owned, seenShared);
+      if (!owned.empty() && !waited() && !(!jthread && heldByFutureVector(cast<CallExpr>(call))))
+        return via + " with the argument " + sourceOf(a) + ", which holds a std::shared_ptr of " + *owned.begin() +
+               " and lends the task the object behind it: only a local std::future initialized by the call, a local "
+               "vector of futures, or get() or wait() on the call, may hold the task (STN-237)";
+    }
     copied.push_back(at);
   }
   // The result is moved into the shared state in the task's thread.
@@ -897,12 +919,8 @@ Reason Checker::asyncCall(const Expr& call, const std::vector<const Expr*>& args
     for (const CXXBaseSpecifier& b : rd->bases()) special(b.getType(), depth + 1);
   };
   for (QualType ty : copied) special(ty, 0);
-  // STN-236: the shared owners the task gets (arguments, captures,
-  // parameters): their T shall not be written through shared ownership.
-  if (effects_ != nullptr) {
-    std::set<const Type*> seenShared;
-    for (QualType ty : copied) sharedTargets(ty, effects_->sharedSent, seenShared);
-  }
+  // STN-237: the shared owners the task gets are lent to it by the loan
+  // model until it is waited for (not the whole program's rule, STN-236 (g)).
   return bad;
 }
 

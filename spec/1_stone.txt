@@ -5287,13 +5287,45 @@ shared T:
     behind a std::shared_ptr<Data>).n' in a lambda: only a function writes
     through shared ownership`): the lambda may run where its caller holds
     loans into it (an algorithm's element).
-(g) The shared T is one place within one thread. A function that hands a
-    shared owner of T to another thread (an argument, a capture or a
-    parameter of a std::async task or a std::jthread, STN-190 and STN-206;
-    a message of a queue port, STN-207, also as std::shared_ptr<const T>,
-    anywhere in its type) is not Stone when any function of the analysed
-    program writes T through shared ownership (`hands a std::shared_ptr of
-    Data to another thread while 'bump' (lib.cpp:6) writes Data through
-    shared ownership: the other thread may read it meanwhile`).
+(g) The shared T is one place within one thread. A task or thread that
+    Stone code starts gets it as a loan until it is waited for (STN-237).
+    A function that hands a shared owner of T to a queue port (STN-207, a
+    message also as std::shared_ptr<const T>, anywhere in its type), whose
+    other side runs until no one knows when, is not Stone when any function
+    of the analysed program writes T through shared ownership (`hands a
+    std::shared_ptr of Data to another thread while 'bump' (lib.cpp:6)
+    writes Data through shared ownership: the other thread may read it
+    meanwhile`).
 The writes STN-88 allows are those through a std::shared_ptr<T> that is not
 const, with T not const and holding no owner.
+
+STN-237  Shared owners for tasks and threads  [allows]
+A std::async task or a std::jthread (STN-190, STN-206, STN-210) whose
+arguments or lambda captures hold a shared owner of T, anywhere in their
+type (also a capture by reference of a variable that holds one), reaches
+the shared T (STN-236) from another thread. The loan model shall lend it to
+the task as a loan of the whole shared T, from the start to the wait (the
+lifetime of the loans of STN-192 and STN-206):
+(a) to write when the task's function may write the shared T: its summary
+    says so, or it has none; else to read. A lambda's body writes no shared
+    T (STN-236 (f)), so a lambda's task reads it;
+(b) while a task may read the shared T, the function shall not change it
+    (`changes 'q[*].age' while the task of 'f' may read '(the object behind
+    a std::shared_ptr<Person>)'`), also through a call that writes it;
+(c) while a task may write the shared T, the function shall not use what
+    may be in it, nor any variable or *this that holds a shared owner of T,
+    which it could reach the object through, also by a call (`uses 'q',
+    which holds a std::shared_ptr to what the task of 'f' may write`); a
+    loan into the object from before the start ends there as for any task
+    that writes;
+(d) two tasks that may reach the shared T at the same time, one to write,
+    are rejected (`'g' gives its task '(the object behind a
+    std::shared_ptr<Person>)', which it may write, while the task of 'f'
+    may write it`); two that read are allowed;
+(e) the task is held as for a loan of STN-192: only a local std::future
+    initialized by the call, a local vector of futures (STN-210), get() or
+    wait() on the call, or a local std::jthread; a returned future would let
+    the task outlive its loans (`calls std::async with the argument p, which
+    holds a std::shared_ptr of Person and lends the task the object behind
+    it: only a local std::future ...`).
+After the wait the function uses the shared T as before.
