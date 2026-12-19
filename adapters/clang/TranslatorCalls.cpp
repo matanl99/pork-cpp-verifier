@@ -742,8 +742,25 @@ Text Translator::call(const CallExpr& c) {
     if (tupleSpec(md->getParent()) != nullptr) return tupleCall(c, *md, object, first);
     if (uniqueSpec(ctx_.getCanonicalTagType(md->getParent())) != nullptr) return uniqueCall(c, *md, object, first);
     if (indirectSpec(ctx_.getCanonicalTagType(md->getParent())) != nullptr) return indirectCall(c, *md, object, first);
-    if (const auto* spec = assocSpec(ctx_.getCanonicalTagType(md->getParent())))
-      return assocCall(c, *md, object, first, *spec);
+    if (const auto* spec = assocSpec(ctx_.getCanonicalTagType(md->getParent()))) {
+      TRY(r, assocCall(c, *md, object, first, *spec));
+      // SLV-182: a change of a followed unordered container makes its
+      // bucket count any value again (rehash and reserve set it themselves).
+      std::string m = memberName(*md);
+      if (const VarDecl* state = bucketStateOf(object);
+          state != nullptr && !md->isConst() && m != "rehash" && m != "reserve") {
+        TRY(o, objectExpr(object));
+        std::string bc = varName(*state) + "__bc";
+        std::string havoc = bc + " = " + nondet("unsigned long") + "; __CPROVER_assume(" + bc + " >= " +
+                            bucketLeast(o) + ");";
+        if (md->getReturnType()->isVoidType()) return "({ " + r + "; " + havoc + " })";
+        std::string v = "pork_br" + std::to_string(++loops_);
+        if (md->getReturnType()->isReferenceType())
+          return "(*({ __typeof__(" + r + ")* " + v + " = &(" + r + "); " + havoc + " " + v + "; }))";
+        return "({ __typeof__(" + r + ") " + v + " = " + r + "; " + havoc + " " + v + "; })";
+      }
+      return r;
+    }
     if (const auto* conv = dyn_cast<CXXConversionDecl>(md);
         conv != nullptr && stringSpec(md->getParent()) != nullptr && viewSpec(conv->getConversionType()) != nullptr)
       return viewFromString(conv->getConversionType(), object);

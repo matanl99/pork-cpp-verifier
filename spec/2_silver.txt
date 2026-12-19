@@ -2984,3 +2984,20 @@ on a local reverse iterator; == and != compare the bases of two into the
 same container. A local reverse iterator is initialized from rbegin(),
 rend() or another. Any other use of a reverse iterator (an algorithm,
 base(), +=, a parameter, std::rbegin) is not translated yet.
+
+SLV-182  The bucket interface of unordered containers  [allows]
+bucket_count(), bucket(k), load_factor(), bucket_size(n),
+max_bucket_count(), max_load_factor(), rehash(n) and reserve(n) of the
+unordered containers shall be translated without a hash function or a
+growth policy ([unord.req.general]): the bucket count is any value, at
+least 1 when the container has elements; after rehash(n) or reserve(n) it
+is at least n. bucket(k) has the precondition bucket_count() > 0 and gives
+a value below it, bucket_size(n) the precondition n < bucket_count() and a
+value at most size(), load_factor() is size() / bucket_count() (0 with no
+buckets), max_bucket_count() is at least bucket_count() and
+max_load_factor() is positive. A local container used only as the object
+of member calls or read as a const value, outside lambdas, keeps its
+bucket count in a variable that every non-const member call makes any such
+value again; any other container gives a new value at every read. A
+property of a particular hash or growth policy (`bucket_count()` unchanged
+by an insert) is not proved.

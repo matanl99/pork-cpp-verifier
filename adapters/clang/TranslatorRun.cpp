@@ -4,6 +4,7 @@
 #include "Lookup.hpp"
 #include "MainArgs.hpp"
 
+#include <functional>
 #include <string_view>
 
 using namespace clang;
@@ -1589,6 +1590,55 @@ Text Translator::assocCall(const CallExpr& c, const CXXMethodDecl& md, const Exp
   if (member == "size" && args.empty()) return "(" + o + ").size";
   if (member == "empty" && args.empty()) return "((" + o + ").size == 0)";
   if (member == "swap" && args.size() == 1) return swapPaths(object, args[0], n + "::swap");  // SLV-177
+  // SLV-182, [unord.req.general]: the bucket interface without a hash
+  // function or growth policy. The bucket count is any value, at least 1
+  // when there are elements (each lies in a bucket); after rehash(n) or
+  // reserve(n) at least n. A followed local keeps it in a variable that a
+  // change makes any such value again; otherwise every read is a new one.
+  if (!assocOrdered(spec) && (member == "bucket_count" || member == "bucket" || member == "load_factor" ||
+                              member == "bucket_size" || member == "max_bucket_count" ||
+                              member == "max_load_factor" || member == "rehash" || member == "reserve")) {
+    const VarDecl* state = bucketStateOf(object);
+    std::string bc = state != nullptr ? varName(*state) + "__bc" : "pork_bc" + std::to_string(++loops_);
+    std::string fresh = state != nullptr ? std::string()
+                                         : "unsigned long " + bc + " = " + nondet("unsigned long") +
+                                               "; __CPROVER_assume(" + bc + " >= " + bucketLeast(o) + "); ";
+    if (member == "bucket_count" && args.empty()) return "({ " + fresh + bc + "; })";
+    if (member == "bucket" && args.size() == 1) {
+      TRY(x, assocArg(args[0], k));
+      std::string r = "pork_bk" + std::to_string(++loops_);
+      return "({ " + fresh + "(void)(" + x + "); " +
+             check(bc + " > 0", "precondition of '" + n + "::bucket': bucket_count() > 0") + "; unsigned long " + r +
+             " = " + nondet("unsigned long") + "; __CPROVER_assume(" + r + " < " + bc + "); " + r + "; })";
+    }
+    if (member == "load_factor" && args.empty())
+      return "({ " + fresh + "(" + bc + " == 0 ? 0.0f : (float)(" + o + ").size / (float)" + bc + "); })";
+    if (member == "bucket_size" && args.size() == 1) {
+      TRY(i, expr(args[0]));
+      std::string r = "pork_bs" + std::to_string(++loops_);
+      return "({ " + fresh + check("(unsigned long)(" + i + ") < " + bc,
+                                   "precondition of '" + n + "::bucket_size': n < bucket_count()") +
+             "; unsigned long " + r + " = " + nondet("unsigned long") + "; __CPROVER_assume(" + r + " <= (" + o +
+             ").size); " + r + "; })";
+    }
+    if (member == "max_bucket_count" && args.empty()) {
+      std::string r = "pork_mb" + std::to_string(++loops_);
+      return "({ " + fresh + "unsigned long " + r + " = " + nondet("unsigned long") + "; __CPROVER_assume(" + r +
+             " >= " + bc + "); " + r + "; })";
+    }
+    if (member == "max_load_factor" && args.empty()) {
+      std::string r = "pork_ml" + std::to_string(++loops_);
+      return "({ float " + r + " = " + nondet("float") + "; __CPROVER_assume(" + r + " > 0.0f); " + r + "; })";
+    }
+    if ((member == "rehash" || member == "reserve") && args.size() == 1) {
+      TRY(m, expr(args[0]));
+      if (state == nullptr) return "((void)(" + m + "))";
+      std::string r = "pork_rh" + std::to_string(++loops_);
+      return "({ unsigned long " + r + " = (unsigned long)(" + m + "); " + bc + " = " + nondet("unsigned long") +
+             "; __CPROVER_assume(" + bc + " >= " + r + " && " + bc + " >= " + bucketLeast(o) + "); (void)0; })";
+    }
+    return fail(n + "::" + member + " with these arguments (not translated yet)");
+  }
   if ((member == "contains" || member == "count") && args.size() == 1) {
     TRY(x, assocArg(args[0], k));
     if (member == "count" && assocMulti(spec)) return h + "__count(" + o + ", " + x + ")";
@@ -1755,6 +1805,101 @@ void Translator::nameParameterSizes(const std::vector<std::pair<std::string, std
     for (const std::string& n : ps) list += (list.empty() ? "" : " and ") + n;
     out_.assumptions.insert(a + " for " + list);
   }
+}
+
+
+// SLV-182: the least bucket count of the unordered container o: 1 when it
+// has elements, otherwise 0.
+std::string Translator::bucketLeast(const std::string& o) const {
+  return "(unsigned long)((" + o + ").size > 0)";
+}
+
+// SLV-182: is vd a local unordered container whose bucket count is a
+// variable? Every use is the object of a member call (a non-const one makes
+// the count any value again) or a read as a const value (a copy, a const
+// reference parameter), outside any lambda.
+bool Translator::bucketState(const VarDecl& vd) {
+  if (auto it = bucketStates_.find(&vd); it != bucketStates_.end()) return it->second;
+  bool& ok = bucketStates_[&vd];
+  ok = false;
+  const auto* spec = assocSpec(vd.getType());
+  if (spec == nullptr || assocOrdered(*spec)) return false;
+  if (!vd.hasLocalStorage() || isa<ParmVarDecl>(vd) || vd.getType()->isReferenceType() || fd_.getBody() == nullptr)
+    return false;
+  bool good = true, any = false;
+  auto constRead = [&](const Stmt* use) {
+    const Stmt* at = use;
+    for (;;) {
+      auto ps = ctx_.getParents(*at);
+      if (ps.size() != 1) return false;
+      const Stmt* p = ps[0].get<Stmt>();
+      if (p == nullptr) {
+        const auto* v = ps[0].get<VarDecl>();
+        if (v == nullptr) return false;
+        QualType t = v->getType();
+        return !t->isReferenceType() || t.getNonReferenceType().isConstQualified();
+      }
+      if (const auto* ic = dyn_cast<ImplicitCastExpr>(p);
+          ic != nullptr && ic->getCastKind() == CK_NoOp && ic->getType().isConstQualified()) {
+        at = p;
+        continue;
+      }
+      if (isa<ParenExpr>(p)) {
+        at = p;
+        continue;
+      }
+      if (const auto* ce = dyn_cast<CXXConstructExpr>(p))
+        return ce->getConstructor() != nullptr && ce->getConstructor()->isCopyConstructor();
+      if (const auto* call = dyn_cast<CallExpr>(p)) {
+        const FunctionDecl* f = call->getDirectCallee();
+        if (f == nullptr) return false;
+        unsigned shift = isa<CXXOperatorCallExpr>(call) && isa<CXXMethodDecl>(f) ? 1 : 0;
+        for (unsigned i = 0; i < call->getNumArgs(); ++i)
+          if (call->getArg(i) == at) {
+            if (i < shift || i - shift >= f->getNumParams()) return false;
+            QualType pt = f->getParamDecl(i - shift)->getType();
+            return !pt->isReferenceType() || pt.getNonReferenceType().isConstQualified();
+          }
+        return false;
+      }
+      return false;
+    }
+  };
+  std::function<void(const Stmt*, bool)> scan = [&](const Stmt* s, bool inLambda) {
+    if (s == nullptr || !good) return;
+    if (const auto* dr = dyn_cast<DeclRefExpr>(s); dr != nullptr && dr->getDecl() == &vd) {
+      any = true;
+      if (inLambda) {
+        good = false;
+        return;
+      }
+      const Stmt* child = nullptr;
+      const Stmt* p = streamUseParent(dr, &child);
+      if (const auto* mc = dyn_cast_or_null<CXXMemberCallExpr>(p); mc != nullptr && mc->getMethodDecl() != nullptr)
+        return;
+      if (const auto* oc = dyn_cast_or_null<CXXOperatorCallExpr>(p);
+          oc != nullptr && isa_and_nonnull<CXXMethodDecl>(oc->getDirectCallee()) && oc->getNumArgs() >= 1 &&
+          oc->getArg(0)->IgnoreParenImpCasts() == dr)
+        return;
+      if (!constRead(dr)) good = false;
+      return;
+    }
+    bool lambda = isa<LambdaExpr>(s);
+    for (const Stmt* c : s->children()) scan(c, inLambda || lambda);
+  };
+  scan(fd_.getBody(), false);
+  ok = good && any;
+  return ok;
+}
+
+// The unordered container whose bucket count a member call on object reads
+// or changes.
+const VarDecl* Translator::bucketStateOf(const Expr* object) {
+  const auto* dr = object != nullptr ? dyn_cast<DeclRefExpr>(object->IgnoreParenImpCasts()) : nullptr;
+  if (dr == nullptr) return nullptr;
+  const auto* vd = dyn_cast<VarDecl>(dr->getDecl());
+  if (vd == nullptr || !bucketState(*vd)) return nullptr;
+  return vd;
 }
 
 }  // namespace pork::ctranslate

@@ -944,6 +944,17 @@ Text Translator::local(const VarDecl& vd) {
     if (!d) return d;
     return *d + "unsigned long " + name + "__capf = 0ul;\n";
   }
+  // SLV-182: a local unordered container whose bucket count is followed
+  // has a second variable, that count.
+  if (!bucketStateDecl_.contains(&vd) && bucketState(vd)) {
+    bucketStateDecl_.insert(&vd);
+    Text d = local(vd);
+    bucketStateDecl_.erase(&vd);
+    if (!d) return d;
+    std::string b = name + "__bc";
+    return *d + "unsigned long " + b + " = " + nondet("unsigned long") + ";\n__CPROVER_assume(" + b + " >= " +
+           bucketLeast(name) + ");\n";
+  }
   if (std::string k = localStreamType(vd.getType()); !k.empty()) {
     bool output = k == "std::ofstream" || k == "std::ostringstream";
     if (!output && k != "std::ifstream" && k != "std::istringstream")

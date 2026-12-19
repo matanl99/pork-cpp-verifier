@@ -1128,6 +1128,13 @@ class Translator {
   std::set<const VarDecl*> capacityFloorDecl_;
   bool capacityFloor(const VarDecl& vd);
   const VarDecl* capacityFloorOf(const Expr* object);
+  // SLV-182: local unordered containers whose bucket count is a variable,
+  // and those whose declaration is being written.
+  std::map<const VarDecl*, bool> bucketStates_;
+  std::set<const VarDecl*> bucketStateDecl_;
+  bool bucketState(const VarDecl& vd);
+  const VarDecl* bucketStateOf(const Expr* object);
+  std::string bucketLeast(const std::string& o) const;
   QualType knownStreamString(const VarDecl& vd);
   bool knownStream(const VarDecl& vd);
   const Stmt* streamUseParent(const Stmt* e, const Stmt** child);
