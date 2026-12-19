@@ -12,6 +12,7 @@
 // visar "total" (eller "Totals::total" om två fält annars ser lika ut).
 
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -163,6 +164,11 @@ struct FlowSummary {
   // BRZ-2: the function may throw (a throw, or a call of a function of the
   // program that may): the outputs' flow includes those exits.
   bool mayThrow = false;
+  // BRZ-2: the inputs that decide whether it throws (what led to each throw
+  // and to each call that may throw, with that call's own), when known. A
+  // write of the caller after the call depends on these, translated to its
+  // arguments; without them (a receipt) on all the arguments.
+  std::optional<std::set<std::string>> throwDeps;
   // BRZ-7: satser och villkor vars värde inte når någon utdata. Räknas efter
   // fixpunkten (inte en del av den).
   std::vector<FlowNote> noEffect;

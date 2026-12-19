@@ -104,6 +104,7 @@ class Analysis {
       Deps ret;
       out.assign(n, State{});
       throwStates_.clear();
+      throwDecides_.clear();
       std::deque<unsigned> work{g_.entry};
       std::vector<State> in(n);
       in[g_.entry].reached = true;
@@ -155,6 +156,18 @@ class Analysis {
           for (const State& t : throwStates_) exits = merge(exits, t);
         FlowSummary s = summary(exits, ret);
         s.mayThrow = throws && !g_.noThrow;
+        if (s.mayThrow) {
+          // what decides each throw: the conditions that lead to it and the
+          // calls before it that may throw, and each call that may throw
+          Deps decides;
+          for (const Deps& d : throwDecides_) decides.insert(d);
+          for (unsigned b = 0; b < n; ++b)
+            if (out[b].reached && b != g_.exit && g_.blocks[b].succs.empty()) {
+              decides.insert(ctl[b]);
+              decides.insert(out[b].passed);
+            }
+          s.throwDeps = std::move(decides.names);
+        }
         // Ett kast: ett block som nås men inte leder någonstans (inte utgången).
         for (unsigned b = 0; b < n; ++b)
           if (out[b].reached && b != g_.exit && g_.blocks[b].succs.empty()) {
@@ -360,11 +373,25 @@ class Analysis {
         case FlowStmt::Kind::call:
           if (mayThrow(st.call)) {
             Deps decides = ctl;
-            for (const FlowValues& a : st.call.args) decides.insert(resolve(s, a));
-            for (const std::string& r : st.call.refs)
-              if (!r.empty()) decides.insert(read(s, r));
+            const FlowSummary& callee = callees_.at(st.call.usr);
+            if (callee.throwDeps && callee.params.size() == st.call.args.size()) {
+              // what decides that the callee throws, in the caller's terms
+              for (const std::string& q : *callee.throwDeps) {
+                std::string root = rootOf(q);
+                auto pos = std::find(callee.params.begin(), callee.params.end(), root);
+                if (pos == callee.params.end()) continue;
+                decides.insert(argRead(s, st.call, static_cast<std::size_t>(pos - callee.params.begin()), q.substr(root.size())));
+              }
+            } else {
+              for (const FlowValues& a : st.call.args) decides.insert(resolve(s, a));
+              for (const std::string& r : st.call.refs)
+                if (!r.empty()) decides.insert(read(s, r));
+            }
+            Deps thrown = decides;
+            thrown.insert(s.passed);
             call(s, st.call, ctl);
             throwStates_.push_back(s);
+            throwDecides_.push_back(std::move(thrown));
             s.passed.insert(decides);
           } else {
             call(s, st.call, ctl);
@@ -380,28 +407,32 @@ class Analysis {
     return it != callees_.end() && it->second.known && it->second.mayThrow;
   }
 
+  // Det den anropade läser genom argument i. Genom en skrivbar referens till
+  // ett element (v[i]) beror läsningen också på indexet som valde elementet.
+  Deps argRead(const State& s, const FlowCall& c, std::size_t i, const std::string& sub) const {
+    if (i < c.refs.size() && !c.refs[i].empty()) {
+      Deps d = read(s, c.refs[i] + sub);
+      if (i < c.refIndex.size()) {
+        d.insert(resolve(s, c.refIndex[i]));
+      }
+      return d;
+    }
+    // Ett argument som är en hel plats (objektet i en const-metod,
+    // en värdeparameter) läses del för del: `m.get()` med return <- this.x
+    // läser m.x, inte allt i m.
+    if (i < c.args.size() && !sub.empty() && c.partwise.contains(static_cast<unsigned>(i)) && c.args[i].size() == 1 &&
+        c.args[i][0].kind == FlowValue::Kind::place && c.args[i][0].place.find("[*]") == std::string::npos)
+      return read(s, c.args[i][0].place + sub);
+    return i < c.args.size() ? resolve(s, c.args[i]) : Deps{};
+  }
+
   void call(State& s, const FlowCall& c, const Deps& ctl) {
     const std::string result = "#" + std::to_string(c.id);
     auto it = c.usr.empty() ? callees_.end() : callees_.find(c.usr);
     const FlowSummary* callee = it != callees_.end() && it->second.known ? &it->second : nullptr;
     // Det den anropade läser genom argument i. Genom en skrivbar referens till
     // ett element (v[i]) beror läsningen också på indexet som valde elementet.
-    auto argDeps = [&](std::size_t i, const std::string& sub) {
-      if (i < c.refs.size() && !c.refs[i].empty()) {
-        Deps d = read(s, c.refs[i] + sub);
-        if (i < c.refIndex.size()) {
-          d.insert(resolve(s, c.refIndex[i]));
-        }
-        return d;
-      }
-      // Ett argument som är en hel plats (objektet i en const-metod,
-      // en värdeparameter) läses del för del: `m.get()` med return <- this.x
-      // läser m.x, inte allt i m.
-      if (i < c.args.size() && !sub.empty() && c.partwise.contains(static_cast<unsigned>(i)) && c.args[i].size() == 1 &&
-          c.args[i][0].kind == FlowValue::Kind::place && c.args[i][0].place.find("[*]") == std::string::npos)
-        return read(s, c.args[i][0].place + sub);
-      return i < c.args.size() ? resolve(s, c.args[i]) : Deps{};
-    };
+    auto argDeps = [&](std::size_t i, const std::string& sub) { return argRead(s, c, i, sub); };
     // BRZ-2: ett anrop som når en port kan skriva allt utanför funktionen
     // (implementationen håller referenser dit). Efter anropet beror det på
     // det anropet läser, också porten; det gamla värdet kan finnas kvar.
@@ -638,7 +669,8 @@ class Analysis {
   bool outside_ = false;       // BRZ-7, F4: ett anrop med verkan utanför programmets objekt
   bool port_ = false;          // BRZ-2: ett anrop som når en port finns
   std::vector<FlowNote> noEffect_;
-  std::vector<State> throwStates_;  // the state after each call that may throw
+  std::vector<State> throwStates_;
+  std::vector<Deps> throwDecides_;  // what decided each call in throwStates_ to throw  // the state after each call that may throw
 };
 
 }  // namespace
