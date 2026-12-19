@@ -167,10 +167,10 @@ int read_before(std::istream& in) {
   return n;
 }
 
-// Ett mål utan värde, också i en senare operand (STN-171: en misslyckad
-// läsning lämnar det som det var).
+// A target without a value in a later operand: b is used only where both
+// reads succeeded, which assigned it (STN-171).
 // rules: STN-171
-// expect: not-stone: local variable 'b' is read into before it is assigned (STN-171: a failed read leaves it as it was)
+// expect: stone: assuming input std::istream&, std::num_get
 int target_without_value(std::istream& in) {
   int a = 0;
   int b;

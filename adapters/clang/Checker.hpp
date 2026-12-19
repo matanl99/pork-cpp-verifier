@@ -242,6 +242,9 @@ class Checker {
 
   // In CheckerStatements.cpp: statements, try and throw, constant tables, views, range for, paths and writes,
   // returned references.
+  // STN-171: locals without initializer assigned by a read that succeeded
+  // before every use (inputAssignedLocals).
+  void allowInputAssigned(std::set<const VarDecl*> vars) { inputAssigned_ = std::move(vars); }
   void allowUnassigned(const FunctionDecl& fd, std::set<const VarDecl*> maybe,
                        std::set<const UnaryOperator*> early);
 
@@ -1021,6 +1024,7 @@ class Checker {
 
   // pekare/lambda: under lambdaCall
   std::set<const VarDecl*> unassigned_;
+  std::set<const VarDecl*> inputAssigned_;  // STN-171
   // STN-190: verdicts on local vectors of futures, and the range-for
   // variables that walk one (each element emptied at most once).
   std::map<const VarDecl*, Reason> futureVectors_;

@@ -813,8 +813,16 @@ Reason Checker::inputStatement(const InputExpr& in) {
     if (auto r = written(t)) return r;
     noteWrites(t);
     if (const auto* dr = dyn_cast<DeclRefExpr>(t->IgnoreParenImpCasts()))
-      if (const auto* vd = dyn_cast<VarDecl>(dr->getDecl()); vd != nullptr && unassigned_.contains(vd))
-        return "local variable '" + localName(*vd) + "' is read into before it is assigned (STN-171: a failed read leaves it as it was)";
+      if (const auto* vd = dyn_cast<VarDecl>(dr->getDecl()); vd != nullptr && unassigned_.contains(vd)) {
+        if (!inputAssigned_.contains(vd))
+          return "local variable '" + localName(*vd) +
+                 "' is read into before it is assigned, and used where the read may have failed (STN-171: a "
+                 "failed read leaves it as it was)";
+        // A read that succeeded assigned it: std's std::num_get stores the
+        // value it reads ([facet.num.get.virtuals]); a facet of the
+        // program's in the stream's locale could do otherwise.
+        callees_.emplace("std::num_get", Callee{"std::num_get", "std::num_get", true, ""});
+      }
   }
   if (in.delimiter != nullptr) {
     markRead(in.delimiter);

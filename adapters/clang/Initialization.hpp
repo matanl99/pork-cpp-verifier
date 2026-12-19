@@ -21,6 +21,10 @@ namespace pork::localcheck {
 std::optional<std::set<const clang::VarDecl*>> maybeUnassignedLocals(const clang::FunctionDecl& fd);
 // `&x` of a local before x is assigned on some path (nullopt: no CFG).
 std::optional<std::set<const clang::UnaryOperator*>> addressBeforeAssigned(const clang::FunctionDecl& fd);
+// STN-171: locals without initializer that a formatted input reads into
+// and that are used only where they are assigned on every path, a read that
+// succeeded assigning its targets. nullopt if the CFG could not be built.
+std::optional<std::set<const clang::VarDecl*>> inputAssignedLocals(const clang::FunctionDecl& fd);
 // Does s name the variable v (also in a lambda)?
 bool mentions(const clang::Stmt* s, const clang::VarDecl* v);
 

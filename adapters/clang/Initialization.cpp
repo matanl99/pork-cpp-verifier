@@ -5,6 +5,7 @@
 #include "Memset.hpp"
 #include "TryPaths.hpp"
 #include "TypeRules.hpp"
+#include "StdOutput.hpp"
 
 #include <clang/AST/ParentMap.h>
 #include <clang/Analysis/Analyses/PostOrderCFGView.h>
@@ -122,6 +123,133 @@ std::optional<std::set<const UnaryOperator*>> addressBeforeAssigned(const Functi
   for (const CFGBlock* b : *order)
     if (std::optional<Set> s = in(*b)) transfer(*b, std::move(*s), true);
   return found;
+}
+
+// STN-171: `int n; if (!(in >> n)) return 0; return n;`. clang's analysis
+// counts `in >> n` as an initialization (n is a T& argument), but a read
+// that fails may leave n as it was ([istream.formatted.arithmetic],
+// [istream::sentry]: a stream already failed extracts nothing). Forward in
+// the CFG: assigned = the intersection over the incoming edges; `x = ...`
+// assigns x, and a formatted input that is a branch condition (through `!`
+// and the conversion to bool, an operand of && and || its own block)
+// assigns its targets only on the edge where the stream converts to true.
+// An input elsewhere assigns nothing. Any other use of such a local where
+// it is not assigned (a read, `++`, `+=`, a reference to it) excludes it.
+std::optional<std::set<const VarDecl*>> inputAssignedLocals(const FunctionDecl& fd) {
+  if (!fd.hasBody()) return std::nullopt;
+  // The locals of interest: input targets, scalars without initializer.
+  std::set<const VarDecl*> targets;
+  std::set<const DeclRefExpr*> targetRefs, assignedRefs;
+  auto local = [&](const Expr* e) -> const VarDecl* {
+    const auto* dr = dyn_cast<DeclRefExpr>(e->IgnoreParens());
+    const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+    if (vd == nullptr || !vd->hasLocalStorage() || isa<ParmVarDecl>(vd) || vd->getInit() != nullptr) return nullptr;
+    QualType t = vd->getType();
+    if (t->isReferenceType() || !(t->isIntegralOrEnumerationType() || t->isRealFloatingType())) return nullptr;
+    return vd;
+  };
+  std::function<void(const Stmt*)> scan = [&](const Stmt* st) {
+    if (st == nullptr) return;
+    if (const auto* e = dyn_cast<Expr>(st))
+      if (auto in = inputExpr(e); in && !in->getline)
+        for (const Expr* t : in->targets)
+          if (const VarDecl* vd = local(t)) {
+            targets.insert(vd);
+            targetRefs.insert(cast<DeclRefExpr>(t->IgnoreParens()));
+          }
+    if (const auto* bo = dyn_cast<BinaryOperator>(st); bo != nullptr && bo->getOpcode() == BO_Assign)
+      if (local(bo->getLHS()) != nullptr) assignedRefs.insert(cast<DeclRefExpr>(bo->getLHS()->IgnoreParens()));
+    for (const Stmt* k : st->children()) scan(k);
+  };
+  scan(fd.getBody());
+  if (targets.empty()) return targets;
+  AnalysisDeclContextManager mgr(fd.getASTContext());
+  mgr.getCFGBuildOptions().setAllAlwaysAdd();
+  AnalysisDeclContext* ac = mgr.getContext(&fd);
+  CFG* cfg = ac != nullptr ? ac->getCFG() : nullptr;
+  if (cfg == nullptr) return std::nullopt;
+  prepareCfg(*cfg);
+  using Set = std::set<const VarDecl*>;
+  // The targets a block's branch assigns, and the successor where they are
+  // assigned (the stream converted to true).
+  auto branchInput = [&](const CFGBlock& b) -> std::pair<Set, const CFGBlock*> {
+    if (b.succ_size() != 2) return {};
+    const Expr* c = b.getLastCondition();
+    if (c == nullptr) return {};
+    bool negated = false;
+    for (;;) {
+      c = c->IgnoreParenImpCasts();
+      if (const auto* w = dyn_cast<ExprWithCleanups>(c)) c = w->getSubExpr();
+      else if (const auto* u = dyn_cast<UnaryOperator>(c); u != nullptr && u->getOpcode() == UO_LNot) {
+        negated = !negated;
+        c = u->getSubExpr();
+      } else break;
+    }
+    // inputExpr takes std's `!` and the conversion to bool itself.
+    if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(c); oc != nullptr && oc->getOperator() == OO_Exclaim)
+      negated = !negated;
+    auto in = inputExpr(c);
+    if (!in || in->getline) return {};
+    Set out;
+    for (const Expr* t : in->targets)
+      if (const VarDecl* vd = local(t)) out.insert(vd);
+    auto it = b.succ_begin();
+    if (negated) ++it;
+    return {out, it->getReachableBlock()};
+  };
+  std::map<const CFGBlock*, Set> out;  // missing = all (top)
+  std::set<const VarDecl*> bad;
+  auto transfer = [&](const CFGBlock& b, Set s, bool record) {
+    for (const CFGElement& el : b) {
+      auto cs = el.getAs<CFGStmt>();
+      if (!cs) continue;
+      const Stmt* st = cs->getStmt();
+      if (const auto* ds = dyn_cast<DeclStmt>(st))
+        for (const Decl* d : ds->decls())
+          if (const auto* vd = dyn_cast<VarDecl>(d)) s.erase(vd);  // a new object each time
+      if (const auto* bo = dyn_cast<BinaryOperator>(st); bo != nullptr && bo->getOpcode() == BO_Assign)
+        if (const VarDecl* vd = local(bo->getLHS())) s.insert(vd);
+      if (const auto* dr = dyn_cast<DeclRefExpr>(st); record && dr != nullptr && !targetRefs.contains(dr) &&
+                                                      !assignedRefs.contains(dr))
+        if (const auto* vd = dyn_cast<VarDecl>(dr->getDecl()); vd != nullptr && targets.contains(vd) && !s.contains(vd))
+          bad.insert(vd);
+    }
+    return s;
+  };
+  auto in = [&](const CFGBlock& b) -> std::optional<Set> {
+    if (&b == &cfg->getEntry()) return Set{};
+    std::optional<Set> s;
+    for (const CFGBlock::AdjacentBlock& p : b.preds()) {
+      const CFGBlock* pb = p.getReachableBlock();
+      if (pb == nullptr) continue;
+      auto it = out.find(pb);
+      if (it == out.end()) continue;  // top
+      Set edge = it->second;
+      if (auto [assigned, at] = branchInput(*pb); at == &b) edge.insert(assigned.begin(), assigned.end());
+      if (!s) s = std::move(edge);
+      else std::erase_if(*s, [&](const VarDecl* v) { return !edge.contains(v); });
+    }
+    return s;  // nullopt: no predecessor seen yet (top)
+  };
+  const auto* order = ac->getAnalysis<PostOrderCFGView>();
+  if (order == nullptr) return std::nullopt;
+  for (bool changed = true; changed;) {
+    changed = false;
+    for (const CFGBlock* b : *order) {
+      std::optional<Set> s = in(*b);
+      if (!s) continue;
+      Set o = transfer(*b, std::move(*s), false);
+      auto it = out.find(b);
+      if (it == out.end() || it->second != o) {
+        out[b] = std::move(o);
+        changed = true;
+      }
+    }
+  }
+  for (const CFGBlock* b : *order)
+    if (std::optional<Set> s = in(*b)) transfer(*b, std::move(*s), true);
+  for (const VarDecl* v : bad) targets.erase(v);
+  return targets;
 }
 
 namespace {

@@ -4350,8 +4350,20 @@ and std::noboolalpha may stand between the targets. A target is written as
 through `T&` (STN-17: the loan and alias rules apply, accessors such as
 `v[i]` are writes to the container), and it is also read: a read that
 fails may leave it as it was ([istream.formatted.arithmetic], [string.io]),
-so a local without a value is rejected. A char array, a pointer and a user
-type are not targets.
+so a local without a value is rejected (`local variable 'n' is read into
+before it is assigned, and used where the read may have failed`), except
+a local of scalar type that a read in the condition of an if, a while or a
+for (through `!` and the conversion to bool, or as an operand of `&&` or
+`||`) reads into and that is used only where it is assigned on every path:
+a read that succeeded assigned it, so the path where the condition says the
+stream is good assigns it, the other one does not, and a read that is a
+statement assigns nothing. `int n; if (!(in >> n)) return 0; return n;`
+and `while (in >> x) sum += x;` are allowed; a use of n on the failure
+path or after such a loop is rejected. That a read that succeeded stores
+its value rests on std's std::num_get ([facet.num.get.virtuals]); a facet
+of the program's own in the stream's locale could do otherwise, so the
+verdict carries the assumption `std::num_get`. A char array, a pointer and
+a user type are not targets.
 A local std::ifstream is declared as a std::ofstream (STN-170: a path that
 is a std::string, a std::filesystem::path or a literal, a constant open
 mode); a std::istringstream

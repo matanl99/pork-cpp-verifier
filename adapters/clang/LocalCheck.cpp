@@ -1890,6 +1890,7 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
       if (stop(std::string("cannot decide where locals without initializer are assigned"))) return first;
     } else {
       checker.allowUnassigned(fd, std::move(*maybe), std::move(*early));
+      if (auto read = inputAssignedLocals(fd)) checker.allowInputAssigned(std::move(*read));  // STN-171
       if (init.cfg) checker.allowAliasInit(init.aliasAddresses, init.aliasCaptures);
     }
   }

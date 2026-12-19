@@ -125,7 +125,7 @@ int file_depends(const std::string& path) {
 }
 
 // rules: STN-171
-// expect: not-stone: local variable 'n' is read into before it is assigned (STN-171: a failed read leaves it as it was)
+// expect: not-stone: local variable 'n' is read into before it is assigned, and used where the read may have failed (STN-171: a failed read leaves it as it was)
 int uninitialized(std::istream& in) {
   int n;
   in >> n;
