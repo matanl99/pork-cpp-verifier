@@ -703,6 +703,7 @@ std::string Translator::forAll(const std::string& k, const std::string& limit, c
 // Lika värde i hela värdet. compare: bara det som finns (k < size).
 std::optional<std::string> Translator::sameValue(QualType t, const std::string& a, const std::string& b, bool compare) {
   t = t.getCanonicalType().getUnqualifiedType();
+  if (QualType c = adaptedContainer(t); !c.isNull()) return sameValue(c, a, b, compare);  // SLV-168
   if (const auto* at = ownedArray(t)) {
     std::string k = "pork_q" + std::to_string(++loops_);
     auto v = sameValue(at->getElementType(), a + ".v[" + k + "]", b + ".v[" + k + "]", compare);
@@ -761,6 +762,7 @@ std::optional<std::string> Translator::sameValue(QualType t, const std::string& 
 bool Translator::oracleLeaves(QualType t, const std::string& path, const std::string& a, const std::string& b, bool output,
                   std::vector<OracleLeaf>& out) {
   t = t.getCanonicalType().getUnqualifiedType();
+  if (QualType c = adaptedContainer(t); !c.isNull()) return oracleLeaves(c, path, a, b, output, out);  // SLV-168
   // SLV-44: elementen i en ägd array heter `a[*]`, som i en sekvens (flödets namn).
   if (const ConstantArrayType* at = ownedArray(t)) {
     std::vector<OracleLeaf> inner;

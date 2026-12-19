@@ -1692,6 +1692,7 @@ std::string Translator::nestedInvariants(QualType t, const std::string& value, s
 // Antaganden om godtyckliga indata: flyttal ändliga, enums inom sitt intervall.
 std::string Translator::assumeValid(QualType t, const std::string& path) {
   t = t.getCanonicalType();
+  if (QualType c = adaptedContainer(t); !c.isNull()) return assumeValid(c, path);  // SLV-168
   if (isOrdering(t)) return "  __CPROVER_assume(" + path + " >= -1 && " + path + " <= 1);\n";
   if (std::optional<std::string> view = viewInInput(t, path)) return *view;
   if (const auto* at = ownedArray(t)) {

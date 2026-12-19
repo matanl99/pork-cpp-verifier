@@ -500,6 +500,50 @@ Text Translator::priorityQueueCall(const CallExpr& c, const CXXMethodDecl& md, c
          o + ".size] = " + x + ", " + o + ".size = " + o + ".size + 1)";
 }
 
+// SLV-168: std::stack and std::queue are their container ([stack.defn],
+// [queue.defn]): push is push_back; a stack's top and pop are back and
+// pop_back, a queue's front, back and pop are front, back and pop_front.
+// top, front, back and pop require !empty() (they call the container's
+// back, front, pop_back and pop_front, [sequence.reqmts]).
+Text Translator::adaptorCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first) {
+  const auto* spec = adaptorSpec(ctx_.getCanonicalTagType(md.getParent()));
+  const bool stack = spec->getSpecializedTemplate()->getName() == "stack";
+  const std::string q = stack ? "std::stack" : "std::queue";
+  const auto* seq = sequenceSpec(spec->getTemplateArgs()[1].getAsType());
+  TRY(name, cType(ctx_.getCanonicalTagType(seq)));
+  std::string member = memberName(md);
+  unsigned nargs = c.getNumArgs() - first;
+  if (isThis(object)) return fail(q + " as 'this'");
+  TRY(o, objectExpr(object));
+  if (member == "size" && nargs == 0) return o + ".size";
+  if (member == "empty" && nargs == 0) return "(" + o + ".size == 0)";
+  if (!isPath(object)) return fail(q + "::" + member + " on a temporary");
+  std::string nonEmpty =
+      "__CPROVER_assert(" + o + ".size > 0, " + quoted("precondition of '" + q + "::" + member + "': !empty()") + ")";
+  std::string last = "(" + o + ".size > 0 ? " + o + ".size - 1 : 0ul)";
+  if (((stack && member == "top") || (!stack && member == "back")) && nargs == 0)
+    return "(*({ " + nonEmpty + "; &" + o + ".data[" + last + "]; }))";
+  if (!stack && member == "front" && nargs == 0) return "(*({ " + nonEmpty + "; &" + o + ".data[0]; }))";
+  if (member == "pop" && nargs == 0) {
+    if (stack) return "({ " + nonEmpty + "; if (" + o + ".size > 0) " + o + ".size = " + o + ".size - 1; })";
+    std::string i = "pork_qi" + std::to_string(++loops_);
+    return "({ " + nonEmpty + "; if (" + o + ".size > 0) { for (unsigned long " + i + " = 1; " + i + " < " + o +
+           ".size && " + i + " < " + bound() + "; ++" + i + ") " + o + ".data[" + i + " - 1] = " + o + ".data[" + i +
+           "]; " + o + ".size = " + o + ".size - 1; } })";
+  }
+  QualType vt = optionalValue(*seq);
+  if ((member == "push" && nargs == 1) ||
+      (member == "emplace" && nargs == 1 &&
+       ctx_.hasSameType(c.getArg(first)->getType().getNonReferenceType().getUnqualifiedType().getCanonicalType(),
+                        vt.getCanonicalType()))) {
+    TRY(x, optionalPayload(c.getArg(first), vt));
+    std::string r = "(PORK_LIMIT(" + o + ".size < " + bound() + ", " + quoted(vectorGrowMessage(q)) + "), " + o +
+                    ".data[" + o + ".size] = " + x + ", " + o + ".size = " + o + ".size + 1)";
+    return member == "emplace" ? "(" + r + ", " + o + ".data[" + o + ".size - 1])" : r;
+  }
+  return fail(q + "::" + member + " (not translated yet)");
+}
+
 // SLV-147, [inplace.vector.modifiers], [inplace.vector.capacity]: past its
 // capacity N, push_back, emplace_back, insert, resize and assign throw
 // std::bad_alloc (reserve too, a static member: see the call), and unchecked_push_back and unchecked_emplace_back

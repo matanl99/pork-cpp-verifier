@@ -55,6 +55,8 @@ const ClassTemplateSpecializationDecl* iterSpec(QualType t);
 const Expr* withoutBaseCasts(const Expr* e);
 bool stablePath(const Expr* e);
 const ClassTemplateSpecializationDecl* priorityQueueSpec(const CXXRecordDecl* rd);
+const ClassTemplateSpecializationDecl* adaptorSpec(QualType t);
+QualType adaptedContainer(QualType t);
 std::string sequenceName(const ClassTemplateSpecializationDecl& spec);
 const ClassTemplateSpecializationDecl* variantSpec(const CXXRecordDecl* rd);
 const ClassTemplateSpecializationDecl* variantSpec(QualType t);

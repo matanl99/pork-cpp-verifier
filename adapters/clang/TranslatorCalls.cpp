@@ -727,6 +727,8 @@ Text Translator::call(const CallExpr& c) {
       return vectorCall(c, *md, object, first, *spec);
     if (const auto* spec = priorityQueueSpec(md->getParent()))
       return priorityQueueCall(c, *md, object, first, *spec);
+    if (adaptorSpec(ctx_.getCanonicalTagType(md->getParent())) != nullptr)  // SLV-168
+      return adaptorCall(c, *md, object, first);
     if (silverSpanSpec(ctx_.getCanonicalTagType(md->getParent())) != nullptr)
       return spanCall(c, *md, object, first);
     if (viewSpec(ctx_.getCanonicalTagType(md->getParent())) != nullptr) return viewCall(c, *md, object, first);
@@ -1125,6 +1127,13 @@ Text Translator::construct(const CXXConstructExpr& c) {
     for (const Expr* a : c.arguments()) defaults = defaults && isa<CXXDefaultArgExpr>(a);
     if (defaults) return zero(c.getType());
     return fail("constructor of " + recordName(*ctor->getParent()) + " with arguments (not translated yet)");
+  }
+  if (adaptorSpec(c.getType()) != nullptr) {  // SLV-168
+    if (ctor->isCopyOrMoveConstructor() && c.getNumArgs() == 1) return expr(c.getArg(0));
+    bool defaults = true;
+    for (const Expr* a : c.arguments()) defaults = defaults && isa<CXXDefaultArgExpr>(a);
+    if (defaults) return zero(c.getType());
+    return fail(recordName(*ctor->getParent()) + " constructor with arguments (not translated yet)");
   }
   if (priorityQueueSpec(ctor->getParent()) != nullptr) {
     if (ctor->isCopyOrMoveConstructor() && c.getNumArgs() == 1) return expr(c.getArg(0));

@@ -2558,3 +2558,18 @@ come first, and those with `!(value < e)` before those with `value < e`,
 std::sort(first, last, comp) with comp a std::less or std::greater object
 (of the element type or transparent) is std::sort in that order, with the
 same check for NaN. Other comparators are not translated yet.
+
+SLV-168  std::stack and std::queue
+std::stack<T, C> and std::queue<T, C> shall be translated as their
+container C ([stack.defn], [queue.defn]): a std::deque (the default), a
+std::vector for a stack, or a std::list for a queue, with the model of
+SLV-122 and its bound. size and empty are the container's; push(x) and
+emplace(x) with an argument of type T add x at the end; a stack's top()
+is the last element and pop() removes it; a queue's front() is the first
+element, back() the last, and pop() removes the first. top, front, back
+and pop on an empty adaptor are `not silver: precondition of
+'std::stack::top': !empty()` (they call the container's back, front,
+pop_back or pop_front, whose precondition that is, [sequence.reqmts]).
+The default constructor makes an empty adaptor; other constructors,
+swap, comparisons and other forms of emplace are not translated yet. As
+parameters and in the oracle they are their container.

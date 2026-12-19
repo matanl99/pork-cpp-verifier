@@ -279,6 +279,29 @@ const ClassTemplateSpecializationDecl* priorityQueueSpec(const CXXRecordDecl* rd
     return nullptr;
   return spec;
 }
+// SLV-168: std::stack<T, C> and std::queue<T, C> with C a sequence of
+// T (deque by default, also vector for a stack and list for a queue).
+const ClassTemplateSpecializationDecl* adaptorSpec(QualType t) {
+  if (t.isNull()) return nullptr;
+  const auto* spec =
+      dyn_cast_or_null<ClassTemplateSpecializationDecl>(t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
+  if (spec == nullptr) return nullptr;
+  const std::string n = spec->getSpecializedTemplate()->getQualifiedNameAsString();
+  if (n != "std::stack" && n != "std::queue") return nullptr;
+  const TemplateArgumentList& args = spec->getTemplateArgs();
+  if (args.size() != 2 || args[1].getKind() != TemplateArgument::Type) return nullptr;
+  const auto* c = sequenceSpec(args[1].getAsType());
+  if (c == nullptr || stringSpec(c) != nullptr || inplaceVectorSpec(c) != nullptr) return nullptr;
+  const std::string cn = c->getSpecializedTemplate()->getQualifiedNameAsString();
+  if (cn == "std::forward_list" || (n == "std::queue" && cn == "std::vector")) return nullptr;
+  return spec;
+}
+// The container a std::stack or std::queue holds its elements in; null
+// for another type.
+QualType adaptedContainer(QualType t) {
+  const auto* spec = adaptorSpec(t);
+  return spec != nullptr ? spec->getTemplateArgs()[1].getAsType().getCanonicalType() : QualType();
+}
 // Namnet i meddelanden: "std::vector" eller "std::string".
 std::string sequenceName(const ClassTemplateSpecializationDecl& spec) {
   if (stringSpec(&spec) != nullptr) return "std::string";

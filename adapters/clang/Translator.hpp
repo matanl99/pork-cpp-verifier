@@ -533,6 +533,7 @@ class Translator {
   Text queueOrderLess(QualType t, const std::string& a, const std::string& b);
   std::expected<QueueOrder, std::string> queueOrder(const ClassTemplateSpecializationDecl& spec);
   Text priorityQueueStruct(const ClassTemplateSpecializationDecl& spec);
+  Text adaptorCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first);
   Text priorityQueueCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first,
                          const ClassTemplateSpecializationDecl& spec);
   Text vectorCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first,
