@@ -4017,7 +4017,10 @@ when:
     std::terminate on a thread that was not joined ([thread.thread.destr]).
 t holds the loans of its arguments as a future does (STN-192, STN-205):
 from the constructor to t.join() on every path, or to the end of t's block.
-A std::ref or a part of an array is an exclusive loan: the function uses
+A branch where t.joinable() is false also ends them: by (b) t is never
+moved or detached, so it is not joinable only after t.join() (`if
+(t.joinable()) t.join();`, also under `!`). Another condition that may skip
+the join leaves the loans in place. A std::ref or a part of an array is an exclusive loan: the function uses
 nothing that may reach it (`uses 'a' while the task of 't' may write 'a'`),
 so a second std::ref of the same object is rejected; a loan that only reads
 forbids changes that may overlap it. join() is assumed to throw

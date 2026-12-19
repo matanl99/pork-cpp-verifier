@@ -440,6 +440,27 @@ void LoanChecker::refine(State& e, const CFGBlock& pred, const CFGBlock& b) {
   const CFGBlock* f = (pred.succ_begin() + 1)->getReachableBlock();
   bool onTrue = t == &b, onFalse = f == &b;
   if (onTrue == onFalse) return;
+  // STN-206: t.joinable() is false only after t.join(): t is only joined,
+  // asked whether joinable or asked to stop, never moved or detached. On
+  // that edge the thread has ended, and so have its loans
+  // (`if (t.joinable()) t.join();`).
+  {
+    bool joinable = onTrue;
+    const Expr* c = cond;
+    for (;;) {
+      c = c->IgnoreParenImpCasts();
+      if (const auto* u = dyn_cast<UnaryOperator>(c); u != nullptr && u->getOpcode() == UO_LNot) {
+        joinable = !joinable;
+        c = u->getSubExpr();
+      } else break;
+    }
+    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(c); !joinable && mc != nullptr && mc->getMethodDecl() != nullptr &&
+                                                         mc->getMethodDecl()->getNameAsString() == "joinable")
+      if (const auto* d = dyn_cast<DeclRefExpr>(mc->getImplicitObjectArgument()->IgnoreParenImpCasts()))
+        if (const auto* vd = dyn_cast<VarDecl>(d->getDecl()); vd != nullptr && futureLocal(vd) && !threadVector(vd) &&
+                                                               vd->getType()->getAsCXXRecordDecl()->getName() == "jthread")
+          e.erase(vd);
+  }
   refineWith(e, cond, onTrue);
 }
 
