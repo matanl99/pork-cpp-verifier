@@ -1,4 +1,5 @@
 #include "LoanSummaries.hpp"
+#include "ReadFile.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -232,11 +233,9 @@ std::expected<LoanSummaries, std::string> loadLoanSummaries(const std::string& e
   LoanSummaries s;
   if (auto r = s.parse(stdLoanSummariesText(), "summaries/std.txt"); !r) return std::unexpected(r.error());
   if (extraFile.empty()) return s;
-  std::ifstream in(extraFile);
-  if (!in) return std::unexpected("cannot read summaries file " + extraFile);
-  std::stringstream text;
-  text << in.rdbuf();
-  if (auto r = s.parse(text.str(), extraFile); !r) return std::unexpected(r.error());
+  auto text = readTextFile(extraFile);
+  if (!text) return std::unexpected("cannot read summaries file " + extraFile + ": " + text.error());
+  if (auto r = s.parse(*text, extraFile); !r) return std::unexpected(r.error());
   return s;
 }
 

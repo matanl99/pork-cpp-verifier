@@ -3,7 +3,7 @@
 
     check_io_errors.py <pork>
 
-  - a directory given as --trust is an error (exit 2), as a
+  - a directory given as --trust or --summaries is an error (exit 2), as a
     missing file is, before any verdict,
 """
 import subprocess
@@ -26,6 +26,7 @@ def main():
         src = d / "a.cpp"
         src.write_text("int add(int a, int b) { return a < 100 && b < 100 ? a + b : 0; }\n")
         for flag, what in ((["--trust", str(d)], "cannot read trust file"),
+                           ([f"--summaries={d}"], "cannot read summaries file"),
                            (["--trust", str(d / "missing")], "cannot read trust file")):
             p = subprocess.run([pork, "--color=never", *flag, str(src), "--", "-std=c++23"],
                                capture_output=True, text=True)
