@@ -3812,7 +3812,11 @@ a queue port's function is reported as the assumption `queue C`, not
     std::vector, ...), or behind a std::shared_ptr<const U> or a
     std::unique_ptr (`takes 'h' as Holder, which holds a std::shared_ptr of
     int that both sides may write in the field 'p' of Holder`): the sender
-    may keep a copy and read what the other side writes;
+    may keep a copy and read what the other side writes. A type that hides
+    what it holds, std::any and the function wrappers (std::function,
+    std::move_only_function, std::copyable_function, std::function_ref), is
+    rejected wherever it is (`takes 'm' as std::any, which may hold a
+    std::shared_ptr that both sides may write`);
 (c) each result is void or a value type that borrows nothing: what is
     received is a new value (`whose message 'peek' gives ..., which
     borrows: what is received shall be a new value`).

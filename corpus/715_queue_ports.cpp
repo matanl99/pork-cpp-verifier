@@ -6,6 +6,8 @@
 // a new value. A call is the assumption `queue C`; an implementation in the
 // analysed sources keeps no loan of a message after the call.
 // std-trust: builtin
+#include <any>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -261,6 +263,36 @@ void shared_element(ISharedElement& q) {
 // expect: not-stone: whose message 'send' takes 'h' as a std::shared_ptr of const Holder, which holds a std::shared_ptr of int that both sides may write
 void shared_behind_const(ISharedBehindConst& q) {
   q.send(std::make_shared<const Holder>(Holder{std::make_shared<int>(1)}));
+}
+
+// A type that hides what it holds may hold a std::shared_ptr of anything.
+struct Callback {
+  std::function<int()> f;
+};
+class PORK_QUEUE IAny {
+ public:
+  virtual ~IAny() = default;
+  virtual void send(std::any m) = 0;
+};
+class PORK_QUEUE ICallback {
+ public:
+  virtual ~ICallback() = default;
+  virtual void send(const Callback& c) = 0;
+};
+
+// rules: STN-207
+// expect: not-stone: whose message 'send' takes 'm' as std::any, which may hold a std::shared_ptr that both sides may write
+int sends_any(IAny& q) {
+  auto p = std::make_shared<int>(1);
+  std::any m = p;
+  q.send(m);
+  return *p;
+}
+
+// rules: STN-207
+// expect: not-stone: takes 'c' as Callback, which holds a std::function, whose target may hold a std::shared_ptr that both sides may write in the field 'f' of Callback
+void sends_callback(ICallback& q) {
+  q.send(Callback{[] { return 1; }});
 }
 
 // rules: STN-207

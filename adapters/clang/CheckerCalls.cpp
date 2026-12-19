@@ -278,6 +278,19 @@ Reason Checker::recordArrayPart(ArrayPart p) {
   return std::nullopt;
 }
 
+// STN-207: a std type that hides what it holds (std::any, the function
+// wrappers): it may hold a std::shared_ptr of anything, its type says
+// nothing of it. Its name and why, or nullopt.
+static std::optional<std::string> hidesWhatItHolds(const CXXRecordDecl* rd) {
+  if (rd == nullptr || !rd->isInStdNamespace()) return std::nullopt;
+  std::string n = rd->getQualifiedNameAsString();
+  if (n == "std::any") return n + ", which may hold a std::shared_ptr that both sides may write";
+  if (n == "std::function" || n == "std::move_only_function" || n == "std::copyable_function" ||
+      n == "std::function_ref")
+    return n + ", whose target may hold a std::shared_ptr that both sides may write";
+  return std::nullopt;
+}
+
 // STN-207: a std::shared_ptr or std::weak_ptr through which both sides may
 // write the same object, anywhere in t: in a field, a base, an element of
 // an array or of a std class template (optional, variant, tuple, pair,
@@ -289,6 +302,7 @@ static std::optional<std::string> sharedWritable(QualType t, std::set<const Type
   const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
   if (rd == nullptr || !rd->hasDefinition()) return std::nullopt;
   rd = rd->getDefinition();
+  if (auto h = hidesWhatItHolds(rd)) return "a " + *h;
   if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd); spec != nullptr && spec->isInStdNamespace()) {
     std::string n = spec->getSpecializedTemplate()->getQualifiedNameAsString();
     const TemplateArgumentList& args = spec->getTemplateArgs();
@@ -342,6 +356,7 @@ std::optional<std::string> Checker::queueTypeProblem(QualType t, bool result) {
   auto plainValue = [&](QualType v) -> std::optional<std::string> {
     if (auto w = types_.whyNotValue(v.getUnqualifiedType())) return types_.typeName(v) + ", which is not a value type" + *w;
     if (types_.borrows(v)) return types_.typeName(v) + ", which borrows";
+    if (auto h = hidesWhatItHolds(v.getNonReferenceType()->getAsCXXRecordDecl())) return *h;
     std::set<const Type*> seen;
     if (auto w = sharedWritable(v, seen)) return types_.typeName(v) + ", which holds " + *w;
     return std::nullopt;
