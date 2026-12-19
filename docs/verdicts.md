@@ -40,9 +40,11 @@ with and without the flag (`tests/check_verdicts.py`).
   - `bound`: a bound of the model (`std::vector size <= 16`,
     `std::span size <= 16 for 'src'`); inputs above it are not proved;
   - `derived`: a bound every run keeps (`std::span size <= PTRDIFF_MAX /
-    element size`, which no object can exceed; `loop at line 9: 64
-    iterations`, a loop whose constant count comes from the code, SLV-81);
+    element size`, which no object can exceed);
   - `unknown`: a form pork does not classify yet. The corpus test fails on
     one, so a new form of assumption gets its kind (`core/Assumptions.cpp`).
 - **`derived`**: bounds the proof checks itself and that are therefore not
-  assumptions, kept off the report's line (none yet).
+  assumptions: a loop whose constant count comes from the code
+  (`loop at line 9: 64 iterations`, SLV-81). The counter in the proof
+  stays, so a wrong count is a finding, never a proof. They are not on the
+  report's line.

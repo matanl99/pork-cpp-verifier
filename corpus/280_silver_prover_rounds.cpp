@@ -29,7 +29,7 @@ int three() {
 // En egen loop med fyra varv i koden: gränsen och bevisarens varv är 4
 // (+ 1).
 // rules: SLV-86, SLV-81
-// expect: silver: assuming loop at line 35: 4 iterations
+// expect: silver
 int four() {
   int s = 0;
   for (int i = 0; i < 4; ++i) s += i;

@@ -1032,9 +1032,11 @@ owned array or a std::array of extent K (SLV-44), also through a reference,
 and `for (I i = c0; i < c1; ++i)` (also `i++`, `<=`, `!=`) with integer
 constants, c1 also `a.size()` of a std::array, K = c1 - c0 (+ 1 for `<=`),
 where the body only reads i (no write, no address, no reference, no capture
-by reference; `return i;`, which in C++23 moves i implicitly, is a read). The verdict lists the assumption `loop at line L: K
-iterations`, and exceeding the counter is the finding "loop may need more
-than K iterations (raise --unwind)". K may be at most --max-array-unwind
+by reference; `return i;`, which in C++23 moves i implicitly, is a read).
+Exceeding the counter is the finding "loop may need more than K iterations
+(raise --unwind)". The count is derived from the code and checked by the
+counter, so it is no assumption: the verdict does not list it, and
+--verdicts-out lists it under `derived` as `loop at line L: K iterations`. K may be at most --max-array-unwind
 (default 1024); a larger K keeps --unwind, with the finding "loop may need
 more than --unwind iterations (raise --unwind or --max-array-unwind)". The
 counter stays: if K is counted wrong and the loop runs longer, that is the
@@ -1755,8 +1757,8 @@ bounds the state after an unrolled loop is known exactly, not only by the
 last round's postcondition). That proof gives the verdict when it holds or
 finds a run-time error; when it stops at a bound of the model (`loop may
 need more than`, `raise --`) or gives no answer, the finding of the proof
-by induction stays. The assumptions that only the unrolled loops make
-(`loop at line N: K iterations`) are reported only with a verdict from
+by induction stays. The derived counts that only the unrolled loops have
+(`loop at line N: K iterations`, SLV-81) are listed only with a verdict from
 that proof.
 An induction loop in a called function (one whose body is in the proof)
 makes its result depend on the round the proof jumps to: the same

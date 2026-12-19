@@ -19,7 +19,7 @@ std::size_t find_slot(const Table& t, unsigned key) {
 }
 
 // rules: SLV-81
-// expect: silver: assuming loop at line 15: 100 iterations, std::array
+// expect: silver: assuming std::array
 unsigned value_at(const Table& t, unsigned key) {
   const std::size_t i = find_slot(t, key);
   return i == slots ? 0u : t[i];

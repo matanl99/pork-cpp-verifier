@@ -1335,6 +1335,17 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
     if (job.verdict->kind == Verdict::Kind::silver)
       std::erase_if(job.verdict->assumptions, [](const std::string& a) { return a.starts_with("throws "); });
 
+  // SLV-81: a loop's constant count from the code is checked by its counter
+  // in the proof, so it is no assumption; it moves to `derived`.
+  for (const Job& job : work) {
+    Verdict& v = *job.verdict;
+    std::erase_if(v.assumptions, [&](const std::string& a) {
+      if (!a.starts_with("loop at line ")) return false;
+      v.derived.insert(a);
+      return true;
+    });
+  }
+
   // SLV-107: cbmc names the value that a called function returns by the
   // function's C name (`100 / return_value_f_zero_of_c69618ed`); the reason
   // names the C++ call instead (`100 / zero_of(...)`).

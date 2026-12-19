@@ -12,7 +12,7 @@
 #include <array>
 
 // rules: SLV-81, SLV-86
-// expect: silver: assuming loop at line 18: 70 iterations
+// expect: silver: assuming type std::array
 int sum70(const std::array<int, 70>& a) {
   int s = 0;
   for (const int x : a) s ^= x;
@@ -20,7 +20,7 @@ int sum70(const std::array<int, 70>& a) {
 }
 
 // rules: SLV-81, SLV-86
-// expect: silver: assuming loop at line 26: 70 iterations
+// expect: silver: assuming std::array::operator[], std::array::size, type std::array
 int idx70(const std::array<int, 70>& a) {
   int s = 0;
   for (unsigned i = 0; i < a.size(); ++i) s ^= a[i];
@@ -28,7 +28,7 @@ int idx70(const std::array<int, 70>& a) {
 }
 
 // rules: SLV-81, SLV-86
-// expect: silver: assuming loop at line 34: 70 iterations
+// expect: silver
 int carr70(const int (&a)[70]) {
   int s = 0;
   for (int i = 0; i <= 69; i++) s ^= a[i];
@@ -36,7 +36,7 @@ int carr70(const int (&a)[70]) {
 }
 
 // rules: SLV-81, SLV-86
-// expect: silver: assuming loop at line 42: 72 iterations
+// expect: silver
 int ne72(const int (&a)[72]) {
   int s = 0;
   for (unsigned long i = 0; i != 72; ++i) s ^= a[i];

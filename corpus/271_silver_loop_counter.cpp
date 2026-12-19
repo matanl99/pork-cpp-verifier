@@ -32,7 +32,7 @@ int for3() {
 
 // Antalet varv står i koden (4), så räknarens gräns är 4.
 // rules: SLV-81
-// expect: silver: assuming loop at line 38: 4 iterations
+// expect: silver
 int for4() {
   int s = 0;
   for (int i = 0; i < 4; ++i) s += i;
@@ -103,7 +103,7 @@ int range3(const std::array<int, 3>& a) {
 
 // Fyra element i typen, så räknarens gräns är 4.
 // rules: SLV-81
-// expect: silver: assuming loop at line 109: 4 iterations
+// expect: silver: assuming type std::array
 int range4(const std::array<int, 4>& a) {
   int s = 0;
   for (int x : a) s += x % 100;
