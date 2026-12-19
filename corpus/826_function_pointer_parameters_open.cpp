@@ -129,3 +129,21 @@ int use_null(int x) { return apply(nullptr, x); }
 int use_lambda(int x) { return apply([](int v) { return v + 1; }, x); }
 
 }  // namespace open_targets
+
+namespace unnamed_parameter {
+// A parameter without a name is named by its place.
+// rules: STN-234
+// expect: stone: requires parameter 1 is a Stone function that does not throw
+int ignore(int (*)(int), int x) { return x; }
+
+// rules: STN-83
+// expect: stone: assuming throws std::invalid_argument
+int throwing(int x) {
+  if (x < 0) throw std::invalid_argument("negative");
+  return x;
+}
+
+// rules: STN-234
+// expect: not-stone: gives 'unnamed_parameter::throwing' to parameter 1 of 'unnamed_parameter::ignore', which requires a Stone function that does not throw
+int use_ignore(int x) { return ignore(throwing, x); }
+}  // namespace unnamed_parameter

@@ -2373,7 +2373,9 @@ Reason Checker::callArgument(const CallParts& c, unsigned i) {
   // has only value types, so no call changes the elements (STN-189).
   const ParmVarDecl* open = inSystemHeader(*c.callee) ? nullptr : openParameterAt(*c.callee, i);  // STN-234
   auto openText = [&] {
-    return "'" + open->getNameAsString() + "' of '" + displayName(*c.callee) + "'";
+    return (open->getName().empty() ? "parameter " + std::to_string(open->getFunctionScopeIndex() + 1)
+                                    : "'" + open->getNameAsString() + "'") +
+           " of '" + displayName(*c.callee) + "'";
   };
   if (const VarDecl* p = pointerValueOf(argument); p != nullptr && named == nullptr) {
     auto it = functionPointers_.find(p);

@@ -1148,7 +1148,10 @@ class Visitor : public DynamicRecursiveASTVisitor {
       if (!f.local)
         for (const ParmVarDecl* p : fd->parameters())
           if (p->getType()->isFunctionPointerType() && openFunctionPointer(*p))
-            f.requirements.push_back("'" + p->getNameAsString() + "' is a Stone function that does not throw");
+            f.requirements.push_back(
+                (p->getName().empty() ? "parameter " + std::to_string(p->getFunctionScopeIndex() + 1)
+                                      : "'" + p->getNameAsString() + "'") +
+                " is a Stone function that does not throw");
       if (!f.local) f.keptOwners = loanContext_.keptOwnerParams(*fd);
       if (!f.local) f.unrequiredParams = loanContext_.unrequiredParams(*fd);
       // STN-62, over units: the summary for callers in other units; only of

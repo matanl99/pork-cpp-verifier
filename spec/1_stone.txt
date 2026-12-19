@@ -5251,7 +5251,8 @@ STN-234  Function pointer parameters with targets not known  [allows]
 A function pointer parameter of a free function (not a member, not a
 template) with external linkage is allowed with the requirement that every
 target is a Stone function that does not throw (`apply: stone: requires
-'op' is a Stone function that does not throw`). Another file may call the
+'op' is a Stone function that does not throw`; a parameter without a name
+is named by its place, `requires parameter 1 is ...`). Another file may call the
 function, so its targets are not known; as for `requires non-null 'p'`, a
 caller that breaks the requirement is outside the guarantee, and every call
 pork sees is checked. Its signature has only value types (STN-203), so a
