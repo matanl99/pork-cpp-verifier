@@ -178,7 +178,11 @@ const CXXMemberCallExpr* Translator::taskQuery(const Stmt* s) const {
   const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
   if (vd == nullptr || (!tasks_.contains(vd) && !taskElements_.contains(vd))) return nullptr;
   const std::string m = mc->getMethodDecl()->getNameAsString();
-  if (taskElements_.contains(vd)) return m == "get" || m == "wait" || m == "valid" ? mc : nullptr;
+  if (taskElements_.contains(vd)) {
+    if (vd->getType().getNonReferenceType()->getAsCXXRecordDecl()->getName() == "jthread")
+      return m == "join" || m == "joinable" || m == "request_stop" ? mc : nullptr;
+    return m == "get" || m == "wait" || m == "valid" ? mc : nullptr;
+  }
   if (tasks_.at(vd).thread) return m == "join" || m == "joinable" || m == "request_stop" ? mc : nullptr;
   return m == "get" || m == "wait" || m == "valid" ? mc : nullptr;
 }
@@ -274,11 +278,6 @@ std::optional<std::string> Translator::concurrentTask() {
         return;
       }
     if (const auto* rf = dyn_cast<CXXForRangeStmt>(st); rf != nullptr && overTaskVector(*rf)) {
-      if (taskVectorSpec(rf->getRangeInit()->getType())->getTemplateArgs()[0].getAsType()
-              ->getAsCXXRecordDecl()->getName() != "future") {
-        out = "a range-for over a vector of threads" + tail159;
-        return;
-      }
       taskElements_.insert(rf->getLoopVariable());
       walk(rf->getBody());
       return;
@@ -380,10 +379,11 @@ Text Translator::taskCall(const Task& task) {
 }
 
 // SLV-159: an element of a vector of tasks, made where its task starts:
-// the result, or nothing for a thread or a void task.
+// the result, whether a thread is joinable(), or nothing for a void task.
 Text Translator::taskElement(const Task& task) {
   TRY(call, taskCall(task));
-  if (!task.thread && !task.callee->getReturnType()->isVoidType()) return call;
+  if (task.thread) return "({ (void)" + call + "; (_Bool)1; })";
+  if (!task.callee->getReturnType()->isVoidType()) return call;
   TRY(unit, unitStruct());
   return "({ (void)" + call + "; (" + unit + "){0}; })";
 }
@@ -405,6 +405,14 @@ Text Translator::taskMemberCall(const CXXMemberCallExpr& c) {
   const auto* dr = cast<DeclRefExpr>(c.getImplicitObjectArgument()->IgnoreParenImpCasts());
   const auto& vd = *cast<VarDecl>(dr->getDecl());
   const std::string m = c.getMethodDecl()->getNameAsString();
+  // An element of a vector of threads is whether it is joinable() in C.
+  if (taskElements_.contains(&vd) && vd.getType().getNonReferenceType()->getAsCXXRecordDecl()->getName() == "jthread") {
+    TRY(o, expr(c.getImplicitObjectArgument()));
+    if (m == "joinable") return "(" + o + ")";
+    if (m == "request_stop") return "((_Bool)" + nondet("_Bool") + ")";  // SLV-158
+    return "({ " + check(o, "std::jthread::join throws std::system_error: the thread is not joinable", "std::system_error") +
+           "; " + o + " = 0; (void)0; })";
+  }
   // An element of a vector of futures: Stone has shown that one turn of
   // one range-for fetches it once (STN-190), so it is valid() there.
   if (taskElements_.contains(&vd)) {

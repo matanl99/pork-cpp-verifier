@@ -20,6 +20,10 @@ int half(int base) { return base / 2; }
 void raise(int& price) { price = 120; }
 
 // rules: SLV-159
+// expect: silver: assuming std::vector size <= PTRDIFF_MAX / element size
+long count_all(const std::vector<int>& values) { return static_cast<long>(values.size()); }
+
+// rules: SLV-159
 // expect: stone: not silver: cannot translate to C: std::async with a generic lambda is not translated yet (SLV-159)
 int computed() {
   auto task = std::async([](auto amount) { return amount; }, 3);
@@ -47,10 +51,8 @@ void joined() {
 }
 
 // rules: SLV-159
-// expect: stone: not silver: cannot translate to C: a range-for over a vector of threads is not translated yet (SLV-159)
-void workers() {
-  std::vector<std::jthread> all;
-  all.emplace_back(half, 4);
-  all.emplace_back(half, 6);
-  for (std::jthread& one : all) one.join();
+// expect: stone: not silver: cannot translate to C: std::async with a copied argument for parameter 'values' is not translated yet (SLV-159)
+long workers(std::vector<int> values) {
+  auto task = std::async(count_all, values);
+  return task.get();
 }

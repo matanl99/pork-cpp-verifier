@@ -4,7 +4,8 @@
 // SLV-159: a std::vector<std::future<R>> is a vector of the results in C,
 // each task run where push_back starts it, and get() in the range-for is
 // the element; a std::vector<std::jthread> runs each thread where
-// emplace_back starts it.
+// emplace_back starts it, and is whether it is joinable() in C: join() in
+// the range-for checks it.
 
 #include <cassert>
 #include <functional>
@@ -107,4 +108,39 @@ int two_lambdas(int left, int right) {
   workers.emplace_back([&right] { advance(right); });
   workers.clear();
   return left > right ? left : right;
+}
+
+// rules: SLV-159
+// expect: stone: not silver: assertion 'first == 0'
+int joined_in_loop_stale() {
+  int first = 0, second = 0;
+  std::vector<std::jthread> workers;
+  workers.emplace_back(advance, std::ref(first));
+  workers.emplace_back(advance, std::ref(second));
+  for (std::jthread& worker : workers) worker.join();
+  assert(first == 0);
+  return first + second;
+}
+
+// rules: SLV-159
+// expect: silver: std::vector size <= 16
+int joined_in_loop() {
+  int first = 0, second = 0;
+  std::vector<std::jthread> workers;
+  workers.emplace_back(advance, std::ref(first));
+  workers.emplace_back(advance, std::ref(second));
+  for (std::jthread& worker : workers) worker.join();
+  assert(first == 1 && second == 1);
+  return first + second;
+}
+
+// rules: SLV-159
+// expect: stone: not silver: std::jthread::join throws std::system_error: the thread is not joinable
+int joined_twice_in_loops() {
+  int first = 0;
+  std::vector<std::jthread> workers;
+  workers.emplace_back(advance, std::ref(first));
+  for (std::jthread& worker : workers) worker.join();
+  for (std::jthread& worker : workers) worker.join();
+  return first;
 }

@@ -886,9 +886,10 @@ void Translator::buildOracle(const std::string& harness, const std::vector<std::
 // --- Typer ---------------------------------------------------------------
 Text Translator::cType(QualType t) {
   t = t.getCanonicalType().getUnqualifiedType();
-  // SLV-159: an element of a vector of tasks is its result, or nothing.
+  // SLV-159: an element of a vector of tasks is its result, whether a
+  // thread is joinable(), or nothing.
   if (taskElementTypes_.contains(t.getTypePtr())) {
-    if (t->getAsCXXRecordDecl()->getName() == "jthread") return unitStruct();
+    if (t->getAsCXXRecordDecl()->getName() == "jthread") return std::string("_Bool");  // joinable()
     const auto* spec = cast<ClassTemplateSpecializationDecl>(t->getAsCXXRecordDecl());
     if (spec->getTemplateArgs()[0].getAsType()->isVoidType()) return unitStruct();
     return cType(spec->getTemplateArgs()[0].getAsType());

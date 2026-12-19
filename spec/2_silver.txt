@@ -2465,13 +2465,14 @@ nothing else touches what the thread writes until t.join() or the end of
 t's block, and that two tasks or threads write no common part of an array
 (STN-205, STN-206), so the same argument holds. A local
 std::vector<std::future<R>> or std::vector<std::jthread> built empty, in
-the forms Stone allows (STN-190, STN-210), is a vector of R, or of
-nothing, in C: each push_back(std::async(...)) or emplace_back(f, args...)
+the forms Stone allows (STN-190, STN-210), is a vector of R, of
+whether each thread is joinable(), or of nothing, in C: each push_back(std::async(...)) or emplace_back(f, args...)
 in the form above makes the call there and appends its result; size(),
 empty(), reserve() and clear() are those of the vector; and in the one
 range-for over the futures, get() of the element is its value, which
-Stone has shown is fetched once there, and wait() does nothing more. A
-range-for over the threads is not translated yet.
+Stone has shown is fetched once there, and wait() does nothing more. In a
+range-for over the threads, join() checks and clears the element as for a
+local std::jthread.
 
 Any other function that starts a task with std::async, or holds a
 std::future, std::shared_future, std::thread or std::jthread (as a local,
