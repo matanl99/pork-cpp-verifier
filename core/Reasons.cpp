@@ -140,7 +140,11 @@ std::string notSilverKind(const std::string& reason) {
   if (r.starts_with("preconditions cannot hold within the model's bounds") || r.contains(" is never reached in the proof") ||
       r.contains(" does not fit the model") || r.contains(" is larger than the model (") || modelFinding(r))
     return "model limit";
-  if (r.starts_with("cannot translate") || r.starts_with("not translated to C") || r.starts_with("no contract for '"))
+  // STN-228: a function of a receipt that is not silver there is a callee;
+  // one that is silver but has no contract there is not supported.
+  if (r.starts_with("calls '") && r.contains(" but not silver in the receipt of ")) return "callee";
+  if (r.starts_with("cannot translate") || r.starts_with("not translated to C") || r.starts_with("no contract for '") ||
+      (r.starts_with("calls '") && r.contains(", but the receipt carries no contract for it")))
     return "not supported";
   if (r.starts_with("relies on ") || r.starts_with("the interface contract '") || r.starts_with("the comparator "))
     return "callee";

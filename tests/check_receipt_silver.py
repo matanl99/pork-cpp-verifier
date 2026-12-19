@@ -12,7 +12,11 @@ is arbitrary. It checks
     bump (stone, not silver),
   - by_zero breaks the precondition of quotient (not silver, error),
   - guarded keeps it (silver), halved has no precondition (silver),
-  - bumped has no contract for bump (not supported),
+  - the receipt has no contract for decrement (silver, its precondition
+    calls another function),
+  - bumped calls bump, which is stone but not silver in the receipt
+    (callee), and decremented calls decrement, silver in the receipt but
+    without a contract there (not supported),
   - the same verdicts with the library's sources, apart from what only the
     body shows.
 Exit 77 when cbmc is missing.
@@ -69,6 +73,7 @@ def main():
         expect(v, "divide::quotient", "silver")
         expect(v, "divide::halve", "silver")
         expect(v, "divide::bump", "stone: not silver")
+        expect(v, "divide::decrement", "silver")
         text = receipt.read_text() if receipt.exists() else ""
         entries = {}
         for block in re.split(r"^function ", text, flags=re.M)[1:]:
@@ -78,13 +83,18 @@ def main():
               "receipt: no contract for divide::quotient")
         check("\n  c " in entries.get("divide::halve", ""), "receipt: no contract for divide::halve")
         check("\n  c " not in entries.get("divide::bump", ""), "receipt: a contract for divide::bump, not silver")
+        check("\n  c " not in entries.get("divide::decrement", ""),
+              "receipt: a contract for divide::decrement, whose precondition calls a function")
 
         p, v = run(pork, [f"--receipt={receipt}"], ["app.cpp"], d, include)
         check(p.returncode in (0, 1), f"app.cpp with the receipt: exit {p.returncode}: {p.stderr}")
         expect(v, "by_zero", "stone: not silver (error): precondition of 'divide::quotient'")
         expect(v, "guarded", "silver: assuming receipt libdivide.a")
         expect(v, "halved", "silver: assuming receipt libdivide.a")
-        expect(v, "bumped", "stone: not silver (not supported): no contract for 'divide::bump'")
+        expect(v, "bumped", "stone: not silver (callee): calls 'divide::bump', which is stone but not silver "
+                            "in the receipt of libdivide.a")
+        expect(v, "decremented", "stone: not silver (not supported): calls 'divide::decrement', silver in the "
+                                 "receipt of libdivide.a, but the receipt carries no contract for it")
 
         p, w = run(pork, [], ["divide.cpp", "app.cpp"], d, include)
         for name in ["by_zero", "guarded", "halved"]:

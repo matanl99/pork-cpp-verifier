@@ -139,6 +139,13 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
     silver(*facts, verdict, *prover, jobs, inScope, chosenNames.empty() ? Choice{} : Choice(chosen),
            [&](std::size_t done, std::size_t total) { report.progress("Silver proofs done (a function can need several)", done, total); });
 
+  // STN-228/SLV-21: a function of a receipt with no contract there, and why.
+  if (prover != nullptr && trust.receipts != nullptr)
+    for (auto& [usr, v] : verdict) {
+      v.reason = explainReceiptContracts(v.reason, *trust.receipts);
+      for (std::string& f : v.findings) f = explainReceiptContracts(f, *trust.receipts);
+    }
+
   // Oraklet prövar flödet: också en funktion vars krav inte håller har ett
   // flöde att pröva (den är Stone, och dess C finns).
   if (oracle != OracleMode::off && prover != nullptr && !flows.empty()) {

@@ -1,5 +1,6 @@
 #include "Classify.hpp"
 #include "Assumptions.hpp"
+#include "Reasons.hpp"
 #include "Receipt.hpp"
 
 #include <gtest/gtest.h>
@@ -240,4 +241,23 @@ TEST(Receipt, ReadsTheContractLineByLine) {
   // only a silver function's contract is used
   Receipts receipts{{*r}};
   EXPECT_EQ(receipts.contracts(), std::vector<std::string>{r->entries.at("usr:q").contract});
+}
+
+TEST(Receipt, SaysWhyAFunctionOfItHasNoContract) {
+  auto r = pork::parseReceipt(
+      "pork-receipt 1\npork 1.0\nlibrary liba.a sha256 ab\nfunction usr:b\n  name lib::bump\n"
+      "  signature int (int)\n  level stone\nfunction usr:d\n  name lib::step\n  signature int (int)\n"
+      "  level silver\n");
+  ASSERT_TRUE(r.has_value()) << r.error();
+  Receipts receipts{{*r}};
+  EXPECT_EQ(pork::explainReceiptContracts("no contract for 'lib::bump' (+1 more)", receipts),
+            "calls 'lib::bump', which is stone but not silver in the receipt of liba.a (+1 more)");
+  EXPECT_EQ(pork::explainReceiptContracts("no contract for 'lib::step'", receipts),
+            "calls 'lib::step', silver in the receipt of liba.a, but the receipt carries no contract for it");
+  // a function no receipt names keeps the reason of SLV-21
+  EXPECT_EQ(pork::explainReceiptContracts("no contract for 'other'", receipts), "no contract for 'other'");
+  EXPECT_EQ(pork::notSilverKind("calls 'lib::bump', which is stone but not silver in the receipt of liba.a"), "callee");
+  EXPECT_EQ(pork::notSilverKind("calls 'lib::step', silver in the receipt of liba.a, but the receipt carries no "
+                                "contract for it"),
+            "not supported");
 }

@@ -16,4 +16,13 @@ int halve(int a) { return a / 2; }
 
 int bump(int a) { return a + 1; }
 
+// Silver, but its precondition calls another function: the receipt
+// carries no contract for it.
+bool positive(int a) { return a > 0; }
+
+int decrement(int a) {
+  PORK_PRE(positive(a));
+  return a - 1;
+}
+
 }  // namespace divide

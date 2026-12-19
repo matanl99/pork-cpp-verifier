@@ -15,3 +15,9 @@ int halved(int a) { return divide::halve(a); }
 
 // bump is Stone but not Silver in the library: no contract for it.
 int bumped(int a) { return divide::bump(a); }
+
+// decrement is silver in the library, but its contract is not in the receipt.
+int decremented(int a) {
+  if (a <= 0) return 0;
+  return divide::decrement(a);
+}

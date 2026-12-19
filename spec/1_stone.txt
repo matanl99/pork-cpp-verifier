@@ -5150,8 +5150,13 @@ the objects behind its pointers) arbitrary otherwise. A Silver proof of a
 caller uses it as the contract of a trusted function: a call that breaks
 the precondition is an error (`precondition of 'geo::div_by'`), and
 nothing the body does beyond its postcondition is known. A function the
-receipt gives no contract (Stone but not Silver, a member function) has
-none in the caller's proof (`no contract for 'geo::bump'`).
+receipt gives no contract has none in the caller's proof, and the reason
+says why: the function is not silver in the library (`calls 'geo::bump',
+which is stone but not silver in the receipt of libgeo.a`, a callee), or
+it is but its contract cannot be carried, as for a member function or a
+condition that calls another function (`calls 'geo::step', silver in the
+receipt of libgeo.a, but the receipt carries no contract for it`, not
+supported).
 
 STN-229  Typed string literals  [allows]
 A wide, UTF-8, UTF-16 or UTF-32 string literal (`L"abc"`, `u8"å"`, `u"ab"`,
