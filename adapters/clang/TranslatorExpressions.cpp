@@ -529,17 +529,27 @@ Text Translator::castExpr(const CastExpr& c) {
 // temporär B med basdelen före anropet, som skrivs tillbaka efter det
 // (call). En pekare in i den härledda structen vore en konvertering mellan
 // olika structtyper, som inte är exakt C (SLV-2).
-Text Translator::baseCopy(const CastExpr& c, const Expr& sub, bool constTarget) {
+// With pointee, c converts a pointer and the result is the value of the
+// base part it points to (the object of a const method, which is a value in
+// C).
+Text Translator::baseCopy(const CastExpr& c, const Expr& sub, bool constTarget, bool pointee) {
   bool pointer = c.getType()->isPointerType();
   QualType baseType = pointer ? c.getType()->getPointeeType() : c.getType();
   const CXXRecordDecl* base = baseType->getAsCXXRecordDecl();
   if (base == nullptr || !base->hasDefinition()) return fail("conversion to an incomplete base class");
   if ((pointer || c.isGLValue()) && !baseType.isConstQualified() && !constTarget)
     return basePart(c, sub, pointer);
-  if (pointer) return fail("conversion to a pointer to the const base class " + recordName(*base));
-  TRY(bt, cType(c.getType().getUnqualifiedType()));
-  TRY(dt, cType(sub.getType().getUnqualifiedType()));
-  TRY(x, expr(&sub));
+  if (pointer && !pointee) return fail("conversion to a pointer to the const base class " + recordName(*base));
+  TRY(bt, cType(baseType.getUnqualifiedType()));
+  QualType derived = pointer ? sub.getType()->getPointeeType() : sub.getType();
+  TRY(dt, cType(derived.getUnqualifiedType()));
+  std::string x;
+  if (pointer && isThis(&sub)) {
+    x = selfValue();
+  } else {
+    TRY(e, expr(&sub));
+    x = pointer ? "(*" + e + ")" : e;
+  }
   std::vector<const FieldDecl*> fields = allFields(*base->getDefinition());
   if (fields.empty()) return "(" + discarded(&sub, x) + ", (" + bt + "){0})";
   std::string t = "pork_db" + std::to_string(++loops_), init;

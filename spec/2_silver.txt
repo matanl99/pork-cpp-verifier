@@ -480,6 +480,7 @@ translated either (`cannot translate 'f' to C`). `return *this` as `C&`
 SLV-46  Conversion to a base class
 A conversion of a derived class to a const base class (an argument for a
 `const B&` or `B` parameter, the object of a const member function of B,
+also `this` in a member function of the derived class (`B::f()` or `f()`),
 `B b = d;`) shall be translated as a copy of the base part: a `struct B` with
 each field of B (its own bases' fields first, as in the flat struct of the
 derived class) taken from the derived value. `const T&` is a value in C

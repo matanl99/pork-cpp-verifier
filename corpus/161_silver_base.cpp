@@ -234,3 +234,53 @@ void use_port(Port& p) { p.ping(); }
 // rules: SLV-46
 // expect: stone: not silver: cannot translate to C: conversion to the non-const base class Port (not translated yet)
 void port_caller(Pinger& p) { use_port(p); }
+
+// A const method of the base on `this` in the derived class, qualified or
+// not, also from a method that is not const: the method gets a copy of the
+// base part.
+struct Reader : Base {
+  int c;
+  // rules: SLV-46
+  // expect: silver
+  int qualified() const {
+    PORK_PRE(a < 1000 && a > -1000 && b < 1000 && b > -1000);
+    return Base::diff();
+  }
+  // rules: SLV-46
+  // expect: silver
+  int unqualified() const {
+    PORK_PRE(a < 1000 && a > -1000 && b < 1000 && b > -1000);
+    return diff();
+  }
+  // rules: SLV-46
+  // expect: silver
+  int from_mutable() {
+    PORK_PRE(a < 1000 && a > -1000 && b < 1000 && b > -1000);
+    c = 1;
+    return Base::diff() + c;
+  }
+};
+
+// rules: SLV-46
+// expect: silver
+int read_through_this(Reader& r) {
+  r.a = 5;
+  r.b = 2;
+  r.c = 0;
+  int q = r.qualified();
+  int u = r.unqualified();
+  assert(q == 3 && u == 3);
+  int m = r.from_mutable();
+  assert(m == 4 && r.c == 1 && r.a == 5);
+  return m;
+}
+
+// rules: SLV-46
+// expect: stone: not silver: assertion 'q == 0'
+int read_through_this_wrong(Reader& r) {
+  r.a = 5;
+  r.b = 2;
+  int q = r.qualified();
+  assert(q == 0);
+  return q;
+}

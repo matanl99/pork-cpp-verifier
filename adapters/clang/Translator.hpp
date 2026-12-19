@@ -706,7 +706,7 @@ class Translator {
   std::string discarded(const Expr* e, const std::string& t);
   Text unmarkedExpr(const Expr* e);
   Text castExpr(const CastExpr& c);
-  Text baseCopy(const CastExpr& c, const Expr& sub, bool constTarget = false);
+  Text baseCopy(const CastExpr& c, const Expr& sub, bool constTarget = false, bool pointee = false);
   Text basePart(const CastExpr& c, const Expr& sub, bool pointer);
   bool constantFits(const Expr& e, QualType to) const;
   static const EnumDecl* unfixedEnum(QualType t);

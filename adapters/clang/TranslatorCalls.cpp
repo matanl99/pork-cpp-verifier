@@ -802,8 +802,23 @@ Text Translator::call(const CallExpr& c) {
         if (self_ == Self::none) return fail("'this' outside a method");
         add(selfValue());
       } else {
-        TRY(o, expr(object));
-        add(o);
+        // The object of a const method is a value in C. A pointer object is
+        // a pointer converted to a base (`Base::f()` or `f()` on `this` in a
+        // derived class, SLV-46), maybe through `Base *` before `const Base
+        // *`: the method gets a copy of the base part.
+        const Expr* ob = object->IgnoreParens();
+        for (const auto* nc = dyn_cast<ImplicitCastExpr>(ob); nc != nullptr && nc->getCastKind() == CK_NoOp;
+             nc = dyn_cast<ImplicitCastExpr>(ob))
+          ob = nc->getSubExpr()->IgnoreParens();
+        const auto* bc = dyn_cast<ImplicitCastExpr>(ob);
+        if (object->getType()->isPointerType() && bc != nullptr &&
+            (bc->getCastKind() == CK_DerivedToBase || bc->getCastKind() == CK_UncheckedDerivedToBase)) {
+          TRY(o, baseCopy(*bc, *bc->getSubExpr(), true, true));
+          add(o);
+        } else {
+          TRY(o, expr(object));
+          add(o);
+        }
       }
     } else if (const auto* bc = dyn_cast<ImplicitCastExpr>(strip(object));
                bc != nullptr && object->getType()->isPointerType() &&
