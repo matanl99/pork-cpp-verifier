@@ -783,6 +783,7 @@ Text Translator::call(const CallExpr& c) {
     if (viewSpec(ctx_.getCanonicalTagType(md->getParent())) != nullptr) return viewCall(c, *md, object, first);
     if (const auto* spec = variantSpec(md->getParent()))
       return variantCall(c, *md, object, first, *spec);
+    if (valarraySpec(ctx_.getCanonicalTagType(md->getParent())) != nullptr) return valarrayCall(c, *md, object, first);
     if (stdArraySpec(ctx_.getCanonicalTagType(md->getParent())) != nullptr)
       return arrayCall(c, *md, object, first);
     if (bitsetSpec(ctx_.getCanonicalTagType(md->getParent())) != nullptr) return bitsetCall(c, *md, object, first);
@@ -1127,6 +1128,7 @@ Text Translator::construct(const CXXConstructExpr& c) {
     }
     return fail("std::bitset built from a string (not translated yet)");
   }
+  if (const auto* spec = valarraySpec(c.getType())) return valarrayConstruct(c, *spec);  // SLV-185
   if (indirectSpec(c.getType()) != nullptr) return indirectConstruct(c);
   // std::array<P, N> a; med P en klass: P:s standardkonstruktor för varje
   // element (den egna i tur och ordning, annars fältinitierarna).

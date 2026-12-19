@@ -114,6 +114,19 @@ const ClassTemplateSpecializationDecl* bitsetSpec(QualType t) {
   if (n == 0 || n > 4096) return nullptr;
   return spec;
 }
+
+// SLV-185: std::valarray<T> of an arithmetic T (not bool), with the
+// struct of the sequence model ({size, data}).
+const ClassTemplateSpecializationDecl* valarraySpec(QualType t) {
+  const auto* spec =
+      dyn_cast_or_null<ClassTemplateSpecializationDecl>(t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
+  if (spec == nullptr || spec->getSpecializedTemplate()->getQualifiedNameAsString() != "std::valarray" ||
+      spec->getTemplateArgs().size() != 1 || spec->getTemplateArgs()[0].getKind() != TemplateArgument::Type)
+    return nullptr;
+  QualType e = spec->getTemplateArgs()[0].getAsType();
+  if (!e->isArithmeticType() || e->isBooleanType()) return nullptr;
+  return spec;
+}
 // std::basic_string<char> (std::string): modelleras som en vektor av char.
 const ClassTemplateSpecializationDecl* stringSpec(const CXXRecordDecl* rd) {
   const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(rd);
@@ -336,6 +349,7 @@ std::string sequenceName(const ClassTemplateSpecializationDecl& spec) {
   if (n == "std::forward_list" || n == "std::_Fwd_list_iterator" || n == "std::_Fwd_list_const_iterator")
     return "std::forward_list";
   if (n == "std::inplace_vector") return "std::inplace_vector";
+  if (n == "std::valarray") return "std::valarray";  // SLV-185
   return n == "std::deque" || n == "std::_Deque_iterator" ? "std::deque" : "std::vector";
 }
 

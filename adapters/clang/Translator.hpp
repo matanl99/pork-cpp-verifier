@@ -348,6 +348,10 @@ class Translator {
   static bool sharedSpec(QualType t);
   bool holdsShared(QualType t);
   std::optional<std::string> sharedLifetime();
+  // SLV-185: std::valarray, only as local variables used through members.
+  std::optional<std::string> valarrayUse();
+  Text valarrayConstruct(const CXXConstructExpr& c, const ClassTemplateSpecializationDecl& spec);
+  Text valarrayCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first);
   std::optional<std::string> concurrentTask();
   // SLV-159: a local std::future from std::async, translated as the call.
   struct Task {

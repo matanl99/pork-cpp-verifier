@@ -102,6 +102,7 @@ std::expected<CFunction, std::string> Translator::run() {
     if (std::optional<std::string> why = unsupportedDestruction(fd_.getBody())) return fail(*why);
   if (fd_.hasBody()) throwOnlyCallees(fd_.getBody());
   if (std::optional<std::string> why = sharedLifetime()) return fail(*why);
+  if (std::optional<std::string> why = valarrayUse()) return fail(*why);  // SLV-185
 
   // SLV-39: en konstruktor är en metod på ett objekt som inte är giltigt än.
   const auto* ctor = dyn_cast<CXXConstructorDecl>(&fd_);

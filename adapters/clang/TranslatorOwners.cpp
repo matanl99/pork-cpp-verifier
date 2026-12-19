@@ -1219,6 +1219,9 @@ Text Translator::record(const CXXRecordDecl& decl) {
   if (const auto* spec = expectedSpec(ctx_.getCanonicalTagType(rd))) return expectedStruct(*spec);
   if (const auto* spec = unexpectedSpec(ctx_.getCanonicalTagType(rd))) return unexpectedStruct(*spec);
   if (const auto* spec = sequenceSpec(rd)) return vectorStruct(*spec);
+  // SLV-185: a local std::valarray has the sequence struct (valarrayUse
+  // keeps it out of inputs, outputs and fields).
+  if (const auto* spec = valarraySpec(ctx_.getCanonicalTagType(rd))) return vectorStruct(*spec);
   if (const auto* spec = priorityQueueSpec(rd)) return priorityQueueStruct(*spec);
   if (QualType c = adaptedContainer(ctx_.getCanonicalTagType(rd)); !c.isNull()) return cType(c);  // SLV-168
   if (const auto* spec = variantSpec(rd)) return variantStruct(*spec);

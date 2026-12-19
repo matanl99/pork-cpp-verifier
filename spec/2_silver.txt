@@ -3024,3 +3024,16 @@ in test, set, reset and flip and breaks the precondition of operator[];
 to_ulong and to_ullong throw std::overflow_error when a set bit does not
 fit. The non-const operator[] (std::bitset::reference), construction from
 a string and the free operators &, | and ^ are not translated.
+
+SLV-185  std::valarray as a local  [allows]
+A std::valarray<T> of an arithmetic T other than bool shall be translated
+as a sequence of at most the vector bound elements when it is a local
+variable used only as the object of its own members and initialised by a
+constructor or by one of those members ([numarray]): valarray(),
+valarray(n), valarray(x, n), valarray{a, b, ...}, copies, size,
+operator[] (precondition n < size()), sum, min and max (precondition
+size() > 0), shift and cshift, resize(n) and resize(n, c) (every element
+then c), swap, assignment from a valarray, and +=, -= and *= with a value
+or with a valarray (precondition of equal sizes). A valarray parameter,
+result, field or reference, the free operators, slices, masks and apply
+are not translated.

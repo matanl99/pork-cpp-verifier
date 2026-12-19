@@ -1328,4 +1328,199 @@ bool Translator::elementHeld(const Expr* object) const {
   return held;
 }
 
+
+// SLV-185: std::valarray<T> is translated only as a local variable (not
+// static, not a reference) used as the object or an argument of its own
+// members, and initialised by a constructor or by one of those members
+// (shift, cshift). It is then never an input, an output or a field, whose
+// translations know only the sequences.
+std::optional<std::string> Translator::valarrayUse() {
+  auto isValarray = [&](QualType t) { return valarraySpec(t) != nullptr; };
+  for (const ParmVarDecl* p : fd_.parameters())
+    if (isValarray(p->getType())) return std::string("std::valarray parameter (not translated yet)");
+  if (isValarray(fd_.getReturnType())) return std::string("std::valarray result (not translated yet)");
+  if (const auto* md = dyn_cast<CXXMethodDecl>(&fd_))
+    for (const FieldDecl* f : md->getParent()->fields())
+      if (isValarray(f->getType())) return std::string("std::valarray field (not translated yet)");
+  if (!fd_.hasBody()) return std::nullopt;
+  std::optional<std::string> why;
+  auto allowedAt = [&](const Expr* e) {
+    const Expr* at = e;
+    for (;;) {
+      auto ps = ctx_.getParents(*at);
+      if (ps.size() != 1) return false;
+      if (const auto* v = ps[0].get<VarDecl>())
+        return v->getInit() != nullptr && v->hasLocalStorage() && !v->getType()->isReferenceType() && !isa<ParmVarDecl>(v) &&
+               isValarray(v->getType());
+      const Stmt* p = ps[0].get<Stmt>();
+      if (p == nullptr) return false;
+      // a member call of its own whose result (*this) is discarded: `w += v;`
+      if (!isa<Expr>(p)) {
+        const CXXMethodDecl* m = nullptr;
+        if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(e)) m = dyn_cast_or_null<CXXMethodDecl>(oc->getDirectCallee());
+        if (const auto* mc = dyn_cast<CXXMemberCallExpr>(e)) m = mc->getMethodDecl();
+        return m != nullptr && isValarray(ctx_.getCanonicalTagType(m->getParent()));
+      }
+      if (isa<ImplicitCastExpr, MaterializeTemporaryExpr, CXXBindTemporaryExpr, ExprWithCleanups, ParenExpr>(p)) {
+        if (const auto* ic = dyn_cast<ImplicitCastExpr>(p); ic != nullptr && ic->getCastKind() != CK_NoOp) return false;
+        at = cast<Expr>(p);
+        continue;
+      }
+      // a copy into a local: `T a = v.shift(1);`
+      if (const auto* ce = dyn_cast<CXXConstructExpr>(p); ce != nullptr && ce->getNumArgs() == 1 && isValarray(ce->getType())) {
+        at = ce;
+        continue;
+      }
+      if (const auto* me = dyn_cast<MemberExpr>(p))
+        return me->getBase() == at && isa<CXXMethodDecl>(me->getMemberDecl()) &&
+               isValarray(ctx_.getCanonicalTagType(cast<CXXMethodDecl>(me->getMemberDecl())->getParent()));
+      if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(p)) {
+        const auto* m = dyn_cast_or_null<CXXMethodDecl>(oc->getDirectCallee());
+        return m != nullptr && isValarray(ctx_.getCanonicalTagType(m->getParent()));
+      }
+      if (const auto* mc = dyn_cast<CXXMemberCallExpr>(p)) {
+        const CXXMethodDecl* m = mc->getMethodDecl();
+        return m != nullptr && isValarray(ctx_.getCanonicalTagType(m->getParent()));
+      }
+      return false;
+    }
+  };
+  std::function<void(const Stmt*)> scan = [&](const Stmt* s) {
+    if (s == nullptr || why) return;
+    if (const auto* ds = dyn_cast<DeclStmt>(s))
+      for (const Decl* d : ds->decls())
+        if (const auto* v = dyn_cast<VarDecl>(d); v != nullptr && isValarray(v->getType()) &&
+                                                  (!v->hasLocalStorage() || v->getType()->isReferenceType()))
+          why = "std::valarray other than a local variable (not translated yet)";
+    if (const auto* e = dyn_cast<Expr>(s); e != nullptr && isValarray(e->getType()) && !isa<ImplicitCastExpr, MaterializeTemporaryExpr, CXXBindTemporaryExpr, ExprWithCleanups, ParenExpr>(e)) {
+      if (!allowedAt(e)) {
+        why = "std::valarray used other than through its members or as a local (not translated yet)";
+        return;
+      }
+    }
+    if (isa<LambdaExpr>(s)) {
+      for (const Stmt* c : s->children())
+        if (const auto* e = dyn_cast_or_null<Expr>(c); e != nullptr && isValarray(e->getType()))
+          why = "std::valarray in a lambda (not translated yet)";
+    }
+    for (const Stmt* c : s->children()) scan(c);
+  };
+  scan(fd_.getBody());
+  return why;
+}
+
+// SLV-185, [valarray.cons]: valarray() is empty, valarray(n) has n
+// value-initialised elements, valarray(x, n) n copies of x (the value
+// first), valarray{a, b} the list.
+Text Translator::valarrayConstruct(const CXXConstructExpr& c, const ClassTemplateSpecializationDecl& spec) {
+  const CXXConstructorDecl* ctor = c.getConstructor();
+  if (ctor->isCopyOrMoveConstructor() && c.getNumArgs() == 1) return expr(c.getArg(0));
+  if (c.getNumArgs() == 0) return zero(c.getType());
+  if (std::optional<Text> listed = listConstruct(c, spec)) return *listed;
+  QualType et = optionalValue(spec);
+  TRY(ct, cType(c.getType()));
+  TRY(z, zero(c.getType()));
+  std::string t = "pork_va" + std::to_string(++loops_), k = "pork_vk" + std::to_string(loops_);
+  const Expr* count = nullptr;
+  std::string value = "0";
+  if (c.getNumArgs() == 1 && ctor->getNumParams() == 1 && ctor->getParamDecl(0)->getType()->isIntegerType() &&
+      !ctor->getParamDecl(0)->getType()->isReferenceType()) {
+    count = c.getArg(0);
+  } else if (c.getNumArgs() == 2 && ctor->getNumParams() == 2 && !ctor->getParamDecl(0)->getType()->isPointerType() &&
+             ctor->getParamDecl(1)->getType()->isIntegerType()) {
+    TRY(x, convertedTo(c.getArg(0), et));
+    value = x;
+    count = c.getArg(1);
+  } else {
+    return fail("constructor of std::valarray (not translated yet)");
+  }
+  TRY(n, expr(count));
+  TRY(ect, cType(et));
+  return "({ " + ect + " pork_vx = " + value + "; unsigned long pork_vn = (unsigned long)(" + n + "); " + ct + " " + t +
+         " = " + z + "; PORK_LIMIT(pork_vn <= " + bound() + ", " + quoted(vectorGrowMessage("std::valarray")) +
+         "); if (pork_vn <= " + bound() + ") { for (unsigned long " + k + " = 0; " + k + " < pork_vn; ++" + k + ") " +
+         t + ".data[" + k + "] = pork_vx; " + t + ".size = pork_vn; } " + t + "; })";
+}
+
+// SLV-185, [valarray.access], [valarray.members], [valarray.cassign]:
+// size, operator[] (precondition n < size()), sum, min and max
+// (precondition size() > 0), shift and cshift, resize(n, c) (every
+// element c), swap, assignment, and the compound assignments +=, -=, *=
+// with a value or a valarray of the same size (precondition).
+Text Translator::valarrayCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first) {
+  const auto* spec = valarraySpec(ctx_.getCanonicalTagType(md.getParent()));
+  const std::string q = "std::valarray";
+  std::string member = memberName(md);
+  unsigned nargs = c.getNumArgs() - first;
+  if (isThis(object)) return fail(q + " as 'this'");
+  TRY(o, objectExpr(object));
+  TRY(ct, cType(ctx_.getCanonicalTagType(spec)));
+  TRY(et, cType(optionalValue(*spec)));
+  std::string k = "pork_vk" + std::to_string(++loops_);
+  if (member == "size" && nargs == 0) return "(" + o + ").size";
+  if (member == "operator[]" && nargs == 1 && c.getArg(first)->getType()->isIntegerType()) {
+    TRY(i, expr(c.getArg(first)));
+    if (!isPath(object))  // a temporary (`v.shift(1)[0]`): the element's value
+      return "({ " + ct + " pork_vt = " + o + "; unsigned long pork_vi = (unsigned long)(" + i +
+             "); __CPROVER_assert(pork_vi < pork_vt.size, " +
+             quoted("precondition of '" + q + "::operator[]': n < size()") +
+             "); pork_vt.data[pork_vi < pork_vt.size ? pork_vi : 0]; })";
+    std::string r = "(*({ unsigned long pork_vi = (unsigned long)(" + i + "); __CPROVER_assert(pork_vi < (" + o +
+                    ").size, " + quoted("precondition of '" + q + "::operator[]': n < size()") + "); &(" + o +
+                    ").data[pork_vi < (" + o + ").size ? pork_vi : 0]; }))";
+    return r;
+  }
+  auto nonEmpty = [&](const std::string& m) {
+    return "__CPROVER_assert((" + o + ").size > 0, " + quoted("precondition of '" + q + "::" + m + "': size() > 0") + ")";
+  };
+  if ((member == "sum" || member == "min" || member == "max") && nargs == 0) {
+    std::string step = member == "sum" ? "pork_vr = pork_vr + (" + o + ").data[" + k + "];"
+                       : member == "min" ? "if ((" + o + ").data[" + k + "] < pork_vr) pork_vr = (" + o + ").data[" + k + "];"
+                                         : "if (pork_vr < (" + o + ").data[" + k + "]) pork_vr = (" + o + ").data[" + k + "];";
+    return "({ " + nonEmpty(member) + "; " + et + " pork_vr = (" + o + ").size > 0 ? (" + o + ").data[0] : (" + et +
+           ")0; for (unsigned long " + k + " = 1; " + k + " < (" + o + ").size; ++" + k + ") " + step + " pork_vr; })";
+  }
+  if ((member == "shift" || member == "cshift") && nargs == 1) {
+    TRY(s, expr(c.getArg(first)));
+    std::string src = member == "shift"
+                          ? "(pork_vj >= 0 && pork_vj < pork_vs ? (" + o + ").data[pork_vj] : (" + et + ")0)"
+                          : "(" + o + ").data[(unsigned long)(((pork_vj % pork_vs) + pork_vs) % pork_vs)]";
+    return "({ " + ct + " pork_vt = " + o + "; long long pork_vs = (long long)(" + o + ").size; long long pork_vd = (long long)(" + s +
+           "); for (unsigned long " + k + " = 0; " + k + " < (" + o + ").size; ++" + k + ") { long long pork_vj = (long long)" +
+           k + " + pork_vd; pork_vt.data[" + k + "] = " + src + "; } pork_vt; })";
+  }
+  if (!isPath(object)) return fail(q + "::" + member + " on a temporary");
+  auto self = [&](const std::string& body) { return "(*({ " + body + " &" + o + "; }))"; };
+  if (member == "resize" && (nargs == 1 || nargs == 2)) {
+    TRY(n, expr(c.getArg(first)));
+    std::string x = "(" + et + ")0";
+    if (nargs == 2) {
+      TRY(v, convertedTo(c.getArg(first + 1), optionalValue(*spec)));
+      x = v;
+    }
+    return "({ " + et + " pork_vx = " + x + "; unsigned long pork_vn = (unsigned long)(" + n + "); PORK_LIMIT(pork_vn <= " +
+           bound() + ", " + quoted(vectorGrowMessage(q)) + "); if (pork_vn <= " + bound() + ") { for (unsigned long " + k +
+           " = 0; " + k + " < pork_vn; ++" + k + ") " + o + ".data[" + k + "] = pork_vx; " + o + ".size = pork_vn; } })";
+  }
+  if (member == "swap" && nargs == 1) return swapPaths(object, c.getArg(first), q + "::swap");
+  if (member == "operator=" && nargs == 1 && valarraySpec(c.getArg(first)->getType()) != nullptr) {
+    TRY(b, expr(c.getArg(first)));
+    return self(o + " = " + b + ";");
+  }
+  if ((member == "operator+=" || member == "operator-=" || member == "operator*=") && nargs == 1) {
+    std::string op = member.substr(8, 1);
+    if (valarraySpec(c.getArg(first)->getType()) != nullptr) {
+      TRY(b, expr(c.getArg(first)));
+      return self(ct + " pork_vb = " + b + "; __CPROVER_assert(pork_vb.size == " + o + ".size, " +
+                  quoted("precondition of '" + q + "::" + member + "': size() == v.size()") + "); for (unsigned long " + k +
+                  " = 0; " + k + " < " + o + ".size && " + k + " < pork_vb.size; ++" + k + ") " + o + ".data[" + k +
+                  "] = " + o + ".data[" + k + "] " + op + " pork_vb.data[" + k + "];");
+    }
+    TRY(x, convertedTo(c.getArg(first), optionalValue(*spec)));
+    return self(et + " pork_vx = " + x + "; for (unsigned long " + k + " = 0; " + k + " < " + o + ".size; ++" + k + ") " +
+                o + ".data[" + k + "] = " + o + ".data[" + k + "] " + op + " pork_vx;");
+  }
+  return fail(q + "::" + member + " (not translated yet)");
+}
+
 }  // namespace pork::ctranslate
