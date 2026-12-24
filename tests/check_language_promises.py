@@ -45,3 +45,9 @@ if shutil.which("cbmc"):
         output = analyze("model.cpp", options=proof, flags=(flag,) if flag else ())
         for name in ("twice", "next"):
             expect(output, name, "stone: not silver (model limit): target ABI" if flag else "silver")
+
+redirect = analyze("definitions.cpp", "redirect.cpp", jobs=2)
+for name in ("helper", "helper2"):
+    expect(redirect, name, "not-stone: function has an asm label")
+for name in ("use_asm", "use_pragma"):
+    expect(redirect, name, "not-stone: calls function with an asm label")

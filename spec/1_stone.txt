@@ -5704,3 +5704,9 @@ A typedef or using alias may not raise the alignment of the underlying
 type with aligned. Reject align_value on pointer variables, parameters
 and aliases. An alignas declaration on a class or variable provides
 actual storage alignment and remains permitted.
+
+STN-247  Assembler names [allows] [rejects]
+Reject a function and calls to it if any project declaration assigns an
+asm label, including through #pragma redefine_extname. Redirects declared
+in system headers retain their existing trust rules. An asm label on a
+global variable does not exempt it from the rules on global state.

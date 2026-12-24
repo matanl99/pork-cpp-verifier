@@ -1466,6 +1466,9 @@ class Consumer : public SemaConsumer {
           return true;
         }
         bool VisitFunctionDecl(FunctionDecl* fd) override {
+          if (const auto* label = fd->getAttr<AsmLabelAttr>(); label &&
+              !fd->getASTContext().getSourceManager().isInSystemHeader(label->getLocation()))
+            if (auto key = usrOf(*fd); !key.empty()) names.asmLabels.insert(key);
           const auto* md = dyn_cast<CXXMethodDecl>(fd);
           if (fd->isNoReturn() && ((names.multipleUnits && fd->isExternallyVisible()) ||
                                    (md && md->isVirtual()))) {
@@ -1915,6 +1918,7 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
     // different units. Preserve the limit regardless of merge order.
     for (const auto& [key, reason] : n.proofLimits)
       if (auto it = facts.find(key); it != facts.end()) it->second.c = std::unexpected(reason);
+    names.asmLabels.insert(n.asmLabels.begin(), n.asmLabels.end());
     names.noReturnPromises.insert(n.noReturnPromises.begin(), n.noReturnPromises.end());
     names.normalExits.insert(n.normalExits.begin(), n.normalExits.end());
     names.system.insert(n.system.begin(), n.system.end());
@@ -1932,6 +1936,20 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
     if (!f.patternUsr.empty()) {
       if (names.requiredByDeclaration.contains(f.patternUsr)) f.required = true;
       if (names.trustedByDeclaration.contains(f.patternUsr)) f.trusted = true;
+    }
+  // STN-247: an assembler name can bypass the definition selected by USR.
+  if (!names.asmLabels.empty())
+    for (auto& [usr, f] : facts) {
+      if (names.asmLabels.contains(usr)) {
+        f.trusted = false;
+        f.local = "function has an asm label";
+      } else if (!f.local) {
+        for (const auto& [key, c] : f.callees)
+          if (names.asmLabels.contains(key)) {
+            f.local = "calls function with an asm label";
+            break;
+          }
+      }
     }
   // STN-113 must hold before the call graph propagates local failures.
   for (const auto& key : names.noReturnPromises) {
