@@ -353,6 +353,89 @@ in every unit. `core/Silver.cpp` takes the translation from the unit where
 it is defined. When there is none (trusted through the trust file, or
 missing), the name is `#define`d to the contract.
 
+## Experimental OpenCL search
+
+Configure with `-DPORK_OPENCL=ON` and OpenCL development headers and loader.
+Keep `pork-gpu-hunt` alongside `pork`. With a GPU driver and its OpenCL ICD
+installed, run `pork --silver --silver-gpu=hunt file.cpp -- -std=c++23`.
+The default is off. To check a build on real hardware, run
+`python3 -I tests/check_gpu_hunt.py build/pork` with CBMC on PATH.
+
+The helper samples up to 2^20 inputs per generated C program. It accepts a
+subset of straight-line programs up to 64 KiB with one or two integer
+parameters of at most 32 bits. This experimental branch also accepts one
+or two parameters of the same floating-point type (`float` or `double`).
+It samples finite inputs including signed zeros and extreme values, and
+checks basic arithmetic for zero divisors and non-finite results. The
+helper returns raw bits for constrained CBMC replay. GPU rounding and
+subnormal handling can differ from CBMC, so a miss provides no guarantee.
+Double precision requires device support. Add `--fp64` to the hardware
+test above to exercise both precisions.
+
+A program outside that subset is tried on a second path. The
+helper compiles the harness and the functions it calls to a small
+instruction stream, and one fixed kernel interprets it for 64 to 16384
+sampled inputs, more for a small model. A model may take 65536 cells
+and 65536 instructions; a constant takes one cell however often it
+occurs. This path covers `if`, `else`, conditional and short-circuit
+expressions, `switch`, `for`, `while` and `do` loops with `break` and
+`continue`, shifts, calls,
+structs, constant arrays and the modelled `std::vector`, `std::string`
+and `std::string_view`, for up to 12 inputs and programs up to 384 KiB
+(512 KiB with the contract functions).
+Each lane runs at most 131072 instructions. Integer inputs come from a pool
+of fixed edge values, the constants of the program with their neighbours
+and negations, and the numbers up to 20. The first lanes give every input
+the same pool value. Later lanes choose per input between a constant, a
+pool value, a boundary of the input's type, a number below 64, a power of
+two or its neighbour, and random bits, so that inputs differ within a lane.
+A `double` input takes whole numbers from the same choice. Sizes run from
+zero to the model bound, and bytes from a small alphabet extended with the
+program's constants below 128. A quarter of the lanes carry the bytes of a
+string constant of the program, or a small integer constant as decimal
+text, as it is, one byte longer or one byte shorter. A value the model
+leaves open inside a function, such as a vector's capacity, is sampled per
+call site as zero, a small value or the largest value, and is not part of
+the replay. An assumption that
+fails, an exhausted step budget or an unsupported instruction ends a lane
+without a candidate, and so does the model's loop unrolling limit. A union
+runs with its members side by side, which is right as long as only the
+member last written is read. A struct with a union and a field `index`,
+the model of `std::variant`, gets a sampled tag and values in the member
+the tag picks. The bodies of the contract functions (`contracts/std.c` and
+`--contracts` files, with their include lines removed) follow the program
+to the helper, so `std::clamp` or `std::fabs` runs as its contract. A call through an
+interface that the model leaves open gives a sampled result. Heap
+storage (`malloc`) is outside it. A bit-field holds a value of its
+width: a store keeps the low bits, and its inputs come from that range. `float` runs as the `double` of the same
+value with every result rounded to `float`, and a conversion to an integer
+outside the target's range is a candidate. The replay replaces the initializer of each input with the sampled
+numbers and leaves the rest of the harness unchanged.
+
+On Linux, one helper handles all requests in a Pork invocation.
+It creates the OpenCL context on the first supported request and keeps
+the 32 most recently used kernels, keyed by their exact OpenCL source.
+A kernel cache hit still runs the search with a cleared result buffer.
+The summary counts these hits separately from Silver's proof cache. It
+also counts the programs `without a check`: the search could run them, but
+no input could make anything in them fail, as in a getter. `unsupported`
+is left for programs outside the subset. With `PORK_GPU_WHY=1` in the
+environment the helper writes the reason for each to standard error.
+Other platforms start a fresh helper per request.
+
+Each request has a five-second timeout. If the helper stalls, exits or
+returns malformed data, Silver disables it for the rest of the run and
+continues with normal analysis. GPU startup and replay can still cost
+more than ordinary search. The prover memory limit applies to CBMC,
+leaving the GPU driver's address space unrestricted.
+
+CBMC rechecks candidates by constraining inputs in the original harness.
+Only confirmed errors can end the search. Unsupported programs, unavailable
+devices, misses and inconclusive replays continue through the usual passes.
+`--silver-hunt=0` independently disables the ordinary CPU search.
+Use `--no-silver-cache` to measure a fresh run and check the OpenCL summary
+for unsupported programs and confirmed findings.
+
 ## ESBMC as prover
 
 [ESBMC](https://github.com/esbmc/esbmc) is used with `--silver-prover=esbmc`

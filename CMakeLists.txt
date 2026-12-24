@@ -163,7 +163,7 @@ if(NOT LLVM_ENABLE_RTTI)
 endif()
 
 # --- Utgående adapter: CBMC (Silver), extern process ---
-add_library(pork_cbmc STATIC adapters/cbmc/CbmcProver.cpp adapters/cbmc/HuntFirstProver.cpp adapters/cbmc/Prepass.cpp adapters/cbmc/FloatInterval.cpp)
+add_library(pork_cbmc STATIC adapters/cbmc/CbmcProver.cpp adapters/cbmc/HuntFirstProver.cpp adapters/cbmc/GpuHuntProver.cpp adapters/cbmc/Prepass.cpp adapters/cbmc/FloatInterval.cpp)
 target_include_directories(pork_cbmc PUBLIC adapters/cbmc)
 target_include_directories(pork_cbmc SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
 target_link_libraries(pork_cbmc PUBLIC pork_core PRIVATE pork_process LLVM)
@@ -217,6 +217,16 @@ endif()
 # moved or copied together with its build directory keeps finding its own.
 file(RELATIVE_PATH PORK_CONTRACTS_REL "${CMAKE_CURRENT_BINARY_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/contracts")
 add_executable(pork app/main.cpp app/ShieldRun.cpp app/SilverRace.cpp)
+option(PORK_OPENCL "Build the experimental OpenCL witness search helper" OFF)
+if(PORK_OPENCL)
+  find_package(OpenCL REQUIRED)
+  add_executable(pork-gpu-hunt adapters/opencl/Hunt.cpp)
+  target_include_directories(pork-gpu-hunt SYSTEM PRIVATE ${CLANG_INCLUDE_DIRS} ${LLVM_INCLUDE_DIRS})
+  target_link_libraries(pork-gpu-hunt PRIVATE clang-cpp LLVM OpenCL::OpenCL)
+  target_compile_options(pork-gpu-hunt PRIVATE -Wall -Wextra -Wpedantic)
+  target_compile_definitions(pork PRIVATE PORK_OPENCL=1)
+  add_dependencies(pork pork-gpu-hunt)
+endif()
 target_link_libraries(pork PRIVATE pork_process pork_clang pork_cbmc pork_esbmc pork_eva pork_fuzz pork_cache pork_text)
 target_compile_definitions(pork PRIVATE PORK_CLANG_RESOURCE_DIR="${PORK_CLANG_RESOURCE_DIR}"
   PORK_SHIELD_BUILDER="${CMAKE_CURRENT_SOURCE_DIR}/app/shield_build.py"

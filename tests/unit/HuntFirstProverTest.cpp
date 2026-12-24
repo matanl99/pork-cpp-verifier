@@ -1,6 +1,9 @@
 // Sökpasset före Eva och beviset (HuntFirstProver): vad som blir svaret, vilka
 // program som får passet, och att konfigurationen (cachens nyckel) är resten.
 #include "HuntFirstProver.hpp"
+#include "GpuHuntProver.hpp"
+#include <llvm/Support/FileSystem.h>
+#include <llvm/Support/raw_ostream.h>
 #include "Prepass.hpp"
 
 #include <gtest/gtest.h>
@@ -198,4 +201,200 @@ TEST(Prepass, CharacterClassesKeepEdgesAndArithmeticConstants) {
   EXPECT_EQ(rest.last, input);
   for (int n : {47, 48, 49, 52, 53, 54, 56, 57, 58, 169})
     EXPECT_TRUE(probe.last.contains("data[0ul] == " + std::to_string(n) + " ")) << n;
+}
+
+namespace {
+const std::string gpuProgram =
+    "int f__entry(int x) { return 100 / x; }\nvoid pork_harness(void)\n{\n"
+    "  int pork_a0 = __VERIFIER_nondet_pork_int();\n  f__entry(pork_a0);\n}\n";
+
+TEST(GpuHunt, RestrictsOnlyOriginalInputs) {
+  using pork::GpuHuntProver;
+  const auto replay = GpuHuntProver::restrictInputs(gpuProgram, "4294967295\n");
+  EXPECT_TRUE(replay.contains("__CPROVER_assume((unsigned int)pork_a0 == 4294967295u);"));
+  EXPECT_EQ(std::count(replay.begin(), replay.end(), '\n'), std::count(gpuProgram.begin(), gpuProgram.end(), '\n'));
+  for (auto bad : {"", "-1\n", "42;\n", "4294967296\n", "0 1\n", "0\n1\n", "1"})
+    EXPECT_TRUE(GpuHuntProver::restrictInputs(gpuProgram, bad).empty());
+  auto two = gpuProgram;
+  two.insert(two.rfind("pork_a0);") + 7, ", pork_a1");
+  EXPECT_TRUE(GpuHuntProver::restrictInputs(two, "2 5\n").contains("pork_a1 == 5u"));
+  EXPECT_TRUE(GpuHuntProver::restrictInputs(two, "2\n").empty());
+}
+
+TEST(GpuHunt, UnavailableFallsBackWithoutChangingCacheKey) {
+  Fake cbmc(kFinding), rest(kProved, "original");
+  pork::GpuHuntProver gpu("", cbmc);
+  HuntFirstProver first(gpu, rest);
+  EXPECT_EQ(first.prove(gpuProgram), kProved);
+  EXPECT_EQ(first.configuration(), "original");
+  EXPECT_EQ(rest.last, gpuProgram);
+  EXPECT_EQ(cbmc.calls, 0);
+  EXPECT_EQ(gpu.unavailable.load(), 1u);
+}
+
+TEST(GpuHunt, OnlyAConfirmedCounterexampleCanShortCircuit) {
+  llvm::SmallString<128> path;
+  int fd;
+  ASSERT_FALSE(llvm::sys::fs::createTemporaryFile("pork-test-gpu", "sh", fd, path));
+  {
+    llvm::raw_fd_ostream os(fd, true);
+#ifdef __linux__
+    os << "#!/bin/sh\nwhile read n; do dd bs=1 count=$n >/dev/null; echo N 0; done\n";
+#else
+    os << "#!/bin/sh\necho 0\n";
+#endif
+  }
+  ASSERT_FALSE(llvm::sys::fs::setPermissions(path, llvm::sys::fs::owner_all));
+  for (const auto& reply : {kProved, kTimeout, kLoopBound, kFinding}) {
+    Fake cbmc(reply), rest(kTimeout);
+    pork::GpuHuntProver gpu(path.str().str(), cbmc);
+    HuntFirstProver first(gpu, rest);
+    auto result = first.prove(gpuProgram);
+    EXPECT_EQ(cbmc.calls, 1);
+    EXPECT_TRUE(cbmc.last.contains("pork_a0 == 0u"));
+    if (reply == kFinding) {
+      EXPECT_EQ(result, kFinding);
+      EXPECT_EQ(rest.calls, 0);
+    } else {
+      EXPECT_EQ(result, kTimeout);
+      EXPECT_EQ(rest.last, gpuProgram);
+    }
+  }
+  {
+    Fake cbmc(kFinding, "cbmc", "solver crashed"), rest(kFinding, "normal", "normal retry");
+    pork::GpuHuntProver gpu(path.str().str(), cbmc);
+    HuntFirstProver first(gpu, rest);
+    EXPECT_EQ(first.prove(gpuProgram), kFinding);
+    EXPECT_EQ(rest.last, gpuProgram);
+    EXPECT_EQ(first.noteFor(gpuProgram), "normal retry");
+    cbmc.note.clear();
+    EXPECT_EQ(first.prove(gpuProgram), kFinding);
+    EXPECT_EQ(rest.calls, 1);
+    EXPECT_TRUE(first.noteFor(gpuProgram).empty());
+  }
+  llvm::sys::fs::remove(path);
+}
+}  // namespace
+
+#ifdef __linux__
+TEST(GpuHunt, SharesWorkerAndDisablesItOnBrokenReply) {
+  llvm::SmallString<128> path;
+  int fd;
+  ASSERT_FALSE(llvm::sys::fs::createTemporaryFile("pork-test-gpu", "sh", fd, path));
+  {
+    llvm::raw_fd_ostream os(fd, true);
+    os << "#!/bin/sh\n"
+          "for reply in 'N unsupported' 'N nothing' 'N miss' 'H unsupported' 'H nothing' 'H miss' 'H 0' 'broken'; do\n"
+          "  read n || exit 1\n"
+          "  dd bs=1 count=$n >/dev/null\n"
+          "  echo \"$reply\"\n"
+          "done\n";
+  }
+  ASSERT_FALSE(llvm::sys::fs::setPermissions(path, llvm::sys::fs::owner_all));
+  Fake cbmc(kFinding), rest(kProved);
+  pork::GpuHuntProver gpu(path.str().str(), cbmc);
+  HuntFirstProver first(gpu, rest);
+  // An answer after a kernel cache hit is as valid as one without: none
+  // of the six disables the search, and the finding after them is found.
+  for (int i = 0; i < 6; ++i) EXPECT_EQ(first.prove(gpuProgram), kProved);
+  EXPECT_EQ(gpu.unavailable.load(), 0u);
+  EXPECT_EQ(first.prove(gpuProgram), kFinding);
+  EXPECT_EQ(first.prove(gpuProgram), kProved);
+  EXPECT_EQ(first.prove(gpuProgram), kProved);
+  EXPECT_EQ(gpu.reused.load(), 4u);
+  EXPECT_EQ(gpu.unsupported.load(), 2u);
+  EXPECT_EQ(gpu.nothing.load(), 2u);
+  EXPECT_EQ(gpu.misses.load(), 2u);
+  EXPECT_EQ(gpu.unavailable.load(), 2u);
+  EXPECT_EQ(cbmc.calls, 1);
+  EXPECT_EQ(rest.calls, 8);
+  llvm::sys::fs::remove(path);
+}
+
+TEST(GpuHunt, ExitedWorkerFallsBack) {
+  Fake cbmc(kFinding), rest(kProved);
+  pork::GpuHuntProver gpu("/bin/false", cbmc);
+  HuntFirstProver first(gpu, rest);
+  EXPECT_EQ(first.prove(gpuProgram), kProved);
+  EXPECT_EQ(gpu.unavailable.load(), 1u);
+  EXPECT_EQ(cbmc.calls, 0);
+}
+#endif
+
+TEST(GpuHunt, ReplaysFiniteFloatingBitsWithoutDecimalRounding) {
+  using pork::GpuHuntProver;
+  const std::string program =
+      "\nvoid pork_harness(void)\n{\n"
+      "  double pork_a0 = __VERIFIER_nondet_pork_double();\n"
+      "  double pork_a1 = __VERIFIER_nondet_pork_double();\n"
+      "  f__entry(pork_a0, pork_a1);\n}\n";
+  auto replay = GpuHuntProver::restrictInputs(program, "9223372036854775808 1\n");
+  EXPECT_TRUE(replay.contains("pork_bits0.u == 9223372036854775808ULL"));
+  EXPECT_TRUE(replay.contains("pork_bits1.u == 1ULL"));
+  EXPECT_FALSE(GpuHuntProver::restrictInputs(program, "18442240474082181119 18442240474082181119\n").empty());
+  for (auto bad : {"9218868437227405312 0\n", "0 9221120237041090560\n", "18446744073709551616 0\n"})
+    EXPECT_TRUE(GpuHuntProver::restrictInputs(program, bad).empty());
+  const std::string single =
+      "\nvoid pork_harness(void)\n{\n"
+      "  float pork_a0 = __VERIFIER_nondet_pork_float();\n"
+      "  f__entry(pork_a0);\n}\n";
+  EXPECT_TRUE(GpuHuntProver::restrictInputs(single, "2147483648\n").contains("2147483648ULL"));
+  EXPECT_TRUE(GpuHuntProver::restrictInputs(single, "2139095040\n").empty());
+  EXPECT_TRUE(GpuHuntProver::restrictInputs(single, "4294967296\n").empty());
+}
+
+TEST(GpuHunt, LibraryHasNoLineThatNamesAFile) {
+  llvm::SmallString<128> dir;
+  ASSERT_FALSE(llvm::sys::fs::createUniqueDirectory("pork-test-lib", dir));
+  auto write = [&](const char* name, const char* text) {
+    std::error_code ec;
+    llvm::raw_fd_ostream os((dir + "/" + name).str(), ec);
+    os << text;
+    return (dir + "/" + name).str();
+  };
+  write("pork_contracts.h", "#pragma once\n#define PORK_TWO 2\n");
+  auto file = write("own.c", "#include \"pork_contracts.h\"\n%:include <x.h>\n?\?=include <y.h>\nint twice(int x) { return x * PORK_TWO; }\n");
+  auto text = pork::GpuHuntProver::library({file}, {dir.str().str()});
+  EXPECT_TRUE(text.starts_with("\n/* pork contract library */\n"));
+  EXPECT_TRUE(text.contains("#define PORK_TWO 2\n"));
+  EXPECT_TRUE(text.contains("int twice(int x) { return x * PORK_TWO; }\n"));
+  EXPECT_LT(text.find("PORK_TWO 2"), text.find("int twice"));
+  for (auto gone : {"include", "pragma", "%:", "?\?="}) EXPECT_FALSE(text.contains(gone)) << gone;
+  llvm::sys::fs::remove((dir + "/pork_contracts.h").str());
+  llvm::sys::fs::remove(file);
+  llvm::sys::fs::remove(dir);
+}
+
+TEST(GpuHunt, StructuredReplayOnlyReplacesInputInitializers) {
+  const std::string input =
+      "struct S { unsigned size; int data[2]; };\nvoid pork_harness(void)\n{\n"
+      "  struct S self = __VERIFIER_nondet_pork_struct_S();\n"
+      "  int pork_a0 = __VERIFIER_nondet_pork_int();\n"
+      "  __CPROVER_assume(self.size <= 2);\n  f__entry(&self, pork_a0);\n}\n";
+  auto replay = pork::GpuHuntProver::restrictInputs(input, "|{2,{-1,0}}|7\n");
+  EXPECT_TRUE(replay.contains("struct S self = {2,{-1,0}};"));
+  EXPECT_TRUE(replay.contains("int pork_a0 = 7;"));
+  EXPECT_TRUE(replay.ends_with("__CPROVER_assume(self.size <= 2);\n  f__entry(&self, pork_a0);\n}\n"));
+  // A union member is named by position and written as a<position>.
+  const std::string tagged =
+      "struct V { unsigned long index; union { int a0; struct { int x; int y; } a1; } u; };\nvoid pork_harness(void)\n{\n"
+      "  struct V pork_a0 = __VERIFIER_nondet_pork_struct_V();\n  f__entry(&pork_a0);\n}\n";
+  EXPECT_TRUE(pork::GpuHuntProver::restrictInputs(tagged, "|{1,{.1={3,-4}}}\n")
+                  .contains("struct V pork_a0 = {1,{.a1={3,-4}}};"));
+  for (auto bad : {"|{1,{.x={3,-4}}}\n", "|{1,{.1{3,-4}}}\n", "|{1,{.64=3}}\n", "|{1,{.-1=3}}\n", "|{1,{3,.1=4}}\n",
+                   "|{1,{.1=}}\n", "|.1=3\n"})
+    EXPECT_TRUE(pork::GpuHuntProver::restrictInputs(tagged, bad).empty()) << bad;
+  // The smallest 64-bit value is written without a literal of its own.
+  auto lowest = pork::GpuHuntProver::restrictInputs(input, "|{2,{-1,0}}|-9223372036854775808\n");
+  EXPECT_TRUE(lowest.contains("int pork_a0 = (-9223372036854775807-1);"));
+  // Only the receiver, pork_a<n> and pork_a<n>__<part> are inputs.
+  for (auto name : {"pork_argv", "pork_a", "pork_a0x", "pork_ax0"}) {
+    auto other = input;
+    for (auto at = other.find("pork_a0"); at != other.npos; at = other.find("pork_a0", at + 1))
+      other.replace(at, 7, name);
+    EXPECT_TRUE(pork::GpuHuntProver::restrictInputs(other, "|{2,{-1,0}}|7\n").empty()) << name;
+  }
+  for (auto bad : {"|{2,{0,0}}\n", "|{}|1\n", "|{1,}|1\n", "|{0}|1|2\n",
+                   "|{1}|1;\n", "|{0}|1\n2\n", "|{0}|9223372036854775808\n"})
+    EXPECT_TRUE(pork::GpuHuntProver::restrictInputs(input, bad).empty());
 }

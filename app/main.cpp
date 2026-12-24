@@ -19,6 +19,7 @@
 #include "CompileCheckProver.hpp"
 #include "FuzzReachProver.hpp"
 #include "HuntFirstProver.hpp"
+#include "GpuHuntProver.hpp"
 #include "Prepass.hpp"
 #include "WithEvaProver.hpp"
 #include "EvaProver.hpp"
@@ -177,6 +178,10 @@ llvm::cl::opt<bool> silverInductionStats(
 llvm::cl::opt<bool> silverAccumulatorInduction(
     "silver-accumulator-induction",
     llvm::cl::desc("Try checked induction for fixed-trip integer accumulators (experimental)"),
+    llvm::cl::cat(category));
+llvm::cl::opt<std::string> silverGpu(
+    "silver-gpu", llvm::cl::init("off"), llvm::cl::value_desc("off|hunt"),
+    llvm::cl::desc("Experimental OpenCL counterexample search with CBMC replay (default off)"),
     llvm::cl::cat(category));
 llvm::cl::opt<bool> silverStrict(
     "silver-strict",
@@ -733,6 +738,10 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
                    << (silverFuzzReach ? ", random reachability runs" : "") << ")\n";
   }
 
+  if (silverGpu != "off" && (silverGpu != "hunt" || !silverOpt || silverProver != "cbmc")) {
+    llvm::errs() << fatal << "--silver-gpu=hunt requires Silver with CBMC (choices: off, hunt)\n";
+    return pork::analysisFailed;
+  }
   if (silverPrepass != "off" &&
       (!silverOpt || silverProver != "cbmc" ||
        (silverPrepass != "samples" && silverPrepass != "interval" && silverPrepass != "quick"))) {
@@ -1153,6 +1162,26 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
     huntFirstPtr = std::make_unique<pork::HuntFirstProver>(*huntPtr, *inner);
     inner = huntFirstPtr.get();
   }
+  std::unique_ptr<pork::GpuHuntProver> gpu;
+  std::unique_ptr<pork::HuntFirstProver> gpuFirst;
+  if (silverGpu == "hunt") {
+    std::string helper;
+#ifdef PORK_OPENCL
+    static int anchor;
+    auto exe = llvm::sys::fs::getMainExecutable(argv[0], &anchor);
+    llvm::SmallString<256> path(llvm::sys::path::parent_path(exe));
+    llvm::sys::path::append(path, "pork-gpu-hunt");
+    if (llvm::sys::fs::can_execute(path)) helper = path.str().str();
+#endif
+    if (helper.empty()) llvm::errs() << "pork: silver: OpenCL helper unavailable, using normal search\n";
+    gpu = std::make_unique<pork::GpuHuntProver>(helper, *proverPtr);
+    auto library = pork::GpuHuntProver::library(contracts, {contractsDir});
+    if (library.empty())
+      llvm::errs() << "pork: silver: OpenCL search runs without the contract functions: their text is over 100000 bytes\n";
+    gpu->setLibrary(std::move(library));
+    gpuFirst = std::make_unique<pork::HuntFirstProver>(*gpu, *inner);
+    inner = gpuFirst.get();
+  }
   std::unique_ptr<pork::Prepass> prepass;
   if (silverPrepass != "off") {
     prepass = std::make_unique<pork::Prepass>(silverPrepass, samplePtr.get(), *inner);
@@ -1198,6 +1227,11 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
     if (portfolio)
       llvm::errs() << "pork: silver: auto: minisat-raw answered " << portfolio->retryAnswers()
                    << " of " << portfolio->retries() << " timed-out queries\n";
+    if (gpuFirst)
+      llvm::errs() << "pork: silver: OpenCL hunt: " << gpuFirst->found() << " confirmed by CBMC, "
+                   << gpu->candidates.load() << " candidates, " << gpu->misses.load() << " misses, "
+                   << gpu->unsupported.load() << " unsupported, " << gpu->unavailable.load() << " unavailable, "
+                   << gpu->reused.load() << " kernel cache hits, " << gpu->nothing.load() << " without a check\n";
     if (huntFirstPtr && huntFirstPtr->programs() > 0)
       llvm::errs() << "pork: silver: hunt (" << huntPtr->huntRounds() << " iterations) found errors in "
                    << huntFirstPtr->found() << " of " << huntFirstPtr->programs() << " proof programs\n";

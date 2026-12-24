@@ -1692,6 +1692,14 @@ is cached as a finding; --silver-hunt is not part of the cache key.
 --silver-hunt=0 turns the pass off. With --silver-prover=esbmc there is no
 search pass.
 
+With Silver and CBMC, --silver-gpu=hunt optionally samples inputs
+using OpenCL before the ordinary search, independently of --silver-hunt.
+The default is off. CBMC checks each candidate on the original program
+with its inputs constrained. Only an error accepted by the search pass
+can be kept and cached. A successful constrained proof, a model limit,
+a miss, unsupported code or an unavailable helper gives no answer and
+leaves the ordinary analysis in place.
+
 SLV-105  Constant sizes larger than the model
 A std::vector or std::string built with a constant number of elements
 larger than the model's room (--vector-bound + --vector-growth): the count

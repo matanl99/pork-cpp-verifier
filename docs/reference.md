@@ -984,6 +984,7 @@ killed when it ends, so no solver is left running.
 | `--silver-jobs` | cores, at most 3/4 of RAM / `--silver-memory` | Prover runs in parallel. Timing can affect which queries finish. |
 | `--silver-find-bound` | on with CBMC | [Suggest a verified input range](#finding-a-proof-bound) after a Silver timeout or conflict limit. |
 | `--silver-conflicts` | 0 (no limit) | Conflicts per solver call (cbmc with CaDiCaL only). Unlike a timeout, the result does not depend on machine load. |
+| `--silver-gpu=hunt` | off | Experimental OpenCL search for counterexamples. CBMC checks every candidate. |
 | `--silver-hunt`, `--silver-hunt-timeout` | 4 iterations, 3 s | A short search pass for errors before the proof. Finding nothing says nothing. 0 turns it off. |
 | `--silver-eva`, `--silver-fuzz-reach` | on when found, by effort | Frama-C/Eva first, and random runs for the reachability check. See the [README](../README.md#silver-provers-and-solvers). |
 
