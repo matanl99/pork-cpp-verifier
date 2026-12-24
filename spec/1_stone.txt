@@ -2322,7 +2322,7 @@ std::move(p); return q->value;` gets `requires non-empty 'p' (and all it
 holds)`). The choice is made for the function as a whole: either no such
 move requires anything, or each of them does.
 
-STN-108  Moving a class with only owning fields
+STN-108  Moving a class with owning fields
 Where every field of a class C is an owning field (STN-106) and C has no
 bases, a path x of type C shall be treated as a `std::unique_ptr` in
 STN-90: `std::move(x)` is allowed for any path, x may be used afterwards,
@@ -2330,7 +2330,9 @@ and x shall not occur anywhere else in the same full-expression. The state
 after the move is what C's move constructor or move assignment leaves (their
 summaries, STN-89): `x.f` is empty after `std::exchange(o.f, nullptr)`, so a
 test or a null-checked read is allowed and a dereference that requires f is
-rejected until x is assigned again. A class with any other field keeps
+rejected until x is assigned again. Arithmetic metadata is also permitted
+when each available move explicitly copies the corresponding field or
+exchanges it with zero. Otherwise the ordinary field rules apply under
 STN-57. In the summary of a move assignment of the form in STN-106 (e), the
 branch where the guard `this != &o` is false is not followed: no analysed
 caller moves an object to itself (STN-57 rejects `x = std::move(x)`, the

@@ -163,7 +163,7 @@ int move_twice(int v) {
   return b.read() + c.read();
 }
 
-// Ett vanligt fält också: STN-57 som förut.
+// Scalar metadata is copied explicitly.
 class Mixed {
  public:
   // rules: STN-106
@@ -188,7 +188,7 @@ class Mixed {
 };
 
 // rules: STN-108, STN-57
-// expect: not-stone: 'a' is used after std::move(a)
+// expect: stone: assuming
 int mixed(int v) {
   Mixed a{v};
   Mixed b{std::move(a)};

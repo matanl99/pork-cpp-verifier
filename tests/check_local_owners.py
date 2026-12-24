@@ -122,3 +122,6 @@ check("prefix.cpp", {"none": "stone", "complete": "stone", "failure": "stone", "
                      "global_effect": "not-stone: calls non-stone 'Effect::~Effect'"}, "--local-owners")
 check("moves.cpp", {"assign_empty": "stone", "read_empty_assignment": "not-stone: loans: passes 'y.ptr'"},
       "--local-owners")
+check("metadata.cpp", {"moved": "stone", "assigned": "stone",
+                       "forgotten": "not-stone: 'a' is used after std::move(a) (move does not transfer field 'size_'"},
+      "--trust", str(root.parents[1] / "corpus/160_owner_move.trust"))

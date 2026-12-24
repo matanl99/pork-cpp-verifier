@@ -1720,7 +1720,64 @@ std::vector<Checker::Use> Checker::usesOf(const CallParts& c) const {
 // std::move(x): x (en väg) ska börja i en lokal variabel eller en
 // värdeparameter, och roten får inte vara levande efter anropet: efter en
 // move är värdet giltigt men ospecificerat, och ingen får läsa det.
+// STN-108 also covers scalar metadata transferred together with an owner.
+static bool mixedOwner(QualType t, OwningFields& owners, std::string& missing) {
+  const auto* rd = t->getAsCXXRecordDecl();
+  if (!rd || !rd->hasDefinition() || rd->getNumBases() || rd->isUnion() || rd->isPolymorphic())
+    return false;
+  rd = rd->getDefinition();
+  bool owns = false, moves = false;
+  for (const auto* f : rd->fields()) {
+    if (owners.owning(f)) owns = true;
+    else if (!f->getType()->isArithmeticType() || f->isMutable() || f->getType().isVolatileQualified())
+      return false;
+  }
+  if (!owns) return false;
+  for (const auto* m : rd->methods()) {
+    const auto* ctor = dyn_cast<CXXConstructorDecl>(m);
+    if (m->isDeleted() || !(ctor ? ctor->isMoveConstructor() : m->isMoveAssignmentOperator())) continue;
+    const auto* body = dyn_cast_or_null<CompoundStmt>(m->getBody());
+    if (!body || m->getNumParams() != 1) return false;
+    moves = true;
+    for (const auto* f : rd->fields()) {
+      if (owners.owning(f)) continue;
+      const Expr* rhs = nullptr;
+      if (ctor) {
+        for (const auto* i : ctor->inits())
+          if (i->isWritten() && i->getMember() == f) rhs = i->getInit();
+      } else {
+        const auto* test = body->size() == 2 ? dyn_cast<IfStmt>(body->body_front()) : nullptr;
+        const auto* block = test ? dyn_cast<CompoundStmt>(test->getThen()) : nullptr;
+        if (!block) return false;
+        for (const auto* s : block->body()) {
+          const auto* b = isa<Expr>(s) ? dyn_cast<BinaryOperator>(owning_detail::skipParens(cast<Expr>(s))) : nullptr;
+          if (b && b->getOpcode() == BO_Assign && owning_detail::isThisField(b->getLHS(), *f)) {
+            if (rhs) return false;
+            rhs = b->getRHS();
+          }
+        }
+      }
+      missing = f->getNameAsString();
+      if (!rhs) return false;
+      rhs = owning_detail::skipParens(rhs)->IgnoreParenImpCasts();
+      if (const auto* call = dyn_cast<CallExpr>(rhs)) {
+        const auto* fn = call->getDirectCallee();
+        if (!fn || fn->getQualifiedNameAsString() != "std::exchange" || call->getNumArgs() != 2 ||
+            !owning_detail::nullConstant(call->getArg(1)->IgnoreUnlessSpelledInSource(), m->getASTContext())) return false;
+        rhs = call->getArg(0)->IgnoreParenImpCasts();
+      }
+      const auto* field = dyn_cast<MemberExpr>(rhs);
+      if (!field || field->getMemberDecl() != f) return false;
+      const auto* base = dyn_cast<DeclRefExpr>(field->getBase()->IgnoreParenImpCasts());
+      if (!base || base->getDecl() != m->getParamDecl(0)) return false;
+      missing.clear();
+    }
+  }
+  return moves;
+}
+
 Reason Checker::movedFrom(const Expr* call, const Expr* arg) {
+  std::string missingMetadata;
   std::optional<Path> p = pathOf(arg);
   // STN-90: en flyttad std::unique_ptr är tom ([unique.ptr.single.ctor],
   // [unique.ptr.single.asgn]: u.get() == nullptr), och lånemodellen följer
@@ -1730,7 +1787,8 @@ Reason Checker::movedFrom(const Expr* call, const Expr* arg) {
   // följer tomheten genom klassens flyttkonstruktor och flyttilldelning.
   // STN-196, STN-197: a std::indirect or std::polymorphic moved from is
   // valueless, followed the same way.
-  if (p && (isUniquePtrType(arg->getType()) || isValuelessOwnerType(arg->getType()) || types_.owning().ownerOnly(arg->getType()))) {
+  if (p && (isUniquePtrType(arg->getType()) || isValuelessOwnerType(arg->getType()) || types_.owning().ownerOnly(arg->getType()) ||
+            mixedOwner(arg->getType(), types_.owning(), missingMetadata))) {
     noteWrite(*p);
     markWrite(arg);  // v[0], v.front(): skrivningen är flytten, som i `v[0] = x`
     if (auto r = sameExpression(call, *p, true)) return r;
@@ -1743,7 +1801,10 @@ Reason Checker::movedFrom(const Expr* call, const Expr* arg) {
   if (root != nullptr && p->fields.empty() && !p->open && futureElements_.contains(root)) {
     noteWrite(*p);
     if (auto r = sameExpression(call, *p, false)) return r;
-    if (auto r = usedAfterMove(call, *p)) return r;
+    if (auto r = usedAfterMove(call, *p)) {
+    if (!missingMetadata.empty()) return *r + " (move does not transfer field '" + missingMetadata + "', STN-57)";
+    return r;
+  }
     return expr(arg);
   }
   const auto* parm = dyn_cast_or_null<ParmVarDecl>(root);
@@ -1774,7 +1835,10 @@ Reason Checker::movedFrom(const Expr* call, const Expr* arg) {
     if (live) return "'" + root->getNameAsString() + "' is used after std::move(" + p->text + ")";
     if (liveRef != nullptr) return "'" + liveRef->getNameAsString() + "' is used after std::move(" + p->text + ")";
   }
-  if (auto r = usedAfterMove(call, *p)) return r;
+  if (auto r = usedAfterMove(call, *p)) {
+    if (!missingMetadata.empty()) return *r + " (move does not transfer field '" + missingMetadata + "', STN-57)";
+    return r;
+  }
   return expr(arg);
 }
 
