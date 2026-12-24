@@ -84,6 +84,8 @@ bool isName(std::string_view a) {
 
 }  // namespace
 
+bool isFunctionName(std::string_view a) { return !a.empty() && isName(a); }
+
 std::string standardAlias(std::string_view classTemplate, std::string_view charType) {
   for (const Family& f : kFamilies) {
     if (f.classTemplate != classTemplate) continue;

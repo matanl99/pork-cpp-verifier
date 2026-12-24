@@ -136,4 +136,10 @@ int array_value() { Array a; a.resize(1); return a.read(0); }
     exported = analyse("array.cpp", "--trust", trust, "--receipt-out=array.receipt",
                        "--receipt-library=libarray.a", "--receipt-header=array.hpp")
     require(exported, r"array_value: stone")
-    require(analyse("client.cpp", "--receipt=array.receipt"), r"main: stone: assuming receipt libarray\.a")
+    # operator new[]/delete[] come from the library's trust file: the client
+    # trusts them too, or the receipt is no reason to (STN-228).
+    require(analyse("client.cpp", "--trust", trust, "--receipt=array.receipt"),
+            r"main: stone: assuming receipt libarray\.a")
+    require(analyse("client.cpp", "--receipt=array.receipt"),
+            r"main: not-stone: calls 'array_value', whose receipt from libarray\.a assumes 'operator (new|delete)\[\]', "
+            r"which is not trusted here")

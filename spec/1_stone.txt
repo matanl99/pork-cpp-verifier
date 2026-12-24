@@ -5682,7 +5682,8 @@ analysed sources that the receipt names shall then:
   'geo::remember', which the receipt of libgeo.a gives not-stone (uses
   variable 'geo::kept' with static storage) (STN-228)`);
 - be a reason if the receipt's entry assumes what this run does not trust:
-  a trusted function or class, `type X` or `fields C` that neither the
+  a trusted function or class (operator forms included: `C::operator int`,
+  `operator delete[]`), `type X` or `fields C` that neither the
   built-in std trust (unless --no-std-trust) nor a trust file here covers
   (`calls 'tally::sum_to', whose receipt from libtally.a assumes
   'std::array::operator[]', which is not trusted here (STN-228)`); a

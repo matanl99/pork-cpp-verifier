@@ -37,7 +37,10 @@ header. It checks
     version of pork are errors (exit 2),
   - that a function the library does not define stays out of the receipt
     (with a note), and that a --receipt-library that is no archive, object
-    file or shared library is an error (exit 2).
+    file or shared library is an error (exit 2),
+  - that a trusted conversion operator (a name with a space,
+    `chan::Channel::operator int`) is looked up in the client's trust list
+    like any other trusted function.
 """
 import re
 import shutil
@@ -70,6 +73,52 @@ def expect(verdicts, name, start, contains=""):
     v = verdicts.get(name)
     check(v is not None and v.startswith(start) and contains in v,
           f"{name}: expected '{start}' with '{contains}', got {v!r}")
+
+
+CHAN_HPP = """#pragma once
+#include <pork/annotations.hpp>
+namespace chan {
+class Channel {
+ public:
+  PORK_TRUSTED explicit operator int() const;
+  PORK_TRUSTED int count() const;
+};
+int conv(const Channel& c);
+int counted(const Channel& c);
+}  // namespace chan
+"""
+CHAN_CPP = """#include "chan.hpp"
+namespace chan {
+int conv(const Channel& c) { return static_cast<int>(c); }
+int counted(const Channel& c) { return c.count(); }
+}  // namespace chan
+"""
+CHAN_APP = """#include "chan.hpp"
+int a1(const chan::Channel& c) { return chan::conv(c); }
+int a2(const chan::Channel& c) { return chan::counted(c); }
+"""
+
+
+def conversion_operator(pork, d, compiler, archiver):
+    include = str(Path(__file__).resolve().parent.parent / "include")
+    d.mkdir()
+    (d / "chan.hpp").write_text(CHAN_HPP)
+    (d / "chan.cpp").write_text(CHAN_CPP)
+    (d / "app.cpp").write_text(CHAN_APP)
+    subprocess.run([compiler, "-std=c++23", "-I", include, "-c", "chan.cpp", "-o", "chan.o"], cwd=d, check=True,
+                   timeout=60)
+    subprocess.run([archiver, "rcs", "libchan.a", "chan.o"], cwd=d, check=True, timeout=60)
+    p, _ = run(pork, ["--receipt-out=libchan.receipt", "--receipt-library=libchan.a", "--receipt-header=chan.hpp"],
+               ["chan.cpp"], d, ["-I", include])
+    check(p.returncode == 0, f"chan --receipt-out: {p.stderr}")
+    (d / "none.trust").write_text("")
+    (d / "op.trust").write_text("chan::Channel::operator int\n")
+    _, v = run(pork, ["--trust=none.trust", "--receipt=libchan.receipt"], ["app.cpp"], d, ["-I", include])
+    expect(v, "a1", "not-stone: calls 'chan::conv', whose receipt from libchan.a assumes "
+                    "'chan::Channel::operator int', which is not trusted here (STN-228)")
+    expect(v, "a2", "not-stone: calls 'chan::counted'")
+    _, v = run(pork, ["--trust=op.trust", "--receipt=libchan.receipt"], ["app.cpp"], d, ["-I", include])
+    expect(v, "a1", "stone: assuming receipt libchan.a")
 
 
 def main():
@@ -320,6 +369,8 @@ def main():
         proof.write_text(re.sub(r"^body .*\n", "", text, count=1, flags=re.M))
         p, _ = run(pork, [f"--receipt={proof}"], ["app.cpp"], packs)
         check(p.returncode == 2 and "header body inventory" in p.stderr, p.stderr)
+
+        conversion_operator(pork, d / "chan", compiler, archiver)
 
     for f in failures:
         print("FAIL " + f)

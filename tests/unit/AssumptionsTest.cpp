@@ -119,3 +119,14 @@ TEST(Assumptions, KindsSeparateTrustInputBoundAndDerived) {
   EXPECT_EQ(assumptionKind("something new and odd"), AssumptionKind::unknown);
   EXPECT_EQ(pork::kindName(AssumptionKind::bound), "bound");
 }
+
+TEST(Assumptions, OperatorNamesAreFunctionNames) {
+  EXPECT_TRUE(pork::isFunctionName("chan::Channel::operator int"));
+  EXPECT_TRUE(pork::isFunctionName("operator delete[]"));
+  EXPECT_TRUE(pork::isFunctionName("C::operator<=>"));
+  EXPECT_TRUE(pork::isFunctionName("lib::f<int, long>"));
+  EXPECT_TRUE(pork::isFunctionName("chan::Channel::count"));
+  EXPECT_FALSE(pork::isFunctionName("trusted field chan::Channel::h_"));
+  EXPECT_FALSE(pork::isFunctionName("type std::vector"));
+  EXPECT_FALSE(pork::isFunctionName(""));
+}

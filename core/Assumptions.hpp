@@ -80,6 +80,10 @@ std::vector<std::string> shortAssumptions(const Assumptions& assumptions);
 // - unknown: none of these (a new kind pork does not classify yet).
 enum class AssumptionKind { trusted, io, bound, derived, unknown };
 AssumptionKind assumptionKind(std::string_view assumption);
+// STN-228: an assumption that is a name (a function, a class), operator
+// forms included (`C::operator int`, `operator new`): the client's trust
+// list decides it, not the library's.
+bool isFunctionName(std::string_view assumption);
 // STN-257: a trusted field the verdict rests on.
 inline bool trustedField(const Assumption& a) { return a.text.starts_with("trusted field "); }
 std::string_view kindName(AssumptionKind kind);
