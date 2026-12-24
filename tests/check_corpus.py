@@ -460,6 +460,10 @@ def run_case(pork, case, files, extra, prover):
         # SLV-188: what stopped Silver, under the verdict line: no verdict.
         if line.startswith("  limit: "):
             continue
+        # What the induction did not match after a timeout, under the verdict
+        # line: no verdict.
+        if line.startswith("  induction: "):
+            continue
         m = OUTPUT.match(line)
         if not m:
             errors.append(f"unparsable output: {line}")
