@@ -1431,7 +1431,8 @@ const Expr* baseConversions(const Expr* e, std::vector<std::string>& path) {
 
 // A bound of a std::array<T, N> (N in the type): `a.begin()`, `a.cbegin()`
 // (0), `a.end()`, `a.cend()` (N), and std::begin/std::end/std::cbegin/
-// std::cend of it, with the key of `a.data()`. Also of an object of a class
+// std::cend of it, a.data() and std::data(a) (0), `&a[k]` with a constant
+// k < N (k), all with one key. Also of an object of a class
 // derived from std::array that runs the std::array's own member (`struct
 // D : std::array<int, 4> {}`, `d.end()`): the base is the same storage.
 // Only for the range check: whether such an iterator may be stepped or read
@@ -1441,7 +1442,23 @@ std::optional<array_positions::Position> stdArrayBound(const Expr* e, ASTContext
   std::string name;
   const ClassTemplateSpecializationDecl* spec = nullptr;
   std::vector<std::string> path;  // the std::array base: the bases to it
-  if (const auto* mc = dyn_cast<CXXMemberCallExpr>(e); mc != nullptr && mc->getNumArgs() == 0) {
+  std::uint64_t index = 0;        // `&a[k]`: k
+  // `&a[k]` (also std::addressof) through std::array::operator[] with a
+  // constant 0 <= k < N: element k ([array.overview]: a contiguous
+  // container, a[k] is *(a.begin() + k)).
+  if (const Expr* operand = addressOperand(e))
+    if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(operand->IgnoreParens());
+        oc != nullptr && oc->getOperator() == OO_Subscript && oc->getNumArgs() == 2)
+      if (const auto* md = dyn_cast_or_null<CXXMethodDecl>(oc->getDirectCallee()))
+        if (auto k = array_positions::constant(oc->getArg(1), ctx); k && *k >= 0) {
+          object = baseConversions(oc->getArg(0), path);
+          spec = stdArrayClass(md->getParent());
+          name = "[]";
+          index = static_cast<std::uint64_t>(*k);
+        }
+  if (name == "[]") {
+    // checked below with the others
+  } else if (const auto* mc = dyn_cast<CXXMemberCallExpr>(e); mc != nullptr && mc->getNumArgs() == 0) {
     const CXXMethodDecl* md = mc->getMethodDecl();
     if (md == nullptr || md->getIdentifier() == nullptr) return std::nullopt;
     object = baseConversions(mc->getImplicitObjectArgument(), path);
@@ -1454,13 +1471,16 @@ std::optional<array_positions::Position> stdArrayBound(const Expr* e, ASTContext
     object = c->getArg(0);
     name = f->getName().str();
     // [iterator.range]: std::begin(c) runs c.begin(), std::cbegin(c) runs
-    // std::begin(c); end and cend likewise.
-    llvm::StringRef member = name == "end" || name == "cend" ? "end" : "begin";
+    // std::begin(c); end and cend likewise; std::data(c) runs c.data().
+    llvm::StringRef member = name == "end" || name == "cend" ? "end" : name == "data" ? "data" : "begin";
     spec = stdArrayOwning(object->IgnoreParenImpCasts()->getType().getNonReferenceType()->getAsCXXRecordDecl(), member,
                           path);
   }
-  if (object == nullptr || (name != "begin" && name != "cbegin" && name != "end" && name != "cend")) return std::nullopt;
+  if (object == nullptr ||
+      (name != "begin" && name != "cbegin" && name != "end" && name != "cend" && name != "data" && name != "[]"))
+    return std::nullopt;
   if (!e->getType()->isPointerType() || spec == nullptr) return std::nullopt;
+  if (name == "[]" && index >= spec->getTemplateArgs()[1].getAsIntegral().getZExtValue()) return std::nullopt;
   object = object->IgnoreParenImpCasts();
   auto key = array_positions::pathKey(object, ctx);
   if (!key) return std::nullopt;
@@ -1474,7 +1494,7 @@ std::optional<array_positions::Position> stdArrayBound(const Expr* e, ASTContext
   p.array = object;
   p.element = e->getType()->getPointeeType().getCanonicalType().getUnqualifiedType();
   p.length = spec->getTemplateArgs()[1].getAsIntegral().getZExtValue();
-  p.at = name == "end" || name == "cend" ? *p.length : 0;
+  p.at = name == "end" || name == "cend" ? *p.length : name == "[]" ? index : 0;
   return p;
 }
 

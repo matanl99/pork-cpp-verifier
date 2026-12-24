@@ -1032,11 +1032,14 @@ within [0, N]:
     Stone follows`); also of a std::array<T, N>, whose length
     is in its type: `a.end(), a.begin()`, cend/cbegin, std::end(a),
     std::begin(a), std::cend/std::cbegin, a constant step of them
-    (`a.begin() + 3, a.begin() + 1`) and a.data() (with N = 0 begin() ==
+    (`a.begin() + 3, a.begin() + 1`), a.data() and std::data(a), and
+    `&a[k]` through operator[] with a constant k < N (or std::addressof(a[k])),
+    all of one array in every spelling (`&a[3], a.begin()`; with N = 0 begin() ==
     end(), and rbegin()/rend() go backwards as they should), also of an
-    object of a class derived from std::array whose begin() and end() are
-    the std::array's own (`struct D : std::array<int, 4> {};`, `d.end(),
-    d.begin()`; a class between them that declares its own is not followed),
+    object of a class derived from std::array whose begin(), end(),
+    data() and operator[] are the std::array's own (`struct D :
+    std::array<int, 4> {};`, `d.end(), d.begin()`, `d.end(), d.data()`,
+    `&d[3], d.begin()`; a class between them that declares its own is not followed),
     and a range from one std::array base of an object to another
     (`struct M : std::array<int, 4>, std::array<int, 3> {};`, `m.A3::begin(),
     m.A4::end()`: two arrays, in either order),
