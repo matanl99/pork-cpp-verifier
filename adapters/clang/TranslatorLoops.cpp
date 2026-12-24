@@ -975,11 +975,12 @@ Text Translator::local(const VarDecl& vd) {
   // An STN-106 replacement first owns a fresh allocation locally.
   // Evaluate the allocation here, before any deletion or length write.
   if (const auto* n = init ? dyn_cast<CXXNewExpr>(init->IgnoreParenImpCasts()) : nullptr;
-      n && n->isArray() && owning_.sanctioned(n)) {
+      n && owning_.sanctioned(n)) {
     const auto* method = dyn_cast<CXXMethodDecl>(&fd_);
     if (method) {
       for (const auto* f : method->getParent()->fields()) {
-        if (!arrayLength(*f) || !ctx_.hasSameType(vd.getType(), f->getType())) continue;
+        if (!ctx_.hasSameType(vd.getType(), f->getType()) || !owning_.owning(f) ||
+            n->isArray() != (arrayLength(*f) != nullptr)) continue;
         TRY(type, ownedStruct(*f));
         TRY(value, ownedValue(*f, n));
         return type + " " + name + " = " + value + ";\n";

@@ -142,11 +142,14 @@ std::string Translator::orderHarness(const std::string& harness, const std::vect
 std::expected<CFunction, std::string> Translator::run() {
   out_.name = cFunctionName(fd_);
   if (const auto* m = dyn_cast<CXXMethodDecl>(&fd_); m && owning_.inferred(m->getParent())) {
-    // The existing translation only covers the original field forms.
-    // This check limits Silver and cannot grant Stone.
+    // The ownership proof precedes translation. A specialization needs
+    // its own complete proof even when another instantiation translated.
     for (const auto* f : m->getParent()->fields()) {
       if (!f->getType()->isPointerType()) continue;
       if (arrayLength(*f)) continue;
+      if (isa<ClassTemplateSpecializationDecl>(m->getParent()) &&
+          scalarOwnerField(m->getParent(), owning_) == f && !owning_.releases(m))
+        continue;
       if (silverOwnerProblem(*f))
         return fail("method-based ownership proof (STN-106) has no Silver translation");
     }

@@ -43,3 +43,8 @@ check(array, "swappedEnd", "stone: not silver (error)", "precondition")
 check(array, "Array::operator= constructed assigned")
 check(array, "assignedEnd", "stone: not silver (error)", "precondition")
 assert any("self == &(*o)" in model and "? &self : &pork_a0" in model for model in models)
+
+box, _ = verify("silver_box.cpp")
+check(box, "Box<int>::read Box<int>::set Box<double>::read guarded assigned emptyMove readDouble resetValue")
+check(box, "wrongValue", "stone: not silver (error)", "postcondition")
+check(box, "moved", "not-stone: loans", "may be empty")

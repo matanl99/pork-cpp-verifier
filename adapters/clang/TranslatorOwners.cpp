@@ -398,7 +398,7 @@ Text Translator::ownedValue(const FieldDecl& f, const Expr* e) {
     return "({ " + ct + " " + tmp + " = " + q + "; " + q + ".has = 0; " + tmp + "; })";
   }
   // The field proof guarantees a single transfer from this local.
-  if (const auto* ref = dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts()); ref && arrayLength(f)) {
+  if (const auto* ref = dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts())) {
     const auto* local = dyn_cast<VarDecl>(ref->getDecl());
     const auto* init = local && local->hasInit() ? local->getInit()->IgnoreParenImpCasts() : nullptr;
     if (isa_and_nonnull<CXXNewExpr>(init) && owning_.sanctioned(init) &&

@@ -90,8 +90,8 @@ expect(specializations, "statics", "not-stone", "static data member")
 if shutil.which("cbmc"):
     silver = run("--silver", "--no-silver-cache", "--silver-eva=false", "--silver-jobs=1",
                  source="template_owner.cpp")
-    expect(silver, "Box<int>::read", "stone: not silver", "method-based ownership proof")
-    expect(silver, "guarded emptyMove assigned", "stone: not silver")
+    expect(silver, "Box<int>::read", "stone: not silver (error)", "owning field")
+    expect(silver, "guarded emptyMove assigned Box<int>::reset", "silver")
 expect(specializations, "partial", "not-stone", "template class Box<long>;")
 expect(specializations, "pointCopy", "stone")
 expect(specializations, "emptyPoint", "not-stone: loans", "may be empty")
