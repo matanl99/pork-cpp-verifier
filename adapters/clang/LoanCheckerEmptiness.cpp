@@ -6,6 +6,8 @@
 #include "Lookup.hpp"
 #include "Checker.hpp"
 
+#include <limits>
+
 using namespace clang;
 
 namespace pork::loancheck {
@@ -93,6 +95,29 @@ void LoanChecker::escape(const std::vector<PlaceRef>& refs, const Stmt* at, cons
 // is checked against. Local variables and temporaries are non-empty unless something
 // has emptied them (the construction sets the state).
 namespace {
+// STN-191: std::next/std::prev of an array position (std::begin(a),
+// std::end(a), `a + k`, or such a call again) with constant counts (1
+// without one): the position it gives, when every step stays in [0, N]
+// ([iterator.operations]).
+std::optional<array_positions::Position> steppedArrayPosition(const Expr* e, ASTContext& ctx) {
+  e = e->IgnoreParenImpCasts();
+  const auto* call = dyn_cast<CallExpr>(e);
+  if (call == nullptr || isa<CXXOperatorCallExpr>(call) || call->getNumArgs() < 1 || call->getNumArgs() > 2)
+    return array_positions::position(e, ctx);
+  const FunctionDecl* f = call->getDirectCallee();
+  if (f == nullptr || !library::inStdNamespace(*f) || f->getIdentifier() == nullptr ||
+      (f->getName() != "next" && f->getName() != "prev"))
+    return array_positions::position(e, ctx);
+  std::optional<std::int64_t> k = 1;
+  if (call->getNumArgs() == 2) k = array_positions::constant(call->getArg(1), ctx);
+  if (!k || *k == std::numeric_limits<std::int64_t>::min()) return std::nullopt;
+  auto p = steppedArrayPosition(call->getArg(0), ctx);
+  if (!p || !p->length) return std::nullopt;
+  std::int64_t at = static_cast<std::int64_t>(p->at) + (f->getName() == "next" ? *k : -*k);
+  if (at < 0 || static_cast<std::uint64_t>(at) > *p->length) return std::nullopt;
+  p->at = static_cast<std::uint64_t>(at);
+  return p;
+}
 // A function of the program's own that this call runs and that is defined
 // in another unit: its summary there decides (the core checks the
 // assumption against it).
@@ -1160,6 +1185,9 @@ LoanChecker::Null LoanChecker::pointerNull(const Expr* e, const State& s, std::v
   // `std::end(a) - 1`) is that element's address, never null.
   if (const auto* b = dyn_cast<BinaryOperator>(e); b != nullptr && b->isAdditiveOp())
     if (auto p = array_positions::position(b, fd_.getASTContext()); p && p->readable()) return Null::no;
+  // The same step as a call: std::prev(std::end(a)), std::next(std::begin(a), 2).
+  if (const auto* c = dyn_cast<CallExpr>(e); c != nullptr && c->isPRValue())
+    if (auto p = steppedArrayPosition(c, fd_.getASTContext()); p && p->readable()) return Null::no;
   // STN-89: a static_cast or functional cast from one pointer type to
   // another keeps a null pointer null and any other pointer non-null
   // ([conv.ptr]/3, [expr.static.cast]/11 and /14): the operand's state.

@@ -844,8 +844,12 @@ call, the aliasing rule at calls (G3: `copy(&a, &a)` with `T* dst` and
 a local returned; an assignment to the parameter inside the function
 replaces its value as for a local pointer.
 Null shall be followed by STN-89 as for a local pointer: `&x`, `this`, a
-string literal, an array and `std::addressof(x)` are non-null; `nullptr`, a
-call of an own function returning a pointer (STN-11, unless STN-140) and a free
+string literal, an array and `std::addressof(x)` are non-null, and so is
+an element of an array of known length reached from std::begin(a),
+std::end(a) or `a + k` by std::next or std::prev with constant counts
+(`*std::prev(std::end(a))`, `*std::next(std::begin(a), 2)`, as
+`*(std::end(a) - 1)`; one past the end, `std::next(std::begin(a), N)`, or
+a run-time count may be null); `nullptr`, a call of an own function returning a pointer (STN-11, unless STN-140) and a free
 std function returning a pointer (`std::get_if`, `std::strchr`) may be null;
 `std::to_address(p)` and `std::launder(p)` are null when p may be ([pointer.
 conversion], [ptr.launder]); a static member function (`std::char_traits::
