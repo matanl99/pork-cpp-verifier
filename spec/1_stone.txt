@@ -6478,4 +6478,28 @@ A moved-from object is used after the move under the rules for std::move
 (STN-57), as any other: `send` on it is rejected. What a trusted member
 function writes or keeps is as for any trusted function: everything
 reachable from its arguments, so a call with a borrowed argument may be
-rejected by the loan rules.
+rejected by the loan rules, unless the function declares its effect
+(STN-258).
+
+STN-258  The declared effect of a trusted function  [allows] [rejects]
+PORK_EFFECT(word) on a function marked PORK_TRUSTED says what a call of
+it writes and keeps, in the words of the std summaries
+(summaries/std.txt), instead of the default for a call without a summary
+(everything reachable from the arguments written, a loan of each kept):
+- `reads`: the call writes nothing and keeps no loan of its arguments or
+  of the object;
+- `self`: as `reads`, and the call writes the object (*this) itself, not
+  what it holds: a loan into the object does not survive the call, and an
+  owner in it may be empty afterwards.
+Everything the call is given may still be required non-empty (STN-89).
+The loan model uses the word as the function's summary, in the form of a
+summary imported from another unit or a receipt (STN-62), and every
+caller's verdict carries the assumption with what was declared
+(`assuming Channel::send (changes only the object, reads its arguments,
+keeps no loan)`). The mark is an analysis error, at the mark: on a function
+not marked PORK_TRUSTED (pork derives the effects of what it analyses);
+with a word that is not one of the summaries'; with a word other than
+`reads` and `self`; with `self` on a function without an object; on a
+function whose result is not void or a number (what the result borrows is
+not said); on a function with a pointer parameter; and written twice with
+different words.

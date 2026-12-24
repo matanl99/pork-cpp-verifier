@@ -6,6 +6,7 @@
 // text that names a field the unit does not have is not imported: the call
 // then gets the default, as before.
 
+#include "DeclaredEffect.hpp"
 #include "LoanCheck.hpp"
 #include "LoanChecker.hpp"
 #include "LoanModel.hpp"
@@ -265,6 +266,32 @@ const Summary* LoanContext::Impl::imported(const FunctionDecl& fd) {
   }
   out = decode(text->second, *fieldsByUsr);
   return out ? &*out : nullptr;
+}
+
+const Summary* LoanContext::Impl::declared(const FunctionDecl& fd) {
+  const FunctionDecl* key = fd.getCanonicalDecl();
+  if (auto it = declaredSummaries.find(key); it != declaredSummaries.end()) return it->second ? &*it->second : nullptr;
+  std::optional<Summary>& out = declaredSummaries[key];
+  auto effect = declaredEffect(fd);
+  if (!effect || !*effect) return nullptr;
+  // What the default for a call without a summary keeps: everything the
+  // call is given may be required non-empty. What it drops: writes through
+  // the arguments and what they hold, and loans kept. Places: 0 is the
+  // object, i + 1 argument i (LoanChecker::operandFor).
+  Summary s;
+  s.known = true;
+  const auto* md = dyn_cast<CXXMethodDecl>(&fd);
+  bool object = md != nullptr && !md->isStatic();
+  if (object) s.requiresAll.insert(std::pair<unsigned, Path>{0, Path{}});
+  for (unsigned i = 0; i < fd.getNumParams(); ++i) s.requiresAll.insert(std::pair<unsigned, Path>{i + 1, Path{}});
+  if (**effect == DeclaredEffect::self) {
+    // The object's own storage, not what it holds: the whole of it may
+    // change, owners in it may be left empty.
+    s.addWrite(0, Path{}, 0);
+    s.exitEmpty.insert(std::pair<unsigned, Path>{0, Path{}});
+  }
+  out = std::move(s);
+  return &*out;
 }
 
 void LoanContext::setImports(const std::map<std::string, std::string>* imports) { impl_->imports = imports; }

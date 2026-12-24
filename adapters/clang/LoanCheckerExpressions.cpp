@@ -1,4 +1,5 @@
 // The loan model's checker: expressions, operands, the results of calls.
+#include "PorkHeader.hpp"
 #include "LibraryOrigin.hpp"
 #include "TaskThread.hpp"
 #include "StdFunction.hpp"
@@ -905,6 +906,10 @@ bool LoanChecker::lambdaWritesCaptures(const CXXRecordDecl& rd) {
 const Summary* LoanChecker::ownSummary(const FunctionDecl* fd) {
   if (fd == nullptr || library::usesLibraryLoanRules(*fd)) return nullptr;
   if (const auto* md = dyn_cast<CXXMethodDecl>(fd); md != nullptr && md->isVirtual()) return nullptr;
+  // STN-258: a trusted function's declared effect, as a summary from
+  // another unit would be.
+  if (hasAnnotation(*fd, Annotation::trusted))
+    if (const Summary* d = ctx_.declared(*fd)) return d;
   const FunctionDecl* def = fd->getDefinition();
   // STN-62: defined in another unit: its summary from there, if any.
   if (def == nullptr) return ctx_.imported(*fd);

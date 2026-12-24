@@ -6,6 +6,12 @@
 //   PORK_STONE int f(int a);    // f must be Stone (otherwise an error, exit 1)
 //   PORK_TRUSTED int g(int a);  // g counts as Stone without analysis; callers
 //                               // get "stone: assuming g"
+//   PORK_TRUSTED PORK_EFFECT(self) int send(std::string_view text);
+//                               // a member of a class with a trusted field:
+//                               // changes only *this, reads its arguments,
+//                               // keeps no loan (STN-258); the callers'
+//                               // verdicts show it. A wrong word is a wrong
+//                               // Stone verdict for every caller.
 //
 //   int half(int a) {
 //     PORK_PRE(a >= 0);                    // precondition (as SPARK Pre)
@@ -116,11 +122,13 @@
 #define PORK_TRUSTED PORK_DETAIL_ANNOTATE("pork::trusted")
 #define PORK_INTERFACE_CONTRACT PORK_DETAIL_ANNOTATE("pork::interface_contract")
 #define PORK_QUEUE PORK_DETAIL_ANNOTATE("pork::queue")
+#define PORK_EFFECT(word) PORK_DETAIL_ANNOTATE("pork::effect", #word)
 #else
 #define PORK_STONE
 #define PORK_TRUSTED
 #define PORK_INTERFACE_CONTRACT
 #define PORK_QUEUE
+#define PORK_EFFECT(word)
 #endif
 
 // PORK_POST(T r, cond) becomes a lambda with the parameter r. When the

@@ -3,6 +3,7 @@
 #include <clang/AST/ASTContext.h>
 #include <clang/AST/Decl.h>
 #include <clang/AST/DeclTemplate.h>
+#include <clang/AST/Expr.h>
 #include <clang/AST/Stmt.h>
 
 #include <functional>
@@ -93,6 +94,7 @@ std::string_view text(Annotation a) {
     case Annotation::interfaceContract: return "pork::interface_contract";
     case Annotation::equivalent: return "pork::equivalent";
     case Annotation::queue: return "pork::queue";
+    case Annotation::effect: return "pork::effect";
   }
   return {};
 }
@@ -137,6 +139,23 @@ bool hasAnnotation(const clang::FunctionDecl& fd, Annotation annotation) {
   const clang::FunctionDecl* pattern = fd.getTemplateInstantiationPattern();
   if (pattern == nullptr && fd.getPrimaryTemplate() != nullptr) pattern = fd.getPrimaryTemplate()->getTemplatedDecl();
   return pattern != nullptr && annotated(*pattern);
+}
+
+std::vector<EffectMark> effectMarks(const clang::FunctionDecl& fd) {
+  std::vector<EffectMark> out;
+  const clang::FunctionDecl* code = &fd;
+  if (fd.getTemplateSpecializationKind() != clang::TSK_ExplicitSpecialization)
+    if (const clang::FunctionDecl* pattern = fd.getTemplateInstantiationPattern()) code = pattern;
+  for (const clang::FunctionDecl* r : code->redecls())
+    for (const auto* a : r->specific_attrs<clang::AnnotateAttr>()) {
+      if (!isAnnotation(*a, Annotation::effect)) continue;
+      std::string word;
+      if (a->args_size() == 1)
+        if (const auto* s = llvm::dyn_cast<clang::StringLiteral>((*a->args_begin())->IgnoreParenImpCasts()))
+          word = s->getString().str();
+      out.push_back({word, a->getLocation()});
+    }
+  return out;
 }
 
 }  // namespace pork

@@ -4,6 +4,9 @@
 #include <clang/AST/Attr.h>
 #include <clang/AST/Decl.h>
 #include <clang/Basic/SourceManager.h>
+
+#include <string>
+#include <vector>
 #include <llvm/ADT/StringRef.h>
 
 #include <string_view>
@@ -55,6 +58,7 @@ enum class Annotation {
   interfaceContract,  // PORK_INTERFACE_CONTRACT
   equivalent,         // PORK_EQUIVALENT(reference)
   queue,              // PORK_QUEUE (a class)
+  effect,             // PORK_EFFECT(word) (a trusted function, STN-258)
 };
 
 // One of pork's contract functions (STN-256).
@@ -69,5 +73,13 @@ bool isAnnotation(const clang::AnnotateAttr& a, Annotation annotation);
 // pork's header. The one way the adapter knows pork's annotations on
 // functions.
 bool hasAnnotation(const clang::FunctionDecl& fd, Annotation annotation);
+
+// STN-258: the words of PORK_EFFECT on the function's declarations, with
+// where each is written (several when it is written more than once).
+struct EffectMark {
+  std::string word;
+  clang::SourceLocation at;
+};
+std::vector<EffectMark> effectMarks(const clang::FunctionDecl& fd);
 
 }  // namespace pork

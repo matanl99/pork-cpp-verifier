@@ -1,4 +1,5 @@
 // Checker's rules for std::async, callees, user code, call parts, moves, ownership transfer.
+#include "DeclaredEffect.hpp"
 #include "ArrayData.hpp"
 #include "LibraryOrigin.hpp"
 #include "OwnerConsumption.hpp"
@@ -1332,6 +1333,10 @@ Reason Checker::recordCallee(const FunctionDecl& callee, bool dispatch) {
   Callee called{displayName(callee), trustName(callee), hasAnnotation(callee, Annotation::trusted),
                 trustAlias(callee), inProject(callee), assumptionGroup(callee)};
   called.at = callSite();
+  // STN-258: what a trusted function declares is part of what is assumed.
+  if (called.trusted)
+    if (auto effect = declaredEffect(callee); effect && *effect)
+      called.qualifiedName += " (" + effectText(**effect) + ")";
   // STN-206, STN-208: std::ref is not trusted, except as an argument of a
   // std::async call or a std::jthread, which the loan model follows: under
   // its own key, so that another std::ref elsewhere is not covered.

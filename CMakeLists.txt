@@ -104,6 +104,7 @@ add_library(pork_clang STATIC
   ${throw_tables}
   adapters/clang/LocalCheck.cpp
   adapters/clang/PorkHeader.cpp
+  adapters/clang/DeclaredEffect.cpp
   adapters/clang/ContractFiles.cpp
   adapters/clang/Attributes.cpp
   ${CMAKE_CURRENT_BINARY_DIR}/generated/KnownAttributes.cpp

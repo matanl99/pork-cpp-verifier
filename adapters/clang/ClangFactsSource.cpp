@@ -1,3 +1,4 @@
+#include "DeclaredEffect.hpp"
 #include "DiamondBuffer.hpp"
 #include "PorkHeader.hpp"
 #include "Alignment.hpp"
@@ -2019,6 +2020,24 @@ class Consumer : public SemaConsumer {
     }
   }
 
+  // STN-258: a PORK_EFFECT that does not hold (on a function pork
+  // analyses, an unknown word, a form it cannot say) is an error at the mark.
+  void checkEffectMarks(ASTContext& ctx) {
+    struct Functions : DynamicRecursiveASTVisitor {
+      std::vector<FunctionDecl*> out;
+      bool VisitFunctionDecl(FunctionDecl* fd) override {
+        if (fd->isFirstDecl() && !fd->isDependentContext()) out.push_back(fd);
+        return true;
+      }
+    } functions;
+    functions.TraverseDecl(ctx.getTranslationUnitDecl());
+    DiagnosticsEngine& diag = ctx.getDiagnostics();
+    unsigned id = diag.getCustomDiagID(DiagnosticsEngine::Error, "pork: %0 (STN-258)");
+    for (FunctionDecl* fd : functions.out)
+      if (auto effect = declaredEffect(*fd); effect && !*effect)
+        diag.Report(effectMarks(*fd).front().at, id) << effect->error();
+  }
+
  public:
   Consumer(const TrustList& trust, std::optional<TranslateOptions> translate, const LoanOptions& loans, FactsMap& facts,
            std::vector<StrayRequirement>& stray, bool flow, const CompilerCode& compiler, UnitNotes& names)
@@ -2046,6 +2065,7 @@ class Consumer : public SemaConsumer {
     // analyseras inte, och körningen slutar med "compilation failed".
     if (ctx.getDiagnostics().hasErrorOccurred()) return;
     checkViewLines(ctx);
+    checkEffectMarks(ctx);
     if (ctx.getDiagnostics().hasErrorOccurred()) return;
     collectTypeNames(ctx);
     names_.crtpBreaks = crtpBreaks(ctx);

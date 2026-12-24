@@ -209,6 +209,44 @@ written destructor is trusted. Otherwise the type is rejected with the
 condition that fails. A moved-from object is used after `std::move` as any
 other.
 
+### `PORK_EFFECT`: what a trusted function touches
+
+A call of a trusted function is checked against the worst case: it may
+write through every argument and keep a loan of each. A caller that passes
+a borrowed argument may then be rejected although the function only reads
+it (`s.sent += s.out.send(line);`: "operands 'handle_' and 'line[*]' ...
+may be the same object"). Next to `PORK_TRUSTED`, `PORK_EFFECT(word)` says
+what the function does instead, in the words of the std summaries
+(STN-258):
+
+```cpp
+  PORK_TRUSTED PORK_EFFECT(self) int send(std::string_view text);  // changes only *this
+  PORK_TRUSTED PORK_EFFECT(reads) int pending() const;             // writes nothing
+```
+
+- `reads`: reads its arguments and the object, writes nothing, keeps no
+  loan of any of them.
+- `self`: as `reads`, and changes the object itself (the handle), not
+  through what it holds. A view into the object does not survive the call.
+
+The loan model uses it as the function's summary, in the same form as a
+summary from a receipt, and every caller's verdict says what was declared:
+`assuming Channel::send (changes only the object, reads its arguments,
+keeps no loan)`. Without the mark the worst case applies, as before. The
+mark is an error on a function Pork analyses (Pork derives its effects),
+with a word that is not one of the summaries' words, with a word not
+supported here yet, with `self` on a function without an object, on a
+function whose result is not void or a number, and on one with a pointer
+parameter.
+
+The mark is easier to get wrong than `PORK_TRUSTED`, and the error does
+not show in the callers' code: a wrong word makes a caller Stone that
+should not be. "Keeps no loan" is false for ZeroMQ when a message is sent
+without copying (`zmq_msg_init_data`): the library keeps the pointer to the
+buffer until it has sent it, so the caller may not change or free the
+buffer meanwhile. Such a wrapper must not be `PORK_EFFECT(self)` or
+`reads`; leave the mark out, so the worst case applies.
+
 ### `PORK_PRE`: preconditions
 
 ```cpp

@@ -95,6 +95,10 @@ struct LoanContext::Impl {
     return owners.try_emplace(fd.getCanonicalDecl(), *definition).first->second;
   }
   const Summary* imported(const FunctionDecl& fd);
+  // STN-258: the summary a trusted function declares (PORK_EFFECT), in
+  // the form of an imported one; nullptr without a valid mark.
+  std::map<const FunctionDecl*, std::optional<Summary>, SrcLess> declaredSummaries{};
+  const Summary* declared(const FunctionDecl& fd);
   const Summary* summary(const FunctionDecl& fd);
   Reason runOnce(const FunctionDecl& fd, Summary& summary);
   Reason run(const FunctionDecl& fd);
