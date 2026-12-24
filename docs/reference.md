@@ -1107,3 +1107,13 @@ heuristic over the translation. A byte 255 is distinct from an EOF
 argument. The program still performs its own promotions and locale
 dependent classification. Neither search nor interval proofs infer that
 two members of a class are interchangeable.
+
+Interval and quick also try root-only induction for a string or string_view
+scan of the form `while (i < s.size() && predicate) ++i;` with a size_t
+index (unsigned long). Only read-only predicates in a restricted subset,
+including calls to the standard isspace, are recognized. An arbitrary
+index is checked between the initial position and size, including a
+possible initial position past the end. Every original index operation
+is checked, including lookahead. A false guard continues after the loop.
+Callers and reachability use the ordinary loop. Failed induction retries
+with unrolling. See the separate induction statistics for these matches.

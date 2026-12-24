@@ -173,6 +173,12 @@ Changes since 0.15.0.
   bytes are split at the integer constants that the translated
   conditions compare with, and at the sign bit, keeping both sides of
   each boundary. This only guides the search.
+- **`--silver-prepass=interval` tries induction for string scans.** A
+  loop of the form `while (i < s.size() && predicate) ++i;` over a
+  `std::string` or `std::string_view`, with a read-only predicate, is
+  checked for an arbitrary index at the root of the proof. Callers and
+  reachability use the ordinary loop, and a failed induction is retried
+  with unrolling.
 
 ### Receipts for libraries
 

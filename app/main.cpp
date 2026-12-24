@@ -852,7 +852,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
 
   pork::ClangFactsSource source(parser->getCompilations(), parser->getSourcePathList(),
                                 PORK_CLANG_RESOURCE_DIR, trust,
-                                silverOpt ? std::optional(pork::TranslateOptions{vectorBound, vectorGrowth, silverStrict, silverCounterexample, unwind, maxArrayUnwind, silverProver != "esbmc", nullptr, !receiptOut.empty(), goldOpt, silverAccumulatorInduction, silverLoopGenerator.getValue(), silverSliceInduction, silverFindBound, silverSmallWitness})
+                                silverOpt ? std::optional(pork::TranslateOptions{vectorBound, vectorGrowth, silverStrict, silverCounterexample, unwind, maxArrayUnwind, silverProver != "esbmc", nullptr, !receiptOut.empty(), goldOpt, silverAccumulatorInduction, silverLoopGenerator.getValue(), silverSliceInduction, silverFindBound, silverSmallWitness, silverPrepass == "interval" || silverPrepass == "quick"})
                                           : std::nullopt,
                                 std::move(loans), analysisJobs(), flowOpt);
   std::vector<std::string> only;
@@ -876,7 +876,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
   report.setUnits(summaryOpt == "units");
   report.setSilver(silverOpt);
   report.setInductionStats(silverInductionStats.getNumOccurrences() ? silverInductionStats.getValue()
-                           : silverSliceInduction || silverAccumulatorInduction || silverLoopGenerator != "off");
+                           : silverSliceInduction || silverAccumulatorInduction || silverLoopGenerator != "off" || silverPrepass == "interval" || silverPrepass == "quick");
   report.setProver(silverProver);
   report.setGold(goldOpt);
   report.setDiamond(diamondOpt);

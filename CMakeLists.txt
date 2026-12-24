@@ -721,3 +721,7 @@ set_tests_properties(silver_float_interval PROPERTIES LABELS silver SKIP_RETURN_
 add_test(NAME silver_string_prepass
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_string_prepass.py $<TARGET_FILE:pork>)
 set_tests_properties(silver_string_prepass PROPERTIES LABELS silver SKIP_RETURN_CODE 77 TIMEOUT 180)
+
+add_test(NAME silver_string_scan
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_string_scan.py $<TARGET_FILE:pork>)
+set_tests_properties(silver_string_scan PROPERTIES LABELS silver SKIP_RETURN_CODE 77 TIMEOUT 240)

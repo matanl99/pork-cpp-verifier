@@ -726,6 +726,80 @@ std::optional<Accumulator> accumulatorFor(const FunctionDecl& fd, const ForStmt&
 }
 } // namespace
 
+namespace {
+// Only the index may change. In particular do not treat an arbitrary
+// predicate, an overloaded comparison or an update inside [] as a read.
+bool scanRead(const Expr* e, const VarDecl* text, const SourceManager& sm) {
+  e = e->IgnoreParens();
+  if (e->getType().isVolatileQualified()) return false;
+  if (isa<CharacterLiteral, IntegerLiteral, DeclRefExpr>(e)) return true;
+  if (const auto* c = dyn_cast<CastExpr>(e))
+    return c->getType()->isIntegerType() && c->getSubExpr()->getType()->isIntegerType() &&
+           scanRead(c->getSubExpr(), text, sm);
+  if (const auto* op = dyn_cast<BinaryOperator>(e))
+    return !op->isAssignmentOp() && scanRead(op->getLHS(), text, sm) && scanRead(op->getRHS(), text, sm);
+  if (const auto* op = dyn_cast<UnaryOperator>(e))
+    return op->getOpcode() == UO_LNot && scanRead(op->getSubExpr(), text, sm);
+  if (const auto* sub = dyn_cast<CXXOperatorCallExpr>(e)) {
+    if (sub->getOperator() != OO_Subscript || sub->getNumArgs() != 2) return false;
+    auto* ref = dyn_cast<DeclRefExpr>(sub->getArg(0)->IgnoreParenImpCasts());
+    return ref && ref->getDecl() == text && scanRead(sub->getArg(1), text, sm);
+  }
+  if (const auto* size = dyn_cast<CXXMemberCallExpr>(e)) {
+    if (!hasName(size->getMethodDecl(), "size") || size->getNumArgs()) return false;
+    auto* ref = dyn_cast<DeclRefExpr>(size->getImplicitObjectArgument()->IgnoreParenImpCasts());
+    return ref && ref->getDecl() == text;
+  }
+  if (const auto* call = dyn_cast<CallExpr>(e)) {
+    const auto* fd = call->getDirectCallee();
+    return fd && fd->isExternC() && hasName(fd, "isspace") && sm.isInSystemHeader(fd->getLocation()) &&
+           call->getNumArgs() == 1 && isa<DeclRefExpr>(call->getCallee()->IgnoreParenImpCasts()) &&
+           scanRead(call->getArg(0), text, sm);
+  }
+  return false;
+}
+
+struct Scan {
+  const Expr* index;
+  const Expr* length;
+};
+
+std::optional<Scan> stringScan(const WhileStmt& w, const ASTContext& ctx) {
+  // The leftmost short-circuit test must imply i < size even when
+  // subsequent reads use i+k. The original expression checks those reads.
+  const Expr* test = w.getCond()->IgnoreParens();
+  while (const auto* op = dyn_cast<BinaryOperator>(test)) {
+    if (op->getOpcode() != BO_LAnd) break;
+    test = op->getLHS()->IgnoreParens();
+  }
+  const auto* cmp = dyn_cast<BinaryOperator>(test);
+  if (!cmp || cmp->getOpcode() != BO_LT || test == w.getCond()->IgnoreParens()) return {};
+  const auto* i = dyn_cast<DeclRefExpr>(cmp->getLHS()->IgnoreParenImpCasts());
+  const auto* v = i ? dyn_cast<VarDecl>(i->getDecl()) : nullptr;
+  const auto* size = dyn_cast<CXXMemberCallExpr>(cmp->getRHS()->IgnoreParenImpCasts());
+  if (!v || !v->hasLocalStorage() || v->getType().isVolatileQualified() ||
+      !ctx.hasSameUnqualifiedType(v->getType(), ctx.UnsignedLongTy) ||
+      !size || !hasName(size->getMethodDecl(), "size") || size->getNumArgs() != 0 ||
+      !ctx.hasSameUnqualifiedType(size->getType(), ctx.UnsignedLongTy)) return {};
+  const auto* obj = dyn_cast<DeclRefExpr>(size->getImplicitObjectArgument()->IgnoreParenImpCasts());
+  if (!obj || (!viewSpec(obj->getType()) && !stringSpec(obj->getType()))) return {};
+  const auto* text = dyn_cast<VarDecl>(obj->getDecl());
+  if (!text || !text->hasLocalStorage()) return {};
+  const Stmt* body = w.getBody();
+  if (const auto* block = dyn_cast<CompoundStmt>(body); block && block->size() == 1) body = block->body_front();
+  const auto* step = dyn_cast<UnaryOperator>(body);
+  if (!step || !step->isIncrementOp()) return {};
+  const auto* target = dyn_cast<DeclRefExpr>(step->getSubExpr()->IgnoreParens());
+  if (!target || target->getDecl() != v) return {};
+  for (auto* e = w.getCond()->IgnoreParens(); e != test;) {
+    auto* op = cast<BinaryOperator>(e);
+    if (!scanRead(op->getRHS(), text, ctx.getSourceManager())) return {};
+    e = op->getLHS()->IgnoreParens();
+  }
+  return Scan{i, size};
+}
+}  // namespace
+
 Text Translator::stmt(const Stmt* s) {
   s = withoutHints(s);
   if (s == nullptr) return std::string();
@@ -980,7 +1054,28 @@ Text Translator::stmt(const Stmt* s) {
     TRY(c, loopCondition(w->getCond()));
     TRY(b, branch(w->getBody()));
     LoopCounter n = loopCounter(at, false, countdownLimit(fd_, *w), w->getBeginLoc(), iteratorCondition(w->getCond()), true);
-    return "{\n" + n.decl + at + "while (" + c + ")\n" + loopBody(n.check + b) + "}\n";
+    std::string plain = "{\n" + n.decl + at + "while (" + c + ")\n" + loopBody(n.check + b) + "}\n";
+    if (unrolling_ || !options_.stringInduction) return plain;
+    auto scan = stringScan(*w, ctx_);
+    if (!scan) return plain;
+    TRY(i, expr(scan->index));
+    TRY(end, expr(scan->length));
+    out_.inductionForms[w->getBeginLoc().getRawEncoding()] = true;
+    out_.unrolled = true;
+    out_.accumulatorInduction = true;
+    // At entry i may already exceed the length. In that case the only
+    // possible exit is i == start. The step preserves both the lower
+    // bound and the remaining space. No speculative state witnesses reach.
+    std::string inv = "(" + i + " == pork_scan_start || (" + i + " > pork_scan_start && " +
+                      i + " <= pork_scan_end))";
+    std::string proof = "#if defined(" + rootMacro(out_.name) + ") && !defined(PORK_UNROLL) && !defined(" +
+                        reachMacro(out_.name) + ") && !defined(PORK_VECTOR_B)\n";
+    proof += "{\nunsigned long pork_scan_start = " + i + ", pork_scan_end = " + end + ";\n";
+    proof += at + "__CPROVER_assert(" + inv + ", \"string scan: initial index\");\n";
+    proof += i + " = " + nondet("unsigned long") + ";\n__CPROVER_assume(" + inv + ");\n";
+    proof += at + "if (" + c + ") {\n__CPROVER_assert(" + i + " < pork_scan_end, \"string scan: space for step\");\n";
+    proof += "++" + i + ";\n__CPROVER_assert(" + inv + ", \"string scan: index after step\");\n";
+    return proof + "__CPROVER_assume(0);\n}\n}\n#else\n" + plain + "#endif\n";
   }
   if (const auto* d = dyn_cast<DoStmt>(s)) {
     TRY(b, branch(d->getBody()));
