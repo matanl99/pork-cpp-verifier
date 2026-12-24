@@ -335,6 +335,14 @@ std::vector<PlaceRef> LoanChecker::heldIn(const std::vector<PlaceRef>& objects, 
       out.push_back({{rootOf(vd, Root::staticStorage), {nullptr}}, false, -1});
       continue;
     }
+    // STN-22: a constant whose addresses all point into string literals
+    // (`constexpr std::string_view name = "pork";`, also an element or a
+    // field of one) holds a loan of static storage that never changes.
+    if (const auto* vd = dyn_cast_or_null<VarDecl>(p.place.root.decl);
+        p.place.root.kind == Root::staticStorage && vd != nullptr && literalViewConstant(*vd)) {
+      out.push_back({{rootOf(vd, Root::staticStorage), {nullptr}}, false, -1});
+      continue;
+    }
     // a constexpr object with static storage of a class without
     // data (the closure std::views::reverse) holds no loans.
     if (const auto* vd = dyn_cast_or_null<VarDecl>(p.place.root.decl);
@@ -346,6 +354,14 @@ std::vector<PlaceRef> LoanChecker::heldIn(const std::vector<PlaceRef>& objects, 
     // what it holds (the name) is static and never changes.
     if (p.place.root.kind == Root::staticStorage && isa_and_nonnull<CXXTypeidExpr>(p.place.root.stmt)) {
       out.push_back({{p.place.root, {nullptr}}, false, -1});
+      continue;
+    }
+    // A variable with static storage whose value holds some other address
+    // (into a buffer, a table): what is behind it may change (STN-22).
+    if (const auto* vd = dyn_cast_or_null<VarDecl>(p.place.root.decl);
+        p.place.root.kind == Root::staticStorage && vd != nullptr) {
+      fail(e, "variable '" + vd->getQualifiedNameAsString() +
+                  "' with static storage holds an address that does not point into a string literal (STN-22)");
       continue;
     }
     unsupported(e, "a stored loan-bearing value");

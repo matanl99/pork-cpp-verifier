@@ -1379,6 +1379,20 @@ constant only if its value holds no address: it is not a reference or a
 pointer and has none in its fields, bases or elements (`constexpr int& r =
 counter;` reaches a mutable global). The analysis shall reject references to
 other global or static variables.
+An address into a string literal is no such address: the literal is never
+written and lives until the program ends. A const variable with static
+storage (a static local too) and constant initialization, of a type with no
+reference, no pointer to something writable, no member pointer, no union and
+no mutable field, is a constant when every pointer in its value is null or
+points into a string literal (`constexpr std::string_view name = "pork";`, an
+array of them, a class with such a field, `constexpr const char* text =
+"text";`). What it holds is a loan of static storage that is only read, also
+through an element or a field of it. A value with any other address (a view
+of a buffer, of a constant array) is rejected: `uses variable 'v' with static
+storage`, or, where only the value shows it, `variable 'v' with static
+storage holds an address that does not point into a string literal`. A null
+pointer among them is as any pointer that may be null: a dereference is
+rejected (STN-39), and what a library function requires of it is Silver's.
 
 STN-99  Static local constants
 A local variable with static storage may also be a const value type with

@@ -8,6 +8,7 @@
 // inte i variabler, aritmetik, jämförelser eller ?:. Mottagaren är betrodd,
 // eller en Stone-funktion med en observerande pekarparameter (STN-112).
 
+#include <clang/AST/APValue.h>
 #include <clang/AST/Decl.h>
 #include <clang/AST/DeclTemplate.h>
 #include <clang/AST/Expr.h>
@@ -79,6 +80,78 @@ inline bool staticStringConstant(const clang::VarDecl& vd) {
   const Expr* init = vd.getAnyInitializer(def);
   if (init == nullptr) return false;
   return stringLiteralArg(init, vd.getType()) != nullptr || isa<CXXNullPtrLiteralExpr>(init->IgnoreParenImpCasts());
+}
+
+// STN-22: every address in a constant value points into a string literal
+// (or is null): `constexpr std::string_view name = "pork";`, a table of
+// them, a struct with such a field. The literal is never written and lives
+// until the program ends, so the constant reaches nothing that can change.
+inline bool literalAddressesOnly(const clang::APValue& v) {
+  using namespace clang;
+  switch (v.getKind()) {
+    case APValue::Int:
+    case APValue::Float:
+    case APValue::FixedPoint:
+    case APValue::ComplexInt:
+    case APValue::ComplexFloat:
+      return true;
+    case APValue::LValue: {
+      if (v.isNullPointer()) return true;
+      const auto* e = v.getLValueBase().dyn_cast<const Expr*>();
+      return e != nullptr && isa<StringLiteral>(e);
+    }
+    case APValue::Array: {
+      for (unsigned k = 0; k < v.getArrayInitializedElts(); ++k)
+        if (!literalAddressesOnly(v.getArrayInitializedElt(k))) return false;
+      return !v.hasArrayFiller() || literalAddressesOnly(v.getArrayFiller());
+    }
+    case APValue::Struct: {
+      for (unsigned k = 0; k < v.getStructNumBases(); ++k)
+        if (!literalAddressesOnly(v.getStructBase(k))) return false;
+      for (unsigned k = 0; k < v.getStructNumFields(); ++k)
+        if (!literalAddressesOnly(v.getStructField(k))) return false;
+      return true;
+    }
+    default:
+      return false;  // a union, a member pointer, an indeterminate value
+  }
+}
+
+// No pointer or reference to something writable anywhere in the type: a
+// string literal can then only be read through the value.
+inline bool readOnlyAddresses(clang::QualType t) {
+  using namespace clang;
+  t = t.getCanonicalType();
+  if (t->isMemberPointerType()) return false;
+  if (t->isReferenceType() || t->isAnyPointerType()) {
+    QualType to = t->getPointeeType();
+    return to.isConstQualified() && !to.isVolatileQualified() && readOnlyAddresses(to);
+  }
+  if (const auto* at = dyn_cast<ArrayType>(t.getTypePtr())) return readOnlyAddresses(at->getElementType());
+  const auto* rd = t->getAsCXXRecordDecl();
+  if (rd == nullptr) return true;
+  if (!rd->hasDefinition() || rd->isUnion()) return false;
+  rd = rd->getDefinition();
+  for (const CXXBaseSpecifier& b : rd->bases())
+    if (!readOnlyAddresses(b.getType())) return false;
+  for (const FieldDecl* f : rd->fields())
+    if (f->isMutable() || !readOnlyAddresses(f->getType())) return false;
+  return true;
+}
+
+// STN-22: a const variable with static storage and constant initialization
+// whose value holds addresses, all of them into string literals.
+inline bool literalViewConstant(const clang::VarDecl& vd) {
+  using namespace clang;
+  if (vd.hasLocalStorage() || vd.getTLSKind() != VarDecl::TLS_None) return false;
+  QualType t = vd.getType();
+  if (t->isReferenceType() || !t.isConstant(vd.getASTContext()) || !readOnlyAddresses(t)) return false;
+  const VarDecl* def = nullptr;
+  const Expr* init = vd.getAnyInitializer(def);
+  if (init == nullptr || def == nullptr || def->isInvalidDecl() || init->isValueDependent()) return false;
+  if (!def->isConstexpr() && !def->hasConstantInitialization()) return false;
+  const APValue* v = def->evaluateValue();
+  return v != nullptr && literalAddressesOnly(*v);
 }
 
 // Under konverteringar och temporärer, men inte under ett ConstantExpr

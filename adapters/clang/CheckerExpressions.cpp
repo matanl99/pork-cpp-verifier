@@ -1308,8 +1308,11 @@ bool Checker::libraryInitializedConstant(const VarDecl& vd) const {
 
 Reason Checker::staticVariable(const VarDecl& vd) const {
   if (vd.hasLocalStorage()) return std::nullopt;
-  if (!holdsNoAddress(vd.getType()))
+  if (!holdsNoAddress(vd.getType())) {
+    // STN-22: every address in the value points into a string literal.
+    if (literalViewConstant(vd)) return std::nullopt;
     return "uses variable '" + vd.getQualifiedNameAsString() + "' with static storage";
+  }
   if (vd.isConstexpr()) return std::nullopt;  // kompileringstidskonstant
   // `static const size_type npos = -1;` (std::string::npos): const och
   // konstant initierad, alltså en kompileringstidskonstant.
