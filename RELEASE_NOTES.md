@@ -23,6 +23,13 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   for the arguments with `PORK_PRE`. Of the result Silver knows that it is
   finite and on which side of 1 it is, not its value.
 
+- A `--contracts` file that defines a function which `contracts/std.c` or
+  another `--contracts` file also defines stops the run: `--contracts:
+  'std__round__double' has a contract in both ... and ...`. Both files went
+  to the prover, which used one of the two definitions without saying
+  which. A contract of your own for a function that pork has since got a
+  contract for has to be removed.
+
 - The OpenCL search (`--silver-gpu=hunt`) runs programs with a string
   literal used as a value, a temporary in a full expression, a `long
   double`, a pointer parameter that may be null, a call through an

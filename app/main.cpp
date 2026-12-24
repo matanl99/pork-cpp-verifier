@@ -27,6 +27,7 @@
 #include "WithEvaProver.hpp"
 #include "EvaProver.hpp"
 #include "ClangFactsSource.hpp"
+#include "ContractFiles.hpp"
 #include "PositionMode.hpp"
 #include "Help.hpp"
 #include "TextReport.hpp"
@@ -1249,6 +1250,14 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
   }
   std::vector<std::string> contracts{contractsDir + "/std.c"};
   contracts.insert(contracts.end(), contractFiles.begin(), contractFiles.end());
+  // SLV-21: a function has one contract. A prover that is given two
+  // definitions uses one of them and does not say which.
+  if (!contractFiles.empty())
+    if (auto clash = pork::contractDefinedTwice(contracts, {contractsDir})) {
+      llvm::errs() << fatal << "--contracts: '" << clash->function << "' has a contract in both " << clash->first
+                   << " and " << clash->second << ": a function has one contract, remove one of them\n";
+      return pork::analysisFailed;
+    }
   // Record the inputs before adding temporary files from imported receipts.
   // Comments keep the hashes informational even for older readers.
   std::string contractHashes;

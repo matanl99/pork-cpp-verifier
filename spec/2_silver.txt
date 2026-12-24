@@ -243,7 +243,12 @@ STN-228). Such a call gives any result, so another finding of the same
 proof (a postcondition that reads the result) may come from a value no run
 has: the missing contract is the reason before any other finding, which the
 list of findings still shows (SLV-145). Contract files may include
-"pork_contracts.h" (PORK_FINITE_F/D, nondet_*).
+"pork_contracts.h" (PORK_FINITE_F/D, nondet_*). A function has one contract:
+when a --contracts file defines a function that contracts/std.c or another
+--contracts file also defines, pork shall stop before any proof with
+`--contracts: 'f' has a contract in both A and B`, since a prover given two
+definitions uses one of them without saying which. A static helper of the
+same name in two files is no such definition.
 
 SLV-32  Leading asserts are preconditions
 An assert before any other statement than PORK_PRE/PORK_POST (STN-49) shall

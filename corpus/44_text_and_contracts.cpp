@@ -3,8 +3,6 @@
 // - range-for över en std::string (en sekvens, som std::vector).
 // - static const-medlemmar med konstant initierare (std::string::npos) är
 //   kompileringstidskonstanter, som constexpr.
-// - Egna C-kontrakt (44_text_and_contracts.contracts.c) får samma hjälpmedel
-//   som contracts/std.c via #include "pork_contracts.h".
 
 #include <cmath>
 #include <string>

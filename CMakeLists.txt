@@ -90,6 +90,7 @@ endif()
 
 add_library(pork_clang STATIC
   adapters/clang/LocalCheck.cpp
+  adapters/clang/ContractFiles.cpp
   adapters/clang/LockRegions.cpp
   adapters/clang/CheckerStatements.cpp
   adapters/clang/CheckerStreams.cpp
@@ -389,6 +390,9 @@ set_tests_properties(char_mix PROPERTIES LABELS silver SKIP_RETURN_CODE 77)
 # cmake/Pork.cmake: receipts of library targets through FetchContent.
 add_test(NAME static_same_file_name
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_static_same_file_name.py $<TARGET_FILE:pork>)
+# SLV-21: a function with a contract in two contract files stops the run.
+add_test(NAME contract_twice
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_contract_twice.py $<TARGET_FILE:pork>)
 add_test(NAME contracts_dir
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_contracts_dir.py $<TARGET_FILE:pork>)
 add_test(NAME io_errors
