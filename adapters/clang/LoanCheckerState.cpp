@@ -391,6 +391,11 @@ std::string LoanChecker::fieldName(const FieldDecl& f) {
 }
 
 std::string LoanChecker::text(const Place& p) const {
+  if (p.root.held && ((p.extra == 1 && p.path.empty()) ||
+                      (p.extra == 0 && p.path.size() == 1 && !p.path.front())))
+    if (const auto* param = dyn_cast_or_null<ParmVarDecl>(p.root.decl))
+      if (const auto* view = singleTextView(rootClass(p.root)))
+        return "characters viewed by " + param->getNameAsString() + "." + view->getNameAsString();
   std::string s;
   switch (p.root.kind) {
     case Root::object:

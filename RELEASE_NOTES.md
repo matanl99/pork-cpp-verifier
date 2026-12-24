@@ -223,6 +223,12 @@ Changes since 0.15.0.
   reads of the optional, and constructing a `std::optional<T>` directly
   from a call that returns a fresh, trivially copyable `T` keeps the call
   whole. Conversions and writes are checked as before (STN-21).
+- **A cursor that holds a string view is not described as possibly
+  empty.** For a struct with one `std::string_view` and arithmetic or
+  enum fields, the reason for a call that may alias names the viewed
+  characters by field instead of saying that what the struct holds may be
+  empty. The alias check itself is unchanged.
+  [HLP-ALIAS-1](docs/help/HLP-ALIAS-1.md)
 
 ### Silver
 

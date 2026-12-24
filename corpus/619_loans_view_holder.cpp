@@ -99,3 +99,38 @@ int refill(Tape& t, std::vector<unsigned char>& store) {
   store.push_back(1);
   return static_cast<int>(run.size());
 }
+
+struct Cursor {
+  std::string_view text;
+  std::size_t pos = 0;
+};
+
+// A recursive call can update the position without emptying an owner.
+// rules: STN-193
+// expect: stone: assuming
+bool parse_children(Cursor& c, int depth) {
+  while (c.pos < c.text.size()) {
+    char ch = c.text[c.pos];
+    ++c.pos;
+    if (ch == '(') {
+      if (!parse_children(c, depth + 1)) return false;
+    } else if (ch == ')') {
+      return true;
+    }
+  }
+  return depth == 0;
+}
+
+// The input view might point into the very storage the parser grows.
+struct Parser {
+  std::vector<char> buffer;
+
+  // rules: STN-62
+  // expect: not-stone: loans: operands '*this' and 'characters viewed by c.text'
+  void parse(Cursor& c) {
+    if (c.pos == c.text.size()) return;
+    buffer.push_back(c.text[c.pos]);
+    ++c.pos;
+    parse(c);
+  }
+};

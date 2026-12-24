@@ -414,6 +414,7 @@ class LoanChecker {
   // en unique_ptr: pekarens mål, operator* i en iterator, elementtypen i en vy,
   // det en lambda fångar.
   std::set<const CXXRecordDecl*, SrcLess> reachSeen_;
+  static const FieldDecl* singleTextView(const CXXRecordDecl* rd);
   bool reachesUnique(QualType t);
   static const Expr* creation(const Expr* e);
 

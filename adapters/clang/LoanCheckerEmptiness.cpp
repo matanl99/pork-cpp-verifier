@@ -341,6 +341,22 @@ const FieldDecl* LoanChecker::captureField(const VarDecl& vd) const {
   return it != fields.end() ? it->second : nullptr;
 }
 
+const FieldDecl* LoanChecker::singleTextView(const CXXRecordDecl* rd) {
+  if (!rd || rd->isInStdNamespace() || rd->isUnion() || rd->isLambda() || rd->getNumBases() || rd->isPolymorphic())
+    return nullptr;
+  const FieldDecl* view = nullptr;
+  for (const FieldDecl* f : rd->fields()) {
+    QualType t = f->getType();
+    if (t->isArithmeticType() || t->isEnumeralType()) continue;
+    const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(t->getAsCXXRecordDecl());
+    if (view || !spec || spec->getSpecializedTemplate()->getQualifiedNameAsString() != "std::basic_string_view" ||
+        !spec->getTemplateArgs()[0].getAsType()->isCharType())
+      return nullptr;
+    view = f;
+  }
+  return view;
+}
+
 bool LoanChecker::reachesUnique(QualType t) {
   t = t.getNonReferenceType().getCanonicalType();
   if (t->isPointerType()) return containsUnique(t->getPointeeType());
@@ -353,6 +369,8 @@ bool LoanChecker::reachesUnique(QualType t) {
         return true;
     return false;
   }
+  // A string view reaches characters, never an empty unique_ptr.
+  if (singleTextView(rd)) return false;
   // En egen klass med observerande pekarfält: lånen den håller är
   // fältens mål (och det andra lånebärande fält håller), inget okänt element.
   if (!sm_.isInSystemHeader(rd->getLocation()) &&
