@@ -75,6 +75,7 @@ int taken_source_empty(int x) {
   Owner a(x);
   int t = Owner::take(std::move(a));
   (void)t;
+  // analyzer: cplusplus.Move: the move constructor clears p_ and has_value only tests it for null
   return a.has_value() ? 1 : 0;
 }
 
