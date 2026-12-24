@@ -48,14 +48,14 @@ class Enm {
 class Pick {
  public:
   // rules: STN-106
-  // expect: not-stone: Pick::pick: untracked return from possibly owned
+  // expect: stone: assuming
   Pick() : f_(new R{1}) {}
   // rules: STN-106
-  // expect: not-stone: Pick::pick: untracked return from possibly owned
+  // expect: stone: assuming
   ~Pick() { delete f_; }
   Pick(Pick&&) = delete;
   // rules: STN-106
-  // expect: not-stone
+  // expect: stone: requires non-empty 'this->f_'
   const R& pick(bool c) const { return c ? *f_ : other_; }
 
  private:

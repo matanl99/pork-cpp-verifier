@@ -565,14 +565,14 @@ struct Cell {
 class LeaksCall {
  public:
   // rules: STN-106
-  // expect: not-stone: LeaksCall::get: untracked return from possibly owned
+  // expect: stone: assuming
   LeaksCall() : p_(new Cell{1}) {}
   // rules: STN-106
-  // expect: not-stone: LeaksCall::get: untracked return from possibly owned
+  // expect: stone: assuming
   ~LeaksCall() { delete p_; }
   LeaksCall(LeaksCall&&) = delete;
   // rules: STN-106
-  // expect: not-stone: LeaksCall::get: untracked return from possibly owned
+  // expect: not-stone: returns a reference that is not a field of *this or a const& parameter
   const int& get() const { return p_->ref(); }
 
  private:
