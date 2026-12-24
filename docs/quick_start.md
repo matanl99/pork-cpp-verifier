@@ -129,9 +129,16 @@ int price(const Order& o, int discount, int log_level) {
 
 `PORK_DEPENDS(out, a, b)` says the same about an output parameter. Add it
 where a mix-up would be a real bug: secrets, units, a parameter that is only
-for logging. A function without these lines is Bronze as soon as it is
-Stone. A broken flow requirement takes Silver away as well, because the
-levels are cumulative.
+for logging. A function with no declared flow requirements keeps its
+Stone verdict unless it reaches Silver or higher. A broken flow
+requirement prevents Silver.
+
+The summary counts each function at its reported level and at every
+level below it. For example, if all 33 functions are Stone, none has a
+flow requirement and 10 reach Silver, the summary shows `33 stone,
+10 bronze, 10 silver`. The Bronze count also includes functions that
+meet their declared flow requirements and stop at Bronze. Pork omits
+the Bronze count when it is zero.
 
 ## 5. Silver while writing, leaves first
 

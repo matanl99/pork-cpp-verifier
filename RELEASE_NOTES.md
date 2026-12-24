@@ -145,6 +145,8 @@ Changes since 0.15.0.
   every showcase file.
 - The quick start explains when a local scalar needs an initializer and
   when an assignment on every path is enough.
+- The quick start explains how Bronze appears in the verdicts and in the
+  totals of a `--silver` run.
 
 ### Stone
 
