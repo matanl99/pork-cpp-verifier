@@ -1188,6 +1188,8 @@ class Translator {
   std::optional<SearchFor> searchFor(const ForStmt& f) const;
   Text searchLoop(const ForStmt& f, const SearchFor& s, const std::string& at);
   std::optional<llvm::APSInt> constantBound(const Expr* e) const;
+  Text sliceStep(const ForStmt& f, std::uint64_t trips, const std::string& init, const std::string& body,
+                 const std::string& inc, const std::string& at);
   static bool onlyRead(const VarDecl& v, const Stmt* body);
   static bool iteratorCondition(const Stmt* s);
 

@@ -675,7 +675,23 @@ the name of a libc function the prover models itself. Without a contract:
 | Option | Default | |
 |---|---|---|
 | `--silver-prover` | `cbmc` | `esbmc` proves the same C program with the same contracts. |
-| `--silver-solver` | `cadical` when installed, else CBMC's built-in MiniSAT | cbmc: another DIMACS SAT solver by name or path, or `z3`, `cvc5`, `bitwuzla`. esbmc: `bitwuzla` (default), `z3`, ... |
+| `--silver-accumulator-induction` | off | Experimental with CBMC. Check an inferred bound for an integer count or shifted sum in a fixed-trip loop. |
+| `--silver-slice-induction` | off | Experimental with CBMC. Check guarded slices, prefixes, table fills and full-vector loops with prepared nested tables by induction. Allow independent byte loads in model B. |
+| `--silver-loop-generator` | `off` | Experimental CBMC search and guarded store induction. All enabled modes also accept stateless int searches with ++ and a constant inclusive bound below INT_MAX. Choose `builtin`, `eldarica`, `golem` or `spacer`. |
+| `--silver-solver` | `cadical` when installed, else CBMC's built-in MiniSAT | CBMC accepts `auto` for the sequential portfolio. `minisat-raw` runs built-in MiniSAT without SAT preprocessing (experimental), another DIMACS SAT solver by name or path, or `z3`, `cvc5`, `bitwuzla`. esbmc: `bitwuzla` (default), `z3`, ... |
+
+With `--silver-solver=auto`, Silver starts with its normal CBMC solver.
+On a timeout it retries the same generated C once with built-in MiniSAT
+and `--no-sat-preprocessor`. A timeout on the short pass goes directly to
+the full unwind for this retry. Each process has its own `--silver-timeout`
+and `--silver-memory` limit. A second attempt can therefore add another
+timeout interval. No additional parallel jobs are started.
+
+The portfolio keeps every completed result, including failures and
+reachability markers. Two timeouts leave the query unanswered. The
+summary counts answered retries, including counterexamples. Auto has a
+separate cache configuration. The hunt pass is unchanged. ESBMC and
+nonzero `--silver-conflicts` are incompatible with this option.
 
 Only a property with status SUCCESS counts as proved. When the solver or
 cbmc crashes, the same program is run again with MiniSAT, and the verdict

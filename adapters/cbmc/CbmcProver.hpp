@@ -53,6 +53,7 @@ class CbmcProver : public IProver {
     // antal varv kapas. Sätt högst porks --unwind, så att varvräknarna
     // (SLV-81) aldrig når sin gräns i passet (HuntFirstProver).
     unsigned hunt = 0;
+    bool portfolio = false;  // retry a timed-out proof with MiniSAT without preprocessing
   };
 
   explicit CbmcProver(Options options);
@@ -78,6 +79,8 @@ class CbmcProver : public IProver {
   unsigned timeoutSeconds() const override { return options_.timeoutSeconds; }
   unsigned conflictLimit() const override { return options_.conflicts; }
   unsigned memoryLimitMB() const override { return options_.memoryLimitMB; }
+  unsigned retries() const { return retries_.load(); }
+  unsigned retryAnswers() const { return retryAnswers_.load(); }
   unsigned huntRounds() const { return options_.hunt; }
   std::string noteFor(const std::string& program) const override;
   std::optional<std::vector<ProgramCheck>> checks(const std::string& program) override;
@@ -116,6 +119,8 @@ class CbmcProver : public IProver {
   unsigned shortRounds(const std::string& program) const;
   bool externalSolver() const;
 
+  ProofResult finish(const std::string& program, const std::string& path, ProofResult result);
+  std::atomic<unsigned> retries_{0}, retryAnswers_{0};
   Options options_;
   mutable std::mutex notesMutex_;
   std::map<std::string, std::string> notes_;  // program -> anmärkning

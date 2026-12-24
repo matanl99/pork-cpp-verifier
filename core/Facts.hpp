@@ -286,6 +286,9 @@ struct CFunction {
   bool unrolledInCallers = false;
   // SLV-127: it has search loops (used only with PORK_ROOT_<name>).
   bool searchLoops = false;
+  // Root-only accumulator proofs overapproximate the state after the loop.
+  // Only a concrete retry can report a finding from such a proof.
+  bool accumulatorInduction = false;
   // SLV-190: it has a std::unique_ptr<T> that may own an object of any
   // class derived from T, whose destruction runs a destructor it cannot see.
   bool destroysPolymorphic = false;
@@ -359,6 +362,7 @@ struct CFunction {
   // in place, so the program may be proved in model B (PORK_VECTOR_B), where
   // such a vector has any size.
   bool vectorB = false;
+  bool sliceB = false;  // root-only sufficient proof for model B, retry concretely on any failure
   // SLV-130: the model is bounded also in model B (a bound other than the
   // size of a std::vector of model B).
   bool boundedB = false;

@@ -49,6 +49,18 @@ Changes since 0.15.0.
   themselves in a copy of the program, without induction assumptions,
   and checks the whole body again. A search loop, or an assumption left
   in the body, still blocks the comparison. [Pork Diamond](docs/diamond.md)
+- **Experimental induction and a solver portfolio in Silver, off by
+  default.** Four options, with CBMC:
+  `--silver-accumulator-induction` checks an inferred bound for an
+  integer count or shifted sum in a loop with a fixed number of rounds;
+  `--silver-slice-induction` proves guarded slices, prefixes, table fills
+  and loops over a whole vector by induction, for any size;
+  `--silver-loop-generator=builtin|eldarica|golem|spacer` searches for a
+  loop invariant and checks it apart;
+  `--silver-solver=auto` runs the same generated C once more with the
+  built-in MiniSAT after a timeout. A proof that does not hold falls back
+  to the ordinary model, and none of them changes a verdict when it is
+  not given. [Reference](docs/reference.md)
 - **Pork Shield (`--shield=DIR`).** The level of one built executable: a
   builder (`app/shield_build.py`) records every object and function the
   linker put into it, Pork analyses the reproduced build, and the

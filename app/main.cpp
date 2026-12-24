@@ -126,9 +126,20 @@ llvm::cl::opt<std::string> silverProver(
     llvm::cl::value_desc("name"), llvm::cl::init("cbmc"), llvm::cl::cat(category));
 llvm::cl::opt<std::string> silverSolver(
     "silver-solver",
-    llvm::cl::desc("Solver. cbmc: cadical (default if installed), minisat (built in, default otherwise), another "
+    llvm::cl::desc("Solver. cbmc: auto (retry timeout with minisat-raw), cadical (default if installed), minisat (built in, default otherwise), minisat-raw (no SAT preprocessing), another "
                    "DIMACS SAT solver, or an SMT solver: z3, cvc5, bitwuzla. esbmc: bitwuzla (default), z3, ..."),
     llvm::cl::value_desc("name"), llvm::cl::cat(category));
+llvm::cl::opt<std::string> silverLoopGenerator(
+    "silver-loop-generator", llvm::cl::init("off"),
+    llvm::cl::desc("Experimental search and store induction: off, builtin, eldarica, golem or spacer"),
+    llvm::cl::cat(category));
+llvm::cl::opt<bool> silverSliceInduction(
+    "silver-slice-induction", llvm::cl::desc("Try root-only slice induction and arbitrary byte reads in vector model B"),
+    llvm::cl::cat(category));
+llvm::cl::opt<bool> silverAccumulatorInduction(
+    "silver-accumulator-induction",
+    llvm::cl::desc("Try checked induction for fixed-trip integer accumulators (experimental)"),
+    llvm::cl::cat(category));
 llvm::cl::opt<bool> silverStrict(
     "silver-strict",
     llvm::cl::desc("Silver also rejects unsigned wraparound and integer conversions that lose the value"),
@@ -681,6 +692,24 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
                    << (silverFuzzReach ? ", random reachability runs" : "") << ")\n";
   }
 
+  if (silverSolver == "auto" && (!silverOpt || silverProver != "cbmc" || silverConflicts != 0)) {
+    llvm::errs() << fatal << "--silver-solver=auto requires Silver with CBMC and no conflict limit\n";
+    return pork::analysisFailed;
+  }
+  if (silverLoopGenerator != "off" &&
+      (!silverOpt || silverProver != "cbmc" || (silverLoopGenerator != "builtin" &&
+       silverLoopGenerator != "eldarica" && silverLoopGenerator != "golem" && silverLoopGenerator != "spacer"))) {
+    llvm::errs() << fatal << "--silver-loop-generator requires --silver, CBMC and builtin, eldarica, golem or spacer\n";
+    return pork::analysisFailed;
+  }
+  if (silverSliceInduction && (!silverOpt || silverProver != "cbmc")) {
+    llvm::errs() << fatal << "--silver-slice-induction requires --silver and CBMC\n";
+    return pork::analysisFailed;
+  }
+  if (silverAccumulatorInduction && (!silverOpt || silverProver != "cbmc")) {
+    llvm::errs() << fatal << "--silver-accumulator-induction requires --silver and CBMC\n";
+    return pork::analysisFailed;
+  }
   if (!silverFunctions.empty() && !silverOpt) {
     llvm::errs() << fatal << "--silver-function needs --silver\n";
     return pork::analysisFailed;
@@ -769,7 +798,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
 
   pork::ClangFactsSource source(parser->getCompilations(), parser->getSourcePathList(),
                                 PORK_CLANG_RESOURCE_DIR, trust,
-                                silverOpt ? std::optional(pork::TranslateOptions{vectorBound, vectorGrowth, silverStrict, silverCounterexample, unwind, maxArrayUnwind, silverProver != "esbmc", nullptr, !receiptOut.empty(), goldOpt})
+                                silverOpt ? std::optional(pork::TranslateOptions{vectorBound, vectorGrowth, silverStrict, silverCounterexample, unwind, maxArrayUnwind, silverProver != "esbmc", nullptr, !receiptOut.empty(), goldOpt, silverAccumulatorInduction, silverLoopGenerator.getValue(), silverSliceInduction})
                                           : std::nullopt,
                                 std::move(loans), analysisJobs(), flowOpt);
   std::vector<std::string> only;
@@ -891,6 +920,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
     contracts.push_back(std::string(path));
   }
   std::unique_ptr<pork::IProver> proverPtr;
+  pork::CbmcProver* portfolio = nullptr;
   std::unique_ptr<pork::CbmcProver> huntPtr;  // sökpasset, bara med cbmc
   if (silverProver == "cbmc") {
     pork::CbmcProver::Options options;
@@ -904,14 +934,14 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
     // cadical when installed: on programs heavy in floating point, minisat's
     // time varies widely with the form of the formula.
     std::string solver = silverSolver;
-    if (solver.empty()) {
+    if (solver.empty() || solver == "auto") {
       solver = llvm::sys::findProgramByName("cadical") ? "cadical" : "minisat";
       if (solver == "minisat") llvm::errs() << "pork: silver: cadical not found, using minisat\n";
     }
     options.solver = solver;
     options.strict = silverStrict;
     options.counterexample = silverCounterexample;
-    if (solver != "minisat" && !llvm::sys::findProgramByName(solver)) {
+    if (solver != "minisat" && solver != "minisat-raw" && !llvm::sys::findProgramByName(solver)) {
       llvm::errs() << fatal << "solver '" << solver << "' not found\n";
       return pork::analysisFailed;
     }
@@ -933,7 +963,10 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
       hunt.conflicts = 0;
       if (hunt.hunt != 0) huntPtr = std::make_unique<pork::CbmcProver>(std::move(hunt));
     }
-    proverPtr = std::make_unique<pork::CbmcProver>(std::move(options));
+    options.portfolio = silverSolver == "auto";
+    auto cbmc = std::make_unique<pork::CbmcProver>(std::move(options));
+    if (silverSolver == "auto") portfolio = cbmc.get();
+    proverPtr = std::move(cbmc);
   } else if (silverProver == "esbmc") {
     if (silverConflicts != 0) {
       llvm::errs() << fatal << "--silver-conflicts needs --silver-prover=cbmc with cadical\n";
@@ -1024,6 +1057,9 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
   }
   pork::IProver& prover = *inner;
   auto evaSummary = [&] {
+    if (portfolio)
+      llvm::errs() << "pork: silver: auto: minisat-raw answered " << portfolio->retryAnswers()
+                   << " of " << portfolio->retries() << " timed-out queries\n";
     if (huntFirstPtr && huntFirstPtr->programs() > 0)
       llvm::errs() << "pork: silver: hunt (" << huntPtr->huntRounds() << " iterations) found errors in "
                    << huntFirstPtr->found() << " of " << huntFirstPtr->programs() << " proof programs\n";

@@ -1078,6 +1078,16 @@ Text Translator::orUnrolled(const std::string& proof, const Stmt& loop, bool roo
   std::string root = "defined(" + rootMacro(out_.name) + ")";
   std::string use = rootOnly ? "#if !defined(PORK_UNROLL) && " + root + "\n"
                              : "#if !defined(PORK_UNROLL) && (!defined(PORK_CALLEES_UNROLLED) || " + root + ")\n";
+  // For inclusive searches a jump past an early return need not be reachable.
+  // Keep the original program for statement coverage.
+  if (rootOnly && options_.loopGenerator != "off") {
+    const auto* f = dyn_cast<ForStmt>(&loop);
+    const auto* cond = f && f->getCond() ? dyn_cast<BinaryOperator>(f->getCond()->IgnoreParenImpCasts()) : nullptr;
+    if (cond && cond->getOpcode() == BO_LE) {
+      use = "#if !defined(PORK_UNROLL) && " + root + " && !defined(" + reachMacro(out_.name) + ")\n";
+      out_.accumulatorInduction = true;  // discard speculative errors if the concrete retry times out
+    }
+  }
   std::string block = use + proof + "#else\n" + *plain + "#endif\n";
   // Diamond proves that the input span fits before running either body.
   // Limit this path to a traversal of that parameter, so the model cap

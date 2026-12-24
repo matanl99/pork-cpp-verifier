@@ -372,7 +372,7 @@ std::string proofLabel(std::string_view program) {
     std::string_view line = program.substr(at, program.find('\n', at) - at);
     for (auto [define, word] : {std::pair{"#define PORK_REACH_", "reach "}, {"#define PORK_UNROLL", "unrolled "},
                                 {"#define PORK_CALLEES_UNROLLED", "unrolled "}, {"#define PORK_VECTOR_B", "model-B "},
-                                {"#define PORK_BOUND ", "wide "}, {"#define PORK_TRY_PRE", "try-pre "}})
+                                {"#define PORK_SLICE_", "slice "}, {"#define PORK_BOUND ", "wide "}, {"#define PORK_TRY_PRE", "try-pre "}})
       if (line.starts_with(define) && kind.find(word) == std::string::npos) kind += word;
     if (program.find('\n', at) == std::string_view::npos) break;
     at = program.find('\n', at) + 1;

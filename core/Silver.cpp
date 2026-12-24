@@ -484,7 +484,7 @@ std::vector<ContractProbe> silver(
     // Typer och kontraktsprototyper (en gång var, beroendeordningen bevaras),
     // sedan alla prototyper, definitioner och sist rotens ingång.
     // SLV-127: the root's search loops are its proof's; called, they are unrolled.
-    std::string program = parts.front()->searchLoops ? "#define " + rootMacro(parts.front()->name) + " 1\n" : "";
+    std::string program = (parts.front()->searchLoops || parts.front()->accumulatorInduction) ? "#define " + rootMacro(parts.front()->name) + " 1\n" : "";
     std::set<std::string> declared;
     std::map<std::string, std::string> contracts;
     declarations(parts, program, declared);
@@ -729,6 +729,37 @@ std::vector<ContractProbe> silver(
       if (f.description.starts_with(pre)) got.insert(std::stoul(f.description.substr(pre.size())));
     return got;
   };
+  // Retry unanswered reachability queries with short concrete traces.
+  // Never replace a safety proof or infer dead code from this subset.
+  {
+    std::vector<std::string> shortRuns;
+    std::vector<const Job*> pending;
+    for (const Job& job : work) {
+      if (!job.reachTest || (!run.empty() && !run[job.proof]) || results[*job.reachTest] ||
+          !results[*job.reachTest].error().timedOut || !job.parts.front()->sliceB ||
+          !results[job.proof] || !results[job.proof]->empty()) continue;
+      const auto& source = programs[*job.reachTest];
+      if (!source.contains("defined(PORK_SHORT_REACH)")) continue;
+      pending.push_back(&job);
+      shortRuns.push_back(withDefines("#define PORK_SHORT_REACH 1\n", source));
+    }
+    if (!pending.empty()) {
+      auto answers = proveAll(shortRuns, prover, jobs);
+      for (std::size_t i = 0; i < answers.size(); ++i) {
+        const auto& job = *pending[i];
+        auto& answer = answers[i];
+        auto all = [&](const CFunction& c) {
+          auto got = reachedIn(answer, c);
+          for (std::size_t k = 0; k < c.reach.size(); ++k)
+            if (!got.contains(k)) return false;
+          return true;
+        };
+        if (answer && all(*job.parts.front()) &&
+            std::ranges::all_of(job.inlined, [&](const auto& in) { return all(*in.first); }))
+          results[*job.reachTest] = std::move(answer);
+      }
+    }
+  }
   auto coversEveryInput = [&](const Job& q) {
     const ProofResult& proof = results[q.proof];
     if (!proof || !proof->empty() || !q.reachTest || !results[*q.reachTest]) return false;
@@ -1012,7 +1043,24 @@ std::vector<ContractProbe> silver(
       }
       jobB.push_back(b);
     }
-    auto proved = proveAll(programsB, prover, jobs);
+    // A slice abstracts state, so it may prove safety but cannot supply
+    // concrete findings or witnesses. Leave self-tests and reach untouched.
+    std::vector<std::string> slices;
+    std::vector<std::size_t> ids;
+    for (const auto& b : jobB) {
+      const auto* root = work[b.job].parts.front();
+      if (!root->sliceB) continue;
+      ids.push_back(b.proof);
+      slices.push_back("#define PORK_VECTOR_B\n#define PORK_SLICE_" + root->name + " 1\n" +
+                       programs[work[b.job].proof]);
+    }
+    auto attempts = proveAll(slices, prover, jobs);
+    std::vector<bool> concrete(programsB.size(), true);
+    for (std::size_t i = 0; i < ids.size(); ++i)
+      if (attempts[i] && attempts[i]->empty()) concrete[ids[i]] = false;
+    auto proved = proveAll(programsB, prover, jobs, concrete);
+    for (std::size_t i = 0; i < ids.size(); ++i)
+      if (!concrete[ids[i]]) proved[ids[i]] = std::move(attempts[i]);
     for (const ProgramsB& b : jobB) {
       Job& job = work[b.job];
       Verdict& v = *job.verdict;

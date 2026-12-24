@@ -66,7 +66,7 @@ on `PATH`.
 
 | Prover | Default solver | Optional solver selection |
 |---|---|---|
-| [CBMC](https://github.com/diffblue/cbmc) 6.x (default) | CaDiCaL when `cadical` is on `PATH`, otherwise CBMC's built-in MiniSAT, which requires no separate installation. | Use `--silver-solver minisat`, `z3`, or `cvc5` with the corresponding executable on `PATH`. |
+| [CBMC](https://github.com/diffblue/cbmc) 6.x (default) | CaDiCaL when `cadical` is on `PATH`, otherwise CBMC's built-in MiniSAT, which requires no separate installation. | Use [`--silver-solver auto`](docs/reference.md#provers-and-solvers) for a second attempt after a timeout, or select `--silver-solver minisat`, `z3`, or `cvc5` with the corresponding executable on `PATH`. |
 | [ESBMC](https://github.com/esbmc/esbmc) (`--silver-prover=esbmc`) | Use an ESBMC build with Bitwuzla support. | Use `--silver-solver z3`, for example, with an ESBMC build that includes Z3 support. |
 
 Two more tools are used when they are on `PATH`. Silver works without

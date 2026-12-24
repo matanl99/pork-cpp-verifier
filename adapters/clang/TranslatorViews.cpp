@@ -695,6 +695,27 @@ Text Translator::vectorCall(const CallExpr& c, const CXXMethodDecl& md, const Ex
   if ((member == "front" || member == "back") && nargs == 0) return vectorElement(seq, member, o, path, "", h);
   if ((member == "operator[]" || member == "at") && nargs == 1) {
     TRY(i, expr(c.getArg(first)));
+    // A direct byte load can be overapproximated by a fresh value. Keep
+    // the index expression and the vector precondition. Do not abstract
+    // lvalues, reference bindings, writes or a side-effecting subscript.
+    if (options_.sliceInduction && path && seq == "std::vector" && member == "operator[]" &&
+        ctx_.hasSameUnqualifiedType(optionalValue(spec), ctx_.UnsignedCharTy) &&
+        isa<DeclRefExpr, MemberExpr, BinaryOperator>(c.getArg(first)->IgnoreParenImpCasts()) &&
+        ctx_.hasSameUnqualifiedType(c.getArg(first)->IgnoreParenImpCasts()->getType(), ctx_.getSizeType()) &&
+        !c.getArg(first)->HasSideEffects(ctx_) && !object->HasSideEffects(ctx_)) {
+      const auto* p = modelBParam(object->IgnoreParenImpCasts());
+      auto parents = ctx_.getParents(c);
+      const auto* conv = parents.size() == 1 ? parents[0].get<ImplicitCastExpr>() : nullptr;
+      if (p && p->getType().getNonReferenceType().isConstQualified() &&
+          conv && conv->getCastKind() == CK_LValueToRValue) {
+        const auto macro = "PORK_BYTE_" + out_.name;
+        out_.decls.emplace_back(macro, "#ifdef PORK_SLICE_" + out_.name + "\n#define " + macro +
+            "(v) " + nondet("unsigned char") + "\n#else\n#define " + macro + "(v) (v)\n#endif\n");
+        out_.sliceB = true;
+        return "(" + check("(" + i + ") < " + o + ".size", vectorMessage(seq, member), "") +
+               ", " + macro + "(" + o + ".data[(" + i + ")]))";
+      }
+    }
     return vectorElement(seq, member, o, path, "(" + i + ")", h);
   }
   if (!path) return fail(seq + "::" + member + " on a temporary");

@@ -345,7 +345,19 @@ std::optional<Translator::SearchFor> Translator::searchFor(const ForStmt& f) con
       k->getType()->isReferenceType() || !k->getType()->isIntegerType() || k->getType()->isBooleanType())
     return std::nullopt;
   const auto* cond = dyn_cast_or_null<BinaryOperator>(f.getCond() ? f.getCond()->IgnoreParenImpCasts() : nullptr);
-  if (cond == nullptr || cond->getOpcode() != BO_LT || refTo(cond->getLHS(), k) == nullptr) return std::nullopt;
+  if (cond == nullptr || refTo(cond->getLHS(), k) == nullptr) return std::nullopt;
+  if (cond->getOpcode() != BO_LT) {
+    // An inclusive search must be able to increment even on the last round.
+    // Require plain int operands so promotions cannot change the comparison.
+    if (options_.loopGenerator == "off" || cond->getOpcode() != BO_LE ||
+        !ctx_.hasSameUnqualifiedType(k->getType(), ctx_.IntTy) ||
+        !ctx_.hasSameUnqualifiedType(cond->getLHS()->getType(), ctx_.IntTy) ||
+        !ctx_.hasSameUnqualifiedType(cond->getRHS()->getType(), ctx_.IntTy))
+      return std::nullopt;
+    auto last = cond->getRHS()->getIntegerConstantExpr(ctx_);
+    const auto* inc = dyn_cast_or_null<UnaryOperator>(f.getInc() ? f.getInc()->IgnoreParens() : nullptr);
+    if (!last || last->isMaxSignedValue() || !inc || !inc->isIncrementOp()) return std::nullopt;
+  }
   const Expr* limit = cond->getRHS()->IgnoreParenImpCasts();
   if (!ctx_.hasSameUnqualifiedType(k->getType(), limit->getType())) return std::nullopt;
   bool plain = limit->isIntegerConstantExpr(ctx_);

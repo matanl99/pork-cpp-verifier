@@ -1,5 +1,6 @@
 // The translation to C: statements, try, loop trips (induction: TranslatorInduction.cpp).
 #include "Translator.hpp"
+#include "LoopCandidates.hpp"
 #include "Lookup.hpp"
 
 using namespace clang;
@@ -521,6 +522,209 @@ std::optional<std::uint64_t> countdownLimit(const FunctionDecl& fn, const WhileS
 }
 }  // namespace
 
+namespace {
+// Treat the inferred bound only as a candidate. The ordinary
+// translation of the body must prove it for every possible next step.
+struct Accumulator {
+  const VarDecl* index;
+  const VarDecl* sum;
+  uint64_t scale;
+};
+
+const VarDecl* singleInteger(const Stmt* s) {
+  auto* ds = dyn_cast_or_null<DeclStmt>(s);
+  if (!ds || !ds->isSingleDecl()) return nullptr;
+  auto* v = dyn_cast<VarDecl>(ds->getSingleDecl());
+  if (!v || !v->hasLocalStorage() || !v->hasInit() || !v->getType()->isIntegerType() ||
+      v->getType().isVolatileQualified())
+    return nullptr;
+  return v;
+}
+
+// No persistent state besides the accumulator. The sole call allowed is
+// the translator's read of an element of a const std::array parameter.
+bool plainIntegerRead(const Expr* e, bool extended) {
+  auto read = [extended](const Expr* part) { return plainIntegerRead(part, extended); };
+  if (!e || e->getType().isVolatileQualified()) return false;
+  e = e->IgnoreParenImpCasts();
+  if (isa<IntegerLiteral, CXXBoolLiteralExpr>(e)) return true;
+  if (auto* ref = dyn_cast<DeclRefExpr>(e))
+    return isa<VarDecl>(ref->getDecl()) && e->getType()->isIntegerType() && !e->getType().isVolatileQualified();
+  if (auto* b = dyn_cast<BinaryOperator>(e)) return !b->isAssignmentOp() && read(b->getLHS()) && read(b->getRHS());
+  if (auto* op = dyn_cast<CXXOperatorCallExpr>(e)) {
+    if (op->getOperator() != OO_Subscript || op->getNumArgs() != 2 || !op->getType()->isIntegerType()) return false;
+    auto* a = dyn_cast<DeclRefExpr>(op->getArg(0)->IgnoreParenImpCasts());
+    const auto* object = op->getArg(0)->IgnoreParenImpCasts();
+    if (auto* member = dyn_cast<MemberExpr>(object)) {
+      if (!extended || member->isArrow() || !isa<FieldDecl>(member->getMemberDecl())) return false;
+      a = dyn_cast<DeclRefExpr>(member->getBase()->IgnoreParenImpCasts());
+    }
+    return a && isa<ParmVarDecl>(a->getDecl()) && a->getType().isConstQualified() && stdArraySpec(object->getType()) &&
+           read(op->getArg(1));
+  }
+  if (auto* cast = dyn_cast<ExplicitCastExpr>(e))
+    return (isa<CXXFunctionalCastExpr>(cast) || (extended && isa<CXXStaticCastExpr>(cast))) &&
+           cast->getType()->isIntegerType() && read(cast->getSubExpr());
+  if (auto* list = dyn_cast<InitListExpr>(e)) return list->getNumInits() == 1 && read(list->getInit(0));
+  return false;
+}
+
+bool accumulatorRead(const Expr* e) { return plainIntegerRead(e, false); }
+bool extraRead(const Expr* e) { return plainIntegerRead(e, true); }
+
+// Fixed-count search and guarded store. Reject unmodelled writes, including
+// assignments inside conditions. The candidate may be wrong: CBMC verifies it.
+struct ExtraLoop {
+  const VarDecl* index;
+  const VarDecl* cursor;
+  const VarDecl* weight;
+  const ParmVarDecl* skip;
+  const DeclRefExpr* output;
+};
+
+const DeclRefExpr* directRef(const Expr* e) {
+  return dyn_cast_or_null<DeclRefExpr>(e ? e->IgnoreParenImpCasts() : nullptr);
+}
+
+const IfStmt* plainTest(const Stmt* s) {
+  auto* test = dyn_cast<IfStmt>(s);
+  if (!test || test->getInit() || test->getConditionVariable() || test->getElse() || !extraRead(test->getCond()))
+    return nullptr;
+  return test;
+}
+
+const BinaryOperator* plainAssignment(const Stmt* s) {
+  auto* a = dyn_cast<BinaryOperator>(s);
+  return a && a->getOpcode() == BO_Assign && extraRead(a->getRHS()) ? a : nullptr;
+}
+
+std::optional<ExtraLoop> extraLoop(const FunctionDecl& fd, const ForStmt& f, ASTContext& ctx) {
+  auto* top = dyn_cast_or_null<CompoundStmt>(fd.getBody());
+  auto* body = dyn_cast<CompoundStmt>(f.getBody());
+  auto* i = singleInteger(f.getInit());
+  auto* cmp = dyn_cast_or_null<BinaryOperator>(f.getCond());
+  if (!top || !body || !i || !ctx.hasSameType(i->getType(), ctx.IntTy) || !cmp || cmp->getOpcode() != BO_LT ||
+      !ctx.hasSameType(cmp->getLHS()->getType(), ctx.IntTy) || !ctx.hasSameType(cmp->getRHS()->getType(), ctx.IntTy) ||
+      f.getConditionVariable() || !extraRead(cmp) || !extraRead(i->getInit()))
+    return {};
+  auto zero = i->getInit()->getIntegerConstantExpr(ctx);
+  if (!zero || !zero->isZero()) return {};
+  auto it = std::find(top->body_begin(), top->body_end(), &f);
+  if (it == top->body_end() || it == top->body_begin()) return {};
+  auto* last = singleInteger(*std::prev(it));
+  if (!last || !extraRead(last->getInit())) return {};
+  auto stmts = body->body_begin();
+  if (body->size() == 3 && it - top->body_begin() >= 2) {
+    auto* best = singleInteger(it[-2]);
+    auto* item = singleInteger(stmts[0]);
+    auto* omit = plainTest(stmts[1]);
+    auto* choose = plainTest(stmts[2]);
+    if (!best || !ctx.hasSameType(best->getType(), ctx.IntTy) || !extraRead(best->getInit()) ||
+        !last->getType()->isUnsignedIntegerType() || last->getType().isConstQualified() ||
+        ctx.getTypeSize(last->getType()) != 64 || !item || !item->getType().isConstQualified() ||
+        !extraRead(item->getInit()) || !omit || !isa<ContinueStmt>(omit->getThen()) || !choose)
+      return {};
+    auto init = best->getInit()->getIntegerConstantExpr(ctx);
+    auto* disj = dyn_cast<BinaryOperator>(omit->getCond()->IgnoreParenImpCasts());
+    if (!init || !init->isAllOnes() || !disj || disj->getOpcode() != BO_LOr) return {};
+    auto* eq = dyn_cast<BinaryOperator>(disj->getLHS()->IgnoreParenImpCasts());
+    if (!eq || eq->getOpcode() != BO_EQ || !directRef(eq->getLHS()) || directRef(eq->getLHS())->getDecl() != i)
+      return {};
+    auto* arg = directRef(eq->getRHS());
+    auto* skip = arg ? dyn_cast<ParmVarDecl>(arg->getDecl()) : nullptr;
+    auto* updates = dyn_cast<CompoundStmt>(choose->getThen());
+    if (!skip || !ctx.hasSameType(skip->getType(), ctx.IntTy) || !updates || updates->size() != 2) return {};
+    auto* a = plainAssignment(updates->body_front());
+    auto* b = plainAssignment(updates->body_back());
+    if (!a || !b || !directRef(a->getLHS()) || directRef(a->getLHS())->getDecl() != best || !directRef(a->getRHS()) ||
+        directRef(a->getRHS())->getDecl() != i || !directRef(b->getLHS()) || directRef(b->getLHS())->getDecl() != last)
+      return {};
+    return ExtraLoop{i, best, last, skip, nullptr};
+  }
+  if (body->size() != 4 || !ctx.hasSameType(last->getType(), ctx.IntTy)) return {};
+  auto* omit = plainTest(stmts[0]);
+  auto* guard = plainTest(stmts[1]);
+  auto* write = plainAssignment(stmts[2]);
+  auto* add = dyn_cast<CompoundAssignOperator>(stmts[3]);
+  if (!omit || !isa<ContinueStmt>(omit->getThen()) || !guard || !isa<ReturnStmt>(guard->getThen()) ||
+      cast<ReturnStmt>(guard->getThen())->getRetValue() || !write || !add || add->getOpcode() != BO_AddAssign ||
+      !directRef(add->getLHS()) || directRef(add->getLHS())->getDecl() != last || !extraRead(add->getRHS()))
+    return {};
+  auto* sub = dyn_cast<CXXOperatorCallExpr>(write->getLHS()->IgnoreParenImpCasts());
+  if (!sub || sub->getOperator() != OO_Subscript || sub->getNumArgs() != 2 || !extraRead(sub->getArg(1)) ||
+      !ctx.hasSameType(sub->getType(), ctx.UnsignedCharTy))
+    return {};
+  auto* out = directRef(sub->getArg(0));
+  if (!out || !isa<ParmVarDecl>(out->getDecl()) || !out->getDecl()->getType()->isLValueReferenceType() ||
+      !stdArraySpec(out->getType()) || out->getType().isConstQualified())
+    return {};
+  return ExtraLoop{i, last, nullptr, nullptr, out};
+}
+
+std::optional<Accumulator> accumulatorFor(const FunctionDecl& fd, const ForStmt& f, ASTContext& ctx) {
+  const auto* top = dyn_cast_or_null<CompoundStmt>(fd.getBody());
+  const auto* body = dyn_cast<CompoundStmt>(f.getBody());
+  const auto* idx = singleInteger(f.getInit());
+  const auto* cmp = dyn_cast_or_null<BinaryOperator>(f.getCond());
+  if (!top || !body || body->body_empty() || !idx || !ctx.hasSameType(idx->getType(), ctx.IntTy) || !cmp ||
+      cmp->getOpcode() != BO_LT || !ctx.hasSameType(cmp->getLHS()->getType(), ctx.IntTy) ||
+      !ctx.hasSameType(cmp->getRHS()->getType(), ctx.IntTy) || f.getConditionVariable() || !accumulatorRead(cmp) ||
+      !accumulatorRead(idx->getInit()))
+    return {};
+  // constantTrips checks the induction variable and the ++ step.
+  auto zero = idx->getInit()->getIntegerConstantExpr(ctx);
+  if (!zero || !zero->isZero()) return {};
+  auto it = std::find(top->body_begin(), top->body_end(), &f);
+  if (it == top->body_end() || it == top->body_begin()) return {};
+  const auto* sum = singleInteger(*std::prev(it));
+  if (!sum || sum->getType().isConstQualified() || !accumulatorRead(sum->getInit())) return {};
+  auto initial = sum->getInit()->getIntegerConstantExpr(ctx);
+  if (!initial || !initial->isZero()) return {};
+  const auto* update = body->body_back();
+  if (body->size() == 1) {
+    const auto* test = dyn_cast<IfStmt>(update);
+    if (!test || test->getInit() || test->getConditionVariable() || test->getElse() ||
+        !accumulatorRead(test->getCond()))
+      return {};
+    update = test->getThen();
+  } else if (body->size() == 4) {
+    const auto* item = singleInteger(*body->body_begin());
+    if (!item || !item->getType().isConstQualified() || !accumulatorRead(item->getInit())) return {};
+    for (unsigned j : {1u, 2u}) {
+      auto* test = dyn_cast<IfStmt>(body->body_begin()[j]);
+      if (!test || test->getInit() || test->getConditionVariable() || test->getElse() ||
+          !accumulatorRead(test->getCond()))
+        return {};
+      if (j == 1 && !isa<ContinueStmt>(test->getThen())) return {};
+      if (j == 2) {
+        auto* ret = dyn_cast<ReturnStmt>(test->getThen());
+        if (!ret || !accumulatorRead(ret->getRetValue())) return {};
+      }
+    }
+  } else
+    return {};
+  const auto* add = dyn_cast<CompoundAssignOperator>(update);
+  if (!add || add->getOpcode() != BO_AddAssign || !accumulatorRead(add->getRHS())) return {};
+  const auto* lhs = dyn_cast<DeclRefExpr>(add->getLHS()->IgnoreParenImpCasts());
+  if (!lhs || lhs->getDecl() != sum) return {};
+  const Expr* rhs = add->getRHS()->IgnoreParenImpCasts();
+  if (ctx.hasSameType(sum->getType(), ctx.IntTy)) {
+    auto step = rhs->getIntegerConstantExpr(ctx);
+    if (step && step->isOne()) return Accumulator{idx, sum, 1};
+  }
+  if (!sum->getType()->isUnsignedIntegerType() || ctx.getTypeSize(sum->getType()) != 64) return {};
+  const auto* shift = dyn_cast<BinaryOperator>(rhs);
+  if (!shift || shift->getOpcode() != BO_Shl) return {};
+  const auto* diff = dyn_cast<BinaryOperator>(shift->getRHS()->IgnoreParenImpCasts());
+  if (!diff || diff->getOpcode() != BO_Sub) return {};
+  auto bits = diff->getLHS()->getIntegerConstantExpr(ctx);
+  // constantTrips caps the index at one million. A 40-bit shift keeps
+  // the bound itself representable even when the candidate is too weak.
+  if (!bits || bits->isNegative() || bits->getLimitedValue() > 40) return {};
+  return Accumulator{idx, sum, uint64_t{1} << bits->getZExtValue()};
+}
+} // namespace
+
 Text Translator::stmt(const Stmt* s) {
   s = withoutHints(s);
   if (s == nullptr) return std::string();
@@ -828,8 +1032,87 @@ Text Translator::stmt(const Stmt* s) {
     std::optional<std::uint64_t> trips = fixedTrips(*f, &atMost);
     LoopCounter n = loopCounter(at, false, trips, f->getBeginLoc(),
                                 f->getCond() != nullptr && iteratorCondition(f->getCond()), atMost);
-    std::string hint = constantTrips(*f) ? unrollHint(*constantTrips(*f)) : std::string();
-    return "{\n" + init + n.decl + hint + at + "for (; " + c + "; " + inc + ")\n" + loopBody(n.check + b) + "}\n";
+    const auto count = constantTrips(*f);
+    std::string hint = count ? unrollHint(*count) : std::string();
+    std::string plain =
+        "{\n" + init + n.decl + hint + at + "for (; " + c + "; " + inc + ")\n" + loopBody(n.check + b) + "}\n";
+    const bool fixed = trips && !atMost && *trips <= options_.maxArrayUnwind && count == trips;
+    if (!unrolling_ && options_.sliceInduction && ((!trips && !count) || (fixed && *trips > 1))) {
+      CFunction saved = out_;
+      if (auto step = sliceStep(*f, trips.value_or(0), init, b, inc, at); step && !step->empty()) {
+        out_.sliceB = true;
+        out_.unrolled = true;
+        out_.accumulatorInduction = true;
+        if (!trips) {
+          // A second reachability run may take a concrete prefix only.
+          // Never continue past the loop unless its real guard is false.
+          const auto* decl = cast<DeclStmt>(f->getInit());
+          auto index = varName(*cast<VarDecl>(decl->getSingleDecl()));
+          plain = "#if defined(PORK_SHORT_REACH) && defined(" + rootMacro(out_.name) + ") && defined(" +
+                  reachMacro(out_.name) + ")\n{\n" + init + n.decl + at + "for (; " + index +
+                  " < 4ul && (" + c + "); " + inc + ")\n" + loopBody(n.check + b) +
+                  "__CPROVER_assume(!(" + c + "));\n}\n#else\n" + plain + "#endif\n";
+        }
+        // Never use a jump to witness reachability or to report a finding.
+        return "#if defined(PORK_SLICE_" + out_.name + ") || (!defined(PORK_VECTOR_B) && defined(" +
+               rootMacro(out_.name) + ") && !defined(PORK_UNROLL) && !defined(" + reachMacro(out_.name) +
+               "))\n" + *step + "#else\n" + plain + "#endif\n";
+      }
+      out_ = std::move(saved);
+    }
+    if (unrolling_ || !fixed) return plain;
+    // The branch at the terminal index is the only one that reaches the
+    // continuation. Keep the original program for reachability and callers.
+    auto induct = [&](const std::string& tag, const std::string& i, const std::string& inv, const std::string& havoc,
+                      bool accumulator) {
+      out_.unrolled = true;
+      out_.accumulatorInduction = true;
+      std::string proof = "#if defined(" + rootMacro(out_.name) + ") && !defined(PORK_UNROLL) && !defined(" +
+                          reachMacro(out_.name) + ")\n";
+      proof += "{ /* " + tag + " */\n" + init + at + "__CPROVER_assert(" + inv + ", " +
+               quoted(accumulator ? "accumulator initial bound" : "loop candidate: initial state") + ");\n";
+      proof += i + " = " + nondet("int") + ";\n__CPROVER_assume(0 <= " + i + " && " + i +
+               " <= " + std::to_string(*trips) + ");\n";
+      proof += havoc + "__CPROVER_assume(" + inv + ");\n";
+      // A continue reaches the increment. A return retains the original checks.
+      proof += "if (" + c + ") {\ndo {\n" + b + "} while (0);\n" + inc + ";\n" + at;
+      proof += "__CPROVER_assert(" + inv + ", " +
+               quoted(accumulator ? "loop invariant: accumulator bound" : "loop candidate: step") +
+               ");\n__CPROVER_assume(0);\n}\n}\n";
+      return proof + "#else\n" + plain + "#endif\n";
+    };
+    if (options_.loopGenerator != "off") {
+      if (auto loop = extraLoop(fd_, *f, ctx_)) {
+        auto i = varName(*loop->index), x = varName(*loop->cursor);
+        std::string inv = "1", havoc = x + " = " + nondet("int") + ";\n";
+        if (loop->weight) {
+          auto candidate = searchCandidate(options_.loopGenerator, *trips, i, x, varName(*loop->skip));
+          if (!candidate) return plain;
+          inv = *candidate;
+          TRY(type, cType(loop->weight->getType()));
+          havoc += varName(*loop->weight) + " = " + nondet(type) + ";\n";
+        } else {
+          // No value invariant: arbitrary cursor and arbitrary array contents,
+          // including on early return and on exit. Never reset to the input.
+          TRY(dst, expr(loop->output));
+          TRY(reset, havocInto(loop->output->getType(), dst, true));
+          havoc += reset;
+        }
+        return induct(loop->weight ? "checked search " + options_.loopGenerator : "checked store", i, inv, havoc,
+                      false);
+      }
+    }
+    if (options_.accumulatorInduction) {
+      if (auto acc = accumulatorFor(fd_, *f, ctx_)) {
+        const auto i = varName(*acc->index), x = varName(*acc->sum);
+        TRY(type, cType(acc->sum->getType()));
+        std::string inv = acc->sum->getType()->isSignedIntegerType()
+                              ? "0 <= " + x + " && " + x + " <= " + i
+                              : x + " <= (unsigned long long)" + i + " * " + std::to_string(acc->scale) + "ULL";
+        return induct("accumulator induction", i, inv, x + " = " + nondet(type) + ";\n", true);
+      }
+    }
+    return plain;
   }
   if (const auto* sw = dyn_cast<SwitchStmt>(s)) {
     if (sw->getConditionVariable() != nullptr) return fail("switch with a condition variable");
@@ -1215,6 +1498,213 @@ const Expr* Translator::stripped(const Expr* e) const {
 const DeclRefExpr* Translator::refTo(const Expr* e, const ValueDecl* v) const {
   const auto* d = dyn_cast<DeclRefExpr>(stripped(e));
   return d != nullptr && d->getDecl() == v ? d : nullptr;
+}
+
+// Root-only induction for a slice, a fixed prefix, a local table or a
+// complete vector. Zero trips here denotes a symbolic vector length.
+// All writable state is reset at an arbitrary loop head. Type invariants
+// and preservation of the indexing vector's length are proof obligations.
+Text Translator::sliceStep(const ForStmt& f, std::uint64_t trips, const std::string& init,
+                           const std::string& body, const std::string& inc, const std::string& at) {
+  const auto* top = dyn_cast_or_null<CompoundStmt>(fd_.getBody());
+  const auto* ds = dyn_cast_or_null<DeclStmt>(f.getInit());
+  const auto* k = ds && ds->isSingleDecl() ? dyn_cast<VarDecl>(ds->getSingleDecl()) : nullptr;
+  const auto* cond = f.getCond() ? dyn_cast<BinaryOperator>(f.getCond()->IgnoreParenImpCasts()) : nullptr;
+  const auto* step = dyn_cast_or_null<UnaryOperator>(f.getInc());
+  if (!top || isa<CXXMethodDecl>(fd_) || !k || !k->hasLocalStorage() || !k->getInit() || !cond || cond->getOpcode() != BO_LT ||
+      !refTo(cond->getLHS(), k) || !step || !step->isIncrementOp() || !refTo(step->getSubExpr(), k) ||
+      !onlyRead(*k, f.getBody()) || k->getInit()->HasSideEffects(ctx_)) return std::string();
+  const bool signedIndex = ctx_.hasSameType(k->getType(), ctx_.IntTy);
+  auto start = k->getInit()->getIntegerConstantExpr(ctx_);
+  if (!start || !start->isZero() || (!signedIndex && !ctx_.hasSameType(k->getType(), ctx_.getSizeType())) ||
+      !ctx_.hasSameType(cond->getLHS()->getType(), k->getType()) ||
+      !ctx_.hasSameType(cond->getRHS()->getType(), k->getType())) return std::string();
+
+  auto vectorSize = [&](const Expr* e) -> const ParmVarDecl* {
+    const auto* size = dyn_cast<CXXMemberCallExpr>(e->IgnoreParenImpCasts());
+    if (!size || !isVectorSize(size)) return nullptr;
+    return modelBParam(size->getImplicitObjectArgument()->IgnoreParenImpCasts());
+  };
+  auto stateRecord = [](QualType t) {
+    auto* rd = t->getAsCXXRecordDecl();
+    if (!rd || !(rd = rd->getDefinition()) || rd->isInStdNamespace() || !rd->isAggregate() ||
+        !rd->isTriviallyCopyable() || rd->isUnion() || rd->getNumBases() || rd->field_empty()) return false;
+    for (const FieldDecl* field : rd->fields()) {
+      QualType ft = field->getType();
+      if (!ft->isIntegerType() || ft.isConstQualified() || ft.isVolatileQualified() ||
+          field->isBitField() || field->isMutable()) return false;
+    }
+    return true;
+  };
+
+  const Stmt* block = f.getBody();
+  const ParmVarDecl* seq = nullptr;
+  if (!trips) {
+    seq = vectorSize(cond->getRHS());
+    if (signedIndex || !seq) return std::string();
+  }
+  // Keep nested tables only when they own all their data. Every use
+  // inside the loop must pass the complete object to a const reference.
+  auto owned = [&](auto&& self, QualType t, unsigned depth) -> bool {
+    if (depth > 8 || t.isVolatileQualified()) return false;
+    if (t->isIntegerType()) return true;
+    if (const auto* a = stdArraySpec(t)) return self(self, optionalValue(*a), depth + 1);
+    auto* rd = t->getAsCXXRecordDecl();
+    if (!rd || !(rd = rd->getDefinition()) || rd->isInStdNamespace() || !rd->isAggregate() ||
+        !rd->isTriviallyCopyable() || rd->isUnion() || rd->getNumBases() || rd->field_empty()) return false;
+    for (const auto* field : rd->fields())
+      if (field->isMutable() || field->isBitField() || !self(self, field->getType(), depth + 1)) return false;
+    return true;
+  };
+  auto constArgument = [&](const DeclRefExpr* d) {
+    auto parents = ctx_.getParents(*d);
+    const auto* cast = parents.size() == 1 ? parents[0].get<ImplicitCastExpr>() : nullptr;
+    if (!cast || cast->getCastKind() != CK_NoOp) return false;
+    auto up = ctx_.getParents(*cast);
+    const auto* call = up.size() == 1 ? up[0].get<CallExpr>() : nullptr;
+    const auto* callee = call ? call->getDirectCallee() : nullptr;
+    if (!callee || isa<CXXMethodDecl>(callee) || call->getType()->isPointerType() || call->isGLValue()) return false;
+    for (unsigned a = 0; a < callee->getNumParams(); ++a) {
+      if (call->getArg(a) != cast) continue;
+      auto t = callee->getParamDecl(a)->getType();
+      return t->isLValueReferenceType() && t.getNonReferenceType().isConstQualified() &&
+             ctx_.hasSameUnqualifiedType(t.getNonReferenceType(), d->getType());
+    }
+    return false;
+  };
+  std::set<const VarDecl*> tables;
+  std::vector<const VarDecl*> states;
+  const Stmt* prior = nullptr;
+  bool found = false;
+  for (const Stmt* s : top->body()) {
+    if (s == &f) { found = true; break; }
+    if (preCondition(s) || postCondition(s) || unchangedValue(s)) continue;
+    if (!trips) {
+      if (const auto* decl = dyn_cast<DeclStmt>(s); decl && decl->isSingleDecl()) {
+        const auto* v = dyn_cast<VarDecl>(decl->getSingleDecl());
+        if (!v || !v->hasLocalStorage() || !v->getInit() || pointers_.contains(v) ||
+            v->getType().isConstQualified() || v->getType().isVolatileQualified()) return std::string();
+        if (stateRecord(v->getType())) states.push_back(v);
+        else if (owned(owned, v->getType(), 0) && v->getType()->isRecordType()) tables.insert(v);
+        else return std::string();
+        continue;
+      }
+      // Only implicit memberwise assignment to a field of an owned table.
+      const auto* e = dyn_cast<Expr>(s);
+      const auto* op = e ? dyn_cast<CXXOperatorCallExpr>(e->IgnoreImplicit()) : nullptr;
+      if (!op || op->getOperator() != OO_Equal || op->getNumArgs() != 2 ||
+          !op->getDirectCallee() || !op->getDirectCallee()->isImplicit()) return std::string();
+      const auto* field = dyn_cast<MemberExpr>(op->getArg(0)->IgnoreParenImpCasts());
+      const auto* obj = field ? dyn_cast<DeclRefExpr>(field->getBase()->IgnoreParenImpCasts()) : nullptr;
+      if (!obj || !isa<FieldDecl>(field->getMemberDecl()) || !tables.contains(dyn_cast<VarDecl>(obj->getDecl())))
+        return std::string();
+      continue;
+    }
+    if (prior) return std::string();
+    prior = s;
+  }
+  if (!found) return std::string();
+  const VarDecl* local = nullptr;
+  if (const auto* decl = dyn_cast_or_null<DeclStmt>(prior); decl && decl->isSingleDecl()) {
+    local = dyn_cast<VarDecl>(decl->getSingleDecl());
+    if (!local || !local->hasLocalStorage() || !local->getInit() || local->getType().isConstQualified() ||
+        local->getType().isVolatileQualified() || pointers_.contains(local)) return std::string();
+    const auto* array = stdArraySpec(local->getType());
+    if (!array || !optionalValue(*array)->isUnsignedIntegerType())
+      return std::string();
+  } else if (trips) {
+    const auto* compound = dyn_cast<CompoundStmt>(block);
+    const auto* guard = dyn_cast_or_null<IfStmt>(prior ? prior :
+        (compound && !compound->body_empty() ? *compound->body_begin() : nullptr));
+    if (!guard || guard->getInit() || guard->getElse() || guard->getConditionVariable() ||
+        !isa<ReturnStmt>(guard->getThen())) return std::string();
+    const auto* cmp = dyn_cast<BinaryOperator>(guard->getCond()->IgnoreParenImpCasts());
+    if (!cmp) return std::string();
+    if (prior) {
+      if (cmp->getOpcode() != BO_LT) return std::string();
+      seq = vectorSize(cmp->getLHS());
+    } else {
+      if (cmp->getOpcode() != BO_GE || !refTo(cmp->getLHS(), k)) return std::string();
+      const auto* sub = dyn_cast<BinaryOperator>(cmp->getRHS()->IgnoreParenImpCasts());
+      if (!sub || sub->getOpcode() != BO_Sub) return std::string();
+      seq = vectorSize(sub->getLHS());
+    }
+    if (!seq) return std::string();
+  }
+
+  // No other loop-carried storage or jumps past the step check.
+  std::vector<const Stmt*> todo{block};
+  while (!todo.empty()) {
+    const Stmt* s = todo.back();
+    todo.pop_back();
+    if (isa<BreakStmt, ContinueStmt, GotoStmt, LabelStmt, LambdaExpr, ForStmt, WhileStmt, DoStmt, CXXForRangeStmt>(s))
+      return std::string();
+    if (const auto* use = dyn_cast<DeclRefExpr>(s);
+        use && tables.contains(dyn_cast<VarDecl>(use->getDecl())) && !constArgument(use)) return std::string();
+    if (const auto* d = dyn_cast<DeclRefExpr>(s))
+      if (const auto* v = dyn_cast<VarDecl>(d->getDecl()); v && v->hasGlobalStorage() && !v->isConstexpr())
+        return std::string();
+    for (const Stmt* child : s->children())
+      if (child) todo.push_back(child);
+  }
+  std::string snapshot, reset, inv = "1";
+  auto preserve = [&](QualType t, const std::string& target) {
+    if (auto c = invariantCondition(t, target); !c.empty()) inv += " && (" + c + ")";
+  };
+  if (local) states.push_back(local);
+  for (const auto* state : states) {
+    auto target = varName(*state);
+    // For aggregate initialization, a new invariant callee may exist only
+    // in the proof and have no reachable call in the concrete program.
+    // Keep that local unconstrained. Factory returns have an exit check.
+    if (isa<CallExpr>(state->getInit()->IgnoreParenImpCasts()))
+      preserve(state->getType(), target);
+    TRY(h, havocInto(state->getType(), target, true));
+    reset += h;
+  }
+  for (const auto* p : fd_.parameters()) {
+    QualType t = p->getType().getNonReferenceType();
+    if (t.isVolatileQualified() || p->getType()->isRValueReferenceType()) return std::string();
+    if (!p->getType()->isLValueReferenceType()) {
+      if (!t->isUnsignedIntegerType() || !onlyRead(*p, block)) return std::string();
+      continue;
+    }
+    const auto* vec = vectorSpec(t.getCanonicalType()->getAsCXXRecordDecl());
+    if (t.isConstQualified()) {
+      if (vec ? !modelBVector(*vec) : !roundLocalType(t)) return std::string();
+      continue;
+    }
+    const auto* array = stdArraySpec(t);
+    if (!pointers_.contains(p) || !((vec && modelBVector(*vec)) || t->isUnsignedIntegerType() || stateRecord(t) ||
+        (array && optionalValue(*array)->isUnsignedIntegerType()))) return std::string();
+    std::string target = "(*" + varName(*p, p->getFunctionScopeIndex()) + ")";
+    if (p == seq) {
+      auto saved = "pork_slice_size" + std::to_string(++loops_);
+      snapshot += "unsigned long " + saved + " = " + target + ".size;\n";
+      inv += " && " + target + ".size == " + saved;
+    } else if (vec) {
+      // A callee may change an output length. Prove that the new length
+      // still belongs to the domain used by havocInto at the next head.
+      inv += " && PORK_VB_FITS(" + target + ")";
+    }
+    if (!vec) preserve(t, target);
+    TRY(h, havocInto(t, target, true));
+    reset += h;
+  }
+  std::string i = varName(*k), n = std::to_string(trips) + (signedIndex ? "" : "ul");
+  if (!trips) {
+    std::string v = varName(*seq, seq->getFunctionScopeIndex());
+    n = "pork_slice_limit" + std::to_string(++loops_);
+    snapshot += "unsigned long " + n + " = " + (pointers_.contains(seq) ? "(*" + v + ")" : v) + ".size;\n";
+  }
+  const std::string range = (signedIndex ? "0 <= " + i + " && " : "") + i + " <= " + n;
+  return "{ /* checked vector slice */\n" + init + snapshot + at +
+         "__CPROVER_assert(" + i + " == 0 && (" + inv + "), \"slice base\");\n" +
+         i + " = " + nondet(signedIndex ? "int" : "unsigned long") + ";\n" +
+         "__CPROVER_assume(" + range + ");\n" + reset + "__CPROVER_assume(" + inv + ");\n" +
+         "if (" + i + " < " + n + ") {\n" + body + inc + ";\n" + at +
+         "__CPROVER_assert((" + inv + ") && " + range + ", \"slice step\");\n" +
+         "__CPROVER_assume(0);\n}\n}\n";
 }
 
 // PORK_POST among the leading statements of the body.

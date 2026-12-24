@@ -386,10 +386,12 @@ void Translator::needModelB() {
   out_.decls.emplace_back(
       "pork_model_b",
       "#ifdef PORK_VECTOR_B\n"
+      "#define PORK_VB_FITS(v) ((v).size <= 9223372036854775807ul / sizeof((v).data[0]))\n"
       "#define PORK_VB_INPUT(v, T) do { __CPROVER_assume((v).size <= 9223372036854775807ul / sizeof(T)); "
       "(v).data = (T *)malloc((v).size * sizeof(T)); __CPROVER_assume((v).data != 0); } while (0)\n"
       "#define PORK_VB_ONLY_A __CPROVER_assert(0, \"pork: an operation of model A in model B\")\n"
       "#else\n"
+      "#define PORK_VB_FITS(v) ((v).size <= PORK_BOUND)\n"
       "#define PORK_VB_INPUT(v, T) __CPROVER_assume((v).size <= PORK_BOUND)\n"
       "#define PORK_VB_ONLY_A ((void)0)\n"
       "#endif\n");

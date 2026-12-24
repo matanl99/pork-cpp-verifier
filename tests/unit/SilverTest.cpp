@@ -1411,3 +1411,73 @@ TEST(Silver, LocalLoopCounterWinsInEitherOrder) {
                                         "x.cpp:10: " + pork::loopBoundFailure(4)}));
   }
 }
+
+TEST(Silver, AccumulatorRetryTimeoutDoesNotReportAnAbstractCounterexample) {
+  class Retry final : public FakeProver {
+   public:
+    pork::ProofResult prove(const std::string& p) override {
+      programs.push_back(p);
+      if (p.starts_with("#define PORK_UNROLL 1\n"))
+        return std::unexpected(pork::ProverError{"cbmc timed out after 2 s", true});
+      return std::vector<ProofFailure>{{"postcondition of 'a'", "/src/x.cpp", 7, ""}};
+    }
+  } prover;
+  auto a = fn("a");
+  (*a.c)->unrolled = true;
+  (*a.c)->accumulatorInduction = true;
+  FactsMap facts{{a.usr, a}};
+  std::map<std::string, Verdict> verdicts{{a.usr, Verdict::stone()}};
+  pork::silver(facts, verdicts, prover);
+  ASSERT_EQ(prover.programs.size(), 2u);
+  EXPECT_TRUE(prover.programs[0].starts_with("#define PORK_ROOT_c_a 1\n"));
+  EXPECT_EQ(verdicts.at(a.usr).reason, "prover failed: cbmc timed out after 2 s");
+}
+
+TEST(Silver, AccumulatorInductionIsConfinedToTheRoot) {
+  Fixture r;
+  auto b = fn("b");
+  (*b.c)->unrolled = true;
+  (*b.c)->accumulatorInduction = true;
+  run(r, {fn("a", {"b"}), b});
+  ASSERT_EQ(r.prover.programs.size(), 2u);
+  for (const auto& p : r.prover.programs)
+    EXPECT_EQ(p.starts_with("#define PORK_ROOT_c_b 1\n"), p.contains("<entry b>"));
+}
+
+TEST(Silver, ShortTracesOnlyReplaceTimeoutsWithCompleteCoverage) {
+  class Trace final : public FakeProver {
+   public:
+    std::vector<std::size_t> ids;
+    bool timeout = true;
+    unsigned retries = 0;
+    pork::ProofResult prove(const std::string& p) override {
+      if (p.contains("#define PORK_SHORT_REACH 1")) {
+        ++retries;
+        EXPECT_TRUE(p.contains("#define PORK_REACH_c_a"));
+        return UnreachedInAProver::markers(ids);
+      }
+      if (p.starts_with("#define PORK_REACH_"))
+        return std::unexpected(pork::ProverError{"unanswered", timeout});
+      return std::vector<ProofFailure>{};
+    }
+  } prover;
+  auto check = [&]() {
+    auto a = fn("a");
+    (*a.c)->definition += "defined(PORK_SHORT_REACH)";
+    (*a.c)->sliceB = true;
+    (*a.c)->reach = {{2, 1, false}, {3, 1, false}};
+    FactsMap facts{{a.usr, a}};
+    std::map<std::string, Verdict> verdicts{{a.usr, Verdict::stone()}};
+    pork::silver(facts, verdicts, prover);
+    return verdicts.at(a.usr).kind;
+  };
+  prover.ids = {0, 1};
+  EXPECT_EQ(check(), Verdict::Kind::silver);
+  prover.ids = {0};
+  EXPECT_NE(check(), Verdict::Kind::silver);
+  prover.ids = {0, 2};
+  EXPECT_NE(check(), Verdict::Kind::silver);
+  prover.timeout = false;
+  EXPECT_NE(check(), Verdict::Kind::silver);
+  EXPECT_EQ(prover.retries, 3u);
+}

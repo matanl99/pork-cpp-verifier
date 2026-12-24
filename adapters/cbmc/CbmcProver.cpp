@@ -88,7 +88,7 @@ std::string modelInputs(const llvm::json::Object& property, bool bits) {
 
 std::vector<std::string> CbmcProver::solverFlags(const std::string& solver) {
   static const char* smt[] = {"z3", "cvc4", "cvc5", "bitwuzla", "boolector", "yices", "mathsat"};
-  if (solver.empty() || solver == "minisat") return {};
+  if (solver.empty() || solver == "minisat" || solver == "minisat-raw") return {};
   for (const char* s : smt)
     if (solver == s) return {"--" + solver};
   return {"--external-sat-solver", solver};
@@ -218,7 +218,9 @@ std::string CbmcProver::configuration() const {
     if (options_.hunt != 0) out += " hunt " + std::to_string(options_.hunt);
     else out += " (loops first with PORK_CAP + 1 rounds)";  // SLV-81: the short pass
     if (options_.proverUnwind() != options_.unwind) out += " (pork " + std::to_string(options_.unwind) + ")";
+    if (options_.portfolio) out += " portfolio-v1 timeout -> minisat-raw";
     if (options_.strict) out += " --unsigned-overflow-check";
+    if (options_.solver == "minisat-raw") out += " --no-sat-preprocessor";
     if (options_.counterexample) out += " --trace";
     for (const std::string& f : solverFlags_) out += " " + f;
     if (!solverFlags_.empty()) out += "\nsolver " + versionOf(options_.solver);
@@ -269,6 +271,28 @@ std::string CbmcProver::noteFor(const std::string& program) const {
   return it != notes_.end() ? it->second : std::string();
 }
 
+// Only a timeout qualifies. A nonempty result can be a counterexample or
+// a reachability witness. Both must be preserved. Retry the same source
+// with full unwinding, even if the primary timed out on the short pass.
+ProofResult CbmcProver::finish(const std::string& program, const std::string& path, ProofResult result) {
+  if (!options_.portfolio || result || !result.error().timedOut || options_.hunt || options_.conflicts)
+    return result;
+  ++retries_;
+  Options raw = options_;
+  raw.portfolio = false;
+  raw.solver = "minisat-raw";
+  Attempt retry = CbmcProver(std::move(raw)).attemptAll(program, path, false);
+  if (!retry.crash.empty())
+    return std::unexpected(ProverError{result.error().message + "; minisat-raw: " + retry.crash +
+                                       (retry.detail.empty() ? "" : ": " + retry.detail)});
+  if (retry.result) {
+    ++retryAnswers_;
+  } else {
+    retry.result.error().message = result.error().message + "; minisat-raw: " + retry.result.error().message;
+  }
+  return std::move(retry.result);
+}
+
 ProofResult CbmcProver::prove(const std::string& program) {
   if (!llvm::sys::findProgramByName(options_.cbmc))
     return std::unexpected(ProverError{"cbmc not found (" + options_.cbmc + ")"});
@@ -278,7 +302,7 @@ ProofResult CbmcProver::prove(const std::string& program) {
     std::lock_guard lock(notesMutex_);
     notes_.erase(program);
   }
-  bool solver = options_.solver != "minisat" && !options_.solver.empty();
+  bool solver = !solverFlags_.empty();
   // SLV-59: a huge input first with arrays as functions; no answer there
   // (time or memory) is no verdict yet, the usual way follows.
   const bool huge = hugeInput(program);
@@ -288,11 +312,12 @@ ProofResult CbmcProver::prove(const std::string& program) {
   if (unsigned rounds = shortRounds(program); rounds != 0) {
     Attempt quick = attemptAll(program, source.path.str().str(), solver, rounds, huge);
     if (quick.crash.empty() && quick.result && quick.result->empty()) return std::move(quick.result);
-    if (quick.crash.empty() && !quick.result && quick.result.error().timedOut && !huge) return std::move(quick.result);
+    if (quick.crash.empty() && !quick.result && quick.result.error().timedOut && !huge)
+      return finish(program, source.path.str().str(), std::move(quick.result));
   }
   Attempt first = attemptAll(program, source.path.str().str(), solver, 0, huge);
   if (huge && noAnswer(first)) first = attemptAll(program, source.path.str().str(), solver);
-  if (first.crash.empty()) return std::move(first.result);
+  if (first.crash.empty()) return finish(program, source.path.str().str(), std::move(first.result));
   // Lösaren (eller cbmc) kraschade. Svaret gäller inte; med en annan
   // lösare än minisat prövas samma program med cbmc:s inbyggda minisat.
   if (!solver) return std::unexpected(ProverError{first.crash + (first.detail.empty() ? "" : ": " + first.detail)});
@@ -483,6 +508,7 @@ CbmcProver::Attempt CbmcProver::attempt(const std::string& program, const std::s
     args.push_back(bits);
   }
   if (options_.strict) args.push_back("--unsigned-overflow-check");
+  if (options_.solver == "minisat-raw") args.push_back("--no-sat-preprocessor");
   if (queryOptions.counterexample) args.push_back("--trace");
   if (large) {
     args.push_back("--arrays-uf-always");
@@ -497,7 +523,9 @@ CbmcProver::Attempt CbmcProver::attempt(const std::string& program, const std::s
   // den skriver där hamnade annars mitt i JSON-strömmen.
   std::optional<llvm::StringRef> redirects[] = {std::nullopt, llvm::StringRef(output.path),
                                                 llvm::StringRef(errors.path)};
-  auto run = process::run("cbmc", *cbmc, args, redirects, {options_.timeoutSeconds, options_.memoryLimitMB, process::proofLabel(program)});
+  auto label = process::proofLabel(program);
+  if (options_.solver == "minisat-raw") label = "minisat-raw " + label;
+  auto run = process::run("cbmc", *cbmc, args, redirects, {options_.timeoutSeconds, options_.memoryLimitMB, label});
   if (!failedMarker.path.empty())
     if (auto m = llvm::MemoryBuffer::getFile(failedMarker.path)) {
       std::string tail = stderrTail(errors.path);

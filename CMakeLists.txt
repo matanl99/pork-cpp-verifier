@@ -130,6 +130,7 @@ add_library(pork_clang STATIC
   adapters/clang/TranslatorExpressions.cpp
   adapters/clang/TranslatorCalls.cpp
   adapters/clang/TranslatorStatements.cpp
+  adapters/clang/LoopCandidates.cpp
   adapters/clang/TranslatorInduction.cpp
   adapters/clang/TranslatorLoops.cpp
   adapters/clang/TranslatorStdFunction.cpp
@@ -145,7 +146,7 @@ configure_file(adapters/clang/PorkStringText.inc.in ${CMAKE_CURRENT_BINARY_DIR}/
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS contracts/pork_string.h)
 target_include_directories(pork_clang PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
 target_include_directories(pork_clang SYSTEM PUBLIC ${CLANG_INCLUDE_DIRS} ${LLVM_INCLUDE_DIRS})
-target_link_libraries(pork_clang PUBLIC pork_core clang-cpp LLVM)
+target_link_libraries(pork_clang PUBLIC pork_core clang-cpp LLVM PRIVATE pork_process)
 target_compile_options(pork_clang PRIVATE -Wall -Wextra -Wpedantic)
 if(NOT LLVM_ENABLE_RTTI)
   target_compile_options(pork_clang PRIVATE -fno-rtti)
@@ -538,6 +539,18 @@ set_tests_properties(contract_mutations PROPERTIES LABELS silver SKIP_RETURN_COD
 add_test(NAME post_unused
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_post_unused.py
           $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/post_unused)
+add_test(NAME silver_slices COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_slices.py $<TARGET_FILE:pork>)
+set_tests_properties(silver_slices PROPERTIES LABELS silver TIMEOUT 420)
+add_test(NAME silver_portfolio COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_portfolio.py $<TARGET_FILE:pork>)
+set_tests_properties(silver_portfolio PROPERTIES LABELS silver TIMEOUT 180)
+add_test(NAME inclusive_search COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_inclusive.py $<TARGET_FILE:pork>)
+set_tests_properties(inclusive_search PROPERTIES LABELS silver TIMEOUT 180)
+add_test(NAME loop_generator
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_loop_generator.py $<TARGET_FILE:pork>)
+set_tests_properties(loop_generator PROPERTIES LABELS silver TIMEOUT 180)
+add_test(NAME accumulator_induction
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_accumulator_induction.py $<TARGET_FILE:pork>)
+set_tests_properties(accumulator_induction PROPERTIES LABELS silver TIMEOUT 180)
 # SLV-145: --silver-findings=all skriver varje fynd under domen.
 add_test(NAME silver_findings
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_silver_findings.py

@@ -13,6 +13,7 @@ using pork::CbmcProver;
 
 TEST(CbmcProver, MinisatIsBuiltInAndNeedsNoFlags) {
   EXPECT_TRUE(CbmcProver::solverFlags("minisat").empty());
+  EXPECT_TRUE(CbmcProver::solverFlags("minisat-raw").empty());
   EXPECT_TRUE(CbmcProver::solverFlags("").empty());
 }
 
@@ -31,6 +32,15 @@ TEST(CbmcProver, SolverIsPartOfTheConfiguration) {
   CbmcProver::Options a, b;
   b.solver = "cadical";
   EXPECT_NE(CbmcProver(a).configuration(), CbmcProver(b).configuration());
+}
+
+TEST(CbmcProver, RawMiniSatHasItsOwnCacheConfiguration) {
+  CbmcProver::Options raw;
+  raw.solver = "minisat-raw";
+  const auto config = CbmcProver(raw).configuration();
+  EXPECT_NE(config, CbmcProver(CbmcProver::Options{}).configuration());
+  EXPECT_NE(config.find("--no-sat-preprocessor"), std::string::npos);
+  EXPECT_EQ(config.find("--external-sat-solver"), std::string::npos);
 }
 
 TEST(CbmcProver, TimeoutIsNotPartOfTheConfiguration) {
@@ -543,4 +553,68 @@ TEST(CbmcProver, GoldRequiresACompleteQueryEvenWhenItsAssertionFails) {
   EXPECT_TRUE(answer("SUCCESS", 10));
   EXPECT_FALSE(answer("UNKNOWN", 10));
   EXPECT_FALSE(answer("SUCCESS", 6));
+}
+
+TEST(CbmcPortfolio, KeepsDecisionsAndSeparatesCacheEntries) {
+  if (!haveCbmc()) GTEST_SKIP();
+  CbmcProver::Options o;
+  const auto ordinary = CbmcProver(o).configuration();
+  o.portfolio = true;
+  CbmcProver p(o);
+  EXPECT_NE(p.configuration(), ordinary);
+  o.portfolio = false;
+  o.solver = "minisat-raw";
+  EXPECT_NE(p.configuration(), CbmcProver(o).configuration());
+  auto ok = p.prove(kProvable);
+  ASSERT_TRUE(ok && ok->empty());
+  auto bad = p.prove(kOverflow);
+  ASSERT_TRUE(bad && !bad->empty());
+  EXPECT_EQ(p.retries(), 0u);
+}
+
+TEST(CbmcPortfolio, TimeoutRetriesWithRealMiniSatAndRetainsFindings) {
+  if (!haveCbmc()) GTEST_SKIP();
+  Script tool(R"(case " $* " in
+  *" --no-sat-preprocessor "*) exec cbmc "$@" ;;
+  *) exec sleep 10 ;;
+esac
+)");
+  CbmcProver::Options o;
+  o.cbmc = tool.str();
+  o.portfolio = true;
+  o.timeoutSeconds = 1;
+  CbmcProver p(o);
+  auto bad = p.prove(kOverflow);
+  ASSERT_TRUE(bad.has_value()) << bad.error().message;
+  ASSERT_EQ(bad->size(), 1u);
+  auto good = p.prove(kProvable);
+  ASSERT_TRUE(good && good->empty());
+  EXPECT_EQ(p.retries(), 2u);
+  EXPECT_EQ(p.retryAnswers(), 2u);
+}
+
+TEST(CbmcPortfolio, TwoTimeoutsStayUnknown) {
+  Script tool("exec sleep 10\n");
+  CbmcProver::Options o;
+  o.cbmc = tool.str();
+  o.portfolio = true;
+  o.timeoutSeconds = 1;
+  CbmcProver p(o);
+  auto r = p.prove(kProvable);
+  ASSERT_FALSE(r);
+  EXPECT_TRUE(r.error().timedOut);
+  EXPECT_NE(r.error().message.find("minisat-raw"), std::string::npos);
+  EXPECT_EQ(p.retries(), 1u);
+  EXPECT_EQ(p.retryAnswers(), 0u);
+}
+
+TEST(CbmcPortfolio, MalformedOutputIsNotATimeout) {
+  Script tool("echo invalid\n");
+  CbmcProver::Options o;
+  o.cbmc = tool.str();
+  o.portfolio = true;
+  o.counterexample = true;
+  CbmcProver p(o);
+  EXPECT_FALSE(p.prove(kProvable));
+  EXPECT_EQ(p.retries(), 0u);
 }
