@@ -187,7 +187,8 @@ def main():
     # --progress=no.
     prog = (data.parent / "color_progress").resolve()
     other, warning = str(prog / "other.cpp"), str(prog / "warning.cpp")
-    pcmd = [pork, "--progress=yes", "--jobs=1", other, warning, "--", "-std=c++23", "-Wunused-function"]
+    pcmd = [pork, "--progress=yes", "--jobs=1", other, warning, "--compiler-warnings", "--", "-std=c++23",
+            "-Wunused-function"]
     # Clang may print the full path without a bold prefix. Strip only
     # styling so the terminal's erase-line sequence remains observable.
     location = warning + ":3:12: warning:"

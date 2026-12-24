@@ -21,7 +21,7 @@ def main():
     include = Path(__file__).resolve().parent.parent / "include"
     source = str(data / "post.cpp")
     flags = ["-std=c++23", "-Wall", "-Wextra", f"-I{include}"]
-    runs = [("pork", [pork, source, "--", *flags])]
+    runs = [("pork", [pork, "--compiler-warnings", source, "--", *flags])]
     for compiler in ("clang++", "g++"):
         if shutil.which(compiler):
             runs.append((compiler, [compiler, *flags, "-fsyntax-only", source]))
