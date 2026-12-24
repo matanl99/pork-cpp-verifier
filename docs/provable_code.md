@@ -381,6 +381,12 @@ SLV-125 in `spec/2_silver.txt`):
   the loop unrolled, as before, up to the size bound. The body may write only
   locals of the function that hold no pointer, reference or view, and not
   `k` or the bound; a constant number of rounds is unrolled whole.
+  When such a body calls steps with the locals it writes (as in command
+  loops), their preconditions are what earlier rounds kept: assumed where a
+  round starts, checked when it goes on. A range-for over a `std::vector`,
+  `std::span` or `std::string_view` goes the same way, with the element by
+  value or `const&`; `for (int& x : v)` and a body that writes `v` stay
+  unrolled.
 - **The step:** a free function with a `PORK_POST`, in the same file or
   another one (pork reads its contract there), or a
   method of the class called on `*this` (`halve_at(k)` in `halve()`). It

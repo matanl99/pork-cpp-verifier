@@ -24,7 +24,7 @@ void fill_part(std::span<int> part, int value) {
 }
 
 // rules: SLV-159
-// expect: silver: assuming std::span size <= 16, type std::span
+// expect: silver: assuming std::span size <= PTRDIFF_MAX / element size, type std::span
 std::size_t count_of(std::span<const int> part, int value) {
   std::size_t n = 0;
   for (int c : part)

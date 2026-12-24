@@ -26,9 +26,10 @@ int sum_at_most_16(std::span<const int> r) {
   return s;
 }
 
-// Above the model's size the bound stays.
-// rules: SLV-189
-// expect: silver: assuming std::span size <= 16
+// Above the model's size a precondition is no bound; here the range-for
+// goes by induction (SLV-125), with no bound at all.
+// rules: SLV-189, SLV-125
+// expect: silver: assuming std::span size <= PTRDIFF_MAX / element size
 int sum_below_20(std::span<const int> r) {
   PORK_PRE(r.size() < 20);
   int s = 0;

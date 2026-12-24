@@ -82,10 +82,10 @@ bool has_zero(const std::vector<std::uint8_t>& v) {
     return false;
 }
 
-// Neither: in model B the loop runs to the true size and stops at the
-// prover's loop bound, a finding of the model; model A's verdict stays.
-// rules: SLV-130
-// expect: silver: assuming std::vector size <= 16,
+// Neither, but the round is statements: in model B the loop goes by
+// induction (SLV-125) to the true size.
+// rules: SLV-130, SLV-125
+// expect: silver: assuming std::vector size <= PTRDIFF_MAX
 std::uint64_t sum(const std::vector<std::uint8_t>& v) {
     std::uint64_t s = 0;
     for (std::uint8_t b : v) s += b;

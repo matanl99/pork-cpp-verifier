@@ -692,6 +692,13 @@ Text Translator::rangeFor(const CXXForRangeStmt& rf, const std::string& at) {
       TRY(proof, searchRange(rf, at, i, decl, v + ".size"));
       return orUnrolled(proof, rf, true);
     }
+    if (std::optional<GenericRange> g = genericRange(rf)) {  // SLV-125, a round of statements
+      CFunction saved = out_;
+      std::set<const VarDecl*> savedPointers = pointers_;
+      if (Text proof = genericRangeLoop(rf, *g, at, i, decl, v + ".size")) return orUnrolled(*proof, rf);
+      out_ = std::move(saved);
+      pointers_ = std::move(savedPointers);
+    }
   }
   TRY(b, branch(rf.getBody()));
   LoopCounter c = loopCounter(at, false, std::nullopt, {}, sequenceSpec(range->getType()) != nullptr, false, true);

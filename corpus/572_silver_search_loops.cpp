@@ -6,7 +6,9 @@
 // --unwind=3 an unrolled loop stops at `loop may need more than 3
 // iterations`, so a loop that is not a search loop shows that finding; a
 // loop over a std::vector ends within the model's sizes (SLV-81) and is
-// unrolled to them, so it is silver only up to --vector-bound.
+// unrolled to them, so it is silver only up to --vector-bound. A round of
+// statements that writes only locals it can havoc goes by induction
+// instead (SLV-125), with no bound.
 
 // std-trust: builtin
 #include <array>
@@ -202,8 +204,8 @@ void add_into(int& total, int x) {
 }
 
 // A write through a T& argument.
-// rules: SLV-127
-// expect: silver: assuming std::vector size <= 16
+// rules: SLV-127, SLV-125
+// expect: silver: assuming std::vector size <= PTRDIFF_MAX / element size
 int call_total(const std::vector<int>& v) {
     int total = 0;
     for (int x : v) add_into(total, x);
@@ -221,8 +223,8 @@ std::size_t copy_small(const std::vector<int>& v) {
 }
 
 // The write is in a block that goes on (continue) before its return.
-// rules: SLV-127
-// expect: silver: assuming std::vector size <= 16
+// rules: SLV-127, SLV-125
+// expect: silver: assuming std::vector size <= PTRDIFF_MAX / element size
 int skip_then_stop(const std::vector<int>& v) {
     int seen = 0;
     for (int x : v) {
@@ -238,8 +240,8 @@ int skip_then_stop(const std::vector<int>& v) {
 }
 
 // A break that leaves only the inner loop: the outer rounds carry `hits`.
-// rules: SLV-127
-// expect: silver: assuming std::vector size <= 16
+// rules: SLV-127, SLV-125
+// expect: silver: assuming std::vector size <= PTRDIFF_MAX / element size
 int matches(const std::vector<int>& v, const std::array<int, 4>& w) {
     int hits = 0;
     for (int x : v) {
@@ -254,8 +256,8 @@ int matches(const std::vector<int>& v, const std::array<int, 4>& w) {
 }
 
 // A by-value parameter written in the round.
-// rules: SLV-127
-// expect: silver: assuming std::vector size <= 16
+// rules: SLV-127, SLV-125
+// expect: silver: assuming std::vector size <= PTRDIFF_MAX / element size
 bool shrinking(const std::vector<int>& v, int limit) {
     PORK_PRE(limit > 0 && limit < 1000);
     for (int x : v) {
@@ -266,8 +268,8 @@ bool shrinking(const std::vector<int>& v, int limit) {
 }
 
 // A write in the condition of an if.
-// rules: SLV-127
-// expect: silver: assuming std::vector size <= 16
+// rules: SLV-127, SLV-125
+// expect: silver: assuming std::vector size <= PTRDIFF_MAX / element size
 int last_seen(const std::vector<int>& v) {
     int last = 0;
     for (int x : v)

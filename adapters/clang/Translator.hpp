@@ -50,6 +50,10 @@
 
 namespace pork::ctranslate {
 
+// SLV-189: the most elements a leading PORK_PRE of fd allows p (TranslatorRun.cpp).
+std::optional<std::uint64_t> preSizeBound(const clang::FunctionDecl& fd, const clang::ParmVarDecl& p,
+                                          const clang::ASTContext& ctx);
+
 using namespace clang;
 using llvm::dyn_cast;
 using llvm::isa;
@@ -1078,6 +1082,15 @@ class Translator {
   bool genericRound(Induction& ind, const VarDecl& k) const;
   bool stepShaped(const Stmt* round) const;
   Text genericLoop(const Induction& ind, const std::string& at);
+  // SLV-125: a range-for over a sequence whose round is statements, as the
+  // counted for loop of genericRound: what the round writes, and its steps.
+  struct GenericRange {
+    std::vector<const VarDecl*> state;
+    std::vector<const CallExpr*> steps;
+  };
+  std::optional<GenericRange> genericRange(const CXXForRangeStmt& rf) const;
+  Text genericRangeLoop(const CXXForRangeStmt& rf, const GenericRange& g, const std::string& at,
+                        const std::string& i, const std::string& decl, const std::string& size);
   Text inductionInput(const Induction& ind, const std::string& at);
   std::optional<Induction> inputInduction(const WhileStmt& w) const;
   // SLV-156: `while (<read>) <round>` whose round has several steps.

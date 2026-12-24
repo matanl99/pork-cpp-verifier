@@ -325,9 +325,25 @@ bool Translator::modelBSpan(const ParmVarDecl& p) const {
       }
     return false;
   };
+  // SLV-189: a precondition that allows at most the model's size already
+  // puts every input in the proof; a range-for then keeps model A.
+  std::optional<std::uint64_t> most = contractOf_ == nullptr ? preSizeBound(fd_, p, ctx_) : std::nullopt;
+  const bool preBounded = most && *most <= options_.vectorBound;
   bool fits = true;
   std::function<void(const Stmt*)> walk = [&](const Stmt* s) {
     if (s == nullptr || !fits) return;
+    // A range-for over the span proved by induction (SLV-125): the C loop
+    // goes by index up to its size, as `p[k]` does, and needs no bound.
+    // Its implicit range and iterators are no copy; only the init statement
+    // and the body are walked. An unrolled one keeps the bound of model A.
+    if (const auto* rf = dyn_cast<CXXForRangeStmt>(s)) {
+      const auto* d = dyn_cast<DeclRefExpr>(rf->getRangeInit()->IgnoreParenImpCasts());
+      if (d != nullptr && d->getDecl() == &p && !preBounded && (induction(*rf) || genericRange(*rf))) {
+        walk(rf->getInit());
+        walk(rf->getBody());
+        return;
+      }
+    }
     if (const auto* d = dyn_cast<DeclRefExpr>(s); d != nullptr && d->getDecl() == &p) {
       auto [c, q] = up(d);
       bool ok = false;

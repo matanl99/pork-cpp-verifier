@@ -1319,6 +1319,62 @@ Text Translator::genericLoop(const Induction& ind, const std::string& at) {
   return out;
 }
 
+// SLV-125: a range-for over a sequence (not an owned array, whose number of
+// rounds is a constant) whose round is not a call of a step with
+// PORK_POST. The element is a value or a const reference: a reference that
+// may write would write the sequence. The round writes no variable the
+// range starts from.
+std::optional<Translator::GenericRange> Translator::genericRange(const CXXForRangeStmt& rf) const {
+  const VarDecl& var = *rf.getLoopVariable();
+  if (stepShaped(rf.getBody()) || taskElements_.contains(&var) || !roundLocalType(var.getType())) return std::nullopt;
+  if (const auto* ref = var.getType()->getAs<ReferenceType>(); ref != nullptr && !ref->getPointeeType().isConstQualified())
+    return std::nullopt;
+  std::set<const VarDecl*> written;
+  if (!searchRound(rf.getBody(), &var, &written)) return std::nullopt;
+  const VarDecl* root = nullptr;
+  writeRoot(rf.getRangeInit(), {}, &root);
+  for (const VarDecl* v : written)
+    if (v == root || v->isStaticLocal() || pointers_.contains(v)) return std::nullopt;
+  GenericRange g;
+  g.state.assign(written.begin(), written.end());
+  std::ranges::sort(g.state, [](const VarDecl* a, const VarDecl* b) {
+    return a->getLocation().getRawEncoding() < b->getLocation().getRawEncoding();
+  });
+  g.steps = roundSteps(rf.getBody(), g.state);
+  return g;
+}
+
+// As genericLoop: the first round at element 0, or a jump to any element i
+// below the size with any value of what the round writes (and the steps'
+// preconditions); a round that goes on ends the path.
+Text Translator::genericRangeLoop(const CXXForRangeStmt& rf, const GenericRange& g, const std::string& at,
+                                  const std::string& i, const std::string& decl, const std::string& size) {
+  std::string havoc;
+  for (const VarDecl* v : g.state) {
+    TRY(h, havocInto(v->getType(), varName(*v), true));
+    havoc += h;
+  }
+  std::string inv = "1", what;
+  if (!g.steps.empty()) {
+    TRY(x, roundInvariant(g.steps, &what));
+    inv = x;
+  }
+  TRY(b, branch(rf.getBody()));
+  std::string first = i + "__first";
+  std::string out = "{\n" + at + "unsigned long " + i + " = 0;\n_Bool " + first + " = 1;\n";
+  out += "if (" + nondet("_Bool") + ") {\n";  // a later round
+  out += "  " + i + " = " + nondet("unsigned long") + ";\n" + havoc;
+  out += "  __CPROVER_assume(" + i + " < " + size + ");\n";
+  if (!g.steps.empty()) out += "  __CPROVER_assume(" + inv + ");\n";
+  out += "}\n";
+  out += at + "for (; " + i + " < " + size + "; " + i + "++) {\n";
+  out += "  if (!" + first + ") {\n";
+  if (!g.steps.empty()) out += at + "__CPROVER_assert(" + inv + ", " + quoted(what) + ");\n";
+  out += "  __CPROVER_assume(0);\n  }\n  " + first + " = 0;\n";
+  out += decl + b + "}\n}\n";
+  return out;
+}
+
 Text Translator::inductionLoop(const Induction& ind, const std::string& at) {
   if (ind.backward) return inductionDown(ind, at);
   if (ind.input != nullptr) return inductionInput(ind, at);

@@ -104,7 +104,7 @@ int clear_then_divide(std::vector<std::uint8_t>& bytes) {
 
 // A dynamic span<T> as a span<const T>.
 // rules: SLV-26
-// expect: silver: assuming std::span size <= 16
+// expect: silver: assuming std::span size <= PTRDIFF_MAX / element size
 std::uint32_t sum_of(std::span<const std::uint8_t> data) {
     std::uint32_t sum = 0;
     for (std::uint8_t b : data) {

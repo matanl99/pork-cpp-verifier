@@ -57,9 +57,10 @@ Total add_some(std::size_t done, std::span<const std::uint8_t> piece, Total acc)
     return acc;
 }
 
-// The size bound of add_some's own proof comes along.
+// add_some's own proof has no size bound (its range-for goes by
+// induction), so none comes along.
 // rules: SLV-125
-// expect: silver: assuming std::span size <= 16, std::span size <= PTRDIFF_MAX / element size
+// expect: silver: assuming std::span size <= PTRDIFF_MAX / element size
 std::uint32_t total_by_count(std::span<const std::uint8_t> bytes) {
     PORK_PRE(bytes.size() <= kMax);
     Total acc{0};
@@ -94,7 +95,7 @@ std::uint8_t xor_of(std::span<const std::uint8_t> bytes) {
 // Without the bound on the size the invariant breaks: past kMax the
 // precondition of the next round does not follow.
 // rules: SLV-125
-// expect: stone: not silver: loop invariant: the postcondition of 'induct::add_eight' keeps its precondition at 564_silver_induction_loops.cpp:100
+// expect: stone: not silver: loop invariant: the postcondition of 'induct::add_eight' keeps its precondition at 564_silver_induction_loops.cpp:101
 std::uint32_t total_unbounded(std::span<const std::uint8_t> bytes) {
     Total acc{0};
     for (std::size_t done = 0; done + 8 <= bytes.size(); done += 8) {

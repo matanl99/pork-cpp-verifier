@@ -14,8 +14,6 @@ using namespace clang;
 
 namespace pork::ctranslate {
 
-namespace {
-
 // SLV-189: the most elements the leading PORK_PRE of fd allows the
 // parameter p, from a conjunct `p.size() < K`, `p.size() <= K`,
 // `K > p.size()` or `K >= p.size()` with K an integer constant; nullopt
@@ -71,6 +69,8 @@ std::optional<std::uint64_t> preSizeBound(const FunctionDecl& fd, const ParmVarD
   }
   return most;
 }
+
+namespace {
 // C11 `restrict`, C23 `typeof` and `typeof_unqual`: identifiers in C++.
 // PORK_LIMIT(c, m): a check of the model's limit (a container that may grow
 // beyond it), also assumed after it, so that no execution goes on past the
