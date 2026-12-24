@@ -60,3 +60,21 @@ int assigned_choice(P a, P b, bool first) {
   else q = b;
   return q.y;
 }
+
+// flow: return <- a.x, b.x, c
+int choice_copy(P a, P b, bool c) {
+  P q = c ? a : b;
+  return q.x;
+}
+
+// flow: return <- a.y, b.y, c
+int choice_assign(P a, P b, bool c) {
+  P q;
+  q = c ? a : b;
+  return q.y;
+}
+
+// flow: return <- a.x, b.x, c
+int choice_field(const P& a, const P& b, bool c) {
+  return (c ? a : b).x;
+}

@@ -395,9 +395,41 @@ class Builder {
     return true;
   }
 
+  struct ParameterChoice {
+    std::string condition, yes, no;
+    FlowValues read(const std::string& suffix) const {
+      return {FlowValue::read(condition), FlowValue::read(yes + suffix), FlowValue::read(no + suffix)};
+    }
+  };
+
+  // Only direct parameters: no conversion, call, index or reference
+  // binding whose evaluation could add further dependencies.
+  std::optional<ParameterChoice> parameterChoice(const ConditionalOperator& choice) {
+    auto direct = [&](const Expr* arg, QualType type) -> std::optional<std::string> {
+      const auto* ref = dyn_cast<DeclRefExpr>(arg->IgnoreParenImpCasts());
+      const auto* p = ref ? dyn_cast<ParmVarDecl>(ref->getDecl()) : nullptr;
+      if (!p || p->getDeclContext() != &fd_ || ref->getType().isVolatileQualified() ||
+          !fd_.getASTContext().hasSameUnqualifiedType(ref->getType(), type)) return std::nullopt;
+      return place(ref);
+    };
+    auto condition = direct(choice.getCond(), fd_.getASTContext().BoolTy);
+    auto yes = direct(choice.getTrueExpr(), choice.getType());
+    auto no = direct(choice.getFalseExpr(), choice.getType());
+    if (!condition || !yes || !no) return std::nullopt;
+    return ParameterChoice{*condition, *yes, *no};
+  }
+
   bool parameterFields(const std::string& target, QualType type, const Expr* rhs, std::vector<FlowStmt>& out) {
     const Expr* source = rhs->IgnoreParenImpCasts();
     if (!fd_.getASTContext().hasSameUnqualifiedType(source->getType(), type)) return false;
+    if (const auto* c = dyn_cast<ConditionalOperator>(source)) {
+      auto choice = parameterChoice(*c);
+      std::vector<std::string> leaves;
+      if (!choice || !copyLeaves(type, "", leaves, 0)) return false;
+      for (const auto& suffix : leaves)
+        out.push_back({FlowStmt::Kind::assign, target + suffix, choice->read(suffix), {}, {}, false, true});
+      return true;
+    }
     const Expr* root = source;
     while (const auto* m = dyn_cast<MemberExpr>(root)) {
       const auto* f = dyn_cast<FieldDecl>(m->getMemberDecl());
@@ -1421,6 +1453,15 @@ class Builder {
       if (const auto* t = dyn_cast<CXXThisExpr>(m->getBase()->IgnoreParenImpCasts()); t != nullptr && t->isImplicit())
         if (const auto* f = dyn_cast<FieldDecl>(m->getMemberDecl()); f != nullptr && f->getParent() == listRecord_)
           return {};
+    if (const auto* m = dyn_cast<MemberExpr>(e); m && !m->isArrow()) {
+      const auto* c = dyn_cast<ConditionalOperator>(m->getBase()->IgnoreParenImpCasts());
+      const auto* f = dyn_cast<FieldDecl>(m->getMemberDecl());
+      if (c && f && f->getType()->isArithmeticType() && c->getType()->getAsCXXRecordDecl() == f->getParent()) {
+        std::vector<std::string> leaves;
+        if (auto choice = parameterChoice(*c); choice && copyLeaves(c->getType(), "", leaves, 0))
+          return choice->read("." + fieldId(*f));
+      }
+    }
     // Ett fält i en klammerinitierad temporär (`S{a, b}.y`) är sitt
     // element. De andra elementen beräknas ändå (anrop i dem är satser).
     if (const auto* m = dyn_cast<MemberExpr>(e); m != nullptr && !m->isArrow())
