@@ -521,14 +521,21 @@ Text Translator::unmarkedExpr(const Expr* e) {
     TRY(l, compared(*b, b->getLHS()));
     TRY(r, compared(*b, b->getRHS()));
     const auto op = b->getOpcode();
-    if (op == BO_Div || op == BO_Rem || op == BO_DivAssign || op == BO_RemAssign) {
+    const bool product = op == BO_Mul || op == BO_MulAssign;
+    if (product || op == BO_Div || op == BO_Rem || op == BO_DivAssign || op == BO_RemAssign) {
       const auto* compound = dyn_cast<CompoundAssignOperator>(b);
       const auto type = compound ? compound->getComputationResultType() : b->getType();
       if (type->isIntegerType()) {
-        if (auto divisor = b->getRHS()->getIntegerConstantExpr(ctx_)) {
+        if (product) {
+          if (type->isUnsignedIntegerType() && !b->getRHS()->getIntegerConstantExpr(ctx_) &&
+              !b->getLHS()->getIntegerConstantExpr(ctx_))
+            out_.comparison.variableArithmetic = true;
+        } else if (auto divisor = b->getRHS()->getIntegerConstantExpr(ctx_)) {
           // APInt::abs treats the top bit as a sign even for an unsigned APSInt.
           if (divisor->isNegative()) *divisor = -*divisor;
           if (*divisor != 0 && !divisor->isPowerOf2()) out_.comparison.constantDivision = true;
+        } else {
+          out_.comparison.variableArithmetic = true;
         }
       }
     }

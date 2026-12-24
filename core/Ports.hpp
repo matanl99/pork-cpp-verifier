@@ -52,6 +52,7 @@ inline bool modelFinding(std::string_view d) {
          d.find("an operation of model A in model B") != std::string_view::npos;
 }
 
+inline constexpr std::string_view kDiamondArithmetic = "/* pork: diamond variable arithmetic */";
 inline constexpr std::string_view kDiamondDivision = "/* pork: diamond constant division */";
 
 // SLV-81, SLV-86: en loop med ett konstant antal varv K över --unwind

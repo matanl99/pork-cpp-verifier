@@ -688,7 +688,39 @@ magnitude. This can avoid timeouts comparing expressions such as
 are unchanged. Explicit solver names and a nonzero conflict limit keep
 their usual behavior. Without Bitwuzla the normal SAT solver is used.
 
-With `--silver-solver=auto`, Silver starts with its normal CBMC solver.
+The experimental `--silver-solver=auto` also prefers Bitwuzla for a
+Diamond equality check when either compared function has one of these
+integer operations, including the corresponding compound assignments.
+
+- Division or remainder with a divisor that is not an integer constant expression.
+- Multiplication with an unsigned computation type when neither operand is
+  an integer constant expression. C++ integer promotions apply.
+
+This extra rule applies only to auto. With auto, both arithmetic rules
+apply to `PORK_EQUIVALENT` even under `--silver` or `--gold`. Without
+auto, the constant-divisor preference requires `--diamond`.
+A named solver disables automatic
+selection. When Bitwuzla is missing, the usual solver is CaDiCaL if
+installed, otherwise built-in MiniSAT. The summary counts uncached
+Bitwuzla attempts for the extra rule. The constant-divisor rule takes
+precedence when both apply.
+
+The default order for an uncached query depends on what Pork is checking.
+
+1. For reachability, random runs can supply witnesses when a C compiler
+   is available. Remaining reachability questions go to the prover.
+2. For ordinary proof programs, Hunt searches for errors first. Eva can
+   then prove supported queries if installed and enabled. A completed
+   answer ends the query.
+3. CBMC runs the selected solver for remaining work. Diamond checks
+   reference-domain nonemptiness and coverage before comparing outputs.
+   Only the output comparison uses the arithmetic rules above.
+
+Loop generators are selected separately by `--silver-loop-generator`
+and supply candidates for checked induction. Auto does not start a
+loop generator. Solver selection preserves the generated assertions.
+
+With `--silver-solver=auto`, Silver starts with the solver selected above.
 On a timeout it retries the same generated C once with built-in MiniSAT
 and `--no-sat-preprocessor`. A timeout on the short pass goes directly to
 the full unwind for this retry. Each process has its own `--silver-timeout`

@@ -219,7 +219,10 @@ std::string CbmcProver::configuration() const {
     else out += " (loops first with PORK_CAP + 1 rounds)";  // SLV-81: the short pass
     if (options_.proverUnwind() != options_.unwind) out += " (pork " + std::to_string(options_.unwind) + ")";
     if (options_.diamondBitwuzla) out += "\ndiamond constant division: bitwuzla " + versionOf("bitwuzla");
-    if (options_.portfolio) out += " portfolio-v1 timeout -> minisat-raw";
+    if (options_.portfolio) {
+      out += " portfolio-v1 timeout -> minisat-raw";
+      if (options_.diamondBitwuzla) out += " diamond-variable-arithmetic-v1";
+    }
     if (options_.strict) out += " --unsigned-overflow-check";
     if (options_.solver == "minisat-raw") out += " --no-sat-preprocessor";
     if (options_.counterexample) out += " --trace";
@@ -303,7 +306,9 @@ ProofResult CbmcProver::prove(const std::string& program) {
     std::lock_guard lock(notesMutex_);
     notes_.erase(program);
   }
-  if (options_.diamondBitwuzla && program.find(kDiamondDivision) != std::string::npos) {
+  const bool arithmetic = options_.portfolio && program.contains(kDiamondArithmetic);
+  if (options_.diamondBitwuzla && (arithmetic || program.contains(kDiamondDivision))) {
+    if (arithmetic) ++arithmeticQueries_;
     Options smt = options_;
     smt.solver = "bitwuzla";
     Attempt first = CbmcProver(std::move(smt)).attemptAll(program, source.path.str().str(), true);

@@ -245,6 +245,7 @@ struct Comparison {
   std::set<std::string> arrayAccesses{};  // system calls translated directly into array operations
   enum class Buffer { none, span, pointer, fixed };
   Buffer buffer = Buffer::none;
+  bool variableArithmetic = false;  // auto solver hint for Diamond equality
   bool constantDivision = false;  // solver hint only, no change to the executable body
   bool operator==(const Comparison&) const = default;
 };

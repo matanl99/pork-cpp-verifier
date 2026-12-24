@@ -148,6 +148,8 @@ std::expected<Query, std::string> prepare(const FactsMap& facts, const Evidence&
   // Only the equality query executes the two bodies.
   if (a.constantDivision || r.comparison.constantDivision)
     compare = std::string(kDiamondDivision) + "\n" + compare;
+  else if (a.variableArithmetic || r.comparison.variableArithmetic)
+    compare = std::string(kDiamondArithmetic) + "\n" + compare;
   const auto spanBound = shared ? r.comparison.spanBound : std::nullopt;
   return Query{f.usr, setup, covered, compare, pair->bounded || spanBound.has_value(), a.alternative, spanBound.value_or(0)};
 }

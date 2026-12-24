@@ -9,6 +9,11 @@ Changes since 0.15.0.
 
 ### Experimental levels
 
+- **Automatic solver selection for Diamond arithmetic.** With
+  `--silver-solver=auto`, CBMC prefers an installed Bitwuzla for equality
+  queries involving variable integer divisors or unsigned products of
+  two nonconstant operands. See the [solver rules](docs/reference.md#provers-and-solvers).
+
 - **Pork Gold (`--gold`).** Silver, and one more question per function
   with an explicit `PORK_POST`: can an allowed input and another result
   break it? A proved witness gives `gold`; a postcondition that rules out

@@ -128,7 +128,9 @@ llvm::cl::opt<std::string> silverProver(
     llvm::cl::value_desc("name"), llvm::cl::init("cbmc"), llvm::cl::cat(category));
 llvm::cl::opt<std::string> silverSolver(
     "silver-solver",
-    llvm::cl::desc("Solver. cbmc: auto (retry timeout with minisat-raw), cadical (default if installed), minisat (built in, default otherwise), minisat-raw (no SAT preprocessing), another "
+    llvm::cl::desc("Solver. cbmc: auto (prefer available Bitwuzla for PORK_EQUIVALENT with variable integer divisors "
+                   "or unsigned products of two nonconstant operands, retry timeout with minisat-raw), cadical (default if installed), "
+                   "minisat (built in, default otherwise), minisat-raw (no SAT preprocessing), another "
                    "DIMACS SAT solver, or an SMT solver: z3, cvc5, bitwuzla. Default and auto prefer Bitwuzla when installed "
                    "for Diamond equality with integer division or remainder by a non-power-of-two constant. esbmc: bitwuzla (default), z3, ..."),
     llvm::cl::value_desc("name"), llvm::cl::cat(category));
@@ -967,7 +969,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
       if (hunt.hunt != 0) huntPtr = std::make_unique<pork::CbmcProver>(std::move(hunt));
     }
     options.portfolio = silverSolver == "auto";
-    options.diamondBitwuzla = diamondOpt && (silverSolver.empty() || options.portfolio) && !options.conflicts &&
+    options.diamondBitwuzla = ((diamondOpt && silverSolver.empty()) || options.portfolio) && !options.conflicts &&
                                llvm::sys::findProgramByName("bitwuzla");
     auto cbmc = std::make_unique<pork::CbmcProver>(std::move(options));
     if (silverSolver == "auto") portfolio = cbmc.get();
@@ -1062,6 +1064,9 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
   }
   pork::IProver& prover = *inner;
   auto evaSummary = [&] {
+    if (portfolio && portfolio->arithmeticQueries())
+      llvm::errs() << "pork: silver: auto: Bitwuzla selections for variable divisors or unsigned products: "
+                   << portfolio->arithmeticQueries() << "\n";
     if (portfolio)
       llvm::errs() << "pork: silver: auto: minisat-raw answered " << portfolio->retryAnswers()
                    << " of " << portfolio->retries() << " timed-out queries\n";

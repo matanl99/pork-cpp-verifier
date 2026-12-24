@@ -77,6 +77,25 @@ them; they save prover time.
 | [Frama-C](https://frama-c.com) with its Eva plug-in (`frama-c`) | Abstract interpretation, tried before the prover. Eva can only prove: what it cannot prove goes to the prover, and its alarms are never findings. `--silver-eva` sets it explicitly. |
 | A C compiler (`cc`) | Random reachability runs. Silver also checks that every statement can be reached under the model, so that no proof holds only because code is never entered. That check is compiled and run with random inputs first; when the runs reach every statement, the prover is not needed for it. The runs never look for errors and never show that something cannot be reached. `--silver-fuzz-reach` sets it explicitly. |
 
+### Try automatic solver selection
+
+From the repository root with a release build, run the same example at
+two levels and then select Bitwuzla explicitly if installed.
+
+```sh
+./build/release/pork --silver --silver-solver=auto examples/diamond/arithmetic.cpp -- -std=c++23 -Iinclude
+./build/release/pork --diamond --silver-solver=auto examples/diamond/arithmetic.cpp -- -std=c++23 -Iinclude
+./build/release/pork --silver --silver-solver=bitwuzla examples/diamond/arithmetic.cpp -- -std=c++23 -Iinclude
+```
+
+Silver checks both functions and the declared equivalence. Diamond also
+reports the level for the proved relation. The last command selects
+Bitwuzla directly. For the equality check, the experimental
+`auto` mode selects Bitwuzla if `bitwuzla` is on PATH. The summary counts
+these selections on uncached queries. Without Bitwuzla, CBMC uses its
+usual SAT solver and the comparison may time out. See the
+[selection rules and retry order](docs/reference.md#provers-and-solvers).
+
 ### Silver runtime
 
 Silver can take several minutes on a larger project, especially with an

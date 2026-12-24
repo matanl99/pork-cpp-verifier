@@ -642,3 +642,29 @@ esac
   ASSERT_TRUE(calls);
   EXPECT_EQ((*calls)->getBuffer().str(), "#!/bin/sh\nsmt\n");
 }
+
+TEST(CbmcPortfolio, VariableArithmeticRequiresAutoAndAvailableBitwuzla) {
+  if (!haveCbmc()) GTEST_SKIP();
+  Script tool(R"(case " $* " in
+  *" --bitwuzla "*) exec sleep 10 ;;
+  *) exec cbmc "$@" ;;
+esac
+)");
+  CbmcProver::Options o;
+  o.cbmc = tool.str();
+  o.timeoutSeconds = 1;
+  const auto query = std::string(pork::kDiamondArithmetic) + "\n" + kOverflow;
+  for (bool installed : {false, true}) {
+    for (bool automatic : {false, true}) {
+      o.portfolio = automatic;
+      o.diamondBitwuzla = installed;
+      CbmcProver p(o);
+      const auto bad = p.prove(query);
+      ASSERT_TRUE(bad && !bad->empty());
+      unsigned expected = installed && automatic ? 1u : 0u;
+      EXPECT_EQ(p.arithmeticQueries(), expected);
+      EXPECT_EQ(p.retries(), expected);
+      EXPECT_EQ(p.retryAnswers(), expected);
+    }
+  }
+}
