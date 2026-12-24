@@ -637,6 +637,21 @@ TEST(Silver, BoundSearchSkipsMemoryAndToolErrors) {
   }
 }
 
+TEST(Silver, InlinedHintsKeepTheirFunctionAndFile) {
+  Fixture r;
+  r.prover.answer = std::unexpected(pork::ProverError{"cbmc timed out", true});
+  auto f = fn("caller", {"first", "second"});
+  auto g = fn("first"), h = fn("second");
+  f.file = g.file = "src/caller.cpp";
+  h.file = "include/helper.hpp";
+  (**g.c).openRounds = {"the loop at line 64"};
+  (**h.c).openRounds = {"the recursive call at line 64"};
+  run(r, {f, g, h});
+  const auto& reason = r.verdicts.at(f.usr).reason;
+  EXPECT_TRUE(reason.contains("the loop at line 64 (in first)")) << reason;
+  EXPECT_TRUE(reason.contains("the recursive call at helper.hpp:64 (in second)")) << reason;
+}
+
 // SLV-192: without such a loop, a timeout names the products of two values
 // that the inputs choose, and keeps the advice on time.
 TEST(Silver, TimeoutNamesTheProductOfTwoValues) {

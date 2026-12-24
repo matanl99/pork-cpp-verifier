@@ -291,21 +291,39 @@ unsigned long roundLine(const std::string& round) {
 // ones, each in the order of their lines.
 std::vector<std::string> openRoundsOf(const std::vector<const CFunction*>& parts,
                                       const std::set<const CFunction*>& asContract,
+                                      const std::map<const CFunction*, const FunctionFacts*>& facts,
                                       std::set<std::string> CFunction::* which = &CFunction::openRounds) {
   std::vector<std::string> out;
-  std::vector<std::string> rest;
-  for (std::size_t j = 0; j < parts.size(); ++j)
-    if (!asContract.contains(parts[j]))
-      (j == 0 ? out : rest).insert((j == 0 ? out : rest).end(), (parts[j]->*which).begin(),
-                                   (parts[j]->*which).end());
+  std::vector<std::pair<unsigned long, std::string>> rest;
+  const auto& root = *facts.at(parts.front());
+  for (const auto* c : parts) {
+    if (asContract.contains(c)) continue;
+    for (const auto& text : c->*which) {
+      if (c == parts.front()) out.push_back(text);
+      else rest.emplace_back(roundLine(text), hintLocation(text, root, *facts.at(c)));
+    }
+  }
   std::ranges::stable_sort(out, {}, roundLine);
-  std::ranges::stable_sort(rest, {}, roundLine);
-  for (std::string& o : rest)
-    if (std::ranges::find(out, o) == out.end()) out.push_back(std::move(o));
+  std::ranges::stable_sort(rest, {}, &decltype(rest)::value_type::first);
+  for (auto& [line, text] : rest)
+    if (std::ranges::find(out, text) == out.end()) out.push_back(std::move(text));
   return out;
 }
 
 }  // namespace
+
+std::string hintLocation(std::string text, const FunctionFacts& root, const FunctionFacts& source) {
+  if (&root == &source) return text;
+  if (!source.file.empty() && source.file != root.file) {
+    auto at = text.rfind(" at line ");
+    if (at != std::string::npos) {
+      auto file = basename(source.file);
+      if (file == basename(root.file)) file = source.file;
+      text.replace(at, 9, " at " + file + ":");
+    }
+  }
+  return text + " (in " + source.name + ")";
+}
 
 static void declarations(const Bodies& parts, std::string& program, std::set<std::string>& declared) {
   for (const auto* c : parts)
@@ -932,7 +950,7 @@ std::vector<ContractProbe> silver(
       // inputs say is unrolled to --unwind; a precondition that bounds the
       // inputs makes the proof smaller, more time seldom does.
       if (v.limitHit && !failures.error().notRun) {
-        std::vector<std::string> open = openRoundsOf(work[i].parts, work[i].asContract);
+        std::vector<std::string> open = openRoundsOf(work[i].parts, work[i].asContract, factsOf);
         auto listed = [](const std::vector<std::string>& all) {
           std::string named;
           std::size_t k = 0;
@@ -948,7 +966,7 @@ std::vector<ContractProbe> silver(
         // the product need not be the reason.
         if (open.empty() && failures.error().timedOut) {
           std::vector<std::string> products =
-              openRoundsOf(work[i].parts, work[i].asContract, &CFunction::openProducts);
+              openRoundsOf(work[i].parts, work[i].asContract, factsOf, &CFunction::openProducts);
           if (!products.empty())
             v.reason += "; " + listed(products) + (products.size() == 1 ? " multiplies" : " multiply") +
                         " two values that the inputs choose: a precondition that bounds one of them makes the "

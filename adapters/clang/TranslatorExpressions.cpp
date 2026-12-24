@@ -10,6 +10,34 @@ using namespace clang;
 
 namespace pork::ctranslate {
 
+// A hint about a costly product is misleading when one factor has
+// very few possible values. This filter never changes proof arithmetic.
+static bool simpleFactor(const Expr* e, ASTContext& ctx, unsigned depth = 0) {
+  if (!e || depth > 8) return false;
+  e = e->IgnoreParens();
+  if (e->getType()->isBooleanType()) return true;
+  if (const auto* cast = dyn_cast<CastExpr>(e))
+    return cast->getSubExpr()->getType()->isIntegerType() && simpleFactor(cast->getSubExpr(), ctx, depth + 1);
+  if (const auto* ref = dyn_cast<DeclRefExpr>(e)) {
+    const auto* v = dyn_cast<VarDecl>(ref->getDecl());
+    return v && v->isLocalVarDecl() && v->getType().isConstQualified() && !v->getType().isVolatileQualified() &&
+           simpleFactor(v->getInit(), ctx, depth + 1);
+  }
+  if (const auto* choice = dyn_cast<ConditionalOperator>(e))
+    return choice->getTrueExpr()->getIntegerConstantExpr(ctx) && choice->getFalseExpr()->getIntegerConstantExpr(ctx);
+  if (const auto* b = dyn_cast<BinaryOperator>(e)) {
+    if (b->getOpcode() == BO_Rem) {
+      auto divisor = b->getRHS()->getIntegerConstantExpr(ctx);
+      return divisor && !divisor->isNegative() && divisor->getLimitedValue() <= 16;
+    }
+    if (b->getOpcode() == BO_Sub && b->getLHS()->IgnoreParenImpCasts()->getType()->isCharType()) {
+      const auto* ch = dyn_cast<CharacterLiteral>(b->getRHS()->IgnoreParenImpCasts());
+      return ch && ch->getValue() == '0';
+    }
+  }
+  return false;
+}
+
 // --- Litteraler -----------------------------------------------------------
 Text Translator::intLiteral(const llvm::APSInt& v, QualType t) {
   t = t.getCanonicalType();
@@ -528,7 +556,8 @@ Text Translator::unmarkedExpr(const Expr* e) {
       if (type->isIntegerType()) {
         if (product) {
           // SLV-192: a product of two values that the inputs choose
-          if (!b->getRHS()->getIntegerConstantExpr(ctx_) && !b->getLHS()->getIntegerConstantExpr(ctx_))
+          if (!b->getRHS()->getIntegerConstantExpr(ctx_) && !b->getLHS()->getIntegerConstantExpr(ctx_) &&
+              !simpleFactor(b->getLHS(), ctx_) && !simpleFactor(b->getRHS(), ctx_))
             if (unsigned line = ctx_.getSourceManager().getPresumedLineNumber(
                     ctx_.getSourceManager().getExpansionLoc(b->getOperatorLoc()));
                 line != 0)

@@ -1,4 +1,4 @@
-# HLP-TIMEOUT-3: the prover timed out on a product of two values
+# HLP-TIMEOUT-3: the timed-out proof contains an integer product
 
 **When you see it:**
 
@@ -6,10 +6,15 @@
   line … multiplies two values that the inputs choose: a precondition that bounds one of them
   makes the proof smaller (SLV-192)`
 
-**Why:** a prover handles an integer product bit by bit. A product with a constant is cheap. A
-product of two values that the inputs choose is not, and a proof that relates two such products
-is among the hardest there are: that multiplying in two halves gives the whole product is not
-proved in minutes even for two 16-bit values, with any of the solvers. More time seldom helps.
+**Why:** The product is a possible source of cost. The timeout alone cannot identify
+the cause. A prover handles integer multiplication bit by bit. Showing that
+two half-width products give the same result as one full product can take
+minutes even for two 16-bit inputs. Pork skips simple factors such as
+`x % 10` and `flag ? 2 : 1` when choosing which products to mention.
+
+A location such as `the product at rates.cpp:64 (in compute_rate)` points
+to the body included in the proof. Check that function or the reference
+used in an equivalence comparison.
 
 **Instead:** state the values the callers pass, as a precondition. A few listed values, a small
 bound on one operand, or a bound on the product all work.

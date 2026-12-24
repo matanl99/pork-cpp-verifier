@@ -240,6 +240,10 @@ Changes since 0.15.0.
   that a product computed in halves equals the whole product is not proved
   in minutes even for two 16-bit values. A few listed values or a small
   bound are proved at once.
+  A factor that takes few values is not named: a remainder by a small
+  constant, a choice between two constants. The advice on products, loops
+  and recursion also names a called function whose body the proof runs
+  through, with the file when it is another one.
   [HLP-TIMEOUT-3](docs/help/HLP-TIMEOUT-3.md) (SLV-192)
 
 ### Fixes

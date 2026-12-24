@@ -1436,7 +1436,8 @@ over a container or a span is not named: it ends within the model's sizes
 (SLV-81), so a precondition does not make it shorter, and the reason is
 the time alone. The
 proved function's own come first, then those of the functions it inlines,
-each in the order of their lines.
+each in the order of their lines. An inlined loop or recursive call
+names its function. A location in a different file includes the file name.
 
 SLV-90  Conflict limit (--silver-conflicts)
 With --silver-conflicts=N, cbmc shall run cadical with at most N conflicts
@@ -3374,7 +3375,7 @@ The run shall name how many answers it saved (`pork: silver: saved N of M
 answers (<dir>)`). --silver-cache with an empty directory leaves the saved
 results untouched.
 
-SLV-192  A timeout names products of two values  [test: Silver.TimeoutNamesTheProductOfTwoValues, Silver.TimeoutWithALoopAsTheInputsSayDoesNotNameProducts, TextReport.HelpForATimeoutOnAProduct, Diamond.TimeoutNamesProductsOnlyInTheEqualityQuestion]
+SLV-192  A timeout names products of two values  [test: Silver.InlinedHintsKeepTheirFunctionAndFile, Silver.TimeoutNamesTheProductOfTwoValues, Silver.TimeoutWithALoopAsTheInputsSayDoesNotNameProducts, TextReport.HelpForATimeoutOnAProduct, Diamond.TimeoutNamesProductsOnlyInTheEqualityQuestion]
 A prover handles an integer product bit by bit, and showing that a product
 computed in parts equals the whole product is beyond the provers already
 for two 16-bit values. When a proof times out, has no loop or recursion
@@ -3385,8 +3386,13 @@ reason shall name the lines and the way out: `the product at line 5
 multiplies two values that the inputs choose: a precondition that bounds
 one of them makes the proof smaller (SLV-192)`; two are both named, more
 are counted (`and 2 more`). The advice to raise the time limit stays, since
-the product need not be the reason. A product with a constant operand is
-not named. A comparison with a reference (PORK_EQUIVALENT) names the
+the product need not be the reason. Omit products with a constant or a simple
+factor. Simple factors include Boolean values, a choice between two
+integer constants, a remainder with a positive constant divisor up to
+16 and a character minus '0'. Follow integer casts and const local
+initializers for these hints. Keep the arithmetic checks unchanged.
+Identify the function for a product from another body, including a
+reference, and include the file name when the file differs. A comparison with a reference (PORK_EQUIVALENT) names the
 products of the function and of its reference in the same way when the
 question that times out is the one that runs the two bodies (`domain
 covered, timeout`). A timeout in the questions about the domain before it,

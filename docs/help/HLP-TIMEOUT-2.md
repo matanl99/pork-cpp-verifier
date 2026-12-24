@@ -6,6 +6,10 @@
   inputs say: a precondition that bounds them makes the proof smaller (SLV-16)`
 - the same with `the recursive call at line …`
 
+A location such as `the loop at parse.cpp:123 (in integer)` identifies a
+loop in a function whose body the proof includes. For a function in the
+same file, Pork shows the line and function name.
+
 **Why:** the number of iterations of that loop, or the depth of that recursion, depends on the
 inputs, and nothing bounds them. The prover unrolls it as far as `--unwind` and checks every
 iteration for every input. Euclid's algorithm is one example: for any two 32-bit numbers it ends

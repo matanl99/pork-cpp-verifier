@@ -533,6 +533,10 @@ set_tests_properties(unique_owner PROPERTIES LABELS silver SKIP_RETURN_CODE 77)
 add_test(NAME find_bound
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_find_bound.py $<TARGET_FILE:pork>)
 set_tests_properties(find_bound PROPERTIES LABELS silver SKIP_RETURN_CODE 77 TIMEOUT 180)
+add_test(NAME product_hints
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_product_hints.py $<TARGET_FILE:pork>)
+set_tests_properties(product_hints PROPERTIES LABELS silver SKIP_RETURN_CODE 77 TIMEOUT 90)
+
 add_test(NAME proved_for
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_proved_for.py $<TARGET_FILE:pork>)
 set_tests_properties(proved_for PROPERTIES LABELS silver SKIP_RETURN_CODE 77 TIMEOUT 180)

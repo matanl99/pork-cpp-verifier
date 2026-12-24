@@ -58,6 +58,7 @@ TEST(Diamond, TimeoutNamesProductsOnlyInTheEqualityQuestion) {
   for (unsigned stage : {1, 2, 3}) {
     Fixture f;
     (**f.facts["i"].c).openProducts = {"the product at line 9"};
+    f.facts["r"].file = "reference.cpp";
     (**f.facts["r"].c).openProducts = {"the product at line 4"};
     f.prover.timeout = stage;
     auto& v = f.run();
@@ -66,7 +67,7 @@ TEST(Diamond, TimeoutNamesProductsOnlyInTheEqualityQuestion) {
     const bool named = v.reason.find("multiply two values that the inputs choose") != std::string::npos;
     EXPECT_EQ(named, stage == 3) << v.reason;
     if (stage == 3) {
-      EXPECT_NE(v.reason.find("the product at line 9 and the product at line 4 multiply"), std::string::npos)
+      EXPECT_NE(v.reason.find("the product at line 9 and the product at reference.cpp:4 (in r) multiply"), std::string::npos)
           << v.reason;
       EXPECT_EQ(v.diamond->domain, "covered");
     }

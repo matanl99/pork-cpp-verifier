@@ -234,8 +234,10 @@ void diamond(const FactsMap& facts, Evidence& verdicts, IProver& prover, unsigne
         std::vector<std::string> products;
         for (const std::string& part : {id, v.diamond->binding.reference})
           if (auto f = facts.find(part); f != facts.end() && f->second.c && f->second.c->has_value())
-            for (const std::string& p : f->second.c->value().openProducts)
-              if (std::ranges::find(products, p) == products.end()) products.push_back(p);
+            for (const std::string& p : f->second.c->value().openProducts) {
+              auto named = hintLocation(p, facts.at(id), f->second);
+              if (std::ranges::find(products, named) == products.end()) products.push_back(std::move(named));
+            }
         if (!products.empty()) {
           std::string named = products[0];
           if (products.size() == 2) named += " and " + products[1];
