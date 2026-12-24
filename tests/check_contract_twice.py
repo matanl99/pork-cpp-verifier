@@ -22,6 +22,8 @@
   - with Eva, a definition that only Frama-C's reading has (#ifdef
     __FRAMAC__) stops --silver too (Frama-C takes the first of two
     definitions); without Eva it changes nothing,
+  - a contract file that cbmc does not read stops --silver when cbmc
+    proves, and is named in a warning when another prover does,
   - a static helper of the same name in two files is no clash, and neither
     is a contract for a function that no other file defines.
 """
@@ -135,6 +137,20 @@ def main():
             off = run(pork, work, "framac.c")
             check(off.returncode == 0 and "has a contract in both" not in off.stderr,
                   f"ifdef __FRAMAC__ without Eva: {off.stdout}{off.stderr}")
+
+        if shutil.which("cbmc"):
+            (work / "unread.c").write_text("#ifdef __CPROVER__\n#error not for cbmc\n#endif\n" + OWN)
+            unread = run(pork, work, "unread.c")
+            check(unread.returncode != 0 and "--contracts: cbmc cannot read " in unread.stderr and
+                  "half:" not in unread.stdout, f"a file cbmc does not read: {unread.stdout}{unread.stderr}")
+            if shutil.which("esbmc"):
+                other = subprocess.run([pork, "--silver", "--no-silver-cache", "--silver-eva=false",
+                                        "--silver-prover=esbmc", "--color=never", "--no-std-trust", "--trust",
+                                        str(work / "t.trust"), "--contracts", str(work / "unread.c"),
+                                        str(work / "a.cpp"), "--", "-std=c++23"],
+                                       capture_output=True, text=True, timeout=300)
+                check("pork: silver: cbmc cannot read " in other.stderr and "half:" in other.stdout,
+                      f"a file cbmc does not read, with esbmc: {other.stdout}{other.stderr}")
 
         # A receipt's contract for lib::half, and a file that defines it too.
         (work / "lib.hpp").write_text("namespace lib { int half(int x); }\n")

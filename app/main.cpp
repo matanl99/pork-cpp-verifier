@@ -1517,7 +1517,20 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
     std::map<std::string, std::size_t> definedIn;
     for (std::size_t k = 0; k < contracts.size(); ++k) {
       std::set<std::string> names = pork::contractDefinitions(contracts[k], {contractsDir});
-      names.merge(pork::cbmcContractDefinitions("cbmc", contracts[k], {contractsDir}));
+      // A file CBMC does not read is no file it proves with: stop when it
+      // proves, say so otherwise (the check then has clang's reading).
+      if (auto cbmcNames = pork::cbmcContractDefinitions("cbmc", contracts[k], {contractsDir}); cbmcNames) {
+        names.merge(*cbmcNames);
+      } else if (silverProver == "cbmc") {
+        llvm::errs() << fatal << "--contracts: cbmc cannot read "
+                     << (k < ownContracts ? contracts[k] : std::string("the contracts of a receipt")) << ": "
+                     << cbmcNames.error() << "\n";
+        return pork::analysisFailed;
+      } else {
+        llvm::errs() << "pork: silver: cbmc cannot read "
+                     << (k < ownContracts ? contracts[k] : std::string("the contracts of a receipt")) << " ("
+                     << cbmcNames.error() << "); the check of one contract per function reads it with clang only\n";
+      }
       for (const std::string& name : evaDefinitions(contracts[k]))
         if (!evaAdds.contains(name)) names.insert(name);
       for (const std::string& name : names) {

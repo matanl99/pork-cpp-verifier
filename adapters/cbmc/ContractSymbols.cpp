@@ -8,13 +8,14 @@
 
 namespace pork {
 
-std::set<std::string> cbmcContractDefinitions(const std::string& cbmc, const std::string& file,
-                                              const std::vector<std::string>& includeDirs) {
+std::expected<std::set<std::string>, std::string> cbmcContractDefinitions(const std::string& cbmc,
+                                                                          const std::string& file,
+                                                                          const std::vector<std::string>& includeDirs) {
   std::set<std::string> names;
   auto program = llvm::sys::findProgramByName(cbmc);
   if (!program) return names;
   process::TempFile output;
-  if (!process::makeTemp(output, "json")) return names;
+  if (!process::makeTemp(output, "json")) return std::unexpected("cannot make a temporary file");
   std::vector<llvm::StringRef> args{*program, file};
   for (const auto& d : includeDirs) {
     args.push_back("-I");
@@ -24,16 +25,17 @@ std::set<std::string> cbmcContractDefinitions(const std::string& cbmc, const std
   args.push_back("--json-ui");
   std::optional<llvm::StringRef> redirects[] = {std::nullopt, llvm::StringRef(output.path), std::nullopt};
   auto run = process::run("cbmc", *program, args, redirects, {60, 4096, ""});
-  if (!run || *run != 0) return names;
+  if (!run) return std::unexpected(run.error().message);
+  if (*run != 0) return std::unexpected("cbmc ended with exit " + std::to_string(*run));
   auto buf = llvm::MemoryBuffer::getFile(output.path);
-  if (!buf) return names;
+  if (!buf) return std::unexpected("cannot read cbmc's output");
   auto parsed = llvm::json::parse((*buf)->getBuffer());
   if (!parsed) {
     llvm::consumeError(parsed.takeError());
-    return names;
+    return std::unexpected("cannot parse cbmc's output");
   }
   const auto* messages = parsed->getAsArray();
-  if (messages == nullptr) return names;
+  if (messages == nullptr) return std::unexpected("cannot parse cbmc's output");
   for (const auto& message : *messages) {
     const auto* object = message.getAsObject();
     const auto* table = object ? object->getObject("symbolTable") : nullptr;
