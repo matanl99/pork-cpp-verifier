@@ -99,3 +99,27 @@ public:
     }
   }
 };
+
+// A wrapper can lose occupancy between two individually safe calls.
+void clearThenReset(Stable& a) { a.clear(); a.reset(2); }
+void forwardReset(Stable& a) { clearThenReset(a); }
+int wrappedReset() {
+  Stable a(1);
+  try { clearThenReset(a); } catch (const std::bad_alloc&) {}
+  return a.read();
+}
+int forwardedReset() {
+  Stable a(1);
+  try { forwardReset(a); } catch (const std::bad_alloc&) {}
+  return a.read();
+}
+int inlineReset() {
+  Stable a(1);
+  try { a.clear(); a.reset(2); } catch (const std::bad_alloc&) {}
+  return a.read();
+}
+int normalReset() {
+  Stable a(1);
+  clearThenReset(a);
+  return a.read();
+}

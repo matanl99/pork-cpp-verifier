@@ -40,8 +40,8 @@ expect(flow, "sameViaRef", "not-stone")
 edges = run("1", source="exception_edges.cpp")
 expect(edges, "after_failed_renew through_a_call f3 Peer::replace", "not-stone",
        "exceptional exit changes owner occupancy")
-expect(edges, "safe_reset transferred", "stone")
-expect(edges, "after_clear after_transfer", "not-stone: loans", "may be empty")
+expect(edges, "safe_reset transferred normalReset", "stone")
+expect(edges, "after_clear after_transfer wrappedReset forwardedReset inlineReset", "not-stone: loans", "may be empty")
 
 expect(run("0", source="handoff.cpp"), "acquire replace", "not-stone")
 handoff = run("1", source="handoff.cpp")
