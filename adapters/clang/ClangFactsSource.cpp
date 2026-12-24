@@ -9,6 +9,8 @@
 #include "LocalOwner.hpp"
 #include "StdFunction.hpp"
 #include "ClangFactsSource.hpp"
+#include <llvm/Support/SHA256.h>
+#include <llvm/ADT/StringExtras.h>
 #include "FunctionPointer.hpp"
 #include "Lookup.hpp"
 #include "CompositionRoot.hpp"
@@ -2029,6 +2031,20 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
     names.crtpBreaks.insert(n.crtpBreaks.begin(), n.crtpBreaks.end());
     names.requiredByDeclaration.insert(n.requiredByDeclaration.begin(), n.requiredByDeclaration.end());
     names.trustedByDeclaration.insert(n.trustedByDeclaration.begin(), n.trustedByDeclaration.end());
+  }
+  if (translate_ && std::ranges::any_of(facts, [](const auto& entry) { return entry.second.replacement.has_value(); })) {
+    std::vector<std::string> models;
+    for (const auto& file : files_) {
+      llvm::SHA256 hash;
+      for (const auto& command : db_.getCompileCommands(file))
+        for (const auto& flag : command.CommandLine) {
+          hash.update(std::to_string(flag.size()) + ":");
+          hash.update(flag);
+        }
+      models.push_back(llvm::toHex(hash.final()));
+    }
+    for (auto& [id, f] : facts)
+      if (f.c && *f.c && firstFile.contains(id)) (**f.c).comparison.model = models.at(firstFile.at(id));
   }
   // STN-45: a declaration in one unit marks the definition in another.
   for (const std::string& usr : names.requiredByDeclaration)

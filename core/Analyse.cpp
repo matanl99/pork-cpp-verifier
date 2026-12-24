@@ -81,7 +81,19 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
 
   using Choice = std::function<bool(const FunctionFacts&)>;
   if (prover != nullptr) {
-    auto probes = silver(*facts, verdict, *prover, jobs, inScope, chosenNames.empty() ? Choice{} : Choice(chosen),
+    std::set<std::string> required;
+    auto require = [&](this auto&& self, const std::string& id) -> void {
+      if (!required.insert(id).second || !facts->contains(id)) return;
+      const auto& f = facts->at(id);
+      if (f.replacement) self(f.replacement->reference);
+      for (const auto& [target, callee] : f.callees) self(target);
+    };
+    if (std::ranges::any_of(*facts, [](const auto& item) { return item.second.replacement.has_value(); }))
+      for (const auto& [id, f] : *facts)
+        if (inScope(f) && (chosenNames.empty() || chosen(f))) require(id);
+    auto wanted = [&](const FunctionFacts& f) { return inScope(f) || required.contains(f.usr); };
+    auto selected = [&](const FunctionFacts& f) { return chosen(f) || required.contains(f.usr); };
+    auto probes = silver(*facts, verdict, *prover, jobs, wanted, chosenNames.empty() ? Choice{} : Choice(selected),
                          [&](std::size_t done, std::size_t total) {
                            report.progress("Silver proofs done (a function can need several)", done, total);
                          }, trust.receipts ? trust.receipts->contractCharUnsigned() : std::map<std::string, bool>{});

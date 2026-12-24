@@ -96,6 +96,13 @@ std::expected<Query, std::string> prepare(const FactsMap& facts, const Evidence&
   const auto& r = **facts.at(d.binding.reference).c;
   const auto& a = i.comparison;
   if (a.observations.empty()) return std::unexpected("no observable output");
+  // Encode identities as numbers so paths cannot introduce C tokens.
+  for (const auto& id : {f.usr, d.binding.reference}) {
+    *program += "// binding";
+    for (unsigned char ch : id) *program += " " + std::to_string(ch);
+    *program += "\n";
+  }
+  for (const auto* body : pair->bodies) *program += "// model " + body->comparison.model + "\n";
   auto setup = *program + a.predicate + r.comparison.predicate + "void pork_harness(void) {\n" + a.inputs +
                "__CPROVER_assume(" + r.name + "__domain(" + a.copiedArguments + "));\n";
   auto covered = i.name + "__domain(" + a.arguments + ")";
