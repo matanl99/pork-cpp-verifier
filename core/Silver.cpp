@@ -1,4 +1,5 @@
 #include "Silver.hpp"
+#include "Diamond.hpp"
 
 #include "Assumptions.hpp"
 #include "Reasons.hpp"
@@ -291,6 +292,33 @@ std::vector<std::string> openRoundsOf(const std::vector<const CFunction*>& parts
 
 }  // namespace
 
+static void declarations(const Bodies& parts, std::string& program, std::set<std::string>& declared) {
+  for (const auto* c : parts)
+    for (const auto& [key, text] : c->decls)
+      if (declared.insert(key).second) program += text;
+}
+
+static void prototypes(const Bodies& parts, std::string& program) {
+  for (const auto* c : parts) program += c->prototype;
+}
+
+std::expected<std::string, std::string> comparisonProgram(const Bodies& parts) {
+  std::map<std::string, std::string> types;
+  std::set<std::string> names, declared;
+  for (const auto* c : parts) {
+    if (charUnsigned(*c) != charUnsigned(*parts.front())) return std::unexpected("plain char mismatch");
+    if (!names.insert(c->name).second) return std::unexpected("ambiguous translated function name");
+    for (const auto& [key, text] : c->decls)
+      if (!types.emplace(key, text).second && types.at(key) != text)
+        return std::unexpected("incompatible declarations for " + key);
+  }
+  std::string program = "#define PORK_DIAMOND_QUERY 1\n";
+  declarations(parts, program, declared);
+  prototypes(parts, program);
+  for (const auto* c : parts) program += c->definition;
+  return program;
+}
+
 std::vector<ContractProbe> silver(
     const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IProver& prover,
     unsigned jobs, const std::function<bool(const FunctionFacts&)>& wanted,
@@ -440,11 +468,8 @@ std::vector<ContractProbe> silver(
     std::string program = parts.front()->searchLoops ? "#define " + rootMacro(parts.front()->name) + " 1\n" : "";
     std::set<std::string> declared;
     std::map<std::string, std::string> contracts;
-    for (const CFunction* c : parts) {
-      for (const auto& [key, text] : c->decls)
-        if (declared.insert(key).second) program += text;
-      contracts.insert(c->contracts.begin(), c->contracts.end());
-    }
+    declarations(parts, program, declared);
+    for (const auto* c : parts) contracts.insert(c->contracts.begin(), c->contracts.end());
     v.contractUsrs.clear();
     for (const CFunction* c : parts)
       for (const auto& [cName, usr] : c->contractUsrs) {
@@ -478,7 +503,7 @@ std::vector<ContractProbe> silver(
       for (const auto& [name, contract] : c->externals)
         if (!contract.empty() && !defined.contains(name) && declared.insert("#define " + name).second)
           program += "#define " + name + " " + contract + "\n";
-    for (const CFunction* c : parts) program += c->prototype;
+    prototypes(parts, program);
     // Reuse Silver's declarations. The probe never executes the root.
     // Include only helpers reached by its contract. A modular stub can
     // invent a result, so it cannot supply an existential witness.

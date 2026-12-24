@@ -791,6 +791,30 @@ std::expected<CFunction, std::string> Translator::run() {
                traceInputs + "  " + out_.name + "__entry(" + args + ");\n}\n";
   if (!lambdaProbes_.empty()) out_.lambdaEntry = "void pork_harness(void)\n{\n" + lambdaProbes_ + "}\n";
   buildOracle(harness, harnessArgs, ret);
+  auto& pair = out_.comparison;
+  pair.signature = fd_.getType().getCanonicalType().getAsString();
+  pair.result = ret;
+  pair.arguments = args;
+  pair.copiedArguments = renamedForB(args);
+  if (!out_.oracle || isa<CXXMethodDecl>(&fd_) || fd_.isVariadic() || !fd_.getReturnType()->isIntegerType())
+    pair.unsupported = "unsupported replacement signature";
+  for (const auto* p : fd_.parameters())
+    if (!p->getType()->isIntegerType()) pair.unsupported = "unsupported replacement parameter";
+  if (out_.definition.contains("__CPROVER_assume(") || out_.definition.contains("PORK_ASSUMED(") ||
+      out_.unrolled || out_.searchLoops)
+    pair.unsupported = "normal return requires an assumption-free body";
+  if (pair.unsupported.empty()) {
+    pair.alternative = true;
+    pair.predicate = "_Bool " + out_.name + "__domain(" + params + ") {\n";
+    for (const auto& c : pre) pair.predicate += c.line + "if (!(" + c.text + ")) return 0;\n";
+    pair.predicate += "return 1;\n}\n";
+    pair.inputs = out_.oracle->setup;
+    for (const auto& leaf : out_.oracle->leaves) {
+      if (!leaf.path.starts_with("return"))
+        pair.inputs += "__CPROVER_assume(" + leaf.assume + ");\n";
+      if (leaf.output) pair.observations += " && " + leaf.assume;
+    }
+  }
   // Words that are keywords in C but names in C++ (`int restrict`): in
   // every program, before any translated text, so that the C keeps them
   // as names. The C++ name stays what C++ says; the C one gets `_pork`.
