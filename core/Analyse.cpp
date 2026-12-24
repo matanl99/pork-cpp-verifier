@@ -92,10 +92,8 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
     const bool replacements = std::ranges::any_of(*facts, [](const auto& item) { return item.second.replacement.has_value(); });
     // Diamond must invalidate an unsuccessful replacement and its callers as
     // a unit. Independent per-root verdicts cannot perform that final step.
-    if (portfolio && replacements) {
-      report.error("--silver-racers cannot check PORK_EQUIVALENT yet. Use ordinary --silver");
-      return analysisFailed;
-    }
+    if (portfolio && replacements)
+      report.notice("PORK_EQUIVALENT requires a joint proof. Using the first configured solver for this analysis");
     if (replacements)
       for (const auto& [id, f] : *facts)
         if (inScope(f) && (chosenNames.empty() || chosen(f))) require(id);
@@ -103,7 +101,7 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
     auto selected = [&](const FunctionFacts& f) { return chosen(f) || required.contains(f.usr); };
     const auto chars = trust.receipts ? trust.receipts->contractCharUnsigned() : std::map<std::string, bool>{};
     const Choice targets = chosenNames.empty() ? Choice{} : Choice(selected);
-    if (portfolio) {
+    if (portfolio && !replacements) {
       portfolio(*facts, verdict, wanted, targets, chars);
     } else {
       auto probes = silver(*facts, verdict, *prover, jobs, wanted, targets,

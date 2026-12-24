@@ -86,6 +86,30 @@ class Participant final : public IProver {
   Checks& common_;
 };
 
+// Rebuild unselected verdicts from validated queries only. Even retries
+// inside Silver cannot start a solver through this adapter.
+class CacheOnly final : public IProver {
+ public:
+  CacheOnly(IProver& solver, IProver& shared) : solver_(solver), shared_(shared) {}
+  std::optional<ProofResult> saved(const std::string& p) override {
+    auto answer = solver_.saved(p);
+    if (answer && *answer) return answer;
+    if (auto shared = shared_.saved(p)) return shared;
+    return answer;  // A saved timeout can lead to a cached restricted proof.
+  }
+  ProofResult prove(const std::string& p) override {
+    if (auto answer = saved(p)) return *answer;
+    ProverError missing{"not proved in this run"};
+    missing.notRun = true;
+    return std::unexpected(missing);
+  }
+  std::string configuration() const override { return {}; }
+
+ private:
+  IProver& solver_;
+  IProver& shared_;
+};
+
 struct Engine {
   CbmcProver cbmc;
   CachingProver cache;
@@ -104,6 +128,14 @@ struct Answer {
   std::string solver;
   unsigned growth;
   bool usedSolver = false, fallback = false;
+
+  Verdicts dependencies{};
+
+  bool hasFinding() const {
+    return finding(verdict) || std::ranges::any_of(dependencies, [](const auto& entry) {
+      return finding(entry.second);
+    });
+  }
 
   std::string source() const {
     if (fallback) return "fallback";
@@ -172,19 +204,55 @@ struct Race {
   const FactsMap& wide;
   const Verdicts& base;
   const std::map<std::string, bool>& chars;
-  std::map<std::pair<std::string, unsigned>, std::unique_ptr<Engine>> engines;
+  struct Key {
+    std::string solver;
+    unsigned growth, timeout;
+    auto operator<=>(const Key&) const = default;
+  };
+  std::map<Key, std::unique_ptr<Engine>> engines;
 
-  Engine& engine(const std::string& solver, unsigned growth) {
-    auto& e = engines[{solver, growth}];
+  Engine& engine(const std::string& solver, unsigned growth, bool bounded = false) {
+    unsigned timeout = options.cbmc.timeoutSeconds;
+    // Leave time in round two for a domain witness and a restricted proof.
+    // The full query still runs first and any finding still wins.
+    if (bounded) timeout = std::min(timeout, std::max(1u, options.retrySeconds / 2));
+    auto& e = engines[{solver, growth, timeout}];
     if (!e) {
       auto cbmc = options.cbmc;
       cbmc.rounds = std::max(cbmc.unwind, options.bound + growth) + 1;
       cbmc.solver = solver;
+      cbmc.timeoutSeconds = timeout;
       e = std::make_unique<Engine>(std::move(cbmc), options.cache);
       // Resolve versions before starting the shared clock.
       (void)e->cache.configuration();
     }
     return *e;
+  }
+
+  // Replay a batch per solver and model, never a mix of solver results
+  // from different growth settings. A winner file alone proves nothing.
+  void restore(Verdicts& out, const SilverSelection& wanted, const SilverSelection& selected) {
+    if (!selected || options.cache.proveAgain) return;
+    auto missing = [&](const FunctionFacts& f) {
+      const auto& v = out.at(f.usr);
+      return wanted(f) && !selected(f) && v.kind == Verdict::Kind::stone && !finding(v)
+             && !f.isConsteval && f.contractFor.empty();
+    };
+    for (unsigned growth : {options.growth, options.retryGrowth}) {
+      for (const auto& solver : options.solvers) {
+        if (std::ranges::none_of(facts, [&](const auto& entry) { return missing(entry.second); })) return;
+        CacheOnly cache(engine(solver, growth).cache, prechecks);
+        const auto& model = growth == options.growth ? facts : wide;
+        auto replay = base;
+        silver(model, replay, cache, 1, missing, missing, {}, chars);
+        for (const auto& [id, f] : model) {
+          auto& v = replay.at(id);
+          if (missing(f) && (v.kind == Verdict::Kind::silver || finding(v)))
+            out.at(id) = std::move(v);
+        }
+      }
+      if (options.growth == options.retryGrowth) break;
+    }
   }
 
   Answer round(const FunctionFacts& f, unsigned stage, const std::vector<std::string>& solvers,
@@ -196,7 +264,9 @@ struct Race {
       const bool reversed = hint && hint->solver == solver && hint->growth == options.retryGrowth;
       unsigned growth = (stage == 1) != reversed ? options.growth : options.retryGrowth;
       answers.push_back({base.at(f.usr), solver, growth});
-      participants.push_back(&engine(solver, growth));
+      const auto& root = growth == options.growth ? f : wide.at(f.usr);
+      const bool bounded = stage == 2 && root.c && *root.c && !(*root.c)->proofDomain.empty();
+      participants.push_back(&engine(solver, growth, bounded));
       std::cerr << "pork: silver: " << f.name << " stage=" << stage << " cbmc:" << solver
                 << " growth=" << growth << " budget=" << seconds << "s\n";
     }
@@ -218,12 +288,15 @@ struct Race {
         Participant participant(participants[i]->cache, common);
         auto root = [&](const FunctionFacts& candidate) { return candidate.usr == f.usr; };
         // One worker keeps the process cancellation scope for all subqueries.
-        silver(model, verdicts, participant, 1, root, root, {}, chars, 0, /*safetyFirst=*/true);
+        std::set<std::string> attempted;
+        silver(model, verdicts, participant, 1, root, root, {}, chars, 0, /*safetyFirst=*/true, &attempted);
+        for (const auto& id : attempted)
+          if (id != f.usr) a.dependencies.emplace(id, std::move(verdicts.at(id)));
         a.verdict = std::move(verdicts.at(f.usr));
         a.usedSolver = participant.usedSolver;
         a.fallback = participant.fallback;
         std::lock_guard lock(mutex);
-        if (!first && (finding(a.verdict) || a.verdict.kind == Verdict::Kind::silver)) {
+        if (!first && (a.hasFinding() || a.verdict.kind == Verdict::Kind::silver)) {
           first = &a;
           stop = true;
         }
@@ -254,7 +327,7 @@ struct Race {
     if (error) std::rethrow_exception(error);
     // Never hide a concrete finding already reported by another participant.
     for (auto& a : answers)
-      if (finding(a.verdict)) return std::move(a);
+      if (a.hasFinding()) return std::move(a);
     if (first) return std::move(*first);
     auto& result = answers.front();
     if (expired) {
@@ -266,16 +339,18 @@ struct Race {
 };
 }  // namespace
 
-SilverPortfolio silverRace(RaceOptions options, IProver& prechecks) {
-  return [opts = std::move(options), &prechecks](const FactsMap& facts, Verdicts& verdicts,
+SilverPortfolio silverRace(RaceOptions options, IProver& prechecks, PendingProof& gate) {
+  return [opts = std::move(options), &prechecks, &gate](const FactsMap& facts, Verdicts& verdicts,
                                                  const SilverSelection& wanted, const SilverSelection& selected,
                                                  const std::map<std::string, bool>& chars) {
+    gate.racing = true;
     (void)prechecks.configuration();
     auto wide = facts;
     for (auto& [id, f] : wide)
       if (f.retryC) f.c = *f.retryC;
     const auto base = verdicts;
     Race race{opts, prechecks, facts, wide, base, chars, {}};
+    Verdicts dependencies;
     for (const auto& [id, f] : facts) {
       if (!wanted(f) || base.at(id).kind != Verdict::Kind::stone || f.isConsteval || !f.contractFor.empty()) continue;
       if (selected && !selected(f)) {
@@ -294,7 +369,7 @@ SilverPortfolio silverRace(RaceOptions options, IProver& prechecks) {
                   << " growth=" << hint->growth << "\n";
       }
       auto a = race.round(f, 1, solvers, budget, hint);
-      if (a.verdict.kind != Verdict::Kind::silver && !finding(a.verdict)) {
+      if (a.verdict.kind != Verdict::Kind::silver && !a.hasFinding()) {
         bool exhausted;
         {
           ProofBudget::Scope scope(budget);
@@ -306,17 +381,30 @@ SilverPortfolio silverRace(RaceOptions options, IProver& prechecks) {
         }
         if (!exhausted) a = race.round(f, 2, solvers, budget, hint);
       }
-      if (a.verdict.kind == Verdict::Kind::silver || finding(a.verdict))
+      if (a.verdict.kind == Verdict::Kind::silver || a.hasFinding())
         std::cerr << "pork: silver: " << f.name << " winner=" << a.source()
                   << " growth=" << a.growth << "\n";
       if (a.verdict.kind == Verdict::Kind::silver && a.usedSolver && !a.fallback && !winner.save(a))
         std::cerr << "pork: silver: could not save solver preference for " << f.name << "\n";
+      // Collect separately so source order and cache policy cannot erase
+      // an actual contract result when the callee was not selected itself.
+      if (selected) {
+        for (auto& [usr, v] : a.dependencies) {
+          if (selected(facts.at(usr))) continue;
+          auto it = dependencies.find(usr);
+          if (it == dependencies.end() || finding(v) ||
+              (!finding(it->second) && v.kind == Verdict::Kind::silver))
+            dependencies.insert_or_assign(usr, std::move(v));
+        }
+      }
       verdicts.at(id) = std::move(a.verdict);
     }
+    for (auto& [usr, v] : dependencies) verdicts.at(usr) = std::move(v);
+    race.restore(verdicts, wanted, selected);
     for (const auto& [key, e] : race.engines) {
       auto total = e->cache.hits() + e->cache.misses();
       if (total)
-        std::cerr << "pork: silver: cbmc:" << key.first << " growth=" << key.second << " "
+        std::cerr << "pork: silver: cbmc:" << key.solver << " growth=" << key.growth << " "
                   << e->cache.hits() << " of " << total << " from cache\n";
     }
   };

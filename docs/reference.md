@@ -804,7 +804,13 @@ The first round has a shared three-second deadline
 The first complete Silver verdict or finding stops competing processes.
 A model limit or missing answer allows a second round with
 `--silver-retry-growth` (80) and a 30-second deadline. Explicit
-`--silver-timeout` or `--silver-effort` sets the second deadline.
+`--silver-timeout` or `--silver-effort` sets the second deadline unless
+you set `--silver-retry-timeout` separately. For a root with
+`PORK_PROVED_FOR`, each solver attempt in round two gets at most half
+that round (rounded down to whole seconds, minimum one). This leaves
+room for a witness and a restricted proof after an inconclusive full
+attempt. Earlier checks also consume time, so a retry may still run out
+of time. An actual finding ends the race even outside the declared range.
 Both deadlines must be positive. The active `--silver-budget` spans both
 rounds. Additional working space leaves the input bound unchanged.
 Identical prechecks including Hunt, Eva and random reachability are
@@ -821,9 +827,14 @@ fallback leaves the preference unchanged. `--no-silver-cache` bypasses
 both preference and proof reads and still allows writes.
 
 This mode currently targets ordinary Silver with Eva first or disabled.
-Gold, Diamond, `PORK_EQUIVALENT`, conflict limits, receipt output, the flow oracle and
-`--keep-c` require the regular mode. Unselected functions are skipped,
-including their saved verdicts, unless needed for a selected proof.
+Gold, Diamond, conflict limits, receipt output, the flow oracle and
+`--keep-c` require the regular mode. When a translation contains
+`PORK_EQUIVALENT`, Pork announces a joint analysis with the first
+configured solver so that a failed equivalence also invalidates callers.
+With `--silver-function`, unselected functions can recover verdicts from
+cached queries for a single model and participant. Only selected functions
+and their required dependencies start new proofs. Step contracts imported
+from other translation units use the matching growth for each model.
 
 ### Combined Silver preset
 

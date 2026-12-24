@@ -380,7 +380,7 @@ std::vector<ContractProbe> silver(
     unsigned jobs, const std::function<bool(const FunctionFacts&)>& wanted,
     const std::function<bool(const FunctionFacts&)>& chosen,
     const std::function<void(std::size_t, std::size_t)>& progress,
-    const std::map<std::string, bool>& receiptCharUnsigned, unsigned budgetSeconds, bool safetyFirst) {
+    const std::map<std::string, bool>& receiptCharUnsigned, unsigned budgetSeconds, bool safetyFirst, std::set<std::string>* attempted) {
   struct Lsp {
     std::size_t proof;
     std::string method;  // gränssnittsmetoden vars kontrakt bevisas
@@ -702,6 +702,7 @@ std::vector<ContractProbe> silver(
     run.assign(programs.size(), false);
     for (const Job& job : work) {
       if (!prove.contains(job.root)) continue;
+      if (attempted) attempted->insert(job.root->usr);
       run[job.proof] = true;
       if (job.selfTest) run[*job.selfTest] = true;
       if (job.reachTest) run[*job.reachTest] = true;

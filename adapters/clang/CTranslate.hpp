@@ -59,6 +59,7 @@ struct TranslateOptions {
   bool smallWitness = false;
   bool stringInduction = false;
   unsigned retryGrowth = 0;
+  const std::map<std::string, StepContract>* retrySteps = nullptr;
 };
 
 // nonNullParams: pekarparametrar (index) som funktionen kräver inte är null

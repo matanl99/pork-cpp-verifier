@@ -254,6 +254,12 @@ Changes since 0.15.0.
   later run of the same function starts with that choice. The
   preference only orders the attempts and never replaces a proof: the
   proof cache validates programs, versions and options as before.
+- **The race coordinates dependencies.** A program with a
+  `PORK_EQUIVALENT` replacement is analysed jointly with the first
+  solver, each model gets its own imported step contracts, and saved
+  answers of functions that were not selected are read per model and
+  participant without starting a solver. A function with
+  `PORK_PROVED_FOR` keeps time in the second round for the bounded proof.
 
 ### Receipts for libraries
 

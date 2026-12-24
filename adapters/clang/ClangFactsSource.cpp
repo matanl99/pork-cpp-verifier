@@ -1359,7 +1359,7 @@ class Visitor : public DynamicRecursiveASTVisitor {
           auto retry = *translate_;
           retry.vectorGrowth = retry.retryGrowth;
           // Cross-unit step summaries were translated for the first capacity.
-          retry.steps = nullptr;
+          retry.steps = translate_->retrySteps;
           f.retryC = std::make_shared<const std::expected<CFunction, std::string>>(translateToC(*fd, retry, params));
         }
       }
@@ -1881,17 +1881,22 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
   // what the step's contract says (its body is only there). Each unit gave
   // the contracts of its steps; a unit that wants one of them is translated
   // again with them. Only such units: most programs have none.
-  std::map<std::string, StepContract> steps;
+  std::map<std::string, StepContract> steps, retrySteps;
   if (translate_) {
     for (const FactsMap& m : perFile)
-      for (const auto& [usr, f] : m)
+      for (const auto& [usr, f] : m) {
         if (f.c && *f.c && (*f.c)->step) steps.try_emplace(usr, *(*f.c)->step);
+        if (f.retryC && *f.retryC && (*f.retryC)->step) retrySteps.try_emplace(usr, *(*f.retryC)->step);
+      }
     std::vector<std::size_t> again;
     for (std::size_t i = 0; i < perFile.size(); ++i) {
       bool wants = false;
-      for (const auto& [usr, f] : perFile[i])
+      for (const auto& [usr, f] : perFile[i]) {
         if (f.c && *f.c)
           for (const std::string& s : (*f.c)->stepsWanted) wants = wants || steps.contains(s);
+        if (f.retryC && *f.retryC)
+          for (const std::string& s : (*f.retryC)->stepsWanted) wants = wants || retrySteps.contains(s);
+      }
       if (wants) again.push_back(i);
     }
     for (std::size_t i : again) {
@@ -1899,7 +1904,7 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
       strayPerFile[i].clear();
       hiddenPerFile[i].clear();
       namesPerFile[i] = UnitNotes{};
-      if (!runOne(files_[i], perFile[i], strayPerFile[i], hiddenPerFile[i], namesPerFile[i], &steps))
+      if (!runOne(files_[i], perFile[i], strayPerFile[i], hiddenPerFile[i], namesPerFile[i], &steps, nullptr, false, &retrySteps))
         return std::unexpected("compilation failed, no classification produced");
     }
   }
@@ -1971,7 +1976,7 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
           hiddenPerFile[i].clear();
           namesPerFile[i] = UnitNotes{};
           failed[i] = runOne(files_[i], perFile[i], strayPerFile[i], hiddenPerFile[i], namesPerFile[i],
-                             translate_ ? &steps : nullptr, &given[i], true)
+                             translate_ ? &steps : nullptr, &given[i], true, &retrySteps)
                           ? 0
                           : 1;
         }
@@ -2211,11 +2216,15 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
 bool ClangFactsSource::runOne(const std::string& file, FactsMap& facts, std::vector<StrayRequirement>& stray,
                               std::vector<std::string>& hidden, UnitNotes& names,
                               const std::map<std::string, StepContract>* steps,
-                              const std::map<std::string, std::string>* loanImports, bool quiet) const {
+                              const std::map<std::string, std::string>* loanImports, bool quiet,
+                              const std::map<std::string, StepContract>* retrySteps) const {
   names.forDelivery = forDelivery;
   names.multipleUnits = files_.size() > 1;
   std::optional<TranslateOptions> translate = translate_;
-  if (translate) translate->steps = steps;
+  if (translate) {
+    translate->steps = steps;
+    translate->retrySteps = retrySteps;
+  }
   std::optional<LoanOptions> withImports;
   std::map<std::string, std::string> merged;  // STN-228: the receipts' summaries and those of other units
   if (loanImports != nullptr) {

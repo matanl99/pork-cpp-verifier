@@ -131,6 +131,9 @@ llvm::cl::list<std::string> racers(
     llvm::cl::cat(category));
 llvm::cl::opt<unsigned> firstSeconds("silver-first-timeout", llvm::cl::init(3),
     llvm::cl::desc("First portfolio round in seconds (default 3)"), llvm::cl::cat(category));
+llvm::cl::opt<unsigned> retrySeconds("silver-retry-timeout", llvm::cl::init(30),
+    llvm::cl::desc("Second portfolio round in seconds (default 30, explicit effort or timeout takes precedence unless set)"),
+    llvm::cl::cat(category));
 llvm::cl::opt<unsigned> retryGrowth("silver-retry-growth", llvm::cl::init(80),
     llvm::cl::desc("Second portfolio vector growth (default 80)"), llvm::cl::cat(category));
 llvm::cl::opt<bool> silverAuto(
@@ -748,7 +751,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
   if (racing) {
     if (!silverOpt || goldOpt || silverProver != "cbmc" || silverSolver.getNumOccurrences() || silverConflicts ||
         !keepC.empty() || silverEvaOrder != "first" || oracleMode() != pork::OracleMode::off || !receiptOut.empty() ||
-        !firstSeconds || (proverTimeout.getNumOccurrences() && !proverTimeout) ||
+        !firstSeconds || !retrySeconds || (proverTimeout.getNumOccurrences() && !proverTimeout) ||
         retryGrowth < vectorGrowth || retryGrowth >= std::numeric_limits<unsigned>::max() - vectorBound ||
         (silverJobs && silverJobs < racers.size())) {
       llvm::errs() << fatal << "--silver-racers needs plain Silver with CBMC, Eva first, positive budgets, "
@@ -764,8 +767,8 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
         return pork::analysisFailed;
       }
     }
-  } else if (firstSeconds.getNumOccurrences() || retryGrowth.getNumOccurrences()) {
-    llvm::errs() << fatal << "--silver-first-timeout and --silver-retry-growth need --silver-racers\n";
+  } else if (firstSeconds.getNumOccurrences() || retrySeconds.getNumOccurrences() || retryGrowth.getNumOccurrences()) {
+    llvm::errs() << fatal << "--silver-first-timeout, --silver-retry-timeout and --silver-retry-growth need --silver-racers\n";
     return pork::analysisFailed;
   }
   const bool useAuto = silverAuto.getNumOccurrences() ? silverAuto.getValue()
@@ -1108,7 +1111,12 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
     llvm::errs() << fatal << "unknown prover '" << silverProver << "' (cbmc or esbmc)\n";
     return pork::analysisFailed;
   }
-  if (racing) proverPtr = std::make_unique<pork::PendingProof>(std::move(proverPtr));
+  pork::PendingProof* gate = nullptr;
+  if (racing) {
+    auto pending = std::make_unique<pork::PendingProof>(std::move(proverPtr));
+    gate = pending.get();
+    proverPtr = std::move(pending);
+  }
   std::unique_ptr<pork::EvaProver> evaPtr;
   std::unique_ptr<pork::WithEvaProver> evaFirstPtr;
   if (silverEva) {
@@ -1233,14 +1241,15 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
   pork::CachingProver cached(prover, {dir, silverSlow, noSilverCache});
   pork::SilverPortfolio race;
   if (racing) {
-    race = pork::silverRace({{racers.begin(), racers.end()}, firstSeconds, proverTimeout, vectorBound,
-                             vectorGrowth, retryGrowth, silverBudget, raceOptions, {dir, silverSlow, noSilverCache}}, cached);
+    const unsigned second = retrySeconds.getNumOccurrences() ? retrySeconds.getValue() : proverTimeout.getValue();
+    race = pork::silverRace({{racers.begin(), racers.end()}, firstSeconds, second, vectorBound,
+                             vectorGrowth, retryGrowth, silverBudget, raceOptions, {dir, silverSlow, noSilverCache}}, cached, *gate);
   }
   std::string json;
   int rc = pork::analyse(source, trust, report, &cached, jobs, only, oracleMode(), flowOpt, !noWarnings,
                          silverFunctions, reasonsOut.empty() ? nullptr : &json, receiptPtr, silverBudget, race);
   evaSummary();
-  if (racing && (cached.hits() + cached.misses())) llvm::errs() << "pork: silver: shared prechecks\n";
+  if (gate && gate->racing && (cached.hits() + cached.misses())) llvm::errs() << "pork: silver: shared prechecks\n";
   if (noSilverCache) {
     if (cached.stored() > 0)
       llvm::errs() << "pork: silver: saved " << cached.stored() << " of " << cached.misses()

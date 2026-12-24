@@ -543,6 +543,9 @@ set_tests_properties(proved_for PROPERTIES LABELS silver SKIP_RETURN_CODE 77 TIM
 add_test(NAME small_witness
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_small_witness.py $<TARGET_FILE:pork>)
 set_tests_properties(small_witness PROPERTIES LABELS silver SKIP_RETURN_CODE 77 TIMEOUT 120)
+add_test(NAME silver_coordination
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_silver_coordination.py $<TARGET_FILE:pork>)
+set_tests_properties(silver_coordination PROPERTIES LABELS silver SKIP_RETURN_CODE 77 TIMEOUT 150)
 add_test(NAME silver_race COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_silver_race.py $<TARGET_FILE:pork>)
 set_tests_properties(silver_race PROPERTIES LABELS silver SKIP_RETURN_CODE 77 TIMEOUT 120)
 add_test(NAME silver_budget

@@ -83,9 +83,12 @@ exec "$REAL_CBMC" "$@"
             assert rows["by_row"]["level"] == rows["clearly_less"]["level"] == "silver"
 
     src.write_text('#include <pork/annotations.hpp>\nint ref(int x) { return x; }\n'
-                   'PORK_EQUIVALENT(ref)\nint ok(int x) { return x+1; }\n')
-    run("ok", "minisat", invalid=True)
-    src.write_text(original)
+                   'PORK_EQUIVALENT(ref)\nint wrong(int x) { return x == 0 ? 1 : x; }\n'
+                   'int caller(int x) { return wrong(x); }\n')
+    r, log = run("caller")
+    assert "depends on an unproved PORK_EQUIVALENT" in r["verdict"], r
+    assert "joint proof" in log and "stage=" not in log
+    assert not (cache / "winners").exists()
     # A safety finding does not need the slow reachability query.
     src.write_text("int ok(int x) { if (x==4) return 7; return 10 / x; }\n")
     r, log = run("ok", "minisat", delay="reach")
@@ -115,6 +118,16 @@ exec "$REAL_CBMC" "$@"
     assert "stage=1 cbmc:minisat growth=80" in log and "stage=1 cbmc:minisat-raw growth=8" in log
     assert r["level"] == "silver"
     old = entry.read_bytes()
+    # Replay the unselected wide proof without starting a worker for it.
+    def previous():
+        return next(r for r in map(json.loads, report.read_text().splitlines()) if r["name"] == "grows")
+
+    _, log = run("ok", "minisat", delay="all")
+    assert "grows stage=" not in log and previous()["level"] == "silver" and not pids.read_text()
+    src.write_text(original.replace("v.back()", "20 / int(v.size() - 10)"))
+    _, log = run("ok", "minisat", delay="all")
+    assert previous()["level"] != "silver" and not pids.read_text()
+    assert entry.read_bytes() == old
     src.write_text("#include <vector>\nint grows(std::vector<int> v) { return 1 / int(v.size()); }\n")
     r, log = run("grows", "minisat")
     assert "(error)" in r["verdict"] and "stage=2" not in log and entry.read_bytes() == old
