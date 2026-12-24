@@ -50,7 +50,7 @@ std::string inputValue(const llvm::json::Object& value) {
   return decimal.str().str();
 }
 
-std::string modelInputs(const llvm::json::Object& property) {
+std::string modelInputs(const llvm::json::Object& property, bool bits) {
   const auto* trace = property.getArray("trace");
   if (trace == nullptr) return {};
   std::string inputs;
@@ -65,6 +65,7 @@ std::string modelInputs(const llvm::json::Object& property) {
     if (value == nullptr) continue;
     std::string name = str(*step, "inputID");
     std::string data = inputValue(*value);
+    if (bits && str(*value, "name") == "float") data += " [" + str(*value, "binary") + "]";
     if (!name.empty() && !data.empty()) inputs += "    " + name + " = " + data + "\n";
   }
   return inputs;
@@ -597,7 +598,7 @@ ProofResult CbmcProver::interpret(const std::string& text, int rc, const Options
       } else if (d.contains("unwinding assertion")) {
         f.description = std::string(kLoopBoundFailure) + unwind + " iterations (raise --unwind)";
       } else if (options.counterexample) {
-        f.modelInputs = modelInputs(*prop);
+        f.modelInputs = modelInputs(*prop, f.description == "different observable results");
       }
       failures.push_back(std::move(f));
     }

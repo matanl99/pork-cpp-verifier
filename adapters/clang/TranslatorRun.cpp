@@ -3,6 +3,7 @@
 #include "Translator.hpp"
 #include "FunctionPointer.hpp"
 #include "Lookup.hpp"
+#include "FloatingMode.hpp"
 #include "MainArgs.hpp"
 
 #include <functional>
@@ -796,9 +797,15 @@ std::expected<CFunction, std::string> Translator::run() {
   pair.result = ret;
   pair.arguments = args;
   pair.copiedArguments = renamedForB(args);
-  auto plain = [](QualType t) {
+  auto binary = [&](QualType t) {
+    return (t->isSpecificBuiltinType(BuiltinType::Float) && ctx_.getTypeSize(t) == 32 &&
+            &ctx_.getFloatTypeSemantics(t) == &llvm::APFloat::IEEEsingle()) ||
+           (t->isSpecificBuiltinType(BuiltinType::Double) && ctx_.getTypeSize(t) == 64 &&
+            &ctx_.getFloatTypeSemantics(t) == &llvm::APFloat::IEEEdouble());
+  };
+  auto plain = [&](QualType t) {
     if (t.isVolatileQualified()) return false;
-    if (t->isIntegerType()) return true;
+    if (t->isIntegerType() || binary(t)) return true;
     const auto* rd = t->getAsCXXRecordDecl();
     if (!rd || !rd->hasDefinition() || !rd->isAggregate() || !rd->isTrivial() || rd->isUnion() ||
         rd->getNumBases() || rd->field_empty()) return false;
@@ -819,6 +826,25 @@ std::expected<CFunction, std::string> Translator::run() {
     if (!plain(p->getType().getNonReferenceType()) || p->getType()->isRValueReferenceType())
       pair.unsupported = "unsupported replacement parameter";
     if (p->getType()->isReferenceType()) ++places;
+  }
+  if (FloatingUse{}.function(fd_)) {
+    // Limit representation proofs to literal and transport operations.
+    // Arithmetic could select an unspecified NaN payload.
+    auto exact = [&](this auto&& self, const Stmt* s) -> bool {
+      if (!s) return true;
+      if (auto* e = dyn_cast<Expr>(s); e && e->getType()->isRealFloatingType()) {
+        if (!binary(e->getType())) return false;
+        if (auto* cast = dyn_cast<CastExpr>(e)) {
+          if (cast->getCastKind() != CK_LValueToRValue && cast->getCastKind() != CK_NoOp) return false;
+        } else if (auto* op = dyn_cast<UnaryOperator>(e)) {
+          if (op->getOpcode() != UO_Minus && op->getOpcode() != UO_Plus) return false;
+        } else if (!isa<DeclRefExpr, FloatingLiteral, ParenExpr>(e)) return false;
+      }
+      for (auto* child : s->children()) if (!self(child)) return false;
+      return true;
+    };
+    if (unsupportedFloatingMode(fd_) || ctx_.getTargetInfo().getTriple().getArch() != llvm::Triple::x86_64 ||
+        !exact(fd_.getBody())) pair.unsupported = "unsupported floating representation or operation";
   }
   if (places > 1) pair.unsupported = "possible aliasing between input objects";
   if (out_.definition.contains("__CPROVER_assume(") || out_.definition.contains("PORK_ASSUMED(") ||

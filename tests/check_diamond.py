@@ -66,3 +66,10 @@ PORK_EQUIVALENT(spec{k}) int test{k}(unsigned char x) {{
         assert rows[name]["diamond"]["status"] == "different", text
     assert "implementation this.a" in text and "reference this.b" in text, text
     assert "aliasing" in rows["move_to"]["diamond"]["detail"], text
+
+    fp = root / "tests/data/diamond/float.cpp"
+    rows, text = check(folder, {"float.cpp": fp.read_text()})
+    assert rows["copy"]["level"] == "diamond", text
+    assert rows["neg"]["diamond"]["status"] == "different" and "-0 [1" in text, text
+    assert rows["negate"]["diamond"]["status"] == "different", text
+    assert rows["plus"]["diamond"]["status"] == "unknown", text
