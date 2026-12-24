@@ -556,6 +556,15 @@ Changing the owner invalidates outstanding loans into its storage.
 At an ordinary method boundary each field is empty (null) or exclusively
 owns one live allocation. Distinct fields and a temporary owner have
 separate states. No field address or untracked pointer copy may escape.
+The pointer itself is not handed out, also not as `const T* get() const`,
+and two owners' pointers are not compared (`p == o.p`): the reason names
+the form to write instead: a const reference into the owned value or a
+copy (`... a pointer out of an owner is not followed: return a const
+reference ...`), and a presence test, since two owners' pointers are
+equal only for the same owner or two empty ones; a comparison of the
+owned values answers another question, which the reason says (`... test
+their presence for the empty case; comparing the owned values asks
+another question (equal contents, not the same owner)`).
 
   * A field begins uninitialized. Successful scalar new establishes owned.
     Assigning nullptr establishes empty. Neither operation may overwrite an

@@ -1,0 +1,4 @@
+operator new
+operator delete
+std::move
+std::exchange

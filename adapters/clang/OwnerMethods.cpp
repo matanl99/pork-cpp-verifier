@@ -4,6 +4,7 @@
 #include "PureExchange.hpp"
 
 #include <clang/Basic/SourceManager.h>
+#include <functional>
 
 namespace pork {
 namespace {
@@ -56,6 +57,32 @@ class Method {
       failure = location(field, s ? s->getBeginLoc() : method.getLocation()) +
                 method.getQualifiedNameAsString() + ": " + why;
     return false;
+  }
+
+  // The form to write instead of handing out the pointer or comparing two
+  // owners' pointers (the owner stays a value container).
+  std::string returnHint(const Stmt* s) const {
+    auto isField = [&](const Expr* x) {
+      const auto* m = dyn_cast<MemberExpr>(x->IgnoreParenImpCasts());
+      return m != nullptr && m->getMemberDecl() == &field;
+    };
+    std::function<bool(const Stmt*)> compares = [&](const Stmt* x) {
+      if (x == nullptr) return false;
+      if (const auto* b = dyn_cast<BinaryOperator>(x);
+          b != nullptr && b->isEqualityOp() && isField(b->getLHS()) && isField(b->getRHS()))
+        return true;
+      for (const Stmt* c : x->children())
+        if (compares(c)) return true;
+      return false;
+    };
+    if (compares(s))
+      return "; two owners' pointers are equal only for the same owner or two empty ones: test their presence "
+             "for the empty case; comparing the owned values asks another question (equal contents, not the same "
+             "owner)";
+    if (method.getReturnType()->isPointerType() && mentionsField(s, field))
+      return "; a pointer out of an owner is not followed: return a const reference into the owned value "
+             "(`const T& operator*() const`) or a copy instead";
+    return "";
   }
 
   OwnerSlot* slot(Path& p, const Expr* e) const {
@@ -165,7 +192,7 @@ class Method {
           !op->getLHS()->getType()->isArithmeticType() ||
           !isa<IntegerLiteral>(op->getRHS()->IgnoreParenImpCasts()) ||
           op->HasSideEffects(field.getASTContext()))
-        return fail(cond, "unsupported ownership condition");
+        return fail(cond, "unsupported ownership condition" + returnHint(cond));
     }
     if (!walk(p, test.getThen()) || !walk(other, test.getElse())) return false;
     if (!p.live) p = other;
@@ -222,7 +249,7 @@ class Method {
           const auto* u = dyn_cast<UnaryOperator>(e);
           if (!u || u->getOpcode() != UO_Deref || !isa<CXXThisExpr>(u->getSubExpr()->IgnoreParenImpCasts()) ||
               !method.getReturnType()->isReferenceType())
-            return fail(e, "untracked return from " + state(p.receiver));
+            return fail(e, "untracked return from " + state(p.receiver) + returnHint(e));
         }
       }
       p.live = false;
@@ -288,7 +315,7 @@ class Method {
     if (const auto* u = dyn_cast<UnaryOperator>(s); u && u->isIncrementDecrementOp() &&
         sibling(u->getSubExpr()) && u->getSubExpr()->getType()->isArithmeticType())
       return true;
-    return fail(s, "unsupported operation on " + state(p.receiver));
+    return fail(s, "unsupported operation on " + state(p.receiver) + returnHint(s));
   }
 
  public:
