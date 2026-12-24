@@ -1,5 +1,9 @@
 // A bounded array field and its length form one resource.
 #include "ArrayOwnerCache.hpp"
+#include "ArrayMethods.hpp"
+#include <cstdlib>
+#include <iostream>
+#include <syncstream>
 #include "PureExchange.hpp"
 
 using namespace clang;
@@ -44,7 +48,12 @@ bool accessor(const CompoundStmt* body, const CXXMethodDecl* m,
 }
 }  // namespace
 
-static const FieldDecl* checkArray(const FieldDecl& f, OwningUses* accepted) {
+bool arrayAccessor(const CXXMethodDecl& method, const FieldDecl& pointer, const FieldDecl& length) {
+  const auto* body = dyn_cast_or_null<CompoundStmt>(method.getBody());
+  return body && accessor(body, &method, pointer, length);
+}
+
+static const FieldDecl* arrayShape(const FieldDecl& f) {
   using namespace owning_detail;
   if (!f.getType()->isPointerType() || f.getAccess() != AS_private || f.isMutable() ||
       f.hasInClassInitializer() || f.getType().isVolatileQualified() ||
@@ -64,7 +73,13 @@ static const FieldDecl* checkArray(const FieldDecl& f, OwningUses* accepted) {
         length->hasInClassInitializer() || !ctx.hasSameType(length->getType(), ctx.getSizeType())) return nullptr;
     size = length;
   }
-  if (!size) return nullptr;
+  return size;
+}
+
+static const FieldDecl* fixedArray(const FieldDecl& f, const FieldDecl* size, OwningUses* accepted) {
+  using namespace owning_detail;
+  const auto* rd = cast<CXXRecordDecl>(f.getParent());
+  ASTContext& ctx = rd->getASTContext();
   bool copy = false, assign = false, init = false, cleanup = false;
   OwningUses uses;
   for (const auto* m : rd->methods()) {
@@ -147,6 +162,22 @@ static const FieldDecl* checkArray(const FieldDecl& f, OwningUses* accepted) {
   if (!copy || !assign || !init || !cleanup) return nullptr;
   if (accepted) accepted->sanctioned.insert(uses.sanctioned.begin(), uses.sanctioned.end());
   return size;
+}
+
+// Comparison is observational only. Neither Stone nor the translator may
+// consume experimental summaries before the caller checks have been reviewed.
+static const FieldDecl* checkArray(const FieldDecl& f, OwningUses* accepted) {
+  const auto* size = arrayShape(f);
+  if (!size) return nullptr;
+  const auto* fixed = fixedArray(f, size, accepted);
+  const char* mode = std::getenv("PORK_TEST_ARRAY_FLOW");
+  if (mode && std::string_view(mode) == "compare") {
+    const auto proof = proveArrayMethods(f, *size);
+    std::osyncstream(std::cerr) << "array-flow " << f.getQualifiedNameAsString()
+        << " fixed=" << (fixed ? "yes" : "no") << " proof="
+        << (proof.failure.empty() ? "yes" : "no " + proof.failure) << '\n';
+  }
+  return fixed;
 }
 
 const FieldDecl* arrayLength(const FieldDecl& f, OwningUses* accepted) {

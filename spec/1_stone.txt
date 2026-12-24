@@ -460,7 +460,29 @@ Move assignment guards against self assignment and deletes the old array
 before making those same exchanges.
 The destructor performs delete[] on the original field. An accessor
 returns data[i] through this, optionally preceded by PORK_PRE(i < n).
-Index bounds are a Silver obligation (SLV-75). The scalar form follows.
+Index bounds are a Silver obligation (SLV-75).
+
+Array method proof under review (comparison only). The comparison
+does not grant Stone, authorize a Silver translation or alter receipts.
+At every ordinary method boundary either the pointer is null and the
+length is zero, or it exclusively owns one live array of exactly that
+length. A zero-length allocation may have a non-null pointer. Only a
+method that allocates, releases or transfers storage may change the
+length. A new array records the value of its bound at allocation.
+Storing a length requires the same value at exit, possibly through a
+local constant. Moves transfer both components and clear both source
+fields. A swap transfers both components in each direction. Destruction
+must release every owned array with delete[].
+
+Intermediate writes may separate the two components within a method.
+Before any possible throw, every surviving object must have matching
+fields and its entry occupancy. A failed constructor has no surviving
+receiver. The source of a failed move still survives. Normal and
+exceptional exits are checked separately for each input occupancy and
+for distinct and identical objects. An unsupported operation or failed
+proof has no successful comparison result, even if the fixed rule accepts.
+
+The scalar form follows.
 A scalar field `T* f` or `const T* f` of a class C qualifies as an owning
 field when the following conditions hold and the method proof below
 succeeds. The remaining value type rules apply to C (STN-4).
