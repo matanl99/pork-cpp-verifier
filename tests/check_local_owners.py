@@ -74,8 +74,11 @@ check("loops.cpp", {"zero": "stone", "paths": "stone", "broken": reject + "live 
 check("local.cpp", {"cleaned_exit": "stone", "exceptional_exit": reject + "live owner"}, "--local-owners")
 check("unwind.cpp", {"released_throw": "stone", "handler_missing": reject,
                      "handler_both": reject + "live owner"}, "--local-owners")
+dtor_error = reject + "requires a nonthrowing destructor"
+check("objects.cpp", {"a7": "stone", "a7c": "stone", "aggregate": "stone",
+                      "default_throw": dtor_error, "nested_throw": dtor_error}, "--local-owners")
 check("objects.cpp", {"object_read": "stone", "object_expired": reject + "released",
-                      "unsafe_destructor": reject, "constructor_failure": "stone"}, "--local-owners")
+                      "unsafe_destructor": dtor_error, "constructor_failure": "stone"}, "--local-owners")
 check("objects.cpp", {"rejected_effect": "not-stone: calls non-stone"}, "--local-owners")
 check("factory.cpp", {"create": "stone", "use_factory": "stone", "ignore_factory": "not-stone",
                       "borrowed_delete": "not-stone", "mixed": "not-stone"}, "--local-owners")

@@ -206,16 +206,25 @@ struct Check {
     return "unsupported statement at line " + line(s);
   }
 
+  static bool safeDestructor(QualType t) {
+    const auto* record = t->getAsCXXRecordDecl();
+    if (!record || !record->hasDefinition()) return true;
+    const auto* dtor = record->getDefinition()->getDestructor();
+    if (!dtor) return record->getDefinition()->hasTrivialDestructor();
+    const auto* proto = dtor->getType()->getAs<FunctionProtoType>();
+    if (!proto || dtor->isDeleted()) return false;
+    // A trivial defaulted destructor may still explicitly allow exceptions.
+    if (isUnresolvedExceptionSpec(proto->getExceptionSpecType())) return dtor->isTrivial();
+    return proto->isNothrow();
+  }
+
   bool object(QualType t, const Expr* init) const {
     const auto* record = t->getAsCXXRecordDecl();
     if (!record || !record->hasDefinition() || record->isUnion() || record->getNumBases() ||
         record->isPolymorphic() || t.isVolatileQualified()) return false;
     for (const FieldDecl* field : record->fields())
       if (!scalar(field->getType())) return false;
-    if (const auto* dtor = record->getDestructor()) {
-      const auto* proto = dtor->getType()->getAs<FunctionProtoType>();
-      if (!proto || !proto->isNothrow() || dtor->isDeleted()) return false;
-    }
+    if (!safeDestructor(t)) return false;
     if (const auto* ctor = dyn_cast_or_null<CXXConstructExpr>(init)) {
       for (const auto* arg : ctor->arguments())
         if (!value(arg)) return false;
@@ -352,6 +361,10 @@ OwnershipFacts::OwnershipFacts(const FunctionDecl& fd) {
   if (loop && !check.loopHeader(first)) return;
   if (const auto* n = dyn_cast<CXXNewExpr>(init)) {
     if (!check.allocation(n, owner->getType())) {
+      if (!n->isArray() && !Check::safeDestructor(n->getAllocatedType())) {
+        failure = "local ownership: requires a nonthrowing destructor";
+        return;
+      }
       failure = n->isArray()
                     ? "local ownership: array requires checked elements without stored loans and a nonthrowing destructor"
                     : "local ownership: requires initialized scalar or simple value object and ordinary global new";

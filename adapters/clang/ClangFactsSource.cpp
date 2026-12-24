@@ -1432,7 +1432,21 @@ class Consumer : public SemaConsumer {
     {  // STN-45: marks on declarations whose body this unit does not have.
       struct Marks : DynamicRecursiveASTVisitor {
         UnitNotes& names;
-        explicit Marks(UnitNotes& n) : names(n) { ShouldVisitTemplateInstantiations = true; }
+        Sema* sema;
+        Marks(UnitNotes& n, Sema* s) : names(n), sema(s) { ShouldVisitTemplateInstantiations = true; }
+        // Resolve deferred cleanup promises while Sema still owns this AST.
+        bool VisitCXXNewExpr(CXXNewExpr* expr) override {
+          if (!sema || expr->isTypeDependent() || expr->getAllocatedType()->isDependentType() ||
+              sema->getSourceManager().isInSystemHeader(expr->getExprLoc())) return true;
+          const auto* rd = expr->getAllocatedType()->getAsCXXRecordDecl();
+          if (!rd || !rd->hasDefinition() || rd->isDependentContext()) return true;
+          const auto* dtor = rd->getDefinition()->getDestructor();
+          if (!dtor || dtor->isDeleted() || dtor->isTrivial()) return true;
+          const auto* proto = dtor->getType()->getAs<FunctionProtoType>();
+          if (proto && isUnresolvedExceptionSpec(proto->getExceptionSpecType()))
+            sema->ResolveExceptionSpec(expr->getExprLoc(), proto);
+          return true;
+        }
         bool VisitFunctionDecl(FunctionDecl* fd) override {
           if (fd->getDefinition() != nullptr) return true;
           // A function template marked where its body is not: the mark
@@ -1456,8 +1470,9 @@ class Consumer : public SemaConsumer {
           }
           return true;
         }
-      } marks(names_);
+      } marks(names_, loans_.localOwners ? sema_ : nullptr);
       marks.TraverseDecl(ctx.getTranslationUnitDecl());
+      if (ctx.getDiagnostics().hasErrorOccurred()) return;
     }
     ArrayOwnerCache arrays(ctx);
     Visitor v(ctx, trust_, translate_, loans_, facts_, stray_, flow_, compiler_);
