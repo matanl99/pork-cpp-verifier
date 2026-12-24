@@ -14,9 +14,9 @@ Pork is not affiliated with AdaCore or the SPARK project.
 | 🗿 | **Stone** | Code you can reason about: every value initialized, side effects visible, no hidden aliasing, no dangling references. Memory safe except for bounds, which Silver proves. [Specification](spec/1_stone.txt) |
 | 🥉 | **Bronze** | Each output depends only on the inputs declared with `PORK_DEPENDS`. [Specification](spec/3_bronze.txt) |
 | 🥈 | **Silver** | For inputs meeting the preconditions, the checked runtime errors are absent and declared postconditions hold within the proof's assumptions. [Specification](spec/2_silver.txt) |
-| 🥇 | **Pork Gold** (experimental) | Silver and a proved `PORK_POST` that rules out at least one otherwise valid output for some allowed input. [Try the demo](examples/gold/README.md) |
-| 💎 | **Pork Diamond** (experimental) | Gold for a function that replaces a named reference (`PORK_EQUIVALENT`): for every input the reference allows, both return the same observable result. [How it works](docs/diamond.md) |
-| 🛡️ | **Pork Shield** (experimental) | One built executable, not single functions: every function linked into it is accounted for, and the executable gets the lowest level among them (Stone, Bronze, Silver or Gold). [How it works](docs/shield.md) |
+| 🥇 | **Pork Gold** | Silver and a proved `PORK_POST` that rules out at least one otherwise valid output for some allowed input. [Try the demo](examples/gold/README.md) |
+| 💎 | **Pork Diamond** | Gold for a function that replaces a named reference (`PORK_EQUIVALENT`): for every input the reference allows, both return the same observable result. [How it works](docs/diamond.md) |
+| 🛡️ | **Pork Shield** | One built executable, not single functions: every function linked into it is accounted for, and the executable gets the lowest level among them (Stone, Bronze, Silver or Gold). [How it works](docs/shield.md) |
 
 Bronze and Silver require Stone, and a `PORK_DEPENDS` that does not hold
 prevents Silver too. A Silver proof rests on the translation to C, the
