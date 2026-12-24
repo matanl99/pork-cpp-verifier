@@ -2199,11 +2199,10 @@ the overload is chosen (`std::move(first, last, d)` on std::array). Two other it
 pointer arguments that may point into the same object, where the function
 may write through one, are rejected: `std::copy(b, e, d)` with d in [b, e)
 violates [alg.copy] ("result is not in the range [first, last)").
-For example, in `std::copy_n(src.begin(), n, out.begin())`, a span field
-`out` of `*this` may point into an array passed by reference as `src`
-(STN-239). Passing the array by value gives the algorithm a separate
-source. An indexed loop has no iterator arguments to check under this
-rule.
+For `std::copy_n(src.begin(), n, out.begin())`, the caller can establish
+that a span field `out` and an array reference `src` are separate
+(STN-239). Otherwise a value parameter gives the algorithm a separate
+source. An indexed loop has no iterator arguments to check here.
 
 A std free function with two or more iterator or pointer arguments and no line in
 summaries/std.txt is rejected (its roles are unknown), so a missing line
@@ -5739,7 +5738,7 @@ lock of Twice again, while holding it`). Without nested locks no two threads
 wait for each other through these locks. Two locks at once (a lock order,
 std::scoped_lock over two mutexes) are not supported yet.
 
-STN-239  What a parameter holds, by type  [allows]
+STN-239  What a parameter holds, by type  [allows] [rejects]
 What a reference parameter or `*this` holds in its loan fields (STN-93: the
 targets of its pointers, references and std::reference_wrapper, also in its
 elements and in what it owns) is, for the loan model, an object of one of
@@ -5754,6 +5753,37 @@ when an Item does not reach an Other and an Other does not reach an Item;
 does not reach a std::vector<Item*>. When the parameter may hold anything
 else (an iterator, a view, a closure, a library type not followed) it shall
 be taken, as before, as possibly any object outside the function.
+
+There is one exception for a writable span at a call. In a non-variadic
+program function other than a constructor, consider the implicit object and
+the lvalue reference parameters. If one is a non-const object with
+exactly one direct non-const std::span of writable arithmetic elements,
+only arithmetic or enum fields besides it, no bases and no virtual
+functions (no union or closure), its span shall be separate from each
+other such argument of class type that holds no loans and contains no
+shared owner (STN-236). Two different std::shared_ptr objects can point
+to the same array, even when the owners are fields of distinct objects.
+The condition belongs to the signature. The caller checks all targets against
+the whole argument, including owned storage, even without a summary.
+An unknown target does not establish separation. At the call, neither
+the target nor the source may lie behind a shared owner (STN-236).
+This includes subobjects and local owners obtained by copying an owner
+or calling std::weak_ptr::lock.
+
+Moving an owner can transfer the allocation that a span already points
+into. A local, temporary or value parameter establishes separate storage
+here only if its root type is complete, trivially copyable and holds no
+loans. A function taking a non-trivially copyable or incomplete class by
+value does not get the entry condition. That argument could transfer its
+storage to a reference parameter during the call.
+
+For the iterator and operand checks at calls (STN-77 and G3), a body
+may rely on that entry condition, including when forwarding both
+arguments. After a loan may have been stored into an external object
+(STN-92), the body no longer relies on it, including on paths through
+a loop. For a local holder the caller checks the loans it currently
+holds (STN-93). Thus `Writer w(a); w.put(b);` can copy from a separate
+array b, while `w.put(a)` is rejected at the call.
 
 STN-240  Tested results of inplace_vector::try_push_back  [allows]
 try_push_back and try_emplace_back of a std::inplace_vector return an

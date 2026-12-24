@@ -291,6 +291,23 @@ A loan that is never used dies at once.
   unknown outer object that may be the same as any other outer object of a
   type that reaches it. A call that reaches a polymorphic object (a port) may
   change everything outside the function.
+- **A writer with a span field** (STN-239). A writer can take its output
+  span in the constructor and copy from an array passed by reference.
+  For `Writer w(out); w.put(src);` the caller checks that the span cannot
+  point into `src`. A wrapper taking `Writer&` and the array by reference
+  passes the same obligation to its caller. After `w.reset(other)` may
+  store another loan, the original separation no longer suffices. This
+  rule covers a single writable span and arithmetic or enum fields.
+  The source object must hold no loans or shared owners. Two different
+  owners can share the same source array, even through nested fields.
+  The caller also checks where the actual buffers live. A local copy of
+  a shared pointer still points into shared storage, as does a pointer
+  obtained from `weak_ptr::lock()`. These cases remain excluded.
+  A moved vector or unique owner can bring the original allocation into
+  a local variable. The rule therefore accepts a local array of characters
+  as separate storage but makes no such inference for a local vector.
+  A class passed by value must be trivially copyable for the function to
+  assume separation at entry.
 - **Unknown**: an expression that carries loans and that the model does not
   understand (pointer arithmetic) is a no.
 

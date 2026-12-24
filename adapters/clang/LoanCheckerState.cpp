@@ -1040,7 +1040,7 @@ const Type* sharedElementOf(QualType t) {
 
 // Does a value of type t hold a std::shared_ptr in itself (fields, bases,
 // template arguments, array elements)? What a pointer or reference in it
-// refers to is not part of it. Used only when a path's types are lost.
+// refers to is not part of it.
 bool mayHoldShared(QualType t, std::set<const Type*>& seen) {
   if (t.isNull()) return true;
   t = t.getCanonicalType().getUnqualifiedType();
@@ -1065,11 +1065,12 @@ bool mayHoldShared(QualType t, std::set<const Type*>& seen) {
     if (mayHoldShared(b.getType(), seen)) return true;
   return false;
 }
+}  // namespace
+
 bool mayHoldShared(QualType t) {
   std::set<const Type*> seen;
   return mayHoldShared(t, seen);
 }
-}  // namespace
 
 // STN-236: follow the types along the path; the last level of owned storage
 // that is the object of a std::shared_ptr<T> starts the shared form. When a

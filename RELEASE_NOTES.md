@@ -98,6 +98,15 @@ Changes since 0.15.0.
   still checked, and `data() + n` stays pointer arithmetic (STN-39,
   STN-78).
 
+- **A writer with one span copies from an array passed by reference.**
+  A class with a single writable span of arithmetic elements, and
+  otherwise only numbers and enums, may copy into it from another object
+  taken by reference: `std::copy_n(src.begin(), n, out_.begin())` in a
+  member function is Stone. The separation is checked where the function
+  is called: a caller that passes the buffer the span points into is
+  rejected, `the span held by the receiver of 'Writer::put' may point
+  into the buffer 'a'`. Storage behind a shared owner, or moved into the
+  same call, gives no separation (STN-239).
 - **The reason for iterator arguments that may overlap.** When two
   iterator arguments of an algorithm may point into the same object, the
   reason names both places and says what to do: `may point into the same

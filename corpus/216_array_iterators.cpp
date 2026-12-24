@@ -106,13 +106,12 @@ PORK_RUN_CASES(
     {"find_vector_data", [] { const std::vector<int> v; return find_vector_data(v) == 12345 ? 1 : 0; }})
 #endif
 
-// A span held by *this may point into the caller's array. A value
-// parameter owns a separate array, and a loop needs no iterator pair.
+// The caller checks the receiver's span against the array reference.
 struct Writer {
   std::span<char> out;
 
   // rules: STN-77, STN-239
-  // expect: not-stone: 'src[*]' and 'what *this holds
+  // expect: stone: assuming std::array::begin, std::copy_n
   void by_ref(const std::array<char, 8>& src) { std::copy_n(src.begin(), 4, out.begin()); }
 
   // rules: STN-77, STN-239

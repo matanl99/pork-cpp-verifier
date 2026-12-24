@@ -103,6 +103,9 @@ struct LoanContext::Impl {
 
 namespace loancheck {
 
+// STN-236: includes shared owners nested in fields and container elements.
+bool mayHoldShared(QualType t);
+
 // --- Kontrollen --------------------------------------------------------------
 
 // Lånen per lokal variabel, och tomhet (STN-89): platser (std::unique_ptr, en

@@ -352,6 +352,62 @@ static bool capturedByLambda(const Place& p) {
   return cls != nullptr && cls->isLambda();
 }
 
+// STN-239: the only loan in this object is a direct writable span. In
+// particular, the single held root cannot also stand for a nested loan.
+static bool singleSpan(const CXXRecordDecl* rd) {
+  if (rd == nullptr || !rd->hasDefinition() || rd->isInStdNamespace()) return false;
+  rd = rd->getDefinition();
+  if (rd->isUnion() || rd->getNumBases() || rd->isPolymorphic() || rd->isLambda()) return false;
+  bool found = false;
+  for (const FieldDecl* f : rd->fields()) {
+    QualType t = f->getType();
+    if (t->isArithmeticType() || t->isEnumeralType()) continue;
+    const auto* sp = dyn_cast_or_null<ClassTemplateSpecializationDecl>(t->getAsCXXRecordDecl());
+    if (found || t.isConstQualified() || !sp || sp->getSpecializedTemplate()->getQualifiedNameAsString() != "std::span")
+      return false;
+    QualType element = sp->getTemplateArgs()[0].getAsType();
+    if (element.isConstQualified() || !element->isArithmeticType()) return false;
+    found = true;
+  }
+  return found;
+}
+
+// Slot 0 is *this. The same signature must impose the condition at the
+// caller and provide it in the body, even without a write summary.
+static std::vector<std::pair<unsigned, unsigned>> spanInputs(const FunctionDecl& f, Types& types) {
+  std::vector<std::pair<unsigned, unsigned>> pairs;
+  if (f.getNumParams() == 0 || f.isVariadic() || isa<CXXConstructorDecl>(f) || f.isInStdNamespace()) return pairs;
+  const auto* md = dyn_cast<CXXMethodDecl>(&f);
+  auto slotType = [&](unsigned slot) -> QualType {
+    if (slot == 0) {
+      if (!md || !md->isImplicitObjectMemberFunction()) return {};
+      return md->getThisType()->getPointeeType();
+    }
+    QualType t = f.getParamDecl(slot - 1)->getType();
+    return t->isLValueReferenceType() ? t->getPointeeType() : QualType{};
+  };
+  for (unsigned h = 0; h <= f.getNumParams(); ++h) {
+    QualType holder = slotType(h);
+    if (holder.isNull() || holder.isConstQualified() || !singleSpan(holder->getAsCXXRecordDecl())) continue;
+    // An owner passed by value can bring in the span's storage and
+    // later transfer it to a reference argument by assignment or swap.
+    for (const ParmVarDecl* p : f.parameters()) {
+      QualType t = p->getType();
+      if (t->isRecordType() && (t->isIncompleteType() || !t.isTriviallyCopyableType(f.getASTContext())))
+        return {};
+    }
+    for (unsigned i = 0; i <= f.getNumParams(); ++i) {
+      if (i == h) continue;
+      QualType t = slotType(i);
+      // Two distinct shared owners may reach the same storage. Separating
+      // the owner objects at entry proves nothing about their targets.
+      if (!t.isNull() && t->isRecordType() && !types.loanBearing(t) && !mayHoldShared(t))
+        pairs.emplace_back(h, i);
+    }
+  }
+  return pairs;
+}
+
 // Effekter av ett anrop: vad skrivs, och överlappar referensoperanderna (G3)?
 void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const std::vector<Operand>& ops, State& s) {
   const LoanRule rule = libraryRuleImpl(ctx_.lib, fd);
@@ -601,6 +657,51 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
   // (`object.emplace(k, std::move(value)); value = Node(std::move(object));`
   // när value lånar sig självt, korpus 168).
   if (checking_) {
+  // A stored loan can change what an external object holds. From that
+  // point the entry condition no longer proves separation, also at joins.
+  auto separated = [&](const Root& a, const Root& b) {
+    if (a.held == b.held || !s.heldOutside.empty() || !ownParameterOrSelf(a.held ? b : a)) return false;
+    auto holder = holderSlot(a.held ? a : b);
+    auto input = holderSlot(a.held ? b : a);
+    if (!holder || !input) return false;
+    for (auto [h, i] : spanInputs(fd_, types_))
+      if (h == static_cast<unsigned>(*holder) && i == static_cast<unsigned>(*input)) return true;
+    return false;
+  };
+  // A local owner can have acquired an external allocation by move,
+  // including a move into a value parameter followed by another move.
+  // Only rely on a local root for storage that moves by copying its bytes.
+  auto movableStorage = [&](const Root& r) {
+    if (r.kind != Root::object && r.kind != Root::temporary && r.kind != Root::extended) return false;
+    QualType t = placeRootType(r);
+    return t.isNull() || t->isIncompleteType() || types_.loanBearing(t) ||
+           !t.isTriviallyCopyableType(fd_.getASTContext());
+  };
+  if (fd != nullptr) {
+    for (auto [h, i] : spanInputs(*fd, types_)) {
+      const Operand* holder = operandFor(ops, h);
+      const Operand* input = operandFor(ops, i);
+      // operands() can omit streams and format literals. In that case
+      // the remaining operands need not have their formal slot numbers.
+      if (ops.size() != firstArg + fd->getNumParams() || !holder || !input)
+        return fail(call, "cannot identify the span and buffer arguments of '" + calleeName(fd) + "'");
+      auto targets = heldByOperand(*holder, s);
+      auto sources = operandPlaces(*input, s);
+      if (targets.empty() || sources.empty())
+        return fail(call, "cannot establish separate storage for the span and buffer in '" + calleeName(fd) + "'");
+      for (const PlaceRef& target : targets)
+        for (const PlaceRef& source : sources)
+          // A local shared owner can be a copy or the result of weak_ptr::lock.
+          // Its storage can still be what an unknown external span points
+          // into, even when the owner itself is local (STN-236).
+          if (target.place.root == kOutside || source.place.root == kOutside ||
+              sharedForm(target.place) || sharedForm(source.place) ||
+              movableStorage(target.place.root) || movableStorage(source.place.root) ||
+              (mayOverlap(target.place, source.place, false) && !separated(target.place.root, source.place.root)))
+            return fail(call, "the span held by " + (h == 0 ? std::string("the receiver") : "argument " + std::to_string(h)) +
+                                  " of '" + calleeName(fd) + "' may point into the buffer '" + text(source.place) + "'");
+    }
+  }
   // STN-74: ett argument av behållarens egen iteratortyp (insert, erase,
   // emplace_hint ...) ska peka in i objektet: allt det lånar ska kunna vara
   // objektet ([sequence.reqmts]: p är en iterator i a). Oberoende av
@@ -783,7 +884,7 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
             !offsetPosition(rule, refs[i].operand, refs[j].operand, firstArg, ops))
           for (const PlaceRef& a : refs[i].places)
             for (const PlaceRef& b : refs[j].places)
-              if (mayOverlap(a.place, b.place, false)) {
+              if (mayOverlap(a.place, b.place, false) && !separated(a.place.root, b.place.root)) {
                 std::string places = "'" + text(a.place) + "'";
                 if (a.place != b.place) places += " and '" + text(b.place) + "'";
                 return fail(call, "iterator arguments " + std::to_string(refs[i].operand + 1) + " and " +
@@ -820,7 +921,7 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
       if (selfAssignDefined(fd) || guardedSelfMove(call, types_.owningFields())) continue;
       for (const PlaceRef& a : refs[i].places)
         for (const PlaceRef& b : refs[j].places)
-          if (mayOverlap(a.place, b.place, false))
+          if (mayOverlap(a.place, b.place, false) && !separated(a.place.root, b.place.root))
             return fail(call, "operands '" + text(a.place) + "' and '" + text(b.place) + "' of the call to '" +
                                   (calleeName(fd)) +
                                   "' may be the same object and one is changed");
