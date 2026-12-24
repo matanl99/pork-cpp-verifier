@@ -10,7 +10,8 @@
 inputs, and nothing bounds them. The prover unrolls it as far as `--unwind` and checks every
 iteration for every input. Euclid's algorithm is one example: for any two 32-bit numbers it ends
 within 47 steps, but each step is a division that the prover handles bit by bit, so the proof
-grows too large. More time seldom helps.
+grows too large. More time seldom helps. A loop over a container or a span is never named: it
+ends within the model's sizes, so a timeout there gets HLP-TIMEOUT-1 (more time) instead.
 
 **Instead:** state the range of inputs that the callers need, as a precondition. The proof then
 covers that range and no more.

@@ -459,7 +459,9 @@ Translator::LoopCounter Translator::loopCounter(const std::string& at, bool doLo
             " iterations (raise --unwind or --max-array-unwind)";
     }
   }
-  if (!trips) openRound("the loop", at);
+  // SLV-16: a loop over a container or a span ends within the model's
+  // sizes, so its count is no input to bound by a precondition.
+  if (!trips && !container && !sized) openRound("the loop", at);
   std::string limit = std::to_string(body) + "ul";
   std::string cond = n + " < " + limit;
   return {marker + "unsigned long " + n + " = 0;\n",

@@ -1343,7 +1343,10 @@ shall name it and point to a precondition instead of more time: `prover
 failed: cbmc timed out after 10 s; the loop at line 2 runs as often as the
 inputs say: a precondition that bounds them makes the proof smaller
 (SLV-16)` (at most two named, `and N more` for the rest). Only what runs in
-that proof is named: a callee there as its contract (SLV-18) is not. The
+that proof is named: a callee there as its contract (SLV-18) is not. A loop
+over a container or a span is not named: it ends within the model's sizes
+(SLV-81), so a precondition does not make it shorter, and the reason is
+the time alone. The
 proved function's own come first, then those of the functions it inlines,
 each in the order of their lines.
 
