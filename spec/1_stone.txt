@@ -1246,8 +1246,9 @@ also require an explicit cast. Contextual tests in if, while, do, for,
 not the conversions inside it. In `if constexpr` the condition is checked
 too, since a conversion that changes a value there chooses another branch
 (`-1 < 3u`); the discarded branch is not run and not checked. A value
-stored into a bit-field (assignment, compound assignment, initializer,
-increment) shall fit the field's width, unless the stored value is an
+stored into a bit-field (assignment, compound assignment, increment,
+initialization with braces or parentheses, a member initializer of any
+constructor) shall fit the field's width, unless the stored value is an
 explicit cast. The rule also covers what runs or is chosen for the
 function at compile time: the default member initializers that a
 constructor the compiler writes (implicit or `= default`) runs, also of
@@ -1255,8 +1256,9 @@ members; expressions in a type or template argument written in the
 function (an array bound, `sizeof(T[...])`, a local alias or enumeration);
 the initializer of a constant variable or enumerator outside the function
 that it reads (also a static member or variable template instance); the
-body of a consteval function it calls; and the constraints and default
-template arguments of the function templates of a name it calls. Those of
+body of a consteval function or member function it calls; and the
+constraints and default template arguments of the function templates of a
+name it calls, also when a function that is no template is chosen. Those of
 a template are written with its parameters and checked as written, as a
 body is with a variable: `requires (N < 3u)` with `int N` is a conversion
 of an int. Declarations in system headers do not count

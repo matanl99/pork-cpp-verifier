@@ -175,14 +175,20 @@ struct Check {
   // runs: the default member initializers and the members' constructors.
   Problem construct(const CXXConstructExpr& c) {
     const CXXConstructorDecl* ctor = c.getConstructor();
-    if (ctor == nullptr || system(ctor) || !seen.insert(ctor).second) return {};
+    // Its own key: callee() marks the constructor as a function.
+    if (ctor == nullptr || system(ctor) || !seen.insert(reinterpret_cast<const char*>(ctor) + 1).second) return {};
     if (!ctor->isDefaulted() && !ctor->isImplicit()) return {};
-    for (const CXXCtorInitializer* init : ctor->inits()) {
-      if (auto r = visit(init->getInit())) return r;
-      if (const FieldDecl* f = init->getMember(); f != nullptr && f->isBitField()) {
-        auto [v, from] = stored(init->getInit());
-        if (auto r = bitField(*init->getInit(), *f, v, from)) return r;
-      }
+    for (const CXXCtorInitializer* init : ctor->inits())
+      if (auto r = memberInit(*init)) return r;
+    return {};
+  }
+
+  // A member initializer: its expression, and the store into a bit-field.
+  Problem memberInit(const CXXCtorInitializer& init) {
+    if (auto r = visit(init.getInit())) return r;
+    if (const FieldDecl* f = init.getMember(); f != nullptr && f->isBitField()) {
+      auto [v, from] = stored(init.getInit());
+      if (auto r = bitField(*init.getInit(), *f, v, from)) return r;
     }
     return {};
   }
@@ -259,6 +265,11 @@ struct Check {
     }
     if (const auto* m = dyn_cast<MemberExpr>(s))
       if (auto r = referenced(m->getMemberDecl())) return r;
+    // A member call, an operator: the function called.
+    if (const auto* c = dyn_cast<CallExpr>(s))
+      if (auto r = callee(c->getDirectCallee())) return r;
+    if (const auto* c = dyn_cast<CXXConstructExpr>(s))
+      if (auto r = callee(c->getConstructor())) return r;
     if (const auto* c = dyn_cast<CXXConstructExpr>(s))
       if (auto r = construct(*c)) return r;
     // A bit-field keeps only its width: no ImplicitCastExpr shows it.
@@ -273,13 +284,20 @@ struct Check {
     if (const auto* u = dyn_cast<UnaryOperator>(s); u != nullptr && u->isIncrementDecrementOp())
       if (const FieldDecl* f = bitFieldOf(u->getSubExpr()))
         if (auto r = bitField(*u, *f, nullptr, ctx.IntTy)) return r;
-    if (const auto* il = dyn_cast<InitListExpr>(s); il != nullptr && !il->getType()->isDependentType())
-      if (const RecordDecl* rd = il->getType()->getAsRecordDecl(); rd != nullptr && !rd->isUnion()) {
+    // Aggregate initialization, with braces or parentheses.
+    std::optional<llvm::ArrayRef<Expr*>> inits;
+    QualType initType;
+    if (const auto* il = dyn_cast<InitListExpr>(s))
+      inits = il->inits(), initType = il->getType();
+    else if (const auto* pl = dyn_cast<CXXParenListInitExpr>(s))
+      inits = pl->getInitExprs(), initType = pl->getType();
+    if (inits && !initType->isDependentType())
+      if (const RecordDecl* rd = initType->getAsRecordDecl(); rd != nullptr && !rd->isUnion()) {
         unsigned k = 0;
         for (const FieldDecl* f : rd->fields()) {
           if (f->isUnnamedBitField()) continue;
-          if (k >= il->getNumInits()) break;
-          const Expr* init = il->getInit(k++);
+          if (k >= inits->size()) break;
+          const Expr* init = (*inits)[k++];
           if (f->isBitField()) {
             auto [v, from] = stored(init);
             if (auto r = bitField(*init, *f, v, from)) return r;
@@ -333,7 +351,7 @@ Problem Check::callee(const FunctionDecl* fd) {
     if (fd->hasBody(def) && def != nullptr && (def == fd || seen.insert(def).second)) {
       if (const auto* ctor = dyn_cast<CXXConstructorDecl>(def))
         for (const auto* init : ctor->inits())
-          if (auto r = visit(init->getInit())) return r;
+          if (auto r = memberInit(*init)) return r;
       if (auto r = visit(def->getBody())) return r;
     }
   }
@@ -342,11 +360,16 @@ Problem Check::callee(const FunctionDecl* fd) {
   // conversion of a parameter counts as of a variable.
   // Every template of the name takes part in the choice: a constraint that
   // fails because of a conversion chooses another one.
+  // Also when the one chosen is no template: a template that a failed
+  // constraint ruled out took part.
   const FunctionTemplateDecl* primary = fd->getPrimaryTemplate();
-  if (primary == nullptr) return {};
-  std::vector<const FunctionTemplateDecl*> templates{primary};
-  for (const NamedDecl* d : primary->getDeclContext()->getRedeclContext()->lookup(primary->getDeclName()))
-    if (const auto* t = dyn_cast<FunctionTemplateDecl>(d); t != nullptr && t != primary) templates.push_back(t);
+  const NamedDecl* named = primary != nullptr ? static_cast<const NamedDecl*>(primary) : fd;
+  std::vector<const FunctionTemplateDecl*> templates;
+  if (primary != nullptr) templates.push_back(primary);
+  if (named->getDeclName().isIdentifier() || named->getDeclName().getNameKind() == DeclarationName::CXXOperatorName)
+    for (const NamedDecl* d : named->getDeclContext()->getRedeclContext()->lookup(named->getDeclName()))
+      if (const auto* t = dyn_cast<FunctionTemplateDecl>(d->getUnderlyingDecl()); t != nullptr && t != primary)
+        templates.push_back(t);
   for (const FunctionTemplateDecl* t : templates) {
     if (system(t) || !seen.insert(t).second) continue;
     for (const RedeclarableTemplateDecl* rt : t->redecls()) {
@@ -373,7 +396,7 @@ std::optional<std::string> strictConversionProblem(const FunctionDecl& fd) {
     if (auto r = check.type(p->getType())) return r;
   if (const auto* ctor = dyn_cast<CXXConstructorDecl>(&fd))
     for (const auto* init : ctor->inits())
-      if (auto r = check.visit(init->getInit())) return r;
+      if (auto r = check.memberInit(*init)) return r;
   return check.visit(fd.getBody());
 }
 }  // namespace pork

@@ -363,3 +363,44 @@ consteval unsigned lossy_at_compile_time(int n) { return n; }
 // rules: STN-19
 // expect: not-stone: implicit conversion from 'int' to 'unsigned int'
 unsigned consteval_call() { return lossy_at_compile_time(-1); }
+
+// A bit-field stored with parentheses or by a constructor of its own.
+// rules: STN-19
+// expect: not-stone: to the 3-bit field 'x'
+unsigned bitfield_paren(unsigned u) {
+  Bits b(u, 0);
+  return b.x;
+}
+struct Narrowed {
+  unsigned x : 3;
+  // rules: STN-19
+  // expect: not-stone: to the 3-bit field 'x'
+  explicit Narrowed(unsigned v) : x(v) {}
+};
+// rules: STN-19
+// expect: not-stone: calls non-stone 'Narrowed::Narrowed'
+unsigned bitfield_by_constructor(unsigned u) { return Narrowed(u).x; }
+
+// A consteval member function runs at compile time for its caller.
+struct Folded {
+  // rules: STN-19
+  // expect: not-stone: implicit conversion from 'int' to 'unsigned int'
+  consteval unsigned value() const { return -1; }
+};
+// rules: STN-19
+// expect: not-stone: implicit conversion from 'int' to 'unsigned int'
+unsigned consteval_member() { return Folded{}.value(); }
+
+// A constraint that rules a template out chooses the plain overload.
+template <class T>
+int overloaded(T)
+  requires(-1 < 3u)
+{
+  return 1;
+}
+// rules: STN-19
+// expect: stone
+int overloaded(long) { return 2; }
+// rules: STN-19
+// expect: not-stone: implicit conversion from 'int' to 'unsigned int'
+int plain_overload_chosen(int n) { return overloaded(n); }
