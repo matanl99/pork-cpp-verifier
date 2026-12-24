@@ -36,3 +36,32 @@ The product receives the lowest supported level. All functions at that
 level are listed. Preconditions, assumptions and input bounds remain
 attached to each function, including functions above the minimum.
 Complete coverage can coexist with a proof limited to eight elements.
+
+## Reproducible build profile
+
+The first supported profile builds a static x86-64 Linux executable from
+trusted, stable local sources. It requires Clang 23, llvm-nm, llvm-objdump
+and ld.lld. Use ordinary non-inline free functions, including an
+`int main()` with no arguments. The fixed entry stub calls main and exits
+through Linux. It is an explicit external assumption. There is no runtime
+startup, constructor runner, standard library link or dynamic loading.
+
+Create a plan next to the sources, for example in `plan.json`.
+
+```json
+{"sources":["main.cpp","sum.cpp"],"defines":["COUNT=4"],"specification":["ref.cpp"]}
+```
+
+Run `python3 -I app/shield_build.py out --build plan.json` from the source
+tree with a fresh output directory. The executable is `out/product`.
+Run `python3 -I app/shield_build.py out` to reproduce the build in scratch
+space and check the recorded files. Keep the sources and toolchain in
+place. The profile assumes a trusted build environment and inventory,
+without concurrent edits. It does not authenticate the producer.
+
+The linker trace determines included objects. Per-function text sections
+must reconcile with defined symbols and the linked symbol list. Clang
+supplies the correspondence between symbols and USRs in each unit.
+The profile disables optimization passes, inlining and LTO. Unsupported
+flags, unaccounted sections or missing symbol mappings prevent a level.
+The profile does not import arbitrary prebuilt executables.

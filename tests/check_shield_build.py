@@ -1,0 +1,46 @@
+"""Exercise a real link and independent replay of the delivery."""
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+builder = Path(__file__).resolve().parents[1] / "app/shield_build.py"
+
+
+def call(*args, ok=True):
+    p = subprocess.run([sys.executable, "-I", builder, *args], cwd=root, text=True, capture_output=True)
+    assert p.returncode == (0 if ok else 1), p.stderr
+    return p.stdout if ok else p.stderr
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    (root / "main.cpp").write_text("int f(); int main() { return f(); }")
+    (root / "f.cpp").write_text("int f() { return VALUE; }")
+    (root / "ref.cpp").write_text("int ref() { return 1; }")
+    plan = root / "plan.json"
+    initial = dict(sources=["main.cpp", "f.cpp"], defines=["VALUE=0"], specification=["ref.cpp"])
+    plan.write_text(json.dumps(initial))
+    call("out", "--build", plan)
+    subprocess.run([root / "out/product"], check=True, timeout=5)
+    inv = json.loads(call("out"))
+    assert len(inv["units"]) == 2 and inv["specification"]
+    for change in (dict(defines=["VALUE=1"]), dict(flags=["-flto"])):
+        plan.write_text(json.dumps(initial | change))
+        call("out", ok=False)
+    plan.write_text(json.dumps(initial))
+    for name in ("unit2.o", "product", "inventory.json"):
+        path = root / "out" / name
+        original = path.read_bytes()
+        if name == "inventory.json":
+            del inv["units"]["unit2.o"]
+            path.write_text(json.dumps(inv))
+        else:
+            path.write_bytes(b"changed")
+        call("out", ok=False)
+        path.write_bytes(original)
+    plan.write_text(json.dumps(dict(sources=[*initial["sources"], "ref.cpp"], defines=["VALUE=0"])))
+    call("linked", "--build", plan)
+    linked = json.loads(call("linked"))
+    assert len(linked["units"]) == 3 and not linked["specification"]

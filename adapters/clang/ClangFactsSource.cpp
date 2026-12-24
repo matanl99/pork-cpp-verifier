@@ -29,6 +29,7 @@
 #include <clang/AST/DeclFriend.h>
 #include <clang/AST/ASTConsumer.h>
 #include <clang/AST/ODRHash.h>
+#include <clang/AST/Mangle.h>
 #include <clang/AST/ParentMapContext.h>
 #include <clang/AST/DynamicRecursiveASTVisitor.h>
 #include <clang/Frontend/CompilerInstance.h>
@@ -1065,6 +1066,19 @@ class Visitor : public DynamicRecursiveASTVisitor {
       h.AddFunctionDecl(fd);
       f.definitionHash = h.CalculateHash();
     }
+    if (notes_.forDelivery && !isa<CXXMethodDecl>(fd) && !fd->isInlined() &&
+        !fd->isTemplateInstantiation() && !fd->hasAttr<AlwaysInlineAttr>()) {
+      ASTNameGenerator names(ctx_);
+      notes_.symbols[names.getName(fd)].insert(usr);
+      if (const auto* body = dyn_cast<CompoundStmt>(fd->getBody()))
+        for (const Stmt* stmt : body->body())
+          if (const auto* condition = preCondition(stmt)) {
+            std::string text;
+            llvm::raw_string_ostream os(text);
+            condition->printPretty(os, nullptr, ctx_.getPrintingPolicy());
+            notes_.preconditions[usr].push_back(os.str());
+          }
+    }
     f.name = displayName(*fd);
     f.file = p.getFilename();
     f.line = p.getLine();
@@ -2031,6 +2045,14 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
             : "the trust file entry 'type " + t + "' names no class template and no class in a system header in "
                   "the analysed sources, so it has no effect (STN-4)");
   }
+  if (forDelivery) {
+    symbols.clear();
+    preconditions.clear();
+    for (std::size_t i = 0; i < files_.size(); ++i) {
+      symbols[files_[i]] = std::move(namesPerFile[i].symbols);
+      preconditions.insert(namesPerFile[i].preconditions.begin(), namesPerFile[i].preconditions.end());
+    }
+  }
   return facts;
 }
 
@@ -2038,6 +2060,7 @@ bool ClangFactsSource::runOne(const std::string& file, FactsMap& facts, std::vec
                               std::vector<std::string>& hidden, UnitNotes& names,
                               const std::map<std::string, StepContract>* steps,
                               const std::map<std::string, std::string>* loanImports, bool quiet) const {
+  names.forDelivery = forDelivery;
   names.multipleUnits = files_.size() > 1;
   std::optional<TranslateOptions> translate = translate_;
   if (translate) translate->steps = steps;

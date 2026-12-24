@@ -1,0 +1,143 @@
+"""Build or reproduce a small, closed x86-64 Linux delivery for Shield."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+
+def require(condition, reason):
+    if not condition:
+        raise ValueError(reason)
+
+
+def run(directory, *args, data=None):
+    p = subprocess.run(args, cwd=directory, input=data, capture_output=True, timeout=90)
+    require(p.returncode == 0, f"{args[0]} failed: {p.stderr.decode(errors='replace')}")
+    return p.stdout
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def encode(value):
+    return json.dumps(value, sort_keys=True, indent=2).encode()
+
+
+def symbols(work, obj):
+    code = {}
+    for line in run(work, "llvm-nm", "--defined-only", "--format=posix", obj).decode().splitlines():
+        name, kind, offset, size = line.split()
+        if kind in "Tt":
+            require(name not in code and int(offset, 16) == 0, f"ambiguous symbol {name}")
+            code[name] = int(size, 16)
+    sections = {}
+    for line in run(work, "llvm-objdump", "-h", obj).decode().splitlines():
+        if line.endswith("TEXT"):
+            _, section, size, _, _ = line.split()
+            if int(size, 16):
+                require(section.startswith(".text.") and section not in sections,
+                        f"unsupported executable section in {obj}")
+                sections[section] = int(size, 16)
+    require(code and {".text." + k: v for k, v in code.items()} == sections,
+            f"unaccounted code or unsupported inline definitions in {obj}")
+    return sorted(code)
+
+
+# An explicit external entry point avoids implicit runtime objects.
+START = b""".text
+.globl _start
+_start:
+  call main
+  mov %eax,%edi
+  mov $60,%eax
+  syscall
+"""
+
+
+def produce(plan_path, work):
+    plan = json.loads(plan_path.read_text())
+    require(set(plan) <= {"sources", "defines", "specification"}, "unsupported build option")
+    root = plan_path.parent
+    defines = plan.get("defines", [])
+    require(isinstance(defines, list) and all(re.fullmatch(r"[A-Za-z]\w*(=-?\d+)?", d)
+            and not d.startswith("PORK_") for d in defines), "unsupported macro")
+    flags = ["--target=x86_64-unknown-linux-gnu", "-std=c++23", "-O0", "-fno-inline",
+             "-Xclang", "-disable-llvm-passes", "-ffunction-sections", "-fno-lto",
+             "-I" + str(Path(__file__).resolve().parents[1] / "include"), *["-D" + d for d in defines]]
+    compiler = run(work, "clang++", "--version").decode().splitlines()[0]
+    require("clang version 23." in compiler, "requires matching Clang 23")
+    units = {}
+    inputs = []
+    files = {}
+
+    def record(name):
+        files[name] = digest((work / name).read_bytes())
+
+    def compile_unit(source):
+        path = (root / source).resolve(strict=True)
+        require(path.suffix == ".cpp" and str(path) not in inputs, f"invalid or duplicate input {path}")
+        inputs.append(str(path))
+        obj = f"unit{len(inputs)}.o"
+        command = ["clang++", *flags, "-c", str(path), "-o", obj]
+        run(work, *command)
+        record(obj)
+        # Bind header and macro changes even when machine code is unchanged.
+        hashes = [digest(run(work, "clang++", *flags, *mode, "-E", str(path)))
+                  for mode in ([], ["-DPORK_ANALYSIS"])]
+        identity = digest(encode([compiler, command, hashes, files[obj], digest(path.read_bytes())]))
+        units[obj] = dict(source=str(path), build=identity, command=command, symbols=symbols(work, obj))
+        return obj
+
+    require(isinstance(plan["sources"], list) and plan["sources"], "missing product sources")
+    objects = [compile_unit(s) for s in plan["sources"]]
+    run(work, "clang", "--target=x86_64-unknown-linux-gnu", "-x", "assembler", "-c", "-",
+        "-o", "start.o", data=START)
+    record("start.o")
+    link = ["ld.lld", "--threads=1", "--trace", "-e", "_start", "-o", "product", "start.o", *objects]
+    trace = run(work, *link).decode().splitlines()
+    require(trace == ["start.o", *objects], "unexpected linker contribution")
+    record("product")
+    expected = ["_start"] + [s for obj in objects for s in units[obj]["symbols"]]
+    actual = [line.split()[0] for line in run(work, "llvm-nm", "--defined-only", "--format=posix",
+                                             "product").decode().splitlines() if line.split()[1] in ("T", "t", "W")]
+    require(sorted(actual) == sorted(expected), "linked function inventory differs from objects")
+    specs = [str((root / name).resolve(strict=True)) for name in plan.get("specification", [])]
+    require(not set(specs).intersection(inputs), "linked source cannot be specification-only")
+    return dict(plan=str(plan_path), compiler=compiler, flags=flags, link=link, trace=trace, units=units,
+                files=files, specification=specs, external=["start.o (_start, Linux exit)"])
+
+
+def verify(directory):
+    saved = json.loads((directory / "inventory.json").read_text())
+    with tempfile.TemporaryDirectory() as tmp:
+        current = produce(Path(saved["plan"]), Path(tmp))
+    require(current == saved, "build inputs, commands or inventory changed")
+    for name, value in current["files"].items():
+        require(digest((directory / name).read_bytes()) == value, f"changed delivery file {name}")
+    return current
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", type=Path)
+    parser.add_argument("--build", type=Path, help="build a new directory from this plan")
+    args = parser.parse_args()
+    directory = args.directory.resolve()
+    if args.build:
+        directory.mkdir()
+        result = produce(args.build.resolve(), directory)
+        (directory / "inventory.json").write_bytes(encode(result))
+    else:
+        print(encode(verify(directory)).decode())
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
+        sys.exit(f"Shield unavailable: {error}")
