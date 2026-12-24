@@ -1340,6 +1340,8 @@ LoanChecker::Null LoanChecker::pointerNull(const Expr* e, const State& s, std::v
       if (auto p = array_positions::position(call, fd_.getASTContext())) return p->readable() ? Null::no : Null::maybe;
       return Null::maybe;
     }
+    // std::data(c): c.data() of a vector, span or view (viewData).
+    if (const Expr* c = emptyDataObject(call)) return knownNonEmpty(c, s) ? Null::no : Null::maybe;
     // A function object in std::ranges (`std::ranges::data(v)` calls the
     // operator() of a CPO) answers as the spelling it stands for, not as a
     // member of that object: std::ranges::data and cdata are std::data
@@ -1610,8 +1612,36 @@ void LoanChecker::stepPointer(const Expr* e, const Stmt* at, const State& s) {
 }
 
 // *b, b->x: a local pointer that may be null; p.get()->x: p may be empty.
+// std::data(c) is c.data() ([iterator.range]), and so is
+// std::ranges::data(c) or cdata(c) of a container that has data()
+// ([range.prim.data]): where that data() follows c's emptiness (a
+// resultNullIfEmpty row), c; else null. One rule, every spelling.
+const Expr* LoanChecker::emptyDataObject(const Expr* e) const {
+  const auto* call = dyn_cast_or_null<CallExpr>(e != nullptr ? e->IgnoreParenImpCasts() : nullptr);
+  const FunctionDecl* callee = call != nullptr ? call->getDirectCallee() : nullptr;
+  if (callee == nullptr) return nullptr;
+  const bool free = !isa<CXXMethodDecl>(callee) && library::inStdNamespace(*callee) &&
+                    callee->getIdentifier() != nullptr && callee->getName() == "data";
+  const std::string object = free ? "" : niebloid(*callee);
+  const unsigned first = isa<CXXOperatorCallExpr>(call) ? 1 : 0;
+  if (!(free || object == "data" || object == "cdata") || call->getNumArgs() != first + 1) return nullptr;
+  const Expr* c = call->getArg(first);
+  const CXXRecordDecl* rd = c->getType().getNonReferenceType()->getAsCXXRecordDecl();
+  if (rd == nullptr || !rd->hasDefinition() || isUniquePtr(c->getType().getNonReferenceType())) return nullptr;
+  for (const NamedDecl* d : rd->getDefinition()->lookup(&fd_.getASTContext().Idents.get("data")))
+    if (const auto* m = dyn_cast<CXXMethodDecl>(d);
+        m != nullptr && m->getNumParams() == 0 && libraryRuleImpl(ctx_.lib, m).resultNullIfEmpty)
+      return c;
+  return nullptr;
+}
+
 void LoanChecker::derefPointer(const Expr* e, const Stmt* at, const State& s) {
   const Expr* x = e->IgnoreParenImpCasts();
+  // `*std::data(v)`: as `*v.data()` below.
+  if (const Expr* c = emptyDataObject(x)) {
+    if (!knownNonEmpty(c, s)) fail(at, "dereferences a pointer, which may be null");
+    return;
+  }
   if (const auto* mc = dyn_cast<CXXMemberCallExpr>(x); viewData(mc)) {
     if (!knownNonEmpty(mc->getImplicitObjectArgument(), s)) fail(at, "dereferences a pointer, which may be null");
     return;

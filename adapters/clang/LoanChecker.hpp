@@ -479,6 +479,7 @@ class LoanChecker {
   static bool nonEmptyStdArray(const CXXRecordDecl& rd);
   static bool fixedSize(const CXXRecordDecl& rd);
   static bool emptyArrayPosition(const Expr* e);
+  const Expr* emptyDataObject(const Expr* e) const;
   static bool endOfNonEmptyArray(const Expr* e);
   static const VarDecl* decremented(const Stmt* st);
   std::optional<bool> stepBackFromEnd(const BinaryOperator& b) const;

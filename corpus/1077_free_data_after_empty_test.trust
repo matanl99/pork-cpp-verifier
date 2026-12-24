@@ -1,0 +1,4 @@
+# Trusted for 1077_free_data_after_empty_test.cpp, beside the builtin std trust.
+std::data
+std::ranges::data
+std::ranges::cdata
