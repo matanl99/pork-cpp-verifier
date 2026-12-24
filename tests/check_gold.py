@@ -122,6 +122,7 @@ void change_both(int& a, int& b) { PORK_POST(void, a == b); a = 1; b = 1; }
 with tempfile.TemporaryDirectory() as tmp:
     source = Path(tmp) / "unique.cpp"
     source.write_text("""#include <pork/annotations.hpp>
+#include <cmath>
 int exact(int x) {
   PORK_PRE(x == 7);
   PORK_POST(int r, x != 7 || r == 1);
@@ -136,6 +137,14 @@ double zero(bool sign) {
   PORK_POST(double r, r == 0.0);
   return sign ? -0.0 : 0.0;
 }
+double signed_zero(bool sign) {
+  PORK_POST(double r, r == 0.0 && std::signbit(r) == sign);
+  return sign ? -0.0 : 0.0;
+}
+float copied_zero(bool sign) {
+  PORK_POST(float r, r == 0.0f && std::signbit(r) == sign);
+  return std::copysign(0.0f, sign ? -1.0f : 1.0f);
+}
 int changed(int& x) {
   PORK_POST(int r, r == x);
   x = 1;
@@ -148,6 +157,8 @@ int unconstrained() {
 """)
     text, rows = run("--gold", source)
     assert rows["exact"]["return_uniqueness"] == "at-most-one", text
+    for name in ("signed_zero", "copied_zero"):
+        assert rows[name]["level"] == "gold" and rows[name]["return_uniqueness"] == "at-most-one", text
     assert rows["changed"]["return_uniqueness"] == "unsupported", text
     assert "POST return values per input: unsupported" not in text, text
     assert rows["unconstrained"]["return_uniqueness"] == "multiple", text

@@ -139,6 +139,11 @@ Changes since 0.15.0.
 
 ### Silver
 
+- **`std::signbit` and `std::copysign`.** Silver has exact models of both
+  for `float` and `double`, on the bits, so the sign of a zero and of a
+  NaN is kept and a postcondition can say it:
+  `PORK_POST(double r, std::signbit(r) == negative)`. No precondition is
+  added. Both arguments of `copysign` have the same type (SLV-69).
 - **A slice of a span as the range of a range member.** `append_range`,
   `assign_range`, `insert_range`, `prepend_range` and `push_range` are
   translated when the argument is `first`, `last` or `subspan` of a span

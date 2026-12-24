@@ -1047,7 +1047,10 @@ that stops at --unwind, the vector keeps model A's bound.)
 SLV-69  Contracts for <cmath> classification and rounding
 contracts/std.c shall give std::floor, std::trunc and std::round (float and
 double) contracts that are relations holding for every finite input and its
-libm result, and std::isfinite, std::isnan and std::isinf exact contracts.
+libm result, and std::isfinite, std::isnan, std::isinf, std::signbit and
+std::copysign exact contracts for float and double. The sign operations
+use the sign bit even for zero and NaN. std::copysign preserves all
+other bits of its first argument.
 Every contract for a <cmath> function shall be checked against libm by a
 unit test over signed zeros, subnormals, limits, integers and halves at the
 precision boundaries and random finite bit patterns (plus NaN and infinities

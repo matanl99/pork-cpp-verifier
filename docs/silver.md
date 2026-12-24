@@ -96,6 +96,16 @@ transitively, and last the root's `__entry` with the harness.
 Not mapped back yet: the expression text in CBMC's messages is C
 (`self->n + 1`).
 
+## Signed zero
+
+For `float` and `double`, `std::signbit` reads the sign bit and
+`std::copysign(x, s)` replaces just that bit of `x` with the sign of `s`.
+For example, `PORK_POST(double r, r == 0.0 && std::signbit(r) == sign)`
+distinguishes the two zeros. To specify the entire representation of a
+binary64 result, use `std::bit_cast<std::uint64_t>(r)`. ESBMC's default
+floating-point encoding can lose NaN sign and payload information even
+in a round trip through `std::bit_cast`.
+
 ## Which std types are translated
 
 Trusted std types are translated to models of their own instead of being

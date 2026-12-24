@@ -10,6 +10,36 @@
 // Kontrakten granskas själva av CBMC, så undvik aritmetik som kan svämma över.
 
 #include "pork_contracts.h"
+#include <string.h>
+
+// IEEE 754 binary32 and binary64. Copy the sign without floating-point
+// arithmetic so signed zeros and NaN payloads survive unchanged.
+_Bool std__signbit__float(float x) {
+  unsigned int bits;
+  memcpy(&bits, &x, sizeof bits);
+  return bits >> 31;
+}
+_Bool std__signbit__double(double x) {
+  unsigned long long bits;
+  memcpy(&bits, &x, sizeof bits);
+  return bits >> 63;
+}
+float std__copysign__float__float(float x, float s) {
+  unsigned int bits, sign;
+  memcpy(&bits, &x, sizeof bits);
+  memcpy(&sign, &s, sizeof sign);
+  bits = (bits & 0x7fffffffU) | (sign & 0x80000000U);
+  memcpy(&x, &bits, sizeof x);
+  return x;
+}
+double std__copysign__double__double(double x, double s) {
+  unsigned long long bits, sign;
+  memcpy(&bits, &x, sizeof bits);
+  memcpy(&sign, &s, sizeof sign);
+  bits = (bits & 0x7fffffffffffffffULL) | (sign & 0x8000000000000000ULL);
+  memcpy(&x, &bits, sizeof x);
+  return x;
+}
 
 // --- Absolutbelopp ---------------------------------------------------------
 

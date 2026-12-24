@@ -170,6 +170,27 @@ std::vector<T> allInputs() {
   return out;
 }
 
+// Compare representations so the test distinguishes signed zeros and NaN payloads.
+template <typename T>
+void checkSigns(bool (*signBit)(T), T (*copySign)(T, T)) {
+  using U = std::conditional_t<sizeof(T) == 4, std::uint32_t, std::uint64_t>;
+  const T nan = std::bit_cast<T>(std::bit_cast<U>(std::numeric_limits<T>::quiet_NaN()) | U{123});
+  auto inputs = allInputs<T>();
+  inputs.push_back(nan);
+  inputs.push_back(-nan);
+  for (T x : inputs) {
+    ASSERT_EQ(signBit(x), std::signbit(x)) << x;
+    for (T sign : {T{0}, -T{0}, nan, -nan}) {
+      ASSERT_EQ(std::bit_cast<U>(copySign(x, sign)), std::bit_cast<U>(std::copysign(x, sign))) << x;
+    }
+  }
+}
+
+TEST(MathContracts, Signs) {
+  checkSigns(std__signbit__float, std__copysign__float__float);
+  checkSigns(std__signbit__double, std__copysign__double__double);
+}
+
 TEST(MathContracts, Classification) {
   for (float x : allInputs<float>()) {
     ASSERT_EQ(std__isfinite__float(x), std::isfinite(x)) << x;
