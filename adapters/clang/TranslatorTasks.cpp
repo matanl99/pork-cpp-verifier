@@ -440,11 +440,7 @@ Text Translator::taskCall(const Task& task) {
     call = c;
   } else {
     std::string name = cFunctionName(fn);
-    if (!fn.isDefined()) {  // in another TU, or trusted through the trust file
-      auto contract = contractFor(fn);
-      out_.externals[name] = contract ? *contract : std::string();
-      out_.contracts.emplace(name, trustName(fn));
-    }
+    if (!fn.isDefined()) externalCall(fn, name);  // in another TU, or trusted through the trust file
     std::string args;
     for (const std::string& x : each) args += (args.empty() ? "" : ", ") + x;
     call = name + "(" + args + ")";

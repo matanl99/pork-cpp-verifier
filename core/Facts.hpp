@@ -337,6 +337,11 @@ struct CFunction {
   // -> kontraktets C-namn (tomt om inget kan finnas, t.ex. för metoder).
   // Silver tar med översättningen från en annan TU om den finns, annars kontraktet.
   std::map<std::string, std::string> externals;
+  // SLV-21: of an external without a contract, a declaration without a
+  // prototype (`int f_x();`). Silver puts it in a program that has no
+  // translation of the function, so the program compiles and the prover
+  // reports the missing body: "no contract for".
+  std::map<std::string, std::string> bodiless;
   // SLV-125: with PORK_POST, what a loop in another unit needs of it as a
   // step (its USR in another unit's stepsWanted).
   std::optional<StepContract> step;

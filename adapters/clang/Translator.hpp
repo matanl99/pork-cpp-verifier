@@ -914,6 +914,9 @@ class Translator {
   Text pointerArgument(QualType param, const Expr* arg);
   static bool isTrustedCallee(const FunctionDecl& callee, const SourceManager& sm);
   Text contractFor(const FunctionDecl& callee);
+  // A call to a function not defined in this unit: its contract, or a
+  // declaration without a prototype when it has none (CFunction::bodiless).
+  void externalCall(const FunctionDecl& callee, const std::string& name);
   std::optional<Text> toStringCall(const CallExpr& c, const FunctionDecl& callee);
   bool largeSpanArgument(const CXXConstructExpr& c, const FunctionDecl*& withoutPost);
   static bool everyBitPatternIsAValue(QualType t);

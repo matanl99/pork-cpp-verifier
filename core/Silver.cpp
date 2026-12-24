@@ -591,6 +591,9 @@ std::vector<ContractProbe> silver(
       for (const auto& [name, contract] : c->externals)
         if (!contract.empty() && !defined.contains(name) && declared.insert("#define " + name).second)
           program += "#define " + name + " " + contract + "\n";
+    for (const CFunction* c : parts)
+      for (const auto& [name, decl] : c->bodiless)
+        if (!defined.contains(name) && declared.insert("bodiless " + name).second) program += decl;
     prototypes(parts, program);
     // Reuse Silver's declarations. The probe never executes the root.
     // Include only helpers reached by its contract. A modular stub can

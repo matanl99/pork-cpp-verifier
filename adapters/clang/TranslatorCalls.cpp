@@ -642,6 +642,22 @@ Text Translator::contractFor(const FunctionDecl& callee) {
   return name;
 }
 
+void Translator::externalCall(const FunctionDecl& callee, const std::string& name) {
+  auto contract = contractFor(callee);
+  out_.externals[name] = contract ? *contract : std::string();
+  out_.contracts.emplace(name, trustName(callee));
+  if (contract) return;
+  QualType rt = callee.getReturnType();
+  if (rt->isReferenceType()) return;
+  std::string ret = "void";
+  if (!rt->isVoidType()) {
+    auto r = cType(rt);
+    if (!r) return;
+    ret = *r;
+  }
+  out_.bodiless[name] = ret + " " + name + "();\n";
+}
+
 // SLV-137: a static member function of std::numeric_limits<T> for an
 // arithmetic T (max(), min(), lowest(), epsilon(), ...) is constexpr and
 // takes nothing: clang evaluates it, and C gets the value as a constant.
@@ -1021,9 +1037,7 @@ Text Translator::call(const CallExpr& c) {
     name = cFunctionName(*callee);
     if (inContract_) out_.contractCallees.insert(usrOf(*callee));
     if (!callee->isDefined()) {  // definierad i en annan TU, eller betrodd via trust-filen
-      auto contract = contractFor(*callee);
-      out_.externals[name] = contract ? *contract : std::string();
-      out_.contracts.emplace(name, trustName(*callee));
+      externalCall(*callee, name);
       out_.contractUsrs.emplace(name, usrOf(*callee));
     }
   }

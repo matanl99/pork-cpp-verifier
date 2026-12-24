@@ -239,7 +239,9 @@ SLV-21  Trusted functions need contracts
 A call of a trusted function shall use its C contract (contracts/std.c or
 --contracts). Without one: `not silver: no contract for 'f'`, not
 supported (for a function of a receipt, the reason says why it has none,
-STN-228). Such a call gives any result, so another finding of the same
+STN-228), also when no contract can be named for it (a raw pointer
+parameter): the call is then declared without a prototype, so the program
+compiles and the prover reports the missing contract. Such a call gives any result, so another finding of the same
 proof (a postcondition that reads the result) may come from a value no run
 has: the missing contract is the reason before any other finding, which the
 list of findings still shows (SLV-145). Contract files may include

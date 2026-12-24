@@ -18,7 +18,10 @@ is arbitrary. It checks
     (callee), and decremented calls decrement, silver in the receipt but
     without a contract there (not supported),
   - the same verdicts with the library's sources, apart from what only the
-    body shows.
+    body shows,
+  - in C, the same two reasons for functions with a pointer parameter, of
+    which a receipt carries no contract (the call is declared without a
+    prototype, so the proof reports the missing contract).
 Exit 77 when cbmc is missing.
 """
 import hashlib
@@ -54,6 +57,39 @@ def expect(verdicts, name, start, contains=""):
     v = verdicts.get(name)
     check(v is not None and v.startswith(start) and contains in v,
           f"{name}: expected '{start}' with '{contains}', got {v!r}")
+
+
+C_HEADER = "void add_to(unsigned *t, int a, int b);\nvoid put_one(unsigned *t);\n"
+C_LIBRARY = ('#include "ptr.h"\nvoid add_to(unsigned *t, int a, int b) { *t = (unsigned)(a + b); }\n'
+             "void put_one(unsigned *t) { *t = 1u; }\n")
+C_APP = ('#include "ptr.h"\nvoid put_sum(unsigned *t) { add_to(t, 1, 2); }\n'
+         "void put_first(unsigned *t) { put_one(t); }\n")
+
+
+def c_receipt_reasons(pork, d, include):
+    d.mkdir()
+    (d / "ptr.h").write_text(C_HEADER)
+    (d / "ptr.c").write_text(C_LIBRARY)
+    (d / "app.c").write_text(C_APP)
+    subprocess.run([shutil.which("cc") or "clang", "-std=c11", "-c", "ptr.c", "-o", "ptr.o"], cwd=d, check=True,
+                   timeout=60)
+    subprocess.run([shutil.which("llvm-ar") or "ar", "rcs", "libptr.a", "ptr.o"], cwd=d, check=True, timeout=60)
+    common = [pork, "--hints=no", "--color=never", "--silver", "--silver-jobs=2", "--no-silver-cache"]
+    tail = ["--", "-std=c11", "-I", str(d)]
+    p = subprocess.run([*common, f"--receipt-out={d / 'libptr.receipt'}", f"--receipt-library={d / 'libptr.a'}",
+                        "--receipt-header=ptr.h", "ptr.c", *tail], capture_output=True, text=True, cwd=d)
+    check(p.returncode in (0, 1) and (d / "libptr.receipt").exists(), f"C --receipt-out: {p.stdout}{p.stderr}")
+    p = subprocess.run([*common, f"--receipt={d / 'libptr.receipt'}", "app.c", *tail], capture_output=True,
+                       text=True, cwd=d)
+    v = {}
+    for line in p.stdout.splitlines():
+        m = LINE.match(line)
+        if m:
+            v[m.group(1)] = m.group(2)
+    expect(v, "put_sum", "stone: not silver (callee): calls 'add_to', which is stone but not silver in the receipt "
+                         "of libptr.a")
+    expect(v, "put_first", "stone: not silver (not supported): calls 'put_one', silver in the receipt of libptr.a, "
+                           "but the receipt carries no contract for it")
 
 
 def main():
@@ -121,6 +157,8 @@ def main():
             level = lambda x: (x or "").split(":")[0] + (" error" if "(error)" in (x or "") else "")
             check(level(w.get(name)) == level(v.get(name)),
                   f"{name}: with the sources {w.get(name)!r}, with the receipt {v.get(name)!r}")
+
+        c_receipt_reasons(pork, d / "c", include)
 
     for f in failures:
         print("FAIL " + f)

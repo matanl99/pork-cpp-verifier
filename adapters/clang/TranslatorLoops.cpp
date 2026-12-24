@@ -1897,11 +1897,7 @@ Text Translator::targetsCall(const std::vector<const FunctionDecl*>& targets, co
     } else {
       name = cFunctionName(callee);
       if (inContract_) out_.contractCallees.insert(usrOf(callee));
-      if (!callee.isDefined()) {
-        auto contract = contractFor(callee);
-        out_.externals[name] = contract ? *contract : std::string();
-        out_.contracts.emplace(name, trustName(callee));
-      }
+      if (!callee.isDefined()) externalCall(callee, name);
     }
     std::string one = name + "(" + args + ")";
     chain = chain.empty() ? one : "(" + sel + " == " + std::to_string(j) + " ? " + one + " : " + chain + ")";
@@ -2055,11 +2051,7 @@ Text Translator::viewCallable(const Expr* callable, const std::string& element, 
       (isa<CXXMethodDecl>(f) && objectMember(cast<CXXMethodDecl>(f))))
     return fail("function of a view that is neither a lambda nor a function of the program (not translated yet)");
   std::string name = cFunctionName(*f);
-  if (!f->isDefined()) {
-    auto contract = contractFor(*f);
-    out_.externals[name] = contract ? *contract : std::string();
-    out_.contracts.emplace(name, trustName(*f));
-  }
+  if (!f->isDefined()) externalCall(*f, name);
   TRY(a, argumentFor(*f));
   return name + "(" + a + ")";
 }
