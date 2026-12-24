@@ -1484,8 +1484,10 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
   // definitions uses one of them and does not say which. A definition
   // counts when clang sees it, in either reading of the file, or CBMC
   // does: the proof reads the files with a preprocessor and name rules of
-  // its own. Two receipts with the same function are not compared.
-  if (!contractFiles.empty()) {
+  // its own. Two receipts with the same function are not compared. Also
+  // with receipts alone: a receipt's contract may define a name std.c
+  // defines (a function `std__abs(int)` of the library is std__abs__int).
+  if (contracts.size() > 1) {
     std::map<std::string, std::size_t> definedIn;
     for (std::size_t k = 0; k < contracts.size(); ++k) {
       std::set<std::string> names = pork::contractDefinitions(contracts[k], {contractsDir});
@@ -1496,7 +1498,8 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
         auto shown = [&](std::size_t i) {
           return i < ownContracts ? contracts[i] : std::string("the contracts of a receipt");
         };
-        llvm::errs() << fatal << "--contracts: '" << name << "' has a contract in both " << shown(known->second)
+        llvm::errs() << fatal << (contractFiles.empty() ? "--receipt" : "--contracts") << ": '" << name
+                     << "' has a contract in both " << shown(known->second)
                      << " and " << shown(k) << ": a function has one contract, remove one of them\n";
         return pork::analysisFailed;
       }

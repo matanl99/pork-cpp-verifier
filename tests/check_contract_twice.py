@@ -12,6 +12,9 @@
     #ifdef __CPROVER__ or #ifndef __clang__, one named by an asm label,
   - and so does a --contracts file that defines a function whose contract
     a receipt carries,
+  - and so does a receipt alone whose contract has the name of a function
+    of contracts/std.c (a library function `std__abs(int)` is
+    std__abs__int, as std::abs(int) is), with --receipt in the message,
   - a static helper of the same name in two files is no clash, and neither
     is a contract for a function that no other file defines.
 """
@@ -138,6 +141,24 @@ def main():
             check(both.returncode != 0 and f"'{name.group(1)}' has a contract in both " in both.stderr and
                   "the contracts of a receipt" in both.stderr and "quarter:" not in both.stdout,
                   f"a contract file against a receipt: {both.stdout}{both.stderr}")
+
+        # A receipt alone: its contract takes the name of std::abs(int).
+        (work / "abs.hpp").write_text("int std__abs(int a);\n")
+        (work / "abs.cpp").write_text('#include "abs.hpp"\nint std__abs(int a) { return a < 0 ? 0 : 7; }\n')
+        (work / "user.cpp").write_text("#include <cstdlib>\n"
+                                       "int g(int x) { return x < -9 || x > 9 ? 0 : 100 / (std::abs(x) - 6); }\n")
+        subprocess.run([shutil.which("clang++") or "c++", "-std=c++23", "-I", str(work), "-c", "abs.cpp", "-o", "abs.o"],
+                       cwd=work, check=True, timeout=60)
+        subprocess.run([shutil.which("llvm-ar") or "ar", "rcs", "libabs.a", "abs.o"], cwd=work, check=True, timeout=60)
+        made = subprocess.run([*base, f"--receipt-out={work / 'abs.receipt'}", f"--receipt-library={work / 'libabs.a'}",
+                               str(work / "abs.cpp"), *tail], capture_output=True, text=True, timeout=300)
+        text = (work / "abs.receipt").read_text() if (work / "abs.receipt").exists() else ""
+        check(" std__abs__int\n" in text, f"a receipt with the contract std__abs__int: {made.stdout}{made.stderr}")
+        alone = subprocess.run([*base, f"--receipt={work / 'abs.receipt'}", str(work / "user.cpp"), *tail],
+                               capture_output=True, text=True, timeout=300)
+        check(alone.returncode != 0 and "--receipt: 'std__abs__int' has a contract in both " in alone.stderr and
+              "the contracts of a receipt" in alone.stderr and "g:" not in alone.stdout,
+              f"a receipt alone against std.c: {alone.stdout}{alone.stderr}")
 
 
 main()

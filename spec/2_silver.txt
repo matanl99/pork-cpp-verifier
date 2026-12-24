@@ -244,8 +244,9 @@ proof (a postcondition that reads the result) may come from a value no run
 has: the missing contract is the reason before any other finding, which the
 list of findings still shows (SLV-145). Contract files may include
 "pork_contracts.h" (PORK_FINITE_F/D, nondet_*). A function has one contract:
-when a --contracts file defines a function that contracts/std.c, another
---contracts file or the contracts of a receipt also define, pork shall stop
+when a --contracts file or the contracts of a receipt define a function
+that contracts/std.c, another --contracts file or (for a --contracts file)
+the contracts of a receipt also define, pork shall stop
 before any proof with `--contracts: 'f' has a contract in both A and B`,
 since a prover given two definitions uses one of them without saying which.
 A definition counts in any spelling a prover would use: inline, inside a
