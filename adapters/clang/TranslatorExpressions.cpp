@@ -478,6 +478,14 @@ Text Translator::unmarkedExpr(const Expr* e) {
     }
     if (b->isEqualityOp())  // from_chars_result::ptr against S.data() + k
       if (auto r = fromCharsPtrCompare(*b)) return *r;
+    // Preserve the validated self-move guard using the actual C addresses.
+    if (const auto* m = dyn_cast<CXXMethodDecl>(&fd_); b->getOpcode() == BO_NE &&
+        m && m->isMoveAssignmentOperator() && owning_detail::selfGuard(b, *m->getParamDecl(0)) &&
+        llvm::any_of(m->getParent()->fields(), [](const FieldDecl* f) { return arrayLength(*f); })) {
+      const auto* arg = isa<CXXThisExpr>(b->getLHS()->IgnoreParenImpCasts()) ? b->getRHS() : b->getLHS();
+      TRY(source, expr(arg));
+      return "(" + selfPointer() + " != " + source + ")";
+    }
     // SLV-50: bara jämförelse med null; två objekt är aldrig samma i beviset.
     if (b->isEqualityOp() && b->getLHS()->getType()->isPointerType() &&
         b->getLHS()->isNullPointerConstant(ctx_, Expr::NPC_ValueDependentIsNotNull) == Expr::NPCK_NotNull &&

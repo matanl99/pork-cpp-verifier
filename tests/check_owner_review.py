@@ -1,5 +1,7 @@
 """Analyze owner fixtures without executing their bodies."""
 from pathlib import Path
+import shutil
+import tempfile
 import subprocess
 import sys
 
@@ -37,3 +39,19 @@ for function in direct + clients:
 
 for fixture in ("meta", "extra"):
     expect(analyze(fixture), "assigned", "not-stone: 'a' is used after std::move(a)")
+
+if shutil.which("cbmc"):
+    for fixture in ("ctor", "assign"):
+        with tempfile.TemporaryDirectory() as kept:
+            output = analyze(fixture, "--silver", "--silver-jobs=1", "--no-silver-cache",
+                             "--silver-eva=false", "--keep-c", kept)
+            for function in ("last", "direct_last"):
+                expect(output, function, "silver (up to")
+            for function in ("end", "direct_end"):
+                expect(output, function, "stone: not silver (error): precondition of 'Storage::at'")
+            # Check the source in the translated operation, including hidden storage.
+            guard = "self != &(*o)" if fixture == "assign" else "self->n_ = ({"
+            models = [path.read_text() for path in Path(kept).glob("silver_*.c")]
+            assert any(all(fragment in model for fragment in
+                           (guard, "(*o).data_.has = 0", "(*o).data_.size = 0", "(*o).n_ = 0"))
+                       for model in models), output

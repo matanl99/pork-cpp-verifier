@@ -386,7 +386,8 @@ Text Translator::ownedValue(const FieldDecl& f, const Expr* e) {
       return fail("std::exchange into the owning field '" + f.getNameAsString() + "' (not translated yet)");
     TRY(q, expr(call->getArg(0)));
     std::string tmp = "pork_ox" + std::to_string(++loops_);
-    return "({ " + ct + " " + tmp + " = " + q + "; " + q + ".has = 0; " + tmp + "; })";
+    const std::string clearSize = arrayLength(*src) ? q + ".size = 0; " : "";
+    return "({ " + ct + " " + tmp + " = " + q + "; " + q + ".has = 0; " + clearSize + tmp + "; })";
   }
   // f(o.f) med `o.f = nullptr;` först i kroppen (STN-106): som
   // std::exchange ovan. Inget mellan stegen når o.f, så o.f töms redan här.
@@ -1283,11 +1284,10 @@ Text Translator::record(const CXXRecordDecl& decl) {
   // kopiering; översättningen vore inte exakt (SLV-2). SLV-76: en egen
   // flyttkonstruktor anropas där den körs (construct); en implicit flytt som
   // skulle köra den, och std-typer över klassen, översätts inte.
-  // SLV-40: a user-provided copy constructor or copy assignment operator is
-  // called where it runs; a user-provided move assignment operator is not
-  // translated yet.
+  // Only the closed array protocol has a translated move assignment.
   for (const CXXMethodDecl* m : rd->methods())
-    if (m->isMoveAssignmentOperator() && m->isUserProvided())
+    if (m->isMoveAssignmentOperator() && m->isUserProvided() &&
+        !llvm::any_of(rd->fields(), [](const FieldDecl* f) { return arrayLength(*f); }))
       return fail("type " + recordName(*rd) + " with a user-provided move assignment (not translated yet)");
   std::string name = "struct s_" + ident(recordName(*rd)) + "_" + hash8(usrOf(*rd));
   if (recordsInProgress_.contains(name)) return fail("recursive type " + recordName(*rd) + " (not translated yet)");

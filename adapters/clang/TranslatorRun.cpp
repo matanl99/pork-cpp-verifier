@@ -218,7 +218,10 @@ std::expected<CFunction, std::string> Translator::run() {
     if (const auto* ref = t->getAs<ReferenceType>()) {
       // SLV-76: källan i en egen flyttkonstruktor är en pekare, som T&.
       const auto* mc = dyn_cast<CXXConstructorDecl>(&fd_);
-      if (!isa<LValueReferenceType>(ref) && !(mc != nullptr && mc->isMoveConstructor() && i == 0))
+      const auto* method = dyn_cast<CXXMethodDecl>(&fd_);
+      const bool arrayMove = method && method->isMoveAssignmentOperator() && i == 0 &&
+          llvm::any_of(method->getParent()->fields(), [](const FieldDecl* f) { return arrayLength(*f); });
+      if (!isa<LValueReferenceType>(ref) && !arrayMove && !(mc != nullptr && mc->isMoveConstructor() && i == 0))
         return fail("rvalue reference parameter");
       pointer = viaPointer(t, &fd_);  // const T& blir ett värde, utom const std::string& (SLV-59)
       t = ref->getPointeeType();

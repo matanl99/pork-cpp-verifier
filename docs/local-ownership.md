@@ -73,6 +73,26 @@ Stone establishes lifetime and ownership. Silver uses a bounded array
 and needs an index contract. Arbitrary allocator policies, uninitialized
 storage and unrestricted pointer arithmetic remain outside this model.
 
+### Bounded array moves in Silver
+
+The array model pairs a private pointer to value-initialized arithmetic
+elements with one private size field. For a move constructor, the two
+initializers must exchange the source pointer with literal `nullptr`
+and its length with literal zero. Move assignment must guard against
+self-assignment, release the old array, perform both exchanges and
+return the destination. The guard compares the actual object addresses.
+The destination inherits the elements and both lengths. The source loses
+its presence flag and both its modeled size and its size field become zero.
+
+The bound reported by Silver applies to the proof. A constructor with an
+unconstrained allocation size can still reach the growth limit. With two
+elements and a precondition `i < n_`, index 1 is provable and index 2
+violates the precondition, including after assignment to a former
+four-element destination. See the direct and moved cases in
+`tests/data/owner_review/{ctor,assign}.cpp`. This rule does not cover
+arbitrary move assignment bodies or establish the behavior of an outer
+copyable buffer.
+
 ## Exclusive chains
 
 Write E for an empty root and N for an owned head and a disjoint

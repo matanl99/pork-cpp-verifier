@@ -1,5 +1,6 @@
 // The translation to C: members, unary operators, bytes, calls, construction, initialization.
 #include "Translator.hpp"
+#include "PureExchange.hpp"
 #include "FunctionPointer.hpp"
 #include "Lookup.hpp"
 
@@ -579,6 +580,21 @@ std::optional<Text> Translator::stdHashCall(const CallExpr& c, const FunctionDec
 }
 
 Text Translator::call(const CallExpr& c) {
+  // The array protocol validates both exchanges and their source parameter.
+  if (owning_detail::literalExchange(&c, true)) {
+    const auto* member = dyn_cast<MemberExpr>(c.getArg(0)->IgnoreParenImpCasts());
+    const auto* length = member ? dyn_cast<FieldDecl>(member->getMemberDecl()) : nullptr;
+    const auto* method = dyn_cast<CXXMethodDecl>(&fd_);
+    if (length && method && isPath(c.getArg(0)) &&
+        llvm::any_of(method->getParent()->fields(), [length](const FieldDecl* f) {
+          return arrayLength(*f) == length;
+        })) {
+      TRY(q, expr(c.getArg(0)));
+      TRY(ct, cType(length->getType()));
+      std::string tmp = "pork_length" + std::to_string(++loops_);
+      return "({ " + ct + " " + tmp + " = " + q + "; " + q + " = 0; " + tmp + "; })";
+    }
+  }
   if (oldValue(&c) != nullptr) {  // SLV-51: kopian från ingången
     auto it = olds_.find(&c);
     if (it == olds_.end()) return fail("PORK_OLD outside PORK_POST");
