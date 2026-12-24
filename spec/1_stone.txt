@@ -533,7 +533,8 @@ succeeds. The remaining value type rules apply to C (STN-4).
   f. everywhere else f is used only through `this`, outside lambdas and
      unevaluated operands, as: a test (`if (f)`, `!f`, `f ? a : b`), a
      comparison with a null pointer constant, or `*f` / `f->m`; in a const
-     member function `*f` and `f->m` are only read (converted to a value,
+     member function `*f` and `f->m` are only read, directly or as a
+     branch of `?:` (converted to a value,
      copied by a trivial copy constructor of the same type, or
      the object of a call to a const member function, `f->size()` or
      `(*f).size()`, whose result is a number, an enumeration or void, or is

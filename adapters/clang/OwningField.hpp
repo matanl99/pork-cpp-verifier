@@ -394,6 +394,11 @@ class UseScan {
         if (const auto* md = dyn_cast<CXXMethodDecl>(m->getMemberDecl())) return constCall(*md, up + 1);
         return false;
       }
+      // `p_ ? *p_ : d`: a branch of ?: is used as the whole expression is
+      // (a value read, or a reference handed out, which handsOut sees).
+      if (const auto* q = dyn_cast<AbstractConditionalOperator>(p);
+          q != nullptr && skipParens(q->getCond()) != skipParens(cast<Expr>(parent(up - 1))))
+        continue;
       if (const auto* c = dyn_cast<ImplicitCastExpr>(p)) {
         if (c->getCastKind() == CK_LValueToRValue) return true;
         // A trivial copy can bind its source to const T& without
