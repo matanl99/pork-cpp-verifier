@@ -3,8 +3,7 @@
 // SLV-68, SLV-130: a std::vector of bytes made a writable std::span at a
 // call to a function with PORK_POST takes the contract, and the elements get
 // new values for any size (model B), as for a span that is only read. The
-// function that writes is proved for every size too. ESBMC copies the new
-// bytes in a loop, which stops at --unwind, and keeps the vector's bound.
+// function that writes is proved for every size too.
 
 // std-trust: builtin
 #include <cstddef>
@@ -38,7 +37,6 @@ void clear_all(std::span<std::uint8_t> bytes) {
 // The vector through the span: any size.
 // rules: SLV-68, SLV-130
 // expect: silver: assuming std::span size <= PTRDIFF_MAX / element size, std::vector size <= PTRDIFF_MAX / element size
-// expect[esbmc]: silver: assuming std::span size <= PTRDIFF_MAX / element size, std::vector size <= 16
 void clear(std::vector<std::uint8_t>& buffer) {
     PORK_PRE(buffer.size() <= kMax);
     clear_all(buffer);
@@ -47,7 +45,6 @@ void clear(std::vector<std::uint8_t>& buffer) {
 // After the call the elements are new values, and the size is the same.
 // rules: SLV-68, SLV-130
 // expect: silver: assuming std::span size <= PTRDIFF_MAX / element size, std::vector size <= PTRDIFF_MAX / element size
-// expect[esbmc]: silver: assuming std::span size <= PTRDIFF_MAX / element size, std::vector size <= 16
 std::uint8_t clear_then_first(std::vector<std::uint8_t>& buffer) {
     PORK_PRE(buffer.size() <= kMax && !buffer.empty());
     clear_all(buffer);

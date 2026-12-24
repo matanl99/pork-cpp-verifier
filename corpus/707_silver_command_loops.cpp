@@ -101,10 +101,11 @@ int bump(int n) {
   return n + 1;
 }
 
-// The count breaks the invariant only after 100 rounds; induction finds
-// it, where unrolling the loop 64 times would not.
-// rules: SLV-156
-// expect: stone: not silver: loop invariant: the round keeps the precondition of 'bump'
+// The count breaks the invariant only after 100 rounds. The proof by
+// induction fails, and the retry with the loop unrolled stops before it
+// can confirm the error.
+// rules: SLV-156, SLV-125
+// expect: stone: not silver (model limit): loop proof reached the unrolling limit of 64 steps
 int count_plus(std::istream& in) {
   int n = 0;
   char c = ' ';

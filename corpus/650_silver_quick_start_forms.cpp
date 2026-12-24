@@ -75,6 +75,7 @@ unsigned long long gcd_unbounded(unsigned long long a, unsigned long long b) {
 
 // rules: SLV-17
 // expect: silver: assuming std::span size <= 16
+// expect[esbmc]: silver: assuming std::span size <= PTRDIFF_MAX / element size
 void copy_into(std::span<const int> src, std::span<int> dst) {
   PORK_PRE(dst.size() >= src.size());
   for (std::size_t i = 0; i < src.size(); ++i) dst[i] = src[i];

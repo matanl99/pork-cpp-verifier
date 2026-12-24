@@ -37,11 +37,8 @@ void invert_span(std::span<std::uint8_t> px) {
 
 class Buffer {
 public:
-    // (ESBMC writes the span in a loop up to --unwind: model A's bound,
-    // where the call is never reached.)
     // rules: SLV-68, SLV-130
     // expect: silver: assuming std::span size <= PTRDIFF_MAX / element size, std::vector size <= PTRDIFF_MAX / element size
-    // expect[esbmc]: stone: not silver (model limit): line 46 is never reached
     void invert() {
         if (bytes_.size() > kMax) return;
         invert_span(bytes_);
