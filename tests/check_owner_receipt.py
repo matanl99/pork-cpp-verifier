@@ -79,3 +79,26 @@ int main() { return combined(42) == 42 ? 0 : 1; }
     run(compiler, "-std=c++23", "-c", "value.cpp", "-o", "value.o")
     run(archiver, "rs", library, "value.o")
     require(analyse("client.cpp", use, *flags, expected=2), r"is not the library .*SHA-256 differs")
+
+# Check the same concrete template in a joint analysis and through a receipt.
+with tempfile.TemporaryDirectory() as work:
+    root = Path(work)
+    fixtures = Path(__file__).resolve().parent / "unique_owner"
+    for name in ("point.hpp", "lib.cpp", "client.cpp"):
+        (root / name).write_bytes((fixtures / "point" / name).read_bytes())
+    run(compiler, "-std=c++23", "-c", "lib.cpp", "-o", "lib.o")
+    run(archiver, "rcs", "libpoint.a", "lib.o")
+    run(compiler, "-std=c++23", "client.cpp", "libpoint.a", "-o", "client")
+    run(root / "client")
+    flags = ["--trust", fixtures / "unique_owner.trust"]
+    joint = analyse("client.cpp", *flags, "lib.cpp")
+    exported = analyse("lib.cpp", *flags, "--receipt-out=point.receipt",
+                       "--receipt-library=libpoint.a", "--receipt-header=point.hpp")
+    require(exported, r"by_ref: stone: requires non-empty 'a.p'")
+    imported = analyse("client.cpp", *flags, "--receipt=point.receipt")
+    for name in ("good", "returned", "direct", "local_move", "main"):
+        require(joint, rf": {name}: stone")
+        require(imported, rf": {name}: stone: assuming receipt libpoint\.a")
+    for name in ("empty", "empty_direct", "returned_empty", "after"):
+        for output in (joint, imported):
+            require(output, rf": {name}: not-stone: loans: .*may be empty")
