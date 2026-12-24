@@ -1928,6 +1928,12 @@ Reason Checker::movedFrom(const Expr* call, const Expr* arg) {
     const auto* member = cast<MemberExpr>(arg->IgnoreParenImpCasts());
     effectGranted_.insert(member->getBase()->IgnoreParenImpCasts());
   }
+  // std::move(*opt) writes the contained value. Dereferencing the
+  // optional is part of that path, not another modifying call.
+  if (const Expr* obj = accessorObject(arg)) {
+    const auto* rd = obj->getType()->getAsCXXRecordDecl();
+    if (rd && rd->isInStdNamespace() && rd->getNameAsString() == "optional") markWrite(arg);
+  }
   // STN-100: för en väg (bara fält) räcker att inget överlappande förekommer.
   bool pathMove = !p->fields.empty() && !p->open;
   if (auto r = sameExpression(call, *p, moveSource || pathMove)) return r;

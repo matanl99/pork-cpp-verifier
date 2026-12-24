@@ -5,6 +5,7 @@
 #include "StdFunction.hpp"
 #include "LocalOwner.hpp"
 #include "LoanChecker.hpp"
+#include "Move.hpp"
 #include "PureExchange.hpp"
 #include "JoinLoop.hpp"
 #include "Lookup.hpp"
@@ -939,6 +940,29 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
     // unique_ptr, resultatets tillstånd.
     const LoanRule lrule = libraryRuleImpl(ctx_.lib, fd);
     const Summary* own = ownSummary(fd);
+    // STN-57: a pointer into an optional, or to the optional itself,
+    // can still read the moved value. Its address need not be invalidated.
+    if (const Expr* arg = moveArg(c); checking_ && arg) {
+      const auto* access = dyn_cast<CallExpr>(arg->IgnoreParenImpCasts());
+      const auto* method = access ? dyn_cast_or_null<CXXMethodDecl>(access->getDirectCallee()) : nullptr;
+      if (optionalOwner(arg->getType()) ||
+          (method && method->getParent()->isInStdNamespace() && method->getParent()->getNameAsString() == "optional" &&
+           (method->getOverloadedOperator() == OO_Star || method->getNameAsString() == "value"))) {
+        const auto live = liveAt(c, s);
+        for (const PlaceRef& source : places(arg, s)) {
+          if (source.place.root.kind != Root::object) continue;
+          for (const auto& [v, ids] : s) {
+            if (!live.contains(v)) continue;
+            for (int id : ids)
+              // STN-90 permits testing the owner itself after a move.
+              if ((isUniquePtr(arg->getType()) ? invalidates : overlap)(source.place, loans_[id].place) &&
+                  !deadSlot(v, id, c, s, live))
+                return failChange(c, "moves '" + text(source.place) + "' while " + name(v) + " borrows '" +
+                                         text(loans_[id].place) + "' and is used later", v);
+          }
+        }
+      }
+    }
     // `this Self&& self` (libstdc++'s std::indirect::operator*): argument 0
     // is the object, though operands() keeps it as parameter 0.
     bool explicitObject = isa_and_nonnull<CXXMethodDecl>(fd) && cast<CXXMethodDecl>(fd)->isExplicitObjectMemberFunction();

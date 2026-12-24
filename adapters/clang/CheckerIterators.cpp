@@ -3,6 +3,7 @@
 #include "Checker.hpp"
 #include "FunctionPointer.hpp"
 #include "Lookup.hpp"
+#include "Move.hpp"
 
 using namespace clang;
 
@@ -264,6 +265,23 @@ bool Checker::emptyConstObject(const Use& u) {
 std::optional<Path> Checker::pathOfUse(const Use& u) const {
   if (u.path) return u.path;
   if (u.pointer) return std::nullopt;
+  // A move constructor receiving *std::move(opt) or std::move(opt).value()
+  // writes the payload of opt. Keep the original root for the loan check.
+  if (u.e && u.e->isXValue()) {
+    const auto* call = dyn_cast<CallExpr>(stripNoOp(u.e));
+    const auto* md = call ? dyn_cast_or_null<CXXMethodDecl>(call->getDirectCallee()) : nullptr;
+    if (md && md->getRefQualifier() == RQ_RValue && md->getParent()->isInStdNamespace() &&
+        md->getParent()->getNameAsString() == "optional" &&
+        (md->getOverloadedOperator() == OO_Star || md->getNameAsString() == "value")) {
+      const auto* member = dyn_cast<CXXMemberCallExpr>(call);
+      const Expr* obj = member ? member->getImplicitObjectArgument() : call->getArg(0);
+      if (const Expr* source = moveArg(obj)) {
+        auto path = pathOf(source);
+        if (path) path->open = true;
+        return path;
+      }
+    }
+  }
   return pathOf(u.e);
 }
 

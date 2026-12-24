@@ -255,6 +255,10 @@ Changes since 0.15.0.
   optional field, out. Later uses of the object and of local aliases are
   followed, and a live loan that overlaps the moved field is rejected
   while a sibling field stays usable (STN-57).
+- **More ways to move out of a local `std::optional`.**
+  `std::move(*opt)`, `std::move(opt).value()` and `*std::move(opt)` are
+  followed like `std::move(opt.value())` was. A live loan of the optional
+  or of its value is rejected at the move (STN-57).
 
 ### Silver
 

@@ -198,3 +198,63 @@ bool put_arrow(int& pos, std::optional<Code> c) {
 std::optional<Code> two_updates(int& pos) {
   return next_code(pos = 2);
 }
+
+// rules: STN-57, STN-21
+// expect: stone: assuming
+std::string move_value(std::optional<std::string> o) { return std::move(o).value(); }
+
+// rules: STN-57, STN-21
+// expect: stone: assuming
+std::string move_star(std::optional<std::string> o) { return *std::move(o); }
+
+// rules: STN-57, STN-21
+// expect: stone: assuming
+std::string move_inner(std::optional<std::string> o) { return std::move(*o); }
+
+// rules: STN-57
+// expect: not-stone: used after std::move
+bool reuse_optional(std::optional<std::string> o) {
+  std::string s = std::move(*o);
+  return o.has_value();
+}
+
+// rules: STN-57
+// expect: not-stone: used after std::move
+bool reuse_after_value(std::optional<std::string> o) {
+  std::string s = std::move(o).value();
+  return o.has_value();
+}
+
+// rules: STN-57, STN-62
+// expect: not-stone: borrows
+std::string saved_payload(std::optional<std::string> o) {
+  const auto* p = &*o;
+  auto x = std::move(*o);
+  return *p;
+}
+
+// rules: STN-57, STN-62
+// expect: not-stone: borrows
+std::string saved_optional(std::optional<std::string> o) {
+  const auto* p = &o;
+  auto x = std::move(*o);
+  return **p;
+}
+
+#include <memory>
+using OptionalOwner = std::optional<std::unique_ptr<int>>;
+// rules: STN-90
+// expect: stone: assuming
+bool test_moved_owner(OptionalOwner v) {
+  const auto* p = &*v;
+  auto x = std::move(*v);
+  return *p != nullptr;
+}
+
+// rules: STN-90
+// expect: not-stone: empty
+int read_moved_owner(OptionalOwner v) {
+  const auto* p = &*v;
+  auto x = std::move(*v);
+  return **p;
+}
