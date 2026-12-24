@@ -14,6 +14,7 @@ more work than it needs, is a `note:` on stderr that names its entry.
 |---|---|---|
 | [HLP-SPAN-1](HLP-SPAN-1.md) | a pointer used as an array: `ArraySubscriptExpr on a pointer`, pointer arithmetic | `std::span` |
 | [HLP-MEMCPY-1](HLP-MEMCPY-1.md) | `memcpy` or `memmove` on part of a buffer | `std::copy_n` or `std::ranges::copy` between separate buffers, or a local array for a word |
+| [HLP-GNU-ASSERT-1](HLP-GNU-ASSERT-1.md) | `assert` in GNU C: `cannot follow the loans of StmtExpr, the GNU form of assert` | `-std=c11` or `-std=c23` |
 | [HLP-GLOBAL-1](HLP-GLOBAL-1.md) | a variable with static storage | the state as a parameter, constants as `constexpr` |
 | [HLP-EFFECT-1](HLP-EFFECT-1.md) | a side effect inside an expression | separate statements |
 | [HLP-ALIAS-1](HLP-ALIAS-1.md) | two operands of a call may be the same object | a local copy, or two separate objects |

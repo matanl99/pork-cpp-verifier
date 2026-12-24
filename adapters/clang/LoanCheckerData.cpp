@@ -1357,8 +1357,19 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
   }
   // Tillåtelselista (designbeslut): ett element som ingen gren
   // ovan hanterar måste vara känt för att sakna låneeffekt, annars nej.
-  if (!withoutLoanEffect(st))
+  if (!withoutLoanEffect(st)) {
+    // glibc's assert in GNU C (-std=gnu11) is a statement expression; with
+    // -std=c11 or -std=c23 it is the form STN-20 knows.
+    if (isa<StmtExpr>(st) && st->getBeginLoc().isMacroID()) {
+      const LangOptions& lang = fd_.getASTContext().getLangOpts();
+      for (SourceLocation loc = st->getBeginLoc(); loc.isMacroID(); loc = sm_.getImmediateMacroCallerLoc(loc))
+        if (Lexer::getImmediateMacroName(loc, sm_, lang) == "assert") {
+          fail(st, "cannot follow the loans of StmtExpr, the GNU form of assert");
+          return;
+        }
+    }
     fail(st, std::string("cannot follow the loans of ") + st->getStmtClassName());
+  }
 }
 
 // Noder som bara läser eller räknar: de skapar, flyttar eller ändrar inga
