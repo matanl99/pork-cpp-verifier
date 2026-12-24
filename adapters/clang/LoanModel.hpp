@@ -3,6 +3,7 @@
 #pragma once
 
 #include "LoanCheck.hpp"
+#include "LibraryOrigin.hpp"
 #include "TemplateArgs.hpp"
 #include "LocalCheck.hpp"
 #include "Lookup.hpp"
@@ -245,7 +246,7 @@ inline const CXXRecordDecl* patternOf(const CXXRecordDecl* rd) {
   return rd;
 }
 
-inline bool inStd(const Decl& d);
+inline bool inStd(const Decl& d) { return library::loanNamespace(d); }
 
 // [template.valarray]: std::valarray owns its elements as std::vector does,
 // but clang does not mark it [[gsl::Owner]].
@@ -363,7 +364,7 @@ inline bool stdIteratorParam(QualType t) {
 
 inline const ParmVarDecl* iteratorGroup(const FunctionDecl& fd, const ParmVarDecl* p) {
   if (p == nullptr || !stdIteratorParam(p->getType())) return nullptr;
-  if (fd.getASTContext().getSourceManager().isInSystemHeader(fd.getLocation()) || inStd(fd)) return nullptr;
+  if (library::usesLibraryLoanRules(fd)) return nullptr;
   const ParmVarDecl* first = nullptr;
   unsigned count = 0;
   for (const ParmVarDecl* q : fd.parameters())
@@ -381,17 +382,6 @@ inline const ParmVarDecl* iteratorGroup(const FunctionDecl& fd, const ParmVarDec
 // parameter, which all of them share as the object they point into (the
 // callers check that they do). Otherwise nullptr.
 inline const ParmVarDecl* iteratorGroup(const FunctionDecl& fd, const ParmVarDecl* p);
-
-inline bool inStd(const Decl& d) {
-  for (const DeclContext* dc = d.getDeclContext(); dc != nullptr; dc = dc->getParent())
-    // `extern "C++" { namespace std {` (libstdc++:s <cmath>/<math.h>
-    // öppnar namnrymden så först) är också på toppnivå: länkspecifikationen
-    // är transparent.
-    if (const auto* ns = dyn_cast<NamespaceDecl>(dc);
-        ns != nullptr && ns->getParent()->getRedeclContext()->isTranslationUnit())
-      return ns->getName() == "std" || ns->getName() == "__gnu_cxx";
-  return false;
-}
 
 // Namnet på en anropad funktion i ett meddelande: en niebloid i std::ranges
 // med algoritmens namn (`std::ranges::copy`, inte

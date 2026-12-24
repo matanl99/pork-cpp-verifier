@@ -889,9 +889,7 @@ bool LoanChecker::lambdaWritesCaptures(const CXXRecordDecl& rd) {
 // Sammanfattningen av en egen anropad funktion, eller nullptr (std, virtuell,
 // ingen kropp i TU:n, rekursion, eller modellen avvisar den).
 const Summary* LoanChecker::ownSummary(const FunctionDecl* fd) {
-  if (fd == nullptr || inStd(*fd)) return nullptr;
-  // Bibliotekskod (även __gnu_cxx m.fl.) har kategorisammanfattningar.
-  if (fd->getASTContext().getSourceManager().isInSystemHeader(fd->getLocation())) return nullptr;
+  if (fd == nullptr || library::usesLibraryLoanRules(*fd)) return nullptr;
   if (const auto* md = dyn_cast<CXXMethodDecl>(fd); md != nullptr && md->isVirtual()) return nullptr;
   const FunctionDecl* def = fd->getDefinition();
   // STN-62: defined in another unit: its summary from there, if any.
