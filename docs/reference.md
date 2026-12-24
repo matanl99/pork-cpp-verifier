@@ -222,8 +222,10 @@ for all sizes. The original size bound still applies.
 Consider a narrower range only if it still covers the intended inputs.
 The [JSON report](verdicts.md) separates the declared condition from the
 range the proof actually used. Use the `pork/annotations.hpp` supplied
-with the Pork executable you run. An older copy under a project's own
-include directory can hide new annotations.
+with the Pork executable you run. Pork recognizes its header by its text:
+an older or edited copy under a project's own include directory is project
+code, and its conditions on `PORK_ANALYSIS` reject the functions of the
+translation unit (STN-128).
 
 The annotation imposes no runtime check or obligation on callers. Pork checks
 direct callers against the implementation, which can take longer than using

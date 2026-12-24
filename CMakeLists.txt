@@ -163,6 +163,12 @@ target_include_directories(pork_clang PUBLIC adapters/clang)
 file(READ ${CMAKE_CURRENT_SOURCE_DIR}/contracts/pork_string.h PORK_STRING_H)
 configure_file(adapters/clang/PorkStringText.inc.in ${CMAKE_CURRENT_BINARY_DIR}/generated/PorkStringText.inc @ONLY)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS contracts/pork_string.h)
+# STN-128: pork's annotation headers as this pork was built with them. Only a
+# file with exactly this text is pork's (ClangFactsSource.cpp, annotationHeader).
+file(READ ${CMAKE_CURRENT_SOURCE_DIR}/include/pork/annotations.hpp PORK_ANNOTATIONS_HPP)
+file(READ ${CMAKE_CURRENT_SOURCE_DIR}/include/pork/annotations.h PORK_ANNOTATIONS_H)
+configure_file(adapters/clang/PorkAnnotationsText.inc.in ${CMAKE_CURRENT_BINARY_DIR}/generated/PorkAnnotationsText.inc @ONLY)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS include/pork/annotations.hpp include/pork/annotations.h)
 target_include_directories(pork_clang PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
 target_include_directories(pork_clang SYSTEM PUBLIC ${CLANG_INCLUDE_DIRS} ${LLVM_INCLUDE_DIRS})
 target_link_libraries(pork_clang PUBLIC pork_core clang-cpp LLVM PRIVATE pork_process)
@@ -813,6 +819,10 @@ set_tests_properties(corpus corpus_loans corpus_runtime corpus_reasons corpus_ve
 add_test(NAME position_intervals
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_position_intervals.py $<TARGET_FILE:pork>)
 
+# STN-128: only pork's own annotation header, by its text, is exempt.
+add_test(NAME annotation_copy
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_annotation_copy.py
+          $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR})
 add_test(NAME late_annotations
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_late_annotations.py $<TARGET_FILE:pork>)
 

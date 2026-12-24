@@ -3293,7 +3293,12 @@ verdicts unchanged. Inside those definitions the branch may hold #define,
 #undef and nested conditionals, provided no macro it defines or undefines
 is expanded or tested after it and it undefines no macro defined
 elsewhere. Any other directive keeps the branch from the exception. Shield requires agreement even for those definitions.
-The annotation header and system headers are exempt.
+The annotation header and system headers are exempt. The annotation header
+is pork/annotations.hpp or pork/annotations.h with exactly the text of the
+one this pork was built with: a file of that name with other text (the
+project's own, an older copy) is project code, and its conditionals on
+PORK_ANALYSIS are judged as above (`a pork/annotations header other than
+the one this pork was built with; include pork's own`).
 
 STN-124  Destruction uses loans  [rejects]
 An object whose destruction runs user code (a user-provided destructor in its

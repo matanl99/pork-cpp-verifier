@@ -70,10 +70,23 @@ bool cStorage(const FunctionDecl&, std::vector<const FunctionDecl*>&, std::strin
 bool closedRegion(const FunctionDecl&, std::vector<const FunctionDecl*>&);
 namespace {
 
-// Pork's annotation headers: C++ (annotations.hpp) and C (annotations.h).
-// Their compiler conditions are pork's, not the project's (STN-128).
-bool annotationHeader(llvm::StringRef path) {
+#include "PorkAnnotationsText.inc"
+
+// A file named as one of pork's annotation headers (pork/annotations.hpp,
+// pork/annotations.h).
+bool annotationHeaderName(llvm::StringRef path) {
   return path.ends_with("pork/annotations.hpp") || path.ends_with("pork/annotations.h");
+}
+
+// Pork's annotation headers: C++ (annotations.hpp) and C (annotations.h), as
+// this pork was built with them. Their compiler conditions are pork's, not
+// the project's (STN-128). A file of the same name with other text (the
+// project's own, an older copy) is project code: its conditions on
+// PORK_ANALYSIS could hide code from the analysis.
+bool annotationHeader(llvm::StringRef path, llvm::StringRef text) {
+  if (path.ends_with("pork/annotations.hpp")) return std::string_view(text) == kPorkAnnotationsHpp;
+  if (path.ends_with("pork/annotations.h")) return std::string_view(text) == kPorkAnnotationsH;
+  return false;
 }
 
 // STN-62: rounds of loan summaries over units (collect()): a chain of calls
@@ -355,8 +368,9 @@ class CompilerMacros : public PPCallbacks {
   };
   bool project(SourceLocation at) const {
     if (at.isInvalid() || sm_.isInSystemHeader(at)) return false;
-    PresumedLoc p = sm_.getPresumedLoc(sm_.getExpansionLoc(at));
-    return p.isValid() && !annotationHeader(p.getFilename());
+    SourceLocation e = sm_.getExpansionLoc(at);
+    PresumedLoc p = sm_.getPresumedLoc(e);
+    return p.isValid() && !annotationHeader(p.getFilename(), sm_.getBufferData(sm_.getFileID(e)));
   }
   bool dependent(llvm::StringRef n) const { return compilerMacro(n) || config_.contains(n.str()); }
   std::string named(const Token& t) const {
@@ -2182,8 +2196,8 @@ class HiddenCode : public PPCallbacks {
     last_ = group.at.isValid();
     if (!last_ || sm_.isInSystemHeader(group.at)) return;
     const auto path = sm_.getFilename(group.at);
-    if (annotationHeader(path)) return;
     auto buf = sm_.getBufferData(sm_.getFileID(group.at));
+    if (annotationHeader(path, buf)) return;
     unsigned begin = sm_.getFileOffset(group.at);
     auto first = buf.find('\n', begin);
     auto last = buf.rfind('#', sm_.getFileOffset(loc));
@@ -2201,10 +2215,11 @@ class HiddenCode : public PPCallbacks {
     if (!last_) return;
     SourceLocation at = range.getBegin();
     if (at.isInvalid() || sm_.isInSystemHeader(at)) return;
-    PresumedLoc p = sm_.getPresumedLoc(sm_.getExpansionLoc(at));
+    SourceLocation e = sm_.getExpansionLoc(at);
+    PresumedLoc p = sm_.getPresumedLoc(e);
     if (p.isInvalid()) return;
     std::string file = p.getFilename();
-    if (annotationHeader(file)) return;
+    if (annotationHeader(file, sm_.getBufferData(sm_.getFileID(e)))) return;
     out_.push_back(file + ":" + std::to_string(p.getLine()));
   }
 
@@ -2645,7 +2660,11 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
   for (const auto& [usr, where] : names.analysisFailures)
     if (auto it = facts.find(usr); it != facts.end()) {
       it->second.trusted = false;
-      it->second.local = "PORK_ANALYSIS changes project code at " + where + " (STN-128)";
+      std::string reason = "PORK_ANALYSIS changes project code at " + where + " (STN-128)";
+      // The file is named as pork's header but is not the one this pork was built with.
+      if (annotationHeaderName(llvm::StringRef(where).rsplit(':').first))
+        reason += ": a pork/annotations header other than the one this pork was built with; include pork's own";
+      it->second.local = reason;
     }
   for (const auto& usr : names.reservedDefinitions)
     if (auto it = facts.find(usr); it != facts.end()) {
