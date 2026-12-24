@@ -265,16 +265,26 @@ const FieldDecl* portAccessor(const FunctionDecl& fd) {
   const ASTContext& ctx = def->getASTContext();
   const QualType target = portArrayTarget(pe->field->getType());
   if (!ctx.hasSameUnqualifiedType(ret->getPointeeType(), target)) return nullptr;
+  // Every expression it evaluates is free of side effects (no call, no
+  // assignment, no ++ or --, as clang judges it): a call of it reads its
+  // arguments and nothing else, so `unsigned i = change(v);` is no index.
+  auto pure = [&](const Expr* e) { return e != nullptr && !e->HasSideEffects(ctx, /*IncludePossibleEffects=*/true); };
+  if (!pure(pe->index())) return nullptr;
   for (const Stmt* s : body->body()) {
     if (s == r) break;
-    const CallExpr* c = statementCall(s);
-    if ((c != nullptr && calls(*c, {Annotation::pre})) || assertMacro(s, ctx.getSourceManager(), ctx.getLangOpts()) ||
-        disabledAssert(s, ctx.getSourceManager(), ctx.getLangOpts()))
+    if (const Expr* cond = preCondition(s)) {
+      if (!pure(cond)) return nullptr;
       continue;
+    }
+    if (auto a = assertMacro(s, ctx.getSourceManager(), ctx.getLangOpts())) {
+      if (!pure(a->condition)) return nullptr;
+      continue;
+    }
+    if (disabledAssert(s, ctx.getSourceManager(), ctx.getLangOpts())) continue;  // not evaluated
     const auto* ds = dyn_cast<DeclStmt>(s);
     const auto* vd = ds != nullptr && ds->isSingleDecl() ? dyn_cast<VarDecl>(ds->getSingleDecl()) : nullptr;
     if (vd != nullptr && vd->isLocalVarDecl() && !vd->isStaticLocal() && vd->hasInit() &&
-        vd->getType()->isIntegralOrEnumerationType() && !vd->getType()->isReferenceType())
+        vd->getType()->isIntegralOrEnumerationType() && !vd->getType()->isReferenceType() && pure(vd->getInit()))
       continue;
     return nullptr;
   }

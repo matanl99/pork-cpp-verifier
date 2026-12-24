@@ -113,7 +113,8 @@ std::vector<const clang::CallExpr*> allRequirements(const clang::FunctionDecl& f
 // returns `I&` or `const I&` and whose body is `return ports_[i];` (or
 // `.get()`) on a port array of *this with that I, after statements of the
 // contract prologue (PORK_PRE, assert) and local variables of integer or
-// enum type with an initializer (an index). The array field, or null. A
+// enum type with an initializer (an index), every expression of it free of
+// side effects (no call, assignment, ++ or --). The array field, or null. A
 // call of it on *this is an element of the array at the caller.
 const clang::FieldDecl* portAccessor(const clang::FunctionDecl& fd);
 // The accessor such a call on *this calls, or null.

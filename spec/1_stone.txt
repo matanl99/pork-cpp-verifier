@@ -2022,7 +2022,9 @@ rejected, so its elements are not rebound after construction.
 A port accessor, a private, non-virtual member function returning `I&` or
 `const I&` whose body is `return ports_[i];` (or `.get()`) on a port array
 of *this of that I, after only PORK_PRE, assert and local variables of
-integer or enumeration type (an index), is Stone, and a call of it on *this
+integer or enumeration type (an index), every expression of it free of side
+effects (no call, assignment, `++` or `--`: `unsigned i = change(v);` is
+no index), is Stone, and a call of it on *this
 is that element at the caller: two of them may be the same object. Any
 other member function of a class with a port array that returns a reference
 to its interface is rejected with these forms in the reason (`a port may

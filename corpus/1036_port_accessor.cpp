@@ -20,6 +20,13 @@ struct IUnit {
 
 enum class Slot { first, second };
 
+// rules: STN-51
+// expect: stone
+inline unsigned bump(unsigned& v) {
+  v = 1;
+  return 1;
+}
+
 class Board {
  public:
   // rules: STN-51
@@ -88,6 +95,20 @@ class Board {
   IUnit& counting(Slot s) {
     ++calls_;
     return units_[static_cast<std::size_t>(s)];
+  }
+  // An index whose initializer writes (a call, an assignment) is no index:
+  // a call of the accessor would hide the write.
+  // rules: STN-51
+  // expect: not-stone: return type IUnit & (a port may not leave a function (STN-51)
+  IUnit& bumped(unsigned& v) {
+    const unsigned i = bump(v);
+    return units_[i];
+  }
+  // rules: STN-51
+  // expect: not-stone: return type IUnit & (a port may not leave a function (STN-51)
+  IUnit& assigned(unsigned& v) {
+    const unsigned i = (v = 0);
+    return units_[i];
   }
   std::array<std::reference_wrapper<IUnit>, 2> units_;
   int calls_ = 0;
