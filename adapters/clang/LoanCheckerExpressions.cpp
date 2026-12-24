@@ -681,13 +681,19 @@ bool LoanChecker::distinctElements(const Expr* a, const Expr* b) const {
 // lånevärde av bara std-typer (string_view, en iterator) och klassen består av
 // bara std-typer (pair<string_view, int>): konstruktorn kopierar vyn, och
 // det vyn lånar följer med i resultatet (`constructResult`).
+// std::make_pair och std::make_tuple bygger sitt resultat (returtypen) på
+// samma sätt; med std::ref håller resultatet en referens, alltså lån.
 QualType LoanChecker::paramType(const FunctionDecl* fd, unsigned i) {
   if (fd == nullptr || i >= fd->getNumParams()) return {};
   QualType t = fd->getParamDecl(i)->getType();
   const auto* ref = t->getAs<LValueReferenceType>();
   const auto* ctor = dyn_cast<CXXConstructorDecl>(fd);
-  if (ref == nullptr || ctor == nullptr || !inStd(*fd)) return t;
-  QualType built = fd->getASTContext().getCanonicalTagType(ctor->getParent());
+  if (ref == nullptr || !inStd(*fd)) return t;
+  bool maker = ctor == nullptr && (fd->getQualifiedNameAsString() == "std::make_pair" ||
+                                   fd->getQualifiedNameAsString() == "std::make_tuple");
+  if (ctor == nullptr && !maker) return t;
+  QualType built = ctor != nullptr ? fd->getASTContext().getCanonicalTagType(ctor->getParent())
+                                   : fd->getReturnType().getCanonicalType();
   QualType pointee = ref->getPointeeType();
   if (pointee.isConstQualified() || pointee.isVolatileQualified()) return t;
   bool scalar = (pointee->isArithmeticType() || pointee->isEnumeralType()) && !types_.loanBearing(built);

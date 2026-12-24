@@ -1460,9 +1460,12 @@ Checker::Mode Checker::paramMode(const FunctionDecl& callee, unsigned i) const {
   // kopia, eller en vy som lånemodellen följer): bibliotekets egen effekt.
   // Användarkod som konstruktorn når (T(U&), U::operator T()) kan skriva
   // argumentet, och den avgör: då är det en skrivning.
-  // std::make_unique<T>(args...) bygger T av argumenten på samma sätt.
+  // std::make_unique<T>(args...) bygger T av argumenten på samma sätt, och
+  // std::make_pair/std::make_tuple bygger ett par eller en tupel av kopior
+  // (std::tie och std::forward_as_tuple ger referenser: inte här).
+  static const std::set<std::string> makers = {"std::make_unique", "std::make_pair", "std::make_tuple"};
   if (isTrustedForwarding(callee, i) &&
-      (isa<CXXConstructorDecl>(callee) || callee.getQualifiedNameAsString() == "std::make_unique") &&
+      (isa<CXXConstructorDecl>(callee) || makers.contains(callee.getQualifiedNameAsString())) &&
       !userCodeMayWrite(callee, ref->getPointeeType()))
     return Mode::constRef;
   // STN-20, [span.cons]: a std constructor that std.txt says only reads or
