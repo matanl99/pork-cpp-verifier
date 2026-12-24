@@ -376,25 +376,52 @@ class Builder {
     return copyParameter(dst, copy->getArg(0), initNote(dst));
   }
 
-  bool copyParameter(const VarDecl& dst, const Expr* rhs, const FlowNote& note) {
-    const auto* ref = dyn_cast<DeclRefExpr>(rhs->IgnoreParenImpCasts());
-    const auto* src = ref ? dyn_cast<ParmVarDecl>(ref->getDecl()) : nullptr;
-    if (!src || src->getDeclContext() != &fd_ ||
-        !fd_.getASTContext().hasSameUnqualifiedType(ref->getType(), dst.getType())) return false;
-    const auto* rd = dst.getType()->getAsCXXRecordDecl();
+  // Keep the expansion bounded even for recursively doubled record layouts.
+  // Top-level scalar fields keep the existing precision for wide flat inputs.
+  // An unsupported member discards the entire scratch list before any write.
+  bool copyLeaves(QualType type, const std::string& path, std::vector<std::string>& leaves, unsigned depth) {
+    if (depth > 4 || (depth > 1 && leaves.size() >= 64) || type.isVolatileQualified()) return false;
+    if (type->isArithmeticType()) {
+      leaves.push_back(path);
+      return true;
+    }
+    const auto* rd = type->getAsCXXRecordDecl();
     if (!rd || rd->isUnion() || !rd->isAggregate() || rd->getNumBases() || rd->field_empty() ||
+        !rd->isTriviallyCopyable() ||
         rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation())) return false;
     for (const FieldDecl* f : rd->fields())
-      if (f->getName().empty() || !f->getType()->isArithmeticType() || f->getType().isVolatileQualified()) return false;
-    auto source = place(ref);
-    if (!source) return false;
-    const std::string target = localName(&dst);
-    block_->stmts.push_back({FlowStmt::Kind::assign, target, {}, {}, note, false});
-    for (const FieldDecl* f : rd->fields()) {
-      const auto suffix = "." + fieldId(*f);
-      block_->stmts.push_back({FlowStmt::Kind::assign, target + suffix,
-                               {FlowValue::read(*source + suffix)}, {}, {}, false, true});
+      if (f->getName().empty() || !copyLeaves(f->getType(), path + "." + fieldId(*f), leaves, depth + 1))
+        return false;
+    return true;
+  }
+
+  bool parameterFields(const std::string& target, QualType type, const Expr* rhs, std::vector<FlowStmt>& out) {
+    const Expr* source = rhs->IgnoreParenImpCasts();
+    if (!fd_.getASTContext().hasSameUnqualifiedType(source->getType(), type)) return false;
+    const Expr* root = source;
+    while (const auto* m = dyn_cast<MemberExpr>(root)) {
+      const auto* f = dyn_cast<FieldDecl>(m->getMemberDecl());
+      if (!f || m->isArrow() || f->getType()->isReferenceType() || f->getParent()->isUnion()) return false;
+      root = m->getBase()->IgnoreParenImpCasts();
     }
+    const auto* ref = dyn_cast<DeclRefExpr>(root);
+    const auto* src = ref ? dyn_cast<ParmVarDecl>(ref->getDecl()) : nullptr;
+    if (!src || src->getDeclContext() != &fd_) return false;
+    auto from = place(source);
+    std::vector<std::string> leaves;
+    if (!from || !copyLeaves(type, "", leaves, 0)) return false;
+    for (const auto& suffix : leaves)
+      out.push_back({FlowStmt::Kind::assign, target + suffix,
+                     {FlowValue::read(*from + suffix)}, {}, {}, false, true});
+    return true;
+  }
+
+  bool copyParameter(const VarDecl& dst, const Expr* rhs, const FlowNote& note) {
+    const std::string target = localName(&dst);
+    std::vector<FlowStmt> parts;
+    if (!parameterFields(target, dst.getType(), rhs, parts)) return false;
+    block_->stmts.push_back({FlowStmt::Kind::assign, target, {}, {}, note, false});
+    for (FlowStmt& st : parts) block_->stmts.push_back(std::move(st));
     return true;
   }
 
@@ -529,6 +556,10 @@ class Builder {
         collectFields(place, *sub, out);
         continue;
       }
+      if (const auto* c = dyn_cast<CXXConstructExpr>(e->IgnoreParenImpCasts());
+          c && c->getNumArgs() == 1 && c->getConstructor()->isCopyConstructor() &&
+          c->getConstructor()->isTrivial() && parameterFields(place, f->getType(), c->getArg(0), out))
+        continue;
       out.push_back({FlowStmt::Kind::assign, place, eval(e), {}, {}, partwise(f->getType()), true});
     }
   }

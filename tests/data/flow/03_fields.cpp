@@ -84,3 +84,32 @@ int changed_element(int a, int b, bool i) {
   q[i ? 1 : 0] = b;
   return q[0];
 }
+
+struct Report {
+  Totals first, second;
+};
+
+// flow: return <- r.first.total
+int copied_nested(Report r) {
+  Report q = r;
+  return q.first.total;
+}
+
+// flow: return <- r.second.stamp
+int copied_member(const Report& r) {
+  Totals q = r.second;
+  return q.stamp;
+}
+
+// flow: return <- r.second.total
+int reordered_report(const Report& r) {
+  Report q{r.second, r.first};
+  return q.first.total;
+}
+
+// flow: return <- change, r.first.total, value
+int changed_report(Report r, bool change, int value) {
+  if (change) r.first.total = value;
+  Report q = r;
+  return q.first.total;
+}
