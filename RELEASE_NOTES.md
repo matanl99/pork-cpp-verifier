@@ -16,6 +16,11 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   (`rerun with ... --vector-bound=48`). Before, it said `--vector-bound=0`
   (SLV-188).
 
+- "Writing code that Silver can prove" shows a bound that follows from the
+  preconditions but gets no answer (a share `amount * part / whole` with
+  `part <= whole`), and the guard that makes it provable, with what was
+  measured. New example `examples/guard_quotient.cpp`.
+
 - Silver translates `std::optional::emplace(v)` with a value of the
   optional's type, and assignment, `reset` and `emplace` on an optional
   inside an element of a `std::array` (`a[i].field = v`). Before, such a

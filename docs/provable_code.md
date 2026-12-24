@@ -366,6 +366,36 @@ compare and blend), so the cost is a few instructions, not mispredictions. In
 most code that is negligible; in a hot loop it is measurable, and it is paid
 on every run for the sake of the proof. Prefer 2 when the code is hot.
 
+**A bound through a product and a quotient.** Some bounds follow from the
+preconditions and still get no answer. A share of an amount, with 16-bit
+inputs:
+
+```cpp
+std::uint32_t share_proved(std::uint16_t amount, std::uint16_t part, std::uint16_t whole) {
+  PORK_PRE(whole > 0 && part <= whole);
+  PORK_POST(std::uint32_t r, r <= amount);
+  return static_cast<std::uint32_t>(amount) * part / whole;
+}
+```
+
+The result is at most `amount` because `part <= whole`, but that is a fact
+about a product and a quotient together, and the provers work on the bits
+of each. Measured on one machine: no answer within 60 s from CBMC with
+CaDiCaL, from CBMC with Bitwuzla, or from ESBMC, and none within 10 s with
+Z3. Without the postcondition the function was Silver in 2 s, and with
+8-bit inputs the original form was Silver in 6 s. With a guard the promise
+follows from one comparison, and the function was Silver in 2 s:
+
+```cpp
+  const std::uint32_t q = static_cast<std::uint32_t>(amount) * part / whole;
+  return q <= amount ? q : amount;
+```
+
+The guard never fires. It is the last resort of the list above, used here
+because points 1 to 3 gave no proof. Both forms are in the
+[example](../examples/guard_quotient.cpp). Other sizes and other
+expressions of this kind were not measured.
+
 ## 7. Cheap and expensive comparisons
 
 Comparing a value with a constant is cheap. Comparing two floating-point sums,
