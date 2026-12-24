@@ -15,6 +15,7 @@
 // std::bad_alloc and std::length_error from a size are taken as ending the
 // program (BRZ-2). An element operation or a callable of the program that
 // may throw makes the call an exit again (programMayThrow).
+#include "LibraryOrigin.hpp"
 #include <clang/AST/Decl.h>
 #include <clang/AST/DeclCXX.h>
 #include <clang/AST/DeclTemplate.h>
@@ -73,7 +74,7 @@ inline bool positionOverload(const clang::FunctionDecl& f, std::string_view name
   using namespace clang;
   auto stringLike = [](QualType t) {
     const CXXRecordDecl* rd = t.getNonReferenceType()->getAsCXXRecordDecl();
-    if (rd == nullptr || !rd->isInStdNamespace() || rd->getIdentifier() == nullptr) {
+    if (rd == nullptr || !library::inStdNamespace(*rd) || rd->getIdentifier() == nullptr) {
       // a template parameter (the string-view-like T of [string.cons])
       return t.getNonReferenceType()->isTemplateTypeParmType();
     }
@@ -174,12 +175,12 @@ class ProgramThrows {
     if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd))
       for (const TemplateArgument& a : spec->getTemplateArgs().asArray())
         if (a.getKind() == TemplateArgument::Type && type(a.getAsType())) return true;
-    if (library(*rd)) {
+    if (library::systemDeclaration(*rd)) {
       // A member the program specializes alone (`template <> bool
       // std::less<K>::operator()(...) const`) is code of the program in a
       // class of the library: its definition is where the program wrote it.
       for (const CXXMethodDecl* m : rd->methods())
-        if (const FunctionDecl* d = m->getDefinition(); d != nullptr && !library(*d) && function(*d)) return true;
+        if (const FunctionDecl* d = library::programDefinition(*m); d != nullptr && function(*d)) return true;
       return false;
     }
     for (const CXXMethodDecl* m : rd->methods())
@@ -209,15 +210,8 @@ class ProgramThrows {
     return type(e->getType());
   }
 
-  // Declared in a system header: std, and libstdc++'s __gnu_cxx iterators.
-  // A specialization the program writes in namespace std (std::hash<Key>,
-  // std::less<Key>) is code of the program: its members are gone through.
-  static bool library(const clang::Decl& d) {
-    return d.getASTContext().getSourceManager().isInSystemHeader(d.getLocation());
-  }
-
   bool function(const clang::FunctionDecl& f) {
-    if (library(f) || nothrow(f)) return false;
+    if (library::systemDeclaration(f) || nothrow(f)) return false;
     const clang::FunctionDecl* def = f.getDefinition();
     if (def == nullptr) return true;
     // A recursion adds no throw of its own: the first visit decides.
@@ -240,7 +234,7 @@ class ProgramThrows {
     struct Collect : RecursiveASTVisitor<Collect> {
       std::vector<const FunctionDecl*>* out;
       bool VisitFunctionDecl(FunctionDecl* f) {
-        if (f->isOverloadedOperator() && !isa<CXXMethodDecl>(f) && !library(*f)) out->push_back(f);
+        if (f->isOverloadedOperator() && !isa<CXXMethodDecl>(f) && !library::systemDeclaration(*f)) out->push_back(f);
         return true;
       }
     } c;
@@ -265,24 +259,16 @@ class ProgramThrows {
       llvm::SmallVector<const Expr*, 4> args;
       if (const auto* m = dyn_cast<CXXMemberCallExpr>(c)) args.push_back(m->getImplicitObjectArgument());
       for (const Expr* a : c->arguments()) args.push_back(a);
-      if (inStd(*f) ? stdCallMayThrow(*f, args, *this) : function(*f)) return true;
+      if (library::usesThrowTables(*f) ? stdCallMayThrow(*f, args, *this) : function(*f)) return true;
     }
     if (const auto* c = dyn_cast<CXXConstructExpr>(s)) {
       const CXXConstructorDecl* f = c->getConstructor();
       llvm::SmallVector<const Expr*, 4> args(c->arguments().begin(), c->arguments().end());
-      if (inStd(*f) ? stdCallMayThrow(*f, args, *this) : function(*f)) return true;
+      if (library::usesThrowTables(*f) ? stdCallMayThrow(*f, args, *this) : function(*f)) return true;
     }
     for (const Stmt* child : s->children())
       if (child != nullptr && body(child)) return true;
     return false;
-  }
-
-
-  // A call of the library goes by the tables of stdCallMayThrow: what is
-  // not in them may throw (a function of another library included).
-  static bool inStd(const clang::FunctionDecl& f) {
-    const auto* m = llvm::dyn_cast<clang::CXXMethodDecl>(&f);
-    return library(f) || (m != nullptr && library(*m->getParent()));
   }
 
  public:
@@ -312,9 +298,7 @@ inline bool stdCallMayThrow(const clang::FunctionDecl& f, llvm::ArrayRef<const c
   // A function the program declares in std (a member of its own
   // std::hash<Key>, a specialization of a std function template): its body
   // decides, as for any function of the program.
-  if (const auto* m = dyn_cast<CXXMethodDecl>(&f);
-      !ProgramThrows::library(f) && (m == nullptr || !ProgramThrows::library(*m->getParent())))
-    return program.function(f);
+  if (!library::usesThrowTables(f)) return program.function(f);
   if (const auto* p = f.getType()->getAs<FunctionProtoType>(); p != nullptr && p->isNothrow()) return false;
   if (f.isDeleted()) return false;
   const auto* md = dyn_cast<CXXMethodDecl>(&f);
@@ -359,7 +343,7 @@ inline bool stdCallMayThrow(const clang::FunctionDecl& f, llvm::ArrayRef<const c
       if (t->isBuiltinType() || t->isPointerType() || t->isEnumeralType() || t->isArrayType()) continue;
       const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
       if (rd == nullptr || rd->getIdentifier() == nullptr ||
-          !(rd->isInStdNamespace() && (kResourceOnlyClasses.contains(std::string_view(rd->getName())) ||
+          !(library::inStdNamespace(*rd) && (kResourceOnlyClasses.contains(std::string_view(rd->getName())) ||
                                        kFormatClasses.contains(std::string_view(rd->getName())))))
         return true;
     }
