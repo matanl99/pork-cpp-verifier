@@ -51,3 +51,15 @@ for name in ("helper", "helper2"):
     expect(redirect, name, "not-stone: function has an asm label")
 for name in ("use_asm", "use_pragma"):
     expect(redirect, name, "not-stone: calls function with an asm label")
+
+if shutil.which("cbmc"):
+    for flags in ((), ("-mfma",), ("-march=haswell",), ("-mfma", "-ffp-contract=off")):
+        result = analyze("fma.cpp", options=proof, flags=flags)
+        if flags and "-ffp-contract=off" not in flags:
+            expect(result, "fused", "stone: not silver (model limit)")
+            assert "contraction" in result, result
+        else:
+            expect(result, "fused", "silver")
+        for name in ("local_contract", "nested_reassociate", "local_stdc"):
+            expect(result, name, "stone: not silver (model limit)")
+        expect(result, "integer_control", "silver")

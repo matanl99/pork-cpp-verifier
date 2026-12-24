@@ -1323,7 +1323,7 @@ class Visitor : public DynamicRecursiveASTVisitor {
         auto reason = std::string(kModelLimit) + "target ABI does not fit the model (requires LP64 with signed 32-bit wchar_t and extended long double)";
         notes_.proofLimits.emplace(usr, reason);
         f.c = std::unexpected(reason);
-      } else if (const char* flag = unsupportedFloatingMode(ctx_.getLangOpts()); flag && FloatingUse{}.function(*fd)) {
+      } else if (const char* flag = unsupportedFloatingMode(*fd); flag && FloatingUse{}.function(*fd)) {
         auto reason = std::string(kModelLimit) + "floating-point arithmetic does not fit the model with " + flag;
         notes_.proofLimits.emplace(usr, reason);
         f.c = std::unexpected(reason);
