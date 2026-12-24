@@ -4,6 +4,7 @@
 #include "PlainChar.hpp"
 #include "JoinLoop.hpp"
 #include "Lookup.hpp"
+#include "LibraryOrigin.hpp"
 
 using namespace clang;
 
@@ -1403,6 +1404,8 @@ const Expr* Checker::constTableBase(const ArraySubscriptExpr& subscript) const {
 
 bool Checker::isOwnedArrayName(const Expr* e) const {
   e = stripNoOp(e);
+  // std::as_const(a): the same array as a const lvalue ([utility.as.const]).
+  if (const Expr* x = library::asConstOperand(e)) return isOwnedArrayName(x);
   // STN-254: `*a` for a parameter a that points to an array of variable
   // length (`size_t n, const T (*a)[n]`), named directly.
   if (const auto* u = dyn_cast<UnaryOperator>(e); u != nullptr && u->getOpcode() == UO_Deref)

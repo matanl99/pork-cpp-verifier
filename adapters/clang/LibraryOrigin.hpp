@@ -107,4 +107,17 @@ inline std::optional<IteratorStep> iteratorStep(const clang::Expr* e) {
   return IteratorStep{name == "next", args.front(), count};
 }
 
+// std::as_const(x) ([utility.as.const]): x itself as a const lvalue, as
+// the NoOp cast `a` to `const int[3]` is; the operand, else none.
+inline const clang::Expr* asConstOperand(const clang::Expr* e) {
+  using namespace clang;
+  const auto* call = dyn_cast_or_null<CallExpr>(e != nullptr ? e->IgnoreParens() : nullptr);
+  if (call == nullptr || call->getNumArgs() != 1) return nullptr;
+  const FunctionDecl* f = call->getDirectCallee();
+  if (f == nullptr || f->getIdentifier() == nullptr || f->getName() != "as_const" || !inStdNamespace(*f) ||
+      !systemDeclaration(*f))
+    return nullptr;
+  return call->getArg(0)->IgnoreParens();
+}
+
 }  // namespace pork::library

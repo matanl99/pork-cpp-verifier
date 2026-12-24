@@ -65,9 +65,14 @@ using namespace clang;
 // the same array.
 inline std::optional<std::string> pathKey(const Expr* e, ASTContext& ctx) {
   e = e->IgnoreParens();
-  for (const auto* c = dyn_cast<ImplicitCastExpr>(e); c != nullptr && c->getCastKind() == CK_NoOp;
-       c = dyn_cast<ImplicitCastExpr>(e))
-    e = c->getSubExpr()->IgnoreParens();  // `a` as `const int[3]` (std::cbegin)
+  for (;;) {
+    if (const auto* c = dyn_cast<ImplicitCastExpr>(e); c != nullptr && c->getCastKind() == CK_NoOp)
+      e = c->getSubExpr()->IgnoreParens();  // `a` as `const int[3]` (std::cbegin)
+    else if (const Expr* x = library::asConstOperand(e))
+      e = x;  // std::as_const(a): the same array, const
+    else
+      break;
+  }
   if (const auto* d = dyn_cast<DeclRefExpr>(e)) {
     const auto* v = dyn_cast<VarDecl>(d->getDecl());
     if (v == nullptr || !v->hasLocalStorage()) return std::nullopt;

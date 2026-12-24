@@ -1078,7 +1078,10 @@ also when c is not const, so `std::sort(a.data(), a.data() + 4)` is no
 second call with a side effect (STN-21). So do std::data(a), std::begin(a)
 and std::end(a) of a built-in array `T (&)[N]` ([iterator.range]): a
 write through what they give belongs to the expression around them
-(`*std::begin(a) = 5`, as `a[0] = 5`). Of a std::vector,
+(`*std::begin(a) = 5`, as `a[0] = 5`). std::as_const(x) is x as a const
+lvalue ([utility.as.const]): it changes nothing in x (STN-21), and of a
+built-in array it names the same array, as a position and as an array
+operand (`std::begin(std::as_const(a))`, `std::as_const(a)[1]`). Of a std::vector,
 std::basic_string or std::span, whose size is not in the type, only the
 start `c.data()` and the end `c.data() + c.size()` (the same c) are
 positions: they may be the range given to a std function and the start

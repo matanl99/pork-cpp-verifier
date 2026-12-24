@@ -1714,6 +1714,11 @@ Checker::Mode Checker::paramMode(const FunctionDecl& callee, unsigned i) const {
   if (callee.getQualifiedNameAsString() == "std::forward" &&
       callee.getASTContext().getSourceManager().isInSystemHeader(callee.getLocation()))
     return Mode::constRef;
+  // [utility.as.const]: std::as_const(x) takes T& and gives x as a const
+  // lvalue: it changes nothing in x.
+  if (callee.getQualifiedNameAsString() == "std::as_const" &&
+      callee.getASTContext().getSourceManager().isInSystemHeader(callee.getLocation()))
+    return Mode::constRef;
   // P-d: en std-konstruktor bygger *this av sitt forwarding-argument (en
   // kopia, eller en vy som lånemodellen följer): bibliotekets egen effekt.
   // Användarkod som konstruktorn når (T(U&), U::operator T()) kan skriva
