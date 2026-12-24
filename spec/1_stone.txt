@@ -2035,6 +2035,10 @@ pre/post on the declaration): `'I::f' has a contract in its definition and in
 the contract file`.
 
 STN-57  std::move
+A non-const `&&` method may move a value field of `*this`, including
+the value held by an optional field. The method shall not use the
+moved field again, including through a reference or on an exceptional
+path. A destructor that can read the field prevents the move (STN-102).
 For `std::unique_ptr` see STN-90. `std::move(x)` shall be allowed where x is a path rooted in a local
 variable or value parameter (not a reference; for the source of a move
 constructor or assignment see STN-72) that is not used after the call before

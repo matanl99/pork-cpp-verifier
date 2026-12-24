@@ -1884,6 +1884,24 @@ Reason Checker::movedFrom(const Expr* call, const Expr* arg) {
     return expr(arg);
   }
   const auto* root = p ? dyn_cast_or_null<VarDecl>(p->root) : nullptr;
+  // An && receiver is consumed by its caller. Check uses of *this on
+  // every successor, including handlers, and the enclosing destructors.
+  const auto* md = dyn_cast_or_null<CXXMethodDecl>(moveFunction_);
+  if (p && !p->root && !p->fields.empty() && md && md->getRefQualifier() == RQ_RValue && !md->isConst() &&
+      std::ranges::none_of(p->fields, [](const FieldDecl* f) { return !f || f->getType()->isReferenceType(); })) {
+    if (p->open) {
+      const Expr* obj = accessorObject(arg);
+      const auto* rd = obj ? obj->getType()->getAsCXXRecordDecl() : nullptr;
+      if (!rd || !rd->isInStdNamespace() || rd->getNameAsString() != "optional")
+        return std::string("std::move of something other than a local variable or value parameter");
+      markWrite(arg);
+    }
+    noteWrite(*p);
+    if (auto r = sameExpression(call, *p, true)) return r;
+    if (auto r = destructorsMayRead(*p, md->getThisType()->getPointeeType())) return r;
+    if (auto r = usedAfterMove(call, *p)) return r;
+    return expr(arg);
+  }
   // STN-190: the variable of a range-for over a local vector of futures
   // (futureLoop) is a new reference each turn, to an element no other turn
   // reaches: it may be emptied (get(), std::move) once in the turn.
@@ -1983,7 +2001,8 @@ bool Checker::closureOf(const ValueDecl* d, const Decl* root) const {
   const CXXRecordDecl* rd = vd ? vd->getType().getNonReferenceType()->getAsCXXRecordDecl() : nullptr;
   if (rd == nullptr || !rd->isLambda()) return false;
   for (const LambdaCapture& c : rd->captures())
-    if (c.capturesVariable() && c.getCaptureKind() == LCK_ByRef && c.getCapturedVar() == root) return true;
+    if ((!root && c.capturesThis()) ||
+        (c.capturesVariable() && c.getCaptureKind() == LCK_ByRef && c.getCapturedVar() == root)) return true;
   return false;
 }
 
@@ -2008,10 +2027,11 @@ const CFG* Checker::moveCfg() {
 // något som rymmer p tilldelas helt, eller roten deklareras på nytt. Når
 // sökningen flytten igen är den i en loop utan ny tilldelning.
 Reason Checker::usedAfterMove(const Expr* call, const Path& moved) {
-  const auto* root = cast<VarDecl>(moved.root);
+  const auto* root = cast_or_null<VarDecl>(moved.root);
+  const std::string rootName = root ? root->getNameAsString() : "*this";
   const std::string what = "std::move(" + moved.text + ")";
   const CFG* cfg = moveCfg();
-  if (cfg == nullptr) return "cannot tell whether '" + root->getNameAsString() + "' is used after std::move";
+  if (cfg == nullptr) return "cannot tell whether '" + rootName + "' is used after std::move";
   std::set<const DeclRefExpr*> own;
   std::function<void(const Stmt*)> mark = [&](const Stmt* s) {
     if (s == nullptr) return;
@@ -2019,11 +2039,26 @@ Reason Checker::usedAfterMove(const Expr* call, const Path& moved) {
     for (const Stmt* c : s->children()) mark(c);
   };
   mark(call);
+  std::function<bool(const Stmt*)> usesThis = [&](const Stmt* s) {
+    if (!s || s == call) return false;
+    if (const auto* self = dyn_cast<CXXThisExpr>(s)) {
+      // A direct use of a different field cannot observe the moved one.
+      auto parents = moveFunction_->getASTContext().getParents(*self);
+      const auto* member = parents.size() == 1 ? parents[0].get<MemberExpr>() : nullptr;
+      const auto* field = member ? dyn_cast<FieldDecl>(member->getMemberDecl()) : nullptr;
+      return !field || field == moved.fields.front();
+    }
+    for (const Stmt* child : s->children())
+      if (usesThis(child)) return true;
+    return false;
+  };
+  if (!root && usesThis(fullMoveExpression(call, types_.context())))
+    return "'*this' is used in the same expression as " + what;
   std::vector<std::pair<const CFGBlock*, unsigned>> todo;
   for (const CFGBlock* b : *cfg)
     for (unsigned i = 0; i < b->size(); ++i)
       if (auto cs = (*b)[i].getAs<CFGStmt>(); cs && cs->getStmt() == call) todo.push_back({b, i + 1});
-  if (todo.empty()) return "cannot tell whether '" + root->getNameAsString() + "' is used after std::move";
+  if (todo.empty()) return "cannot tell whether '" + rootName + "' is used after std::move";
   std::map<const DeclRefExpr*, bool> seen;  // true = tilldelning som avslutar sökningen
   std::set<const CFGBlock*> visited;
   while (!todo.empty()) {
@@ -2040,6 +2075,7 @@ Reason Checker::usedAfterMove(const Expr* call, const Path& moved) {
         for (const CFGBlock* d : *ds)
           if (visited.insert(d).second) todo.push_back({d, 0});
       if (s == call) return what + " in a loop";
+      if (!root && usesThis(s)) return "'*this' is used after " + what;
       if (const auto* ds = dyn_cast<DeclStmt>(s); ds != nullptr && llvm::is_contained(ds->decls(), root)) {
         stop = true;  // en ny variabel (loopkroppen)
         break;

@@ -250,6 +250,11 @@ Changes since 0.15.0.
   `std::optional<T>`, a use of another direct field, `p->value`, is no
   longer a use after move. The whole optional and the moved field are
   still checked for overlap.
+- **Moving a field in an `&&`-qualified method.** A non-const method
+  qualified with `&&` may move a field of its object, or the value of an
+  optional field, out. Later uses of the object and of local aliases are
+  followed, and a live loan that overlaps the moved field is rejected
+  while a sibling field stays usable (STN-57).
 
 ### Silver
 

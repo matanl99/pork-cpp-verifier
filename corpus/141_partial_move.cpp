@@ -366,3 +366,78 @@ PORK_RUN_CASES(
     {"own_assignment", [] { return own_assignment() == 6 ? 0 : 1; }},
     {"inner_destructor", [] { return inner_destructor() == 5 ? 0 : 1; }})
 #endif
+
+#include <optional>
+struct RvalueBox {
+  std::string text;
+  std::optional<std::string> value;
+
+  // rules: STN-57
+  // expect: stone: assuming
+  std::string take() && { return std::move(text); }
+
+  // rules: STN-57
+  // expect: stone: assuming
+  std::string take_inner() && { return std::move(*value); }
+
+  // rules: STN-57
+  // expect: not-stone: used after std::move
+  bool twice() && {
+    std::string first = std::move(text);
+    return text.empty();
+  }
+
+  // rules: STN-57
+  // expect: not-stone: std::move of something other than a local variable or value parameter
+  std::string lvalue() & { return std::move(text); }
+};
+
+struct ReadOnExit {
+  std::string text;
+  // rules: STN-68
+  // expect: stone: assuming
+  ~ReadOnExit() { if (text.empty()) text.clear(); }
+
+  // rules: STN-57, STN-102
+  // expect: not-stone: whose destructor may read it
+  std::string take() && { return std::move(text); }
+};
+
+struct SavedPointer {
+  std::string first, second;
+  // rules: STN-57, STN-62
+  // expect: not-stone: borrows
+  std::string stale() && {
+    const auto* p = &first;
+    auto x = std::move(first);
+    return *p;
+  }
+  // rules: STN-57, STN-62
+  // expect: stone: assuming
+  std::string sibling() && {
+    const auto* p = &second;
+    auto x = std::move(first);
+    return *p;
+  }
+};
+
+#include <memory>
+struct OwnerField {
+  std::unique_ptr<int> a;
+
+  // rules: STN-90
+  // expect: stone: assuming
+  bool test_moved_owner() && {
+    const auto* p = &a;
+    auto x = std::move(a);
+    return *p != nullptr;
+  }
+
+  // rules: STN-90
+  // expect: not-stone: empty
+  int read_moved_owner() && {
+    const auto* p = &a;
+    auto x = std::move(a);
+    return **p;
+  }
+};

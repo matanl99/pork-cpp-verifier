@@ -1,5 +1,6 @@
 // The loan model's checker: known objects and positions, the effects of calls, what calls and lambdas store.
 #include "OwnerAssignment.hpp"
+#include "Move.hpp"
 #include "StdFunction.hpp"
 #include "LoanChecker.hpp"
 
@@ -412,7 +413,32 @@ static std::vector<std::pair<unsigned, unsigned>> spanInputs(const FunctionDecl&
 void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const std::vector<Operand>& ops, State& s) {
   const LoanRule rule = libraryRuleImpl(ctx_.lib, fd);
   const Effect effect = rule.effect;
-  if (effect == Effect::identity) return;
+  if (effect == Effect::identity) {
+    // STN-57 consumes a field of an && receiver. A pointer saved
+    // before the move can read the field without mentioning *this.
+    const auto* receiver = dyn_cast<CXXMethodDecl>(&fd_);
+    if (!checking_ || !receiver || receiver->getRefQualifier() != RQ_RValue || receiver->isConst()) return;
+    if (const Expr* arg = moveArg(call)) {
+      // The address stays valid, so ordinary invalidation alone misses
+      // reads of the moved object itself. Check overlapping live loans.
+      const auto live = liveAt(call, s);
+      for (const PlaceRef& source : places(arg, s)) {
+        const Place& p = source.place;
+        if (p.root.kind != Root::self || p.path.empty()) continue;
+        for (const VarDecl* v : live) {
+          auto it = s.find(v);
+          if (it == s.end()) continue;
+          for (int id : it->second)
+            // STN-90 permits testing the owner itself after a move.
+            if ((isUniquePtr(arg->getType()) ? invalidates : overlap)(p, loans_[id].place) &&
+                !deadSlot(v, id, call, s, live))
+              return failChange(call, "moves '" + text(p) + "' while " + name(v) + " borrows '" +
+                                          text(loans_[id].place) + "' and is used later", v);
+        }
+      }
+    }
+    return;
+  }
   const auto* md = dyn_cast_or_null<CXXMethodDecl>(fd);
   // `it = c.erase(it)`: iteratorn i arg0 dör men skrivs över direkt.
   const VarDecl* consumed = rule.consumes ? consumedVariable(call, ops) : nullptr;
