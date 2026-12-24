@@ -5680,7 +5680,11 @@ analysed sources that the receipt names shall then:
   bounds, a dispatch, another receipt) carry over as they are, and so does
   the `type std::basic_istringstream` (ostringstream, stringstream) of a
   local string stream (STN-171), which comes from pork's own rule and not
-  from a trust list;
+  from a trust list. An assumption of no kind this run knows (a text in
+  another form, such as a name with a declared effect appended) is a
+  reason (`calls 'chan::report', whose receipt from libchan.a assumes
+  'chan::Channel::send (changes only the object, ...)', which is of no
+  kind this run knows (STN-228)`);
 - be a reason if an override in the analysed sources of a virtual method
   the receipt names for it is not Stone (`calls 'geo::forward_keep' of
   libgeo.a, which may call 'Log::put', not stone (STN-228)`); the

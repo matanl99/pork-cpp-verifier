@@ -14,7 +14,8 @@ using Kind = Verdict::Kind;
 // STN-228: is an assumption of a receipt's entry trusted by this run? A
 // trusted function or class (a bare name), `type X` and `fields C` are
 // looked up in the trust list; other kinds (I/O, bounds, a nested receipt,
-// a dispatch, facts of the platform) carry over as they are.
+// a dispatch, facts of the platform) carry over as they are. The caller
+// rejects an assumption of unknown kind first.
 bool trustedHere(std::string_view a, const TrustList& trust) {
   // STN-171: a local string stream carries `type std::basic_istringstream`
   // (or ostringstream, stringstream) from pork's own rule, not from a trust
@@ -266,6 +267,14 @@ std::vector<CalleeProblem> problemsOf(const FactsMap& facts, const TrustList& tr
     // A receipt does not widen the trust of the run: what the library's
     // verdict trusts (a std function or type, a trust file's line) shall be
     // trusted here too (--no-std-trust, another trust file).
+    // An assumption this run cannot classify (a kind pork does not know,
+    // or a text from another form of receipt, such as a name with its
+    // declared effect appended) is not carried over: unknown is rejected.
+    for (const Assumption& a : received->assumptions)
+      if (assumptionKind(a.text) == AssumptionKind::unknown)
+        return {{"calls '" + callee.name + "', whose receipt from " + library + " assumes '" + a.text +
+                     "', which is of no kind this run knows (STN-228)",
+                 ""}};
     for (const Assumption& a : received->assumptions)
       if (const std::string& t = a.text; !trustedHere(t, trust))
         return {{"calls '" + callee.name + "', whose receipt from " + library + " assumes '" + t +

@@ -730,6 +730,9 @@ When the program is analysed:
   function with `--no-std-trust`, a line of a trust file the program does
   not use) is a reason: `calls 'tally::sum_to', whose receipt from
   libtally.a assumes 'std::array::operator[]', which is not trusted here`.
+  An assumption the run cannot classify (a receipt from a pork that wrote
+  it in another form) is a reason as well: `... which is of no kind this
+  run knows`. Write the receipt again with the pork the program uses.
   For example, a library that joins a local thread under a
   `joinable()` guard can require these entries in the client's trust file.
 

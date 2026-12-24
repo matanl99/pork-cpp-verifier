@@ -8,6 +8,8 @@ receipt names the trusted function with the claim as a field of its own. A
 client that uses the library through the receipt is Stone only when it
 trusts that function itself: the claim does not hide the name from the
 receipt check. The same holds for a trusted function without the mark.
+A receipt whose claim is appended to the name (the form of an older pork)
+has an assumption of no known kind: the client rejects the call.
 """
 import re
 import subprocess
@@ -111,6 +113,21 @@ with tempfile.TemporaryDirectory() as tmp:
     v = client("chan::Channel::send")
     check(v.get("run", "").startswith("stone") and "receipt libchan.a" in v.get("run", ""),
           f"run trusting send: {v.get('run')!r}")
+
+    # A receipt in the form an older pork wrote, with the claim appended to
+    # the name: an assumption of no known kind, rejected even when the
+    # client trusts the function (unknown is rejected).
+    old_form = re.sub(r"^(  assuming chan::Channel::send)\t\t(.*)$", r"\1 (\2)", text, flags=re.M)
+    check(old_form != text, "receipt: no claim line to rewrite")
+    receipt.write_text(old_form)
+    for trusted in [(), ("chan::Channel::send",)]:
+        v = client(*trusted)
+        check(v.get("run", "").startswith("not-stone") and
+              "assumes 'chan::Channel::send (changes only the object" in v.get("run", "") and
+              "which is of no kind this run knows" in v.get("run", ""),
+              f"run with an old-form receipt, trusting {trusted}: {v.get('run')!r}")
+        check(v.get("tally", "").startswith("stone" if trusted == ("chan::Channel::count",) else "not-stone"),
+              f"tally with an old-form receipt: {v.get('tally')!r}")
 
 for f in failures:
     print("FAIL", f)
