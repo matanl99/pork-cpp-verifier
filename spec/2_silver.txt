@@ -1113,6 +1113,12 @@ assignment of one, std types over such a class), and at a return of a
 local of such a type (whether the move runs is up to the compiler), the
 translation shall be refused.
 
+For STN-106 move assignment of a single owned arithmetic value, compare
+the actual source and destination addresses. On distinct objects release
+the old target once, replace it with the source and clear the source.
+Self-assignment preserves the object. This requires a direct delete,
+a literal null exchange and return of the destination under STN-108.
+
 SLV-77  Destruction of what a std::unique_ptr or an owning field owns
 A `std::unique_ptr<T>` or an owning field (SLV-75) to a T with a
 user-provided destructor (SLV-74) shall destroy the object it owns by a call

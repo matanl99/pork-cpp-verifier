@@ -1,4 +1,5 @@
 // The loan model's checker: known objects and positions, the effects of calls, what calls and lambdas store.
+#include "OwnerAssignment.hpp"
 #include "StdFunction.hpp"
 #include "LoanChecker.hpp"
 
@@ -752,7 +753,7 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
       // types: a self move assignment, and std may assume an rvalue
       // reference argument is unique ([res.on.arguments]/1.3).
       if (selfSwapDefined(fd, call, oi.e, oj.e)) continue;
-      if (selfAssignDefined(fd)) continue;
+      if (selfAssignDefined(fd) || guardedSelfMove(call, types_.owningFields())) continue;
       for (const PlaceRef& a : refs[i].places)
         for (const PlaceRef& b : refs[j].places)
           if (mayOverlap(a.place, b.place, false))

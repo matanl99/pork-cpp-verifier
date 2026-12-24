@@ -1,4 +1,5 @@
 // The translation to C: literals, expressions, casts, conversions, from_chars, format.
+#include "OwnerAssignment.hpp"
 #include "Translator.hpp"
 #include "Lookup.hpp"
 
@@ -481,7 +482,7 @@ Text Translator::unmarkedExpr(const Expr* e) {
     // Preserve the validated self-move guard using the actual C addresses.
     if (const auto* m = dyn_cast<CXXMethodDecl>(&fd_); b->getOpcode() == BO_NE &&
         m && m->isMoveAssignmentOperator() && owning_detail::selfGuard(b, *m->getParamDecl(0)) &&
-        llvm::any_of(m->getParent()->fields(), [](const FieldDecl* f) { return arrayLength(*f); })) {
+        translatedAssignment(*m, owning_)) {
       const auto* arg = isa<CXXThisExpr>(b->getLHS()->IgnoreParenImpCasts()) ? b->getRHS() : b->getLHS();
       TRY(source, expr(arg));
       return "(" + selfPointer() + " != " + source + ")";

@@ -1,4 +1,5 @@
 // The translation to C: the harness, run, the flow oracle, C types, arrays, associative containers.
+#include "OwnerAssignment.hpp"
 #include "Translator.hpp"
 #include "FunctionPointer.hpp"
 #include "Lookup.hpp"
@@ -219,9 +220,8 @@ std::expected<CFunction, std::string> Translator::run() {
       // SLV-76: källan i en egen flyttkonstruktor är en pekare, som T&.
       const auto* mc = dyn_cast<CXXConstructorDecl>(&fd_);
       const auto* method = dyn_cast<CXXMethodDecl>(&fd_);
-      const bool arrayMove = method && method->isMoveAssignmentOperator() && i == 0 &&
-          llvm::any_of(method->getParent()->fields(), [](const FieldDecl* f) { return arrayLength(*f); });
-      if (!isa<LValueReferenceType>(ref) && !arrayMove && !(mc != nullptr && mc->isMoveConstructor() && i == 0))
+      const bool ownerMove = method && i == 0 && translatedAssignment(*method, owning_);
+      if (!isa<LValueReferenceType>(ref) && !ownerMove && !(mc != nullptr && mc->isMoveConstructor() && i == 0))
         return fail("rvalue reference parameter");
       pointer = viaPointer(t, &fd_);  // const T& blir ett värde, utom const std::string& (SLV-59)
       t = ref->getPointeeType();

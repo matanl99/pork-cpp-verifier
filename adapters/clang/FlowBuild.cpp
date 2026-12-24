@@ -1,3 +1,4 @@
+#include "OwnerAssignment.hpp"
 #include "FlowBuild.hpp"
 #include "ScalarOwner.hpp"
 #include "Assert.hpp"
@@ -2796,6 +2797,16 @@ class Builder {
         block_->stmts.push_back({FlowStmt::Kind::assign, source, {}, {}, {}});
         return;
       }
+      // Allocation calls trusted code even if a subsequent assignment
+      // replaces the initial value before the client reads it (BRZ-7).
+      if (const auto* n = dyn_cast<CXXNewExpr>(i->getInit()->IgnoreParenImpCasts());
+          n && n->getOperatorNew() && scalarOwnerField(dyn_cast<CXXRecordDecl>(i->getMember()->getParent()), owners_) == i->getMember()) {
+        FlowCall allocation;
+        allocation.id = nextCall_++;
+        allocation.name = "operator new";
+        allocation.usr = usrOf(*n->getOperatorNew());
+        block_->stmts.push_back({FlowStmt::Kind::call, {}, {}, std::move(allocation), {}});
+      }
       FlowValues v = eval(i->getInit());
       block_->stmts.push_back({FlowStmt::Kind::assign, "this." + fieldId(*i->getMember()), std::move(v), {}, {}});
       return;
@@ -2889,6 +2900,24 @@ class Builder {
     // The declaration handles the transfer once, including the source write.
     if (const auto* c = dyn_cast<CXXConstructExpr>(ex); c && isa_and_nonnull<DeclStmt>(pm_->getParent(c)) &&
         scalarMoveConstructor(*c->getConstructor(), owners_)) return;
+    // A standalone guarded assignment replaces the whole scalar resource.
+    if (const auto* op = dyn_cast<CXXOperatorCallExpr>(ex);
+        op && op->getOperator() == OO_Equal && op->getNumArgs() == 2) {
+      const auto* method = dyn_cast_or_null<CXXMethodDecl>(op->getDirectCallee());
+      const auto* lhs = dyn_cast<DeclRefExpr>(op->getArg(0)->IgnoreParens());
+      const auto* local = lhs ? dyn_cast<VarDecl>(lhs->getDecl()) : nullptr;
+      if (local && local->hasLocalStorage() && !local->getType()->isReferenceType() &&
+          method && scalarAssignment(*method, owners_)) {
+        if (auto src = movedLocal(op->getArg(1))) {
+          const auto dst = localName(local);
+          if (*src != dst) {
+            block_->stmts.push_back({FlowStmt::Kind::assign, dst, {FlowValue::read(*src)}, {}, {}});
+            block_->stmts.push_back({FlowStmt::Kind::assign, *src, {}, {}, {}});
+          }
+          return;
+        }
+      }
+    }
     if (outputStatement(ex)) return;  // STN-170
     eval(ex);  // anrop som sats
   }
@@ -3126,7 +3155,7 @@ class Builder {
         c && c->getNumArgs() == 1 && scalarMoveConstructor(*c->getConstructor(), owners_)) {
       if (auto source = movedLocal(c->getArg(0))) {
         block_->stmts.push_back({FlowStmt::Kind::assign, localName(vd), {FlowValue::read(*source)}, {}, initNote(*vd)});
-        block_->stmts.push_back({FlowStmt::Kind::assign, *source, {}, {}, {}});
+        block_->stmts.push_back({FlowStmt::Kind::assign, *source, {}, {}, {}, false, true});
         return;
       }
     }

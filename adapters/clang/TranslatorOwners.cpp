@@ -1,4 +1,5 @@
 // The translation to C: std::unique_ptr, owning pointer fields, shared owners, pair and tuple, records, optional and expected.
+#include "OwnerAssignment.hpp"
 #include "Translator.hpp"
 #include "Lookup.hpp"
 
@@ -1284,10 +1285,10 @@ Text Translator::record(const CXXRecordDecl& decl) {
   // kopiering; översättningen vore inte exakt (SLV-2). SLV-76: en egen
   // flyttkonstruktor anropas där den körs (construct); en implicit flytt som
   // skulle köra den, och std-typer över klassen, översätts inte.
-  // Only the closed array protocol has a translated move assignment.
+  // Only closed owner protocols have a translated move assignment.
   for (const CXXMethodDecl* m : rd->methods())
     if (m->isMoveAssignmentOperator() && m->isUserProvided() &&
-        !llvm::any_of(rd->fields(), [](const FieldDecl* f) { return arrayLength(*f); }))
+        !translatedAssignment(*m, owning_))
       return fail("type " + recordName(*rd) + " with a user-provided move assignment (not translated yet)");
   std::string name = "struct s_" + ident(recordName(*rd)) + "_" + hash8(usrOf(*rd));
   if (recordsInProgress_.contains(name)) return fail("recursive type " + recordName(*rd) + " (not translated yet)");

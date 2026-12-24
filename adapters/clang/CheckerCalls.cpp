@@ -1,4 +1,5 @@
 // Checker's rules for std::async, callees, user code, call parts, moves, ownership transfer.
+#include "OwnerAssignment.hpp"
 #include "CompositionRoot.hpp"
 #include "StdFunction.hpp"
 #include "Checker.hpp"
@@ -2205,6 +2206,7 @@ Reason Checker::sameExpression(const Expr* call, const Path& moved, bool source)
     }
     for (const Stmt* c : s->children()) walk(c);
   };
+  if (guardedSelfMove(top, types_.owning())) return std::nullopt;
   walk(top);
   if (found) return "'" + *found + "' is used in the same expression as std::move(" + moved.text + ")";
   return std::nullopt;
@@ -2291,6 +2293,7 @@ Reason Checker::movedFromSource(const Expr* call, const Expr* arg, const Path& m
 // Roten i en std::move bland argumenten får inte förekomma i ett annat
 // argument: ordningen mellan argumenten är ospecificerad.
 Reason Checker::moveOrder(const CallParts& c) {
+  if (guardedSelfMove(c.call, types_.owning())) return std::nullopt;
   std::vector<const Expr*> all(c.args.begin(), c.args.end());
   if (c.object != nullptr) all.push_back(c.object);
   for (const Expr* a : all) {

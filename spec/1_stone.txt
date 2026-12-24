@@ -2347,10 +2347,13 @@ rejected until x is assigned again. Arithmetic metadata is also permitted
 when each available move explicitly copies the corresponding field or
 exchanges it with zero. Otherwise the ordinary field rules apply under
 STN-57. In the summary of a move assignment of the form in STN-106 (e), the
-branch where the guard `this != &o` is false is not followed: no analysed
-caller moves an object to itself (STN-57 rejects `x = std::move(x)`, the
-loan model rejects two arguments that may be the same object), and std code
-that does (`std::swap(x, x)`) does not use the summary.
+summary follows the branch where the guard `this != &o` is true.
+A direct self move `x = std::move(x)` is an identity for a local with a
+single owned arithmetic value and the exact guarded delete and literal
+exchange protocol. This narrow exception to STN-57 requires the same
+local declaration on both sides. Overlap through aliases remains rejected.
+Standard library code that moves an object to itself does not use the
+distinct-object summary.
 A visible single-slot move consisting solely of the checked exchange
 or reset protocol transfers the source entry state, including emptiness,
 to the destination. Other bodies retain their inferred requirements.
