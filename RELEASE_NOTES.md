@@ -3,6 +3,36 @@
 The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 [`spec/`](spec/).
 
+## Unreleased
+
+Changes since 0.15.0.
+
+### Experimental levels
+
+- **Pork Gold (`--gold`).** Silver, and one more question per function
+  with an explicit `PORK_POST`: can an allowed input and another result
+  break it? A proved witness gives `gold`; a postcondition that rules out
+  no result gives `silver: not gold: POST excludes no output in the
+  model`. Gold keeps Silver's assumptions and size bound and never
+  changes a Silver verdict. [Pork Gold](examples/gold/README.md)
+- **Pork Shield (`--shield=DIR`).** The level of one built executable: a
+  builder (`app/shield_build.py`) records every object and function the
+  linker put into it, Pork analyses the reproduced build, and the
+  executable gets the lowest level among its functions, or none while one
+  is unobserved, trusted or rejected. The first profile is small static
+  x86-64 Linux programs built with Clang 23. [Pork Shield](docs/shield.md)
+- **Local ownership (`--local-owners`).** `new` and `delete` of a scalar
+  within one function, handed to and from functions whose ownership can be
+  followed (STN-244). [Local ownership](docs/local-ownership.md)
+
+### Documentation
+
+- The README, the reference, the quick start, the coverage page, the
+  analysis flow and the verification confidence page describe Gold and
+  Shield, and the README's examples show the current output.
+- A fourth showcase, `examples/showcase/gold.cpp`: a postcondition that
+  promises nothing.
+
 ## 0.15.0
 
 Changes since 0.14.0.

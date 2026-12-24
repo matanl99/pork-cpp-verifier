@@ -5,7 +5,10 @@ default, or ESBMC) prove the C program. Clang has already resolved types,
 overloads, template instances and implicit conversions, so the translation
 works on the typed AST. Both provers get the same C model, with the same
 contracts and bounds. The options are in the [reference](reference.md#silver),
-and the rules in [spec/2_silver.txt](../spec/2_silver.txt).
+and the rules in [spec/2_silver.txt](../spec/2_silver.txt). The
+experimental [Gold](../examples/gold/README.md) check (`--gold`) reuses
+this translation, its input model and its cache for one more question per
+function with an explicit `PORK_POST`.
 
 ## The translation (`adapters/clang/CTranslate.cpp`)
 

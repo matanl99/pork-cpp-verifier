@@ -15,6 +15,7 @@ Pork is not affiliated with AdaCore or the SPARK project.
 | 🥉 | **Bronze** | Each output depends only on the inputs declared with `PORK_DEPENDS`. [Specification](spec/3_bronze.txt) |
 | 🥈 | **Silver** | For inputs meeting the preconditions, the checked runtime errors are absent and declared postconditions hold within the proof's assumptions. [Specification](spec/2_silver.txt) |
 | 🥇 | **Pork Gold** (experimental) | Silver and a proved `PORK_POST` that rules out at least one otherwise valid output for some allowed input. [Try the demo](examples/gold/README.md) |
+| 🛡️ | **Pork Shield** (experimental) | One built executable, not single functions: every function linked into it is accounted for, and the executable gets the lowest level among them (Stone, Bronze, Silver or Gold). [How it works](docs/shield.md) |
 
 Bronze and Silver require Stone, and a `PORK_DEPENDS` that does not hold
 prevents Silver too. A Silver proof rests on the translation to C, the
@@ -23,8 +24,8 @@ holds only up to a size bound says so in the verdict. Gold inherits that
 bound and uses the same input domain for its witness query. Gold may
 never introduce a narrower bound.
 
-For examples of errors caught by Stone, Bronze and Silver, run the three
-short files in [examples/showcase](examples/showcase/).
+For examples of errors caught by Stone, Bronze, Silver and Gold, run the
+four short files in [examples/showcase](examples/showcase/).
 
 What each verdict promises, and how that promise is tested, is described in
 [Verification confidence](docs/verification-confidence.md).
@@ -144,7 +145,7 @@ Both functions are Stone, and the result of `ratio` depends only on `x`, as
 `PORK_DEPENDS_RESULT` requires. The second command reports:
 
 ```
-🗿 example.cpp:3:5: add: stone: not silver: arithmetic overflow on signed + in a + b at example.cpp:4
+🗿 example.cpp:3:5: add: stone: not silver (error): arithmetic overflow on signed + in a + b at example.cpp:4
 🥈 example.cpp:7:5: ratio: silver
 🐷 2 functions:
 🗿 2 stone
@@ -161,11 +162,50 @@ run when the function carries a requirement such as `PORK_STONE` or
 [Writing code that Silver can prove](docs/provable_code.md) shows how to
 write code that Silver proves, and proves fast: contracts, loops and bounds.
 
+Silver proves that `ratio` has no runtime error, but not what it returns.
+Add a postcondition after `PORK_DEPENDS_RESULT(x);`:
+
+```cpp
+  PORK_POST(int r, r >= 1 && r <= 100);
+```
+
+and run with `--gold`, which includes Silver:
+
+```sh
+./build/pork --gold example.cpp -- -std=c++20 -Iinclude
+```
+
+```
+🥉 example.cpp:7:5: ratio: bronze: not silver (error): postcondition of 'ratio' at example.cpp:11
+```
+
+For `x` above 100 the result is 0, so the promise does not hold; the
+finding names the return that breaks it. With
+`r >= 0 && r <= 100` it does, and Gold also proves that the postcondition
+rules out a result the function could otherwise give, such as 101:
+
+```
+🗿 example.cpp:3:5: add: stone: not silver (error): arithmetic overflow on signed + in a + b at example.cpp:4
+🥇 example.cpp:7:5: ratio: gold
+🐷 2 functions:
+🗿 2 stone
+🥉 1 bronze
+🥈 1 silver
+🥇 1 gold
+👺 0 not-stone
+```
+
+A postcondition that holds for every result, such as `r == r` or
+`r >= 0 || r <= 100`, stays at Silver:
+`ratio: silver: not gold: POST excludes no output in the model`. A
+reviewer still decides whether the postcondition says what callers need.
+[More on Gold](examples/gold/README.md)
+
 Change the return statement in `ratio` to `return 100 / x + log_level;` and
 run the first command again:
 
 ```
-🗿 example.cpp:7:5: ratio: stone: not bronze: the result depends on log_level, which PORK_DEPENDS does not allow
+🗿 example.cpp:7:5: ratio: stone: not bronze: the result depends on log_level, which PORK_DEPENDS does not allow [HLP-DEPENDS-1]
 ```
 
 Pork exits with status 1.
@@ -225,7 +265,7 @@ The mark first on each line shows what the function reached:
 
 | Mark | Means |
 |---|---|
-| 🗿 🥉 🥈 | the highest level reached, Stone, Bronze or Silver (green) |
+| 🗿 🥉 🥈 🥇 | the highest level reached, Stone, Bronze, Silver or Gold (green) |
 | 👺 | not Stone (red) |
 | 📦 | trusted: the body is not analysed (yellow) |
 | ⏳ | after the first mark: the prover gave no answer (timeout, out of memory) |
@@ -250,7 +290,7 @@ of the four are stone, two of those at least bronze, one silver. Trusted and
 not-stone are counted apart, so stone, trusted and not-stone add up to all
 the functions. The words are coloured as in the verdicts. A level no
 function reached is left out, except not-stone, which always stands there:
-`0 not-stone` is the news. A silver proof that holds only for inputs up to
+`0 not-stone` is the news, and gold with `--gold`, which asked for it. A silver proof that holds only for inputs up to
 `--vector-bound` elements says `silver (up to 16 elements)`, and the summary
 says how many of the silver ones that is: `2 silver (1 of them only up to a
 size bound)` (SLV-128). A
@@ -364,6 +404,34 @@ such as `if (valid);` or a check whose result is discarded (`--no-warnings`
 turns this off). Run
 `./build/pork --help` from the Pork repository for more options.
 
+## Check a built executable (Shield)
+
+Function verdicts say nothing about code they did not see. Pork Shield
+starts from one built executable instead: a builder records every object
+and function that the linker put into it, and Pork checks each of them.
+The executable gets the lowest level among its functions, and only when
+every linked function was observed. The first supported profile is small
+static x86-64 Linux programs built with Clang 23 and no C runtime.
+
+```sh
+python3 -I app/shield_build.py shield-demo --build examples/shield/plan.json --pork build/pork
+./build/pork --shield=shield-demo --gold
+```
+
+```
+Pork Shield: gold
+  artifact: 538a6582…
+  external: start.o (_start, Linux exit)
+  unit1.o main: gold (limiting)
+  unit2.o answer: gold (limiting)
+```
+
+Without `--gold` the same delivery is `stone`, and with `--silver` it is
+`silver`. `--shield-json` writes the result as JSON, with each function's
+preconditions, assumptions and size bound. Exit status 0 means a level was
+established. [Shield: the inventory, the build profile and the
+options](docs/shield.md)
+
 ## Use as a check for AI-generated code
 
 Pork can serve as a rule-based check for code written by an AI coding
@@ -381,7 +449,9 @@ errors. An assistant can also make a check pass by weakening it, for
 example by adding entries to the trust file, adding `PORK_PRE`
 preconditions, or removing `PORK_STONE` and `PORK_DEPENDS`. Pork reports
 assumptions in every verdict, but the trust file and the annotations should
-be reviewed by a person and protected in CI. The assumptions can come from
+be reviewed by a person and protected in CI. With `--gold`, a
+postcondition weakened until it promises nothing shows as `silver: not
+gold`. The assumptions can come from
 the built-in std trust list (`summaries/std.trust`, shown by
 `pork --print-std-trust`), which applies without a flag; `--trust` files add
 to it and `--no-std-trust` turns it off.
@@ -463,6 +533,12 @@ Use a fresh output directory to retain files from multiple runs.
   derived flow, requirements and the dependency oracle.
 - [The Silver implementation](docs/silver.md): how C++ is translated to C,
   the models of the std types, and the provers.
+- [Pork Gold](examples/gold/README.md): what the extra question proves, with
+  examples, and the [corpus measurement](docs/gold-corpus.md).
+- [Pork Shield](docs/shield.md): coverage of a built executable, the build
+  profile and how a delivery is checked.
+- [Local ownership](docs/local-ownership.md): the experimental
+  `--local-owners` checks for `new` and `delete` within a function.
 - [Test corpus](corpus/README.md), with examples tied to specification rules.
 
 Run the test suite with `ctest --test-dir build --output-on-failure` from

@@ -54,6 +54,16 @@ inconclusive witness leaves the Silver guarantee intact.
 
 [Gold examples and limits](../examples/gold/README.md) · [Corpus measurement](gold-corpus.md)
 
+## Pork Shield (experimental)
+
+| Rule or property | What acceptance means | Evidence and ways to challenge it | Remaining limits |
+|---|---|---|---|
+| Inventory | Every function linked into the executable is listed once, with its object and build, and nothing outside it counts. | The [unit tests](../tests/unit/ShieldTest.cpp) reject a missing, ambiguous or stale observation and keep a specification-only reference apart from a linked one. The [build test](../tests/check_shield_build.py) changes a define, adds `-flto`, and alters an object, the executable or the inventory; each replay must fail. | The inventory producer is trusted, as is the build environment. The first profile covers small static x86-64 Linux programs without a C runtime. |
+| Archives | Only the archive members the linker selected count, and each is analysed again with its client. | The [archive test](../tests/check_shield_archive.py) checks the linker trace and that a changed archive, receipt, inventory or header makes the check fail. | Members must come with reproducible sources; a receipt alone is not enough. |
+| Level of the executable | The lowest level among the linked functions, with every limiting function named, and no level while any function is unobserved, trusted or rejected. | The [end-to-end test](../tests/check_shield.py) builds a product with an archive, an unused member and a specification reference, checks Stone, Bronze, Silver and Gold levels, a size bound carried into the report, the same result with one and four jobs, and no level for a changed product, an unknown function, a global or `main` with arguments. | Each function's verdict has the conditions of its own level. The fixed startup code is an explicit external assumption. |
+
+[Shield: inventory, build profile and options](shield.md)
+
 ## Recording evidence
 
 Record the rule ID, test link, commit and tool versions, representation

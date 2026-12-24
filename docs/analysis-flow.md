@@ -2,7 +2,9 @@
 
 How pork goes from source to a verdict. Each function goes through the levels in order; one
 that falls at a level is reported there. In Silver, each answer comes from the first step
-that gives one. GitHub draws the diagram from the text below.
+that gives one. With `--gold`, a Silver function with an explicit `PORK_POST`
+gets one more question afterwards. GitHub draws the diagram from the text
+below.
 
 ```mermaid
 %%{init: {"flowchart": {"wrappingWidth": 320}}}%%
@@ -22,6 +24,8 @@ flowchart TD
     eva["Frama-C/Eva<br/>abstract interpretation; can only prove"]
     prove["CBMC or ESBMC<br/>proof of the generated C"]
   end
+
+  gold["<b>Gold</b> (--gold, experimental)<br/>can another result break the PORK_POST?<br/>a witness gives Gold; the implementation is not run"]
 
   report["<b>Report</b><br/>verdict per function with reason and help entry<br/>summary; functions without an answer (stderr)<br/>every finding: --silver-findings=all<br/>JSON: --reasons-out, --verdicts-out"]
 
@@ -43,9 +47,15 @@ flowchart TD
   eva -->|proved| report
   eva -->|not proved| prove
   prove -->|proof, finding or no answer| report
+  report -.->|Silver with PORK_POST,<br/>--gold| gold
+  gold -->|gold, or silver: not gold| report
 
   classDef level fill:#e6edf3,stroke:#60758a
   classDef out fill:#e0efe9,stroke:#60758a
-  class stone,bronze level
+  class stone,bronze,gold level
   class report out
 ```
+
+[Shield](shield.md) (`--shield`, experimental) runs the same flow over a
+reproduced build of one executable, with every function the linker put
+into it, and gives the executable the lowest level among them.

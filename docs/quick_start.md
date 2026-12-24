@@ -168,6 +168,14 @@ std::uint32_t word_at(std::span<const std::uint8_t> in, std::size_t k) {
    and a check (`index < size()`, `arithmetic overflow`, `precondition of
    'f'`). A timeout means the function is too large for the prover, not that
    it is wrong. Split it before raising any limit.
+7. **`--gold` where callers rely on the result** (experimental). Silver
+   proves that the function keeps its `PORK_POST`, also one that says
+   nothing, such as `PORK_POST(std::uint32_t, true)` above, which only
+   marks the function for modular proof. `--gold` also proves that the
+   postcondition rules out some result; `silver: not gold: POST excludes no
+   output in the model` means it rules out none. Write the postcondition
+   callers need, and let a reviewer read it: Gold does not say it is the
+   right one. See [Pork Gold](../examples/gold/README.md).
 
 ## 6. When a verdict says no
 
@@ -218,6 +226,11 @@ accident (provable_code.md, section 14).
 - **Silver:** no run-time errors (overflow, out-of-bounds access, division
   by zero, broken contracts) for inputs that meet the preconditions, under
   the assumptions in the verdict.
+- **Gold** (experimental, `--gold`): Silver, and a `PORK_POST` that is
+  proved to rule out some result for an allowed input.
+- **Shield** (experimental, `--shield`): for one built executable, every
+  linked function was analysed, and the executable gets the lowest level
+  among them. See [Shield](shield.md).
 
 None of them says that the function computes the right thing. Tests are
 still needed.

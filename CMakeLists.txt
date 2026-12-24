@@ -273,6 +273,11 @@ add_test(NAME shield_cli COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_
 set_tests_properties(shield_cli PROPERTIES LABELS silver)
 add_test(NAME shield_archive COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_shield_archive.py $<TARGET_FILE:pork>)
 add_test(NAME shield_build COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_shield_build.py)
+# The showcase files give the verdicts their comments describe.
+add_test(NAME showcase COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_showcase.py $<TARGET_FILE:pork>)
+add_test(NAME showcase_silver
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_showcase.py $<TARGET_FILE:pork> --prover)
+set_tests_properties(showcase_silver PROPERTIES LABELS silver SKIP_RETURN_CODE 77)
 add_test(NAME language_promises
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_language_promises.py $<TARGET_FILE:pork>)
 add_test(NAME local_owner_scalar_flow

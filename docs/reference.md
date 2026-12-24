@@ -4,13 +4,17 @@ Annotations, trust files and options, with what each one does. For the
 order of work when writing new code, see the [quick start](quick_start.md).
 For the rules themselves, see the specifications:
 [Stone](../spec/1_stone.txt), [Silver](../spec/2_silver.txt) and
-[Bronze](../spec/3_bronze.txt). `pork --help` lists every option.
+[Bronze](../spec/3_bronze.txt); for the experimental levels,
+[Gold](../examples/gold/README.md) and [Shield](shield.md). `pork --help`
+lists every option.
 
 ## Output
 
 Pork writes one line per function on stdout, sorted by file and line:
 
 ```
+file:line:col: name: gold[: assuming a, b]
+file:line:col: name: silver: not gold: <reason>
 file:line:col: name: silver[: assuming a, b]
 file:line:col: name: bronze[: assuming a, b]
 file:line:col: name: stone[: assuming a, b]
@@ -32,8 +36,10 @@ A reason may end with a help entry such as `[HLP-SPAN-1]`.
 `pork --explain=HLP-SPAN-1` prints it (see the [help entries](help/README.md)).
 `--hints=no` leaves them out.
 
-The last line on stdout counts the functions per highest level
-(`pork: 5 functions: 4 stone, 1 bronze, 1 silver, 1 not-stone`).
+Gold lines appear only with `--gold`; see [Gold](#gold-experimental). The
+last line on stdout counts the functions per highest level
+(`pork: 5 functions: 4 stone, 1 bronze, 1 silver, 1 not-stone`; with
+`--gold` also `0 gold` or more).
 `--summary=no` leaves it out, and `--summary=units` also lists the classes
 and files whose functions all reached Stone. `--reasons-out=<file>` writes
 every reason per function as JSON ([reasons.md](reasons.md)), and
@@ -151,6 +157,10 @@ void bump(int& x) {
   their callers.
 - A caller is Silver only if the postconditions it relies on are proved,
   otherwise `relies on the unproven postcondition of 'f'`.
+- With `--gold`, a proved postcondition that rules out some result the
+  function could otherwise return makes the function Gold. One that holds
+  for every result (`r == r`, `r >= 0 || r <= 100`) leaves it at Silver; see
+  [Gold](#gold-experimental).
 
 ### `PORK_UNCHANGED` and `PORK_OLD`
 
@@ -646,6 +656,50 @@ When Silver cannot prove an index to `operator[]` on a container that has
 on a division by the function's own integer parameters, Silver tries again
 with `!= 0` and then `> 0` assumed on them, and names the precondition that
 makes the proof hold. These hints do not change the verdict.
+
+## Gold (experimental)
+
+`--gold` runs Silver and then asks one more question per Silver function
+with an explicit `PORK_POST`: can an allowed input and some other result
+make the postcondition false? A proved witness gives `gold`. The question
+never calls the implementation and cannot change a Silver verdict.
+
+```
+file.cpp:4:5: maximum: gold
+file.cpp:11:5: weak: silver: not gold: POST excludes no output in the model
+```
+
+A function without `PORK_POST`, or with only `PORK_UNCHANGED`, stays at
+Silver, as does one whose question got no answer. Gold keeps Silver's
+assumptions and size bound (`gold (up to 8 elements)`). In
+`--verdicts-out`, the `gold` field says `proved`, `nonrestricting`,
+`unknown`, `no-post`, `not-silver` or `not-run`
+([verdicts.md](verdicts.md)). Gold says that the contract restricts the
+result, not that it is the contract callers need: that is for a reviewer.
+[Examples and limits](../examples/gold/README.md) ·
+[Corpus measurement](gold-corpus.md)
+
+## Shield (experimental)
+
+Shield checks one built executable instead of the files named on the
+command line. A builder records the objects and functions the linker put
+into it; Pork analyses the reproduced build and gives the executable the
+lowest level among those functions, if every one was observed.
+
+```sh
+python3 -I app/shield_build.py out --build plan.json --pork build/pork
+pork --shield=out [--silver | --gold] [--shield-json]
+```
+
+`--shield=DIR` must come first. The sources and compiler options come
+from the delivery, so other files and filters are not given. Besides
+`--silver` and `--gold`, it takes `--jobs`, `--silver-jobs`,
+`--no-silver-cache` and `--vector-bound`. The first line is
+`Pork Shield: <level>`, followed by each function's object, level and
+whether it limits the level. `--shield-json` writes the same as one JSON
+object. Exit status: 0 when a level was established, 1 when none was
+(missing coverage, a failed reproduction), 2 for a usage or analysis
+error. [Inventory, build profile and JSON fields](shield.md)
 
 ## Test corpus
 
