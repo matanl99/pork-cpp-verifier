@@ -1,4 +1,5 @@
 // The loan model's checker: data() on a vector, span or view.
+#include "TaskThread.hpp"
 #include "StdFunction.hpp"
 #include "LocalOwner.hpp"
 #include "LoanChecker.hpp"
@@ -1655,7 +1656,7 @@ bool LoanChecker::futureLocal(const VarDecl* vd) {
   const CXXRecordDecl* rd = vd->getType()->getAsCXXRecordDecl();
   if (rd == nullptr || !rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation())) return false;
   std::string n = rd->getQualifiedNameAsString();
-  return n == "std::future" || n == "std::jthread" || threadVector(vd) || futureVector(vd);
+  return n == "std::future" || pork::taskThreadRecord(rd) || threadVector(vd) || futureVector(vd);  // STN-249
 }
 
 // STN-192, STN-190: a local std::vector<std::future<R>>, which holds the
@@ -1689,7 +1690,7 @@ bool LoanChecker::threadVector(const VarDecl* vd) {
 // STN-206: the constructor that starts the thread of a local std::jthread.
 const CXXConstructExpr* LoanChecker::jthreadInit(const VarDecl* vd) {
   if (!futureLocal(vd) || vd->getInit() == nullptr) return nullptr;
-  if (vd->getType()->getAsCXXRecordDecl()->getQualifiedNameAsString() != "std::jthread") return nullptr;
+  if (!pork::taskThreadRecord(vd->getType()->getAsCXXRecordDecl())) return nullptr;  // STN-206, STN-249
   const Expr* init = vd->getInit();
   if (const auto* w = dyn_cast<ExprWithCleanups>(init)) init = w->getSubExpr();
   const auto* ce = dyn_cast<CXXConstructExpr>(init);

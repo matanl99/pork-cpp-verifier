@@ -213,11 +213,13 @@ std::optional<std::string> Translator::taskForm(Task& task) const {
   return std::nullopt;
 }
 
-// SLV-159: `std::jthread t(f, args...)`: its constructor, else nullptr.
+// SLV-159: `std::jthread t(f, args...)`, or `std::thread t(f, args...)`
+// that Stone has shown is joined by the next statement (STN-249): its
+// constructor, else nullptr.
 const CXXConstructExpr* Translator::threadStart(const VarDecl& vd) const {
   const auto* rd = vd.getType()->getAsCXXRecordDecl();
   if (!vd.isLocalVarDecl() || vd.isStaticLocal() || rd == nullptr || !rd->isInStdNamespace() ||
-      rd->getName() != "jthread" || vd.getInit() == nullptr)
+      (rd->getName() != "jthread" && rd->getName() != "thread") || vd.getInit() == nullptr)
     return nullptr;
   const auto* ce = dyn_cast<CXXConstructExpr>(argumentPeel(vd.getInit()));
   return ce != nullptr && ce->getNumArgs() > 0 ? ce : nullptr;

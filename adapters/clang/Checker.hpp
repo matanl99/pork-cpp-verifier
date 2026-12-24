@@ -717,6 +717,7 @@ class Checker {
   Reason asyncCall(const Expr& call, const std::vector<const Expr*>& args, bool jthread,
                    std::vector<std::pair<const FunctionDecl*, std::string>>& tasks);
   static bool isJthread(QualType t);
+  static bool isTaskThread(QualType t);  // std::jthread or std::thread (STN-249)
   bool onlyTaskRefs(const Expr* e) const;
   Reason jthreadLocal(const VarDecl& vd);
   void recordTasks(const std::vector<std::pair<const FunctionDecl*, std::string>>& tasks, bool jthread);

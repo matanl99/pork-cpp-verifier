@@ -1,5 +1,6 @@
 // Liveness for the loan model (LoanCheck): which variables are used after
 // each statement, a write through a reference counted as a use.
+#include "TaskThread.hpp"
 #include "LoanLiveness.hpp"
 #include "LoanModel.hpp"
 #include "TryPaths.hpp"
@@ -91,7 +92,7 @@ void futuresLiveToTheirEnd(AnalysisDeclContext& ac, std::map<const Stmt*, std::s
     const CXXRecordDecl* rd = vd->getType()->getAsCXXRecordDecl();
     if (rd == nullptr) return false;
     std::string n = rd->getQualifiedNameAsString();
-    if (n == "std::future" || n == "std::jthread") return true;  // STN-206
+    if (n == "std::future" || pork::taskThreadRecord(rd)) return true;  // STN-206, STN-249
     // STN-210: a std::vector<std::jthread>, whose destructor joins them.
     const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd);
     if (n != "std::vector" || spec == nullptr || spec->getTemplateArgs().size() < 1 ||

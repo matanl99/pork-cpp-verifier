@@ -53,10 +53,10 @@ bool par_read(const std::vector<int>& v, int lim) {
     return std::any_of(std::execution::par, v.begin(), v.end(), [&l](int x) { return x > l; });
 }
 
-// ---- Trådar (falskt Stone i dag med trust för std::thread) ----
+// ---- Threads: a std::thread joined right away is a task (STN-249) ----
 
-// rules: STN-79
-// expect: not-stone: lambda argument of 'std::thread::thread', which may call it after it returns or in another thread (STN-79)
+// rules: STN-79, STN-209, STN-249
+// expect: stone: assuming std::thread::join, type std::thread
 int join_ref() {
     int n = 0;
     std::thread t([&n] { ++n; });
@@ -64,18 +64,18 @@ int join_ref() {
     return n;
 }
 
-// Bara läsning: underkänns ändå (detach, läsning efter retur).
-// rules: STN-79
-// expect: not-stone: lambda argument of 'std::thread::thread', which may call it after it returns or in another thread (STN-79)
+// Only a read, but detached: the thread may read n after the return.
+// rules: STN-249
+// expect: not-stone: local variable 't' of type std::thread is not joined by `t.join();` right after its declaration
 void detach_read() {
     int n = 5;
     std::thread t([&n] { int s = n; (void)s; });
     t.detach();
 }
 
-// Bara kopior, join direkt: säkert, men underkänns (begränsning thread-move).
-// rules: STN-79
-// expect: not-stone: lambda argument of 'std::thread::thread', which may call it after it returns or in another thread (STN-79)
+// Only copies, joined right away.
+// rules: STN-79, STN-249
+// expect: stone: assuming std::thread::join, type std::thread
 void copy_capture() {
     int n = 21;
     std::thread t([n] { int s = n * 2; (void)s; });
@@ -90,8 +90,8 @@ int async_ref() {
     return f.get();
 }
 
-// rules: STN-79
-// expect: not-stone: calls non-stone 'join_ref'
+// rules: STN-79, STN-249
+// expect: stone: assuming std::thread::join, type std::thread
 int caller() { return join_ref() + 1; }
 
 // ---- Kontroll: sort A, ska förbli Stone (alla Stone i dag) ----

@@ -352,7 +352,7 @@ Reason Checker::expr(const Expr* e) {
       !isOwnedArrayName(e) &&
       // STN-206: a local std::jthread, as the object of the members
       // jthreadLocal allows.
-      !(isJthread(e->getType()) && isa<DeclRefExpr>(e->IgnoreParenImpCasts()) &&
+      !(isTaskThread(e->getType()) && isa<DeclRefExpr>(e->IgnoreParenImpCasts()) &&
         jthreadLocals_.contains(dyn_cast<VarDecl>(cast<DeclRefExpr>(e->IgnoreParenImpCasts())->getDecl()))) &&
       !e->getType()->isNullPtrType() && !taskLambda(e) && !closureFromCall(e) &&
       // STN-211: a std::stop_token parameter (paramReason has checked it),

@@ -1,4 +1,5 @@
 // The loan model's checker: expressions, operands, the results of calls.
+#include "TaskThread.hpp"
 #include "StdFunction.hpp"
 #include "LocalOwner.hpp"
 #include "LoanChecker.hpp"
@@ -1249,8 +1250,7 @@ void LoanChecker::futureWrites(const Expr& d, const State& s) {
     // STN-206: the same for a std::jthread's arguments; std::ref(a) is a
     // call and stops the walk above, so a second loan of a is a use.
     if (const auto* ce = dyn_cast<CXXConstructExpr>(x);
-        ce != nullptr && ce->getType()->getAsCXXRecordDecl() != nullptr &&
-        ce->getType()->getAsCXXRecordDecl()->getQualifiedNameAsString() == "std::jthread")
+        ce != nullptr && pork::taskThreadRecord(ce->getType()->getAsCXXRecordDecl()))  // and STN-249
       return;
     if (!isa<ParenExpr, ImplicitCastExpr, MaterializeTemporaryExpr, CXXBindTemporaryExpr, ExprWithCleanups,
              CXXConstructExpr, CXXFunctionalCastExpr, CXXMemberCallExpr, MemberExpr>(x))

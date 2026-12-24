@@ -3899,8 +3899,9 @@ not cover, outside the
 forms STN-190, STN-206 and STN-210 allow, is rejected (a parallel algorithm: STN-204)
 with `threads are not supported (STN-169)`, not with a hint to trust it;
 for the type std::thread the reason adds `a local std::jthread, whose
-destructor joins, is (STN-206)`: a std::thread joined right after its start
-still calls std::terminate when something throws in between; std::thread and std::jthread so also as an element of a container, a
+destructor joins, is (STN-206)`: a std::thread calls std::terminate in its
+destructor when something throws or returns before its join, so a local
+std::thread is allowed only in the form of STN-249; std::thread and std::jthread so also as an element of a container, a
 template argument or a field (`std::vector<std::thread>&`: clearing it may
 destroy a joinable thread, which is std::terminate, [thread.thread.destr]);
 this reason comes before STN-79 for the same call. An OpenMP directive is
@@ -5775,3 +5776,24 @@ linkage also reject compiler library builtin names, even with conflicting
 signatures. Compiler-generated calls rely on the runtime implementations.
 This rule applies to definitions, leaving independently checked callers
 and system header declarations under their existing rules.
+
+STN-249  A local std::thread joined right away  [allows]
+A local variable `std::thread t(f, args...);` (not static, not a reference,
+not const) shall be allowed when the statement right after its declaration,
+in the same block, is `t.join();`, and t is used nowhere else. f and the
+arguments are as for a std::jthread (STN-206 (a)), and t holds their loans
+from the constructor to that join, as a std::jthread does. Nothing runs
+between the start and the join, so no throw, return or jump can leave t
+joinable when it is destroyed, which calls std::terminate
+([thread.thread.destr]); a constructor that cannot start the thread
+throws before t exists ([thread.thread.constr]). join() on a thread that
+is joinable and not the calling one meets none of its error conditions
+([thread.thread.member]), and after it t is not joinable: its destructor
+does nothing. The verdict names `type std::thread` and
+`std::thread::join` as assumptions. Otherwise `local variable 't' of type std::thread is not
+joined by `t.join();` right after its declaration` (a missing join, a
+statement before it, `if (t.joinable()) t.join();`, detach(), an early
+return or a throw), or `... is used other than by the join() right after
+its declaration` (a second join, a move, a reference). Silver translates t
+as a std::jthread (SLV-159). A std::jthread (STN-206) needs no such form,
+since its destructor joins.

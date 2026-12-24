@@ -1,16 +1,16 @@
-// Utan trust-post ska
-// skälet säga att trådar inte stöds, inte föreslå en trust-post. join_ref har
-// två skäl efter ändringen: lambdan till std::thread::thread (STN-79) och
-// anrop utan trust (STN-169). Skälet från STN-169 kommer först (förslag 3).
-// Expect-raden kräver bara STN-169-texten, inte vilket anrop den gäller.
+// Without a trust entry the reason says that threads are not supported, and
+// does not suggest a trust entry. A std::thread joined right after its
+// declaration is allowed (STN-249).
 #include <map>
 #include <memory>
 #include <optional>
 #include <thread>
 #include <vector>
 
-// rules: STN-169
-// expect: not-stone: threads are not supported (STN-169)
+// A std::thread joined right away needs no trust entry (STN-249); the
+// other forms below do.
+// rules: STN-169, STN-249
+// expect: stone: assuming std::thread::join, type std::thread
 int join_ref() {
     int n = 0;
     std::thread t([&n] { ++n; });

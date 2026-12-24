@@ -1,5 +1,6 @@
 // Checker's rules for std::async, callees, user code, call parts, moves, ownership transfer.
 #include "OwnerAssignment.hpp"
+#include "TaskThread.hpp"
 #include "CompositionRoot.hpp"
 #include "StdFunction.hpp"
 #include "Checker.hpp"
@@ -137,6 +138,10 @@ static bool jthreadType(QualType t) {
          rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation());
 }
 
+// STN-206, STN-249: std::jthread, or std::thread (only in the form
+// jthreadLocal allows for it).
+static bool taskThreadType(QualType t) { return pork::taskThreadRecord(t.getCanonicalType()->getAsCXXRecordDecl()); }
+
 static bool toAsyncArgument(ASTContext& ctx, const Stmt* e) {
   for (;;) {
     DynTypedNodeList ps = ctx.getParents(*e);
@@ -147,8 +152,8 @@ static bool toAsyncArgument(ASTContext& ctx, const Stmt* e) {
       const FunctionDecl* f = c->getDirectCallee();
       return f != nullptr && f->isInStdNamespace() && f->getQualifiedNameAsString() == "std::async";
     }
-    if (const auto* ce = dyn_cast<CXXConstructExpr>(x); ce != nullptr && jthreadType(ce->getType()))
-      return true;  // STN-206
+    if (const auto* ce = dyn_cast<CXXConstructExpr>(x); ce != nullptr && taskThreadType(ce->getType()))
+      return true;  // STN-206, STN-249
     if (const auto* m = dyn_cast<MemberExpr>(x)) {
       const auto* md = dyn_cast<CXXMethodDecl>(m->getMemberDecl());
       std::string n = md != nullptr ? md->getNameAsString() : "";
@@ -938,17 +943,24 @@ void Checker::recordTasks(const std::vector<std::pair<const FunctionDecl*, std::
 }
 
 bool Checker::isJthread(QualType t) { return jthreadType(t); }
+bool Checker::isTaskThread(QualType t) { return taskThreadType(t); }
 
 // STN-206: `std::jthread t(f, args...);` a local that starts a thread and
 // joins it at the end of its block (its destructor: request_stop(), join()).
 // f and the arguments as for std::async (STN-190, STN-192, STN-205), and
 // std::ref; t is only joined, asked whether joinable or asked to stop.
+// STN-249: a std::thread the same way, joined by the statement right after
+// its declaration and used nowhere else: nothing runs between the start and
+// the join, so no throw or return leaves it joinable (its destructor would
+// call std::terminate, [thread.thread.destr]).
 Reason Checker::jthreadLocal(const VarDecl& vd) {
-  std::string head = "local variable '" + localName(vd) + "' of type std::jthread";
+  const bool plain = pork::plainThreadRecord(vd.getType().getCanonicalType()->getAsCXXRecordDecl());
+  const std::string rule = plain ? "STN-249" : "STN-206";
+  std::string head = "local variable '" + localName(vd) + "' of type " + (plain ? "std::thread" : "std::jthread");
   if (vd.isStaticLocal() || !vd.hasLocalStorage())
-    return head + " is static: its thread may outlive what it borrows (STN-206)";
+    return head + " is static: its thread may outlive what it borrows (" + rule + ")";
   if (vd.getType().isConstQualified() || vd.getType().isVolatileQualified())
-    return head + " shall not be const or volatile (STN-206)";
+    return head + " shall not be const or volatile (" + rule + ")";
   const Expr* init = vd.getInit();
   if (const auto* w = dyn_cast_or_null<ExprWithCleanups>(init)) init = w->getSubExpr();
   // `auto t = std::jthread(f, args...);` constructs t itself (the
@@ -958,7 +970,7 @@ Reason Checker::jthreadLocal(const VarDecl& vd) {
     init = b->getSubExpr();
   const auto* ce = dyn_cast_or_null<CXXConstructExpr>(init);
   if (ce == nullptr || ce->getNumArgs() == 0 || ce->getConstructor()->isCopyOrMoveConstructor())
-    return head + " does not start a thread of its own: only `std::jthread t(f, args...);` (STN-206)";
+    return head + " does not start a thread of its own: only `" + std::string(plain ? "std::thread" : "std::jthread") + " t(f, args...);` (" + rule + ")";
   // The body t is a local of: the function's, or a lambda's, which is
   // checked as a function of its own (its loans too, STN-125). A thread
   // started in a lambda's body ends before the call of the lambda returns.
@@ -966,11 +978,32 @@ Reason Checker::jthreadLocal(const VarDecl& vd) {
   if (lambdaOperator_ != nullptr && vd.getDeclContext() == lambdaOperator_) owner = lambdaOperator_;
   if (owner == nullptr || !owner->hasBody()) {
     if (const auto* m = dyn_cast<CXXMethodDecl>(vd.getDeclContext()); m != nullptr && m->getParent()->isLambda())
-      return head + ": a std::jthread is allowed as a local of a function or of the lambda being checked (STN-206)";
-    return head + ": cannot see the function's body (STN-206)";
+      return head + ": a thread is allowed as a local of a function or of the lambda being checked (" + rule + ")";
+    return head + ": cannot see the function's body (" + rule + ")";
   }
   // Every use: t.join(), t.joinable(), t.request_stop().
   ASTContext& ctx = const_cast<ASTContext&>(types_.context());
+  // STN-249: `t.join();` as the statement right after t's declaration.
+  const DeclRefExpr* directJoin = nullptr;
+  if (plain) {
+    auto ds = ctx.getParents(vd);
+    const auto* decl = ds.size() == 1 ? ds[0].get<DeclStmt>() : nullptr;
+    auto cs = decl != nullptr ? ctx.getParents(*decl) : DynTypedNodeList(DynTypedNode());
+    const auto* block = decl != nullptr && cs.size() == 1 ? cs[0].get<CompoundStmt>() : nullptr;
+    if (block != nullptr && decl->isSingleDecl()) {
+      auto it = std::find(block->body_begin(), block->body_end(), decl);
+      if (it != block->body_end() && ++it != block->body_end())
+        if (const auto* mc = dyn_cast<CXXMemberCallExpr>(*it); mc != nullptr && mc->getMethodDecl() != nullptr &&
+                                                              mc->getMethodDecl()->getNameAsString() == "join")
+          if (const auto* d = dyn_cast<DeclRefExpr>(mc->getImplicitObjectArgument()->IgnoreParenImpCasts());
+              d != nullptr && d->getDecl() == &vd)
+            directJoin = d;
+    }
+    if (directJoin == nullptr)
+      return head + " is not joined by `" + localName(vd) + ".join();` right after its declaration: a throw or "
+                    "return before the join would leave it joinable, and its destructor calls std::terminate "
+                    "(STN-249; a std::jthread joins in its destructor, STN-206)";
+  }
   Reason bad;
   std::function<void(const Stmt*)> walk = [&](const Stmt* st) {
     if (st == nullptr || bad) return;
@@ -983,9 +1016,13 @@ Reason Checker::jthreadLocal(const VarDecl& vd) {
       const auto* m = ps.size() == 1 ? ps[0].get<MemberExpr>() : nullptr;
       const auto* md = m != nullptr ? dyn_cast<CXXMethodDecl>(m->getMemberDecl()) : nullptr;
       std::string n = md != nullptr ? md->getNameAsString() : "";
-      if (n != "join" && n != "joinable" && n != "request_stop")
+      if (plain) {
+        if (d != directJoin)
+          bad = head + " is used other than by the join() right after its declaration: its thread may outlive "
+                       "what it borrows, or a throw before the join may leave it joinable (" + rule + ")";
+      } else if (n != "join" && n != "joinable" && n != "request_stop")
         bad = head + " is used other than by join(), joinable() or request_stop(): its thread may outlive what "
-                     "it borrows (STN-206)";
+                     "it borrows (" + rule + ")";
     }
     for (const Stmt* c : st->children()) walk(c);
   };
@@ -1012,8 +1049,8 @@ Reason Checker::jthreadLocal(const VarDecl& vd) {
   }
   jthreadInit_ = nullptr;
   if (r) return r;
-  Callee called{"std::jthread", "type std::jthread", true, ""};
-  callees_.emplace("type std::jthread", called);
+  std::string typeLabel = plain ? "type std::thread" : "type std::jthread";
+  callees_.emplace(typeLabel, Callee{plain ? "std::thread" : "std::jthread", typeLabel, true, ""});
   jthreadLocals_.insert(&vd);
   // The constructor copies the arguments in the calling thread
   // ([thread.jthread.cons]): the program's copy constructors it runs are
@@ -1059,7 +1096,7 @@ bool Checker::onlyTaskRefs(const Expr* e) const {
         for (const Expr* a : c->arguments())
           if (const auto* r = dyn_cast<CallExpr>(strip(a)); r != nullptr && isRef(r)) args.insert(r);
     }
-    if (const auto* ce = dyn_cast<CXXConstructExpr>(st); ce != nullptr && isJthread(ce->getType()))
+    if (const auto* ce = dyn_cast<CXXConstructExpr>(st); ce != nullptr && isTaskThread(ce->getType()))
       for (const Expr* a : ce->arguments())
         if (const auto* r = dyn_cast<CallExpr>(strip(a)); r != nullptr && isRef(r)) args.insert(r);
     for (const Stmt* c : st->children()) walk(c);
@@ -1083,7 +1120,7 @@ bool Checker::taskArgument(const Expr* e) const {
       const FunctionDecl* f = c->getDirectCallee();
       return f != nullptr && f->isInStdNamespace() && f->getQualifiedNameAsString() == "std::async";
     }
-    if (const auto* ce = dyn_cast<CXXConstructExpr>(up); ce != nullptr && isJthread(ce->getType())) return true;
+    if (const auto* ce = dyn_cast<CXXConstructExpr>(up); ce != nullptr && isTaskThread(ce->getType())) return true;
     if (const auto* ce = dyn_cast<CXXConstructExpr>(up);
         ce != nullptr && !(ce->getNumArgs() == 1 && ce->getConstructor()->isCopyOrMoveConstructor()))
       return false;
@@ -1216,6 +1253,21 @@ Reason Checker::recordCallee(const FunctionDecl& callee, bool dispatch) {
   }
   // STN-206: the members of a local std::jthread that the form allows; its
   // constructor only as the initializer jthreadLocal checks.
+  // STN-249: of a local std::thread only the join() right after it, the
+  // constructor jthreadLocal checks and the destructor (a joined thread is
+  // not joinable: nothing to terminate). join() on a joinable thread that is
+  // not the calling one meets none of its error conditions
+  // ([thread.thread.member]); it is named as an assumption.
+  if (const auto* m = dyn_cast<CXXMethodDecl>(&callee);
+      m != nullptr && inSystemHeader(*m) && pork::plainThreadRecord(m->getParent())) {
+    std::string n = m->getNameAsString();
+    const auto* ctor = dyn_cast<CXXConstructorDecl>(m);
+    bool known = isa<CXXDestructorDecl>(m) || n == "join" ||
+                 (ctor != nullptr && jthreadInit_ != nullptr && jthreadInit_->getConstructor() == ctor);
+    if (!known) return "calls std::thread::" + n + " (" + std::string(threadsNotSupported) + ")";
+    callees_.emplace(usr, Callee{displayName(callee), "std::thread::" + n, true, ""});
+    return std::nullopt;
+  }
   if (const auto* m = dyn_cast<CXXMethodDecl>(&callee);
       m != nullptr && inSystemHeader(*m) && m->getParent()->getQualifiedNameAsString() == "std::jthread") {
     std::string n = m->getNameAsString();
