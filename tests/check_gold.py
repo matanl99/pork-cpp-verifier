@@ -149,6 +149,7 @@ int unconstrained() {
     text, rows = run("--gold", source)
     assert rows["exact"]["return_uniqueness"] == "at-most-one", text
     assert rows["changed"]["return_uniqueness"] == "unsupported", text
+    assert "POST return values per input: unsupported" not in text, text
     assert rows["unconstrained"]["return_uniqueness"] == "multiple", text
     assert rows["unconstrained"]["gold"] == "nonrestricting", text
     for name in ("bit", "zero"):
@@ -160,3 +161,36 @@ int unconstrained() {
     assert "POST return values per input: at-most-one" in text, text
     _, plain = run("--silver", source)
     assert all("return_uniqueness" not in row for row in plain.values())
+
+# Results produced from bits need not be finite, even with finite inputs.
+with tempfile.TemporaryDirectory() as tmp:
+    source = Path(tmp) / "representations.cpp"
+    source.write_text("""#include <pork/annotations.hpp>
+#include <bit>
+#include <span>
+double nan_bits() {
+  PORK_POST(double r, !(r > 1.0) && !(r < 1.0));
+  return std::bit_cast<double>(0x7ff8000000000000ull);
+}
+double one() {
+  PORK_POST(double r, !(r > 1.0) && !(r < 1.0));
+  return 1.0;
+}
+float nanf_bits() {
+  PORK_POST(float r, !(r > 1.0f) && !(r < 1.0f));
+  return std::bit_cast<float>(0x7fc00000u);
+}
+double infinity_or_largest() {
+  PORK_POST(double r, r >= 1.7976931348623157e308);
+  return 1.7976931348623157e308;
+}
+int span_any(std::span<const int> s) {
+  PORK_PRE(s.size() >= 2);
+  PORK_POST(int r, r == s[0] || r == s[1]);
+  return s[0];
+}
+""")
+    text, rows = run("--gold", source)
+    for name in ("nan_bits", "one", "nanf_bits", "infinity_or_largest", "span_any"):
+        assert rows[name]["return_uniqueness"] == "multiple", text
+    assert "(inputs not shown: s)" in rows["span_any"]["return_witness"], text

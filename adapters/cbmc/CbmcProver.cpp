@@ -64,6 +64,10 @@ std::string modelInputs(const llvm::json::Object& property, bool bits) {
     const auto* value = values->front().getAsObject();
     if (value == nullptr) continue;
     std::string name = str(*step, "inputID");
+    if (name.starts_with("(inputs not shown: ")) {
+      inputs += "    " + name + "\n";
+      continue;
+    }
     std::string data = inputValue(*value);
     if (bits && str(*value, "name") == "float") data += " [" + str(*value, "binary") + "]";
     if (!name.empty() && !data.empty()) inputs += "    " + name + " = " + data + "\n";

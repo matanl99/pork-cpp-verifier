@@ -200,6 +200,7 @@ std::expected<CFunction, std::string> Translator::run() {
   std::vector<std::string> harnessArgs;
   std::string harness;
   std::string traceInputs, uniquenessInputs;
+  std::set<unsigned> traced;
   if (const auto* md = dyn_cast<CXXMethodDecl>(&fd_); md != nullptr && objectMember(md)) {
     TRY(t, cType(selfTypeOf(*md)));  // SLV-164: the D of a CRTP base
     self_ = !md->isConst() ? Self::pointer : constSelfPointer(*md) ? Self::constPointer : Self::value;
@@ -412,7 +413,10 @@ std::expected<CFunction, std::string> Translator::run() {
       if (label.empty()) label = "argument " + std::to_string(i + 1);
       std::string trace = "  __CPROVER_input(" + quoted(label) + ", " + h + ");\n";
       if (options_.counterexample) traceInputs += trace;
-      if (options_.gold) uniquenessInputs += trace;
+      if (options_.gold) {
+        uniquenessInputs += trace;
+        traced.insert(i);
+      }
     }
     harnessArgs.push_back((pointer ? "&" : "") + h);
   }
@@ -776,13 +780,19 @@ std::expected<CFunction, std::string> Translator::run() {
       c += h;
     }
     const bool unchangedInputs = c.size() == beforeOutputs;
+    std::string resultConstraints;
     if (!fd_.getReturnType()->isVoidType()) {
       const bool receiver = self_ == Self::pointer && fd_.getReturnType()->isLValueReferenceType() &&
                             returnsOwnClass(fd_);
       c += "  " + ret + " pork_result = " + (receiver ? selfValue() : nondet(ret)) + ";\n";
       if (!fd_.getReturnType()->isPointerType())
-        c += assumeValid(fd_.getReturnType().getNonReferenceType(), "pork_result");
+        resultConstraints = assumeValid(fd_.getReturnType().getNonReferenceType(), "pork_result");
     }
+    // A bit_cast can return NaN or infinity even when model inputs are
+    // finite. Keep the finite constraint only in the ordinary contract
+    // and restriction query, never in the two-candidate comparison.
+    const auto resultAt = c.size();
+    c += resultConstraints;
     for (const Cond& p : invPost) c += "  __CPROVER_assume(" + p.text + ");\n";
     for (const Kept& k : kept) c += "  __CPROVER_assume((" + k.text + ") == " + k.name + ");\n";
     if (!posts.empty()) {
@@ -802,7 +812,9 @@ std::expected<CFunction, std::string> Translator::run() {
         if (unchangedInputs && (result->isIntegerType() || result->isEnumeralType() || exactFloat)) {
           if (auto same = sameValue(result, "pork_first", "pork_second", false)) {
             equalResults = *same;
-            candidate = where + ret + " " + out_.name + "__candidate(" + params + ")\n{\n" + assumptions + c +
+            std::string choices = c;
+            if (exactFloat) choices.erase(resultAt, resultConstraints.size());
+            candidate = where + ret + " " + out_.name + "__candidate(" + params + ")\n{\n" + assumptions + choices +
                         "  __CPROVER_assume(" + condition + ");\n  return pork_result;\n}\n";
           }
         }
@@ -900,6 +912,15 @@ std::expected<CFunction, std::string> Translator::run() {
   if (!goldQuery.empty())
     out_.goldEntry = goldQuery + "void pork_harness(void)\n{\n" + harness + "  " + out_.name + "__gold(" + args + ");\n}\n";
   if (!candidate.empty()) {
+    std::string omitted = self_ == Self::none ? "" : "this";
+    for (unsigned i = 0; i < fd_.getNumParams(); ++i) {
+      if (traced.contains(i)) continue;
+      if (!omitted.empty()) omitted += ", ";
+      const std::string name = fd_.getParamDecl(i)->getNameAsString();
+      omitted += name.empty() ? "argument " + std::to_string(i + 1) : name;
+    }
+    if (!omitted.empty())
+      uniquenessInputs += "  __CPROVER_input(" + quoted("(inputs not shown: " + omitted + ")") + ", 0);\n";
     std::string choose = out_.name + "__candidate(" + args + ")";
     out_.uniqueEntry = candidate + "void pork_harness(void)\n{\n" + harness + uniquenessInputs +
         "  " + ret + " pork_first = " + choose + ";\n  " + ret + " pork_second = " + choose + ";\n" +

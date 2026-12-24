@@ -15,6 +15,14 @@ Changes since 0.15.0.
   no result gives `silver: not gold: POST excludes no output in the
   model`. Gold keeps Silver's assumptions and size bound and never
   changes a Silver verdict. [Pork Gold](examples/gold/README.md)
+- **Gold reports whether the postcondition fixes the result.** For a
+  function with a scalar result and no other output to vary, `--gold`
+  asks one more question: can two different return values satisfy every
+  `PORK_POST` for the same input? The report has a line under the verdict,
+  `POST return values per input: at-most-one` or `multiple` with the two
+  results, and `--verdicts-out` has the field `return_uniqueness`. It
+  covers integers, enums and float and double compared by their bits,
+  and it never changes the level. [Pork Gold](examples/gold/README.md)
 - **Pork Diamond (`--diamond`).** `PORK_EQUIVALENT(reference)` before a
   function declares that it replaces the reference. Silver proves that
   both return the same observable result for every input the reference

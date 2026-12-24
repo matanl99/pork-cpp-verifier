@@ -77,7 +77,9 @@ still earn Gold. A contract that admits no result also admits at most one.
 
 This additional query handles integer and enum results, plus IEEE binary32
 and binary64 on supported x86-64 targets. Floating representations are
-compared bit for bit, so a clause `r == 0.0` allows two signed zeros.
+compared bit for bit. Return candidates include infinities and all NaN
+representations because a bit cast can produce them. The ordinary input
+model is unchanged. A clause `r == 0.0` allows two signed zeros.
 The query skips functions whose contract model also varies storage such
 as a writable reference or receiver. For example, `withdraw` still gets
 its ordinary Gold check. Timeouts and unrelated failed checks provide

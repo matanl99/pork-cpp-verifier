@@ -289,7 +289,7 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
   if (look.words()) out_ << ' ' << p.word << p.rest;
   else out_ << (p.rest.starts_with(": ") ? p.rest.substr(1) : p.rest);  // `🗿 parse: not bronze: …`
   if (hints_) out_ << helpSuffix(v);
-  if (gold_ && v.kind == Verdict::Kind::silver && v.uniqueness != U::notRun) {
+  if (gold_ && v.kind == Verdict::Kind::silver && v.uniqueness != U::notRun && v.uniqueness != U::unsupported) {
     out_ << "\n  POST return values per input: " << uniqueness;
     if (!v.uniquenessWitness.empty()) {
       std::string_view witness = v.uniquenessWitness;

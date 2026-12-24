@@ -38,7 +38,8 @@ file cannot be written: then pork says so and exits with 2, as for
   `unknown` for an inconclusive check, `unsupported` for unsupported outputs,
   or `not-run` when no check ran. The same assumptions and size bound apply.
   The optional `return_witness` string records the available scalar inputs
-  and two results. Aggregate inputs may be absent from the trace.
+  and two results. When some inputs are omitted, the trace names them.
+  The text report omits the unsupported and not-run statuses.
 - **`diamond`** appears for a function with `PORK_EQUIVALENT`, also without
   `--diamond`: `reference` and `usr` name the reference, `location` is where
   the relation was declared, `domain` is `covered`, `uncovered`, `nonempty`,
