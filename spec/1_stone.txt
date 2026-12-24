@@ -457,6 +457,9 @@ and one private size_t length. Copying is deleted. Stone shall check the
 method bodies against the array invariant below. Allocation uses ordinary
 new T[n]{}. An accessor returns data[i] through this, optionally preceded
 by PORK_PRE(i < n). Index bounds are a Silver obligation (SLV-75).
+A constructor or resizing method may begin its body with PORK_PRE(n < K)
+or PORK_PRE(n <= K) on a size_t parameter and an integer literal K.
+The ownership proof checks the body independently of these bounds.
 
 At every ordinary method boundary either the pointer is null and the
 length is zero, or it exclusively owns one live array of exactly that

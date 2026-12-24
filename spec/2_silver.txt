@@ -1143,6 +1143,10 @@ assignment of one, std types over such a class), and at a return of a
 local of such a type (whether the move runs is up to the compiler), the
 translation shall be refused.
 
+Apply explicit array size preconditions to the initial state, including
+before constructor initializers. Check them at each call. A bound on the
+requested size does not remove a bound on existing receiver storage.
+
 For array moves, preserve the order of the pointer and length exchanges.
 A direct transfer clears the hidden size of the source as well as its
 presence. A swap-based move exchanges complete payloads. A self guard

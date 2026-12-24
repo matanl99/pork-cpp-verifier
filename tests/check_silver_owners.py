@@ -57,6 +57,9 @@ check(array, "selfMove selfMoveSwap")
 check(array, "selfMoveEnd", "stone: not silver (error)", "precondition")
 check(array, "SwapMove::operator= oldTarget")
 check(array, "shortTarget", "stone: not silver (error)", "precondition")
+check(array, "Bounded::Bounded Bounded::resize boundary")
+check(array, "overConstructor", "stone: not silver (error)", "precondition of 'Bounded::Bounded'")
+check(array, "overResize", "stone: not silver (error)", "precondition of 'Bounded::resize'")
 # Each peer method must exercise both aliases, regardless of local names.
 for method in ("Array__swap", "Array__operator_", "SwapMove__operator_"):
     entry = re.compile(rf"f_{method}_\w+__entry\((&\w+), \([^?]+\? \1 : (&\w+)\)\);")

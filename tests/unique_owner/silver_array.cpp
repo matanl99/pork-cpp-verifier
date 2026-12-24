@@ -146,3 +146,24 @@ int selfMoveSwap() {
   return a.at(0);
 }
 int selfMoveEnd() { Array a(1); a = std::move(a); return a.at(1); }
+
+class Bounded {
+  int* p;
+  size_t len;
+public:
+  explicit Bounded(size_t n) : p(new int[n]{}), len(n) { PORK_PRE(n <= 8); }
+  Bounded(const Bounded&) = delete;
+  Bounded& operator=(const Bounded&) = delete;
+  ~Bounded() { delete[] p; }
+  void resize(size_t n) {
+    PORK_PRE(n < 9);
+    int* next = new int[n]{};
+    delete[] p;
+    p = next;
+    len = n;
+  }
+  int read(size_t i) const { PORK_PRE(i < len); return p[i]; }
+};
+int boundary() { Bounded a(0); a.resize(8); return a.read(7); }
+int overConstructor() { Bounded a(9); return a.read(0); }
+int overResize() { Bounded a(1); a.resize(9); return a.read(0); }

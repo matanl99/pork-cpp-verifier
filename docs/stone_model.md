@@ -47,6 +47,18 @@ A caller that requests a specific size within the bound can still be
 proved. After shrinking from two elements to one, index zero remains in
 range and index one fails the check.
 
+For a component with an eight-element limit, start the constructor
+body and the body of `resize(size_t n)` with `PORK_PRE(n <= 8);`.
+The equivalent `PORK_PRE(n < 9);` also works. Silver checks the
+constructor under that condition, including its initializers. A caller
+requesting nine elements violates the precondition. The bound on
+the existing storage of a receiver still applies when proving
+`resize`. Only state a limit that is part of the component's contract.
+
+A direct `a = std::move(a)` on a local array owner uses the verified
+same-object transition. A guard may preserve the contents. A caller
+cannot infer that from the assignment syntax alone.
+
 An array owner pairs a pointer with an element count. A successful
 `resize` that installs a fresh allocation lets callers use the new
 storage. A reference into the old storage cannot be used after that

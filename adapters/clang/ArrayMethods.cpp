@@ -1,6 +1,7 @@
 // Prove the array invariant and collect transitions for callers.
 #include "ArrayMethods.hpp"
 #include "OwnerSlot.hpp"
+#include "LocalCheck.hpp"
 #include "PureExchange.hpp"
 #include <clang/Basic/SourceManager.h>
 
@@ -238,6 +239,18 @@ struct Execution {
     return fail("unsupported statement");
   }
 
+  // Bounds constrain Silver inputs only. Stone still checks every path
+  // without assuming the inequality or evaluating arbitrary user code.
+  bool sizeBound(const Stmt* s) const {
+    const auto* e = preCondition(s);
+    const auto* b = e ? dyn_cast<BinaryOperator>(e->IgnoreParenImpCasts()) : nullptr;
+    if (!b || (b->getOpcode() != BO_LT && b->getOpcode() != BO_LE) ||
+        !isa<IntegerLiteral>(b->getRHS()->IgnoreParenImpCasts())) return false;
+    const auto* p = dyn_cast_or_null<ParmVarDecl>(named(b->getLHS()));
+    return p && p->getDeclContext() == &method &&
+           method.getASTContext().hasSameType(p->getType(), size.getType());
+  }
+
   bool run() {
     const auto* ctor = dyn_cast<CXXConstructorDecl>(&method);
     if (!ctor && !self.initialize(row.input.receiver, &pointer)) return fail("invalid input");
@@ -248,7 +261,13 @@ struct Execution {
         if (!write(i->getMember(), i->getInit())) return false;
       }
     }
-    return walk(method.getBody()) && (stopped || publish(false));
+    bool leading = true;
+    for (const auto* stmt : cast<CompoundStmt>(method.getBody())->body()) {
+      if (leading && sizeBound(stmt)) continue;
+      leading = false;
+      if (!walk(stmt)) return false;
+    }
+    return stopped || publish(false);
   }
 };
 }  // namespace
