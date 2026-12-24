@@ -2736,6 +2736,21 @@ Reason Checker::convertingOwner(const CXXRecordDecl& target, llvm::ArrayRef<cons
 // deleter), och pekaren passerar ingen annanstans.
 const CXXMemberCallExpr* Checker::handedOver(const CXXMethodDecl& md, const Expr* a) const {
   const auto* rc = dyn_cast<CXXMemberCallExpr>(a->IgnoreParenImpCasts());
+  if (rc && testOwnerFlow() && types_.owning().releases(rc->getMethodDecl())) {
+    const auto* dest = dyn_cast<ClassTemplateSpecializationDecl>(md.getParent());
+    if (!dest || dest->getQualifiedNameAsString() != "std::unique_ptr" ||
+        !releasedDefault(*dest)) return nullptr;
+    const auto& arg = dest->getTemplateArgs()[0];
+    // A scalar unique_ptr can still explicitly select default_delete<T[]>.
+    const auto* del = dyn_cast<ClassTemplateSpecializationDecl>(
+        dest->getTemplateArgs()[1].getAsType()->getAsCXXRecordDecl());
+    if (!del || del->getTemplateArgs().size() != 1 || arg.getKind() != TemplateArgument::Type) return nullptr;
+    const auto& deleted = del->getTemplateArgs()[0];
+    const auto& ctx = md.getASTContext();
+    if (deleted.getKind() != TemplateArgument::Type || !ctx.hasSameType(deleted.getAsType(), arg.getAsType()) ||
+        !ctx.hasSameType(arg.getAsType(), rc->getType()->getPointeeType())) return nullptr;
+    return rc;
+  }
   if (rc == nullptr || rc->getMethodDecl() == nullptr || rc->getMethodDecl()->getNameAsString() != "release")
     return nullptr;
   const CXXRecordDecl* from = rc->getMethodDecl()->getParent();
@@ -2786,8 +2801,9 @@ bool Checker::releasedInto(const CXXRecordDecl& released, QualType to) {
 Reason Checker::ownershipTransfer(const CallParts& c) {
   const FunctionDecl& callee = *c.callee;
   const auto* md = dyn_cast<CXXMethodDecl>(&callee);
-  if (types_.owning().releases(md) && !ownerConsumer(c.call, callee.getASTContext()))
-    return "released ownership requires scalar delete directly or through a single-use local";
+  if (types_.owning().releases(md) && !handedOver_.contains(c.call) &&
+      !ownerConsumer(c.call, callee.getASTContext()))
+    return "released ownership requires scalar delete or direct transfer to a matching unique_ptr";
   if (!callee.getASTContext().getSourceManager().isInSystemHeader(callee.getLocation())) return std::nullopt;
   if (md == nullptr || (md->getParent()->getQualifiedNameAsString() != "std::unique_ptr" &&
                         md->getParent()->getQualifiedNameAsString() != "std::shared_ptr" &&

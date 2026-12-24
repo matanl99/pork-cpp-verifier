@@ -907,6 +907,7 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
     const auto* transition = types_.owningFields().transition(amd);
     std::vector<Place> receiver, peer;
     std::optional<OwnerTransition::Slots> after;
+    bool releasedFull = false;
     if (transition) {
       // Snapshot both inputs before callEffects invalidates any loans.
       const Path field{*amd->getParent()->field_begin()};
@@ -923,6 +924,7 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
         });
       };
       const bool selfFull = full(receiver), peerFull = full(peer);
+      releasedFull = transition->releases && selfFull;
       for (bool x : {false, true}) {
         if (!x && selfFull) continue;
         for (bool y : {false, true}) {
@@ -953,9 +955,15 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
     // release(): pekaren är null precis när källan var tom; tillståndet sparas
     // före anropet (som tömmer källan) för den nya ägaren (STN-90).
     if (std::optional<Place> key = releaseKey(c); key && ops.front().object) {
-      std::vector<Place> from = trackedPlaces(ops.front().e, s);
-      if (from.size() == 1) copyStates(*key, from.front(), ops.front().e->getType(), s);
-      else setEmpty(*key, s);
+      if (transition && transition->releases) {
+        // The returned pointer carries the field's pre-call occupancy.
+        if (releasedFull) setFull(*key, s);
+        else setEmpty(*key, s);
+      } else {
+        std::vector<Place> from = trackedPlaces(ops.front().e, s);
+        if (from.size() == 1) copyStates(*key, from.front(), ops.front().e->getType(), s);
+        else setEmpty(*key, s);
+      }
     }
     // reset(o.release()): den nya ägaren ärver källans tillstånd.
     std::optional<Place> handed;

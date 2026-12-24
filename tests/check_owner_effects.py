@@ -43,6 +43,13 @@ expect(edges, "after_failed_renew through_a_call f3 Peer::replace", "not-stone",
 expect(edges, "safe_reset transferred", "stone")
 expect(edges, "after_clear after_transfer", "not-stone: loans", "may be empty")
 
+expect(run("0", source="handoff.cpp"), "acquire replace", "not-stone")
+handoff = run("1", source="handoff.cpp")
+expect(handoff, "acquire replace", "stone")
+expect(handoff, "emptyAcquire emptyReplace sourceRead twice unknown", "not-stone: loans", "may be empty")
+expect(handoff, "stale", "not-stone: loans", "borrows")
+expect(handoff, "arrayTarget wrongDelete", "not-stone", "takes ownership of a raw pointer")
+
 if shutil.which("cbmc"):
     silver = run("1", "--silver", "--no-silver-cache", "--silver-eva=false", "--silver-jobs=1")
     expect(silver, "Box::take Temp::reset", "stone: not silver", "method-based ownership proof")
