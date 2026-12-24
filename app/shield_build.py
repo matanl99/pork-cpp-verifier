@@ -61,15 +61,20 @@ _start:
 
 def produce(plan_path, work, pork):
     plan = json.loads(plan_path.read_text())
-    require(set(plan) <= {"sources", "defines", "specification", "archives"}, "unsupported build option")
+    require(set(plan) <= {"sources", "defines", "specification", "archives", "language"}, "unsupported build option")
+    # One language per product: C (c11 or c23, not the GNU dialects) or C++23.
+    language = plan.get("language", "c++23")
+    require(language in ("c++23", "c11", "c23"), "unsupported language")
+    cxx = language == "c++23"
+    driver, suffix = ("clang++", ".cpp") if cxx else ("clang", ".c")
     root = plan_path.parent
     defines = plan.get("defines", [])
     require(isinstance(defines, list) and all(re.fullmatch(r"[A-Za-z]\w*(=-?\d+)?", d)
             and not d.startswith("PORK_") for d in defines), "unsupported macro")
-    flags = ["--target=x86_64-unknown-linux-gnu", "-std=c++23", "-O0", "-fno-inline",
+    flags = ["--target=x86_64-unknown-linux-gnu", "-std=" + language, "-O0", "-fno-inline",
              "-Xclang", "-disable-llvm-passes", "-ffunction-sections", "-fno-lto", "-fno-stack-protector",
              "-I" + str(Path(__file__).resolve().parents[1] / "include"), *["-D" + d for d in defines]]
-    compiler = run(work, "clang++", "--version").decode().splitlines()[0]
+    compiler = run(work, driver, "--version").decode().splitlines()[0]
     require("clang version 23." in compiler, "requires matching Clang 23")
     units = {}
     inputs = []
@@ -80,14 +85,14 @@ def produce(plan_path, work, pork):
 
     def compile_unit(source):
         path = (root / source).resolve(strict=True)
-        require(path.suffix == ".cpp" and str(path) not in inputs, f"invalid or duplicate input {path}")
+        require(path.suffix == suffix and str(path) not in inputs, f"invalid or duplicate input {path}")
         inputs.append(str(path))
         obj = f"unit{len(inputs)}.o"
-        command = ["clang++", *flags, "-c", str(path), "-o", obj]
+        command = [driver, *flags, "-c", str(path), "-o", obj]
         run(work, *command)
         record(obj)
         # Bind header and macro changes even when machine code is unchanged.
-        hashes = [digest(run(work, "clang++", *flags, *mode, "-E", str(path)))
+        hashes = [digest(run(work, driver, *flags, *mode, "-E", str(path)))
                   for mode in ([], ["-DPORK_ANALYSIS"])]
         identity = digest(encode([compiler, command, hashes, files[obj], digest(path.read_bytes())]))
         units[obj] = dict(source=str(path), build=identity, command=command, symbols=symbols(work, obj))

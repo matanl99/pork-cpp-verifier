@@ -52,6 +52,11 @@ Create a plan next to the sources, for example in `plan.json`.
 {"sources":["main.cpp","sum.cpp"],"defines":["COUNT=4"],"specification":["ref.cpp"]}
 ```
 
+A C product sets `"language":"c11"` or `"language":"c23"`: its sources are
+`.c` files built with `clang` in that standard (not the GNU dialects). The
+default is `"c++23"`, `.cpp` files built with `clang++`. One product has one
+language.
+
 Run `python3 -I app/shield_build.py out --build plan.json` from the source
 tree with a fresh output directory. The executable is `out/product`.
 Run `python3 -I app/shield_build.py out` to reproduce the build in scratch

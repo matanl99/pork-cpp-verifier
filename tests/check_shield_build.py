@@ -55,3 +55,17 @@ with tempfile.TemporaryDirectory() as tmp:
     (root / "main.cpp").write_text(
         "extern int absent() __attribute__((weak)); int main(){ return absent(); }")
     assert "unresolved product symbols" in call("weak", "--build", plan, ok=False)
+
+    # A C product (c11 or c23, not a GNU dialect): .c sources built with clang.
+    (root / "main.c").write_text("int f(int a);\nint main(void) { return f(0); }\n")
+    (root / "f.c").write_text("int f(int a) { return a; }\n")
+    for language in ("c11", "c23"):
+        plan.write_text(json.dumps(dict(language=language, sources=["main.c", "f.c"])))
+        call(language, "--build", plan)
+        c = json.loads(call(language))
+        assert "-std=" + language in c["flags"] and c["units"]["unit1.o"]["command"][0] == "clang"
+        subprocess.run([root / language / "product"], check=True, timeout=5)
+    plan.write_text(json.dumps(dict(language="gnu11", sources=["main.c"])))
+    assert "unsupported language" in call("gnu", "--build", plan, ok=False)
+    plan.write_text(json.dumps(dict(language="c11", sources=["main.cpp"])))
+    assert "invalid or duplicate input" in call("mixed", "--build", plan, ok=False)
