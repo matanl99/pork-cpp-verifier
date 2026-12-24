@@ -1343,6 +1343,16 @@ may write what the pointer points to (a predicate taking T&, a T(T&)
 constructor) makes it a write again. This applies to the call itself.
 The result is still subject to the loan and range checks. std::advance
 changes the iterator passed by reference.
+Such a call, with no other parameter that may write (a non-const
+reference), is no call with a side effect inside an expression either:
+`std::accumulate(a.data(), a.data() + a.size(), 0) + k++` and
+`std::find(a.data(), a.data() + n, x) != a.data() + n` are allowed. An
+accessor whose pointer goes, through pointer arithmetic, into such a call
+or into == or != counts as an accessor whose result is only read (below).
+A write next to them is allowed only to a local or value parameter of
+arithmetic type that nothing borrows and no call in the expression names
+(`(a[0] = 3)`, `r++` with `int& r` stay rejected). A lambda without
+captures in the expression reaches nothing in it.
 
 A std accessor whose result is only read is no such call: a non-virtual
 member or free function of std that summaries/std.txt says only reads or

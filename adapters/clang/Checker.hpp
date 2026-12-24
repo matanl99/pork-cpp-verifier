@@ -534,6 +534,9 @@ class Checker {
   static const Expr* sequencedTop(const Expr* e);
   Reason effectAllowed(const Expr* e, bool assignValue = true);
   static bool mayHaveEffect(const FunctionDecl* fd);
+  bool readsThroughPointersOnly(const FunctionDecl* fd) const;
+  bool feedsReadOnlyCall(const CallExpr& c) const;
+  bool writesOnlyUnreached(const Stmt* s, const std::set<const VarDecl*>& named) const;
   bool accessorCall(const FunctionDecl* fd) const;
   bool readAccess(const CallExpr& c);
   bool argumentReachesPort(const CallExpr& c);

@@ -380,6 +380,29 @@ bool Checker::mayHaveEffect(const FunctionDecl* fd) {
   return false;
 }
 
+// STN-21: a call that mayHaveEffect counts only for its pointer parameters,
+// each one std code reads through (libraryReadsThrough: std.txt says reads
+// or access, or a constructor's range; no program code reached that may
+// write the pointee). std::find(a.data(), a.data() + n, x) changes nothing,
+// so it is no call with a side effect next to another one.
+bool Checker::readsThroughPointersOnly(const FunctionDecl* fd) const {
+  if (fd == nullptr || fd->isVariadic()) return false;
+  if (const auto* md = dyn_cast<CXXMethodDecl>(fd); md != nullptr && objectMember(md) &&
+                                                     (!md->isConst() || md->isVirtual() || stdFunctionCall(*md)))
+    return false;
+  bool pointer = false;
+  for (unsigned i = 0; i < fd->getNumParams(); ++i) {
+    QualType t = fd->getParamDecl(i)->getType();
+    if (t->isRValueReferenceType()) return false;
+    if (t->isLValueReferenceType() && !t.getNonReferenceType().isConstQualified()) return false;
+    if (t->isPointerType() && !t->getPointeeType().isConstQualified()) {
+      if (!libraryReadsThrough(*fd, i)) return false;
+      pointer = true;
+    }
+  }
+  return pointer;
+}
+
 // STN-20: a std accessor (begin, end, front, operator[], find, ...;
 // a non-virtual member or a free std function that summaries/std.txt says
 // only reads or gives access, `reads`/`access`) changes nothing, also on a
@@ -647,6 +670,57 @@ const CallExpr* asyncWaitedOn(const Expr* call) {
 }
 static bool waitOnAsync(const Expr* x) { return asyncWaitedOn(x) != nullptr; }
 
+// STN-21: the value of c (an accessor, `a.data()`) goes, through casts and
+// pointer arithmetic, into an argument of a call that only reads through
+// its pointers (readsThroughPointersOnly: `std::find(a.data(), a.data() +
+// n, x)`) or into == or !=. Nothing writes through what the accessor gives.
+bool Checker::feedsReadOnlyCall(const CallExpr& c) const {
+  ParentMapContext& pm = c.getDirectCallee()->getASTContext().getParentMapContext();
+  const Stmt* at = &c;
+  for (;;) {
+    DynTypedNodeList ps = pm.getParents(*at);
+    if (ps.size() != 1) return false;
+    const Stmt* up = ps[0].get<Stmt>();
+    if (up == nullptr) return false;
+    if (const auto* call = dyn_cast<CallExpr>(up))
+      return call->getCallee() != at && !isa<CXXOperatorCallExpr>(call) &&
+             readsThroughPointersOnly(call->getDirectCallee());
+    if (const auto* ce = dyn_cast<CXXConstructExpr>(up)) return readsThroughPointersOnly(ce->getConstructor());
+    if (const auto* ic = dyn_cast<ImplicitCastExpr>(up)) {
+      if (ic->getCastKind() != CK_NoOp && ic->getCastKind() != CK_LValueToRValue) return false;
+    } else if (const auto* b = dyn_cast<BinaryOperator>(up)) {
+      // A built-in comparison only reads the pointer's value.
+      if (b->getOpcode() == BO_EQ || b->getOpcode() == BO_NE) return true;
+      if ((b->getOpcode() != BO_Add && b->getOpcode() != BO_Sub) || !b->getType()->isPointerType()) return false;
+    } else if (!isa<ParenExpr>(up)) {
+      return false;
+    }
+    at = up;
+  }
+}
+
+// Every write in s (++, --, an assignment) is to a local scalar or value
+// parameter that nothing borrows and that none of the calls names
+// (unreachedBy): the calls cannot see it, whatever the order.
+bool Checker::writesOnlyUnreached(const Stmt* s, const std::set<const VarDecl*>& named) const {
+  if (s == nullptr || isa<LambdaExpr>(s)) return true;
+  auto unreached = [&](const Expr* target) {
+    const auto* d = dyn_cast<DeclRefExpr>(target->IgnoreParenImpCasts());
+    const auto* v = d != nullptr ? dyn_cast<VarDecl>(d->getDecl()) : nullptr;
+    return v != nullptr && unreachedBy(*v, named);
+  };
+  if (const auto* u = dyn_cast<UnaryOperator>(s); u != nullptr && u->isIncrementDecrementOp() && !unreached(u->getSubExpr()))
+    return false;
+  if (const auto* b = dyn_cast<BinaryOperator>(s); b != nullptr && b->isAssignmentOp() && !unreached(b->getLHS()))
+    return false;
+  if (const auto* o = dyn_cast<CXXOperatorCallExpr>(s); o != nullptr && (o->isAssignmentOp() ||
+      o->getOperator() == OO_PlusPlus || o->getOperator() == OO_MinusMinus))
+    return false;
+  for (const Stmt* k : s->children())
+    if (!writesOnlyUnreached(k, named)) return false;
+  return true;
+}
+
 // Det fullständiga uttrycket e: exakt ett anrop som kan ha sidoeffekt, inte
 // e självt (genom genomskinliga omslag), och resten läser bara sådant som
 // anropet inte kan nå: literaler, konstanter, uppräkningsvärden, och lokala
@@ -686,6 +760,11 @@ Checker::OneCall Checker::oneEffectCall(const Expr* e) {
   bool opaque = false;
   std::function<void(const Stmt*)> find = [&](const Stmt* s) {
     if (s == nullptr) return;
+    // A lambda without captures reaches nothing in the expression: its body
+    // runs in the call it is given to, which answers for it (a parameter
+    // T& that writes the elements: libraryReadsThrough, STN-189).
+    if (const auto* l = dyn_cast<LambdaExpr>(s); l != nullptr && l->capture_size() == 0)
+      return;
     if (isa<LambdaExpr, StmtExpr, BlockExpr, CXXNewExpr, CXXDeleteExpr, CXXThrowExpr>(s)) {
       opaque = true;
       return;
@@ -698,11 +777,13 @@ Checker::OneCall Checker::oneEffectCall(const Expr* e) {
     else if (c != nullptr && c != top && mayHaveEffect(c->getDirectCallee()) &&
              accessorCall(c->getDirectCallee()) &&
              (onlyObjectChanges(*c->getDirectCallee()) || types_.libraryHoldsWhole(*c->getDirectCallee())) &&
-             !argumentReachesPort(*c) && argumentOf(*c, top))
+             !argumentReachesPort(*c) && (argumentOf(*c, top) || feedsReadOnlyCall(*c)))
       access.push_back(c);
-    else if (c != nullptr && (mayHaveEffect(c->getDirectCallee()) || (c != top && argumentReachesPort(*c))))
+    else if (c != nullptr && ((mayHaveEffect(c->getDirectCallee()) && !readsThroughPointersOnly(c->getDirectCallee())) ||
+                              (c != top && argumentReachesPort(*c))))
       calls.push_back(c);
     if (const auto* c = dyn_cast<CXXConstructExpr>(s); c != nullptr && mayHaveEffect(c->getConstructor()) &&
+                                                       !readsThroughPointersOnly(c->getConstructor()) &&
                                                        !iteratorConversion(*c) && !plainCopy(c->getConstructor()))
       calls.push_back(c);
     for (const Stmt* k : s->children()) find(k);
@@ -721,7 +802,17 @@ Checker::OneCall Checker::oneEffectCall(const Expr* e) {
   if (!opaque && !access.empty()) {
     bool others = false;
     for (const Expr* c : calls) others = others || c != top;
-    if (!others && !writesInside(e)) {
+    // A write is allowed only to what none of the calls can reach.
+    std::set<const VarDecl*> named;
+    std::function<void(const Stmt*)> names = [&](const Stmt* s) {
+      if (s == nullptr) return;
+      if (const auto* d = dyn_cast<DeclRefExpr>(s))
+        if (const auto* v = dyn_cast<VarDecl>(d->getDecl())) named.insert(v);
+      for (const Stmt* k : s->children()) names(k);
+    };
+    for (const Expr* c : access) names(c);
+    for (const Expr* c : calls) names(c);
+    if (!others && writesOnlyUnreached(e, named)) {
       OneCall out;
       out.access = std::move(access);
       return out;
